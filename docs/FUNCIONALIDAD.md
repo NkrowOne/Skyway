@@ -189,7 +189,7 @@ web/src/
                         Métricas, Logs, Ajustes del servicio y Web (contenido de una web estática)
   webEstatica.ts                 webs estáticas en el panel: qué servicio lo es y subida de archivos (arrastre, carpetas, ZIP)
   components/web-estatica/       alta de una web estática, zona de subida, opciones de la web y credenciales
-  hosting/                       «Mis webs» (`/webs`): panel sencillo de las webs estáticas, con su marco, su entrada
+  hosting/                       «Skyway Web» (`/webs`): panel sencillo de las webs estáticas, con su marco, su entrada
                                  y sus estilos propios (`hosting.css`, clases `mw-`); ver §5.8
 ```
 
@@ -1747,17 +1747,19 @@ de API. Con ellas:
   estas rutas (contador aparte del login del panel). Las peticiones sin
   credenciales —el cliente aún no ha preguntado— no cuentan.
 
-**«Mis webs», el panel sencillo** (`web/src/hosting/`, ruta `/webs`): un
-entorno aparte del panel de Skyway para quien solo quiere tener su web en
-línea. Misma sesión y misma API, otro diseño y otro vocabulario: no hay
-proyectos, despliegues ni contenedores a la vista.
+**«Skyway Web», el panel sencillo** (`web/src/hosting/`, ruta `/webs`): un
+entorno aparte del panel principal para quien solo quiere tener su web en
+línea. Es Skyway —su logotipo, su azul y su letra—, en claro y con otro
+vocabulario: no hay proyectos, despliegues ni contenedores a la vista. Misma
+sesión y misma API.
 
 - **Marco propio**: `/webs/*` no usa `Layout`. Quien llega sin sesión entra en
   una pantalla propia (`Entrar.tsx`, correo y contraseña o passkey) y se queda
   en `/webs`; el enlace «Panel avanzado» solo se enseña a administradores y
   propietarios. Los estilos van en `hosting.css` (clases `mw-` colgadas de
-  `.mw`, con sus colores y sus fuentes locales): no usan la paleta de Tailwind
-  del panel, así que ninguno toca al otro.
+  `.mw`): los neutros del panel llevados al claro y el mismo azul de acento.
+  No usan la paleta de Tailwind del panel (fija y oscura), así que ninguno
+  toca al otro.
 - **Mis webs** (`/webs`): las webs subidas a las que la persona tiene acceso
   (`GET /websites`, `static: 'upload'`), cada una dibujada como una ventana de
   navegador con su dirección y su estado en una palabra: «En línea»,

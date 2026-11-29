@@ -1,8 +1,9 @@
 import { lazy, Suspense, useEffect } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
-import { AppWindow, LogOut } from 'lucide-react';
+import { LogOut } from 'lucide-react';
 import { api } from '../api';
+import { BrandMark } from '../components/Layout';
 import { Me } from '../types';
 import { AvisoProvider } from './piezas';
 
@@ -26,6 +27,17 @@ export function usePaginaPropia(titulo: string): void {
   }, [titulo]);
 }
 
+/** Logotipo y nombre: es Skyway, en su versión para webs. */
+export function Marca({ grande }: { grande?: boolean }) {
+  return (
+    <>
+      {grande ? <BrandMark size={44} iconSize={21} radius={12} /> : <BrandMark size={30} iconSize={15} radius={8} />}
+      <span>Skyway</span>
+      <span className="mw-marca-web">Web</span>
+    </>
+  );
+}
+
 function Barra() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -46,10 +58,7 @@ function Barra() {
   return (
     <header className="mw-barra">
       <Link to="/webs" className="mw-marca">
-        <span className="mw-marca-icono" aria-hidden>
-          <AppWindow size={20} />
-        </span>
-        Mis webs
+        <Marca />
       </Link>
       <div className="ml-auto flex min-w-0 items-center gap-3">
         {/* El panel completo es para quien administra: a un cliente no se le enseña. */}
@@ -68,13 +77,13 @@ function Barra() {
 }
 
 /**
- * «Mis webs»: el panel sencillo de las webs estáticas, en `/webs`. Es un
- * entorno aparte del panel de Skyway, con su diseño y su vocabulario, para
- * quien solo quiere tener su web en línea: ver sus webs, subir archivos y
- * poco más. Usa la misma sesión y la misma API.
+ * «Skyway Web»: el panel sencillo de las webs estáticas, en `/webs`. Es
+ * Skyway en claro y con su propio vocabulario, para quien solo quiere tener su
+ * web en línea: ver sus webs, subir archivos y poco más. Usa la misma sesión y
+ * la misma API que el panel principal.
  */
 export default function HostingApp() {
-  usePaginaPropia('Mis webs');
+  usePaginaPropia('Skyway Web');
   return (
     <div className="mw">
       <AvisoProvider>

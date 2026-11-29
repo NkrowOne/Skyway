@@ -1,18 +1,17 @@
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { AppWindow } from 'lucide-react';
 import { api, ApiError } from '../api';
 import { loginWithPasskey, passkeysSupported } from '../webauthn';
-import { usePaginaPropia } from './HostingApp';
+import { Marca, usePaginaPropia } from './HostingApp';
 import { Boton } from './piezas';
 
 /**
  * Entrada del panel sencillo. Quien llega a `/webs` sin sesión entra aquí, con
- * el mismo aspecto que el resto de «Mis webs», y se queda en `/webs`: no pasa
- * por el inicio de sesión del panel de Skyway.
+ * el mismo aspecto que el resto de «Skyway Web», y se queda en `/webs`: no pasa
+ * por el inicio de sesión del panel principal.
  */
 export default function Entrar() {
-  usePaginaPropia('Mis webs');
+  usePaginaPropia('Skyway Web');
   const queryClient = useQueryClient();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -25,7 +24,7 @@ export default function Entrar() {
     setEntrando('clave');
     try {
       await api.post('/auth/login', { email, password });
-      // Vacía la caché: App vuelve a preguntar quién es y pinta «Mis webs».
+      // Vacía la caché: App vuelve a preguntar quién es y pinta el panel.
       queryClient.clear();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'No se ha podido entrar. Vuelve a intentarlo.');
@@ -52,61 +51,50 @@ export default function Entrar() {
 
   return (
     <div className="mw">
-      <main className="mx-auto flex min-h-full max-w-[440px] flex-col justify-center px-5 py-10">
-        <div className="mw-marca mb-6">
-          <span className="mw-marca-icono" aria-hidden>
-            <AppWindow size={20} />
-          </span>
-          Mis webs
-        </div>
-        <form onSubmit={entrar} className="mw-ventana">
-          <div className="mw-ventana-barra">
-            <span className="mw-ventana-puntos" aria-hidden>
-              <i />
-              <i />
-              <i />
-            </span>
-            <span className="mw-direccion">Entrar</span>
+      <main className="mx-auto flex min-h-full max-w-[400px] flex-col justify-center px-5 py-10">
+        <form onSubmit={entrar} className="mw-tarjeta flex flex-col gap-4" style={{ padding: 28 }}>
+          <div className="mb-2 flex flex-col items-center gap-3 text-center">
+            <div className="mw-marca">
+              <Marca grande />
+            </div>
+            <h1 className="mw-h2">Iniciar sesión</h1>
           </div>
-          <div className="mw-ventana-cuerpo">
-            <h1 className="mw-h1">Entra en tus webs</h1>
-            <label className="mw-campo">
-              <span className="mw-etiqueta">Correo electrónico</span>
-              <input
-                className="mw-input"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                autoComplete="username"
-                required
-                autoFocus
-              />
-            </label>
-            <label className="mw-campo">
-              <span className="mw-etiqueta">Contraseña</span>
-              <input
-                className="mw-input"
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                autoComplete="current-password"
-                required
-              />
-            </label>
-            {error && (
-              <p className="mw-aviso mw-aviso-mal" role="alert" style={{ margin: 0 }}>
-                {error}
-              </p>
-            )}
-            <Boton type="submit" variante="principal" cargando={entrando === 'clave'} disabled={entrando !== null}>
-              Entrar
-            </Boton>
-            {passkeysSupported() && (
-              <button type="button" className="mw-enlace mx-auto" onClick={conPasskey} disabled={entrando !== null}>
-                Entrar con passkey
-              </button>
-            )}
-          </div>
+          <label className="mw-campo">
+            <span className="mw-etiqueta">Correo electrónico</span>
+            <input
+              className="mw-input"
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              autoComplete="username"
+              required
+              autoFocus
+            />
+          </label>
+          <label className="mw-campo">
+            <span className="mw-etiqueta">Contraseña</span>
+            <input
+              className="mw-input"
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              autoComplete="current-password"
+              required
+            />
+          </label>
+          {error && (
+            <p className="mw-aviso mw-aviso-mal" role="alert" style={{ margin: 0 }}>
+              {error}
+            </p>
+          )}
+          <Boton type="submit" variante="principal" cargando={entrando === 'clave'} disabled={entrando !== null}>
+            Entrar
+          </Boton>
+          {passkeysSupported() && (
+            <button type="button" className="mw-enlace mx-auto" onClick={conPasskey} disabled={entrando !== null}>
+              Entrar con passkey
+            </button>
+          )}
         </form>
       </main>
     </div>

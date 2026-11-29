@@ -51,15 +51,15 @@ export default function MisWebs() {
       {sitios.data && webs.length === 0 && (
         <div className="mw-tarjeta mw-vacio mt-7">
           {/* La ventana vacía: lo que falta es justo eso, una web dentro. */}
-          <svg width="150" height="104" viewBox="0 0 150 104" fill="none" aria-hidden>
-            <rect x="4" y="4" width="142" height="92" rx="14" fill="#fff" stroke="#1c2340" strokeWidth="3" />
-            <path d="M4 30h142" stroke="#1c2340" strokeWidth="3" />
-            <circle cx="20" cy="17" r="4" fill="#fff" stroke="#1c2340" strokeWidth="2" />
-            <circle cx="33" cy="17" r="4" fill="#fff" stroke="#1c2340" strokeWidth="2" />
-            <circle cx="46" cy="17" r="4" fill="#fff" stroke="#1c2340" strokeWidth="2" />
-            <rect x="60" y="11" width="72" height="12" rx="6" fill="#eef0fb" />
-            <circle cx="75" cy="63" r="17" fill="#ffd84d" stroke="#1c2340" strokeWidth="3" />
-            <path d="M75 55v16M67 63h16" stroke="#1c2340" strokeWidth="3" strokeLinecap="round" />
+          <svg width="132" height="92" viewBox="0 0 132 92" fill="none" aria-hidden>
+            <rect x="1" y="1" width="130" height="90" rx="12" fill="#fff" stroke="oklch(84% 0.012 255)" strokeWidth="2" />
+            <path d="M1 25h130" stroke="oklch(91.5% 0.008 255)" strokeWidth="2" />
+            <circle cx="15" cy="13" r="3.5" fill="oklch(84% 0.012 255)" />
+            <circle cx="26" cy="13" r="3.5" fill="oklch(84% 0.012 255)" />
+            <circle cx="37" cy="13" r="3.5" fill="oklch(84% 0.012 255)" />
+            <rect x="50" y="8" width="68" height="10" rx="5" fill="oklch(94.5% 0.006 255)" />
+            <circle cx="66" cy="58" r="15" fill="oklch(95.5% 0.025 250)" />
+            <path d="M66 51v14M59 58h14" stroke="oklch(55% 0.135 250)" strokeWidth="2.5" strokeLinecap="round" />
           </svg>
           <div>
             <h2 className="mw-h2">Aún no tienes ninguna web</h2>

@@ -289,7 +289,7 @@ export default function SitesPage() {
             <Plus size={13} /> Nueva web
           </Button>
           <Button size="sm" variant="ghost" onClick={() => navigate('/webs')} title="Panel sencillo de las webs estáticas">
-            Mis webs
+            Skyway Web
           </Button>
         </div>
       </div>

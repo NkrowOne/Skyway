@@ -26,7 +26,7 @@ const PlansPage = lazy(() => import('./pages/Plans'));
 const CatalogPage = lazy(() => import('./pages/Catalog'));
 const AccountingPage = lazy(() => import('./pages/Accounting'));
 const HelpPage = lazy(() => import('./pages/Help'));
-// «Mis webs»: el panel sencillo de las webs estáticas, con su propio marco y su propia entrada.
+// «Skyway Web»: el panel sencillo de las webs estáticas, con su propio marco y su propia entrada.
 const HostingApp = lazy(() => import('./hosting/HostingApp'));
 const HostingEntrar = lazy(() => import('./hosting/Entrar'));
 
@@ -37,7 +37,7 @@ const HostingEntrar = lazy(() => import('./hosting/Entrar'));
  * consultas. Pedirlo ya, en paralelo con /auth/me, ahorra un viaje entero;
  * Vite reutiliza este mismo import para el `lazy` de la ruta.
  */
-/** ¿La ruta es del panel sencillo «Mis webs»? */
+/** ¿La ruta es del panel sencillo «Skyway Web»? */
 function esRutaDeWebs(pathname: string): boolean {
   return pathname === '/webs' || pathname.startsWith('/webs/');
 }
@@ -81,7 +81,7 @@ export default function App() {
   const enWebs = esRutaDeWebs(location.pathname);
 
   if (me.isLoading) {
-    // En «Mis webs» no se anuncia Skyway: es otro entorno.
+    // El panel sencillo es claro: el indicador oscuro del panel principal desentonaría un instante.
     return <div className="flex h-full items-center justify-center">{!enWebs && <Spinner label="Cargando Skyway…" />}</div>;
   }
 
@@ -97,7 +97,7 @@ export default function App() {
   const { needsSetup, user } = me.data!;
 
   if (needsSetup && location.pathname !== '/setup') return <Navigate to="/setup" replace />;
-  // Quien llega a «Mis webs» sin sesión entra allí mismo, con su aspecto, y se queda en /webs.
+  // Quien llega a «Skyway Web» sin sesión entra allí mismo, con su aspecto, y se queda en /webs.
   if (!needsSetup && !user && enWebs) {
     return (
       <Suspense fallback={null}>

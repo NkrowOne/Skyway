@@ -7,7 +7,7 @@ import { setUnauthorizedHandler } from './api';
 import ErrorBoundary from './components/ErrorBoundary';
 import { ToastProvider } from './components/ui';
 import './index.css';
-// Estilos del panel sencillo «Mis webs» (/webs). Van en la misma hoja que el
+// Estilos del panel sencillo «Skyway Web» (/webs). Van en la misma hoja que el
 // resto: todo cuelga de `.mw`, así que no tocan al panel.
 import './hosting/hosting.css';
 

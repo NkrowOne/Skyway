@@ -4,9 +4,9 @@ import { ArchivoParaSubir, archivosDeArrastre, archivosDeInput } from '../webEst
 import { EstadoAmable } from './estado';
 
 /**
- * Piezas del panel sencillo «Mis webs». Son propias —no las del panel de
- * Skyway— porque el aspecto es otro (ver `hosting.css`): botones grandes con
- * su nombre escrito, una ventana por web y diálogos nativos.
+ * Piezas del panel sencillo «Skyway Web». Son propias —no las del panel
+ * principal— porque van en claro y con otra escala (ver `hosting.css`):
+ * botones con su nombre escrito, una ventana por web y diálogos nativos.
  */
 
 const cx = (...partes: (string | false | null | undefined)[]) => partes.filter(Boolean).join(' ');
@@ -216,7 +216,7 @@ export function Subida({
     >
       {!compacta && (
         <span className="mw-subida-icono" aria-hidden>
-          <UploadCloud size={30} />
+          <UploadCloud size={26} />
         </span>
       )}
       <div>
