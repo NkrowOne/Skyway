@@ -249,7 +249,7 @@ export default function Web() {
       <main className="mw-pagina mw-estrecha">
         <div className="mw-tarjeta mw-vacio">
           <h1 className="mw-h2">No se ha encontrado esta web</h1>
-          <Link to="/webs" className="mw-btn">
+          <Link to="/web" className="mw-btn">
             <ArrowLeft size={18} aria-hidden /> Mis webs
           </Link>
         </div>
@@ -359,7 +359,7 @@ export default function Web() {
     try {
       await api.del(`/services/${id}?confirm=${encodeURIComponent(service.name)}`);
       void queryClient.invalidateQueries({ queryKey: ['websites'] });
-      navigate('/webs');
+      navigate('/web');
     } catch (err) {
       avisar((err as Error).message, 'mal');
       setEliminando(false);
@@ -370,7 +370,7 @@ export default function Web() {
 
   return (
     <main className="mw-pagina mw-estrecha">
-      <Link to="/webs" className="mw-enlace inline-flex items-center gap-2">
+      <Link to="/web" className="mw-enlace inline-flex items-center gap-2">
         <ArrowLeft size={18} aria-hidden /> Mis webs
       </Link>
 

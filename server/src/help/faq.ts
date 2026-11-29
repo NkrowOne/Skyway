@@ -68,7 +68,7 @@ export const FAQ: FaqEntry[] = [
     category: 'primeros-pasos',
     question: '¿Hay un panel más sencillo solo para las webs?',
     answer:
-      'Sí: **Skyway Web**, en la dirección del panel seguida de `/webs`. Muestra solo tus webs, sin proyectos ni despliegues.\n\n' +
+      'Sí: **Skyway Web**, en la dirección del panel seguida de `/web`. Muestra solo tus webs, sin proyectos ni despliegues.\n\n' +
       '- **Nueva web**: sube o arrastra tus archivos, escribe un nombre y pulsa **Publicar web**. La dirección se asigna sola.\n' +
       '- **Cambios**: publicación automática.\n' +
       '- **Ajustes de cada web**: dirección, contraseña, versiones y eliminar.\n\n' +

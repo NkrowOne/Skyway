@@ -93,11 +93,11 @@ export default function NuevaWeb() {
       setFase('publicando');
       await api.post(`/services/${id}/site/publish`);
       void queryClient.invalidateQueries({ queryKey: ['websites'] });
-      navigate(`/webs/${id}`);
+      navigate(`/web/${id}`);
     } catch (err) {
       avisar((err as Error).message, 'mal');
       // Si la web llegó a crearse, se abre: desde su página se vuelve a subir.
-      if (id) navigate(`/webs/${id}`);
+      if (id) navigate(`/web/${id}`);
     } finally {
       setFase(null);
       setProgreso(null);
@@ -108,7 +108,7 @@ export default function NuevaWeb() {
 
   return (
     <main className="mw-pagina mw-estrecha">
-      <Link to="/webs" className="mw-enlace inline-flex items-center gap-2">
+      <Link to="/web" className="mw-enlace inline-flex items-center gap-2">
         <ArrowLeft size={18} aria-hidden /> Mis webs
       </Link>
       <h1 className="mw-h1 mt-5">Nueva web</h1>
