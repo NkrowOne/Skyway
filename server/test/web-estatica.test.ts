@@ -7,7 +7,7 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
 import { cryptSha512 } from '../src/cryptsha512';
-import { closeDb, getService, getSiteAccess, initDb, listDeployments } from '../src/db';
+import { closeDb, getService, getSiteAccess, initDb, listDeployments, setSetting } from '../src/db';
 import { cancelarPublicaciones, olvidarFallosDeAcceso, publicacionProgramada } from '../src/sitioacceso';
 import { borrarSitio, carpetaContenido, esBasura, normalizarRuta } from '../src/sitios';
 import { ImageConfig } from '../src/types';
@@ -315,6 +315,28 @@ describe('alta de una web estática', () => {
     expect(body.deployment).not.toBeNull();
     expect(body.service.config.staticSite).toEqual({ spa: true });
     await sleep(200);
+  });
+
+  it('con `autoDomain` y dominio raíz, la web nace con su dirección', async () => {
+    setSetting('rootDomain', 'webs.example.com');
+    try {
+      const una = await crear({ type: 'static', name: 'Floristería Luna', deploy: false, autoDomain: true });
+      expect(una.statusCode, una.body).toBe(201);
+      expect(JSON.parse(una.body).service.config.domains).toEqual(['floristeria-luna.webs.example.com']);
+      // Otra con el mismo nombre: la dirección ya está en uso y recibe un sufijo.
+      const otra = await crear({ type: 'static', name: 'Floristería Luna', deploy: false, autoDomain: true });
+      const dominios = JSON.parse(otra.body).service.config.domains as string[];
+      expect(dominios).toHaveLength(1);
+      expect(dominios[0]).toMatch(/^floristeria-luna-[a-z0-9]{4}\.webs\.example\.com$/);
+      // Con un dominio escrito a mano, ese es el que vale.
+      const propia = await crear({ type: 'static', name: 'Con dominio', deploy: false, autoDomain: true, domains: ['tienda.example.org'] });
+      expect(JSON.parse(propia.body).service.config.domains).toEqual(['tienda.example.org']);
+    } finally {
+      setSetting('rootDomain', null);
+    }
+    // Sin dominio raíz no hay dirección que dar: se crea sin ella.
+    const sin = await crear({ type: 'static', name: 'Sin raíz', deploy: false, autoDomain: true });
+    expect(JSON.parse(sin.body).service.config.domains).toEqual([]);
   });
 
   it('las rutas del contenido no existen para otros servicios', async () => {

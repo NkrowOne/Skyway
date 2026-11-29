@@ -93,7 +93,7 @@ import { projectNetworkName } from '../docker/networks';
 import { aliasCompartido } from '../shares';
 import { availableReferences, internalPortOf, resolveServiceEnv } from '../variables';
 import { DatabaseConfig, GitConfig, ImageConfig, ProjectRow, ServiceConfig, ServiceRow, StaticSiteOptions } from '../types';
-import { randomToken, VISIBLE_NAME_ERROR, VISIBLE_NAME_RE } from '../util';
+import { randomAlnum, randomToken, slugify, VISIBLE_NAME_ERROR, VISIBLE_NAME_RE } from '../util';
 import { cryptSha512 } from '../cryptsha512';
 import { esWebSubida, imagenServidorWeb, USUARIO_WEB_RE } from '../webestatica';
 import { confirmsDeletion, purgeService, PurgeBlockedError, purgeSummary, warningsForAudit } from '../purge';
@@ -271,7 +271,26 @@ const createStaticSchema = z.object({
   spa: z.boolean().optional(),
   cleanUrls: z.boolean().optional(),
   deploy: z.boolean().default(true),
+  // Sin dominios: se le da `<nombre>.<dominio raíz>` (si hay dominio raíz).
+  autoDomain: z.boolean().optional(),
 });
+
+/**
+ * Dirección automática de una web: `<slug>.<dominio raíz>`, con un sufijo
+ * corto si ese nombre ya lo tiene otro servicio. Quien crea una web sin saber
+ * de DNS recibe así una dirección que funciona. Null si no hay dominio raíz o
+ * no se encuentra un nombre libre.
+ */
+function direccionAutomatica(nombre: string, claim: { projectId: string; serviceId: null; isAdmin: boolean }): string | null {
+  const raiz = getSetting('rootDomain');
+  if (!raiz) return null;
+  const base = slugify(nombre);
+  for (let intento = 0; intento < 6; intento++) {
+    const candidato = `${intento === 0 ? base : `${base}-${randomAlnum(4).toLowerCase()}`}.${raiz}`.toLowerCase();
+    if (HOSTNAME.test(candidato) && !domainClaimError([candidato], claim)) return candidato;
+  }
+  return null;
+}
 
 /**
  * Opciones de una web estática en el PATCH. `auth: null` quita la protección;
@@ -472,6 +491,13 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
         .object({ domains: z.array(domainSchema).default([]), dominiosSinPareja: sinParejaSchema.optional() })
         .parse(req.body);
       const claim = { projectId, serviceId: null, isAdmin };
+      // Web estática sin dominios y con `autoDomain`: su dirección la pone
+      // Skyway. Solo donde el workspace puede tener dominios.
+      if (base.type === 'static' && pedidos.domains.length === 0 && moduleAllowedForProject(projectId, 'domains', isAdmin)) {
+        const auto = z.object({ name: z.string().trim().min(1).max(60), autoDomain: z.literal(true) }).safeParse(req.body);
+        const direccion = auto.success ? direccionAutomatica(auto.data.name, claim) : null;
+        if (direccion) pedidos.domains = [direccion];
+      }
       const conflicto = domainClaimError(pedidos.domains, claim);
       if (conflicto) return reply.code(409).send({ error: conflicto });
       // La pareja que no se puede asignar (la usa otro servicio) se omite sin

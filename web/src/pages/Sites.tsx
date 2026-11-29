@@ -288,6 +288,9 @@ export default function SitesPage() {
           <Button size="sm" onClick={() => setNuevaWeb(true)} title="Nueva web estática">
             <Plus size={13} /> Nueva web
           </Button>
+          <Button size="sm" variant="ghost" onClick={() => navigate('/webs')} title="Panel sencillo de las webs estáticas">
+            Mis webs
+          </Button>
         </div>
       </div>
 

@@ -189,6 +189,8 @@ web/src/
                         Métricas, Logs, Ajustes del servicio y Web (contenido de una web estática)
   webEstatica.ts                 webs estáticas en el panel: qué servicio lo es y subida de archivos (arrastre, carpetas, ZIP)
   components/web-estatica/       alta de una web estática, zona de subida, opciones de la web y credenciales
+  hosting/                       «Mis webs» (`/webs`): panel sencillo de las webs estáticas, con su marco, su entrada
+                                 y sus estilos propios (`hosting.css`, clases `mw-`); ver §5.8
 ```
 
 ---
@@ -1745,6 +1747,38 @@ de API. Con ellas:
   estas rutas (contador aparte del login del panel). Las peticiones sin
   credenciales —el cliente aún no ha preguntado— no cuentan.
 
+**«Mis webs», el panel sencillo** (`web/src/hosting/`, ruta `/webs`): un
+entorno aparte del panel de Skyway para quien solo quiere tener su web en
+línea. Misma sesión y misma API, otro diseño y otro vocabulario: no hay
+proyectos, despliegues ni contenedores a la vista.
+
+- **Marco propio**: `/webs/*` no usa `Layout`. Quien llega sin sesión entra en
+  una pantalla propia (`Entrar.tsx`, correo y contraseña o passkey) y se queda
+  en `/webs`; el enlace «Panel avanzado» solo se enseña a administradores y
+  propietarios. Los estilos van en `hosting.css` (clases `mw-` colgadas de
+  `.mw`, con sus colores y sus fuentes locales): no usan la paleta de Tailwind
+  del panel, así que ninguno toca al otro.
+- **Mis webs** (`/webs`): las webs subidas a las que la persona tiene acceso
+  (`GET /websites`, `static: 'upload'`), cada una dibujada como una ventana de
+  navegador con su dirección y su estado en una palabra: «En línea»,
+  «Publicando…», «Sin publicar», «No publicada» o «En pausa» (`estado.ts`).
+- **Nueva web** (`/webs/nueva`): subir o arrastrar los archivos, un nombre y
+  «Publicar web». Se crea con `autoDomain: true` (abajo), así que nace con
+  dirección. Con un solo proyecto no se pregunta dónde; sin ninguno, a un
+  administrador o propietario se le crea «Mis webs».
+- **Una web** (`/webs/:id`): su ventana (dirección, abrir, estado), sus archivos
+  (subir, editar, cambiar nombre, eliminar, descargar todo) y cuatro ajustes:
+  dirección (dominio propio), contraseña, versiones (volver a una anterior) y
+  eliminar. **No hay «publicar» que recordar**: cada cambio se publica solo
+  (1,5 s después del último, para que varios seguidos sean una publicación);
+  el botón «Publicar» solo aparece si algo quedó sin publicar.
+
+**Dirección automática** (`autoDomain: true` al crear, `direccionAutomatica`):
+sin dominios en la petición y con dominio raíz configurado, la web recibe
+`<slug del nombre>.<dominio raíz>`; si ese nombre ya lo tiene otro servicio,
+con un sufijo de 4 caracteres. Sin dominio raíz, o sin el módulo «Dominios y
+TLS» en el workspace, se crea sin dirección.
+
 En el panel: **Nuevo servicio → Web estática** (o **Sitios web → Nueva web**)
 con dos orígenes, «Subir archivos» (arrastrar una carpeta, archivos o un ZIP) y
 «Repositorio de GitHub». El servicio de una web subida tiene la pestaña **Web**
@@ -2751,7 +2785,7 @@ devuelve, y solo se usa para listar repos y clonar. Todo queda auditado
 | POST | `/projects/:projectId/stacks` | +access | crea una pila entera: `{stack, prefix?, domain?}` → `{stack, prefix, publicUrl, services[], dns?}`; atómica (409 si choca un nombre); `domain` como en crear servicio (409 si ya lo usa otro servicio o está reservado), con su pareja con o sin www (§5.5) y la pila configurada con el principal (`publicUrl`); `services[].config` sin `webhookSecret`. `dns`: DNS automático del dominio (§7.13, solo admin con token) |
 | POST | `/railway-templates/preview` | auth | vista previa de una plantilla pública de Railway: `{template, prefix?}` → `{plan}` (no crea nada); 20 por minuto y usuario, después 429 |
 | POST | `/projects/:projectId/railway-templates` | +access | instala la plantilla en el proyecto: `{template, prefix?, domain?}` (§5.2); mismas garantías que las pilas, también `dns?` |
-| POST | `/projects/:projectId/services` | +access | crea servicio (git/database/image, o `static`: una web estática subida a Skyway, §5.8 y §7.15, con `{name, domains?, spa?, cleanUrls?, deploy?}`; `deploy: false` la crea sin desplegar y responde `deployment: null`); cada dominio debe ser un nombre de host válido (RFC 1123, se guarda en minúsculas y en el orden del dominio principal, §5.5), aquí y en el PATCH; se admiten acentos y «ñ» (se guardan en ASCII, *punycode*: `panadería.es` → `xn--panadera-i2a.es`, como en Mailway) y la URL pegada (se quitan esquema, ruta, puerto y punto final); cada dominio registrable o con www se guarda con su pareja con o sin www salvo los de `dominiosSinPareja` (opcional, máx. 200; la pareja que no se puede asignar se omite sin error, §5.5), y **no puede estar asignado a otro servicio** ni ser el del panel (`SKYWAY_DOMAIN`); fuera del proyecto de Mailway y salvo para el admin, tampoco uno de Mailway (su URL pública, panel, webmail, servidor de correo, los de las rutas de Traefik de sus contenedores, los que fueron suyos y el administrador no ha liberado, un dominio que publica en Traefik o un nombre de marca blanca de cualquier cliente, también esperando DNS) → 409 (`domainguard.ts`); en `git`, `env` opcional: variables con las que nace, antes del primer despliegue (§5.5), y `plan: {skip?, expect?, confirmMailboxAccess?}` opcional: aplica el plan de integraciones del repositorio antes del primer despliegue (§5.7; `skip` ⊂ `postgres`, `redis`, `mysql`, `mongo`, `minio`, `mail`, `empty`, validado antes de crear nada; `expect` es la huella del plan de `github/needs`: sin ella, o si el repositorio ya pide otra cosa, lo privilegiado queda pendiente) y la respuesta añade `plan: {result, plan, error}`. Para un administrador con el token de Cloudflare configurado, la respuesta añade `dns` con el resultado del DNS automático de cada dominio (§7.13). El nombre (aquí y en el PATCH, como el del proyecto) no admite saltos de línea ni caracteres de control → 400 |
+| POST | `/projects/:projectId/services` | +access | crea servicio (git/database/image, o `static`: una web estática subida a Skyway, §5.8 y §7.15, con `{name, domains?, spa?, cleanUrls?, deploy?, autoDomain?}`; `deploy: false` la crea sin desplegar y responde `deployment: null`, y `autoDomain: true` sin `domains` le da `<slug>.<dominio raíz>`); cada dominio debe ser un nombre de host válido (RFC 1123, se guarda en minúsculas y en el orden del dominio principal, §5.5), aquí y en el PATCH; se admiten acentos y «ñ» (se guardan en ASCII, *punycode*: `panadería.es` → `xn--panadera-i2a.es`, como en Mailway) y la URL pegada (se quitan esquema, ruta, puerto y punto final); cada dominio registrable o con www se guarda con su pareja con o sin www salvo los de `dominiosSinPareja` (opcional, máx. 200; la pareja que no se puede asignar se omite sin error, §5.5), y **no puede estar asignado a otro servicio** ni ser el del panel (`SKYWAY_DOMAIN`); fuera del proyecto de Mailway y salvo para el admin, tampoco uno de Mailway (su URL pública, panel, webmail, servidor de correo, los de las rutas de Traefik de sus contenedores, los que fueron suyos y el administrador no ha liberado, un dominio que publica en Traefik o un nombre de marca blanca de cualquier cliente, también esperando DNS) → 409 (`domainguard.ts`); en `git`, `env` opcional: variables con las que nace, antes del primer despliegue (§5.5), y `plan: {skip?, expect?, confirmMailboxAccess?}` opcional: aplica el plan de integraciones del repositorio antes del primer despliegue (§5.7; `skip` ⊂ `postgres`, `redis`, `mysql`, `mongo`, `minio`, `mail`, `empty`, validado antes de crear nada; `expect` es la huella del plan de `github/needs`: sin ella, o si el repositorio ya pide otra cosa, lo privilegiado queda pendiente) y la respuesta añade `plan: {result, plan, error}`. Para un administrador con el token de Cloudflare configurado, la respuesta añade `dns` con el resultado del DNS automático de cada dominio (§7.13). El nombre (aquí y en el PATCH, como el del proyecto) no admite saltos de línea ni caracteres de control → 400 |
 | GET | `/services/:id` | +access | servicio + runtime + último deploy; conserva `webhookSecret`, los valores de `buildArgs` salen tapados (`•••`). Añade `pendingChanges`, `autoDeploy` (servicios git con auto-deploy: `{pollSeconds, checkedAt, okAt, error, failingSince, lastSeenSha}`), `webhook` (`{url, coveredByApp}`: URL del webhook manual con el dominio del panel y si ya lo cubre la GitHub App) y `deploy` (`ServiceDeployInfo`: `{strategy: 'overlap'\|'recreate', reason: 'elegida'\|'base_de_datos'\|'estado'\|'sin_trafico'\|'con_trafico', automatic, calledByOthers, stopGraceSeconds, stopGraceSource: 'servicio'\|'railway'\|'defecto'}`: estrategia efectiva y su motivo, si otro servicio lo llama por la red interna y la gracia de parada efectiva con su origen, calculada con el entorno resuelto; §2) |
 | PATCH | `/services/:id` | +access | edita `name`/`config` (recursos en caliente, en todas las réplicas); cada dominio **nuevo** registrable o con www llega con su pareja con o sin www salvo que esté en `config.dominiosSinPareja` (§5.5; la lista de renuncias se guarda limpia y, enviada sin `domains`, solo se filtra contra los actuales); los dominios **nuevos** pasan la misma comprobación que al crear (409), los que ya tenía el servicio se conservan; `domainsBase` opcional (lista de los dominios de los que parte quien edita): si no coincide con los actuales, unos `config.domains` iguales a la base se ignoran (se conservan los actuales) y unos distintos dan 409 («han cambiado mientras los editabas»); solo los nuevos pasan por el DNS automático, y solo con `domainsBase` (`dns`, §7.13, solo admin); la lista se guarda en el orden del dominio principal (§5.5), y un cambio solo de orden no cuenta como dominio nuevo (ni pide volver a desplegar si, ordenada, la lista queda igual); responde con `buildArgs` tapados, y un valor `•••` recibido conserva el build arg que ya había. `config` admite además `deployStrategy` (`'auto'`\|`'overlap'`\|`'recreate'`; `'auto'` lo deja sin fijar; se ignora en bases de datos), `stopGraceSeconds` (entero 0–600, también como cifras en texto; `null` o `""` lo dejan sin fijar; otro tipo da 400; en una base de datos, de 10 a 600: un valor menor da 400) y `stopCommand` (texto de hasta 1000 caracteres o `null`; vacío o `null` lo quita; se ignora en bases de datos; guardar uno nuevo exige el módulo «Terminal de comandos» y un workspace no suspendido, 403 si no, salvo a la administración, y queda en la auditoría como `service_stop_command` con los primeros 120 caracteres): ninguno pide volver a desplegar (la estrategia vale desde el siguiente despliegue y las paradas leen siempre la configuración actual). Al guardar `domains` o `port`, los demás servicios del proyecto cuyo entorno resuelto cambia (los que lo referencian con `${{<servicio>.PUBLIC_URL}}`, `INTERNAL_URL`…) quedan con cambios sin desplegar (`bumpConfigRev`) |
 | DELETE | `/services/:id?confirm=<nombre>` | +access | elimina el servicio con **todos sus datos** (§3.1), salvo los volúmenes que comparta con otro servicio del proyecto; `confirm` (nombre o slug), 503 y los dos 409 como en proyectos → `{ok, warnings, removed: {volumes[], images, backups}}` |

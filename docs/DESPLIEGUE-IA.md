@@ -424,6 +424,7 @@ curl -s "${AUTH[@]}" "${JSON[@]}" \
   "$BASE/api/projects/$PROJ/services"
 ```
 
+- Sin `domains`, `"autoDomain": true` le da `<nombre>.<dominio raíz>` (si el servidor tiene dominio raíz).
 - Página de inicio: `index.html`. Sin ella, si la raíz tiene una sola página, se usa esa.
 - `/contacto` sirve `contacto.html`. Para una aplicación de una sola página (rutas en el
   navegador), `"spa": true` al crearla o `PATCH {"config":{"staticSite":{"spa":true}}}`.
