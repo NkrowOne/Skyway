@@ -367,7 +367,7 @@ export default function ServiceDrawer({
   // El principal (el de PUBLIC_URL), no el primero guardado.
   const domain = service.type !== 'database' ? dominioPrincipal(service.config.domains, rootDomain) ?? undefined : undefined;
   const subtitle = webSubida
-    ? `Web estática · host interno: ${service.slug}`
+    ? 'Web estática'
     : service.type === 'git'
       ? `${esWebDeRepositorio(service) ? 'Web estática · ' : ''}${service.config.repoUrl.replace(/^https?:\/\/(www\.)?/, '')} · ${service.config.branch}`
       : service.type === 'image'

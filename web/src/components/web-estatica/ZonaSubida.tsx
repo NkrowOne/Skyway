@@ -16,7 +16,7 @@ export default function ZonaSubida({
   onArchivos,
   compacta,
   ocupada,
-  titulo = 'Arrastra aquí la carpeta de la web, sus archivos o un ZIP',
+  titulo = 'Sube o arrastra tus archivos',
   detalle,
 }: {
   onArchivos: (archivos: ArchivoParaSubir[]) => void;
@@ -34,7 +34,7 @@ export default function ZonaSubida({
 
   const entregar = (archivos: ArchivoParaSubir[]) => {
     if (archivos.length === 0) {
-      toast('No se ha encontrado ningún archivo para subir.', 'info');
+      toast('No se ha encontrado ningún archivo.', 'info');
       return;
     }
     onArchivos(archivos);
@@ -47,7 +47,7 @@ export default function ZonaSubida({
     try {
       entregar(await archivosDeArrastre(e.dataTransfer));
     } catch {
-      toast('No se han podido leer los archivos arrastrados. Utiliza «Elegir archivos» o «Elegir carpeta».', 'err');
+      toast('No se han podido leer los archivos. Utiliza «Elegir archivos».', 'err');
     }
   };
 

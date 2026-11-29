@@ -44,7 +44,7 @@ export default function AccesoWeb({
     onSuccess: (data) => {
       setClave(data.password);
       setConfirmar(null);
-      toast('Credenciales creadas. Copia la contraseña ahora: no se podrá volver a consultar.', 'ok');
+      toast('Credenciales creadas. Copia la contraseña.', 'ok');
       onChanged();
     },
     onError: (err: Error) => toast(err.message, 'err'),
@@ -55,7 +55,7 @@ export default function AccesoWeb({
     onSuccess: () => {
       setClave(null);
       setConfirmar(null);
-      toast('Credenciales retiradas.', 'ok');
+      toast('Credenciales eliminadas.', 'ok');
       onChanged();
     },
     onError: (err: Error) => toast(err.message, 'err'),
@@ -68,8 +68,7 @@ export default function AccesoWeb({
     return (
       <div className="flex flex-col gap-3">
         <p className="text-xs leading-relaxed text-sub">
-          Crea un usuario y una contraseña propios de esta web para subir su contenido sin cuenta en el panel: como una carpeta
-          de red (WebDAV) desde Windows, macOS o Linux, o con un ZIP desde un script. Solo dan acceso a los archivos de esta web.
+          Usuario y contraseña para subir archivos a esta web, sin acceso al panel.
         </p>
         <div>
           <Button size="sm" variant="secondary" loading={emitir.isPending} onClick={() => emitir.mutate()}>
@@ -91,54 +90,53 @@ export default function AccesoWeb({
         {clave ? (
           <Dato etiqueta="Contraseña" valor={clave} />
         ) : (
-          <Dato etiqueta="Contraseña" valor="••••••••••••" copiable={false} nota="No se puede consultar" />
+          <Dato etiqueta="Contraseña" valor="••••••••••••" copiable={false} nota="Oculta" />
         )}
       </div>
       {clave && (
         <p className="flex items-start gap-2 rounded-lg border border-warn/30 bg-warn/[.08] px-3 py-2 text-xs text-sub">
           <TriangleAlert size={13} className="mt-px shrink-0 text-warn" aria-hidden />
-          <span>Copia la contraseña ahora. Al salir de esta pestaña no se podrá volver a consultar; solo generar una nueva.</span>
+          <span>Copia la contraseña ahora. No se volverá a mostrar.</span>
         </p>
       )}
       {sinTls && (
         <p className="flex items-start gap-2 rounded-lg border border-warn/30 bg-warn/[.08] px-3 py-2 text-xs text-sub">
           <TriangleAlert size={13} className="mt-px shrink-0 text-warn" aria-hidden />
-          <span>
-            El panel no se está sirviendo por HTTPS: la contraseña viajaría sin cifrar y Windows rechaza la conexión. Configura
-            el dominio del panel antes de entregar estas credenciales.
-          </span>
+          <span>El panel no utiliza HTTPS. Configura su dominio antes de compartir estas credenciales.</span>
         </p>
       )}
 
       <div className="text-xs leading-relaxed text-sub">
         <p className="font-medium text-txt">Conectar como carpeta de red</p>
         <ul className="mt-1 list-disc space-y-0.5 pl-4">
-          <li>Windows: Explorador de archivos → «Este equipo» → «Conectar a unidad de red», con la dirección del servidor.</li>
-          <li>macOS: Finder → «Ir» → «Conectarse al servidor».</li>
-          <li>Linux: «Archivos» → «Otras ubicaciones», cambiando <span className="font-mono">https://</span> por <span className="font-mono">davs://</span>.</li>
-          <li>Cyberduck, WinSCP o rclone: conexión WebDAV (HTTPS) con los mismos datos.</li>
+          <li>Windows: Este equipo → Conectar a unidad de red.</li>
+          <li>macOS: Finder → Ir → Conectarse al servidor.</li>
+          <li>
+            Linux: Archivos → Otras ubicaciones, con <span className="font-mono">davs://</span>.
+          </li>
+          <li>Cyberduck o WinSCP: conexión WebDAV.</li>
         </ul>
-        <p className="mt-2">Los cambios se publican solos unos segundos después del último archivo.</p>
+        <p className="mt-2">Publicación automática tras cada cambio.</p>
       </div>
 
       <div className="text-xs text-sub">
-        <p className="font-medium text-txt">Publicar un ZIP desde un script</p>
+        <p className="font-medium text-txt">Subir un ZIP por comando</p>
         <div className="mt-1 flex items-start gap-2 rounded-lg border border-line bg-bg px-3 py-2">
           <code className="min-w-0 flex-1 break-all font-mono text-micro text-sub">{curl}</code>
           <CopyButton value={curl} title="Copiar comando" />
         </div>
-        <p className="mt-1 text-subtle">Sustituye el contenido de la web por el del ZIP y la publica.</p>
+        <p className="mt-1 text-subtle">Sustituye la web y la publica.</p>
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" variant="secondary" onClick={() => setConfirmar('renovar')}>
-          Generar contraseña nueva
+          Cambiar contraseña
         </Button>
         <Button size="sm" variant="ghost" onClick={() => setConfirmar('retirar')}>
-          Retirar credenciales
+          Eliminar credenciales
         </Button>
         <span className="ml-auto text-micro text-subtle">
-          {acceso.lastUsedAt ? `Último uso ${timeAgo(acceso.lastUsedAt)}` : 'Sin usar todavía'}
+          {acceso.lastUsedAt ? `Último uso ${timeAgo(acceso.lastUsedAt)}` : 'Sin uso'}
         </span>
       </div>
 
@@ -147,9 +145,9 @@ export default function AccesoWeb({
         onClose={() => setConfirmar(null)}
         onConfirm={() => emitir.mutate()}
         loading={emitir.isPending}
-        title="Generar una contraseña nueva"
-        message="La contraseña actual dejará de funcionar. Quien la utilice tendrá que actualizarla en su programa."
-        confirmLabel="Generar"
+        title="Cambiar contraseña"
+        message="La contraseña actual dejará de funcionar."
+        confirmLabel="Cambiar"
         confirmVariant="primary"
       />
       <ConfirmModal
@@ -157,9 +155,9 @@ export default function AccesoWeb({
         onClose={() => setConfirmar(null)}
         onConfirm={() => retirar.mutate()}
         loading={retirar.isPending}
-        title="Retirar las credenciales"
-        message="El usuario y la contraseña de la web dejarán de funcionar. El contenido y la web publicada no cambian."
-        confirmLabel="Retirar"
+        title="Eliminar credenciales"
+        message="El usuario y la contraseña dejarán de funcionar. La web no cambia."
+        confirmLabel="Eliminar"
       />
     </div>
   );

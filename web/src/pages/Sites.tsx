@@ -285,7 +285,7 @@ export default function SitesPage() {
           >
             Con dominio
           </Button>
-          <Button size="sm" onClick={() => setNuevaWeb(true)} title="Publicar páginas HTML sin servidor">
+          <Button size="sm" onClick={() => setNuevaWeb(true)} title="Nueva web estática">
             <Plus size={13} /> Nueva web
           </Button>
         </div>
@@ -382,7 +382,7 @@ export default function SitesPage() {
             <p className="max-w-sm text-sm text-sub">
               {proyectos.isError
                 ? `No se han podido cargar los proyectos: ${(proyectos.error as Error).message}`
-                : 'Una web pertenece a un proyecto. Crea primero un proyecto y vuelve para publicar la web.'}
+                : 'Crea primero un proyecto.'}
             </p>
             <Link to="/" className="text-xs font-semibold text-acc-soft hover:underline">
               Ir a proyectos →
@@ -391,7 +391,7 @@ export default function SitesPage() {
         ) : (
           <div className="flex flex-col gap-4">
             {listaProyectos.length > 1 && (
-              <Field label="Proyecto" hint="La web se crea como un servicio de este proyecto">
+              <Field label="Proyecto">
                 <select className="input" value={proyectoElegido} onChange={(e) => setProyectoNuevaWeb(e.target.value)}>
                   {listaProyectos.map((p) => (
                     <option key={p.id} value={p.id}>

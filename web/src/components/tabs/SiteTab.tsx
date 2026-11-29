@@ -177,7 +177,7 @@ export default function SiteTab({
   const publicar = useMutation({
     mutationFn: () => api.post<{ deployment: Deployment | null }>(`/services/${serviceId}/site/publish`),
     onSuccess: () => {
-      toast('Publicando la web…', 'ok');
+      toast('Publicando…', 'ok');
       onChanged();
       void refrescar();
     },
@@ -218,11 +218,7 @@ export default function SiteTab({
     setSubiendoZip(true);
     try {
       const res = await subirZip(serviceId, zip, reemplazar);
-      toast(
-        `ZIP extraído: ${res.files} ${res.files === 1 ? 'archivo' : 'archivos'} (${fmtBytes(res.bytes)})` +
-          (res.strippedRoot ? `, sin la carpeta «${res.strippedRoot}» que los contenía.` : '.'),
-        'ok',
-      );
+      toast(`ZIP subido: ${res.files} ${res.files === 1 ? 'archivo' : 'archivos'}.`, 'ok');
       publicar.mutate();
     } catch (err) {
       toast((err as Error).message, 'err');
@@ -272,7 +268,7 @@ export default function SiteTab({
       await guardarTexto(serviceId, editando.path, editando.texto);
       setEditando(null);
       if (yPublicar) publicar.mutate();
-      else toast('Archivo guardado. Publica la web para aplicar el cambio.', 'ok');
+      else toast('Archivo guardado.', 'ok');
       void refrescar();
     } catch (err) {
       toast((err as Error).message, 'err');
@@ -308,7 +304,6 @@ export default function SiteTab({
   // La última publicación falló y lo que hay aquí sigue sin estar en línea.
   const fallida = !publicando && site.pending && lastDeployment?.status === 'failed';
   const porcentaje = subida && subida.bytesTotal > 0 ? Math.round((subida.bytes / subida.bytesTotal) * 100) : 0;
-  const ocupado = Math.min(100, Math.round((site.bytes / site.limits.siteBytes) * 100));
 
   return (
     <div className="flex flex-col gap-3.5 p-4 sm:px-5">
@@ -338,38 +333,28 @@ export default function SiteTab({
           )}
           <span className="min-w-0 leading-snug text-sub">
             {publicando ? (
-              <>
-                <span className="font-semibold text-txt">Publicando la web.</span> La versión anterior sigue en línea hasta que la
-                nueva esté lista.
-              </>
+              <span className="font-semibold text-txt">Publicando…</span>
             ) : site.scheduled ? (
               <>
-                <span className="font-semibold text-txt">Cambios recibidos con las credenciales de la web.</span> Se publican solos
-                en unos segundos.
+                <span className="font-semibold text-txt">Cambios recibidos.</span> Publicación automática.
               </>
             ) : vacia && !site.published ? (
               <>
-                <span className="font-semibold text-txt">La web todavía no tiene contenido.</span> Sube sus archivos para publicarla.
+                <span className="font-semibold text-txt">Web sin contenido.</span> Sube tus archivos.
               </>
             ) : fallida ? (
               <>
-                <span className="font-semibold text-err">La última publicación ha fallado.</span>{' '}
-                {site.published ? 'Los visitantes siguen viendo la versión anterior.' : 'La web todavía no está en línea.'}{' '}
+                <span className="font-semibold text-err">La publicación ha fallado.</span>{' '}
                 <button type="button" onClick={onVerPublicaciones} className="font-medium text-txt underline underline-offset-2">
-                  Ver el registro
+                  Ver registro
                 </button>
               </>
             ) : site.pending ? (
-              <>
-                <span className="font-semibold text-txt">Hay cambios sin publicar.</span> Lo que ven los visitantes no cambia hasta
-                que se publique.
-              </>
+              <span className="font-semibold text-txt">Cambios sin publicar.</span>
             ) : (
-              <>
-                <span className="font-semibold text-txt">La web está publicada</span> con el contenido de esta pestaña.
-              </>
+              <span className="font-semibold text-txt">Web publicada.</span>
             )}
-            {!domain && site.published && ' Añade un dominio en Ajustes para que sea accesible desde fuera.'}
+            {!domain && site.published && ' Añade un dominio en Ajustes.'}
           </span>
         </span>
         <span className="flex shrink-0 flex-wrap items-center gap-2">
@@ -400,19 +385,15 @@ export default function SiteTab({
             />
           </div>
           <p className="mt-1.5 text-xs text-sub">
-            {subiendoZip ? 'Subiendo y extrayendo el ZIP…' : `Subiendo ${subida!.hechos} de ${subida!.total} archivos…`}
+            {subiendoZip ? 'Subiendo el ZIP…' : `Subiendo ${subida!.hechos} de ${subida!.total} archivos…`}
           </p>
         </div>
       ) : (
         <ZonaSubida
           compacta={!vacia}
           onArchivos={subir}
-          titulo={vacia ? undefined : dir ? `Arrastra archivos para subirlos a «${dir}»` : 'Arrastra archivos, una carpeta o un ZIP para subirlos'}
-          detalle={
-            vacia
-              ? 'Páginas HTML con sus estilos, imágenes y scripts. Al terminar la subida, la web se publica.'
-              : 'Al terminar la subida, la web se publica.'
-          }
+          titulo={dir ? `Sube o arrastra tus archivos a «${dir}»` : undefined}
+          detalle={vacia ? 'Carpeta, archivos HTML o ZIP. Publicación automática.' : 'Publicación automática.'}
         />
       )}
 
@@ -438,7 +419,7 @@ export default function SiteTab({
             <a
               href={`/api/services/${serviceId}/site/download`}
               className="press inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-subtle transition-colors hover:bg-surface2 hover:text-txt max-sm:p-2.5"
-              title="Descargar toda la web en un ZIP"
+              title="Descargar ZIP"
             >
               <Download size={12} aria-hidden /> ZIP
             </a>
@@ -501,8 +482,8 @@ export default function SiteTab({
                           target="_blank"
                           rel="noreferrer"
                           className="rounded-md p-1 text-subtle transition-colors hover:bg-bg hover:text-txt max-sm:p-2.5"
-                          title="Abrir en la web publicada"
-                          aria-label={`Abrir ${fila.name} en la web publicada`}
+                          title="Abrir"
+                          aria-label={`Abrir ${fila.name}`}
                         >
                           <ExternalLink size={13} />
                         </a>
@@ -558,16 +539,14 @@ export default function SiteTab({
             <p className="mt-2 flex items-start gap-2 rounded-lg border border-warn/30 bg-warn/[.08] px-3 py-2 text-xs text-sub">
               <TriangleAlert size={13} className="mt-px shrink-0 text-warn" aria-hidden />
               <span>
-                No hay <span className="font-mono">index.html</span> en la raíz: la dirección principal de la web no muestra ninguna
-                página. Cambia el nombre de la página de inicio a <span className="font-mono">index.html</span>; las demás siguen
-                disponibles por su nombre.
+                Falta <span className="font-mono">index.html</span>: la web no tiene página de inicio.
               </span>
             </p>
           )}
 
           <p className="mt-2 text-xs text-subtle">
             {site.files.length} {site.files.length === 1 ? 'archivo' : 'archivos'} · {fmtBytes(site.bytes)} de{' '}
-            {fmtBytes(site.limits.siteBytes)} ({ocupado} %) · hasta {fmtBytes(site.limits.fileBytes)} por archivo
+            {fmtBytes(site.limits.siteBytes)}
           </p>
         </div>
       )}
@@ -598,9 +577,7 @@ export default function SiteTab({
       <Modal open={!!zipPendiente} onClose={() => setZipPendiente(null)} title="Subir un ZIP">
         <div className="flex flex-col gap-4">
           <p className="text-sm text-sub">
-            {vacia
-              ? 'El contenido del ZIP será el contenido de la web.'
-              : 'Elige si el contenido del ZIP se añade a la web o la sustituye por completo.'}
+            {vacia ? 'Se publicará el contenido del ZIP.' : 'Elige cómo subir el ZIP.'}
           </p>
           <div className="flex flex-wrap justify-end gap-2">
             <Button variant="ghost" onClick={() => setZipPendiente(null)}>
@@ -611,7 +588,7 @@ export default function SiteTab({
                 Añadir a la web
               </Button>
             )}
-            <Button onClick={() => subirElZip(true)}>{vacia ? 'Subir y publicar' : 'Sustituir toda la web'}</Button>
+            <Button onClick={() => subirElZip(true)}>{vacia ? 'Subir y publicar' : 'Sustituir la web'}</Button>
           </div>
         </div>
       </Modal>
@@ -626,7 +603,7 @@ export default function SiteTab({
           }}
           className="flex flex-col gap-4"
         >
-          <Field label="Nombre" hint="Los enlaces de otras páginas a este archivo no se actualizan.">
+          <Field label="Nombre" hint="Los enlaces a este archivo no se actualizan.">
             <input
               className="input font-mono sm:text-xs"
               value={nombreNuevo}
@@ -689,8 +666,8 @@ export default function SiteTab({
         title={`Eliminar ${borrandoVisto?.dir ? 'carpeta' : 'archivo'}`}
         message={
           borrandoVisto?.dir
-            ? `Se eliminará la carpeta «${borrandoVisto.name}» y todo su contenido. La web publicada no cambia hasta que se publique de nuevo.`
-            : `Se eliminará «${borrandoVisto?.name ?? ''}». La web publicada no cambia hasta que se publique de nuevo.`
+            ? `Se eliminará la carpeta «${borrandoVisto.name}» y su contenido.`
+            : `Se eliminará «${borrandoVisto?.name ?? ''}».`
         }
       />
     </div>

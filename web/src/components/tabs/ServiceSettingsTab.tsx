@@ -516,7 +516,7 @@ export default function ServiceSettingsTab({
                     label="Constructor"
                     hint={
                       form.builder === 'static'
-                        ? 'La carpeta del repositorio se publica tal cual, sin compilar. El Dockerfile y los comandos no se utilizan.'
+                        ? 'Se publica la carpeta sin compilar.'
                         : 'Automático: Dockerfile si existe; en caso contrario, Nixpacks.'
                     }
                   >
@@ -558,8 +558,7 @@ export default function ServiceSettingsTab({
               </>
             ) : webSubida ? (
               <p className="rounded-lg border border-line bg-surface px-3 py-2.5 text-xs leading-relaxed text-sub">
-                Es una web estática: Skyway prepara su servidor web y no hay imagen, puerto ni comando que configurar. El
-                contenido, sus opciones y las credenciales para subirlo están en la pestaña «Web».
+                Web estática. El contenido y sus opciones están en la pestaña «Web».
               </p>
             ) : isImage ? (
               <>
@@ -596,7 +595,7 @@ export default function ServiceSettingsTab({
             icon={<ModuleLogo kind="html5" size={14} />}
             iconClass="text-txt"
             title="Opciones de la web"
-            description="Cómo se sirven las páginas publicadas desde el repositorio"
+            description="Direcciones y acceso"
           >
             <OpcionesWeb
               service={service}

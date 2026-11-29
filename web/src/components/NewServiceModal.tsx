@@ -364,9 +364,7 @@ export default function NewServiceModal({
             <LogoRow kinds={['html5']} size={24} />
             <div>
               <h3 className="text-sm font-medium">Web estática</h3>
-              <p className="mt-1 text-xs text-sub">
-                Páginas HTML sin servidor: arrastra la carpeta o un ZIP, o publícala desde GitHub
-              </p>
+              <p className="mt-1 text-xs text-sub">Páginas HTML. Sube tus archivos o conecta GitHub</p>
             </div>
           </button>
           <button

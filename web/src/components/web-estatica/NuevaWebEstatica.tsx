@@ -138,8 +138,7 @@ export default function NuevaWebEstatica({
           const res = await subirArchivos(id, archivos, setProgreso);
           if (res.fallos.length > 0) {
             toast(
-              `No se han podido subir ${res.fallos.length} de ${archivos.length} archivos (${res.fallos[0].path}: ${res.fallos[0].error}). ` +
-                'La web se ha creado: vuelve a subirlos desde la pestaña «Web».',
+              `No se han podido subir ${res.fallos.length} de ${archivos.length} archivos. Vuelve a subirlos en la pestaña «Web».`,
               'err',
             );
           }
@@ -147,7 +146,7 @@ export default function NuevaWebEstatica({
         setFase('publicando');
         await api.post(`/services/${id}/site/publish`);
       }
-      toast(archivos.length > 0 ? 'Web creada. Publicando…' : 'Web creada. Sube sus archivos desde la pestaña «Web».', 'ok');
+      toast(archivos.length > 0 ? 'Web creada. Publicando…' : 'Web creada. Sube tus archivos en la pestaña «Web».', 'ok');
       onCreated(id);
     } catch (err) {
       toast((err as Error).message, 'err');
@@ -228,7 +227,7 @@ export default function NuevaWebEstatica({
             <ZonaSubida
               onArchivos={elegir}
               ocupada={!!fase}
-              detalle="Páginas HTML con sus estilos, imágenes y scripts. También vale un único archivo HTML."
+              detalle="Carpeta, archivos HTML o ZIP."
             />
           ) : (
             <div className="rounded-xl border border-line bg-bg px-3.5 py-3">
@@ -242,7 +241,7 @@ export default function NuevaWebEstatica({
                   </p>
                   <p className="mt-0.5 text-xs text-sub">
                     {zip
-                      ? `Archivo ZIP · ${fmtBytes(bytes)}. Se extrae en el servidor.`
+                      ? `Archivo ZIP · ${fmtBytes(bytes)}`
                       : `${archivos.length} ${archivos.length === 1 ? 'archivo' : 'archivos'} · ${fmtBytes(bytes)}`}
                   </p>
                   {!zip && (
@@ -253,11 +252,7 @@ export default function NuevaWebEstatica({
                         <TriangleAlert size={13} className="mt-px shrink-0" aria-hidden />
                       )}
                       <span>
-                        {inicio === 'index.html' || inicio === 'index.htm'
-                          ? `Página de inicio: ${inicio}`
-                          : inicio
-                            ? `No hay index.html: «${inicio}» se servirá como página de inicio.`
-                            : 'No hay index.html en la raíz: la dirección principal no mostrará ninguna página. Las demás seguirán disponibles por su nombre.'}
+                        {inicio ? `Página de inicio: ${inicio}` : 'Falta index.html: la web no tendrá página de inicio.'}
                       </span>
                     </p>
                   )}
@@ -295,7 +290,7 @@ export default function NuevaWebEstatica({
       {origen === 'github' && (
         <>
           {hasSources ? (
-            <Field label="Cuenta de GitHub" hint="Selecciona el repositorio de la cuenta conectada; «URL manual» clona con el token global del servidor">
+            <Field label="Cuenta de GitHub">
               <GithubSourceSelect
                 sources={sources}
                 value={source}
@@ -309,7 +304,7 @@ export default function NuevaWebEstatica({
             </Field>
           ) : (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-line bg-bg px-3.5 py-3">
-              <p className="min-w-0 flex-1 text-xs text-sub">Sin una cuenta conectada solo es posible publicar repositorios públicos.</p>
+              <p className="min-w-0 flex-1 text-xs text-sub">Sin cuenta conectada: solo repositorios públicos.</p>
               {sources.appConfigured && (
                 <Button
                   type="button"
@@ -325,7 +320,7 @@ export default function NuevaWebEstatica({
             </div>
           )}
           {source.kind !== 'none' ? (
-            <Field label="Repositorio" hint={selectedRepo ? undefined : 'Selecciona un repositorio de la cuenta conectada'}>
+            <Field label="Repositorio" hint={selectedRepo ? undefined : 'Selecciona un repositorio.'}>
               <GithubRepoPicker
                 source={source}
                 selected={selectedRepo}
@@ -337,7 +332,7 @@ export default function NuevaWebEstatica({
               />
             </Field>
           ) : (
-            <Field label="Repositorio" hint="URL completa o formato abreviado owner/repo.">
+            <Field label="Repositorio" hint="URL o usuario/repositorio.">
               <input
                 className="input font-mono"
                 placeholder="https://github.com/usuario/mi-web"
@@ -366,7 +361,7 @@ export default function NuevaWebEstatica({
                 <input className="input" value={branch} onChange={(e) => setBranch(e.target.value)} />
               )}
             </Field>
-            <Field label="Carpeta que se publica" hint="Vacío: la raíz del repositorio. Por ejemplo, public o docs">
+            <Field label="Carpeta" hint="Opcional. Por ejemplo, public.">
               <input
                 className="input font-mono"
                 placeholder="."
@@ -380,23 +375,19 @@ export default function NuevaWebEstatica({
           </div>
           <label className="flex items-start gap-2.5 text-xs text-sub">
             <input type="checkbox" className="mt-0.5" checked={spa} onChange={(e) => setSpa(e.target.checked)} />
-            <span>
-              Es una aplicación de una sola página: las rutas que no existan sirven <span className="font-mono">index.html</span>.
-            </span>
+            <span>Aplicación de una sola página (React, Vue, Angular).</span>
           </label>
           <p className="text-xs text-subtle">
-            La carpeta se publica tal cual, sin compilar, y cada push a <span className="font-mono">{branch || 'main'}</span> la vuelve a
-            publicar. Si la web necesita compilarse (por ejemplo, con <span className="font-mono">npm run build</span>), crea un
-            servicio de «Repositorio de GitHub».
+            Publicación automática en cada push a <span className="font-mono">{branch || 'main'}</span>. Sin compilación.
           </p>
         </>
       )}
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <Field label="Nombre" hint={origen === 'github' ? 'Vacío: el del repositorio' : undefined}>
+        <Field label="Nombre">
           <input
             className="input"
-            placeholder={origen === 'github' ? 'Se deduce del repositorio' : 'Mi web'}
+            placeholder={origen === 'github' ? 'Nombre del repositorio' : 'Mi web'}
             value={name}
             onChange={(e) => setName(e.target.value)}
             maxLength={60}
@@ -407,10 +398,10 @@ export default function NuevaWebEstatica({
           hint={
             sugerido && !domain.trim() ? (
               <button type="button" className="text-acc-soft hover:underline" onClick={() => setDomain(sugerido)}>
-                Utilizar {sugerido}
+                Usar {sugerido}
               </button>
             ) : (
-              'Puede añadirse más adelante en Ajustes. Sin dominio, la web no es accesible desde fuera.'
+              'Puedes añadirlo después en Ajustes.'
             )
           }
         >

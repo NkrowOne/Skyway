@@ -30,7 +30,7 @@ export default function OpcionesWeb({
     mutationFn: (staticSite: Record<string, unknown>) =>
       api.patch<{ service: Service; needsRedeploy: boolean }>(`/services/${service.id}`, { config: { staticSite } }),
     onSuccess: (data) => {
-      if (data.needsRedeploy) toast('Opciones guardadas. Se aplican al publicar la web.', 'ok');
+      if (data.needsRedeploy) toast('Opciones guardadas. Publica la web para aplicarlas.', 'ok');
       setEditandoClave(false);
       setClave('');
       onSaved();
@@ -63,10 +63,7 @@ export default function OpcionesWeb({
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
           <p className="text-sm font-medium text-txt">Aplicación de una sola página</p>
-          <p className="mt-0.5 text-xs text-sub">
-            Las direcciones que no corresponden a un archivo muestran la página de inicio. Actívalo si la web gestiona sus
-            propias rutas (React, Vue, Angular…).
-          </p>
+          <p className="mt-0.5 text-xs text-sub">Para webs hechas con React, Vue o Angular.</p>
         </div>
         <Toggle
           label="Aplicación de una sola página"
@@ -84,9 +81,7 @@ export default function OpcionesWeb({
           <div className="min-w-0 flex-1">
             <p className="text-sm font-medium text-txt">Protección con contraseña</p>
             <p className="mt-0.5 text-xs text-sub">
-              {protegida
-                ? `La web pide usuario y contraseña a quien la visita. Usuario: ${opciones.auth!.user}`
-                : 'La web es pública. Con protección, el navegador pide un usuario y una contraseña antes de mostrarla.'}
+              {protegida ? `Usuario: ${opciones.auth!.user}` : 'Pide usuario y contraseña para ver la web.'}
             </p>
           </div>
           {!editandoClave && (

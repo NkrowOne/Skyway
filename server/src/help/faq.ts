@@ -54,11 +54,13 @@ export const FAQ: FaqEntry[] = [
     category: 'primeros-pasos',
     question: '¿Cómo publico una web que solo tiene páginas HTML, sin servidor?',
     answer:
-      'En **Nuevo servicio → Web estática** (o **Sitios web → Nueva web**), arrastra la carpeta de la web, sus archivos o un ZIP. Skyway prepara el servidor web y la publica: no hace falta Dockerfile, puerto ni comando de arranque. También vale un único archivo HTML.\n\n' +
-      'La página de inicio es `index.html`; si no existe y la raíz solo tiene una página, se utiliza esa. Añade un **dominio** al crearla o después, en Ajustes, para que sea accesible desde fuera.\n\n' +
-      'El contenido se gestiona en la pestaña **Web** del servicio: subir más archivos, editar una página, cambiar nombres, eliminar o descargarlo todo en un ZIP. Al subir archivos la web se publica al terminar; los demás cambios quedan «sin publicar» hasta pulsar **Publicar**. Cada publicación aparece en **Publicaciones** y se puede volver a una anterior.\n\n' +
-      'Si la web está en GitHub, elige **Repositorio de GitHub** dentro de Web estática: se publica la carpeta indicada tal cual, sin compilar, en cada push. Si necesita compilarse (por ejemplo, con `npm run build`), crea un servicio de Repositorio de GitHub.\n\n' +
-      'En **Opciones de la web** se activan las direcciones sin extensión (`/contacto` muestra `contacto.html`), el modo de aplicación de una sola página y la **protección con contraseña**.',
+      'En **Nuevo servicio → Web estática** (o **Sitios web → Nueva web**), sube o arrastra tus archivos: una carpeta, archivos HTML o un ZIP. Pulsa **Crear y publicar**.\n\n' +
+      '- **Página de inicio**: `index.html`.\n' +
+      '- **Dominio**: al crear la web o después, en Ajustes.\n' +
+      '- **Cambios**: en la pestaña **Web**. Subir archivos publica la web; editar, cambiar nombres o eliminar requiere pulsar **Publicar**.\n' +
+      '- **Versiones**: en **Publicaciones** puedes volver a una anterior.\n' +
+      '- **GitHub**: elige **Repositorio de GitHub** dentro de Web estática. Publicación automática en cada push, sin compilación.\n' +
+      '- **Opciones de la web**: direcciones sin extensión, aplicación de una sola página y **protección con contraseña**.',
     keywords: ['web estatica', 'html', 'pagina', 'paginas', 'hosting', 'sin servidor', 'subir web', 'subir archivos', 'zip', 'carpeta', 'landing', 'index.html', 'estatico', 'documento', 'publicar web', 'contraseña web', 'proteger web'],
   },
   {
@@ -66,14 +68,14 @@ export const FAQ: FaqEntry[] = [
     category: 'primeros-pasos',
     question: '¿Puedo dar acceso a alguien para subir una web sin darle cuenta en el panel?',
     answer:
-      'Sí. En la pestaña **Web** del servicio, **Acceso con credenciales → Crear credenciales** genera un usuario y una contraseña propios de esa web. Solo dan acceso a sus archivos: no sirven para entrar en el panel ni para ver otros servicios. La contraseña se muestra una sola vez.\n\n' +
-      'Con esos datos, la web se abre como una **carpeta de red (WebDAV)** con la dirección del servidor que indica el panel:\n\n' +
+      'Sí. En la pestaña **Web**, **Acceso con credenciales → Crear credenciales**. El usuario y la contraseña solo dan acceso a los archivos de esa web. La contraseña se muestra una sola vez.\n\n' +
+      'Con esos datos, la web se abre como una **carpeta de red (WebDAV)**:\n\n' +
       '- **Windows**: Explorador de archivos → Este equipo → Conectar a unidad de red.\n' +
       '- **macOS**: Finder → Ir → Conectarse al servidor.\n' +
       '- **Linux**: Archivos → Otras ubicaciones, con `davs://` en lugar de `https://`.\n' +
       '- **Cyberduck, WinSCP o rclone**: conexión WebDAV (HTTPS).\n\n' +
-      'Los cambios se publican solos unos segundos después del último archivo. Para publicar desde un script o una integración continua, el panel muestra un comando `curl` que envía un ZIP con las mismas credenciales.\n\n' +
-      'Si la contraseña se pierde, **Generar contraseña nueva** invalida la anterior y conserva el usuario; **Retirar credenciales** corta el acceso sin tocar la web publicada.',
+      'Publicación automática tras cada cambio. El panel muestra también un comando `curl` para subir un ZIP.\n\n' +
+      '**Cambiar contraseña** invalida la anterior. **Eliminar credenciales** retira el acceso; la web no cambia.',
     keywords: ['credenciales', 'ftp', 'sftp', 'webdav', 'usuario y contraseña', 'acceso cliente', 'carpeta de red', 'unidad de red', 'filezilla', 'cyberduck', 'winscp', 'rclone', 'subir web', 'hosting', 'curl', 'zip'],
   },
   {
