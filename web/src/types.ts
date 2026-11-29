@@ -726,14 +726,58 @@ export interface WorkspaceAlert {
   explanation: string | null;
 }
 
+/** Opciones de una web estática (`staticSite`). La API nunca devuelve la contraseña ni su hash. */
+export interface StaticSiteOptions {
+  /** Aplicación de una sola página: una ruta que no existe sirve la página de inicio. */
+  spa?: boolean;
+  /** `/contacto` sirve `contacto.html`. Ausente = activado. */
+  cleanUrls?: boolean;
+  /** Protección por contraseña: solo se informa del usuario. */
+  auth?: { user: string } | null;
+}
+
+/** Archivo de una web estática subida a Skyway. */
+export interface SiteFile {
+  /** Ruta relativa a la raíz de la web, con `/`. */
+  path: string;
+  size: number;
+  mtime: number;
+}
+
+/** Estado del contenido de una web estática (`GET /services/:id/site`). */
+export interface SiteState {
+  files: SiteFile[];
+  /** Carpetas, también las vacías. */
+  dirs: string[];
+  bytes: number;
+  /** Página que se sirve en la raíz, o null si no hay ninguna. */
+  index: string | null;
+  /** El contenido o las opciones no son los que están publicados. */
+  pending: boolean;
+  /** Tiene alguna publicación correcta. */
+  published: boolean;
+  /** Hay cambios hechos con credenciales que se publican solos en unos segundos. */
+  scheduled: boolean;
+  limits: { siteBytes: number; fileBytes: number; zipBytes: number; files: number };
+  /** Credenciales propias de la web, si las tiene (la contraseña no se puede consultar). */
+  access: { username: string; createdAt: number; lastUsedAt: number | null } | null;
+  endpoints: { dav: string; deploy: string };
+}
+
 export interface GitConfig {
   repoUrl: string;
   branch: string;
   connectorId?: string | null;
   rootDir?: string;
   dockerfilePath?: string;
-  /** Constructor elegido a mano; ausente = lo decide Skyway. */
-  builder?: 'auto' | 'dockerfile' | 'nixpacks';
+  /** Constructor elegido a mano; ausente = lo decide Skyway. `static` publica la carpeta como web estática. */
+  builder?: 'auto' | 'dockerfile' | 'nixpacks' | 'static';
+  /**
+   * Opciones de una web estática: en un servicio de imagen, su presencia lo
+   * marca como web subida a Skyway; en uno de repositorio, valen con el
+   * constructor `static`.
+   */
+  staticSite?: StaticSiteOptions;
   startCmd?: string;
   port: number;
   buildArgs?: Record<string, string>;
@@ -1244,6 +1288,8 @@ export interface WebsiteEntry {
   name: string;
   type: 'git' | 'image';
   image?: string;
+  /** Web estática: subida a Skyway (`upload`) o publicada desde un repositorio (`git`). */
+  static?: 'upload' | 'git';
   repoUrl?: string;
   projectId: string;
   projectName: string;

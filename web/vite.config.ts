@@ -22,6 +22,11 @@ export default defineConfig({
         target: 'http://localhost:4000',
         changeOrigin: false,
       },
+      // WebDAV de las webs estáticas: no es una pantalla del panel.
+      '/dav': {
+        target: 'http://localhost:4000',
+        changeOrigin: false,
+      },
     },
   },
   build: {

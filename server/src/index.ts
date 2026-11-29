@@ -16,10 +16,13 @@ import { closeAllSse } from './sse';
 import { startScheduler, stopScheduler } from './scheduler';
 import { startAutoDeploy, stopAutoDeploy } from './autodeploy';
 import { migrarVinculosACuentas } from './mailwaycuentas';
+import { limpiarTemporales } from './sitios';
 
 async function main(): Promise<void> {
   ensureDataDirs();
   initDb();
+  // Subidas de webs estáticas que cortó el apagado anterior.
+  limpiarTemporales();
 
   const stale = markStaleDeploymentsFailed();
   const app = buildApp();

@@ -27,6 +27,8 @@ import {
   useGithubSources,
 } from '../GithubSource';
 import { ModuleLogo, moduleKind } from '../ModuleIcon';
+import { esWebDeRepositorio, esWebSubida } from '../../webEstatica';
+import OpcionesWeb from '../web-estatica/OpcionesWeb';
 import { Button, ConfirmModal, CopyButton, EditorBar, Field, useFlash, useToast } from '../ui';
 
 /** Card de sección: el icono anota el título a escala de texto, sin caja. */
@@ -88,7 +90,7 @@ interface FormState {
   branch: string;
   rootDir: string;
   dockerfilePath: string;
-  builder: 'auto' | 'dockerfile' | 'nixpacks';
+  builder: 'auto' | 'dockerfile' | 'nixpacks' | 'static';
   startCmd: string;
   buildCmd: string;
   port: string;
@@ -216,6 +218,8 @@ export default function ServiceSettingsTab({
   const isAdmin = me.data?.user?.role === 'admin';
   const isGit = service.type === 'git';
   const isImage = service.type === 'image';
+  // Web estática subida a Skyway: un servicio de imagen sin nada de imagen que editar.
+  const webSubida = esWebSubida(service);
   const isDb = service.type === 'database';
   const hasDomains = isGit || isImage;
   const cfg = service.config;
@@ -447,7 +451,7 @@ export default function ServiceSettingsTab({
           icon={<ModuleLogo kind={moduleKind(service)} size={14} />}
           iconClass="text-txt"
           title="General"
-          description="Origen, compilación y arranque del servicio"
+          description={webSubida ? 'Nombre de la web' : 'Origen, compilación y arranque del servicio'}
         >
           <div className="flex flex-col gap-3">
             <Field label="Nombre">
@@ -508,11 +512,19 @@ export default function ServiceSettingsTab({
                       <input className="input" placeholder="Dockerfile" value={form.dockerfilePath} onChange={(e) => set('dockerfilePath', e.target.value)} />
                     </Field>
                   </div>
-                  <Field label="Constructor" hint="Automático: Dockerfile si existe; en caso contrario, Nixpacks.">
+                  <Field
+                    label="Constructor"
+                    hint={
+                      form.builder === 'static'
+                        ? 'La carpeta del repositorio se publica tal cual, sin compilar. El Dockerfile y los comandos no se utilizan.'
+                        : 'Automático: Dockerfile si existe; en caso contrario, Nixpacks.'
+                    }
+                  >
                     <select className="input" value={form.builder} onChange={(e) => set('builder', e.target.value as FormState['builder'])}>
                       <option value="auto">Automático (recomendado)</option>
                       <option value="dockerfile">Dockerfile del repositorio</option>
                       <option value="nixpacks">Nixpacks</option>
+                      <option value="static">Web estática (sin compilar)</option>
                     </select>
                   </Field>
                   <Field label="Comando de arranque" hint="Opcional. Sobrescribe el CMD de la imagen.">
@@ -544,6 +556,11 @@ export default function ServiceSettingsTab({
                   </Field>
                 </Avanzado>
               </>
+            ) : webSubida ? (
+              <p className="rounded-lg border border-line bg-surface px-3 py-2.5 text-xs leading-relaxed text-sub">
+                Es una web estática: Skyway prepara su servidor web y no hay imagen, puerto ni comando que configurar. El
+                contenido, sus opciones y las credenciales para subirlo están en la pestaña «Web».
+              </p>
             ) : isImage ? (
               <>
                 <Field label="Imagen" hint="Al cambiarla es necesario volver a desplegar">
@@ -573,6 +590,23 @@ export default function ServiceSettingsTab({
             )}
           </div>
         </SectionCard>
+
+        {esWebDeRepositorio(service) && (
+          <SectionCard
+            icon={<ModuleLogo kind="html5" size={14} />}
+            iconClass="text-txt"
+            title="Opciones de la web"
+            description="Cómo se sirven las páginas publicadas desde el repositorio"
+          >
+            <OpcionesWeb
+              service={service}
+              onSaved={() => {
+                onChanged();
+                onNeedsRedeploy?.();
+              }}
+            />
+          </SectionCard>
+        )}
 
         {isGit && (
           <SectionCard icon={<ModuleLogo kind="github" size={14} />} iconClass="text-txt" title="Despliegue automático">
@@ -800,7 +834,7 @@ export default function ServiceSettingsTab({
           </label>
         </SectionCard>
 
-        {!isDb && (
+        {!isDb && !webSubida && (
           <SectionCard
             icon={<HardDrive size={14} />}
             iconClass="text-warn"

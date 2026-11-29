@@ -2,6 +2,7 @@ import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { assertProjectAccess, requireAuth } from '../auth';
 import { audit } from '../audit';
+import { esWebSubida } from '../webestatica';
 import {
   deploymentSummary,
   getDeployment,
@@ -46,7 +47,7 @@ export async function deploymentRoutes(app: FastifyInstance): Promise<void> {
     const deployments = listDeployments(id, 25);
     const service = getService(id);
     const project = service ? getProject(service.project_id) : undefined;
-    if (!service || !project || service.type !== 'git' || !(await dockerAvailable())) return { deployments };
+    if (!service || !project || (service.type !== 'git' && !esWebSubida(service)) || !(await dockerAvailable())) return { deployments };
     let tags: Set<string>;
     try {
       // Una sola consulta al daemon por el repositorio de imágenes del servicio.
@@ -96,8 +97,8 @@ export async function deploymentRoutes(app: FastifyInstance): Promise<void> {
     }
     const service = getService(deployment.service_id);
     if (!service) return reply.code(404).send({ error: 'Servicio no encontrado' });
-    if (service.type !== 'git') {
-      return reply.code(400).send({ error: 'Solo los servicios de repositorio admiten volver a una versión anterior (los de imagen fija se vuelven a desplegar directamente)' });
+    if (service.type !== 'git' && !esWebSubida(service)) {
+      return reply.code(400).send({ error: 'Solo los servicios de repositorio y las webs estáticas admiten volver a una versión anterior (los de imagen fija se vuelven a desplegar directamente)' });
     }
     // Sin la imagen el despliegue fallaría (y lanzaría una alerta de despliegue
     // fallido en pleno incidente): se rechaza antes de crear nada. Si Docker no

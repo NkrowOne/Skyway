@@ -1,11 +1,12 @@
-import { memo, useMemo, useState } from 'react';
+import { lazy, memo, Suspense, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowUpRight, BellRing, ExternalLink, Folder, Globe, Lock, RefreshCw, Rocket, Search, Unlock } from 'lucide-react';
+import { ArrowUpRight, BellRing, ExternalLink, Folder, Globe, Lock, Plus, RefreshCw, Rocket, Search, Unlock } from 'lucide-react';
 import { api } from '../api';
 import { ModuleChip, moduleKind } from '../components/ModuleIcon';
-import { Button, Chip, ConfirmModal, Skeleton, StatusBadge, useToast } from '../components/ui';
-import { WebsiteEntry } from '../types';
+import { Button, Chip, ConfirmModal, Field, Modal, Skeleton, StatusBadge, useToast } from '../components/ui';
+import { useLatch } from '../hooks';
+import { Project, WebsiteEntry } from '../types';
 import {
   avisoReinicio,
   cx,
@@ -18,6 +19,9 @@ import {
   STATE_TONE,
   timeAgo,
 } from '../utils';
+
+// El alta de una web estática (con el selector de repositorios de GitHub) solo se descarga al abrirla.
+const NuevaWebEstatica = lazy(() => import('../components/web-estatica/NuevaWebEstatica'));
 
 /**
  * Botón-icono de la tarjeta. En escritorio es discreto (p-1.5); en táctil crece
@@ -64,7 +68,11 @@ const SiteCard = memo(function SiteCard({
       <div className="flex items-start justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2.5">
           <button onClick={() => navigate(`/projects/${site.projectId}?s=${site.id}`)} className="shrink-0" title="Abrir el servicio">
-            <ModuleChip kind={moduleKind({ type: site.type, config: { image: site.image } as any })} size={34} radius={9} />
+            <ModuleChip
+              kind={moduleKind({ type: site.type, config: { image: site.image, staticSite: site.static === 'upload' ? {} : undefined } as any })}
+              size={34}
+              radius={9}
+            />
           </button>
           <div className="min-w-0">
             <button
@@ -161,6 +169,21 @@ export default function SitesPage() {
   const [onlyDomains, setOnlyDomains] = useState(false);
   const toast = useToast();
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
+
+  // Alta de una web estática sin pasar antes por un proyecto: se elige aquí.
+  const [nuevaWeb, setNuevaWeb] = useState(false);
+  const nuevaWebMontada = useLatch(nuevaWeb);
+  const [proyectoNuevaWeb, setProyectoNuevaWeb] = useState('');
+  const [nuevaWebConDatos, setNuevaWebConDatos] = useState(false);
+  const proyectos = useQuery({
+    queryKey: ['projects'],
+    queryFn: () => api.get<{ projects: Project[] }>('/projects'),
+    staleTime: 30_000,
+    enabled: nuevaWeb,
+  });
+  const listaProyectos = proyectos.data?.projects ?? EMPTY_LIST;
+  const proyectoElegido = proyectoNuevaWeb || listaProyectos[0]?.id || '';
 
   const sites = useQuery({
     queryKey: ['websites'],
@@ -262,6 +285,9 @@ export default function SitesPage() {
           >
             Con dominio
           </Button>
+          <Button size="sm" onClick={() => setNuevaWeb(true)} title="Publicar páginas HTML sin servidor">
+            <Plus size={13} /> Nueva web
+          </Button>
         </div>
       </div>
 
@@ -338,6 +364,64 @@ export default function SitesPage() {
           />
         ))}
       </div>
+
+      <Modal
+        open={nuevaWeb}
+        onClose={() => {
+          setNuevaWeb(false);
+          setNuevaWebConDatos(false);
+        }}
+        title="Nueva web estática"
+        wide
+        dirty={nuevaWebConDatos}
+      >
+        {proyectos.isLoading ? (
+          <Skeleton className="h-40 w-full rounded-xl" />
+        ) : listaProyectos.length === 0 ? (
+          <div className="flex flex-col items-center gap-3 py-8 text-center">
+            <p className="max-w-sm text-sm text-sub">
+              {proyectos.isError
+                ? `No se han podido cargar los proyectos: ${(proyectos.error as Error).message}`
+                : 'Una web pertenece a un proyecto. Crea primero un proyecto y vuelve para publicar la web.'}
+            </p>
+            <Link to="/" className="text-xs font-semibold text-acc-soft hover:underline">
+              Ir a proyectos →
+            </Link>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-4">
+            {listaProyectos.length > 1 && (
+              <Field label="Proyecto" hint="La web se crea como un servicio de este proyecto">
+                <select className="input" value={proyectoElegido} onChange={(e) => setProyectoNuevaWeb(e.target.value)}>
+                  {listaProyectos.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                      {p.client ? ` · ${p.client}` : ''}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            )}
+            {nuevaWebMontada && proyectoElegido && (
+              <Suspense fallback={<Skeleton className="h-40 w-full rounded-xl" />}>
+                {/* La clave remonta el formulario al cambiar de proyecto: las cuentas de GitHub son las suyas. */}
+                <NuevaWebEstatica
+                  key={proyectoElegido}
+                  projectId={proyectoElegido}
+                  activo={nuevaWeb}
+                  onDirty={setNuevaWebConDatos}
+                  onCreated={(serviceId) => {
+                    setNuevaWeb(false);
+                    setNuevaWebConDatos(false);
+                    queryClient.invalidateQueries({ queryKey: ['websites'] });
+                    navigate(`/projects/${proyectoElegido}?s=${serviceId}`);
+                  }}
+                />
+              </Suspense>
+            )}
+          </div>
+        )}
+      </Modal>
 
       <ConfirmModal
         open={confirmRestart !== null}

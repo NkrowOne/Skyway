@@ -35,6 +35,7 @@ const LOGOS = {
   supabase: 'siSupabase',
   kong: 'siKong',
   metabase: 'siMetabase',
+  html5: 'siHtml5',
 };
 
 const dir = new URL('../src/assets/icons/', import.meta.url);

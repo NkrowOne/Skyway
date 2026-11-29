@@ -2,7 +2,9 @@ import { spawn } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { insideDir } from '../paths';
-import { lineSplitter } from '../util';
+import { StaticSiteOptions } from '../types';
+import { fmtBytesEs, lineSplitter } from '../util';
+import { ContextoWeb, imagenServidorWeb, pareceWebEstatica, prepararContexto } from '../webestatica';
 
 export type LogFn = (line: string) => void;
 
@@ -280,12 +282,20 @@ export interface BuildOpts {
    */
   builder?: string | null;
   /**
-   * Constructor elegido a mano en los ajustes del servicio ('dockerfile' o
-   * 'nixpacks'). Manda sobre todo lo demás: sobre el fichero del repositorio y
-   * sobre la regla de no tocarle el constructor a un servicio que ya va. Es una
-   * decisión de quien administra Skyway, no una inferencia.
+   * Constructor elegido a mano en los ajustes del servicio ('dockerfile',
+   * 'nixpacks' o 'static'). Manda sobre todo lo demás: sobre el fichero del
+   * repositorio y sobre la regla de no tocarle el constructor a un servicio que
+   * ya va. Es una decisión de quien administra Skyway, no una inferencia.
    */
   serviceBuilder?: string | null;
+  /** Opciones de la web cuando se publica como web estática. */
+  staticSite?: StaticSiteOptions | null;
+  /**
+   * El servicio nunca ha desplegado bien. Solo entonces Skyway puede decidir
+   * por su cuenta publicar el repositorio como web estática: a uno que ya
+   * funciona con Nixpacks no se le cambia el constructor.
+   */
+  nuncaDesplegado?: boolean;
   /** Variables para Nixpacks (NIXPACKS_BUILD_CMD y compañía). */
   nixpacksEnv?: Record<string, string>;
   onSpawn?: (p: any) => void;
@@ -367,7 +377,52 @@ function declaredArgs(dockerfile: string): Set<string> {
 }
 
 /**
+ * Construye la imagen de una web estática: nginx con una copia de `origen`
+ * (ver `webestatica.ts`). El contexto se prepara en `ctxDir`, que se borra al
+ * terminar. No hay nada que compilar: son dos capas sobre la imagen de nginx.
+ */
+export async function buildStaticImage(
+  opts: {
+    origen: string;
+    ctxDir: string;
+    imageTag: string;
+    opciones: StaticSiteOptions | null | undefined;
+    onSpawn?: (p: any) => void;
+  },
+  log: LogFn,
+): Promise<ContextoWeb> {
+  try {
+    const ctx = await prepararContexto({ origen: opts.origen, destino: opts.ctxDir, opciones: opts.opciones });
+    log(
+      ctx.vacia
+        ? 'La web todavía no tiene archivos: se publica la página «Web en preparación».'
+        : `Web estática: ${ctx.files} ${ctx.files === 1 ? 'archivo' : 'archivos'} (${fmtBytesEs(ctx.bytes)}).` +
+            (ctx.indice ? ` Página de inicio: ${ctx.indice}.` : ''),
+    );
+    for (const aviso of ctx.avisos) log(`ℹ ${aviso}`);
+    if (opts.opciones?.auth) log('La web está protegida con usuario y contraseña.');
+    log(`Construyendo la imagen de la web sobre ${imagenServidorWeb()}...`);
+    const buildkit = await buildxAvailable();
+    await spawnLogged(
+      'docker',
+      ['build', '-t', opts.imageTag, opts.ctxDir],
+      { env: { DOCKER_BUILDKIT: buildkit ? '1' : '0' }, onSpawn: opts.onSpawn, timeoutMs: BUILD_TIMEOUT_MS },
+      log,
+    );
+    return ctx;
+  } finally {
+    try {
+      await fs.promises.rm(opts.ctxDir, { recursive: true, force: true });
+    } catch (err: any) {
+      log(`⚠ No se pudo borrar el directorio de trabajo ${opts.ctxDir}: ${err?.message || err}`);
+    }
+  }
+}
+
+/**
  * Construye la imagen: Dockerfile si existe; si no, Nixpacks (como Railway).
+ * Con el constructor `static`, la carpeta se publica tal cual como web
+ * estática.
  *
  * Devuelve las variables del SERVICIO que de verdad han entrado en el build.
  * Cuáles son depende del constructor —los `ARG` que declare el Dockerfile, o el
@@ -375,7 +430,10 @@ function declaredArgs(dockerfile: string): Set<string> {
  * repetir aquí esa lógica. Sirve para no reutilizar después una imagen que lleva
  * horneado el valor viejo de alguna de ellas.
  */
-export async function buildImage(opts: BuildOpts, log: LogFn): Promise<{ varsDelBuild: Record<string, string> }> {
+export async function buildImage(
+  opts: BuildOpts,
+  log: LogFn,
+): Promise<{ varsDelBuild: Record<string, string>; builderUsado?: 'static' }> {
   const context = path.resolve(opts.repoDir, opts.rootDir || '.');
   if (!insideDir(opts.repoDir, context)) {
     throw new Error('rootDir fuera del repositorio');
@@ -403,7 +461,9 @@ export async function buildImage(opts: BuildOpts, log: LogFn): Promise<{ varsDel
   // qué quiere construir, y caer a Nixpacks sin decirlo entrega una imagen que
   // no es la que se pidió (y encima parecería que el ajuste no hace nada).
   const dockerfilePedido = !!opts.dockerfilePath && opts.dockerfilePath !== 'Dockerfile';
-  if (dockerfilePedido && !hayDockerfile) {
+  // Con el constructor de web estática el Dockerfile no se usa: que falte no es un error.
+  const esEstatica = (opts.serviceBuilder || '').toLowerCase() === 'static';
+  if (dockerfilePedido && !hayDockerfile && !esEstatica) {
     throw new Error(
       `No existe el Dockerfile indicado (${path.relative(opts.repoDir, dockerfile)}). Corrige la ruta en los ajustes ` +
         'del servicio, en railway.json o en RAILWAY_DOCKERFILE_PATH.',
@@ -416,6 +476,19 @@ export async function buildImage(opts: BuildOpts, log: LogFn): Promise<{ varsDel
   // Así un mismo repo sirve para Docker y para Railway y es Skyway quien decide
   // con cuál se construye, sin tener que tocar el repositorio.
   const elegido = (opts.serviceBuilder || '').toLowerCase();
+  // Web estática: no hay Dockerfile que leer ni comando que inferir. El contexto
+  // se prepara junto al clon (fuera de él: el clon es lo que se copia).
+  const publicarEstatica = async () => {
+    await buildStaticImage(
+      { origen: context, ctxDir: `${path.resolve(opts.repoDir)}-web`, imageTag: opts.imageTag, opciones: opts.staticSite, onSpawn: opts.onSpawn },
+      log,
+    );
+    return { varsDelBuild: {}, builderUsado: 'static' as const };
+  };
+  if (esEstatica) {
+    log('Constructor fijado en los ajustes del servicio: web estática (se publica la carpeta tal cual, sin compilar).');
+    return publicarEstatica();
+  }
   const aMano = elegido === 'dockerfile' || elegido === 'nixpacks';
   const delFichero = (opts.builder || '').toUpperCase();
   const forced = aMano ? elegido.toUpperCase() : delFichero;
@@ -442,6 +515,17 @@ export async function buildImage(opts: BuildOpts, log: LogFn): Promise<{ varsDel
     throw new Error(
       `Se solicita construir con Dockerfile (${origen}), pero no existe ninguno en ${path.relative(opts.repoDir, dockerfile)}.`,
     );
+  }
+
+  // Un repositorio que solo trae páginas y recursos no necesita compilarse:
+  // nginx con sus archivos es la imagen. Solo cuando nadie ha decidido otra
+  // cosa (ni los ajustes ni el repositorio) y el servicio aún no ha desplegado.
+  if (!aMano && !forced && !hayDockerfile && opts.nuncaDesplegado && pareceWebEstatica(context)) {
+    log(
+      'El repositorio solo contiene páginas y recursos (index.html, sin Dockerfile ni dependencias): se publica como web ' +
+        'estática, sin compilar. Se guarda en Ajustes → Constructor; cámbialo allí si la aplicación necesita compilarse.',
+    );
+    return publicarEstatica();
   }
 
   const hayNixpacks = await nixpacksAvailable();

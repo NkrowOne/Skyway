@@ -43,6 +43,8 @@ import { helpRoutes } from './routes/help';
 import { mailwayRoutes } from './routes/mailway';
 import { cloudflareRoutes } from './routes/cloudflare';
 import { domainMigrationRoutes } from './routes/domainmigrations';
+import { sitioRoutes } from './routes/sitios';
+import { webdavRoutes } from './routes/webdav';
 import { superaTopeElementos } from './topecuerpo';
 
 const METODOS_SEGUROS = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -265,6 +267,8 @@ export function buildApp(): FastifyInstance {
   app.register(mailwayRoutes);
   app.register(cloudflareRoutes);
   app.register(domainMigrationRoutes);
+  app.register(sitioRoutes);
+  app.register(webdavRoutes);
 
   // Sirve la UI compilada (producción) con fallback SPA optimizado en memoria y caché inmutable.
   const indexHtmlPath = path.join(config.webDist, 'index.html');
@@ -298,7 +302,9 @@ export function buildApp(): FastifyInstance {
     });
 
     app.setNotFoundHandler((req, reply) => {
-      if (req.method === 'GET' && !req.url.startsWith('/api/')) {
+      // `/dav/` es WebDAV, no una pantalla del panel: una ruta suya que no
+      // exista no puede devolver la SPA.
+      if (req.method === 'GET' && !req.url.startsWith('/api/') && !req.url.startsWith('/dav')) {
         return reply
           .type('text/html')
           .header('Cache-Control', 'no-cache, no-store, must-revalidate')

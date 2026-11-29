@@ -346,11 +346,14 @@ function DeployPill({
 export default function DeploymentsTab({
   serviceId,
   serviceType,
+  web = false,
   serviceStatus,
   onNavigateToLogs,
 }: {
   serviceId: string;
   serviceType: string;
+  /** Web estática subida a Skyway: cada despliegue es una publicación y se puede volver a una anterior. */
+  web?: boolean;
   /** Cómo está el contenedor ahora: decide qué dice la píldora de la versión vigente. */
   serviceStatus?: ServiceStatusKind;
   onNavigateToLogs?: (deploymentId: string) => void;
@@ -547,7 +550,9 @@ export default function DeploymentsTab({
                         ? 'Restauración de una versión anterior'
                         : serviceType === 'database'
                           ? 'Despliegue de base de datos'
-                          : 'Despliegue')}
+                          : web
+                            ? 'Publicación de la web'
+                            : 'Despliegue')}
                   </span>
                   <span className="mt-0.5 block truncate font-mono text-xs text-subtle">
                     {DEPLOY_TRIGGER_LABEL[d.trigger] ?? d.trigger}
@@ -591,7 +596,7 @@ export default function DeploymentsTab({
                     <XCircle size={14} aria-hidden />
                   </button>
                 )}
-                {d.id !== currentId && d.status === 'success' && serviceType === 'git' && (d.imageAvailable !== false || d.commit_sha) && (
+                {d.id !== currentId && d.status === 'success' && (serviceType === 'git' || web) && (d.imageAvailable !== false || d.commit_sha) && (
                   /* Es un cambio en producción: separado de «Logs» para que no se pulse de paso. */
                   <>
                   <span aria-hidden className="mx-0.5 h-4 w-px shrink-0 bg-line" />

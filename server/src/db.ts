@@ -886,6 +886,20 @@ export function initDb(): void {
     CREATE INDEX IF NOT EXISTS idx_domain_redirects_migration ON domain_redirects(migration_id);
     CREATE INDEX IF NOT EXISTS idx_domain_prepublished_migration ON domain_prepublished(migration_id);
   `);
+  // Credenciales de una web estática subida a Skyway: un usuario y una
+  // contraseña propios de la web, para subir su contenido sin cuenta en el
+  // panel (WebDAV o un ZIP). De la contraseña solo se guarda el hash; el
+  // usuario es único en todo el servidor porque es lo que identifica a la web.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS site_access (
+      service_id TEXT PRIMARY KEY REFERENCES services(id) ON DELETE CASCADE,
+      username TEXT NOT NULL UNIQUE,
+      secret_hash TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      created_by TEXT,
+      last_used_at INTEGER
+    );
+  `);
 
   seedDefaultPlans();
   // El orden importa: `migrateClientsToWorkspaces` es quien rellena
@@ -2071,6 +2085,31 @@ export function reusableBuild(serviceId: string, commitSha: string, buildKey: st
 }
 
 /**
+ * Última publicación correcta de una web subida con esa huella de contenido y
+ * opciones (`claveWebSubida`): su imagen es idéntica a la que se construiría.
+ */
+export function reusableStaticBuild(serviceId: string, buildKey: string): DeploymentRow | undefined {
+  return stmt(
+      `SELECT id, service_id, status, trigger, image_tag, build_key, created_at, finished_at
+         FROM deployments
+        WHERE service_id = ? AND build_key = ? AND status = 'success' AND image_tag IS NOT NULL
+        ORDER BY created_at DESC LIMIT 1`,
+    )
+    .get(serviceId, buildKey) as DeploymentRow | undefined;
+}
+
+/** Huella (`build_key`) del último despliegue correcto de un servicio, o null. */
+export function lastSuccessfulBuildKey(serviceId: string): string | null {
+  const row = stmt(
+      `SELECT build_key FROM deployments
+        WHERE service_id = ? AND status = 'success'
+        ORDER BY created_at DESC LIMIT 1`,
+    )
+    .get(serviceId) as { build_key: string | null } | undefined;
+  return row?.build_key ?? null;
+}
+
+/**
  * Despliegue que construyó una imagen. Un rollback reutiliza la imagen de otro
  * despliegue y necesita SU config-as-code: si aquel commit declaraba otro
  * comando de arranque o healthcheck, volver a esa imagen sin volver a esa
@@ -2267,6 +2306,44 @@ export function setDeploymentDiagnosis(deploymentId: string, diagnosis: object |
     diagnosis ? JSON.stringify(diagnosis) : null,
     deploymentId,
   );
+}
+
+// ---------- credenciales de las webs estáticas ----------
+
+export interface SiteAccessRow {
+  service_id: string;
+  username: string;
+  secret_hash: string;
+  created_at: number;
+  created_by: string | null;
+  last_used_at: number | null;
+}
+
+export function getSiteAccess(serviceId: string): SiteAccessRow | undefined {
+  return stmt('SELECT * FROM site_access WHERE service_id = ?').get(serviceId) as SiteAccessRow | undefined;
+}
+
+export function getSiteAccessByUsername(username: string): SiteAccessRow | undefined {
+  return stmt('SELECT * FROM site_access WHERE username = ?').get(username) as SiteAccessRow | undefined;
+}
+
+/** Crea las credenciales de la web o sustituye su contraseña (el usuario se conserva si ya existía). */
+export function saveSiteAccess(row: Omit<SiteAccessRow, 'created_at' | 'last_used_at'>): void {
+  stmt(
+    `INSERT INTO site_access (service_id, username, secret_hash, created_at, created_by, last_used_at)
+     VALUES (?, ?, ?, ?, ?, NULL)
+     ON CONFLICT(service_id) DO UPDATE SET
+       secret_hash = excluded.secret_hash, created_at = excluded.created_at,
+       created_by = excluded.created_by, last_used_at = NULL`,
+  ).run(row.service_id, row.username, row.secret_hash, now(), row.created_by);
+}
+
+export function deleteSiteAccess(serviceId: string): boolean {
+  return stmt('DELETE FROM site_access WHERE service_id = ?').run(serviceId).changes > 0;
+}
+
+export function touchSiteAccess(serviceId: string): void {
+  stmt('UPDATE site_access SET last_used_at = ? WHERE service_id = ?').run(now(), serviceId);
 }
 
 // ---------- variables compartidas de proyecto ----------

@@ -46,6 +46,7 @@ import {
 import { invalidateDockerSnapshot } from './docker/sampler';
 import { MAILWAY_SETTING, ownClientKey, previousClientKey } from './mailway';
 import { markManualAction } from './monitor';
+import { borrarSitio } from './sitios';
 import { ProjectRow, ServiceRow } from './types';
 
 // ---------- nombres de volumen de Skyway ----------
@@ -489,6 +490,15 @@ async function purgeServicesData(
       if (deleteServiceBackupDir(s.id)) report.backups += 1;
     } catch (err) {
       warn(s, `no se han podido borrar sus copias de seguridad: ${(err as Error)?.message ?? err}`);
+    }
+  }
+
+  // 6. Contenido de las webs estáticas (el almacén de `sitios.ts`).
+  for (const s of services) {
+    try {
+      borrarSitio(s.id);
+    } catch (err) {
+      warn(s, `no se ha podido borrar el contenido de la web: ${(err as Error)?.message ?? err}`);
     }
   }
   return { report, tried: tratados };
