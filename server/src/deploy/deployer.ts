@@ -14,6 +14,7 @@ import {
   getService,
   lastSuccessfulImage,
   reusableBuild,
+  reusableStaticBuild,
   updateService,
   setDeploymentDiagnosis,
   setEnv,
@@ -73,7 +74,7 @@ import { apiHeadSha, parseGithubSlug } from '../github/client';
 import { resolveGitAuth } from '../github/resolve';
 import { markManualAction } from '../monitor';
 import { isWorkspaceActive, workspaceOfProject } from '../quota';
-import { buildImage, cloneRepo, isBuildTimeVar, normalizeRepoUrl, spawnLogged } from './builder';
+import { buildImage, buildStaticImage, cloneRepo, isBuildTimeVar, normalizeRepoUrl, spawnLogged } from './builder';
 import { importRepoEnv } from './envimport';
 import { partitionPreDeployEnv } from './predeployenv';
 import { dockerRestartPolicy, hasRailwayConfig, RailwayRepoConfig, readRailwayRepoConfig } from './railwayconfig';
@@ -95,6 +96,8 @@ import { adviseEnv, detectNeeds } from '../needs';
 import { availableReferences, resolveServiceEnv, systemVars } from '../variables';
 import { DatabaseConfig, DeploymentRow, GitConfig, ImageConfig, ProjectRow, ServiceRow } from '../types';
 import { now } from '../util';
+import { carpetaContenido, huellaSitio } from '../sitios';
+import { esWebSubida, huellaOpciones } from '../webestatica';
 import { refreshTraefikAcme, tlsBlocked, tlsEnabled } from '../tls';
 
 const MAX_LOG_CHARS = 400_000;
@@ -422,7 +425,7 @@ const MISMA_IMAGEN_SIN_COMPILAR = new Set(['cambio-de-dominio', 'mailway']);
  * versión correcta anterior y no cuenta.
  */
 function rollbackTargetOf(service: ServiceRow, trigger: string, imageTag: string | null): string | null {
-  if (service.type !== 'git' || !imageTag) return null;
+  if ((service.type !== 'git' && !esWebSubida(service)) || !imageTag) return null;
   if (trigger !== 'rollback' && trigger !== RETRY_TRIGGER) return null;
   return deploymentForImage(service.id, imageTag)?.id ?? null;
 }
@@ -534,7 +537,7 @@ async function runDeployment(deploymentId: string): Promise<void> {
     let repoConfig: RailwayRepoConfig | null = null;
     if (service.type === 'database') {
       image = await prepareDatabaseImage(service, log, job);
-    } else if (service.type === 'image') {
+    } else if (service.type === 'image' && !esWebSubida(service)) {
       image = await preparePlainImage(service, log, job);
     } else if (deployment.image_tag) {
       image = deployment.image_tag;
@@ -567,7 +570,12 @@ async function runDeployment(deploymentId: string): Promise<void> {
       updateDeployment(deploymentId, {
         ...(origin?.commit_sha ? { commit_sha: origin.commit_sha, commit_msg: origin.commit_msg } : {}),
         ...(origin?.repo_config != null ? { repo_config: origin.repo_config } : {}),
+        // Una web subida: la huella del contenido viaja con la imagen, para que
+        // el panel sepa que lo publicado ya no es lo que hay en el almacén.
+        ...(esWebSubida(service) && origin?.build_key ? { build_key: origin.build_key } : {}),
       });
+    } else if (esWebSubida(service)) {
+      image = await buildUploadedSite(project, service, deploymentId, job, log);
     } else {
       const built = await buildGitImage(project, service, deploymentId, job, log);
       image = built.image;
@@ -588,7 +596,7 @@ async function runDeployment(deploymentId: string): Promise<void> {
     // La purga va ANTES del estado final: escribe en este log, y todo lo que
     // se escriba después del volcado final lo pisaría quien añada líneas al
     // despliegue ya terminado (las pilas, con sus esperas y su SQL).
-    if (service.type === 'git' && !deployment.image_tag) {
+    if ((service.type === 'git' || esWebSubida(service)) && !deployment.image_tag) {
       await cleanupOldImages(project, service, log);
     }
     // La última línea va ANTES del «done»: la ruta SSE cierra el canal 100 ms
@@ -849,6 +857,81 @@ async function assertPostgresVolumeCompatible(
 }
 
 /**
+ * Huella de una publicación de una web subida: su contenido (rutas, tamaños y
+ * fechas) y sus opciones. Es el `build_key` del despliegue; el panel la compara
+ * con la del contenido actual para saber si hay cambios sin publicar.
+ */
+export async function claveWebSubida(service: ServiceRow): Promise<string> {
+  const contenido = await huellaSitio(service.id);
+  return createHash('sha256')
+    .update(JSON.stringify([contenido, huellaOpciones((service.config as ImageConfig).staticSite)]))
+    .digest('hex')
+    .slice(0, 32);
+}
+
+/**
+ * Imagen de una web subida a Skyway: nginx con una copia del contenido del
+ * almacén. Si ni el contenido ni las opciones han cambiado desde una
+ * publicación correcta cuya imagen sigue en el servidor, se reutiliza: así un
+ * despliegue por otro motivo (un dominio nuevo, más memoria) no construye nada.
+ */
+async function buildUploadedSite(
+  project: ProjectRow,
+  service: ServiceRow,
+  deploymentId: string,
+  job: ActiveJob,
+  log: (l: string) => void,
+): Promise<string> {
+  const cfg = service.config as ImageConfig;
+  const key = await claveWebSubida(service);
+  const forceBuild = getDeployment(deploymentId)?.force_build === 1;
+  if (!forceBuild) {
+    const previa = reusableStaticBuild(service.id, key);
+    if (previa?.image_tag && (await imageExists(previa.image_tag))) {
+      log(`El contenido y las opciones de la web no han cambiado: se reutiliza la imagen ${previa.image_tag}, sin construir.`);
+      updateDeployment(deploymentId, { build_key: key });
+      return previa.image_tag;
+    }
+  }
+  const image = `skyway/${project.slug}-${service.slug}:${deploymentId.slice(-8)}`;
+  let abandonWait: (() => void) | null = null;
+  const cancelWait = () => abandonWait?.();
+  job.onCancel.add(cancelWait);
+  try {
+    await acquireBuildSlot({
+      onWait: (abandon) => {
+        abandonWait = abandon;
+        if (job.canceled) abandon();
+      },
+    });
+  } catch (err) {
+    if (job.canceled) throw new CanceledError();
+    throw err;
+  } finally {
+    job.onCancel.delete(cancelWait);
+  }
+  try {
+    if (job.canceled) throw new CanceledError();
+    await buildStaticImage(
+      {
+        origen: carpetaContenido(service.id),
+        ctxDir: path.join(config.buildsDir, deploymentId),
+        imageTag: image,
+        opciones: cfg.staticSite,
+        onSpawn: trackProc(job),
+      },
+      log,
+    );
+    if (job.canceled) throw new CanceledError();
+    updateDeployment(deploymentId, { build_key: key });
+    log(`Imagen construida: ${image}`);
+    return image;
+  } finally {
+    releaseBuildSlot();
+  }
+}
+
+/**
  * Huella de TODO lo que entra en la imagen aparte del código: si cambia, el
  * commit ya construido no vale y hay que recompilar. Sin esto, tocar el
  * rootDir o un build-arg dejaría al servicio sirviendo la imagen vieja.
@@ -884,6 +967,10 @@ function buildKeyFor(service: ServiceRow, cfg: GitConfig): string {
         cfg.startCmd || '',
         args,
         vars,
+        // Web estática: sus opciones van dentro de la imagen (la configuración
+        // de nginx). Solo con ese constructor, para que la huella del resto de
+        // servicios siga siendo la que ya tienen guardada.
+        ...(cfg.builder === 'static' ? [huellaOpciones(cfg.staticSite)] : []),
       ]),
     )
     .digest('hex')
@@ -1017,10 +1104,12 @@ async function buildGitImage(
       repo_config: JSON.stringify(repoConfig),
     });
 
-    const { varsDelBuild } = await buildImage(
+    const { varsDelBuild, builderUsado } = await buildImage(
       {
         repoDir: workDir,
         rootDir: cfg.rootDir,
+        staticSite: cfg.staticSite,
+        nuncaDesplegado: lastSuccessfulImage(service.id) === null,
         // RAILWAY_DOCKERFILE_PATH y el dockerfilePath del fichero mandan sobre
         // el ajuste del panel, misma precedencia que en Railway.
         dockerfilePath: repoDockerfilePath(service, repoConfig) ?? cfg.dockerfilePath,
@@ -1040,6 +1129,17 @@ async function buildGitImage(
       log,
     );
     if (job.canceled) throw new CanceledError();
+    if (builderUsado === 'static' && cfg.builder !== 'static') {
+      // Skyway ha decidido publicarlo como web estática: se guarda, para que
+      // deje de decidirse solo y Ajustes enseñe con qué se construye. En
+      // memoria (lo que queda de despliegue usa esta config) y en la base
+      // releyendo la fila, como en `recordNeeds`.
+      cfg.builder = 'static';
+      const fresh = getService(service.id);
+      if (fresh && fresh.type === 'git') updateService(fresh.id, fresh.name, { ...(fresh.config as GitConfig), builder: 'static' });
+      buildKey = buildKeyFor(service, cfg);
+      updateDeployment(deploymentId, { build_key: buildKey });
+    }
     updateDeployment(deploymentId, { build_vars: digestBuildVars(varsDelBuild) });
     log(`Imagen construida: ${image}`);
     return { image, repoConfig };
@@ -1326,6 +1426,9 @@ async function resolveGitPort(
   log: (l: string) => void,
 ): Promise<number> {
   const configurado = cfg.port || 3000;
+  // Una web estática escucha en el puerto que Skyway le dé (PORT): el EXPOSE 80
+  // de la imagen de nginx no dice nada de dónde escucha esta.
+  if (cfg.builder === 'static') return configurado;
   const expuestos = await imageExposedPorts(image);
   if (expuestos.length === 0 || expuestos.includes(configurado)) return configurado;
 

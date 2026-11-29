@@ -92,8 +92,10 @@ import { adviseEnv, repoPendingOf } from '../needs';
 import { projectNetworkName } from '../docker/networks';
 import { aliasCompartido } from '../shares';
 import { availableReferences, internalPortOf, resolveServiceEnv } from '../variables';
-import { DatabaseConfig, GitConfig, ImageConfig, ProjectRow, ServiceConfig, ServiceRow } from '../types';
-import { randomToken, VISIBLE_NAME_ERROR, VISIBLE_NAME_RE } from '../util';
+import { DatabaseConfig, GitConfig, ImageConfig, ProjectRow, ServiceConfig, ServiceRow, StaticSiteOptions } from '../types';
+import { randomAlnum, randomToken, slugify, VISIBLE_NAME_ERROR, VISIBLE_NAME_RE } from '../util';
+import { cryptSha512 } from '../cryptsha512';
+import { esWebSubida, imagenServidorWeb, USUARIO_WEB_RE } from '../webestatica';
 import { confirmsDeletion, purgeService, PurgeBlockedError, purgeSummary, warningsForAudit } from '../purge';
 
 /** Antigüedad tolerada de la foto de Docker en las lecturas del panel. */
@@ -114,12 +116,24 @@ const IMPORTACIONES_POR_MINUTO = 10;
  * paquetes privados, y nada del panel los lee: solo se escriben.
  */
 export function maskBuildArgs<T extends ServiceConfig>(cfg: T): T {
-  const args = (cfg as { buildArgs?: unknown }).buildArgs;
-  if (!args || typeof args !== 'object') return cfg;
+  const sinHash = maskStaticAuth(cfg);
+  const args = (sinHash as { buildArgs?: unknown }).buildArgs;
+  if (!args || typeof args !== 'object') return sinHash;
   return {
-    ...cfg,
+    ...sinHash,
     buildArgs: Object.fromEntries(Object.keys(args as Record<string, unknown>).map((k) => [k, VALOR_TAPADO])),
   };
+}
+
+/**
+ * Config sin el hash de la contraseña de una web protegida: del usuario y de
+ * que hay contraseña sí se informa (Ajustes lo enseña); el hash no lo lee nadie
+ * fuera del servidor.
+ */
+function maskStaticAuth<T extends ServiceConfig>(cfg: T): T {
+  const web = (cfg as { staticSite?: StaticSiteOptions }).staticSite;
+  if (!web?.auth) return cfg;
+  return { ...cfg, staticSite: { ...web, auth: { user: web.auth.user } } };
 }
 
 /**
@@ -198,7 +212,9 @@ const createGitSchema = z.object({
   branch: z.string().trim().min(1).default('main'),
   rootDir: z.string().trim().optional(),
   dockerfilePath: z.string().trim().optional(),
-  builder: z.enum(['auto', 'dockerfile', 'nixpacks']).optional(),
+  builder: z.enum(['auto', 'dockerfile', 'nixpacks', 'static']).optional(),
+  // Opciones de la web cuando el repositorio se publica como web estática.
+  staticSite: z.object({ spa: z.boolean().optional(), cleanUrls: z.boolean().optional() }).strict().optional(),
   startCmd: z.string().trim().optional(),
   buildCmd: z.string().trim().optional(),
   // Sin `.default`: que no venga puerto es un dato —nadie lo ha elegido— y el
@@ -241,6 +257,61 @@ const createImageSchema = z.object({
   dominiosSinPareja: sinParejaSchema.optional(),
 });
 
+/**
+ * Web estática subida a Skyway: se crea vacía (o con sus opciones) y su
+ * contenido llega después por `/api/services/:id/site/…`. `deploy: false` la
+ * crea sin desplegar: quien va a subir los archivos a continuación evita así
+ * una primera publicación con la página «Web en preparación».
+ */
+const createStaticSchema = z.object({
+  type: z.literal('static'),
+  name: z.string().trim().min(1).max(60).regex(VISIBLE_NAME_RE, VISIBLE_NAME_ERROR),
+  domains: z.array(domainSchema).default([]),
+  dominiosSinPareja: sinParejaSchema.optional(),
+  spa: z.boolean().optional(),
+  cleanUrls: z.boolean().optional(),
+  deploy: z.boolean().default(true),
+  // Sin dominios: se le da `<nombre>.<dominio raíz>` (si hay dominio raíz).
+  autoDomain: z.boolean().optional(),
+});
+
+/**
+ * Dirección automática de una web: `<slug>.<dominio raíz>`, con un sufijo
+ * corto si ese nombre ya lo tiene otro servicio. Quien crea una web sin saber
+ * de DNS recibe así una dirección que funciona. Null si no hay dominio raíz o
+ * no se encuentra un nombre libre.
+ */
+function direccionAutomatica(nombre: string, claim: { projectId: string; serviceId: null; isAdmin: boolean }): string | null {
+  const raiz = getSetting('rootDomain');
+  if (!raiz) return null;
+  const base = slugify(nombre);
+  for (let intento = 0; intento < 6; intento++) {
+    const candidato = `${intento === 0 ? base : `${base}-${randomAlnum(4).toLowerCase()}`}.${raiz}`.toLowerCase();
+    if (HOSTNAME.test(candidato) && !domainClaimError([candidato], claim)) return candidato;
+  }
+  return null;
+}
+
+/**
+ * Opciones de una web estática en el PATCH. `auth: null` quita la protección;
+ * con usuario y contraseña la activa o la cambia; con solo el usuario conserva
+ * la contraseña que hubiera (las lecturas no devuelven nada que reenviar).
+ */
+const staticSitePatchSchema = z
+  .object({
+    spa: z.boolean().optional(),
+    cleanUrls: z.boolean().optional(),
+    auth: z
+      .object({
+        user: z.string().trim().regex(USUARIO_WEB_RE, 'El usuario admite letras, números y . _ @ - (hasta 64 caracteres).'),
+        password: z.string().min(8, 'La contraseña debe tener al menos 8 caracteres.').max(200).optional(),
+      })
+      .strict()
+      .nullable()
+      .optional(),
+  })
+  .strict();
+
 const patchSchema = z.object({
   name: z.string().trim().min(1).max(60).regex(VISIBLE_NAME_RE, VISIBLE_NAME_ERROR).optional(),
   config: z
@@ -251,7 +322,8 @@ const patchSchema = z.object({
       branch: z.string().trim().min(1).optional(),
       rootDir: z.string().trim().nullable().optional(),
       dockerfilePath: z.string().trim().nullable().optional(),
-      builder: z.enum(['auto', 'dockerfile', 'nixpacks']).optional(),
+      builder: z.enum(['auto', 'dockerfile', 'nixpacks', 'static']).optional(),
+      staticSite: staticSitePatchSchema.optional(),
       startCmd: z.string().trim().nullable().optional(),
       buildCmd: z.string().trim().nullable().optional(),
       // nullable: los servicios de imagen sin puerto interno (workers) envían
@@ -323,8 +395,16 @@ function installationVisibleFrom(rowId: string, projectId: string): boolean {
 /** Campos cuyo cambio requiere recrear el contenedor. */
 const REDEPLOY_FIELDS = [
   'repoUrl', 'connectorId', 'githubInstallationId', 'branch', 'rootDir', 'dockerfilePath', 'builder', 'startCmd', 'buildCmd', 'port',
-  'domains', 'hostPort', 'version', 'image', 'buildArgs', 'healthcheckPath', 'volumes', 'replicas',
+  'domains', 'hostPort', 'version', 'image', 'buildArgs', 'healthcheckPath', 'volumes', 'replicas', 'staticSite',
 ] as const;
+
+/**
+ * Campos que una web estática subida a Skyway no admite cambiar: su imagen la
+ * construye Skyway, escucha en el puerto que él le da y no tiene comando ni
+ * datos propios. Ajustes reenvía varios al guardar cualquier cosa: se ignoran,
+ * como el resto de campos que no aplican a un tipo de servicio.
+ */
+const FIJOS_EN_WEB_SUBIDA = new Set(['image', 'port', 'startCmd', 'volumes']);
 
 /** Nombre de variable de entorno admitido. */
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -377,7 +457,7 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
     if (!project) return reply.code(404).send({ error: 'Proyecto no encontrado' });
     if (!assertProjectAccess(req, reply, projectId)) return reply;
 
-    const base = z.object({ type: z.enum(['git', 'database', 'image']) }).parse(req.body);
+    const base = z.object({ type: z.enum(['git', 'database', 'image', 'static']) }).parse(req.body);
 
     // Cuota agregada del workspace: suspensión, número de servicios y módulos.
     const user = currentUser(req)!;
@@ -411,6 +491,13 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
         .object({ domains: z.array(domainSchema).default([]), dominiosSinPareja: sinParejaSchema.optional() })
         .parse(req.body);
       const claim = { projectId, serviceId: null, isAdmin };
+      // Web estática sin dominios y con `autoDomain`: su dirección la pone
+      // Skyway. Solo donde el workspace puede tener dominios.
+      if (base.type === 'static' && pedidos.domains.length === 0 && moduleAllowedForProject(projectId, 'domains', isAdmin)) {
+        const auto = z.object({ name: z.string().trim().min(1).max(60), autoDomain: z.literal(true) }).safeParse(req.body);
+        const direccion = auto.success ? direccionAutomatica(auto.data.name, claim) : null;
+        if (direccion) pedidos.domains = [direccion];
+      }
       const conflicto = domainClaimError(pedidos.domains, claim);
       if (conflicto) return reply.code(409).send({ error: conflicto });
       // La pareja que no se puede asignar (la usa otro servicio) se omite sin
@@ -422,7 +509,30 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
 
     let service: ServiceRow;
     let planOutcome: Awaited<ReturnType<typeof applyPlanFromRepo>> | null = null;
-    if (base.type === 'image') {
+    // Solo una web estática puede nacer sin desplegar (espera su contenido).
+    let desplegar = true;
+    if (base.type === 'static') {
+      const body = createStaticSchema.parse(req.body);
+      const slug = uniqueServiceSlug(projectId, body.name);
+      const web: StaticSiteOptions = {};
+      if (body.spa) web.spa = true;
+      if (body.cleanUrls === false) web.cleanUrls = false;
+      // Un servicio de imagen: todo lo que sabe hacer Skyway con uno (dominios,
+      // TLS, réplicas, recursos) vale tal cual. La imagen que figura es la del
+      // servidor web; la que se despliega la construye cada publicación.
+      const cfg: ImageConfig = {
+        image: imagenServidorWeb(),
+        port: 80,
+        staticSite: web,
+        // La sonda propia de la web: responde aunque esté vacía o protegida, y
+        // con ella el relevo es sin corte aunque aún no tenga dominio.
+        healthcheckPath: '/.skyway/health',
+        domains: dominiosPedidos,
+        dominiosSinPareja: sinPareja.length > 0 ? sinPareja : undefined,
+      };
+      service = createService(projectId, body.name, slug, 'image', cfg);
+      desplegar = body.deploy;
+    } else if (base.type === 'image') {
       const body = createImageSchema.parse(req.body);
       // Un dominio sin puerto no enruta a nada y el panel lo enseñaría como
       // configurado. Se corta en el alta, que es donde no hay nada que romper.
@@ -463,6 +573,7 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
         rootDir: body.rootDir || undefined,
         dockerfilePath: body.dockerfilePath || undefined,
         builder: body.builder && body.builder !== 'auto' ? body.builder : undefined,
+        staticSite: body.staticSite && Object.keys(body.staticSite).length > 0 ? body.staticSite : undefined,
         startCmd: body.startCmd || undefined,
         buildCmd: body.buildCmd || undefined,
         port: body.port ?? 3000,
@@ -503,9 +614,13 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
       setEnv(service.id, template.makeEnv(slug));
     }
 
-    audit(req, 'service_created', { type: 'service', id: service.id, detail: `${service.name} (${service.type})` });
+    audit(req, 'service_created', {
+      type: 'service',
+      id: service.id,
+      detail: `${service.name} (${base.type === 'static' ? 'web estática' : service.type})`,
+    });
     markManualAction(service.id);
-    const deployment = triggerDeploy(service.id, 'initial');
+    const deployment = desplegar ? triggerDeploy(service.id, 'initial') : null;
     // Solo para un administrador con token de Cloudflare (lo comprueba
     // `dnsAutomaticoAdmin`); nunca hace fallar el alta, que ya está hecha.
     // Los dominios son los de la petición, no los que tenga el servicio al
@@ -661,6 +776,7 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
     const newCfg = { ...oldCfg };
     let needsRedeploy = false;
     let resourcesChanged = false;
+    const webSubida = esWebSubida(found.service);
 
     // Concurrencia de los dominios. Ajustes reenvía siempre la lista entera, y
     // un formulario abierto antes de que otra persona (el cliente, otro
@@ -698,6 +814,32 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
         if (key === 'builder' && found.service.type !== 'git') continue;
         if (key === 'autoDeploy' && found.service.type !== 'git') continue;
         if (key === 'autoImportEnv' && found.service.type !== 'git') continue;
+        if (webSubida && FIJOS_EN_WEB_SUBIDA.has(key)) continue;
+        if (key === 'staticSite') {
+          // Solo donde hay una web que servir: una subida a Skyway o un repositorio.
+          if (!webSubida && found.service.type !== 'git') continue;
+          const previa: StaticSiteOptions = oldCfg.staticSite ?? {};
+          const pedida = value as z.infer<typeof staticSitePatchSchema>;
+          const nueva: StaticSiteOptions = { ...previa };
+          if (pedida.spa !== undefined) nueva.spa = pedida.spa || undefined;
+          if (pedida.cleanUrls !== undefined) nueva.cleanUrls = pedida.cleanUrls ? undefined : false;
+          if (pedida.auth === null) delete nueva.auth;
+          else if (pedida.auth) {
+            if (pedida.auth.password) {
+              nueva.auth = { user: pedida.auth.user, hash: cryptSha512(pedida.auth.password) };
+            } else if (previa.auth) {
+              nueva.auth = { user: pedida.auth.user, hash: previa.auth.hash };
+            } else {
+              return reply.code(400).send({ error: 'Indica una contraseña para proteger la web.' });
+            }
+          }
+          for (const k of Object.keys(nueva) as (keyof StaticSiteOptions)[]) if (nueva[k] === undefined) delete nueva[k];
+          // Una web subida conserva siempre el objeto: su presencia es lo que la distingue.
+          const guardada = webSubida || Object.keys(nueva).length > 0 ? nueva : undefined;
+          if (JSON.stringify(previa) !== JSON.stringify(nueva)) needsRedeploy = true;
+          newCfg.staticSite = guardada;
+          continue;
+        }
         // Campos que no aplican a bases de datos: se ignoran sin efecto.
         // Ni la estrategia ni el comando al parar: una base de datos se despliega
         // siempre con una sola copia y su parada la gobierna el motor.

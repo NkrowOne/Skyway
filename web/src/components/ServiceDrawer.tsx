@@ -8,6 +8,7 @@ import { MetricPoint } from '../pages/Project';
 import { useServiceLiveReplicas, useServiceLiveState } from '../livemetrics';
 import { AutoDeployStatus, Deployment, DbOverview, Project, Runtime, Service, ServiceDeployInfo, ServiceWebhookInfo } from '../types';
 import { AVISO_INIT_REDESPLEGAR, cx, DEPLOY_STATUS_LABEL, isActiveDeploy, RespuestaParada, serviceStatus, timeAgo } from '../utils';
+import { esWebDeRepositorio, esWebSubida } from '../webEstatica';
 import { ModuleChip, moduleKind } from './ModuleIcon';
 import DeploymentsTab from './tabs/DeploymentsTab';
 import { Button, ConfirmModal, ErrorState, Skeleton, Spinner, StatusBadge, Tabs, useToast } from './ui';
@@ -21,6 +22,7 @@ const FilesTab = lazy(() => import('./tabs/FilesTab'));
 const LogsTab = lazy(() => import('./tabs/LogsTab'));
 const MetricsTab = lazy(() => import('./tabs/MetricsTab'));
 const ServiceSettingsTab = lazy(() => import('./tabs/ServiceSettingsTab'));
+const SiteTab = lazy(() => import('./tabs/SiteTab'));
 const VariablesTab = lazy(() => import('./tabs/VariablesTab'));
 
 const BACKUP_TEMPLATES = ['postgres', 'mysql', 'mongo'];
@@ -171,6 +173,8 @@ export default function ServiceDrawer({
     // Con una pestaña pedida por URL no se pisa: quien llega desde un enlace
     // a «Variables» de una base de datos quiere Variables, no Consultas.
     if (detail.data.dbConsole && !initialTab) setTab('db');
+    // Una web estática subida se abre por su contenido: es a lo que se viene.
+    else if (esWebSubida(detail.data.service) && !initialTab) setTab('site');
   }, [serviceId, detail.data, initialTab]);
 
   // Un enlace a otra pestaña del MISMO servicio no remonta el drawer (la clave
@@ -345,21 +349,27 @@ export default function ServiceDrawer({
   const hasDbConsole = !!detail.data.dbConsole;
   // Por frecuencia de uso: lo que se abre a diario va a la izquierda, donde
   // en el móvil se ve sin desplazar la fila. Los logs estaban los penúltimos.
+  // Web estática subida a Skyway: su pestaña «Web» sustituye a Variables (no
+  // tiene proceso que las lea) y al explorador del contenedor (sus archivos se
+  // gestionan en «Web»; los del contenedor son una copia de solo lectura).
+  const webSubida = esWebSubida(service);
   const tabs = [
     ...(hasDbConsole ? [{ key: 'db', label: 'Consultas' }] : []),
-    { key: 'deployments', label: 'Despliegues' },
+    ...(webSubida ? [{ key: 'site', label: 'Web' }] : []),
+    { key: 'deployments', label: webSubida ? 'Publicaciones' : 'Despliegues' },
     { key: 'logs', label: 'Logs' },
-    { key: 'variables', label: 'Variables' },
+    ...(webSubida ? [] : [{ key: 'variables', label: 'Variables' }]),
     ...(hasBackups ? [{ key: 'backups', label: 'Backups' }] : []),
     { key: 'metrics', label: 'Métricas' },
-    { key: 'files', label: 'Archivos' },
+    ...(webSubida ? [] : [{ key: 'files', label: 'Archivos' }]),
     { key: 'settings', label: 'Ajustes' },
   ];
   // El principal (el de PUBLIC_URL), no el primero guardado.
   const domain = service.type !== 'database' ? dominioPrincipal(service.config.domains, rootDomain) ?? undefined : undefined;
-  const subtitle =
-    service.type === 'git'
-      ? `${service.config.repoUrl.replace(/^https?:\/\/(www\.)?/, '')} · ${service.config.branch}`
+  const subtitle = webSubida
+    ? 'Web estática'
+    : service.type === 'git'
+      ? `${esWebDeRepositorio(service) ? 'Web estática · ' : ''}${service.config.repoUrl.replace(/^https?:\/\/(www\.)?/, '')} · ${service.config.branch}`
       : service.type === 'image'
         ? `${service.config.image} · host interno: ${service.slug}`
         : `${service.config.template}:${service.config.version} · host interno: ${service.slug}`;
@@ -430,7 +440,7 @@ export default function ServiceDrawer({
             onClick={() => deploy.mutate(undefined)}
             loading={deploy.isPending}
           >
-            <Rocket size={13} /> Desplegar
+            <Rocket size={13} /> {webSubida ? 'Publicar' : 'Desplegar'}
           </Button>
           {service.type === 'git' && (
             <Button
@@ -602,6 +612,7 @@ export default function ServiceDrawer({
               <DeploymentsTab
                 serviceId={serviceId}
                 serviceType={service.type}
+                web={webSubida}
                 serviceStatus={status.kind}
                 onNavigateToLogs={(depId) => {
                   setTargetDeploymentId(depId);
@@ -610,6 +621,16 @@ export default function ServiceDrawer({
               />
             )}
             {tab === 'db' && <DbConsoleTab serviceId={serviceId} />}
+            {tab === 'site' && webSubida && (
+              <SiteTab
+                service={service}
+                domain={domain}
+                activeDeployment={activeDeployment}
+                lastDeployment={detail.data.latestDeployment}
+                onVerPublicaciones={() => handleTabChange('deployments')}
+                onChanged={invalidate}
+              />
+            )}
             {tab === 'variables' && (
               <VariablesTab
                 serviceId={serviceId}

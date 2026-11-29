@@ -232,6 +232,8 @@ export const DEPLOY_TRIGGER_LABEL: Record<string, string> = {
   mailway_renovacion: 'renovación del correo',
   reintento: 'reintento tras reinicio',
   'cambio-de-dominio': 'cambio de dominio',
+  publicacion: 'publicación',
+  credenciales: 'subida con credenciales',
 };
 
 export function isActiveDeploy(status: DeploymentStatus): boolean {
@@ -325,6 +327,15 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   file_downloaded: 'Archivo descargado del contenedor',
   file_uploaded: 'Archivo subido al contenedor',
   file_deleted: 'Archivo/carpeta eliminado del contenedor',
+  site_uploaded: 'Archivo subido a la web',
+  site_zip_uploaded: 'ZIP subido a la web',
+  site_deleted: 'Archivo o carpeta eliminado de la web',
+  site_moved: 'Archivo o carpeta movido en la web',
+  site_downloaded: 'Web descargada en un ZIP',
+  site_published: 'Web publicada',
+  site_access_created: 'Credenciales de la web creadas',
+  site_access_rotated: 'Contraseña de la web renovada',
+  site_access_revoked: 'Credenciales de la web retiradas',
   file_mkdir: 'Carpeta creada en el contenedor',
   status_page_updated: 'Página de estado actualizada',
   status_page_rotated: 'Enlace de página de estado rotado',

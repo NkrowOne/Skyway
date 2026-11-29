@@ -5,6 +5,7 @@ import { useRootDomain } from '../hooks';
 import { useServiceLive } from '../livemetrics';
 import { ActiveDeploy, Service } from '../types';
 import { cx, DEPLOY_STATUS_LABEL, fmtBytes, fmtCores, fmtMb, serviceStatus } from '../utils';
+import { esWebSubida } from '../webEstatica';
 import { DeploySweep } from './DeployBadge';
 import { ModuleChip, moduleKind } from './ModuleIcon';
 import { Chip, StatusBadge } from './ui';
@@ -66,9 +67,11 @@ const ServiceCard = memo(function ServiceCard({
   const domain = dominioPrincipal(domains, rootDomain) ?? undefined;
   const subtitle = isDb
     ? `${(TEMPLATE_LABEL[service.config.template] ?? service.config.template).toLowerCase()}:${service.config.version}`
-    : service.type === 'image'
-      ? service.config.image ?? ''
-      : service.config.repoUrl.replace(/^https?:\/\/(www\.)?github\.com\//, '');
+    : esWebSubida(service)
+      ? 'Web estática'
+      : service.type === 'image'
+        ? service.config.image ?? ''
+        : service.config.repoUrl.replace(/^https?:\/\/(www\.)?github\.com\//, '');
   const apagado = status.kind === 'stopped' || status.kind === 'none';
 
   return (

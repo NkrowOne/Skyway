@@ -26,7 +26,7 @@ const CambioDominioModal = lazy(() => import('../components/cambio-dominio/Cambi
 const ImportReportView = lazy(() => import('../components/RailwayImportModal').then((m) => ({ default: m.ImportReportView })));
 
 /** Pestañas del drawer que se pueden pedir por URL (`?tab=`). */
-const DRAWER_TABS = new Set(['db', 'deployments', 'logs', 'variables', 'backups', 'metrics', 'files', 'settings']);
+const DRAWER_TABS = new Set(['db', 'site', 'deployments', 'logs', 'variables', 'backups', 'metrics', 'files', 'settings']);
 
 export interface MetricPoint {
   ts: number;

@@ -92,6 +92,14 @@ server/src/
   stacks.ts             pilas de aplicaciones multi-servicio (Supabase, WordPress, Ghost, n8n, Metabase)
   dbconsole.ts          consola de consultas (psql/mysql/mongosh/redis-cli vía exec)
   files.ts              explorador de archivos por contenedor (tar sobre socket)
+  webestatica.ts        webs estáticas (§5.8): qué servicio lo es, configuración de nginx que se genera, contexto de
+                        compilación (copia de los archivos, Dockerfile, páginas propias) y detección en repositorios
+  sitios.ts             almacén en disco del contenido de las webs subidas (`<datos>/sites/<servicio>/www`): rutas
+                        seguras, escritura atómica, cuota, importación y exportación en ZIP
+  sitioacceso.ts        credenciales propias de una web (usuario y contraseña para subir su contenido),
+                        autenticación básica con límite de fallos por IP y publicación programada
+  zip.ts                lector y escritor mínimos de ZIP (deflate y almacenado), sin dependencias
+  cryptsha512.ts        `crypt` SHA-512 (`$6$…`) para la contraseña de una web protegida (formato de nginx)
   backups.ts            volcado/restauración de BBDD (dump dentro del contenedor)
   sysbackup.ts          snapshots del propio skyway.db (VACUUM INTO + retención)
   disk.ts               uso de disco por servicio y del host
@@ -133,7 +141,7 @@ server/src/
     sampler.ts          muestreador único de Docker: una foto compartida (bajo demanda, con
                         coalescencia) que consumen panel, streams, monitor y vistas de estado
   deploy/
-    builder.ts          clone (git) + build (Dockerfile o Nixpacks), enmascara secretos
+    builder.ts          clone (git) + build (Dockerfile, Nixpacks o web estática), enmascara secretos
     deployer.ts         orquestador: build → intercambio (sin corte o una sola copia) → validación → rollback;
                         identidad por copia y limpieza de restos de intercambios
     estrategia.ts       estrategia de despliegue («Una sola copia» / «Sin corte»), gracia de parada y comando al parar
@@ -178,7 +186,11 @@ web/src/
   cambioDominio.ts               tipos y llamadas del asistente «Cambiar de dominio»
   components/cambio-dominio/     asistente «Cambiar de dominio» (Qué cambia, Preparar, En transición, Terminado)
   components/tabs/      Despliegues, Consultas, Variables, Backups, Archivos,
-                        Métricas, Logs, Ajustes del servicio
+                        Métricas, Logs, Ajustes del servicio y Web (contenido de una web estática)
+  webEstatica.ts                 webs estáticas en el panel: qué servicio lo es y subida de archivos (arrastre, carpetas, ZIP)
+  components/web-estatica/       alta de una web estática, zona de subida, opciones de la web y credenciales
+  hosting/                       «Skyway Web» (`/webs`): panel sencillo de las webs estáticas, con su marco, su entrada
+                                 y sus estilos propios (`hosting.css`, clases `mw-`); ver §5.8
 ```
 
 ---
@@ -742,6 +754,13 @@ del servicio, **lo que está saliendo va por encima del activo**.
 | `domain_prepublished` | nombres nuevos servidos antes de pasar: `host` (PK), `project_id`, `service_id` (cascada), `migration_id`, `dns_ok_at` (solo se publican con él), `created_at` |
 | `github_installations` | instalaciones de la GitHub App: `id`, `installation_id`, `account_login`, `account_type`, `repo_selection`, `project_id` (null = global del administrador), `created_by`, `last_used_at`, `suspended`. **No guarda credenciales**: el token de clonado se emite bajo demanda y caduca en una hora |
 
+`site_access` guarda las credenciales propias de una web estática subida a
+Skyway (§5.8): `service_id` (PK, se borra con el servicio), `username` (único en
+todo el servidor: identifica a la web), `secret_hash` (sha256 de la contraseña,
+que solo se muestra al crearla), `created_at`, `created_by` y `last_used_at`.
+El contenido de esas webs no está en SQLite: vive en disco, en
+`<DATA_DIR>/sites/<servicio>/www`.
+
 `config` de servicio (ver `types.ts`): `GitConfig`, `DatabaseConfig`, `ImageConfig`
 comparten `domains`, `hostPort`, `cpus`, `memoryMb`, `diskMb`, `healthcheckPath`,
 `volumes`, `replicas`; git añade `repoUrl`, `githubInstallationId`, `connectorId`,
@@ -749,6 +768,9 @@ comparten `domains`, `hostPort`, `cpus`, `memoryMb`, `diskMb`, `healthcheckPath`
 `portAuto`, `buildArgs`, `webhookSecret`, `autoDeploy`, `needs` (detección del último
 despliegue) e `integrationsPending` (variables que el `skyway.json` pide y esperan
 aprobación); database añade `template`, `version`, `backupSchedule`, `backupRetention`.
+`staticSite` (`{spa?, cleanUrls?, auth?}`) son las opciones de una web estática
+(§5.8): en un servicio `image` su presencia lo marca como web subida a Skyway, y
+en uno `git` valen con `builder: 'static'`.
 
 ### 3.1 Borrado de proyectos y servicios, y datos sin proyecto (`purge.ts`)
 
@@ -979,6 +1001,22 @@ huérfanos).
   workspace no suspendido (la administración lo salta), y el cambio queda en la
   auditoría como `service_stop_command`, con los primeros 120 caracteres.
   `rootDir` y `dockerfilePath` se confinan al repositorio clonado (`paths.ts`).
+- **Webs estáticas** (§5.8): el contenido que se sube es de quien lo sube y
+  Skyway nunca lo ejecuta ni lo sirve desde el origen del panel: se guarda en
+  disco, se descarga siempre como adjunto (por WebDAV, además, con
+  `Content-Security-Policy: sandbox`) y solo se publica dentro de la imagen de
+  la web, en su propio dominio. Toda ruta que llega de fuera (nombre de
+  archivo, entrada de un ZIP, URL de WebDAV, cabecera `Destination`) pasa por
+  `normalizarRuta` y por la comprobación de que sigue dentro de la carpeta de
+  la web; un ZIP con `..` se rechaza entero y sus tamaños declarados no se
+  creen. Lo oculto (`.git`, `.env`) no entra en la imagen ni se sirve. Las
+  **credenciales propias de la web** son otro plano de acceso, deliberadamente
+  estrecho: usuario único y contraseña generada (sha256 guardado), válidas solo
+  en `/dav/` y `/api/hosting/deploy` y solo para el contenido de esa web; no
+  son una sesión ni un token de API, tienen su propio límite de fallos por IP
+  y cada cambio queda en la auditoría con el actor `web:<slug>`. La contraseña
+  de una web protegida se guarda como hash `$6$` de crypt y la API no lo
+  devuelve.
 - **Superficie crítica**: quien accede a Skyway controla el Docker del host. El
   `docker-compose` publica la UI solo en `127.0.0.1:4000` (acceso por dominio+TLS
   vía Traefik, o túnel SSH). Recomendado: contraseña fuerte, dominio con TLS o
@@ -998,7 +1036,8 @@ aplican **en caliente**.
 | --- | --- | --- | --- | --- |
 | `repoUrl`, `branch`, `rootDir`, `dockerfilePath`, `startCmd` | ✓ | — | — | build del repo |
 | `buildCmd` | ✓ | — | — | comando de compilación con Nixpacks (equivale al «Build Command» de Railway) |
-| `builder` | ✓ | — | — | `auto` (def.), `dockerfile` o `nixpacks`. Elegirlo manda sobre `railway.json` (§5.3) |
+| `builder` | ✓ | — | — | `auto` (def.), `dockerfile`, `nixpacks` o `static` (web estática: la carpeta se publica sin compilar, §5.8). Elegirlo manda sobre `railway.json` (§5.3) |
+| `staticSite` | ✓ (con `builder: static`) | ✓ (web subida) | — | opciones de una web estática: `spa`, `cleanUrls` y `auth` (§5.8). En `image`, su presencia marca el servicio como web subida a Skyway: `image`, `port`, `startCmd` y `volumes` dejan de poder editarse |
 | `portAuto` | ✓ | — | — | interno: marca que el puerto lo puso Skyway y nadie lo eligió. Ver «Puerto interno» abajo |
 | `githubInstallationId` | ✓ | — | — | instalación de la GitHub App con la que clonar (§5.4) |
 | `connectorId` | ✓ | — | — | conector con token personal para clonar (null = token global) |
@@ -1582,6 +1621,173 @@ nuevo se anota en `integrationsPending` («Cambios pendientes de aprobar» en la
 tarjeta del servicio y en Variables → Integraciones) y el registro avisa: «⚠
 skyway.json pide cambios que requieren aprobación (…). El despliegue continúa
 con lo ya aprobado». Nunca se escriben valores en el registro ni en la auditoría.
+
+### 5.8 Webs estáticas (`webestatica.ts`, `sitios.ts`, `sitioacceso.ts`)
+
+Páginas HTML con sus recursos, sin servidor propio. Skyway las despliega **como
+cualquier otro servicio**: construye una imagen Docker que solo contiene nginx,
+su configuración y una copia de los archivos, y la pone en marcha con el mismo
+desplegador (dominios, TLS, réplicas, relevo sin corte, recursos, métricas,
+registro, vuelta a una versión anterior). No hay Dockerfile que escribir ni
+puerto que elegir. Cada publicación es una imagen nueva
+(`skyway/<proyecto>-<servicio>:<despliegue>`) y un despliegue más del servicio.
+
+Dos orígenes, que el panel presenta igual («Web estática»):
+
+- **Subida a Skyway**: `POST /projects/:id/services` con `type: 'static'` crea un
+  servicio de tipo **`image`** con `staticSite` (su presencia es lo que lo
+  distingue), `port: 80`, `healthcheckPath: '/.skyway/health'` e `image` con el
+  servidor web del que parte cada publicación (`nginx:stable-alpine`, o
+  `STATIC_SERVER_IMAGE`). Al ser un servicio de imagen, todo lo que Skyway sabe
+  hacer con uno vale sin cambios (cambio de dominio, estrategia de despliegue,
+  seguridad, cuotas); solo cambia de dónde sale la imagen: `runDeployment` llama
+  a `buildUploadedSite` en vez de descargarla. `image`, `port`, `startCmd` y
+  `volumes` se ignoran en el PATCH.
+- **Repositorio**: un servicio `git` con `builder: 'static'`. Todo lo de un
+  servicio de repositorio sigue igual (GitHub App, despliegue automático,
+  webhooks, commits, reconstruir); lo único distinto es `buildImage`, que
+  publica la carpeta (`rootDir`) tal cual en vez de usar un Dockerfile o
+  Nixpacks. Con `builder` automático, un repositorio **que nunca ha desplegado**,
+  sin Dockerfile, con `index.html` y sin nada que indique una aplicación
+  (`package.json`, `requirements.txt`, `go.mod`, `index.php`…; `pareceWebEstatica`)
+  se publica así y `builder: 'static'` queda guardado; a un servicio que ya
+  despliega no se le cambia el constructor.
+
+**La imagen** (`prepararContexto`): `FROM` el servidor web, `nginx.conf` propio
+(dos procesos, IP real del visitante desde `X-Forwarded-For` de las redes
+privadas), la plantilla del servidor y `COPY site/ /srv/www/`. La plantilla solo
+sustituye `${PORT}` al arrancar (`NGINX_ENVSUBST_FILTER`): la web escucha en el
+puerto interno que tenga el servicio, sea cual sea (por eso `resolveGitPort` no
+aplica el `EXPOSE` a un servicio con `builder: 'static'`). Al copiar:
+
+- No entra **nada oculto** (`.git`, `.env`, `.htpasswd`…) salvo `.well-known`, ni
+  los restos del sistema (`.DS_Store`, `Thumbs.db`, `__MACOSX`).
+- Un enlace simbólico se sigue solo si apunta a un fichero dentro de la web;
+  si apunta fuera o a una carpeta, se omite (el registro lo dice).
+- Los ficheros quedan con modo 644 y su fecha original (un archivo que no
+  cambia conserva su `ETag` entre publicaciones).
+- Sin archivos, se publica una página «Web en preparación».
+
+**Cómo sirve** (`confServidor`):
+
+- Página de inicio: `index.html` (o `index.htm`); si no hay y la raíz tiene
+  **una sola** página, esa. Si no hay ninguna, el registro lo avisa.
+- `cleanUrls` (ausente = activado): `/contacto` sirve `contacto.html`.
+- `spa`: una ruta que no existe sirve la página de inicio (aplicaciones de una
+  sola página). Un recurso con huella que falta sigue dando 404.
+- 404 con la `404.html` de la web si la trae; si no, una página propia. Una
+  carpeta sin página de inicio también responde 404.
+- Lo oculto responde 404 aunque estuviera en la imagen (`.well-known` no).
+- Caché: todo con `Cache-Control: public, max-age=0, must-revalidate` (lo
+  publicado se ve al momento; las revalidaciones son 304 con `ETag`), salvo los
+  recursos con huella en el nombre (`app-3f9a1c2b.js`), que van con un año e
+  `immutable`. `gzip` para texto, `X-Content-Type-Options: nosniff`, tipos MIME
+  propios (también `.mjs`, `.avif`, `.webmanifest`, `.wasm`) y UTF-8 en texto.
+- `auth: {user, hash}`: autenticación básica de nginx para toda la web. Se
+  guarda el hash `$6$` de crypt (`cryptsha512.ts`, el formato que nginx
+  verifica), nunca la contraseña, y **la API no devuelve el hash**
+  (`maskBuildArgs`): las lecturas dan `auth: {user}`. El hash va dentro de la
+  imagen de la web. En el PATCH: `auth: null` la quita, `{user, password}` la
+  activa o cambia (contraseña de 8 a 200 caracteres) y `{user}` conserva la que
+  hubiera.
+- `/.skyway/health` responde 200 siempre (también con la web protegida o vacía):
+  es la sonda con la que se valida cada publicación.
+
+**Contenido de una web subida** (`sitios.ts`): la copia de trabajo vive en
+`<DATA_DIR>/sites/<servicio>/www`. Nada de lo que hay ahí se sirve ni se ejecuta:
+se lista, se lee y se copia a la imagen al publicar.
+
+- Todas las rutas llegan de fuera y pasan por `normalizarRuta` (relativas, con
+  `/`, en NFC, sin `..` ni caracteres de control; se rechazan, no se arreglan) y
+  por una comprobación de que el resultado sigue dentro de la carpeta. El
+  almacén nunca crea enlaces y al recorrerlo ignora lo que no sea fichero o
+  carpeta.
+- Cada archivo se escribe en un temporal y se renombra: una publicación en
+  curso ve el archivo anterior o el nuevo, nunca medio.
+- Topes: 100 MB por archivo, 300 MB por ZIP, 20 000 archivos, y el tamaño de la
+  web (`diskMb` del servicio si lo tiene; si no, 1 GB).
+- **ZIP** (`zip.ts`, sin dependencias): deflate y almacenado; cifrado y ZIP64 se
+  rechazan con su motivo. Un `..` o una ruta absoluta rechazan el ZIP entero;
+  enlaces, restos del sistema y `.git` se omiten. Si todo cuelga de una única
+  carpeta que contiene páginas, se quita (`mi-web/index.html` → `index.html`).
+  El tamaño que declara cada entrada no se cree: zlib corta al pasar del tope.
+  Con `replace`, el contenido se sustituye entero y de una vez.
+- Al borrar el servicio se borra su carpeta (`purge.ts`); al arrancar se
+  limpian los temporales de subidas cortadas.
+
+**Publicar**: un despliegue normal del servicio (`publicarWeb`). `claveWebSubida`
+(rutas, tamaños y fechas del contenido, más las opciones, la imagen del servidor
+y `VERSION_GENERADOR`) es el `build_key` del despliegue: si coincide con el de
+una publicación correcta cuya imagen sigue en el servidor, se reutiliza sin
+construir, así que un despliegue por otro motivo (un dominio nuevo, más memoria)
+no construye nada. El panel compara esa clave con la del último despliegue
+correcto para decir **«Hay cambios sin publicar»**. Se conservan las imágenes de
+las últimas publicaciones (`keepImages`) y se puede **volver a una anterior**
+(`POST /deployments/:id/rollback`), que no toca el contenido del almacén.
+
+**Credenciales propias de la web** (`sitioacceso.ts`): un usuario
+(`<slug>-<5 caracteres>`, único en el servidor) y una contraseña de 28
+caracteres que genera Skyway, se muestra una vez y se guarda como sha256. Solo
+dan acceso al contenido de **esa** web: no son una sesión del panel ni un token
+de API. Con ellas:
+
+- **WebDAV** en `/dav/` (`routes/webdav.ts`): la raíz es la raíz de la web (el
+  usuario la identifica), así que la dirección es la misma para todas. Monta
+  como carpeta de red en Windows, macOS y Linux, y vale con Cyberduck, WinSCP o
+  rclone. Clase 1 completa y bloqueos de clase 2 simulados (se conceden siempre;
+  Finder y Windows los exigen para escribir). Los archivos se sirven como
+  adjunto y con `Content-Security-Policy: sandbox`: es contenido del usuario en
+  el origen del panel.
+- **`POST /api/hosting/deploy`**: un ZIP que sustituye el contenido y publica
+  (para scripts y CI).
+- Los cambios por WebDAV se publican solos 8 s después del último
+  (`programarPublicacion`); si ya hay un despliegue en cola, lleva también esos
+  cambios y no se crea otro.
+- Veinte fallos de autenticación desde una IP en 15 minutos la bloquean para
+  estas rutas (contador aparte del login del panel). Las peticiones sin
+  credenciales —el cliente aún no ha preguntado— no cuentan.
+
+**«Skyway Web», el panel sencillo** (`web/src/hosting/`, ruta `/webs`): un
+entorno aparte del panel principal para quien solo quiere tener su web en
+línea. Es Skyway —su logotipo, su azul y su letra—, en claro y con otro
+vocabulario: no hay proyectos, despliegues ni contenedores a la vista. Misma
+sesión y misma API.
+
+- **Marco propio**: `/webs/*` no usa `Layout`. Quien llega sin sesión entra en
+  una pantalla propia (`Entrar.tsx`, correo y contraseña o passkey) y se queda
+  en `/webs`; el enlace «Panel avanzado» solo se enseña a administradores y
+  propietarios. Los estilos van en `hosting.css` (clases `mw-` colgadas de
+  `.mw`): los neutros del panel llevados al claro y el mismo azul de acento.
+  No usan la paleta de Tailwind del panel (fija y oscura), así que ninguno
+  toca al otro.
+- **Mis webs** (`/webs`): las webs subidas a las que la persona tiene acceso
+  (`GET /websites`, `static: 'upload'`), cada una dibujada como una ventana de
+  navegador con su dirección y su estado en una palabra: «En línea»,
+  «Publicando…», «Sin publicar», «No publicada» o «En pausa» (`estado.ts`).
+- **Nueva web** (`/webs/nueva`): subir o arrastrar los archivos, un nombre y
+  «Publicar web». Se crea con `autoDomain: true` (abajo), así que nace con
+  dirección. Con un solo proyecto no se pregunta dónde; sin ninguno, a un
+  administrador o propietario se le crea «Mis webs».
+- **Una web** (`/webs/:id`): su ventana (dirección, abrir, estado), sus archivos
+  (subir, editar, cambiar nombre, eliminar, descargar todo) y cuatro ajustes:
+  dirección (dominio propio), contraseña, versiones (volver a una anterior) y
+  eliminar. **No hay «publicar» que recordar**: cada cambio se publica solo
+  (1,5 s después del último, para que varios seguidos sean una publicación);
+  el botón «Publicar» solo aparece si algo quedó sin publicar.
+
+**Dirección automática** (`autoDomain: true` al crear, `direccionAutomatica`):
+sin dominios en la petición y con dominio raíz configurado, la web recibe
+`<slug del nombre>.<dominio raíz>`; si ese nombre ya lo tiene otro servicio,
+con un sufijo de 4 caracteres. Sin dominio raíz, o sin el módulo «Dominios y
+TLS» en el workspace, se crea sin dirección.
+
+En el panel: **Nuevo servicio → Web estática** (o **Sitios web → Nueva web**)
+con dos orígenes, «Subir archivos» (arrastrar una carpeta, archivos o un ZIP) y
+«Repositorio de GitHub». El servicio de una web subida tiene la pestaña **Web**
+(contenido, estado de la publicación, opciones y credenciales) en lugar de
+Variables y Archivos, y «Publicaciones» en lugar de «Despliegues». Subir
+archivos publica al terminar; editar, mover o eliminar deja los cambios sin
+publicar hasta pulsar «Publicar».
 
 ## 6. Áreas funcionales (resumen)
 
@@ -2581,7 +2787,7 @@ devuelve, y solo se usa para listar repos y clonar. Todo queda auditado
 | POST | `/projects/:projectId/stacks` | +access | crea una pila entera: `{stack, prefix?, domain?}` → `{stack, prefix, publicUrl, services[], dns?}`; atómica (409 si choca un nombre); `domain` como en crear servicio (409 si ya lo usa otro servicio o está reservado), con su pareja con o sin www (§5.5) y la pila configurada con el principal (`publicUrl`); `services[].config` sin `webhookSecret`. `dns`: DNS automático del dominio (§7.13, solo admin con token) |
 | POST | `/railway-templates/preview` | auth | vista previa de una plantilla pública de Railway: `{template, prefix?}` → `{plan}` (no crea nada); 20 por minuto y usuario, después 429 |
 | POST | `/projects/:projectId/railway-templates` | +access | instala la plantilla en el proyecto: `{template, prefix?, domain?}` (§5.2); mismas garantías que las pilas, también `dns?` |
-| POST | `/projects/:projectId/services` | +access | crea servicio (git/database/image); cada dominio debe ser un nombre de host válido (RFC 1123, se guarda en minúsculas y en el orden del dominio principal, §5.5), aquí y en el PATCH; se admiten acentos y «ñ» (se guardan en ASCII, *punycode*: `panadería.es` → `xn--panadera-i2a.es`, como en Mailway) y la URL pegada (se quitan esquema, ruta, puerto y punto final); cada dominio registrable o con www se guarda con su pareja con o sin www salvo los de `dominiosSinPareja` (opcional, máx. 200; la pareja que no se puede asignar se omite sin error, §5.5), y **no puede estar asignado a otro servicio** ni ser el del panel (`SKYWAY_DOMAIN`); fuera del proyecto de Mailway y salvo para el admin, tampoco uno de Mailway (su URL pública, panel, webmail, servidor de correo, los de las rutas de Traefik de sus contenedores, los que fueron suyos y el administrador no ha liberado, un dominio que publica en Traefik o un nombre de marca blanca de cualquier cliente, también esperando DNS) → 409 (`domainguard.ts`); en `git`, `env` opcional: variables con las que nace, antes del primer despliegue (§5.5), y `plan: {skip?, expect?, confirmMailboxAccess?}` opcional: aplica el plan de integraciones del repositorio antes del primer despliegue (§5.7; `skip` ⊂ `postgres`, `redis`, `mysql`, `mongo`, `minio`, `mail`, `empty`, validado antes de crear nada; `expect` es la huella del plan de `github/needs`: sin ella, o si el repositorio ya pide otra cosa, lo privilegiado queda pendiente) y la respuesta añade `plan: {result, plan, error}`. Para un administrador con el token de Cloudflare configurado, la respuesta añade `dns` con el resultado del DNS automático de cada dominio (§7.13). El nombre (aquí y en el PATCH, como el del proyecto) no admite saltos de línea ni caracteres de control → 400 |
+| POST | `/projects/:projectId/services` | +access | crea servicio (git/database/image, o `static`: una web estática subida a Skyway, §5.8 y §7.15, con `{name, domains?, spa?, cleanUrls?, deploy?, autoDomain?}`; `deploy: false` la crea sin desplegar y responde `deployment: null`, y `autoDomain: true` sin `domains` le da `<slug>.<dominio raíz>`); cada dominio debe ser un nombre de host válido (RFC 1123, se guarda en minúsculas y en el orden del dominio principal, §5.5), aquí y en el PATCH; se admiten acentos y «ñ» (se guardan en ASCII, *punycode*: `panadería.es` → `xn--panadera-i2a.es`, como en Mailway) y la URL pegada (se quitan esquema, ruta, puerto y punto final); cada dominio registrable o con www se guarda con su pareja con o sin www salvo los de `dominiosSinPareja` (opcional, máx. 200; la pareja que no se puede asignar se omite sin error, §5.5), y **no puede estar asignado a otro servicio** ni ser el del panel (`SKYWAY_DOMAIN`); fuera del proyecto de Mailway y salvo para el admin, tampoco uno de Mailway (su URL pública, panel, webmail, servidor de correo, los de las rutas de Traefik de sus contenedores, los que fueron suyos y el administrador no ha liberado, un dominio que publica en Traefik o un nombre de marca blanca de cualquier cliente, también esperando DNS) → 409 (`domainguard.ts`); en `git`, `env` opcional: variables con las que nace, antes del primer despliegue (§5.5), y `plan: {skip?, expect?, confirmMailboxAccess?}` opcional: aplica el plan de integraciones del repositorio antes del primer despliegue (§5.7; `skip` ⊂ `postgres`, `redis`, `mysql`, `mongo`, `minio`, `mail`, `empty`, validado antes de crear nada; `expect` es la huella del plan de `github/needs`: sin ella, o si el repositorio ya pide otra cosa, lo privilegiado queda pendiente) y la respuesta añade `plan: {result, plan, error}`. Para un administrador con el token de Cloudflare configurado, la respuesta añade `dns` con el resultado del DNS automático de cada dominio (§7.13). El nombre (aquí y en el PATCH, como el del proyecto) no admite saltos de línea ni caracteres de control → 400 |
 | GET | `/services/:id` | +access | servicio + runtime + último deploy; conserva `webhookSecret`, los valores de `buildArgs` salen tapados (`•••`). Añade `pendingChanges`, `autoDeploy` (servicios git con auto-deploy: `{pollSeconds, checkedAt, okAt, error, failingSince, lastSeenSha}`), `webhook` (`{url, coveredByApp}`: URL del webhook manual con el dominio del panel y si ya lo cubre la GitHub App) y `deploy` (`ServiceDeployInfo`: `{strategy: 'overlap'\|'recreate', reason: 'elegida'\|'base_de_datos'\|'estado'\|'sin_trafico'\|'con_trafico', automatic, calledByOthers, stopGraceSeconds, stopGraceSource: 'servicio'\|'railway'\|'defecto'}`: estrategia efectiva y su motivo, si otro servicio lo llama por la red interna y la gracia de parada efectiva con su origen, calculada con el entorno resuelto; §2) |
 | PATCH | `/services/:id` | +access | edita `name`/`config` (recursos en caliente, en todas las réplicas); cada dominio **nuevo** registrable o con www llega con su pareja con o sin www salvo que esté en `config.dominiosSinPareja` (§5.5; la lista de renuncias se guarda limpia y, enviada sin `domains`, solo se filtra contra los actuales); los dominios **nuevos** pasan la misma comprobación que al crear (409), los que ya tenía el servicio se conservan; `domainsBase` opcional (lista de los dominios de los que parte quien edita): si no coincide con los actuales, unos `config.domains` iguales a la base se ignoran (se conservan los actuales) y unos distintos dan 409 («han cambiado mientras los editabas»); solo los nuevos pasan por el DNS automático, y solo con `domainsBase` (`dns`, §7.13, solo admin); la lista se guarda en el orden del dominio principal (§5.5), y un cambio solo de orden no cuenta como dominio nuevo (ni pide volver a desplegar si, ordenada, la lista queda igual); responde con `buildArgs` tapados, y un valor `•••` recibido conserva el build arg que ya había. `config` admite además `deployStrategy` (`'auto'`\|`'overlap'`\|`'recreate'`; `'auto'` lo deja sin fijar; se ignora en bases de datos), `stopGraceSeconds` (entero 0–600, también como cifras en texto; `null` o `""` lo dejan sin fijar; otro tipo da 400; en una base de datos, de 10 a 600: un valor menor da 400) y `stopCommand` (texto de hasta 1000 caracteres o `null`; vacío o `null` lo quita; se ignora en bases de datos; guardar uno nuevo exige el módulo «Terminal de comandos» y un workspace no suspendido, 403 si no, salvo a la administración, y queda en la auditoría como `service_stop_command` con los primeros 120 caracteres): ninguno pide volver a desplegar (la estrategia vale desde el siguiente despliegue y las paradas leen siempre la configuración actual). Al guardar `domains` o `port`, los demás servicios del proyecto cuyo entorno resuelto cambia (los que lo referencian con `${{<servicio>.PUBLIC_URL}}`, `INTERNAL_URL`…) quedan con cambios sin desplegar (`bumpConfigRev`) |
 | DELETE | `/services/:id?confirm=<nombre>` | +access | elimina el servicio con **todos sus datos** (§3.1), salvo los volúmenes que comparta con otro servicio del proyecto; `confirm` (nombre o slug), 503 y los dos 409 como en proyectos → `{ok, warnings, removed: {volumes[], images, backups}}` |
@@ -2954,6 +3160,47 @@ desplegar: 409 `migration_services_pending`.
 | POST | `/:mid/mailboxes/:mbid/login-update` | → 200 («Actualizar ahora» y «Actualizar y desplegar»; con aplicaciones del proyecto —credenciales `skyway:*` o usos sin gestionar del buzón, también en variables compartidas—, también sus variables y un despliegue con la imagen en marcha, con un reintento automático si falla y la alerta `mail_login_deploy_failed` si vuelve a fallar). 409 `migration_shared_mail` como la baja |
 | GET | `/:mid/zonefile` | `text/plain`: fichero de zona de Mailway del dominio nuevo (nivel `recomendados`: incluye el TXT de propiedad) más los registros A de la web, comentados; si el dominio nuevo recibe en otro proveedor, su MX también va comentado; solo la web, solo los A |
 
+### 7.15 Webs estáticas (§5.8)
+
+Contenido de una web estática subida a Skyway. Todas responden 400 con
+`code: 'no_es_web'` si el servicio no lo es. Las rutas son relativas a la raíz
+de la web, con `/`.
+
+| Método | Ruta | Nivel | Descripción |
+| --- | --- | --- | --- |
+| GET | `/services/:id/site` | +access | estado: `{files[{path,size,mtime}], dirs[], bytes, index, pending, published, scheduled, limits{siteBytes,fileBytes,zipBytes,files}, access{username,createdAt,lastUsedAt}\|null, endpoints{dav,deploy}}`. `index`: página de inicio o null; `pending`: el contenido o las opciones no son los publicados; `scheduled`: hay cambios hechos con credenciales que se publican solos |
+| PUT | `/services/:id/site/files?path=` | +access | sube o sustituye un archivo; el cuerpo es el archivo tal cual (cualquier `Content-Type`). Crea las carpetas de la ruta. 201 si es nuevo, 200 si sustituye; 409 si la ruta choca con una carpeta o un archivo; 413 si supera el tope del archivo o de la web |
+| POST | `/services/:id/site/zip?replace=1&publish=1` | +access | sube un ZIP y lo extrae. `replace=1` sustituye todo el contenido; sin él, añade y sobrescribe lo que se llame igual. `publish=1` publica al terminar. → `{files, bytes, skipped, strippedRoot, deployment}` |
+| POST | `/services/:id/site/delete` | +access | `{paths[]}` (hasta 1000): archivos o carpetas con su contenido → `{deleted}` |
+| POST | `/services/:id/site/move` | +access | `{from, to, overwrite?}`: mueve o cambia el nombre; 409 si el destino existe y no se pide sobrescribir |
+| POST | `/services/:id/site/mkdir` | +access | `{path}`: crea una carpeta |
+| GET | `/services/:id/site/file?path=` | +access | contenido de un archivo, siempre como adjunto (`application/octet-stream`) |
+| GET | `/services/:id/site/download` | +access | toda la web en un ZIP |
+| POST | `/services/:id/site/publish` | +access | publica el contenido actual: un despliegue normal → 202 `{deployment}` |
+| POST | `/services/:id/site/access` | +access | crea las credenciales de la web o le pone una contraseña nueva (el usuario se conserva) → `{username, password}`; la contraseña solo viaja en esta respuesta |
+| DELETE | `/services/:id/site/access` | +access | retira las credenciales |
+| POST / PUT | `/hosting/deploy?merge=1` | credenciales de la web (`Authorization: Basic`) | un ZIP que sustituye el contenido (con `merge=1`, se añade) y publica → 201 `{files, bytes, skipped, deploymentId}`; 401 con `WWW-Authenticate` sin credenciales válidas, 429 con la IP bloqueada |
+
+Fuera de `/api`: **`/dav/`** es el WebDAV de las webs (credenciales de la web;
+`OPTIONS`, `PROPFIND`, `GET`, `HEAD`, `PUT`, `DELETE`, `MKCOL`, `MOVE`, `COPY`,
+`LOCK`, `UNLOCK`, `PROPPATCH`). `OPTIONS` responde sin credenciales (Windows
+pregunta qué es antes de pedir la contraseña); una web sin espacio responde 507.
+
+Ejemplos:
+
+```bash
+# Con un token de API: crear la web, subir un ZIP y publicarla
+curl -H "Authorization: Bearer $SKYWAY_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"type":"static","name":"Mi web","domains":["www.midominio.com"],"deploy":false}' \
+  https://panel.midominio.com/api/projects/$PROYECTO/services
+curl -H "Authorization: Bearer $SKYWAY_TOKEN" --data-binary @web.zip \
+  "https://panel.midominio.com/api/services/$SERVICIO/site/zip?replace=1&publish=1"
+
+# Con las credenciales de la web: publicar un ZIP, o subir un archivo por WebDAV
+curl -u mi-web-a1b2c:CONTRASEÑA --data-binary @web.zip https://panel.midominio.com/api/hosting/deploy
+curl -u mi-web-a1b2c:CONTRASEÑA -T index.html https://panel.midominio.com/dav/index.html
+```
+
 ---
 
 ## 8. Configuración por entorno
@@ -2962,7 +3209,7 @@ desplegar: 409 `migration_services_pending`.
 | --- | --- | --- |
 | `PORT` | `4000` | puerto de la UI/API (un valor no numérico cae a 4000) |
 | `HOST` | `0.0.0.0` | interfaz de escucha |
-| `DATA_DIR` | `./data` | SQLite, builds y backups |
+| `DATA_DIR` | `./data` | SQLite, builds, backups y el contenido de las webs estáticas (`sites/`) |
 | `WEB_DIST` | `web/dist` | web compilada a servir |
 | `JWT_SECRET` | generado | secreto de firma de sesiones (si no, se genera y persiste) |
 | `BUILD_CONCURRENCY` | núcleos − 1, en [2, 4] | builds simultáneos |
@@ -2973,6 +3220,7 @@ desplegar: 409 `migration_services_pending`.
 | `SKYWAY_DOMAIN` | — | dominio del panel, **un solo nombre** (docker-compose lo pone tal cual en la regla `Host()` del panel: una lista con comas no coincidiría nunca y Skyway lo avisa al arrancar). Ningún servicio puede asignárselo y el puente de Traefik de Mailway nunca acepta una ruta para él; es también el dominio de las URL de webhook que se dan a GitHub |
 | `SKYWAY_DOMAIN_EXTRA` | — | nombres adicionales del panel, separados por comas (p. ej. el anterior mientras se cambia de dominio). Mismas reservas que `SKYWAY_DOMAIN`; sus routers (HTTP con redirección y HTTPS con certificado propio, hacia `skyway@docker`) los publica Skyway en el proveedor dinámico que Traefik ya lee (`/api/traefik/mailway`) |
 | `SKYWAY_TRAEFIK_CONTAINER` | `skyway-traefik` | contenedor de Traefik del que se lee el correo de Let's Encrypt (`tls.ts`) |
+| `STATIC_SERVER_IMAGE` | `nginx:stable-alpine` | imagen del servidor web de las webs estáticas (§5.8). Tiene que ser una imagen oficial de nginx (o derivada) que procese `/etc/nginx/templates`; fijar una versión exacta hace que todas las webs partan de la misma |
 
 Ajustes en la UI (tabla `settings`, solo admin): `rootDomain`, `letsencryptEmail`,
 `serverIp`, `githubToken`, umbrales de alerta y canales (Discord/Telegram/webhook)

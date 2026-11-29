@@ -11,6 +11,7 @@ import { aggregateReplicaState, configuredReplicas } from '../docker/containers'
 import { dockerSnapshot } from '../docker/sampler';
 import { tlsEnabled } from '../tls';
 import { ContainerState } from '../types';
+import { esWebDeRepositorio, esWebSubida } from '../webestatica';
 
 /**
  * Vista global de sitios web: todos los servicios desplegables (repo/imagen)
@@ -62,6 +63,8 @@ export async function websiteRoutes(app: FastifyInstance): Promise<void> {
           name: service.name,
           type: service.type,
           image: service.type === 'image' ? cfg.image : undefined,
+          // Web estática (subida a Skyway o publicada desde un repositorio).
+          static: esWebSubida(service) ? 'upload' : esWebDeRepositorio(service) ? 'git' : undefined,
           repoUrl: service.type === 'git' ? cfg.repoUrl : undefined,
           projectId: project.id,
           projectName: project.name,

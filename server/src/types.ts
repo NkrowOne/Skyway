@@ -27,6 +27,24 @@ export interface VolumeMount {
 }
 
 /**
+ * Opciones de una web estática (`webestatica.ts`): páginas y recursos que
+ * Skyway sirve con nginx desde una imagen que construye él mismo. Las llevan
+ * los servicios de imagen que son una web subida a Skyway (su presencia es lo
+ * que los distingue) y los de repositorio con el constructor `static`.
+ */
+export interface StaticSiteOptions {
+  /** Aplicación de una sola página: una ruta que no existe sirve la página de inicio. */
+  spa?: boolean;
+  /** `/contacto` sirve `contacto.html`. Ausente = activado. */
+  cleanUrls?: boolean;
+  /**
+   * Protección por contraseña (autenticación básica de nginx). Se guarda el
+   * hash `$6$` de crypt, nunca la contraseña; la API tampoco devuelve el hash.
+   */
+  auth?: { user: string; hash: string } | null;
+}
+
+/**
  * Lo que la detección de dependencias encontró en el repositorio en el último
  * despliegue (`needs.ts`): motores que parece usar y variables que espera. No
  * lo edita nadie: se reescribe en cada clonado y se borra si deja de haber nada.
@@ -78,11 +96,17 @@ export interface GitConfig {
   /**
    * Constructor elegido a mano para este servicio. Ausente o `'auto'` = lo
    * decide Skyway (lo que declare la config-as-code del repositorio y, si no
-   * dice nada, Dockerfile si lo hay y Nixpacks si no). Elegirlo aquí manda
+   * dice nada, Dockerfile si lo hay y Nixpacks si no). `'static'` publica la
+   * carpeta como web estática, sin compilar (`webestatica.ts`). Elegirlo aquí manda
    * sobre el fichero del repositorio: es la forma de tener un repo que sirve
    * para las dos cosas —Docker y Railway— y decidir en Skyway con cuál va.
    */
-  builder?: 'auto' | 'dockerfile' | 'nixpacks';
+  builder?: 'auto' | 'dockerfile' | 'nixpacks' | 'static';
+  /**
+   * Opciones de la web cuando se publica con el constructor `static`: la
+   * carpeta del repositorio (`rootDir`) se sirve tal cual, sin compilar.
+   */
+  staticSite?: StaticSiteOptions;
   startCmd?: string;
   /**
    * Comando de compilación cuando se construye con Nixpacks (sin Dockerfile).
@@ -208,6 +232,13 @@ export interface ImageConfig {
   icon?: string;
   /** Pila de aplicaciones de la que salió este servicio (clave de STACKS). */
   stack?: string;
+  /**
+   * Presente = el servicio es una web estática subida a Skyway: `image` es la
+   * imagen del servidor web de la que parte cada publicación, y la que se
+   * despliega es la que Skyway construye con el contenido del almacén
+   * (`sitios.ts`). Su puerto, su imagen y su comando no se editan.
+   */
+  staticSite?: StaticSiteOptions;
   domains: string[];
   /**
    * Dominios propios cuya pareja con o sin www se ha descartado expresamente

@@ -57,7 +57,7 @@
 | A. Web o API pública | `git` | el que escucha (def. 3000) | sí | recomendado | 1–10 | sin corte |
 | B. API interna | `git` | el que escucha | no | recomendado | 1–10 | sin corte si tiene healthcheck o la referencian |
 | C. Bot o worker | `git` | irrelevante | no | no | **1** | una sola copia |
-| D. Sitio estático | `git` + Dockerfile | el del servidor HTTP | sí | opcional | 1–10 | sin corte |
+| D. Sitio estático | `static` (subida) o `git` con `builder: static` | lo pone Skyway | sí | lo pone Skyway (subida) | 1–10 | sin corte |
 | E. Base de datos | `database` | fijo por plantilla | no | — | 1 | una sola copia |
 | G. Imagen | `image` | `port`, o ninguno (worker) | solo con puerto | opcional | 1–10 | mismas reglas (§4.5) |
 
@@ -69,8 +69,12 @@
   y, sin dominio, van siempre con una sola copia. Cada réplica es una copia permanente: un bot de
   polling solo admite 1. Un bot en modo webhook necesita dominio y puerto; si un bot con dominio
   hace polling, fija `"deployStrategy":"recreate"`.
-- **D**: **no hay un tipo de servicio estático**. Se despliega un Dockerfile con un servidor HTTP
-  (nginx, Caddy o Node) que sirve los ficheros.
+- **D**: una **web estática** no necesita Dockerfile ni servidor: Skyway la sirve con nginx desde
+  una imagen que construye él. Dos formas (§9.1): subir los ficheros por la API
+  (`{"type":"static","name":"web","domains":["www.example.com"]}` y después un ZIP), o un
+  repositorio con `"builder":"static"`, que publica `rootDir` tal cual en cada push. Es solo para
+  ficheros **ya generados**: si hay que ejecutar `npm run build`, es un servicio `git` normal con
+  Dockerfile (compila y sirve `dist/` con nginx o Caddy) o con Nixpacks.
 - **F**: **no está soportado**. `deploy.cronSchedule` solo se anota en el registro. Alternativa: un
   worker (C) con un planificador interno y 1 réplica.
 - **G**: `{"type":"image","name":"worker","image":"nombre:tag","port":8080}`. Un dominio exige
@@ -393,6 +397,50 @@ webhook de la GitHub App (sin configuración); webhook por servicio
 `POST /api/webhooks/github/:serviceId` (evento `push`, cuerpo JSON, HMAC con
 `service.config.webhookSecret`; URL en `GET /api/services/:id` → `webhook.url`); y sondeo de la rama
 cada ~1 min.
+
+### 9.1 Web estática
+
+HTML, CSS, JS e imágenes ya generados, sin proceso propio. Skyway pone el servidor (nginx), el
+puerto y la sonda; se configura el dominio y poco más.
+
+```bash
+# A. Subir los ficheros: crear la web sin desplegar, subir un ZIP y publicarlo
+SVC=$(curl -s "${AUTH[@]}" "${JSON[@]}" \
+  -d '{"type":"static","name":"web","domains":["www.example.com"],"deploy":false}' \
+  "$BASE/api/projects/$PROJ/services" | jq -r .service.id)
+(cd dist && zip -qr ../web.zip .)
+curl -s "${AUTH[@]}" --data-binary @web.zip "$BASE/api/services/$SVC/site/zip?replace=1&publish=1"
+
+# Un fichero suelto, y publicar
+curl -s "${AUTH[@]}" -T index.html "$BASE/api/services/$SVC/site/files?path=index.html"
+curl -s "${AUTH[@]}" -X POST "$BASE/api/services/$SVC/site/publish"
+
+# Estado: ficheros, si hay cambios sin publicar y la página de inicio
+curl -s "${AUTH[@]}" "$BASE/api/services/$SVC/site" | jq '{index, pending, published, n: (.files | length)}'
+
+# B. Desde un repositorio: se publica rootDir tal cual, sin compilar, en cada push
+curl -s "${AUTH[@]}" "${JSON[@]}" \
+  -d '{"type":"git","name":"web","repoUrl":"owner/repo","branch":"main","builder":"static","rootDir":"public","domains":["www.example.com"]}' \
+  "$BASE/api/projects/$PROJ/services"
+```
+
+- Sin `domains`, `"autoDomain": true` le da `<nombre>.<dominio raíz>` (si el servidor tiene dominio raíz).
+- Página de inicio: `index.html`. Sin ella, si la raíz tiene una sola página, se usa esa.
+- `/contacto` sirve `contacto.html`. Para una aplicación de una sola página (rutas en el
+  navegador), `"spa": true` al crearla o `PATCH {"config":{"staticSite":{"spa":true}}}`.
+- Una `404.html` en la raíz es la página de «no encontrado».
+- Los ficheros ocultos (`.env`, `.git`…) no se publican; `.well-known/` sí.
+- Los recursos con huella en el nombre (`app-3f9a1c2b.js`) se sirven con caché de un año; el resto
+  se revalida siempre, así que una publicación se ve al momento.
+- Proteger con contraseña: `PATCH {"config":{"staticSite":{"auth":{"user":"cliente","password":"…"}}}}`
+  y volver a publicar. `"auth": null` la quita.
+- Un ZIP cuyo contenido cuelga de una única carpeta con páginas (`mi-web/index.html`) se sube sin
+  esa carpeta. Topes: 100 MB por fichero, 300 MB por ZIP, 1 GB por web (o el `diskMb` del servicio).
+- Cada publicación es un despliegue: `GET /api/services/$SVC/deployments`, y
+  `POST /api/deployments/DEP_ID/rollback` vuelve a una anterior.
+- Para que alguien sin cuenta en el panel suba la web, `POST /api/services/$SVC/site/access`
+  devuelve un usuario y una contraseña propios de esa web (WebDAV en `$BASE/dav/` y
+  `curl -u usuario:contraseña --data-binary @web.zip $BASE/api/hosting/deploy`).
 
 ## 10. Plantillas listas para copiar
 

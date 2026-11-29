@@ -1,0 +1,669 @@
+import { createHash, randomBytes } from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import { Readable, Transform } from 'stream';
+import { pipeline } from 'stream/promises';
+import { config } from './config';
+import { insideDir } from './paths';
+import { fmtBytesEs } from './util';
+import { ErrorZip, escribirZip, leerEntradaZip, leerIndiceZip } from './zip';
+
+/**
+ * Almacén en disco del contenido de las webs estáticas que se suben a Skyway
+ * (`<datos>/sites/<servicio>/www`).
+ *
+ * Es la copia de trabajo de la web: lo que se sube desde el panel, con las
+ * credenciales de la web (WebDAV, ZIP) o por la API se escribe aquí, y cada
+ * publicación construye una imagen con una copia de esta carpeta (ver
+ * `webestatica.ts`). Nada de lo que hay aquí se ejecuta ni se sirve
+ * directamente: son ficheros que se listan, se leen y se copian.
+ *
+ * Todas las rutas llegan de fuera (nombres de fichero, entradas de un ZIP,
+ * URLs de WebDAV): pasan por `normalizarRuta`, que las deja relativas y sin
+ * `..`, y por `absoluta`, que comprueba que el resultado sigue dentro de la
+ * carpeta de la web. El almacén nunca crea enlaces simbólicos y al recorrerlo
+ * se ignora todo lo que no sea un fichero o una carpeta normales.
+ */
+
+/** Tope por archivo: el mismo que el explorador de archivos de los contenedores. */
+export const MAX_BYTES_ARCHIVO = 100 * 1024 * 1024;
+/** Tope de un ZIP subido (comprimido). */
+export const MAX_BYTES_ZIP = 300 * 1024 * 1024;
+/** Tamaño máximo de una web cuando el servicio no tiene cuota de disco propia. */
+export const MAX_BYTES_SITIO = 1024 * 1024 * 1024;
+/** Archivos por web: más allá, el listado y cada publicación dejan de ser ágiles. */
+export const MAX_ARCHIVOS_SITIO = 20_000;
+/** Lo que el editor del panel abre como texto. */
+export const MAX_BYTES_EDITOR = 1024 * 1024;
+
+const ID_SERVICIO = /^svc_[0-9a-f]{16}$/;
+
+/** Restos del sistema de quien sube: no son parte de la web y no se guardan. */
+const BASURA = new Set(['.ds_store', 'thumbs.db', 'desktop.ini']);
+
+/** Fallo del almacén que se le cuenta al usuario, con el código HTTP que le corresponde. */
+export class ErrorSitio extends Error {
+  status: number;
+  constructor(message: string, status = 400) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export interface ArchivoSitio {
+  /** Ruta relativa a la raíz de la web, con `/`. */
+  path: string;
+  size: number;
+  mtime: number;
+}
+
+export interface EntradaCarpeta {
+  name: string;
+  type: 'file' | 'dir';
+  size: number;
+  mtime: number;
+}
+
+export interface ResumenSitio {
+  bytes: number;
+  files: number;
+}
+
+function carpetaSitios(): string {
+  return path.join(config.dataDir, 'sites');
+}
+
+function carpetaServicio(serviceId: string): string {
+  if (!ID_SERVICIO.test(serviceId)) throw new ErrorSitio('Servicio no válido');
+  return path.join(carpetaSitios(), serviceId);
+}
+
+/** Carpeta con el contenido de la web. */
+export function carpetaContenido(serviceId: string): string {
+  return path.join(carpetaServicio(serviceId), 'www');
+}
+
+function carpetaTemporal(serviceId: string): string {
+  return path.join(carpetaServicio(serviceId), 'tmp');
+}
+
+/** ¿Es un resto del sistema operativo que no forma parte de la web? */
+export function esBasura(ruta: string): boolean {
+  const partes = ruta.split('/');
+  if (partes[0] === '__MACOSX') return true;
+  const nombre = partes[partes.length - 1].toLowerCase();
+  return BASURA.has(nombre) || nombre.startsWith('._');
+}
+
+/**
+ * Ruta relativa a la raíz de la web, con `/`, sin `.` ni segmentos vacíos y en
+ * NFC (macOS envía los nombres descompuestos, y un enlace a `café.html` escrito
+ * en el HTML no coincidiría con el fichero). La raíz es la cadena vacía. Un
+ * `..`, un carácter de control o un segmento demasiado largo se rechazan: no se
+ * «arreglan», porque lo que quedara no sería lo que se pidió.
+ */
+export function normalizarRuta(raw: unknown): string {
+  if (typeof raw !== 'string') throw new ErrorSitio('Ruta no válida');
+  if (/[\u0000-\u001f\u007f]/.test(raw)) throw new ErrorSitio('La ruta contiene caracteres no válidos.');
+  const partes = raw
+    .normalize('NFC')
+    .replace(/\\/g, '/')
+    .split('/')
+    .filter((s) => s !== '' && s !== '.');
+  for (const parte of partes) {
+    if (parte === '..') throw new ErrorSitio('La ruta no puede contener «..».');
+    if (Buffer.byteLength(parte) > 255) throw new ErrorSitio('Un nombre de archivo o carpeta admite hasta 255 bytes.');
+  }
+  const ruta = partes.join('/');
+  if (Buffer.byteLength(ruta) > 1024) throw new ErrorSitio('La ruta es demasiado larga.');
+  return ruta;
+}
+
+function absoluta(serviceId: string, rel: string): string {
+  const raiz = carpetaContenido(serviceId);
+  const destino = path.join(raiz, ...rel.split('/').filter(Boolean));
+  if (!insideDir(raiz, destino)) throw new ErrorSitio('Ruta no válida');
+  return destino;
+}
+
+function noExiste(err: unknown): boolean {
+  const code = (err as { code?: string } | null)?.code;
+  return code === 'ENOENT' || code === 'ENOTDIR';
+}
+
+// ---------- resumen (bytes y número de archivos) ----------
+
+/**
+ * Bytes y archivos por web, en memoria. Cada subida comprueba la cuota, y una
+ * tanda de quinientos archivos no puede recorrer el disco quinientas veces: se
+ * recorre una vez y se ajusta con cada escritura. Cualquier operación que no
+ * sepa decir cuánto ha cambiado (borrar una carpeta, importar un ZIP) lo
+ * invalida y la siguiente lectura vuelve a contar.
+ */
+const resumenes = new Map<string, ResumenSitio>();
+
+function ajustarResumen(serviceId: string, bytes: number, files: number): void {
+  const r = resumenes.get(serviceId);
+  if (r) resumenes.set(serviceId, { bytes: Math.max(0, r.bytes + bytes), files: Math.max(0, r.files + files) });
+}
+
+/** Olvida el resumen guardado (pruebas, y operaciones que no saben cuánto cambian). */
+export function invalidarResumen(serviceId: string): void {
+  resumenes.delete(serviceId);
+}
+
+async function recorrer(
+  raiz: string,
+  visitar: (rel: string, st: fs.Stats, esCarpeta: boolean) => void,
+): Promise<void> {
+  const pendientes: string[] = [''];
+  while (pendientes.length > 0) {
+    const rel = pendientes.pop()!;
+    let entradas: fs.Dirent[];
+    try {
+      entradas = await fs.promises.readdir(path.join(raiz, rel), { withFileTypes: true });
+    } catch (err) {
+      if (noExiste(err)) continue;
+      throw err;
+    }
+    for (const entrada of entradas) {
+      const hijo = rel ? `${rel}/${entrada.name}` : entrada.name;
+      // Ni enlaces ni dispositivos: el almacén no los crea, y seguir uno sería salir de la web.
+      if (!entrada.isFile() && !entrada.isDirectory()) continue;
+      let st: fs.Stats;
+      try {
+        st = await fs.promises.lstat(path.join(raiz, hijo));
+      } catch (err) {
+        if (noExiste(err)) continue;
+        throw err;
+      }
+      visitar(hijo, st, entrada.isDirectory());
+      if (entrada.isDirectory()) pendientes.push(hijo);
+    }
+  }
+}
+
+/** Todos los archivos de la web, ordenados por ruta, y sus carpetas (también las vacías). */
+export async function listarSitio(serviceId: string): Promise<{ files: ArchivoSitio[]; dirs: string[]; bytes: number }> {
+  const files: ArchivoSitio[] = [];
+  const dirs: string[] = [];
+  let bytes = 0;
+  await recorrer(carpetaContenido(serviceId), (rel, st, esCarpeta) => {
+    if (esCarpeta) {
+      dirs.push(rel);
+      return;
+    }
+    files.push({ path: rel, size: st.size, mtime: Math.round(st.mtimeMs) });
+    bytes += st.size;
+  });
+  files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  dirs.sort();
+  resumenes.set(serviceId, { bytes, files: files.length });
+  return { files, dirs, bytes };
+}
+
+export async function resumenSitio(serviceId: string): Promise<ResumenSitio> {
+  const guardado = resumenes.get(serviceId);
+  if (guardado) return guardado;
+  const { files, bytes } = await listarSitio(serviceId);
+  return { bytes, files: files.length };
+}
+
+/**
+ * Huella del contenido: rutas, tamaños y fechas, sin leer los ficheros. Dos
+ * publicaciones con la misma huella construirían la misma imagen, así que la
+ * segunda reutiliza la primera.
+ */
+export async function huellaSitio(serviceId: string): Promise<string> {
+  const { files, dirs } = await listarSitio(serviceId);
+  const h = createHash('sha256');
+  for (const f of files) h.update(`${f.path}\0${f.size}\0${f.mtime}\n`);
+  // Las carpetas vacías no cambian lo que se sirve, pero sí lo que se copia.
+  h.update(`\n${dirs.length}`);
+  return h.digest('hex');
+}
+
+// ---------- lectura ----------
+
+export async function infoRuta(serviceId: string, rel: string): Promise<EntradaCarpeta | null> {
+  try {
+    const st = await fs.promises.lstat(absoluta(serviceId, rel));
+    if (!st.isFile() && !st.isDirectory()) return null;
+    return {
+      name: rel.split('/').pop() ?? '',
+      type: st.isDirectory() ? 'dir' : 'file',
+      size: st.isDirectory() ? 0 : st.size,
+      mtime: Math.round(st.mtimeMs),
+    };
+  } catch (err) {
+    if (noExiste(err)) return null;
+    throw err;
+  }
+}
+
+/** Hijos directos de una carpeta (la raíz, aunque aún no exista en disco, está vacía). */
+export async function listarCarpeta(serviceId: string, rel: string): Promise<EntradaCarpeta[]> {
+  const dir = absoluta(serviceId, rel);
+  let entradas: fs.Dirent[];
+  try {
+    entradas = await fs.promises.readdir(dir, { withFileTypes: true });
+  } catch (err) {
+    if (noExiste(err)) {
+      if (rel === '') return [];
+      throw new ErrorSitio('La carpeta no existe.', 404);
+    }
+    throw err;
+  }
+  const out: EntradaCarpeta[] = [];
+  for (const entrada of entradas) {
+    if (!entrada.isFile() && !entrada.isDirectory()) continue;
+    try {
+      const st = await fs.promises.lstat(path.join(dir, entrada.name));
+      out.push({
+        name: entrada.name,
+        type: entrada.isDirectory() ? 'dir' : 'file',
+        size: entrada.isDirectory() ? 0 : st.size,
+        mtime: Math.round(st.mtimeMs),
+      });
+    } catch (err) {
+      if (!noExiste(err)) throw err;
+    }
+  }
+  return out.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+}
+
+/** Flujo de lectura de un archivo de la web (con su tamaño y fecha). */
+export async function abrirArchivo(
+  serviceId: string,
+  rel: string,
+): Promise<{ stream: fs.ReadStream; size: number; mtime: number }> {
+  const info = await infoRuta(serviceId, rel);
+  if (!info || info.type !== 'file') throw new ErrorSitio('El archivo no existe.', 404);
+  return { stream: fs.createReadStream(absoluta(serviceId, rel)), size: info.size, mtime: info.mtime };
+}
+
+export async function leerArchivo(serviceId: string, rel: string, maxBytes: number): Promise<Buffer> {
+  const info = await infoRuta(serviceId, rel);
+  if (!info || info.type !== 'file') throw new ErrorSitio('El archivo no existe.', 404);
+  if (info.size > maxBytes) throw new ErrorSitio(`El archivo supera ${fmtBytesEs(maxBytes)}.`, 413);
+  return fs.promises.readFile(absoluta(serviceId, rel));
+}
+
+// ---------- escritura ----------
+
+async function temporal(serviceId: string): Promise<string> {
+  const dir = carpetaTemporal(serviceId);
+  await fs.promises.mkdir(dir, { recursive: true });
+  return path.join(dir, randomBytes(8).toString('hex'));
+}
+
+async function crearPadres(serviceId: string, rel: string): Promise<void> {
+  const padre = path.dirname(absoluta(serviceId, rel));
+  try {
+    await fs.promises.mkdir(padre, { recursive: true });
+  } catch (err) {
+    const code = (err as { code?: string } | null)?.code;
+    if (code === 'ENOTDIR' || code === 'EEXIST') {
+      throw new ErrorSitio('Una de las carpetas de la ruta ya existe como archivo: elimínalo o utiliza otro nombre.', 409);
+    }
+    throw err;
+  }
+}
+
+export interface LimitesEscritura {
+  /** Tamaño máximo de la web completa. */
+  bytesSitio: number;
+  /** Tamaño máximo de este archivo; por defecto, `MAX_BYTES_ARCHIVO`. */
+  bytesArchivo?: number;
+}
+
+/**
+ * Guarda un archivo. Se escribe en un temporal y se renombra al final: quien
+ * lea la carpeta (una publicación en curso) ve el archivo anterior o el nuevo,
+ * nunca medio archivo, y una subida cortada no deja nada.
+ */
+export async function escribirArchivo(
+  serviceId: string,
+  rel: string,
+  origen: Readable | Buffer,
+  limites: LimitesEscritura,
+): Promise<{ created: boolean; size: number }> {
+  if (rel === '') throw new ErrorSitio('Indica el nombre del archivo.');
+  const previo = await infoRuta(serviceId, rel);
+  if (previo?.type === 'dir') throw new ErrorSitio('Ya existe una carpeta con ese nombre.', 409);
+  const resumen = await resumenSitio(serviceId);
+  if (!previo && resumen.files >= MAX_ARCHIVOS_SITIO) {
+    throw new ErrorSitio(`La web ha alcanzado el máximo de ${MAX_ARCHIVOS_SITIO} archivos.`, 413);
+  }
+  const libre = limites.bytesSitio - resumen.bytes + (previo?.size ?? 0);
+  const porArchivo = limites.bytesArchivo ?? MAX_BYTES_ARCHIVO;
+  const tope = Math.min(porArchivo, Math.max(0, libre));
+  const mensaje =
+    libre < porArchivo
+      ? `No queda espacio: la web admite hasta ${fmtBytesEs(limites.bytesSitio)}.`
+      : `El archivo supera el máximo de ${fmtBytesEs(porArchivo)}.`;
+
+  const tmp = await temporal(serviceId);
+  let size = 0;
+  try {
+    if (Buffer.isBuffer(origen)) {
+      if (origen.length > tope) throw new ErrorSitio(mensaje, 413);
+      await fs.promises.writeFile(tmp, origen);
+      size = origen.length;
+    } else {
+      const contador = new Transform({
+        transform(chunk: Buffer, _enc, cb) {
+          size += chunk.length;
+          if (size > tope) cb(new ErrorSitio(mensaje, 413));
+          else cb(null, chunk);
+        },
+      });
+      await pipeline(origen, contador, fs.createWriteStream(tmp));
+    }
+    await crearPadres(serviceId, rel);
+    await fs.promises.rename(tmp, absoluta(serviceId, rel));
+  } catch (err) {
+    await fs.promises.rm(tmp, { force: true });
+    throw err;
+  }
+  ajustarResumen(serviceId, size - (previo?.size ?? 0), previo ? 0 : 1);
+  return { created: !previo, size };
+}
+
+export async function crearCarpeta(serviceId: string, rel: string): Promise<boolean> {
+  if (rel === '') return false;
+  const previo = await infoRuta(serviceId, rel);
+  if (previo?.type === 'file') throw new ErrorSitio('Ya existe un archivo con ese nombre.', 409);
+  if (previo) return false;
+  // `crearPadres` crea la carpeta que contendría a ese hijo: la que se pide.
+  await crearPadres(serviceId, `${rel}/hijo`);
+  return true;
+}
+
+/** Borra un archivo o una carpeta con todo su contenido. Devuelve si existía. */
+export async function borrarRuta(serviceId: string, rel: string): Promise<boolean> {
+  if (rel === '') throw new ErrorSitio('Indica qué se quiere eliminar.');
+  const previo = await infoRuta(serviceId, rel);
+  if (!previo) return false;
+  await fs.promises.rm(absoluta(serviceId, rel), { recursive: true, force: true });
+  if (previo.type === 'file') ajustarResumen(serviceId, -previo.size, -1);
+  else invalidarResumen(serviceId);
+  return true;
+}
+
+/** Vacía la web (la carpeta queda, sin nada dentro). */
+export async function vaciarSitio(serviceId: string): Promise<void> {
+  await fs.promises.rm(carpetaContenido(serviceId), { recursive: true, force: true });
+  await fs.promises.mkdir(carpetaContenido(serviceId), { recursive: true });
+  resumenes.set(serviceId, { bytes: 0, files: 0 });
+}
+
+/**
+ * Mueve o renombra. Con `sobrescribir`, lo que hubiera en el destino se
+ * sustituye; sin él, es un conflicto. Devuelve si el destino existía.
+ */
+export async function moverRuta(serviceId: string, de: string, a: string, sobrescribir = false): Promise<boolean> {
+  if (de === '' || a === '') throw new ErrorSitio('Indica el origen y el destino.');
+  if (de === a) return true;
+  if (a.startsWith(`${de}/`)) throw new ErrorSitio('Una carpeta no se puede mover dentro de sí misma.', 409);
+  const origen = await infoRuta(serviceId, de);
+  if (!origen) throw new ErrorSitio('El archivo o la carpeta de origen no existe.', 404);
+  const destino = await infoRuta(serviceId, a);
+  if (destino && !sobrescribir) throw new ErrorSitio('Ya existe un archivo o una carpeta con ese nombre.', 409);
+  if (destino) await fs.promises.rm(absoluta(serviceId, a), { recursive: true, force: true });
+  await crearPadres(serviceId, a);
+  await fs.promises.rename(absoluta(serviceId, de), absoluta(serviceId, a));
+  invalidarResumen(serviceId);
+  return !!destino;
+}
+
+/** Copia un archivo o una carpeta (WebDAV COPY). Devuelve si el destino existía. */
+export async function copiarRuta(
+  serviceId: string,
+  de: string,
+  a: string,
+  sobrescribir: boolean,
+  limites: LimitesEscritura,
+): Promise<boolean> {
+  if (de === '' || a === '') throw new ErrorSitio('Indica el origen y el destino.');
+  if (de === a || a.startsWith(`${de}/`)) throw new ErrorSitio('El destino no puede estar dentro del origen.', 409);
+  const origen = await infoRuta(serviceId, de);
+  if (!origen) throw new ErrorSitio('El archivo o la carpeta de origen no existe.', 404);
+  const destino = await infoRuta(serviceId, a);
+  if (destino && !sobrescribir) throw new ErrorSitio('Ya existe un archivo o una carpeta con ese nombre.', 409);
+  let bytes = origen.size;
+  let archivos = 1;
+  if (origen.type === 'dir') {
+    bytes = 0;
+    archivos = 0;
+    await recorrer(absoluta(serviceId, de), (_rel, st, esCarpeta) => {
+      if (esCarpeta) return;
+      bytes += st.size;
+      archivos += 1;
+    });
+  }
+  const resumen = await resumenSitio(serviceId);
+  if (resumen.bytes + bytes > limites.bytesSitio) {
+    throw new ErrorSitio(`No queda espacio: la web admite hasta ${fmtBytesEs(limites.bytesSitio)}.`, 413);
+  }
+  if (resumen.files + archivos > MAX_ARCHIVOS_SITIO) {
+    throw new ErrorSitio(`La web ha alcanzado el máximo de ${MAX_ARCHIVOS_SITIO} archivos.`, 413);
+  }
+  if (destino) await fs.promises.rm(absoluta(serviceId, a), { recursive: true, force: true });
+  await crearPadres(serviceId, a);
+  await fs.promises.cp(absoluta(serviceId, de), absoluta(serviceId, a), {
+    recursive: true,
+    // Solo ficheros y carpetas normales, igual que al recorrer.
+    filter: async (src) => {
+      const st = await fs.promises.lstat(src);
+      return st.isFile() || st.isDirectory();
+    },
+  });
+  invalidarResumen(serviceId);
+  return !!destino;
+}
+
+/** Borra todo lo que el almacén guarda de un servicio (al eliminarlo). */
+export function borrarSitio(serviceId: string): boolean {
+  if (!ID_SERVICIO.test(serviceId)) return false;
+  const dir = carpetaServicio(serviceId);
+  resumenes.delete(serviceId);
+  if (!fs.existsSync(dir)) return false;
+  fs.rmSync(dir, { recursive: true, force: true });
+  return true;
+}
+
+/** Ids de servicio con carpeta en el almacén (para limpiar las que se quedaron sin servicio). */
+export function sitiosEnDisco(): string[] {
+  try {
+    return fs.readdirSync(carpetaSitios()).filter((n) => ID_SERVICIO.test(n));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Temporales que dejó un proceso cortado a mitad de una subida. Al arrancar no
+ * hay ninguna subida en curso, así que todo lo que haya sobra.
+ */
+export function limpiarTemporales(): void {
+  for (const id of sitiosEnDisco()) {
+    try {
+      fs.rmSync(carpetaTemporal(id), { recursive: true, force: true });
+    } catch {
+      /* se reintenta en el siguiente arranque */
+    }
+  }
+}
+
+// ---------- ZIP ----------
+
+export interface ResultadoZip {
+  files: number;
+  bytes: number;
+  /** Entradas que no se han guardado (restos del sistema, enlaces, `.git`). */
+  skipped: number;
+  /** Carpeta única que envolvía todo el contenido y que se ha quitado, si la había. */
+  strippedRoot: string | null;
+}
+
+const ES_HTML = /\.html?$/i;
+
+/**
+ * Si todo el ZIP cuelga de una única carpeta (lo habitual al comprimir una
+ * carpeta desde el escritorio) y dentro de ella hay páginas, la web es el
+ * CONTENIDO de esa carpeta: sin quitarla, la página quedaría en
+ * `/mi-web/index.html` y la raíz, vacía.
+ */
+function raizComun(rutas: string[]): string | null {
+  if (rutas.length === 0) return null;
+  const primera = rutas[0].split('/');
+  if (primera.length < 2) return null;
+  const raiz = primera[0];
+  let hayPagina = false;
+  for (const ruta of rutas) {
+    const partes = ruta.split('/');
+    if (partes.length < 2 || partes[0] !== raiz) return null;
+    if (partes.length === 2 && ES_HTML.test(partes[1])) hayPagina = true;
+  }
+  return hayPagina ? raiz : null;
+}
+
+/**
+ * Extrae un ZIP en la web. Con `reemplazar`, el contenido anterior se sustituye
+ * entero y de una vez (se extrae aparte y se intercambian las carpetas); sin
+ * él, los archivos del ZIP se añaden y pisan a los que se llamen igual.
+ */
+export async function importarZip(
+  serviceId: string,
+  zipPath: string,
+  opts: { reemplazar: boolean; bytesSitio: number },
+): Promise<ResultadoZip> {
+  const fh = await fs.promises.open(zipPath, 'r');
+  const staging = await temporal(serviceId);
+  try {
+    const { size } = await fh.stat();
+    const indice = await leerIndiceZip(fh, size, MAX_ARCHIVOS_SITIO * 3);
+    let skipped = 0;
+    const candidatas: { entrada: (typeof indice)[number]; ruta: string }[] = [];
+    for (const entrada of indice) {
+      if (entrada.esDirectorio) continue;
+      let ruta: string;
+      try {
+        ruta = normalizarRuta(entrada.nombre);
+      } catch {
+        // Un `..` en un ZIP es un intento de escribir fuera de la web: no se extrae nada.
+        throw new ErrorZip(`El ZIP contiene una ruta no válida («${entrada.nombre.slice(0, 80)}»).`);
+      }
+      if (ruta === '') continue;
+      if (/^[A-Za-z]:\//.test(entrada.nombre)) throw new ErrorZip('El ZIP contiene rutas absolutas.');
+      if (entrada.esEnlace || esBasura(ruta) || ruta.split('/').includes('.git')) {
+        skipped += 1;
+        continue;
+      }
+      candidatas.push({ entrada, ruta });
+    }
+    if (candidatas.length === 0) throw new ErrorZip('El ZIP no contiene ningún archivo.');
+    const raiz = raizComun(candidatas.map((c) => c.ruta));
+    if (raiz) for (const c of candidatas) c.ruta = c.ruta.slice(raiz.length + 1);
+
+    const actual = opts.reemplazar ? { bytes: 0, files: 0 } : await resumenSitio(serviceId);
+    const declarado = candidatas.reduce((n, c) => n + c.entrada.tamano, 0);
+    if (actual.files + candidatas.length > MAX_ARCHIVOS_SITIO) {
+      throw new ErrorZip(`El ZIP contiene ${candidatas.length} archivos y la web admite ${MAX_ARCHIVOS_SITIO}.`);
+    }
+    if (actual.bytes + declarado > opts.bytesSitio) {
+      throw new ErrorZip(
+        `El contenido del ZIP ocupa ${fmtBytesEs(declarado)} y la web admite hasta ${fmtBytesEs(opts.bytesSitio)}.`,
+      );
+    }
+
+    await fs.promises.mkdir(staging, { recursive: true });
+    let bytes = 0;
+    const vistas = new Set<string>();
+    for (const { entrada, ruta } of candidatas) {
+      // Dos entradas con la misma ruta: gana la última, como en cualquier descompresor.
+      vistas.add(ruta);
+      const contenido = await leerEntradaZip(fh, size, entrada, MAX_BYTES_ARCHIVO);
+      bytes += contenido.length;
+      const destino = path.join(staging, ...ruta.split('/'));
+      if (!insideDir(staging, destino)) throw new ErrorZip('El ZIP contiene una ruta no válida.');
+      try {
+        await fs.promises.mkdir(path.dirname(destino), { recursive: true });
+        await fs.promises.writeFile(destino, contenido);
+      } catch (err) {
+        const code = (err as { code?: string } | null)?.code;
+        if (code === 'ENOTDIR' || code === 'EEXIST' || code === 'EISDIR') {
+          throw new ErrorZip(`El ZIP contiene «${ruta}» a la vez como archivo y como carpeta.`);
+        }
+        throw err;
+      }
+    }
+
+    const raizWeb = carpetaContenido(serviceId);
+    if (opts.reemplazar) {
+      const viejo = await temporal(serviceId);
+      await fs.promises.mkdir(path.dirname(raizWeb), { recursive: true });
+      let habia = true;
+      try {
+        await fs.promises.rename(raizWeb, viejo);
+      } catch (err) {
+        if (!noExiste(err)) throw err;
+        habia = false;
+      }
+      await fs.promises.rename(staging, raizWeb);
+      if (habia) await fs.promises.rm(viejo, { recursive: true, force: true });
+    } else {
+      for (const ruta of vistas) {
+        const destino = absoluta(serviceId, ruta);
+        const previo = await infoRuta(serviceId, ruta);
+        if (previo?.type === 'dir') await fs.promises.rm(destino, { recursive: true, force: true });
+        await crearPadres(serviceId, ruta);
+        await fs.promises.rename(path.join(staging, ...ruta.split('/')), destino);
+      }
+    }
+    invalidarResumen(serviceId);
+    return { files: vistas.size, bytes, skipped, strippedRoot: raiz };
+  } finally {
+    await fh.close();
+    await fs.promises.rm(staging, { recursive: true, force: true });
+  }
+}
+
+/** Guarda un cuerpo en un temporal de la web con un tope de bytes (para recibir un ZIP). */
+export async function guardarTemporal(serviceId: string, origen: Readable, maxBytes: number): Promise<string> {
+  const tmp = await temporal(serviceId);
+  let size = 0;
+  const contador = new Transform({
+    transform(chunk: Buffer, _enc, cb) {
+      size += chunk.length;
+      if (size > maxBytes) cb(new ErrorSitio(`El archivo supera el máximo de ${fmtBytesEs(maxBytes)}.`, 413));
+      else cb(null, chunk);
+    },
+  });
+  try {
+    await pipeline(origen, contador, fs.createWriteStream(tmp));
+  } catch (err) {
+    await fs.promises.rm(tmp, { force: true });
+    throw err;
+  }
+  return tmp;
+}
+
+/** Escribe en `salida` un ZIP con todo el contenido de la web. */
+export async function exportarZip(serviceId: string, salida: NodeJS.WritableStream): Promise<void> {
+  const { files } = await listarSitio(serviceId);
+  let i = 0;
+  await escribirZip(salida, async () => {
+    while (i < files.length) {
+      const f = files[i++];
+      try {
+        return { nombre: f.path, contenido: await fs.promises.readFile(absoluta(serviceId, f.path)), mtimeMs: f.mtime };
+      } catch (err) {
+        // Borrado mientras se exportaba: se sigue con el resto.
+        if (!noExiste(err)) throw err;
+      }
+    }
+    return null;
+  });
+}

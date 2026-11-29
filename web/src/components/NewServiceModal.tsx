@@ -30,6 +30,7 @@ import { avisoDns } from './DnsAutoResult';
 import { IntegrationPlanView, mailConfirmation, planHasContent } from './IntegrationPlan';
 import { ModuleKind, ModuleLogo, isModuleKind, moduleFg, moduleKind } from './ModuleIcon';
 import { Button, Field, Modal, Spinner, useToast } from './ui';
+import NuevaWebEstatica from './web-estatica/NuevaWebEstatica';
 
 /** Los logos reales de lo que vas a desplegar: informan, no decoran. */
 function LogoRow({ kinds, size = 20 }: { kinds: ModuleKind[]; size?: number }) {
@@ -44,7 +45,7 @@ function LogoRow({ kinds, size = 20 }: { kinds: ModuleKind[]; size?: number }) {
   );
 }
 
-type Step = 'pick' | 'git' | 'database' | 'image' | 'stack';
+type Step = 'pick' | 'git' | 'database' | 'image' | 'stack' | 'static';
 
 /**
  * Lo que casi nadie toca al crear (puerto, directorio raíz) va plegado: en la
@@ -127,6 +128,8 @@ export default function NewServiceModal({
   const [planSkip, setPlanSkip] = useState<Set<string>>(new Set());
   // Confirmación expresa del acceso al buzón que el plan reutiliza (si la pide).
   const [planConfirmMail, setPlanConfirmMail] = useState(false);
+  // El paso de web estática lleva su propio estado: solo avisa de si hay algo que perder.
+  const [staticDirty, setStaticDirty] = useState(false);
 
   const templates = useQuery({
     queryKey: ['templates'],
@@ -207,6 +210,7 @@ export default function NewServiceModal({
     setTplPlan(null);
     setPlanSkip(new Set());
     setPlanConfirmMail(false);
+    setStaticDirty(false);
   };
 
   const close = () => {
@@ -260,7 +264,7 @@ export default function NewServiceModal({
   // pantalla sin rellenar nada no debe pedir confirmación al cerrar.
   const hasInput = Boolean(
     name || repoUrl || branch !== 'main' || port || rootDir || template || image || imagePort ||
-    source !== NO_SOURCE || stackKey || tplInput || tplPlan || stackPrefix || stackDomain,
+    source !== NO_SOURCE || stackKey || tplInput || tplPlan || stackPrefix || stackDomain || staticDirty,
   );
 
   // Plantillas del catálogo público de Railway, instaladas dentro del proyecto.
@@ -354,6 +358,16 @@ export default function NewServiceModal({
             </div>
           </button>
           <button
+            onClick={() => setStep('static')}
+            className="card card-hover flex flex-col items-start gap-3 p-5 text-left"
+          >
+            <LogoRow kinds={['html5']} size={24} />
+            <div>
+              <h3 className="text-sm font-medium">Web estática</h3>
+              <p className="mt-1 text-xs text-sub">Páginas HTML. Sube tus archivos o conecta GitHub</p>
+            </div>
+          </button>
+          <button
             onClick={() => setStep('database')}
             className="card card-hover flex flex-col items-start gap-3 p-5 text-left"
           >
@@ -386,6 +400,22 @@ export default function NewServiceModal({
             </div>
           </button>
         </div>
+      )}
+
+      {step === 'static' && (
+        <NuevaWebEstatica
+          projectId={projectId}
+          activo={open}
+          onBack={() => {
+            setStaticDirty(false);
+            setStep('pick');
+          }}
+          onDirty={setStaticDirty}
+          onCreated={(serviceId) => {
+            reset();
+            onCreated(serviceId);
+          }}
+        />
       )}
 
       {step === 'stack' && !selectedStack && !tplPlan && (

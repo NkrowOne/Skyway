@@ -26,6 +26,9 @@ const PlansPage = lazy(() => import('./pages/Plans'));
 const CatalogPage = lazy(() => import('./pages/Catalog'));
 const AccountingPage = lazy(() => import('./pages/Accounting'));
 const HelpPage = lazy(() => import('./pages/Help'));
+// «Skyway Web»: el panel sencillo de las webs estáticas, con su propio marco y su propia entrada.
+const HostingApp = lazy(() => import('./hosting/HostingApp'));
+const HostingEntrar = lazy(() => import('./hosting/Entrar'));
 
 /*
  * Precarga del chunk de la ruta de entrada. Sin ella, la primera visita
@@ -34,9 +37,15 @@ const HelpPage = lazy(() => import('./pages/Help'));
  * consultas. Pedirlo ya, en paralelo con /auth/me, ahorra un viaje entero;
  * Vite reutiliza este mismo import para el `lazy` de la ruta.
  */
+/** ¿La ruta es del panel sencillo «Skyway Web»? */
+function esRutaDeWebs(pathname: string): boolean {
+  return pathname === '/webs' || pathname.startsWith('/webs/');
+}
+
 function precargarRuta(pathname: string) {
   if (pathname === '/') void import('./pages/Dashboard');
   else if (/^\/projects\//.test(pathname)) void import('./pages/Project');
+  else if (esRutaDeWebs(pathname)) void import('./hosting/HostingApp');
 }
 precargarRuta(window.location.pathname);
 
@@ -69,12 +78,11 @@ export default function App() {
     );
   }
 
+  const enWebs = esRutaDeWebs(location.pathname);
+
   if (me.isLoading) {
-    return (
-      <div className="flex h-full items-center justify-center">
-        <Spinner label="Cargando Skyway…" />
-      </div>
-    );
+    // El panel sencillo es claro: el indicador oscuro del panel principal desentonaría un instante.
+    return <div className="flex h-full items-center justify-center">{!enWebs && <Spinner label="Cargando Skyway…" />}</div>;
   }
 
   if (me.isError) {
@@ -89,6 +97,14 @@ export default function App() {
   const { needsSetup, user } = me.data!;
 
   if (needsSetup && location.pathname !== '/setup') return <Navigate to="/setup" replace />;
+  // Quien llega a «Skyway Web» sin sesión entra allí mismo, con su aspecto, y se queda en /webs.
+  if (!needsSetup && !user && enWebs) {
+    return (
+      <Suspense fallback={null}>
+        <HostingEntrar />
+      </Suspense>
+    );
+  }
   if (!needsSetup && !user && location.pathname !== '/login') return <Navigate to="/login" replace />;
   if (user && (location.pathname === '/login' || location.pathname === '/setup')) return <Navigate to="/" replace />;
 
@@ -97,6 +113,8 @@ export default function App() {
       <Routes>
         <Route path="/setup" element={<Setup />} />
         <Route path="/login" element={<Login />} />
+        {/* Fuera del marco del panel: tiene el suyo. */}
+        <Route path="/webs/*" element={<HostingApp />} />
         <Route element={<Layout />}>
           <Route path="/" element={<Dashboard />} />
           <Route path="/projects/:projectId" element={<ProjectPage />} />

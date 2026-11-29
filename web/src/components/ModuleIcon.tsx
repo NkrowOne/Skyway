@@ -5,6 +5,7 @@ import dockerSvg from '../assets/icons/docker.svg?raw';
 import ghostSvg from '../assets/icons/ghost.svg?raw';
 import githubSvg from '../assets/icons/github.svg?raw';
 import grafanaSvg from '../assets/icons/grafana.svg?raw';
+import html5Svg from '../assets/icons/html5.svg?raw';
 import kongSvg from '../assets/icons/kong.svg?raw';
 import mariadbSvg from '../assets/icons/mariadb.svg?raw';
 import metabaseSvg from '../assets/icons/metabase.svg?raw';
@@ -43,6 +44,7 @@ export type ModuleKind =
   | 'ghost'
   | 'grafana'
   | 'nginx'
+  | 'html5'
   | 'traefik'
   | 'supabase'
   | 'kong'
@@ -65,6 +67,7 @@ const SVGS: Record<Exclude<ModuleKind, 'generic'>, string> = {
   ghost: ghostSvg,
   grafana: grafanaSvg,
   nginx: nginxSvg,
+  html5: html5Svg,
   traefik: traefikSvg,
   supabase: supabaseSvg,
   kong: kongSvg,
@@ -88,6 +91,7 @@ const CHIP: Record<ModuleKind, { bg: string; fg: string }> = {
   ghost: { bg: 'color-mix(in oklab, var(--color-txt) 9%, transparent)', fg: 'var(--color-txt)' }, // oficial #15171A: neutro, como GitHub
   grafana: { bg: 'rgba(244,104,0,.15)', fg: '#f6a468' }, // oficial #F46800
   nginx: { bg: 'rgba(0,150,57,.16)', fg: '#69c288' }, // oficial #009639
+  html5: { bg: 'rgba(227,79,38,.16)', fg: '#f08a6a' }, // oficial #E34F26
   traefik: { bg: 'rgba(36,161,193,.16)', fg: '#7dc7da' }, // oficial #24A1C1
   supabase: { bg: 'rgba(63,207,142,.15)', fg: '#5fd8a0' }, // oficial #3FCF8E
   kong: { bg: 'rgba(0,52,89,.35)', fg: '#7fb3d5' }, // oficial #003459: muy oscuro, se aclara para leerse
@@ -104,6 +108,9 @@ export function isModuleKind(value: string): value is ModuleKind {
 
 /** Deduce el módulo a partir del servicio (repo, plantilla de BD o nombre de imagen). */
 export function moduleKind(service: Pick<Service, 'type' | 'config'>): ModuleKind {
+  // Una web estática subida a Skyway es, por dentro, una imagen de nginx: lo
+  // que se despliega es la web, y así se pinta.
+  if (service.type === 'image' && service.config.staticSite) return 'html5';
   if (service.type === 'git') return 'github';
   // Las pilas de aplicaciones declaran el logo de cada servicio: adivinarlo por
   // el nombre de la imagen falla justo donde importa (postgrest no es Postgres).

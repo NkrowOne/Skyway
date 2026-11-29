@@ -40,13 +40,55 @@ export const FAQ: FaqEntry[] = [
     category: 'primeros-pasos',
     question: '¿Qué tipos de servicio puedo crear en un proyecto?',
     answer:
-      'Existen cuatro tipos, disponibles desde **Nuevo servicio**:\n\n' +
+      'Existen cinco tipos, disponibles desde **Nuevo servicio**:\n\n' +
       '- **Repositorio de GitHub**: tu código, construido en cada despliegue.\n' +
+      '- **Web estática**: páginas HTML sin servidor, subidas desde el panel o publicadas desde un repositorio.\n' +
       '- **Base de datos**: PostgreSQL, Redis, MySQL, MongoDB o MinIO gestionados, con copias de seguridad y consola de consultas.\n' +
       '- **Imagen Docker**: cualquier imagen pública (`nginx`, `ghcr.io/…`). Sin puerto interno funciona como *worker* en segundo plano.\n' +
       '- **Aplicación completa**: pilas listas para usar (Supabase, WordPress, Ghost, n8n, Metabase) que crean varios servicios ya conectados entre sí.\n\n' +
       'Todos los servicios de un proyecto comparten una red privada y se localizan entre sí por el nombre del servicio.',
     keywords: ['tipos', 'servicio', 'imagen', 'docker', 'pila', 'stack', 'supabase', 'wordpress', 'n8n', 'ghost', 'metabase', 'worker'],
+  },
+  {
+    id: 'web-estatica',
+    category: 'primeros-pasos',
+    question: '¿Cómo publico una web que solo tiene páginas HTML, sin servidor?',
+    answer:
+      'En **Nuevo servicio → Web estática** (o **Sitios web → Nueva web**), sube o arrastra tus archivos: una carpeta, archivos HTML o un ZIP. Pulsa **Crear y publicar**.\n\n' +
+      '- **Página de inicio**: `index.html`.\n' +
+      '- **Dominio**: al crear la web o después, en Ajustes.\n' +
+      '- **Cambios**: en la pestaña **Web**. Subir archivos publica la web; editar, cambiar nombres o eliminar requiere pulsar **Publicar**.\n' +
+      '- **Versiones**: en **Publicaciones** puedes volver a una anterior.\n' +
+      '- **GitHub**: elige **Repositorio de GitHub** dentro de Web estática. Publicación automática en cada push, sin compilación.\n' +
+      '- **Opciones de la web**: direcciones sin extensión, aplicación de una sola página y **protección con contraseña**.',
+    keywords: ['web estatica', 'html', 'pagina', 'paginas', 'hosting', 'sin servidor', 'subir web', 'subir archivos', 'zip', 'carpeta', 'landing', 'index.html', 'estatico', 'documento', 'publicar web', 'contraseña web', 'proteger web'],
+  },
+  {
+    id: 'mis-webs',
+    category: 'primeros-pasos',
+    question: '¿Hay un panel más sencillo solo para las webs?',
+    answer:
+      'Sí: **Skyway Web**, en la dirección del panel seguida de `/webs`. Muestra solo tus webs, sin proyectos ni despliegues.\n\n' +
+      '- **Nueva web**: sube o arrastra tus archivos, escribe un nombre y pulsa **Publicar web**. La dirección se asigna sola.\n' +
+      '- **Cambios**: publicación automática.\n' +
+      '- **Ajustes de cada web**: dirección, contraseña, versiones y eliminar.\n\n' +
+      'Se entra con el mismo correo y la misma contraseña.',
+    keywords: ['skyway web', 'mis webs', 'panel sencillo', 'panel facil', 'webs', 'cliente', 'sin conocimientos', 'simple', 'hosting', 'dashboard'],
+  },
+  {
+    id: 'web-estatica-credenciales',
+    category: 'primeros-pasos',
+    question: '¿Puedo dar acceso a alguien para subir una web sin darle cuenta en el panel?',
+    answer:
+      'Sí. En la pestaña **Web**, **Acceso con credenciales → Crear credenciales**. El usuario y la contraseña solo dan acceso a los archivos de esa web. La contraseña se muestra una sola vez.\n\n' +
+      'Con esos datos, la web se abre como una **carpeta de red (WebDAV)**:\n\n' +
+      '- **Windows**: Explorador de archivos → Este equipo → Conectar a unidad de red.\n' +
+      '- **macOS**: Finder → Ir → Conectarse al servidor.\n' +
+      '- **Linux**: Archivos → Otras ubicaciones, con `davs://` en lugar de `https://`.\n' +
+      '- **Cyberduck, WinSCP o rclone**: conexión WebDAV (HTTPS).\n\n' +
+      'Publicación automática tras cada cambio. El panel muestra también un comando `curl` para subir un ZIP.\n\n' +
+      '**Cambiar contraseña** invalida la anterior. **Eliminar credenciales** retira el acceso; la web no cambia.',
+    keywords: ['credenciales', 'ftp', 'sftp', 'webdav', 'usuario y contraseña', 'acceso cliente', 'carpeta de red', 'unidad de red', 'filezilla', 'cyberduck', 'winscp', 'rclone', 'subir web', 'hosting', 'curl', 'zip'],
   },
   {
     id: 'importar-desde-railway',
