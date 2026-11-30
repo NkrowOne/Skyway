@@ -122,6 +122,14 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+      # Traefik solo recibe parches por aquí. Dependabot propone siempre la
+      # versión más alta: con la 3.8 delante, el parche de seguridad 3.7.20
+      # no se proponía. Sin las menores, los parches de la 3.7 (que sigue
+      # recibiendo arreglos de seguridad) llegan en «parches-compose»; pasar a
+      # la 3.8 es una migración (su guía cambia la normalización de rutas) y
+      # se hace a mano, con su PR y sus pruebas.
+      - dependency-name: traefik
+        update-types: ["version-update:semver-minor"]
     groups:
       parches-compose:
         update-types: [patch]
