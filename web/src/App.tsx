@@ -39,7 +39,7 @@ const HostingEntrar = lazy(() => import('./hosting/Entrar'));
  */
 /** ¿La ruta es del panel sencillo «Skyway Web»? */
 function esRutaDeWebs(pathname: string): boolean {
-  return pathname === '/webs' || pathname.startsWith('/webs/');
+  return pathname === '/web' || pathname.startsWith('/web/');
 }
 
 function precargarRuta(pathname: string) {
@@ -97,7 +97,7 @@ export default function App() {
   const { needsSetup, user } = me.data!;
 
   if (needsSetup && location.pathname !== '/setup') return <Navigate to="/setup" replace />;
-  // Quien llega a «Skyway Web» sin sesión entra allí mismo, con su aspecto, y se queda en /webs.
+  // Quien llega a «Skyway Web» sin sesión entra allí mismo, con su aspecto, y se queda en /web.
   if (!needsSetup && !user && enWebs) {
     return (
       <Suspense fallback={null}>
@@ -114,7 +114,7 @@ export default function App() {
         <Route path="/setup" element={<Setup />} />
         <Route path="/login" element={<Login />} />
         {/* Fuera del marco del panel: tiene el suyo. */}
-        <Route path="/webs/*" element={<HostingApp />} />
+        <Route path="/web/*" element={<HostingApp />} />
         <Route element={<Layout />}>
           <Route path="/" element={<Dashboard />} />
           <Route path="/projects/:projectId" element={<ProjectPage />} />

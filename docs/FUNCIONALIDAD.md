@@ -189,7 +189,7 @@ web/src/
                         Métricas, Logs, Ajustes del servicio y Web (contenido de una web estática)
   webEstatica.ts                 webs estáticas en el panel: qué servicio lo es y subida de archivos (arrastre, carpetas, ZIP)
   components/web-estatica/       alta de una web estática, zona de subida, opciones de la web y credenciales
-  hosting/                       «Skyway Web» (`/webs`): panel sencillo de las webs estáticas, con su marco, su entrada
+  hosting/                       «Skyway Web» (`/web`): panel sencillo de las webs estáticas, con su marco, su entrada
                                  y sus estilos propios (`hosting.css`, clases `mw-`); ver §5.8
 ```
 
@@ -1747,28 +1747,28 @@ de API. Con ellas:
   estas rutas (contador aparte del login del panel). Las peticiones sin
   credenciales —el cliente aún no ha preguntado— no cuentan.
 
-**«Skyway Web», el panel sencillo** (`web/src/hosting/`, ruta `/webs`): un
+**«Skyway Web», el panel sencillo** (`web/src/hosting/`, ruta `/web`): un
 entorno aparte del panel principal para quien solo quiere tener su web en
 línea. Es Skyway —su logotipo, su azul y su letra—, en claro y con otro
 vocabulario: no hay proyectos, despliegues ni contenedores a la vista. Misma
 sesión y misma API.
 
-- **Marco propio**: `/webs/*` no usa `Layout`. Quien llega sin sesión entra en
+- **Marco propio**: `/web/*` no usa `Layout`. Quien llega sin sesión entra en
   una pantalla propia (`Entrar.tsx`, correo y contraseña o passkey) y se queda
-  en `/webs`; el enlace «Panel avanzado» solo se enseña a administradores y
+  en `/web`; el enlace «Panel avanzado» solo se enseña a administradores y
   propietarios. Los estilos van en `hosting.css` (clases `mw-` colgadas de
   `.mw`): los neutros del panel llevados al claro y el mismo azul de acento.
   No usan la paleta de Tailwind del panel (fija y oscura), así que ninguno
   toca al otro.
-- **Mis webs** (`/webs`): las webs subidas a las que la persona tiene acceso
+- **Mis webs** (`/web`): las webs subidas a las que la persona tiene acceso
   (`GET /websites`, `static: 'upload'`), cada una dibujada como una ventana de
   navegador con su dirección y su estado en una palabra: «En línea»,
   «Publicando…», «Sin publicar», «No publicada» o «En pausa» (`estado.ts`).
-- **Nueva web** (`/webs/nueva`): subir o arrastrar los archivos, un nombre y
+- **Nueva web** (`/web/nueva`): subir o arrastrar los archivos, un nombre y
   «Publicar web». Se crea con `autoDomain: true` (abajo), así que nace con
   dirección. Con un solo proyecto no se pregunta dónde; sin ninguno, a un
   administrador o propietario se le crea «Mis webs».
-- **Una web** (`/webs/:id`): su ventana (dirección, abrir, estado), sus archivos
+- **Una web** (`/web/:id`): su ventana (dirección, abrir, estado), sus archivos
   (subir, editar, cambiar nombre, eliminar, descargar todo) y cuatro ajustes:
   dirección (dominio propio), contraseña, versiones (volver a una anterior) y
   eliminar. **No hay «publicar» que recordar**: cada cambio se publica solo

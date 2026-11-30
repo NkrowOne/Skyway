@@ -51,13 +51,13 @@ function Barra() {
       await api.post('/auth/logout');
     } finally {
       queryClient.clear();
-      navigate('/webs');
+      navigate('/web');
     }
   };
 
   return (
     <header className="mw-barra">
-      <Link to="/webs" className="mw-marca">
+      <Link to="/web" className="mw-marca">
         <Marca />
       </Link>
       <div className="ml-auto flex min-w-0 items-center gap-3">
@@ -77,7 +77,7 @@ function Barra() {
 }
 
 /**
- * «Skyway Web»: el panel sencillo de las webs estáticas, en `/webs`. Es
+ * «Skyway Web»: el panel sencillo de las webs estáticas, en `/web`. Es
  * Skyway en claro y con su propio vocabulario, para quien solo quiere tener su
  * web en línea: ver sus webs, subir archivos y poco más. Usa la misma sesión y
  * la misma API que el panel principal.
@@ -93,7 +93,7 @@ export default function HostingApp() {
             <Route index element={<MisWebs />} />
             <Route path="nueva" element={<NuevaWeb />} />
             <Route path=":id" element={<Web />} />
-            <Route path="*" element={<Navigate to="/webs" replace />} />
+            <Route path="*" element={<Navigate to="/web" replace />} />
           </Routes>
         </Suspense>
       </AvisoProvider>

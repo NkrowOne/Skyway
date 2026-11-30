@@ -26,7 +26,7 @@ export default function MisWebs() {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <h1 className="mw-h1">Mis webs</h1>
         {webs.length > 0 && (
-          <Link to="/webs/nueva" className="mw-btn mw-btn-principal">
+          <Link to="/web/nueva" className="mw-btn mw-btn-principal">
             <Plus size={19} aria-hidden /> Nueva web
           </Link>
         )}
@@ -67,7 +67,7 @@ export default function MisWebs() {
               Sube tus archivos y estará en línea en un momento.
             </p>
           </div>
-          <Link to="/webs/nueva" className="mw-btn mw-btn-principal">
+          <Link to="/web/nueva" className="mw-btn mw-btn-principal">
             <Plus size={19} aria-hidden /> Crear mi primera web
           </Link>
         </div>
@@ -82,7 +82,7 @@ export default function MisWebs() {
               <Ventana key={web.id} direccion={dominio} className="mw-ventana-activa">
                 <h2 className="mw-ventana-nombre">
                   {/* El enlace cubre toda la ventana: se abre pulsando en cualquier parte. */}
-                  <Link to={`/webs/${web.id}`} className="mw-ventana-enlace">
+                  <Link to={`/web/${web.id}`} className="mw-ventana-enlace">
                     {web.name}
                   </Link>
                 </h2>

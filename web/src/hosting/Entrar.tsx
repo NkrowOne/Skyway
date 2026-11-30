@@ -6,8 +6,8 @@ import { Marca, usePaginaPropia } from './HostingApp';
 import { Boton } from './piezas';
 
 /**
- * Entrada del panel sencillo. Quien llega a `/webs` sin sesión entra aquí, con
- * el mismo aspecto que el resto de «Skyway Web», y se queda en `/webs`: no pasa
+ * Entrada del panel sencillo. Quien llega a `/web` sin sesión entra aquí, con
+ * el mismo aspecto que el resto de «Skyway Web», y se queda en `/web`: no pasa
  * por el inicio de sesión del panel principal.
  */
 export default function Entrar() {
