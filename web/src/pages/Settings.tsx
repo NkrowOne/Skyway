@@ -682,7 +682,7 @@ export default function SettingsPage() {
                         <p className="truncate">
                           <span className="font-medium">{c.project_name}</span>
                           {c.project_client ? <span className="text-subtle"> · {c.project_client}</span> : ''}
-                          <span className="text-sub"> — {c.name} </span>
+                          <span className="text-sub">, {c.name} </span>
                           <span className="font-mono text-xs text-sub">@{c.gh_login}</span>
                         </p>
                         <p className="mt-px truncate text-xs text-subtle">

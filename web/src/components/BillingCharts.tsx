@@ -118,6 +118,8 @@ export function UsageBars({
       ) : (
         <div className="relative">
           <svg
+            role="img"
+            aria-label={`Gráfica de ${title}`}
             viewBox={`0 0 ${W} ${H}`}
             className="block w-full touch-pan-y"
             style={{ height: H }}
@@ -243,6 +245,8 @@ export function RevenueBars({ points, format, labelFor }: { points: RevenuePoint
       ) : (
         <div className="relative">
           <svg
+            role="img"
+            aria-label="Gráfica de ingresos por mes"
             viewBox={`0 0 ${W} ${H}`}
             className="block w-full touch-pan-y"
             style={{ height: H }}

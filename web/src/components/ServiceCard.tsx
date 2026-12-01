@@ -178,8 +178,8 @@ const ServiceCard = memo(function ServiceCard({
               {limiteCpu && (
                 <span className="inline-flex h-1 w-8 overflow-hidden rounded-full bg-surface3">
                   <span
-                    className={cx('h-full rounded-full transition-[width] duration-[--dur-3]', cpuEnAviso ? 'bg-warn' : 'bg-acc-soft/70')}
-                    style={{ width: `${Math.min(100, Math.max(8, (stats.cpuPercent / 100 / limiteCpu) * 100))}%` }}
+                    className={cx('h-full w-full origin-left rounded-full transition-transform duration-[--dur-3]', cpuEnAviso ? 'bg-warn' : 'bg-acc-soft/70')}
+                    style={{ transform: `scaleX(${Math.min(1, Math.max(0.08, stats.cpuPercent / 100 / limiteCpu))})` }}
                   />
                 </span>
               )}

@@ -85,7 +85,7 @@ export default function AccountingPage() {
                 {s.byCurrency!.filter((b) => b.currency !== cur).map((b) => (
                   <span key={b.currency} className="text-xs tnum">
                     <span className="font-semibold">{b.currency}</span>
-                    <span className="text-sub"> · facturado {fmtMoney(b.invoiced, b.currency)} · cobrado {fmtMoney(b.paid, b.currency)} · {b.count} fact.</span>
+                    <span className="text-sub"> facturado {fmtMoney(b.invoiced, b.currency)}, cobrado {fmtMoney(b.paid, b.currency)}, {b.count} fact.</span>
                   </span>
                 ))}
               </div>
@@ -117,7 +117,7 @@ export default function AccountingPage() {
                       <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-surface2">
                         <div className="h-full rounded-full bg-ok" style={{ width: `${pct}%` }} />
                       </div>
-                      <p className="mt-1 text-xs text-subtle tnum">{money(c.paid)} cobrado · {pct}%</p>
+                      <p className="mt-1 text-xs text-subtle tnum">{money(c.paid)} cobrado ({pct}%)</p>
                     </div>
                   );
                 })
@@ -162,7 +162,7 @@ export default function AccountingPage() {
                           <span className="font-mono text-xs text-subtle">{inv.number ?? '—'}</span>
                           <span className="truncate">{inv.workspace_name ?? 'Sin cuenta'}</span>
                         </p>
-                        <p className="text-xs text-subtle">{fmtDate(inv.period_start)}{inv.payment_method === 'stripe' ? ' · Stripe' : inv.payment_method === 'bank_transfer' ? ' · transferencia' : ''}</p>
+                        <p className="text-xs text-subtle">{fmtDate(inv.period_start)}{inv.payment_method === 'stripe' ? ', Stripe' : inv.payment_method === 'bank_transfer' ? ', transferencia' : ''}</p>
                       </div>
                       <div className="flex shrink-0 items-center gap-2">
                         <span className="text-sm font-semibold tnum">{fmtMoney(inv.total_cents, inv.currency)}</span>
@@ -297,18 +297,26 @@ function AiGatewaySettings() {
   const q = useQuery({ queryKey: ['ai-gateway-config'], queryFn: () => api.get<AiGatewayConfig>('/ai/gateway/config') });
   const [key, setKey] = useState('');
   const [models, setModels] = useState('');
+  const [explainEnabled, setExplainEnabled] = useState(true);
+  const [explainModel, setExplainModel] = useState('');
   // El campo sigue a los datos del servidor cada vez que cambian (también tras guardar).
   const seededRef = useRef<unknown>(null);
   useEffect(() => {
     if (q.data && q.data !== seededRef.current) {
       seededRef.current = q.data;
       setModels(q.data.allowedModels.join(', '));
+      setExplainEnabled(q.data.explainEnabled);
+      setExplainModel(q.data.explainModel);
     }
   }, [q.data]);
 
   const save = useMutation({
     mutationFn: () => {
-      const payload: Record<string, unknown> = { allowedModels: models.split(',').map((m) => m.trim()).filter(Boolean) };
+      const payload: Record<string, unknown> = {
+        allowedModels: models.split(',').map((m) => m.trim()).filter(Boolean),
+        explainEnabled,
+        explainModel: explainModel.trim(),
+      };
       if (key.trim()) payload.geminiApiKey = key.trim();
       return api.put('/ai/gateway/config', payload);
     },
@@ -331,6 +339,20 @@ function AiGatewaySettings() {
           <Field label="Modelos permitidos" hint="Separados por comas; los modelos de imagen y otros quedan excluidos deliberadamente">
             <textarea className="input min-h-16 font-mono text-xs" value={models} onChange={(e) => setModels(e.target.value)} placeholder="gemini-2.5-flash, gemini-2.5-pro" />
           </Field>
+          <div className="flex items-start justify-between gap-4 rounded-lg border border-line p-3">
+            <div className="min-w-0">
+              <p className="text-sm font-medium">Explicar fallos de despliegue con IA</p>
+              <p className="mt-0.5 text-xs text-subtle">
+                Muestra «Explicar con IA» en los despliegues fallidos. Envía a Gemini el registro del despliegue con los valores de las variables tachados; el coste va a esta clave.
+              </p>
+            </div>
+            <Toggle checked={explainEnabled} onChange={setExplainEnabled} label="Explicar fallos de despliegue con IA" />
+          </div>
+          {explainEnabled && (
+            <Field label="Modelo para explicar fallos" hint="Vacío usa el modelo por defecto, gemini-4-hydrogen">
+              <input className="input font-mono" value={explainModel} onChange={(e) => setExplainModel(e.target.value)} placeholder="gemini-4-hydrogen" spellCheck={false} autoCapitalize="none" />
+            </Field>
+          )}
         </div>
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3 gap-y-2">
           <p className="min-w-0 flex-1 text-xs text-subtle">Los precios de venta se definen como productos de categoría IA en el <Link to="/catalog" className="tap text-acc-soft hover:underline">catálogo</Link>.</p>
@@ -524,8 +546,8 @@ function ModelCostMargin({ allowedModels }: { allowedModels: string[] }) {
               {/* Precio de lista de Google (referencia en USD) para comparar con tu coste. */}
               {ref && (
                 <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-micro text-subtle">
-                  <span className="eyebrow">Lista Google · $/M</span>
-                  <span className="tnum">entrada {usdM(ref.in)} · caché {usdM(ref.cache)} · salida {usdM(ref.out)}</span>
+                  <span className="eyebrow">Lista Google ($/M)</span>
+                  <span className="tnum">entrada {usdM(ref.in)}, caché {usdM(ref.cache)}, salida {usdM(ref.out)}</span>
                   <button className="tap text-acc-soft hover:underline" title="Copiar estos precios a los campos de coste (ajústalos al coste real en €)" aria-label="Copiar estos precios a los campos de coste (ajústalos al coste real en €)" onClick={() => setDraft(model, { in: String(ref.in), cache: String(ref.cache), out: String(ref.out) })}>usar</button>
                 </div>
               )}
@@ -596,7 +618,7 @@ function PriceSyncBar({
                     {last.source === 'catálogo' && <> ({sync.catalogDate})</>}
                   </>
                 )}
-                {sync.auto && <> · se repite automáticamente cada día</>}
+                {sync.auto && <>. Se repite automáticamente cada día.</>}
               </>
             ) : (
               <>Todavía no se ha comprobado. Se realizará automáticamente al iniciarse el ciclo diario, o puedes pulsar «Actualizar ahora».</>
@@ -775,7 +797,7 @@ function CompanyProfile() {
         <Field label="Dirección"><textarea className="input min-h-16" value={draft.address} onChange={(e) => set({ address: e.target.value })} /></Field>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Moneda"><input className="input" maxLength={3} value={draft.currency} onChange={(e) => set({ currency: e.target.value })} /></Field>
-          <Field label="Prefijo de serie" hint="Por ejemplo, FRA · numeración por ejercicio"><input className="input" maxLength={12} value={draft.invoicePrefix} onChange={(e) => set({ invoicePrefix: e.target.value })} /></Field>
+          <Field label="Prefijo de serie" hint="Por ejemplo, FRA, con numeración por ejercicio"><input className="input" maxLength={12} value={draft.invoicePrefix} onChange={(e) => set({ invoicePrefix: e.target.value })} /></Field>
         </div>
         <div className="grid gap-3 sm:grid-cols-3">
           <Field label="IVA por defecto (%)"><NumberInput className="input tnum" inputMode="decimal" min={0} max={100} value={draft.vatRate} onChange={(v) => set({ vatRate: v })} /></Field>

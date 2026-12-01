@@ -1,4 +1,5 @@
-import { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
@@ -345,38 +346,122 @@ const isReference = (v: string) => v.includes('${{');
 /** Nombre de variable válido: es lo que permite partir «A=1 B=2» en dos sin partir un valor con espacios. */
 const KEY_RE = /^[A-Za-z_][A-Za-z0-9_.-]*$/;
 
-/** Quita las comillas que envuelven un valor de .env («"abc"» → «abc»), solo si casan. */
-function unquote(value: string): string {
-  const v = value.trim();
-  if (v.length >= 2 && (v[0] === '"' || v[0] === "'") && v[v.length - 1] === v[0]) return v.slice(1, -1);
-  return value;
+/**
+ * Nombre que el servidor admite al guardar (el `ENV_KEY_RE` de
+ * server/src/routes/services.ts). Se comprueba también aquí para señalar la
+ * fila mientras se escribe: antes el error llegaba al guardar y sin decir dónde.
+ */
+const SAVE_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+const invalidKeyMessage = (key: string) =>
+  `El nombre «${key}» no es válido. Usa solo letras, números y guiones bajos, sin empezar por un número.`;
+
+/**
+ * Valor de una asignación .env con las reglas de Docker Compose, que es lo
+ * que la gente pega: unas comillas que envuelven el valor se quitan (lo de
+ * dentro va tal cual), tras las comillas puede venir un comentario, y en un
+ * valor sin comillas « #» empieza un comentario y los espacios de los
+ * extremos no cuentan.
+ */
+export function parseEnvValue(raw: string): string {
+  const v = raw.trim();
+  const q = v[0];
+  if (q === '"' || q === "'") {
+    if (v.length >= 2 && v[v.length - 1] === q) return v.slice(1, -1);
+    const end = v.indexOf(q, 1);
+    if (end > 0 && /^\s+#/.test(v.slice(end + 1))) return v.slice(1, end);
+    return v;
+  }
+  const hash = v.search(/\s#/);
+  return hash >= 0 ? v.slice(0, hash).trimEnd() : v;
+}
+
+/**
+ * Línea `CLAVE=valor` que `parseEnvValue` y el pegado vuelven a leer igual. La
+ * vista .env y «Copiar .env» se generan con esto: escrito sin más, un valor
+ * con « #», con espacios en los extremos o entre comillas cambiaba al guardar
+ * desde la vista .env o al pegarlo en otro servicio. Las comillas solo se
+ * añaden cuando sin ellas se leería otra cosa.
+ */
+export function formatEnvLine(key: string, value: string): string {
+  const ambiguous =
+    value !== value.trim() ||
+    /\s#/.test(value) ||
+    // Sin comillas, el pegado lo partiría en dos variables.
+    /\s[A-Za-z_][A-Za-z0-9_.-]*=/.test(value) ||
+    (value.length >= 2 && (value[0] === '"' || value[0] === "'") && value[value.length - 1] === value[0]);
+  if (!ambiguous) return `${key}=${value}`;
+  const q = value.includes('"') && !value.includes("'") ? "'" : '"';
+  return `${key}=${q}${value}${q}`;
+}
+
+/** El valor de un trozo `CLAVE=valor` abre unas comillas que no cierra en ese trozo. */
+function opensQuote(chunk: string): boolean {
+  const value = chunk.slice(chunk.indexOf('=') + 1).trimStart();
+  const q = value[0];
+  return (q === '"' || q === "'") && value.indexOf(q, 1) === -1;
+}
+
+/**
+ * Trozos `CLAVE=valor` de una línea. Se parte por los espacios que preceden a
+ * otro «CLAVE=», para que «A=1 B=2» sean dos y «MSG=hola mundo» uno, pero no
+ * dentro de unas comillas: «CMD="run X=1"» es una sola variable.
+ */
+function splitAssignments(line: string): string[] {
+  // Con el grupo de captura, los separadores quedan en las posiciones impares.
+  const parts = line.split(/(\s+)(?=[A-Za-z_][A-Za-z0-9_.-]*=)/);
+  const out: string[] = [];
+  let current = parts[0];
+  for (let i = 1; i < parts.length; i += 2) {
+    if (opensQuote(current)) current += parts[i] + parts[i + 1];
+    else {
+      out.push(current);
+      current = parts[i + 1];
+    }
+  }
+  out.push(current);
+  return out;
 }
 
 /**
  * Lee variables de un texto pegado, en cualquiera de las formas en que suele
- * llegar: un .env (una por línea), «export CLAVE=valor», o varias en la misma
- * línea separadas por espacios («A=1 B=2»). Un `<input>` de una línea se come
- * los saltos al pegar, así que lo primero que llega aquí es el texto del
- * portapapeles tal cual, no lo que el campo dejó pasar.
+ * llegar: un .env (una por línea, con comentarios y comillas), «export
+ * CLAVE=valor», o varias en la misma línea separadas por espacios («A=1 B=2»).
+ * Un `<input>` de una línea se come los saltos al pegar, así que lo primero
+ * que llega aquí es el texto del portapapeles tal cual, no lo que el campo
+ * dejó pasar.
  */
 export function parseEnvText(text: string): { key: string; value: string }[] {
   const out: { key: string; value: string }[] = [];
   for (const rawLine of text.split(/\r?\n/)) {
     const line = rawLine.trim().replace(/^export\s+/, '');
     if (!line || line.startsWith('#')) continue;
-    // Parte por espacios solo cuando lo que sigue es otro «CLAVE=»: así un
-    // valor con espacios («MSG=hola mundo») sigue siendo un solo valor.
-    const chunks = line.split(/\s+(?=[A-Za-z_][A-Za-z0-9_.-]*=)/);
-    for (const chunk of chunks) {
+    for (const chunk of splitAssignments(line)) {
       const eq = chunk.indexOf('=');
       if (eq <= 0) continue;
       const key = chunk.slice(0, eq).trim();
       if (!KEY_RE.test(key)) continue;
-      out.push({ key, value: unquote(chunk.slice(eq + 1)) });
+      out.push({ key, value: parseEnvValue(chunk.slice(eq + 1)) });
     }
   }
   return out;
 }
+
+/**
+ * Una línea de la vista .env: null si está en blanco o es un comentario; sin
+ * «=», la clave sola con `value: null` (una variable a medio escribir). Aquí
+ * no se parte la línea por espacios como al pegar: cada línea es una variable.
+ */
+function readEnvLine(line: string): { key: string; value: string | null } | null {
+  const t = line.trim().replace(/^export\s+/, '');
+  if (!t || t.startsWith('#')) return null;
+  const eq = t.indexOf('=');
+  if (eq < 0) return { key: t, value: null };
+  return { key: t.slice(0, eq).trim(), value: parseEnvValue(t.slice(eq + 1)) };
+}
+
+/** Las filas en formato .env, para la vista de texto y para «Copiar .env». */
+const rowsToEnvText = (rows: Row[]) => rows.map((r) => formatEnvLine(r.key, r.value)).join('\n');
 
 /**
  * Nombre con el que se guarda una variable leída de un texto (pegado, vista
@@ -402,6 +487,105 @@ function setFieldKeepingCaret(el: HTMLInputElement | undefined, value: string) {
   if (selectionStart !== null && selectionEnd !== null) el.setSelectionRange(selectionStart, selectionEnd);
 }
 
+/** Campo de la tabla: el nombre es siempre un `<input>`; el valor revelado, un `<textarea>` que crece. */
+type FieldEl = HTMLInputElement | HTMLTextAreaElement;
+
+/** Lo que tapa la barra flotante de «Guardar» por abajo, con algo de aire. */
+const EDITOR_BAR_CLEARANCE = 96;
+
+const isCoarsePointer = () => typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches === true;
+
+/** Primer antepasado con scroll propio (el panel del drawer); null si es la página. */
+function scrollParentOf(el: HTMLElement): HTMLElement | null {
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    const { overflowY } = getComputedStyle(p);
+    if (overflowY === 'auto' || overflowY === 'scroll') return p;
+  }
+  return null;
+}
+
+/**
+ * Franja de la pantalla en la que un campo se ve de verdad: la intersección
+ * del panel con scroll y del viewport visual (lo que deja libre el teclado en
+ * pantalla), menos la barra de guardar.
+ */
+function visibleBand(el: HTMLElement) {
+  const parent = scrollParentOf(el);
+  const box = parent?.getBoundingClientRect();
+  const vv = window.visualViewport;
+  const vvTop = vv ? vv.offsetTop : 0;
+  const vvBottom = vv ? vv.offsetTop + vv.height : window.innerHeight;
+  return {
+    parent,
+    top: Math.max(vvTop, box?.top ?? 0) + 8,
+    // La barra va pegada al fondo del panel; con el teclado abierto ese fondo
+    // queda debajo del teclado y lo que limita es el viewport visual.
+    bottom: Math.min(vvBottom - 8, (box?.bottom ?? vvBottom) - EDITOR_BAR_CLEARANCE),
+  };
+}
+
+function scrollParentBy(parent: HTMLElement | null, top: number, behavior: ScrollBehavior) {
+  if (parent) parent.scrollBy({ top, behavior });
+  else window.scrollBy({ top, behavior });
+}
+
+/**
+ * Lleva un campo al centro de la franja visible si no está ya holgado en ella:
+ * con el teclado abierto en iOS, el campo recién enfocado o recién añadido
+ * quedaba a menudo detrás del teclado o de la barra de guardar.
+ */
+function centerIfHidden(el: HTMLElement) {
+  if (!el.isConnected) return;
+  const { parent, top, bottom } = visibleBand(el);
+  const r = el.getBoundingClientRect();
+  if (r.top >= top && r.bottom <= bottom) return;
+  // Un valor largo revelado puede no caber: entonces se alinea su principio.
+  const delta = r.height > bottom - top ? r.top - top : r.top + r.height / 2 - (top + bottom) / 2;
+  scrollParentBy(parent, delta, window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
+}
+
+/**
+ * Mientras un valor revelado crece (se escribe o se pega una URL larga), su
+ * final, donde está el cursor, bajaba por detrás de la barra de guardar. Se
+ * sube lo justo, sin llevar el principio del campo por encima del borde.
+ */
+function keepEndInView(el: HTMLElement) {
+  const { parent, top, bottom } = visibleBand(el);
+  const r = el.getBoundingClientRect();
+  const delta = Math.min(r.bottom - bottom, r.top - top);
+  if (delta > 0) scrollParentBy(parent, delta, 'auto');
+}
+
+/**
+ * Repite la comprobación cuando el teclado en pantalla ya ha terminado de
+ * abrirse (tarda unos 300 ms en iOS): antes de eso el viewport visual aún no
+ * ha encogido. Si la persona toca la pantalla entretanto, se deja estar: no
+ * se compite con su propio desplazamiento.
+ */
+function centerAfterKeyboard(el: HTMLElement) {
+  let touched = false;
+  const onTouch = () => {
+    touched = true;
+  };
+  window.addEventListener('touchstart', onTouch, { once: true, passive: true });
+  window.setTimeout(() => {
+    window.removeEventListener('touchstart', onTouch);
+    if (!touched && document.activeElement === el) centerIfHidden(el);
+  }, 320);
+}
+
+/**
+ * Enfoca un campo y lo deja a la vista. El scroll propio del navegador se
+ * evita para no encadenar dos saltos (el suyo, al borde, y el centrado); con
+ * puntero grueso, el manejador `onFocus` de la lista vuelve a mirar cuando
+ * el teclado ya está abierto.
+ */
+function focusField(el: FieldEl | undefined) {
+  if (!el) return;
+  el.focus({ preventScroll: true });
+  centerIfHidden(el);
+}
+
 const SUGGEST_LIST = 'divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface';
 /** Con el pulgar, 40px de alto; con ratón, compacto. */
 const SUGGEST_BTN =
@@ -425,7 +609,7 @@ interface RowActions {
   /** `composing`: el teclado aún está componiendo (IME, teclados de Android); ver `handleKeyChange`. */
   keyChange: (id: string, raw: string, composing: boolean) => void;
   valueChange: (id: string, value: string) => void;
-  paste: (id: string, field: 'key' | 'value', e: React.ClipboardEvent<HTMLInputElement>) => void;
+  paste: (id: string, field: 'key' | 'value', e: React.ClipboardEvent<FieldEl>) => void;
   toggleReveal: (id: string) => void;
   remove: (id: string) => void;
   addRow: () => void;
@@ -443,8 +627,29 @@ interface RowActions {
 const MASK_WITH_CSS = typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('-webkit-text-security', 'disc');
 
 /**
+ * Ajusta el alto de un `<textarea>` a su texto. Para medirlo hay que encogerlo
+ * un instante, y si el panel estaba al fondo eso le recortaba el scroll y la
+ * lista daba un salto: se guarda y se repone.
+ */
+function fitHeight(el: HTMLTextAreaElement) {
+  const parent = scrollParentOf(el);
+  const scrollTop = parent?.scrollTop ?? 0;
+  el.style.height = 'auto';
+  el.style.height = `${el.scrollHeight}px`;
+  if (parent && parent.scrollTop !== scrollTop) parent.scrollTop = scrollTop;
+}
+
+const BADGE = 'shrink-0 rounded px-1.5 py-0.5 text-micro';
+
+/**
  * Una variable de la tabla. Va en `memo`: cada tecla actualiza una sola fila
  * y las demás reciben exactamente las mismas props, así que no se repintan.
+ *
+ * En móvil son dos líneas sin rótulos: el nombre (con su etiqueta de estado)
+ * y debajo el valor a todo el ancho con sus acciones. Los rótulos «Nombre» y
+ * «Valor» de cada fila repetían lo que ya dicen la letra monoespaciada y el
+ * marcador `valor`, y hacían que en la pantalla cupieran muy pocas variables.
+ * En escritorio, una fila de dos columnas.
  */
 const VariableRow = memo(function VariableRow({
   row,
@@ -452,6 +657,7 @@ const VariableRow = memo(function VariableRow({
   isRevealed,
   isRef,
   isDup,
+  isInvalid,
   status,
   resolvedValue,
   nextRowId,
@@ -464,126 +670,202 @@ const VariableRow = memo(function VariableRow({
   isRevealed: boolean;
   isRef: boolean;
   isDup: boolean;
+  /** El nombre no lo admitiría el servidor (ver `SAVE_KEY_RE`). */
+  isInvalid: boolean;
   status: RowStatus;
   resolvedValue: string;
   nextRowId: string | null;
   actions: RowActions;
   keyInputRefs: React.MutableRefObject<Map<string, HTMLInputElement>>;
-  valueInputRefs: React.MutableRefObject<Map<string, HTMLInputElement>>;
+  valueInputRefs: React.MutableRefObject<Map<string, FieldEl>>;
 }) {
-  const rail = status === 'new' ? 'bg-acc-soft' : status === 'changed' ? 'bg-warn' : 'bg-transparent';
+  const flagged = isDup || isInvalid;
+  const rail = flagged ? 'bg-err' : status === 'new' ? 'bg-acc-soft' : status === 'changed' ? 'bg-warn' : 'bg-transparent';
   const masked = !isRevealed && !isRef;
+  const name = row.key.trim();
+
+  /*
+   * El valor revelado va en un `<textarea>` que crece con el texto: en un
+   * `<input>` una URL o una clave larga se cortaba al ancho del campo y en el
+   * móvil solo se leía el principio. Tapado sigue siendo un `<input>`, que es
+   * lo que admite `type="password"` donde no hay máscara por CSS. El cambio de
+   * uno a otro solo ocurre al pulsar «Mostrar» u «Ocultar», nunca mientras se
+   * escribe en él, así que no se pierde el foco.
+   */
+  const areaRef = useRef<HTMLTextAreaElement | null>(null);
+  useLayoutEffect(() => {
+    const el = areaRef.current;
+    if (!el) return;
+    const before = el.offsetHeight;
+    fitHeight(el);
+    if (el.offsetHeight > before && document.activeElement === el) keepEndInView(el);
+  }, [row.value, isRevealed]);
+  // Con otro ancho (girar el móvil, ensanchar el drawer) cambian las líneas.
+  useEffect(() => {
+    const el = areaRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    let width = el.clientWidth;
+    const ro = new ResizeObserver(() => {
+      if (el.clientWidth === width) return;
+      width = el.clientWidth;
+      fitHeight(el);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [isRevealed]);
+
+  const setValueRef = (el: FieldEl | null) => {
+    if (el) valueInputRefs.current.set(row.id, el);
+    else valueInputRefs.current.delete(row.id);
+    areaRef.current = el instanceof HTMLTextAreaElement ? el : null;
+  };
+  const onValueKeyDown = (e: React.KeyboardEvent<FieldEl>) => {
+    // Intro pasa a la variable siguiente (o abre una nueva al final); nunca es un salto de línea.
+    if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+    e.preventDefault();
+    if (isLast || !nextRowId) actions.addRow();
+    else actions.focusKey(nextRowId);
+  };
+  const valueCls = cx(
+    'min-w-0 flex-1 rounded-md bg-transparent px-2 font-mono text-xs outline-none placeholder:text-subtle focus:bg-surface2/60 sm:rounded-none sm:px-3.5',
+    isRef ? 'font-medium text-info' : isRevealed ? 'text-txt' : 'text-subtle',
+  );
+  const valueLabel = name ? `Valor de ${name}` : 'Valor de la variable';
+  const placeholder = isRef ? '${{Servicio.VAR}}' : 'valor';
+
+  const badge = isDup ? (
+    <span className={cx(BADGE, 'bg-err/15 font-bold text-err')}>Duplicada</span>
+  ) : isInvalid ? (
+    <span className={cx(BADGE, 'bg-err/15 font-bold text-err')} title="Usa solo letras, números y guiones bajos, sin empezar por un número">
+      No válido
+    </span>
+  ) : status === 'new' ? (
+    <span className={cx(BADGE, 'bg-acc/20 font-semibold text-acc-soft')}>Nueva</span>
+  ) : status === 'changed' ? (
+    <span className={cx(BADGE, 'bg-warn/15 font-semibold text-warn')}>Cambiada</span>
+  ) : null;
+
+  const iconBtn =
+    'press flex h-10 w-10 items-center justify-center rounded-md text-subtle transition-colors hover:bg-surface2 sm:h-7 sm:w-7';
+
   return (
     <div
       className={cx(
-        'group relative flex flex-col rounded-xl border border-line bg-surface transition-colors duration-150 sm:flex-row sm:items-stretch sm:rounded-none sm:border-0 sm:border-b sm:last:border-b-0 sm:hover:bg-surface2/40',
+        'group relative flex flex-col border-b border-line transition-colors duration-150 last:border-b-0 sm:flex-row sm:items-stretch sm:hover:bg-surface2/40',
         /*
          * Lo nuevo y lo cambiado se ven sin leer: tinte suave
          * de fondo, un riel de color a la izquierda y una
          * etiqueta. Al guardar vuelven al gris de lo que ya está.
          */
-        status === 'new' && 'border-acc/35 bg-acc/[.06] sm:bg-acc/[.05] sm:hover:bg-acc/[.08]',
-        status === 'changed' && 'border-warn/35 bg-warn/[.05] sm:bg-warn/[.04] sm:hover:bg-warn/[.07]',
-        isDup && 'bg-err/[.05] sm:bg-err/[.04]',
+        status === 'new' && 'bg-acc/[.05] sm:border-acc/35 sm:hover:bg-acc/[.08]',
+        status === 'changed' && 'bg-warn/[.04] sm:border-warn/35 sm:hover:bg-warn/[.07]',
+        flagged && 'bg-err/[.04]',
       )}
     >
-      <span aria-hidden className={cx('absolute inset-y-0 left-0 w-[3px] rounded-l-xl sm:rounded-none', rail)} />
+      <span aria-hidden className={cx('absolute inset-y-0 left-0 w-[3px]', rail)} />
 
       {/* Nombre */}
-      <div className="relative flex min-w-0 items-center gap-2 pl-3.5 pr-2 pt-2 sm:w-[40%] sm:border-r sm:border-line sm:py-0 sm:pr-0">
-        <span className="eyebrow w-12 shrink-0 text-subtle sm:hidden">Nombre</span>
+      <div className="flex min-w-0 items-center gap-2 pl-1.5 pr-2 pt-1 sm:w-[40%] sm:items-start sm:border-r sm:border-line sm:p-0">
         <input
           ref={(el) => {
             if (el) keyInputRefs.current.set(row.id, el);
             else keyInputRefs.current.delete(row.id);
           }}
           className={cx(
-            'h-9 min-w-0 flex-1 rounded-md bg-transparent px-2 font-mono text-xs font-medium text-txt outline-none placeholder:text-subtle focus:bg-surface2/60 sm:h-auto sm:rounded-none sm:px-3.5 sm:py-2.5',
-            isDup && 'font-bold text-err',
+            'h-9 min-w-0 flex-1 rounded-md bg-transparent px-2 font-mono text-xs font-medium outline-none placeholder:text-subtle focus:bg-surface2/60 sm:h-auto sm:rounded-none sm:px-3.5 sm:py-2.5',
+            // Un color u otro, no los dos: con ambas clases ganaba la que el CSS generado pusiera después.
+            flagged ? 'text-err' : 'text-txt',
+            isDup && 'font-bold',
           )}
           placeholder="NOMBRE_VARIABLE"
+          aria-label="Nombre de la variable"
+          aria-invalid={flagged || undefined}
           value={row.key}
           spellCheck={false}
           autoCapitalize="characters"
           autoCorrect="off"
           autoComplete="off"
+          enterKeyHint="next"
           onChange={(e) => actions.keyChange(row.id, e.target.value, (e.nativeEvent as Partial<InputEvent>).isComposing === true)}
           onCompositionEnd={(e) => actions.keyChange(row.id, e.currentTarget.value, false)}
           onPaste={(e) => actions.paste(row.id, 'key', e)}
           onKeyDown={(e) => {
-            if (e.key === '=' || e.key === 'Enter') {
+            if ((e.key === '=' || e.key === 'Enter') && !e.nativeEvent.isComposing) {
               e.preventDefault();
               actions.focusValue(row.id);
             }
           }}
         />
-        {isDup ? (
-          <span className="shrink-0 rounded bg-err/15 px-1.5 py-0.5 text-micro font-bold text-err sm:mr-2">Duplicada</span>
-        ) : status === 'new' ? (
-          <span className="shrink-0 rounded bg-acc/20 px-1.5 py-0.5 text-micro font-semibold text-acc-soft sm:mr-2">Nueva</span>
-        ) : status === 'changed' ? (
-          <span className="shrink-0 rounded bg-warn/15 px-1.5 py-0.5 text-micro font-semibold text-warn sm:mr-2">Cambiada</span>
-        ) : null}
+        {/* A la altura del campo en escritorio: con un valor de varias líneas la fila crece hacia abajo. */}
+        {badge && <span className="flex shrink-0 items-center sm:h-9 sm:pr-2">{badge}</span>}
       </div>
 
       {/* Valor + acciones */}
-      <div className="flex min-w-0 flex-1 items-center gap-2 pb-2 pl-3.5 pr-2 pt-1 sm:py-0 sm:pl-0">
-        <span className="eyebrow w-12 shrink-0 text-subtle sm:hidden">Valor</span>
-        <input
-          ref={(el) => {
-            if (el) valueInputRefs.current.set(row.id, el);
-            else valueInputRefs.current.delete(row.id);
-          }}
-          className={cx(
-            'h-9 min-w-0 flex-1 rounded-md bg-transparent px-2 font-mono text-xs outline-none placeholder:text-subtle focus:bg-surface2/60 sm:h-auto sm:rounded-none sm:px-3.5 sm:py-2.5',
-            isRef ? 'font-medium text-info' : isRevealed ? 'text-txt' : 'text-subtle',
-            masked && MASK_WITH_CSS && 'masked-value',
-          )}
-          placeholder={isRef ? '${{Servicio.VAR}}' : 'valor'}
-          type={masked && !MASK_WITH_CSS ? 'password' : 'text'}
-          value={row.value}
-          spellCheck={false}
-          autoCapitalize="off"
-          autoCorrect="off"
-          autoComplete="off"
-          data-1p-ignore=""
-          data-lpignore="true"
-          data-form-type="other"
-          onChange={(e) => actions.valueChange(row.id, e.target.value)}
-          onPaste={(e) => actions.paste(row.id, 'value', e)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.preventDefault();
-              if (isLast || !nextRowId) actions.addRow();
-              else actions.focusKey(nextRowId);
-            }
-          }}
-        />
+      <div className="flex min-w-0 flex-1 items-start gap-1 pb-1 pl-1.5 pr-1 sm:gap-2 sm:py-0 sm:pl-0 sm:pr-2">
+        {isRevealed ? (
+          <textarea
+            ref={setValueRef}
+            rows={1}
+            className={cx(valueCls, 'block min-h-10 resize-none overflow-hidden break-all py-2.5 leading-5 sm:min-h-0 sm:py-2')}
+            placeholder={placeholder}
+            aria-label={valueLabel}
+            value={row.value}
+            spellCheck={false}
+            autoCapitalize="off"
+            autoCorrect="off"
+            autoComplete="off"
+            enterKeyHint="next"
+            data-1p-ignore=""
+            data-lpignore="true"
+            data-form-type="other"
+            // Una variable es una sola línea: un salto pegado se quita, como en un <input>.
+            onChange={(e) => actions.valueChange(row.id, e.target.value.replace(/[\r\n]+/g, ''))}
+            onPaste={(e) => actions.paste(row.id, 'value', e)}
+            onKeyDown={onValueKeyDown}
+          />
+        ) : (
+          <input
+            ref={setValueRef}
+            className={cx(valueCls, 'h-10 sm:h-auto sm:py-2.5', masked && MASK_WITH_CSS && 'masked-value')}
+            placeholder={placeholder}
+            aria-label={valueLabel}
+            type={masked && !MASK_WITH_CSS ? 'password' : 'text'}
+            value={row.value}
+            spellCheck={false}
+            autoCapitalize="off"
+            autoCorrect="off"
+            autoComplete="off"
+            enterKeyHint="next"
+            data-1p-ignore=""
+            data-lpignore="true"
+            data-form-type="other"
+            onChange={(e) => actions.valueChange(row.id, e.target.value)}
+            onPaste={(e) => actions.paste(row.id, 'value', e)}
+            onKeyDown={onValueKeyDown}
+          />
+        )}
 
-        <div className="flex shrink-0 items-center gap-0.5 sm:pr-2">
+        <div className="flex h-10 shrink-0 items-center sm:h-9 sm:gap-0.5 sm:pr-2">
           {!isRef && (
             <button
               type="button"
               onClick={() => actions.toggleReveal(row.id)}
-              className={cx(
-                'press flex h-8 w-8 items-center justify-center rounded-md text-subtle transition-colors hover:bg-surface2 hover:text-txt sm:h-7 sm:w-7',
-                isRevealed && 'text-acc-soft',
-              )}
+              className={cx(iconBtn, 'hover:text-txt', isRevealed && 'text-acc-soft')}
               title={isRevealed ? 'Ocultar valor' : 'Mostrar valor'}
-              aria-label={isRevealed ? 'Ocultar valor' : 'Mostrar valor'}
+              aria-label={isRevealed ? `Ocultar el valor de ${name || 'la variable'}` : `Mostrar el valor de ${name || 'la variable'}`}
             >
-              {isRevealed ? <EyeOff size={13} /> : <Eye size={13} />}
+              {isRevealed ? <EyeOff size={13} aria-hidden /> : <Eye size={13} aria-hidden />}
             </button>
           )}
-          <CopyButton value={resolvedValue} title="Copiar valor resuelto" />
+          <CopyButton value={resolvedValue} title="Copiar valor resuelto" className="flex h-10 w-10 items-center justify-center sm:h-7 sm:w-7" />
           <button
             type="button"
             onClick={() => actions.remove(row.id)}
-            className="press flex h-8 w-8 items-center justify-center rounded-md text-subtle transition-colors hover:bg-surface2 hover:text-err sm:h-7 sm:w-7"
+            className={cx(iconBtn, 'hover:text-err')}
             title="Eliminar variable"
-            aria-label="Eliminar variable"
+            aria-label={name ? `Eliminar ${name}` : 'Eliminar variable'}
           >
-            <Trash2 size={13} />
+            <Trash2 size={13} aria-hidden />
           </button>
         </div>
       </div>
@@ -597,7 +879,6 @@ export default function VariablesTab({
   envImport,
   projectId,
   onSaved,
-  onDeploy,
   onNeedsRedeploy,
   onDirtyChange,
 }: {
@@ -608,7 +889,6 @@ export default function VariablesTab({
   envImport?: EnvImportReport | null;
   projectId: string;
   onSaved: () => void;
-  onDeploy?: () => void;
   onNeedsRedeploy?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
 }) {
@@ -630,7 +910,7 @@ export default function VariablesTab({
   const [suggestOpen, setSuggestOpen] = useState(false);
   const suggestPanelId = useId();
   const keyInputRefs = useRef<Map<string, HTMLInputElement>>(new Map());
-  const valueInputRefs = useRef<Map<string, HTMLInputElement>>(new Map());
+  const valueInputRefs = useRef<Map<string, FieldEl>>(new Map());
 
   /*
    * Claves presentes en la vista abierta; en la de texto, las de sus líneas.
@@ -647,8 +927,7 @@ export default function VariablesTab({
      */
     const keys = new Set<string>();
     for (const line of rawText.split('\n')) {
-      const eq = line.indexOf('=');
-      const key = (eq >= 0 ? line.slice(0, eq) : line).trim();
+      const key = readEnvLine(line)?.key;
       if (!key) continue;
       keys.add(key);
       keys.add(key.toUpperCase());
@@ -675,7 +954,7 @@ export default function VariablesTab({
     syncedRef.current = env.data;
     const entries = rowsFromVars(env.data.vars);
     setRows(entries);
-    setRawText(entries.map((r) => `${r.key}=${r.value}`).join('\n'));
+    setRawText(rowsToEnvText(entries));
   }, [env.data, dirty]);
 
   /*
@@ -696,9 +975,12 @@ export default function VariablesTab({
     onSuccess: () => {
       setDirty(false);
       queryClient.invalidateQueries({ queryKey: ['env', serviceId] });
-      toast('Variables guardadas.', 'ok', {
-        action: onDeploy ? { label: 'Desplegar ahora', onClick: onDeploy } : undefined,
-      });
+      /*
+       * Sin acción «Desplegar ahora»: la cabecera del drawer, siempre a la
+       * vista, ya ofrece desplegar los cambios guardados, y el aviso con botón
+       * duraba más y tapaba la lista en el móvil.
+       */
+      toast('Variables guardadas. Despliega el servicio para aplicarlas.', 'ok');
       onNeedsRedeploy?.();
       onSaved();
     },
@@ -723,9 +1005,8 @@ export default function VariablesTab({
     mutationFn: () => api.post<EnvImportResponse>(`/services/${serviceId}/env/import-repo`, { apply: true }),
     onSuccess: (res) => {
       queryClient.invalidateQueries({ queryKey: ['env', serviceId] });
-      toast(res.message, 'ok', {
-        action: onDeploy && res.needsRedeploy ? { label: 'Desplegar ahora', onClick: onDeploy } : undefined,
-      });
+      // Sin acción, por lo mismo que al guardar: desplegar está en la cabecera.
+      toast(res.message, 'ok');
       if (res.needsRedeploy) onNeedsRedeploy?.();
       onSaved();
       // Con pendientes el modal se queda para ofrecer añadirlas; si no, ya está.
@@ -740,31 +1021,44 @@ export default function VariablesTab({
    * guardados, los de la tabla y los que el repositorio espera con ese nombre
    * exacto. Cualquier otro es nuevo y pasa a mayúsculas (`upperKey`).
    */
-  const keepCaseKeys = () =>
-    new Set<string>([
-      ...Object.keys(env.data?.vars ?? {}),
-      ...rows.map((r) => r.key.trim()),
-      ...(env.data?.suggestions ?? []).map((s) => s.key),
-      ...(env.data?.missing ?? []),
-      ...(env.data?.mail?.vars ?? []).map((v) => v.name),
-      ...(envImport?.pending ?? []).map((p) => p.key),
-    ]);
+  const keepCaseKeys = useCallback(
+    () =>
+      new Set<string>([
+        ...Object.keys(env.data?.vars ?? {}),
+        ...rows.map((r) => r.key.trim()),
+        ...(env.data?.suggestions ?? []).map((s) => s.key),
+        ...(env.data?.missing ?? []),
+        ...(env.data?.mail?.vars ?? []).map((v) => v.name),
+        ...(envImport?.pending ?? []).map((p) => p.key),
+      ]),
+    [env.data, rows, envImport],
+  );
 
   /**
    * Añade variables al final de la vista abierta. En la de texto van como
    * líneas `CLAVE=valor`: añadidas solo a la tabla, que en ese modo no se ve,
    * se perderían al volver a ella. Devuelve las filas creadas, para poder
-   * llevar el cursor a su valor.
+   * llevar el cursor a su valor. Las vacías se muestran destapadas: se van a
+   * escribir y hacerlo a ciegas no deja ver las erratas.
    */
   const appendVars = (entries: { key: string; value: string }[]): Row[] => {
     setDirty(true);
     if (viewMode === 'raw') {
-      setRawText((prev) => [prev.trimEnd(), ...entries.map((e) => `${e.key}=${e.value}`)].filter(Boolean).join('\n'));
+      setRawText((prev) => [prev.trimEnd(), ...entries.map((e) => formatEnvLine(e.key, e.value))].filter(Boolean).join('\n'));
       return [];
     }
     const fresh = entries.map((e) => makeRow(e.key, e.value));
     setRows((prev) => [...prev, ...fresh]);
+    revealEmpty(fresh);
+    // Con un filtro escrito, la fila nueva podía no pasarlo y quedar oculta.
+    setSearchQuery('');
     return fresh;
+  };
+
+  /** Destapa las filas sin valor (ver `appendVars`). */
+  const revealEmpty = (fresh: Row[]) => {
+    const empty = fresh.filter((r) => !r.value);
+    if (empty.length > 0) setRevealedIds((prev) => new Set([...prev, ...empty.map((r) => r.id)]));
   };
 
   /**
@@ -778,19 +1072,26 @@ export default function VariablesTab({
       return;
     }
     const [first] = appendVars(fresh.map((key) => ({ key, value: '' })));
-    if (first) setTimeout(() => valueInputRefs.current.get(first.id)?.focus(), 50);
+    // Llega desde el modal de importación, que al cerrarse devuelve el foco a
+    // su botón: el foco se lleva a la fila nueva después de eso.
+    if (first) setTimeout(() => focusField(valueInputRefs.current.get(first.id)), 50);
     toast(fresh.length === 1 ? 'Se ha añadido 1 fila. Introduce su valor y guarda los cambios.' : `Se han añadido ${fresh.length} filas. Introduce sus valores y guarda los cambios.`, 'ok');
   };
 
   /**
    * Añade una sugerencia (o todas las referencias a la vez, que llevan valor). Sin
-   * valor, el cursor queda en su campo para introducirlo.
+   * valor, el cursor queda en su campo para introducirlo. La fila se pinta en
+   * el mismo gesto (`flushSync`) para poder enfocarla dentro de él: iOS solo
+   * abre el teclado si el foco llega durante el toque.
    */
   const addSuggested = (entries: { key: string; value: string }[]) => {
     if (entries.length === 0) return;
-    const [first] = appendVars(entries);
+    let fresh: Row[] = [];
+    flushSync(() => {
+      fresh = appendVars(entries);
+    });
     const [entry] = entries;
-    if (entries.length === 1 && !entry.value && first) setTimeout(() => valueInputRefs.current.get(first.id)?.focus(), 50);
+    if (entries.length === 1 && !entry.value && fresh[0]) focusField(valueInputRefs.current.get(fresh[0].id));
     toast(
       entries.length > 1
         ? `Se han añadido ${entries.length} variables.`
@@ -804,24 +1105,28 @@ export default function VariablesTab({
   // Alternar vista tabla / texto plano
   const handleSwitchMode = (mode: 'table' | 'raw') => {
     if (mode === 'raw') {
-      setRawText(rows.map((r) => `${r.key}=${r.value}`).join('\n'));
+      setRawText(rowsToEnvText(rows));
     } else {
       // Línea a línea, sin descartar una clave suelta a medio escribir.
       const keepCase = keepCaseKeys();
       const newRows: Row[] = [];
       for (const line of rawText.split('\n')) {
-        const trimmed = line.trim();
-        if (!trimmed || trimmed.startsWith('#')) continue;
-        const eq = trimmed.indexOf('=');
-        newRows.push(
-          eq > 0
-            ? makeRow(upperKey(trimmed.slice(0, eq).trim(), keepCase), trimmed.slice(eq + 1))
-            : makeRow(upperKey(trimmed, keepCase), ''),
-        );
+        const read = readEnvLine(line);
+        if (read) newRows.push(makeRow(upperKey(read.key, keepCase), read.value ?? ''));
       }
       setRows(newRows);
     }
     setViewMode(mode);
+  };
+
+  /**
+   * Señala la fila que impide guardar: el aviso dice qué pasa y el cursor va
+   * a su nombre, a la vista aunque el filtro la ocultara.
+   */
+  const flagRow = (id: string, message: string) => {
+    toast(message, 'err');
+    if (!filteredRows.some((r) => r.id === id)) flushSync(() => setSearchQuery(''));
+    focusField(keyInputRefs.current.get(id));
   };
 
   // Validación y envío de cambios
@@ -829,30 +1134,51 @@ export default function VariablesTab({
     // Sin la carga inicial no hay nada que guardar: un PUT con las filas vacías
     // borraría las variables reales del servicio.
     if (!env.data) return;
+    const base = env.data.vars;
     const vars: Record<string, string> = {};
     if (viewMode === 'raw') {
       const keepCase = keepCaseKeys();
-      for (const line of rawText.split('\n')) {
-        const trimmed = line.trim();
-        if (!trimmed || trimmed.startsWith('#')) continue;
-        const eq = trimmed.indexOf('=');
-        if (eq <= 0) {
-          toast(`Línea no válida: ${trimmed}`, 'err');
+      const lines = rawText.split('\n');
+      for (let i = 0; i < lines.length; i++) {
+        const read = readEnvLine(lines[i]);
+        if (!read) continue;
+        // Por número de línea y no por su texto: el texto puede llevar un secreto.
+        if (!read.key || read.value === null) {
+          toast(`La línea ${i + 1} no tiene el formato CLAVE=valor.`, 'err');
           return;
         }
-        const key = upperKey(trimmed.slice(0, eq).trim(), keepCase);
+        const key = upperKey(read.key, keepCase);
         // Dos líneas con el mismo nombre (también `api_key` y `API_KEY`, que se
         // guardan igual) se quedaban con el último valor sin avisar.
-        if (Object.prototype.hasOwnProperty.call(vars, key)) {
+        if (tieneClave(vars, key)) {
           toast(`La variable ${key} aparece más de una vez. Deja una sola línea con ese nombre.`, 'err');
           return;
         }
-        vars[key] = trimmed.slice(eq + 1);
+        if (!tieneClave(base, key) && !SAVE_KEY_RE.test(key)) {
+          toast(invalidKeyMessage(key), 'err');
+          return;
+        }
+        vars[key] = read.value;
       }
     } else {
       for (const row of rows) {
-        if (!row.key.trim()) continue;
-        vars[row.key.trim()] = row.value;
+        const key = row.key.trim();
+        if (!key) {
+          // Una fila vacía no cuenta; un valor sin nombre se perdía al guardar sin avisar.
+          if (!row.value) continue;
+          flagRow(row.id, 'Una variable tiene valor pero no nombre. Introduce el nombre o elimina la fila.');
+          return;
+        }
+        // Con dos filas iguales se guardaba la última sin decir nada.
+        if (tieneClave(vars, key)) {
+          flagRow(row.id, `La variable ${key} aparece más de una vez. Deja una sola fila con ese nombre.`);
+          return;
+        }
+        if (!tieneClave(base, key) && !SAVE_KEY_RE.test(key)) {
+          flagRow(row.id, invalidKeyMessage(key));
+          return;
+        }
+        vars[key] = row.value;
       }
     }
     save.mutate(vars);
@@ -863,7 +1189,7 @@ export default function VariablesTab({
     if (!env.data) return;
     const entries = rowsFromVars(env.data.vars);
     setRows(entries);
-    setRawText(entries.map((r) => `${r.key}=${r.value}`).join('\n'));
+    setRawText(rowsToEnvText(entries));
     setDirty(false);
     toast('Cambios descartados.', 'info');
   };
@@ -889,13 +1215,13 @@ export default function VariablesTab({
     }
   };
 
-
-
   /**
    * Mete varias variables de golpe partiendo de la fila `atId`: las claves que
    * ya existen se actualizan en su sitio (pegar un .env encima no duplica), las
    * nuevas se insertan justo después. Si la fila de partida está vacía, la
-   * primera nueva la ocupa.
+   * primera nueva la ocupa, y el cursor pasa a la primera fila nueva: antes se
+   * quedaba en el campo de una fila que ya no existía y en el móvil se cerraba
+   * el teclado.
    */
   const importVars = (atId: string, vars: { key: string; value: string }[]) => {
     let updated = 0;
@@ -917,14 +1243,22 @@ export default function VariablesTab({
         added += 1;
       }
     }
-    const emptyAt = at >= 0 && !next[at].key.trim() && !next[at].value;
-    next.splice(emptyAt ? at : at + 1, emptyAt ? 1 : 0, ...fresh);
-    setRows(next);
-    setDirty(true);
-    const parts = [added && `${added} nueva${added === 1 ? '' : 's'}`, updated && `${updated} actualizada${updated === 1 ? '' : 's'}`].filter(
-      Boolean,
-    );
-    toast(`Variables importadas: ${parts.join(' · ')}.`, 'ok');
+    // Si todo eran actualizaciones, la fila de partida se queda (con el cursor en ella).
+    if (fresh.length > 0) {
+      const emptyAt = at >= 0 && !next[at].key.trim() && !next[at].value;
+      next.splice(emptyAt ? at : at + 1, emptyAt ? 1 : 0, ...fresh);
+    }
+    flushSync(() => {
+      setRows(next);
+      setDirty(true);
+      if (fresh.length > 0) setSearchQuery('');
+    });
+    if (fresh[0]) focusField(keyInputRefs.current.get(fresh[0].id));
+    // En una frase: el «2 nuevas · 1 actualizada» de antes se leía como una etiqueta.
+    const addedText = added === 1 ? 'Se ha añadido 1 variable' : `Se han añadido ${added} variables`;
+    const updatedText = updated === 1 ? 'Se ha actualizado 1 variable' : `Se han actualizado ${updated} variables`;
+    const bothText = `${addedText} y ${updated === 1 ? 'se ha actualizado 1' : `se han actualizado ${updated}`}`;
+    toast(`${added && updated ? bothText : added ? addedText : updatedText}.`, 'ok');
   };
 
   /**
@@ -932,7 +1266,7 @@ export default function VariablesTab({
    * `<input>`, así que hay que leer el portapapeles antes de que lo haga: es
    * lo que permite que «A=1⏎B=2» acabe en dos filas y no en un solo valor.
    */
-  const handlePaste = (rowId: string, field: 'key' | 'value', e: React.ClipboardEvent<HTMLInputElement>) => {
+  const handlePaste = (rowId: string, field: 'key' | 'value', e: React.ClipboardEvent<FieldEl>) => {
     const text = e.clipboardData.getData('text');
     if (!text) return;
     const vars = parseEnvText(text);
@@ -972,9 +1306,7 @@ export default function VariablesTab({
       const value = rawInput.slice(eq + 1);
       setRows((prev) => prev.map((r) => (r.id === id ? { ...r, key, value: value || r.value, keepCase: keepCase && key !== '' } : r)));
       setDirty(true);
-      setTimeout(() => {
-        valueInputRefs.current.get(id)?.focus();
-      }, 10);
+      setTimeout(() => focusField(valueInputRefs.current.get(id)), 10);
       return;
     }
     const key = composing ? rawInput : cased(rawInput);
@@ -988,13 +1320,20 @@ export default function VariablesTab({
     setDirty(true);
   };
 
+  /*
+   * Fila nueva al final, con el cursor en su nombre y a la vista. Se pinta en
+   * el mismo gesto (`flushSync`) y se enfoca dentro de él: con el foco puesto
+   * en un setTimeout, iOS no abría el teclado.
+   */
   const handleAddRow = () => {
     const newR = makeRow('', '');
-    setRows((prev) => [...prev, newR]);
-    setDirty(true);
-    setTimeout(() => {
-      keyInputRefs.current.get(newR.id)?.focus();
-    }, 50);
+    flushSync(() => {
+      setRows((prev) => [...prev, newR]);
+      revealEmpty([newR]);
+      setSearchQuery('');
+      setDirty(true);
+    });
+    focusField(keyInputRefs.current.get(newR.id));
   };
 
   const handleDeleteRow = (id: string) => {
@@ -1014,15 +1353,26 @@ export default function VariablesTab({
       toggleReveal: (id) => latestHandlers.current.toggleRowReveal(id),
       remove: (id) => latestHandlers.current.handleDeleteRow(id),
       addRow: () => latestHandlers.current.handleAddRow(),
-      focusKey: (id) => keyInputRefs.current.get(id)?.focus(),
-      focusValue: (id) => valueInputRefs.current.get(id)?.focus(),
+      focusKey: (id) => focusField(keyInputRefs.current.get(id)),
+      focusValue: (id) => focusField(valueInputRefs.current.get(id)),
     }),
     [],
   );
 
+  /*
+   * Con el dedo, el campo que se toca puede quedar detrás del teclado o de la
+   * barra de guardar cuando el teclado termina de abrirse: se vuelve a mirar
+   * entonces (ver `centerAfterKeyboard`). Solo al enfocar, nunca mientras se
+   * desplaza la lista.
+   */
+  const handleListFocus = (e: React.FocusEvent<HTMLDivElement>) => {
+    const el = e.target;
+    if ((el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && isCoarsePointer()) centerAfterKeyboard(el);
+  };
+
   // Copiar todo como formato .env
   const handleCopyAllAsEnv = () => {
-    const text = rows.map((r) => `${r.key}=${r.value}`).join('\n');
+    const text = rowsToEnvText(rows);
     void copyToClipboard(text).then((ok) => {
       if (ok) {
         setCopiedAll(true);
@@ -1042,30 +1392,36 @@ export default function VariablesTab({
   // Qué es nuevo, qué ha cambiado y qué se ha quitado respecto a lo guardado.
   const statusOf = (row: Row): RowStatus => {
     const k = row.key.trim();
-    if (!k || !(k in saved)) return 'new';
+    if (!k || !tieneClave(saved, k)) return 'new';
     return saved[k] === row.value ? 'saved' : 'changed';
   };
-  const changes = useMemo(() => {
-    const keys = new Set(rows.map((r) => r.key.trim()).filter(Boolean));
-    const removed = Object.keys(saved).filter((k) => !keys.has(k)).length;
-    let added = 0;
-    let changed = 0;
-    for (const r of rows) {
-      const k = r.key.trim();
-      if (!k) continue;
-      if (!(k in saved)) added += 1;
-      else if (saved[k] !== r.value) changed += 1;
+  /** Un nombre nuevo que el servidor rechazaría al guardar (los ya guardados no se juzgan). */
+  const isInvalidKey = (key: string) => key !== '' && !tieneClave(saved, key) && !SAVE_KEY_RE.test(key);
+
+  /*
+   * Cambios pendientes (nuevas, cambiadas y eliminadas), de la vista abierta:
+   * en la de texto se lee el texto igual que al guardar. Es lo que cuenta la
+   * barra de guardar; antes contaba todas las filas, y con una sola variable
+   * cambiada decía «Guardar (5)».
+   */
+  const pendingChanges = useMemo(() => {
+    const current = new Map<string, string>();
+    if (viewMode === 'raw') {
+      const keepCase = keepCaseKeys();
+      for (const line of rawText.split('\n')) {
+        const read = readEnvLine(line);
+        if (read?.key && read.value !== null) current.set(upperKey(read.key, keepCase), read.value);
+      }
+    } else {
+      for (const r of rows) if (r.key.trim()) current.set(r.key.trim(), r.value);
     }
-    return { added, changed, removed };
-  }, [rows, saved]);
-  const dirtyLabel = useMemo(() => {
-    const parts = [
-      changes.added && `${changes.added} nueva${changes.added === 1 ? '' : 's'}`,
-      changes.changed && `${changes.changed} cambiada${changes.changed === 1 ? '' : 's'}`,
-      changes.removed && `${changes.removed} eliminada${changes.removed === 1 ? '' : 's'}`,
-    ].filter(Boolean);
-    return parts.length ? `${parts.join(' · ')} · se aplicarán al volver a desplegar` : 'Cambios sin guardar · se aplicarán al volver a desplegar';
-  }, [changes]);
+    let n = Object.keys(saved).filter((k) => !current.has(k)).length;
+    for (const [k, v] of current) if (!tieneClave(saved, k) || saved[k] !== v) n += 1;
+    return n;
+  }, [viewMode, rawText, rows, saved, keepCaseKeys]);
+  // Corto a propósito: con «Descartar» y «Guardar» al lado, en 390px de ancho no cabía más.
+  const dirtyLabel =
+    pendingChanges === 0 ? 'Cambios sin guardar' : pendingChanges === 1 ? '1 cambio sin guardar' : `${pendingChanges} cambios sin guardar`;
 
   // Claves duplicadas
   const duplicates = useMemo(() => {
@@ -1246,8 +1602,9 @@ export default function VariablesTab({
     );
   }
 
+  // En móvil, a la altura del selector Tabla/.env y con objetivo de dedo.
   const toolBtn =
-    'press flex h-8 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 text-xs font-medium text-sub transition-colors hover:bg-surface2 hover:text-txt';
+    'press flex h-8 items-center justify-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 text-xs font-medium text-sub transition-colors hover:bg-surface2 hover:text-txt max-sm:h-10 max-sm:min-w-10';
 
   return (
     <div className="flex min-h-0 flex-1 flex-col justify-between">
@@ -1328,7 +1685,7 @@ export default function VariablesTab({
               <Mail size={14} aria-hidden /> Esta web envía correo
             </p>
             <p className="mt-1 text-sub">
-              {env.data?.mail?.evidence.join(' · ')}. Faltan{' '}
+              {env.data?.mail?.evidence.join(', ')}. Faltan{' '}
               <span className="break-words font-mono text-txt">{pendingMailVars.join(', ')}</span>: en el botón «Correo» del
               proyecto, «Conectar a un servicio» las escribe con esos nombres
               {env.data?.mail?.mode === 'api' ? ' (la web usa la API de envío)' : ''}.
@@ -1336,8 +1693,10 @@ export default function VariablesTab({
           </div>
         )}
 
-        {/* ── Aviso de migración desde Railway (si aplica) ── */}
-        {railwayPending.length > 0 && (
+        {/* ── Aviso de migración desde Railway (si aplica) ──
+            Solo en la tabla: se calcula sobre sus filas, que en la vista .env
+            están desfasadas, y «Usar» cambiaba una fila que se perdía. */}
+        {viewMode === 'table' && railwayPending.length > 0 && (
           <div className="rounded-xl border border-warn/35 bg-warn/[.07] p-3.5 text-xs">
             <p className="flex items-center gap-1.5 font-semibold text-warn">
               <AlertTriangle size={14} />
@@ -1395,7 +1754,7 @@ export default function VariablesTab({
               <Layers size={14} aria-hidden className={cx('shrink-0', repoSuggestCount > 0 ? 'text-info' : 'text-subtle')} />
               <span className="shrink-0 font-semibold text-txt">Variables sugeridas</span>
               <span className="tnum shrink-0 font-mono text-subtle">{suggestCount}</span>
-              {repoSuggestCount > 0 && <span className="min-w-0 truncate text-info">· {repoSuggestCount} del repositorio</span>}
+              {repoSuggestCount > 0 && <span className="min-w-0 truncate text-info">({repoSuggestCount} del repositorio)</span>}
               <ChevronDown size={14} aria-hidden className={cx('ml-auto shrink-0 text-subtle transition-transform', suggestOpen && 'rotate-180')} />
             </button>
 
@@ -1419,7 +1778,7 @@ export default function VariablesTab({
                     {/* Sin motores detectados (solo un .env.example) no hay nada que «necesitar». */}
                     {env.data.needs && env.data.needs.engines.length > 0 && (
                       <p className="text-sub">
-                        Este repositorio parece necesitar: {env.data.needs.engines.map((e) => `${e.label} (${e.evidence})`).join(' · ')}.
+                        Este repositorio parece necesitar: {env.data.needs.engines.map((e) => `${e.label} (${e.evidence})`).join(', ')}.
                       </p>
                     )}
                     <ul className={SUGGEST_LIST}>
@@ -1430,7 +1789,7 @@ export default function VariablesTab({
                           detail={
                             <>
                               <span className="font-mono text-info">{s.value}</span>
-                              {s.reason && ` · ${s.reason}`}
+                              {s.reason && <span className="block">{s.reason}</span>}
                             </>
                           }
                         >
@@ -1450,7 +1809,16 @@ export default function VariablesTab({
                         const keys = group.map((s) => s.key).join(', ');
                         const creating = createDbAndConnect.isPending && createDbAndConnect.variables?.[0]?.template === group[0].template;
                         return (
-                          <SuggestionItem key={`crear:${group[0].template}`} name={keys} detail={`No hay ${label} en el proyecto${group[0].reason ? ` · ${group[0].reason}` : ''}`}>
+                          <SuggestionItem
+                            key={`crear:${group[0].template}`}
+                            name={keys}
+                            detail={
+                              <>
+                                No hay {label} en el proyecto.
+                                {group[0].reason && <span className="block">{group[0].reason}</span>}
+                              </>
+                            }
+                          >
                             <button
                               type="button"
                               className={SUGGEST_BTN}
@@ -1496,7 +1864,7 @@ export default function VariablesTab({
                           name={s.key}
                           detail={
                             <>
-                              {s.hint} · <span className="font-mono text-sub">{s.value}</span>
+                              {s.hint}: <span className="font-mono text-sub">{s.value}</span>
                             </>
                           }
                         >
@@ -1533,37 +1901,53 @@ export default function VariablesTab({
                 setDirty(true);
               }}
               placeholder={'CLAVE=valor\nAPI_KEY=123456\nDATABASE_URL=${{Postgres.DATABASE_URL}}'}
+              aria-label="Variables en formato .env"
               spellCheck={false}
               autoCapitalize="off"
               autoCorrect="off"
+              autoComplete="off"
             />
           </div>
         ) : (
           /* ── Tabla ── */
           <div className="flex flex-col gap-2.5">
             {rows.length > 4 && (
-              <div className="flex h-8 w-full items-center gap-2 rounded-lg border border-line bg-surface px-2.5 focus-within:border-acc">
-                <Search size={13} className="shrink-0 text-subtle" />
+              <div className="flex h-8 w-full items-center gap-2 rounded-lg border border-line bg-surface pl-2.5 pr-0.5 focus-within:border-acc max-sm:h-10">
+                <Search size={13} aria-hidden className="shrink-0 text-subtle" />
                 <input
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Filtrar por nombre o valor"
+                  aria-label="Filtrar variables por nombre o valor"
                   spellCheck={false}
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  enterKeyHint="search"
                   className="min-w-0 flex-1 bg-transparent text-xs text-txt outline-none placeholder:text-subtle"
                 />
                 {searchQuery && (
-                  <button type="button" onClick={() => setSearchQuery('')} className="press text-subtle hover:text-txt" aria-label="Borrar filtro">
-                    <X size={12} />
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="press flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-subtle hover:bg-surface2 hover:text-txt max-sm:h-9 max-sm:w-9"
+                    aria-label="Borrar filtro"
+                  >
+                    <X size={12} aria-hidden />
                   </button>
                 )}
               </div>
             )}
 
-            {/* Cabecera de columnas: en móvil cada fila lleva sus rótulos. */}
+            {/*
+              Cabecera de columnas, solo en escritorio: en móvil el nombre y el
+              valor se distinguen por su sitio. Con los mismos anchos que las
+              filas, para que cada rótulo quede encima de su texto (con una
+              rejilla 2fr/3fr y sangrías distintas quedaban desplazados).
+            */}
             {filteredRows.length > 0 && (
-              <div className="hidden px-3.5 sm:grid sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:gap-3">
-                <span className="eyebrow text-subtle">Nombre</span>
-                <span className="eyebrow text-subtle">Valor</span>
+              <div className="hidden px-px sm:flex">
+                <span className="eyebrow w-[40%] px-3.5 text-subtle">Nombre</span>
+                <span className="eyebrow px-3.5 text-subtle">Valor</span>
               </div>
             )}
 
@@ -1583,12 +1967,13 @@ export default function VariablesTab({
               </div>
             ) : (
               /*
-               * En móvil cada variable es una tarjeta con aire alrededor y sus
-               * dos campos apilados con rótulo: antes eran dos cajas pegadas sin
-               * un solo píxel entre variables y no se sabía dónde acababa una.
-               * En escritorio, una lista de filas con las dos columnas alineadas.
+               * Una sola lista con separadores, también en móvil. Las tarjetas
+               * de antes (una por variable, con rótulos y margen entre ellas)
+               * dejaban ver una variable y media con el teclado abierto. Cada
+               * fila separa nombre y valor por su sitio y su peso, y la línea
+               * entre filas marca dónde acaba cada variable.
                */
-              <div className="flex flex-col gap-2 sm:gap-0 sm:overflow-hidden sm:rounded-xl sm:border sm:border-line sm:bg-surface">
+              <div className="overflow-hidden rounded-xl border border-line bg-surface" onFocus={handleListFocus}>
                 {filteredRows.map((row, index) => (
                   <VariableRow
                     key={row.id}
@@ -1597,6 +1982,7 @@ export default function VariablesTab({
                     isRevealed={globalReveal || revealedIds.has(row.id)}
                     isRef={isReference(row.value)}
                     isDup={duplicates.has(row.key.trim())}
+                    isInvalid={isInvalidKey(row.key.trim())}
                     status={statusOf(row)}
                     resolvedValue={resolved[row.key] ?? row.value}
                     nextRowId={filteredRows[index + 1]?.id ?? null}
@@ -1615,9 +2001,9 @@ export default function VariablesTab({
                 type="button"
                 onClick={handleAddRow}
                 title="Si se pega el contenido de un archivo .env en cualquier campo, las variables se separarán en filas automáticamente"
-                className="press flex h-9 items-center gap-1.5 rounded-lg border border-dashed border-line2 px-3 text-xs font-semibold text-sub transition-colors hover:border-acc/50 hover:bg-surface2 hover:text-txt max-sm:flex-1 max-sm:justify-center"
+                className="press flex h-9 items-center gap-1.5 rounded-lg border border-dashed border-line2 px-3 text-xs font-semibold text-sub transition-colors hover:border-acc/50 hover:bg-surface2 hover:text-txt max-sm:h-10 max-sm:flex-1 max-sm:justify-center"
               >
-                <Plus size={14} className="text-acc-soft" />
+                <Plus size={14} aria-hidden className="text-acc-soft" />
                 Añadir variable
               </button>
             </div>
@@ -1626,13 +2012,13 @@ export default function VariablesTab({
 
         {/* ── Referencias y sugerencias ── */}
         <div className="flex flex-col gap-3">
-          {connectChips.some((c) => c.entries.some((e) => !rows.some((r) => r.key === e.key))) && (
+          {connectChips.some((c) => c.entries.some((e) => !presentKeys.has(e.key))) && (
             <div className="flex flex-wrap items-center gap-1.5 text-xs text-subtle">
               <span className="font-medium text-sub">Conectar a:</span>
               {connectChips
-                .filter((c) => c.entries.some((e) => !rows.some((r) => r.key === e.key)))
+                .filter((c) => c.entries.some((e) => !presentKeys.has(e.key)))
                 .map((c) => {
-                  const pending = c.entries.filter((e) => !rows.some((r) => r.key === e.key));
+                  const pending = c.entries.filter((e) => !presentKeys.has(e.key));
                   const hint = `Añade ${pending.map((e) => e.key).join(', ')} como referencia a ${c.service} por la red interna del proyecto`;
                   return (
                     <button
@@ -1642,8 +2028,8 @@ export default function VariablesTab({
                       title={hint}
                       aria-label={hint}
                       onClick={() => {
-                        setRows((prev) => [...prev, ...pending.map((e) => makeRow(e.key, e.value))]);
-                        setDirty(true);
+                        // Por appendVars: en la vista .env, añadirlas solo a la tabla las perdía.
+                        appendVars(pending);
                         toast(`Conectado a ${c.service}: ${pending.map((e) => e.key).join(', ')}`, 'ok');
                       }}
                     >
@@ -1674,7 +2060,7 @@ export default function VariablesTab({
                         ({ v, auto }) => {
                           const token = `\${{${ref.service}.${v}}}`;
                           const title = auto
-                            ? `Copiar ${token} · la calcula Skyway del puerto y el dominio de ${ref.service}`
+                            ? `Copiar ${token}. La calcula Skyway a partir del puerto y el dominio de ${ref.service}.`
                             : `Copiar ${token}`;
                           return (
                             <button
@@ -1714,7 +2100,7 @@ export default function VariablesTab({
         saving={save.isPending}
         onSave={submit}
         onDiscard={discard}
-        saveLabel={dirty ? `Guardar (${rows.filter((r) => r.key.trim()).length})` : 'Guardar variables'}
+        saveLabel="Guardar"
         dirtyLabel={dirtyLabel}
       />
 

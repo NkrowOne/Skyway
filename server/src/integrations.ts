@@ -452,7 +452,7 @@ export function buildPlan(opts: {
     for (const name of advice.missing) {
       addVar({ name, from: 'empty', resource: null, privileged: false, status: 'apply', detail: 'vacía, para rellenar', reason: null });
     }
-    if (needs.mail) wantsMail = { mode: needs.mail.mode, mailbox: 'no-reply', evidence: needs.mail.evidence.join(' · ') };
+    if (needs.mail) wantsMail = { mode: needs.mail.mode, mailbox: 'no-reply', evidence: needs.mail.evidence.join(', ') };
   }
 
   // Bases de datos: una por motor, reutilizando la del proyecto si la hay.

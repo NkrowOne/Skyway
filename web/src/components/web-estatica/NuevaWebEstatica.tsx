@@ -275,8 +275,8 @@ export default function NuevaWebEstatica({
                 <div className="mt-3" role="status" aria-live="polite">
                   <div className="h-1.5 overflow-hidden rounded-full bg-surface2">
                     <div
-                      className={cx('h-full rounded-full bg-acc transition-[width] duration-200', (fase !== 'subiendo' || zip) && 'animate-pulse')}
-                      style={{ width: fase === 'subiendo' && !zip ? `${porcentaje}%` : '100%' }}
+                      className={cx('h-full w-full origin-left rounded-full bg-acc transition-transform duration-200', (fase !== 'subiendo' || zip) && 'animate-pulse')}
+                      style={{ transform: `scaleX(${fase === 'subiendo' && !zip ? Math.min(1, Math.max(0, porcentaje / 100)) : 1})` }}
                     />
                   </div>
                   <p className="mt-1.5 text-xs text-sub">{textoFase}</p>

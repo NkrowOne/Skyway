@@ -89,7 +89,7 @@ export function ImportReportView({ report }: { report: ImportReport }) {
         <ul className="space-y-1.5">
           {report.created.map((c) => (
             <li key={c.name} className="rounded-lg border border-line bg-surface2 px-3 py-2">
-              <span className="font-medium">{c.name}</span> <span className="text-xs text-sub">— {c.kind}</span>
+              <span className="font-medium">{c.name}</span> <span className="text-xs text-sub">({c.kind})</span>
               {c.notes.map((n, i) => (
                 <p key={i} className="mt-0.5 text-xs text-sub">· {n}</p>
               ))}
@@ -97,7 +97,7 @@ export function ImportReportView({ report }: { report: ImportReport }) {
           ))}
           {report.skipped.map((s) => (
             <li key={s.name} className="rounded-lg border border-line/60 bg-surface2/50 px-3 py-2 text-sub">
-              <span>{s.name}</span> <span className="text-xs">— omitido: {s.notes.join(' ')}</span>
+              <span>{s.name}</span> <span className="text-xs">(omitido: {s.notes.join(" ")})</span>
             </li>
           ))}
         </ul>
@@ -346,7 +346,7 @@ export default function RailwayImportModal({ open, onClose }: { open: boolean; o
                   key={p.id}
                   disabled={busy}
                   onClick={() => analyze(p.id)}
-                  className="card flex w-full items-center justify-between p-3.5 text-left transition-all hover:border-acc/60"
+                  className="card flex w-full items-center justify-between p-3.5 text-left transition-colors hover:border-acc/60"
                 >
                   <div>
                     <p className="text-sm font-medium">{p.name}</p>

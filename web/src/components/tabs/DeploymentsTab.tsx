@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { Check, ChevronDown, Hammer, History, LifeBuoy, Lightbulb, RotateCcw, ScrollText, Terminal, XCircle } from 'lucide-react';
+import { Check, ChevronDown, Hammer, History, LifeBuoy, Lightbulb, RotateCcw, ScrollText, Sparkles, Terminal, Wrench, XCircle } from 'lucide-react';
 import { api, ApiError, openStream } from '../../api';
-import { Deployment, Diagnosis } from '../../types';
+import { Deployment, Diagnosis, DiagnosticoEnVivo, ExplicacionIA } from '../../types';
 import { cx, DEPLOY_STATUS_LABEL, DEPLOY_TRIGGER_LABEL, EMPTY_LIST, fmtDuration, isActiveDeploy, ServiceStatusKind, timeAgo } from '../../utils';
 import { createBatcher } from '../../logbatch';
 import LogViewer from '../LogViewer';
-import { ConfirmModal, EmptyState, ErrorState, Skeleton, useToast } from '../ui';
+import { Button, ConfirmModal, EmptyState, ErrorState, Skeleton, useToast } from '../ui';
 
 /**
  * Acordeón mantequilla: crece y se pliega animando grid-template-rows
@@ -47,13 +47,11 @@ function DeployProgress({ deployment }: { deployment: Deployment }) {
             <Check size={9} strokeWidth={3} />
           </span>
           Despliegue completado
-          {deployment.finished_at && <span className="font-normal text-subtle">· {timeAgo(deployment.finished_at)}</span>}
+          {deployment.finished_at && <span className="ml-1 font-normal text-subtle">{timeAgo(deployment.finished_at)}</span>}
         </span>
-        <div className="flex items-center gap-2 font-mono text-micro text-subtle">
-          <span>4/4 etapas</span>
-          {deployment.finished_at && (
-            <span>· {fmtDuration(deployment.finished_at - deployment.created_at)}</span>
-          )}
+        <div className="flex items-center gap-2.5 text-micro tabular-nums text-subtle">
+          <span>4 de 4 etapas</span>
+          {deployment.finished_at && <span>{fmtDuration(deployment.finished_at - deployment.created_at)}</span>}
         </div>
       </div>
     );
@@ -70,7 +68,7 @@ function DeployProgress({ deployment }: { deployment: Deployment }) {
           {deployment.status === 'canceled' ? 'Despliegue cancelado' : 'Despliegue fallido'}
         </span>
         {deployment.finished_at && (
-          <span className="font-mono text-micro text-subtle">
+          <span className="text-micro tabular-nums text-subtle">
             {fmtDuration(deployment.finished_at - deployment.created_at)}
           </span>
         )}
@@ -84,7 +82,7 @@ function DeployProgress({ deployment }: { deployment: Deployment }) {
       <div className="flex items-center justify-between gap-2 pb-1.5">
         <div className="flex items-center gap-2">
           <div className="relative flex h-3.5 w-3.5 shrink-0 items-center justify-center">
-            <svg className="h-3.5 w-3.5 animate-spin text-warn" viewBox="0 0 24 24" fill="none">
+            <svg className="h-3.5 w-3.5 animate-spin text-warn" viewBox="0 0 24 24" fill="none" aria-hidden>
               <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
               <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
             </svg>
@@ -97,8 +95,8 @@ function DeployProgress({ deployment }: { deployment: Deployment }) {
                 : 'Iniciando el contenedor y comprobando su estado…'}
           </span>
         </div>
-        <span className="font-mono text-micro font-semibold text-warn">
-          Etapa {currentStep}/4
+        <span className="text-micro font-semibold tabular-nums text-warn">
+          Etapa {currentStep} de 4
         </span>
       </div>
 
@@ -113,14 +111,14 @@ function DeployProgress({ deployment }: { deployment: Deployment }) {
         aria-label={`Etapa ${currentStep} de 4`}
       >
         <div
-          className="h-full rounded-full bg-warn transition-[width] duration-[--dur-3]"
-          style={{ width: `${(currentStep / 4) * 100}%` }}
+          className="h-full w-full origin-left rounded-full bg-warn transition-transform duration-[--dur-3]"
+          style={{ transform: `scaleX(${currentStep / 4})` }}
         />
       </div>
 
       {/* Mini etapas compactas. En el drawer de un móvil (~330px) las cuatro no
           caben en una línea sin pisarse: se envuelven con un poco de aire. */}
-      <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-micro text-subtle font-mono">
+      <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-micro text-subtle">
         <span className={cx(currentStep >= 1 ? (currentStep === 1 ? 'text-warn font-semibold' : 'text-ok') : 'text-subtle')}>
           1. Cola
         </span>
@@ -138,36 +136,177 @@ function DeployProgress({ deployment }: { deployment: Deployment }) {
   );
 }
 
-/** Explicación del fallo generada por el servidor (qué pasó y cómo arreglarlo). */
-function DiagnosisCard({ raw, serviceId }: { raw: string | null; serviceId: string }) {
+/** Lee el diagnóstico guardado al fallar (vale mientras llega el recalculado). */
+function parseDiagnosis(raw: string | null): Diagnosis | null {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as Diagnosis;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Explicación del fallo: qué pasó, la línea del registro que lo demuestra,
+ * cómo arreglarlo y, cuando Skyway sabe hacerlo, el arreglo aplicable con un
+ * botón. El diagnóstico se recalcula en el servidor al abrirlo, con las reglas
+ * y la configuración actuales: los arreglos ya aplicados dejan de ofrecerse.
+ */
+function DiagnosisCard({ deployment, serviceId }: { deployment: Deployment; serviceId: string }) {
+  const toast = useToast();
+  const queryClient = useQueryClient();
   // Se parsea una vez por texto, no en cada repintado del acordeón.
-  const diagnosis = useMemo<Diagnosis | null>(() => {
-    if (!raw) return null;
-    try {
-      return JSON.parse(raw) as Diagnosis;
-    } catch {
-      return null;
-    }
-  }, [raw]);
+  const stored = useMemo(() => parseDiagnosis(deployment.diagnosis), [deployment.diagnosis]);
+  const live = useQuery({
+    queryKey: ['deploymentDiagnosis', deployment.id],
+    queryFn: () => api.get<DiagnosticoEnVivo>(`/deployments/${deployment.id}/diagnostico`),
+    enabled: deployment.status === 'failed',
+    staleTime: 30_000,
+  });
+  const diagnosis = live.data?.diagnostico ?? stored;
+  const arreglos = useMemo(() => live.data?.diagnostico?.arreglos ?? [], [live.data]);
+  // Todos marcados por defecto: lo normal es querer arreglarlo todo de una vez.
+  const [descartados, setDescartados] = useState<Set<string>>(() => new Set());
+  const elegidos = arreglos.filter((a) => !descartados.has(a.id)).map((a) => a.id);
+
+  const aplicar = useMutation({
+    mutationFn: (desplegar: boolean) =>
+      api.post<{ aplicados: { titulo: string }[]; deployment: Deployment | null }>(`/deployments/${deployment.id}/arreglos`, {
+        ids: elegidos,
+        desplegar,
+      }),
+    onSuccess: (res) => {
+      toast(res.deployment ? 'Arreglos aplicados. Desplegando de nuevo…' : 'Arreglos aplicados. Despliega para que surtan efecto.', 'ok');
+      setDescartados(new Set());
+      queryClient.invalidateQueries({ queryKey: ['deploymentDiagnosis', deployment.id] });
+      queryClient.invalidateQueries({ queryKey: ['deployments', serviceId] });
+      queryClient.invalidateQueries({ queryKey: ['service', serviceId] });
+      queryClient.invalidateQueries({ queryKey: ['env', serviceId] });
+    },
+    onError: (err: Error) => {
+      toast(err.message, 'err');
+      queryClient.invalidateQueries({ queryKey: ['deploymentDiagnosis', deployment.id] });
+    },
+  });
+
+  const explicar = useMutation({
+    mutationFn: (rehacer: boolean) =>
+      api.post<{ explicacion: ExplicacionIA }>(`/deployments/${deployment.id}/explicacion-ia`, { rehacer }),
+    onSuccess: (res) => {
+      queryClient.setQueryData<DiagnosticoEnVivo>(['deploymentDiagnosis', deployment.id], (prev) =>
+        prev ? { ...prev, ia: { ...prev.ia, explicacion: res.explicacion } } : prev,
+      );
+    },
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
+
   if (!diagnosis) return null;
+  const ia = live.data?.ia;
+  const explicacion = ia?.explicacion ?? null;
+  const alternar = (id: string) =>
+    setDescartados((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
   return (
     <div className="rounded-lg border border-warn/30 bg-warn/[.06] p-3 text-xs">
-      <p className="flex items-center gap-1.5 font-semibold text-warn">
-        <Lightbulb size={13} /> {diagnosis.title}
+      <p className="flex items-start gap-1.5 font-semibold text-warn">
+        <Lightbulb size={13} className="mt-px shrink-0" aria-hidden /> <span className="min-w-0">{diagnosis.title}</span>
       </p>
       <p className="mt-1.5 text-sub">{diagnosis.cause}</p>
-      <p className="mt-1.5">
+      {diagnosis.evidence && (
+        <div className="mt-2">
+          <p className="font-semibold text-txt">Línea del error en el registro:</p>
+          <pre className="mt-1 whitespace-pre-wrap break-words rounded-md border border-line bg-bg/60 px-2 py-1.5 font-mono text-[11px] leading-relaxed text-err">
+            {diagnosis.evidence}
+          </pre>
+        </div>
+      )}
+      <p className="mt-2">
         <span className="font-semibold text-ok">Solución recomendada: </span>
         <span className="text-sub">{diagnosis.fix}</span>
       </p>
-      {/* El asistente cruza este diagnóstico con los logs de ejecución y la
-          FAQ: es el siguiente paso cuando el arreglo de arriba no basta. */}
-      <Link
-        to={`/help?service=${encodeURIComponent(serviceId)}&q=${encodeURIComponent('El despliegue ha fallado')}`}
-        className="tap mt-2.5 inline-flex items-center gap-1.5 font-semibold text-acc-soft hover:underline max-sm:mt-3 max-sm:min-h-10"
-      >
-        <LifeBuoy size={12} aria-hidden /> Consultar al asistente
-      </Link>
+
+      {arreglos.length > 0 && (
+        <div className="mt-3 rounded-lg border border-line bg-surface p-3">
+          <p className="flex items-center gap-1.5 font-semibold text-txt">
+            <Wrench size={12} aria-hidden /> Skyway puede corregirlo
+          </p>
+          <ul className="mt-2 flex flex-col gap-2">
+            {arreglos.map((a) => (
+              <li key={a.id}>
+                <label className="flex cursor-pointer items-start gap-2 max-sm:min-h-10">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5 h-4 w-4 shrink-0 accent-acc"
+                    checked={!descartados.has(a.id)}
+                    onChange={() => alternar(a.id)}
+                  />
+                  <span className="min-w-0">
+                    <span className="font-medium text-txt">{a.titulo}</span>
+                    {a.cambios.map((c) => (
+                      <span key={c} className="mt-0.5 block break-words text-subtle">{c}</span>
+                    ))}
+                  </span>
+                </label>
+              </li>
+            ))}
+          </ul>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <Button size="sm" onClick={() => aplicar.mutate(true)} loading={aplicar.isPending && aplicar.variables} disabled={elegidos.length === 0 || aplicar.isPending} className="max-sm:min-h-10">
+              Aplicar y desplegar
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => aplicar.mutate(false)} loading={aplicar.isPending && !aplicar.variables} disabled={elegidos.length === 0 || aplicar.isPending} className="max-sm:min-h-10">
+              Solo aplicar
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {explicacion && (
+        <div className="mt-3 rounded-lg border border-acc/30 bg-acc/[.06] p-3">
+          <p className="flex items-center gap-1.5 font-semibold text-acc-soft">
+            <Sparkles size={12} aria-hidden /> Explicación de la IA
+          </p>
+          {explicacion.resumen && <p className="mt-1.5 font-medium text-txt">{explicacion.resumen}</p>}
+          {explicacion.causa && <p className="mt-1.5 break-words text-sub">{explicacion.causa}</p>}
+          {explicacion.pasos.length > 0 && (
+            <ol className="mt-2 list-decimal space-y-1 pl-4 text-sub marker:text-subtle">
+              {explicacion.pasos.map((p) => (
+                <li key={p} className="break-words">{p}</li>
+              ))}
+            </ol>
+          )}
+          <p className="mt-2 text-[11px] text-subtle">
+            Generada con {explicacion.modelo}. Puede contener errores: compruébala antes de cambiar nada.
+          </p>
+        </div>
+      )}
+
+      <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1">
+        {ia?.disponible && (
+          <button
+            type="button"
+            onClick={() => explicar.mutate(!!explicacion)}
+            disabled={explicar.isPending}
+            className="tap inline-flex items-center gap-1.5 font-semibold text-acc-soft hover:underline disabled:opacity-60 max-sm:min-h-10"
+          >
+            <Sparkles size={12} aria-hidden />
+            {explicar.isPending ? 'Analizando el registro…' : explicacion ? 'Volver a explicar con IA' : 'Explicar con IA'}
+          </button>
+        )}
+        {/* El asistente cruza este diagnóstico con los logs de ejecución y la
+            FAQ: es el siguiente paso cuando el arreglo de arriba no basta. */}
+        <Link
+          to={`/help?service=${encodeURIComponent(serviceId)}&q=${encodeURIComponent('El despliegue ha fallado')}`}
+          className="tap inline-flex items-center gap-1.5 font-semibold text-acc-soft hover:underline max-sm:min-h-10"
+        >
+          <LifeBuoy size={12} aria-hidden /> Consultar al asistente
+        </Link>
+      </div>
     </div>
   );
 }
@@ -331,7 +470,7 @@ function DeployPill({
       )}
     >
       {active ? (
-        <svg className="h-3 w-3 animate-spin text-warn" viewBox="0 0 24 24" fill="none">
+        <svg className="h-3 w-3 animate-spin text-warn" viewBox="0 0 24 24" fill="none" aria-hidden>
           <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
           <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
         </svg>
@@ -554,14 +693,13 @@ export default function DeploymentsTab({
                             ? 'Publicación de la web'
                             : 'Despliegue')}
                   </span>
-                  <span className="mt-0.5 block truncate font-mono text-xs text-subtle">
-                    {DEPLOY_TRIGGER_LABEL[d.trigger] ?? d.trigger}
-                    {d.commit_sha && <> · {d.commit_sha.slice(0, 7)}</>}
-                    <>
-                      {' · '}
-                      <span title={new Date(d.created_at).toLocaleString('es')}>{timeAgo(d.created_at)}</span>
-                    </>
-                    {d.finished_at && <> · {fmtDuration(d.finished_at - d.created_at)}</>}
+                  {/* Cada dato en su hueco, separados por espacio: el commit en
+                      mono porque es código; el resto, texto normal. */}
+                  <span className="mt-0.5 flex min-w-0 flex-wrap gap-x-2.5 text-xs text-subtle">
+                    <span>{DEPLOY_TRIGGER_LABEL[d.trigger] ?? d.trigger}</span>
+                    {d.commit_sha && <span className="font-mono">{d.commit_sha.slice(0, 7)}</span>}
+                    <span title={new Date(d.created_at).toLocaleString('es')}>{timeAgo(d.created_at)}</span>
+                    {d.finished_at && <span className="tabular-nums">{fmtDuration(d.finished_at - d.created_at)}</span>}
                   </span>
                 </span>
                 <ChevronDown
@@ -635,7 +773,7 @@ export default function DeploymentsTab({
                   {d.error && (
                     <p className="rounded-lg border border-err/30 bg-err/[.08] px-3 py-2 text-xs text-err">{d.error}</p>
                   )}
-                  <DiagnosisCard raw={d.diagnosis} serviceId={serviceId} />
+                  <DiagnosisCard deployment={d} serviceId={serviceId} />
                   <DeploymentLogs deployment={d} onOpenAppLogs={onNavigateToLogs} />
                 </div>
               </Collapse>

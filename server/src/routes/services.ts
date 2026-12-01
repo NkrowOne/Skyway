@@ -42,6 +42,7 @@ import {
 } from '../db';
 import { autoDeployStatus } from '../autodeploy';
 import { FULL_SHA_RE } from '../deploy/builder';
+import { nombreVolumenLibre } from '../deploy/arreglos';
 import { githubAppConfigured } from '../github/app';
 import { panelBaseUrl } from '../paneldomain';
 import {
@@ -888,12 +889,7 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
           normalized = (value as { containerPath: string }[]).map((v) => {
             const existing = oldVols.find((o) => o.containerPath === v.containerPath);
             if (existing) return existing;
-            let n = 0;
-            let volName: string;
-            do {
-              volName = `skyway-${found.project.slug}-${found.service.slug}-data${n === 0 ? '' : n + 1}`;
-              n += 1;
-            } while (used.has(volName));
+            const volName = nombreVolumenLibre(found.project.slug, found.service.slug, used);
             used.add(volName);
             return { name: volName, containerPath: v.containerPath };
           });

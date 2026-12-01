@@ -136,7 +136,7 @@ function Actualizado({ generatedAt }: { generatedAt: number }) {
     return () => clearInterval(t);
   }, []);
   const secondsAgo = Math.max(0, Math.round((now - generatedAt) / 1000));
-  return <span>Actualizado hace {secondsAgo < 5 ? 'unos segundos' : `${secondsAgo} s`} · se actualiza automáticamente</span>;
+  return <span>Actualizado hace {secondsAgo < 5 ? 'unos segundos' : `${secondsAgo} s`}. Se actualiza automáticamente.</span>;
 }
 
 export default function PublicStatusPage() {
@@ -218,8 +218,7 @@ export default function PublicStatusPage() {
     <div className="min-h-full overflow-y-auto bg-bg">
       <div className="page-in mx-auto w-full max-w-[760px] px-4 py-10 sm:px-6 sm:py-14">
         <header className="mb-7">
-          <p className="eyebrow text-subtle">Estado del servicio</p>
-          <h1 className="mt-1.5 text-2xl font-semibold leading-8">{data.project.name}</h1>
+          <h1 className="text-2xl font-semibold leading-8">{data.project.name}</h1>
           {data.project.client && <p className="mt-1 text-sm text-sub">{data.project.client}</p>}
         </header>
 
@@ -273,8 +272,8 @@ export default function PublicStatusPage() {
                 <div className="mt-2 flex items-center justify-between gap-2 text-micro text-subtle">
                   <span className="shrink-0">últimos {movil ? 30 : 90} días</span>
                   <span className="tnum">
-                    24 h: <span className="text-sub">{fmtPct(s.uptime24h)}</span> · 7 d:{' '}
-                    <span className="text-sub">{fmtPct(s.uptime7d)}</span> · 90 d:{' '}
+                    24 h: <span className="text-sub">{fmtPct(s.uptime24h)}</span>, 7 d:{' '}
+                    <span className="text-sub">{fmtPct(s.uptime7d)}</span>, 90 d:{' '}
                     <span className="text-sub">{fmtPct(s.uptime90d)}</span>
                   </span>
                 </div>

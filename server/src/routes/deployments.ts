@@ -6,13 +6,21 @@ import { esWebSubida } from '../webestatica';
 import {
   deploymentSummary,
   getDeployment,
+  getDeploymentAiExplanation,
   getProject,
   getService,
   latestDeployment,
   listDeployments,
   saveDeploymentRuntimeLogs,
+  setDeploymentAiExplanation,
+  setDeploymentDiagnosis,
 } from '../db';
+import { aplicarArreglos, proponerArreglos } from '../deploy/arreglos';
 import { cancelDeployment, triggerDeploy } from '../deploy/deployer';
+import { diagnose } from '../deploy/diagnose';
+import { ErrorExplicacion, ExplicacionIA, explicacionDisponible, explicarDespliegue, getModeloExplicacion } from '../deploy/explicacionia';
+import { rateLimit } from '../ratelimit';
+import { DeploymentRow, Diagnosis, ProjectRow, ServiceRow } from '../types';
 import { dockerAvailable } from '../docker/client';
 import { containerName, fetchLogsText, findContainer, imageExists, imageTagsOf } from '../docker/containers';
 import { onDeploy } from '../events';
@@ -31,8 +39,153 @@ function serviceAccess(req: FastifyRequest, reply: FastifyReply, serviceId: stri
   return assertProjectAccess(req, reply, service.project_id);
 }
 
+/** Despliegue fallido con su servicio y proyecto, o la respuesta de error ya enviada. */
+function fallidoConServicio(
+  req: FastifyRequest,
+  reply: FastifyReply,
+  id: string,
+): { deployment: DeploymentRow; service: ServiceRow; project: ProjectRow } | null {
+  const deployment = getDeployment(id);
+  if (!deployment) {
+    reply.code(404).send({ error: 'Despliegue no encontrado' });
+    return null;
+  }
+  if (!serviceAccess(req, reply, deployment.service_id)) return null;
+  const service = getService(deployment.service_id);
+  const project = service ? getProject(service.project_id) : undefined;
+  if (!service || !project) {
+    reply.code(404).send({ error: 'Servicio no encontrado' });
+    return null;
+  }
+  if (deployment.status !== 'failed') {
+    reply.code(400).send({ error: 'Solo los despliegues fallidos tienen diagnóstico.', code: 'not_failed' });
+    return null;
+  }
+  return { deployment, service, project };
+}
+
+/**
+ * Diagnóstico recalculado con las reglas actuales sobre el registro guardado:
+ * así un despliegue que falló antes de una mejora de las reglas también se
+ * beneficia. Si no se puede (sin error), queda el que se guardó al fallar.
+ */
+function diagnosticoActual(deployment: DeploymentRow): Diagnosis | null {
+  const fresco = diagnose(deployment.error, deployment.logs || '');
+  if (fresco) return fresco;
+  if (!deployment.diagnosis) return null;
+  try {
+    return JSON.parse(deployment.diagnosis) as Diagnosis;
+  } catch {
+    return null;
+  }
+}
+
+function explicacionGuardada(deploymentId: string): ExplicacionIA | null {
+  const raw = getDeploymentAiExplanation(deploymentId);
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as ExplicacionIA;
+  } catch {
+    return null;
+  }
+}
+
+/** Cada explicación es una llamada de pago a Gemini: tope por usuario. */
+const limiteExplicacion = rateLimit({ max: 10, windowMs: 10 * 60_000 });
+
 export async function deploymentRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('preHandler', requireAuth);
+
+  /**
+   * Diagnóstico en vivo de un despliegue fallido: la causa según las reglas,
+   * la línea del registro que la delata, los arreglos que se pueden aplicar
+   * con el estado actual del servicio y la explicación con IA si ya existe.
+   */
+  app.get('/api/deployments/:id/diagnostico', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const found = fallidoConServicio(req, reply, id);
+    if (!found) return reply;
+    const diag = diagnosticoActual(found.deployment);
+    const arreglos = diag ? await proponerArreglos(found.project, found.service, diag, found.deployment.logs || '') : [];
+    return {
+      diagnostico: diag ? { ...diag, arreglos } : null,
+      ia: { disponible: explicacionDisponible(), modelo: explicacionDisponible() ? getModeloExplicacion() : null, explicacion: explicacionGuardada(id) },
+    };
+  });
+
+  /**
+   * Aplica arreglos del diagnóstico. El cliente solo elige ids: cada arreglo
+   * se recalcula aquí con el estado actual, y los que ya no hacen falta se
+   * devuelven en `noDisponibles` sin tocar nada.
+   */
+  app.post('/api/deployments/:id/arreglos', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const body = z
+      .object({
+        ids: z.array(z.string().trim().min(1).max(300)).min(1, 'Elige al menos un arreglo').max(10),
+        desplegar: z.boolean().default(true),
+      })
+      .parse(req.body ?? {});
+    const found = fallidoConServicio(req, reply, id);
+    if (!found) return reply;
+    const { deployment, service, project } = found;
+    const diag = diagnosticoActual(deployment);
+    if (!diag) return reply.code(409).send({ error: 'Este despliegue no tiene diagnóstico.', code: 'no_diagnosis' });
+    const { aplicados, noDisponibles } = await aplicarArreglos(project, service, diag, deployment.logs || '', body.ids);
+    if (aplicados.length === 0) {
+      return reply.code(409).send({
+        error: 'Estos arreglos ya no son necesarios: la configuración ya está corregida. Vuelve a desplegar.',
+        code: 'nothing_to_apply',
+        noDisponibles,
+      });
+    }
+    audit(req, 'service_fix_applied', {
+      type: 'service',
+      id: service.id,
+      detail: `${service.name}: ${aplicados.map((a) => a.titulo).join('; ')}`,
+    });
+    // El diagnóstico guardado deja de ofrecer lo que ya se aplicó.
+    const restantes = await proponerArreglos(project, getService(service.id) ?? service, diag, deployment.logs || '');
+    setDeploymentDiagnosis(id, { ...diag, arreglos: restantes });
+    let nuevo = null;
+    if (body.desplegar) {
+      markManualAction(service.id);
+      audit(req, 'service_deploy', { type: 'service', id: service.id, detail: `${service.name} (tras aplicar arreglos)` });
+      nuevo = triggerDeploy(service.id, 'manual');
+    }
+    if (nuevo) reply.code(202);
+    return { aplicados, noDisponibles, deployment: nuevo };
+  });
+
+  /**
+   * Explicación con IA de un despliegue fallido. Se guarda: una segunda
+   * petición devuelve la misma sin volver a llamar a Gemini, salvo `rehacer`.
+   */
+  app.post('/api/deployments/:id/explicacion-ia', { preHandler: limiteExplicacion }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const body = z.object({ rehacer: z.boolean().default(false) }).parse(req.body ?? {});
+    const found = fallidoConServicio(req, reply, id);
+    if (!found) return reply;
+    if (!body.rehacer) {
+      const guardada = explicacionGuardada(id);
+      if (guardada) return { explicacion: guardada };
+    }
+    if (!explicacionDisponible()) {
+      return reply.code(409).send({
+        error: 'La explicación con IA no está disponible: requiere la clave de Gemini en Contabilidad → Gateway de IA.',
+        code: 'ai_unavailable',
+      });
+    }
+    try {
+      const explicacion = await explicarDespliegue(found.deployment, found.service, diagnosticoActual(found.deployment));
+      setDeploymentAiExplanation(id, explicacion);
+      audit(req, 'deployment_ai_explained', { type: 'deployment', id, detail: `${found.service.name} (${explicacion.modelo})` });
+      return { explicacion };
+    } catch (err: any) {
+      if (err instanceof ErrorExplicacion) return reply.code(err.status).send({ error: err.message, code: 'ai_failed' });
+      throw err;
+    }
+  });
 
   /**
    * Historial del servicio. En los de repositorio, cada despliegue correcto

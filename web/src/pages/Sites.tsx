@@ -106,7 +106,7 @@ const SiteCard = memo(function SiteCard({
 
       <div className="mt-3 flex min-h-[26px] flex-wrap items-center gap-1.5">
         {site.domains.length === 0 && site.hostPort === null && (
-          <span className="text-xs text-subtle">Sin dominio — puedes añadirlo en los ajustes del servicio</span>
+          <span className="text-xs text-subtle">Sin dominio. Puedes añadirlo en los ajustes del servicio</span>
         )}
         {site.domains.map((d) => (
           <a
@@ -345,7 +345,7 @@ export default function SitesPage() {
           </svg>
           <p className="max-w-sm text-sm text-sub">Todavía no hay servicios accesibles desde fuera del servidor.</p>
           <Link to="/" className="text-xs font-semibold text-acc-soft hover:underline">
-            Ir a proyectos →
+            Ir a proyectos
           </Link>
         </div>
       )}
@@ -388,7 +388,7 @@ export default function SitesPage() {
                 : 'Crea primero un proyecto.'}
             </p>
             <Link to="/" className="text-xs font-semibold text-acc-soft hover:underline">
-              Ir a proyectos →
+              Ir a proyectos
             </Link>
           </div>
         ) : (

@@ -66,7 +66,7 @@ function StatTile({
       {detail && <p className="mt-0.5 text-xs text-subtle">{detail}</p>}
       {pct !== undefined && pct !== null && (
         <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-surface2">
-          <div className={cx('h-full rounded-full transition-[width] duration-500', barColor)} style={{ width: `${Math.min(100, pct)}%` }} />
+          <div className={cx('h-full w-full origin-left rounded-full transition-transform duration-500', barColor)} style={{ transform: `scaleX(${Math.min(1, Math.max(0, pct / 100))})` }} />
         </div>
       )}
     </div>
@@ -811,7 +811,7 @@ export default function MonitorPage() {
               detail={
                 alerts > 0 ? (
                   <Link to="/alerts" className="tap text-acc-soft hover:underline">
-                    ver alertas →
+                    ver alertas
                   </Link>
                 ) : (
                   'sin alertas'
@@ -942,7 +942,7 @@ export default function MonitorPage() {
                           title="Todavía no hay servicios desplegados"
                           action={
                             <Link to="/" className="text-xs font-semibold text-acc-soft hover:underline">
-                              Ir a proyectos →
+                              Ir a proyectos
                             </Link>
                           }
                         />

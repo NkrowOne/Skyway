@@ -148,7 +148,9 @@ server/src/
     queue.ts            cola serializada por servicio + semáforo de builds
     stackdeploy.ts      despliegue por etapas de una pila: espera de arranque + SQL de inicialización
     railwayconfig.ts    lectura de railway.json / railway.toml (config-as-code)
-    diagnose.ts         diagnóstico de fallos y explicación de códigos de salida
+    diagnose.ts         diagnóstico de fallos (lee las últimas líneas del contenedor fallido) y explicación de códigos de salida
+    arreglos.ts         arreglos aplicables a un despliegue fallido (contraseña de la base, volumen, puerto, versión de Node, rama)
+    explicacionia.ts    explicación del fallo con IA (Gemini, por defecto gemini-4-hydrogen), con los secretos tachados
     envimport.ts        detección e importación del .env / .env.example del repo (con validación)
   help/                 ayuda para clientes: FAQ (faq.ts), reglas sobre logs de la app (runtime.ts)
                         y asistente determinista + detección de errores por servicio (assistant.ts)
@@ -660,7 +662,8 @@ con código 1, que es lo que permite a Docker levantarlo limpio.
    sondeo del auto-deploy, `autodeploy_failing`) y purga imágenes antiguas (se
    conservan las de las **5 últimas** versiones correctas por servicio para
    rollback; ajuste `keepImages`, de 1 a 50). Un
-   fallo genera una alerta con diagnóstico (`diagnose.ts`). Cada despliegue
+   fallo genera una alerta con diagnóstico (`diagnose.ts`). Ver «Diagnóstico y
+   arreglos de un despliegue fallido» más abajo. Cada despliegue
    anota la **revisión de configuración** del servicio que aplica
    (`deployments.config_rev`, ver «Cambios sin desplegar» en §6).
 6. **Reinicios**: un apagado de Skyway corta los despliegues en marcha (y un
@@ -706,6 +709,29 @@ nueva saliendo» en la rejilla de servicios, en la cabecera del proyecto y en la
 tarjetas del panel general, sin esperar al refresco periódico. En el historial
 del servicio, **lo que está saliendo va por encima del activo**.
 
+**Diagnóstico y arreglos de un despliegue fallido.** Al fallar, `diagnose.ts`
+elige la causa por reglas. Si el proceso llegó a arrancar (el contenedor murió,
+salió o no pasó la sonda de salud), además lee **las últimas líneas del
+contenedor fallido** que el despliegue copió al registro: primero las reglas de
+imágenes conocidas (PostgreSQL, MySQL y MariaDB sin contraseña, con su variable
+exacta), después las reglas de los logs de aplicación (`help/runtime.ts`: la
+variable que falta, la conexión rechazada…) y, si nada casa, al menos la línea
+que parece el error. Esa línea viaja como `evidence` y se escribe en el registro
+(«ℹ Línea del error: …»). Al abrir un despliegue fallido, el panel pide el
+diagnóstico **recalculado** (`GET /deployments/:id/diagnostico`), que añade los
+**arreglos** que Skyway sabe aplicar con la configuración actual (`arreglos.ts`):
+generar la contraseña de la imagen de base de datos (y `DATABASE_URL` en
+PostgreSQL), montar los volúmenes que la imagen declara y el servicio no tiene,
+cambiar el puerto interno al único `EXPOSE` de la imagen, fijar
+`NIXPACKS_NODE_VERSION` ante avisos EBADENGINE y cambiar a la rama por defecto
+del repositorio cuando la configurada no existe. Solo cambios de configuración
+acotados y reversibles: nada borra datos, cambia la versión de una base con
+datos ni toca el código. «Aplicar y desplegar» los aplica (recalculados en el
+servidor: aplicar dos veces no hace nada) y lanza un despliegue. Con la clave de
+Gemini del operador, **«Explicar con IA»** pide a `gemini-4-hydrogen` (ajustable)
+una explicación en lenguaje sencillo con los secretos tachados; solo explica,
+nunca aplica cambios, y se guarda en el despliegue para no pagarla dos veces.
+
 ---
 
 ## 3. Modelo de datos (SQLite)
@@ -737,7 +763,7 @@ del servicio, **lo que está saliendo va por encima del activo**.
 | `env_vars` | `(service_id, key)` → `value` — variables por servicio |
 | `project_vars` | `(project_id, key)` → `value` — variables compartidas |
 | `service_shares` | `(service_id, project_id)`, `created_at` — servicios compartidos con otro proyecto (§5.5); cae en cascada con el servicio y con el proyecto que lo recibe |
-| `deployments` | `status`, `trigger`, `commit_sha/msg`, `image_tag`, `logs`, `error`, `diagnosis`, `build_key` (huella de las entradas de compilación, para reutilizar imagen), `repo_config` (config-as-code del repo en ese commit, JSON), `build_vars` (digest `{NOMBRE: hash}` de las variables que entraron en ese build; nunca el valor), `force_build`, `target_commit` (commit concreto pedido al reconstruir), `config_rev` (revisión de configuración que aplicó), `interrupted` (1 = cortado por un reinicio de Skyway, pendiente de tratar al arrancar; 2 = tratado) |
+| `deployments` | `status`, `trigger`, `commit_sha/msg`, `image_tag`, `logs`, `error`, `diagnosis`, `build_key` (huella de las entradas de compilación, para reutilizar imagen), `repo_config` (config-as-code del repo en ese commit, JSON), `build_vars` (digest `{NOMBRE: hash}` de las variables que entraron en ese build; nunca el valor), `force_build`, `target_commit` (commit concreto pedido al reconstruir), `config_rev` (revisión de configuración que aplicó), `ai_explanation` (explicación del fallo con IA, JSON; se guarda para no volver a pedirla), `interrupted` (1 = cortado por un reinicio de Skyway, pendiente de tratar al arrancar; 2 = tratado) |
 | `autodeploy_state` | por servicio git con auto-deploy: `last_seen_sha` (última cabeza de la rama ya tratada, la línea base del sondeo), `checked_at`/`ok_at` (última comprobación y última correcta), `error` y `failing_since` (racha de fallos al leer la rama). Se borra al desactivar el auto-deploy y cae en cascada con el servicio |
 | `audit_log` | `ts`, `actor`, `action`, `target_*`, `detail`, `ip` |
 | `alerts` | `severity`, `type`, `title`, `message`, `explanation`, `dedupe_key`, `resolved_at`, `read_at`, `rollback_to` (despliegue correcto al que volvía una vuelta atrás fallida o interrumpida) |
@@ -1836,8 +1862,9 @@ publicar hasta pulsar «Publicar».
   resuelto de los demás servicios antes y después de guardar, y los que cambian
   quedan con cambios sin desplegar. Si es mayor que la del último despliegue
   correcto, `pendingChanges` es `true` en `GET /services/:id` y en cada servicio
-  de `GET /projects/:id`: la tarjeta, el panel del servicio y `skyway status` lo
-  muestran, también tras cerrar el panel o recargar. Las escrituras del propio
+  de `GET /projects/:id`: la tarjeta, el panel del servicio (su botón pasa a
+  «Desplegar cambios», sin recuadro aparte que desplace el contenido) y
+  `skyway status` lo muestran, también tras cerrar el panel o recargar. Las escrituras del propio
   despliegue (importación del `.env`, manifiesto) no cuentan: van en él.
 - **Variables**: por servicio y compartidas por proyecto; referencias
   `${{Servicio.VAR}}` y `${{shared.VAR}}` resueltas al desplegar. Cada servicio
@@ -2626,7 +2653,7 @@ inmediato y reversible: se hace sobre la clave de Skyway, sin tocar Google.
 | PATCH | `/workspaces/:id/keys/:keyId` | admin | edita nombre/modelos/presupuesto/límite/caducidad |
 | POST | `/workspaces/:id/keys/:keyId/block`·`/unblock` | admin | corte / reactivación manual (instantáneo) |
 | DELETE | `/workspaces/:id/keys/:keyId` | manage | revoca la clave (irreversible) |
-| GET·PUT | `/ai/gateway/config` | admin | clave de Gemini (enmascarada), host y modelos permitidos |
+| GET·PUT | `/ai/gateway/config` | admin | clave de Gemini (enmascarada), host y modelos permitidos; `explainEnabled` (botón «Explicar con IA» de los despliegues fallidos, activado por defecto) y `explainModel` (vacío = `gemini-4-hydrogen`) |
 | GET | `/ai/gateway/prices` | admin | coste del operador por modelo (`ai_model_prices`), margen objetivo, **PVP sugerido** (coste/(1−margen)), PVP de referencia del catálogo, estado de la autoactualización (`sync`) y tarifa de lista conocida (`list_usd`) |
 | PUT·DELETE | `/ai/gateway/prices/:model` | admin | fija/borra coste (€/M: entrada, cache, salida) y `marginPct` (margen objetivo s/ venta) de un modelo. Tocar el coste marca la fila `manual`; cambiar solo el margen la deja en `auto`; borrarla la devuelve al automático |
 | POST | `/ai/gateway/prices/sync` | admin+sesión | refresca la tarifa contra Google ahora mismo y devuelve el resultado (altas, actualizados, respetados a mano, sin tarifa, modelos nuevos detectados) |
@@ -2812,6 +2839,9 @@ devuelve, y solo se usa para listar repos y clonar. Todo queda auditado
 | GET | `/deployments/:id/logs/stream` | +access | **SSE** de build/deploy |
 | GET | `/deployments/:id/logs` | +access | registro de compilación y despliegue (`buildLogs`) y salida de la aplicación (`runtimeLogs`: del contenedor de esa versión si sigue vivo, si no la archivada). Con `?runtime=0` solo el de compilación y despliegue, sin consultar a Docker: es lo que pide la lista de despliegues |
 | GET | `/deployments/:id/logs/download` | +access | registro completo del despliegue (compilación, despliegue y aplicación) como adjunto de texto |
+| GET | `/deployments/:id/diagnostico` | +access | solo fallidos (400 `not_failed`). `{diagnostico: {id, title, cause, fix, evidence?, arreglos: [{id, titulo, cambios}]}, ia: {disponible, modelo, explicacion}}`. El diagnóstico se recalcula con las reglas actuales sobre el registro guardado y los arreglos con la configuración actual del servicio |
+| POST | `/deployments/:id/arreglos` | +access | `{ids: string[] (1-10), desplegar?: boolean = true}` → `{aplicados, noDisponibles, deployment}`. Cada arreglo se recalcula en el servidor: los que ya no hacen falta van a `noDisponibles` sin tocar nada; si no se aplica ninguno, **409** `nothing_to_apply`. Las variables solo se añaden si faltan (nunca se pisan). Con `desplegar`, 202 y un despliegue nuevo. Audita `service_fix_applied` (títulos, nunca valores) |
+| POST | `/deployments/:id/explicacion-ia` | +access | `{rehacer?: boolean}` → `{explicacion: {resumen, causa, pasos, modelo, creada}}`. Envía a Gemini (clave del operador, modelo `ai.explainModel`, por defecto `gemini-4-hydrogen`) el error, el diagnóstico, nombres de variables y un extracto del registro con los valores de las variables y lo que parece un secreto tachados. Se guarda en `deployments.ai_explanation`: sin `rehacer` devuelve la guardada sin otra llamada. 409 `ai_unavailable` sin clave o desactivada; 502 `ai_failed` con mensaje legible. 10 cada 10 min por usuario. Audita `deployment_ai_explained` |
 | GET | `/projects/:id/deploys/stream` | +access | **SSE** del feed de despliegues del proyecto (evento `snapshot` + un `deploy` por cambio de fase). Independiente: pensado para agentes y automatizaciones que solo quieren los despliegues |
 | GET | `/services/:id/logs/stream` | +access | **SSE** de logs de ejecución de todas las réplicas (cada línea con su cursor de tiempo, que viaja también como `id` del evento; las réplicas 2..n llevan prefijo `[rN]`). Si el contenedor se sustituye o se para, avisa (`notice`) y se vuelve a enganchar solo. Al reconectar, `Last-Event-ID` reanuda desde ese cursor |
 | GET | `/services/:id/logs/tail` | +access | páginado hacia atrás: solo líneas **estrictamente** anteriores a un cursor (`?limit=&before=`) para cargar historial al subir. Docker filtra por segundos enteros: se pide de más y se recorta, y `hasMore` dice si queda historial |

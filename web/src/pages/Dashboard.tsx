@@ -25,7 +25,7 @@ function Monogram({ name }: { name: string }) {
   const words = name.trim().split(/[\s\-_]+/).filter(Boolean);
   const initials = (words.length >= 2 ? words[0][0] + words[1][0] : name.trim().slice(0, 2)).toUpperCase();
   return (
-    <span className="flex h-9 w-9 shrink-0 select-none items-center justify-center rounded-lg border border-acc/25 bg-acc/[.14] font-mono text-xs font-semibold tracking-[.06em] text-acc-soft">
+    <span className="flex h-9 w-9 shrink-0 select-none items-center justify-center rounded-lg border border-acc/25 bg-acc/[.14] font-mono text-xs font-semibold text-acc-soft">
       {initials}
     </span>
   );
@@ -271,10 +271,10 @@ export default function Dashboard() {
       {totalProjects > 0 && (
         <div className="-mt-4 mb-6 flex flex-wrap items-center gap-1.5">
           <Chip icon={<FolderKanban size={11} />}>
-            <span className="tnum font-semibold text-txt">{totalProjects}</span> proyectos
+            <span className="tnum font-semibold text-txt">{totalProjects}</span> {totalProjects === 1 ? 'proyecto' : 'proyectos'}
           </Chip>
           <Chip icon={<Boxes size={11} />}>
-            <span className="tnum font-semibold text-txt">{totalServices}</span> servicios
+            <span className="tnum font-semibold text-txt">{totalServices}</span> {totalServices === 1 ? 'servicio' : 'servicios'}
           </Chip>
           {totalDeploying > 0 && (
             <Chip tone="warn" dot pulse>

@@ -433,7 +433,7 @@ export default function NewServiceModal({
                   setStackKey(s.key);
                   setStackPrefix(s.defaultPrefix);
                 }}
-                className="card group flex flex-col items-start gap-3 p-4 text-left transition-all hover:border-ok/60"
+                className="card group flex flex-col items-start gap-3 p-4 text-left transition-colors hover:border-ok/60"
               >
                 <LogoRow kinds={s.logos.map(asKind)} size={19} />
                 <div className="min-w-0">
@@ -960,7 +960,7 @@ export default function NewServiceModal({
                   submitDb(tpl);
                 }}
                 className={cx(
-                  'card flex items-center gap-3 p-4 text-left transition-all hover:border-info/60 disabled:opacity-60',
+                  'card flex items-center gap-3 p-4 text-left transition-colors hover:border-info/60 disabled:opacity-60',
                   template === tpl.key && create.isPending && 'border-info/70',
                 )}
               >

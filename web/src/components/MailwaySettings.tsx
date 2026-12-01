@@ -244,7 +244,7 @@ export default function MailwaySettings() {
             <option value="">{plans.isError ? 'No se han podido cargar los planes' : 'El primero de Mailway'}</option>
             {planList.map((p) => (
               <option key={p.id} value={p.id}>
-                {p.name} · {p.maxDomains} dominio(s), {p.maxMailboxes} buzones de {fmtBytes(p.mailboxQuotaMb * 1024 * 1024)}
+                {p.name}: {p.maxDomains} dominio(s), {p.maxMailboxes} buzones de {fmtBytes(p.mailboxQuotaMb * 1024 * 1024)}
               </option>
             ))}
             {defaultPlanId && !plans.isLoading && !planList.some((p) => p.id === defaultPlanId) && (
@@ -265,7 +265,7 @@ export default function MailwaySettings() {
           {test.ok ? (
             <>
               Conexión correcta con <span className="font-semibold">{test.result.info.brandName || 'Mailway'}</span> (Mailway{' '}
-              {test.result.info.version}) · servidor de correo <span className="font-mono">{test.result.info.mailHostname}</span> ·
+              {test.result.info.version}), servidor de correo <span className="font-mono">{test.result.info.mailHostname}</span>,
               rol del token: {test.result.info.role === 'admin' ? 'administrador' : 'cliente'}
               {test.result.warnings.map((w) => (
                 <span key={w} className="mt-1 flex items-start gap-1 text-warn">

@@ -56,6 +56,9 @@
   --color-chart-5: oklch(86.1% 0.130 80); /* disco */
   --color-chart-6: oklch(89.4% 0.090 196); /* libre */
 
+  /* Color de las sombras: un negro con alfa, declarado una vez. */
+  --color-sombra: 0 0 0;
+
   --color-term: oklch(12.5% 0.006 255);
   --color-term-2: oklch(17% 0.007 255);
 
@@ -123,31 +126,11 @@ summary,
 }
 
 /*
- * El fondo: textura, no dibujo.
- *
- * Aquí hubo una nebulosa violeta que se quitó por decorativa, y después una
- * rejilla de papel milimetrado que se pasaba por el otro lado: se leía como un
- * dibujo y competía con el contenido. Lo que hace falta es solo que el plano no
- * se vea muerto.
- *
- * Una sola rejilla, apenas por encima del umbral de lo perceptible, y
- * desvanecida hacia abajo con una máscara: densa donde el ojo entra, disuelta
- * donde está el contenido. Si al mirarla la ves, sobra; se nota al quitarla,
- * no al ponerla.
+ * El fondo: solo grano (abajo). Hubo una nebulosa violeta y después una
+ * rejilla de papel milimetrado, aunque desvanecida: las dos se quitaron porque
+ * son lo primero que delata un panel generado. El plano no se ve muerto por el
+ * grano, no por un dibujo encima.
  */
-body::before {
-  content: '';
-  position: fixed;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  background-image:
-    linear-gradient(to right, color-mix(in oklab, var(--color-txt) 3%, transparent) 1px, transparent 1px),
-    linear-gradient(to bottom, color-mix(in oklab, var(--color-txt) 3%, transparent) 1px, transparent 1px);
-  background-size: 34px 34px;
-  -webkit-mask-image: linear-gradient(to bottom, #000 0%, rgb(0 0 0 / 0.45) 45%, transparent 88%);
-  mask-image: linear-gradient(to bottom, #000 0%, rgb(0 0 0 / 0.45) 45%, transparent 88%);
-}
 
 /*
  * El grano es lo que de verdad quita el aspecto de plano muerto: un color liso
@@ -195,6 +178,17 @@ body::after {
  * ocurría en todos los formularios de la aplicación. Solo donde hay puntero
  * grueso: en escritorio la densidad se mantiene.
  */
+/*
+ * Al enfocar un campo, el navegador lo desplaza hasta que se ve, pero sin
+ * contar las barras que flotan abajo (guardar cambios) ni el teclado: quedaba
+ * justo debajo de la barra. Con margen, el campo se queda por encima.
+ */
+input,
+textarea,
+select {
+  scroll-margin-block: 96px;
+}
+
 @media (pointer: coarse) {
   /*
    * La especificidad importa: `.input` (una clase) pone su propio tamaño y
@@ -411,11 +405,27 @@ details > summary::-webkit-details-marker {
   }
   to {
     opacity: 0;
-    transform: translateX(14px) scale(0.98);
+    transform: translateX(-14px) scale(0.98);
   }
 }
 .toast-out {
   animation: toast-out 0.2s var(--ease-out) both;
+}
+/* En móvil los avisos salen arriba: entran bajando, no subiendo. */
+@keyframes toast-in-arriba {
+  from {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (max-width: 639.98px) {
+  .toast-in {
+    animation-name: toast-in-arriba;
+  }
 }
 
 /*
@@ -586,15 +596,16 @@ details[open] > .details-body {
   details.animate-details {
     interpolate-size: allow-keywords;
   }
+  /* Aparece con un fundido, sin animar la altura: animarla recalculaba la
+     maquetación de todo lo de debajo en cada fotograma. */
   details.animate-details::details-content {
-    height: 0;
-    overflow: clip;
+    opacity: 0;
     transition:
-      height 0.3s var(--ease-spring),
-      content-visibility 0.3s allow-discrete;
+      opacity 0.2s var(--ease-out),
+      content-visibility 0.2s allow-discrete;
   }
   details.animate-details[open]::details-content {
-    height: auto;
+    opacity: 1;
   }
 }
 
@@ -824,8 +835,8 @@ details[open] > .details-body {
 .quota-over {
   background-image: repeating-linear-gradient(
     45deg,
-    rgba(0, 0, 0, 0.16) 0,
-    rgba(0, 0, 0, 0.16) 6px,
+    rgb(var(--color-sombra) / 0.16) 0,
+    rgb(var(--color-sombra) / 0.16) 6px,
     transparent 6px,
     transparent 12px
   );
@@ -865,14 +876,15 @@ details[open] > .details-body {
   }
   .input:focus {
     border-color: var(--color-acc);
-    box-shadow: 0 0 0 3px color-mix(in oklab, var(--color-acc) 22%, transparent);
+    outline: 3px solid color-mix(in oklab, var(--color-acc) 26%, transparent);
+    outline-offset: 0;
   }
   /* Estado de error del campo: el borde ya lo dice, sin necesidad de icono. */
   .input[aria-invalid='true'] {
     border-color: color-mix(in oklab, var(--color-err) 70%, var(--color-line));
   }
   .input[aria-invalid='true']:focus {
-    box-shadow: 0 0 0 3px color-mix(in oklab, var(--color-err) 22%, transparent);
+    outline-color: color-mix(in oklab, var(--color-err) 26%, transparent);
   }
 
   /*
@@ -917,8 +929,8 @@ details[open] > .details-body {
   .card {
     @apply rounded-xl border border-line bg-surface;
     box-shadow:
-      0 1px 2px rgb(0 0 0 / 0.32),
-      0 12px 28px -20px rgb(0 0 0 / 0.7);
+      0 1px 2px rgb(var(--color-sombra) / 0.32),
+      0 12px 28px -20px rgb(var(--color-sombra) / 0.7);
   }
 
   /* Tarjeta interactiva: borde de marca + lift + sombra tintada al pasar; asiento al pulsar. */
@@ -935,8 +947,8 @@ details[open] > .details-body {
       border-color: var(--color-line-2);
       transform: translateY(-1px);
       box-shadow:
-        0 1px 2px rgb(0 0 0 / 0.32),
-        0 18px 36px -22px rgb(0 0 0 / 0.85);
+        0 1px 2px rgb(var(--color-sombra) / 0.32),
+        0 18px 36px -22px rgb(var(--color-sombra) / 0.85);
     }
   }
   .card-hover:active {
@@ -972,8 +984,13 @@ details[open] > .details-body {
    * —tres tamaños, cuatro pesos y diez valores de tracking— para el mismo
    * papel. El color se deja fuera a propósito: lo pone quien lo use.
    */
+  /*
+   * Etiqueta de grupo o de columna. Antes iba en mayúsculas espaciadas, el
+   * rótulo de manual de todo panel generado; ahora es el texto de siempre, un
+   * paso más pequeño y en caja normal. El color lo pone quien la usa.
+   */
   .eyebrow {
-    @apply text-micro font-semibold uppercase tracking-[.09em];
+    @apply text-xs font-medium;
   }
 
   .kbd {

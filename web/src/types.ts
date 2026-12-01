@@ -656,6 +656,9 @@ export interface AiGatewayConfig {
   hasGeminiKey: boolean;
   baseUrl: string;
   allowedModels: string[];
+  /** Botón «Explicar con IA» en los despliegues fallidos. */
+  explainEnabled: boolean;
+  explainModel: string;
 }
 
 /** Coste del operador por modelo (céntimos por millón de tokens) y PVP de referencia. */
@@ -964,11 +967,35 @@ export interface ServiceWebhookInfo {
 
 export type DeploymentStatus = 'queued' | 'building' | 'deploying' | 'success' | 'failed' | 'canceled';
 
+export interface ArregloPropuesto {
+  id: string;
+  titulo: string;
+  cambios: string[];
+}
+
 export interface Diagnosis {
   id: string;
   title: string;
   cause: string;
   fix: string;
+  /** Línea del registro que delata el fallo. */
+  evidence?: string;
+  arreglos?: ArregloPropuesto[];
+}
+
+/** Explicación del fallo redactada por la IA (Gemini). */
+export interface ExplicacionIA {
+  resumen: string;
+  causa: string;
+  pasos: string[];
+  modelo: string;
+  creada: number;
+}
+
+/** Diagnóstico recalculado con el estado actual del servicio. */
+export interface DiagnosticoEnVivo {
+  diagnostico: Diagnosis | null;
+  ia: { disponible: boolean; modelo: string | null; explicacion: ExplicacionIA | null };
 }
 
 export interface Deployment {
