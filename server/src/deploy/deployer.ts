@@ -644,6 +644,7 @@ async function runDeployment(deploymentId: string): Promise<void> {
     if (diag) {
       setDeploymentDiagnosis(deploymentId, diag);
       log(`ℹ ${diag.title}: ${diag.cause}`);
+      if (diag.evidence) log(`ℹ Línea del error: ${diag.evidence}`);
     }
     // Mismo orden que en el éxito: primero el log completo, después el estado.
     log.flush();

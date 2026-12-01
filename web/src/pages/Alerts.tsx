@@ -122,7 +122,7 @@ const AlertCard = memo(function AlertCard({
                 to={`/projects/${alert.project_id}${alert.service_id ? `?s=${alert.service_id}` : ''}`}
                 className="tap text-xs font-semibold text-acc-soft hover:underline"
               >
-                Ir al servicio →
+                Ir al servicio
               </Link>
             )}
             {/*
@@ -275,7 +275,7 @@ export default function AlertsPage() {
         <p className="text-xs text-subtle">
           Todavía no se envían alertas fuera del panel.{' '}
           <Link to="/settings" className="font-medium text-acc-soft hover:underline">
-            Configurar Discord o Telegram →
+            Configurar Discord o Telegram
           </Link>
         </p>
       )}

@@ -20,6 +20,7 @@ import {
   touchWorkspaceApiKey,
   updateWorkspaceApiKey,
 } from '../db';
+import { explicacionActivada, getModeloExplicacion, setExplicacionActivada, setModeloExplicacion } from '../deploy/explicacionia';
 import {
   PROXY_KEY_PREFIX,
   accrueSpendCents,
@@ -523,11 +524,16 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
     });
 
     // Configuración del gateway (clave de Gemini del operador, host y modelos permitidos).
-    mgmt.get('/api/ai/gateway/config', { preHandler: requireAdmin }, async () => ({
+    // La explicación de fallos con IA usa la misma clave del operador.
+    const configActual = () => ({
       hasGeminiKey: !!getGeminiApiKey(),
       baseUrl: getGeminiBaseUrl(),
       allowedModels: getAllowedModels(),
-    }));
+      explainEnabled: explicacionActivada(),
+      explainModel: getModeloExplicacion(),
+    });
+
+    mgmt.get('/api/ai/gateway/config', { preHandler: requireAdmin }, async () => configActual());
 
     mgmt.put('/api/ai/gateway/config', { preHandler: requireAdmin }, async (req) => {
       const body = z
@@ -535,13 +541,23 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
           geminiApiKey: z.string().trim().optional(),
           baseUrl: z.string().trim().url().optional(),
           allowedModels: z.array(z.string().trim().min(1)).max(100).optional(),
+          explainEnabled: z.boolean().optional(),
+          // Vacío vuelve al modelo por defecto.
+          explainModel: z
+            .string()
+            .trim()
+            .max(100)
+            .regex(/^$|^[a-z0-9][a-z0-9.\-]*$/, 'Nombre de modelo no válido (p. ej. gemini-4-hydrogen)')
+            .optional(),
         })
         .parse(req.body ?? {});
       if (body.geminiApiKey !== undefined) setGeminiApiKey(body.geminiApiKey || null);
       if (body.baseUrl !== undefined) setGeminiBaseUrl(body.baseUrl || null);
       if (body.allowedModels !== undefined) setAllowedModels(body.allowedModels);
+      if (body.explainEnabled !== undefined) setExplicacionActivada(body.explainEnabled);
+      if (body.explainModel !== undefined) setModeloExplicacion(body.explainModel || null);
       audit(req, 'ai_gateway_config_updated', { type: 'system', id: 'ai-gateway' });
-      return { hasGeminiKey: !!getGeminiApiKey(), baseUrl: getGeminiBaseUrl(), allowedModels: getAllowedModels() };
+      return configActual();
     });
 
     // Coste del operador por modelo y margen frente al PVP del catálogo (informativo).

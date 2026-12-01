@@ -34,12 +34,12 @@ import { ModuleLogo, moduleKind } from './ModuleIcon';
 import { Chip, Kbd, Spinner, StatusBadge } from './ui';
 import ErrorBoundary from './ErrorBoundary';
 
-/** Logo de Skyway: chip con gradiente de marca. */
+/** Logo de Skyway: chip del color de marca, liso. */
 export function BrandMark({ size = 28, iconSize = 15, radius = 8 }: { size?: number; iconSize?: number; radius?: number }) {
   return (
     <span
       className="flex shrink-0 items-center justify-center text-white"
-      style={{ width: size, height: size, borderRadius: radius, background: 'var(--color-acc)', boxShadow: '0 1px 2px rgba(0,0,0,.3)' }}
+      style={{ width: size, height: size, borderRadius: radius, background: 'var(--color-acc)', boxShadow: '0 1px 2px rgb(var(--color-sombra) / 0.3)' }}
     >
       <Rocket size={iconSize} />
     </span>
@@ -272,7 +272,7 @@ function CommandPalette({ open, onClose, unread, isAdmin, isManager }: { open: b
     <div
       className={cx(
         // Con el teclado del móvil abierto la paleta baja de sitio: dvh la deja pegada arriba.
-        'fixed inset-0 z-50 flex items-start justify-center bg-black/55 px-3 pb-4 pt-[6dvh] backdrop-blur-[3px] sm:px-4 sm:pt-[15vh]',
+        'fixed inset-0 z-50 flex items-start justify-center bg-black/65 px-3 pb-4 pt-[6dvh] sm:px-4 sm:pt-[15vh]',
         closing ? 'overlay-out' : 'overlay-in',
       )}
       onMouseDown={onClose}
@@ -387,7 +387,7 @@ function ShortcutsHelp({ open, onClose }: { open: boolean; onClose: () => void }
   return createPortal(
     <div
       className={cx(
-        'fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-[3px]',
+        'fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4',
         closing ? 'overlay-out' : 'overlay-in',
       )}
       onMouseDown={onClose}
@@ -843,11 +843,11 @@ export default function Layout() {
 
   return (
     <div className="flex h-full flex-col">
-      {/* Cristal: la nebulosa fija del fondo se insinúa tras la topbar translúcida. */}
+      {/* Barra opaca: el cristal translúcido solo tenía sentido sobre la nebulosa y la rejilla del fondo, que ya no están. */}
       <header
         className={cx(
-          'lit lit-bajo relative z-30 flex h-14 shrink-0 items-center justify-between gap-4 border-b border-line bg-surface/80 px-3 backdrop-blur-xl transition-shadow duration-300 sm:px-5',
-          scrolled && 'shadow-[0_10px_28px_-18px_rgba(0,0,0,.9)]',
+          'lit lit-bajo relative z-30 flex h-14 shrink-0 items-center justify-between gap-4 border-b border-line bg-surface px-3 transition-shadow duration-300 sm:px-5',
+          scrolled && 'shadow-[0_10px_28px_-18px_rgb(var(--color-sombra)/0.9)]',
         )}
       >
         <div className="flex min-w-0 items-center gap-2.5">

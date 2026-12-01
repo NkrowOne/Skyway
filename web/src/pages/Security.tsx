@@ -26,7 +26,7 @@ function ScoreRing({ score, grade }: { score: number; grade: string }) {
   }, []);
   return (
     <div className="relative h-[88px] w-[88px] shrink-0">
-      <svg viewBox="0 0 88 88" className="block h-[88px] w-[88px] -rotate-90">
+      <svg viewBox="0 0 88 88" aria-hidden="true" className="block h-[88px] w-[88px] -rotate-90">
         <circle cx="44" cy="44" r="38" fill="none" stroke="var(--color-line)" strokeWidth="7" />
         <circle
           cx="44"
@@ -272,7 +272,7 @@ export default function SecurityPage() {
                       onClick={(e) => e.stopPropagation()}
                       className="tap ml-auto shrink-0 text-xs text-acc-soft hover:underline"
                     >
-                      {f.projectName} →
+                      {f.projectName}
                     </Link>
                   )}
                   <ChevronDown

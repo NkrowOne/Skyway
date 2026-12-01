@@ -719,7 +719,7 @@ function UsoTab({ detail }: { detail: Detail }) {
                   <div key={p.projectId} className="flex items-center gap-3">
                     <span className="w-24 shrink-0 truncate text-sm sm:w-36">{p.name}</span>
                     <div className="h-2 flex-1 overflow-hidden rounded-full bg-surface2">
-                      <div className="h-full rounded-full bg-acc transition-[width] duration-500" style={{ width: `${Math.min(100, (p.cpuCoreHours / maxProj) * 100)}%` }} />
+                      <div className="h-full w-full origin-left rounded-full bg-acc transition-transform duration-500" style={{ transform: `scaleX(${Math.min(1, Math.max(0, p.cpuCoreHours / maxProj))})` }} />
                     </div>
                     <span className="w-24 shrink-0 text-right text-xs tnum text-sub">{round1(p.cpuCoreHours)} núcleo·h</span>
                   </div>
@@ -926,8 +926,8 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
                   <StatusBadge tone={INV_TONE[inv.status]} label={INV_LABEL[inv.status]} dot={false} className="text-micro" />
                 </div>
                 <p className="mt-0.5 text-xs text-subtle">
-                  {inv.invoice_type === 'rectificativa' ? 'Rectificativa · ' : ''}
-                  {fmtDate(inv.period_start)} – {fmtDate(inv.period_end)}
+                  {inv.invoice_type === 'rectificativa' ? 'Rectificativa: ' : ''}
+                  del {fmtDate(inv.period_start)} al {fmtDate(inv.period_end)}
                   {/* !== 0: en una rectificativa el IVA y el IRPF son NEGATIVOS y
                       con «> 0» desaparecían de la línea. */}
                   {inv.tax_cents !== 0 ? ` · IVA ${fmtMoney(inv.tax_cents, inv.currency)}` : ''}
@@ -1037,7 +1037,7 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
         title="Eliminar borrador"
         message={
           deleting
-            ? `Se eliminará el borrador por ${fmtMoney(deleting.total_cents, deleting.currency)} (${fmtDate(deleting.period_start)} – ${fmtDate(deleting.period_end)}). Los pagos únicos que incluía volverán a quedar pendientes.`
+            ? `Se eliminará el borrador por ${fmtMoney(deleting.total_cents, deleting.currency)} (del ${fmtDate(deleting.period_start)} al ${fmtDate(deleting.period_end)}). Los pagos únicos que incluía volverán a quedar pendientes.`
             : ''
         }
         loading={remove.isPending}
@@ -1162,7 +1162,7 @@ function InvoiceView({ invoice, issuer, client, onClose }: { invoice: Invoice; i
               {invoice.issued_at ? `Expedida ${fmtDate(invoice.issued_at)}` : 'Sin emitir'}
               {invoice.operation_date ? ` · operación ${fmtDate(invoice.operation_date)}` : ''}
             </p>
-            <p className="text-xs text-subtle">Periodo {fmtDate(invoice.period_start)} – {fmtDate(invoice.period_end)}</p>
+            <p className="text-xs text-subtle">Periodo del {fmtDate(invoice.period_start)} al {fmtDate(invoice.period_end)}</p>
             <StatusBadge tone={INV_TONE[invoice.status]} label={INV_LABEL[invoice.status]} dot={false} className="mt-1 text-micro" />
           </div>
         </div>
@@ -1225,7 +1225,7 @@ function InvoiceView({ invoice, issuer, client, onClose }: { invoice: Invoice; i
             )}
             {invoice.stripe_url && (
               <a href={invoice.stripe_url} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-acc-soft hover:underline">
-                <CreditCard size={13} /> Pagar con tarjeta (Stripe) →
+                <CreditCard size={13} /> Pagar con tarjeta (Stripe)
               </a>
             )}
           </div>

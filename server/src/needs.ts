@@ -813,7 +813,7 @@ export function adviseNeeds(needs: DetectedNeeds | null | undefined, target: Adv
           label: null,
           service: target.serviceName,
           refVar: 'PUBLIC_URL',
-          reason: `${needs.envFile ?? 'el repositorio'}: ${v} · dominio público del servicio`,
+          reason: `${needs.envFile ?? 'el repositorio'}: ${v} (dominio público del servicio)`,
         });
         continue;
       }

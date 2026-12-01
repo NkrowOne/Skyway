@@ -141,7 +141,7 @@ export function Bloque({ titulo, acciones, children }: { titulo: string; accione
   return (
     <section className="min-w-0">
       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-xs font-semibold uppercase tracking-wide text-subtle">{titulo}</h3>
+        <h3 className="text-xs font-semibold text-subtle">{titulo}</h3>
         {acciones && <div className="flex flex-wrap items-center gap-1.5">{acciones}</div>}
       </div>
       {children}

@@ -840,7 +840,7 @@ export function Modal({
   return createPortal(
     <div
       className={cx(
-        'fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/55 p-4 pt-[10dvh] backdrop-blur-[3px] max-sm:items-end max-sm:p-0 max-sm:pt-8',
+        'fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/65 p-4 pt-[10dvh] max-sm:items-end max-sm:p-0 max-sm:pt-8',
         closing ? 'overlay-out' : 'overlay-in',
       )}
       onMouseDown={pedirCierre}
@@ -1062,10 +1062,12 @@ export function Tabs({
         </button>
       ))}
       {bar && (
+        // Se mueve y se estira con transform (un píxel de ancho escalado):
+        // animar left y width recalculaba la maquetación en cada fotograma.
         <span
           aria-hidden
-          className="absolute bottom-0 h-0.5 rounded-full bg-acc transition-[left,width] duration-200 ease-out"
-          style={{ left: bar.left, width: bar.width }}
+          className="absolute bottom-0 left-0 h-0.5 w-px origin-left bg-acc transition-transform duration-200 ease-out"
+          style={{ transform: `translateX(${bar.left}px) scaleX(${bar.width})` }}
         />
       )}
     </div>
@@ -1135,13 +1137,29 @@ export function useToast() {
 }
 
 const TOAST_ICON = {
-  ok: <CheckCircle2 size={16} className="mt-px shrink-0 text-ok" />,
-  err: <AlertCircle size={16} className="mt-px shrink-0 text-err" />,
-  info: <Info size={16} className="mt-px shrink-0 text-info" />,
+  ok: <CheckCircle2 size={16} className="mt-px shrink-0 text-ok" aria-hidden />,
+  err: <AlertCircle size={16} className="mt-px shrink-0 text-err" aria-hidden />,
+  info: <Info size={16} className="mt-px shrink-0 text-info" aria-hidden />,
 };
 
-const TOAST_TITLE = { ok: 'Operación completada', err: 'Error', info: 'Información' };
+/**
+ * Cuánto dura cada aviso. Un error se lee con más calma que un «guardado», y
+ * con un botón dentro hace falta tiempo para leerlo y acertarle con el pulgar.
+ */
+const TOAST_MS = { ok: 4000, info: 5000, err: 7000 };
+const TOAST_MS_ACCION = 8000;
 
+/**
+ * Avisos. En escritorio, abajo a la izquierda y hasta tres apilados: a la
+ * derecha caían encima del panel del servicio y tapaban su botón «Guardar»,
+ * justo el que hay que volver a pulsar tras un error. En móvil, arriba y uno
+ * solo: abajo tapaban lo que se estaba editando y la barra de guardar, y tres
+ * apilados llegaban a cubrir media pantalla.
+ *
+ * Sin título genérico («Operación completada», «Información»): el icono ya
+ * dice el tipo y el mensaje es lo que hay que leer. El contenedor no recoge
+ * toques: solo cada aviso, para no bloquear lo que queda alrededor.
+ */
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const idRef = useRef(0);
@@ -1159,11 +1177,13 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
 
   const push = useCallback<PushToast>((message, kind = 'info', opts) => {
     const id = ++idRef.current;
-    // Pila de máximo 3: la más antigua sale.
+    // Pila de máximo 3: la más antigua sale. En móvil solo se ve la última (CSS).
     setToasts((t) => [...t.filter((x) => !x.closing).slice(-2), { id, message, kind, action: opts?.action }]);
-    // Con un botón dentro dura más: cinco segundos no dan para leerlo y acertarle con el pulgar.
-    if (!opts?.persist) setTimeout(() => dismiss(id), opts?.action ? 8000 : 5000);
+    if (!opts?.persist) setTimeout(() => dismiss(id), opts?.action ? TOAST_MS_ACCION : TOAST_MS[kind]);
   }, [dismiss]);
+
+  const visibles = toasts.filter((t) => !t.closing);
+  const ultimo = visibles[visibles.length - 1]?.id;
 
   return (
     <ToastContext.Provider value={push}>
@@ -1172,34 +1192,41 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
         <div
           aria-live="polite"
           aria-atomic="false"
-          // En móvil ocupan el ancho con el mismo margen a cada lado: anclados a
-          // la derecha con ancho casi total quedaban descentrados y tapaban el
-          // borde izquierdo.
-          className="fixed bottom-[calc(20px+env(safe-area-inset-bottom))] right-5 z-[60] flex w-[340px] max-w-[calc(100vw-24px)] flex-col max-sm:inset-x-3 max-sm:w-auto max-sm:max-w-none"
+          className={cx(
+            'toast-pila pointer-events-none fixed z-[60] flex flex-col',
+            // Escritorio: esquina inferior izquierda, lejos del panel del servicio.
+            'sm:bottom-[calc(20px+env(safe-area-inset-bottom))] sm:left-5 sm:w-[360px]',
+            // Móvil: arriba, a todo el ancho con el mismo margen a cada lado.
+            'max-sm:inset-x-3 max-sm:top-[calc(8px+env(safe-area-inset-top))]',
+          )}
         >
           {toasts.map((t) => (
-            <div key={t.id} className={cx('toast-shell', t.closing && 'toast-shell-closing')}>
+            <div
+              key={t.id}
+              className={cx('toast-shell', t.closing && 'toast-shell-closing', t.id !== ultimo && !t.closing && 'max-sm:hidden')}
+            >
               <div className="toast-clip">
                 <div
-                  role="status"
+                  role={t.kind === 'err' ? 'alert' : 'status'}
                   className={cx(
-                    'lit lit-alto mt-2 flex items-start gap-2.5 rounded-xl border border-line bg-surface2 px-3.5 py-3 shadow-toast',
+                    'lit lit-alto pointer-events-auto flex items-start gap-2.5 rounded-xl border bg-surface2 px-3.5 py-3 shadow-toast sm:mt-2',
+                    t.kind === 'err' ? 'border-err/40' : 'border-line',
                     t.closing ? 'toast-out' : 'toast-in',
                   )}
                 >
                   {TOAST_ICON[t.kind]}
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-semibold leading-snug">{TOAST_TITLE[t.kind]}</p>
-                    <p className="mt-0.5 text-xs leading-snug text-sub">{t.message}</p>
+                    <p className="break-words text-sm leading-snug text-txt">{t.message}</p>
                     {t.action && (
                       <button
-                        className="mt-2 text-xs font-semibold text-acc-soft hover:underline"
+                        type="button"
+                        className="tap mt-1.5 text-xs font-semibold text-acc-soft hover:underline max-sm:min-h-9"
                         onClick={() => {
                           t.action?.onClick();
                           dismiss(t.id);
                         }}
                       >
-                        {t.action.label} →
+                        {t.action.label}
                       </button>
                     )}
                   </div>
@@ -1210,7 +1237,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                     title="Cerrar"
                     aria-label="Cerrar aviso"
                   >
-                    <X size={13} />
+                    <X size={13} aria-hidden />
                   </button>
                 </div>
               </div>

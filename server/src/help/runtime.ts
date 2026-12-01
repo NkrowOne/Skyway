@@ -72,6 +72,9 @@ function envVarIn(line: string): string | null {
     /KeyError: ['"]([A-Z][A-Z0-9_]+)['"]/.exec(line) ||
     /environment variable[s]?\s+['"`]?([A-Z][A-Z0-9_]+)/i.exec(line) ||
     /\b([A-Z][A-Z0-9_]{2,})\b (?:is not defined|is not set|is required|is missing|must be set|no está definid)/.exec(line) ||
+    // Los entrypoints de las imágenes oficiales lo dicen al revés: «You must
+    // specify POSTGRES_PASSWORD…», «You need to specify MYSQL_ROOT_PASSWORD».
+    /\b(?:must|need to) specify\s+(?:the\s+)?['"`]?([A-Z][A-Z0-9_]{2,})/.exec(line) ||
     /Missing (?:required )?env(?:ironment)?(?: variable)?s?:?\s+['"`]?([A-Z][A-Z0-9_]+)/i.exec(line);
   return m ? m[1] : null;
 }
@@ -86,7 +89,7 @@ const RULES: RuntimeRule[] = [
   {
     id: 'env-missing',
     severity: 'critical',
-    test: /is not defined|is not set\b|process\.env\.[A-Z_]+.*undefined|undefined.*process\.env\.[A-Z_]+|KeyError: ['"][A-Z][A-Z0-9_]+['"]|environment variable|Missing (?:required )?env|env(?:ironment)? var(?:iable)?s? .*(?:missing|required)|must be set\b|no está definid/i,
+    test: /is not defined|is not set\b|process\.env\.[A-Z_]+.*undefined|undefined.*process\.env\.[A-Z_]+|KeyError: ['"][A-Z][A-Z0-9_]+['"]|environment variable|Missing (?:required )?env|env(?:ironment)? var(?:iable)?s? .*(?:missing|required)|must be set\b|(?:must|need to) specify\s+(?:the\s+)?['"`]?[A-Z][A-Z0-9_]{2,}|no está definid/i,
     title: (line) => {
       const v = envVarIn(line);
       return v ? `Falta la variable de entorno ${v}` : 'Falta una variable de entorno';

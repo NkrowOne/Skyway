@@ -45,10 +45,10 @@ export function QuotaMeter({
           {format(used)} <span className="text-subtle">/ {format(ceiling)}</span>
         </span>
       </div>
-      <div className="relative h-2.5 overflow-hidden rounded-full bg-surface2 shadow-[inset_0_1px_2px_rgba(0,0,0,.35)]">
+      <div className="relative h-2.5 overflow-hidden rounded-full bg-surface2 shadow-[inset_0_1px_2px_rgb(var(--color-sombra)/0.35)]">
         <div
-          className={cx('h-full rounded-full transition-[width] duration-500 ease-out', fill, over && 'quota-over')}
-          style={{ width: `${pct}%` }}
+          className={cx('h-full w-full origin-left rounded-full transition-transform duration-500 ease-out', fill, over && 'quota-over')}
+          style={{ transform: `scaleX(${Math.min(1, Math.max(0, pct / 100))})` }}
         />
       </div>
       {(hint || over) && (
@@ -75,7 +75,7 @@ export function MiniMeter({ label, used, ceiling, format = (n) => String(n) }: {
         </span>
       </div>
       <div className="h-1.5 overflow-hidden rounded-full bg-surface2">
-        <div className={cx('h-full rounded-full transition-[width] duration-500 ease-out', fill)} style={{ width: `${pct}%` }} />
+        <div className={cx('h-full w-full origin-left rounded-full transition-transform duration-500 ease-out', fill)} style={{ transform: `scaleX(${Math.min(1, Math.max(0, pct / 100))})` }} />
       </div>
     </div>
   );

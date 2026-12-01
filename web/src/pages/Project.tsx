@@ -196,7 +196,7 @@ const HealthChips = memo(function HealthChips({
         tone={downCount > 0 ? 'err' : runningCount === totalServices ? 'ok' : runningCount === 0 ? 'neutral' : 'warn'}
         dot
       >
-        <span className="tnum font-semibold">{runningCount}</span>/{totalServices} activos
+        <span><span className="tnum font-semibold">{runningCount}</span>/{totalServices} activos</span>
       </Chip>
       {downCount > 0 && (
         <Chip tone="err" dot>
@@ -552,7 +552,7 @@ export default function ProjectPage() {
                 skyway-{proj.slug}
               </span>
               <CopyButton value={`skyway-${proj.slug}`} className="-ml-0.5 sm:p-0.5" title="Copiar nombre de la red" />
-              <span className="hidden sm:inline">— los servicios se resuelven entre sí por su nombre</span>
+              <span className="hidden sm:inline">Los servicios se resuelven entre sí por su nombre</span>
             </p>
 
             {/* Resumen de salud de infraestructura en tiempo real */}
@@ -907,7 +907,7 @@ export default function ProjectPage() {
           <p className="mt-5 hidden text-xs text-subtle drawer:block">
             {selected ? (
               <>
-                Pulsa <kbd className="kbd">esc</kbd> para cerrar el panel · <kbd className="kbd">{CMD_K_LABEL}</kbd> para buscar
+                Pulsa <kbd className="kbd">esc</kbd> para cerrar el panel y <kbd className="kbd">{CMD_K_LABEL}</kbd> para buscar
               </>
             ) : (
               <>

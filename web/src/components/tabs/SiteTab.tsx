@@ -380,8 +380,8 @@ export default function SiteTab({
         <div className="rounded-xl border border-line bg-bg px-3.5 py-3" role="status" aria-live="polite">
           <div className="h-1.5 overflow-hidden rounded-full bg-surface2">
             <div
-              className={cx('h-full rounded-full bg-acc transition-[width] duration-200', subiendoZip && 'animate-pulse')}
-              style={{ width: subiendoZip ? '100%' : `${porcentaje}%` }}
+              className={cx('h-full w-full origin-left rounded-full bg-acc transition-transform duration-200', subiendoZip && 'animate-pulse')}
+              style={{ transform: `scaleX(${subiendoZip ? 1 : Math.min(1, Math.max(0, porcentaje / 100))})` }}
             />
           </div>
           <p className="mt-1.5 text-xs text-sub">

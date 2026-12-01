@@ -220,6 +220,8 @@ function HistoryChartImpl({
           {/* touch-pan-y: el dedo recorre la serie sin que el navegador lo tome
               por un gesto horizontal, y el scroll vertical de la página sigue vivo. */}
           <svg
+            role="img"
+            aria-label={`Gráfica de ${title}`}
             ref={svgRef}
             viewBox={`0 0 ${W} ${H}`}
             className="block w-full touch-pan-y"
@@ -364,7 +366,7 @@ function NetBarsImpl({
   return (
     <div ref={wrapRef} className="rounded-xl border border-line bg-bg p-4">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-xs font-semibold text-sub">Red — tráfico transferido</h3>
+        <h3 className="text-xs font-semibold text-sub">Red: tráfico transferido</h3>
         <div className="flex items-center gap-2.5">
           <span className="flex items-center gap-1 text-micro text-subtle">
             <span className="inline-block h-2 w-2 rounded-sm" style={{ background: txColor }} aria-hidden /> ↑ enviado
@@ -412,6 +414,8 @@ function NetBarsImpl({
       ) : (
         <div className="relative">
           <svg
+            role="img"
+            aria-label="Gráfica de tráfico de red transferido"
             viewBox={`0 0 ${W} ${H}`}
             className="block w-full touch-pan-y"
             style={{ height: H }}

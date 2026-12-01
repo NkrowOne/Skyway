@@ -331,11 +331,29 @@ export type DeploymentStatus =
   | 'failed'
   | 'canceled';
 
+/**
+ * Cambio concreto que Skyway sabe aplicar para resolver un fallo. Solo lleva
+ * la vista previa: lo que se aplica se recalcula en el servidor con el estado
+ * del momento, nunca se toma del cliente.
+ */
+export interface ArregloPropuesto {
+  /** Estable y con el dato que lo distingue: `volumen:/var/lib/postgresql`, `puerto:5432`. */
+  id: string;
+  /** Texto del arreglo en infinitivo («Generar la contraseña de PostgreSQL»). */
+  titulo: string;
+  /** Qué cambia exactamente, sin secretos. */
+  cambios: string[];
+}
+
 export interface Diagnosis {
   id: string;
   title: string;
   cause: string;
   fix: string;
+  /** Línea del registro que delata el fallo (sin sello de tiempo ni secretos). */
+  evidence?: string;
+  /** Arreglos aplicables desde el panel. Solo en el diagnóstico en vivo. */
+  arreglos?: ArregloPropuesto[];
 }
 
 export interface DeploymentRow {

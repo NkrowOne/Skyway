@@ -816,7 +816,7 @@ export default function ServiceSettingsTab({
                 : 'Con una sola copia, todas las réplicas se detienen antes de arrancar las nuevas. '}
               Requiere un servicio <strong className="text-txt">sin volúmenes ni puerto público</strong>
               {(form.volumePaths.length > 0 || form.hostPort) && (
-                <span className="text-err"> — esta condición no se cumple actualmente: retíralos antes de guardar</span>
+                <span className="text-err"> (esta condición no se cumple actualmente: retíralos antes de guardar)</span>
               )}
               .
             </p>

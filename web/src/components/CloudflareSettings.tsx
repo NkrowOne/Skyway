@@ -99,8 +99,8 @@ export default function CloudflareSettings() {
       <ol className="list-decimal space-y-1 rounded-lg border border-line bg-bg py-3 pl-8 pr-3.5 text-xs leading-5 text-sub">
         <li>
           Crea en Cloudflare un token de API con los permisos{' '}
-          <span className="font-medium text-txt">Zone · Zone · Read</span> y{' '}
-          <span className="font-medium text-txt">Zone · DNS · Edit</span> sobre tus zonas
+          <span className="font-medium text-txt">Zone → Zone → Read</span> y{' '}
+          <span className="font-medium text-txt">Zone → DNS → Edit</span> sobre tus zonas
           {createHref && (
             <>
               {' '}
@@ -127,7 +127,7 @@ export default function CloudflareSettings() {
             Token de API de Cloudflare
             {cfg.configured && (
               <Chip size="sm" tone="ok" dot>
-                Guardado{cfg.hint ? ` · termina en ${cfg.hint}` : ''}
+                Guardado{cfg.hint ? `, termina en ${cfg.hint}` : ''}
               </Chip>
             )}
           </span>
@@ -198,7 +198,7 @@ export default function CloudflareSettings() {
           {zonas && zonas.total > 0 ? (
             <>
               <p className="mb-1.5">
-                Zonas que ve el token ({zonas.total}) · comprobado {timeAgo(zonas.checkedAt)}
+                Zonas que ve el token ({zonas.total}), comprobado {timeAgo(zonas.checkedAt)}
               </p>
               <div className="flex flex-wrap gap-1.5">
                 {zonas.names.slice(0, ZONAS_VISIBLES).map((z) => (
@@ -353,8 +353,8 @@ function RegistrosCreados() {
                 {r.usedBy
                   ? `En uso: ${r.usedBy.project} / ${r.usedBy.name}`
                   : r.project
-                    ? `Sin uso · reservado a ${r.project.name}`
-                    : 'Sin uso · proyecto eliminado'}
+                    ? `Sin uso, reservado a ${r.project.name}`
+                    : 'Sin uso, proyecto eliminado'}
               </span>
               <span className="text-subtle">{timeAgo(r.createdAt)}</span>
               {r.replaced && r.replaced.length > 0 && (

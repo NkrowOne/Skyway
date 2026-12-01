@@ -4,12 +4,15 @@ import { BrowserRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import App from './App';
 import { setUnauthorizedHandler } from './api';
+import { instalarAutocentrado } from './autocentrar';
 import ErrorBoundary from './components/ErrorBoundary';
 import { ToastProvider } from './components/ui';
 import './index.css';
 // Estilos del panel sencillo «Skyway Web» (/web). Van en la misma hoja que el
 // resto: todo cuelga de `.mw`, así que no tocan al panel.
 import './hosting/hosting.css';
+
+instalarAutocentrado();
 
 const queryClient = new QueryClient({
   defaultOptions: {

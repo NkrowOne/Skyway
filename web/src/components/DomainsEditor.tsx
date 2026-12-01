@@ -1109,7 +1109,7 @@ export default function DomainsEditor({
           // rechaza: se sirve por HTTP en vez de redirigir a un HTTPS sin
           // certificado válido.
           <Chip size="sm" tone="err" dot>
-            TLS bloqueado —{' '}
+            TLS bloqueado:{' '}
             {isAdmin ? (
               <Link to="/settings" className="text-acc-soft hover:underline">
                 el correo de Let's Encrypt del servidor no es válido
@@ -1120,7 +1120,7 @@ export default function DomainsEditor({
           </Chip>
         ) : (
           <Chip size="sm" tone="warn" dot>
-            Sin TLS —{' '}
+            Sin TLS:{' '}
             {isAdmin ? (
               <Link to="/settings" className="text-acc-soft hover:underline">
                 Ajustes → Let's Encrypt

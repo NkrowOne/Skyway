@@ -797,6 +797,9 @@ export function initDb(): void {
   ensureColumn('deployments', 'config_rev', 'INTEGER');
   // Commit concreto que se pidió reconstruir (versiones cuya imagen ya se purgó).
   ensureColumn('deployments', 'target_commit', 'TEXT');
+  // Explicación del fallo redactada por la IA: se guarda para no volver a
+  // pagarla cada vez que alguien abre el despliegue.
+  ensureColumn('deployments', 'ai_explanation', 'TEXT');
   // Estado del auto-deploy por sondeo, por servicio. La línea base («última
   // cabeza tratada») vivía solo en memoria: tras un reinicio el primer sondeo la
   // fijaba en la cabeza ACTUAL y un push hecho mientras Skyway estaba parado no
@@ -2306,6 +2309,16 @@ export function setDeploymentDiagnosis(deploymentId: string, diagnosis: object |
     diagnosis ? JSON.stringify(diagnosis) : null,
     deploymentId,
   );
+}
+
+/** Explicación con IA guardada de un despliegue (JSON), o null. */
+export function getDeploymentAiExplanation(deploymentId: string): string | null {
+  const row = stmt('SELECT ai_explanation FROM deployments WHERE id = ?').get(deploymentId) as { ai_explanation: string | null } | undefined;
+  return row?.ai_explanation ?? null;
+}
+
+export function setDeploymentAiExplanation(deploymentId: string, explanation: object | null): void {
+  stmt('UPDATE deployments SET ai_explanation = ? WHERE id = ?').run(explanation ? JSON.stringify(explanation) : null, deploymentId);
 }
 
 // ---------- credenciales de las webs estáticas ----------

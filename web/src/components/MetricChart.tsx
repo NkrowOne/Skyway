@@ -90,6 +90,8 @@ function MetricChartImpl({
         <div className="relative">
           {/* touch-pan-y: el dedo recorre la serie y el scroll vertical de la página sigue vivo. */}
           <svg
+            role="img"
+            aria-label={`Gráfica de ${title}`}
             ref={svgRef}
             viewBox={`0 0 ${W} ${H}`}
             className="block w-full touch-pan-y"

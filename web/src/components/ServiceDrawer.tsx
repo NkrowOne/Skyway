@@ -366,13 +366,23 @@ export default function ServiceDrawer({
   ];
   // El principal (el de PUBLIC_URL), no el primero guardado.
   const domain = service.type !== 'database' ? dominioPrincipal(service.config.domains, rootDomain) ?? undefined : undefined;
-  const subtitle = webSubida
-    ? 'Web estática'
+  // Datos de origen del servicio, separados por espacio y no por puntos: cada
+  // uno es un dato distinto, no una frase. El primero es el que se recorta.
+  const subtitle = (webSubida
+    ? ['Web estática']
     : service.type === 'git'
-      ? `${esWebDeRepositorio(service) ? 'Web estática · ' : ''}${service.config.repoUrl.replace(/^https?:\/\/(www\.)?/, '')} · ${service.config.branch}`
+      ? [
+          ...(esWebDeRepositorio(service) ? ['Web estática'] : []),
+          service.config.repoUrl.replace(/^https?:\/\/(www\.)?/, ''),
+          `rama ${service.config.branch}`,
+        ]
       : service.type === 'image'
-        ? `${service.config.image} · host interno: ${service.slug}`
-        : `${service.config.template}:${service.config.version} · host interno: ${service.slug}`;
+        ? [service.config.image, `host interno: ${service.slug}`]
+        : [`${service.config.template}:${service.config.version}`, `host interno: ${service.slug}`]
+  ).filter((parte): parte is string => !!parte);
+  const desplegarLabel = webSubida
+    ? hayCambiosSinDesplegar ? 'Publicar cambios' : 'Publicar'
+    : hayCambiosSinDesplegar ? 'Desplegar cambios' : 'Desplegar';
 
   return (
     <aside
@@ -407,7 +417,13 @@ export default function ServiceDrawer({
                   </span>
                 )}
               </div>
-              <p className="mt-0.5 truncate font-mono text-xs text-subtle">{subtitle}</p>
+              <p className="mt-0.5 flex min-w-0 gap-x-3 font-mono text-xs text-subtle">
+                {subtitle.map((parte, i) => (
+                  <span key={parte} className={i === 0 ? 'min-w-0 truncate' : 'shrink-0 whitespace-nowrap'}>
+                    {parte}
+                  </span>
+                ))}
+              </p>
             </div>
           </div>
           {!fullscreen && (
@@ -434,13 +450,20 @@ export default function ServiceDrawer({
         </div>
 
         <div className="mt-3.5 flex flex-wrap items-center gap-2">
+          {/*
+            Los cambios guardados y sin desplegar los dice este mismo botón. Antes
+            había además un recuadro debajo, con su propio botón: en el móvil
+            ocupaba media pantalla y, al aparecer, empujaba hacia abajo lo que se
+            estaba editando.
+          */}
           <Button
             size="sm"
             className={cx(fullscreen && 'h-11 flex-1')}
             onClick={() => deploy.mutate(undefined)}
             loading={deploy.isPending}
+            title={hayCambiosSinDesplegar ? 'Hay cambios guardados (variables o ajustes) que se aplican al desplegar' : undefined}
           >
-            <Rocket size={13} /> {webSubida ? 'Publicar' : 'Desplegar'}
+            <Rocket size={13} aria-hidden /> {desplegarLabel}
           </Button>
           {service.type === 'git' && (
             <Button
@@ -534,7 +557,7 @@ export default function ServiceDrawer({
             <Square size={13} className="shrink-0 text-subtle" aria-hidden />
             <span className="min-w-0 leading-snug">
               <span className="font-semibold text-txt">Detenido</span>
-              {service.stopped_at ? ` desde el panel ${timeAgo(service.stopped_at)}` : status.detail ? ` · ${status.detail}` : ''}.
+              {service.stopped_at ? ` desde el panel ${timeAgo(service.stopped_at)}` : status.detail ? `: ${status.detail}` : ''}.
               {' '}No atenderá peticiones hasta que se inicie.
             </span>
           </div>
@@ -544,7 +567,7 @@ export default function ServiceDrawer({
             <AlertTriangle size={13} className="shrink-0 text-err" aria-hidden />
             <span className="min-w-0 flex-1 leading-snug">
               <span className="font-semibold text-err">Caído</span>
-              {status.detail ? ` · ${status.detail}` : ''}. El error suele encontrarse al final del registro.
+              {status.detail ? `: ${status.detail}` : ''}. El error suele encontrarse al final del registro.
             </span>
             <button
               type="button"
@@ -553,29 +576,6 @@ export default function ServiceDrawer({
             >
               <ScrollText size={12} aria-hidden /> Ver registro
             </button>
-          </div>
-        )}
-
-        {hayCambiosSinDesplegar && (
-          <div className="tab-in mt-3.5 flex flex-col gap-2.5 rounded-xl border border-acc/35 bg-acc/[.09] p-3 text-xs sm:flex-row sm:items-center sm:gap-3 shadow-sm">
-            <span className="flex min-w-0 flex-1 items-center gap-2.5">
-              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-acc/20 text-acc">
-                <Rocket size={14} />
-              </span>
-              <span className="text-sub leading-snug">
-                <span className="font-semibold text-txt">Cambios sin desplegar.</span> Hay cambios guardados (variables o ajustes) que se
-                aplicarán en el próximo despliegue.
-              </span>
-            </span>
-            <Button
-              size="sm"
-              variant="primary"
-              className="w-full shrink-0 sm:w-auto font-semibold shadow-md text-xs px-3"
-              onClick={() => deploy.mutate(undefined)}
-              loading={deploy.isPending}
-            >
-              Desplegar ahora
-            </Button>
           </div>
         )}
 
@@ -594,7 +594,7 @@ export default function ServiceDrawer({
         key={tab}
         className={cx(
           'relative min-h-0 flex-1 overscroll-contain',
-          tab === 'logs' ? 'overflow-hidden flex flex-col' : 'overflow-y-auto',
+          tab === 'logs' ? 'overflow-hidden flex flex-col' : 'overflow-y-auto scroll-pb-24',
           // A pantalla completa el panel llega hasta el borde inferior: la
           // última fila de cada pestaña quedaba debajo de la barra de gestos.
           fullscreen && 'pb-[env(safe-area-inset-bottom)]',
@@ -642,7 +642,6 @@ export default function ServiceDrawer({
                   setPendingRedeploy(true);
                   setIsTabDirty(false);
                 }}
-                onDeploy={() => deploy.mutate(undefined)}
                 onNeedsRedeploy={() => setPendingRedeploy(true)}
                 onDirtyChange={setIsTabDirty}
               />

@@ -1,3 +1,4 @@
+import { detectRuntimeIssues, toEvidence } from '../help/runtime';
 import { Diagnosis } from '../types';
 
 interface Rule {
@@ -286,26 +287,157 @@ const RULES: Rule[] = [
   },
 ];
 
+/**
+ * Fallos en los que el proceso llegó a arrancar: el porqué está en lo que
+ * escribió el contenedor antes de morir, no en el mensaje de Skyway, que solo
+ * sabe que murió. Sin mirar esas líneas, el diagnóstico decía «suele deberse a
+ * una variable que falta» con la variable exacta escrita tres líneas más arriba.
+ */
+const FALLOS_DE_ARRANQUE = new Set(['container-died', 'healthcheck-failed', 'exited-clean', 'unknown']);
+
+/**
+ * Errores de arranque de imágenes conocidas. Son seguros —el mensaje lo
+ * escribe el entrypoint oficial, siempre igual— y por eso mandan sobre la
+ * regla general aunque esta fuera la de la sonda de salud.
+ */
+interface ReglaContenedor {
+  id: string;
+  test: RegExp;
+  title: string;
+  cause: string;
+  fix: string;
+}
+
+const NOTA_TIPO_BASE =
+  'Un servicio creado desde un repositorio o una imagen no recibe credenciales automáticas: solo las genera el tipo «Base de datos».';
+
+const REGLAS_CONTENEDOR: ReglaContenedor[] = [
+  {
+    id: 'postgres-sin-password',
+    test: /superuser password is not specified|must specify POSTGRES_PASSWORD/i,
+    title: 'PostgreSQL no arranca: falta la variable POSTGRES_PASSWORD',
+    cause:
+      'La imagen es un PostgreSQL con la base de datos sin inicializar, y la primera vez exige la contraseña del superusuario en ' +
+      `la variable POSTGRES_PASSWORD. El servicio no la tiene. ${NOTA_TIPO_BASE}`,
+    fix:
+      'Añade la variable POSTGRES_PASSWORD con una contraseña larga y vuelve a desplegar, y un volumen persistente en ' +
+      '/var/lib/postgresql para que los datos no se pierdan en cada despliegue. Si solo necesitas la base de datos, créala ' +
+      'como «Base de datos» → PostgreSQL: Skyway genera las credenciales, el volumen y las copias de seguridad.',
+  },
+  {
+    // MariaDB antes que MySQL: su entrypoint nombra MARIADB_ROOT_PASSWORD y,
+    // en las versiones antiguas, también las variables MYSQL_*.
+    id: 'mariadb-sin-password',
+    test: /specify one of MARIADB_ROOT_PASSWORD|MARIADB_ROOT_PASSWORD.*(?:not specified|need to specify)/i,
+    title: 'MariaDB no arranca: falta la variable MARIADB_ROOT_PASSWORD',
+    cause: `La imagen es un MariaDB sin inicializar y exige la contraseña de root en MARIADB_ROOT_PASSWORD. ${NOTA_TIPO_BASE}`,
+    fix:
+      'Añade la variable MARIADB_ROOT_PASSWORD con una contraseña larga, un volumen persistente en /var/lib/mysql y vuelve a desplegar. ' +
+      'Si solo necesitas la base de datos, créala como «Base de datos» → MySQL, que lo configura todo.',
+  },
+  {
+    id: 'mysql-sin-password',
+    test: /password option is not specified|MYSQL_ROOT_PASSWORD.*(?:not specified|need to specify)/i,
+    title: 'MySQL no arranca: falta la variable MYSQL_ROOT_PASSWORD',
+    cause: `La imagen es un MySQL sin inicializar y exige la contraseña de root en MYSQL_ROOT_PASSWORD. ${NOTA_TIPO_BASE}`,
+    fix:
+      'Añade la variable MYSQL_ROOT_PASSWORD con una contraseña larga, un volumen persistente en /var/lib/mysql y vuelve a desplegar. ' +
+      'Si solo necesitas la base de datos, créala como «Base de datos» → MySQL, que lo configura todo.',
+  },
+];
+
+/** Marca con la que `appendContainerTail` abre las líneas del contenedor fallido. */
+const MARCA_COLA = 'líneas del contenedor fallido —';
+
+/**
+ * Lo que escribió el contenedor antes de morir, tal y como lo copió el
+ * despliegue: el último bloque (un despliegue sin corte puede rescatar
+ * varios), sin sello de tiempo ni la sangría con que se registra.
+ */
+export function colaDelContenedor(logs: string): string[] {
+  const idx = logs.lastIndexOf(MARCA_COLA);
+  if (idx < 0) return [];
+  const desde = logs.indexOf('\n', idx);
+  if (desde < 0) return [];
+  const lineas: string[] = [];
+  for (const cruda of logs.slice(desde + 1).split('\n')) {
+    const sinSello = cruda.replace(/^\d{4}-\d{2}-\d{2}T\S+ /, '');
+    // Cada línea copiada lleva dos espacios delante: la primera sin ellos ya
+    // es Skyway otra vez («✖ Error: …»).
+    if (!sinSello.startsWith('  ')) break;
+    const linea = sinSello.slice(2);
+    if (linea.trim()) lineas.push(linea);
+  }
+  return lineas;
+}
+
+/** Palabras que delatan la línea de error cuando ninguna regla la reconoce. */
+const PARECE_ERROR = /\b(?:error|fatal|panic|exception|traceback|failed|failure|denied|refused|cannot|can't|unable|not found|invalid)\b/i;
+
+/**
+ * La línea que mejor resume el fallo: la última que parece un error y, sin
+ * ninguna, la última que escribió el proceso. Es lo que el usuario necesita
+ * ver aunque Skyway no sepa explicarlo.
+ */
+function lineaDelFallo(cola: string[]): string | null {
+  for (let i = cola.length - 1; i >= 0; i--) {
+    if (PARECE_ERROR.test(cola[i])) return toEvidence(cola[i]);
+  }
+  return cola.length > 0 ? toEvidence(cola[cola.length - 1]) : null;
+}
+
+/**
+ * Diagnóstico sacado de las líneas del contenedor. Una imagen conocida manda
+ * siempre; un hallazgo genérico de los logs de aplicación solo sustituye a la
+ * regla general cuando esta no aporta nada mejor (en la sonda de salud se
+ * conserva, porque el aviso del puerto que contiene suele ser la respuesta).
+ */
+function desdeElContenedor(base: Diagnosis, cola: string[]): Diagnosis {
+  if (cola.length === 0) return base;
+  for (const regla of REGLAS_CONTENEDOR) {
+    const linea = cola.find((l) => regla.test.test(l));
+    if (linea) return { id: regla.id, title: regla.title, cause: regla.cause, fix: regla.fix, evidence: toEvidence(linea) };
+  }
+  const hallazgo = detectRuntimeIssues(cola.join('\n'))[0];
+  if (!hallazgo) {
+    const evidencia = lineaDelFallo(cola);
+    return evidencia ? { ...base, evidence: evidencia } : base;
+  }
+  if (base.id === 'healthcheck-failed') {
+    return {
+      ...base,
+      fix: `En el registro del contenedor aparece: ${hallazgo.title.toLowerCase()}. ${hallazgo.fix} ${base.fix}`,
+      evidence: hallazgo.evidence,
+    };
+  }
+  return {
+    id: `app-${hallazgo.id}`,
+    title: hallazgo.title,
+    cause: `La imagen se construyó, pero la aplicación se detuvo al arrancar. ${hallazgo.cause}`,
+    fix: hallazgo.fix,
+    evidence: hallazgo.evidence,
+  };
+}
+
 export function diagnose(error: string | null, logs: string): Diagnosis | null {
   if (!error) return null;
   // Para decidir QUÉ falló basta la cola: el error está al final.
   const tail = logs.slice(-6000);
-  for (const rule of RULES) {
-    if (rule.test(error, tail)) {
-      // Para decidir QUÉ HACER hace falta el log entero. Las señales que afinan
-      // el remedio —con qué credencial se clonó, con qué constructor se
-      // construyó— se escriben al principio, y un build con mucha salida (pip,
-      // npm) las deja a decenas de miles de caracteres de la cola.
-      const fix = typeof rule.fix === 'function' ? rule.fix(error, logs) : rule.fix;
-      return { id: rule.id, title: rule.title, cause: rule.cause, fix };
-    }
-  }
-  return {
-    id: 'unknown',
-    title: 'Fallo de despliegue',
-    cause: 'No se ha podido identificar un patrón conocido en el error.',
-    fix: 'Revisa el registro completo del despliegue; si la aplicación llegó a arrancar, consulta también la pestaña «Logs» del servicio.',
-  };
+  const rule = RULES.find((r) => r.test(error, tail));
+  // Para decidir QUÉ HACER hace falta el log entero. Las señales que afinan
+  // el remedio —con qué credencial se clonó, con qué constructor se
+  // construyó— se escriben al principio, y un build con mucha salida (pip,
+  // npm) las deja a decenas de miles de caracteres de la cola.
+  const base: Diagnosis = rule
+    ? { id: rule.id, title: rule.title, cause: rule.cause, fix: typeof rule.fix === 'function' ? rule.fix(error, logs) : rule.fix }
+    : {
+        id: 'unknown',
+        title: 'Fallo de despliegue',
+        cause: 'No se ha podido identificar un patrón conocido en el error.',
+        fix: 'Revisa el registro completo del despliegue; si la aplicación llegó a arrancar, consulta también la pestaña «Logs» del servicio.',
+      };
+  if (!FALLOS_DE_ARRANQUE.has(base.id)) return base;
+  return desdeElContenedor(base, colaDelContenedor(logs));
 }
 
 /** Explica códigos de salida comunes de contenedores (para alertas de caída). */
