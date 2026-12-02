@@ -67,6 +67,12 @@ Si arreglas un fallo con una prueba que lo reproduce, mejor.
   completa, con terminología y ejemplos, está en
   **[docs/ESTILO-TEXTOS.md](docs/ESTILO-TEXTOS.md)**; se aplica a interfaz,
   errores, avisos, líneas de registro, FAQ y asistente.
+- **Sin muletillas de IA**: todo texto que lea una persona (también la
+  documentación de `docs/` y los mensajes de commit) pasa por la skill
+  **[anti-muletillas](.claude/skills/anti-muletillas/SKILL.md)**: nada de títulos
+  «X y por qué», contrastes «no es X, es Y», rayas, puntos medios, dos puntos
+  escenificados ni palabras de venta. Su detector:
+  `node .claude/skills/anti-muletillas/muletillas.mjs web/src server/src docs`.
 - **Estilo**: sigue el patrón del fichero que tocas (nombres, formato, altura de
   abstracción). TypeScript estricto; sin `any` salvo fronteras con Docker/HTTP.
 - **Rutas**: usa `requireAuth`/`requireSession`/`requireAdmin` + `assertProjectAccess`

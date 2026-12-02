@@ -405,7 +405,7 @@ export default function ProjectPage() {
         // Sin cierre automático: es lo que hay que retirar a mano y no se puede
         // leer en cinco segundos. El texto queda además en la auditoría.
         toast(
-          `Proyecto eliminado, pero no se ha podido retirar todo: ${avisos.join(' · ')} ${
+          `Proyecto eliminado, pero no se ha podido retirar todo. ${avisos.map((a) => a.replace(/\.$/, '')).join('. ')}. ${
             isAdmin
               ? 'Los avisos quedan en Seguridad → Auditoría; los volúmenes que no use ningún contenedor se eliminan en Ajustes → Datos sin proyecto.'
               : 'Avisa a la administración del servidor para que lo retire.'
@@ -614,7 +614,7 @@ export default function ProjectPage() {
                   variant="secondary"
                   size="sm"
                   onClick={() => setCambioOpen(true)}
-                  title="Pasar la web y el correo del proyecto a otro dominio sin perder nada"
+                  title="Pasar la web y el correo del proyecto a otro dominio"
                 >
                   <ArrowLeftRight size={13} /> Cambiar de dominio
                 </Button>
@@ -911,7 +911,7 @@ export default function ProjectPage() {
               </>
             ) : (
               <>
-                Abre un servicio para desplegar, ver el registro y editar variables · <kbd className="kbd">{CMD_K_LABEL}</kbd> para buscar
+                Abre un servicio para desplegar, ver el registro y editar variables. Pulsa <kbd className="kbd">{CMD_K_LABEL}</kbd> para buscar
               </>
             )}
           </p>

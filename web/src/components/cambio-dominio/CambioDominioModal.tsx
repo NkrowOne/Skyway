@@ -161,7 +161,7 @@ function Cabecera({ m }: { m: MigracionSkyway }) {
       </p>
       <span className="text-xs text-subtle">
         {ESTADO_CAMBIO_LABEL[m.estado]}
-        {m.soloWeb ? ' · Solo la web' : ''}
+        {m.soloWeb ? ' (solo la web)' : ''}
       </span>
     </div>
   );

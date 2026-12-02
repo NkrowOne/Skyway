@@ -110,7 +110,7 @@ export function reactivateWorkspaceIfCurrent(workspaceId: string): void {
       severity: 'warning',
       workspaceId,
       type: 'ws_cancelled_paid',
-      title: `Cuenta cancelada regularizada — ${ws.name}`,
+      title: `Cuenta cancelada regularizada: ${ws.name}`,
       message: 'Pago recibido, pero la cuenta estaba cancelada: requiere alta manual (emitir nuevas claves y reactivar las suscripciones).',
       dedupeKey: `ws:${workspaceId}:cancelled_paid:${nowMs}`,
     });
@@ -120,7 +120,7 @@ export function reactivateWorkspaceIfCurrent(workspaceId: string): void {
       severity: 'info',
       workspaceId,
       type: 'ws_reactivated',
-      title: `Servicio reactivado — ${ws.name}`,
+      title: `Servicio reactivado: ${ws.name}`,
       message: 'Pago regularizado: se reactivan las claves de IA y las suscripciones suspendidas.',
       dedupeKey: `ws:${workspaceId}:reactivated:${nowMs}`,
     });
@@ -150,7 +150,7 @@ function dunningForWorkspace(workspaceId: string, overdue: InvoiceRow[], graceDa
       severity: 'warning',
       workspaceId,
       type: 'ws_invoice_overdue',
-      title: `Factura vencida — ${ws.name}`,
+      title: `Factura vencida: ${ws.name}`,
       message: `${overdue.length} factura(s) vencida(s) por ${money}.`,
       explanation: `Recordatorio de pago. El servicio de IA se suspenderá a los ${graceDays} días de impago.`,
       dedupeKey: `ws:${workspaceId}:overdue`,
@@ -163,7 +163,7 @@ function dunningForWorkspace(workspaceId: string, overdue: InvoiceRow[], graceDa
       severity: 'critical',
       workspaceId,
       type: 'ws_ai_suspended',
-      title: `Servicio suspendido por impago — ${ws.name}`,
+      title: `Servicio suspendido por impago: ${ws.name}`,
       message: `Suspendidas las claves de IA y las suscripciones por impago (${money}, ${daysOverdue} días).`,
       explanation: `Se reactivará automáticamente al pagar. Cancelación a los ${cancelDays} días.`,
       dedupeKey: `ws:${workspaceId}:suspended`,
@@ -180,7 +180,7 @@ function dunningForWorkspace(workspaceId: string, overdue: InvoiceRow[], graceDa
       severity: 'critical',
       workspaceId,
       type: 'ws_cancelled',
-      title: `Cuenta cancelada por impago — ${ws.name}`,
+      title: `Cuenta cancelada por impago: ${ws.name}`,
       message: `Claves revocadas y suscripciones canceladas tras ${daysOverdue} días de impago (${money}).`,
       explanation: 'Las facturas emitidas se conservan por obligación fiscal; si procede, emite una rectificativa o dótala como incobrable.',
       dedupeKey: `ws:${workspaceId}:cancelled`,
@@ -267,7 +267,7 @@ export function billingCycleTick(now: Date): void {
         // borrador nuevo vuelve a incluirlos: no se pierde nada por el camino.
         if (previo) {
           deleteInvoice(previo.id);
-          auditSystem('invoice_draft_replaced', `${ws.name} · borrador parcial sustituido por la factura del ciclo cerrado`);
+          auditSystem('invoice_draft_replaced', `${ws.name}: borrador parcial sustituido por la factura del ciclo cerrado`);
         }
         const inv = generateCycleDraft(ws, cycle);
         if (!inv) {
@@ -280,7 +280,7 @@ export function billingCycleTick(now: Date): void {
         const money = `${inv.currency} ${(inv.total_cents / 100).toFixed(2)}`;
         if (auto.autoIssue) {
           const issued = issueInvoice(inv.id) ?? inv;
-          auditSystem('invoice_auto_issued', `${ws.name} · ${issued.number ?? issued.id} · ${money} (emitida automáticamente)`);
+          auditSystem('invoice_auto_issued', `${ws.name}: factura ${issued.number ?? issued.id} por ${money} (emitida automáticamente)`);
           // Envío al cliente, si está activado. Best-effort: el fallo se audita y
           // alerta dentro de sendInvoiceEmail, y nunca deshace la emisión. El
           // `.catch` cubre un rechazo inesperado (fuera de su try): sin él sería
@@ -296,13 +296,13 @@ export function billingCycleTick(now: Date): void {
             severity: 'info',
             workspaceId: ws.id,
             type: 'invoice_auto_issued',
-            title: `Factura emitida automáticamente — ${ws.name}`,
+            title: `Factura emitida automáticamente: ${ws.name}`,
             message: `Factura ${issued.number ?? issued.id} por ${money}.`,
-            explanation: 'Emisión automática activada: revísala en la cuenta y envía el enlace de pago si procede.',
+            explanation: 'La emisión automática está activada. Revisa la factura en la cuenta y envía el enlace de pago si procede.',
             dedupeKey: `ws:${ws.id}:auto_issued:${issued.id}`,
           });
         } else {
-          auditSystem('invoice_auto_generated', `${ws.name} · ${money} (borrador del ciclo)`);
+          auditSystem('invoice_auto_generated', `${ws.name}: borrador del ciclo por ${money}`);
         }
       }
     } catch (err: any) {

@@ -349,7 +349,7 @@ function AiGatewaySettings() {
             <Toggle checked={explainEnabled} onChange={setExplainEnabled} label="Explicar fallos de despliegue con IA" />
           </div>
           {explainEnabled && (
-            <Field label="Modelo para explicar fallos" hint="Vacío usa el modelo por defecto, gemini-4-hydrogen">
+            <Field label="Modelo para explicar fallos" hint="Si se deja vacío, se usa el modelo por defecto (gemini-4-hydrogen)">
               <input className="input font-mono" value={explainModel} onChange={(e) => setExplainModel(e.target.value)} placeholder="gemini-4-hydrogen" spellCheck={false} autoCapitalize="none" />
             </Field>
           )}
@@ -613,7 +613,7 @@ function PriceSyncBar({
                 Última comprobación {timeAgo(sync.lastAt)}
                 {last && last.ok && (
                   <>
-                    {' '}· fuente <span className="text-sub">{last.source}</span>
+                    {', fuente: '}<span className="text-sub">{last.source}</span>
                     {/* Sin salida a internet el coste viene del catálogo interno: su fecha dice cómo de viejo es. */}
                     {last.source === 'catálogo' && <> ({sync.catalogDate})</>}
                   </>
@@ -808,7 +808,7 @@ function CompanyProfile() {
           <Field label="Modo Verifactu" hint="Preparado, todavía no operativo">
             <select className="input" value={draft.sifMode} onChange={(e) => set({ sifMode: e.target.value as BillingProfile['sifMode'] })}>
               <option value="no_verifactu">No Verifactu (local)</option>
-              <option value="verifactu">Verifactu (AEAT) — pendiente de activar</option>
+              <option value="verifactu">Verifactu (AEAT), pendiente de activar</option>
             </select>
           </Field>
         </div>

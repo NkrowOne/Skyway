@@ -666,7 +666,7 @@ export default function Web() {
                   required={!proteccion}
                   autoComplete="new-password"
                 />
-                <span className="mw-suave mw-pequeno">{proteccion ? 'Vacío: se conserva la actual.' : 'Mínimo 8 caracteres.'}</span>
+                <span className="mw-suave mw-pequeno">{proteccion ? 'Si se deja vacío, se conserva la actual.' : 'Mínimo 8 caracteres.'}</span>
               </label>
               <div className="flex flex-wrap gap-3">
                 <Boton type="submit" disabled={!usuario.trim()}>

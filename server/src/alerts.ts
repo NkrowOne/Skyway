@@ -13,7 +13,7 @@ function registrarFalloEnvio(canal: string, contexto: string, motivo: string): v
   const ahora = Date.now();
   if (ahora - (ultimoFalloAuditado.get(canal) ?? 0) < AUDITAR_FALLO_CADA_MS) return;
   ultimoFalloAuditado.set(canal, ahora);
-  auditSystem('alert_dispatch_failed', `${canal}: ${motivo} — ${contexto}`.slice(0, 300));
+  auditSystem('alert_dispatch_failed', `${canal}: ${motivo} (alerta ${contexto})`.slice(0, 300));
 }
 
 /**
@@ -24,7 +24,7 @@ function registrarFalloEnvio(canal: string, contexto: string, motivo: string): v
  * (las alertas ya llegan deduplicadas, así que no hay avalancha de entradas).
  */
 function enviarACanales(alerta: OutgoingAlert): void {
-  const contexto = `«${alerta.title}»${alerta.project ? ` · ${alerta.project}` : ''}`;
+  const contexto = `«${alerta.title}»${alerta.project ? ` del proyecto «${alerta.project}»` : ''}`;
   dispatchToChannelsDetailed(alerta)
     .then((fallos) => {
       for (const f of fallos) registrarFalloEnvio(f.channel, contexto, f.error);

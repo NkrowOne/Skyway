@@ -636,7 +636,7 @@ const WORDPRESS: StackDef = {
   defaultPrefix: 'wordpress',
   notes: [
     'La base de datos es un servicio de Skyway: tiene copias de seguridad y consola de datos.',
-    'Los ficheros de WordPress (temas, plugins, subidas) viven en un volumen propio.',
+    'Los ficheros de WordPress (temas, plugins, subidas) se guardan en un volumen propio.',
   ],
   makeSecrets: () => ({}),
   secretsService: 'app',

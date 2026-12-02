@@ -46,7 +46,7 @@ export function acquireBuildSlot(opts: { onWait?: (abandon: () => void) => void 
       // Ya no está en la cola: le dieron la plaza (o ya desistió). Nada que deshacer.
       if (idx < 0) return;
       waiters.splice(idx, 1);
-      reject(new Error('Despliegue cancelado mientras esperaba hueco de build'));
+      reject(new Error('Despliegue cancelado mientras esperaba turno en la cola de compilación'));
     });
   });
 }

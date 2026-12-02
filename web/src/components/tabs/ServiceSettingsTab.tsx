@@ -181,7 +181,7 @@ function EstadoAutoDeploy({ status }: { status: AutoDeployStatus }) {
   return (
     <p className="mt-2 text-xs text-subtle">
       {status.okAt
-        ? `Última comprobación ${timeAgo(status.okAt)}${status.lastSeenSha ? ` · último commit ${status.lastSeenSha.slice(0, 7)}` : ''}.`
+        ? `Última comprobación ${timeAgo(status.okAt)}${status.lastSeenSha ? `, último commit ${status.lastSeenSha.slice(0, 7)}` : ''}.`
         : 'Pendiente de la primera comprobación.'}
     </p>
   );
@@ -392,7 +392,7 @@ export default function ServiceSettingsTab({
       if (avisos.length > 0) {
         // Sin cierre automático; el texto queda además en la auditoría.
         toast(
-          `Servicio eliminado, pero no se ha podido retirar todo: ${avisos.join(' · ')} ${
+          `Servicio eliminado, pero no se ha podido retirar todo: ${avisos.map((a) => (/[.!?]$/.test(a) ? a : `${a}.`)).join(' ')} ${
             isAdmin
               ? 'Los avisos quedan en Seguridad → Auditoría; los volúmenes que no use ningún contenedor se eliminan en Ajustes → Datos sin proyecto.'
               : 'Avisa a la administración del servidor para que lo retire.'
@@ -623,7 +623,7 @@ export default function ServiceSettingsTab({
               <span className="text-sm">
                 <span className="font-medium">Desplegar automáticamente al hacer push a <span className="font-mono">{form.branch}</span></span>
                 <span className="mt-1 block text-xs leading-relaxed text-subtle">
-                  Al instante con la GitHub App; si no, la rama se comprueba cada{' '}
+                  Con la GitHub App, GitHub envía cada push por webhook; si no, la rama se comprueba cada{' '}
                   {autoDeploy && autoDeploy.pollSeconds !== 60 ? `${autoDeploy.pollSeconds} segundos` : 'minuto'}. Si está desactivado,
                   ningún push inicia un despliegue.
                 </span>
@@ -633,7 +633,7 @@ export default function ServiceSettingsTab({
 
             {webhook?.coveredByApp ? (
               <p className="mt-2.5 text-xs leading-relaxed text-subtle">
-                Este repositorio ya recibe los push al instante por la GitHub App: no hace falta configurar un webhook en el
+                La GitHub App ya envía por webhook cada push de este repositorio: no hace falta configurar otro webhook en el
                 repositorio (con los dos, cada push llegaría dos veces).
               </p>
             ) : (
@@ -905,8 +905,8 @@ export default function ServiceSettingsTab({
           title="Despliegue y parada"
           description={
             isDb
-              ? 'Cómo se detiene la base de datos al desplegar, detener o reiniciar'
-              : 'Cómo se sustituye la versión en marcha y cómo se detiene cada copia'
+              ? 'Parada de la base de datos al desplegar, detener o reiniciar'
+              : 'Sustitución de la versión en marcha y parada de cada copia'
           }
         >
           <div className="flex flex-col gap-3">
@@ -919,7 +919,7 @@ export default function ServiceSettingsTab({
                     : form.deployStrategy === 'auto'
                       ? `${ESTRATEGIA[efectiva].descripcion} ${
                           botSinDominio
-                            ? `Se aplica porque el repositorio usa una biblioteca de bots de Telegram o Discord (${bibliotecasBot.join(', ')}) y el servicio no tiene dominio: dos copias del bot a la vez se pisan.${
+                            ? `Se aplica porque el repositorio usa una biblioteca de bots de Telegram o Discord (${bibliotecasBot.join(', ')}) y el servicio no tiene dominio: dos copias a la vez entran en conflicto.${
                                 conHealthcheck || deploy?.calledByOthers
                                   ? ' Mientras se detiene la versión anterior y arranca la nueva, su healthcheck y las llamadas de otros servicios no reciben respuesta. Si el bot recibe webhooks a través de otro servicio, elige «Sin corte».'
                                   : ''
@@ -943,7 +943,7 @@ export default function ServiceSettingsTab({
                   disabled={conEstado}
                   onChange={(e) => set('deployStrategy', e.target.value as FormState['deployStrategy'])}
                 >
-                  <option value="auto">Automático (recomendado) — ahora: {ESTRATEGIA[automatica].nombre}</option>
+                  <option value="auto">Automático (recomendado), ahora «{ESTRATEGIA[automatica].nombre}»</option>
                   <option value="recreate">{ESTRATEGIA.recreate.nombre}</option>
                   <option value="overlap">{ESTRATEGIA.overlap.nombre}</option>
                 </select>

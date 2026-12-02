@@ -397,7 +397,7 @@ export default function MailModal({
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-sub">
           <span className="min-w-0">
             Cliente de correo <span className="font-semibold text-txt">{summary.client.name}</span>
-            {summary.plan && <> · plan {summary.plan.name}</>}
+            {summary.plan && <> (plan {summary.plan.name})</>}
           </span>
           <span className="tnum flex flex-wrap items-center gap-1.5">
             <Chip size="sm">
@@ -586,7 +586,7 @@ export default function MailModal({
         title="Desactivar el webmail automático"
         message={`Las direcciones de webmail que Mailway creó automáticamente para ${
           cuentaCompartida ? `la cuenta «${cuentaCompartida}» (todos sus proyectos)` : 'este proyecto'
-        } dejarán de funcionar y los titulares de los buzones volverán a utilizar el webmail general. También se eliminarán los registros DNS que Mailway creó para ellas. Si vuelves a activarlo, se crearán de nuevo. Los webmail configurados a mano se conservan.`}
+        } dejarán de funcionar y los titulares de los buzones volverán a utilizar el webmail general. También se eliminarán los registros DNS que Mailway creó para ellas. Si vuelves a activarlo, se crearán de nuevo. Los webmail configurados manualmente se conservan.`}
         confirmLabel="Desactivar"
       />
 
@@ -745,7 +745,7 @@ function ActivateForm({
     ...(isAdmin ? [{ key: 'existing' as const, label: 'Vincular cliente existente' }] : []),
   ];
   const planLabel = (p: MailOptions['plans'][number]) =>
-    `${p.name} · ${p.maxDomains} dominio(s), ${p.maxMailboxes} buzones de ${fmtBytes(p.mailboxQuotaMb * 1024 * 1024)}`;
+    `${p.name}: ${p.maxDomains} dominio(s), ${p.maxMailboxes} buzones de ${fmtBytes(p.mailboxQuotaMb * 1024 * 1024)}`;
 
   const dominiosSugeridos =
     suggestedDomains.length > 0 ? (
@@ -1325,7 +1325,7 @@ function DomainCard({
             {domain.dns.requiredTotal > 0
               ? `${domain.dns.requiredOk}/${domain.dns.requiredTotal} registros obligatorios correctos`
               : 'Pendiente de comprobar los registros DNS'}
-            {domain.lastCheckedAt ? ` · comprobado ${fmtDateTime(domain.lastCheckedAt)}` : ''}
+            {domain.lastCheckedAt ? ` (comprobado el ${fmtDateTime(domain.lastCheckedAt)})` : ''}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
@@ -1653,7 +1653,7 @@ function WebmailSection({
       {webmail.detail && (
         <p className="text-sub">
           {webmail.detail}
-          {webmail.lastCheckedAt ? <span className="text-subtle"> · comprobado {fmtDateTime(webmail.lastCheckedAt)}</span> : null}
+          {webmail.lastCheckedAt ? <span className="text-subtle"> (comprobado el {fmtDateTime(webmail.lastCheckedAt)})</span> : null}
         </p>
       )}
       {conflict && <p className="text-warn">{conflict}</p>}
@@ -1803,7 +1803,7 @@ function CloudflareDialog({
     : 0;
 
   return (
-    <Modal open onClose={onClose} title={`Cloudflare · ${domain.domain}`} wide>
+    <Modal open onClose={onClose} title={`Configurar en Cloudflare: ${domain.domain}`} wide>
       {plan.isLoading ? (
         <div className="flex flex-col gap-2" aria-busy>
           <Skeleton className="h-5 w-1/2" />
@@ -1820,7 +1820,7 @@ function CloudflareDialog({
             <ul className="space-y-1 rounded-lg border border-line bg-bg px-3 py-2 text-xs">
               {result.applied.map((a, i) => (
                 <li key={`${a.type}-${a.name}-${i}`} className="break-all font-mono text-sub">
-                  {a.action === 'create' ? 'Creado' : a.action === 'replace' ? 'Reemplazado' : 'Actualizado'} · {a.type} {a.name}
+                  {a.action === 'create' ? 'Creado' : a.action === 'replace' ? 'Reemplazado' : 'Actualizado'}: {a.type} {a.name}
                 </li>
               ))}
             </ul>
@@ -1860,7 +1860,7 @@ function CloudflareDialog({
         <div className="flex flex-col gap-3">
           <p className="text-xs text-sub">
             Zona <span className="font-mono text-txt">{p.zone?.name ?? domain.domain}</span>
-            {p.account ? ` · cuenta «${p.account.label}»` : ''}. Revisa los cambios antes de aplicarlos.
+            {p.account ? ` (cuenta «${p.account.label}»)` : ''}. Revisa los cambios antes de aplicarlos.
           </p>
           <div className="flex flex-wrap gap-1.5">
             {(['create', 'update', 'keep', 'conflict'] as const).map((k) => (
@@ -2682,19 +2682,19 @@ function ConnectTab({
               {i < names.length - 1 ? ', ' : '.'}
             </span>
           ))}{' '}
-          Las que ya tienen un valor puesto a mano no se modifican; el resto de variables se conservan.
+          Las que ya tienen un valor definido manualmente no se modifican; el resto de variables se conservan.
         </p>
         {kept.length > 0 && (
           <p className="mt-1.5">
             Se conservan sin cambios: <span className="font-mono text-txt">{kept.join(', ')}</span>.
             {preview.data && !preview.data.secretPlaced && (
-              <span className="text-warn"> La credencial no cabe en ninguna variable: elimina o vacía la que tiene un valor puesto a mano.</span>
+              <span className="text-warn"> La credencial no cabe en ninguna variable: elimina o vacía la que tiene un valor definido manualmente.</span>
             )}
           </p>
         )}
         {conflicts.length > 0 && (
           <p className="mt-1.5 text-warn">
-            <span className="font-mono">{conflicts.join(', ')}</span> {conflicts.length === 1 ? 'tiene' : 'tienen'} un valor puesto a mano
+            <span className="font-mono">{conflicts.join(', ')}</span> {conflicts.length === 1 ? 'tiene' : 'tienen'} un valor definido manualmente
             distinto del de Mailway: con la credencial de Mailway, el servicio se conectaría a otro servidor. Elimina o vacía{' '}
             {conflicts.length === 1 ? 'esa variable' : 'esas variables'} en la pestaña «Variables» del servicio para conectar el correo.
           </p>
@@ -2770,7 +2770,7 @@ function ConnectTab({
           </p>
           {result.kept.length > 0 && (
             <p className="mt-1">
-              No se han modificado, porque tienen un valor puesto a mano: <span className="font-mono text-txt">{result.kept.join(', ')}</span>.
+              No se han modificado, porque tienen un valor definido manualmente: <span className="font-mono text-txt">{result.kept.join(', ')}</span>.
             </p>
           )}
           {result.revoked > 0 && result.needsRedeploy ? (
@@ -2816,8 +2816,8 @@ function ConnectTab({
             <KeyRound size={13} /> Credenciales de envío vigentes
           </p>
           <p className="mt-0.5 text-xs text-subtle">
-            Contraseñas de aplicación y claves de API del cliente de correo. Revoca las que ya no se utilicen: dejan de funcionar al
-            instante.
+            Contraseñas de aplicación y claves de API del cliente de correo. Revoca las que ya no se utilicen: dejan de funcionar de
+            inmediato.
           </p>
           <div className="mt-2 rounded-lg border border-line">
             {appPasswords.map((a) => (
@@ -2837,7 +2837,7 @@ function ConnectTab({
                 key={k.id}
                 kind="API"
                 name={k.name}
-                detail={`${k.prefix}… · ${k.senderEmail}${k.lastUsedAt ? ` · último uso ${fmtDateTime(k.lastUsedAt)}` : ''}`}
+                detail={`${k.prefix}…; ${k.senderEmail}${k.lastUsedAt ? `; último uso ${fmtDateTime(k.lastUsedAt)}` : ''}`}
                 createdAt={k.createdAt}
                 canManage={view.canManage}
                 onRevoke={() => onRevoke({ kind: 'key', item: k })}
@@ -2882,7 +2882,7 @@ function CredentialRow({
         </p>
         <p className="mt-0.5 break-all text-xs text-subtle">
           {detail}
-          {createdAt ? ` · creada ${fmtDateTime(createdAt)}` : ''}
+          {createdAt ? `; creada ${fmtDateTime(createdAt)}` : ''}
         </p>
       </div>
       {canManage && (

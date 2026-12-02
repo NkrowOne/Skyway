@@ -11,7 +11,7 @@ import { Button, Chip, useToast } from './ui';
 function statusChip(status: PlanStatus, privileged: boolean, canApprove: boolean): { label: string; tone: Tone } {
   if (status === 'apply') return privileged && !canApprove ? { label: 'Requiere aprobación', tone: 'warn' } : { label: 'Se aplicará', tone: 'info' };
   if (status === 'done') return { label: 'Aplicada', tone: 'ok' };
-  if (status === 'manual') return { label: 'Puesta a mano', tone: 'neutral' };
+  if (status === 'manual') return { label: 'Definida manualmente', tone: 'neutral' };
   return { label: 'Pendiente', tone: 'warn' };
 }
 
@@ -242,7 +242,7 @@ export function IntegrationsPanel({ serviceId, dirty }: { serviceId: string; dir
         <p className={cx('flex items-center gap-1.5 text-xs font-semibold', pendientes ? 'text-warn' : 'text-txt')}>
           <PackageCheck size={14} aria-hidden />
           {pendientes ? 'Cambios pendientes de aprobar' : 'Integraciones'}
-          <span className="font-normal text-subtle">· según {plan.manifestFile}</span>
+          <span className="font-normal text-subtle">(según {plan.manifestFile})</span>
         </p>
         {porAplicar && (
           <Button

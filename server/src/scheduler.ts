@@ -40,16 +40,16 @@ function systemBackupTick(now: Date): void {
   try {
     const entry = createSystemBackup();
     pruneSystemBackups();
-    auditSystem('system_backup_created', `${entry.file} (programado diario)`);
+    auditSystem('system_backup_created', `${entry.file} (programada, diaria)`);
     resolveAlertsByDedupe(SYSTEM_BACKUP_DEDUPE);
   } catch (err: any) {
     fireAlert({
       severity: 'warning',
       type: 'system_backup_failed',
-      title: 'Backup del panel fallido',
-      message: `El backup diario de la base de datos de Skyway falló: ${(err?.message || err).toString().slice(0, 300)}`,
+      title: 'Copia de seguridad del panel fallida',
+      message: `La copia de seguridad diaria de la base de datos de Skyway ha fallado: ${(err?.message || err).toString().slice(0, 300)}`,
       explanation:
-        'Sin esta copia de seguridad, una avería del disco supondría la pérdida de usuarios, proyectos y configuración. Causa habitual: disco lleno. Puedes ejecutarla manualmente desde Ajustes → Copia de seguridad del panel.',
+        'Sin esta copia de seguridad, una avería del disco supondría la pérdida de usuarios, proyectos y configuración. La causa habitual es un disco lleno. Puedes ejecutarla manualmente desde Ajustes → Copia de seguridad del panel.',
       dedupeKey: SYSTEM_BACKUP_DEDUPE,
     });
   }
@@ -106,7 +106,7 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
           BACKUP_DEADLINE_MS,
           'El volcado no ha terminado en 12 minutos y se ha dado por fallido',
         );
-        auditSystem('backup_created', `${service.name}: ${entry.file} (programado ${schedule})`);
+        auditSystem('backup_created', `${service.name}: ${entry.file} (programada, ${schedule === 'daily' ? 'diaria' : 'semanal'})`);
         resolveServiceAlerts(service.id, 'backup_failed', false);
 
         const retention = cfg.backupRetention && cfg.backupRetention > 0 ? cfg.backupRetention : 7;
@@ -119,8 +119,8 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
           severity: 'warning',
           type: 'backup_failed',
           serviceId: service.id,
-          title: `Backup programado fallido: ${service.name}`,
-          message: `El backup ${schedule === 'daily' ? 'diario' : 'semanal'} de "${service.name}" (${project.name}) falló: ${(err?.message || err).toString().slice(0, 300)}`,
+          title: `Copia de seguridad programada fallida: ${service.name}`,
+          message: `La copia de seguridad ${schedule === 'daily' ? 'diaria' : 'semanal'} de "${service.name}" (${project.name}) ha fallado: ${(err?.message || err).toString().slice(0, 300)}`,
           explanation:
             'Se reintentará en el próximo ciclo (cada 10 min). Causas habituales: la base de datos no está en ejecución o el disco está lleno. Puedes crear una copia manual desde la pestaña «Backups» para ver el error completo.',
           dedupe: true,

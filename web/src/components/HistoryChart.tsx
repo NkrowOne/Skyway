@@ -297,7 +297,7 @@ function HistoryChartImpl({
               {hoverValid ? (
                 <>
                   <span className="tnum font-semibold">{format(hoveredNode.avg!)}</span>
-                  <span className="tnum text-subtle"> · pico {format(hoveredNode.max ?? 0)}</span>
+                  <span className="tnum text-subtle"> (pico {format(hoveredNode.max ?? 0)})</span>
                 </>
               ) : (
                 <span className="text-subtle">sin datos</span>

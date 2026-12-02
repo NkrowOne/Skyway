@@ -312,7 +312,7 @@ export default function FilesTab({ serviceId }: { serviceId: string }) {
       )}
 
       <p className="text-xs leading-relaxed text-subtle">
-        Subidas hasta 100 MB · descargas hasta 50 MB. Cada cambio queda en el registro de actividad.
+        Subidas de hasta 100 MB y descargas de hasta 50 MB. Cada cambio queda en el registro de actividad.
       </p>
 
       {/* Un diálogo propio y no window.prompt: este no se puede estilar, en

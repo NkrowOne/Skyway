@@ -29,14 +29,14 @@ function AjusteMarca({ veredicto }: { veredicto: NonNullable<WorkspaceListItem['
   if (veredicto === 'ampliar') {
     return (
       <Chip size="sm" tone="warn" dot title="Su pico de consumo de los últimos 30 días está cerca de la cuota">
-        Se queda corto
+        Cerca de la cuota
       </Chip>
     );
   }
   if (veredicto === 'reducir') {
     return (
       <Chip size="sm" tone="neutral" dot title="Su pico de consumo de los últimos 30 días está muy por debajo de la cuota">
-        Le sobra cuota
+        Muy por debajo de la cuota
       </Chip>
     );
   }

@@ -2634,9 +2634,9 @@ export async function mailwayRoutes(app: FastifyInstance): Promise<void> {
           id: service.id,
           detail:
             `${service.name} ← ${mailbox.email} (${body.mode === 'smtp' ? 'SMTP' : 'API'}): ${keys.join(', ')}` +
-            `${kept.length ? ` · sin tocar (puestas a mano): ${kept.join(', ')}` : ''}` +
-            `${revoked ? ` · ${revoked} credencial(es) anterior(es) revocada(s)` : ''}` +
-            `${body.redeploy ? (imagen ? ' · despliegue iniciado con la versión en marcha' : ' · despliegue iniciado') : ''}`,
+            `${kept.length ? `; conservadas (definidas manualmente): ${kept.join(', ')}` : ''}` +
+            `${revoked ? `; ${revoked} credencial(es) anterior(es) revocada(s)` : ''}` +
+            `${body.redeploy ? (imagen ? '; despliegue iniciado con la versión en marcha' : '; despliegue iniciado') : ''}`,
         });
         // `rebuild`: había otros cambios sin desplegar, y «Desplegar ahora»
         // (`/mail/redeploy`) tiene que compilar en vez de volver a desplegar la

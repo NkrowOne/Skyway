@@ -132,7 +132,7 @@ export default function AccountPage() {
       <div className="mb-2">
         <h1 className="text-2xl font-semibold">Mi perfil</h1>
         <p className="mt-1.5 text-sm text-sub">
-          {me.data?.user?.email} · {me.data?.user?.role === 'admin' ? 'administrador' : 'miembro'}
+          {me.data?.user?.email}, {me.data?.user?.role === 'admin' ? 'administrador' : 'miembro'}
         </p>
       </div>
 
@@ -173,8 +173,8 @@ export default function AccountPage() {
                 <div className="min-w-0">
                   <p className="truncate text-sm font-medium">{p.name}</p>
                   <p className="mt-px text-xs text-subtle">
-                    dominio <span className="font-mono">{p.rp_id}</span> · creada {timeAgo(p.created_at)}
-                    {p.last_used_at ? ` · último uso ${timeAgo(p.last_used_at)}` : ' · sin usar'}
+                    dominio <span className="font-mono">{p.rp_id}</span>, creada {timeAgo(p.created_at)}
+                    {p.last_used_at ? `, último uso ${timeAgo(p.last_used_at)}` : ', sin usar'}
                   </p>
                 </div>
                 <button
@@ -226,9 +226,9 @@ export default function AccountPage() {
                 <div className="min-w-0">
                   <p className="truncate text-sm font-medium">{t.name}</p>
                   <p className="mt-px text-xs text-subtle">
-                    <span className="font-mono">{t.prefix}…</span> · creado {timeAgo(t.created_at)}
-                    {t.last_used_at ? ` · último uso ${timeAgo(t.last_used_at)}` : ' · sin usar'}
-                    {t.expires_at ? ` · caduca el ${fmtDate(t.expires_at)}` : ''}
+                    <span className="font-mono">{t.prefix}…</span>, creado {timeAgo(t.created_at)}
+                    {t.last_used_at ? `, último uso ${timeAgo(t.last_used_at)}` : ', sin usar'}
+                    {t.expires_at ? `, caduca el ${fmtDate(t.expires_at)}` : ''}
                   </p>
                 </div>
                 <button
@@ -244,7 +244,7 @@ export default function AccountPage() {
           </div>
         )}
         <p className="mt-3 text-xs text-subtle">
-          Uso: <span className="font-mono">Authorization: Bearer sky_…</span> en las peticiones a la API REST. El token completo solo se
+          Incluye la cabecera <span className="font-mono">Authorization: Bearer sky_…</span> en las peticiones a la API REST. El token completo solo se
           muestra al crearlo.
         </p>
       </Section>

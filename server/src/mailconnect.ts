@@ -321,7 +321,7 @@ export interface MailConnectNames {
 export function partialConnectionMessage(conflicts: string[]): string {
   const una = conflicts.length === 1;
   return (
-    `${conflicts.join(', ')} ${una ? 'tiene' : 'tienen'} un valor puesto a mano distinto del de Mailway: escribir solo la credencial ` +
+    `${conflicts.join(', ')} ${una ? 'tiene' : 'tienen'} un valor definido manualmente distinto del de Mailway: escribir solo la credencial ` +
     'dejaría el servicio conectado a medias, con la credencial de Mailway y el servidor, el puerto o el usuario de otro proveedor. ' +
     `${una ? 'Elimínala o vacíala' : 'Elimínalas o vacíalas'} en la pestaña «Variables» del servicio si quieres que ${una ? 'la gestione' : 'las gestione'} Skyway.`
   );
@@ -539,7 +539,7 @@ export async function connectServiceMail(opts: {
     const secretas = names.kept.length > 0 ? names.kept.join(', ') : 'las variables de la credencial';
     throw httpError(
       409,
-      `No se ha conectado el correo: ${secretas} ${names.kept.length === 1 ? 'tiene' : 'tienen'} un valor puesto a mano y Skyway no lo sobrescribe. ` +
+      `No se ha conectado el correo: ${secretas} ${names.kept.length === 1 ? 'tiene' : 'tienen'} un valor definido manualmente y Skyway no lo sobrescribe. ` +
         'Elimínala o vacíala en la pestaña «Variables» del servicio si quieres que la gestione Skyway.',
     );
   }

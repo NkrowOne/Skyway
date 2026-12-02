@@ -547,7 +547,7 @@ export default function SettingsPage() {
         icon={<Cloud size={15} />}
         iconClass="text-warn"
         title="Cloudflare (DNS automático)"
-        description="Token de Cloudflare del administrador. Con él, los dominios nuevos que des de alta en los servicios —también en proyectos de clientes— se configuran solos en tu Cloudflare, sin modificar registros existentes. Las acciones de los clientes nunca lo usan. Esta sección se guarda con su propio botón."
+        description="Token de Cloudflare del administrador. Con él, los dominios nuevos que des de alta en los servicios (también en proyectos de clientes) se configuran automáticamente en tu Cloudflare, sin modificar registros existentes. Las acciones de los clientes nunca lo usan. Esta sección se guarda con su propio botón."
       >
         <CloudflareSettings />
       </SettingsSection>
@@ -557,7 +557,7 @@ export default function SettingsPage() {
         icon={<ModuleLogo kind="github" size={15} />}
         iconClass="text-txt"
         title="GitHub"
-        description="Método recomendado: se instala una vez por cuenta y no caduca."
+        description="Se recomienda conectar la GitHub App, que se instala una vez por cuenta y no caduca."
       >
         <GithubAppPanel />
       </SettingsSection>
@@ -612,7 +612,7 @@ export default function SettingsPage() {
                 {githubTest.ok ? (
                   <>
                     Conectado como <span className="font-semibold">@{githubTest.login}</span>
-                    {githubTest.name ? ` (${githubTest.name})` : ''} ·{' '}
+                    {githubTest.name ? ` (${githubTest.name})` : ''};{' '}
                     {githubTest.tokenType === 'fine-grained'
                       ? 'token fine-grained'
                       : githubTest.scopes.length
@@ -681,13 +681,13 @@ export default function SettingsPage() {
                       <div className="min-w-0 flex-1">
                         <p className="truncate">
                           <span className="font-medium">{c.project_name}</span>
-                          {c.project_client ? <span className="text-subtle"> · {c.project_client}</span> : ''}
+                          {c.project_client ? <span className="text-subtle"> ({c.project_client})</span> : ''}
                           <span className="text-sub">, {c.name} </span>
                           <span className="font-mono text-xs text-sub">@{c.gh_login}</span>
                         </p>
                         <p className="mt-px truncate text-xs text-subtle">
-                          conectado por {c.created_by} · {timeAgo(c.created_at)}
-                          {c.last_used_at ? ` · último despliegue ${timeAgo(c.last_used_at)}` : ' · sin usar'}
+                          conectado por {c.created_by} {timeAgo(c.created_at)}
+                          {c.last_used_at ? `, último despliegue ${timeAgo(c.last_used_at)}` : ', sin usar'}
                         </p>
                       </div>
                       <button
@@ -1005,7 +1005,7 @@ export default function SettingsPage() {
           {dirty ? (
             <span className="flex items-center gap-1.5 text-xs text-warn">
               <span className="pulse-soft h-1.5 w-1.5 rounded-full bg-current" />
-              Cambios sin guardar · se aplican al guardar
+              Cambios sin guardar (no se aplican hasta guardarlos)
             </span>
           ) : (
             <span className="text-xs text-subtle">Sin cambios</span>

@@ -269,25 +269,25 @@ export async function webhookRoutes(app: FastifyInstance): Promise<void> {
           // silencio: el dinero ya está en Stripe y alguien tiene que actuar.
           switch (outcome.result) {
             case 'pagada':
-              auditSystem('invoice_paid_stripe', `${outcome.invoice.number ?? outcome.invoice.id} · ${sessionId}`);
+              auditSystem('invoice_paid_stripe', `${outcome.invoice.number ?? outcome.invoice.id} (sesión ${sessionId})`);
               break;
             case 'ya_pagada':
               break; // reenvío del mismo evento: idempotente
             case 'anulada':
-              auditSystem('invoice_paid_anulada', `${outcome.invoice.number ?? outcome.invoice.id} · ${sessionId}`);
+              auditSystem('invoice_paid_anulada', `${outcome.invoice.number ?? outcome.invoice.id} (sesión ${sessionId})`);
               fireWorkspaceAlert({
                 severity: 'critical',
                 workspaceId: outcome.invoice.workspace_id,
                 type: 'stripe_pago_factura_anulada',
                 title: 'Cobro sobre una factura anulada',
-                message: `Stripe ha cobrado la sesión ${sessionId} de la factura ${outcome.invoice.number ?? outcome.invoice.id}, que está ANULADA.`,
+                message: `Stripe ha cobrado la sesión ${sessionId} de la factura ${outcome.invoice.number ?? outcome.invoice.id}, que está anulada.`,
                 explanation:
                   'Una factura anulada es un estado terminal y no se marca como pagada. Revisa el cobro en Stripe: normalmente procede devolverlo, o imputarlo a la factura que sustituyó a la anulada.',
                 dedupeKey: `stripe:anulada:${sessionId}`,
               });
               break;
             case 'importe_no_cuadra':
-              auditSystem('invoice_paid_descuadre', `${outcome.invoice.number ?? outcome.invoice.id} · ${outcome.detail}`);
+              auditSystem('invoice_paid_descuadre', `${outcome.invoice.number ?? outcome.invoice.id}: ${outcome.detail}`);
               fireWorkspaceAlert({
                 severity: 'critical',
                 workspaceId: outcome.invoice.workspace_id,
@@ -301,7 +301,7 @@ export async function webhookRoutes(app: FastifyInstance): Promise<void> {
             case 'cobro_duplicado':
               // La factura ya estaba saldada por otra vía o con otra sesión: este
               // cobro es dinero de más que hay que devolver, no un reenvío.
-              auditSystem('invoice_paid_duplicado', `${outcome.invoice.number ?? outcome.invoice.id} · ${sessionId} · ${outcome.detail}`);
+              auditSystem('invoice_paid_duplicado', `${outcome.invoice.number ?? outcome.invoice.id} (sesión ${sessionId}): ${outcome.detail}`);
               fireWorkspaceAlert({
                 severity: 'critical',
                 workspaceId: outcome.invoice.workspace_id,

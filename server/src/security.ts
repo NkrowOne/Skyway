@@ -122,7 +122,7 @@ export async function securityFindings(): Promise<{ findings: SecurityFinding[];
       severity: 'info',
       title: `${failed.count} intento(s) de inicio de sesión fallido(s) en 24 h`,
       detail: `IPs: ${failed.ips.join(', ')}. Puede tratarse de un error al introducir la contraseña o de un escaneo automático.`,
-      fix: 'Supervisa el registro de actividad. Si el número aumenta, trata el panel como expuesto: VPN o firewall.',
+      fix: 'Supervisa el registro de actividad. Si el número aumenta, protege el panel con una VPN o un firewall.',
     });
   }
 

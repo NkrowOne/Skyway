@@ -434,7 +434,7 @@ export default function HelpPage() {
                   <option value="">{services.length === 0 && !projects.isLoading ? 'No hay servicios en tus proyectos' : 'Todos los servicios'}</option>
                   {services.map((s) => (
                     <option key={s.id} value={s.id}>
-                      {s.name} · {s.projectName}
+                      {s.name} ({s.projectName})
                     </option>
                   ))}
                   {/* Un id de la URL que no está en la lista se conserva: el servidor dirá si existe. */}

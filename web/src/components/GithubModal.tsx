@@ -172,9 +172,9 @@ export default function GithubModal({
                                 )}
                               </p>
                               <p className="mt-px text-xs text-subtle">
-                                {inst.repoSelection === 'all' ? 'todos los repositorios de la cuenta' : 'solo los repositorios seleccionados'} ·
-                                conectada por {inst.createdBy} · {timeAgo(inst.createdAt)}
-                                {inst.lastUsedAt ? ` · último despliegue ${timeAgo(inst.lastUsedAt)}` : ' · sin usar'}
+                                {inst.repoSelection === 'all' ? 'todos los repositorios de la cuenta' : 'solo los repositorios seleccionados'},
+                                conectada por {inst.createdBy} {timeAgo(inst.createdAt)}
+                                {inst.lastUsedAt ? `, último despliegue ${timeAgo(inst.lastUsedAt)}` : ', sin usar'}
                               </p>
                             </div>
                           </div>
@@ -230,7 +230,7 @@ export default function GithubModal({
                           es donde la gente se rendía y se quedaba con los tokens. */}
                       <p className="mt-3 text-sm font-medium">Conectar GitHub sin tokens</p>
                       <p className="mx-auto mt-1 max-w-md text-xs text-sub">
-                        La App se crea una sola vez por servidor. Después, cada cuenta se conecta con un clic.
+                        La App se crea una sola vez por servidor. Después, cada cuenta se conecta instalando la App desde GitHub.
                       </p>
                       {appStatus.data?.panelReachable === false && (
                         <p className="mx-auto mt-2 max-w-md text-xs text-warn">
@@ -318,9 +318,9 @@ export default function GithubModal({
                             {c.name} <span className="font-mono text-xs text-sub">@{c.gh_login}</span>
                           </p>
                           <p className="mt-px text-xs text-subtle">
-                            {c.token_type === 'fine-grained' ? 'token fine-grained' : c.token_type === 'classic' ? 'token clásico' : 'token'} ·
-                            conectado por {c.created_by} · {timeAgo(c.created_at)}
-                            {c.last_used_at ? ` · último despliegue ${timeAgo(c.last_used_at)}` : ' · sin usar'}
+                            {c.token_type === 'fine-grained' ? 'token fine-grained' : c.token_type === 'classic' ? 'token clásico' : 'token'},
+                            conectado por {c.created_by} {timeAgo(c.created_at)}
+                            {c.last_used_at ? `, último despliegue ${timeAgo(c.last_used_at)}` : ', sin usar'}
                           </p>
                         </div>
                       </div>

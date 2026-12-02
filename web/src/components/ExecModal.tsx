@@ -46,7 +46,7 @@ export default function ExecModal({
   };
 
   return (
-    <Modal open={open} onClose={onClose} title={`Ejecutar comando — ${serviceName}`} wide>
+    <Modal open={open} onClose={onClose} title={`Ejecutar comando en «${serviceName}»`} wide>
       <div className="space-y-3">
         <form
           className="flex gap-2"
@@ -103,8 +103,8 @@ export default function ExecModal({
                 result.exitCode === 0 ? 'border-ok/40 bg-ok/10 text-ok' : 'border-err/40 bg-err/10 text-err',
               )}
             >
-              {result.timedOut ? 'tiempo de espera agotado (60 s)' : `código de salida ${result.exitCode ?? '?'}`} · {(result.durationMs / 1000).toFixed(1)}s
-              {result.truncated ? ' · salida truncada' : ''}
+              {result.timedOut ? 'tiempo de espera agotado (60 s)' : `código de salida ${result.exitCode ?? '?'}`}, {(result.durationMs / 1000).toFixed(1)}s
+              {result.truncated ? ', salida truncada' : ''}
             </span>
           )}
         </div>

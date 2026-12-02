@@ -299,7 +299,7 @@ export async function passkeyRoutes(app: FastifyInstance): Promise<void> {
     touchPasskey(passkey.id, verification.authenticationInfo.newCounter);
     clearLoginFailures(req.ip);
     setAuthCookie(reply, signToken(user.id), req.protocol === 'https');
-    audit(req, 'login_passkey', { type: 'user', id: user.id, detail: `${user.email} · ${passkey.name}` }, user.email);
+    audit(req, 'login_passkey', { type: 'user', id: user.id, detail: `${user.email} con la passkey «${passkey.name}»` }, user.email);
     return { user: { id: user.id, email: user.email, role: user.role } };
   });
 }

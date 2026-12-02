@@ -339,7 +339,7 @@ export default function MailwaySettings() {
           <summary className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-sub hover:text-txt">
             <ChevronDown size={12} className="shrink-0 transition-transform duration-200 ease-out group-open:rotate-180" />
             Dominios propios publicados en Traefik: {bridge.routers} ruta(s)
-            {bridge.error && <span className="text-warn">· última lectura fallida</span>}
+            {bridge.error && <span className="text-warn">(última lectura fallida)</span>}
           </summary>
           <div className="details-body mt-2 space-y-1.5 text-xs leading-5 text-subtle">
             <p>

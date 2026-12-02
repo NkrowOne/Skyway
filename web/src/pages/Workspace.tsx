@@ -581,7 +581,7 @@ function UsuariosTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin: bo
                   : m.projectIds.length === 0
                     ? 'sin proyectos asignados'
                     : m.projectIds.map(projectName).join(', ')}
-                {' · '}alta {timeAgo(m.created_at)}
+                {', '}alta {timeAgo(m.created_at)}
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-1">
@@ -969,7 +969,7 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
           </div>
         )}
         <p className="mt-3 text-xs text-subtle">
-          Plan {ws.plan ? `${ws.plan.name} · ${ws.plan.price_cents === 0 ? 'gratis' : `${fmtMoney(ws.plan.price_cents, ws.plan.currency)}/${ws.plan.interval === 'yearly' ? 'año' : 'mes'}`}` : 'sin asignar'}. El consumo que exceda el uso incluido se tarifica en la factura.
+          Plan {ws.plan ? `${ws.plan.name} (${ws.plan.price_cents === 0 ? 'gratis' : `${fmtMoney(ws.plan.price_cents, ws.plan.currency)}/${ws.plan.interval === 'yearly' ? 'año' : 'mes'}`})` : 'sin asignar'}. El consumo que exceda el uso incluido se tarifica en la factura.
         </p>
       </section>
 
@@ -1022,9 +1022,9 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
                   del {fmtDate(inv.period_start)} al {fmtDate(inv.period_end)}
                   {/* !== 0: en una rectificativa el IVA y el IRPF son NEGATIVOS y
                       con «> 0» desaparecían de la línea. */}
-                  {inv.tax_cents !== 0 ? ` · IVA ${fmtMoney(inv.tax_cents, inv.currency)}` : ''}
-                  {inv.irpf_cents !== 0 ? ` · IRPF ${inv.irpf_cents > 0 ? '−' : '+'}${fmtMoney(Math.abs(inv.irpf_cents), inv.currency)}` : ''}
-                  {inv.paid_at ? ` · pagada ${timeAgo(inv.paid_at)}` : inv.issued_at ? ` · emitida ${timeAgo(inv.issued_at)}` : ''}
+                  {inv.tax_cents !== 0 ? `, IVA ${fmtMoney(inv.tax_cents, inv.currency)}` : ''}
+                  {inv.irpf_cents !== 0 ? `, IRPF ${inv.irpf_cents > 0 ? '−' : '+'}${fmtMoney(Math.abs(inv.irpf_cents), inv.currency)}` : ''}
+                  {inv.paid_at ? `, pagada ${timeAgo(inv.paid_at)}` : inv.issued_at ? `, emitida ${timeAgo(inv.issued_at)}` : ''}
                 </p>
               </button>
               <div className="flex shrink-0 flex-wrap items-center gap-1">
@@ -1252,7 +1252,7 @@ function InvoiceView({ invoice, issuer, client, onClose }: { invoice: Invoice; i
             {!clientTaxId && <p className="text-xs text-warn">Falta el NIF del cliente para una factura completa.</p>}
             <p className="mt-2 text-subtle">
               {invoice.issued_at ? `Expedida ${fmtDate(invoice.issued_at)}` : 'Sin emitir'}
-              {invoice.operation_date ? ` · operación ${fmtDate(invoice.operation_date)}` : ''}
+              {invoice.operation_date ? `, operación ${fmtDate(invoice.operation_date)}` : ''}
             </p>
             <p className="text-xs text-subtle">Periodo del {fmtDate(invoice.period_start)} al {fmtDate(invoice.period_end)}</p>
             <StatusBadge tone={INV_TONE[invoice.status]} label={INV_LABEL[invoice.status]} dot={false} className="mt-1 text-micro" />
@@ -1310,7 +1310,7 @@ function InvoiceView({ invoice, issuer, client, onClose }: { invoice: Invoice; i
               <div className="flex items-center justify-between gap-2 text-xs">
                 <div>
                   <p className="text-sub">Transferencia a {issuer.bankName || 'nuestra cuenta'}</p>
-                  <p className="font-mono">{issuer.iban}{issuer.bic ? ` · ${issuer.bic}` : ''}</p>
+                  <p className="font-mono">{issuer.iban}{issuer.bic ? ` (BIC ${issuer.bic})` : ''}</p>
                 </div>
                 <CopyButton value={issuer.iban} title="Copiar IBAN" />
               </div>
@@ -1502,9 +1502,9 @@ function SubscriptionsSection({ workspaceId, currency, onChanged }: { workspaceI
                 </div>
                 <p className="mt-0.5 text-xs text-subtle tnum">
                   {s.billing_model === 'metered' || s.billing_model === 'tiered'
-                    ? `${fmtMoney(s.unit_cents, s.currency)}/${s.unit || 'ud'} · por uso`
+                    ? `${fmtMoney(s.unit_cents, s.currency)}/${s.unit || 'ud'}, por uso`
                     : `${fmtMoney(s.unit_cents, s.currency)} × ${s.qty}/${s.interval === 'yearly' ? 'año' : 'mes'}`}
-                  {s.frozen ? ' · precio fijo' : ' · precio de catálogo'}
+                  {s.frozen ? ', precio fijo' : ', precio de catálogo'}
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-1">
@@ -1524,7 +1524,7 @@ function SubscriptionsSection({ workspaceId, currency, onChanged }: { workspaceI
                   <span className="text-sm font-medium">{c.label}</span>
                   <StatusBadge tone="info" label="cargo pendiente" dot={false} className="text-micro" />
                 </div>
-                <p className="mt-0.5 text-xs text-subtle tnum">{fmtMoney(c.unit_cents, currency)} × {c.qty} · IVA {c.tax_rate}%</p>
+                <p className="mt-0.5 text-xs text-subtle tnum">{fmtMoney(c.unit_cents, currency)} × {c.qty}, IVA {c.tax_rate}%</p>
               </div>
               <button onClick={() => setToDelete({ kind: 'charge', id: c.id, name: c.label })} className="rounded-md p-1.5 text-subtle hover:bg-err/[.12] hover:text-err max-sm:p-2.5" title="Eliminar cargo" aria-label="Eliminar cargo"><Trash2 size={14} /></button>
             </div>
@@ -1580,7 +1580,7 @@ function AddSubscriptionModal({ workspaceId, products, onClose, onSaved }: { wor
       <div className="flex flex-col gap-3.5">
         <Field label="Producto del catálogo">
           <select className="input" value={productId} onChange={(e) => setProductId(e.target.value)}>
-            {products.map((p) => <option key={p.id} value={p.id}>{p.name} · {fmtMoney(p.price_cents, p.currency)}{p.billing_model === 'subscription' ? `/${p.interval === 'yearly' ? 'año' : 'mes'}` : p.unit ? `/${p.unit}` : ''}</option>)}
+            {products.map((p) => <option key={p.id} value={p.id}>{p.name} ({fmtMoney(p.price_cents, p.currency)}{p.billing_model === 'subscription' ? `/${p.interval === 'yearly' ? 'año' : 'mes'}` : p.unit ? `/${p.unit}` : ''})</option>)}
           </select>
         </Field>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1636,7 +1636,7 @@ function AddChargeModal({ workspaceId, products, onClose, onSaved }: { workspace
           <Field label="Producto de pago único (catálogo)" hint="Completa automáticamente el concepto y el precio; también puede dejarse en «cargo libre»">
             <select className="input" value={productId} onChange={(e) => pickProduct(e.target.value)}>
               <option value="">— Cargo libre (a medida) —</option>
-              {products.map((p) => <option key={p.id} value={p.id}>{p.name} · {fmtMoney(p.price_cents, p.currency)}</option>)}
+              {products.map((p) => <option key={p.id} value={p.id}>{p.name} ({fmtMoney(p.price_cents, p.currency)})</option>)}
             </select>
           </Field>
         )}
@@ -1730,8 +1730,8 @@ function AiKeysSection({ workspaceId, currency }: { workspaceId: string; currenc
                 <StatusBadge tone={KEY_STATUS[k.status].tone} label={KEY_STATUS[k.status].label} dot={false} className="text-micro" />
               </div>
               <p className="mt-0.5 text-xs text-subtle">
-                {k.allowed_models.length ? `${k.allowed_models.length} modelo(s) · ` : 'todos los modelos · '}
-                {k.rate_limit_rpm ? `${k.rate_limit_rpm}/min · ` : ''}
+                {k.allowed_models.length ? `${k.allowed_models.length} modelo(s), ` : 'todos los modelos, '}
+                {k.rate_limit_rpm ? `${k.rate_limit_rpm}/min, ` : ''}
                 {k.last_used_at ? `último uso ${timeAgo(k.last_used_at)}` : 'todavía sin uso'}
               </p>
               {k.budget_cents_month != null && (
@@ -1890,7 +1890,7 @@ function AiPricingSection({ workspaceId, currency }: { workspaceId: string; curr
                   <span className="text-sm font-medium">{s.product_name}</span>
                   <StatusBadge tone={s.frozen ? 'info' : 'neutral'} label={s.frozen ? 'precio propio' : 'precio global'} dot={false} className="text-micro" />
                 </div>
-                <p className="mt-0.5 text-xs text-subtle tnum">Global {fmtMoney(globalCents, currency)} · por {prod?.unit || 'ud'}</p>
+                <p className="mt-0.5 text-xs text-subtle tnum">Global {fmtMoney(globalCents, currency)} por {prod?.unit || 'ud'}</p>
               </div>
               {/* Un producto por TRAMOS se tarifa siempre con su tabla de tramos:
                   el precio por cuenta no lo aplica el motor de facturación, así que
@@ -1964,7 +1964,7 @@ function BillingSettings({ detail, onSaved }: { detail: Detail; onSaved: () => v
         <Field label="NIF / CIF" hint="Obligatorio en factura completa"><input className="input" value={taxId} onChange={(e) => setTaxId(e.target.value)} placeholder="B12345678" /></Field>
         <Field label="Correo electrónico de facturación"><input className="input" type="email" autoComplete="email" autoCapitalize="none" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="pagos@cliente.com" /></Field>
       </div>
-      <Field label="Domicilio fiscal"><textarea className="input min-h-14" value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Calle, nº · CP Población · Provincia" /></Field>
+      <Field label="Domicilio fiscal"><textarea className="input min-h-14" value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Calle y número, código postal, población, provincia" /></Field>
       <Field label="País" hint="Determina el régimen de IVA aplicable">
         <select className="input" value={country} onChange={(e) => setCountry(e.target.value)}>
           {COUNTRY_OPTIONS.map((c) => (
@@ -2073,7 +2073,7 @@ export default function WorkspacePage() {
             <StatusBadge tone={suspended ? 'warn' : 'ok'} label={suspended ? 'suspendida' : 'activa'} dot={!suspended} />
           </div>
           <p className="mt-1 text-sm text-sub">
-            {ws.plan ? `Plan ${ws.plan.name}` : 'Sin plan'} · {ws.allocation.projects} proyectos · {ws.allocation.members} usuarios
+            {ws.plan ? `Plan ${ws.plan.name}` : 'Sin plan'}, {ws.allocation.projects} proyectos, {ws.allocation.members} usuarios
           </p>
         </div>
         {isAdmin && (

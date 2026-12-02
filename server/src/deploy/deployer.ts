@@ -1526,7 +1526,7 @@ async function deployContainer(
       cmd = spec.cmd;
       entrypoint = spec.entrypoint ?? null;
       if (spec.replacedEntrypoint) {
-        log(`ℹ La imagen trae ENTRYPOINT «${spec.replacedEntrypoint.join(' ')}»; se aparta para ejecutar el comando de arranque.`);
+        log(`ℹ La imagen define ENTRYPOINT «${spec.replacedEntrypoint.join(' ')}»; se sustituye para ejecutar el comando de arranque.`);
       }
     }
     if (internalPort && !env.PORT) env.PORT = String(internalPort);
@@ -1552,7 +1552,7 @@ async function deployContainer(
       cmd = spec.cmd;
       entrypoint = spec.entrypoint ?? null;
       if (spec.replacedEntrypoint) {
-        log(`ℹ La imagen trae ENTRYPOINT «${spec.replacedEntrypoint.join(' ')}»; se aparta para ejecutar el comando de arranque.`);
+        log(`ℹ La imagen define ENTRYPOINT «${spec.replacedEntrypoint.join(' ')}»; se sustituye para ejecutar el comando de arranque.`);
       }
     }
     if (!env.PORT) env.PORT = String(internalPort);
@@ -1788,7 +1788,7 @@ async function deployContainer(
       await retirarValidacion().catch((err: any) => {
         log(`⚠ No se pudo retirar la copia de validación ${tempName} (${err?.message || err}).`);
       });
-      log(replicas > 1 ? `Versión validada. Actualización rodante de ${replicas} réplicas...` : 'Versión validada. Intercambiando sin corte...');
+      log(replicas > 1 ? `Versión validada. Actualizando las ${replicas} réplicas una a una...` : 'Versión validada. Intercambiando sin corte...');
     }
 
     // Rolling update: réplica a réplica; todas comparten alias y labels de
@@ -1995,8 +1995,8 @@ function recordNeeds(service: ServiceRow, cfg: GitConfig, workDir: string, log: 
   const sinCubrir = advice.suggestions.filter((s) => s.template).map((s) => s.key);
   if (sinCubrir.length > 0) {
     log(
-      `⚠ Faltan variables para esas dependencias: ${sinCubrir.join(', ')}. En la pestaña Variables hay propuestas para ` +
-        'conectarlas en un clic (o crear la base que falte); se aplican al redesplegar.',
+      `⚠ Faltan variables para esas dependencias: ${sinCubrir.join(', ')}. La pestaña «Variables» propone cómo ` +
+        'conectarlas (o crear la base que falte); se aplican al volver a desplegar.',
     );
   }
   if (advice.missing.length > 0) {
@@ -2005,7 +2005,7 @@ function recordNeeds(service: ServiceRow, cfg: GitConfig, workDir: string, log: 
   if (advice.mail && !needs.manifest) {
     const sinDefinir = advice.mail.vars.map((v) => v.name).filter((k) => !(k in getEnv(service.id)));
     log(
-      `El servicio envía correo (${advice.mail.evidence.join(' · ')}).` +
+      `El servicio envía correo (${advice.mail.evidence.join(', ')}).` +
         (sinDefinir.length > 0
           ? ` Faltan ${sinDefinir.join(', ')}: conéctalo desde Correo → Conectar a un servicio, que las escribe con esos nombres.`
           : ''),
@@ -2222,7 +2222,7 @@ function avisosDeEstrategia(
     log(
       `ℹ Una sola copia elegida automáticamente: el repositorio usa una biblioteca de bots (${bots.join(', ')}) y el servicio no ` +
         'tiene dominio, así que el bot pide sus actualizaciones (polling) o se conecta al gateway de Discord, y dos copias a la vez ' +
-        'se pisan.' +
+        'entran en conflicto.' +
         (d.healthcheckPath || llamado
           ? ` ${llamado ? 'Otro servicio lo llama por la red interna: esas llamadas fallarán' : 'Su healthcheck no recibirá respuesta'} ` +
             'mientras se detiene la versión anterior y arranca la nueva. Si el bot recibe webhooks a través de otro servicio, ' +
@@ -2233,7 +2233,7 @@ function avisosDeEstrategia(
   if (estrategia.estrategia === 'overlap' && estrategia.automatica && d.domains.length > 0 && bots.length > 0) {
     log(
       `ℹ El repositorio usa una biblioteca de bots (${bots.join(', ')}) y el servicio se despliega «sin corte» por su dominio: si ` +
-        'el bot recibe webhooks, dos copias no se pisan; si pide actualizaciones (polling), la segunda recibe un error 409 durante ' +
+        'el bot recibe webhooks, dos copias no entran en conflicto; si pide actualizaciones (polling), la segunda recibe un error 409 durante ' +
         'el intercambio. En ese caso, elige «Una sola copia» en Ajustes del servicio → Despliegue y parada.',
     );
   }

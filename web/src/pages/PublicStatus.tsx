@@ -156,7 +156,7 @@ export default function PublicStatusPage() {
   useEffect(() => {
     if (!projectName) return;
     const previous = document.title;
-    document.title = `Estado — ${projectName}`;
+    document.title = `Estado de ${projectName}`;
     return () => {
       document.title = previous;
     };
@@ -293,8 +293,9 @@ export default function PublicStatusPage() {
                   <p className="text-sm font-medium text-txt">{i.title}</p>
                   <p className="mt-0.5 text-xs text-subtle">
                     {fmtStampCorto(i.startedAt)}
-                    {' — resuelta '}
+                    {' (resuelta el '}
                     {i.resolvedAt && fmtStampCorto(i.resolvedAt)}
+                    {')'}
                   </p>
                 </div>
               ))}

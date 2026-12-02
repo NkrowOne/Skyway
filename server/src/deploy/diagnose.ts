@@ -28,8 +28,8 @@ function healthcheckFix(_error: string, logs: string): string {
   const desajuste = /declara EXPOSE ([\d, ]+) y el puerto interno del servicio es (\d+)/.exec(logs);
   if (!desajuste) return base;
   return (
-    `Este registro ya lo advierte más arriba: la imagen declara EXPOSE ${desajuste[1].trim()} y el servicio está configurado ` +
-    `en el ${desajuste[2]}. Si la aplicación escucha en el puerto que indica la imagen, la sonda consulta un puerto sin ` +
+    `Más arriba en este registro consta que la imagen declara EXPOSE ${desajuste[1].trim()} y el servicio usa el puerto ` +
+    `interno ${desajuste[2]}. Si la aplicación escucha en el puerto que indica la imagen, la sonda consulta un puerto sin ` +
     `proceso y no responderá nunca. Corrige «Puerto interno» en Ajustes del servicio. ${base}`
   );
 }
@@ -47,7 +47,7 @@ function cleanExitFix(_error: string, logs: string): string {
     return (
       'Este despliegue no se construyó como el que estaba funcionando: railway.json solicita Nixpacks y se ignoró el ' +
       'Dockerfile, por lo que el comando de arranque es distinto. Comprueba que el comando que infiere Nixpacks (o el ' +
-      '`startCommand` de railway.json) es realmente el proceso que permanece en ejecución. Si lo que funcionaba era el ' +
+      '`startCommand` de railway.json) es el proceso que permanece en ejecución. Si lo que funcionaba era el ' +
       'Dockerfile, establece "builder": "DOCKERFILE" en railway.json. ' +
       base
     );
@@ -195,7 +195,7 @@ const RULES: Rule[] = [
     test: (e, l) => has(e, 'terminó con código') && /error TS\d+/.test(l),
     title: 'El compilador de TypeScript falló',
     cause:
-      'La compilación no llegó a empaquetar nada: `tsc` encontró errores de tipos. Ten en cuenta el más habitual, «Cannot find module X»: casi nunca es un error de tipos, sino que esa dependencia no está en la imagen. `npm ci` instala exactamente lo que indica el package-lock.json de la raíz, por lo que un paquete que en tu equipo está en node_modules pero no declarado (o el package.json de un subproyecto que no es un workspace) no existe en la imagen. Los errores «implicitly has an any type» que aparecen a continuación suelen ser consecuencia del módulo que falta, no errores independientes.',
+      'La compilación no llegó a empaquetar nada: `tsc` encontró errores de tipos. El más habitual, «Cannot find module X», indica casi siempre que esa dependencia no está en la imagen. `npm ci` instala exactamente lo que indica el package-lock.json de la raíz, por lo que un paquete que en tu equipo está en node_modules pero no declarado (o el package.json de un subproyecto que no es un workspace) no existe en la imagen. Los errores «implicitly has an any type» que aparecen a continuación suelen ser consecuencia del módulo que falta, no errores independientes.',
     fix:
       'Reproduce la compilación limpia en local: elimina node_modules y ejecuta `npm ci` y `npm run build`. Si falla igualmente, es necesario declarar la dependencia (`npm i -S paquete`, confirmando también el package-lock). Si el error procede de un subdirectorio que se despliega por separado (un worker, una función), exclúyelo de la compilación de la web retirándolo de las «references» del tsconfig raíz. Revisa también la versión de Node: si el registro incluye avisos EBADENGINE, fija la versión necesaria con «engines.node» en package.json o con la variable NIXPACKS_NODE_VERSION del servicio.',
   },
@@ -236,7 +236,7 @@ const RULES: Rule[] = [
     test: (e) => has(e, 'terminó enseguida') && has(e, 'código 0'),
     title: 'El proceso finalizó por sí mismo, sin error',
     cause:
-      'El código de salida 0 indica que el comando de arranque completó su trabajo y finalizó, no que fallara. Skyway ' +
+      'El código de salida 0 indica que el comando de arranque terminó sin error. Skyway ' +
       'espera un proceso que permanezca en ejecución: si el comando inicia la aplicación en segundo plano y finaliza, o el script llega al ' +
       'final, el contenedor se detiene y el despliegue se considera fallido.',
     fix: cleanExitFix,
@@ -264,7 +264,7 @@ const RULES: Rule[] = [
     cause:
       'El repositorio no tiene Dockerfile, por lo que Skyway recurre a Nixpacks, que infiere el tipo de proyecto a partir de los archivos del repositorio. En monorepos con varias aplicaciones y lenguajes mezclados (ejemplos de Deno, paquetes de Node, documentación…) esa inferencia falla: selecciona un entorno de ejecución incorrecto o un archivo de entrada que no corresponde a ninguna aplicación real, y la compilación falla con un error ajeno a tu código.',
     fix:
-      'Dirige la compilación a una aplicación concreta: establece el «Directorio raíz» del servicio en el subdirectorio de esa aplicación (p. ej. `apps/web`) y, si esa aplicación incluye su propio Dockerfile, indícalo en «Ruta del Dockerfile» (relativa al directorio raíz). Ten en cuenta que los repositorios que en realidad son una pila de varios contenedores (Supabase, Mastodon, n8n con sus dependencias…) no se despliegan como un único servicio de Skyway: utiliza su docker-compose oficial o crea un servicio de imagen por cada componente.',
+      'Dirige la compilación a una aplicación concreta: establece el «Directorio raíz» del servicio en el subdirectorio de esa aplicación (p. ej. `apps/web`) y, si esa aplicación incluye su propio Dockerfile, indícalo en «Ruta del Dockerfile» (relativa al directorio raíz). Los repositorios que son una pila de varios contenedores (Supabase, Mastodon, n8n con sus dependencias…) no se despliegan como un único servicio de Skyway: utiliza su docker-compose oficial o crea un servicio de imagen por cada componente.',
   },
   {
     id: 'build-node-version',
@@ -283,7 +283,7 @@ const RULES: Rule[] = [
     test: (e) => has(e, 'docker terminó con código', 'nixpacks terminó con código'),
     title: 'La construcción de la imagen falló',
     cause: 'El proceso de compilación finalizó con error. La causa concreta se encuentra en las últimas líneas del registro de despliegue.',
-    fix: 'Revisa el registro completo: el error real suele estar justo antes del final. Comprueba que el proyecto compila en local.',
+    fix: 'Revisa el registro completo: el error suele estar en las últimas líneas. Comprueba que el proyecto compila en local.',
   },
 ];
 

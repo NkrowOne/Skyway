@@ -141,20 +141,20 @@ function LiveView({ serviceId, history, service }: { serviceId: string; history:
         />
         <Tile
           icon={<ArrowDown size={12} className="text-ok" />}
-          label="Red · descarga"
+          label="Red (descarga)"
           value={stats && lastRate ? fmtRate(lastRate.rx) : '—'}
           sub={stats ? `${fmtBytes(stats.netRx)} en total` : 'Recopilando datos…'}
         />
         <Tile
           icon={<ArrowUp size={12} className="text-info" />}
-          label="Red · subida"
+          label="Red (subida)"
           value={stats && lastRate ? fmtRate(lastRate.tx) : '—'}
           sub={stats ? `${fmtBytes(stats.netTx)} en total` : 'Recopilando datos…'}
         />
       </div>
 
       <MetricChart
-        title="CPU · núcleos usados"
+        title="CPU (núcleos usados)"
         color="var(--color-chart-1)"
         fillOpacity={0.14}
         points={cpuPts}
@@ -162,7 +162,7 @@ function LiveView({ serviceId, history, service }: { serviceId: string; history:
         fixedMax={cpus ?? undefined}
       />
       <MetricChart
-        title={memLimit ? `Memoria · límite ${fmtBytes(memLimit)}` : 'Memoria'}
+        title={memLimit ? `Memoria (límite ${fmtBytes(memLimit)})` : 'Memoria'}
         color="var(--color-chart-2)"
         fillOpacity={0.12}
         points={memPts}
@@ -170,21 +170,21 @@ function LiveView({ serviceId, history, service }: { serviceId: string; history:
         fixedMax={memLimit}
       />
       <MetricChart
-        title="Red · descarga"
+        title="Red (descarga)"
         color="var(--color-chart-3)"
         fillOpacity={0.12}
         points={rxPts}
         format={fmtRateAxis}
       />
       <MetricChart
-        title="Red · subida"
+        title="Red (subida)"
         color="var(--color-chart-4)"
         fillOpacity={0.12}
         points={txPts}
         format={fmtRateAxis}
       />
       <p className="text-center text-xs text-subtle">
-        Muestras cada 2,5 s · ventana de {Math.max(1, Math.round((history.length * 2.5) / 60))} min
+        Muestras cada 2,5 s en una ventana de {Math.max(1, Math.round((history.length * 2.5) / 60))} min
       </p>
     </div>
   );
@@ -269,7 +269,7 @@ function HistoryView({ serviceId, service, hours }: { serviceId: string; service
           value={memAvg !== null ? fmtBytes(memAvg) : '—'}
           sub={memMax > 0 ? `pico ${fmtBytes(memMax)}` : memoryMb ? `límite ${memoryMb} MB` : undefined}
         />
-        <Tile icon={<Network size={12} />} label="Red total" value={fmtBytes(rxTotal + txTotal)} sub={`↓ ${fmtBytes(rxTotal)} · ↑ ${fmtBytes(txTotal)}`} />
+        <Tile icon={<Network size={12} />} label="Red total" value={fmtBytes(rxTotal + txTotal)} sub={`↓ ${fmtBytes(rxTotal)}, ↑ ${fmtBytes(txTotal)}`} />
         <Tile
           icon={<HardDrive size={12} />}
           label="Disco"
@@ -285,7 +285,7 @@ function HistoryView({ serviceId, service, hours }: { serviceId: string; service
       </div>
 
       <HistoryChart
-        title="CPU · núcleos"
+        title="CPU (núcleos)"
         points={cpuPoints}
         hours={hours}
         color="var(--color-chart-1)"

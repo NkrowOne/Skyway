@@ -1,6 +1,6 @@
 # Guía de estilo de textos de Skyway (registro profesional, con tuteo)
 
-Objetivo: que todo texto visible por el usuario suene como el software profesional actual en español (Google, Microsoft, Apple, Adobe): claro, neutro, sin gracietas ni metáforas, y tratando al lector de tú. Se aplica a: textos de interfaz (etiquetas, botones, títulos, descripciones, placeholders, tooltips, estados vacíos, toasts), mensajes de error y de éxito del servidor, avisos y alertas, líneas de registro de despliegue, preguntas y respuestas de la FAQ, respuestas del asistente y textos de diagnóstico. NO se aplica a comentarios del código ni a identificadores.
+Objetivo: que todo texto visible por el usuario suene como el software profesional actual en español (Google, Microsoft, Apple, Adobe): claro, neutro, sin gracietas ni metáforas, y tratando al lector de tú. Se aplica a: textos de interfaz (etiquetas, botones, títulos, descripciones, placeholders, tooltips, estados vacíos, toasts), mensajes de error y de éxito del servidor, avisos y alertas, líneas de registro de despliegue, preguntas y respuestas de la FAQ, respuestas del asistente y textos de diagnóstico. Se aplica también a la documentación de `docs/`. NO se aplica a comentarios del código ni a identificadores.
 
 ## Registro
 - Tratamiento de **tú** en las instrucciones dirigidas al usuario, con tono profesional y neutro: «Comprueba», «Selecciona», «Revisa», «Introduce», «Vuelve a intentarlo». Nunca «usted» ni sus formas verbales o posesivas dirigidas al lector («compruebe», «pegue», «consulte», «su servicio» si el servicio es del lector).
@@ -15,6 +15,18 @@ Objetivo: que todo texto visible por el usuario suene como el software profesion
 - Sin diminutivos ni intensificadores («un poquito», «muy muy», «súper»).
 - Puntos suspensivos solo en acciones en curso («Cargando…», «Importando…»).
 - Comillas latinas «» para nombres de elementos de la interfaz cuando haga falta citarlos: la pestaña «Variables», el botón «Volver a desplegar».
+
+## Muletillas de IA
+Además de lo anterior, ningún texto lleva las muletillas típicas de un modelo de
+lenguaje. La lista completa, con ejemplos y los casos en que no se cambia nada,
+está en la skill [anti-muletillas](../.claude/skills/anti-muletillas/SKILL.md).
+Las más frecuentes:
+- Títulos que anuncian en vez de nombrar: «Lo que llevas este mes y por qué» → «Consumo de este mes».
+- Contrastes contra nadie: «No es X, es Y», «no solo X, sino Y», colas como «sin complicaciones».
+- Dos puntos escenificados («El motivo: …»), cierres efectistas («Así de fácil.») y frases que suenan profundas («La clave está en…»).
+- Rayas (—) y puntos medios ( · ) como conectores: coma, dos puntos, punto o paréntesis.
+- Palabras de venta o de IA: potente, intuitivo, fluido, de un vistazo, en un clic, sin fisuras, transparente en sentido figurado.
+- Triadas forzadas y frases que hablan del propio texto («Antes…, ahora…», «Esta sección explica…»).
 
 ## Terminología fija
 - registro (no «logs» cuando sea texto corrido; «Registro» como nombre de pestaña se mantiene si ya existe como «Logs» en la navegación: no renombrar pestañas ni rutas existentes)

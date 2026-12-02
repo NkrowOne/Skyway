@@ -201,11 +201,11 @@ const ServiceCard = memo(function ServiceCard({
           <span className="col-span-2 text-subtle">
             {status.kind === 'stopped'
               ? status.detail
-                ? `Detenido · ${status.detail}`
-                : 'Detenido · no consume recursos'
+                ? `Detenido: ${status.detail}`
+                : 'Detenido: no consume recursos'
               : status.kind === 'down'
                 ? status.detail
-                  ? `Caído · ${status.detail}`
+                  ? `Caído: ${status.detail}`
                   : 'Caído'
                 : state === 'not_created'
                   ? 'Sin desplegar'

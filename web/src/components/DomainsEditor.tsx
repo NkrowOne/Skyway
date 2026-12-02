@@ -403,7 +403,7 @@ function ReemplazoDialog({
   });
   const p = plan.data?.plan;
   return (
-    <Modal open onClose={onClose} title={`Reemplazar en Cloudflare · ${dominioUnicode(domain)}`}>
+    <Modal open onClose={onClose} title={`Reemplazar en Cloudflare: ${dominioUnicode(domain)}`}>
       {plan.isLoading ? (
         <div className="flex flex-col gap-2" aria-busy>
           <Skeleton className="h-4 w-2/3" />

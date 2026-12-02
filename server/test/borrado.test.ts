@@ -383,7 +383,7 @@ describe('borrar un proyecto', () => {
 
     // Auditoría con el slug.
     const entrada = listAudit({ action: 'project_deleted' }).find((a) => a.target_id === project.id);
-    expect(entrada?.detail).toBe('Tienda Online (tienda-online) · 4 servicios, 5 volúmenes, 1 imagen, 1 carpeta de copias');
+    expect(entrada?.detail).toBe('Tienda Online (tienda-online): 4 servicios, 5 volúmenes, 1 imagen, 1 carpeta de copias');
   });
 
   it('las reservas liberadas siguen protegidas: un cliente no puede asignarse el nombre, el administrador sí', async () => {

@@ -174,7 +174,7 @@ function useLocalFiles(
     }
 
     svc.notes.push(
-      `Guarda los ficheros en un volumen propio (${backend.volume}) en lugar de en el bucket «${bucketName}»: almacenamiento local, sin servidor de objetos intermedio.`,
+      `Guarda los ficheros en un volumen propio (${backend.volume}) en lugar de en el bucket «${bucketName}»; no necesita un servidor de objetos.`,
     );
   }
 
@@ -295,7 +295,7 @@ function minioForBucket(
     stage: 0,
     infra: true,
     notes: [
-      `Sustituye al bucket «${bucketName}» de Railway: almacenamiento local en un volumen, con el bucket «${bucket}» ya creado.`,
+      `Sustituye al bucket «${bucketName}» de Railway. Guarda los datos en un volumen local y el bucket «${bucket}» ya está creado.`,
       'La consola web de MinIO escucha en el puerto 9001; para acceder a ella, publica ese puerto o añade un dominio en Ajustes.',
     ],
   };

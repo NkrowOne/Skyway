@@ -142,7 +142,7 @@ export default function NuevaWeb() {
                   {zip ? archivos[0].file.name : carpeta ? `Carpeta «${carpeta}»` : archivos.length === 1 ? archivos[0].path : 'Archivos elegidos'}
                 </p>
                 <p className="mw-suave" style={{ margin: 0 }}>
-                  {zip ? `ZIP · ${fmtBytes(bytes)}` : `${archivos.length} ${archivos.length === 1 ? 'archivo' : 'archivos'} · ${fmtBytes(bytes)}`}
+                  {zip ? `ZIP de ${fmtBytes(bytes)}` : `${archivos.length} ${archivos.length === 1 ? 'archivo' : 'archivos'}, ${fmtBytes(bytes)}`}
                 </p>
                 {!zip && (
                   <p className="flex items-start gap-2" style={{ margin: '8px 0 0', color: inicio ? 'var(--mw-hoja)' : 'var(--mw-ambar)', fontWeight: 600 }}>
@@ -189,7 +189,7 @@ export default function NuevaWeb() {
                 {lista.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
-                    {p.client ? ` · ${p.client}` : ''}
+                    {p.client ? `, ${p.client}` : ''}
                   </option>
                 ))}
               </select>

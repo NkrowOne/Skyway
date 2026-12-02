@@ -64,7 +64,7 @@ export default function MisWebs() {
           <div>
             <h2 className="mw-h2">Aún no tienes ninguna web</h2>
             <p className="mw-suave" style={{ margin: '6px 0 0' }}>
-              Sube tus archivos y estará en línea en un momento.
+              Sube los archivos de tu web para publicarla.
             </p>
           </div>
           <Link to="/web/nueva" className="mw-btn mw-btn-principal">

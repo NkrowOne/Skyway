@@ -64,7 +64,7 @@ async function waitUntilReady(
     try {
       const res = await execInContainer(container, cmd, { timeoutMs: 15_000, maxOutput: 4_000 });
       if (res.exitCode === 0) {
-        log('Listo: acepta conexiones.');
+        log('El servicio acepta conexiones.');
         return true;
       }
       lastError = res.output.trim().split('\n').pop() || `código ${res.exitCode}`;

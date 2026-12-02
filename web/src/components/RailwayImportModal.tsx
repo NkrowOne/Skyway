@@ -91,7 +91,7 @@ export function ImportReportView({ report }: { report: ImportReport }) {
             <li key={c.name} className="rounded-lg border border-line bg-surface2 px-3 py-2">
               <span className="font-medium">{c.name}</span> <span className="text-xs text-sub">({c.kind})</span>
               {c.notes.map((n, i) => (
-                <p key={i} className="mt-0.5 text-xs text-sub">· {n}</p>
+                <p key={i} className="mt-0.5 text-xs text-sub">• {n}</p>
               ))}
             </li>
           ))}
@@ -350,7 +350,7 @@ export default function RailwayImportModal({ open, onClose }: { open: boolean; o
                 >
                   <div>
                     <p className="text-sm font-medium">{p.name}</p>
-                    <p className="text-xs text-sub">{p.team ? `Equipo: ${p.team}` : 'Personal'} · {p.id}</p>
+                    <p className="text-xs text-sub">{p.team ? `Equipo: ${p.team}` : 'Personal'} ({p.id})</p>
                   </div>
                   <ArrowRight size={15} className="text-sub" />
                 </button>
@@ -435,19 +435,23 @@ export default function RailwayImportModal({ open, onClose }: { open: boolean; o
                     <span className="min-w-0 truncate text-sm font-medium">{s.railwayName}</span>
                     <span className="text-xs text-sub">→ {meta.label}</span>
                     <span className="ml-auto text-xs text-sub">
-                      {s.varCount > 0 && `${s.varCount} variables`}
-                      {s.domains.length > 0 && ` · ${s.domains.length} dominio(s)`}
-                      {s.volumeMounts.length > 0 && ` · ${s.volumeMounts.length} volumen(es)`}
+                      {[
+                        s.varCount > 0 && `${s.varCount} variables`,
+                        s.domains.length > 0 && `${s.domains.length} dominio(s)`,
+                        s.volumeMounts.length > 0 && `${s.volumeMounts.length} volumen(es)`,
+                      ]
+                        .filter(Boolean)
+                        .join(', ')}
                     </span>
                   </div>
                   {(s.kind === 'git' ? [`${s.repoUrl} (${s.branch})`] : s.kind === 'image' ? [s.image] : []).map((l) => (
                     <p key={l} className="mt-1 truncate font-mono text-xs text-sub">{l}</p>
                   ))}
                   {s.kind !== 'skipped' && s.domains.length > 0 && (
-                    <p className="mt-1 break-all font-mono text-xs text-sub">{s.domains.join(' · ')}</p>
+                    <p className="mt-1 break-all font-mono text-xs text-sub">{s.domains.join(', ')}</p>
                   )}
                   {s.notes.map((n, i) => (
-                    <p key={i} className="mt-1 text-xs text-sub">· {n}</p>
+                    <p key={i} className="mt-1 text-xs text-sub">• {n}</p>
                   ))}
                 </div>
               );

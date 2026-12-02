@@ -403,7 +403,7 @@ async function renewWithSummary(service: ServiceRow, pass: Pass, summary: Mailwa
     return failed(
       service,
       project,
-      'Ninguna variable del servicio puede recibir la contraseña nueva sin sobrescribir un valor puesto a mano. ' +
+      'Ninguna variable del servicio puede recibir la contraseña nueva sin sobrescribir un valor definido manualmente. ' +
         'Conecta de nuevo el correo del servicio desde «Correo → Conectar a un servicio».',
     );
   }
@@ -465,8 +465,8 @@ async function renewWithSummary(service: ServiceRow, pass: Pass, summary: Mailwa
       : 'sin desplegar: se aplicará en el próximo despliegue';
   auditSystem(
     'mailway_app_password_renewed',
-    `${service.name} ← ${mailbox.email} (SMTP): ${keys.join(', ')} · la anterior dejó de ser válida tras la actualización del servidor de correo` +
-      `${revoked === dead.length ? ' y se ha revocado' : ''} · ${deployText}`,
+    `${service.name} ← ${mailbox.email} (SMTP): ${keys.join(', ')}; la anterior dejó de ser válida tras la actualización del servidor de correo` +
+      `${revoked === dead.length ? ' y se ha revocado' : ''}; ${deployText}`,
     { type: 'service', id: service.id },
   );
   resolveServiceAlerts(service.id, RENEWAL_FAILED_ALERT);

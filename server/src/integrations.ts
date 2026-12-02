@@ -155,7 +155,7 @@ const MAIL_ROLE_LABEL: Record<MailRole, string> = {
   api_key: 'clave de API',
 };
 
-const MANUAL = 'Tiene un valor puesto a mano: no se modifica.';
+const MANUAL = 'Tiene un valor definido manualmente y no se modifica.';
 export const PLAN_CAMBIADO = 'El plan ha cambiado desde que lo revisaste: revísalo de nuevo antes de aprobarlo.';
 const SIN_DOMINIO = 'El servicio todavía no tiene dominio: se definirá cuando lo tenga y vuelvas a desplegar.';
 
@@ -595,7 +595,7 @@ export function buildPlan(opts: {
       reason: anyBlocked
         ? blocked
         : noSecret
-          ? 'Las variables de la credencial tienen un valor puesto a mano: Skyway no las sobrescribe.'
+          ? 'Las variables de la credencial tienen un valor definido manualmente y Skyway no las sobrescribe.'
           : partial
             ? partialConnectionMessage(names.conflicts)
             : null,
@@ -611,7 +611,7 @@ export function buildPlan(opts: {
       for (const v of plan.vars) {
         if (v.resource === 'mail' && v.status === 'apply') {
           v.status = 'blocked';
-          v.reason = noSecret ? 'La credencial no cabe en ninguna variable libre.' : 'La conexión quedaría a medias: revisa el motivo del correo.';
+          v.reason = noSecret ? 'La credencial no cabe en ninguna variable libre.' : 'La conexión quedaría incompleta: el motivo se indica en el recurso «Correo».';
         }
       }
     }

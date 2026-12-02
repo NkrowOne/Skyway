@@ -138,7 +138,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
     audit(req, 'project_created', {
       type: 'project',
       id: project.id,
-      detail: workspace ? `${project.name} · ${workspace.name}` : project.name,
+      detail: workspace ? `${project.name} (cuenta «${workspace.name}»)` : project.name,
     });
     reply.code(201);
     return { project };
@@ -261,7 +261,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         type: 'project',
         id,
         detail:
-          `${project.name} (${project.slug}) · ${purgeSummary(report)}` +
+          `${project.name} (${project.slug}): ${purgeSummary(report)}` +
           warningsForAudit(report.warnings),
       });
       return {

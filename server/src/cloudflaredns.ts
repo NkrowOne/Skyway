@@ -210,7 +210,7 @@ async function unDominio(cliente: CloudflareClient, domain: string, ip: string, 
     return {
       domain,
       action: 'skipped',
-      message: `Sin zona en tu Cloudflare: el token no ve ninguna zona que contenga ${domain}. Crea el registro A hacia ${ip} en tu proveedor de DNS.`,
+      message: `El token de Cloudflare no ve ninguna zona que contenga ${domain}. Crea el registro A hacia ${ip} en tu proveedor de DNS.`,
     };
   }
   const apuntaAqui = apuntaAEsteServidor(ip);

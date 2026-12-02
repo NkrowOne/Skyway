@@ -316,7 +316,7 @@ function ComoSeCalcula({ r, trafico }: { r: NecesidadesResultado; trafico: Trafi
   const celda = 'px-3 py-1.5 text-right';
   return (
     <section>
-      <h3 className="text-sm font-semibold text-txt">Cómo se ha calculado</h3>
+      <h3 className="text-sm font-semibold text-txt">Cálculo de la cuota</h3>
       {r.explicacion.length > 0 && (
         <ul className="mt-2 flex flex-col gap-1.5 text-sm leading-5 text-sub">
           {r.explicacion.map((linea, i) => (
@@ -408,7 +408,7 @@ function Planes({
       ) : (
         <div className="mt-2 overflow-hidden rounded-lg border border-line">
           <table className="w-full text-left text-xs">
-            <caption className="sr-only">Planes y lo que cubren</caption>
+            <caption className="sr-only">Precio y cobertura de cada plan</caption>
             <thead className="bg-surface2 text-subtle">
               <tr>
                 <th scope="col" className="px-3 py-1.5 font-medium">Plan</th>
@@ -528,7 +528,7 @@ export function CalculadoraNecesidades({
     <div className="flex flex-col gap-6">
       <div className="grid gap-6 sm:grid-cols-2">
         <div className="flex min-w-0 flex-col gap-5">
-          <Grupo titulo="Qué va a ejecutar">
+          <Grupo titulo="Servicios y almacenamiento">
             <Contador label="Webs estáticas" hint="HTML, CSS y JavaScript sin servidor" nombre="webs estáticas" value={entrada.webs} onChange={(v) => set('webs', v)} />
             <Contador label="Aplicaciones o API" hint="Node, Python, Go, PHP u otros" nombre="aplicaciones" value={entrada.apps} onChange={(v) => set('apps', v)} />
             <Contador label="Bots y procesos" hint="Tareas en segundo plano, sin web" nombre="bots y procesos" value={entrada.workers} onChange={(v) => set('workers', v)} />
@@ -631,7 +631,7 @@ export function CalculadoraNecesidades({
               <EmptyState
                 compact
                 className="px-0 py-6"
-                title="Indica qué va a ejecutar"
+                title="Sin servicios indicados"
                 description="Añade al menos una web, una aplicación o una base de datos para calcular la cuota y el plan."
               />
             ) : calculo.isError ? (

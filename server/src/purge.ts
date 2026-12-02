@@ -328,8 +328,20 @@ export async function purgeOrphans(
  */
 export class PurgeBlockedError extends Error {
   constructor(readonly warnings: string[]) {
-    super(warnings.join(' · '));
+    super(comoFrases(warnings));
   }
+}
+
+/**
+ * Los avisos seguidos, como frases: el mensaje de error y la auditoría los
+ * leen personas. Unos ya traen el punto final y otros no (los que acaban en el
+ * texto de Docker), así que se añade solo donde falta.
+ */
+function comoFrases(avisos: string[]): string {
+  return avisos
+    .map((a) => a.trim())
+    .map((a) => (/[.…!?]$/.test(a) ? a : `${a}.`))
+    .join(' ');
 }
 
 /**
@@ -636,8 +648,8 @@ export function purgeSummary(report: PurgeReport & { services?: number }): strin
  */
 export function warningsForAudit(warnings: string[]): string {
   if (warnings.length === 0) return '';
-  const text = warnings.join(' | ');
-  return ` · avisos: ${text.length > 600 ? `${text.slice(0, 599)}…` : text}`;
+  const text = comoFrases(warnings);
+  return `; avisos: ${text.length > 600 ? `${text.slice(0, 599)}…` : text}`;
 }
 
 /**

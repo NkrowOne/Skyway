@@ -236,7 +236,7 @@ export async function detectServiceIssues(service: ServiceRow, opts: { deep: boo
             severity: 'critical',
             title: 'El servicio se reinicia en bucle',
             cause: `El proceso finaliza nada más arrancar y Docker lo vuelve a iniciar repetidamente. ${explainExitCode(runtime.exitCode)}`,
-            fix: 'Consulta las últimas líneas de la pestaña «Logs»: la excepción que provoca el cierre aparece justo antes de cada reinicio. Suele deberse a una variable que falta, una conexión con la base de datos que no se establece o un puerto interno incorrecto.',
+            fix: 'Consulta las últimas líneas de la pestaña «Logs»: la excepción que provoca el cierre aparece inmediatamente antes de cada reinicio. Suele deberse a una variable que falta, una conexión con la base de datos que no se establece o un puerto interno incorrecto.',
             links: [drawerLink(ctx, 'logs', 'Ver registro'), drawerLink(ctx, 'variables', 'Revisar variables')],
           }),
         );
@@ -504,7 +504,7 @@ function describeIssues(ctx: ServiceCtx, issues: HelpIssue[]): string[] {
 }
 
 const NOTHING_FOUND = [
-  'No se ha encontrado una respuesta para esta consulta. El asistente puede ayudarte con la mayoría de las operaciones del panel. Ejemplos de consulta:',
+  'No se ha encontrado una respuesta para esta consulta. Ejemplos de consultas que el asistente responde:',
   '- «¿Cómo añado un dominio a mi servicio?»\n- «Mi despliegue falla» (con el servicio seleccionado, se revisa en detalle)\n- «¿Cómo importo el .env de mi repositorio?»',
   'También puedes consultar todas las preguntas frecuentes por categoría en la página de Ayuda.',
 ];

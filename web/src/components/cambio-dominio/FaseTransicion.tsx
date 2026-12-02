@@ -67,14 +67,14 @@ function mensajeActualizarYDesplegar(u: UsuarioSinGestionar): string {
 function textoAppsManuales(a: MigracionSkyway['appsManuales'][number], fromDomain: string): string {
   const apps = a.apps.join(', ');
   return a.usadoEnProyecto
-    ? `${a.email} tiene además contraseñas de aplicación creadas a mano (${apps}): Skyway pone al día los servicios de este proyecto que lo usan, pero si alguna aplicación de fuera de Skyway usa esas contraseñas, tendrá que entrar con ${a.email} tras actualizarlo o dar de baja ${fromDomain}.`
-    : `${a.email} tiene contraseñas de aplicación creadas a mano (${apps}) y no lo usa ningún servicio de este proyecto: las aplicaciones que las usan tendrán que entrar con ${a.email} tras actualizarlo o dar de baja ${fromDomain}.`;
+    ? `${a.email} tiene además contraseñas de aplicación creadas manualmente (${apps}): Skyway pone al día los servicios de este proyecto que lo usan, pero si alguna aplicación de fuera de Skyway usa esas contraseñas, tendrá que entrar con ${a.email} tras actualizarlo o dar de baja ${fromDomain}.`
+    : `${a.email} tiene contraseñas de aplicación creadas manualmente (${apps}) y no lo usa ningún servicio de este proyecto: las aplicaciones que las usan tendrán que entrar con ${a.email} tras actualizarlo o dar de baja ${fromDomain}.`;
 }
 
 /** La misma advertencia en la confirmación de actualizar un buzón. */
 function notaAppsManuales(a: MigracionSkyway['appsManuales'][number] | undefined): string | null {
   if (!a) return null;
-  return `Contraseñas de aplicación creadas a mano: ${a.apps.join(', ')}. Las aplicaciones de fuera de Skyway que las usen tendrán que entrar con ${a.email}.`;
+  return `Contraseñas de aplicación creadas manualmente: ${a.apps.join(', ')}. Las aplicaciones de fuera de Skyway que las usen tendrán que entrar con ${a.email}.`;
 }
 
 /**
@@ -207,7 +207,7 @@ export default function FaseTransicion({
                     <span className="block break-all font-mono text-sm text-txt">{u.email}</span>
                     <span className="mt-0.5 block break-words text-xs leading-5 text-subtle">
                       Entra con {u.login}
-                      {u.pendiente ? ' · Pendiente de actualizar' : ''}
+                      {u.pendiente ? '; pendiente de actualizar' : ''}
                     </span>
                   </span>
                   <Button variant="secondary" size="sm" onClick={() => setSinGestionar(u)} disabled={m.estado !== 'pasada'}>
@@ -230,7 +230,7 @@ export default function FaseTransicion({
             ))}
           </ul>
           <p className="mt-1.5 text-xs leading-5 text-subtle">
-            Son variables que Skyway no gestiona (puestas a mano, con otro nombre o que toman el usuario de otra variable). «Actualizar y
+            Son variables que Skyway no gestiona (definidas manualmente, con otro nombre o que toman el usuario de otra variable). «Actualizar y
             desplegar» actualiza el usuario del buzón, las cambia al usuario nuevo y vuelve a desplegar los servicios que las usan con la
             versión en marcha. La baja de {m.fromDomain} lo hace también.
           </p>
@@ -250,8 +250,8 @@ export default function FaseTransicion({
                   <span className="min-w-0 flex-1 basis-60">
                     <span className="block break-all font-mono text-sm text-txt">{p.email}</span>
                     <span className="mt-0.5 block break-words text-xs leading-5 text-subtle">
-                      Entra con {p.login} · Pendiente de actualizar dispositivos
-                      {appsDe(p).length > 0 ? ` · La usa una aplicación para enviar (${appsDe(p).join(', ')})` : ''}
+                      Entra con {p.login}; pendiente de actualizar dispositivos
+                      {appsDe(p).length > 0 ? `; la usa una aplicación para enviar (${appsDe(p).join(', ')})` : ''}
                     </span>
                   </span>
                   <Button variant="secondary" size="sm" onClick={() => setPersona(p)} disabled={m.estado !== 'pasada'}>

@@ -104,7 +104,7 @@ export async function ghFetch(path: string, req: GhRequest = {}): Promise<Respon
     const status = res.status;
 
     if (status === 401) {
-      throw new GithubError(`GitHub rechazó la credencial (401${detail ? `: ${detail}` : ''}). ¿Es válida y no ha caducado?`, 401);
+      throw new GithubError(`GitHub rechazó la credencial (401${detail ? `: ${detail}` : ''}). Comprueba que es válida y que no ha caducado.`, 401);
     }
     if (status === 403 || status === 429) {
       // 403 con la cuota a cero es límite de peticiones; 429 es el límite
@@ -115,7 +115,7 @@ export async function ghFetch(path: string, req: GhRequest = {}): Promise<Respon
         const cuando = wait ? ` Se reabre en ${wait > 90 ? `${Math.ceil(wait / 60)} min` : `${wait} s`}.` : '';
         throw new GithubError(`GitHub ha limitado las peticiones de esta credencial (${status}).${cuando}`, status);
       }
-      throw new GithubError(`GitHub devolvió 403: la credencial no tiene permiso para esto${detail ? ` (${detail})` : ''}.`, 403);
+      throw new GithubError(`GitHub devolvió 403: la credencial no tiene permiso para esta operación${detail ? ` (${detail})` : ''}.`, 403);
     }
     if (status === 404) throw new GithubError('GitHub devolvió 404: el recurso no existe o la credencial no lo puede ver.', 404);
     throw new GithubError(`GitHub respondió HTTP ${status}${detail ? ` (${detail})` : ''}`, status);

@@ -430,7 +430,7 @@ describe('conectar un servicio: nombres que espera la web', () => {
     expect(env.MAIL_PASSWORD).not.toBe(primera);
     expect(env.MAIL_ENCRYPTION).toBe('tls');
     const audit = listAudit({ action: 'mailway_service_connected' }).map((a) => String(a.detail));
-    expect(audit.some((d) => d.includes('sin tocar (puestas a mano): MAIL_FROM_ADDRESS'))).toBe(true);
+    expect(audit.some((d) => d.includes('conservadas (definidas manualmente): MAIL_FROM_ADDRESS'))).toBe(true);
   });
 
   it('si la credencial no cabe en ninguna variable (puestas a mano), no se crea nada', async () => {
@@ -439,7 +439,7 @@ describe('conectar un servicio: nombres que espera la web', () => {
     const antes = mw.appPasswords.length;
     const r = await call('POST', `/api/projects/${projA.id}/mail/connect`, ownerA, { serviceId: svc.id, mailboxId, mode: 'smtp' });
     expect(r.status).toBe(409);
-    expect(r.json.error).toMatch(/SMTP_PASSWORD tiene un valor puesto a mano/);
+    expect(r.json.error).toMatch(/SMTP_PASSWORD tiene un valor definido manualmente/);
     expect(mw.appPasswords.length).toBe(antes);
     expect(getEnv(svc.id).SMTP_PASSWORD).toBe('clave-de-otro-proveedor');
   });
@@ -535,7 +535,7 @@ describe('conectar un servicio: nombres que espera la web', () => {
     const apps = mw.appPasswords.length;
     r = await call('POST', `/api/projects/${projA.id}/mail/connect`, ownerA, { serviceId: aMano.id, mailboxId, mode: 'smtp' });
     expect(r.status).toBe(409);
-    expect(r.json.error).toMatch(/SMTP_HOST tiene un valor puesto a mano distinto del de Mailway/);
+    expect(r.json.error).toMatch(/SMTP_HOST tiene un valor definido manualmente distinto del de Mailway/);
     expect(mw.appPasswords.length).toBe(apps);
     expect(getEnv(aMano.id)).toEqual({ SMTP_HOST: 'smtp.gmail.com' });
 
@@ -546,7 +546,7 @@ describe('conectar un servicio: nombres que espera la web', () => {
     setEnv(manifiesto.id, { SMTP_SERVER: 'smtp.gmail.com' });
     const plan = (await call('GET', `/api/services/${manifiesto.id}/integrations`, ownerA)).json.plan;
     expect(plan.resources[0]).toMatchObject({ key: 'mail', status: 'blocked' });
-    expect(plan.resources[0].reason).toMatch(/SMTP_SERVER tiene un valor puesto a mano distinto del de Mailway/);
+    expect(plan.resources[0].reason).toMatch(/SMTP_SERVER tiene un valor definido manualmente distinto del de Mailway/);
     expect(plan.pendingApproval).toEqual([]);
   });
 

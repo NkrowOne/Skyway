@@ -103,7 +103,7 @@ export default function Setup() {
           </form>
         </div>
         <p className="mt-4 flex items-center justify-center gap-1.5 text-xs text-subtle">
-          <ShieldCheck size={12} /> Intentos limitados por IP · toda la actividad se anota en el registro de actividad
+          <ShieldCheck size={12} /> Los intentos se limitan por IP y toda la actividad se anota en el registro de actividad.
         </p>
       </div>
     </div>

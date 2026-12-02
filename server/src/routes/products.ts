@@ -26,7 +26,7 @@ function tiersError(tiers: { upTo: number | null; unitCents: number; flatCents: 
   for (let i = 0; i < tiers.length; i++) {
     const { upTo } = tiers[i];
     if (upTo === null) {
-      if (i !== tiers.length - 1) return 'Solo el ÚLTIMO tramo puede quedar sin tope; los anteriores deben tener un límite.';
+      if (i !== tiers.length - 1) return 'Solo el último tramo puede quedar sin tope; los anteriores deben tener un límite.';
       continue;
     }
     if (upTo <= prev) return `Los topes de los tramos deben ser crecientes: ${upTo} no supera a ${prev}.`;

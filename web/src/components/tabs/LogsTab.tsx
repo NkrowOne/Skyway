@@ -495,7 +495,7 @@ export default function LogsTab({
                 )}
                 {currentSuccessDeploy && (
                   <span className="hidden font-mono text-xs text-subtle md:inline">
-                    · {currentSuccessDeploy.commit_msg ? currentSuccessDeploy.commit_msg.slice(0, 32) : currentSuccessDeploy.id.slice(0, 12)}
+                    ({currentSuccessDeploy.commit_msg ? currentSuccessDeploy.commit_msg.slice(0, 32) : currentSuccessDeploy.id.slice(0, 12)})
                   </span>
                 )}
               </div>
@@ -507,12 +507,12 @@ export default function LogsTab({
                 </span>
                 {selectedDeployment?.commit_sha && (
                   <span className="hidden font-mono text-subtle sm:inline">
-                    · {selectedDeployment.commit_sha.slice(0, 7)}
+                    ({selectedDeployment.commit_sha.slice(0, 7)})
                   </span>
                 )}
                 {selectedDeployment?.created_at && (
                   <span className="hidden text-subtle md:inline">
-                    · {timeAgo(selectedDeployment.created_at)}
+                    {timeAgo(selectedDeployment.created_at)}
                   </span>
                 )}
               </div>
@@ -601,9 +601,9 @@ export default function LogsTab({
                         )}
                       </div>
                       <p className="mt-0.5 truncate font-mono text-micro text-subtle">
-                        {d.commit_sha ? `${d.commit_sha.slice(0, 7)} · ` : ''}
-                        dep-{shortId} · {timeAgo(d.created_at)}
-                        {d.finished_at ? ` · ${fmtDuration(d.finished_at - d.created_at)}` : ''}
+                        {d.commit_sha ? `${d.commit_sha.slice(0, 7)}, ` : ''}
+                        dep-{shortId}, {timeAgo(d.created_at)}
+                        {d.finished_at ? `, ${fmtDuration(d.finished_at - d.created_at)}` : ''}
                       </p>
                     </div>
                     {isSelected && <Check size={14} className="text-acc shrink-0" />}
@@ -626,7 +626,7 @@ export default function LogsTab({
               key: 'runtime',
               label: 'Aplicación',
               icon: <Terminal size={13} aria-hidden className="max-sm:hidden" />,
-              title: 'Lo que escribe la aplicación mientras se ejecuta',
+              title: 'Salida de la aplicación en ejecución',
             },
             {
               key: 'build',

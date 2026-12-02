@@ -29,8 +29,8 @@ const METERS: Record<UsageMeter, string> = {
 function priceSummary(p: Product): string {
   if (p.billing_model === 'subscription') return `${fmtMoney(p.price_cents, p.currency)}/${p.interval === 'yearly' ? 'año' : 'mes'}`;
   if (p.billing_model === 'metered') return `${fmtMoney(p.price_cents, p.currency)}/${p.unit || 'ud'}`;
-  if (p.billing_model === 'tiered') return `por tramos · ${p.unit || 'ud'}`;
-  return `${fmtMoney(p.price_cents, p.currency)} · pago único`;
+  if (p.billing_model === 'tiered') return `por tramos (${p.unit || 'ud'})`;
+  return `${fmtMoney(p.price_cents, p.currency)}, pago único`;
 }
 
 let tierSeq = 0;
@@ -258,7 +258,7 @@ export default function CatalogPage() {
                     {(Object.keys(METERS) as UsageMeter[]).map((m) => <option key={m} value={m}>{METERS[m]}</option>)}
                   </select>
                 </Field>
-                <Field label="Precio por cada" hint="Unidades del medidor · 1000000 = por 1M de tokens">
+                <Field label="Precio por cada" hint="Unidades del medidor (1000000 = por 1M de tokens)">
                   <input className="input tnum" type="number" inputMode="numeric" min={1} step={1} value={draft.unitSize} onChange={(e) => set({ unitSize: e.target.value })} />
                 </Field>
                 {draft.billingModel === 'tiered' && (

@@ -492,7 +492,7 @@ export async function sendInvoiceEmail(inv: InvoiceRow, opts: { manual?: boolean
     await sendMail(smtp, {
       to: destino,
       replyTo: profile.email || undefined,
-      subject: `Factura ${numero} · ${profile.companyName || 'Skyway'}`,
+      subject: `Factura ${numero} de ${profile.companyName || 'Skyway'}`,
       text:
         `Hola:\n\nAdjuntamos la factura ${numero} por ${importe}.\n` +
         (profile.paymentTermsDays > 0 ? `Vencimiento: ${profile.paymentTermsDays} días desde la fecha de expedición.\n` : '') +
@@ -920,7 +920,7 @@ export function markInvoicePaidByStripeSession(session: StripeSessionRef): Strip
       return {
         result: 'importe_no_cuadra',
         invoice: inv,
-        detail: `cobrado ${session.amount_total} ${session.currency ?? '?'} · facturado ${esperado} ${inv.currency}`,
+        detail: `cobrado ${session.amount_total} ${session.currency ?? '?'}; facturado ${esperado} ${inv.currency}`,
       };
     }
   }
@@ -992,7 +992,7 @@ function calcularCiclo(
       severity: 'warning',
       workspaceId: ws.id,
       type: 'billing_plan_currency_mixed',
-      title: `Cambio de divisa en el plan — ${ws.name}`,
+      title: `Cambio de divisa en el plan: ${ws.name}`,
       message: `El ciclo tiene tramos de plan en varias divisas (${divisas}); se ha facturado el mes completo al plan vigente (${currency}).`,
       explanation: 'Revisa la factura: si el tramo anterior debía cobrarse en su divisa, emítelo como factura aparte y rectifica esta.',
       dedupeKey: `ws:${ws.id}:divisa_plan:${cycle.start}`,
@@ -1380,7 +1380,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
       throw err;
     }
     if (!inv) return reply.code(400).send({ error: 'No hay nada que facturar en este ciclo (sin plan, suscripciones ni cargos).' });
-    audit(req, 'invoice_generated', { type: 'invoice', id: inv.id, detail: `${ws.name} · ${inv.currency} ${(inv.total_cents / 100).toFixed(2)}` });
+    audit(req, 'invoice_generated', { type: 'invoice', id: inv.id, detail: `${ws.name}: ${inv.currency} ${(inv.total_cents / 100).toFixed(2)}` });
     reply.code(201);
     return { invoice: publicInvoice(inv) };
   });
@@ -1563,7 +1563,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
     const inv = getInvoice(id);
     if (!inv) return reply.code(404).send({ error: 'Factura no encontrada' });
     if (inv.status !== 'draft') {
-      return reply.code(409).send({ error: 'Solo se pueden borrar borradores. Una factura emitida debe anularse o rectificarse, nunca borrarse.' });
+      return reply.code(409).send({ error: 'Solo se pueden borrar borradores. Una factura emitida debe anularse o rectificarse.' });
     }
     deleteInvoice(id); // devuelve además sus cargos puntuales a 'pending'
     rewindAnchorIfLast(inv);

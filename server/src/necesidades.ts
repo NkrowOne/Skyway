@@ -380,7 +380,7 @@ export function calcularNecesidades(e: NecesidadesEntrada): NecesidadesResultado
   let precio: PrecioCalculado | null = null;
   if (elegido) {
     const notas = recomendado.aMedida
-      ? ['La ampliación a medida no tiene precio en el catálogo: el importe es el del plan base y lo que cobres de más lo decides tú.']
+      ? ['La ampliación a medida no tiene precio en el catálogo: el importe es el del plan base, y el precio de la ampliación lo decides tú.']
       : [];
     precio = precioDe(filas.find((p) => p.id === elegido!.id) ?? null, elegido.currency, notas);
   } else if (iaEn(perfil.currency)) {

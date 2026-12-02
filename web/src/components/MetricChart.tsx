@@ -145,7 +145,7 @@ function MetricChartImpl({
               className="tnum pointer-events-none absolute -top-1 z-10 -translate-x-1/2 rounded-md border border-line bg-surface2 px-2 py-1 text-xs text-txt shadow-lvl1"
               style={{ left: `${(xs[hover] / W) * 100}%` }}
             >
-              {format(hovered.value)} · {fmtTime(hovered.ts)}
+              {format(hovered.value)} a las {fmtTime(hovered.ts)}
             </div>
           )}
         </div>

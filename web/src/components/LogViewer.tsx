@@ -1159,7 +1159,7 @@ function LineDetail({
             <>
               <p className="mt-1 text-xs text-sub first-letter:uppercase">{FULL_FMT.format(date)}</p>
               <p className="mt-0.5 break-all font-mono text-micro text-subtle">
-                {date.toISOString()} · {relativeTime(date.getTime())}
+                {date.toISOString()} ({relativeTime(date.getTime())})
               </p>
             </>
           ) : (
@@ -2234,7 +2234,7 @@ function LogViewerImpl({
           <span className="tnum font-medium text-txt/80">{NF.format(rows.length)}</span> líneas
         </>
       )}
-      {replicas > 1 && <span title="Las líneas de cada réplica llevan su prefijo [rN]"> · {replicas} réplicas</span>}
+      {replicas > 1 && <span title="Las líneas de cada réplica llevan su prefijo [rN]">, {replicas} réplicas</span>}
     </span>
   );
 
@@ -2314,14 +2314,14 @@ function LogViewerImpl({
                     'press -mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded',
                     helpOpen ? 'text-acc-soft' : 'text-subtle hover:text-txt',
                   )}
-                  title="Cómo buscar"
-                  aria-label="Cómo buscar"
+                  title="Ayuda de búsqueda"
+                  aria-label="Ayuda de búsqueda"
                 >
                   <CircleHelp size={14} />
                 </button>
                 <Menu open={helpOpen} onClose={() => setHelpOpen(false)} align="right" className="w-[min(340px,100%)]">
                   <div className="overflow-y-auto overscroll-contain px-1.5 py-1 font-sans" style={{ maxHeight: menuMaxH }}>
-                    <p className="px-1 pb-1 eyebrow text-subtle">Cómo buscar</p>
+                    <p className="px-1 pb-1 eyebrow text-subtle">Ayuda de búsqueda</p>
                     {SEARCH_EXAMPLES.map((ex) => (
                       <button
                         key={ex.q}
@@ -2339,8 +2339,8 @@ function LogViewerImpl({
                       </button>
                     ))}
                     <p className="mt-1.5 border-t border-line px-1 pt-2 text-xs leading-5 text-sub">
-                      Toca una línea para ver su fecha completa, copiarla o verla en contexto. Al subir a leer, la vista se
-                      pausa; «Reanudar» vuelve a lo último.
+                      Toca una línea para ver su fecha completa, copiarla o verla en contexto. Al desplazarte hacia arriba, la
+                      vista se pausa; «Reanudar» vuelve a las últimas líneas.
                     </p>
                     <p className="mt-1 px-1 pb-1 text-xs text-subtle max-sm:hidden">
                       Atajos: «/» o Ctrl+F para buscar; Esc para cerrar.
@@ -2654,7 +2654,7 @@ function LogViewerImpl({
         ref={overlayRef}
         role="dialog"
         aria-modal="true"
-        aria-label={title ? `${title} — pantalla completa` : 'Consola de registro'}
+        aria-label={title ? `${title} (pantalla completa)` : 'Consola de registro'}
         tabIndex={-1}
         // El relleno inferior respeta la barra de gestos del móvil: si no, el
         // botón «Ir al final» y la última línea quedaban debajo de ella.

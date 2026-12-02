@@ -195,7 +195,7 @@ export default function PasoQueCambia({
                   <li key={`${h.serviceId}:${h.from}`} className="flex flex-col gap-1.5 py-2 first:pt-0 last:pb-0">
                     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-sm">
                       <span className="break-all font-mono text-txt">{h.from}</span>
-                      <span className="text-xs text-subtle">· {h.serviceName}</span>
+                      <span className="text-xs text-subtle">({h.serviceName})</span>
                     </div>
                     <select
                       className="input text-sm"
@@ -246,14 +246,14 @@ export default function PasoQueCambia({
                     <span className="break-all font-mono text-txt">{b.a}</span>
                     {b.usadoPorApps.length > 0 && (
                       <span className="text-subtle">
-                        · Lo usa una aplicación para enviar ({b.usadoPorApps.map((n) => n.replace(/^skyway:/, '')).join(', ')})
+                        (lo usa una aplicación para enviar: {b.usadoPorApps.map((n) => n.replace(/^skyway:/, '')).join(', ')})
                       </span>
                     )}
                     {/* Las creadas a mano no las pone al día Skyway: tras actualizar el
                         usuario o dar de baja, quien las usa tiene que entrar con la dirección nueva. */}
                     {b.appsManuales && b.appsManuales.length > 0 && (
                       <span className="text-warn">
-                        · Contraseñas de aplicación creadas a mano ({b.appsManuales.join(', ')}): tendrán que entrar con la dirección nueva
+                        (contraseñas de aplicación creadas manualmente: {b.appsManuales.join(', ')}; tendrán que entrar con la dirección nueva)
                       </span>
                     )}
                   </li>
@@ -346,7 +346,7 @@ function Variables({
                     <span className="flex flex-wrap items-center gap-x-1.5 text-sm">
                       <span className="break-all font-mono font-medium text-txt">{c.key}</span>
                       <span className="text-xs text-subtle">
-                        · {c.ambito === 'project' ? ROTULO_AMBITO.project : `${c.serviceName ?? '?'}${c.ambito === 'build' ? ` (${ROTULO_AMBITO.build.toLowerCase()})` : ''}`}
+                        ({c.ambito === 'project' ? ROTULO_AMBITO.project : `${c.serviceName ?? '?'}${c.ambito === 'build' ? `, ${ROTULO_AMBITO.build.toLowerCase()}` : ''}`})
                       </span>
                     </span>
                     {c.antes !== null && c.despues !== null ? (
@@ -372,7 +372,7 @@ function Variables({
           })}
           {wordpress.map((w) => (
             <li key={`wp:${w.serviceId}`} className="py-2 text-xs leading-5 text-sub first:pt-0 last:pb-0">
-              <span className="font-mono font-medium text-txt">WORDPRESS_CONFIG_EXTRA</span> · {w.serviceName}: se fija la URL{' '}
+              <span className="font-mono font-medium text-txt">WORDPRESS_CONFIG_EXTRA</span> ({w.serviceName}): se fija la URL{' '}
               <span className="break-all font-mono">{w.url}</span>. Sin ello, WordPress redirigiría a su URL anterior.
             </li>
           ))}

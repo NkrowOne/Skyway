@@ -146,7 +146,7 @@ export function useGithubBranches(source: GithubSource, repo: string, enabled = 
 
 /** Etiqueta de una instalación: la cuenta y, si es global, de quién es. */
 export function installationLabel(inst: GithubInstallation): string {
-  const scope = inst.projectId ? '' : ' · del servidor';
+  const scope = inst.projectId ? '' : ' (del servidor)';
   return `@${inst.accountLogin}${scope}`;
 }
 
@@ -180,7 +180,7 @@ export function GithubSourceSelect({
       ))}
       {sources.connectors.map((c) => (
         <option key={c.id} value={`pat:${c.id}`}>
-          {c.name} · @{c.gh_login} (token)
+          {c.name} (@{c.gh_login}, token)
         </option>
       ))}
       <option value="">URL manual{sources.hasGlobalToken ? ' (token global)' : ''}</option>
@@ -396,7 +396,7 @@ export function RepoAccessHint({
       <p className="mt-1 flex items-center gap-1.5 text-xs text-sub">
         <CheckCircle2 size={12} className="shrink-0 text-ok" />
         <span>
-          <span className="font-mono">{r.fullName}</span> · {como} · rama por defecto <span className="font-mono">{r.defaultBranch}</span>
+          <span className="font-mono">{r.fullName}</span> ({como}), rama por defecto <span className="font-mono">{r.defaultBranch}</span>
         </span>
       </p>
     );

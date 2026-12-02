@@ -96,7 +96,7 @@ const SiteCard = memo(function SiteCard({
               <Folder size={10} className="shrink-0 opacity-70" />
               <span className="truncate">
                 {site.projectName}
-                {site.client ? ` · ${site.client}` : ''}
+                {site.client ? `, ${site.client}` : ''}
               </span>
             </Link>
           </div>
@@ -399,7 +399,7 @@ export default function SitesPage() {
                   {listaProyectos.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.name}
-                      {p.client ? ` · ${p.client}` : ''}
+                      {p.client ? `, ${p.client}` : ''}
                     </option>
                   ))}
                 </select>

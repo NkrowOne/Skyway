@@ -45,14 +45,14 @@ export function avisarServiciosQuePasanAUnaSolaCopia(): number {
           (e.motivo === 'bot'
             ? `«${service.name}» usa una biblioteca de bots de Telegram o Discord y no tiene dominio. `
             : `«${service.name}» no tiene dominio, ruta de healthcheck ni llamadas de otros servicios. `) +
-          'Desde esta versión de Skyway, a partir de su próximo despliegue se detiene la versión anterior antes de arrancar la ' +
-          'nueva, para que un bot o un worker nunca tenga dos copias a la vez. Hasta ahora se desplegaba sin corte: ahora estará ' +
-          'unos segundos sin servicio en cada despliegue.',
+          'A partir de su próximo despliegue, Skyway detiene la versión anterior antes de arrancar la nueva, para que un bot o ' +
+          'un worker no tenga nunca dos copias a la vez. Cada despliegue lo deja unos segundos sin servicio; hasta esta versión ' +
+          'de Skyway se desplegaba sin corte.',
         explanation:
           'Si otro servicio lo llama por la red interna desde su código o su configuración (por ejemplo, un proxy_pass de nginx), ' +
-          'elige «Sin corte» en Ajustes del servicio → Despliegue y parada. La parada es ahora SIGTERM con 30 s de gracia (antes, ' +
-          '10 s): si el proceso no atiende SIGTERM, ese tiempo se suma a los segundos sin servicio; haz que lo atienda o baja la ' +
-          'gracia en el mismo apartado.',
+          'elige «Sin corte» en Ajustes del servicio → Despliegue y parada. La parada envía SIGTERM y espera 30 s de gracia (hasta ' +
+          'esta versión, 10 s): si el proceso no atiende SIGTERM, la gracia se suma a los segundos sin servicio. Haz que lo atienda ' +
+          'o baja la gracia en el mismo apartado.',
         dedupe: true,
         quiet: true,
       });

@@ -233,7 +233,7 @@ function DiagnosisCard({ deployment, serviceId }: { deployment: Deployment; serv
       {arreglos.length > 0 && (
         <div className="mt-3 rounded-lg border border-line bg-surface p-3">
           <p className="flex items-center gap-1.5 font-semibold text-txt">
-            <Wrench size={12} aria-hidden /> Skyway puede corregirlo
+            <Wrench size={12} aria-hidden /> Correcciones disponibles
           </p>
           <ul className="mt-2 flex flex-col gap-2">
             {arreglos.map((a) => (

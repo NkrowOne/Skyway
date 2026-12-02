@@ -545,7 +545,7 @@ export default function SiteTab({
           )}
 
           <p className="mt-2 text-xs text-subtle">
-            {site.files.length} {site.files.length === 1 ? 'archivo' : 'archivos'} · {fmtBytes(site.bytes)} de{' '}
+            {site.files.length} {site.files.length === 1 ? 'archivo' : 'archivos'}, {fmtBytes(site.bytes)} de{' '}
             {fmtBytes(site.limits.siteBytes)}
           </p>
         </div>
@@ -558,7 +558,7 @@ export default function SiteTab({
           service.config.staticSite?.spa ? 'una sola página' : null,
         ]
           .filter(Boolean)
-          .join(' · ')}
+          .join(', ')}
       >
         <OpcionesWeb
           service={service}

@@ -37,7 +37,7 @@ function fechas(invite: MailInvite): string {
   if (invite.status === 'expired' && invite.expiresAt) partes.push(`caducó el ${fmtDateTime(invite.expiresAt)}`);
   if (invite.status === 'accepted' && invite.acceptedAt) partes.push(`aceptado el ${fmtDateTime(invite.acceptedAt)}`);
   if (invite.status === 'revoked' && invite.revokedAt) partes.push(`revocado el ${fmtDateTime(invite.revokedAt)}`);
-  const texto = partes.join(' · ');
+  const texto = partes.join('; ');
   return texto ? texto.charAt(0).toUpperCase() + texto.slice(1) : '';
 }
 
@@ -250,7 +250,7 @@ export default function BienvenidaDialog({
           <section className="border-t border-line pt-3.5">
             <h3 className="text-sm font-semibold text-txt">Enlaces enviados</h3>
             <p className="mt-0.5 text-xs text-subtle">
-              Los más recientes del cliente de correo. Revoca los pendientes que ya no deban utilizarse: dejan de funcionar al instante.
+              Los más recientes del cliente de correo. Revoca los pendientes que ya no deban utilizarse: dejan de funcionar de inmediato.
             </p>
             <div className="mt-2">
               {list.isLoading ? (

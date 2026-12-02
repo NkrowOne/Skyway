@@ -440,7 +440,7 @@ export default function NewServiceModal({
                   <h3 className="text-sm font-medium">{s.label}</h3>
                   <p className="mt-1 text-xs text-sub">{s.description}</p>
                   <p className="mt-1.5 text-xs text-subtle">
-                    {s.services.length === 1 ? '1 servicio' : `${s.services.length} servicios`} ·{' '}
+                    {s.services.length === 1 ? '1 servicio' : `${s.services.length} servicios`},{' '}
                     {Math.round(s.memoryHintMb / 1024)} GB de RAM recomendados
                   </p>
                 </div>
@@ -569,14 +569,14 @@ export default function NewServiceModal({
             <ul className="space-y-1 text-xs text-subtle">
               {tplPlan.warnings.map((w) => (
                 <li key={w} className="flex gap-1.5">
-                  <span aria-hidden>·</span>
+                  <span aria-hidden>•</span>
                   <span>{w}</span>
                 </li>
               ))}
               {tplPlan.services.flatMap((s) =>
                 s.notes.map((n) => (
                   <li key={`${s.slug}-${n}`} className="flex gap-1.5">
-                    <span aria-hidden>·</span>
+                    <span aria-hidden>•</span>
                     <span>
                       <span className="font-mono">{s.templateName}</span>: {n}
                     </span>
@@ -682,7 +682,7 @@ export default function NewServiceModal({
           <ul className="space-y-1 text-xs text-subtle">
             {selectedStack.notes.map((note) => (
               <li key={note} className="flex gap-1.5">
-                <span aria-hidden>·</span>
+                <span aria-hidden>•</span>
                 <span>{note}</span>
               </li>
             ))}
@@ -864,8 +864,8 @@ export default function NewServiceModal({
           {/* Que el servicio nace con el despliegue automático activado se decía
               solo en Ajustes, y no todo el mundo espera que un push despliegue. */}
           <p className="-mt-1 text-xs text-subtle">
-            Despliegue automático activado: cada push a <span className="font-mono">{branch || 'main'}</span> se despliega (al
-            instante con la GitHub App; si no, en un minuto como máximo). Se puede desactivar en Ajustes del servicio.
+            Despliegue automático activado: cada push a <span className="font-mono">{branch || 'main'}</span> se despliega (de
+            inmediato con la GitHub App; si no, en un minuto como máximo). Se puede desactivar en Ajustes del servicio.
           </p>
 
           {/* El plan se enseña antes de crear nada; cada recurso se puede
@@ -898,7 +898,7 @@ export default function NewServiceModal({
                 <div className="mt-2 flex flex-col gap-2">
                   {plan.source === 'detection' && needs.data.needs && needs.data.needs.engines.length > 0 && (
                     <p className="text-subtle">
-                      Parece necesitar: {needs.data.needs.engines.map((e) => `${e.label} (${e.evidence})`).join(' · ')}
+                      Parece necesitar: {needs.data.needs.engines.map((e) => `${e.label} (${e.evidence})`).join(', ')}.
                     </p>
                   )}
                   <IntegrationPlanView

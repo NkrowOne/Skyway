@@ -84,7 +84,7 @@ export default function OrphanData() {
         ...res.failed.map((f) => `${f.name}: ${f.error}`),
       ];
       if (pendientes.length > 0) {
-        toast(`No se ha eliminado: ${pendientes.join(' · ')}`, 'info', { persist: true });
+        toast(`No se ha eliminado: ${pendientes.join('; ')}`, 'info', { persist: true });
       }
       queryClient.invalidateQueries({ queryKey: ['orphans'] });
       queryClient.invalidateQueries({ queryKey: ['dockerUsage'] });
@@ -155,7 +155,7 @@ export default function OrphanData() {
                     {v.name}
                   </p>
                   <p className="mt-px truncate text-xs text-subtle">
-                    Volumen de Docker{v.createdAt ? ` · creado el ${fmtDate(Date.parse(v.createdAt))}` : ''}
+                    Volumen de Docker{v.createdAt ? `, creado el ${fmtDate(Date.parse(v.createdAt))}` : ''}
                   </p>
                 </div>
                 <span className="tnum shrink-0 text-xs text-subtle" title={v.sizeBytes === null ? 'Tamaño pendiente de medir' : undefined}>
@@ -189,7 +189,7 @@ export default function OrphanData() {
                     {b.files === 0
                       ? 'Carpeta vacía'
                       : cuenta(b.files, 'copia de seguridad', 'copias de seguridad')}{' '}
-                    de un servicio eliminado · backups/{b.serviceId} · {fmtDate(b.updatedAt)}
+                    de un servicio eliminado (backups/{b.serviceId}), {fmtDate(b.updatedAt)}
                   </p>
                 </div>
                 <span className="tnum shrink-0 text-xs text-subtle">{fmtBytes(b.sizeBytes)}</span>
@@ -216,7 +216,7 @@ export default function OrphanData() {
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="tnum text-xs text-subtle">
-              {count === 1 ? '1 elemento' : `${count} elementos`} · {totalTexto}
+              {count === 1 ? '1 elemento' : `${count} elementos`} ({totalTexto})
             </span>
             <Button variant="danger" size="sm" onClick={askAll}>
               <Trash2 size={13} /> Eliminar todo

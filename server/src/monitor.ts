@@ -185,7 +185,7 @@ async function tick(): Promise<void> {
             serviceId: service.id,
             title: `Bucle de reinicios: ${service.name}${replicaTag}`,
             message: `"${service.name}"${replicaTag} se ha reiniciado ${restartDelta} veces en los últimos 10 minutos. Docker lo vuelve a iniciar (restart: unless-stopped), pero el proceso finaliza repetidamente.`,
-            explanation: `${explainExitCode(runtime.exitCode)} Revisa la pestaña «Logs» del servicio: el error aparece justo antes de cada reinicio. Causas habituales: una variable de entorno que falta, una base de datos inaccesible o un puerto interno incorrecto.`,
+            explanation: `${explainExitCode(runtime.exitCode)} Revisa la pestaña «Logs» del servicio: el error aparece inmediatamente antes de cada reinicio. Causas habituales: una variable de entorno que falta, una base de datos inaccesible o un puerto interno incorrecto.`,
             dedupe: true,
           });
         } else if (restartDelta === 0 && runtime.state === 'running') {

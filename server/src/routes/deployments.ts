@@ -233,7 +233,7 @@ export async function deploymentRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(400).send({ error: 'El despliegue ya terminó' });
     }
     if (!cancelDeployment(id)) {
-      return reply.code(409).send({ error: 'No se pudo cancelar (puede haber terminado justo ahora)' });
+      return reply.code(409).send({ error: 'No se pudo cancelar (puede haber terminado en este momento)' });
     }
     audit(req, 'deployment_canceled', { type: 'deployment', id, detail: deployment.service_id });
     return { ok: true };
@@ -386,7 +386,7 @@ export async function deploymentRoutes(app: FastifyInstance): Promise<void> {
     const stamp = new Date(deployment.created_at).toISOString().slice(0, 19).replace(/[:T]/g, '-');
     const serviceSlug = service?.slug ?? 'servicio';
 
-    let fullText = `=== SKYWAY · REGISTRO DEL DESPLIEGUE ===\n`;
+    let fullText = `=== SKYWAY: REGISTRO DEL DESPLIEGUE ===\n`;
     fullText += `Despliegue: ${deployment.id}\n`;
     fullText += `Servicio: ${service?.name ?? deployment.service_id} (${serviceSlug})\n`;
     fullText += `Origen: ${deployment.trigger}\n`;

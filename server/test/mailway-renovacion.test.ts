@@ -598,7 +598,7 @@ describe('renovación de las contraseñas de aplicación invalidadas', () => {
     // Con otro servidor, la nueva acabaría en otro proveedor: se explica y se avisa.
     const fallo = getMailwayRenovacion(otroServidor.id)!;
     expect(fallo.status).toBe('failed');
-    expect(fallo.reason).toMatch(/^SMTP_HOST tiene un valor puesto a mano distinto del de Mailway/);
+    expect(fallo.reason).toMatch(/^SMTP_HOST tiene un valor definido manualmente distinto del de Mailway/);
     expect(alertasDe(otroServidor.id, 'mail_password_renewal_failed')).toHaveLength(1);
 
     // Al conectarlo de nuevo a mano, la anotación y su alerta desaparecen.

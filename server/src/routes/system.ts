@@ -325,7 +325,7 @@ export async function systemRoutes(app: FastifyInstance): Promise<void> {
       const failures = await dispatchToChannels({
         severity: 'info',
         title: 'Notificación de prueba',
-        message: 'Si lees esto, Skyway puede avisarte por este canal.',
+        message: 'Este canal recibe correctamente los avisos de Skyway.',
       });
       return { ok: failures.length === 0, channels, failures };
     });

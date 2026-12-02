@@ -446,7 +446,7 @@ describe('DNS automático de los dominios de servicios: administrador', () => {
     expect(porDominio['ocupado.operador.com']).toMatch(/CNAME hacia proyecto\.up\.railway\.app.*no se ha modificado/);
     expect(porDominio['doble.operador.com']).toMatch(/AAAA hacia 2001:db8::1/);
     expect(porDominio['web.apps.operador.com']).toMatch(/comodín \*\.apps\.operador\.com/);
-    expect(porDominio['tienda.ajena.org']).toMatch(/Sin zona en tu Cloudflare/);
+    expect(porDominio['tienda.ajena.org']).toMatch(/no ve ninguna zona que contenga tienda\.ajena\.org/);
 
     // Solo altas, nunca cambios ni borrados: exactamente los registros que faltaban.
     expect(escrituras().map((c) => [c.method, (c.body as Json).name])).toEqual([

@@ -417,7 +417,7 @@ describe('healthcheck del repositorio y aviso único (leen la base)', () => {
     expect(alertas.map((a) => a.service_id)).toEqual([bot.id]);
     expect(avisados).toBeGreaterThanOrEqual(1);
     expect(alertas[0].title).toBe('«bot» se desplegará con una sola copia');
-    expect(alertas[0].message).toMatch(/Hasta ahora se desplegaba sin corte/);
+    expect(alertas[0].message).toMatch(/hasta esta versión de Skyway se desplegaba sin corte/);
     expect(alertas[0].explanation).toMatch(/elige «Sin corte» en Ajustes del servicio → Despliegue y parada/);
     // Sin despliegue correcto (`nuevo`), con dominio, elegida o base de datos: sin aviso.
     expect(alertas.some((a) => a.service_id === nuevo.id)).toBe(false);

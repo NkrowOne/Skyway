@@ -237,7 +237,7 @@ const ServiceRow = memo(function ServiceRow({
         </p>
         <p className="truncate text-xs text-subtle">
           {s.projectName}
-          {s.client ? ` · ${s.client}` : ''}
+          {s.client ? `, ${s.client}` : ''}
         </p>
       </div>
     </div>
@@ -249,11 +249,11 @@ const ServiceRow = memo(function ServiceRow({
       {isDown && s.exitCode !== null ? (
         <p className="mt-1 text-micro text-err">código {s.exitCode}</p>
       ) : status.kind === 'stopped' && s.stoppedAt ? (
-        <p className="mt-1 text-micro text-subtle">detenido desde el panel · {timeAgo(s.stoppedAt)}</p>
+        <p className="mt-1 text-micro text-subtle">detenido desde el panel {timeAgo(s.stoppedAt)}</p>
       ) : (
         s.uptime24h !== null && (
           <p className={cx('tnum mt-1 text-micro', s.uptime24h < 99 ? 'text-warn' : 'text-subtle')} title="Disponibilidad en las últimas 24 h">
-            {s.uptime24h.toFixed(s.uptime24h >= 99.995 ? 0 : 1)}% · 24 h
+            {s.uptime24h.toFixed(s.uptime24h >= 99.995 ? 0 : 1)}% en 24 h
           </p>
         )
       )}
@@ -467,8 +467,8 @@ function DiskPanel({ isAdmin }: { isAdmin: boolean }) {
             medido: <span className="tnum text-sub">{fmtBytes(measured)}</span>
             {data.host && (
               <>
-                {' '}
-                · libre en disco: <span className="tnum text-sub">{fmtBytes(data.host.free)}</span>
+                {'. '}
+                Libre en disco: <span className="tnum text-sub">{fmtBytes(data.host.free)}</span>
               </>
             )}
           </p>
@@ -492,7 +492,7 @@ function DiskPanel({ isAdmin }: { isAdmin: boolean }) {
                   key={s.serviceId}
                   onClick={() => navigate(`/projects/${s.projectId}?s=${s.serviceId}`)}
                   className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 border-b border-line/70 px-4 py-3 text-left transition-colors last:border-0 hover:bg-surface sm:grid-cols-[minmax(160px,1.4fr)_minmax(220px,2fr)_minmax(90px,auto)] sm:gap-3 sm:py-2.5"
-                  title={`${s.volumes.length} volumen(es): ${fmtBytes(volBytes)} · contenedor: ${fmtBytes(s.containerBytes)}${s.logBytes !== null ? ` · registros: ${fmtBytes(s.logBytes)}` : ''}`}
+                  title={`${s.volumes.length} volumen(es): ${fmtBytes(volBytes)}; contenedor: ${fmtBytes(s.containerBytes)}${s.logBytes !== null ? `; registros: ${fmtBytes(s.logBytes)}` : ''}`}
                 >
                   <span className="min-w-0">
                     <span className="block truncate text-xs font-medium">{s.name}</span>
@@ -607,7 +607,7 @@ function HostHistoryPanel({ cpus }: { cpus: number | undefined }) {
           {/* La explicación de qué es la carga va en el title: quien la conoce no la quiere leer cada vez. */}
           <div title="Media de procesos en espera de CPU. Por encima del número de núcleos, el servidor está saturado.">
             <HistoryChart
-              title={`Carga del sistema${cpus ? ` · ${cpus} núcleos` : ''}`}
+              title={`Carga del sistema${cpus ? ` (${cpus} núcleos)` : ''}`}
               points={loadPoints}
               hours={hours}
               color="var(--color-chart-1)"
@@ -625,7 +625,7 @@ function HostHistoryPanel({ cpus }: { cpus: number | undefined }) {
             fixedMax={memTotal ?? undefined}
           />
           <HistoryChart
-            title="Disco del servidor · ocupado"
+            title="Uso de disco del servidor"
             points={diskPoints}
             hours={hours}
             color="var(--color-chart-5)"
@@ -983,7 +983,7 @@ export default function MonitorPage() {
                             <Link to={`/projects/${s.projectId}?s=${s.id}`} className="font-medium text-err hover:underline">
                               {s.name}
                             </Link>
-                            {' — '}
+                            {': '}
                             {s.exitExplanation}
                           </span>
                         </p>
@@ -1001,10 +1001,10 @@ export default function MonitorPage() {
 
       {services.length > 0 && overview.data && (
         <p className="mt-4 text-right text-micro text-subtle">
-          Actualización automática cada {view === 'services' ? 6 : 30} s ·{' '}
+          Actualización automática cada {view === 'services' ? 6 : 30} s.{' '}
           {filtered.length !== services.length ? `${filtered.length} de ` : ''}
           {services.length} servicios
-          {latestStartedAt !== null ? ` · el más reciente se inició ${timeAgo(latestStartedAt)}` : ''}
+          {latestStartedAt !== null ? `; el más reciente se inició ${timeAgo(latestStartedAt)}` : ''}.
         </p>
       )}
 

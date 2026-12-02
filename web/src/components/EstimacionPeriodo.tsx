@@ -29,7 +29,7 @@ export function EstimacionPeriodo({ workspaceId, isAdmin }: { workspaceId: strin
   return (
     <section className="card overflow-hidden">
       <div className="border-b border-line px-4 py-3 sm:px-5">
-        <h2 className="text-base font-semibold">{isAdmin ? 'Este periodo' : 'Lo que llevas este mes y por qué'}</h2>
+        <h2 className="text-base font-semibold">{isAdmin ? 'Este periodo' : 'Consumo de este mes'}</h2>
         <p className="mt-0.5 text-xs leading-5 text-subtle">
           {isAdmin
             ? 'Factura estimada del periodo en curso, calculada igual que la factura real.'

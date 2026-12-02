@@ -102,7 +102,7 @@ function CommandPalette({ open, onClose, unread, isAdmin, isManager }: { open: b
         group: 'Proyectos y Servicios',
         icon: <Boxes size={15} className="text-acc-soft" />,
         label: <span className="font-semibold text-txt">{p.name}</span>,
-        meta: p.client ? `${p.client} · ${p.serviceCount ?? 0} serv.` : `${p.serviceCount ?? 0} serv.`,
+        meta: p.client ? `${p.client}, ${p.serviceCount ?? 0} serv.` : `${p.serviceCount ?? 0} serv.`,
         keywords: `${p.name} ${p.slug} ${p.client ?? ''}`.toLowerCase(),
         to: `/projects/${p.id}`,
       };
@@ -531,7 +531,7 @@ function AlertBell() {
                   <span className="truncate text-xs font-medium">{a.title}</span>
                 </div>
                 <p className="mt-0.5 truncate text-xs text-sub">
-                  {a.message} · {timeAgo(a.ts)}
+                  {a.message} ({timeAgo(a.ts)})
                 </p>
               </Link>
             ))}
@@ -693,7 +693,7 @@ function MainMenu({
                 <span className="block truncate text-sm font-medium text-txt">{user.email}</span>
                 <span className="block truncate text-xs text-subtle">
                   {ROLE_LABEL[user.role] ?? user.role}
-                  {user.workspaceName ? ` · ${user.workspaceName}` : ''}
+                  {user.workspaceName ? `, ${user.workspaceName}` : ''}
                 </span>
               </span>
             </div>

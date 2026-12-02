@@ -415,7 +415,7 @@ describe('correo de un proyecto', () => {
       mode: 'smtp',
     });
     expect(r.status, r.raw).toBe(409);
-    expect(r.json.error).toMatch(/SMTP_HOST tiene un valor puesto a mano distinto del de Mailway/);
+    expect(r.json.error).toMatch(/SMTP_HOST tiene un valor definido manualmente distinto del de Mailway/);
     expect(mw.calls.some((c) => c.path.endsWith('/app-passwords'))).toBe(false);
     expect(getEnv(apiService.id)).toEqual({ EXISTENTE: 'se-conserva', SMTP_HOST: 'antiguo.example.com' });
 

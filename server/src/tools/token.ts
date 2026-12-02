@@ -67,7 +67,7 @@ function crear(argv: readonly string[], io: EntradaSalida): void {
     name: opts.nombre,
     expiresAt: Date.now() + opts['caduca-min'] * 60_000,
   });
-  auditSystem('token_created', `${row.name} · de ${user.email}, desde la terminal del servidor (caduca en ${opts['caduca-min']} min)`, {
+  auditSystem('token_created', `${row.name}, de ${user.email}, desde la terminal del servidor (caduca en ${opts['caduca-min']} min)`, {
     type: 'token',
     id: row.id,
   });
@@ -81,7 +81,7 @@ function revocar(argv: readonly string[], io: EntradaSalida): void {
   const revoked = !!row && deleteApiTokenById(id);
   if (row && revoked) {
     const owner = getUser(row.user_id);
-    auditSystem('token_deleted', `${row.name}${owner ? ` · de ${owner.email}` : ''}, desde la terminal del servidor`, { type: 'token', id });
+    auditSystem('token_deleted', `${row.name}${owner ? `, de ${owner.email}` : ''}, desde la terminal del servidor`, { type: 'token', id });
   }
   io.out(JSON.stringify({ ok: true, revoked }));
 }

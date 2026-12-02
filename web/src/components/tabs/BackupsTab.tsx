@@ -151,7 +151,7 @@ export default function BackupsTab({ serviceId, service, onChanged }: { serviceI
         <p className="text-xs text-sub">
           {list.length > 0 ? (
             <>
-              Última copia <span className="text-txt">{timeAgo(list[0].createdAt)}</span> · en{' '}
+              Última copia <span className="text-txt">{timeAgo(list[0].createdAt)}</span>, en{' '}
               <span className="font-mono text-xs">DATA_DIR/backups</span>
             </>
           ) : (
@@ -184,7 +184,7 @@ export default function BackupsTab({ serviceId, service, onChanged }: { serviceI
                 <div className="min-w-0">
                   <p className="truncate font-mono text-xs">{b.file}</p>
                   <p className="tnum mt-px text-xs text-subtle">
-                    {fmtBytes(b.size)} · {fmtDateTime(b.createdAt)}
+                    {fmtBytes(b.size)}, creada el {fmtDateTime(b.createdAt)}
                   </p>
                 </div>
               </div>

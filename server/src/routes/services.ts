@@ -1353,7 +1353,7 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
         type: 'service',
         id,
         detail:
-          `${found.service.name} (${found.project.slug}/${found.service.slug}) · ${purgeSummary(report)}` +
+          `${found.service.name} (${found.project.slug}/${found.service.slug}): ${purgeSummary(report)}` +
           warningsForAudit(report.warnings),
       });
       return {
@@ -1576,9 +1576,9 @@ function auditPlan(req: FastifyRequest, service: ServiceRow, result: ApplyResult
     result.applied.length ? `aplicadas: ${result.applied.join(', ')}` : '',
     result.created.length ? `creados: ${result.created.join(', ')}` : '',
     result.pending.length ? `pendientes de aprobar: ${result.pending.join(', ')}` : '',
-    result.kept.length ? `sin tocar (puestas a mano): ${result.kept.join(', ')}` : '',
+    result.kept.length ? `conservadas (definidas manualmente): ${result.kept.join(', ')}` : '',
   ].filter(Boolean);
-  audit(req, 'service_integrations_applied', { type: 'service', id: service.id, detail: `${service.name} · ${partes.join(' · ')}` });
+  audit(req, 'service_integrations_applied', { type: 'service', id: service.id, detail: `${service.name}: ${partes.join('; ')}` });
 }
 
 /**

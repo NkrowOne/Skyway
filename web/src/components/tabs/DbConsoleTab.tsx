@@ -410,9 +410,10 @@ export default function DbConsoleTab({ serviceId }: { serviceId: string }) {
                 ? `${result.rowCount} fila${result.rowCount === 1 ? '' : 's'}`
                 : `${result.rowCount} línea${result.rowCount === 1 ? '' : 's'}`}
             </span>
-            <span>·</span>
-            <span className="tnum">{result.durationMs} ms</span>
-            {result.notice && <span className="text-warn">· {result.notice}</span>}
+            <span className="tnum">
+              en {result.durationMs} ms{result.notice ? '.' : ''}
+            </span>
+            {result.notice && <span className="text-warn">{result.notice}</span>}
             {result.kind === 'table' && (result.rows?.length ?? 0) > 0 && (
               <span className="ml-auto flex items-center gap-1">
                 <button

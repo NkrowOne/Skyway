@@ -241,8 +241,8 @@ export default function NuevaWebEstatica({
                   </p>
                   <p className="mt-0.5 text-xs text-sub">
                     {zip
-                      ? `Archivo ZIP · ${fmtBytes(bytes)}`
-                      : `${archivos.length} ${archivos.length === 1 ? 'archivo' : 'archivos'} · ${fmtBytes(bytes)}`}
+                      ? `Archivo ZIP de ${fmtBytes(bytes)}`
+                      : `${archivos.length} ${archivos.length === 1 ? 'archivo' : 'archivos'} (${fmtBytes(bytes)})`}
                   </p>
                   {!zip && (
                     <p className={cx('mt-1.5 flex items-start gap-1.5 text-xs', inicio ? 'text-ok' : 'text-warn')}>

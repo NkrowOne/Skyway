@@ -99,10 +99,10 @@ export function calcularAjuste(ws: WorkspaceRow, opts: { conSugerencia: boolean 
         .join('. ') + '. Conviene ampliar la cuota.';
   } else if (!suficiente) {
     veredicto = 'sin_datos';
-    mensaje = `Todavía no hay datos suficientes (${t.horas} de ${HORAS_MINIMAS} horas). Vuelve a mirarlo en unos días.`;
+    mensaje = `Todavía no hay datos suficientes (${t.horas} de ${HORAS_MINIMAS} horas). Vuelve a consultarlo en unos días.`;
   } else if (cpu.estado === 'holgado' && mem.estado === 'holgado') {
     veredicto = 'reducir';
-    mensaje = `En los últimos ${DIAS_AJUSTE} días ha usado como mucho el ${cpu.usoPct} % de la CPU y el ${mem.usoPct} % de la memoria: le sobra cuota.`;
+    mensaje = `En los últimos ${DIAS_AJUSTE} días ha usado como mucho el ${cpu.usoPct} % de la CPU y el ${mem.usoPct} % de la memoria: el uso queda muy por debajo de la cuota.`;
   } else {
     veredicto = 'bien';
     mensaje = `El uso de los últimos ${DIAS_AJUSTE} días encaja con la cuota.`;

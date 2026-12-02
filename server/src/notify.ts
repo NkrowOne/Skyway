@@ -67,7 +67,7 @@ function describeError(err: unknown): string {
  */
 export async function dispatchToChannelsDetailed(alert: OutgoingAlert): Promise<ChannelFailure[]> {
   const context = [alert.project, alert.service].filter(Boolean).join(' / ');
-  const text = `${SEVERITY_EMOJI[alert.severity]} [Skyway] ${alert.title}${context ? ` — ${context}` : ''}\n${alert.message}${alert.explanation ? `\n\n${alert.explanation}` : ''}`;
+  const text = `${SEVERITY_EMOJI[alert.severity]} [Skyway] ${alert.title}${context ? ` (${context})` : ''}\n${alert.message}${alert.explanation ? `\n\n${alert.explanation}` : ''}`;
 
   const envios: { channel: string; run: () => Promise<void> }[] = [];
 

@@ -227,7 +227,7 @@ export default function SecurityPage() {
                   <div className="details-body mt-3 flex flex-col gap-2.5 border-t border-line pt-3 text-sm">
                     <div className="flex flex-wrap gap-1.5">
                       {g.items.map((i) => {
-                        const texto = `${i.title.includes(':') ? i.title.split(':').slice(1).join(':').trim() : i.projectName ?? i.title}${i.projectName ? ` · ${i.projectName}` : ''}`;
+                        const texto = `${i.title.includes(':') ? i.title.split(':').slice(1).join(':').trim() : i.projectName ?? i.title}${i.projectName ? ` (${i.projectName})` : ''}`;
                         const chip = 'rounded-md border border-line bg-bg px-1.5 py-0.5 font-mono text-xs text-sub';
                         // Sin proyecto no hay adónde ir: un enlace a «#» subía la
                         // página al principio y el lector de pantalla lo anunciaba como enlace.
@@ -402,7 +402,7 @@ export default function SecurityPage() {
                       </div>
                       <p className="mt-0.5 truncate text-sub">
                         {entry.actor}
-                        {entry.ip && <span className="font-mono text-subtle"> · {entry.ip}</span>}
+                        {entry.ip && <span className="font-mono text-subtle"> desde {entry.ip}</span>}
                       </p>
                       {(entry.detail ?? entry.target_id) && (
                         <p className="mt-0.5 break-words text-subtle">{entry.detail ?? entry.target_id}</p>
