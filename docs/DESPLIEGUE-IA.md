@@ -315,7 +315,8 @@ completo: [MANIFIESTO.md](MANIFIESTO.md).
   `PATCH /api/services/:id {"config":{"domains":[…]},"domainsBase":[<dominios actuales>]}`.
 - DNS: registro `A` hacia la IP de `GET /api/domains/server-ip`. Comprobación:
   `POST /api/domains/check {"domain":"…"}` → `status` (`ok`, `wrong_ip`, `no_record`, `caa`,
-  `cloudflare_proxy`, `cloudflare_flexible`, `unknown`).
+  `cloudflare_proxy`, `cloudflare_flexible`, `unknown`). Con `"sinCache": true` pregunta a los
+  servidores DNS del dominio, sin la caché del servidor (una vez por minuto y dominio).
 - TLS: Let's Encrypt vía Traefik si el administrador lo ha configurado (`GET /api/domains/config` →
   `tls`). Con TLS, HTTP redirige a HTTPS.
 - `ejemplo.com` se guarda con `www.ejemplo.com` y al revés; para evitarlo, `dominiosSinPareja`.

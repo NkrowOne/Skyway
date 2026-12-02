@@ -1544,6 +1544,8 @@ export interface DomainCheck {
   message: string;
   /** Comprobado con la API de Cloudflare: apunta a este servidor con el proxy activo. Solo en respuestas a un administrador. */
   viaCloudflare?: boolean;
+  /** Los A y AAAA se preguntaron a los servidores DNS del dominio, sin la caché del servidor. */
+  sinCache?: boolean;
 }
 
 /** DNS automático del alta de un dominio de correo (Mailway, solo administrador). */

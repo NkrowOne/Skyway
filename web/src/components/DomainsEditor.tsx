@@ -1,8 +1,8 @@
-import { Fragment, ReactNode, useState } from 'react';
+import { Fragment, ReactNode, useEffect, useState } from 'react';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, ChevronRight, Cloud, ExternalLink, Plus, RefreshCw, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { api } from '../api';
+import { api, ApiError } from '../api';
 import {
   dominioUnicode,
   intervaloComprobacion,
@@ -502,6 +502,15 @@ const AYUDA_PRINCIPAL = 'Dirección principal: se usa como dirección pública d
 const ICON_BTN =
   'press flex items-center justify-center rounded-md p-1.5 leading-none text-subtle transition-colors hover:bg-surface2 hover:text-txt max-sm:h-10 max-sm:w-10';
 
+/** Espera entre dos comprobaciones sin caché del mismo dominio (la misma que aplica el servidor). */
+const ESPERA_SIN_CACHE_MS = 60_000;
+/**
+ * Hasta cuándo (ms) no se puede volver a comprobar cada dominio. Fuera del
+ * componente: la fila se vuelve a montar al guardar y la espera sigue
+ * corriendo en el servidor.
+ */
+const esperaSinCache = new Map<string, number>();
+
 function DomainRow({
   domain,
   principal,
@@ -574,6 +583,40 @@ function DomainRow({
     refetchInterval: (query) => intervaloComprobacion(query.state.data?.check.status, Date.now() - inicio, enComprobacion),
   });
 
+  // «Volver a comprobar»: pregunta a los servidores DNS del dominio, sin la
+  // caché del servidor, y se bloquea un minuto con la cuenta atrás a la vista.
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const [ahora, setAhora] = useState(() => Date.now());
+  const hasta = esperaSinCache.get(domain) ?? 0;
+  const restante = Math.max(0, Math.ceil((hasta - ahora) / 1000));
+  useEffect(() => {
+    if (hasta <= Date.now()) return;
+    const t = setInterval(() => setAhora(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [hasta]);
+  const recomprobar = useMutation({
+    mutationFn: () => api.post<{ check: DomainCheck }>('/domains/check', { domain, sinCache: true }),
+    onSuccess: (data) => queryClient.setQueryData(['domainCheck', domain], data),
+    onError: (err: Error) => {
+      // Otra pestaña o persona lo acaba de comprobar: se espera lo que diga el servidor.
+      if (err instanceof ApiError && err.status === 429 && err.retryAfter) {
+        esperaSinCache.set(domain, Date.now() + err.retryAfter * 1000);
+        setAhora(Date.now());
+        toast(err.message, 'info');
+        return;
+      }
+      toast(err.message, 'err');
+    },
+  });
+  const comprobarSinCache = () => {
+    if (restante > 0 || recomprobar.isPending) return;
+    const n = Date.now();
+    esperaSinCache.set(domain, n + ESPERA_SIN_CACHE_MS);
+    setAhora(n);
+    recomprobar.mutate();
+  };
+
   const status = check.data?.check.status ?? 'unknown';
   const meta = STATUS_META[status];
   const visible = abierto ?? PENDIENTES.has(status);
@@ -639,12 +682,26 @@ function DomainRow({
           </button>
           <button
             type="button"
-            onClick={() => check.refetch()}
-            className={ICON_BTN}
-            title="Volver a comprobar el DNS"
-            aria-label={`Volver a comprobar el DNS de ${domain}`}
+            onClick={comprobarSinCache}
+            disabled={restante > 0 || recomprobar.isPending}
+            className={cx(ICON_BTN, 'gap-1 disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-transparent')}
+            title={
+              restante > 0
+                ? `Podrás volver a comprobarlo en ${restante} s`
+                : 'Volver a comprobar el DNS en los servidores del dominio, sin caché'
+            }
+            aria-label={
+              restante > 0
+                ? `Volver a comprobar el DNS de ${domain}: disponible en ${restante} s`
+                : `Volver a comprobar el DNS de ${domain}`
+            }
           >
-            <RefreshCw size={14} className={cx(check.isFetching && 'animate-spin')} />
+            <RefreshCw size={14} className={cx((check.isFetching || recomprobar.isPending) && 'animate-spin')} />
+            {restante > 0 && (
+              <span aria-hidden className="text-[11px] tabular-nums">
+                {restante}s
+              </span>
+            )}
           </button>
           <a
             href={`${tls ? 'https' : 'http'}://${domain}`}
@@ -717,6 +774,9 @@ function DomainRow({
       )}
       {visible && (check.data || check.error) && (
         <div id={detalleId} className="mt-2 flex flex-col gap-2">
+          {check.data?.check.sinCache && (
+            <p className="text-xs text-subtle">Consultado en los servidores DNS del dominio, sin caché.</p>
+          )}
           <DetalleDns
             domain={domain}
             check={check.data?.check}
