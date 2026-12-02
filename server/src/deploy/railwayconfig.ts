@@ -11,6 +11,7 @@
 
 import fs from 'fs';
 import path from 'path';
+import { resolveRootDir } from '../paths';
 
 export interface RailwayRepoConfig {
   /** NIXPACKS | DOCKERFILE | RAILPACK (mayúsculas, tal cual las escribe Railway). */
@@ -192,7 +193,7 @@ export function readRailwayRepoConfig(
 ): RailwayRepoConfig {
   // Sin rootDir las dos rutas son la misma, y sin deduplicar el mismo fichero
   // se leía —y se avisaba— dos veces.
-  const roots = [...new Set([path.resolve(repoDir, rootDir || '.'), path.resolve(repoDir)])];
+  const roots = [...new Set([resolveRootDir(repoDir, rootDir), path.resolve(repoDir)])];
   for (const dir of roots) {
     for (const file of ['railway.json', 'railway.toml']) {
       const full = path.join(dir, file);

@@ -12,7 +12,7 @@ import {
   ServiceDeployInfo,
   ServiceWebhookInfo,
 } from '../../types';
-import { cx, timeAgo } from '../../utils';
+import { avisoRootDir, cx, timeAgo } from '../../utils';
 import { avisoDns } from '../DnsAutoResult';
 import CompartirServicio from '../CompartirServicio';
 import DomainsEditor from '../DomainsEditor';
@@ -505,7 +505,11 @@ export default function ServiceSettingsTab({
                 </div>
                 <Avanzado resumen="Directorio, Dockerfile, constructor, comandos y healthcheck">
                   <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                    <Field label="Directorio raíz" hint="Vacío: raíz del repositorio">
+                    <Field
+                      label="Directorio raíz"
+                      hint={avisoRootDir(form.rootDir)?.hint ?? 'Vacío: raíz del repositorio'}
+                      error={avisoRootDir(form.rootDir)?.error}
+                    >
                       <input className="input" placeholder="apps/api" value={form.rootDir} onChange={(e) => set('rootDir', e.target.value)} />
                     </Field>
                     <Field label="Dockerfile" hint="Vacío: Dockerfile">

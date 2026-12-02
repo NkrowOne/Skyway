@@ -15,7 +15,7 @@ import {
   Service,
   Stack,
 } from '../types';
-import { cx } from '../utils';
+import { avisoRootDir, cx } from '../utils';
 import {
   GithubRepoPicker,
   GithubSource,
@@ -932,7 +932,11 @@ export default function NewServiceModal({
                   onChange={(e) => setPort(e.target.value)}
                 />
               </Field>
-              <Field label="Directorio raíz" hint="Para monorepositorios; por ejemplo, apps/api">
+              <Field
+                label="Directorio raíz"
+                hint={avisoRootDir(rootDir)?.hint ?? 'Para monorepositorios; por ejemplo, apps/api'}
+                error={avisoRootDir(rootDir)?.error}
+              >
                 <input className="input" placeholder="." value={rootDir} onChange={(e) => setRootDir(e.target.value)} />
               </Field>
             </div>

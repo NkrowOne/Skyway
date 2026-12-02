@@ -1027,6 +1027,10 @@ huérfanos).
   workspace no suspendido (la administración lo salta), y el cambio queda en la
   auditoría como `service_stop_command`, con los primeros 120 caracteres.
   `rootDir` y `dockerfilePath` se confinan al repositorio clonado (`paths.ts`).
+  `rootDir` se normaliza al guardar y al desplegar (`normalizeRootDir`): «/» y
+  «./» son la raíz del repositorio, «/apps/api/» es `apps/api`; lo que se sale
+  (`..`, `a/../../b`) se rechaza con 400 al guardar y con «rootDir fuera del
+  repositorio» al desplegar.
 - **Webs estáticas** (§5.8): el contenido que se sube es de quien lo sube y
   Skyway nunca lo ejecuta ni lo sirve desde el origen del panel: se guarda en
   disco, se descarga siempre como adjunto (por WebDAV, además, con

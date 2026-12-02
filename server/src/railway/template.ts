@@ -1,5 +1,6 @@
 import { getRailwayTemplate, RailwayTemplate, RailwayTemplateService } from './client';
 import { RAILWAY_REF_RE, rewriteRailwayRefs, splitRef, RailwayRefCtx } from './importer';
+import { rootDirImportado } from '../paths';
 import { randomAlnum, slugify } from '../util';
 
 /**
@@ -387,7 +388,7 @@ export async function planRailwayTemplate(
       kind: image ? 'image' : 'git',
       image,
       repoUrl: repo ? (repo.startsWith('http') ? repo : `https://github.com/${repo}`) : undefined,
-      rootDir: svc.source?.rootDirectory?.replace(/^\//, '') || undefined,
+      rootDir: rootDirImportado(svc.source?.rootDirectory),
       startCmd: svc.deploy?.startCommand ?? undefined,
       healthcheckPath: svc.deploy?.healthcheckPath ?? undefined,
       port: httpPort ?? tcpPort,

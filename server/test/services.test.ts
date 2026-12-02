@@ -182,3 +182,58 @@ describe('acciones sobre el contenedor sin Docker', () => {
     expect(JSON.parse(r.body).error).toBe('Docker no está disponible');
   });
 });
+
+describe('directorio raíz (rootDir)', () => {
+  const FUERA = 'El directorio raíz debe estar dentro del repositorio (por ejemplo, apps/api).';
+
+  it('al crear se guarda normalizado: «/» y «/apps/api» como los escribe Railway', async () => {
+    const casos: [string, string | undefined][] = [
+      ['/', undefined],
+      ['/apps/api', 'apps/api'],
+      ['./', undefined],
+      ['', undefined],
+      ['apps/api/', 'apps/api'],
+    ];
+    for (const [i, [rootDir, esperado]] of casos.entries()) {
+      const r = await createService({ type: 'git', name: `raiz-${i}`, repoUrl: 'https://github.com/x/y', branch: 'main', rootDir });
+      expect(r.statusCode, r.body).toBe(201);
+      const cfg = getService(JSON.parse(r.body).service.id)!.config as GitConfig;
+      expect(cfg.rootDir, rootDir).toBe(esperado);
+    }
+  });
+
+  it('al crear rechaza lo que se sale del repositorio', async () => {
+    for (const rootDir of ['..', '../x', 'a/../../b']) {
+      const r = await createService({ type: 'git', name: 'fuera', repoUrl: 'https://github.com/x/y', branch: 'main', rootDir });
+      expect(r.statusCode, rootDir).toBe(400);
+      expect(JSON.parse(r.body).error).toBe(FUERA);
+    }
+  });
+
+  it('al editar se guarda normalizado y «/» vuelve a la raíz', async () => {
+    let r = await patchService(gitId, { config: { rootDir: '/apps/api/' } });
+    expect(r.statusCode, r.body).toBe(200);
+    expect((getService(gitId)!.config as GitConfig).rootDir).toBe('apps/api');
+
+    // Reenviar el mismo directorio escrito de otra forma no es un cambio.
+    r = await patchService(gitId, { config: { rootDir: '/apps/api' } });
+    expect(r.statusCode, r.body).toBe(200);
+    expect(JSON.parse(r.body).needsRedeploy).toBeFalsy();
+
+    r = await patchService(gitId, { config: { rootDir: '/' } });
+    expect(r.statusCode, r.body).toBe(200);
+    expect(getService(gitId)!.config).not.toHaveProperty('rootDir');
+  });
+
+  it('al editar rechaza lo que se sale del repositorio y no toca lo guardado', async () => {
+    await patchService(gitId, { config: { rootDir: 'apps/api' } });
+    for (const rootDir of ['..', '../x', 'a/../../b']) {
+      const r = await patchService(gitId, { config: { rootDir } });
+      expect(r.statusCode, rootDir).toBe(400);
+      expect(JSON.parse(r.body).error).toBe(FUERA);
+    }
+    expect((getService(gitId)!.config as GitConfig).rootDir).toBe('apps/api');
+    await patchService(gitId, { config: { rootDir: null } });
+    expect(getService(gitId)!.config).not.toHaveProperty('rootDir');
+  });
+});

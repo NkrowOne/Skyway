@@ -1,7 +1,7 @@
 import { spawn } from 'child_process';
 import fs from 'fs';
 import path from 'path';
-import { insideDir } from '../paths';
+import { insideDir, resolveRootDir } from '../paths';
 import { StaticSiteOptions } from '../types';
 import { fmtBytesEs, lineSplitter } from '../util';
 import { ContextoWeb, imagenServidorWeb, pareceWebEstatica, prepararContexto } from '../webestatica';
@@ -434,12 +434,11 @@ export async function buildImage(
   opts: BuildOpts,
   log: LogFn,
 ): Promise<{ varsDelBuild: Record<string, string>; builderUsado?: 'static' }> {
-  const context = path.resolve(opts.repoDir, opts.rootDir || '.');
-  if (!insideDir(opts.repoDir, context)) {
-    throw new Error('rootDir fuera del repositorio');
-  }
+  // Normaliza el rootDir («/», «/apps/api», «apps/api/») y rechaza lo que se
+  // salga del clon: lanza 'rootDir fuera del repositorio'.
+  const context = resolveRootDir(opts.repoDir, opts.rootDir);
   if (!fs.existsSync(context)) {
-    throw new Error(`El directorio raíz "${opts.rootDir}" no existe en el repositorio`);
+    throw new Error(`El directorio raíz "${path.relative(opts.repoDir, context)}" no existe en el repositorio`);
   }
 
   // La ruta del Dockerfile la escribe quien configura el servicio o el propio

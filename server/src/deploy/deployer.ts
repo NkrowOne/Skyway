@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { config } from '../config';
+import { resolveRootDir } from '../paths';
 import {
   activeDeploymentIdsForServices,
   createDeployment,
@@ -1075,7 +1076,7 @@ async function buildGitImage(
     // a resolver el entorno). Un fallo aquí no puede tirar el despliegue.
     if (cfg.autoImportEnv !== false) {
       try {
-        const contextDir = path.resolve(workDir, cfg.rootDir || '.');
+        const contextDir = resolveRootDir(workDir, cfg.rootDir);
         const report = importRepoEnv({ service, workDir, contextDir, log });
         if (report?.applied) {
           env = resolveServiceEnv(service);

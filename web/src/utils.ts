@@ -441,6 +441,39 @@ export function tieneClave(obj: object, clave: string): boolean {
 }
 
 /**
+ * Directorio raíz de un servicio como lo guarda el servidor (`normalizeRootDir`
+ * en `server/src/paths.ts`): «/» es la raíz y «/apps/api/» es «apps/api».
+ * `undefined` es la raíz del repositorio; null, una ruta que se sale de él.
+ */
+export function normalizarRootDir(raw: string): string | undefined | null {
+  const partes: string[] = [];
+  for (const parte of raw.trim().replace(/\\/g, '/').split('/')) {
+    if (parte === '' || parte === '.') continue;
+    if (parte === '..') {
+      if (partes.length === 0) return null;
+      partes.pop();
+      continue;
+    }
+    partes.push(parte);
+  }
+  return partes.length > 0 ? partes.join('/') : undefined;
+}
+
+/**
+ * Aviso bajo el campo «Directorio raíz»: qué directorio se usará si lo escrito
+ * no está ya en su forma canónica, o el error si se sale del repositorio. null
+ * si no hay nada que añadir a la pista del campo.
+ */
+export function avisoRootDir(raw: string): { hint?: string; error?: string } | null {
+  const escrito = raw.trim();
+  if (!escrito) return null;
+  const rel = normalizarRootDir(escrito);
+  if (rel === null) return { error: 'El directorio raíz debe estar dentro del repositorio.' };
+  if (rel === undefined) return escrito === '.' ? null : { hint: 'Se usará la raíz del repositorio.' };
+  return rel === escrito ? null : { hint: `Se usará «${rel}».` };
+}
+
+/**
  * `owner/repo` a partir de lo que alguien escribe o pega: el atajo, la URL de
  * GitHub (con o sin `.git`, con o sin barra final) o null si no se reconoce.
  */

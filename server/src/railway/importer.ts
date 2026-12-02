@@ -14,6 +14,7 @@ import {
 } from '../db';
 import { triggerDeploy } from '../deploy/deployer';
 import { completarParejasWww, dominioPrincipal } from '../dominioprincipal';
+import { rootDirImportado } from '../paths';
 import { getTemplate } from '../templates';
 import { DatabaseConfig, GitConfig, ImageConfig, ProjectRow, VolumeMount } from '../types';
 import { slugify, randomToken } from '../util';
@@ -278,7 +279,7 @@ async function planService(
     base.repoUrl = `https://github.com/${raw.repo}`;
     base.branch = raw.branch ?? 'main';
     if (!raw.branch) notes.push('Railway no expuso la rama: se asume «main»; verifícala en Ajustes.');
-    base.rootDir = raw.rootDirectory?.replace(/^\//, '') || undefined;
+    base.rootDir = rootDirImportado(raw.rootDirectory);
     base.startCmd = raw.startCommand ?? undefined;
     if (raw.startCommand) {
       notes.push('Si el repositorio incluye railway.json con deploy.startCommand, ese comando prevalece al desplegar (config-as-code, como en Railway).');

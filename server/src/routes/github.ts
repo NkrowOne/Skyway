@@ -32,6 +32,7 @@ import {
   setAppWebhookUrl,
 } from '../github/app';
 import { isLocalOrIpHost, panelBaseUrl } from '../paneldomain';
+import { normalizeRootDir, ROOT_DIR_FUERA } from '../paths';
 import { GithubError, getGithubRepo, listGithubBranches, parseGithubSlug } from '../github/client';
 import { installationTokenFor } from '../github/resolve';
 import { draftService, planWithMail } from '../integrations';
@@ -576,7 +577,12 @@ export async function githubRoutes(app: FastifyInstance): Promise<void> {
       .object({
         repo: z.string().trim().min(3).max(300),
         branch: z.string().trim().min(1).max(200),
-        rootDir: z.string().trim().max(200).optional(),
+        rootDir: z
+          .string()
+          .trim()
+          .max(200)
+          .refine((v) => normalizeRootDir(v) !== null, ROOT_DIR_FUERA)
+          .optional(),
         source: z.string().trim().max(80).optional(),
         name: z.string().trim().max(60).optional(),
       })
