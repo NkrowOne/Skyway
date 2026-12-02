@@ -5,11 +5,11 @@
 > discrepan, gana el código. Referencia completa:
 > [FUNCIONALIDAD.md](FUNCIONALIDAD.md).
 
-## 1. Para qué sirve y cómo usarla
+## 1. Secciones por tarea
 
-- **Preparar un repositorio**: §2, tipo en §3, plantilla de §10 y lista de §11.
-- **Desplegar por API**: secuencia de §9. Requiere un token `sky_…`.
-- **Arreglar un despliegue fallido**: busca el texto del registro en §12.
+- Preparar un repositorio: §2, tipo en §3, plantilla de §10 y lista de §11.
+- Desplegar por API: secuencia de §9. Requiere un token `sky_…`.
+- Arreglar un despliegue fallido: busca el texto del registro en §12.
 - Los nombres de ficheros, claves, variables y rutas son exactos. Lo que Skyway no hace está marcado
   como **no está soportado** o **no se aplica**.
 
@@ -61,41 +61,41 @@
 | E. Base de datos | `database` | fijo por plantilla | no | — | 1 | una sola copia |
 | G. Imagen | `image` | `port`, o ninguno (worker) | solo con puerto | opcional | 1–10 | mismas reglas (§4.5) |
 
-- **B**: los demás servicios la llaman con `${{api.INTERNAL_URL}}` (`http://<slug>:<puerto>`), y
+- B: los demás servicios la llaman con `${{api.INTERNAL_URL}}` (`http://<slug>:<puerto>`), y
   Skyway lo detecta. Una llamada escrita en el código no se detecta: fija
   `"deployStrategy":"overlap"`.
-- **C**: los bots de Telegram y Discord se reconocen por su biblioteca (telegraf, grammy,
+- C: los bots de Telegram y Discord se reconocen por su biblioteca (telegraf, grammy,
   node-telegram-bot-api, discord.js, python-telegram-bot, aiogram, discord.py, py-cord, nextcord…)
   y, sin dominio, van siempre con una sola copia. Cada réplica es una copia permanente: un bot de
   polling solo admite 1. Un bot en modo webhook necesita dominio y puerto; si un bot con dominio
   hace polling, fija `"deployStrategy":"recreate"`.
-- **D**: una **web estática** no necesita Dockerfile ni servidor: Skyway la sirve con nginx desde
+- D: una web estática no necesita Dockerfile ni servidor: Skyway la sirve con nginx desde
   una imagen que construye él. Dos formas (§9.1): subir los ficheros por la API
   (`{"type":"static","name":"web","domains":["www.example.com"]}` y después un ZIP), o un
   repositorio con `"builder":"static"`, que publica `rootDir` tal cual en cada push. Es solo para
   ficheros **ya generados**: si hay que ejecutar `npm run build`, es un servicio `git` normal con
   Dockerfile (compila y sirve `dist/` con nginx o Caddy) o con Nixpacks.
-- **F**: **no está soportado**. `deploy.cronSchedule` solo se anota en el registro. Alternativa: un
+- F: **no está soportado**. `deploy.cronSchedule` solo se anota en el registro. Alternativa: un
   worker (C) con un planificador interno y 1 réplica.
-- **G**: `{"type":"image","name":"worker","image":"nombre:tag","port":8080}`. Un dominio exige
+- G: `{"type":"image","name":"worker","image":"nombre:tag","port":8080}`. Un dominio exige
   puerto (400 si falta).
-- **H**: un `docker-compose.yml` **no se despliega** como un servicio. Crea un servicio por
+- H: un `docker-compose.yml` **no se despliega** como un servicio. Crea un servicio por
   componente o usa una pila (`GET /api/stacks`: Supabase, WordPress, Ghost, n8n, Metabase).
 
 ## 4. Cómo construye y arranca Skyway
 
 ### 4.1 Orden de un despliegue de repositorio
 
-1. **Reutilización**: si la cabeza de la rama ya se construyó con éxito con la misma huella (repo,
+1. Reutilización: si la cabeza de la rama ya se construyó con éxito con la misma huella (repo,
    `rootDir`, Dockerfile, `buildCmd`, `builder`, `startCmd`, `buildArgs`, variables de compilación),
    se reutiliza la imagen. `POST /api/services/:id/deploy {"force":true}` compila de nuevo.
-2. **Clonado**: `git clone --depth 1 --branch <rama> --single-branch --no-tags`, hasta 5 min. Los
+2. Clonado: `git clone --depth 1 --branch <rama> --single-branch --no-tags`, hasta 5 min. Los
    submódulos de git no se clonan.
-3. **Lectura del repositorio**: importación del `.env` (§5.4), `railway.json` o `railway.toml`
+3. Lectura del repositorio: importación del `.env` (§5.4), `railway.json` o `railway.toml`
    (primero en `rootDir`, después en la raíz; §4.3), dependencias y `skyway.json` (§6, §7).
-4. **Construcción** (§4.2), hasta 45 min. Contexto: `rootDir` (o la raíz).
-5. **Comando previo** (`deploy.preDeployCommand`), hasta 30 min.
-6. **Arranque y validación** según la estrategia (§4.5).
+4. Construcción (§4.2), hasta 45 min. Contexto: `rootDir` (o la raíz).
+5. Comando previo (`deploy.preDeployCommand`), hasta 30 min.
+6. Arranque y validación según la estrategia (§4.5).
 7. Se conservan las imágenes de las 5 últimas versiones correctas para
    `POST /api/deployments/:id/rollback`.
 
@@ -163,11 +163,11 @@ o Discord sin dominio → una sola copia; 5) sin dominio, sin healthcheck y sin 
 servicios → una sola copia; en otro caso, sin corte. `GET /api/services/:id` → `deploy` da la
 efectiva y su motivo.
 
-- **Sin corte** (`overlap`): la copia `<servicio>--next` arranca con `SKYWAY_VALIDATION=1` mientras
+- Sin corte (`overlap`): la copia `<servicio>--next` arranca con `SKYWAY_VALIDATION=1` mientras
   la anterior atiende. Úsala para no registrar webhooks ni consumir trabajos durante la validación.
-- **Una sola copia** (`recreate`): se detiene la anterior y arranca la nueva; si la nueva falla, se
+- Una sola copia (`recreate`): se detiene la anterior y arranca la nueva; si la nueva falla, se
   restaura la anterior.
-- **Parada**: `config.stopCommand` (opcional) → `SIGTERM` → gracia → `SIGKILL`. Gracia:
+- Parada: `config.stopCommand` (opcional) → `SIGTERM` → gracia → `SIGKILL`. Gracia:
   `config.stopGraceSeconds` (0–600) o `RAILWAY_DEPLOYMENT_DRAINING_SECONDS`; por defecto, 30 s. Las
   aplicaciones se ejecutan con el init de Docker como PID 1, que entrega `SIGTERM` a la aplicación:
   sin manejador, termina al momento; con manejador (`process.on('SIGTERM', …)` en Node;
@@ -270,7 +270,7 @@ En la aplicación, referencia con el nombre que espera el código:
 `DATABASE_URL=${{postgres.DATABASE_URL}}`, `REDIS_URL=${{redis.REDIS_URL}}`,
 `DB_HOST=${{postgres.PGHOST}}`, `S3_ACCESS_KEY=${{minio.MINIO_ROOT_USER}}`.
 
-**Detección.** Al clonar se leen `package.json`, `requirements.txt`, `pyproject.toml`, `go.mod`,
+Para detectar las bases que necesita la aplicación, al clonar se leen `package.json`, `requirements.txt`, `pyproject.toml`, `go.mod`,
 `Gemfile`, `composer.json`, `prisma/schema.prisma`, `docker-compose.yml` y `.env.example` (en
 `rootDir` y en la raíz). `GET /api/services/:id/env` devuelve `suggestions` (referencia propuesta, o
 `value: null` si la base no existe), `missing` (esperadas sin propuesta) y `repoPending` (pendientes
@@ -402,7 +402,7 @@ cada ~1 min.
 ### 9.1 Web estática
 
 HTML, CSS, JS e imágenes ya generados, sin proceso propio. Skyway pone el servidor (nginx), el
-puerto y la sonda; se configura el dominio y poco más.
+puerto y la sonda; lo principal que se configura es el dominio.
 
 ```bash
 # A. Subir los ficheros: crear la web sin desplegar, subir un ZIP y publicarlo
@@ -435,7 +435,7 @@ curl -s "${AUTH[@]}" "${JSON[@]}" \
   se revalida siempre, así que una publicación se ve al momento.
 - Proteger con contraseña: `PATCH {"config":{"staticSite":{"auth":{"user":"cliente","password":"…"}}}}`
   y volver a publicar. `"auth": null` la quita.
-- Un ZIP cuyo contenido cuelga de una única carpeta con páginas (`mi-web/index.html`) se sube sin
+- Un ZIP cuyo contenido está dentro de una única carpeta con páginas (`mi-web/index.html`) se sube sin
   esa carpeta. Topes: 100 MB por fichero, 300 MB por ZIP, 1 GB por web (o el `diskMb` del servicio).
 - Cada publicación es un despliegue: `GET /api/services/$SVC/deployments`, y
   `POST /api/deployments/DEP_ID/rollback` vuelve a una anterior.
@@ -503,7 +503,7 @@ async def on_ready() -> None:
 
 async def main() -> None:
     loop = asyncio.get_running_loop()
-    # Cierre ordenado al recibir SIGTERM (Detener, Reiniciar, despliegues): sin él, termina de golpe.
+    # Cierre ordenado al recibir SIGTERM (Detener, Reiniciar, despliegues): sin él, termina de forma abrupta.
     loop.add_signal_handler(signal.SIGTERM, lambda: asyncio.ensure_future(client.close()))
     async with client:
         await client.start(os.environ["DISCORD_TOKEN"])
@@ -638,16 +638,16 @@ Texto del registro de despliegue (o de la aplicación), causa y solución. El di
 
 ## 13. Opcional: integración con Skyway webtools
 
-> **Opcional.** El código está en el repositorio **privado** `NkrowOne/skyway-tools` («Skyway
+> El código está en el repositorio **privado** `NkrowOne/skyway-tools` («Skyway
 > webtools»): sin acceso de lectura no se puede integrar. Su documentación manda sobre este resumen:
 > `README.md`, `docs/nueva-web.md`, `docs/acceso-maestro.md`, `docs/calendario.md`,
 > `connect/README.md` y `kit/README.md`.
 
-Dos piezas: **Skyway Connect** (`connect/`), servicio central en `conectar.skyway.es` con las
-aplicaciones OAuth de Google y Microsoft y las cuentas maestras (las webs nunca ven sus secretos;
-`GET /health` → `{"ok":true,"providers":{…},"master":true}`), y **el kit** (`kit/`), TypeScript sin
-dependencias (Node 22, `node:crypto`) que se **copia** en cada web en `src/vendor/skyway-kit/`, con
-un fichero `VERSION` (commit de origen).
+La integración tiene dos piezas. Skyway Connect (`connect/`) es el servicio central en
+`conectar.skyway.es`, con las aplicaciones OAuth de Google y Microsoft y las cuentas maestras (las
+webs nunca ven sus secretos; `GET /health` → `{"ok":true,"providers":{…},"master":true}`). El kit
+(`kit/`) es TypeScript sin dependencias (Node 22, `node:crypto`) que se copia en cada web en
+`src/vendor/skyway-kit/`, con un fichero `VERSION` (commit de origen).
 
 | Módulo del kit | Para qué | Dónde (servidor = Node, nunca Edge) |
 | --- | --- | --- |
@@ -658,12 +658,12 @@ un fichero `VERSION` (commit de origen).
 | `video` | una sala nueva por cita, nunca un enlace compartido | servidor y navegador |
 | `secret-box` | cifrado de los permisos de calendario (AES-256-GCM, clave de `SESSION_SECRET`) | servidor |
 
-**Cuándo añadirlo.** Webs con citas que se escriben en Google Calendar u Outlook (con Meet o Teams y
-festivos), o webs con panel de administración en las que el soporte de Skyway debe poder entrar
+Se añade a webs con citas que se escriben en Google Calendar u Outlook (con Meet o Teams y
+festivos) y a webs con panel de administración en las que el soporte de Skyway debe poder entrar
 (acceso maestro). No aplica a bots, workers ni APIs sin panel. La guía de integración es para
 Next.js (App Router) con Prisma y PostgreSQL.
 
-**Pasos.**
+Pasos de la integración:
 
 1. `siteId`: 3–64 caracteres, minúsculas, números y guiones. No se cambia después: cambiarlo cambia
    el secreto.
@@ -690,7 +690,7 @@ Next.js (App Router) con Prisma y PostgreSQL.
 | `SKYWAY_MASTER_EMAIL`, `SKYWAY_MASTER_PASSWORD`, `SKYWAY_MASTER_TOTP` | acceso de emergencia: las tres o ninguna, propias de cada web (`node cli.js master-breakglass <siteId>` en `connect/`) | no (recomendado) |
 | `CRON_SECRET` | tarea programada `POST /api/cron/run`, cada 15 min | con calendario |
 
-**Notas propias de Skyway** (comprobadas en su código):
+Particularidades de Skyway (comprobadas en su código):
 
 - Las `SKYWAY_*` no caben en `skyway.json` (el manifiesto las rechaza): se definen en Variables o
   con `PATCH /api/services/:id/env`.
@@ -706,7 +706,7 @@ Next.js (App Router) con Prisma y PostgreSQL.
 - Skyway no ejecuta tareas programadas: un worker de larga duración o un planificador externo tiene
   que llamar a `POST /api/cron/run`. La documentación de `skyway-tools` no indica quién lo hace.
 
-**Reglas.**
+Reglas del kit:
 
 - Nunca se edita `src/vendor/skyway-kit/` en una web. Los cambios van en `kit/src/` de
   `skyway-tools` (`cd kit && npm test && npm run typecheck`), se confirman allí y se vuelven a

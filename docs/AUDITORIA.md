@@ -1,18 +1,18 @@
-# Auditoría de seguridad y backend — Skyway
+# Auditoría de seguridad y backend de Skyway
 
 Revisión completa del backend (autenticación, cifrado, base de datos, superficie
 de ataque externa) y del flujo de despliegue, con las correcciones aplicadas y
 las recomendaciones pendientes. Alcance: todo `server/src/`, el `Dockerfile` y el
 `docker-compose.yml`.
 
-> El dominio de **clientes y facturación** (planes, catálogo, suscripciones,
+> El dominio de clientes y facturación (planes, catálogo, suscripciones,
 > consumo medido, facturas, IVA/IRPF, series, rectificativas, morosidad y cobro
 > por Stripe) tiene su propia auditoría, más profunda que el resumen del §2 de
-> este documento: **[AUDITORIA-FACTURACION.md](AUDITORIA-FACTURACION.md)**.
+> este documento: [AUDITORIA-FACTURACION.md](AUDITORIA-FACTURACION.md).
 
-**Veredicto general**: base sólida. El hashing de contraseñas, la gestión de
+En general, la base es sólida: el hashing de contraseñas, la gestión de
 sesiones, el aislamiento por proyecto y el diseño de la consola/exec (sin
-inyección de shell) están bien resueltos. Esta auditoría **corrigió** la falta de
+inyección de shell) están bien resueltos. Esta auditoría corrigió la falta de
 cabeceras de seguridad, un vector de evasión del límite de fuerza bruta y dos
 puntos de endurecimiento; el resto son riesgos aceptados por diseño o
 recomendaciones a futuro.
@@ -26,21 +26,21 @@ recomendaciones a futuro.
 | 1 | Media | Cabeceras HTTP | No se enviaba ninguna cabecera de seguridad: sin protección de *clickjacking*, sniffing ni CSP. El panel controla el Docker del host, así que enmarcarlo es peligroso. | `app.ts` añade `Content-Security-Policy` (mismo origen), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy: same-origin`, `Permissions-Policy` restrictiva y `Strict-Transport-Security` sobre HTTPS. Verificado que no rompe la SPA (assets del mismo origen). |
 | 2 | Media | Anti fuerza bruta | `trustProxy: true` confiaba en `X-Forwarded-For` de cualquier origen: un atacante podía rotar la IP aparente para evadir el límite de login (8/15 min) y envenenar la auditoría. | `config.trustProxy` confía por defecto **solo** en proxies de rango privado/loopback (Traefik, túnel SSH). Ajustable con `TRUST_PROXY`. Ahora un cliente en internet no puede falsear su IP. |
 | 3 | Baja | Sesiones JWT | `jwt.verify` no fijaba el algoritmo (riesgo teórico de confusión de algoritmo). | Fijado `HS256` en firma (`signToken`) y verificación (`verifySession`). |
-| 4 | Baja | Anti fuerza bruta / DoS | Al superar 5000 IPs/retos, `attempts.clear()` y `authChallenges.clear()` borraban de golpe **todos** los contadores: un atacante inundando desde muchas IPs reseteaba el bloqueo de las víctimas. | Expulsión de las entradas **más antiguas** en vez de `clear()` global (`auth.ts`, `routes/passkeys.ts`). |
+| 4 | Baja | Anti fuerza bruta / DoS | Al superar 5000 IPs/retos, `attempts.clear()` y `authChallenges.clear()` borraban a la vez **todos** los contadores: un atacante inundando desde muchas IPs reseteaba el bloqueo de las víctimas. | Expulsión de las entradas **más antiguas** en vez de `clear()` global (`auth.ts`, `routes/passkeys.ts`). |
 | 5 | Media | Resiliencia de datos | Skyway hacía backups de las BBDD de los proyectos pero **no de su propia `skyway.db`** (usuarios, proyectos, variables, dominios, auditoría): una avería del disco perdía el panel entero. Tampoco se detectaba corrupción. | **Snapshot diario** del panel (~04:00, `VACUUM INTO`, consistente en caliente, retención 7, independiente de Docker) + creación manual, descarga y borrado desde Ajustes (solo admin, auditado); **`PRAGMA integrity_check` al arrancar** con alerta crítica y aviso de restauración si falla (`sysbackup.ts`, `scheduler.ts`, `index.ts`). |
 | 6 | Media | CSRF | La única defensa era `SameSite=Lax`, y las aplicaciones de los clientes viven en **subdominios del mismo sitio** que el panel (`*.rootDomain`): desde una de ellas, un `fetch` mutante con la cookie del panel pasaba. | Guarda en `app.ts` para toda petición mutante con cookie de sesión y sin `Authorization`: pasa si `Sec-Fetch-Site` es `same-origin`/`none`; sin esa cabecera, `Origin` debe coincidir con el host de la petición. Los webhooks (sin cookie) y los tokens `sky_…` (Bearer) no se ven afectados. Interruptor `CSRF_ORIGIN_CHECK=false`. |
-| 7 | Baja | Enumeración de usuarios | El login solo hacía scrypt si el correo existía: la diferencia de tiempo delataba qué cuentas hay. | scrypt **asíncrono** (no bloquea el bucle de eventos) y verificación contra un **hash señuelo** cuando el usuario no existe: misma respuesta y mismo coste. |
+| 7 | Baja | Enumeración de usuarios | El login solo hacía scrypt si el correo existía: la diferencia de tiempo revelaba qué cuentas hay. | scrypt **asíncrono** (no bloquea el bucle de eventos) y verificación contra un **hash señuelo** cuando el usuario no existe: misma respuesta y mismo coste. |
 | 8 | Baja | Fuga de detalles | Un 500 devolvía `err.message` tal cual (errores de SQLite con nombres de columna, rutas del disco). Las respuestas de la API podían quedar en la caché del navegador. | Los errores que no son del propio código salen como «Error interno»; `Cache-Control: no-store` en `/api/*`. |
 | 9 | Baja | WebAuthn | El origen esperado se tomaba de la cabecera `Origin` del cliente. | Se construye con protocolo y host de la petición; la cabecera solo se acepta si su host coincide. Una passkey ya registrada responde 409 en vez de 500. |
 | 10 | Media | Multi-inquilino (GitHub App) | El id de instalación que GitHub devuelve al instalar la App no iba ligado al estado firmado y es un entero adivinable: un miembro podía registrar en su proyecto una instalación **ajena** y clonar con ella repos privados de otro cliente. | Una instalación ya conectada a otro proyecto o al servidor solo la reasigna un administrador (`routes/github.ts`). |
 | 11 | Media | Reglas de Traefik | Los dominios llegaban como texto libre a la regla `Host(\`…\`)`, compartida por todo el servidor: una comilla invertida permitía redactar una regla que capturara el tráfico de otros clientes. | `domainSchema` (RFC 1123, minúsculas) en servicios, pilas, plantillas, `rootDomain` y el importador de Railway. |
 | 12 | Media | Fichero de zona (correo) | Descargado por un administrador, la nota del webmail nombraba el proyecto y el servicio que tenía el nombre (de otro cliente) y se escribía tal cual tras `;`: un nombre de servicio con un salto de línea añadía registros DNS propios (un MX hacia otro servidor) a la zona que el cliente importa. | La nota es siempre la genérica (no nombra servicios ni proyectos) y todo texto libre de un comentario va en una sola línea (`zoneComment`). Los nombres de proyecto y de servicio ya no admiten saltos de línea ni caracteres de control (`VISIBLE_NAME_RE`). |
 | 13 | Media | Plan de integraciones | La aprobación de lo privilegiado del `skyway.json` no iba ligada al plan revisado: si un push cambiaba el manifiesto entre ver el plan y pulsar «Aprobar y aplicar», se aprobaba otro recurso, p. ej. una contraseña de aplicación (acceso IMAP) del buzón personal de dirección, legible después por cualquier miembro en las variables del servicio. | El plan lleva una huella de lo privilegiado (`fingerprint`) y aprobar la exige (`expect`): si no coincide, 409 con el plan nuevo sin aplicar nada (en el alta, queda pendiente). Reutilizar en SMTP un buzón que ya existe pide además una confirmación expresa (`confirmMailboxAccess`). |
-| 14 | Media | Correo de los servicios | La regla de no pisar variables puestas a mano iba variable a variable: con el servidor de otro proveedor puesto a mano (o importado del `.env.example`, que contaba como puesto a mano), «Conectar a un servicio» escribía la credencial de Mailway a su lado y la web se la enviaba a ese tercero. | Lo importado del repositorio y sin tocar es de Skyway (`service_managed_env`, origen `import`) y se sustituye; si el servidor, el puerto, el usuario o la URL de la API siguen puestos a mano con otro valor, 409 sin crear la credencial (también en el plan). |
+| 14 | Media | Correo de los servicios | La regla de no sobrescribir variables definidas manualmente iba variable a variable: con el servidor de otro proveedor definido manualmente (o importado del `.env.example`, que contaba como definido manualmente), «Conectar a un servicio» escribía la credencial de Mailway a su lado y la web se la enviaba a ese tercero. | Lo importado del repositorio y sin tocar es de Skyway (`service_managed_env`, origen `import`) y se sustituye; si el servidor, el puerto, el usuario o la URL de la API siguen definidos manualmente con otro valor, 409 sin crear la credencial (también en el plan). |
 | 15 | Alta | Dependencias | `npm audit` señalaba avisos sin parche en lo instalado: Fastify 4 (sin soporte desde junio de 2025) y `find-my-way` (entre otros, `request.protocol` y `request.host` se podían falsear con `X-Forwarded-Proto`/`-Host` desde una conexión que no llegaba de un proxy de confianza, y validaciones de cuerpo que se podían saltar), `proxy-addr` (IP falseable con subredes IPv4 mapeadas en IPv6), `@fastify/static` ≤ 10.1.1 (guardas de ruta que se saltaban con rutas no canónicas), `@simplewebauthn/server` ≤ 13.3.1 (certificados de atestación que no encadenaban con un ancla de confianza), React Router 6 (redirección abierta con `\` en `<Link>` y `navigate`) y `uuid` < 11.1.1 (vía `dockerode` 4). | Fastify 5.12, `@fastify/static` 10, `@fastify/cookie` 11, SimpleWebAuthn 14, React Router 7 y `dockerode` 5 (ya no usa `uuid`); Node 22 como mínimo. `X-Forwarded-Host` y `X-Forwarded-Proto` solo cuentan si la conexión llega de un proxy de confianza (HSTS, cookie `Secure`, guarda CSRF y URLs públicas del panel); `TRUST_PROXY` con un número de saltos conserva su criterio, que Fastify 5 ya no admite como número. La web compilada responde 403 a las rutas no canónicas (`//`, `/./`, `/../`) y `;` deja de separar la query. Las passkeys se guardan igual y las registradas antes siguen iniciando sesión (`test/passkeys.test.ts`, con filas de la versión anterior); `test/proxy.test.ts`, `test/estaticos.test.ts` y `test/http.test.ts` fijan el resto. |
 | 16 | Alta | Dependencias de desarrollo | `npm audit` (sin `--omit=dev`) señalaba avisos críticos en las herramientas de pruebas y de compilación, que no llegan a la imagen: `tinypool` < 2.1.2 (contaminación de prototipo que acaba en ejecución de código, vía `vitest` 2), `vitest` < 3.2.6 (lectura y ejecución de ficheros con la interfaz de Vitest escuchando), `@vitest/mocker` < 4.1.11 (lectura de ficheros arbitrarios), `vite` ≤ 6.4.2 (saltos de `server.fs.deny` y recorrido de rutas en el servidor de desarrollo) y su `esbuild` ≤ 0.24.2 (cualquier web podía hacer peticiones al servidor de desarrollo y leer la respuesta). | `vite` 6.4.4 y `vitest` 5.0.3 en los dos espacios de trabajo, con un solo `vite` en el árbol (`server` lo declara porque `vitest` 5 lo exige como dependencia par) y `@vitejs/plugin-react` ≥ 4.7.0. `rollup` y el `esbuild` de `tsx` siguen en la misma versión y ninguna dependencia de producción cambia. Quedan los avisos de la cadena de Tailwind 3 (`braces`, `micromatch`, `fast-glob`, `chokidar`, `postcss-selector-parser`): denegación de servicio al compilar con patrones o CSS del propio repositorio, sin entrada externa; se resuelven con Tailwind 4, que es una migración aparte. |
 | 17 | Media | Dominios reservados (Mailway) | Al cambiar los nombres de la instancia de Mailway, Skyway sustituía la lista de hosts reservados por los nuevos: `mail.viejo.com` y `webmail.viejo.com`, que siguen apuntando al servidor y que los titulares tienen configurados, quedaban libres y el servicio de un cliente podía asignárselos y obtener su certificado. | Los nombres que dejan de anunciarse (por la instancia, por la URL configurada, al desconectar o en las etiquetas de Traefik de los contenedores `mailway-*`) pasan a `mailway.previousHosts` y siguen reservados hasta que el administrador los libera en Ajustes → Correo (`DELETE /mailway/previous-hosts/:host`, con sesión). Prueba en `test/dominios.test.ts`. |
-| 18 | Media | DNS automático (reemplazo) | Nuevo: el administrador puede sustituir en Cloudflare el registro del hosting anterior. Sin límites, permitiría reapuntar nombres de la plataforma o de otro proyecto. | Solo administrador con sesión de navegador, solo A/AAAA/CNAME del nombre exacto, confirmando los registros revisados (409 si cambiaron), en un lote atómico y con copia para restaurar (un segundo reemplazo del mismo nombre se suma a la copia, no la sustituye); nunca el panel, el `rootDomain`, los nombres de Mailway ni los reservados a otro proyecto. |
+| 18 | Media | DNS automático (reemplazo) | Con la función nueva, el administrador puede sustituir en Cloudflare el registro del hosting anterior. Sin límites, permitiría reapuntar nombres de la plataforma o de otro proyecto. | Solo administrador con sesión de navegador, solo A/AAAA/CNAME del nombre exacto, confirmando los registros revisados (409 si cambiaron), en un lote atómico y con copia para restaurar (un segundo reemplazo del mismo nombre se suma a la copia, no la sustituye); nunca el panel, el `rootDomain`, los nombres de Mailway ni los reservados a otro proyecto. |
 | 19 | Alta | Dependencias / DoS | zod 3.25 (congelado: zod 4 es una versión mayor que no se adopta) tiene el aviso GHSA-mrhx-c7xc-m3w5: `z.array()` valida todos los elementos aunque la lista pase de `.max()` y crea un issue por cada uno que no vale (`z.record()`, por cada clave), y varios esquemas no llevaban `.max()`. Un JSON de 1 MB con medio millón de ceros en `projectIds` costaba unos 200 MB de memoria y 0,6 s de CPU por petición, y la respuesta de error ocupaba 17 MB. | Hook `preValidation` global en `app.ts` (`superaTopeElementos`, `topecuerpo.ts`): un cuerpo con más de 20 000 elementos (elementos de lista más claves de objeto, contados sin recursión y con salida temprana) responde 400 `demasiados_elementos` antes de que corra ningún handler ni esquema, también en el login. La misma petición cuesta ahora unos 12 ms y 5 MB. Quedan fuera el proxy del gateway de IA (`/gw/…`, reenvía el cuerpo sin zod) y los webhooks (`/api/webhooks/…`, firmados y sin zod); la subida de archivos recibe un Buffer, que no se recorre. Prueba en `test/tope-elementos.test.ts`. |
 
 Todas verificadas: `npm run typecheck` y `npm run build` en verde, y *smoke test*
@@ -48,36 +48,36 @@ del servidor confirmando las cabeceras y que las rutas nuevas exigen sesión.
 
 ---
 
-## 2. Verificaciones (correcto — no requiere cambios)
+## 2. Verificaciones (correcto, no requiere cambios)
 
-- **Contraseñas cifradas**: `scrypt` (N=16384) con salt de 16 B, 64 B de salida y
+- Contraseñas cifradas: `scrypt` (N=16384) con salt de 16 B, 64 B de salida y
   comparación en tiempo constante (`timingSafeEqual`). Formato `s2:salt:hash`.
   Nunca se guardan ni registran en claro. (`util.ts`)
-- **Credenciales de BBDD**: generadas con `crypto.randomBytes` por servicio, viven
+- Credenciales de BBDD: generadas con `crypto.randomBytes` por servicio, viven
   en su volumen; se referencian con `${{Servicio.VAR}}`. (`templates.ts`)
-- **Tokens de API**: se guardan **hasheados** (sha256); el valor claro solo se
+- Tokens de API: se guardan hasheados (sha256); el valor claro solo se
   muestra al crearlos. Revocables, caducables y auditados. Crear tokens/passkeys
   exige sesión de navegador, no un token.
-- **Inyección SQL**: todo el acceso a SQLite usa sentencias parametrizadas
+- Inyección SQL: todo el acceso a SQLite usa sentencias parametrizadas
   (`better-sqlite3`). No hay concatenación de entrada de usuario. (`db.ts`)
-- **Inyección de shell**: la consola de BBDD, el `exec` y el explorador de
-  archivos pasan la entrada como **variable de entorno del exec**, nunca
+- Inyección de shell: la consola de BBDD, el `exec` y el explorador de
+  archivos pasan la entrada como variable de entorno del exec, nunca
   interpolada en `sh -c`. La consola aplica solo-lectura también en el motor
   (statement_timeout, transacción de solo lectura). (`dbconsole.ts`, `files.ts`)
-- **Path traversal**: descargas de backups y rutas de archivos se validan (regex
+- Path traversal: descargas de backups y rutas de archivos se validan (regex
   `SAFE_FILE` / `normalizePath` que colapsa `..`). (`backups.ts`, `files.ts`)
-- **Webhooks**: firma **HMAC-SHA256** verificada en tiempo constante sobre el
+- Webhooks: firma HMAC-SHA256 verificada en tiempo constante sobre el
   cuerpo crudo; sin firma válida, 401. (`routes/webhooks.ts`)
-- **Aislamiento multi-empresa**: `assertProjectAccess` es consistente en las rutas
+- Aislamiento multi-empresa: `assertProjectAccess` es consistente en las rutas
   de proyecto/servicio; alertas, monitor y búsqueda de logs se filtran por los
   workspaces del usuario. (`auth.ts` y rutas)
-- **Enmascarado de secretos**: el token de GitHub (global o de conector) se
+- Enmascarado de secretos: el token de GitHub (global o de conector) se
   enmascara en los logs de build; los ajustes con secretos (GitHub/Telegram) se
   exponen como booleanos y los conectores por proyecto solo devuelven metadatos
   (nombre, `@login`, quién lo conectó), nunca el token.
-- **Superficie de red**: el `docker-compose` publica la UI solo en
+- Superficie de red: el `docker-compose` publica la UI solo en
   `127.0.0.1:4000`; el acceso público va por dominio+TLS a través de Traefik.
-- **IP real detrás de Cloudflare**: Traefik confía en el `X-Forwarded-For` de
+- IP real detrás de Cloudflare: Traefik confía en el `X-Forwarded-For` de
   Cloudflare solo en el 443 y solo desde sus rangos publicados
   (`--entrypoints.websecure.forwardedHeaders.trustedIPs`), nunca con
   `insecure` ni en el 80. Desde cualquier otra IP sigue borrando las
@@ -91,33 +91,33 @@ del servidor confirmando las cabeceras y que las rutas nuevas exigen sesión.
   `CF-Connecting-IP` solo vale si la conexión llega de Cloudflare.
   `server/test/traefik-cloudflare.test.ts` comprueba que la lista del compose
   coincide con la de `domains.ts` y que el 80 no confía en nadie.
-- **Facturación y automatización** (control de acceso): las rutas de catálogo,
+- Facturación y automatización (control de acceso): las rutas de catálogo,
   suscripciones, cargos y automatización (`/billing/automation`, `/products`,
-  `/workspaces/:id/subscriptions` y `/charges`) exigen sesión y rol **admin**
-  (`requireAdmin`), validan el cuerpo con **zod** y auditan las acciones sensibles.
-  La **auto-emisión** de facturas es *opt-in* (off por defecto): reutiliza la misma
+  `/workspaces/:id/subscriptions` y `/charges`) exigen sesión y rol admin
+  (`requireAdmin`), validan el cuerpo con zod y auditan las acciones sensibles.
+  La auto-emisión de facturas es *opt-in* (off por defecto): reutiliza la misma
   vía atómica que la emisión manual (`performEmission`: congela emisor/destinatario,
   numera por serie/ejercicio y bloquea), es idempotente y no toca facturas ya
-  emitidas. Los productos de **pago único** no pueden contratarse como suscripción
+  emitidas. Los productos de pago único no pueden contratarse como suscripción
   recurrente (evita cobrarlos cada ciclo). El endpoint valida
   `dunningGraceDays ≤ dunningCancelDays`. (`routes/subscriptions.ts`,
   `routes/accounting.ts`, `billingauto.ts`, `billingsettings.ts`)
-  **Nota**: esto cubre la superficie de acceso, no el motor de devengo. La
-  auditoría específica del cálculo (qué se cobra, cuántas veces y a quién) está en
-  [AUDITORIA-FACTURACION.md](AUDITORIA-FACTURACION.md), que corrigió 34 defectos —
-  dos de ellos críticos— y deja 13 puntos pendientes.
+  Esto cubre la superficie de acceso, no el motor de devengo. La auditoría
+  específica del cálculo (qué se cobra, cuántas veces y a quién) está en
+  [AUDITORIA-FACTURACION.md](AUDITORIA-FACTURACION.md), que corrigió 34 defectos
+  (dos de ellos críticos) y deja 13 puntos pendientes.
 
-- **Integración con Mailway (correo)** (`mailway.ts`, `mailwaytraefik.ts`,
+- Integración con Mailway (correo) (`mailway.ts`, `mailwaytraefik.ts`,
   `mailwaycuentas.ts`, `mailwayrenovacion.ts`, `routes/mailway.ts`): el token
   de gestión `mwt_…` es de **administrador** de Mailway, así que el
   aislamiento lo impone Skyway: cada
   ruta con `:domainId`/`:mailboxId`/`:appId`/`:keyId` lo busca primero en el
   resumen del cliente vinculado al proyecto, y cada `:inviteId` en la lista de
   enlaces de bienvenida de ese cliente, y si no es suyo responde **404 sin
-  llamar a Mailway**; si la referencia externa del cliente no es exactamente
-  una de las del proyecto —la de su cuenta (`skyway:workspace:<id>`) o la suya
-  (`skyway:project:<id>`)— (también vacía), 409 en **todas** las rutas de
-  proyecto, incluida el alta de dominios. Un cliente lo comparten como mucho
+  llamar a Mailway**; si la referencia externa del cliente está vacía o no es
+  exactamente una de las del proyecto (la de su cuenta, `skyway:workspace:<id>`,
+  o la suya, `skyway:project:<id>`), 409 en **todas** las rutas de proyecto,
+  incluida el alta de dominios. Un cliente lo comparten como mucho
   los proyectos de **una misma cuenta**: vincular el de otra cuenta, otro
   proyecto u otra integración responde 409 sin tocar Mailway, y los nombres de
   las credenciales de envío llevan el slug del proyecto para que volver a
@@ -140,7 +140,7 @@ del servidor confirmando las cabeceras y que las rutas nuevas exigen sesión.
   configuración tampoco (la respuesta de «conectar» solo lista nombres de
   variables). Configurarlo y desconectarlo exigen sesión de navegador. Un fallo
   de Mailway nunca se traduce en 401 (cerraría la sesión). Las URLs que llegan
-  de Mailway solo se devuelven —y la web solo las enlaza— si son http(s).
+  de Mailway solo se devuelven (y la web solo las enlaza) si son http(s).
   **El token no viaja por un dominio ajeno**: si el dominio de la URL pública lo
   sirve un servicio de Skyway que no es del proyecto de Mailway, Skyway no la usa
   (solo la dirección interna del panel) y no deja guardarla.
@@ -151,7 +151,7 @@ del servidor confirmando las cabeceras y que las rutas nuevas exigen sesión.
   aplica las mismas reglas que «Conectar a un servicio» y alguna más: solo en
   servicios cuyas variables llevan, sin tocar, la credencial que escribió Skyway
   (en una conexión anterior a `service_managed_env`, además con el usuario igual
-  al buzón de la invalidada); nunca sobrescribe una variable puesta a mano ni
+  al buzón de la invalidada); nunca sobrescribe una variable definida manualmente ni
   añade una que no estuviera, y si el servidor, el puerto o el usuario apuntan a
   otro proveedor no crea nada (la contraseña nueva viajaría a ese tercero). La
   nueva se guarda antes de revocar la invalidada, el cliente y el buzón salen del
@@ -177,19 +177,19 @@ del servidor confirmando las cabeceras y que las rutas nuevas exigen sesión.
   registros A, AAAA, CNAME, HTTPS ni SVCB del dominio raíz ni de www.
   **Puente de Traefik** (`GET /api/traefik/mailway`, sin sesión): 404 si la
   petición llega reenviada por Traefik; la configuración de Mailway se reescribe
-  a una forma mínima —solo `Host()` con nombres completos, sin colisión con el
-  dominio del panel (`SKYWAY_DOMAIN`) ni con ningún dominio de un servicio,
+  a una forma mínima: solo `Host()` con nombres completos, sin colisión con el
+  dominio del panel (`SKYWAY_DOMAIN`) ni con ningún dominio de un servicio;
   servicios `http://<contenedor>` solo hacia contenedores `mailway-…` o del
   proyecto de Mailway **comparados por nombre completo** (ni IP, ni nombres de
   una etiqueta como `localhost` o `metadata`, ni `skyway`/Traefik, ni el
-  proyecto «correo-x» cuando Mailway vive en «correo»), solo middlewares de
-  redirección a HTTPS, entradas `web`/`websecure` y el emisor `le`—, y la copia
+  proyecto «correo-x» cuando Mailway vive en «correo»); solo middlewares de
+  redirección a HTTPS, entradas `web`/`websecure` y el emisor `le`. La copia
   de reserva se vuelve a sanear en cada uso. Sin token se sigue sirviendo la
   última configuración buena; solo «Desconectar Mailway» la retira.
   Pruebas en `server/test/mailway*.test.ts` (las regresiones de la revisión, en
   `mailway-seguridad.test.ts`).
 
-- **Dominios únicos entre servicios** (`domainguard.ts`, antes sin comprobar):
+- Dominios únicos entre servicios (`domainguard.ts`, antes sin comprobar):
   Traefik es compartido y, cuando dos routers encajan con el mismo host, gana la
   regla más larga, así que un propietario podía quedarse con el dominio de otro
   cliente, con el del panel de Skyway o con los de Mailway (por el de su panel
@@ -199,13 +199,13 @@ del servidor confirmando las cabeceras y que las rutas nuevas exigen sesión.
   sirve otro servicio o que es el del panel (`SKYWAY_DOMAIN`), para todos; y, para
   quien no es admin y fuera del proyecto de Mailway, los hosts de Mailway (su URL
   pública, panel, webmail, servidor de correo y los dominios que publica el
-  puente). La importación de Railway omite los que chocan, con una nota. Los
+  puente). La importación de Railway omite los que entran en conflicto, con una nota. Los
   dominios que un servicio ya tenía no se revisan (se puede seguir editando).
   **Nombres de marca blanca que esperan DNS** (cerrado): Mailway solo publica en
   Traefik los dominios propios que ya apuntan al servidor, así que mientras uno
   esperaba DNS otro cliente podía asignar ese nombre (`webmail.<dominio>`) a un
-  servicio y quedarse con el tráfico del webmail —y con las contraseñas que se
-  escribieran en él— en cuanto el DNS apuntase aquí. Ahora el puente obtiene en
+  servicio y quedarse con el tráfico del webmail (y con las contraseñas que se
+  escribieran en él) en cuanto el DNS apuntase aquí. Ahora el puente obtiene en
   cada lectura todos los nombres de marca blanca de la instancia, en cualquier
   estado (`GET /api/whitelabel/domains` sin `clientId`, con plazo corto y en
   paralelo), conserva la última lista buena si Mailway no responde (memoria y
@@ -213,7 +213,7 @@ del servidor confirmando las cabeceras y que las rutas nuevas exigen sesión.
   webmail creado desde un proyecto se reserva al darlo de alta, sin esperar a la
   lectura siguiente, y «Desconectar Mailway» libera la lista.
 
-- **Token de Cloudflare del operador solo para el administrador**
+- Token de Cloudflare del operador solo para el administrador
   (`cloudflaredns.ts`, `cloudflareconfig.ts`): el token da acceso a las zonas
   del operador, así que si una acción de un cliente lo usara, cualquier
   propietario o miembro podría escribir en ellas dando de alta como dominio de
@@ -257,7 +257,7 @@ del servidor confirmando las cabeceras y que las rutas nuevas exigen sesión.
   caso. Un dominio que falló se reintenta solo a petición del administrador y
   nombrando ese dominio (`POST /api/services/:id/cloudflare-dns`). El cliente
   de Cloudflare solo cambia un registro existente para ponerle o quitarle el
-  proxy (`proxied`, nada más), por un clic expreso del administrador con
+  proxy (`proxied`, nada más), por una acción expresa del administrador con
   sesión de navegador y solo en los A de ese nombre que apuntan al servidor
   (nunca a medias); aparte, solo borra, a petición del administrador, uno que
   creó Skyway sin cambios: lo existente se respeta y un conflicto se informa.
@@ -268,7 +268,7 @@ del servidor confirmando las cabeceras y que las rutas nuevas exigen sesión.
   `api.cloudflare.com`; los mensajes de error no lo incluyen y la herramienta
   de terminal lo lee solo de la entrada estándar (un token en los argumentos se
   rechaza antes de leer nada).
-- **Borrado de proyectos y servicios con sus datos, y datos sin proyecto**
+- Borrado de proyectos y servicios con sus datos, y datos sin proyecto
   (0.36, `purge.ts`, `docs/FUNCIONALIDAD.md` §3.1). Borrar un proyecto o un
   servicio borra siempre sus volúmenes: uno que sobrevivía lo heredaba el
   siguiente proyecto con el mismo nombre (los volúmenes se nombran por slug y
@@ -292,7 +292,7 @@ del servidor confirmando las cabeceras y que las rutas nuevas exigen sesión.
   «eliminar», recalcula la lista en el servidor (no se fía de la que manda el
   cliente) y audita cada borrado; nunca usa `docker volume prune`. Lo prueba
   `server/test/borrado.test.ts`.
-- **Actualizaciones automáticas** (`.github/dependabot.yml`,
+- Actualizaciones automáticas (`.github/dependabot.yml`,
   `.github/workflows/parches-automaticos.yml`, `scripts/skyway`): solo se
   fusionan solos los PR de Dependabot de los grupos de parches (`parches-…`,
   `seguridad-…`), con todas las comprobaciones del commit en verde y la rama al
@@ -316,14 +316,14 @@ del servidor confirmando las cabeceras y que las rutas nuevas exigen sesión.
 
 ## 3. Riesgos aceptados por diseño
 
-Estos no son defectos, sino consecuencias del propósito de la herramienta
-(paridad con Railway). Se documentan para que sean decisiones conscientes.
+Son consecuencias del propósito de la herramienta (paridad con Railway) y se
+documentan como decisiones conscientes.
 
-- **Control del Docker del host**: montar `/var/run/docker.sock` implica que quien
+- Control del Docker del host: montar `/var/run/docker.sock` implica que quien
   entra en Skyway controla todos los contenedores del servidor. Mitigado por bind
   local + TLS/VPN, contraseña fuerte y auditoría. Es el modelo esperado de un PaaS
   auto-alojado.
-- **El servidor ejecuta lo que llega a `main`**: con la actualización automática
+- El servidor ejecuta lo que llega a `main`: con la actualización automática
   activada, el temporizador ejecuta `skyway update --auto` como root y aplica
   cada noche lo fusionado en la rama principal, también lo que fusiona una
   persona; la seguridad de `main` (quién puede fusionar, protección de la rama)
@@ -331,25 +331,25 @@ Estos no son defectos, sino consecuencias del propósito de la herramienta
   Dependabot con la CI en verde, el resto exige a una persona, `auto-update on`
   avisa si el script no pertenece a root y nada se aplica sin las comprobaciones
   ni la vuelta atrás.
-- **`exec` y consola de BBDD**: permiten ejecutar comandos y SQL arbitrarios en los
+- `exec` y consola de BBDD: permiten ejecutar comandos y SQL arbitrarios en los
   contenedores del workspace del usuario. Es una función deliberada (migraciones,
   diagnóstico); autenticada, con acceso al workspace y auditada.
-- **Secretos visibles para miembros**: un miembro con acceso a un workspace ve el
+- Secretos visibles para miembros: un miembro con acceso a un workspace ve el
   `env` resuelto (con contraseñas) de sus servicios, igual que en Railway.
-- **Tokens de conectores de GitHub en claro**: como el `githubToken` global, los
+- Tokens de conectores de GitHub en claro: como el `githubToken` global, los
   tokens de los conectores por proyecto se guardan en claro en `skyway.db`
   porque `git clone` los necesita tal cual (no sirve un hash). Mitigado: solo se
   usan para listar repos y clonar, la API nunca los devuelve, el acceso está
   limitado al workspace (`assertProjectAccess`), su alta/baja queda auditada y el
   admin puede revocarlos todos desde Ajustes. Recomendación al cliente: token
   *fine-grained* de solo lectura limitado a los repos que va a desplegar.
-- **Token de gestión de Mailway en claro**: se guarda en `settings` como el
+- Token de gestión de Mailway en claro: se guarda en `settings` como el
   `githubToken` global, porque se envía tal cual a Mailway. Solo lo escribe un
   admin con sesión de navegador y la API nunca lo devuelve. El puente de Traefik
   responde sin autenticación a quien llegue por la red interna (una aplicación
   de la red `skyway-edge` podría leer los dominios de marca blanca publicados):
   son dominios públicos y nombres de contenedor, sin secretos.
-- **Token de Cloudflare del operador en claro**: se guarda en `settings`
+- Token de Cloudflare del operador en claro: se guarda en `settings`
   (`cloudflare.token`) como el token de Mailway, porque se envía tal cual a
   Cloudflare; por tanto viaja también en las copias de `skyway.db`, cuya
   descarga exige sesión de navegador de un admin (un token de API de admin
@@ -359,11 +359,11 @@ Estos no son defectos, sino consecuencias del propósito de la herramienta
   zonas que ve); la auditoría no lo incluye. Recomendación:
   un token limitado a «Zone · Zone · Read» y «Zone · DNS · Edit» sobre las
   zonas necesarias, nunca la clave global (se rechaza).
-- **Rutas de Mailway sin token**: quitar el token o la dirección deja publicadas
+- Rutas de Mailway sin token: quitar el token o la dirección deja publicadas
   en Traefik las últimas rutas buenas (re-saneadas con los dominios de ahora),
   para no dejar sin webmail a los clientes por un token rotado o borrado por
   error. Retirarlas es una acción explícita del admin («Desconectar Mailway»).
-- **Administrador y dominios de Mailway**: el admin puede asignar a cualquier
+- Administrador y dominios de Mailway: el admin puede asignar a cualquier
   servicio los hosts de Mailway (lo necesita para desplegar el propio panel); la
   unicidad y el dominio del panel sí se le aplican. Los contenedores
   `mailway-…` se admiten como destino del puente sin estar en Skyway: Skyway
@@ -373,28 +373,28 @@ Estos no son defectos, sino consecuencias del propósito de la herramienta
 
 ## 4. Recomendaciones (endurecimiento futuro, sin urgencia)
 
-- **Informe de importación de Railway**: guarda en `settings` los comandos de copia
+- Informe de importación de Railway: guarda en `settings` los comandos de copia
   de datos con contraseñas locales/origen embebidas, accesibles a los miembros del
-  proyecto. Recomendación: **borrar el informe tras usarlo** (ya existe
+  proyecto. Recomendación: borrar el informe tras usarlo (ya existe
   `DELETE /api/projects/:id/import-report`) o cifrar/omitir las contraseñas en el
   comando mostrado.
-- **Parámetros de scrypt**: N=16384 es correcto pero por debajo del mínimo que
+- Parámetros de scrypt: N=16384 es correcto pero por debajo del mínimo que
   recomienda OWASP hoy (2¹⁷). No se sube ahora porque el formato `s2:` no versiona
   N y rompería los hashes existentes. Recomendación: introducir un prefijo `s3:`
   con N mayor, verificando ambos y re-hasheando al iniciar sesión.
-- **SSRF de administrador**: las URLs de webhook/Discord y la verificación DNS/IP
+- SSRF de administrador: las URLs de webhook/Discord y la verificación DNS/IP
   las controla un admin o un usuario autenticado; el riesgo es bajo. Si se quiere,
   restringir los destinos a rangos públicos.
-- **Límite de login solo por IP**: un ataque distribuido contra una cuenta no se
+- Límite de login solo por IP: un ataque distribuido contra una cuenta no se
   frena; un tope por cuenta abriría un bloqueo de la víctima a voluntad. Decisión
   de producto.
-- **Cerrar sesión no revoca el JWT**: solo borra la cookie; un token robado sigue
+- Cerrar sesión no revoca el JWT: solo borra la cookie; un token robado sigue
   valiendo hasta caducar (30 días) salvo que se rote el `session_epoch` (cierra
   todos los dispositivos) o el secreto. Sin almacén de sesiones no hay revocación
   individual.
-- **`audit_log` sin poda**: crece sin tope (un intento de login fallido, una
+- `audit_log` sin poda: crece sin tope (un intento de login fallido, una
   fila). Falta una política de retención (p. ej. un año).
-- **Informe de importación**: además de las contraseñas en los comandos, lo lee
+- Informe de importación: además de las contraseñas en los comandos, lo lee
   cualquier miembro con acceso al proyecto; conviene acotarlo al administrador o
   enmascararlo.
 
@@ -402,29 +402,29 @@ Estos no son defectos, sino consecuencias del propósito de la herramienta
 
 ## 5. Flujo de backend y paridad con Railway
 
-Revisado y **correcto**. Notas de la verificación:
+El flujo se ha revisado y es correcto. Notas de la verificación:
 
-- **Pipeline de despliegue** (`deploy/`): cola **serializada por servicio** +
+- Pipeline de despliegue (`deploy/`): cola serializada por servicio +
   semáforo global de builds; build con Dockerfile o Nixpacks (como Railway); swap
-  **sin corte** con validación (healthcheck HTTP 2xx o periodo de gracia) y
-  **restauración automática** de la versión anterior si la nueva falla; réplicas
-  con actualización rodante; recuperación de swaps interrumpidos por caída del
-  servidor; purga conservando las 5 últimas imágenes para rollback. Robusto.
-- **Métricas** (SSE, `routes/streams.ts`): CPU/RAM/red por servicio agregando
+  sin corte con validación (healthcheck HTTP 2xx o periodo de gracia) y
+  restauración automática de la versión anterior si la nueva falla; réplicas
+  con actualización escalonada; recuperación de swaps interrumpidos por caída del
+  servidor; purga conservando las 5 últimas imágenes para rollback.
+- Métricas (SSE, `routes/streams.ts`): CPU/RAM/red por servicio agregando
   réplicas (la suma de límites de RAM evita porcentajes >100 %) y carga del host.
   Correcto.
-- **Consola de consultas** (`dbconsole.ts`): psql/mysql/mongosh/redis-cli dentro
+- Consola de consultas (`dbconsole.ts`): psql/mysql/mongosh/redis-cli dentro
   del contenedor, con timeouts y solo-lectura reforzados en el propio motor, y
   parsers CSV/TSV/EJSON. Correcto.
-- **Opciones de servicio (worker/módulo/db)**: puerto interno opcional (un `image`
-  con `port: null` o un `git` sin HTTP funciona como **worker** en segundo plano,
-  como en Railway), recursos CPU/RAM **en caliente**, réplicas con balanceo,
+- Opciones de servicio (worker/módulo/db): puerto interno opcional (un `image`
+  con `port: null` o un `git` sin HTTP funciona como worker en segundo plano,
+  como en Railway), recursos CPU/RAM en caliente, réplicas con balanceo,
   volúmenes persistentes, healthcheck, cuota de disco orientativa y backups
   programados. Paridad confirmada.
-- **Consola con gestor de archivos (tipo FTP)**: **añadido** en esta iteración —
-  pestaña *Archivos* por servicio para navegar, descargar, subir, crear carpeta y
-  borrar dentro de cada contenedor/módulo, **sin abrir FTP ni gestionar
-  credenciales** (va por el socket de Docker con la sesión del panel). Ver
+- Consola con gestor de archivos (tipo FTP): añadida en esta iteración. La
+  pestaña *Archivos* de cada servicio permite navegar, descargar, subir, crear
+  carpetas y borrar dentro de cada contenedor o módulo sin abrir FTP ni gestionar
+  credenciales (va por el socket de Docker con la sesión del panel). Ver
   `docs/FUNCIONALIDAD.md` §7.7.
 
 ---

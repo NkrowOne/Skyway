@@ -1,9 +1,9 @@
 # Manifiesto `skyway.json`
 
 Una web puede declarar en su repositorio qué necesita para funcionar en Skyway
-—base de datos, correo, secretos, su propia URL— y con qué nombres de variable
-lo espera. Con eso, al crear el servicio desde el repositorio, Skyway enseña un
-**plan** y lo aplica con un solo botón, sin copiar variables a mano.
+(base de datos, correo, secretos, su propia URL) y con qué nombres de variable
+lo espera. Con eso, al crear el servicio desde el repositorio, Skyway muestra un
+plan y lo aplica con un solo botón, sin copiar variables a mano.
 
 El manifiesto es **opcional**. Sin él, Skyway hace lo mismo con lo que detecta
 en el repositorio (`needs.ts`): las librerías de base de datos y de correo, el
@@ -80,24 +80,24 @@ SKYWAY_* las gestiona Skyway») y el despliegue lo repite en su registro.
 ## El plan
 
 Al elegir el repositorio en «Nuevo servicio → Repositorio de GitHub», Skyway lee
-el manifiesto por la API de GitHub (con la credencial que va a clonar) y
-construye el plan **sin efectos**:
+el manifiesto por la API de GitHub (con la credencial con la que va a clonar) y
+construye el plan sin efectos:
 
-- **Bases de datos**: la del proyecto con ese motor, si la hay, o una nueva.
-  Solo se buscan entre los servicios del **mismo proyecto**.
-- **Correo**: el buzón remitente en el dominio del cliente de correo del
-  proyecto (el que casa con el dominio del servicio o, si no, el primero) y su
-  credencial. Solo si el módulo «Correo» está activo, el correo está activado
-  en el proyecto y la **propiedad del dominio está comprobada**; si no, el plan
-  lo explica y lo deja pendiente.
-- **Secretos generados, la URL propia y los valores literales**.
-- Los **nombres de variable** de cada cosa y su estado: *Se aplicará*,
-  *Aplicada*, *Puesta a mano* (no se toca) o *Pendiente* (con el motivo).
+- Las bases de datos: la del proyecto con ese motor, si la hay, o una nueva.
+  Solo se buscan entre los servicios del mismo proyecto.
+- El correo: el buzón remitente en el dominio del cliente de correo del
+  proyecto (el que coincide con el dominio del servicio o, si no, el primero) y
+  su credencial. Solo si el módulo «Correo» está activo, el correo está activado
+  en el proyecto y la propiedad del dominio está comprobada; si no, el plan lo
+  explica y lo deja pendiente.
+- Los secretos generados, la URL propia y los valores literales.
+- Los nombres de variable de cada cosa y su estado: *Se aplicará*,
+  *Aplicada*, *Definida manualmente* (no se toca) o *Pendiente* (con el motivo).
 
 «Crear, aplicar el plan y desplegar» crea el servicio, vuelve a leer el
-manifiesto, aplica el plan y lanza el primer despliegue con todo puesto. Cada
-recurso se puede desmarcar antes. La aprobación vale para el plan que se ha
-enseñado (ver *La aprobación va ligada a lo revisado*): si al crear el servicio
+manifiesto, aplica el plan y lanza el primer despliegue con todo configurado.
+Cada recurso se puede desmarcar antes. La aprobación vale para el plan que se ha
+mostrado (ver *La aprobación va ligada a lo revisado*): si al crear el servicio
 el repositorio pide otra cosa, lo inofensivo se aplica, lo que requiere
 aprobación queda pendiente y se avisa.
 
@@ -124,10 +124,10 @@ origen. Aprobar envía la huella del plan que se ha visto (`expect`):
   aplica.
 - Si el plan ha cambiado desde que se vio (un push con otro manifiesto entre
   verlo y pulsar el botón), «Aprobar y aplicar» responde **409** con el plan
-  nuevo y no aplica nada; el panel lo vuelve a enseñar antes de ofrecer el
+  nuevo y no aplica nada; el panel lo vuelve a mostrar antes de ofrecer el
   botón otra vez. En el alta, el servicio se crea igual, lo inofensivo se
   aplica y lo demás queda pendiente.
-- **Reutilizar en SMTP un buzón que ya existe** pide además una confirmación
+- Reutilizar en SMTP un buzón que ya existe pide además una confirmación
   expresa (`confirmMailboxAccess`): su contraseña de aplicación da acceso IMAP
   y SMTP a todo el correo del buzón, y la puede leer cualquiera que vea las
   variables del servicio. El plan lo explica en `confirmation`; sin
@@ -137,19 +137,19 @@ origen. Aprobar envía la huella del plan que se ha visto (`expect`):
 
 ### Reglas que no cambian
 
-- **Nunca se sobrescribe una variable puesta a mano.** Skyway recuerda el hash
+- Nunca se sobrescribe una variable definida manualmente. Skyway recuerda el hash
   de lo que escribió (`service_managed_env`); si alguien cambia el valor, la
-  variable pasa a ser suya y el plan la marca como *Puesta a mano*. Lo que el
+  variable pasa a ser suya y el plan la marca como *Definida manualmente*. Lo que el
   despliegue importó del `.env.example` y nadie ha tocado **no** cuenta como
-  puesto a mano (origen `import`): es el valor de ejemplo del repositorio
+  definido manualmente (origen `import`): es el valor de ejemplo del repositorio
   (`MAIL_HOST=mailpit` en Laravel), y el plan o el correo lo sustituyen.
-- **Un secreto generado no se regenera nunca**: rotarlo cerraría sesiones o
+- Un secreto generado no se regenera nunca: rotarlo cerraría sesiones o
   dejaría ilegibles los datos cifrados con él. El valor de ejemplo importado
   del repositorio no es un secreto generado: `generate` lo sustituye.
 - Si la credencial de correo no cabe en ninguna variable libre (todas puestas a
   mano), no se crea.
 - Si cabe, pero el servidor, el puerto, el usuario o la URL de la API están
-  puestos a mano con otro valor, tampoco: la web quedaría conectada a medias,
+  definidos manualmente con otro valor, tampoco: la web quedaría conectada a medias,
   con la credencial de Mailway y el servidor de otro proveedor (que la
   recibiría). El plan deja el correo bloqueado con el nombre de esas variables.
 
@@ -160,10 +160,10 @@ cuando reutiliza la imagen de ese mismo commit sin clonar (entonces aplica el
 que guardó al clonarlo). Si eso define una variable que entra en la
 compilación (`NEXT_PUBLIC_*`, `VITE_*`…), no reutiliza la imagen y compila:
 
-- Lo **inofensivo nuevo** (un secreto, un valor literal, la URL propia cuando ya
+- Lo inofensivo nuevo (un secreto, un valor literal, la URL propia cuando ya
   hay dominio) se aplica sin preguntar y entra ya en ese despliegue. El
   registro dice qué variables se han definido, nunca sus valores.
-- Lo **privilegiado nuevo** (otra base, el correo) no se aplica: el servicio
+- Lo privilegiado nuevo (otra base, el correo) no se aplica: el servicio
   muestra «Cambios pendientes de aprobar» (en su tarjeta y en Variables →
   Integraciones), el registro lo avisa y el despliegue continúa con lo ya
   aprobado. Se aprueba con «Aprobar y aplicar» (las bases, cualquiera con

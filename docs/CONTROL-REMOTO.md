@@ -1,16 +1,17 @@
 # Control remoto de Skyway (API, Claude y automatizaciones)
 
-Skyway se controla al 100% por API REST. Todo lo que hace el panel — proyectos,
-servicios, despliegues, variables, backups, usuarios — existe como endpoint bajo
-`/api`. Eso permite que un agente (Claude), un script o un CI/CD manejen el
-servidor sin tocar el panel.
+Lo que hace el panel de Skyway (proyectos, servicios, despliegues, variables,
+copias de seguridad, usuarios) existe como endpoint de la API REST bajo `/api`,
+así que un agente (Claude), un script o un CI/CD pueden manejar el servidor sin
+usar el panel. Las pocas operaciones que exigen sesión de navegador se indican
+en su apartado.
 
-Hay **dos planos de control** complementarios:
+Hay dos planos de control:
 
 | Plano | Qué controla | Cómo |
 |---|---|---|
-| **Skyway API** | Apps, despliegues, dominios, backups, usuarios | Token de API de Skyway (`sky_…`) |
-| **netcup SCP API** | La máquina: reinicios, snapshots, firewall, reinstalación | OAuth del SCP de netcup |
+| Skyway API | Apps, despliegues, dominios, backups, usuarios | Token de API de Skyway (`sky_…`) |
+| netcup SCP API | La máquina: reinicios, snapshots, firewall, reinstalación | OAuth del SCP de netcup |
 
 ---
 
@@ -21,8 +22,8 @@ muestra una vez; guárdalo en un gestor de secretos. Cada token **hereda los
 permisos del usuario que lo crea**:
 
 - Token de un **admin** → control total (incluye gestión de usuarios y ajustes).
-- Token de un **miembro** → solo sus workspaces asignados. Ideal para dar a un
-  cliente acceso programático acotado, o para un agente con permisos limitados.
+- Token de un **miembro** → solo sus workspaces asignados. Sirve para dar a un
+  cliente acceso programático acotado, o a un agente con permisos limitados.
 
 Se usan con la cabecera `Authorization: Bearer`. Con Bearer no aplica la guarda
 CSRF del panel: esa solo mira las peticiones mutantes que llegan con la cookie
@@ -89,13 +90,13 @@ curl -s "$BASE/api/health"
 
 Notas:
 - Los intentos y acciones quedan en el **registro de auditoría** con el formato
-  `usuario · token:nombre`, así siempre se sabe qué automatización hizo qué.
+  `usuario · token:nombre`, para saber qué automatización hizo cada acción.
 - Borrar no tiene vuelta atrás: un agente debe pedir la confirmación a una
   persona antes de enviar `?confirm=`. Desde la 0.36 ya no existe `?volumes=`:
   los datos se borran siempre. La limpieza de datos sin proyecto
   (`/api/system/orphans`) no se puede hacer con un token, ni siquiera de
   administrador: solo desde el panel.
-- Revocar un token (Mi perfil → papelera) corta el acceso al instante.
+- Revocar un token (Mi perfil → papelera) corta el acceso de inmediato.
 - Ponles caducidad si son para tareas puntuales.
 - Un script que corre **en el propio servidor** (como el instalador de Mailway)
   puede crear y revocar su token sin pasar por el panel, con la herramienta de
@@ -111,7 +112,7 @@ Notas:
 
 Un bot de polling (Telegram, Discord…) o un worker no admite dos copias a la
 vez: la segunda recibe un 409 o procesa el mismo trabajo. Sin dominio, sin ruta
-de healthcheck y sin otros servicios que lo llamen por la red interna, Skyway ya
+de healthcheck y sin otros servicios que lo llamen por la red interna, Skyway
 lo despliega con **una sola copia** (detiene la versión anterior antes de
 arrancar la nueva, sin copia de validación `--next`). Skyway solo ve las
 llamadas que están en variables, build args o comandos de arranque: si otro
@@ -220,7 +221,7 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/
 
 # Conectar un servicio por SMTP y volver a desplegarlo (solo devuelve los nombres
 # de las variables; la credencial SMTP anterior de ese servicio se revoca). Si el
-# servidor, el puerto o el usuario están puestos a mano con otro valor, 409 sin
+# servidor, el puerto o el usuario están definidos manualmente con otro valor, 409 sin
 # crear nada: la vista previa (…/mail/connect/preview) lo dice en «conflicts».
 curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"serviceId":"SVC_ID","mailboxId":"MBX_ID","mode":"smtp","redeploy":true}' \
@@ -272,11 +273,11 @@ emparejar los dos paneles (`docs/FUNCIONALIDAD.md` §9).
 ### DNS automático en Cloudflare (administrador)
 
 Con el token de Cloudflare del operador guardado (Ajustes → Cloudflare), las
-peticiones de un **administrador** que dan de alta dominios nuevos —crear un
+peticiones de un **administrador** que dan de alta dominios nuevos (crear un
 servicio con `domains`, añadirlos con `PATCH /api/services/:id`, una pila o una
 plantilla con `domain`, y en la importación de Railway solo los que se indiquen
-en `dnsDomains`— crean el registro A de cada uno en su Cloudflare sin pisar
-nada, y la respuesta trae `dns` con el resultado (`created`, `kept`,
+en `dnsDomains`) crean el registro A de cada uno en su Cloudflare sin
+sobrescribir nada, y la respuesta trae `dns` con el resultado (`created`, `kept`,
 `conflict`, `skipped` o `error`, con su motivo). Vale igual con un token `sky_`
 de un administrador. Con el token de un propietario o un miembro nunca se toca
 Cloudflare y la respuesta no lleva `dns`; en el correo, su alta va con
@@ -357,7 +358,7 @@ sudo skyway auto-update on --sistema   # lo mismo cada noche, y parches de segur
 sudo skyway auto-update status         # próxima ejecución, último resultado y registro
 ```
 
-`deploy` siempre redespliega la rama configurada del servicio (habitualmente
+`deploy` siempre vuelve a desplegar la rama configurada del servicio (habitualmente
 `main`) clonándola de nuevo, así que trae el último commit sin pasos extra. El
 token define qué servicios ves y qué puedes hacer (hereda los permisos del
 usuario). `skyway --help` lista todo.
@@ -368,8 +369,8 @@ código solo en limpio, reconstruye la imagen (`docker compose build` y `up -d`)
 comprueba que el panel, Traefik y, con dominio, el HTTPS del panel responden;
 si algo falla, vuelve automáticamente a la versión anterior. Sin nada nuevo no reinicia
 nada (`--forzar` reconstruye igualmente). La base de datos vive en el volumen
-`skyway-data`, así que no se toca, y las apps desplegadas siguen corriendo (solo
-parpadea el panel unos segundos). La imagen se construye con el panel aún en
+`skyway-data`, así que no se toca, y las apps desplegadas siguen funcionando (solo
+el panel deja de responder unos segundos). La imagen se construye con el panel aún en
 marcha y, antes de recrear el contenedor, mira si hay despliegues en curso
 (leyendo la base del panel desde el propio contenedor, en solo lectura): si los
 hay, los enumera y ofrece esperar a que terminen (con `-y` o `--auto`, espera;
@@ -397,8 +398,8 @@ export SKYWAY_TOKEN="sky_..."
 
 y dile: *«Controla mi Skyway con la API en $SKYWAY_URL usando $SKYWAY_TOKEN
 (Authorization: Bearer). Lista los proyectos y redespliega el servicio X.»*
-Claude puede leer estados, desplegar, cambiar variables, consultar logs de
-despliegue y gestionar backups con `curl` contra la API.
+Claude puede leer estados, desplegar, cambiar variables, consultar el registro
+de los despliegues y gestionar backups con `curl` contra la API.
 
 > Mientras no tengas dominio, la API solo es accesible desde el propio servidor
 > o por túnel SSH (`ssh -p PUERTO -L 4000:127.0.0.1:4000 root@IP`). Un agente
@@ -410,37 +411,38 @@ despliegue y gestionar backups con `curl` contra la API.
 
 netcup expone una API REST de su Server Control Panel, con OAuth2:
 
-- **Base:** `https://servercontrolpanel.de/scp-core/api/v1`
-- **Activación y credenciales:** SCP → <https://servercontrolpanel.de/scp-ui/api/rest-settings>
-- **Docs:** <https://servercontrolpanel.de/scp-ui/api/rest-docs>
-- **Token OAuth:** `https://servercontrolpanel.de/realms/scp/protocol/openid-connect/token`
+- Base: `https://servercontrolpanel.de/scp-core/api/v1`
+- Activación y credenciales: SCP → <https://servercontrolpanel.de/scp-ui/api/rest-settings>
+- Documentación: <https://servercontrolpanel.de/scp-ui/api/rest-docs>
+- Token OAuth: `https://servercontrolpanel.de/realms/scp/protocol/openid-connect/token`
   (también hay *device flow* para autorizar desde otro dispositivo)
 
 Con ella se controla lo que Skyway no ve, porque está por debajo del SO:
 
-- `GET /servers` · `PATCH /servers/{id}` — estado, arranque/parada/reinicio
-- `POST /servers/{id}/snapshots` · `.../revert` — snapshots y restauración
-- `POST /servers/{id}/rescuesystem` — arrancar el sistema de rescate
-- `GET /servers/{id}/metrics/cpu|disk|network` — métricas del hipervisor
-- `.../interfaces/{mac}/firewall` — firewall externo de netcup
-- `PUT /servers/{id}/image` — reinstalar el sistema operativo
-- `GET/POST /users/{id}/ssh-keys` — claves SSH guardadas en el panel
+- `GET /servers`, `PATCH /servers/{id}`: estado, arranque, parada y reinicio
+- `POST /servers/{id}/snapshots`, `.../revert`: snapshots y restauración
+- `POST /servers/{id}/rescuesystem`: arrancar el sistema de rescate
+- `GET /servers/{id}/metrics/cpu|disk|network`: métricas del hipervisor
+- `.../interfaces/{mac}/firewall`: firewall externo de netcup
+- `PUT /servers/{id}/image`: reinstalar el sistema operativo
+- `GET/POST /users/{id}/ssh-keys`: claves SSH guardadas en el panel
 
-**Extra para Claude:** el SCP publica un endpoint **MCP** (`/api/v1/openapi/mcp`),
-el protocolo nativo de conectores de Claude. Añadiéndolo como conector en
-claude.ai (Ajustes → Conectores → Añadir conector personalizado), Claude puede
-operar el panel de netcup directamente: crear un snapshot antes de un cambio
-arriesgado, reiniciar la máquina si se cuelga, etc.
+El SCP publica además un endpoint MCP (`/api/v1/openapi/mcp`), el protocolo de
+conectores de Claude. Si lo añades como conector en claude.ai (Ajustes →
+Conectores → Añadir conector personalizado), Claude puede operar el panel de
+netcup directamente: crear un snapshot antes de un cambio arriesgado, reiniciar
+la máquina si deja de responder, etc.
 
 ---
 
 ## 3. Buenas prácticas
 
-1. **Un token por integración** (uno para Claude, otro para CI…), nunca
-   compartidos: revocar uno no rompe el resto y la auditoría distingue autores.
-2. **Principio de mínimo privilegio:** si el agente solo opera un workspace,
-   crea un usuario miembro asignado a ese workspace y genera el token desde él.
-3. **Snapshot antes de operaciones arriesgadas** a nivel máquina (API netcup) y
-   backup de bases de datos antes de migraciones (API Skyway).
+1. Usa un token por integración (uno para Claude, otro para CI…) y no los
+   compartas: revocar uno no afecta al resto y la auditoría distingue autores.
+2. Da el mínimo privilegio: si el agente solo opera un workspace, crea un
+   usuario miembro asignado a ese workspace y genera el token desde él.
+3. Haz un snapshot antes de las operaciones arriesgadas a nivel de máquina (API
+   de netcup) y una copia de seguridad de las bases de datos antes de las
+   migraciones (API de Skyway).
 4. Los tokens viajan por HTTPS (dominio + Let's Encrypt) o por túnel SSH; nunca
    por HTTP plano expuesto.

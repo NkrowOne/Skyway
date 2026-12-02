@@ -2576,7 +2576,7 @@ export function moveMailwayDnsReservas(names: readonly string[], projectId: stri
  * la reserva cualquier cliente podría asignarse el nombre. Con NULL ningún
  * proyecto coincide, así que solo el administrador puede volver a asignarlo
  * (`domainguard.ts`), igual que hasta ahora; Ajustes → Cloudflare lo muestra
- * como «Sin uso · proyecto eliminado».
+ * como «Sin uso, proyecto eliminado».
  */
 export function releaseProjectDnsReservations(projectId: string): void {
   stmt('UPDATE cloudflare_dns_records SET project_id = NULL WHERE project_id = ?').run(projectId);

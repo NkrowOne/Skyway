@@ -1,4 +1,4 @@
-# Auditoría de los sistemas críticos de clientes y facturación — Skyway
+# Auditoría de los sistemas críticos de clientes y facturación de Skyway
 
 Revisión completa del dominio que cobra a los clientes: cuentas (*workspaces*),
 planes, catálogo, suscripciones, consumo medido, facturas, IVA/IRPF, series de
@@ -6,11 +6,11 @@ numeración, rectificativas, morosidad (*dunning*), cobro por Stripe y el panel
 que lo maneja. Complementa a [AUDITORIA.md](AUDITORIA.md), que cubre
 autenticación, cifrado y superficie de ataque.
 
-**Alcance**: `server/src/routes/{billing,accounting,subscriptions,products,plans,usage,workspaces,webhooks,aigateway}.ts`,
+Alcance: `server/src/routes/{billing,accounting,subscriptions,products,plans,usage,workspaces,webhooks,aigateway}.ts`,
 `server/src/{billingauto,billingsettings,company,pricing,quota,stripe,aigateway,db,types}.ts`,
 `server/src/scheduler.ts` y `web/src/pages/{Accounting,Workspace,Workspaces,Plans,Catalog}.tsx`.
 
-**Método**: nueve revisiones independientes y simultáneas (corrección fiscal,
+Método: nueve revisiones independientes y simultáneas (corrección fiscal,
 aritmética monetaria, integridad transaccional, control de acceso, ciclo de
 facturación, medición de consumo, pagos, esquema de datos y panel web), cada
 hallazgo sometido después a una verificación adversarial que intentaba refutarlo
@@ -20,10 +20,10 @@ defectos reales corregidos** (34 en la auditoría, 10 en la segunda tanda, 14 en
 la verificación adversarial, 7 en la cuarta y 2 en la quinta) y **4 carencias
 pendientes**, todas conscientemente fuera de alcance.
 
-**Veredicto general**: el diseño fiscal es serio —numeración por serie y
-ejercicio, congelación del emisor y del destinatario al emitir, inmutabilidad de
-la factura emitida, desglose de IVA por tipo redondeado una sola vez por base,
-rectificativas en serie propia— y el aislamiento entre clientes es correcto: el
+En general, el diseño fiscal es serio (numeración por serie y ejercicio,
+congelación del emisor y del destinatario al emitir, inmutabilidad de la factura
+emitida, desglose de IVA por tipo redondeado una sola vez por base, rectificativas
+en serie propia) y el aislamiento entre clientes es correcto: el
 administrador es un rol **global de plataforma** y las rutas de cuenta pasan por
 `assertWorkspaceAccess`, así que no se encontró ninguna vía por la que un cliente
 viera datos de otro. Los problemas serios no estaban en el control de acceso sino
@@ -48,14 +48,14 @@ dos están corregidos.
 
 | # | Área | Hallazgo | Corrección |
 | --- | --- | --- | --- |
-| 3 | Pagos | **Una factura ANULADA resucitaba como PAGADA.** `markInvoicePaidByStripeSession` no miraba el estado: si el cliente pagaba con un enlace antiguo de una factura ya anulada (cuyos cargos habían vuelto a pendientes y se habían refacturado), la anulada pasaba a `paid` saltándose `ALLOWED_TRANSITIONS`, con el mismo concepto cobrado dos veces. | `void` es terminal y no admite pago. El webhook **audita el incidente y dispara una alerta crítica** en vez de tragárselo: el dinero está en Stripe y hay que devolverlo a mano. |
-| 4 | Pagos | **Cada clic en «Cobrar» creaba una sesión de Stripe nueva y machacaba `stripe_session_id`.** Si el cliente pagaba con el enlace anterior, `getInvoiceByStripeSession` no encontraba nada, la factura seguía `issued` y el *dunning* acababa cortándole el servicio a un cliente que ya había pagado. | El endpoint **reutiliza el enlace vigente** en vez de crear otro, y el webhook concilia **primero por el identificador propio** (`metadata.invoiceId` / `client_reference_id`, que Skyway ya ponía en la sesión) y solo después por la sesión, de modo que un enlace antiguo también casa. Además se comprueba que **el importe y la moneda cobrados coinciden** con lo facturado y, si un cobro no se puede imputar a ninguna factura, se audita y se alerta en lugar de responder `{received:true}` en silencio. |
-| 5 | Consumo | **El mismo consumo se facturaba una vez por cada suscripción que compartiera medidor.** Dos productos sobre `ai_tokens_out` (o dos suscripciones al mismo producto) generaban dos líneas por el mismo consumo. | Cada medidor se tarifa **una sola vez por ciclo**, con la suscripción más antigua —la misma que ya elige el guardarraíl de presupuesto del gateway (`meterUnitPrice`), así factura y presupuesto quedan alineados. |
+| 3 | Pagos | **Una factura ANULADA resucitaba como PAGADA.** `markInvoicePaidByStripeSession` no miraba el estado: si el cliente pagaba con un enlace antiguo de una factura ya anulada (cuyos cargos habían vuelto a pendientes y se habían refacturado), la anulada pasaba a `paid` saltándose `ALLOWED_TRANSITIONS`, con el mismo concepto cobrado dos veces. | `void` es terminal y no admite pago. El webhook **audita el incidente y dispara una alerta crítica** en vez de ignorarlo: el dinero está en Stripe y hay que devolverlo a mano. |
+| 4 | Pagos | **Cada clic en «Cobrar» creaba una sesión de Stripe nueva y sobrescribía `stripe_session_id`.** Si el cliente pagaba con el enlace anterior, `getInvoiceByStripeSession` no encontraba nada, la factura seguía `issued` y el *dunning* acababa cortándole el servicio a un cliente que ya había pagado. | El endpoint **reutiliza el enlace vigente** en vez de crear otro, y el webhook concilia **primero por el identificador propio** (`metadata.invoiceId` / `client_reference_id`, que Skyway ya ponía en la sesión) y solo después por la sesión, de modo que un enlace antiguo también coincide. Además se comprueba que **el importe y la moneda cobrados coinciden** con lo facturado y, si un cobro no se puede imputar a ninguna factura, se audita y se alerta en lugar de responder `{received:true}` en silencio. |
+| 5 | Consumo | **El mismo consumo se facturaba una vez por cada suscripción que compartiera medidor.** Dos productos sobre `ai_tokens_out` (o dos suscripciones al mismo producto) generaban dos líneas por el mismo consumo. | Cada medidor se tarifa **una sola vez por ciclo**, con la suscripción más antigua, la misma que ya elige el guardarraíl de presupuesto del gateway (`meterUnitPrice`), para que factura y presupuesto queden alineados. |
 | 6 | Aritmética | **Una factura podía sumar importes de monedas distintas.** El plan en EUR y un producto del catálogo en USD se sumaban céntimo a céntimo sin conversión ni aviso. | Moneda única por factura: se rechaza contratar (suscripción o cargo) un producto en otra divisa, se impide cambiar la moneda de un producto ya contratado, y `generateCycleDraft` **aborta con un error accionable** si detecta divisas mezcladas. |
 | 7 | Fiscal | **El IRPF configurado en productos y cargos se ignoraba.** `catalog_products.irpf_rate` y `pending_charges.irpf_rate` existían y se guardaban, pero la factura aplicaba siempre el tipo global del perfil a **toda** la base: un cargo de servicios profesionales al 15 % salía sin retención, y con un tipo global distinto de cero se retenía sobre conceptos no sujetos. | Retención **por línea**, agrupada por tipo y redondeada una vez por base, igual que el IVA (`computeTotals`). El descuento comercial agrupa ahora por el par (IVA, IRPF) para no descolocar las bases. La cabecera guarda el tipo único, o el efectivo si la factura mezcla varios. |
 | 8 | Fiscal | **Editar el borrador de una rectificativa borraba la referencia a la factura corregida.** El `PATCH` recomputaba `legal_mentions` con `legalMention(regime)`, que devuelve `null` en régimen general: la rectificativa se emitía sin la mención obligatoria (art. 15.2 RD 1619/2012) ni el motivo. | La mención se **reconstruye** conservando la referencia y el motivo (`invoiceMentions` / `rectifyNote`, compartidas con la ruta de rectificación). |
 | 9 | Fiscal | **Se podía rectificar la misma factura tantas veces como se quisiera.** Cada rectificativa revierte la original **íntegra**, así que dos seguidas abonaban dos veces la misma operación; nada en la lista indicaba que ya estuviera rectificada. | Se rechaza con 409 una segunda rectificativa viva sobre la misma factura, indicando cuál la rectifica ya. Anulando esa se puede volver a corregir, así que ningún error queda sin salida. |
-| 10 | Panel | **Editar las líneas de un borrador colapsaba todos los tipos de IVA al de la factura.** El editor no enviaba el `taxRate` de cada línea, así que abrirlo para corregir una errata y guardar convertía al 21 % una línea exenta o al 10 %. La factura, una vez emitida, ya solo se corrige con una rectificativa. | El editor conserva el tipo y la naturaleza de cada línea, y **expone una columna «IVA %»** editable. La suma del pie deja de rotularse «Total» —era la base imponible— y se aclara que el total lo calcula el servidor. |
+| 10 | Panel | **Editar las líneas de un borrador colapsaba todos los tipos de IVA al de la factura.** El editor no enviaba el `taxRate` de cada línea, así que abrirlo para corregir una errata y guardar convertía al 21 % una línea exenta o al 10 %. La factura, una vez emitida, ya solo se corrige con una rectificativa. | El editor conserva el tipo y la naturaleza de cada línea, y **expone una columna «IVA %»** editable. La suma del pie deja de rotularse «Total» (era la base imponible) y se aclara que el total lo calcula el servidor. |
 | 11 | Morosidad | **Un abono cortaba el servicio a un cliente al corriente.** `listUnpaidIssuedInvoices` devuelve toda factura emitida sin cobrar, incluidas las rectificativas de importe **negativo**: al vencer entraban en mora, avisaban por «−121,00 EUR» y acababan suspendiendo y revocando las claves de IA. | La morosidad se evalúa sobre el **saldo vencido neto**: los abonos compensan la deuda y una factura de importe ≤ 0 nunca abre mora por sí sola. Si el saldo queda saldado, el corte se levanta solo. |
 | 12 | Morosidad | **El corte por impago se eludía creando una clave de IA nueva.** La suspensión marcaba `ai_suspended` y pasaba las claves existentes a `suspended`, pero una clave nueva nacía `active` y el proxy solo miraba el estado de la clave. | El proxy comprueba la suspensión **por cuenta** (`resolveProxyKey`), y además no se emiten claves nuevas mientras la cuenta esté cortada. |
 | 13 | Ciclo | **Un borrador generado a mitad de mes anulaba la facturación automática de ese ciclo.** `invoiceExistsForCycle` solo comparaba `period_start`, así que la previsión que el operador genera el día 20 bloqueaba para siempre la factura del día de cierre: el consumo restante no se facturaba nunca, en silencio. | La idempotencia se evalúa sobre el **ciclo cerrado**: solo cuenta la factura no-borrador o el borrador creado después de `period_end`. El tick sustituye el borrador parcial por el definitivo y `deleteInvoice` ya devolvía sus cargos a pendientes, así que no se pierde nada. Las anuladas tampoco bloquean. |
@@ -70,11 +70,11 @@ dos están corregidos.
 | 17 | Morosidad | Anular (o rectificar) la factura vencida dejaba al cliente **cortado para siempre**: el corte solo se levantaba al *pagar*. | Anular una factura también reevalúa el saldo y levanta el corte si ya no debe nada. |
 | 18 | Pagos | En monedas **sin decimales** (JPY, KRW…) se enviaba a Stripe el importe en céntimos: cobro de 100 veces la factura. | `stripeAmount` convierte a la unidad mínima real de cada divisa, y la misma función se usa al conciliar el cobro. |
 | 19 | Fiscal | La rectificativa de anulación total no neteaba exactamente cero: negaba el **precio unitario** y volvía a multiplicar por la cantidad, reintroduciendo el redondeo con signo contrario. | Se niega el **importe ya calculado** de cada línea. Verificado que la reversa iguala exactamente la base original; desde la sexta tanda (nº 68) también la cuota de IVA y la de IRPF. |
-| 20 | Fiscal | El libro registro exportado incluía **borradores** (sin número ni fecha de expedición) y no seguía ningún orden. | El CSV recoge solo facturas expedidas —las anuladas sí, con su número, para justificar el hueco en la serie— y va ordenado por fecha de expedición y número. |
+| 20 | Fiscal | El libro registro exportado incluía **borradores** (sin número ni fecha de expedición) y no seguía ningún orden. | El CSV recoge solo facturas expedidas (las anuladas sí, con su número, para justificar el hueco en la serie) y va ordenado por fecha de expedición y número. |
 | 21 | Fiscal | Se emitían facturas completas **sin NIF** del emisor ni del destinatario. | La emisión se bloquea con un mensaje accionable si falta la identificación fiscal del emisor o, salvo en la simplificada, la del cliente. El webhook de cobro queda **exento** a propósito: un pago ya realizado nunca debe quedarse sin registrar por un dato de configuración. |
 | 22 | Contabilidad | Los totales y la gráfica sumaban facturas de divisas distintas y las etiquetaban con la moneda de la empresa. | Los totales se agrupan **por moneda**; los KPI y la serie son los de la moneda del emisor y el resto se desglosa aparte, sin sumarse. |
 | 23 | Panel | Tras «Generar ciclo», la lista de cargos pendientes quedaba obsoleta y dejaba «eliminar» un cargo ya facturado con un falso mensaje de éxito. | Las mutaciones de factura refrescan también la lista de suscripciones y cargos. |
-| 24 | Datos | Borrar un producto con suscripciones **canceladas** reventaba con un 500: `productInUse` las excluía, pero la clave foránea es `ON DELETE RESTRICT`. | `productInUse` cuenta cualquier suscripción que lo referencie, de modo que el producto se archiva en vez de intentar borrarse. |
+| 24 | Datos | Borrar un producto con suscripciones **canceladas** fallaba con un 500: `productInUse` las excluía, pero la clave foránea es `ON DELETE RESTRICT`. | `productInUse` cuenta cualquier suscripción que lo referencie, de modo que el producto se archiva en vez de intentar borrarse. |
 | 25 | Panel | La UI ofrecía «precio propio» en productos por **tramos**, precio que el motor de facturación ignora (los tramos mandan): prometía un descuento que no se cobraba. | En productos por tramos se remite al catálogo en lugar de ofrecer un campo inoperante. |
 | 26 | Panel | «Emitir» y «Marcar pagada» se ejecutaban de un solo clic siendo irreversibles: emitir numera la factura en la serie y la congela. | Ambas piden confirmación explicando la consecuencia. |
 
@@ -93,41 +93,41 @@ dos están corregidos.
 
 ---
 
-## 2. Verificaciones (correcto — no requiere cambios)
+## 2. Verificaciones (correcto, no requiere cambios)
 
-Puntos que se auditaron a fondo y **resultaron sanos**, varios de ellos tras
+Puntos que se auditaron a fondo y resultaron correctos, varios de ellos tras
 descartar un hallazgo que no se sostenía:
 
-- **Aislamiento entre clientes**: `admin` es un rol global de plataforma, no por
+- Aislamiento entre clientes: `admin` es un rol global de plataforma, no por
   cuenta, así que las rutas de factura por `:id` protegidas con `requireAdmin` no
   son un IDOR. Las rutas de cuenta (`/invoices`, `/subscriptions`, `/usage`)
   pasan por `assertWorkspaceAccess`. No se encontró ninguna vía por la que un
   cliente viera facturas, datos fiscales, precios negociados o consumo de otro.
-- **Secretos**: la clave secreta de Stripe y la de firma del webhook se exponen
+- Secretos: la clave secreta de Stripe y la de firma del webhook se exponen
   como booleanos; las claves de API de cliente se guardan hasheadas y el secreto
   solo viaja al crearlas.
-- **Numeración**: `assignSeriesNumber` es atómica (lectura y escritura en la
+- Numeración: `assignSeriesNumber` es atómica (lectura y escritura en la
   misma transacción) y la tabla tiene `UNIQUE (code, year)`. La numeración se
   reinicia por ejercicio y las rectificativas usan serie propia.
-- **Inmutabilidad**: el `PATCH` rechaza con 409 cualquier edición de contenido
+- Inmutabilidad: el `PATCH` rechaza con 409 cualquier edición de contenido
   fiscal sobre una factura no-borrador, y solo se borran borradores. `locked` es
   redundante con esa comprobación, no un control que falte.
-- **Día de facturación**: `billing_day` tiene `CHECK BETWEEN 1 AND 28` en el
+- Día de facturación: `billing_day` tiene `CHECK BETWEEN 1 AND 28` en el
   esquema, así que no existe el desbordamiento de fin de mes (un `billing_day`
   31 en febrero) que sí afectaría a `new Date(año, mes, día)`.
-- **Conservación fiscal**: borrar una cuenta con facturas emitidas se rechaza con
+- Conservación fiscal: borrar una cuenta con facturas emitidas se rechaza con
   409 (la clave foránea las arrastraría en cascada); hay que suspenderla.
-- **Ventanas de consumo**: los rangos horarios son semiabiertos `[from, to)` en
+- Ventanas de consumo: los rangos horarios son semiabiertos `[from, to)` en
   ambas consultas (`workspaceUsageRange`, `workspaceMeterUsage`), así que la hora
   frontera no se cuenta dos veces ni se pierde.
-- **Cargos puntuales**: `deleteInvoice` y la anulación devuelven los cargos
+- Cargos puntuales: `deleteInvoice` y la anulación devuelven los cargos
   enlazados a `pending`, dentro de una transacción, y `markChargesInvoiced` solo
   actúa sobre los que siguen pendientes.
-- **Ingesta de consumo**: `POST /api/usage` exige acceso al workspace del sujeto,
+- Ingesta de consumo: `POST /api/usage` exige acceso al workspace del sujeto,
   rechaza cantidades negativas y no admite marcas temporales futuras.
-- **CSV**: la exportación neutraliza la inyección de fórmulas respetando los
+- CSV: la exportación neutraliza la inyección de fórmulas respetando los
   importes negativos legítimos.
-- **Firma del webhook**: es la de Stripe (`t=…,v1=…` sobre el cuerpo crudo), con
+- Firma del webhook: es la de Stripe (`t=…,v1=…` sobre el cuerpo crudo), con
   comparación en tiempo constante y tolerancia anti-*replay* de 300 s.
 
 ---
@@ -139,9 +139,9 @@ comerciales tomadas (prorrateo por días; solo régimen general español).
 
 | # | Área | Hallazgo | Corrección |
 | --- | --- | --- | --- |
-| 35 | Consumo | **Borrar un servicio borraba retroactivamente su consumo sin facturar**, y **reasignar un proyecto trasladaba todo su histórico** a la cuenta nueva: la atribución se resolvía con un `JOIN` vivo servicio → proyecto → workspace. | `service_metrics_hourly` y `usage_meter_hourly` congelan el titular en el momento de medir (con relleno único de las filas existentes). La poda deja de borrar las métricas de servicios eliminados —eran consumo real pendiente de cobro— y caducan por antigüedad como el resto; de paso se podan `usage_events` y `usage_meter_hourly`, que no caducaban. |
+| 35 | Consumo | **Borrar un servicio borraba retroactivamente su consumo sin facturar**, y **reasignar un proyecto trasladaba todo su histórico** a la cuenta nueva: la atribución se resolvía con un `JOIN` vivo servicio → proyecto → workspace. | `service_metrics_hourly` y `usage_meter_hourly` congelan el titular en el momento de medir (con relleno único de las filas existentes). La poda deja de borrar las métricas de servicios eliminados (eran consumo real pendiente de cobro) y caducan por antigüedad como el resto; de paso se podan `usage_events` y `usage_meter_hourly`, que no caducaban. |
 | 36 | Ciclo | **Cambiar el día de facturación refacturaba el tramo solapado o dejaba un hueco**, y si el servidor estaba caído el día de cierre **ese ciclo se perdía para siempre**. | `workspaces.last_billed_period_end` ancla el periodo: se factura de lo último facturado al último corte vencido, sin depender del día del mes. El ancla solo avanza con periodos cerrados (una previsión del periodo en curso no consume el ciclo), y borrar o anular la factura que cerraba un periodo lo devuelve. |
-| 37 | Devengo | **Un alta a mitad de ciclo pagaba el mes completo** y **una baja a mitad de ciclo no pagaba nada** del periodo prestado. | Prorrateo por días de altas y bajas, escalando contra el **mes nominal** y no contra el ciclo ya recortado (escalar contra el ciclo devolvía factor 1 justo en el alta, que es el caso que se quería arreglar). Las cuotas anuales no se prorratean: se devengan enteras en su aniversario. |
+| 37 | Devengo | **Un alta a mitad de ciclo pagaba el mes completo** y **una baja a mitad de ciclo no pagaba nada** del periodo prestado. | Prorrateo por días de altas y bajas, escalando contra el **mes nominal** y no contra el ciclo ya recortado (escalar contra el ciclo devolvía factor 1 precisamente en el alta, que es el caso que se quería arreglar). Las cuotas anuales no se prorratean: se devengan enteras en su aniversario. |
 | 38 | Datos | Una suscripción cancelada o pausada **no se podía prorratear**: el corte masivo por impago cambia el estado sin escribir `cancelled_at`. | `workspace_subscriptions.status_changed_at` registra cada cambio de estado, y `listBillableSubscriptions` incluye en el ciclo las bajas ocurridas dentro de él. |
 | 39 | Ciclo | **Los cargos puntuales se perdían al quitar su línea del borrador**: quedaban `invoiced` en una factura que ya no los contenía. | La línea guarda el `chargeId` del que procede y viaja de vuelta con el editor; al guardar, los cargos que ya no figuran vuelven a «pendiente». |
 | 40 | Morosidad | **Reactivar al pagar revivía claves y suscripciones que el operador había cortado a mano.** | `suspended_by` / `paused_by` distinguen el corte por morosidad del manual; solo revive el primero. |
@@ -161,11 +161,11 @@ reproducidos**. Los 14 de más impacto están corregidos:
 | # | Gravedad | Hallazgo | Corrección |
 | --- | --- | --- | --- |
 | 45 | **Crítica** | **Emitir la previsión del ciclo EN CURSO congelaba el ancla y la cuenta no se volvía a facturar nunca.** El ancla solo avanzaba con periodos cerrados, pero `invoiceExistsForCycle` sí daba por facturado el periodo en cuanto la factura dejaba de ser borrador: 200 ticks después, cero facturas nuevas. Regresión introducida por la propia reforma. | El ancla avanza al **emitir**, no solo al cerrar el periodo: emitir es un hecho legal y el cliente queda facturado hasta `period_end`. Solo avanza si la factura continúa la línea temporal (`period_start` = ancla), para que una factura a medida con periodo arbitrario no se salte periodos pendientes. |
-| 46 | Alta | **Un hueco de varios meses se cobraba como un solo mes.** `prorationFactor` capaba el factor a 1, así que recuperar un ciclo atrasado de 3 meses facturaba una cuota y el ancla saltaba al final: los otros dos no se facturaban jamás. | El tick recorre los periodos pendientes **de uno en uno** (`pendingPeriods`), con su prorrateo y su idempotencia por periodo. La tolerancia de `prorationFactor` ya solo redondea hacia arriba lo que roza 1, sin recortar factores mayores. |
+| 46 | Alta | **Un hueco de varios meses se cobraba como un solo mes.** `prorationFactor` limitaba el factor a 1, así que recuperar un ciclo atrasado de 3 meses facturaba una cuota y el ancla saltaba al final: los otros dos no se facturaban jamás. | El tick recorre los periodos pendientes **de uno en uno** (`pendingPeriods`), con su prorrateo y su idempotencia por periodo. La tolerancia de `prorationFactor` ya solo redondea hacia arriba lo que roza 1, sin recortar factores mayores. |
 | 47 | Alta | **El tick borraba cualquier borrador con el mismo `period_start`**, incluidas las facturas escritas a mano y las rectificativas en borrador. | Columna `workspace_invoices.origin`: solo se sustituye el borrador que generó el propio ciclo (`origin='cycle'`, tipo ordinario). |
 | 48 | Alta | **El editor del panel destruía la retención de IRPF por línea**: no devolvía `irpfRate`, así que el servidor aplicaba el tipo EFECTIVO de la cabecera a todas las líneas (150,00 € de retención pasaban a 75,00 €). | El editor y la rectificativa conservan el IRPF por línea y lo exponen en una columna «IRPF %». Una línea nueva nace sin retención, no con el tipo agregado. |
 | 49 | Alta | **La morosidad usaba la factura vencida más antigua aunque un abono ya la hubiera saldado**: cancelaba cuentas cuya única deuda real seguía dentro del periodo de gracia. | Los abonos se imputan **FIFO** contra las vencidas más antiguas; solo entran en la etapa las que conservan deuda. |
-| 50 | Media | **Cambiar el régimen de IVA a uno exento machacaba los tipos por línea de forma irreversible**: al volver a «general» la factura quedaba con base entera y 0,00 € de IVA. | El tipo real de la línea se conserva siempre; la exención se aplica solo al calcular el desglose. |
+| 50 | Media | **Cambiar el régimen de IVA a uno exento sobrescribía los tipos por línea de forma irreversible**: al volver a «general» la factura quedaba con base entera y 0,00 € de IVA. | El tipo real de la línea se conserva siempre; la exención se aplica solo al calcular el desglose. |
 | 51 | Media | **El backfill de atribución corría ANTES de la migración de clientes→workspaces**: una instalación que saltara versiones perdía la atribución de todo su histórico, y la marcaba como hecha. | Se ejecuta después, y solo se da por hecha cuando no queda ninguna fila con titular resoluble sin resolver. |
 | 52 | Media | **Las claves y suscripciones cortadas por la versión anterior nunca revivían al pagar** (`suspended_by` NULL): la cuenta quedaba reactivada a medias. | Migración `dunning_actor_v1` que las marca como cortadas por morosidad, acotada a las cuentas efectivamente en mora. |
 | 53 | Media | **La contraseña SMTP acababa en claro (base64) en la auditoría y en las alertas** cuando el relé repite el comando no reconocido. | Todo texto del servidor pasa por un saneador que enmascara los bloques largos de base64 antes de salir del módulo. |
@@ -173,7 +173,7 @@ reproducidos**. Los 14 de más impacto están corregidos:
 | 55 | Media | **El PDF imprimía un tipo de retención inventado** cuando la factura mezclaba conceptos con y sin IRPF (13,86 % sobre una base que no da ese importe). | Con tipos mezclados se imprime «Retención IRPF» sin porcentaje; el tipo solo se muestra cuando es uniforme. |
 | 56 | Baja | `workspaceUsageByProject` se quedó sin migrar: el desglose por proyecto no cuadraba con el total ni con la factura. | Filtra por el titular congelado, como el resto. |
 | 57 | Baja | La traza de `POST /api/usage` escribía una fila de auditoría **por evento**. | Una traza por (cuenta, medidor, día). |
-| 58 | Baja | El CSV del libro registro colaba **borradores anulados**, sin número ni fecha pero con base e IVA. Y el cliente no podía descargar su propia factura (el botón estaba bajo `isAdmin`). | El libro exige fecha de expedición; el botón de descarga sale del bloque de admin (la ruta ya lo permitía). |
+| 58 | Baja | El CSV del libro registro incluía **borradores anulados**, sin número ni fecha pero con base e IVA. Y el cliente no podía descargar su propia factura (el botón estaba bajo `isAdmin`). | El libro exige fecha de expedición; el botón de descarga sale del bloque de admin (la ruta ya lo permitía). |
 
 ### Cuarta tanda: el resto de los defectos confirmados
 
@@ -181,20 +181,20 @@ Los 8 defectos menores que el §3.ter dejaba documentados, ya corregidos:
 
 | # | Hallazgo | Corrección |
 | --- | --- | --- |
-| 59 | **Dos líneas de descuento con la etiqueta idéntica** e importes distintos: el desdoble lo causaba el IRPF pero la etiqueta solo nombraba el IVA. La causa de fondo era que `undefined` y el tipo por defecto formaban grupos separados. | El IRPF se normaliza al agrupar con el mismo criterio que `computeTotals`, la línea del plan declara su retención (0: una cuota de plan no está sujeta) y la etiqueta nombra solo la dimensión que de verdad varía. |
+| 59 | **Dos líneas de descuento con la etiqueta idéntica** e importes distintos: el desdoble lo causaba el IRPF pero la etiqueta solo nombraba el IVA. La causa de fondo era que `undefined` y el tipo por defecto formaban grupos separados. | El IRPF se normaliza al agrupar con el mismo criterio que `computeTotals`, la línea del plan declara su retención (0: una cuota de plan no está sujeta) y la etiqueta nombra solo la dimensión que realmente varía. |
 | 60 | **El envío de la factura fallaba sin dejar traza** cuando no había SMTP o la cuenta no tenía email: los dos cortes salían antes del `try` y los llamantes automáticos descartan el resultado. | Un único camino de fallo que audita y alerta también en esos dos casos. |
 | 61 | **Un cobro por segunda vía pasaba en silencio**: `markInvoicePaidByStripeSession` cortaba por estado antes de mirar con qué sesión y con qué método se había cobrado. | Desenlace nuevo `cobro_duplicado` cuando la factura ya estaba saldada por otro medio o con otra sesión; el webhook lo audita y lanza alerta crítica. El reenvío del mismo evento sigue siendo idempotente y silencioso. |
 | 62 | **El PDF de una factura ANULADA era idéntico al de una válida**: mismo número, misma fecha, mismo total. | El título lo rotula: «FACTURA ANULADA» / «FACTURA RECTIFICATIVA ANULADA». |
 | 63 | **El duplicado de una factura emitida cambiaba solo**: el vencimiento salía del perfil vivo, así que ampliar las condiciones de pago alteraba un documento ya expedido. | Columna `due_at`, congelada al emitir. La morosidad usa **la misma** fecha, para que lo impreso y lo que dispara la suspensión no puedan divergir. |
-| 64 | **Asignar la cuenta a un proyecto creado sin ella perdía el consumo acumulado** — el flujo de alta habitual: crear el proyecto, desplegar, asignar el cliente días después. | `setProjectWorkspace` adopta, en la misma transacción, el consumo **aún sin titular** de sus servicios. El filtro `workspace_id IS NULL` impide que una reasignación entre cuentas se lleve lo ya atribuido. |
-| 65 | **Una clave bloqueada a mano revivía sola al pagar**: `suspended_by` no estaba en la lista blanca, así que desbloquearla dejaba pegada la marca `dunning`. | `suspended_by` es escribible y el actor se reescribe en cada cambio manual, tanto en claves como en suscripciones. |
+| 64 | **Asignar la cuenta a un proyecto creado sin ella perdía el consumo acumulado**, y ese es el flujo de alta habitual: crear el proyecto, desplegar, asignar el cliente días después. | `setProjectWorkspace` adopta, en la misma transacción, el consumo **aún sin titular** de sus servicios. El filtro `workspace_id IS NULL` impide que una reasignación entre cuentas se lleve lo ya atribuido. |
+| 65 | **Una clave bloqueada a mano revivía sola al pagar**: `suspended_by` no estaba en la lista blanca, así que desbloquearla dejaba puesta la marca `dunning`. | `suspended_by` es escribible y el actor se reescribe en cada cambio manual, tanto en claves como en suscripciones. |
 
 Sobre los parches de esta tanda: se generaron en worktrees aislados, pero **dos
 de los cuatro se crearon desde `main`** y por tanto ignoraban las reformas
 anteriores; sus revisores detectaron que habrían revertido trabajo ya verificado.
 Ninguno de los cuatro se integró: las correcciones se reescribieron sobre la base
-correcta aprovechando su diseño y, sobre todo, las trampas que la revisión
-destapó.
+correcta reutilizando su diseño y, sobre todo, los errores que la revisión
+había descubierto.
 
 ### Quinta tanda: historial de plan por tramos y rebobinado del ancla
 
@@ -203,9 +203,9 @@ Los dos defectos que la cuarta tanda dejaba abiertos, ya corregidos:
 | # | Hallazgo | Corrección |
 | --- | --- | --- |
 | 66 | **Cambiar de plan a mitad de ciclo perdía el tramo del plan anterior**: solo se facturaba el plan vigente prorrateado desde `plan_since`, así que pasar de Pro a Básico el día 25 cobraba el mes entero a 10 €/mes y regalaba 24 días de Pro (y al revés, subir de plan cobraba el mes entero al precio caro). | Tabla `workspace_plan_periods`: un tramo por cada intervalo con un plan, abierto en el alta y partido en cada cambio, dentro de la misma transacción que el `plan_id` de la cuenta. `generateCycleDraft` factura **cada tramo a su precio**, prorrateado por los días servidos contra el mes nominal: 24 días de Pro (77,42) + 7 de Básico (2,26) = **79,68 €**. |
-| 67 | **El ancla no se rebobinaba si la factura anulada no era la última**: `rewindAnchorIfLast` exigía `last_billed_period_end === period_end`, así que anular la factura de mayo con junio y julio ya facturados dejaba mayo sin facturar para siempre. | Rebobina siempre que el ancla esté por delante del inicio del periodo. Los ciclos posteriores no se duplican porque el tick los salta (`invoiceExistsForCycle`) y **vuelve a empujar el ancla al pasar por ellos**; además la empuja cuando un periodo no tiene nada que facturar, que antes la dejaba clavada y hacía crecer el hueco mes a mes. |
+| 67 | **El ancla no se rebobinaba si la factura anulada no era la última**: `rewindAnchorIfLast` exigía `last_billed_period_end === period_end`, así que anular la factura de mayo con junio y julio ya facturados dejaba mayo sin facturar para siempre. | Rebobina siempre que el ancla esté por delante del inicio del periodo. Los ciclos posteriores no se duplican porque el tick los salta (`invoiceExistsForCycle`) y **vuelve a empujar el ancla al pasar por ellos**; además la empuja cuando un periodo no tiene nada que facturar, que antes la dejaba bloqueada y hacía crecer el hueco mes a mes. |
 
-Decisiones de diseño del historial, y las trampas que evitan:
+Decisiones de diseño del historial y los errores que evitan:
 
 - **La tarifa viva manda mientras el plan exista**; el tramo guarda una copia
   congelada (nombre, precio, divisa, intervalo) que solo se usa si el plan se
@@ -217,11 +217,11 @@ Decisiones de diseño del historial, y las trampas que evitan:
   una segunda anualidad; pasar de un plan anual a otro devenga solo la del nuevo.
 - **Un tramo de minutos no genera línea**: se descarta si su importe redondea a
   cero (un plan gratuito sí conserva la suya, porque ahí el cero es el precio).
-  Sin esto, un cambio de plan justo antes del cierre podía sumar un céntimo de más.
+  Sin esto, un cambio de plan poco antes del cierre podía sumar un céntimo de más.
 - **Un cambio de divisa no bloquea el ciclo**: partirlo mezclaría monedas en una
-  factura, y abortar dejaría el ancla clavada y la cuenta sin facturar para
-  siempre. Se factura el mes completo al plan vigente —el comportamiento
-  anterior— y se levanta una alerta para que el operador rectifique.
+  factura, y abortar dejaría el ancla bloqueada y la cuenta sin facturar para
+  siempre. Se factura el mes completo al plan vigente (el comportamiento
+  anterior) y se levanta una alerta para que el operador rectifique.
 - **El descuento comercial no se trocea por tramos**: es una condición del
   acuerdo con el cliente, no una propiedad de la tarifa, y se aplica a toda la
   factura (consumo y cargos incluidos), no solo a la cuota.
@@ -239,7 +239,7 @@ temporal (`scratchpad/r2/`).
 | 68 | **La cuota de IVA/IRPF de la rectificativa difería 1 céntimo** de la original: `Math.round` redondea la mitad hacia +∞ (`+100,5 → 101`, `−100,5 → −100`) y `base × (tipo/100)` arrastra el error de coma flotante. | `roundCents` (mitad lejos de cero, simétrico) y `cuota = roundCents(base × tipo / 100)` en importes de línea, desglose de IVA, IRPF y descuento. Solo afecta a lo que se recalcule: las emitidas son inmutables. |
 | 69 | **El rebobinado del ancla refacturaba**: retrocedía al `period_start` de cualquier factura anulada o borrada, también de una a medida cuyo periodo no coincide con un corte, y el tick volvía a cobrar plan y consumo del tramo. | No rebobina si otra factura expedida y viva solapa el periodo. |
 | 70 | **Doble abono**: se podía anular una factura que ya tenía una rectificativa viva. | 409 hasta anular antes la rectificativa (simétrico a la guarda de `/rectify`). |
-| 71 | **Enlace de Stripe muerto para siempre**: se reutilizaba a ciegas la sesión guardada, y Checkout caduca a las 24 h. Además un borrador con total ≤ 0 se **emitía y numeraba** antes de que Stripe rechazara el importe, y dos clics seguidos creaban dos sesiones. | Se consulta a Stripe y, si la sesión no sigue abierta, se crea otra (`invoice_stripe_link_expired`); el importe se comprueba antes de emitir (400); guarda de concurrencia (409) y recomprobación del estado tras esperar a Stripe. |
+| 71 | **El enlace de Stripe caducado no se renovaba nunca**: se reutilizaba sin comprobarla la sesión guardada, y Checkout caduca a las 24 h. Además un borrador con total ≤ 0 se **emitía y numeraba** antes de que Stripe rechazara el importe, y dos clics seguidos creaban dos sesiones. | Se consulta a Stripe y, si la sesión no sigue abierta, se crea otra (`invoice_stripe_link_expired`); el importe se comprueba antes de emitir (400); guarda de concurrencia (409) y recomprobación del estado tras esperar a Stripe. |
 | 72 | **«Generar ciclo» con el ancla atrasada varios meses** facturaba el hueco entero como un ciclo (factor 2,9 sobre el mes nominal, consumo sumado). | Toma el primer periodo pendiente, de uno en uno, igual que el tick. |
 | 73 | Validaciones que solo vivían en el panel: plan **archivado** contratable por API; **moneda** de un plan contratado editable (el ciclo abortaba por divisas mezcladas); producto `metered`/`tiered` **sin medidor** (nunca se facturaba, en silencio); periodo de factura a medida invertido; `workspaceCurrency` calculada con el plan por defecto mientras el ciclo usaba el contratado. | 400/409 en el servidor; misma regla de moneda que el ciclo. |
 | 74 | `due_at` (el vencimiento congelado que imprime el PDF y usa la morosidad) no llegaba al panel. | Expuesto en las facturas de la cuenta y de contabilidad. |
@@ -248,7 +248,7 @@ Pendiente de decisión (no tocado): la factura **a medida** toma por defecto el
 periodo del ciclo en curso y, al emitirse con `period_start` igual al ancla,
 la empuja al fin del ciclo: el plan y el consumo de ese mes no se facturan
 nunca. Arreglarlo exige decidir si `origin='manual'` cuenta como factura del
-ciclo (hoy es la vía para desatascar un ciclo bloqueado) o si el panel deja de
+ciclo (hoy es la vía para desbloquear un ciclo) o si el panel deja de
 usar el ciclo como periodo por defecto.
 
 ### Sigue pendiente
@@ -286,7 +286,7 @@ Así se documentaron al cerrar la auditoría, antes de la segunda tanda.
    único de las filas existentes antes de cambiar las consultas.
 2. **No hay ancla de facturación persistente.** El ciclo se deriva de
    `billing_day`, así que **cambiar el día de facturación** refactura el tramo
-   solapado o deja un hueco sin facturar, y si el servidor está caído justo el día
+   solapado o deja un hueco sin facturar, y si el servidor está caído el día
    de cierre **ese ciclo se pierde para siempre** (el tick solo mira el día
    exacto). Arreglo: `workspaces.last_billed_period_end`, actualizado en la misma
    transacción que crea la factura, y facturar el rango
@@ -324,8 +324,8 @@ Así se documentaron al cerrar la auditoría, antes de la segunda tanda.
     desde el panel; solo la vista en pantalla.
 11. **El selector «Modo Verifactu (AEAT)» no activa nada.** El esquema del
     registro encadenado (`invoice_ledger`, `invoice_events_log`) está creado a
-    propósito como reserva —así activarlo no exigirá reconstruir tablas
-    pobladas—, pero el selector del panel sugiere una funcionalidad que aún no
+    propósito como reserva (así activarlo no exigirá reconstruir tablas
+    pobladas), pero el selector del panel sugiere una funcionalidad que aún no
     existe. Conviene marcarlo como «preparado, no activo» hasta implementar
     huella, QR y remisión.
 12. **`POST /api/usage` no deja traza de auditoría** pese a inyectar consumo

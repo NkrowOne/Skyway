@@ -1,8 +1,8 @@
-# Skyway — Referencia de funcionalidad completa
+# Referencia de funcionalidad de Skyway
 
-> Documento de referencia único y exhaustivo, pensado para ser **consultado por
-> un LLM** (o por una persona). Describe qué hace Skyway, cómo está organizado el
-> código, el modelo de datos, el modelo de seguridad y **toda la API REST**.
+> Describe qué hace Skyway, cómo está organizado el código, el modelo de datos,
+> el modelo de seguridad y toda la API REST. Está pensado para que lo consulte
+> una persona o un LLM.
 >
 > Skyway es una plataforma de despliegue auto-alojada estilo Railway: despliega
 > repos de GitHub y bases de datos sobre Docker, en un único servidor, con panel
@@ -57,7 +57,7 @@ server/src/
                         (pasada del planificador y al abrir el correo del proyecto quien lo gestiona)
   mailenv.ts            tabla de alias de las variables de correo (`SMTP_PASSWORD`, `MAIL_PASSWORD`,
                         `EMAIL_HOST_PASSWORD`… → papel) y su valor por papel
-  managedenv.ts         cuándo puede Skyway escribir una variable: nunca si alguien la ha puesto a mano
+  managedenv.ts         cuándo puede Skyway escribir una variable: nunca si alguien la ha definido manualmente
   manifest.ts           esquema estricto (zod) del manifiesto `skyway.json` (docs/MANIFIESTO.md)
   integrations.ts       plan de integraciones de una web (manifiesto o detección): construcción sin efectos,
                         aplicación con aprobación y reconciliación en cada despliegue
@@ -119,7 +119,7 @@ server/src/
                         devuelve): probar, guardar, borrar y vista; la comparten Ajustes → Cloudflare y
                         `tools/cloudflare.ts`
   cloudflaredns.ts      DNS automático de los dominios nuevos de servicios, SOLO en peticiones de un
-                        administrador: registro A hacia la IP del servidor sin pisar nada, reserva de
+                        administrador: registro A hacia la IP del servidor sin sobrescribir nada, reserva de
                         los nombres creados y su limpieza (§7.13)
   notify.ts             envío a Discord/Telegram/webhook
   alerts.ts             creación/resolución de alertas (con dedupe) + notificación
@@ -139,7 +139,7 @@ server/src/
     networks.ts         red edge (Traefik) y red privada por proyecto
     containers.ts       crear/arrancar/parar (parada limpia: `pararConGracia`), stats, logs, exec, réplicas, labels
     resources.ts        listar volúmenes y quién los monta; borrar volumen, red e imagen informando
-                        del error (409 si están en uso) en vez de callarlo
+                        del error (409 si están en uso) en vez de ignorarlo
     sampler.ts          muestreador único de Docker: una foto compartida (bajo demanda, con
                         coalescencia) que consumen panel, streams, monitor y vistas de estado
   deploy/
@@ -201,28 +201,28 @@ web/src/
 
 ## 2. Arquitectura en ejecución
 
-- **Servidor**: Node 22+/TypeScript/Fastify. Estado en SQLite (`/data/skyway.db`,
+- Servidor: Node 22+/TypeScript/Fastify. Estado en SQLite (`/data/skyway.db`,
   modo WAL). Habla con Docker por `dockerode` + CLI (`docker build/pull`, `git`,
   `nixpacks`).
-- **Web**: React + Vite + Tailwind. El servidor sirve la web compilada en
-  producción (`web/dist`) con fallback SPA. Logs y métricas por SSE.
-- **Docker**: Skyway monta `/var/run/docker.sock` y orquesta los contenedores de
+- Web: React + Vite + Tailwind. El servidor sirve la web compilada en
+  producción (`web/dist`) con fallback SPA. Registro y métricas por SSE.
+- Docker: Skyway monta `/var/run/docker.sock` y orquesta los contenedores de
   las apps directamente sobre el Docker del host.
-- **Redes Docker**:
+- Redes Docker:
   - `skyway-edge`: compartida con Traefik; se conectan aquí los servicios con
     dominio para que Traefik les enrute tráfico.
   - `skyway-<proyecto>`: red privada por proyecto; los servicios se resuelven
     entre sí por su *slug* (`postgres:5432`, `redis:6379`…). Cada servicio
     anuncia la suya en **Ajustes → Dirección interna**, con el puerto ya puesto.
     Ese nombre solo vale dentro del proyecto: desde otro, `postgres` es SU base
-    de datos. Un servicio **compartido con otro proyecto** (§5.5) se conecta
+    de datos. Un servicio compartido con otro proyecto (§5.5) se conecta
     además a la red de ese proyecto con el nombre `<servicio>.<proyecto de
-    origen>` (`postgresql.ebuttons:5432`), que no puede chocar con los de allí
+    origen>` (`postgresql.ebuttons:5432`), que no puede entrar en conflicto con los de allí
     porque los slugs no llevan punto. El resto del proyecto sigue aislado.
-- **Traefik** (en el `docker-compose`): enruta por dominio y emite TLS con
+- Traefik (en el `docker-compose`): enruta por dominio y emite TLS con
   Let's Encrypt. Se activa por *labels* que Skyway pone en cada contenedor. Con
   TLS configurado, el puerto 80 no sirve contenido: redirige a HTTPS con un 301.
-  - **Router con huella** (`traefikRouter` en `docker/containers.ts`): el router
+  - Router con huella (`traefikRouter` en `docker/containers.ts`): el router
     de un servicio se llama `skyway-<proyecto>-<servicio>-<huella>`, donde la
     huella son 8 caracteres del sha256 de sus hosts (en minúsculas, sin
     repetidos y ordenados); la regla se escribe con ese mismo orden. El
@@ -233,104 +233,104 @@ web/src/
     distintos, routers distintos que conviven: con un nombre fijo, Traefik
     borraba el router definido dos veces de forma distinta y todos los nombres
     del servicio daban 404 mientras convivían las dos versiones.
-  - **Proveedor HTTP** (`GET /api/traefik/mailway`, que Traefik lee cada 15 s):
+  - Proveedor HTTP (`GET /api/traefik/mailway`, que Traefik lee cada 15 s):
     además de las rutas saneadas de Mailway y los routers de
     `SKYWAY_DOMAIN_EXTRA`, sirve lo propio del cambio de dominio
-    (`redirecciones.ts`), sin desplegar nada: la **prepublicación** (el nombre
+    (`redirecciones.ts`), sin desplegar nada: la prepublicación (el nombre
     nuevo hacia el servicio `@docker` del contenedor en marcha, solo cuando su
     DNS ya apunta aquí, para que el certificado exista antes de pasar) y las
-    **redirecciones** del nombre viejo al nuevo (`redirectRegex` que conserva la
+    redirecciones del nombre viejo al nuevo (`redirectRegex` que conserva la
     ruta y la consulta; temporal, 302/307, hasta `permanent_from` = pasar + 7
     días, y permanente, 301/308, después, calculado en cada lectura). Todo con
     prioridad 1 y nombres `skyway-…` que Mailway no puede usar. Un nombre lo
-    publica, por este orden, **el servicio que lo tenga en sus dominios** (sus
-    etiquetas tienen la prioridad por defecto, siempre mayor), **la
-    prepublicación** y, solo si no lo reclama ninguno de los dos, **la
-    redirección**; un ciclo de redirecciones sin servir se rompe quitando la
+    publica, por este orden, el servicio que lo tenga en sus dominios (sus
+    etiquetas tienen la prioridad por defecto, siempre mayor), la
+    prepublicación y, solo si no lo reclama ninguno de los dos, la
+    redirección; un ciclo de redirecciones sin servir se rompe quitando la
     más antigua.
 
 ### Muestreo de Docker (docker/sampler.ts)
 
-Todo lo que necesita saber el estado real de los contenedores —la ficha del
+Todo lo que necesita el estado real de los contenedores (la ficha del
 proyecto, la del servicio, el stream de métricas de cada pestaña, el monitor, la
-vista de Monitor, la página de estado y la de webs— lee de **una sola foto
-compartida**, no pregunta a Docker por su cuenta. Importa porque el socket de
-Docker atiende en serie: con varios consumidores preguntando en paralelo se
-convertía en el cuello de botella y el panel se movía a tirones.
+vista de Monitor, la página de estado y la de webs) lee de una sola foto
+compartida en vez de preguntar a Docker por su cuenta. El socket de Docker
+atiende en serie y, con varios consumidores preguntando en paralelo, se
+convertía en el cuello de botella y el panel respondía a saltos.
 
-- **Bajo demanda**: no hay temporizador de fondo. Cada consumidor dice cuánta
+- Bajo demanda: no hay temporizador de fondo. Cada consumidor dice cuánta
   antigüedad tolera (2 s el stream de métricas, 4 s las fichas, 5 s las vistas
   de conjunto, 15 s el monitor) y si la foto vigente sirve, se la lleva sin
   tocar Docker.
-- **El consumo es opcional** (`{ stats: true }`). Solo lo piden los tres que
+- El consumo es opcional (`{ stats: true }`). Solo lo piden los tres que
   lo miran: el stream de métricas, la vista de Monitor y el vigilante de fondo.
   Las fichas de proyecto y servicio, Sitios y la página de estado solo enseñan
   estados. Hay dos cachés, porque una foto con consumo vale para todo pero una
   sin consumo no vale a quien lo necesita.
-- **`stats` en modo `one-shot`** (`docker/cpu.ts`). Sin él, el daemon toma dos
+- `stats` en modo `one-shot` (`docker/cpu.ts`). Sin él, el daemon toma dos
   muestras separadas un segundo para poder calcular la CPU, y ese segundo por
   contenedor era lo que hacía lento cada muestreo (treinta contenedores, unos
-  cuatro segundos con ocho consultas a la vez). Con `one-shot` contesta al
-  instante con una sola muestra y el porcentaje se calcula restando la lectura
+  cuatro segundos con ocho consultas a la vez). Con `one-shot` contesta de
+  inmediato con una sola muestra y el porcentaje se calcula restando la lectura
   anterior del mismo contenedor (misma fórmula que `docker stats`, sobre el
-  intervalo real entre muestreos). La primera lectura de cada contenedor —y la
-  de uno recreado o con los contadores a cero— sigue pidiendo las dos muestras,
+  intervalo real entre muestreos). La primera lectura de cada contenedor (y la
+  de uno recreado o con los contadores a cero) sigue pidiendo las dos muestras,
   para dar un valor correcto desde el principio.
-- **Nunca bloquea con la caché caliente**: si la foto está pasada pero sirve, se
-  entrega al instante y el muestreo se lanza por detrás. Solo se espera en el
-  arranque en frío y justo después de una acción que invalidó la foto, que es
+- Nunca bloquea con la caché caliente: si la foto está pasada pero sirve, se
+  entrega de inmediato y el muestreo se lanza por detrás. Solo se espera en el
+  arranque en frío e inmediatamente después de una acción que invalidó la foto, que es
   cuando el usuario sí quiere el estado recién mirado.
-- **Con coalescencia**: las peticiones que llegan mientras hay un muestreo en
-  marcha se enganchan a él. Da igual cuántas pestañas haya abiertas.
-- **Invalidación explícita**: desplegar, arrancar, parar, reiniciar o borrar
+- Con coalescencia: las peticiones que llegan mientras hay un muestreo en
+  marcha esperan a ese mismo muestreo, haya las pestañas que haya abiertas.
+- Invalidación explícita: desplegar, arrancar, parar, reiniciar o borrar
   descarta la foto para que el cambio se vea en la lectura siguiente y no al
   caducar. Con un servicio concreto solo se vuelve a mirar ese servicio y se
   parchea en la foto; un muestreo que arrancó antes de la invalidación se
   guarda igual y ese servicio se repara otra vez por si trajo el estado
-  anterior (antes se tiraba la foto entera y, en una racha de despliegues, el
+  anterior (antes se descartaba la foto entera y, en una racha de despliegues, el
   panel se quedaba sin foto fresca mientras Docker muestreaba sin parar).
-- **Un fallo de Docker no es un cambio de estado**: si el daemon no responde por
+- Un fallo de Docker no es un cambio de estado: si el daemon no responde por
   una réplica, se marca inalcanzable y el monitor salta ese ciclo en vez de
   disparar una alerta de caída falsa.
-- **Con tope de tiempo**: el cliente de Docker se construye sin `timeout` y una
+- Con tope de tiempo: el cliente de Docker se construye sin `timeout` y una
   llamada al socket puede no volver nunca. Cada consulta tiene 8 s y el muestreo
   entero 20 s; al vencer se devuelve una foto vacía marcada como «Docker no
-  disponible». Es lo que impide que un solo cuelgue —de un contenedor de un
-  proyecto— deje sin panel a todos los demás de forma permanente.
-- **Una foto sin datos no se guarda**: si el daemon no respondía, la foto no se
+  disponible». Así, un contenedor de un proyecto que no responde no deja sin
+  panel a todos los demás de forma permanente.
+- Una foto sin datos no se guarda: si el daemon no respondía, la foto no se
   cachea, para que la lectura siguiente vuelva a intentarlo en cuanto se
   recupere en vez de esperar a que caduque.
-- **Una sola verdad por respuesta**: quien pinta varios servicios pide la foto
+- Una sola foto por respuesta: quien pinta varios servicios pide la foto
   una vez y saca de ella tanto los estados como el indicador de «Docker
   disponible». Preguntarlo por separado daba respuestas que se contradecían.
 
-La foto se fecha **al empezar** a muestrear, no al terminar: un muestreo tarda
-lo suyo y, fechándolo al final, se serviría como recién hecho y quien pide datos
+La foto se fecha al empezar a muestrear, no al terminar: un muestreo tarda un
+tiempo y, fechándolo al final, se serviría como recién hecho y quien pide datos
 cada 2,5 s recibiría dos veces la misma lectura.
 
-El stream de métricas, además, **no solapa ciclos**: si uno tarda más que el
+El stream de métricas, además, no solapa ciclos: si uno tarda más que el
 intervalo, el siguiente se descarta en lugar de apilarse encima.
 
 ### Apagado ordenado (index.ts)
 
-`SIGTERM`/`SIGINT` cierran en orden: primero los streams SSE —que por definición
-no terminan solos y dejarían a `fastify.close()` esperando—, luego las
+`SIGTERM`/`SIGINT` cierran en orden: primero los streams SSE (que no terminan
+solos y dejarían a `fastify.close()` esperando), luego las
 peticiones en vuelo y por último la base de datos, cuyo cierre hace el
 *checkpoint* final del WAL. Hay un margen de 10 s tras el cual se sale a la
 fuerza. Un rechazo de promesa sin capturar se registra con su traza y el
 servidor sigue en pie; una excepción sin capturar se registra como fatal y sale
-con código 1, que es lo que permite a Docker levantarlo limpio.
+con código 1, para que Docker lo vuelva a arrancar limpio.
 
 ### Pipeline de despliegue (deploy/deployer.ts)
 
 1. `triggerDeploy(serviceId, trigger)` crea una fila `deployments` en estado
-   `queued`, **la anuncia en el feed del proyecto** (ver más abajo) y la encola.
-   La cola (`queue.ts`) **serializa por servicio** (un deploy a la vez por
+   `queued`, la anuncia en el feed del proyecto (ver más abajo) y la encola.
+   La cola (`queue.ts`) serializa por servicio (un despliegue a la vez por
    servicio) y limita los builds globales con un semáforo (`BUILD_CONCURRENCY`;
    por defecto, núcleos − 1 acotado a [2, 4]).
-2. **Build/obtención de imagen**:
-   - `database` → `docker pull` de la imagen de la plantilla. La **versión
-     efectiva** (`cfg.version` o el default de la plantilla) decide a la vez el
+2. Build/obtención de imagen:
+   - `database` → `docker pull` de la imagen de la plantilla. La versión
+     efectiva (`cfg.version` o el default de la plantilla) decide a la vez el
      tag y la ruta de montaje del volumen: Postgres <18 monta
      `/var/lib/postgresql/data` y 18+ monta `/var/lib/postgresql` (la imagen
      oficial 18+ **se niega a arrancar** con la ruta antigua, aunque el volumen
@@ -343,70 +343,70 @@ con código 1, que es lo que permite a Docker levantarlo limpio.
      siempre aunque el servicio venga de una versión antigua o se borraran a
      mano.
    - `image` → `docker pull` de la imagen indicada.
-   - `git` → **reutilización de imagen** primero: se consulta la cabeza de la
+   - `git` → reutilización de imagen primero: se consulta la cabeza de la
      rama por la API de GitHub y, si ese commit ya se construyó con éxito y con
      la misma huella de compilación (`build_key`: repo, rootDir, Dockerfile y
      build-args), se reutiliza su imagen sin clonar ni compilar. Es el caso
-     normal al redesplegar por un cambio de variables. `force` en el endpoint de
+     normal al volver a desplegar por un cambio de variables. `force` en el endpoint de
      despliegue (botón «Reconstruir») lo salta.
      Si hay que construir: clone superficial (`--depth 1 --branch --no-tags`) +
-     build con **Dockerfile** si existe (BuildKit, con `BUILDKIT_INLINE_CACHE` y
+     build con Dockerfile si existe (BuildKit, con `BUILDKIT_INLINE_CACHE` y
      `--cache-from` de la última imagen correcta; si el plugin buildx faltara,
-     se degrada al builder clásico con un aviso en el log), o **Nixpacks** si no.
-     La **config-as-code** del repo (`railway.json` / `railway.toml`, ver §5.3)
+     se degrada al builder clásico con un aviso en el registro), o Nixpacks si no.
+     La config-as-code del repo (`railway.json` / `railway.toml`, ver §5.3)
      manda sobre los ajustes del panel, igual que en Railway. El token para
      clonar se resuelve en `github/resolve.ts` (ver §5.4).
    - rollback → reutiliza una imagen ya construida (`image_tag`), si sigue viva,
      junto con la config-as-code del despliegue que la construyó. Si la imagen
      ya se purgó, `POST /deployments/:id/rollback` responde 409 `image_purged`
-     sin crear despliegue ni alerta, y se puede **reconstruir ese commit**
+     sin crear despliegue ni alerta, y se puede reconstruir ese commit
      (`POST /services/:id/deploy {commit}`: clon superficial de la rama y
      `git fetch --depth 1 origin <sha>`, sin reutilizar imagen).
-3. **Comando previo** (`deploy.preDeployCommand` de la config-as-code): se
+3. Comando previo (`deploy.preDeployCommand` de la config-as-code): se
    ejecuta con la imagen y las variables nuevas contra la red del proyecto,
    **antes** de tocar la versión en marcha. Es donde suelen ir las migraciones;
-   si falla —o no termina en 30 minutos— el despliegue se aborta y lo que
+   si falla o no termina en 30 minutos, el despliegue se aborta y lo que
    estaba sirviendo sigue igual. El comando viaja en una variable de entorno,
    nunca interpolado en el shell. Las variables con nombre reservado para la
    propia CLI de Docker (`PATH`, `HOME`, `LD_*`, `DOCKER_*`, `GIT_*`, `NODE_*`,
    `SSL_CERT_*`, `*_PROXY`…) se le pasan al contenedor como `--env CLAVE=VALOR`
    y nunca entran en el entorno del proceso `docker` (`deploy/predeployenv.ts`):
    con ellas en el entorno, quien edita variables elegía qué binario ejecuta
-   Skyway con el socket de Docker en la mano.
-4. **Despliegue del contenedor** (intercambio con validación):
-   - **Estrategia** (`deploy/estrategia.ts`): antes de tocar la versión en
-     marcha, el desplegador decide **una vez por despliegue** cómo sustituirla y
+   Skyway con acceso al socket de Docker.
+4. Despliegue del contenedor (intercambio con validación):
+   - Estrategia (`deploy/estrategia.ts`): antes de tocar la versión en
+     marcha, el desplegador decide una vez por despliegue cómo sustituirla y
      lo escribe en el registro («Estrategia: una sola copia (sin dominio,
      healthcheck ni llamadas de otros servicios). Parada: SIGTERM y 30 s de
      gracia.», con «comando al parar,» delante del SIGTERM si lo hay). Hay dos:
-     - **Sin corte** (`overlap`): la versión nueva arranca y se valida mientras la
+     - Sin corte (`overlap`): la versión nueva arranca y se valida mientras la
        anterior sigue atendiendo; durante unos segundos hay dos copias. Es lo
        correcto para una web o una API.
-     - **Una sola copia** (`recreate`): se detiene la versión anterior (con parada
+     - Una sola copia (`recreate`): se detiene la versión anterior (con parada
        limpia) y después arranca la nueva; unos segundos sin servicio y nunca dos
        copias a la vez. Es lo que necesita un bot de polling (Telegram, Discord…:
        dos copias pidiendo actualizaciones reciben un 409) o un worker (dos copias
        procesarían el mismo trabajo).
 
-     La elige `estrategiaDespliegue`, con estas reglas **en este orden**:
+     La elige `estrategiaDespliegue`, con estas reglas en este orden:
      1. base de datos → una sola copia (motivo `base_de_datos`, no elegible);
      2. volúmenes o puerto público → una sola copia (motivo `estado`, no
         elegible: dos procesos no pueden escribir el mismo volumen ni publicar el
         mismo puerto del host; gana a «sin corte» elegido);
      3. la elegida en Ajustes del servicio (`deployStrategy`, motivo `elegida`);
-     4. automática: un **bot de Telegram o Discord sin dominio** (biblioteca
+     4. automática: un bot de Telegram o Discord sin dominio (biblioteca
         detectada en el repositorio, `needs.bots`: telegraf, grammy,
         python-telegram-bot, aiogram, discord.js, discord.py…) → una sola copia
-        (motivo `bot`), **aunque tenga healthcheck o lo llamen otros
-        servicios**: con dos copias el bot falla él mismo durante el relevo
+        (motivo `bot`), aunque tenga healthcheck o lo llamen otros
+        servicios: con dos copias el bot falla él mismo durante el relevo
         (Telegram responde 409 a una de las dos y la copia nueva puede no pasar
         la validación; en Discord, las dos contestan a cada mensaje). Con dominio
         puede recibir webhooks y sigue la regla 5. Slack, Twilio, WhatsApp y
         Stripe reciben webhooks o solo envían: no cambian nada;
-     5. automática: **sin dominio, sin ruta de healthcheck y sin que otro servicio
-        del proyecto lo llame por la red interna** → una sola copia (motivo
+     5. automática: sin dominio, sin ruta de healthcheck y sin que otro servicio
+        del proyecto lo llame por la red interna → una sola copia (motivo
         `sin_trafico`); si no, sin corte (motivo `con_trafico`). La ruta de
-        healthcheck es la de Ajustes **o la del repositorio** (`railway.json` o
+        healthcheck es la de Ajustes o la del repositorio (`railway.json` o
         `railway.toml`), que es la que valida el despliegue y manda sobre la de
         Ajustes: un healthcheck dice que el servicio atiende y que se quiere
         validar sin cortar. El desplegador usa la del commit que despliega; fuera
@@ -419,11 +419,11 @@ con código 1, que es lo que permite a Docker levantarlo limpio.
      siempre tiene puerto interno (3000 por defecto). Por eso cuentan el
      healthcheck y las llamadas internas: una API interna que otro servicio llama
      con `${{api.INTERNAL_URL}}` no debe quedarse sin servicio en cada despliegue.
-     Un servicio de imagen **sin puerto** no tiene router de Traefik ni sonda, así
+     Un servicio de imagen sin puerto no tiene router de Traefik ni sonda, así
      que un dominio o un healthcheck que conserve (los de un servicio importado
      de Railway sin puerto conocido) no cuentan.
      «Lo llama otro servicio» (`llamadoPorOtros`) mira lo que Skyway guarda: las
-     variables compartidas del proyecto y, de los **demás** servicios, sus
+     variables compartidas del proyecto y, de los demás servicios, sus
      variables, sus build args y su comando de arranque. Cuenta una referencia
      `${{<nombre o slug>.INTERNAL_URL|INTERNAL_HOST|INTERNAL_PORT|RAILWAY_PRIVATE_DOMAIN}}`;
      la dirección escrita a mano `<slug>:<puerto>` o `<slug>.railway.internal`
@@ -431,7 +431,7 @@ con código 1, que es lo que permite a Docker levantarlo limpio.
      un espacio, una coma, un punto y coma, comillas, un paréntesis o un
      corchete); la URL sin puerto `http://<slug>/…` o `http://<slug>` (un
      nombre sin puntos justo detrás de `//` solo puede ser un host interno); y
-     el slug a secas en una variable cuyo nombre acaba en `HOST`,
+     el slug solo, en una variable cuyo nombre acaba en `HOST`,
      `HOSTNAME`, `DOMAIN`, `ADDR` o `ADDRESS` (`API_HOST=api`, que es como deja
      la importación de Railway un `${{api.RAILWAY_PRIVATE_DOMAIN}}`). Lo que solo
      se parece no cuenta: `https://api.example.com`, `scope=api:read`, un trozo
@@ -444,7 +444,7 @@ con código 1, que es lo que permite a Docker levantarlo limpio.
      existían pasan a «una sola copia» en su siguiente despliegue; Ajustes enseña
      la estrategia efectiva y su motivo, y todo se puede elegir salvo las reglas
      1 y 2. Para que ese cambio no se note solo después del corte, al arrancar
-     por primera vez esta versión Skyway crea **una vez** (ajuste
+     por primera vez esta versión Skyway crea una vez (ajuste
      `avisoEstrategiaUnaSolaCopia`) una alerta en el panel, sin canales externos,
      por cada servicio ya desplegado al que la regla automática da «una sola
      copia» (tipo `estrategia_una_sola_copia`: ««bot» se desplegará con una sola
@@ -458,8 +458,8 @@ con código 1, que es lo que permite a Docker levantarlo limpio.
      paso del cambio de dominio (pasar, volver, cancelar y dar de baja). El
      comando previo (punto 3) se ejecuta antes de parar nada: es una orden
      puntual, no una copia del servicio.
-   - **Validación**: healthcheck HTTP 2xx si hay ruta de healthcheck; si no, y
-     el servicio recibe tráfico (dominio o puerto público), una **sonda TCP** a
+   - Validación: healthcheck HTTP 2xx si hay ruta de healthcheck; si no, y
+     el servicio recibe tráfico (dominio o puerto público), una sonda TCP a
      su puerto interno (`nc -z` desde el contenedor auxiliar `busybox`, mismo
      plazo) más el periodo de gracia; sin tráfico (un worker), solo el periodo
      de gracia de 5 s. Antes bastaba con que el proceso siguiera vivo, y una app
@@ -468,9 +468,9 @@ con código 1, que es lo que permite a Docker levantarlo limpio.
      (`restartPolicyType`), una caída al arrancar no es un fallo en ninguno de
      los tres casos: se espera a que Docker la reinicie (hasta 90 s), salvo que
      sea definitiva (`on-failure` con código 0 o con los reintentos agotados).
-   - **Sin corte**: se arranca la versión nueva en paralelo como copia de
+   - Sin corte: se arranca la versión nueva en paralelo como copia de
      validación (`--next`, sin tráfico y con `SKYWAY_VALIDATION=1`), se
-     **valida** y se detiene con parada limpia (antes se borraba con SIGKILL),
+     valida y se detiene con parada limpia (antes se borraba con SIGKILL),
      con una gracia corta: la del servicio hasta 10 s como mucho
      (`GRACIA_VALIDACION_MAXIMA`), porque nunca ha atendido. Se retira **antes**
      del relevo, mientras la versión anterior sigue en servicio: así nunca hay
@@ -493,7 +493,7 @@ con código 1, que es lo que permite a Docker levantarlo limpio.
      limpia y se retira; la versión anterior de cada réplica y las réplicas
      sobrantes se detienen con parada limpia, se archiva su registro y se
      retiran.
-   - **Una sola copia** (sustituye a la rama «con estado» de antes y la
+   - Una sola copia (sustituye a la rama «con estado» de antes y la
      generaliza a N réplicas): las copias anteriores (nombres exactos
      `<servicio>` y `<servicio>-rN`) se renombran a `--prev` y se detienen
      **todas, en paralelo y con parada limpia, antes de arrancar ninguna
@@ -517,9 +517,9 @@ con código 1, que es lo que permite a Docker levantarlo limpio.
      siguen exigiendo un servicio sin volúmenes ni puerto público. Una parada no
      se puede interrumpir a mitad: «Cancelar» durante la parada de la versión
      anterior surte efecto al terminarla, y la versión anterior se restaura.
-   - **Parada limpia** (`pararConGracia` en `docker/containers.ts`): toda
+   - Parada limpia (`pararConGracia` en `docker/containers.ts`): toda
      parada de una copia de un servicio sigue el mismo orden. Si el contenedor
-     está en marcha y el servicio tiene **comando al parar** (`stopCommand`), se
+     está en marcha y el servicio tiene comando al parar (`stopCommand`), se
      ejecuta dentro con `docker exec` y la orden fija `eval "$SKYWAY_STOP_CMD"`
      (el texto viaja en la variable `SKYWAY_STOP_CMD`, nunca interpolado en un
      shell del host ni del contenedor), con la gracia como plazo; si falla o
@@ -533,15 +533,15 @@ con código 1, que es lo que permite a Docker levantarlo limpio.
      deshacer lo que ella registró (el webhook de un bot). Con «sin corte», el
      de la versión anterior se ejecuta cuando la nueva ya está en servicio: el
      registro y Ajustes lo advierten y recomiendan «Una sola copia» si el
-     comando da de baja algo compartido. Después, **SIGTERM** y, si el proceso no termina en la
-     **gracia**, **SIGKILL** (`docker stop -t <gracia>`). La gracia es la del
+     comando da de baja algo compartido. Después, SIGTERM y, si el proceso no termina en la
+     gracia, SIGKILL (`docker stop -t <gracia>`). La gracia es la del
      servicio (`stopGraceSeconds`, 0–600); si no la tiene,
      `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` del entorno resuelto (solo dígitos,
-     hasta 600); si no, **30 s** (antes, 10 s fijos). En una **base de datos**
+     hasta 600); si no, 30 s (antes, 10 s fijos). En una base de datos
      la variable de Railway no se aplica (en Skyway las variables compartidas
      también llegan a las bases, y un valor pensado para que un bot se pare
      rápido las dejaría con SIGKILL en cada parada) y la gracia nunca baja de
-     **10 s**. Se fija además como `StopTimeout` del contenedor al crearlo, de
+     10 s. Se fija además como `StopTimeout` del contenedor al crearlo, de
      modo que un `docker stop` ajeno a Skyway o el apagado del daemon den el
      mismo plazo. Solo un 404 cuenta como «el contenedor no existe»: si la
      consulta falla por otro motivo, el contenedor se para igualmente, sin el
@@ -549,7 +549,7 @@ con código 1, que es lo que permite a Docker levantarlo limpio.
      copia», si alguna copia anterior no se puede detener, se restauran todas y
      el despliegue falla con «No se pudo detener la versión anterior (…): sigue
      en servicio y no se ha arrancado la nueva.»; un «Cancelar» a mitad deja el
-     despliegue como **cancelado** («Despliegue cancelado: restaurando la
+     despliegue como cancelado («Despliegue cancelado: restaurando la
      versión anterior…»), no como fallido, y si la restauración falla el error
      lo dice en vez de afirmar que se restauró.
      Se usa con la versión anterior (en las dos estrategias), la copia
@@ -563,7 +563,7 @@ con código 1, que es lo que permite a Docker levantarlo limpio.
      termina con el código 137, sin `OOMKilled` y tras agotar la gracia, el
      registro avisa («⚠ <nombre> no terminó con SIGTERM en <N> s y se detuvo con
      SIGKILL.») y añade la causa según la copia.
-     **Init**: las copias de las aplicaciones (repositorio e imagen, también la
+     Init: las copias de las aplicaciones (repositorio e imagen, también la
      `--next`) se crean con `Init` (`runServiceContainer`): el PID 1 es el init
      de Docker (tini), que entrega las señales a la aplicación. Sin él, la
      aplicación es el PID 1 y el kernel descarta las señales para las que no
@@ -587,10 +587,10 @@ con código 1, que es lo que permite a Docker levantarlo limpio.
      el proceso atiende SIGTERM y necesita más tiempo: con «una sola copia», la
      gracia se suma al tiempo sin servicio. El borrado de servicios y
      proyectos (`purge.ts`) no cambia: 10 s de cortesía antes de borrar.
-   - **Configuración del repositorio al volver a desplegar una imagen**: un
+   - Configuración del repositorio al volver a desplegar una imagen: un
      despliegue que reutiliza una imagen sin compilar (vuelta atrás, pestaña
      Correo, cambio de dominio, su reintento) lee la config-as-code del
-     despliegue que la construyó y ahora la **copia a su fila**
+     despliegue que la construyó y ahora la copia a su fila
      (`deployments.repo_config`); `deploymentForImage` prefiere los despliegues
      con configuración guardada. Antes, la fila sin configuración del despliegue
      más reciente de esa imagen tapaba a la que la construyó: la siguiente vuelta
@@ -598,14 +598,14 @@ con código 1, que es lo que permite a Docker levantarlo limpio.
      repositorio, y el build siguiente la tomaba por un despliegue de antes de
      railway.json (`previousBuilder`, que ahora también busca el que construyó
      la imagen) y podía cambiar de constructor.
-   - **Registro de la versión anterior**: se archiva **después** de pararla, de
+   - Registro de la versión anterior: se archiva después de pararla, de
      modo que conserva lo que escribe al recibir SIGTERM (antes se archivaba
      antes de parar y se perdía el cierre).
-   - **Monitor**: justo antes de parar la versión anterior (y antes de cada
+   - Monitor: inmediatamente antes de parar la versión anterior (y antes de cada
      parada de réplicas) el desplegador llama a `markManualAction`: el monitor
      solo perdona caídas durante 3 minutos tras una acción manual, y un build
      largo seguido de «parar y arrancar» abría una alerta de caída falsa.
-   - **Identidad por copia**: cada contenedor recibe `SKYWAY_INSTANCE_ID` (un
+   - Identidad por copia: cada contenedor recibe `SKYWAY_INSTANCE_ID` (un
      UUID nuevo por contenedor creado: distinto en cada réplica, en `--next` y
      en cada despliegue), `SKYWAY_REPLICA` (1…N; `--next` lleva 1),
      `SKYWAY_REPLICAS` (réplicas configuradas), `SKYWAY_VALIDATION=1` solo en
@@ -614,7 +614,7 @@ con código 1, que es lo que permite a Docker levantarlo limpio.
      repiten en el contenedor. `SKYWAY_DEPLOYMENT` y `RAILWAY_DEPLOYMENT_ID`
      siguen siendo el id del despliegue, iguales en todas sus copias. Un
      «Reiniciar» conserva el contenedor y, con él, su identidad.
-   - **Restos de intercambios** (`--next`/`--prev` que deja un intercambio
+   - Restos de intercambios (`--next`/`--prev` que deja un intercambio
      cortado por una caída o un apagado de Skyway; Docker termina por su cuenta
      una parada a medias). `limpiarRestosIntercambio` los trata con parada
      limpia: un `--next` se detiene y se retira. Un `--prev` cuya copia base
@@ -626,20 +626,20 @@ con código 1, que es lo que permite a Docker levantarlo limpio.
      sin base vuelve a su nombre. La copia que vuelve a su nombre se arranca,
      salvo que el servicio esté detenido a propósito (`stopped_at`) o que la
      limpieza la pida «Detener». Se ejecuta:
-     al **arrancar Skyway** (con Docker disponible, `limpiarIntercambiosAlArrancar`
+     al arrancar Skyway (con Docker disponible, `limpiarIntercambiosAlArrancar`
      busca los contenedores `skyway.managed=true` cuyo nombre acaba en `--next`
      o `--prev` y encola la limpieza en la cola de cada servicio, `deploy:<id>`,
      **antes** que el reintento automático del despliegue cortado, sin esperar a
      las paradas; los restos de servicios que ya no existen se dejan y se
      registra un aviso; si hubo restos, queda en la auditoría como
      `swap_leftovers_cleaned`); al principio de cada despliegue (sustituye a
-     `recoverStaleSwap`); y en **Detener, Iniciar y Reiniciar** si el servicio
+     `recoverStaleSwap`); y en Detener, Iniciar y Reiniciar si el servicio
      no tiene un despliegue en cola o en marcha (con uno en marcha, sus
      `--next`/`--prev` son suyos y no se tocan). La de estas acciones también
      pasa por la cola `deploy:<id>` y la acción espera a que termine: así nunca
      coincide con la del arranque sobre los mismos restos.
-   - Antes de arrancar se inyectan las **variables de compatibilidad Railway**
-     (§5.5) sin pisar ninguna definida por el usuario. Si el entorno define
+   - Antes de arrancar se inyectan las variables de compatibilidad Railway
+     (§5.5) sin sobrescribir ninguna definida por el usuario. Si el entorno define
      `RAILWAY_DEPLOYMENT_OVERLAP_SECONDS`, el registro indica (ℹ) que Skyway no
      la aplica y remite a Ajustes del servicio → Despliegue y parada; si hay
      varias réplicas y el servicio no recibe tráfico (motivo `sin_trafico`),
@@ -660,26 +660,26 @@ con código 1, que es lo que permite a Docker levantarlo limpio.
      queda en un volumen anónimo huérfano) y se anotan en `config.imageVolumes`
      para que Ajustes ofrezca «Añadir volumen». Nunca se crea el volumen solo:
      con volúmenes el intercambio deja de ser sin corte.
-5. **Post**: un deploy correcto resuelve las alertas del servicio (salvo la del
+5. Post: un despliegue correcto resuelve las alertas del servicio (salvo la del
    sondeo del auto-deploy, `autodeploy_failing`) y purga imágenes antiguas (se
-   conservan las de las **5 últimas** versiones correctas por servicio para
+   conservan las de las 5 últimas versiones correctas por servicio para
    rollback; ajuste `keepImages`, de 1 a 50). Un
    fallo genera una alerta con diagnóstico (`diagnose.ts`). Ver «Diagnóstico y
    arreglos de un despliegue fallido» más abajo. Cada despliegue
-   anota la **revisión de configuración** del servicio que aplica
+   anota la revisión de configuración del servicio que aplica
    (`deployments.config_rev`, ver «Cambios sin desplegar» en §6).
-6. **Reinicios**: un apagado de Skyway corta los despliegues en marcha (y un
+6. Reinicios: un apagado de Skyway corta los despliegues en marcha (y un
    arranque marca como fallidos los que quedaron en cola o a medias); todos
    quedan con `interrupted = 1`. Al arrancar, cada servicio cuyo **último**
    despliegue quedó cortado recibe la alerta `deploy_interrupted` y **un**
    reintento automático (origen `reintento`; una vuelta atrás se reintenta como
    vuelta atrás, y un despliegue del cambio de dominio o de la pestaña Correo
-   que llevaba imagen —la versión en marcha, o la que ya había construido— se
+   que llevaba imagen (la versión en marcha, o la que ya había construido) se
    reintenta con esa imagen, sin compilar la cabeza de la rama; si esa imagen es
    la del último despliegue correcto, el registro dice «Se vuelve a desplegar la
    imagen en marcha…» y no «Rollback a la imagen…»), encolado detrás de la limpieza de los restos de intercambios
-   del servicio (punto 4). Si el reintento también se corta, solo la alerta: un build que
-   tumba Skyway reintentado siempre sería un bucle de reinicios. Las alertas
+   del servicio (punto 4). Si el reintento también se corta, solo queda la alerta:
+   reintentar siempre un build que hace caer Skyway produciría un bucle de reinicios. Las alertas
    `deploy_failed` y `deploy_interrupted` de una vuelta atrás guardan en
    `alerts.rollback_to` el despliegue correcto al que se volvía, y Alertas
    ofrece «Volver a esta versión» en lugar de «Desplegar» (que desplegaría la
@@ -716,12 +716,13 @@ elige la causa por reglas. Si el proceso llegó a arrancar (el contenedor murió
 salió o no pasó la sonda de salud), además lee **las últimas líneas del
 contenedor fallido** que el despliegue copió al registro: primero las reglas de
 imágenes conocidas (PostgreSQL, MySQL y MariaDB sin contraseña, con su variable
-exacta), después las reglas de los logs de aplicación (`help/runtime.ts`: la
-variable que falta, la conexión rechazada…) y, si nada casa, al menos la línea
+exacta), después las reglas del registro de la aplicación (`help/runtime.ts`: la
+variable que falta, la conexión rechazada…) y, si nada coincide, al menos la línea
 que parece el error. Esa línea viaja como `evidence` y se escribe en el registro
 («ℹ Línea del error: …»). Al abrir un despliegue fallido, el panel pide el
-diagnóstico **recalculado** (`GET /deployments/:id/diagnostico`), que añade los
-**arreglos** que Skyway sabe aplicar con la configuración actual (`arreglos.ts`):
+diagnóstico recalculado (`GET /deployments/:id/diagnostico`), que añade los
+arreglos que Skyway sabe aplicar con la configuración actual (`arreglos.ts`; en
+el panel, el recuadro «Correcciones disponibles»):
 generar la contraseña de la imagen de base de datos (y `DATABASE_URL` en
 PostgreSQL), montar los volúmenes que la imagen declara y el servicio no tiene,
 cambiar el puerto interno al único `EXPOSE` de la imagen, fijar
@@ -730,7 +731,7 @@ del repositorio cuando la configurada no existe. Solo cambios de configuración
 acotados y reversibles: nada borra datos, cambia la versión de una base con
 datos ni toca el código. «Aplicar y desplegar» los aplica (recalculados en el
 servidor: aplicar dos veces no hace nada) y lanza un despliegue. Con la clave de
-Gemini del operador, **«Explicar con IA»** pide a `gemini-4-hydrogen` (ajustable)
+Gemini del operador, «Explicar con IA» pide a `gemini-4-hydrogen` (ajustable)
 una explicación en lenguaje sencillo con los secretos tachados; solo explica,
 nunca aplica cambios, y se guarda en el despliegue para no pagarla dos veces.
 
@@ -741,7 +742,7 @@ nunca aplica cambios, y se guarda en el despliegue para no pagarla dos veces.
 | Tabla | Claves / campos relevantes |
 | --- | --- |
 | `users` | `id`, `email` (único), `password_hash` (scrypt `s2:salt:hash`), `role` (`admin`/`owner`/`member`), `workspace_id` (owner/member), `session_epoch` |
-| `user_projects` | `(user_id, project_id)` — proyectos asignados a un miembro |
+| `user_projects` | `(user_id, project_id)`: proyectos asignados a un miembro |
 | `plans` | `id`, `name`, `slug`, `price_cents`, `currency`, `interval`, cuotas incluidas (`cpu_cores`, `memory_mb`, `disk_mb`, `max_projects`, `max_services`, `max_members`), `modules` (JSON), `is_default`, `archived`, `discount_pct` (descuento comercial % de las cuentas del plan) |
 | `workspaces` | `id`, `name`, `slug`, `plan_id`, overrides de cuota (mismos campos, null = hereda del plan), `modules_override` (concesión del admin), `owner_disabled_modules` (acotado del propietario), `status` (`active`/`suspended`), `billing_email`, `billing_tax_id` (NIF/CIF del cliente), `billing_address` (domicilio fiscal del cliente), `billing_country` (ISO 3166-1 alfa-2, `ES` por defecto), `billing_day`, `discount_pct` (descuento % de la cuenta; null = hereda del plan), `plan_since` (contratación del plan vigente: ancla del aniversario de las cuotas anuales), `last_billed_period_end` (ancla de facturación: fin de lo último facturado), `notes`, y estado de morosidad (`ai_suspended`, `dunning_stage` 0→3, `dunning_since`, `last_dunning_action_at`, `dunning_exempt`) |
 | `workspace_plan_periods` | historial de plan **por tramos**: `id`, `workspace_id`, `plan_id` (null = sin plan en ese intervalo), `from_ms`, `to_ms` (null = tramo vigente), y una copia congelada de la tarifa (`plan_name`, `price_cents`, `currency`, `interval`) que solo se usa si el plan se borró del catálogo. Se abre en el alta y se parte en cada cambio de plan, en la misma transacción que `workspaces.plan_id`: el ciclo factura **cada tramo a su precio**, prorrateado por los días servidos |
@@ -753,28 +754,28 @@ nunca aplica cambios, y se guarda en el despliegue para no pagarla dos veces.
 | `pending_charges` | cargos puntuales pendientes del próximo ciclo: `id`, `workspace_id`, `product_id`, `label`, `kind`, `qty`, `unit_cents`, `tax_rate`, `irpf_rate`, `status` (`pending`/`invoiced`/`cancelled`), `invoice_id` |
 | `usage_events` | ingesta cruda de consumo (idempotente): `id`, `idempotency_key` (único), `subject_type` (`workspace`/`service`), `subject_id`, `meter`, `quantity`, `product_id`, `ts`, `metadata` |
 | `usage_meter_hourly` | agregado horario del uso para tarifar: `PK(subject_id, meter, hour)`, `quantity` |
-| `invoice_ledger` | **reservada** (Verifactu, RD 1007/2023): libro inmutable encadenado por huella SHA-256 — `id`, `seq`, `invoice_id`, `record_type` (`alta`/`anulacion`), `huella`, `huella_anterior`, `qr_url`, `sif_mode`, `estado_remision`… Se crea vacía para no exigir migración al activar Verifactu; la lógica llega en fase posterior |
+| `invoice_ledger` | **reservada** (Verifactu, RD 1007/2023): libro inmutable encadenado por huella SHA-256: `id`, `seq`, `invoice_id`, `record_type` (`alta`/`anulacion`), `huella`, `huella_anterior`, `qr_url`, `sif_mode`, `estado_remision`… Se crea vacía para no exigir migración al activar Verifactu; la lógica llega en fase posterior |
 | `invoice_events_log` | **reservada** (Verifactu): registro de eventos del SIF encadenado por huella |
 | `workspace_api_keys` | claves de API por cuenta para el proxy de IA: `id`, `workspace_id`, `name`, `key_hash` (sha256, único; el secreto `skai_…` solo se muestra al crear), `prefix`, `provider`, `allowed_models` (JSON), `status` (`active`/`suspended`/`revoked`), `budget_cents_month`, `spend_cents_cycle`, `rate_limit_rpm`, `last_used_at`, `expires_at`, `revoked_at`. El prefijo **no** empieza por `sky_`: nunca se resuelve como token de panel |
 | `ai_model_prices` | coste del operador por modelo y margen objetivo: `model` (PK), `cost_micros_in`/`cost_micros_cache`/`cost_micros_out` (micro-céntimos por millón de tokens), `margin_pct` (margen objetivo s/ venta, guía el PVP sugerido), `currency`, `source` (`auto` = lo mantiene la sincronización con la tarifa de Google, `manual` = fijado por el operador y respetado), `synced_at`, `updated_at`. Informativo; no interviene en la factura |
 | `passkeys` | credencial WebAuthn: `credential_id`, `public_key`, `counter`, `rp_id`… |
-| `api_tokens` | `token_hash` (sha256 hex), `prefix`, `expires_at` — tokens `sky_…` |
-| `settings` | pares clave/valor: `jwtSecret`, `githubToken`, `rootDomain`, `letsencryptEmail`, `serverIp`, `serverIpv6` (opcional: sin ella, cualquier AAAA de un dominio cuenta como ajeno), canales de alerta, `importReport:<projectId>`, `billingProfile` (perfil fiscal del emisor, JSON: razón social, NIF, domicilio, IVA por defecto, `defaultIrpfRate`, `sifMode` veri/no-veri, IBAN…), claves de Stripe (`stripeSecretKey`, `stripeWebhookSecret`, `stripePublishableKey` — las secretas nunca se devuelven), gateway de IA (`ai.geminiApiKey` — clave del operador, nunca devuelta; `ai.allowedModels`, `ai.geminiBaseUrl`), autoactualización de la tarifa de IA (`ai.prices.auto` por defecto activada, `ai.prices.url` fuente propia, `ai.prices.currency` por defecto EUR, `ai.prices.fx`/`ai.prices.fxAt` cambio USD→moneda, `ai.prices.defaultMarginPct`, `ai.prices.autoAllow`, `ai.prices.lastAt`/`ai.prices.last` resultado del último pase), dunning (`billing.dunningGraceDays` por defecto 14, `billing.dunningCancelDays` por defecto 44), Mailway (`mailway.baseUrl`, `mailway.serviceId`, `mailway.token` — token de gestión, nunca devuelto —, `mailway.traefikToken` y `mailway.traefikCache`, última configuración de Traefik saneada; `mailway.defaultPlanId`, plan con el que se crea el cliente si no lo elige un administrador; `mailway.hosts`, hosts públicos que anuncia la instancia; `mailway.containerHosts`, hosts de las reglas `Host(…)` de las etiquetas de Traefik de los contenedores `mailway-mail`, `mailway-webmail` y `mailway-panel`; `mailway.previousHosts`, nombres que fueron de la instancia (`[{host, lastSeen}]`) y siguen reservados hasta que el administrador los libera; `mailway.whitelabelHosts`, última lista buena de nombres de marca blanca de todos los clientes en cualquier estado, reservados para los servicios; `mailway.previousClient:<projectId>`, cliente que tenía el proyecto antes de desactivar el correo)… |
+| `api_tokens` | `token_hash` (sha256 hex), `prefix`, `expires_at`: tokens `sky_…` |
+| `settings` | pares clave/valor: `jwtSecret`, `githubToken`, `rootDomain`, `letsencryptEmail`, `serverIp`, `serverIpv6` (opcional: sin ella, cualquier AAAA de un dominio cuenta como ajeno), canales de alerta, `importReport:<projectId>`, `billingProfile` (perfil fiscal del emisor, JSON: razón social, NIF, domicilio, IVA por defecto, `defaultIrpfRate`, `sifMode` veri/no-veri, IBAN…), claves de Stripe (`stripeSecretKey`, `stripeWebhookSecret`, `stripePublishableKey`; las secretas nunca se devuelven), gateway de IA (`ai.geminiApiKey`, clave del operador, nunca devuelta; `ai.allowedModels`, `ai.geminiBaseUrl`), autoactualización de la tarifa de IA (`ai.prices.auto` por defecto activada, `ai.prices.url` fuente propia, `ai.prices.currency` por defecto EUR, `ai.prices.fx`/`ai.prices.fxAt` cambio USD→moneda, `ai.prices.defaultMarginPct`, `ai.prices.autoAllow`, `ai.prices.lastAt`/`ai.prices.last` resultado del último pase), dunning (`billing.dunningGraceDays` por defecto 14, `billing.dunningCancelDays` por defecto 44), Mailway (`mailway.baseUrl`, `mailway.serviceId`, `mailway.token` (token de gestión, nunca devuelto), `mailway.traefikToken` y `mailway.traefikCache`, última configuración de Traefik saneada; `mailway.defaultPlanId`, plan con el que se crea el cliente si no lo elige un administrador; `mailway.hosts`, hosts públicos que anuncia la instancia; `mailway.containerHosts`, hosts de las reglas `Host(…)` de las etiquetas de Traefik de los contenedores `mailway-mail`, `mailway-webmail` y `mailway-panel`; `mailway.previousHosts`, nombres que fueron de la instancia (`[{host, lastSeen}]`) y siguen reservados hasta que el administrador los libera; `mailway.whitelabelHosts`, última lista buena de nombres de marca blanca de todos los clientes en cualquier estado, reservados para los servicios; `mailway.previousClient:<projectId>`, cliente que tenía el proyecto antes de desactivar el correo)… |
 | `projects` | `id`, `name`, `slug` (único), `workspace_id` (cuenta de cliente), `client` (reflejo denormalizado del nombre del workspace para la UI), página de estado (`status_token`, `status_enabled`, `status_notice`) |
-| `services` | `id`, `project_id`, `name`, `slug`, `type` (`git`/`database`/`image`), `config` (JSON), `config_rev` (revisión de la configuración: sube con cada cambio guardado que exige redesplegar) |
-| `env_vars` | `(service_id, key)` → `value` — variables por servicio |
-| `project_vars` | `(project_id, key)` → `value` — variables compartidas |
-| `service_shares` | `(service_id, project_id)`, `created_at` — servicios compartidos con otro proyecto (§5.5); cae en cascada con el servicio y con el proyecto que lo recibe |
+| `services` | `id`, `project_id`, `name`, `slug`, `type` (`git`/`database`/`image`), `config` (JSON), `config_rev` (revisión de la configuración: sube con cada cambio guardado que exige volver a desplegar) |
+| `env_vars` | `(service_id, key)` → `value`: variables por servicio |
+| `project_vars` | `(project_id, key)` → `value`: variables compartidas |
+| `service_shares` | `(service_id, project_id)`, `created_at`: servicios compartidos con otro proyecto (§5.5); cae en cascada con el servicio y con el proyecto que lo recibe |
 | `deployments` | `status`, `trigger`, `commit_sha/msg`, `image_tag`, `logs`, `error`, `diagnosis`, `build_key` (huella de las entradas de compilación, para reutilizar imagen), `repo_config` (config-as-code del repo en ese commit, JSON), `build_vars` (digest `{NOMBRE: hash}` de las variables que entraron en ese build; nunca el valor), `force_build`, `target_commit` (commit concreto pedido al reconstruir), `config_rev` (revisión de configuración que aplicó), `ai_explanation` (explicación del fallo con IA, JSON; se guarda para no volver a pedirla), `interrupted` (1 = cortado por un reinicio de Skyway, pendiente de tratar al arrancar; 2 = tratado) |
 | `autodeploy_state` | por servicio git con auto-deploy: `last_seen_sha` (última cabeza de la rama ya tratada, la línea base del sondeo), `checked_at`/`ok_at` (última comprobación y última correcta), `error` y `failing_since` (racha de fallos al leer la rama). Se borra al desactivar el auto-deploy y cae en cascada con el servicio |
 | `audit_log` | `ts`, `actor`, `action`, `target_*`, `detail`, `ip` |
 | `alerts` | `severity`, `type`, `title`, `message`, `explanation`, `dedupe_key`, `resolved_at`, `read_at`, `rollback_to` (despliegue correcto al que volvía una vuelta atrás fallida o interrumpida) |
-| `uptime_hourly` | `(service_id, hour)` → `up`, `total` — histórico de disponibilidad |
-| `service_metrics_hourly` | `(service_id, hour)` → sumas y máximos de CPU/RAM, bytes de red del periodo (delta) y foto de disco — histórico de consumo (~90 d) |
-| `host_metrics_hourly` | `hour` → carga, RAM y disco del host (sumas, máximos y última foto) — histórico de consumo del servidor (~90 d) |
-| `github_connectors` | `id`, `project_id`, `name`, `token` (en claro: se necesita para clonar; jamás sale por la API), `gh_login`, `token_type`, `created_by`, `last_used_at` — cae en cascada con el proyecto |
+| `uptime_hourly` | `(service_id, hour)` → `up`, `total`: histórico de disponibilidad |
+| `service_metrics_hourly` | `(service_id, hour)` → sumas y máximos de CPU/RAM, bytes de red del periodo (delta) y foto de disco: histórico de consumo (~90 d) |
+| `host_metrics_hourly` | `hour` → carga, RAM y disco del host (sumas, máximos y última foto): histórico de consumo del servidor (~90 d) |
+| `github_connectors` | `id`, `project_id`, `name`, `token` (en claro: se necesita para clonar; jamás sale por la API), `gh_login`, `token_type`, `created_by`, `last_used_at`; cae en cascada con el proyecto |
 | `mailway_links` | correo del proyecto: `project_id` (PK, cae en cascada con el proyecto), `client_id` (cliente de Mailway; índice normal, no único: lo **comparten los proyectos de una misma cuenta**, nunca proyectos de cuentas distintas), `client_name` (copia del nombre en Mailway), `created_by`, `created_at`, `legacy_credentials` (1 = vínculo anterior a compartir clientes: las credenciales de envío con el nombre de antes que haya en su cliente son de este proyecto). En Mailway el cliente lleva la referencia externa de la cuenta, `skyway:workspace:<workspaceId>`, o, en un proyecto sin cuenta (y en el cliente propio que conserve un proyecto de una cuenta), `skyway:project:<projectId>`; es la fuente de verdad. Si falta la fila de un proyecto con cliente propio, `GET /api/projects/:id/mail` la recupera; con la referencia de la cuenta no (la comparten todos sus proyectos): al activar el correo se vincula de nuevo al mismo cliente. No guarda credenciales. La migración `mailway_links_shared_v1` retiró el índice único anterior |
-| `service_managed_env` | variables que escribió Skyway por su cuenta (correo, plan de integraciones, importación del `.env` del repositorio): `(service_id, key)` → `origin` (`mail.smtp.password`, `postgres.DATABASE_URL`, `generate`, `value`, `self.public_url`, `import`…), `value_hash` (SHA-256 del valor escrito, nunca el valor), `updated_at`. Si el valor actual ya no casa con el hash, la variable es de quien la cambió y no se vuelve a tocar. Cae en cascada con el servicio |
+| `service_managed_env` | variables que escribió Skyway por su cuenta (correo, plan de integraciones, importación del `.env` del repositorio): `(service_id, key)` → `origin` (`mail.smtp.password`, `postgres.DATABASE_URL`, `generate`, `value`, `self.public_url`, `import`…), `value_hash` (SHA-256 del valor escrito, nunca el valor), `updated_at`. Si el valor actual ya no coincide con el hash, la variable es de quien la cambió y no se vuelve a tocar. Cae en cascada con el servicio |
 | `mailway_renovaciones` | renovación automática de la contraseña de aplicación SMTP de un servicio cuando Mailway la invalida al cambiar de motor (`mailwayrenovacion.ts`): `service_id` (PK, cae en cascada con el servicio), `status` (`renewed` hecha, `waiting` se hará cuando se pueda, `failed` no se ha podido), `reason` (por qué espera o ha fallado, texto de la interfaz), `renewed_at`, `app_password_id` (la que creó Skyway y tienen las variables: con ella, un intento que no llegó a revocar la invalidada no crea otra), `mailbox`, `deployment_id` (el despliegue que la aplica), `updated_at`. Sin secretos. «Conectar a un servicio» por SMTP la borra |
 | `domain_migrations` | cambio de dominio de un proyecto (§6.1): `id`, `project_id` (cascada), `from_domain`, `to_domain`, `estado` (`preparando`/`lista`/`pasando`/`pasada`/`volviendo`/`dando_de_baja`/`terminada`/`cancelada`; **un solo cambio abierto por proyecto**, índice parcial), `paso`, `error`, `solo_web`, `hosts_json` (`[{serviceId, from, to, modo: redirigir/servir/no_cambiar}]`), `env_json` (`{excluidas, huella}`), `mailway_client_id`, `mailway_migration_id` (el estado del correo vive en Mailway), `servicios_json` (`{serviceId: {deploymentId, estado, error}}`), `pasada_at`, `terminada_at` |
 | `domain_migration_snapshots` | valores anteriores al pasar, **en claro** como `env_vars`, para deshacer clave a clave: `(migration_id, ambito, service_id, key)` → `valor_original`, `valor_escrito` (`ambito`: `service`/`project`/`build`, o `domains` con la lista de dominios del servicio). Se purgan al volver, al terminar, al dar de baja y al cancelar |
@@ -829,8 +830,8 @@ Docker disponible: sin él responde 503 sin tocar nada):
    aparece en «Datos sin proyecto»). Reintentar es seguro.
 3. Borra los volúmenes que declaran (`serviceVolumeNames`: el de datos de una
    base de datos y los de `config.volumes`), salvo los que declare un servicio
-   que se queda —las pilas comparten volumen entre servicios; con otro proyecto
-   es una coincidencia de nombres y se avisa—, los que empiecen por el prefijo
+   que se queda (las pilas comparten volumen entre servicios; con otro proyecto
+   es una coincidencia de nombres y se avisa), los que empiecen por el prefijo
    de un servicio (`skyway-<p>-<s>-`) o de un proyecto (`skyway-<p>__`) de
    **otro proyecto** (por la ambigüedad de los guiones, `a` + `b-c` y `a-b` + `c`
    generan los mismos nombres: sin esto, borrar el primero se llevaba una ruta
@@ -863,7 +864,7 @@ registros DNS de Cloudflare.
 borran, porque el registro A sigue existiendo en Cloudflare y apuntando a este
 servidor; pasan a `project_id = NULL`. Con NULL ningún proyecto coincide, así que
 solo el administrador puede volver a asignarse el nombre (`domainguard.ts`), igual
-que antes, y Ajustes → Cloudflare lo muestra como «Sin uso · proyecto eliminado».
+que antes, y Ajustes → Cloudflare lo muestra como «Sin uso, proyecto eliminado».
 Al arrancar la 0.36, una migración única (`migrations:deleted_project_refs_v1`)
 hace lo mismo con las reservas que dejaron los borrados anteriores (las que
 apuntan a un proyecto que ya no existe) y cierra las alertas abiertas de
@@ -876,8 +877,8 @@ solo si se cumplen todas:
 - nombre exacto de Skyway: `^skyway-[a-z0-9]+(-[a-z0-9]+)+-data([2-9]|[1-9][0-9]+)?$`
   o `^skyway-<slug>__<slug>__<slug>$` (los de Compose llevan `_`: `skyway_skyway-data`
   no encaja, y `skyway-data` tampoco);
-- controlador `local` y **sin etiquetas** (las llevan los de Compose —Skyway,
-  Traefik, Mailway— y los anónimos);
+- controlador `local` y **sin etiquetas** (las llevan los anónimos y los de
+  Compose: Skyway, Traefik, Mailway);
 - no lo declara ningún servicio vivo (de ningún tipo; también `volumeName`);
 - no lo monta **ningún contenedor**, aunque esté parado;
 - no empieza por `skyway-<proyecto>-<servicio>-` de un servicio vivo ni por
@@ -894,7 +895,7 @@ muestra el nombre de su copia más reciente (`latestFile`, que lleva el proyecto
 y el servicio). Nunca se usa `docker volume
 prune`. Si se va a restaurar una copia del panel que incluya esos proyectos, no
 deben eliminarse antes. Quedan fuera los volúmenes anónimos que dejaron
-contenedores ya retirados (no se pueden atribuir; los redespliegues siguen
+contenedores ya retirados (no se pueden atribuir; los nuevos despliegues siguen
 retirando el contenedor anterior sin ellos, porque son la única copia que
 quedaría de los datos de una imagen cuyo `VOLUME` no se configuró como ruta
 persistente), las imágenes `skyway/…` de proyectos borrados antes de la 0.36
@@ -906,21 +907,21 @@ huérfanos).
 
 ## 4. Modelo de seguridad
 
-- **Contraseñas**: hash **scrypt** (`crypto.scryptSync`, N=16384, salt de 16 B,
+- Contraseñas: hash **scrypt** (`crypto.scryptSync`, N=16384, salt de 16 B,
   64 B de salida), formato `s2:salt:hash`, comparación en tiempo constante
   (`timingSafeEqual`). Nunca se guardan ni registran en claro. (`util.ts`)
-- **Sesiones**: JWT **HS256** (algoritmo fijado en firma y verificación) en cookie
+- Sesiones: JWT **HS256** (algoritmo fijado en firma y verificación) en cookie
   `httpOnly`, `SameSite=Lax`, `Secure` sobre HTTPS, TTL 30 días. El `session_epoch`
   del usuario invalida todas las cookies previas al cambiar/restablecer contraseña.
   Rotar `jwtSecret` (Panel de seguridad) invalida **todas** las sesiones.
-- **Tokens de API** (`sky_…`): se guardan **hasheados** (sha256); el valor en
+- Tokens de API (`sky_…`): se guardan **hasheados** (sha256); el valor en
   claro solo se muestra al crearlos. Heredan los permisos del usuario, son
   revocables y caducables, y quedan auditados. Crear tokens/passkeys exige
   **sesión de navegador** (`requireSession`), no un token: un token robado no
   puede fabricarse acceso persistente. La única otra vía es la terminal del
   servidor (`tools/token.ts`, §9), sin endpoint HTTP: quien la ejecuta ya
   controla el Docker en el que corre Skyway.
-- **Roles**: `admin` (control total del servidor), `owner` (propietario de un
+- Roles: `admin` (control total del servidor), `owner` (propietario de un
   workspace: gestiona sus proyectos, crea sub-usuarios en él, acota sus módulos y
   ve su facturación; nunca toca ajustes del servidor, otros workspaces, su propia
   cuota ni la concesión de módulos) y `member` (limitado a los proyectos que se le
@@ -928,17 +929,17 @@ huérfanos).
   proyecto; `assertProjectManage`/`assertWorkspaceAccess` protegen la estructura y
   la cuenta. La creación de sub-usuarios exige **sesión de navegador**
   (`requireSession`), como los tokens/passkeys.
-- **Cuota agregada y módulos**: cada workspace tiene una cuota (CPU, RAM, disco,
+- Cuota agregada y módulos: cada workspace tiene una cuota (CPU, RAM, disco,
   proyectos, servicios, usuarios) acotada a **todos sus proyectos en total**
   (`quota.ts`). Se comprueba al crear proyectos/servicios/usuarios y al subir los
   recursos de un servicio; un workspace **suspendido** detiene despliegues y
   operaciones nuevas. El admin la amplía/recorta en vivo; el propietario solo
   **acota** (desactiva) los módulos concedidos, nunca los amplía. La comprobación
   de cuota es atómica (lectura+escritura síncrona, sin `await` intermedio) y
-  cubre todas las dimensiones. Las gates de módulo se aplican de verdad a
-  propietarios y miembros (el admin las traspasa): bases de datos, consola de
+  cubre todas las dimensiones. Las gates de módulo se aplican a propietarios y
+  miembros (el admin las salta): bases de datos, consola de
   datos, archivos, backups, terminal, réplicas, dominios y conectores de GitHub.
-- **Token de Cloudflare del operador**: lo guarda el administrador (Ajustes →
+- Token de Cloudflare del operador: lo guarda el administrador (Ajustes →
   Cloudflare o `tools/cloudflare.ts`) y da acceso a **sus** zonas. Solo se usa
   en peticiones de un administrador (cookie o token `sky_` de un admin): para
   un propietario o un miembro no se lee el token, no se consulta la IP y no
@@ -960,14 +961,14 @@ huérfanos).
   administrador, que puede reasignarlos) puede asignárselos. Nunca se modifica un registro y solo se
   borra, a petición del administrador, uno que creó Skyway y nadie ha cambiado
   (§7.13).
-- **Anti fuerza bruta**: límite por IP (8 intentos / 15 min) en login por
+- Anti fuerza bruta: límite por IP (8 intentos / 15 min) en login por
   contraseña y por passkey. La IP real se obtiene respetando el proxy **solo**
   de rangos privados/loopback (`config.trustProxy`), de modo que un cliente en
   internet no puede falsear `X-Forwarded-For` para evadir el límite. Lo mismo
   vale para `X-Forwarded-Host` y `X-Forwarded-Proto` (HSTS, cookie `Secure`,
   guarda CSRF y URLs públicas del panel): solo cuentan si los envía un proxy
   de confianza.
-- **IP real detrás del proxy de Cloudflare** (`docker-compose.yml`): Traefik
+- IP real detrás del proxy de Cloudflare (`docker-compose.yml`): Traefik
   respeta el `X-Forwarded-For` que manda Cloudflare solo en el 443 y solo si la
   conexión viene de sus rangos publicados (`CLOUDFLARE_IPV4` y
   `CLOUDFLARE_IPV6` en `domains.ts`; una prueba comprueba que coinciden con el
@@ -984,7 +985,7 @@ huérfanos).
   `trustProxy` solo confía en rangos privados, así que detrás de Cloudflare
   su límite de intentos cuenta la IP del nodo de Cloudflare, como antes, y
   nadie puede falsearla.
-- **Cabeceras de seguridad** (todas las respuestas, `app.ts`): `Content-Security-Policy`
+- Cabeceras de seguridad (todas las respuestas, `app.ts`): `Content-Security-Policy`
   (mismo origen; sin scripts externos ni inline), `X-Frame-Options: DENY`,
   `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`,
   `Cross-Origin-Opener-Policy: same-origin`, `Permissions-Policy` restrictiva y
@@ -992,7 +993,7 @@ huérfanos).
   `form-action` admite además `https://github.com`, porque crear la GitHub App
   exige que el navegador envíe el manifiesto por POST a github.com (no hay forma
   servidor-a-servidor). No afecta a scripts, estilos ni peticiones.
-- **Tamaño del cuerpo** (`app.ts`): JSON de hasta 1 MB (8 MB en el proxy del
+- Tamaño del cuerpo (`app.ts`): JSON de hasta 1 MB (8 MB en el proxy del
   gateway de IA y 100 MB binarios en la subida de archivos) y, como máximo,
   20 000 elementos (elementos de lista más claves de objeto, en todo el
   cuerpo; `superaTopeElementos` en `topecuerpo.ts`). Pasado el tope responde
@@ -1000,11 +1001,11 @@ huérfanos).
   zod 3 recorre una lista entera aunque pase de `.max()` (aviso
   GHSA-mrhx-c7xc-m3w5). Quedan fuera el proxy del gateway (`/gw/…`) y los
   webhooks (`/api/webhooks/…`), que no validan el cuerpo con zod.
-- **Saltos a GitHub**: el estado anti-CSRF de crear e instalar la App viaja
+- Saltos a GitHub: el estado anti-CSRF de crear e instalar la App viaja
   **firmado** (HS256 con el secreto de sesión, 30 min) en vez de guardado, y al
   volver se comprueba además que la sesión sea la del mismo usuario. Las rutas de
   retorno exigen sesión de navegador; las de creación, además, rol admin.
-- **Webhooks**: firma **HMAC-SHA256** verificada con comparación en tiempo
+- Webhooks: firma **HMAC-SHA256** verificada con comparación en tiempo
   constante sobre el cuerpo crudo. El de la GitHub App usa el secreto que GitHub
   generó al crearla, y antes de desplegar comprueba que el proyecto del servicio
   tenga conectada **esa** instalación (si no, cualquiera que instalase la App en
@@ -1012,7 +1013,7 @@ huérfanos).
   tolerancia temporal (anti-replay) y solo actúa si Stripe confirma
   `payment_status == paid`; las claves de Stripe se guardan en `settings` y nunca
   se devuelven en claro.
-- **Consola de BBDD y explorador de archivos**: todo corre **dentro** del
+- Consola de BBDD y explorador de archivos: todo corre **dentro** del
   contenedor con exec; las consultas/rutas viajan como variables de entorno del
   exec, **nunca interpoladas en el shell**. La consola tiene modo solo-lectura
   por defecto (reforzado en el propio motor). El mismo patrón cubre el comando
@@ -1033,7 +1034,7 @@ huérfanos).
   «./» son la raíz del repositorio, «/apps/api/» es `apps/api`; lo que se sale
   (`..`, `a/../../b`) se rechaza con 400 al guardar y con «rootDir fuera del
   repositorio» al desplegar.
-- **Webs estáticas** (§5.8): el contenido que se sube es de quien lo sube y
+- Webs estáticas (§5.8): el contenido que se sube es de quien lo sube y
   Skyway nunca lo ejecuta ni lo sirve desde el origen del panel: se guarda en
   disco, se descarga siempre como adjunto (por WebDAV, además, con
   `Content-Security-Policy: sandbox`) y solo se publica dentro de la imagen de
@@ -1049,12 +1050,12 @@ huérfanos).
   y cada cambio queda en la auditoría con el actor `web:<slug>`. La contraseña
   de una web protegida se guarda como hash `$6$` de crypt y la API no lo
   devuelve.
-- **Superficie crítica**: quien accede a Skyway controla el Docker del host. El
+- Superficie crítica: quien accede a Skyway controla el Docker del host. El
   `docker-compose` publica la UI solo en `127.0.0.1:4000` (acceso por dominio+TLS
   vía Traefik, o túnel SSH). Recomendado: contraseña fuerte, dominio con TLS o
   VPN, y revisar la auditoría.
 
-Ver el informe **[AUDITORIA.md](AUDITORIA.md)** para el detalle de hallazgos.
+El detalle de los hallazgos está en [AUDITORIA.md](AUDITORIA.md).
 
 ---
 
@@ -1062,7 +1063,7 @@ Ver el informe **[AUDITORIA.md](AUDITORIA.md)** para el detalle de hallazgos.
 
 Los tres tipos se editan con `PATCH /api/services/:id` (campo `config`). Cambiar
 un campo de *redeploy* marca `needsRedeploy: true`; los recursos (CPU/RAM) se
-aplican **en caliente**.
+aplican en caliente.
 
 | Opción | git | image | database | Notas |
 | --- | --- | --- | --- | --- |
@@ -1104,7 +1105,7 @@ copia** (§2): la versión anterior se detiene antes de arrancar la nueva.
 **Ajustes → Despliegue y parada** (servicios de repositorio y de imagen; en una
 base de datos, solo la gracia):
 
-- **Al desplegar**: «Automático (recomendado) — ahora: Una sola copia» (o «Sin
+- Al desplegar: «Automático (recomendado), ahora «Una sola copia»» (o «Sin
   corte», según la regla del §2 aplicada al formulario y a `deploy.calledByOthers`,
   `deploy.repoHealthcheckPath` y `deploy.botLibraries` del servidor; la ayuda
   dice qué la decide, también la ruta de healthcheck del repositorio o la
@@ -1114,15 +1115,15 @@ base de datos, solo la gracia):
   segundos hay dos copias.». Con volúmenes o puerto público el selector está
   deshabilitado: «Con volúmenes o puerto público, la versión anterior siempre se
   detiene antes de arrancar la nueva.».
-- **Gracia de parada (s)**: 0–600, con la gracia efectiva como marcador
+- Gracia de parada (s): 0–600, con la gracia efectiva como marcador
   (`deploy.stopGraceSeconds`) y la ayuda «SIGTERM y, si el proceso no termina en
   este plazo, SIGKILL. Vacío: 30 s o RAILWAY_DEPLOYMENT_DRAINING_SECONDS.». En
   una base de datos, de 10 a 600 (vacío: 30 s).
-- **Comando al parar** (texto monoespaciado): «Opcional. Se ejecuta dentro del
+- Comando al parar (texto monoespaciado): «Opcional. Se ejecuta dentro del
   contenedor antes del SIGTERM, con el mismo plazo.». Nunca pasa por un shell
   del host. Como corre en el contenedor en marcha en cada parada, guardarlo
   exige el módulo «Terminal de comandos», igual que la terminal (§4).
-- **Réplicas sin tráfico**: con más de una réplica y un servicio que no recibe
+- Réplicas sin tráfico: con más de una réplica y un servicio que no recibe
   tráfico (la regla daría `sin_trafico`), Ajustes avisa en ámbar: «Este servicio
   no recibe tráfico (sin dominio, healthcheck ni llamadas de otros servicios):
   con N réplicas hay N copias en marcha a la vez de forma permanente. Un bot de
@@ -1139,103 +1140,102 @@ de adivinarla por el nombre de la imagen) y `stack` (pila de la que salió).
 
 ### 5.1 Pilas de aplicaciones (`stacks.ts`)
 
-Una **pila** es una plantilla que crea **varios servicios coordinados de una vez**,
+Una pila es una plantilla que crea varios servicios coordinados de una vez,
 igual que el catálogo de bases de datos pero para aplicaciones completas. Se elige
 en «Nuevo servicio → Aplicación completa».
 
 | Pila | Servicios | Entrada pública |
 | --- | --- | --- |
-| **Supabase** | `db` (supabase/postgres), `rest` (PostgREST), `auth` (GoTrue), `realtime`, `meta` (postgres-meta), `imgproxy`, `storage`, `studio`, `kong` | `kong` (API + Studio) |
-| **WordPress + MySQL** | `db` (MySQL gestionado), `app` | `app` |
-| **Ghost + MySQL** | `db` (MySQL gestionado), `app` | `app` |
-| **n8n + PostgreSQL** | `db` (Postgres gestionado), `app` | `app` |
-| **Metabase + PostgreSQL** | `db` (Postgres gestionado), `app` | `app` |
+| Supabase | `db` (supabase/postgres), `rest` (PostgREST), `auth` (GoTrue), `realtime`, `meta` (postgres-meta), `imgproxy`, `storage`, `studio`, `kong` | `kong` (API + Studio) |
+| WordPress + MySQL | `db` (MySQL gestionado), `app` | `app` |
+| Ghost + MySQL | `db` (MySQL gestionado), `app` | `app` |
+| n8n + PostgreSQL | `db` (Postgres gestionado), `app` | `app` |
+| Metabase + PostgreSQL | `db` (Postgres gestionado), `app` | `app` |
 
 Cómo funciona:
 
-- **Nombres**: todos los servicios se llaman `<prefijo>-<clave>` (`supabase-db`,
+- Nombres: todos los servicios se llaman `<prefijo>-<clave>` (`supabase-db`,
   `supabase-kong`…). El prefijo se elige al crear la pila y se numera entero si
-  alguno de esos nombres ya existe, así que dos instancias no se pisan.
-- **Secretos**: los genera el servidor (contraseña de Postgres, `JWT_SECRET`, las
+  alguno de esos nombres ya existe, así que dos instancias no entran en conflicto.
+- Secretos: los genera el servidor (contraseña de Postgres, `JWT_SECRET`, las
   claves `ANON_KEY`/`SERVICE_ROLE_KEY` firmadas HS256 con ese secreto, credenciales
-  del Studio…) y viven **una sola vez**, en las variables del servicio *ancla* de
+  del Studio…) y viven una sola vez, en las variables del servicio *ancla* de
   la pila (el `db` en Supabase). El resto los referencia con `${{<ancla>.CLAVE}}`:
-  rotar uno es editarlo ahí y redesplegar. **No** van a las variables compartidas
+  rotar uno es editarlo ahí y volver a desplegar. **No** van a las variables compartidas
   del proyecto a propósito: esas se inyectan en el entorno de *todos* los
   servicios, incluidos los que se desplieguen después, y una clave `service_role`
-  —que se salta el RLS— no tiene por qué acabar dentro de una imagen de terceros.
-- **Bases de datos**: cuando la pila usa un motor estándar, el servicio es un
+  (que se salta el RLS) no tiene por qué acabar dentro de una imagen de terceros.
+- Bases de datos: cuando la pila usa un motor estándar, el servicio es un
   `database` normal de Skyway, con sus copias de seguridad y su consola de datos.
   La de Supabase es una imagen propia (`supabase/postgres`), no una plantilla.
-- **Ficheros de configuración**: no hay bind mounts, así que lo que el compose
+- Ficheros de configuración: no hay bind mounts, así que lo que el compose
   oficial montaría como fichero (la configuración declarativa de Kong) viaja en una
   variable de entorno y el comando de arranque la escribe antes de levantar el
   proceso.
-- **Orden de arranque**: los servicios se despliegan **por etapas**; entre una y
-  otra Skyway espera a que la base acepte conexiones de verdad (sondeo con
+- Orden de arranque: los servicios se despliegan por etapas; entre una y
+  otra Skyway espera a que la base acepte conexiones (sondeo con
   `pg_isready`/`mysqladmin ping` dentro del contenedor) y aplica el SQL de
-  inicialización que la pila necesite. Sin eso, lo que cuelga de la base arrancaría
+  inicialización que la pila necesite. Sin eso, lo que depende de la base arrancaría
   en bucle y su primer despliegue se daría por fallido.
-- **Dominio**: es opcional. Con dominio, las URLs públicas de la pila son
+- Dominio: es opcional. Con dominio, las URLs públicas de la pila son
   `https://<dominio>` (o `http://` si no hay TLS configurado) y lo recibe el
   servicio de entrada. Sin dominio, apuntan al alias interno del proyecto y la pila
   solo es accesible desde dentro.
 
-La pila de Supabase se crea con el **alta pública de usuarios cerrada**
+La pila de Supabase se crea con el alta pública de usuarios cerrada
 (`GOTRUE_DISABLE_SIGNUP=true`): con dominio, `/auth/v1/signup` queda expuesto a
 internet, y como no hay SMTP configurado las altas se autoconfirman, así que
-abrirlo de fábrica permitiría registrarse con cualquier correo ajeno ya
+abrirlo por defecto permitiría registrarse con cualquier correo ajeno ya
 «verificado». Se abre cuando la aplicación lo necesite, desde las variables del
 servicio `auth`.
 
 ### 5.2 Plantillas de Railway dentro de un proyecto
 
-Además del catálogo propio, se puede instalar **cualquier plantilla del catálogo
-público de Railway** dentro de un proyecto existente, pegando su URL
+Además del catálogo propio, se puede instalar cualquier plantilla del catálogo
+público de Railway dentro de un proyecto existente, pegando su URL
 (`railway.com/new/template/<código>`) o su código. El catálogo de Railway es
 público: no hace falta token.
 
-- **Se respeta lo que dice la plantilla**: cada servicio se crea con la imagen o
+- Se respeta lo que dice la plantilla: cada servicio se crea con la imagen o
   el repositorio que declara. A diferencia de la importación de un proyecto
   ajeno, aquí **no** se sustituye una imagen por una base de datos gestionada de
   Skyway: el «Postgres» de una plantilla suele ser una imagen propia con sus
-  roles y extensiones, y cambiarlo rompería todo lo que cuelga de él.
-- **Se adapta el cableado**: las variables mágicas de Railway se traducen igual
+  roles y extensiones, y cambiarlo rompería todo lo que depende de él.
+- Se adaptan las conexiones: las variables especiales de Railway se traducen igual
   que en la importación de proyectos (§6), y las referencias entre servicios se
-  reescriben al **slug** del destino — el nombre original puede llevar espacios o
+  reescriben al slug del destino, porque el nombre original puede llevar espacios o
   comillas (`${{"Supabase Studio".JWT_SECRET}}`), que el resolutor de Skyway no
   admite, y además los servicios se renombran con el prefijo de la instalación.
-- **Orden de arranque**: bases de datos primero (con sondeo real de arranque),
+- Orden de arranque: bases de datos primero (con sondeo real de arranque),
   después las aplicaciones y la puerta de entrada al final. No se deduce del
   grafo de referencias: en una plantilla real ese grafo es cíclico, porque las
-  variables sirven para cablear, no para ordenar.
-- **Los buckets de Railway se resuelven en local**, y por este orden. Primero se
+  variables sirven para conectar servicios, no para ordenarlos.
+- Los buckets de Railway se resuelven en local, y por este orden. Primero se
   intenta lo simple: si la aplicación que usa el bucket sabe guardar en disco, se
-  le activa ese modo y se le monta un volumen — el bucket deja de hacer falta y
-  hay un contenedor menos. Hoy se conoce el de **Supabase Storage**
+  le activa ese modo y se le monta un volumen; así el bucket deja de hacer falta y
+  hay un contenedor menos. Hoy se conoce el de Supabase Storage
   (`STORAGE_BACKEND=file`); ampliar la lista es añadir una entrada a
-  `FILE_BACKENDS` en `railway/template.ts`. Si alguien sigue necesitando hablar S3
-  —porque no sabemos desactivárselo—, entonces se levanta un **MinIO** en el
-  proyecto, con el bucket ya creado en su volumen y las credenciales cableadas en
-  las variables que la plantilla referencia (`${{S3.ACCESS_KEY_ID}}` y compañía),
+  `FILE_BACKENDS` en `railway/template.ts`. Si algún servicio sigue necesitando S3
+  (porque no se sabe desactivar en él), se levanta un MinIO en el
+  proyecto, con el bucket ya creado en su volumen y las credenciales escritas en
+  las variables que la plantilla referencia (`${{S3.ACCESS_KEY_ID}}` y similares),
   cuyos nombres se leen de la plantilla en vez de adivinarse. En los dos casos los
   ficheros acaban en un volumen del servidor y nada sale de él.
-- **Lo que no tiene equivalente se dice antes de crear nada**: variables que la
+- Lo que no tiene equivalente se dice antes de crear nada: variables que la
   plantilla deja en tu mano, servicios que exponen más de un dominio, o
   referencias a servicios que no existen.
 
-Lo que la pila de Supabase **no** incluye: **Edge Functions** (requiere montar el
-código de las funciones dentro del contenedor), el pooler **supavisor** (se conecta
-directamente a Postgres) y **analytics/logflare** — y por tanto la pestaña de Logs
-del Studio, que viene desactivada.
+La pila de Supabase no incluye Edge Functions (requiere montar el código de las
+funciones dentro del contenedor), el pooler supavisor (se conecta directamente a
+Postgres) ni analytics/logflare, y por tanto tampoco la pestaña de Logs del
+Studio, que viene desactivada.
 
 ---
 
 ### 5.3 Config-as-code de Railway (`railway.json` / `railway.toml`)
 
 Un proyecto traído de Railway suele llevar su configuración dentro del
-repositorio, y allí **manda sobre el panel** —esa es la precedencia de Railway y
-Skyway la reproduce—. Se busca en el directorio raíz del servicio (monorepos) y
+repositorio, y esa configuración manda sobre el panel, igual que en Railway. Se busca en el directorio raíz del servicio (monorepos) y
 después en la raíz del repo; se admiten JSON y un subconjunto de TOML.
 
 | Clave | Efecto en Skyway |
@@ -1247,14 +1247,14 @@ después en la raíz del repo; se admiten JSON y un subconjunto de TOML.
 | `deploy.preDeployCommand` | se ejecuta antes del intercambio; si falla, el despliegue se aborta |
 | `deploy.healthcheckPath`, `deploy.healthcheckTimeout` | validación del despliegue |
 | `deploy.restartPolicyType`, `restartPolicyMaxRetries` | política de reinicio de Docker (`NEVER`→`no`, `ON_FAILURE`→`on-failure`, `ALWAYS`→`unless-stopped`) |
-| `deploy.numReplicas` | **no se aplica**: las réplicas consumen cuota del workspace y se fijan en Ajustes. Se avisa en el log |
-| `deploy.cronSchedule` | **no se aplica**: Skyway aún no ejecuta servicios programados. Se avisa en el log |
+| `deploy.numReplicas` | **no se aplica**: las réplicas consumen cuota del workspace y se fijan en Ajustes. Se avisa en el registro |
+| `deploy.cronSchedule` | **no se aplica**: Skyway aún no ejecuta servicios programados. Se avisa en el registro |
 | `deploy.drainingSeconds`, `deploy.overlapSeconds` | **no se aplican**: se leen y solo se indican en el registro (ℹ). La gracia de parada se fija en Ajustes del servicio → Despliegue y parada o con la variable `RAILWAY_DEPLOYMENT_DRAINING_SECONDS`; el solape de Railway no tiene equivalente (§5.5) |
 | `build.watchPatterns` | sin efecto |
 
 La configuración leída se guarda con el despliegue (`deployments.repo_config`),
-de modo que reutilizar una imagen o hacer rollback recupera **la configuración
-de ese commit**, no la del último.
+de modo que reutilizar una imagen o hacer rollback recupera la configuración
+de ese commit, no la del último.
 
 **Qué constructor se usa**, de más prioridad a menos:
 
@@ -1264,9 +1264,9 @@ de ese commit**, no la del último.
    decidir en Skyway con cuál se construye, sin tocar el repositorio.
 2. `build.builder` del fichero de configuración del repo, **salvo** que pida
    Nixpacks sobre un servicio cuyo último despliegue correcto se hizo con el
-   Dockerfile: ahí se mantiene el Dockerfile y se avisa en el log. Cambiar de
+   Dockerfile: ahí se mantiene el Dockerfile y se avisa en el registro. Cambiar de
    constructor cambia el comando de arranque y el entorno entero, y eso no debe
-   pasarle solo por añadir un fichero a un servicio que ya va. Para forzarlo,
+   ocurrir solo por añadir un fichero a un servicio que ya funciona. Para forzarlo,
    se elige a mano (punto 1).
 3. La regla de siempre: Dockerfile si lo hay, Nixpacks si no.
 
@@ -1280,21 +1280,22 @@ respete; cuando no lo hace y escucha en otro sitio, el proceso sigue vivo, el
 despliegue sale verde y el dominio da 502. Desde la v0.31 el desplegador
 contrasta el puerto configurado con el `EXPOSE` de la imagen construida:
 
-- Si no coinciden, **siempre se avisa en el log** y el diagnóstico de un
+- Si no coinciden, siempre se avisa en el registro y el diagnóstico de un
   healthcheck fallido señala el desajuste concreto.
-- Solo se **adopta** el de la imagen en el primer despliegue de un servicio cuyo
+- Solo se adopta el de la imagen en el primer despliegue de un servicio cuyo
   puerto nadie eligió (`portAuto`), que nunca ha desplegado bien y cuya imagen
-  expone un único puerto. Se deja escrito en el log y se guarda en los ajustes:
-  a partir de ahí es una decisión, no una suposición.
+  expone un único puerto. Queda anotado en el registro y se guarda en los
+  ajustes, y desde entonces cuenta como puerto elegido.
 - Un puerto elegido a mano, o un servicio que ya despliega bien, **no se toca
-  nunca**. `EXPOSE` se hereda de la imagen base y miente a menudo.
+  nunca**. `EXPOSE` se hereda de la imagen base y a menudo no coincide con el
+  puerto real.
 
 **Dominio sin puerto.** Un servicio de imagen puede no tener puerto interno (así
 se declara un worker), pero entonces no se le pueden poner etiquetas de Traefik:
-no hay router, no hay certificado y el dominio responde 404. Antes se guardaba
-sin más y el log decía «Dominios activos». Ahora la API rechaza crear esa
-combinación, el log del despliegue la explica, el panel avisa junto al dominio y
-el escáner de seguridad la marca en los servicios que ya la tenían.
+no hay router, no hay certificado y el dominio responde 404. La API rechaza crear
+esa combinación (antes se guardaba y el registro decía «Dominios activos»), el
+registro del despliegue la explica, el panel avisa junto al dominio y el escáner
+de seguridad la marca en los servicios que ya la tenían.
 
 **Variables que entraron en el build.** Skyway reutiliza la imagen cuando el
 commit y la huella de compilación no han cambiado, sin llegar a clonar. Con
@@ -1309,7 +1310,7 @@ nuevo y se dice cuál. Los despliegues anteriores a este registro no tienen
 Tres caminos, resueltos en un único sitio (`github/resolve.ts`) para que el
 despliegue, el sondeo y el webhook usen siempre la misma credencial:
 
-1. **GitHub App** (recomendado). El administrador la crea desde Ajustes con el
+1. GitHub App (recomendado). El administrador la crea desde Ajustes con el
    flujo de manifiesto de GitHub: el navegador envía a github.com un formulario
    ya relleno (permisos `contents:read` y `metadata:read`, evento `push`, URL del
    webhook y retornos) y GitHub devuelve un código de un solo uso que Skyway
@@ -1322,26 +1323,26 @@ despliegue, el sondeo y el webhook usen siempre la misma credencial:
    **global** (la conecta el administrador y sirve para todos). Una instalación
    ya conectada a otro proyecto o al servidor solo la reasigna el administrador
    (el id que GitHub devuelve al instalar es adivinable). El nombre y el slug de
-   la App se **refrescan desde GitHub** (como mucho una vez cada 5 min):
+   la App se refrescan desde GitHub (como mucho una vez cada 5 min):
    renombrarla allí ya no deja en 404 su enlace ni el de «Conectar cuenta». El
    enlace para elegir repos es la página real de ajustes de la instalación
    (`github.com/settings/installations/<id>` u
    `github.com/organizations/<login>/settings/installations/<id>`).
    La App **solo ve los repos de las cuentas donde está instalada**: un repo
    ajeno donde el usuario es solo colaborador no aparece en su lista.
-2. **Conector con token personal** (`connectorId`): lo anterior, disponible para
+2. Conector con token personal (`connectorId`): lo anterior, disponible para
    cuentas donde no se puede instalar una App y para repos ajenos donde se es
    colaborador (un token **clásico** con permiso `repo` ve todo lo que ve el
    usuario; uno fine-grained, solo lo concedido). El token se guarda y se
-   enmascara en los logs.
-3. **Token global** (`settings.githubToken`): el atajo del administrador.
+   enmascara en el registro.
+3. Token global (`settings.githubToken`): el atajo del administrador.
 
 Un servicio sin cuenta elegida busca una instalación que ya vea la cuenta del
-repositorio antes de caer al token global. Una instalación de OTRO proyecto no
+repositorio antes de recurrir al token global. Una instalación de OTRO proyecto no
 vale aunque se escriba su id a mano.
 
-En el panel, el selector de repos admite además **pegar la URL o escribir
-`owner/repo`**: si no está en la lista se comprueba al momento con la cuenta
+En el panel, el selector de repos admite además pegar la URL o escribir
+`owner/repo`: si no está en la lista se comprueba al momento con la cuenta
 elegida (rutas `…/repos/lookup`) y, si esa cuenta no lo ve, el error explica el
 motivo y qué hacer. Bajo el campo de URL (al crear un servicio o en sus ajustes)
 un aviso dice si la cuenta elegida, el token global o nadie va a poder clonarlo.
@@ -1365,33 +1366,33 @@ su red privada y el nombre interno de un servicio (su slug) solo existe en
 ella. Dos proyectos con una base `postgresql` cada uno: la cadena de conexión
 de la del primero, copiada a mano en el segundo, apunta a la base del segundo
 («password authentication failed»). **Ajustes → Compartir con otros
-proyectos** elige con qué proyectos de la **misma empresa** (mismo
+proyectos** elige con qué proyectos de la misma empresa (mismo
 `workspace_id`; nunca se cruza la red de dos clientes) se comparte un
 servicio:
 
 - Sus copias se conectan también a la red del otro proyecto con el alias
   `<servicio>.<proyecto de origen>`. Se aplica al marcar, a las copias en
-  marcha y sin redesplegar (`conectarARedCompartida` / `desconectarDeRed`), y
+  marcha y sin volver a desplegar (`conectarARedCompartida` / `desconectarDeRed`), y
   en cada despliegue al crear el contenedor (`crearYArrancar`; la copia de
   validación de «sin corte» no se anuncia fuera). Un fallo al conectar avisa
-  en el registro y no tumba el despliegue del servicio.
+  en el registro y no hace fallar el despliegue del servicio.
 - Desde el otro proyecto, sus variables se referencian como
   `${{proyecto/servicio.VAR}}` (nombre o slug en ambos lados). El resolutor
-  devuelve el valor ya resuelto en su proyecto con el **host interno cambiado
-  por el alias** (`reescribirHost`): en una URL, solo el host de la autoridad
-  (nunca el usuario ni la ruta); `slug:puerto` a secas; y el valor entero solo
+  devuelve el valor ya resuelto en su proyecto con el host interno cambiado
+  por el alias (`reescribirHost`): en una URL, solo el host de la autoridad
+  (nunca el usuario ni la ruta); un `slug:puerto` suelto; y el valor entero solo
   en variables de host (`PGHOST`, `INTERNAL_HOST`…). Solo las variables
   propias del servicio y las de sistema: las compartidas de su proyecto no se
   pueden leer. Sin compartir, la referencia se queda sin resolver (y el
   despliegue avisa, como con cualquier otra). Un ciclo entre proyectos se
   corta sin resolver.
 - La pestaña Variables del proyecto que lo recibe lo ofrece en las referencias
-  como `proyecto/servicio`. Sin «Conectar a…» de un clic: copiaría
-  `DATABASE_URL` con ese nombre y pisaría la de la base propia.
+  como `proyecto/servicio`. No ofrece «Conectar a…»: copiaría
+  `DATABASE_URL` con ese nombre y sobrescribiría la de la base propia.
 - Al borrar el proyecto que lo recibe, las copias compartidas se sacan de su
   red antes de borrarla (`vaciarRed`): siguen en marcha en su proyecto.
 
-Lo que no cubre: guardar o quitar una compartición no redespliega a quien la
+Lo que no cubre: guardar o quitar una compartición no vuelve a desplegar a quien la
 usa (sus variables se resuelven al desplegar), y el aviso de «cambios sin
 desplegar» no cruza proyectos.
 
@@ -1413,10 +1414,10 @@ sigue atendiendo todos los dominios. Ajustes → Dominios enseña la lista en es
 orden con el chip «Principal» en el primero (con dos dominios o más).
 
 **Pareja con o sin www.** Una web pública responde con y sin www, así que la
-pareja no es una sugerencia: cada dominio propio **nuevo** que sea un dominio
+pareja se añade siempre: cada dominio propio nuevo que sea un dominio
 registrable (`ejemplo.com`) o su www (`www.ejemplo.com`) se guarda con la otra
 mitad (`completarParejasWww`; un subdominio más profundo como
-`app.ejemplo.com` y lo que cuelga del dominio raíz de la plataforma no tienen
+`app.ejemplo.com` y lo que está bajo el dominio raíz de la plataforma no tienen
 pareja; los sufijos de dos niveles más habituales, como `.com.es` o `.co.uk`,
 están en una lista corta). Lo hace el servidor al crear el servicio, en el
 PATCH, en las pilas y plantillas de Railway con `domain` y en la importación de
@@ -1447,13 +1448,13 @@ mano no hace.
 **Conectar a…** Cada plantilla de base de datos declara en `templates.ts` qué
 variables de conexión exporta y con qué papel (`conn`: `main`, `host`, `port`,
 `user`, `password`, `database`) y el juego mínimo que otro servicio necesita para
-engancharse (`connect`: la URL; en MinIO, endpoint y credenciales). Es la única
+conectarse (`connect`: la URL; en MinIO, endpoint y credenciales). Es la única
 tabla: la lee el panel, el importador de Railway y la detección de dependencias.
 `GET /services/:id/env` devuelve por cada servicio del proyecto ese `connect`
 (en una app con puerto, `INTERNAL_URL`), y la pestaña Variables lo convierte en
-un botón «Conectar a <servicio>» que inserta de golpe las referencias que falten:
+un botón «Conectar a <servicio>» que inserta a la vez las referencias que falten:
 `DATABASE_URL=${{postgres.DATABASE_URL}}` para una base, `API_URL=${{api.INTERNAL_URL}}`
-para otra app. Se aplican, como todo, al guardar y redesplegar.
+para otra app. Se aplican, como todo, al guardar y volver a desplegar.
 
 **Detección de dependencias.** Al clonar un repositorio, antes de construir,
 `needs.ts` mira en sitios fijos (en `rootDir` y en la raíz, sin recorrer el
@@ -1467,66 +1468,67 @@ para otra app. Se aplican, como todo, al guardar y redesplegar.
 - `prisma/schema.prisma`: el `provider` da el motor y `env("…")` la variable.
 - `docker-compose.yml`: las imágenes `postgres`, `redis`, `mysql`, `mongo`, `minio`.
 - `.env.example` (o `.env.sample`, `.env.template`, `.env.dist`): los nombres de
-  variable que la app espera. Un `REDIS_URL` delata Redis aunque la librería no
-  esté en la lista; `DATABASE_URL` a secas asume PostgreSQL y lo dice.
-- **Correo**: la web envía correo si depende (en producción) de una librería de
-  envío —`nodemailer`, `resend`, `@sendgrid/mail`, `postmark`, `emailjs`,
+  variable que la app espera. Un `REDIS_URL` indica Redis aunque la librería no
+  esté en la lista; un `DATABASE_URL` sin otra pista se toma como PostgreSQL y se
+  indica.
+- Correo: la web envía correo si depende (en producción) de una librería de
+  envío (`nodemailer`, `resend`, `@sendgrid/mail`, `postmark`, `emailjs`,
   `mailgun.js`; `Flask-Mail`, `fastapi-mail`, `django-anymail`, `sendgrid`;
   `phpmailer/phpmailer`, `symfony/mailer`; `gomail`, `go-mail`; las gemas `mail`,
-  `pony`, `postmark`…— o si su `.env.example` nombra variables de correo: cualquier
+  `pony`, `postmark`…) o si su `.env.example` nombra variables de correo: cualquier
   `SMTP_*` y las de papel conocido de `MAIL_*`, `EMAIL_*`, `MAILER_*` y
   `MAILWAY_API_*` (`mailenv.ts`; un `EMAIL_VERIFICATION` suelto o las variables
   propias de Mailway, como `MAILWAY_SECRET`, no cuentan). Se guarda como `needs.mail`
-  con el **modo sugerido** (API si pide `MAILWAY_API_KEY` o `MAILWAY_API_URL`; SMTP
-  si no) y los **nombres exactos** que espera, con su papel. Esas variables no
+  con el modo sugerido (API si pide `MAILWAY_API_KEY` o `MAILWAY_API_URL`; SMTP
+  si no) y los nombres exactos que espera, con su papel. Esas variables no
   salen como «missing»: las escribe «Correo → Conectar a un servicio» (§6), y la
   pestaña Variables avisa de las que faltan.
 - `skyway.json`: el manifiesto opcional de la web (§5.7). Si existe, manda sobre
   la detección.
 
-El resultado se guarda en `config.needs` del servicio y se cuenta en el log del
+El resultado se guarda en `config.needs` del servicio y se indica en el registro del
 despliegue («Dependencias detectadas…», «⚠ Faltan variables para esas
 dependencias…»). `GET /services/:id/env` lo convierte en `suggestions`
 (clave a crear, referencia lista si el proyecto ya tiene esa base, o `value:
 null` si hay que crearla), `missing` (variables esperadas sin propuesta
-automática) y `needs` (motores con su pista). Los nombres se casan por papel:
+automática) y `needs` (motores con su pista). Los nombres se emparejan por papel:
 `DB_HOST` → `${{Postgres.PGHOST}}`, `S3_ACCESS_KEY` → `${{MinIO.MINIO_ROOT_USER}}`,
 `NEXTAUTH_URL` → `${{<este servicio>.PUBLIC_URL}}` si tiene dominio. La pestaña
 Variables lo pinta en la sección plegable «Variables sugeridas» (siempre
 plegada al entrar; la cabecera dice cuántas hay y se abre al pulsarla): cada sugerencia con su «Añadir» propio
-—las que no tienen valor añaden solo esa fila, con el cursor en el valor; nunca
-se añade un lote de variables vacías—, «Añadir las N referencias» cuando hay
+(las que no tienen valor añaden solo esa fila, con el cursor en el valor; nunca
+se añade un lote de variables vacías), «Añadir las N referencias» cuando hay
 varias con valor real, «Crear <motor> y conectar» (crea la base en el proyecto y
 añade sus referencias) y unas habituales (`NODE_ENV`, `TZ`, `LOG_LEVEL`; `PORT`
-no, porque Skyway la pone sola con el puerto interno). **No se propone lo que
-ya está cubierto**: lo que hay en la tabla (también sin guardar), las variables
+no, porque Skyway la pone sola con el puerto interno). No se propone lo que
+ya está cubierto: lo que hay en la tabla (también sin guardar), las variables
 compartidas del proyecto, las que Skyway pone a ese servicio (`PORT`, `RAILWAY_*`,
 sus `SKYWAY_*`, y `PUBLIC_URL` o `INTERNAL_URL` solo si tiene dominio o
 puerto) y las que ya proponen el plan del manifiesto o, sin manifiesto, la
 conexión con el correo. Lo que el `.env` del repositorio dejó sin valor se guarda al
 desplegar, pero el servidor lo vuelve a cruzar en cada consulta (`repoPending`)
-con lo que existe en ese momento. Los **nombres nuevos se escriben en mayúsculas** al teclear, pegar o
+con lo que existe en ese momento. Los nombres nuevos se escriben en mayúsculas al teclear, pegar o
 editar el texto `.env` (solo lo que va antes del `=`); los que ya existen, o los
 que el repositorio espera con minúsculas, se respetan tal cual. Nada de esto
 escribe una variable por su cuenta: todo se propone y se aplica al guardar y
-redesplegar.
+volver a desplegar.
 
-Lo mismo **antes de crear el servicio**: al elegir repositorio y rama en «Nuevo
+Lo mismo antes de crear el servicio: al elegir repositorio y rama en «Nuevo
 servicio → Repositorio de GitHub», `GET /projects/:id/github/needs` pide a GitHub
 (con la credencial que vaya a clonar) solo los ficheros candidatos que el árbol
 del repo dice que existen (incluido `skyway.json`), los pasa por la misma
-detección y devuelve las propuestas y el **plan de integraciones** (§5.7) contra
-lo que ya hay en el proyecto. El asistente enseña el plan —bases que se crean o
-se reutilizan, correo, secretos, URL propia y variables vacías— con una casilla
+detección y devuelve las propuestas y el plan de integraciones (§5.7) contra
+lo que ya hay en el proyecto. El asistente muestra el plan (bases que se crean o
+se reutilizan, correo, secretos, URL propia y variables vacías) con una casilla
 por recurso, y un solo botón: «Crear, aplicar el plan y desplegar». El servidor
 vuelve a leer el repositorio, aplica el plan con los permisos de quien crea el
-servicio y lanza el primer despliegue con todo puesto. Si GitHub no responde, el
+servicio y lanza el primer despliegue con todo configurado. Si GitHub no responde, el
 alta sigue igual y el plan se puede aplicar después desde Variables. `env` en
 `POST /projects/:projectId/services` sigue disponible para quien llame a la API.
 
 **Compatibilidad con Railway.** En cada despliegue se rellenan las variables
-mágicas de Railway con el
-equivalente de Skyway, **sin pisar nunca** un valor definido por el usuario, para
+especiales de Railway con el
+equivalente de Skyway, sin sobrescribir nunca un valor definido por el usuario, para
 que una aplicación migrada que las lea siga funcionando:
 
 `RAILWAY_PROJECT_NAME`, `RAILWAY_PROJECT_ID`, `RAILWAY_SERVICE_NAME`,
@@ -1540,7 +1542,7 @@ del servicio en la red del proyecto), `RAILWAY_TCP_PROXY_PORT`,
 
 Dos variables de Railway que gobiernan el relevo de versiones se tratan aparte:
 
-- **`RAILWAY_DEPLOYMENT_DRAINING_SECONDS` se lee**: si el servicio no tiene
+- `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` se lee: si el servicio no tiene
   gracia de parada propia (`stopGraceSeconds`), su valor del entorno resuelto
   (solo dígitos, hasta 600; otro valor se descarta) es la gracia entre SIGTERM y
   SIGKILL (§2). Es exactamente lo que significa en Railway, y una app migrada
@@ -1548,7 +1550,7 @@ Dos variables de Railway que gobiernan el relevo de versiones se tratan aparte:
   (`deploy.stopGraceSource`: `servicio`, `railway` o `defecto`). Las bases de
   datos no la leen: en Skyway las variables compartidas también les llegan (en
   Railway, no), y su gracia nunca baja de 10 s.
-- **`RAILWAY_DEPLOYMENT_OVERLAP_SECONDS` no se aplica.** En Railway, sin
+- `RAILWAY_DEPLOYMENT_OVERLAP_SECONDS` no se aplica. En Railway, sin
   volúmenes, la versión nueva arranca antes y la anterior sigue activa esos
   segundos después de que la nueva esté lista (con un volumen, Railway detiene
   antes la anterior): alarga el solape, y con `0` no significa «una sola
@@ -1582,18 +1584,18 @@ etiquetas `skyway.instance` y `skyway.replica`.
 
 ### 5.6 Copia de datos desde una base externa
 
-`datamigrate.ts` vuelca una base de datos externa —la de Railway, normalmente—
+`datamigrate.ts` vuelca una base de datos externa (normalmente, la de Railway)
 sobre una base gestionada del proyecto. Es el último paso de una migración y
 antes obligaba a entrar por SSH al servidor.
 
-- Motores: **PostgreSQL, MySQL y MongoDB**. Redis (caché) y MinIO quedan fuera.
+- Motores: PostgreSQL, MySQL y MongoDB. Redis (caché) y MinIO quedan fuera.
 - Se ejecuta en un contenedor efímero de la imagen del propio motor, dentro de la
   red del proyecto. La URL de origen y las credenciales de destino viajan como
-  **variables de entorno**, nunca interpoladas en el shell.
+  variables de entorno, nunca interpoladas en el shell.
 - Volcado a fichero y después restauración (no tubería): `sh` no siempre admite
   `pipefail`, y con tubería un volcado que muere a medias devolvería el éxito del
   restore dejando la base a medio copiar.
-- Una copia por servicio, con comprobación previa del origen, log en vivo por
+- Una copia por servicio, con comprobación previa del origen, registro en vivo por
   SSE, cancelación y tope de una hora.
 - El destino **se sobrescribe**: la interfaz lo advierte.
 
@@ -1601,7 +1603,7 @@ antes obligaba a entrar por SSH al servidor.
 
 ### 5.7 Plan de integraciones y manifiesto `skyway.json`
 
-Formato completo, reglas y ejemplos en **[MANIFIESTO.md](MANIFIESTO.md)**.
+Formato completo, reglas y ejemplos en [MANIFIESTO.md](MANIFIESTO.md).
 
 Una web puede declarar en `skyway.json` (raíz del repositorio o de su `rootDir`;
 versión 1, zod estricto, máximo 64 KB, sin comandos ni rutas) las bases que
@@ -1610,25 +1612,25 @@ necesita (`postgres`, `redis`), el correo (`mode`, `mailbox`) y sus variables:
 `{generate: {bytes}}` o `{value}` (texto no secreto, sin `${{…}}`). Nunca `PORT`
 ni `SKYWAY_*`. Sin manifiesto, el plan sale de la detección (§5.5).
 
-`integrations.ts` construye el **plan sin efectos** (`buildPlan`): por cada
+`integrations.ts` construye el plan sin efectos (`buildPlan`): por cada
 variable, de dónde sale, si es privilegiada y su estado (`apply`, `done`,
-`manual` —puesta a mano, no se toca— o `blocked`, con el motivo); por cada
-recurso, si se crea o se reutiliza (bases del **mismo proyecto**; buzón en el
-dominio del cliente de correo del proyecto con la **propiedad comprobada**).
+`manual` si está definida manualmente y no se toca, o `blocked` con el motivo); por cada
+recurso, si se crea o se reutiliza (bases del mismo proyecto; buzón en el
+dominio del cliente de correo del proyecto con la propiedad comprobada).
 Aplicarlo (`applyPlan`):
 
-- **Sin preguntar**: secretos generados (hex, nunca se regeneran; sí sustituyen
+- Sin preguntar: secretos generados (hex, nunca se regeneran; sí sustituyen
   el valor de ejemplo importado del repositorio), la URL propia
   (`${{<slug>.PUBLIC_URL}}`, solo con dominio), valores literales y huecos vacíos.
-- **Con aprobación** (nunca en un despliegue, solo cuando una persona lo
-  aprueba): crear o conectar una base lo aprueba **cualquiera con acceso al
-  proyecto**, con la regla de crearla a mano (módulo «Bases de datos» y cuota,
+- Con aprobación (nunca en un despliegue, solo cuando una persona lo
+  aprueba): crear o conectar una base lo aprueba cualquiera con acceso al
+  proyecto, con la regla de crearla a mano (módulo «Bases de datos» y cuota,
   `dbCreateBlock`); crear el buzón y la credencial de correo (los mismos nombres
-  y la misma credencial que «Conectar a un servicio»), **quien gestiona el
-  proyecto** (administrador o propietario). Lo que quien aplica no puede
+  y la misma credencial que «Conectar a un servicio»), quien gestiona el
+  proyecto (administrador o propietario). Lo que quien aplica no puede
   aprobar queda pendiente. Cada recurso del plan dice si quien lo consulta puede
   aprobarlo (`canApprove`).
-- **Ligada a lo revisado**: el plan lleva la huella de lo privilegiado
+- Ligada a lo revisado: el plan lleva la huella de lo privilegiado
   (`fingerprint`: recursos y variables con su origen) y aprobar exige enviarla
   (`expect`). Sin ella, lo privilegiado queda pendiente; si no coincide (un push
   cambió el manifiesto entre ver el plan y aprobarlo), `…/integrations/apply`
@@ -1637,14 +1639,14 @@ Aplicarlo (`applyPlan`):
   `confirmMailboxAccess` (`confirmation` en el recurso): su contraseña de
   aplicación abre todo el buzón por IMAP.
 - Se respetan los módulos («Bases de datos», «Correo»), la cuota de servicios y
-  la suspensión de la cuenta. **Nunca** se pisa una variable puesta a mano
+  la suspensión de la cuenta. **Nunca** se sobrescribe una variable definida manualmente
   (`managedenv.ts` + `service_managed_env`; lo importado del `.env.example` sin
-  tocar no cuenta como puesto a mano). El correo no se aplica si la conexión
-  quedaría a medias (servidor, puerto, usuario o URL de la API puestos a mano
+  tocar no cuenta como definido manualmente). El correo no se aplica si la conexión
+  quedaría a medias (servidor, puerto, usuario o URL de la API definidos manualmente
   con otro valor). Un manifiesto no válido no aplica nada.
 - Un bloqueo por servicio impide dos aplicaciones a la vez (409).
 
-En **cada despliegue** (`reconcileOnDeploy`, tras clonar o, si se reutiliza la
+En cada despliegue (`reconcileOnDeploy`, tras clonar o, si se reutiliza la
 imagen del mismo commit, con el manifiesto que se guardó al clonarlo) se vuelve
 a leer el manifiesto: lo inofensivo nuevo se aplica y entra en ese build (si es
 una variable de compilación y la imagen se iba a reutilizar, se compila de
@@ -1656,8 +1658,8 @@ con lo ya aprobado». Nunca se escriben valores en el registro ni en la auditor�
 
 ### 5.8 Webs estáticas (`webestatica.ts`, `sitios.ts`, `sitioacceso.ts`)
 
-Páginas HTML con sus recursos, sin servidor propio. Skyway las despliega **como
-cualquier otro servicio**: construye una imagen Docker que solo contiene nginx,
+Páginas HTML con sus recursos, sin servidor propio. Skyway las despliega como
+cualquier otro servicio: construye una imagen Docker que solo contiene nginx,
 su configuración y una copia de los archivos, y la pone en marcha con el mismo
 desplegador (dominios, TLS, réplicas, relevo sin corte, recursos, métricas,
 registro, vuelta a una versión anterior). No hay Dockerfile que escribir ni
@@ -1666,7 +1668,7 @@ puerto que elegir. Cada publicación es una imagen nueva
 
 Dos orígenes, que el panel presenta igual («Web estática»):
 
-- **Subida a Skyway**: `POST /projects/:id/services` con `type: 'static'` crea un
+- Subida a Skyway: `POST /projects/:id/services` con `type: 'static'` crea un
   servicio de tipo **`image`** con `staticSite` (su presencia es lo que lo
   distingue), `port: 80`, `healthcheckPath: '/.skyway/health'` e `image` con el
   servidor web del que parte cada publicación (`nginx:stable-alpine`, o
@@ -1675,7 +1677,7 @@ Dos orígenes, que el panel presenta igual («Web estática»):
   seguridad, cuotas); solo cambia de dónde sale la imagen: `runDeployment` llama
   a `buildUploadedSite` en vez de descargarla. `image`, `port`, `startCmd` y
   `volumes` se ignoran en el PATCH.
-- **Repositorio**: un servicio `git` con `builder: 'static'`. Todo lo de un
+- Repositorio: un servicio `git` con `builder: 'static'`. Todo lo de un
   servicio de repositorio sigue igual (GitHub App, despliegue automático,
   webhooks, commits, reconstruir); lo único distinto es `buildImage`, que
   publica la carpeta (`rootDir`) tal cual en vez de usar un Dockerfile o
@@ -1738,9 +1740,9 @@ se lista, se lee y se copia a la imagen al publicar.
   curso ve el archivo anterior o el nuevo, nunca medio.
 - Topes: 100 MB por archivo, 300 MB por ZIP, 20 000 archivos, y el tamaño de la
   web (`diskMb` del servicio si lo tiene; si no, 1 GB).
-- **ZIP** (`zip.ts`, sin dependencias): deflate y almacenado; cifrado y ZIP64 se
+- ZIP (`zip.ts`, sin dependencias): deflate y almacenado; cifrado y ZIP64 se
   rechazan con su motivo. Un `..` o una ruta absoluta rechazan el ZIP entero;
-  enlaces, restos del sistema y `.git` se omiten. Si todo cuelga de una única
+  enlaces, restos del sistema y `.git` se omiten. Si todo está dentro de una única
   carpeta que contiene páginas, se quita (`mi-web/index.html` → `index.html`).
   El tamaño que declara cada entrada no se cree: zlib corta al pasar del tope.
   Con `replace`, el contenido se sustituye entero y de una vez.
@@ -1753,8 +1755,8 @@ y `VERSION_GENERADOR`) es el `build_key` del despliegue: si coincide con el de
 una publicación correcta cuya imagen sigue en el servidor, se reutiliza sin
 construir, así que un despliegue por otro motivo (un dominio nuevo, más memoria)
 no construye nada. El panel compara esa clave con la del último despliegue
-correcto para decir **«Hay cambios sin publicar»**. Se conservan las imágenes de
-las últimas publicaciones (`keepImages`) y se puede **volver a una anterior**
+correcto para indicar «Hay cambios sin publicar». Se conservan las imágenes de
+las últimas publicaciones (`keepImages`) y se puede volver a una anterior
 (`POST /deployments/:id/rollback`), que no toca el contenido del almacén.
 
 **Credenciales propias de la web** (`sitioacceso.ts`): un usuario
@@ -1763,47 +1765,47 @@ caracteres que genera Skyway, se muestra una vez y se guarda como sha256. Solo
 dan acceso al contenido de **esa** web: no son una sesión del panel ni un token
 de API. Con ellas:
 
-- **WebDAV** en `/dav/` (`routes/webdav.ts`): la raíz es la raíz de la web (el
+- WebDAV en `/dav/` (`routes/webdav.ts`): la raíz es la raíz de la web (el
   usuario la identifica), así que la dirección es la misma para todas. Monta
   como carpeta de red en Windows, macOS y Linux, y vale con Cyberduck, WinSCP o
   rclone. Clase 1 completa y bloqueos de clase 2 simulados (se conceden siempre;
   Finder y Windows los exigen para escribir). Los archivos se sirven como
   adjunto y con `Content-Security-Policy: sandbox`: es contenido del usuario en
   el origen del panel.
-- **`POST /api/hosting/deploy`**: un ZIP que sustituye el contenido y publica
+- `POST /api/hosting/deploy`: un ZIP que sustituye el contenido y publica
   (para scripts y CI).
 - Los cambios por WebDAV se publican solos 8 s después del último
   (`programarPublicacion`); si ya hay un despliegue en cola, lleva también esos
   cambios y no se crea otro.
 - Veinte fallos de autenticación desde una IP en 15 minutos la bloquean para
   estas rutas (contador aparte del login del panel). Las peticiones sin
-  credenciales —el cliente aún no ha preguntado— no cuentan.
+  credenciales (el cliente aún no las ha enviado) no cuentan.
 
 **«Skyway Web», el panel sencillo** (`web/src/hosting/`, ruta `/web`): un
 entorno aparte del panel principal para quien solo quiere tener su web en
-línea. Es Skyway —su logotipo, su azul y su letra—, en claro y con otro
-vocabulario: no hay proyectos, despliegues ni contenedores a la vista. Misma
-sesión y misma API.
+línea. Lleva la identidad de Skyway (su logotipo, su azul y su tipografía) en
+tema claro y con otro vocabulario: no hay proyectos, despliegues ni contenedores
+a la vista. Usa la misma sesión y la misma API.
 
-- **Marco propio**: `/web/*` no usa `Layout`. Quien llega sin sesión entra en
+- Marco propio: `/web/*` no usa `Layout`. Quien llega sin sesión entra en
   una pantalla propia (`Entrar.tsx`, correo y contraseña o passkey) y se queda
-  en `/web`; el enlace «Panel avanzado» solo se enseña a administradores y
-  propietarios. Los estilos van en `hosting.css` (clases `mw-` colgadas de
-  `.mw`): los neutros del panel llevados al claro y el mismo azul de acento.
-  No usan la paleta de Tailwind del panel (fija y oscura), así que ninguno
-  toca al otro.
-- **Mis webs** (`/web`): las webs subidas a las que la persona tiene acceso
+  en `/web`; el enlace «Panel avanzado» solo se muestra a administradores y
+  propietarios. Los estilos van en `hosting.css` (clases `mw-` anidadas bajo
+  `.mw`): los neutros del panel adaptados al tema claro y el mismo azul de
+  acento. No usan la paleta de Tailwind del panel (fija y oscura), así que uno
+  no afecta al otro.
+- Mis webs (`/web`): las webs subidas a las que la persona tiene acceso
   (`GET /websites`, `static: 'upload'`), cada una dibujada como una ventana de
   navegador con su dirección y su estado en una palabra: «En línea»,
   «Publicando…», «Sin publicar», «No publicada» o «En pausa» (`estado.ts`).
-- **Nueva web** (`/web/nueva`): subir o arrastrar los archivos, un nombre y
+- Nueva web (`/web/nueva`): subir o arrastrar los archivos, un nombre y
   «Publicar web». Se crea con `autoDomain: true` (abajo), así que nace con
   dirección. Con un solo proyecto no se pregunta dónde; sin ninguno, a un
   administrador o propietario se le crea «Mis webs».
-- **Una web** (`/web/:id`): su ventana (dirección, abrir, estado), sus archivos
+- Una web (`/web/:id`): su ventana (dirección, abrir, estado), sus archivos
   (subir, editar, cambiar nombre, eliminar, descargar todo) y cuatro ajustes:
   dirección (dominio propio), contraseña, versiones (volver a una anterior) y
-  eliminar. **No hay «publicar» que recordar**: cada cambio se publica solo
+  eliminar. No hace falta publicar: cada cambio se publica solo
   (1,5 s después del último, para que varios seguidos sean una publicación);
   el botón «Publicar» solo aparece si algo quedó sin publicar.
 
@@ -1815,7 +1817,7 @@ TLS» en el workspace, se crea sin dirección.
 
 En el panel: **Nuevo servicio → Web estática** (o **Sitios web → Nueva web**)
 con dos orígenes, «Subir archivos» (arrastrar una carpeta, archivos o un ZIP) y
-«Repositorio de GitHub». El servicio de una web subida tiene la pestaña **Web**
+«Repositorio de GitHub». El servicio de una web subida tiene la pestaña «Web»
 (contenido, estado de la publicación, opciones y credenciales) en lugar de
 Variables y Archivos, y «Publicaciones» en lugar de «Despliegues». Subir
 archivos publica al terminar; editar, mover o eliminar deja los cambios sin
@@ -1823,24 +1825,24 @@ publicar hasta pulsar «Publicar».
 
 ## 6. Áreas funcionales (resumen)
 
-- **Despliegues**: build en vivo (SSE), historial, cancelación, rollback a
+- Despliegues: build en vivo (SSE), historial, cancelación, rollback a
   cualquiera de las imágenes conservadas (el historial marca `imageAvailable` y,
   sin imagen, ofrece reconstruir el commit), diagnóstico de fallos en español.
-- **Auto-deploy** (servicios git). Tres vías, todas gobernadas por el mismo
+- Auto-deploy (servicios git). Tres vías, todas gobernadas por el mismo
   interruptor `autoDeploy` (opt-out, en Ajustes del servicio):
-  1. **Webhook de la GitHub App** (`/api/webhooks/github/app`): el camino rápido.
+  1. Webhook de la GitHub App (`/api/webhooks/github/app`): el camino rápido.
      La App lo registra sola al crearse, así que cualquier repo conectado
      despliega al hacer push sin configurar nada. Un push se reparte entre todos
      los servicios que apuntan a ese repo y esa rama **y cuyo proyecto tenga
      conectada esa instalación**.
-  2. **Webhook por servicio** (`/api/webhooks/github/:serviceId`, HMAC con el
+  2. Webhook por servicio (`/api/webhooks/github/:serviceId`, HMAC con el
      `webhookSecret` del servicio): para quien use tokens. Ajustes del servicio
      da su URL con el dominio del panel (no el del túnel SSH) y no lo ofrece si
      el servicio clona con una instalación de la App, que ya recibe los push.
-  3. **Sondeo** cada ~1 min (el primero, a los 10 s de arrancar): pregunta la
+  3. Sondeo cada ~1 min (el primero, a los 10 s de arrancar): pregunta la
      cabeza de la rama por la API de GitHub con ETag (un 304 no consume cuota ni
-     arranca un proceso) y cae a `git ls-remote` si no hay credencial o el repo
-     no es de GitHub. Es la red de seguridad: funciona sin dominio público y sin
+     arranca un proceso) y recurre a `git ls-remote` si no hay credencial o el repo
+     no es de GitHub. Es la vía de respaldo: funciona sin dominio público y sin
      tocar GitHub. La línea base («última cabeza tratada») se guarda en
      `autodeploy_state`: un push hecho con Skyway parado (un `skyway update`) se
      despliega al arrancar, y un reinicio tras una vuelta atrás no vuelve a
@@ -1859,9 +1861,9 @@ publicar hasta pulsar «Publicar».
   repite, para que «Redeliver» en GitHub lo relance; el sondeo, en cambio, no
   relanza un commit ya intentado aunque fallara (un despliegue manual roto de
   una cabeza nueva se reconstruiría solo al minuto, y fallaría igual).
-- **Cambios sin desplegar**: cada servicio tiene una revisión de configuración
+- Cambios sin desplegar: cada servicio tiene una revisión de configuración
   (`services.config_rev`) que sube al guardar sus variables, las compartidas del
-  proyecto, un campo que exige redesplegar, el `.env` importado, el plan de
+  proyecto, un campo que exige volver a desplegar, el `.env` importado, el plan de
   integraciones o Correo → Conectar, y también al guardar los dominios o el
   puerto de **otro** servicio cuyas variables de sistema referencia
   (`${{web.PUBLIC_URL}}`, `${{api.INTERNAL_URL}}`…): se compara el entorno
@@ -1872,12 +1874,11 @@ publicar hasta pulsar «Publicar».
   «Desplegar cambios», sin recuadro aparte que desplace el contenido) y
   `skyway status` lo muestran, también tras cerrar el panel o recargar. Las escrituras del propio
   despliegue (importación del `.env`, manifiesto) no cuentan: van en él.
-- **Variables**: por servicio y compartidas por proyecto; referencias
+- Variables: por servicio y compartidas por proyecto; referencias
   `${{Servicio.VAR}}` y `${{shared.VAR}}` resueltas al desplegar. Cada servicio
   tiene además variables de sistema (`INTERNAL_URL`, `PUBLIC_URL`…) que Skyway
   calcula de su puerto y su dominio (§5.5).
-  `${{Servicio.VAR}}` y `${{shared.VAR}}` resueltas al desplegar.
-- **Importación del `.env` del repositorio** (`deploy/envimport.ts`): al construir
+- Importación del `.env` del repositorio (`deploy/envimport.ts`): al construir
   un servicio git se buscan `.env.example`, `.env.sample`, `.env.template`,
   `.env.dist`, `.env.defaults`, `example.env` y `.env` (este último manda) en el
   directorio raíz del servicio y en la raíz del repo. Cada clave se valida
@@ -1885,57 +1886,59 @@ publicar hasta pulsar «Publicar».
   compartidas, tratada en una pasada anterior) y su valor se clasifica: útil →
   se **importa**; vacío o de ejemplo (`changeme`, `<…>`, `your-…`) → queda
   **pendiente** de rellenar; apunta a `localhost` → se ignora (dentro del
-  contenedor no existe). Nunca pisa una variable existente, escribe solo claves
-  en el log y deja un aviso en la campana. Lo importado se apunta en
+  contenedor no existe). Nunca sobrescribe una variable existente, escribe solo
+  claves en el registro y deja un aviso en la campana. Lo importado se apunta en
   `service_managed_env` con origen `import` (y el hash del valor): mientras nadie
   lo cambie, «Conectar a un servicio» y el plan de integraciones lo tratan como
   escrito por Skyway y lo sustituyen (el `MAIL_HOST=mailpit` del `.env.example`
-  de Laravel no es una decisión de nadie). El informe se guarda en la config del
+  de Laravel es un valor de ejemplo, no una elección del usuario). El informe se guarda en la config del
   servicio (`envImport`, sin valores) y se puede desactivar por servicio
   (`autoImportEnv: false`). Desde Variables → «Importar del repositorio» se hace
   lo mismo sin clonar (API de contenidos de GitHub), con vista previa.
-- **Ayuda para clientes** (`help/`, página «Ayuda»): FAQ en español buscable por
-  categorías y un **asistente determinista** (sin LLM) que responde con las
-  preguntas coincidentes y, si la pregunta describe un fallo, **revisa el servicio**:
+- Ayuda para clientes (`help/`, página «Ayuda»): FAQ en español buscable por
+  categorías y un asistente determinista (sin LLM) que responde con las
+  preguntas coincidentes y, si la pregunta describe un fallo, revisa el servicio:
   último despliegue fallido (reutiliza `diagnose.ts`), estado del contenedor,
   referencias `${{…}}` sin resolver, variables pendientes del `.env` y patrones en
-  la cola de logs de la aplicación (variable ausente, conexión rechazada, puerto
-  ocupado, módulo no encontrado, memoria…). Cada hallazgo trae causa, arreglo,
-  el detalle del registro (con secretos tapados) y enlaces a la pestaña del
+  las últimas líneas del registro de la aplicación (variable ausente, conexión
+  rechazada, puerto ocupado, módulo no encontrado, memoria…). Cada hallazgo trae
+  causa, solución recomendada, el detalle del registro (con los secretos
+  tachados) y enlaces a la pestaña del
   servicio. «Detectar errores» pasa la misma revisión a todos los servicios
   accesibles.
-- **Pilas de aplicaciones**: Supabase, WordPress, Ghost, n8n y Metabase con todos
+- Pilas de aplicaciones: Supabase, WordPress, Ghost, n8n y Metabase con todos
   sus servicios, secretos generados y arranque ordenado (§5.1).
-- **Consola de consultas** (Consultas): explorador de tablas/colecciones/claves,
+- Consola de consultas (Consultas): explorador de tablas/colecciones/claves,
   ejecución con export CSV/JSON, snippets, historial, solo-lectura por defecto.
-- **Explorador de archivos** (Archivos): navegar, descargar, subir, crear
-  carpeta y borrar dentro de cada contenedor, **sin FTP ni credenciales** (va por
+- Explorador de archivos (Archivos): navegar, descargar, subir, crear
+  carpeta y borrar dentro de cada contenedor, sin FTP ni credenciales (va por
   el socket de Docker). Ver §7.7.
-- **Métricas en vivo** (SSE): CPU, memoria y red por servicio (agregando réplicas)
+- Métricas en vivo (SSE): CPU, memoria y red por servicio (agregando réplicas)
   y del host, cada 2,5 s.
-- **Histórico de consumo**: el monitor persiste cada 30 s el consumo por servicio
-  y del host en cubos horarios (CPU y RAM con media y **pico**, bytes de red del
+- Histórico de consumo: el monitor persiste cada 30 s el consumo por servicio
+  y del host en cubos horarios (CPU y RAM con media y pico, bytes de red del
   periodo, foto de disco), conservados ~90 días. En la pestaña Métricas del
-  servicio se ve a 24 h / 7 d / 30 d como **bandas media→pico** —que revelan la
-  irregularidad, no solo el promedio—, la CPU en **núcleos** y **% del límite**
-  (no un porcentaje suelto), la red como tráfico transferido divergente
-  (enviado/recibido) y el disco frente a su cuota. El Monitor añade la vista
-  **Servidor** con el histórico de carga, RAM y disco del host.
-- **Monitor global**: todos los servicios con estado, consumo, disco, uptime 24 h,
-  reinicios y alertas; buscador de logs entre todos los contenedores.
-- **Alertas y notificaciones**: caídas, bucles de reinicio, CPU/RAM sostenidas,
-  cuota de disco, deploy y backup fallidos; por Discord/Telegram/webhook y campana.
-- **Backups**: volcado comprimido de postgres/mysql/mongo en un clic o programado
-  con retención; descarga, restauración y borrado. Además, **snapshot diario del
-  propio `skyway.db`** (usuarios, proyectos, variables) con retención de 7,
-  creación manual y descarga desde Ajustes, y **verificación de integridad** de
+  servicio se ve a 24 h / 7 d / 30 d como bandas media→pico (muestran la
+  irregularidad además del promedio), la CPU en núcleos y en % del límite, la
+  red como tráfico transferido divergente (enviado/recibido) y el disco frente a
+  su cuota. El Monitor añade la vista «Servidor» con el histórico de carga, RAM y
+  disco del host.
+- Monitor global: todos los servicios con estado, consumo, disco, uptime 24 h,
+  reinicios y alertas; buscador en el registro de todos los contenedores.
+- Alertas y notificaciones: caídas, bucles de reinicio, CPU/RAM sostenidas,
+  cuota de disco, despliegues y copias de seguridad fallidos; por
+  Discord/Telegram/webhook y campana.
+- Backups: volcado comprimido de postgres/mysql/mongo, manual o programado
+  con retención; descarga, restauración y borrado. Además, snapshot diario del
+  propio `skyway.db` (usuarios, proyectos, variables) con retención de 7,
+  creación manual y descarga desde Ajustes, y verificación de integridad de
   la BD del panel al arrancar (alerta crítica si falla).
-- **Borrado con datos**: eliminar un proyecto o un servicio borra siempre sus
+- Borrado con datos: eliminar un proyecto o un servicio borra siempre sus
   volúmenes, imágenes compiladas y copias de seguridad, tras escribir su nombre
-  para confirmar. Ajustes → **Datos sin proyecto** lista los volúmenes y copias
+  para confirmar. Ajustes → Datos sin proyecto lista los volúmenes y copias
   que dejaron los borrados anteriores y los elimina tras escribir «eliminar»
   (§3.1).
-- **Dominios y TLS**: verificación DNS en vivo, subdominios con comodín, TLS
+- Dominios y TLS: verificación DNS en vivo, subdominios con comodín, TLS
   automático con Let's Encrypt vía Traefik y redirección de HTTP a HTTPS en todo
   servicio con dominio. Dominio principal automático (www primero, §5.5). El
   editor muestra los dominios en una lista con el estado del DNS (punto de color
@@ -1971,45 +1974,45 @@ publicar hasta pulsar «Publicar».
   proxy en Cloudflare» (dominio sin el proxy, con HTTPS y que cubra el
   certificado gratuito de Cloudflare: la zona y un nivel de subdominio; nunca
   el subdominio generado) o «Desactivar proxy en Cloudflare» (dominio con el
-  proxy, también en el bucle del modo «Flexible» como arreglo rápido; para un
+  proxy, también en el bucle del modo «Flexible» como solución rápida; para un
   servicio que no funciona detrás de él: subidas de más de 100 MB o peticiones
   de más de 100 s en el plan gratuito de Cloudflare) (§7.13).
-- **Página de estado pública**: dashboard compartible por token (sin login), con
+- Página de estado pública: dashboard compartible por token (sin login), con
   disponibilidad 90 días, incidencias y aviso de mantenimiento; token rotable.
-- **Importador de Railway**: analiza un proyecto por la API oficial y recrea
+- Importador de Railway: analiza un proyecto por la API oficial y recrea
   servicios, variables (con referencias), dominios y volúmenes; genera los
   comandos de copia de datos. Las variables que apuntaban a bases de datos de
-  Railway también importadas se **reconectan solas** como referencias
+  Railway también importadas se reconectan solas como referencias
   `${{Base.VAR}}` al servicio nuevo (por host privado/proxy público, o por
   esquema si es inequívoco); solo lo no mapeable genera aviso. El token viaja
   solo en memoria.
-  Las **variables mágicas de Railway** que las plantillas usan para cablear sus
+  Las variables especiales de Railway que las plantillas usan para conectar sus
   servicios entre sí se traducen a lo que existe aquí: `RAILWAY_PRIVATE_DOMAIN`
   y `RAILWAY_TCP_PROXY_DOMAIN` → el slug del servicio destino (su nombre DNS en
   la red del proyecto), `RAILWAY_TCP_PROXY_PORT` y `PORT` → su puerto interno,
   `RAILWAY_PUBLIC_DOMAIN`/`RAILWAY_STATIC_URL` → su dominio principal (§5.5), `RAILWAY_PROJECT_NAME`
   y `RAILWAY_ENVIRONMENT` → los de aquí, y `${{secret(n)}}` → un secreto generado.
-  Las referencias que **no** van a resolver —un servicio que no se importó, una
+  Las referencias que no van a resolverse (un servicio que no se importó, una
   variable que la plantilla de base de datos de Skyway no exporta, un destino sin
-  dominio— se avisan una a una en el informe: sin eso el contenedor arrancaría con
+  dominio) se avisan una a una en el informe: sin eso el contenedor arrancaría con
   el texto `${{...}}` literal como host, sin que nada fallase.
-- **Cuentas y clientes, cuotas y facturación**: cada cliente es un **workspace**
+- Cuentas y clientes, cuotas y facturación: cada cliente es un workspace
   con una cuota de recursos (CPU, RAM, disco, proyectos, servicios, usuarios)
-  acotada a todos sus proyectos en total, un **plan** de usos incluidos, un
-  conjunto de **módulos** (capacidades) activables, y su **facturación** (facturas
+  acotada a todos sus proyectos en total, un plan de usos incluidos, un
+  conjunto de módulos (capacidades) activables, y su facturación (facturas
   del plan o a medida). El admin gestiona todo y redimensiona la cuota en vivo; el
-  **propietario** administra su cuenta (proyectos, sub-usuarios, acotado de
+  propietario administra su cuenta (proyectos, sub-usuarios, acotado de
   módulos) y ve su facturación. Suspender una cuenta detiene despliegues y
   operaciones nuevas. La UI vive en «Cuentas y clientes» con medidores de cuota en
   vivo. Detalle de datos en §3, seguridad en §4 y API en §7.2.1.
-- **Multi-empresa y usuarios/roles**: proyectos por cliente; admins, propietarios y miembros.
-- **Conectores de GitHub por proyecto**: cada cliente conecta su cuenta (token)
+- Multi-empresa y usuarios/roles: proyectos por cliente; admins, propietarios y miembros.
+- Conectores de GitHub por proyecto: cada cliente conecta su cuenta (token)
   y asigna sus repos a los servicios con selector de repo y rama; el admin ve y
   revoca todos los conectores desde Ajustes. Sin conector se usa el token global.
-- **Correo (Mailway)**: Skyway se conecta con la instancia de Mailway del
-  operador (Ajustes → Correo) mediante un **token de gestión de administrador**
+- Correo (Mailway): Skyway se conecta con la instancia de Mailway del
+  operador (Ajustes → Correo) mediante un token de gestión de administrador
   y, desde el botón «Correo» de cada proyecto, permite activar el correo con
-  **un cliente de Mailway por cuenta**: los proyectos de una cuenta (workspace)
+  un cliente de Mailway por cuenta: los proyectos de una cuenta (workspace)
   que activan el correo comparten el cliente de la cuenta (referencia externa
   `skyway:workspace:<id>`, con el nombre de la cuenta), con sus dominios,
   buzones y plan; los que nunca lo activan no crean nada, y un proyecto sin
@@ -2027,35 +2030,35 @@ publicar hasta pulsar «Publicar».
   servicios de un proyecto de una cuenta llevan también el slug del proyecto
   (`skyway:tienda/web`, `Skyway · tienda/web`): dos proyectos de la cuenta con
   un servicio «web» no se revocan la credencial al volver a conectarse. Añadir
-  dominios con sus registros DNS (verificación, aplicación en **Cloudflare**
-  con vista previa de cambios y conflictos, o **fichero de zona** para
+  dominios con sus registros DNS (verificación, aplicación en Cloudflare
+  con vista previa de cambios y conflictos, o fichero de zona para
   importarlo, sin registros A/AAAA/CNAME/HTTPS/SVCB del dominio raíz ni de
-  www, que sustituirían la web), con los **dominios registrables de los
-  servicios del proyecto como sugerencias** (lista de sufijos públicos,
+  www, que sustituirían la web), con los dominios registrables de los
+  servicios del proyecto como sugerencias (lista de sufijos públicos,
   `tldts`; sin los de la plataforma ni los que ya tiene el cliente), el
-  **webmail con el dominio del cliente** en `webmail.<dominio>` (marca blanca
+  webmail con el dominio del cliente en `webmail.<dominio>` (marca blanca
   de Mailway: registro DNS, comprobación «Esperando DNS → Emitiendo
   certificado → En servicio», Cloudflare y webmail principal; nunca con el
   nombre de un servicio de Skyway ni el del panel), crear buzones (contraseña
-  visible una sola vez, sugerencias info/contacto/no-reply y **enlace de
-  configuración** de dispositivos) y **conectar un
-  servicio**: SMTP (contraseña de aplicación propia) o API de envío (clave
-  `mw_…`). Las variables se escriben **con los nombres que espera el servicio** —los
+  visible una sola vez, sugerencias info/contacto/no-reply y enlace de
+  configuración de dispositivos) y conectar un
+  servicio: SMTP (contraseña de aplicación propia) o API de envío (clave
+  `mw_…`). Las variables se escriben con los nombres que espera el servicio (los
   de su `skyway.json` o, por la tabla de alias de `mailenv.ts`, los de su
   `.env.example`: `SMTP_PASSWORD`/`SMTP_PASS`/`MAIL_PASSWORD`/`EMAIL_HOST_PASSWORD`,
   `SMTP_FROM`/`MAIL_FROM`/`EMAIL_FROM`/`DEFAULT_FROM_EMAIL`,
   `SMTP_USER`/`MAIL_USERNAME`/`EMAIL_HOST_USER`, `EMAIL_USE_TLS=true`,
-  `MAIL_ENCRYPTION=tls`, `EMAIL_SERVER`/`MAILER_DSN` como URL `smtp://…`— y, para
+  `MAIL_ENCRYPTION=tls`, `EMAIL_SERVER`/`MAILER_DSN` como URL `smtp://…`) y, para
   lo que no nombra, con los de siempre (`SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`,
   `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`; en API, `MAILWAY_API_URL`,
-  `MAILWAY_API_KEY`, `MAIL_FROM`). Se **fusionan** con las existentes, **nunca
-  se pisa una variable puesta a mano** con otro valor (ni se tapa una compartida
+  `MAILWAY_API_KEY`, `MAIL_FROM`). Se fusionan con las existentes; **nunca
+  se sobrescribe una variable definida manualmente** con otro valor (ni se oculta una compartida
   del proyecto: van en `kept`) y, si la credencial no cabe en ninguna, no se crea
   (409). Tampoco se conecta a medias: si el servidor, el puerto, el usuario o la
-  URL de la API están puestos a mano con otro valor, escribir la credencial la
+  URL de la API están definidos manualmente con otro valor, escribir la credencial la
   mandaría a otro proveedor, así que responde 409 con esos nombres sin crear
   nada. Lo importado del `.env.example` y sin tocar es de Skyway y se sustituye.
-  La pestaña lo enseña antes de conectar (`…/mail/connect/preview`) y la
+  La pestaña lo muestra antes de conectar (`…/mail/connect/preview`) y la
   respuesta solo lista nombres. Volver a conectar un servicio **revoca la
   credencial anterior** del mismo tipo que Skyway creó para él (`skyway:<servicio>`
   o `Skyway · <servicio>`; en un proyecto de una cuenta, `skyway:<proyecto>/<servicio>`)
@@ -2083,7 +2086,7 @@ publicar hasta pulsar «Publicar».
   fallaba, dejaba el servicio con la credencial revocada). La API no cambia: en
   `POST …/mail/connect`, `redeploy` sigue siendo `false` si no se envía.
   **Bots y workers**: para un servicio que solo envía se recomienda el modo
-  **API**: la clave `mw_…` solo envía desde su buzón, con los límites del plan y
+  API: la clave `mw_…` solo envía desde su buzón, con los límites del plan y
   un registro por clave, y no da acceso a su contenido; la contraseña de
   aplicación del modo SMTP permite también leer el buzón por IMAP. La pestaña lo
   dice en el modo SMTP y, si el servicio no tiene dominio ni healthcheck
@@ -2092,8 +2095,8 @@ publicar hasta pulsar «Publicar».
   cabecera `Authorization: Bearer {MAILWAY_API_KEY}` y un JSON con `to`,
   `subject` y `text` o `html`; con la cabecera `Idempotency-Key`, un reintento no
   envía el mensaje dos veces (la pestaña trae un ejemplo con `curl`). El **fichero de zona** añade, en
-  secciones propias, los registros A de los servicios del **mismo proyecto**
-  que cuelgan del dominio (hacia la IP pública de Ajustes; sin ella, se omiten
+  secciones propias, los registros A de los servicios del mismo proyecto
+  que están bajo el dominio (hacia la IP pública de Ajustes; sin ella, se omiten
   con un aviso), comentados con la instrucción de borrar antes el registro del
   hosting anterior (importar añade y no sustituye), y el del webmail del
   cliente. **Traslados**: antes de añadir un dominio se mira dónde recibe hoy
@@ -2109,7 +2112,7 @@ publicar hasta pulsar «Publicar».
   como invalidadas (`invalidatedAt` en las contraseñas del resumen del cliente,
   anunciado con `features.appPasswordInvalidation` y `engine.api` en
   `/api/integrations/info`) y dejan de funcionar. Los servicios conectados por
-  SMTP las llevan en sus variables, así que Skyway **las renueva solo**
+  SMTP las llevan en sus variables, así que Skyway las renueva automáticamente
   (`mailwayrenovacion.ts`) en el ciclo de 10 minutos del planificador (con
   Mailway configurado y Docker disponible; un solo resumen por cliente de
   Mailway en cada pasada, ninguna petición si ningún servicio lleva una
@@ -2117,7 +2120,7 @@ publicar hasta pulsar «Publicar».
   Para cada servicio cuyas variables llevan, sin tocar, la contraseña que
   escribió Skyway y que Mailway ha invalidado, y en este orden: crea una nueva
   para el mismo buzón; escribe la credencial (y lo que ya es de Skyway: nunca
-  una variable puesta a mano ni una que no estuviera) y anota la renovación en
+  una variable definida manualmente ni una que no estuviera) y anota la renovación en
   la misma transacción; vuelve a desplegar el servicio con el despliegue de
   siempre (origen `mailway_renovacion`; uno que nunca se ha desplegado la
   recibe en su primer despliegue); revoca la invalidada; lo audita
@@ -2129,7 +2132,7 @@ publicar hasta pulsar «Publicar».
   fallo avisa como cualquier otro (`deploy_failed`). Con el servicio detenido
   a mano, un despliegue en curso o la cuenta o el cliente suspendidos, espera
   sin crear nada y lo hace cuando se puede. Si el servidor, el puerto o el
-  usuario están puestos a mano con otro valor (o, en una conexión anterior a
+  usuario están definidos manualmente con otro valor (o, en una conexión anterior a
   llevar la cuenta de lo escrito, no coinciden con los de Mailway), no la
   renueva y explica por qué. Es idempotente (la contraseña que creó queda
   anotada: si no llegó a revocar la invalidada, la pasada siguiente solo la
@@ -2144,7 +2147,7 @@ publicar hasta pulsar «Publicar».
   ninguna contraseña se da por invalidada.
   **Webmail propio**: Mailway da a cada dominio del cliente su webmail en
   `webmail.<dominio>` automáticamente (registro DNS en Cloudflare con proxy,
-  certificado…). La pestaña «Dominios» enseña los webmail de marca del cliente
+  certificado…). La pestaña «Dominios» muestra los webmail de marca del cliente
   (estado «Esperando DNS», «Emitiendo certificado», «En servicio» o «Con
   error», el principal y el enlace en servicio) y el interruptor «Crear el
   webmail automáticamente» del cliente: apagarlo pide confirmación (los que
@@ -2167,21 +2170,21 @@ publicar hasta pulsar «Publicar».
   comprueba contra el resumen del cliente vinculado** antes de actuar (si no es
   suyo, 404 sin llegar a Mailway) y la referencia externa del cliente tiene que
   ser exactamente una de las del proyecto: la de su cuenta o la suya propia.
-  Solo comparten cliente proyectos de la **misma cuenta**: vincular a un
+  Solo comparten cliente proyectos de la misma cuenta: vincular a un
   proyecto el cliente de otra cuenta, de otro proyecto o de otra integración
   responde 409 (también en Mailway: `409 external_ref_in_use` si la referencia
   de la cuenta ya es de otro cliente). Un miembro con acceso a un proyecto ve
   el correo de la cuenta (es el mismo cliente), pero solo los nombres de los
   proyectos a los que tiene acceso. El plan lo elige el administrador (el
   propietario recibe el predeterminado de Ajustes → Correo), los buzones los
-  crean el propietario o el administrador (los nombres reservados —postmaster,
-  abuse, admin, hostmaster, webmaster, root…— solo el administrador) y, con la
+  crean el propietario o el administrador (los de nombre reservado, como
+  postmaster, abuse, admin, hostmaster, webmaster o root, solo el administrador) y, con la
   cuenta suspendida, no se crea nada. Desactivar el correo solo retira el
   vínculo de ese proyecto: el cliente de una cuenta conserva la referencia de
   la cuenta (también al desactivarlo el último proyecto, o al borrarlo), y
   volver a activarlo vincula el proyecto al mismo cliente con sus dominios. Un
-  cliente propio se recuerda y, al reactivar, se puede **recuperar ese mismo
-  cliente**. La desvinculación en Mailway es condicional (`DELETE
+  cliente propio se recuerda y, al reactivar, se puede recuperar ese mismo
+  cliente. La desvinculación en Mailway es condicional (`DELETE
   /api/integrations/clients/:id/link?externalRef=skyway:project:<id>`): si
   entretanto el cliente se ha vinculado a otra referencia, Mailway responde
   409 `external_ref_mismatch` y no lo toca. Borrar una cuenta suelta en
@@ -2189,7 +2192,7 @@ publicar hasta pulsar «Publicar».
   de su cliente (que sigue en Mailway con sus buzones).
   Módulo de plan `mail` («Correo»).
   **Puente de Traefik**: Traefik lee `GET /api/traefik/mailway` (proveedor HTTP,
-  cada 15 s); Skyway obtiene la configuración de Mailway y la **sanea** (solo
+  cada 15 s); Skyway obtiene la configuración de Mailway y la sanea (solo
   reglas `Host()` hacia contenedores `mailway-…` o del proyecto de Mailway,
   comparados por nombre completo, nunca un dominio del panel o de un servicio de
   Skyway, solo redirecciones a HTTPS y el emisor `le`) y, si Mailway no responde
@@ -2201,7 +2204,7 @@ publicar hasta pulsar «Publicar».
   (`GET /api/whitelabel/domains` sin `clientId`), conserva la última buena si
   Mailway no responde y «Desconectar Mailway» la vacía; el webmail creado desde
   un proyecto se reserva al darlo de alta.
-- **Passkeys (WebAuthn)** y **tokens de API** para automatización/agentes.
+- Passkeys (WebAuthn) y tokens de API para automatización/agentes.
 
 ### 6.1 Cambiar de dominio (`domainmigration.ts`)
 
@@ -2213,8 +2216,8 @@ Fases: **Qué cambia → Preparar → En transición → Terminado**
 `pasada`, «Volver» lleva a `volviendo → lista`; antes de pasar, «Cancelar» a
 `cancelada`). Un proyecto tiene un solo cambio abierto.
 
-- **Plan** (sin efectos): mapa de nombres por defecto (cada dominio de un
-  servicio que no es base de datos igual a `dominio.es` o que cuelga de él,
+- Plan (sin efectos): mapa de nombres por defecto (cada dominio de un
+  servicio que no es base de datos igual a `dominio.es` o que está bajo él,
   salvo `webmail.`, `autoconfig.`, `autodiscover.`, `mta-sts.` y `mail.`, pasa
   al mismo nombre bajo `dominio2.es`) con tres modos por nombre: **redirigir**
   (el nuevo sustituye al viejo en su sitio y el viejo redirige), **servir** (el
@@ -2223,13 +2226,13 @@ Fases: **Qué cambia → Preparar → En transición → Terminado**
   correo: plan de Mailway (`POST /api/domain-migrations/plan`, con
   `soloCliente` para quien no es administrador, tras comprobar con
   `ownedSummary` que el cliente y el dominio son del proyecto). Las variables:
-  `envreplace.ts` con un **mapa exacto** (hosts servidos y direcciones que se
+  `envreplace.ts` con un mapa exacto (hosts servidos y direcciones que se
   mudan; `db.dominio.es` o una dirección que no está en Mailway no se cambian y
-  se enseñan como nota), sin tocar referencias `${{…}}` ni los usuarios para
+  se muestran como nota), sin tocar referencias `${{…}}` ni los usuarios para
   entrar en el correo (también con un prefijo propio delante del nombre
   conocido, como `TG_SMTP_LOGIN`, `BOT_SMTP_USER` o `MYAPP_EMAIL_HOST_USER`, que
   salen como nota «usuario para entrar»); los argumentos de compilación se
-  planifican sin enseñar su valor. `servicios` lista los que se volverán a
+  planifican sin mostrar su valor. `servicios` lista los que se volverán a
   desplegar con sus `motivos` (`dominios`, `variables`, `compartidas`,
   `remitente`, `referencias`) y `reinicio` (se despliega con una sola copia,
   `estrategiaEfectiva`: la confirmación de «Pasar» avisa de que esos servicios
@@ -2239,7 +2242,7 @@ Fases: **Qué cambia → Preparar → En transición → Terminado**
   `WP_HOME`/`WP_SITEURL` (sin él, un bucle de redirecciones). La huella
   combinada (`expect`) cubre nombres, variables y los buzones y alias de
   Mailway: si algo cambia, 409 `plan_changed`.
-- **Preparar** no despliega nada: guarda el cambio, **prepublica** los nombres
+- Preparar no despliega nada: guarda el cambio, prepublica los nombres
   nuevos (§2, proveedor HTTP; se publican en cuanto `checkDomain` da `ok`), abre
   el cambio en Mailway con `origen: 'skyway'` (desde ese momento solo Skyway lo
   pasa, vuelve, cancela o da de baja) y reserva al proyecto los nombres que
@@ -2267,14 +2270,14 @@ Fases: **Qué cambia → Preparar → En transición → Terminado**
   proveedor, el fichero de zona trae su MX comentado (importar lo añadiría al
   actual en vez de sustituirlo) y, con la zona en Cloudflare, «Cambiar el MX a
   este servidor» se lo pide a Mailway tras la pre-recepción.
-- **Pasar** (`expect` = huella de las variables de la confirmación): primero el
+- Pasar (`expect` = huella de las variables de la confirmación): primero el
   correo en Mailway. Si falla, la web no se toca y el estado lo decide el de
   Mailway: `pasando` con el error si Mailway se quedó a medias (ofrece
   «Reintentar» y «Volver»), `lista` si sigue `listo`, y si ya había pasado (la
   respuesta se perdió) se sigue con la web. Al reintentar con el correo ya
   pasado, las direcciones que cambian en las variables salen del plan inverso
   de Mailway (sin efectos), que lista los buzones y alias en el dominio nuevo.
-  Después, en **una transacción**: instantánea y dominios en su
+  Después, en una transacción: instantánea y dominios en su
   sitio (el primero es el principal: `PUBLIC_URL` pasa al nuevo), variables
   (`writeManagedEnv` si las escribió Skyway y nadie las cambió, conservando su
   origen; el resto con `patchEnv`/`patchProjectVars`; `buildArgs` en la
@@ -2289,7 +2292,7 @@ Fases: **Qué cambia → Preparar → En transición → Terminado**
   despliegue normal de cada servicio afectado (`cambio-de-dominio`); al
   terminar bien se retira su prepublicación y, si falla, el contenedor anterior
   sigue sirviendo y la interfaz ofrece «Reintentar este servicio».
-- **Volver**: Mailway `rollback` y, en una transacción, los dominios viejos en
+- Volver: Mailway `rollback` y, en una transacción, los dominios viejos en
   su sitio **y los nuevos como secundarios** (una redirección permanente ya
   guardada en un navegador no puede acabar en error), las variables clave a
   clave solo si su valor actual es el que escribió el cambio (si no, el aviso
@@ -2297,14 +2300,14 @@ Fases: **Qué cambia → Preparar → En transición → Terminado**
   vuelta y sin redirecciones; después se despliegan los servicios afectados
   (también, como al pasar, los que referencian la dirección de un servicio que
   vuelve a cambiar de nombre).
-  Los nombres viejos que el contenedor en marcha ya no tiene se **prepublican**
+  Los nombres viejos que el contenedor en marcha ya no tiene se prepublican
   (con el DNS dado por bueno) hasta que el despliegue termine bien: sin ello
   nadie los serviría mientras tanto, ni nunca si el despliegue falla. Un nombre
   nuevo que el servicio ya no tiene solo se vuelve a añadir si sigue libre
   (`domainClaimError`): si otro proyecto se lo ha asignado, se avisa y no se
   añade (dos servicios con el mismo host se repartirían su tráfico).
-- **Cancelar** (antes de pasar): Mailway primero (puede negarse con
-  `migration_new_mx_here`, que se enseña tal cual, y entonces nada cambia);
+- Cancelar (antes de pasar): Mailway primero (puede negarse con
+  `migration_new_mx_here`, que se muestra tal cual, y entonces nada cambia);
   después se retira la prepublicación. Tras un «Volver», quien había
   actualizado su usuario entra con el de `dominio2.es`, y al cancelar Mailway
   le devuelve el de `dominio.es`: las aplicaciones que envían con esos buzones
@@ -2312,7 +2315,7 @@ Fases: **Qué cambia → Preparar → En transición → Terminado**
   imagen en marcha, como en la baja (si su despliegue falla, «Reintentar este
   servicio» sigue disponible en el cambio cancelado). Los registros DNS creados
   se conservan, reservados al proyecto.
-- **Dar de baja** (con correo, `confirm` = dominio anterior): si hay buzones
+- Dar de baja (con correo, `confirm` = dominio anterior): si hay buzones
   que usan aplicaciones de Skyway, antes de tocarlas se mide el MX del dominio
   anterior: si apunta al servidor de correo de Mailway (por nombre o por IP),
   409 `migration_old_mx_here` sin cambiar nada (Mailway lo mide de todos modos
@@ -2320,7 +2323,7 @@ Fases: **Qué cambia → Preparar → En transición → Terminado**
   segundo plano,
   buzón a buzón, los que usan aplicaciones de Skyway (`skyway:…`) **o** tienen
   usos sin gestionar en el proyecto (ver más abajo) pasan al usuario nuevo si
-  siguen pendientes (`login-update`) y, justo después, sus servicios reciben el
+  siguen pendientes (`login-update`) e inmediatamente después sus servicios reciben el
   usuario y el remitente nuevos y se despliegan **con la imagen en marcha** (15
   min como máximo; un despliegue fallido se reintenta una vez, ver «Baja y
   “Actualizar ahora”»). Lo que decide si un servicio está al
@@ -2333,30 +2336,29 @@ Fases: **Qué cambia → Preparar → En transición → Terminado**
   redirecciones se quedan.
   **Terminar** hace lo mismo en el caso «solo la web». **Quitar las
   redirecciones** las borra (recomendado: no antes de 12 meses).
-- **Webhooks y «Servir también»**: un servicio con indicios de recibir webhooks
-  —por sus variables (propias, de compilación y las esperadas del
-  `.env.example`): `TELEGRAM_*`/`TG_*` (Telegram), `DISCORD_*`, `SLACK_*`,
-  `WHATSAPP_*`, `TWILIO_*`, `STRIPE_*` (con o sin prefijo público), y
-  `BOT_TOKEN`, `*_BOT_TOKEN` o cualquier variable con `WEBHOOK` en el nombre
-  (webhook genérico); o por sus dependencias (`needs.bots`, §5.5: `telegraf`,
-  `grammy`, `node-telegram-bot-api`, `python-telegram-bot`, `aiogram`,
-  `discord.js`, `discord.py`, `discordgo`, `@slack/bolt`, `slack-bolt`, las SDK
-  de Twilio y de Stripe…; en npm, solo las de producción; en Python, los
-  nombres se comparan normalizados según PEP 503 y se leen también las
-  dependencias de Poetry de `[tool.poetry.dependencies]` y del grupo `main`,
-  no las de desarrollo)— sale en `webhooks`
-  del plan y de la vista si algún nombre que **redirige** al pasar le llega:
-  uno de los suyos, o uno del cambio que aparece en su entorno resuelto (un bot
-  sin dominio con `WEBHOOK_URL=${{api.PUBLIC_URL}}/tg` recibe en el nombre de
-  `api`). Cada entrada (`WebhookEnRiesgo`) lleva el servicio, los proveedores,
+- Webhooks y «Servir también»: un servicio con indicios de recibir webhooks
+  sale en `webhooks` del plan y de la vista si algún nombre que **redirige** al
+  pasar le llega: uno de los suyos, o uno del cambio que aparece en su entorno
+  resuelto (un bot sin dominio con `WEBHOOK_URL=${{api.PUBLIC_URL}}/tg` recibe
+  en el nombre de `api`). Los indicios salen de sus variables (propias, de
+  compilación y las esperadas del `.env.example`): `TELEGRAM_*`/`TG_*`
+  (Telegram), `DISCORD_*`, `SLACK_*`, `WHATSAPP_*`, `TWILIO_*`, `STRIPE_*` (con
+  o sin prefijo público), y `BOT_TOKEN`, `*_BOT_TOKEN` o cualquier variable con
+  `WEBHOOK` en el nombre (webhook genérico); o de sus dependencias
+  (`needs.bots`, §5.5: `telegraf`, `grammy`, `node-telegram-bot-api`,
+  `python-telegram-bot`, `aiogram`, `discord.js`, `discord.py`, `discordgo`,
+  `@slack/bolt`, `slack-bolt`, las SDK de Twilio y de Stripe…; en npm, solo las
+  de producción; en Python, los nombres se comparan normalizados según PEP 503
+  y se leen también las dependencias de Poetry de `[tool.poetry.dependencies]`
+  y del grupo `main`, no las de desarrollo). Cada entrada (`WebhookEnRiesgo`) lleva el servicio, los proveedores,
   las evidencias («TELEGRAM_BOT_TOKEN», «package.json: telegraf») y los
   nombres (`hosts[{serviceId, from, to}]`). El aviso dice que el servicio
   «puede recibir» webhooks en esos nombres (usar la biblioteca o tener el token
   no dice que los reciba: puede solo enviar notificaciones de Telegram, SMS de
   Twilio o cobrar con Stripe Checkout sin webhooks), que Telegram y Stripe no
   siguen redirecciones (un webhook registrado con la URL anterior deja de
-  recibir al pasar) y, del resto, que «puede dejar de recibir»; la salida es
-  volver a registrarlo con la URL nueva después de pasar o **«Servir también»**
+  recibir al pasar) y, del resto, que «puede dejar de recibir»; la solución es
+  volver a registrarlo con la URL nueva después de pasar o «Servir también»
   el nombre anterior (modo `servir`: se sigue sirviendo, sin redirigir). Con
   Stripe añade que el endpoint nuevo tiene otro secreto de firma
   (`STRIPE_WEBHOOK_SECRET`), y entonces el aviso general de Stripe de
@@ -2375,7 +2377,7 @@ Fases: **Qué cambia → Preparar → En transición → Terminado**
   variables hasta su siguiente despliegue. «Servir también» está disponible en la vista previa (vuelve a pedir
   el plan con esos nombres en `servir`), con el cambio preparado (`preparando` o
   `lista`, en los dos sentidos) y **también después de pasar** (`pasada`, solo
-  de redirigir a servir; la vista solo enseña entonces los nombres que siguen
+  de redirigir a servir; la vista solo muestra entonces los nombres que siguen
   redirigiendo): en una transacción, el nombre anterior se añade al final de
   los dominios del servicio, se borra su redirección, se prepublica (con el DNS
   dado por bueno: ya apuntaba aquí) para que nadie lo deje sin servir mientras
@@ -2387,21 +2389,21 @@ Fases: **Qué cambia → Preparar → En transición → Terminado**
   rechaza con 409 `host_principal` (cambiaría su `PUBLIC_URL`, que ya es la
   nueva). Auditoría `domain_migration_host_mode` («<nombre>: redirigir →
   servir»).
-- **Servicios que usan la dirección de otro**: un servicio que no cambia de
+- Servicios que usan la dirección de otro: un servicio que no cambia de
   nombre pero referencia uno que sí (`${{api.PUBLIC_URL}}`,
   `${{web.PUBLIC_DOMAIN}}`…) se vuelve a desplegar al pasar y al volver, con
   motivo `referencias` (««bot» se vuelve a desplegar porque usa la dirección de
   un servicio que cambia de nombre.»). El plan lo predice resolviendo su entorno
   con los dominios de después (`resolveServiceEnv(s, { dominios })`).
-- **Usuarios de correo que Skyway no gestiona**: el usuario para entrar se
+- Usuarios de correo que Skyway no gestiona: el usuario para entrar se
   reconoce también con un prefijo propio (`mailRoleLoose`: `TG_SMTP_LOGIN`,
   `BOT_SMTP_USER`…), dentro de una URL SMTP (el usuario, decodificado:
   `smtp://bot%40dominio.es:…@…`) y en las variables a las que apunta un usuario
   SMTP (`SMTP_USER=${{shared.MAIL_LOGIN_COMUN}}`, `${{mailer.SMTP_USER}}`,
   siguiendo hasta 5 referencias encadenadas): son usuario, no cambian al pasar
   (salen como nota «usuario para entrar») y se ponen al día al actualizar el
-  buzón o en la baja. Los usos se buscan en el **entorno resuelto** de cada
-  servicio, con el nombre de la variable del servicio. En `pasada` y `dando_de_baja`, la vista enseña
+  buzón o en la baja. Los usos se buscan en el entorno resuelto de cada
+  servicio, con el nombre de la variable del servicio. En `pasada` y `dando_de_baja`, la vista muestra
   en `usuariosSinGestionar` (por buzón del cambio: `mailboxId`, `email`,
   `login`, `pendiente` y `usos`) las variables del proyecto, de servicio o
   compartidas, cuyo usuario es la dirección anterior o la nueva del buzón y que
@@ -2411,7 +2413,7 @@ Fases: **Qué cambia → Preparar → En transición → Terminado**
   variable, el usuario y su estado: `cambiara` (entra hoy y dejará de entrar al
   actualizar el buzón o en la baja) o `no_entra` (ya no es el usuario del
   buzón). El asistente los agrupa en «Servicios que envían con un usuario que
-  cambia» con **«Actualizar y desplegar»** por buzón, que es «Actualizar ahora»
+  cambia» con «Actualizar y desplegar» por buzón, que es «Actualizar ahora»
   (`…/login-update`): además de las credenciales `skyway:*`, reescribe esas
   variables con el usuario nuevo (en una URL, codificado; lo que escribió
   Skyway conserva su origen) y despliega con la imagen en marcha los servicios
@@ -2426,11 +2428,11 @@ Fases: **Qué cambia → Preparar → En transición → Terminado**
   volver a desplegar»). La baja y cancelar tras un «Volver»
   hacen lo mismo con todos los buzones con credenciales `skyway:*` **o** con
   usos sin gestionar.
-- **Contraseñas de aplicación creadas a mano**: con un Mailway que lo informa,
+- Contraseñas de aplicación creadas a mano: con un Mailway que lo informa,
   cada buzón del plan y de la vista trae `appsManuales` (las contraseñas de
   aplicación activas que no son `skyway:*`; un Mailway anterior no lo manda y
   no se avisa; Mailway ya descarta las revocadas y las invalidadas). Si un
-  buzón pendiente las tiene, la vista lo enseña en `appsManuales`
+  buzón pendiente las tiene, la vista lo muestra en `appsManuales`
   (`{mailboxId, email, apps, usadoEnProyecto}`) como aviso informativo: las
   aplicaciones de fuera de Skyway que las usan tendrán que entrar con la
   dirección nueva tras actualizar el buzón o tras la baja. Sale también si
@@ -2441,7 +2443,7 @@ Fases: **Qué cambia → Preparar → En transición → Terminado**
   del asistente lo dice en la lista de buzones («Contraseñas de aplicación
   creadas a mano (…): tendrán que entrar con la dirección nueva»), además del
   aviso general de Mailway.
-- **Baja y «Actualizar ahora» sin servicios que dejen de enviar**: el orden se
+- Baja y «Actualizar ahora» sin servicios que dejen de enviar: el orden se
   mantiene (usuario en Mailway → variables → despliegue con la imagen en
   marcha). Desplegar antes con el usuario nuevo solo sería seguro con un único
   servicio por buzón y con Mailway respondiendo: con dos servicios, si uno
@@ -2469,7 +2471,7 @@ Fases: **Qué cambia → Preparar → En transición → Terminado**
   alerta salta sin volver a desplegar); si no queda ningún despliegue en
   curso, la alerta `mail_login_deploy_failed` salta al momento, con el texto
   «no ha terminado bien tras un reinicio de Skyway».
-- **Servicios**: el estado de cada despliegue del cambio es el real
+- Servicios: el estado de cada despliegue del cambio es el real
   (`estadoServicio`): un despliegue posterior correcto del servicio (manual, o
   el reintento automático del arranque) resuelve uno fallido. Cancelar,
   terminar y dar de baja exigen todos desplegados (409
@@ -2477,11 +2479,11 @@ Fases: **Qué cambia → Preparar → En transición → Terminado**
   reutiliza la imagen en marcha si el despliegue fallido también lo hacía (el
   reintento automático tras un reinicio, también). Un servicio eliminado no
   bloquea: sus despliegues se borran con él y ninguno resolvería su error.
-- **El proyecto y su correo**: con un cambio abierto que incluye el correo, ni
+- El proyecto y su correo: con un cambio abierto que incluye el correo, ni
   se elimina el proyecto ni se desactiva su correo (409 `migration_open`): el
   cambio de Mailway (origen `skyway`) quedaría abierto sin que nadie pudiera
   cerrarlo desde su panel.
-- **Correo de la cuenta**: los proyectos de una cuenta comparten su cliente de
+- Correo de la cuenta: los proyectos de una cuenta comparten su cliente de
   Mailway, así que el dominio de correo y sus buzones son de toda la cuenta y
   el cambio de Mailway los muda todos; el asistente, en cambio, solo actualiza
   y despliega los servicios de su proyecto. Mientras otro proyecto vinculado al
@@ -2513,8 +2515,8 @@ Fases: **Qué cambia → Preparar → En transición → Terminado**
 ## 7. Referencia de la API REST
 
 Convenciones: base `/api`. Autenticación por **cookie** de sesión o **`Authorization: Bearer sky_…`**.
-Niveles: **público** · **auth** (sesión o token) · **session** (solo cookie) ·
-**admin** (rol admin) · **+access** (además, acceso al workspace del recurso).
+Niveles: **público**; **auth** (sesión o token); **session** (solo cookie);
+**admin** (rol admin); **+access** (además, acceso al workspace del recurso).
 Los cuerpos son JSON salvo indicación; la subida de archivos es binaria.
 
 ### 7.1 Autenticación y cuenta
@@ -2556,7 +2558,7 @@ Niveles: **manage** = admin o propietario del workspace del recurso; **admin** =
 | POST | `/workspaces` | admin | crea una cuenta (`{name, planId?, billingEmail?, billingDay?}`) y, opcionalmente, con la cuota y los módulos a medida desde el alta (`cpuCores`, `memoryMb`, `diskMb`, `maxProjects`, `maxServices`, `maxMembers`, `modules`, con los rangos del PATCH): es como se aplica la propuesta de la calculadora. Un plan archivado no se contrata (400), aquí ni en el PATCH |
 | POST | `/necesidades/calcular` | admin | calculadora de necesidades: con lo que va a ejecutar el cliente (`{webs, apps, workers, wordpress, basesDatos, caches, almacenamientoGb, trafico: bajo/medio/alto, usuarios, proyectos?, dominiosPropios, correo, copias, ia?: {millonesEntrada, millonesSalida}}`) devuelve la `cuota`, los `modulos` necesarios y recomendados, el `desglose` por pieza, la `explicacion` de cada número, los `planes` (cuáles cubren y qué les falta a los demás), el `recomendado` (o `aMedida`) y el `precio` mensual con IVA y la estimación de IA. No escribe nada |
 | GET | `/workspaces/:id` | manage | cuenta + proyectos + sub-usuarios + `planHistory` (tramos de plan con su tarifa y sus fechas) |
-| PATCH | `/workspaces/:id` | admin | **live resize**: cuota, plan, concesión de módulos, estado (suspender), facturación. Cambiar de plan cierra el tramo vigente del historial y abre otro en la misma transacción. Cambiar el nombre renombra también, en segundo plano, el cliente de correo de la cuenta en Mailway (`PATCH /api/clients/:id`), si lo tiene; un fallo no deshace nada y se audita (`mailway_client_rename_failed`) |
+| PATCH | `/workspaces/:id` | admin | redimensionado en vivo: cuota, plan, concesión de módulos, estado (suspender), facturación. Cambiar de plan cierra el tramo vigente del historial y abre otro en la misma transacción. Cambiar el nombre renombra también, en segundo plano, el cliente de correo de la cuenta en Mailway (`PATCH /api/clients/:id`), si lo tiene; un fallo no deshace nada y se audita (`mailway_client_rename_failed`) |
 | DELETE | `/workspaces/:id` | admin | elimina la cuenta y sus sub-usuarios; sus proyectos quedan sin asignar. En segundo plano suelta en Mailway la referencia `skyway:workspace:<id>` de su cliente de correo, solo si todavía la lleva (el cliente y sus buzones siguen en Mailway) |
 | PATCH | `/workspaces/:id/modules` | manage | el propietario **acota** (desactiva) módulos concedidos (`{disabled}`) |
 | GET | `/workspaces/:id/usage?days=` | manage | uso agregado (núcleo·h, GB·h, picos) del periodo |
@@ -2589,8 +2591,8 @@ suscripciones y uso medido) está descrito en §7.2.2.
 
 **Rectificativas y regímenes especiales (art. 15 RD 1619/2012).** Una factura
 emitida solo se corrige emitiendo una **rectificativa** (`invoice_type =
-'rectificativa'`, serie **REC** propia): revierte la original y aplica —si se
-indican— las líneas correctas, de modo que el neto es la corrección (rectificación
+'rectificativa'`, serie **REC** propia): revierte la original y aplica, si se
+indican, las líneas correctas, de modo que el neto es la corrección (rectificación
 por diferencias); sin líneas correctas, anula la original por completo. Queda
 enlazada por `rectifies_invoice_id`, guarda el `rectify_reason` y una mención legal
 con la factura rectificada; la original permanece intacta. Los **regímenes de IVA**
@@ -2598,7 +2600,7 @@ con la factura rectificada; la original permanece intacta. Los **regímenes de I
 corresponde: exención por exportación (art. 21) o entrega intracomunitaria
 (art. 25), inversión del sujeto pasivo (art. 84), recargo de equivalencia, no
 sujeción y otras exenciones. Reservado: la estructura Verifactu (cadena de hash,
-QR, registros de alta/anulación y remisión a la AEAT — no obligatoria hasta 2027,
+QR, registros de alta/anulación y remisión a la AEAT; no obligatoria hasta 2027,
 RDL 15/2025).
 
 ### 7.2.1 Contabilidad de la empresa y facturación (nosotros como emisor)
@@ -2646,7 +2648,7 @@ tipo y los cargos se marcan como facturados.
 **Clientes según sus necesidades** (`necesidades.ts`, `ajuste.ts`,
 `estimarCiclo` en `routes/billing.ts`). Tres cálculos, todos explicables a mano:
 
-- **Calculadora** (al dar de alta o recalcular una cuenta). Cada pieza reserva
+- Calculadora (al dar de alta o recalcular una cuenta). Cada pieza reserva
   una cantidad fija: web estática 0,1 núcleos, 128 MB y 512 MB de disco;
   aplicación o API 0,5, 512 MB y 1 GB; bot o proceso 0,25, 256 MB y 512 MB;
   WordPress (aplicación y MySQL, dos servicios) 1, 1 GB y 7 GB; base de datos
@@ -2661,21 +2663,23 @@ tipo y los cargos se marcan como facturados.
   no tiene precio en el catálogo y se dice). El precio suma la cuota del plan con
   su descuento y la IA estimada con los productos del catálogo de los medidores
   `ai_tokens_in`/`ai_tokens_out`, más el IVA del perfil del emisor.
-- **Factura estimada del periodo**: lo fijo (plan, suscripciones, cargos) es lo
+- Factura estimada del periodo: lo fijo (plan, suscripciones, cargos) es lo
   que se facturará por el periodo; el consumo es lo medido hasta ahora y, en la
   previsión, ese ritmo extrapolado al cierre (regla de tres sobre el tiempo
   transcurrido, como mínimo una hora). Cada línea lleva su explicación.
-- **Ajuste según uso**: por hora se suma el consumo de todos los servicios de
+- Ajuste según uso: por hora se suma el consumo de todos los servicios de
   la cuenta (el pico suma los máximos de cada servicio: cota por arriba). Una
   dimensión va **justa** si el pico o lo que reservan sus servicios llega al
   85 % de la cuota, y **holgada** si los dos quedan por debajo del 30 %. Con
-  menos de 72 horas de datos no se opina del uso real. Veredicto: ampliar si
-  algo va justo, reducir si CPU y memoria van holgadas, bien en otro caso. La
+  menos de 72 horas de datos no se valora el uso real. Veredicto: ampliar si
+  algo va justo, reducir si CPU y memoria van holgadas, bien en otro caso; la
+  lista de cuentas lo marca con «Cerca de la cuota» (ampliar) o «Muy por debajo
+  de la cuota» (reducir). La
   sugerencia de plan cubre el pico con un 25 % de margen, lo que ya reservan sus
   servicios, sus proyectos, servicios y personas y sus módulos imprescindibles.
 
-### 7.2.3 Gateway de IA (Gemini) — proxy con medición por cliente
-Skyway actúa de **proxy multiplexado** ante Gemini: guarda una clave de proyecto
+### 7.2.3 Gateway de IA (Gemini): proxy con medición por cliente
+Skyway hace de proxy multiplexado ante Gemini: guarda una clave de proyecto
 del operador (en `settings`, nunca expuesta) y emite una clave `skai_…` por cuenta
 que abre **solo** el proxy (jamás el panel). Tras cada respuesta lee `usageMetadata`
 y registra el consumo (`ai_tokens_in`/`ai_tokens_cache_in`/`ai_tokens_out`/`ai_requests`),
@@ -2684,7 +2688,7 @@ inmediato y reversible: se hace sobre la clave de Skyway, sin tocar Google.
 
 | Método | Ruta | Nivel | Descripción |
 | --- | --- | --- | --- |
-| POST | `/gw/v1beta/models/<modelo>:generateContent` | clave `skai_` (auth propia) | proxya a Gemini con la clave del operador; valida modelo (allowlist fail-closed), mide `usageMetadata` y registra el uso |
+| POST | `/gw/v1beta/models/<modelo>:generateContent` | clave `skai_` (auth propia) | reenvía a Gemini con la clave del operador; valida modelo (allowlist fail-closed), mide `usageMetadata` y registra el uso |
 | POST | `/gw/v1beta/models/<modelo>:streamGenerateContent` | clave `skai_` | igual, en **streaming SSE** (`?alt=sse` reenviado byte a byte); mide el último `usageMetadata` al cerrar |
 | POST | `/gw/v1beta/openai/chat/completions` | clave `skai_` | API **compatible con OpenAI** (streaming y no-streaming); el `usage` se mapea a la medición existente |
 | GET | `/gw/v1beta/models` | clave `skai_` | modelos permitidos para esa clave |
@@ -2703,8 +2707,8 @@ inmediato y reversible: se hace sobre la clave de Skyway, sin tocar Google.
 **Automatización (scheduler, bucle de 10 min → `billingauto.ts`, ajustes en
 `billingsettings.ts`).** Si `autoGenerate` está activo (por defecto), en el día de
 facturación de cada cuenta se **genera el borrador** del ciclo completo anterior
-(idempotente por `(workspace, period_start)`). Por defecto **no se emite** —la emisión
-es un acto legal irreversible y la confirma un humano—; si el operador activa
+(idempotente por `(workspace, period_start)`). Por defecto **no se emite** (la emisión
+es un acto legal irreversible y la confirma una persona); si el operador activa
 `autoIssue` (opt-in, off por defecto) el borrador se **emite** solo (número de serie +
 bloqueo) y se avisa por alerta. Todo es configurable desde Contabilidad →
 «Automatización de facturación». Después se evalúa la **morosidad**: una factura
@@ -2720,7 +2724,7 @@ alertas por cuenta reutilizan `alerts` (con `workspace_id`).
 separada (`requireProxyKey`, en un hook `onRequest` **antes** de leer el cuerpo,
 nunca `requireAuth`) y un prefijo que **no** empieza por `sky_`, de modo que no
 puede alcanzar el panel ni el `docker.sock` del host; se valida en cada petición
-(sin caché → suspender surte efecto al instante). La clave de Gemini del operador
+(sin caché → suspender surte efecto de inmediato). La clave de Gemini del operador
 nunca se registra ni se reenvía, y las cabeceras de Google no se propagan al
 cliente. La URL upstream se construye en servidor a partir del modelo validado (no
 se refleja el path del cliente → anti-SSRF).
@@ -2743,7 +2747,7 @@ el flujo. La `usage` de OpenAI se traduce a un `usageMetadata` sintético
 (`prompt_tokens`→entrada, `cached_tokens`→cache, `completion_tokens`→salida).
 
 **Precios de IA por cliente.** En la ficha del cliente, el panel «Precios de IA de
-este cliente» da de alta en un clic las suscripciones a los productos de IA del
+este cliente» da de alta con un botón las suscripciones a los productos de IA del
 catálogo (al precio global) y permite fijar un **precio propio por medidor**. Se
 apoya en el override `unit_cents` de la suscripción (vacío = precio global del
 catálogo; restablecer lo vuelve a vaciar). Un precio propio queda excluido del
@@ -2762,28 +2766,28 @@ trae de la tarifa vigente de Google **una vez al día** (tic del `scheduler`, o
 «Actualizar ahora» en Contabilidad) y recalcula el PVP sugerido con el margen que ya
 tuviera cada modelo. Detalles del pase:
 
-- **Fuentes, por orden**: la que configure el operador (`ai.prices.url`, un JSON
+- Fuentes, por orden: la que configure el operador (`ai.prices.url`, un JSON
   `{modelo: {in, cache, out}}` en USD/Mtok), la **página oficial** de precios y el
-  **catálogo interno** con fecha (red de seguridad sin conexión). El catálogo solo
-  rellena huecos de una lectura parcial; nunca la pisa. De la página se toma la
+  **catálogo interno** con fecha (respaldo sin conexión). El catálogo solo
+  rellena huecos de una lectura parcial; nunca la sobrescribe. De la página se toma la
   tarifa *estándar* (no batch) y, en los precios por tramo, la del contexto corto.
-- **Nunca inventa un precio**: el modelo sin tarifa en ninguna fuente se deja como
+- Nunca inventa un precio: el modelo sin tarifa en ninguna fuente se deja como
   esté y se reporta en `missing` (p. ej. un modelo permitido que Google no tarifa
   por token). Una lectura de la página con menos de tres modelos se descarta entera.
-- **Moneda**: Google tarifa en USD y el coste se guarda en `ai.prices.currency`
+- Moneda: Google tarifa en USD y el coste se guarda en `ai.prices.currency`
   (EUR por defecto) usando la referencia del BCE, cacheada en `ai.prices.fx`. Sin
   cambio fiable la sincronización **falla con aviso** en vez de guardar dólares como
   si fueran euros; el operador puede fijar el cambio a mano. Cambiar de moneda
   descarta el cambio guardado.
-- **El margen es del operador**: se conserva intacto en cada pase y solo se estrena
+- El margen es del operador: se conserva intacto en cada pase y solo se estrena
   (`ai.prices.defaultMarginPct`) en un modelo que aparece por primera vez.
-- **Manual manda**: editar el coste de un modelo marca su fila `manual` y la
+- Manual manda: editar el coste de un modelo marca su fila `manual` y la
   sincronización deja de tocarla (borrarla la devuelve al automático). Cambiar solo
   el margen la mantiene en `auto`.
-- **Altas de Google**: se listan los modelos que la clave del operador ya puede usar
+- Altas de Google: se listan los modelos que la clave del operador ya puede usar
   y tienen tarifa conocida, pero **no** se permiten solos salvo que se active
-  `ai.prices.autoAllow` (fail-closed: permitir un modelo sin tarifa sería tarifar a
-  ciegas). Cada pase queda en auditoría (`ai_prices_synced`).
+  `ai.prices.autoAllow` (fail-closed: permitir un modelo sin tarifa sería tarifar
+  sin datos). Cada pase queda en auditoría (`ai_prices_synced`).
 
 **Descuento comercial por plan y por cuenta.** Los planes llevan un `discount_pct`
 que rebaja las facturas de todas sus cuentas; cada cuenta puede fijar su propio
@@ -2851,7 +2855,7 @@ devuelve, y solo se usa para listar repos y clonar. Todo queda auditado
 | --- | --- | --- | --- |
 | GET | `/templates` | auth | plantillas de BBDD disponibles, con sus variables de conexión (`conn`) |
 | GET | `/stacks` | auth | catálogo de pilas de aplicaciones (§5.1) |
-| POST | `/projects/:projectId/stacks` | +access | crea una pila entera: `{stack, prefix?, domain?}` → `{stack, prefix, publicUrl, services[], dns?}`; atómica (409 si choca un nombre); `domain` como en crear servicio (409 si ya lo usa otro servicio o está reservado), con su pareja con o sin www (§5.5) y la pila configurada con el principal (`publicUrl`); `services[].config` sin `webhookSecret`. `dns`: DNS automático del dominio (§7.13, solo admin con token) |
+| POST | `/projects/:projectId/stacks` | +access | crea una pila entera: `{stack, prefix?, domain?}` → `{stack, prefix, publicUrl, services[], dns?}`; atómica (409 si un nombre entra en conflicto); `domain` como en crear servicio (409 si ya lo usa otro servicio o está reservado), con su pareja con o sin www (§5.5) y la pila configurada con el principal (`publicUrl`); `services[].config` sin `webhookSecret`. `dns`: DNS automático del dominio (§7.13, solo admin con token) |
 | POST | `/railway-templates/preview` | auth | vista previa de una plantilla pública de Railway: `{template, prefix?}` → `{plan}` (no crea nada); 20 por minuto y usuario, después 429 |
 | POST | `/projects/:projectId/railway-templates` | +access | instala la plantilla en el proyecto: `{template, prefix?, domain?}` (§5.2); mismas garantías que las pilas, también `dns?` |
 | POST | `/projects/:projectId/services` | +access | crea servicio (git/database/image, o `static`: una web estática subida a Skyway, §5.8 y §7.15, con `{name, domains?, spa?, cleanUrls?, deploy?, autoDomain?}`; `deploy: false` la crea sin desplegar y responde `deployment: null`, y `autoDomain: true` sin `domains` le da `<slug>.<dominio raíz>`); cada dominio debe ser un nombre de host válido (RFC 1123, se guarda en minúsculas y en el orden del dominio principal, §5.5), aquí y en el PATCH; se admiten acentos y «ñ» (se guardan en ASCII, *punycode*: `panadería.es` → `xn--panadera-i2a.es`, como en Mailway) y la URL pegada (se quitan esquema, ruta, puerto y punto final); cada dominio registrable o con www se guarda con su pareja con o sin www salvo los de `dominiosSinPareja` (opcional, máx. 200; la pareja que no se puede asignar se omite sin error, §5.5), y **no puede estar asignado a otro servicio** ni ser el del panel (`SKYWAY_DOMAIN`); fuera del proyecto de Mailway y salvo para el admin, tampoco uno de Mailway (su URL pública, panel, webmail, servidor de correo, los de las rutas de Traefik de sus contenedores, los que fueron suyos y el administrador no ha liberado, un dominio que publica en Traefik o un nombre de marca blanca de cualquier cliente, también esperando DNS) → 409 (`domainguard.ts`); en `git`, `env` opcional: variables con las que nace, antes del primer despliegue (§5.5), y `plan: {skip?, expect?, confirmMailboxAccess?}` opcional: aplica el plan de integraciones del repositorio antes del primer despliegue (§5.7; `skip` ⊂ `postgres`, `redis`, `mysql`, `mongo`, `minio`, `mail`, `empty`, validado antes de crear nada; `expect` es la huella del plan de `github/needs`: sin ella, o si el repositorio ya pide otra cosa, lo privilegiado queda pendiente) y la respuesta añade `plan: {result, plan, error}`. Para un administrador con el token de Cloudflare configurado, la respuesta añade `dns` con el resultado del DNS automático de cada dominio (§7.13). El nombre (aquí y en el PATCH, como el del proyecto) no admite saltos de línea ni caracteres de control → 400 |
@@ -2864,7 +2868,7 @@ devuelve, y solo se usa para listar repos y clonar. Todo queda auditado
 | GET | `/services/:id/shares` | +access | compartir con otros proyectos (§5.5) → `{alias, port, reference, canManage, projects: [{id, name, slug, shared}]}`: los demás proyectos de la misma empresa a los que el usuario tiene acceso |
 | PUT | `/services/:id/shares` | **manage** | `{projectIds}` deja el servicio compartido exactamente con esos proyectos → `{ok, shared, warnings}`. **manage** también sobre cada destino; 400 `invalid_project` si no existe, es el propio o es de otra empresa. Conecta o desconecta las copias en marcha (sin Docker queda para el próximo despliegue). Audita `service_shares_updated` |
 | GET | `/services/:id/integrations` | +access | plan de integraciones del servicio sin efectos (§5.7) → `{plan, pending}`; `plan` null si no es de repositorio. `plan.fingerprint` es la huella que exige aprobar; cada recurso trae `canApprove` y `confirmation` |
-| POST | `/services/:id/integrations/apply` | +access | `{skip?, expect?, confirmMailboxAccess?, redeploy?}` → `{result: {applied, pending, kept, blocked, created, errors}, plan, needsRedeploy, deploymentId}`. Lo inofensivo lo aplica cualquiera con acceso; las bases también; el correo solo **manage** (si no, `pending`). Lo privilegiado exige `expect` = `plan.fingerprint` del plan revisado (sin él, `pending`; si no coincide, **409** `{error, plan}` sin aplicar nada); reutilizar en SMTP un buzón existente exige además `confirmMailboxAccess`. Nunca pisa variables puestas a mano. 409 si ya se está aplicando. 10/min. Audita `service_integrations_applied` (nombres, nunca valores) |
+| POST | `/services/:id/integrations/apply` | +access | `{skip?, expect?, confirmMailboxAccess?, redeploy?}` → `{result: {applied, pending, kept, blocked, created, errors}, plan, needsRedeploy, deploymentId}`. Lo inofensivo lo aplica cualquiera con acceso; las bases también; el correo solo **manage** (si no, `pending`). Lo privilegiado exige `expect` = `plan.fingerprint` del plan revisado (sin él, `pending`; si no coincide, **409** `{error, plan}` sin aplicar nada); reutilizar en SMTP un buzón existente exige además `confirmMailboxAccess`. Nunca sobrescribe variables definidas manualmente. 409 si ya se está aplicando. 10/min. Audita `service_integrations_applied` (nombres, nunca valores) |
 | PUT | `/services/:id/env` | +access | reemplaza variables del servicio (la lista entera) |
 | PATCH | `/services/:id/env` | +access | aplica solo los cambios `{set, unset}` sobre las variables actuales: lo que otro haya escrito entretanto (importación del `.env`, secretos del manifiesto, credenciales de Correo) se conserva. 400 `invalid_key` con un nombre no válido; responde `{vars, needsRedeploy}` |
 | POST | `/services/:id/env/import-repo` | +access | importa el `.env`/`.env.example` del repositorio de GitHub sin clonar: `{apply?: boolean}`; sin `apply` es vista previa (`report.imported[].value` relleno, nada se escribe); con `apply: true` crea las variables válidas, persiste el informe sin valores en `config.envImport` y devuelve `needsRedeploy`. Solo servicios git de GitHub (400 en el resto); 10 por minuto y usuario; auditado como `service_env_imported` |
@@ -2875,37 +2879,38 @@ devuelve, y solo se usa para listar repos y clonar. Todo queda auditado
 | GET | `/services/:id/deployments` | +access | historial (25); en los servicios git, cada despliegue correcto lleva `imageAvailable` (si su imagen sigue en el servidor; ausente si Docker no responde) |
 | GET | `/deployments/:id` | +access | detalle (incluye logs) |
 | POST | `/deployments/:id/cancel` | +access | cancela uno en curso |
-| POST | `/deployments/:id/rollback` | +access | redespliega una imagen anterior (solo git); 409 `image_purged` (con `commit`) si la imagen ya no está en el servidor, sin crear despliegue ni alerta |
+| POST | `/deployments/:id/rollback` | +access | vuelve a desplegar una imagen anterior (solo git); 409 `image_purged` (con `commit`) si la imagen ya no está en el servidor, sin crear despliegue ni alerta |
 | GET | `/deployments/:id/logs/stream` | +access | **SSE** de build/deploy |
 | GET | `/deployments/:id/logs` | +access | registro de compilación y despliegue (`buildLogs`) y salida de la aplicación (`runtimeLogs`: del contenedor de esa versión si sigue vivo, si no la archivada). Con `?runtime=0` solo el de compilación y despliegue, sin consultar a Docker: es lo que pide la lista de despliegues |
 | GET | `/deployments/:id/logs/download` | +access | registro completo del despliegue (compilación, despliegue y aplicación) como adjunto de texto |
 | GET | `/deployments/:id/diagnostico` | +access | solo fallidos (400 `not_failed`). `{diagnostico: {id, title, cause, fix, evidence?, arreglos: [{id, titulo, cambios}]}, ia: {disponible, modelo, explicacion}}`. El diagnóstico se recalcula con las reglas actuales sobre el registro guardado y los arreglos con la configuración actual del servicio |
-| POST | `/deployments/:id/arreglos` | +access | `{ids: string[] (1-10), desplegar?: boolean = true}` → `{aplicados, noDisponibles, deployment}`. Cada arreglo se recalcula en el servidor: los que ya no hacen falta van a `noDisponibles` sin tocar nada; si no se aplica ninguno, **409** `nothing_to_apply`. Las variables solo se añaden si faltan (nunca se pisan). Con `desplegar`, 202 y un despliegue nuevo. Audita `service_fix_applied` (títulos, nunca valores) |
+| POST | `/deployments/:id/arreglos` | +access | `{ids: string[] (1-10), desplegar?: boolean = true}` → `{aplicados, noDisponibles, deployment}`. Cada arreglo se recalcula en el servidor: los que ya no hacen falta van a `noDisponibles` sin tocar nada; si no se aplica ninguno, **409** `nothing_to_apply`. Las variables solo se añaden si faltan (nunca se sobrescriben). Con `desplegar`, 202 y un despliegue nuevo. Audita `service_fix_applied` (títulos, nunca valores) |
 | POST | `/deployments/:id/explicacion-ia` | +access | `{rehacer?: boolean}` → `{explicacion: {resumen, causa, pasos, modelo, creada}}`. Envía a Gemini (clave del operador, modelo `ai.explainModel`, por defecto `gemini-4-hydrogen`) el error, el diagnóstico, nombres de variables y un extracto del registro con los valores de las variables y lo que parece un secreto tachados. Se guarda en `deployments.ai_explanation`: sin `rehacer` devuelve la guardada sin otra llamada. 409 `ai_unavailable` sin clave o desactivada; 502 `ai_failed` con mensaje legible. 10 cada 10 min por usuario. Audita `deployment_ai_explained` |
 | GET | `/projects/:id/deploys/stream` | +access | **SSE** del feed de despliegues del proyecto (evento `snapshot` + un `deploy` por cambio de fase). Independiente: pensado para agentes y automatizaciones que solo quieren los despliegues |
-| GET | `/services/:id/logs/stream` | +access | **SSE** de logs de ejecución de todas las réplicas (cada línea con su cursor de tiempo, que viaja también como `id` del evento; las réplicas 2..n llevan prefijo `[rN]`). Si el contenedor se sustituye o se para, avisa (`notice`) y se vuelve a enganchar solo. Al reconectar, `Last-Event-ID` reanuda desde ese cursor |
-| GET | `/services/:id/logs/tail` | +access | páginado hacia atrás: solo líneas **estrictamente** anteriores a un cursor (`?limit=&before=`) para cargar historial al subir. Docker filtra por segundos enteros: se pide de más y se recorta, y `hasMore` dice si queda historial |
-| GET | `/services/:id/logs/download` | +access | descarga íntegra del log del contenedor como adjunto de texto (`?timestamps=1` para incluir sellos) |
+| GET | `/services/:id/logs/stream` | +access | **SSE** del registro de ejecución de todas las réplicas (cada línea con su cursor de tiempo, que viaja también como `id` del evento; las réplicas 2..n llevan prefijo `[rN]`). Si el contenedor se sustituye o se para, avisa (`notice`) y se vuelve a conectar solo. Al reconectar, `Last-Event-ID` reanuda desde ese cursor |
+| GET | `/services/:id/logs/tail` | +access | paginado hacia atrás: solo líneas **estrictamente** anteriores a un cursor (`?limit=&before=`) para cargar historial al desplazarse hacia arriba. Docker filtra por segundos enteros: se pide de más y se recorta, y `hasMore` dice si queda historial |
+| GET | `/services/:id/logs/download` | +access | descarga íntegra del registro del contenedor como adjunto de texto (`?timestamps=1` para incluir sellos) |
 | GET | `/projects/:id/metrics/stream` | +access | **SSE** de métricas en vivo del proyecto: `metrics` cada 2,5 s y, por la misma conexión, los despliegues (`deploys` al conectar + un `deploy` por cambio de fase). El panel abre solo esta, no las dos |
 | GET | `/services/:id/metrics/history` | +access | histórico de consumo del servicio (`?hours=`): CPU/RAM (media y pico), red y disco |
 
-**Consola de logs** (`web/src/components/LogViewer.tsx`, la misma en Logs,
-Despliegues y la copia de datos). La lista de Despliegues enseña solo
+**Consola del registro** (`web/src/components/LogViewer.tsx`, la misma en Logs,
+Despliegues y la copia de datos). La lista de Despliegues muestra solo
 compilación y despliegue; la salida de la aplicación está en Logs («Aplicación»)
 y se llega desde cada versión con «Ver la salida de la aplicación de esta
 versión».
 
-- **Fecha y hora** en cada línea (`12 oct 14:03:22`, hora local), o solo la
+- Fecha y hora en cada línea (`12 oct 14:03:22`, hora local), o solo la
   hora, UTC o tiempo transcurrido. Tocar una línea abre su detalle: fecha
   completa, ISO en UTC, JSON legible si la línea lo es, «Copiar línea» y, con
   filtros, «Ver en contexto» (quita los filtros y salta a esa línea).
-- **Búsqueda** sin distinguir mayúsculas: palabras (todas), `"frase exacta"`,
+- Búsqueda sin distinguir mayúsculas: palabras (todas), `"frase exacta"`,
   `-excluir`, `a OR b`, `/expresión regular/` y `level:error` / `level:warn`;
   más los botones Todo / Errores / Avisos. El nivel sale del propio log cuando
   lo declara (JSON, `level=`, etiqueta `ERROR`/`[warn]`, escala de pino) y, si
   no, de palabras completas (`TypeError`, `Traceback`, `✖`, `⚠`…).
-- **En vivo**: al subir a leer, o con «En vivo» → pausa, la vista se congela y
-  las líneas nuevas se cuentan en «Reanudar +N» sin mover lo que se lee. Las
+- En vivo: al desplazarse hacia arriba, o con «En vivo» → pausa, la vista se
+  congela y las líneas nuevas se cuentan en «Reanudar +N» sin mover lo que se
+  lee; «Reanudar» vuelve a las últimas líneas. Las
   líneas de los streams se pintan por tandas de 60 ms (`web/src/logbatch.ts`).
 - La vista (fecha, ajuste de línea, numeración) se recuerda en el navegador; en
   el móvil la numeración arranca apagada.
@@ -2917,14 +2922,14 @@ versión».
 | POST | `/services/:id/data-migration/test` | manage | comprueba que el origen responde (`{sourceUrl}`, máximo 2048 caracteres) |
 | POST | `/services/:id/data-migration` | manage | lanza la copia (`{sourceUrl}`, máximo 2048 caracteres); el destino se sobrescribe |
 | POST | `/services/:id/data-migration/cancel` | manage | corta la copia en marcha |
-| GET | `/services/:id/data-migration/stream` | manage | **SSE** del log de la copia |
+| GET | `/services/:id/data-migration/stream` | manage | **SSE** del registro de la copia |
 
 ### 7.6 Consola de base de datos
 La tienen las bases que crea Skyway (postgres, mysql, mongo, redis) y, además,
-los servicios de tipo imagen que **son** un PostgreSQL —el `db` de la pila
-Supabase, un `postgres:16` suelto, una plantilla de Railway—, reconocidos por el
+los servicios de tipo imagen que **son** un PostgreSQL (el `db` de la pila
+Supabase, un `postgres:16` suelto, una plantilla de Railway), reconocidos por el
 icono que declara la pila o por el nombre de la imagen. El detalle del servicio
-(`GET /services/:id`) lo dice en `dbConsole`, y el panel enseña la pestaña según
+(`GET /services/:id`) lo dice en `dbConsole`, y el panel muestra la pestaña según
 eso.
 
 | Método | Ruta | Nivel | Descripción |
@@ -2986,7 +2991,7 @@ distroless), el explorador lo indica y no está disponible.
 | POST | `/alerts/read-all` | auth | marca todas como leídas |
 | POST | `/alerts/:id/resolve` | auth | resuelve una alerta accesible |
 | GET | `/monitor/overview` | auth | todos los servicios accesibles con estado/consumo |
-| GET | `/monitor/logs/search` | auth | busca texto en logs (`?q=&tail=&projectId=`); 4 contenedores a la vez y 15 s en total (`timedOut`, `truncated`); 10 por minuto y usuario, después 429 |
+| GET | `/monitor/logs/search` | auth | busca texto en el registro de los contenedores (`?q=&tail=&projectId=`); 4 contenedores a la vez y 15 s en total (`timedOut`, `truncated`); 10 por minuto y usuario, después 429 |
 | GET | `/monitor/disk` | auth | disco por servicio (+ host/Docker si admin) |
 | GET | `/monitor/host-history` | auth | histórico de carga, RAM y disco del host (`?hours=`) |
 | GET | `/websites` | auth | vista de sitios web (servicios con dominio) |
@@ -2997,7 +3002,7 @@ distroless), el explorador lo indica y no está disponible.
 | GET | `/domains/server-ip` | auth | `{ip, source, ipv6}`: IP del servidor (configurada o detectada) y la IPv6 de Ajustes (`null` si no se ha indicado) |
 | GET | `/domains/config` | auth | `{rootDomain, tls, tlsBlocked}`: lo que necesita el editor de dominios de cualquier usuario (los ajustes completos siguen siendo solo admin). `tls` es el TLS efectivo; `tlsBlocked`, que está activado en el panel pero Traefik tiene un correo que Let's Encrypt rechaza (vacío no cuenta) |
 | GET | `/projects/:id/github/needs` | +access | dependencias del repo antes de crearlo (`repo`, `branch`, `rootDir?`, `source?`, `name?`): `needs`, `suggestions`, `missing`, `mail`, `manifest`, `envFile` (§5.5) y `plan`, el plan de integraciones sin efectos (§5.7) |
-| POST | `/domains/check` | auth | verifica DNS de un dominio (`{domain, sinCache?}`) → `{check: {domain, status, resolvedIps, resolvedIpv6, expectedIp, zone, name, caa, message, viaCloudflare?, sinCache?}}`. Con `sinCache: true` (botón «Volver a comprobar» del editor) los A y AAAA se preguntan a los servidores DNS del propio dominio —sus NS, del proveedor que sea— en vez de al resolutor del servidor, que guarda la respuesta anterior lo que diga su TTL; un CNAME que sale de la zona se sigue hasta 8 saltos, y si no se puede preguntar a esos servidores (o no dan ningún A: un subdominio delegado) se comprueba como siempre, sin `sinCache` en la respuesta. Lo que dijeron se usa también en las comprobaciones normales de ese dominio durante 30 minutos, para que la repetición automática no vuelva a la IP de la caché. Entre dos comprobaciones sin caché del mismo dominio hay que esperar 60 s: antes, 429 con `Retry-After`, `code: 'espera_sin_cache'` y `retryAfter` (segundos), sin preguntar a nadie; `status`: `ok`, `wrong_ip` (el A no es el del servidor, hay **otro A además del suyo** —el del hosting anterior, que un importador de zona no sustituye— o, sin el proxy de Cloudflare, un **AAAA que no es la IPv6 del servidor**: los visitantes con IPv6 y Let's Encrypt irían allí), `cloudflare_proxy` (resuelve solo a IP del proxy de Cloudflare y no se ha podido ver a dónde lleva), `cloudflare_flexible` (con el proxy apunta aquí, pero Cloudflare entra en el bucle de redirecciones del modo SSL/TLS «Flexible»), `caa` (apunta aquí, pero el CAA más cercano —el del nombre o el de su padre más próximo que tenga— no autoriza a `letsencrypt.org`; solo con HTTPS configurado; `caa = {name, issuers}` y el mensaje da el registro exacto, `0 issue "letsencrypt.org"`; un CAA que no se pudo consultar no lo impide), `no_record` o `unknown`; `message` es siempre una sola frase. `zone`/`name`: la zona del dominio y el nombre del registro según la lista de sufijos públicos (`www.panaderia.com.es` → zona `panaderia.com.es`, nombre `www`; `@` para el propio dominio; `null` si no se sabe); el editor los usa en las instrucciones. Solo para el administrador, un nombre con el proxy se comprueba con la API de Cloudflare (solo lectura, `verificarEnCloudflare`: sigue un CNAME hasta tres saltos y el comodín más cercano) y, si apunta aquí, sale `ok` con `viaCloudflare: true` (o `cloudflare_flexible`, si con HTTPS la portada pedida a través de Cloudflare redirige a sí misma); si apunta a otro sitio, `wrong_ip`. La API manda sobre el proxy mientras el DNS público se pone al día: un nombre que aún resuelve a la IP del servidor pero ya tiene el proxy sale con `viaCloudflare: true`, y uno que aún resuelve a Cloudflare pero ya no lo tiene, `ok` sin él. Para cualquier otro no sale ninguna petición a Cloudflare ni a la web; 30 por minuto y usuario, después 429 (el editor repite sola la comprobación de los dominios pendientes por debajo de ese tope) |
+| POST | `/domains/check` | auth | verifica DNS de un dominio (`{domain, sinCache?}`) → `{check: {domain, status, resolvedIps, resolvedIpv6, expectedIp, zone, name, caa, message, viaCloudflare?, sinCache?}}`. Con `sinCache: true` (botón «Volver a comprobar» del editor) los A y AAAA se preguntan a los servidores DNS del propio dominio (sus NS, del proveedor que sea) en vez de al resolutor del servidor, que guarda la respuesta anterior lo que diga su TTL; un CNAME que sale de la zona se sigue hasta 8 saltos, y si no se puede preguntar a esos servidores (o no dan ningún A: un subdominio delegado) se comprueba como siempre, sin `sinCache` en la respuesta. Lo que dijeron se usa también en las comprobaciones normales de ese dominio durante 30 minutos, para que la repetición automática no vuelva a la IP de la caché. Entre dos comprobaciones sin caché del mismo dominio hay que esperar 60 s: antes, 429 con `Retry-After`, `code: 'espera_sin_cache'` y `retryAfter` (segundos), sin preguntar a nadie; `status`: `ok`, `wrong_ip` (el A no es el del servidor, hay **otro A además del suyo** (el del hosting anterior, que un importador de zona no sustituye) o, sin el proxy de Cloudflare, un **AAAA que no es la IPv6 del servidor**: los visitantes con IPv6 y Let's Encrypt irían allí), `cloudflare_proxy` (resuelve solo a IP del proxy de Cloudflare y no se ha podido ver a dónde lleva), `cloudflare_flexible` (con el proxy apunta aquí, pero Cloudflare entra en el bucle de redirecciones del modo SSL/TLS «Flexible»), `caa` (apunta aquí, pero el CAA más cercano (el del nombre o el de su padre más próximo que tenga) no autoriza a `letsencrypt.org`; solo con HTTPS configurado; `caa = {name, issuers}` y el mensaje da el registro exacto, `0 issue "letsencrypt.org"`; un CAA que no se pudo consultar no lo impide), `no_record` o `unknown`; `message` es siempre una sola frase. `zone`/`name`: la zona del dominio y el nombre del registro según la lista de sufijos públicos (`www.panaderia.com.es` → zona `panaderia.com.es`, nombre `www`; `@` para el propio dominio; `null` si no se sabe); el editor los usa en las instrucciones. Solo para el administrador, un nombre con el proxy se comprueba con la API de Cloudflare (solo lectura, `verificarEnCloudflare`: sigue un CNAME hasta tres saltos y el comodín más cercano) y, si apunta aquí, sale `ok` con `viaCloudflare: true` (o `cloudflare_flexible`, si con HTTPS la portada pedida a través de Cloudflare redirige a sí misma); si apunta a otro sitio, `wrong_ip`. La API manda sobre el proxy mientras el DNS público se pone al día: un nombre que aún resuelve a la IP del servidor pero ya tiene el proxy sale con `viaCloudflare: true`, y uno que aún resuelve a Cloudflare pero ya no lo tiene, `ok` sin él. Para cualquier otro no sale ninguna petición a Cloudflare ni a la web; 30 por minuto y usuario, después 429 (el editor repite sola la comprobación de los dominios pendientes por debajo de ese tope) |
 | GET | `/public/status/:token` | público | página de estado pública (cacheada) |
 | GET | `/projects/:id/status-page` | +access | config de la página de estado |
 | POST | `/projects/:id/status-page` | admin | activa/desactiva y aviso |
@@ -3016,14 +3021,14 @@ distroless), el explorador lo indica y no está disponible.
 | --- | --- | --- | --- |
 | GET | `/help/faq` | auth | `{categories, entries}`: preguntas frecuentes en español con categoría, palabras clave y enlaces internos |
 | POST | `/help/ask` | auth | `{question, serviceId?}` → `{answer, matches, issues, links}`. Determinista: busca en la FAQ (acentos y plurales normalizados) y, si la pregunta indica un fallo, revisa el servicio indicado (o el que nombre la pregunta) a fondo; sin servicio, revisa en ligero todos los accesibles. 30 por minuto y usuario; 404 si el servicio no es accesible |
-| GET | `/help/issues?serviceId=` | auth | `{issues, scanned}`: con `serviceId`, revisión profunda (incluye la cola de logs de la app); sin él, revisión ligera de hasta 60 servicios accesibles (despliegue fallido, contenedor caído o reiniciándose, referencias sin resolver, variables pendientes) |
+| GET | `/help/issues?serviceId=` | auth | `{issues, scanned}`: con `serviceId`, revisión profunda (incluye las últimas líneas del registro de la aplicación); sin él, revisión ligera de hasta 60 servicios accesibles (despliegue fallido, contenedor caído o reiniciándose, referencias sin resolver, variables pendientes) |
 
 ### 7.12 Correo (Mailway)
 Los errores de Mailway se devuelven con su mensaje: 400/404/409/429 tal cual y el
 resto como **502** (nunca 401, que la interfaz interpretaría como sesión caducada).
 Sin Mailway configurado o sin correo activado en el proyecto: **409**. Las rutas
-de proyecto exigen además el módulo `mail` en la cuenta (los administradores lo
-traspasan). «manage» = administrador o propietario de la cuenta del proyecto.
+de proyecto exigen además el módulo `mail` en la cuenta (los administradores no
+lo necesitan). «manage» = administrador o propietario de la cuenta del proyecto.
 
 | Método | Ruta | Nivel | Descripción |
 | --- | --- | --- | --- |
@@ -3035,19 +3040,19 @@ traspasan). «manage» = administrador o propietario de la cuenta del proyecto.
 | POST | `/mailway/disconnect` | admin + session | borra dirección, token, servicio, plan predeterminado y hosts, **retira las rutas de Mailway de Traefik** (y su copia guardada) y libera los nombres de marca blanca reservados. Los hosts de la instancia (y el de la URL) pasan a `previousHosts`: su DNS sigue apuntando aquí. Los vínculos de los proyectos se conservan. Audita `mailway_disconnected` |
 | GET | `/mailway/plans` | admin | `{plans, defaultPlanId}` para elegir el plan predeterminado |
 | POST | `/mailway/test` | admin | `{baseUrl?, token?, serviceId?}` opcionales (probar sin guardar) → `{ok, info:{version, brandName, mailHostname, webmailUrl, panelUrl, role, email, features}, warnings}`; avisa si el token no es de administrador. Las URLs que no son http(s) llegan como `null`. 12/min |
-| GET | `/projects/:id/mail` | auth + access | `{moduleEnabled, configured, canManage, isAdmin, accountSuspended, linked, notice?, panelUrl, features, link?, summary?, account?, suggestedDomains, renewals?}`. Recupera el vínculo si Mailway tiene un cliente con la referencia propia del proyecto (con la de su cuenta no: la comparten todos sus proyectos); si el cliente ya no existe o ya no lleva exactamente esa referencia, `notice` lo explica (sin `summary`) y se puede desactivar. `summary.apiKeys[]` incluye `senderMailboxId` y `createdBySkyway`; `summary.appPasswords[]`, `invalidatedAt` (la invalidó un cambio de motor de Mailway; `null` si no o con un Mailway anterior). `renewals` = `{[serviceId]: {status:'renewed'\|'waiting'\|'failed', reason, renewedAt, mailbox, deployment:{id, status}\|null}}`: renovaciones automáticas de las contraseñas de aplicación de sus servicios (ver «Correo (Mailway)»). Si quien la pide gestiona el proyecto, antes renueva las invalidadas de los servicios del proyecto (espera como mucho 8 s; si Mailway tarda, sigue en segundo plano) y devuelve el resumen de después; un intento fallido no se repite en esta ruta hasta pasado un minuto. `features.webmailAutomatico` = interruptor global del webmail automático de Mailway (`null` si no lo tiene) y `summary.webmail` = `{automatico, domains:[{hostname, status, detail, automatico, isPrimary, url, conflict}]}` (`null` con un Mailway sin la función; solo nombres que cuelgan de un dominio del cliente, sin identificadores de Mailway; `url` solo en servicio y sin conflicto). En un proyecto de una cuenta, `account` = `{workspaceName, shared, projects, ownClient}`: si el cliente es el de la cuenta, los otros proyectos de la cuenta que lo usan (solo los que el usuario puede ver) y, si el proyecto conserva su propio cliente porque la cuenta ya tenía otro, `ownClient.workspaceClientName`; al leerlo, el vínculo de antes pasa al cliente de la cuenta y el nombre del cliente se alinea con el de la cuenta (ver «Correo (Mailway)»). `suggestedDomains` (máx. 8): dominios registrables de los dominios de los servicios del proyecto según la lista de sufijos públicos (`api.empresa.com` → `empresa.com`; nada bajo sufijos privados como `github.io`), sin los que ya tiene el cliente, el origen de un cambio de dominio con correo que no esté cancelado (§6.1) ni los de la plataforma (registrables de `SKYWAY_DOMAIN`, del `rootDomain` y de los hosts de Mailway); `[]` sin módulo, sin Mailway o con `notice` |
+| GET | `/projects/:id/mail` | auth + access | `{moduleEnabled, configured, canManage, isAdmin, accountSuspended, linked, notice?, panelUrl, features, link?, summary?, account?, suggestedDomains, renewals?}`. Recupera el vínculo si Mailway tiene un cliente con la referencia propia del proyecto (con la de su cuenta no: la comparten todos sus proyectos); si el cliente ya no existe o ya no lleva exactamente esa referencia, `notice` lo explica (sin `summary`) y se puede desactivar. `summary.apiKeys[]` incluye `senderMailboxId` y `createdBySkyway`; `summary.appPasswords[]`, `invalidatedAt` (la invalidó un cambio de motor de Mailway; `null` si no o con un Mailway anterior). `renewals` = `{[serviceId]: {status:'renewed'\|'waiting'\|'failed', reason, renewedAt, mailbox, deployment:{id, status}\|null}}`: renovaciones automáticas de las contraseñas de aplicación de sus servicios (ver «Correo (Mailway)»). Si quien la pide gestiona el proyecto, antes renueva las invalidadas de los servicios del proyecto (espera como mucho 8 s; si Mailway tarda, sigue en segundo plano) y devuelve el resumen de después; un intento fallido no se repite en esta ruta hasta pasado un minuto. `features.webmailAutomatico` = interruptor global del webmail automático de Mailway (`null` si no lo tiene) y `summary.webmail` = `{automatico, domains:[{hostname, status, detail, automatico, isPrimary, url, conflict}]}` (`null` con un Mailway sin la función; solo nombres que están bajo un dominio del cliente, sin identificadores de Mailway; `url` solo en servicio y sin conflicto). En un proyecto de una cuenta, `account` = `{workspaceName, shared, projects, ownClient}`: si el cliente es el de la cuenta, los otros proyectos de la cuenta que lo usan (solo los que el usuario puede ver) y, si el proyecto conserva su propio cliente porque la cuenta ya tenía otro, `ownClient.workspaceClientName`; al leerlo, el vínculo de antes pasa al cliente de la cuenta y el nombre del cliente se alinea con el de la cuenta (ver «Correo (Mailway)»). `suggestedDomains` (máx. 8): dominios registrables de los dominios de los servicios del proyecto según la lista de sufijos públicos (`api.empresa.com` → `empresa.com`; nada bajo sufijos privados como `github.io`), sin los que ya tiene el cliente, el origen de un cambio de dominio con correo que no esté cancelado (§6.1) ni los de la plataforma (registrables de `SKYWAY_DOMAIN`, del `rootDomain` y de los hosts de Mailway); `[]` sin módulo, sin Mailway o con `notice` |
 | GET | `/projects/:id/mail/options` | manage | `{plans, clients, defaultPlanId, canChoosePlan, defaultName, previous, workspace}`: el administrador ve todos los planes y los clientes (con `available`/`linkedTo`: no se puede elegir uno vinculado a un proyecto de otra cuenta ni con la referencia de otro proyecto, otra cuenta u otra integración); el propietario, solo el plan que se le asignará. `previous` = `{clientName, available, reason}` del cliente anterior del proyecto. En un proyecto de una cuenta, `workspace` = `{name, client}`: `defaultName` es el nombre de la cuenta y, si la cuenta ya tiene cliente (`client` = `{name, planName}`), no hay clientes que elegir, ni plan, ni cliente anterior |
 | POST | `/projects/:id/mail/link` | manage | `{mode:'create', name?(2-80), planId?, contactEmail?}` (ensure por referencia externa; `planId` distinto del predeterminado → 403 salvo admin; sin nombre, el del proyecto o «Proyecto X» si tiene 1 carácter), `{mode:'previous'}` (recupera el cliente anterior si su referencia está libre; 409 si otra integración lo tiene) o `{mode:'existing', clientId}` (solo admin; 409 si está vinculado a un proyecto de otra cuenta o lleva la referencia de otro proyecto, otra cuenta u otra integración). En un proyecto de una cuenta: si la cuenta ya tiene cliente (`skyway:workspace:<id>`), el proyecto se vincula a él (`created: false`, sin crear nada; otro `clientId` o cliente anterior → 409); si no, el cliente creado, recuperado o vinculado pasa a ser el de la cuenta (referencia de la cuenta con `PUT …/link` y nombre de la cuenta; el `name` del cuerpo no cuenta). Si otro cliente ya tiene la referencia de la cuenta, el `409 external_ref_in_use` de Mailway se traslada con su mensaje. 403 con la cuenta suspendida |
 | DELETE | `/projects/:id/mail/link` | manage | retira solo el vínculo de este proyecto → `{ok, released, workspaceClient}`. El cliente de una cuenta conserva la referencia de la cuenta (`workspaceClient: true`), aunque fuera el último proyecto: al volver a activar el correo, el proyecto se vincula al mismo cliente. Un cliente propio, como siempre: suelta su referencia en Mailway **solo si todavía la lleva** (si es de otra integración no se toca) y se recuerda para recuperarlo. Skyway deja de renovar las contraseñas de aplicación de sus servicios: olvida lo anotado y resuelve sus avisos. 409 `migration_open` con un cambio de dominio abierto que incluye el correo (§6.1) |
 | GET | `/projects/:id/mail/domain-check` | auth + access | `?domain=`: dónde recibe hoy el correo un dominio, **antes** de darlo de alta (no da de alta nada) → `{domain, recepcion: 'otro'\|'aqui'\|'sin_mx'\|'desconocido', mx[], dnsAutomatico}`. Lo mide Skyway (MX públicos frente al servidor de correo de Mailway). `dnsAutomatico`: al administrador se le ofrece el DNS automático. La interfaz pide confirmación con `otro` (añadirlo no mueve el correo, pero el DNS automático, el fichero de zona y lo que se envía al dominio desde aquí sí le afectan). 30/min |
-| POST | `/projects/:id/mail/domains` | auth + access | `{domain, autoDns?}` → `{domain, cloudflare, cloudflareReason}` (201). `autoDns` solo cuenta para el administrador: `true` lo pide, `false` no; **sin él, si el MX del dominio apunta a otro proveedor —o no se puede saber, porque el DNS no responde o no se conoce el servidor de correo— no se pide** y `cloudflareReason` lo explica (un Mailway hasta la 1.2 crearía su SPF y un DMARC `p=reject` que rompen el correo saliente del proveedor actual, de la web en otro hosting y de herramientas como Mailchimp). Comprueba la referencia del cliente; 403 con la cuenta suspendida, 409 con el cliente suspendido en Mailway. Para un administrador se envía `autoDns: true` solo si Mailway tiene Cloudflare (`features.cloudflare`) y declara `features.cloudflareSoloCrear` (1.1 o posterior): Mailway crea en Cloudflare los registros que faltan (también con las cuentas de la instancia) sin modificar ninguno existente (ni el SPF, ni un proxy), y `cloudflare` = `{applied, errors, skipped}` o `cloudflareReason` explica por qué no. Con un Mailway anterior no se pide y `cloudflareReason` dice que hay que actualizarlo; sin Cloudflare en Mailway no se pide ni se avisa. Para quien no es admin va con `autoDns: false` y `?soloCliente=1` (`cloudflare: null`): el alta de un cliente nunca escribe en las zonas del operador. Cada dominio incluye `recepcionExterna` (`true`/`false` con Mailway posterior a la 1.2; `null` con uno anterior) y, en cada comprobación DNS, `suggested`: el valor con el que **sustituir** el registro existente (el SPF actual con lo que le falta, el que calcula Mailway o, con uno anterior, Skyway: los mecanismos del propuesto que faltan, delante de su `all`, con `a:<servidor de correo>` en lugar de `mx` mientras la comprobación del MX de ese nombre no sea correcta, porque con el MX en otro proveedor `mx` autorizaría a ese proveedor y no a este servidor). Con un Mailway que ya lo calcula (el que informa `recepcionExterna`), Skyway no inventa ninguno si no lo manda. La tarjeta copia en cada fila SPF el valor de su nombre en lugar del SPF del motor. Cada dominio incluye también `ownershipVerifiedAt`, `ownershipPending` y `ownershipRecord` (`{type, name, content}`, el TXT que prueba la propiedad): mientras la propiedad esté pendiente, Mailway responde 409 `domain_ownership_pending` al crear buzones y la interfaz muestra «Propiedad pendiente» con el TXT |
+| POST | `/projects/:id/mail/domains` | auth + access | `{domain, autoDns?}` → `{domain, cloudflare, cloudflareReason}` (201). `autoDns` solo cuenta para el administrador: `true` lo pide, `false` no; **sin él, si el MX del dominio apunta a otro proveedor (o no se puede saber, porque el DNS no responde o no se conoce el servidor de correo), no se pide** y `cloudflareReason` lo explica (un Mailway hasta la 1.2 crearía su SPF y un DMARC `p=reject` que rompen el correo saliente del proveedor actual, de la web en otro hosting y de herramientas como Mailchimp). Comprueba la referencia del cliente; 403 con la cuenta suspendida, 409 con el cliente suspendido en Mailway. Para un administrador se envía `autoDns: true` solo si Mailway tiene Cloudflare (`features.cloudflare`) y declara `features.cloudflareSoloCrear` (1.1 o posterior): Mailway crea en Cloudflare los registros que faltan (también con las cuentas de la instancia) sin modificar ninguno existente (ni el SPF, ni un proxy), y `cloudflare` = `{applied, errors, skipped}` o `cloudflareReason` explica por qué no. Con un Mailway anterior no se pide y `cloudflareReason` dice que hay que actualizarlo; sin Cloudflare en Mailway no se pide ni se avisa. Para quien no es admin va con `autoDns: false` y `?soloCliente=1` (`cloudflare: null`): el alta de un cliente nunca escribe en las zonas del operador. Cada dominio incluye `recepcionExterna` (`true`/`false` con Mailway posterior a la 1.2; `null` con uno anterior) y, en cada comprobación DNS, `suggested`: el valor con el que **sustituir** el registro existente (el SPF actual con lo que le falta, el que calcula Mailway o, con uno anterior, Skyway: los mecanismos del propuesto que faltan, delante de su `all`, con `a:<servidor de correo>` en lugar de `mx` mientras la comprobación del MX de ese nombre no sea correcta, porque con el MX en otro proveedor `mx` autorizaría a ese proveedor y no a este servidor). Con un Mailway que ya lo calcula (el que informa `recepcionExterna`), Skyway no inventa ninguno si no lo manda. La tarjeta copia en cada fila SPF el valor de su nombre en lugar del SPF del motor. Cada dominio incluye también `ownershipVerifiedAt`, `ownershipPending` y `ownershipRecord` (`{type, name, content}`, el TXT que prueba la propiedad): mientras la propiedad esté pendiente, Mailway responde 409 `domain_ownership_pending` al crear buzones y la interfaz muestra «Propiedad pendiente» con el TXT |
 | POST | `/projects/:id/mail/domains/:domainId/verify` | auth + access | vuelve a comprobar el DNS |
 | GET | `/projects/:id/mail/domains/:domainId/dns` | auth + access | `{records:[{type,name,content}]}` |
 | GET | `/projects/:id/mail/domains/:domainId/conflicto` | auth + access | ¿recibe ya el correo en otro proveedor? (lo mide Mailway, `GET /api/domains/:id/conflicto`) → `{hayOtroProveedor, mxActuales[], spfActual, dmarcPolitica, avisoMtaSts}`, solo campos conocidos y acotados. La tarjeta del dominio lo consulta mientras no está verificado y avisa de qué pasa con lo que se envía a ese dominio desde este servidor: con `recepcionExterna: true` (Mailway posterior a la 1.2), se entrega en el proveedor actual; con `false` (MX de los dos proveedores, o aún sin medir) o con un Mailway anterior (`null`), se queda en los buzones de aquí o se rechaza. Actualizar Mailway solo se le propone al administrador. También pide confirmación antes de descargar el fichero de zona. 60/min |
 | GET | `/projects/:id/mail/domains/:domainId/cloudflare` | auth + access | plan de cambios `{available, reason, account, zone, changes[], summary, porRegistro, copia}`. Con Mailway posterior a la 1.2 cada conflicto trae `reemplazable` y `alCambiar` (el MX ajeno y el SPF y el DMARC que se crean con él), `porRegistro: true` y `copia` (`{createdAt, borrados[]}` o `null`: lo que borró el último cambio); con uno anterior, `porRegistro: false`, `reemplazable: null` y `copia: null`. Si quien pide no es admin, se envía `?soloCliente=1`: Mailway solo usa las cuentas de Cloudflare del cliente, nunca las de la instancia. Además, si el dominio quedó asociado en Mailway a una cuenta que no es del cliente (la de la instancia, tras el DNS automático del admin), Skyway responde `available: false` con el motivo **sin pedir el plan** (solo consulta `GET /api/cloudflare/accounts?clientId=` del propio cliente), salvo que el cliente tenga alguna cuenta propia y Mailway declare `cloudflareSoloCrear`: entonces Mailway ignora la de la instancia y prueba las del cliente. Con un Mailway anterior, el motivo remite al administrador (conectar una cuenta propia no lo resolvería) |
 | POST | `/projects/:id/mail/domains/:domainId/cloudflare/apply` | manage | `{replaceConflicts?, replace?}` → `{applied, errors, domain}`. `replace` (`["MX:empresa.com", …]`, Mailway posterior a la 1.2) elige uno a uno los conflictos que se reemplazan; la interfaz lo usa con `porRegistro` y ofrece «Hacer el cambio de proveedor» (solo el MX y lo que va con él; autodiscover o el `mail.` del hosting se conservan). Un Mailway anterior lo ignora y no reemplaza nada (con `?soloCliente=1` para quien no es admin; 409 sin llamar a Mailway si el dominio está asociado a una cuenta que no es del cliente, con la misma excepción que el plan) |
 | POST | `/projects/:id/mail/domains/:domainId/cloudflare/undo` | manage | deshace el último cambio en Cloudflare (Mailway posterior a la 1.2, `POST /api/domains/:id/cloudflare/undo`): recrea lo reemplazado y retira lo creado en su lugar → `{restaurados, retirados, domain}`. Mismas reglas que aplicar (`?soloCliente=1` y bloqueo por cuenta ajena para quien no es admin). Audita `mailway_dns_undone`. 10/min |
-| GET | `/projects/:id/mail/domains/:domainId/zonefile` | auth + access | fichero de zona BIND de Mailway (`?nivel=obligatorios\|recomendados\|completo`, recomendados por defecto; otro valor → 400) como `text/plain` adjunto `<dominio>-mailway-<nivel>.txt`, para importarlo en Cloudflare (DNS → Registros → Importar y exportar). Skyway **retira los registros A, AAAA, CNAME, HTTPS y SVCB del dominio raíz y de `www`** que pudiera traer Mailway (nombres absolutos, relativos, `@`, `$ORIGIN`, líneas sin propietario y paréntesis) y, si retira alguno, lo indica en un comentario al principio. Después **añade, en secciones propias**, los registros web de los servicios del **mismo proyecto** cuyos dominios cuelgan de la zona (A hacia la IP pública configurada en Ajustes; sin ella se omiten y un comentario lo dice), **comentados** (`; nombre. 3600 IN A ip`) con la instrucción de borrar antes el A/AAAA/CNAME actual de ese nombre y quitar el `; `: el importador de Cloudflare añade y no sustituye, y sobre el A del hosting anterior dejaría dos y el tráfico se repartiría, y el del **webmail del cliente** si está dado de alta (el registro recomendado que indica Mailway; si el nombre no se puede utilizar, un comentario explica por qué con el motivo genérico, también si lo descarga un administrador: el fichero se entrega al cliente). Nunca menciona dominios, servicios ni proyectos de otros, ni repite un nombre que el fichero ya trae; todo texto libre de un comentario va en una sola línea (sin saltos ni caracteres de control). 20/min |
+| GET | `/projects/:id/mail/domains/:domainId/zonefile` | auth + access | fichero de zona BIND de Mailway (`?nivel=obligatorios\|recomendados\|completo`, recomendados por defecto; otro valor → 400) como `text/plain` adjunto `<dominio>-mailway-<nivel>.txt`, para importarlo en Cloudflare (DNS → Registros → Importar y exportar). Skyway **retira los registros A, AAAA, CNAME, HTTPS y SVCB del dominio raíz y de `www`** que pudiera traer Mailway (nombres absolutos, relativos, `@`, `$ORIGIN`, líneas sin propietario y paréntesis) y, si retira alguno, lo indica en un comentario al principio. Después **añade, en secciones propias**, los registros web de los servicios del **mismo proyecto** cuyos dominios están bajo la zona (A hacia la IP pública configurada en Ajustes; sin ella se omiten y un comentario lo dice), **comentados** (`; nombre. 3600 IN A ip`) con la instrucción de borrar antes el A/AAAA/CNAME actual de ese nombre y quitar el `; `: el importador de Cloudflare añade y no sustituye, y sobre el A del hosting anterior dejaría dos y el tráfico se repartiría, y el del **webmail del cliente** si está dado de alta (el registro recomendado que indica Mailway; si el nombre no se puede utilizar, un comentario explica por qué con el motivo genérico, también si lo descarga un administrador: el fichero se entrega al cliente). Nunca menciona dominios, servicios ni proyectos de otros, ni repite un nombre que el fichero ya trae; todo texto libre de un comentario va en una sola línea (sin saltos ni caracteres de control). 20/min |
 | GET | `/projects/:id/mail/domains/:domainId/webmail` | auth + access | `{hostname, webmail, conflict}`: el webmail del dominio en `webmail.<dominio>` (marca blanca de Mailway). `webmail` = `null` o `{hostname, kind, status:'pending_dns'\|'issuing'\|'active'\|'error', detail, lastCheckedAt, activatedAt, createdAt, isPrimary, url, instructions[]}` (`url` solo en servicio, formada por Skyway; `instructions` = registro CNAME recomendado o A que indica Mailway). `conflict` = motivo por el que el nombre no se puede utilizar (`webmailHostError`) o `null`. El dominio propio se busca entre los del cliente vinculado (`GET /api/whitelabel/domains?clientId=`, filtrados también por cliente en Skyway) |
 | POST | `/projects/:id/mail/domains/:domainId/webmail` | manage | da de alta `webmail.<dominio>` (nombre fijado por Skyway, no por quien llama) para el cliente vinculado (`POST /api/whitelabel/domains {hostname, clientId, kind:'webmail'}`) → 201 `{webmail}`. 403 con la cuenta suspendida, 409 con el cliente suspendido, 409 si el nombre lo sirve **cualquier servicio de Skyway** (solo el admin ve cuál), es el del panel (`SKYWAY_DOMAIN`) o de la instancia de Mailway, 409 si ya existe. La propiedad del dominio la exige Mailway: 400 `domain_not_verified` con su mensaje (también `whitelabel_limit`, 5 por cliente). El nombre queda reservado al momento (sin esperar a la lectura del puente): ningún servicio de un cliente puede asignárselo. Audita `mailway_webmail_created`. Si lo configura un **administrador** y Mailway tiene Cloudflare (`features.cloudflare`) y declara `features.cloudflareSoloCrear`, crea además su registro como `/webmail/cloudflare` (sin `soloCliente` y con `soloCrear`: no reemplaza ni modifica un registro existente, ni le quita el proxy) y la respuesta añade `cloudflare`/`cloudflareReason`; con un Mailway anterior no se pide y `cloudflareReason` lo explica; para los demás, nunca. 10/min |
 | POST | `/projects/:id/mail/domains/:domainId/webmail/verify` | auth + access | comprueba DNS y HTTPS en Mailway y avanza el estado (Esperando DNS → Emitiendo certificado → En servicio) → `{webmail, conflict}`. 404 si no está configurado. 30/min |
@@ -3064,8 +3069,8 @@ traspasan). «manage» = administrador o propietario de la cuenta del proyecto.
 | DELETE | `/projects/:id/mail/mailboxes/:mailboxId` | manage | revoca antes las claves de API `Skyway · …` con ese buzón como remitente y elimina el buzón → `{ok, revokedApiKeys}`; si queda otra clave activa, 409 de Mailway |
 | DELETE | `/projects/:id/mail/app-passwords/:appId` | manage | revoca una contraseña de aplicación del cliente (404 si no es suya). Audita `mailway_app_password_revoked` |
 | DELETE | `/projects/:id/mail/api-keys/:keyId` | manage | revoca una clave de API del cliente (404 si no es suya). Audita `mailway_api_key_revoked` |
-| GET | `/projects/:id/mail/connect/preview` | auth + access | `?serviceId&mode` → `{mode, suggestedMode, keys, kept, secretPlaced, conflicts, credentialNames, sinDominio, roleNames}`: con qué nombres recibiría el servicio el correo (los de su `skyway.json` o su `.env.example` por alias; los de siempre para lo que no nombra), cuáles se conservarían por tener un valor puesto a mano y, en `conflicts`, las de conexión (servidor, puerto, URL de la API) puestas a mano con otro valor, que harían responder 409 a la conexión. `credentialNames`: los nombres con los que Skyway reconoce la credencial de ese servicio en ese modo (en SMTP, `skyway:<slug>`; en API, `Skyway · <slug>`; en un proyecto de una cuenta, con `<proyecto>/<slug>`; con un vínculo anterior a compartir el cliente, también el nombre de antes): una credencial vigente con uno de ellos se revocará al conectar, y la pestaña marca entonces «Volver a desplegar ahora». `sinDominio`: el servicio no tiene dominios ni ruta de healthcheck (casi siempre un bot o un worker), y la pestaña recomienda el modo API. `roleNames`: qué variable lleva cada papel (`api_url`, `api_key`, `from`…; la primera si hay varias): la ayuda y el ejemplo del modo API usan esos nombres. Sin crear nada; 404 si el servicio es de otro proyecto |
-| POST | `/projects/:id/mail/connect` | manage | `{serviceId, mailboxId, mode:'smtp'\|'api', redeploy?}` → `{ok, keys, kept, needsRedeploy, deploymentId, revoked, rebuild}` (`rebuild`: había otros cambios sin desplegar al conectar; `…/mail/redeploy` lo recibe). El servicio debe ser del proyecto y no de base de datos. Escribe con los nombres de la vista previa y **nunca pisa una variable puesta a mano** (van en `kept`); si la credencial no cabe en ninguna variable, o si el servidor, el puerto, el usuario o la URL de la API están puestos a mano con otro valor (conexión a medias), 409 sin crearla. Revoca antes la credencial del mismo tipo que Skyway creó para el servicio (`skyway:<slug>` o `Skyway · <slug>`; en un proyecto de una cuenta, cuyo cliente comparten sus proyectos, `skyway:<proyecto>/<slug>` o `Skyway · <proyecto>/<slug>`, y también la del nombre de antes si el vínculo es anterior a compartirlo; ≤ 60 caracteres, con un sufijo de los identificadores si hay que recortar). Nunca devuelve ni audita los valores. Con `redeploy`, despliegue con disparador `mailway`: de la imagen en marcha, sin compilar, si el servicio es de repositorio, tiene un despliegue correcto cuya imagen sigue en el disco, no tenía cambios sin desplegar antes de conectar y no hay otro despliegue en cola o en curso; si no, un despliegue normal (auditado «con la versión en marcha» cuando la fija; un reinicio de Skyway a mitad lo reintenta con la misma imagen) (sin él, `false` por defecto en la API, el servicio sigue con la credencial anterior, ya revocada, hasta el siguiente despliegue: `needsRedeploy` y `revoked` lo indican). En modo API, `MAILWAY_API_URL` es la dirección base de Mailway: el servicio envía con `POST {MAILWAY_API_URL}/v1/send`, cabecera `Authorization: Bearer {MAILWAY_API_KEY}` y JSON `{to, subject, text\|html}` (`Idempotency-Key` opcional para reintentar sin duplicar; referencia en `docs/API.md` de Mailway). Va con el turno de las credenciales del servicio (`withMailCredentialLock`): si la renovación automática está cambiando la suya, espera a que termine y lee el resumen después. Por SMTP, borra lo anotado de una renovación anterior y resuelve su alerta |
+| GET | `/projects/:id/mail/connect/preview` | auth + access | `?serviceId&mode` → `{mode, suggestedMode, keys, kept, secretPlaced, conflicts, credentialNames, sinDominio, roleNames}`: con qué nombres recibiría el servicio el correo (los de su `skyway.json` o su `.env.example` por alias; los de siempre para lo que no nombra), cuáles se conservarían por tener un valor definido manualmente y, en `conflicts`, las de conexión (servidor, puerto, URL de la API) definidas manualmente con otro valor, que harían responder 409 a la conexión. `credentialNames`: los nombres con los que Skyway reconoce la credencial de ese servicio en ese modo (en SMTP, `skyway:<slug>`; en API, `Skyway · <slug>`; en un proyecto de una cuenta, con `<proyecto>/<slug>`; con un vínculo anterior a compartir el cliente, también el nombre de antes): una credencial vigente con uno de ellos se revocará al conectar, y la pestaña marca entonces «Volver a desplegar ahora». `sinDominio`: el servicio no tiene dominios ni ruta de healthcheck (casi siempre un bot o un worker), y la pestaña recomienda el modo API. `roleNames`: qué variable lleva cada papel (`api_url`, `api_key`, `from`…; la primera si hay varias): la ayuda y el ejemplo del modo API usan esos nombres. Sin crear nada; 404 si el servicio es de otro proyecto |
+| POST | `/projects/:id/mail/connect` | manage | `{serviceId, mailboxId, mode:'smtp'\|'api', redeploy?}` → `{ok, keys, kept, needsRedeploy, deploymentId, revoked, rebuild}` (`rebuild`: había otros cambios sin desplegar al conectar; `…/mail/redeploy` lo recibe). El servicio debe ser del proyecto y no de base de datos. Escribe con los nombres de la vista previa y **nunca sobrescribe una variable definida manualmente** (van en `kept`); si la credencial no cabe en ninguna variable, o si el servidor, el puerto, el usuario o la URL de la API están definidos manualmente con otro valor (conexión a medias), 409 sin crearla. Revoca antes la credencial del mismo tipo que Skyway creó para el servicio (`skyway:<slug>` o `Skyway · <slug>`; en un proyecto de una cuenta, cuyo cliente comparten sus proyectos, `skyway:<proyecto>/<slug>` o `Skyway · <proyecto>/<slug>`, y también la del nombre de antes si el vínculo es anterior a compartirlo; ≤ 60 caracteres, con un sufijo de los identificadores si hay que recortar). Nunca devuelve ni audita los valores. Con `redeploy`, despliegue con disparador `mailway`: de la imagen en marcha, sin compilar, si el servicio es de repositorio, tiene un despliegue correcto cuya imagen sigue en el disco, no tenía cambios sin desplegar antes de conectar y no hay otro despliegue en cola o en curso; si no, un despliegue normal (auditado «con la versión en marcha» cuando la fija; un reinicio de Skyway a mitad lo reintenta con la misma imagen) (sin él, `false` por defecto en la API, el servicio sigue con la credencial anterior, ya revocada, hasta el siguiente despliegue: `needsRedeploy` y `revoked` lo indican). En modo API, `MAILWAY_API_URL` es la dirección base de Mailway: el servicio envía con `POST {MAILWAY_API_URL}/v1/send`, cabecera `Authorization: Bearer {MAILWAY_API_KEY}` y JSON `{to, subject, text\|html}` (`Idempotency-Key` opcional para reintentar sin duplicar; referencia en `docs/API.md` de Mailway). Va con el turno de las credenciales del servicio (`withMailCredentialLock`): si la renovación automática está cambiando la suya, espera a que termine y lee el resumen después. Por SMTP, borra lo anotado de una renovación anterior y resuelve su alerta |
 | POST | `/projects/:id/mail/redeploy` | manage | `{serviceId, rebuild?}` → **202** `{deployment, imagenEnMarcha}`. «Desplegar ahora» del resultado de conectar sin volver a desplegar: lo mismo que la casilla, un despliegue con disparador `mailway` de la imagen en marcha (las mismas condiciones que `…/mail/connect` con `redeploy`); con `rebuild` (lo que devolvió conectar: había otros cambios sin desplegar) o sin imagen en marcha, un despliegue normal. 404 si el servicio es de otro proyecto; 403 con la cuenta suspendida. Audita `mailway_service_redeploy`. 20/min |
 
 Todas las rutas con `:domainId`/`:mailboxId`/`:appId`/`:keyId` comprueban antes,
@@ -3078,9 +3083,9 @@ son del cliente: en una cuenta, de todos sus proyectos).
 Las rutas del webmail no reciben identificadores de marca blanca: el nombre se
 deriva del dominio y el dominio propio se busca entre los del cliente
 vinculado, y lo que devuelve Mailway tiene que ser de ese cliente y ese nombre
-(502 si no). Si la referencia externa del cliente no es
-exactamente una de las del proyecto —la de su cuenta, `skyway:workspace:<id>`,
-o la suya, `skyway:project:<id>`— (vacía incluida), **409** en todas las rutas
+(502 si no). Si la referencia externa del cliente está vacía o no es
+exactamente una de las del proyecto (la de su cuenta, `skyway:workspace:<id>`,
+o la suya, `skyway:project:<id>`), **409** en todas las rutas
 de proyecto (también si el proyecto ha pasado a otra cuenta). El 401 de Mailway se traslada como 502 con su motivo (token
 revocado, caducado o de un usuario desactivado). Las URLs que llegan de Mailway
 (panel, webmail, enlaces) solo se devuelven si son http(s). Borrar un proyecto
@@ -3105,7 +3110,7 @@ Zone · Read» y «Zone · DNS · Edit»; la clave global se rechaza). Se guarda
 | POST | `/services/:id/cloudflare-dns/replace` | admin + session | `{domain, records: [{id, type: A\|AAAA\|CNAME, content}]}` (los de la revisión) → `{dns: [{domain, action: 'created', message}]}`. 409 si los registros del nombre ya no son exactamente esos o si el nombre no se puede reemplazar. Un lote atómico; guarda copia. Audita `cloudflare_dns_replaced`. 10/min |
 | POST | `/cloudflare/records/:domain/restore` | admin + session | deshace un reemplazo: recrea los registros anteriores (proxy, TTL y comentario) y retira el A de Skyway si lo creó el reemplazo, en un lote → `{ok, result: {restaurados, retirado}, records}`. 404 sin copia, 409 si el nombre tiene otros registros de dirección (no cuenta un AAAA hacia `serverIpv6`, que ya estaba y se conserva) o el A se ha modificado. Libera la reserva si el A era de Skyway. Audita `cloudflare_dns_restored`. 10/min |
 | POST | `/services/:id/cloudflare-dns` | admin | `{domain}`: repite el DNS automático de **ese** dominio del servicio (tras un `error`, un `conflict` resuelto a mano o un `skipped` por zona o IP) → `{dns}`. 404 si el dominio no está en el servicio, 400 sin token. Nunca recorre los demás dominios del servicio. 30/min |
-| POST | `/services/:id/cloudflare-proxy` | admin + session | `{domain, proxied?}`: «Activar proxy en Cloudflare» (`proxied: true`) o «Desactivar proxy en Cloudflare» (sin `proxied` o `false`). Pone o quita el proxy de los registros **A** de **ese** nombre exacto que apuntan a la IP del servidor, enviando solo `proxied` (ni el destino ni el tipo cambian), y vuelve a comprobar el DNS con la API de Cloudflare → `{result: {domain, changed, message}, check}`. Al activarlo, si algún A/AAAA de ese nombre apunta a otro sitio (otra IP, o un AAAA), 409 sin modificar ninguno (con el proxy, Cloudflare repartiría el tráfico entre ellos); al desactivarlo, lo mismo con los que tienen proxy. Activarlo sin HTTPS configurado (correo de Let's Encrypt), 409: Cloudflare solo podría entregar la web en el modo «Flexible». Activarlo en un nombre que no cubre el certificado gratuito de Cloudflare (más de un nivel por debajo de la zona), 409: los visitantes verían un error de certificado. Un CNAME, 409; sin zona en el Cloudflare del token o sin registro A, 404; sin token o sin IP del servidor, 400; 404 si el dominio no está guardado en el servicio. `changed: 0` si ya estaban así. Audita `cloudflare_proxy_enabled` o `cloudflare_proxy_disabled` («dominio: N registro(s)»). Son las únicas modificaciones de un registro existente y siempre son un clic expreso: el DNS automático al guardar sigue sin tocar lo que existe. 10/min |
+| POST | `/services/:id/cloudflare-proxy` | admin + session | `{domain, proxied?}`: «Activar proxy en Cloudflare» (`proxied: true`) o «Desactivar proxy en Cloudflare» (sin `proxied` o `false`). Pone o quita el proxy de los registros **A** de **ese** nombre exacto que apuntan a la IP del servidor, enviando solo `proxied` (ni el destino ni el tipo cambian), y vuelve a comprobar el DNS con la API de Cloudflare → `{result: {domain, changed, message}, check}`. Al activarlo, si algún A/AAAA de ese nombre apunta a otro sitio (otra IP, o un AAAA), 409 sin modificar ninguno (con el proxy, Cloudflare repartiría el tráfico entre ellos); al desactivarlo, lo mismo con los que tienen proxy. Activarlo sin HTTPS configurado (correo de Let's Encrypt), 409: Cloudflare solo podría entregar la web en el modo «Flexible». Activarlo en un nombre que no cubre el certificado gratuito de Cloudflare (más de un nivel por debajo de la zona), 409: los visitantes verían un error de certificado. Un CNAME, 409; sin zona en el Cloudflare del token o sin registro A, 404; sin token o sin IP del servidor, 400; 404 si el dominio no está guardado en el servicio. `changed: 0` si ya estaban así. Audita `cloudflare_proxy_enabled` o `cloudflare_proxy_disabled` («dominio: N registro(s)»). Son las únicas modificaciones de un registro existente y siempre las pide expresamente el administrador: el DNS automático al guardar sigue sin tocar lo que existe. 10/min |
 | DELETE | `/cloudflare/records/:domain` | admin | borra en Cloudflare el registro creado y libera el nombre → `{ok, result: 'deleted'\|'gone'\|'released', records}`. 409 si el dominio sigue asignado a un servicio o si el registro se ha modificado en Cloudflare y sigue apuntando a la IP (no se toca y sigue reservado); si ya no existe (`gone`) o apunta a otro sitio (`released`), solo se libera el nombre. Audita `cloudflare_dns_record_deleted`. 30/min |
 
 **DNS automático** (`cloudflaredns.ts`). Tras dar de alta dominios **nuevos**
@@ -3126,7 +3131,9 @@ hay token, para cada dominio que **escribe esa petición**:
   dominio que escribe el administrador de uno que el cliente quitó entre su
   lectura y el guardado.
 
-1. `findZoneFor`: sin zona en ese Cloudflare → `skipped` («Sin zona en tu Cloudflare»).
+1. `findZoneFor`: sin zona en ese Cloudflare → `skipped` («El token de Cloudflare
+   no ve ninguna zona que contenga <dominio>. Crea el registro A hacia <IP> en tu
+   proveedor de DNS.»).
 2. Registros A/AAAA/CNAME con ese nombre: alguno que no sea un A hacia la IP del
    servidor (o un AAAA hacia `serverIpv6`, si está indicada) → `conflict`, no
    se toca nada (el mensaje remite a «Reemplazar en Cloudflare»); solo A hacia
@@ -3148,9 +3155,9 @@ hay token, para cada dominio que **escribe esa petición**:
    (`kept` lo dice).
 
 Sin IP del servidor (Ajustes o autodetectada) → `skipped` sin llamar a
-Cloudflare. Un error del token (no válido o revocado —Cloudflare responde
-403/9109 «Invalid access token» en `/zones`—, desactivado o restringido a
-otras IP) corta el resto con `error` y se anota en `lastError`; el plazo
+Cloudflare. Un error del token (no válido o revocado, con 403/9109 «Invalid
+access token» de Cloudflare en `/zones`; desactivado; o restringido a otras
+IP) corta el resto con `error` y se anota en `lastError`; el plazo
 agotado también corta el resto, pero no se anota (no es un fallo del token). Plazo total de 20 s
 (8 s por petición): **nunca** hace fallar ni bloquea la petición, que añade
 `dns: [{domain, action: 'created'|'kept'|'conflict'|'skipped'|'error',
@@ -3175,10 +3182,10 @@ alta automática nunca toca un registro existente, pero el administrador puede
 sustituir, tras revisarlos, los A/AAAA/CNAME **de ese nombre exacto** que no
 apuntan aquí por el A hacia la IP del servidor (botón «Reemplazar en
 Cloudflare» junto al dominio: tras un conflicto del DNS automático o, para un
-dominio ya guardado sin ese resultado —añadido otro día o con el asistente—,
+dominio ya guardado sin ese resultado (añadido otro día o con el asistente),
 cuando la comprobación del DNS dice que apunta a otra IP; un dominio guardado
 sin registro ofrece «Crear en Cloudflare»). En dos pasos: la revisión
-(`GET /services/:id/cloudflare-dns/replace?domain=`) no toca nada y enseña los
+(`GET /services/:id/cloudflare-dns/replace?domain=`) no toca nada y muestra los
 registros, el proxy y los avisos; la confirmación
 (`POST …/replace`, con sesión de navegador) repite los registros revisados
 (`{domain, records: [{id, type, content}]}`) y, si la zona ya no coincide,
@@ -3227,7 +3234,7 @@ desplegar: 409 `migration_services_pending`.
 | POST | `/:mid/redirects/remove` | `{confirm}` → 200 (en `terminada`) |
 | POST | `/:mid/hosts/mode` | `{serviceId (1–100), from, modo: 'servir'\|'redirigir'}` → la vista, **202** si lanzó un despliegue y 200 si no. `from` es un nombre o una lista de 1 a 50 nombres del mismo servicio (una transacción y un solo despliegue). «Servir también» de nombres del cambio: en `preparando`/`lista` cambia su modo en los dos sentidos (se admite servir el nombre que seguirá siendo el principal, con aviso); en `pasada`, solo de `redirigir` a `servir` (añade los nombres anteriores al final de los dominios del servicio, borra sus redirecciones, los prepublica, sube `config_rev` y despliega el servicio con la imagen en marcha). 409 `migration_state` (estado que no lo admite, un nombre que no cambia o `redirigir` tras pasar), 409 `host_principal` (solo tras pasar: el nombre anterior pasaría a ser el principal del servicio), 409 `migration_services_pending` (el servicio se está desplegando), 409 `domain_in_use` (el nombre lo usa otro proyecto), 403 `account_suspended` (solo tras pasar: la cuenta está suspendida y el despliegue fallaría con la redirección ya quitada), 404 `not_found` (el nombre no está en el cambio o el servicio no existe). Con el cerrojo del proyecto. Audita `domain_migration_host_mode`. 20/min |
 | POST | `/:mid/services/:sid/retry` | → 202 (servicio con el despliegue fallido; con la imagen en marcha si el fallido la reutilizaba; también en un cambio cancelado si no hay otro abierto) |
-| POST | `/:mid/mailboxes/:mbid/login-update` | → 200 («Actualizar ahora» y «Actualizar y desplegar»; con aplicaciones del proyecto —credenciales `skyway:*` o usos sin gestionar del buzón, también en variables compartidas—, también sus variables y un despliegue con la imagen en marcha, con un reintento automático si falla y la alerta `mail_login_deploy_failed` si vuelve a fallar). 409 `migration_shared_mail` como la baja |
+| POST | `/:mid/mailboxes/:mbid/login-update` | → 200 («Actualizar ahora» y «Actualizar y desplegar»; con aplicaciones del proyecto (credenciales `skyway:*` o usos sin gestionar del buzón, también en variables compartidas), también sus variables y un despliegue con la imagen en marcha, con un reintento automático si falla y la alerta `mail_login_deploy_failed` si vuelve a fallar). 409 `migration_shared_mail` como la baja |
 | GET | `/:mid/zonefile` | `text/plain`: fichero de zona de Mailway del dominio nuevo (nivel `recomendados`: incluye el TXT de propiedad) más los registros A de la web, comentados; si el dominio nuevo recibe en otro proveedor, su MX también va comentado; solo la web, solo los A |
 
 ### 7.15 Webs estáticas (§5.8)
@@ -3239,7 +3246,7 @@ de la web, con `/`.
 | Método | Ruta | Nivel | Descripción |
 | --- | --- | --- | --- |
 | GET | `/services/:id/site` | +access | estado: `{files[{path,size,mtime}], dirs[], bytes, index, pending, published, scheduled, limits{siteBytes,fileBytes,zipBytes,files}, access{username,createdAt,lastUsedAt}\|null, endpoints{dav,deploy}}`. `index`: página de inicio o null; `pending`: el contenido o las opciones no son los publicados; `scheduled`: hay cambios hechos con credenciales que se publican solos |
-| PUT | `/services/:id/site/files?path=` | +access | sube o sustituye un archivo; el cuerpo es el archivo tal cual (cualquier `Content-Type`). Crea las carpetas de la ruta. 201 si es nuevo, 200 si sustituye; 409 si la ruta choca con una carpeta o un archivo; 413 si supera el tope del archivo o de la web |
+| PUT | `/services/:id/site/files?path=` | +access | sube o sustituye un archivo; el cuerpo es el archivo tal cual (cualquier `Content-Type`). Crea las carpetas de la ruta. 201 si es nuevo, 200 si sustituye; 409 si la ruta entra en conflicto con una carpeta o un archivo; 413 si supera el tope del archivo o de la web |
 | POST | `/services/:id/site/zip?replace=1&publish=1` | +access | sube un ZIP y lo extrae. `replace=1` sustituye todo el contenido; sin él, añade y sobrescribe lo que se llame igual. `publish=1` publica al terminar. → `{files, bytes, skipped, strippedRoot, deployment}` |
 | POST | `/services/:id/site/delete` | +access | `{paths[]}` (hasta 1000): archivos o carpetas con su contenido → `{deleted}` |
 | POST | `/services/:id/site/move` | +access | `{from, to, overwrite?}`: mueve o cambia el nombre; 409 si el destino existe y no se pide sobrescribir |
@@ -3277,16 +3284,16 @@ curl -u mi-web-a1b2c:CONTRASEÑA -T index.html https://panel.midominio.com/dav/i
 
 | Variable | Por defecto | Descripción |
 | --- | --- | --- |
-| `PORT` | `4000` | puerto de la UI/API (un valor no numérico cae a 4000) |
+| `PORT` | `4000` | puerto de la UI/API (con un valor no numérico se usa 4000) |
 | `HOST` | `0.0.0.0` | interfaz de escucha |
 | `DATA_DIR` | `./data` | SQLite, builds, backups y el contenido de las webs estáticas (`sites/`) |
 | `WEB_DIST` | `web/dist` | web compilada a servir |
 | `JWT_SECRET` | generado | secreto de firma de sesiones (si no, se genera y persiste) |
 | `BUILD_CONCURRENCY` | núcleos − 1, en [2, 4] | builds simultáneos |
 | `TRUST_PROXY` | privadas/loopback | confianza en `X-Forwarded-*` (`true`/`false`/número/CIDRs) |
-| `CSRF_ORIGIN_CHECK` | `true` | guarda CSRF de las peticiones mutantes con cookie (`Sec-Fetch-Site`/`Origin` frente al host); `false` la desactiva si un proxy raro estorba |
+| `CSRF_ORIGIN_CHECK` | `true` | guarda CSRF de las peticiones mutantes con cookie (`Sec-Fetch-Site`/`Origin` frente al host); `false` la desactiva si un proxy intermedio la bloquea |
 | `DOCKER_SOCK` | socket estándar | ruta alternativa al socket de Docker |
-| `LOG_LEVEL` | `info` | nivel de log de Fastify |
+| `LOG_LEVEL` | `info` | nivel de registro de Fastify |
 | `SKYWAY_DOMAIN` | — | dominio del panel, **un solo nombre** (docker-compose lo pone tal cual en la regla `Host()` del panel: una lista con comas no coincidiría nunca y Skyway lo avisa al arrancar). Ningún servicio puede asignárselo y el puente de Traefik de Mailway nunca acepta una ruta para él; es también el dominio de las URL de webhook que se dan a GitHub |
 | `SKYWAY_DOMAIN_EXTRA` | — | nombres adicionales del panel, separados por comas (p. ej. el anterior mientras se cambia de dominio). Mismas reservas que `SKYWAY_DOMAIN`; sus routers (HTTP con redirección y HTTPS con certificado propio, hacia `skyway@docker`) los publica Skyway en el proveedor dinámico que Traefik ya lee (`/api/traefik/mailway`) |
 | `SKYWAY_TRAEFIK_CONTAINER` | `skyway-traefik` | contenedor de Traefik del que se lee el correo de Let's Encrypt (`tls.ts`) |
