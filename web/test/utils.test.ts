@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { cx, fmtBytes, fmtCores, fmtDuration, fmtMb, fmtMoney, parseRepoInput, safeHref, stripAnsi, timeAgo } from '../src/utils';
+import { normalizeRootDir } from '../../server/src/paths';
+import { avisoRootDir, cx, fmtBytes, fmtCores, fmtDuration, fmtMb, fmtMoney, normalizarRootDir, parseRepoInput, safeHref, stripAnsi, timeAgo } from '../src/utils';
 import { parseEnvText } from '../src/components/tabs/VariablesTab';
 
 describe('parseRepoInput', () => {
@@ -90,5 +91,24 @@ describe('formateadores', () => {
   it('stripAnsi y cx', () => {
     expect(stripAnsi('\u001b[32mok\u001b[0m listo')).toBe('ok listo');
     expect(cx('a', false, null, undefined, 'b')).toBe('a b');
+  });
+});
+
+describe('normalizarRootDir', () => {
+  it('coincide con la normalización del servidor', () => {
+    const casos = ['', ' ', '.', './', '/', '//', '\\', 'apps/api', '/apps/api', 'apps/api/', '//apps//api//', './apps/api', 'apps\\api',
+      'apps/web/../api', 'apps/..', '..', '../', '../x', 'a/../../b', '/..', '/../etc', './../x'];
+    for (const caso of casos) expect(normalizarRootDir(caso), JSON.stringify(caso)).toBe(normalizeRootDir(caso));
+  });
+});
+
+describe('avisoRootDir', () => {
+  it('explica cómo se guardará lo escrito', () => {
+    expect(avisoRootDir('')).toBeNull();
+    expect(avisoRootDir('.')).toBeNull();
+    expect(avisoRootDir('apps/api')).toBeNull();
+    expect(avisoRootDir('/')).toEqual({ hint: 'Se usará la raíz del repositorio.' });
+    expect(avisoRootDir('/apps/api/')).toEqual({ hint: 'Se usará «apps/api».' });
+    expect(avisoRootDir('../x')).toEqual({ error: 'El directorio raíz debe estar dentro del repositorio.' });
   });
 });

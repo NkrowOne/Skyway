@@ -6,6 +6,7 @@ import { dominioPrincipal } from './dominioprincipal';
 import { ghFetch } from './github/client';
 import { MailMode, mailRoleOf, mailVarsOf, suggestedMailMode } from './mailenv';
 import { MANIFEST_FILE, MANIFEST_MAX_BYTES, parseManifest } from './manifest';
+import { normalizeRootDir, resolveRootDir } from './paths';
 import { getTemplate } from './templates';
 import { DetectedNeeds, GitConfig, ProveedorWebhook, ServiceRow } from './types';
 import { isReservedKey } from './deploy/envimport';
@@ -358,7 +359,7 @@ function dependenciasPoetry(text: string): string[] {
  * sería lento y engañoso. Devuelve null si no encuentra nada que decir.
  */
 export function detectNeeds(repoDir: string, rootDir?: string): DetectedNeeds | null {
-  const roots = [...new Set([path.resolve(repoDir, rootDir || '.'), path.resolve(repoDir)])];
+  const roots = [...new Set([resolveRootDir(repoDir, rootDir), path.resolve(repoDir)])];
   const engines = new Map<Engine, string>();
   const sources = new Set<string>();
   const found = (engine: Engine, evidence: string) => {
@@ -620,11 +621,17 @@ export async function detectNeedsFromGithub(
   ref: string,
   rootDir?: string,
 ): Promise<DetectedNeeds | null> {
+  // Antes de pedir nada a GitHub: con un rootDir que se sale del repositorio no
+  // hay rutas que pedir, y `detectNeeds` acabaría leyendo fuera del temporal.
+  // «/apps/api» (como lo escribe Railway) es «apps/api» en el árbol de git.
+  const rel = normalizeRootDir(rootDir);
+  if (rel === null) throw new Error('rootDir fuera del repositorio');
+
   const treeRes = await ghFetch(`/repos/${owner}/${repo}/git/trees/${encodeURIComponent(ref)}?recursive=1`, { token });
   const tree = (await treeRes.json()) as { tree?: { path: string; type: string }[]; truncated?: boolean };
   const present = new Set((tree.tree ?? []).filter((t) => t.type === 'blob').map((t) => t.path));
 
-  const root = (rootDir || '.').replace(/^\.\/+/, '').replace(/\/+$/, '') || '.';
+  const root = rel ?? '.';
   const roots = [...new Set([root, '.'])];
   const candidates = roots.flatMap((r) => CANDIDATE_FILES.map((name) => (r === '.' ? name : `${r}/${name}`)));
   // Con el árbol truncado (repos enormes) no se sabe qué hay: se piden todos y

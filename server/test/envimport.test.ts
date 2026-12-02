@@ -469,3 +469,37 @@ describe('autoImportEnv en el PATCH del servicio', () => {
     expect((getService(gitlabId)!.config as GitConfig).envImport).toBeUndefined();
   });
 });
+
+describe('import-repo con el rootDir de un servicio ya guardado', () => {
+  /** Servicio guardado tal cual, como quedaban los creados a mano antes de normalizar. */
+  function servicioConRootDir(name: string, rootDir: string): string {
+    const cfg: GitConfig = { repoUrl: 'https://github.com/acme/mono', branch: 'main', rootDir, port: 3000, domains: [], webhookSecret: 's' };
+    return createService(projectId, name, name, 'git', cfg).id;
+  }
+
+  it('«/apps/api» lee apps/api y la raíz', async () => {
+    const id = servicioConRootDir('barra', '/apps/api');
+    mockRepo({ '.env.example': 'RAIZ_VAR=1\n', 'apps/api/.env.example': 'API_VAR=2\n' });
+    const r = await importRepo(id);
+    expect(r.statusCode, r.body).toBe(200);
+    expect(JSON.parse(r.body).report.files).toEqual(['.env.example', 'apps/api/.env.example']);
+    expect(vi.mocked(listRepoDir).mock.calls.map((c) => c[3])).toContain('apps/api');
+  });
+
+  it('«/» es la raíz del repositorio', async () => {
+    const id = servicioConRootDir('raiz', '/');
+    mockRepo({ README: 'x' });
+    const r = await importRepo(id);
+    expect(r.statusCode, r.body).toBe(200);
+    expect(JSON.parse(r.body).message).toContain('en la raíz del repositorio');
+  });
+
+  it('un rootDir que se sale del repositorio responde 400 sin llamar a GitHub', async () => {
+    const id = servicioConRootDir('fuera', '../x');
+    vi.mocked(listRepoDir).mockClear();
+    const r = await importRepo(id);
+    expect(r.statusCode, r.body).toBe(400);
+    expect(JSON.parse(r.body).error).toBe('El directorio raíz debe estar dentro del repositorio (por ejemplo, apps/api).');
+    expect(listRepoDir).not.toHaveBeenCalled();
+  });
+});

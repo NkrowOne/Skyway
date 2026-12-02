@@ -608,6 +608,7 @@ Texto del registro de despliegue (o de la aplicación), causa y solución. El di
 | `repository not found` | URL incorrecta o la credencial no ve el repo | revisar `repoUrl`; añadir el repo a la instalación |
 | `remote branch … not found`, `couldn't find remote ref` | la rama no existe | corregir `config.branch` (`main` frente a `master`) |
 | `El directorio raíz "…" no existe en el repositorio` | `rootDir` incorrecto | corregir `config.rootDir` |
+| `rootDir fuera del repositorio` | `rootDir` con `..` que se sale del clon («/» y «/apps/api» sí valen: son la raíz y `apps/api`) | corregir `config.rootDir` |
 | `No existe el Dockerfile indicado`, `Se solicita construir con Dockerfile (…), pero no existe ninguno` | ruta mal escrita (relativa a `rootDir`) o `DOCKERFILE` sin Dockerfile | corregir `dockerfilePath`, `build.dockerfilePath` o `RAILWAY_DOCKERFILE_PATH` |
 | `No se encontró Dockerfile y Nixpacks no está instalado` | no hay constructor | añadir un Dockerfile |
 | `dockerfile parse error`, `COPY failed`, `file not found in build context` | rutas de `COPY` fuera del contexto | las rutas son relativas a `rootDir` |

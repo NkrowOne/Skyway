@@ -45,6 +45,7 @@ import { FULL_SHA_RE } from '../deploy/builder';
 import { nombreVolumenLibre } from '../deploy/arreglos';
 import { githubAppConfigured } from '../github/app';
 import { panelBaseUrl } from '../paneldomain';
+import { normalizeRootDir, ROOT_DIR_FUERA } from '../paths';
 import {
   effectiveQuota,
   isWorkspaceActive,
@@ -204,6 +205,16 @@ const planSkipSchema = z.array(z.enum(['postgres', 'redis', 'mysql', 'mongo', 'm
 /** Huella del plan revisado (`IntegrationPlan.fingerprint`): sin ella no se aprueba nada privilegiado. */
 const planExpectSchema = z.string().regex(/^[0-9a-f]{32}$/, 'Huella del plan no válida');
 
+/**
+ * Directorio raíz de un servicio de repositorio. Se valida aquí y se guarda
+ * normalizado (`normalizeRootDir`): «/» y «/apps/api», como los enseña
+ * Railway, son la raíz y «apps/api». Lo que se sale del repositorio se rechaza.
+ */
+const rootDirSchema = z
+  .string()
+  .trim()
+  .refine((v) => normalizeRootDir(v) !== null, ROOT_DIR_FUERA);
+
 const createGitSchema = z.object({
   type: z.literal('git'),
   name: z.string().trim().min(1).max(60).regex(VISIBLE_NAME_RE, VISIBLE_NAME_ERROR),
@@ -211,7 +222,7 @@ const createGitSchema = z.object({
   connectorId: z.string().trim().optional(),
   githubInstallationId: z.string().trim().optional(),
   branch: z.string().trim().min(1).default('main'),
-  rootDir: z.string().trim().optional(),
+  rootDir: rootDirSchema.optional(),
   dockerfilePath: z.string().trim().optional(),
   builder: z.enum(['auto', 'dockerfile', 'nixpacks', 'static']).optional(),
   // Opciones de la web cuando el repositorio se publica como web estática.
@@ -321,7 +332,7 @@ const patchSchema = z.object({
       connectorId: z.string().trim().nullable().optional(),
       githubInstallationId: z.string().trim().nullable().optional(),
       branch: z.string().trim().min(1).optional(),
-      rootDir: z.string().trim().nullable().optional(),
+      rootDir: rootDirSchema.nullable().optional(),
       dockerfilePath: z.string().trim().nullable().optional(),
       builder: z.enum(['auto', 'dockerfile', 'nixpacks', 'static']).optional(),
       staticSite: staticSitePatchSchema.optional(),
@@ -571,7 +582,7 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
         connectorId: body.connectorId || undefined,
         githubInstallationId: body.githubInstallationId || undefined,
         branch: body.branch,
-        rootDir: body.rootDir || undefined,
+        rootDir: normalizeRootDir(body.rootDir) ?? undefined,
         dockerfilePath: body.dockerfilePath || undefined,
         builder: body.builder && body.builder !== 'auto' ? body.builder : undefined,
         staticSite: body.staticSite && Object.keys(body.staticSite).length > 0 ? body.staticSite : undefined,
@@ -918,6 +929,15 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
             nuevos: (value as string[]).filter((d) => !actuales.includes(d)),
           }).domains;
           anterior = ordenarDominios(actuales, raiz);
+        }
+        // Se guarda normalizado («/» es la raíz, «/apps/api» es «apps/api»). Se
+        // compara con el valor viejo normalizado igual: Ajustes reenvía el campo
+        // al guardar cualquier cosa, y pasar de «apps/api/» a «apps/api» no
+        // cambia la imagen ni pide volver a desplegar.
+        if (key === 'rootDir') {
+          normalized = normalizeRootDir(value as string | null) ?? undefined;
+          const viejo = normalizeRootDir(oldCfg.rootDir);
+          anterior = viejo === null ? oldCfg.rootDir : viejo;
         }
 
         if ((REDEPLOY_FIELDS as readonly string[]).includes(key)) {
@@ -1492,11 +1512,13 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
       if (!slug) {
         return reply.code(400).send({ error: 'Solo es posible importar variables de servicios desplegados desde un repositorio de GitHub' });
       }
+      const rootDir = normalizeRootDir(cfg.rootDir);
+      if (rootDir === null) return reply.code(400).send({ error: ROOT_DIR_FUERA });
 
       let files: EnvFileSource[];
       try {
         const token = await resolveGitToken(found.project, cfg);
-        files = await fetchRepoEnvFiles(token, slug, cfg.branch || 'main', cfg.rootDir);
+        files = await fetchRepoEnvFiles(token, slug, cfg.branch || 'main', rootDir);
       } catch (err: any) {
         if (err instanceof GithubError) return reply.code(502).send({ error: err.message });
         throw err;
@@ -1511,7 +1533,7 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
       const pendientes = m > 0 ? `; ${m === 1 ? '1 pendiente' : `${m} pendientes`} de valor` : '';
 
       if (files.length === 0) {
-        const donde = cfg.rootDir && cfg.rootDir !== '.' ? `en «${cfg.rootDir}» ni en la raíz` : 'en la raíz';
+        const donde = rootDir ? `en «${rootDir}» ni en la raíz` : 'en la raíz';
         return {
           report,
           message: `No se ha encontrado ningún fichero .env (.env.example, .env…) ${donde} del repositorio.`,

@@ -17,7 +17,7 @@ import path from 'path';
 import { fireAlert } from '../alerts';
 import { getEnv, getProjectVars, getService, updateService, writeManagedEnv } from '../db';
 import { getRepoFile, listRepoDir } from '../github/client';
-import { insideDir } from '../paths';
+import { insideDir, normalizeRootDir } from '../paths';
 import { GitConfig, ServiceRow } from '../types';
 
 export type EnvSkipReason = 'invalid_key' | 'reserved' | 'placeholder' | 'localhost' | 'exists' | 'handled';
@@ -284,14 +284,6 @@ export function scanRepoEnvFiles(workDir: string, contextDir: string): EnvFileSo
   return found;
 }
 
-/** Directorio de contexto normalizado como ruta relativa al repo ('' = raíz), o null si se sale de él. */
-function normalizeRootDir(rootDir: string | undefined): string | null {
-  const norm = path.posix.normalize((rootDir || '.').replace(/\\/g, '/')).replace(/^\.\/+/, '').replace(/\/+$/, '');
-  if (norm === '.' || norm === '') return '';
-  if (norm === '..' || norm.startsWith('../') || norm.startsWith('/')) return null;
-  return norm;
-}
-
 /**
  * Los mismos ficheros, pero leídos por la API de GitHub sin clonar (para la
  * importación manual desde el panel). Se lista cada directorio una vez y solo
@@ -304,6 +296,7 @@ export async function fetchRepoEnvFiles(
   rootDir: string | undefined,
 ): Promise<EnvFileSource[]> {
   const context = normalizeRootDir(rootDir);
+  if (context === null) throw new Error('rootDir fuera del repositorio');
   const dirs = [...new Set(['', ...(context ? [context] : [])])];
   const listings = new Map<string, Set<string>>();
   for (const dir of dirs) {
