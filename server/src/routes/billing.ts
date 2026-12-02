@@ -38,7 +38,8 @@ import { getBillingAutomation } from '../billingsettings';
 import { priceTiers } from '../pricing';
 import { reactivateWorkspaceIfCurrent } from '../billingauto';
 import { StripeError, createStripeCheckout, retrieveStripeCheckout, stripeAmount } from '../stripe';
-import { BillingProfile, InvoiceLine, InvoiceRow, InvoiceStatus, IssuerSnapshot, PlanRow, TaxBreakdownEntry, VatRegime, WorkspaceRow } from '../types';
+import { BillingProfile, InvoiceLine, InvoiceRow, InvoiceStatus, IssuerSnapshot, PlanRow, PriceTierRow, TaxBreakdownEntry, VatRegime, WorkspaceRow } from '../types';
+import { dinero } from '../necesidades';
 import { safeParse } from '../util';
 
 const HOUR_MS = 3_600_000;
@@ -106,7 +107,17 @@ function cuota(base: number, rate: number): number {
  * Se fija en el bucle de suscripciones porque en `rawLines` ya se ha perdido el
  * vínculo con la suscripción (tramos y cuota fija comparten kind:'subscription').
  */
-type LineDraft = z.infer<typeof lineSchema> & { discountable?: boolean };
+/**
+ * Datos para explicar y extrapolar una línea en la estimación del periodo. No se
+ * guardan: `computeTotals` copia solo los campos de la factura.
+ */
+interface LineaMeta {
+  explicacion?: string;
+  /** Línea por consumo: lo medido hasta ahora, para extrapolarlo al cierre. */
+  medido?: { unidades: number; unidad: string; precioCents: number; tramos?: { tiers: PriceTierRow[]; modo: 'graduated' | 'volume' } };
+}
+
+type LineDraft = z.infer<typeof lineSchema> & { discountable?: boolean; meta?: LineaMeta };
 
 /**
  * Aplica el descuento comercial de la cuenta/plan (%) empujando UNA línea de
@@ -779,10 +790,19 @@ function prorationFactor(from: number, to: number, cycle: { start: number; end: 
 }
 
 /** Sufijo de la línea prorrateada, con los días servidos, para que el cliente lo entienda. */
+/** «12 de 31 días»: la parte del mes que cubre un prorrateo, para las explicaciones. */
+function diasDe(factor: number, nominalMs: number): string {
+  const total = Math.max(1, Math.round(nominalMs / 86_400_000));
+  const dias = Math.max(1, Math.round((nominalMs * factor) / 86_400_000));
+  return `${dias} de ${total} días`;
+}
+
+const numeroEs = (n: number) => new Intl.NumberFormat('es-ES', { maximumFractionDigits: 2 }).format(n);
+
 function prorationLabel(factor: number, nominalMs: number): string {
   const total = Math.max(1, Math.round(nominalMs / 86_400_000));
   const dias = Math.max(1, Math.round((nominalMs * factor) / 86_400_000));
-  return ` · prorrateado ${dias}/${total} días`;
+  return ` (prorrateado: ${dias} de ${total} días)`;
 }
 
 /**
@@ -923,12 +943,19 @@ export function issueInvoice(invoiceId: string): InvoiceRow | null {
 }
 
 /**
- * Ensambla el borrador de factura del ciclo actual del workspace: plan +
+ * Lo que se factura en un ciclo, antes del descuento y sin guardar nada: plan +
  * suscripciones activas (recurrentes, por uso medido y por tramos) + cargos
- * puntuales pendientes. Queda en DRAFT (no emite). Lo usan la ruta manual
- * «Generar ciclo» y la facturación automática del scheduler.
+ * puntuales pendientes. Lo comparten el borrador real (`generateCycleDraft`) y la
+ * estimación del periodo en curso (`estimarCiclo`): así lo que el cliente ve
+ * estimado sale del mismo cálculo que su factura. `avisar` dispara las alertas
+ * que solo tienen sentido al facturar de verdad. Lanza `BillingError` si los
+ * conceptos mezclan monedas.
  */
-export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): InvoiceRow | null {
+function calcularCiclo(
+  ws: WorkspaceRow,
+  cycle: { start: number; end: number },
+  opts: { avisar: boolean },
+): { plan: PlanRow | undefined; profile: BillingProfile; currency: string; rawLines: LineDraft[]; planesFacturados: string[]; charges: ReturnType<typeof listPendingCharges>; discountPct: number } {
   const plan = contractedPlan(ws);
   const profile = getBillingProfile();
   const fromHour = Math.floor(cycle.start / HOUR_MS);
@@ -961,7 +988,7 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
   if (segmentos.some((s) => s.currency.toUpperCase() !== currency.toUpperCase())) {
     const divisas = [...new Set(segmentos.map((s) => s.currency.toUpperCase()))].join(', ');
     segmentos = plan ? [segmentoUnico(ws, plan, cycle)] : [];
-    fireWorkspaceAlert({
+    if (opts.avisar) fireWorkspaceAlert({
       severity: 'warning',
       workspaceId: ws.id,
       type: 'billing_plan_currency_mixed',
@@ -1006,6 +1033,13 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
       taxRate: profile.vatRate,
       irpfRate: 0, // la cuota de un plan no está sujeta a retención
       discountable: true,
+      meta: {
+        explicacion: anual
+          ? `Cuota anual del plan ${seg.name}: ${dinero(importe, currency)}, una vez al año.`
+          : factor < 1
+            ? `Cuota mensual del plan ${seg.name}, ${dinero(seg.priceCents, currency)}, por ${diasDe(factor, nominalMs)} = ${dinero(importe, currency)}.`
+            : `Cuota mensual del plan ${seg.name}: ${dinero(importe, currency)}.`,
+      },
     });
   }
   // Un medidor se factura UNA sola vez por ciclo: dos suscripciones a productos
@@ -1043,11 +1077,37 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
       // Cantidad en unidades de precio (p. ej. 1M tokens): el precio es por unidad.
       const units = Math.round((product.unit_size > 1 ? raw / product.unit_size : raw) * 1e6) / 1e6;
       if (product.billing_model === 'tiered') {
-        const amount = priceTiers(listTiers(product.id), units, product.tier_mode ?? 'graduated');
+        const tiers = listTiers(product.id);
+        const modo = product.tier_mode ?? 'graduated';
+        const amount = priceTiers(tiers, units, modo);
         // Los tramos no admiten override unit_cents: el precio es de tarifa → descontable.
-        rawLines.push({ label: `${product.name} · ${units} ${product.unit || 'ud'}`, kind: 'subscription', qty: 1, unitCents: amount, taxRate: rate, irpfRate: irpf, discountable: true });
+        rawLines.push({
+          label: `${product.name}: ${units} ${product.unit || 'ud'}`,
+          kind: 'subscription',
+          qty: 1,
+          unitCents: amount,
+          taxRate: rate,
+          irpfRate: irpf,
+          discountable: true,
+          meta: {
+            explicacion: `${product.name}: ${numeroEs(units)} (${product.unit || 'unidades'}) por tramos, ${modo === 'volume' ? 'todo al precio del tramo alcanzado' : 'cada tramo a su precio'}, = ${dinero(amount, currency)}.`,
+            medido: { unidades: units, unidad: product.unit || 'ud', precioCents: 0, tramos: { tiers, modo } },
+          },
+        });
       } else {
-        rawLines.push({ label: `${product.name} (${product.unit || 'uso'})`, kind: 'usage', qty: units, unitCents: unitPrice, taxRate: rate, irpfRate: irpf, discountable: !negotiated });
+        rawLines.push({
+          label: `${product.name} (${product.unit || 'uso'})`,
+          kind: 'usage',
+          qty: units,
+          unitCents: unitPrice,
+          taxRate: rate,
+          irpfRate: irpf,
+          discountable: !negotiated,
+          meta: {
+            explicacion: `${product.name}: ${numeroEs(units)} × ${dinero(unitPrice, currency)} por ${product.unit || 'unidad'}${negotiated ? ' (precio pactado)' : ''} = ${dinero(Math.round(units * unitPrice), currency)}.`,
+            medido: { unidades: units, unidad: product.unit || 'ud', precioCents: unitPrice },
+          },
+        });
       }
     } else {
       // Cuota fija: anual una vez al año (entera), mensual prorrateada por los días
@@ -1055,20 +1115,36 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
       const anual = sub.interval === 'yearly';
       const factor = anual ? (annualDueInCycle(sub.started_at, cycle) ? 1 : 0) : prorationFactor(desde, hasta, cycle, nominalMs);
       if (factor <= 0) continue;
+      const unitario = Math.round(unitPrice * factor);
       rawLines.push({
         label: `${product.name} (${anual ? 'anual' : 'mensual'})${factor < 1 ? prorationLabel(factor, nominalMs) : ''}`.slice(0, 120),
         kind: 'subscription',
         qty: sub.qty,
-        unitCents: Math.round(unitPrice * factor),
+        unitCents: unitario,
         taxRate: rate,
         irpfRate: irpf,
         discountable: !negotiated,
+        meta: {
+          explicacion:
+            `${sub.qty} × ${dinero(unitPrice, currency)}${negotiated ? ' (precio pactado)' : ''} ${anual ? 'al año' : 'al mes'}` +
+            `${factor < 1 ? `, por ${diasDe(factor, nominalMs)}` : ''} = ${dinero(Math.round(sub.qty * unitario), currency)}.`,
+        },
       });
     }
   }
   const charges = listPendingCharges(ws.id, 'pending');
   for (const c of charges) {
-    rawLines.push({ label: c.label, kind: c.kind === 'product' ? 'product' : 'custom', qty: c.qty, unitCents: c.unit_cents, taxRate: c.tax_rate, irpfRate: c.irpf_rate || 0, chargeId: c.id, discountable: true });
+    rawLines.push({
+      label: c.label,
+      kind: c.kind === 'product' ? 'product' : 'custom',
+      qty: c.qty,
+      unitCents: c.unit_cents,
+      taxRate: c.tax_rate,
+      irpfRate: c.irpf_rate || 0,
+      chargeId: c.id,
+      discountable: true,
+      meta: { explicacion: `Cargo puntual: ${numeroEs(c.qty)} × ${dinero(c.unit_cents, currency)} = ${dinero(Math.round(c.qty * c.unit_cents), currency)}.` },
+    });
   }
   if (otherCurrencies.size > 0) {
     throw new BillingError(
@@ -1081,13 +1157,30 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
   // condición del acuerdo con el cliente, no una propiedad de la tarifa, y se
   // aplica a toda la factura (consumo y cargos incluidos), no solo a la cuota.
   const discountPct = ws.discount_pct ?? plan?.discount_pct ?? 0;
-  applyAccountDiscount(rawLines, discountPct, profile.defaultIrpfRate);
+  return { plan, profile, currency, rawLines, planesFacturados, charges, discountPct };
+}
+
+/** Aplica el descuento sobre una copia de las líneas y calcula los totales. */
+function cerrarLineas(rawLines: LineDraft[], discountPct: number, profile: BillingProfile): { lineas: LineDraft[]; totals: Totals } {
+  const lineas = rawLines.map((l) => ({ ...l }));
+  applyAccountDiscount(lineas, discountPct, profile.defaultIrpfRate);
+  const totals = computeTotals(lineas, { defaultTaxRate: profile.vatRate, irpfRate: profile.defaultIrpfRate, regime: 'general' });
+  return { lineas, totals };
+}
+
+/**
+ * Ensambla el borrador de factura del ciclo actual del workspace y lo guarda en
+ * DRAFT (no emite). Lo usan la ruta manual «Generar ciclo» y la facturación
+ * automática del scheduler.
+ */
+export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): InvoiceRow | null {
+  const { plan, profile, currency, rawLines: sinDescuento, planesFacturados, charges, discountPct } = calcularCiclo(ws, cycle, { avisar: true });
+  const { lineas: rawLines, totals } = cerrarLineas(sinDescuento, discountPct, profile);
 
   // Nada que facturar este ciclo (sin plan, sin suscripciones con consumo, sin
   // cargos): no se crea un borrador vacío que se acumularía mes a mes.
   if (rawLines.length === 0) return null;
 
-  const totals = computeTotals(rawLines, { defaultTaxRate: profile.vatRate, irpfRate: profile.defaultIrpfRate, regime: 'general' });
   // Factura y marcado de cargos, atómicos: no pueden divergir ante un fallo.
   return transaction(() => {
     const inv = createInvoice({
@@ -1123,6 +1216,108 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
   });
 }
 
+export interface EstimacionLinea {
+  concepto: string;
+  tipo: string;
+  cantidad: number;
+  precioUnitarioCents: number;
+  importeCents: number;
+  previstoCents: number;
+  explicacion: string;
+}
+
+export interface Estimacion {
+  periodo: { inicio: number; fin: number; ahora: number; transcurridoPct: number };
+  moneda: string;
+  lineas: EstimacionLinea[];
+  descuentoPct: number;
+  subtotalCents: number;
+  ivaCents: number;
+  irpfCents: number;
+  totalCents: number;
+  previsto: { subtotalCents: number; ivaCents: number; irpfCents: number; totalCents: number };
+  vacio: boolean;
+  error: string | null;
+}
+
+/**
+ * Factura estimada del periodo EN CURSO, con el mismo cálculo que el borrador
+ * real y sin escribir nada. Lo fijo (plan, suscripciones, cargos) es lo que se
+ * facturará por el periodo entero; el consumo es lo medido hasta ahora y, en la
+ * previsión, ese ritmo extrapolado al cierre (una regla de tres: si en 10 de 30
+ * días van 4 núcleo·h, al cierre serán unas 12).
+ */
+export function estimarCiclo(ws: WorkspaceRow, ahora = Date.now()): Estimacion {
+  const cycle = currentCycle(ws, new Date(ahora));
+  const duracion = Math.max(1, cycle.end - cycle.start);
+  // Con menos de una hora transcurrida no hay ritmo que extrapolar.
+  const transcurrido = Math.min(duracion, Math.max(HOUR_MS, ahora - cycle.start));
+  const transcurridoPct = Math.round(Math.min(100, Math.max(0, ((ahora - cycle.start) / duracion) * 100)));
+  const periodo = { inicio: cycle.start, fin: cycle.end, ahora, transcurridoPct };
+  const profile = getBillingProfile();
+  const vacia = (moneda: string, error: string | null): Estimacion => ({
+    periodo, moneda, lineas: [], descuentoPct: 0, subtotalCents: 0, ivaCents: 0, irpfCents: 0, totalCents: 0,
+    previsto: { subtotalCents: 0, ivaCents: 0, irpfCents: 0, totalCents: 0 }, vacio: error == null, error,
+  });
+  let calc: ReturnType<typeof calcularCiclo>;
+  try {
+    calc = calcularCiclo(ws, cycle, { avisar: false });
+  } catch (err) {
+    if (err instanceof BillingError) return vacia(profile.currency, err.message);
+    throw err;
+  }
+  const factor = duracion / transcurrido;
+  // Previsión: el consumo al ritmo de lo que va de periodo; lo demás, igual.
+  const previstas: LineDraft[] = calc.rawLines.map((l) => {
+    const m = l.meta?.medido;
+    if (!m || factor <= 1) return l;
+    const unidades = Math.round(m.unidades * factor * 1e6) / 1e6;
+    if (m.tramos) return { ...l, unitCents: priceTiers(m.tramos.tiers, unidades, m.tramos.modo) };
+    return { ...l, qty: unidades };
+  });
+  const real = cerrarLineas(calc.rawLines, calc.discountPct, calc.profile);
+  const prevision = cerrarLineas(previstas, calc.discountPct, calc.profile);
+  if (real.lineas.length === 0) return vacia(calc.currency, null);
+
+  // `cerrarLineas` añade las de descuento al final, en el mismo orden en las dos.
+  const lineas: EstimacionLinea[] = real.totals.lines.map((l, i) => {
+    const draft = real.lineas[i];
+    const prev = prevision.totals.lines[i];
+    let explicacion = draft?.meta?.explicacion ?? '';
+    if (l.kind === 'discount') explicacion = `Descuento del ${numeroEs(calc.discountPct)} % acordado con la cuenta.`;
+    if (draft?.meta?.medido && prev && prev.amountCents !== l.amountCents) {
+      explicacion += ` Al ritmo actual, al cierre del periodo serían ${dinero(prev.amountCents, calc.currency)}.`;
+    }
+    return {
+      concepto: l.label,
+      tipo: l.kind,
+      cantidad: l.qty,
+      precioUnitarioCents: l.unitCents,
+      importeCents: l.amountCents,
+      previstoCents: prev?.amountCents ?? l.amountCents,
+      explicacion: explicacion.trim(),
+    };
+  });
+  return {
+    periodo,
+    moneda: calc.currency,
+    lineas,
+    descuentoPct: calc.discountPct,
+    subtotalCents: real.totals.subtotal,
+    ivaCents: real.totals.tax,
+    irpfCents: real.totals.irpf,
+    totalCents: real.totals.total,
+    previsto: {
+      subtotalCents: prevision.totals.subtotal,
+      ivaCents: prevision.totals.tax,
+      irpfCents: prevision.totals.irpf,
+      totalCents: prevision.totals.total,
+    },
+    vacio: false,
+    error: null,
+  };
+}
+
 /** Facturas cuyo enlace de Stripe se está creando ahora mismo (guarda contra el doble clic). */
 const stripeLinkEnCurso = new Set<string>();
 
@@ -1150,6 +1345,16 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
   });
 
   // Genera el borrador del ciclo (plan + suscripciones + cargos). En DRAFT para revisar.
+  // Factura estimada del periodo en curso: la ve también el propietario, para que
+  // sepa qué lleva gastado y por qué antes de que le llegue la factura.
+  app.get('/api/workspaces/:id/estimacion', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const ws = getWorkspace(id);
+    if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+    if (!assertWorkspaceAccess(req, reply, id)) return reply;
+    return estimarCiclo(ws);
+  });
+
   app.post('/api/workspaces/:id/invoices/generate', { preHandler: requireAdmin }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const ws = getWorkspace(id);

@@ -36,6 +36,8 @@ import {
 import { mailwayConfigured, releaseWorkspaceClient } from '../mailway';
 import { sincronizarNombreCuenta } from '../mailwaycuentas';
 import { grantedModules, workspaceQuotaSummary, workspacePlan } from '../quota';
+import { calcularAjuste } from '../ajuste';
+import { calcularNecesidades } from '../necesidades';
 import { DEFAULT_COUNTRY, normalizeCountry } from '../countries';
 import { MODULES, sanitizeModules } from '../modules';
 import { UserRow, WorkspaceRow } from '../types';
@@ -46,24 +48,58 @@ const HOUR_MS = 3_600_000;
 // --- esquemas ---
 const nullableInt = (min: number, max: number) => z.coerce.number().int().min(min).max(max).nullable();
 
-const createWorkspaceSchema = z.object({
-  name: z.string().trim().min(1, 'Nombre requerido').max(80),
-  planId: z.string().trim().nullable().optional(),
-  billingEmail: z.string().email().nullable().optional(),
-  billingDay: z.coerce.number().int().min(1).max(28).optional(),
-  notes: z.string().trim().max(2000).nullable().optional(),
-});
-
-const patchWorkspaceSchema = z.object({
-  name: z.string().trim().min(1).max(80).optional(),
-  planId: z.string().trim().nullable().optional(),
+// Cuota y módulos a medida desde el alta: la propuesta de la calculadora de
+// necesidades se aplica al crear, sin una segunda petición que pudiera fallar.
+const quotaOverrideSchema = {
   cpuCores: z.coerce.number().min(0.1).max(256).nullable().optional(),
   memoryMb: nullableInt(128, 1024 * 1024).optional(),
   diskMb: nullableInt(256, 1024 * 1024 * 4).optional(),
   maxProjects: nullableInt(1, 1000).optional(),
   maxServices: nullableInt(1, 5000).optional(),
   maxMembers: nullableInt(1, 1000).optional(),
-  modules: z.array(z.string()).max(50).nullable().optional(), // concesión del admin (null = hereda del plan)
+  modules: z.array(z.string()).max(50).nullable().optional(),
+};
+
+const createWorkspaceSchema = z.object({
+  name: z.string().trim().min(1, 'Nombre requerido').max(80),
+  planId: z.string().trim().nullable().optional(),
+  billingEmail: z.string().email().nullable().optional(),
+  billingDay: z.coerce.number().int().min(1).max(28).optional(),
+  notes: z.string().trim().max(2000).nullable().optional(),
+  ...quotaOverrideSchema,
+});
+
+const cantidad = (max: number) => z.coerce.number().int().min(0).max(max).default(0);
+
+/** Lo que va a ejecutar un cliente, para calcular su cuota y su plan. */
+const necesidadesSchema = z.object({
+  webs: cantidad(500),
+  apps: cantidad(500),
+  workers: cantidad(500),
+  wordpress: cantidad(500),
+  basesDatos: cantidad(500),
+  caches: cantidad(500),
+  almacenamientoGb: z.coerce.number().min(0).max(100_000).default(0),
+  trafico: z.enum(['bajo', 'medio', 'alto']).default('bajo'),
+  usuarios: z.coerce.number().int().min(1).max(1000).default(1),
+  proyectos: z.coerce.number().int().min(1).max(1000).nullable().default(null),
+  dominiosPropios: z.boolean().default(false),
+  correo: z.boolean().default(false),
+  copias: z.boolean().default(false),
+  ia: z
+    .object({
+      millonesEntrada: z.coerce.number().min(0).max(1_000_000).default(0),
+      millonesSalida: z.coerce.number().min(0).max(1_000_000).default(0),
+    })
+    .nullable()
+    .default(null),
+});
+
+const patchWorkspaceSchema = z.object({
+  name: z.string().trim().min(1).max(80).optional(),
+  planId: z.string().trim().nullable().optional(),
+  // Cuota y concesión de módulos del admin (null = hereda del plan).
+  ...quotaOverrideSchema,
   status: z.enum(['active', 'suspended']).optional(),
   billingEmail: z.string().email().nullable().optional(),
   // Datos fiscales del cliente (destinatario de la factura).
@@ -150,10 +186,13 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
   // Lista: admin ve todos; propietario ve el suyo; miembro no gestiona workspaces.
   app.get('/api/workspaces', async (req) => {
     const user = currentUser(req)!;
-    if (user.role === 'admin') return { workspaces: listWorkspaces().map(publicWorkspace) };
+    // Con el veredicto del ajuste según uso: en la lista se ve de un vistazo qué
+    // clientes se quedan cortos y a cuáles les sobra cuota.
+    const conAjuste = (ws: WorkspaceRow) => ({ ...publicWorkspace(ws), ajuste: { veredicto: calcularAjuste(ws, { conSugerencia: false }).veredicto } });
+    if (user.role === 'admin') return { workspaces: listWorkspaces().map(conAjuste) };
     if (user.role === 'owner' && user.workspace_id) {
       const ws = getWorkspace(user.workspace_id);
-      return { workspaces: ws ? [publicWorkspace(ws)] : [] };
+      return { workspaces: ws ? [conAjuste(ws)] : [] };
     }
     return { workspaces: [] };
   });
@@ -162,16 +201,47 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     const body = createWorkspaceSchema.parse(req.body);
     const planError = body.planId ? planBlocker(body.planId) : null;
     if (planError) return reply.code(400).send({ error: planError });
-    const ws = createWorkspaceRow(body.name, {
+    const creada = createWorkspaceRow(body.name, {
       // Cadena vacía = sin plan (no se escribe '' en la clave foránea).
       plan_id: body.planId || null,
       billing_email: body.billingEmail ?? null,
       billing_day: body.billingDay,
       notes: body.notes ?? null,
     });
-    audit(req, 'workspace_created', { type: 'workspace', id: ws.id, detail: ws.name });
+    const aMedida: Record<string, unknown> = {};
+    if (body.cpuCores != null) aMedida.cpu_cores = body.cpuCores;
+    if (body.memoryMb != null) aMedida.memory_mb = body.memoryMb;
+    if (body.diskMb != null) aMedida.disk_mb = body.diskMb;
+    if (body.maxProjects != null) aMedida.max_projects = body.maxProjects;
+    if (body.maxServices != null) aMedida.max_services = body.maxServices;
+    if (body.maxMembers != null) aMedida.max_members = body.maxMembers;
+    if (body.modules != null) aMedida.modules_override = JSON.stringify(sanitizeModules(body.modules));
+    if (Object.keys(aMedida).length > 0) updateWorkspace(creada.id, aMedida);
+    const ws = getWorkspace(creada.id) ?? creada;
+    audit(req, 'workspace_created', {
+      type: 'workspace',
+      id: ws.id,
+      detail: Object.keys(aMedida).length > 0 ? `${ws.name} (cuota a medida)` : ws.name,
+    });
     reply.code(201);
     return { workspace: publicWorkspace(ws) };
+  });
+
+  // Calculadora de necesidades: cuota, módulos, plan y precio de un cliente a
+  // partir de lo que va a ejecutar. Solo lee (planes y catálogo son del admin).
+  app.post('/api/necesidades/calcular', { preHandler: requireAdmin }, async (req) => {
+    return calcularNecesidades(necesidadesSchema.parse(req.body ?? {}));
+  });
+
+  // Ajuste según uso: lo que la cuenta usa de verdad frente a su cuota. El
+  // propietario ve el diagnóstico; la sugerencia de plan (con precios de otros
+  // planes) es solo para el administrador.
+  app.get('/api/workspaces/:id/ajuste', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const ws = getWorkspace(id);
+    if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+    if (!assertWorkspaceAccess(req, reply, id)) return reply;
+    return calcularAjuste(ws, { conSugerencia: currentUser(req)!.role === 'admin' });
   });
 
   app.get('/api/workspaces/:id', async (req, reply) => {

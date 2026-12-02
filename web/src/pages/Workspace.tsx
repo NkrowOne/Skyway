@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   ArrowRightLeft,
   Boxes,
+  Calculator,
   CreditCard,
   Cpu,
   Download,
@@ -30,6 +31,9 @@ import { api } from '../api';
 import { COUNTRY_OPTIONS, DEFAULT_COUNTRY, countryName } from '../countries';
 import { Button, Chip, ConfirmModal, CopyButton, EditorBar, EmptyState, ErrorState, Field, Modal, NumberInput, Segmented, Skeleton, StatusBadge, Tabs, useToast } from '../components/ui';
 import { QuotaMeter } from '../components/QuotaMeter';
+import { AjusteUso } from '../components/AjusteUso';
+import { CalculadoraNecesidades, ENTRADA_INICIAL } from '../components/CalculadoraNecesidades';
+import { EstimacionPeriodo } from '../components/EstimacionPeriodo';
 // Gráficos de la pestaña «Uso» (no es la pestaña por defecto): carga diferida.
 const UsageBars = lazy(() => import('../components/BillingCharts').then((m) => ({ default: m.UsageBars })));
 import {
@@ -38,8 +42,10 @@ import {
   InvoicesResponse,
   Me,
   ModuleDef,
+  NecesidadesEntrada,
   PaymentMethod,
   Plan,
+  PropuestaCuenta,
   Product,
   Subscription,
   SubscriptionsResponse,
@@ -105,7 +111,17 @@ const DIMS: {
 let lineSeq = 0;
 const lineUid = () => `l${Date.now().toString(36)}${++lineSeq}`;
 
-function ResumenTab({ detail, isAdmin, plans, onSaved }: { detail: Detail; isAdmin: boolean; plans: Plan[]; onSaved: () => void }) {
+/** Campo del plan que da el techo de cada dimensión cuando la cuenta lo hereda. */
+const PLAN_FIELD: Record<QuotaKey, 'cpu_cores' | 'memory_mb' | 'disk_mb' | 'max_projects' | 'max_services' | 'max_members'> = {
+  cpuCores: 'cpu_cores',
+  memoryMb: 'memory_mb',
+  diskMb: 'disk_mb',
+  maxProjects: 'max_projects',
+  maxServices: 'max_services',
+  maxMembers: 'max_members',
+};
+
+function ResumenTab({ detail, isAdmin, plans, modules, onSaved }: { detail: Detail; isAdmin: boolean; plans: Plan[]; modules: ModuleDef[]; onSaved: () => void }) {
   const toast = useToast();
   const ws = detail.workspace;
   type Row = { inherit: boolean; value: number };
@@ -116,21 +132,36 @@ function ResumenTab({ detail, isAdmin, plans, onSaved }: { detail: Detail; isAdm
   }, [ws]);
   const [rows, setRows] = useState<Record<QuotaKey, Row>>(initial);
   const [planId, setPlanId] = useState<string>(ws.plan_id ?? '');
+  // Módulos que trae una propuesta a medida de la calculadora: se conceden con
+  // la cuota, en el mismo guardado, para que la cuenta no quede a medias.
+  const [modulosPropuestos, setModulosPropuestos] = useState<string[] | null>(null);
+  const [calculadora, setCalculadora] = useState(false);
+  // La última entrada de la calculadora: al volver a abrirla se retoca, no se empieza de cero.
+  const [entradaCalculo, setEntradaCalculo] = useState<NecesidadesEntrada | undefined>(undefined);
   // Tras guardar llega la cuenta recargada: el formulario se alinea con ella.
   // Si no, `dirty` volvía a encenderse solo porque `initial` ya era lo nuevo.
   useEffect(() => {
     setRows(initial);
     setPlanId(ws.plan_id ?? '');
+    setModulosPropuestos(null);
   }, [initial, ws.plan_id]);
 
   const dirty =
     planId !== (ws.plan_id ?? '') ||
+    modulosPropuestos !== null ||
     DIMS.some((d) => rows[d.key].inherit !== initial[d.key].inherit || (!rows[d.key].inherit && rows[d.key].value !== initial[d.key].value));
+
+  // Al cambiar de plan, lo heredado pasa a ser lo del plan elegido: sin esto el
+  // medidor seguía enseñando el techo del plan anterior hasta guardar, y la
+  // sugerencia de «Ajuste según uso» no se veía reflejada en la cuota.
+  const planElegido = planId !== (ws.plan_id ?? '') ? plans.find((p) => p.id === planId) : undefined;
+  const etiquetaModulo = (key: string) => modules.find((m) => m.key === key)?.label ?? key;
 
   const save = useMutation({
     mutationFn: () => {
       const payload: Record<string, unknown> = { planId: planId || null };
       for (const d of DIMS) payload[d.key] = rows[d.key].inherit ? null : rows[d.key].value;
+      if (modulosPropuestos) payload.modules = modulosPropuestos;
       return api.patch(`/workspaces/${ws.id}`, payload);
     },
     onSuccess: () => {
@@ -142,23 +173,52 @@ function ResumenTab({ detail, isAdmin, plans, onSaved }: { detail: Detail; isAdm
 
   const setRow = (key: QuotaKey, patch: Partial<Row>) => setRows((r) => ({ ...r, [key]: { ...r[key], ...patch } }));
 
+  /**
+   * Carga la propuesta de la calculadora en el formulario, sin guardar: el
+   * administrador la revisa y la aplica con la barra de siempre. Si un plan
+   * cubre todo, la cuenta pasa a heredarlo entero; a medida, cada dimensión
+   * queda fijada con el valor calculado.
+   */
+  const aplicarPropuesta = (p: PropuestaCuenta, entrada: NecesidadesEntrada) => {
+    setEntradaCalculo(entrada);
+    setPlanId(p.planId ?? '');
+    setRows((prev) => {
+      const next = { ...prev };
+      for (const d of DIMS) next[d.key] = p.overrides ? { inherit: false, value: p.overrides[d.key] } : { ...prev[d.key], inherit: true };
+      return next;
+    });
+    setModulosPropuestos(p.modules);
+    setCalculadora(false);
+    toast('Propuesta cargada en la cuota. Revisa los valores y pulsa «Aplicar cuota».', 'info');
+  };
+
+  const elegirPlanSugerido = (id: string, nombre: string) => {
+    setPlanId(id);
+    toast(`Plan ${nombre} seleccionado. Revisa la cuota y pulsa «Aplicar cuota».`, 'info');
+  };
+
   return (
     <div className="flex flex-col gap-5">
       <section className="card p-5">
         <div className="mb-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
           <h2 className="min-w-0 text-base font-semibold">Cuota de recursos</h2>
           {isAdmin && (
-            <select
-              className="input h-8 w-auto py-0 text-sm"
-              value={planId}
-              onChange={(e) => setPlanId(e.target.value)}
-              aria-label="Plan de la cuenta"
-            >
-              <option value="">Sin plan</option>
-              {plans.filter((p) => !p.archived || p.id === ws.plan_id).map((p) => (
-                <option key={p.id} value={p.id}>Plan {p.name}</option>
-              ))}
-            </select>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button size="sm" variant="secondary" onClick={() => setCalculadora(true)}>
+                <Calculator size={13} aria-hidden /> Calcular según necesidades
+              </Button>
+              <select
+                className="input h-8 w-auto py-0 text-sm"
+                value={planId}
+                onChange={(e) => setPlanId(e.target.value)}
+                aria-label="Plan de la cuenta"
+              >
+                <option value="">Sin plan</option>
+                {plans.filter((p) => !p.archived || p.id === ws.plan_id).map((p) => (
+                  <option key={p.id} value={p.id}>Plan {p.name}</option>
+                ))}
+              </select>
+            </div>
           )}
         </div>
         <p className="mb-4 text-xs text-subtle">
@@ -171,7 +231,8 @@ function ResumenTab({ detail, isAdmin, plans, onSaved }: { detail: Detail; isAdm
             const used = (ws.allocation as any)[d.alloc] as number;
             // Al heredar, el techo real lo pone el plan (cambia con él): se muestra el
             // valor efectivo actual, no el buffer local (que solo importa al fijar override).
-            const effectiveNow = (ws.quota as any)[d.key] as number;
+            // Con otro plan elegido y sin guardar, el techo que se heredará es el suyo.
+            const effectiveNow = planElegido ? planElegido[PLAN_FIELD[d.key]] : ((ws.quota as any)[d.key] as number);
             const ceiling = row.inherit ? effectiveNow : row.value;
             return (
               <div key={d.key}>
@@ -183,6 +244,7 @@ function ResumenTab({ detail, isAdmin, plans, onSaved }: { detail: Detail; isAdm
                         type="button"
                         disabled={row.inherit}
                         onClick={() => setRow(d.key, { value: Math.max(d.min, round2(row.value - d.step)) })}
+                        aria-label={`Reducir ${d.label.toLowerCase()}`}
                         className="press h-8 w-8 text-sub hover:bg-surface2 hover:text-txt disabled:opacity-40"
                       >
                         −
@@ -199,6 +261,7 @@ function ResumenTab({ detail, isAdmin, plans, onSaved }: { detail: Detail; isAdm
                         type="button"
                         disabled={row.inherit}
                         onClick={() => setRow(d.key, { value: round2(row.value + d.step) })}
+                        aria-label={`Aumentar ${d.label.toLowerCase()}`}
                         className="press h-8 w-8 text-sub hover:bg-surface2 hover:text-txt disabled:opacity-40"
                       >
                         +
@@ -226,7 +289,15 @@ function ResumenTab({ detail, isAdmin, plans, onSaved }: { detail: Detail; isAdm
             Hay servicios sin límite de recursos: no reservan cuota, pero pueden crecer sin límite. Asígnales CPU/RAM en sus ajustes para acotarlos.
           </p>
         )}
+
+        {isAdmin && modulosPropuestos && (
+          <p className="mt-4 rounded-lg border border-line bg-bg px-3 py-2 text-xs leading-5 text-sub">
+            Al aplicar la cuota se concederán también estos módulos: {modulosPropuestos.map(etiquetaModulo).join(', ')}.
+          </p>
+        )}
       </section>
+
+      <AjusteUso workspaceId={ws.id} isAdmin={isAdmin} onElegirPlan={isAdmin ? elegirPlanSugerido : undefined} />
 
       <section className="card p-5">
         <h2 className="mb-3 text-base font-semibold">Proyectos del cliente</h2>
@@ -252,7 +323,25 @@ function ResumenTab({ detail, isAdmin, plans, onSaved }: { detail: Detail; isAdm
       {/* Fuera de la tarjeta: dentro de ella el `sticky` se pegaba al borde de la
           caja y no al de la ventana, y la barra se perdía al bajar. */}
       {isAdmin && (
-        <EditorBar dirty={dirty} saving={save.isPending} onSave={() => save.mutate()} onDiscard={() => { setRows(initial); setPlanId(ws.plan_id ?? ''); }} saveLabel="Aplicar cuota" />
+        <EditorBar
+          dirty={dirty}
+          saving={save.isPending}
+          onSave={() => save.mutate()}
+          onDiscard={() => { setRows(initial); setPlanId(ws.plan_id ?? ''); setModulosPropuestos(null); }}
+          saveLabel="Aplicar cuota"
+        />
+      )}
+
+      {isAdmin && (
+        <Modal open={calculadora} onClose={() => setCalculadora(false)} title="Calcular según necesidades" wide>
+          <CalculadoraNecesidades
+            // La primera vez parte de lo que la cuenta ya tiene: proponer menos
+            // personas o proyectos de los que existen dejaría la cuota por debajo.
+            inicial={entradaCalculo ?? { ...ENTRADA_INICIAL, usuarios: Math.max(1, ws.allocation.members), proyectos: ws.allocation.projects > 0 ? ws.allocation.projects : null }}
+            onApply={aplicarPropuesta}
+            onCancel={() => setCalculadora(false)}
+          />
+        </Modal>
       )}
     </div>
   );
@@ -802,6 +891,8 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
     queryClient.invalidateQueries({ queryKey: ['ws-invoices', ws.id] });
     queryClient.invalidateQueries({ queryKey: ['ws-subs', ws.id] });
     queryClient.invalidateQueries({ queryKey: ['ws-alerts', ws.id] });
+    // Generar el ciclo o añadir un cargo cambia lo que queda por facturar.
+    queryClient.invalidateQueries({ queryKey: ['ws-estimacion', ws.id] });
     onSaved();
   };
 
@@ -843,6 +934,7 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
   const dunLabel = ws.dunning_stage >= 3 ? 'Cuenta cancelada por impago' : ws.dunning_stage === 2 ? 'Servicio de IA suspendido por impago' : ws.dunning_stage === 1 ? 'Factura vencida' : null;
   return (
     <div className="flex flex-col gap-5">
+      <EstimacionPeriodo workspaceId={ws.id} isAdmin={isAdmin} />
       {dunLabel && (
         <div className={cx('flex items-center gap-2 rounded-xl border px-4 py-2.5 text-sm', ws.dunning_stage >= 2 ? 'border-err/40 bg-err/[.10] text-err' : 'border-warn/40 bg-warn/[.10] text-warn')}>
           <span className="font-semibold">{dunLabel}.</span>
@@ -1915,6 +2007,9 @@ export default function WorkspacePage() {
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: ['workspace', id] });
     queryClient.invalidateQueries({ queryKey: ['workspaces'] });
+    // La cuota y el plan entran en el ajuste según uso y en la estimación del periodo.
+    queryClient.invalidateQueries({ queryKey: ['ws-ajuste', id] });
+    queryClient.invalidateQueries({ queryKey: ['ws-estimacion', id] });
   };
 
   const setStatus = useMutation({
@@ -2009,7 +2104,7 @@ export default function WorkspacePage() {
       {/* La clave incluye el id: al cambiar de cuenta se remonta el contenido y
           se reinicia el estado derivado (cuota editable, módulos, borradores). */}
       <div key={`${ws.id}:${tab}`} className="tab-in">
-        {tab === 'resumen' && <ResumenTab detail={d} isAdmin={!!isAdmin} plans={plans.data?.plans ?? []} onSaved={refresh} />}
+        {tab === 'resumen' && <ResumenTab detail={d} isAdmin={!!isAdmin} plans={plans.data?.plans ?? []} modules={modules.data?.modules ?? []} onSaved={refresh} />}
         {tab === 'uso' && <UsoTab detail={d} />}
         {tab === 'modulos' && <ModulosTab detail={d} isAdmin={!!isAdmin} modules={modules.data?.modules ?? []} onSaved={refresh} />}
         {tab === 'usuarios' && <UsuariosTab detail={d} isAdmin={!!isAdmin} onSaved={refresh} />}

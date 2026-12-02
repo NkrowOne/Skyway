@@ -3812,6 +3812,47 @@ export function workspaceUsageRange(
   };
 }
 
+/**
+ * Totales HORARIOS de la cuenta (la suma de todos sus servicios en cada hora) y
+ * sus extremos, para comparar el uso real con la cuota agregada. El pico suma
+ * los máximos de cada servicio en la hora: es una cota por arriba (no coinciden
+ * todos en el mismo instante), que es lo prudente antes de recortar una cuota.
+ * CPU en % de un núcleo; memoria y disco en bytes.
+ */
+export function workspaceHourlyTotals(
+  workspaceId: string,
+  fromHour: number,
+  toHour: number,
+): { horas: number; cpuPicoPct: number; cpuMediaPct: number; memPicoBytes: number; memMediaBytes: number; discoPicoBytes: number } {
+  const row = stmt(
+    `SELECT COUNT(*) AS horas,
+            COALESCE(MAX(cpu_pico), 0) AS cpuPicoPct,
+            COALESCE(AVG(cpu_media), 0) AS cpuMediaPct,
+            COALESCE(MAX(mem_pico), 0) AS memPicoBytes,
+            COALESCE(AVG(mem_media), 0) AS memMediaBytes,
+            COALESCE(MAX(disco), 0) AS discoPicoBytes
+       FROM (
+         SELECT m.hour,
+                SUM(m.cpu_max) AS cpu_pico,
+                SUM(CASE WHEN m.samples > 0 THEN m.cpu_sum * 1.0 / m.samples ELSE 0 END) AS cpu_media,
+                SUM(m.mem_max) AS mem_pico,
+                SUM(CASE WHEN m.samples > 0 THEN m.mem_sum * 1.0 / m.samples ELSE 0 END) AS mem_media,
+                SUM(COALESCE(m.disk_last, 0)) AS disco
+           FROM service_metrics_hourly m
+          WHERE m.workspace_id = ? AND m.hour >= ? AND m.hour < ?
+          GROUP BY m.hour
+       )`,
+  ).get(workspaceId, fromHour, toHour) as any;
+  return {
+    horas: row.horas,
+    cpuPicoPct: row.cpuPicoPct,
+    cpuMediaPct: row.cpuMediaPct,
+    memPicoBytes: row.memPicoBytes,
+    memMediaBytes: row.memMediaBytes,
+    discoPicoBytes: row.discoPicoBytes,
+  };
+}
+
 // ---------- facturas ----------
 export function listInvoices(workspaceId: string): InvoiceRow[] {
   return stmt('SELECT * FROM workspace_invoices WHERE workspace_id = ? ORDER BY period_start DESC, created_at DESC')

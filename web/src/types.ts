@@ -1903,3 +1903,158 @@ export interface MailCloudflareResult {
   errors: { type: string; name: string; error: string }[];
   domain: MailDomain | null;
 }
+
+// ---------- clientes calculados según sus necesidades ----------
+
+export type TraficoNivel = 'bajo' | 'medio' | 'alto';
+
+/** Lo que va a ejecutar un cliente (`POST /necesidades/calcular`). */
+export interface NecesidadesEntrada {
+  webs: number;
+  apps: number;
+  workers: number;
+  /** Cada WordPress cuenta 2 servicios (la aplicación y su MySQL). */
+  wordpress: number;
+  basesDatos: number;
+  caches: number;
+  almacenamientoGb: number;
+  trafico: TraficoNivel;
+  /** Personas del cliente con acceso al panel (mínimo 1). */
+  usuarios: number;
+  /** null: lo calcula el servidor (webs + aplicaciones + WordPress, mínimo 1). */
+  proyectos: number | null;
+  dominiosPropios: boolean;
+  correo: boolean;
+  copias: boolean;
+  /** Tokens de IA al mes, en millones; null si el cliente no usa IA. */
+  ia: { millonesEntrada: number; millonesSalida: number } | null;
+}
+
+export type NecesidadesCampo = 'cpu' | 'memory' | 'disk' | 'projects' | 'services' | 'members' | 'modules';
+
+export interface NecesidadesPlan {
+  id: string;
+  name: string;
+  interval: BillingInterval;
+  currency: string;
+  /** Precio del plan en su periodicidad. */
+  priceCents: number;
+  /** Equivalente mensual (el anual entre 12), sin descuento. */
+  mensualCents: number;
+  discountPct: number;
+  cubre: boolean;
+  /** Lo que le falta al plan para cubrir las necesidades; textos ya formateados. */
+  faltas: { campo: NecesidadesCampo; necesita: string; incluye: string }[];
+  /** Lo que costaría con este plan: la misma cuenta que el precio del recomendado. */
+  precio: NecesidadesPrecio;
+}
+
+export interface NecesidadesPrecio {
+  moneda: string;
+  /** Plan recomendado, equivalente mensual, con su descuento y sin IVA. */
+  cuotaMensualCents: number;
+  descuentoPct: number;
+  ivaPct: number;
+  ia: { cents: number; detalle: string[] } | null;
+  /** Cuota más IA, sin IVA. */
+  baseCents: number;
+  ivaCents: number;
+  totalCents: number;
+  nota: string | null;
+}
+
+export interface NecesidadesResultado {
+  cuota: EffectiveQuota;
+  /** Módulos imprescindibles: un plan que no los tenga no cubre. */
+  modulos: string[];
+  /** Módulos aconsejables, que no descartan ningún plan. */
+  modulosRecomendados: string[];
+  /** Por tipo de pieza, ya multiplicado por la cantidad y el tráfico. */
+  desglose: { concepto: string; cantidad: number; cpuCores: number; memoryMb: number; diskMb: number; servicios: number }[];
+  /** Suma del desglose, sin margen. */
+  base: { cpuCores: number; memoryMb: number; diskMb: number; servicios: number };
+  factorTrafico: number;
+  margenPct: number;
+  /** Una frase por dimensión, lista para mostrar. */
+  explicacion: string[];
+  /** Planes no archivados, de más barato a más caro (equivalente mensual). */
+  planes: NecesidadesPlan[];
+  /** `aMedida`: ningún plan cubre; `planId` es el más cercano y la cuota se fija a medida. */
+  recomendado: { planId: string | null; aMedida: boolean; motivo: string };
+  precio: NecesidadesPrecio | null;
+}
+
+/** Lo que la calculadora propone aplicar a una cuenta (al crearla o en su cuota). */
+export interface PropuestaCuenta {
+  planId: string | null;
+  /** null cuando el plan elegido cubre todo y la cuenta hereda su cuota. */
+  overrides: EffectiveQuota | null;
+  /** null cuando bastan los módulos del plan. */
+  modules: string[] | null;
+}
+
+/** Factura estimada del periodo en curso (`GET /workspaces/:id/estimacion`). */
+export interface Estimacion {
+  /** Instantes en ms; `fin` es el corte (exclusivo) y `transcurridoPct` va de 0 a 100. */
+  periodo: { inicio: number; fin: number; ahora: number; transcurridoPct: number };
+  moneda: string;
+  lineas: {
+    concepto: string;
+    tipo: 'plan' | 'usage' | 'subscription' | 'product' | 'custom' | 'discount';
+    cantidad: number;
+    precioUnitarioCents: number;
+    /** Hasta hoy. */
+    importeCents: number;
+    /** Al cierre: el consumo se extrapola; lo fijo no cambia. */
+    previstoCents: number;
+    explicacion: string;
+  }[];
+  descuentoPct: number;
+  subtotalCents: number;
+  ivaCents: number;
+  irpfCents: number;
+  totalCents: number;
+  previsto: { subtotalCents: number; ivaCents: number; irpfCents: number; totalCents: number };
+  /** No hay nada que facturar en este periodo. */
+  vacio: boolean;
+  /** Motivo por el que no se puede estimar (p. ej. monedas mezcladas); entonces no hay líneas. */
+  error: string | null;
+}
+
+export type AjusteVeredicto = 'ampliar' | 'reducir' | 'bien' | 'sin_datos';
+export type AjusteEstado = 'justo' | 'holgado' | 'bien' | 'sin_datos';
+
+/** Uso real de los últimos días frente a la cuota (`GET /workspaces/:id/ajuste`). */
+export interface Ajuste {
+  dias: number;
+  horasConDatos: number;
+  /** false con menos de 72 horas de datos. */
+  suficiente: boolean;
+  dimensiones: {
+    campo: 'cpu' | 'memory' | 'disk';
+    /** Núcleos o MB. */
+    cuota: number;
+    /** Lo que reservan los servicios con límite. */
+    reservado: number;
+    /** Máximo horario de la suma de todos sus servicios. */
+    pico: number;
+    media: number;
+    /** Pico entre cuota, en %. */
+    usoPct: number;
+    estado: AjusteEstado;
+  }[];
+  veredicto: AjusteVeredicto;
+  mensaje: string;
+  /** Solo para el administrador: al propietario le llega null. */
+  sugerencia: {
+    planId: string;
+    nombre: string;
+    mensualCents: number;
+    diferenciaCents: number;
+    moneda: string;
+    motivo: string;
+  } | null;
+}
+
+/** Cuenta tal y como llega en el listado (`GET /workspaces`), con su valoración de ajuste. */
+export type WorkspaceListItem = Workspace & { ajuste?: { veredicto: AjusteVeredicto } };

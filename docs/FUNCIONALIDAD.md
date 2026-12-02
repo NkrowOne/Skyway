@@ -29,6 +29,8 @@ server/src/
   audit.ts              registro de auditoría (actor, acción, IP)
   modules.ts            catálogo de módulos (capacidades que un plan/workspace activa)
   quota.ts              cuota efectiva, asignación agregada de recursos y módulos por workspace
+  necesidades.ts        calculadora de necesidades de un cliente: cuota, módulos, plan y precio explicados
+  ajuste.ts             uso real de una cuenta frente a su cuota (ampliar, reducir) y plan sugerido
   company.ts            perfil fiscal de la empresa emisora + claves de Stripe (en settings)
   stripe.ts             cliente mínimo de Stripe (Checkout Session + verificación de firma de webhook)
   mailway.ts            cliente de la API de integraciones de Mailway (correo): configuración en settings,
@@ -2550,13 +2552,16 @@ Niveles: **manage** = admin o propietario del workspace del recurso; **admin** =
 | Método | Ruta | Nivel | Descripción |
 | --- | --- | --- | --- |
 | GET | `/modules` | auth | catálogo de módulos (capacidades) para las etiquetas de la UI |
-| GET | `/workspaces` | auth | admin: todas; propietario: la suya; miembro: ninguna. Incluye cuota, asignación y módulos |
-| POST | `/workspaces` | admin | crea una cuenta (`{name, planId?, billingEmail?, billingDay?}`); un plan archivado no se contrata (400), aquí ni en el PATCH |
+| GET | `/workspaces` | auth | admin: todas; propietario: la suya; miembro: ninguna. Incluye cuota, asignación, módulos y `ajuste.veredicto` (`ampliar`, `reducir`, `bien`, `sin_datos`; ver «Clientes según sus necesidades») |
+| POST | `/workspaces` | admin | crea una cuenta (`{name, planId?, billingEmail?, billingDay?}`) y, opcionalmente, con la cuota y los módulos a medida desde el alta (`cpuCores`, `memoryMb`, `diskMb`, `maxProjects`, `maxServices`, `maxMembers`, `modules`, con los rangos del PATCH): es como se aplica la propuesta de la calculadora. Un plan archivado no se contrata (400), aquí ni en el PATCH |
+| POST | `/necesidades/calcular` | admin | calculadora de necesidades: con lo que va a ejecutar el cliente (`{webs, apps, workers, wordpress, basesDatos, caches, almacenamientoGb, trafico: bajo/medio/alto, usuarios, proyectos?, dominiosPropios, correo, copias, ia?: {millonesEntrada, millonesSalida}}`) devuelve la `cuota`, los `modulos` necesarios y recomendados, el `desglose` por pieza, la `explicacion` de cada número, los `planes` (cuáles cubren y qué les falta a los demás), el `recomendado` (o `aMedida`) y el `precio` mensual con IVA y la estimación de IA. No escribe nada |
 | GET | `/workspaces/:id` | manage | cuenta + proyectos + sub-usuarios + `planHistory` (tramos de plan con su tarifa y sus fechas) |
 | PATCH | `/workspaces/:id` | admin | **live resize**: cuota, plan, concesión de módulos, estado (suspender), facturación. Cambiar de plan cierra el tramo vigente del historial y abre otro en la misma transacción. Cambiar el nombre renombra también, en segundo plano, el cliente de correo de la cuenta en Mailway (`PATCH /api/clients/:id`), si lo tiene; un fallo no deshace nada y se audita (`mailway_client_rename_failed`) |
 | DELETE | `/workspaces/:id` | admin | elimina la cuenta y sus sub-usuarios; sus proyectos quedan sin asignar. En segundo plano suelta en Mailway la referencia `skyway:workspace:<id>` de su cliente de correo, solo si todavía la lleva (el cliente y sus buzones siguen en Mailway) |
 | PATCH | `/workspaces/:id/modules` | manage | el propietario **acota** (desactiva) módulos concedidos (`{disabled}`) |
 | GET | `/workspaces/:id/usage?days=` | manage | uso agregado (núcleo·h, GB·h, picos) del periodo |
+| GET | `/workspaces/:id/estimacion` | manage | factura estimada del periodo en curso con el mismo cálculo que el borrador real (`generateCycleDraft`), sin escribir nada: `{periodo, moneda, lineas[{concepto, tipo, cantidad, precioUnitarioCents, importeCents, previstoCents, explicacion}], descuentoPct, subtotalCents, ivaCents, irpfCents, totalCents, previsto, vacio, error}`. El propietario la ve en su panel |
+| GET | `/workspaces/:id/ajuste` | manage | uso real de los últimos 30 días frente a la cuota: por dimensión (CPU, memoria, disco) cuota, reservado, pico, media, % y estado; `veredicto` y `mensaje`. La `sugerencia` de plan (con la diferencia de precio al mes) solo llega al administrador |
 | GET | `/workspaces/:id/usage/series?days=` | manage | serie temporal de uso por cubos (para gráficas) + top de proyectos por consumo |
 | POST | `/workspaces/:id/members` | manage (session) | crea un sub-usuario del workspace (el propietario solo crea miembros) |
 | PATCH | `/workspaces/:id/members/:userId` | manage | cambia rol/proyectos/contraseña de un sub-usuario |
@@ -2637,6 +2642,37 @@ ciclo (`/invoices/generate`).
 ciclo se suman: plan + suscripciones activas (recurrentes fijas, por uso medido y
 por tramos graduated/volume) + cargos puntuales pendientes; el IVA se desglosa por
 tipo y los cargos se marcan como facturados.
+
+**Clientes según sus necesidades** (`necesidades.ts`, `ajuste.ts`,
+`estimarCiclo` en `routes/billing.ts`). Tres cálculos, todos explicables a mano:
+
+- **Calculadora** (al dar de alta o recalcular una cuenta). Cada pieza reserva
+  una cantidad fija: web estática 0,1 núcleos, 128 MB y 512 MB de disco;
+  aplicación o API 0,5, 512 MB y 1 GB; bot o proceso 0,25, 256 MB y 512 MB;
+  WordPress (aplicación y MySQL, dos servicios) 1, 1 GB y 7 GB; base de datos
+  0,5, 512 MB y 5 GB; caché 0,25, 256 MB y 1 GB; los archivos, solo disco. La CPU
+  y la memoria se multiplican por el tráfico (bajo ×1, medio ×2, alto ×4), todo
+  lleva un 25 % de margen y se redondea hacia arriba a 0,5 núcleos, 512 MB y
+  1 GB. Proyectos: uno por web, aplicación o WordPress, salvo que se indiquen.
+  Módulos necesarios: bases de datos si hay alguna (y copias si se piden),
+  dominios propios y correo; un plan sin alguno de ellos no cubre. Se recomienda
+  el plan más barato (a precio mensual equivalente, anual ÷ 12) que cubre todo;
+  si ninguno, el que menos se queda corto, con la cuota a medida (su ampliación
+  no tiene precio en el catálogo y se dice). El precio suma la cuota del plan con
+  su descuento y la IA estimada con los productos del catálogo de los medidores
+  `ai_tokens_in`/`ai_tokens_out`, más el IVA del perfil del emisor.
+- **Factura estimada del periodo**: lo fijo (plan, suscripciones, cargos) es lo
+  que se facturará por el periodo; el consumo es lo medido hasta ahora y, en la
+  previsión, ese ritmo extrapolado al cierre (regla de tres sobre el tiempo
+  transcurrido, como mínimo una hora). Cada línea lleva su explicación.
+- **Ajuste según uso**: por hora se suma el consumo de todos los servicios de
+  la cuenta (el pico suma los máximos de cada servicio: cota por arriba). Una
+  dimensión va **justa** si el pico o lo que reservan sus servicios llega al
+  85 % de la cuota, y **holgada** si los dos quedan por debajo del 30 %. Con
+  menos de 72 horas de datos no se opina del uso real. Veredicto: ampliar si
+  algo va justo, reducir si CPU y memoria van holgadas, bien en otro caso. La
+  sugerencia de plan cubre el pico con un 25 % de margen, lo que ya reservan sus
+  servicios, sus proyectos, servicios y personas y sus módulos imprescindibles.
 
 ### 7.2.3 Gateway de IA (Gemini) — proxy con medición por cliente
 Skyway actúa de **proxy multiplexado** ante Gemini: guarda una clave de proyecto
