@@ -144,6 +144,11 @@ export interface DomainCheck {
   message: string;
   /** Comprobado con la API de Cloudflare: apunta a este servidor con el proxy activo. */
   viaCloudflare?: boolean;
+  /**
+   * Los A y AAAA se han preguntado a los servidores DNS del propio dominio, sin
+   * pasar por la caché del resolutor de este servidor (`sinCache`).
+   */
+  sinCache?: boolean;
 }
 
 /**
@@ -162,6 +167,11 @@ export interface OpcionesComprobacion {
   verificar?: (domain: string) => Promise<VerificacionCloudflare>;
   /** Detecta el bucle del modo «Flexible» (por defecto, `bucleFlexible`; las pruebas lo sustituyen). */
   sondear?: (domain: string) => Promise<boolean>;
+  /**
+   * Pregunta los A y AAAA a los servidores DNS del dominio en vez de al
+   * resolutor del servidor (botón «Volver a comprobar»): ver `consultarSinCache`.
+   */
+  sinCache?: boolean;
 }
 
 /**
@@ -405,6 +415,120 @@ export async function completarConCloudflare(base: DomainCheck, opts: OpcionesCo
   return { ...base, status: 'ok', viaCloudflare: true, message: MENSAJE_PROXY_AQUI };
 }
 
+/*
+ * Consulta sin caché. El resolutor del servidor guarda cada respuesta lo que
+ * diga su TTL: tras cambiar un registro en el proveedor de DNS, la
+ * comprobación seguía viendo la IP anterior hasta una hora. Aquí se pregunta
+ * a los servidores DNS del propio dominio (sus NS: Spaceship, Cloudflare,
+ * GoDaddy… los que tenga), que dan lo publicado en ese momento, como lo verá
+ * Let's Encrypt.
+ */
+
+/** Saltos de CNAME que se siguen como mucho: más es casi seguro un bucle. */
+const MAX_SALTOS_CNAME = 8;
+/** Servidores DNS del dominio a los que se pregunta (con uno basta; varios por si alguno no contesta). */
+const MAX_SERVIDORES_DNS = 4;
+
+/** IPv4 de los servidores DNS de la zona de un nombre (sus NS). */
+async function servidoresDelDominio(nombre: string): Promise<string[]> {
+  const zona = zonaDns(nombre)?.zone;
+  if (!zona) throw new Error(`No se conoce la zona DNS de ${nombre}`);
+  // Los NS vienen de la caché, pero cambian muy de tarde en tarde (al mudar el
+  // dominio de proveedor), no al cambiar un registro.
+  const ns = await resolver.resolveNs(zona);
+  const ips = await Promise.all(
+    ns.slice(0, MAX_SERVIDORES_DNS).map((h) => resolver.resolve4(h).catch(() => [] as string[])),
+  );
+  const unicas = [...new Set(ips.flat())].slice(0, MAX_SERVIDORES_DNS);
+  if (unicas.length === 0) throw new Error(`No se ha podido resolver ningún servidor DNS de ${zona}`);
+  return unicas;
+}
+
+/**
+ * A (4) o AAAA (6) de un nombre según los servidores DNS de su zona. Un
+ * servidor autoritativo no sigue un CNAME que sale de su zona (el de un
+ * hosting anterior, p. ej.): se sigue aquí, preguntando a los de la zona de
+ * destino. Lanza el error del DNS («no existe», «sin datos», sin respuesta).
+ */
+export async function consultarSinCache(nombre: string, tipo: 4 | 6, saltos = 0): Promise<string[]> {
+  const consulta = new dns.promises.Resolver({ timeout: 4000, tries: 2 });
+  consulta.setServers(await servidoresDelDominio(nombre));
+  try {
+    return tipo === 4 ? await consulta.resolve4(nombre) : await consulta.resolve6(nombre);
+  } catch (err) {
+    if (!sinRegistros(err) || saltos >= MAX_SALTOS_CNAME) throw err;
+    let destino: string | undefined;
+    try {
+      [destino] = await consulta.resolveCname(nombre);
+    } catch (errCname) {
+      throw sinRegistros(errCname) ? err : errCname;
+    }
+    if (!destino) throw err;
+    return consultarSinCache(destino.trim().toLowerCase().replace(/\.$/, ''), tipo, saltos + 1);
+  }
+}
+
+/**
+ * Lo último que dijeron los servidores DNS de cada dominio. Mientras sea
+ * reciente, las comprobaciones automáticas (que van por el resolutor) lo usan
+ * en vez de la caché: si no, tras «Volver a comprobar» con el registro ya
+ * bien, la siguiente comprobación automática volvía a mostrar la IP anterior.
+ */
+const RECUERDO_DIRECTO_MS = 30 * 60_000;
+const MAX_RECUERDOS_DIRECTOS = 1000;
+const recuerdosDirectos = new Map<string, { a: string[]; aaaa: string[] | null; ts: number }>();
+
+function recordarDirecto(domain: string, r: { a: string[]; aaaa: string[] | null }, ahora: number): void {
+  recuerdosDirectos.delete(domain);
+  recuerdosDirectos.set(domain, { ...r, ts: ahora });
+  // En orden de inserción: se van los más antiguos.
+  while (recuerdosDirectos.size > MAX_RECUERDOS_DIRECTOS) {
+    const masAntiguo = recuerdosDirectos.keys().next().value;
+    if (masAntiguo === undefined) break;
+    recuerdosDirectos.delete(masAntiguo);
+  }
+}
+
+function recuerdoDirecto(domain: string, ahora: number): { a: string[]; aaaa: string[] | null } | null {
+  const r = recuerdosDirectos.get(domain);
+  if (!r) return null;
+  if (ahora - r.ts >= RECUERDO_DIRECTO_MS) {
+    recuerdosDirectos.delete(domain);
+    return null;
+  }
+  return r;
+}
+
+/** Para las pruebas: olvida lo que dijeron los servidores DNS. */
+export function olvidarConsultasDirectas(): void {
+  recuerdosDirectos.clear();
+}
+
+/**
+ * A y AAAA de un dominio según sus servidores DNS, o null si no se ha podido
+ * saber: entonces se pregunta al resolutor de siempre. Solo se da por buena
+ * una respuesta con algún A. Si los servidores dicen que no hay ninguno, puede
+ * ser de verdad, pero también un subdominio delegado en otros servidores (sus
+ * NS no son los de la zona), y decir «no tiene registro» de un dominio que
+ * funciona sería peor que ver la caché.
+ */
+async function consultarDirecto(domain: string): Promise<{ a: string[]; aaaa: string[] | null } | null> {
+  let a: string[];
+  try {
+    a = await consultarSinCache(domain, 4);
+  } catch {
+    return null;
+  }
+  if (a.length === 0) return null;
+  // Con el A respondido, los mismos servidores mandan también sobre el AAAA:
+  // «sin datos» es que no tiene, no que no se sepa.
+  try {
+    return { a, aaaa: await consultarSinCache(domain, 6) };
+  } catch (err) {
+    return { a, aaaa: sinRegistros(err) ? [] : null };
+  }
+}
+
 /**
  * AAAA del dominio, o null si no se pudo consultar (eso no debe convertir un
  * dominio correcto en uno con error).
@@ -467,12 +591,27 @@ export async function caaQueImpide(domain: string): Promise<CaaBloqueo | null> {
 export async function checkDomain(domain: string, opts: OpcionesComprobacion = {}): Promise<DomainCheck> {
   const { ip: expectedIp } = await getServerIp();
   const zona = zonaDns(domain);
-  const base = { domain, expectedIp, zone: zona?.zone ?? null, name: zona?.name ?? null, caa: null };
+  let directo: { a: string[]; aaaa: string[] | null } | null;
+  if (opts.sinCache) {
+    directo = await consultarDirecto(domain);
+    if (directo) recordarDirecto(domain, directo, Date.now());
+    else recuerdosDirectos.delete(domain);
+  } else {
+    directo = recuerdoDirecto(domain, Date.now());
+  }
+  const base = {
+    domain,
+    expectedIp,
+    zone: zona?.zone ?? null,
+    name: zona?.name ?? null,
+    caa: null,
+    ...(directo ? { sinCache: true } : {}),
+  };
 
   let resolvedIps: string[] = [];
-  const aaaa = consultarAaaa(domain);
+  const aaaa = directo ? Promise.resolve(directo.aaaa) : consultarAaaa(domain);
   try {
-    resolvedIps = await resolver.resolve4(domain);
+    resolvedIps = directo ? directo.a : await resolver.resolve4(domain);
   } catch (err: any) {
     const resolvedIpv6 = (await aaaa) ?? [];
     if (sinRegistros(err)) {
