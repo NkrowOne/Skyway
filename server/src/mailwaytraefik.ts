@@ -345,8 +345,12 @@ interface BridgeState extends BridgeStatus {
   fetchedAt: number;
 }
 
-/** Traefik sondea cada 15 s; varias peticiones seguidas comparten una lectura. */
-const MIN_INTERVAL_MS = 5000;
+/**
+ * Traefik sondea cada 2 s, por las rutas temporales de los relevos
+ * (`relevotraefik.ts`); Mailway se sigue leyendo como cuando sondeaba cada
+ * 15 s: las peticiones de en medio comparten la última lectura.
+ */
+const MIN_INTERVAL_MS = 13_000;
 /** Un mismo aviso en el registro, como mucho cada 10 minutos. */
 const WARN_EVERY_MS = 10 * 60_000;
 

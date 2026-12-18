@@ -1,11 +1,36 @@
 import { docker } from './client';
 import { ProjectRow } from '../types';
 
-/** Red compartida con Traefik para exponer servicios con dominio. */
+/**
+ * Red de plataforma: el panel, Traefik y Mailway. Antes era también la red
+ * por la que Traefik llegaba a TODOS los servicios con dominio, así que el
+ * contenedor de un cliente alcanzaba por dentro los puertos de los de otro
+ * cliente, el panel y el motor de correo. Ahora cada proyecto tiene su red de
+ * borde (`projectEdgeNetworkName`) y aquí solo queda la plataforma (ver
+ * `redesborde.ts`).
+ */
 export const EDGE_NETWORK = 'skyway-edge';
+
+/**
+ * Prefijo de las redes de borde de los proyectos. Lleva guiones bajos, que un
+ * slug no puede tener: `skyway-<slug>` (la red privada de un proyecto) nunca
+ * coincide con una de estas, se llame como se llame el proyecto. Con
+ * `skyway-edge-<slug>` el proyecto «edge-tienda» habría compartido red con el
+ * borde del proyecto «tienda».
+ */
+export const PROJECT_EDGE_PREFIX = 'skyway_edge_';
 
 export function projectNetworkName(project: ProjectRow): string {
   return `skyway-${project.slug}`;
+}
+
+/** Red de borde del proyecto: solo sus servicios con dominio y Traefik. */
+export function projectEdgeNetworkName(project: Pick<ProjectRow, 'slug'>): string {
+  return `${PROJECT_EDGE_PREFIX}${project.slug}`;
+}
+
+export function esRedDeBordeDeProyecto(name: string): boolean {
+  return name.startsWith(PROJECT_EDGE_PREFIX) && name.length > PROJECT_EDGE_PREFIX.length;
 }
 
 export async function ensureNetwork(name: string): Promise<void> {

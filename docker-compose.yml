@@ -55,9 +55,20 @@ services:
     command:
       - --providers.docker=true
       - --providers.docker.exposedbydefault=false
+      # Red por defecto para llegar a un contenedor. Cada servicio lleva además
+      # la etiqueta traefik.docker.network con su red de borde
+      # («skyway_edge_<proyecto>»), que es la que manda.
       - --providers.docker.network=skyway-edge
       - --entrypoints.web.address=:80
       - --entrypoints.websecure.address=:443
+      # Lo que Traefik espera para conectar con un contenedor antes de darlo
+      # por perdido (30 s de fábrica). Todos están en este servidor y contestan
+      # en milisegundos; el que no contesta es una copia que acaba de morir en
+      # un despliegue y que Traefik aún no ha quitado del balanceo. Con 2 s, esa
+      # petición se reintenta en la copia nueva (cada servicio lleva su «retry»)
+      # en vez de quedarse medio minuto esperando. No menos: 2 s dejan sitio a
+      # un reenvío del SYN (1 s) cuando el contenedor va cargado.
+      - --serversTransport.forwardingTimeouts.dialTimeout=2s
       # IP real del visitante detrás del proxy de Cloudflare: en el 443 se
       # respeta el X-Forwarded-For que manda Cloudflare (solo si la conexión
       # viene de sus rangos), así que las apps reciben la IP del visitante
@@ -84,7 +95,12 @@ services:
       # de Mailway y nunca un dominio que ya sirva Skyway. Sin Mailway
       # configurado, Skyway responde una configuración vacía y no cambia nada.
       - --providers.http.endpoint=http://skyway:4000/api/traefik/mailway
-      - --providers.http.pollInterval=15s
+      # Cada 2 s: por aquí publica Skyway también la ruta temporal de cada
+      # relevo «sin corte», y la copia anterior no se para hasta que Traefik la
+      # ha leído. Con más intervalo todo funciona igual, pero cada relevo espera
+      # ese tiempo. Es una petición local; a Mailway, Skyway le sigue preguntando
+      # como antes (como mucho cada 13 s).
+      - --providers.http.pollInterval=2s
       # Holgura sobre los 5 s que Skyway espera a Mailway antes de servir la
       # última configuración buena.
       - --providers.http.pollTimeout=10s
@@ -94,12 +110,20 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - traefik-letsencrypt:/letsencrypt
+    # Traefik está en la red de borde de cada proyecto a la vez. Es un proxy:
+    # abre sus propias conexiones y no necesita reenviar paquetes entre sus
+    # interfaces. Con el reenvío apagado, ningún contenedor puede usarlo de
+    # puente para llegar a la red de otro proyecto.
+    sysctls:
+      - net.ipv4.ip_forward=0
     networks:
       - skyway-edge
 
 networks:
-  # Red compartida: Skyway conecta aquí los contenedores que tienen dominio
-  # para que Traefik pueda enrutarles tráfico.
+  # Red de la plataforma: el panel, Traefik y Mailway. Los servicios con
+  # dominio de cada proyecto no entran aquí: Skyway crea una red de borde por
+  # proyecto («skyway_edge_<proyecto>») y conecta Traefik a cada una, para que
+  # el contenedor de un cliente no alcance los de otro ni el panel.
   skyway-edge:
     name: skyway-edge
 

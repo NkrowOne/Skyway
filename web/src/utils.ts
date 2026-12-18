@@ -232,6 +232,7 @@ export const DEPLOY_TRIGGER_LABEL: Record<string, string> = {
   mailway_renovacion: 'renovación del correo',
   reintento: 'reintento tras reinicio',
   'cambio-de-dominio': 'cambio de dominio',
+  'red-de-borde': 'cambio de red',
   publicacion: 'publicación',
   credenciales: 'subida con credenciales',
 };

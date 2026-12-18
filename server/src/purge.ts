@@ -33,7 +33,8 @@ import {
 import { cancelServiceDeployments, markServicesDeleting, unmarkServicesDeleting } from './deploy/deployer';
 import { dockerVolumeSizes } from './disk';
 import { listServiceContainers, removeContainer, serviceVolumeNames, stopContainer, vaciarRed, volumeName } from './docker/containers';
-import { EDGE_NETWORK, projectNetworkName } from './docker/networks';
+import { EDGE_NETWORK, projectEdgeNetworkName, projectNetworkName } from './docker/networks';
+import { retirarRedDeBorde } from './redesborde';
 import {
   deleteImage,
   deleteNetwork,
@@ -582,6 +583,14 @@ async function purgeProjectMarked(project: ProjectRow, services: ServiceRow[]): 
     } catch (err) {
       report.warnings.push(`No se ha podido borrar la red ${net}: ${dockerErrorText(err)}`);
     }
+  }
+
+  // Y su red de borde, con Traefik desconectado antes (el conciliador recoge
+  // la que se quede si esto falla).
+  try {
+    await retirarRedDeBorde(project);
+  } catch (err) {
+    report.warnings.push(`No se ha podido borrar la red ${projectEdgeNetworkName(project)}: ${dockerErrorText(err)}`);
   }
 
   forgetServices(services);

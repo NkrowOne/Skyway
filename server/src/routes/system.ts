@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { currentUser, requireAdmin, requireAuth, requireSession } from '../auth';
 import { audit } from '../audit';
 import { config } from '../config';
-import { getSetting, setSetting } from '../db';
+import { getProject, getSetting, setSetting } from '../db';
 import { dockerDiskTotals, hostDisk } from '../disk';
 import { dockerAvailable } from '../docker/client';
 import { dockerErrorText } from '../docker/resources';
@@ -17,6 +17,8 @@ import { verifyGithubToken } from '../github/client';
 import { DEFAULT_KEEP_IMAGES } from '../deploy/deployer';
 import { refreshTraefikAcme } from '../tls';
 import { esIpv6Publicable } from '../domains';
+import { aplicarAislamiento, estadoAislamiento, MigracionEnCurso, revisarAislamiento } from '../aislamientored';
+import { aislamientoActivo, conciliarYAnotar, fijarAislamiento, fijarProyectosElegidos, proyectosElegidos } from '../redesborde';
 import { domainSchema } from './services';
 import {
   SYSTEM_BACKUP_RETENTION,
@@ -122,6 +124,104 @@ export async function systemRoutes(app: FastifyInstance): Promise<void> {
         .join(' + ') || '0B';
       audit(req, 'system_prune', { type: 'system', id: 'docker', detail: `liberado: ${reclaimed}` });
       return { ok: true, reclaimed };
+    });
+
+    // ---------- aislamiento de red ----------
+    /**
+     * Por dónde llega Traefik a cada servicio con dominio: la red de borde de
+     * su proyecto o la compartida (`redesborde.ts`, `aislamientored.ts`).
+     */
+    secured.get('/api/system/red', { preHandler: requireAdmin }, async () => estadoAislamiento());
+
+    /**
+     * Activa o desactiva el aislamiento (`aislamiento`) y fija los proyectos
+     * que se quedan en la red de plataforma (`plataforma`, la lista entera).
+     * Las dos cosas abren la red compartida, donde los contenedores de un
+     * proyecto alcanzan los de otro y el panel: solo con sesión de navegador,
+     * no con un token. No recrea ningún contenedor; lo ya desplegado cambia
+     * con «aplicar» o al desplegarse. A un proyecto recién marcado sí se le
+     * conecta ya a la red de plataforma, para que recupere lo que tuviera en ella.
+     */
+    secured.put('/api/system/red', { preHandler: [requireAdmin, requireSession] }, async (req, reply) => {
+      const body = z
+        .object({
+          aislamiento: z.boolean().optional(),
+          plataforma: z.array(z.string().trim().min(1).max(64)).max(500).optional(),
+        })
+        .refine((b) => b.aislamiento !== undefined || b.plataforma !== undefined, 'Indica «aislamiento» o «plataforma».')
+        .parse(req.body ?? {});
+      if (body.plataforma !== undefined) {
+        const desconocido = body.plataforma.find((id) => !getProject(id));
+        if (desconocido) return reply.code(400).send({ error: 'Alguno de los proyectos indicados no existe.', code: 'invalid_project' });
+      }
+      let cambiado = false;
+      if (body.aislamiento !== undefined && body.aislamiento !== aislamientoActivo()) {
+        fijarAislamiento(body.aislamiento);
+        audit(req, 'network_isolation_changed', { type: 'system', id: 'red', detail: body.aislamiento ? 'activado' : 'desactivado' });
+        cambiado = true;
+      }
+      if (body.plataforma !== undefined) {
+        const antes = new Set(proyectosElegidos());
+        const ahora = new Set(body.plataforma);
+        const anadidos = [...ahora].filter((id) => !antes.has(id));
+        const quitados = [...antes].filter((id) => !ahora.has(id));
+        if (anadidos.length > 0 || quitados.length > 0) {
+          fijarProyectosElegidos([...ahora]);
+          const nombres = (ids: string[]) => ids.map((id) => getProject(id)?.name ?? id).join(', ');
+          audit(req, 'network_platform_projects_changed', {
+            type: 'system',
+            id: 'red',
+            detail: [anadidos.length > 0 ? `añadidos: ${nombres(anadidos)}` : '', quitados.length > 0 ? `quitados: ${nombres(quitados)}` : '']
+              .filter(Boolean)
+              .join(' · ')
+              .slice(0, 500),
+          });
+          cambiado = true;
+        }
+      }
+      if (cambiado) {
+        if (await dockerAvailable()) await conciliarYAnotar('cambio en el aislamiento de red');
+        await revisarAislamiento();
+      }
+      return estadoAislamiento();
+    });
+
+    /**
+     * Pasa a la red que les toca los servicios en marcha que aún no están en
+     * ella (todos, o los de `serviceIds`): un despliegue por servicio con la
+     * imagen que tiene en marcha, de uno en uno y en segundo plano.
+     */
+    secured.post('/api/system/red/aplicar', { preHandler: requireAdmin }, async (req, reply) => {
+      const body = z
+        .object({ serviceIds: z.array(z.string().trim().min(1).max(64)).max(2000).optional() })
+        .parse(req.body ?? {});
+      if (!(await dockerAvailable(true))) {
+        return reply.code(503).send({ error: 'Docker no está disponible: no se ha cambiado nada.' });
+      }
+      try {
+        const { total } = await aplicarAislamiento(body.serviceIds ? { serviceIds: body.serviceIds } : {});
+        if (total > 0) {
+          audit(req, 'network_isolation_applied', {
+            type: 'system',
+            id: 'red',
+            detail: `${total} ${total === 1 ? 'servicio' : 'servicios'} · ${aislamientoActivo() ? 'a la red de su proyecto' : 'a la red compartida'}`,
+          });
+        }
+        reply.code(total > 0 ? 202 : 200);
+        return { total, estado: await estadoAislamiento() };
+      } catch (err) {
+        if (err instanceof MigracionEnCurso) return reply.code(409).send({ error: err.message });
+        throw err;
+      }
+    });
+
+    /** Vuelve a conectar Traefik a las redes de borde ahora, sin esperar a la revisión periódica. */
+    secured.post('/api/system/red/conciliar', { preHandler: requireAdmin }, async (_req, reply) => {
+      if (!(await dockerAvailable(true))) {
+        return reply.code(503).send({ error: 'Docker no está disponible.' });
+      }
+      const resultado = await conciliarYAnotar('petición de un administrador');
+      return { resultado, estado: await estadoAislamiento() };
     });
 
     // ---------- datos sin proyecto ----------

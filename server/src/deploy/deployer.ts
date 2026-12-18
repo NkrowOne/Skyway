@@ -64,12 +64,15 @@ import {
   RunSpec,
   runServiceContainer,
   startContainer,
+  traefikServiceName,
   volumeName,
   getRuntime,
   runArgsFor,
   startCommandSpec,
 } from '../docker/containers';
 import { ensureNetwork, projectNetworkName, EDGE_NETWORK } from '../docker/networks';
+import { prepararRedDeBorde, servicioEnRedCompartida } from '../redesborde';
+import { esperarPrimeraLectura, RelevoDeServicio } from '../relevotraefik';
 import { invalidateDockerSnapshot } from '../docker/sampler';
 import { apiHeadSha, parseGithubSlug } from '../github/client';
 import { resolveGitAuth } from '../github/resolve';
@@ -406,14 +409,15 @@ export async function awaitDeployment(
 }
 
 /** Disparadores cuyo reintento tras un reinicio despliega la imagen del despliegue cortado. */
-const CON_IMAGEN_AL_REINTENTAR = new Set(['rollback', 'cambio-de-dominio', 'mailway']);
+const CON_IMAGEN_AL_REINTENTAR = new Set(['rollback', 'cambio-de-dominio', 'mailway', 'red-de-borde']);
 
 /**
  * Disparadores que, con imagen, vuelven a desplegar la versión en marcha para
- * que tome otras variables (el usuario o la credencial de correo): no son una
- * vuelta atrás y el registro no debe decirlo.
+ * que tome otras variables (el usuario o la credencial de correo) u otra red
+ * de borde (`aislamientored.ts`): no son una vuelta atrás y el registro no
+ * debe decirlo.
  */
-const MISMA_IMAGEN_SIN_COMPILAR = new Set(['cambio-de-dominio', 'mailway']);
+const MISMA_IMAGEN_SIN_COMPILAR = new Set(['cambio-de-dominio', 'mailway', 'red-de-borde']);
 
 /**
  * Si el despliegue volvía a una versión anterior (una vuelta atrás, o el
@@ -550,9 +554,11 @@ async function runDeployment(deploymentId: string): Promise<void> {
         MISMA_IMAGEN_SIN_COMPILAR.has(deployment.trigger) ||
         (deployment.trigger === RETRY_TRIGGER && lastSuccessfulImage(service.id) === image);
       log(
-        mismaImagen
-          ? `Se vuelve a desplegar la imagen en marcha ${image} con las variables actuales, sin compilar.`
-          : `Rollback a la imagen ${image}`,
+        deployment.trigger === 'red-de-borde'
+          ? `Se vuelve a desplegar la imagen en marcha ${image}, sin compilar, para cambiar la red por la que Traefik llega al servicio.`
+          : mismaImagen
+            ? `Se vuelve a desplegar la imagen en marcha ${image} con las variables actuales, sin compilar.`
+            : `Rollback a la imagen ${image}`,
       );
       if (!(await imageExists(image))) {
         throw new Error(`La imagen ${image} ya no existe en el servidor (se purgó). Realiza un despliegue normal.`);
@@ -1467,7 +1473,6 @@ async function deployContainer(
 ): Promise<void> {
   const netName = projectNetworkName(project);
   await ensureNetwork(netName);
-  await ensureNetwork(EDGE_NETWORK);
   // Las etiquetas HTTPS dependen del correo REAL de Traefik (ver tls.ts): se
   // mira ahora y no con lo que se leyó hace un rato.
   await refreshTraefikAcme();
@@ -1622,6 +1627,22 @@ async function deployContainer(
     await removeContainer(tempName);
   };
 
+  // La red por la que Traefik llega al servicio: la de borde de su proyecto
+  // (solo sus servicios con dominio y Traefik). Se prepara aquí, una vez por
+  // despliegue y antes de crear ninguna copia; sin dominios no entra en
+  // ninguna red de borde.
+  let redBorde: string | undefined;
+  if (domains.length > 0) {
+    const preparada = await prepararRedDeBorde(project, log);
+    redBorde = preparada.red;
+    if (preparada.aislada && (await servicioEnRedCompartida(service.id))) {
+      log(
+        `ℹ El servicio pasa de la red compartida «${EDGE_NETWORK}» a la red de borde de su proyecto (${preparada.red}): ` +
+          'deja de estar al alcance de los contenedores de otros proyectos. Traefik lo sigue publicando igual.',
+      );
+    }
+  }
+
   const spec: RunSpec = {
     project,
     service,
@@ -1630,6 +1651,7 @@ async function deployContainer(
     deploymentId,
     internalPort,
     domains,
+    ...(redBorde ? { redBorde } : {}),
     hostPort,
     cpus,
     memoryMb,
@@ -1791,89 +1813,133 @@ async function deployContainer(
       log(replicas > 1 ? `Versión validada. Actualización rodante de ${replicas} réplicas...` : 'Versión validada. Intercambiando sin corte...');
     }
 
-    // Rolling update: réplica a réplica; todas comparten alias y labels de
-    // Traefik, así que el balanceo entre copias es automático.
-    // Con HEALTHCHECK en la imagen: cuánto puede tardar Docker en decidir.
-    const dockerHealthcheckMs = await imageHealthcheckWindowMs(image);
+    // Con dominio, cada copia que se para deja antes de recibir peticiones: una
+    // ruta temporal en Traefik las lleva solo a las que se quedan (ver
+    // `relevotraefik.ts`). Se retira al terminar, también si el relevo falla o
+    // se cancela: apunta a direcciones que solo valen mientras dura.
+    const relevo =
+      spec.domains.length > 0
+        ? new RelevoDeServicio({
+            serviceId: service.id,
+            base: traefikServiceName(project, service),
+            despliegue: deploymentId,
+            log,
+            vigente: () => activeJobs.has(deploymentId),
+            hosts: new Set(spec.domains.map((d) => d.trim().toLowerCase())),
+            comprobarApagado: () => {
+              if (job?.canceled && job.cancelReason === SHUTDOWN_REASON) throw new CanceledError();
+            },
+          })
+        : null;
     // Si alguna réplica se dio por buena sin poder comprobar que atendía.
     let sinComprobar = false;
-    for (let i = 1; i <= replicas; i++) {
-      const rn = replicaName(project, service, i);
-      const rPrev = `${rn}--prev`;
-      const hadOld = !!(await findContainer(rn));
-      if (hadOld) await renameContainer(rn, rPrev);
-      // Cada copia, su identidad: dos réplicas con el mismo id no pueden
-      // repartirse el trabajo ni distinguirse en los registros.
-      const copia = conIdentidad(env, { replica: i, total: replicas });
-      try {
-        await runServiceContainer({ ...spec, env: copia.env, identidad: { instancia: copia.instancia, replica: i }, nameOverride: rn });
-        if (!oldExists && i === 1) {
-          // Primer despliegue: no hay versión anterior que proteger, y esta es
-          // la validación completa (con la política de reinicio del repo).
-          const runtime = await settleContainer(rn, SETTLE_MS, job);
-          // Una caída que la política del repositorio reintenta la juzga la
-          // validación, con su margen; aquí solo cortan las definitivas.
-          if (runtime.state !== 'running' && salidaDefinitiva(restartPolicy, runtime)) {
-            throw new Error(`estado ${runtime.state}, código ${runtime.exitCode ?? 'n/a'}`);
+    try {
+      // Rolling update: réplica a réplica; todas comparten alias y labels de
+      // Traefik, así que el balanceo entre copias es automático.
+      // Con HEALTHCHECK en la imagen: cuánto puede tardar Docker en decidir.
+      const dockerHealthcheckMs = await imageHealthcheckWindowMs(image);
+      for (let i = 1; i <= replicas; i++) {
+        const rn = replicaName(project, service, i);
+        const rPrev = `${rn}--prev`;
+        const hadOld = !!(await findContainer(rn));
+        if (hadOld) await renameContainer(rn, rPrev);
+        // Cada copia, su identidad: dos réplicas con el mismo id no pueden
+        // repartirse el trabajo ni distinguirse en los registros.
+        const copia = conIdentidad(env, { replica: i, total: replicas });
+        try {
+          await runServiceContainer({ ...spec, env: copia.env, identidad: { instancia: copia.instancia, replica: i }, nameOverride: rn });
+          if (!oldExists && i === 1) {
+            // Primer despliegue: no hay versión anterior que proteger, y esta es
+            // la validación completa (con la política de reinicio del repo).
+            const runtime = await settleContainer(rn, SETTLE_MS, job);
+            // Una caída que la política del repositorio reintenta la juzga la
+            // validación, con su margen; aquí solo cortan las definitivas.
+            if (runtime.state !== 'running' && salidaDefinitiva(restartPolicy, runtime)) {
+              throw new Error(`estado ${runtime.state}, código ${runtime.exitCode ?? 'n/a'}`);
+            }
+            const verdict = await validateContainer(netName, service.slug, internalPort, healthcheckPath, rn, log, probeTimeoutMs, restartPolicy, job, tcpProbe);
+            if (!verdict.ok) throw new Error(verdict.reason);
+          } else {
+            // La versión ya pasó la validación en `--next`, pero ESTA copia acaba
+            // de nacer en frío: la anterior no se retira hasta que atienda. Antes
+            // solo se comprobaba que siguiera en marcha 1,5 s, y una app que
+            // tardaba más en escuchar dejaba el dominio en 502 (o sin servidor,
+            // si la imagen trae HEALTHCHECK) justo al retirar la anterior.
+            const ready = await waitReplicaReady(
+              { netName, containerRef: rn, port: internalPort, healthcheckPath, tcpProbe, dockerHealthcheckMs, timeoutMs: probeTimeoutMs },
+              log,
+              job,
+            );
+            if (!ready.ok) throw new Error(ready.reason);
+            if (!ready.verified) sinComprobar = true;
           }
-          const verdict = await validateContainer(netName, service.slug, internalPort, healthcheckPath, rn, log, probeTimeoutMs, restartPolicy, job, tcpProbe);
-          if (!verdict.ok) throw new Error(verdict.reason);
-        } else {
-          // La versión ya pasó la validación en `--next`, pero ESTA copia acaba
-          // de nacer en frío: la anterior no se retira hasta que atienda. Antes
-          // solo se comprobaba que siguiera en marcha 1,5 s, y una app que
-          // tardaba más en escuchar dejaba el dominio en 502 (o sin servidor,
-          // si la imagen trae HEALTHCHECK) justo al retirar la anterior.
-          const ready = await waitReplicaReady(
-            { netName, containerRef: rn, port: internalPort, healthcheckPath, tcpProbe, dockerHealthcheckMs, timeoutMs: probeTimeoutMs },
-            log,
-            job,
-          );
-          if (!ready.ok) throw new Error(ready.reason);
-          if (!ready.verified) sinComprobar = true;
+        } catch (err: any) {
+          await appendContainerTail(rn, log);
+          // La copia que se descarta está en el balanceo de Traefik desde que
+          // nació: antes de pararla se la deja sin peticiones, como a cualquiera.
+          // Sin la pausa si no hay ruta temporal: nunca llegó a atender.
+          await relevo?.apartar(rn, { sinPausa: true }).catch(() => undefined);
+          // Parada limpia sin el comando al parar, como la «--next»: la versión
+          // anterior de esta réplica sigue (o vuelve a estar) en servicio, y el
+          // comando de la copia que se descarta podría deshacer lo suyo.
+          try {
+            await pararConGracia(rn, { graciaSegundos: gracia.segundos, comando: null, log });
+          } finally {
+            relevo?.anotarBaja();
+          }
+          await removeContainer(rn);
+          if (hadOld) {
+            log(`La réplica ${i} falló: restaurando su versión anterior...`);
+            await renameContainer(rPrev, rn);
+            throw new Error(
+              `La réplica ${i}/${replicas} falló (${err?.message || err}). Su versión anterior sigue en ejecución; las réplicas ya actualizadas conservan la versión nueva hasta el próximo despliegue.`,
+            );
+          }
+          throw new Error(`La réplica ${i}/${replicas} no arrancó (${err?.message || err}).`);
         }
-      } catch (err: any) {
-        await appendContainerTail(rn, log);
-        // Parada limpia sin el comando al parar, como la «--next»: la versión
-        // anterior de esta réplica sigue (o vuelve a estar) en servicio, y el
-        // comando de la copia que se descarta podría deshacer lo suyo.
-        await pararConGracia(rn, { graciaSegundos: gracia.segundos, comando: null, log });
-        await removeContainer(rn);
         if (hadOld) {
-          log(`La réplica ${i} falló: restaurando su versión anterior...`);
-          await renameContainer(rPrev, rn);
-          throw new Error(
-            `La réplica ${i}/${replicas} falló (${err?.message || err}). Su versión anterior sigue en ejecución; las réplicas ya actualizadas conservan la versión nueva hasta el próximo despliegue.`,
-          );
+          // Con dominio, la anterior no se para hasta que Traefik ha dejado de
+          // mandarle peticiones: si no, las que salen hacia ella mientras muere
+          // se quedan sin respuesta.
+          await relevo?.apartar(rPrev);
+          // El monitor no toma por caída la parada de la versión anterior; y el
+          // registro se archiva DESPUÉS de pararla, para que conserve lo que
+          // escribió al recibir SIGTERM (su cierre ordenado, o por qué no lo hubo).
+          markManualAction(service.id);
+          try {
+            await parar(rPrev);
+          } finally {
+            relevo?.anotarBaja();
+          }
+          await archiveContainerLogs(rPrev);
+          await removeContainer(rPrev);
         }
-        throw new Error(`La réplica ${i}/${replicas} no arrancó (${err?.message || err}).`);
+        if (replicas > 1) log(`Réplica ${i}/${replicas} lista.`);
       }
-      if (hadOld) {
-        // El monitor no toma por caída la parada de la versión anterior; y el
-        // registro se archiva DESPUÉS de pararla, para que conserve lo que
-        // escribió al recibir SIGTERM (su cierre ordenado, o por qué no lo hubo).
-        markManualAction(service.id);
-        await parar(rPrev);
-        await archiveContainerLogs(rPrev);
-        await removeContainer(rPrev);
-      }
-      if (replicas > 1) log(`Réplica ${i}/${replicas} lista.`);
-    }
 
-    // Scale-down: retira las réplicas con índice mayor al configurado. Solo
-    // las que casan con el patrón EXACTO de réplica de este servicio y no
-    // están entre las legítimas: una regex suelta sobre el final del nombre
-    // tomaba un slug que acabara en «-r2» por una réplica sobrante y borraba
-    // el contenedor que se acababa de desplegar.
-    const legit = new Set(Array.from({ length: replicas }, (_, i) => replicaName(project, service, i + 1)));
-    const replicaPattern = new RegExp(`^${escapeRegExp(name)}-r\\d+$`);
-    for (const c of await listServiceContainers(service.id)) {
-      if (!replicaPattern.test(c.name) || legit.has(c.name)) continue;
-      log(`Retirando réplica sobrante ${c.name}...`);
-      markManualAction(service.id);
-      await parar(c.name);
-      await archiveContainerLogs(c.name);
-      await removeContainer(c.name);
+      // Scale-down: retira las réplicas con índice mayor al configurado. Solo
+      // las que casan con el patrón EXACTO de réplica de este servicio y no
+      // están entre las legítimas: una regex suelta sobre el final del nombre
+      // tomaba un slug que acabara en «-r2» por una réplica sobrante y borraba
+      // el contenedor que se acababa de desplegar.
+      const legit = new Set(Array.from({ length: replicas }, (_, i) => replicaName(project, service, i + 1)));
+      const replicaPattern = new RegExp(`^${escapeRegExp(name)}-r\\d+$`);
+      for (const c of await listServiceContainers(service.id)) {
+        if (!replicaPattern.test(c.name) || legit.has(c.name)) continue;
+        log(`Retirando réplica sobrante ${c.name}...`);
+        // Las demás réplicas siguen atendiendo: se retira como en el relevo.
+        await relevo?.apartar(c.name);
+        markManualAction(service.id);
+        try {
+          await parar(c.name);
+        } finally {
+          relevo?.anotarBaja();
+        }
+        await archiveContainerLogs(c.name);
+        await removeContainer(c.name);
+      }
+    } finally {
+      await relevo?.cerrar();
     }
     if (!oldExists) log('Servicio en ejecución.');
     else if (sinComprobar) {
@@ -2461,12 +2527,15 @@ export async function limpiarIntercambiosAlArrancar(
 ): Promise<{ servicios: number; contenedores: number }> {
   const lista = await dockerQuery.listContainers({ all: true, filters: { label: ['skyway.managed=true'] } as any });
   const porServicio = new Map<string, string[]>();
+  /** Servicios cuyos restos están publicados en Traefik: su relevo pudo dejar allí una ruta temporal. */
+  const enTraefik = new Set<string>();
   for (const c of lista) {
     const nombre = (c.Names?.[0] || '').replace(/^\//, '');
     if (!nombre.endsWith(SUFIJO_NEXT) && !nombre.endsWith(SUFIJO_PREV)) continue;
     const serviceId = c.Labels?.['skyway.service'];
     if (!serviceId) continue;
     porServicio.set(serviceId, [...(porServicio.get(serviceId) ?? []), nombre]);
+    if (c.Labels?.['traefik.enable'] === 'true') enTraefik.add(serviceId);
   }
   let servicios = 0;
   let contenedores = 0;
@@ -2483,6 +2552,10 @@ export async function limpiarIntercambiosAlArrancar(
       const actual = getService(serviceId);
       if (!actual) return;
       try {
+        // Si Skyway cayó a mitad de un relevo, Traefik conserva su ruta
+        // temporal, que lleva el dominio solo a la copia que esta limpieza
+        // puede retirar: antes, que lea que ya no existe.
+        if (enTraefik.has(serviceId)) await esperarPrimeraLectura();
         await limpiarRestosIntercambio(actual, (l) => log(`«${actual.name}»: ${l}`));
       } catch (err: any) {
         log(`«${actual.name}»: no se pudieron retirar los restos de un intercambio (${err?.message || err}).`);

@@ -38,7 +38,7 @@ import {
 } from './types';
 import { DEFAULT_COUNTRY } from './countries';
 import { ALL_MODULE_KEYS } from './modules';
-import { id, now, slugify } from './util';
+import { id, now, PROJECT_SLUGS_RESERVADOS, slugify } from './util';
 
 /**
  * Cuotas y módulos amplios para las cuentas creadas al migrar el campo antiguo
@@ -1595,8 +1595,13 @@ export function getProject(projectId: string): ProjectRow | undefined {
   return stmt('SELECT * FROM projects WHERE id = ?').get(projectId) as ProjectRow | undefined;
 }
 
+/**
+ * ¿Está cogido el slug? También los reservados (`PROJECT_SLUGS_RESERVADOS`):
+ * quien crea un proyecto con ese nombre recibe el siguiente libre («edge-2»),
+ * como si ya existiera uno.
+ */
 export function projectSlugExists(slug: string): boolean {
-  return !!stmt('SELECT 1 FROM projects WHERE slug = ?').get(slug);
+  return PROJECT_SLUGS_RESERVADOS.has(slug) || !!stmt('SELECT 1 FROM projects WHERE slug = ?').get(slug);
 }
 
 export function updateProjectMeta(projectId: string, name: string, client: string | null): void {

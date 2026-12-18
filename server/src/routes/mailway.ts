@@ -33,6 +33,7 @@ import {
   reservarNombresMailway,
 } from '../db';
 import { triggerDeploy } from '../deploy/deployer';
+import { conciliarYAnotar } from '../redesborde';
 import { imageExists } from '../docker/containers';
 import { panelDomains, webmailHostError } from '../domainguard';
 import { bloqueoPorCambioConCorreo } from '../domainmigration';
@@ -135,6 +136,9 @@ import {
 } from '../mailwaytraefik';
 import { panelExtraTraefikConfig } from '../paneldomain';
 import { configuracionTraefikSkyway, mezclarConfiguracion } from '../redirecciones';
+import { anotarLecturaDeTraefik, configuracionDeRelevos } from '../relevotraefik';
+import { config } from '../config';
+import { ipsDeTraefik, normalizarIp, refrescarIpsTraefik } from '../proxyconfianza';
 import {
   BUZONES_RESERVADOS,
   NO_CONFIGURADO,
@@ -1293,9 +1297,15 @@ export async function mailwayRoutes(app: FastifyInstance): Promise<void> {
    * (`http://skyway:4000`). Una petición que trae cabeceras de reenvío ha
    * entrado desde internet a través de Traefik y no tiene nada que hacer aquí.
    * Lo que se sirve está saneado (`mailwaytraefik.ts`) y solo contiene
-   * dominios públicos y nombres de contenedor, sin secretos.
+   * dominios públicos, nombres de contenedor y direcciones de la red de
+   * borde, sin secretos.
+   *
+   * Traefik la pide cada 2 s: con el nivel de registro por defecto no se anota
+   * cada petición, solo sus avisos y errores. Con otro nivel (más detalle, o
+   * ninguno) se respeta el elegido.
    */
-  app.get('/api/traefik/mailway', async (req, reply) => {
+  const soloAvisos = (process.env.LOG_LEVEL || 'info') === 'info' ? { logLevel: 'warn' as const } : {};
+  app.get('/api/traefik/mailway', soloAvisos, async (req, reply) => {
     const reenviada = ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-real-ip', 'forwarded'].some(
       (h) => req.headers[h] !== undefined,
     );
@@ -1305,12 +1315,23 @@ export async function mailwayRoutes(app: FastifyInstance): Promise<void> {
     // del panel (SKYWAY_DOMAIN_EXTRA, ver paneldomain.ts). Van aquí porque es el
     // único proveedor dinámico que Traefik ya lee, y salen aunque Mailway no
     // esté configurado: `mailwayTraefikConfig` nunca lanza.
-    const config = mezclarConfiguracion(
-      await mailwayTraefikConfig(req.log),
-      configuracionTraefikSkyway(),
-      panelExtraTraefikConfig(),
-    );
-    return reply.type('application/json; charset=utf-8').send(stableStringify(config));
+    const deMailway = await mailwayTraefikConfig(req.log);
+    // Las rutas temporales de los relevos en curso (relevotraefik.ts), leídas
+    // después de esperar a Mailway y sin soltar el hilo hasta responder: la
+    // generación que se anota es la de lo que Traefik se lleva, y con ella un
+    // despliegue sabe que ya puede parar la copia anterior.
+    const relevos = configuracionDeRelevos();
+    const mezclada = mezclarConfiguracion(deMailway, configuracionTraefikSkyway(), panelExtraTraefikConfig(), relevos.config);
+    const cuerpo = stableStringify(mezclada);
+    // Solo cuenta como lectura de Traefik la que llega desde una de sus
+    // direcciones, mientras alguna lo haga (ver `anotarLecturaDeTraefik`). Una
+    // que no se reconoce puede ser Traefik recién recreado con otra dirección:
+    // se releen las suyas (como mucho cada 15 s) para no tardar un minuto en saberlo.
+    const remota = req.socket.remoteAddress;
+    const reconocida = !!remota && ipsDeTraefik().includes(normalizarIp(remota));
+    if (!reconocida && config.trustProxyAuto) void refrescarIpsTraefik();
+    anotarLecturaDeTraefik(relevos.generacion, Date.now(), reconocida);
+    return reply.type('application/json; charset=utf-8').send(cuerpo);
   });
 
   app.register(async (secured) => {
@@ -1326,6 +1347,10 @@ export async function mailwayRoutes(app: FastifyInstance): Promise<void> {
 
     secured.put('/api/mailway/config', { preHandler: [requireAdmin, requireSession] }, async (req) => {
       guardarConfigMailway(mailwayConfigSchema.parse(req.body ?? {}), (action, target) => audit(req, action, target));
+      // El proyecto del panel de Mailway es de plataforma: sus contenedores
+      // entran ya en `skyway-edge` (donde está el motor de correo), sin esperar
+      // a la revisión periódica ni a otro despliegue.
+      void conciliarYAnotar('configuración de Mailway').catch(() => undefined);
       return { ok: true, config: configView() };
     });
 

@@ -12,6 +12,8 @@ import { refreshTraefikAcme } from './tls';
 import { iniciarVigilanciaProxy } from './proxyconfianza';
 import { dockerAvailable } from './docker/client';
 import { ensureNetwork, EDGE_NETWORK } from './docker/networks';
+import { conciliarYAnotar, detenerVigilanciaRedes, iniciarVigilanciaRedes } from './redesborde';
+import { revisarAislamiento } from './aislamientored';
 import { startMonitor, stopMonitor } from './monitor';
 import { closeAllSse } from './sse';
 import { startScheduler, stopScheduler } from './scheduler';
@@ -60,6 +62,11 @@ async function main(): Promise<void> {
     } catch (err) {
       app.log.warn({ err }, 'No se pudo crear la red edge de Traefik');
     }
+    // Lo primero con Docker: si docker-compose acaba de recrear Traefik (una
+    // actualización), ha nacido sin las redes de borde de los proyectos y sus
+    // dominios no responden hasta que se le devuelven (redesborde.ts).
+    iniciarVigilanciaRedes((msg) => app.log.warn(msg));
+    await conciliarYAnotar('arranque');
   } else {
     app.log.warn('Docker no está disponible: los despliegues fallarán hasta que el daemon sea accesible');
   }
@@ -111,6 +118,13 @@ async function main(): Promise<void> {
     if (interrumpidos > 0) app.log.warn(`${interrumpidos} cambios de dominio interrumpidos por el reinicio`);
   } catch (err) {
     app.log.warn({ err }, 'No se pudieron revisar los cambios de dominio interrumpidos');
+  }
+  // Los servicios que siguen en la red compartida (lo desplegado antes de las
+  // redes de borde por proyecto): una alerta que lo dice, y se cierra sola
+  // cuando no queda ninguno. En segundo plano y cada diez minutos.
+  if (conDocker) {
+    void revisarAislamiento().catch(() => undefined);
+    setInterval(() => void revisarAislamiento().catch(() => undefined), 10 * 60_000).unref();
   }
   auditSystem('server_started', `v${config.version}`);
 
@@ -181,6 +195,7 @@ async function shutdown(app: FastifyInstance, code: number): Promise<void> {
   stopMonitor();
   stopScheduler();
   stopAutoDeploy();
+  detenerVigilanciaRedes();
   // Los streams SSE no terminan solos: se cierran antes de que `app.close()`
   // se ponga a esperarlos.
   closeAllSse();

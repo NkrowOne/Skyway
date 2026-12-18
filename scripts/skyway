@@ -293,6 +293,20 @@ compose_cmd() {
   else return 1; fi
 }
 
+# Vuelve a conectar Traefik a las redes de borde de cada proyecto
+# («skyway_edge_<proyecto>», con la etiqueta skyway.edge=true). Las conecta
+# Skyway en caliente, así que se pierden cuando `up` recrea el contenedor de
+# Traefik (un cambio en docker-compose.yml). El panel las repone solo al verlo
+# arrancar; esto lo adelanta para no depender de que el panel ya esté en marcha.
+# Conectar una red ya conectada falla sin efecto: nunca detiene la actualización.
+reconectar_traefik() {
+  local red
+  while IFS= read -r red; do
+    [[ -n "$red" ]] || continue
+    docker network connect "$red" skyway-traefik >/dev/null 2>&1 || true
+  done < <(docker network ls --filter label=skyway.edge=true --format '{{.Name}}' 2>/dev/null || true)
+}
+
 # Versión declarada en un package.json (sin depender de jq).
 pkg_version() {
   sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$1" 2>/dev/null | head -1
@@ -512,6 +526,7 @@ volver_atras() {
     FALLO="la reconstrucción de la versión anterior ha fallado"
     return 1
   fi
+  reconectar_traefik
   info "Comprobando que la versión anterior responde…"
   esperar_salud "$(pkg_version "$repo/package.json")"
 }
@@ -728,6 +743,7 @@ cmd_update() {
     if ! ( cd "$repo" && $dc up -d --build ); then
       motivo="la reconstrucción de la imagen o el arranque de los contenedores ha fallado"
     else
+      reconectar_traefik
       info "Comprobando que todo responde (hasta unos 3 minutos)…"
       if ! esperar_salud "$version"; then motivo="$FALLO"; fi
     fi
