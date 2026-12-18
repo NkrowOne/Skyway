@@ -25,6 +25,7 @@ const WorkspacePage = lazy(() => import('./pages/Workspace'));
 const PlansPage = lazy(() => import('./pages/Plans'));
 const CatalogPage = lazy(() => import('./pages/Catalog'));
 const AccountingPage = lazy(() => import('./pages/Accounting'));
+const AiUsagePage = lazy(() => import('./pages/AiUsage'));
 const HelpPage = lazy(() => import('./pages/Help'));
 // «Skyway Web»: el panel sencillo de las webs estáticas, con su propio marco y su propia entrada.
 const HostingApp = lazy(() => import('./hosting/HostingApp'));
@@ -135,6 +136,7 @@ export default function App() {
               <Route path="/plans" element={<PlansPage />} />
               <Route path="/catalog" element={<CatalogPage />} />
               <Route path="/accounting" element={<AccountingPage />} />
+              <Route path="/ai-usage" element={<AiUsagePage />} />
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="/security" element={<SecurityPage />} />
               <Route path="/users" element={<UsersPage />} />

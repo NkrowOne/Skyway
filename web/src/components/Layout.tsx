@@ -22,6 +22,7 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  Sparkles,
   UserRound,
   Users2,
 } from 'lucide-react';
@@ -644,6 +645,7 @@ function MainMenu({
       { to: '/catalog', icon: <Boxes size={16} />, label: 'Catálogo' },
       { to: '/plans', icon: <CreditCard size={16} />, label: 'Planes' },
       { to: '/accounting', icon: <Landmark size={16} />, label: 'Contabilidad' },
+      { to: '/ai-usage', icon: <Sparkles size={16} />, label: 'Consumo de IA' },
     );
   if (negocio.length) groups.push({ label: 'Negocio', items: negocio });
 

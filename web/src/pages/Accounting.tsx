@@ -5,6 +5,7 @@ import { Ban, Building2, CalendarClock, Coins, CreditCard, Download, Landmark, R
 import { api } from '../api';
 import { Button, Chip, EmptyState, ErrorState, Field, NumberInput, Skeleton, StatusBadge, Toggle, useToast } from '../components/ui';
 import { RevenueBars } from '../components/BillingCharts';
+import { AiProvidersSettings } from '../components/ai/AiProvidersSettings';
 import { AccountingInvoice, AccountingSummary, AiGatewayConfig, AiModelPrices, AiPriceSync, AiPriceSyncState, BillingAutomation, BillingProfile, BillingProfileResponse, InvoiceStatus } from '../types';
 import { cx, fmtDate, fmtMoney, timeAgo } from '../utils';
 
@@ -187,6 +188,10 @@ export default function AccountingPage() {
 
       <div className="mt-5">
         <AiGatewaySettings />
+      </div>
+
+      <div className="mt-5">
+        <AiProvidersSettings />
       </div>
     </div>
   );
@@ -448,7 +453,8 @@ function ModelCostMargin({ allowedModels }: { allowedModels: string[] }) {
   // Precio de venta para un margen sobre venta: precio = coste/(1−m/100). En €/M.
   const priceOf = (cost: number, margin: number): number | null => (cost > 0 && margin > 0 && margin < 100 ? cost / (1 - margin / 100) : null);
 
-  const rows = allowedModels.length ? allowedModels : q.data.models.map((m) => m.model);
+  // Solo Gemini: los modelos de Anthropic se editan en «Precios por modelo».
+  const rows = (allowedModels.length ? allowedModels : q.data.models.map((m) => m.model)).filter((m) => !m.startsWith('claude-'));
   return (
     <section className="card p-5">
       <h2 className="flex items-center gap-2 text-base font-semibold"><Coins size={15} className="text-ok" /> Beneficio por modelo</h2>

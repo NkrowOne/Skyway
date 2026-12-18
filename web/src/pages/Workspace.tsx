@@ -30,6 +30,7 @@ import { api } from '../api';
 import { COUNTRY_OPTIONS, DEFAULT_COUNTRY, countryName } from '../countries';
 import { Button, Chip, ConfirmModal, CopyButton, EditorBar, EmptyState, ErrorState, Field, Modal, NumberInput, Segmented, Skeleton, StatusBadge, Tabs, useToast } from '../components/ui';
 import { QuotaMeter } from '../components/QuotaMeter';
+import { WorkspaceAiSection } from '../components/ai/WorkspaceAiSection';
 // Gráficos de la pestaña «Uso» (no es la pestaña por defecto): carga diferida.
 const UsageBars = lazy(() => import('../components/BillingCharts').then((m) => ({ default: m.UsageBars })));
 import {
@@ -1004,6 +1005,8 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
 
       {isAdmin && <SubscriptionsSection workspaceId={ws.id} currency={ws.plan?.currency ?? 'EUR'} onChanged={invalidate} />}
 
+      <WorkspaceAiSection workspaceId={ws.id} currency={ws.plan?.currency ?? 'EUR'} isAdmin={isAdmin} />
+
       {isAdmin && <AiKeysSection workspaceId={ws.id} currency={ws.plan?.currency ?? 'EUR'} />}
 
       {isAdmin && <AiPricingSection workspaceId={ws.id} currency={ws.plan?.currency ?? 'EUR'} />}
@@ -1612,7 +1615,7 @@ function AiKeysSection({ workspaceId, currency }: { workspaceId: string; currenc
   return (
     <section className="card overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-line px-4 py-3">
-        <h2 className="flex min-w-0 items-center gap-2 text-base font-semibold"><KeyRound size={15} className="shrink-0 text-acc-soft" /> Claves de IA (Gemini)</h2>
+        <h2 className="flex min-w-0 items-center gap-2 text-base font-semibold"><KeyRound size={15} className="shrink-0 text-acc-soft" /> Claves de IA</h2>
         <Button size="sm" onClick={() => setCreating(true)}><Plus size={13} /> Nueva clave</Button>
       </div>
 
@@ -1669,7 +1672,7 @@ function AiKeysSection({ workspaceId, currency }: { workspaceId: string; currenc
         ))
       )}
       <p className="border-t border-line px-4 py-2.5 text-xs text-subtle">
-        Se utiliza en <span className="font-mono">/gw/v1beta/models/&lt;modelo&gt;:generateContent</span>; el consumo se factura con los productos de IA del catálogo.
+        Gemini en <span className="font-mono">/gw/v1beta/models/&lt;modelo&gt;:generateContent</span> y Anthropic en <span className="font-mono">/gw/anthropic/v1/messages</span>, con la misma clave. El consumo se factura según el modo de cobro de la cuenta.
       </p>
 
       <ConfirmModal
