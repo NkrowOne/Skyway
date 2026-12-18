@@ -1,51 +1,55 @@
 /*
  * «Skyway Web»: el panel sencillo de las webs estáticas (/web).
  *
- * Es Skyway —su azul, su letra, su logotipo—, pero en claro y con menos cosas:
- * el panel principal es una sala de control oscura y densa, y quien solo
- * quiere tener su web en línea no necesita nada de eso. Aquí: tarjetas
- * blancas sobre un fondo claro, letra más grande y una sola acción destacada
- * por pantalla.
+ * Es un producto de Nubimio y se ve como Nubimio: su papel, su tinta, su letra
+ * (Figtree) y su logotipo «nubimio_». El panel principal es la noche de
+ * Nubimio, oscura y densa; quien solo quiere tener su web en línea no necesita
+ * nada de eso. Aquí: tarjetas blancas sobre papel, letra más grande y una sola
+ * acción destacada por pantalla, en tinta.
  *
- * No usa la paleta de Tailwind del panel (es fija y oscura): todo lo que tiene
- * color o letra vive en estas clases `mw-`, colgadas de `.mw`, así que nada de
- * aquí toca al panel ni al revés. Los neutros son los del panel llevados al
- * claro (mismo matiz, 255) y el acento es el mismo azul (`--color-acc`). Las
- * utilidades de Tailwind se usan solo para colocar (flex, grid, márgenes).
+ * No usa la paleta de Tailwind del panel (es oscura): todo lo que tiene color o
+ * letra vive en estas clases `mw-`, colgadas de `.mw`, así que nada de aquí toca
+ * al panel ni al revés. Los valores son los de la web de Nubimio; el cian es
+ * solo el cursor (el guion del logo), nunca texto ni relleno: sobre claro da
+ * 2,2:1. `npm run check:contrast` mide cada par (ver docs/DISENO.md).
  *
  * La pieza propia es la «ventana»: cada web se dibuja como una ventana de
  * navegador con su dirección, que es como su dueño la reconoce.
  */
 
 .mw {
-  --mw-tinta: oklch(24% 0.02 255); /* texto — 14,6:1 sobre papel */
-  --mw-tinta-2: oklch(47% 0.02 255); /* texto secundario — 6,6:1 */
-  --mw-mesa: oklch(97.3% 0.006 255); /* fondo de página */
-  --mw-papel: #ffffff; /* tarjetas */
-  --mw-linea: oklch(91.5% 0.008 255);
-  --mw-linea-2: oklch(84% 0.012 255);
-  --mw-acento: oklch(55% 0.135 250); /* el azul de Skyway: blanco encima a 4,8:1 */
-  --mw-acento-2: oklch(49% 0.135 250);
-  --mw-acento-bg: oklch(95.5% 0.025 250);
-  --mw-hoja: oklch(45% 0.11 152); /* en línea */
-  --mw-hoja-bg: oklch(95.5% 0.04 152);
-  --mw-ambar: oklch(47% 0.1 70); /* en curso */
-  --mw-ambar-bg: oklch(95.5% 0.05 88);
-  --mw-coral: oklch(50% 0.17 25); /* problema */
-  --mw-coral-bg: oklch(95.5% 0.03 25);
-  --mw-gris-bg: oklch(94.5% 0.006 255);
-  --mw-radio: 14px;
-  --mw-sombra: 0 1px 2px rgba(20, 28, 45, 0.05), 0 6px 20px -12px rgba(20, 28, 45, 0.16);
+  --mw-papel: #f4f4f7; /* fondo de página */
+  --mw-blanco: #ffffff; /* tarjetas */
+  --mw-pozo: #e9eaf0; /* hundido: pastillas, iconos, avisos */
+  --mw-raya: #dcdfe6; /* líneas */
+  --mw-raya-2: #c9cdd7; /* borde de tarjeta y de botón secundario */
+  --mw-tinta: #131928; /* texto y botón principal — 15,98:1 sobre papel */
+  --mw-tinta-2: #4b5264; /* texto secundario */
+  --mw-tinta-3: #5f6676; /* texto terciario */
+  --mw-borde-campo: #7a8193; /* borde de campo: 3:1 o más sobre blanco y papel */
+  --mw-boton: #131928; /* botón principal: tinta con texto blanco */
+  --mw-boton-encima: #2a3349;
+  --mw-cursor: #0bb5d8; /* cian de marca: solo el guion del logo */
+  --mw-hoja: #1d6b3f; /* en línea */
+  --mw-hoja-bg: #e2f2e7;
+  --mw-ambar: #85530a; /* en curso */
+  --mw-ambar-bg: #faefd8;
+  --mw-coral: #b42318; /* problema */
+  --mw-coral-bg: #fdeceb;
+  --mw-radio-campo: 12px;
+  --mw-radio-fila: 16px;
+  --mw-radio: 20px; /* tarjetas y ventanas */
+  --mw-sombra: 0 1px 2px rgba(19, 25, 40, 0.05);
 
   position: relative;
   height: 100%;
   overflow-y: auto;
-  background: var(--mw-mesa);
+  background: var(--mw-papel);
   color: var(--mw-tinta);
-  font-family: 'Inter Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-family: 'Figtree Variable', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   font-size: 15px;
   line-height: 1.5;
-  letter-spacing: -0.006em;
+  letter-spacing: 0;
   color-scheme: light;
   -webkit-font-smoothing: antialiased;
 }
@@ -53,18 +57,18 @@
 /* Con el panel sencillo abierto, el fondo de la página también es el suyo
    (lo que asoma al rebotar el scroll en el móvil). */
 body.mw-body {
-  background: oklch(97.3% 0.006 255);
+  background: #f4f4f7;
 }
 
 .mw ::selection {
-  background: oklch(88% 0.06 250);
+  background: #cdeff7;
   color: var(--mw-tinta);
 }
 
+/* Foco en tinta, como en la web de Nubimio: el cian sobre claro no llega a 3:1. */
 .mw :focus-visible {
-  outline: 2px solid var(--mw-acento);
+  outline: 2px solid var(--mw-tinta);
   outline-offset: 2px;
-  border-radius: 8px;
 }
 
 /* ---------- estructura ---------- */
@@ -83,17 +87,17 @@ body.mw-body {
   align-items: center;
   gap: 10px;
   color: var(--mw-tinta);
+  min-height: 44px;
   font-size: 16px;
-  font-weight: 650;
-  letter-spacing: -0.012em;
+  font-weight: 500;
   text-decoration: none;
 }
 
-/* «Web»: el apellido del producto, más ligero que el nombre. */
-.mw-marca .mw-marca-web {
-  margin-left: -5px;
+/* «Skyway Web»: el nombre del producto, junto al logotipo, en tinta 2. */
+.mw-marca .mw-marca-producto {
   color: var(--mw-tinta-2);
-  font-weight: 450;
+  font-weight: 500;
+  white-space: nowrap;
 }
 
 .mw-pagina {
@@ -111,17 +115,17 @@ body.mw-body {
 .mw-h1 {
   margin: 0;
   font-size: clamp(24px, 4.2vw, 30px);
-  font-weight: 680;
+  font-weight: 700;
   line-height: 1.15;
-  letter-spacing: -0.024em;
+  letter-spacing: -0.015em;
 }
 
 .mw-h2 {
   margin: 0;
   font-size: 18px;
-  font-weight: 650;
+  font-weight: 700;
   line-height: 1.3;
-  letter-spacing: -0.014em;
+  letter-spacing: -0.005em;
 }
 
 .mw-suave {
@@ -137,17 +141,18 @@ body.mw-body {
   padding: 0;
   border: 0;
   background: none;
-  color: var(--mw-acento);
+  color: var(--mw-tinta);
   font: inherit;
-  font-weight: 600;
-  text-decoration: none;
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-color: var(--mw-borde-campo);
+  text-underline-offset: 3px;
   cursor: pointer;
 }
 
+/* Sobre claro el enlace es tinta subrayada: el cian no se lee (2,2:1). */
 .mw-enlace:hover {
-  color: var(--mw-acento-2);
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  text-decoration-color: var(--mw-tinta);
 }
 
 /* ---------- botones ---------- */
@@ -159,9 +164,9 @@ body.mw-body {
   gap: 8px;
   min-height: 44px;
   padding: 0 18px;
-  border: 1px solid var(--mw-linea-2);
-  border-radius: 10px;
-  background: var(--mw-papel);
+  border: 1px solid var(--mw-raya-2);
+  border-radius: 999px;
+  background: var(--mw-blanco);
   color: var(--mw-tinta);
   font-family: inherit;
   font-size: 15px;
@@ -170,7 +175,6 @@ body.mw-body {
   text-decoration: none;
   white-space: nowrap;
   cursor: pointer;
-  box-shadow: 0 1px 1px rgba(20, 28, 45, 0.04);
   transition:
     background-color 120ms ease-out,
     border-color 120ms ease-out,
@@ -178,12 +182,12 @@ body.mw-body {
 }
 
 .mw-btn:hover:not(:disabled) {
-  border-color: oklch(74% 0.016 255);
-  background: var(--mw-mesa);
+  border-color: var(--mw-borde-campo);
+  background: var(--mw-papel);
 }
 
 .mw-btn:active:not(:disabled) {
-  background: var(--mw-gris-bg);
+  background: var(--mw-pozo);
 }
 
 .mw-btn:disabled {
@@ -191,21 +195,21 @@ body.mw-body {
   cursor: not-allowed;
 }
 
-/* La acción principal de la pantalla: una sola, en el azul de Skyway. */
+/* La acción principal de la pantalla: una sola, en tinta, como en la web de Nubimio. */
 .mw-btn-principal {
-  border-color: var(--mw-acento);
-  background: var(--mw-acento);
+  border-color: var(--mw-boton);
+  background: var(--mw-boton);
   color: #ffffff;
 }
 
 .mw-btn-principal:hover:not(:disabled),
 .mw-btn-principal:active:not(:disabled) {
-  border-color: var(--mw-acento-2);
-  background: var(--mw-acento-2);
+  border-color: var(--mw-boton-encima);
+  background: var(--mw-boton-encima);
 }
 
 .mw-btn-peligro {
-  border-color: oklch(80% 0.07 25);
+  border-color: #e7a59f;
   color: var(--mw-coral);
 }
 
@@ -219,7 +223,7 @@ body.mw-body {
 .mw-btn-llano {
   min-height: 38px;
   padding: 0 12px;
-  border-color: var(--mw-linea);
+  border-color: var(--mw-raya);
   font-size: 14px;
   box-shadow: none;
 }
@@ -245,9 +249,9 @@ body.mw-body {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid var(--mw-linea-2);
+  border: 1px solid var(--mw-raya-2);
   border-radius: var(--mw-radio);
-  background: var(--mw-papel);
+  background: var(--mw-blanco);
   box-shadow: var(--mw-sombra);
 }
 
@@ -260,10 +264,7 @@ body.mw-body {
 }
 
 .mw-ventana-activa:hover {
-  border-color: var(--mw-acento);
-  box-shadow:
-    0 1px 2px rgba(20, 28, 45, 0.06),
-    0 12px 28px -14px rgba(20, 28, 45, 0.28);
+  border-color: var(--mw-borde-campo);
 }
 
 .mw-ventana-enlace {
@@ -289,8 +290,8 @@ body.mw-body {
   align-items: center;
   gap: 10px;
   padding: 9px 12px;
-  border-bottom: 1px solid var(--mw-linea);
-  background: var(--mw-mesa);
+  border-bottom: 1px solid var(--mw-raya);
+  background: var(--mw-papel);
 }
 
 .mw-ventana-puntos {
@@ -304,7 +305,7 @@ body.mw-body {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--mw-linea-2);
+  background: var(--mw-raya-2);
 }
 
 .mw-direccion {
@@ -312,9 +313,9 @@ body.mw-body {
   min-width: 0;
   overflow: hidden;
   padding: 4px 12px;
-  border: 1px solid var(--mw-linea);
+  border: 1px solid var(--mw-raya);
   border-radius: 999px;
-  background: var(--mw-papel);
+  background: var(--mw-blanco);
   color: var(--mw-tinta-2);
   font-size: 13.5px;
   line-height: 1.4;
@@ -338,9 +339,9 @@ body.mw-body {
   margin: 0;
   overflow: hidden;
   font-size: 19px;
-  font-weight: 650;
+  font-weight: 700;
   line-height: 1.25;
-  letter-spacing: -0.016em;
+  letter-spacing: -0.005em;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -354,7 +355,7 @@ body.mw-body {
   width: fit-content;
   padding: 3px 10px 3px 9px;
   border-radius: 999px;
-  background: var(--mw-gris-bg);
+  background: var(--mw-pozo);
   color: var(--mw-tinta-2);
   font-size: 13px;
   font-weight: 600;
@@ -398,9 +399,9 @@ body.mw-body {
 /* ---------- tarjetas y avisos ---------- */
 
 .mw-tarjeta {
-  border: 1px solid var(--mw-linea);
+  border: 1px solid var(--mw-raya);
   border-radius: var(--mw-radio);
-  background: var(--mw-papel);
+  background: var(--mw-blanco);
   box-shadow: var(--mw-sombra);
 }
 
@@ -409,9 +410,9 @@ body.mw-body {
   align-items: center;
   gap: 12px;
   padding: 12px 14px;
-  border-radius: 10px;
-  background: var(--mw-gris-bg);
-  font-weight: 550;
+  border-radius: var(--mw-radio-campo);
+  background: var(--mw-pozo);
+  font-weight: 500;
 }
 
 .mw-aviso-curso {
@@ -425,7 +426,7 @@ body.mw-body {
 }
 
 .mw-aviso-nota {
-  background: var(--mw-acento-bg);
+  background: var(--mw-pozo);
   color: var(--mw-tinta);
 }
 
@@ -437,9 +438,9 @@ body.mw-body {
   align-items: center;
   gap: 14px;
   padding: 34px 20px;
-  border: 1.5px dashed var(--mw-linea-2);
+  border: 1.5px dashed var(--mw-raya-2);
   border-radius: var(--mw-radio);
-  background: var(--mw-papel);
+  background: var(--mw-blanco);
   text-align: center;
   transition:
     border-color 120ms ease-out,
@@ -455,8 +456,8 @@ body.mw-body {
 }
 
 .mw-subida-encima {
-  border-color: var(--mw-acento);
-  background: var(--mw-acento-bg);
+  border-color: var(--mw-tinta);
+  background: var(--mw-pozo);
 }
 
 .mw-subida-icono {
@@ -464,23 +465,23 @@ body.mw-body {
   place-items: center;
   width: 52px;
   height: 52px;
-  border-radius: 14px;
-  background: var(--mw-acento-bg);
-  color: var(--mw-acento);
+  border-radius: var(--mw-radio-campo);
+  background: var(--mw-pozo);
+  color: var(--mw-tinta);
 }
 
 .mw-progreso {
   height: 8px;
   overflow: hidden;
   border-radius: 999px;
-  background: var(--mw-gris-bg);
+  background: var(--mw-pozo);
 }
 
 .mw-progreso i {
   display: block;
   height: 100%;
   border-radius: 999px;
-  background: var(--mw-acento);
+  background: var(--mw-tinta);
   transition: width 200ms ease-out;
 }
 
@@ -494,30 +495,30 @@ body.mw-body {
 
 .mw-etiqueta {
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .mw-input {
   width: 100%;
   min-height: 44px;
   padding: 9px 12px;
-  border: 1px solid var(--mw-linea-2);
-  border-radius: 10px;
-  background: var(--mw-papel);
+  border: 1px solid var(--mw-borde-campo);
+  border-radius: var(--mw-radio-campo);
+  background: var(--mw-blanco);
   color: var(--mw-tinta);
   font-family: inherit;
-  font-size: 15px;
+  font-size: 16px;
   line-height: 1.4;
 }
 
 .mw-input::placeholder {
-  color: oklch(64% 0.014 255);
+  color: var(--mw-tinta-3);
 }
 
 .mw-input:focus {
-  border-color: var(--mw-acento);
-  outline: none;
-  box-shadow: 0 0 0 3px oklch(55% 0.135 250 / 0.18);
+  border-color: var(--mw-tinta);
+  outline: 2px solid var(--mw-tinta);
+  outline-offset: 0;
 }
 
 textarea.mw-input {
@@ -536,7 +537,7 @@ textarea.mw-input {
   gap: 12px;
   min-height: 56px;
   padding: 8px 12px 8px 14px;
-  border-top: 1px solid var(--mw-linea);
+  border-top: 1px solid var(--mw-raya);
 }
 
 .mw-fila:first-child {
@@ -562,12 +563,13 @@ button.mw-fila-nombre {
 }
 
 button.mw-fila-nombre:hover .mw-fila-texto {
-  color: var(--mw-acento);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .mw-fila-texto {
   overflow: hidden;
-  font-weight: 550;
+  font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -578,14 +580,14 @@ button.mw-fila-nombre:hover .mw-fila-texto {
   place-items: center;
   width: 34px;
   height: 34px;
-  border-radius: 9px;
-  background: var(--mw-mesa);
+  border-radius: 10px;
+  background: var(--mw-papel);
   color: var(--mw-tinta-2);
 }
 
 .mw-fila-icono-carpeta {
-  background: var(--mw-acento-bg);
-  color: var(--mw-acento);
+  background: var(--mw-pozo);
+  color: var(--mw-tinta);
 }
 
 .mw-etiqueta-inicio {
@@ -614,12 +616,10 @@ button.mw-fila-nombre:hover .mw-fila-texto {
   flex-direction: column;
   min-width: 190px;
   padding: 5px;
-  border: 1px solid var(--mw-linea);
-  border-radius: 12px;
-  background: var(--mw-papel);
-  box-shadow:
-    0 1px 2px rgba(20, 28, 45, 0.06),
-    0 14px 32px -12px rgba(20, 28, 45, 0.28);
+  border: 1px solid var(--mw-raya);
+  border-radius: var(--mw-radio-campo);
+  background: var(--mw-blanco);
+  box-shadow: 0 12px 32px -16px rgba(19, 25, 40, 0.3);
 }
 
 .mw-menu-lista > * {
@@ -640,7 +640,7 @@ button.mw-fila-nombre:hover .mw-fila-texto {
 }
 
 .mw-menu-lista > *:hover {
-  background: var(--mw-mesa);
+  background: var(--mw-papel);
 }
 
 .mw-menu-lista > .mw-menu-peligro {
@@ -650,7 +650,7 @@ button.mw-fila-nombre:hover .mw-fila-texto {
 /* ---------- secciones plegables ---------- */
 
 .mw-plegable {
-  border-top: 1px solid var(--mw-linea);
+  border-top: 1px solid var(--mw-raya);
 }
 
 .mw-plegable:first-child {
@@ -693,14 +693,14 @@ button.mw-fila-nombre:hover .mw-fila-texto {
   max-height: calc(100dvh - 32px);
   padding: 0;
   overflow: auto;
-  border: 1px solid var(--mw-linea);
-  border-radius: 16px;
-  background: var(--mw-papel);
+  border: 1px solid var(--mw-raya);
+  border-radius: var(--mw-radio);
+  background: var(--mw-blanco);
   color: var(--mw-tinta);
-  font-family: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  font-family: 'Figtree Variable', system-ui, sans-serif;
   font-size: 15px;
   line-height: 1.5;
-  box-shadow: 0 24px 64px -20px rgba(20, 28, 45, 0.45);
+  box-shadow: 0 24px 64px -20px rgba(19, 25, 40, 0.4);
 }
 
 .mw-dialogo-ancho {
@@ -708,7 +708,7 @@ button.mw-fila-nombre:hover .mw-fila-texto {
 }
 
 .mw-dialogo::backdrop {
-  background: rgba(20, 28, 45, 0.4);
+  background: rgba(19, 25, 40, 0.45);
 }
 
 .mw-dialogo-dentro {
@@ -727,13 +727,13 @@ button.mw-fila-nombre:hover .mw-fila-texto {
   bottom: 24px;
   max-width: calc(100vw - 32px);
   padding: 10px 16px;
-  border-radius: 10px;
+  border-radius: 999px;
   background: var(--mw-tinta);
   color: #ffffff;
   font-size: 14px;
-  font-weight: 550;
+  font-weight: 500;
   transform: translateX(-50%);
-  box-shadow: 0 10px 30px -10px rgba(20, 28, 45, 0.5);
+  box-shadow: 0 10px 30px -10px rgba(19, 25, 40, 0.4);
   animation: mw-sube 180ms ease-out both;
 }
 
@@ -761,15 +761,8 @@ button.mw-fila-nombre:hover .mw-fila-texto {
 
 .mw-esqueleto {
   border-radius: var(--mw-radio);
-  background: linear-gradient(90deg, oklch(93.5% 0.006 255) 0%, oklch(96.5% 0.004 255) 50%, oklch(93.5% 0.006 255) 100%);
-  background-size: 200% 100%;
-  animation: mw-brilla 1.4s linear infinite;
-}
-
-@keyframes mw-brilla {
-  to {
-    background-position: -200% 0;
-  }
+  background: var(--mw-pozo);
+  animation: mw-late 1.4s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

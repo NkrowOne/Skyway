@@ -223,7 +223,7 @@ export default function PlansPage() {
                       aria-pressed={on}
                       className={cx('flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-left text-xs transition-colors max-sm:min-h-10', on ? 'border-acc/55 bg-acc/[.10] text-txt' : 'border-line bg-bg text-sub hover:border-subtle')}
                     >
-                      <span className={cx('flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border', on ? 'border-acc bg-acc text-white' : 'border-line')}>
+                      <span className={cx('flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border', on ? 'border-acc bg-acc text-bg' : 'border-line')}>
                         {on && <Check size={10} />}
                       </span>
                       <span className="truncate">{m.label}</span>

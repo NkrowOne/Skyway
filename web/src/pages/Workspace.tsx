@@ -335,7 +335,7 @@ function ModulosTab({ detail, isAdmin, modules, onSaved }: { detail: Detail; isA
                           checked ? 'bg-acc' : 'bg-surface2',
                         )}
                       >
-                        <span className={cx('h-3.5 w-3.5 rounded-full bg-white transition-transform', checked && 'translate-x-3.5')} />
+                        <span className={cx('h-3.5 w-3.5 rounded-full transition-transform', checked ? 'translate-x-3.5 bg-bg' : 'bg-sub')} />
                       </span>
                       <span className="min-w-0">
                         <span className="flex items-center gap-2 text-sm font-semibold">

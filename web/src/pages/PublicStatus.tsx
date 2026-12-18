@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useParams } from 'react-router-dom';
-import { AlertCircle, CheckCircle2, CircleSlash, HelpCircle, Megaphone, Rocket } from 'lucide-react';
+import { AlertCircle, CheckCircle2, CircleSlash, HelpCircle, Megaphone } from 'lucide-react';
 import { api, ApiError } from '../api';
 import { EmptyState, ErrorState, Skeleton } from '../components/ui';
+import { Marca } from '../components/Marca';
 import { useMediaQuery } from '../hooks';
 import { PublicServiceState, PublicStatus } from '../types';
 import { cx } from '../utils';
@@ -106,7 +107,7 @@ function UptimeBars({ days }: { days: { date: number; pct: number | null }[] }) 
             type="button"
             aria-label={texto(d)}
             className={cx(
-              'min-w-0 flex-1 rounded-[2px] transition-opacity focus-visible:outline focus-visible:outline-2 focus-visible:outline-acc',
+              'min-w-0 flex-1 rounded-[2px] transition-opacity focus-visible:outline focus-visible:outline-2 focus-visible:outline-cursor',
               dayColor(d.pct),
               tip && tip.idx !== i && 'opacity-70',
             )}
@@ -304,11 +305,10 @@ export default function PublicStatusPage() {
 
         <footer className="mt-10 flex flex-wrap items-center justify-between gap-2 text-xs text-subtle">
           <Actualizado generatedAt={data.generatedAt} />
-          <span className="flex items-center gap-1.5">
-            <span className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-[4px] bg-acc text-white">
-              <Rocket size={9} />
-            </span>
-            Skyway
+          {/* La firma que había (Skyway) pasa a ser la de quien da el servicio. */}
+          <span className="flex items-baseline gap-1.5">
+            Servicio de
+            <Marca producto="" alto={13} className="text-sub" />
           </span>
         </footer>
       </div>

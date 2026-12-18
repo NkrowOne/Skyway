@@ -38,18 +38,7 @@ import { CMD_K_LABEL, cx, fmtBytes, SEVERITY_TONE, timeAgo } from '../utils';
 import { ModuleLogo, moduleKind } from './ModuleIcon';
 import { Chip, Kbd, Spinner, StatusBadge } from './ui';
 import ErrorBoundary from './ErrorBoundary';
-
-/** Logo de Skyway: chip del color de marca, liso. */
-export function BrandMark({ size = 28, iconSize = 15, radius = 8 }: { size?: number; iconSize?: number; radius?: number }) {
-  return (
-    <span
-      className="flex shrink-0 items-center justify-center text-white"
-      style={{ width: size, height: size, borderRadius: radius, background: 'var(--color-acc)', boxShadow: '0 1px 2px rgb(var(--color-sombra) / 0.3)' }}
-    >
-      <Rocket size={iconSize} />
-    </span>
-  );
-}
+import { AvatarNubimio, Marca } from './Marca';
 
 const PAGE_LABEL: Record<string, string> = {
   '/security': 'Seguridad',
@@ -377,7 +366,7 @@ function CommandPalette({ open, onClose, unread, isAdmin, isManager }: { open: b
                       onMouseMove={() => setSel(idx)}
                       className={cx(
                         'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left max-sm:min-h-11',
-                        selected && 'bg-acc/[.14] shadow-[inset_2px_0_0_var(--color-acc)]',
+                        selected && 'bg-surface2 shadow-[inset_2px_0_0_var(--color-cursor)]',
                       )}
                     >
                       {item.icon}
@@ -445,7 +434,7 @@ function ShortcutsHelp({ open, onClose }: { open: boolean; onClose: () => void }
         onMouseDown={(e) => e.stopPropagation()}
       >
         <div className="mb-3.5 flex items-center gap-2">
-          <Keyboard size={16} className="text-acc" />
+          <Keyboard size={16} className="text-acc-soft" />
           <h2 className="text-base font-semibold">Atajos de teclado</h2>
         </div>
         <div className="flex flex-col gap-2.5 text-sm">
@@ -520,7 +509,7 @@ function AlertBell() {
         {unread > 0 && (
           <span
             key={unread}
-            className="pop-in absolute -right-px -top-px flex h-[15px] min-w-[15px] items-center justify-center rounded-full border-2 border-surface bg-err px-0.5 text-micro font-bold leading-none text-white"
+            className="pop-in absolute -right-px -top-px flex h-[15px] min-w-[15px] items-center justify-center rounded-full border-2 border-surface bg-err px-0.5 text-micro font-bold leading-none text-bg"
           >
             {unread > 9 ? '9+' : unread}
           </span>
@@ -607,11 +596,14 @@ function MenuRow({ item, active, onNavigate }: { item: MenuItem; active: boolean
       role="menuitem"
       onClick={onNavigate}
       className={cx(
-        'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm max-sm:min-h-11',
-        active ? 'bg-acc/[.14] text-txt shadow-[inset_2px_0_0_var(--color-acc)]' : 'text-sub hover:bg-surface2 hover:text-txt',
+        'relative flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm max-sm:min-h-11',
+        active ? 'bg-surface2 font-medium text-txt' : 'text-sub hover:bg-surface2 hover:text-txt',
       )}
+      aria-current={active ? 'page' : undefined}
     >
-      <span className={active ? 'text-acc-soft' : 'text-subtle'}>{item.icon}</span>
+      {/* «Aquí estás»: el guion del logo, recto y sin radio, en el cian de marca. */}
+      {active && <span aria-hidden className="absolute bottom-1 left-2.5 h-0.5 w-3 bg-cursor" />}
+      <span className={active ? 'text-txt' : 'text-subtle'}>{item.icon}</span>
       <span className="flex-1 truncate">{item.label}</span>
       {item.meta}
     </Link>
@@ -754,7 +746,7 @@ function MainMenu({
         >
           {user && (
             <div className="flex items-center gap-2.5 border-b border-line px-3.5 py-3">
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-acc/[.15] text-acc-soft">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-surface3 text-txt">
                 <UserRound size={15} />
               </span>
               <span className="min-w-0 flex-1">
@@ -922,9 +914,11 @@ export default function Layout() {
         )}
       >
         <div className="flex min-w-0 items-center gap-2.5">
-          <Link to="/" className="-mx-1.5 -my-1 flex min-h-10 shrink-0 items-center gap-2 px-1.5 py-1 text-sm font-semibold text-txt">
-            <BrandMark />
-            <span className={cx(!isHome && 'hidden md:inline')}>Skyway</span>
+          {/* Firma «nubimio_ Skyway». Dentro de una página, en el móvil estrecho
+              solo cabe el avatar: la ruta (la miga) es lo que hay que leer. */}
+          <Link to="/" aria-label="Inicio de Nubimio Skyway" className="-mx-1.5 -my-1 flex min-h-10 shrink-0 items-center rounded-lg px-1.5 py-1 text-txt">
+            <Marca alto={19} className={cx(!isHome && 'hidden md:inline-block')} />
+            {!isHome && <AvatarNubimio size={28} className="md:hidden" />}
           </Link>
           {pageLabel && (
             <>
@@ -955,7 +949,7 @@ export default function Layout() {
             <button
               type="button"
               onClick={() => setCmdOpen(true)}
-              className="mr-1 flex items-center gap-2 rounded-lg border border-line bg-bg px-2.5 py-1.5 text-xs text-subtle transition-colors duration-150 hover:border-line2 max-sm:h-10 max-sm:w-10 max-sm:justify-center max-sm:px-0"
+              className="mr-1 flex items-center gap-2 rounded-lg border border-line bg-bg px-2.5 py-1.5 text-xs text-subtle transition-colors duration-150 hover:border-line2 max-sm:h-10 max-sm:w-10 max-sm:justify-center max-sm:border-transparent max-sm:bg-transparent max-sm:px-0 max-sm:text-sub"
               title={`Buscar (${CMD_K_LABEL})`}
               aria-label="Buscar"
             >

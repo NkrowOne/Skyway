@@ -279,7 +279,7 @@ export function GithubRepoPicker({
           />
         )}
         {selectedOutside && (
-          <div className="mb-1 flex items-center gap-2 rounded-md bg-acc/[.14] px-2.5 py-1.5 text-xs shadow-[inset_2px_0_0_var(--color-acc)]">
+          <div className="mb-1 flex items-center gap-2 rounded-md bg-acc/[.14] px-2.5 py-1.5 text-xs shadow-[inset_2px_0_0_var(--color-cursor)]">
             <CheckCircle2 size={12} className="shrink-0 text-ok" />
             <span className="min-w-0 flex-1 truncate font-mono">{selected}</span>
             <span className="shrink-0 text-subtle">acceso comprobado</span>
@@ -325,7 +325,7 @@ export function GithubRepoPicker({
               onClick={() => onPick(r)}
               className={cx(
                 'flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left transition-colors max-sm:py-2.5',
-                active ? 'bg-acc/[.14] shadow-[inset_2px_0_0_var(--color-acc)]' : 'hover:bg-surface2',
+                active ? 'bg-acc/[.14] shadow-[inset_2px_0_0_var(--color-cursor)]' : 'hover:bg-surface2',
               )}
               aria-pressed={active}
             >

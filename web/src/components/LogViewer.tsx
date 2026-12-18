@@ -2626,7 +2626,7 @@ function LogViewerImpl({
               <ArrowDown size={13} className="text-acc" />
               <span>Ir al final</span>
               {pendingNew > 0 && (
-                <span className="rounded-full bg-acc px-1.5 py-0.5 text-micro font-bold text-white">
+                <span className="rounded-full bg-acc px-1.5 py-0.5 text-micro font-bold text-bg">
                   +{pendingNew > 999 ? '999+' : NF.format(pendingNew)}
                 </span>
               )}

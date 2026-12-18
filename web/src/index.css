@@ -2,54 +2,44 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Inter Variable local (sin CDN): una sola voz tipográfica en cualquier SO. */
-@font-face {
-  font-family: 'Inter Variable';
-  font-style: normal;
-  font-display: swap;
-  font-weight: 100 900;
-  src: url('./assets/fonts/inter-latin-wght-normal.woff2') format('woff2-variations');
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F,
-    U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-@font-face {
-  font-family: 'Inter Variable';
-  font-style: normal;
-  font-display: swap;
-  font-weight: 100 900;
-  src: url('./assets/fonts/inter-latin-ext-wght-normal.woff2') format('woff2-variations');
-  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF,
-    U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
-}
+/*
+ * Letra: Figtree Variable, la de Nubimio, alojada en la propia app (la importa
+ * main.tsx desde @fontsource-variable/figtree, versión exacta; OFL 1.1). Nada
+ * de Google Fonts ni CDN: la CSP solo permite fuentes propias.
+ */
 
 :root {
   /*
-   * Paleta «sala de control»: grafito casi neutro y el color reservado para
-   * decir algo. Los valores y sus ratios de contraste están razonados en
-   * docs/DISENO.md; si tocas uno, vuelve a pasar `npm run check:contrast`.
+   * «La noche de Nubimio»: el oscuro de la web de Nubimio llevado al panel.
+   * Los mismos valores están en tailwind.config.js (para las clases con
+   * opacidad); `npm run check:contrast` comprueba que coinciden y mide cada
+   * par de texto y fondo. Razones y ratios en docs/DISENO.md.
    */
-  --color-bg: oklch(16% 0.007 255);
-  --color-surface: oklch(19.5% 0.008 255);
-  --color-surface-2: oklch(23.5% 0.009 255);
-  --color-surface-3: oklch(27.5% 0.010 255);
-  --color-line: oklch(30% 0.010 255);
-  --color-line-2: oklch(36% 0.012 255);
-  --color-txt: oklch(97% 0.004 255);
-  --color-sub: oklch(77.5% 0.010 255);
-  --color-subtle: oklch(64% 0.012 255);
-  --color-acc: oklch(55% 0.135 250);
-  --color-acc-soft: oklch(76% 0.110 250);
-  --color-ok: oklch(74% 0.150 152);
-  --color-warn: oklch(79.5% 0.140 80);
-  --color-err: oklch(65.5% 0.195 25);
-  --color-info: oklch(76% 0.110 250);
+  --color-bg: #131928;
+  --color-surface: #1b2234;
+  --color-surface-2: #242c41;
+  --color-surface-3: #2e3750;
+  --color-line: #2d364b;
+  --color-line-2: #3f4a63;
+  --color-txt: #f4f4f7;
+  --color-sub: #a7aebe;
+  --color-subtle: #8b93a6;
+  /* La acción es clara (papel) con tinta encima; el acento sobre oscuro, cian aclarado. */
+  --color-acc: #f4f4f7;
+  --color-acc-soft: #8ad9ec;
+  --color-ok: #54c57a;
+  --color-warn: #ebb143;
+  --color-err: #ff7a6e;
+  --color-info: #8ad9ec;
+  /* Cian de marca: guion del logo, foco y «aquí estás». Nunca texto ni relleno grande. */
+  --color-cursor: #0bb5d8;
   /*
    * Serie categórica de las gráficas. Escalonada en luminosidad (Δ≈0.10 entre
    * series consecutivas) para que se distingan también en escala de grises y
    * con daltonismo, no solo por tono. Cada magnitud tiene su color fijo en
    * toda la aplicación: la CPU es siempre chart-1, la memoria siempre chart-2.
    */
-  --color-chart-1: oklch(58.4% 0.135 248); /* CPU / carga */
+  --color-chart-1: #0bb5d8; /* CPU / carga: el cian de marca, que sobre la noche da 7,2:1 */
   --color-chart-2: oklch(68.9% 0.150 352); /* memoria */
   --color-chart-3: oklch(72.7% 0.145 152); /* red · descarga */
   --color-chart-4: oklch(81.3% 0.105 296); /* red · subida */
@@ -59,8 +49,8 @@
   /* Color de las sombras: un negro con alfa, declarado una vez. */
   --color-sombra: 0 0 0;
 
-  --color-term: oklch(12.5% 0.006 255);
-  --color-term-2: oklch(17% 0.007 255);
+  --color-term: #0d1220;
+  --color-term-2: #131928;
 
   /*
    * Escala de duración. Antes había quince valores sueltos entre 0,13 s y
@@ -133,19 +123,9 @@ summary,
  */
 
 /*
- * El grano es lo que de verdad quita el aspecto de plano muerto: un color liso
- * en una pantalla grande no tiene tacto y además banda. Va en su propia capa
- * para poder graduarlo aparte de la rejilla.
+ * Sin grano ni dibujos en el fondo: la noche de Nubimio es un color liso, y
+ * la separación la hacen el tono de las superficies y el espacio.
  */
-body::after {
-  content: '';
-  position: fixed;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  opacity: 0.03;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-}
 
 #root {
   position: relative;
@@ -153,7 +133,8 @@ body::after {
 }
 
 ::selection {
-  @apply bg-acc/40;
+  background: color-mix(in oklab, var(--color-cursor) 38%, transparent);
+  color: var(--color-txt);
 }
 
 * {
@@ -203,9 +184,9 @@ select {
   }
 }
 
-/* Focus ring visible en todo elemento interactivo. */
+/* Foco visible en todo lo interactivo: anillo de 2px en el cian de marca (7,2:1 sobre la noche). */
 :focus-visible {
-  outline: 2px solid color-mix(in oklab, var(--color-acc) 70%, transparent);
+  outline: 2px solid var(--color-cursor);
   outline-offset: 2px;
 }
 
@@ -725,14 +706,15 @@ details[open] > .details-body {
   white-space: nowrap;
 }
 /* Línea abierta en el detalle. */
+/* «Aquí estás»: el riel es el cursor cian; el fondo, solo un tono más claro. */
 .log-row.log-row-sel {
-  box-shadow: inset 2px 0 0 var(--color-acc);
-  background: color-mix(in oklab, var(--color-acc) 14%, transparent);
+  box-shadow: inset 2px 0 0 var(--color-cursor);
+  background: color-mix(in oklab, var(--color-txt) 7%, transparent);
 }
 .log-row-sel .log-gutter {
-  background: color-mix(in oklab, var(--color-acc) 16%, var(--color-term));
+  background: color-mix(in oklab, var(--color-txt) 8%, var(--color-term));
   color: var(--color-acc-soft);
-  box-shadow: inset 2px 0 0 var(--color-acc);
+  box-shadow: inset 2px 0 0 var(--color-cursor);
 }
 /* Detalle de una línea: sube desde el pie de la consola. */
 @keyframes log-sheet-in {
@@ -875,8 +857,8 @@ details[open] > .details-body {
     border-color: var(--color-line-2);
   }
   .input:focus {
-    border-color: var(--color-acc);
-    outline: 3px solid color-mix(in oklab, var(--color-acc) 26%, transparent);
+    border-color: var(--color-cursor);
+    outline: 2px solid color-mix(in oklab, var(--color-cursor) 35%, transparent);
     outline-offset: 0;
   }
   /* Estado de error del campo: el borde ya lo dice, sin necesidad de icono. */
@@ -884,40 +866,20 @@ details[open] > .details-body {
     border-color: color-mix(in oklab, var(--color-err) 70%, var(--color-line));
   }
   .input[aria-invalid='true']:focus {
-    outline-color: color-mix(in oklab, var(--color-err) 26%, transparent);
+    border-color: var(--color-err);
+    outline-color: color-mix(in oklab, var(--color-err) 30%, transparent);
   }
 
   /*
-   * Luz cenital: una sola fuente, arriba.
-   *
-   * El fondo ya se desvanece desde ahí, así que lo coherente es que lo que
-   * flota por encima recoja esa misma luz y lo que está apoyado en la página
-   * no. Eso convierte el degradado en jerarquía —dice a qué altura está cada
-   * superficie— en vez de en adorno.
-   *
-   * Antes lo llevaban TODAS las tarjetas por igual, y ahí estaba el fallo: si
-   * todo está iluminado, la luz no distingue nada y solo queda el brillito.
-   * La intensidad va en una variable para poder graduarla por sitio sin
-   * reescribir el degradado.
+   * `.lit`, `.lit-alto` y `.lit-bajo` pintaban un degradado de «luz cenital»
+   * sobre lo que flota. Nubimio es plano (tono y espacio, sin degradados ni
+   * brillos), así que ya no pintan nada; se conservan vacías para no tocar
+   * los cuarenta sitios que las nombran.
    */
-  .lit {
-    --lit: 2.5%;
-    --lit-fin: 55%;
-    background-image: linear-gradient(
-      180deg,
-      color-mix(in oklab, var(--color-txt) var(--lit), transparent),
-      transparent var(--lit-fin)
-    );
-  }
-  /* Lo que flota del todo: diálogos, menús, avisos, el panel lateral. */
-  .lit-alto {
-    --lit: 4%;
-    --lit-fin: 62%;
-  }
-  /* Un realce corto, para lo que solo sobresale un poco. */
+  .lit,
+  .lit-alto,
   .lit-bajo {
-    --lit: 1.8%;
-    --lit-fin: 38%;
+    background-image: none;
   }
 
   /*

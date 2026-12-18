@@ -113,7 +113,7 @@ export default function SolicitudesPage() {
                       aria-current={seleccion === r.id}
                       className={cx(
                         'flex w-full flex-col gap-1 px-4 py-3 text-left transition-colors hover:bg-surface2/60',
-                        seleccion === r.id && 'bg-acc/[.10] shadow-[inset_2px_0_0_var(--color-acc)]',
+                        seleccion === r.id && 'bg-acc/[.10] shadow-[inset_2px_0_0_var(--color-cursor)]',
                       )}
                     >
                       <span className="flex items-center justify-between gap-2">

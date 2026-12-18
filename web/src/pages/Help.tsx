@@ -456,7 +456,7 @@ export default function HelpPage() {
                 <button
                   type="submit"
                   disabled={!draft.trim()}
-                  className="press flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-acc text-white transition-[filter] hover:brightness-[1.12] disabled:cursor-not-allowed disabled:opacity-45 max-sm:h-11 max-sm:w-11"
+                  className="press flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-acc text-bg transition-colors hover:bg-white disabled:cursor-not-allowed disabled:bg-surface3 disabled:text-subtle max-sm:h-11 max-sm:w-11"
                   title="Enviar"
                   aria-label="Enviar consulta"
                 >
