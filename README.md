@@ -142,8 +142,8 @@ La UI de desarrollo (`http://localhost:5173`) proxya `/api` al servidor. Para pr
 ┌─────────────────────────────── tu servidor ───────────────────────────────┐
 │                                                                           │
 │  ┌───────────┐     ┌──────────────────────────────────────────────┐       │
-│  │  Traefik  │────▶│  skyway-edge (red compartida)                │       │
-│  │  :80/:443 │     │   └─ contenedores con dominio                │       │
+│  │  Traefik  │────▶│  skyway_edge_<proyecto> (red de borde)       │       │
+│  │  :80/:443 │     │   └─ sus contenedores con dominio y Traefik  │       │
 │  └───────────┘     └──────────────────────────────────────────────┘       │
 │        ▲                                                                  │
 │        │ labels     ┌──────────────────────────────────────────────┐      │
@@ -158,6 +158,7 @@ La UI de desarrollo (`http://localhost:5173`) proxya `/api` al servidor. Para pr
 
 - **Servidor**: Node 22+ / TypeScript / Fastify. Estado en SQLite (`/data/skyway.db`). Habla con Docker vía `dockerode` + CLI (builds).
 - **Pipeline de despliegue**: clone superficial → build (Dockerfile o Nixpacks) → recrear contenedor con env resuelto, límites de recursos, red y labels de Traefik → verificación (healthcheck HTTP o, con dominio, que el puerto acepte conexiones; la versión anterior no se retira hasta que la nueva atiende) → purga de imágenes antiguas (se conservan las de las últimas 5 versiones correctas por servicio para volver a ellas; configurable en Ajustes → Sistema).
+- **Redes**: cada proyecto tiene su red privada y, para sus servicios con dominio, una red de borde que solo comparte con Traefik: el contenedor de un proyecto no alcanza los de otro ni el panel. `skyway-edge` es la red de la plataforma (panel, Traefik y Mailway). Los servicios desplegados antes de este cambio se pasan desde Ajustes → Aislamiento de red.
 - **Web**: React + Vite + Tailwind. Logs y métricas por SSE.
 - **Un build concurrente por servicio**; en paralelo, tantos como núcleos − 1 (entre 2 y 4, configurable con `BUILD_CONCURRENCY`).
 
@@ -179,6 +180,7 @@ server/src/
   tools/                  herramientas de terminal: contraseña, tokens de API, conexión con Mailway y avisos
 scripts/skyway            CLI: despliegues por la API y actualización del propio Skyway en el servidor
 scripts/prueba-real-bots.mjs  prueba real con Docker de una sola copia, parada limpia y restos de intercambios
+scripts/prueba-real-redes.mjs prueba real con Docker y Traefik del aislamiento de red entre proyectos
 web/src/
   pages/                  Dashboard, Proyecto, Monitor, Sitios, Estado público...
   components/             canvas de servicios, drawer con pestañas, gráficas

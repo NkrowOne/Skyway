@@ -33,6 +33,7 @@ import {
   reservarNombresMailway,
 } from '../db';
 import { triggerDeploy } from '../deploy/deployer';
+import { conciliarYAnotar } from '../redesborde';
 import { imageExists } from '../docker/containers';
 import { panelDomains, webmailHostError } from '../domainguard';
 import { bloqueoPorCambioConCorreo } from '../domainmigration';
@@ -1326,6 +1327,10 @@ export async function mailwayRoutes(app: FastifyInstance): Promise<void> {
 
     secured.put('/api/mailway/config', { preHandler: [requireAdmin, requireSession] }, async (req) => {
       guardarConfigMailway(mailwayConfigSchema.parse(req.body ?? {}), (action, target) => audit(req, action, target));
+      // El proyecto del panel de Mailway es de plataforma: sus contenedores
+      // entran ya en `skyway-edge` (donde está el motor de correo), sin esperar
+      // a la revisión periódica ni a otro despliegue.
+      void conciliarYAnotar('configuración de Mailway').catch(() => undefined);
       return { ok: true, config: configView() };
     });
 

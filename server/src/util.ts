@@ -28,6 +28,15 @@ export function randomPassword(bytes = 16): string {
   return crypto.randomBytes(bytes).toString('base64url').replace(/[-_]/g, '').slice(0, 24) || randomToken(12);
 }
 
+/**
+ * Slugs que no puede tener un proyecto: su red privada (`skyway-<slug>`) sería
+ * la de plataforma, `skyway-edge` (panel, Traefik y Mailway). Un proyecto
+ * «edge» metía todos sus servicios en ella con su slug como alias, y un
+ * servicio suyo llamado «skyway» respondía al nombre con el que Traefik lee su
+ * configuración dinámica (`http://skyway:4000`).
+ */
+export const PROJECT_SLUGS_RESERVADOS: ReadonlySet<string> = new Set(['edge']);
+
 export function slugify(name: string): string {
   const slug = name
     .toLowerCase()

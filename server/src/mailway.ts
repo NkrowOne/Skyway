@@ -481,6 +481,9 @@ export function hostOf(url: string | null | undefined): string | null {
  * el nombre del contenedor en la red `skyway-edge`. Solo está en esa red si el
  * servicio tiene algún dominio (así lo conecta el desplegador), y hablarle por
  * dentro evita salir a internet y volver a entrar por Traefik en cada petición.
+ * El proyecto de Mailway es de la plataforma: sus servicios siguen en
+ * `skyway-edge` aunque los demás proyectos tengan su propia red de borde
+ * (`redDeBordeDeseada` en redesborde.ts).
  */
 export function internalPanelUrl(serviceId: string | null): string | null {
   if (!serviceId) return null;

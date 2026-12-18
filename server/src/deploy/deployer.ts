@@ -70,6 +70,7 @@ import {
   startCommandSpec,
 } from '../docker/containers';
 import { ensureNetwork, projectNetworkName, EDGE_NETWORK } from '../docker/networks';
+import { prepararRedDeBorde, servicioEnRedCompartida } from '../redesborde';
 import { invalidateDockerSnapshot } from '../docker/sampler';
 import { apiHeadSha, parseGithubSlug } from '../github/client';
 import { resolveGitAuth } from '../github/resolve';
@@ -406,14 +407,15 @@ export async function awaitDeployment(
 }
 
 /** Disparadores cuyo reintento tras un reinicio despliega la imagen del despliegue cortado. */
-const CON_IMAGEN_AL_REINTENTAR = new Set(['rollback', 'cambio-de-dominio', 'mailway']);
+const CON_IMAGEN_AL_REINTENTAR = new Set(['rollback', 'cambio-de-dominio', 'mailway', 'red-de-borde']);
 
 /**
  * Disparadores que, con imagen, vuelven a desplegar la versión en marcha para
- * que tome otras variables (el usuario o la credencial de correo): no son una
- * vuelta atrás y el registro no debe decirlo.
+ * que tome otras variables (el usuario o la credencial de correo) u otra red
+ * de borde (`aislamientored.ts`): no son una vuelta atrás y el registro no
+ * debe decirlo.
  */
-const MISMA_IMAGEN_SIN_COMPILAR = new Set(['cambio-de-dominio', 'mailway']);
+const MISMA_IMAGEN_SIN_COMPILAR = new Set(['cambio-de-dominio', 'mailway', 'red-de-borde']);
 
 /**
  * Si el despliegue volvía a una versión anterior (una vuelta atrás, o el
@@ -550,9 +552,11 @@ async function runDeployment(deploymentId: string): Promise<void> {
         MISMA_IMAGEN_SIN_COMPILAR.has(deployment.trigger) ||
         (deployment.trigger === RETRY_TRIGGER && lastSuccessfulImage(service.id) === image);
       log(
-        mismaImagen
-          ? `Se vuelve a desplegar la imagen en marcha ${image} con las variables actuales, sin compilar.`
-          : `Rollback a la imagen ${image}`,
+        deployment.trigger === 'red-de-borde'
+          ? `Se vuelve a desplegar la imagen en marcha ${image}, sin compilar, para cambiar la red por la que Traefik llega al servicio.`
+          : mismaImagen
+            ? `Se vuelve a desplegar la imagen en marcha ${image} con las variables actuales, sin compilar.`
+            : `Rollback a la imagen ${image}`,
       );
       if (!(await imageExists(image))) {
         throw new Error(`La imagen ${image} ya no existe en el servidor (se purgó). Realiza un despliegue normal.`);
@@ -1467,7 +1471,6 @@ async function deployContainer(
 ): Promise<void> {
   const netName = projectNetworkName(project);
   await ensureNetwork(netName);
-  await ensureNetwork(EDGE_NETWORK);
   // Las etiquetas HTTPS dependen del correo REAL de Traefik (ver tls.ts): se
   // mira ahora y no con lo que se leyó hace un rato.
   await refreshTraefikAcme();
@@ -1622,6 +1625,22 @@ async function deployContainer(
     await removeContainer(tempName);
   };
 
+  // La red por la que Traefik llega al servicio: la de borde de su proyecto
+  // (solo sus servicios con dominio y Traefik). Se prepara aquí, una vez por
+  // despliegue y antes de crear ninguna copia; sin dominios no entra en
+  // ninguna red de borde.
+  let redBorde: string | undefined;
+  if (domains.length > 0) {
+    const preparada = await prepararRedDeBorde(project, log);
+    redBorde = preparada.red;
+    if (preparada.aislada && (await servicioEnRedCompartida(service.id))) {
+      log(
+        `ℹ El servicio pasa de la red compartida «${EDGE_NETWORK}» a la red de borde de su proyecto (${preparada.red}): ` +
+          'deja de estar al alcance de los contenedores de otros proyectos. Traefik lo sigue publicando igual.',
+      );
+    }
+  }
+
   const spec: RunSpec = {
     project,
     service,
@@ -1630,6 +1649,7 @@ async function deployContainer(
     deploymentId,
     internalPort,
     domains,
+    ...(redBorde ? { redBorde } : {}),
     hostPort,
     cpus,
     memoryMb,
@@ -1849,6 +1869,9 @@ async function deployContainer(
         throw new Error(`La réplica ${i}/${replicas} no arrancó (${err?.message || err}).`);
       }
       if (hadOld) {
+        // Con dominio, la anterior no se retira hasta que Traefik pueda
+        // enterarse al momento: si no, le sigue mandando peticiones ya muerta.
+        if (spec.domains.length > 0) await esperarRelevoDeTraefik();
         // El monitor no toma por caída la parada de la versión anterior; y el
         // registro se archiva DESPUÉS de pararla, para que conserve lo que
         // escribió al recibir SIGTERM (su cierre ordenado, o por qué no lo hubo).
@@ -1870,6 +1893,8 @@ async function deployContainer(
     for (const c of await listServiceContainers(service.id)) {
       if (!replicaPattern.test(c.name) || legit.has(c.name)) continue;
       log(`Retirando réplica sobrante ${c.name}...`);
+      // Las demás réplicas siguen atendiendo: la misma espera que en el relevo.
+      if (spec.domains.length > 0) await esperarRelevoDeTraefik();
       markManualAction(service.id);
       await parar(c.name);
       await archiveContainerLogs(c.name);
@@ -2609,6 +2634,46 @@ const GRACE_CHECK_MS = 500;
 const SETTLE_MS = 1500;
 /** Tope de la espera al «healthy» de Docker (el mismo que el del healthcheck del servicio). */
 const DOCKER_HEALTH_MAX_MS = 900_000;
+
+/**
+ * Pausa, en milisegundos, entre que la copia nueva de un servicio con dominio
+ * atiende y la parada de la anterior.
+ *
+ * Traefik lee Docker cada vez que un contenedor arranca o muere, sea de quien
+ * sea, y tras pasar una lectura a su configuración no pasa la siguiente hasta
+ * 2 s después (`providersThrottleDuration`). Si la copia anterior muere dentro
+ * de esa espera, Traefik tarda hasta 2 s en quitarla y le sigue mandando
+ * peticiones a una dirección que ya no existe: nadie las rechaza, así que se
+ * quedan esperando. Y el reintento de cada una sale de la lista de copias que
+ * había al entrar, con la muerta dentro: de cada cuatro colgadas, una acaba en
+ * 504. Un despliegue arranca y para contenedores hasta el último momento (la
+ * copia de validación, las sondas), así que antes pasaba casi siempre.
+ *
+ * Con dos veces esa espera sin tocar ningún contenedor (lo que tarda Traefik,
+ * en el peor caso, en pasar la última lectura y quedar libre) más un margen,
+ * Traefik se entera de la baja en el momento. Queda un instante que Skyway no
+ * controla: Docker le quita la red a la copia unos 100 ms antes de avisar de
+ * que ha muerto, y Traefik tarda otro tanto en releer. La petición que sale
+ * hacia ella en ese hueco agota el `dialTimeout` de Traefik (2 s,
+ * docker-compose.yml) y se reintenta.
+ *
+ * Medido con Docker y Traefik reales (`scripts/prueba-real-redes.mjs`), por
+ * relevo: a 10 peticiones por segundo, sin la pausa, de cuatro a nueve
+ * peticiones afectadas y una o dos perdidas (504); con ella, una o dos
+ * afectadas, servidas en 2 o 4 s, y rara vez una perdida. A 50 por segundo,
+ * con la pausa, de cuatro a siete afectadas y una o dos perdidas. No cubre lo
+ * que arranque o pare otro despliegue en esos segundos.
+ */
+const RELEVO_TRAEFIK_MS = (() => {
+  const crudo = process.env.SKYWAY_RELEVO_TRAEFIK_MS?.trim();
+  const n = crudo ? Number(crudo) : NaN;
+  return Number.isFinite(n) && n >= 0 ? Math.min(n, 60_000) : 4500;
+})();
+
+/** Deja a Traefik libre para aplicar al momento la retirada de una copia (ver `RELEVO_TRAEFIK_MS`). */
+async function esperarRelevoDeTraefik(): Promise<void> {
+  if (RELEVO_TRAEFIK_MS > 0) await sleep(RELEVO_TRAEFIK_MS);
+}
 
 /**
  * Observa el contenedor durante `ms` y devuelve su estado. Corta en cuanto deja
