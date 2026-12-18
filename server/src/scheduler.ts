@@ -10,6 +10,7 @@ import { renovarContrasenasInvalidadas } from './mailwayrenovacion';
 import { mailLogTick } from './correo';
 import { cuentaTick } from './cuentanubimio';
 import { quotesTick } from './quotes';
+import { pendientesTick } from './resumendiario';
 import { createSystemBackup, listSystemBackups, pruneSystemBackups } from './sysbackup';
 import { DatabaseConfig } from './types';
 import { withDeadline } from './util';
@@ -91,6 +92,8 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   // Cuenta Nubimio: Mailway sabe adónde lleva «Accede con tu cuenta…». Solo
   // escribe si cambia la dirección o el nombre de este panel; nunca lanza.
   await cuentaTick();
+  // «Pendiente»: alertas de lo que nadie avisaba y resumen diario al propietario (no dependen de Docker; nunca lanza).
+  await pendientesTick(nowDate);
   if (!(await dockerAvailable())) return;
   try {
     // Contraseñas de aplicación que Mailway ha invalidado al cambiar de motor:

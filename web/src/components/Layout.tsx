@@ -19,6 +19,7 @@ import {
   Landmark,
   Keyboard,
   LifeBuoy,
+  ListChecks,
   LogOut,
   Mail,
   Menu,
@@ -42,6 +43,7 @@ import { ModuleLogo, moduleKind } from './ModuleIcon';
 import { Chip, Kbd, Spinner, StatusBadge } from './ui';
 import ErrorBoundary from './ErrorBoundary';
 import { AvatarNubimio, Marca } from './Marca';
+import { usePendientes } from './pendientes/tipos';
 
 const PAGE_LABEL: Record<string, string> = {
   '/security': 'Seguridad',
@@ -185,6 +187,14 @@ function CommandPalette({ open, onClose, unread, isAdmin, isManager }: { open: b
         : []),
       ...(isAdmin
         ? [
+            {
+              key: 'a-pendiente',
+              group: 'Acciones rápidas' as const,
+              icon: <ListChecks size={15} className="text-subtle" />,
+              label: 'Pendiente: cobros, solicitudes y avisos por atender',
+              keywords: 'pendiente pendientes tareas cobros cobrar transferencia solicitudes avisos puesta en marcha inicio hoy',
+              to: '/',
+            },
             {
               key: 'a-accounting',
               group: 'Acciones rápidas' as const,
@@ -674,6 +684,17 @@ function MainMenu({
     retry: false,
   });
   const nuevas = solicitudes.data?.counts?.new ?? 0;
+  // «Pendiente»: lo urgente y lo que requiere atención (la puesta en marcha no
+  // cuenta: no es trabajo de hoy). Misma consulta que la página de inicio.
+  const pendientes = usePendientes(isAdmin);
+  const urgentes = pendientes.data?.totales.urgente ?? 0;
+  const porAtender = urgentes + (pendientes.data?.totales.atencion ?? 0);
+  const avisoMenu =
+    porAtender > 0
+      ? `${porAtender} ${porAtender === 1 ? 'asunto pendiente' : 'asuntos pendientes'}`
+      : nuevas > 0
+        ? `${nuevas} solicitud${nuevas === 1 ? '' : 'es'} nueva${nuevas === 1 ? '' : 's'}`
+        : null;
 
   useEffect(() => {
     if (!open) return;
@@ -691,7 +712,23 @@ function MainMenu({
     };
   }, [open]);
 
-  const groups: { label: string; items: MenuItem[] }[] = [
+  const groups: { label: string; items: MenuItem[] }[] = [];
+  if (isAdmin)
+    groups.push({
+      label: 'Inicio',
+      items: [
+        {
+          to: '/',
+          icon: <ListChecks size={16} />,
+          label: 'Pendiente',
+          meta:
+            porAtender > 0 ? (
+              <Chip size="sm" tone={urgentes > 0 ? 'err' : 'warn'}>{porAtender > 99 ? '99+' : porAtender}</Chip>
+            ) : undefined,
+        },
+      ],
+    });
+  groups.push(
     {
       label: 'Plataforma',
       items: [
@@ -711,7 +748,7 @@ function MainMenu({
         { to: '/help', icon: <LifeBuoy size={16} />, label: 'Ayuda' },
       ],
     },
-  ];
+  );
 
   const negocio: MenuItem[] = [];
   if (isManager) negocio.push({ to: '/workspaces', icon: <Building2 size={16} />, label: 'Cuentas y clientes' });
@@ -758,13 +795,14 @@ function MainMenu({
         type="button"
         onClick={() => setOpen((v) => !v)}
         className="press relative rounded-lg p-2 leading-none text-sub hover:bg-surface2 hover:text-txt max-sm:p-2.5"
-        title={nuevas > 0 ? `Menú: ${nuevas} solicitud${nuevas === 1 ? '' : 'es'} nueva${nuevas === 1 ? '' : 's'}` : 'Menú'}
-        aria-label={nuevas > 0 ? `Menú principal, ${nuevas} solicitud${nuevas === 1 ? '' : 'es'} nueva${nuevas === 1 ? '' : 's'}` : 'Menú principal'}
+        title={avisoMenu ? `Menú: ${avisoMenu}` : 'Menú'}
+        aria-label={avisoMenu ? `Menú principal, ${avisoMenu}` : 'Menú principal'}
         aria-haspopup="menu"
         aria-expanded={open}
       >
         <Menu size={16} />
-        {nuevas > 0 && <span aria-hidden className="absolute right-1 top-1 h-2 w-2 rounded-full border border-surface bg-acc-soft" />}
+        {/* Rojo solo con algo urgente; lo demás, el punto discreto de siempre. */}
+        {avisoMenu && <span aria-hidden className={cx('absolute right-1 top-1 h-2 w-2 rounded-full border border-surface', urgentes > 0 ? 'bg-err' : 'bg-acc-soft')} />}
       </button>
       {menu.mounted && (
         <div

@@ -6,6 +6,7 @@ import { api } from '../api';
 import { useLatch } from '../hooks';
 import { Button, Chip, ErrorState, Field, Menu, MenuItem, Modal, PageHeader, Skeleton, useToast } from '../components/ui';
 import { DeploySweep } from '../components/DeployBadge';
+import { BloquePendiente } from '../components/pendientes/BloquePendiente';
 import { ModuleBadge, ModuleLogo, moduleKind } from '../components/ModuleIcon';
 
 // El asistente de importación de Railway solo se abre desde un botón: se carga
@@ -228,6 +229,10 @@ export default function Dashboard() {
 
   return (
     <div className="mx-auto max-w-[1120px] px-4 py-7 sm:px-6 sm:py-10">
+      {/* Lo primero que ve el propietario: lo que espera a que haga algo. Solo
+          administración: cruza cobros y avisos de todas las cuentas. */}
+      {isAdmin && <BloquePendiente />}
+
       <PageHeader
         className="mb-7"
         title="Proyectos"
