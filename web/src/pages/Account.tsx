@@ -51,12 +51,17 @@ export default function AccountPage() {
   // ---- contraseña ----
   const [currentPw, setCurrentPw] = useState('');
   const [nextPw, setNextPw] = useState('');
+  // Desmarcado por defecto: revocar los tokens rompería las automatizaciones.
+  const [revocarAccesos, setRevocarAccesos] = useState(false);
   const changePw = useMutation({
-    mutationFn: () => api.post('/auth/password', { current: currentPw, next: nextPw }),
+    mutationFn: () => api.post('/auth/password', { current: currentPw, next: nextPw, revocarAccesos }),
     onSuccess: () => {
       setCurrentPw('');
       setNextPw('');
+      setRevocarAccesos(false);
       toast('Contraseña actualizada', 'ok');
+      queryClient.invalidateQueries({ queryKey: ['passkeys'] });
+      queryClient.invalidateQueries({ queryKey: ['tokens'] });
     },
     onError: (err: Error) => toast(err.message, 'err'),
   });
@@ -262,6 +267,10 @@ export default function AccountPage() {
             <input className="input" type="password" value={nextPw} onChange={(e) => setNextPw(e.target.value)} />
           </Field>
         </div>
+        <label className="mt-3 flex items-center gap-2 text-xs text-subtle">
+          <input type="checkbox" className="h-4 w-4 shrink-0 accent-acc" checked={revocarAccesos} onChange={(e) => setRevocarAccesos(e.target.checked)} />
+          Revocar también mis tokens de API y llaves de acceso
+        </label>
         <div className="mt-3.5 flex justify-end">
           <Button size="sm" onClick={() => changePw.mutate()} loading={changePw.isPending} disabled={!currentPw || nextPw.length < 8}>
             Cambiar contraseña

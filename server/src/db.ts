@@ -38,7 +38,7 @@ import {
 } from './types';
 import { DEFAULT_COUNTRY } from './countries';
 import { ALL_MODULE_KEYS } from './modules';
-import { id, now, slugify } from './util';
+import { id, now, PROJECT_SLUGS_RESERVADOS, slugify } from './util';
 
 /**
  * Cuotas y módulos amplios para las cuentas creadas al migrar el campo antiguo
@@ -918,6 +918,22 @@ export function initDb(): void {
   backfillPlanPeriods();
   releaseDeletedProjectRefs();
   mailwayLinksCompartidos();
+  marcarOrigenGitExistente();
+}
+
+/**
+ * Los servicios de repositorio anteriores a `GitConfig.origenAdmin` siguen
+ * pudiendo clonar con las credenciales globales: no hay forma de saber quién
+ * fijó su repositorio y dejar de actualizar los despliegues que ya funcionan
+ * sería peor. Se marcan todos como fijados por un administrador, una sola vez;
+ * los que se creen después llevan la marca solo si los configura uno.
+ */
+function marcarOrigenGitExistente(): void {
+  if (getSetting('migrations:git_origen_admin_v1') === 'done') return;
+  db.transaction(() => {
+    db.exec(`UPDATE services SET config = json_set(config, '$.origenAdmin', json('true')) WHERE type = 'git' AND json_valid(config)`);
+    setSetting('migrations:git_origen_admin_v1', 'done');
+  })();
 }
 
 /**
@@ -1328,6 +1344,18 @@ export function getApiToken(tokenId: string): ApiTokenRow | undefined {
   return stmt('SELECT * FROM api_tokens WHERE id = ?').get(tokenId) as ApiTokenRow | undefined;
 }
 
+/**
+ * Revoca todos los tokens de API y las llaves de acceso de un usuario. Cambiar
+ * la contraseña solo cierra las sesiones (epoch): un token `sky_` o una llave
+ * de acceso de quien robó la cuenta seguirían valiendo.
+ */
+export function revocarCredencialesDeUsuario(userId: string): { tokens: number; llaves: number } {
+  return db.transaction(() => ({
+    tokens: stmt('DELETE FROM api_tokens WHERE user_id = ?').run(userId).changes,
+    llaves: stmt('DELETE FROM passkeys WHERE user_id = ?').run(userId).changes,
+  }))();
+}
+
 /** Revoca un token sea de quien sea: solo para la terminal del servidor (`tools/token.ts`). */
 export function deleteApiTokenById(tokenId: string): boolean {
   return stmt('DELETE FROM api_tokens WHERE id = ?').run(tokenId).changes > 0;
@@ -1423,8 +1451,13 @@ export function getProject(projectId: string): ProjectRow | undefined {
   return stmt('SELECT * FROM projects WHERE id = ?').get(projectId) as ProjectRow | undefined;
 }
 
+/**
+ * ¿Está cogido el slug? También los reservados (`PROJECT_SLUGS_RESERVADOS`):
+ * quien crea un proyecto con ese nombre recibe el siguiente libre («edge-2»),
+ * como si ya existiera uno.
+ */
 export function projectSlugExists(slug: string): boolean {
-  return !!stmt('SELECT 1 FROM projects WHERE slug = ?').get(slug);
+  return PROJECT_SLUGS_RESERVADOS.has(slug) || !!stmt('SELECT 1 FROM projects WHERE slug = ?').get(slug);
 }
 
 export function updateProjectMeta(projectId: string, name: string, client: string | null): void {
@@ -2388,6 +2421,22 @@ export function listServiceShares(serviceId: string): string[] {
 export function listSharedIntoProject(projectId: string): string[] {
   return (stmt('SELECT service_id FROM service_shares WHERE project_id = ? ORDER BY created_at, service_id').all(projectId) as any[])
     .map((r) => r.service_id as string);
+}
+
+/**
+ * Quita todas las comparticiones de un proyecto, en los dos sentidos: las de
+ * sus servicios con otros proyectos y las de otros servicios con él. Al mover
+ * el proyecto a otra cuenta, sobrevivían y dejaban la red privada de un
+ * cliente abierta a la del otro. Devuelve las parejas quitadas.
+ */
+export function quitarComparticionesDeProyecto(projectId: string): { serviceId: string; projectId: string }[] {
+  const cond = 'project_id = ? OR service_id IN (SELECT id FROM services WHERE project_id = ?)';
+  return db.transaction(() => {
+    const filas = (stmt(`SELECT service_id, project_id FROM service_shares WHERE ${cond}`).all(projectId, projectId) as any[])
+      .map((r) => ({ serviceId: r.service_id as string, projectId: r.project_id as string }));
+    stmt(`DELETE FROM service_shares WHERE ${cond}`).run(projectId, projectId);
+    return filas;
+  })();
 }
 
 /** Deja el servicio compartido exactamente con `projectIds`. */

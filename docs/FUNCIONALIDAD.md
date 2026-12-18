@@ -129,12 +129,16 @@ server/src/
                         línea base y última comprobación persistidas (`autodeploy_state`)
   tls.ts                TLS efectivo: ajuste del panel + correo de Let's Encrypt REAL de Traefik (docker inspect)
   paneldomain.ts        dominios del panel (`SKYWAY_DOMAIN`, `SKYWAY_DOMAIN_EXTRA`) y routers de los adicionales
+  redesborde.ts         redes de borde (§2): una por proyecto con solo Traefik y sus servicios con dominio,
+                        proyectos de plataforma, subredes, conexión de Traefik y conciliador
+  aislamientored.ts     estado del aislamiento de red, alerta de servicios sin aislar y «Aislar ahora»
+                        (vuelve a desplegar cada servicio pendiente con la imagen en marcha)
   datamigrate.ts        copia de datos desde una base externa (Railway) a una gestionada, con log en vivo
   events.ts             bus en memoria: logs de despliegue y feed de despliegues del proyecto (SSE)
   sse.ts                utilidad Server-Sent Events
   docker/
     client.ts           instancia dockerode + ping cacheado
-    networks.ts         red edge (Traefik) y red privada por proyecto
+    networks.ts         red de plataforma (`skyway-edge`), red privada y nombre de la red de borde de cada proyecto
     containers.ts       crear/arrancar/parar (parada limpia: `pararConGracia`), stats, logs, exec, réplicas, labels
     resources.ts        listar volúmenes y quién los monta; borrar volumen, red e imagen informando
                         del error (409 si están en uso) en vez de callarlo
@@ -184,6 +188,7 @@ web/src/
   components/MailModal.tsx       correo del proyecto (Mailway): activación, dominios, buzones, conectar servicios
   components/MailwaySettings.tsx conexión con Mailway (Ajustes → Correo)
   components/CloudflareSettings.tsx  token de Cloudflare del administrador (Ajustes → Cloudflare)
+  components/AislamientoRed.tsx  Ajustes → Aislamiento de red: interruptor, servicios pendientes y proyectos de plataforma
   components/DnsAutoResult.tsx   avisos y chips del DNS automático en Cloudflare (servicios, pilas, correo)
   cambioDominio.ts               tipos y llamadas del asistente «Cambiar de dominio»
   components/cambio-dominio/     asistente «Cambiar de dominio» (Qué cambia, Preparar, En transición, Terminado)
@@ -207,8 +212,14 @@ web/src/
 - **Docker**: Skyway monta `/var/run/docker.sock` y orquesta los contenedores de
   las apps directamente sobre el Docker del host.
 - **Redes Docker**:
-  - `skyway-edge`: compartida con Traefik; se conectan aquí los servicios con
-    dominio para que Traefik les enrute tráfico.
+  - `skyway-edge`: **red de plataforma**. En ella están el panel (`skyway`),
+    Traefik, los contenedores de Mailway y los servicios con dominio de los
+    proyectos de plataforma. Antes entraban todos los servicios con dominio;
+    los que aún no se han pasado siguen en ella (ver «Redes de borde»).
+  - `skyway_edge_<proyecto>`: **red de borde del proyecto**. Dentro solo están
+    Traefik y los servicios con dominio de ese proyecto: es por donde Traefik
+    les enruta el tráfico. El guion bajo no cabe en un slug, así que no choca
+    con la red privada de ningún proyecto.
   - `skyway-<proyecto>`: red privada por proyecto; los servicios se resuelven
     entre sí por su *slug* (`postgres:5432`, `redis:6379`…). Cada servicio
     anuncia la suya en **Ajustes → Dirección interna**, con el puerto ya puesto.
@@ -220,6 +231,15 @@ web/src/
 - **Traefik** (en el `docker-compose`): enruta por dominio y emite TLS con
   Let's Encrypt. Se activa por *labels* que Skyway pone en cada contenedor. Con
   TLS configurado, el puerto 80 no sirve contenido: redirige a HTTPS con un 301.
+  Cada contenedor dice por qué red se le alcanza (`traefik.docker.network`:
+  la red de borde de su proyecto o `skyway-edge`); los que no la llevan (los de
+  Mailway) van por `skyway-edge`, que es la del proveedor
+  (`--providers.docker.network`). Dos opciones del `docker-compose.yml`
+  acompañan a las redes de borde: `net.ipv4.ip_forward=0` (Traefik está en
+  todas y no debe servir de puente entre ellas) y
+  `--serversTransport.forwardingTimeouts.dialTimeout=2s` (conectar con una copia
+  recién retirada falla a los 2 s, no a los 30 de fábrica, y la petición se
+  reintenta en otra).
   - **Router con huella** (`traefikRouter` en `docker/containers.ts`): el router
     de un servicio se llama `skyway-<proyecto>-<servicio>-<huella>`, donde la
     huella son 8 caracteres del sha256 de sus hosts (en minúsculas, sin
@@ -246,6 +266,113 @@ web/src/
     prepublicación** y, solo si no lo reclama ninguno de los dos, **la
     redirección**; un ciclo de redirecciones sin servir se rompe quitando la
     más antigua.
+
+### Redes de borde: aislamiento entre proyectos (`redesborde.ts`, `aislamientored.ts`)
+
+Docker no filtra el tráfico dentro de una red. Con todos los servicios con
+dominio en `skyway-edge`, el contenedor de un cliente abría cualquier puerto de
+los de otro cliente (no solo el que publica Traefik), el 4000 del panel y la
+administración del motor de correo, sin pasar por Traefik. Ahora cada proyecto
+tiene su red de borde y `skyway-edge` es solo de la plataforma.
+
+- **Al desplegar** (`deployContainer` → `prepararRedDeBorde`): si el servicio
+  tiene dominios, Skyway crea la red de borde del proyecto si falta, conecta
+  Traefik a ella y arranca el contenedor en su red privada y en la de borde,
+  con `traefik.docker.network=<red de borde>`. Un servicio sin dominio no entra
+  en ninguna red de borde. Si la red no se puede preparar (Docker sin subredes
+  libres, un error al conectar a Traefik), el servicio se publica en
+  `skyway-edge` con un aviso en el registro y la alerta `red_borde` («Proyecto
+  sin red de borde propia»): un despliegue no deja un dominio sin servicio por
+  esto, y el siguiente lo reintenta.
+- **Subredes**: Docker reparte de fábrica un /16 o un /20 por red y solo tiene
+  unas 30; una red más por proyecto las habría agotado. Cada red de borde usa un
+  /25 (Traefik y 124 contenedores; `SKYWAY_EDGE_SUBNET_BITS`, de 22 a 28). El
+  bloque sale de un trozo que Docker ha dado por libre: Skyway se lo pide con
+  una red de un momento (`skyway_edge__sonda_…`), lo anota en la etiqueta
+  `skyway.edge.pool` y reparte el resto del trozo entre las redes siguientes
+  (512 en un /16). Así no pisa otra red ni una ruta del servidor (una VPN, la
+  red privada del proveedor). Si no puede, deja que Docker elija la subred
+  entera. Las redes llevan `skyway.edge=true` y `skyway.project=<id>`.
+- **Proyectos de plataforma** (`motivoDePlataforma`): se quedan en
+  `skyway-edge`, con el panel, Traefik y el motor de correo. Lo son, por este
+  orden: el proyecto donde corre el panel de Mailway conectado en Ajustes →
+  Correo (`mailway`); los que un administrador marca en Ajustes → Aislamiento
+  de red (`elegido`, ajuste `red.plataforma`); y, **solo si no es de una cuenta
+  de cliente**, el que tiene un servicio con una variable que apunta a un
+  contenedor de Mailway (`usa_mailway`: `http://mailway-mail:8080`, que es como
+  el panel de Mailway llega a su motor y solo resuelve en `skyway-edge`). Lo
+  último cubre un Mailway desplegado en Skyway sin conectar; un cliente que
+  escriba esa dirección en una variable no sale del aislamiento. Al marcar un
+  proyecto, el conciliador conecta sus copias publicadas a `skyway-edge` en
+  caliente, sin recrearlas; al desmarcarlo quedan pendientes de volver a su red.
+- **Conciliador** (`conciliarRedesDeBorde`): el contenedor de Traefik es de
+  docker-compose, y al recrearlo (una versión nueva, `docker compose up`) nace
+  solo en `skyway-edge`. El conciliador lo vuelve a conectar a todas las redes
+  de borde al arrancar el panel, cuando Docker avisa de que Traefik ha
+  arrancado (décimas de segundo) y cada minuto; `skyway update` hace lo mismo
+  desde el servidor, sin depender del panel (§9.1). También conecta a
+  `skyway-edge` las copias publicadas de los proyectos de plataforma y retira
+  las redes de borde huérfanas (proyecto borrado, más de 10 minutos y solo
+  Traefik dentro). `POST /api/system/red/conciliar` lo lanza a mano.
+- **Servicios ya desplegados**: un contenedor en marcha no cambia de red de
+  borde, porque la lleva en una etiqueta y las etiquetas no se cambian; quitarle
+  la red en caliente deja a Traefik sin camino hasta él. Por eso actualizar
+  Skyway no toca nada: cada servicio sigue en `skyway-edge`, respondiendo igual,
+  y pasa a la red de su proyecto **en su siguiente despliegue**. Es *pendiente*
+  (`copiaPendiente`) la copia en marcha que cambiaría de red al desplegar: con
+  el aislamiento activo, la que sigue en `skyway-edge` sin ser de plataforma.
+  Mientras quede alguna, la alerta `red_borde_sin_aislar` («N servicios siguen
+  en la red compartida»; se revisa al arrancar y cada 10 minutos, y se cierra
+  sola) lo avisa.
+- **«Aislar ahora»** (Ajustes → Aislamiento de red; `aplicarAislamiento`):
+  vuelve a desplegar cada servicio pendiente y en marcha, **de uno en uno**, con
+  el disparador `red-de-borde` («cambio de red»): no compila ni descarga
+  código, usa la imagen que tiene en marcha y sigue la estrategia del servicio
+  (relevo sin corte en una web). Un servicio de repositorio o una web subida
+  cuya imagen ya no está en el servidor se omite: no se vuelve a construir
+  (saldría el código de la cabeza de la rama, que nadie ha pedido) y cambia de
+  red en su próximo despliegue. También se omite el que tiene un despliegue en
+  curso. Los servicios **detenidos** se cuentan aparte: conservan su contenedor
+  y, al iniciarlos, vuelven a `skyway-edge` como pendientes. Repetir la acción
+  sin pendientes no hace nada (200 con `total: 0`), y la tarjeta permite pasar
+  un solo servicio. El avance se lee en `GET /api/system/red` (`migracion`).
+- **Vuelta atrás**: el interruptor «Una sola red por proyecto» (ajuste
+  `red.aislamiento`; activo salvo `off`) no toca ningún contenedor. Apagado,
+  los despliegues vuelven a `skyway-edge` y los servicios aislados pasan a ser
+  los pendientes: «Volver a la red compartida» los devuelve con el mismo
+  mecanismo. Cambiar el interruptor o la lista de proyectos de plataforma exige
+  sesión de navegador y queda en la auditoría (`network_isolation_changed`,
+  `network_platform_projects_changed`, `network_isolation_applied`).
+- **Nombres**: `edge` es un slug de proyecto reservado (`PROJECT_SLUGS_RESERVADOS`;
+  el proyecto «Edge» nace como `edge-2`), porque su red privada se llamaría
+  `skyway-edge`.
+- **Descartado**, tras probarlo con Docker real: `enable_icc=false` en
+  `skyway-edge` corta también a Traefik (es un contenedor más de la red), al
+  panel y a Mailway, y solo se puede fijar al crear la red; conectar Traefik a
+  la red privada de cada proyecto le dejaría resolver los alias que eligen los
+  clientes (un servicio llamado `skyway` respondería al nombre con el que
+  Traefik lee su configuración).
+
+**Prueba real con Docker y Traefik** (`scripts/prueba-real-redes.mjs`, §9).
+Arranca un Skyway propio, el contenedor `skyway`, Traefik con las opciones del
+`docker-compose.yml` y dos contenedores que hacen de Mailway, y crea proyectos
+de dos clientes. Comprueba el agujero antes del cambio (A abre los puertos de
+B, `http://skyway:4000` y `mailway-mail:8080`); que activar el aislamiento no
+toca ningún contenedor; «Aislar ahora» con 10 peticiones por segundo a cada
+dominio; que después A no abre ningún puerto de B, del panel ni de Mailway (por
+nombre y por IP, en todas sus redes) y Traefik sirve todos los dominios; los
+servicios compartidos, la base de datos del proyecto, el webmail y el panel de
+Mailway; las subredes; marcar y desmarcar un proyecto de plataforma; un
+servicio detenido; que repetir no hace nada; Traefik recreado con el panel en
+marcha y parado; la vuelta atrás y otra vez adelante; y el borrado de un
+proyecto. Se niega a arrancar si ya existen los contenedores `skyway`,
+`skyway-traefik`, `mailway-mail` o `mailway-webmail`: no es para un servidor en
+producción.
+Última ejecución: 94 de 94 comprobaciones. Con 10 peticiones por segundo a
+cada dominio durante todos los cambios de red: 7143 peticiones, 1 perdida y 13
+servidas con retraso (2 o 4 s), todas en el relevo de una copia por otra (ver
+«Sin corte» en el pipeline de despliegue). Los dominios que no cambian de red
+(el panel, el webmail y el panel de Mailway) no pierden ni retrasan ninguna.
 
 ### Muestreo de Docker (docker/sampler.ts)
 
@@ -485,7 +612,26 @@ con código 1, que es lo que permite a Docker levantarlo limpio.
      del healthcheck del servicio: el primer chequeo no llega hasta pasado el
      `interval`. Las etiquetas de Traefik llevan un middleware `retry` (3
      intentos): mientras la copia nueva arranca, una conexión rechazada se
-     reintenta y el balanceo la lleva a la anterior. Si no se pudo comprobar
+     reintenta y el balanceo la lleva a la anterior. En un servicio con
+     dominio, entre que la copia nueva atiende y la parada de la anterior pasan
+     4,5 s (`RELEVO_TRAEFIK_MS`, `SKYWAY_RELEVO_TRAEFIK_MS`; lo mismo antes de
+     retirar una réplica sobrante). Traefik lee Docker cada vez que un
+     contenedor arranca o muere y, tras aplicar una lectura, no aplica la
+     siguiente hasta 2 s después (`providersThrottleDuration`): como un
+     despliegue arranca y para contenedores hasta el final (la copia de
+     validación, las sondas), la copia anterior moría dentro de esa espera y
+     Traefik le seguía mandando peticiones, ya sin nadie que las rechazara,
+     hasta 2 s. Con la pausa (dos veces esa espera y un margen) Traefik se
+     entera en el momento. Queda un hueco que Skyway no controla: Docker le
+     quita la red a la copia unos 100 ms antes de avisar de que ha muerto, y
+     Traefik tarda otro tanto en releer; la petición que sale hacia ella en ese
+     hueco agota el `dialTimeout` de Traefik (2 s) y se reintenta. Medido con
+     Docker y Traefik reales, por relevo: a 10 peticiones por segundo, sin la
+     pausa, de cuatro a nueve peticiones afectadas y una o dos perdidas (504);
+     con ella, una o dos afectadas, servidas en 2 o 4 s, y rara vez una
+     perdida. A 50 por segundo, con la pausa, de cuatro a siete afectadas y una
+     o dos perdidas. Lo que otro despliegue arranque o pare en esos segundos no
+     lo cubre. Si no se pudo comprobar
      nada (sin dominio ni healthcheck), el registro lo dice en vez de anunciar
      «sin interrupción». Una réplica nueva que falla se detiene con parada
      limpia y se retira; la versión anterior de cada réplica y las réplicas
@@ -838,8 +984,9 @@ Docker disponible: sin él responde 503 sin tocar nada):
    despliegues) que ningún otro servicio referencia; nunca las de los servicios
    de imagen. Sin `force`: una imagen en uso no se borra (aviso).
 5. Borra sus copias de seguridad en disco (`DATA_DIR/backups/<serviceId>`).
-6. Proyecto: borra su red (nunca `skyway-edge`, la de Traefik, aunque el
-   proyecto se llame «edge»).
+6. Proyecto: borra su red privada (nunca `skyway-edge`, la de plataforma,
+   aunque el proyecto se llame «edge») y su red de borde, desconectando antes
+   a Traefik (`retirarRedDeBorde`; si falla, el conciliador la retira después).
 7. En la base del panel: cierra (resuelve y marca como leídas) sus alertas,
    borra el informe de importación (`importReport:<id>`, lleva comandos con
    contraseñas) y el cliente de correo anterior, olvida `mailway.serviceId` si
@@ -1047,6 +1194,18 @@ huérfanos).
   y cada cambio queda en la auditoría con el actor `web:<slug>`. La contraseña
   de una web protegida se guarda como hash `$6$` de crypt y la API no lo
   devuelve.
+- **Aislamiento de red entre proyectos** (§2, «Redes de borde»): los servicios
+  de un proyecto solo comparten red con los de su proyecto (red privada) y con
+  Traefik (red de borde); no alcanzan los contenedores de otro proyecto, el
+  panel (`skyway:4000`) ni los de Mailway. `skyway-edge` es solo de la
+  plataforma y de los proyectos que la administración mantiene en ella. Abrir
+  esa red (desactivar el aislamiento, marcar un proyecto de plataforma) exige
+  administrador con **sesión de navegador** y queda en la auditoría; un token,
+  aunque sea de administrador, solo puede leer el estado, conciliar y aplicar
+  lo ya decidido. Traefik no reenvía paquetes entre sus redes
+  (`net.ipv4.ip_forward=0`). Los servicios desplegados antes de este cambio
+  siguen en `skyway-edge` hasta que se vuelven a desplegar o se pasan con
+  «Aislar ahora»; la alerta `red_borde_sin_aislar` los cuenta.
 - **Superficie crítica**: quien accede a Skyway controla el Docker del host. El
   `docker-compose` publica la UI solo en `127.0.0.1:4000` (acceso por dominio+TLS
   vía Traefik, o túnel SSH). Recomendado: contraseña fuerte, dominio con TLS o
@@ -1077,7 +1236,7 @@ aplican **en caliente**.
 | `port` (interno) | ✓ (def. 3000) | opcional (null = **worker**) | fijo por plantilla | Traefik enruta a este puerto |
 | `domains` | ✓ | ✓ | — | Traefik + TLS; cada dominio registrable o con www nuevo llega con su pareja con o sin www (§5.5) |
 | `dominiosSinPareja` | ✓ | ✓ | — | dominios cuya pareja con o sin www se ha descartado; solo los de `domains` a los que les falta (§5.5). No pide volver a desplegar |
-| `hostPort` (público) | ✓ | ✓ | ✓ (⚠ expone BBDD) | salta Traefik |
+| `hostPort` (público) | ✓ | ✓ | ✓ (⚠ expone BBDD) | salta Traefik; solo lo fija o cambia un administrador (403 para el resto) |
 | `cpus`, `memoryMb` | ✓ | ✓ | ✓ | en caliente |
 | `diskMb` | ✓ | ✓ | ✓ | cuota orientativa, vigilada por el monitor |
 | `healthcheckPath` | ✓ | ✓ | — | validación del deploy |
@@ -1933,6 +2092,14 @@ publicar hasta pulsar «Publicar».
   para confirmar. Ajustes → **Datos sin proyecto** lista los volúmenes y copias
   que dejaron los borrados anteriores y los elimina tras escribir «eliminar»
   (§3.1).
+- **Aislamiento de red** (Ajustes, solo administrador): el interruptor «Una red
+  por proyecto» (pide confirmación al desactivarlo), los avisos (Docker no
+  disponible, Traefik sin encontrar o sin `ip_forward=0`: «ejecuta `skyway
+  update`»), los servicios pendientes de cambiar de red con «Aislar» por
+  servicio y «Aislar ahora» para todos (o «Volver a la red compartida» con el
+  interruptor apagado), el avance y el resultado de cada uno, cuántos están
+  detenidos y los **proyectos de plataforma** con su motivo, con un selector
+  para mantener otro en la red de plataforma (§2, «Redes de borde»).
 - **Dominios y TLS**: verificación DNS en vivo, subdominios con comodín, TLS
   automático con Let's Encrypt vía Traefik y redirección de HTTP a HTTPS en todo
   servicio con dominio. Dominio principal automático (www primero, §5.5). El
@@ -2522,7 +2689,7 @@ Los cuerpos son JSON salvo indicación; la subida de archivos es binaria.
 | POST | `/auth/setup` | público¹ | crea el primer admin (¹solo si no hay usuarios) |
 | POST | `/auth/login` | público (rate-limit) | login por email+contraseña |
 | POST | `/auth/logout` | auth | cierra sesión |
-| POST | `/auth/password` | session | cambia la contraseña (invalida otras sesiones) |
+| POST | `/auth/password` | session | cambia la contraseña (invalida otras sesiones); con `revocarAccesos: true`, también revoca los tokens de API y las llaves de acceso del usuario |
 | GET | `/auth/passkeys` | auth | lista passkeys propias |
 | POST | `/auth/passkeys/options` | session | opciones de registro WebAuthn |
 | POST | `/auth/passkeys` | session | registra una passkey (409 si ya estaba registrada) |
@@ -2793,7 +2960,7 @@ como línea negativa; una factura emitida es inmutable y conserva su descuento.
 | GET | `/github/app/install?projectId=` | +access | 302 a GitHub para instalar la App (sin `projectId`, instalación global; solo admin) |
 | GET | `/github/app/installed?installation_id&state` | auth | retorno de la instalación: registra la cuenta conectada. Sin `state` válido, un administrador con sesión la registra como global; una instalación ya conectada a otro proyecto o al servidor la reasigna solo el admin (`?github=instalacion_ajena`) |
 | GET | `/projects/:id/github/installations` | +access | instalaciones usables desde el proyecto (las suyas y las globales) |
-| GET | `/projects/:id/github/lookup?repo=` | +access | comprueba un repo sin cuenta elegida: con el token global si lo hay, si no como anónimo → `{repo, credential: 'global'|'public'}`; 404 con explicación |
+| GET | `/projects/:id/github/lookup?repo=` | +access | comprueba un repo sin cuenta elegida: con el token global si lo hay (solo para el administrador o en un proyecto sin cuenta), si no como anónimo → `{repo, credential: 'global'|'public'}`; 404 con explicación |
 | GET | `/github/installations` | admin | todas las instalaciones (vista central) |
 | POST | `/github/installations/:rowId/sync` | +access\* | refresca desde GitHub (repos elegidos, suspensión) |
 | DELETE | `/github/installations/:rowId` | +access\* | quita la conexión (la App sigue instalada en GitHub) |
@@ -2928,6 +3095,10 @@ distroless), el explorador lo indica y no está disponible.
 | GET | `/system` | auth | versión, docker, nixpacks, host, disco (`dataDir` solo para admin) |
 | GET | `/system/docker-usage` | admin | uso de Docker (imágenes/volúmenes/caché), del mismo `df` cacheado 60 s que Monitor |
 | POST | `/system/prune` | admin | libera imágenes colgantes y caché de build |
+| GET | `/system/red` | admin | aislamiento de red (§2) → `{docker, activo, traefik: {contenedor, encontrado, redes, sinConectar, sinReenvio} \| null, servicios: [{serviceId, service, projectId, project, red: 'propia'\|'compartida'\|'mixta', pendiente, enMarcha, plataforma}], plataforma: [{projectId, project, motivo: 'mailway'\|'elegido'\|'usa_mailway'}], pendientes, detenidos, avisos, migracion: {enCurso, total, hechos, actual, resultados: [{serviceId, service, project, estado: 'ok'\|'fallo'\|'omitido', detalle, deploymentId}], iniciada, terminada}}`. `servicios` son los que tienen dominio y alguna copia |
+| PUT | `/system/red` | admin + session | `{aislamiento?: boolean, plataforma?: string[]}` (al menos uno; `plataforma` es la lista entera de proyectos elegidos; un id que no existe → 400 `invalid_project`). No recrea ningún contenedor: lo desplegado cambia con «aplicar» o al desplegarse; a un proyecto recién marcado se le conecta ya a `skyway-edge`. Un token de API recibe 403. Auditado (`network_isolation_changed`, `network_platform_projects_changed`). Devuelve el estado |
+| POST | `/system/red/aplicar` | admin | `{serviceIds?: string[]}`: vuelve a desplegar, de uno en uno y en segundo plano, los servicios pendientes y en marcha (todos o los indicados) con la imagen que tienen → 202 `{total, estado}`; 200 con `total: 0` si no hay nada que cambiar; 409 si ya hay un cambio en curso; 503 sin Docker. Auditado (`network_isolation_applied`) |
+| POST | `/system/red/conciliar` | admin | vuelve a conectar Traefik a las redes de borde y retira las huérfanas ahora → `{resultado: {traefik, conectadas, retiradas, plataforma, errores}, estado}`; 503 sin Docker |
 | GET | `/system/orphans` | admin + session | datos sin proyecto (§3.1) → `{docker, volumes: [{name, sizeBytes, createdAt}], volumesError, backups: [{serviceId, files, sizeBytes, updatedAt}], confirmWord}`. Un token de API, aunque sea de administrador, recibe 403 |
 | POST | `/system/orphans/purge` | admin + session | `{confirm: "eliminar", volumes?: string[], backups?: string[]}`: recalcula y borra solo lo que sigue siendo huérfano → `{deleted: {volumes, backups}, skipped: [{kind, name, reason}], failed: [{kind, name, error}]}`. 400 sin la palabra o sin nada que borrar; 503 si hay volúmenes y Docker no responde. Audita cada borrado |
 | GET | `/system/backups` | admin | snapshots del propio skyway.db (+ retención) |
@@ -3247,14 +3418,21 @@ curl -u mi-web-a1b2c:CONTRASEÑA -T index.html https://panel.midominio.com/dav/i
 | `WEB_DIST` | `web/dist` | web compilada a servir |
 | `JWT_SECRET` | generado | secreto de firma de sesiones (si no, se genera y persiste) |
 | `BUILD_CONCURRENCY` | núcleos − 1, en [2, 4] | builds simultáneos |
-| `TRUST_PROXY` | privadas/loopback | confianza en `X-Forwarded-*` (`true`/`false`/número/CIDRs) |
+| `TRUST_PROXY` | loopback y Traefik | confianza en `X-Forwarded-*` (`true`/`false`/número/CIDRs); sin ella, loopback y las IP del contenedor de Traefik (`SKYWAY_TRAEFIK_CONTAINER`), leídas de Docker cada minuto |
 | `CSRF_ORIGIN_CHECK` | `true` | guarda CSRF de las peticiones mutantes con cookie (`Sec-Fetch-Site`/`Origin` frente al host); `false` la desactiva si un proxy raro estorba |
 | `DOCKER_SOCK` | socket estándar | ruta alternativa al socket de Docker |
 | `LOG_LEVEL` | `info` | nivel de log de Fastify |
 | `SKYWAY_DOMAIN` | — | dominio del panel, **un solo nombre** (docker-compose lo pone tal cual en la regla `Host()` del panel: una lista con comas no coincidiría nunca y Skyway lo avisa al arrancar). Ningún servicio puede asignárselo y el puente de Traefik de Mailway nunca acepta una ruta para él; es también el dominio de las URL de webhook que se dan a GitHub |
 | `SKYWAY_DOMAIN_EXTRA` | — | nombres adicionales del panel, separados por comas (p. ej. el anterior mientras se cambia de dominio). Mismas reservas que `SKYWAY_DOMAIN`; sus routers (HTTP con redirección y HTTPS con certificado propio, hacia `skyway@docker`) los publica Skyway en el proveedor dinámico que Traefik ya lee (`/api/traefik/mailway`) |
-| `SKYWAY_TRAEFIK_CONTAINER` | `skyway-traefik` | contenedor de Traefik del que se lee el correo de Let's Encrypt (`tls.ts`) |
+| `SKYWAY_TRAEFIK_CONTAINER` | `skyway-traefik` | contenedor de Traefik: de él se lee el correo de Let's Encrypt (`tls.ts`) y sus IP de confianza (`proxyconfianza.ts`), y es el que Skyway conecta a las redes de borde (`redesborde.ts`) |
+| `SKYWAY_EDGE_SUBNET_BITS` | `25` | tamaño de la subred de cada red de borde de proyecto, de 22 a 28 (§2). Solo cuenta al crear una red |
+| `SKYWAY_RELEVO_TRAEFIK_MS` | `4500` | pausa entre que la copia nueva de un servicio con dominio atiende y la parada de la anterior, para que Traefik la retire en el momento (§2); `0` la quita, tope de 60000 |
 | `STATIC_SERVER_IMAGE` | `nginx:stable-alpine` | imagen del servidor web de las webs estáticas (§5.8). Tiene que ser una imagen oficial de nginx (o derivada) que procese `/etc/nginx/templates`; fijar una versión exacta hace que todas las webs partan de la misma |
+
+Aislamiento de red (tabla `settings`, lo escribe `PUT /api/system/red`):
+`red.aislamiento` (`off` lo desactiva; ausente, activo) y `red.plataforma`
+(JSON con los ids de los proyectos que un administrador mantiene en
+`skyway-edge`).
 
 Ajustes en la UI (tabla `settings`, solo admin): `rootDomain`, `letsencryptEmail`,
 `serverIp`, `githubToken`, umbrales de alerta y canales (Discord/Telegram/webhook)
@@ -3297,6 +3475,13 @@ npm test             # vitest: server/test (base SQLite temporal, sin Docker) y 
 node scripts/prueba-real-bots.mjs                                   # todo (unos 8 min)
 SECCIONES=despliegue,web node scripts/prueba-real-bots.mjs           # solo algunas secciones
 SKYWAY_DIR=/ruta/a/otra/copia MODO=actual node scripts/prueba-real-bots.mjs   # versión anterior: mide el solape
+
+# Prueba real del aislamiento de red con Docker y Traefik (no la ejecuta la CI; necesita Docker y las
+# imágenes traefik:v3.7.22, busybox:stable y redis:7-alpine en local; se niega a arrancar si existen
+# los contenedores skyway, skyway-traefik, mailway-mail o mailway-webmail):
+node scripts/prueba-real-redes.mjs                                  # todo (unos 12 min)
+HASTA=4 node scripts/prueba-real-redes.mjs                          # solo hasta la sección 4
+CONSERVAR=1 node scripts/prueba-real-redes.mjs                      # no retira lo que crea
 
 # Restablecer contraseña desde el servidor (último recurso):
 docker exec -it skyway node server/dist/tools/reset-password.js <email> [nueva]
@@ -3422,7 +3607,11 @@ para que actualizar el código no lo reescriba a mitad de ejecución.
    reintenta una vez al arrancar, con su alerta. A mano, quien actualiza puede
    no esperar y no reiniciar: el código vuelve a la versión que corre y termina
    con código 1 sin cambiar nada. Después recrea los contenedores (`docker
-   compose up -d --build`, que ya no compila nada).
+   compose up -d --build`, que ya no compila nada). Si esa orden recrea
+   Traefik (una versión nueva, un cambio en sus opciones), el contenedor nuevo
+   nace solo en `skyway-edge`: acto seguido se le vuelve a conectar a cada red
+   de borde (las que llevan la etiqueta `skyway.edge=true`), sin esperar a que
+   el panel arranque. Lo mismo al volver atrás.
 5. Durante unos 3 minutos comprueba que el panel responde con la versión del
    `package.json` y que lo que funcionaba antes sigue funcionando: Traefik en
    marcha sin reiniciarse (la misma hora de inicio en dos comprobaciones

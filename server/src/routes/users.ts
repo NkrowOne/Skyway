@@ -19,6 +19,7 @@ import {
   setUserProjects,
   transaction,
   updateUserPassword,
+  revocarCredencialesDeUsuario,
   updateUserRole,
   updateUserWorkspace,
 } from '../db';
@@ -189,6 +190,9 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       else if (nextProjectIds) setUserProjects(id, nextProjectIds);
       if (passwordHash) updateUserPassword(id, passwordHash);
     });
+    // Restablecer la contraseña de OTRA persona es sacar a quien tuviera su
+    // cuenta: también sus tokens y llaves de acceso, no solo sus sesiones.
+    const revocadas = passwordHash && target.id !== me.id ? revocarCredencialesDeUsuario(id) : null;
     if (workspaceChange) {
       const nombre = (wid: string | null) => (wid ? getWorkspace(wid)?.name ?? wid : 'sin cuenta');
       audit(req, 'user_workspace_changed', {
@@ -200,6 +204,13 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
 
     if (passwordHash) {
       audit(req, 'user_password_reset', { type: 'user', id, detail: target.email });
+      if (revocadas) {
+        audit(req, 'user_credentials_revoked', {
+          type: 'user',
+          id,
+          detail: `${target.email}: ${revocadas.tokens} tokens y ${revocadas.llaves} llaves de acceso`,
+        });
+      }
       // Cambiar la contraseña sube el epoch y corta las cookies previas del
       // usuario. Si el administrador se la cambia a SÍ MISMO, sin renovar la suya
       // la siguiente petición le devolvía al login sin explicación.

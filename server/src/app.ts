@@ -46,6 +46,8 @@ import { domainMigrationRoutes } from './routes/domainmigrations';
 import { sitioRoutes } from './routes/sitios';
 import { webdavRoutes } from './routes/webdav';
 import { superaTopeElementos } from './topecuerpo';
+import { revisarProxyNoReconocido } from './proxyconfianza';
+import { fireAlert } from './alerts';
 
 const METODOS_SEGUROS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -196,6 +198,29 @@ export function buildApp(): FastifyInstance {
     if (headers['content-type'] !== undefined && headers['content-length'] === undefined && headers['transfer-encoding'] === undefined) {
       delete headers['content-type'];
     }
+  });
+
+  // X-Forwarded-For desde una dirección privada que no es Traefik (ver
+  // `proxyconfianza.ts`): la cabecera ya no cuenta, pero conviene saberlo. Es
+  // un contenedor intentando falsear su IP o Traefik con una IP aún no leída;
+  // en el segundo caso la relectura lo arregla antes de que la ruta use req.ip.
+  app.addHook('onRequest', async (req) => {
+    if (!config.trustProxyAuto) return;
+    await revisarProxyNoReconocido(req.socket.remoteAddress, req.headers['x-forwarded-for'] !== undefined, (ip) => {
+      try {
+        fireAlert({
+          severity: 'warning',
+          type: 'proxy_no_reconocido',
+          title: 'Cabecera de proxy desde una dirección no reconocida',
+          message: `Llegan peticiones con X-Forwarded-For desde ${ip}, que no es el contenedor de Traefik. La cabecera se ignora.`,
+          explanation:
+            'Si es Traefik con otro nombre de contenedor, fija SKYWAY_TRAEFIK_CONTAINER o TRUST_PROXY; mientras tanto, todas las visitas comparten su IP en el límite de intentos de acceso. Si no, es un contenedor de la red intentando falsear su IP.',
+          dedupeKey: 'system:proxy-no-reconocido',
+        });
+      } catch {
+        /* el aviso del registro basta si la alerta no se puede guardar */
+      }
+    });
   });
 
   // Tope de elementos del cuerpo (aviso GHSA-mrhx-c7xc-m3w5 de zod 3, ver

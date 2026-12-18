@@ -1,6 +1,7 @@
 import path from 'path';
 import fs from 'fs';
 import os from 'os';
+import { confiarEnProxy } from './proxyconfianza';
 
 const dataDir = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data'));
 
@@ -16,14 +17,16 @@ export type TrustProxy = boolean | string[] | ((address: string, hop: number) =>
  * deciden la IP real del cliente usada por el límite de intentos de login y la
  * auditoría.
  *
- * Por defecto se confía SOLO en proxies de rango privado/loopback (Traefik en
- * la red docker, o un túnel SSH local): así la IP del cliente es fiable sin que
- * un atacante en internet pueda falsificar `X-Forwarded-For` para evadir el
- * límite anti fuerza bruta o envenenar el registro de actividad. Ajustable con
- * TRUST_PROXY (`true`, `false`, un número de saltos, o una lista de CIDRs).
+ * Por defecto se confía SOLO en loopback (túnel SSH local) y en las IP del
+ * contenedor de Traefik, leídas de Docker (`proxyconfianza.ts`). Antes se
+ * aceptaba cualquier dirección privada, y los contenedores de los clientes
+ * comparten red con el panel: podían falsificar `X-Forwarded-For` para evadir
+ * el límite anti fuerza bruta o envenenar el registro de actividad. Ajustable
+ * con TRUST_PROXY (`true`, `false`, un número de saltos, o una lista de CIDRs),
+ * que se respeta tal cual si el operador la fija.
  */
 export function parseTrustProxy(raw: string | undefined): TrustProxy {
-  if (raw === undefined || raw.trim() === '') return ['loopback', 'linklocal', 'uniquelocal'];
+  if (raw === undefined || raw.trim() === '') return confiarEnProxy;
   const value = raw.trim();
   if (value === 'true') return true;
   if (value === 'false') return false;
@@ -73,6 +76,8 @@ export const config = {
   // máquina holgada dos despliegues simultáneos ya no hacen cola detrás de uno.
   buildConcurrency: Math.max(1, Number(process.env.BUILD_CONCURRENCY) || defaultBuildConcurrency()),
   trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
+  /** Sin TRUST_PROXY: se detecta Traefik y se avisa de los proxies no reconocidos. */
+  trustProxyAuto: !process.env.TRUST_PROXY?.trim(),
   /**
    * Comprobación anti-CSRF del origen en las peticiones mutantes con cookie
    * (ver `app.ts`). Activa por defecto; `CSRF_ORIGIN_CHECK=false` la desactiva

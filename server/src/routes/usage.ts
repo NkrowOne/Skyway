@@ -1,8 +1,18 @@
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { assertWorkspaceAccess, requireAuth } from '../auth';
+import { assertWorkspaceAccess, currentUser, requireAuth } from '../auth';
 import { audit } from '../audit';
 import { getProject, getService, ingestUsageEvent } from '../db';
+import { rateLimit } from '../ratelimit';
+
+/**
+ * Tope de `metadata` serializado. Cada evento es una fila de `usage_events` que
+ * no se poda: sin tope, un propietario con acceso a su cuenta llenaba el disco
+ * del servidor con un megabyte por petición.
+ */
+export const METADATA_MAX_BYTES = 2048;
+/** Eventos por minuto y cuenta (los administradores no cuentan). */
+export const EVENTOS_POR_MINUTO = 300;
 
 /**
  * Ingesta de consumo lógico/IA (tokens, peticiones, bytes…) para tarifar los
@@ -18,14 +28,24 @@ const usageSchema = z.object({
   quantity: z.coerce.number().min(0).max(1e15),
   productId: z.string().trim().nullable().optional(),
   ts: z.coerce.number().int().min(0).optional(),
-  metadata: z.record(z.unknown()).optional(),
+  metadata: z
+    .record(z.unknown())
+    .refine((m) => Buffer.byteLength(JSON.stringify(m), 'utf8') <= METADATA_MAX_BYTES, {
+      message: `Los metadatos del evento admiten hasta ${METADATA_MAX_BYTES} bytes.`,
+    })
+    .optional(),
 });
 
 /** (cuenta, medidor, día) ya trazados, para no auditar cada evento suelto. */
 const trazaVista = new Set<string>();
 
+/** Cuenta ya resuelta de cada petición, para que el límite cuente por cuenta y no por usuario. */
+const cuentaDe = new WeakMap<object, string>();
+
 export async function usageRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('preHandler', requireAuth);
+  // Por cuenta: varios usuarios o tokens de la misma cuenta comparten cupo.
+  const limitePorCuenta = rateLimit({ max: EVENTOS_POR_MINUTO, windowMs: 60_000, key: (req) => `ws:${cuentaDe.get(req) ?? ''}` });
 
   app.post('/api/usage', async (req, reply) => {
     const body = usageSchema.parse(req.body);
@@ -40,6 +60,11 @@ export async function usageRoutes(app: FastifyInstance): Promise<void> {
       workspaceId = body.subjectId;
     }
     if (!assertWorkspaceAccess(req, reply, workspaceId)) return reply;
+    if (currentUser(req)!.role !== 'admin') {
+      cuentaDe.set(req, workspaceId);
+      await limitePorCuenta(req, reply);
+      if (reply.sent) return reply;
+    }
 
     // La marca temporal no puede caer en el futuro (evita adelantar consumo a ciclos venideros).
     const ts = Math.min(body.ts ?? Date.now(), Date.now());

@@ -624,6 +624,13 @@ export function traefikLabels(
   service: ServiceRow,
   domains: string[],
   port: number,
+  /**
+   * Red por la que Traefik llega al contenedor: la de borde de su proyecto o,
+   * para la plataforma y lo anterior al aislamiento, la compartida (ver
+   * `redesborde.ts`). Va en cada contenedor: durante un relevo conviven la
+   * copia anterior en una y la nueva en otra, y Traefik reparte entre las dos.
+   */
+  red: string = EDGE_NETWORK,
 ): Record<string, string> {
   const labels: Record<string, string> = {};
   const { router, hosts } = traefikRouter(project, service, domains);
@@ -637,7 +644,7 @@ export function traefikLabels(
   // dominio sirviendo el certificado por defecto de Traefik (ver tls.ts).
   const tls = tlsEnabled();
   labels['traefik.enable'] = 'true';
-  labels['traefik.docker.network'] = EDGE_NETWORK;
+  labels['traefik.docker.network'] = red;
   // Router HTTP (puerto 80). Con TLS activo se añade un segundo router HTTPS:
   // un único router con tls=true rechazaría las conexiones en claro del puerto 80.
   // El servicio va explícito: con el nombre del router distinto del del
@@ -681,6 +688,11 @@ export interface RunSpec {
   /** Puerto interno que escucha la app (para Traefik). */
   internalPort: number | null;
   domains: string[];
+  /**
+   * Red de borde a la que se conecta la copia si tiene dominios (la prepara el
+   * desplegador con `prepararRedDeBorde`). Sin ella, la compartida.
+   */
+  redBorde?: string;
   hostPort?: number | null;
   cpus?: number | null;
   memoryMb?: number | null;
@@ -750,6 +762,7 @@ async function crearYArrancar(spec: RunSpec, init: boolean): Promise<string> {
   const withHostPort = spec.withHostPort !== false;
   const withVolumes = spec.withVolumes !== false;
   const netName = projectNetworkName(spec.project);
+  const redBorde = spec.redBorde ?? EDGE_NETWORK;
 
   await removeContainer(name);
 
@@ -762,7 +775,7 @@ async function crearYArrancar(spec: RunSpec, init: boolean): Promise<string> {
       ? { 'skyway.instance': spec.identidad.instancia, 'skyway.replica': String(spec.identidad.replica) }
       : {}),
     ...(withTraefik && spec.internalPort
-      ? traefikLabels(spec.project, spec.service, spec.domains, spec.internalPort)
+      ? traefikLabels(spec.project, spec.service, spec.domains, spec.internalPort, redBorde)
       : {}),
   };
 
@@ -809,9 +822,12 @@ async function crearYArrancar(spec: RunSpec, init: boolean): Promise<string> {
     },
   });
 
+  // Solo a la red de borde que le toca: la de su proyecto, donde no hay más
+  // que sus servicios con dominio y Traefik. En la compartida la copia
+  // alcanzaba los puertos de los servicios de otros clientes y el panel.
   if (withTraefik && spec.domains.length > 0) {
     try {
-      await docker.getNetwork(EDGE_NETWORK).connect({ Container: container.id });
+      await docker.getNetwork(redBorde).connect({ Container: container.id });
     } catch (err: any) {
       if (!String(err?.message || '').includes('already exists')) throw err;
     }

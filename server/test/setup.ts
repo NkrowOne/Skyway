@@ -17,6 +17,9 @@ process.env.LOG_LEVEL = 'silent';
 process.env.JWT_SECRET = 'secreto-de-pruebas-0123456789abcdef';
 // Las pruebas no tienen Docker: que nadie espere a un socket que no existe.
 process.env.DOCKER_SOCK = path.join(dir, 'docker.sock');
+// Sin Traefik de verdad no hay nada que esperar en el relevo de una copia por
+// otra (`RELEVO_TRAEFIK_MS` en el deployer): las pruebas no pagan esos 4,5 s.
+process.env.SKYWAY_RELEVO_TRAEFIK_MS = '0';
 
 afterAll(() => {
   fs.rmSync(dir, { recursive: true, force: true });

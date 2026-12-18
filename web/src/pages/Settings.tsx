@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation } from 'react-router-dom';
-import { AlertTriangle, BellRing, CheckCircle2, ChevronDown, Cloud, Cpu, DatabaseBackup, Download, Globe, HardDrive, KeyRound, Mail, Trash2 } from 'lucide-react';
+import { AlertTriangle, BellRing, CheckCircle2, ChevronDown, Cloud, Cpu, DatabaseBackup, Download, Globe, HardDrive, KeyRound, Mail, Network, Trash2 } from 'lucide-react';
 import { api } from '../api';
+import AislamientoRed from '../components/AislamientoRed';
 import CloudflareSettings from '../components/CloudflareSettings';
 import GithubAppPanel from '../components/GithubAppPanel';
 import MailwaySettings from '../components/MailwaySettings';
@@ -895,6 +896,22 @@ export default function SettingsPage() {
       )}
 
       {/* Fuera del bloque de ajustes cargados: tiene su propia consulta y acción inmediata. */}
+      <SettingsSection
+        id="aislamiento-red"
+        icon={<Network size={15} />}
+        iconClass="text-acc-soft"
+        title="Aislamiento de red"
+        description={
+          <>
+            Cada proyecto publica sus servicios con dominio por una red propia que solo comparte con Traefik: el contenedor
+            de un cliente no alcanza los de otro proyecto, el panel ni Mailway. Los servicios desplegados antes de esta
+            versión siguen en la red compartida hasta su siguiente despliegue; desde aquí se pasan todos sin compilar.
+          </>
+        }
+      >
+        <AislamientoRed />
+      </SettingsSection>
+
       <SettingsSection
         id="datos-sin-proyecto"
         icon={<HardDrive size={15} />}

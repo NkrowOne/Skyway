@@ -47,6 +47,19 @@ export interface GitAuth {
   warning: string | null;
 }
 
+/**
+ * ¿Puede este servicio clonar con las credenciales globales (el token del
+ * servidor y las instalaciones de la App sin proyecto)? Son las del operador y
+ * ven sus repositorios privados y los de otros clientes: un miembro que
+ * escribiera la URL de uno de ellos lo clonaría con ellas. Solo valen en los
+ * proyectos que no son de ninguna cuenta (los del operador) o si el
+ * repositorio lo fijó un administrador (las webs que el operador construye en
+ * su organización y despliega en la cuenta del cliente).
+ */
+export function credencialesGlobalesPermitidas(project: ProjectRow, cfg: GitConfig): boolean {
+  return !project.workspace_id || cfg.origenAdmin === true;
+}
+
 /** Instalación elegida en el servicio, si sigue siendo visible desde el proyecto. */
 function pinnedInstallation(project: ProjectRow, cfg: GitConfig): GithubInstallationRow | null {
   if (!cfg.githubInstallationId) return null;
@@ -55,6 +68,7 @@ function pinnedInstallation(project: ProjectRow, cfg: GitConfig): GithubInstalla
   // Una instalación de OTRO proyecto no vale aunque el id sea correcto: sería
   // una vía para clonar repos de otro cliente escribiendo su id a mano.
   if (row.project_id !== null && row.project_id !== project.id) return null;
+  if (row.project_id === null && !credencialesGlobalesPermitidas(project, cfg)) return null;
   return row;
 }
 
@@ -63,12 +77,13 @@ function pinnedInstallation(project: ProjectRow, cfg: GitConfig): GithubInstalla
  * —el repo es de la organización que acabas de conectar— sin obligar a elegir
  * la conexión a mano en cada servicio.
  */
-function matchingInstallation(project: ProjectRow, repoUrl: string): GithubInstallationRow | null {
-  const slug = parseGithubSlug(repoUrl);
+function matchingInstallation(project: ProjectRow, cfg: GitConfig): GithubInstallationRow | null {
+  const slug = parseGithubSlug(cfg.repoUrl);
   if (!slug) return null;
   const owner = slug.owner.toLowerCase();
+  const globales = credencialesGlobalesPermitidas(project, cfg);
   const candidates = listGithubInstallationsForProject(project.id).filter(
-    (row) => row.suspended === 0 && row.account_login.toLowerCase() === owner,
+    (row) => row.suspended === 0 && row.account_login.toLowerCase() === owner && (globales || row.project_id !== null),
   );
   // Con empate (una del proyecto y una global) gana la del proyecto, que es la
   // que ordena listGithubInstallationsForProject primero.
@@ -86,7 +101,7 @@ export async function resolveGitAuth(
   cfg: GitConfig,
   opts: { touch?: boolean } = {},
 ): Promise<GitAuth> {
-  const globalToken = getSetting('githubToken');
+  const globalToken = credencialesGlobalesPermitidas(project, cfg) ? getSetting('githubToken') : null;
   const touch = opts.touch !== false;
 
   // 1. Instalación de la GitHub App elegida explícitamente en el servicio.
@@ -109,11 +124,15 @@ export async function resolveGitAuth(
         };
       }
     }
+    const fija = getGithubInstallation(cfg.githubInstallationId);
     return {
       token: globalToken,
       source: globalToken ? 'global' : 'none',
       detail: null,
-      warning: 'La conexión de GitHub de este servicio ya no existe: se utiliza el token global si está configurado.',
+      warning:
+        fija && fija.project_id === null
+          ? 'La conexión de GitHub de este servicio es del administrador y solo se utiliza con un repositorio que haya configurado él: conecta en este proyecto una cuenta de GitHub con acceso al repositorio.'
+          : 'La conexión de GitHub de este servicio ya no existe: se utiliza el token global si está configurado.',
     };
   }
 
@@ -138,7 +157,7 @@ export async function resolveGitAuth(
   }
 
   // 3. Sin nada elegido: si hay una instalación de la App para esa cuenta, vale.
-  const auto = matchingInstallation(project, cfg.repoUrl);
+  const auto = matchingInstallation(project, cfg);
   if (auto) {
     try {
       return {

@@ -279,7 +279,8 @@ export interface Workspace {
   plan_since?: number | null;
   /** Facturado hasta aquí: desde este instante arranca el próximo ciclo. */
   last_billed_period_end?: number | null;
-  notes: string | null;
+  /** Notas internas del operador: solo llegan a los administradores. */
+  notes?: string | null;
   /** Corte del proxy de IA por impago (0/1). */
   ai_suspended: number;
   /** Cuenta exenta del corte automático por impago. */

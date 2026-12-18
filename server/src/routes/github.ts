@@ -13,7 +13,6 @@ import {
   listAllGithubInstallations,
   listGithubInstallationsByNumber,
   listGithubInstallationsForProject,
-  listUserProjectIds,
   upsertGithubInstallation,
 } from '../db';
 import {
@@ -171,12 +170,10 @@ function installationAccess(
  * - Ligada a un proyecto: hace falta acceso a ESE proyecto (si llega `projectId`
  *   y no coincide, se rechaza: un proyecto solo usa sus instalaciones o las
  *   globales, nunca las de otro).
- * - Global: antes no se comprobaba nada, y cualquier autenticado —también un
- *   miembro sin ningún proyecto asignado— podía enumerar los repos privados de
- *   la App. Ahora, con `projectId` se exige acceso a ese proyecto (el caso normal
- *   desde el asistente de servicio); sin él, basta ser admin o propietario, o un
- *   miembro con al menos un proyecto asignado: quien puede desplegar en algún
- *   sitio necesita ver el catálogo, quien no tiene dónde desplegar no.
+ * - Global: el administrador siempre; los demás, solo con `projectId` de un
+ *   proyecto suyo que no sea de ninguna cuenta. Antes bastaba ser propietario o
+ *   miembro con algún proyecto, y un cliente enumeraba (y clonaba) los
+ *   repositorios privados que ve la App del operador.
  */
 function installationUseAccess(
   req: FastifyRequest,
@@ -193,16 +190,29 @@ function installationUseAccess(
   }
   const user = currentUser(req)!;
   if (user.role === 'admin') return true;
-  if (projectId) {
-    if (!getProject(projectId)) {
-      reply.code(404).send({ error: 'Proyecto no encontrado' });
-      return false;
-    }
-    return assertProjectAccess(req, reply, projectId);
+  // Una instalación global ve los repositorios privados del operador y los de
+  // otros clientes: quien no es administrador solo la usa desde un proyecto
+  // que no es de ninguna cuenta (los del operador), igual que al clonar
+  // (`credencialesGlobalesPermitidas`).
+  const project = projectId ? getProject(projectId) : undefined;
+  if (projectId && !project) {
+    reply.code(404).send({ error: 'Proyecto no encontrado' });
+    return false;
   }
-  if (user.role !== 'member' || listUserProjectIds(user.id).length > 0) return true;
-  reply.code(403).send({ error: 'No dispones de ningún proyecto desde el que utilizar esta conexión de GitHub' });
-  return false;
+  if (!project || project.workspace_id) {
+    reply.code(403).send({ error: 'Esta conexión de GitHub la gestiona el administrador' });
+    return false;
+  }
+  return assertProjectAccess(req, reply, project.id);
+}
+
+/**
+ * Token global del servidor para leer un repositorio desde un proyecto: solo
+ * para el administrador o en un proyecto que no es de ninguna cuenta.
+ */
+function tokenGlobalPara(req: FastifyRequest, projectId: string): string | null {
+  if (currentUser(req)!.role !== 'admin' && getProject(projectId)?.workspace_id) return null;
+  return getSetting('githubToken') || null;
 }
 
 const useQuerySchema = z.object({ projectId: z.string().trim().min(1).optional() });
@@ -452,9 +462,13 @@ export async function githubRoutes(app: FastifyInstance): Promise<void> {
     const { id } = req.params as { id: string };
     if (!getProject(id)) return reply.code(404).send({ error: 'Proyecto no encontrado' });
     if (!assertProjectAccess(req, reply, id)) return reply;
+    // Las globales solo se ofrecen a quien puede usarlas desde aquí (ver `installationUseAccess`).
+    const conGlobales = currentUser(req)!.role === 'admin' || !getProject(id)!.workspace_id;
     return {
       appConfigured: githubAppConfigured(),
-      installations: listGithubInstallationsForProject(id).map(publicInstallation),
+      installations: listGithubInstallationsForProject(id)
+        .filter((row) => conGlobales || row.project_id !== null)
+        .map(publicInstallation),
     };
   });
 
@@ -592,7 +606,7 @@ export async function githubRoutes(app: FastifyInstance): Promise<void> {
     const slug = parseGithubSlug(query.repo);
     if (!slug) return reply.code(400).send({ error: 'Indica el repositorio como owner/repo o pega su URL de GitHub' });
 
-    let token: string | null = getSetting('githubToken') || null;
+    let token: string | null = tokenGlobalPara(req, id);
     if (query.source?.startsWith('app:')) {
       const row = getGithubInstallation(query.source.slice(4));
       if (!row) return reply.code(404).send({ error: 'Instalación no encontrada' });
@@ -642,7 +656,7 @@ export async function githubRoutes(app: FastifyInstance): Promise<void> {
     if (!assertProjectAccess(req, reply, id)) return reply;
     const slug = parseGithubSlug(query.repo);
     if (!slug) return reply.code(400).send({ error: 'Introduce el repositorio como owner/repo o pega su URL de GitHub' });
-    const globalToken = getSetting('githubToken') || null;
+    const globalToken = tokenGlobalPara(req, id);
     try {
       const repo = await lookupRepo(globalToken, slug.owner, slug.repo);
       if (repo) return { repo, credential: globalToken ? 'global' : 'public' };

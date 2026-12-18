@@ -66,6 +66,9 @@ const docker = vi.hoisted(() => ({
   removedContainers: [] as { name: string; opts: unknown }[],
   deletedNetworks: [] as string[],
   deletedImages: [] as string[],
+  /** Redes de borde retiradas (por el slug del proyecto) y si Docker se niega a retirarlas. */
+  retiredEdges: [] as string[],
+  failEdge: false,
 }));
 
 vi.mock('../src/docker/client', async (importOriginal) => {
@@ -123,6 +126,14 @@ vi.mock('../src/docker/resources', async (importOriginal) => {
     }),
   };
 });
+// La red de borde del proyecto (`redesborde.ts`) habla con Docker por su cuenta.
+vi.mock('../src/redesborde', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/redesborde')>()),
+  retirarRedDeBorde: vi.fn(async (project: { slug: string }) => {
+    if (docker.failEdge) throw Object.assign(new Error('(HTTP code 403) network has active endpoints'), { statusCode: 403, json: { message: 'network has active endpoints' } });
+    docker.retiredEdges.push(project.slug);
+  }),
+}));
 // Sin `docker system df`: los tamaños los da la prueba.
 vi.mock('../src/disk', async (importOriginal) => {
   const mod = await importOriginal<typeof import('../src/disk')>();
@@ -166,6 +177,8 @@ function resetDocker() {
   docker.removedContainers = [];
   docker.deletedNetworks = [];
   docker.deletedImages = [];
+  docker.retiredEdges = [];
+  docker.failEdge = false;
 }
 
 // ---------- aplicación ----------
@@ -368,6 +381,8 @@ describe('borrar un proyecto', () => {
     expect(r.json.removed.images).toBe(1);
     // Red del proyecto.
     expect(docker.deletedNetworks).toEqual(['skyway-tienda-online']);
+    // Y su red de borde (la que solo comparte con Traefik).
+    expect(docker.retiredEdges).toEqual(['tienda-online']);
     // Copias de seguridad en disco.
     expect(fs.existsSync(backupDir(db.id))).toBe(false);
     expect(r.json.removed.backups).toBe(1);
@@ -411,6 +426,16 @@ describe('borrar un proyecto', () => {
     const { project } = proyectoCompleto('Ñandú Café', 'nandu-cafe');
     const r = await call('DELETE', `/api/projects/${project.id}?confirm=nandu-cafe`, admin());
     expect(r.status, r.raw).toBe(200);
+    expect(getProject(project.id)).toBeUndefined();
+  });
+
+  it('si la red de borde no se puede retirar, queda como aviso y el proyecto se borra (la retira después el conciliador)', async () => {
+    const { project } = proyectoCompleto('Borde Ocupado', 'borde-ocupado');
+    docker.failEdge = true;
+    const r = await call('DELETE', `/api/projects/${project.id}?confirm=${encodeURIComponent('Borde Ocupado')}`, admin());
+    expect(r.status, r.raw).toBe(200);
+    expect(r.json.warnings).toHaveLength(1);
+    expect(r.json.warnings[0]).toMatch(/No se ha podido borrar la red skyway_edge_borde-ocupado: network has active endpoints/);
     expect(getProject(project.id)).toBeUndefined();
   });
 

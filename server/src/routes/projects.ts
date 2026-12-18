@@ -20,6 +20,7 @@ import {
   patchProjectVars,
   projectDashboardMeta,
   projectSlugExists,
+  quitarComparticionesDeProyecto,
   servicesWithPendingChanges,
   setProjectVars,
   setProjectWorkspace,
@@ -28,6 +29,8 @@ import {
 import { envPatchSchema, invalidEnvKey, publicServiceConfig } from './services';
 import { toDeployFeedItem } from '../events';
 import { dockerAvailable } from '../docker/client';
+import { desconectarDeRed, listServiceContainers } from '../docker/containers';
+import { projectNetworkName } from '../docker/networks';
 import { dockerSnapshot, runtimeIn, Snapshot } from '../docker/sampler';
 import { triggerDeploy } from '../deploy/deployer';
 import { bloqueoPorCambioConCorreo } from '../domainmigration';
@@ -61,6 +64,20 @@ function serviceWithRuntime(service: ServiceRow, snap: Snapshot, pending: Readon
   // Vista de proyecto: la ven todos sus miembros, así que sin secretos.
   // `pendingChanges`: cambios guardados que su último despliegue no lleva.
   return { ...service, config: publicServiceConfig(service.config), runtime, pendingChanges: pending.has(service.id) };
+}
+
+/**
+ * Saca de la red del otro proyecto las copias en marcha de las comparticiones
+ * retiradas (las que arranquen después ya no se conectan). Sin Docker queda
+ * para el próximo despliegue.
+ */
+async function desconectarComparticiones(quitadas: { serviceId: string; projectId: string }[]): Promise<void> {
+  if (!(await dockerAvailable())) return;
+  for (const { serviceId, projectId } of quitadas) {
+    const destino = getProject(projectId);
+    if (!destino) continue;
+    for (const c of await listServiceContainers(serviceId)) await desconectarDeRed(c.id, projectNetworkName(destino));
+  }
 }
 
 export async function projectRoutes(app: FastifyInstance): Promise<void> {
@@ -203,6 +220,22 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
       // Al cambiar de workspace, se retiran los accesos de miembros del anterior
       // (sus asignaciones puntuales ya no corresponden al nuevo cliente).
       if (changingWorkspace) clearProjectMemberships(id);
+      // Y las comparticiones de red, en los dos sentidos: solo se comparte
+      // dentro de una misma cuenta, y moverlo dejaba conectadas las redes
+      // privadas de dos clientes distintos.
+      if (changingWorkspace) {
+        const quitadas = quitarComparticionesDeProyecto(id);
+        if (quitadas.length > 0) {
+          audit(req, 'service_shares_cleared', {
+            type: 'project',
+            id,
+            detail: `${name}: ${quitadas.length} comparticiones retiradas al cambiar de cuenta`,
+          });
+          void desconectarComparticiones(quitadas).catch((err: unknown) =>
+            req.log.warn({ projectId: id, err }, 'No se han podido desconectar de la red las comparticiones retiradas; se aplicará en el próximo despliegue'),
+          );
+        }
+      }
     } else {
       updateProjectMeta(id, name, project.client);
     }

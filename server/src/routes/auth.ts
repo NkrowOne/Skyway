@@ -11,7 +11,7 @@ import {
   signToken,
 } from '../auth';
 import { audit } from '../audit';
-import { countUsers, createUser, getUser, getUserByEmail, getWorkspace, updateUserPassword } from '../db';
+import { countUsers, createUser, getUser, getUserByEmail, getWorkspace, revocarCredencialesDeUsuario, updateUserPassword } from '../db';
 import { UserRow } from '../types';
 import { decoyPasswordHash, hashPasswordAsync, verifyPasswordAsync } from '../util';
 
@@ -96,6 +96,9 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
         .object({
           current: z.string().min(1, 'Contraseña actual requerida'),
           next: z.string().min(8, 'La nueva contraseña debe tener al menos 8 caracteres'),
+          // Opcional y desmarcado por defecto: revocar los tokens rompería sin
+          // aviso las automatizaciones de quien solo cambia su contraseña.
+          revocarAccesos: z.boolean().optional(),
         })
         .parse(req.body);
       const user = currentUser(req)!;
@@ -109,6 +112,15 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       // El bump de epoch invalida las cookies previas; renovamos la del solicitante.
       setAuthCookie(reply, signToken(user.id), req.protocol === 'https');
       audit(req, 'password_changed', { type: 'user', id: user.id });
+      if (body.revocarAccesos) {
+        const revocadas = revocarCredencialesDeUsuario(user.id);
+        audit(req, 'user_credentials_revoked', {
+          type: 'user',
+          id: user.id,
+          detail: `${revocadas.tokens} tokens y ${revocadas.llaves} llaves de acceso`,
+        });
+        return { ok: true, revocadas };
+      }
       return { ok: true };
     });
   });

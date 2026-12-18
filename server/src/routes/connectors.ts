@@ -56,12 +56,15 @@ export async function connectorRoutes(app: FastifyInstance): Promise<void> {
 
   app.get('/api/projects/:projectId/connectors', async (req, reply) => {
     const { projectId } = req.params as { projectId: string };
-    if (!getProject(projectId)) return reply.code(404).send({ error: 'Proyecto no encontrado' });
+    const project = getProject(projectId);
+    if (!project) return reply.code(404).send({ error: 'Proyecto no encontrado' });
     if (!assertProjectAccess(req, reply, projectId)) return reply;
     return {
       connectors: listGithubConnectors(projectId).map(publicConnector),
-      // Para el aviso de la UI: sin conector, el clonado usa el token global del admin (si existe).
-      hasGlobalToken: !!getSetting('githubToken'),
+      // Para el aviso de la UI: sin conector, el clonado usa el token global del
+      // admin (si existe). En un proyecto de cliente, solo si lo configura un
+      // administrador (`credencialesGlobalesPermitidas`).
+      hasGlobalToken: !!getSetting('githubToken') && (currentUser(req)!.role === 'admin' || !project.workspace_id),
     };
   });
 
