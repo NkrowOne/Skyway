@@ -285,9 +285,7 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
     cliente: fijo('Servicios cancelados por impago', 'Ponte en contacto con nosotros para recuperarlos.'),
   },
   dunning_cancelled_paid: { cat: 'billing', admin: 'Pago recibido tras la cancelación por impago' },
-  invoice_auto_generated: { cat: 'billing', admin: 'Borrador de factura del ciclo generado' },
   invoice_draft_replaced: { cat: 'billing', admin: 'Borrador de factura sustituido' },
-  invoice_email_failed: { cat: 'email', admin: 'Envío de factura fallido' },
   billing_cycle_error: { cat: 'billing', admin: 'Error en el ciclo de facturación' },
   // Lo que el cliente hace por su cuenta en el Área de clientes y lo mismo hecho desde el panel.
   // El detalle de estas acciones lo escribe Skyway con datos del propio cliente (su dirección, el
@@ -348,7 +346,6 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
   launch_created: { cat: 'quote', admin: 'Presupuesto creado desde «Lanzar cliente»' },
   provision_job_retried: { cat: 'service', admin: 'Activación de un servicio reintentada' },
   provision_job_cancelled: { cat: 'service', admin: 'Activación de un servicio cancelada' },
-  server_assigned: { cat: 'account', admin: 'Cuenta asignada a un servidor' },
   mailway_mailbox_created: {
     cat: 'mail',
     admin: 'Buzón creado',
