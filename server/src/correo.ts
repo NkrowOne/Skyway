@@ -350,7 +350,18 @@ function basesMailway(): string[] {
 
 type ResultadoMailway =
   | { ok: true; messageId: string | null }
-  | { ok: false; error: string; /** Red o 5xx: el mismo mensaje se puede probar por SMTP. */ reintentable: boolean };
+  | {
+      ok: false;
+      error: string;
+      /** Red o 5xx: se repite contra Mailway y, si sigue igual, el mismo mensaje se puede probar por SMTP. */
+      reintentable: boolean;
+      /**
+       * Mailway ha respondido que NO lo ha enviado (`status: 'failed'`: su motor de correo lo rechazó o
+       * no estaba). Repetirlo contra Mailway no sirve (devolvería el mismo resultado guardado), pero por
+       * SMTP no hay riesgo de duplicarlo.
+       */
+      respaldo?: boolean;
+    };
 
 const EMAIL_SIMPLE = /^[^\s@<>(),;:"]+@[^\s@<>(),;:"]+\.[^\s@<>(),;:"]+$/;
 
@@ -431,7 +442,7 @@ async function unIntentoMailway(
     return { ok: true, messageId: typeof json.messageId === 'string' ? json.messageId : typeof json.id === 'string' ? json.id : null };
   }
   if (json.status === 'failed') {
-    return { ok: false, reintentable: false, error: mensaje ?? 'Mailway no ha podido entregar el mensaje.' };
+    return { ok: false, reintentable: false, respaldo: true, error: mensaje ?? 'Mailway no ha podido entregar el mensaje.' };
   }
   return { ok: false, reintentable: false, error: 'La respuesta de Mailway no es válida: comprueba la dirección configurada.' };
 }
@@ -576,7 +587,7 @@ export async function deliverMail(msg: MailMessage, meta: MailMeta): Promise<Del
         intento = await enviarPorMailway(msg, meta, marca);
       }
       if (intento.ok) return final({ ok: true, transport: 'mailway' }, 'mailway', intento.messageId);
-      if (intento.reintentable && permiteRespaldo) {
+      if ((intento.reintentable || intento.respaldo) && permiteRespaldo) {
         const smtp = await enviarPorSmtp(msg, marca.fromName);
         if (smtp.ok) return final({ ok: true, transport: 'smtp' }, 'smtp', null, `Mailway falló (${intento.error.slice(0, 200)}); enviado por SMTP.`);
         return final({ ok: false, error: `${intento.error} Respaldo por SMTP: ${smtp.error}` }, 'smtp');

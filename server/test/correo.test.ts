@@ -187,14 +187,28 @@ describe('envío por Mailway', () => {
     expect(a).not.toBe(b);
   });
 
-  it('status failed: fallo registrado, sin reintento por SMTP y sin la clave en el error', async () => {
-    setSmtpSettings({ host: 'smtp.test', from: 'facturas@nubimio.test' });
+  it('status failed sin respaldo: fallo registrado, una sola llamada y sin la clave en el error', async () => {
+    setSmtpSettings({ host: '', from: '' });
     envio.respuesta = () => jsonResp(200, { id: 'msg_2', status: 'failed', error: 'SMTP rechazó mw_ClaveApiSecreta_key_1' });
     const r = await deliverMail(mensaje, { kind: 'test' });
     expect(r.ok).toBe(false);
     expect(JSON.stringify(r)).not.toContain('ClaveApiSecreta');
+    // Mailway guarda el resultado con la clave de idempotencia: repetir la llamada no cambiaría nada.
+    expect(envio.llamadas).toHaveLength(1);
     expect(smtp.enviados).toHaveLength(0);
     expect(ultimoLog()).toMatchObject({ transport: 'mailway', status: 'failed' });
+    expect(JSON.stringify(ultimoLog())).not.toContain('ClaveApiSecreta');
+    setSmtpSettings({ host: 'smtp.test', from: 'facturas@nubimio.test' });
+  });
+
+  it('status failed con SMTP de respaldo: Mailway no lo envió, así que sale por SMTP sin duplicar', async () => {
+    setSmtpSettings({ host: 'smtp.test', from: 'facturas@nubimio.test' });
+    envio.respuesta = () => jsonResp(200, { id: 'msg_3', status: 'failed', error: 'El motor de correo no responde mw_ClaveApiSecreta_key_1' });
+    const r = await deliverMail(mensaje, { kind: 'quote' });
+    expect(r).toEqual({ ok: true, transport: 'smtp' });
+    expect(envio.llamadas).toHaveLength(1);
+    expect(smtp.enviados).toHaveLength(1);
+    expect(ultimoLog()).toMatchObject({ transport: 'smtp', status: 'sent' });
     expect(JSON.stringify(ultimoLog())).not.toContain('ClaveApiSecreta');
   });
 
