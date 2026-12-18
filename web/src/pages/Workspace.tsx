@@ -19,6 +19,7 @@ import {
   Play,
   Plus,
   Receipt,
+  Rocket,
   Send,
   TrendingDown,
   TrendingUp,
@@ -32,6 +33,11 @@ import { Button, Chip, ConfirmModal, CopyButton, EditorBar, EmptyState, ErrorSta
 import { QuotaMeter } from '../components/QuotaMeter';
 import { PresupuestosCuenta } from '../components/negocio/PresupuestosCuenta';
 import { WorkspaceAiSection } from '../components/ai/WorkspaceAiSection';
+import { ActividadTab } from '../components/cuenta/ActividadTab';
+import { CorreoTab } from '../components/cuenta/CorreoTab';
+import { EnlaceContrasenaBoton } from '../components/cuenta/EnlaceContrasena';
+import { ServiciosCuenta } from '../components/cuenta/ServiciosCuenta';
+import { ServidorCuenta } from '../components/cuenta/ServidorCuenta';
 // Gráficos de la pestaña «Uso» (no es la pestaña por defecto): carga diferida.
 const UsageBars = lazy(() => import('../components/BillingCharts').then((m) => ({ default: m.UsageBars })));
 import {
@@ -498,6 +504,7 @@ function UsuariosTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin: bo
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-1">
+              <EnlaceContrasenaBoton workspaceId={ws.id} member={m} isAdmin={isAdmin} />
               <button onClick={() => setDraft({ id: m.id, email: m.email, password: '', role: m.role, projectIds: m.projectIds })} className="rounded-md p-1.5 text-subtle hover:bg-surface2 hover:text-txt max-sm:p-2.5" title="Editar" aria-label="Editar">
                 <Pencil size={14} />
               </button>
@@ -1973,10 +1980,12 @@ export default function WorkspacePage() {
 
   const tabs = [
     { key: 'resumen', label: 'Resumen y cuota' },
+    { key: 'correo', label: 'Correo' },
     { key: 'facturacion', label: 'Facturación' },
     ...(isAdmin ? [{ key: 'presupuestos', label: 'Presupuestos' }] : []),
     { key: 'uso', label: 'Uso' },
     { key: 'usuarios', label: 'Usuarios' },
+    { key: 'actividad', label: 'Actividad' },
     { key: 'modulos', label: 'Módulos' },
   ];
 
@@ -1996,7 +2005,10 @@ export default function WorkspacePage() {
           </p>
         </div>
         {isAdmin && (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" onClick={() => navigate(`/launch?workspace=${encodeURIComponent(ws.id)}`)}>
+              <Rocket size={13} /> Ampliar servicios
+            </Button>
             {suspended ? (
               <Button size="sm" variant="secondary" onClick={() => setStatus.mutate('active')} loading={setStatus.isPending}>
                 <Play size={13} /> Reactivar
@@ -2023,7 +2035,15 @@ export default function WorkspacePage() {
       {/* La clave incluye el id: al cambiar de cuenta se remonta el contenido y
           se reinicia el estado derivado (cuota editable, módulos, borradores). */}
       <div key={`${ws.id}:${tab}`} className="tab-in">
-        {tab === 'resumen' && <ResumenTab detail={d} isAdmin={!!isAdmin} plans={plans.data?.plans ?? []} onSaved={refresh} />}
+        {tab === 'resumen' && (
+          <div className="flex flex-col gap-5">
+            <ServiciosCuenta workspaceId={ws.id} isAdmin={!!isAdmin} sinRecursos onOpenTab={setTab} />
+            <ResumenTab detail={d} isAdmin={!!isAdmin} plans={plans.data?.plans ?? []} onSaved={refresh} />
+            {isAdmin && <ServidorCuenta workspaceId={ws.id} serverId={ws.server_id} />}
+          </div>
+        )}
+        {tab === 'correo' && <CorreoTab workspaceId={ws.id} isAdmin={!!isAdmin} />}
+        {tab === 'actividad' && <ActividadTab workspaceId={ws.id} isAdmin={!!isAdmin} onOpenTab={setTab} />}
         {tab === 'uso' && <UsoTab detail={d} />}
         {tab === 'modulos' && <ModulosTab detail={d} isAdmin={!!isAdmin} modules={modules.data?.modules ?? []} onSaved={refresh} />}
         {tab === 'usuarios' && <UsuariosTab detail={d} isAdmin={!!isAdmin} onSaved={refresh} />}
