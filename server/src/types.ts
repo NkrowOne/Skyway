@@ -644,6 +644,8 @@ export interface WorkspaceRow {
   // Presupuestos y solicitudes: persona de contacto de la cuenta (null = sin dato).
   contact_name?: string | null;
   contact_phone?: string | null;
+  /** Servidor que aloja la cuenta (`servers.ts`); null = este servidor. La columna se añade con `ensureColumn`. */
+  server_id?: string | null;
 }
 
 /**

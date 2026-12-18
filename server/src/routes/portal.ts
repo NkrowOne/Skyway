@@ -16,7 +16,6 @@ import { ZodError, z } from 'zod';
 import { getBillingProfile } from '../company';
 import {
   getInvoice,
-  getMailwayLink,
   getPlan,
   getProduct,
   latestDeploymentsByService,
@@ -41,7 +40,7 @@ import {
 } from '../mailway';
 import { portalLoginAvailable, requestPortalAccess, verifyPortalAccess } from '../portalaccess';
 import { getAnthropicApiKey, getGeminiApiKey } from '../aigateway';
-import { CuentaCorreoError, olvidarCorreoCuenta, vistaCorreoCuenta } from '../cuentacorreo';
+import { CuentaCorreoError, clienteLocalComprobado, olvidarCorreoCuenta, vistaCorreoCuenta } from '../cuentacorreo';
 import { portalAiSummary } from '../portalai';
 import { portalAudit, portalAuth, portalClient, portalError, portalOwner, requirePortalOwner } from '../portalauth';
 import { portalRequestSummaries, createRequest } from '../requests';
@@ -208,19 +207,12 @@ export function resetPortalMailCache(): void {
   olvidarCorreoCuenta();
 }
 
-/** Cliente de correo vinculado en Skyway a algún proyecto de la cuenta (sin red). */
-function localMailClient(workspaceId: string): string | null {
-  for (const p of listWorkspaceProjects(workspaceId)) {
-    const link = getMailwayLink(p.id);
-    if (link) return link.client_id;
-  }
-  return null;
-}
-
 /**
  * Cliente de Mailway de la cuenta: el que lleva su referencia en Mailway (la
- * fuente de verdad) y, si Mailway no responde, el del vínculo local de sus
- * proyectos. Los dos son de la cuenta, así que ninguno puede ser de otra.
+ * fuente de verdad) y, si no hay, el del vínculo local de sus proyectos solo
+ * si Mailway confirma que es de esta cuenta (`clienteLocalComprobado`): un
+ * proyecto movido de cuenta conserva el vínculo de la anterior. Si Mailway no
+ * responde, no hay cliente (ni enlace ni acceso directo al correo).
  */
 async function mailClientFor(workspaceId: string): Promise<string | null> {
   if (!mailwayConfigured()) return null;
@@ -229,9 +221,13 @@ async function mailClientFor(workspaceId: string): Promise<string | null> {
   let clientId: string | null;
   try {
     const client = await getClientByRefWithin(workspaceExternalRef(workspaceId), PORTAL_MAILWAY_TIMEOUT_MS);
-    clientId = client?.id ?? localMailClient(workspaceId);
+    clientId = client?.id ?? (await clienteLocalComprobado(workspaceId));
   } catch {
-    clientId = localMailClient(workspaceId);
+    try {
+      clientId = await clienteLocalComprobado(workspaceId);
+    } catch {
+      clientId = null;
+    }
   }
   cachePut(clientCache, workspaceId, { at: Date.now(), clientId });
   return clientId;

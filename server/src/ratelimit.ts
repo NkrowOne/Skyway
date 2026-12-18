@@ -23,6 +23,8 @@ export interface RateLimitOptions {
   key?: (req: FastifyRequest) => string;
   /** Código estable que acompaña al 429 (`{ error, code }`); sin él, solo `{ error }` como antes. */
   code?: string;
+  /** Texto del 429 cuando la ventana es larga y «espera unos instantes» no es verdad. */
+  message?: string;
 }
 
 /** Tope de claves seguidas por limitador: pasado, se expulsan las más antiguas. */
@@ -83,9 +85,68 @@ export function rateLimit(opts: RateLimitOptions) {
     if (marcas.length >= opts.max) {
       const reintentoMs = marcas[0] + opts.windowMs - ahora;
       reply.header('Retry-After', String(Math.max(1, Math.ceil(reintentoMs / 1000))));
-      reply.code(429).send(opts.code ? { error: `${MENSAJE}.`, code: opts.code } : { error: MENSAJE });
+      const error = opts.message ?? (opts.code ? `${MENSAJE}.` : MENSAJE);
+      reply.code(429).send(opts.code ? { error, code: opts.code } : { error });
       return;
     }
     marcas.push(ahora);
   };
 }
+
+type Limitador = ReturnType<typeof rateLimit>;
+
+/**
+ * Pasa los limitadores dentro de un manejador, cuando la clave depende de algo
+ * que hay que comprobar antes (que la persona sea de la cuenta, que quien
+ * llama no sea administrador). Devuelve false si ya se ha respondido 429.
+ */
+export async function dentroDelLimite(req: FastifyRequest, reply: FastifyReply, ...limitadores: Limitador[]): Promise<boolean> {
+  for (const limitar of limitadores) {
+    await limitar(req, reply);
+    if (reply.sent) return false;
+  }
+  return true;
+}
+
+// ---------- límites por cuenta ----------
+//
+// Las altas de equipo y las ampliaciones envían correos de marca a direcciones
+// que elige el cliente (la invitación, el presupuesto al correo de facturación).
+// El límite de la clave del Área de clientes es común a todos los clientes, así
+// que no impide que una cuenta lo use para mandar correos en bucle: estos van
+// por cuenta, y la cuenta sale de la ruta ya comprobada.
+
+function cuentaDeRuta(req: FastifyRequest): string {
+  const p = (req.params ?? {}) as { ws?: string; id?: string };
+  return req.portalWorkspace?.id ?? p.ws ?? p.id ?? '';
+}
+
+const HORA_MS = 60 * 60_000;
+const MENSAJE_EQUIPO = 'Se han añadido demasiadas personas a la cuenta en poco tiempo. Espera un rato antes de volver a intentarlo.';
+
+/** Altas de personas en el equipo de una cuenta (Área de clientes y panel): 10 por hora. */
+export const limiteAltasEquipoHora = rateLimit({
+  max: 10,
+  windowMs: HORA_MS,
+  key: (req) => `equipo-h:${cuentaDeRuta(req)}`,
+  code: 'rate_limited',
+  message: MENSAJE_EQUIPO,
+});
+
+/** Altas de personas en el equipo de una cuenta: 30 por día. */
+export const limiteAltasEquipoDia = rateLimit({
+  max: 30,
+  windowMs: 24 * HORA_MS,
+  key: (req) => `equipo-d:${cuentaDeRuta(req)}`,
+  code: 'rate_limited',
+  message: MENSAJE_EQUIPO,
+});
+
+/** Peticiones de ampliación desde el Área de clientes: 10 por hora y cuenta. */
+export const limiteAmpliaciones = rateLimit({
+  max: 10,
+  windowMs: HORA_MS,
+  key: (req) => `ampliaciones:${cuentaDeRuta(req)}`,
+  code: 'rate_limited',
+  message: 'Se han pedido demasiadas ampliaciones en poco tiempo. Espera un rato antes de volver a intentarlo.',
+});

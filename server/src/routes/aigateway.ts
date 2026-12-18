@@ -66,6 +66,7 @@ import {
 } from '../aigateway';
 import { ANTHROPIC_LIST_DATE, ANTHROPIC_LIST_USD, loadAnthropicPrices } from '../anthropicprices';
 import { aiUsageBreakdown, aiUsageSummary } from '../aiusage';
+import { getPortalSettings } from '../brandmail';
 import { getBillingProfile } from '../company';
 import { GEMINI_LIST_DATE, GEMINI_LIST_USD, getPricesConfig, getSyncState, setPricesConfig, syncAiModelPrices } from '../aiprices';
 import { WorkspaceApiKeyRow, WorkspaceRow } from '../types';
@@ -765,6 +766,12 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       const ws = getWorkspace(id);
       if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
       if (!assertWorkspaceAccess(req, reply, id)) return reply;
+      // El autoservicio de la IA (Ajustes → Área de clientes) rige también el panel
+      // para quien no es administrador. Solo para CREAR: revocar sigue abierto
+      // (es lo que corta una clave filtrada) y leer también.
+      if (currentUser(req)?.role !== 'admin' && !getPortalSettings().selfService.ai) {
+        return reply.code(403).send({ error: 'La gestión de las claves de IA está desactivada. Solicítala a la administración.', code: 'self_service_disabled' });
+      }
       // Defensa en profundidad del corte por impago: no se emiten claves nuevas
       // mientras la cuenta esté suspendida (el proxy también lo comprueba).
       if (ws.ai_suspended) {

@@ -45,7 +45,7 @@ import { PasswordLinkError, sendPasswordLink } from '../passwordlinks';
 import { aiKeyBlock, createPortalAiKey, portalAiDetail, portalAiKeyView } from '../portalai';
 import { portalAudit, portalAuth, portalError, requirePortalOwner } from '../portalauth';
 import { workspaceQuotaSummary } from '../quota';
-import { rateLimit } from '../ratelimit';
+import { dentroDelLimite, limiteAltasEquipoDia, limiteAltasEquipoHora, rateLimit } from '../ratelimit';
 import { skywayPublicUrl } from '../sso';
 import { UserRow, WorkspaceRow } from '../types';
 import { hashPasswordAsync, randomToken } from '../util';
@@ -164,11 +164,16 @@ function miembroGestionable(req: FastifyRequest, reply: FastifyReply): UserRow |
   return target;
 }
 
-/** Enlaces de contraseña por persona: acota un bucle que inunde su buzón. */
+/**
+ * Enlaces de contraseña por persona: acota un bucle que inunde su buzón. Se
+ * cuenta DESPUÉS de comprobar que la persona es de la cuenta, y con la cuenta
+ * en la clave: si no, el propietario de otra cuenta agotaba el cupo de
+ * cualquiera con solo conocer su id.
+ */
 const limiteEnlacesPersona = rateLimit({
   max: 5,
   windowMs: 60 * 60_000,
-  key: (req) => `pwl-portal:${(req.params as { userId?: string }).userId ?? ''}`,
+  key: (req) => `pwl-portal:${req.portalWorkspace?.id ?? ''}:${(req.params as { userId?: string }).userId ?? ''}`,
   code: 'rate_limited',
 });
 
@@ -345,6 +350,8 @@ export async function portalGestionRoutes(app: FastifyInstance): Promise<void> {
       if (!autoservicio(reply, 'team')) return reply;
       const body = parseBody(teamCreateSchema, req.body, reply);
       if (!body) return reply;
+      // Cada alta manda una invitación a un correo que elige el cliente: tope por cuenta.
+      if (!(await dentroDelLimite(req, reply, limiteAltasEquipoHora, limiteAltasEquipoDia))) return reply;
       const ws = req.portalWorkspace!;
       const me = req.portalUser!;
       const projectIds = [...new Set(body.projectIds)];
@@ -414,7 +421,7 @@ export async function portalGestionRoutes(app: FastifyInstance): Promise<void> {
       return { ok: true };
     });
 
-    cuenta.post('/api/portal/accounts/:ws/team/:userId/password-link', { preHandler: limiteEnlacesPersona }, async (req, reply) => {
+    cuenta.post('/api/portal/accounts/:ws/team/:userId/password-link', async (req, reply) => {
       const me = req.portalUser!;
       const { userId } = req.params as { userId: string };
       let target: UserRow | null;
@@ -426,6 +433,7 @@ export async function portalGestionRoutes(app: FastifyInstance): Promise<void> {
         target = miembroGestionable(req, reply);
         if (!target) return reply;
       }
+      if (!(await dentroDelLimite(req, reply, limiteEnlacesPersona))) return reply;
       const r = await sendPasswordLink(target, 'reset', me.id);
       portalAudit(req, 'portal_password_link_sent', { type: 'user', id: target.id, detail: `${target.email}${r.sent ? '' : ' (no enviado)'}` });
       return { ok: true, sent: r.sent };

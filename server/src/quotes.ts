@@ -978,6 +978,27 @@ function checkRefs(input: { workspaceId?: string | null; requestId?: string | nu
   if (Object.keys(errors).length > 0) throw new QuoteError(400, 'validation', 'Revisa los datos del presupuesto.', errors);
 }
 
+/** Quien figura en la línea de tiempo de un presupuesto de ampliación creado solo desde el Área de clientes. */
+export const AUTO_UPGRADE_ACTOR = 'sistema (ampliación del Área de clientes)';
+
+/**
+ * Presupuestos de ampliación creados solos para una cuenta desde `sinceMs`. Se
+ * cuentan en la base de datos (por su evento de creación), no en memoria: un
+ * reinicio no reabre el cupo.
+ */
+export function countAutoUpgradeQuotes(workspaceId: string, sinceMs: number): number {
+  return (
+    negocioGet<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM quotes q
+         JOIN quote_events e ON e.quote_id = q.id AND e.type = 'created' AND e.actor = ?
+        WHERE q.workspace_id = ? AND q.created_at >= ?`,
+      AUTO_UPGRADE_ACTOR,
+      workspaceId,
+      sinceMs,
+    )?.n ?? 0
+  );
+}
+
 /** Crea un presupuesto en borrador. `actor` es quien lo crea (para la línea de tiempo). */
 export function createQuote(input: QuoteInput, actor: string, createdBy: string | null = null): QuoteRow {
   checkRefs(input);

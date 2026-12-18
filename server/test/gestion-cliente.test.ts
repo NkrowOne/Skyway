@@ -540,13 +540,13 @@ describe('traducción de errores de Mailway', () => {
     });
   }
 
-  it('Mailway no responde: 502 mail_unavailable en las escrituras; la vista sigue respondiendo', async () => {
+  it('Mailway no responde: 502 mail_unavailable en las escrituras y en la vista (no «sin correo»)', async () => {
     mw.down = true;
     const r = await call('POST', A('/mail/mailboxes'), portal(ownerA), { domainId: 'dom_a', localPart: 'x' });
     expect([r.status, r.json.code]).toEqual([502, 'mail_unavailable']);
+    // Antes respondía 200 { enabled: false }: «sin correo» solo cuando Mailway lo dice.
     const g = await call('GET', A('/mail'), portal(ownerA));
-    expect(g.status).toBe(200);
-    expect(g.json).toEqual({ enabled: false });
+    expect([g.status, g.json.code]).toEqual([502, 'mail_unavailable']);
   });
 
   it('una cuenta sin cliente de correo: 404 mail_not_enabled', async () => {
@@ -871,7 +871,7 @@ describe('correo de la cuenta en el panel', () => {
     ];
     const r = await call('GET', `/api/workspaces/${wsA.id}/mail/activity?limit=10`, adminS());
     expect(r.status, r.raw).toBe(200);
-    expect(r.json.entries).toEqual([{ id: '1', ts: 123, action: 'mailbox.created', actor: 'Ana', detail: 'email: ana@a.test · id: mbx_a1' }]);
+    expect(r.json.entries).toEqual([{ id: '1', ts: 123, action: 'mailbox.created', actor: 'Ana', detail: 'ana@a.test' }]);
     mw.down = true;
     const caido = await call('GET', `/api/workspaces/${wsA.id}/mail/activity`, adminS());
     expect([caido.status, caido.json.code]).toEqual([502, 'mail_unavailable']);

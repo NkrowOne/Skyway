@@ -124,6 +124,8 @@ interface EntradaAuditoria {
   cat: TimelineCategory;
   /** Título para la administración. */
   admin: string;
+  /** Detalle para la administración, si el guardado no se lee tal cual (JSON, códigos en inglés). */
+  detalle?: (f: FilaAuditoria) => string;
   /** Texto para el cliente; ausente = solo administración. */
   cliente?: (f: FilaAuditoria, c: Contexto) => ParaCliente | null;
 }
@@ -153,6 +155,35 @@ function personaDelDestino(f: FilaAuditoria, c: Contexto): string | undefined {
 function correoDelDetalle(f: FilaAuditoria): string | undefined {
   const primero = (f.detail ?? '').split(/\s/)[0] ?? '';
   return RE_CORREO.test(primero) ? primero : undefined;
+}
+
+const ROL: Record<string, string> = { member: 'miembro', owner: 'propietario', admin: 'administrador' };
+
+/** «correo (member) en Cuenta» → «correo (miembro) en Cuenta». */
+function detalleConRol(f: FilaAuditoria): string {
+  return recortar(f.detail, 400).replace(/\((member|owner|admin)\)/g, (_, r: string) => `(${ROL[r]})`);
+}
+
+/**
+ * Ajustes de IA de la cuenta, guardados como el JSON del cambio: «IA activada ·
+ * tope de 20,00 € al mes». Lo que no se reconoce se omite (nunca JSON crudo).
+ */
+function detalleAjustesIa(f: FilaAuditoria): string {
+  const v = safeParse<Record<string, unknown> | null>(f.detail ?? '', null);
+  if (!v || typeof v !== 'object') return '';
+  const partes: string[] = [];
+  if (typeof v.enabled === 'boolean') partes.push(v.enabled ? 'IA activada' : 'IA desactivada');
+  if ('budgetCentsMonth' in v) {
+    partes.push(typeof v.budgetCentsMonth === 'number' ? `tope de ${dinero(v.budgetCentsMonth, 'EUR')} al mes` : 'tope por defecto');
+  }
+  if ('rateLimitRpm' in v) {
+    partes.push(typeof v.rateLimitRpm === 'number' ? `${v.rateLimitRpm} peticiones por minuto` : 'ritmo por defecto');
+  }
+  if ('billingMode' in v) {
+    partes.push(v.billingMode === 'catalog' ? 'cobro por catálogo' : v.billingMode === 'cost_plus' ? 'cobro por coste más margen' : 'cobro global');
+  }
+  const texto = partes.join(' · ');
+  return texto ? texto[0].toUpperCase() + texto.slice(1) : '';
 }
 
 const conCorreo = (title: string, extra: (f: FilaAuditoria, c: Contexto) => string | undefined) =>
@@ -188,6 +219,7 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
   workspace_member_created: {
     cat: 'team',
     admin: 'Persona añadida al equipo',
+    detalle: detalleConRol,
     cliente: conCorreo('Se ha añadido una persona a tu equipo', personaDelDestino),
   },
   workspace_member_updated: {
@@ -200,7 +232,8 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
     admin: 'Persona quitada del equipo',
     cliente: fijo('Se ha quitado a una persona de tu equipo'),
   },
-  user_created: { cat: 'team', admin: 'Usuario creado' },
+  user_created: { cat: 'team', admin: 'Usuario creado', detalle: detalleConRol },
+  user_credentials_revoked: { cat: 'account', admin: 'Sesiones, tokens y llaves de acceso revocados' },
   user_updated: { cat: 'team', admin: 'Usuario modificado' },
   user_deleted: { cat: 'team', admin: 'Usuario eliminado' },
   user_workspace_changed: { cat: 'team', admin: 'Usuario cambiado de cuenta' },
@@ -229,6 +262,7 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
   ws_ai_settings_updated: {
     cat: 'ai',
     admin: 'Ajustes de IA modificados',
+    detalle: detalleAjustesIa,
     cliente: fijo('Ajustes de IA actualizados'),
   },
   subscription_created: {
@@ -402,6 +436,211 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
 };
 
 /**
+ * Títulos de las acciones que solo ve la administración y no necesitan más que
+ * un título (su categoría sale del prefijo). Toda acción que se audita tiene
+ * aquí o en `ACCIONES_AUDITORIA` su texto: el nombre técnico nunca es un título
+ * (lo vigila `timeline.test.ts` recorriendo las llamadas a `audit()`).
+ */
+export const TITULOS_ADMIN: Record<string, string> = {
+  accounting_exported: 'Contabilidad exportada',
+  ai_gateway_config_updated: 'Configuración de la IA modificada',
+  ai_model_price_deleted: 'Precio de un modelo de IA eliminado',
+  ai_model_price_set: 'Precio de un modelo de IA fijado',
+  ai_prices_anthropic_loaded: 'Precios de Anthropic cargados',
+  ai_prices_config_updated: 'Ajustes de precios de IA modificados',
+  ai_prices_sync: 'Precios de IA sincronizados',
+  ai_prices_synced: 'Precios de IA sincronizados',
+  alert_dispatch_failed: 'Envío de un aviso fallido',
+  autodeploy: 'Despliegue automático',
+  backup_created: 'Copia de seguridad creada',
+  backup_deleted: 'Copia de seguridad eliminada',
+  backup_downloaded: 'Copia de seguridad descargada',
+  backup_restored: 'Copia de seguridad restaurada',
+  billing_automation_updated: 'Automatización de la facturación modificada',
+  billing_email_on_issue_off: 'Envío de facturas al emitir desactivado',
+  billing_profile_updated: 'Datos fiscales del emisor modificados',
+  brand_mail_failed: 'Envío de un correo fallido',
+  cloudflare_dns_applied: 'DNS aplicado en Cloudflare',
+  cloudflare_dns_record_deleted: 'Registro DNS eliminado en Cloudflare',
+  cloudflare_dns_replaced: 'Registro DNS sustituido en Cloudflare',
+  cloudflare_dns_restored: 'Registro DNS restaurado en Cloudflare',
+  cloudflare_proxy_disabled: 'Proxy de Cloudflare desactivado',
+  cloudflare_proxy_enabled: 'Proxy de Cloudflare activado',
+  cloudflare_token_removed: 'Token de Cloudflare eliminado',
+  cloudflare_token_replaced: 'Token de Cloudflare sustituido',
+  cloudflare_token_saved: 'Token de Cloudflare guardado',
+  connector_created: 'Conector creado',
+  connector_deleted: 'Conector eliminado',
+  data_migration_canceled: 'Migración de datos cancelada',
+  data_migration_started: 'Migración de datos iniciada',
+  db_integrity_failed: 'Fallo de integridad de la base de datos',
+  db_query: 'Consulta en la base de datos',
+  deployment_ai_explained: 'Fallo de despliegue explicado con IA',
+  deployment_canceled: 'Despliegue cancelado',
+  domain_migration_cancelled: 'Cambio de dominio cancelado',
+  domain_migration_host_mode: 'Modo de los nombres del cambio de dominio modificado',
+  domain_migration_interrupted: 'Cambio de dominio interrumpido',
+  domain_migration_mx_changed: 'Correo del cambio de dominio modificado',
+  domain_migration_retired: 'Dominio anterior dado de baja',
+  domain_migration_rolled_back: 'Vuelta al dominio anterior',
+  domain_migration_service_retried: 'Servicio del cambio de dominio reintentado',
+  domain_migration_switched: 'Paso al dominio nuevo',
+  domain_redirects_removed: 'Redirecciones del dominio anterior retiradas',
+  dunning_error: 'Error en la gestión de impagos',
+  file_deleted: 'Archivo eliminado',
+  file_downloaded: 'Archivo descargado',
+  file_mkdir: 'Carpeta creada',
+  file_uploaded: 'Archivo subido',
+  github_app_created: 'Aplicación de GitHub creada',
+  github_app_disconnected: 'Aplicación de GitHub desconectada',
+  github_app_webhook_updated: 'Webhook de la aplicación de GitHub modificado',
+  github_installation_connected: 'Instalación de GitHub conectada',
+  github_installation_deleted: 'Instalación de GitHub eliminada',
+  github_installation_removed: 'Instalación de GitHub retirada',
+  github_installation_suspended: 'Instalación de GitHub suspendida',
+  github_token_removed: 'Token de GitHub eliminado',
+  import_report_deleted: 'Informe de importación eliminado',
+  invoice_paid_anulada: 'Pago recibido de una factura anulada',
+  invoice_paid_descuadre: 'Pago recibido con un importe distinto',
+  invoice_paid_duplicado: 'Pago duplicado recibido',
+  invoice_paid_huerfano: 'Pago recibido sin factura',
+  invoice_paid_stripe: 'Factura pagada con Stripe',
+  invoice_stripe_link: 'Enlace de pago de Stripe creado',
+  invoice_stripe_link_expired: 'Enlace de pago de Stripe caducado',
+  login_blocked: 'Inicio de sesión bloqueado',
+  login_failed: 'Inicio de sesión fallido',
+  login_passkey: 'Inicio de sesión con llave de acceso',
+  logout: 'Cierre de sesión',
+  mail_mailway_connected: 'Mailway conectado',
+  mail_mailway_disconnected: 'Mailway desconectado',
+  mail_settings_updated: 'Ajustes del correo saliente modificados',
+  mail_test: 'Correo de prueba enviado',
+  mailway_api_key_revoked: 'Clave de API de correo revocada',
+  mailway_app_password_renewed: 'Contraseña de aplicación del correo renovada',
+  mailway_app_password_revoked: 'Contraseña de aplicación del correo revocada',
+  mailway_client_kept: 'Cliente de correo propio conservado',
+  mailway_client_release_failed: 'Fallo al soltar el cliente de correo',
+  mailway_client_released: 'Cliente de correo soltado',
+  mailway_client_rename_failed: 'Fallo al renombrar el cliente de correo',
+  mailway_client_renamed: 'Cliente de correo renombrado',
+  mailway_client_shared: 'Cliente de correo compartido con la cuenta',
+  mailway_config_updated: 'Conexión con Mailway modificada',
+  mailway_disconnected: 'Mailway desconectado',
+  mailway_dns_undone: 'DNS del correo deshecho',
+  mailway_host_released: 'Nombre del correo liberado',
+  mailway_invite_created: 'Invitación al correo creada',
+  mailway_invite_revoked: 'Invitación al correo revocada',
+  mailway_invite_viewed: 'Invitación al correo consultada',
+  mailway_link_restored: 'Vínculo con el correo recuperado',
+  mailway_mailbox_login_updated: 'Usuario para entrar en el correo actualizado',
+  mailway_service_connected: 'Servicio conectado al correo',
+  mailway_service_redeploy: 'Servicio redesplegado con el correo',
+  mailway_webmail_automatico: 'Webmail automático modificado',
+  mailway_webmail_created: 'Webmail de marca creado',
+  mailway_webmail_dns_applied: 'DNS del webmail aplicado',
+  mailway_webmail_primary: 'Webmail principal cambiado',
+  network_isolation_applied: 'Aislamiento de red aplicado',
+  network_isolation_changed: 'Aislamiento de red modificado',
+  network_platform_projects_changed: 'Proyectos de la plataforma modificados',
+  orphan_backup_deleted: 'Copia huérfana eliminada',
+  orphan_volume_deleted: 'Volumen huérfano eliminado',
+  plan_created: 'Plan creado',
+  plan_deleted: 'Plan eliminado',
+  plan_updated: 'Plan modificado',
+  portal_access_failed: 'Acceso fallido al Área de clientes',
+  portal_key_created: 'Clave del Área de clientes creada',
+  portal_key_revoked: 'Clave del Área de clientes revocada',
+  portal_settings_updated: 'Ajustes del Área de clientes modificados',
+  portal_test_email: 'Correo de prueba del Área de clientes enviado',
+  product_archived: 'Producto archivado',
+  product_created: 'Producto creado',
+  product_deleted: 'Producto eliminado',
+  product_updated: 'Producto modificado',
+  project_deploy_all: 'Proyecto desplegado entero',
+  project_updated: 'Proyecto modificado',
+  project_vars_updated: 'Variables del proyecto modificadas',
+  quote_settings_updated: 'Ajustes de presupuestos modificados',
+  railway_import: 'Proyecto importado de Railway',
+  railway_template_imported: 'Plantilla de Railway importada',
+  request_email_failed: 'Aviso de una solicitud fallido',
+  request_quote_created: 'Presupuesto creado desde una solicitud',
+  server_created: 'Servidor añadido',
+  server_deleted: 'Servidor eliminado',
+  server_down: 'Servidor caído',
+  server_recovered: 'Servidor recuperado',
+  server_started: 'Skyway arrancado',
+  server_updated: 'Servidor modificado',
+  service_env_imported: 'Variables del servicio importadas',
+  service_env_replaced: 'Variables sustituidas en el cambio de dominio',
+  service_env_updated: 'Variables del servicio modificadas',
+  service_exec: 'Orden ejecutada en el servicio',
+  service_fix_applied: 'Arreglo aplicado al servicio',
+  service_git_origin: 'Repositorio del servicio cambiado',
+  service_integrations_applied: 'Integraciones del servicio aplicadas',
+  service_restart: 'Servicio reiniciado',
+  service_rollback: 'Servicio devuelto a un despliegue anterior',
+  service_shares_cleared: 'Comparticiones de red retiradas',
+  service_shares_updated: 'Comparticiones de red modificadas',
+  service_start: 'Servicio arrancado',
+  service_stop: 'Servicio parado',
+  service_stop_command: 'Orden de parada del servicio modificada',
+  service_updated: 'Servicio modificado',
+  sessions_rotated: 'Sesiones cerradas',
+  settings_updated: 'Ajustes modificados',
+  setup: 'Instalación inicial',
+  site_access_created: 'Acceso a la web creado',
+  site_access_revoked: 'Acceso a la web revocado',
+  site_access_rotated: 'Acceso a la web renovado',
+  site_deleted: 'Archivo de la web eliminado',
+  site_downloaded: 'Web descargada',
+  site_moved: 'Archivo de la web movido',
+  site_published: 'Web publicada',
+  site_uploaded: 'Archivo de la web subido',
+  site_zip_uploaded: 'Web subida en un ZIP',
+  smtp_tested: 'Correo saliente probado',
+  sso_failed: 'Acceso de un solo uso fallido',
+  stack_created: 'Conjunto de servicios creado',
+  status_page_rotated: 'Enlace de la página de estado renovado',
+  status_page_updated: 'Página de estado modificada',
+  swap_leftovers_cleaned: 'Restos de un cambio de versión limpiados',
+  system_backup_created: 'Copia del sistema creada',
+  system_backup_deleted: 'Copia del sistema eliminada',
+  system_backup_downloaded: 'Copia del sistema descargada',
+  system_prune: 'Limpieza del sistema',
+  token_created: 'Token de API creado',
+  token_deleted: 'Token de API eliminado',
+  usage_ingested: 'Consumo registrado',
+  webhook_push: 'Envío de GitHub recibido',
+  workspace_deleted: 'Cuenta eliminada',
+  ws_api_key_block: 'Clave de API bloqueada',
+  ws_api_key_unblock: 'Clave de API desbloqueada',
+  // Las que la actividad toma de otra fuente (`ACCIONES_CUBIERTAS`), por si se consultan sueltas.
+  quote_created: 'Presupuesto creado',
+  quote_updated: 'Presupuesto modificado',
+  quote_sent: 'Presupuesto enviado',
+  quote_accepted: 'Presupuesto aceptado',
+  quote_accepted_admin: 'Presupuesto aceptado por la administración',
+  quote_recurring_activated: 'Servicios y cuotas del presupuesto iniciados',
+  quote_paid: 'Presupuesto pagado',
+  quote_cancelled: 'Presupuesto cancelado',
+  quote_duplicated: 'Presupuesto duplicado',
+  quote_balance_invoice: 'Factura del resto del presupuesto creada',
+  portal_quote_accepted: 'Presupuesto aceptado desde el Área de clientes',
+  portal_quote_rejected: 'Presupuesto rechazado desde el Área de clientes',
+  portal_quote_comment: 'Comentario en un presupuesto desde el Área de clientes',
+  portal_quote_transfer_notice: 'Transferencia de un presupuesto comunicada',
+  portal_request_created: 'Solicitud enviada desde el Área de clientes',
+  portal_upgrade_requested: 'Ampliación pedida desde el Área de clientes',
+  provision_done: 'Servicio activado',
+  provision_failed: 'Fallo al activar un servicio',
+};
+
+/** Título de una acción para la administración; nunca su nombre técnico. */
+export function tituloAccion(action: string): string {
+  return ACCIONES_AUDITORIA[action]?.admin ?? TITULOS_ADMIN[action] ?? 'Acción registrada';
+}
+
+/**
  * Acciones que ya cuentan otras fuentes (eventos del presupuesto, solicitudes):
  * se omiten de la auditoría para no pintar lo mismo dos veces.
  */
@@ -451,21 +690,33 @@ function linkDeAuditoria(f: FilaAuditoria): TimelineLink | undefined {
   return undefined;
 }
 
+/**
+ * `portalAudit` añade « · IP del cliente <ip>» al detalle. La IP es para la
+ * administración: lo que ve el cliente sale siempre sin ella, sea cual sea la
+ * acción (también las que se añadan después).
+ */
+export function sinIpDelCliente(detalle: string | null): string | null {
+  if (detalle === null) return null;
+  return detalle.replace(/(?:\s*·\s*)?IP del cliente \S+/g, '').trim();
+}
+
 function mapAuditoria(raw: Fila, c: Contexto): Mapeado | null {
   const f = raw as unknown as FilaAuditoria;
+  // Para el texto del cliente, el detalle sin la IP.
+  const fc: FilaAuditoria = { ...f, detail: sinIpDelCliente(f.detail) };
   const entrada = ACCIONES_AUDITORIA[f.action];
   const link = linkDeAuditoria(f);
   const base = {
     category: entrada?.cat ?? categoriaPorPrefijo(f.action),
     ...(link ? { link } : {}),
-    admin: { title: entrada?.admin ?? f.action.replace(/_/g, ' '), detail: recortar(f.detail, 400), actor: f.actor },
+    admin: { title: tituloAccion(f.action), detail: entrada?.detalle ? entrada.detalle(f) : recortar(f.detail, 400), actor: f.actor },
   };
   if (c.audience === 'admin') {
     // Sin la lista blanca a mano: para la administración el texto del cliente solo decide `internal`.
-    const cliente = entrada?.cliente ? entrada.cliente(f, c) : null;
+    const cliente = entrada?.cliente ? entrada.cliente(fc, c) : null;
     return { ...base, cliente };
   }
-  const cliente = entrada?.cliente ? entrada.cliente(f, c) : null;
+  const cliente = entrada?.cliente ? entrada.cliente(fc, c) : null;
   return cliente ? { ...base, cliente } : null;
 }
 
@@ -517,6 +768,8 @@ function mapEventoPresupuesto(f: Fila): Mapeado {
   const tipo = texto(f.type);
   const numero = texto(f.q_number) || 'sin número';
   const actor = texto(f.actor);
+  // `admin:correo` es la marca interna de quien actúa desde el panel: se enseña solo el correo.
+  const actorVisible = actor.replace(/^admin:/, '');
   const mensaje = recortar(f.message, 400);
   const etiqueta = ETIQUETA_EVENTO_PRESUPUESTO[tipo];
   const paraCliente = CLIENTE_EVENTO_PRESUPUESTO[tipo];
@@ -531,7 +784,7 @@ function mapEventoPresupuesto(f: Fila): Mapeado {
   return {
     category: tipo === 'paid' || tipo === 'recurring_activated' ? 'billing' : 'quote',
     link: { type: 'quote', id: texto(f.quote_id) },
-    admin: { title: etiqueta ? etiqueta(numero) : `Presupuesto ${numero}: ${tipo}`, detail: mensaje, actor },
+    admin: { title: etiqueta ? etiqueta(numero) : `Presupuesto ${numero}: evento registrado`, detail: mensaje, actor: actorVisible },
     cliente,
   };
 }
@@ -564,6 +817,13 @@ const TITULO_SOLICITUD: Record<string, string> = {
   other: 'Mensaje enviado',
 };
 
+const TITULO_SOLICITUD_ADMIN: Record<string, string> = {
+  quote: 'Solicitud de presupuesto recibida',
+  change: 'Solicitud de cambio recibida',
+  support: 'Consulta de soporte recibida',
+  other: 'Mensaje recibido',
+};
+
 function mapSolicitud(f: Fila): Mapeado {
   const kind = texto(f.kind);
   const asunto = recortar(f.subject, 160);
@@ -571,7 +831,7 @@ function mapSolicitud(f: Fila): Mapeado {
   return {
     category: 'request',
     link: { type: 'request', id: texto(f.id) },
-    admin: { title: `Solicitud recibida (${kind})`, detail: asunto, actor: recortar(f.email, 120) || 'cliente' },
+    admin: { title: TITULO_SOLICITUD_ADMIN[kind] ?? 'Solicitud recibida', detail: asunto, actor: recortar(f.email, 120) || 'cliente' },
     cliente: texto(f.source) === 'admin' ? null : { title, ...(asunto ? { detail: asunto } : {}) },
   };
 }
@@ -582,12 +842,38 @@ function mapSolicitud(f: Fila): Mapeado {
  */
 const RE_CORREO_CLIENTE = /^(quote|invoice|welcome|access|portal_access|request|password|invite|team|ai_key|mail|services_active)(_[a-z_]*)?$/;
 
+/**
+ * Qué es cada tipo de correo de `mail_log` (el `kind` que pasa cada envío a
+ * `sendBrandMail`/`deliverMail`). El código nunca se enseña: un tipo sin texto
+ * se queda en «Correo enviado» a secas.
+ */
+export const TIPO_CORREO: Record<string, string> = {
+  quote: 'presupuesto',
+  quote_accepted: 'presupuesto aceptado',
+  quote_reminder: 'recordatorio de presupuesto',
+  invoice: 'factura',
+  welcome: 'bienvenida',
+  services_active: 'servicios activos',
+  ai_key: 'clave de IA',
+  invite: 'invitación al panel',
+  password: 'restablecer la contraseña',
+  portal_access: 'acceso al Área de clientes',
+  admin_notice: 'aviso a la administración',
+  test: 'correo de prueba',
+};
+
+export function tituloCorreo(kind: string, enviado: boolean): string {
+  const tipo = TIPO_CORREO[kind];
+  const base = enviado ? 'Correo enviado' : 'Envío de correo fallido';
+  return tipo ? `${base}: ${tipo}` : base;
+}
+
 function mapCorreo(f: Fila): Mapeado {
   const kind = texto(f.kind);
   const enviado = texto(f.status) === 'sent';
   const asunto = recortar(f.subject, 160);
   const admin = {
-    title: `Correo ${enviado ? 'enviado' : 'fallido'} (${kind})`,
+    title: tituloCorreo(kind, enviado),
     detail: [recortar(f.to_addr, 120), asunto, enviado ? '' : recortar(f.error, 200)].filter(Boolean).join(' · '),
     actor: 'sistema',
   };

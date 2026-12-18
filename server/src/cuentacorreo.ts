@@ -14,6 +14,7 @@
  */
 import crypto from 'crypto';
 import { getMailwayLink, listWorkspaceProjects } from './db';
+import { checkOwnedSummary, isRefError } from './mailconnect';
 import {
   MailwayError,
   MailwayMailbox,
@@ -55,6 +56,20 @@ const noDisponible = () =>
 const buzonNoEncontrado = () => new CuentaCorreoError(404, 'mailbox_not_found', 'El buzón no existe.');
 const aliasNoEncontrado = () => new CuentaCorreoError(404, 'alias_not_found', 'El alias no existe.');
 const dominioNoEncontrado = () => new CuentaCorreoError(404, 'domain_not_found', 'El dominio no existe.');
+const direccionReservada = () => new CuentaCorreoError(409, 'mail_reserved', 'Esa dirección está reservada. Elige otro nombre.');
+
+/**
+ * Parte local que Mailway reserva en cada dominio para la cuenta desde la que
+ * envía los correos de configuración (`configuration@<dominio>`). No es un buzón
+ * del cliente: Mailway no la lista, pero un buzón con ese nombre de antes de
+ * reservarla sí aparecería. Skyway no la enseña ni deja tocarla.
+ */
+export const PARTE_LOCAL_RESERVADA = 'configuration';
+
+/** La dirección (o parte local) es la reservada de Mailway. */
+export function esDireccionReservada(direccion: string): boolean {
+  return direccion.trim().toLowerCase().split('@')[0] === PARTE_LOCAL_RESERVADA;
+}
 
 /**
  * Códigos de Mailway que la persona puede corregir en el formulario: se
@@ -111,28 +126,50 @@ export function traducirErrorMailway(err: unknown, noEncontrado: () => CuentaCor
 
 // ---------- cliente de la cuenta ----------
 
-/** Cliente de correo vinculado en Skyway a algún proyecto de la cuenta (sin red). */
-function clienteLocal(workspaceId: string): string | null {
+/**
+ * Cliente de correo vinculado en Skyway a algún proyecto de la cuenta, solo si
+ * en Mailway lleva una referencia de ESA cuenta o de ese proyecto
+ * (`acceptedClientRefs`, que comprueba `checkOwnedSummary`). El vínculo local
+ * no basta: un proyecto movido de cuenta conserva el de la anterior, y uno
+ * vinculado a mano puede apuntar al cliente de otra integración. Si Mailway no
+ * responde, el fallo se propaga: sin comprobarlo, no hay cliente.
+ */
+export async function clienteLocalComprobado(workspaceId: string, timeoutMs = PORTAL_MAILWAY_TIMEOUT_MS): Promise<string | null> {
   for (const p of listWorkspaceProjects(workspaceId)) {
     const link = getMailwayLink(p.id);
-    if (link) return link.client_id;
+    if (!link) continue;
+    let summary: MailwaySummary;
+    try {
+      summary = await getSummary(link.client_id, { timeoutMs });
+    } catch (err) {
+      // Un cliente que ya no existe no es de nadie: se mira el siguiente vínculo.
+      if (err instanceof MailwayError && err.status === 404) continue;
+      throw err;
+    }
+    try {
+      checkOwnedSummary(p, link, summary);
+      return link.client_id;
+    } catch (err) {
+      if (!isRefError(err) && !(err instanceof MailwayError)) throw err;
+    }
   }
   return null;
 }
 
 /**
  * Cliente de Mailway de la cuenta: el que lleva su referencia (la fuente de
- * verdad) y, si no hay, el del vínculo local de sus proyectos. Los dos son de
- * la cuenta. `tolerante`: si Mailway no responde, se usa el vínculo local
- * (lecturas); si no, el fallo se propaga (escrituras).
+ * verdad) y, si Mailway RESPONDE que no hay ninguno, el del vínculo local de sus
+ * proyectos comprobado en Mailway (`clienteLocalComprobado`). Si Mailway no
+ * responde, el fallo se propaga (502 `mail_unavailable`): «sin correo» solo es
+ * verdad cuando Mailway lo ha dicho, y el vínculo local sin comprobar podría
+ * ser el cliente de otra cuenta.
  */
-async function clienteDeCuenta(workspaceId: string, tolerante: boolean): Promise<string | null> {
+async function clienteDeCuenta(workspaceId: string): Promise<string | null> {
   if (!mailwayConfigured()) return null;
   try {
     const c = await getClientByRefWithin(workspaceExternalRef(workspaceId), PORTAL_MAILWAY_TIMEOUT_MS);
-    return c?.id ?? clienteLocal(workspaceId);
+    return c?.id ?? (await clienteLocalComprobado(workspaceId));
   } catch (err) {
-    if (tolerante) return clienteLocal(workspaceId);
     throw traducirErrorMailway(err);
   }
 }
@@ -226,7 +263,7 @@ export async function vistaCorreoCuenta(workspaceId: string, opts: { canManage: 
   if (hit && Date.now() - hit.at < CACHE_MS) {
     return hit.vista.enabled ? { ...hit.vista, canManage: opts.canManage && hit.vista.canManage } : hit.vista;
   }
-  const clientId = await clienteDeCuenta(workspaceId, true);
+  const clientId = await clienteDeCuenta(workspaceId);
   if (!clientId) return { enabled: false };
   let s: MailwaySummary;
   try {
@@ -250,8 +287,8 @@ export async function vistaCorreoCuenta(workspaceId: string, opts: { canManage: 
     // Un cliente suspendido en Mailway no admite cambios: la pantalla queda en solo lectura.
     canManage: !s.client.suspended,
     domains: s.domains.map((d) => ({ id: d.id, domain: d.domain, status: d.status })),
-    mailboxes: s.mailboxes.map(vistaBuzon),
-    aliases,
+    mailboxes: s.mailboxes.filter((m) => !esDireccionReservada(m.email)).map(vistaBuzon),
+    aliases: aliases.filter((a) => !esDireccionReservada(a.address)),
     limits: { maxMailboxes: s.plan?.maxMailboxes ?? 0, maxDomains: s.plan?.maxDomains ?? 0, maxAliases: s.plan?.maxAliases ?? 0 },
     usage: {
       mailboxes: s.usage?.mailboxes ?? s.mailboxes.length,
@@ -273,7 +310,7 @@ export async function vistaCorreoCuenta(workspaceId: string, opts: { canManage: 
 
 /** Cliente y resumen FRESCO de la cuenta: la base de toda comprobación de pertenencia. */
 async function contexto(workspaceId: string): Promise<{ clientId: string; summary: MailwaySummary }> {
-  const clientId = await clienteDeCuenta(workspaceId, false);
+  const clientId = await clienteDeCuenta(workspaceId);
   if (!clientId) throw noHabilitado();
   try {
     return { clientId, summary: await getSummary(clientId, { timeoutMs: PORTAL_MAILWAY_TIMEOUT_MS }) };
@@ -282,9 +319,11 @@ async function contexto(workspaceId: string): Promise<{ clientId: string; summar
   }
 }
 
+/** Buzón de la cuenta que el cliente puede tocar; el reservado de Mailway responde `409 mail_reserved`. */
 function buzonDeCuenta(summary: MailwaySummary, mailboxId: string): MailwayMailbox {
   const m = summary.mailboxes.find((x) => x.id === mailboxId);
   if (!m) throw buzonNoEncontrado();
+  if (esDireccionReservada(m.email)) throw direccionReservada();
   return m;
 }
 
@@ -310,6 +349,8 @@ export async function crearBuzon(
   ws: WorkspaceRow,
   input: { domainId: string; localPart: string; displayName?: string; quotaMb?: number },
 ): Promise<{ mailbox: CuentaCorreoBuzon; password: string }> {
+  // Antes de llamar a nadie: Mailway también la rechaza, pero no hace falta preguntarle.
+  if (esDireccionReservada(input.localPart)) throw direccionReservada();
   const { summary } = await contexto(ws.id);
   if (!summary.domains.some((d) => d.id === input.domainId)) throw dominioNoEncontrado();
   const password = generarContrasenaBuzon();
@@ -390,6 +431,7 @@ export async function crearAlias(
   ws: WorkspaceRow,
   input: { domainId: string; localPart: string; destinations: string[] },
 ): Promise<CuentaCorreoAlias> {
+  if (esDireccionReservada(input.localPart)) throw direccionReservada();
   const { summary } = await contexto(ws.id);
   if (!summary.domains.some((d) => d.id === input.domainId)) throw dominioNoEncontrado();
   const res = await llamar(
@@ -412,6 +454,7 @@ export async function eliminarAlias(ws: WorkspaceRow, aliasId: string): Promise<
   const aliases = await llamar(() => aliasesDe(clientId, summary, PORTAL_MAILWAY_TIMEOUT_MS), noDisponible);
   const a = aliases.find((x) => x.id === aliasId);
   if (!a) throw aliasNoEncontrado();
+  if (esDireccionReservada(a.address)) throw direccionReservada();
   await llamar(() => mailwayFetch(`/api/aliases/${enc(a.id)}`, { method: 'DELETE', timeoutMs: WRITE_TIMEOUT_MS }), aliasNoEncontrado);
   olvidarCorreoCuenta(ws.id);
   return { address: a.address };
@@ -447,15 +490,50 @@ interface EntradaAuditMailway {
   actor?: { name?: unknown; email?: unknown } | null;
 }
 
-/** Detalle de una anotación en una línea: solo valores simples (Mailway nunca anota secretos). */
-function detalleEnLinea(detail: unknown): string {
-  if (typeof detail === 'string') return detail.slice(0, 300);
+/**
+ * Campos de una anotación de Mailway que una persona entiende, con su etiqueta
+ * (vacía: el valor se lee solo, como una dirección). Lo demás (ids internos
+ * `mbx_…`, `via: token:…`, `externalRef`, `clientId`…) no se enseña.
+ */
+const CAMPOS_ACTIVIDAD: Record<string, string> = {
+  email: '',
+  address: '',
+  mailbox: '',
+  alias: '',
+  login: 'usuario',
+  domain: 'dominio',
+  newDomain: 'dominio nuevo',
+  destinations: 'destinos',
+  displayName: 'nombre',
+  name: 'nombre',
+  status: 'estado',
+  quotaMb: 'cuota (MB)',
+};
+
+/**
+ * Identificadores internos de Mailway (`mbx_` y 16 hexadecimales: `randomId` de
+ * Mailway) y marcas de token que pueden colarse en un texto libre. Solo
+ * hexadecimales a propósito: `ana_martinez@dominio.es` es una dirección, no un id.
+ */
+const ID_INTERNO = /\b(?:[a-z]{2,6}_[0-9a-f]{12,}\b|token:[^\s,;·]+|skyway:[a-z]+:[A-Za-z0-9_-]+)/g;
+
+/** Detalle de una anotación en una línea, solo con lo legible (Mailway nunca anota secretos). */
+export function detalleEnLinea(detail: unknown): string {
+  if (typeof detail === 'string') return detail.replace(ID_INTERNO, '').replace(/\s{2,}/g, ' ').trim().slice(0, 300);
   if (!detail || typeof detail !== 'object') return '';
-  return Object.entries(detail as Record<string, unknown>)
-    .filter(([, v]) => typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean')
-    .map(([k, v]) => `${k}: ${String(v)}`)
-    .join(' · ')
-    .slice(0, 300);
+  const partes: string[] = [];
+  for (const [k, v] of Object.entries(detail as Record<string, unknown>)) {
+    if (!(k in CAMPOS_ACTIVIDAD)) continue;
+    const valor = Array.isArray(v)
+      ? v.filter((x): x is string => typeof x === 'string').join(', ')
+      : typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean'
+        ? String(v)
+        : '';
+    const limpio = valor.replace(ID_INTERNO, '').trim();
+    if (!limpio) continue;
+    partes.push(CAMPOS_ACTIVIDAD[k] ? `${CAMPOS_ACTIVIDAD[k]}: ${limpio}` : limpio);
+  }
+  return partes.join(' · ').slice(0, 300);
 }
 
 /** Actividad del cliente de correo de la cuenta en Mailway (solo administración). */
@@ -463,7 +541,7 @@ export async function actividadCorreoCuenta(
   ws: WorkspaceRow,
   limit: number,
 ): Promise<{ id: string; ts: number; action: string; actor: string | null; detail: string }[]> {
-  const clientId = await clienteDeCuenta(ws.id, false);
+  const clientId = await clienteDeCuenta(ws.id);
   if (!clientId) throw noHabilitado();
   const res = await llamar(
     () =>

@@ -250,6 +250,12 @@ export function updateServer(
       if (negocioGet('SELECT 1 AS x FROM servers WHERE kind = ? AND base_url = ? AND id != ?', row.kind, baseUrl, row.id)) {
         throw new ServerError(409, 'server_exists', 'Ya hay un servidor registrado con esa dirección.');
       }
+      // El token guardado se envía en cada sondeo a `base_url`: llevar el
+      // servidor a otro origen sin cambiar el token se lo entregaría a quien
+      // controle la dirección nueva. Por eso, a otro origen, token nuevo.
+      if (row.token_enc && patch.token === undefined && new URL(baseUrl).origin !== new URL(row.base_url).origin) {
+        throw new ServerError(400, 'token_required', 'Para cambiar la dirección, introduce también el token del servidor en la dirección nueva.');
+      }
       sets.push('base_url = ?');
       params.push(baseUrl);
       conexion = true;

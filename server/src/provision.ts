@@ -375,14 +375,22 @@ function markDone(job: ProvisionJobRow, pl: JobPayload, outcome: LocalOutcome): 
     t,
     job.id,
   );
-  quoteEvent(job.quote_id, `${pl.label}: activado (${outcome.summary}).`);
+  quoteEvent(job.quote_id, `${pl.label}: activado (${motivoEnFrase(outcome.summary)}).`);
   auditSystem('provision_done', `${pl.label} · ${outcome.summary}`, { type: 'workspace', id: job.workspace_id });
+}
+
+/**
+ * Motivo para meterlo entre paréntesis dentro de una frase: sin el punto final
+ * que ya traen los mensajes de error, o la frase acaba en «….).».
+ */
+export function motivoEnFrase(motivo: string): string {
+  return motivo.trim().replace(/[.\s]+$/, '');
 }
 
 function markFailed(job: ProvisionJobRow, pl: JobPayload, message: string): void {
   const t = Date.now();
   negocioRun("UPDATE provision_jobs SET status = 'failed', last_error = ?, next_attempt_at = NULL, updated_at = ? WHERE id = ?", message.slice(0, 1000), t, job.id);
-  quoteEvent(job.quote_id, `${pl.label}: no se ha podido activar (${message}).`);
+  quoteEvent(job.quote_id, `${pl.label}: no se ha podido activar (${motivoEnFrase(message)}).`);
   auditSystem('provision_failed', `${pl.label} · ${message}`.slice(0, 1000), { type: 'workspace', id: job.workspace_id });
   const ws = getWorkspace(job.workspace_id);
   void notifyAdmin({
@@ -489,7 +497,7 @@ async function runMailJob(jobId: string, now: number): Promise<void> {
     if (f.retry && intento < MAIL_MAX_ATTEMPTS) {
       const espera = MAIL_BACKOFF_MS[Math.min(intento - 1, MAIL_BACKOFF_MS.length - 1)];
       negocioRun('UPDATE provision_jobs SET last_error = ?, next_attempt_at = ?, updated_at = ? WHERE id = ?', f.message.slice(0, 1000), now + espera, Date.now(), job.id);
-      if (intento === 1) quoteEvent(job.quote_id, `${pl.label}: no se ha podido activar todavía (${f.message}). Se reintentará.`);
+      if (intento === 1) quoteEvent(job.quote_id, `${pl.label}: no se ha podido activar todavía (${motivoEnFrase(f.message)}). Se reintentará.`);
     } else {
       markFailed(job, pl, f.message);
     }
