@@ -1,0 +1,174 @@
+# Unificación bajo Nubimio: dominios, marca y puesta en marcha
+
+Guía de operación para dejar las tres piezas bajo `nubimio.com`. La marca de los
+paneles ya va en el código (no hay nada que configurar); lo que sigue son los
+pasos que se hacen una vez en el servidor y en los paneles.
+
+Si esta guía y el código discrepan, gana el código.
+
+## 1. Qué queda en cada nombre
+
+| Nombre | Qué es | Quién lo usa |
+|---|---|---|
+| `nubimio.com` | Web pública y Área de clientes (`/clientes`) | Clientes |
+| `skyway.nubimio.com` | Panel de Skyway: clientes, presupuestos, facturas, despliegues, IA | Nubimio y los clientes con acceso al panel |
+| `mailway.nubimio.com` | Panel de Mailway: dominios, buzones, alias y «Mi buzón» | Nubimio y los clientes de correo |
+| `webmail.nubimio.com` | Webmail general, con la marca Nubimio | Todo buzón sin webmail propio |
+
+El servidor de correo (`mail.<dominio base>`), el MX de los clientes y los
+programas de correo ya configurados no cambian.
+
+## 2. DNS
+
+En la zona de `nubimio.com`, tres registros A hacia la IP del servidor, **sin
+proxy** si la zona está en Cloudflare:
+
+| Tipo | Nombre | Valor |
+|---|---|---|
+| A | `skyway.nubimio.com` | IP del servidor |
+| A | `mailway.nubimio.com` | IP del servidor |
+| A | `webmail.nubimio.com` | IP del servidor |
+
+No borres los registros de los nombres anteriores: son los que mantienen los
+enlaces ya enviados y las redirecciones. Comprueba que resuelven antes de seguir:
+
+```bash
+dig +short A skyway.nubimio.com
+```
+
+```bash
+dig +short A mailway.nubimio.com
+```
+
+```bash
+dig +short A webmail.nubimio.com
+```
+
+## 3. Panel de Skyway en `skyway.nubimio.com`
+
+En el servidor, en la carpeta de Skyway, edita `.env`:
+
+```bash
+SKYWAY_DOMAIN=skyway.nubimio.com
+SKYWAY_DOMAIN_EXTRA=<nombre anterior del panel>
+```
+
+`SKYWAY_DOMAIN` es un solo nombre. El anterior va en `SKYWAY_DOMAIN_EXTRA`
+(lista separada por comas) para que siga respondiendo con su certificado
+(`paneldomain.ts`). Aplica el cambio:
+
+```bash
+docker compose up -d
+```
+
+Comprueba:
+
+```bash
+curl -sSI https://skyway.nubimio.com/ | head -n 1
+```
+
+Qué arrastra el cambio:
+
+- **Enlaces que envía Skyway** (crear o cambiar contraseña, saltos de un solo uso
+  desde el Área de clientes): salen de `https://SKYWAY_DOMAIN`, así que pasan
+  solos al nombre nuevo. Los ya enviados siguen valiendo mientras el anterior
+  esté en `SKYWAY_DOMAIN_EXTRA`.
+- **GitHub**: Ajustes → GitHub muestra la dirección que tiene GitHub para los
+  avisos de push y la actualiza con un botón. Hazlo después del cambio.
+- **Llaves de acceso (passkeys)**: cada una queda ligada al nombre en el que se
+  registró. Las anteriores sirven en el nombre anterior mientras responda; en el
+  nuevo, accede una vez con contraseña y registra una llave nueva.
+- **Claves de IA de los clientes** (`skai_…`): la pasarela se sirve en el mismo
+  nombre del panel (`https://skyway.nubimio.com/gw`, `/gw/v1beta/openai` y
+  `/gw/anthropic`). Las aplicaciones que ya apunten al nombre anterior siguen
+  funcionando mientras esté en `SKYWAY_DOMAIN_EXTRA`; el Área de clientes
+  enseña ya la dirección nueva.
+- **Web de Nubimio**: si su variable `SKYWAY_URL` lleva el nombre anterior,
+  cámbiala a `https://skyway.nubimio.com` en el servicio de la web y vuelve a
+  desplegarla.
+- **Stripe** (cuando se active): la dirección del webhook se da de alta ya con
+  el nombre nuevo.
+
+Para retirar el nombre anterior, quítalo de `SKYWAY_DOMAIN_EXTRA`, repite
+`docker compose up -d` y borra su registro A. Antes, confirma que ninguna
+aplicación de un cliente lo usa para la IA.
+
+## 4. Panel de Mailway y webmail
+
+El detalle, las comprobaciones y la vuelta atrás están en la guía de Mailway
+(`docs/DESPLIEGUE-SKYWAY.md` §8.5, «Paneles en mailway.nubimio.com y
+webmail.nubimio.com»). En resumen, en el servidor y en la carpeta de Mailway:
+
+```bash
+git pull
+```
+
+```bash
+sudo MAILWAY_WEBMAIL_HOST=webmail.nubimio.com MAILWAY_PANEL_HOST=mailway.nubimio.com MAILWAY_MARCA=Nubimio MAILWAY_CAMBIAR_NOMBRES=1 bash deploy/instalar.sh --actualizar
+```
+
+```bash
+sudo bash deploy/instalar.sh --comprobar
+```
+
+Después, en `https://mailway.nubimio.com`: Ajustes → Identidad del servidor →
+«Nombre del servicio» = `Nubimio`.
+
+- El webmail anterior redirige al nuevo; el panel anterior sigue respondiendo
+  mientras su dominio siga en el servicio del panel en Skyway.
+- `webmail.nubimio.com` es el webmail general: lo usa todo buzón cuyo cliente no
+  tenga un webmail con su propio dominio. Los webmails de marca de los clientes
+  no cambian.
+- El instalador vuelve a emparejar Mailway con Skyway con las direcciones
+  nuevas. Compruébalo en Skyway: Ajustes → Mailway.
+
+## 5. Correo a los clientes a través de Mailway
+
+Skyway envía sus correos (presupuestos, facturas, accesos, avisos) por Mailway,
+con un buzón de Nubimio como remitente.
+
+1. En Mailway, Nubimio tiene que existir como cliente, con su dominio
+   comprobado y un buzón para enviar.
+2. En Skyway: Ajustes → «Correo a clientes» (`/settings#correo`) → «Conectar
+   Mailway», elige ese cliente y ese buzón. Skyway crea su propia clave de envío
+   y la guarda cifrada; no se vuelve a mostrar.
+3. Pulsa «Enviar correo de prueba».
+4. Opcional: activa «Si Mailway falla, enviar por SMTP» si hay un SMTP de
+   respaldo configurado.
+
+Cada envío queda en «Últimos envíos» y en la actividad de la cuenta del cliente.
+
+## 6. Lanzar clientes y autoservicio
+
+- **Catálogo** (`/catalog`): en cada producto, «Al contratarlo» decide qué se
+  activa cuando el cliente acepta el presupuesto: nada, un plan de alojamiento,
+  más recursos, correo o IA con su tope mensual. «Ofrecer en el Área de
+  clientes» lo enseña al cliente para que pida ampliaciones.
+- **Lanzar cliente** (`/launch`): cliente nuevo o existente, lo que ya tiene, lo
+  que necesita y el total, con tres salidas: guardar borrador, enviar el
+  presupuesto o activar ya.
+- **Área de clientes** (`/client-area`): los interruptores de autoservicio
+  deciden si el cliente crea sus claves de IA, gestiona sus buzones y su equipo;
+  «Preparar el presupuesto solo…» decide si una ampliación pedida por el cliente
+  le llega ya como presupuesto.
+- **Red** (`/network`): registro de servidores y su estado. El reparto entre
+  varios servidores está en [MULTISERVIDOR.md](MULTISERVIDOR.md).
+
+## 7. Lista de comprobación
+
+- [ ] Los tres nombres resuelven y responden con certificado válido.
+- [ ] Se accede al panel de Skyway en `skyway.nubimio.com` y a Mailway en
+      `mailway.nubimio.com`; los nombres anteriores siguen respondiendo.
+- [ ] `webmail.nubimio.com` muestra la marca Nubimio; el webmail anterior
+      redirige.
+- [ ] Ajustes → Mailway (Skyway) sigue conectado.
+- [ ] El correo de prueba de «Correo a clientes» llega y sale por Mailway.
+- [ ] El Área de clientes de `nubimio.com` abre una cuenta y enseña servicios,
+      correo, IA y actividad.
+- [ ] Ajustes → GitHub tiene la dirección nueva.
+
+## 8. Volver atrás
+
+- **Skyway**: deja en `SKYWAY_DOMAIN` el nombre anterior, pon
+  `skyway.nubimio.com` en `SKYWAY_DOMAIN_EXTRA` y repite `docker compose up -d`.
+- **Mailway**: la orden de «Volver atrás» de su guía (§8.5).
