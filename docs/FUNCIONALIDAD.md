@@ -3017,7 +3017,7 @@ otra persona y claves de IA) para quien no es administrador.
   alta de buzón (la contraseña la genera Skyway y se devuelve una vez),
   contraseña nueva, suspender, activar, enlace de configuración (una URL con
   caducidad que da Mailway), baja de buzón (hay que escribir la dirección entera en
-  `confirm`) y alta y baja de alias (hasta 20 destinos). La vista se cachea 60 s y
+  `confirm`) y alta y baja de alias (hasta 20 destinos). La vista se cachea 15 s y
   se olvida tras cada escritura; con el cliente suspendido en Mailway, `canManage`
   es falso. Un buzón de otra cuenta responde 404. Activar el correo de una cuenta
   (`POST /api/workspaces/:id/mail/enable`) y ver su actividad en Mailway son solo de

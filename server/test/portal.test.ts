@@ -477,10 +477,19 @@ describe('correo (Mailway) desde el portal', () => {
     expect(r.json).toEqual({ enabled: false });
   });
 
-  it('caché de 60 s: la segunda consulta no sale a Mailway', async () => {
+  it('caché de 15 s: la segunda consulta no sale a Mailway y, pasado el plazo, sí', async () => {
     const antes = llamadas.length;
     await call('GET', `/api/portal/accounts/${wsA.id}/mail`, como(ownerA));
     expect(llamadas.length).toBe(antes);
+    // Lo que se cambia en el panel de correo se ve en el Área a los 15 s, no al minuto.
+    const ahora = Date.now();
+    const reloj = vi.spyOn(Date, 'now').mockReturnValue(ahora + 16_000);
+    try {
+      await call('GET', `/api/portal/accounts/${wsA.id}/mail`, como(ownerA));
+      expect(llamadas.length).toBeGreaterThan(antes);
+    } finally {
+      reloj.mockRestore();
+    }
   });
 
   it('el salto al correo devuelve la URL de Mailway', async () => {

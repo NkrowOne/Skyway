@@ -34,7 +34,9 @@ import {
 import { workspaceClientName } from './mailwaycuentas';
 import { WorkspaceRow } from './types';
 
-const CACHE_MS = 60_000;
+// 15 s: basta para que recargar la página no pregunte dos veces a Mailway, y lo que se
+// cambia en el panel de correo (un dominio, un buzón) se ve en el Área casi al momento.
+const CACHE_MS = 15_000;
 const CACHE_MAX = 1000;
 /** Plazo de las escrituras: crear un buzón en el motor tarda más que leer. */
 const WRITE_TIMEOUT_MS = 15_000;
@@ -275,7 +277,7 @@ export function olvidarCorreoCuenta(workspaceId?: string): void {
 }
 
 /**
- * Correo de la cuenta, con caché de 60 s. Lanza `CuentaCorreoError` (502) si
+ * Correo de la cuenta, con caché de 15 s. Lanza `CuentaCorreoError` (502) si
  * Mailway no responde al leer el resumen; los alias son informativos y, si su
  * lista falla, se devuelven vacíos.
  */
