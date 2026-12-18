@@ -499,9 +499,11 @@ describe('correo (Mailway) desde el portal', () => {
     expect(o.status).toBe(200);
     expect(o.json.links.mail).toBe(false);
     resetPortalMailCache();
+    // Mailway caído no es «correo no contratado»: el detalle del correo responde
+    // 502 `mail_unavailable` (el resumen de arriba sigue funcionando).
     const m = await call('GET', `/api/portal/accounts/${wsA.id}/mail`, como(ownerA));
-    expect(m.status).toBe(200);
-    expect(m.json).toEqual({ enabled: false });
+    expect(m.status).toBe(502);
+    expect(m.json.code).toBe('mail_unavailable');
     modo = 'ok';
   });
 });

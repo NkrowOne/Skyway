@@ -287,7 +287,7 @@ function Autoservicio({ q }: { q: UseQueryResult<PortalSettings> }) {
     <section id="autoservicio" className="card scroll-mt-20">
       <div className="border-b border-line px-4 py-3">
         <h2 className="text-base font-semibold">Lo que el cliente puede hacer por su cuenta</h2>
-        <p className="mt-0.5 text-xs text-subtle">Cada cambio se guarda al momento. Si lo desactivas, el cliente lo sigue viendo, pero solo lo gestionas tú.</p>
+        <p className="mt-0.5 text-xs text-subtle">Cada cambio se guarda al momento y se aplica en el Área de clientes y en el panel. Si lo desactivas, el cliente lo sigue viendo, pero solo lo gestionas tú.</p>
       </div>
       {q.isError ? (
         <ErrorState compact title="No se han podido cargar los ajustes" error={q.error} onRetry={() => q.refetch()} retrying={q.isFetching} />

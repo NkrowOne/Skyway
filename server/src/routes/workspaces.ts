@@ -1,5 +1,5 @@
-import { FastifyInstance } from 'fastify';
-import { esAvisoInterno } from '../brandmail';
+import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { esAvisoInterno, getPortalSettings } from '../brandmail';
 import { z } from 'zod';
 import { assertWorkspaceAccess, currentUser, requireAdmin, requireAuth, requireManager, requireSession } from '../auth';
 import { audit, auditSystem } from '../audit';
@@ -41,7 +41,7 @@ import { grantedModules, workspaceQuotaSummary, workspacePlan } from '../quota';
 import { DEFAULT_COUNTRY, normalizeCountry } from '../countries';
 import { MODULES, sanitizeModules } from '../modules';
 import { PasswordLinkError, sendPasswordLink } from '../passwordlinks';
-import { rateLimit } from '../ratelimit';
+import { dentroDelLimite, limiteAltasEquipoDia, limiteAltasEquipoHora, rateLimit } from '../ratelimit';
 import { UserRow, WorkspaceRow } from '../types';
 import { hashPasswordAsync } from '../util';
 
@@ -111,12 +111,14 @@ function planBlocker(planId: string): string | null {
 
 // --- vistas ---
 /**
- * Vista de la cuenta. `esAdmin` es obligatorio a propósito: las notas internas
- * y la exención de morosidad son del operador y el propietario no debe verlas.
+ * Vista de la cuenta. `esAdmin` es obligatorio a propósito: las notas internas,
+ * la exención de morosidad y el servidor asignado son del operador y el
+ * propietario no debe verlos.
  */
 function publicWorkspace(ws: WorkspaceRow, esAdmin: boolean) {
   const summary = workspaceQuotaSummary(ws);
-  const interno = esAdmin ? { notes: ws.notes, dunning_exempt: ws.dunning_exempt ?? 0 } : {};
+  // El servidor que la aloja también es del operador: el propietario no lo necesita.
+  const interno = esAdmin ? { notes: ws.notes, dunning_exempt: ws.dunning_exempt ?? 0, server_id: ws.server_id ?? null } : {};
   return {
     id: ws.id,
     name: ws.name,
@@ -155,13 +157,31 @@ function publicMember(u: UserRow) {
   };
 }
 
-/** Enlaces de contraseña por persona: acota un bucle que inunde su buzón. */
+/**
+ * Enlaces de contraseña por persona: acota un bucle que inunde su buzón. Se
+ * cuenta después de comprobar que la persona es de la cuenta y con la cuenta
+ * en la clave, para que nadie agote el cupo de otra persona.
+ */
 const limiteEnlacesPersona = rateLimit({
   max: 5,
   windowMs: 60 * 60_000,
-  key: (req) => `pwl-panel:${(req.params as { userId?: string }).userId ?? ''}`,
+  key: (req) => {
+    const p = req.params as { id?: string; userId?: string };
+    return `pwl-panel:${p.id ?? ''}:${p.userId ?? ''}`;
+  },
   code: 'rate_limited',
 });
+
+/**
+ * El autoservicio del equipo (Ajustes → Área de clientes) rige también el panel
+ * para quien no es administrador: apagarlo en el Área de clientes y dejar la
+ * misma puerta abierta en el panel no lo apagaba. La administración no cambia.
+ */
+function autoservicioEquipo(req: FastifyRequest, reply: FastifyReply): boolean {
+  if (currentUser(req)!.role === 'admin' || getPortalSettings().selfService.team) return true;
+  reply.code(403).send({ error: 'La gestión de las personas con acceso está desactivada. Solicítala a la administración.', code: 'self_service_disabled' });
+  return false;
+}
 
 export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('preHandler', requireAuth);
@@ -427,7 +447,10 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     const ws = getWorkspace(id);
     if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
     if (!assertWorkspaceAccess(req, reply, id)) return reply;
+    if (!autoservicioEquipo(req, reply)) return reply;
     const body = memberSchema.parse(req.body);
+    // Mismo tope de altas por cuenta que en el Área de clientes; la administración no lo tiene.
+    if (currentUser(req)!.role !== 'admin' && !(await dentroDelLimite(req, reply, limiteAltasEquipoHora, limiteAltasEquipoDia))) return reply;
     const email = body.email.toLowerCase();
     if (getUserByEmail(email)) return reply.code(409).send({ error: 'Ya existe un usuario con ese email' });
 
@@ -457,6 +480,7 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     const ws = getWorkspace(id);
     if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
     if (!assertWorkspaceAccess(req, reply, id)) return reply;
+    if (!autoservicioEquipo(req, reply)) return reply;
     const target = getUser(userId);
     // Un miembro/propietario solo se gestiona dentro de SU propio workspace.
     if (!target || target.workspace_id !== id || target.role === 'admin') {
@@ -511,6 +535,7 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     const ws = getWorkspace(id);
     if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
     if (!assertWorkspaceAccess(req, reply, id)) return reply;
+    if (!autoservicioEquipo(req, reply)) return reply;
     const target = getUser(userId);
     if (!target || target.workspace_id !== id || target.role === 'admin') {
       return reply.code(404).send({ error: 'Usuario no encontrado en este workspace' });
@@ -530,7 +555,7 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
   // de un miembro sin que este lo sepa).
   app.post(
     '/api/workspaces/:id/members/:userId/password-link',
-    { preHandler: [requireManager, limiteEnlacesPersona] },
+    { preHandler: requireManager },
     async (req, reply) => {
       const { id, userId } = req.params as { id: string; userId: string };
       const ws = getWorkspace(id);
@@ -544,6 +569,9 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
       if (me.role !== 'admin' && target.role === 'owner' && target.id !== me.id) {
         return reply.code(403).send({ error: 'Solo un administrador puede gestionar a otro propietario.', code: 'forbidden' });
       }
+      // Para uno mismo, siempre (como en el Área de clientes); para otra persona, con el autoservicio del equipo.
+      if (target.id !== me.id && !autoservicioEquipo(req, reply)) return reply;
+      if (!(await dentroDelLimite(req, reply, limiteEnlacesPersona))) return reply;
       try {
         const r = await sendPasswordLink(target, 'reset', me.id);
         audit(req, 'password_link_sent', { type: 'user', id: target.id, detail: `${target.email}${r.sent ? '' : ' (no enviado)'}` });

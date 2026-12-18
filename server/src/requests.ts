@@ -178,8 +178,25 @@ export function countNewRequests(): number {
 }
 
 /**
+ * Solicitud ya registrada con ese `externalId` en la MISMA cuenta (o, sin cuenta,
+ * del formulario público). El identificador es único en toda la tabla, pero la
+ * idempotencia se resuelve por (identificador, cuenta): si lo tiene otra cuenta
+ * (o el formulario), `409 conflict` sin ningún dato suyo; antes se devolvía la
+ * solicitud ajena y, en una ampliación, su presupuesto.
+ */
+function previaDe(externalId: string, workspaceId: string | null): string | null {
+  const previa = negocioGet<{ id: string; workspace_id: string | null }>('SELECT id, workspace_id FROM requests WHERE external_id = ?', externalId);
+  if (!previa) return null;
+  if ((previa.workspace_id ?? null) !== workspaceId) {
+    throw new QuoteError(409, 'conflict', 'Ese identificador ya se ha usado en otra solicitud. Genera uno nuevo.');
+  }
+  return previa.id;
+}
+
+/**
  * Crea una solicitud. Idempotente por `externalId`: la segunda vez devuelve la
- * misma con `created: false` y no avisa a nadie. Lanza `QuoteError` 400
+ * misma con `created: false` y no avisa a nadie (solo dentro de la misma cuenta:
+ * si el identificador es de otra, `409 conflict`). Lanza `QuoteError` 400
  * (`validation`, con `errors` por campo) si algo no cabe.
  */
 export function createRequest(input: {
@@ -223,8 +240,8 @@ export function createRequest(input: {
   if (Object.keys(errors).length > 0) throw new QuoteError(400, 'validation', 'Revisa los datos de la solicitud.', errors);
 
   if (externalId) {
-    const previa = negocioGet<{ id: string }>('SELECT id FROM requests WHERE external_id = ?', externalId);
-    if (previa) return { id: previa.id, created: false };
+    const previa = previaDe(externalId, workspaceId);
+    if (previa) return { id: previa, created: false };
   }
   const id = newId('req');
   const t = Date.now();
@@ -250,8 +267,8 @@ export function createRequest(input: {
     );
   } catch (err) {
     // Dos entregas simultáneas del mismo `externalId`: gana la primera.
-    const previa = externalId ? negocioGet<{ id: string }>('SELECT id FROM requests WHERE external_id = ?', externalId) : undefined;
-    if (previa) return { id: previa.id, created: false };
+    const previa = externalId ? previaDe(externalId, workspaceId) : null;
+    if (previa) return { id: previa, created: false };
     throw err;
   }
   avisarSolicitudNueva(id);

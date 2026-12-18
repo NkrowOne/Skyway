@@ -284,6 +284,11 @@ describe('presupuesto: instantánea y activación', () => {
     expect(listWorkspaceAlerts(wsB.id).some((a) => a.type === 'quote_provision_failed')).toBe(true);
     expect(listAudit({ action: 'provision_failed' }).length).toBeGreaterThan(0);
     expect(getQuote(qq.id)!.provision_notified_at).toBeNull();
+    // El motivo va entre paréntesis sin su punto final: nunca «….).».
+    const eventos = negocioAll<{ message: string }>("SELECT message FROM quote_events WHERE quote_id = ? AND type = 'provision'", qq.id).map((e) => e.message);
+    expect(eventos.some((m) => m.includes('todavía ('))).toBe(true);
+    expect(eventos.some((m) => m.includes('no se ha podido activar ('))).toBe(true);
+    expect(eventos.filter((m) => /\.\)/.test(m))).toEqual([]);
 
     const lista = await call('GET', `/api/provision/jobs?workspaceId=${wsB.id}&status=failed`, admin);
     expect(lista.status).toBe(200);

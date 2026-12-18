@@ -19,6 +19,7 @@ import { accountBudgetCents, accountSpendCentsCycle, getAiAccountDefaults, getAn
 import { canSendMail, portalPublicUrl } from '../brandmail';
 import { ClientAccountError } from '../clientaccounts';
 import { getBillingProfile } from '../company';
+import { esDireccionReservada } from '../cuentacorreo';
 import {
   countLiveWorkspaceApiKeys,
   getPlan,
@@ -156,7 +157,10 @@ export function customerFromWorkspace(ws: WorkspaceRow, email?: string): Pick<Qu
 
 type ServicesMail = { configured: boolean; clientId: string | null; plan: string | null; mailboxes: number; maxMailboxes: number; domains: number; error?: string };
 
-async function servicesMail(ws: WorkspaceRow): Promise<ServicesMail> {
+/** Lo que ve un propietario si el correo falla: el detalle de Mailway puede llevar su dirección interna. */
+const MAIL_NO_RESPONDE = 'El correo no responde ahora mismo.';
+
+async function servicesMail(ws: WorkspaceRow, isAdmin: boolean): Promise<ServicesMail> {
   const vacio: ServicesMail = { configured: mailwayConfigured(), clientId: null, plan: null, mailboxes: 0, maxMailboxes: 0, domains: 0 };
   if (!vacio.configured) return vacio;
   try {
@@ -167,11 +171,13 @@ async function servicesMail(ws: WorkspaceRow): Promise<ServicesMail> {
       configured: true,
       clientId: client.id,
       plan: s.plan?.name ?? null,
-      mailboxes: s.mailboxes.length,
+      mailboxes: s.mailboxes.filter((m) => !esDireccionReservada(m.email)).length,
       maxMailboxes: s.plan?.maxMailboxes ?? 0,
       domains: s.domains.length,
     };
   } catch (err) {
+    // Solo la administración ve el detalle (un plazo agotado incluye la dirección interna de Mailway).
+    if (!isAdmin) return { ...vacio, error: MAIL_NO_RESPONDE };
     return { ...vacio, error: err instanceof MailwayError ? err.message : 'No se ha podido consultar el correo.' };
   }
 }
@@ -205,7 +211,7 @@ export async function workspaceServices(ws: WorkspaceRow, isAdmin: boolean) {
     subscriptions,
     mrrCents: mrr,
     currency: accountCurrency(ws),
-    mail: await servicesMail(ws),
+    mail: await servicesMail(ws, isAdmin),
     ai: {
       enabled: !!ws.ai_enabled,
       budgetCentsMonth: accountBudgetCents(ws),

@@ -81,6 +81,15 @@ function overdueBalance(invoices: InvoiceRow[], workspaceId: string, termsDays: 
 }
 
 /**
+ * Saldo vencido neto de una cuenta ahora mismo, en céntimos (0 o negativo: no
+ * debe nada). Es el mismo cálculo que decide la morosidad, para que nadie más
+ * tenga que reinventar qué es «estar al corriente».
+ */
+export function workspaceOverdueCents(workspaceId: string, nowMs = Date.now()): number {
+  return overdueBalance(listUnpaidIssuedInvoices(), workspaceId, paymentTermsDays(), nowMs).saldo;
+}
+
+/**
  * Reactiva una cuenta cortada por impago SOLO si ya no tiene saldo vencido.
  * Idempotente; el webhook de pago siempre gana la carrera pago-vs-corte.
  * Las claves REVOCADAS (cancelación) no vuelven: eso es terminal.

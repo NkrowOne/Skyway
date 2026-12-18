@@ -178,7 +178,7 @@ aplazada, fallida o cancelada, con el sistema como autor).
 | `onAccept` | `draft` | Factura al aceptar: `draft` (borrador), `issue` (emitida) o `none`. |
 | `reminderDays` | 3 | Días antes de caducar en que se manda un único recordatorio (0 = nunca). |
 | `notifyEmail` | correo del perfil | Dónde llegan los avisos a la administración. |
-| `autoQuoteUpgrades` | `false` | Una ampliación pedida desde el Área de clientes crea y envía sola el presupuesto (ver «Ampliaciones»). |
+| `autoQuoteUpgrades` | `false` | Una ampliación prudente pedida desde el Área de clientes crea y envía sola el presupuesto (ver «Ampliaciones»): cuenta activa y al corriente, `ai`, `mail` y `hosting_plan` con una unidad por tipo, el resto con 10 por producto como mucho, y no más de 3 automáticos por cuenta en 24 horas. Si no, queda la solicitud (`meta.autoQuoteSkipped` con el motivo) para la administración. |
 
 La marca, la URL pública y el correo de soporte son los ajustes del Área de
 clientes (`portal`).
@@ -186,7 +186,8 @@ clientes (`portal`).
 ## Solicitudes
 
 `createRequest` (lo usa la API del portal) es idempotente por `externalId`
-(8–80 caracteres `[A-Za-z0-9._:-]`). Límites: textos acotados (mensaje, 5000
+(8–80 caracteres `[A-Za-z0-9._:-]`) dentro de la misma cuenta; un identificador
+ya usado por otra cuenta responde `409 conflict` sin datos. Límites: textos acotados (mensaje, 5000
 caracteres), `meta` con 30 claves como mucho, valores de 500 caracteres y
 listas de 20; lo que no cabe se rechaza con `validation`.
 Una solicitud de ampliación del Área de clientes lleva en `meta.items` una lista de

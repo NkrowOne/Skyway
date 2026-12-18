@@ -135,6 +135,27 @@ describe('altas y datos', () => {
     await call('PATCH', `/api/servers/${remotoId}`, sesion, { token: TOKEN });
     expect((await call('POST', '/api/servers', sesion, { name: 'Dup', kind: 'skyway', baseUrl: base, token: TOKEN })).json.code).toBe('server_exists');
   });
+
+  it('llevar el servidor a otro origen exige el token en el mismo cambio; el guardado no viaja a la dirección nueva', async () => {
+    const antes = negocioGet<ServerRow>('SELECT * FROM servers WHERE id = ?', remotoId)!;
+    const sinToken = await call('PATCH', `/api/servers/${remotoId}`, sesion, { baseUrl: 'https://atacante.test', notes: 'cambiada' });
+    expect(sinToken.status).toBe(400);
+    expect(sinToken.json.code).toBe('token_required');
+    // No cambia nada: ni la dirección ni el resto del cambio.
+    const igual = negocioGet<ServerRow>('SELECT * FROM servers WHERE id = ?', remotoId)!;
+    expect(igual.base_url).toBe(antes.base_url);
+    expect(igual.notes).toBe(antes.notes);
+    expect(igual.token_enc).toBe(antes.token_enc);
+    // Mismo origen (otra ruta): el token sigue yendo al mismo sitio y no hace falta.
+    const ruta = await call('PATCH', `/api/servers/${remotoId}`, sesion, { baseUrl: `${base}/skyway` });
+    expect(ruta.status, ruta.text).toBe(200);
+    // Con el token del servidor nuevo, sí.
+    const conToken = await call('PATCH', `/api/servers/${remotoId}`, sesion, { baseUrl: 'https://nodo-nuevo.test', token: `${TOKEN}nn` });
+    expect(conToken.status, conToken.text).toBe(200);
+    expect(conToken.json.server.baseUrl).toBe('https://nodo-nuevo.test');
+    // Vuelta a la dirección de las pruebas, también con su token.
+    expect((await call('PATCH', `/api/servers/${remotoId}`, sesion, { baseUrl: base, token: TOKEN })).status).toBe(200);
+  });
 });
 
 describe('cuentas y borrado', () => {

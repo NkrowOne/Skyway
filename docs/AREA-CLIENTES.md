@@ -155,7 +155,20 @@ todos activos por defecto); la web lo lee en `features.selfService` del ping y e
 el propio detalle de cada área, y Skyway lo vuelve a comprobar en cada escritura:
 con el área apagada responde `403 self_service_disabled`. Las lecturas no cambian.
 Excepciones: revocar una clave de IA y pedir el enlace de contraseña para uno
-mismo funcionan siempre.
+mismo funcionan siempre. Los interruptores valen también en el panel: un
+propietario que entra en Skyway recibe el mismo `403 self_service_disabled` al
+añadir, cambiar o quitar personas, pedir el enlace de contraseña de otra persona
+o crear claves de IA. La administración no está sujeta.
+
+Altas de personas: como mucho 10 por hora y 30 al día por cuenta, sumando el
+Área de clientes y el panel (`429 rate_limited`). El enlace de contraseña se
+limita por cuenta y persona, después de comprobar que la persona es de la cuenta.
+
+Nota de seguridad: una clave `skp_` robada junto con el id de un propietario
+permite, con el autoservicio activo, crear un miembro o cambiar la contraseña de
+un buzón de esa cuenta; por eso quien apague los saltos de un solo uso
+(`ssoEnabled`) para acotar el alcance de la clave debe apagar también el
+autoservicio.
 
 Reglas de todas estas rutas (las mismas que el resto del portal):
 
@@ -319,8 +332,17 @@ el nombre de la marca); la respuesta no lleva `actor`, `internal` ni enlaces.
 ```
 
 `quote` es `null` si no hay presupuesto todavía (ese caso lo prepara la
-administración) y nunca refleja un borrador. Repetir el mismo `externalId` devuelve
-`created: false` con la misma solicitud. Solo se admiten productos ofrecidos en el
+administración) y nunca refleja un borrador. Aun con `autoQuote` activo, el
+presupuesto solo sale solo si la petición es prudente: la cuenta está activa y al
+corriente (sin deuda vencida ni IA suspendida), los productos de tipo `ai`,
+`mail` y `hosting_plan` van con una unidad por tipo, el resto con 10 unidades por
+producto como mucho, y la cuenta no ha recibido 3 presupuestos automáticos en las
+últimas 24 horas. Si no, la solicitud se guarda igual (`created: true`,
+`quote: null`), con el motivo en `meta.autoQuoteSkipped`, y la revisa la
+administración. Cada línea admite 100 unidades como mucho, y cada cuenta puede
+pedir 10 ampliaciones por hora (`429 rate_limited`). Repetir el mismo `externalId` devuelve
+`created: false` con la misma solicitud; si ese identificador ya lo usó otra
+cuenta, `409 conflict` sin datos. Solo se admiten productos ofrecidos en el
 Área de clientes y en la moneda de la cuenta; si alguno no vale, `400 validation`
 con `errors["items.N.productId"]`, sin guardar nada. El cliente acepta el
 presupuesto por los medios de siempre y, al aceptarse, Skyway activa lo contratado

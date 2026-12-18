@@ -1298,8 +1298,12 @@ huérfanos).
   defecto: `ai` (crear claves de IA), `mail` (buzones y alias) y `team` (personas
   con acceso). Con uno apagado, las escrituras de esa área responden
   `403 self_service_disabled`. Lo aplican las rutas del Área de clientes y, para
-  un propietario, las de correo de la pestaña «Correo» del panel
-  (`/api/workspaces/:id/mail/*`); la administración no está sujeta. No se apagan, a propósito, revocar una clave de
+  quien no es administrador, las del panel: correo de la pestaña «Correo»
+  (`/api/workspaces/:id/mail/*`), personas (`POST`/`PATCH`/`DELETE
+  /api/workspaces/:id/members`, y el enlace de contraseña de otra persona) y
+  creación de claves de IA (`POST /api/workspaces/:id/keys`); la administración
+  no está sujeta. Las altas de personas que no hace la administración se limitan
+  a 10 por hora y 30 al día por cuenta (`429 rate_limited`). No se apagan, a propósito, revocar una clave de
   IA (ante una filtración el cliente siempre puede cortarla) ni pedir un enlace de
   contraseña para uno mismo. Las lecturas siguen disponibles.
 - **El cliente nunca ve costes ni lo interno**: `GET /api/workspaces/:id/ai/usage`
@@ -2998,7 +3002,9 @@ El propietario gestiona sin pasar por la administración lo que se le ha dejado
 existen en el Área de clientes (`/api/portal/accounts/:ws/*`, con la clave `skp_` y
 `X-Portal-User`; detalle y ejemplos en [AREA-CLIENTES.md](AREA-CLIENTES.md)) y, para
 correo, en la pestaña «Correo» de la ficha de la cuenta en el panel
-(`/api/workspaces/:id/mail*`). Ambas llaman a `cuentacorreo.ts`.
+(`/api/workspaces/:id/mail*`). Ambas llaman a `cuentacorreo.ts`. Los
+interruptores se aplican igual en el panel (personas, enlace de contraseña de
+otra persona y claves de IA) para quien no es administrador.
 
 - **IA**: `GET …/ai` da el estado (¿activada?, ¿puede crear?, `reason` si no:
   `disabled`, `not_enabled`, `suspended` o `limit`), claves con su gasto del ciclo,

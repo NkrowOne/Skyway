@@ -17,7 +17,17 @@ const ERRORES: Record<string, string> = {
   server_not_found: 'El servidor ya no existe.',
   server_local: 'Este servidor no se puede eliminar.',
   server_in_use: 'Este servidor aloja cuentas. Muévelas antes a otro servidor y vuelve a intentarlo.',
+  token_required: 'Al cambiar la dirección hay que introducir también el token del servidor nuevo.',
 };
+
+/** Origen de una dirección (esquema, host y puerto); si no es una URL, el texto tal cual. */
+function origen(url: string): string {
+  try {
+    return new URL(url.trim()).origin;
+  } catch {
+    return url.trim();
+  }
+}
 
 const ESTADO: Record<EstadoServidor, { tone: 'ok' | 'err' | 'neutral'; label: string }> = {
   ok: { tone: 'ok', label: 'Correcto' },
@@ -229,7 +239,10 @@ function EditorServidor({ servidor, onClose }: { servidor: Servidor | null; onCl
   const sucio = servidor
     ? name !== servidor.name || baseUrl !== servidor.baseUrl || token !== '' || region !== (servidor.region ?? '') || notes !== (servidor.notes ?? '')
     : name !== '' || baseUrl !== '' || token !== '' || region !== '' || notes !== '';
-  const valido = name.trim() !== '' && baseUrl.trim() !== '' && (servidor !== null || token.trim() !== '');
+  // El token guardado nunca viaja a otra dirección: al cambiarla, se pide el del servidor nuevo.
+  const cambiaDireccion = servidor !== null && servidor.hasToken && origen(baseUrl) !== origen(servidor.baseUrl);
+  const tokenObligatorio = servidor === null || cambiaDireccion;
+  const valido = name.trim() !== '' && baseUrl.trim() !== '' && (!tokenObligatorio || token.trim() !== '');
 
   return (
     <Modal open onClose={onClose} title={servidor ? `Editar ${servidor.name}` : 'Añadir servidor'} dirty={sucio}>
@@ -263,12 +276,21 @@ function EditorServidor({ servidor, onClose }: { servidor: Servidor | null; onCl
         <Field
           label="Token"
           hint={
-            servidor
-              ? 'Déjalo vacío para conservar el actual.'
-              : `Token de ${TIPO[kind]} con acceso de lectura. No se volverá a mostrar.`
+            !servidor
+              ? `Token de ${TIPO[kind]} con acceso de lectura. No se volverá a mostrar.`
+              : cambiaDireccion
+                ? 'Has cambiado la dirección: introduce el token del servidor nuevo. El actual no se envía a otra dirección.'
+                : 'Déjalo vacío para conservar el actual.'
           }
         >
-          <input className="input font-mono text-xs" type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} />
+          <input
+            className="input font-mono text-xs"
+            type="password"
+            autoComplete="off"
+            required={tokenObligatorio}
+            value={token}
+            onChange={(e) => setToken(e.target.value)}
+          />
         </Field>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Región (opcional)">
