@@ -18,6 +18,7 @@ import { startMonitor, stopMonitor } from './monitor';
 import { closeAllSse } from './sse';
 import { startScheduler, stopScheduler } from './scheduler';
 import { startAutoDeploy, stopAutoDeploy } from './autodeploy';
+import { startServerWatch, stopServerWatch } from './servers';
 import { migrarVinculosACuentas } from './mailwaycuentas';
 import { limpiarTemporales } from './sitios';
 
@@ -74,6 +75,7 @@ async function main(): Promise<void> {
   startMonitor({ warn: (msg) => app.log.warn(msg) });
   startScheduler({ warn: (msg) => app.log.warn(msg) });
   startAutoDeploy({ warn: (msg) => app.log.warn(msg) });
+  startServerWatch({ warn: (msg) => app.log.warn(msg) });
   // El correo real de Traefik decide si hay TLS (tls.ts): se lee ya, antes de
   // que el panel o un despliegue lo pregunten.
   void refreshTraefikAcme();
@@ -195,6 +197,7 @@ async function shutdown(app: FastifyInstance, code: number): Promise<void> {
   stopMonitor();
   stopScheduler();
   stopAutoDeploy();
+  stopServerWatch();
   detenerVigilanciaRedes();
   // Los streams SSE no terminan solos: se cierran antes de que `app.close()`
   // se ponga a esperarlos.
