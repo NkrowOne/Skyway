@@ -6,6 +6,7 @@ import { api } from '../api';
 import AislamientoRed from '../components/AislamientoRed';
 import CloudflareSettings from '../components/CloudflareSettings';
 import GithubAppPanel from '../components/GithubAppPanel';
+import CorreoSaliente from '../components/CorreoSaliente';
 import MailwaySettings from '../components/MailwaySettings';
 import OrphanData from '../components/OrphanData';
 import { useGithubReturnNotice } from '../components/useGithubReturn';
@@ -573,6 +574,16 @@ export default function SettingsPage() {
         description="Conexión con el servicio de correo Mailway. Desde cada proyecto se pueden crear dominios de correo y buzones, y conectarlos a los servicios mediante variables SMTP o de API. Esta sección se guarda con su propio botón."
       >
         <MailwaySettings />
+      </SettingsSection>
+
+      <SettingsSection
+        id="correo"
+        icon={<Mail size={15} />}
+        iconClass="text-acc-soft"
+        title="Correo a clientes"
+        description="Por aquí salen los presupuestos, las facturas, las bienvenidas y los avisos a tus clientes. Los cambios se aplican al momento."
+      >
+        <CorreoSaliente />
       </SettingsSection>
 
       {settingsReady && (
