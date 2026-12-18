@@ -305,6 +305,8 @@ export interface Workspace {
     maxMembers: boolean;
     modules: boolean;
   };
+  /** Servidor asignado (`null`: el local). El detalle de la cuenta aún no lo envía. */
+  server_id?: string | null;
 }
 
 export interface WorkspaceProject {

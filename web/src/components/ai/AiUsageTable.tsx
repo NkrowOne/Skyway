@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Chip } from '../ui';
 import { AiUsageSummary, BILLING_MODE_LABEL, PROVIDER_LABEL } from '../../aitypes';
+import type { AiUsoDesglosado } from '../../cuenta';
 import { cx, fmtMoney } from '../../utils';
 
 const NUM = new Intl.NumberFormat('es-ES');
@@ -51,8 +52,10 @@ function marginPct(cost: number, sale: number): string {
  * margen. Filas con flex (no `<table>`) para que en el móvil se apilen sin
  * desplazamiento horizontal.
  */
-export function AiUsageByModel({ data }: { data: AiUsageSummary }) {
+export function AiUsageByModel({ data, showCost = true }: { data: AiUsageSummary | AiUsoDesglosado; showCost?: boolean }) {
   const money = (c: number) => fmtMoney(c, data.currency);
+  // El propietario no recibe el coste del proveedor: sin él, ni coste ni margen.
+  const conCoste = showCost && data.totals.costCents !== undefined;
   if (data.byModel.length === 0) {
     return <p className="px-4 py-8 text-center text-xs text-subtle">No hay consumo de IA en este periodo.</p>;
   }
@@ -61,9 +64,9 @@ export function AiUsageByModel({ data }: { data: AiUsageSummary }) {
       <div className="hidden border-b border-line px-4 py-2 text-micro uppercase tracking-wide text-subtle md:flex">
         <span className="flex-1">Modelo</span>
         <span className="w-24 text-right">Peticiones</span>
-        <span className="w-28 text-right">Coste</span>
-        <span className="w-28 text-right">Venta</span>
-        <span className="w-20 text-right">Margen</span>
+        {conCoste && <span className="w-28 text-right">Coste</span>}
+        <span className="w-28 text-right">{conCoste ? 'Venta' : 'Importe'}</span>
+        {conCoste && <span className="w-20 text-right">Margen</span>}
       </div>
       {data.byModel.map((m, i) => (
         <div key={`${m.provider}:${m.model}:${m.billing}`} className={cx('flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3', i > 0 && 'border-t border-line')}>
@@ -78,17 +81,17 @@ export function AiUsageByModel({ data }: { data: AiUsageSummary }) {
             </p>
           </div>
           <span className="tnum text-sm md:w-24 md:text-right"><span className="text-xs text-subtle md:hidden">Peticiones </span>{NUM.format(m.requests)}</span>
-          <span className="tnum text-sm md:w-28 md:text-right"><span className="text-xs text-subtle md:hidden">Coste </span>{money(m.costCents)}</span>
-          <span className="tnum text-sm font-medium md:w-28 md:text-right"><span className="text-xs font-normal text-subtle md:hidden">Venta </span>{money(m.saleCents)}</span>
-          <span className="tnum text-sm text-ok md:w-20 md:text-right"><span className="text-xs text-subtle md:hidden">Margen </span>{marginPct(m.costCents, m.saleCents)}</span>
+          {conCoste && <span className="tnum text-sm md:w-28 md:text-right"><span className="text-xs text-subtle md:hidden">Coste </span>{money(m.costCents ?? 0)}</span>}
+          <span className="tnum text-sm font-medium md:w-28 md:text-right"><span className="text-xs font-normal text-subtle md:hidden">{conCoste ? 'Venta ' : 'Importe '}</span>{money(m.saleCents)}</span>
+          {conCoste && <span className="tnum text-sm text-ok md:w-20 md:text-right"><span className="text-xs text-subtle md:hidden">Margen </span>{marginPct(m.costCents ?? 0, m.saleCents)}</span>}
         </div>
       ))}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line bg-surface2/40 px-4 py-2.5 text-sm font-medium">
         <span className="flex-1">Total</span>
         <span className="tnum md:w-24 md:text-right">{NUM.format(data.totals.requests)}</span>
-        <span className="tnum md:w-28 md:text-right">{money(data.totals.costCents)}</span>
+        {conCoste && <span className="tnum md:w-28 md:text-right">{money(data.totals.costCents ?? 0)}</span>}
         <span className="tnum md:w-28 md:text-right">{money(data.totals.saleCents)}</span>
-        <span className="tnum text-ok md:w-20 md:text-right">{marginPct(data.totals.costCents, data.totals.saleCents)}</span>
+        {conCoste && <span className="tnum text-ok md:w-20 md:text-right">{marginPct(data.totals.costCents ?? 0, data.totals.saleCents)}</span>}
       </div>
     </div>
   );

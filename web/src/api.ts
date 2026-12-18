@@ -70,7 +70,9 @@ export const api = {
     request<T>(path, { method: 'POST', body: body === undefined ? '{}' : JSON.stringify(body) }),
   put: <T>(path: string, body: unknown) => request<T>(path, { method: 'PUT', body: JSON.stringify(body) }),
   patch: <T>(path: string, body: unknown) => request<T>(path, { method: 'PATCH', body: JSON.stringify(body) }),
-  del: <T>(path: string) => request<T>(path, { method: 'DELETE' }),
+  /** `body`: para los borrados que piden confirmación en el cuerpo (p. ej. `{ confirm }`). */
+  del: <T>(path: string, body?: unknown) =>
+    request<T>(path, body === undefined ? { method: 'DELETE' } : { method: 'DELETE', body: JSON.stringify(body) }),
 };
 
 /** Abre un EventSource contra la API (cookies incluidas por same-origin). */

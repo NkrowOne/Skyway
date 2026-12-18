@@ -4,14 +4,17 @@ import { Sparkles } from 'lucide-react';
 import { api } from '../../api';
 import { Button, ErrorState, Field, Segmented, Skeleton, Toggle, useToast } from '../ui';
 import { AiUsageByModel, DateRangeFields, useDateRange } from './AiUsageTable';
-import { AiBillingMode, AiUsageSummary, BILLING_MODE_LABEL, WorkspaceAiSettings } from '../../aitypes';
+import { AiBillingMode, BILLING_MODE_LABEL, WorkspaceAiSettings } from '../../aitypes';
+import type { AiUsoDesglosado } from '../../cuenta';
+import { AiDesglose } from './AiDesglose';
 import { fmtMoney } from '../../utils';
 
 type ModeChoice = 'global' | AiBillingMode;
 
 /**
  * IA de una cuenta: activación, modo de cobro propio, presupuesto y ritmo de la
- * cuenta (suma de sus claves) y su consumo por modelo. Solo la administración
+ * cuenta (suma de sus claves) y su consumo por modelo, por clave y por día.
+ * El propietario recibe el consumo sin costes (precio de venta). Solo la administración
  * cambia los ajustes; el propietario ve el estado y el consumo.
  */
 export function WorkspaceAiSection({ workspaceId, currency, isAdmin }: { workspaceId: string; currency: string; isAdmin: boolean }) {
@@ -21,7 +24,7 @@ export function WorkspaceAiSection({ workspaceId, currency, isAdmin }: { workspa
   const range = useDateRange();
   const usage = useQuery({
     queryKey: ['ws-ai-usage', workspaceId, range.from, range.to],
-    queryFn: () => api.get<AiUsageSummary>(`/workspaces/${workspaceId}/ai/usage?from=${range.from}&to=${range.to}`),
+    queryFn: () => api.get<AiUsoDesglosado>(`/workspaces/${workspaceId}/ai/usage?from=${range.from}&to=${range.to}`),
   });
   const [mode, setMode] = useState<ModeChoice>('global');
   const [budget, setBudget] = useState('');
@@ -138,9 +141,11 @@ export function WorkspaceAiSection({ workspaceId, currency, isAdmin }: { workspa
             ) : usage.isError || !usage.data ? (
               <ErrorState compact title="No se ha podido cargar el consumo" error={usage.error} onRetry={() => usage.refetch()} retrying={usage.isFetching} />
             ) : (
-              <AiUsageByModel data={usage.data} />
+              <AiUsageByModel data={usage.data} showCost={isAdmin} />
             )}
           </div>
+
+          {usage.data && !usage.isError && <AiDesglose data={usage.data} from={range.from} to={range.to} showCost={isAdmin} />}
         </div>
       )}
     </section>
