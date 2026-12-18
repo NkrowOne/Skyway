@@ -45,6 +45,7 @@ import {
 import { renderInvoicePdf } from './invoicepdf';
 import { LineDraft, applyAccountDiscount, computeTotals, cuota, issueInvoice, legalMention, markIssuedInvoicePaid, roundCents, sendInvoiceEmail } from './routes/billing';
 import { getBillingAutomation } from './billingsettings';
+import { alCobrarFactura } from './pagos';
 import { Provision, describeProvision, enqueueProvisionJobsTx, parseProvision, provisionAfterCommit, provisioningLines, runProvisionJobs } from './provision';
 import { InvoiceLine, InvoiceRow, WorkspaceRow } from './types';
 import { id as newId, safeParse } from './util';
@@ -57,7 +58,15 @@ const DAY_MS = 86_400_000;
 
 export type QuoteStatus = 'draft' | 'sent' | 'changes_requested' | 'accepted' | 'rejected' | 'expired' | 'cancelled';
 export type QuotePeriod = 'once' | 'monthly' | 'yearly';
-export type RecurringStart = 'on_accept' | 'manual';
+/**
+ * Cuándo empiezan las cuotas y se activan los servicios de un presupuesto:
+ * - `on_payment`: al registrar el cobro del pago al aceptar (lo normal). Si no
+ *   hay nada que cobrar al aceptar, no hay a qué esperar y empiezan al aceptar.
+ * - `on_accept`: al aceptar, antes de cobrar.
+ * - `manual`: cuando la administración los inicie desde la ficha.
+ */
+export type RecurringStart = 'on_accept' | 'on_payment' | 'manual';
+export const RECURRING_STARTS: readonly RecurringStart[] = ['on_payment', 'on_accept', 'manual'];
 
 export interface QuoteLine {
   id: string;
@@ -150,6 +159,9 @@ export interface QuoteRow {
   cancelled_at: number | null;
   paid_at: number | null;
   transfer_notified_at: number | null;
+  /** Recordatorios de pago ya enviados al cliente (0–2) y cuándo fue el último. */
+  payment_reminders: number;
+  payment_reminder_at: number | null;
   deposit_invoice_id: string | null;
   balance_invoice_id: string | null;
   recurring_activated_at: number | null;
@@ -225,6 +237,16 @@ export interface QuoteSettings {
   defaultTerms: string;
   onAccept: 'draft' | 'issue' | 'none';
   reminderDays: number;
+  /**
+   * Inicio de cuotas y servicios de los presupuestos nuevos (cada presupuesto
+   * puede cambiarlo). Por defecto, al cobrar.
+   */
+  defaultStart: RecurringStart;
+  /**
+   * Días tras la aceptación para recordar al cliente el pago pendiente (0 = no
+   * recordar). Se manda otro a los 7 días del primero y ninguno más.
+   */
+  paymentReminderDays: number;
   notifyEmail: string;
   /**
    * Las ampliaciones que pide el cliente desde el Área de clientes crean y
@@ -287,6 +309,8 @@ export interface PortalQuote {
   canAccept: boolean;
   acceptance: null | { name: string; at: number; version: number };
   payment: PaymentInstructions | null;
+  /** Aceptado y a la espera del cobro para iniciar las cuotas y los servicios. */
+  awaitingPayment: boolean;
   rejectReason: string | null;
 }
 
@@ -311,6 +335,8 @@ export interface PortalQuoteSummary {
   dueCents: number;
   invoiceNumber: string | null;
   transferNotifiedAt: number | null;
+  /** Aceptado y a la espera del cobro para iniciar las cuotas y los servicios. */
+  awaitingPayment: boolean;
 }
 
 export interface QuoteEvent {
@@ -348,6 +374,8 @@ export const DEFAULT_QUOTE_SETTINGS: QuoteSettings = {
   defaultTerms: '',
   onAccept: 'draft',
   reminderDays: 3,
+  defaultStart: 'on_payment',
+  paymentReminderDays: 3,
   notifyEmail: '',
   autoQuoteUpgrades: false,
 };
@@ -362,6 +390,8 @@ export function getQuoteSettings(): QuoteSettings {
     defaultTerms: typeof raw.defaultTerms === 'string' ? raw.defaultTerms.slice(0, 8000) : '',
     onAccept: raw.onAccept === 'issue' || raw.onAccept === 'none' ? raw.onAccept : 'draft',
     reminderDays: int(raw.reminderDays, 0, 60, DEFAULT_QUOTE_SETTINGS.reminderDays),
+    defaultStart: RECURRING_STARTS.includes(raw.defaultStart as RecurringStart) ? (raw.defaultStart as RecurringStart) : DEFAULT_QUOTE_SETTINGS.defaultStart,
+    paymentReminderDays: int(raw.paymentReminderDays, 0, 60, DEFAULT_QUOTE_SETTINGS.paymentReminderDays),
     notifyEmail: typeof raw.notifyEmail === 'string' ? raw.notifyEmail.trim().slice(0, 200) : '',
     autoQuoteUpgrades: raw.autoQuoteUpgrades === true,
   };
@@ -734,6 +764,8 @@ export interface QuoteSummary {
   viewedAt: number | null;
   acceptedAt: number | null;
   paidAt: number | null;
+  /** Aceptado y a la espera del cobro para iniciar las cuotas y los servicios. */
+  awaitingPayment: boolean;
   dirty: boolean;
   createdAt: number;
   updatedAt: number;
@@ -761,6 +793,7 @@ export function quoteSummary(q: QuoteRow): QuoteSummary {
     viewedAt: q.viewed_at,
     acceptedAt: q.accepted_at,
     paidAt: q.paid_at,
+    awaitingPayment: awaitsPayment(q),
     dirty: isDirty(q),
     createdAt: q.created_at,
     updatedAt: q.updated_at,
@@ -875,6 +908,33 @@ function acceptedContent(q: QuoteRow): QuoteContent {
   return sentContent(q);
 }
 
+/** ¿Tiene el presupuesto algo que iniciar (cuotas, plan o servicios que se activan)? */
+function hasSomethingToStart(c: QuoteContent): boolean {
+  return c.lines.some((l) => l.period !== 'once') || !!c.planId || provisioningLines(c.lines).length > 0;
+}
+
+/**
+ * ¿Empiezan las cuotas y los servicios al aceptar? Sí con `on_accept`, y también
+ * con `on_payment` cuando no hay nada que cobrar al aceptar (solo cuotas, o un
+ * anticipo del 0 %): no hay cobro al que esperar.
+ */
+export function startsOnAccept(c: QuoteContent, number: string): boolean {
+  if (c.recurringStart === 'on_accept') return true;
+  if (c.recurringStart !== 'on_payment') return false;
+  return computeQuoteTotals(c.lines, c.discountPct, c.depositPct, number).dueOnAccept.totalCents <= 0;
+}
+
+/**
+ * Aceptado, sin iniciar y a la espera del cobro (`on_payment`). Con el cobro ya
+ * registrado deja de esperar: si aun así no ha empezado, es que el inicio falló
+ * y toca iniciarlo a mano desde la ficha.
+ */
+export function awaitsPayment(q: QuoteRow): boolean {
+  if (q.status !== 'accepted' || q.recurring_activated_at || q.paid_at) return false;
+  const c = acceptedContent(q);
+  return c.recurringStart === 'on_payment' && hasSomethingToStart(c);
+}
+
 export function paymentInstructions(q: QuoteRow): PaymentInstructions | null {
   if (q.status !== 'accepted') return null;
   const profile = getBillingProfile();
@@ -927,6 +987,7 @@ export function portalQuoteView(q: QuoteRow): PortalQuote {
     canAccept: (q.status === 'sent' || q.status === 'changes_requested') && !expired,
     acceptance: acc ? { name: acc.name, at: acc.at, version: acc.version } : null,
     payment: paymentInstructions(q),
+    awaitingPayment: awaitsPayment(q),
     rejectReason: q.reject_reason,
   };
 }
@@ -953,6 +1014,7 @@ export function portalQuoteSummaries(workspaceId: string): PortalQuoteSummary[] 
       acceptedAt: q.accepted_at,
       paidAt: q.paid_at,
       ...portalQuoteDue(q),
+      awaitingPayment: awaitsPayment(q),
     };
   });
 }
@@ -1049,7 +1111,7 @@ export function createQuote(input: QuoteInput, actor: string, createdBy: string 
       JSON.stringify(lines),
       input.discountPct ?? 0,
       input.depositPct ?? 100,
-      input.recurringStart ?? 'on_accept',
+      input.recurringStart ?? settings.defaultStart,
       input.planId ?? null,
       input.validUntil ?? null,
       (input.currency ?? profile.currency).toUpperCase(),
@@ -1365,8 +1427,11 @@ export async function quotePdf(q: QuoteRow): Promise<Buffer> {
         : `Al aceptar se factura un anticipo del ${fmtPct(c.depositPct)} % del pago único: ${fmtEur(t.dueOnAccept.totalCents, c.currency)}. El resto se factura al terminar.`,
     );
   }
-  if (t.monthly.subtotalCents || t.yearly.subtotalCents) {
-    resumen.push(c.recurringStart === 'on_accept' ? 'Las cuotas empiezan al aceptar el presupuesto.' : 'Las cuotas empiezan cuando se inicie el servicio.');
+  const hayCuotas = !!(t.monthly.subtotalCents || t.yearly.subtotalCents);
+  if (c.recurringStart === 'on_payment' && !startsOnAccept(c, q.number) && hasSomethingToStart(c)) {
+    resumen.push(hayCuotas ? 'Los servicios y las cuotas empiezan al recibir el pago.' : 'Los servicios se activan al recibir el pago.');
+  } else if (hayCuotas) {
+    resumen.push(c.recurringStart === 'manual' ? 'Las cuotas empiezan cuando se inicie el servicio.' : 'Las cuotas empiezan al aceptar el presupuesto.');
   }
   const blocks: { rotulo: string; texto: string }[] = [];
   if (c.intro.trim()) blocks.push({ rotulo: 'DESCRIPCIÓN', texto: c.intro });
@@ -1657,8 +1722,9 @@ export function acceptQuote(q: QuoteRow, input: QuoteAcceptInput, actor: QuoteAc
     );
     addEvent(actual.id, 'accepted', who, `Aceptado por ${datos.name}`, actual.version);
 
-    // 5. Cuotas.
-    if (c.recurringStart === 'on_accept') activateRecurringTx(getQuote(actual.id)!, c, workspaceId, 'sistema');
+    // 5. Cuotas y servicios. «Al cobrar» espera al cobro (`startOnPayment`),
+    // salvo que no haya nada que cobrar al aceptar.
+    if (startsOnAccept(c, actual.number)) activateRecurringTx(getQuote(actual.id)!, c, workspaceId, 'sistema');
   });
 
   // Servicios: lo local se activa ya; el correo sigue en segundo plano.
@@ -1716,6 +1782,8 @@ async function afterAccept(q: QuoteRow, warnings: string[], emissionWarning: str
       } else {
         parrafos.push(`${marca} te escribirá con los datos de pago.`);
       }
+      // «Al cobrar»: el cliente sabe qué falta para que empiece su servicio.
+      if (awaitsPayment(q)) parrafos.push('Activaremos tus servicios en cuanto recibamos el pago.');
     }
     let pdf: Buffer | null = null;
     try {
@@ -1741,6 +1809,7 @@ async function afterAccept(q: QuoteRow, warnings: string[], emissionWarning: str
   const avisos = [...warnings];
   if (emissionWarning) avisos.push(`La factura se ha quedado en borrador: ${emissionWarning}`);
   if (pago && !pago.iban && pago.amountCents > 0) avisos.push('El perfil fiscal no tiene IBAN: escribe al cliente con los datos de pago.');
+  if (awaitsPayment(q)) avisos.push('Los servicios y las cuotas empezarán cuando registres el cobro.');
   const acc = acceptanceOf(q);
   await notifyAdmin({
     subject: `Presupuesto ${q.number} aceptado`,
@@ -1910,7 +1979,10 @@ export function createBalanceInvoice(q: QuoteRow, actor: string): { quote: Quote
   return { quote: getQuote(q.id)!, invoice: getInvoice(invoiceId)!, created };
 }
 
-/** Inicia las cuotas a mano (con `recurringStart = manual`). Idempotente. */
+/**
+ * Inicia las cuotas y los servicios a mano: con `recurringStart = manual`, o sin
+ * esperar al cobro con `on_payment` (la administración decide fiarse). Idempotente.
+ */
 export function activateRecurring(q: QuoteRow, actor: string): { quote: QuoteRow; activated: boolean } {
   let activated = false;
   transaction(() => {
@@ -1927,18 +1999,169 @@ export function activateRecurring(q: QuoteRow, actor: string): { quote: QuoteRow
   return { quote: getQuote(q.id)!, activated };
 }
 
-/** Registra el cobro del pago al aceptar (y marca la factura como pagada si está emitida). Idempotente. */
+/**
+ * «Al cobrar»: con el cobro ya registrado, inicia las cuotas y los servicios.
+ * Idempotente (por `recurring_activated_at`) y nunca lanza: el cobro no se
+ * deshace porque el inicio falle. Si falla (por ejemplo, la cuenta factura en
+ * otra moneda), se anota una sola vez en el presupuesto, se avisa a la
+ * administración y queda para iniciarlo a mano desde la ficha.
+ */
+function startOnPayment(quoteId: string, actor: string): boolean {
+  let activated = false;
+  try {
+    transaction(() => {
+      const actual = getQuote(quoteId);
+      if (!actual || actual.status !== 'accepted' || actual.recurring_activated_at || !actual.workspace_id) return;
+      const c = acceptedContent(actual);
+      if (c.recurringStart !== 'on_payment') return;
+      activated = activateRecurringTx(actual, c, actual.workspace_id, actor);
+    });
+  } catch (err) {
+    const motivo = err instanceof Error ? err.message : 'Error desconocido.';
+    const q = getQuote(quoteId);
+    const yaAnotado = !!negocioGet<{ n: number }>("SELECT 1 AS n FROM quote_events WHERE quote_id = ? AND type = 'start_failed' LIMIT 1", quoteId);
+    if (q && !yaAnotado) {
+      addEvent(quoteId, 'start_failed', 'sistema', `Cobro registrado, pero no se han podido iniciar los servicios: ${motivo}`.slice(0, 2000), null);
+      void notifyAdmin({
+        subject: `Presupuesto ${q.number}: cobrado, pero los servicios no se han iniciado`,
+        heading: `Presupuesto ${q.number}: servicios sin iniciar`,
+        paragraphs: [`El cobro está registrado, pero no se han podido iniciar las cuotas y los servicios: ${motivo}`, 'Revisa la cuenta e inícialos desde la ficha del presupuesto.'],
+        alertTitle: `Presupuesto ${q.number}: servicios sin iniciar`,
+        alertMessage: `Cobro registrado, pero el inicio ha fallado: ${motivo}`.slice(0, 500),
+        workspaceId: q.workspace_id,
+        type: 'quote_start_failed',
+        dedupeKey: `quote:${q.id}:start_failed`,
+      });
+    }
+    return false;
+  }
+  if (activated) provisionAfterCommit(quoteId);
+  return activated;
+}
+
+/**
+ * Una factura ha pasado a cobrada (en el panel, por Stripe o al registrar el
+ * cobro del presupuesto). Si es la del pago al aceptar de un presupuesto, el
+ * presupuesto queda cobrado y, con «al cobrar», empiezan sus servicios.
+ */
+function onInvoicePaid(invoiceId: string): void {
+  const q = negocioGet<QuoteRow>("SELECT * FROM quotes WHERE deposit_invoice_id = ? AND status = 'accepted' LIMIT 1", invoiceId);
+  if (!q) return;
+  const t = Date.now();
+  if (negocioRun('UPDATE quotes SET paid_at = ?, updated_at = ? WHERE id = ? AND paid_at IS NULL', getInvoice(invoiceId)?.paid_at ?? t, t, q.id) === 1) {
+    addEvent(q.id, 'paid', 'sistema', 'Factura cobrada', null);
+  }
+  startOnPayment(q.id, 'sistema');
+}
+
+alCobrarFactura(onInvoicePaid);
+
+/**
+ * Registra el cobro del pago al aceptar (y marca la factura como pagada si está
+ * emitida). Con «al cobrar», aquí empiezan las cuotas y los servicios.
+ * Idempotente.
+ */
 export function markQuotePaid(q: QuoteRow, actor: string): QuoteRow {
   const actual = getQuote(q.id);
   if (!actual) throw new QuoteError(404, 'quote_not_found', 'El presupuesto no existe.');
   if (actual.status !== 'accepted') throw new QuoteError(409, 'quote_not_accepted', 'El presupuesto todavía no está aceptado.');
-  if (actual.paid_at) return actual;
-  if (actual.deposit_invoice_id) markIssuedInvoicePaid(actual.deposit_invoice_id, 'bank_transfer');
-  const t = Date.now();
-  if (negocioRun('UPDATE quotes SET paid_at = ?, updated_at = ? WHERE id = ? AND paid_at IS NULL', t, t, actual.id) === 1) {
-    addEvent(actual.id, 'paid', actor, null, null);
+  if (!actual.paid_at) {
+    // El presupuesto se marca ANTES que la factura: el aviso de «factura
+    // cobrada» ya lo encuentra cobrado y no lo anota como cobro del sistema.
+    const t = Date.now();
+    if (negocioRun('UPDATE quotes SET paid_at = ?, updated_at = ? WHERE id = ? AND paid_at IS NULL', t, t, actual.id) === 1) {
+      addEvent(actual.id, 'paid', actor, null, null);
+    }
+    if (actual.deposit_invoice_id) markIssuedInvoicePaid(actual.deposit_invoice_id, 'bank_transfer');
   }
+  // También si ya estaba cobrado: repetir la llamada reintenta un inicio que no llegó a hacerse.
+  startOnPayment(actual.id, actor);
   return getQuote(q.id)!;
+}
+
+/** Recordatorios de pago por presupuesto, y espera entre el primero y el segundo. */
+const PAYMENT_REMINDERS_MAX = 2;
+const PAYMENT_REMINDER_GAP_MS = 7 * DAY_MS;
+
+/**
+ * Recuerda al cliente el pago pendiente de un presupuesto aceptado: uno a los
+ * `paymentReminderDays` días de aceptar y otro a los 7 días del primero. No se
+ * escribe a quien ya avisó de su transferencia (le toca a la administración
+ * comprobarla) ni cuando no hay IBAN que dar. Nunca lanza.
+ */
+async function paymentRemindersTick(now: number): Promise<void> {
+  try {
+    const settings = getQuoteSettings();
+    if (settings.paymentReminderDays <= 0 || !canSendMail()) return;
+    const candidatos = negocioAll<QuoteRow>(
+      `SELECT * FROM quotes WHERE status = 'accepted' AND paid_at IS NULL AND transfer_notified_at IS NULL
+         AND payment_reminders < ? AND accepted_at IS NOT NULL AND accepted_at <= ?
+         AND (payment_reminder_at IS NULL OR payment_reminder_at <= ?)
+       ORDER BY accepted_at ASC LIMIT 200`,
+      PAYMENT_REMINDERS_MAX,
+      now - settings.paymentReminderDays * DAY_MS,
+      now - PAYMENT_REMINDER_GAP_MS,
+    );
+    for (const q of candidatos) {
+      const pago = paymentInstructions(q);
+      if (!pago || pago.paidAt || pago.amountCents <= 0) {
+        // Nada que cobrar (o ya cobrado por la factura): no vuelve a mirarse.
+        negocioRun('UPDATE quotes SET payment_reminders = ? WHERE id = ?', PAYMENT_REMINDERS_MAX, q.id);
+        continue;
+      }
+      const c = acceptedContent(q);
+      if (!pago.iban || !EMAIL_RE.test(c.email)) continue;
+      // Se cuenta ANTES de enviar: un tick que se solape no manda dos.
+      if (negocioRun('UPDATE quotes SET payment_reminders = payment_reminders + 1, payment_reminder_at = ? WHERE id = ? AND payment_reminders = ? AND paid_at IS NULL', now, q.id, q.payment_reminders) !== 1) continue;
+      const url = quotePublicUrl(q);
+      const res = await sendBrandMail({
+        to: c.email,
+        kind: 'quote_payment_reminder',
+        workspaceId: q.workspace_id,
+        subject: `Pago pendiente del presupuesto ${q.number} · ${brandName()}`,
+        heading: 'Pago pendiente',
+        paragraphs: [
+          c.contactName ? `Hola, ${c.contactName}:` : 'Hola:',
+          `El presupuesto ${q.number} («${c.title}») está aceptado y falta el pago de ${fmtEur(pago.amountCents, pago.currency)}.`,
+          ...(awaitsPayment(q) ? ['Activaremos tus servicios en cuanto lo recibamos.'] : []),
+          `Si ya has hecho la transferencia, no tienes que hacer nada más${url ? ': puedes avisarnos desde el enlace' : ''}.`,
+        ],
+        details: [
+          { label: 'Importe', value: fmtEur(pago.amountCents, pago.currency) },
+          { label: 'IBAN', value: pago.iban },
+          ...(pago.bic ? [{ label: 'BIC', value: pago.bic }] : []),
+          { label: 'Titular', value: pago.holder },
+          { label: 'Concepto', value: pago.concept },
+        ],
+        action: url ? { label: 'Ver presupuesto', url } : undefined,
+      });
+      addEvent(q.id, 'payment_reminder', 'sistema', res.ok ? null : `No se ha podido enviar: ${res.error}`, null);
+    }
+  } catch {
+    /* aislado */
+  }
+}
+
+/**
+ * «Al cobrar»: presupuestos que ya constan cobrados (o cuya factura lo está) y
+ * siguen sin iniciar, por un reinicio entre el cobro y el inicio. Lo normal es
+ * que no haya ninguno. Los que fallaron al iniciar no se reintentan solos.
+ */
+function startPaidQuotesTick(): void {
+  try {
+    const filas = negocioAll<{ id: string; paid_at: number | null; deposit_invoice_id: string | null }>(
+      `SELECT id, paid_at, deposit_invoice_id FROM quotes
+        WHERE status = 'accepted' AND recurring_activated_at IS NULL AND (paid_at IS NOT NULL OR deposit_invoice_id IS NOT NULL)
+          AND NOT EXISTS (SELECT 1 FROM quote_events e WHERE e.quote_id = quotes.id AND e.type = 'start_failed')
+        ORDER BY accepted_at ASC LIMIT 200`,
+    );
+    for (const f of filas) {
+      if (f.paid_at) startOnPayment(f.id, 'sistema');
+      else if (f.deposit_invoice_id && getInvoice(f.deposit_invoice_id)?.status === 'paid') onInvoicePaid(f.deposit_invoice_id);
+    }
+  } catch {
+    /* aislado */
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1961,8 +2184,12 @@ export async function quotesTick(now = Date.now()): Promise<void> {
   } catch {
     /* aislado */
   }
+  // «Al cobrar»: lo cobrado que aún no ha empezado. Antes de las activaciones,
+  // para que lo que encole se ejecute en esta misma pasada.
+  startPaidQuotesTick();
   // Activaciones pendientes (el correo que esperaba su reintento). Nunca lanza.
   await runProvisionJobs({ now });
+  await paymentRemindersTick(now);
   try {
     const settings = getQuoteSettings();
     if (settings.reminderDays <= 0 || !canSendMail() || !portalPublicUrl()) return;

@@ -84,7 +84,7 @@ const quoteInputSchema = z.object({
   lines: z.array(quoteLineSchema).max(100).default([]),
   discountPct: pct.optional(),
   depositPct: pct.optional(),
-  recurringStart: z.enum(['on_accept', 'manual']).optional(),
+  recurringStart: z.enum(['on_payment', 'on_accept', 'manual']).optional(),
   planId: z.string().trim().max(60).nullable().optional(),
   validUntil: z.coerce.number().int().positive().nullable().optional(),
   currency: z.string().trim().length(3).toUpperCase().optional(),
@@ -96,6 +96,8 @@ const settingsSchema = z.object({
   defaultTerms: textoLibre(8000).optional(),
   onAccept: z.enum(['draft', 'issue', 'none']).optional(),
   reminderDays: z.coerce.number().int().min(0).max(60).optional(),
+  defaultStart: z.enum(['on_payment', 'on_accept', 'manual']).optional(),
+  paymentReminderDays: z.coerce.number().int().min(0).max(60).optional(),
   notifyEmail: emailOVacio.optional(),
   autoQuoteUpgrades: z.boolean().optional(),
 });
@@ -181,7 +183,7 @@ export async function quoteRoutes(app: FastifyInstance): Promise<void> {
   app.put('/api/quotes/settings', async (req) => {
     const body = parseBody(settingsSchema, req.body);
     const s = saveQuoteSettings(body);
-    audit(req, 'quote_settings_updated', { type: 'settings', id: 'quotes', detail: `onAccept=${s.onAccept} · autoQuoteUpgrades=${s.autoQuoteUpgrades}` });
+    audit(req, 'quote_settings_updated', { type: 'settings', id: 'quotes', detail: `onAccept=${s.onAccept} · inicio=${s.defaultStart} · autoQuoteUpgrades=${s.autoQuoteUpgrades}` });
     return s;
   });
 

@@ -7,6 +7,7 @@ import { COUNTRY_OPTIONS, DEFAULT_COUNTRY } from '../countries';
 import { Button, EditorBar, ErrorState, Field, PageHeader, Segmented, Skeleton, useToast } from '../components/ui';
 import { TotalesPresupuesto } from '../components/negocio/TotalesPresupuesto';
 import {
+  INICIO_SERVICIOS,
   PERIOD_LABEL,
   QuoteAdmin,
   QuoteDetailResponse,
@@ -15,6 +16,7 @@ import {
   QuotePeriod,
   QuotePreviewResponse,
   QuoteSettings,
+  RecurringStart,
   DIA_MS,
   decimalTexto,
   desdeFechaInput,
@@ -23,6 +25,7 @@ import {
   fechaHora,
   fechaInput,
   idLinea,
+  inicioServicios,
   parseDecimal,
   parseEuros,
 } from '../negocio';
@@ -71,7 +74,7 @@ interface Borrador {
   lines: LineaEd[];
   discountPct: string;
   depositPct: string;
-  recurringStart: 'on_accept' | 'manual';
+  recurringStart: RecurringStart;
   planId: string;
   validUntil: string;
   currency: string;
@@ -139,7 +142,7 @@ function nuevoBorrador(settings: QuoteSettings | undefined, iva: number, currenc
     lines: [lineaVacia(iva)],
     discountPct: '0',
     depositPct: '100',
-    recurringStart: 'on_accept',
+    recurringStart: settings?.defaultStart ?? 'on_payment',
     planId: '',
     validUntil: fechaInput(Date.now() + (settings?.validDays ?? 30) * DIA_MS),
     currency,
@@ -856,16 +859,14 @@ function Editor({
               </Field>
             </div>
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
-              <Field label="Inicio de las cuotas" group hint={b.recurringStart === 'on_accept' ? 'Las líneas mensuales y anuales empiezan a cobrarse al aceptar.' : 'Las cuotas empiezan cuando pulses «Iniciar cuotas» en la ficha.'}>
+              <Field label="Inicio de las cuotas y los servicios" group hint={inicioServicios(b.recurringStart).texto}>
                 <Segmented
                   size="sm"
-                  label="Inicio de las cuotas"
+                  label="Inicio de las cuotas y los servicios"
                   value={b.recurringStart}
                   onChange={(k) => set({ recurringStart: k })}
-                  options={[
-                    { key: 'on_accept', label: 'Al aceptar' },
-                    { key: 'manual', label: 'Manual' },
-                  ]}
+                  options={INICIO_SERVICIOS.map((o) => ({ key: o.key, label: o.label }))}
+                  className="max-w-full overflow-x-auto"
                 />
               </Field>
               <Field label="Plan de alojamiento" hint="Opcional. Se asigna a la cuenta al iniciar las cuotas.">

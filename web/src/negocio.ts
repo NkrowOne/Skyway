@@ -62,7 +62,7 @@ export interface QuoteInput {
   lines: QuoteLine[];
   discountPct?: number;
   depositPct?: number;
-  recurringStart?: 'on_accept' | 'manual';
+  recurringStart?: RecurringStart;
   planId?: string | null;
   validUntil?: number | null;
   currency?: string;
@@ -87,6 +87,8 @@ export interface QuoteSummary {
   viewedAt: number | null;
   acceptedAt: number | null;
   paidAt: number | null;
+  /** Aceptado y a la espera del cobro para iniciar las cuotas y los servicios. */
+  awaitingPayment?: boolean;
   dirty: boolean;
   createdAt: number;
   updatedAt: number;
@@ -105,7 +107,7 @@ export interface QuoteAdmin extends QuoteSummary {
   lines: QuoteLine[];
   discountPct: number;
   depositPct: number;
-  recurringStart: 'on_accept' | 'manual';
+  recurringStart: RecurringStart;
   planId: string | null;
   totals: QuoteTotals;
   acceptance: null | { name: string; taxId: string; ip: string; ua?: string; via: string; version: number; hash: string; at: number };
@@ -151,12 +153,34 @@ export interface QuotePreviewResponse {
   lines: (QuoteLine & { amountCents: number })[];
 }
 
+/** Cuándo empiezan las cuotas y se activan los servicios de un presupuesto. */
+export type RecurringStart = 'on_payment' | 'on_accept' | 'manual';
+
+/** Las tres opciones de inicio, con el mismo texto en el editor, «Lanzar cliente» y los ajustes. */
+export const INICIO_SERVICIOS: { key: RecurringStart; label: string; texto: string }[] = [
+  {
+    key: 'on_payment',
+    label: 'Al cobrar',
+    texto: 'Las cuotas y los servicios empiezan cuando registras el cobro del pago al aceptar. Si el presupuesto no tiene pago al aceptar, empiezan al aceptarlo.',
+  },
+  { key: 'on_accept', label: 'Al aceptar', texto: 'Las cuotas y los servicios empiezan en cuanto el cliente acepta, antes de cobrar.' },
+  { key: 'manual', label: 'Manual', texto: 'Las cuotas y los servicios esperan a que los inicies desde la ficha del presupuesto.' },
+];
+
+export function inicioServicios(k: RecurringStart | undefined): { key: RecurringStart; label: string; texto: string } {
+  return INICIO_SERVICIOS.find((o) => o.key === k) ?? INICIO_SERVICIOS[0];
+}
+
 export interface QuoteSettings {
   validDays: number;
   defaultIntro: string;
   defaultTerms: string;
   onAccept: 'draft' | 'issue' | 'none';
   reminderDays: number;
+  /** Inicio de cuotas y servicios de los presupuestos nuevos. */
+  defaultStart?: RecurringStart;
+  /** Días tras aceptar para recordar el pago pendiente (0 = no recordar). */
+  paymentReminderDays?: number;
   notifyEmail: string;
   /** Prepara al momento el presupuesto de las ampliaciones que pide el cliente. */
   autoQuoteUpgrades?: boolean;
@@ -447,6 +471,8 @@ export const QUOTE_EVENT_LABEL: Record<string, string> = {
   duplicated: 'Duplicado',
   reminder: 'Recordatorio enviado al cliente',
   reminder_sent: 'Recordatorio enviado al cliente',
+  payment_reminder: 'Recordatorio de pago enviado al cliente',
+  start_failed: 'Cobro registrado, servicios sin iniciar',
   paid: 'Cobro registrado',
   transfer_notice: 'El cliente avisa de que ha hecho la transferencia',
   transfer_notified: 'El cliente avisa de que ha hecho la transferencia',

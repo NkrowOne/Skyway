@@ -977,7 +977,7 @@ export function initDb(): void {
       lines TEXT NOT NULL DEFAULT '[]',
       discount_pct REAL NOT NULL DEFAULT 0,
       deposit_pct REAL NOT NULL DEFAULT 100,
-      recurring_start TEXT NOT NULL DEFAULT 'on_accept' CHECK (recurring_start IN ('on_accept','manual')),
+      recurring_start TEXT NOT NULL DEFAULT 'on_accept' CHECK (recurring_start IN ('on_accept','on_payment','manual')),
       plan_id TEXT,
       valid_until INTEGER,
       currency TEXT NOT NULL DEFAULT 'EUR',
@@ -1070,6 +1070,7 @@ export function initDb(): void {
   ensureGestionClienteSchema();
   // Aprovisionamiento de lo que se vende en el catálogo (bloque propio al final).
   ensureProvisionSchema();
+  ensureQuoteStartSchema();
   marcarOrigenGitExistente();
 }
 
@@ -5295,4 +5296,47 @@ function ensureProvisionSchema(): void {
     CREATE INDEX IF NOT EXISTS idx_provision_jobs_ws ON provision_jobs(workspace_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_provision_jobs_status ON provision_jobs(status, next_attempt_at);
   `);
+}
+
+/** Restricción de `quotes.recurring_start` anterior al modo «al cobrar». */
+const QUOTES_START_CHECK_OLD = "CHECK (recurring_start IN ('on_accept','manual'))";
+const QUOTES_START_CHECK_NEW = "CHECK (recurring_start IN ('on_accept','on_payment','manual'))";
+
+/**
+ * Esquema del inicio «al cobrar» de los presupuestos (`quotes.ts`).
+ *
+ * - `quotes.payment_reminders` / `payment_reminder_at`: recordatorios de pago
+ *   ya enviados al cliente y cuándo fue el último.
+ * - `quotes.recurring_start` admite `on_payment`. Una base creada antes de este
+ *   modo lleva la restricción antigua y SQLite no deja cambiar un CHECK con
+ *   ALTER: se rehace la tabla con el procedimiento que documenta SQLite (tabla
+ *   nueva, copia, borrado y renombrado), con las claves ajenas apagadas para que
+ *   borrar la tabla vieja no se lleve por delante versiones y eventos.
+ */
+function ensureQuoteStartSchema(): void {
+  ensureColumn('quotes', 'payment_reminders', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('quotes', 'payment_reminder_at', 'INTEGER');
+  const fila = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'quotes'").get() as { sql: string } | undefined;
+  if (!fila || !fila.sql.includes(QUOTES_START_CHECK_OLD)) return;
+  const nueva = fila.sql.replace(QUOTES_START_CHECK_OLD, QUOTES_START_CHECK_NEW).replace(/^CREATE TABLE\s+("?)quotes\1/i, 'CREATE TABLE quotes_inicio');
+  if (!/^CREATE TABLE quotes_inicio/.test(nueva)) return;
+  const antes = (db.prepare('SELECT COUNT(*) AS n FROM quotes').get() as { n: number }).n;
+  db.pragma('foreign_keys = OFF');
+  try {
+    db.transaction(() => {
+      db.exec('DROP TABLE IF EXISTS quotes_inicio');
+      db.exec(nueva);
+      db.exec('INSERT INTO quotes_inicio SELECT * FROM quotes');
+      const copiadas = (db.prepare('SELECT COUNT(*) AS n FROM quotes_inicio').get() as { n: number }).n;
+      if (copiadas !== antes) throw new Error('La copia de los presupuestos no cuadra: no se cambia nada.');
+      db.exec('DROP TABLE quotes');
+      db.exec('ALTER TABLE quotes_inicio RENAME TO quotes');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_quotes_ws ON quotes(workspace_id, created_at)');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_quotes_status ON quotes(status, valid_until)');
+      const rotas = db.pragma('foreign_key_check') as unknown[];
+      if (rotas.length > 0) throw new Error('Las referencias a los presupuestos no cuadran: no se cambia nada.');
+    })();
+  } finally {
+    db.pragma('foreign_keys = ON');
+  }
 }

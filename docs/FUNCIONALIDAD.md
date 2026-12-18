@@ -997,8 +997,9 @@ nunca aplica cambios, y se guarda en el despliegue para no pagarla dos veces.
 | `domain_redirects` | redirecciones del nombre viejo al nuevo: `host` (PK), `project_id` (cascada; sobreviven al borrado del servicio), `to_host`, `migration_id`, `permanent_from`, `created_at` |
 | `domain_prepublished` | nombres nuevos servidos antes de pasar: `host` (PK), `project_id`, `service_id` (cascada), `migration_id`, `dns_ok_at` (solo se publican con él), `created_at` |
 | `provision_jobs` | trabajos de aprovisionamiento (§6.4): `id`, `workspace_id`, `quote_id`, `line_id` (único con `quote_id`: encolar dos veces no duplica), `kind` (`hosting_plan`/`resources`/`ai`/`mail`), `payload` (JSON: `provision`, `qty`, `label`), `status` (`pending`/`done`/`failed`/`cancelled`), `attempts`, `last_error`, `result` (JSON de lo aplicado), `created_at`, `updated_at`, `done_at`, `next_attempt_at` |
+| `quotes` (inicio «al cobrar») | `recurring_start` admite `on_payment` (además de `on_accept` y `manual`); `payment_reminders` y `payment_reminder_at`: cuántos recordatorios de pago se han enviado y cuándo el último. Una base creada con la restricción anterior se rehace al arrancar (`ensureQuoteStartSchema`), sin perder filas |
 | `quotes` (aprovisionamiento) | `provision_notified_at`: el correo «Tus servicios están activos» ya se ha enviado o descartado (se marca antes de enviarlo). Las líneas del presupuesto llevan además `provision`, la instantánea de lo que activa el producto, congelada en la versión enviada |
-| `mail_log` | un registro por correo enviado o fallido por `deliverMail` (§6.5): `id`, `ts`, `workspace_id`, `kind` (`quote`, `quote_accepted`, `quote_reminder`, `welcome`, `portal_access`, `invoice`, `admin_notice`, `services_active`, `ai_key`, `invite`, `password`, `test`; `brand` si el envío no indica tipo), `to_addr`, `subject`, `transport` (`smtp`/`mailway`), `status` (`sent`/`failed`), `error`, `message_id`. Nunca guarda el cuerpo ni secretos; se purga a los 365 días |
+| `mail_log` | un registro por correo enviado o fallido por `deliverMail` (§6.5): `id`, `ts`, `workspace_id`, `kind` (`quote`, `quote_accepted`, `quote_reminder`, `quote_payment_reminder`, `welcome`, `portal_access`, `invoice`, `admin_notice`, `services_active`, `ai_key`, `invite`, `password`, `test`; `brand` si el envío no indica tipo), `to_addr`, `subject`, `transport` (`smtp`/`mailway`), `status` (`sent`/`failed`), `error`, `message_id`. Nunca guarda el cuerpo ni secretos; se purga a los 365 días |
 | `password_links` | enlaces de un solo uso para crear o restablecer la contraseña del panel (§4): `id`, `user_id` (cae en cascada con el usuario), `token_hash` (único; el token nunca se guarda), `purpose` (`invite`/`reset`), `created_by`, `created_at`, `expires_at`, `used_at` |
 | `servers` | red de servidores (§6.8): `id`, `name`, `kind` (`skyway`/`mailway`), `base_url`, `token_enc` (token cifrado; no sale por la API), `region`, `notes`, `is_local` (la fila `srv_local`, «Este servidor», se crea sola), `status` (`ok`/`down`/`unknown`), `last_checked_at`, `last_ok_at`, `last_error`, `version`, `stats` (JSON), `created_at` |
 | `github_installations` | instalaciones de la GitHub App: `id`, `installation_id`, `account_login`, `account_type`, `repo_selection`, `project_id` (null = global del administrador), `created_by`, `last_used_at`, `suspended`. **No guarda credenciales**: el token de clonado se emite bajo demanda y caduca en una hora |
@@ -2842,9 +2843,12 @@ Referencia completa en **[PRESUPUESTOS.md](PRESUPUESTOS.md)**. En resumen:
   (solo se guarda su hash y una copia cifrada para volver a copiarlo), pide
   cambios, lo rechaza o lo acepta. La aceptación guarda la prueba (quién, cuándo,
   IP, navegador y versión) y es automática: crea la cuenta del cliente si no
-  existe, la factura del pago al aceptar (en borrador por defecto,
-  `quotes.onAccept`) y las cuotas. El cliente ve los datos para pagar por
-  transferencia y puede avisar de que ya ha pagado.
+  existe y la factura del pago al aceptar (en borrador por defecto,
+  `quotes.onAccept`). Las cuotas y los servicios empiezan **al cobrar** por
+  defecto (`quotes.defaultStart`: al registrar el cobro o marcar pagada esa
+  factura), o al aceptar o a mano si así se elige en el presupuesto. El cliente
+  ve los datos para pagar por transferencia, puede avisar de que ya ha pagado y
+  recibe un recordatorio si pasan los días (`quotes.paymentReminderDays`).
 - **Alta de cliente en un paso** (`POST /api/clients/onboard`): cuenta, datos
   fiscales, propietario con bienvenida, cliente de correo en Mailway y clave de
   IA (que activa la IA de la cuenta). Un paso opcional que falla no deshace la
@@ -2897,9 +2901,10 @@ servicio. Ver también [PRESUPUESTOS.md](PRESUPUESTOS.md).
   (`lineId`, `kind`, `label`, `detail`: «qué se activará», con lo aceptado cuando
   el presupuesto ya está aceptado).
 - **Cuándo se crean los trabajos**: en la misma transacción que inicia las cuotas
-  (`activateRecurringTx`), es decir, al aceptar con `recurringStart: 'on_accept'`
-  (el valor por defecto) o con `POST /api/quotes/:id/activate-recurring` si el
-  inicio es manual. Hay un trabajo por línea con `provision` en `provision_jobs`;
+  (`activateRecurringTx`), es decir, al registrar el cobro con
+  `recurringStart: 'on_payment'` (el valor por defecto; si no hay pago al aceptar,
+  al aceptar), al aceptar con `on_accept` o con
+  `POST /api/quotes/:id/activate-recurring`. Hay un trabajo por línea con `provision` en `provision_jobs`;
   la clave única `(quote_id, line_id)` impide duplicarlos. Un presupuesto que solo
   tiene líneas de pago único con `provision` también inicia servicio.
 - **Cuándo se ejecutan**: nada más confirmar la transacción, los trabajos locales
@@ -2983,7 +2988,7 @@ la prueba de Ajustes) pasa por `deliverMail`. Nunca lanza y deja una fila en
   (PDF, calendario, texto, CSV, JSON, PNG, JPEG, GIF y WebP); fuera de eso,
   Mailway no se usa y se pasa al SMTP si procede.
 - **Tipos de correo** (`mail_log.kind`): `quote`, `quote_accepted`,
-  `quote_reminder`, `welcome`, `portal_access`, `invoice`, `admin_notice`,
+  `quote_reminder`, `quote_payment_reminder`, `welcome`, `portal_access`, `invoice`, `admin_notice`,
   `services_active`, `ai_key`, `invite`, `password` y `test`; `brand` si quien envía
   no indica tipo. Los que afectan a una cuenta llevan su `workspace_id`.
 - **Registro**: `GET /api/mail/log` (filtros `workspaceId`, `status`, `limit` hasta
@@ -3899,8 +3904,13 @@ administrador: `403`.
 Con `mode: 'send'` un fallo al enviar deja el presupuesto en borrador y lo cuenta en
 `warnings`; con `activate`, si no se puede aceptar, el presupuesto queda creado y
 congelado (sin enviarlo por correo), también con su aviso. Para activar o enviar hace falta un correo
-de contacto (`400 validation` en `workspaceId`). Además, `GET/PUT /quotes/settings`
-admiten `autoQuoteUpgrades` (booleano, por defecto `false`). Ver
+de contacto (`400 validation` en `workspaceId`). `recurringStart` admite `on_payment`
+(al cobrar, por defecto), `on_accept` y `manual`; con `mode: 'activate'` se inicia en el
+momento salvo que sea `manual`, y `GET /launch/options` devuelve el valor por defecto en
+`quoteDefaults.recurringStart`. Además, `GET/PUT /quotes/settings`
+admiten `autoQuoteUpgrades` (booleano, por defecto `false`), `defaultStart` (`on_payment`
+por defecto) y `paymentReminderDays` (0-60, 3 por defecto). Los presupuestos llevan
+`awaitingPayment` (aceptado y con las cuotas y los servicios a la espera del cobro). Ver
 [PRESUPUESTOS.md](PRESUPUESTOS.md).
 
 ### 7.17 Correo a clientes (§6.5)

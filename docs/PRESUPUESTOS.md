@@ -92,8 +92,9 @@ En una sola transacción (si algo falla, no queda nada a medias):
 4. La factura en borrador del anticipo o del pago único (salvo
    `onAccept: 'none'`), con un periodo que no choca con el ancla de
    facturación de la cuenta.
-5. Con `recurringStart: 'on_accept'` (el valor por defecto), las suscripciones, el plan y los
-   trabajos de aprovisionamiento de las líneas que activan algo (ver «Aprovisionamiento»).
+5. Si las cuotas y los servicios empiezan al aceptar (ver «Cuándo empiezan las cuotas y los
+   servicios»), las suscripciones, el plan y los trabajos de aprovisionamiento de las líneas
+   que activan algo (ver «Aprovisionamiento»).
 
 Después, sin esperar y sin deshacer nada si falla: emitir la factura si
 `onAccept: 'issue'`, el correo de acceso al Área de clientes (si se creó el
@@ -104,13 +105,55 @@ Pasos posteriores, todos idempotentes:
 
 - `balance-invoice`: borrador del resto (pago único menos lo facturado en el
   anticipo). Exige que exista la factura de anticipo (`quote_deposit_missing`).
-- `activate-recurring`: inicia las cuotas y los servicios si el inicio es manual.
+- `activate-recurring`: inicia las cuotas y los servicios si el inicio es manual, o sin
+  esperar al cobro si es «al cobrar» («Iniciar sin esperar al cobro» en la ficha).
   Reutiliza el producto del catálogo solo si factura exactamente igual; si no,
   crea uno a medida archivado. Sirve también para un presupuesto sin cuotas pero
   con líneas que activan algo (`409 quote_no_recurring` si no tiene ni una cosa ni
   otra).
 - `paid`: marca el presupuesto como pagado y, si la factura del anticipo está
-  emitida, también la factura.
+  emitida, también la factura. Con el inicio «al cobrar», aquí empiezan las cuotas
+  y los servicios.
+
+## Cuándo empiezan las cuotas y los servicios
+
+`recurringStart` lo decide en cada presupuesto; uno nuevo toma el de los ajustes
+(`defaultStart`).
+
+| Valor | Cuándo empiezan |
+|---|---|
+| `on_payment` («Al cobrar», por defecto) | Cuando consta el cobro del pago al aceptar. |
+| `on_accept` («Al aceptar») | En cuanto el cliente acepta, antes de cobrar. |
+| `manual` («Manual») | Cuando la administración pulsa «Iniciar servicios y cuotas». |
+
+Con «al cobrar» (`pagos.ts`, `quotes.ts`):
+
+- **Al aceptar no se inicia nada**: ni suscripciones, ni plan, ni trabajos de
+  aprovisionamiento. La cuenta, la prueba de la aceptación y la factura del pago
+  al aceptar sí se crean. El presupuesto sale con `awaitingPayment: true` (en la
+  administración y en el Área de clientes), y el cliente lee «Activaremos tus
+  servicios en cuanto recibamos el pago» en la web y en el correo.
+- **El cobro lo inicia todo**, por cualquiera de sus caminos: «Registrar cobro»
+  en la ficha (`POST /api/quotes/:id/paid`), o la factura del pago al aceptar
+  marcada como pagada en Contabilidad o por Stripe (todos pasan por
+  `performEmission`, que avisa con `facturaCobrada`). Es una sola transacción y
+  una sola vez: repetir el cobro no duplica cuotas ni servicios.
+- **Sin pago al aceptar no hay cobro que esperar**: un presupuesto solo de cuotas
+  (o con un anticipo del 0 %) empieza al aceptar. Para cobrar antes de activar,
+  añade una línea de pago único (el alta).
+- **«Activar ya»** de «Lanzar cliente» es la orden de empezar ahora: inicia en el
+  momento salvo que se elija el inicio manual.
+- **Recordatorio de pago**: pasados `paymentReminderDays` días de la aceptación
+  sin cobro (3 por defecto; 0 = nunca), el cliente recibe un correo con el
+  importe y los datos de la transferencia, y otro a los 7 días (dos como mucho).
+  No se envía si ya avisó de la transferencia, si no hay IBAN o si no hay nada
+  que cobrar.
+- **Si el inicio falla tras el cobro** (por ejemplo, la cuenta factura ya en otra
+  moneda), el cobro queda registrado, el historial lo anota («Cobro registrado,
+  servicios sin iniciar») y la administración recibe un aviso, una sola vez. Se
+  inicia a mano desde la ficha; el sistema no lo reintenta solo.
+- **Tras un reinicio**: la tarea periódica inicia lo que consta cobrado y sigue
+  sin empezar.
 
 ## Enlace público
 
@@ -177,6 +220,8 @@ aplazada, fallida o cancelada, con el sistema como autor).
 | `defaultIntro`, `defaultTerms` | vacío | Textos de un presupuesto nuevo. |
 | `onAccept` | `draft` | Factura al aceptar: `draft` (borrador), `issue` (emitida) o `none`. |
 | `reminderDays` | 3 | Días antes de caducar en que se manda un único recordatorio (0 = nunca). |
+| `defaultStart` | `on_payment` | Inicio de las cuotas y los servicios de un presupuesto nuevo: `on_payment` (al cobrar), `on_accept` (al aceptar) o `manual`. |
+| `paymentReminderDays` | 3 | Días tras la aceptación sin cobro en que se recuerda el pago al cliente; se repite una vez a los 7 días (0 = nunca). |
 | `notifyEmail` | correo del perfil | Dónde llegan los avisos a la administración. |
 | `autoQuoteUpgrades` | `false` | Una ampliación prudente pedida desde el Área de clientes crea y envía sola el presupuesto (ver «Ampliaciones»): cuenta activa y al corriente, `ai`, `mail` y `hosting_plan` con una unidad por tipo, el resto con 10 por producto como mucho, y no más de 3 automáticos por cuenta en 24 horas. Si no, queda la solicitud (`meta.autoQuoteSkipped` con el motivo) para la administración. |
 
@@ -240,8 +285,9 @@ Qué activa cada tipo de producto lo fija el catálogo (`provision` del producto
 Cuándo y cómo (`provision.ts`):
 
 1. **Se encola**: al iniciarse el servicio del presupuesto, en la misma transacción
-   que las cuotas. Es decir, al aceptar con `recurringStart: 'on_accept'` o al pulsar
-   `activate-recurring` si el inicio es manual. Un trabajo por línea
+   que las cuotas. Es decir, al registrar el cobro con `recurringStart: 'on_payment'`
+   (el valor por defecto), al aceptar con `on_accept` o al pulsar
+   `activate-recurring`. Un trabajo por línea
    (`provision_jobs`, único por presupuesto y línea: repetir no duplica).
 2. **Se ejecuta lo local ya**: plan, recursos e IA, en ese orden, justo después de
    confirmar. Cada uno lleva su marca de «hecho» en la misma transacción, así que

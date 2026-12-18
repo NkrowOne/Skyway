@@ -12,6 +12,7 @@ describe('tipoCorreo', () => {
     const esperado: Record<string, string> = {
       quote: 'Presupuesto',
       quote_accepted: 'Presupuesto aceptado',
+      quote_payment_reminder: 'Recordatorio de pago',
       invoice: 'Factura',
       welcome: 'Bienvenida',
       services_active: 'Servicios activos',

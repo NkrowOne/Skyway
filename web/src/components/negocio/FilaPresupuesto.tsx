@@ -53,7 +53,7 @@ export function QuoteRow({ q, showCustomer = true }: { q: QuoteSummary; showCust
           )}
           {q.status === 'accepted' && !q.paidAt && (
             <Chip size="sm" tone="warn">
-              Pendiente de cobro
+              {q.awaitingPayment ? 'Pendiente de cobro: servicios en espera' : 'Pendiente de cobro'}
             </Chip>
           )}
         </p>

@@ -152,7 +152,9 @@ Notas del resumen (`overview`):
   hay pago único), `invoiceNumber` (el número de su factura cuando ya está
   emitida; entonces lo pendiente sale también en `invoices`) y
   `transferNotifiedAt`. Con la factura en borrador (`onAccept: 'draft'`), es la
-  única señal de que hay un pago pendiente.
+  única señal de que hay un pago pendiente. `awaitingPayment` es `true` mientras
+  las cuotas y los servicios de un presupuesto aceptado esperan a ese pago
+  (inicio «al cobrar»); el presupuesto completo lo lleva también.
 - `plan`: lo contratado aunque no haya nada publicado.
   `{ name, quota: { cpuCores, memoryMb, diskMb, maxProjects, maxServices, maxMembers }, usage: { projects, services, members, cpuCores, memoryMb, diskMb } }`.
   `quota` es la cuota efectiva (el plan más las ampliaciones ya activadas) y
@@ -362,8 +364,9 @@ pedir 10 ampliaciones por hora (`429 rate_limited`). Repetir el mismo `externalI
 cuenta, `409 conflict` sin datos. Solo se admiten productos ofrecidos en el
 Área de clientes y en la moneda de la cuenta; si alguno no vale, `400 validation`
 con `errors["items.N.productId"]`, sin guardar nada. El cliente acepta el
-presupuesto por los medios de siempre y, al aceptarse, Skyway activa lo contratado
-(ver [PRESUPUESTOS.md](PRESUPUESTOS.md)).
+presupuesto por los medios de siempre y Skyway activa lo contratado cuando toca: al
+registrar el cobro si hay un pago al aceptar, o al aceptarse si solo hay cuotas
+(ver [PRESUPUESTOS.md](PRESUPUESTOS.md), «Cuándo empiezan las cuotas y los servicios»).
 
 Códigos de error: `portal_key_invalid` (401), `forbidden` (403),
 `validation` (400), `invalid_token` (401), `login_unavailable` (503),

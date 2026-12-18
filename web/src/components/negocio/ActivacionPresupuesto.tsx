@@ -70,8 +70,17 @@ export function ActivacionPresupuesto({ quote }: { quote: QuoteAdmin }) {
 
   let intro: string;
   if (iniciado) intro = 'Estado de lo que se activa con este presupuesto.';
-  else if (quote.status === 'accepted') intro = 'Se activará cuando pulses «Iniciar servicios y cuotas».';
+  else if (quote.status === 'accepted')
+    intro =
+      quote.recurringStart === 'on_payment' && !quote.paidAt
+        ? 'Se activará automáticamente al registrar el cobro.'
+        : 'Se activará cuando pulses «Iniciar servicios y cuotas».';
   else if (quote.recurringStart === 'on_accept') intro = 'Se activará automáticamente en cuanto se acepte.';
+  else if (quote.recurringStart === 'on_payment')
+    intro =
+      quote.totals.dueOnAccept.totalCents > 0
+        ? 'Se activará automáticamente cuando registres el cobro del pago al aceptar.'
+        : 'Se activará automáticamente en cuanto se acepte: no hay pago al aceptar que esperar.';
   else intro = 'Se activará cuando, tras la aceptación, pulses «Iniciar servicios y cuotas».';
 
   const lista = jobs.data?.jobs ?? [];

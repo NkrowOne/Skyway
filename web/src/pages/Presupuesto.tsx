@@ -43,6 +43,7 @@ import {
   dinero,
   fecha,
   fechaHora,
+  inicioServicios,
   numero,
 } from '../negocio';
 import { BillingProfileResponse } from '../types';
@@ -134,8 +135,9 @@ export default function PresupuestoPage() {
     mutationFn: () => api.post(`/quotes/${id}/paid`),
     onSuccess: () => {
       setCobrando(false);
-      toast('Cobro registrado', 'ok');
+      toast(quote?.awaitingPayment ? 'Cobro registrado: servicios y cuotas en marcha' : 'Cobro registrado', 'ok');
       refrescar();
+      queryClient.invalidateQueries({ queryKey: jobsQueryKey(id ?? '') });
       queryClient.invalidateQueries({ queryKey: ['accounting-invoices'] });
     },
     onError,
@@ -248,7 +250,9 @@ export default function PresupuestoPage() {
       : quote.totals.dueOnAccept.totalCents > 0
         ? {
             tono: 'ok',
-            texto: `Aceptado. Pendiente de cobrar ${dinero(quote.totals.dueOnAccept.totalCents, quote.currency)}.`,
+            texto: `Aceptado. Pendiente de cobrar ${dinero(quote.totals.dueOnAccept.totalCents, quote.currency)}.${
+              quote.awaitingPayment ? ' Los servicios y las cuotas empiezan al registrar el cobro.' : ''
+            }`,
             accion: (
               <Button onClick={() => setCobrando(true)}>
                 <CheckCircle2 size={14} /> Registrar cobro
@@ -478,7 +482,7 @@ export default function PresupuestoPage() {
               <Dato label="Enviado">{quote.sentAt ? fechaHora(quote.sentAt) : 'Todavía no'}</Dato>
               <Dato label="Visto por el cliente">{quote.viewedAt ? fechaHora(quote.viewedAt) : 'Todavía no'}</Dato>
               <Dato label="Se cobra al aceptar">{`${numero(quote.depositPct)} % del pago único`}</Dato>
-              <Dato label="Inicio de las cuotas">{quote.recurringStart === 'on_accept' ? 'Al aceptar' : 'Manual'}</Dato>
+              <Dato label="Inicio de cuotas y servicios">{inicioServicios(quote.recurringStart).label}</Dato>
             </dl>
             {url && quote.sentAt && (
               <div className="mt-4">
@@ -605,7 +609,9 @@ export default function PresupuestoPage() {
         onClose={() => setCobrando(false)}
         onConfirm={() => cobrar.mutate()}
         title="Registrar cobro"
-        message={`Se registrará el cobro de ${dinero(quote.totals.dueOnAccept.totalCents, quote.currency)} del presupuesto ${quote.number}. Si su factura ya está emitida, pasará a pagada, que es un estado definitivo.`}
+        message={`Se registrará el cobro de ${dinero(quote.totals.dueOnAccept.totalCents, quote.currency)} del presupuesto ${quote.number}. Si su factura ya está emitida, pasará a pagada, que es un estado definitivo.${
+          quote.awaitingPayment ? ' Con el cobro empiezan las cuotas y se activan los servicios.' : ''
+        }`}
         confirmLabel="Registrar cobro"
         confirmVariant="primary"
         loading={cobrar.isPending}
@@ -781,12 +787,20 @@ function Aceptado({
                     ? `Iniciadas el ${fecha(quote.recurringActivatedAt)}.`
                     : quote.recurringStart === 'manual'
                       ? 'Pendientes: empiezan cuando las inicies.'
-                      : 'Se inician al aceptar.'}
+                      : quote.recurringStart === 'on_payment'
+                        ? quote.paidAt
+                          ? 'Cobro registrado, pero no se han podido iniciar. Revisa el historial e inícialas aquí.'
+                          : 'Pendientes del cobro: empiezan al registrar el pago.'
+                        : 'Se inician al aceptar.'}
                 </p>
               </div>
-              {!quote.recurringActivatedAt && quote.recurringStart === 'manual' ? (
-                <Button size="sm" onClick={onCuotas} loading={cuotasPending}>
-                  {hayServicios ? 'Iniciar servicios y cuotas' : 'Iniciar cuotas'}
+              {!quote.recurringActivatedAt && quote.recurringStart !== 'on_accept' ? (
+                <Button size="sm" variant={quote.recurringStart === 'on_payment' && !quote.paidAt ? 'secondary' : 'primary'} onClick={onCuotas} loading={cuotasPending}>
+                  {quote.recurringStart === 'on_payment' && !quote.paidAt
+                    ? 'Iniciar sin esperar al cobro'
+                    : hayServicios
+                      ? 'Iniciar servicios y cuotas'
+                      : 'Iniciar cuotas'}
                 </Button>
               ) : (
                 cuentaUrl && (

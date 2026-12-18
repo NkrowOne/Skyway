@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { AlertTriangle, CheckCircle2, Circle, FileText, KeyRound, Mail, Plus, Send, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import { Button, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, Modal, PageHeader, Segmented, Skeleton, StatusBadge, Toggle, useFlash, useToast } from '../components/ui';
-import { PortalKey, PortalSelfService, PortalSettings, QuoteSettings, fecha } from '../negocio';
+import { INICIO_SERVICIOS, PortalKey, PortalSelfService, PortalSettings, QuoteSettings, RecurringStart, fecha, inicioServicios } from '../negocio';
 import { BillingProfileResponse, MailwayConfigView } from '../types';
 import { cx, timeAgo } from '../utils';
 
@@ -462,6 +462,8 @@ interface PresDraft {
   defaultTerms: string;
   onAccept: QuoteSettings['onAccept'];
   reminderDays: string;
+  defaultStart: RecurringStart;
+  paymentReminderDays: string;
   notifyEmail: string;
   autoQuoteUpgrades: boolean;
 }
@@ -470,6 +472,8 @@ const aDraft = (s: QuoteSettings): PresDraft => ({
   ...s,
   validDays: String(s.validDays),
   reminderDays: String(s.reminderDays),
+  defaultStart: s.defaultStart ?? 'on_payment',
+  paymentReminderDays: String(s.paymentReminderDays ?? 3),
   autoQuoteUpgrades: s.autoQuoteUpgrades === true,
 });
 
@@ -485,12 +489,14 @@ function AjustesPresupuestos() {
 
   const validDays = Number(d?.validDays);
   const reminderDays = Number(d?.reminderDays);
+  const paymentReminderDays = Number(d?.paymentReminderDays);
   const errs = {
     validDays: Number.isInteger(validDays) && validDays >= 1 && validDays <= 365 ? null : 'Entre 1 y 365',
     reminderDays: Number.isInteger(reminderDays) && reminderDays >= 0 && reminderDays <= 60 ? null : 'Entre 0 y 60',
+    paymentReminderDays: Number.isInteger(paymentReminderDays) && paymentReminderDays >= 0 && paymentReminderDays <= 60 ? null : 'Entre 0 y 60',
     notifyEmail: !d?.notifyEmail.trim() || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.notifyEmail.trim()) ? null : 'Correo electrónico no válido',
   };
-  const valido = !errs.validDays && !errs.reminderDays && !errs.notifyEmail;
+  const valido = !errs.validDays && !errs.reminderDays && !errs.paymentReminderDays && !errs.notifyEmail;
   const dirty = !!d && !!q.data && JSON.stringify(d) !== JSON.stringify(aDraft(q.data));
 
   const guardar = useMutation({
@@ -501,6 +507,8 @@ function AjustesPresupuestos() {
         defaultIntro: d!.defaultIntro,
         defaultTerms: d!.defaultTerms,
         onAccept: d!.onAccept,
+        defaultStart: d!.defaultStart,
+        paymentReminderDays,
         notifyEmail: d!.notifyEmail.trim(),
         autoQuoteUpgrades: d!.autoQuoteUpgrades,
       }),
@@ -539,6 +547,27 @@ function AjustesPresupuestos() {
             </Field>
             <Field label="Correo de avisos" error={errs.notifyEmail} hint="Vacío = el del perfil fiscal">
               <input className="input" type="email" autoCapitalize="none" value={d.notifyEmail} onChange={(e) => set({ notifyEmail: e.target.value })} aria-invalid={!!errs.notifyEmail} />
+            </Field>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+            <Field label="Inicio de las cuotas y los servicios" group hint={`Para los presupuestos nuevos; cada uno puede cambiarlo. ${inicioServicios(d.defaultStart).texto}`}>
+              <Segmented
+                size="sm"
+                label="Inicio de las cuotas y los servicios"
+                value={d.defaultStart}
+                onChange={(k) => set({ defaultStart: k })}
+                options={INICIO_SERVICIOS.map((o) => ({ key: o.key, label: o.label }))}
+                className="max-w-full overflow-x-auto"
+              />
+            </Field>
+            <Field label="Recordar el pago (días)" error={errs.paymentReminderDays} hint="Días tras aceptar. Se recuerda otra vez a la semana. 0 = sin recordatorio">
+              <input
+                className="input tnum"
+                inputMode="numeric"
+                value={d.paymentReminderDays}
+                onChange={(e) => set({ paymentReminderDays: e.target.value })}
+                aria-invalid={!!errs.paymentReminderDays}
+              />
             </Field>
           </div>
           <Field label="Al aceptar el cliente" group hint={AL_ACEPTAR.find((o) => o.key === d.onAccept)?.texto}>

@@ -213,10 +213,18 @@ describe('presupuesto: instantánea y activación', () => {
     await call('PATCH', `/api/products/${prod.recursos}`, admin, { provision: { kind: 'resources', cpuCores: 1, memoryMb: 1024 } });
   });
 
-  it('aceptar deja la cuenta como debe: plan, cuota, IA y correo', async () => {
+  it('aceptar y cobrar deja la cuenta como debe: plan, cuota, IA y correo', async () => {
     const res = acceptQuote(getQuote(q.id)!, aceptar(q.version), { via: 'client_link', ip: '203.0.113.1', ua: 'pruebas' });
+    // Hay un pago al aceptar y el inicio es «al cobrar»: todavía no se activa nada.
+    const antes = getWorkspace(res.quote.workspace_id!)!;
+    expect(antes.plan_id).toBeNull();
+    expect(antes.ai_enabled).toBe(0);
+    expect(jobsDe(q.id)).toHaveLength(0);
+    expect(listSubscriptions(antes.id)).toHaveLength(0);
+    const cobro = await call('POST', `/api/quotes/${q.id}/paid`, admin, {});
+    expect(cobro.status, JSON.stringify(cobro.json)).toBe(200);
     const ws = getWorkspace(res.quote.workspace_id!)!;
-    // Lo local ya está hecho al volver de la aceptación.
+    // Lo local ya está hecho al volver del cobro.
     expect(ws.plan_id).toBe(plan.id);
     expect(ws.cpu_cores).toBe(4);
     expect(ws.memory_mb).toBe(4096);

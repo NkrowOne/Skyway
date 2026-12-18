@@ -297,7 +297,10 @@ describe('planDeActivacion', () => {
 describe('resumenCondiciones', () => {
   it('título por defecto según el cliente y solo lo que no es lo normal', () => {
     const c = estadoInicial('').condiciones;
-    expect(resumenCondiciones(c, 'nuevo')).toBe('Alta de servicios · servicios al aceptar');
+    // Por defecto, las cuotas y los servicios empiezan al cobrar.
+    expect(c.recurringStart).toBe('on_payment');
+    expect(resumenCondiciones(c, 'nuevo')).toBe('Alta de servicios · servicios al cobrar');
+    expect(resumenCondiciones(estadoInicial('', '', 'on_accept').condiciones, 'nuevo')).toBe('Alta de servicios · servicios al aceptar');
     expect(resumenCondiciones({ ...c, discountPct: '10', depositPct: '50', recurringStart: 'manual' }, 'existente')).toBe(
       'Ampliación de servicios · 10 % de descuento · anticipo del 50 % · servicios cuando los actives',
     );

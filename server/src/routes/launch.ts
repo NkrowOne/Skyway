@@ -266,7 +266,7 @@ const launchSchema = z.object({
   extraLines: z.array(quoteLineSchema).max(50).optional(),
   discountPct: pct.optional(),
   depositPct: pct.optional(),
-  recurringStart: z.enum(['on_accept', 'manual']).optional(),
+  recurringStart: z.enum(['on_payment', 'on_accept', 'manual']).optional(),
   validUntil: z.coerce.number().int().positive().nullable().optional(),
   planId: z.string().trim().max(60).nullable().optional(),
   mode: z.enum(['draft', 'send', 'activate']),
@@ -356,7 +356,7 @@ export async function launchRoutes(app: FastifyInstance): Promise<void> {
       plans: listPlans(false).map((p) => ({ id: p.id, name: p.name, priceCents: p.price_cents, currency: p.currency, interval: p.interval, isDefault: !!p.is_default })),
       mail,
       ai: { geminiConfigured: !!getGeminiApiKey(), anthropicConfigured: !!getAnthropicApiKey() },
-      quoteDefaults: { validDays: settings.validDays, intro: settings.defaultIntro, terms: settings.defaultTerms },
+      quoteDefaults: { validDays: settings.validDays, intro: settings.defaultIntro, terms: settings.defaultTerms, recurringStart: settings.defaultStart },
       canSendMail: canSendMail(),
       portalUrl: portalPublicUrl() || null,
     };
@@ -406,7 +406,9 @@ export async function launchRoutes(app: FastifyInstance): Promise<void> {
         lines,
         discountPct: body.discountPct,
         depositPct: body.depositPct,
-        recurringStart: body.recurringStart,
+        // «Activar ya» es la administración diciendo «ahora»: no espera al cobro.
+        // Solo `manual` se respeta (se da por aceptado y se inicia después a mano).
+        recurringStart: body.mode === 'activate' ? (body.recurringStart === 'manual' ? 'manual' : 'on_accept') : body.recurringStart,
         planId: body.planId ?? null,
         validUntil: body.validUntil ?? null,
         currency,

@@ -8,7 +8,7 @@
  * se ve al lanzar sea exactamente lo que verá el cliente.
  */
 import { decimalTexto, desdeFechaInput, dinero, eurosTexto, numero, parseDecimal, parseEuros } from './negocio';
-import type { QuoteLine, QuotePeriod } from './negocio';
+import type { QuoteLine, QuotePeriod, RecurringStart } from './negocio';
 import type { Product, ProductCategory } from './types';
 import type { Tone } from './utils';
 
@@ -51,7 +51,7 @@ export interface LaunchOptions {
   plans: LaunchPlan[];
   mail: { configured: boolean; plans: MailPlan[]; error?: string };
   ai: { geminiConfigured: boolean; anthropicConfigured: boolean };
-  quoteDefaults: { validDays: number; intro: string; terms: string };
+  quoteDefaults: { validDays: number; intro: string; terms: string; recurringStart?: RecurringStart };
   canSendMail: boolean;
   portalUrl: string | null;
 }
@@ -116,7 +116,7 @@ export interface LaunchInput {
   extraLines?: { id: string; label: string; qty: number; unitCents: number; taxRate: number; period: QuotePeriod }[];
   discountPct?: number;
   depositPct?: number;
-  recurringStart?: 'on_accept' | 'manual';
+  recurringStart?: RecurringStart;
   validUntil?: number | null;
   mode: LaunchMode;
   acceptedBy?: string;
@@ -345,7 +345,7 @@ export interface Condiciones {
   depositPct: string;
   /** `YYYY-MM-DD` (valor de un `<input type="date">`). */
   validUntil: string;
-  recurringStart: 'on_accept' | 'manual';
+  recurringStart: RecurringStart;
   notesInternal: string;
 }
 
@@ -363,14 +363,14 @@ export type Errores = Record<string, string>;
 
 export const CANTIDAD_MAX = 999;
 
-export function estadoInicial(validUntil: string, workspaceId = ''): EstadoLanzamiento {
+export function estadoInicial(validUntil: string, workspaceId = '', recurringStart: RecurringStart = 'on_payment'): EstadoLanzamiento {
   return {
     modo: workspaceId ? 'existente' : 'nuevo',
     workspaceId,
     cliente: { name: '', contactName: '', email: '', phone: '', taxId: '', address: '', country: 'ES' },
     elecciones: {},
     libres: [],
-    condiciones: { title: '', discountPct: '0', depositPct: '100', validUntil, recurringStart: 'on_accept', notesInternal: '' },
+    condiciones: { title: '', discountPct: '0', depositPct: '100', validUntil, recurringStart, notesInternal: '' },
   };
 }
 
@@ -584,7 +584,7 @@ export function resumenCondiciones(c: Condiciones, modo: EstadoLanzamiento['modo
   if (disc) partes.push(`${numero(disc)} % de descuento`);
   const dep = parseDecimal(c.depositPct || '100');
   if (dep != null && dep < 100) partes.push(`anticipo del ${numero(dep)} %`);
-  partes.push(c.recurringStart === 'on_accept' ? 'servicios al aceptar' : 'servicios cuando los actives');
+  partes.push(c.recurringStart === 'on_accept' ? 'servicios al aceptar' : c.recurringStart === 'on_payment' ? 'servicios al cobrar' : 'servicios cuando los actives');
   return partes.join(' · ');
 }
 

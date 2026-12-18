@@ -39,6 +39,7 @@ import { MailError } from '../mailer';
 import { getBillingAutomation } from '../billingsettings';
 import { priceTiers } from '../pricing';
 import { reactivateWorkspaceIfCurrent } from '../billingauto';
+import { facturaCobrada } from '../pagos';
 import { StripeError, createStripeCheckout, retrieveStripeCheckout, stripeAmount } from '../stripe';
 import { BillingProfile, InvoiceLine, InvoiceRow, InvoiceStatus, IssuerSnapshot, PlanRow, TaxBreakdownEntry, VatRegime, WorkspaceRow } from '../types';
 import { safeParse } from '../util';
@@ -806,7 +807,7 @@ function performEmission(inv: InvoiceRow, target: 'issued' | 'paid', extra: Reco
     const blocker = fiscalBlocker(inv, profile, ws);
     if (blocker) throw new BillingError(blocker);
   }
-  return transaction(() => {
+  const emitida = transaction(() => {
     const fields: Record<string, unknown> = { ...extra };
     const issuedAt = (extra.issued_at as number | undefined) ?? inv.issued_at ?? Date.now();
     // Congelar emisor y destinatario la primera vez que se emite.
@@ -853,6 +854,10 @@ function performEmission(inv: InvoiceRow, target: 'issued' | 'paid', extra: Reco
     }
     return getInvoice(inv.id)!;
   });
+  // Cobro nuevo, ya guardado: se avisa a quien dependa de él (los presupuestos
+  // que inician los servicios «al cobrar»). Los tres caminos de cobro pasan por aquí.
+  if (target === 'paid' && inv.status !== 'paid') facturaCobrada(emitida.id);
+  return emitida;
 }
 
 /** Datos del `checkout.session` de Stripe que necesita la conciliación del cobro. */

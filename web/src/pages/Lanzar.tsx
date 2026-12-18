@@ -9,7 +9,7 @@ import { QueNecesita } from '../components/lanzar/QueNecesita';
 import { QueTiene } from '../components/lanzar/QueTiene';
 import { LineaResumen, Resumen } from '../components/lanzar/Resumen';
 import { useTotales } from '../components/lanzar/useTotales';
-import { DIA_MS, QuotePreviewResponse, dinero, fechaInput, parseDecimal } from '../negocio';
+import { DIA_MS, INICIO_SERVICIOS, QuotePreviewResponse, dinero, fechaInput, inicioServicios, parseDecimal } from '../negocio';
 import {
   Condiciones,
   Errores,
@@ -104,7 +104,7 @@ function Lanzador({ opciones, currencyPerfil, iva, workspaceParam }: { opciones:
   const toast = useToast();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [inicial] = useState<EstadoLanzamiento>(() => estadoInicial(fechaInput(Date.now() + opciones.quoteDefaults.validDays * DIA_MS), workspaceParam));
+  const [inicial] = useState<EstadoLanzamiento>(() => estadoInicial(fechaInput(Date.now() + opciones.quoteDefaults.validDays * DIA_MS), workspaceParam, opciones.quoteDefaults.recurringStart ?? 'on_payment'));
   const [e, setE] = useState<EstadoLanzamiento>(inicial);
   const [errores, setErrores] = useState<Errores>({});
   const [condAbiertas, setCondAbiertas] = useState(false);
@@ -351,9 +351,9 @@ function Lanzador({ opciones, currencyPerfil, iva, workspaceParam }: { opciones:
                   label="Inicio de los servicios"
                   group
                   hint={
-                    e.condiciones.recurringStart === 'on_accept'
-                      ? 'Las cuotas empiezan y lo contratado se activa en cuanto se acepta.'
-                      : 'Nada se activa hasta que pulses «Iniciar servicios y cuotas» en la ficha del presupuesto.'
+                    e.condiciones.recurringStart === 'on_payment'
+                      ? `${inicioServicios('on_payment').texto} Con «Activar ya» empiezan en el momento.`
+                      : inicioServicios(e.condiciones.recurringStart).texto
                   }
                 >
                   <Segmented
@@ -361,10 +361,7 @@ function Lanzador({ opciones, currencyPerfil, iva, workspaceParam }: { opciones:
                     label="Inicio de los servicios"
                     value={e.condiciones.recurringStart}
                     onChange={(k) => setCond({ recurringStart: k })}
-                    options={[
-                      { key: 'on_accept', label: 'Al aceptar' },
-                      { key: 'manual', label: 'Cuando yo lo active' },
-                    ]}
+                    options={INICIO_SERVICIOS.map((o) => ({ key: o.key, label: o.label }))}
                   />
                 </Field>
                 <Field label="Nota interna" hint="Solo la ve la administración.">
@@ -415,13 +412,17 @@ function Lanzador({ opciones, currencyPerfil, iva, workspaceParam }: { opciones:
         onConfirm={activarYa}
         title="Activar ya"
         message={`Se crea el presupuesto y se da por aceptado en nombre del cliente${e.modo === 'nuevo' ? '; se crea su cuenta con el correo indicado' : ''}. Se emite la factura de lo que se cobra al aceptar${
-          e.condiciones.recurringStart === 'on_accept' ? ', empiezan las cuotas y se activan los servicios' : '; las cuotas y los servicios esperan a que los inicies desde la ficha'
+          e.condiciones.recurringStart === 'manual'
+            ? '; las cuotas y los servicios esperan a que los inicies desde la ficha'
+            : e.condiciones.recurringStart === 'on_payment'
+              ? ', empiezan las cuotas y se activan los servicios ahora, sin esperar al cobro'
+              : ', empiezan las cuotas y se activan los servicios'
         }. No se envía el presupuesto por correo.`}
         confirmLabel="Activar ya"
         confirmVariant="primary"
         loading={lanzar.isPending}
       >
-        {activaciones.length > 0 && e.condiciones.recurringStart === 'on_accept' && (
+        {activaciones.length > 0 && e.condiciones.recurringStart !== 'manual' && (
           <ul className="mt-3 flex flex-col gap-1 rounded-lg border border-line bg-surface2/60 px-3 py-2 text-xs text-sub">
             {activaciones.map((a) => (
               <li key={a.productId}>{a.texto}</li>

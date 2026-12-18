@@ -1,0 +1,511 @@
+/**
+ * Inicio «al cobrar»: con el modo por defecto, aceptar un presupuesto con pago
+ * al aceptar no inicia nada; las cuotas y los servicios empiezan cuando se
+ * registra el cobro (en la ficha del presupuesto o marcando pagada su factura),
+ * una sola vez. Sin pago al aceptar no hay cobro que esperar. «Activar ya» de
+ * «Lanzar cliente» inicia en el momento. Recordatorios de pago al cliente y el
+ * caso en que el inicio falla tras el cobro.
+ */
+import type { FastifyInstance } from 'fastify';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+
+const smtp = vi.hoisted(() => ({ enviados: [] as { msg: Record<string, unknown> }[] }));
+vi.mock('../src/mailer', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../src/mailer')>();
+  return {
+    ...real,
+    sendMail: async (_cfg: Record<string, unknown>, msg: Record<string, unknown>) => {
+      smtp.enviados.push({ msg });
+    },
+  };
+});
+
+import { buildApp } from '../src/app';
+import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
+import { savePortalSettings } from '../src/brandmail';
+import { DEFAULT_PROFILE, getBillingProfile, setBillingProfile, setSmtpSettings } from '../src/company';
+import { closeDb, createPlan, createUser, getInvoice, getWorkspace, initDb, insertApiToken, insertPortalKey, listSubscriptions, listWorkspaceAlerts, negocioAll, negocioRun } from '../src/db';
+import { generatePortalKey } from '../src/portalauth';
+import { listProvisionJobs } from '../src/provision';
+import { getQuote, quotePublicUrl, quotesTick } from '../src/quotes';
+import type { PlanRow } from '../src/types';
+import { hashPassword, randomToken } from '../src/util';
+
+// El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
+type Json = any;
+
+const DIA = 86_400_000;
+let app: FastifyInstance;
+let admin: Record<string, string>;
+let portal: Record<string, string>;
+let plan: PlanRow;
+const prod: Record<string, string> = {};
+
+async function call(method: 'GET' | 'POST' | 'PATCH' | 'PUT', url: string, headers: Record<string, string>, body?: unknown) {
+  const r = await app.inject({
+    method,
+    url,
+    headers: body === undefined ? headers : { ...headers, 'content-type': 'application/json' },
+    payload: body === undefined ? undefined : JSON.stringify(body),
+  });
+  let json: Json = null;
+  try {
+    json = r.json();
+  } catch {
+    /* sin JSON */
+  }
+  return { status: r.statusCode, json };
+}
+
+let n = 0;
+const correo = () => `cliente${++n}@cobro.test`;
+const aceptar = (version: number) => ({ version, name: 'Ana García', taxId: 'B12345678', address: 'Calle Mayor 1, Madrid', country: 'ES', acceptTerms: true as const });
+
+/** Líneas con un pago único (hay algo que cobrar al aceptar), una cuota y un plan que se activa. */
+const lineasConPago = () => [
+  { label: 'Diseño web', qty: 1, unitCents: 90000, period: 'once' },
+  { label: 'Alojamiento Pro', qty: 1, unitCents: 2900, period: 'monthly', productId: prod.plan },
+  { label: 'Mantenimiento', qty: 1, unitCents: 1500, period: 'monthly' },
+];
+
+/** Presupuesto creado y enviado por la API de administración. */
+async function presupuesto(body: Record<string, unknown> = {}): Promise<Json> {
+  let r = await call('POST', '/api/quotes', admin, { customerName: 'Cliente SL', title: 'Servicios', email: correo(), lines: lineasConPago(), ...body });
+  expect(r.status, JSON.stringify(r.json)).toBe(201);
+  r = await call('POST', `/api/quotes/${r.json.quote.id}/send`, admin, { sendEmail: false });
+  expect(r.status, JSON.stringify(r.json)).toBe(200);
+  return r.json.quote;
+}
+
+/** El cliente acepta desde su enlace (la ruta real del Área de clientes). */
+async function aceptarPorEnlace(q: Json): Promise<Json> {
+  const token = quotePublicUrl(getQuote(q.id)!)!.split('/presupuesto/')[1];
+  const r = await call('POST', `/api/portal/quotes/by-token/${token}/accept`, portal, aceptar(q.version));
+  expect(r.status, JSON.stringify(r.json)).toBe(200);
+  return r.json;
+}
+
+const detalle = async (id: string): Promise<Json> => (await call('GET', `/api/quotes/${id}`, admin)).json.quote;
+const eventos = (id: string, type: string) => negocioAll<{ actor: string; message: string | null }>('SELECT actor, message FROM quote_events WHERE quote_id = ? AND type = ? ORDER BY ts', id, type);
+
+function iniciado(id: string): { subs: number; jobs: number; planId: string | null } {
+  const ws = getWorkspace(getQuote(id)!.workspace_id!)!;
+  return { subs: listSubscriptions(ws.id).length, jobs: listProvisionJobs({ quoteId: id }).length, planId: ws.plan_id };
+}
+
+beforeAll(async () => {
+  initDb();
+  const adminUser = createUser('admin@test.local', hashPassword('secreto123'), 'admin');
+  const secret = `${API_TOKEN_PREFIX}${randomToken(24)}`;
+  insertApiToken({ user_id: adminUser.id, name: 'pruebas', token_hash: hashApiToken(secret), prefix: secret.slice(0, 12), expires_at: null });
+  admin = { authorization: `Bearer ${secret}` };
+  setBillingProfile({ ...DEFAULT_PROFILE, companyName: 'Nubimio SL', taxId: 'B00000000', email: 'hola@nubimio.test', iban: 'ES0000000000000000000000', currency: 'EUR', vatRate: 21 });
+  savePortalSettings({ publicUrl: 'https://www.nubimio.test', brandName: 'Nubimio' });
+  plan = createPlan('Pro', {
+    price_cents: 0,
+    currency: 'EUR',
+    interval: 'monthly',
+    cpu_cores: 2,
+    memory_mb: 2048,
+    disk_mb: 20480,
+    max_projects: 5,
+    max_services: 10,
+    max_members: 3,
+    modules: '[]',
+    is_default: 0,
+    archived: 0,
+    discount_pct: 0,
+  });
+  const key = generatePortalKey();
+  insertPortalKey({ name: 'Nubimio', key_hash: hashApiToken(key), prefix: key.slice(0, 12), created_by: null });
+  portal = { authorization: `Bearer ${key}` };
+  app = buildApp();
+  await app.ready();
+  const alta = async (body: Record<string, unknown>) => {
+    const r = await call('POST', '/api/products', admin, { priceCents: 1000, ...body });
+    expect(r.status, JSON.stringify(r.json)).toBe(201);
+    return r.json.product.id as string;
+  };
+  prod.plan = await alta({ name: 'Alojamiento Pro', billingModel: 'subscription', interval: 'monthly', priceCents: 2900, provision: { kind: 'hosting_plan', planId: plan.id } });
+  prod.web = await alta({ name: 'Diseño web', priceCents: 90000 });
+});
+
+afterAll(async () => {
+  await app.close();
+  closeDb();
+});
+
+describe('por defecto, las cuotas y los servicios empiezan al cobrar', () => {
+  let q: Json;
+
+  it('los ajustes nacen con «al cobrar» y recordatorio de pago a los 3 días', async () => {
+    const r = await call('GET', '/api/quotes/settings', admin);
+    expect(r.json).toMatchObject({ defaultStart: 'on_payment', paymentReminderDays: 3 });
+  });
+
+  it('un presupuesto nuevo toma el inicio de los ajustes', async () => {
+    q = await presupuesto();
+    expect(q.recurringStart).toBe('on_payment');
+    expect(q.awaitingPayment).toBe(false); // todavía no está aceptado
+  });
+
+  it('aceptar no inicia nada: ni plan, ni cuotas, ni servicios', async () => {
+    const r = await aceptarPorEnlace(q);
+    expect(r.quote.status).toBe('accepted');
+    expect(r.quote.awaitingPayment).toBe(true);
+    expect(JSON.stringify(r)).not.toContain('recurringActivatedAt');
+    expect(iniciado(q.id)).toEqual({ subs: 0, jobs: 0, planId: null });
+    const d = await detalle(q.id);
+    expect(d).toMatchObject({ awaitingPayment: true, recurringActivatedAt: null, paidAt: null });
+    const lista = await call('GET', '/api/quotes?status=accepted', admin);
+    expect(lista.json.quotes.find((x: Json) => x.id === q.id).awaitingPayment).toBe(true);
+    // La factura del pago al aceptar sí existe (en borrador, por defecto).
+    expect(getInvoice(d.depositInvoiceId)!.status).toBe('draft');
+  });
+
+  it('el tick no inicia nada mientras no conste el cobro', async () => {
+    await quotesTick(Date.now() + DIA);
+    expect(iniciado(q.id)).toEqual({ subs: 0, jobs: 0, planId: null });
+  });
+
+  it('registrar el cobro inicia las cuotas y los servicios, una sola vez', async () => {
+    const r = await call('POST', `/api/quotes/${q.id}/paid`, admin);
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(r.json.quote.paidAt).toBeTruthy();
+    expect(r.json.quote.recurringActivatedAt).toBeTruthy();
+    expect(r.json.quote.awaitingPayment).toBe(false);
+    expect(iniciado(q.id)).toEqual({ subs: 2, jobs: 1, planId: plan.id });
+    expect(eventos(q.id, 'paid')).toHaveLength(1);
+    expect(eventos(q.id, 'paid')[0].actor).not.toBe('sistema');
+    expect(eventos(q.id, 'recurring_activated')).toHaveLength(1);
+
+    const otra = await call('POST', `/api/quotes/${q.id}/paid`, admin);
+    expect(otra.status).toBe(200);
+    await quotesTick();
+    expect(iniciado(q.id)).toEqual({ subs: 2, jobs: 1, planId: plan.id });
+    expect(eventos(q.id, 'paid')).toHaveLength(1);
+    expect(eventos(q.id, 'recurring_activated')).toHaveLength(1);
+  });
+
+  it('el cliente ve que su presupuesto ya no espera el pago', async () => {
+    const token = quotePublicUrl(getQuote(q.id)!)!.split('/presupuesto/')[1];
+    const r = await call('GET', `/api/portal/quotes/by-token/${token}`, portal);
+    expect(r.status).toBe(200);
+    expect(r.json.quote.awaitingPayment).toBe(false);
+    // El cliente nunca ve la instantánea de lo que se activa.
+    expect(JSON.stringify(r.json)).not.toContain('provision');
+  });
+});
+
+describe('la factura cobrada en Contabilidad también inicia', () => {
+  it('borrador marcado como pagado: el presupuesto queda cobrado y empieza', async () => {
+    const q = await presupuesto();
+    await aceptarPorEnlace(q);
+    const d = await detalle(q.id);
+    expect(iniciado(q.id).subs).toBe(0);
+    const r = await call('PATCH', `/api/invoices/${d.depositInvoiceId}`, admin, { status: 'paid', paymentMethod: 'bank_transfer' });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(getInvoice(d.depositInvoiceId)!.status).toBe('paid');
+    const tras = await detalle(q.id);
+    expect(tras.paidAt).toBeTruthy();
+    expect(tras.recurringActivatedAt).toBeTruthy();
+    expect(tras.awaitingPayment).toBe(false);
+    expect(iniciado(q.id)).toEqual({ subs: 2, jobs: 1, planId: plan.id });
+    expect(eventos(q.id, 'paid')).toEqual([{ actor: 'sistema', message: 'Factura cobrada' }]);
+  });
+
+  it('factura emitida al aceptar y cobrada después: igual, y sin duplicar al registrar el cobro', async () => {
+    const antes = (await call('GET', '/api/quotes/settings', admin)).json;
+    expect((await call('PUT', '/api/quotes/settings', admin, { ...antes, onAccept: 'issue' })).status).toBe(200);
+    try {
+      const q = await presupuesto();
+      await aceptarPorEnlace(q);
+      const d = await detalle(q.id);
+      expect(getInvoice(d.depositInvoiceId)!.status).toBe('issued');
+      expect(iniciado(q.id).subs).toBe(0);
+      const r = await call('PATCH', `/api/invoices/${d.depositInvoiceId}`, admin, { status: 'paid', paymentMethod: 'bank_transfer' });
+      expect(r.status, JSON.stringify(r.json)).toBe(200);
+      expect(iniciado(q.id)).toEqual({ subs: 2, jobs: 1, planId: plan.id });
+      const p = await call('POST', `/api/quotes/${q.id}/paid`, admin);
+      expect(p.status).toBe(200);
+      expect(iniciado(q.id).subs).toBe(2);
+      expect(eventos(q.id, 'paid')).toHaveLength(1);
+    } finally {
+      await call('PUT', '/api/quotes/settings', admin, antes);
+    }
+  });
+
+  it('registrar el cobro en el presupuesto paga la factura emitida sin anotar dos cobros', async () => {
+    const antes = (await call('GET', '/api/quotes/settings', admin)).json;
+    await call('PUT', '/api/quotes/settings', admin, { ...antes, onAccept: 'issue' });
+    try {
+      const q = await presupuesto();
+      await aceptarPorEnlace(q);
+      const d = await detalle(q.id);
+      const p = await call('POST', `/api/quotes/${q.id}/paid`, admin);
+      expect(p.status).toBe(200);
+      expect(getInvoice(d.depositInvoiceId)!.status).toBe('paid');
+      expect(eventos(q.id, 'paid')).toHaveLength(1);
+      expect(eventos(q.id, 'paid')[0].actor).not.toBe('sistema');
+      expect(iniciado(q.id)).toEqual({ subs: 2, jobs: 1, planId: plan.id });
+    } finally {
+      await call('PUT', '/api/quotes/settings', admin, antes);
+    }
+  });
+
+  it('una factura que no es de un presupuesto no inicia nada ajeno', async () => {
+    const q = await presupuesto();
+    await aceptarPorEnlace(q);
+    const wsId = getQuote(q.id)!.workspace_id!;
+    const f = await call('POST', `/api/workspaces/${wsId}/invoices`, admin, { lines: [{ label: 'Horas sueltas', qty: 1, unitCents: 5000 }] });
+    expect(f.status, JSON.stringify(f.json)).toBeLessThan(300);
+    const id = f.json.invoice?.id ?? f.json.id;
+    const r = await call('PATCH', `/api/invoices/${id}`, admin, { status: 'paid', paymentMethod: 'bank_transfer' });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(iniciado(q.id).subs).toBe(0);
+    expect((await detalle(q.id)).awaitingPayment).toBe(true);
+  });
+});
+
+describe('cuándo no hay cobro que esperar', () => {
+  it('solo cuotas: empieza al aceptar', async () => {
+    const q = await presupuesto({ lines: [{ label: 'Alojamiento Pro', qty: 1, unitCents: 2900, period: 'monthly', productId: prod.plan }] });
+    expect(q.recurringStart).toBe('on_payment');
+    const r = await aceptarPorEnlace(q);
+    expect(r.quote.awaitingPayment).toBe(false);
+    expect(iniciado(q.id)).toEqual({ subs: 1, jobs: 1, planId: plan.id });
+  });
+
+  it('anticipo del 0 %: empieza al aceptar', async () => {
+    const q = await presupuesto({ depositPct: 0 });
+    await aceptarPorEnlace(q);
+    expect((await detalle(q.id)).awaitingPayment).toBe(false);
+    expect(iniciado(q.id).subs).toBe(2);
+  });
+
+  it('«al aceptar» elegido a mano: empieza al aceptar aunque haya pago pendiente', async () => {
+    const q = await presupuesto({ recurringStart: 'on_accept' });
+    await aceptarPorEnlace(q);
+    const d = await detalle(q.id);
+    expect(d).toMatchObject({ awaitingPayment: false, paidAt: null });
+    expect(d.recurringActivatedAt).toBeTruthy();
+    expect(iniciado(q.id).subs).toBe(2);
+  });
+
+  it('«manual»: ni al aceptar ni al cobrar; solo con el botón', async () => {
+    const q = await presupuesto({ recurringStart: 'manual' });
+    await aceptarPorEnlace(q);
+    expect((await detalle(q.id)).awaitingPayment).toBe(false);
+    await call('POST', `/api/quotes/${q.id}/paid`, admin);
+    await quotesTick();
+    expect(iniciado(q.id).subs).toBe(0);
+    const a = await call('POST', `/api/quotes/${q.id}/activate-recurring`, admin, {});
+    expect(a.json.activated).toBe(true);
+    expect(iniciado(q.id).subs).toBe(2);
+  });
+});
+
+describe('iniciar sin esperar al cobro', () => {
+  it('la administración puede iniciarlo antes; el cobro posterior no duplica', async () => {
+    const q = await presupuesto();
+    await aceptarPorEnlace(q);
+    const a = await call('POST', `/api/quotes/${q.id}/activate-recurring`, admin, {});
+    expect(a.status).toBe(200);
+    expect(a.json.activated).toBe(true);
+    expect(a.json.quote.awaitingPayment).toBe(false);
+    expect(iniciado(q.id)).toEqual({ subs: 2, jobs: 1, planId: plan.id });
+    const p = await call('POST', `/api/quotes/${q.id}/paid`, admin);
+    expect(p.json.quote.paidAt).toBeTruthy();
+    expect(iniciado(q.id)).toEqual({ subs: 2, jobs: 1, planId: plan.id });
+    expect(eventos(q.id, 'recurring_activated')).toHaveLength(1);
+  });
+});
+
+describe('«Lanzar cliente»', () => {
+  it('las opciones traen el inicio por defecto', async () => {
+    const r = await call('GET', '/api/launch/options', admin);
+    expect(r.status).toBe(200);
+    expect(r.json.quoteDefaults.recurringStart).toBe('on_payment');
+  });
+
+  it('borrador: nace «al cobrar»', async () => {
+    const r = await call('POST', '/api/launch', admin, { customer: { name: 'Borrador SL', email: correo() }, items: [{ productId: prod.web, qty: 1 }, { productId: prod.plan, qty: 1 }], mode: 'draft' });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(r.json.quote.recurringStart).toBe('on_payment');
+  });
+
+  it('«Activar ya» inicia en el momento, sin esperar al cobro', async () => {
+    const r = await call('POST', '/api/launch', admin, {
+      customer: { name: 'Ya SL', email: correo(), taxId: 'B12345678', address: 'Calle Mayor 1, Madrid' },
+      items: [{ productId: prod.web, qty: 1 }, { productId: prod.plan, qty: 1 }],
+      mode: 'activate',
+      acceptedBy: 'Ana García',
+    });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(r.json.accepted).toBe(true);
+    expect(r.json.quote.recurringStart).toBe('on_accept');
+    expect(r.json.quote.recurringActivatedAt).toBeTruthy();
+    expect(r.json.quote.awaitingPayment).toBe(false);
+    expect(iniciado(r.json.quote.id)).toEqual({ subs: 1, jobs: 1, planId: plan.id });
+  });
+
+  it('«Activar ya» con inicio manual respeta el manual', async () => {
+    const r = await call('POST', '/api/launch', admin, {
+      customer: { name: 'Manual SL', email: correo(), taxId: 'B12345678', address: 'Calle Mayor 1, Madrid' },
+      items: [{ productId: prod.web, qty: 1 }, { productId: prod.plan, qty: 1 }],
+      mode: 'activate',
+      recurringStart: 'manual',
+    });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(r.json.quote.recurringStart).toBe('manual');
+    expect(r.json.quote.recurringActivatedAt).toBeNull();
+    expect(iniciado(r.json.quote.id).subs).toBe(0);
+  });
+});
+
+describe('ajustes', () => {
+  it('se guardan el inicio por defecto y los días del recordatorio, y se validan', async () => {
+    const antes = (await call('GET', '/api/quotes/settings', admin)).json;
+    try {
+      let r = await call('PUT', '/api/quotes/settings', admin, { ...antes, defaultStart: 'on_accept', paymentReminderDays: 5 });
+      expect(r.status, JSON.stringify(r.json)).toBe(200);
+      expect(r.json).toMatchObject({ defaultStart: 'on_accept', paymentReminderDays: 5 });
+      const q = await presupuesto();
+      expect(q.recurringStart).toBe('on_accept');
+      r = await call('PUT', '/api/quotes/settings', admin, { ...antes, defaultStart: 'nunca' });
+      expect(r.status).toBe(400);
+      r = await call('PUT', '/api/quotes/settings', admin, { ...antes, paymentReminderDays: 61 });
+      expect(r.status).toBe(400);
+    } finally {
+      const r = await call('PUT', '/api/quotes/settings', admin, antes);
+      expect(r.json.defaultStart).toBe('on_payment');
+    }
+  });
+});
+
+describe('recordatorio de pago al cliente', () => {
+  const recordatorios = (id: string) => eventos(id, 'payment_reminder').length;
+  const enviadosA = (email: string) => smtp.enviados.filter((e) => e.msg.to === email && String(e.msg.subject).startsWith('Pago pendiente'));
+
+  beforeAll(() => {
+    setSmtpSettings({ host: 'smtp.test', from: 'avisos@nubimio.test' });
+  });
+  afterAll(() => {
+    setSmtpSettings({ host: '', from: '' });
+  });
+
+  it('uno a los 3 días, otro a la semana y ninguno más', async () => {
+    const email = correo();
+    const q = await presupuesto({ email });
+    await aceptarPorEnlace(q);
+    const t0 = getQuote(q.id)!.accepted_at!;
+    await quotesTick(t0 + 2 * DIA);
+    expect(recordatorios(q.id)).toBe(0);
+    await quotesTick(t0 + 3 * DIA + 1000);
+    expect(recordatorios(q.id)).toBe(1);
+    const [m] = enviadosA(email);
+    expect(String(m.msg.text)).toContain('Activaremos tus servicios en cuanto lo recibamos.');
+    expect(String(m.msg.text)).toContain('ES0000000000000000000000');
+    expect(String(m.msg.text)).toContain(q.number);
+    await quotesTick(t0 + 4 * DIA);
+    expect(recordatorios(q.id)).toBe(1);
+    await quotesTick(t0 + 10 * DIA + 2000);
+    expect(recordatorios(q.id)).toBe(2);
+    await quotesTick(t0 + 30 * DIA);
+    await quotesTick(t0 + 60 * DIA);
+    expect(recordatorios(q.id)).toBe(2);
+    expect(enviadosA(email)).toHaveLength(2);
+    // Recordar no cobra ni inicia nada.
+    expect(iniciado(q.id).subs).toBe(0);
+  });
+
+  it('no se recuerda si el cliente ya avisó de la transferencia, ni si ya está cobrado', async () => {
+    const avisa = await presupuesto();
+    await aceptarPorEnlace(avisa);
+    const token = quotePublicUrl(getQuote(avisa.id)!)!.split('/presupuesto/')[1];
+    const aviso = await call('POST', `/api/portal/quotes/by-token/${token}/transfer-notice`, portal, {});
+    expect(aviso.status, JSON.stringify(aviso.json)).toBe(200);
+    const cobrado = await presupuesto();
+    await aceptarPorEnlace(cobrado);
+    await call('POST', `/api/quotes/${cobrado.id}/paid`, admin);
+    await quotesTick(Date.now() + 5 * DIA);
+    expect(recordatorios(avisa.id)).toBe(0);
+    expect(recordatorios(cobrado.id)).toBe(0);
+  });
+
+  it('con 0 días no se recuerda; sin IBAN, tampoco', async () => {
+    const antes = (await call('GET', '/api/quotes/settings', admin)).json;
+    const q = await presupuesto();
+    await aceptarPorEnlace(q);
+    await call('PUT', '/api/quotes/settings', admin, { ...antes, paymentReminderDays: 0 });
+    await quotesTick(Date.now() + 5 * DIA);
+    expect(recordatorios(q.id)).toBe(0);
+    await call('PUT', '/api/quotes/settings', admin, antes);
+    const perfil = getBillingProfile();
+    setBillingProfile({ ...perfil, iban: '' });
+    try {
+      await quotesTick(Date.now() + 5 * DIA);
+      expect(recordatorios(q.id)).toBe(0);
+    } finally {
+      setBillingProfile(perfil);
+    }
+    await quotesTick(Date.now() + 5 * DIA);
+    expect(recordatorios(q.id)).toBe(1);
+  });
+
+  it('sin nada que cobrar al aceptar no se recuerda nunca', async () => {
+    const q = await presupuesto({ lines: [{ label: 'Mantenimiento', qty: 1, unitCents: 1500, period: 'monthly' }] });
+    await aceptarPorEnlace(q);
+    await quotesTick(Date.now() + 5 * DIA);
+    expect(recordatorios(q.id)).toBe(0);
+    expect(getQuote(q.id)!.payment_reminders).toBe(2);
+  });
+});
+
+describe('si el inicio falla tras el cobro', () => {
+  it('el cobro queda registrado, se avisa una vez y se inicia a mano', async () => {
+    const q = await presupuesto();
+    await aceptarPorEnlace(q);
+    const wsId = getQuote(q.id)!.workspace_id!;
+    const perfil = getBillingProfile();
+    // La cuenta pasa a facturar en otra moneda: las cuotas ya no se pueden crear.
+    setBillingProfile({ ...perfil, currency: 'USD' });
+    try {
+      const p = await call('POST', `/api/quotes/${q.id}/paid`, admin);
+      expect(p.status, JSON.stringify(p.json)).toBe(200);
+      expect(p.json.quote.paidAt).toBeTruthy();
+      expect(p.json.quote.recurringActivatedAt).toBeNull();
+      // Ya no «espera el cobro»: está cobrado y toca iniciarlo a mano.
+      expect(p.json.quote.awaitingPayment).toBe(false);
+      expect(iniciado(q.id).subs).toBe(0);
+      expect(eventos(q.id, 'start_failed')).toHaveLength(1);
+      expect(eventos(q.id, 'start_failed')[0].message).toContain('USD');
+      await quotesTick();
+      await call('POST', `/api/quotes/${q.id}/paid`, admin);
+      expect(eventos(q.id, 'start_failed')).toHaveLength(1);
+      await vi.waitFor(() => expect(listWorkspaceAlerts(wsId).filter((a) => a.type === 'quote_start_failed')).toHaveLength(1));
+    } finally {
+      setBillingProfile(perfil);
+    }
+    // Arreglada la causa, el tick no lo reintenta solo: lo inicia la administración.
+    await quotesTick();
+    expect(iniciado(q.id).subs).toBe(0);
+    const a = await call('POST', `/api/quotes/${q.id}/activate-recurring`, admin, {});
+    expect(a.status, JSON.stringify(a.json)).toBe(200);
+    expect(a.json.activated).toBe(true);
+    expect(iniciado(q.id)).toEqual({ subs: 2, jobs: 1, planId: plan.id });
+  });
+});
+
+describe('reconciliación', () => {
+  it('cobrado sin iniciar (reinicio entre el cobro y el inicio): el tick lo inicia', async () => {
+    const q = await presupuesto();
+    await aceptarPorEnlace(q);
+    // Como si el proceso hubiera caído justo después de anotar el cobro.
+    negocioRun('UPDATE quotes SET paid_at = ? WHERE id = ?', Date.now(), q.id);
+    expect(iniciado(q.id).subs).toBe(0);
+    await quotesTick();
+    expect(iniciado(q.id)).toEqual({ subs: 2, jobs: 1, planId: plan.id });
+    expect((await detalle(q.id)).recurringActivatedAt).toBeTruthy();
+  });
+});

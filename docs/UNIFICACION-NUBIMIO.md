@@ -141,12 +141,15 @@ Cada envío queda en «Últimos envíos» y en la actividad de la cuenta del cli
 ## 6. Lanzar clientes y autoservicio
 
 - **Catálogo** (`/catalog`): en cada producto, «Al contratarlo» decide qué se
-  activa cuando el cliente acepta el presupuesto: nada, un plan de alojamiento,
-  más recursos, correo o IA con su tope mensual. «Ofrecer en el Área de
+  activa con el presupuesto: nada, un plan de alojamiento, más recursos, correo
+  o IA con su tope mensual. Por defecto se activa **al cobrar** (cuando
+  registras el pago del presupuesto o marcas pagada su factura), no al aceptar;
+  se cambia en Área de clientes → Presupuestos o en cada presupuesto. «Ofrecer en el Área de
   clientes» lo enseña al cliente para que pida ampliaciones.
 - **Lanzar cliente** (`/launch`): cliente nuevo o existente, lo que ya tiene, lo
   que necesita y el total, con tres salidas: guardar borrador, enviar el
-  presupuesto o activar ya.
+  presupuesto o activar ya («Activar ya» empieza en el momento, sin esperar al
+  cobro).
 - **Área de clientes** (`/client-area`): los interruptores de autoservicio
   deciden si el cliente crea sus claves de IA, gestiona sus buzones y su equipo;
   «Preparar el presupuesto solo…» decide si una ampliación pedida por el cliente
