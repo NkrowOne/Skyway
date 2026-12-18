@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { Eye, EyeOff, Fingerprint, KeyRound, ShieldCheck, TerminalSquare, Users2 } from 'lucide-react';
 import { api, ApiError } from '../api';
+import { destinoTrasAcceder } from '../cuentanubimio';
 import { Marca } from '../components/Marca';
 import { Button, CopyButton, Field, Modal } from '../components/ui';
 import { cx } from '../utils';
@@ -86,6 +87,8 @@ export default function Login() {
   const [pkLoading, setPkLoading] = useState(false);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  // Quien llegó para abrir el correo con su cuenta sigue allí tras acceder.
+  const location = useLocation();
 
   const fail = (message: string) => {
     setError(message);
@@ -99,7 +102,7 @@ export default function Login() {
       await loginWithPasskey();
       // Limpia la caché del usuario anterior antes de entrar como el nuevo.
       queryClient.clear();
-      navigate('/');
+      navigate(destinoTrasAcceder(location.state));
     } catch (err) {
       // Cancelar el diálogo del navegador no es un error que mostrar.
       if ((err as DOMException)?.name !== 'NotAllowedError') {
@@ -118,7 +121,7 @@ export default function Login() {
       await api.post('/auth/login', { email, password });
       // Limpia la caché del usuario anterior antes de entrar como el nuevo.
       queryClient.clear();
-      navigate('/');
+      navigate(destinoTrasAcceder(location.state));
     } catch (err) {
       fail(err instanceof ApiError ? err.message : 'Error inesperado');
     } finally {

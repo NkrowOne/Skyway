@@ -248,6 +248,7 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
   login: { cat: 'account', admin: 'Inicio de sesión' },
   login_sso: { cat: 'account', admin: 'Inicio de sesión desde el Área de clientes' },
   portal_sso: { cat: 'account', admin: 'Salto al panel desde el Área de clientes' },
+  cuenta_correo: { cat: 'account', admin: 'Correo abierto con la cuenta' },
   portal_access: { cat: 'account', admin: 'Acceso al Área de clientes' },
   portal_profile_updated: {
     cat: 'account',

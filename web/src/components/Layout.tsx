@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Outlet, useLocation, useMatch, useNavigate } from 'react-router-dom';
 import {
   Activity,
+  ArrowUpRight,
   AlertCircle,
   AlertTriangle,
   Bell,
@@ -19,6 +20,7 @@ import {
   Keyboard,
   LifeBuoy,
   LogOut,
+  Mail,
   Menu,
   Network,
   Rocket,
@@ -32,6 +34,7 @@ import {
 } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { api } from '../api';
+import { RUTA_SALTO_CORREO } from '../cuentanubimio';
 import { isEditableTarget, useMediaQuery, usePresence } from '../hooks';
 import { Alert, Me, Project, Service, SystemInfo } from '../types';
 import { CMD_K_LABEL, cx, fmtBytes, SEVERITY_TONE, timeAgo } from '../utils';
@@ -582,6 +585,8 @@ interface MenuItem {
   icon: React.ReactNode;
   label: string;
   meta?: React.ReactNode;
+  /** Sale del panel (otro producto de la cuenta): se abre en otra pestaña. */
+  externo?: boolean;
 }
 
 /**
@@ -590,6 +595,23 @@ interface MenuItem {
  * montar todas las filas con cada cambio de ruta o de contador.
  */
 function MenuRow({ item, active, onNavigate }: { item: MenuItem; active: boolean; onNavigate: () => void }) {
+  if (item.externo) {
+    return (
+      <a
+        href={item.to}
+        target="_blank"
+        rel="noopener"
+        role="menuitem"
+        onClick={onNavigate}
+        className="relative flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm text-sub hover:bg-surface2 hover:text-txt max-sm:min-h-11"
+      >
+        <span className="text-subtle">{item.icon}</span>
+        <span className="flex-1 truncate">{item.label}</span>
+        <span className="sr-only">(se abre en otra pestaña)</span>
+        <ArrowUpRight size={14} aria-hidden className="text-subtle" />
+      </a>
+    );
+  }
   return (
     <Link
       to={item.to}
@@ -636,6 +658,13 @@ function MainMenu({
   const location = useLocation();
   // Solicitudes nuevas (formulario de la web y Área de clientes): contador en
   // el menú y un punto en su botón para que se vean sin abrirlo.
+  // Cuenta Nubimio: «Correo» solo se ofrece si esta persona tiene adónde ir.
+  const cuenta = useQuery({
+    queryKey: ['cuenta'],
+    queryFn: () => api.get<{ correo: boolean }>('/cuenta'),
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
   const solicitudes = useQuery({
     queryKey: ['requests-new'],
     queryFn: () => api.get<{ counts: { new: number } }>('/requests?status=new'),
@@ -668,6 +697,8 @@ function MainMenu({
       items: [
         { to: '/monitor', icon: <Activity size={16} />, label: 'Monitor' },
         { to: '/sites', icon: <Globe size={16} />, label: 'Sitios web' },
+        // La misma cuenta abre el correo (Mailway), sin otra contraseña.
+        ...(cuenta.data?.correo ? [{ to: RUTA_SALTO_CORREO, icon: <Mail size={16} />, label: 'Correo', externo: true }] : []),
         {
           to: '/alerts',
           icon: <BellRing size={16} />,

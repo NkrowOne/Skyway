@@ -245,7 +245,7 @@ export function resetPortalMailCache(): void {
  * proyecto movido de cuenta conserva el vínculo de la anterior. Si Mailway no
  * responde, no hay cliente (ni enlace ni acceso directo al correo).
  */
-async function mailClientFor(workspaceId: string): Promise<string | null> {
+export async function mailClientFor(workspaceId: string): Promise<string | null> {
   if (!mailwayConfigured()) return null;
   const hit = clientCache.get(workspaceId);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.clientId;

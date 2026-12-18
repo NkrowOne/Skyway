@@ -2,6 +2,7 @@ import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { currentUser, requireAdmin, setAuthCookie, signToken } from '../auth';
 import { audit } from '../audit';
+import { cerrarSesionesDeCorreo } from '../cuentanubimio';
 import {
   countAdmins,
   countApiTokens,
@@ -194,6 +195,9 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
     // Restablecer la contraseña de OTRA persona es sacar a quien tuviera su
     // cuenta: también sus tokens y llaves de acceso, no solo sus sesiones.
     const revocadas = passwordHash && target.id !== me.id ? revocarCredencialesDeUsuario(id) : null;
+    // Y las sesiones del correo que abrió con la cuenta: con otra contraseña u
+    // otro perfil, lo que tenía abierto allí ya no le corresponde.
+    if ((passwordHash && target.id !== me.id) || roleChange) void cerrarSesionesDeCorreo(target.email);
     if (workspaceChange) {
       const nombre = (wid: string | null) => (wid ? getWorkspace(wid)?.name ?? wid : 'sin cuenta');
       audit(req, 'user_workspace_changed', {
@@ -244,6 +248,8 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
     }
     deleteUser(id); // cascada: workspaces, passkeys y tokens del usuario
     audit(req, 'user_deleted', { type: 'user', id, detail: target.email });
+    // Sin cuenta aquí, tampoco siguen abiertas las sesiones del correo que abrió con ella.
+    void cerrarSesionesDeCorreo(target.email);
     return { ok: true };
   });
 

@@ -95,6 +95,14 @@ Si arreglas un fallo con una prueba que lo reproduce, mejor.
   notas internas: el consumo de IA sale a precio de venta (`portalai.ts`) y los
   avisos internos se filtran con `esAvisoInterno`. Los saltos al panel
   (`sso.ts`) son de un solo uso y nunca para un administrador.
+- **Cuenta Nubimio** (`cuentanubimio.ts`, `routes/cuenta.ts`,
+  [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.9): la sesión del panel
+  abre también el correo. El salto solo lo pide la sesión del navegador
+  (`requireSession`), nunca un token `sky_` ni una clave `skp_`. Un
+  administrador entra en la administración de Mailway con su mismo correo
+  (nunca se crea uno) y con una sesión delegada allí; un propietario, en el
+  correo de su cuenta. La URL que devuelve Mailway para la administración
+  solo se entrega si es de su panel. Mailway nunca llama a Skyway.
 - **Secretos**: nunca los registres ni los devuelvas en claro (los tokens se
   guardan hasheados; el token de GitHub se enmascara en los logs de build).
 - **Versión**: `config.version`, `package.json` (raíz/server/web) y el

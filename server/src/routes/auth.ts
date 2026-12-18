@@ -11,6 +11,7 @@ import {
   signToken,
 } from '../auth';
 import { audit } from '../audit';
+import { cerrarSesionesDeCorreo } from '../cuentanubimio';
 import { countUsers, createUser, getUser, getUserByEmail, getWorkspace, revocarCredencialesDeUsuario, updateUserPassword } from '../db';
 import { PASSWORD_MAX, PASSWORD_MIN, lookupPasswordLink, redeemPasswordLink } from '../passwordlinks';
 import { rateLimit } from '../ratelimit';
@@ -126,8 +127,12 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.post('/api/auth/logout', async (req, reply) => {
+    const user = currentUser(req);
     audit(req, 'logout');
     clearAuthCookie(reply);
+    // Cuenta única: lo que se abrió en el correo con esta cuenta se cierra con
+    // ella. Espera como mucho unos segundos y nunca impide salir.
+    if (user && req.authMethod === 'cookie') await cerrarSesionesDeCorreo(user.email);
     return { ok: true };
   });
 
@@ -156,6 +161,9 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       // El bump de epoch invalida las cookies previas; renovamos la del solicitante.
       setAuthCookie(reply, signToken(user.id), req.protocol === 'https');
       audit(req, 'password_changed', { type: 'user', id: user.id });
+      // Las demás sesiones de Skyway acaban de caducar: las del correo abiertas
+      // con la cuenta, también (sin esperar a Mailway).
+      void cerrarSesionesDeCorreo(user.email);
       if (body.revocarAccesos) {
         const revocadas = revocarCredencialesDeUsuario(user.id);
         audit(req, 'user_credentials_revoked', {

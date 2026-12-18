@@ -50,6 +50,7 @@ import { webdavRoutes } from './routes/webdav';
 import { portalRoutes } from './routes/portal';
 import { portalAdminRoutes } from './routes/portaladmin';
 import { portalGestionRoutes } from './routes/portalgestion';
+import { cuentaRoutes } from './routes/cuenta';
 import { cuentaCorreoRoutes } from './routes/cuentacorreo';
 import { skywaySsoRoutes } from './sso';
 // Presupuestos y solicitudes: presupuestos, solicitudes y alta de cliente en un paso.
@@ -317,6 +318,8 @@ export function buildApp(): FastifyInstance {
   app.register(portalGestionRoutes);
   app.register(cuentaCorreoRoutes);
   app.register(skywaySsoRoutes);
+  // Cuenta Nubimio: el salto al correo con la sesión del panel.
+  app.register(cuentaRoutes);
   // Presupuestos y solicitudes
   app.register(quoteRoutes);
   app.register(requestRoutes);

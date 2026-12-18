@@ -122,6 +122,30 @@ Después, en `https://mailway.nubimio.com`: Ajustes → Identidad del servidor �
 - El instalador vuelve a emparejar Mailway con Skyway con las direcciones
   nuevas. Compruébalo en Skyway: Ajustes → Mailway.
 
+### 4.1 Una sola cuenta para los dos paneles
+
+Con Skyway y Mailway emparejados (Mailway 1.11 o posterior) no hay nada que
+configurar: Skyway se presenta solo a Mailway.
+
+- En Skyway, el menú ofrece **Correo**: abre Mailway con la sesión que ya
+  tienes, sin otra contraseña.
+- En la pantalla de acceso de Mailway aparece **«Accede con tu cuenta
+  Nubimio»**: lleva a Skyway, accedes allí y vuelves con el panel abierto.
+- Para la administración, el correo con el que accedes a Skyway tiene que
+  ser el de un administrador de Mailway. No se crea ninguno: si no coincide,
+  Skyway lo dice.
+- La sesión de administración que se abre así en Mailway gestiona clientes,
+  dominios y buzones, pero no cambia la contraseña ni las llaves de acceso
+  de Mailway, no crea tokens y no toca la conexión con el motor. Para eso se
+  accede a Mailway con su contraseña o su llave. Se puede apagar en Mailway:
+  Conexiones → Cuenta Nubimio.
+- Al cerrar sesión en Skyway se cierran también las sesiones de Mailway que
+  abriste con la cuenta.
+- Los clientes siguen entrando en su correo desde el Área de clientes, y los
+  propietarios con acceso al panel de Skyway, también desde «Correo».
+
+El detalle técnico está en [FUNCIONALIDAD.md](FUNCIONALIDAD.md) §6.9.
+
 ## 5. Correo a los clientes a través de Mailway
 
 Skyway envía sus correos (presupuestos, facturas, accesos, avisos) por Mailway,
@@ -165,6 +189,8 @@ Cada envío queda en «Últimos envíos» y en la actividad de la cuenta del cli
 - [ ] `webmail.nubimio.com` muestra la marca Nubimio; el webmail anterior
       redirige.
 - [ ] Ajustes → Mailway (Skyway) sigue conectado.
+- [ ] En Skyway, menú → «Correo» abre Mailway sin pedir contraseña, y en la
+      pantalla de acceso de Mailway aparece «Accede con tu cuenta Nubimio».
 - [ ] El correo de prueba de «Correo a clientes» llega y sale por Mailway.
 - [ ] El Área de clientes de `nubimio.com` abre una cuenta y enseña servicios,
       correo, IA y actividad.

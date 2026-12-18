@@ -165,6 +165,10 @@ export interface MailwayInfo {
     appPasswordInvalidation?: boolean;
     /** Cambio de dominio de un cliente (`/api/domain-migrations`) y usuario del motor en los buzones. */
     domainMigrations?: boolean;
+    /** Acceso de un solo uso al panel de un cliente (`/api/integrations/clients/:id/sso`). */
+    sso?: boolean;
+    /** Cuenta Nubimio (`/api/integrations/cuenta-nubimio*`, Mailway 1.11+): ver `cuentanubimio.ts`. */
+    cuentaNubimio?: boolean;
   };
   /** API del motor de correo con la que trabaja Mailway; ausente en versiones anteriores. */
   engine?: { api?: 'rest015' | 'jmap016' | 'demo' | null } | null;

@@ -22,6 +22,7 @@ import {
   resetMailwayCaches,
   safeHttpUrl,
 } from './mailway';
+import { cuentaTick, olvidarCuentaConectada } from './cuentanubimio';
 import { resetMailwayTraefikState } from './mailwaytraefik';
 
 export const MAILWAY_TOKEN_RE = /^mwt_[A-Za-z0-9_-]{8,500}$/;
@@ -227,6 +228,9 @@ export function guardarConfigMailway(body: MailwayConfigInput, auditar: AuditarC
   if (cambios.length > 0) {
     // Otra instancia u otro token: lo aprendido de la anterior no vale.
     resetMailwayCaches();
+    // La cuenta Nubimio se vuelve a presentar a la instancia nueva (sin esperar).
+    olvidarCuentaConectada();
+    void cuentaTick();
     setSetting(MAILWAY_SETTING.traefikToken, null);
     resetMailwayTraefikState();
   }

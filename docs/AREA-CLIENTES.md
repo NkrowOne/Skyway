@@ -79,6 +79,12 @@ Por eso el portal está aislado del resto de la API.
   uso, la gestiona Mailway).
 - Los dos respetan `ssoEnabled` (`409 sso_unavailable` si está desactivado).
 
+Estos saltos los pide la web pública con su clave `skp_`. Dentro del panel de
+Skyway, quien ya tiene la sesión abierta abre el correo con la **cuenta
+Nubimio** (`POST /api/cuenta/mailway`, solo con la sesión del navegador; una
+clave `skp_` no puede): [FUNCIONALIDAD.md](FUNCIONALIDAD.md) §6.9. Ahí sí entra
+la administración, con una sesión delegada en Mailway.
+
 ## 2. API del portal
 
 Autenticación: `Authorization: Bearer skp_…` en todas. Errores siempre

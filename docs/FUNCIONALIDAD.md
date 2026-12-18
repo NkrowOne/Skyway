@@ -173,6 +173,8 @@ server/src/
   portalaccess.ts       acceso del cliente al Área de clientes con enlace de un solo uso (§6.3)
   portalai.ts           consumo de IA que ve el cliente: siempre precio de venta, nunca coste
   sso.ts                salto al panel de Skyway con un ticket de un solo uso; nunca para la administración (§6.3)
+  cuentanubimio.ts      cuenta Nubimio: la sesión del panel abre también el correo (Mailway) y Skyway se da a
+                        conocer a Mailway (§6.9)
   proxyconfianza.ts     de qué proxies se acepta la IP del cliente (loopback y `skyway-traefik`)
   aiusage.ts            consumo de IA por modelo y líneas de cobro por coste más margen (§7.2.3)
   anthropicprices.ts    tarifas de lista de Anthropic para «Cargar tarifas» (§7.2.3)
@@ -3065,6 +3067,55 @@ por servidor, crítica) y al volver la resuelve. Cada cuenta indica en qué serv
 vive (`workspaces.server_id`, null = el local); un servidor con cuentas no se
 puede eliminar. Qué hay hecho y qué falta para repartir la carga:
 [MULTISERVIDOR.md](MULTISERVIDOR.md).
+
+### 6.9 Cuenta Nubimio: una sola cuenta para los dos paneles (`cuentanubimio.ts`, `routes/cuenta.ts`)
+
+Skyway identifica (contraseña o llave de acceso, aquí) y Mailway confía en él
+para abrir su panel sin otra contraseña. Mailway nunca llama a Skyway: todo
+sale de aquí, con el token de gestión de administración. Hace falta Mailway
+1.11 o posterior (`features.cuentaNubimio`).
+
+| Ruta | Quién | Qué hace |
+|---|---|---|
+| `GET /api/cuenta` | sesión del navegador | `{ correo }`: si esta persona puede abrir el correo con su cuenta (el menú solo ofrece «Correo» entonces). |
+| `POST /api/cuenta/mailway` | **solo sesión del navegador**, 12 por persona y minuto | `{ url, expiresAt }`: acceso de un solo uso al correo (120 s). `Cache-Control: no-store`. |
+
+- **Solo la sesión del navegador** pide el salto (`requireSession`): abre una
+  sesión en otro panel, así que ni un token `sky_` ni una clave `skp_` pueden
+  fabricársela.
+- Un **administrador** entra en la administración de Mailway: Skyway pide
+  `POST /api/integrations/cuenta-nubimio/acceso` para el administrador de
+  Mailway con **su mismo correo** (nunca se crea uno: si no existe,
+  `409 mail_admin_missing`). La sesión que se abre allí es **delegada**: puede
+  lo mismo que el token de gestión y nada más (no crea tokens ni cambia
+  contraseñas, llaves de acceso o la conexión con el motor), así que el salto
+  no le da a Skyway nada que su token no tuviera ya. Mailway puede apagarlo
+  (Conexiones → Cuenta Nubimio; `409 mail_admin_sso_disabled`). La URL que
+  devuelve Mailway solo se entrega al navegador si es del panel de Mailway
+  (`502 mail_url_mismatch`).
+- El **propietario** de una cuenta entra en el correo de su cuenta con el
+  mismo acceso de un solo uso del Área de clientes
+  (`POST /api/integrations/clients/:id/sso`), si el acceso directo está activo
+  (`ssoEnabled`; si no, `409 sso_unavailable`) y la cuenta tiene correo
+  (`409 mail_not_contracted`). Un miembro, no (`403 mail_owner_only`).
+- La página `/cuenta/mailway` del panel pide el acceso con un `POST` al
+  cargar y lleva allí el navegador. Quien llega sin sesión accede primero y
+  sigue hacia el correo (solo esa ruta: no es un «volver a» genérico). Es
+  también adonde lleva «Accede con tu cuenta…» en la pantalla de acceso de
+  Mailway.
+- **Skyway se da a conocer a Mailway** (`conectarCuentaEnMailway`): guarda en
+  Mailway el origen público de este panel y el nombre de la marca
+  (`PUT /api/integrations/cuenta-nubimio`). Al arrancar, al cambiar la
+  conexión con Mailway y en cada pasada del planificador, y solo escribe si
+  algo cambia. Sin URL pública del panel (`SKYWAY_DOMAIN` o Ajustes → Área de
+  clientes) no hay nada que guardar.
+- **Salida encadenada**: al cerrar sesión, cambiar la contraseña, o cuando la
+  administración elimina a un usuario, le cambia el perfil o le restablece la
+  contraseña, Skyway cierra en Mailway las sesiones que esa persona abrió con
+  la cuenta (`POST /api/integrations/cuenta-nubimio/salida`). No espera más
+  de 2,5 s y nunca impide salir. Las sesiones abiertas en Mailway con
+  contraseña o llave no se tocan.
+- Queda en el registro como `cuenta_correo`, sin el acceso.
 
 ## 7. Referencia de la API REST
 

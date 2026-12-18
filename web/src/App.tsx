@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { api } from './api';
+import { RUTA_SALTO_CORREO, estadoParaAcceder } from './cuentanubimio';
 import { Spinner } from './components/ui';
 import Layout from './components/Layout';
 import { Me } from './types';
@@ -12,6 +13,7 @@ const AccountPage = lazy(() => import('./pages/Account'));
 const AlertsPage = lazy(() => import('./pages/Alerts'));
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const Login = lazy(() => import('./pages/Login'));
+const AbrirCorreoPage = lazy(() => import('./pages/AbrirCorreo'));
 const MonitorPage = lazy(() => import('./pages/Monitor'));
 const ProjectPage = lazy(() => import('./pages/Project'));
 const PublicStatusPage = lazy(() => import('./pages/PublicStatus'));
@@ -124,7 +126,11 @@ export default function App() {
       </Suspense>
     );
   }
-  if (!needsSetup && !user && location.pathname !== '/login') return <Navigate to="/login" replace />;
+  if (!needsSetup && !user && location.pathname !== '/login') {
+    // Quien llega a abrir el correo con su cuenta (desde la pantalla de acceso
+    // de Mailway) sigue allí después de acceder.
+    return <Navigate to="/login" replace state={estadoParaAcceder(location.pathname)} />;
+  }
   if (user && (location.pathname === '/login' || location.pathname === '/setup')) return <Navigate to="/" replace />;
 
   return (
@@ -134,6 +140,8 @@ export default function App() {
         <Route path="/login" element={<Login />} />
         {/* Fuera del marco del panel: tiene el suyo. */}
         <Route path="/web/*" element={<HostingApp />} />
+        {/* Cuenta Nubimio: pide el acceso al correo y lleva allí; sin el marco del panel. */}
+        <Route path={RUTA_SALTO_CORREO} element={<AbrirCorreoPage />} />
         <Route element={<Layout />}>
           <Route path="/" element={<Dashboard />} />
           <Route path="/projects/:projectId" element={<ProjectPage />} />
