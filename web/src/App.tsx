@@ -33,6 +33,11 @@ const PresupuestoPage = lazy(() => import('./pages/Presupuesto'));
 const PresupuestoEditorPage = lazy(() => import('./pages/PresupuestoEditor'));
 const SolicitudesPage = lazy(() => import('./pages/Solicitudes'));
 const AreaClientesPage = lazy(() => import('./pages/AreaClientes'));
+// Lanzar un cliente desde un solo sitio (alta o ampliación, con su presupuesto) y la red de servidores.
+const LanzarPage = lazy(() => import('./pages/Lanzar'));
+const RedPage = lazy(() => import('./pages/Red'));
+// Crear o restablecer la contraseña con un enlace de un solo uso: pública, como /acceso.
+const CrearContrasenaPage = lazy(() => import('./pages/CrearContrasena'));
 // Acceso de un solo uso desde el Área de clientes: pública, como /status/.
 const AccesoPage = lazy(() => import('./pages/Acceso'));
 // «Skyway Web»: el panel sencillo de las webs estáticas, con su propio marco y su propia entrada.
@@ -69,7 +74,8 @@ export default function App() {
   // La página de estado pública no requiere sesión (la ven los clientes).
   // `/acceso` canjea un acceso de un solo uso: se decide antes de /auth/me,
   // que sin sesión todavía mandaría al login.
-  const isPublic = location.pathname.startsWith('/status/') || location.pathname === '/acceso';
+  const isPublic =
+    location.pathname.startsWith('/status/') || location.pathname === '/acceso' || location.pathname === '/crear-contrasena';
   const me = useQuery({
     queryKey: ['me'],
     queryFn: () => api.get<Me>('/auth/me'),
@@ -83,6 +89,7 @@ export default function App() {
         <Routes>
           <Route path="/status/:token" element={<PublicStatusPage />} />
           <Route path="/acceso" element={<AccesoPage />} />
+          <Route path="/crear-contrasena" element={<CrearContrasenaPage />} />
           {/* /status/ sin token: al panel (que pedirá login si toca). */}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
@@ -157,6 +164,8 @@ export default function App() {
               <Route path="/quotes/:id/edit" element={<PresupuestoEditorPage />} />
               <Route path="/requests" element={<SolicitudesPage />} />
               <Route path="/client-area" element={<AreaClientesPage />} />
+              <Route path="/launch" element={<LanzarPage />} />
+              <Route path="/network" element={<RedPage />} />
             </>
           )}
         </Route>

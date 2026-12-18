@@ -20,6 +20,7 @@ import {
   LifeBuoy,
   LogOut,
   Menu,
+  Network,
   Rocket,
   Search,
   Settings,
@@ -66,6 +67,8 @@ const PAGE_LABEL: Record<string, string> = {
   '/quotes': 'Presupuestos',
   '/requests': 'Solicitudes',
   '/client-area': 'Área de clientes',
+  '/launch': 'Lanzar cliente',
+  '/network': 'Red de servidores',
 };
 
 // ---------- Paleta de comandos (⌘K) ----------
@@ -199,6 +202,14 @@ function CommandPalette({ open, onClose, unread, isAdmin, isManager }: { open: b
               to: '/accounting',
             },
             {
+              key: 'a-launch',
+              group: 'Acciones rápidas' as const,
+              icon: <Rocket size={15} className="text-subtle" />,
+              label: 'Lanzar cliente: alta o ampliación con su presupuesto',
+              keywords: 'lanzar cliente alta nuevo ampliar servicios recursos presupuesto web correo ia hosting',
+              to: '/launch',
+            },
+            {
               key: 'a-quotes',
               group: 'Acciones rápidas' as const,
               icon: <FileText size={15} className="text-subtle" />,
@@ -253,6 +264,14 @@ function CommandPalette({ open, onClose, unread, isAdmin, isManager }: { open: b
               label: 'Ajustes del servidor',
               keywords: 'ajustes configuracion dominios github telegram',
               to: '/settings',
+            },
+            {
+              key: 'a-network',
+              group: 'Acciones rápidas' as const,
+              icon: <Network size={15} className="text-subtle" />,
+              label: 'Red de servidores',
+              keywords: 'red servidores nodos repartir carga mailway skyway estado',
+              to: '/network',
             },
             {
               key: 'a-orphans',
@@ -675,6 +694,7 @@ function MainMenu({
   if (isManager) negocio.push({ to: '/workspaces', icon: <Building2 size={16} />, label: 'Cuentas y clientes' });
   if (isAdmin)
     negocio.push(
+      { to: '/launch', icon: <Rocket size={16} />, label: 'Lanzar cliente' },
       {
         to: '/requests',
         icon: <Inbox size={16} />,
@@ -699,6 +719,7 @@ function MainMenu({
       items: [
         { to: '/users', icon: <Users2 size={16} />, label: 'Usuarios' },
         { to: '/security', icon: <ShieldCheck size={16} />, label: 'Seguridad' },
+        { to: '/network', icon: <Network size={16} />, label: 'Red' },
         { to: '/settings', icon: <Settings size={16} />, label: 'Ajustes' },
       ],
     });
