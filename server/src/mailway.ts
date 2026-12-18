@@ -1010,8 +1010,8 @@ export async function renameClient(clientId: string, name: string): Promise<void
   }
 }
 
-export async function getSummary(clientId: string): Promise<MailwaySummary> {
-  const res = await mailwayFetch<Partial<MailwaySummary>>(`/api/integrations/clients/${enc(clientId)}/summary`);
+export async function getSummary(clientId: string, opts: { timeoutMs?: number } = {}): Promise<MailwaySummary> {
+  const res = await mailwayFetch<Partial<MailwaySummary>>(`/api/integrations/clients/${enc(clientId)}/summary`, { timeoutMs: opts.timeoutMs });
   if (!res.client || typeof res.client.id !== 'string') {
     throw new MailwayError('http', 'La respuesta de Mailway no es válida: falta el cliente en el resumen.');
   }
@@ -1967,3 +1967,46 @@ export async function revokeInvite(clientId: string, inviteId: string): Promise<
 export function getTraefikConfig(token: string, timeoutMs = 5000): Promise<unknown> {
   return requestMailway<unknown>('/api/traefik/config', { headers: { 'X-Mailway-Token': token }, timeoutMs });
 }
+
+// ---------- Área de clientes: acceso de un solo uso al panel del cliente ----------
+
+/** Plazo de las llamadas que hace el Área de clientes: la web espera la respuesta. */
+export const PORTAL_MAILWAY_TIMEOUT_MS = 6_000;
+
+/** Cliente con esa referencia externa, con plazo propio (null si no hay ninguno). */
+export async function getClientByRefWithin(externalRef: string, timeoutMs: number): Promise<MailwayClient | null> {
+  try {
+    const res = await mailwayFetch<{ client?: MailwayClient }>(`/api/integrations/clients/by-ref?externalRef=${enc(externalRef)}`, {
+      timeoutMs,
+    });
+    return res.client ?? null;
+  } catch (err) {
+    if (err instanceof MailwayError && err.status === 404) return null;
+    throw err;
+  }
+}
+
+export interface MailwaySsoResult {
+  url: string;
+  expiresAt: number;
+  user: { id: string; email: string; created: boolean };
+}
+
+/**
+ * Pide a Mailway un acceso de un solo uso (120 s) al panel del cliente para el
+ * usuario con ese correo, que Mailway crea si no existe. La URL que devuelve
+ * Mailway solo se acepta si es http(s): se entrega al navegador de la persona.
+ */
+export async function createClientSso(clientId: string, input: { email: string; name?: string }): Promise<MailwaySsoResult> {
+  const res = await mailwayFetch<Partial<MailwaySsoResult>>(`/api/integrations/clients/${enc(clientId)}/sso`, {
+    method: 'POST',
+    body: input,
+    timeoutMs: PORTAL_MAILWAY_TIMEOUT_MS,
+  });
+  const url = safeHttpUrl(res.url);
+  if (!url || typeof res.expiresAt !== 'number') {
+    throw new MailwayError('http', 'La respuesta de Mailway al acceso de un solo uso no es válida.', 502);
+  }
+  return { url, expiresAt: res.expiresAt, user: res.user as MailwaySsoResult['user'] };
+}
+// ---------- fin del Área de clientes ----------

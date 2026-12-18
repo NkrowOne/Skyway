@@ -1,0 +1,70 @@
+import { QuoteBucket, QuoteTotals, dinero, numero } from '../../negocio';
+import { cx } from '../../utils';
+
+/*
+ * Totales de un presupuesto tal como los devuelve el servidor: un bloque por
+ * periodo (pago único, al mes, al año) y lo que se cobra al aceptar. Aquí no se
+ * suma nada: solo se pinta.
+ */
+
+function Fila({ label, value, strong, muted }: { label: React.ReactNode; value: string; strong?: boolean; muted?: boolean }) {
+  return (
+    <div className={cx('flex items-baseline justify-between gap-3', strong ? 'text-sm font-semibold text-txt' : 'text-xs', muted ? 'text-subtle' : !strong && 'text-sub')}>
+      <span className="min-w-0">{label}</span>
+      <span className="shrink-0 tnum">{value}</span>
+    </div>
+  );
+}
+
+function Bloque({ titulo, b, currency, sufijo }: { titulo: string; b: QuoteBucket; currency: string; sufijo: string }) {
+  return (
+    <div className="flex flex-col gap-1">
+      <p className="eyebrow text-subtle">{titulo}</p>
+      {b.discountCents > 0 && (
+        <>
+          <Fila label="Subtotal" value={dinero(b.subtotalCents, currency)} />
+          <Fila label="Descuento" value={`−${dinero(b.discountCents, currency)}`} />
+        </>
+      )}
+      <Fila label="Base imponible" value={dinero(b.baseCents, currency)} />
+      {b.breakdown.length > 0 ? (
+        b.breakdown.map((t) => <Fila key={t.rate} label={`IVA ${numero(t.rate)} %`} value={dinero(t.quotaCents, currency)} muted={t.quotaCents === 0} />)
+      ) : (
+        <Fila label="IVA" value={dinero(b.taxCents, currency)} />
+      )}
+      <Fila label="Total" value={`${dinero(b.totalCents, currency)}${sufijo}`} strong />
+    </div>
+  );
+}
+
+const vacio = (b: QuoteBucket) => b.subtotalCents === 0 && b.totalCents === 0;
+
+export function TotalesPresupuesto({ totals, currency, depositPct }: { totals: QuoteTotals; currency: string; depositPct: number }) {
+  const hayUnico = !vacio(totals.once);
+  const hayMes = !vacio(totals.monthly);
+  const hayAno = !vacio(totals.yearly);
+  if (!hayUnico && !hayMes && !hayAno) {
+    return <p className="text-xs text-subtle">Añade líneas con precio para ver los totales.</p>;
+  }
+  return (
+    <div className="flex flex-col gap-4">
+      {hayUnico && <Bloque titulo="Pago único" b={totals.once} currency={currency} sufijo="" />}
+      {hayMes && <Bloque titulo="Cada mes" b={totals.monthly} currency={currency} sufijo=" /mes" />}
+      {hayAno && <Bloque titulo="Cada año" b={totals.yearly} currency={currency} sufijo=" /año" />}
+      {hayUnico && (
+        <div className="rounded-lg border border-acc/30 bg-acc/[.08] px-3 py-2.5">
+          <Fila
+            label={depositPct < 100 ? `Al aceptar (anticipo del ${numero(depositPct)} %)` : 'Al aceptar'}
+            value={dinero(totals.dueOnAccept.totalCents, currency)}
+            strong
+          />
+          {depositPct < 100 && (
+            <p className="mt-1 text-micro leading-4 text-subtle">
+              El resto del pago único se factura después con «Crear factura del resto».
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

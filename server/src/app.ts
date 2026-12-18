@@ -45,6 +45,14 @@ import { cloudflareRoutes } from './routes/cloudflare';
 import { domainMigrationRoutes } from './routes/domainmigrations';
 import { sitioRoutes } from './routes/sitios';
 import { webdavRoutes } from './routes/webdav';
+// Área de clientes: API del portal (claves skp_), sus ajustes y el salto (SSO) al panel.
+import { portalRoutes } from './routes/portal';
+import { portalAdminRoutes } from './routes/portaladmin';
+import { skywaySsoRoutes } from './sso';
+// Presupuestos y solicitudes: presupuestos, solicitudes y alta de cliente en un paso.
+import { quoteRoutes } from './routes/quotes';
+import { requestRoutes } from './routes/requests';
+import { onboardingRoutes } from './routes/onboarding';
 import { superaTopeElementos } from './topecuerpo';
 
 const METODOS_SEGUROS = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -269,6 +277,14 @@ export function buildApp(): FastifyInstance {
   app.register(domainMigrationRoutes);
   app.register(sitioRoutes);
   app.register(webdavRoutes);
+  // Área de clientes
+  app.register(portalRoutes);
+  app.register(portalAdminRoutes);
+  app.register(skywaySsoRoutes);
+  // Presupuestos y solicitudes
+  app.register(quoteRoutes);
+  app.register(requestRoutes);
+  app.register(onboardingRoutes);
 
   // Sirve la UI compilada (producción) con fallback SPA optimizado en memoria y caché inmutable.
   const indexHtmlPath = path.join(config.webDist, 'index.html');

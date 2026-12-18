@@ -618,6 +618,9 @@ export interface WorkspaceRow {
   ai_suspended: number;
   notes: string | null;
   created_at: number;
+  // Presupuestos y solicitudes: persona de contacto de la cuenta (null = sin dato).
+  contact_name?: string | null;
+  contact_phone?: string | null;
 }
 
 /**
@@ -773,6 +776,8 @@ export interface InvoiceRow {
   paid_at: number | null;
   /** 1 una vez emitida: la factura es inmutable (solo se corrige con rectificativa). */
   locked: number;
+  /** Área de clientes: cuándo avisó el cliente de que había hecho la transferencia (null = no avisó). */
+  transfer_notified_at?: number | null;
   notes: string | null;
   created_at: number;
 }
@@ -830,6 +835,8 @@ export interface BillingProfile {
   iban: string;
   bic: string;
   bankName: string;
+  /** Titular de la cuenta bancaria (Presupuestos y solicitudes). Vacío = `companyName`. */
+  accountHolder: string;
   /** Pie de página de la factura (condiciones, agradecimiento…). */
   footer: string;
 }

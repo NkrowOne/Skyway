@@ -26,6 +26,14 @@ const PlansPage = lazy(() => import('./pages/Plans'));
 const CatalogPage = lazy(() => import('./pages/Catalog'));
 const AccountingPage = lazy(() => import('./pages/Accounting'));
 const HelpPage = lazy(() => import('./pages/Help'));
+// Negocio: presupuestos, solicitudes y Área de clientes.
+const PresupuestosPage = lazy(() => import('./pages/Presupuestos'));
+const PresupuestoPage = lazy(() => import('./pages/Presupuesto'));
+const PresupuestoEditorPage = lazy(() => import('./pages/PresupuestoEditor'));
+const SolicitudesPage = lazy(() => import('./pages/Solicitudes'));
+const AreaClientesPage = lazy(() => import('./pages/AreaClientes'));
+// Acceso de un solo uso desde el Área de clientes: pública, como /status/.
+const AccesoPage = lazy(() => import('./pages/Acceso'));
 // «Skyway Web»: el panel sencillo de las webs estáticas, con su propio marco y su propia entrada.
 const HostingApp = lazy(() => import('./hosting/HostingApp'));
 const HostingEntrar = lazy(() => import('./hosting/Entrar'));
@@ -58,7 +66,9 @@ const pageFallback = (
 export default function App() {
   const location = useLocation();
   // La página de estado pública no requiere sesión (la ven los clientes).
-  const isPublic = location.pathname.startsWith('/status/');
+  // `/acceso` canjea un acceso de un solo uso: se decide antes de /auth/me,
+  // que sin sesión todavía mandaría al login.
+  const isPublic = location.pathname.startsWith('/status/') || location.pathname === '/acceso';
   const me = useQuery({
     queryKey: ['me'],
     queryFn: () => api.get<Me>('/auth/me'),
@@ -71,6 +81,7 @@ export default function App() {
       <Suspense fallback={pageFallback}>
         <Routes>
           <Route path="/status/:token" element={<PublicStatusPage />} />
+          <Route path="/acceso" element={<AccesoPage />} />
           {/* /status/ sin token: al panel (que pedirá login si toca). */}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
@@ -138,6 +149,12 @@ export default function App() {
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="/security" element={<SecurityPage />} />
               <Route path="/users" element={<UsersPage />} />
+              <Route path="/quotes" element={<PresupuestosPage />} />
+              <Route path="/quotes/new" element={<PresupuestoEditorPage />} />
+              <Route path="/quotes/:id" element={<PresupuestoPage />} />
+              <Route path="/quotes/:id/edit" element={<PresupuestoEditorPage />} />
+              <Route path="/requests" element={<SolicitudesPage />} />
+              <Route path="/client-area" element={<AreaClientesPage />} />
             </>
           )}
         </Route>

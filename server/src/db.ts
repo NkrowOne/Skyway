@@ -904,6 +904,148 @@ export function initDb(): void {
     );
   `);
 
+  // --- Área de clientes (portal) ---
+  // Claves `skp_` con las que la web pública habla con la API del portal; de
+  // cada clave, enlace de acceso y salto (SSO) solo se guarda el hash SHA-256.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS portal_keys (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      key_hash TEXT NOT NULL UNIQUE,
+      prefix TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      created_by TEXT,
+      last_used_at INTEGER,
+      revoked_at INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS portal_login_tokens (
+      id TEXT PRIMARY KEY,
+      token_hash TEXT NOT NULL UNIQUE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      workspace_id TEXT NOT NULL,
+      key_id TEXT,
+      created_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL,
+      used_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_portal_login_tokens_user ON portal_login_tokens(user_id, created_at);
+    CREATE TABLE IF NOT EXISTS sso_tickets (
+      id TEXT PRIMARY KEY,
+      ticket_hash TEXT NOT NULL UNIQUE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      workspace_id TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL,
+      used_at INTEGER
+    );
+  `);
+  // El cliente avisa desde el Área de clientes de que ha hecho la transferencia.
+  ensureColumn('workspace_invoices', 'transfer_notified_at', 'INTEGER');
+  // --- fin del Área de clientes ---
+
+  // --- Presupuestos y solicitudes ---
+  // Persona de contacto de la cuenta (la que acepta un presupuesto o se da de alta).
+  ensureColumn('workspaces', 'contact_name', 'TEXT');
+  ensureColumn('workspaces', 'contact_phone', 'TEXT');
+  // Presupuestos (no son documentos fiscales: serie propia PRE-<año>-<nnnn>). El
+  // cliente ve siempre la última versión ENVIADA (`quote_versions`), nunca el
+  // borrador en curso. Del enlace público se guarda el hash para buscarlo y el
+  // secreto cifrado con una clave que vive fuera de la base (`quotes.ts`).
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS quote_counters (
+      year INTEGER PRIMARY KEY,
+      next_seq INTEGER NOT NULL DEFAULT 1
+    );
+    CREATE TABLE IF NOT EXISTS quotes (
+      id TEXT PRIMARY KEY,
+      number TEXT NOT NULL UNIQUE,
+      status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','sent','changes_requested','accepted','rejected','expired','cancelled')),
+      version INTEGER NOT NULL DEFAULT 0,
+      workspace_id TEXT REFERENCES workspaces(id) ON DELETE SET NULL,
+      request_id TEXT,
+      customer_name TEXT NOT NULL,
+      contact_name TEXT NOT NULL DEFAULT '',
+      email TEXT NOT NULL DEFAULT '',
+      phone TEXT NOT NULL DEFAULT '',
+      tax_id TEXT NOT NULL DEFAULT '',
+      address TEXT NOT NULL DEFAULT '',
+      country TEXT NOT NULL DEFAULT 'ES',
+      title TEXT NOT NULL,
+      intro TEXT NOT NULL DEFAULT '',
+      terms TEXT NOT NULL DEFAULT '',
+      notes_internal TEXT NOT NULL DEFAULT '',
+      lines TEXT NOT NULL DEFAULT '[]',
+      discount_pct REAL NOT NULL DEFAULT 0,
+      deposit_pct REAL NOT NULL DEFAULT 100,
+      recurring_start TEXT NOT NULL DEFAULT 'on_accept' CHECK (recurring_start IN ('on_accept','manual')),
+      plan_id TEXT,
+      valid_until INTEGER,
+      currency TEXT NOT NULL DEFAULT 'EUR',
+      public_token_hash TEXT UNIQUE,
+      public_token_enc TEXT,
+      sent_at INTEGER,
+      viewed_at INTEGER,
+      reminder_sent_at INTEGER,
+      accepted_at INTEGER,
+      acceptance TEXT,
+      rejected_at INTEGER,
+      reject_reason TEXT,
+      expired_at INTEGER,
+      cancelled_at INTEGER,
+      paid_at INTEGER,
+      transfer_notified_at INTEGER,
+      deposit_invoice_id TEXT,
+      balance_invoice_id TEXT,
+      recurring_activated_at INTEGER,
+      created_by TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_quotes_ws ON quotes(workspace_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_quotes_status ON quotes(status, valid_until);
+    CREATE TABLE IF NOT EXISTS quote_versions (
+      quote_id TEXT NOT NULL REFERENCES quotes(id) ON DELETE CASCADE,
+      version INTEGER NOT NULL,
+      content TEXT NOT NULL,
+      hash TEXT NOT NULL,
+      sent_at INTEGER NOT NULL,
+      PRIMARY KEY (quote_id, version)
+    );
+    CREATE TABLE IF NOT EXISTS quote_events (
+      id TEXT PRIMARY KEY,
+      quote_id TEXT NOT NULL REFERENCES quotes(id) ON DELETE CASCADE,
+      ts INTEGER NOT NULL,
+      type TEXT NOT NULL,
+      actor TEXT NOT NULL,
+      message TEXT,
+      version INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_quote_events_quote ON quote_events(quote_id, ts);
+    CREATE TABLE IF NOT EXISTS requests (
+      id TEXT PRIMARY KEY,
+      external_id TEXT UNIQUE,
+      kind TEXT NOT NULL CHECK (kind IN ('quote','change','support','other')),
+      status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new','in_progress','done','archived')),
+      source TEXT NOT NULL CHECK (source IN ('web_form','portal','admin')),
+      workspace_id TEXT REFERENCES workspaces(id) ON DELETE SET NULL,
+      user_email TEXT,
+      name TEXT NOT NULL,
+      company TEXT NOT NULL DEFAULT '',
+      email TEXT NOT NULL,
+      phone TEXT NOT NULL DEFAULT '',
+      subject TEXT NOT NULL DEFAULT '',
+      message TEXT NOT NULL,
+      meta TEXT NOT NULL DEFAULT '{}',
+      quote_id TEXT,
+      notes TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_requests_ws ON requests(workspace_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_requests_status ON requests(status, created_at);
+  `);
+  // --- fin de Presupuestos y solicitudes ---
+
   seedDefaultPlans();
   // El orden importa: `migrateClientsToWorkspaces` es quien rellena
   // `projects.workspace_id`, y el backfill de atribución resuelve el titular del
@@ -3660,6 +3802,8 @@ const WORKSPACE_COLUMNS = new Set([
   'billing_tax_id', 'billing_address', 'billing_country', 'billing_day', 'discount_pct', 'notes',
   'ai_suspended', 'dunning_stage', 'dunning_since', 'last_dunning_action_at', 'dunning_exempt',
   'plan_since', 'last_billed_period_end',
+  // Presupuestos y solicitudes: persona de contacto de la cuenta.
+  'contact_name', 'contact_phone',
 ]);
 
 export function updateWorkspace(workspaceId: string, fields: Record<string, unknown>): void {
@@ -4474,3 +4618,124 @@ export function setModelPrice(p: {
 export function deleteModelPrice(model: string): number {
   return stmt('DELETE FROM ai_model_prices WHERE model = ?').run(model).changes;
 }
+
+// ---------- Área de clientes (portal): claves, enlaces de acceso y saltos ----------
+// Solo hashes: el secreto de una clave, un enlace o un salto no se guarda nunca.
+
+export interface PortalKeyRow {
+  id: string;
+  name: string;
+  key_hash: string;
+  prefix: string;
+  created_at: number;
+  created_by: string | null;
+  last_used_at: number | null;
+  revoked_at: number | null;
+}
+
+export function insertPortalKey(row: { name: string; key_hash: string; prefix: string; created_by: string | null }): PortalKeyRow {
+  const r: PortalKeyRow = { id: id('pk'), ...row, created_at: now(), last_used_at: null, revoked_at: null };
+  stmt(
+    `INSERT INTO portal_keys (id, name, key_hash, prefix, created_at, created_by, last_used_at, revoked_at)
+     VALUES (@id, @name, @key_hash, @prefix, @created_at, @created_by, @last_used_at, @revoked_at)`,
+  ).run(r);
+  return r;
+}
+
+export function listPortalKeys(): PortalKeyRow[] {
+  return stmt('SELECT * FROM portal_keys ORDER BY created_at DESC').all() as PortalKeyRow[];
+}
+
+export function getPortalKey(keyId: string): PortalKeyRow | undefined {
+  return stmt('SELECT * FROM portal_keys WHERE id = ?').get(keyId) as PortalKeyRow | undefined;
+}
+
+/** Clave viva con ese hash (las revocadas no se devuelven: revocar corta al instante). */
+export function getActivePortalKeyByHash(keyHash: string): PortalKeyRow | undefined {
+  return stmt('SELECT * FROM portal_keys WHERE key_hash = ? AND revoked_at IS NULL').get(keyHash) as PortalKeyRow | undefined;
+}
+
+export function touchPortalKey(keyId: string): void {
+  stmt('UPDATE portal_keys SET last_used_at = ? WHERE id = ?').run(now(), keyId);
+}
+
+export function revokePortalKey(keyId: string): boolean {
+  return stmt('UPDATE portal_keys SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL').run(now(), keyId).changes > 0;
+}
+
+export function insertPortalLoginToken(row: { token_hash: string; user_id: string; workspace_id: string; key_id: string | null; expires_at: number }): void {
+  stmt(
+    `INSERT INTO portal_login_tokens (id, token_hash, user_id, workspace_id, key_id, created_at, expires_at, used_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, NULL)`,
+  ).run(id('plt'), row.token_hash, row.user_id, row.workspace_id, row.key_id, now(), row.expires_at);
+}
+
+export function countPortalLoginTokensSince(userId: string, sinceMs: number): number {
+  return (stmt('SELECT COUNT(*) AS n FROM portal_login_tokens WHERE user_id = ? AND created_at >= ?').get(userId, sinceMs) as { n: number }).n;
+}
+
+/**
+ * Consume un enlace de acceso de forma atómica: el UPDATE condicionado solo lo
+ * gana una petición, así que dos canjes simultáneos del mismo enlace no abren
+ * dos sesiones. Devuelve el usuario y la cuenta, o null (caducado, usado o inexistente).
+ */
+export function consumePortalLoginToken(tokenHash: string): { user_id: string; workspace_id: string } | null {
+  const t = now();
+  return transaction(() => {
+    const ok = stmt('UPDATE portal_login_tokens SET used_at = ? WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?').run(t, tokenHash, t).changes === 1;
+    if (!ok) return null;
+    return stmt('SELECT user_id, workspace_id FROM portal_login_tokens WHERE token_hash = ?').get(tokenHash) as { user_id: string; workspace_id: string };
+  });
+}
+
+export function insertSsoTicket(row: { ticket_hash: string; user_id: string; workspace_id: string; expires_at: number }): void {
+  stmt(
+    `INSERT INTO sso_tickets (id, ticket_hash, user_id, workspace_id, created_at, expires_at, used_at)
+     VALUES (?, ?, ?, ?, ?, ?, NULL)`,
+  ).run(id('sso'), row.ticket_hash, row.user_id, row.workspace_id, now(), row.expires_at);
+}
+
+/** Consume un salto de un solo uso (mismo patrón atómico que los enlaces de acceso). */
+export function consumeSsoTicket(ticketHash: string): { user_id: string; workspace_id: string } | null {
+  const t = now();
+  return transaction(() => {
+    const ok = stmt('UPDATE sso_tickets SET used_at = ? WHERE ticket_hash = ? AND used_at IS NULL AND expires_at > ?').run(t, ticketHash, t).changes === 1;
+    if (!ok) return null;
+    return stmt('SELECT user_id, workspace_id FROM sso_tickets WHERE ticket_hash = ?').get(ticketHash) as { user_id: string; workspace_id: string };
+  });
+}
+
+/** Borra enlaces y saltos caducados hace más de un día (los usados se conservan ese día como rastro). */
+export function prunePortalTokens(): void {
+  const limite = now() - 86_400_000;
+  stmt('DELETE FROM portal_login_tokens WHERE expires_at < ?').run(limite);
+  stmt('DELETE FROM sso_tickets WHERE expires_at < ?').run(limite);
+}
+
+/** Marca el aviso de transferencia de una factura; idempotente. Devuelve la marca y si es la primera vez. */
+export function markInvoiceTransferNotified(invoiceId: string): { at: number; first: boolean } {
+  const t = now();
+  return transaction(() => {
+    const first = stmt('UPDATE workspace_invoices SET transfer_notified_at = ? WHERE id = ? AND transfer_notified_at IS NULL').run(t, invoiceId).changes === 1;
+    const row = stmt('SELECT transfer_notified_at AS at FROM workspace_invoices WHERE id = ?').get(invoiceId) as { at: number | null } | undefined;
+    return { at: row?.at ?? t, first };
+  });
+}
+// ---------- fin del Área de clientes ----------
+
+// ---------- Presupuestos y solicitudes ----------
+// Acceso genérico para `quotes.ts` y `requests.ts`, que guardan su SQL junto a
+// su lógica: así este fichero compartido solo crece con el esquema. Usan la
+// misma caché de sentencias que el resto.
+export function negocioAll<T>(sql: string, ...params: unknown[]): T[] {
+  return stmt(sql).all(...params) as T[];
+}
+
+export function negocioGet<T>(sql: string, ...params: unknown[]): T | undefined {
+  return stmt(sql).get(...params) as T | undefined;
+}
+
+export function negocioRun(sql: string, ...params: unknown[]): number {
+  return stmt(sql).run(...params).changes;
+}
+// ---------- fin de Presupuestos y solicitudes ----------

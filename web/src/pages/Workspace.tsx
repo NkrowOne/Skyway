@@ -30,6 +30,7 @@ import { api } from '../api';
 import { COUNTRY_OPTIONS, DEFAULT_COUNTRY, countryName } from '../countries';
 import { Button, Chip, ConfirmModal, CopyButton, EditorBar, EmptyState, ErrorState, Field, Modal, NumberInput, Segmented, Skeleton, StatusBadge, Tabs, useToast } from '../components/ui';
 import { QuotaMeter } from '../components/QuotaMeter';
+import { PresupuestosCuenta } from '../components/negocio/PresupuestosCuenta';
 // Gráficos de la pestaña «Uso» (no es la pestaña por defecto): carga diferida.
 const UsageBars = lazy(() => import('../components/BillingCharts').then((m) => ({ default: m.UsageBars })));
 import {
@@ -1842,7 +1843,11 @@ function BillingSettings({ detail, onSaved }: { detail: Detail; onSaved: () => v
   const initDisc = ws.discount_pct == null ? '' : String(ws.discount_pct);
   const [disc, setDisc] = useState(initDisc);
   const [notes, setNotes] = useState(ws.notes ?? '');
+  const [contactName, setContactName] = useState(ws.contact_name ?? '');
+  const [contactPhone, setContactPhone] = useState(ws.contact_phone ?? '');
   const dirty =
+    contactName !== (ws.contact_name ?? '') ||
+    contactPhone !== (ws.contact_phone ?? '') ||
     email !== (ws.billing_email ?? '') ||
     taxId !== (ws.billing_tax_id ?? '') ||
     address !== (ws.billing_address ?? '') ||
@@ -1861,6 +1866,8 @@ function BillingSettings({ detail, onSaved }: { detail: Detail; onSaved: () => v
         // Vacío = hereda el descuento del plan (null); un número lo sobreescribe.
         discountPct: disc.trim() === '' ? null : Math.max(0, Math.min(100, Number(disc) || 0)),
         notes: notes.trim() || null,
+        contactName: contactName.trim() || null,
+        contactPhone: contactPhone.trim() || null,
       }),
     onSuccess: () => { toast('Datos de facturación guardados', 'ok'); onSaved(); },
     onError: (err: Error) => toast(err.message, 'err'),
@@ -1869,6 +1876,8 @@ function BillingSettings({ detail, onSaved }: { detail: Detail; onSaved: () => v
     <section className="card p-5">
       <h2 className="mb-3 text-base font-semibold">Datos de facturación del cliente</h2>
       <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Persona de contacto"><input className="input" value={contactName} onChange={(e) => setContactName(e.target.value)} /></Field>
+        <Field label="Teléfono"><input className="input" type="tel" value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} /></Field>
         <Field label="NIF / CIF" hint="Obligatorio en factura completa"><input className="input" value={taxId} onChange={(e) => setTaxId(e.target.value)} placeholder="B12345678" /></Field>
         <Field label="Correo electrónico de facturación"><input className="input" type="email" autoComplete="email" autoCapitalize="none" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="pagos@cliente.com" /></Field>
       </div>
@@ -1899,7 +1908,8 @@ export default function WorkspacePage() {
   const navigate = useNavigate();
   const toast = useToast();
   const queryClient = useQueryClient();
-  const [tab, setTab] = useState('resumen');
+  // `?tab=` permite enlazar a una pestaña (p. ej. las facturas desde un presupuesto).
+  const [tab, setTab] = useState(() => new URLSearchParams(window.location.search).get('tab') ?? 'resumen');
   const [toDelete, setToDelete] = useState(false);
 
   const me = useQuery({ queryKey: ['me'], queryFn: () => api.get<Me>('/auth/me'), staleTime: 60_000 });
@@ -1961,6 +1971,7 @@ export default function WorkspacePage() {
   const tabs = [
     { key: 'resumen', label: 'Resumen y cuota' },
     { key: 'facturacion', label: 'Facturación' },
+    ...(isAdmin ? [{ key: 'presupuestos', label: 'Presupuestos' }] : []),
     { key: 'uso', label: 'Uso' },
     { key: 'usuarios', label: 'Usuarios' },
     { key: 'modulos', label: 'Módulos' },
@@ -2014,6 +2025,7 @@ export default function WorkspacePage() {
         {tab === 'modulos' && <ModulosTab detail={d} isAdmin={!!isAdmin} modules={modules.data?.modules ?? []} onSaved={refresh} />}
         {tab === 'usuarios' && <UsuariosTab detail={d} isAdmin={!!isAdmin} onSaved={refresh} />}
         {tab === 'facturacion' && <FacturacionTab detail={d} isAdmin={!!isAdmin} onSaved={refresh} />}
+        {tab === 'presupuestos' && isAdmin && <PresupuestosCuenta workspaceId={ws.id} />}
       </div>
 
       <ConfirmModal

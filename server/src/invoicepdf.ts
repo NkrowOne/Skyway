@@ -36,7 +36,8 @@ export interface InvoicePdfData {
   issuer: { companyName: string; taxId: string; address: string; email: string; phone: string };
   /** `country` ya viene resuelto a nombre legible («España»), no como código ISO. */
   client: { name: string; taxId: string | null; address: string | null; country?: string | null };
-  lines: { label: string; qty: number; unitCents: number; amountCents: number; taxRate?: number }[];
+  /** `description` (presupuestos): texto en gris bajo el concepto, hasta 3 líneas. */
+  lines: { label: string; qty: number; unitCents: number; amountCents: number; taxRate?: number; description?: string }[];
   subtotalCents: number;
   taxBreakdown: { rate: number; base_cents: number; quota_cents: number }[];
   taxCents: number;
@@ -50,6 +51,20 @@ export interface InvoicePdfData {
   paymentMethod: string | null;
   bank: { iban: string; bic: string; bankName: string };
   footer: string;
+  // --- Presupuestos: el mismo documento con otros rótulos (todo opcional) ---
+  /** Título del documento en lugar de «FACTURA…» (p. ej. «PRESUPUESTO»). */
+  title?: string;
+  /** Líneas bajo el número, en lugar de las fechas de expedición, operación y vencimiento. */
+  headerLines?: string[];
+  /** Rótulo del destinatario en lugar de «FACTURAR A». */
+  clientHeading?: string;
+  /** Rótulo y texto de la esquina derecha en lugar del periodo facturado (texto vacío = no se pinta). */
+  periodHeading?: string;
+  periodText?: string;
+  /** Rótulo del recuadro del total en lugar de «TOTAL». */
+  totalLabel?: string;
+  /** Bloques de texto que van antes de las menciones legales. */
+  extraBlocks?: { rotulo: string; texto: string }[];
 }
 
 // ---------------------------------------------------------------------------
@@ -306,7 +321,7 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Buffer> {
   // era indistinguible de una viva (mismo número, misma fecha, mismo total) y el
   // cliente no tenía forma de saber que ya no vale. Texto y no banda diagonal: el
   // generador es manual y así la marca se extrae también al copiar el PDF.
-  const titulo = `${TITULOS[data.invoiceType] ?? TITULOS.normal}${data.status === 'void' ? ' ANULADA' : ''}`;
+  const titulo = data.title ?? `${TITULOS[data.invoiceType] ?? TITULOS.normal}${data.status === 'void' ? ' ANULADA' : ''}`;
 
   // --- estado de maquetación (local: la función es reentrante) ---
   const paginas: Pagina[] = [];
@@ -383,13 +398,15 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Buffer> {
   let yDer = y - 24;
   dibujaTextoDer(X_DERECHA, yDer, truncar(`Nº ${data.number}`, 240, 11, true), 11, true);
   yDer -= 15;
-  const fechas: string[] = [];
+  const fechas: string[] = data.headerLines ? [...data.headerLines] : [];
   const expedicion = fmtFecha(data.issuedAt);
-  if (expedicion) fechas.push(`Fecha de expedición: ${expedicion}`);
-  const operacion = fmtFecha(data.operationDate);
-  if (operacion) fechas.push(`Fecha de operación: ${operacion}`);
-  const vencimiento = fmtFecha(data.dueAt);
-  if (vencimiento) fechas.push(`Vencimiento: ${vencimiento}`);
+  if (!data.headerLines) {
+    if (expedicion) fechas.push(`Fecha de expedición: ${expedicion}`);
+    const operacion = fmtFecha(data.operationDate);
+    if (operacion) fechas.push(`Fecha de operación: ${operacion}`);
+    const vencimiento = fmtFecha(data.dueAt);
+    if (vencimiento) fechas.push(`Vencimiento: ${vencimiento}`);
+  }
   for (const l of fechas) {
     dibujaTextoDer(X_DERECHA, yDer, truncar(l, 240, 8.5, false), 8.5, false, GRIS_TEXTO);
     yDer -= 11;
@@ -400,8 +417,8 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Buffer> {
   y -= 20;
 
   // --- destinatario y periodo facturado ---
-  dibujaTexto(MARGEN, y, 'FACTURAR A', 8, true, GRIS_TEXTO);
-  dibujaTextoDer(X_DERECHA, y, 'PERIODO FACTURADO', 8, true, GRIS_TEXTO);
+  dibujaTexto(MARGEN, y, data.clientHeading ?? 'FACTURAR A', 8, true, GRIS_TEXTO);
+  dibujaTextoDer(X_DERECHA, y, data.periodHeading ?? 'PERIODO FACTURADO', 8, true, GRIS_TEXTO);
   yIzq = y - 15;
   yDer = y - 15;
 
@@ -423,7 +440,7 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Buffer> {
     yIzq -= 11;
   }
 
-  dibujaTextoDer(X_DERECHA, yDer, `${fmtFecha(data.periodStart)} – ${fmtFecha(data.periodEnd)}`, 9.5, false);
+  dibujaTextoDer(X_DERECHA, yDer, data.periodText ?? `${fmtFecha(data.periodStart)} – ${fmtFecha(data.periodEnd)}`, 9.5, false);
   yDer -= 13;
 
   y = Math.min(yIzq, yDer) - 12;
@@ -442,6 +459,14 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Buffer> {
     dibujaTextoDer(COL_PRECIO_FIN - 5, y, celda(fmtImporte(linea.unitCents, moneda), COL_PRECIO_FIN - COL_CANT_FIN), 9);
     dibujaTextoDer(COL_IVA_FIN - 5, y, celda(linea.taxRate == null ? '—' : `${fmtTipo(linea.taxRate)} %`, COL_IVA_FIN - COL_PRECIO_FIN), 9);
     dibujaTextoDer(COL_IMPORTE_FIN - 5, y, celda(fmtImporte(linea.amountCents, moneda), COL_IMPORTE_FIN - COL_IVA_FIN), 9);
+    if (linea.description) {
+      // La descripción va en gris bajo el concepto, sin ocupar las columnas de importes.
+      for (const l of envolver(linea.description, anchoConcepto, 7.5, false).slice(0, 3)) {
+        y -= 10;
+        asegura(10, true);
+        dibujaTexto(MARGEN + 5, y, truncar(l, anchoConcepto, 7.5, false), 7.5, false, GRIS_TEXTO);
+      }
+    }
     dibujaLinea(MARGEN, y - 5, X_DERECHA, y - 5, 0.4, 0.9);
     y -= ALTO_FILA;
   }
@@ -482,6 +507,7 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Buffer> {
   if (data.bank.iban) anadeBanco(`IBAN: ${data.bank.iban}`);
   if (data.bank.bic) anadeBanco(`BIC/SWIFT: ${data.bank.bic}`);
   const bloques: { rotulo: string; lineas: string[] }[] = [
+    ...(data.extraBlocks ?? []).map((b) => ({ rotulo: b.rotulo, lineas: envolver(b.texto, ANCHO_UTIL, 8.5, false) })),
     { rotulo: 'MENCIONES LEGALES', lineas: data.legalMentions ? envolver(data.legalMentions, ANCHO_UTIL, 8.5, false) : [] },
     { rotulo: 'OBSERVACIONES', lineas: data.notes ? envolver(data.notes, ANCHO_UTIL, 8.5, false) : [] },
     { rotulo: 'FORMA DE PAGO', lineas: data.paymentMethod ? envolver(data.paymentMethod, ANCHO_UTIL, 8.5, false) : [] },
@@ -512,7 +538,7 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Buffer> {
     y -= 14;
   }
   dibujaCaja(X_TOTALES - 8, y - 8, X_DERECHA - X_TOTALES + 8, 24, GRIS_SOMBRA);
-  dibujaTexto(X_TOTALES, y, 'TOTAL', 12, true);
+  dibujaTexto(X_TOTALES, y, truncar(data.totalLabel ?? 'TOTAL', 110, 12, true), 12, true);
   dibujaTextoDer(X_IMPORTE_TOTALES, y, truncar(fmtImporte(data.totalCents, moneda), 190, 12, true), 12, true);
   y -= 38;
 

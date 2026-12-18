@@ -11,7 +11,9 @@ import {
   Building2,
   ChevronRight,
   CreditCard,
+  FileText,
   Globe,
+  Inbox,
   HardDrive,
   Landmark,
   Keyboard,
@@ -22,6 +24,7 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  Store,
   UserRound,
   Users2,
 } from 'lucide-react';
@@ -59,6 +62,9 @@ const PAGE_LABEL: Record<string, string> = {
   '/plans': 'Planes',
   '/catalog': 'Catálogo',
   '/accounting': 'Contabilidad',
+  '/quotes': 'Presupuestos',
+  '/requests': 'Solicitudes',
+  '/client-area': 'Área de clientes',
 };
 
 // ---------- Paleta de comandos (⌘K) ----------
@@ -190,6 +196,22 @@ function CommandPalette({ open, onClose, unread, isAdmin, isManager }: { open: b
               label: 'Contabilidad de la empresa',
               keywords: 'contabilidad ingresos facturacion cobros stripe impuestos iva empresa exportar',
               to: '/accounting',
+            },
+            {
+              key: 'a-quotes',
+              group: 'Acciones rápidas' as const,
+              icon: <FileText size={15} className="text-subtle" />,
+              label: 'Presupuestos',
+              keywords: 'presupuestos ofertas propuestas clientes enviar aceptar cobrar',
+              to: '/quotes',
+            },
+            {
+              key: 'a-requests',
+              group: 'Acciones rápidas' as const,
+              icon: <Inbox size={15} className="text-subtle" />,
+              label: 'Solicitudes de clientes',
+              keywords: 'solicitudes peticiones formulario web contacto cambios soporte',
+              to: '/requests',
             },
             {
               key: 'a-plans',
@@ -600,6 +622,17 @@ function MainMenu({
   const menu = usePresence(open, 160);
   const ref = useRef<HTMLDivElement>(null);
   const location = useLocation();
+  // Solicitudes nuevas (formulario de la web y Área de clientes): contador en
+  // el menú y un punto en su botón para que se vean sin abrirlo.
+  const solicitudes = useQuery({
+    queryKey: ['requests-new'],
+    queryFn: () => api.get<{ counts: { new: number } }>('/requests?status=new'),
+    enabled: isAdmin,
+    refetchInterval: 60_000,
+    staleTime: 30_000,
+    retry: false,
+  });
+  const nuevas = solicitudes.data?.counts?.new ?? 0;
 
   useEffect(() => {
     if (!open) return;
@@ -641,6 +674,17 @@ function MainMenu({
   if (isManager) negocio.push({ to: '/workspaces', icon: <Building2 size={16} />, label: 'Cuentas y clientes' });
   if (isAdmin)
     negocio.push(
+      {
+        to: '/requests',
+        icon: <Inbox size={16} />,
+        label: 'Solicitudes',
+        meta:
+          nuevas > 0 ? (
+            <Chip size="sm" tone="info">{nuevas > 9 ? '9+' : nuevas}</Chip>
+          ) : undefined,
+      },
+      { to: '/quotes', icon: <FileText size={16} />, label: 'Presupuestos' },
+      { to: '/client-area', icon: <Store size={16} />, label: 'Área de clientes' },
       { to: '/catalog', icon: <Boxes size={16} />, label: 'Catálogo' },
       { to: '/plans', icon: <CreditCard size={16} />, label: 'Planes' },
       { to: '/accounting', icon: <Landmark size={16} />, label: 'Contabilidad' },
@@ -667,13 +711,14 @@ function MainMenu({
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="press rounded-lg p-2 leading-none text-sub hover:bg-surface2 hover:text-txt max-sm:p-2.5"
-        title="Menú"
-        aria-label="Menú principal"
+        className="press relative rounded-lg p-2 leading-none text-sub hover:bg-surface2 hover:text-txt max-sm:p-2.5"
+        title={nuevas > 0 ? `Menú: ${nuevas} solicitud${nuevas === 1 ? '' : 'es'} nueva${nuevas === 1 ? '' : 's'}` : 'Menú'}
+        aria-label={nuevas > 0 ? `Menú principal, ${nuevas} solicitud${nuevas === 1 ? '' : 'es'} nueva${nuevas === 1 ? '' : 's'}` : 'Menú principal'}
         aria-haspopup="menu"
         aria-expanded={open}
       >
         <Menu size={16} />
+        {nuevas > 0 && <span aria-hidden className="absolute right-1 top-1 h-2 w-2 rounded-full border border-surface bg-acc-soft" />}
       </button>
       {menu.mounted && (
         <div
@@ -779,7 +824,10 @@ export default function Layout() {
     enabled: false,
   });
 
-  const pageLabel = PAGE_LABEL[location.pathname] ?? (projectId ? projectData.data?.project.name ?? '…' : null);
+  const pageLabel =
+    PAGE_LABEL[location.pathname] ??
+    (location.pathname.startsWith('/quotes/') ? PAGE_LABEL['/quotes'] : null) ??
+    (projectId ? projectData.data?.project.name ?? '…' : null);
   const clientPill = projectId ? projectData.data?.project.client : null;
   const isHome = location.pathname === '/';
 

@@ -38,6 +38,8 @@ const profileSchema = z.object({
   iban: z.string().trim().max(40).optional(),
   bic: z.string().trim().max(20).optional(),
   bankName: z.string().trim().max(120).optional(),
+  // Titular de la cuenta bancaria; vacío = la razón social.
+  accountHolder: z.string().trim().max(120).optional(),
   footer: z.string().trim().max(600).optional(),
   // Claves de Stripe (opcionales): se guardan si se envían; nunca se devuelven.
   stripeSecretKey: z.string().trim().optional(),
@@ -132,6 +134,7 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
       iban: body.iban ?? current.iban,
       bic: body.bic ?? current.bic,
       bankName: body.bankName ?? current.bankName,
+      accountHolder: body.accountHolder ?? current.accountHolder,
       footer: body.footer ?? current.footer,
     };
     setBillingProfile(next);

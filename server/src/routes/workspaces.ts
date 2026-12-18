@@ -77,6 +77,9 @@ const patchWorkspaceSchema = z.object({
   // Exime a la cuenta del corte automático por impago (clientes de trato especial).
   dunningExempt: z.boolean().optional(),
   notes: z.string().trim().max(2000).nullable().optional(),
+  // Presupuestos y solicitudes: persona y teléfono de contacto de la cuenta.
+  contactName: z.string().trim().max(120).regex(/^[^\u0000-\u001f\u007f]*$/, 'No puede contener saltos de línea.').nullable().optional(),
+  contactPhone: z.string().trim().max(40).regex(/^[^\u0000-\u001f\u007f]*$/, 'No puede contener saltos de línea.').nullable().optional(),
 });
 
 const memberSchema = z.object({
@@ -122,6 +125,9 @@ function publicWorkspace(ws: WorkspaceRow) {
     /** Facturado hasta aquí: desde este instante arranca el próximo ciclo. */
     last_billed_period_end: ws.last_billed_period_end,
     notes: ws.notes,
+    // Presupuestos y solicitudes: contacto de la cuenta.
+    contact_name: ws.contact_name ?? null,
+    contact_phone: ws.contact_phone ?? null,
     // Estado de morosidad (corte por impago).
     ai_suspended: ws.ai_suspended ?? 0,
     dunning_stage: ws.dunning_stage ?? 0,
@@ -247,6 +253,9 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     if (body.discountPct !== undefined) fields.discount_pct = body.discountPct;
     if (body.dunningExempt !== undefined) fields.dunning_exempt = body.dunningExempt ? 1 : 0;
     if (body.notes !== undefined) fields.notes = body.notes;
+    // Presupuestos y solicitudes
+    if (body.contactName !== undefined) fields.contact_name = body.contactName || null;
+    if (body.contactPhone !== undefined) fields.contact_phone = body.contactPhone || null;
 
     // El plan de la cuenta y su historial se mueven juntos: si el tramo no se
     // cerrara, el ciclo facturaría el mes entero al plan que ya no está vigente.

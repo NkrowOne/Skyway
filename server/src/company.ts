@@ -22,6 +22,7 @@ export const DEFAULT_PROFILE: BillingProfile = {
   iban: '',
   bic: '',
   bankName: '',
+  accountHolder: '',
   footer: '',
 };
 

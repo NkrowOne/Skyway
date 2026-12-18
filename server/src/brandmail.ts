@@ -1,0 +1,296 @@
+/**
+ * Correo de marca: los mensajes que Skyway envía en nombre de quien da el
+ * servicio (presupuestos, bienvenida, enlaces del Área de clientes) y los
+ * avisos al administrador. Una sola plantilla HTML sobria, con su versión en
+ * texto, sin imágenes remotas (ningún píxel de seguimiento ni dependencia de un
+ * servidor externo) y con TODO el contenido escapado: casi todo lo que se pinta
+ * viene de datos que ha escrito el cliente en la web pública.
+ *
+ * Usa el mismo SMTP que la facturación (Contabilidad). Sin SMTP nada se rompe:
+ * `sendBrandMail` devuelve `{ ok: false }` y quien llama lo cuenta en su
+ * respuesta.
+ */
+import { fireAlert, fireWorkspaceAlert } from './alerts';
+import { auditSystem } from './audit';
+import { getBillingProfile, getSmtpSettings } from './company';
+import { getSetting, setSetting } from './db';
+import { MailError, sendMail } from './mailer';
+import { safeParse } from './util';
+
+export interface PortalSettings {
+  /** URL pública de la web (sin barra final). Vacío = el Área de clientes no está conectada. */
+  publicUrl: string;
+  /** Nombre de la marca. Vacío = razón social del perfil fiscal. */
+  brandName: string;
+  /** Respuesta de los correos al cliente. Vacío = correo del perfil fiscal. */
+  supportEmail: string;
+  /** Enlaces de acceso por correo al Área de clientes. */
+  loginEnabled: boolean;
+  /** Saltos del Área de clientes a Skyway y Mailway. */
+  ssoEnabled: boolean;
+}
+
+const PORTAL_SETTING = 'portal';
+
+const DEFAULT_PORTAL: PortalSettings = {
+  publicUrl: '',
+  brandName: '',
+  supportEmail: '',
+  loginEnabled: true,
+  ssoEnabled: true,
+};
+
+const EMAIL_RE = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:"]+$/;
+
+/** Sin caracteres de control ni saltos de línea (van a asuntos y cabeceras). */
+// eslint-disable-next-line no-control-regex
+const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g;
+
+function unaLinea(texto: string, max: number): string {
+  return texto.replace(CONTROL_RE, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+}
+
+/**
+ * Normaliza la URL pública: solo http(s), sin usuario ni contraseña, sin query
+ * ni fragmento y sin barra final. Devuelve '' si no es válida: un enlace mal
+ * formado en un correo es peor que no enviarlo.
+ */
+export function normalizePublicUrl(raw: string): string {
+  const v = (raw ?? '').trim();
+  if (!v) return '';
+  let u: URL;
+  try {
+    u = new URL(v);
+  } catch {
+    return '';
+  }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') return '';
+  if (u.username || u.password) return '';
+  const path = u.pathname.replace(/\/+$/, '');
+  return `${u.protocol}//${u.host}${path}`;
+}
+
+export function getPortalSettings(): PortalSettings {
+  const raw = safeParse<Partial<PortalSettings>>(getSetting(PORTAL_SETTING), {});
+  return {
+    publicUrl: typeof raw.publicUrl === 'string' ? normalizePublicUrl(raw.publicUrl) : '',
+    brandName: typeof raw.brandName === 'string' ? unaLinea(raw.brandName, 80) : '',
+    supportEmail: typeof raw.supportEmail === 'string' && EMAIL_RE.test(raw.supportEmail) ? raw.supportEmail : '',
+    loginEnabled: typeof raw.loginEnabled === 'boolean' ? raw.loginEnabled : DEFAULT_PORTAL.loginEnabled,
+    ssoEnabled: typeof raw.ssoEnabled === 'boolean' ? raw.ssoEnabled : DEFAULT_PORTAL.ssoEnabled,
+  };
+}
+
+/** Guarda un cambio parcial. Los valores no válidos se descartan (quedan vacíos). */
+export function savePortalSettings(patch: Partial<PortalSettings>): PortalSettings {
+  const next = { ...getPortalSettings() };
+  if (patch.publicUrl !== undefined) next.publicUrl = normalizePublicUrl(String(patch.publicUrl));
+  if (patch.brandName !== undefined) next.brandName = unaLinea(String(patch.brandName), 80);
+  if (patch.supportEmail !== undefined) {
+    const e = String(patch.supportEmail).trim();
+    next.supportEmail = EMAIL_RE.test(e) && e.length <= 200 ? e : '';
+  }
+  if (patch.loginEnabled !== undefined) next.loginEnabled = !!patch.loginEnabled;
+  if (patch.ssoEnabled !== undefined) next.ssoEnabled = !!patch.ssoEnabled;
+  setSetting(PORTAL_SETTING, JSON.stringify(next));
+  return next;
+}
+
+/** URL pública sin barra final, o '' si el Área de clientes no está conectada. */
+export function portalPublicUrl(): string {
+  return getPortalSettings().publicUrl;
+}
+
+/** Nombre con el que firman los correos y las páginas del cliente. */
+export function brandName(): string {
+  return getPortalSettings().brandName || unaLinea(getBillingProfile().companyName, 80) || 'Skyway';
+}
+
+/** Correo al que responde el cliente: el de soporte o, si no hay, el del perfil fiscal. */
+export function supportEmail(): string {
+  const s = getPortalSettings().supportEmail;
+  if (s) return s;
+  const e = getBillingProfile().email.trim();
+  return EMAIL_RE.test(e) ? e : '';
+}
+
+/** ¿Hay un SMTP utilizable? */
+export function canSendMail(): boolean {
+  return !!getSmtpSettings();
+}
+
+export interface BrandMail {
+  to: string;
+  subject: string;
+  heading: string;
+  paragraphs: string[];
+  action?: { label: string; url: string };
+  details?: { label: string; value: string }[];
+  footnote?: string;
+  replyTo?: string;
+  attachments?: { filename: string; content: Buffer; contentType: string }[];
+}
+
+function escapeHtml(texto: string): string {
+  return texto
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/** Solo enlaces http(s): un `javascript:` o un `data:` nunca llega a un botón. */
+function safeLink(url: string): string | null {
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:' || u.protocol === 'http:' ? u.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Párrafos con sus saltos de línea, escapados. */
+function parrafoHtml(texto: string): string {
+  return escapeHtml(texto.slice(0, 5000)).replace(/\r?\n/g, '<br>');
+}
+
+/** Monta las versiones HTML y de texto de un correo de marca. Pura: la usan las pruebas. */
+export function renderBrandMail(msg: Pick<BrandMail, 'heading' | 'paragraphs' | 'action' | 'details' | 'footnote'>, brand = brandName()): { html: string; text: string } {
+  const heading = unaLinea(msg.heading, 200);
+  const marca = unaLinea(brand, 80);
+  const enlace = msg.action ? safeLink(msg.action.url) : null;
+  const etiqueta = msg.action ? unaLinea(msg.action.label, 80) : '';
+  const detalles = (msg.details ?? []).slice(0, 30).map((d) => ({ label: unaLinea(d.label, 80), value: d.value.slice(0, 500) }));
+  const parrafos = msg.paragraphs.slice(0, 30).filter((p) => p.trim().length > 0);
+
+  const html = [
+    '<!DOCTYPE html>',
+    '<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">',
+    `<title>${escapeHtml(heading)}</title></head>`,
+    '<body style="margin:0;padding:0;background:#f4f5f7;color:#1f2933;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,Helvetica,Arial,sans-serif;">',
+    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f4f5f7;padding:24px 12px;"><tr><td align="center">',
+    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:#ffffff;border:1px solid #e1e4e8;border-radius:8px;">',
+    `<tr><td style="padding:20px 28px;border-bottom:1px solid #e1e4e8;font-size:15px;font-weight:600;">${escapeHtml(marca)}</td></tr>`,
+    '<tr><td style="padding:24px 28px;">',
+    `<h1 style="margin:0 0 16px;font-size:20px;line-height:1.3;font-weight:600;">${escapeHtml(heading)}</h1>`,
+    ...parrafos.map((p) => `<p style="margin:0 0 14px;font-size:15px;line-height:1.55;">${parrafoHtml(p)}</p>`),
+    detalles.length > 0
+      ? '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:8px 0 18px;border-collapse:collapse;font-size:14px;">' +
+        detalles
+          .map(
+            (d) =>
+              `<tr><td style="padding:6px 0;border-bottom:1px solid #eef0f2;color:#5f6b7a;width:40%;vertical-align:top;">${escapeHtml(d.label)}</td>` +
+              `<td style="padding:6px 0;border-bottom:1px solid #eef0f2;vertical-align:top;">${parrafoHtml(d.value)}</td></tr>`,
+          )
+          .join('') +
+        '</table>'
+      : '',
+    enlace
+      ? `<p style="margin:20px 0;"><a href="${escapeHtml(enlace)}" style="display:inline-block;background:#1f2933;color:#ffffff;text-decoration:none;padding:11px 20px;border-radius:6px;font-size:15px;font-weight:600;">${escapeHtml(etiqueta)}</a></p>` +
+        `<p style="margin:0 0 14px;font-size:13px;line-height:1.5;color:#5f6b7a;">Si el botón no funciona, copia esta dirección en el navegador:<br><span style="word-break:break-all;">${escapeHtml(enlace)}</span></p>`
+      : '',
+    msg.footnote ? `<p style="margin:18px 0 0;font-size:13px;line-height:1.5;color:#5f6b7a;">${parrafoHtml(msg.footnote)}</p>` : '',
+    '</td></tr>',
+    `<tr><td style="padding:16px 28px;border-top:1px solid #e1e4e8;font-size:12px;color:#7b8794;">${escapeHtml(marca)}</td></tr>`,
+    '</table></td></tr></table></body></html>',
+  ].join('');
+
+  const lineas: string[] = [heading, ''];
+  for (const p of parrafos) lineas.push(p.slice(0, 5000), '');
+  for (const d of detalles) lineas.push(`${d.label}: ${d.value}`);
+  if (detalles.length > 0) lineas.push('');
+  if (enlace) lineas.push(`${etiqueta}: ${enlace}`, '');
+  if (msg.footnote) lineas.push(msg.footnote, '');
+  lineas.push('--', marca);
+  return { html, text: lineas.join('\n') };
+}
+
+/** Envía un correo de marca. Nunca lanza: devuelve el motivo si no se ha podido. */
+export async function sendBrandMail(msg: BrandMail): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    const smtp = getSmtpSettings();
+    if (!smtp) return { ok: false, error: 'No hay servidor de correo configurado en Contabilidad.' };
+    const to = (msg.to ?? '').trim();
+    if (!EMAIL_RE.test(to) || to.length > 200) return { ok: false, error: 'La dirección de destino no es válida.' };
+    const replyTo = (msg.replyTo ?? supportEmail()).trim();
+    const { html, text } = renderBrandMail(msg);
+    await sendMail(
+      { ...smtp, fromName: smtp.fromName || brandName() },
+      {
+        to,
+        subject: unaLinea(msg.subject, 200) || unaLinea(msg.heading, 200),
+        text,
+        html,
+        replyTo: EMAIL_RE.test(replyTo) ? replyTo : undefined,
+        attachments: msg.attachments,
+      },
+    );
+    return { ok: true };
+  } catch (err) {
+    const error = err instanceof MailError ? err.message : err instanceof Error ? err.message : 'error desconocido';
+    return { ok: false, error: error.slice(0, 300) };
+  }
+}
+
+/** Correo donde avisar al administrador: el de los ajustes de presupuestos o el del perfil fiscal. */
+export function adminNotifyEmail(): string {
+  const ajuste = safeParse<{ notifyEmail?: unknown }>(getSetting('quotes'), {}).notifyEmail;
+  if (typeof ajuste === 'string' && EMAIL_RE.test(ajuste.trim())) return ajuste.trim();
+  const e = getBillingProfile().email.trim();
+  return EMAIL_RE.test(e) ? e : '';
+}
+
+/**
+ * Aviso al administrador: alerta en el panel siempre y, si hay SMTP y destino,
+ * también por correo. Nunca lanza.
+ */
+export async function notifyAdmin(n: {
+  subject: string;
+  heading: string;
+  paragraphs: string[];
+  action?: { label: string; url: string };
+  alertTitle?: string;
+  alertMessage?: string;
+  workspaceId?: string | null;
+  /** Tipo de la alerta (por defecto `negocio`). */
+  type?: string;
+  /** Clave de deduplicación de la alerta (por defecto, ninguna: una alerta por aviso). */
+  dedupeKey?: string;
+  /** Solo la alerta, sin correo (p. ej. cuando el correo ya se ha agrupado aparte). */
+  skipEmail?: boolean;
+}): Promise<void> {
+  try {
+    const title = unaLinea(n.alertTitle ?? n.heading, 200);
+    const message = (n.alertMessage ?? n.paragraphs.join(' ')).slice(0, 600);
+    // Quiet: el correo de marca ya es el canal externo; sin él la misma
+    // incidencia llegaría además por los canales de alertas de la plataforma.
+    if (n.workspaceId) {
+      fireWorkspaceAlert({
+        severity: 'info',
+        workspaceId: n.workspaceId,
+        type: n.type ?? 'negocio',
+        title,
+        message,
+        dedupeKey: n.dedupeKey ?? `negocio:${Date.now()}:${Math.random().toString(36).slice(2, 10)}`,
+        quiet: true,
+      });
+    } else {
+      fireAlert({
+        severity: 'info',
+        type: n.type ?? 'negocio',
+        title,
+        message,
+        dedupeKey: n.dedupeKey,
+        quiet: true,
+      });
+    }
+  } catch {
+    /* la alerta nunca debe romper la acción que la produce */
+  }
+  if (n.skipEmail) return;
+  const to = adminNotifyEmail();
+  if (!to || !canSendMail()) return;
+  const res = await sendBrandMail({ to, subject: n.subject, heading: n.heading, paragraphs: n.paragraphs, action: n.action });
+  if (!res.ok) auditSystem('brand_mail_failed', `aviso al administrador: ${res.error}`);
+}

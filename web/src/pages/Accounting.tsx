@@ -759,7 +759,7 @@ function CompanyProfile() {
         companyName: d.companyName, taxId: d.taxId, address: d.address, email: d.email, phone: d.phone,
         currency: d.currency, vatRate: d.vatRate, invoicePrefix: d.invoicePrefix, paymentTermsDays: d.paymentTermsDays,
         defaultIrpfRate: d.defaultIrpfRate, sifMode: d.sifMode,
-        iban: d.iban, bic: d.bic, bankName: d.bankName, footer: d.footer, stripePublishableKey: d.stripePublishableKey,
+        iban: d.iban, bic: d.bic, bankName: d.bankName, accountHolder: d.accountHolder ?? '', footer: d.footer, stripePublishableKey: d.stripePublishableKey,
         smtpHost: d.smtpHost, smtpPort: d.smtpPort, smtpSecure: d.smtpSecure, smtpUser: d.smtpUser,
         smtpFrom: d.smtpFrom, smtpFromName: d.smtpFromName,
       };
@@ -821,6 +821,7 @@ function CompanyProfile() {
           <p className="mt-1 text-xs text-subtle">Datos que se muestran al cliente para el pago por transferencia.</p>
           <div className="mt-4 grid gap-3">
             <Field label="IBAN"><input className="input font-mono" value={draft.iban} onChange={(e) => set({ iban: e.target.value })} placeholder="ES91 2100 0418 4502 0005 1332" /></Field>
+            <Field label="Titular de la cuenta" hint="Si se deja vacío, se usa la razón social."><input className="input" value={draft.accountHolder ?? ''} onChange={(e) => set({ accountHolder: e.target.value })} placeholder={draft.companyName || 'Razón social'} /></Field>
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="BIC / SWIFT"><input className="input" value={draft.bic} onChange={(e) => set({ bic: e.target.value })} /></Field>
               <Field label="Banco"><input className="input" value={draft.bankName} onChange={(e) => set({ bankName: e.target.value })} /></Field>

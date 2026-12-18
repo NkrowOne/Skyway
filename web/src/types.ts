@@ -272,6 +272,9 @@ export interface Workspace {
   billing_address: string | null;
   /** País del cliente (ISO 3166-1 alfa-2). «ES» por defecto. */
   billing_country?: string;
+  /** Persona de contacto y teléfono de la cuenta (alta de cliente y presupuestos). */
+  contact_name?: string | null;
+  contact_phone?: string | null;
   billing_day: number;
   /** Descuento comercial (%) de la cuenta; null = hereda el del plan. */
   discount_pct: number | null;
@@ -457,6 +460,8 @@ export interface BillingProfile {
   iban: string;
   bic: string;
   bankName: string;
+  /** Titular de la cuenta bancaria; vacío = la razón social. */
+  accountHolder?: string;
   footer: string;
 }
 

@@ -1,0 +1,453 @@
+/*
+ * Presupuestos, solicitudes y Área de clientes: tipos de la API y utilidades
+ * comunes de sus pantallas.
+ *
+ * Los tipos son el espejo del contrato de la integración (presupuestos,
+ * solicitudes, alta de cliente, ajustes del portal). Viven aparte de `types.ts`
+ * para que las pantallas de negocio no toquen el fichero de tipos de todo el
+ * panel.
+ */
+import type { Tone } from './utils';
+
+// ---------- Presupuestos ----------
+
+export type QuoteStatus = 'draft' | 'sent' | 'changes_requested' | 'accepted' | 'rejected' | 'expired' | 'cancelled';
+export type QuotePeriod = 'once' | 'monthly' | 'yearly';
+
+export interface QuoteLine {
+  id: string;
+  label: string;
+  description?: string;
+  qty: number;
+  unitCents: number;
+  taxRate: number;
+  period: QuotePeriod;
+  productId?: string | null;
+}
+
+export interface QuoteBucket {
+  subtotalCents: number;
+  discountCents: number;
+  baseCents: number;
+  taxCents: number;
+  totalCents: number;
+  breakdown: { rate: number; baseCents: number; quotaCents: number }[];
+}
+
+export interface QuoteTotals {
+  once: QuoteBucket;
+  monthly: QuoteBucket;
+  yearly: QuoteBucket;
+  dueOnAccept: { baseCents: number; taxCents: number; totalCents: number };
+}
+
+export interface QuoteInput {
+  workspaceId?: string | null;
+  requestId?: string | null;
+  customerName: string;
+  contactName?: string;
+  email?: string;
+  phone?: string;
+  taxId?: string;
+  address?: string;
+  country?: string;
+  title: string;
+  intro?: string;
+  terms?: string;
+  notesInternal?: string;
+  lines: QuoteLine[];
+  discountPct?: number;
+  depositPct?: number;
+  recurringStart?: 'on_accept' | 'manual';
+  planId?: string | null;
+  validUntil?: number | null;
+  currency?: string;
+}
+
+export interface QuoteSummary {
+  id: string;
+  number: string;
+  status: QuoteStatus;
+  version: number;
+  title: string;
+  customerName: string;
+  email: string;
+  workspaceId: string | null;
+  workspaceName: string | null;
+  onceTotalCents: number;
+  monthlyTotalCents: number;
+  yearlyTotalCents: number;
+  currency: string;
+  validUntil: number | null;
+  sentAt: number | null;
+  viewedAt: number | null;
+  acceptedAt: number | null;
+  paidAt: number | null;
+  dirty: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface QuoteAdmin extends QuoteSummary {
+  contactName: string;
+  phone: string;
+  taxId: string;
+  address: string;
+  country: string;
+  requestId: string | null;
+  intro: string;
+  terms: string;
+  notesInternal: string;
+  lines: QuoteLine[];
+  discountPct: number;
+  depositPct: number;
+  recurringStart: 'on_accept' | 'manual';
+  planId: string | null;
+  totals: QuoteTotals;
+  acceptance: null | { name: string; taxId: string; ip: string; via: string; version: number; hash: string; at: number };
+  rejectReason: string | null;
+  depositInvoiceId: string | null;
+  balanceInvoiceId: string | null;
+  recurringActivatedAt: number | null;
+  transferNotifiedAt: number | null;
+}
+
+export interface QuoteEvent {
+  id: string;
+  ts: number;
+  type: string;
+  actor: string;
+  message: string | null;
+  version: number | null;
+}
+
+export interface QuoteDetailResponse {
+  quote: QuoteAdmin;
+  events: QuoteEvent[];
+  versions: { version: number; sentAt: number }[];
+  url: string | null;
+}
+
+export interface QuoteListResponse {
+  quotes: QuoteSummary[];
+  counts: Partial<Record<QuoteStatus, number>>;
+}
+
+export interface QuoteSendResponse {
+  quote: QuoteAdmin;
+  url: string | null;
+  emailed: boolean;
+  emailError?: string;
+}
+
+export interface QuotePreviewResponse {
+  totals: QuoteTotals;
+  lines: (QuoteLine & { amountCents: number })[];
+}
+
+export interface QuoteSettings {
+  validDays: number;
+  defaultIntro: string;
+  defaultTerms: string;
+  onAccept: 'draft' | 'issue' | 'none';
+  reminderDays: number;
+  notifyEmail: string;
+}
+
+// ---------- Solicitudes ----------
+
+export type RequestKind = 'quote' | 'change' | 'support' | 'other';
+export type RequestStatus = 'new' | 'in_progress' | 'done' | 'archived';
+
+export interface RequestRow {
+  id: string;
+  kind: RequestKind;
+  status: RequestStatus;
+  source: 'web_form' | 'portal' | 'admin';
+  workspaceId: string | null;
+  workspaceName: string | null;
+  userEmail: string | null;
+  name: string;
+  company: string;
+  email: string;
+  phone: string;
+  subject: string;
+  message: string;
+  meta: Record<string, string | string[]>;
+  quoteId: string | null;
+  notes: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface RequestListResponse {
+  requests: RequestRow[];
+  counts: { new: number };
+}
+
+// ---------- Alta de cliente ----------
+
+export interface OnboardInput {
+  account: {
+    name: string;
+    taxId?: string;
+    address?: string;
+    country?: string;
+    billingEmail?: string;
+    contactName?: string;
+    contactPhone?: string;
+    planId?: string;
+    billingDay?: number;
+    notes?: string;
+  };
+  owner?: { email: string; sendWelcome?: boolean };
+  mail?: { planId?: string };
+  ai?: { keyName?: string; budgetCentsMonth?: number | null; rateLimitRpm?: number | null };
+}
+
+export interface OnboardResponse {
+  workspace: { id: string; name: string };
+  owner: null | { id: string; email: string; created: boolean };
+  welcomeSent: boolean;
+  mail: null | { ok: boolean; clientId?: string; error?: string };
+  aiKey: null | { id: string; prefix: string; key: string };
+  warnings: string[];
+}
+
+// ---------- Área de clientes ----------
+
+export interface PortalSettings {
+  publicUrl: string;
+  brandName: string;
+  supportEmail: string;
+  loginEnabled: boolean;
+  ssoEnabled: boolean;
+}
+
+export interface PortalKey {
+  id: string;
+  name: string;
+  prefix: string;
+  status: string;
+  createdAt: number;
+  lastUsedAt: number | null;
+}
+
+// ---------- Textos y tonos ----------
+
+export const QUOTE_STATUS_LABEL: Record<QuoteStatus, string> = {
+  draft: 'Borrador',
+  sent: 'Enviado',
+  changes_requested: 'Cambios pedidos',
+  accepted: 'Aceptado',
+  rejected: 'Rechazado',
+  expired: 'Caducado',
+  cancelled: 'Cancelado',
+};
+
+export const QUOTE_STATUS_TONE: Record<QuoteStatus, Tone> = {
+  draft: 'neutral',
+  sent: 'info',
+  changes_requested: 'warn',
+  accepted: 'ok',
+  rejected: 'err',
+  expired: 'warn',
+  cancelled: 'neutral',
+};
+
+/** Orden de los filtros de la lista: el del recorrido de un presupuesto. */
+export const QUOTE_STATUS_ORDER: QuoteStatus[] = ['draft', 'sent', 'changes_requested', 'accepted', 'rejected', 'expired', 'cancelled'];
+
+export const PERIOD_LABEL: Record<QuotePeriod, string> = { once: 'Pago único', monthly: 'Al mes', yearly: 'Al año' };
+
+export const REQUEST_KIND_LABEL: Record<RequestKind, string> = {
+  quote: 'Presupuesto',
+  change: 'Cambio',
+  support: 'Soporte',
+  other: 'Otra',
+};
+
+export const REQUEST_STATUS_LABEL: Record<RequestStatus, string> = {
+  new: 'Nueva',
+  in_progress: 'En curso',
+  done: 'Resuelta',
+  archived: 'Archivada',
+};
+
+export const REQUEST_STATUS_TONE: Record<RequestStatus, Tone> = {
+  new: 'info',
+  in_progress: 'warn',
+  done: 'ok',
+  archived: 'neutral',
+};
+
+export const REQUEST_SOURCE_LABEL: Record<RequestRow['source'], string> = {
+  web_form: 'Formulario de la web',
+  portal: 'Área de clientes',
+  admin: 'Panel',
+};
+
+/** Nombre legible de los campos de `meta` que manda el formulario de la web. */
+const META_LABEL: Record<string, string> = {
+  servicios: 'Servicios',
+  presupuesto: 'Presupuesto orientativo',
+  plazo: 'Plazo',
+  plan: 'Plan',
+  extras: 'Extras',
+  web: 'Web actual',
+  respuesta: 'Cómo prefiere la respuesta',
+  sector: 'Sector',
+  origen: 'Cómo nos conoció',
+  empleados: 'Tamaño de la empresa',
+};
+
+export function metaLabel(key: string): string {
+  if (META_LABEL[key]) return META_LABEL[key];
+  // Claves desconocidas: «tipo_de_web» → «Tipo de web».
+  const t = key.replace(/[_-]+/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').trim().toLowerCase();
+  return t ? t[0].toUpperCase() + t.slice(1) : key;
+}
+
+export function metaValue(v: string | string[]): string {
+  return Array.isArray(v) ? v.join(', ') : v;
+}
+
+// ---------- Importes ----------
+
+const DINERO = new Map<string, Intl.NumberFormat>();
+
+/** Importe en céntimos con el formato de España («1.234,50 €»). */
+export function dinero(cents: number, currency = 'EUR'): string {
+  let f = DINERO.get(currency);
+  if (!f) {
+    try {
+      f = new Intl.NumberFormat('es-ES', { style: 'currency', currency });
+    } catch {
+      f = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' });
+    }
+    DINERO.set(currency, f);
+  }
+  return f.format(cents / 100);
+}
+
+const NUMERO = new Intl.NumberFormat('es-ES', { maximumFractionDigits: 3 });
+export function numero(n: number): string {
+  return NUMERO.format(n);
+}
+
+/**
+ * Lee un importe escrito a mano («1.234,56», «1234.56», «12») y lo devuelve en
+ * céntimos, o null si no es un número válido. La coma es el decimal de España;
+ * un punto seguido de tres cifras se toma como separador de miles.
+ */
+export function parseEuros(raw: string): number | null {
+  const s = raw.trim().replace(/\s|€/g, '');
+  if (!s) return null;
+  let norm: string;
+  if (s.includes(',')) norm = s.replace(/\./g, '').replace(',', '.');
+  else if (/^\d{1,3}(\.\d{3})+$/.test(s)) norm = s.replace(/\./g, '');
+  else norm = s;
+  if (!/^\d+(\.\d+)?$/.test(norm)) return null;
+  const n = Number(norm);
+  if (!Number.isFinite(n)) return null;
+  return Math.round(n * 100);
+}
+
+/** Céntimos → texto editable («1234,5» → «1234,50»). */
+export function eurosTexto(cents: number): string {
+  return (cents / 100).toFixed(2).replace('.', ',');
+}
+
+/** Cantidad o porcentaje escrito a mano («1,5» o «1.5»). */
+export function parseDecimal(raw: string): number | null {
+  const s = raw.trim().replace(',', '.');
+  if (!s) return null;
+  if (!/^\d+(\.\d+)?$/.test(s)) return null;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : null;
+}
+
+export function decimalTexto(n: number): string {
+  return String(n).replace('.', ',');
+}
+
+// ---------- Fechas ----------
+
+const FECHA = new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'short', year: 'numeric' });
+const FECHA_HORA = new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+export function fecha(ts: number): string {
+  return FECHA.format(new Date(ts));
+}
+
+export function fechaHora(ts: number): string {
+  return FECHA_HORA.format(new Date(ts));
+}
+
+/** «2026-12-18» de un instante, en hora local: el valor de un `<input type="date">`. */
+export function fechaInput(ts: number | null): string {
+  if (ts == null) return '';
+  const d = new Date(ts);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+/** Fin del día elegido (23:59:59 local): un presupuesto «válido hasta el 31» vale todo el 31. */
+export function desdeFechaInput(v: string): number | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+  if (!m) return null;
+  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 23, 59, 59).getTime();
+}
+
+export const DIA_MS = 24 * 60 * 60 * 1000;
+
+/** Días que faltan hasta `ts` (negativo si ya pasó), redondeando hacia arriba. */
+export function diasHasta(ts: number): number {
+  return Math.ceil((ts - Date.now()) / DIA_MS);
+}
+
+/** Identificador local de una línea nueva (el servidor lo conserva). */
+export function idLinea(): string {
+  return `l${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+}
+
+/** Lo que dice un evento de la línea de tiempo del presupuesto. */
+export const QUOTE_EVENT_LABEL: Record<string, string> = {
+  created: 'Presupuesto creado',
+  updated: 'Presupuesto modificado',
+  sent: 'Enviado al cliente',
+  resent: 'Reenviado al cliente',
+  viewed: 'El cliente lo ha visto',
+  comment: 'El cliente ha pedido cambios',
+  changes_requested: 'El cliente ha pedido cambios',
+  accepted: 'Aceptado',
+  rejected: 'Rechazado',
+  expired: 'Caducado',
+  cancelled: 'Cancelado',
+  duplicated: 'Duplicado',
+  reminder: 'Recordatorio enviado al cliente',
+  reminder_sent: 'Recordatorio enviado al cliente',
+  paid: 'Cobro registrado',
+  transfer_notice: 'El cliente avisa de que ha hecho la transferencia',
+  transfer_notified: 'El cliente avisa de que ha hecho la transferencia',
+  invoice_created: 'Factura creada',
+  deposit_invoice: 'Factura del anticipo creada',
+  balance_invoice: 'Factura del resto creada',
+  recurring_activated: 'Cuotas iniciadas',
+  email_failed: 'No se ha podido enviar el correo',
+};
+
+export const QUOTE_ACTOR_LABEL: Record<string, string> = {
+  admin: 'Administración',
+  client: 'Cliente',
+  client_link: 'Cliente (enlace)',
+  client_portal: 'Cliente (Área de clientes)',
+  system: 'Sistema',
+  scheduler: 'Sistema',
+};
+
+export const ACCEPT_VIA_LABEL: Record<string, string> = {
+  client_link: 'Enlace del presupuesto',
+  client_portal: 'Área de clientes',
+  admin: 'Registrada por la administración',
+};

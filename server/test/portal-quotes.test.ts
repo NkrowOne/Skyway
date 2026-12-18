@@ -1,0 +1,222 @@
+/**
+ * Presupuestos y solicitudes por la API del portal: enlace público (ver,
+ * aceptar con la versión vigente, comentar, rechazar), presupuestos de la
+ * cuenta (otra cuenta responde 404) y solicitudes idempotentes.
+ */
+import type { FastifyInstance } from 'fastify';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app';
+import { setBillingProfile, DEFAULT_PROFILE } from '../src/company';
+import { closeDb, createUser, createWorkspaceRow, getUserByEmail, initDb, insertPortalKey } from '../src/db';
+import { hashApiToken } from '../src/auth';
+import { savePortalSettings } from '../src/brandmail';
+import { generatePortalKey } from '../src/portalauth';
+import { QuoteRow, createQuote, getQuote, quotePublicUrl, sendQuote, updateQuote } from '../src/quotes';
+import type { UserRow, WorkspaceRow } from '../src/types';
+import { hashPassword } from '../src/util';
+
+// El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
+type Json = any;
+
+let app: FastifyInstance;
+let portalKey = '';
+let wsB: WorkspaceRow;
+let ownerB: UserRow;
+
+async function call(method: 'GET' | 'POST', url: string, headers: Record<string, string>, body?: unknown) {
+  const r = await app.inject({
+    method,
+    url,
+    headers: body === undefined ? headers : { ...headers, 'content-type': 'application/json' },
+    payload: body === undefined ? undefined : JSON.stringify(body),
+  });
+  let json: Json = null;
+  try {
+    json = r.json();
+  } catch {
+    /* sin JSON */
+  }
+  return { status: r.statusCode, json, headers: r.headers };
+}
+
+const portal = (extra: Record<string, string> = {}) => ({ authorization: `Bearer ${portalKey}`, ...extra });
+
+function tokenDe(q: QuoteRow): string {
+  const url = quotePublicUrl(getQuote(q.id)!);
+  expect(url).toBeTruthy();
+  return url!.split('/presupuesto/')[1];
+}
+
+async function presupuestoEnviado(email: string, titulo = 'Web corporativa'): Promise<QuoteRow> {
+  const q = createQuote(
+    {
+      customerName: 'Cliente Nuevo SL',
+      email,
+      title: titulo,
+      notesInternal: 'margen interno 40 %',
+      lines: [{ label: 'Diseño y desarrollo', qty: 1, unitCents: 100000, taxRate: 21, period: 'once' }],
+    },
+    'admin@test.local',
+  );
+  const r = await sendQuote(q, { sendEmail: false }, 'admin@test.local');
+  return r.quote;
+}
+
+const aceptar = (version: number) => ({
+  version,
+  name: 'Ana García',
+  taxId: 'B12345678',
+  address: 'Calle Mayor 1, 28001 Madrid',
+  country: 'ES',
+  acceptTerms: true,
+});
+
+beforeAll(async () => {
+  initDb();
+  createUser('admin@test.local', hashPassword('secreto123'), 'admin');
+  wsB = createWorkspaceRow('Otra cuenta');
+  ownerB = createUser('dueno@b.test', hashPassword('secreto123'), 'owner', wsB.id);
+  setBillingProfile({ ...DEFAULT_PROFILE, companyName: 'Nubimio SL', taxId: 'B00000000', email: 'hola@nubimio.test', iban: 'ES0000000000000000000000' });
+  savePortalSettings({ publicUrl: 'https://www.nubimio.test', brandName: 'Nubimio' });
+  portalKey = generatePortalKey();
+  insertPortalKey({ name: 'Nubimio', key_hash: hashApiToken(portalKey), prefix: portalKey.slice(0, 12), created_by: null });
+  app = buildApp();
+  await app.ready();
+});
+
+afterAll(async () => {
+  await app.close();
+  closeDb();
+});
+
+describe('presupuesto por enlace público', () => {
+  let q: QuoteRow;
+  let token = '';
+
+  it('se ve la versión enviada, sin notas internas ni productId', async () => {
+    q = await presupuestoEnviado('ana@nuevo.test');
+    token = tokenDe(q);
+    const r = await call('GET', `/api/portal/quotes/by-token/${token}`, portal());
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(r.json.quote).toMatchObject({ id: q.id, version: 1, status: 'sent', canAccept: true, payment: null });
+    const texto = JSON.stringify(r.json);
+    expect(texto).not.toContain('margen interno');
+    expect(texto).not.toContain('productId');
+  });
+
+  it('un token inexistente, mal formado o de un borrador: 404 quote_not_found', async () => {
+    const borrador = createQuote({ customerName: 'X', email: 'x@x.test', title: 'Borrador', lines: [{ label: 'L', qty: 1, unitCents: 1, taxRate: 21, period: 'once' }] }, 'admin');
+    for (const t of ['A'.repeat(43), 'corto', tokenDe(borrador)]) {
+      const r = await call('GET', `/api/portal/quotes/by-token/${t}`, portal());
+      expect(r.status).toBe(404);
+      expect(r.json.code).toBe('quote_not_found');
+    }
+  });
+
+  it('comentar pasa a changes_requested; un mensaje corto es 400 validation', async () => {
+    const corto = await call('POST', `/api/portal/quotes/by-token/${token}/comment`, portal(), { message: 'corto' });
+    expect(corto.status).toBe(400);
+    expect(corto.json.code).toBe('validation');
+    expect(corto.json.errors.message).toBeTruthy();
+    const r = await call('POST', `/api/portal/quotes/by-token/${token}/comment`, portal(), { message: 'Quiero añadir una sección de blog.' });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(r.json.quote.status).toBe('changes_requested');
+  });
+
+  it('aceptar una versión vieja: 409 quote_changed; la vigente se acepta y crea la cuenta', async () => {
+    const actual = getQuote(q.id)!;
+    updateQuote(actual, { lines: [{ label: 'Diseño y desarrollo con blog', qty: 1, unitCents: 120000, taxRate: 21, period: 'once' }] }, 'admin@test.local');
+    await sendQuote(getQuote(q.id)!, { sendEmail: false }, 'admin@test.local');
+    expect(getQuote(q.id)!.version).toBe(2);
+
+    const vieja = await call('POST', `/api/portal/quotes/by-token/${token}/accept`, portal(), aceptar(1));
+    expect(vieja.status).toBe(409);
+    expect(vieja.json.code).toBe('quote_changed');
+
+    const sinCasilla = await call('POST', `/api/portal/quotes/by-token/${token}/accept`, portal(), { ...aceptar(2), acceptTerms: false });
+    expect(sinCasilla.status).toBe(400);
+    expect(sinCasilla.json.code).toBe('validation');
+    expect(sinCasilla.json.errors.acceptTerms).toBeTruthy();
+
+    const ok = await call('POST', `/api/portal/quotes/by-token/${token}/accept`, portal({ 'x-portal-client-ip': '203.0.113.9', 'x-portal-client-ua': 'Navegador\u0000de prueba' }), aceptar(2));
+    expect(ok.status, JSON.stringify(ok.json)).toBe(200);
+    expect(ok.json.quote).toMatchObject({ status: 'accepted', version: 2, acceptance: { name: 'Ana García', version: 2 } });
+    expect(ok.json.quote.payment).toMatchObject({ method: 'bank_transfer', iban: 'ES0000000000000000000000' });
+    expect(ok.json.account.created).toBe(true);
+    expect(getQuote(q.id)!.acceptance).toContain('203.0.113.9');
+
+    const otra = await call('POST', `/api/portal/quotes/by-token/${token}/accept`, portal(), aceptar(2));
+    expect(otra.status).toBe(409);
+    expect(otra.json.code).toBe('quote_not_open');
+  });
+
+  it('aviso de transferencia del presupuesto aceptado (idempotente)', async () => {
+    const a = await call('POST', `/api/portal/quotes/by-token/${token}/transfer-notice`, portal());
+    expect(a.status, JSON.stringify(a.json)).toBe(200);
+    const b = await call('POST', `/api/portal/quotes/by-token/${token}/transfer-notice`, portal());
+    expect(b.json.transferNotifiedAt).toBe(a.json.transferNotifiedAt);
+  });
+
+  it('el PDF del enlace se descarga', async () => {
+    const r = await app.inject({ method: 'GET', url: `/api/portal/quotes/by-token/${token}/pdf`, headers: portal() });
+    expect(r.statusCode).toBe(200);
+    expect(r.headers['content-type']).toContain('application/pdf');
+  });
+
+  it('desde la cuenta: el propietario lo ve; el de otra cuenta recibe 404', async () => {
+    const quote = getQuote(q.id)!;
+    const owner = getUserByEmail('ana@nuevo.test')!;
+    expect(owner.role).toBe('owner');
+    const ws = quote.workspace_id!;
+    const propio = await call('GET', `/api/portal/accounts/${ws}/quotes/${q.id}`, portal({ 'x-portal-user': owner.id }));
+    expect(propio.status).toBe(200);
+    const resumen = await call('GET', `/api/portal/accounts/${ws}/overview`, portal({ 'x-portal-user': owner.id }));
+    expect(resumen.json.quotes.map((x: Json) => x.id)).toContain(q.id);
+    // Las alertas para el administrador (presupuesto aceptado…) no salen al cliente.
+    expect(JSON.stringify(resumen.json.alerts)).not.toMatch(/Presupuesto|Transferencia/);
+    const ajeno = await call('GET', `/api/portal/accounts/${wsB.id}/quotes/${q.id}`, portal({ 'x-portal-user': ownerB.id }));
+    expect(ajeno.status).toBe(404);
+    expect(ajeno.json.code).toBe('quote_not_found');
+    const ajenoPdf = await call('GET', `/api/portal/accounts/${wsB.id}/quotes/${q.id}/pdf`, portal({ 'x-portal-user': ownerB.id }));
+    expect(ajenoPdf.status).toBe(404);
+  });
+
+  it('rechazar otro presupuesto con motivo', async () => {
+    const otro = await presupuestoEnviado('pepe@nuevo.test', 'Tienda');
+    const r = await call('POST', `/api/portal/quotes/by-token/${tokenDe(otro)}/reject`, portal(), { reason: 'Ya tenemos proveedor.' });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(r.json.quote).toMatchObject({ status: 'rejected', rejectReason: 'Ya tenemos proveedor.' });
+    const otraVez = await call('POST', `/api/portal/quotes/by-token/${tokenDe(otro)}/reject`, portal(), {});
+    expect(otraVez.status).toBe(409);
+    expect(otraVez.json.code).toBe('quote_not_open');
+  });
+});
+
+describe('solicitudes', () => {
+  const base = { externalId: 'web-0000-0001', kind: 'quote', name: 'Ana', email: 'ana@web.test', message: 'Quiero una web.' };
+
+  it('idempotente por externalId', async () => {
+    const a = await call('POST', '/api/portal/requests', portal(), base);
+    expect(a.status, JSON.stringify(a.json)).toBe(200);
+    expect(a.json.created).toBe(true);
+    const b = await call('POST', '/api/portal/requests', portal(), base);
+    expect(b.json).toEqual({ id: a.json.id, created: false });
+  });
+
+  it('desde el Área de clientes se comprueba la pertenencia', async () => {
+    const ajena = await call('POST', '/api/portal/requests', portal(), { ...base, externalId: 'web-0000-0002', kind: 'support', workspaceId: wsB.id, userId: 'usr_no' });
+    expect(ajena.status).toBe(403);
+    expect(ajena.json.code).toBe('forbidden');
+    const ok = await call('POST', '/api/portal/requests', portal(), { ...base, externalId: 'web-0000-0003', kind: 'support', workspaceId: wsB.id, userId: ownerB.id });
+    expect(ok.status).toBe(200);
+    const r = await call('GET', `/api/portal/accounts/${wsB.id}/overview`, portal({ 'x-portal-user': ownerB.id }));
+    expect(r.json.requests.map((x: Json) => x.id)).toContain(ok.json.id);
+  });
+
+  it('datos no válidos: 400 validation con el campo', async () => {
+    const r = await call('POST', '/api/portal/requests', portal(), { ...base, externalId: 'corto', email: 'no' });
+    expect(r.status).toBe(400);
+    expect(r.json.code).toBe('validation');
+    expect(Object.keys(r.json.errors)).toEqual(expect.arrayContaining(['externalId', 'email']));
+  });
+});

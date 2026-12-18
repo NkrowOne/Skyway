@@ -21,6 +21,8 @@ export interface RateLimitOptions {
    * cupo, que es lo que se quiere acotar.
    */
   key?: (req: FastifyRequest) => string;
+  /** Código estable que acompaña al 429 (`{ error, code }`); sin él, solo `{ error }` como antes. */
+  code?: string;
 }
 
 /** Tope de claves seguidas por limitador: pasado, se expulsan las más antiguas. */
@@ -81,7 +83,7 @@ export function rateLimit(opts: RateLimitOptions) {
     if (marcas.length >= opts.max) {
       const reintentoMs = marcas[0] + opts.windowMs - ahora;
       reply.header('Retry-After', String(Math.max(1, Math.ceil(reintentoMs / 1000))));
-      reply.code(429).send({ error: MENSAJE });
+      reply.code(429).send(opts.code ? { error: `${MENSAJE}.`, code: opts.code } : { error: MENSAJE });
       return;
     }
     marcas.push(ahora);

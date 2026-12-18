@@ -85,7 +85,7 @@ const clampSafe = (n: number): number => Math.max(-Number.MAX_SAFE_INTEGER, Math
  * una rectificativa —la misma base con el signo cambiado— no neteaba exactamente
  * la cuota de la original y una anulación total dejaba ±1 céntimo de IVA o IRPF.
  */
-function roundCents(x: number): number {
+export function roundCents(x: number): number {
   const r = Math.round(Math.abs(x));
   return (x < 0 ? -r : r) || 0; // `|| 0` evita el −0
 }
@@ -96,7 +96,7 @@ function roundCents(x: number): number {
  * mitad exacta (…,5), que se redondea bien; `base * (rate / 100)` arrastra el
  * error de 0,21 en coma flotante y en algunas bases cambia el céntimo.
  */
-function cuota(base: number, rate: number): number {
+export function cuota(base: number, rate: number): number {
   return roundCents((base * rate) / 100);
 }
 
@@ -106,7 +106,7 @@ function cuota(base: number, rate: number): number {
  * Se fija en el bucle de suscripciones porque en `rawLines` ya se ha perdido el
  * vínculo con la suscripción (tramos y cuota fija comparten kind:'subscription').
  */
-type LineDraft = z.infer<typeof lineSchema> & { discountable?: boolean };
+export type LineDraft = z.infer<typeof lineSchema> & { discountable?: boolean };
 
 /**
  * Aplica el descuento comercial de la cuenta/plan (%) empujando UNA línea de
@@ -118,7 +118,7 @@ type LineDraft = z.infer<typeof lineSchema> & { discountable?: boolean };
  * precio negociado por cliente (unit_cents) para no descontar dos veces. El clamp
  * por grupo evita bases negativas.
  */
-function applyAccountDiscount(rawLines: LineDraft[], pct: number, defaultIrpf: number): void {
+export function applyAccountDiscount(rawLines: LineDraft[], pct: number, defaultIrpf: number): void {
   if (!(pct > 0)) return;
   const clamped = Math.min(100, pct);
   const baseByRate = new Map<string, { taxRate: number; irpfRate: number; base: number }>();
@@ -174,7 +174,7 @@ function isZeroVatRegime(regime: VatRegime): boolean {
 }
 
 /** Mención legal obligatoria en la factura según el régimen de IVA aplicado. */
-function legalMention(regime: VatRegime): string | null {
+export function legalMention(regime: VatRegime): string | null {
   switch (regime) {
     case 'exento_intracom_art25':
       return 'Operación exenta de IVA por entrega intracomunitaria (art. 25 Ley 37/1992).';
@@ -191,7 +191,7 @@ function legalMention(regime: VatRegime): string | null {
   }
 }
 
-interface Totals {
+export interface Totals {
   lines: InvoiceLine[];
   subtotal: number;
   taxBreakdown: TaxBreakdownEntry[];
@@ -211,7 +211,7 @@ interface Totals {
  * misma factura puede llevar conceptos sujetos a retención y otros no) y el total
  * es base + IVA − retención. Todo se recomputa siempre en el servidor.
  */
-function computeTotals(
+export function computeTotals(
   rawLines: z.infer<typeof lineSchema>[],
   opts: { defaultTaxRate: number; irpfRate: number; regime: VatRegime },
 ): Totals {
@@ -405,7 +405,7 @@ function invoicePdfData(inv: InvoiceRow): InvoicePdfData {
 }
 
 /** Nombre del fichero con el que se descarga o se adjunta la factura. */
-function invoiceFilename(inv: InvoiceRow): string {
+export function invoiceFilename(inv: InvoiceRow): string {
   return `factura-${(inv.number ?? inv.id).replace(/[^A-Za-z0-9._-]/g, '-')}.pdf`;
 }
 
@@ -421,7 +421,7 @@ function invoiceFilename(inv: InvoiceRow): string {
 const PDF_CACHE_MAX = 50;
 const pdfCache = new Map<string, { hash: string; pdf: Buffer }>();
 
-async function invoicePdf(inv: InvoiceRow): Promise<Buffer> {
+export async function invoicePdf(inv: InvoiceRow): Promise<Buffer> {
   const data = invoicePdfData(inv);
   if (inv.status === 'draft') return renderInvoicePdf(data);
   const hash = createHash('sha256').update(JSON.stringify(data)).digest('hex');
@@ -920,6 +920,21 @@ export function issueInvoice(invoiceId: string): InvoiceRow | null {
   if (!inv) return null;
   if (inv.status !== 'draft') return inv;
   return performEmission(inv, 'issued', {}, { requireFiscalData: true });
+}
+
+/**
+ * Presupuestos y solicitudes: registra el cobro de una factura YA EMITIDA (por
+ * transferencia u otra vía), como el «Marcar como pagada» del panel. Un borrador
+ * no se toca (cobrarlo lo emitiría, y emitir es una decisión aparte); una
+ * pagada o anulada se devuelve tal cual. Idempotente.
+ */
+export function markIssuedInvoicePaid(invoiceId: string, paymentMethod: InvoiceRow['payment_method'] = 'bank_transfer'): InvoiceRow | null {
+  const inv = getInvoice(invoiceId);
+  if (!inv) return null;
+  if (inv.status !== 'issued') return inv;
+  const paid = performEmission(inv, 'paid', { payment_method: inv.payment_method ?? paymentMethod });
+  reactivateWorkspaceIfCurrent(inv.workspace_id);
+  return paid;
 }
 
 /**

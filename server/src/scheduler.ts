@@ -6,6 +6,8 @@ import { backupSupported, createBackup, deleteBackup, listBackups } from './back
 import { listProjects, listServicesForProjects, resolveAlertsByDedupe } from './db';
 import { dockerAvailable } from './docker/client';
 import { renovarContrasenasInvalidadas } from './mailwayrenovacion';
+// Presupuestos y solicitudes: caducidad y recordatorio de los presupuestos enviados.
+import { quotesTick } from './quotes';
 import { createSystemBackup, listSystemBackups, pruneSystemBackups } from './sysbackup';
 import { DatabaseConfig } from './types';
 import { withDeadline } from './util';
@@ -74,6 +76,13 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
     await aiPricesTick(nowDate);
   } catch {
     /* la sincronización de precios es best-effort: sin red, se reintenta en el próximo tick */
+  }
+  try {
+    // Presupuestos y solicitudes: caduca los vencidos y manda un único
+    // recordatorio unos días antes (no dependen de Docker).
+    await quotesTick(nowDate.getTime());
+  } catch {
+    /* aislado: un fallo con los presupuestos no debe tumbar el resto del tick */
   }
   if (!(await dockerAvailable())) return;
   try {
