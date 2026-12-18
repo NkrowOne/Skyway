@@ -351,7 +351,7 @@ describe('aislamiento entre cuentas', () => {
     expect(txt).not.toContain('b.test');
     expect(r.json.aliases).toEqual([{ id: 'als_a', address: 'info@a.test', destinations: ['ana@a.test'] }]);
     expect(r.json.mailboxes[0]).toMatchObject({ id: 'mbx_a1', displayName: 'ana', email: 'ana@a.test' });
-    expect(r.json.domains[0]).toEqual({ id: 'dom_a', domain: 'a.test', status: 'active' });
+    expect(r.json.domains[0]).toEqual({ id: 'dom_a', domain: 'a.test', status: 'active', canCreate: true });
     expect(r.json.canManage).toBe(true);
     expect(r.json.limits).toMatchObject({ maxMailboxes: 10, maxDomains: 2, maxAliases: 10 });
     expect(r.json.usage).toMatchObject({ mailboxes: 1, domains: 1 });

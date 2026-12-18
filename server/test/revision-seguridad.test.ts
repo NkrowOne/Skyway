@@ -41,7 +41,7 @@ import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { savePortalSettings } from '../src/brandmail';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
-import { detalleEnLinea } from '../src/cuentacorreo';
+import { admiteAltas, detalleEnLinea } from '../src/cuentacorreo';
 import {
   closeDb,
   createInvoice,
@@ -691,5 +691,31 @@ describe('E2 · el tipo de correo nunca sale como código', () => {
     const t = await call('GET', `/api/workspaces/${ws.id}/timeline?limit=100`, adminBearer);
     expect(t.raw).toContain('Correo enviado: aviso a la administración');
     expect(t.raw).not.toContain('admin_notice');
+  });
+});
+
+// ======================= dominios que admiten altas =======================
+
+describe('correo · en qué dominios se pueden crear buzones y alias', () => {
+  const dominio = (extra: Record<string, unknown>) => ({ id: 'dom_1', clientId: 'cli_1', domain: 'a.test', status: 'pending_dns' as const, ...extra });
+
+  it('con la propiedad comprobada, aunque falten registros DNS; sin comprobar, no', () => {
+    expect(admiteAltas(dominio({ ownershipVerifiedAt: 1 }))).toBe(true);
+    expect(admiteAltas(dominio({ ownershipVerifiedAt: null }))).toBe(false);
+    expect(admiteAltas(dominio({ status: 'active', ownershipVerifiedAt: null }))).toBe(false);
+  });
+
+  it('un Mailway anterior no dice la propiedad: se decide por el estado', () => {
+    expect(admiteAltas(dominio({ status: 'active' }))).toBe(true);
+    expect(admiteAltas(dominio({}))).toBe(false);
+  });
+
+  it('en un cambio de dominio: ni el anterior ni el nuevo hasta que se pasa a él', () => {
+    const cambio = (rol: 'origen' | 'destino', estado: string) => ({ id: 'dmg_1', rol, estado, pareja: 'b.test', cuentaEnPlan: rol === 'destino' });
+    expect(admiteAltas(dominio({ ownershipVerifiedAt: 1, migracion: cambio('origen', 'listo') }))).toBe(false);
+    expect(admiteAltas(dominio({ ownershipVerifiedAt: 1, migracion: cambio('origen', 'pasado') }))).toBe(false);
+    expect(admiteAltas(dominio({ ownershipVerifiedAt: 1, migracion: cambio('destino', 'preparando') }))).toBe(false);
+    expect(admiteAltas(dominio({ ownershipVerifiedAt: 1, migracion: cambio('destino', 'pasado') }))).toBe(true);
+    expect(admiteAltas(dominio({ ownershipVerifiedAt: 1, migracion: null }))).toBe(true);
   });
 });

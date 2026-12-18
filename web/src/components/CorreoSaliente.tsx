@@ -22,6 +22,11 @@ const TIPO_CORREO: Record<string, string> = {
   invoice: 'Factura',
   welcome: 'Bienvenida',
   portal_access: 'Acceso al Área de clientes',
+  services_active: 'Servicios activos',
+  ai_key: 'Clave de IA',
+  invite: 'Invitación',
+  password: 'Restablecer contraseña',
+  brand: 'Aviso',
   admin_notice: 'Aviso interno',
   test: 'Prueba',
 };

@@ -303,6 +303,14 @@ export interface PortalQuoteSummary {
   sentAt: number | null;
   acceptedAt: number | null;
   paidAt: number | null;
+  /**
+   * Lo que queda por pagar del pago al aceptar (0 si no está aceptado, si ya
+   * está cobrado o si no hay pago único). Con `invoiceNumber`, la factura ya
+   * está emitida y el cliente la ve entre sus facturas por pagar.
+   */
+  dueCents: number;
+  invoiceNumber: string | null;
+  transferNotifiedAt: number | null;
 }
 
 export interface QuoteEvent {
@@ -788,7 +796,7 @@ export function quoteAdminView(q: QuoteRow) {
     recurringStart: q.recurring_start,
     planId: q.plan_id,
     totals: computeQuoteTotals(c.lines, c.discountPct, c.depositPct, q.number),
-    acceptance: acc ? { name: acc.name, taxId: acc.taxId, ip: acc.ip, via: acc.via, version: acc.version, hash: acc.hash, at: acc.at } : null,
+    acceptance: acc ? { name: acc.name, taxId: acc.taxId, ip: acc.ip, ua: acc.ua ?? '', via: acc.via, version: acc.version, hash: acc.hash, at: acc.at } : null,
     rejectReason: q.reject_reason,
     depositInvoiceId: q.deposit_invoice_id,
     balanceInvoiceId: q.balance_invoice_id,
@@ -944,8 +952,16 @@ export function portalQuoteSummaries(workspaceId: string): PortalQuoteSummary[] 
       sentAt: q.sent_at,
       acceptedAt: q.accepted_at,
       paidAt: q.paid_at,
+      ...portalQuoteDue(q),
     };
   });
+}
+
+/** Pago pendiente de un presupuesto aceptado, para el resumen del Área de clientes. */
+function portalQuoteDue(q: QuoteRow): Pick<PortalQuoteSummary, 'dueCents' | 'invoiceNumber' | 'transferNotifiedAt'> {
+  const pago = paymentInstructions(q);
+  if (!pago || pago.paidAt) return { dueCents: 0, invoiceNumber: null, transferNotifiedAt: null };
+  return { dueCents: Math.max(0, pago.amountCents), invoiceNumber: pago.invoiceNumber, transferNotifiedAt: pago.transferNotifiedAt };
 }
 
 /** Marca la primera vista de la versión enviada (se reinicia en cada envío). */

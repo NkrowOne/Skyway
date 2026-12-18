@@ -108,7 +108,7 @@ export interface QuoteAdmin extends QuoteSummary {
   recurringStart: 'on_accept' | 'manual';
   planId: string | null;
   totals: QuoteTotals;
-  acceptance: null | { name: string; taxId: string; ip: string; via: string; version: number; hash: string; at: number };
+  acceptance: null | { name: string; taxId: string; ip: string; ua?: string; via: string; version: number; hash: string; at: number };
   rejectReason: string | null;
   depositInvoiceId: string | null;
   balanceInvoiceId: string | null;

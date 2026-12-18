@@ -145,7 +145,20 @@ Notas del resumen (`overview`):
   mientras no haya dato por modelo. `null` si la cuenta no tiene claves.
 - `links`: qué saltos puede ofrecer la web (`skyway` si hay URL pública del
   panel y `ssoEnabled`; `mail` si además la cuenta tiene cliente de correo).
-- Si Mailway no responde, el resumen sigue respondiendo con `links.mail = false`.
+- Si Mailway no responde, el resumen sigue respondiendo con `links.mail = false`
+  y `mail.enabled = false`.
+- `quotes[]`: además de los totales y las fechas, `dueCents` (lo que queda por
+  pagar del pago al aceptar: 0 si no está aceptado, si ya está cobrado o si no
+  hay pago único), `invoiceNumber` (el número de su factura cuando ya está
+  emitida; entonces lo pendiente sale también en `invoices`) y
+  `transferNotifiedAt`. Con la factura en borrador (`onAccept: 'draft'`), es la
+  única señal de que hay un pago pendiente.
+- `plan`: lo contratado aunque no haya nada publicado.
+  `{ name, quota: { cpuCores, memoryMb, diskMb, maxProjects, maxServices, maxMembers }, usage: { projects, services, members, cpuCores, memoryMb, diskMb } }`.
+  `quota` es la cuota efectiva (el plan más las ampliaciones ya activadas) y
+  `usage`, lo asignado hoy. `name` es `null` si la cuenta no tiene plan asignado.
+- `mail`: `{ enabled }`, si la cuenta tiene correo en Mailway.
+- `pendingJobs`: servicios aceptados que todavía se están activando.
 
 ### Gestión por el cliente
 
@@ -238,7 +251,7 @@ cuenta (sin el secreto).
   "webmailUrl": "https://webmail.ejemplo.com",
   "plan": "Profesional",
   "canManage": true,
-  "domains": [{ "id": "dom_1", "domain": "ejemplo.com", "status": "active" }],
+  "domains": [{ "id": "dom_1", "domain": "ejemplo.com", "status": "active", "canCreate": true }],
   "mailboxes": [
     { "id": "mbx_1", "email": "ana@ejemplo.com", "displayName": "Ana", "usedBytes": 1048576, "quotaMb": 2048, "status": "active" }
   ],
@@ -248,8 +261,12 @@ cuenta (sin el secreto).
 }
 ```
 
-Sin correo contratado, `{ "enabled": false }`. `canManage` es `false` si el
+Sin correo contratado, `{ "enabled": false }` (solo cuando Mailway responde que
+no lo hay; si no responde, `502 mail_unavailable`). `canManage` es `false` si el
 autoservicio del correo está apagado o el cliente está suspendido en Mailway.
+`domains[].canCreate` dice si se pueden crear buzones y alias en el dominio:
+basta con la propiedad comprobada, aunque `status` siga en `pending_dns`; no en
+el dominio anterior de un cambio de dominio ni en el nuevo hasta que se pasa a él.
 Errores propios: `404 mail_not_enabled`, `404 mailbox_not_found`,
 `404 alias_not_found`, `404 domain_not_found`, `409 mail_limit`, `409 mail_exists`,
 `409 mail_reserved`, `409 mail_domain_not_ready`, `409 mail_suspended`,

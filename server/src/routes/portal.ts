@@ -42,6 +42,8 @@ import { portalLoginAvailable, requestPortalAccess, verifyPortalAccess } from '.
 import { getAnthropicApiKey, getGeminiApiKey } from '../aigateway';
 import { CuentaCorreoError, clienteLocalComprobado, olvidarCorreoCuenta, vistaCorreoCuenta } from '../cuentacorreo';
 import { portalAiSummary } from '../portalai';
+import { countPendingProvisionJobs } from '../provision';
+import { effectiveQuota, workspaceAllocation, workspacePlan } from '../quota';
 import { portalAudit, portalAuth, portalClient, portalError, portalOwner, requirePortalOwner } from '../portalauth';
 import { portalRequestSummaries, createRequest } from '../requests';
 import {
@@ -115,6 +117,35 @@ function portalAccount(ws: WorkspaceRow) {
     contactPhone: w.contact_phone ?? '',
     planName: ws.plan_id ? (getPlan(ws.plan_id)?.name ?? null) : null,
     since: ws.created_at,
+  };
+}
+
+/**
+ * El plan de la cuenta para su dueño: lo que incluye (la cuota efectiva, con
+ * las ampliaciones ya activadas) y lo que tiene asignado hoy. Es lo que ha
+ * contratado: sin costes ni nada interno.
+ */
+function portalPlan(ws: WorkspaceRow) {
+  const quota = effectiveQuota(ws, workspacePlan(ws));
+  const alloc = workspaceAllocation(ws.id);
+  return {
+    name: ws.plan_id ? (getPlan(ws.plan_id)?.name ?? null) : null,
+    quota: {
+      cpuCores: quota.cpuCores,
+      memoryMb: quota.memoryMb,
+      diskMb: quota.diskMb,
+      maxProjects: quota.maxProjects,
+      maxServices: quota.maxServices,
+      maxMembers: quota.maxMembers,
+    },
+    usage: {
+      projects: alloc.projects,
+      services: alloc.services,
+      members: alloc.members,
+      cpuCores: alloc.cpuCores,
+      memoryMb: alloc.memoryMb,
+      diskMb: alloc.diskMb,
+    },
   };
 }
 
@@ -539,6 +570,11 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
         invoices,
         subscriptions,
         services: portalServices(ws.id),
+        // Lo contratado aunque todavía no haya nada publicado: el plan con lo que
+        // incluye y lo que se usa, si hay correo y lo que se está activando.
+        plan: portalPlan(ws),
+        mail: { enabled: !!mailClient },
+        pendingJobs: countPendingProvisionJobs(ws.id),
         ai: portalAiSummary(ws.id),
         requests: portalRequestSummaries(ws.id).slice(0, 20),
         alerts,

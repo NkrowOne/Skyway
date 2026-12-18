@@ -11,7 +11,7 @@ import { closeDb, createUser, createWorkspaceRow, getUserByEmail, initDb, insert
 import { hashApiToken } from '../src/auth';
 import { savePortalSettings } from '../src/brandmail';
 import { generatePortalKey } from '../src/portalauth';
-import { QuoteRow, createQuote, getQuote, quotePublicUrl, sendQuote, updateQuote } from '../src/quotes';
+import { QuoteRow, createQuote, getQuote, quoteAdminView, quotePublicUrl, sendQuote, updateQuote } from '../src/quotes';
 import type { UserRow, WorkspaceRow } from '../src/types';
 import { hashPassword } from '../src/util';
 
@@ -144,6 +144,11 @@ describe('presupuesto por enlace público', () => {
     expect(ok.json.quote.payment).toMatchObject({ method: 'bank_transfer', iban: 'ES0000000000000000000000' });
     expect(ok.json.account.created).toBe(true);
     expect(getQuote(q.id)!.acceptance).toContain('203.0.113.9');
+    // La administración ve la prueba completa: también el navegador (sin caracteres de control).
+    const prueba = quoteAdminView(getQuote(q.id)!).acceptance!;
+    expect(prueba.ip).toBe('203.0.113.9');
+    expect(prueba.ua).toMatch(/^Navegador.?de prueba$/);
+    expect(prueba.ua).not.toContain('\u0000');
 
     const otra = await call('POST', `/api/portal/quotes/by-token/${token}/accept`, portal(), aceptar(2));
     expect(otra.status).toBe(409);
@@ -172,6 +177,10 @@ describe('presupuesto por enlace público', () => {
     expect(propio.status).toBe(200);
     const resumen = await call('GET', `/api/portal/accounts/${ws}/overview`, portal({ 'x-portal-user': owner.id }));
     expect(resumen.json.quotes.map((x: Json) => x.id)).toContain(q.id);
+    // Aceptado y sin cobrar, con la factura en borrador: el resumen dice cuánto queda por transferir.
+    const enResumen = resumen.json.quotes.find((x: Json) => x.id === q.id);
+    expect(propio.json.quote.payment.amountCents).toBeGreaterThan(0);
+    expect(enResumen).toMatchObject({ status: 'accepted', paidAt: null, dueCents: propio.json.quote.payment.amountCents, invoiceNumber: null });
     // Las alertas para el administrador (presupuesto aceptado…) no salen al cliente.
     expect(JSON.stringify(resumen.json.alerts)).not.toMatch(/Presupuesto|Transferencia/);
     const ajeno = await call('GET', `/api/portal/accounts/${wsB.id}/quotes/${q.id}`, portal({ 'x-portal-user': ownerB.id }));

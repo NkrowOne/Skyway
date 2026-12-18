@@ -661,6 +661,13 @@ function Aceptado({
             <Dato label="Vía">{ACCEPT_VIA_LABEL[a.via] ?? a.via}</Dato>
             <Dato label="Versión aceptada">{`Versión ${a.version}`}</Dato>
             <Dato label="Dirección IP">{a.ip ? <span className="font-mono text-xs">{a.ip}</span> : ''}</Dato>
+            {a.ua && (
+              <div className="sm:col-span-2">
+                <Dato label="Navegador">
+                  <span className="break-words text-xs text-sub">{a.ua}</span>
+                </Dato>
+              </div>
+            )}
             <div className="sm:col-span-2">
               <Dato label="Huella SHA-256 del contenido aceptado">
                 <span className="flex items-center gap-1">

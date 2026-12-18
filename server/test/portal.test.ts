@@ -332,7 +332,7 @@ describe('resumen, facturas y datos de la cuenta', () => {
     const r = await call('GET', `/api/portal/accounts/${wsA.id}/overview`, como(ownerA));
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     const o = r.json;
-    for (const k of ['account', 'user', 'brand', 'balance', 'payment', 'quotes', 'invoices', 'subscriptions', 'services', 'ai', 'requests', 'alerts', 'links']) {
+    for (const k of ['account', 'user', 'brand', 'balance', 'payment', 'quotes', 'invoices', 'subscriptions', 'services', 'plan', 'mail', 'pendingJobs', 'ai', 'requests', 'alerts', 'links']) {
       expect(o).toHaveProperty(k);
     }
     expect(o.account).toMatchObject({ id: wsA.id, name: 'Cliente A', status: 'active', country: 'ES' });
@@ -342,6 +342,14 @@ describe('resumen, facturas y datos de la cuenta', () => {
     expect(o.balance).toMatchObject({ dueCents: 12100, overdueCents: 12100 });
     expect(o.ai).toBeNull();
     expect(o.links).toEqual({ skyway: false, mail: false });
+    // Lo contratado: la cuota del plan y lo asignado hoy, sin precios ni nada interno.
+    expect(Object.keys(o.plan).sort()).toEqual(['name', 'quota', 'usage']);
+    expect(Object.keys(o.plan.quota).sort()).toEqual(['cpuCores', 'diskMb', 'maxMembers', 'maxProjects', 'maxServices', 'memoryMb']);
+    expect(Object.keys(o.plan.usage).sort()).toEqual(['cpuCores', 'diskMb', 'members', 'memoryMb', 'projects', 'services']);
+    expect(o.plan.quota.maxProjects).toBeGreaterThan(0);
+    expect(o.plan.usage.members).toBeGreaterThanOrEqual(1);
+    expect(o.mail).toEqual({ enabled: false });
+    expect(o.pendingJobs).toBe(0);
     const texto = JSON.stringify(o);
     expect(texto).not.toContain(borrador);
     expect(texto).not.toContain('nota interna secreta');

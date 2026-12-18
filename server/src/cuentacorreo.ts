@@ -16,6 +16,7 @@ import crypto from 'crypto';
 import { getMailwayLink, listWorkspaceProjects } from './db';
 import { checkOwnedSummary, isRefError } from './mailconnect';
 import {
+  MailwayDomain,
   MailwayError,
   MailwayMailbox,
   MailwaySummary,
@@ -199,12 +200,32 @@ export type CuentaCorreoVista =
       webmailUrl: string;
       plan: string;
       canManage: boolean;
-      domains: { id: string; domain: string; status: 'active' | 'pending_dns' | 'error' }[];
+      /**
+       * `canCreate`: Mailway admite buzones y alias en el dominio (propiedad
+       * comprobada y sin un cambio de dominio que lo cierre), aunque le falten
+       * registros DNS (`status: 'pending_dns'`).
+       */
+      domains: { id: string; domain: string; status: 'active' | 'pending_dns' | 'error'; canCreate: boolean }[];
       mailboxes: CuentaCorreoBuzon[];
       aliases: CuentaCorreoAlias[];
       limits: { maxMailboxes: number; maxDomains: number; maxAliases: number };
       usage: { mailboxes: number; aliases: number; domains: number };
     };
+
+/** Estados de un cambio de dominio en los que el dominio nuevo todavía no admite altas (como en Mailway). */
+const DESTINO_SIN_ALTAS = new Set(['preparando', 'listo', 'pasando', 'volviendo']);
+
+/**
+ * ¿Deja Mailway crear buzones y alias en el dominio? Sí con la propiedad
+ * comprobada (un Mailway anterior a esa comprobación no manda el campo: se
+ * decide por el estado) y si no es el dominio anterior de un cambio de dominio.
+ */
+export function admiteAltas(d: MailwayDomain): boolean {
+  // Lo mismo que `assertAltasPermitidas` de Mailway: el dominio anterior de un
+  // cambio no admite altas, y el nuevo tampoco hasta que se pasa a él.
+  if (d.migracion && (d.migracion.rol === 'origen' || DESTINO_SIN_ALTAS.has(d.migracion.estado))) return false;
+  return d.ownershipVerifiedAt === undefined ? d.status === 'active' : d.ownershipVerifiedAt !== null;
+}
 
 function vistaBuzon(m: MailwayMailbox): CuentaCorreoBuzon {
   return {
@@ -286,7 +307,7 @@ export async function vistaCorreoCuenta(workspaceId: string, opts: { canManage: 
     plan: s.plan?.name ?? '',
     // Un cliente suspendido en Mailway no admite cambios: la pantalla queda en solo lectura.
     canManage: !s.client.suspended,
-    domains: s.domains.map((d) => ({ id: d.id, domain: d.domain, status: d.status })),
+    domains: s.domains.map((d) => ({ id: d.id, domain: d.domain, status: d.status, canCreate: admiteAltas(d) })),
     mailboxes: s.mailboxes.filter((m) => !esDireccionReservada(m.email)).map(vistaBuzon),
     aliases: aliases.filter((a) => !esDireccionReservada(a.address)),
     limits: { maxMailboxes: s.plan?.maxMailboxes ?? 0, maxDomains: s.plan?.maxDomains ?? 0, maxAliases: s.plan?.maxAliases ?? 0 },

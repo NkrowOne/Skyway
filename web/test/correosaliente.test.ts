@@ -7,6 +7,23 @@ describe('tipoCorreo', () => {
     expect(tipoCorreo('quote_reminder')).toBe('Recordatorio de presupuesto');
     expect(tipoCorreo('portal_access')).toBe('Acceso al Área de clientes');
   });
+  it('cada tipo que envía el servidor tiene su texto en español', () => {
+    // Los `kind` de `sendBrandMail` y `deliverMail`: ninguno debe caer en el texto de respaldo.
+    const esperado: Record<string, string> = {
+      quote: 'Presupuesto',
+      quote_accepted: 'Presupuesto aceptado',
+      invoice: 'Factura',
+      welcome: 'Bienvenida',
+      services_active: 'Servicios activos',
+      ai_key: 'Clave de IA',
+      invite: 'Invitación',
+      password: 'Restablecer contraseña',
+      brand: 'Aviso',
+      admin_notice: 'Aviso interno',
+      test: 'Prueba',
+    };
+    for (const [kind, texto] of Object.entries(esperado)) expect(tipoCorreo(kind)).toBe(texto);
+  });
   it('deja legible un tipo desconocido', () => {
     expect(tipoCorreo('nuevo_tipo')).toBe('Nuevo tipo');
   });
