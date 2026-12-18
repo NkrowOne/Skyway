@@ -176,7 +176,25 @@ server/src/
   proxyconfianza.ts     de qué proxies se acepta la IP del cliente (loopback y `skyway-traefik`)
   aiusage.ts            consumo de IA por modelo y líneas de cobro por coste más margen (§7.2.3)
   anthropicprices.ts    tarifas de lista de Anthropic para «Cargar tarifas» (§7.2.3)
-  routes/               una ruta por área (ver §7 API)
+  provision.ts          aprovisionamiento (§6.4): qué activa cada producto del catálogo al iniciarse el servicio de un
+                        presupuesto aceptado, tabla de trabajos `provision_jobs`, ejecución en fila, reintentos del
+                        correo y aviso «Tus servicios están activos»
+  mailwayplanes.ts      planes de correo de Mailway con plazo propio (`listMailPlansWithin`) y cambio de plan de un
+                        cliente (`setClientPlan`), para el aprovisionamiento y «Lanzar cliente»
+  correo.ts             punto único de envío de correo (§6.5): `deliverMail` elige SMTP o Mailway (`/v1/send`), guarda
+                        la clave de envío cifrada con `mail-secrets.key`, reintenta por SMTP si Mailway falla y
+                        escribe `mail_log`
+  cuentacorreo.ts       correo de una cuenta de cliente (§6.6): vista, buzones, alias, contraseñas, suspensión y
+                        enlace de configuración, con la pertenencia comprobada en cada operación; la comparten el
+                        Área de clientes y la pestaña «Correo» del panel
+  passwordlinks.ts      enlaces de un solo uso para crear o restablecer la contraseña del panel (§4, §6.6)
+  timeline.ts           línea de tiempo de una cuenta (§6.7): fuentes, textos para el cliente y lista blanca
+  servers.ts            registro de servidores, token cifrado con `servers.key` y comprobación cada 5 minutos (§6.8)
+  routes/               una ruta por área (ver §7 API). Nuevas: `launch.ts` (lanzar cliente, «qué tiene» la cuenta y
+                        trabajos de aprovisionamiento), `portalservicios.ts` (catálogo y ampliaciones del Área de
+                        clientes), `correo.ts` (`/api/mail/*`), `cuentacorreo.ts` (pestaña «Correo» de la cuenta),
+                        `portalgestion.ts` (IA, correo y equipo desde el Área de clientes), `timeline.ts` y
+                        `portalactividad.ts` (actividad de la cuenta) y `servers.ts` (red de servidores)
   tools/                herramientas de terminal del servidor, sin red ni sesión (ver §9):
     reset-password.ts   restablecer la contraseña de un usuario (último recurso)
     token.ts            crear (con caducidad) y revocar tokens de API; la usa el instalador de Mailway
@@ -216,6 +234,8 @@ web/src/
   components/ai/, pages/AiUsage.tsx  consumo de IA por modelo, IA de cada cuenta y proveedores
   hosting/                       «Skyway Web» (`/web`): panel sencillo de las webs estáticas, con su marco, su entrada
                                  y sus estilos propios (`hosting.css`, clases `mw-`); ver §5.8
+  pages/Lanzar.tsx, Red.tsx, CrearContrasena.tsx  «Lanzar cliente» (`/launch`), «Red» (`/network`) y la página pública
+                                 `/crear-contrasena` (enlaces de contraseña); Ajustes → «Correo a clientes» (`/settings#correo`)
 ```
 
 ---
@@ -936,11 +956,11 @@ nunca aplica cambios, y se guarda en el despliegue para no pagarla dos veces.
 | `users` | `id`, `email` (único), `password_hash` (scrypt `s2:salt:hash`), `role` (`admin`/`owner`/`member`), `workspace_id` (owner/member), `session_epoch` |
 | `user_projects` | `(user_id, project_id)` — proyectos asignados a un miembro |
 | `plans` | `id`, `name`, `slug`, `price_cents`, `currency`, `interval`, cuotas incluidas (`cpu_cores`, `memory_mb`, `disk_mb`, `max_projects`, `max_services`, `max_members`), `modules` (JSON), `is_default`, `archived`, `discount_pct` (descuento comercial % de las cuentas del plan) |
-| `workspaces` | `id`, `name`, `slug`, `plan_id`, overrides de cuota (mismos campos, null = hereda del plan), `modules_override` (concesión del admin), `owner_disabled_modules` (acotado del propietario), `status` (`active`/`suspended`), `billing_email`, `billing_tax_id` (NIF/CIF del cliente), `billing_address` (domicilio fiscal del cliente), `billing_country` (ISO 3166-1 alfa-2, `ES` por defecto), `billing_day`, `discount_pct` (descuento % de la cuenta; null = hereda del plan), `plan_since` (contratación del plan vigente: ancla del aniversario de las cuotas anuales), `last_billed_period_end` (ancla de facturación: fin de lo último facturado), `notes`, y estado de morosidad (`ai_suspended`, `dunning_stage` 0→3, `dunning_since`, `last_dunning_action_at`, `dunning_exempt`) |
+| `workspaces` | `id`, `name`, `slug`, `plan_id`, overrides de cuota (mismos campos, null = hereda del plan), `modules_override` (concesión del admin), `owner_disabled_modules` (acotado del propietario), `status` (`active`/`suspended`), `billing_email`, `billing_tax_id` (NIF/CIF del cliente), `billing_address` (domicilio fiscal del cliente), `billing_country` (ISO 3166-1 alfa-2, `ES` por defecto), `billing_day`, `discount_pct` (descuento % de la cuenta; null = hereda del plan), `plan_since` (contratación del plan vigente: ancla del aniversario de las cuotas anuales), `last_billed_period_end` (ancla de facturación: fin de lo último facturado), `notes`, y estado de morosidad (`ai_suspended`, `dunning_stage` 0→3, `dunning_since`, `last_dunning_action_at`, `dunning_exempt`) y `server_id` (servidor donde vive la cuenta; null = «Este servidor», §6.8) |
 | `workspace_plan_periods` | historial de plan **por tramos**: `id`, `workspace_id`, `plan_id` (null = sin plan en ese intervalo), `from_ms`, `to_ms` (null = tramo vigente), y una copia congelada de la tarifa (`plan_name`, `price_cents`, `currency`, `interval`) que solo se usa si el plan se borró del catálogo. Se abre en el alta y se parte en cada cambio de plan, en la misma transacción que `workspaces.plan_id`: el ciclo factura **cada tramo a su precio**, prorrateado por los días servidos |
 | `workspace_invoices` | `id`, `workspace_id`, `series_id` (FK `invoice_series`), `number` (nº correlativo por serie/ejercicio, p. ej. `FRA-2026-0001`), `invoice_type` (`normal`/`simplificada`/`rectificativa`), `rectifies_invoice_id`+`rectify_reason` (si rectificativa), `period_start/end`, `operation_date` (fecha de operación si difiere de la expedición), `status` (`draft`/`issued`/`paid`/`void`), `currency`, `subtotal_cents` (base imponible), `tax_cents`, `tax_rate` (tipo por defecto), `tax_breakdown` (JSON: bases y cuotas **por tipo de IVA**), `vat_regime` (general/exento/inversión SP…), `legal_mentions`, `irpf_rate`+`irpf_cents` (retención), `total_cents`, `lines` (JSON, con `taxRate` por línea), `plan_name`, `issuer_snapshot` (datos fiscales del emisor congelados al emitir), `client_name`+`client_tax_id`+`client_address` (destinatario congelado al emitir), `payment_method` (`bank_transfer`/`stripe`/`card`/`cash`/`other`), `stripe_session_id`, `stripe_url`, `issued_at`, `paid_at`, `locked` (1 = emitida, inmutable), `notes` |
 | `invoice_series` | `id`, `code`, `year` (ejercicio; reinicio anual), `prefix`, `padding`, `next_seq` (incremento atómico al emitir), `kind` (`ordinaria`/`rectificativa`/`simplificada`), `UNIQUE(code, year)`. Sustituye al contador global; las rectificativas usan serie propia |
-| `catalog_products` | catálogo multimodular: `id`, `name`, `slug`, `category` (`web`/`ia`/`app`/`hosting`/`bbdd`/`dominio`/`soporte`/`custom`), `billing_model` (`flat_one_off`/`subscription`/`metered`/`tiered`), `price_cents`, `currency`, `interval`, `unit`, `unit_size` (nº de unidades del medidor por unidad de precio; p. ej. 1000000 → precio por 1M tokens con céntimos enteros), `meter` (medidor de uso), `tier_mode` (`graduated`/`volume`), `tax_rate`, `irpf_rate`, `tax_exempt`, `modules` (JSON), `description`, `active`, `archived` |
+| `catalog_products` | catálogo multimodular: `id`, `name`, `slug`, `category` (`web`/`ia`/`app`/`hosting`/`bbdd`/`dominio`/`soporte`/`custom`), `billing_model` (`flat_one_off`/`subscription`/`metered`/`tiered`), `price_cents`, `currency`, `interval`, `unit`, `unit_size` (nº de unidades del medidor por unidad de precio; p. ej. 1000000 → precio por 1M tokens con céntimos enteros), `meter` (medidor de uso), `tier_mode` (`graduated`/`volume`), `tax_rate`, `irpf_rate`, `tax_exempt`, `modules` (JSON), `description`, `active`, `archived`, `provision` (JSON: qué activa al contratarse, `{"kind":"none"}` por defecto; §6.4) y `portal_offer` (1 = se ofrece en el Área de clientes para ampliar) |
 | `catalog_price_tiers` | tramos de precio de un producto `tiered`: `id`, `product_id`, `up_to` (null = último), `unit_cents`, `flat_cents`, `sort` |
 | `workspace_subscriptions` | suscripciones/add-ons por cuenta: `id`, `workspace_id`, `product_id`, `service_id` (opcional), `qty`, `unit_cents` (congelado al contratar; null = sigue catálogo), `currency`, `interval`, `status` (`active`/`paused`/`cancelled`), `anchor_day`, `started_at`, `cancelled_at` |
 | `pending_charges` | cargos puntuales pendientes del próximo ciclo: `id`, `workspace_id`, `product_id`, `label`, `kind`, `qty`, `unit_cents`, `tax_rate`, `irpf_rate`, `status` (`pending`/`invoiced`/`cancelled`), `invoice_id` |
@@ -963,7 +983,7 @@ nunca aplica cambios, y se guarda en el despliegue para no pagarla dos veces.
 | `service_shares` | `(service_id, project_id)`, `created_at` — servicios compartidos con otro proyecto (§5.5); cae en cascada con el servicio y con el proyecto que lo recibe |
 | `deployments` | `status`, `trigger`, `commit_sha/msg`, `image_tag`, `logs`, `error`, `diagnosis`, `build_key` (huella de las entradas de compilación, para reutilizar imagen), `repo_config` (config-as-code del repo en ese commit, JSON), `build_vars` (digest `{NOMBRE: hash}` de las variables que entraron en ese build; nunca el valor), `force_build`, `target_commit` (commit concreto pedido al reconstruir), `config_rev` (revisión de configuración que aplicó), `ai_explanation` (explicación del fallo con IA, JSON; se guarda para no volver a pedirla), `interrupted` (1 = cortado por un reinicio de Skyway, pendiente de tratar al arrancar; 2 = tratado) |
 | `autodeploy_state` | por servicio git con auto-deploy: `last_seen_sha` (última cabeza de la rama ya tratada, la línea base del sondeo), `checked_at`/`ok_at` (última comprobación y última correcta), `error` y `failing_since` (racha de fallos al leer la rama). Se borra al desactivar el auto-deploy y cae en cascada con el servicio |
-| `audit_log` | `ts`, `actor`, `action`, `target_*`, `detail`, `ip` |
+| `audit_log` | `ts`, `actor`, `action`, `target_*`, `detail`, `ip` y `workspace_id` (la cuenta a la que pertenece la acción; la rellena `insertAudit` por el destino o por quien actúa y, para lo anterior, una migración única; índice `(workspace_id, ts)`; alimenta la actividad de la cuenta, §6.7) |
 | `alerts` | `severity`, `type`, `title`, `message`, `explanation`, `dedupe_key`, `resolved_at`, `read_at`, `rollback_to` (despliegue correcto al que volvía una vuelta atrás fallida o interrumpida) |
 | `uptime_hourly` | `(service_id, hour)` → `up`, `total` — histórico de disponibilidad |
 | `service_metrics_hourly` | `(service_id, hour)` → sumas y máximos de CPU/RAM, bytes de red del periodo (delta) y foto de disco — histórico de consumo (~90 d) |
@@ -976,6 +996,11 @@ nunca aplica cambios, y se guarda en el despliegue para no pagarla dos veces.
 | `domain_migration_snapshots` | valores anteriores al pasar, **en claro** como `env_vars`, para deshacer clave a clave: `(migration_id, ambito, service_id, key)` → `valor_original`, `valor_escrito` (`ambito`: `service`/`project`/`build`, o `domains` con la lista de dominios del servicio). Se purgan al volver, al terminar, al dar de baja y al cancelar |
 | `domain_redirects` | redirecciones del nombre viejo al nuevo: `host` (PK), `project_id` (cascada; sobreviven al borrado del servicio), `to_host`, `migration_id`, `permanent_from`, `created_at` |
 | `domain_prepublished` | nombres nuevos servidos antes de pasar: `host` (PK), `project_id`, `service_id` (cascada), `migration_id`, `dns_ok_at` (solo se publican con él), `created_at` |
+| `provision_jobs` | trabajos de aprovisionamiento (§6.4): `id`, `workspace_id`, `quote_id`, `line_id` (único con `quote_id`: encolar dos veces no duplica), `kind` (`hosting_plan`/`resources`/`ai`/`mail`), `payload` (JSON: `provision`, `qty`, `label`), `status` (`pending`/`done`/`failed`/`cancelled`), `attempts`, `last_error`, `result` (JSON de lo aplicado), `created_at`, `updated_at`, `done_at`, `next_attempt_at` |
+| `quotes` (aprovisionamiento) | `provision_notified_at`: el correo «Tus servicios están activos» ya se ha enviado o descartado (se marca antes de enviarlo). Las líneas del presupuesto llevan además `provision`, la instantánea de lo que activa el producto, congelada en la versión enviada |
+| `mail_log` | un registro por correo enviado o fallido por `deliverMail` (§6.5): `id`, `ts`, `workspace_id`, `kind` (`quote`, `quote_accepted`, `quote_reminder`, `welcome`, `portal_access`, `invoice`, `admin_notice`, `services_active`, `ai_key`, `invite`, `password`, `test`; `brand` si el envío no indica tipo), `to_addr`, `subject`, `transport` (`smtp`/`mailway`), `status` (`sent`/`failed`), `error`, `message_id`. Nunca guarda el cuerpo ni secretos; se purga a los 365 días |
+| `password_links` | enlaces de un solo uso para crear o restablecer la contraseña del panel (§4): `id`, `user_id` (cae en cascada con el usuario), `token_hash` (único; el token nunca se guarda), `purpose` (`invite`/`reset`), `created_by`, `created_at`, `expires_at`, `used_at` |
+| `servers` | red de servidores (§6.8): `id`, `name`, `kind` (`skyway`/`mailway`), `base_url`, `token_enc` (token cifrado; no sale por la API), `region`, `notes`, `is_local` (la fila `srv_local`, «Este servidor», se crea sola), `status` (`ok`/`down`/`unknown`), `last_checked_at`, `last_ok_at`, `last_error`, `version`, `stats` (JSON), `created_at` |
 | `github_installations` | instalaciones de la GitHub App: `id`, `installation_id`, `account_login`, `account_type`, `repo_selection`, `project_id` (null = global del administrador), `created_by`, `last_used_at`, `suspended`. **No guarda credenciales**: el token de clonado se emite bajo demanda y caduca en una hora |
 
 `site_access` guarda las credenciales propias de una web estática subida a
@@ -1258,6 +1283,77 @@ huérfanos).
   (`net.ipv4.ip_forward=0`). Los servicios desplegados antes de este cambio
   siguen en `skyway-edge` hasta que se vuelven a desplegar o se pasan con
   «Aislar ahora»; la alerta `red_borde_sin_aislar` los cuenta.
+- **Gestión del cliente** (§6.6): el propietario de una cuenta, con sesión del
+  panel o desde el Área de clientes, puede crear y quitar buzones y alias, cambiar
+  contraseñas de buzón, suspenderlos, pedir enlaces de configuración, crear claves
+  de IA (hasta el tope de claves de la cuenta) y dar acceso a personas de su
+  equipo. No toca la cuota, el plan, los módulos ni el estado de la cuenta, y no
+  gestiona a otro propietario. Cada operación vuelve a leer el cliente de la cuenta
+  en Mailway y comprueba que el buzón, el alias o el dominio es de ESE cliente:
+  un id de otra cuenta responde 404 como si no existiera y no cambia nada.
+  Activar el correo de una cuenta y ver su actividad en Mailway son solo de
+  administración.
+- **Autoservicio (`selfService`)**: en Ajustes → Área de clientes
+  (`PUT /api/portal-admin/settings`), tres interruptores, todos activos por
+  defecto: `ai` (crear claves de IA), `mail` (buzones y alias) y `team` (personas
+  con acceso). Con uno apagado, las escrituras de esa área responden
+  `403 self_service_disabled`. Lo aplican las rutas del Área de clientes y, para
+  un propietario, las de correo de la pestaña «Correo» del panel
+  (`/api/workspaces/:id/mail/*`); la administración no está sujeta. No se apagan, a propósito, revocar una clave de
+  IA (ante una filtración el cliente siempre puede cortarla) ni pedir un enlace de
+  contraseña para uno mismo. Las lecturas siguen disponibles.
+- **El cliente nunca ve costes ni lo interno**: `GET /api/workspaces/:id/ai/usage`
+  devuelve a un propietario solo el precio de venta (sin `costCents`, ni en
+  `totals`, `byModel`, `byKey` o `byDay`); `GET /api/workspaces/:id/services` no
+  enseña presupuestos en borrador a un propietario; el Área de clientes no recibe
+  la `provision` de las líneas ni lo que activa cada producto por dentro; y la
+  actividad (`/timeline`, `/activity`) sale de una **lista blanca** (§6.7): ni
+  correos de la administración, ni IP, ni notas internas, ni costes.
+- **Secretos que se ven una sola vez**: la clave de IA creada desde el Área de
+  clientes (`key`), la contraseña de un buzón nuevo o restablecido (`password`,
+  que genera Skyway: 20 caracteres) y la clave de envío de Mailway (que no se ve
+  nunca: solo su prefijo). Del secreto solo se guarda el hash (clave de IA) o nada
+  (contraseña de buzón: va a Mailway). Ni los secretos ni las URL de
+  configuración de un buzón van a la auditoría, a los avisos ni a los registros.
+  Crear un buzón o restablecer su contraseña desde el panel exige **sesión de
+  navegador** (`requireSession`): un token `sky_` robado no puede fabricarse
+  credenciales de correo.
+- **Claves de fichero**: además de `quote-links.key`, hay dos nuevas en la carpeta
+  de datos, con permisos 0600 y AES-256-GCM (formato `v1.<base64url>`), ajenas a la
+  base de datos: `mail-secrets.key` cifra la clave de envío de Mailway del correo
+  a clientes (`mail.mailway.keyEnc`) y `servers.key` cifra el token de cada
+  servidor remoto (`servers.token_enc`). Una copia de la base sin su fichero no
+  revela el secreto; sin el fichero, hay que volver a conectar Mailway o a
+  introducir el token. Ninguno se devuelve por la API: solo `hasToken` y el
+  prefijo de la clave.
+- **Clave de envío de Mailway** (`mw_…`): se crea al conectar un buzón remitente
+  (`POST /api/mail/mailway/connect`, solo con sesión de navegador); Mailway fija
+  el remitente, así que no se puede enviar como otro buzón. Se manda solo a la
+  dirección interna o pública del panel de Mailway (nunca a un dominio que sirva
+  otro servicio de Skyway), sin seguir redirecciones, y cualquier texto con forma
+  de clave se tacha en `mail_log` y en los errores. Al sustituir o desconectar la
+  conexión, la clave anterior se revoca en Mailway.
+- **Token de servidores remotos**: el `sky_` (Skyway) o `mwt_` (Mailway) de cada
+  servidor se valida por su prefijo, se guarda cifrado, nunca se devuelve ni se
+  audita (solo el nombre de los campos que cambian) y la comprobación no sigue
+  redirecciones (llevarían el token a otro sitio). Crear, cambiar y borrar un
+  servidor exige sesión de navegador. Al cambiar la dirección o el token, el
+  estado vuelve a `unknown` hasta la siguiente comprobación.
+- **Enlaces de contraseña** (`passwordlinks.ts`): invitación (`invite`, caduca a
+  las **72 h**) y restablecimiento (`reset`, **2 h**), de un solo uso y con 32
+  bytes aleatorios; solo se guarda el hash. El token viaja únicamente en el correo
+  a la persona: quien lo pide (administrador o propietario) recibe `{ ok, sent }`,
+  nunca la URL, para que un propietario no pueda quedarse con la cuenta de un
+  miembro. Pedir uno nuevo anula los pendientes del usuario. Se canjean con un
+  `UPDATE` condicionado (dos canjes a la vez no ganan los dos) y canjear cierra
+  las sesiones (`session_epoch`) y revoca los tokens `sky_` y las llaves de acceso
+  del usuario. Nunca valen para un administrador (ni se envían ni se canjean,
+  tampoco si lo ascendieron después). Un enlace que no existe, ya se usó, caducó o
+  es de un administrador da la misma respuesta (`404 invalid_link`). Límites: 20
+  peticiones por IP y 15 minutos en las rutas públicas, y 5 enlaces por persona y
+  hora en las de envío. Los usados o caducados se borran a los 30 días. Sin correo
+  configurado no se crea el enlace (`sent: false`); sin dirección pública del
+  panel, `409 panel_url_missing`.
 - **Superficie crítica**: quien accede a Skyway controla el Docker del host. El
   `docker-compose` publica la UI solo en `127.0.0.1:4000` (acceso por dominio+TLS
   vía Traefik, o túnel SSH). Recomendado: contraseña fuerte, dominio con TLS o
@@ -2749,6 +2845,9 @@ Referencia completa en **[PRESUPUESTOS.md](PRESUPUESTOS.md)**. En resumen:
   fiscales, propietario con bienvenida, cliente de correo en Mailway y clave de
   IA (que activa la IA de la cuenta). Un paso opcional que falla no deshace la
   cuenta: se devuelve en `warnings`.
+- **Lanzar cliente y aprovisionamiento** (§6.4): desde un único sitio se elige
+  qué productos del catálogo lleva el cliente, se crea el presupuesto y, al
+  aceptarse, Skyway activa lo contratado (plan, recursos, IA, correo).
 
 ### 6.3 Área de clientes (API del portal)
 
@@ -2759,6 +2858,202 @@ resto de la API. El cliente accede con un enlace de un solo uso que recibe por
 correo y ve sus presupuestos, facturas, servicios, correo y consumo de IA (a
 precio de venta). Desde ahí salta a su panel de Skyway o de Mailway con un
 ticket de un solo uso; los saltos nunca valen para la administración.
+
+Además de leer, el propietario puede gestionar desde ahí sus claves de IA, sus
+buzones y alias y su equipo (§6.6), ver su actividad (§6.7) y pedir ampliaciones
+del catálogo (§6.4). Cada área se puede apagar en Ajustes → Área de clientes
+(`selfService`, visible en `features.selfService` de `GET /api/portal/ping`).
+
+### 6.4 Lanzar cliente y aprovisionamiento (`provision.ts`, `routes/launch.ts`)
+
+Regla de partida: **todo cambio de servicio pasa por un presupuesto**, que es el
+rastro de facturación. «Lanzar cliente» (`/launch` en el panel, solo
+administración) no activa nada por su cuenta: crea un presupuesto con productos
+del catálogo y el aprovisionamiento actúa cuando ese presupuesto inicia el
+servicio. Ver también [PRESUPUESTOS.md](PRESUPUESTOS.md).
+
+- **Qué activa un producto** (`catalog_products.provision`, JSON, validado con zod
+  estricto; `POST/PATCH /api/products` aceptan `provision` y `portalOffer`):
+
+  | `kind` | Campos | Efecto al activarse |
+  | --- | --- | --- |
+  | `none` | — | Nada (el valor por defecto). |
+  | `hosting_plan` | `planId` (un plan que exista y no esté archivado) | Asigna el plan a la cuenta y lo anota en su historial. Si ya lo tenía, no cambia nada. |
+  | `resources` | al menos uno de `cpuCores` (hasta 512, 2 decimales), `memoryMb`, `diskMb`, `projects`, `services`, `members` | Suma `cantidad × valor` a la cuota efectiva de la cuenta (guarda el resultado como ajuste de la cuenta). |
+  | `mail` | `mailPlanId?` (plan de Mailway) | Crea el cliente de correo de la cuenta en Mailway (idempotente por su referencia externa) y, si ya existía con otro plan, se lo cambia. |
+  | `ai` | `budgetCentsMonth?` (0 a 10 000 000, o null) | Activa la IA de la cuenta y suma `cantidad × presupuesto` a su tope mensual. |
+
+  Un producto por uso (`metered` o `tiered`) no puede activar nada ni ofrecerse
+  en el Área de clientes (400). `portalOffer` (`portal_offer`) marca los productos
+  que el cliente puede pedir desde su Área.
+- **La línea congela lo que activa**: al guardar un presupuesto, cada línea con
+  `productId` copia la `provision` del producto (nunca la que llegue en la
+  petición) y queda congelada en la versión enviada. El cliente no la ve: la vista
+  del Área de clientes la quita. La vista de administración añade `provisionPlan`
+  (`lineId`, `kind`, `label`, `detail`: «qué se activará», con lo aceptado cuando
+  el presupuesto ya está aceptado).
+- **Cuándo se crean los trabajos**: en la misma transacción que inicia las cuotas
+  (`activateRecurringTx`), es decir, al aceptar con `recurringStart: 'on_accept'`
+  (el valor por defecto) o con `POST /api/quotes/:id/activate-recurring` si el
+  inicio es manual. Hay un trabajo por línea con `provision` en `provision_jobs`;
+  la clave única `(quote_id, line_id)` impide duplicarlos. Un presupuesto que solo
+  tiene líneas de pago único con `provision` también inicia servicio.
+- **Cuándo se ejecutan**: nada más confirmar la transacción, los trabajos locales
+  (plan, recursos, IA; cada uno con su marca de «hecho» en la misma transacción,
+  así que repetirlos no suma dos veces) en ese orden, para que la respuesta ya
+  refleje la cuenta; el de correo habla con Mailway en segundo plano. Todas las
+  ejecuciones van en fila (aceptación, tarea periódica y reintento manual no se
+  pisan). La tarea del servidor (`quotesTick`, cada 10 minutos) recoge lo que
+  esté pendiente y cuya espera haya vencido.
+- **Reintentos**: un trabajo local que falla pasa a `failed` sin reintentos
+  (cuenta borrada, plan que ya no existe). El de correo se reintenta solo si el
+  fallo puede arreglarse solo (Mailway sin configurar, token rechazado, red,
+  plazo agotado, 5xx, 408 o 429), hasta **8 intentos** (`MAIL_MAX_ATTEMPTS`) con
+  espera creciente tras cada fallo: 1 min, 5, 15, 60 min y después 6 h; en total,
+  algo más de 19 horas. El primer fallo deja un evento en el presupuesto («Se
+  reintentará»). Otro error de Mailway, o el octavo intento, deja el trabajo en
+  `failed`.
+- **Si Mailway no responde**: el resto de lo contratado ya está activo y solo el
+  correo queda `pending` con su próximo intento (`nextAttemptAt`). No se avisa al
+  cliente de «servicios activos» hasta que no queden trabajos pendientes ni
+  fallidos. Si se agotan los intentos, la administración recibe una alerta
+  (`quote_provision_failed`) y un correo, y puede reintentar (`retry`, que
+  reinicia la cuenta de intentos y ejecuta ya) o cancelar el trabajo desde
+  `/api/provision/jobs`.
+- **Aviso al cliente**: cuando todos los trabajos de un presupuesto han terminado
+  (hechos o cancelados, al menos uno hecho) sale un único correo «Tus servicios
+  están activos» (`services_active`), con una línea por lo activado y sin nada
+  interno. Se marca `quotes.provision_notified_at` antes de enviarlo.
+- **Lanzar cliente** (`POST /api/launch`): `workspaceId` (cuenta existente) o
+  `customer` (cliente nuevo), uno de los dos; `items` del catálogo (precio, texto,
+  IVA y periodicidad salen del producto, salvo `unitCents`, `label` y
+  `description` que los sobrescriben) y `extraLines` a medida. Tres salidas
+  (`mode`): `draft` deja el presupuesto en borrador; `send` lo envía al cliente
+  por correo (si no hay correo, queda listo con el enlace para copiar y un
+  aviso); `activate` («Activar ya») congela la versión sin mandarla y la acepta en
+  nombre del cliente, por el mismo camino que si la aceptara él: cuenta
+  (la crea para un cliente nuevo), factura, cuotas y trabajos. El cliente recibe
+  la confirmación de la aceptación y, después, el de servicios activos. Un fallo
+  al enviar o activar no pierde el presupuesto: se devuelve en `warnings`.
+- **Ampliaciones**: desde el panel, «Lanzar cliente» con una cuenta existente
+  (título «Ampliación de servicios»). Desde el Área de clientes,
+  `POST /api/portal/accounts/:ws/upgrades` guarda siempre una solicitud
+  (`kind: 'change'`, idempotente por `externalId`) con los productos pedidos en
+  `meta.items`; con `autoQuoteUpgrades` activo (Ajustes de presupuestos, por
+  defecto no), además crea y envía el presupuesto de la cuenta con esas líneas, y
+  el cliente lo acepta como cualquier otro. Sin él, la administración convierte la
+  solicitud con `POST /api/requests/:id/quote`, que ya trae las líneas (lo que
+  ya no se ofrece o está en otra moneda se omite y queda anotado en las notas
+  internas).
+- **«Qué tiene» la cuenta**: `GET /api/workspaces/:id/services` junta plan, cuota
+  y uso, cuotas activas y su ingreso mensual, correo (con plazo de 6 s), IA,
+  presupuestos abiertos y trabajos pendientes. Lo ve la administración y el
+  propietario (sin presupuestos en borrador).
+
+### 6.5 Correo a clientes (`correo.ts`, `routes/correo.ts`)
+
+Todo lo que Skyway envía a un cliente (correos de marca, facturas con su PDF,
+la prueba de Ajustes) pasa por `deliverMail`. Nunca lanza y deja una fila en
+`mail_log` por mensaje, con el transporte que acabó usándose.
+
+- **Transportes**: `smtp` (el servidor de Contabilidad de siempre, por defecto) o
+  `mailway` (`POST /v1/send` de Mailway con una clave de envío `mw_…`, a nombre del
+  buzón remitente que se eligió al conectar). Ajustes: `mail.transport` y
+  `mail.fallbackSmtp` (por defecto activo).
+- **Conectar Mailway**: con Mailway ya conectado a Skyway (Ajustes → Correo
+  (Mailway)), se elige un cliente de Mailway y uno de sus buzones activos
+  (Ajustes → «Correo a clientes»); Skyway crea la clave de envío con
+  `senderMailboxId` de ese buzón, la guarda cifrada con `mail-secrets.key` y pasa
+  el transporte a `mailway`. Si no puede guardarla, la revoca. Desconectar la
+  revoca y vuelve a `smtp`.
+- **Respaldo**: si Mailway falla por red, 5xx, plazo (20 s) o responde que no ha
+  podido entregar, y el SMTP está configurado y permitido, el mismo mensaje se
+  reintenta por SMTP y el registro lo anota. Los 4xx (clave rechazada, petición
+  inválida) no se reintentan por otro camino, para no ocultar la causa. Contra
+  Mailway hay dos intentos y, si la dirección interna del panel no es alcanzable,
+  se prueba la pública.
+- **Idempotencia**: cada envío lleva `Idempotency-Key`. Los que pueden repetirse
+  traen una clave determinista (la factura, `invoice:<id>:<número>`, no se duplica
+  en Mailway en 24 h; un reenvío manual usa otra) y el resto, una aleatoria.
+- **Límites de Mailway**: hasta 5 adjuntos, 10 MB en total y tipos admitidos
+  (PDF, calendario, texto, CSV, JSON, PNG, JPEG, GIF y WebP); fuera de eso,
+  Mailway no se usa y se pasa al SMTP si procede.
+- **Tipos de correo** (`mail_log.kind`): `quote`, `quote_accepted`,
+  `quote_reminder`, `welcome`, `portal_access`, `invoice`, `admin_notice`,
+  `services_active`, `ai_key`, `invite`, `password` y `test`; `brand` si quien envía
+  no indica tipo. Los que afectan a una cuenta llevan su `workspace_id`.
+- **Registro**: `GET /api/mail/log` (filtros `workspaceId`, `status`, `limit` hasta
+  500). Sin cuerpos ni claves; el error de un envío fallido se guarda con lo que
+  parezca una clave tachado. La tarea periódica borra lo de más de 365 días (como
+  mucho cada 6 horas).
+- **Disponibilidad** (`mailReady`): con `mailway`, hay clave legible, Mailway
+  conectado y dirección del panel (o, si no, SMTP permitido y configurado); con
+  `smtp`, el SMTP configurado. `canSendMail()` de los avisos y del acceso al Área
+  de clientes usa esa misma regla.
+
+### 6.6 Gestión por el cliente (IA, correo y equipo)
+
+El propietario gestiona sin pasar por la administración lo que se le ha dejado
+(interruptores `selfService.ai`, `.mail` y `.team`, §4). Las mismas operaciones
+existen en el Área de clientes (`/api/portal/accounts/:ws/*`, con la clave `skp_` y
+`X-Portal-User`; detalle y ejemplos en [AREA-CLIENTES.md](AREA-CLIENTES.md)) y, para
+correo, en la pestaña «Correo» de la ficha de la cuenta en el panel
+(`/api/workspaces/:id/mail*`). Ambas llaman a `cuentacorreo.ts`.
+
+- **IA**: `GET …/ai` da el estado (¿activada?, ¿puede crear?, `reason` si no:
+  `disabled`, `not_enabled`, `suspended` o `limit`), claves con su gasto del ciclo,
+  consumo por modelo, por clave y por día (todo a precio de venta; `byKey` y
+  `byDay` suman exactamente el total del ciclo) y las direcciones del gateway
+  (`endpoints`). Crear una clave devuelve el secreto `skai_…` una vez y avisa por
+  correo a los propietarios (sin el secreto). Presupuesto, ritmo y modelos son los
+  valores por defecto de las cuentas; el cliente solo pone el nombre.
+- **Correo**: vista de dominios, buzones (uso y cuota), alias y límites del plan;
+  alta de buzón (la contraseña la genera Skyway y se devuelve una vez),
+  contraseña nueva, suspender, activar, enlace de configuración (una URL con
+  caducidad que da Mailway), baja de buzón (hay que escribir la dirección entera en
+  `confirm`) y alta y baja de alias (hasta 20 destinos). La vista se cachea 60 s y
+  se olvida tras cada escritura; con el cliente suspendido en Mailway, `canManage`
+  es falso. Un buzón de otra cuenta responde 404. Activar el correo de una cuenta
+  (`POST /api/workspaces/:id/mail/enable`) y ver su actividad en Mailway son solo de
+  administración.
+- **Equipo**: lista de personas y proyectos de la cuenta; alta de un miembro por
+  correo y proyectos asignados (con contraseña aleatoria que nadie conoce y una
+  invitación por correo, `inviteSent`), cambio de proyectos y baja. Respeta el
+  límite de usuarios del plan (`member_limit`) y no permite tocar a un propietario.
+- **Enlaces de contraseña**: `…/team/:userId/password-link` (Área de clientes) y
+  `/api/workspaces/:id/members/:userId/password-link` y
+  `/api/users/:id/password-link` (panel) mandan por correo un enlace de
+  restablecimiento a la persona (§4). Ella lo abre en `/crear-contrasena?t=…`, que
+  consulta `GET /api/auth/password-link/:token` y lo canjea con el POST de la misma
+  ruta.
+
+### 6.7 Actividad de la cuenta (`timeline.ts`)
+
+Una línea de tiempo por cliente, de la más reciente a la más antigua, que junta
+cinco fuentes: el registro de auditoría de la cuenta (`audit_log.workspace_id`),
+los eventos de sus presupuestos, sus facturas (emitida y cobrada), sus
+solicitudes y, si existen, los correos de `mail_log` y los trabajos de
+aprovisionamiento. La administración ve todo, con los elementos internos marcados
+(`internal: true`) y el actor real; el cliente, solo lo de una **lista blanca**
+(`ACCIONES_AUDITORIA` con texto para el cliente, eventos de presupuesto ya
+enviados, solicitudes de la web o del Área, correos enviados que no son de la
+administración y trabajos hechos), con títulos escritos para él y sin IP ni
+costes. Quien actúa se pinta «Tú» o el nombre de la marca; nunca el correo de un
+administrador. La paginación usa el cursor opaco `nextBefore`. Para añadir una
+acción visible para el cliente hay que añadirla a esa lista, con su prueba.
+
+### 6.8 Red de servidores (`servers.ts`)
+
+Registro de los servidores que Skyway conoce, hoy **informativo**: no despliega en
+los remotos. El local («Este servidor», `srv_local`) existe siempre y no se puede
+borrar ni cambiar de dirección. Un servidor remoto es un Skyway (token `sky_`,
+se sondea `GET /api/system`) o un Mailway (token `mwt_`, `GET /api/integrations/info`).
+Cada 5 minutos (la primera, a los 20 s de arrancar) se comprueba cada uno: guarda
+estado, versión y estadísticas; al caer lanza la alerta `server_down` (una abierta
+por servidor, crítica) y al volver la resuelve. Cada cuenta indica en qué servidor
+vive (`workspaces.server_id`, null = el local); un servidor con cuentas no se
+puede eliminar. Qué hay hecho y qué falta para repartir la carga:
+[MULTISERVIDOR.md](MULTISERVIDOR.md).
 
 ## 7. Referencia de la API REST
 
@@ -2781,6 +3076,8 @@ Los cuerpos son JSON salvo indicación; la subida de archivos es binaria.
 | DELETE | `/auth/passkeys/:id` | session | borra una passkey (solo desde el navegador: un token de API no puede desarmar el segundo factor) |
 | POST | `/auth/passkey-login/options` | público (rate-limit) | opciones de login con passkey |
 | POST | `/auth/passkey-login` | público (rate-limit) | login con passkey (sin email) |
+| GET | `/auth/password-link/:token` | público (rate-limit) | comprueba un enlace de contraseña (§4): `{ valid: true, email, purpose }` (`invite` o `reset`); `404 invalid_link` si no existe, se usó, caducó o es de un administrador |
+| POST | `/auth/password-link/:token` | público (rate-limit) | `{password}` (8 a 200 caracteres): canjea el enlace, fija la contraseña y revoca sesiones, tokens y llaves de acceso → `{ok}`; `400 validation`, `404 invalid_link`, `429 rate_limited` (20 por IP y 15 min) |
 
 ### 7.2 Tokens de API y usuarios
 | Método | Ruta | Nivel | Descripción |
@@ -2792,6 +3089,7 @@ Los cuerpos son JSON salvo indicación; la subida de archivos es binaria.
 | POST | `/users` | admin | crea usuario (`{email, password, role, projectIds, workspaceId?}`): un miembro puede nacer dentro de una cuenta de cliente (sus proyectos deben ser de esa cuenta; cuenta la cuota de usuarios); un administrador no admite cuenta (400) |
 | PATCH | `/users/:id` | admin | cambia rol / proyectos / contraseña / **cuenta** (`workspaceId`, `null` = sin cuenta). Es la única vía para mover un usuario de cuenta: se retiran sus proyectos salvo que lleguen los de la cuenta nueva en la misma petición; respeta la cuota de destino (409); un propietario no puede quedar sin cuenta; nadie cambia la suya propia. Auditado como `user_workspace_changed` |
 | DELETE | `/users/:id` | admin | elimina usuario (deja ≥1 admin) |
+| POST | `/users/:id/password-link` | admin | envía por correo un enlace de restablecimiento a un usuario de cliente → `{ok, sent}`; nunca a un administrador (403 `forbidden`); `404 not_found`, `409 panel_url_missing` |
 
 Desde la terminal del servidor, `tools/token.js` crea tokens iguales a los de `POST /tokens` (de un
 administrador y con caducidad obligatoria) y los revoca, sin HTTP (§9).
@@ -2813,6 +3111,24 @@ Niveles: **manage** = admin o propietario del workspace del recurso; **admin** =
 | POST | `/workspaces/:id/members` | manage (session) | crea un sub-usuario del workspace (el propietario solo crea miembros) |
 | PATCH | `/workspaces/:id/members/:userId` | manage | cambia rol/proyectos/contraseña de un sub-usuario |
 | DELETE | `/workspaces/:id/members/:userId` | manage | elimina un sub-usuario del workspace |
+| POST | `/workspaces/:id/members/:userId/password-link` | manage | envía por correo al miembro un enlace de restablecimiento → `{ok, sent}` (`sent: false` sin correo configurado); 5 por persona y hora (`429 rate_limited`); `404 member_not_found` (otra cuenta o administrador), `403 forbidden` (un propietario no gestiona a otro), `409 panel_url_missing` |
+| GET | `/workspaces/:id/services` | manage | «qué tiene» la cuenta (§6.4): `account`, `quota`, `usage`, `subscriptions`, `mrrCents`, `currency`, `mail`, `ai` (precio de venta), `openQuotes` y `pendingJobs`; un propietario no ve presupuestos en borrador |
+| GET | `/workspaces/:id/timeline?limit=&before=` | manage | actividad de la cuenta (§6.7): `{ items: [{ id, ts, category, title, detail, actor, internal, link? }], nextBefore }`; `limit` 1 a 100 (30 por defecto), `before` es el cursor de `nextBefore`; la administración lo ve todo y el propietario solo lo de la lista blanca; `400 validation`, `404 workspace_not_found` |
+| PUT | `/workspaces/:id/server` | admin | `{serverId}` (id de un servidor o `null`; `null` y `srv_local` dejan la cuenta en «Este servidor») → `{ok, serverId}`; `404 workspace_not_found`, `404 server_not_found`, `400 validation` |
+| GET | `/workspaces/:id/mail` | manage | correo de la cuenta (§6.6): `{ enabled: false }` o `{ enabled: true, panelUrl, webmailUrl, plan, canManage, domains, mailboxes, aliases, limits, usage }`; `502 mail_unavailable` |
+| POST | `/workspaces/:id/mail/enable` | admin | `{planId?}`: crea (o reutiliza) el cliente de correo de la cuenta → `{ok, clientId, created, mail}`; `409 mail_not_configured` |
+| GET | `/workspaces/:id/mail/activity?limit=` | admin | últimas anotaciones del cliente en Mailway (1 a 200, 50 por defecto) → `{entries: [{id, ts, action, actor, detail}]}`; `404 mail_not_enabled` |
+| POST | `/workspaces/:id/mail/mailboxes` | manage (session) | `{domainId, localPart, displayName?, quotaMb?}` → `201 {mailbox, password}` (la contraseña, una sola vez); `404 domain_not_found`, `409 mail_limit`/`mail_exists`/`mail_reserved`/`mail_domain_not_ready` |
+| POST | `/workspaces/:id/mail/mailboxes/:mailboxId/password` | manage (session) | genera una contraseña nueva → `{password}` (una sola vez); `404 mailbox_not_found` |
+| POST | `/workspaces/:id/mail/mailboxes/:mailboxId/suspend` · `…/activate` | manage | → `{mailbox}` |
+| POST | `/workspaces/:id/mail/mailboxes/:mailboxId/setup-link` | manage | enlace de configuración del titular → `{url, expiresAt}` |
+| DELETE | `/workspaces/:id/mail/mailboxes/:mailboxId` | manage | `{confirm}` con la dirección completa → `{ok}`; `400 confirm_mismatch`, `409 mail_in_use` |
+| POST | `/workspaces/:id/mail/aliases` | manage | `{domainId, localPart, destinations[1..20]}` → `201 {alias}` |
+| DELETE | `/workspaces/:id/mail/aliases/:aliasId` | manage | → `{ok}`; `404 alias_not_found` |
+
+Las rutas de correo que escriben (buzones y alias), para un propietario, dependen de `selfService.mail`
+(`403 self_service_disabled`); la administración no está sujeta. Errores de correo
+con el contrato `{error, code}` de §6.6.
 | GET | `/plans` | admin | lista de planes (con nº de cuentas que lo usan) |
 | POST | `/plans` | admin | crea un plan (usos incluidos + precio + `discount_pct` opcional) |
 | PATCH | `/plans/:id` | admin | edita un plan (409 al cambiar la moneda de uno contratado) |
@@ -2872,7 +3188,7 @@ ciclo (`/invoices/generate`).
 | --- | --- | --- | --- |
 | GET | `/products` | auth | catálogo de productos (con sus tramos y si están en uso) |
 | POST | `/products` | admin | crea un producto (`{name, category, billingModel, priceCents, meter?, tierMode?, tiers?, taxRate?, …}`); `metered`/`tiered` exigen `meter` (400), también al editar |
-| PATCH | `/products/:id` | admin | edita un producto y sus tramos |
+| PATCH | `/products/:id` | admin | edita un producto y sus tramos; `POST` y `PATCH` aceptan además `provision` (qué activa al contratarse, §6.4: `{kind: 'none'}`, `{kind: 'hosting_plan', planId}`, `{kind: 'resources', cpuCores?, memoryMb?, diskMb?, projects?, services?, members?}`, `{kind: 'mail', mailPlanId?}` o `{kind: 'ai', budgetCentsMonth?}`) y `portalOffer` (se ofrece en el Área de clientes); un producto `metered` o `tiered` no admite ninguno de los dos (400 `validation`). La respuesta añade `provision` y `portal_offer` |
 | DELETE | `/products/:id` | admin | borra el producto; si está contratado se **archiva** (conserva el histórico) |
 | GET | `/workspaces/:id/subscriptions` | manage | suscripciones y cargos pendientes de la cuenta |
 | POST | `/workspaces/:id/subscriptions` | admin | suscribe la cuenta a un producto recurrente/por uso (`{productId, qty?, unitCents?}`); **rechaza los de pago único** (`flat_one_off`), que se añaden como cargo |
@@ -2967,7 +3283,7 @@ que ya lo tenían y los añade a los modelos permitidos. Todo queda editable.
 | POST | `/workspaces/:id/keys/:keyId/block`·`/unblock` | admin | corte / reactivación manual (instantáneo) |
 | DELETE | `/workspaces/:id/keys/:keyId` | manage | revoca la clave (irreversible) |
 | GET·PUT | `/workspaces/:id/ai/settings` | manage · admin | IA de la cuenta: `enabled`, `billingMode` (null = global), `budgetCentsMonth`, `rateLimitRpm`, y en lectura los efectivos, la venta del ciclo y las claves vivas |
-| GET | `/workspaces/:id/ai/usage?from=&to=` | manage | consumo por modelo de la cuenta (forma de abajo) |
+| GET | `/workspaces/:id/ai/usage?from=&to=` | manage | consumo por modelo de la cuenta (forma de abajo) y, además, `byKey` (`keyId`, `name`, `requests`, `costCents`, `saleCents`) y `byDay` (`day`, `requests`, `costCents`, `saleCents`); ambas suman exactamente `totals`. Un propietario recibe solo precio de venta: `totals` con `requests` y `saleCents`, y ningún `costCents` |
 | GET | `/ai/usage?from=&to=` | admin | consumo por modelo y por cuenta de todas las cuentas |
 | GET·PUT | `/ai/gateway/config` | admin | claves de Gemini y de Anthropic (enmascaradas), host y modelos permitidos; `explainEnabled`/`explainModel`; `anthropicBetas`, `billingMode` y `accountDefaults` (`maxKeys`, `accountBudgetCents`, `accountRateRpm`, `keyBudgetCents`, `keyRateRpm`) |
 | GET | `/ai/gateway/prices` | admin | precios por modelo (`ai_model_prices`) con proveedor, escritura de caché, tramo largo y tarifa de origen; PVP sugerido, PVP de referencia del catálogo, estado de la autoactualización (`sync`), tarifas de lista de Google (`list_usd`) y de Anthropic (`anthropic_list_usd`, `anthropic_list_date`) |
@@ -3560,6 +3876,86 @@ curl -H "Authorization: Bearer $SKYWAY_TOKEN" --data-binary @web.zip \
 curl -u mi-web-a1b2c:CONTRASEÑA --data-binary @web.zip https://panel.midominio.com/api/hosting/deploy
 curl -u mi-web-a1b2c:CONTRASEÑA -T index.html https://panel.midominio.com/dav/index.html
 ```
+
+### 7.16 Lanzar cliente y aprovisionamiento (§6.4)
+Rutas de `routes/launch.ts`. Errores `{error, code}` y, en `400 validation`, `errors`
+por campo (`items.0.productId`, `workspaceId`…). Sin sesión: `401`; sin ser
+administrador: `403`.
+
+| Método | Ruta | Nivel | Descripción |
+| --- | --- | --- | --- |
+| GET | `/launch/options` | admin | lo que necesita la pantalla: `products` (activos, con `provision` y `portal_offer`), `plans`, `mail` (`configured`, `plans` de Mailway, `error?`; plazo de 6 s), `ai` (`geminiConfigured`, `anthropicConfigured`), `quoteDefaults` (`validDays`, `intro`, `terms`), `canSendMail` y `portalUrl` |
+| POST | `/launch` | admin | crea el presupuesto de un cliente: `{workspaceId}` **o** `{customer: {name, email, contactName?, phone?, taxId?, address?, country?}}` (uno de los dos), `items: [{productId, qty, unitCents?, label?, description?}]` (hasta 50), `extraLines?` (líneas a medida), `title?`, `intro?`, `terms?`, `notesInternal?`, `discountPct?`, `depositPct?`, `recurringStart?`, `validUntil?`, `planId?`, `mode` (`draft`, `send` o `activate`), `acceptedBy?` y `note?` (solo con `activate`). → `{quote, url, sent, accepted, account, warnings}` (`account` = `{created, accessEmailSent}` al activar). `400 validation` (también si no hay ninguna línea, o el producto no existe, está archivado, no tiene precio fijo o es de otra moneda) |
+| GET | `/provision/jobs?workspaceId=&quoteId=&status=` | admin | trabajos de aprovisionamiento, los 500 más recientes: `{jobs: [{id, workspaceId, workspaceName, quoteId, quoteNumber, kind, label, detail, status, attempts, lastError, result, createdAt, doneAt, nextAttemptAt}]}`; `status`: `pending`, `done`, `failed` o `cancelled` |
+| POST | `/provision/jobs/:id/retry` | admin | reinicia los intentos de un trabajo `failed` (o adelanta uno `pending`) y lo ejecuta ya → `{job}`; `404 provision_job_not_found`, `409 provision_job_not_retryable` (hecho o cancelado) |
+| POST | `/provision/jobs/:id/cancel` | admin | cancela un trabajo pendiente o fallido → `{job}` (idempotente si ya estaba cancelado); `404 provision_job_not_found`, `409 provision_job_done` |
+
+Con `mode: 'send'` un fallo al enviar deja el presupuesto en borrador y lo cuenta en
+`warnings`; con `activate`, si no se puede aceptar, el presupuesto queda creado y
+congelado (sin enviarlo por correo), también con su aviso. Para activar o enviar hace falta un correo
+de contacto (`400 validation` en `workspaceId`). Además, `GET/PUT /quotes/settings`
+admiten `autoQuoteUpgrades` (booleano, por defecto `false`). Ver
+[PRESUPUESTOS.md](PRESUPUESTOS.md).
+
+### 7.17 Correo a clientes (§6.5)
+Rutas de `routes/correo.ts`. Todas **admin**; conectar y desconectar exigen además
+**session**. Errores `{error, code}`.
+
+| Método | Ruta | Nivel | Descripción |
+| --- | --- | --- | --- |
+| GET | `/mail/settings` | admin | `{transport, fallbackSmtp, smtpConfigured, ready, mailway: {configured, connected, clientId, clientName, senderEmail, keyPrefix}}` (nunca la clave de envío) |
+| PUT | `/mail/settings` | admin | `{transport?: 'smtp'\|'mailway', fallbackSmtp?}` → igual que el GET; `409 mailway_not_connected` si se elige `mailway` sin conexión |
+| GET | `/mail/mailway/senders?clientId=` | admin | sin `clientId`, `{clients: [{id, name}]}`; con él, `{mailboxes: [{id, email, status}]}`; `409 mailway_not_configured`, `502 mailway_error` |
+| POST | `/mail/mailway/connect` | admin + session | `{clientId, mailboxId}`: comprueba que el buzón es de ese cliente y está activo, crea la clave de envío, la guarda cifrada y pasa el transporte a `mailway` → igual que el GET de ajustes; `404 mailbox_not_found`, `409 mailbox_suspended`, `409 conflict` (ya hay una conexión en curso), `409 mailway_not_configured`, `500 secret_store_failed`, `502 mailway_error` |
+| POST | `/mail/mailway/disconnect` | admin + session | revoca la clave en Mailway, borra la conexión y vuelve a `smtp` → ajustes y `revoked` |
+| POST | `/mail/test` | admin | `{to?}` (por defecto, el correo de quien lo pide): correo de prueba → `{ok: true, to, transport}`; si falla, también `200` con `{ok: false, to, error}` |
+| GET | `/mail/log?workspaceId=&status=&limit=` | admin | `{items: [{id, ts, workspaceId, workspaceName, kind, to, subject, transport, status, error}]}`, los más recientes primero; `status`: `sent` o `failed`; `limit` 1 a 500 (100 por defecto) |
+
+### 7.18 Portal: gestión, actividad y ampliaciones (§6.4, §6.6, §6.7)
+Rutas de `routes/portalgestion.ts`, `portalactividad.ts` y `portalservicios.ts`. Mismas
+reglas que el resto del portal: clave `skp_`, `X-Portal-User` y propietario de la
+cuenta `:ws` en cada petición; errores `{error, code}` y `errors` por campo en
+`400 validation`. Ejemplos en [AREA-CLIENTES.md](AREA-CLIENTES.md).
+
+| Método | Ruta | Descripción |
+| --- | --- | --- |
+| GET | `/portal/accounts/:ws/ai` | estado de la IA, claves, consumo del ciclo por modelo, clave y día, y `endpoints` |
+| POST | `/portal/accounts/:ws/ai/keys` | `{name}` (1 a 60) → `201 {key, apiKey}` (el secreto, una vez). `403 self_service_disabled`, `403 ai_not_enabled`, `409 ai_suspended`, `409 ai_key_limit` |
+| DELETE | `/portal/accounts/:ws/ai/keys/:keyId` | revoca una clave de la cuenta → `{ok}` (no depende del autoservicio); `404 ai_key_not_found` |
+| GET | `/portal/accounts/:ws/mail` | (ya existía) ahora con ids, alias, `limits.maxAliases`, `usage` y `canManage` |
+| POST | `/portal/accounts/:ws/mail/mailboxes` | `{domainId, localPart, displayName?, quotaMb?}` → `201 {mailbox, password}` |
+| POST | `/portal/accounts/:ws/mail/mailboxes/:id/password` | → `{password}` (una vez) |
+| POST | `/portal/accounts/:ws/mail/mailboxes/:id/suspend` · `…/activate` | → `{mailbox}` |
+| POST | `/portal/accounts/:ws/mail/mailboxes/:id/setup-link` | → `{url, expiresAt}` |
+| DELETE | `/portal/accounts/:ws/mail/mailboxes/:id` | `{confirm}` con la dirección completa → `{ok}`; `400 confirm_mismatch` |
+| POST | `/portal/accounts/:ws/mail/aliases` | `{domainId, localPart, destinations}` → `201 {alias}` |
+| DELETE | `/portal/accounts/:ws/mail/aliases/:id` | → `{ok}` |
+| GET | `/portal/accounts/:ws/team` | `{selfService, maxMembers, members, projects}` |
+| POST | `/portal/accounts/:ws/team` | `{email, projectIds?}` → `201 {member, inviteSent}`; `409 email_in_use`, `409 member_limit`, `409 panel_url_missing` |
+| PATCH | `/portal/accounts/:ws/team/:userId` | `{projectIds}` → `{member}`; `404 member_not_found`, `403 forbidden` |
+| DELETE | `/portal/accounts/:ws/team/:userId` | → `{ok}`; mismas guardas que el PATCH |
+| POST | `/portal/accounts/:ws/team/:userId/password-link` | enlace de restablecimiento por correo → `{ok, sent}`; para uno mismo, siempre; para otro, con `team` activo; 5 por persona y hora |
+| GET | `/portal/accounts/:ws/activity?limit=&before=` | `{items: [{id, ts, category, title, detail}], nextBefore}`, solo la lista blanca |
+| GET | `/portal/accounts/:ws/catalog` | productos ofrecidos: `{currency, autoQuote, items: [{id, name, description, category, kind, priceCents, interval, unit, taxRate}]}` |
+| POST | `/portal/accounts/:ws/upgrades` | `{externalId, items: [{productId, qty}], message?}` → `{requestId, created, quote}` |
+
+Todas las escrituras de IA, correo y equipo (salvo revocar una clave y el enlace
+de uno mismo) devuelven `403 self_service_disabled` si su interruptor de
+`selfService` está apagado.
+
+### 7.19 Servidores (§6.8)
+Rutas de `routes/servers.ts`. Todas **admin**; crear, cambiar y borrar exigen además
+**session**. Errores `{error, code}`.
+
+| Método | Ruta | Nivel | Descripción |
+| --- | --- | --- | --- |
+| GET | `/servers` | admin | `{servers: [{id, name, kind, baseUrl, region, notes, isLocal, hasToken, status, lastCheckedAt, lastOkAt, lastError, version, stats, accounts, createdAt}]}` (el local primero; nunca el token) |
+| POST | `/servers` | admin + session | `{name, kind: 'skyway'\|'mailway', baseUrl, token, region?, notes?}` → `201 {server}`; `400 invalid_base_url` (http/https, sin credenciales, parámetros ni fragmento), `400 invalid_token` (`sky_` o `mwt_` según el tipo), `409 server_exists`, `400 validation` |
+| PATCH | `/servers/:id` | admin + session | `{name?, baseUrl?, token?, region?, notes?}` → `{server}`; cambiar dirección o token deja el estado en `unknown`; `404 server_not_found`, `400 server_local` (el local no tiene dirección ni token), `409 server_exists` |
+| DELETE | `/servers/:id` | admin + session | → `{ok}`; `400 server_local`, `409 server_in_use` (tiene cuentas), `404 server_not_found` |
+| POST | `/servers/:id/check` | admin | comprueba ya el servidor → `{server}`; `404 server_not_found` |
+
+La asignación de una cuenta a un servidor es `PUT /workspaces/:id/server` (§7.2.1).
 
 ---
 

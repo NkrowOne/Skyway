@@ -330,6 +330,41 @@ printf '%s' "$CF_TOKEN" | docker exec -i skyway node server/dist/tools/cloudflar
 # → {"ok":true,"zones":3}
 ```
 
+### Clientes, correo a clientes y servidores (administrador)
+
+Lo que hace «Lanzar cliente», la lista de trabajos de activación, el correo a
+clientes y la red de servidores también existe por API (token `sky_` de
+administrador; detalle en `docs/FUNCIONALIDAD.md` §7.16 a §7.19):
+
+```bash
+# Crear el presupuesto de un cliente nuevo y activarlo ya (mode: draft | send | activate)
+curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"customer":{"name":"Acme SL","email":"admin@acme.example"},"items":[{"productId":"PROD_ID","qty":1}],"mode":"activate"}' \
+  "$BASE/api/launch"
+
+# Trabajos de activación fallidos y su reintento
+curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/provision/jobs?status=failed"
+curl -s -X POST -H "Authorization: Bearer $TOKEN" "$BASE/api/provision/jobs/JOB_ID/retry"
+
+# Qué tiene una cuenta y su actividad
+curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/workspaces/WS_ID/services"
+curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/workspaces/WS_ID/timeline?limit=30"
+
+# Estado del correo a clientes, prueba y registro de envíos
+curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/mail/settings"
+curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{}' "$BASE/api/mail/test"
+curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/mail/log?status=failed"
+
+# Servidores registrados y comprobación inmediata de uno
+curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/servers"
+curl -s -X POST -H "Authorization: Bearer $TOKEN" "$BASE/api/servers/SRV_ID/check"
+```
+
+Conectar o desconectar Mailway para el correo a clientes, y crear, cambiar o borrar
+un servidor, exigen sesión de navegador: un token, aunque sea de administrador,
+recibe `403`. Lo mismo vale para crear un buzón o restablecer su
+contraseña desde `/api/workspaces/:id/mail/mailboxes`.
+
 ### CLI rápida: el comando `skyway`
 
 Para el día a día hay un script en `scripts/skyway` que envuelve la API: elige el

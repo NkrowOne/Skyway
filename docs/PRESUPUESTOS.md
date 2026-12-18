@@ -8,8 +8,10 @@ clientes) están en [AREA-CLIENTES.md](AREA-CLIENTES.md).
 
 Código: `server/src/quotes.ts` (modelo, totales, aceptación, PDF y tarea
 programada), `server/src/requests.ts`, `server/src/clientaccounts.ts`,
-`server/src/brandmail.ts` (correo de marca) y las rutas
-`server/src/routes/quotes.ts`, `routes/requests.ts` y `routes/onboarding.ts`.
+`server/src/brandmail.ts` (correo de marca), `server/src/provision.ts`
+(aprovisionamiento) y las rutas `server/src/routes/quotes.ts`,
+`routes/requests.ts`, `routes/onboarding.ts`, `routes/launch.ts` (lanzar cliente
+y trabajos) y `routes/portalservicios.ts` (ampliaciones del Área de clientes).
 
 ## Modelo
 
@@ -20,6 +22,7 @@ programada), `server/src/requests.ts`, `server/src/clientaccounts.ts`,
 | `quote_events` | Historial (ver «Eventos»). |
 | `quote_counters` | Numeración `PRE-<año>-<nnnn>`, propia de cada año. |
 | `requests` | Solicitudes (presupuesto, cambio, soporte, otra) de la web, del Área de clientes o del panel. |
+| `provision_jobs` | Un trabajo por línea que activa algo en la cuenta, con su estado, intentos y próximo intento (ver «Aprovisionamiento»). |
 
 `workspaces` tiene además `contact_name` y `contact_phone` (`contactName` y
 `contactPhone` en `PATCH /api/workspaces/:id`), y el perfil fiscal,
@@ -30,6 +33,10 @@ Cada línea lleva `label`, `description` opcional, `qty` (hasta 3 decimales),
 `unitCents`, `taxRate` (el indicado, el del producto o el del perfil),
 `period` (`once`, `monthly` o `yearly`) y `productId` opcional. La retención
 de IRPF de la línea sale del producto o de la retención por defecto del perfil.
+Si la línea viene de un producto del catálogo, guarda también `provision`: lo que
+ese producto activa al contratarse (`hosting_plan`, `resources`, `mail` o `ai`).
+La copia se hace al guardar, desde el catálogo (lo que llegue en la petición se
+ignora), y queda congelada en la versión enviada. El cliente no la ve nunca.
 
 ## Estados
 
@@ -85,7 +92,8 @@ En una sola transacción (si algo falla, no queda nada a medias):
 4. La factura en borrador del anticipo o del pago único (salvo
    `onAccept: 'none'`), con un periodo que no choca con el ancla de
    facturación de la cuenta.
-5. Con `recurringStart: 'on_accept'`, las suscripciones y el plan.
+5. Con `recurringStart: 'on_accept'` (el valor por defecto), las suscripciones, el plan y los
+   trabajos de aprovisionamiento de las líneas que activan algo (ver «Aprovisionamiento»).
 
 Después, sin esperar y sin deshacer nada si falla: emitir la factura si
 `onAccept: 'issue'`, el correo de acceso al Área de clientes (si se creó el
@@ -96,9 +104,11 @@ Pasos posteriores, todos idempotentes:
 
 - `balance-invoice`: borrador del resto (pago único menos lo facturado en el
   anticipo). Exige que exista la factura de anticipo (`quote_deposit_missing`).
-- `activate-recurring`: inicia las cuotas si el inicio es manual. Reutiliza el
-  producto del catálogo solo si factura exactamente igual; si no, crea uno a
-  medida archivado.
+- `activate-recurring`: inicia las cuotas y los servicios si el inicio es manual.
+  Reutiliza el producto del catálogo solo si factura exactamente igual; si no,
+  crea uno a medida archivado. Sirve también para un presupuesto sin cuotas pero
+  con líneas que activan algo (`409 quote_no_recurring` si no tiene ni una cosa ni
+  otra).
 - `paid`: marca el presupuesto como pagado y, si la factura del anticipo está
   emitida, también la factura.
 
@@ -136,6 +146,11 @@ presupuesto para obtener uno nuevo.
 | `GET/PATCH/DELETE /api/requests/:id` | Ver, cambiar estado o notas, borrar. |
 | `POST /api/requests/:id/quote` | Presupuesto en borrador con sus datos; si ya tiene uno vivo, lo devuelve (`created: false`). |
 | `POST /api/clients/onboard` | Alta en un paso (ver abajo). |
+| `GET /api/launch/options` | Productos, planes, planes de correo y valores por defecto para «Lanzar cliente». |
+| `POST /api/launch` | Crea el presupuesto de un cliente nuevo o de una cuenta (ver «Lanzar cliente»). |
+| `GET /api/provision/jobs?workspaceId=&quoteId=&status=` | Trabajos de aprovisionamiento. |
+| `POST /api/provision/jobs/:id/retry` · `cancel` | Reintentar o cancelar un trabajo → `{ job }`. |
+| `GET /api/workspaces/:id/services` | «Qué tiene» la cuenta (administración y propietario). |
 
 Errores: siempre `{ error, code }` y, en las validaciones, `errors` por campo
 (`customerName`, `email`, `title`, `lines.0.label`…). Códigos: `validation`,
@@ -143,14 +158,16 @@ Errores: siempre `{ error, code }` y, en las validaciones, `errors` por campo
 `quote_expired`, `quote_changed`, `quote_not_accepted`, `quote_no_account`,
 `quote_no_balance`, `quote_deposit_missing`, `quote_no_recurring`,
 `quote_currency_mismatch`, `quote_plan_priced`, `rate_limited`,
-`request_not_found`, `session_required`.
+`request_not_found`, `session_required`, `workspace_not_found`,
+`provision_job_not_found`, `provision_job_not_retryable` y `provision_job_done`.
 
 ## Eventos
 
 `created`, `updated`, `sent`, `resent`, `emailed`, `viewed`, `comment`,
 `accepted`, `rejected`, `expired`, `cancelled`, `duplicated`, `note`,
 `reminder`, `transfer_notified`, `paid`, `deposit_invoice`, `invoice_issued`,
-`balance_invoice` y `recurring_activated`.
+`balance_invoice`, `recurring_activated` y `provision` (activación de una línea: hecha,
+aplazada, fallida o cancelada, con el sistema como autor).
 
 ## Ajustes (`quotes`)
 
@@ -161,6 +178,7 @@ Errores: siempre `{ error, code }` y, en las validaciones, `errors` por campo
 | `onAccept` | `draft` | Factura al aceptar: `draft` (borrador), `issue` (emitida) o `none`. |
 | `reminderDays` | 3 | Días antes de caducar en que se manda un único recordatorio (0 = nunca). |
 | `notifyEmail` | correo del perfil | Dónde llegan los avisos a la administración. |
+| `autoQuoteUpgrades` | `false` | Una ampliación pedida desde el Área de clientes crea y envía sola el presupuesto (ver «Ampliaciones»). |
 
 La marca, la URL pública y el correo de soporte son los ajustes del Área de
 clientes (`portal`).
@@ -170,10 +188,102 @@ clientes (`portal`).
 `createRequest` (lo usa la API del portal) es idempotente por `externalId`
 (8–80 caracteres `[A-Za-z0-9._:-]`). Límites: textos acotados (mensaje, 5000
 caracteres), `meta` con 30 claves como mucho, valores de 500 caracteres y
-listas de 20; lo que no cabe se rechaza con `validation`. Cada solicitud nueva
+listas de 20; lo que no cabe se rechaza con `validation`.
+Una solicitud de ampliación del Área de clientes lleva en `meta.items` una lista de
+JSON, uno por producto (`{"productId","name","qty"}`); al convertirla en
+presupuesto (`POST /api/requests/:id/quote`) esas líneas ya vienen rellenas con
+el precio del catálogo. Lo que ya no se puede presupuestar (archivado, sin precio
+fijo o en otra moneda) se omite y queda anotado en las notas internas. Cada solicitud nueva
 crea una alerta en el panel; el correo a la administración sale como mucho uno
 cada 2 minutos y agrupa las que lleguen mientras tanto. Un cliente puede dejar
 10 comentarios por presupuesto y hora (`429 rate_limited`).
+
+## Lanzar cliente
+
+«Lanzar cliente» (`/launch` en el panel) elige productos del catálogo para un cliente
+nuevo o una cuenta existente y crea el presupuesto que lo recoge. Es la vía de la
+administración para altas y ampliaciones: nada se activa sin presupuesto.
+
+`POST /api/launch`: `workspaceId` (cuenta existente) o `customer` (`name`, `email`,
+y opcionales `contactName`, `phone`, `taxId`, `address`, `country`), uno de los
+dos; `items` (`productId`, `qty` y, si hace falta, `unitCents`, `label`,
+`description`), `extraLines` para líneas a medida y los campos habituales de un
+presupuesto (`title`, `intro`, `terms`, `notesInternal`, `discountPct`,
+`depositPct`, `recurringStart`, `validUntil`, `planId`). Los productos tienen que ser de
+precio fijo (pago único o cuota), estar activos y estar en la moneda de la cuenta
+(la del emisor, si el cliente es nuevo). Hay tres salidas, según `mode`:
+
+| `mode` | Qué hace |
+|---|---|
+| `draft` | Deja el presupuesto en borrador para seguir editándolo. |
+| `send` | Lo envía al cliente por correo, como cualquier presupuesto. Si no hay correo configurado, queda listo y la respuesta trae el enlace para copiarlo y un aviso. |
+| `activate` | «Activar ya»: congela la versión sin mandarla y la acepta en nombre del cliente (con `acceptedBy` y `note` opcionales para el registro). Es el mismo camino que si él aceptara: cuenta (creada si el cliente es nuevo), factura, cuotas y aprovisionamiento. |
+
+Respuesta: `{ quote, url, sent, accepted, account, warnings }`. `account` es
+`{ created, accessEmailSent }` si se ha activado. Para `send` y `activate`, el
+cliente necesita un correo de contacto (`400 validation`). Si enviar o activar
+falla, el presupuesto no se pierde: queda creado y el motivo va en `warnings`.
+
+## Aprovisionamiento
+
+Qué activa cada tipo de producto lo fija el catálogo (`provision` del producto):
+
+| Tipo | Al activarse |
+|---|---|
+| `none` | Nada. Es solo una línea de factura. |
+| `hosting_plan` | Asigna el plan de alojamiento a la cuenta (y deja el cambio en su historial). |
+| `resources` | Suma a la cuota de la cuenta `cantidad × recursos` (CPU, memoria, disco, proyectos, servicios, usuarios). |
+| `ai` | Activa la IA de la cuenta y suma `cantidad × presupuesto` a su tope mensual. |
+| `mail` | Crea el cliente de correo de la cuenta en Mailway y le pone el plan indicado (o el predeterminado). |
+
+Cuándo y cómo (`provision.ts`):
+
+1. **Se encola**: al iniciarse el servicio del presupuesto, en la misma transacción
+   que las cuotas. Es decir, al aceptar con `recurringStart: 'on_accept'` o al pulsar
+   `activate-recurring` si el inicio es manual. Un trabajo por línea
+   (`provision_jobs`, único por presupuesto y línea: repetir no duplica).
+2. **Se ejecuta lo local ya**: plan, recursos e IA, en ese orden, justo después de
+   confirmar. Cada uno lleva su marca de «hecho» en la misma transacción, así que
+   no se suma dos veces. Si uno falla (la cuenta o el plan ya no existen), queda
+   `failed` sin reintentos.
+3. **El correo, en segundo plano**: habla con Mailway y no bloquea la aceptación.
+   Si Mailway no está configurado, rechaza el token, no responde o contesta 5xx,
+   408 o 429, el trabajo sigue `pending` con `nextAttemptAt` y se reintenta cuando
+   toca (la tarea programada, cada 10 minutos, lo recoge): a 1 min, 5, 15 y 60 min
+   del fallo anterior y después cada 6 h, con **8 intentos** como máximo (algo más
+   de 19 horas). Otro tipo de error lo deja `failed` al momento. El primer fallo
+   queda en el historial del presupuesto («Se reintentará»).
+4. **Si se agota o falla**: la administración recibe una alerta
+   (`quote_provision_failed`) y un correo. Desde `POST /api/provision/jobs/:id/retry`
+   (que empieza la cuenta de intentos de cero y ejecuta ya) o `…/cancel` se
+   resuelve; el resto de lo contratado sigue activo.
+5. **Aviso al cliente**: cuando no queda ningún trabajo `pending` ni `failed` y al
+   menos uno está hecho, sale un solo correo «Tus servicios están activos» con lo
+   activado, sin nada interno. Si no hay correo configurado, queda anotado en el
+   historial.
+
+Cada paso deja un evento `provision` en el presupuesto y una entrada de auditoría
+(`provision_done`, `provision_failed`) en la cuenta. La vista de administración
+del presupuesto lleva `provisionPlan` (`lineId`, `kind`, `label`, `detail`) para
+enseñar «qué se activará» antes de aceptar.
+
+## Ampliaciones
+
+Ampliar servicios es presupuestar de nuevo, nunca tocar la cuenta a mano:
+
+- **Desde el panel**: «Lanzar cliente» con la cuenta existente (el título por
+  defecto es «Ampliación de servicios»), con las tres salidas de arriba.
+- **Desde el Área de clientes**: el propietario ve los productos con `portalOffer`
+  (`GET /api/portal/accounts/:ws/catalog`) y pide ampliar con
+  `POST /api/portal/accounts/:ws/upgrades`. Siempre queda una solicitud de cambio
+  (`kind: 'change'`, idempotente por `externalId`). Con `autoQuoteUpgrades` activo,
+  además se crea y se envía solo el presupuesto de la cuenta con esas líneas (autor
+  «sistema»); el cliente lo acepta como cualquier otro y todo sigue el camino de
+  siempre. Sin él, la administración ve la solicitud y la convierte en presupuesto
+  con un clic. Si crear o enviar el presupuesto automático falla, la solicitud
+  se conserva y la prepara la administración.
+- El cliente solo pide productos ofrecidos en el Área de clientes y en la moneda de
+  su cuenta; el precio sale siempre del catálogo, no de lo que envíe la web.
 
 ## Alta de cliente en un paso
 
@@ -199,6 +309,7 @@ no falla nada: la respuesta lo indica (`emailed: false`, `emailError`).
 6. Avisos a la administración: aceptado, rechazado, cambios pedidos y
    transferencia avisada.
 7. Solicitudes nuevas (agrupadas).
+8. «Tus servicios están activos» (al cliente, una sola vez, al terminar el aprovisionamiento).
 
 La tarea programada (`quotesTick`, cada 10 minutos) caduca los vencidos y
 manda el recordatorio. El recordatorio se marca antes de enviarse para que dos

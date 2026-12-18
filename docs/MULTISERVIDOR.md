@@ -25,11 +25,11 @@ una dirección y un token, no reescribir nada.
 
 | Pieza | Dónde |
 |---|---|
-| Registro de servidores con nombre, tipo (Skyway o Mailway), dirección, región y notas | Panel → Administración → Red (`/network`), `GET/POST /api/servers` |
+| Registro de servidores con nombre, tipo (Skyway o Mailway), dirección, región y notas | Panel → Administración → Red (`/network`), `GET/POST /api/servers`, `PATCH/DELETE /api/servers/:id` y `POST /api/servers/:id/check` |
 | «Este servidor» creado solo; no se puede borrar | fila local de la tabla `servers` |
-| Comprobación cada 5 minutos de cada servidor remoto (responde, versión) y alerta al caer y al volver | `servers.ts` (`checkAllServers`), Alertas |
+| Comprobación cada 5 minutos de cada servidor remoto (responde, versión), alerta crítica `server_down` al caer y resolución automática al volver | `servers.ts` (`checkAllServers`, `startServerWatch`), Alertas |
 | Cada cuenta de cliente dice en qué servidor vive | `workspaces.server_id` (vacío = este), `PUT /api/workspaces/:id/server`, ficha de la cuenta |
-| El token de cada servidor se guarda cifrado y no se vuelve a enseñar | `servers.token_enc` |
+| El token de cada servidor se guarda cifrado y no se vuelve a enseñar | `servers.token_enc`, cifrado con el fichero `servers.key` de la carpeta de datos |
 | Mailway en otro servidor | ya funciona: Ajustes → Correo (Mailway), con la dirección pública y su token |
 | La web pública en otro servidor | ya funciona: variables `SKYWAY_URL` y `SKYWAY_PORTAL_KEY` de la web |
 | Nombres antiguos del panel que siguen respondiendo durante un cambio | `SKYWAY_DOMAIN_EXTRA` |
