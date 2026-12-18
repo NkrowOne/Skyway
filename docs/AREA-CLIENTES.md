@@ -35,8 +35,8 @@ Por eso el portal está aislado del resto de la API.
   caracteres de control y se acota a 300 caracteres.
 - **Nada que no deba salir:** ni borradores de factura, ni presupuestos en
   borrador o cancelados, ni notas internas, ni claves o tokens de Mailway, ni
-  datos de otra cuenta. Una factura o un presupuesto de otra cuenta responde
-  `404`, como si no existiera.
+  datos de otra cuenta, ni lo que activa cada producto por dentro. Una factura
+  o un presupuesto de otra cuenta responde `404`, como si no existiera.
 - **Límite de ritmo por clave** (600 peticiones por minuto, `429
   rate_limited`): acota un bucle de la web.
 - **Todas las respuestas llevan `Cache-Control: no-store`.**
@@ -87,7 +87,7 @@ mensaje>` en `400 validation`). Importes en céntimos; fechas en milisegundos.
 
 | Método y ruta | Qué hace |
 |---|---|
-| `GET /api/portal/ping` | `{ ok, brand, features: { login, sso, mail, ai } }` |
+| `GET /api/portal/ping` | `{ ok, brand, features: { login, sso, mail, ai, selfService: { ai, mail, team } } }` |
 | `POST /api/portal/requests` | Solicitud (idempotente por `externalId`) → `{ id, created }` |
 | `POST /api/portal/access/request` | `{ email }` → `202 { ok: true }` |
 | `POST /api/portal/access/verify` | `{ token }` → `{ user: { id, email, role }, workspace: { id, name } }` o `401 invalid_token` |
@@ -103,7 +103,7 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 | Método y ruta | Qué hace |
 |---|---|
 | `GET /api/portal/accounts/:ws/overview` | `PortalOverview` |
-| `GET /api/portal/accounts/:ws/mail` | `PortalMail` (Mailway con plazo de 6 s y caché de 60 s) |
+| `GET /api/portal/accounts/:ws/mail` | Correo de la cuenta (Mailway con plazo de 6 s y caché de 60 s; ver «Correo») |
 | `PATCH /api/portal/accounts/:ws/profile` | `{ billingEmail?, taxId?, address?, country?, contactName?, contactPhone? }` → `{ account }` |
 | `GET /api/portal/accounts/:ws/invoices/:id/pdf` | PDF (404 si es borrador o de otra cuenta) |
 | `POST /api/portal/accounts/:ws/invoices/:id/transfer-notice` | `{ ok: true, transferNotifiedAt }` (idempotente; avisa al administrador la primera vez) |
@@ -111,6 +111,24 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 | `GET /api/portal/accounts/:ws/quotes/:id/pdf` | PDF |
 | `POST /api/portal/accounts/:ws/quotes/:id/accept` · `reject` · `comment` · `transfer-notice` | Igual que por enlace |
 | `POST /api/portal/accounts/:ws/sso` | `{ target: 'skyway' \| 'mailway' }` → `{ url, expiresAt }` |
+| `GET /api/portal/accounts/:ws/activity?limit=&before=` | Actividad de la cuenta → `{ items, nextBefore }` (ver «Actividad») |
+| `GET /api/portal/accounts/:ws/catalog` | Servicios que se pueden pedir → `{ currency, autoQuote, items }` |
+| `POST /api/portal/accounts/:ws/upgrades` | `{ externalId, items: [{ productId, qty }], message? }` → `{ requestId, created, quote }` |
+| `GET /api/portal/accounts/:ws/ai` | Estado de la IA, claves y consumo del ciclo |
+| `POST /api/portal/accounts/:ws/ai/keys` | `{ name }` → `201 { key, apiKey }` (el secreto, una sola vez) |
+| `DELETE /api/portal/accounts/:ws/ai/keys/:keyId` | Revoca una clave → `{ ok: true }` |
+| `POST /api/portal/accounts/:ws/mail/mailboxes` | `{ domainId, localPart, displayName?, quotaMb? }` → `201 { mailbox, password }` |
+| `POST /api/portal/accounts/:ws/mail/mailboxes/:id/password` | → `{ password }` (una sola vez) |
+| `POST /api/portal/accounts/:ws/mail/mailboxes/:id/suspend` · `activate` | → `{ mailbox }` |
+| `POST /api/portal/accounts/:ws/mail/mailboxes/:id/setup-link` | → `{ url, expiresAt }` |
+| `DELETE /api/portal/accounts/:ws/mail/mailboxes/:id` | `{ confirm }` (la dirección completa) → `{ ok: true }` |
+| `POST /api/portal/accounts/:ws/mail/aliases` | `{ domainId, localPart, destinations }` → `201 { alias }` |
+| `DELETE /api/portal/accounts/:ws/mail/aliases/:id` | → `{ ok: true }` |
+| `GET /api/portal/accounts/:ws/team` | Personas con acceso y proyectos de la cuenta |
+| `POST /api/portal/accounts/:ws/team` | `{ email, projectIds? }` → `201 { member, inviteSent }` |
+| `PATCH /api/portal/accounts/:ws/team/:userId` | `{ projectIds }` → `{ member }` |
+| `DELETE /api/portal/accounts/:ws/team/:userId` | → `{ ok: true }` |
+| `POST /api/portal/accounts/:ws/team/:userId/password-link` | → `{ ok, sent }` |
 
 Notas del resumen (`overview`):
 
@@ -129,17 +147,197 @@ Notas del resumen (`overview`):
   panel y `ssoEnabled`; `mail` si además la cuenta tiene cliente de correo).
 - Si Mailway no responde, el resumen sigue respondiendo con `links.mail = false`.
 
+### Gestión por el cliente
+
+La web puede dejar que el propietario gestione tres áreas. Cada una tiene su
+interruptor en Ajustes → Área de clientes (`selfService`: `ai`, `mail` y `team`,
+todos activos por defecto); la web lo lee en `features.selfService` del ping y en
+el propio detalle de cada área, y Skyway lo vuelve a comprobar en cada escritura:
+con el área apagada responde `403 self_service_disabled`. Las lecturas no cambian.
+Excepciones: revocar una clave de IA y pedir el enlace de contraseña para uno
+mismo funcionan siempre.
+
+Reglas de todas estas rutas (las mismas que el resto del portal):
+
+- Cada una exige `X-Portal-User` y que esa persona sea propietaria de `:ws`
+  (`403 forbidden`). El recurso (buzón, alias, clave, persona) se busca siempre
+  dentro de la cuenta: el de otra cuenta responde `404`, como si no existiera, y
+  no se toca.
+- Nunca costes, notas internas ni ids de Mailway fuera de los que la web necesita
+  para operar. El consumo de IA es siempre precio de venta.
+- Los secretos (clave de IA, contraseña de un buzón) salen solo en la respuesta
+  que los crea; las URL de configuración, solo en la suya. Ninguno va a la
+  auditoría, a los avisos ni a los registros.
+- Errores como siempre, `{ error, code }` y `errors` en `400 validation`.
+
+**IA** (`GET …/ai`):
+
+```json
+{
+  "enabled": true,
+  "selfService": true,
+  "canCreate": true,
+  "maxKeys": 5,
+  "liveKeys": 1,
+  "budgetCentsMonth": 2000,
+  "spendCentsCycle": 137,
+  "cycleStart": 1766012400000,
+  "cycleEnd": 1768690800000,
+  "currency": "EUR",
+  "endpoints": {
+    "gemini": "https://panel.ejemplo.com/gw",
+    "openai": "https://panel.ejemplo.com/gw/v1beta/openai",
+    "anthropic": null
+  },
+  "keys": [
+    { "id": "wak_ab12", "name": "Chatbot", "prefix": "skai_xxxxxxxx", "status": "active", "budgetCentsMonth": 1000,
+      "spendCentsCycle": 137, "lastUsedAt": 1766400000000, "createdAt": 1766012400000, "expiresAt": null }
+  ],
+  "byModel": [
+    { "provider": "gemini", "model": "gemini-4-hydrogen", "requests": 42, "tokensIn": 51000, "tokensCached": 0, "tokensOut": 9000, "cents": 137 }
+  ],
+  "byKey": [{ "keyId": "wak_ab12", "name": "Chatbot", "requests": 42, "cents": 137 }],
+  "byDay": [{ "day": "2026-12-17", "requests": 42, "cents": 137 }]
+}
+```
+
+Si no puede crear claves, `canCreate` es `false` y llega `reason`: `disabled`
+(autoservicio apagado), `not_enabled` (la cuenta no tiene IA), `suspended` (IA
+suspendida por impago) o `limit` (ya tiene `maxKeys` claves vivas). `endpoints` son las
+raíces que esperan los SDK y valen `null` si ese proveedor no está configurado.
+`POST …/ai/keys` responde `201` con la clave y su vista:
+
+```json
+{ "key": "skai_…", "apiKey": { "id": "wak_cd34", "name": "Web", "prefix": "skai_yyyyyyyy", "status": "active",
+  "budgetCentsMonth": null, "spendCentsCycle": 0, "lastUsedAt": null, "createdAt": 1766400000000, "expiresAt": null } }
+```
+
+Errores: `403 ai_not_enabled`, `409 ai_suspended`, `409 ai_key_limit`,
+`404 ai_key_not_found`. Crear una clave avisa por correo a los propietarios de la
+cuenta (sin el secreto).
+
+**Correo** (`GET …/mail`, ahora a nivel de cuenta):
+
+```json
+{
+  "enabled": true,
+  "panelUrl": "https://mail.ejemplo.com",
+  "webmailUrl": "https://webmail.ejemplo.com",
+  "plan": "Profesional",
+  "canManage": true,
+  "domains": [{ "id": "dom_1", "domain": "ejemplo.com", "status": "active" }],
+  "mailboxes": [
+    { "id": "mbx_1", "email": "ana@ejemplo.com", "displayName": "Ana", "usedBytes": 1048576, "quotaMb": 2048, "status": "active" }
+  ],
+  "aliases": [{ "id": "als_1", "address": "info@ejemplo.com", "destinations": ["ana@ejemplo.com"] }],
+  "limits": { "maxMailboxes": 10, "maxDomains": 2, "maxAliases": 20 },
+  "usage": { "mailboxes": 1, "aliases": 1, "domains": 1 }
+}
+```
+
+Sin correo contratado, `{ "enabled": false }`. `canManage` es `false` si el
+autoservicio del correo está apagado o el cliente está suspendido en Mailway.
+Errores propios: `404 mail_not_enabled`, `404 mailbox_not_found`,
+`404 alias_not_found`, `404 domain_not_found`, `409 mail_limit`, `409 mail_exists`,
+`409 mail_reserved`, `409 mail_domain_not_ready`, `409 mail_suspended`,
+`409 mail_in_use`, `400 confirm_mismatch`, `503 mail_maintenance` y
+`502 mail_unavailable`. La contraseña de un buzón nuevo o restablecido la genera
+Skyway (20 caracteres) y se devuelve una sola vez (`{ "password": "…" }`);
+dar de baja un buzón exige escribir su dirección completa en `confirm`.
+
+**Equipo** (`GET …/team`):
+
+```json
+{
+  "selfService": true,
+  "maxMembers": 3,
+  "members": [
+    { "id": "usr_1", "email": "ana@ejemplo.com", "role": "owner", "createdAt": 1760000000000, "isYou": true, "projects": [] },
+    { "id": "usr_2", "email": "luis@ejemplo.com", "role": "member", "createdAt": 1765000000000, "isYou": false,
+      "projects": [{ "id": "prj_1", "name": "Web" }] }
+  ],
+  "projects": [{ "id": "prj_1", "name": "Web" }]
+}
+```
+
+Un propietario accede a todos los proyectos, por eso no lleva asignaciones. Dar
+acceso crea un miembro con una contraseña aleatoria que nadie conoce y le envía
+una invitación por correo (`inviteSent`); la persona crea la suya con un enlace de
+un solo uso (72 h; el de restablecimiento, 2 h, y se pide con
+`…/password-link`). Nunca se envía a un administrador. Errores: `409 email_in_use`,
+`409 member_limit`, `409 panel_url_missing`, `404 member_not_found`, `403 forbidden`
+(no se cambia ni se quita a un propietario, ni a uno mismo; el enlace de uno mismo
+sí se puede pedir) y `429 rate_limited` (5 enlaces por persona y hora).
+
+### Actividad
+
+`GET …/activity?limit=&before=` (`limit` 1 a 100, 30 por defecto; `before` es el
+`nextBefore` anterior) devuelve lo que ha pasado en la cuenta, de más reciente a
+más antiguo:
+
+```json
+{
+  "items": [
+    { "id": "aud_ab12", "ts": 1766400000000, "category": "mail", "title": "Buzón creado", "detail": "ana@ejemplo.com" },
+    { "id": "job-ok:prv_9", "ts": 1766390000000, "category": "service", "title": "Servicio activado", "detail": "Plan «Pro»" }
+  ],
+  "nextBefore": "1766390000000.job-ok:prv_9"
+}
+```
+
+`nextBefore` es `null` cuando no hay más. Solo sale lo que está en una **lista
+blanca** (`ACCIONES_AUDITORIA` y las demás fuentes de `timeline.ts`, con un texto
+escrito para el cliente): ni correos de la administración, ni IP, ni notas
+internas, ni avisos internos, ni costes. Quien actúa va dentro del texto («Tú» o
+el nombre de la marca); la respuesta no lleva `actor`, `internal` ni enlaces.
+
+### Ampliar servicios
+
+`GET …/catalog` devuelve los productos del catálogo marcados para ofrecer en el
+Área de clientes (`portalOffer`), con precio fijo y en la moneda de la cuenta:
+
+```json
+{
+  "currency": "EUR",
+  "autoQuote": true,
+  "items": [
+    { "id": "prd_1", "name": "Buzón de correo adicional", "description": "", "category": "soporte", "kind": "mail",
+      "priceCents": 300, "interval": "monthly", "unit": null, "taxRate": 21 }
+  ]
+}
+```
+
+`interval` es `one_off`, `monthly` o `yearly`; `kind` es el tipo de activación
+(`none`, `hosting_plan`, `resources`, `mail` o `ai`), nunca sus detalles ni costes.
+`autoQuote` dice si la petición genera sola un presupuesto
+(`autoQuoteUpgrades`). `POST …/upgrades` guarda una solicitud de cambio
+(idempotente por `externalId`, 8 a 80 caracteres) con los productos pedidos y, si
+`autoQuote` está activo, crea y envía el presupuesto de la cuenta:
+
+```json
+{ "requestId": "req_ab12", "created": true, "quote": { "id": "qte_1", "number": "PRE-2026-0042", "status": "sent" } }
+```
+
+`quote` es `null` si no hay presupuesto todavía (ese caso lo prepara la
+administración) y nunca refleja un borrador. Repetir el mismo `externalId` devuelve
+`created: false` con la misma solicitud. Solo se admiten productos ofrecidos en el
+Área de clientes y en la moneda de la cuenta; si alguno no vale, `400 validation`
+con `errors["items.N.productId"]`, sin guardar nada. El cliente acepta el
+presupuesto por los medios de siempre y, al aceptarse, Skyway activa lo contratado
+(ver [PRESUPUESTOS.md](PRESUPUESTOS.md)).
+
 Códigos de error: `portal_key_invalid` (401), `forbidden` (403),
 `validation` (400), `invalid_token` (401), `login_unavailable` (503),
 `rate_limited` (429), `sso_unavailable` (409), `mail_unavailable` (502),
 `invoice_not_found` (404), `invoice_not_open` (409), `quote_not_found` (404),
-`quote_changed`, `quote_expired`, `quote_not_open` (409), `internal` (500).
+`quote_changed`, `quote_expired`, `quote_not_open` (409), `internal` (500), `self_service_disabled` (403), `payload_too_large` (413), y los de cada área
+(arriba).
 
 ## 3. Administración (sesión o token `sky_` de administrador)
 
 | Método y ruta | Qué hace |
 |---|---|
-| `GET /api/portal-admin/settings` · `PUT` | `PortalSettings` y además `skywayUrl` y `skywayUrlFromEnv` |
+| `GET /api/portal-admin/settings` · `PUT` | `PortalSettings` (incluye `selfService: { ai, mail, team }`, que el `PUT` acepta parcial) y además `skywayUrl` y `skywayUrlFromEnv` |
 | `GET /api/portal-admin/keys` | `{ keys: { id, name, prefix, status, createdAt, lastUsedAt }[] }` |
 | `POST /api/portal-admin/keys` | `{ name }` → `{ key, info }` (exige sesión de navegador; el secreto, una sola vez) |
 | `DELETE /api/portal-admin/keys/:id` | Revoca (exige sesión de navegador) |
@@ -161,6 +359,8 @@ puede llegar a Skyway por la red interna.
      (sin barra final). Vacía = el Área de clientes no está conectada.
    - `brandName` y `supportEmail` (opcionales; por defecto, los del perfil fiscal).
    - `loginEnabled` y `ssoEnabled` (activados por defecto).
+   - `selfService` (`ai`, `mail`, `team`): qué gestiona el propio cliente. Activados
+     por defecto; apaga el que no quieras dejarle.
    - `skywayUrl` solo si el servidor no tiene `SKYWAY_DOMAIN`.
 4. **Clave del portal.** Desde el panel, con sesión de administrador, crea una
    clave (`POST /api/portal-admin/keys`, nombre «Nubimio»). Copia el secreto:

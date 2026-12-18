@@ -335,6 +335,37 @@ a la copia antes de que se pare (la ruta temporal de `relevotraefik.ts`).
   `server/test/actualizacion-automatica.test.ts` (el script real con dobles de
   docker, curl y systemctl) y `server/test/herramientas.test.ts`.
 
+- **Gestión del cliente, enlaces de contraseña, claves de fichero y servidores
+  remotos** (revisión del código de `cuentacorreo.ts`, `routes/portalgestion.ts`,
+  `routes/cuentacorreo.ts`, `passwordlinks.ts`, `correo.ts`, `servers.ts` y
+  `timeline.ts`; no se ha ejecutado una prueba de intrusión). Controles que hay:
+  - *Pertenencia*: cada operación sobre un buzón, alias, dominio, clave de IA o
+    persona vuelve a leer el cliente de la cuenta y busca el recurso dentro de él;
+    el de otra cuenta responde 404 y no cambia nada. Las rutas del Área de clientes
+    exigen además propietario en cada petición (`requirePortalOwner`), y un
+    propietario no gestiona a otro ni a sí mismo en el equipo.
+  - *Autoservicio*: `selfService.{ai,mail,team}` se comprueba en el servidor en
+    cada escritura (`403 self_service_disabled`), no solo en la interfaz.
+  - *Secretos*: la clave de IA y la contraseña de un buzón salen una sola vez en
+    la respuesta que las crea; no van a la auditoría, a los avisos ni a
+    `mail_log`. Del texto de los errores se tacha lo que parece una clave de envío.
+    Crear un buzón o restablecer su contraseña desde el panel exige sesión de
+    navegador.
+  - *Enlaces de contraseña*: 32 bytes aleatorios, solo se guarda el hash, un solo
+    uso con canje atómico, caducidad de 72 h (invitación) y 2 h (restablecimiento),
+    el token solo viaja por correo (quien lo pide no lo recibe), nunca para
+    administradores, respuesta idéntica ante cualquier enlace no válido, límite por
+    IP y por persona, y el canje cierra sesiones y revoca tokens y llaves de acceso.
+  - *Claves de fichero*: `mail-secrets.key` y `servers.key` (0600, AES-256-GCM, de
+    32 bytes aleatorios) cifran la clave de envío de Mailway y el token de cada
+    servidor remoto; ninguno sale por la API. La clave de envío solo se manda a la
+    dirección del panel de Mailway, sin seguir redirecciones y nunca a un dominio
+    que sirva otro servicio de Skyway; la comprobación de servidores tampoco sigue
+    redirecciones.
+  - *Lo que ve el cliente*: costes fuera de las respuestas de IA, de «qué tiene» la
+    cuenta y de la actividad; la actividad sale de una lista blanca con textos
+    propios, sin IP, sin correos de la administración y sin notas internas.
+
 ---
 
 ## 3. Riesgos aceptados por diseño
@@ -427,6 +458,27 @@ Estos no son defectos, sino consecuencias del propósito de la herramienta
     IP (los puertos 80 y 443 de Traefik, un `hostPort` que haya fijado un
     administrador). El 4000 del panel solo se publica en `127.0.0.1`.
 
+- **Gestión del cliente y correo a clientes** (límites conocidos, no defectos):
+  - El enlace de contraseña por correo hace del buzón de la persona un factor de
+    acceso al panel: quien lea ese correo antes que ella puede canjearlo dentro de
+    su caducidad. Se acota con un solo uso, caducidad corta y el cierre de sesiones
+    y la revocación de tokens y llaves al canjear.
+  - Un token `sky_` de un propietario robado puede suspender o borrar buzones y
+    alias de su cuenta y pedir enlaces de configuración (esas rutas del panel no
+    exigen sesión de navegador; solo crear un buzón y restablecer una contraseña lo
+    exigen). No puede ver ni fijar contraseñas, ni tocar otra cuenta.
+  - Las claves de fichero (`mail-secrets.key`, `servers.key`) viven en la misma
+    carpeta de datos que la base de datos: una copia de la base sola no revela los
+    secretos, pero una copia de toda la carpeta sí. No hay rotación automática:
+    cambiarlas obliga a volver a conectar Mailway y a introducir de nuevo los
+    tokens de los servidores.
+  - La dirección de un servidor remoto la fija un administrador con sesión de
+    navegador y admite `http://` y cualquier host, también internos: con `http://`
+    el token viajaría sin cifrar. Es una decisión de quien administra, no se
+    restringe.
+  - Los límites de frecuencia de los enlaces de contraseña están en memoria: se
+    reinician con el proceso.
+
 ---
 
 ## 4. Recomendaciones (endurecimiento futuro, sin urgencia)
@@ -460,6 +512,11 @@ Estos no son defectos, sino consecuencias del propósito de la herramienta
 - **Informe de importación**: además de las contraseñas en los comandos, lo lee
   cualquier miembro con acceso al proyecto; conviene acotarlo al administrador o
   enmascararlo.
+
+- **Gestión del cliente**: exigir sesión de navegador también a suspender, activar
+  y borrar buzones y alias y a pedir enlaces de configuración desde el panel, como
+  ya ocurre al crear un buzón o restablecer una contraseña; permitir `https://`
+  únicamente en la dirección de los servidores remotos.
 
 ---
 
