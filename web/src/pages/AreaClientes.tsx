@@ -152,9 +152,22 @@ function AjustesPortal({ q }: { q: UseQueryResult<PortalSettings> }) {
     if (q.data) setD(q.data);
   }, [q.data]);
 
-  const urlValida = !d?.publicUrl.trim() || /^https?:\/\/[^\s/]+[^\s]*$/.test(d.publicUrl.trim());
+  const esUrl = (v: string) => !v.trim() || /^https?:\/\/[^\s/]+[^\s]*$/.test(v.trim());
+  const sinBarra = (v: string) => v.trim().replace(/\/+$/, '');
+  const urlValida = esUrl(d?.publicUrl ?? '');
+  const panelValido = !!d?.skywayUrlFromEnv || esUrl(d?.skywayUrl ?? '');
   const guardar = useMutation({
-    mutationFn: () => api.put<PortalSettings>('/portal-admin/settings', { ...d!, publicUrl: d!.publicUrl.trim().replace(/\/+$/, '') }),
+    // Solo los campos que el servidor admite: rechaza cualquier otro, y la
+    // dirección del panel no se envía cuando la fija el dominio del servidor.
+    mutationFn: () =>
+      api.put<PortalSettings>('/portal-admin/settings', {
+        publicUrl: sinBarra(d!.publicUrl),
+        brandName: d!.brandName,
+        supportEmail: d!.supportEmail,
+        loginEnabled: d!.loginEnabled,
+        ssoEnabled: d!.ssoEnabled,
+        ...(d!.skywayUrlFromEnv ? {} : { skywayUrl: sinBarra(d!.skywayUrl ?? '') }),
+      }),
     onSuccess: (r) => {
       if (r && typeof r === 'object' && 'publicUrl' in r) queryClient.setQueryData(['portal-settings'], r);
       queryClient.invalidateQueries({ queryKey: ['portal-settings'] });
@@ -196,6 +209,26 @@ function AjustesPortal({ q }: { q: UseQueryResult<PortalSettings> }) {
               <input className="input" type="email" autoCapitalize="none" value={d.supportEmail} onChange={(e) => set({ supportEmail: e.target.value })} />
             </Field>
           </div>
+          <Field
+            label="Dirección del panel de Skyway"
+            error={panelValido ? null : 'Indica una dirección completa, con https://'}
+            hint={
+              d.skywayUrlFromEnv
+                ? 'La fija el dominio del servidor. A ella salta el cliente con «Acceso directo».'
+                : 'A ella salta el cliente con «Acceso directo». Sin ella, ese acceso no se ofrece.'
+            }
+          >
+            <input
+              className="input font-mono"
+              type="url"
+              autoCapitalize="none"
+              value={d.skywayUrl ?? ''}
+              onChange={(e) => set({ skywayUrl: e.target.value })}
+              aria-invalid={!panelValido}
+              disabled={!!d.skywayUrlFromEnv}
+              placeholder="https://panel.ejemplo.com"
+            />
+          </Field>
           <div className="flex flex-col divide-y divide-line rounded-lg border border-line">
             <label className="flex items-start justify-between gap-3 px-3 py-2.5">
               <span className="min-w-0">
@@ -218,7 +251,7 @@ function AjustesPortal({ q }: { q: UseQueryResult<PortalSettings> }) {
                 Descartar
               </Button>
             )}
-            <Button onClick={() => guardar.mutate()} loading={guardar.isPending} success={saved && !dirty} disabled={!dirty || !urlValida}>
+            <Button onClick={() => guardar.mutate()} loading={guardar.isPending} success={saved && !dirty} disabled={!dirty || !urlValida || !panelValido}>
               Guardar
             </Button>
           </div>

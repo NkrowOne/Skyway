@@ -10,7 +10,7 @@ import { currentUser, hashApiToken, requireAdmin, requireAuth } from '../auth';
 import { audit } from '../audit';
 import { PROXY_KEY_PREFIX } from '../aigateway';
 import { ensureClientAccount, sendPortalWelcome } from '../clientaccounts';
-import { createWorkspaceApiKey, getPlan, transaction } from '../db';
+import { createWorkspaceApiKey, getPlan, transaction, updateWorkspaceAi } from '../db';
 import { MailwayError, ensureClient, mailwayConfigured, workspaceExternalRef } from '../mailway';
 import { workspaceClientName } from '../mailwaycuentas';
 import { QuoteError } from '../quotes';
@@ -125,6 +125,8 @@ export async function onboardingRoutes(app: FastifyInstance): Promise<void> {
           rate_limit_rpm: body.ai.rateLimitRpm ?? null,
           created_by: currentUser(req)?.id ?? null,
         });
+        // Sin la IA activada en la cuenta, el gateway rechaza la clave recién creada.
+        updateWorkspaceAi(ws.id, { ai_enabled: 1 });
         aiKey = { id: row.id, prefix: row.prefix, key: secret };
         audit(req, 'ws_api_key_created', { type: 'workspace', id: ws.id, detail: row.name });
       } catch {

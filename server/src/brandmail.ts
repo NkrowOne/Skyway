@@ -242,6 +242,16 @@ export function adminNotifyEmail(): string {
 }
 
 /**
+ * Avisos para el administrador que se guardan como alertas de la cuenta
+ * (presupuestos, solicitudes, transferencias, fallos de envío). No son para el
+ * cliente y pueden llevar datos internos: ni el Área de clientes ni el panel
+ * se los enseñan a quien no es administrador.
+ */
+export function esAvisoInterno(type: string): boolean {
+  return type === 'negocio' || type === 'invoice_email_failed' || /^(quote|request|portal)_/.test(type);
+}
+
+/**
  * Aviso al administrador: alerta en el panel siempre y, si hay SMTP y destino,
  * también por correo. Nunca lanza.
  */

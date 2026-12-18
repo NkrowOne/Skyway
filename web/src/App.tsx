@@ -25,6 +25,7 @@ const WorkspacePage = lazy(() => import('./pages/Workspace'));
 const PlansPage = lazy(() => import('./pages/Plans'));
 const CatalogPage = lazy(() => import('./pages/Catalog'));
 const AccountingPage = lazy(() => import('./pages/Accounting'));
+const AiUsagePage = lazy(() => import('./pages/AiUsage'));
 const HelpPage = lazy(() => import('./pages/Help'));
 // Negocio: presupuestos, solicitudes y Área de clientes.
 const PresupuestosPage = lazy(() => import('./pages/Presupuestos'));
@@ -146,6 +147,7 @@ export default function App() {
               <Route path="/plans" element={<PlansPage />} />
               <Route path="/catalog" element={<CatalogPage />} />
               <Route path="/accounting" element={<AccountingPage />} />
+              <Route path="/ai-usage" element={<AiUsagePage />} />
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="/security" element={<SecurityPage />} />
               <Route path="/users" element={<UsersPage />} />

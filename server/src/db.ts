@@ -1060,6 +1060,8 @@ export function initDb(): void {
   backfillPlanPeriods();
   releaseDeletedProjectRefs();
   mailwayLinksCompartidos();
+  // Gateway de IA: dos proveedores y cobro por modelo (bloque propio al final).
+  ensureAiGatewaySchema();
   marcarOrigenGitExistente();
 }
 
@@ -1775,6 +1777,7 @@ export function pruneMetrics(keepDays = 90): void {
   stmt('DELETE FROM host_metrics_hourly WHERE hour < ?').run(cutoff);
   stmt('DELETE FROM usage_meter_hourly WHERE hour < ?').run(cutoff);
   stmt('DELETE FROM usage_events WHERE ts < ?').run(cutoff * 3_600_000);
+  stmt('DELETE FROM ai_usage_events WHERE ts < ?').run(cutoff * 3_600_000);
   pruneResolvedAlerts();
 }
 
@@ -4783,3 +4786,227 @@ export function negocioRun(sql: string, ...params: unknown[]): number {
   return stmt(sql).run(...params).changes;
 }
 // ---------- fin de Presupuestos y solicitudes ----------
+// ---------- Gateway de IA: dos proveedores (Gemini y Anthropic) y cobro por modelo ----------
+
+/**
+ * Esquema del cobro por modelo. Va en su propia función (llamada al final de
+ * `initDb`) para no mezclarse con el resto del esquema.
+ *
+ * - `ai_usage_events`: UNA fila por petición medida, con clave idempotente. Es la
+ *   que impide cobrar dos veces la misma respuesta si el registro se repite.
+ * - `ai_usage_hourly`: agregado por cuenta, hora, proveedor, modelo, clave, vía de
+ *   cobro y moneda. Alimenta los informes y las líneas `cost_plus` de la factura.
+ *   La vía (`catalog` | `cost_plus`) se congela al medir: cambiar después el modo
+ *   de la cuenta no recobra lo ya medido por la otra vía.
+ */
+function ensureAiGatewaySchema(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS ai_usage_events (
+      id TEXT PRIMARY KEY,
+      idempotency_key TEXT NOT NULL UNIQUE,
+      workspace_id TEXT NOT NULL,
+      key_id TEXT,
+      provider TEXT NOT NULL,
+      model TEXT NOT NULL,
+      billing TEXT NOT NULL CHECK (billing IN ('catalog','cost_plus')),
+      currency TEXT NOT NULL,
+      tokens_in INTEGER NOT NULL DEFAULT 0,
+      tokens_cache_read INTEGER NOT NULL DEFAULT 0,
+      tokens_cache_write_5m INTEGER NOT NULL DEFAULT 0,
+      tokens_cache_write_1h INTEGER NOT NULL DEFAULT 0,
+      tokens_out INTEGER NOT NULL DEFAULT 0,
+      cost_micros INTEGER NOT NULL DEFAULT 0,
+      sale_micros INTEGER NOT NULL DEFAULT 0,
+      estimated INTEGER NOT NULL DEFAULT 0,
+      ts INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_ai_usage_events_ts ON ai_usage_events(ts);
+    CREATE TABLE IF NOT EXISTS ai_usage_hourly (
+      workspace_id TEXT NOT NULL,
+      hour INTEGER NOT NULL,
+      provider TEXT NOT NULL,
+      model TEXT NOT NULL,
+      key_id TEXT NOT NULL DEFAULT '',
+      billing TEXT NOT NULL,
+      currency TEXT NOT NULL,
+      requests INTEGER NOT NULL DEFAULT 0,
+      estimated_requests INTEGER NOT NULL DEFAULT 0,
+      tokens_in INTEGER NOT NULL DEFAULT 0,
+      tokens_cache_read INTEGER NOT NULL DEFAULT 0,
+      tokens_cache_write INTEGER NOT NULL DEFAULT 0,
+      tokens_out INTEGER NOT NULL DEFAULT 0,
+      cost_micros INTEGER NOT NULL DEFAULT 0,
+      sale_micros INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (workspace_id, hour, provider, model, key_id, billing, currency)
+    );
+    CREATE INDEX IF NOT EXISTS idx_ai_usage_hourly_hour ON ai_usage_hourly(hour);
+  `);
+  ensureColumn('workspaces', 'ai_enabled', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('workspaces', 'ai_billing_mode', 'TEXT');
+  ensureColumn('workspaces', 'ai_budget_cents_month', 'INTEGER');
+  ensureColumn('workspaces', 'ai_rate_limit_rpm', 'INTEGER');
+  ensureColumn('ai_model_prices', 'provider', "TEXT NOT NULL DEFAULT 'gemini'");
+  ensureColumn('ai_model_prices', 'cost_micros_cache_write_5m', 'INTEGER');
+  ensureColumn('ai_model_prices', 'cost_micros_cache_write_1h', 'INTEGER');
+  ensureColumn('ai_model_prices', 'long_threshold_tokens', 'INTEGER');
+  ensureColumn('ai_model_prices', 'long_cost_micros_in', 'INTEGER');
+  ensureColumn('ai_model_prices', 'long_cost_micros_cache', 'INTEGER');
+  ensureColumn('ai_model_prices', 'long_cost_micros_out', 'INTEGER');
+  ensureColumn('ai_model_prices', 'long_cost_micros_cache_write_5m', 'INTEGER');
+  ensureColumn('ai_model_prices', 'long_cost_micros_cache_write_1h', 'INTEGER');
+  ensureColumn('ai_model_prices', 'list_source', 'TEXT');
+  ensureColumn('ai_model_prices', 'list_loaded_at', 'INTEGER');
+  stmt("UPDATE ai_model_prices SET provider = 'anthropic' WHERE model LIKE 'claude-%' AND provider <> 'anthropic'").run();
+  // La IA pasa a activarse por cuenta. Para no cortar a nadie al actualizar, se
+  // activa (una sola vez) en las cuentas que ya tenían claves emitidas; las demás
+  // nacen desactivadas y solo la administración puede activarlas.
+  if (getSetting('migrations:ai_enabled_v1') !== 'done') {
+    transaction(() => {
+      stmt(
+        `UPDATE workspaces SET ai_enabled = 1
+         WHERE id IN (SELECT workspace_id FROM workspace_api_keys WHERE status <> 'revoked')`,
+      ).run();
+      setSetting('migrations:ai_enabled_v1', 'done');
+    });
+  }
+}
+
+/** Consumo medido de UNA petición del gateway, ya tarifado. */
+export interface AiUsageEventInput {
+  idempotencyKey: string;
+  workspaceId: string;
+  keyId: string | null;
+  provider: string;
+  model: string;
+  billing: 'catalog' | 'cost_plus';
+  currency: string;
+  tokensIn: number;
+  tokensCacheRead: number;
+  tokensCacheWrite5m: number;
+  tokensCacheWrite1h: number;
+  tokensOut: number;
+  costMicros: number;
+  saleMicros: number;
+  estimated: boolean;
+  ts: number;
+}
+
+/**
+ * Registra una petición medida y la suma a su cubo horario, en una transacción.
+ * Devuelve false si la clave idempotente ya estaba (repetición: no se suma nada).
+ */
+export function recordAiUsageEvent(e: AiUsageEventInput): boolean {
+  const ints = (n: number) => Math.max(0, Math.round(n || 0));
+  return transaction(() => {
+    const res = stmt(
+      `INSERT OR IGNORE INTO ai_usage_events (id, idempotency_key, workspace_id, key_id, provider, model, billing, currency,
+         tokens_in, tokens_cache_read, tokens_cache_write_5m, tokens_cache_write_1h, tokens_out, cost_micros, sale_micros, estimated, ts)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      id('aiu'), e.idempotencyKey, e.workspaceId, e.keyId, e.provider, e.model, e.billing, e.currency,
+      ints(e.tokensIn), ints(e.tokensCacheRead), ints(e.tokensCacheWrite5m), ints(e.tokensCacheWrite1h), ints(e.tokensOut),
+      ints(e.costMicros), ints(e.saleMicros), e.estimated ? 1 : 0, e.ts,
+    );
+    if (res.changes === 0) return false;
+    stmt(
+      `INSERT INTO ai_usage_hourly (workspace_id, hour, provider, model, key_id, billing, currency, requests, estimated_requests,
+         tokens_in, tokens_cache_read, tokens_cache_write, tokens_out, cost_micros, sale_micros)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(workspace_id, hour, provider, model, key_id, billing, currency) DO UPDATE SET
+         requests = requests + 1,
+         estimated_requests = estimated_requests + excluded.estimated_requests,
+         tokens_in = tokens_in + excluded.tokens_in,
+         tokens_cache_read = tokens_cache_read + excluded.tokens_cache_read,
+         tokens_cache_write = tokens_cache_write + excluded.tokens_cache_write,
+         tokens_out = tokens_out + excluded.tokens_out,
+         cost_micros = cost_micros + excluded.cost_micros,
+         sale_micros = sale_micros + excluded.sale_micros`,
+    ).run(
+      e.workspaceId, Math.floor(e.ts / 3_600_000), e.provider, e.model, e.keyId ?? '', e.billing, e.currency, e.estimated ? 1 : 0,
+      ints(e.tokensIn), ints(e.tokensCacheRead), ints(e.tokensCacheWrite5m) + ints(e.tokensCacheWrite1h), ints(e.tokensOut),
+      ints(e.costMicros), ints(e.saleMicros),
+    );
+    return true;
+  });
+}
+
+/** Fila agregada de consumo de IA (por modelo, vía y moneda). */
+export interface AiUsageAggRow {
+  workspace_id: string;
+  provider: string;
+  model: string;
+  billing: 'catalog' | 'cost_plus';
+  currency: string;
+  requests: number;
+  estimated_requests: number;
+  tokens_in: number;
+  tokens_cache_read: number;
+  tokens_cache_write: number;
+  tokens_out: number;
+  cost_micros: number;
+  sale_micros: number;
+}
+
+/**
+ * Consumo de IA agregado por cuenta, proveedor, modelo, vía y moneda en un rango
+ * de horas `[fromHour, toHour)`. Sin `workspaceId`, de todas las cuentas.
+ */
+export function aiUsageAggregate(workspaceId: string | null, fromHour: number, toHour: number): AiUsageAggRow[] {
+  const where = workspaceId ? 'AND workspace_id = ?' : '';
+  const args: unknown[] = workspaceId ? [fromHour, toHour, workspaceId] : [fromHour, toHour];
+  return stmt(
+    `SELECT workspace_id, provider, model, billing, currency,
+            SUM(requests) AS requests, SUM(estimated_requests) AS estimated_requests,
+            SUM(tokens_in) AS tokens_in, SUM(tokens_cache_read) AS tokens_cache_read,
+            SUM(tokens_cache_write) AS tokens_cache_write, SUM(tokens_out) AS tokens_out,
+            SUM(cost_micros) AS cost_micros, SUM(sale_micros) AS sale_micros
+     FROM ai_usage_hourly
+     WHERE hour >= ? AND hour < ? ${where}
+     GROUP BY workspace_id, provider, model, billing, currency
+     ORDER BY model ASC`,
+  ).all(...args) as AiUsageAggRow[];
+}
+
+/** Venta de IA acumulada por la cuenta desde una hora (micro-céntimos, todas las vías). Presupuesto de cuenta. */
+export function workspaceAiSaleMicrosSince(workspaceId: string, fromHour: number): number {
+  const row = stmt('SELECT COALESCE(SUM(sale_micros), 0) AS total FROM ai_usage_hourly WHERE workspace_id = ? AND hour >= ?')
+    .get(workspaceId, fromHour) as { total: number };
+  return row.total;
+}
+
+/** Claves no revocadas de la cuenta (activas o suspendidas): cuentan para el tope. */
+export function countLiveWorkspaceApiKeys(workspaceId: string): number {
+  const row = stmt("SELECT COUNT(*) AS n FROM workspace_api_keys WHERE workspace_id = ? AND status <> 'revoked'").get(workspaceId) as { n: number };
+  return row.n;
+}
+
+const WORKSPACE_AI_COLUMNS = new Set(['ai_enabled', 'ai_billing_mode', 'ai_budget_cents_month', 'ai_rate_limit_rpm']);
+
+/** Ajustes de IA de la cuenta (lista blanca propia: no amplía la de `updateWorkspace`). */
+export function updateWorkspaceAi(workspaceId: string, fields: Record<string, unknown>): void {
+  const keys = Object.keys(fields).filter((k) => WORKSPACE_AI_COLUMNS.has(k));
+  if (keys.length === 0) return;
+  stmt(`UPDATE workspaces SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...keys.map((k) => fields[k]), workspaceId);
+}
+
+const MODEL_PRICE_EXTRA_COLUMNS = new Set([
+  'provider', 'cost_micros_cache_write_5m', 'cost_micros_cache_write_1h', 'long_threshold_tokens',
+  'long_cost_micros_in', 'long_cost_micros_cache', 'long_cost_micros_out', 'long_cost_micros_cache_write_5m',
+  'long_cost_micros_cache_write_1h', 'list_source', 'list_loaded_at',
+]);
+
+/**
+ * Columnas del cobro por modelo de `ai_model_prices` (escritura de caché, tramo
+ * largo, proveedor y tarifa de origen). La fila debe existir (`setModelPrice`).
+ */
+export function setModelPriceExtras(model: string, fields: Record<string, unknown>): void {
+  const keys = Object.keys(fields).filter((k) => MODEL_PRICE_EXTRA_COLUMNS.has(k));
+  if (keys.length === 0) return;
+  const val = (k: string) => {
+    const v = fields[k];
+    if (v == null) return null;
+    if (typeof v === 'number') return k === 'list_loaded_at' ? Math.round(v) : Math.max(0, Math.round(v));
+    return v;
+  };
+  stmt(`UPDATE ai_model_prices SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE model = ?`).run(...keys.map(val), model);
+}

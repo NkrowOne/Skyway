@@ -90,6 +90,8 @@ describe('POST /api/clients/onboard', () => {
     expect(keys).toHaveLength(1);
     expect(keys[0].key_hash).toBe(hashApiToken(key));
     expect(keys[0].budget_cents_month).toBe(5000);
+    // La cuenta nace con la IA activada: sin ello el gateway rechazaría la clave.
+    expect(getWorkspace(r.json.workspace.id)!.ai_enabled).toBe(1);
     const audit = negocioAll<{ n: number }>('SELECT COUNT(*) AS n FROM audit_log WHERE detail LIKE ?', `%${key}%`);
     expect(audit[0].n).toBe(0);
   });

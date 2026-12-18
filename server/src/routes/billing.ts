@@ -30,6 +30,7 @@ import {
   workspaceUsageRange,
 } from '../db';
 import { getBillingProfile, getSmtpSettings, getStripeSecretKey } from '../company';
+import { aiCostPlusLines } from '../aiusage';
 import { DEFAULT_COUNTRY, countryName } from '../countries';
 import { fireWorkspaceAlert } from '../alerts';
 import { InvoicePdfData, renderInvoicePdf } from '../invoicepdf';
@@ -1080,6 +1081,26 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
         discountable: !negotiated,
       });
     }
+  }
+  // IA cobrada por modelo (`cost_plus`): una línea por modelo y moneda con la
+  // venta ya medida en `ai_usage_hourly`. Se redondea a céntimos UNA vez por
+  // línea (la medición guarda micro-céntimos). Lo cobrado por catálogo va por
+  // los medidores de arriba y nunca aparece aquí: cada petición tiene una sola vía.
+  // Sin descuento comercial: el precio ya es coste + margen y un descuento podría
+  // dejarlo por debajo del coste del proveedor.
+  for (const r of aiCostPlusLines(ws.id, fromHour, toHour)) {
+    if (!checkCurrency(r.currency, `IA ${r.model}`)) continue;
+    const importe = Math.round(r.sale_micros / 1e6);
+    if (importe <= 0) continue;
+    rawLines.push({
+      label: `IA · ${r.model} (${r.requests} ${r.requests === 1 ? 'petición' : 'peticiones'})`.slice(0, 120),
+      kind: 'usage',
+      qty: 1,
+      unitCents: importe,
+      taxRate: profile.vatRate,
+      irpfRate: 0,
+      discountable: false,
+    });
   }
   const charges = listPendingCharges(ws.id, 'pending');
   for (const c of charges) {

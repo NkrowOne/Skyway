@@ -8,7 +8,7 @@
 > repos de GitHub y bases de datos sobre Docker, en un único servidor, con panel
 > web, métricas en vivo, dominios con TLS, backups y alertas.
 >
-> Versión de este documento: 0.41.0. Si el código y este documento discrepan,
+> Versión de este documento: 0.42.0. Si el código y este documento discrepan,
 > gana el código (`server/src/`).
 
 ---
@@ -159,6 +159,17 @@ server/src/
   github/resolve.ts     con qué credencial se clona cada servicio (App → conector → token global)
   railway/client.ts     cliente GraphQL de Railway (solo en memoria)
   railway/importer.ts   análisis y ejecución de la importación desde Railway
+  quotes.ts             presupuestos: numeración, versiones, totales, enlace público, aceptación, facturas y PDF (§6.2)
+  requests.ts           solicitudes de presupuesto que llegan de la web pública (§6.2)
+  brandmail.ts          correos de marca al cliente y avisos internos del negocio (`esAvisoInterno`)
+  clientaccounts.ts     cuenta de cliente con su propietario y su bienvenida (alta en un paso y aceptación)
+  portalauth.ts         claves `skp_` de la web pública: solo abren `/api/portal/*` (§6.3)
+  portalaccess.ts       acceso del cliente al Área de clientes con enlace de un solo uso (§6.3)
+  portalai.ts           consumo de IA que ve el cliente: siempre precio de venta, nunca coste
+  sso.ts                salto al panel de Skyway con un ticket de un solo uso; nunca para la administración (§6.3)
+  proxyconfianza.ts     de qué proxies se acepta la IP del cliente (loopback y `skyway-traefik`)
+  aiusage.ts            consumo de IA por modelo y líneas de cobro por coste más margen (§7.2.3)
+  anthropicprices.ts    tarifas de lista de Anthropic para «Cargar tarifas» (§7.2.3)
   routes/               una ruta por área (ver §7 API)
   tools/                herramientas de terminal del servidor, sin red ni sesión (ver §9):
     reset-password.ts   restablecer la contraseña de un usuario (último recurso)
@@ -191,6 +202,11 @@ web/src/
                         Métricas, Logs, Ajustes del servicio y Web (contenido de una web estática)
   webEstatica.ts                 webs estáticas en el panel: qué servicio lo es y subida de archivos (arrastre, carpetas, ZIP)
   components/web-estatica/       alta de una web estática, zona de subida, opciones de la web y credenciales
+  negocio.ts                     tipos, etiquetas y formatos de presupuestos, solicitudes y Área de clientes
+  pages/Presupuestos.tsx…        presupuestos (`/quotes`), su editor y su ficha; solicitudes (`/requests`);
+                                 Área de clientes (`/client-area`) y entrada con ticket (`/acceso`)
+  components/negocio/            alta de cliente en un paso, totales y filas de presupuesto
+  components/ai/, pages/AiUsage.tsx  consumo de IA por modelo, IA de cada cuenta y proveedores
   hosting/                       «Skyway Web» (`/web`): panel sencillo de las webs estáticas, con su marco, su entrada
                                  y sus estilos propios (`hosting.css`, clases `mw-`); ver §5.8
 ```
@@ -753,8 +769,11 @@ nunca aplica cambios, y se guarda en el despliegue para no pagarla dos veces.
 | `usage_meter_hourly` | agregado horario del uso para tarifar: `PK(subject_id, meter, hour)`, `quantity` |
 | `invoice_ledger` | **reservada** (Verifactu, RD 1007/2023): libro inmutable encadenado por huella SHA-256 — `id`, `seq`, `invoice_id`, `record_type` (`alta`/`anulacion`), `huella`, `huella_anterior`, `qr_url`, `sif_mode`, `estado_remision`… Se crea vacía para no exigir migración al activar Verifactu; la lógica llega en fase posterior |
 | `invoice_events_log` | **reservada** (Verifactu): registro de eventos del SIF encadenado por huella |
+| `workspaces` (IA) | `ai_enabled` (la IA de la cuenta; solo la cambia la administración), `ai_billing_mode` (excepción al modo global; null = el global), `ai_budget_cents_month` y `ai_rate_limit_rpm` (presupuesto y ritmo de la cuenta, suma de sus claves; null = el valor por defecto) |
 | `workspace_api_keys` | claves de API por cuenta para el proxy de IA: `id`, `workspace_id`, `name`, `key_hash` (sha256, único; el secreto `skai_…` solo se muestra al crear), `prefix`, `provider`, `allowed_models` (JSON), `status` (`active`/`suspended`/`revoked`), `budget_cents_month`, `spend_cents_cycle`, `rate_limit_rpm`, `last_used_at`, `expires_at`, `revoked_at`. El prefijo **no** empieza por `sky_`: nunca se resuelve como token de panel |
-| `ai_model_prices` | coste del operador por modelo y margen objetivo: `model` (PK), `cost_micros_in`/`cost_micros_cache`/`cost_micros_out` (micro-céntimos por millón de tokens), `margin_pct` (margen objetivo s/ venta, guía el PVP sugerido), `currency`, `source` (`auto` = lo mantiene la sincronización con la tarifa de Google, `manual` = fijado por el operador y respetado), `synced_at`, `updated_at`. Informativo; no interviene en la factura |
+| `ai_model_prices` | coste del operador por modelo y margen: `model` (PK), `provider` (`gemini`/`anthropic`, por el nombre), `cost_micros_in`/`cost_micros_cache`/`cost_micros_out` (micro-céntimos por millón de tokens; `cache` = lectura de caché), `cost_micros_cache_write_5m`/`_1h` (escritura de caché; null = 1,25×/2× la entrada), `long_threshold_tokens` y `long_cost_micros_*` (tramo de contexto largo), `margin_pct` (margen s/ venta), `currency`, `source` (`auto` = sincronización con Google, `manual` = fijado por el operador o cargado de la tarifa de Anthropic), `synced_at`, `list_source` (JSON: proveedor, fecha, USD/Mtok y cambio aplicado) y `list_loaded_at`, `updated_at`. Con el cobro `cost_plus` **es** el precio que se factura |
+| `ai_usage_events` | una fila por petición medida del gateway, con clave idempotente (`gw:<proveedor>:<id de respuesta>`): cuenta, clave, proveedor, modelo, vía de cobro (`catalog`/`cost_plus`, congelada al medir), moneda, tokens (entrada, caché leída, caché escrita 5 min y 1 h, salida), `cost_micros`, `sale_micros` y `estimated`. Se poda con `usage_events` |
+| `ai_usage_hourly` | agregado de `ai_usage_events` por `(workspace_id, hour, provider, model, key_id, billing, currency)`: peticiones (y cuántas estimadas), tokens, coste y venta en micro-céntimos. Alimenta los informes y las líneas `cost_plus` de la factura |
 | `passkeys` | credencial WebAuthn: `credential_id`, `public_key`, `counter`, `rp_id`… |
 | `api_tokens` | `token_hash` (sha256 hex), `prefix`, `expires_at` — tokens `sky_…` |
 | `settings` | pares clave/valor: `jwtSecret`, `githubToken`, `rootDomain`, `letsencryptEmail`, `serverIp`, `serverIpv6` (opcional: sin ella, cualquier AAAA de un dominio cuenta como ajeno), canales de alerta, `importReport:<projectId>`, `billingProfile` (perfil fiscal del emisor, JSON: razón social, NIF, domicilio, IVA por defecto, `defaultIrpfRate`, `sifMode` veri/no-veri, IBAN…), claves de Stripe (`stripeSecretKey`, `stripeWebhookSecret`, `stripePublishableKey` — las secretas nunca se devuelven), gateway de IA (`ai.geminiApiKey` — clave del operador, nunca devuelta; `ai.allowedModels`, `ai.geminiBaseUrl`), autoactualización de la tarifa de IA (`ai.prices.auto` por defecto activada, `ai.prices.url` fuente propia, `ai.prices.currency` por defecto EUR, `ai.prices.fx`/`ai.prices.fxAt` cambio USD→moneda, `ai.prices.defaultMarginPct`, `ai.prices.autoAllow`, `ai.prices.lastAt`/`ai.prices.last` resultado del último pase), dunning (`billing.dunningGraceDays` por defecto 14, `billing.dunningCancelDays` por defecto 44), Mailway (`mailway.baseUrl`, `mailway.serviceId`, `mailway.token` — token de gestión, nunca devuelto —, `mailway.traefikToken` y `mailway.traefikCache`, última configuración de Traefik saneada; `mailway.defaultPlanId`, plan con el que se crea el cliente si no lo elige un administrador; `mailway.hosts`, hosts públicos que anuncia la instancia; `mailway.containerHosts`, hosts de las reglas `Host(…)` de las etiquetas de Traefik de los contenedores `mailway-mail`, `mailway-webmail` y `mailway-panel`; `mailway.previousHosts`, nombres que fueron de la instancia (`[{host, lastSeen}]`) y siguen reservados hasta que el administrador los libera; `mailway.whitelabelHosts`, última lista buena de nombres de marca blanca de todos los clientes en cualquier estado, reservados para los servicios; `mailway.previousClient:<projectId>`, cliente que tenía el proyecto antes de desactivar el correo)… |
@@ -2508,6 +2527,38 @@ Fases: **Qué cambia → Preparar → En transición → Terminado**
 
 ---
 
+### 6.2 Presupuestos, solicitudes y alta de cliente
+
+Referencia completa en **[PRESUPUESTOS.md](PRESUPUESTOS.md)**. En resumen:
+
+- **Solicitudes** (`requests.ts`): lo que llega del formulario de la web pública.
+  Se convierten en presupuesto con un clic.
+- **Presupuestos** (`quotes.ts`): `PRE-<año>-<nnnn>`, con versiones (el cliente
+  ve la última enviada), líneas de pago único y de cuota (al mes o al año),
+  descuento, IVA e IRPF, anticipo (`depositPct`) y caducidad. Estados: borrador,
+  enviado, cambios pedidos, aceptado, rechazado, caducado y cancelado.
+- **Enlace público**: el cliente abre su presupuesto con un token de 32 bytes
+  (solo se guarda su hash y una copia cifrada para volver a copiarlo), pide
+  cambios, lo rechaza o lo acepta. La aceptación guarda la prueba (quién, cuándo,
+  IP, navegador y versión) y es automática: crea la cuenta del cliente si no
+  existe, la factura del pago al aceptar (en borrador por defecto,
+  `quotes.onAccept`) y las cuotas. El cliente ve los datos para pagar por
+  transferencia y puede avisar de que ya ha pagado.
+- **Alta de cliente en un paso** (`POST /api/clients/onboard`): cuenta, datos
+  fiscales, propietario con bienvenida, cliente de correo en Mailway y clave de
+  IA (que activa la IA de la cuenta). Un paso opcional que falla no deshace la
+  cuenta: se devuelve en `warnings`.
+
+### 6.3 Área de clientes (API del portal)
+
+Referencia completa en **[AREA-CLIENTES.md](AREA-CLIENTES.md)**. La web pública
+habla con Skyway de servidor a servidor por `/api/portal/*` con una clave
+`skp_…` (Ajustes → Área de clientes). Esa clave solo abre esas rutas y nunca el
+resto de la API. El cliente accede con un enlace de un solo uso que recibe por
+correo y ve sus presupuestos, facturas, servicios, correo y consumo de IA (a
+precio de venta). Desde ahí salta a su panel de Skyway o de Mailway con un
+ticket de un solo uso; los saltos nunca valen para la administración.
+
 ## 7. Referencia de la API REST
 
 Convenciones: base `/api`. Autenticación por **cookie** de sesión o **`Authorization: Bearer sky_…`**.
@@ -2638,29 +2689,90 @@ ciclo se suman: plan + suscripciones activas (recurrentes fijas, por uso medido 
 por tramos graduated/volume) + cargos puntuales pendientes; el IVA se desglosa por
 tipo y los cargos se marcan como facturados.
 
-### 7.2.3 Gateway de IA (Gemini) — proxy con medición por cliente
-Skyway actúa de **proxy multiplexado** ante Gemini: guarda una clave de proyecto
-del operador (en `settings`, nunca expuesta) y emite una clave `skai_…` por cuenta
-que abre **solo** el proxy (jamás el panel). Tras cada respuesta lee `usageMetadata`
-y registra el consumo (`ai_tokens_in`/`ai_tokens_cache_in`/`ai_tokens_out`/`ai_requests`),
-que se factura con los productos de IA del catálogo. El corte (impago o manual) es
-inmediato y reversible: se hace sobre la clave de Skyway, sin tocar Google.
+### 7.2.3 Gateway de IA (Gemini y Anthropic) — proxy con medición por cliente
+Skyway actúa de **proxy multiplexado** ante Gemini y Anthropic: guarda una clave
+del operador por proveedor (en `settings`, nunca expuesta) y emite una clave
+`skai_…` por cuenta que abre **solo** el proxy (jamás el panel) y sirve para los
+dos proveedores. Tras cada respuesta lee el uso y lo registra por petición y por
+modelo en `ai_usage_hourly`. El corte (impago o manual) es inmediato y
+reversible: se hace sobre la clave de Skyway, sin tocar al proveedor.
+
+**Dos vías de cobro, una por petición.** `ai.billingMode` (global) y
+`workspaces.ai_billing_mode` (excepción por cuenta) eligen la vía de Gemini:
+`catalog` (como antes: medidores `ai_tokens_in`/`ai_tokens_cache_in`/`ai_tokens_out`/`ai_requests`
+y productos del catálogo) o `cost_plus` (coste del proveedor del modelo + su margen,
+sin tocar el catálogo). **Anthropic se cobra siempre por `cost_plus`.** La vía se
+decide antes de reenviar y se congela al medir: lo de `cost_plus` no pasa por los
+medidores, y lo de `catalog` no genera líneas por modelo, así que nada se cobra dos
+veces. Precio de venta = coste / (1 − margen/100), la misma semántica de margen sobre
+la venta que ya usaba `ai_model_prices` («Beneficio por modelo»): un 30 % deja 30 de
+cada 100 de venta. Se guardan micro-céntimos por petición y se redondea a céntimos
+**una vez por línea** de factura: `generateCycleDraft` añade una línea «IA · <modelo>
+(N peticiones)» por modelo y moneda cobrados por `cost_plus` en el ciclo (sin descuento
+comercial, para no vender por debajo del coste); regenerar el borrador lee lo medido y
+no duplica.
+
+**Medición.** Gemini: `promptTokenCount − cachedContentTokenCount +
+toolUsePromptTokenCount` como entrada, la caché aparte y `candidates + thoughts` como
+salida. Anthropic: `input_tokens` (sin caché), `cache_read_input_tokens`,
+`cache_creation_input_tokens` (con el desglose `ephemeral_5m`/`ephemeral_1h` si viene)
+y `output_tokens`; en streaming se combinan `message_start` y `message_delta`
+(acumulado); con `usage.iterations` se suman todas las iteraciones, cada una con su
+tramo de contexto largo. Un flujo cortado antes del uso final se cobra con lo medido
+(la entrada llega en `message_start`) más una estimación de la salida reenviada
+(≈ 4 caracteres por token), marcado `estimated`; la ruta compatible con OpenAI hace lo
+mismo cuando falta el trozo final con el uso. Cada petición es idempotente por su id de
+respuesta.
+
+**Falla cerrado.** No se reenvía una petición que no se pueda cobrar: en `catalog`,
+si la cuenta no está suscrita a los tres medidores de tokens (402); en `cost_plus`, si
+el modelo no tiene precio (402). Tampoco lo que cambia el precio sin que el uso lo
+refleje (400): en Anthropic, `speed` distinto de `standard`, `fallbacks`,
+`inference_geo` distinto de `global`, `service_tier` distinto de `standard_only`,
+`container`, `mcp_servers`, herramientas del servidor (solo se admiten las del cliente:
+sin `type`, `custom`, `bash_*`, `text_editor_*`, `computer_*`, `memory_*`) y betas fuera
+de `ai.anthropicBetas` (por defecto `compact-2026-01-12` y
+`thinking-display-updates-2026-08-18`); en Gemini, las herramientas cobradas por
+consulta (`googleSearch`, `googleSearchRetrieval`, `urlContext`, `codeExecution`,
+`googleMaps`, también por la ruta compatible con OpenAI y `extra_body`).
+
+**IA por cuenta.** La IA se **activa por cuenta** (`ai_enabled`, solo la
+administración; al actualizar se activó en las cuentas que ya tenían claves). Un
+propietario solo crea claves si está activada y no puede fijar presupuesto, ritmo ni
+modelos (se aplican los valores por defecto de `ai.accountDefaults`). Hay un tope de
+claves sin revocar por cuenta (10 por defecto, configurable) y un **presupuesto y un
+ritmo de cuenta** (suma de sus claves, también las revocadas) además de los de cada
+clave. Todo se comprueba en cada petición, también con las claves ya emitidas.
+
+**Tarifa de Anthropic.** No se descarga: es un catálogo interno fechado
+(`anthropicprices.ts`, USD/Mtok a 3-11-2026, ids exactos sin sufijo de fecha). «Cargar
+tarifas de Anthropic» (Contabilidad) la convierte a la moneda de facturación con un
+**tipo de cambio que escribe la administración** (obligatorio, sin valor oculto),
+guarda la tarifa de origen y la fecha en cada fila, conserva el margen de los modelos
+que ya lo tenían y los añade a los modelos permitidos. Todo queda editable.
 
 | Método | Ruta | Nivel | Descripción |
 | --- | --- | --- | --- |
-| POST | `/gw/v1beta/models/<modelo>:generateContent` | clave `skai_` (auth propia) | proxya a Gemini con la clave del operador; valida modelo (allowlist fail-closed), mide `usageMetadata` y registra el uso |
+| POST | `/gw/v1beta/models/<modelo>:generateContent` | clave `skai_` (auth propia) | proxya a Gemini con la clave del operador; valida modelo (allowlist fail-closed), herramientas y precio; mide `usageMetadata` |
 | POST | `/gw/v1beta/models/<modelo>:streamGenerateContent` | clave `skai_` | igual, en **streaming SSE** (`?alt=sse` reenviado byte a byte); mide el último `usageMetadata` al cerrar |
-| POST | `/gw/v1beta/openai/chat/completions` | clave `skai_` | API **compatible con OpenAI** (streaming y no-streaming); el `usage` se mapea a la medición existente |
-| GET | `/gw/v1beta/models` | clave `skai_` | modelos permitidos para esa clave |
-| GET | `/workspaces/:id/keys` | manage | claves de IA de la cuenta (prefijo, estado, uso; nunca el secreto) |
-| POST | `/workspaces/:id/keys` | manage (session) | emite una clave; el secreto `skai_…` se devuelve **una sola vez** |
+| POST | `/gw/v1beta/openai/chat/completions` | clave `skai_` | API **compatible con OpenAI** (streaming y no-streaming); el `usage` se mapea a la medición; sin trozo final, estimación |
+| GET | `/gw/v1beta/models` | clave `skai_` | modelos de Gemini permitidos para esa clave |
+| POST | `/gw/anthropic/v1/messages` | clave `skai_` (`x-api-key` o `Bearer`) | Messages API de Anthropic con y sin `stream`; `anthropic-version` del cliente (por defecto `2023-06-01`); errores propios en la forma de Anthropic |
+| POST | `/gw/anthropic/v1/messages/count_tokens` | clave `skai_` | se reenvía y no se cobra; 60 por minuto y clave |
+| GET | `/gw/anthropic/v1/models`, `/gw/anthropic/v1/models/:id` | clave `skai_` | lista **propia** (no se reenvía): modelos de Anthropic permitidos y con precio |
+| GET | `/workspaces/:id/keys` | manage | claves de IA de la cuenta (prefijo, estado, uso; nunca el secreto), `aiEnabled`, `maxKeys` y qué proveedores están configurados |
+| POST | `/workspaces/:id/keys` | manage (session) | emite una clave; el secreto `skai_…` se devuelve **una sola vez**. Propietario: solo con la IA activada y sin fijar límites (`403 ai_not_enabled`/`ai_key_limits_admin_only`); tope de claves (`409 ai_key_limit`) |
 | PATCH | `/workspaces/:id/keys/:keyId` | admin | edita nombre/modelos/presupuesto/límite/caducidad |
 | POST | `/workspaces/:id/keys/:keyId/block`·`/unblock` | admin | corte / reactivación manual (instantáneo) |
 | DELETE | `/workspaces/:id/keys/:keyId` | manage | revoca la clave (irreversible) |
-| GET·PUT | `/ai/gateway/config` | admin | clave de Gemini (enmascarada), host y modelos permitidos; `explainEnabled` (botón «Explicar con IA» de los despliegues fallidos, activado por defecto) y `explainModel` (vacío = `gemini-4-hydrogen`) |
-| GET | `/ai/gateway/prices` | admin | coste del operador por modelo (`ai_model_prices`), margen objetivo, **PVP sugerido** (coste/(1−margen)), PVP de referencia del catálogo, estado de la autoactualización (`sync`) y tarifa de lista conocida (`list_usd`) |
-| PUT·DELETE | `/ai/gateway/prices/:model` | admin | fija/borra coste (€/M: entrada, cache, salida) y `marginPct` (margen objetivo s/ venta) de un modelo. Tocar el coste marca la fila `manual`; cambiar solo el margen la deja en `auto`; borrarla la devuelve al automático |
-| POST | `/ai/gateway/prices/sync` | admin+sesión | refresca la tarifa contra Google ahora mismo y devuelve el resultado (altas, actualizados, respetados a mano, sin tarifa, modelos nuevos detectados) |
+| GET·PUT | `/workspaces/:id/ai/settings` | manage · admin | IA de la cuenta: `enabled`, `billingMode` (null = global), `budgetCentsMonth`, `rateLimitRpm`, y en lectura los efectivos, la venta del ciclo y las claves vivas |
+| GET | `/workspaces/:id/ai/usage?from=&to=` | manage | consumo por modelo de la cuenta (forma de abajo) |
+| GET | `/ai/usage?from=&to=` | admin | consumo por modelo y por cuenta de todas las cuentas |
+| GET·PUT | `/ai/gateway/config` | admin | claves de Gemini y de Anthropic (enmascaradas), host y modelos permitidos; `explainEnabled`/`explainModel`; `anthropicBetas`, `billingMode` y `accountDefaults` (`maxKeys`, `accountBudgetCents`, `accountRateRpm`, `keyBudgetCents`, `keyRateRpm`) |
+| GET | `/ai/gateway/prices` | admin | precios por modelo (`ai_model_prices`) con proveedor, escritura de caché, tramo largo y tarifa de origen; PVP sugerido, PVP de referencia del catálogo, estado de la autoactualización (`sync`), tarifas de lista de Google (`list_usd`) y de Anthropic (`anthropic_list_usd`, `anthropic_list_date`) |
+| PUT·DELETE | `/ai/gateway/prices/:model` | admin | fija/borra coste (€/M: entrada, caché leída, salida; opcionales: escritura de caché 5 min/1 h y tramo largo) y `marginPct`. Tocar el coste marca la fila `manual`; cambiar solo el margen la deja en `auto`; borrarla la devuelve al automático |
+| POST | `/ai/gateway/prices/anthropic/load` | admin | «Cargar tarifas de Anthropic»: `fxRate` obligatorio, `currency`, `marginPct` (modelos nuevos), `allow` (añadir a los permitidos, sí por defecto), `models` |
+| POST | `/ai/gateway/prices/sync` | admin+sesión | refresca la tarifa de Google ahora mismo (solo modelos de Gemini) |
 | PUT | `/ai/gateway/prices/config` | admin | ajustes de la autoactualización: `auto`, `url` (fuente propia), `currency`, `fxRate`, `defaultMarginPct`, `autoAllow` |
 | GET | `/workspaces/:id/alerts` | manage | avisos de la cuenta (facturación, uso, morosidad) |
 
@@ -2689,13 +2801,22 @@ nunca se registra ni se reenvía, y las cabeceras de Google no se propagan al
 cliente. La URL upstream se construye en servidor a partir del modelo validado (no
 se refleja el path del cliente → anti-SSRF).
 
-**Presupuesto y límite por clave.** Cada clave admite `budget_cents_month` (tope de
-gasto del ciclo) y `rate_limit_rpm` (peticiones por minuto, token-bucket en
-memoria). El proxy acumula el gasto tarifado del cliente en `spend_cents_cycle`
-(sumando fracciones de céntimo para no perder peticiones pequeñas) y **rechaza**
-con 402 al superar el presupuesto y con 429 al superar el ritmo; el contador se
-reancla al inicio de cada ciclo. Es un guardarraíl (importe aproximado); el importe
-final de factura lo fija el catálogo al cerrar el ciclo.
+**Presupuesto y límite por clave y por cuenta.** Cada clave admite
+`budget_cents_month` (tope de gasto del ciclo) y `rate_limit_rpm` (peticiones por
+minuto, token-bucket en memoria); la cuenta, `ai_budget_cents_month` y
+`ai_rate_limit_rpm` (suma de sus claves). El proxy acumula en `spend_cents_cycle` el
+**precio de venta** de cada petición (el de `cost_plus`, o el del catálogo en
+`catalog`; sumando fracciones de céntimo) y **rechaza** con 402 al superar un
+presupuesto y con 429 al superar un ritmo; el gasto de la cuenta sale de
+`ai_usage_hourly` desde el inicio del ciclo. En `catalog` es un guardarraíl (importe
+aproximado con el primer tramo); el importe final lo fija el catálogo al cerrar el ciclo.
+
+**Consumo de IA (lectura).** `aiUsageSummary(workspaceId, fromMs, toMs)`
+(`aiusage.ts`) devuelve `{ from, to, currency, totals: { requests, costCents,
+saleCents }, byModel: [{ provider, model, requests, tokensIn, tokensCached,
+tokensCacheWrite, tokensOut, costCents, saleCents, billing }], byWorkspace? }`
+(`byWorkspace` solo en la vista global). La página «Consumo de IA» (Negocio) y la
+ficha de la cuenta lo enseñan con rango de fechas, coste, venta y margen.
 
 **Streaming y compatibilidad.** Además de `generateContent`, el proxy admite
 `streamGenerateContent` (SSE nativo de Gemini, `?alt=sse`, reenviado tal cual al

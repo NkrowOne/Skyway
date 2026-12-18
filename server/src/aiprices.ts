@@ -390,7 +390,9 @@ export async function syncAiModelPrices(trigger: 'manual' | 'auto' = 'manual'): 
   base.fxRate = fxRate;
 
   const existing = new Map(listModelPrices().map((r) => [r.model, r]));
-  const models = [...new Set([...getAllowedModels(), ...existing.keys()])].sort();
+  // Solo Gemini: los modelos de Anthropic se cargan con su propia acción y no
+  // deben aparecer como «sin tarifa» en cada pase.
+  const models = [...new Set([...getAllowedModels(), ...existing.keys()])].filter((m) => !m.startsWith('claude-')).sort();
   // USD/Mtok → micro-céntimos/Mtok en la moneda del operador (×100 céntimos, ×1e6 micros).
   const toMicros = (usd: number) => Math.round(usd * fxRate * 100 * 1e6);
 

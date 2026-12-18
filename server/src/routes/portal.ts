@@ -30,7 +30,7 @@ import {
   updateWorkspace,
   getWorkspace,
 } from '../db';
-import { brandName, getPortalSettings, notifyAdmin, supportEmail } from '../brandmail';
+import { brandName, esAvisoInterno, getPortalSettings, notifyAdmin, supportEmail } from '../brandmail';
 import {
   MailwayError,
   PORTAL_MAILWAY_TIMEOUT_MS,
@@ -43,7 +43,7 @@ import {
   workspaceExternalRef,
 } from '../mailway';
 import { portalLoginAvailable, requestPortalAccess, verifyPortalAccess } from '../portalaccess';
-import { getGeminiApiKey } from '../aigateway';
+import { getAnthropicApiKey, getGeminiApiKey } from '../aigateway';
 import { portalAiSummary } from '../portalai';
 import { portalAudit, portalAuth, portalClient, portalError, portalOwner, requirePortalOwner } from '../portalauth';
 import { portalRequestSummaries, createRequest } from '../requests';
@@ -159,17 +159,6 @@ function portalInvoice(inv: InvoiceRow, termsDays: number, ahora: number) {
     stripeUrl: inv.status === 'issued' ? inv.stripe_url : null,
     transferNotifiedAt: inv.transfer_notified_at ?? null,
   };
-}
-
-// ---------- alertas ----------
-
-/**
- * Avisos para el administrador que se guardan como alertas de la cuenta
- * (presupuestos, solicitudes, transferencias, fallos de envío): no son para el
- * cliente y pueden llevar datos internos.
- */
-function avisoInterno(type: string): boolean {
-  return type === 'negocio' || type === 'invoice_email_failed' || /^(quote|request|portal)_/.test(type);
 }
 
 // ---------- servicios (sin Docker: estado guardado) ----------
@@ -462,7 +451,7 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
         login: portalLoginAvailable(),
         sso: settings.ssoEnabled,
         mail: mailwayConfigured(),
-        ai: !!getGeminiApiKey(),
+        ai: !!getGeminiApiKey() || !!getAnthropicApiKey(),
       },
     };
   });
@@ -562,7 +551,7 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
         });
       const projectIds = listWorkspaceProjects(ws.id).map((p) => p.id);
       const alerts = [...listWorkspaceAlerts(ws.id), ...(projectIds.length ? listAlerts({ openOnly: true, projectIds, limit: 50 }) : [])]
-        .filter((a) => !avisoInterno(a.type))
+        .filter((a) => !esAvisoInterno(a.type))
         .sort((a, b) => b.ts - a.ts)
         .slice(0, 20)
         .map((a) => ({ id: a.id, severity: a.severity, title: a.title, message: a.message, ts: a.ts }));

@@ -30,6 +30,8 @@ export interface QuoteBucket {
   discountCents: number;
   baseCents: number;
   taxCents: number;
+  /** Retención de IRPF que se resta del total (0 si no hay). */
+  irpfCents?: number;
   totalCents: number;
   breakdown: { rate: number; baseCents: number; quotaCents: number }[];
 }
@@ -38,7 +40,7 @@ export interface QuoteTotals {
   once: QuoteBucket;
   monthly: QuoteBucket;
   yearly: QuoteBucket;
-  dueOnAccept: { baseCents: number; taxCents: number; totalCents: number };
+  dueOnAccept: { baseCents: number; taxCents: number; irpfCents?: number; totalCents: number };
 }
 
 export interface QuoteInput {
@@ -222,6 +224,10 @@ export interface PortalSettings {
   supportEmail: string;
   loginEnabled: boolean;
   ssoEnabled: boolean;
+  /** Dirección del panel de Skyway a la que salta el cliente desde su área. */
+  skywayUrl?: string;
+  /** La dirección la fija el dominio del servidor (SKYWAY_DOMAIN): no se edita. */
+  skywayUrlFromEnv?: boolean;
 }
 
 export interface PortalKey {
@@ -435,6 +441,9 @@ export const QUOTE_EVENT_LABEL: Record<string, string> = {
   balance_invoice: 'Factura del resto creada',
   recurring_activated: 'Cuotas iniciadas',
   email_failed: 'No se ha podido enviar el correo',
+  emailed: 'Correo enviado al cliente',
+  note: 'Nota',
+  invoice_issued: 'Factura emitida',
 };
 
 export const QUOTE_ACTOR_LABEL: Record<string, string> = {

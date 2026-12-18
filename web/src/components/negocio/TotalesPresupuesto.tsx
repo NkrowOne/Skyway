@@ -32,6 +32,7 @@ function Bloque({ titulo, b, currency, sufijo }: { titulo: string; b: QuoteBucke
       ) : (
         <Fila label="IVA" value={dinero(b.taxCents, currency)} />
       )}
+      {(b.irpfCents ?? 0) > 0 && <Fila label="Retención de IRPF" value={`−${dinero(b.irpfCents ?? 0, currency)}`} />}
       <Fila label="Total" value={`${dinero(b.totalCents, currency)}${sufijo}`} strong />
     </div>
   );

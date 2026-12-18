@@ -1,4 +1,5 @@
 import { FastifyInstance } from 'fastify';
+import { esAvisoInterno } from '../brandmail';
 import { z } from 'zod';
 import { assertWorkspaceAccess, currentUser, requireAdmin, requireAuth, requireSession } from '../auth';
 import { audit, auditSystem } from '../audit';
@@ -390,8 +391,13 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     const ws = getWorkspace(id);
     if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
     if (!assertWorkspaceAccess(req, reply, id)) return reply;
+    // Los avisos de negocio (presupuestos, solicitudes, transferencias) se
+    // guardan en la cuenta pero son para el operador: el propietario no los ve.
+    const esAdmin = currentUser(req)!.role === 'admin';
     return {
-      alerts: listWorkspaceAlerts(id).map((a) => ({
+      alerts: listWorkspaceAlerts(id)
+        .filter((a) => esAdmin || !esAvisoInterno(a.type))
+        .map((a) => ({
         id: a.id,
         ts: a.ts,
         severity: a.severity,
