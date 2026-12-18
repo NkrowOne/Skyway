@@ -3234,11 +3234,33 @@ booleanos, igual que el token de GitHub).
 | Método | Ruta | Nivel | Descripción |
 | --- | --- | --- | --- |
 | GET | `/billing/profile` | admin | perfil fiscal del emisor (IVA/IRPF por defecto, modo Verifactu) + estado de Stripe (claves como booleanos) |
-| PUT | `/billing/profile` | admin | actualiza el perfil fiscal (incl. `defaultIrpfRate`, `sifMode`); las claves de Stripe se guardan solo si se envían (`''` las borra) |
-| GET·PUT | `/billing/automation` | admin | automatización: `autoGenerate` (generar el borrador del ciclo), `autoIssue` (emitirlo automáticamente; opt-in, off por defecto) y umbrales de morosidad (`dunningGraceDays` ≤ `dunningCancelDays`) |
-| GET | `/accounting/summary?months=` | admin | totales (facturado/cobrado/pendiente/borrador/anulado), serie mensual de ingresos y desglose por cliente |
-| GET | `/accounting/invoices?status=` | admin | todas las facturas de todos los clientes (nº, tipo, NIF, base, IVA, IRPF) |
+| PUT | `/billing/profile` | admin | actualiza el perfil fiscal (incl. `defaultIrpfRate`, `sifMode`, `paymentTermsDays`); es parcial: solo cambia lo que se envía. Las claves de Stripe se guardan solo si se envían (`''` las borra). Vaciar `smtpHost` desactiva `emailOnIssue` únicamente si no queda otro correo saliente (`mailReady()`) |
+| GET·PUT | `/billing/automation` | admin | automatización: `autoGenerate` (generar el borrador del ciclo), `autoIssue` (emitirlo automáticamente; opt-in, off por defecto), `emailOnIssue` (enviar la factura al cliente al emitirla) y umbrales de morosidad (`dunningGraceDays` ≤ `dunningCancelDays`). El `PUT` es parcial. Activar `emailOnIssue` sin correo saliente (`mailReady()`: Mailway o SMTP) da 400; la comprobación solo se hace al activarlo, así que el resto de ajustes se guarda aunque no haya correo |
+| GET | `/accounting/summary?months=` | admin | `totals` en la moneda principal (facturado/cobrado/pendiente/borrador/anulado, más `draftCount`, `pendingCount`, `overdue`, `overdueCount` y lo facturado y cobrado en el mes en curso: `monthInvoiced`, `monthPaid`), `monthStart`, serie mensual de ingresos y `byClient` completo, sin recorte (`invoiced`, `paid`, `pending`, `overdue`, `count` por cliente y moneda) |
+| GET | `/accounting/invoices?status=` | admin | todas las facturas de todos los clientes (nº, tipo, NIF, base, IVA, IRPF), cada una con `client_name` (el nombre del cliente guardado en la factura: lo que queda si la cuenta ya no existe), `created_at`, `effective_due_at` (el vencimiento guardado al emitir o, si falta, emisión + plazo de pago) y `overdue` (emitida, sin cobrar y fuera de plazo) |
 | GET | `/accounting/export.csv` | admin | libro registro de facturas emitidas en CSV (nº, tipo, NIF receptor, base, IVA, IRPF, total; guardas anti-inyección de fórmulas) |
+
+**Pantalla (`/accounting`, `web/src/pages/Accounting.tsx` y
+`web/src/components/contabilidad/`).** Seis pestañas con URL propia
+(`/accounting?tab=…`; sin `tab`, «Resumen»):
+
+| Pestaña | `tab` | Contenido | Parámetros y anclas |
+| --- | --- | --- | --- |
+| Resumen | — | «Para hacer» (facturas vencidas, borradores por emitir y lo que falta por configurar, cada tarea con su enlace), lo facturado y cobrado en el mes, pendiente, vencido y borradores, ingresos por mes y lo que hace Skyway de forma automática | — |
+| Facturas | `facturas` | todas las facturas, con búsqueda por número, cliente o NIF, filtro por estado y, en cada fila, emitir, marcar como pagada (con la forma de cobro), PDF, enviar por correo, crear enlace de pago y abrirla en su cuenta | `estado` (`draft`, `issued`, `overdue`, `paid`, `void`), `q` |
+| Cobros | `cobros` | pendiente de cobro, vencido y dentro de plazo, y las facturas por cobrar ordenadas por vencimiento | `ver=vencidas` |
+| Clientes | `clientes` | facturado, cobrado, pendiente y vencido por cliente | — |
+| IA | `ia` | gateway de IA, beneficio por modelo y proveedores, fuera del día a día | `#gateway`, `#margen`, `#proveedores` |
+| Ajustes | `ajustes` | datos de la empresa, numeración e impuestos, cobro por transferencia, Stripe, facturación automática, vencimiento e impago y correo saliente; cada sección se guarda por separado | `#empresa`, `#impuestos`, `#banco`, `#stripe`, `#automatizacion`, `#impago`, `#correo` |
+
+Un ancla sin `tab` abre su pestaña (`/accounting#correo` lleva a Ajustes →
+«Correo saliente»; también valen `#smtp`, `#correo-saliente`, `#iban`, `#banco`,
+`#gateway-ia`…), de modo que los enlaces antiguos a `/accounting` siguen
+funcionando. La tabla de anclas está en `contabilidad.ts` (`destinoAncla`), junto
+con el resto de la lógica sin React (estado visible de cada factura, filtros,
+orden de los cobros, «Para hacer» y validación del IBAN), que cubre
+`web/test/contabilidad.test.ts`. Ver, editar, rectificar y anular una factura
+siguen en la ficha de su cuenta (Facturación).
 
 ### 7.2.2 Catálogo multimodular, suscripciones y uso
 Facturación de servicios (web, IA, hosting, BBDD, dominios, soporte, a medida)
@@ -3362,7 +3384,7 @@ facturación de cada cuenta se **genera el borrador** del ciclo completo anterio
 es un acto legal irreversible y la confirma un humano—; si el operador activa
 `autoIssue` (opt-in, off por defecto) el borrador se **emite** solo (número de serie +
 bloqueo) y se avisa por alerta. Todo es configurable desde Contabilidad →
-«Automatización de facturación». Después se evalúa la **morosidad**: una factura
+Ajustes («Facturación automática» y «Vencimiento e impago»). Después se evalúa la **morosidad**: una factura
 emitida y no cobrada pasa a
 vencida a los `paymentTermsDays`, dispara recordatorio, y a los `dunningGraceDays`
 **suspende** las claves de IA y pausa las suscripciones (alerta crítica), y a los
