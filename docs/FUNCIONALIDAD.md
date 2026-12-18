@@ -190,6 +190,9 @@ server/src/
   passwordlinks.ts      enlaces de un solo uso para crear o restablecer la contraseña del panel (§4, §6.6)
   timeline.ts           línea de tiempo de una cuenta (§6.7): fuentes, textos para el cliente y lista blanca
   servers.ts            registro de servidores, token cifrado con `servers.key` y comprobación cada 5 minutos (§6.8)
+  pendientes.ts         «Pendiente»: la bandeja del propietario, de solo lectura y sin red (§6.9)
+  resumendiario.ts      resumen diario por correo, alertas que se abren y se cierran solas y cierre de los avisos
+                        de negocio ya atendidos; lo llama `scheduler.ts` cada 10 minutos (§6.9)
   routes/               una ruta por área (ver §7 API). Nuevas: `launch.ts` (lanzar cliente, «qué tiene» la cuenta y
                         trabajos de aprovisionamiento), `portalservicios.ts` (catálogo y ampliaciones del Área de
                         clientes), `correo.ts` (`/api/mail/*`), `cuentacorreo.ts` (pestaña «Correo» de la cuenta),
@@ -3061,6 +3064,40 @@ vive (`workspaces.server_id`, null = el local); un servidor con cuentas no se
 puede eliminar. Qué hay hecho y qué falta para repartir la carga:
 [MULTISERVIDOR.md](MULTISERVIDOR.md).
 
+### 6.9 «Pendiente»: la bandeja del propietario (`pendientes.ts`, `resumendiario.ts`)
+
+Lo primero que ve un administrador en la página de inicio: una sola lista con lo
+que tiene que hacer a mano y lo que puede pasar sin que se entere, cada asunto con
+el enlace a la pantalla donde se resuelve. La auditoría de la que sale, con lo que
+cubre y lo que queda fuera, está en [PANEL-PENDIENTES.md](PANEL-PENDIENTES.md).
+
+- **Qué entra**, por áreas y en este orden: cobros (presupuesto aceptado sin
+  cobrar, transferencia avisada por el cliente), servicios por activar
+  (activaciones fallidas o atascadas, cuotas sin iniciar), solicitudes y
+  presupuestos, facturación (borradores por emitir, facturas vencidas, cuentas
+  cortadas por impago, ciclos que no se pueden facturar), correo que no sale, IA
+  (topes, modelos sin precio) y plataforma (servidores caídos, disco, Let's
+  Encrypt bloqueado, alertas abiertas por familias).
+- **Gravedad**: `urgente`, `atencion` o `info`. El menú cuenta las dos primeras.
+  Un cobro avisado por el cliente es siempre lo primero.
+- **Puesta en marcha**: lo que falta por configurar y lo que se hace a mano y
+  puede ir solo (pasos «Recomendado»). Cada paso se calcula del estado real y
+  desaparece al completarlo; los que pueden no aplicar se omiten y se recuperan.
+- **Reglas**: solo lectura, sin red, una consulta por recolector con su límite
+  (`hayMas` si no cabe todo; `incompleta` si una revisión ha fallado). Los
+  importes son siempre lo que se cobra al cliente, nunca costes, y de las claves
+  solo se sabe si existen.
+- **Sin abrir el panel** (`pendientesTick`, cada 10 minutos): abre una alerta, que
+  sale por los canales, para el disco, el correo que no sale, los topes de IA, los
+  modelos sin precio, los ciclos sin facturar y las activaciones atascadas, y la
+  cierra cuando el asunto desaparece; lo urgente manda además un correo al
+  propietario. Cierra los avisos de negocio ya atendidos (solicitud contestada,
+  cobro registrado, activación reintentada). Y envía el **resumen diario**: una
+  vez al día a partir de la hora elegida (8:00 por defecto, hora del servidor),
+  solo si hay algo urgente o que requiera atención, con el recuento y los diez
+  asuntos más urgentes. El día se marca antes de enviar: nunca sale dos veces.
+  Se apaga y se cambia de hora en Alertas.
+
 ## 7. Referencia de la API REST
 
 Convenciones: base `/api`. Autenticación por **cookie** de sesión o **`Authorization: Bearer sky_…`**.
@@ -3962,6 +3999,17 @@ Rutas de `routes/servers.ts`. Todas **admin**; crear, cambiar y borrar exigen ad
 | POST | `/servers/:id/check` | admin | comprueba ya el servidor → `{server}`; `404 server_not_found` |
 
 La asignación de una cuenta a un servidor es `PUT /workspaces/:id/server` (§7.2.1).
+
+### 7.20 Pendiente (§6.9)
+Rutas de `routes/pendientes.ts`. Todas **admin**. Errores `{error, code}`.
+
+| Método | Ruta | Nivel | Descripción |
+| --- | --- | --- | --- |
+| GET | `/pendientes` | admin | `{pendientes: [{id, tipo, grupo, gravedad: 'urgente'\|'atencion'\|'info', titulo, detalle, cuenta: {id, nombre}\|null, enlace, accion, desde, omitible, omitido}], totales: {urgente, atencion, info, total}, omitidos, hayMas, incompleta, generadoEn}`, ordenados por gravedad. `enlace` es una ruta del panel. `?omitidos=1` incluye lo omitido (los totales no lo cuentan) |
+| POST | `/pendientes/omitir` | admin | `{id, omitido}` → `{ok}`; `409 pendiente_no_omitible` (no existe o no se puede omitir), `400 validation` |
+| GET | `/pendientes/resumen` | admin | `{resumen: {activado, hora, ultimoEnvio, destino, correoListo}}` |
+| PUT | `/pendientes/resumen` | admin | `{activado?, hora?}` (hora 0–23) → `{resumen}`; `400 validation` |
+| POST | `/pendientes/resumen/enviar` | admin | envía el resumen ahora, sin contar para el del día → `{enviado: true, asuntos, destino}` o `{enviado: false, mensaje}` si no hay nada pendiente; `409 resumen_sin_destino`, `409 resumen_fallo` |
 
 ---
 

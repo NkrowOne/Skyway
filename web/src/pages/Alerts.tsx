@@ -1,8 +1,9 @@
 import { memo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { Archive, CheckCircle2, Cpu, Lightbulb, MemoryStick, Power, RefreshCw, Rocket, RotateCcw } from 'lucide-react';
+import { Archive, Bell, CheckCircle2, Cpu, FileText, Inbox, Lightbulb, ListChecks, MemoryStick, Power, Receipt, RefreshCw, Rocket, RotateCcw } from 'lucide-react';
 import { api } from '../api';
+import { ResumenDiarioAjuste } from '../components/pendientes/ResumenDiarioAjuste';
 import { Button, Chip, ErrorState, Segmented, Skeleton, useToast } from '../components/ui';
 import { Alert, Me } from '../types';
 import { ALERT_TYPE_LABEL, cx, fmtDateTime, SEVERITY_LABEL } from '../utils';
@@ -33,6 +34,49 @@ const TYPE_ICON: Record<string, typeof Rocket> = {
   backup_failed: Archive,
 };
 
+/**
+ * Las alertas de negocio (presupuestos, solicitudes, facturas, cuentas) y las
+ * que abre «Pendiente» salían con el tipo en crudo (`quote_accepted`) y con el
+ * cohete de los despliegues. Solo las ve la administración.
+ */
+const ETIQUETA_NEGOCIO: Record<string, string> = {
+  negocio: 'Aviso de negocio',
+  quote_accepted: 'Presupuesto aceptado',
+  quote_rejected: 'Presupuesto rechazado',
+  quote_changes_requested: 'Cambios pedidos en un presupuesto',
+  quote_transfer_notified: 'Transferencia avisada',
+  quote_provision_failed: 'Activación fallida',
+  request_new: 'Solicitud nueva',
+  portal_invoice_transfer_notified: 'Transferencia avisada',
+  invoice_auto_issued: 'Factura emitida',
+  invoice_email_failed: 'Factura sin enviar',
+  ws_invoice_overdue: 'Factura vencida',
+  ws_ai_suspended: 'Servicio suspendido por impago',
+  ws_cancelled: 'Cuenta cancelada por impago',
+  ws_cancelled_paid: 'Cuenta cancelada y pagada',
+  ws_reactivated: 'Cuenta reactivada',
+  server_down: 'Servidor sin respuesta',
+  pendiente_disco: 'Disco del servidor',
+  pendiente_correo_fallido: 'Correo sin entregar',
+  pendiente_ia_tope: 'Tope de IA',
+  pendiente_ia_modelo_sin_precio: 'Modelo de IA sin precio',
+  pendiente_ciclo_error: 'Ciclo de facturación',
+  pendiente_activacion_pendiente: 'Activación en espera',
+};
+
+function iconoDe(type: string): typeof Rocket {
+  if (TYPE_ICON[type]) return TYPE_ICON[type];
+  if (type.startsWith('pendiente_')) return ListChecks;
+  if (type.startsWith('quote_')) return FileText;
+  if (type.startsWith('request_')) return Inbox;
+  if (/^(ws_|invoice_|portal_invoice_|stripe_)/.test(type)) return Receipt;
+  if (type === 'negocio') return Bell;
+  return Rocket;
+}
+
+/** La API devuelve también la cuenta de las alertas de negocio (solo a la administración). */
+type AlertaConCuenta = Alert & { workspace_id?: string | null };
+
 /*
  * Memoizada: la lista se refresca cada 15 s y al resolver una alerta solo debe
  * repintarse esa tarjeta. `onResolve` recibe el id en vez de cerrar sobre él
@@ -50,7 +94,7 @@ const AlertCard = memo(function AlertCard({
   onRollback,
   rollingBack,
 }: {
-  alert: Alert;
+  alert: AlertaConCuenta;
   onResolve: (id: string) => void;
   resolving: boolean;
   onDeploy: (serviceId: string) => void;
@@ -60,7 +104,7 @@ const AlertCard = memo(function AlertCard({
   rollingBack: boolean;
 }) {
   const resolved = !!alert.resolved_at;
-  const Icon = TYPE_ICON[alert.type] ?? Rocket;
+  const Icon = iconoDe(alert.type);
   const tone: 'err' | 'warn' | 'info' | 'neutral' = resolved
     ? 'neutral'
     : alert.severity === 'critical'
@@ -105,7 +149,7 @@ const AlertCard = memo(function AlertCard({
           <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-subtle">
             {!resolved && <span className={cx('font-semibold', SEVERITY_TEXT[alert.severity])}>{SEVERITY_LABEL[alert.severity]}</span>}
             {!resolved && <span className="text-line">·</span>}
-            <span>{ALERT_TYPE_LABEL[alert.type] ?? alert.type}</span>
+            <span>{ALERT_TYPE_LABEL[alert.type] ?? ETIQUETA_NEGOCIO[alert.type] ?? alert.type}</span>
             <span className="text-line">·</span>
             <span className="tnum">{fmtDateTime(alert.ts)}</span>
           </p>
@@ -123,6 +167,17 @@ const AlertCard = memo(function AlertCard({
                 className="tap text-xs font-semibold text-acc-soft hover:underline"
               >
                 Ir al servicio
+              </Link>
+            )}
+            {/* Una alerta de negocio no tiene servicio: se resuelve en la cuenta. */}
+            {!alert.project_id && alert.workspace_id && (
+              <Link to={`/workspaces/${alert.workspace_id}`} className="tap text-xs font-semibold text-acc-soft hover:underline">
+                Abrir la cuenta
+              </Link>
+            )}
+            {!resolved && alert.type.startsWith('pendiente_') && (
+              <Link to="/" className="tap text-xs font-semibold text-acc-soft hover:underline">
+                Ver en Pendiente
               </Link>
             )}
             {/*
@@ -182,12 +237,12 @@ export default function AlertsPage() {
   // Las activas se consultan siempre: alimentan el contador del control segmentado.
   const active = useQuery({
     queryKey: ['alerts', 'page', true],
-    queryFn: () => api.get<{ alerts: Alert[]; unread: number }>(`/alerts?limit=100&open=true`),
+    queryFn: () => api.get<{ alerts: AlertaConCuenta[]; unread: number }>(`/alerts?limit=100&open=true`),
     refetchInterval: 15_000,
   });
   const history = useQuery({
     queryKey: ['alerts', 'page', false],
-    queryFn: () => api.get<{ alerts: Alert[]; unread: number }>(`/alerts?limit=100&open=false`),
+    queryFn: () => api.get<{ alerts: AlertaConCuenta[]; unread: number }>(`/alerts?limit=100&open=false`),
     refetchInterval: 15_000,
     enabled: !openOnly,
   });
@@ -279,6 +334,9 @@ export default function AlertsPage() {
           </Link>
         </p>
       )}
+
+      {/* El otro aviso que sale del panel: el resumen de lo pendiente, cada día. */}
+      {isAdmin && <ResumenDiarioAjuste />}
 
       {current.isLoading && (
         <div aria-busy className="flex flex-col gap-3">

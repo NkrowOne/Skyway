@@ -61,6 +61,7 @@ import { serverRoutes } from './routes/servers';
 import { portalActividadRoutes } from './routes/portalactividad';
 import { launchRoutes } from './routes/launch';
 import { portalServiciosRoutes } from './routes/portalservicios';
+import { pendientesRoutes } from './routes/pendientes';
 import { superaTopeElementos } from './topecuerpo';
 import { revisarProxyNoReconocido } from './proxyconfianza';
 import { fireAlert } from './alerts';
@@ -328,6 +329,8 @@ export function buildApp(): FastifyInstance {
   // Aprovisionamiento, lanzamiento de clientes y ampliaciones desde el Área de clientes
   app.register(launchRoutes);
   app.register(portalServiciosRoutes);
+  // «Pendiente»: la bandeja del propietario y su resumen diario
+  app.register(pendientesRoutes);
 
   // Sirve la UI compilada (producción) con fallback SPA optimizado en memoria y caché inmutable.
   const indexHtmlPath = path.join(config.webDist, 'index.html');

@@ -9,6 +9,7 @@ import { renovarContrasenasInvalidadas } from './mailwayrenovacion';
 // Presupuestos y solicitudes: caducidad y recordatorio de los presupuestos enviados.
 import { mailLogTick } from './correo';
 import { quotesTick } from './quotes';
+import { pendientesTick } from './resumendiario';
 import { createSystemBackup, listSystemBackups, pruneSystemBackups } from './sysbackup';
 import { DatabaseConfig } from './types';
 import { withDeadline } from './util';
@@ -87,6 +88,8 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   }
   // Registro de correo: purga de lo anterior a 365 días (como mucho cada 6 h).
   mailLogTick(nowDate.getTime());
+  // «Pendiente»: alertas de lo que nadie avisaba y resumen diario al propietario (no dependen de Docker; nunca lanza).
+  await pendientesTick(nowDate);
   if (!(await dockerAvailable())) return;
   try {
     // Contraseñas de aplicación que Mailway ha invalidado al cambiar de motor:
