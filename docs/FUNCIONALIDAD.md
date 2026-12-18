@@ -74,6 +74,8 @@ server/src/
                         hosts y direcciones, huella del plan y bloque de URL de WordPress
   redirecciones.ts      prepublicación y redirecciones del cambio de dominio en el proveedor HTTP de
                         Traefik (prioridad 1) y comprobación local del certificado (`comprobarTlsLocal`)
+  relevotraefik.ts      relevo sin corte detrás de Traefik (§2): la ruta temporal del proveedor HTTP hacia
+                        las copias que se quedan, lo que Traefik ha leído y la espera antes de parar cada copia
   pricing.ts            cálculo de precios por tramos (graduated/volume) del catálogo
   aigateway.ts          gateway de IA: config (clave de Gemini del operador, modelos), medición de tokens,
                         streaming SSE, API compatible con OpenAI y coste/margen por modelo
@@ -251,7 +253,7 @@ web/src/
     distintos, routers distintos que conviven: con un nombre fijo, Traefik
     borraba el router definido dos veces de forma distinta y todos los nombres
     del servicio daban 404 mientras convivían las dos versiones.
-  - **Proveedor HTTP** (`GET /api/traefik/mailway`, que Traefik lee cada 15 s):
+  - **Proveedor HTTP** (`GET /api/traefik/mailway`, que Traefik lee cada 2 s):
     además de las rutas saneadas de Mailway y los routers de
     `SKYWAY_DOMAIN_EXTRA`, sirve lo propio del cambio de dominio
     (`redirecciones.ts`), sin desplegar nada: la **prepublicación** (el nombre
@@ -265,7 +267,11 @@ web/src/
     etiquetas tienen la prioridad por defecto, siempre mayor), **la
     prepublicación** y, solo si no lo reclama ninguno de los dos, **la
     redirección**; un ciclo de redirecciones sin servir se rompe quitando la
-    más antigua.
+    más antigua. Mientras dura un relevo «sin corte» sirve además la **ruta
+    temporal** del servicio (`skyway-relevo-…`, con su propio servicio y
+    prioridad 1 000 000, por encima de sus etiquetas; ver «Sin corte» en el
+    pipeline de despliegue): son nombres que el servicio ya tiene, así que no
+    le quita nada a la prepublicación, a las redirecciones ni a Mailway.
 
 ### Redes de borde: aislamiento entre proyectos (`redesborde.ts`, `aislamientored.ts`)
 
@@ -364,15 +370,19 @@ nombre y por IP, en todas sus redes) y Traefik sirve todos los dominios; los
 servicios compartidos, la base de datos del proyecto, el webmail y el panel de
 Mailway; las subredes; marcar y desmarcar un proyecto de plataforma; un
 servicio detenido; que repetir no hace nada; Traefik recreado con el panel en
-marcha y parado; la vuelta atrás y otra vez adelante; y el borrado de un
-proyecto. Se niega a arrancar si ya existen los contenedores `skyway`,
+marcha y parado; la vuelta atrás y otra vez adelante; el borrado de un
+proyecto; y el relevo sin corte con dos réplicas, con una réplica que sobra y
+con un cambio de dominios. En todos los relevos, ni una petición perdida ni de
+más de 1 s (`PETICIONES_POR_SEGUNDO=50` lo repite con cinco veces más tráfico).
+Se niega a arrancar si ya existen los contenedores `skyway`,
 `skyway-traefik`, `mailway-mail` o `mailway-webmail`: no es para un servidor en
 producción.
-Última ejecución: 94 de 94 comprobaciones. Con 10 peticiones por segundo a
-cada dominio durante todos los cambios de red: 7143 peticiones, 1 perdida y 13
-servidas con retraso (2 o 4 s), todas en el relevo de una copia por otra (ver
-«Sin corte» en el pipeline de despliegue). Los dominios que no cambian de red
-(el panel, el webmail y el panel de Mailway) no pierden ni retrasan ninguna.
+Última ejecución: 102 de 102 comprobaciones. Con 10 peticiones por segundo a
+cada dominio durante todos los cambios de red y todos los relevos: 9698
+peticiones, ninguna perdida y ninguna de más de 1 s. Con 50 por segundo:
+50 588, ninguna perdida y ninguna de más de 1 s (la más lenta, 28 ms). Antes
+de la ruta temporal (ver «Sin corte» en el pipeline de despliegue), cada relevo
+dejaba una o dos peticiones servidas en 2 o 4 s y, a veces, una perdida.
 
 ### Muestreo de Docker (docker/sampler.ts)
 
@@ -613,30 +623,53 @@ con código 1, que es lo que permite a Docker levantarlo limpio.
      `interval`. Las etiquetas de Traefik llevan un middleware `retry` (3
      intentos): mientras la copia nueva arranca, una conexión rechazada se
      reintenta y el balanceo la lleva a la anterior. En un servicio con
-     dominio, entre que la copia nueva atiende y la parada de la anterior pasan
-     4,5 s (`RELEVO_TRAEFIK_MS`, `SKYWAY_RELEVO_TRAEFIK_MS`; lo mismo antes de
-     retirar una réplica sobrante). Traefik lee Docker cada vez que un
-     contenedor arranca o muere y, tras aplicar una lectura, no aplica la
-     siguiente hasta 2 s después (`providersThrottleDuration`): como un
-     despliegue arranca y para contenedores hasta el final (la copia de
-     validación, las sondas), la copia anterior moría dentro de esa espera y
-     Traefik le seguía mandando peticiones, ya sin nadie que las rechazara,
-     hasta 2 s. Con la pausa (dos veces esa espera y un margen) Traefik se
-     entera en el momento. Queda un hueco que Skyway no controla: Docker le
-     quita la red a la copia unos 100 ms antes de avisar de que ha muerto, y
-     Traefik tarda otro tanto en releer; la petición que sale hacia ella en ese
-     hueco agota el `dialTimeout` de Traefik (2 s) y se reintenta. Medido con
-     Docker y Traefik reales, por relevo: a 10 peticiones por segundo, sin la
-     pausa, de cuatro a nueve peticiones afectadas y una o dos perdidas (504);
-     con ella, una o dos afectadas, servidas en 2 o 4 s, y rara vez una
-     perdida. A 50 por segundo, con la pausa, de cuatro a siete afectadas y una
-     o dos perdidas. Lo que otro despliegue arranque o pare en esos segundos no
-     lo cubre. Si no se pudo comprobar
-     nada (sin dominio ni healthcheck), el registro lo dice en vez de anunciar
-     «sin interrupción». Una réplica nueva que falla se detiene con parada
-     limpia y se retira; la versión anterior de cada réplica y las réplicas
-     sobrantes se detienen con parada limpia, se archiva su registro y se
-     retiran.
+     dominio, la copia anterior **deja de recibir peticiones antes de pararse**
+     (`relevotraefik.ts`). Traefik solo quita una copia de su balanceo cuando
+     Docker avisa de que ha muerto, y Docker le quita la red unos 100 ms antes
+     de avisar: la petición que salía hacia ella en ese hueco agotaba el
+     `dialTimeout` de Traefik (2 s) y se reintentaba. Con etiquetas no tiene
+     arreglo (las de un contenedor en marcha no se cambian), así que, con la
+     copia nueva ya atendiendo, Skyway publica por el proveedor HTTP una **ruta
+     temporal**: un gemelo de cada router de las etiquetas (`skyway-relevo-…`:
+     la misma regla, punto de entrada, TLS y middlewares `…@docker`, con
+     prioridad 1 000 000) hacia un servicio con **solo las copias que se
+     quedan**, por su IP en su red de borde. Espera a que Traefik la haya leído
+     (lo sabe porque es Skyway quien se la sirve: cada cambio sube una
+     generación y la respuesta anota la que se lleva) y aplicado (1 s de margen,
+     más lo que le quede de su espera entre dos cambios de un proveedor,
+     `providersThrottleDuration`), para la copia, espera 4,5 s a que Traefik la
+     quite del balanceo de las etiquetas (`SKYWAY_RELEVO_TRAEFIK_MS`) y retira
+     la ruta. Lo mismo con cada réplica de una actualización rodante (reparte
+     entre las nuevas y las que aún no se han relevado), con una réplica
+     sobrante y con la copia nueva que falla al arrancar, que también estaba en
+     el balanceo. La ruta solo vive en memoria y mientras dura el despliegue: se
+     retira aunque el relevo falle o se cancele, deja de servirse si su
+     despliegue ya no está en marcha y, tras un reinicio de Skyway, la primera
+     lectura de Traefik ya no la trae (la limpieza de intercambios cortados
+     espera a esa lectura; al apagarse, Skyway la retira y espera hasta 2,5 s a
+     que Traefik lo lea, porque mientras Skyway no contesta Traefik se queda con
+     lo último que leyó). Como la ruta la puede pedir también un contenedor de
+     la red de plataforma, solo cuenta como leída por Traefik la petición que
+     llega desde una de sus direcciones (`proxyconfianza.ts`); si ninguna se
+     reconoce, cuentan todas. Solo copia los nombres que el servicio tiene ahora
+     (uno que ha dejado puede ser ya de otro; uno prepublicado por un cambio de
+     dominio aún no es suyo y sigue por su router de prioridad 1) y solo routers
+     como los que escribe Skyway, y deja fuera la réplica que Docker no da por
+     sana (`HEALTHCHECK`), como hace Traefik. Si no puede (Traefik no lee el
+     proveedor, como en desarrollo, o tarda más de 20 s; se avisa en el
+     registro), queda la pausa de antes: 4,5 s entre que la copia nueva atiende
+     y la parada de la anterior, con una o dos peticiones por relevo servidas en
+     2 o 4 s. Medido con Docker y Traefik reales
+     (`scripts/prueba-real-redes.mjs`): ni una petición perdida ni de más de 1 s
+     en ningún relevo, a 10 y a 50 peticiones por segundo (con solo la pausa
+     eran una o dos afectadas por relevo a 10, y de cuatro a siete, con una o
+     dos perdidas, a 50). Traefik sondea el proveedor cada 2 s
+     (`docker-compose.yml`); una instalación que aún lo lea cada 15 s funciona
+     igual, pero cada relevo espera ese tiempo. Si no se pudo comprobar nada
+     (sin dominio ni healthcheck), el registro lo dice en vez de anunciar «sin
+     interrupción». Una réplica nueva que falla se detiene con parada limpia y
+     se retira; la versión anterior de cada réplica y las réplicas sobrantes se
+     detienen con parada limpia, se archiva su registro y se retiran.
    - **Una sola copia** (sustituye a la rama «con estado» de antes y la
      generaliza a N réplicas): las copias anteriores (nombres exactos
      `<servicio>` y `<servicio>-rN`) se renombran a `--prev` y se detienen
@@ -2354,7 +2387,8 @@ publicar hasta pulsar «Publicar».
   de su cliente (que sigue en Mailway con sus buzones).
   Módulo de plan `mail` («Correo»).
   **Puente de Traefik**: Traefik lee `GET /api/traefik/mailway` (proveedor HTTP,
-  cada 15 s); Skyway obtiene la configuración de Mailway y la **sanea** (solo
+  cada 2 s; a Mailway se le pregunta como mucho cada 13 s, y las lecturas de en
+  medio comparten la respuesta); Skyway obtiene la configuración de Mailway y la **sanea** (solo
   reglas `Host()` hacia contenedores `mailway-…` o del proyecto de Mailway,
   comparados por nombre completo, nunca un dominio del panel o de un servicio de
   Skyway, solo redirecciones a HTTPS y el emisor `le`) y, si Mailway no responde
@@ -3426,7 +3460,7 @@ curl -u mi-web-a1b2c:CONTRASEÑA -T index.html https://panel.midominio.com/dav/i
 | `SKYWAY_DOMAIN_EXTRA` | — | nombres adicionales del panel, separados por comas (p. ej. el anterior mientras se cambia de dominio). Mismas reservas que `SKYWAY_DOMAIN`; sus routers (HTTP con redirección y HTTPS con certificado propio, hacia `skyway@docker`) los publica Skyway en el proveedor dinámico que Traefik ya lee (`/api/traefik/mailway`) |
 | `SKYWAY_TRAEFIK_CONTAINER` | `skyway-traefik` | contenedor de Traefik: de él se lee el correo de Let's Encrypt (`tls.ts`) y sus IP de confianza (`proxyconfianza.ts`), y es el que Skyway conecta a las redes de borde (`redesborde.ts`) |
 | `SKYWAY_EDGE_SUBNET_BITS` | `25` | tamaño de la subred de cada red de borde de proyecto, de 22 a 28 (§2). Solo cuenta al crear una red |
-| `SKYWAY_RELEVO_TRAEFIK_MS` | `4500` | pausa entre que la copia nueva de un servicio con dominio atiende y la parada de la anterior, para que Traefik la retire en el momento (§2); `0` la quita, tope de 60000 |
+| `SKYWAY_RELEVO_TRAEFIK_MS` | `4500` | lo que Skyway espera a Traefik en el relevo de un servicio con dominio (§2): desde que para una copia hasta retirar la ruta temporal y, si no hay ruta temporal, entre que la copia nueva atiende y la parada de la anterior; `0` quita la espera y la ruta temporal, tope de 60000 |
 | `STATIC_SERVER_IMAGE` | `nginx:stable-alpine` | imagen del servidor web de las webs estáticas (§5.8). Tiene que ser una imagen oficial de nginx (o derivada) que procese `/etc/nginx/templates`; fijar una versión exacta hace que todas las webs partan de la misma |
 
 Aislamiento de red (tabla `settings`, lo escribe `PUT /api/system/red`):
@@ -3476,11 +3510,12 @@ node scripts/prueba-real-bots.mjs                                   # todo (unos
 SECCIONES=despliegue,web node scripts/prueba-real-bots.mjs           # solo algunas secciones
 SKYWAY_DIR=/ruta/a/otra/copia MODO=actual node scripts/prueba-real-bots.mjs   # versión anterior: mide el solape
 
-# Prueba real del aislamiento de red con Docker y Traefik (no la ejecuta la CI; necesita Docker y las
+# Prueba real del aislamiento de red y del relevo sin corte con Docker y Traefik (no la ejecuta la CI; necesita Docker y las
 # imágenes traefik:v3.7.22, busybox:stable y redis:7-alpine en local; se niega a arrancar si existen
 # los contenedores skyway, skyway-traefik, mailway-mail o mailway-webmail):
-node scripts/prueba-real-redes.mjs                                  # todo (unos 12 min)
+node scripts/prueba-real-redes.mjs                                  # todo (unos 14 min)
 HASTA=4 node scripts/prueba-real-redes.mjs                          # solo hasta la sección 4
+PETICIONES_POR_SEGUNDO=50 node scripts/prueba-real-redes.mjs        # los relevos, con cinco veces más tráfico
 CONSERVAR=1 node scripts/prueba-real-redes.mjs                      # no retira lo que crea
 
 # Restablecer contraseña desde el servidor (último recurso):

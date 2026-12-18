@@ -1,7 +1,7 @@
 /**
  * Prepublicación y redirecciones del cambio de dominio, publicadas por el
  * proveedor HTTP de Traefik (`GET /api/traefik/mailway`, que Traefik lee cada
- * 15 s) sin desplegar nada.
+ * 2 s) sin desplegar nada.
  *
  *  - **Redirecciones** (`domain_redirects`): el nombre viejo responde con una
  *    redirección al nuevo que conserva la ruta y la consulta. Es temporal
@@ -36,6 +36,7 @@ import {
 } from './db';
 import { traefikServiceName } from './docker/containers';
 import { parseHostRule, TraefikDynamicConfig } from './mailwaytraefik';
+import type { ConfigRelevos } from './relevotraefik';
 import { tlsEnabled } from './tls';
 
 export interface TraefikRouterSkyway {
@@ -264,11 +265,19 @@ function esObjeto(v: unknown): v is Record<string, unknown> {
  * quita (`listAssignedDomains`), y aquí se asegura aunque la copia de Mailway
  * sea anterior a la redirección. `panel` son los routers de los dominios
  * adicionales del panel (`SKYWAY_DOMAIN_EXTRA`), también propios.
+ *
+ * `relevos` son las rutas temporales de los relevos en curso
+ * (`relevotraefik.ts`): se suman tal cual, con sus servicios. Sus nombres
+ * empiezan por «skyway-» y sus hosts son dominios de servicios, que el puente
+ * ya no deja reclamar a Mailway; no cuentan como hosts propios porque duran
+ * unos segundos, y quitar por ellos un router de Mailway sería quitarlo y
+ * volver a ponerlo.
  */
 export function mezclarConfiguracion(
   mailway: TraefikDynamicConfig,
   propia: ConfigSkyway,
   panel: TraefikDynamicConfig = {},
+  relevos: ConfigRelevos = { http: { routers: {}, services: {} } },
 ): ConfigTraefikMezclada {
   const deSkyway = (nombre: string) => nombre.startsWith(PREFIJO_SKYWAY);
   const hostsPropios = new Set<string>();
@@ -295,10 +304,12 @@ export function mezclarConfiguracion(
     ...Object.fromEntries(mwRouters),
     ...(panel.http?.routers ?? {}),
     ...propia.http.routers,
+    ...relevos.http.routers,
   };
   const services: Record<string, unknown> = {
     ...Object.fromEntries(mwServicios.filter(([n]) => serviciosUsados.has(n))),
     ...(panel.http?.services ?? {}),
+    ...relevos.http.services,
   };
   const middlewares: Record<string, unknown> = {
     ...Object.fromEntries(mwMiddlewares.filter(([n]) => middlewaresUsados.has(n))),
