@@ -3,7 +3,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
 import { signToken } from '../src/auth';
 import { config, parseTrustProxy } from '../src/config';
-import { closeDb, createUser, initDb, listAudit } from '../src/db';
+import { closeDb, createUser, initDb, listAudit, listAlerts } from '../src/db';
+import { confiarEnProxy, establecerIpsTraefik } from '../src/proxyconfianza';
 import { hashPassword } from '../src/util';
 
 /**
@@ -23,6 +24,8 @@ beforeAll(async () => {
   initDb();
   const admin = createUser('admin@example.com', hashPassword('contraseña1'), 'admin');
   cookie = `skyway_token=${signToken(admin.id)}`;
+  // Lo que en producción se lee de Docker: la IP de Traefik en `skyway-edge`.
+  establecerIpsTraefik(['172.18.0.3']);
   app = buildApp();
   await app.ready();
 });
@@ -53,21 +56,37 @@ async function urlPublica(headers: Record<string, string>, remoteAddress?: strin
   return r.json().webhookUrl;
 }
 
-describe('IP del cliente con TRUST_PROXY por defecto (rangos privados y loopback)', () => {
+describe('IP del cliente con TRUST_PROXY por defecto (loopback y Traefik)', () => {
   it('detrás de Traefik o de un túnel local, la IP es la de X-Forwarded-For', async () => {
     expect(await loginFallido(app, { xff: '203.0.113.7' })).toEqual({ status: 401, ip: '203.0.113.7' });
-    // Traefik en la red de Docker (172.16.0.0/12).
+    // Traefik en la red de Docker, con la IP leída de su contenedor.
     expect(await loginFallido(app, { xff: '203.0.113.8', remoteAddress: '172.18.0.3' })).toEqual({ status: 401, ip: '203.0.113.8' });
   });
 
   it('una cadena de proxies se recorre solo mientras sean de confianza', async () => {
-    expect((await loginFallido(app, { xff: '198.51.100.20, 10.0.0.2' })).ip).toBe('198.51.100.20');
+    expect((await loginFallido(app, { xff: '198.51.100.20, 172.18.0.3' })).ip).toBe('198.51.100.20');
+    // Una dirección privada que no es Traefik ya no es proxy: es el cliente.
+    expect((await loginFallido(app, { xff: '198.51.100.22, 10.0.0.2' })).ip).toBe('10.0.0.2');
     // Un salto público en medio es el cliente: lo que diga a su izquierda no cuenta.
     expect((await loginFallido(app, { xff: '198.51.100.21, 203.0.113.50' })).ip).toBe('203.0.113.50');
   });
 
   it('un cliente de internet no puede falsear su IP con X-Forwarded-For', async () => {
     expect((await loginFallido(app, { xff: '10.0.0.1', remoteAddress: '198.51.100.9' })).ip).toBe('198.51.100.9');
+  });
+
+  it('un contenedor de la red (privado, no Traefik) no evade el límite rotando X-Forwarded-For', async () => {
+    for (let i = 1; i <= 8; i++) {
+      const r = await loginFallido(app, { xff: `203.0.113.${100 + i}`, remoteAddress: '172.18.0.50' });
+      expect(r).toEqual({ status: 401, ip: '172.18.0.50' });
+    }
+    expect((await loginFallido(app, { xff: '203.0.113.200', remoteAddress: '172.18.0.50' })).status).toBe(429);
+    // Queda un aviso visible en el panel (una sola alerta, sin repetirse).
+    const avisos = listAlerts({}).filter((a) => a.type === 'proxy_no_reconocido');
+    expect(avisos).toHaveLength(1);
+    expect(avisos[0].message).toContain('172.18.0.50');
+    // Traefik sigue pasando la IP real de cada visitante.
+    expect(await loginFallido(app, { xff: '203.0.113.201', remoteAddress: '172.18.0.3' })).toEqual({ status: 401, ip: '203.0.113.201' });
   });
 
   it('el límite de login cuenta por IP real', async () => {
@@ -146,9 +165,11 @@ describe('guarda CSRF detrás de un proxy', () => {
 });
 
 describe('TRUST_PROXY', () => {
-  it('sin valor: rangos privados y loopback', () => {
-    expect(parseTrustProxy(undefined)).toEqual(['loopback', 'linklocal', 'uniquelocal']);
-    expect(parseTrustProxy('  ')).toEqual(['loopback', 'linklocal', 'uniquelocal']);
+  it('sin valor: loopback y las IP de Traefik', () => {
+    expect(parseTrustProxy(undefined)).toBe(confiarEnProxy);
+    expect(parseTrustProxy('  ')).toBe(confiarEnProxy);
+    expect(['127.0.0.1', '::1', '::ffff:127.0.0.1', '172.18.0.3', '::ffff:172.18.0.3'].every((a) => confiarEnProxy(a, 0))).toBe(true);
+    expect(['10.0.0.2', '172.18.0.50', '192.168.1.10', 'fd00::1', '203.0.113.1'].some((a) => confiarEnProxy(a, 0))).toBe(false);
   });
 
   it('true, false y listas de CIDR', () => {

@@ -95,6 +95,8 @@ export default function SecurityPage() {
   const queryClient = useQueryClient();
   const [currentPw, setCurrentPw] = useState('');
   const [nextPw, setNextPw] = useState('');
+  // Desmarcado por defecto: revocar los tokens rompería las automatizaciones.
+  const [revocarAccesos, setRevocarAccesos] = useState(false);
   const [auditFilter, setAuditFilter] = useState('');
   // Solo se pinta una de las dos vistas del registro (tarjetas o tabla).
   const isMobile = useMediaQuery('(max-width: 639px)');
@@ -111,10 +113,11 @@ export default function SecurityPage() {
   });
 
   const changePassword = useMutation({
-    mutationFn: () => api.post('/auth/password', { current: currentPw, next: nextPw }),
+    mutationFn: () => api.post('/auth/password', { current: currentPw, next: nextPw, revocarAccesos }),
     onSuccess: () => {
       setCurrentPw('');
       setNextPw('');
+      setRevocarAccesos(false);
       toast('Contraseña actualizada', 'ok');
       queryClient.invalidateQueries({ queryKey: ['audit'] });
     },
@@ -329,6 +332,10 @@ export default function SecurityPage() {
               minLength={8}
             />
           </Field>
+          <label className="flex items-center gap-2 text-xs text-subtle sm:col-span-2">
+            <input type="checkbox" className="h-4 w-4 shrink-0 accent-acc" checked={revocarAccesos} onChange={(e) => setRevocarAccesos(e.target.checked)} />
+            Revocar también mis tokens de API y llaves de acceso
+          </label>
           <div className="flex flex-wrap items-center justify-between gap-3 sm:col-span-2">
             <Button type="submit" size="sm" loading={changePassword.isPending}>
               Cambiar contraseña

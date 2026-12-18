@@ -756,11 +756,21 @@ export default function ServiceSettingsTab({
           )}
           {/* El puerto público es la otra cara de la misma pregunta —por dónde se
               llega al servicio—, así que vive aquí y no entre los límites de CPU y RAM. */}
-          <div className="mt-3 grid grid-cols-2 gap-2.5">
-            <Field label="Puerto público" hint="Vacío: solo red interna">
-              <input className="input tnum" type="number" inputMode="numeric" placeholder={isGit ? '8080' : '5432'} value={form.hostPort} onChange={(e) => set('hostPort', e.target.value)} />
-            </Field>
-          </div>
+          {/* Publicar un puerto del servidor se salta Traefik y el cortafuegos:
+              solo lo decide un administrador (el servidor rechaza el cambio). */}
+          {isAdmin ? (
+            <div className="mt-3 grid grid-cols-2 gap-2.5">
+              <Field label="Puerto público" hint="Vacío: solo red interna">
+                <input className="input tnum" type="number" inputMode="numeric" placeholder={isGit ? '8080' : '5432'} value={form.hostPort} onChange={(e) => set('hostPort', e.target.value)} />
+              </Field>
+            </div>
+          ) : (
+            form.hostPort && (
+              <p className="mt-3 text-xs text-subtle">
+                Puerto público <span className="tnum font-mono">{form.hostPort}</span>, configurado por el administrador.
+              </p>
+            )
+          )}
         </SectionCard>
 
         <SectionCard

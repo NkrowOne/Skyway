@@ -200,7 +200,7 @@ web/src/
 | `DATA_DIR`            | `./data`    | SQLite, builds temporales                      |
 | `JWT_SECRET`          | generado    | Secreto de sesiones (persiste en la BD si no)  |
 | `BUILD_CONCURRENCY`   | núcleos − 1 | Builds simultáneos (por defecto entre 2 y 4)   |
-| `TRUST_PROXY`         | privadas    | Confianza en `X-Forwarded-*` para la IP real (rangos privados/loopback por defecto; `true`/`false`/nº/CIDRs) |
+| `TRUST_PROXY`         | Traefik     | Confianza en `X-Forwarded-*` para la IP real (por defecto, loopback y las IP del contenedor de Traefik leídas de Docker; `true`/`false`/nº/CIDRs) |
 | `DOCKER_SOCK`         | socket std  | Ruta alternativa al socket de Docker           |
 
 En **Ajustes** (UI): dominio raíz para subdominios generados, email de Let's Encrypt, la **GitHub App** del servidor (o, como alternativa, un token global de GitHub para repos privados) y la conexión con **Mailway** (Ajustes → Correo: URL del panel o su servicio en Skyway y un token de gestión de administrador `mwt_…`).

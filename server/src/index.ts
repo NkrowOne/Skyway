@@ -9,6 +9,7 @@ import { avisarServiciosQuePasanAUnaSolaCopia } from './deploy/avisoestrategia';
 import { marcarCambiosInterrumpidos } from './domainmigration';
 import { panelDomainWarning } from './paneldomain';
 import { refreshTraefikAcme } from './tls';
+import { iniciarVigilanciaProxy } from './proxyconfianza';
 import { dockerAvailable } from './docker/client';
 import { ensureNetwork, EDGE_NETWORK } from './docker/networks';
 import { startMonitor, stopMonitor } from './monitor';
@@ -69,6 +70,9 @@ async function main(): Promise<void> {
   // El correo real de Traefik decide si hay TLS (tls.ts): se lee ya, antes de
   // que el panel o un despliegue lo pregunten.
   void refreshTraefikAcme();
+  // Sin TRUST_PROXY, X-Forwarded-For solo cuenta desde loopback y desde las IP
+  // de Traefik, que se leen de Docker y se refrescan (proxyconfianza.ts).
+  if (config.trustProxyAuto) iniciarVigilanciaProxy((msg) => app.log.warn(msg));
   // Restos de un intercambio que el reinicio cortó a mitad («--next», «--prev»):
   // un bot podía quedarse con dos copias vivas hasta su siguiente despliegue.
   // Solo se encola su limpieza (por la cola de cada servicio) y va ANTES del

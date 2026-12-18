@@ -784,6 +784,8 @@ export async function runRailwayImport(
         domains: planned.domains,
         webhookSecret: randomToken(16),
         volumes: volumes.length ? volumes : undefined,
+        // El importador de Railway es solo del administrador: el repositorio lo fija él.
+        origenAdmin: true,
       };
       const service = createService(project.id, planned.railwayName, svcSlug, 'git', cfg);
       setEnv(service.id, planned._vars ?? {});
