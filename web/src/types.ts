@@ -596,6 +596,10 @@ export interface Product {
   in_use: boolean;
   tiers: PriceTier[];
   created_at: number;
+  /** Qué activa al contratarse (`provision.ts` del servidor). */
+  provision?: import('./lanzamiento').Provision;
+  /** 1 si se ofrece en el Área de clientes para ampliar servicios. */
+  portal_offer?: number;
 }
 
 export interface Subscription {

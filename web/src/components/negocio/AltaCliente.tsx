@@ -162,7 +162,7 @@ function Asistente({ onClose, defaultPlanId }: { onClose: () => void; defaultPla
   }
 
   return (
-    <Modal open onClose={onClose} title="Nuevo cliente" wide dirty={sucio && !crear.isPending}>
+    <Modal open onClose={onClose} title="Alta rápida sin presupuesto" wide dirty={sucio && !crear.isPending}>
       <ol className="mb-5 flex items-center gap-1.5" aria-label="Pasos">
         {PASOS.map((p, i) => (
           <li key={p} className="flex min-w-0 flex-1 items-center gap-1.5" aria-current={i === paso ? 'step' : undefined}>

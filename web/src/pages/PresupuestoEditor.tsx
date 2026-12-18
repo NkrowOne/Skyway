@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { AlertTriangle, ArrowDown, ArrowLeft, ArrowUp, History, Lock, Plus, Trash2 } from 'lucide-react';
+import { AlertTriangle, ArrowDown, ArrowLeft, ArrowUp, History, Lock, Plus, Trash2, Zap } from 'lucide-react';
 import { api, ApiError } from '../api';
 import { COUNTRY_OPTIONS, DEFAULT_COUNTRY } from '../countries';
 import { Button, EditorBar, ErrorState, Field, PageHeader, Segmented, Skeleton, useToast } from '../components/ui';
@@ -27,6 +27,7 @@ import {
   parseEuros,
 } from '../negocio';
 import { BillingProfileResponse, Plan, Product, Workspace } from '../types';
+import { LaunchOptions, Provision, textoActiva } from '../lanzamiento';
 import { cx } from '../utils';
 
 /*
@@ -387,6 +388,18 @@ function Editor({
   );
   const catalogo = useMemo(() => productosPresupuestables(products.data?.products ?? []), [products.data]);
 
+  // «Activa: …» bajo las líneas que vienen de un producto que activa algo. Manda
+  // el producto del catálogo (el servidor lo vuelve a leer al guardar); si ya no
+  // está, la instantánea guardada en la línea.
+  const provisionDeLinea = (l: LineaEd): Provision | null => {
+    if (!l.productId) return null;
+    const p = products.data?.products.find((x) => x.id === l.productId)?.provision ?? quote?.lines.find((x) => x.id === l.id)?.provision;
+    return p && p.kind !== 'none' ? p : null;
+  };
+  const hayCorreo = b.lines.some((l) => provisionDeLinea(l)?.kind === 'mail');
+  const opcionesLanzar = useQuery({ queryKey: ['launch-options'], queryFn: () => api.get<LaunchOptions>('/launch/options'), staleTime: 60_000, enabled: hayCorreo });
+  const ctxActiva = { plans: plans.data?.plans ?? [], mailPlans: opcionesLanzar.data?.mail.plans, currency: b.currency };
+
   // «Nuevo presupuesto» desde la ficha de una cuenta: llega con la cuenta elegida.
   const aplicadoParam = useRef(false);
   useEffect(() => {
@@ -690,6 +703,16 @@ function Editor({
                         </select>
                       </Field>
                     </div>
+                    {(() => {
+                      const prov = provisionDeLinea(l);
+                      const texto = prov ? textoActiva(prov, Math.max(1, parseDecimal(l.qty) ?? 1), ctxActiva) : null;
+                      return texto ? (
+                        <p className="mt-2 flex items-start gap-1.5 text-xs text-acc-soft">
+                          <Zap size={12} className="mt-0.5 shrink-0" aria-hidden />
+                          <span>Activa: {texto.charAt(0).toLowerCase() + texto.slice(1)}</span>
+                        </p>
+                      ) : null;
+                    })()}
                     <div className="mt-3">
                       <Field label="Descripción" hint="Opcional. Aparece bajo el concepto.">
                         <textarea
