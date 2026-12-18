@@ -431,6 +431,11 @@ export interface AuditRow {
   target_id: string | null;
   detail: string | null;
   ip: string | null;
+  /**
+   * Cuenta (workspace) a la que pertenece la acción. Opcional al insertar: si no
+   * llega, `insertAudit` la resuelve desde el destino o desde quien actúa.
+   */
+  workspace_id?: string | null;
 }
 
 export interface SecurityFinding {

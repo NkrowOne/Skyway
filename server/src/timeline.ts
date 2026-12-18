@@ -1,0 +1,796 @@
+/**
+ * Línea de tiempo de una cuenta: lo que ha pasado con ese cliente, de todas las
+ * fuentes y por fecha. La ven la administración (todo, con lo interno marcado) y
+ * el propietario (solo lo que es para el cliente, con textos pensados para él).
+ *
+ * Fuentes: el registro de auditoría de la cuenta (`audit_log.workspace_id`), los
+ * eventos de sus presupuestos, sus facturas (emitida y cobrada), sus solicitudes
+ * y, si existen sus tablas, los correos enviados (`mail_log`) y los trabajos de
+ * aprovisionamiento (`provision_jobs`). Las dos últimas las crean otras piezas:
+ * se comprueba en `sqlite_master` y, si su forma no es la esperada, se omiten en
+ * vez de romper la línea de tiempo.
+ *
+ * Seguridad del cliente: lo que sale para él es una LISTA BLANCA. Cada fuente
+ * filtra en SQL lo que no está en la lista y el texto se construye aquí, nunca
+ * se copia el detalle interno. Quien actúa se pinta «Tú» o con el nombre de la
+ * marca; nunca el correo de un administrador. No hay IP ni costes.
+ */
+import { brandName } from './brandmail';
+import { emailDelActor, getProject, getService, getUser, listWorkspaceUsers, negocioAll, negocioGet } from './db';
+import type { UserRow } from './types';
+import { safeParse } from './util';
+
+export type TimelineCategory = 'quote' | 'billing' | 'mail' | 'ai' | 'service' | 'team' | 'account' | 'request' | 'email';
+
+export interface TimelineLink {
+  type: 'quote' | 'invoice' | 'request' | 'project';
+  id: string;
+}
+
+export interface TimelineItem {
+  id: string;
+  ts: number;
+  category: TimelineCategory;
+  title: string;
+  detail: string;
+  actor: string;
+  /** Solo lo ve la administración. */
+  internal: boolean;
+  link?: TimelineLink;
+}
+
+export interface TimelinePage {
+  items: TimelineItem[];
+  nextBefore: string | null;
+}
+
+export type TimelineAudience = 'admin' | 'client';
+
+export interface TimelineOptions {
+  audience: TimelineAudience;
+  /** Quien mira (para pintarlo «Tú»). */
+  viewer?: UserRow | null;
+  limit?: number;
+  /** Cursor opaco `ts.id` devuelto como `nextBefore` (o solo `ts`). */
+  before?: string | null;
+}
+
+export const TIMELINE_DEFAULT_LIMIT = 30;
+export const TIMELINE_MAX_LIMIT = 100;
+/** Formato admitido de `before`: `ts` o `ts.id`. */
+export const TIMELINE_BEFORE_RE = /^\d{1,16}(\.[A-Za-z0-9:_-]{0,100})?$/;
+
+// ---------------------------------------------------------------------------
+// Textos
+// ---------------------------------------------------------------------------
+
+/** Lo que ve el cliente de un elemento; null = no se le enseña. */
+interface ParaCliente {
+  title: string;
+  detail?: string;
+}
+
+interface Mapeado {
+  category: TimelineCategory;
+  link?: TimelineLink;
+  admin: { title: string; detail: string; actor: string };
+  cliente: ParaCliente | null;
+}
+
+interface Contexto {
+  audience: TimelineAudience;
+  viewer: UserRow | null;
+  marca: string;
+  /** Personas de la propia cuenta (propietario y miembros) por correo. */
+  equipo: Map<string, UserRow>;
+  /** Los correos enviados ya salen de `mail_log`: la auditoría de envío sobra. */
+  hayMailLog: boolean;
+}
+
+type Fila = Record<string, string | number | null>;
+
+const recortar = (v: unknown, max: number): string => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+const texto = (v: unknown): string => (typeof v === 'string' ? v : v == null ? '' : String(v));
+const num = (v: unknown): number => (typeof v === 'number' ? v : Number(v) || 0);
+
+function dinero(cents: number, currency: string): string {
+  try {
+    return new Intl.NumberFormat('es-ES', { style: 'currency', currency: currency || 'EUR' }).format(cents / 100);
+  } catch {
+    return `${(cents / 100).toFixed(2)} ${currency}`;
+  }
+}
+
+const RE_CORREO = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/**
+ * Quién actúa, visto por el cliente: «Tú» si es la persona que mira o el propio
+ * cliente en un presupuesto; otra persona de su cuenta, por su correo; y en
+ * cualquier otro caso (administración, sistema) el nombre de la marca.
+ */
+function actorCliente(raw: string, c: Contexto): string {
+  if (/^cliente\b/.test(raw)) return 'Tú';
+  if (raw.startsWith('admin') || raw === 'sistema') return c.marca;
+  const persona = c.equipo.get(emailDelActor(raw));
+  if (!persona) return c.marca;
+  return c.viewer && persona.id === c.viewer.id ? 'Tú' : persona.email;
+}
+
+// ---------------------------------------------------------------------------
+// Registro de auditoría
+// ---------------------------------------------------------------------------
+
+interface EntradaAuditoria {
+  cat: TimelineCategory;
+  /** Título para la administración. */
+  admin: string;
+  /** Texto para el cliente; ausente = solo administración. */
+  cliente?: (f: FilaAuditoria, c: Contexto) => ParaCliente | null;
+}
+
+interface FilaAuditoria {
+  id: string;
+  ts: number;
+  actor: string;
+  action: string;
+  target_type: string | null;
+  target_id: string | null;
+  detail: string | null;
+}
+
+const fijo = (title: string, detail?: string) => (): ParaCliente => ({ title, ...(detail ? { detail } : {}) });
+
+/** Correo de una persona de la cuenta a la que apunta una acción sobre un usuario. */
+function personaDelDestino(f: FilaAuditoria, c: Contexto): string | undefined {
+  if (f.target_type !== 'user' || !f.target_id) return undefined;
+  const u = getUser(f.target_id);
+  if (!u || u.role === 'admin') return undefined;
+  for (const p of c.equipo.values()) if (p.id === u.id) return p.email;
+  return undefined;
+}
+
+/** Primer correo que aparece al principio del detalle («correo (nota)»). */
+function correoDelDetalle(f: FilaAuditoria): string | undefined {
+  const primero = (f.detail ?? '').split(/\s/)[0] ?? '';
+  return RE_CORREO.test(primero) ? primero : undefined;
+}
+
+const conCorreo = (title: string, extra: (f: FilaAuditoria, c: Contexto) => string | undefined) =>
+  (f: FilaAuditoria, c: Contexto): ParaCliente => {
+    const d = extra(f, c);
+    return { title, ...(d ? { detail: d } : {}) };
+  };
+
+/**
+ * Acciones de auditoría con su categoría y su texto. Las que llevan `cliente`
+ * son la LISTA BLANCA del Área de clientes: ninguna otra sale para él. Para
+ * añadir una, una línea aquí (y su prueba).
+ */
+export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
+  workspace_created: { cat: 'account', admin: 'Cuenta creada', cliente: fijo('Tu cuenta se ha creado') },
+  client_onboarded: { cat: 'account', admin: 'Cliente dado de alta' },
+  client_onboarded_mail: { cat: 'mail', admin: 'Correo activado en el alta' },
+  workspace_updated: { cat: 'account', admin: 'Cuenta modificada' },
+  workspace_suspended: {
+    cat: 'account',
+    admin: 'Cuenta suspendida',
+    cliente: fijo('Cuenta suspendida', 'Ponte en contacto con nosotros para reactivarla.'),
+  },
+  workspace_plan_changed: {
+    cat: 'service',
+    admin: 'Plan cambiado',
+    cliente: (f) => {
+      const m = /^(.{1,80}) → (.{1,80})$/.exec(f.detail ?? '');
+      return { title: 'Tu plan se ha actualizado', ...(m ? { detail: `De «${m[1]}» a «${m[2]}».` } : {}) };
+    },
+  },
+  workspace_modules_limited: { cat: 'service', admin: 'Módulos acotados' },
+  workspace_member_created: {
+    cat: 'team',
+    admin: 'Persona añadida al equipo',
+    cliente: conCorreo('Se ha añadido una persona a tu equipo', personaDelDestino),
+  },
+  workspace_member_updated: {
+    cat: 'team',
+    admin: 'Persona del equipo modificada',
+    cliente: conCorreo('Se han cambiado los accesos de una persona de tu equipo', personaDelDestino),
+  },
+  workspace_member_deleted: {
+    cat: 'team',
+    admin: 'Persona quitada del equipo',
+    cliente: fijo('Se ha quitado a una persona de tu equipo'),
+  },
+  user_created: { cat: 'team', admin: 'Usuario creado' },
+  user_updated: { cat: 'team', admin: 'Usuario modificado' },
+  user_deleted: { cat: 'team', admin: 'Usuario eliminado' },
+  user_workspace_changed: { cat: 'team', admin: 'Usuario cambiado de cuenta' },
+  user_password_reset: {
+    cat: 'account',
+    admin: 'Contraseña de un usuario restablecida',
+    cliente: fijo('Se ha restablecido una contraseña de tu cuenta'),
+  },
+  password_changed: { cat: 'account', admin: 'Contraseña cambiada', cliente: fijo('Contraseña cambiada') },
+  passkey_registered: { cat: 'account', admin: 'Llave de acceso añadida', cliente: fijo('Llave de acceso añadida') },
+  passkey_deleted: { cat: 'account', admin: 'Llave de acceso eliminada', cliente: fijo('Llave de acceso eliminada') },
+  login: { cat: 'account', admin: 'Inicio de sesión' },
+  login_sso: { cat: 'account', admin: 'Inicio de sesión desde el Área de clientes' },
+  portal_sso: { cat: 'account', admin: 'Salto al panel desde el Área de clientes' },
+  portal_access: { cat: 'account', admin: 'Acceso al Área de clientes' },
+  portal_profile_updated: {
+    cat: 'account',
+    admin: 'Datos de la cuenta modificados desde el Área de clientes',
+    cliente: fijo('Datos de la cuenta actualizados'),
+  },
+  portal_welcome_sent: { cat: 'email', admin: 'Correo de bienvenida enviado' },
+  portal_welcome_failed: { cat: 'email', admin: 'Correo de bienvenida fallido' },
+  ws_api_key_created: { cat: 'account', admin: 'Clave de API creada', cliente: fijo('Clave de API creada') },
+  ws_api_key_updated: { cat: 'account', admin: 'Clave de API modificada', cliente: fijo('Clave de API modificada') },
+  ws_api_key_revoked: { cat: 'account', admin: 'Clave de API revocada', cliente: fijo('Clave de API revocada') },
+  ws_ai_settings_updated: {
+    cat: 'ai',
+    admin: 'Ajustes de IA modificados',
+    cliente: fijo('Ajustes de IA actualizados'),
+  },
+  subscription_created: {
+    cat: 'billing',
+    admin: 'Suscripción creada',
+    cliente: (f) => ({ title: 'Suscripción añadida', ...(f.detail ? { detail: recortar(f.detail, 120) } : {}) }),
+  },
+  subscription_updated: { cat: 'billing', admin: 'Suscripción modificada', cliente: fijo('Suscripción actualizada') },
+  subscription_deleted: { cat: 'billing', admin: 'Suscripción cancelada', cliente: fijo('Suscripción cancelada') },
+  charge_added: { cat: 'billing', admin: 'Cargo puntual añadido' },
+  charge_cancelled: { cat: 'billing', admin: 'Cargo puntual cancelado' },
+  invoice_generated: { cat: 'billing', admin: 'Borrador de factura generado' },
+  invoice_created: { cat: 'billing', admin: 'Factura creada' },
+  invoice_deleted: { cat: 'billing', admin: 'Factura eliminada' },
+  invoice_auto_generated: { cat: 'billing', admin: 'Borrador del ciclo generado' },
+  invoice_auto_issued: { cat: 'billing', admin: 'Factura emitida automáticamente' },
+  invoice_updated: {
+    cat: 'billing',
+    admin: 'Factura modificada',
+    // El cambio a pagada o emitida ya sale de la propia factura; la anulación, no.
+    cliente: (f) => (f.detail === 'void' ? { title: 'Factura anulada' } : null),
+  },
+  invoice_rectified: {
+    cat: 'billing',
+    admin: 'Factura rectificada',
+    cliente: (f) => {
+      const m = /^rectifica ([A-Za-z0-9._/-]{1,40})$/.exec(f.detail ?? '');
+      return { title: 'Factura rectificada', ...(m ? { detail: `Rectifica la factura ${m[1]}.` } : {}) };
+    },
+  },
+  invoice_emailed: { cat: 'email', admin: 'Factura enviada por correo', cliente: fijo('Factura enviada por correo') },
+  invoice_email_failed: { cat: 'email', admin: 'Envío de factura fallido' },
+  portal_invoice_transfer_notice: {
+    cat: 'billing',
+    admin: 'Transferencia comunicada por el cliente',
+    cliente: (f) => {
+      const n = /^[A-Za-z0-9._/-]{1,40}$/.test(f.detail ?? '') ? f.detail : null;
+      return { title: 'Has comunicado una transferencia', ...(n ? { detail: `Factura ${n}.` } : {}) };
+    },
+  },
+  dunning_suspended: { cat: 'billing', admin: 'Servicios suspendidos por impago' },
+  dunning_reactivated: { cat: 'billing', admin: 'Servicios reactivados tras el pago' },
+  mailway_mailbox_created: {
+    cat: 'mail',
+    admin: 'Buzón creado',
+    cliente: conCorreo('Buzón creado', (f) => correoDelDetalle(f)),
+  },
+  mailway_mailbox_deleted: {
+    cat: 'mail',
+    admin: 'Buzón eliminado',
+    cliente: conCorreo('Buzón eliminado', (f) => correoDelDetalle(f)),
+  },
+  mailway_mailbox_password_reset: {
+    cat: 'mail',
+    admin: 'Contraseña de un buzón restablecida',
+    cliente: conCorreo('Contraseña de un buzón restablecida', (f) => correoDelDetalle(f)),
+  },
+  mailway_setup_link_created: { cat: 'mail', admin: 'Enlace de configuración creado', cliente: fijo('Enlace de configuración de un buzón creado') },
+  mailway_domain_added: { cat: 'mail', admin: 'Dominio añadido al correo', cliente: fijo('Dominio añadido al correo') },
+  mailway_dns_applied: { cat: 'mail', admin: 'DNS del correo aplicado' },
+  mailway_linked: { cat: 'mail', admin: 'Correo vinculado' },
+  mailway_unlinked: { cat: 'mail', admin: 'Correo desvinculado' },
+  project_created: {
+    cat: 'service',
+    admin: 'Proyecto creado',
+    cliente: (f) => {
+      const p = f.target_id ? getProject(f.target_id) : undefined;
+      return { title: 'Proyecto creado', ...(p ? { detail: recortar(p.name, 80) } : {}) };
+    },
+  },
+  project_deleted: { cat: 'service', admin: 'Proyecto eliminado', cliente: fijo('Proyecto eliminado') },
+  service_created: {
+    cat: 'service',
+    admin: 'Servicio creado',
+    cliente: (f) => {
+      const s = f.target_id ? getService(f.target_id) : undefined;
+      return { title: 'Servicio creado', ...(s ? { detail: recortar(s.name, 80) } : {}) };
+    },
+  },
+  service_deleted: { cat: 'service', admin: 'Servicio eliminado', cliente: fijo('Servicio eliminado') },
+  service_deploy: {
+    cat: 'service',
+    admin: 'Servicio desplegado',
+    cliente: (f) => {
+      const s = f.target_id ? getService(f.target_id) : undefined;
+      return { title: 'Servicio desplegado', ...(s ? { detail: recortar(s.name, 80) } : {}) };
+    },
+  },
+  domain_migration_finished: { cat: 'service', admin: 'Cambio de dominio terminado' },
+  domain_migration_created: { cat: 'service', admin: 'Cambio de dominio creado' },
+  request_updated: { cat: 'request', admin: 'Solicitud modificada' },
+  request_deleted: { cat: 'request', admin: 'Solicitud eliminada' },
+  quote_deleted: { cat: 'quote', admin: 'Presupuesto eliminado' },
+  quote_email_failed: { cat: 'email', admin: 'Envío de presupuesto fallido' },
+  server_assigned: { cat: 'account', admin: 'Servidor de la cuenta cambiado' },
+};
+
+/**
+ * Acciones que ya cuentan otras fuentes (eventos del presupuesto, solicitudes):
+ * se omiten de la auditoría para no pintar lo mismo dos veces.
+ */
+const ACCIONES_CUBIERTAS = [
+  'quote_created',
+  'quote_updated',
+  'quote_sent',
+  'quote_accepted',
+  'quote_accepted_admin',
+  'quote_recurring_activated',
+  'quote_paid',
+  'quote_cancelled',
+  'quote_duplicated',
+  'quote_balance_invoice',
+  'portal_quote_accepted',
+  'portal_quote_rejected',
+  'portal_quote_comment',
+  'portal_quote_transfer_notice',
+  'portal_request_created',
+];
+
+const ACCIONES_CLIENTE = Object.keys(ACCIONES_AUDITORIA).filter((a) => ACCIONES_AUDITORIA[a].cliente);
+
+/** Categoría de una acción que no está en el catálogo (solo la ve la administración). */
+function categoriaPorPrefijo(action: string): TimelineCategory {
+  if (/^(quote|portal_quote)_/.test(action)) return 'quote';
+  if (/^(invoice|subscription|charge|dunning|billing|portal_invoice)_/.test(action)) return 'billing';
+  if (/^mailway_/.test(action)) return 'mail';
+  if (/^(ai_|ws_ai)/.test(action)) return 'ai';
+  if (/^(request|portal_request)_/.test(action)) return 'request';
+  if (/^(workspace_member|user_)/.test(action)) return 'team';
+  if (/^(service|project|site|domain|backup|deploy|autodeploy|file_)/.test(action)) return 'service';
+  return 'account';
+}
+
+function linkDeAuditoria(f: FilaAuditoria): TimelineLink | undefined {
+  if (!f.target_id) return undefined;
+  if (f.target_type === 'quote' || f.target_type === 'invoice' || f.target_type === 'request' || f.target_type === 'project') {
+    return { type: f.target_type, id: f.target_id };
+  }
+  return undefined;
+}
+
+function mapAuditoria(raw: Fila, c: Contexto): Mapeado | null {
+  const f = raw as unknown as FilaAuditoria;
+  const entrada = ACCIONES_AUDITORIA[f.action];
+  const link = linkDeAuditoria(f);
+  const base = {
+    category: entrada?.cat ?? categoriaPorPrefijo(f.action),
+    ...(link ? { link } : {}),
+    admin: { title: entrada?.admin ?? f.action.replace(/_/g, ' '), detail: recortar(f.detail, 400), actor: f.actor },
+  };
+  if (c.audience === 'admin') {
+    // Sin la lista blanca a mano: para la administración el texto del cliente solo decide `internal`.
+    const cliente = entrada?.cliente ? entrada.cliente(f, c) : null;
+    return { ...base, cliente };
+  }
+  const cliente = entrada?.cliente ? entrada.cliente(f, c) : null;
+  return cliente ? { ...base, cliente } : null;
+}
+
+// ---------------------------------------------------------------------------
+// Eventos de presupuestos
+// ---------------------------------------------------------------------------
+
+/** Tipos de evento de presupuesto que ve el cliente (el resto es interno). */
+const EVENTOS_PRESUPUESTO_CLIENTE = ['sent', 'resent', 'viewed', 'accepted', 'rejected', 'comment', 'transfer_notified', 'recurring_activated', 'paid', 'expired'];
+
+const ETIQUETA_EVENTO_PRESUPUESTO: Record<string, (n: string) => string> = {
+  created: (n) => `Presupuesto ${n} creado`,
+  updated: (n) => `Presupuesto ${n} modificado sin enviar`,
+  sent: (n) => `Presupuesto ${n} enviado`,
+  resent: (n) => `Presupuesto ${n} reenviado`,
+  emailed: (n) => `Correo del presupuesto ${n} enviado`,
+  viewed: (n) => `Presupuesto ${n} visto por el cliente`,
+  accepted: (n) => `Presupuesto ${n} aceptado`,
+  rejected: (n) => `Presupuesto ${n} rechazado`,
+  comment: (n) => `Comentario del cliente en el presupuesto ${n}`,
+  transfer_notified: (n) => `Transferencia comunicada en el presupuesto ${n}`,
+  recurring_activated: (n) => `Servicios y cuotas del presupuesto ${n} iniciados`,
+  paid: (n) => `Presupuesto ${n} pagado`,
+  cancelled: (n) => `Presupuesto ${n} cancelado`,
+  expired: (n) => `Presupuesto ${n} caducado`,
+  reminder: (n) => `Recordatorio del presupuesto ${n}`,
+  duplicated: (n) => `Presupuesto ${n} duplicado`,
+  deposit_invoice: (n) => `Borrador de factura del presupuesto ${n}`,
+  balance_invoice: (n) => `Borrador de factura del resto del presupuesto ${n}`,
+  invoice_issued: (n) => `Factura emitida desde el presupuesto ${n}`,
+  note: (n) => `Nota interna en el presupuesto ${n}`,
+  provision: (n) => `Servicios del presupuesto ${n}`,
+};
+
+const CLIENTE_EVENTO_PRESUPUESTO: Record<string, (n: string) => string> = {
+  sent: (n) => `Presupuesto ${n} enviado`,
+  resent: (n) => `Presupuesto ${n} actualizado y reenviado`,
+  viewed: (n) => `Presupuesto ${n} consultado`,
+  accepted: (n) => `Presupuesto ${n} aceptado`,
+  rejected: (n) => `Presupuesto ${n} rechazado`,
+  comment: (n) => `Comentario en el presupuesto ${n}`,
+  transfer_notified: (n) => `Transferencia del presupuesto ${n} comunicada`,
+  recurring_activated: (n) => `Servicios del presupuesto ${n} iniciados`,
+  paid: (n) => `Presupuesto ${n} pagado`,
+  expired: (n) => `Presupuesto ${n} caducado`,
+};
+
+function mapEventoPresupuesto(f: Fila): Mapeado {
+  const tipo = texto(f.type);
+  const numero = texto(f.q_number) || 'sin número';
+  const actor = texto(f.actor);
+  const mensaje = recortar(f.message, 400);
+  const etiqueta = ETIQUETA_EVENTO_PRESUPUESTO[tipo];
+  const paraCliente = CLIENTE_EVENTO_PRESUPUESTO[tipo];
+  let cliente: ParaCliente | null = null;
+  if (paraCliente) {
+    // El texto de un comentario o de un rechazo es del propio cliente; el de una
+    // respuesta de la administración no se copia.
+    const suyo = (tipo === 'comment' || tipo === 'rejected') && actor.startsWith('cliente');
+    const detalle = suyo ? recortar(f.message, 300) : tipo === 'sent' || tipo === 'resent' ? recortar(f.q_title, 120) : '';
+    cliente = { title: paraCliente(numero), ...(detalle ? { detail: detalle } : {}) };
+  }
+  return {
+    category: tipo === 'paid' || tipo === 'recurring_activated' ? 'billing' : 'quote',
+    link: { type: 'quote', id: texto(f.quote_id) },
+    admin: { title: etiqueta ? etiqueta(numero) : `Presupuesto ${numero}: ${tipo}`, detail: mensaje, actor },
+    cliente,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Facturas, solicitudes, correos y trabajos
+// ---------------------------------------------------------------------------
+
+function mapFactura(evento: 'issued' | 'paid') {
+  return (f: Fila): Mapeado => {
+    const numero = texto(f.number) || 'sin número';
+    const rectificativa = f.invoice_type === 'rectificativa';
+    const nombre = rectificativa ? `Factura rectificativa ${numero}` : `Factura ${numero}`;
+    const importe = dinero(num(f.total_cents), texto(f.currency));
+    const title = `${nombre} ${evento === 'issued' ? 'emitida' : 'pagada'}`;
+    const detail = `Importe: ${importe}`;
+    return {
+      category: 'billing',
+      link: { type: 'invoice', id: texto(f.id) },
+      admin: { title, detail, actor: 'sistema' },
+      cliente: { title, detail },
+    };
+  };
+}
+
+const TITULO_SOLICITUD: Record<string, string> = {
+  quote: 'Solicitud de presupuesto enviada',
+  change: 'Solicitud de cambio enviada',
+  support: 'Consulta de soporte enviada',
+  other: 'Mensaje enviado',
+};
+
+function mapSolicitud(f: Fila): Mapeado {
+  const kind = texto(f.kind);
+  const asunto = recortar(f.subject, 160);
+  const title = TITULO_SOLICITUD[kind] ?? 'Solicitud enviada';
+  return {
+    category: 'request',
+    link: { type: 'request', id: texto(f.id) },
+    admin: { title: `Solicitud recibida (${kind})`, detail: asunto, actor: recortar(f.email, 120) || 'cliente' },
+    cliente: texto(f.source) === 'admin' ? null : { title, ...(asunto ? { detail: asunto } : {}) },
+  };
+}
+
+/**
+ * Tipos de correo que se le cuentan al cliente (los de `kind` de `mail_log`).
+ * Los avisos a la administración (`admin_notice`, `admin_*`) nunca.
+ */
+const RE_CORREO_CLIENTE = /^(quote|invoice|welcome|access|request|password|invite|team|ai_key|mail)(_[a-z_]*)?$/;
+
+function mapCorreo(f: Fila): Mapeado {
+  const kind = texto(f.kind);
+  const enviado = texto(f.status) === 'sent';
+  const asunto = recortar(f.subject, 160);
+  const admin = {
+    title: `Correo ${enviado ? 'enviado' : 'fallido'} (${kind})`,
+    detail: [recortar(f.to_addr, 120), asunto, enviado ? '' : recortar(f.error, 200)].filter(Boolean).join(' · '),
+    actor: 'sistema',
+  };
+  const visible = enviado && RE_CORREO_CLIENTE.test(kind);
+  return {
+    category: 'email',
+    admin,
+    cliente: visible ? { title: 'Te hemos enviado un correo', ...(asunto ? { detail: asunto } : {}) } : null,
+  };
+}
+
+function etiquetaTrabajo(payload: unknown): string {
+  const p = safeParse<{ label?: unknown } | null>(texto(payload), null);
+  return recortar(p && typeof p === 'object' ? p.label : '', 120);
+}
+
+function mapTrabajoHecho(f: Fila): Mapeado {
+  const label = etiquetaTrabajo(f.payload);
+  return {
+    category: 'service',
+    ...(f.quote_id ? { link: { type: 'quote' as const, id: texto(f.quote_id) } } : {}),
+    admin: { title: 'Servicio activado', detail: label, actor: 'sistema' },
+    cliente: { title: 'Servicio activado', ...(label ? { detail: label } : {}) },
+  };
+}
+
+function mapTrabajoFallido(f: Fila): Mapeado {
+  const label = etiquetaTrabajo(f.payload);
+  return {
+    category: 'service',
+    ...(f.quote_id ? { link: { type: 'quote' as const, id: texto(f.quote_id) } } : {}),
+    admin: {
+      title: 'Fallo al activar un servicio',
+      detail: [label, recortar(f.last_error, 300)].filter(Boolean).join(': '),
+      actor: 'sistema',
+    },
+    cliente: null,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Fuentes y fusión
+// ---------------------------------------------------------------------------
+
+interface Fuente {
+  /** Prefijo del id de sus elementos (los ids de dos tablas podrían coincidir). */
+  prefix: string;
+  select: string;
+  from: string;
+  where: string;
+  params: unknown[];
+  /** Expresión de la fecha y columna del id (con su alias de tabla). */
+  ts: string;
+  idCol: string;
+  /** Tabla opcional creada por otra pieza: si falla la consulta, se omite. */
+  opcional?: boolean;
+  map: (row: Fila, c: Contexto) => Mapeado | null;
+}
+
+function existeTabla(nombre: string): boolean {
+  return !!negocioGet("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?", nombre);
+}
+
+function marcas(n: number): string {
+  return Array(n).fill('?').join(', ');
+}
+
+function fuentes(workspaceId: string, c: Contexto): Fuente[] {
+  const cliente = c.audience === 'client';
+  const lista: Fuente[] = [];
+
+  const excluidas = [...ACCIONES_CUBIERTAS, ...(c.hayMailLog ? ['invoice_emailed', 'invoice_email_failed'] : [])];
+  lista.push({
+    prefix: '',
+    select: 'a.id, a.ts, a.actor, a.action, a.target_type, a.target_id, a.detail',
+    from: 'audit_log a',
+    where: cliente
+      ? `a.workspace_id = ? AND a.action IN (${marcas(ACCIONES_CLIENTE.length)})`
+      : `a.workspace_id = ? AND a.action NOT IN (${marcas(excluidas.length)})`,
+    params: [workspaceId, ...(cliente ? ACCIONES_CLIENTE : excluidas)],
+    ts: 'a.ts',
+    idCol: 'a.id',
+    map: mapAuditoria,
+  });
+
+  lista.push({
+    prefix: '',
+    select: 'e.id, e.ts, e.type, e.actor, e.message, q.id AS quote_id, q.number AS q_number, q.title AS q_title',
+    from: 'quote_events e JOIN quotes q ON q.id = e.quote_id',
+    where: cliente
+      ? `q.workspace_id = ? AND q.version >= 1 AND q.status NOT IN ('draft', 'cancelled') AND e.type IN (${marcas(EVENTOS_PRESUPUESTO_CLIENTE.length)})`
+      : 'q.workspace_id = ?',
+    params: cliente ? [workspaceId, ...EVENTOS_PRESUPUESTO_CLIENTE] : [workspaceId],
+    ts: 'e.ts',
+    idCol: 'e.id',
+    map: mapEventoPresupuesto,
+  });
+
+  for (const [evento, columna] of [
+    ['issued', 'issued_at'],
+    ['paid', 'paid_at'],
+  ] as const) {
+    lista.push({
+      prefix: evento === 'issued' ? 'inv-e:' : 'inv-p:',
+      select: 'i.id, i.number, i.total_cents, i.currency, i.invoice_type',
+      from: 'workspace_invoices i',
+      where: `i.workspace_id = ? AND i.status != 'draft' AND i.${columna} IS NOT NULL`,
+      params: [workspaceId],
+      ts: `i.${columna}`,
+      idCol: 'i.id',
+      map: mapFactura(evento),
+    });
+  }
+
+  lista.push({
+    prefix: 'req:',
+    select: 'r.id, r.kind, r.subject, r.source, r.email',
+    from: 'requests r',
+    where: cliente ? "r.workspace_id = ? AND r.source IN ('web_form', 'portal')" : 'r.workspace_id = ?',
+    params: [workspaceId],
+    ts: 'r.created_at',
+    idCol: 'r.id',
+    map: mapSolicitud,
+  });
+
+  if (c.hayMailLog) {
+    lista.push({
+      prefix: 'mail:',
+      select: 'm.id, m.kind, m.to_addr, m.subject, m.status, m.error',
+      from: 'mail_log m',
+      where: cliente ? "m.workspace_id = ? AND m.status = 'sent' AND m.kind NOT LIKE 'admin%'" : 'm.workspace_id = ?',
+      params: [workspaceId],
+      ts: 'm.ts',
+      idCol: 'm.id',
+      opcional: true,
+      map: mapCorreo,
+    });
+  }
+
+  if (existeTabla('provision_jobs')) {
+    lista.push({
+      prefix: 'job-ok:',
+      select: 'j.id, j.quote_id, j.payload',
+      from: 'provision_jobs j',
+      where: "j.workspace_id = ? AND j.status = 'done' AND j.done_at IS NOT NULL",
+      params: [workspaceId],
+      ts: 'j.done_at',
+      idCol: 'j.id',
+      opcional: true,
+      map: mapTrabajoHecho,
+    });
+    if (!cliente) {
+      lista.push({
+        prefix: 'job-ko:',
+        select: 'j.id, j.quote_id, j.payload, j.last_error',
+        from: 'provision_jobs j',
+        where: "j.workspace_id = ? AND j.status = 'failed'",
+        params: [workspaceId],
+        ts: 'j.created_at',
+        idCol: 'j.id',
+        opcional: true,
+        map: mapTrabajoFallido,
+      });
+    }
+  }
+  return lista;
+}
+
+interface Clave {
+  ts: number;
+  id: string;
+}
+
+/** ¿`a` va antes que `b` (más reciente primero; a igual fecha, el id mayor)? */
+function antes(a: Clave, b: Clave): boolean {
+  return a.ts > b.ts || (a.ts === b.ts && a.id > b.id);
+}
+
+function leerCursor(before: string | null | undefined): Clave | null {
+  if (!before) return null;
+  const m = /^(\d{1,16})(?:\.(.*))?$/.exec(before);
+  if (!m) return null;
+  return { ts: Number(m[1]), id: m[2] ?? '' };
+}
+
+const cursorDe = (k: Clave): string => `${k.ts}.${k.id}`;
+
+/** Filas de una fuente por debajo del cursor (exclusivo), más recientes primero. */
+function consultar(f: Fuente, bound: Clave | null, tope: number): Fila[] {
+  const cursor = bound ? ` AND (${f.ts} < ? OR (${f.ts} = ? AND (? || ${f.idCol}) < ?))` : '';
+  const sql =
+    `SELECT ${f.select}, ${f.ts} AS _ts, ${f.idCol} AS _id FROM ${f.from} WHERE ${f.where}${cursor} ` +
+    `ORDER BY ${f.ts} DESC, ${f.idCol} DESC LIMIT ?`;
+  const params = [...f.params, ...(bound ? [bound.ts, bound.ts, f.prefix, bound.id] : []), tope];
+  try {
+    return negocioAll<Fila>(sql, ...params);
+  } catch (err) {
+    // Una tabla ajena con otra forma no debe tumbar la línea de tiempo.
+    if (f.opcional) return [];
+    throw err;
+  }
+}
+
+const MAX_RONDAS = 50;
+
+/**
+ * La línea de tiempo de una cuenta, de la más reciente a la más antigua, con
+ * paginación por cursor (`before`) estable: un elemento no se repite ni se salta
+ * aunque varios compartan fecha, porque el orden total es (fecha, id).
+ *
+ * Cada fuente aporta como mucho `limit + 1` filas por ronda. Una fuente que
+ * llena su tope puede tener más filas por debajo de la última que dio; por eso
+ * solo se aceptan, en cada ronda, los elementos hasta la más reciente de esas
+ * últimas (el «horizonte»), y si no bastan se pide otra ronda por debajo de él.
+ */
+export function workspaceTimeline(workspaceId: string, opts: TimelineOptions): TimelinePage {
+  const limit = Math.min(Math.max(Math.trunc(opts.limit ?? TIMELINE_DEFAULT_LIMIT), 1), TIMELINE_MAX_LIMIT);
+  const equipo = new Map<string, UserRow>();
+  for (const u of listWorkspaceUsers(workspaceId)) {
+    if (u.role === 'owner' || u.role === 'member') equipo.set(u.email.toLowerCase(), u);
+  }
+  const c: Contexto = {
+    audience: opts.audience,
+    viewer: opts.viewer ?? null,
+    marca: brandName(),
+    equipo,
+    hayMailLog: existeTabla('mail_log'),
+  };
+  const lista = fuentes(workspaceId, c);
+  const tope = limit + 1;
+
+  let bound = leerCursor(opts.before);
+  const acumulados: TimelineItem[] = [];
+  let pendiente = false;
+
+  for (let ronda = 0; ronda < MAX_RONDAS; ronda++) {
+    let horizonte: Clave | null = null;
+    const nuevos: TimelineItem[] = [];
+    for (const f of lista) {
+      const filas = consultar(f, bound, tope);
+      if (filas.length >= tope) {
+        const ultima = filas[filas.length - 1];
+        const k: Clave = { ts: num(ultima._ts), id: f.prefix + texto(ultima._id) };
+        if (!horizonte || antes(k, horizonte)) horizonte = k;
+      }
+      for (const fila of filas) {
+        const m = f.map(fila, c);
+        if (!m) continue;
+        const interno = m.cliente === null;
+        if (c.audience === 'client' && interno) continue;
+        const cliente = m.cliente;
+        nuevos.push({
+          id: f.prefix + texto(fila._id),
+          ts: num(fila._ts),
+          category: m.category,
+          title: c.audience === 'client' && cliente ? cliente.title : m.admin.title,
+          detail: c.audience === 'client' && cliente ? (cliente.detail ?? '') : m.admin.detail,
+          actor: c.audience === 'client' ? actorCliente(texto(fila.actor), c) : m.admin.actor,
+          internal: interno,
+          ...(m.link ? { link: m.link } : {}),
+        });
+      }
+    }
+    const h = horizonte;
+    const validos = h ? nuevos.filter((it) => !antes(h, it)) : nuevos;
+    acumulados.push(...validos);
+    if (!h) {
+      pendiente = false;
+      break;
+    }
+    bound = h;
+    pendiente = true;
+    if (acumulados.length >= tope) break;
+  }
+
+  acumulados.sort((a, b) => (antes(a, b) ? -1 : antes(b, a) ? 1 : 0));
+  const items = acumulados.slice(0, limit);
+  let nextBefore: string | null = null;
+  if (acumulados.length > limit) nextBefore = cursorDe(items[items.length - 1]);
+  else if (pendiente && bound) nextBefore = cursorDe(bound);
+  return { items, nextBefore };
+}
+
+/** Lo que el portal devuelve de cada elemento: nada interno ni de más. */
+export function itemParaPortal(it: TimelineItem): { id: string; ts: number; category: TimelineCategory; title: string; detail: string } {
+  return { id: it.id, ts: it.ts, category: it.category, title: it.title, detail: it.detail };
+}

@@ -1062,6 +1062,8 @@ export function initDb(): void {
   mailwayLinksCompartidos();
   // Gateway de IA: dos proveedores y cobro por modelo (bloque propio al final).
   ensureAiGatewaySchema();
+  // Registro de actividad por cuenta y servidores (bloque propio al final).
+  ensureActividadSchema();
   marcarOrigenGitExistente();
 }
 
@@ -3406,10 +3408,63 @@ export function deleteGithubConnector(connectorId: string): boolean {
 }
 
 // ---------- auditoría ----------
+/** Correo de quien actúa en una entrada de auditoría («correo», «correo · portal:Nombre»). */
+export function emailDelActor(actor: string): string {
+  const email = actor.split(' · ')[0].trim();
+  return email.includes('@') ? email.toLowerCase() : '';
+}
+
+/**
+ * Cuenta a la que pertenece una acción auditada. Primero por el destino
+ * (`workspace` es su propio id; proyecto, servicio, presupuesto, factura,
+ * solicitud y usuario, la cuenta a la que pertenecen) y, si no se puede, por
+ * quien actúa cuando es un usuario de una cuenta. null si no hay cuenta (acciones
+ * del sistema o de la administración sobre algo global).
+ */
+export function resolveAuditWorkspace(targetType: string | null, targetId: string | null, actor: string): string | null {
+  const wsOf = (sql: string): string | null =>
+    (stmt(sql).get(targetId) as { w: string | null } | undefined)?.w ?? null;
+  let ws: string | null = null;
+  if (targetType && targetId) {
+    switch (targetType) {
+      case 'workspace':
+        ws = targetId;
+        break;
+      case 'project':
+        ws = wsOf('SELECT workspace_id AS w FROM projects WHERE id = ?');
+        break;
+      case 'service':
+        ws = wsOf('SELECT p.workspace_id AS w FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?');
+        break;
+      case 'quote':
+        ws = wsOf('SELECT workspace_id AS w FROM quotes WHERE id = ?');
+        break;
+      case 'invoice':
+        ws = wsOf('SELECT workspace_id AS w FROM workspace_invoices WHERE id = ?');
+        break;
+      case 'request':
+        ws = wsOf('SELECT workspace_id AS w FROM requests WHERE id = ?');
+        break;
+      case 'user':
+        ws = wsOf('SELECT workspace_id AS w FROM users WHERE id = ?');
+        break;
+    }
+  }
+  if (ws) return ws;
+  const email = emailDelActor(actor);
+  if (!email) return null;
+  const row = stmt('SELECT workspace_id AS w FROM users WHERE email = ?').get(email) as { w: string | null } | undefined;
+  return row?.w ?? null;
+}
+
 export function insertAudit(entry: Omit<AuditRow, 'id' | 'ts'>): void {
+  const workspaceId =
+    entry.workspace_id !== undefined
+      ? entry.workspace_id
+      : resolveAuditWorkspace(entry.target_type, entry.target_id, entry.actor);
   stmt(
-    'INSERT INTO audit_log (id, ts, actor, action, target_type, target_id, detail, ip) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-  ).run(id('aud'), now(), entry.actor, entry.action, entry.target_type, entry.target_id, entry.detail, entry.ip);
+    'INSERT INTO audit_log (id, ts, actor, action, target_type, target_id, detail, ip, workspace_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+  ).run(id('aud'), now(), entry.actor, entry.action, entry.target_type, entry.target_id, entry.detail, entry.ip, workspaceId);
 }
 
 export function listAudit(opts: { limit?: number; action?: string; projectId?: string } = {}): AuditRow[] {
@@ -5014,4 +5069,64 @@ export function setModelPriceExtras(model: string, fields: Record<string, unknow
     return v;
   };
   stmt(`UPDATE ai_model_prices SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE model = ?`).run(...keys.map(val), model);
+}
+
+// ---------- Registro de actividad por cuenta y servidores ----------
+
+/**
+ * Esquema de la actividad por cliente y de los servidores:
+ * - `audit_log.workspace_id`: la cuenta a la que pertenece cada acción, con su
+ *   índice para pintar la línea de tiempo de una cuenta sin recorrer el registro.
+ *   Lo rellena `insertAudit`; lo anterior, una sola vez aquí.
+ * - `servers`: los servidores que Skyway conoce. La fila local («Este servidor»)
+ *   se crea sola. `workspaces.server_id` nulo significa «el local».
+ */
+function ensureActividadSchema(): void {
+  ensureColumn('audit_log', 'workspace_id', 'TEXT');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_audit_ws_ts ON audit_log(workspace_id, ts DESC)');
+  ensureColumn('workspaces', 'server_id', 'TEXT');
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS servers (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('skyway', 'mailway')),
+      base_url TEXT NOT NULL DEFAULT '',
+      token_enc TEXT,
+      region TEXT,
+      notes TEXT,
+      is_local INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'unknown' CHECK (status IN ('ok', 'down', 'unknown')),
+      last_checked_at INTEGER,
+      last_ok_at INTEGER,
+      last_error TEXT,
+      version TEXT,
+      stats TEXT NOT NULL DEFAULT '{}',
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_workspaces_server ON workspaces(server_id);
+  `);
+  stmt(
+    "INSERT OR IGNORE INTO servers (id, name, kind, is_local, status, created_at) VALUES ('srv_local', 'Este servidor', 'skyway', 1, 'ok', ?)",
+  ).run(now());
+
+  if (getSetting('migrations:audit_workspace_v1') === 'done') return;
+  // Una sola vez: con el mismo criterio que `resolveAuditWorkspace`, en SQL.
+  transaction(() => {
+    db.exec(`
+      UPDATE audit_log SET workspace_id = COALESCE(
+        CASE target_type
+          WHEN 'workspace' THEN target_id
+          WHEN 'project' THEN (SELECT workspace_id FROM projects WHERE id = audit_log.target_id)
+          WHEN 'service' THEN (SELECT p.workspace_id FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = audit_log.target_id)
+          WHEN 'quote' THEN (SELECT workspace_id FROM quotes WHERE id = audit_log.target_id)
+          WHEN 'invoice' THEN (SELECT workspace_id FROM workspace_invoices WHERE id = audit_log.target_id)
+          WHEN 'request' THEN (SELECT workspace_id FROM requests WHERE id = audit_log.target_id)
+          WHEN 'user' THEN (SELECT workspace_id FROM users WHERE id = audit_log.target_id)
+        END,
+        (SELECT workspace_id FROM users WHERE email = lower(CASE WHEN instr(audit_log.actor, ' · ') > 0
+           THEN substr(audit_log.actor, 1, instr(audit_log.actor, ' · ') - 1) ELSE audit_log.actor END))
+      ) WHERE workspace_id IS NULL
+    `);
+    setSetting('migrations:audit_workspace_v1', 'done');
+  });
 }
