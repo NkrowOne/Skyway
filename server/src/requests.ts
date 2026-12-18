@@ -348,6 +348,8 @@ async function enviarResumen(): Promise<void> {
   const una = filas.length === 1 ? filas[0] : null;
   const res = await sendBrandMail({
     to,
+    kind: 'admin_notice',
+    workspaceId: una?.workspaceId ?? null,
     subject: una ? `Solicitud nueva de ${KIND_LABEL[una.kind]}: ${una.company || una.name}` : `${filas.length} solicitudes nuevas`,
     heading: una ? `Solicitud nueva de ${KIND_LABEL[una.kind]}` : `${filas.length} solicitudes nuevas`,
     paragraphs: una

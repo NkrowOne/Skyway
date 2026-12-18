@@ -1062,6 +1062,8 @@ export function initDb(): void {
   mailwayLinksCompartidos();
   // Gateway de IA: dos proveedores y cobro por modelo (bloque propio al final).
   ensureAiGatewaySchema();
+  // Registro del correo enviado a clientes (pieza «Correo a través de Mailway»).
+  ensureMailSchema();
   marcarOrigenGitExistente();
 }
 
@@ -5014,4 +5016,28 @@ export function setModelPriceExtras(model: string, fields: Record<string, unknow
     return v;
   };
   stmt(`UPDATE ai_model_prices SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE model = ?`).run(...keys.map(val), model);
+}
+
+/**
+ * `mail_log`: una fila por mensaje enviado (o fallido) por `deliverMail`, con el
+ * transporte que acabó usándose. Se purga a los 365 días (`correo.ts`). Nunca
+ * guarda el cuerpo ni secretos.
+ */
+function ensureMailSchema(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS mail_log (
+      id TEXT PRIMARY KEY,
+      ts INTEGER NOT NULL,
+      workspace_id TEXT,
+      kind TEXT NOT NULL,
+      to_addr TEXT NOT NULL,
+      subject TEXT NOT NULL,
+      transport TEXT NOT NULL,
+      status TEXT NOT NULL,
+      error TEXT,
+      message_id TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_mail_log_ts ON mail_log(ts);
+    CREATE INDEX IF NOT EXISTS idx_mail_log_ws_ts ON mail_log(workspace_id, ts);
+  `);
 }

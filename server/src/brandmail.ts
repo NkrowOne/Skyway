@@ -6,15 +6,15 @@
  * servidor externo) y con TODO el contenido escapado: casi todo lo que se pinta
  * viene de datos que ha escrito el cliente en la web pública.
  *
- * Usa el mismo SMTP que la facturación (Contabilidad). Sin SMTP nada se rompe:
- * `sendBrandMail` devuelve `{ ok: false }` y quien llama lo cuenta en su
- * respuesta.
+ * Sale por `deliverMail` (`correo.ts`): SMTP de Contabilidad o Mailway. Sin
+ * transporte nada se rompe: `sendBrandMail` devuelve `{ ok: false }` y quien
+ * llama lo cuenta en su respuesta.
  */
 import { fireAlert, fireWorkspaceAlert } from './alerts';
 import { auditSystem } from './audit';
-import { getBillingProfile, getSmtpSettings } from './company';
+import { getBillingProfile } from './company';
 import { getSetting, setSetting } from './db';
-import { MailError, sendMail } from './mailer';
+import { deliverMail, mailReady } from './correo';
 import { safeParse } from './util';
 
 export interface PortalSettings {
@@ -103,7 +103,7 @@ export function portalPublicUrl(): string {
 
 /** Nombre con el que firman los correos y las páginas del cliente. */
 export function brandName(): string {
-  return getPortalSettings().brandName || unaLinea(getBillingProfile().companyName, 80) || 'Skyway';
+  return getPortalSettings().brandName || unaLinea(getBillingProfile().companyName, 80) || 'Nubimio';
 }
 
 /** Correo al que responde el cliente: el de soporte o, si no hay, el del perfil fiscal. */
@@ -114,9 +114,9 @@ export function supportEmail(): string {
   return EMAIL_RE.test(e) ? e : '';
 }
 
-/** ¿Hay un SMTP utilizable? */
+/** ¿Hay un transporte de correo listo (SMTP o Mailway)? */
 export function canSendMail(): boolean {
-  return !!getSmtpSettings();
+  return mailReady();
 }
 
 export interface BrandMail {
@@ -129,6 +129,12 @@ export interface BrandMail {
   footnote?: string;
   replyTo?: string;
   attachments?: { filename: string; content: Buffer; contentType: string }[];
+  /** Para qué es el correo (`quote`, `welcome`, `portal_access`, `admin_notice`…): queda en `mail_log`. */
+  kind?: string;
+  /** Cuenta a la que afecta, para su línea de tiempo. */
+  workspaceId?: string | null;
+  /** Clave propia y determinista del mensaje: repetir el envío no lo duplica en Mailway. */
+  idempotencyKey?: string;
 }
 
 function escapeHtml(texto: string): string {
@@ -164,35 +170,39 @@ export function renderBrandMail(msg: Pick<BrandMail, 'heading' | 'paragraphs' | 
   const detalles = (msg.details ?? []).slice(0, 30).map((d) => ({ label: unaLinea(d.label, 80), value: d.value.slice(0, 500) }));
   const parrafos = msg.paragraphs.slice(0, 30).filter((p) => p.trim().length > 0);
 
+  const FUENTE = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
   const html = [
     '<!DOCTYPE html>',
     '<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">',
     `<title>${escapeHtml(heading)}</title></head>`,
-    '<body style="margin:0;padding:0;background:#f4f5f7;color:#1f2933;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,Helvetica,Arial,sans-serif;">',
-    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f4f5f7;padding:24px 12px;"><tr><td align="center">',
-    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:#ffffff;border:1px solid #e1e4e8;border-radius:8px;">',
-    `<tr><td style="padding:20px 28px;border-bottom:1px solid #e1e4e8;font-size:15px;font-weight:600;">${escapeHtml(marca)}</td></tr>`,
+    `<body style="margin:0;padding:0;background:#f4f4f7;color:#131928;font-family:${FUENTE};">`,
+    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f4f4f7;padding:24px 12px;"><tr><td align="center">',
+    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:#ffffff;border:1px solid #dcdfe6;border-radius:20px;">',
+    // La barra cian es el motivo de la marca (el guion del logotipo); no lleva texto ni es la única señal.
+    '<tr><td style="padding:22px 28px;border-bottom:1px solid #dcdfe6;"><table role="presentation" cellspacing="0" cellpadding="0"><tr>' +
+      '<td style="width:14px;height:4px;background:#0bb5d8;font-size:0;line-height:0;">&nbsp;</td>' +
+      `<td style="padding-left:10px;font-size:16px;font-weight:700;color:#131928;">${escapeHtml(marca)}</td></tr></table></td></tr>`,
     '<tr><td style="padding:24px 28px;">',
-    `<h1 style="margin:0 0 16px;font-size:20px;line-height:1.3;font-weight:600;">${escapeHtml(heading)}</h1>`,
-    ...parrafos.map((p) => `<p style="margin:0 0 14px;font-size:15px;line-height:1.55;">${parrafoHtml(p)}</p>`),
+    `<h1 style="margin:0 0 16px;font-size:20px;line-height:1.3;font-weight:700;color:#131928;">${escapeHtml(heading)}</h1>`,
+    ...parrafos.map((p) => `<p style="margin:0 0 14px;font-size:15px;line-height:1.55;color:#131928;">${parrafoHtml(p)}</p>`),
     detalles.length > 0
       ? '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:8px 0 18px;border-collapse:collapse;font-size:14px;">' +
         detalles
           .map(
             (d) =>
-              `<tr><td style="padding:6px 0;border-bottom:1px solid #eef0f2;color:#5f6b7a;width:40%;vertical-align:top;">${escapeHtml(d.label)}</td>` +
-              `<td style="padding:6px 0;border-bottom:1px solid #eef0f2;vertical-align:top;">${parrafoHtml(d.value)}</td></tr>`,
+              `<tr><td style="padding:6px 0;border-bottom:1px solid #dcdfe6;color:#4b5264;width:40%;vertical-align:top;">${escapeHtml(d.label)}</td>` +
+              `<td style="padding:6px 0;border-bottom:1px solid #dcdfe6;color:#131928;vertical-align:top;">${parrafoHtml(d.value)}</td></tr>`,
           )
           .join('') +
         '</table>'
       : '',
     enlace
-      ? `<p style="margin:20px 0;"><a href="${escapeHtml(enlace)}" style="display:inline-block;background:#1f2933;color:#ffffff;text-decoration:none;padding:11px 20px;border-radius:6px;font-size:15px;font-weight:600;">${escapeHtml(etiqueta)}</a></p>` +
-        `<p style="margin:0 0 14px;font-size:13px;line-height:1.5;color:#5f6b7a;">Si el botón no funciona, copia esta dirección en el navegador:<br><span style="word-break:break-all;">${escapeHtml(enlace)}</span></p>`
+      ? `<p style="margin:20px 0;"><a href="${escapeHtml(enlace)}" style="display:inline-block;background:#131928;color:#ffffff;text-decoration:none;padding:12px 24px;border-radius:999px;font-size:15px;font-weight:600;">${escapeHtml(etiqueta)}</a></p>` +
+        `<p style="margin:0 0 14px;font-size:13px;line-height:1.5;color:#4b5264;">Si el botón no funciona, copia esta dirección en el navegador:<br><span style="word-break:break-all;">${escapeHtml(enlace)}</span></p>`
       : '',
-    msg.footnote ? `<p style="margin:18px 0 0;font-size:13px;line-height:1.5;color:#5f6b7a;">${parrafoHtml(msg.footnote)}</p>` : '',
+    msg.footnote ? `<p style="margin:18px 0 0;font-size:13px;line-height:1.5;color:#4b5264;">${parrafoHtml(msg.footnote)}</p>` : '',
     '</td></tr>',
-    `<tr><td style="padding:16px 28px;border-top:1px solid #e1e4e8;font-size:12px;color:#7b8794;">${escapeHtml(marca)}</td></tr>`,
+    `<tr><td style="padding:16px 28px;border-top:1px solid #dcdfe6;font-size:12px;color:#5f6676;">${escapeHtml(marca)}</td></tr>`,
     '</table></td></tr></table></body></html>',
   ].join('');
 
@@ -206,17 +216,14 @@ export function renderBrandMail(msg: Pick<BrandMail, 'heading' | 'paragraphs' | 
   return { html, text: lineas.join('\n') };
 }
 
-/** Envía un correo de marca. Nunca lanza: devuelve el motivo si no se ha podido. */
-export async function sendBrandMail(msg: BrandMail): Promise<{ ok: true } | { ok: false; error: string }> {
+/** Envía un correo de marca por el transporte elegido. Nunca lanza: devuelve el motivo si no se ha podido. */
+export async function sendBrandMail(msg: BrandMail): Promise<{ ok: true; transport?: 'smtp' | 'mailway' } | { ok: false; error: string }> {
   try {
-    const smtp = getSmtpSettings();
-    if (!smtp) return { ok: false, error: 'No hay servidor de correo configurado en Contabilidad.' };
     const to = (msg.to ?? '').trim();
     if (!EMAIL_RE.test(to) || to.length > 200) return { ok: false, error: 'La dirección de destino no es válida.' };
     const replyTo = (msg.replyTo ?? supportEmail()).trim();
     const { html, text } = renderBrandMail(msg);
-    await sendMail(
-      { ...smtp, fromName: smtp.fromName || brandName() },
+    const r = await deliverMail(
       {
         to,
         subject: unaLinea(msg.subject, 200) || unaLinea(msg.heading, 200),
@@ -225,11 +232,11 @@ export async function sendBrandMail(msg: BrandMail): Promise<{ ok: true } | { ok
         replyTo: EMAIL_RE.test(replyTo) ? replyTo : undefined,
         attachments: msg.attachments,
       },
+      { kind: msg.kind ?? 'brand', workspaceId: msg.workspaceId ?? null, idempotencyKey: msg.idempotencyKey },
     );
-    return { ok: true };
+    return r.ok ? { ok: true, transport: r.transport } : { ok: false, error: r.error };
   } catch (err) {
-    const error = err instanceof MailError ? err.message : err instanceof Error ? err.message : 'error desconocido';
-    return { ok: false, error: error.slice(0, 300) };
+    return { ok: false, error: (err instanceof Error ? err.message : 'error desconocido').slice(0, 300) };
   }
 }
 
@@ -301,6 +308,14 @@ export async function notifyAdmin(n: {
   if (n.skipEmail) return;
   const to = adminNotifyEmail();
   if (!to || !canSendMail()) return;
-  const res = await sendBrandMail({ to, subject: n.subject, heading: n.heading, paragraphs: n.paragraphs, action: n.action });
+  const res = await sendBrandMail({
+    to,
+    subject: n.subject,
+    heading: n.heading,
+    paragraphs: n.paragraphs,
+    action: n.action,
+    kind: 'admin_notice',
+    workspaceId: n.workspaceId ?? null,
+  });
   if (!res.ok) auditSystem('brand_mail_failed', `aviso al administrador: ${res.error}`);
 }
