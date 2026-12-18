@@ -26,6 +26,7 @@ import {
   setUserProjects,
   transaction,
   updateUserPassword,
+  revocarCredencialesDeUsuario,
   updateUserRole,
   updateWorkspace,
   workspaceHasInvoices,
@@ -106,8 +107,13 @@ function planBlocker(planId: string): string | null {
 }
 
 // --- vistas ---
-function publicWorkspace(ws: WorkspaceRow) {
+/**
+ * Vista de la cuenta. `esAdmin` es obligatorio a propósito: las notas internas
+ * y la exención de morosidad son del operador y el propietario no debe verlas.
+ */
+function publicWorkspace(ws: WorkspaceRow, esAdmin: boolean) {
   const summary = workspaceQuotaSummary(ws);
+  const interno = esAdmin ? { notes: ws.notes, dunning_exempt: ws.dunning_exempt ?? 0 } : {};
   return {
     id: ws.id,
     name: ws.name,
@@ -124,14 +130,13 @@ function publicWorkspace(ws: WorkspaceRow) {
     plan_since: ws.plan_since,
     /** Facturado hasta aquí: desde este instante arranca el próximo ciclo. */
     last_billed_period_end: ws.last_billed_period_end,
-    notes: ws.notes,
     // Presupuestos y solicitudes: contacto de la cuenta.
     contact_name: ws.contact_name ?? null,
     contact_phone: ws.contact_phone ?? null,
     // Estado de morosidad (corte por impago).
     ai_suspended: ws.ai_suspended ?? 0,
     dunning_stage: ws.dunning_stage ?? 0,
-    dunning_exempt: ws.dunning_exempt ?? 0,
+    ...interno,
     created_at: ws.created_at,
     ...summary,
   };
@@ -156,10 +161,10 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
   // Lista: admin ve todos; propietario ve el suyo; miembro no gestiona workspaces.
   app.get('/api/workspaces', async (req) => {
     const user = currentUser(req)!;
-    if (user.role === 'admin') return { workspaces: listWorkspaces().map(publicWorkspace) };
+    if (user.role === 'admin') return { workspaces: listWorkspaces().map((w) => publicWorkspace(w, true)) };
     if (user.role === 'owner' && user.workspace_id) {
       const ws = getWorkspace(user.workspace_id);
-      return { workspaces: ws ? [publicWorkspace(ws)] : [] };
+      return { workspaces: ws ? [publicWorkspace(ws, false)] : [] };
     }
     return { workspaces: [] };
   });
@@ -177,7 +182,7 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     });
     audit(req, 'workspace_created', { type: 'workspace', id: ws.id, detail: ws.name });
     reply.code(201);
-    return { workspace: publicWorkspace(ws) };
+    return { workspace: publicWorkspace(ws, true) };
   });
 
   app.get('/api/workspaces/:id', async (req, reply) => {
@@ -208,7 +213,7 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
         to: p.to_ms,
       };
     });
-    return { workspace: publicWorkspace(ws), projects, members, planHistory };
+    return { workspace: publicWorkspace(ws, currentUser(req)!.role === 'admin'), projects, members, planHistory };
   });
 
   // Live resize + gestión del workspace (cuotas, plan, concesión de módulos, estado, facturación). Solo admin.
@@ -283,7 +288,7 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
         auditSystem('mailway_client_rename_failed', `${body.name}: ${message}`.slice(0, 300), { type: 'workspace', id });
       });
     }
-    return { workspace: publicWorkspace(getWorkspace(id)!) };
+    return { workspace: publicWorkspace(getWorkspace(id)!, true) };
   });
 
   // Acotar módulos: el propietario desactiva módulos bajo su cuenta (subconjunto
@@ -299,7 +304,7 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     const disabled = sanitizeModules(body.disabled).filter((k) => granted.has(k));
     updateWorkspace(id, { owner_disabled_modules: JSON.stringify(disabled) });
     audit(req, 'workspace_modules_limited', { type: 'workspace', id, detail: `${disabled.length} módulos acotados` });
-    return { workspace: publicWorkspace(getWorkspace(id)!) };
+    return { workspace: publicWorkspace(getWorkspace(id)!, currentUser(req)!.role === 'admin') };
   });
 
   app.delete('/api/workspaces/:id', { preHandler: requireAdmin }, async (req, reply) => {
@@ -472,6 +477,16 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
       if (passwordHash) updateUserPassword(userId, passwordHash);
     });
     audit(req, 'workspace_member_updated', { type: 'user', id: userId, detail: `${target.email} en ${ws.name}` });
+    if (passwordHash) {
+      // Otra persona restablece la contraseña: fuera también sus tokens y llaves
+      // de acceso, que el cambio de contraseña por sí solo no tocaba.
+      const revocadas = revocarCredencialesDeUsuario(userId);
+      audit(req, 'user_credentials_revoked', {
+        type: 'user',
+        id: userId,
+        detail: `${target.email}: ${revocadas.tokens} tokens y ${revocadas.llaves} llaves de acceso`,
+      });
+    }
     return { member: publicMember(getUser(userId)!) };
   });
 

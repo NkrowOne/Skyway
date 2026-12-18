@@ -1077,7 +1077,7 @@ aplican **en caliente**.
 | `port` (interno) | ✓ (def. 3000) | opcional (null = **worker**) | fijo por plantilla | Traefik enruta a este puerto |
 | `domains` | ✓ | ✓ | — | Traefik + TLS; cada dominio registrable o con www nuevo llega con su pareja con o sin www (§5.5) |
 | `dominiosSinPareja` | ✓ | ✓ | — | dominios cuya pareja con o sin www se ha descartado; solo los de `domains` a los que les falta (§5.5). No pide volver a desplegar |
-| `hostPort` (público) | ✓ | ✓ | ✓ (⚠ expone BBDD) | salta Traefik |
+| `hostPort` (público) | ✓ | ✓ | ✓ (⚠ expone BBDD) | salta Traefik; solo lo fija o cambia un administrador (403 para el resto) |
 | `cpus`, `memoryMb` | ✓ | ✓ | ✓ | en caliente |
 | `diskMb` | ✓ | ✓ | ✓ | cuota orientativa, vigilada por el monitor |
 | `healthcheckPath` | ✓ | ✓ | — | validación del deploy |
@@ -2522,7 +2522,7 @@ Los cuerpos son JSON salvo indicación; la subida de archivos es binaria.
 | POST | `/auth/setup` | público¹ | crea el primer admin (¹solo si no hay usuarios) |
 | POST | `/auth/login` | público (rate-limit) | login por email+contraseña |
 | POST | `/auth/logout` | auth | cierra sesión |
-| POST | `/auth/password` | session | cambia la contraseña (invalida otras sesiones) |
+| POST | `/auth/password` | session | cambia la contraseña (invalida otras sesiones); con `revocarAccesos: true`, también revoca los tokens de API y las llaves de acceso del usuario |
 | GET | `/auth/passkeys` | auth | lista passkeys propias |
 | POST | `/auth/passkeys/options` | session | opciones de registro WebAuthn |
 | POST | `/auth/passkeys` | session | registra una passkey (409 si ya estaba registrada) |
@@ -2793,7 +2793,7 @@ como línea negativa; una factura emitida es inmutable y conserva su descuento.
 | GET | `/github/app/install?projectId=` | +access | 302 a GitHub para instalar la App (sin `projectId`, instalación global; solo admin) |
 | GET | `/github/app/installed?installation_id&state` | auth | retorno de la instalación: registra la cuenta conectada. Sin `state` válido, un administrador con sesión la registra como global; una instalación ya conectada a otro proyecto o al servidor la reasigna solo el admin (`?github=instalacion_ajena`) |
 | GET | `/projects/:id/github/installations` | +access | instalaciones usables desde el proyecto (las suyas y las globales) |
-| GET | `/projects/:id/github/lookup?repo=` | +access | comprueba un repo sin cuenta elegida: con el token global si lo hay, si no como anónimo → `{repo, credential: 'global'|'public'}`; 404 con explicación |
+| GET | `/projects/:id/github/lookup?repo=` | +access | comprueba un repo sin cuenta elegida: con el token global si lo hay (solo para el administrador o en un proyecto sin cuenta), si no como anónimo → `{repo, credential: 'global'|'public'}`; 404 con explicación |
 | GET | `/github/installations` | admin | todas las instalaciones (vista central) |
 | POST | `/github/installations/:rowId/sync` | +access\* | refresca desde GitHub (repos elegidos, suspensión) |
 | DELETE | `/github/installations/:rowId` | +access\* | quita la conexión (la App sigue instalada en GitHub) |
@@ -3247,7 +3247,7 @@ curl -u mi-web-a1b2c:CONTRASEÑA -T index.html https://panel.midominio.com/dav/i
 | `WEB_DIST` | `web/dist` | web compilada a servir |
 | `JWT_SECRET` | generado | secreto de firma de sesiones (si no, se genera y persiste) |
 | `BUILD_CONCURRENCY` | núcleos − 1, en [2, 4] | builds simultáneos |
-| `TRUST_PROXY` | privadas/loopback | confianza en `X-Forwarded-*` (`true`/`false`/número/CIDRs) |
+| `TRUST_PROXY` | loopback y Traefik | confianza en `X-Forwarded-*` (`true`/`false`/número/CIDRs); sin ella, loopback y las IP del contenedor de Traefik (`SKYWAY_TRAEFIK_CONTAINER`), leídas de Docker cada minuto |
 | `CSRF_ORIGIN_CHECK` | `true` | guarda CSRF de las peticiones mutantes con cookie (`Sec-Fetch-Site`/`Origin` frente al host); `false` la desactiva si un proxy raro estorba |
 | `DOCKER_SOCK` | socket estándar | ruta alternativa al socket de Docker |
 | `LOG_LEVEL` | `info` | nivel de log de Fastify |

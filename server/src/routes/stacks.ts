@@ -366,6 +366,8 @@ export async function stackRoutes(app: FastifyInstance): Promise<void> {
                 rootDir: svc.rootDir,
                 port: svc.port ?? 3000,
                 webhookSecret: randomToken(16),
+                // Credenciales globales de GitHub solo si lo importa un administrador (`github/resolve.ts`).
+                origenAdmin: isAdmin ? true : undefined,
               } as GitConfig & { stack?: string });
 
         const service = createService(projectId, svc.name, svc.slug, svc.kind, cfg);

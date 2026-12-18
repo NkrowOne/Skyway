@@ -404,6 +404,14 @@ function installationVisibleFrom(rowId: string, projectId: string): boolean {
   return !!row && (row.project_id === null || row.project_id === projectId);
 }
 
+/** Instalación del administrador (sin proyecto): sus credenciales son globales. */
+function esInstalacionGlobal(rowId: string): boolean {
+  return getGithubInstallation(rowId)?.project_id === null;
+}
+
+const INSTALACION_DEL_ADMINISTRADOR =
+  'Esta conexión de GitHub la gestiona el administrador: conecta en este proyecto una cuenta de GitHub con acceso al repositorio.';
+
 /** Campos cuyo cambio requiere recrear el contenedor. */
 const REDEPLOY_FIELDS = [
   'repoUrl', 'connectorId', 'githubInstallationId', 'branch', 'rootDir', 'dockerfilePath', 'builder', 'startCmd', 'buildCmd', 'port',
@@ -576,6 +584,9 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
       if (body.githubInstallationId && !installationVisibleFrom(body.githubInstallationId, projectId)) {
         return reply.code(400).send({ error: 'Conexión de GitHub desconocida en este proyecto' });
       }
+      if (body.githubInstallationId && !isAdmin && project.workspace_id && esInstalacionGlobal(body.githubInstallationId)) {
+        return reply.code(403).send({ error: INSTALACION_DEL_ADMINISTRADOR });
+      }
       const slug = uniqueServiceSlug(projectId, body.name);
       const cfg: GitConfig = {
         repoUrl: body.repoUrl,
@@ -596,6 +607,9 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
         dominiosSinPareja: sinPareja.length > 0 ? sinPareja : undefined,
         autoDeploy: body.autoDeploy,
         webhookSecret: randomToken(16),
+        // Solo el repositorio que fija un administrador clona con las
+        // credenciales globales en un proyecto de cliente (`github/resolve.ts`).
+        origenAdmin: isAdmin ? true : undefined,
       };
       service = createService(projectId, body.name, slug, 'git', cfg);
       if (body.env && Object.keys(body.env).length > 0) setEnv(service.id, body.env);
@@ -783,6 +797,16 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
     if (body.config?.githubInstallationId && !installationVisibleFrom(body.config.githubInstallationId, found.project.id)) {
       return reply.code(400).send({ error: 'Conexión de GitHub desconocida en este proyecto' });
     }
+    const esAdmin = currentUser(req)!.role === 'admin';
+    if (
+      body.config?.githubInstallationId &&
+      body.config.githubInstallationId !== (found.service.config as GitConfig).githubInstallationId &&
+      !esAdmin &&
+      found.project.workspace_id &&
+      esInstalacionGlobal(body.config.githubInstallationId)
+    ) {
+      return reply.code(403).send({ error: INSTALACION_DEL_ADMINISTRADOR });
+    }
 
     const oldCfg = found.service.config as any;
     const newCfg = { ...oldCfg };
@@ -819,6 +843,16 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
       for (const [key, value] of Object.entries(body.config)) {
         if (value === undefined) continue;
         if (key === 'dominiosSinPareja') continue;
+        // El puerto del host se publica en la IP del servidor sin pasar por
+        // Traefik ni por el cortafuegos (podría ser el 25): solo lo decide un
+        // administrador. Ajustes lo reenvía al guardar cualquier cosa, así que
+        // el mismo valor que ya había no es un intento de cambiarlo.
+        if (key === 'hostPort' && !isAdmin) {
+          if ((value ?? null) !== (oldCfg.hostPort ?? null)) {
+            return reply.code(403).send({ error: 'Solo un administrador puede publicar un puerto del servidor.' });
+          }
+          continue;
+        }
         // El conector y el auto-deploy solo tienen sentido en servicios de repositorio.
         if (key === 'connectorId' && found.service.type !== 'git') continue;
         if (key === 'githubInstallationId' && found.service.type !== 'git') continue;
@@ -1062,6 +1096,15 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
     const fotoHermanos =
       body.config?.domains !== undefined || body.config?.port !== undefined ? entornosDeHermanos(found.service) : null;
 
+    // Cambiar el repositorio decide de nuevo si el servicio puede clonar con
+    // las credenciales globales: solo si lo cambia un administrador.
+    const cambiaOrigenGit =
+      found.service.type === 'git' && body.config?.repoUrl !== undefined && body.config.repoUrl !== oldCfg.repoUrl;
+    if (cambiaOrigenGit) {
+      if (esAdmin) newCfg.origenAdmin = true;
+      else delete newCfg.origenAdmin;
+    }
+
     const name = body.name ?? found.service.name;
     updateService(id, name, newCfg);
     if (fotoHermanos) {
@@ -1099,6 +1142,13 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
     if (needsRedeploy) bumpConfigRev([id]);
     const updated = getService(id)!;
     audit(req, 'service_updated', { type: 'service', id, detail: updated.name });
+    if (cambiaOrigenGit) {
+      audit(req, 'service_git_origin', {
+        type: 'service',
+        id,
+        detail: `${updated.name}: ${esAdmin ? 'repositorio fijado por un administrador' : 'repositorio cambiado; sin credenciales globales de GitHub'}`,
+      });
+    }
     if (comandoCambia) {
       // Como la terminal (`service_exec`): los primeros 120 caracteres.
       audit(req, 'service_stop_command', {

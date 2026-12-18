@@ -1,7 +1,7 @@
 import { createHash } from 'crypto';
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { assertWorkspaceAccess, requireAdmin, requireAuth } from '../auth';
+import { assertWorkspaceAccess, currentUser, requireAdmin, requireAuth } from '../auth';
 import { audit, auditSystem } from '../audit';
 import {
   assignSeriesNumber,
@@ -1150,8 +1150,13 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
     const ws = getWorkspace(id);
     if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
     if (!assertWorkspaceAccess(req, reply, id)) return reply;
+    // Los borradores (y sus notas) son trabajo interno del operador hasta que
+    // se emiten: el propietario ve solo las facturas emitidas.
+    const esAdmin = currentUser(req)!.role === 'admin';
     return {
-      invoices: listInvoices(id).map(publicInvoice),
+      invoices: listInvoices(id)
+        .filter((inv) => esAdmin || inv.status !== 'draft')
+        .map(publicInvoice),
       issuer: getBillingProfile(),
       client: {
         name: ws.name,
@@ -1388,6 +1393,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
     const inv = getInvoice(id);
     if (!inv) return reply.code(404).send({ error: 'Factura no encontrada' });
     if (!assertWorkspaceAccess(req, reply, inv.workspace_id)) return reply;
+    if (inv.status === 'draft' && currentUser(req)!.role !== 'admin') return reply.code(404).send({ error: 'Factura no encontrada' });
     const pdf = await invoicePdf(inv);
     reply.header('Content-Disposition', `attachment; filename="${invoiceFilename(inv)}"`);
     reply.type('application/pdf');

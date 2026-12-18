@@ -91,6 +91,14 @@ export interface GitConfig {
    * instalación que ya vea la cuenta del repo antes de caer al token global.
    */
   githubInstallationId?: string | null;
+  /**
+   * El repositorio lo fijó un administrador: el servicio puede clonar con las
+   * credenciales globales (token del servidor e instalaciones sin proyecto)
+   * aunque el proyecto sea de una cuenta de cliente. Lo pone el servidor, nunca
+   * el cuerpo de una petición, y se quita cuando otra persona cambia el
+   * repositorio. Ausente = no (ver `github/resolve.ts`).
+   */
+  origenAdmin?: boolean;
   rootDir?: string;
   dockerfilePath?: string;
   /**
