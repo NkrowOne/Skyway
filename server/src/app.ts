@@ -3,6 +3,7 @@ import path from 'path';
 import Fastify, { FastifyError, FastifyInstance, FastifyRequest } from 'fastify';
 import cookie from '@fastify/cookie';
 import fastifyStatic from '@fastify/static';
+import { correoRoutes } from './routes/correo';
 import { ZodError } from 'zod';
 import { COOKIE_NAME } from './auth';
 import { config } from './config';
@@ -310,6 +311,7 @@ export function buildApp(): FastifyInstance {
   app.register(quoteRoutes);
   app.register(requestRoutes);
   app.register(onboardingRoutes);
+  app.register(correoRoutes);
 
   // Sirve la UI compilada (producción) con fallback SPA optimizado en memoria y caché inmutable.
   const indexHtmlPath = path.join(config.webDist, 'index.html');

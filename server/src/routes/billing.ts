@@ -29,12 +29,13 @@ import {
   workspaceMeterUsage,
   workspaceUsageRange,
 } from '../db';
-import { getBillingProfile, getSmtpSettings, getStripeSecretKey } from '../company';
+import { getBillingProfile, getStripeSecretKey } from '../company';
+import { deliverMail, mailReady } from '../correo';
 import { aiCostPlusLines } from '../aiusage';
 import { DEFAULT_COUNTRY, countryName } from '../countries';
 import { fireWorkspaceAlert } from '../alerts';
 import { InvoicePdfData, renderInvoicePdf } from '../invoicepdf';
-import { MailError, sendMail } from '../mailer';
+import { MailError } from '../mailer';
 import { getBillingAutomation } from '../billingsettings';
 import { priceTiers } from '../pricing';
 import { reactivateWorkspaceIfCurrent } from '../billingauto';
@@ -449,7 +450,6 @@ export async function invoicePdf(inv: InvoiceRow): Promise<Buffer> {
  * audita y se alerta para que el operador la reenvíe a mano.
  */
 export async function sendInvoiceEmail(inv: InvoiceRow, opts: { manual?: boolean } = {}): Promise<{ ok: boolean; error?: string }> {
-  const smtp = getSmtpSettings();
   const ws = getWorkspace(inv.workspace_id);
   const destino = ws?.billing_email?.trim();
   const numero = inv.number ?? inv.id;
@@ -474,12 +474,12 @@ export async function sendInvoiceEmail(inv: InvoiceRow, opts: { manual?: boolean
     }
     return { ok: false, error: detalle };
   };
-  if (!smtp) return fallo('No hay servidor de correo configurado en Contabilidad.');
+  if (!mailReady()) return fallo('No hay servidor de correo configurado en Contabilidad.');
   if (!destino) return fallo(`La cuenta «${ws?.name ?? inv.workspace_id}» no tiene email de facturación.`);
   const profile = getBillingProfile();
   const importe = `${(inv.total_cents / 100).toFixed(2)} ${inv.currency}`;
   try {
-    await sendMail(smtp, {
+    const r = await deliverMail({
       to: destino,
       replyTo: profile.email || undefined,
       subject: `Factura ${numero} · ${profile.companyName || 'Skyway'}`,
@@ -490,7 +490,14 @@ export async function sendInvoiceEmail(inv: InvoiceRow, opts: { manual?: boolean
         (inv.stripe_url ? `\nO pagarla con tarjeta aquí: ${inv.stripe_url}\n` : '') +
         `\nUn saludo,\n${profile.companyName || 'Skyway'}\n`,
       attachments: [{ filename: invoiceFilename(inv), contentType: 'application/pdf', content: await invoicePdf(inv) }],
+    }, {
+      kind: 'invoice',
+      workspaceId: inv.workspace_id,
+      // Determinista: reenviar la misma factura no la duplica en Mailway durante 24 h.
+      // Un reenvío manual necesita otra clave, o Mailway devolvería el envío anterior.
+      idempotencyKey: opts.manual ? undefined : `invoice:${inv.id}:${inv.number ?? ''}`,
     });
+    if (!r.ok) return fallo(r.error);
     auditSystem('invoice_emailed', `${numero} → ${destino}`);
     return { ok: true };
   } catch (err: any) {

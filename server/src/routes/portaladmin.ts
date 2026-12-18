@@ -111,6 +111,7 @@ export async function portalAdminRoutes(app: FastifyInstance): Promise<void> {
     const url = portalPublicUrl();
     const r = await sendBrandMail({
       to,
+      kind: 'test',
       subject: `Correo de prueba · ${brandName()}`,
       heading: 'Correo de prueba',
       paragraphs: [

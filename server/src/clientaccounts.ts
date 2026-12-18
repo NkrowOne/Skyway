@@ -185,6 +185,8 @@ export async function sendPortalWelcome(userId: string): Promise<boolean> {
         'Desde el Área de clientes puedes consultar tus presupuestos, facturas y servicios. Para acceder, introduce tu correo electrónico y recibirás un enlace de acceso. No necesitas contraseña.',
       ],
       action: { label: 'Accede al Área de clientes', url: `${base}/clientes/entrar` },
+      kind: 'welcome',
+      workspaceId: user.workspace_id,
       footnote: soporte ? `Si tienes cualquier duda, escribe a ${soporte}.` : undefined,
     });
     if (!res.ok) {

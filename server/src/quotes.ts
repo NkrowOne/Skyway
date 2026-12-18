@@ -1184,6 +1184,8 @@ async function emailQuoteToClient(q: QuoteRow, url: string | null, message?: str
   if (message?.trim()) parrafos.push(message.trim().slice(0, 2000));
   return sendBrandMail({
     to: q.email,
+    kind: 'quote',
+    workspaceId: q.workspace_id,
     subject: `Presupuesto ${q.number} · ${marca}`,
     heading: `Presupuesto ${q.number}`,
     paragraphs: parrafos,
@@ -1646,6 +1648,8 @@ async function afterAccept(q: QuoteRow, warnings: string[], emissionWarning: str
     const url = quotePublicUrl(q);
     const res = await sendBrandMail({
       to: c.email,
+      kind: 'quote_accepted',
+      workspaceId: q.workspace_id,
       subject: `Presupuesto ${q.number} aceptado · ${marca}`,
       heading: 'Presupuesto aceptado',
       paragraphs: parrafos,
@@ -1897,6 +1901,8 @@ export async function quotesTick(now = Date.now()): Promise<void> {
       const c = sentContent(q);
       const res = await sendBrandMail({
         to: q.email,
+        kind: 'quote_reminder',
+        workspaceId: q.workspace_id,
         subject: `El presupuesto ${q.number} caduca pronto · ${brandName()}`,
         heading: `El presupuesto ${q.number} caduca pronto`,
         paragraphs: [

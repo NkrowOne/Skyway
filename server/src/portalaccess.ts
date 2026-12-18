@@ -101,6 +101,8 @@ export function requestPortalAccess(emailRaw: string, keyId: string): AccessRequ
     ],
     action: { label: 'Acceder', url },
     footnote: 'Si no has solicitado este acceso, ignora este correo: nadie podrá acceder sin el enlace.',
+    kind: 'portal_access',
+    workspaceId: workspace.id,
   }).catch(() => undefined);
   return { ok: true };
 }

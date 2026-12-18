@@ -1,0 +1,604 @@
+/**
+ * Punto único de envío de correo de Skyway. TODO lo que sale hacia un cliente
+ * (correos de marca, la factura con su PDF, la prueba de Ajustes) pasa por
+ * `deliverMail`, que elige el transporte, deja en `mail_log` una fila por
+ * mensaje y nunca lanza.
+ *
+ * Transportes:
+ * - `smtp`: el servidor de Contabilidad de siempre (`mailer.ts`).
+ * - `mailway`: `POST /v1/send` de Mailway con una clave de envío `mw_…` cuyo
+ *   buzón remitente fija Mailway (no se puede enviar como otro). La clave se
+ *   guarda cifrada (AES-256-GCM, con una clave en un fichero aparte de la base:
+ *   una copia de la base sin ese fichero no la revela) y jamás se devuelve ni
+ *   se registra; de ella solo se enseña el prefijo.
+ *
+ * Si Mailway falla por red o 5xx y hay SMTP configurado y permitido
+ * (`mail.fallbackSmtp`), el mismo mensaje se reintenta por SMTP. Los errores
+ * 4xx no se reintentan: la causa está en la petición o en la clave y repetirla
+ * por otro camino ocultaría el problema.
+ */
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { getSmtpSettings } from './company';
+import { config } from './config';
+import { getSetting, getWorkspace, negocioAll, negocioGet, negocioRun, setSetting } from './db';
+import { MailAttachment, MailError, MailMessage, sendMail } from './mailer';
+import { internalPanelUrl, mailwayConfigured, publicBaseConflict, readMailwayConfig } from './mailway';
+
+// ---------------------------------------------------------------------------
+// Ajustes
+// ---------------------------------------------------------------------------
+
+export type MailTransport = 'smtp' | 'mailway';
+
+/** Claves de Ajustes del correo a clientes. La clave de envío (`keyEnc`) es un secreto. */
+export const MAIL_SETTING = {
+  transport: 'mail.transport',
+  fallbackSmtp: 'mail.fallbackSmtp',
+  keyEnc: 'mail.mailway.keyEnc',
+  keyPrefix: 'mail.mailway.keyPrefix',
+  keyId: 'mail.mailway.keyId',
+  clientId: 'mail.mailway.clientId',
+  clientName: 'mail.mailway.clientName',
+  senderEmail: 'mail.mailway.senderEmail',
+  senderMailboxId: 'mail.mailway.senderMailboxId',
+} as const;
+
+export function getMailTransport(): MailTransport {
+  return getSetting(MAIL_SETTING.transport) === 'mailway' ? 'mailway' : 'smtp';
+}
+
+/** Por defecto, cierto: sin ajuste guardado se reintenta por SMTP. */
+export function getFallbackSmtp(): boolean {
+  return getSetting(MAIL_SETTING.fallbackSmtp) !== '0';
+}
+
+export function saveMailSettings(patch: { transport?: MailTransport; fallbackSmtp?: boolean }): void {
+  if (patch.transport !== undefined) setSetting(MAIL_SETTING.transport, patch.transport);
+  if (patch.fallbackSmtp !== undefined) setSetting(MAIL_SETTING.fallbackSmtp, patch.fallbackSmtp ? '1' : '0');
+}
+
+// ---------------------------------------------------------------------------
+// Clave de envío de Mailway, cifrada
+// ---------------------------------------------------------------------------
+
+const KEY_FILE = 'mail-secrets.key';
+
+function claveDeCifrado(crear: boolean): Buffer | null {
+  const file = path.join(config.dataDir, KEY_FILE);
+  try {
+    const hex = fs.readFileSync(file, 'utf8').trim();
+    if (/^[0-9a-f]{64}$/.test(hex)) return Buffer.from(hex, 'hex');
+  } catch {
+    /* todavía no existe */
+  }
+  if (!crear) return null;
+  const nueva = crypto.randomBytes(32);
+  try {
+    fs.writeFileSync(file, nueva.toString('hex'), { mode: 0o600, flag: 'wx' });
+    return nueva;
+  } catch {
+    // Otra llamada la ha creado entretanto: manda la que quedó en disco.
+    const hex = fs.readFileSync(file, 'utf8').trim();
+    return /^[0-9a-f]{64}$/.test(hex) ? Buffer.from(hex, 'hex') : null;
+  }
+}
+
+function cifrar(texto: string): string | null {
+  const clave = claveDeCifrado(true);
+  if (!clave) return null;
+  const iv = crypto.randomBytes(12);
+  const cifrador = crypto.createCipheriv('aes-256-gcm', clave, iv);
+  const ct = Buffer.concat([cifrador.update(texto, 'utf8'), cifrador.final()]);
+  return `v1.${Buffer.concat([iv, cifrador.getAuthTag(), ct]).toString('base64url')}`;
+}
+
+function descifrar(enc: string | null): string | null {
+  if (!enc || !enc.startsWith('v1.')) return null;
+  const clave = claveDeCifrado(false);
+  if (!clave) return null;
+  try {
+    const raw = Buffer.from(enc.slice(3), 'base64url');
+    const d = crypto.createDecipheriv('aes-256-gcm', clave, raw.subarray(0, 12));
+    d.setAuthTag(raw.subarray(12, 28));
+    return Buffer.concat([d.update(raw.subarray(28)), d.final()]).toString('utf8');
+  } catch {
+    return null;
+  }
+}
+
+function claveDeEnvio(): string | null {
+  return descifrar(getSetting(MAIL_SETTING.keyEnc));
+}
+
+export interface MailwaySenderInfo {
+  connected: boolean;
+  clientId: string | null;
+  clientName: string | null;
+  senderEmail: string | null;
+  keyPrefix: string | null;
+  keyId: string | null;
+}
+
+export function getMailwaySender(): MailwaySenderInfo {
+  const connected = !!getSetting(MAIL_SETTING.keyEnc);
+  return {
+    connected,
+    clientId: getSetting(MAIL_SETTING.clientId),
+    clientName: getSetting(MAIL_SETTING.clientName),
+    senderEmail: getSetting(MAIL_SETTING.senderEmail),
+    keyPrefix: getSetting(MAIL_SETTING.keyPrefix),
+    keyId: getSetting(MAIL_SETTING.keyId),
+  };
+}
+
+/** Guarda la clave recién creada (cifrada) y los datos para mostrarla. Devuelve false si no se pudo cifrar. */
+export function saveMailwaySender(input: {
+  key: string;
+  keyId: string;
+  keyPrefix: string;
+  clientId: string;
+  clientName: string;
+  senderEmail: string;
+  senderMailboxId: string;
+}): boolean {
+  const enc = cifrar(input.key);
+  if (!enc) return false;
+  setSetting(MAIL_SETTING.keyEnc, enc);
+  setSetting(MAIL_SETTING.keyId, input.keyId);
+  setSetting(MAIL_SETTING.keyPrefix, input.keyPrefix);
+  setSetting(MAIL_SETTING.clientId, input.clientId);
+  setSetting(MAIL_SETTING.clientName, input.clientName);
+  setSetting(MAIL_SETTING.senderEmail, input.senderEmail);
+  setSetting(MAIL_SETTING.senderMailboxId, input.senderMailboxId);
+  return true;
+}
+
+export function clearMailwaySender(): void {
+  for (const k of [
+    MAIL_SETTING.keyEnc,
+    MAIL_SETTING.keyId,
+    MAIL_SETTING.keyPrefix,
+    MAIL_SETTING.clientId,
+    MAIL_SETTING.clientName,
+    MAIL_SETTING.senderEmail,
+    MAIL_SETTING.senderMailboxId,
+  ]) {
+    setSetting(k, null);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Disponibilidad
+// ---------------------------------------------------------------------------
+
+export function smtpConfigured(): boolean {
+  return !!getSmtpSettings();
+}
+
+/** ¿Se puede enviar por Mailway ahora mismo? (clave guardada y legible, y Mailway conectado a Skyway.) */
+export function mailwayReady(): boolean {
+  return !!claveDeEnvio() && mailwayConfigured() && basesMailway().length > 0;
+}
+
+/** ¿Hay un transporte listo? Con Mailway elegido, vale también el SMTP de respaldo si está permitido. */
+export function mailReady(): boolean {
+  if (getMailTransport() === 'mailway') {
+    if (mailwayReady()) return true;
+    return getFallbackSmtp() && smtpConfigured();
+  }
+  return smtpConfigured();
+}
+
+// ---------------------------------------------------------------------------
+// Registro (mail_log)
+// ---------------------------------------------------------------------------
+
+const RETENCION_MS = 365 * 24 * 3600 * 1000;
+
+/** Quita de cualquier texto lo que parezca una clave de envío: el registro y las respuestas nunca la llevan. */
+function sinSecretos(texto: string): string {
+  return texto.replace(/\bmw[a-z]?_[A-Za-z0-9_-]{6,}/g, 'mw_***');
+}
+
+function registrar(fila: {
+  workspaceId: string | null;
+  kind: string;
+  to: string;
+  subject: string;
+  transport: MailTransport;
+  status: 'sent' | 'failed';
+  error: string | null;
+  messageId: string | null;
+}): void {
+  try {
+    negocioRun(
+      `INSERT INTO mail_log (id, ts, workspace_id, kind, to_addr, subject, transport, status, error, message_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `ml_${crypto.randomBytes(8).toString('hex')}`,
+      Date.now(),
+      fila.workspaceId,
+      fila.kind.slice(0, 60) || 'otro',
+      fila.to.slice(0, 300),
+      fila.subject.replace(/[\r\n]+/g, ' ').slice(0, 300),
+      fila.transport,
+      fila.status,
+      fila.error ? sinSecretos(fila.error).slice(0, 500) : null,
+      fila.messageId ? fila.messageId.slice(0, 300) : null,
+    );
+  } catch {
+    /* el registro nunca debe romper el envío */
+  }
+}
+
+export interface MailLogItem {
+  id: string;
+  ts: number;
+  workspaceId: string | null;
+  workspaceName: string | null;
+  kind: string;
+  to: string;
+  subject: string;
+  transport: string;
+  status: string;
+  error: string | null;
+}
+
+export function listMailLog(filter: { workspaceId?: string; status?: 'sent' | 'failed'; limit?: number }): MailLogItem[] {
+  const where: string[] = [];
+  const params: unknown[] = [];
+  if (filter.workspaceId) {
+    where.push('m.workspace_id = ?');
+    params.push(filter.workspaceId);
+  }
+  if (filter.status) {
+    where.push('m.status = ?');
+    params.push(filter.status);
+  }
+  const limit = Math.min(Math.max(Math.trunc(filter.limit ?? 100) || 100, 1), 500);
+  const filas = negocioAll<{
+    id: string;
+    ts: number;
+    workspace_id: string | null;
+    workspace_name: string | null;
+    kind: string;
+    to_addr: string;
+    subject: string;
+    transport: string;
+    status: string;
+    error: string | null;
+  }>(
+    `SELECT m.id, m.ts, m.workspace_id, w.name AS workspace_name, m.kind, m.to_addr, m.subject, m.transport, m.status, m.error
+       FROM mail_log m LEFT JOIN workspaces w ON w.id = m.workspace_id
+       ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+       ORDER BY m.ts DESC, m.id DESC LIMIT ?`,
+    ...params,
+    limit,
+  );
+  return filas.map((f) => ({
+    id: f.id,
+    ts: f.ts,
+    workspaceId: f.workspace_id,
+    workspaceName: f.workspace_name,
+    kind: f.kind,
+    to: f.to_addr,
+    subject: f.subject,
+    transport: f.transport,
+    status: f.status,
+    error: f.error,
+  }));
+}
+
+/** Borra lo anterior a 365 días. Devuelve cuántas filas se han ido. */
+export function purgeMailLog(now = Date.now()): number {
+  return negocioRun('DELETE FROM mail_log WHERE ts < ?', now - RETENCION_MS);
+}
+
+let ultimaPurga = 0;
+/** Tarea periódica: purga como mucho una vez cada seis horas. Nunca lanza. */
+export function mailLogTick(now = Date.now()): void {
+  if (now - ultimaPurga < 6 * 3600 * 1000) return;
+  ultimaPurga = now;
+  try {
+    purgeMailLog(now);
+  } catch {
+    /* aislado */
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Envío por Mailway
+// ---------------------------------------------------------------------------
+
+/** Límites de la API de envío de Mailway (docs/API.md de Mailway §1.2 y §1.3). */
+const MAX_ADJUNTOS = 5;
+const MAX_BYTES_ADJUNTOS = 10 * 1024 * 1024;
+const TIPOS_ADJUNTO = new Set([
+  'application/pdf',
+  'text/calendar',
+  'text/plain',
+  'text/csv',
+  'application/json',
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+]);
+const TIMEOUT_MAILWAY_MS = 20_000;
+/** Espera antes del segundo intento contra Mailway (ajustable en pruebas). */
+let esperaReintentoMs = 800;
+export function ajustarEsperaReintentoMailway(ms: number): void {
+  esperaReintentoMs = ms;
+}
+
+const NO_CONECTO = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH']);
+
+/**
+ * Direcciones del panel de Mailway a las que se puede enviar la clave: la
+ * interna del servicio (si la hay) y la pública, salvo que su dominio lo sirva
+ * otro servicio de Skyway (la clave iría a parar a él).
+ */
+function basesMailway(): string[] {
+  const cfg = readMailwayConfig();
+  const out: string[] = [];
+  const interna = internalPanelUrl(cfg.serviceId);
+  if (interna) out.push(interna);
+  if (cfg.baseUrl && !publicBaseConflict(cfg)) out.push(cfg.baseUrl);
+  return out;
+}
+
+type ResultadoMailway =
+  | { ok: true; messageId: string | null }
+  | { ok: false; error: string; /** Red o 5xx: el mismo mensaje se puede probar por SMTP. */ reintentable: boolean };
+
+const EMAIL_SIMPLE = /^[^\s@<>(),;:"]+@[^\s@<>(),;:"]+\.[^\s@<>(),;:"]+$/;
+
+/** Direcciones de una cabecera `Nombre <a@b.c>, d@e.f` (Mailway solo admite direcciones sueltas). */
+function direcciones(lista: string): string[] {
+  return lista
+    .split(',')
+    .map((d) => {
+      const m = d.match(/<([^<>]+)>\s*$/);
+      return (m ? m[1] : d).trim();
+    })
+    .filter((d) => d.length > 0);
+}
+
+/** Clave de idempotencia para Mailway: 1–200 caracteres ASCII imprimibles. */
+function claveIdempotencia(propia: string | undefined): string {
+  if (propia && /^[\x21-\x7e]{1,200}$/.test(propia)) return propia;
+  if (propia) return crypto.createHash('sha256').update(propia).digest('hex');
+  return crypto.randomUUID();
+}
+
+function adjuntosAptos(adjuntos: MailAttachment[] | undefined): boolean {
+  if (!adjuntos || adjuntos.length === 0) return true;
+  if (adjuntos.length > MAX_ADJUNTOS) return false;
+  let total = 0;
+  for (const a of adjuntos) {
+    if (!TIPOS_ADJUNTO.has(a.contentType.split(';')[0].trim().toLowerCase())) return false;
+    total += a.content.length;
+  }
+  return total <= MAX_BYTES_ADJUNTOS;
+}
+
+async function unIntentoMailway(
+  base: string,
+  clave: string,
+  cuerpo: string,
+  idempotencia: string,
+): Promise<ResultadoMailway> {
+  const res = await fetch(`${base}/v1/send`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${clave}`,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      'Idempotency-Key': idempotencia,
+    },
+    body: cuerpo,
+    signal: AbortSignal.timeout(TIMEOUT_MAILWAY_MS),
+    // Seguir una redirección llevaría la clave a otra dirección.
+    redirect: 'manual',
+  });
+  const texto = await res.text().catch(() => '');
+  let json: { id?: unknown; status?: unknown; messageId?: unknown; error?: unknown; code?: unknown } = {};
+  try {
+    const parsed: unknown = texto ? JSON.parse(texto) : {};
+    if (parsed && typeof parsed === 'object') json = parsed as typeof json;
+  } catch {
+    /* cuerpo que no es JSON */
+  }
+  const mensaje = typeof json.error === 'string' && json.error.trim() ? json.error.trim() : null;
+  if (res.status >= 300 && res.status < 400) {
+    return { ok: false, reintentable: false, error: 'La dirección de Mailway redirige a otra: corrígela en Ajustes → Correo (Mailway).' };
+  }
+  if (res.status === 401) {
+    return {
+      ok: false,
+      reintentable: false,
+      error: `Mailway ha rechazado la clave de envío (401)${mensaje ? `: ${mensaje}` : ''}. Desconecta y vuelve a conectar Mailway en Ajustes → Correo.`,
+    };
+  }
+  if (res.status >= 500) {
+    return { ok: false, reintentable: true, error: `Mailway ha respondido con un error del servidor (${res.status})${mensaje ? `: ${mensaje}` : ''}.` };
+  }
+  if (!res.ok) {
+    return { ok: false, reintentable: false, error: `Mailway ha rechazado el envío (${res.status})${mensaje ? `: ${mensaje}` : ''}.` };
+  }
+  if (json.status === 'sent') {
+    return { ok: true, messageId: typeof json.messageId === 'string' ? json.messageId : typeof json.id === 'string' ? json.id : null };
+  }
+  if (json.status === 'failed') {
+    return { ok: false, reintentable: false, error: mensaje ?? 'Mailway no ha podido entregar el mensaje.' };
+  }
+  return { ok: false, reintentable: false, error: 'La respuesta de Mailway no es válida: comprueba la dirección configurada.' };
+}
+
+async function enviarPorMailway(msg: MailMessage, meta: MailMeta, marca: { fromName: string; replyTo: string }): Promise<ResultadoMailway> {
+  const clave = claveDeEnvio();
+  if (!clave) return { ok: false, reintentable: true, error: 'Mailway no está conectado para enviar: falta la clave de envío.' };
+  const bases = basesMailway();
+  if (bases.length === 0) return { ok: false, reintentable: true, error: 'No se ha configurado la dirección del panel de Mailway.' };
+
+  const para = direcciones(msg.to);
+  if (para.length === 0 || para.length > 50 || !para.every((d) => EMAIL_SIMPLE.test(d))) {
+    return { ok: false, reintentable: false, error: 'La dirección de destino no es válida.' };
+  }
+  const html = msg.html && msg.html.trim() ? msg.html : undefined;
+  const text = msg.text && msg.text.trim() ? msg.text : undefined;
+  if (!html && !text) return { ok: false, reintentable: false, error: 'El mensaje no tiene contenido.' };
+  const respuestas = direcciones(msg.replyTo ?? marca.replyTo).filter((d) => EMAIL_SIMPLE.test(d));
+
+  const cuerpo = JSON.stringify({
+    to: para,
+    subject: msg.subject,
+    ...(html ? { html } : {}),
+    ...(text ? { text } : {}),
+    ...(marca.fromName ? { fromName: marca.fromName.slice(0, 80) } : {}),
+    ...(respuestas[0] ? { replyTo: respuestas[0] } : {}),
+    ...(msg.attachments && msg.attachments.length > 0
+      ? {
+          attachments: msg.attachments.map((a) => ({
+            filename: a.filename,
+            contentType: a.contentType,
+            content: a.content.toString('base64'),
+          })),
+        }
+      : {}),
+  });
+  // Un reintento del MISMO envío reutiliza la clave: Mailway no lo duplica.
+  const idempotencia = claveIdempotencia(meta.idempotencyKey);
+
+  let ultimo: ResultadoMailway = { ok: false, reintentable: true, error: 'No se ha podido conectar con Mailway.' };
+  for (let intento = 0; intento < 2; intento++) {
+    if (intento > 0) await new Promise((r) => setTimeout(r, esperaReintentoMs));
+    ultimo = await intentarEnBases(bases, clave, cuerpo, idempotencia);
+    if (ultimo.ok || !ultimo.reintentable) return ultimo;
+  }
+  return ultimo;
+}
+
+async function intentarEnBases(bases: string[], clave: string, cuerpo: string, idempotencia: string): Promise<ResultadoMailway> {
+  for (let i = 0; i < bases.length; i++) {
+    try {
+      return await unIntentoMailway(bases[i], clave, cuerpo, idempotencia);
+    } catch (err: unknown) {
+      const e = err as { name?: unknown; code?: unknown; cause?: { code?: unknown } } | null;
+      const codigo = typeof e?.cause?.code === 'string' ? e.cause.code : typeof e?.code === 'string' ? e.code : null;
+      // La petición no llegó a salir: se prueba la siguiente dirección sin riesgo de duplicar.
+      if (codigo && NO_CONECTO.has(codigo) && i < bases.length - 1) continue;
+      if (e?.name === 'TimeoutError' || e?.name === 'AbortError') {
+        return { ok: false, reintentable: true, error: `Mailway no ha respondido en ${TIMEOUT_MAILWAY_MS / 1000} s.` };
+      }
+      return { ok: false, reintentable: true, error: `No se ha podido conectar con Mailway${codigo ? ` (${codigo})` : ''}.` };
+    }
+  }
+  return { ok: false, reintentable: true, error: 'No se ha podido conectar con Mailway.' };
+}
+
+// ---------------------------------------------------------------------------
+// Punto único de envío
+// ---------------------------------------------------------------------------
+
+export interface MailMeta {
+  /** Para qué es el correo: `quote`, `welcome`, `portal_access`, `invoice`, `admin_notice`, `test`… */
+  kind: string;
+  workspaceId?: string | null;
+  /**
+   * Clave propia y determinista del mensaje (p. ej. `invoice:<id>:v2`). Con ella,
+   * repetir el envío no duplica el correo en Mailway durante 24 h. Sin ella,
+   * se genera una aleatoria por envío.
+   */
+  idempotencyKey?: string;
+}
+
+export type DeliverResult = { ok: true; transport: MailTransport } | { ok: false; error: string };
+
+/** Nombre y respuesta de la marca. Importado de forma diferida: `brandmail.ts` importa este módulo. */
+async function marcaDelCorreo(): Promise<{ fromName: string; replyTo: string }> {
+  try {
+    const m = await import('./brandmail');
+    return { fromName: m.brandName(), replyTo: m.supportEmail() };
+  } catch {
+    return { fromName: 'Nubimio', replyTo: '' };
+  }
+}
+
+async function enviarPorSmtp(msg: MailMessage, fromName: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const smtp = getSmtpSettings();
+  if (!smtp) return { ok: false, error: 'No hay servidor de correo configurado en Contabilidad.' };
+  // Si el remitente ya trae nombre («Facturación <facturas@…>») se respeta.
+  const conNombre = /<[^<>]+>\s*$/.test(smtp.from);
+  try {
+    await sendMail({ ...smtp, fromName: smtp.fromName || (conNombre ? '' : fromName) }, msg);
+    return { ok: true };
+  } catch (err) {
+    const error = err instanceof MailError ? err.message : err instanceof Error ? err.message : 'error desconocido';
+    return { ok: false, error: error.slice(0, 300) };
+  }
+}
+
+/**
+ * Envía un correo y deja constancia en `mail_log` (una fila por mensaje, con el
+ * resultado final). Nunca lanza.
+ */
+export async function deliverMail(msg: MailMessage, meta: MailMeta): Promise<DeliverResult> {
+  const workspaceId = meta.workspaceId ?? null;
+  const kind = meta.kind || 'otro';
+  const asunto = typeof msg.subject === 'string' ? msg.subject : '';
+  const destino = typeof msg.to === 'string' ? msg.to : '';
+  const final = (r: DeliverResult, transport: MailTransport, messageId: string | null = null, nota: string | null = null): DeliverResult => {
+    registrar({
+      workspaceId,
+      kind,
+      to: destino,
+      subject: asunto,
+      transport,
+      status: r.ok ? 'sent' : 'failed',
+      error: r.ok ? nota : r.error,
+      messageId,
+    });
+    return r.ok ? r : { ok: false, error: sinSecretos(r.error) };
+  };
+
+  try {
+    const transporte = getMailTransport();
+    const permiteRespaldo = getFallbackSmtp() && smtpConfigured();
+    const marca = await marcaDelCorreo();
+
+    if (transporte === 'mailway') {
+      let intento: ResultadoMailway;
+      if (!adjuntosAptos(msg.attachments)) {
+        intento = { ok: false, reintentable: true, error: 'Los adjuntos superan lo que admite la API de envío de Mailway (5 ficheros, 10 MB, tipos admitidos).' };
+      } else {
+        intento = await enviarPorMailway(msg, meta, marca);
+      }
+      if (intento.ok) return final({ ok: true, transport: 'mailway' }, 'mailway', intento.messageId);
+      if (intento.reintentable && permiteRespaldo) {
+        const smtp = await enviarPorSmtp(msg, marca.fromName);
+        if (smtp.ok) return final({ ok: true, transport: 'smtp' }, 'smtp', null, `Mailway falló (${intento.error.slice(0, 200)}); enviado por SMTP.`);
+        return final({ ok: false, error: `${intento.error} Respaldo por SMTP: ${smtp.error}` }, 'smtp');
+      }
+      return final({ ok: false, error: intento.error }, 'mailway');
+    }
+
+    if (!smtpConfigured()) return final({ ok: false, error: 'No hay servidor de correo configurado en Contabilidad.' }, 'smtp');
+    const smtp = await enviarPorSmtp(msg, marca.fromName);
+    return smtp.ok ? final({ ok: true, transport: 'smtp' }, 'smtp') : final({ ok: false, error: smtp.error }, 'smtp');
+  } catch (err) {
+    const error = err instanceof Error ? err.message : 'error desconocido';
+    return final({ ok: false, error: error.slice(0, 300) }, getMailTransport());
+  }
+}
+
+/** Nombre de la cuenta para mostrarlo junto al registro (o null). */
+export function nombreDeCuenta(workspaceId: string | null): string | null {
+  return workspaceId ? (getWorkspace(workspaceId)?.name ?? null) : null;
+}
+
+/** ¿Hay algún mensaje registrado? Lo usan las pruebas. */
+export function totalMailLog(): number {
+  return negocioGet<{ n: number }>('SELECT COUNT(*) AS n FROM mail_log')?.n ?? 0;
+}
