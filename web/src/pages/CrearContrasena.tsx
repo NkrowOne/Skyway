@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { AlertCircle, CheckCircle2, Eye, EyeOff } from 'lucide-react';
 import { api, ApiError } from '../api';
-import { BrandMark } from '../components/Layout';
+import { Marca } from '../components/Marca';
 import { Button, Field, Skeleton } from '../components/ui';
 
 /*
@@ -27,13 +27,11 @@ interface DatosEnlace {
 
 function Marco({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex min-h-full items-start justify-center overflow-y-auto px-4 py-8 sm:items-center sm:py-10">
-      <div className="card w-full max-w-sm p-6">
-        <div className="mb-4 flex justify-center">
-          <BrandMark />
-        </div>
-        {children}
+    <div className="flex min-h-full flex-col items-center justify-start overflow-y-auto px-4 py-8 sm:justify-center sm:py-10">
+      <div className="mb-7 flex justify-center text-txt">
+        <Marca alto={28} />
       </div>
+      <div className="w-full max-w-sm rounded-2xl border border-line bg-surface p-6">{children}</div>
     </div>
   );
 }
