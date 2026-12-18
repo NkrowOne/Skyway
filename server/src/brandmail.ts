@@ -282,7 +282,7 @@ export function adminNotifyEmail(): string {
  * se los enseñan a quien no es administrador.
  */
 export function esAvisoInterno(type: string): boolean {
-  return type === 'negocio' || type === 'invoice_email_failed' || /^(quote|request|portal)_/.test(type);
+  return type === 'negocio' || type === 'invoice_email_failed' || type === 'overdue_notice_failed' || /^(quote|request|portal)_/.test(type);
 }
 
 /**

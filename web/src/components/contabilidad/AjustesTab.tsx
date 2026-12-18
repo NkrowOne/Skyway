@@ -32,7 +32,7 @@ export function AjustesTab() {
       <AjustesBanco q={perfil} />
       <AjustesStripe q={perfil} />
       <AjustesAutomatizacion q={automatizacion} correo={correo.data} />
-      <AjustesImpago perfil={perfil} q={automatizacion} />
+      <AjustesImpago perfil={perfil} q={automatizacion} correo={correo.data} />
       <AjustesCorreo q={perfil} correo={correo.data} />
     </ConIndice>
   );

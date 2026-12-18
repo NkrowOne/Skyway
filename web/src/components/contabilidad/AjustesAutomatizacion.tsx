@@ -149,14 +149,16 @@ function Calendario({ hitos }: { hitos: HitoImpago[] }) {
 }
 
 /** Cuándo vence una factura y qué pasa si no se cobra. */
-export function AjustesImpago({ perfil, q }: { perfil: UseQueryResult<BillingProfileResponse>; q: ConsultaAuto }) {
+export function AjustesImpago({ perfil, q, correo }: { perfil: UseQueryResult<BillingProfileResponse>; q: ConsultaAuto; correo?: CorreoAjustes }) {
   const toast = useToast();
   const queryClient = useQueryClient();
   const p = perfil.data?.profile;
   const a = q.data?.automation;
   const { d, set, sucio, descartar } = useBorrador(
-    p && a ? { plazo: p.paymentTermsDays, suspender: a.dunningGraceDays, cancelar: a.dunningCancelDays } : undefined,
+    p && a ? { plazo: p.paymentTermsDays, suspender: a.dunningGraceDays, cancelar: a.dunningCancelDays, avisar: a.emailOnOverdue } : undefined,
   );
+  const sinCorreo = !!correo && !correo.ready;
+  const dondeCorreo = correo?.transport === 'mailway' ? '/settings#correo' : rutaContabilidad('ajustes', { ancla: 'correo' });
   const [guardado, destello] = useFlash();
   // La cancelación nunca puede ir antes que la suspensión.
   const invalido = !!d && d.cancelar < d.suspender;
@@ -167,15 +169,21 @@ export function AjustesImpago({ perfil, q }: { perfil: UseQueryResult<BillingPro
       // El plazo vive en el perfil y los días de impago, en la automatización:
       // cada uno va a su sitio, y solo si ha cambiado.
       if (d.plazo !== p.paymentTermsDays) await api.put('/billing/profile', { paymentTermsDays: d.plazo });
+      // Solo viaja lo que ha cambiado: el servidor comprueba el correo saliente
+      // al ACTIVAR el aviso, y no debe hacerlo por guardar un plazo.
+      const cambios: Partial<BillingAutomation> = {};
       if (d.suspender !== a.dunningGraceDays || d.cancelar !== a.dunningCancelDays) {
-        await api.put('/billing/automation', { dunningGraceDays: d.suspender, dunningCancelDays: d.cancelar });
+        cambios.dunningGraceDays = d.suspender;
+        cambios.dunningCancelDays = d.cancelar;
       }
+      if (d.avisar !== a.emailOnOverdue) cambios.emailOnOverdue = d.avisar;
+      if (Object.keys(cambios).length > 0) await api.put('/billing/automation', cambios);
       // El plazo mueve el vencimiento de las facturas antiguas sin fecha propia.
       await Promise.all([CLAVES.perfil, CLAVES.automatizacion, CLAVES.resumen, CLAVES.facturas].map((queryKey) => queryClient.invalidateQueries({ queryKey })));
     },
     onSuccess: () => {
       destello();
-      toast('Plazos de vencimiento e impago guardados', 'ok');
+      toast('Vencimiento e impago guardados', 'ok');
     },
     onError: (err: Error) => toast(err.message, 'err'),
   });
@@ -201,9 +209,23 @@ export function AjustesImpago({ perfil, q }: { perfil: UseQueryResult<BillingPro
                 </Field>
               </div>
               <div className="rounded-lg border border-line bg-surface2/40 px-4 py-4">
-                <Calendario hitos={hitosImpago(d.plazo, d.suspender, Math.max(d.suspender, d.cancelar))} />
+                <Calendario hitos={hitosImpago(d.plazo, d.suspender, Math.max(d.suspender, d.cancelar), d.avisar)} />
               </div>
             </Cuerpo>
+            <div className="border-t border-line">
+              <Opcion titulo="Avisar al cliente por correo" activa={d.avisar} onChange={(v) => set({ avisar: v })} desactivada={sinCorreo && !d.avisar}>
+                Escribe al correo electrónico de facturación de la cuenta cuando la factura vence, cuando se suspende el servicio y cuando se cancela. Lleva el importe, el
+                vencimiento y los datos para la transferencia. Si está desactivado, solo se crea el aviso en el panel.
+              </Opcion>
+            </div>
+            {sinCorreo && (
+              <p className="border-t border-line px-4 py-2.5 text-xs leading-5 text-warn sm:px-5">
+                El correo saliente no está configurado, así que no se puede avisar a los clientes.{' '}
+                <Link to={dondeCorreo} className={ENLACE_TEXTO}>
+                  Configurar correo saliente
+                </Link>
+              </p>
+            )}
             <PieGuardar
               sucio={sucio}
               guardando={guardar.isPending}

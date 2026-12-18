@@ -178,9 +178,12 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     // Quitar el servidor de correo apaga el envío automático si ya no queda por
     // dónde enviar: dejarlo activo haría que cada emisión fallara en silencio.
     // Con Mailway como transporte el correo sigue saliendo y no se toca.
-    if (body.smtpHost !== undefined && !body.smtpHost.trim() && getBillingAutomation().emailOnIssue && !mailReady()) {
-      setBillingAutomation({ emailOnIssue: false });
-      audit(req, 'billing_email_on_issue_off', { type: 'system', id: 'billing', detail: 'sin correo saliente' });
+    if (body.smtpHost !== undefined && !body.smtpHost.trim() && !mailReady()) {
+      const auto = getBillingAutomation();
+      if (auto.emailOnIssue || auto.emailOnOverdue) {
+        setBillingAutomation({ emailOnIssue: false, emailOnOverdue: false });
+        audit(req, 'billing_email_on_issue_off', { type: 'system', id: 'billing', detail: 'sin correo saliente' });
+      }
     }
     audit(req, 'billing_profile_updated', { type: 'system', id: 'billing' });
     return { ok: true, profile: next };
@@ -198,6 +201,7 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
         dunningGraceDays: z.coerce.number().int().min(0).max(365).optional(),
         dunningCancelDays: z.coerce.number().int().min(0).max(365).optional(),
         emailOnIssue: z.boolean().optional(),
+        emailOnOverdue: z.boolean().optional(),
       })
       .parse(req.body ?? {});
     // La cancelación nunca puede preceder a la suspensión: se validan los valores ya fusionados.
@@ -211,6 +215,9 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     // correo puede salir por Mailway sin servidor SMTP.
     if (body.emailOnIssue === true && !mailReady()) {
       return reply.code(400).send({ error: 'Configura primero el correo saliente para poder enviar las facturas.' });
+    }
+    if (body.emailOnOverdue === true && !mailReady()) {
+      return reply.code(400).send({ error: 'Configura primero el correo saliente para poder avisar a los clientes.' });
     }
     const automation = setBillingAutomation(body);
     audit(req, 'billing_automation_updated', { type: 'system', id: 'billing', detail: `auto-emisión ${automation.autoIssue ? 'on' : 'off'}` });

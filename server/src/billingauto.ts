@@ -7,6 +7,7 @@
  */
 import { auditSystem } from './audit';
 import { fireWorkspaceAlert } from './alerts';
+import { EtapaImpago, enviarAvisoDeImpago } from './avisosimpago';
 import { getBillingAutomation } from './billingsettings';
 import { getBillingProfile } from './company';
 import { BillingError, generateCycleDraft, issueInvoice, pendingPeriods, sendInvoiceEmail } from './routes/billing';
@@ -138,12 +139,12 @@ export function reactivateWorkspaceIfCurrent(workspaceId: string): void {
 }
 
 /** Aplica la etapa de dunning que corresponda a un workspace con facturas vencidas. */
-function dunningForWorkspace(workspaceId: string, overdue: InvoiceRow[], graceDays: number, cancelDays: number, nowMs: number, termsDays: number): void {
+function dunningForWorkspace(workspaceId: string, overdue: InvoiceRow[], saldoCents: number, graceDays: number, cancelDays: number, nowMs: number, termsDays: number): void {
   const ws = getWorkspace(workspaceId) as any;
   if (!ws || ws.dunning_exempt) return;
   const oldestDue = Math.min(...overdue.map((i) => invoiceDueMs(i, termsDays)));
   const daysOverdue = Math.floor((nowMs - oldestDue) / DAY);
-  let target = 1; // vencida (aviso)
+  let target: EtapaImpago = 1; // vencida (aviso)
   if (daysOverdue >= cancelDays) target = 3; // cancelación
   else if (daysOverdue >= graceDays) target = 2; // suspensión
   const stage = ws.dunning_stage ?? 0;
@@ -153,6 +154,7 @@ function dunningForWorkspace(workspaceId: string, overdue: InvoiceRow[], graceDa
   if (!ws.dunning_since) fields.dunning_since = nowMs;
   const totalCents = overdue.reduce((s, i) => s + i.total_cents, 0);
   const money = `${(totalCents / 100).toFixed(2)} ${overdue[0].currency}`;
+  const avisarCliente = getBillingAutomation().emailOnOverdue;
 
   if (target === 1) {
     fireWorkspaceAlert({
@@ -161,7 +163,7 @@ function dunningForWorkspace(workspaceId: string, overdue: InvoiceRow[], graceDa
       type: 'ws_invoice_overdue',
       title: `Factura vencida — ${ws.name}`,
       message: `${overdue.length} factura(s) vencida(s) por ${money}.`,
-      explanation: `Recordatorio de pago. El servicio de IA se suspenderá a los ${graceDays} días de impago.`,
+      explanation: `${avisarCliente ? 'Se avisa al cliente por correo. ' : ''}El servicio de IA se suspenderá a los ${graceDays} días de impago.`,
       dedupeKey: `ws:${workspaceId}:overdue`,
     });
   } else if (target === 2) {
@@ -197,6 +199,12 @@ function dunningForWorkspace(workspaceId: string, overdue: InvoiceRow[], graceDa
     auditSystem('dunning_cancelled', `${ws.name} (${daysOverdue}d, ${money})`, { type: 'workspace', id: workspaceId });
   }
   updateWorkspace(workspaceId, fields);
+  // El aviso al cliente sale DESPUÉS de guardar la etapa: la etapa solo avanza,
+  // así que cada una se avisa una vez aunque el correo tarde o falle (y un fallo
+  // deja su alerta en la cuenta; nunca deshace el corte ni detiene el ciclo).
+  if (avisarCliente) {
+    void enviarAvisoDeImpago({ workspaceId, etapa: target, vencidas: overdue, saldoCents, vencioMs: oldestDue, graceDays, cancelDays }).catch(() => undefined);
+  }
 }
 
 /** Recorre las facturas vencidas y avanza la etapa de dunning de cada cuenta. */
@@ -214,7 +222,7 @@ export function dunningTick(nowMs: number): void {
         reactivateWorkspaceIfCurrent(workspaceId); // deshace un corte anterior ya compensado
         continue;
       }
-      dunningForWorkspace(workspaceId, vencidas, graceDays, cancelDays, nowMs, termsDays);
+      dunningForWorkspace(workspaceId, vencidas, saldo, graceDays, cancelDays, nowMs, termsDays);
     } catch (err: any) {
       auditSystem('dunning_error', `${workspaceId}: ${(err?.message || err).toString().slice(0, 200)}`);
     }

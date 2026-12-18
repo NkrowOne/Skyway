@@ -38,8 +38,7 @@ async function call(method: Method, url: string, body?: unknown): Promise<{ stat
 
 /**
  * Factura a medida de una sola línea, sin IVA para que el total sea el importe.
- * Con periodo propio: una factura sin periodo toma el ciclo en curso y, al
- * emitirse, avanza el «facturado hasta» de la cuenta.
+ * Con periodo propio (el mes anterior), para que cada una tenga el suyo.
  */
 async function factura(wsId: string, cents: number, estado: 'draft' | 'issued' | 'paid', currency?: string): Promise<string> {
   const ahora = Date.now();

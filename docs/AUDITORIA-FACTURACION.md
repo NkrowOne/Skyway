@@ -244,12 +244,15 @@ temporal (`scratchpad/r2/`).
 | 73 | Validaciones que solo vivían en el panel: plan **archivado** contratable por API; **moneda** de un plan contratado editable (el ciclo abortaba por divisas mezcladas); producto `metered`/`tiered` **sin medidor** (nunca se facturaba, en silencio); periodo de factura a medida invertido; `workspaceCurrency` calculada con el plan por defecto mientras el ciclo usaba el contratado. | 400/409 en el servidor; misma regla de moneda que el ciclo. |
 | 74 | `due_at` (el vencimiento congelado que imprime el PDF y usa la morosidad) no llegaba al panel. | Expuesto en las facturas de la cuenta y de contabilidad. |
 
-Pendiente de decisión (no tocado): la factura **a medida** toma por defecto el
-periodo del ciclo en curso y, al emitirse con `period_start` igual al ancla,
-la empuja al fin del ciclo: el plan y el consumo de ese mes no se facturan
-nunca. Arreglarlo exige decidir si `origin='manual'` cuenta como factura del
-ciclo (hoy es la vía para desatascar un ciclo bloqueado) o si el panel deja de
-usar el ciclo como periodo por defecto.
+Resuelto (18-12-2026): la factura **a medida** tomaba por defecto el periodo
+del ciclo en curso y, al emitirse con `period_start` igual al ancla, la
+empujaba al fin del ciclo: el plan y el consumo de ese mes no se facturaban
+nunca, y una segunda factura a medida en el mismo mes daba 400. Ahora, sin
+`periodStart` ni `periodEnd`, es **puntual**: lleva la fecha de hoy en los dos
+(como las de un presupuesto), nunca la del ancla, y ni mueve el ancla ni
+cuenta como la factura del ciclo. Indicar el periodo sigue siendo la vía para
+facturar un ciclo a mano o desatascarlo. El PDF de una factura puntual imprime
+«FECHA» y un solo día en lugar de un periodo de un día.
 
 ### Sigue pendiente
 

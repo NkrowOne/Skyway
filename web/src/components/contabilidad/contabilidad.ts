@@ -430,20 +430,22 @@ export interface HitoImpago {
  * suspensión y la cancelación se cuentan desde el vencimiento, pero quien lo
  * configura piensa en «a los cuántos días de enviarla», así que se suman.
  */
-export function hitosImpago(plazo: number, suspender: number, cancelar: number): HitoImpago[] {
+export function hitosImpago(plazo: number, suspender: number, cancelar: number, avisar = false): HitoImpago[] {
+  // Con el aviso activado, el cliente recibe un correo en cada paso.
+  const correo = avisar ? ' Se avisa al cliente por correo.' : '';
   return [
     { dia: 0, titulo: 'Se emite la factura', detalle: 'Empieza a contar el plazo de pago.', tone: 'neutral' },
-    { dia: plazo, titulo: 'Vence', detalle: 'Pasa a «Vencida» y se crea un aviso en la cuenta.', tone: 'warn' },
+    { dia: plazo, titulo: 'Vence', detalle: `Pasa a «Vencida» y se crea un aviso en la cuenta.${correo}`, tone: 'warn' },
     {
       dia: plazo + suspender,
       titulo: 'Se suspende el servicio',
-      detalle: 'Se suspenden las claves de IA y se pausan las suscripciones. Se reactiva al cobrar.',
+      detalle: `Se suspenden las claves de IA y se pausan las suscripciones. Se reactiva al cobrar.${correo}`,
       tone: 'warn',
     },
     {
       dia: plazo + cancelar,
       titulo: 'Se cancela la cuenta',
-      detalle: 'Se revocan las claves y se cancelan las suscripciones. Volver requiere un alta manual.',
+      detalle: `Se revocan las claves y se cancelan las suscripciones. Volver requiere un alta manual.${correo}`,
       tone: 'err',
     },
   ];

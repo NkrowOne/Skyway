@@ -296,6 +296,8 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
   },
   invoice_emailed: { cat: 'email', admin: 'Factura enviada por correo', cliente: fijo('Factura enviada por correo') },
   invoice_email_failed: { cat: 'email', admin: 'Envío de factura fallido' },
+  overdue_notice_sent: { cat: 'email', admin: 'Aviso de impago enviado al cliente', cliente: fijo('Aviso de pago pendiente enviado por correo') },
+  overdue_notice_failed: { cat: 'email', admin: 'Aviso de impago al cliente fallido' },
   portal_invoice_transfer_notice: {
     cat: 'billing',
     admin: 'Transferencia comunicada por el cliente',
@@ -856,6 +858,7 @@ export const TIPO_CORREO: Record<string, string> = {
   quote_reminder: 'recordatorio de presupuesto',
   quote_payment_reminder: 'recordatorio de pago',
   invoice: 'factura',
+  invoice_overdue: 'aviso de pago pendiente',
   welcome: 'bienvenida',
   services_active: 'servicios activos',
   ai_key: 'clave de IA',
@@ -949,7 +952,7 @@ function fuentes(workspaceId: string, c: Contexto): Fuente[] {
   const cliente = c.audience === 'client';
   const lista: Fuente[] = [];
 
-  const excluidas = [...ACCIONES_CUBIERTAS, ...(c.hayMailLog ? ['invoice_emailed', 'invoice_email_failed'] : [])];
+  const excluidas = [...ACCIONES_CUBIERTAS, ...(c.hayMailLog ? ['invoice_emailed', 'invoice_email_failed', 'overdue_notice_sent', 'overdue_notice_failed'] : [])];
   lista.push({
     prefix: '',
     select: 'a.id, a.ts, a.actor, a.action, a.target_type, a.target_id, a.detail',

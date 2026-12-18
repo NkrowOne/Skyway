@@ -729,7 +729,7 @@ function Aceptado({
                 <AlertTriangle size={13} className="mt-0.5 shrink-0 text-warn" aria-hidden />
                 <span>
                   Falta el IBAN en el perfil fiscal: el cliente lee que le escribirás con los datos de pago.{' '}
-                  <Link to="/accounting" className="text-acc-soft underline">
+                  <Link to="/accounting?tab=ajustes#banco" className="text-acc-soft underline">
                     Añadirlo en Contabilidad
                   </Link>
                 </span>

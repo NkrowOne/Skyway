@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { currentUser, hashApiToken, requireAdmin, requireSession } from '../auth';
 import { audit } from '../audit';
 import { adminNotifyEmail, brandName, canSendMail, getPortalSettings, portalPublicUrl, savePortalSettings, sendBrandMail } from '../brandmail';
+import { cuentaTick } from '../cuentanubimio';
 import { getPortalKey, insertPortalKey, listPortalKeys, revokePortalKey } from '../db';
 import { generatePortalKey } from '../portalauth';
 import { normalizePublicBase, saveSkywayUrlSetting, skywayPublicUrl, skywayUrlFromEnv } from '../sso';
@@ -62,6 +63,9 @@ export async function portalAdminRoutes(app: FastifyInstance): Promise<void> {
     if (rest.publicUrl !== undefined) rest.publicUrl = normalizePublicBase(rest.publicUrl);
     savePortalSettings(rest);
     if (skywayUrl !== undefined && !skywayUrlFromEnv()) saveSkywayUrlSetting(skywayUrl);
+    // La marca y la dirección del panel son lo que Skyway presenta a Mailway
+    // para la cuenta única: si cambian, se le dicen ya, sin esperar al planificador.
+    void cuentaTick();
     audit(req, 'portal_settings_updated', { type: 'settings', id: 'portal', detail: Object.keys(parsed.data).join(', ') });
     return settingsView();
   });

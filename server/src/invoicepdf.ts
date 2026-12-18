@@ -418,7 +418,10 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Buffer> {
 
   // --- destinatario y periodo facturado ---
   dibujaTexto(MARGEN, y, data.clientHeading ?? 'FACTURAR A', 8, true, GRIS_TEXTO);
-  dibujaTextoDer(X_DERECHA, y, data.periodHeading ?? 'PERIODO FACTURADO', 8, true, GRIS_TEXTO);
+  // Una factura puntual (un trabajo, un pago único) no tiene periodo: se imprime
+  // su fecha, no «01/12/2026 – 01/12/2026».
+  const puntual = data.periodEnd <= data.periodStart;
+  dibujaTextoDer(X_DERECHA, y, data.periodHeading ?? (puntual ? 'FECHA' : 'PERIODO FACTURADO'), 8, true, GRIS_TEXTO);
   yIzq = y - 15;
   yDer = y - 15;
 
@@ -440,7 +443,7 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Buffer> {
     yIzq -= 11;
   }
 
-  dibujaTextoDer(X_DERECHA, yDer, data.periodText ?? `${fmtFecha(data.periodStart)} – ${fmtFecha(data.periodEnd)}`, 9.5, false);
+  dibujaTextoDer(X_DERECHA, yDer, data.periodText ?? (puntual ? fmtFecha(data.periodStart) : `${fmtFecha(data.periodStart)} – ${fmtFecha(data.periodEnd)}`), 9.5, false);
   yDer -= 13;
 
   y = Math.min(yIzq, yDer) - 12;

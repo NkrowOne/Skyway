@@ -561,6 +561,8 @@ export interface BillingAutomation {
   dunningCancelDays: number;
   /** Enviar la factura en PDF al cliente al emitirla. Requiere SMTP configurado. */
   emailOnIssue: boolean;
+  /** Avisar al cliente por correo en cada etapa de impago. Requiere correo saliente. */
+  emailOnOverdue: boolean;
 }
 
 // ---------- catálogo multimodular ----------

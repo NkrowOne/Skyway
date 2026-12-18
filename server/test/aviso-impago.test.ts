@@ -1,0 +1,242 @@
+/**
+ * Aviso de impago al cliente: apagado por defecto; con el interruptor activo,
+ * cada etapa (vencida, suspendida, cancelada) escribe una sola vez al correo
+ * de facturación de la cuenta, y un aviso que no sale deja una alerta interna
+ * sin detener el corte.
+ */
+import type { FastifyInstance } from 'fastify';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const smtp = vi.hoisted(() => ({ enviados: [] as { msg: Record<string, unknown> }[], fallar: false }));
+vi.mock('../src/mailer', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../src/mailer')>();
+  return {
+    ...real,
+    sendMail: async (_cfg: Record<string, unknown>, msg: Record<string, unknown>) => {
+      if (smtp.fallar) throw new real.MailError('El servidor de correo no responde.');
+      smtp.enviados.push({ msg });
+    },
+  };
+});
+
+import { buildApp } from '../src/app';
+import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
+import { textoAvisoImpago } from '../src/avisosimpago';
+import { dunningTick } from '../src/billingauto';
+import { esAvisoInterno, savePortalSettings } from '../src/brandmail';
+import { closeDb, createUser, getWorkspace, initDb, insertApiToken, listWorkspaceAlerts, updateInvoice } from '../src/db';
+import type { InvoiceRow } from '../src/types';
+import { hashPassword, randomToken } from '../src/util';
+
+// El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
+type Json = any;
+
+const DAY = 86_400_000;
+let app: FastifyInstance;
+let headers: Record<string, string>;
+
+async function call(method: 'GET' | 'POST' | 'PATCH' | 'PUT', url: string, body?: unknown): Promise<{ status: number; json: Json }> {
+  const r = await app.inject({
+    method,
+    url,
+    headers: body === undefined ? headers : { ...headers, 'content-type': 'application/json' },
+    payload: body === undefined ? undefined : JSON.stringify(body),
+  });
+  let json: Json = null;
+  try {
+    json = r.json();
+  } catch {
+    /* sin cuerpo JSON */
+  }
+  return { status: r.statusCode, json };
+}
+
+async function cuenta(nombre: string, billingEmail: string | null): Promise<string> {
+  const r = await call('POST', '/api/workspaces', { name: nombre, ...(billingEmail ? { billingEmail } : {}) });
+  expect(r.status, JSON.stringify(r.json)).toBe(201);
+  const id = r.json.workspace.id as string;
+  // Una factura completa exige el NIF del cliente.
+  const p = await call('PATCH', `/api/workspaces/${id}`, { billingTaxId: 'A11111111' });
+  expect(p.status, JSON.stringify(p.json)).toBe(200);
+  return id;
+}
+
+/** Factura emitida de una línea, vencida hace `dias` días. */
+async function facturaVencida(wsId: string, cents: number, dias: number): Promise<string> {
+  const ahora = Date.now();
+  let r = await call('POST', `/api/workspaces/${wsId}/invoices`, {
+    lines: [{ label: 'Servicio', qty: 1, unitCents: cents }],
+    taxRate: 0,
+    periodStart: ahora - 60 * DAY,
+    periodEnd: ahora - 30 * DAY,
+  });
+  expect(r.status, JSON.stringify(r.json)).toBe(201);
+  const id = r.json.invoice.id as string;
+  r = await call('PATCH', `/api/invoices/${id}`, { status: 'issued' });
+  expect(r.status, JSON.stringify(r.json)).toBe(200);
+  updateInvoice(id, { due_at: ahora - dias * DAY });
+  return id;
+}
+
+/** El aviso sale sin esperar al ciclo: se deja correr la cola de promesas. */
+async function asentar(): Promise<void> {
+  for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+}
+
+const avisosA = (email: string) => smtp.enviados.filter((e) => e.msg.to === email);
+
+beforeAll(async () => {
+  initDb();
+  const admin = createUser('admin@impago.test', hashPassword('secreto123'), 'admin');
+  const token = `${API_TOKEN_PREFIX}${randomToken(24)}`;
+  insertApiToken({ user_id: admin.id, name: 'pruebas', token_hash: hashApiToken(token), prefix: token.slice(0, 12), expires_at: null });
+  headers = { authorization: `Bearer ${token}` };
+  app = buildApp();
+  await app.ready();
+  let r = await call('PUT', '/api/billing/profile', {
+    companyName: 'Nubimio Pruebas',
+    taxId: 'B12345674',
+    address: 'Calle Mayor 1, 28001 Madrid',
+    iban: 'ES9121000418450200051332',
+    accountHolder: 'Nubimio Pruebas SL',
+    smtpHost: 'smtp.ejemplo.test',
+    smtpPort: 587,
+    smtpFrom: 'facturas@ejemplo.test',
+  });
+  expect(r.status, JSON.stringify(r.json)).toBe(200);
+  r = await call('PUT', '/api/billing/automation', { dunningGraceDays: 14, dunningCancelDays: 44 });
+  expect(r.status, JSON.stringify(r.json)).toBe(200);
+  savePortalSettings({ publicUrl: 'https://nubimio.test' });
+});
+
+afterAll(async () => {
+  await app.close();
+  closeDb();
+});
+
+beforeEach(() => {
+  smtp.enviados.length = 0;
+  smtp.fallar = false;
+});
+
+describe('aviso de impago al cliente', () => {
+  it('está apagado por defecto: la factura vence y no se escribe a nadie', async () => {
+    const auto = await call('GET', '/api/billing/automation');
+    expect(auto.json.automation.emailOnOverdue).toBe(false);
+    const ws = await cuenta('Apagado', 'apagado@cliente.test');
+    await facturaVencida(ws, 12100, 2);
+    dunningTick(Date.now());
+    await asentar();
+    expect(getWorkspace(ws)?.dunning_stage).toBe(1);
+    expect(avisosA('apagado@cliente.test')).toHaveLength(0);
+  });
+
+  it('activado, avisa una vez al vencer, con el importe y los datos de la transferencia', async () => {
+    const r = await call('PUT', '/api/billing/automation', { emailOnOverdue: true });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(r.json.automation.emailOnOverdue).toBe(true);
+
+    const ws = await cuenta('Vencida', 'pagos@vencida.test');
+    await facturaVencida(ws, 12100, 2);
+    dunningTick(Date.now());
+    await asentar();
+    const enviados = avisosA('pagos@vencida.test');
+    expect(enviados).toHaveLength(1);
+    const msg = enviados[0].msg;
+    expect(String(msg.subject)).toContain('Factura pendiente de pago');
+    const texto = String(msg.text);
+    expect(texto).toContain('121,00 €');
+    expect(texto).toContain('ES9121000418450200051332');
+    expect(texto).toContain('Nubimio Pruebas SL');
+    expect(texto).toContain('https://nubimio.test/clientes/facturas');
+
+    // El ciclo vuelve a pasar: la etapa no avanza y no se repite el aviso.
+    dunningTick(Date.now());
+    await asentar();
+    expect(avisosA('pagos@vencida.test')).toHaveLength(1);
+  });
+
+  it('avisa también de la suspensión y de la cancelación, una vez cada una', async () => {
+    const ws = await cuenta('Etapas', 'pagos@etapas.test');
+    const id = await facturaVencida(ws, 5000, 2);
+    dunningTick(Date.now());
+    await asentar();
+    updateInvoice(id, { due_at: Date.now() - 20 * DAY });
+    dunningTick(Date.now());
+    await asentar();
+    updateInvoice(id, { due_at: Date.now() - 50 * DAY });
+    dunningTick(Date.now());
+    dunningTick(Date.now());
+    await asentar();
+    const asuntos = avisosA('pagos@etapas.test').map((e) => String(e.msg.subject));
+    expect(asuntos).toHaveLength(3);
+    expect(asuntos[0]).toContain('Factura pendiente de pago');
+    expect(asuntos[1]).toContain('Servicio suspendido');
+    expect(asuntos[2]).toContain('Servicios cancelados');
+    expect(getWorkspace(ws)?.dunning_stage).toBe(3);
+  });
+
+  it('una cuenta exenta de impago no recibe nada', async () => {
+    const ws = await cuenta('Exenta', 'pagos@exenta.test');
+    const r = await call('PATCH', `/api/workspaces/${ws}`, { dunningExempt: true });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    await facturaVencida(ws, 5000, 20);
+    dunningTick(Date.now());
+    await asentar();
+    expect(avisosA('pagos@exenta.test')).toHaveLength(0);
+  });
+
+  it('sin correo de facturación o con el correo caído, el corte sigue y queda una alerta interna', async () => {
+    const sin = await cuenta('Sin correo', null);
+    await facturaVencida(sin, 5000, 2);
+    dunningTick(Date.now());
+    await asentar();
+    expect(getWorkspace(sin)?.dunning_stage).toBe(1);
+    expect(listWorkspaceAlerts(sin).some((a) => a.type === 'overdue_notice_failed')).toBe(true);
+
+    smtp.fallar = true;
+    const caido = await cuenta('Correo caído', 'pagos@caido.test');
+    await facturaVencida(caido, 5000, 20);
+    dunningTick(Date.now());
+    await asentar();
+    expect(getWorkspace(caido)?.dunning_stage).toBe(2);
+    expect(listWorkspaceAlerts(caido).some((a) => a.type === 'overdue_notice_failed')).toBe(true);
+    // El cliente nunca ve esa alerta: es un fallo nuestro.
+    expect(esAvisoInterno('overdue_notice_failed')).toBe(true);
+  });
+
+  it('no se puede activar sin correo saliente, y quitar el correo lo apaga', async () => {
+    let r = await call('PUT', '/api/billing/profile', { smtpHost: '' });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    r = await call('GET', '/api/billing/automation');
+    expect(r.json.automation.emailOnOverdue).toBe(false);
+    r = await call('PUT', '/api/billing/automation', { emailOnOverdue: true });
+    expect(r.status).toBe(400);
+    expect(r.json.error).toContain('correo saliente');
+  });
+});
+
+describe('texto del aviso', () => {
+  const factura = (number: string): InvoiceRow => ({ id: number, number, currency: 'EUR', total_cents: 10000 }) as InvoiceRow;
+  const vencio = Date.UTC(2026, 11, 1);
+  const base = { workspaceId: 'w', vencioMs: vencio, graceDays: 14, cancelDays: 44 };
+
+  it('dice cuándo se suspende y solo promete lo que ocurre', () => {
+    const t = textoAvisoImpago({ ...base, etapa: 1, vencidas: [factura('F-1')], saldoCents: 10000 }, 'Nubimio');
+    expect(t.paragraphs.join(' ')).toContain('La factura F-1 venció el 01/12/2026');
+    expect(t.paragraphs.join(' ')).toContain('antes del 15/12/2026');
+    expect(t.paragraphs.join(' ')).toContain('claves de IA y las suscripciones');
+  });
+
+  it('con varias facturas habla en plural y con el saldo neto', () => {
+    const t = textoAvisoImpago({ ...base, etapa: 2, vencidas: [factura('F-1'), factura('F-2')], saldoCents: 15000 }, 'Nubimio');
+    expect(t.paragraphs.join(' ')).toContain('Las facturas F-1, F-2 vencieron');
+    expect(t.paragraphs.join(' ')).toContain('150,00 €');
+    expect(t.paragraphs.join(' ')).toContain('antes del 14/01/2027');
+  });
+
+  it('sin días de gracia no anuncia una fecha de suspensión', () => {
+    const t = textoAvisoImpago({ ...base, graceDays: 0, etapa: 1, vencidas: [factura('F-1')], saldoCents: 10000 }, 'Nubimio');
+    expect(t.paragraphs.join(' ')).not.toContain('antes del');
+  });
+});

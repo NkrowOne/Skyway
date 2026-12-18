@@ -936,7 +936,7 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
                 </div>
                 <p className="mt-0.5 text-xs text-subtle">
                   {inv.invoice_type === 'rectificativa' ? 'Rectificativa: ' : ''}
-                  del {fmtDate(inv.period_start)} al {fmtDate(inv.period_end)}
+                  {periodoDe(inv)}
                   {/* !== 0: en una rectificativa el IVA y el IRPF son NEGATIVOS y
                       con «> 0» desaparecían de la línea. */}
                   {inv.tax_cents !== 0 ? ` · IVA ${fmtMoney(inv.tax_cents, inv.currency)}` : ''}
@@ -1048,7 +1048,7 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
         title="Eliminar borrador"
         message={
           deleting
-            ? `Se eliminará el borrador por ${fmtMoney(deleting.total_cents, deleting.currency)} (del ${fmtDate(deleting.period_start)} al ${fmtDate(deleting.period_end)}). Los pagos únicos que incluía volverán a quedar pendientes.`
+            ? `Se eliminará el borrador por ${fmtMoney(deleting.total_cents, deleting.currency)} (${periodoDe(deleting)}). Los pagos únicos que incluía volverán a quedar pendientes.`
             : ''
         }
         loading={remove.isPending}
@@ -1173,7 +1173,7 @@ function InvoiceView({ invoice, issuer, client, onClose }: { invoice: Invoice; i
               {invoice.issued_at ? `Expedida ${fmtDate(invoice.issued_at)}` : 'Sin emitir'}
               {invoice.operation_date ? ` · operación ${fmtDate(invoice.operation_date)}` : ''}
             </p>
-            <p className="text-xs text-subtle">Periodo del {fmtDate(invoice.period_start)} al {fmtDate(invoice.period_end)}</p>
+            <p className="text-xs text-subtle">{invoice.period_end > invoice.period_start ? `Periodo ${periodoDe(invoice)}` : `Factura puntual ${periodoDe(invoice)}`}</p>
             <StatusBadge tone={INV_TONE[invoice.status]} label={INV_LABEL[invoice.status]} dot={false} className="mt-1 text-micro" />
           </div>
         </div>
@@ -1267,6 +1267,11 @@ function EMPTY_INVOICE(workspaceId: string, currency: string): Invoice {
     issuer_snapshot: null, client_name: null, client_tax_id: null, client_address: null,
     payment_method: null, stripe_url: null, issued_at: null, paid_at: null, locked: 0, notes: null, created_at: Date.now(),
   };
+}
+
+/** «del 1 dic al 1 ene» o, en una factura puntual (un trabajo, sin periodo), solo su fecha. */
+function periodoDe(inv: { period_start: number; period_end: number }): string {
+  return inv.period_end > inv.period_start ? `del ${fmtDate(inv.period_start)} al ${fmtDate(inv.period_end)}` : `del ${fmtDate(inv.period_start)}`;
 }
 
 function InvoiceEditor({ invoice, workspaceId, onClose, onSaved }: { invoice: Invoice; workspaceId: string; onClose: () => void; onSaved: () => void }) {

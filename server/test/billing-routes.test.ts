@@ -2,8 +2,8 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
-import { closeDb, createUser, getInvoice, initDb, insertApiToken, recordPlanChange, setSetting, updateWorkspace } from '../src/db';
-import { lastCutoff } from '../src/routes/billing';
+import { closeDb, createUser, getInvoice, getWorkspace, initDb, insertApiToken, recordPlanChange, setSetting, updateWorkspace } from '../src/db';
+import { cutoffAfter, lastCutoff, pendingPeriods } from '../src/routes/billing';
 import { hashPassword, randomToken } from '../src/util';
 
 type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE' | 'PUT';
@@ -12,6 +12,8 @@ type Json = any;
 
 let app: FastifyInstance;
 let headers: Record<string, string>;
+/** Corte siguiente a uno dado, con el día de facturación 1 de las cuentas de prueba. */
+const nextCut = (desde: number) => cutoffAfter(desde, 1);
 
 async function call(method: Method, url: string, body?: unknown): Promise<{ status: number; json: Json }> {
   // Sin cuerpo no se anuncia JSON: Fastify rechaza un JSON vacío con 400 y
@@ -201,6 +203,50 @@ describe('rutas de facturación', () => {
     expect(r.json.invoice.period_start).toBe(corte);
     r = await call('POST', `/api/workspaces/${wsId}/invoices/generate`);
     expect(r.status, 'segunda generación').toBe(409);
+  });
+
+  it('una factura a medida sin periodo es puntual: emitirla no da el ciclo por facturado y admite otra el mismo mes', async () => {
+    const corte = lastCutoff(1);
+    let r = await call('POST', '/api/workspaces', { name: 'Con cuota', planId, billingDay: 1 });
+    expect(r.status, JSON.stringify(r.json)).toBe(201);
+    const id = r.json.workspace.id as string;
+    r = await call('PATCH', `/api/workspaces/${id}`, { billingTaxId: 'B22222222' });
+    expect(r.status).toBe(200);
+    recordPlanChange(id, planId, corte);
+    updateWorkspace(id, { plan_since: corte, last_billed_period_end: corte });
+
+    // Un trabajo suelto, facturado y emitido a mitad de ciclo.
+    r = await call('POST', `/api/workspaces/${id}/invoices`, { lines: [{ label: 'Logotipo', unitCents: 20000 }] });
+    expect(r.status, JSON.stringify(r.json)).toBe(201);
+    expect(r.json.invoice.period_end, 'sin periodo: una sola fecha').toBe(r.json.invoice.period_start);
+    expect(r.json.invoice.period_start, 'nunca en el ancla').not.toBe(corte);
+    r = await call('PATCH', `/api/invoices/${r.json.invoice.id}`, { status: 'issued' });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(getWorkspace(id)?.last_billed_period_end, 'el ancla no se mueve').toBe(corte);
+
+    // Otro trabajo el mismo mes: antes daba 400 («El fin del periodo…»).
+    r = await call('POST', `/api/workspaces/${id}/invoices`, { lines: [{ label: 'Tarjetas', unitCents: 5000 }] });
+    expect(r.status, JSON.stringify(r.json)).toBe(201);
+
+    // Y la cuota del mes se sigue pudiendo facturar: el ciclo no consta como facturado.
+    r = await call('POST', `/api/workspaces/${id}/invoices/generate`);
+    expect(r.status, JSON.stringify(r.json)).toBe(201);
+    expect(r.json.invoice.period_start).toBe(corte);
+    expect(pendingPeriods(getWorkspace(id)!, new Date(nextCut(corte) + 1000)).map((p) => p.start)).toContain(corte);
+  });
+
+  it('con periodo propio, la factura a medida sigue contando como la del ciclo', async () => {
+    const corte = lastCutoff(1);
+    let r = await call('POST', '/api/workspaces', { name: 'Ciclo a mano', billingDay: 1 });
+    const id = r.json.workspace.id as string;
+    await call('PATCH', `/api/workspaces/${id}`, { billingTaxId: 'B33333333' });
+    updateWorkspace(id, { last_billed_period_end: corte });
+    const fin = nextCut(corte);
+    r = await call('POST', `/api/workspaces/${id}/invoices`, { lines: [{ label: 'Mes', unitCents: 1000 }], periodStart: corte, periodEnd: fin });
+    expect(r.status, JSON.stringify(r.json)).toBe(201);
+    r = await call('PATCH', `/api/invoices/${r.json.invoice.id}`, { status: 'issued' });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(getWorkspace(id)?.last_billed_period_end).toBe(fin);
   });
 
   it('el listado de contabilidad expone due_at en todas las facturas', async () => {

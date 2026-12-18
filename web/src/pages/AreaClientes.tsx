@@ -61,14 +61,14 @@ function Comprobacion({
       ok: !!perfil?.smtp.configured,
       texto: 'Correo saliente configurado',
       detalle: 'Para enviar presupuestos, enlaces de acceso y avisos.',
-      to: '/accounting',
+      to: '/accounting?tab=ajustes#correo',
       accion: 'Configurar en Contabilidad',
     },
     {
       ok: !!p?.iban?.trim() && !!(p?.accountHolder?.trim() || p?.companyName?.trim()),
       texto: 'IBAN y titular de la cuenta bancaria',
       detalle: 'Los ve el cliente al aceptar para pagar por transferencia.',
-      to: '/accounting',
+      to: '/accounting?tab=ajustes#banco',
       accion: 'Completar en Contabilidad',
     },
     {

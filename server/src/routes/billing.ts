@@ -1257,11 +1257,21 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
     const defaultTaxRate = body.taxRate ?? profile.vatRate;
     const irpfRate = body.irpfRate ?? profile.defaultIrpfRate;
     const regime = body.vatRegime ?? 'general';
-    const periodStart = body.periodStart ?? cycle.start;
-    const periodEnd = body.periodEnd ?? cycle.end;
+    // Sin periodo propio, la factura a medida es PUNTUAL (un trabajo, un pago
+    // único): lleva la fecha de hoy, como las de un presupuesto. Antes tomaba el
+    // ciclo en curso y, al emitirse, daba el mes por facturado: el plan y el
+    // consumo de ese ciclo no se facturaban nunca, y una segunda factura a medida
+    // en el mismo mes fallaba. Quien quiere facturar un periodo (o desatascar un
+    // ciclo a mano) lo indica con `periodStart` y `periodEnd`.
+    const puntual = body.periodStart === undefined && body.periodEnd === undefined;
+    const hoy = Date.now();
+    // Nunca en el ancla exacta: el ciclo la contaría como la factura de su periodo.
+    const fechaPuntual = hoy === ws.last_billed_period_end ? hoy + 1 : hoy;
+    const periodStart = puntual ? fechaPuntual : body.periodStart ?? cycle.start;
+    const periodEnd = puntual ? fechaPuntual : body.periodEnd ?? cycle.end;
     // Un periodo invertido o vacío se imprimiría en la factura y descolocaría el
     // ancla y el libro registro (ordenado por periodo): se corta aquí.
-    if (periodEnd <= periodStart) return reply.code(400).send({ error: 'El fin del periodo facturado debe ser posterior a su inicio.' });
+    if (!puntual && periodEnd <= periodStart) return reply.code(400).send({ error: 'El fin del periodo facturado debe ser posterior a su inicio.' });
     const totals = computeTotals(body.lines, { defaultTaxRate, irpfRate, regime });
     const inv = createInvoice({
       workspace_id: id,

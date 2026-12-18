@@ -21,6 +21,7 @@ const TIPO_CORREO: Record<string, string> = {
   quote_reminder: 'Recordatorio de presupuesto',
   quote_payment_reminder: 'Recordatorio de pago',
   invoice: 'Factura',
+  invoice_overdue: 'Aviso de impago',
   welcome: 'Bienvenida',
   portal_access: 'Acceso al Área de clientes',
   services_active: 'Servicios activos',
@@ -187,7 +188,7 @@ export default function CorreoSaliente() {
           {a.transport === 'smtp' && !a.smtpConfigured && (
             <p className="text-xs leading-5 text-sub">
               El SMTP no está configurado. Complétalo en{' '}
-              <Link to="/accounting" className="font-medium text-acc-soft underline-offset-2 hover:underline">Contabilidad → «Correo saliente»</Link>{' '}
+              <Link to="/accounting?tab=ajustes#correo" className="font-medium text-acc-soft underline-offset-2 hover:underline">Contabilidad → Ajustes → «Correo saliente»</Link>{' '}
               o cambia a Mailway.
             </p>
           )}
