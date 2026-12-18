@@ -162,14 +162,14 @@ function Asistente({ onClose, defaultPlanId }: { onClose: () => void; defaultPla
   }
 
   return (
-    <Modal open onClose={onClose} title="Nuevo cliente" wide dirty={sucio && !crear.isPending}>
+    <Modal open onClose={onClose} title="Alta rápida sin presupuesto" wide dirty={sucio && !crear.isPending}>
       <ol className="mb-5 flex items-center gap-1.5" aria-label="Pasos">
         {PASOS.map((p, i) => (
           <li key={p} className="flex min-w-0 flex-1 items-center gap-1.5" aria-current={i === paso ? 'step' : undefined}>
             <span
               className={cx(
                 'flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-micro font-semibold tnum',
-                i < paso ? 'border-acc bg-acc text-white' : i === paso ? 'border-acc text-acc-soft' : 'border-line text-subtle',
+                i < paso ? 'border-acc bg-acc text-bg' : i === paso ? 'border-acc text-acc-soft' : 'border-line text-subtle',
               )}
             >
               {i < paso ? <Check size={11} aria-hidden /> : i + 1}
@@ -478,7 +478,7 @@ function Resultado({ r, datos, onClose }: { r: OnboardResponse; datos: Datos; on
         <Link
           to={`/workspaces/${r.workspace.id}`}
           onClick={onClose}
-          className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-acc px-3.5 text-sm font-medium text-white hover:brightness-[1.12]"
+          className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-acc px-3.5 text-sm font-medium text-bg hover:brightness-[1.12]"
         >
           <Building2 size={14} /> Ir a la cuenta
         </Link>

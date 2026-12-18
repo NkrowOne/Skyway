@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -18,11 +18,14 @@ import {
   Repeat,
   Send,
   Trash2,
+  X,
 } from 'lucide-react';
 import { api } from '../api';
 import { countryName } from '../countries';
 import { Button, Chip, ConfirmModal, CopyButton, ErrorState, Field, Modal, Skeleton, StatusBadge, Toggle, useToast } from '../components/ui';
 import { TotalesPresupuesto } from '../components/negocio/TotalesPresupuesto';
+import { ActivacionPresupuesto, jobsQueryKey } from '../components/negocio/ActivacionPresupuesto';
+import type { LanzamientoNavState } from './Lanzar';
 import {
   ACCEPT_VIA_LABEL,
   PERIOD_LABEL,
@@ -88,6 +91,11 @@ export default function PresupuestoPage() {
   const [cancelando, setCancelando] = useState(false);
   const [borrando, setBorrando] = useState(false);
   const [cobrando, setCobrando] = useState(false);
+  // Lo que devolvió «Lanzar cliente» (avisos, cuenta creada): se enseña una vez al llegar.
+  const location = useLocation();
+  const [lanzamiento, setLanzamiento] = useState<LanzamientoNavState['lanzamiento'] | null>(
+    () => (location.state as LanzamientoNavState | null)?.lanzamiento ?? null,
+  );
 
   const refrescar = () => {
     queryClient.invalidateQueries({ queryKey: ['quote', id] });
@@ -141,10 +149,11 @@ export default function PresupuestoPage() {
     onError,
   });
   const iniciarCuotas = useMutation({
-    mutationFn: () => api.post(`/quotes/${id}/activate-recurring`),
-    onSuccess: () => {
-      toast('Cuotas iniciadas', 'ok');
+    mutationFn: () => api.post<{ activated: boolean }>(`/quotes/${id}/activate-recurring`),
+    onSuccess: (r) => {
+      toast(r.activated ? 'Servicios y cuotas iniciados' : 'Ya estaban iniciados', 'ok');
       refrescar();
+      queryClient.invalidateQueries({ queryKey: jobsQueryKey(id ?? '') });
     },
     onError,
   });
@@ -180,6 +189,8 @@ export default function PresupuestoPage() {
   const editable = s !== 'accepted' && s !== 'cancelled';
   const comentario = s === 'changes_requested' ? ultimoComentario(events) : null;
   const hayCuotas = quote.totals.monthly.totalCents > 0 || quote.totals.yearly.totalCents > 0;
+  // Un presupuesto sin cuotas pero con servicios que activar también se «inicia».
+  const hayServicios = (quote.provisionPlan?.length ?? 0) > 0 || !!quote.planId;
   const cuentaUrl = quote.workspaceId ? `/workspaces/${quote.workspaceId}?tab=facturacion` : null;
   const etiquetaEnviar = nuncaEnviado ? 'Enviar al cliente' : s === 'expired' || s === 'rejected' ? 'Reenviar con nueva validez' : 'Reenviar';
 
@@ -304,6 +315,16 @@ export default function PresupuestoPage() {
         </div>
       </header>
 
+      {lanzamiento && (
+        <AvisoLanzamiento
+          datos={lanzamiento}
+          onCerrar={() => {
+            setLanzamiento(null);
+            navigate(location.pathname, { replace: true, state: null });
+          }}
+        />
+      )}
+
       {quote.dirty && quote.sentAt && editable && (
         <div role="status" className="mb-4 flex flex-col gap-3 rounded-xl border border-warn/30 bg-warn/[.08] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
           <p className="flex items-start gap-2 text-sm text-txt">
@@ -352,6 +373,8 @@ export default function PresupuestoPage() {
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
         <div className="flex min-w-0 flex-col gap-5">
+          <ActivacionPresupuesto quote={quote} />
+
           {s === 'accepted' && (
             <Aceptado
               quote={quote}
@@ -366,6 +389,7 @@ export default function PresupuestoPage() {
               onCuotas={() => iniciarCuotas.mutate()}
               cuotasPending={iniciarCuotas.isPending}
               hayCuotas={hayCuotas}
+              hayServicios={hayServicios}
             />
           )}
 
@@ -605,6 +629,7 @@ function Aceptado({
   onCuotas,
   cuotasPending,
   hayCuotas,
+  hayServicios,
 }: {
   quote: QuoteAdmin;
   iban: string;
@@ -618,6 +643,7 @@ function Aceptado({
   onCuotas: () => void;
   cuotasPending: boolean;
   hayCuotas: boolean;
+  hayServicios: boolean;
 }) {
   const a = quote.acceptance;
   const debe = quote.totals.dueOnAccept.totalCents;
@@ -737,11 +763,11 @@ function Aceptado({
               )}
             </div>
           )}
-          {hayCuotas && (
+          {(hayCuotas || hayServicios) && (
             <div className="flex flex-wrap items-center justify-between gap-2 py-2.5 last:pb-0">
               <div className="min-w-0">
                 <p className="flex items-center gap-1.5 text-sm">
-                  <Repeat size={13} className="text-subtle" aria-hidden /> Cuotas mensuales y anuales
+                  <Repeat size={13} className="text-subtle" aria-hidden /> {hayCuotas && hayServicios ? 'Servicios y cuotas' : hayCuotas ? 'Cuotas mensuales y anuales' : 'Servicios contratados'}
                 </p>
                 <p className="text-xs text-subtle">
                   {quote.recurringActivatedAt
@@ -753,7 +779,7 @@ function Aceptado({
               </div>
               {!quote.recurringActivatedAt && quote.recurringStart === 'manual' ? (
                 <Button size="sm" onClick={onCuotas} loading={cuotasPending}>
-                  Iniciar cuotas
+                  {hayServicios ? 'Iniciar servicios y cuotas' : 'Iniciar cuotas'}
                 </Button>
               ) : (
                 cuentaUrl && (
@@ -961,5 +987,46 @@ function AceptarModal({ open, quote, onClose, onDone }: { open: boolean; quote: 
         </div>
       </div>
     </Modal>
+  );
+}
+
+// ---------- Resultado de «Lanzar cliente» ----------
+
+function AvisoLanzamiento({ datos, onCerrar }: { datos: LanzamientoNavState['lanzamiento']; onCerrar: () => void }) {
+  const hayAvisos = datos.warnings.length > 0;
+  const frases: string[] = [];
+  if (datos.mode === 'activate' && datos.accepted) {
+    frases.push('Presupuesto aceptado en nombre del cliente.');
+    if (datos.account?.created) frases.push(datos.account.accessEmailSent ? 'Se ha creado su cuenta y se le ha enviado el acceso.' : 'Se ha creado su cuenta; no se le ha podido enviar el acceso por correo.');
+  } else if (datos.mode === 'send' && datos.sent) {
+    frases.push('Presupuesto enviado al cliente.');
+  }
+  return (
+    <div
+      role="status"
+      className={cx(
+        'mb-4 flex items-start gap-3 rounded-xl border px-4 py-3',
+        hayAvisos ? 'border-warn/30 bg-warn/[.08]' : 'border-ok/30 bg-ok/[.08]',
+      )}
+    >
+      {hayAvisos ? <AlertTriangle size={15} className="mt-0.5 shrink-0 text-warn" aria-hidden /> : <CheckCircle2 size={15} className="mt-0.5 shrink-0 text-ok" aria-hidden />}
+      <div className="min-w-0 flex-1 text-sm text-txt">
+        {frases.length > 0 && <p>{frases.join(' ')}</p>}
+        {datos.warnings.map((w, i) => (
+          <p key={i} className={cx(frases.length > 0 || i > 0 ? 'mt-1' : '')}>
+            {w}
+          </p>
+        ))}
+        {hayAvisos && datos.url && (
+          <div className="mt-2 flex items-center gap-1 rounded-lg border border-line bg-surface2/60 pl-3">
+            <span className="min-w-0 flex-1 truncate font-mono text-xs text-sub">{datos.url}</span>
+            <CopyButton value={datos.url} title="Copiar enlace" />
+          </div>
+        )}
+      </div>
+      <button type="button" onClick={onCerrar} className="press -m-1 shrink-0 rounded-md p-1 text-subtle hover:bg-surface2 hover:text-txt" aria-label="Cerrar el aviso">
+        <X size={14} />
+      </button>
+    </div>
   );
 }

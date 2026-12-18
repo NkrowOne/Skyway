@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Building2, FilePlus2, FileText, Inbox, Mail, Phone, Trash2 } from 'lucide-react';
+import { ArrowLeft, Building2, FilePlus2, FileText, Inbox, Mail, Package, Phone, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import { Button, Chip, ConfirmModal, EmptyState, ErrorState, Field, PageHeader, Segmented, Skeleton, StatusBadge, useToast } from '../components/ui';
 import {
@@ -19,6 +19,7 @@ import {
   metaValue,
 } from '../negocio';
 import { useMediaQuery } from '../hooks';
+import { productosDeSolicitud } from '../lanzamiento';
 import { cx, timeAgo } from '../utils';
 
 const ESTADOS: RequestStatus[] = ['new', 'in_progress', 'done', 'archived'];
@@ -241,7 +242,11 @@ function Detalle({ id, fila, onVolver, mostrarVolver }: { id: string; fila: Requ
     );
   }
 
-  const meta = Object.entries(r.meta ?? {}).filter(([, v]) => (Array.isArray(v) ? v.length > 0 : String(v).trim() !== ''));
+  // Los productos pedidos (`meta.items`) tienen su propio bloque: como texto serían JSON crudo.
+  const pedidos = productosDeSolicitud(r.meta);
+  const meta = Object.entries(r.meta ?? {}).filter(
+    ([k, v]) => !(k === 'items' && pedidos.length > 0) && (Array.isArray(v) ? v.length > 0 : String(v).trim() !== ''),
+  );
 
   return (
     <section className="card min-w-0 self-start">
@@ -263,7 +268,7 @@ function Detalle({ id, fila, onVolver, mostrarVolver }: { id: string; fila: Requ
           </Link>
         ) : (
           <Button onClick={() => crearPresupuesto.mutate()} loading={crearPresupuesto.isPending}>
-            <FilePlus2 size={14} /> Crear presupuesto
+            <FilePlus2 size={14} /> {pedidos.length > 0 ? 'Crear presupuesto con lo pedido' : 'Crear presupuesto'}
           </Button>
         )}
       </div>
@@ -315,6 +320,36 @@ function Detalle({ id, fila, onVolver, mostrarVolver }: { id: string; fila: Requ
           <p className="eyebrow mb-1.5 text-subtle">Mensaje</p>
           <p className="whitespace-pre-wrap break-words rounded-lg border border-line bg-surface2/40 px-3 py-2.5 text-sm leading-6 text-txt">{r.message}</p>
         </div>
+
+        {pedidos.length > 0 && (
+          <div>
+            <p className="eyebrow mb-1.5 text-subtle">Productos pedidos</p>
+            <ul className="divide-y divide-line rounded-lg border border-line">
+              {pedidos.map((it, i) => (
+                <li key={`${it.productId}-${i}`} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
+                  <span className="flex min-w-0 items-center gap-2">
+                    <Package size={13} className="shrink-0 text-subtle" aria-hidden />
+                    <span className="min-w-0 break-words">{it.name}</span>
+                  </span>
+                  <span className="shrink-0 tnum text-sub">× {it.qty.toLocaleString('es-ES')}</span>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-1.5 text-xs text-subtle">
+              {r.quoteId ? (
+                <>
+                  Ya tiene presupuesto con estos productos:{' '}
+                  <Link to={`/quotes/${r.quoteId}`} className="text-acc-soft hover:underline">
+                    verlo
+                  </Link>
+                  .
+                </>
+              ) : (
+                '«Crear presupuesto con lo pedido» lo prepara con estas líneas, al precio del catálogo.'
+              )}
+            </p>
+          </div>
+        )}
 
         {meta.length > 0 && (
           <div>

@@ -23,6 +23,8 @@ export interface QuoteLine {
   taxRate: number;
   period: QuotePeriod;
   productId?: string | null;
+  /** Lo que activa la línea, copiado del producto al guardar (solo administración). */
+  provision?: import('./lanzamiento').Provision;
 }
 
 export interface QuoteBucket {
@@ -112,6 +114,8 @@ export interface QuoteAdmin extends QuoteSummary {
   balanceInvoiceId: string | null;
   recurringActivatedAt: number | null;
   transferNotifiedAt: number | null;
+  /** «Qué se activará»: una entrada por línea con `provision`. */
+  provisionPlan?: import('./lanzamiento').ProvisionPlanItem[];
 }
 
 export interface QuoteEvent {
@@ -439,7 +443,8 @@ export const QUOTE_EVENT_LABEL: Record<string, string> = {
   invoice_created: 'Factura creada',
   deposit_invoice: 'Factura del anticipo creada',
   balance_invoice: 'Factura del resto creada',
-  recurring_activated: 'Cuotas iniciadas',
+  recurring_activated: 'Servicios y cuotas iniciados',
+  provision: 'Activación de servicios',
   email_failed: 'No se ha podido enviar el correo',
   emailed: 'Correo enviado al cliente',
   note: 'Nota',

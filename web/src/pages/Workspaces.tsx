@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
-import { Building2, CreditCard, Plus, SlidersHorizontal } from 'lucide-react';
+import { Building2, CreditCard, Rocket, SlidersHorizontal, UserPlus } from 'lucide-react';
 import { api } from '../api';
 import { Button, Chip, EmptyState, ErrorState, Skeleton, StatusBadge } from '../components/ui';
 import { AltaClienteModal } from '../components/negocio/AltaCliente';
@@ -113,12 +113,15 @@ export default function WorkspacesPage() {
           </p>
         </div>
         {isAdmin && (
-          <div className="flex items-center gap-2">
-            <Button variant="secondary" onClick={() => navigate('/plans')}>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="ghost" onClick={() => navigate('/plans')}>
               <SlidersHorizontal size={15} /> Planes
             </Button>
-            <Button onClick={() => setAlta(true)}>
-              <Plus size={15} /> Nuevo cliente
+            <Button variant="secondary" onClick={() => setAlta(true)} title="Crea la cuenta, su propietario, el correo y la IA sin pasar por un presupuesto">
+              <UserPlus size={15} /> Alta rápida sin presupuesto
+            </Button>
+            <Button onClick={() => navigate('/launch')}>
+              <Rocket size={15} /> Lanzar cliente
             </Button>
           </div>
         )}
@@ -160,9 +163,14 @@ export default function WorkspacesPage() {
             Todavía no hay cuentas de cliente. Crea una para asignarle recursos, módulos y usuarios propios.
           </p>
           {isAdmin && (
-            <Button onClick={() => setAlta(true)}>
-              <Plus size={15} /> Nuevo cliente
-            </Button>
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button onClick={() => navigate('/launch')}>
+                <Rocket size={15} /> Lanzar cliente
+              </Button>
+              <Button variant="secondary" onClick={() => setAlta(true)}>
+                <UserPlus size={15} /> Alta rápida sin presupuesto
+              </Button>
+            </div>
           )}
         </div>
       )}
