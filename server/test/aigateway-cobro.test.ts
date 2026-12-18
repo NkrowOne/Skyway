@@ -514,3 +514,17 @@ describe('factura del ciclo', () => {
     expect(r2.json().totals.requests).toBeGreaterThan(0);
   });
 });
+
+describe('cargar tarifas de Anthropic', () => {
+  it('sin tipo de cambio responde con un mensaje claro, no con el error en crudo', async () => {
+    const r = await app.inject({
+      method: 'POST',
+      url: '/api/ai/gateway/prices/anthropic/load',
+      payload: {},
+      headers: { cookie: adminCookie, ...SO },
+    });
+    expect(r.statusCode).toBe(400);
+    expect(r.json().error).toContain('tipo de cambio');
+    expect(r.json().error).not.toMatch(/Expected|nan/i);
+  });
+});

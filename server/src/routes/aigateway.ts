@@ -1077,7 +1077,10 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
     mgmt.post('/api/ai/gateway/prices/anthropic/load', { preHandler: requireAdmin }, async (req) => {
       const body = z
         .object({
-          fxRate: z.coerce.number().positive().max(1000),
+          fxRate: z.coerce
+            .number({ invalid_type_error: 'Indica el tipo de cambio: cuántas unidades de tu moneda vale 1 USD.' })
+            .positive('El tipo de cambio debe ser mayor que cero.')
+            .max(1000, 'El tipo de cambio no puede pasar de 1000.'),
           currency: z.string().trim().length(3).toUpperCase().optional(),
           marginPct: z.coerce.number().min(0).max(95).optional(),
           allow: z.boolean().default(true),
