@@ -29,7 +29,7 @@ vi.mock('../src/docker/client', () => ({
       exec: async () => ({
         start: async () => {
           const flujo = new PassThrough();
-          setImmediate(() => {
+          setImmediate(async () => {
             for (const trozo of volcado.trozos) {
               if (trozo === null) {
                 flujo.destroy(new Error('conexión con Docker cortada'));
@@ -37,7 +37,12 @@ vi.mock('../src/docker/client', () => ({
               }
               flujo.write(trozo);
             }
-            volcado.durante?.();
+            if (volcado.durante) {
+              // El temporal se abre en otro hilo: con la máquina cargada puede no
+              // existir aún. Se espera a que esté para mirar la copia a medias.
+              for (let i = 0; i < 400 && ficheros().length === 0; i++) await new Promise((r) => setTimeout(r, 5));
+              volcado.durante();
+            }
             flujo.end();
           });
           return flujo;
