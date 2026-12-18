@@ -40,6 +40,11 @@ const settingsSchema = z
     loginEnabled: z.boolean().optional(),
     ssoEnabled: z.boolean().optional(),
     skywayUrl: urlOVacia('La dirección del panel debe empezar por https:// (o http://) y no llevar parámetros.').optional(),
+    // Qué gestiona el propio cliente: claves de IA, buzones y alias, y su equipo.
+    selfService: z
+      .object({ ai: z.boolean().optional(), mail: z.boolean().optional(), team: z.boolean().optional() })
+      .strict()
+      .optional(),
   })
   .strict();
 

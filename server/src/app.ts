@@ -48,6 +48,8 @@ import { webdavRoutes } from './routes/webdav';
 // Área de clientes: API del portal (claves skp_), sus ajustes y el salto (SSO) al panel.
 import { portalRoutes } from './routes/portal';
 import { portalAdminRoutes } from './routes/portaladmin';
+import { portalGestionRoutes } from './routes/portalgestion';
+import { cuentaCorreoRoutes } from './routes/cuentacorreo';
 import { skywaySsoRoutes } from './sso';
 // Presupuestos y solicitudes: presupuestos, solicitudes y alta de cliente en un paso.
 import { quoteRoutes } from './routes/quotes';
@@ -305,6 +307,9 @@ export function buildApp(): FastifyInstance {
   // Área de clientes
   app.register(portalRoutes);
   app.register(portalAdminRoutes);
+  // Gestión del cliente: IA, correo y equipo (portal y pestaña «Correo» del panel)
+  app.register(portalGestionRoutes);
+  app.register(cuentaCorreoRoutes);
   app.register(skywaySsoRoutes);
   // Presupuestos y solicitudes
   app.register(quoteRoutes);

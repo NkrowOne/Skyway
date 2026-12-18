@@ -12,6 +12,8 @@ import {
 } from '../auth';
 import { audit } from '../audit';
 import { countUsers, createUser, getUser, getUserByEmail, getWorkspace, revocarCredencialesDeUsuario, updateUserPassword } from '../db';
+import { PASSWORD_MAX, PASSWORD_MIN, lookupPasswordLink, redeemPasswordLink } from '../passwordlinks';
+import { rateLimit } from '../ratelimit';
 import { UserRow } from '../types';
 import { decoyPasswordHash, hashPasswordAsync, verifyPasswordAsync } from '../util';
 
@@ -32,7 +34,49 @@ function publicUser(user: UserRow) {
   };
 }
 
+/**
+ * Límite de las rutas públicas de los enlaces de contraseña, por IP: el token
+ * tiene 256 bits, pero sin tope un bucle podría tantear sin coste.
+ */
+const limiteEnlaces = rateLimit({ max: 20, windowMs: 15 * 60_000, key: (req) => `pwl:${req.ip}`, code: 'rate_limited' });
+
+/** Misma respuesta para un enlace que no existe, ya usado, caducado o de un administrador (sin enumeración). */
+const ENLACE_NO_VALIDO = { error: 'El enlace no es válido o ha caducado. Solicita uno nuevo.', code: 'invalid_link' };
+
 export async function authRoutes(app: FastifyInstance): Promise<void> {
+  // Enlace para crear o restablecer la contraseña (invitación o restablecimiento).
+  app.get('/api/auth/password-link/:token', { preHandler: limiteEnlaces }, async (req, reply) => {
+    const { token } = req.params as { token: string };
+    const found = lookupPasswordLink(token);
+    if (!found) return reply.code(404).send(ENLACE_NO_VALIDO);
+    return { valid: true, email: found.user.email, purpose: found.purpose };
+  });
+
+  app.post('/api/auth/password-link/:token', { preHandler: limiteEnlaces }, async (req, reply) => {
+    const { token } = req.params as { token: string };
+    const parsed = z
+      .object({
+        password: z
+          .string()
+          .min(PASSWORD_MIN, `La contraseña debe tener al menos ${PASSWORD_MIN} caracteres.`)
+          .max(PASSWORD_MAX, `La contraseña no puede superar los ${PASSWORD_MAX} caracteres.`),
+      })
+      .safeParse(req.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues[0].message, code: 'validation' });
+    // Antes del hash (caro) se descarta lo que no puede ser un enlace vigente.
+    if (!lookupPasswordLink(token)) return reply.code(404).send(ENLACE_NO_VALIDO);
+    const passwordHash = await hashPasswordAsync(parsed.data.password);
+    const r = redeemPasswordLink(token, passwordHash);
+    if (!r) return reply.code(404).send(ENLACE_NO_VALIDO);
+    audit(
+      req,
+      'password_link_redeemed',
+      { type: 'user', id: r.user.id, detail: `${r.purpose === 'invite' ? 'invitación' : 'restablecimiento'}: ${r.revocadas.tokens} tokens y ${r.revocadas.llaves} llaves de acceso revocados` },
+      r.user.email,
+    );
+    return { ok: true };
+  });
+
   app.get('/api/auth/me', async (req) => {
     const needsSetup = countUsers() === 0;
     const user = currentUser(req);
