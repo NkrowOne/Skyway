@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { ExternalLink, Globe, Lock, Mail } from 'lucide-react';
 import { api } from '../../api';
+import { serviciosQueryKey } from '../../lanzamiento';
 import { CorreoActivo, CorreoVista, ESTADO_DOMINIO_LABEL, ESTADO_DOMINIO_TONO, mensajeErrorCorreo, ServiciosDeCuenta, usoDe } from '../../cuenta';
 import { safeHref } from '../../utils';
 import { Button, EmptyState, ErrorState, Skeleton, StatusBadge } from '../ui';
@@ -38,7 +39,7 @@ export function CorreoTab({ workspaceId, isAdmin }: { workspaceId: string; isAdm
    * «Activar el correo» a una cuenta que quizá ya lo tiene.
    */
   const servicios = useQuery({
-    queryKey: ['ws-services', workspaceId],
+    queryKey: serviciosQueryKey(workspaceId),
     queryFn: () => api.get<ServiciosDeCuenta>(`/workspaces/${workspaceId}/services`),
     enabled: q.data?.enabled === false,
     staleTime: 30_000,
@@ -46,7 +47,7 @@ export function CorreoTab({ workspaceId, isAdmin }: { workspaceId: string; isAdm
   const refrescar = () => {
     queryClient.invalidateQueries({ queryKey: ['ws-mail', workspaceId] });
     queryClient.invalidateQueries({ queryKey: ['ws-mail-activity', workspaceId] });
-    queryClient.invalidateQueries({ queryKey: ['ws-services', workspaceId] });
+    queryClient.invalidateQueries({ queryKey: serviciosQueryKey(workspaceId) });
     queryClient.invalidateQueries({ queryKey: ['ws-timeline', workspaceId] });
   };
 

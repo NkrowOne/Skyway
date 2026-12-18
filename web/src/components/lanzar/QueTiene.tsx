@@ -5,7 +5,7 @@ import { api } from '../../api';
 import { ErrorState, Skeleton, StatusBadge } from '../ui';
 import { MiniMeter } from '../QuotaMeter';
 import { QUOTE_STATUS_LABEL, QuoteStatus, dinero, numero } from '../../negocio';
-import { WorkspaceServices, fmtCapacidad } from '../../lanzamiento';
+import { WorkspaceServices, fmtCapacidad, serviciosQueryKey } from '../../lanzamiento';
 import { cx } from '../../utils';
 
 /*
@@ -13,13 +13,9 @@ import { cx } from '../../utils';
  * IA y presupuestos abiertos (`GET /api/workspaces/:id/services`).
  *
  * Autónomo a propósito: recibe solo el id de la cuenta y hace su propia
- * consulta, porque lo usan «Lanzar cliente» y la ficha de la cuenta. La clave
- * de la consulta es la misma en los dos sitios para que compartan caché.
+ * consulta. La clave (`serviciosQueryKey`) es la misma que usa la ficha de la
+ * cuenta, para que compartan caché.
  */
-
-export function serviciosQueryKey(workspaceId: string) {
-  return ['workspace-services', workspaceId] as const;
-}
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 

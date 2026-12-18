@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { Boxes, Clock, FileText, Mail, Sparkles } from 'lucide-react';
 import { api } from '../../api';
 import { importeCuota, ServiciosDeCuenta, usoDe } from '../../cuenta';
+import { serviciosQueryKey } from '../../lanzamiento';
 import { QUOTE_STATUS_LABEL, QuoteStatus } from '../../negocio';
 import { cx, fmtMb, fmtMoney } from '../../utils';
 import { ErrorState, Section, Skeleton, StatusBadge } from '../ui';
@@ -41,7 +42,9 @@ function Linea({ label, valor, aviso }: { label: string; valor: ReactNode; aviso
 /**
  * «Servicios contratados»: plan y recursos, cuotas recurrentes, correo, IA y
  * presupuestos abiertos de una cuenta, con `GET /api/workspaces/:id/services`.
- * Autónoma (recibe solo el id) para usarla también al lanzar un cliente.
+ * Autónoma: recibe solo el id. Comparte la clave de la consulta con «Qué
+ * tiene» de «Lanzar cliente» (`serviciosQueryKey`), que enseña lo mismo a quien
+ * prepara un presupuesto.
  *
  * - `sinRecursos`: oculta el bloque de recursos donde ya hay medidores de cuota.
  * - `onOpenTab`: dentro de la ficha, los bloques llevan a su pestaña.
@@ -58,7 +61,7 @@ export function ServiciosCuenta({
   onOpenTab?: (tab: string) => void;
 }) {
   const q = useQuery({
-    queryKey: ['ws-services', workspaceId],
+    queryKey: serviciosQueryKey(workspaceId),
     queryFn: () => api.get<ServiciosDeCuenta>(`/workspaces/${workspaceId}/services`),
     staleTime: 30_000,
   });

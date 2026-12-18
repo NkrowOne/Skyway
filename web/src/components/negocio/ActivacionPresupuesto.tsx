@@ -5,7 +5,7 @@ import { api } from '../../api';
 import { useLatched } from '../../hooks';
 import { Button, ConfirmModal, ErrorState, Skeleton, StatusBadge, useToast } from '../ui';
 import { QuoteAdmin, fechaHora } from '../../negocio';
-import { JOB_ESTADO_LABEL, JOB_ESTADO_TONE, LaunchOptions, ProvisionJob, traducirPlanCorreo } from '../../lanzamiento';
+import { JOB_ESTADO_LABEL, JOB_ESTADO_TONE, LaunchOptions, ProvisionJob, serviciosQueryKey, traducirPlanCorreo } from '../../lanzamiento';
 
 /*
  * «Qué se activará» de un presupuesto: antes de iniciarse, lo que harán las
@@ -40,7 +40,7 @@ export function ActivacionPresupuesto({ quote }: { quote: QuoteAdmin }) {
   const refrescar = () => {
     queryClient.invalidateQueries({ queryKey: jobsQueryKey(quote.id) });
     queryClient.invalidateQueries({ queryKey: ['quote', quote.id] });
-    if (quote.workspaceId) queryClient.invalidateQueries({ queryKey: ['workspace-services', quote.workspaceId] });
+    if (quote.workspaceId) queryClient.invalidateQueries({ queryKey: serviciosQueryKey(quote.workspaceId) });
   };
   const reintentar = useMutation({
     mutationFn: (id: string) => api.post<{ job: ProvisionJob }>(`/provision/jobs/${id}/retry`),

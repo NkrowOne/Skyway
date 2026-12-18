@@ -69,6 +69,15 @@ export interface WorkspaceServices {
   pendingJobs: number;
 }
 
+/**
+ * Clave de la consulta de `GET /api/workspaces/:id/services`. Una sola para
+ * «Lanzar cliente», la ficha de la cuenta y la ficha del presupuesto: así
+ * comparten caché y lo que invalida una pantalla se refresca en las otras.
+ */
+export function serviciosQueryKey(workspaceId: string) {
+  return ['workspace-services', workspaceId] as const;
+}
+
 export type ProvisionJobStatus = 'pending' | 'done' | 'failed' | 'cancelled';
 
 export interface ProvisionJob {
