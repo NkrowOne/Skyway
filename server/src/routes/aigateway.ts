@@ -65,7 +65,7 @@ import {
   workspaceBillingMode,
 } from '../aigateway';
 import { ANTHROPIC_LIST_DATE, ANTHROPIC_LIST_USD, loadAnthropicPrices } from '../anthropicprices';
-import { aiUsageSummary } from '../aiusage';
+import { aiUsageBreakdown, aiUsageSummary } from '../aiusage';
 import { getBillingProfile } from '../company';
 import { GEMINI_LIST_DATE, GEMINI_LIST_USD, getPricesConfig, getSyncState, setPricesConfig, syncAiModelPrices } from '../aiprices';
 import { WorkspaceApiKeyRow, WorkspaceRow } from '../types';
@@ -1170,7 +1170,19 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
       if (!assertWorkspaceAccess(req, reply, id)) return reply;
       const { from, to } = rango(req.query);
-      return aiUsageSummary(id, from, to);
+      const summary = aiUsageSummary(id, from, to);
+      const { byKey, byDay } = aiUsageBreakdown(id, from, to, summary.totals);
+      if (currentUser(req)?.role === 'admin') return { ...summary, byKey, byDay };
+      // El propietario solo ve el precio de venta: el coste del proveedor es del operador.
+      return {
+        from: summary.from,
+        to: summary.to,
+        currency: summary.currency,
+        totals: { requests: summary.totals.requests, saleCents: summary.totals.saleCents },
+        byModel: summary.byModel.map(({ costCents: _c, ...m }) => m),
+        byKey: byKey.map(({ costCents: _c, ...k }) => k),
+        byDay: byDay.map(({ costCents: _c, ...d }) => d),
+      };
     });
     mgmt.get('/api/ai/usage', { preHandler: requireAdmin }, async (req) => {
       const { from, to } = rango(req.query);
