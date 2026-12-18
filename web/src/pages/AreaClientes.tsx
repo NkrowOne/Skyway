@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { AlertTriangle, CheckCircle2, Circle, FileText, KeyRound, Mail, Plus, Send, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import { Button, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, Modal, PageHeader, Segmented, Skeleton, StatusBadge, Toggle, useFlash, useToast } from '../components/ui';
-import { PortalKey, PortalSettings, QuoteSettings, fecha } from '../negocio';
+import { PortalKey, PortalSelfService, PortalSettings, QuoteSettings, fecha } from '../negocio';
 import { BillingProfileResponse, MailwayConfigView } from '../types';
 import { cx, timeAgo } from '../utils';
 
@@ -31,6 +31,7 @@ export default function AreaClientesPage() {
       <div className="flex flex-col gap-5">
         <Comprobacion perfil={perfil.data} portal={portal.data} claves={claves.data?.keys} mailway={mailway.data} cargando={perfil.isLoading || portal.isLoading || claves.isLoading} />
         <AjustesPortal q={portal} />
+        <Autoservicio q={portal} />
         <Claves q={claves} />
         <AjustesPresupuestos />
         <CorreoPrueba smtp={perfil.data?.smtp.configured ?? null} />
@@ -261,6 +262,56 @@ function AjustesPortal({ q }: { q: UseQueryResult<PortalSettings> }) {
   );
 }
 
+// ---------- Autoservicio del cliente ----------
+
+const AUTOSERVICIO: { key: keyof PortalSelfService; titulo: string; texto: string }[] = [
+  { key: 'ai', titulo: 'IA', texto: 'Crear y revocar sus claves de IA.' },
+  { key: 'mail', titulo: 'Correo', texto: 'Crear buzones y alias, cambiar contraseñas, suspender y eliminar buzones, dentro de su plan.' },
+  { key: 'team', titulo: 'Equipo', texto: 'Añadir y quitar personas de su cuenta y enviarles el enlace de contraseña.' },
+];
+
+function Autoservicio({ q }: { q: UseQueryResult<PortalSettings> }) {
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const guardar = useMutation({
+    mutationFn: (patch: Partial<PortalSelfService>) => api.put<PortalSettings>('/portal-admin/settings', { selfService: patch }),
+    onSuccess: (r) => {
+      if (r && typeof r === 'object' && 'publicUrl' in r) queryClient.setQueryData(['portal-settings'], r);
+      queryClient.invalidateQueries({ queryKey: ['portal-settings'] });
+      toast('Autoservicio actualizado', 'ok');
+    },
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
+  const actual = q.data?.selfService;
+  return (
+    <section id="autoservicio" className="card scroll-mt-20">
+      <div className="border-b border-line px-4 py-3">
+        <h2 className="text-base font-semibold">Lo que el cliente puede hacer por su cuenta</h2>
+        <p className="mt-0.5 text-xs text-subtle">Cada cambio se guarda al momento. Si lo desactivas, el cliente lo sigue viendo, pero solo lo gestionas tú.</p>
+      </div>
+      {q.isError ? (
+        <ErrorState compact title="No se han podido cargar los ajustes" error={q.error} onRetry={() => q.refetch()} retrying={q.isFetching} />
+      ) : !actual ? (
+        <div className="p-4" aria-busy>
+          <Skeleton className="h-24 w-full" />
+        </div>
+      ) : (
+        <div className="flex flex-col divide-y divide-line">
+          {AUTOSERVICIO.map((o) => (
+            <label key={o.key} className="flex items-start justify-between gap-3 px-4 py-3">
+              <span className="min-w-0">
+                <span className="block text-sm">{o.titulo}</span>
+                <span className="block text-xs text-subtle">{o.texto}</span>
+              </span>
+              <Toggle checked={actual[o.key]} disabled={guardar.isPending} onChange={(v) => guardar.mutate({ [o.key]: v })} label={`${o.titulo}: ${o.texto}`} />
+            </label>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
 // ---------- Claves skp_ ----------
 
 function Claves({ q }: { q: UseQueryResult<{ keys: PortalKey[] }> }) {
@@ -412,9 +463,15 @@ interface PresDraft {
   onAccept: QuoteSettings['onAccept'];
   reminderDays: string;
   notifyEmail: string;
+  autoQuoteUpgrades: boolean;
 }
 
-const aDraft = (s: QuoteSettings): PresDraft => ({ ...s, validDays: String(s.validDays), reminderDays: String(s.reminderDays) });
+const aDraft = (s: QuoteSettings): PresDraft => ({
+  ...s,
+  validDays: String(s.validDays),
+  reminderDays: String(s.reminderDays),
+  autoQuoteUpgrades: s.autoQuoteUpgrades === true,
+});
 
 function AjustesPresupuestos() {
   const toast = useToast();
@@ -445,6 +502,7 @@ function AjustesPresupuestos() {
         defaultTerms: d!.defaultTerms,
         onAccept: d!.onAccept,
         notifyEmail: d!.notifyEmail.trim(),
+        autoQuoteUpgrades: d!.autoQuoteUpgrades,
       }),
     onSuccess: (r) => {
       if (r && typeof r === 'object' && 'validDays' in r) queryClient.setQueryData(['quote-settings'], r);
@@ -493,6 +551,15 @@ function AjustesPresupuestos() {
               className="max-w-full overflow-x-auto"
             />
           </Field>
+          <label className="flex items-start justify-between gap-3 rounded-lg border border-line px-3 py-2.5">
+            <span className="min-w-0">
+              <span className="block text-sm">Preparar el presupuesto solo cuando el cliente pide una ampliación</span>
+              <span className="block text-xs text-subtle">
+                Con este ajuste, el cliente recibe al momento un presupuesto con los precios del catálogo y no se activa nada hasta que lo acepta. Sin él, la petición llega a «Solicitudes» y la gestionas tú.
+              </span>
+            </span>
+            <Toggle checked={d.autoQuoteUpgrades} onChange={(v) => set({ autoQuoteUpgrades: v })} label="Preparar el presupuesto solo cuando el cliente pide una ampliación" />
+          </label>
           <Field label="Introducción por defecto">
             <textarea className="input min-h-20" value={d.defaultIntro} onChange={(e) => set({ defaultIntro: e.target.value })} />
           </Field>

@@ -154,6 +154,8 @@ export interface QuoteSettings {
   onAccept: 'draft' | 'issue' | 'none';
   reminderDays: number;
   notifyEmail: string;
+  /** Prepara al momento el presupuesto de las ampliaciones que pide el cliente. */
+  autoQuoteUpgrades?: boolean;
 }
 
 // ---------- Solicitudes ----------
@@ -228,6 +230,14 @@ export interface PortalSettings {
   skywayUrl?: string;
   /** La dirección la fija el dominio del servidor (SKYWAY_DOMAIN): no se edita. */
   skywayUrlFromEnv?: boolean;
+  /** Qué gestiona el propio cliente desde su área. */
+  selfService?: PortalSelfService;
+}
+
+export interface PortalSelfService {
+  ai: boolean;
+  mail: boolean;
+  team: boolean;
 }
 
 export interface PortalKey {

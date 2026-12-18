@@ -180,7 +180,9 @@ export default function CorreoSaliente() {
 
           {a.transport === 'smtp' && !a.smtpConfigured && (
             <p className="text-xs leading-5 text-sub">
-              El SMTP del servidor no está configurado. Define las variables SMTP del servidor o cambia a Mailway.
+              El SMTP no está configurado. Complétalo en{' '}
+              <Link to="/accounting" className="font-medium text-acc-soft underline-offset-2 hover:underline">Contabilidad → «Correo saliente»</Link>{' '}
+              o cambia a Mailway.
             </p>
           )}
 
@@ -190,7 +192,7 @@ export default function CorreoSaliente() {
               <p className="mt-0.5 text-xs leading-5 text-subtle">
                 {a.smtpConfigured
                   ? 'Evita perder un presupuesto o una factura cuando Mailway no responde.'
-                  : 'Disponible cuando el servidor tiene un SMTP configurado.'}
+                  : 'Disponible cuando haya un SMTP configurado en Contabilidad → «Correo saliente».'}
               </p>
             </div>
             <Toggle

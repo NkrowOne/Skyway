@@ -587,4 +587,103 @@ export const FAQ: FaqEntry[] = [
       'Los secretos de las pilas (Supabase, etc.) los genera Skyway y se almacenan en el servicio principal de la pila.',
     keywords: ['secreto', 'secretos', 'seguro', 'seguridad', 'contraseña', 'api key', 'clave', 'exponer', 'filtrar', 'logs', 'build args', 'puerto publico'],
   },
+
+  // ---------- clientes, correo y red (administración) ----------
+  {
+    id: 'lanzar-cliente',
+    category: 'cuenta-y-facturacion',
+    question: '¿Cómo doy de alta un cliente nuevo con sus servicios?',
+    answer:
+      'Accede a **Lanzar cliente** (`/launch`). Elige un cliente existente o escribe los datos de uno nuevo, añade los productos del catálogo que contrata y elige qué hacer con el presupuesto: **guardarlo como borrador**, **enviarlo** por correo al cliente o **activarlo** tú mismo si el cliente ya ha aceptado (por ejemplo, de palabra).\n\n' +
+      'Si lo envías, nada se activa hasta que el cliente acepta el presupuesto. Al aceptarlo, cada producto activa en su cuenta lo que tenga configurado en **Al contratarlo** (ver la pregunta sobre el catálogo). Si el cliente es nuevo, su cuenta se crea con el alta.\n\n' +
+      'El presupuesto lleva el correo de la cuenta como destinatario: si falta, el envío se rechaza y puedes dejarlo como borrador o copiar el enlace.',
+    keywords: ['lanzar cliente', 'alta cliente', 'nuevo cliente', 'crear cliente', 'dar de alta', 'launch', 'presupuesto', 'contratar', 'onboarding'],
+    links: [{ label: 'Lanzar cliente', to: '/launch' }],
+  },
+  {
+    id: 'catalogo-al-contratarlo',
+    category: 'cuenta-y-facturacion',
+    question: '¿Qué activa cada producto del catálogo cuando el cliente lo contrata?',
+    answer:
+      'Cada producto del **Catálogo** puede llevar una acción en **Al contratarlo**, que se ejecuta cuando el cliente acepta el presupuesto y se inicia el servicio:\n\n' +
+      '- **Plan de alojamiento**: pasa la cuenta al plan elegido.\n' +
+      '- **Recursos**: suma CPU, memoria, disco, proyectos, servicios o miembros a la cuota de la cuenta.\n' +
+      '- **Correo**: activa o amplía el correo de la cuenta en Mailway, con el plan de correo elegido.\n' +
+      '- **IA**: fija el presupuesto mensual de IA de la cuenta.\n' +
+      '- **Nada**: solo factura (una web a medida, por ejemplo).\n\n' +
+      'Los cambios locales (plan, recursos, IA) se aplican al momento. El de correo habla con Mailway y se reintenta solo si falla; si se agota, queda marcado como fallido y puedes reintentarlo o cancelarlo desde la ficha de la cuenta.',
+    keywords: ['catalogo', 'al contratarlo', 'producto', 'activar', 'aprovisionar', 'aprovisionamiento', 'plan de alojamiento', 'recursos', 'correo', 'ia', 'provision', 'trabajo fallido'],
+    links: [{ label: 'Catálogo', to: '/catalog' }],
+  },
+  {
+    id: 'ampliar-cliente-existente',
+    category: 'cuenta-y-facturacion',
+    question: '¿Cómo amplío los servicios de un cliente que ya existe?',
+    answer:
+      'Accede a **Lanzar cliente**, elige la cuenta existente y añade solo lo que se amplía (más recursos, más buzones, presupuesto de IA…). Se genera un presupuesto de **ampliación** con los precios del catálogo.\n\n' +
+      'La cuenta no cambia hasta que el cliente acepta. Si lo pide él desde el Área de clientes, la petición llega a **Solicitudes** o, con el ajuste «Preparar el presupuesto solo cuando el cliente pide una ampliación» de **Área de clientes**, recibe al momento el presupuesto.',
+    keywords: ['ampliar', 'ampliacion', 'upgrade', 'mas recursos', 'mas buzones', 'cliente existente', 'subir plan', 'solicitudes'],
+    links: [
+      { label: 'Lanzar cliente', to: '/launch' },
+      { label: 'Área de clientes', to: '/client-area' },
+    ],
+  },
+  {
+    id: 'correo-a-clientes-mailway',
+    category: 'cuenta-y-facturacion',
+    question: '¿Cómo envía Skyway el correo a los clientes (presupuestos, enlaces, avisos)?',
+    answer:
+      'En **Ajustes → Correo a clientes** eliges la vía: **Mailway (recomendado)** o un servidor **SMTP**. Para Mailway, conéctalo en dos pasos: elige el cliente de Mailway y, después, el buzón remitente.\n\n' +
+      'Con el interruptor «Si Mailway falla, enviar por SMTP» el correo sale por SMTP cuando Mailway no responde. **Enviar correo de prueba** comprueba la vía y **Últimos envíos** lista cada correo con su estado y el error, si lo hubo.\n\n' +
+      'Si Mailway no está conectado en Skyway, esa sección te lo indica y enlaza a su ajuste.',
+    keywords: ['correo a clientes', 'mailway', 'smtp', 'remitente', 'enviar correo', 'correo de prueba', 'no se envia', 'no llega', 'ultimos envios', 'presupuesto no llega'],
+    links: [{ label: 'Correo a clientes', to: '/settings#correo' }],
+  },
+  {
+    id: 'autoservicio-area-clientes',
+    category: 'cuenta-y-facturacion',
+    question: '¿Qué puede hacer el cliente por su cuenta en el Área de clientes?',
+    answer:
+      'En **Área de clientes → Lo que el cliente puede hacer por su cuenta** activas o desactivas tres bloques, y el cambio se guarda al momento:\n\n' +
+      '- **IA**: crear y revocar sus claves de IA.\n' +
+      '- **Correo**: crear buzones y alias, cambiar contraseñas, suspender y eliminar buzones, dentro de su plan.\n' +
+      '- **Equipo**: añadir y quitar personas de su cuenta y enviarles el enlace de contraseña.\n\n' +
+      'Si desactivas uno, el cliente lo sigue viendo pero no puede cambiarlo: lo gestionas tú desde su ficha.',
+    keywords: ['autoservicio', 'area de clientes', 'portal', 'cliente gestiona', 'permisos del cliente', 'buzones', 'claves de ia', 'equipo', 'desactivar'],
+    links: [{ label: 'Área de clientes', to: '/client-area' }],
+  },
+  {
+    id: 'enlace-crear-contrasena',
+    category: 'seguridad',
+    question: '¿Cómo creo o cambio la contraseña de un usuario con un enlace por correo?',
+    answer:
+      'En **Usuarios**, pulsa **Enviar enlace para crear contraseña** en el usuario. Recibe un correo con un enlace a `/crear-contrasena` donde elige su contraseña.\n\n' +
+      'El enlace vale **una sola vez** y caduca (2 horas para restablecer, 72 horas para una invitación). Al usarlo se cierran sus sesiones y se revocan sus tokens y llaves de acceso. Pedir uno nuevo anula el anterior.\n\n' +
+      'No se envía a administradores de la plataforma. Si el correo no está configurado, el aviso lo indica y no se genera ningún enlace; configúralo en **Ajustes → Correo a clientes**. También hace falta la dirección pública del panel.',
+    keywords: ['enlace contraseña', 'crear contraseña', 'restablecer contraseña', 'olvide contraseña', 'invitar usuario', 'enlace caducado', 'enlace no valido', 'reset', 'password'],
+    links: [
+      { label: 'Usuarios', to: '/users' },
+      { label: 'Correo a clientes', to: '/settings#correo' },
+    ],
+  },
+  {
+    id: 'red-de-servidores',
+    category: 'primeros-pasos',
+    question: '¿Qué es la red de servidores?',
+    answer:
+      'En **Red de servidores** (`/network`) registras los servidores de Skyway y de Mailway que forman parte de tu plataforma. Hoy todo vive en este servidor; al añadir otros, aquí ves su estado (correcto, caído o sin comprobar), la última comprobación, la versión y cuántas cuentas aloja cada uno.\n\n' +
+      'Cada cuenta indica en qué servidor vive. Mover una cuenta de un servidor a otro sigue siendo un trabajo manual. El token de un servidor se guarda cifrado y no se vuelve a mostrar, y no se puede eliminar un servidor que aloja cuentas.',
+    keywords: ['red', 'servidores', 'nodos', 'multiservidor', 'varios servidores', 'estado del servidor', 'caido', 'region', 'mover cuenta'],
+    links: [{ label: 'Red de servidores', to: '/network' }],
+  },
+  {
+    id: 'actividad-de-la-cuenta',
+    category: 'cuenta-y-facturacion',
+    question: '¿Dónde veo todo lo que ha pasado en la cuenta de un cliente?',
+    answer:
+      'En la ficha de la cuenta, la **Actividad** reúne en una línea de tiempo, por días, los presupuestos, facturas, cambios de correo, uso de IA, servicios, equipo y solicitudes. Puedes filtrarla por categoría y cargar más eventos anteriores.\n\n' +
+      'La administración ve también lo interno; el propietario de la cuenta solo ve lo que es para el cliente.',
+    keywords: ['actividad', 'historial', 'linea de tiempo', 'timeline', 'registro de la cuenta', 'que ha pasado', 'seguimiento del cliente', 'eventos'],
+    links: [{ label: 'Cuentas y clientes', to: '/workspaces' }],
+  },
 ];
