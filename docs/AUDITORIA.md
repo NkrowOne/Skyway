@@ -59,10 +59,12 @@ La corrección 27 se comprobó además con un Docker y un Traefik reales
 proyecto A abre los puertos del de B, `http://skyway:4000` y
 `mailway-mail:8080`; después no abre ninguno (ni por nombre ni por IP, en
 ninguna de sus redes) y Traefik sigue sirviendo los dos dominios, el webmail de
-Mailway y el panel. Última ejecución: 94 de 94 comprobaciones; con 10
-peticiones por segundo a cada dominio durante todos los cambios de red, 7143
-peticiones, 1 perdida y 13 servidas con retraso (2 o 4 s), todas en el relevo
-de una copia por otra (§4).
+Mailway y el panel. Última ejecución: 102 de 102 comprobaciones; con 10
+peticiones por segundo a cada dominio durante todos los cambios de red y todos
+los relevos, 9698 peticiones, ninguna perdida y ninguna de más de 1 s; con 50
+por segundo, 50 588, ninguna perdida y ninguna de más de 1 s. El relevo de una
+copia por otra ya no pierde ni retrasa peticiones: Traefik deja de mandárselas
+a la copia antes de que se pare (la ruta temporal de `relevotraefik.ts`).
 
 ---
 
@@ -426,16 +428,6 @@ Estos no son defectos, sino consecuencias del propósito de la herramienta
 
 ## 4. Recomendaciones (endurecimiento futuro, sin urgencia)
 
-- **Relevo sin corte detrás de Traefik** (fiabilidad, no seguridad): al retirar
-  la copia anterior de un servicio queda un hueco de unos 200 ms entre que
-  Docker le quita la red y Traefik deja de enviarle peticiones. Las que salen
-  hacia ella en ese hueco esperan 2 s y se reintentan: a 10 peticiones por
-  segundo es una o dos por relevo, servidas en 2 o 4 s; con más tráfico alguna
-  agota sus tres intentos (504). Antes eran más y se quedaban colgadas 30 s
-  (`RELEVO_TRAEFIK_MS` y `dialTimeout`, FUNCIONALIDAD §2). Cerrarlo del todo
-  pide que Traefik deje de enviar a la copia **antes** de pararla, y con
-  etiquetas de Docker no hay forma: habría que publicar durante el relevo un
-  router temporal en el proveedor HTTP que apunte solo a la copia nueva.
 - **Servicios de repositorio anteriores a la corrección 21**: se marcaron todos
   como fijados por un administrador. Conviene revisar los de las cuentas de
   cliente: la marca solo la quita un cambio de repositorio hecho por quien no
@@ -519,8 +511,9 @@ ejecuta la CI: necesita el demonio de Docker y las imágenes `traefik:v3.7.22`,
 arrancar si los encuentra: no es para un servidor en producción).
 
 ```bash
-node scripts/prueba-real-redes.mjs            # unos 12 min; retira todo lo que crea
+node scripts/prueba-real-redes.mjs            # unos 14 min; retira todo lo que crea
 CONSERVAR=1 node scripts/prueba-real-redes.mjs  # deja los contenedores para mirarlos
+PETICIONES_POR_SEGUNDO=50 node scripts/prueba-real-redes.mjs  # los relevos, con cinco veces más tráfico
 ```
 
 Arranca un Skyway propio (datos temporales), el contenedor `skyway`, Traefik
@@ -532,4 +525,6 @@ puerto de B, del panel ni de Mailway y Traefik llega a todos; los servicios
 compartidos, la base de datos del proyecto, el webmail y el panel de Mailway;
 las subredes; los proyectos de plataforma; un servicio detenido; que repetir no
 hace nada; Traefik recreado con el panel en marcha y parado; la vuelta atrás y
-otra vez adelante; y el borrado de un proyecto.
+otra vez adelante; el borrado de un proyecto; y el relevo sin corte con dos
+réplicas, con una réplica que sobra y con un cambio de dominios. Falla si en
+algún relevo se pierde una petición o tarda más de 1 s.

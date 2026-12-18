@@ -18,6 +18,8 @@
  *   SKYWAY_DIR    raíz del repositorio de Skyway que se prueba (por defecto, la de este script).
  *   PORT_PRUEBA   puerto del Skyway de la prueba (4999); el Mailway simulado usa el siguiente.
  *   CONSERVAR=1   no limpia al terminar (para mirar a mano lo que ha quedado).
+ *   PETICIONES_POR_SEGUNDO   tráfico a cada dominio durante los relevos (10; con 50 se
+ *                 comprueba que tampoco se pierde ni se retrasa ninguna con más carga).
  *
  * Qué monta:
  *  - Un Skyway propio (`npx tsx src/index.ts`, DATA_DIR temporal) que escucha en
@@ -33,13 +35,17 @@
  *    cliente B y el de plataforma con el panel de Mailway.
  *
  * Qué comprueba, por este orden: el agujero con la red compartida; que activar
- * el aislamiento no toca nada; el paso a las redes de borde sin perder una
- * petición; que A no abre ningún puerto de B, del panel ni de Mailway y que
+ * el aislamiento no toca nada; el paso a las redes de borde sin perder ni
+ * retrasar una petición (ni ahí ni en ningún otro relevo de la prueba: es
+ * también la prueba real del relevo sin corte, `server/src/relevotraefik.ts`);
+ * que A no abre ningún puerto de B, del panel ni de Mailway y que
  * Traefik llega a todos; redes compartidas, base de datos, webmail, rutas de
  * Mailway y panel; proyectos de plataforma; un servicio detenido; Traefik
  * recreado (con el panel y sin él, con el paso de `skyway update`); que
- * repetir no hace nada; la vuelta atrás y de nuevo adelante; y el borrado de
- * un proyecto. Al acabar (también si falla) elimina todo lo que ha creado.
+ * repetir no hace nada; la vuelta atrás y de nuevo adelante; el borrado de
+ * un proyecto; y el relevo sin corte con réplicas, con una réplica que sobra y
+ * con un cambio de dominios. Al acabar (también si falla) elimina todo lo que
+ * ha creado.
  */
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -58,6 +64,8 @@ const IMAGEN = 'busybox:stable';
 const IMAGEN_TRAEFIK = 'traefik:v3.7.22';
 const IMAGEN_REDIS = 'redis:7-alpine';
 const EDGE = 'skyway-edge';
+/** Peticiones por segundo a cada dominio mientras dura un relevo. */
+const PETICIONES_POR_SEGUNDO = Math.min(Math.max(Number(process.env.PETICIONES_POR_SEGUNDO) || 10, 1), 200);
 const TRAEFIK = 'skyway-traefik';
 const PANEL = 'skyway';
 const MOTOR = 'mailway-mail';
@@ -309,13 +317,14 @@ function porTraefik(host, ruta = '/') {
 const sirve = (host, ruta = '/', plazo = 30_000, paso = 200) => esperar(async () => (await porTraefik(host, ruta)).s === 200, plazo, paso);
 
 /**
- * Peticiones continuas por Traefik, cada 100 ms a cada dominio, en un proceso
- * aparte (este usa llamadas bloqueantes a `docker`): si un cambio de red deja
- * un dominio sin servicio aunque sea un instante, aquí se ve.
+ * Peticiones continuas por Traefik a cada dominio (10 por segundo, o las de
+ * `PETICIONES_POR_SEGUNDO`), en un proceso aparte (este usa llamadas
+ * bloqueantes a `docker`): si un cambio de red deja un dominio sin servicio
+ * aunque sea un instante, aquí se ve.
  */
 const SONDEO = `
 const http = require('http');
-const [ip, ...destinos] = process.argv.slice(1);
+const [ip, cadaMs, ...destinos] = process.argv.slice(1);
 function pedir(destino) {
   const [host, ruta] = destino.split('|');
   const t = Date.now();
@@ -328,7 +337,7 @@ function pedir(destino) {
   req.on('error', (e) => fin(0, e.message));
   req.end();
 }
-setInterval(() => destinos.forEach(pedir), 100);
+setInterval(() => destinos.forEach(pedir), Number(cadaMs));
 `;
 
 /** Peticiones que tardan más que esto cuentan como lentas: nadie las pierde, pero se notan. */
@@ -336,7 +345,9 @@ const LENTA_MS = 1000;
 
 function arrancarSondeo(destinos) {
   const lineas = [];
-  const proc = spawn(process.execPath, ['-e', SONDEO, ipTraefik(), ...destinos], { stdio: ['ignore', 'pipe', 'ignore'] });
+  const proc = spawn(process.execPath, ['-e', SONDEO, ipTraefik(), String(Math.round(1000 / PETICIONES_POR_SEGUNDO)), ...destinos], {
+    stdio: ['ignore', 'pipe', 'ignore'],
+  });
   let resto = '';
   proc.stdout.on('data', (b) => {
     resto += b.toString();
@@ -391,18 +402,15 @@ function resumenSondeo(porHost) {
 }
 
 /**
- * Lo que un relevo puede costar. Skyway espera a que Traefik quede libre antes
- * de retirar la copia anterior, pero entre que esa copia se queda sin red y
- * Traefik la quita pasan unos 200 ms: la petición que sale hacia ella en ese
- * instante agota el `dialTimeout` (2 s) y se reintenta. A 10 peticiones por
- * segundo es una por relevo, servida en 2 o 4 s; si coinciden dos, una puede
- * agotar sus tres intentos (504 a los 6 s). Más de dos afectadas por dominio, o
- * una de más de 7 s, ya no es ese instante: es que el relevo vuelve a dejar
- * peticiones colgadas (sin la espera eran de cuatro a nueve, y hasta 30 s).
+ * Lo que un relevo puede costar: nada. Antes de parar una copia, Skyway publica
+ * en el proveedor HTTP una ruta temporal hacia las que se quedan y espera a que
+ * Traefik la aplique (`server/src/relevotraefik.ts`): la copia que se va ya no
+ * recibe peticiones cuando se queda sin red. Una sola petición fallida, o de
+ * más de 1 s, es que alguna ha vuelto a salir hacia una copia muerta (agota el
+ * `dialTimeout` de 2 s y se reintenta): sin la ruta temporal eran una o dos por
+ * relevo a 10 peticiones por segundo, y de cuatro a siete a 50.
  */
-const TOPE_AFECTADAS = 2;
-const TOPE_MS = 7000;
-const relevoLimpio = (porHost) => Object.values(porHost).every((r) => r.total > 5 && r.fallos + r.lentas <= TOPE_AFECTADAS && r.fallos <= 1 && r.maxMs < TOPE_MS);
+const relevoLimpio = (porHost) => Object.values(porHost).every((r) => r.total > 5 && r.fallos === 0 && r.lentas === 0);
 /** Dominios a los que no se les toca nada: ni una petición fallida ni lenta. */
 const intactos = (porHost, hosts) => hosts.every((h) => porHost[h] && porHost[h].total > 5 && porHost[h].fallos === 0 && porHost[h].lentas === 0);
 
@@ -609,7 +617,7 @@ async function principal() {
   await dormir(1000);
   for (const s of [webA, webB]) await desplegar(s.id);
   const referencia = anotarTrafico(await sondeo.parar());
-  nota(`referencia, un despliegue normal de A y de B con tráfico: ${resumenSondeo(referencia)}`);
+  ok('un despliegue normal de A y de B con tráfico no pierde ni retrasa ninguna petición', relevoLimpio(referencia), resumenSondeo(referencia));
   explicar(referencia);
   cA = copias(webA.id)[0];
   cB = copias(webB.id)[0];
@@ -651,7 +659,7 @@ async function principal() {
   ok('aislar: los tres despliegues terminan bien', hecho.estado.migracion.resultados.length === 3 && hecho.estado.migracion.resultados.every((r) => r.estado === 'ok'));
   ok('aislar: no queda ningún servicio en marcha pendiente', hecho.estado.pendientes === 0);
   explicar(trafico);
-  ok('aislar: el relevo no deja peticiones colgadas (como mucho dos afectadas por dominio, ninguna de más de 7 s)', relevoLimpio(trafico), resumenSondeo(trafico));
+  ok('aislar: el relevo no pierde ni retrasa ninguna petición (ninguna de más de 1 s)', relevoLimpio(trafico), resumenSondeo(trafico));
   ok(
     'aislar: lo que no cambia de red (el panel de Mailway, el webmail y el panel) no pierde ni retrasa una petición',
     intactos(trafico, ['correo.prueba.test', 'webmail.prueba.test', 'panel.prueba.test']),
@@ -756,7 +764,7 @@ async function principal() {
   trafico = anotarTrafico(await sondeo.parar());
   cB = copias(webB.id)[0];
   explicar(trafico);
-  ok('desmarcado y aplicado: B vuelve a estar aislado, sin peticiones colgadas', hecho.total === 1 && !redesDe(cB)[EDGE] && !abre(cB, MOTOR, 8080) && relevoLimpio(trafico), resumenSondeo(trafico));
+  ok('desmarcado y aplicado: B vuelve a estar aislado, sin perder ni retrasar ninguna petición', hecho.total === 1 && !redesDe(cB)[EDGE] && !abre(cB, MOTOR, 8080) && relevoLimpio(trafico), resumenSondeo(trafico));
 
   // ------------------------------------------------------------ detenido
   titulo('8. Un servicio detenido cambia de red cuando se le toca');
@@ -817,7 +825,7 @@ async function principal() {
   nota(`tráfico durante la vuelta: ${resumenSondeo(trafico)}`);
   explicar(trafico);
   ok('vuelta atrás: todos en la red compartida otra vez', hecho.total === 4 && hecho.estado.pendientes === 0 && !!redesDe(cA)[EDGE] && etiqueta(cA, 'traefik.docker.network') === EDGE && !redesDe(cA)[bordeA]);
-  ok('vuelta atrás: sin peticiones colgadas', relevoLimpio(trafico), resumenSondeo(trafico));
+  ok('vuelta atrás: sin perder ni retrasar ninguna petición', relevoLimpio(trafico), resumenSondeo(trafico));
   ok('vuelta atrás: es el estado anterior (A vuelve a abrir B)', abre(cA, cB, 9090));
   estado = (await api('PUT', '/system/red', { aislamiento: true }, { sesion: true })).json;
   sondeo = arrancarSondeo([...dominios, 'parado.prueba.test']);
@@ -828,7 +836,7 @@ async function principal() {
   cB = copias(webB.id)[0];
   nota(`tráfico al aislar de nuevo: ${resumenSondeo(trafico)}`);
   explicar(trafico);
-  ok('de nuevo adelante: aislados otra vez, sin peticiones colgadas', hecho.total === 4 && hecho.estado.pendientes === 0 && !redesDe(cA)[EDGE] && relevoLimpio(trafico), resumenSondeo(trafico));
+  ok('de nuevo adelante: aislados otra vez, sin perder ni retrasar ninguna petición', hecho.total === 4 && hecho.estado.pendientes === 0 && !redesDe(cA)[EDGE] && relevoLimpio(trafico), resumenSondeo(trafico));
   ok('de nuevo adelante: A no abre B ni el panel', Object.values(redesDe(cB)).every((ip) => !abre(cA, ip, 9090)) && !abre(cA, PANEL, 4000));
 
   // ------------------------------------------------------------ borrado y nombre reservado
@@ -839,6 +847,39 @@ async function principal() {
   ok('borrado: Traefik ya no está conectado a ella y sigue sirviendo a A', !redesDe(TRAEFIK)[bordeB] && (await porTraefik('a.prueba.test')).s === 200);
   const edge = await crearProyecto('edge');
   ok('un proyecto llamado «edge» no recibe el identificador «edge» (su red privada sería skyway-edge)', edge.slug !== 'edge', `identificador «${edge.slug}»`);
+  if (HASTA <= 12) return;
+
+  // ------------------------------------------------------------ relevo sin corte: réplicas y dominios
+  titulo('13. Relevo sin corte: réplicas, réplica sobrante y cambio de dominios, con tráfico');
+  /** Despliega con tráfico continuo a esos dominios y devuelve cómo ha ido. */
+  const conTrafico = async (serviceId, destinos) => {
+    const s = arrancarSondeo(destinos);
+    await dormir(1000);
+    const dep = await desplegar(serviceId);
+    const t = anotarTrafico(await s.parar());
+    nota(`tráfico: ${resumenSondeo(t)}`);
+    explicar(t);
+    return { dep, t };
+  };
+  await api('PATCH', `/services/${webA2.id}`, { config: { replicas: 2 } });
+  let paso = await conTrafico(webA2.id, ['a2.prueba.test', 'a.prueba.test']);
+  ok('de una réplica a dos: las dos en marcha, sin perder ni retrasar ninguna petición', paso.dep.status === 'success' && copias(webA2.id).length === 2 && relevoLimpio(paso.t), resumenSondeo(paso.t));
+  paso = await conTrafico(webA2.id, ['a2.prueba.test', 'a.prueba.test']);
+  ok('actualización rodante de dos réplicas: sin perder ni retrasar ninguna petición', paso.dep.status === 'success' && copias(webA2.id).length === 2 && relevoLimpio(paso.t), resumenSondeo(paso.t));
+  await api('PATCH', `/services/${webA2.id}`, { config: { replicas: 1 } });
+  paso = await conTrafico(webA2.id, ['a2.prueba.test', 'a.prueba.test']);
+  ok('de dos réplicas a una: la que sobra se retira sin perder ni retrasar ninguna petición', paso.dep.status === 'success' && copias(webA2.id).length === 1 && relevoLimpio(paso.t), resumenSondeo(paso.t));
+
+  // Con otro dominio, el router de las etiquetas cambia de nombre: durante el
+  // relevo conviven el de la copia anterior y el de la nueva.
+  await api('PATCH', `/services/${webA.id}`, { config: { domains: ['a.prueba.test', 'a-bis.prueba.test'] } });
+  paso = await conTrafico(webA.id, ['a.prueba.test', 'a2.prueba.test']);
+  ok('un dominio más: el que ya tenía no pierde ni retrasa ninguna petición', paso.dep.status === 'success' && relevoLimpio(paso.t), resumenSondeo(paso.t));
+  ok('un dominio más: el nuevo responde por Traefik', await sirve('a-bis.prueba.test'));
+  await api('PATCH', `/services/${webA.id}`, { config: { domains: ['a.prueba.test'] } });
+  paso = await conTrafico(webA.id, ['a.prueba.test', 'a2.prueba.test']);
+  ok('un dominio menos: el que se queda no pierde ni retrasa ninguna petición', paso.dep.status === 'success' && relevoLimpio(paso.t), resumenSondeo(paso.t));
+  ok('un dominio menos: el que se ha quitado deja de servirse', (await porTraefik('a-bis.prueba.test')).s === 404);
 }
 
 principal()
@@ -851,7 +892,8 @@ principal()
     await limpiar().catch((e) => console.log(`(limpieza) ${e.message}`));
     const fallos = resultados.filter((r) => !r.ok);
     console.log(
-      `\nTráfico durante los cambios: ${totalTrafico.total} peticiones, ${totalTrafico.fallos} perdidas y ${totalTrafico.lentas} de más de ${LENTA_MS / 1000} s (servidas).`,
+      `\nTráfico durante los cambios (${PETICIONES_POR_SEGUNDO} peticiones por segundo a cada dominio): ${totalTrafico.total} peticiones, ` +
+        `${totalTrafico.fallos} perdidas y ${totalTrafico.lentas} de más de ${LENTA_MS / 1000} s (servidas).`,
     );
     console.log(`\n${resultados.length - fallos.length}/${resultados.length} comprobaciones correctas.`);
     process.exit(fallos.length ? 1 : 0);

@@ -95,7 +95,12 @@ services:
       # de Mailway y nunca un dominio que ya sirva Skyway. Sin Mailway
       # configurado, Skyway responde una configuración vacía y no cambia nada.
       - --providers.http.endpoint=http://skyway:4000/api/traefik/mailway
-      - --providers.http.pollInterval=15s
+      # Cada 2 s: por aquí publica Skyway también la ruta temporal de cada
+      # relevo «sin corte», y la copia anterior no se para hasta que Traefik la
+      # ha leído. Con más intervalo todo funciona igual, pero cada relevo espera
+      # ese tiempo. Es una petición local; a Mailway, Skyway le sigue preguntando
+      # como antes (como mucho cada 13 s).
+      - --providers.http.pollInterval=2s
       # Holgura sobre los 5 s que Skyway espera a Mailway antes de servir la
       # última configuración buena.
       - --providers.http.pollTimeout=10s

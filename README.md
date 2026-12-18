@@ -180,7 +180,7 @@ server/src/
   tools/                  herramientas de terminal: contraseña, tokens de API, conexión con Mailway y avisos
 scripts/skyway            CLI: despliegues por la API y actualización del propio Skyway en el servidor
 scripts/prueba-real-bots.mjs  prueba real con Docker de una sola copia, parada limpia y restos de intercambios
-scripts/prueba-real-redes.mjs prueba real con Docker y Traefik del aislamiento de red entre proyectos
+scripts/prueba-real-redes.mjs prueba real con Docker y Traefik del aislamiento de red entre proyectos y del relevo sin corte
 web/src/
   pages/                  Dashboard, Proyecto, Monitor, Sitios, Estado público...
   components/             canvas de servicios, drawer con pestañas, gráficas
