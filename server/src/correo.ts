@@ -272,7 +272,7 @@ export function listMailLog(filter: { workspaceId?: string; status?: 'sent' | 'f
     `SELECT m.id, m.ts, m.workspace_id, w.name AS workspace_name, m.kind, m.to_addr, m.subject, m.transport, m.status, m.error
        FROM mail_log m LEFT JOIN workspaces w ON w.id = m.workspace_id
        ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
-       ORDER BY m.ts DESC, m.id DESC LIMIT ?`,
+       ORDER BY m.ts DESC, m.rowid DESC LIMIT ?`,
     ...params,
     limit,
   );

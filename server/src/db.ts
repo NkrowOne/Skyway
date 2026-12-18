@@ -1066,6 +1066,10 @@ export function initDb(): void {
   ensureMailSchema();
   // Registro de actividad por cuenta y servidores (bloque propio al final).
   ensureActividadSchema();
+  // Gestión del cliente: enlaces para crear o restablecer la contraseña (bloque propio al final).
+  ensureGestionClienteSchema();
+  // Aprovisionamiento de lo que se vende en el catálogo (bloque propio al final).
+  ensureProvisionSchema();
   marcarOrigenGitExistente();
 }
 
@@ -4341,6 +4345,8 @@ export function createProduct(row: Pick<ProductRow, 'name'> & Partial<ProductRow
 const PRODUCT_COLUMNS = new Set([
   'name', 'category', 'billing_model', 'price_cents', 'currency', 'interval', 'unit', 'unit_size', 'meter', 'tier_mode',
   'tax_rate', 'irpf_rate', 'tax_exempt', 'modules', 'description', 'active', 'archived',
+  // Aprovisionamiento: qué activa el producto al contratarse y si se ofrece en el Área de clientes.
+  'provision', 'portal_offer',
 ]);
 
 export function updateProduct(productId: string, fields: Record<string, unknown>): void {
@@ -5155,4 +5161,138 @@ function ensureActividadSchema(): void {
     `);
     setSetting('migrations:audit_workspace_v1', 'done');
   });
+}
+
+// ---------- gestión del cliente: enlaces de contraseña y desgloses de IA ----------
+
+/**
+ * Enlaces de un solo uso para crear (invitación) o restablecer la contraseña
+ * del panel. Solo se guarda el hash del token: quien lea la base de datos no
+ * puede usarlos. Se borran con el usuario.
+ */
+function ensureGestionClienteSchema(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS password_links (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      token_hash TEXT NOT NULL UNIQUE,
+      purpose TEXT NOT NULL CHECK (purpose IN ('invite','reset')),
+      created_by TEXT,
+      created_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL,
+      used_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_password_links_user ON password_links(user_id);
+    CREATE INDEX IF NOT EXISTS idx_password_links_expires ON password_links(expires_at);
+  `);
+}
+
+export interface PasswordLinkRow {
+  id: string;
+  user_id: string;
+  token_hash: string;
+  purpose: 'invite' | 'reset';
+  created_by: string | null;
+  created_at: number;
+  expires_at: number;
+  used_at: number | null;
+}
+
+/**
+ * Guarda un enlace nuevo y anula los pendientes del mismo usuario, en una
+ * transacción: solo vale el último que se ha enviado.
+ */
+export function insertPasswordLink(row: Omit<PasswordLinkRow, 'id' | 'used_at'>): PasswordLinkRow {
+  const full: PasswordLinkRow = { ...row, id: id('pwl'), used_at: null };
+  transaction(() => {
+    stmt('UPDATE password_links SET used_at = ? WHERE user_id = ? AND used_at IS NULL').run(row.created_at, row.user_id);
+    stmt(
+      `INSERT INTO password_links (id, user_id, token_hash, purpose, created_by, created_at, expires_at, used_at)
+       VALUES (@id, @user_id, @token_hash, @purpose, @created_by, @created_at, @expires_at, @used_at)`,
+    ).run(full);
+  });
+  return full;
+}
+
+/** Enlace vigente (sin usar y sin caducar) por el hash de su token. */
+export function getLivePasswordLinkByHash(tokenHash: string, ahora: number): PasswordLinkRow | undefined {
+  return stmt('SELECT * FROM password_links WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?').get(tokenHash, ahora) as
+    | PasswordLinkRow
+    | undefined;
+}
+
+/**
+ * Consume el enlace de forma atómica (la condición va en el propio UPDATE):
+ * dos canjes simultáneos del mismo token no pueden ganar los dos. Al ganar se
+ * anulan también los demás enlaces pendientes del usuario.
+ */
+export function consumePasswordLink(tokenHash: string, ahora: number): PasswordLinkRow | null {
+  return transaction(() => {
+    const row = getLivePasswordLinkByHash(tokenHash, ahora);
+    if (!row) return null;
+    const res = stmt('UPDATE password_links SET used_at = ? WHERE id = ? AND used_at IS NULL').run(ahora, row.id);
+    if (res.changes !== 1) return null;
+    stmt('UPDATE password_links SET used_at = ? WHERE user_id = ? AND used_at IS NULL').run(ahora, row.user_id);
+    return { ...row, used_at: ahora };
+  });
+}
+
+/** Borra los enlaces caducados o usados antes de `antesDe`. */
+export function purgePasswordLinks(antesDe: number): number {
+  return stmt('DELETE FROM password_links WHERE expires_at < ? OR (used_at IS NOT NULL AND used_at < ?)').run(antesDe, antesDe).changes;
+}
+
+/** Consumo de IA de una cuenta por hora y clave en `[fromHour, toHour)` (desgloses por clave y por día). */
+export function aiUsageByHourAndKey(
+  workspaceId: string,
+  fromHour: number,
+  toHour: number,
+): { hour: number; key_id: string; requests: number; cost_micros: number; sale_micros: number }[] {
+  return stmt(
+    `SELECT hour, key_id, SUM(requests) AS requests, SUM(cost_micros) AS cost_micros, SUM(sale_micros) AS sale_micros
+     FROM ai_usage_hourly
+     WHERE workspace_id = ? AND hour >= ? AND hour < ?
+     GROUP BY hour, key_id
+     ORDER BY hour ASC`,
+  ).all(workspaceId, fromHour, toHour) as { hour: number; key_id: string; requests: number; cost_micros: number; sale_micros: number }[];
+}
+
+// ---------- Aprovisionamiento, lanzamiento y ampliaciones ----------
+
+/**
+ * Esquema del aprovisionamiento (`provision.ts`). Va en su propia función,
+ * llamada al final de `initDb`, para no mezclarse con el resto del esquema.
+ *
+ * - `catalog_products.provision`: qué activa el producto al contratarse (JSON;
+ *   `{"kind":"none"}` = nada). `portal_offer`: se ofrece en el Área de clientes.
+ * - `provision_jobs`: un trabajo por línea de presupuesto que aprovisiona. La
+ *   clave única `(quote_id, line_id)` hace que encolar dos veces no duplique.
+ * - `quotes.provision_notified_at`: el correo «Tus servicios están activos» ya
+ *   se ha enviado (o descartado): se marca antes de enviarlo para no repetirlo.
+ */
+function ensureProvisionSchema(): void {
+  ensureColumn('catalog_products', 'provision', `TEXT NOT NULL DEFAULT '{"kind":"none"}'`);
+  ensureColumn('catalog_products', 'portal_offer', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('quotes', 'provision_notified_at', 'INTEGER');
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS provision_jobs (
+      id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL,
+      quote_id TEXT,
+      line_id TEXT,
+      kind TEXT NOT NULL,
+      payload TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      attempts INTEGER NOT NULL DEFAULT 0,
+      last_error TEXT,
+      result TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      done_at INTEGER,
+      next_attempt_at INTEGER,
+      UNIQUE(quote_id, line_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_provision_jobs_ws ON provision_jobs(workspace_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_provision_jobs_status ON provision_jobs(status, next_attempt_at);
+  `);
 }

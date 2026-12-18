@@ -34,16 +34,14 @@ import { brandName, esAvisoInterno, getPortalSettings, notifyAdmin, supportEmail
 import {
   MailwayError,
   PORTAL_MAILWAY_TIMEOUT_MS,
-  cachedInfo,
   createClientSso,
   getClientByRefWithin,
-  getSummary,
   mailwayConfigured,
-  publicPanelUrl,
   workspaceExternalRef,
 } from '../mailway';
 import { portalLoginAvailable, requestPortalAccess, verifyPortalAccess } from '../portalaccess';
 import { getAnthropicApiKey, getGeminiApiKey } from '../aigateway';
+import { CuentaCorreoError, olvidarCorreoCuenta, vistaCorreoCuenta } from '../cuentacorreo';
 import { portalAiSummary } from '../portalai';
 import { portalAudit, portalAuth, portalClient, portalError, portalOwner, requirePortalOwner } from '../portalauth';
 import { portalRequestSummaries, createRequest } from '../requests';
@@ -193,7 +191,6 @@ function portalServices(workspaceId: string) {
 // ---------- correo (Mailway, con plazo y caché) ----------
 
 const clientCache = new Map<string, { at: number; clientId: string | null }>();
-const mailCache = new Map<string, { at: number; mail: PortalMail }>();
 
 function cachePut<V>(map: Map<string, V>, key: string, value: V): void {
   map.delete(key);
@@ -208,7 +205,7 @@ function cachePut<V>(map: Map<string, V>, key: string, value: V): void {
 /** Para las pruebas: olvida lo cacheado de Mailway. */
 export function resetPortalMailCache(): void {
   clientCache.clear();
-  mailCache.clear();
+  olvidarCorreoCuenta();
 }
 
 /** Cliente de correo vinculado en Skyway a algún proyecto de la cuenta (sin red). */
@@ -238,43 +235,6 @@ async function mailClientFor(workspaceId: string): Promise<string | null> {
   }
   cachePut(clientCache, workspaceId, { at: Date.now(), clientId });
   return clientId;
-}
-
-type PortalMail =
-  | { enabled: false }
-  | {
-      enabled: true;
-      panelUrl: string;
-      webmailUrl: string;
-      plan: string;
-      domains: { domain: string; status: 'active' | 'pending_dns' | 'error' }[];
-      mailboxes: { email: string; usedBytes: number | null; quotaMb: number; status: 'active' | 'suspended' }[];
-      limits: { maxMailboxes: number; maxDomains: number };
-    };
-
-async function portalMail(workspaceId: string): Promise<PortalMail> {
-  const clientId = await mailClientFor(workspaceId);
-  if (!clientId) return { enabled: false };
-  const hit = mailCache.get(workspaceId);
-  if (hit && Date.now() - hit.at < CACHE_MS) return hit.mail;
-  const s = await getSummary(clientId, { timeoutMs: PORTAL_MAILWAY_TIMEOUT_MS });
-  const principal = (s.webmailDomains ?? []).find((d) => d.status === 'active' && d.isPrimary) ?? (s.webmailDomains ?? []).find((d) => d.status === 'active');
-  const mail: PortalMail = {
-    enabled: true,
-    panelUrl: publicPanelUrl() ?? '',
-    webmailUrl: principal ? `https://${principal.hostname}` : (s.connection?.webmailUrl ?? cachedInfo()?.webmailUrl ?? ''),
-    plan: s.plan?.name ?? '',
-    domains: s.domains.map((d) => ({ domain: d.domain, status: d.status })),
-    mailboxes: s.mailboxes.map((m) => ({
-      email: m.email,
-      usedBytes: typeof m.usedBytes === 'number' ? m.usedBytes : null,
-      quotaMb: m.quotaMb,
-      status: m.status,
-    })),
-    limits: { maxMailboxes: s.plan?.maxMailboxes ?? 0, maxDomains: s.plan?.maxDomains ?? 0 },
-  };
-  cachePut(mailCache, workspaceId, { at: Date.now(), mail });
-  return mail;
 }
 
 // ---------- esquemas ----------
@@ -452,6 +412,7 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
         sso: settings.ssoEnabled,
         mail: mailwayConfigured(),
         ai: !!getGeminiApiKey() || !!getAnthropicApiKey(),
+        selfService: settings.selfService,
       },
     };
   });
@@ -594,8 +555,10 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
 
     cuenta.get('/api/portal/accounts/:ws/mail', async (req, reply) => {
       try {
-        return await portalMail(req.portalWorkspace!.id);
+        // Correo a nivel de cuenta (`cuentacorreo.ts`): ids, alias y si el cliente puede gestionarlo.
+        return await vistaCorreoCuenta(req.portalWorkspace!.id, { canManage: getPortalSettings().selfService.mail });
       } catch (err) {
+        if (err instanceof CuentaCorreoError && err.status !== 502) return portalError(reply, err.status, err.code, err.message);
         req.log.warn({ err: err instanceof Error ? err.message : String(err) }, 'Área de clientes: Mailway no responde');
         return portalError(reply, 502, 'mail_unavailable', 'No se ha podido consultar el correo en este momento. Vuelve a intentarlo más tarde.');
       }

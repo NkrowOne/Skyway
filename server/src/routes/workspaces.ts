@@ -1,7 +1,7 @@
 import { FastifyInstance } from 'fastify';
 import { esAvisoInterno } from '../brandmail';
 import { z } from 'zod';
-import { assertWorkspaceAccess, currentUser, requireAdmin, requireAuth, requireSession } from '../auth';
+import { assertWorkspaceAccess, currentUser, requireAdmin, requireAuth, requireManager, requireSession } from '../auth';
 import { audit, auditSystem } from '../audit';
 import {
   countWorkspaceMembers,
@@ -40,6 +40,8 @@ import { sincronizarNombreCuenta } from '../mailwaycuentas';
 import { grantedModules, workspaceQuotaSummary, workspacePlan } from '../quota';
 import { DEFAULT_COUNTRY, normalizeCountry } from '../countries';
 import { MODULES, sanitizeModules } from '../modules';
+import { PasswordLinkError, sendPasswordLink } from '../passwordlinks';
+import { rateLimit } from '../ratelimit';
 import { UserRow, WorkspaceRow } from '../types';
 import { hashPasswordAsync } from '../util';
 
@@ -152,6 +154,14 @@ function publicMember(u: UserRow) {
     projectIds: u.role === 'member' ? listUserProjectIds(u.id) : [],
   };
 }
+
+/** Enlaces de contraseña por persona: acota un bucle que inunde su buzón. */
+const limiteEnlacesPersona = rateLimit({
+  max: 5,
+  windowMs: 60 * 60_000,
+  key: (req) => `pwl-panel:${(req.params as { userId?: string }).userId ?? ''}`,
+  code: 'rate_limited',
+});
 
 export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('preHandler', requireAuth);
@@ -514,4 +524,34 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     audit(req, 'workspace_member_deleted', { type: 'user', id: userId, detail: `${target.email} de ${ws.name}` });
     return { ok: true };
   });
+
+  // Enlace para crear o restablecer la contraseña: llega por correo a la persona,
+  // nunca a quien lo pide (si no, un propietario podría quedarse con la cuenta
+  // de un miembro sin que este lo sepa).
+  app.post(
+    '/api/workspaces/:id/members/:userId/password-link',
+    { preHandler: [requireManager, limiteEnlacesPersona] },
+    async (req, reply) => {
+      const { id, userId } = req.params as { id: string; userId: string };
+      const ws = getWorkspace(id);
+      if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado', code: 'not_found' });
+      if (!assertWorkspaceAccess(req, reply, id)) return reply;
+      const target = getUser(userId);
+      if (!target || target.workspace_id !== id || target.role === 'admin') {
+        return reply.code(404).send({ error: 'Usuario no encontrado en este workspace', code: 'member_not_found' });
+      }
+      const me = currentUser(req)!;
+      if (me.role !== 'admin' && target.role === 'owner' && target.id !== me.id) {
+        return reply.code(403).send({ error: 'Solo un administrador puede gestionar a otro propietario.', code: 'forbidden' });
+      }
+      try {
+        const r = await sendPasswordLink(target, 'reset', me.id);
+        audit(req, 'password_link_sent', { type: 'user', id: target.id, detail: `${target.email}${r.sent ? '' : ' (no enviado)'}` });
+        return { ok: true, sent: r.sent };
+      } catch (err) {
+        if (err instanceof PasswordLinkError) return reply.code(err.status).send({ error: err.message, code: err.code });
+        throw err;
+      }
+    },
+  );
 }

@@ -114,7 +114,7 @@ export function reactivateWorkspaceIfCurrent(workspaceId: string): void {
       message: 'Pago recibido, pero la cuenta estaba cancelada: requiere alta manual (emitir nuevas claves y reactivar las suscripciones).',
       dedupeKey: `ws:${workspaceId}:cancelled_paid:${nowMs}`,
     });
-    auditSystem('dunning_cancelled_paid', ws.name);
+    auditSystem('dunning_cancelled_paid', ws.name, { type: 'workspace', id: workspaceId });
   } else {
     fireWorkspaceAlert({
       severity: 'info',
@@ -124,7 +124,7 @@ export function reactivateWorkspaceIfCurrent(workspaceId: string): void {
       message: 'Pago regularizado: se reactivan las claves de IA y las suscripciones suspendidas.',
       dedupeKey: `ws:${workspaceId}:reactivated:${nowMs}`,
     });
-    auditSystem('dunning_reactivated', ws.name);
+    auditSystem('dunning_reactivated', ws.name, { type: 'workspace', id: workspaceId });
   }
 }
 
@@ -168,7 +168,7 @@ function dunningForWorkspace(workspaceId: string, overdue: InvoiceRow[], graceDa
       explanation: `Se reactivará automáticamente al pagar. Cancelación a los ${cancelDays} días.`,
       dedupeKey: `ws:${workspaceId}:suspended`,
     });
-    auditSystem('dunning_suspended', `${ws.name} (${daysOverdue}d, ${money})`);
+    auditSystem('dunning_suspended', `${ws.name} (${daysOverdue}d, ${money})`, { type: 'workspace', id: workspaceId });
   } else {
     // Cancelación: revoca las claves (terminal) y cancela las suscripciones.
     setWorkspaceKeysStatus(workspaceId, 'active', 'revoked');
@@ -185,7 +185,7 @@ function dunningForWorkspace(workspaceId: string, overdue: InvoiceRow[], graceDa
       explanation: 'Las facturas emitidas se conservan por obligación fiscal; si procede, emite una rectificativa o dótala como incobrable.',
       dedupeKey: `ws:${workspaceId}:cancelled`,
     });
-    auditSystem('dunning_cancelled', `${ws.name} (${daysOverdue}d, ${money})`);
+    auditSystem('dunning_cancelled', `${ws.name} (${daysOverdue}d, ${money})`, { type: 'workspace', id: workspaceId });
   }
   updateWorkspace(workspaceId, fields);
 }
@@ -267,7 +267,7 @@ export function billingCycleTick(now: Date): void {
         // borrador nuevo vuelve a incluirlos: no se pierde nada por el camino.
         if (previo) {
           deleteInvoice(previo.id);
-          auditSystem('invoice_draft_replaced', `${ws.name} · borrador parcial sustituido por la factura del ciclo cerrado`);
+          auditSystem('invoice_draft_replaced', `${ws.name} · borrador parcial sustituido por la factura del ciclo cerrado`, { type: 'workspace', id: ws.id });
         }
         const inv = generateCycleDraft(ws, cycle);
         if (!inv) {
@@ -280,7 +280,7 @@ export function billingCycleTick(now: Date): void {
         const money = `${inv.currency} ${(inv.total_cents / 100).toFixed(2)}`;
         if (auto.autoIssue) {
           const issued = issueInvoice(inv.id) ?? inv;
-          auditSystem('invoice_auto_issued', `${ws.name} · ${issued.number ?? issued.id} · ${money} (emitida automáticamente)`);
+          auditSystem('invoice_auto_issued', `${ws.name} · ${issued.number ?? issued.id} · ${money} (emitida automáticamente)`, { type: 'workspace', id: ws.id });
           // Envío al cliente, si está activado. Best-effort: el fallo se audita y
           // alerta dentro de sendInvoiceEmail, y nunca deshace la emisión. El
           // `.catch` cubre un rechazo inesperado (fuera de su try): sin él sería
@@ -289,7 +289,7 @@ export function billingCycleTick(now: Date): void {
             void sendInvoiceEmail(issued).catch((err: unknown) => {
               const motivo = (err instanceof Error ? err.message : String(err)).slice(0, 200);
               console.warn(`[facturación] fallo inesperado enviando la factura ${issued.number ?? issued.id}: ${motivo}`);
-              auditSystem('invoice_email_failed', `${issued.number ?? issued.id}: ${motivo}`);
+              auditSystem('invoice_email_failed', `${issued.number ?? issued.id}: ${motivo}`, { type: 'workspace', id: ws.id });
             });
           }
           fireWorkspaceAlert({
@@ -302,7 +302,7 @@ export function billingCycleTick(now: Date): void {
             dedupeKey: `ws:${ws.id}:auto_issued:${issued.id}`,
           });
         } else {
-          auditSystem('invoice_auto_generated', `${ws.name} · ${money} (borrador del ciclo)`);
+          auditSystem('invoice_auto_generated', `${ws.name} · ${money} (borrador del ciclo)`, { type: 'workspace', id: ws.id });
         }
       }
     } catch (err: any) {
@@ -310,7 +310,7 @@ export function billingCycleTick(now: Date): void {
       // por el operador: se audita con su mensaje y NO avanza el ancla, así que el
       // periodo se reintenta en el tick siguiente una vez corregido.
       const prefijo = err instanceof BillingError ? 'revisar' : 'error';
-      auditSystem('billing_cycle_error', `${ws.name}: [${prefijo}] ${(err?.message || err).toString().slice(0, 200)}`);
+      auditSystem('billing_cycle_error', `${ws.name}: [${prefijo}] ${(err?.message || err).toString().slice(0, 200)}`, { type: 'workspace', id: ws.id });
     }
   }
 }

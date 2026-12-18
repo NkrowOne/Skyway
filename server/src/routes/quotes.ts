@@ -97,6 +97,7 @@ const settingsSchema = z.object({
   onAccept: z.enum(['draft', 'issue', 'none']).optional(),
   reminderDays: z.coerce.number().int().min(0).max(60).optional(),
   notifyEmail: emailOVacio.optional(),
+  autoQuoteUpgrades: z.boolean().optional(),
 });
 
 /** Errores de zod por campo (`lines.0.label` → mensaje). */
@@ -180,7 +181,7 @@ export async function quoteRoutes(app: FastifyInstance): Promise<void> {
   app.put('/api/quotes/settings', async (req) => {
     const body = parseBody(settingsSchema, req.body);
     const s = saveQuoteSettings(body);
-    audit(req, 'quote_settings_updated', { type: 'settings', id: 'quotes', detail: `onAccept=${s.onAccept}` });
+    audit(req, 'quote_settings_updated', { type: 'settings', id: 'quotes', detail: `onAccept=${s.onAccept} · autoQuoteUpgrades=${s.autoQuoteUpgrades}` });
     return s;
   });
 

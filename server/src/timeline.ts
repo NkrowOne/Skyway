@@ -269,8 +269,83 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
       return { title: 'Has comunicado una transferencia', ...(n ? { detail: `Factura ${n}.` } : {}) };
     },
   },
-  dunning_suspended: { cat: 'billing', admin: 'Servicios suspendidos por impago' },
-  dunning_reactivated: { cat: 'billing', admin: 'Servicios reactivados tras el pago' },
+  dunning_suspended: {
+    cat: 'billing',
+    admin: 'Servicios suspendidos por impago',
+    cliente: fijo('Servicio de IA suspendido por impago', 'Se reactiva en cuanto se regularice el pago.'),
+  },
+  dunning_reactivated: {
+    cat: 'billing',
+    admin: 'Servicios reactivados tras el pago',
+    cliente: fijo('Pago regularizado: servicios reactivados'),
+  },
+  dunning_cancelled: {
+    cat: 'billing',
+    admin: 'Servicios cancelados por impago',
+    cliente: fijo('Servicios cancelados por impago', 'Ponte en contacto con nosotros para recuperarlos.'),
+  },
+  dunning_cancelled_paid: { cat: 'billing', admin: 'Pago recibido tras la cancelación por impago' },
+  invoice_draft_replaced: { cat: 'billing', admin: 'Borrador de factura sustituido' },
+  billing_cycle_error: { cat: 'billing', admin: 'Error en el ciclo de facturación' },
+  // Lo que el cliente hace por su cuenta en el Área de clientes y lo mismo hecho desde el panel.
+  // El detalle de estas acciones lo escribe Skyway con datos del propio cliente (su dirección, el
+  // nombre de su clave), así que se puede enseñar.
+  ...Object.fromEntries(
+    (['portal', 'workspace'] as const).flatMap((origen) => [
+      [`${origen}_mailbox_created`, { cat: 'mail', admin: 'Buzón creado', cliente: conCorreo('Buzón creado', (f) => correoDelDetalle(f)) }],
+      [`${origen}_mailbox_deleted`, { cat: 'mail', admin: 'Buzón eliminado', cliente: conCorreo('Buzón eliminado', (f) => correoDelDetalle(f)) }],
+      [`${origen}_mailbox_password`, { cat: 'mail', admin: 'Contraseña de un buzón cambiada', cliente: conCorreo('Contraseña de un buzón cambiada', (f) => correoDelDetalle(f)) }],
+      [`${origen}_mailbox_suspended`, { cat: 'mail', admin: 'Buzón suspendido', cliente: conCorreo('Buzón suspendido', (f) => correoDelDetalle(f)) }],
+      [`${origen}_mailbox_activated`, { cat: 'mail', admin: 'Buzón reactivado', cliente: conCorreo('Buzón reactivado', (f) => correoDelDetalle(f)) }],
+      [`${origen}_mailbox_setup_link`, { cat: 'mail', admin: 'Enlace de configuración de un buzón creado', cliente: conCorreo('Enlace de configuración de un buzón creado', (f) => correoDelDetalle(f)) }],
+      [`${origen}_alias_created`, { cat: 'mail', admin: 'Alias creado', cliente: conCorreo('Alias creado', (f) => correoDelDetalle(f)) }],
+      [`${origen}_alias_deleted`, { cat: 'mail', admin: 'Alias eliminado', cliente: conCorreo('Alias eliminado', (f) => correoDelDetalle(f)) }],
+    ]),
+  ) as Record<string, EntradaAuditoria>,
+  workspace_mail_enabled: { cat: 'mail', admin: 'Correo activado en la cuenta', cliente: fijo('Correo activado en tu cuenta') },
+  portal_ai_key_created: {
+    cat: 'ai',
+    admin: 'Clave de IA creada desde el Área de clientes',
+    cliente: (f) => ({ title: 'Clave de IA creada', ...(f.detail ? { detail: recortar(f.detail, 120) } : {}) }),
+  },
+  portal_ai_key_revoked: {
+    cat: 'ai',
+    admin: 'Clave de IA revocada desde el Área de clientes',
+    cliente: (f) => ({ title: 'Clave de IA revocada', ...(f.detail ? { detail: recortar(f.detail, 120) } : {}) }),
+  },
+  portal_member_created: {
+    cat: 'team',
+    admin: 'Persona añadida al equipo desde el Área de clientes',
+    cliente: conCorreo('Se ha añadido una persona a tu equipo', personaDelDestino),
+  },
+  portal_member_updated: {
+    cat: 'team',
+    admin: 'Accesos de una persona cambiados desde el Área de clientes',
+    cliente: conCorreo('Se han cambiado los accesos de una persona de tu equipo', personaDelDestino),
+  },
+  portal_member_deleted: {
+    cat: 'team',
+    admin: 'Persona quitada del equipo desde el Área de clientes',
+    cliente: fijo('Se ha quitado a una persona de tu equipo'),
+  },
+  portal_password_link_sent: {
+    cat: 'team',
+    admin: 'Enlace para crear contraseña enviado',
+    cliente: conCorreo('Enlace para crear contraseña enviado', personaDelDestino),
+  },
+  password_link_sent: {
+    cat: 'team',
+    admin: 'Enlace para crear contraseña enviado',
+    cliente: conCorreo('Enlace para crear contraseña enviado', personaDelDestino),
+  },
+  password_link_redeemed: {
+    cat: 'account',
+    admin: 'Contraseña creada con un enlace',
+    cliente: fijo('Contraseña creada con un enlace de un solo uso'),
+  },
+  launch_created: { cat: 'quote', admin: 'Presupuesto creado desde «Lanzar cliente»' },
+  provision_job_retried: { cat: 'service', admin: 'Activación de un servicio reintentada' },
+  provision_job_cancelled: { cat: 'service', admin: 'Activación de un servicio cancelada' },
   mailway_mailbox_created: {
     cat: 'mail',
     admin: 'Buzón creado',
@@ -346,6 +421,12 @@ const ACCIONES_CUBIERTAS = [
   'portal_quote_comment',
   'portal_quote_transfer_notice',
   'portal_request_created',
+  // La solicitud de ampliación ya sale por «solicitudes»; las activaciones, por `provision_jobs`;
+  // y la factura automática, por «facturas».
+  'portal_upgrade_requested',
+  'provision_done',
+  'provision_failed',
+  'invoice_auto_issued',
 ];
 
 const ACCIONES_CLIENTE = Object.keys(ACCIONES_AUDITORIA).filter((a) => ACCIONES_AUDITORIA[a].cliente);
@@ -499,7 +580,7 @@ function mapSolicitud(f: Fila): Mapeado {
  * Tipos de correo que se le cuentan al cliente (los de `kind` de `mail_log`).
  * Los avisos a la administración (`admin_notice`, `admin_*`) nunca.
  */
-const RE_CORREO_CLIENTE = /^(quote|invoice|welcome|access|request|password|invite|team|ai_key|mail)(_[a-z_]*)?$/;
+const RE_CORREO_CLIENTE = /^(quote|invoice|welcome|access|portal_access|request|password|invite|team|ai_key|mail|services_active)(_[a-z_]*)?$/;
 
 function mapCorreo(f: Fila): Mapeado {
   const kind = texto(f.kind);

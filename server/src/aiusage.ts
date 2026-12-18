@@ -5,7 +5,7 @@
  * también por cuenta. Los importes se guardan en micro-céntimos y se redondean
  * a céntimos una sola vez, al final de cada agregado.
  */
-import { aiUsageAggregate, getPlan, getWorkspace, listWorkspaces } from './db';
+import { aiUsageAggregate, aiUsageByHourAndKey, getPlan, getWorkspace, listWorkspaceApiKeys, listWorkspaces } from './db';
 import { getBillingProfile } from './company';
 
 export interface AiUsageByModel {
@@ -119,4 +119,87 @@ export function aiCostPlusLines(workspaceId: string, fromHour: number, toHour: n
     out.set(k, e);
   }
   return [...out.values()].sort((a, b) => a.model.localeCompare(b.model));
+}
+
+/**
+ * Reparte un total en céntimos entre partidas medidas en micro-céntimos
+ * (método del resto mayor): cada partida se redondea hacia abajo y los
+ * céntimos que faltan (o sobran) van a las de mayor resto. Así la suma de las
+ * filas es EXACTAMENTE el total que se enseña, sin el céntimo de diferencia
+ * que deja redondear cada fila por separado.
+ */
+export function repartirCentimos(micros: number[], totalCents: number): number[] {
+  const base = micros.map((m) => Math.floor(Math.max(0, m) / 1e6));
+  let falta = totalCents - base.reduce((s, c) => s + c, 0);
+  if (micros.length === 0) return base;
+  const orden = micros
+    .map((m, i) => ({ i, resto: Math.max(0, m) / 1e6 - base[i] }))
+    .sort((a, b) => (falta >= 0 ? b.resto - a.resto : a.resto - b.resto) || a.i - b.i);
+  for (let k = 0; falta !== 0 && k < orden.length * 4; k++) {
+    const { i } = orden[k % orden.length];
+    if (falta > 0) {
+      base[i] += 1;
+      falta -= 1;
+    } else if (base[i] > 0) {
+      base[i] -= 1;
+      falta += 1;
+    }
+  }
+  return base;
+}
+
+export interface AiUsageBreakdown {
+  byKey: { keyId: string; name: string; requests: number; costCents: number; saleCents: number }[];
+  byDay: { day: string; requests: number; costCents: number; saleCents: number }[];
+}
+
+/** Día natural (hora local del servidor, como los ciclos) de una hora de `ai_usage_hourly`. */
+function diaDe(hour: number): string {
+  const d = new Date(hour * HOUR_MS);
+  const dd = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${dd(d.getMonth() + 1)}-${dd(d.getDate())}`;
+}
+
+/**
+ * Consumo de una cuenta por clave y por día en `[fromMs, toMs)`. Las dos listas
+ * suman exactamente `totals` (coste y venta), que se pasan ya redondeados: el
+ * total de la vista que las acompaña.
+ */
+export function aiUsageBreakdown(
+  workspaceId: string,
+  fromMs: number,
+  toMs: number,
+  totals: { costCents: number; saleCents: number },
+): AiUsageBreakdown {
+  const rows = aiUsageByHourAndKey(workspaceId, Math.floor(fromMs / HOUR_MS), Math.ceil(toMs / HOUR_MS));
+  const nombres = new Map(listWorkspaceApiKeys(workspaceId).map((k) => [k.id, k.name]));
+  const keys = new Map<string, { requests: number; cost: number; sale: number }>();
+  const days = new Map<string, { requests: number; cost: number; sale: number }>();
+  for (const r of rows) {
+    for (const [map, k] of [[keys, r.key_id], [days, diaDe(r.hour)]] as const) {
+      const e = map.get(k) ?? { requests: 0, cost: 0, sale: 0 };
+      e.requests += r.requests;
+      e.cost += r.cost_micros;
+      e.sale += r.sale_micros;
+      map.set(k, e);
+    }
+  }
+  const keyList = [...keys.entries()];
+  const keyCost = repartirCentimos(keyList.map(([, e]) => e.cost), totals.costCents);
+  const keySale = repartirCentimos(keyList.map(([, e]) => e.sale), totals.saleCents);
+  const byKey = keyList
+    .map(([keyId, e], i) => ({
+      keyId,
+      // Sin clave: consumo registrado sin clave (anterior al desglose por clave).
+      name: keyId ? nombres.get(keyId) ?? 'Clave eliminada' : 'Sin clave',
+      requests: e.requests,
+      costCents: keyCost[i],
+      saleCents: keySale[i],
+    }))
+    .sort((a, b) => b.saleCents - a.saleCents || b.requests - a.requests || a.name.localeCompare(b.name));
+  const dayList = [...days.entries()].sort(([a], [b]) => a.localeCompare(b));
+  const dayCost = repartirCentimos(dayList.map(([, e]) => e.cost), totals.costCents);
+  const daySale = repartirCentimos(dayList.map(([, e]) => e.sale), totals.saleCents);
+  const byDay = dayList.map(([day, e], i) => ({ day, requests: e.requests, costCents: dayCost[i], saleCents: daySale[i] }));
+  return { byKey, byDay };
 }

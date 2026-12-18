@@ -28,7 +28,21 @@ export interface PortalSettings {
   loginEnabled: boolean;
   /** Saltos del Área de clientes a Skyway y Mailway. */
   ssoEnabled: boolean;
+  /**
+   * Qué puede gestionar el propio cliente (Área de clientes y, si es
+   * propietario, el panel): claves de IA, buzones y alias, y su equipo.
+   */
+  selfService: PortalSelfService;
 }
+
+export interface PortalSelfService {
+  ai: boolean;
+  mail: boolean;
+  team: boolean;
+}
+
+/** Cambio parcial de los ajustes; el autoservicio también se cambia por partes. */
+export type PortalSettingsPatch = Partial<Omit<PortalSettings, 'selfService'>> & { selfService?: Partial<PortalSelfService> };
 
 const PORTAL_SETTING = 'portal';
 
@@ -38,7 +52,18 @@ const DEFAULT_PORTAL: PortalSettings = {
   supportEmail: '',
   loginEnabled: true,
   ssoEnabled: true,
+  selfService: { ai: true, mail: true, team: true },
 };
+
+function leerAutoservicio(raw: unknown): PortalSelfService {
+  const v = (raw && typeof raw === 'object' ? raw : {}) as Partial<Record<keyof PortalSelfService, unknown>>;
+  const def = DEFAULT_PORTAL.selfService;
+  return {
+    ai: typeof v.ai === 'boolean' ? v.ai : def.ai,
+    mail: typeof v.mail === 'boolean' ? v.mail : def.mail,
+    team: typeof v.team === 'boolean' ? v.team : def.team,
+  };
+}
 
 const EMAIL_RE = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:"]+$/;
 
@@ -78,11 +103,12 @@ export function getPortalSettings(): PortalSettings {
     supportEmail: typeof raw.supportEmail === 'string' && EMAIL_RE.test(raw.supportEmail) ? raw.supportEmail : '',
     loginEnabled: typeof raw.loginEnabled === 'boolean' ? raw.loginEnabled : DEFAULT_PORTAL.loginEnabled,
     ssoEnabled: typeof raw.ssoEnabled === 'boolean' ? raw.ssoEnabled : DEFAULT_PORTAL.ssoEnabled,
+    selfService: leerAutoservicio(raw.selfService),
   };
 }
 
 /** Guarda un cambio parcial. Los valores no válidos se descartan (quedan vacíos). */
-export function savePortalSettings(patch: Partial<PortalSettings>): PortalSettings {
+export function savePortalSettings(patch: PortalSettingsPatch): PortalSettings {
   const next = { ...getPortalSettings() };
   if (patch.publicUrl !== undefined) next.publicUrl = normalizePublicUrl(String(patch.publicUrl));
   if (patch.brandName !== undefined) next.brandName = unaLinea(String(patch.brandName), 80);
@@ -92,6 +118,7 @@ export function savePortalSettings(patch: Partial<PortalSettings>): PortalSettin
   }
   if (patch.loginEnabled !== undefined) next.loginEnabled = !!patch.loginEnabled;
   if (patch.ssoEnabled !== undefined) next.ssoEnabled = !!patch.ssoEnabled;
+  if (patch.selfService !== undefined) next.selfService = leerAutoservicio({ ...next.selfService, ...patch.selfService });
   setSetting(PORTAL_SETTING, JSON.stringify(next));
   return next;
 }
