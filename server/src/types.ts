@@ -910,6 +910,12 @@ export interface ProductRow {
   active: number;
   archived: number;
   created_at: number;
+  // Aprovisionamiento (ver `provision.ts`). Opcionales en el tipo porque las
+  // columnas se añaden con `ensureProvisionSchema`; en la base siempre existen.
+  /** Qué activa al contratarse (JSON `Provision`; `{"kind":"none"}` = nada). */
+  provision?: string;
+  /** 1 = se ofrece en el Área de clientes para ampliar servicios. */
+  portal_offer?: number;
 }
 
 /** Tramo de precio para productos con billing_model='tiered'. */

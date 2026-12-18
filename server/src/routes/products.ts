@@ -4,6 +4,7 @@ import { requireAdmin, requireAuth, requireManager } from '../auth';
 import { audit } from '../audit';
 import { createProduct, deleteProduct, getProduct, listProducts, listTiers, productInUse, replaceTiers, updateProduct } from '../db';
 import { sanitizeModules } from '../modules';
+import { Provision, parseProvision, provisionRefError, provisionSchema } from '../provision';
 import { PriceTierRow, ProductRow } from '../types';
 import { safeParse } from '../util';
 
@@ -53,7 +54,23 @@ const productSchema = z.object({
   description: z.string().trim().max(1000).nullable().default(null),
   active: z.boolean().default(true),
   tiers: z.array(tierSchema).max(20).optional(),
+  /** Qué activa al contratarse (ver `provision.ts`). Sin valor, nada (o lo que ya tuviera). */
+  provision: provisionSchema.optional(),
+  /** Se ofrece en el Área de clientes para ampliar servicios. */
+  portalOffer: z.boolean().optional(),
 });
+
+/**
+ * Un producto por uso no tiene un precio que presupuestar ni un momento en que
+ * «activarse»: ni aprovisiona ni se ofrece en el Área de clientes. Y lo que
+ * aprovisiona tiene que apuntar a algo que exista. Sobre los campos fusionados.
+ */
+function provisionError(merged: { billingModel: string; provision: Provision; portalOffer: boolean }): string | null {
+  if ((merged.billingModel === 'metered' || merged.billingModel === 'tiered') && (merged.provision.kind !== 'none' || merged.portalOffer)) {
+    return 'Un producto por uso (medido o por tramos) no puede activar servicios ni ofrecerse en el Área de clientes.';
+  }
+  return provisionRefError(merged.provision);
+}
 
 /**
  * Un producto por uso (medido o por tramos) sin medidor no se factura NUNCA: el
@@ -67,7 +84,7 @@ function meterError(merged: { billingModel: string; meter: string | null }): str
   return null;
 }
 
-function publicProduct(p: ProductRow, tiers: PriceTierRow[]) {
+export function publicProduct(p: ProductRow, tiers: PriceTierRow[]) {
   return {
     id: p.id,
     name: p.name,
@@ -89,6 +106,8 @@ function publicProduct(p: ProductRow, tiers: PriceTierRow[]) {
     active: p.active,
     archived: p.archived,
     in_use: productInUse(p.id),
+    provision: parseProvision(p.provision),
+    portal_offer: p.portal_offer ? 1 : 0,
     tiers: tiers.map((t) => ({ up_to: t.up_to, unit_cents: t.unit_cents, flat_cents: t.flat_cents })),
     created_at: p.created_at,
   };
@@ -113,6 +132,8 @@ function toRowFields(body: Partial<z.infer<typeof productSchema>>): Record<strin
   if (body.modules !== undefined) f.modules = JSON.stringify(sanitizeModules(body.modules));
   if (body.description !== undefined) f.description = body.description;
   if (body.active !== undefined) f.active = body.active ? 1 : 0;
+  if (body.provision !== undefined) f.provision = JSON.stringify(body.provision);
+  if (body.portalOffer !== undefined) f.portal_offer = body.portalOffer ? 1 : 0;
   return f;
 }
 
@@ -132,6 +153,8 @@ export async function productRoutes(app: FastifyInstance): Promise<void> {
     if (tiersBad) return reply.code(400).send({ error: tiersBad });
     const meterBad = meterError(body);
     if (meterBad) return reply.code(400).send({ error: meterBad });
+    const provBad = provisionError({ billingModel: body.billingModel, provision: (body.provision as Provision | undefined) ?? { kind: 'none' }, portalOffer: !!body.portalOffer });
+    if (provBad) return reply.code(400).send({ error: provBad, code: 'validation' });
     const p = createProduct({
       name: body.name,
       category: body.category,
@@ -151,9 +174,13 @@ export async function productRoutes(app: FastifyInstance): Promise<void> {
       active: body.active ? 1 : 0,
     });
     if (body.tiers) replaceTiers(p.id, body.tiers);
+    // `createProduct` solo conoce las columnas de siempre: lo del aprovisionamiento va después.
+    if (body.provision !== undefined || body.portalOffer !== undefined) {
+      updateProduct(p.id, toRowFields({ provision: body.provision, portalOffer: body.portalOffer }));
+    }
     audit(req, 'product_created', { type: 'product', id: p.id, detail: p.name });
     reply.code(201);
-    return { product: publicProduct(p, listTiers(p.id)) };
+    return { product: publicProduct(getProduct(p.id)!, listTiers(p.id)) };
   });
 
   app.patch('/api/products/:id', { preHandler: requireAdmin }, async (req, reply) => {
@@ -165,6 +192,12 @@ export async function productRoutes(app: FastifyInstance): Promise<void> {
     if (tiersBad) return reply.code(400).send({ error: tiersBad });
     const meterBad = meterError({ billingModel: body.billingModel ?? p.billing_model, meter: body.meter === undefined ? p.meter : body.meter });
     if (meterBad) return reply.code(400).send({ error: meterBad });
+    const provBad = provisionError({
+      billingModel: body.billingModel ?? p.billing_model,
+      provision: body.provision !== undefined ? (body.provision as Provision) : parseProvision(p.provision),
+      portalOffer: body.portalOffer !== undefined ? body.portalOffer : !!p.portal_offer,
+    });
+    if (provBad) return reply.code(400).send({ error: provBad, code: 'validation' });
     // La moneda de un producto ya contratado no puede cambiar: las suscripciones
     // vivas la tienen congelada y la factura acabaría mezclando divisas.
     if (body.currency && body.currency.toUpperCase() !== p.currency.toUpperCase() && productInUse(id)) {

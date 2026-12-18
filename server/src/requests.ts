@@ -382,6 +382,47 @@ async function enviarResumen(): Promise<void> {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Productos pedidos (`meta.items`)
+// ---------------------------------------------------------------------------
+
+export interface RequestItem {
+  productId: string;
+  name: string;
+  qty: number;
+}
+
+/**
+ * `meta` solo guarda textos o listas de textos (ver `sanitizeMeta`), así que los
+ * productos pedidos viajan como una lista de JSON, uno por producto
+ * (`{"productId","name","qty"}`). Se admite también un único texto con la lista
+ * entera. Lo que no se entiende se ignora.
+ */
+export function requestItems(meta: Record<string, string | string[]>): RequestItem[] {
+  const raw = meta.items;
+  let lista: unknown[] = [];
+  if (Array.isArray(raw)) lista = raw.map((x) => safeParse<unknown>(x, null));
+  else if (typeof raw === 'string') {
+    const v = safeParse<unknown>(raw, null);
+    lista = Array.isArray(v) ? v : [];
+  }
+  const out: RequestItem[] = [];
+  for (const x of lista.slice(0, REQUEST_LIMITS.metaList)) {
+    if (!x || typeof x !== 'object') continue;
+    const o = x as Record<string, unknown>;
+    const productId = typeof o.productId === 'string' ? o.productId.trim().slice(0, 60) : '';
+    const qty = typeof o.qty === 'number' ? o.qty : Number(o.qty);
+    if (!productId || !Number.isFinite(qty) || qty <= 0 || qty > 1_000_000) continue;
+    out.push({ productId, name: typeof o.name === 'string' ? o.name.slice(0, 160) : '', qty: Math.round(qty * 1000) / 1000 });
+  }
+  return out;
+}
+
+/** Codifica los productos pedidos para `meta.items` (lo inverso de `requestItems`). */
+export function encodeRequestItems(items: RequestItem[]): string[] {
+  return items.map((i) => JSON.stringify({ productId: i.productId, name: i.name.slice(0, 120), qty: i.qty }));
+}
+
 /** Solo para pruebas: reinicia el agrupado de correos. */
 export function _resetRequestMailThrottle(): void {
   ultimoCorreo = 0;

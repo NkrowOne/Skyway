@@ -1062,6 +1062,8 @@ export function initDb(): void {
   mailwayLinksCompartidos();
   // Gateway de IA: dos proveedores y cobro por modelo (bloque propio al final).
   ensureAiGatewaySchema();
+  // Aprovisionamiento de lo que se vende en el catálogo (bloque propio al final).
+  ensureProvisionSchema();
   marcarOrigenGitExistente();
 }
 
@@ -4284,6 +4286,8 @@ export function createProduct(row: Pick<ProductRow, 'name'> & Partial<ProductRow
 const PRODUCT_COLUMNS = new Set([
   'name', 'category', 'billing_model', 'price_cents', 'currency', 'interval', 'unit', 'unit_size', 'meter', 'tier_mode',
   'tax_rate', 'irpf_rate', 'tax_exempt', 'modules', 'description', 'active', 'archived',
+  // Aprovisionamiento: qué activa el producto al contratarse y si se ofrece en el Área de clientes.
+  'provision', 'portal_offer',
 ]);
 
 export function updateProduct(productId: string, fields: Record<string, unknown>): void {
@@ -5014,4 +5018,44 @@ export function setModelPriceExtras(model: string, fields: Record<string, unknow
     return v;
   };
   stmt(`UPDATE ai_model_prices SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE model = ?`).run(...keys.map(val), model);
+}
+
+// ---------- Aprovisionamiento, lanzamiento y ampliaciones ----------
+
+/**
+ * Esquema del aprovisionamiento (`provision.ts`). Va en su propia función,
+ * llamada al final de `initDb`, para no mezclarse con el resto del esquema.
+ *
+ * - `catalog_products.provision`: qué activa el producto al contratarse (JSON;
+ *   `{"kind":"none"}` = nada). `portal_offer`: se ofrece en el Área de clientes.
+ * - `provision_jobs`: un trabajo por línea de presupuesto que aprovisiona. La
+ *   clave única `(quote_id, line_id)` hace que encolar dos veces no duplique.
+ * - `quotes.provision_notified_at`: el correo «Tus servicios están activos» ya
+ *   se ha enviado (o descartado): se marca antes de enviarlo para no repetirlo.
+ */
+function ensureProvisionSchema(): void {
+  ensureColumn('catalog_products', 'provision', `TEXT NOT NULL DEFAULT '{"kind":"none"}'`);
+  ensureColumn('catalog_products', 'portal_offer', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('quotes', 'provision_notified_at', 'INTEGER');
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS provision_jobs (
+      id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL,
+      quote_id TEXT,
+      line_id TEXT,
+      kind TEXT NOT NULL,
+      payload TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      attempts INTEGER NOT NULL DEFAULT 0,
+      last_error TEXT,
+      result TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      done_at INTEGER,
+      next_attempt_at INTEGER,
+      UNIQUE(quote_id, line_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_provision_jobs_ws ON provision_jobs(workspace_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_provision_jobs_status ON provision_jobs(status, next_attempt_at);
+  `);
 }

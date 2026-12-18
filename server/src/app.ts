@@ -53,6 +53,8 @@ import { skywaySsoRoutes } from './sso';
 import { quoteRoutes } from './routes/quotes';
 import { requestRoutes } from './routes/requests';
 import { onboardingRoutes } from './routes/onboarding';
+import { launchRoutes } from './routes/launch';
+import { portalServiciosRoutes } from './routes/portalservicios';
 import { superaTopeElementos } from './topecuerpo';
 import { revisarProxyNoReconocido } from './proxyconfianza';
 import { fireAlert } from './alerts';
@@ -310,6 +312,9 @@ export function buildApp(): FastifyInstance {
   app.register(quoteRoutes);
   app.register(requestRoutes);
   app.register(onboardingRoutes);
+  // Aprovisionamiento, lanzamiento de clientes y ampliaciones desde el Área de clientes
+  app.register(launchRoutes);
+  app.register(portalServiciosRoutes);
 
   // Sirve la UI compilada (producción) con fallback SPA optimizado en memoria y caché inmutable.
   const indexHtmlPath = path.join(config.webDist, 'index.html');

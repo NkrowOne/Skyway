@@ -45,6 +45,7 @@ import {
 import { renderInvoicePdf } from './invoicepdf';
 import { LineDraft, applyAccountDiscount, computeTotals, cuota, issueInvoice, legalMention, markIssuedInvoicePaid, roundCents, sendInvoiceEmail } from './routes/billing';
 import { getBillingAutomation } from './billingsettings';
+import { Provision, describeProvision, enqueueProvisionJobsTx, parseProvision, provisionAfterCommit, provisioningLines, runProvisionJobs } from './provision';
 import { InvoiceLine, InvoiceRow, WorkspaceRow } from './types';
 import { id as newId, safeParse } from './util';
 
@@ -73,6 +74,12 @@ export interface QuoteLine {
    * llevará la factura, así que el presupuesto la enseña igual.
    */
   irpfRate?: number;
+  /**
+   * Qué activa la línea en la cuenta al iniciarse el servicio: instantánea de la
+   * `provision` del producto, resuelta al guardar (como `irpfRate`) y congelada
+   * en la versión enviada. Ausente = nada. El cliente no la ve nunca.
+   */
+  provision?: Provision;
 }
 
 /** Línea tal como llega de la API (sin `id` o con él; `taxRate` y `period` opcionales). */
@@ -146,6 +153,8 @@ export interface QuoteRow {
   deposit_invoice_id: string | null;
   balance_invoice_id: string | null;
   recurring_activated_at: number | null;
+  /** Aviso «Tus servicios están activos» enviado (o descartado); columna de `ensureProvisionSchema`. */
+  provision_notified_at?: number | null;
   created_by: string | null;
   created_at: number;
   updated_at: number;
@@ -217,6 +226,11 @@ export interface QuoteSettings {
   onAccept: 'draft' | 'issue' | 'none';
   reminderDays: number;
   notifyEmail: string;
+  /**
+   * Las ampliaciones que pide el cliente desde el Área de clientes crean y
+   * envían el presupuesto solas (si todo lo pedido se ofrece allí).
+   */
+  autoQuoteUpgrades: boolean;
 }
 
 export interface QuoteActor {
@@ -261,7 +275,7 @@ export interface PortalQuote {
   terms: string;
   customer: { name: string; contactName: string; email: string; taxId: string; address: string; country: string };
   issuer: { companyName: string; taxId: string; address: string; email: string; phone: string };
-  lines: (Omit<QuoteLine, 'productId'> & { amountCents: number })[];
+  lines: (Omit<QuoteLine, 'productId' | 'provision'> & { amountCents: number })[];
   discountPct: number;
   depositPct: number;
   recurringStart: RecurringStart;
@@ -327,6 +341,7 @@ export const DEFAULT_QUOTE_SETTINGS: QuoteSettings = {
   onAccept: 'draft',
   reminderDays: 3,
   notifyEmail: '',
+  autoQuoteUpgrades: false,
 };
 
 export function getQuoteSettings(): QuoteSettings {
@@ -340,6 +355,7 @@ export function getQuoteSettings(): QuoteSettings {
     onAccept: raw.onAccept === 'issue' || raw.onAccept === 'none' ? raw.onAccept : 'draft',
     reminderDays: int(raw.reminderDays, 0, 60, DEFAULT_QUOTE_SETTINGS.reminderDays),
     notifyEmail: typeof raw.notifyEmail === 'string' ? raw.notifyEmail.trim().slice(0, 200) : '',
+    autoQuoteUpgrades: raw.autoQuoteUpgrades === true,
   };
 }
 
@@ -455,6 +471,9 @@ export function normalizeLines(input: QuoteLineInput[]): QuoteLine[] {
     };
     const desc = l.description?.trim();
     if (desc) line.description = desc;
+    // La instantánea solo sale del catálogo: lo que diga la petición se ignora.
+    const provision = product ? parseProvision(product.provision) : null;
+    if (provision && provision.kind !== 'none') line.provision = provision;
     return line;
   });
   if (Object.keys(errors).length > 0) throw new QuoteError(400, 'validation', 'Revisa las líneas del presupuesto.', errors);
@@ -740,6 +759,15 @@ export function quoteSummary(q: QuoteRow): QuoteSummary {
   };
 }
 
+/** «Qué se activará»: una entrada por línea con `provision`, en texto listo para pintar. */
+export function provisionPlanOf(lines: QuoteLine[]): { lineId: string; kind: Provision['kind']; label: string; detail: string }[] {
+  return provisioningLines(lines).map((l) => {
+    const p = parseProvision(l.provision);
+    const d = describeProvision(p, l.qty);
+    return { lineId: l.id, kind: p.kind, label: `${d.label} · ${l.label}`, detail: d.detail };
+  });
+}
+
 export function quoteAdminView(q: QuoteRow) {
   const c = quoteContent(q);
   const acc = acceptanceOf(q);
@@ -766,6 +794,8 @@ export function quoteAdminView(q: QuoteRow) {
     balanceInvoiceId: q.balance_invoice_id,
     recurringActivatedAt: q.recurring_activated_at,
     transferNotifiedAt: q.transfer_notified_at,
+    // Lo aceptado manda: es lo que se activa, aunque el borrador vivo cambiara.
+    provisionPlan: provisionPlanOf(q.status === 'accepted' ? acceptedContent(q).lines : c.lines),
   };
 }
 
@@ -877,7 +907,7 @@ export function portalQuoteView(q: QuoteRow): PortalQuote {
     terms: c.terms,
     customer: { name: c.customerName, contactName: c.contactName, email: c.email, taxId: c.taxId, address: c.address, country: c.country },
     issuer: issuerOf(),
-    lines: linesWithAmounts(c.lines).map(({ productId: _p, ...l }) => l),
+    lines: linesWithAmounts(c.lines).map(({ productId: _p, provision: _v, ...l }) => l),
     discountPct: c.discountPct,
     depositPct: c.depositPct,
     recurringStart: c.recurringStart,
@@ -1419,7 +1449,8 @@ function activateRecurringTx(q: QuoteRow, c: QuoteContent, workspaceId: string, 
   const ws = getWorkspace(workspaceId);
   if (!ws) throw new QuoteError(409, 'quote_no_account', 'El presupuesto no tiene cuenta asociada.');
   const recurrentes = c.lines.filter((l) => l.period !== 'once');
-  if (recurrentes.length === 0 && !c.planId) return false;
+  const aprovisionan = provisioningLines(c.lines);
+  if (recurrentes.length === 0 && !c.planId && aprovisionan.length === 0) return false;
   const moneda = c.currency.toUpperCase();
   if (recurrentes.length > 0 && expectedCurrency(ws.id) !== moneda) {
     throw new QuoteError(409, 'quote_currency_mismatch', `La cuenta factura en ${expectedCurrency(ws.id)} y el presupuesto está en ${moneda}.`);
@@ -1474,8 +1505,16 @@ function activateRecurringTx(q: QuoteRow, c: QuoteContent, workspaceId: string, 
     updateWorkspace(ws.id, { plan_id: c.planId, plan_since: ahora });
     recordPlanChange(ws.id, c.planId, ahora);
   }
+  // Los trabajos de aprovisionamiento nacen con las cuotas, en la misma
+  // transacción: «servicios y cuotas iniciados» es una sola marca.
+  const encolados = enqueueProvisionJobsTx(q.id, ws.id, aprovisionan);
   negocioRun('UPDATE quotes SET recurring_activated_at = ?, updated_at = ? WHERE id = ?', ahora, ahora, q.id);
-  addEvent(q.id, 'recurring_activated', actor, `${recurrentes.length} cuota(s) iniciada(s)`);
+  addEvent(
+    q.id,
+    'recurring_activated',
+    actor,
+    `${recurrentes.length} cuota(s) iniciada(s)${aprovisionan.length ? ` · ${encolados} servicio(s) por activar` : ''}`,
+  );
   return true;
 }
 
@@ -1583,6 +1622,8 @@ export function acceptQuote(q: QuoteRow, input: QuoteAcceptInput, actor: QuoteAc
     if (c.recurringStart === 'on_accept') activateRecurringTx(getQuote(actual.id)!, c, workspaceId, 'sistema');
   });
 
+  // Servicios: lo local se activa ya; el correo sigue en segundo plano.
+  provisionAfterCommit(q.id);
   const accepted = getQuote(q.id)!;
   // 4 bis. Emisión, fuera de la transacción: si faltan datos fiscales, se queda
   // en borrador y se avisa. Nunca deshace la aceptación.
@@ -1836,11 +1877,12 @@ export function activateRecurring(q: QuoteRow, actor: string): { quote: QuoteRow
     if (!actual) throw new QuoteError(404, 'quote_not_found', 'El presupuesto no existe.');
     assertAccepted(actual);
     const c = acceptedContent(actual);
-    if (!c.lines.some((l) => l.period !== 'once') && !c.planId) {
-      throw new QuoteError(409, 'quote_no_recurring', 'El presupuesto no tiene cuotas que iniciar.');
+    if (!c.lines.some((l) => l.period !== 'once') && !c.planId && provisioningLines(c.lines).length === 0) {
+      throw new QuoteError(409, 'quote_no_recurring', 'El presupuesto no tiene cuotas ni servicios que iniciar.');
     }
     activated = activateRecurringTx(actual, c, actual.workspace_id!, actor);
   });
+  if (activated) provisionAfterCommit(q.id);
   return { quote: getQuote(q.id)!, activated };
 }
 
@@ -1878,6 +1920,8 @@ export async function quotesTick(now = Date.now()): Promise<void> {
   } catch {
     /* aislado */
   }
+  // Activaciones pendientes (el correo que esperaba su reintento). Nunca lanza.
+  await runProvisionJobs({ now });
   try {
     const settings = getQuoteSettings();
     if (settings.reminderDays <= 0 || !canSendMail() || !portalPublicUrl()) return;

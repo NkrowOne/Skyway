@@ -11,6 +11,10 @@ import { createQuote, getQuote, getQuoteSettings, quoteAdminView } from '../quot
 import { countNewRequests, deleteRequest, getRequest, linkRequestQuote, listRequests, updateRequest } from '../requests';
 import { QuoteError } from '../quotes';
 import { negocioErrorHandler, parseBody } from './quotes';
+import { CatalogItem, accountCurrency, catalogQuoteLines, quotableProduct } from './launch';
+import { getProduct, getWorkspace } from '../db';
+import { QuoteLineInput } from '../quotes';
+import { RequestRow, requestItems } from '../requests';
 
 export async function requestRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('preHandler', requireAuth);
@@ -59,6 +63,9 @@ export async function requestRoutes(app: FastifyInstance): Promise<void> {
     if (existente && existente.status !== 'cancelled') return { quote: quoteAdminView(existente), created: false };
     const u = currentUser(req);
     const settings = getQuoteSettings();
+    // Lo que pidió el cliente desde el catálogo (`meta.items`) ya viene como
+    // líneas; lo que ya no se puede presupuestar se queda fuera y se anota.
+    const { lines, omitidos } = linesFromRequest(r);
     const q = createQuote(
       {
         workspaceId: r.workspaceId,
@@ -70,8 +77,14 @@ export async function requestRoutes(app: FastifyInstance): Promise<void> {
         title: (r.subject || 'Presupuesto').slice(0, 160),
         intro: settings.defaultIntro,
         terms: settings.defaultTerms,
-        notesInternal: `Solicitud del ${new Date(r.createdAt).toISOString().slice(0, 10)}:\n${r.message}`.slice(0, 4000),
-        lines: [],
+        notesInternal: [
+          `Solicitud del ${new Date(r.createdAt).toISOString().slice(0, 10)}:\n${r.message}`,
+          omitidos.length ? `Productos pedidos que ya no se ofrecen: ${omitidos.join(', ')}.` : '',
+        ]
+          .filter(Boolean)
+          .join('\n\n')
+          .slice(0, 4000),
+        lines,
       },
       u ? `admin:${u.email}` : 'admin',
       u?.id ?? null,
@@ -81,4 +94,20 @@ export async function requestRoutes(app: FastifyInstance): Promise<void> {
     reply.code(201);
     return { quote: quoteAdminView(q), created: true };
   });
+}
+
+/** Líneas del presupuesto con los productos que trae la solicitud (`meta.items`). */
+function linesFromRequest(r: RequestRow): { lines: QuoteLineInput[]; omitidos: string[] } {
+  const items = requestItems(r.meta);
+  if (items.length === 0) return { lines: [], omitidos: [] };
+  const ws = r.workspaceId ? getWorkspace(r.workspaceId) : undefined;
+  const currency = accountCurrency(ws);
+  const validos: CatalogItem[] = [];
+  const omitidos: string[] = [];
+  for (const it of items) {
+    const p = getProduct(it.productId);
+    if (quotableProduct(p) && p.currency.toUpperCase() === currency) validos.push({ productId: p.id, qty: it.qty });
+    else omitidos.push(it.name || it.productId);
+  }
+  return { lines: catalogQuoteLines(validos, { currency }), omitidos };
 }
