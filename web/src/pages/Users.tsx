@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useLatched } from '../hooks';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Boxes, Fingerprint, KeyRound, Pencil, Plus, Shield, Trash2 } from 'lucide-react';
+import { Boxes, Fingerprint, KeyRound, Mail, Pencil, Plus, Shield, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import { Button, Chip, ConfirmModal, EmptyState, ErrorState, Field, Modal, Skeleton, useToast } from '../components/ui';
 import { Me, Project, UserRole, UserSummary, Workspace } from '../types';
@@ -32,6 +33,7 @@ function RoleChip({ role }: { role: UserRole }) {
 
 export default function UsersPage() {
   const toast = useToast();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
 
   const me = useQuery({ queryKey: ['me'], queryFn: () => api.get<Me>('/auth/me'), staleTime: 60_000 });
@@ -84,6 +86,23 @@ export default function UsersPage() {
       invalidate();
     },
     onError: (err: Error) => toast(err.message, 'err'),
+  });
+
+  // Solo para usuarios de cliente: el servidor rechaza al administrador.
+  const [enviandoA, setEnviandoA] = useState<string | null>(null);
+  const sendLink = useMutation({
+    mutationFn: (u: UserSummary) => api.post<{ ok: boolean; sent: boolean }>(`/users/${u.id}/password-link`),
+    onMutate: (u) => setEnviandoA(u.id),
+    onSuccess: (r, u) => {
+      if (r.sent) toast(`Se ha enviado el enlace a ${u.email}`, 'ok');
+      else
+        toast('No se ha enviado: el correo no está configurado.', 'info', {
+          action: { label: 'Configurar correo', onClick: () => navigate('/settings#correo') },
+          persist: true,
+        });
+    },
+    onError: (err: Error) => toast(err.message, 'err'),
+    onSettled: () => setEnviandoA(null),
   });
 
   const projectName = (id: string) => projects.data?.projects.find((p) => p.id === id)?.name ?? id;
@@ -188,6 +207,17 @@ export default function UsersPage() {
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-1">
+              {u.role !== 'admin' && u.id !== me.data?.user?.id && (
+                <button
+                  onClick={() => sendLink.mutate(u)}
+                  disabled={enviandoA === u.id}
+                  className="rounded-md p-1.5 text-subtle transition-colors hover:bg-surface2 hover:text-txt disabled:opacity-50 max-sm:p-2.5"
+                  title="Enviar enlace para crear contraseña"
+                  aria-label={`Enviar enlace para crear contraseña a ${u.email}`}
+                >
+                  <Mail size={14} />
+                </button>
+              )}
               <button
                 onClick={() =>
                   setDraft({ id: u.id, email: u.email, password: '', role: u.role, workspaceId: u.workspaceId ?? null, projectIds: u.projectIds })
