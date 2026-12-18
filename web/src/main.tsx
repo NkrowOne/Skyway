@@ -7,6 +7,8 @@ import { setUnauthorizedHandler } from './api';
 import { instalarAutocentrado } from './autocentrar';
 import ErrorBoundary from './components/ErrorBoundary';
 import { ToastProvider } from './components/ui';
+// Figtree Variable, la letra de Nubimio, servida por la propia app (OFL 1.1).
+import '@fontsource-variable/figtree';
 import './index.css';
 // Estilos del panel sencillo «Skyway Web» (/web). Van en la misma hoja que el
 // resto: todo cuelga de `.mw`, así que no tocan al panel.

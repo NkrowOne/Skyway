@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import { AlertCircle } from 'lucide-react';
 import { api, ApiError } from '../api';
-import { BrandMark } from '../components/Layout';
+import { Marca } from '../components/Marca';
 import { Spinner } from '../components/ui';
 
 /*
@@ -44,18 +44,18 @@ export default function AccesoPage() {
   }, [navigate, queryClient]);
 
   return (
-    <div className="flex min-h-full items-center justify-center px-4 py-10">
-      <div className="card w-full max-w-sm p-6 text-center">
-        <div className="mb-4 flex justify-center">
-          <BrandMark />
-        </div>
+    <div className="flex min-h-full flex-col items-center justify-center px-4 py-10">
+      <div className="mb-7 flex justify-center text-txt">
+        <Marca alto={28} />
+      </div>
+      <div className="w-full max-w-sm rounded-2xl border border-line bg-surface p-6 text-center">
         {error ? (
           <div role="alert" className="flex flex-col items-center gap-2">
             <AlertCircle size={22} className="text-err" aria-hidden />
             <h1 className="text-base font-semibold">No se ha podido acceder</h1>
             <p className="text-sm leading-5 text-sub">{error}</p>
             <p className="text-xs leading-5 text-subtle">Vuelve al Área de clientes y pide un enlace nuevo, o accede con tu correo electrónico y contraseña.</p>
-            <Link to="/login" className="mt-3 inline-flex h-9 items-center rounded-lg bg-acc px-4 text-sm font-medium text-white hover:brightness-[1.12]">
+            <Link to="/login" className="mt-3 inline-flex h-9 items-center rounded-lg bg-acc px-4 text-sm font-semibold text-bg transition-colors hover:bg-white">
               Acceder
             </Link>
           </div>
