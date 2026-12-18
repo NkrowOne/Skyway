@@ -219,6 +219,8 @@ export async function portalGestionRoutes(app: FastifyInstance): Promise<void> {
       for (const o of owners(ws)) {
         void sendBrandMail({
           to: o.email,
+          kind: 'ai_key',
+          workspaceId: ws.id,
           subject: `Se ha creado una clave de IA · ${brandName()}`,
           heading: 'Se ha creado una clave de IA',
           paragraphs: [

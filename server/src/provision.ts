@@ -656,6 +656,8 @@ async function notifyIfAllDone(quoteId: string): Promise<void> {
       ],
       details: hechos.map((j) => customerLine(payloadOf(j))).slice(0, 30),
       action: base ? { label: 'Accede al Área de clientes', url: `${base}/clientes` } : undefined,
+      kind: 'services_active',
+      workspaceId: ws?.id ?? null,
     });
     quoteEvent(quoteId, res.ok ? `Aviso de servicios activos enviado a ${to}.` : `No se ha podido enviar el aviso de servicios activos: ${res.error}`);
   } catch {

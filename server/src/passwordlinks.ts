@@ -108,6 +108,8 @@ export async function sendPasswordLink(
   const horas = Math.round(PASSWORD_LINK_TTL_MS[purpose] / HOUR_MS);
   const r = await sendBrandMail({
     to: user.email,
+    kind: purpose === 'invite' ? 'invite' : 'password',
+    workspaceId: user.workspace_id ?? null,
     subject: purpose === 'invite' ? `Tu acceso al panel · ${marca}` : `Restablece tu contraseña · ${marca}`,
     heading: purpose === 'invite' ? 'Crea tu contraseña' : 'Restablece tu contraseña',
     paragraphs:
