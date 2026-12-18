@@ -1,0 +1,221 @@
+import { Link } from 'react-router-dom';
+import { UseQueryResult, useMutation, useQueryClient } from '@tanstack/react-query';
+import { api } from '../../api';
+import { CorreoAjustes } from '../../plataforma';
+import { BillingAutomation, BillingProfileResponse } from '../../types';
+import { cx } from '../../utils';
+import { Field, NumberInput, Toggle, useFlash, useToast } from '../ui';
+import { HitoImpago, hitosImpago, rutaContabilidad } from './contabilidad';
+import { CLAVES } from './datos';
+import { Carga, Cuerpo, ENLACE_TEXTO, PieGuardar, Seccion } from './Seccion';
+import { useBorrador } from './useBorrador';
+
+type ConsultaAuto = UseQueryResult<{ automation: BillingAutomation }>;
+
+function Opcion({
+  titulo,
+  children,
+  activa,
+  onChange,
+  desactivada,
+}: {
+  titulo: string;
+  children: React.ReactNode;
+  activa: boolean;
+  onChange: (v: boolean) => void;
+  desactivada?: boolean;
+}) {
+  return (
+    <div className="flex items-start justify-between gap-4 px-4 py-3.5 sm:px-5">
+      <div className={cx('min-w-0', desactivada && 'opacity-60')}>
+        <p className="text-sm font-medium text-txt">{titulo}</p>
+        <div className="mt-0.5 max-w-xl text-xs leading-5 text-subtle">{children}</div>
+      </div>
+      <Toggle checked={activa} onChange={onChange} disabled={desactivada} label={titulo} />
+    </div>
+  );
+}
+
+/**
+ * Cuánto hace Skyway sin intervención en cada ciclo. Cada opción dice qué pasa
+ * y cuándo; por defecto genera el borrador pero no lo emite sin revisión.
+ */
+export function AjustesAutomatizacion({ q, correo }: { q: ConsultaAuto; correo?: CorreoAjustes }) {
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const a = q.data?.automation;
+  const { d, set, sucio, descartar } = useBorrador(a ? { autoGenerate: a.autoGenerate, autoIssue: a.autoIssue, emailOnIssue: a.emailOnIssue } : undefined);
+  const [guardado, destello] = useFlash();
+
+  const guardar = useMutation({
+    mutationFn: async () => {
+      if (!d || !a) return;
+      // Solo viaja lo que ha cambiado: el servidor comprueba el correo saliente
+      // al ACTIVAR el envío, y no debe hacerlo por guardar otra opción.
+      const cambios: Partial<BillingAutomation> = {};
+      if (d.autoGenerate !== a.autoGenerate) cambios.autoGenerate = d.autoGenerate;
+      if (d.autoIssue !== a.autoIssue) cambios.autoIssue = d.autoIssue;
+      if (d.emailOnIssue !== a.emailOnIssue) cambios.emailOnIssue = d.emailOnIssue;
+      await api.put('/billing/automation', cambios);
+      await queryClient.invalidateQueries({ queryKey: CLAVES.automatizacion });
+    },
+    onSuccess: () => {
+      destello();
+      toast('Facturación automática guardada', 'ok');
+    },
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
+
+  const sinCorreo = !!correo && !correo.ready;
+  // Con Mailway elegido, lo que falta se arregla en Ajustes del panel.
+  const dondeCorreo = correo?.transport === 'mailway' ? '/settings#correo' : rutaContabilidad('ajustes', { ancla: 'correo' });
+
+  return (
+    <Seccion
+      id="automatizacion"
+      titulo="Facturación automática"
+      descripcion="Lo que Skyway hace sin intervención el día de cobro de cada cuenta. Se comprueba cada 10 minutos."
+      estado={
+        a
+          ? a.autoGenerate && a.autoIssue
+            ? { tone: 'ok', label: 'Automática' }
+            : a.autoGenerate
+              ? { tone: 'info', label: 'Borradores automáticos' }
+              : { tone: 'neutral', label: 'Manual' }
+          : null
+      }
+    >
+      <Carga listo={!!d} consulta={q} alto="h-48">
+        {d && (
+          <>
+            <div className="divide-y divide-line">
+              <Opcion titulo="Generar el borrador de cada ciclo" activa={d.autoGenerate} onChange={(v) => set(v ? { autoGenerate: true } : { autoGenerate: false, autoIssue: false })}>
+                El plan, las suscripciones, el uso medido y los pagos únicos pendientes de la cuenta pasan a un borrador sin emitir.
+              </Opcion>
+              <Opcion titulo="Emitir las facturas sin revisión" activa={d.autoIssue} onChange={(v) => set({ autoIssue: v })} desactivada={!d.autoGenerate}>
+                Numera y bloquea cada borrador en cuanto se genera. No se puede deshacer: una factura emitida solo se corrige con una rectificativa. Si está desactivado, cada
+                borrador se revisa y se emite a mano.
+              </Opcion>
+              <Opcion
+                titulo="Enviar la factura al cliente al emitirla"
+                activa={d.emailOnIssue}
+                onChange={(v) => set({ emailOnIssue: v })}
+                desactivada={sinCorreo && !d.emailOnIssue}
+              >
+                Envía el PDF al correo electrónico de facturación de la cuenta en cuanto se emite la factura.
+              </Opcion>
+            </div>
+            {sinCorreo && (
+              <p className="border-t border-line px-4 py-2.5 text-xs leading-5 text-warn sm:px-5">
+                El correo saliente no está configurado, así que las facturas no se pueden enviar.{' '}
+                <Link to={dondeCorreo} className={ENLACE_TEXTO}>
+                  Configurar correo saliente
+                </Link>
+              </p>
+            )}
+            <PieGuardar sucio={sucio} guardando={guardar.isPending} guardado={guardado} onGuardar={() => guardar.mutate()} onDescartar={descartar} />
+          </>
+        )}
+      </Carga>
+    </Seccion>
+  );
+}
+
+const PUNTO: Record<HitoImpago['tone'], string> = { neutral: 'bg-subtle', warn: 'bg-warn', err: 'bg-err' };
+
+/**
+ * La vida de una factura que no se cobra, en días desde su emisión. Se dibuja
+ * con los valores que hay en pantalla, así que al cambiar un plazo se ve al
+ * momento en qué día cae cada paso.
+ */
+function Calendario({ hitos }: { hitos: HitoImpago[] }) {
+  return (
+    <ol className="grid sm:grid-cols-4">
+      {hitos.map((h, i) => (
+        <li key={h.titulo} className="flex gap-3 sm:block">
+          <div className="flex flex-col items-center sm:flex-row" aria-hidden>
+            <span className={cx('mt-1 h-2.5 w-2.5 shrink-0 rounded-full sm:mt-0', PUNTO[h.tone])} />
+            {i < hitos.length - 1 && <span className="mt-1 w-px flex-1 bg-line2 sm:mt-0 sm:h-px sm:w-auto" />}
+          </div>
+          <div className="min-w-0 pb-4 sm:mt-2.5 sm:pb-0 sm:pr-4">
+            <p className="text-xs font-semibold text-sub tnum">Día {h.dia}</p>
+            <p className="mt-0.5 text-sm font-medium text-txt">{h.titulo}</p>
+            <p className="mt-0.5 text-xs leading-5 text-subtle">{h.detalle}</p>
+          </div>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/** Cuándo vence una factura y qué pasa si no se cobra. */
+export function AjustesImpago({ perfil, q }: { perfil: UseQueryResult<BillingProfileResponse>; q: ConsultaAuto }) {
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const p = perfil.data?.profile;
+  const a = q.data?.automation;
+  const { d, set, sucio, descartar } = useBorrador(
+    p && a ? { plazo: p.paymentTermsDays, suspender: a.dunningGraceDays, cancelar: a.dunningCancelDays } : undefined,
+  );
+  const [guardado, destello] = useFlash();
+  // La cancelación nunca puede ir antes que la suspensión.
+  const invalido = !!d && d.cancelar < d.suspender;
+
+  const guardar = useMutation({
+    mutationFn: async () => {
+      if (!d || !p || !a) return;
+      // El plazo vive en el perfil y los días de impago, en la automatización:
+      // cada uno va a su sitio, y solo si ha cambiado.
+      if (d.plazo !== p.paymentTermsDays) await api.put('/billing/profile', { paymentTermsDays: d.plazo });
+      if (d.suspender !== a.dunningGraceDays || d.cancelar !== a.dunningCancelDays) {
+        await api.put('/billing/automation', { dunningGraceDays: d.suspender, dunningCancelDays: d.cancelar });
+      }
+      // El plazo mueve el vencimiento de las facturas antiguas sin fecha propia.
+      await Promise.all([CLAVES.perfil, CLAVES.automatizacion, CLAVES.resumen, CLAVES.facturas].map((queryKey) => queryClient.invalidateQueries({ queryKey })));
+    },
+    onSuccess: () => {
+      destello();
+      toast('Plazos de vencimiento e impago guardados', 'ok');
+    },
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
+
+  // Cada consulta se reintenta por separado: la que haya fallado.
+  const consulta = perfil.isError ? perfil : q;
+
+  return (
+    <Seccion id="impago" titulo="Vencimiento e impago" descripcion="Cuántos días tiene el cliente para pagar y qué ocurre, paso a paso, si no lo hace.">
+      <Carga listo={!!d} consulta={consulta} alto="h-56">
+        {d && (
+          <>
+            <Cuerpo>
+              <div className="grid gap-3.5 sm:grid-cols-3">
+                <Field label="Plazo de pago" hint="Días desde la emisión hasta el vencimiento.">
+                  <NumberInput className="input tnum" inputMode="numeric" min={0} max={365} value={d.plazo} onChange={(v) => set({ plazo: v })} />
+                </Field>
+                <Field label="Suspender el servicio" hint="Días de impago desde el vencimiento.">
+                  <NumberInput className="input tnum" inputMode="numeric" min={0} max={365} value={d.suspender} onChange={(v) => set({ suspender: v })} />
+                </Field>
+                <Field label="Cancelar la cuenta" hint="Días de impago desde el vencimiento." error={invalido ? 'No puede ser anterior a la suspensión.' : null}>
+                  <NumberInput className="input tnum" inputMode="numeric" min={0} max={365} value={d.cancelar} onChange={(v) => set({ cancelar: v })} aria-invalid={invalido} />
+                </Field>
+              </div>
+              <div className="rounded-lg border border-line bg-surface2/40 px-4 py-4">
+                <Calendario hitos={hitosImpago(d.plazo, d.suspender, Math.max(d.suspender, d.cancelar))} />
+              </div>
+            </Cuerpo>
+            <PieGuardar
+              sucio={sucio}
+              guardando={guardar.isPending}
+              guardado={guardado}
+              invalido={invalido}
+              onGuardar={() => guardar.mutate()}
+              onDescartar={descartar}
+              nota="El plazo de pago se aplica a las facturas que se emitan a partir de ahora. Al cobrarse una factura vencida, el servicio se reactiva automáticamente, salvo en las cuentas ya canceladas."
+            />
+          </>
+        )}
+      </Carga>
+    </Seccion>
+  );
+}
