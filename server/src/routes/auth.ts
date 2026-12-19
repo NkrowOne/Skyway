@@ -11,10 +11,28 @@ import {
   signToken,
 } from '../auth';
 import { audit } from '../audit';
+import { brandName, canSendMail, sendBrandMail } from '../brandmail';
 import { cerrarSesionesDeCorreo } from '../cuentanubimio';
 import { countUsers, createUser, getUser, getUserByEmail, getWorkspace, revocarCredencialesDeUsuario, updateUserPassword } from '../db';
-import { PASSWORD_MAX, PASSWORD_MIN, lookupPasswordLink, redeemPasswordLink } from '../passwordlinks';
+import {
+  PASSWORD_MAX,
+  PASSWORD_MIN,
+  PasswordLinkError,
+  assertPasswordLinkPossible,
+  lookupPasswordLink,
+  redeemPasswordLink,
+  reservarEnlacePropio,
+  sendPasswordLink,
+} from '../passwordlinks';
 import { rateLimit } from '../ratelimit';
+import {
+  buscarCodigoVigente,
+  canjearCodigoRecuperacion,
+  eliminarCodigosRecuperacion,
+  generarCodigosRecuperacion,
+  resumenCodigosRecuperacion,
+} from '../recoverycodes';
+import { skywayPublicUrl } from '../sso';
 import { UserRow } from '../types';
 import { decoyPasswordHash, hashPasswordAsync, verifyPasswordAsync } from '../util';
 
@@ -44,6 +62,48 @@ const limiteEnlaces = rateLimit({ max: 20, windowMs: 15 * 60_000, key: (req) => 
 /** Misma respuesta para un enlace que no existe, ya usado, caducado o de un administrador (sin enumeración). */
 const ENLACE_NO_VALIDO = { error: 'El enlace no es válido o ha caducado. Solicita uno nuevo.', code: 'invalid_link' };
 
+/** Misma respuesta para correo inexistente y para código incorrecto, usado o de otra cuenta. */
+const RECUPERACION_NO_VALIDA = { error: 'El correo o el código de recuperación no son correctos.', code: 'invalid_recovery' };
+
+const passwordSchema = z
+  .string()
+  .min(PASSWORD_MIN, `La contraseña debe tener al menos ${PASSWORD_MIN} caracteres.`)
+  .max(PASSWORD_MAX, `La contraseña no puede superar los ${PASSWORD_MAX} caracteres.`);
+
+/**
+ * Generar códigos exige la contraseña actual: sin tope, una sesión robada
+ * podría usar la ruta para tantearla. Va por usuario (la ruta exige sesión).
+ */
+const limiteGenerarCodigos = rateLimit({ max: 10, windowMs: 15 * 60_000, code: 'rate_limited' });
+
+/**
+ * Enlaces pedidos por uno mismo, por IP: además del freno por cuenta de
+ * `reservarEnlacePropio`, que nadie pueda recorrer una lista de correos.
+ */
+const limiteEnlacePropio = rateLimit({ max: 5, windowMs: 15 * 60_000, key: (req) => `rcl:${req.ip}`, code: 'rate_limited' });
+
+/**
+ * Aviso a la persona de que se ha usado un código: si no ha sido ella, es lo
+ * único que le dice que alguien tiene sus códigos. Nunca lanza ni retrasa la
+ * respuesta; a un administrador también se le envía (es un aviso, no un enlace).
+ */
+function avisarRecuperacion(user: UserRow, remaining: number): void {
+  if (!canSendMail()) return;
+  const marca = brandName();
+  void sendBrandMail({
+    to: user.email,
+    kind: 'password',
+    workspaceId: user.workspace_id ?? null,
+    subject: `Se ha recuperado el acceso a tu cuenta · ${marca}`,
+    heading: 'Se ha recuperado el acceso a tu cuenta',
+    paragraphs: [
+      'Se ha cambiado la contraseña de tu cuenta con un código de recuperación y se han cerrado las demás sesiones.',
+      remaining === 1 ? 'Te queda 1 código de recuperación sin usar.' : `Te quedan ${remaining} códigos de recuperación sin usar.`,
+      'Si no has sido tú, recupera el acceso con otro de tus códigos o avisa a quien administra el servicio. Después, genera códigos nuevos en «Mi perfil» y revisa tus passkeys y tokens de API.',
+    ],
+  }).catch(() => undefined);
+}
+
 export async function authRoutes(app: FastifyInstance): Promise<void> {
   // Enlace para crear o restablecer la contraseña (invitación o restablecimiento).
   app.get('/api/auth/password-link/:token', { preHandler: limiteEnlaces }, async (req, reply) => {
@@ -72,7 +132,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     audit(
       req,
       'password_link_redeemed',
-      { type: 'user', id: r.user.id, detail: `${r.purpose === 'invite' ? 'invitación' : 'restablecimiento'}: ${r.revocadas.tokens} tokens y ${r.revocadas.llaves} llaves de acceso revocados` },
+      { type: 'user', id: r.user.id, detail: `${r.purpose === 'invite' ? 'invitación' : 'restablecimiento'}: ${r.revocadas.tokens} tokens, ${r.revocadas.llaves} llaves de acceso y ${r.revocadas.codigos} códigos de recuperación revocados` },
       r.user.email,
     );
     return { ok: true };
@@ -84,7 +144,80 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     return {
       needsSetup,
       user: user ? publicUser(user) : null,
+      // Solo si la pantalla de acceso puede ofrecer «recibir un enlace»: no
+      // dice nada de ninguna cuenta, solo si hay correo y URL pública.
+      recuperacion: { enlacePorCorreo: canSendMail() && Boolean(skywayPublicUrl()) },
     };
+  });
+
+  // Recuperar el acceso con un código de recuperación (cualquier cuenta, también administración).
+  app.post('/api/auth/recover', async (req, reply) => {
+    if (loginBlocked(req.ip)) {
+      audit(req, 'login_blocked', { type: 'ip', id: req.ip });
+      return reply.code(429).send({ error: 'Demasiados intentos fallidos. Espera 15 minutos.' });
+    }
+    const parsed = z
+      .object({
+        email: z.string().max(254, 'Email inválido').email('Email inválido'),
+        code: z.string().min(8, 'El código de recuperación no es válido.').max(40, 'El código de recuperación no es válido.'),
+        password: passwordSchema,
+      })
+      .safeParse(req.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues[0].message, code: 'validation' });
+    const email = parsed.data.email.toLowerCase();
+    // Solo frena la IP (el mismo tope del inicio de sesión), nunca la cuenta:
+    // un bloqueo por correo dejaría que cualquiera le cerrase esta vía a otro.
+    const fallo = () => {
+      recordLoginFailure(req.ip);
+      audit(req, 'recovery_failed', { type: 'user', id: email });
+      return reply.code(401).send(RECUPERACION_NO_VALIDA);
+    };
+    const user = getUserByEmail(email);
+    // El hash de la contraseña (caro) va después de validar el código, en
+    // todos los casos: así el tiempo no distingue una cuenta inexistente.
+    const codeId = buscarCodigoVigente(user, parsed.data.code);
+    if (!user || !codeId) return fallo();
+    const passwordHash = await hashPasswordAsync(parsed.data.password);
+    // Consumo atómico: si otro canje lo usó mientras se calculaba el hash, falla.
+    const r = canjearCodigoRecuperacion(user.id, codeId, passwordHash);
+    if (!r) return fallo();
+    clearLoginFailures(req.ip);
+    // La contraseña ha cambiado y las sesiones de Skyway han caducado (epoch):
+    // las del correo abiertas con la cuenta, también.
+    void cerrarSesionesDeCorreo(r.user.email);
+    audit(req, 'recovery_code_used', { type: 'user', id: r.user.id, detail: `quedan ${r.remaining} códigos` }, r.user.email);
+    setAuthCookie(reply, signToken(r.user.id), req.protocol === 'https');
+    avisarRecuperacion(r.user, r.remaining);
+    return { user: publicUser(r.user), remaining: r.remaining };
+  });
+
+  // Enlace de restablecimiento pedido por la propia persona (nunca para un administrador).
+  app.post('/api/auth/recovery-link', { preHandler: limiteEnlacePropio }, async (req, reply) => {
+    const parsed = z.object({ email: z.string().max(254, 'Email inválido').email('Email inválido') }).safeParse(req.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues[0].message, code: 'validation' });
+    const user = getUserByEmail(parsed.data.email.toLowerCase());
+    // Siempre la misma respuesta, sin esperar al envío: ni el cuerpo ni el
+    // tiempo dicen si la cuenta existe, si es de administración o si hay correo.
+    if (!user || user.role === 'admin' || !canSendMail()) return { ok: true };
+    try {
+      assertPasswordLinkPossible(user);
+    } catch (err) {
+      if (err instanceof PasswordLinkError) return { ok: true };
+      throw err;
+    }
+    // El freno por cuenta va antes de crear el enlace: crear uno anula el vigente.
+    if (!reservarEnlacePropio(user.id)) return { ok: true };
+    audit(req, 'password_link_requested', { type: 'user', id: user.id }, user.email);
+    void sendPasswordLink(user, 'reset', null)
+      .then((r) => {
+        if (!r.sent) req.log.warn({ userId: user.id, motivo: r.error }, 'No se ha podido enviar el enlace de restablecimiento');
+      })
+      .catch((err: unknown) => {
+        // Sin el token ni la URL: solo el tipo de fallo.
+        const motivo = err instanceof PasswordLinkError ? err.code : err instanceof Error ? err.name : 'desconocido';
+        req.log.warn({ userId: user.id, motivo }, 'No se ha podido enviar el enlace de restablecimiento');
+      });
+    return { ok: true };
   });
 
   app.post('/api/auth/setup', async (req, reply) => {
@@ -169,10 +302,34 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
         audit(req, 'user_credentials_revoked', {
           type: 'user',
           id: user.id,
-          detail: `${revocadas.tokens} tokens y ${revocadas.llaves} llaves de acceso`,
+          detail: `${revocadas.tokens} tokens, ${revocadas.llaves} llaves de acceso y ${revocadas.codigos} códigos de recuperación`,
         });
         return { ok: true, revocadas };
       }
+      return { ok: true };
+    });
+
+    // Códigos de recuperación: solo con la sesión del navegador (el hook de arriba).
+    secured.get('/api/auth/recovery-codes', async (req) => resumenCodigosRecuperacion(currentUser(req)!.id));
+
+    secured.post('/api/auth/recovery-codes', { preHandler: limiteGenerarCodigos }, async (req, reply) => {
+      const parsed = z.object({ current: z.string().min(1, 'Contraseña actual requerida').max(PASSWORD_MAX) }).safeParse(req.body ?? {});
+      if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues[0].message, code: 'validation' });
+      const user = currentUser(req)!;
+      if (!(await verifyPasswordAsync(parsed.data.current, user.password_hash))) {
+        return reply.code(401).send({ error: 'La contraseña actual no es correcta' });
+      }
+      // La cuenta pudo eliminarse mientras se verificaba la contraseña.
+      if (!getUser(user.id)) return reply.code(401).send({ error: 'No autenticado' });
+      const r = generarCodigosRecuperacion(user.id);
+      audit(req, 'recovery_codes_generated', { type: 'user', id: user.id, detail: `${r.codes.length} códigos` });
+      return r;
+    });
+
+    secured.delete('/api/auth/recovery-codes', async (req) => {
+      const user = currentUser(req)!;
+      const n = eliminarCodigosRecuperacion(user.id);
+      audit(req, 'recovery_codes_deleted', { type: 'user', id: user.id, detail: `${n} códigos` });
       return { ok: true };
     });
   });

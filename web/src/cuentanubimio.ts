@@ -37,3 +37,13 @@ export function urlDeCorreo(url: unknown): string | null {
     return null;
   }
 }
+
+/**
+ * Frase bajo el título de la pantalla de acceso. Quien llega desde el correo
+ * tiene que ver que esta es la misma cuenta con la que lo abre.
+ */
+export function fraseDeAcceso(state: unknown): string {
+  return destinoTrasAcceder(state) === RUTA_SALTO_CORREO
+    ? 'Accede para continuar al correo.'
+    : 'Una sola cuenta para Skyway y para el correo.';
+}

@@ -1,79 +1,15 @@
 import { useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Eye, EyeOff, Fingerprint, KeyRound, ShieldCheck, TerminalSquare, Users2 } from 'lucide-react';
+import { Eye, EyeOff, Fingerprint, ShieldCheck } from 'lucide-react';
 import { api, ApiError } from '../api';
-import { destinoTrasAcceder } from '../cuentanubimio';
+import { destinoTrasAcceder, fraseDeAcceso } from '../cuentanubimio';
 import { Marca } from '../components/Marca';
-import { Button, CopyButton, Field, Modal } from '../components/ui';
+import { RecuperarAcceso } from '../components/RecuperarAcceso';
+import { Button, Field } from '../components/ui';
+import { Me } from '../types';
 import { cx } from '../utils';
 import { loginWithPasskey, passkeysSupported } from '../webauthn';
-
-/**
- * Recuperación de acceso honesta para una plataforma auto-alojada: sin email
- * de reset (no hay proveedor de correo garantizado), tres vías reales según
- * la situación, de la más rápida a la de último recurso.
- */
-function RecoveryModal({ open, onClose, onPasskey }: { open: boolean; onClose: () => void; onPasskey: (() => void) | null }) {
-  const cmd = 'docker exec -it skyway node server/dist/tools/reset-password.js usuario@dominio.com';
-  return (
-    <Modal open={open} onClose={onClose} title="Recuperar el acceso">
-      <div className="flex flex-col gap-5 text-sm leading-relaxed text-sub">
-        {onPasskey && (
-          <div>
-            <p className="flex items-center gap-2 font-semibold text-txt">
-              <Fingerprint size={14} className="text-acc-soft" />
-              Acceso con passkey
-            </p>
-            <p className="mt-1">Si registraste una passkey, inicia sesión con ella y establece una contraseña nueva en «Seguridad».</p>
-            <Button
-              size="sm"
-              variant="secondary"
-              className="mt-2.5"
-              onClick={() => {
-                onClose();
-                onPasskey();
-              }}
-            >
-              <Fingerprint size={14} /> Iniciar sesión con passkey
-            </Button>
-          </div>
-        )}
-        <div>
-          <p className="flex items-center gap-2 font-semibold text-txt">
-            <Users2 size={14} className="text-info" />
-            Otro administrador
-          </p>
-          <p className="mt-1">
-            Otro administrador puede establecerte una contraseña nueva en <span className="text-txt">Usuarios → tu cuenta → Nueva contraseña</span>.
-            Las sesiones anteriores se invalidan de inmediato.
-          </p>
-        </div>
-        <div>
-          <p className="flex items-center gap-2 font-semibold text-txt">
-            <TerminalSquare size={14} className="text-warn" />
-            Único administrador: desde el servidor
-          </p>
-          <div className="mt-2 flex items-center gap-1 rounded-lg border border-line bg-term px-3 py-2">
-            <code className="min-w-0 flex-1 select-all whitespace-pre-wrap break-all font-mono text-xs leading-relaxed text-txt/90">
-              <span className="mr-1.5 select-none text-subtle">$</span>
-              {cmd}
-            </code>
-            <CopyButton value={cmd} title="Copiar comando" />
-          </div>
-          <p className="mt-1.5 text-xs text-subtle">
-            El comando genera una contraseña temporal, cierra el resto de sesiones y queda registrado en la auditoría. Sin Docker:{' '}
-            <code className="font-mono text-xs">npm run reset-password -w server -- usuario@dominio.com</code>
-          </p>
-        </div>
-        <p className="flex items-center gap-1.5 border-t border-line pt-3 text-xs text-subtle">
-          <KeyRound size={12} className="shrink-0" />
-          Skyway no envía correos de restablecimiento: nadie puede solicitar un restablecimiento en tu nombre desde el exterior.
-        </p>
-      </div>
-    </Modal>
-  );
-}
 
 export default function Login() {
   const [email, setEmail] = useState('');
@@ -83,12 +19,16 @@ export default function Login() {
   // Cada fallo incrementa la clave de la tarjeta: la sacudida se repite aunque el mensaje no cambie.
   const [errorShake, setErrorShake] = useState(0);
   const [recoveryOpen, setRecoveryOpen] = useState(false);
+  // Cambia en cada apertura: el modal empieza vacío y no conserva lo escrito.
+  const [recoveryKey, setRecoveryKey] = useState(0);
   const [loading, setLoading] = useState(false);
   const [pkLoading, setPkLoading] = useState(false);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   // Quien llegó para abrir el correo con su cuenta sigue allí tras acceder.
   const location = useLocation();
+  // La misma consulta que ya ha hecho App: dice si el servidor puede enviar enlaces por correo.
+  const me = useQuery({ queryKey: ['me'], queryFn: () => api.get<Me>('/auth/me'), staleTime: 60_000 });
 
   const fail = (message: string) => {
     setError(message);
@@ -149,8 +89,10 @@ export default function Login() {
           )}
         >
           <div className="mb-6 text-center">
-            <h1 className="text-xl font-bold">Iniciar sesión</h1>
-            <p className="mt-1 text-sm text-sub">Accede al panel de Skyway, la plataforma de despliegue de Nubimio</p>
+            <h1 className="text-xl font-bold">
+              Cuenta <span translate="no">Nubimio</span>
+            </h1>
+            <p className="mt-1 text-sm text-sub">{fraseDeAcceso(location.state)}</p>
           </div>
           <form onSubmit={submit} className="flex flex-col gap-4">
             <Field label="Correo electrónico">
@@ -168,23 +110,26 @@ export default function Login() {
                 autoFocus
               />
             </Field>
-            <Field
-              label={
-                <span className="flex w-full items-center justify-between">
-                  Contraseña
-                  {/* py-2 -my-2: altura táctil sin mover el rótulo de sitio. */}
-                  <button
-                    type="button"
-                    onClick={() => setRecoveryOpen(true)}
-                    className="-my-2 py-2 font-normal text-subtle transition-colors hover:text-acc-soft"
-                  >
-                    Recuperar el acceso
-                  </button>
-                </span>
-              }
-            >
+            {/* Sin Field: su <label> envolvería el botón «Recuperar el acceso» y el rótulo
+                «Contraseña» pasaría a nombrar ese botón, no el campo. */}
+            <div className="block min-w-0">
+              <div className="mb-1.5 flex items-center justify-between gap-1.5 text-xs font-medium text-sub">
+                <label htmlFor="acceso-contrasena">Contraseña</label>
+                {/* py-2 -my-2: altura táctil sin mover el rótulo de sitio. */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRecoveryKey((n) => n + 1);
+                    setRecoveryOpen(true);
+                  }}
+                  className="-my-2 py-2 font-normal text-subtle transition-colors hover:text-acc-soft"
+                >
+                  Recuperar el acceso
+                </button>
+              </div>
               <div className="relative">
                 <input
+                  id="acceso-contrasena"
                   className="input pr-10"
                   type={showPw ? 'text' : 'password'}
                   autoComplete="current-password"
@@ -202,7 +147,7 @@ export default function Login() {
                   {showPw ? <EyeOff size={14} /> : <Eye size={14} />}
                 </button>
               </div>
-            </Field>
+            </div>
             {error && <p className="tab-in text-sm text-err">{error}</p>}
             <Button type="submit" size="lg" loading={loading} className="w-full">
               Iniciar sesión
@@ -225,10 +170,12 @@ export default function Login() {
           <ShieldCheck size={12} /> Intentos limitados por IP · toda la actividad queda en el registro de actividad
         </p>
       </div>
-      <RecoveryModal
+      <RecuperarAcceso
+        key={recoveryKey}
         open={recoveryOpen}
         onClose={() => setRecoveryOpen(false)}
         onPasskey={passkeysSupported() ? passkey : null}
+        enlacePorCorreo={me.data?.recuperacion?.enlacePorCorreo === true}
       />
     </div>
   );

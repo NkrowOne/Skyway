@@ -524,7 +524,7 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
       audit(req, 'user_credentials_revoked', {
         type: 'user',
         id: userId,
-        detail: `${target.email}: ${revocadas.tokens} tokens y ${revocadas.llaves} llaves de acceso`,
+        detail: `${target.email}: ${revocadas.tokens} tokens, ${revocadas.llaves} llaves de acceso y ${revocadas.codigos} códigos de recuperación`,
       });
     }
     return { member: publicMember(getUser(userId)!) };

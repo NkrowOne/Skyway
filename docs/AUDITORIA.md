@@ -367,7 +367,19 @@ a la copia antes de que se pare (la ruta temporal de `relevotraefik.ts`).
     uso con canje atómico, caducidad de 72 h (invitación) y 2 h (restablecimiento),
     el token solo viaja por correo (quien lo pide no lo recibe), nunca para
     administradores, respuesta idéntica ante cualquier enlace no válido, límite por
-    IP y por persona, y el canje cierra sesiones y revoca tokens y llaves de acceso.
+    IP y por persona, y el canje cierra sesiones y revoca tokens, llaves de acceso
+    y códigos de recuperación.
+  - *Recuperación de la cuenta* (`recoverycodes.ts`): códigos de 16 caracteres
+    (unos 78 bits) generados con la sesión del navegador y la contraseña actual,
+    mostrados una vez y guardados solo como hash; un solo uso con consumo atómico
+    en la transacción del cambio de contraseña; respuesta idéntica para correo
+    inexistente y código no válido, con una sola consulta por hash exista o no la
+    cuenta; tope por IP compartido con el inicio de sesión; aviso por correo a la
+    persona. El enlace por correo que pide la propia persona responde siempre lo
+    mismo, no espera al envío, nunca vale para una cuenta de administración y
+    lleva límite por IP y por cuenta antes de crear nada. Restablecer la
+    contraseña de otra persona, canjear un enlace o «revocar accesos» borran
+    también los códigos. Pruebas en `test/recuperacion.test.ts`.
   - *Claves de fichero*: `mail-secrets.key` y `servers.key` (0600, AES-256-GCM, de
     32 bytes aleatorios) cifran la clave de envío de Mailway y el token de cada
     servidor remoto; ninguno sale por la API. La clave de envío solo se manda a la
@@ -496,6 +508,15 @@ Estos no son defectos, sino consecuencias del propósito de la herramienta
     restringe.
   - Los límites de frecuencia de los enlaces de contraseña están en memoria: se
     reinician con el proceso.
+  - Los códigos de recuperación no tienen bloqueo por cuenta: su entropía hace
+    inútil el tanteo y un bloqueo por correo dejaría que cualquiera le cerrase
+    la vía a otra persona. Quien consiga la hoja de códigos de alguien entra en
+    su cuenta, igual que con su contraseña: por eso se generan con la contraseña
+    actual, se ven una vez y su uso se avisa por correo.
+  - Cualquiera que conozca el correo de una cuenta que no es de administración
+    puede hacerle llegar hasta 3 enlaces de restablecimiento al día, y agotarle
+    así el cupo de ese día. No obtiene nada (el enlace solo llega al buzón de la
+    persona) y las demás vías siguen abiertas.
 
 ---
 

@@ -8,7 +8,7 @@
 > repos de GitHub y bases de datos sobre Docker, en un único servidor, con panel
 > web, métricas en vivo, dominios con TLS, backups y alertas.
 >
-> Versión de este documento: 0.42.0. Si el código y este documento discrepan,
+> Versión de este documento: 0.43.0. Si el código y este documento discrepan,
 > gana el código (`server/src/`).
 
 ---
@@ -191,6 +191,7 @@ server/src/
                         enlace de configuración, con la pertenencia comprobada en cada operación; la comparten el
                         Área de clientes y la pestaña «Correo» del panel
   passwordlinks.ts      enlaces de un solo uso para crear o restablecer la contraseña del panel (§4, §6.6)
+  recoverycodes.ts      códigos de recuperación de la cuenta: 8 de un solo uso, solo se guarda su hash (§4, §6.9)
   timeline.ts           línea de tiempo de una cuenta (§6.7): fuentes, textos para el cliente y lista blanca
   servers.ts            registro de servidores, token cifrado con `servers.key` y comprobación cada 5 minutos (§6.8)
   pendientes.ts         «Pendiente»: la bandeja del propietario, de solo lectura y sin red (§6.10)
@@ -1010,6 +1011,7 @@ nunca aplica cambios, y se guarda en el despliegue para no pagarla dos veces.
 | `quotes` (aprovisionamiento) | `provision_notified_at`: el correo «Tus servicios están activos» ya se ha enviado o descartado (se marca antes de enviarlo). Las líneas del presupuesto llevan además `provision`, la instantánea de lo que activa el producto, congelada en la versión enviada |
 | `mail_log` | un registro por correo enviado o fallido por `deliverMail` (§6.5): `id`, `ts`, `workspace_id`, `kind` (`quote`, `quote_accepted`, `quote_reminder`, `quote_payment_reminder`, `welcome`, `portal_access`, `invoice`, `admin_notice`, `services_active`, `ai_key`, `invite`, `password`, `test`; `brand` si el envío no indica tipo), `to_addr`, `subject`, `transport` (`smtp`/`mailway`), `status` (`sent`/`failed`), `error`, `message_id`. Nunca guarda el cuerpo ni secretos; se purga a los 365 días |
 | `password_links` | enlaces de un solo uso para crear o restablecer la contraseña del panel (§4): `id`, `user_id` (cae en cascada con el usuario), `token_hash` (único; el token nunca se guarda), `purpose` (`invite`/`reset`), `created_by`, `created_at`, `expires_at`, `used_at` |
+| `recovery_codes` | códigos de recuperación de la cuenta (§4): `id`, `user_id` (cae en cascada con el usuario), `code_hash` (único; el código nunca se guarda), `created_at`, `used_at`. Generar una tanda nueva sustituye la anterior; `revocarCredencialesDeUsuario` los borra junto con los tokens y las llaves de acceso |
 | `servers` | red de servidores (§6.8): `id`, `name`, `kind` (`skyway`/`mailway`), `base_url`, `token_enc` (token cifrado; no sale por la API), `region`, `notes`, `is_local` (la fila `srv_local`, «Este servidor», se crea sola), `status` (`ok`/`down`/`unknown`), `last_checked_at`, `last_ok_at`, `last_error`, `version`, `stats` (JSON), `created_at` |
 | `github_installations` | instalaciones de la GitHub App: `id`, `installation_id`, `account_login`, `account_type`, `repo_selection`, `project_id` (null = global del administrador), `created_by`, `last_used_at`, `suspended`. **No guarda credenciales**: el token de clonado se emite bajo demanda y caduca en una hora |
 
@@ -1360,14 +1362,48 @@ huérfanos).
   nunca la URL, para que un propietario no pueda quedarse con la cuenta de un
   miembro. Pedir uno nuevo anula los pendientes del usuario. Se canjean con un
   `UPDATE` condicionado (dos canjes a la vez no ganan los dos) y canjear cierra
-  las sesiones (`session_epoch`) y revoca los tokens `sky_` y las llaves de acceso
-  del usuario. Nunca valen para un administrador (ni se envían ni se canjean,
+  las sesiones (`session_epoch`) y revoca los tokens `sky_`, las llaves de acceso
+  y los códigos de recuperación del usuario. Nunca valen para un administrador (ni se envían ni se canjean,
   tampoco si lo ascendieron después). Un enlace que no existe, ya se usó, caducó o
   es de un administrador da la misma respuesta (`404 invalid_link`). Límites: 20
   peticiones por IP y 15 minutos en las rutas públicas, y 5 enlaces por persona y
   hora en las de envío. Los usados o caducados se borran a los 30 días. Sin correo
   configurado no se crea el enlace (`sent: false`); sin dirección pública del
   panel, `409 panel_url_missing`.
+- **Recuperación de la cuenta** (`recoverycodes.ts`, `routes/auth.ts`): dos vías
+  que la persona usa sola desde «Recuperar el acceso», en la pantalla de acceso.
+  - **Códigos de recuperación**, para cualquier cuenta, también de
+    administración. Los genera la propia persona en «Mi perfil» con la sesión del
+    navegador y su contraseña actual (un token `sky_` o una cookie sin la
+    contraseña no bastan): 8 códigos de 16 caracteres de un alfabeto sin letras
+    ni cifras que se confunden (unos 78 bits cada uno), que se muestran una sola
+    vez; solo se guarda su hash. `POST /api/auth/recover` cambia la contraseña con
+    uno de ellos y abre la sesión: un solo uso con consumo atómico en la misma
+    transacción que el cambio, cierre de las demás sesiones (`session_epoch`) y de
+    las del correo, y aviso por correo a la persona si hay correo configurado. No
+    revoca tokens ni llaves de acceso: es un secreto de la propia titular,
+    equivalente a su contraseña. La respuesta es la misma para un correo que no
+    existe y para un código incorrecto, usado o de otra cuenta
+    (`401 invalid_recovery`), y la búsqueda es una sola consulta por hash, exista
+    o no la cuenta. Comparte con el inicio de sesión el tope por IP (8 fallos en
+    15 minutos). **No hay bloqueo por cuenta**, a propósito: con 78 bits tantear
+    no llega a ninguna parte, y un bloqueo por correo dejaría que cualquiera le
+    cerrase la vía a otra persona.
+  - **Enlace por correo pedido por la propia persona**
+    (`POST /api/auth/recovery-link`), solo para cuentas que **no** son de
+    administración y solo si hay correo y dirección pública del panel
+    (`recuperacion.enlacePorCorreo` en `GET /api/auth/me`). Responde siempre
+    `{ ok: true }`, sin esperar al envío: ni el cuerpo ni el tiempo dicen si la
+    cuenta existe o es de administración. Es el mismo enlace de restablecimiento
+    de arriba (2 h, un uso, revoca tokens, llaves y códigos al canjearse). Límites:
+    5 peticiones por IP y 15 minutos, y por cuenta un enlace cada 10 minutos y 3
+    al día, comprobados antes de crear nada (crear uno anula el vigente).
+  - Echar a alguien de una cuenta borra también sus códigos: cuando otra persona
+    le restablece la contraseña, al canjear un enlace o cuando la titular marca
+    «revocar accesos» (`revocarCredencialesDeUsuario`). Si no, quien robó la
+    contraseña y generó los suyos conservaría una puerta trasera.
+  - Siguen valiendo la passkey, otro administrador (Usuarios) y, como último
+    recurso, `reset-password` desde el servidor.
 - **Superficie crítica**: quien accede a Skyway controla el Docker del host. El
   `docker-compose` publica la UI solo en `127.0.0.1:4000` (acceso por dominio+TLS
   vía Traefik, o túnel SSH). Recomendado: contraseña fuerte, dominio con TLS o
@@ -3126,6 +3162,14 @@ sale de aquí, con el token de gestión de administración. Hace falta Mailway
   de 2,5 s y nunca impide salir. Las sesiones abiertas en Mailway con
   contraseña o llave no se tocan.
 - Queda en el registro como `cuenta_correo`, sin el acceso.
+- **Una sola puerta**: la pantalla de acceso de Skyway se presenta como
+  «Cuenta Nubimio» y la de Mailway pone «Accede con tu cuenta Nubimio» como
+  primera opción. Las cuentas viven solo aquí (no hay base de datos
+  compartida: Mailway confía en el acceso de un solo uso), así que la
+  contraseña se recupera solo aquí (§4, «Recuperación de la cuenta»). Las
+  passkeys siguen siendo de cada panel: su identificador (`rpId`) es el nombre
+  exacto del panel y no se amplía al dominio común, porque entonces cualquier
+  web de ese dominio podría pedirlas.
 
 ### 6.10 «Pendiente»: la bandeja del propietario (`pendientes.ts`, `resumendiario.ts`)
 
@@ -3187,11 +3231,16 @@ Los cuerpos son JSON salvo indicación; la subida de archivos es binaria.
 ### 7.1 Autenticación y cuenta
 | Método | Ruta | Nivel | Descripción |
 | --- | --- | --- | --- |
-| GET | `/auth/me` | público | `needsSetup` + usuario actual |
+| GET | `/auth/me` | público | `needsSetup` + usuario actual + `recuperacion: { enlacePorCorreo }` (si la pantalla de acceso puede ofrecer el enlace por correo: hay correo y dirección pública del panel; no dice nada de ninguna cuenta) |
 | POST | `/auth/setup` | público¹ | crea el primer admin (¹solo si no hay usuarios) |
 | POST | `/auth/login` | público (rate-limit) | login por email+contraseña |
 | POST | `/auth/logout` | auth | cierra sesión |
-| POST | `/auth/password` | session | cambia la contraseña (invalida otras sesiones); con `revocarAccesos: true`, también revoca los tokens de API y las llaves de acceso del usuario |
+| POST | `/auth/password` | session | cambia la contraseña (invalida otras sesiones); con `revocarAccesos: true`, también revoca los tokens de API, las llaves de acceso y los códigos de recuperación del usuario |
+| GET | `/auth/recovery-codes` | session | estado de los códigos de recuperación propios (§4): `{ total, remaining, createdAt }` (ms; `null` sin códigos). Nunca los códigos |
+| POST | `/auth/recovery-codes` | session | `{current}`: genera 8 códigos nuevos y sustituye los anteriores → `{ codes, createdAt }` (la única vez que se ven); `401` si la contraseña actual no es correcta, `400 validation`, `429 rate_limited` (10 por persona y 15 min) |
+| DELETE | `/auth/recovery-codes` | session | elimina los códigos propios → `{ok}` |
+| POST | `/auth/recover` | público (rate-limit) | `{email, code, password}`: recupera la cuenta con un código (§4), fija la contraseña y abre la sesión → `{ user, remaining }`; `401 invalid_recovery` (misma respuesta para cualquier fallo), `400 validation`, `429` tras 8 fallos por IP en 15 min (tope compartido con el inicio de sesión) |
+| POST | `/auth/recovery-link` | público (rate-limit) | `{email}`: envía un enlace de restablecimiento a la propia persona si la cuenta existe, no es de administración y hay correo (§4). Siempre `{ok: true}`; `400 validation`, `429 rate_limited` (5 por IP y 15 min) |
 | GET | `/auth/passkeys` | auth | lista passkeys propias |
 | POST | `/auth/passkeys/options` | session | opciones de registro WebAuthn |
 | POST | `/auth/passkeys` | session | registra una passkey (409 si ya estaba registrada) |
@@ -3199,7 +3248,7 @@ Los cuerpos son JSON salvo indicación; la subida de archivos es binaria.
 | POST | `/auth/passkey-login/options` | público (rate-limit) | opciones de login con passkey |
 | POST | `/auth/passkey-login` | público (rate-limit) | login con passkey (sin email) |
 | GET | `/auth/password-link/:token` | público (rate-limit) | comprueba un enlace de contraseña (§4): `{ valid: true, email, purpose }` (`invite` o `reset`); `404 invalid_link` si no existe, se usó, caducó o es de un administrador |
-| POST | `/auth/password-link/:token` | público (rate-limit) | `{password}` (8 a 200 caracteres): canjea el enlace, fija la contraseña y revoca sesiones, tokens y llaves de acceso → `{ok}`; `400 validation`, `404 invalid_link`, `429 rate_limited` (20 por IP y 15 min) |
+| POST | `/auth/password-link/:token` | público (rate-limit) | `{password}` (8 a 200 caracteres): canjea el enlace, fija la contraseña y revoca sesiones, tokens, llaves de acceso y códigos de recuperación → `{ok}`; `400 validation`, `404 invalid_link`, `429 rate_limited` (20 por IP y 15 min) |
 
 ### 7.2 Tokens de API y usuarios
 | Método | Ruta | Nivel | Descripción |
@@ -4203,7 +4252,7 @@ HASTA=4 node scripts/prueba-real-redes.mjs                          # solo hasta
 PETICIONES_POR_SEGUNDO=50 node scripts/prueba-real-redes.mjs        # los relevos, con cinco veces más tráfico
 CONSERVAR=1 node scripts/prueba-real-redes.mjs                      # no retira lo que crea
 
-# Restablecer contraseña desde el servidor (último recurso):
+# Restablecer contraseña desde el servidor (último recurso; antes: código de recuperación, passkey u otro administrador):
 docker exec -it skyway node server/dist/tools/reset-password.js <email> [nueva]
 npm run reset-password -w server -- <email> [nueva]
 

@@ -1068,6 +1068,8 @@ export function initDb(): void {
   ensureActividadSchema();
   // Gestión del cliente: enlaces para crear o restablecer la contraseña (bloque propio al final).
   ensureGestionClienteSchema();
+  // Códigos de recuperación del acceso (bloque propio al final).
+  ensureRecoveryCodesSchema();
   // Aprovisionamiento de lo que se vende en el catálogo (bloque propio al final).
   ensureProvisionSchema();
   ensureQuoteStartSchema();
@@ -1500,14 +1502,16 @@ export function getApiToken(tokenId: string): ApiTokenRow | undefined {
 }
 
 /**
- * Revoca todos los tokens de API y las llaves de acceso de un usuario. Cambiar
- * la contraseña solo cierra las sesiones (epoch): un token `sky_` o una llave
- * de acceso de quien robó la cuenta seguirían valiendo.
+ * Revoca todos los tokens de API, las llaves de acceso y los códigos de
+ * recuperación de un usuario. Cambiar la contraseña solo cierra las sesiones
+ * (epoch): un token `sky_`, una llave de acceso o un código de recuperación
+ * de quien robó la cuenta seguirían valiendo.
  */
-export function revocarCredencialesDeUsuario(userId: string): { tokens: number; llaves: number } {
+export function revocarCredencialesDeUsuario(userId: string): { tokens: number; llaves: number; codigos: number } {
   return db.transaction(() => ({
     tokens: stmt('DELETE FROM api_tokens WHERE user_id = ?').run(userId).changes,
     llaves: stmt('DELETE FROM passkeys WHERE user_id = ?').run(userId).changes,
+    codigos: stmt('DELETE FROM recovery_codes WHERE user_id = ?').run(userId).changes,
   }))();
 }
 
@@ -5243,6 +5247,74 @@ export function consumePasswordLink(tokenHash: string, ahora: number): PasswordL
 /** Borra los enlaces caducados o usados antes de `antesDe`. */
 export function purgePasswordLinks(antesDe: number): number {
   return stmt('DELETE FROM password_links WHERE expires_at < ? OR (used_at IS NOT NULL AND used_at < ?)').run(antesDe, antesDe).changes;
+}
+
+// ---------- códigos de recuperación ----------
+
+/**
+ * Códigos de un solo uso que genera la propia persona para recuperar el acceso
+ * sin depender de otra (ver `recoverycodes.ts`). Solo se guarda el hash del
+ * código normalizado; se borran con el usuario (`ON DELETE CASCADE`, como los
+ * enlaces de contraseña y las llaves de acceso).
+ */
+function ensureRecoveryCodesSchema(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS recovery_codes (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      code_hash TEXT NOT NULL UNIQUE,
+      created_at INTEGER NOT NULL,
+      used_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_recovery_codes_user ON recovery_codes(user_id);
+  `);
+}
+
+export interface RecoveryCodeRow {
+  id: string;
+  user_id: string;
+  code_hash: string;
+  created_at: number;
+  used_at: number | null;
+}
+
+/**
+ * Sustituye todos los códigos del usuario por los nuevos, en una transacción:
+ * generar una tanda nueva invalida siempre la anterior (quien sospeche que se
+ * la han visto solo tiene que generar otra).
+ */
+export function replaceRecoveryCodes(userId: string, codeHashes: string[], createdAt: number): void {
+  transaction(() => {
+    stmt('DELETE FROM recovery_codes WHERE user_id = ?').run(userId);
+    const ins = stmt('INSERT INTO recovery_codes (id, user_id, code_hash, created_at, used_at) VALUES (?, ?, ?, ?, NULL)');
+    for (const h of codeHashes) ins.run(id('rcv'), userId, h, createdAt);
+  });
+}
+
+/** Cuántos códigos tiene la tanda actual, cuántos quedan sin usar y cuándo se generó. */
+export function recoveryCodesSummary(userId: string): { total: number; remaining: number; createdAt: number | null } {
+  const r = stmt(
+    `SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN used_at IS NULL THEN 1 ELSE 0 END), 0) AS remaining, MAX(created_at) AS created_at
+     FROM recovery_codes WHERE user_id = ?`,
+  ).get(userId) as { total: number; remaining: number; created_at: number | null };
+  return { total: r.total, remaining: r.remaining, createdAt: r.created_at };
+}
+
+export function deleteRecoveryCodes(userId: string): number {
+  return stmt('DELETE FROM recovery_codes WHERE user_id = ?').run(userId).changes;
+}
+
+/** Código sin usar por su hash (de cualquier usuario: quien llama comprueba que es del suyo). */
+export function getLiveRecoveryCodeByHash(codeHash: string): RecoveryCodeRow | undefined {
+  return stmt('SELECT * FROM recovery_codes WHERE code_hash = ? AND used_at IS NULL').get(codeHash) as RecoveryCodeRow | undefined;
+}
+
+/**
+ * Marca el código como usado de forma atómica (la condición va en el propio
+ * UPDATE): de dos canjes simultáneos solo gana uno.
+ */
+export function consumeRecoveryCode(codeId: string, ahora: number): boolean {
+  return stmt('UPDATE recovery_codes SET used_at = ? WHERE id = ? AND used_at IS NULL').run(ahora, codeId).changes === 1;
 }
 
 /** Consumo de IA de una cuenta por hora y clave en `[fromHour, toHour)` (desgloses por clave y por día). */

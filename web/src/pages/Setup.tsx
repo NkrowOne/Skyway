@@ -55,6 +55,9 @@ export default function Setup() {
           <div className="mb-6 text-center">
             <h1 className="text-xl font-bold">Configuración inicial</h1>
             <p className="mt-1 text-sm text-sub">Crea la cuenta de administrador de Skyway para comenzar</p>
+            <p className="mt-1 text-sm text-sub">
+              Será tu cuenta <span translate="no">Nubimio</span>, la misma para Skyway y para el correo.
+            </p>
           </div>
           <form onSubmit={submit} className="flex flex-col gap-4">
             <Field label="Correo electrónico">

@@ -128,6 +128,42 @@ export async function sendPasswordLink(
   return r.ok ? { sent: true } : { sent: false, error: r.error };
 }
 
+// ---------- enlaces pedidos por la propia persona ----------
+//
+// La ruta pública `/api/auth/recovery-link` deja que cualquiera pida un enlace
+// para cualquier correo. Sin freno por cuenta, alguien podría llenar el buzón
+// de otra persona o anular una y otra vez su enlace vigente (pedir uno nuevo
+// anula los anteriores), así que se admite uno cada 10 minutos y 3 al día por
+// cuenta, antes de crear nada.
+
+const ENLACE_PROPIO_INTERVALO_MS = 10 * 60_000;
+const ENLACE_PROPIO_DIA_MS = 24 * HOUR_MS;
+const ENLACE_PROPIO_MAX_DIA = 3;
+const MAX_CUENTAS_ENLACE = 5000;
+const enlacesPropios = new Map<string, number[]>();
+
+/**
+ * Apunta un enlace pedido por la propia persona si aún le quedan; devuelve
+ * false (sin apuntar nada) si ha pedido otro hace poco o ya ha agotado el día.
+ */
+export function reservarEnlacePropio(userId: string): boolean {
+  const ahora = Date.now();
+  const marcas = (enlacesPropios.get(userId) ?? []).filter((t) => ahora - t < ENLACE_PROPIO_DIA_MS);
+  if (marcas.length >= ENLACE_PROPIO_MAX_DIA || (marcas.length > 0 && ahora - marcas[marcas.length - 1] < ENLACE_PROPIO_INTERVALO_MS)) {
+    enlacesPropios.set(userId, marcas);
+    return false;
+  }
+  marcas.push(ahora);
+  enlacesPropios.delete(userId);
+  enlacesPropios.set(userId, marcas);
+  while (enlacesPropios.size > MAX_CUENTAS_ENLACE) {
+    const masAntigua = enlacesPropios.keys().next().value;
+    if (masAntigua === undefined) break;
+    enlacesPropios.delete(masAntigua);
+  }
+  return true;
+}
+
 /** Usuario del enlace si está vigente; null si no existe, se usó, caducó o es de un administrador. */
 export function lookupPasswordLink(token: string): { user: UserRow; purpose: PasswordLinkPurpose } | null {
   if (!TOKEN_RE.test(token)) return null;
@@ -146,7 +182,7 @@ export function lookupPasswordLink(token: string): { user: UserRow; purpose: Pas
 export function redeemPasswordLink(
   token: string,
   passwordHash: string,
-): { user: UserRow; purpose: PasswordLinkPurpose; revocadas: { tokens: number; llaves: number } } | null {
+): { user: UserRow; purpose: PasswordLinkPurpose; revocadas: { tokens: number; llaves: number; codigos: number } } | null {
   if (!TOKEN_RE.test(token)) return null;
   const hash = hashApiToken(token);
   return transaction(() => {

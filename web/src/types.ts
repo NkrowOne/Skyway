@@ -9,6 +9,15 @@ export interface Me {
     workspaceId?: string | null;
     workspaceName?: string | null;
   } | null;
+  /** Vías de recuperación que ofrece el servidor. Sin el campo, ninguna por correo. */
+  recuperacion?: { enlacePorCorreo: boolean };
+}
+
+/** Estado de los códigos de recuperación de la cuenta (nunca los códigos). */
+export interface EstadoCodigosRecuperacion {
+  total: number;
+  remaining: number;
+  createdAt: number | null;
 }
 
 export interface UserSummary {
