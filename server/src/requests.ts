@@ -1,0 +1,451 @@
+/**
+ * Solicitudes: de presupuesto desde la web pública y de cambio o soporte desde
+ * el Área de clientes. Llegan de gente anónima a través del portal, así que
+ * todo se acota aquí (tamaños, `meta`, idempotencia por `externalId`) y el aviso
+ * al administrador por correo se agrupa: como mucho uno cada dos minutos. La
+ * alerta del panel sale siempre, una por solicitud.
+ */
+import { auditSystem } from './audit';
+import { adminNotifyEmail, canSendMail, notifyAdmin, sendBrandMail } from './brandmail';
+import { getWorkspace, negocioAll, negocioGet, negocioRun } from './db';
+import { QuoteError } from './quotes';
+import { id as newId, safeParse } from './util';
+
+export type RequestKind = 'quote' | 'change' | 'support' | 'other';
+export type RequestStatus = 'new' | 'in_progress' | 'done' | 'archived';
+export type RequestSource = 'web_form' | 'portal' | 'admin';
+
+export interface RequestRow {
+  id: string;
+  kind: RequestKind;
+  status: RequestStatus;
+  source: RequestSource;
+  workspaceId: string | null;
+  workspaceName: string | null;
+  userEmail: string | null;
+  name: string;
+  company: string;
+  email: string;
+  phone: string;
+  subject: string;
+  message: string;
+  meta: Record<string, string | string[]>;
+  quoteId: string | null;
+  notes: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+interface RequestDbRow {
+  id: string;
+  external_id: string | null;
+  kind: RequestKind;
+  status: RequestStatus;
+  source: RequestSource;
+  workspace_id: string | null;
+  user_email: string | null;
+  name: string;
+  company: string;
+  email: string;
+  phone: string;
+  subject: string;
+  message: string;
+  meta: string;
+  quote_id: string | null;
+  notes: string;
+  created_at: number;
+  updated_at: number;
+}
+
+const KINDS: readonly RequestKind[] = ['quote', 'change', 'support', 'other'];
+const SOURCES: readonly RequestSource[] = ['web_form', 'portal', 'admin'];
+const STATUSES: readonly RequestStatus[] = ['new', 'in_progress', 'done', 'archived'];
+const EMAIL_RE = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:"]+$/;
+
+/** Límites de lo que puede guardar una solicitud. */
+export const REQUEST_LIMITS = {
+  externalId: { min: 8, max: 80 },
+  name: 120,
+  company: 160,
+  email: 200,
+  phone: 40,
+  subject: 200,
+  message: 5000,
+  notes: 5000,
+  metaKeys: 30,
+  metaKey: 60,
+  metaValue: 500,
+  metaList: 20,
+} as const;
+
+// eslint-disable-next-line no-control-regex
+const CONTROL_LINEA = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g;
+// eslint-disable-next-line no-control-regex
+const CONTROL_TEXTO = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
+
+const linea = (v: unknown): string => (typeof v === 'string' ? v.replace(CONTROL_LINEA, ' ').replace(/\s+/g, ' ').trim() : '');
+const texto = (v: unknown): string => (typeof v === 'string' ? v.replace(CONTROL_TEXTO, '').replace(/\r\n?/g, '\n').trim() : '');
+
+/**
+ * Acota `meta`: 30 claves como mucho, valores de texto de hasta 500 caracteres
+ * y listas de hasta 20 textos. Lo que no cumple se rechaza (no se recorta en
+ * silencio: el portal tiene que saber que ha mandado algo que no cabe).
+ */
+export function sanitizeMeta(meta: unknown, errors: Record<string, string>): Record<string, string | string[]> {
+  if (meta === undefined || meta === null) return {};
+  if (typeof meta !== 'object' || Array.isArray(meta)) {
+    errors.meta = 'El campo meta debe ser un objeto.';
+    return {};
+  }
+  const entradas = Object.entries(meta as Record<string, unknown>);
+  if (entradas.length > REQUEST_LIMITS.metaKeys) {
+    errors.meta = `Como máximo ${REQUEST_LIMITS.metaKeys} campos adicionales.`;
+    return {};
+  }
+  const out: Record<string, string | string[]> = {};
+  for (const [k, v] of entradas) {
+    const key = linea(k);
+    if (!key || key.length > REQUEST_LIMITS.metaKey || key === '__proto__' || key === 'constructor' || key === 'prototype') {
+      errors.meta = `El nombre de campo «${key.slice(0, 40)}» no es válido.`;
+      return {};
+    }
+    if (typeof v === 'string') {
+      if (v.length > REQUEST_LIMITS.metaValue) {
+        errors.meta = `El campo «${key}» supera ${REQUEST_LIMITS.metaValue} caracteres.`;
+        return {};
+      }
+      out[key] = texto(v);
+    } else if (Array.isArray(v)) {
+      if (v.length > REQUEST_LIMITS.metaList || v.some((x) => typeof x !== 'string' || x.length > REQUEST_LIMITS.metaValue)) {
+        errors.meta = `El campo «${key}» debe ser una lista de hasta ${REQUEST_LIMITS.metaList} textos de ${REQUEST_LIMITS.metaValue} caracteres como máximo.`;
+        return {};
+      }
+      out[key] = (v as string[]).map(linea);
+    } else if (typeof v === 'number' || typeof v === 'boolean') {
+      out[key] = String(v);
+    } else {
+      errors.meta = `El campo «${key}» debe ser un texto o una lista de textos.`;
+      return {};
+    }
+  }
+  return out;
+}
+
+function view(r: RequestDbRow): RequestRow {
+  return {
+    id: r.id,
+    kind: r.kind,
+    status: r.status,
+    source: r.source,
+    workspaceId: r.workspace_id,
+    workspaceName: r.workspace_id ? getWorkspace(r.workspace_id)?.name ?? null : null,
+    userEmail: r.user_email,
+    name: r.name,
+    company: r.company,
+    email: r.email,
+    phone: r.phone,
+    subject: r.subject,
+    message: r.message,
+    meta: safeParse<Record<string, string | string[]>>(r.meta, {}),
+    quoteId: r.quote_id,
+    notes: r.notes,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
+}
+
+export function getRequest(requestId: string): RequestRow | null {
+  const r = negocioGet<RequestDbRow>('SELECT * FROM requests WHERE id = ?', requestId);
+  return r ? view(r) : null;
+}
+
+export function listRequests(filter: { status?: string; kind?: string } = {}): RequestRow[] {
+  const where: string[] = [];
+  const params: unknown[] = [];
+  if (filter.status) {
+    where.push('status = ?');
+    params.push(filter.status);
+  }
+  if (filter.kind) {
+    where.push('kind = ?');
+    params.push(filter.kind);
+  }
+  return negocioAll<RequestDbRow>(`SELECT * FROM requests ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at DESC LIMIT 500`, ...params).map(view);
+}
+
+export function countNewRequests(): number {
+  return negocioGet<{ n: number }>("SELECT COUNT(*) AS n FROM requests WHERE status = 'new'")!.n;
+}
+
+/**
+ * Solicitud ya registrada con ese `externalId` en la MISMA cuenta (o, sin cuenta,
+ * del formulario público). El identificador es único en toda la tabla, pero la
+ * idempotencia se resuelve por (identificador, cuenta): si lo tiene otra cuenta
+ * (o el formulario), `409 conflict` sin ningún dato suyo; antes se devolvía la
+ * solicitud ajena y, en una ampliación, su presupuesto.
+ */
+function previaDe(externalId: string, workspaceId: string | null): string | null {
+  const previa = negocioGet<{ id: string; workspace_id: string | null }>('SELECT id, workspace_id FROM requests WHERE external_id = ?', externalId);
+  if (!previa) return null;
+  if ((previa.workspace_id ?? null) !== workspaceId) {
+    throw new QuoteError(409, 'conflict', 'Ese identificador ya se ha usado en otra solicitud. Genera uno nuevo.');
+  }
+  return previa.id;
+}
+
+/**
+ * Crea una solicitud. Idempotente por `externalId`: la segunda vez devuelve la
+ * misma con `created: false` y no avisa a nadie (solo dentro de la misma cuenta:
+ * si el identificador es de otra, `409 conflict`). Lanza `QuoteError` 400
+ * (`validation`, con `errors` por campo) si algo no cabe.
+ */
+export function createRequest(input: {
+  externalId?: string;
+  kind: RequestRow['kind'];
+  source: RequestRow['source'];
+  name: string;
+  company?: string;
+  email: string;
+  phone?: string;
+  subject?: string;
+  message: string;
+  meta?: Record<string, string | string[]>;
+  workspaceId?: string | null;
+  userEmail?: string | null;
+}): { id: string; created: boolean } {
+  const errors: Record<string, string> = {};
+  const L = REQUEST_LIMITS;
+  const externalId = input.externalId === undefined ? null : linea(input.externalId);
+  if (externalId !== null && (externalId.length < L.externalId.min || externalId.length > L.externalId.max || !/^[A-Za-z0-9._:-]+$/.test(externalId))) {
+    errors.externalId = `El identificador externo debe tener entre ${L.externalId.min} y ${L.externalId.max} caracteres (letras, números, «.», «_», «:» o «-»).`;
+  }
+  if (!KINDS.includes(input.kind)) errors.kind = 'El tipo de solicitud no es válido.';
+  if (!SOURCES.includes(input.source)) errors.source = 'El origen no es válido.';
+  const name = linea(input.name);
+  const company = linea(input.company);
+  const email = linea(input.email).toLowerCase();
+  const phone = linea(input.phone);
+  const subject = linea(input.subject);
+  const message = texto(input.message);
+  if (!name || name.length > L.name) errors.name = `Indica un nombre de hasta ${L.name} caracteres.`;
+  if (company.length > L.company) errors.company = `La empresa admite hasta ${L.company} caracteres.`;
+  if (!EMAIL_RE.test(email) || email.length > L.email) errors.email = 'Indica un correo electrónico válido.';
+  if (phone.length > L.phone) errors.phone = `El teléfono admite hasta ${L.phone} caracteres.`;
+  if (subject.length > L.subject) errors.subject = `El asunto admite hasta ${L.subject} caracteres.`;
+  if (!message || message.length > L.message) errors.message = `Escribe un mensaje de hasta ${L.message} caracteres.`;
+  const meta = sanitizeMeta(input.meta, errors);
+  const workspaceId = input.workspaceId ?? null;
+  if (workspaceId && !getWorkspace(workspaceId)) errors.workspaceId = 'La cuenta no existe.';
+  const userEmail = input.userEmail ? linea(input.userEmail).toLowerCase().slice(0, L.email) : null;
+  if (Object.keys(errors).length > 0) throw new QuoteError(400, 'validation', 'Revisa los datos de la solicitud.', errors);
+
+  if (externalId) {
+    const previa = previaDe(externalId, workspaceId);
+    if (previa) return { id: previa, created: false };
+  }
+  const id = newId('req');
+  const t = Date.now();
+  try {
+    negocioRun(
+      `INSERT INTO requests (id, external_id, kind, status, source, workspace_id, user_email, name, company, email, phone, subject, message, meta, quote_id, notes, created_at, updated_at)
+       VALUES (?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '', ?, ?)`,
+      id,
+      externalId,
+      input.kind,
+      input.source,
+      workspaceId,
+      userEmail,
+      name,
+      company,
+      email,
+      phone,
+      subject,
+      message,
+      JSON.stringify(meta),
+      t,
+      t,
+    );
+  } catch (err) {
+    // Dos entregas simultáneas del mismo `externalId`: gana la primera.
+    const previa = externalId ? previaDe(externalId, workspaceId) : null;
+    if (previa) return { id: previa, created: false };
+    throw err;
+  }
+  avisarSolicitudNueva(id);
+  return { id, created: true };
+}
+
+export function updateRequest(requestId: string, patch: { status?: RequestStatus; notes?: string }): RequestRow | null {
+  const actual = negocioGet<RequestDbRow>('SELECT * FROM requests WHERE id = ?', requestId);
+  if (!actual) return null;
+  const fields: Record<string, unknown> = {};
+  if (patch.status !== undefined) {
+    if (!STATUSES.includes(patch.status)) throw new QuoteError(400, 'validation', 'El estado no es válido.', { status: 'El estado no es válido.' });
+    fields.status = patch.status;
+  }
+  if (patch.notes !== undefined) fields.notes = texto(patch.notes).slice(0, REQUEST_LIMITS.notes);
+  const keys = Object.keys(fields);
+  if (keys.length > 0) {
+    fields.updated_at = Date.now();
+    const all = Object.keys(fields);
+    negocioRun(`UPDATE requests SET ${all.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, ...all.map((k) => fields[k]), requestId);
+  }
+  return getRequest(requestId);
+}
+
+export function deleteRequest(requestId: string): boolean {
+  const borradas = negocioRun('DELETE FROM requests WHERE id = ?', requestId);
+  if (borradas > 0) negocioRun('UPDATE quotes SET request_id = NULL WHERE request_id = ?', requestId);
+  return borradas > 0;
+}
+
+export function linkRequestQuote(requestId: string, quoteId: string): void {
+  negocioRun(
+    "UPDATE requests SET quote_id = ?, status = CASE WHEN status = 'new' THEN 'in_progress' ELSE status END, updated_at = ? WHERE id = ?",
+    quoteId,
+    Date.now(),
+    requestId,
+  );
+}
+
+export function portalRequestSummaries(workspaceId: string): { id: string; kind: string; subject: string; status: string; createdAt: number }[] {
+  return negocioAll<{ id: string; kind: string; subject: string; status: string; created_at: number }>(
+    'SELECT id, kind, subject, status, created_at FROM requests WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 20',
+    workspaceId,
+  ).map((r) => ({ id: r.id, kind: r.kind, subject: r.subject, status: r.status, createdAt: r.created_at }));
+}
+
+// ---------------------------------------------------------------------------
+// Aviso al administrador (agrupado)
+// ---------------------------------------------------------------------------
+
+const KIND_LABEL: Record<RequestKind, string> = { quote: 'presupuesto', change: 'cambio', support: 'soporte', other: 'otra consulta' };
+
+/** Intervalo mínimo entre dos correos de «solicitudes nuevas». */
+export const REQUEST_MAIL_INTERVAL_MS = 2 * 60_000;
+let ultimoCorreo = 0;
+let pendientes: string[] = [];
+let temporizador: NodeJS.Timeout | null = null;
+
+function avisarSolicitudNueva(requestId: string): void {
+  const r = getRequest(requestId);
+  if (!r) return;
+  // La alerta del panel, siempre (sin correo: ese va agrupado).
+  void notifyAdmin({
+    subject: '',
+    heading: `Solicitud nueva de ${KIND_LABEL[r.kind]}`,
+    paragraphs: [],
+    alertTitle: `Solicitud nueva de ${KIND_LABEL[r.kind]}: ${r.company || r.name}`,
+    alertMessage: `${r.subject ? `${r.subject} · ` : ''}${r.message.slice(0, 300)}`,
+    workspaceId: r.workspaceId,
+    type: 'request_new',
+    dedupeKey: `request:${r.id}`,
+    skipEmail: true,
+  });
+  if (!canSendMail() || !adminNotifyEmail()) return;
+  pendientes.push(requestId);
+  if (temporizador) return;
+  const espera = Math.max(0, ultimoCorreo + REQUEST_MAIL_INTERVAL_MS - Date.now());
+  temporizador = setTimeout(() => {
+    temporizador = null;
+    void enviarResumen();
+  }, espera);
+  temporizador.unref();
+}
+
+async function enviarResumen(): Promise<void> {
+  const ids = pendientes;
+  pendientes = [];
+  if (ids.length === 0) return;
+  ultimoCorreo = Date.now();
+  const filas = ids.map(getRequest).filter((r): r is RequestRow => !!r);
+  if (filas.length === 0) return;
+  const to = adminNotifyEmail();
+  if (!to) return;
+  const una = filas.length === 1 ? filas[0] : null;
+  const res = await sendBrandMail({
+    to,
+    kind: 'admin_notice',
+    workspaceId: una?.workspaceId ?? null,
+    subject: una ? `Solicitud nueva de ${KIND_LABEL[una.kind]}: ${una.company || una.name}` : `${filas.length} solicitudes nuevas`,
+    heading: una ? `Solicitud nueva de ${KIND_LABEL[una.kind]}` : `${filas.length} solicitudes nuevas`,
+    paragraphs: una
+      ? [una.message]
+      : [
+          'Se han recibido estas solicitudes:',
+          ...filas.slice(0, 10).map((r) => `· ${r.company || r.name} (${KIND_LABEL[r.kind]})${r.subject ? `: ${r.subject}` : ''}`),
+          ...(filas.length > 10 ? [`Y ${filas.length - 10} más. Consúltalas en el panel, en «Solicitudes».`] : []),
+        ],
+    details: una
+      ? [
+          { label: 'Nombre', value: una.name },
+          ...(una.company ? [{ label: 'Empresa', value: una.company }] : []),
+          { label: 'Correo electrónico', value: una.email },
+          ...(una.phone ? [{ label: 'Teléfono', value: una.phone }] : []),
+          ...(una.subject ? [{ label: 'Asunto', value: una.subject }] : []),
+          ...Object.entries(una.meta)
+            .slice(0, 15)
+            .map(([k, v]) => ({ label: k, value: Array.isArray(v) ? v.join(', ') : v })),
+        ]
+      : undefined,
+    replyTo: una?.email,
+  });
+  if (!res.ok) auditSystem('request_email_failed', res.error);
+  // Lo que haya llegado mientras se enviaba sale en el siguiente turno.
+  if (pendientes.length > 0 && !temporizador) {
+    temporizador = setTimeout(() => {
+      temporizador = null;
+      void enviarResumen();
+    }, REQUEST_MAIL_INTERVAL_MS);
+    temporizador.unref();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Productos pedidos (`meta.items`)
+// ---------------------------------------------------------------------------
+
+export interface RequestItem {
+  productId: string;
+  name: string;
+  qty: number;
+}
+
+/**
+ * `meta` solo guarda textos o listas de textos (ver `sanitizeMeta`), así que los
+ * productos pedidos viajan como una lista de JSON, uno por producto
+ * (`{"productId","name","qty"}`). Se admite también un único texto con la lista
+ * entera. Lo que no se entiende se ignora.
+ */
+export function requestItems(meta: Record<string, string | string[]>): RequestItem[] {
+  const raw = meta.items;
+  let lista: unknown[] = [];
+  if (Array.isArray(raw)) lista = raw.map((x) => safeParse<unknown>(x, null));
+  else if (typeof raw === 'string') {
+    const v = safeParse<unknown>(raw, null);
+    lista = Array.isArray(v) ? v : [];
+  }
+  const out: RequestItem[] = [];
+  for (const x of lista.slice(0, REQUEST_LIMITS.metaList)) {
+    if (!x || typeof x !== 'object') continue;
+    const o = x as Record<string, unknown>;
+    const productId = typeof o.productId === 'string' ? o.productId.trim().slice(0, 60) : '';
+    const qty = typeof o.qty === 'number' ? o.qty : Number(o.qty);
+    if (!productId || !Number.isFinite(qty) || qty <= 0 || qty > 1_000_000) continue;
+    out.push({ productId, name: typeof o.name === 'string' ? o.name.slice(0, 160) : '', qty: Math.round(qty * 1000) / 1000 });
+  }
+  return out;
+}
+
+/** Codifica los productos pedidos para `meta.items` (lo inverso de `requestItems`). */
+export function encodeRequestItems(items: RequestItem[]): string[] {
+  return items.map((i) => JSON.stringify({ productId: i.productId, name: i.name.slice(0, 120), qty: i.qty }));
+}
+
+/** Solo para pruebas: reinicia el agrupado de correos. */
+export function _resetRequestMailThrottle(): void {
+  ultimoCorreo = 0;
+  pendientes = [];
+  if (temporizador) clearTimeout(temporizador);
+  temporizador = null;
+}

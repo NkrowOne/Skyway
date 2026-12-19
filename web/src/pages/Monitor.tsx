@@ -925,7 +925,7 @@ export default function MonitorPage() {
                             'eyebrow flex items-center gap-1 text-left transition-colors hover:text-txt',
                             sortKey === c.key ? 'text-acc-soft' : 'text-subtle',
                           )}
-                          title={sortKey === c.key ? 'Quitar ordenación' : `Ordenar por ${c.label} (mayor primero)`}
+                          title={sortKey === c.key ? 'Restablecer ordenación' : `Ordenar por ${c.label} (mayor primero)`}
                         >
                           {c.label}
                           {sortKey === c.key && <ArrowDownWideNarrow size={11} />}
@@ -960,7 +960,7 @@ export default function MonitorPage() {
                                 setStateFilter('all');
                               }}
                             >
-                              Quitar filtros
+                              Restablecer filtros
                             </Button>
                           }
                         />

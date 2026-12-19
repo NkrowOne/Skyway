@@ -6,6 +6,7 @@ import { api } from '../api';
 import AislamientoRed from '../components/AislamientoRed';
 import CloudflareSettings from '../components/CloudflareSettings';
 import GithubAppPanel from '../components/GithubAppPanel';
+import CorreoSaliente from '../components/CorreoSaliente';
 import MailwaySettings from '../components/MailwaySettings';
 import OrphanData from '../components/OrphanData';
 import { useGithubReturnNotice } from '../components/useGithubReturn';
@@ -164,7 +165,7 @@ function AvisoAcme({ acme, activado }: { acme?: TraefikAcme; activado: boolean }
           {activado ? 'TLS bloqueado: Traefik no puede obtener certificados' : 'Traefik no tiene un correo válido para Let\'s Encrypt'}
         </p>
         <p className="mt-1 leading-relaxed">
-          Traefik arrancó con <span className="font-mono">{acme.email}</span>, que Let's Encrypt rechaza.{' '}
+          Traefik se inició con <span className="font-mono">{acme.email}</span>, que Let's Encrypt rechaza.{' '}
           {activado ? 'Mientras tanto, los dominios se sirven por HTTP, sin redirección a HTTPS. ' : ''}Define un correo real en{' '}
           <span className="font-mono">LETSENCRYPT_EMAIL</span> en el <span className="font-mono">.env</span> del servidor (o déjalo
           vacío), ejecuta <span className="font-mono">docker compose up -d traefik</span> y vuelve a desplegar los servicios con dominio.
@@ -495,7 +496,7 @@ export default function SettingsPage() {
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Field
                 label="Correo electrónico para Let's Encrypt"
-                hint="Activa HTTPS y la redirección a HTTPS en cada dominio. Los certificados los pide Traefik con el correo LETSENCRYPT_EMAIL del .env del servidor."
+                hint="Activa HTTPS y la redirección a HTTPS en cada dominio. Traefik solicita los certificados con el correo LETSENCRYPT_EMAIL del .env del servidor."
               >
                 <input
                   className="input"
@@ -548,7 +549,7 @@ export default function SettingsPage() {
         icon={<Cloud size={15} />}
         iconClass="text-warn"
         title="Cloudflare (DNS automático)"
-        description="Token de Cloudflare del administrador. Con él, los dominios nuevos que des de alta en los servicios —también en proyectos de clientes— se configuran solos en tu Cloudflare, sin modificar registros existentes. Las acciones de los clientes nunca lo usan. Esta sección se guarda con su propio botón."
+        description="Token de Cloudflare del administrador. Con él, los dominios nuevos que des de alta en los servicios —también en proyectos de clientes— se configuran automáticamente en tu Cloudflare, sin modificar registros existentes. Las acciones de los clientes nunca lo usan. Esta sección se guarda con su propio botón."
       >
         <CloudflareSettings />
       </SettingsSection>
@@ -573,6 +574,16 @@ export default function SettingsPage() {
         description="Conexión con el servicio de correo Mailway. Desde cada proyecto se pueden crear dominios de correo y buzones, y conectarlos a los servicios mediante variables SMTP o de API. Esta sección se guarda con su propio botón."
       >
         <MailwaySettings />
+      </SettingsSection>
+
+      <SettingsSection
+        id="correo"
+        icon={<Mail size={15} />}
+        iconClass="text-acc-soft"
+        title="Correo a clientes"
+        description="Canal de envío de los presupuestos, las facturas, las bienvenidas y los avisos a tus clientes. Los cambios se aplican al momento."
+      >
+        <CorreoSaliente />
       </SettingsSection>
 
       {settingsReady && (
@@ -720,7 +731,7 @@ export default function SettingsPage() {
             icon={<BellRing size={15} />}
             iconClass="text-warn"
             title="Alertas y notificaciones"
-            description="Notificación fuera del panel de caídas, bucles de reinicio y consumo sostenido de CPU/RAM"
+            description="Notificaciones externas de servicios no disponibles, bucles de reinicio y consumo sostenido de CPU/RAM"
             pending={pending.alerts}
           >
             {/* Tres columnas a 360px dejaban los campos en ~90px, sin sitio para el rótulo. */}
@@ -905,7 +916,7 @@ export default function SettingsPage() {
           <>
             Cada proyecto publica sus servicios con dominio por una red propia que solo comparte con Traefik: el contenedor
             de un cliente no alcanza los de otro proyecto, el panel ni Mailway. Los servicios desplegados antes de esta
-            versión siguen en la red compartida hasta su siguiente despliegue; desde aquí se pasan todos sin compilar.
+            versión siguen en la red compartida hasta su siguiente despliegue; desde aquí se pueden migrar todos sin compilar.
           </>
         }
       >

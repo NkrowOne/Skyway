@@ -92,7 +92,7 @@ construye el plan **sin efectos**:
   lo explica y lo deja pendiente.
 - **Secretos generados, la URL propia y los valores literales**.
 - Los **nombres de variable** de cada cosa y su estado: *Se aplicará*,
-  *Aplicada*, *Puesta a mano* (no se toca) o *Pendiente* (con el motivo).
+  *Aplicada*, *Configurada manualmente* (no se toca) o *Pendiente* (con el motivo).
 
 «Crear, aplicar el plan y desplegar» crea el servicio, vuelve a leer el
 manifiesto, aplica el plan y lanza el primer despliegue con todo puesto. Cada
@@ -139,7 +139,7 @@ origen. Aprobar envía la huella del plan que se ha visto (`expect`):
 
 - **Nunca se sobrescribe una variable puesta a mano.** Skyway recuerda el hash
   de lo que escribió (`service_managed_env`); si alguien cambia el valor, la
-  variable pasa a ser suya y el plan la marca como *Puesta a mano*. Lo que el
+  variable pasa a ser suya y el plan la marca como *Configurada manualmente*. Lo que el
   despliegue importó del `.env.example` y nadie ha tocado **no** cuenta como
   puesto a mano (origen `import`): es el valor de ejemplo del repositorio
   (`MAIL_HOST=mailpit` en Laravel), y el plan o el correo lo sustituyen.

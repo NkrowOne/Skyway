@@ -469,7 +469,7 @@ async function mongoRun(name: string, query: string): Promise<QueryResult> {
   });
   if (res.timedOut) {
     throw new Error(
-      'Se agotó el tiempo de espera (30 s). Ten en cuenta que la operación puede seguir ejecutándose dentro de MongoDB; comprueba db.currentOp() si era una operación pesada.',
+      'Se agotó el tiempo de espera (30 s). La operación puede seguir ejecutándose dentro de MongoDB; comprueba db.currentOp() si era una operación pesada.',
     );
   }
   if (res.exitCode === 126 || res.exitCode === 127) {

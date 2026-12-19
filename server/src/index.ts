@@ -17,7 +17,9 @@ import { revisarAislamiento } from './aislamientored';
 import { startMonitor, stopMonitor } from './monitor';
 import { closeAllSse } from './sse';
 import { startScheduler, stopScheduler } from './scheduler';
+import { cuentaTick } from './cuentanubimio';
 import { startAutoDeploy, stopAutoDeploy } from './autodeploy';
+import { startServerWatch, stopServerWatch } from './servers';
 import { migrarVinculosACuentas } from './mailwaycuentas';
 import { limpiarTemporales } from './sitios';
 
@@ -45,7 +47,7 @@ async function main(): Promise<void> {
         severity: 'critical',
         type: 'db_integrity',
         title: 'Base de datos del panel dañada',
-        message: `La comprobación de integridad de skyway.db falló al arrancar: ${integrity.slice(0, 300)}`,
+        message: `La comprobación de integridad de skyway.db falló al iniciar: ${integrity.slice(0, 300)}`,
         explanation:
           'Restaura la copia más reciente (Ajustes → Copia de seguridad del panel, o /data/backups/skyway/) deteniendo Skyway y reemplazando /data/skyway.db. Comprueba también el estado del disco.',
         dedupeKey: 'system:db-integrity',
@@ -74,6 +76,10 @@ async function main(): Promise<void> {
   startMonitor({ warn: (msg) => app.log.warn(msg) });
   startScheduler({ warn: (msg) => app.log.warn(msg) });
   startAutoDeploy({ warn: (msg) => app.log.warn(msg) });
+  startServerWatch({ warn: (msg) => app.log.warn(msg) });
+  // Cuenta Nubimio: al arrancar, Mailway vuelve a saber adónde lleva su botón
+  // de acceso (el planificador lo repasa después). Nunca lanza.
+  void cuentaTick();
   // El correo real de Traefik decide si hay TLS (tls.ts): se lee ya, antes de
   // que el panel o un despliegue lo pregunten.
   void refreshTraefikAcme();
@@ -195,6 +201,7 @@ async function shutdown(app: FastifyInstance, code: number): Promise<void> {
   stopMonitor();
   stopScheduler();
   stopAutoDeploy();
+  stopServerWatch();
   detenerVigilanciaRedes();
   // Los streams SSE no terminan solos: se cierran antes de que `app.close()`
   // se ponga a esperarlos.
@@ -220,6 +227,6 @@ async function shutdown(app: FastifyInstance, code: number): Promise<void> {
 }
 
 main().catch((err) => {
-  console.error('Error fatal al arrancar Skyway:', err);
+  console.error('Error fatal al iniciar Skyway:', err);
   process.exit(1);
 });

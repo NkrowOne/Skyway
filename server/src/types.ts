@@ -431,6 +431,11 @@ export interface AuditRow {
   target_id: string | null;
   detail: string | null;
   ip: string | null;
+  /**
+   * Cuenta (workspace) a la que pertenece la acción. Opcional al insertar: si no
+   * llega, `insertAudit` la resuelve desde el destino o desde quien actúa.
+   */
+  workspace_id?: string | null;
 }
 
 export interface SecurityFinding {
@@ -624,8 +629,23 @@ export interface WorkspaceRow {
   dunning_exempt: number;
   /** Servicio de IA cortado por impago. */
   ai_suspended: number;
+  // Gateway de IA por cuenta (ver `aigateway.ts`). Opcionales en el tipo porque
+  // las columnas se añaden con `ensureAiGatewaySchema`; en la base siempre existen.
+  /** 1 = la cuenta puede usar el gateway de IA. Lo cambia la administración. */
+  ai_enabled?: number;
+  /** Modo de cobro propio de la cuenta (`catalog` | `cost_plus`); null = el global. */
+  ai_billing_mode?: string | null;
+  /** Presupuesto mensual de IA de la cuenta (suma de sus claves); null = el valor por defecto. */
+  ai_budget_cents_month?: number | null;
+  /** Peticiones por minuto de la cuenta (suma de sus claves); null = el valor por defecto. */
+  ai_rate_limit_rpm?: number | null;
   notes: string | null;
   created_at: number;
+  // Presupuestos y solicitudes: persona de contacto de la cuenta (null = sin dato).
+  contact_name?: string | null;
+  contact_phone?: string | null;
+  /** Servidor que aloja la cuenta (`servers.ts`); null = este servidor. La columna se añade con `ensureColumn`. */
+  server_id?: string | null;
 }
 
 /**
@@ -781,6 +801,8 @@ export interface InvoiceRow {
   paid_at: number | null;
   /** 1 una vez emitida: la factura es inmutable (solo se corrige con rectificativa). */
   locked: number;
+  /** Área de clientes: cuándo avisó el cliente de que había hecho la transferencia (null = no avisó). */
+  transfer_notified_at?: number | null;
   notes: string | null;
   created_at: number;
 }
@@ -838,6 +860,8 @@ export interface BillingProfile {
   iban: string;
   bic: string;
   bankName: string;
+  /** Titular de la cuenta bancaria (Presupuestos y solicitudes). Vacío = `companyName`. */
+  accountHolder: string;
   /** Pie de página de la factura (condiciones, agradecimiento…). */
   footer: string;
 }
@@ -893,6 +917,12 @@ export interface ProductRow {
   active: number;
   archived: number;
   created_at: number;
+  // Aprovisionamiento (ver `provision.ts`). Opcionales en el tipo porque las
+  // columnas se añaden con `ensureProvisionSchema`; en la base siempre existen.
+  /** Qué activa al contratarse (JSON `Provision`; `{"kind":"none"}` = nada). */
+  provision?: string;
+  /** 1 = se ofrece en el Área de clientes para ampliar servicios. */
+  portal_offer?: number;
 }
 
 /** Tramo de precio para productos con billing_model='tiered'. */
@@ -993,6 +1023,23 @@ export interface AiModelPriceRow {
   /** Última vez que la sincronización escribió este coste (null si nunca). */
   synced_at: number | null;
   updated_at: number;
+  // Cobro por modelo (`cost_plus`) y segundo proveedor. Opcionales en el tipo por
+  // la misma razón que en `WorkspaceRow`.
+  /** `gemini` | `anthropic`, derivado del nombre del modelo. */
+  provider?: string;
+  /** Escritura de caché de 5 min y de 1 h (micro-céntimos/Mtok); null = 1,25× y 2× la entrada. */
+  cost_micros_cache_write_5m?: number | null;
+  cost_micros_cache_write_1h?: number | null;
+  /** Tramo de contexto largo: a partir de cuántos tokens de entrada se aplica (null = sin tramo). */
+  long_threshold_tokens?: number | null;
+  long_cost_micros_in?: number | null;
+  long_cost_micros_cache?: number | null;
+  long_cost_micros_out?: number | null;
+  long_cost_micros_cache_write_5m?: number | null;
+  long_cost_micros_cache_write_1h?: number | null;
+  /** Tarifa de origen (JSON: proveedor, fecha, USD/Mtok, cambio aplicado) y cuándo se cargó. */
+  list_source?: string | null;
+  list_loaded_at?: number | null;
 }
 
 /** Evento crudo de consumo (ingesta idempotente); alimenta `usage_meter_hourly`. */

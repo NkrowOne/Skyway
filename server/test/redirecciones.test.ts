@@ -34,7 +34,7 @@ import {
 import { traefikLabels, traefikServiceName } from '../src/docker/containers';
 import { domainClaimError, webmailHostError } from '../src/domainguard';
 import { resetMailwayTraefikState, TraefikDynamicConfig } from '../src/mailwaytraefik';
-import { ConfigSkyway, comprobarTlsLocal, configuracionTraefikSkyway, mezclarConfiguracion } from '../src/redirecciones';
+import { ConfigSkyway, comprobarTlsLocal, configuracionTraefikSkyway, mezclarConfiguracion, sondearTlsLocal } from '../src/redirecciones';
 import { setTraefikAcmeStateForTests } from '../src/tls';
 import type { ProjectRow, ServiceRow } from '../src/types';
 import { MW_BASE, MW_TOKEN, fakeFetch, mw } from './mailwayfake';
@@ -440,7 +440,7 @@ describe('reservas de los nombres en uso', () => {
     // sobrevive al borrado del servicio y solo se quita desde ese proyecto.
     expect(domainClaimError(['ANTES.viejo.es'], { projectId: projB.id, serviceId: null, isAdmin: true })).toBe(
       'El dominio antes.viejo.es redirige a www.nuevo.es por un cambio de dominio del proyecto «Tienda» y no se puede asignar a este servicio. ' +
-        'Para liberarlo, quita las redirecciones desde «Cambiar de dominio» de ese proyecto cuando el cambio haya terminado.',
+        'Para liberarlo, elimina las redirecciones desde «Cambiar de dominio» de ese proyecto cuando el cambio haya terminado.',
     );
     expect(domainClaimError(['www.nuevo.es'], { projectId: projB.id, serviceId: null, isAdmin: true })).toBe(
       'El dominio www.nuevo.es lo utiliza un cambio de dominio del proyecto «Tienda» (nombre en preparación) y no se puede asignar a este servicio ' +
@@ -467,7 +467,7 @@ describe('reservas de los nombres en uso', () => {
     const auditar = vi.fn();
     await expect(borrarRegistroCreado('antes.viejo.es', auditar)).rejects.toMatchObject({
       statusCode: 409,
-      message: 'El dominio antes.viejo.es redirige a otro nombre; quita antes la redirección.',
+      message: 'El dominio antes.viejo.es redirige a otro nombre; elimina primero la redirección.',
     });
     expect(auditar).not.toHaveBeenCalled();
   });
@@ -486,7 +486,7 @@ describe('reservas de los nombres en uso', () => {
     const auditar = vi.fn();
     await expect(borrarRegistroCreado('www.prep.es', auditar)).rejects.toMatchObject({
       statusCode: 409,
-      message: 'El dominio www.prep.es se está preparando en un cambio de dominio; cancela antes el cambio.',
+      message: 'El dominio www.prep.es se está preparando en un cambio de dominio; cancela primero el cambio.',
     });
     expect(auditar).not.toHaveBeenCalled();
   });
@@ -572,6 +572,16 @@ describe('comprobarTlsLocal', () => {
       expect(porDefecto.detalle).toMatch(/todavía no tiene el certificado de www\.nuevo\.es/);
       const otroNombre = await comprobarTlsLocal('tienda.nuevo.es', { destino: '127.0.0.1', puerto, ca: cert });
       expect(otroNombre).toEqual({ estado: 'invalido', detalle: 'El certificado que sirve Traefik no incluye tienda.nuevo.es.' });
+    });
+
+    it('el sondeo dice además cuándo caduca el certificado y por qué no vale', async () => {
+      const valido = await sondearTlsLocal('www.nuevo.es', { destino: '127.0.0.1', puerto, ca: cert });
+      expect(valido).toMatchObject({ estado: 'ok', motivo: null });
+      // El certificado de la prueba se emite para dos días.
+      expect(valido.caduca).toBeGreaterThan(Date.now() + 86_400_000);
+      expect(valido.caduca).toBeLessThan(Date.now() + 3 * 86_400_000);
+      expect(await sondearTlsLocal('www.nuevo.es', { destino: '127.0.0.1', puerto })).toMatchObject({ estado: 'invalido', motivo: 'sin_certificado', caduca: null });
+      expect(await sondearTlsLocal('tienda.nuevo.es', { destino: '127.0.0.1', puerto, ca: cert })).toMatchObject({ estado: 'invalido', motivo: 'otro_nombre', caduca: null });
     });
   });
 });

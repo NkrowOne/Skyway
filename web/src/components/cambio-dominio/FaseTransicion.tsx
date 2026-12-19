@@ -67,14 +67,14 @@ function mensajeActualizarYDesplegar(u: UsuarioSinGestionar): string {
 function textoAppsManuales(a: MigracionSkyway['appsManuales'][number], fromDomain: string): string {
   const apps = a.apps.join(', ');
   return a.usadoEnProyecto
-    ? `${a.email} tiene además contraseñas de aplicación creadas a mano (${apps}): Skyway pone al día los servicios de este proyecto que lo usan, pero si alguna aplicación de fuera de Skyway usa esas contraseñas, tendrá que entrar con ${a.email} tras actualizarlo o dar de baja ${fromDomain}.`
-    : `${a.email} tiene contraseñas de aplicación creadas a mano (${apps}) y no lo usa ningún servicio de este proyecto: las aplicaciones que las usan tendrán que entrar con ${a.email} tras actualizarlo o dar de baja ${fromDomain}.`;
+    ? `${a.email} tiene además contraseñas de aplicación creadas manualmente (${apps}): Skyway actualiza los servicios de este proyecto que lo usan, pero si alguna aplicación de fuera de Skyway usa esas contraseñas, tendrá que entrar con ${a.email} tras actualizarlo o dar de baja ${fromDomain}.`
+    : `${a.email} tiene contraseñas de aplicación creadas manualmente (${apps}) y no lo usa ningún servicio de este proyecto: las aplicaciones que las usan tendrán que entrar con ${a.email} tras actualizarlo o dar de baja ${fromDomain}.`;
 }
 
 /** La misma advertencia en la confirmación de actualizar un buzón. */
 function notaAppsManuales(a: MigracionSkyway['appsManuales'][number] | undefined): string | null {
   if (!a) return null;
-  return `Contraseñas de aplicación creadas a mano: ${a.apps.join(', ')}. Las aplicaciones de fuera de Skyway que las usen tendrán que entrar con ${a.email}.`;
+  return `Contraseñas de aplicación creadas manualmente: ${a.apps.join(', ')}. Las aplicaciones de fuera de Skyway que las usen tendrán que entrar con ${a.email}.`;
 }
 
 /**
@@ -173,7 +173,7 @@ export default function FaseTransicion({
         )}
         {correo && (
           <p>
-            Desde ahora el correo sale como @{m.toDomain}. Lo que llegue a @{m.fromDomain} sigue entrando en los mismos buzones.
+            Desde ahora el correo se envía como @{m.toDomain}. Lo que llegue a @{m.fromDomain} sigue entrando en los mismos buzones.
           </p>
         )}
       </div>
@@ -230,7 +230,7 @@ export default function FaseTransicion({
             ))}
           </ul>
           <p className="mt-1.5 text-xs leading-5 text-subtle">
-            Son variables que Skyway no gestiona (puestas a mano, con otro nombre o que toman el usuario de otra variable). «Actualizar y
+            Son variables que Skyway no gestiona (configuradas manualmente, con otro nombre o que toman el usuario de otra variable). «Actualizar y
             desplegar» actualiza el usuario del buzón, las cambia al usuario nuevo y vuelve a desplegar los servicios que las usan con la
             versión en marcha. La baja de {m.fromDomain} lo hace también.
           </p>
@@ -314,7 +314,7 @@ export default function FaseTransicion({
       >
         {correo && (
           <p className="mt-2 text-sm text-sub">
-            El correo volverá a salir como @{m.fromDomain}. Quien ya haya actualizado sus dispositivos seguirá entrando con su usuario de{' '}
+            El correo volverá a enviarse como @{m.fromDomain}. Quien ya haya actualizado sus dispositivos seguirá entrando con su usuario de{' '}
             {m.toDomain}.
           </p>
         )}
@@ -374,7 +374,7 @@ export default function FaseTransicion({
             </div>
           )}
           {viejoWebmail && <p>{viejoWebmail} dejará de funcionar.</p>}
-          <p className="text-xs leading-5 text-subtle">Si acabas de cambiar el MX, espera al menos un día: algunos servidores tardan en ver el cambio.</p>
+          <p className="text-xs leading-5 text-subtle">Si acabas de cambiar el MX, espera al menos un día: algunos servidores tardan en detectar el cambio.</p>
         </div>
       </ConfirmModal>
 

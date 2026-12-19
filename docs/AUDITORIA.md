@@ -42,6 +42,9 @@ recomendaciones a futuro.
 | 17 | Media | Dominios reservados (Mailway) | Al cambiar los nombres de la instancia de Mailway, Skyway sustituía la lista de hosts reservados por los nuevos: `mail.viejo.com` y `webmail.viejo.com`, que siguen apuntando al servidor y que los titulares tienen configurados, quedaban libres y el servicio de un cliente podía asignárselos y obtener su certificado. | Los nombres que dejan de anunciarse (por la instancia, por la URL configurada, al desconectar o en las etiquetas de Traefik de los contenedores `mailway-*`) pasan a `mailway.previousHosts` y siguen reservados hasta que el administrador los libera en Ajustes → Correo (`DELETE /mailway/previous-hosts/:host`, con sesión). Prueba en `test/dominios.test.ts`. |
 | 18 | Media | DNS automático (reemplazo) | Nuevo: el administrador puede sustituir en Cloudflare el registro del hosting anterior. Sin límites, permitiría reapuntar nombres de la plataforma o de otro proyecto. | Solo administrador con sesión de navegador, solo A/AAAA/CNAME del nombre exacto, confirmando los registros revisados (409 si cambiaron), en un lote atómico y con copia para restaurar (un segundo reemplazo del mismo nombre se suma a la copia, no la sustituye); nunca el panel, el `rootDomain`, los nombres de Mailway ni los reservados a otro proyecto. |
 | 19 | Alta | Dependencias / DoS | zod 3.25 (congelado: zod 4 es una versión mayor que no se adopta) tiene el aviso GHSA-mrhx-c7xc-m3w5: `z.array()` valida todos los elementos aunque la lista pase de `.max()` y crea un issue por cada uno que no vale (`z.record()`, por cada clave), y varios esquemas no llevaban `.max()`. Un JSON de 1 MB con medio millón de ceros en `projectIds` costaba unos 200 MB de memoria y 0,6 s de CPU por petición, y la respuesta de error ocupaba 17 MB. | Hook `preValidation` global en `app.ts` (`superaTopeElementos`, `topecuerpo.ts`): un cuerpo con más de 20 000 elementos (elementos de lista más claves de objeto, contados sin recursión y con salida temprana) responde 400 `demasiados_elementos` antes de que corra ningún handler ni esquema, también en el login. La misma petición cuesta ahora unos 12 ms y 5 MB. Quedan fuera el proxy del gateway de IA (`/gw/…`, reenvía el cuerpo sin zod) y los webhooks (`/api/webhooks/…`, firmados y sin zod); la subida de archivos recibe un Buffer, que no se recorre. Prueba en `test/tope-elementos.test.ts`. |
+| 20 | Alta | Gateway de IA (cuentas) | Un propietario podía crear claves de IA sin límite, fijarse presupuesto, ritmo y modelos, y consumir sin tope de cuenta; si la cuenta no estaba suscrita a los medidores de tokens, el consumo se reenviaba igual y no se facturaba. | La IA se activa por cuenta (`workspaces.ai_enabled`, solo la administración; se activó al actualizar en las cuentas que ya tenían claves). El propietario no fija límites (403 `ai_key_limits_admin_only`), hay un tope de claves vivas por cuenta (10 por defecto, 409 `ai_key_limit`) y un presupuesto y un ritmo de cuenta en cada petición. Falla cerrado: sin suscripción a los medidores (`catalog`) o sin precio del modelo (`cost_plus`) responde 402 sin reenviar, también con las claves ya emitidas. Prueba en `test/aigateway-cobro.test.ts`. |
+| 21 | Media | Gateway de IA (medición de Gemini) | No se contaban los `toolUsePromptTokenCount` como entrada, y las herramientas que Google cobra por consulta (`googleSearch`, `googleSearchRetrieval`, `urlContext`, `codeExecution`, `googleMaps`) pasaban sin medirse ni cobrarse. | La entrada suma `toolUsePromptTokenCount`; esas herramientas se rechazan con 400 en las rutas nativas y en la compatible con OpenAI (también dentro de `extra_body`). En Anthropic, lo mismo con las herramientas del servidor, `mcp_servers`, `container`, `speed`, `fallbacks`, `inference_geo`, `service_tier` y las betas fuera de la lista. |
+| 22 | Media | Gateway de IA (streaming) | En la ruta compatible con OpenAI, un flujo cortado antes del trozo final con `usage` no se registraba: bastaba con cerrar la conexión para no pagar. | Se registra con la entrada estimada de la petición y la salida estimada de lo reenviado, marcado `estimated` (igual en Anthropic, que mide la entrada real de `message_start`). |
 
 | 20 | Alta | Anti fuerza bruta / aislamiento | La corrección 2 confiaba en `X-Forwarded-For` de cualquier dirección privada (`uniquelocal`), pero los servicios con dominio comparten la red `skyway-edge` con el panel: un contenedor de cliente llamaba a `http://skyway:4000/api/auth/login` rotando la cabecera, el límite de 8 intentos por IP no se aplicaba nunca y la auditoría quedaba falseada. | Sin `TRUST_PROXY`, solo cuentan como proxy el loopback y las IP del contenedor de Traefik (`SKYWAY_TRAEFIK_CONTAINER`, `skyway-traefik` por defecto) en todas sus redes, leídas de Docker al arrancar y cada minuto (`proxyconfianza.ts`). Un error pasajero de Docker conserva las IP conocidas (solo «no existe» las vacía); una petición con `X-Forwarded-For` desde una dirección privada no reconocida fuerza una relectura antes de que la ruta use la IP (Traefik recreado con otra IP) y, si sigue sin reconocerse, deja una línea en el registro y la alerta «Cabecera de proxy desde una dirección no reconocida» (una sola, sin repetir). Sin Traefik se registra una vez. `TRUST_PROXY` fijada por el operador se respeta tal cual. Prueba en `test/proxy.test.ts`. **Efecto**: una instalación con el proxy en otro contenedor u otra máquina (no `skyway-traefik`) pasa a ver la IP del proxy en todas las visitas, con el límite de login compartido, hasta fijar `TRUST_PROXY` o `SKYWAY_TRAEFIK_CONTAINER`; la alerta lo señala. |
 | 21 | Alta | Multi-inquilino (GitHub) | El token global de GitHub y las instalaciones globales de la App los usaba cualquier servicio: un miembro creaba un servicio con la URL de un repositorio privado del operador (o de otro cliente) y Skyway lo clonaba con la credencial del operador; `/github/lookup`, el listado de repos y ramas de una instalación global y la detección de dependencias también la usaban para cualquiera. | Marca por servicio `GitConfig.origenAdmin` («repositorio fijado por un administrador»), que pone solo el servidor: al crear un servicio de repositorio (alta, plantillas de Railway, importador) si lo hace un administrador, y se quita si otra persona cambia el repositorio (auditado `service_git_origin`). Las credenciales globales solo se usan si el proyecto no es de ninguna cuenta o si el servicio lleva la marca (`credencialesGlobalesPermitidas`, `github/resolve.ts`); el operador sigue construyendo en su organización y desplegando en la cuenta del cliente. Para quien no es administrador, en un proyecto de cliente: `/github/lookup` y la detección de dependencias van como anónimo, las instalaciones globales no se listan ni se pueden fijar (403) y sus repos y ramas no se enumeran; «URL manual (token global)» deja de ofrecerse. **Migración**: los servicios de repositorio que ya existían se marcan todos como fijados por un administrador (`migrations:git_origen_admin_v1`), porque no hay forma de saber quién puso su repositorio y dejar de actualizar despliegues que funcionan sería peor; conviene revisar los servicios de repositorio de las cuentas de cliente creados antes de esta versión. Pruebas en `test/aislamiento-clientes.test.ts`. |
@@ -51,6 +54,18 @@ recomendaciones a futuro.
 | 25 | Baja | Fuga de datos internos | El propietario veía las notas internas de su cuenta, la exención de morosidad y los borradores de factura con sus notas. | `notes` y `dunning_exempt` solo salen para administradores (`publicWorkspace(ws, esAdmin)`); los borradores no se listan ni se descargan (404) para quien no es administrador. Las facturas emitidas no cambian: sus observaciones se imprimen en el PDF del cliente. Prueba en `test/aislamiento-clientes.test.ts`. |
 | 26 | Baja | Aislamiento de red | Mover un proyecto a otra cuenta vaciaba sus miembros, pero no las comparticiones de red: la red privada de un cliente seguía abierta a la del otro. | Al cambiar de cuenta se retiran las comparticiones en los dos sentidos (`quitarComparticionesDeProyecto`, auditado `service_shares_cleared`) y se desconectan de la red las copias en marcha (sin Docker, en el próximo despliegue). Prueba en `test/aislamiento-clientes.test.ts`. |
 | 27 | Media | Aislamiento de red entre clientes | Todos los servicios con dominio compartían la red de Docker `skyway-edge` con el panel, Traefik y Mailway, y Docker no filtra el tráfico dentro de una red: el contenedor de un cliente abría cualquier puerto de los contenedores con dominio de otro cliente (también los que Traefik no publica, y sin su autenticación de borde), `http://skyway:4000` y la administración del motor de correo (`mailway-mail:8080`). Reproducido con Docker real. | **Una red de borde por proyecto** (`skyway_edge_<slug>`, `redesborde.ts`): dentro solo están Traefik y los servicios con dominio de ese proyecto. Cada contenedor lleva la suya en `traefik.docker.network` y Skyway conecta Traefik a ella antes de arrancarlo. `skyway-edge` queda como red de plataforma: el panel, Traefik, Mailway y los **proyectos de plataforma** (el del panel de Mailway conectado en Ajustes, los que marque un administrador con sesión y, solo sin cuenta de cliente, el que tenga una variable que apunte a un contenedor `mailway-…`). Cada red usa una subred /25 (`SKYWAY_EDGE_SUBNET_BITS`) de un trozo que Docker da por libre, para no agotar sus rangos. Un conciliador vuelve a conectar Traefik a todas (al arrancar el panel, cuando Docker avisa de que Traefik ha arrancado y cada minuto; `skyway update` lo hace también, sin depender del panel) y retira las de los proyectos borrados. Traefik lleva `net.ipv4.ip_forward=0`: está en todas las redes y no debe servir de puente entre ellas. El slug de proyecto `edge` queda reservado (su red privada se llamaría `skyway-edge`). Probadas y descartadas: `enable_icc=false` en `skyway-edge` (corta también a Traefik, al panel y a Mailway, y solo se fija al crear la red) y meter Traefik en la red privada de cada proyecto (resolvería los alias que eligen los clientes; un servicio llamado `skyway` suplantaría al panel). **Migración**: actualizar no toca ningún contenedor. Los servicios ya desplegados siguen en `skyway-edge`, funcionando igual, hasta su siguiente despliegue o hasta «Aislar ahora» (Ajustes → Aislamiento de red; `POST /api/system/red/aplicar`), que los vuelve a desplegar de uno en uno con la imagen que tienen en marcha, sin compilar y con relevo sin corte. La alerta `red_borde_sin_aislar` dice cuántos quedan. Idempotente (repetir no recrea nada) y reversible (el interruptor de la misma tarjeta y «Volver a la red compartida»; cambiar el interruptor o la lista de proyectos de plataforma exige sesión de navegador, un token no puede). Si la red de un proyecto no se puede preparar, el despliegue sale en la compartida con la alerta `red_borde`: nunca deja un dominio sin servicio. Pruebas en `test/redes-borde.test.ts` y, con Docker y Traefik reales, `scripts/prueba-real-redes.mjs` (§6). Lo que queda fuera, en §3. |
+| 28 | Media | Ampliaciones del Área de clientes | Con `autoQuoteUpgrades`, cualquier petición creaba y enviaba un presupuesto (hasta 10 000 unidades por línea), también para una cuenta suspendida o con deuda, sin tope por cuenta. | `routes/portalservicios.ts`: cantidad máxima 100 por línea; solo hay presupuesto automático si la cuenta está al corriente, la petición es prudente (IA, correo y plan de alojamiento, una unidad por tipo; el resto, 10 por producto) y la cuenta no ha recibido 3 automáticos en 24 h (contados en la base). Si no, queda la solicitud con `meta.autoQuoteSkipped` y `quote: null`. |
+| 29 | Media | Límites por cuenta | Las altas de personas y las ampliaciones solo tenían el límite por IP: con varias IP se podían crear cientos de usuarios o solicitudes en una cuenta. | `ratelimit.ts` (`dentroDelLimite`): altas de personas 10 por hora y 30 al día por cuenta (Área de clientes y `POST /api/workspaces/:id/members` para quien no es administrador); ampliaciones 10 por hora por cuenta. `429 rate_limited` con texto claro. |
+| 30 | Media | Autoservicio en el panel | `selfService.team` y `selfService.ai` solo se aplicaban en el Área de clientes: el propietario hacía lo mismo desde el panel. | `routes/workspaces.ts` (personas y enlace de contraseña, salvo el propio) y `routes/aigateway.ts` (crear claves) responden `403 self_service_disabled` a quien no es administrador. Revocar y leer siguen abiertos. |
+| 31 | Baja | Idempotencia de solicitudes | `externalId` era global: otra cuenta que repitiera el identificador recibía la solicitud ajena (`created: false` con su id). | `requests.ts` (`previaDe`): solo se devuelve la previa de la misma cuenta; de otra, `409 conflict` sin datos. |
+| 32 | Baja | Enlace de contraseña | El límite por persona contaba antes de comprobar que la persona era de la cuenta y su clave no incluía la cuenta. | El límite se aplica tras la comprobación, con clave `cuenta:usuario`, en el portal y el panel. |
+| 33 | Baja | Fuga de datos internos | El resumen de servicios mostraba al cliente el error de Mailway tal cual. | `routes/launch.ts`: quien no es administrador ve «El servicio de correo no responde en este momento.». |
+| 34 | Media | Token de un servidor remoto | Cambiar la dirección de un servidor conservaba el token guardado y lo enviaba al origen nuevo. | `servers.ts`: cambiar de origen con token guardado exige el token en el mismo cambio (`400 token_required`); la pantalla Red lo pide. |
+| 35 | Alta | Correo entre cuentas | Un proyecto que pasaba a otra cuenta conservaba su enlace de Mailway: el correo (y el salto a Mailway del Área de clientes) de la cuenta nueva podía resolver al cliente de la anterior. | `cuentacorreo.ts` (`clienteLocalComprobado`): el cliente local solo vale si Mailway confirma que es de esta cuenta (`checkOwnedSummary`); lo usan el panel y `routes/portal.ts`. |
+| 36 | Baja | Cuenta reservada del correo | `configuration@<dominio>` (remitente de Mailway) podía verse, cambiarse o crearse desde Skyway si existía como buzón. | `cuentacorreo.ts`: no se lista ni cuenta, y cualquier operación sobre ella responde `409 mail_reserved`. |
+| 37 | Media | Correo caído | Con Mailway sin responder, `GET …/mail` decía «no contratado» (`enabled: false`). | Responde `502 mail_unavailable` (panel y portal); «no contratado» solo cuando Mailway confirma que el cliente no existe. |
+| 38 | Baja | Datos internos | La lista de cuentas daba `server_id` a todos y la actividad del correo mostraba ids internos de Mailway (`mbx_…`, `token:…`, referencias). | `server_id` solo para administradores; `detalleEnLinea` muestra solo campos conocidos y quita ids internos. |
+| 39 | Baja | Textos de la actividad | Títulos con el nombre técnico de la acción, JSON crudo, roles en inglés y el prefijo `admin:` del actor. | `timeline.ts`: título en español para cada acción auditada, ajustes de IA en frase, roles traducidos y actor sin prefijo; `provision.ts` sin puntuación doble. |
 
 Todas verificadas: `npm run typecheck` y `npm run build` en verde, y *smoke test*
 del servidor confirmando las cabeceras y que las rutas nuevas exigen sesión.
@@ -332,12 +347,49 @@ a la copia antes de que se pare (la ruta temporal de `relevotraefik.ts`).
   `server/test/actualizacion-automatica.test.ts` (el script real con dobles de
   docker, curl y systemctl) y `server/test/herramientas.test.ts`.
 
+- **Gestión del cliente, enlaces de contraseña, claves de fichero y servidores
+  remotos** (revisión del código de `cuentacorreo.ts`, `routes/portalgestion.ts`,
+  `routes/cuentacorreo.ts`, `passwordlinks.ts`, `correo.ts`, `servers.ts` y
+  `timeline.ts`; no se ha ejecutado una prueba de intrusión). Controles que hay:
+  - *Pertenencia*: cada operación sobre un buzón, alias, dominio, clave de IA o
+    persona vuelve a leer el cliente de la cuenta y busca el recurso dentro de él;
+    el de otra cuenta responde 404 y no cambia nada. Las rutas del Área de clientes
+    exigen además propietario en cada petición (`requirePortalOwner`), y un
+    propietario no gestiona a otro ni a sí mismo en el equipo.
+  - *Autoservicio*: `selfService.{ai,mail,team}` se comprueba en el servidor en
+    cada escritura (`403 self_service_disabled`), no solo en la interfaz.
+  - *Secretos*: la clave de IA y la contraseña de un buzón salen una sola vez en
+    la respuesta que las crea; no van a la auditoría, a los avisos ni a
+    `mail_log`. Del texto de los errores se tacha lo que parece una clave de envío.
+    Crear un buzón o restablecer su contraseña desde el panel exige sesión de
+    navegador.
+  - *Enlaces de contraseña*: 32 bytes aleatorios, solo se guarda el hash, un solo
+    uso con canje atómico, caducidad de 72 h (invitación) y 2 h (restablecimiento),
+    el token solo viaja por correo (quien lo pide no lo recibe), nunca para
+    administradores, respuesta idéntica ante cualquier enlace no válido, límite por
+    IP y por persona, y el canje cierra sesiones y revoca tokens y llaves de acceso.
+  - *Claves de fichero*: `mail-secrets.key` y `servers.key` (0600, AES-256-GCM, de
+    32 bytes aleatorios) cifran la clave de envío de Mailway y el token de cada
+    servidor remoto; ninguno sale por la API. La clave de envío solo se manda a la
+    dirección del panel de Mailway, sin seguir redirecciones y nunca a un dominio
+    que sirva otro servicio de Skyway; la comprobación de servidores tampoco sigue
+    redirecciones.
+  - *Lo que ve el cliente*: costes fuera de las respuestas de IA, de «qué tiene» la
+    cuenta y de la actividad; la actividad sale de una lista blanca con textos
+    propios, sin IP, sin correos de la administración y sin notas internas.
+
 ---
 
 ## 3. Riesgos aceptados por diseño
 
 Estos no son defectos, sino consecuencias del propósito de la herramienta
 (paridad con Railway). Se documentan para que sean decisiones conscientes.
+
+- **Clave `skp_` y autoservicio**: una clave `skp_` robada junto con el id de un
+  propietario permite, con el autoservicio activo, crear un miembro o cambiar la
+  contraseña de un buzón de esa cuenta; por eso quien apague los saltos de un
+  solo uso (`ssoEnabled`) para acotar el alcance de la clave debe apagar también
+  el autoservicio.
 
 - **Control del Docker del host**: montar `/var/run/docker.sock` implica que quien
   entra en Skyway controla todos los contenedores del servidor. Mitigado por bind
@@ -424,6 +476,27 @@ Estos no son defectos, sino consecuencias del propósito de la herramienta
     IP (los puertos 80 y 443 de Traefik, un `hostPort` que haya fijado un
     administrador). El 4000 del panel solo se publica en `127.0.0.1`.
 
+- **Gestión del cliente y correo a clientes** (límites conocidos, no defectos):
+  - El enlace de contraseña por correo hace del buzón de la persona un factor de
+    acceso al panel: quien lea ese correo antes que ella puede canjearlo dentro de
+    su caducidad. Se acota con un solo uso, caducidad corta y el cierre de sesiones
+    y la revocación de tokens y llaves al canjear.
+  - Un token `sky_` de un propietario robado puede suspender o borrar buzones y
+    alias de su cuenta y pedir enlaces de configuración (esas rutas del panel no
+    exigen sesión de navegador; solo crear un buzón y restablecer una contraseña lo
+    exigen). No puede ver ni fijar contraseñas, ni tocar otra cuenta.
+  - Las claves de fichero (`mail-secrets.key`, `servers.key`) viven en la misma
+    carpeta de datos que la base de datos: una copia de la base sola no revela los
+    secretos, pero una copia de toda la carpeta sí. No hay rotación automática:
+    cambiarlas obliga a volver a conectar Mailway y a introducir de nuevo los
+    tokens de los servidores.
+  - La dirección de un servidor remoto la fija un administrador con sesión de
+    navegador y admite `http://` y cualquier host, también internos: con `http://`
+    el token viajaría sin cifrar. Es una decisión de quien administra, no se
+    restringe.
+  - Los límites de frecuencia de los enlaces de contraseña están en memoria: se
+    reinician con el proceso.
+
 ---
 
 ## 4. Recomendaciones (endurecimiento futuro, sin urgencia)
@@ -457,6 +530,11 @@ Estos no son defectos, sino consecuencias del propósito de la herramienta
 - **Informe de importación**: además de las contraseñas en los comandos, lo lee
   cualquier miembro con acceso al proyecto; conviene acotarlo al administrador o
   enmascararlo.
+
+- **Gestión del cliente**: exigir sesión de navegador también a suspender, activar
+  y borrar buzones y alias y a pedir enlaces de configuración desde el panel, como
+  ya ocurre al crear un buzón o restablecer una contraseña; permitir `https://`
+  únicamente en la dirección de los servidores remotos.
 
 ---
 

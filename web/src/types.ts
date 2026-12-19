@@ -272,6 +272,9 @@ export interface Workspace {
   billing_address: string | null;
   /** País del cliente (ISO 3166-1 alfa-2). «ES» por defecto. */
   billing_country?: string;
+  /** Persona de contacto y teléfono de la cuenta (alta de cliente y presupuestos). */
+  contact_name?: string | null;
+  contact_phone?: string | null;
   billing_day: number;
   /** Descuento comercial (%) de la cuenta; null = hereda el del plan. */
   discount_pct: number | null;
@@ -302,6 +305,8 @@ export interface Workspace {
     maxMembers: boolean;
     modules: boolean;
   };
+  /** Servidor asignado (`null`: el local). El detalle de la cuenta aún no lo envía. */
+  server_id?: string | null;
 }
 
 export interface WorkspaceProject {
@@ -458,6 +463,8 @@ export interface BillingProfile {
   iban: string;
   bic: string;
   bankName: string;
+  /** Titular de la cuenta bancaria; vacío = la razón social. */
+  accountHolder?: string;
   footer: string;
 }
 
@@ -554,6 +561,8 @@ export interface BillingAutomation {
   dunningCancelDays: number;
   /** Enviar la factura en PDF al cliente al emitirla. Requiere SMTP configurado. */
   emailOnIssue: boolean;
+  /** Avisar al cliente por correo en cada etapa de impago. Requiere correo saliente. */
+  emailOnOverdue: boolean;
 }
 
 // ---------- catálogo multimodular ----------
@@ -591,6 +600,10 @@ export interface Product {
   in_use: boolean;
   tiers: PriceTier[];
   created_at: number;
+  /** Qué activa al contratarse (`provision.ts` del servidor). */
+  provision?: import('./lanzamiento').Provision;
+  /** 1 si se ofrece en el Área de clientes para ampliar servicios. */
+  portal_offer?: number;
 }
 
 export interface Subscription {

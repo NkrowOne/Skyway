@@ -271,7 +271,7 @@ describe('webhooks y referencias', () => {
       hosts: mapa(r0.json).map((h: Json) => (h.from === 'www.bots.es' ? { ...h, modo: 'servir' } : h)),
     });
     expect(principal.json.avisos).toContain(
-      'Con «Servir también», www.bots.es seguirá siendo el dominio principal de «Portada»: su PUBLIC_URL no pasará a app.bots2.es.',
+      'Con «Servir también», www.bots.es seguirá siendo el dominio principal de «Portada»: su PUBLIC_URL no cambiará a app.bots2.es.',
     );
     expect(r.json.avisos.some((a: string) => a.startsWith('Con «Servir también»'))).toBe(false);
 
@@ -303,7 +303,7 @@ describe('webhooks y referencias', () => {
     const principal = await call('POST', `${base}/${mid}/hosts/mode`, { serviceId: www.id, from: ['www.bots.es'], modo: 'servir' });
     expect(principal.status, principal.raw).toBe(200);
     expect(principal.json.avisos).toContain(
-      'Con «Servir también», www.bots.es seguirá siendo el dominio principal de «Portada»: su PUBLIC_URL no pasará a app.bots2.es.',
+      'Con «Servir también», www.bots.es seguirá siendo el dominio principal de «Portada»: su PUBLIC_URL no cambiará a app.bots2.es.',
     );
     const deshecho = await call('POST', `${base}/${mid}/hosts/mode`, { serviceId: www.id, from: 'www.bots.es', modo: 'redirigir' });
     expect(deshecho.status, deshecho.raw).toBe(200);
@@ -822,12 +822,12 @@ describe('despliegue con el usuario nuevo tras un reinicio de Skyway', () => {
       deploymentId: retry.id,
       estado: 'error',
       error:
-        'El despliegue no ha terminado bien tras un reinicio de Skyway y «Bot» no puede enviar correo: su usuario ya es bot@h2.es y el contenedor en marcha sigue con bot@h.es. Pulsa «Reintentar este servicio».',
+        'El despliegue no ha terminado correctamente tras un reinicio de Skyway y «Bot» no puede enviar correo: su usuario ya es bot@h2.es y el contenedor en marcha sigue con bot@h.es. Pulsa «Reintentar este servicio».',
     });
     expect(alertaDe(bot)).toMatchObject({
       severity: 'critical',
       message:
-        'El usuario de correo de «Bot» ha cambiado a bot@h2.es y su despliegue no ha terminado bien tras un reinicio de Skyway: el contenedor en marcha sigue entrando con bot@h.es, que ya no es válido.',
+        'El usuario de correo de «Bot» ha cambiado a bot@h2.es y su despliegue no ha terminado correctamente tras un reinicio de Skyway: el contenedor en marcha sigue entrando con bot@h.es, que ya no es válido.',
     });
   });
 
@@ -838,7 +838,7 @@ describe('despliegue con el usuario nuevo tras un reinicio de Skyway', () => {
     m.triggers = [];
     marcarCambiosInterrumpidos();
     expect(getDomainMigration(mid)!.servicios[bot.id]).toMatchObject({ deploymentId: depId, estado: 'error' });
-    expect(getDomainMigration(mid)!.servicios[bot.id].error).toMatch(/^El despliegue no ha terminado bien tras un reinicio de Skyway y «Bot»/);
+    expect(getDomainMigration(mid)!.servicios[bot.id].error).toMatch(/^El despliegue no ha terminado correctamente tras un reinicio de Skyway y «Bot»/);
     expect(alertaDe(bot)?.severity).toBe('critical');
     await esperarTareasCambioDominio();
     expect(m.triggers).toEqual([]);

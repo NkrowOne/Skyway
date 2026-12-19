@@ -29,7 +29,7 @@ export function entregaMientrasMxFuera(dominio: string, recepcionExterna: boolea
     return `Hasta que cambies el MX, ${desdeAqui} se entrega allí y los buzones de aquí no reciben nada todavía.`;
   }
   const local =
-    `El servidor de correo lo trata ya como propio: ${desdeAqui} se queda en los buzones de aquí ` +
+    `El servidor de correo ya lo trata como propio: ${desdeAqui} se entrega en los buzones de aquí ` +
     'o se rechaza si la dirección solo existe en el proveedor actual.';
   if (recepcionExterna === false) return `${local} Cambia el MX cuando los buzones estén listos.`;
   return isAdmin

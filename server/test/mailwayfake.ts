@@ -585,6 +585,11 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
         if (name.length > 80) return badRequest('El nombre del cliente no puede superar los 80 caracteres.');
         client.name = name;
       }
+      // Cambio de plan (aprovisionamiento del correo): el plan tiene que existir.
+      if (b.planId !== undefined) {
+        if (typeof b.planId !== 'string' || !mw.plans.some((p) => p.id === b.planId)) return badRequest('El plan indicado no existe.', 'plan_not_found');
+        client.planId = b.planId;
+      }
     }
     const plan = mw.plans.find((p) => p.id === client.planId) ?? mw.plans[0];
     const full = { ...client, contactEmail: client.contactEmail ?? '', plan, users: [] };

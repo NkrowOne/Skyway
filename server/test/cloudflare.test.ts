@@ -1299,7 +1299,7 @@ describe('los registros que crea el DNS automático quedan reservados hasta que 
     expect(r.json.result).toBe('deleted');
     expect(cf.records.filter((x) => x.name === 'clientea.operador.com')).toEqual([]);
     expect(cf.calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual([`/zones/zona_operador_com/dns_records/${enCf.id}`]);
-    expect(listAudit({ action: 'cloudflare_dns_record_deleted' })[0]).toMatchObject({ detail: 'clientea.operador.com: registro borrado' });
+    expect(listAudit({ action: 'cloudflare_dns_record_deleted' })[0]).toMatchObject({ detail: 'clientea.operador.com: registro eliminado' });
     expect((r.json.records as Json[]).some((x) => x.domain === 'clientea.operador.com')).toBe(false);
 
     r = await call('POST', `/api/projects/${projB.id}/services`, ownerB, {

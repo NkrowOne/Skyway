@@ -155,7 +155,7 @@ const MAIL_ROLE_LABEL: Record<MailRole, string> = {
   api_key: 'clave de API',
 };
 
-const MANUAL = 'Tiene un valor puesto a mano: no se modifica.';
+const MANUAL = 'Tiene un valor configurado manualmente: no se modifica.';
 export const PLAN_CAMBIADO = 'El plan ha cambiado desde que lo revisaste: revísalo de nuevo antes de aprobarlo.';
 const SIN_DOMINIO = 'El servicio todavía no tiene dominio: se definirá cuando lo tenga y vuelvas a desplegar.';
 
@@ -595,7 +595,7 @@ export function buildPlan(opts: {
       reason: anyBlocked
         ? blocked
         : noSecret
-          ? 'Las variables de la credencial tienen un valor puesto a mano: Skyway no las sobrescribe.'
+          ? 'Las variables de la credencial tienen un valor configurado manualmente: Skyway no las sobrescribe.'
           : partial
             ? partialConnectionMessage(names.conflicts)
             : null,
@@ -611,7 +611,7 @@ export function buildPlan(opts: {
       for (const v of plan.vars) {
         if (v.resource === 'mail' && v.status === 'apply') {
           v.status = 'blocked';
-          v.reason = noSecret ? 'La credencial no cabe en ninguna variable libre.' : 'La conexión quedaría a medias: revisa el motivo del correo.';
+          v.reason = noSecret ? 'La credencial no cabe en ninguna variable libre.' : 'La conexión quedaría incompleta: revisa el motivo del correo.';
         }
       }
     }
@@ -948,7 +948,7 @@ export function reconcileOnDeploy(service: ServiceRow, cfg: GitConfig, log: (lin
   if (pending.length > 0) {
     const recursos = plan.resources.filter((r) => r.status === 'apply').map((r) => r.label);
     log(
-      `⚠ ${needs.manifestFile} pide cambios que requieren aprobación (${recursos.join(', ')}: ${pending.join(', ')}). ` +
+      `⚠ ${needs.manifestFile} solicita cambios que requieren aprobación (${recursos.join(', ')}: ${pending.join(', ')}). ` +
         'El despliegue continúa con lo ya aprobado. Apruébalos en Variables → Integraciones: las bases de datos, cualquiera con ' +
         'acceso al proyecto; el correo, quien gestiona el proyecto.',
     );

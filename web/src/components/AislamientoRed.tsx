@@ -148,7 +148,7 @@ export default function AislamientoRed() {
             `${confirmacion.nombre ? `El servicio «${confirmacion.nombre}» se volverá` : `${cuenta(confirmacion.cuantos, 'servicio se volverá', 'servicios se volverán')}`} a desplegar con la imagen que ya ` +
             `${confirmacion.cuantos === 1 ? 'tiene' : 'tienen'} en marcha, sin compilar${confirmacion.cuantos === 1 ? '' : ' y de uno en uno'}, para pasar a ${destino}. ` +
             'Los servicios «sin corte» siguen atendiendo durante el cambio: al retirar la copia anterior, alguna petición puede tardar unos segundos y, ' +
-            'con mucho tráfico, perderse alguna. Los de «una sola copia» tienen la parada breve de cualquier despliegue.',
+            'con mucho tráfico, perderse alguna. Los de «una sola copia» tienen la breve interrupción de cualquier despliegue.',
           label: activo ? 'Aislar' : 'Cambiar de red',
           variant: 'primary',
         }
@@ -262,7 +262,7 @@ export default function AislamientoRed() {
                     <p className="mt-px truncate text-xs text-subtle">
                       {activo
                         ? s.red === 'mixta'
-                          ? 'A mitad de un cambio: tiene copias en la red compartida.'
+                          ? 'Cambio en curso: tiene copias en la red compartida.'
                           : 'En la red compartida con los demás proyectos.'
                         : 'En la red de su proyecto.'}
                     </p>
@@ -301,7 +301,7 @@ export default function AislamientoRed() {
       <div className="mt-1 border-t border-line/60 pt-3">
         <p className="text-sm font-medium">Proyectos de plataforma</p>
         <p className="mt-1 text-xs text-subtle">
-          Se quedan en la red de plataforma, con el panel, Traefik y Mailway. El proyecto del panel de Mailway se reconoce
+          Permanecen en la red de plataforma, con el panel, Traefik y Mailway. El proyecto del panel de Mailway se reconoce
           automáticamente.
         </p>
         {plataforma.length > 0 && (
@@ -317,8 +317,8 @@ export default function AislamientoRed() {
                     disabled={ocupado}
                     onClick={() => cambiar.mutate({ plataforma: elegidos.filter((id) => id !== p.projectId) })}
                     className="rounded-md p-1 text-subtle transition-colors hover:bg-surface2 hover:text-txt disabled:opacity-45 max-sm:p-2.5"
-                    title="Quitar de la red de plataforma"
-                    aria-label={`Quitar ${p.project} de la red de plataforma`}
+                    title="Retirar de la red de plataforma"
+                    aria-label={`Retirar ${p.project} de la red de plataforma`}
                   >
                     <X size={13} />
                   </button>

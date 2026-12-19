@@ -12,7 +12,7 @@ describe('entregaMientrasMxFuera', () => {
     expect(entregaMientrasMxFuera('cliente.es', true, false)).toMatch(/se entrega allí/);
     // false: MX de los dos proveedores o aún sin medir; Mailway lo entrega aquí.
     const local = entregaMientrasMxFuera('cliente.es', false, true);
-    expect(local).toMatch(/se queda en los buzones de aquí/);
+    expect(local).toMatch(/se entrega en los buzones de aquí/);
     expect(local).not.toMatch(/se entrega allí/);
     expect(local).not.toMatch(/actualiza/);
   });
@@ -20,7 +20,7 @@ describe('entregaMientrasMxFuera', () => {
   it('con un Mailway que no lo informa, actualizarlo solo se le pide al administrador', () => {
     expect(entregaMientrasMxFuera('cliente.es', null, true)).toMatch(/actualiza Mailway/);
     const miembro = entregaMientrasMxFuera('cliente.es', undefined, false);
-    expect(miembro).toMatch(/se queda en los buzones de aquí/);
+    expect(miembro).toMatch(/se entrega en los buzones de aquí/);
     expect(miembro).not.toMatch(/actualiza Mailway/);
     expect(miembro).toMatch(/el administrador de la plataforma/);
   });

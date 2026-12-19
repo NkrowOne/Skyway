@@ -4,11 +4,14 @@ export class ApiError extends Error {
   code?: string;
   /** Segundos que pide esperar el servidor (`Retry-After` de un 429). */
   retryAfter?: number;
-  constructor(status: number, message: string, code?: string, retryAfter?: number) {
+  /** Errores por campo de una validación (`400 validation`), si el servidor los envía. */
+  errors?: Record<string, string>;
+  constructor(status: number, message: string, code?: string, retryAfter?: number, errors?: Record<string, string>) {
     super(message);
     this.status = status;
     this.code = code;
     this.retryAfter = retryAfter;
+    this.errors = errors;
   }
 }
 
@@ -55,6 +58,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
       body?.error || `Error ${res.status}`,
       typeof body?.code === 'string' ? body.code : undefined,
       Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : undefined,
+      body?.errors && typeof body.errors === 'object' ? (body.errors as Record<string, string>) : undefined,
     );
   }
   return body as T;
@@ -66,7 +70,9 @@ export const api = {
     request<T>(path, { method: 'POST', body: body === undefined ? '{}' : JSON.stringify(body) }),
   put: <T>(path: string, body: unknown) => request<T>(path, { method: 'PUT', body: JSON.stringify(body) }),
   patch: <T>(path: string, body: unknown) => request<T>(path, { method: 'PATCH', body: JSON.stringify(body) }),
-  del: <T>(path: string) => request<T>(path, { method: 'DELETE' }),
+  /** `body`: para los borrados que piden confirmación en el cuerpo (p. ej. `{ confirm }`). */
+  del: <T>(path: string, body?: unknown) =>
+    request<T>(path, body === undefined ? { method: 'DELETE' } : { method: 'DELETE', body: JSON.stringify(body) }),
 };
 
 /** Abre un EventSource contra la API (cookies incluidas por same-origin). */

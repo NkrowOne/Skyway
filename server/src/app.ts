@@ -3,6 +3,7 @@ import path from 'path';
 import Fastify, { FastifyError, FastifyInstance, FastifyRequest } from 'fastify';
 import cookie from '@fastify/cookie';
 import fastifyStatic from '@fastify/static';
+import { correoRoutes } from './routes/correo';
 import { ZodError } from 'zod';
 import { COOKIE_NAME } from './auth';
 import { config } from './config';
@@ -45,6 +46,23 @@ import { cloudflareRoutes } from './routes/cloudflare';
 import { domainMigrationRoutes } from './routes/domainmigrations';
 import { sitioRoutes } from './routes/sitios';
 import { webdavRoutes } from './routes/webdav';
+// Área de clientes: API del portal (claves skp_), sus ajustes y el salto (SSO) al panel.
+import { portalRoutes } from './routes/portal';
+import { portalAdminRoutes } from './routes/portaladmin';
+import { portalGestionRoutes } from './routes/portalgestion';
+import { cuentaRoutes } from './routes/cuenta';
+import { cuentaCorreoRoutes } from './routes/cuentacorreo';
+import { skywaySsoRoutes } from './sso';
+// Presupuestos y solicitudes: presupuestos, solicitudes y alta de cliente en un paso.
+import { quoteRoutes } from './routes/quotes';
+import { requestRoutes } from './routes/requests';
+import { onboardingRoutes } from './routes/onboarding';
+import { timelineRoutes } from './routes/timeline';
+import { serverRoutes } from './routes/servers';
+import { portalActividadRoutes } from './routes/portalactividad';
+import { launchRoutes } from './routes/launch';
+import { portalServiciosRoutes } from './routes/portalservicios';
+import { pendientesRoutes } from './routes/pendientes';
 import { superaTopeElementos } from './topecuerpo';
 import { revisarProxyNoReconocido } from './proxyconfianza';
 import { fireAlert } from './alerts';
@@ -294,6 +312,28 @@ export function buildApp(): FastifyInstance {
   app.register(domainMigrationRoutes);
   app.register(sitioRoutes);
   app.register(webdavRoutes);
+  // Área de clientes
+  app.register(portalRoutes);
+  app.register(portalAdminRoutes);
+  // Gestión del cliente: IA, correo y equipo (portal y pestaña «Correo» del panel)
+  app.register(portalGestionRoutes);
+  app.register(cuentaCorreoRoutes);
+  app.register(skywaySsoRoutes);
+  // Cuenta Nubimio: el salto al correo con la sesión del panel.
+  app.register(cuentaRoutes);
+  // Presupuestos y solicitudes
+  app.register(quoteRoutes);
+  app.register(requestRoutes);
+  app.register(onboardingRoutes);
+  app.register(correoRoutes);
+  app.register(timelineRoutes);
+  app.register(serverRoutes);
+  app.register(portalActividadRoutes);
+  // Aprovisionamiento, lanzamiento de clientes y ampliaciones desde el Área de clientes
+  app.register(launchRoutes);
+  app.register(portalServiciosRoutes);
+  // «Pendiente»: la bandeja del propietario y su resumen diario
+  app.register(pendientesRoutes);
 
   // Sirve la UI compilada (producción) con fallback SPA optimizado en memoria y caché inmutable.
   const indexHtmlPath = path.join(config.webDist, 'index.html');

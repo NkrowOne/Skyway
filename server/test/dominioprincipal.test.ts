@@ -216,7 +216,7 @@ describe('proxy de Cloudflare', () => {
     expect(proxy.status).toBe('cloudflare_proxy');
     // El proxy es la forma recomendada: sin su API solo se dice que no se puede ver a dónde lleva.
     expect(proxy.message).toBe(
-      'El registro pasa por el proxy de Cloudflare: desde aquí no se puede comprobar a dónde lleva el tráfico. Si la web abre, está bien configurado.',
+      'El registro pasa por el proxy de Cloudflare: desde aquí no se puede comprobar el destino del tráfico. Si la web se carga, está bien configurado.',
     );
     expect(clasificarDns('a.es', ['198.51.100.1'], IP).message).toBe(`El dominio apunta a 198.51.100.1 en lugar de ${IP}.`);
     // Se sabe que pasa por Cloudflare aunque no se conozca la IP del servidor.

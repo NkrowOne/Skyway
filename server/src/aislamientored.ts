@@ -210,7 +210,7 @@ export async function estadoAislamiento(): Promise<EstadoAislamiento> {
     .map(publicar)
     .sort((a, b) => a.project.localeCompare(b.project, 'es') || a.service.localeCompare(b.service, 'es'));
   if (traefik.encontrado && traefik.sinConectar.length > 0) {
-    avisos.push(`Traefik no está conectado a ${traefik.sinConectar.length} redes de borde (${traefik.sinConectar.join(', ')}): se conecta solo en la siguiente revisión.`);
+    avisos.push(`Traefik no está conectado a ${traefik.sinConectar.length} redes de borde (${traefik.sinConectar.join(', ')}): se conectará automáticamente en la siguiente revisión.`);
   }
   return {
     docker: true,
@@ -252,7 +252,7 @@ export async function revisarAislamiento(): Promise<void> {
       `${n === 1 ? 'Un servicio con dominio sigue' : `${n} servicios con dominio siguen`} en la red compartida «${EDGE_NETWORK}»: sus contenedores ` +
       'alcanzan por la red interna los de otros proyectos y el panel, sin pasar por Traefik.',
     explanation:
-      'Cada servicio pasa a la red de borde de su proyecto en su siguiente despliegue. Para pasarlos ya, en Ajustes → Aislamiento de red, ' +
+      'Cada servicio pasa a la red de borde de su proyecto en su siguiente despliegue. Para hacerlo inmediatamente, en Ajustes → Aislamiento de red, ' +
       '«Aislar ahora» vuelve a desplegar cada uno con la imagen que tiene en marcha, sin compilar y de uno en uno.',
     dedupeKey: ALERTA_SIN_AISLAR,
   });
@@ -325,7 +325,7 @@ async function pasarServicio(acc: Acumulado): Promise<ResultadoMigracion> {
     const service = getService(acc.service.id);
     if (!service) return omitido('El servicio ya no existe.');
     if (activeDeploymentIdsForServices([service.id]).length > 0) {
-      return omitido('Tiene un despliegue en curso, que ya lo deja en la red que le toca.');
+      return omitido('Tiene un despliegue en curso, que lo conectará a la red que le corresponde.');
     }
     let imagen: string | null = null;
     if (service.type === 'git' || esWebSubida(service)) {

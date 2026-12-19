@@ -29,14 +29,17 @@ import {
   workspaceMeterUsage,
   workspaceUsageRange,
 } from '../db';
-import { getBillingProfile, getSmtpSettings, getStripeSecretKey } from '../company';
+import { getBillingProfile, getStripeSecretKey } from '../company';
+import { deliverMail, mailReady } from '../correo';
+import { aiCostPlusLines } from '../aiusage';
 import { DEFAULT_COUNTRY, countryName } from '../countries';
 import { fireWorkspaceAlert } from '../alerts';
 import { InvoicePdfData, renderInvoicePdf } from '../invoicepdf';
-import { MailError, sendMail } from '../mailer';
+import { MailError } from '../mailer';
 import { getBillingAutomation } from '../billingsettings';
 import { priceTiers } from '../pricing';
 import { reactivateWorkspaceIfCurrent } from '../billingauto';
+import { facturaCobrada } from '../pagos';
 import { StripeError, createStripeCheckout, retrieveStripeCheckout, stripeAmount } from '../stripe';
 import { BillingProfile, InvoiceLine, InvoiceRow, InvoiceStatus, IssuerSnapshot, PlanRow, TaxBreakdownEntry, VatRegime, WorkspaceRow } from '../types';
 import { safeParse } from '../util';
@@ -85,7 +88,7 @@ const clampSafe = (n: number): number => Math.max(-Number.MAX_SAFE_INTEGER, Math
  * una rectificativa —la misma base con el signo cambiado— no neteaba exactamente
  * la cuota de la original y una anulación total dejaba ±1 céntimo de IVA o IRPF.
  */
-function roundCents(x: number): number {
+export function roundCents(x: number): number {
   const r = Math.round(Math.abs(x));
   return (x < 0 ? -r : r) || 0; // `|| 0` evita el −0
 }
@@ -96,7 +99,7 @@ function roundCents(x: number): number {
  * mitad exacta (…,5), que se redondea bien; `base * (rate / 100)` arrastra el
  * error de 0,21 en coma flotante y en algunas bases cambia el céntimo.
  */
-function cuota(base: number, rate: number): number {
+export function cuota(base: number, rate: number): number {
   return roundCents((base * rate) / 100);
 }
 
@@ -106,7 +109,7 @@ function cuota(base: number, rate: number): number {
  * Se fija en el bucle de suscripciones porque en `rawLines` ya se ha perdido el
  * vínculo con la suscripción (tramos y cuota fija comparten kind:'subscription').
  */
-type LineDraft = z.infer<typeof lineSchema> & { discountable?: boolean };
+export type LineDraft = z.infer<typeof lineSchema> & { discountable?: boolean };
 
 /**
  * Aplica el descuento comercial de la cuenta/plan (%) empujando UNA línea de
@@ -118,7 +121,7 @@ type LineDraft = z.infer<typeof lineSchema> & { discountable?: boolean };
  * precio negociado por cliente (unit_cents) para no descontar dos veces. El clamp
  * por grupo evita bases negativas.
  */
-function applyAccountDiscount(rawLines: LineDraft[], pct: number, defaultIrpf: number): void {
+export function applyAccountDiscount(rawLines: LineDraft[], pct: number, defaultIrpf: number): void {
   if (!(pct > 0)) return;
   const clamped = Math.min(100, pct);
   const baseByRate = new Map<string, { taxRate: number; irpfRate: number; base: number }>();
@@ -174,7 +177,7 @@ function isZeroVatRegime(regime: VatRegime): boolean {
 }
 
 /** Mención legal obligatoria en la factura según el régimen de IVA aplicado. */
-function legalMention(regime: VatRegime): string | null {
+export function legalMention(regime: VatRegime): string | null {
   switch (regime) {
     case 'exento_intracom_art25':
       return 'Operación exenta de IVA por entrega intracomunitaria (art. 25 Ley 37/1992).';
@@ -191,7 +194,7 @@ function legalMention(regime: VatRegime): string | null {
   }
 }
 
-interface Totals {
+export interface Totals {
   lines: InvoiceLine[];
   subtotal: number;
   taxBreakdown: TaxBreakdownEntry[];
@@ -211,7 +214,7 @@ interface Totals {
  * misma factura puede llevar conceptos sujetos a retención y otros no) y el total
  * es base + IVA − retención. Todo se recomputa siempre en el servidor.
  */
-function computeTotals(
+export function computeTotals(
   rawLines: z.infer<typeof lineSchema>[],
   opts: { defaultTaxRate: number; irpfRate: number; regime: VatRegime },
 ): Totals {
@@ -405,7 +408,7 @@ function invoicePdfData(inv: InvoiceRow): InvoicePdfData {
 }
 
 /** Nombre del fichero con el que se descarga o se adjunta la factura. */
-function invoiceFilename(inv: InvoiceRow): string {
+export function invoiceFilename(inv: InvoiceRow): string {
   return `factura-${(inv.number ?? inv.id).replace(/[^A-Za-z0-9._-]/g, '-')}.pdf`;
 }
 
@@ -421,7 +424,7 @@ function invoiceFilename(inv: InvoiceRow): string {
 const PDF_CACHE_MAX = 50;
 const pdfCache = new Map<string, { hash: string; pdf: Buffer }>();
 
-async function invoicePdf(inv: InvoiceRow): Promise<Buffer> {
+export async function invoicePdf(inv: InvoiceRow): Promise<Buffer> {
   const data = invoicePdfData(inv);
   if (inv.status === 'draft') return renderInvoicePdf(data);
   const hash = createHash('sha256').update(JSON.stringify(data)).digest('hex');
@@ -448,7 +451,6 @@ async function invoicePdf(inv: InvoiceRow): Promise<Buffer> {
  * audita y se alerta para que el operador la reenvíe a mano.
  */
 export async function sendInvoiceEmail(inv: InvoiceRow, opts: { manual?: boolean } = {}): Promise<{ ok: boolean; error?: string }> {
-  const smtp = getSmtpSettings();
   const ws = getWorkspace(inv.workspace_id);
   const destino = ws?.billing_email?.trim();
   const numero = inv.number ?? inv.id;
@@ -473,12 +475,12 @@ export async function sendInvoiceEmail(inv: InvoiceRow, opts: { manual?: boolean
     }
     return { ok: false, error: detalle };
   };
-  if (!smtp) return fallo('No hay servidor de correo configurado en Contabilidad.');
+  if (!mailReady()) return fallo('No hay servidor de correo configurado en Contabilidad.');
   if (!destino) return fallo(`La cuenta «${ws?.name ?? inv.workspace_id}» no tiene email de facturación.`);
   const profile = getBillingProfile();
   const importe = `${(inv.total_cents / 100).toFixed(2)} ${inv.currency}`;
   try {
-    await sendMail(smtp, {
+    const r = await deliverMail({
       to: destino,
       replyTo: profile.email || undefined,
       subject: `Factura ${numero} · ${profile.companyName || 'Skyway'}`,
@@ -486,10 +488,17 @@ export async function sendInvoiceEmail(inv: InvoiceRow, opts: { manual?: boolean
         `Hola:\n\nAdjuntamos la factura ${numero} por ${importe}.\n` +
         (profile.paymentTermsDays > 0 ? `Vencimiento: ${profile.paymentTermsDays} días desde la fecha de expedición.\n` : '') +
         (profile.iban ? `\nPuedes pagarla por transferencia a ${profile.iban}${profile.bankName ? ` (${profile.bankName})` : ''}.\n` : '') +
-        (inv.stripe_url ? `\nO pagarla con tarjeta aquí: ${inv.stripe_url}\n` : '') +
+        (inv.stripe_url ? `\nTambién puedes pagarla con tarjeta en este enlace: ${inv.stripe_url}\n` : '') +
         `\nUn saludo,\n${profile.companyName || 'Skyway'}\n`,
       attachments: [{ filename: invoiceFilename(inv), contentType: 'application/pdf', content: await invoicePdf(inv) }],
+    }, {
+      kind: 'invoice',
+      workspaceId: inv.workspace_id,
+      // Determinista: reenviar la misma factura no la duplica en Mailway durante 24 h.
+      // Un reenvío manual necesita otra clave, o Mailway devolvería el envío anterior.
+      idempotencyKey: opts.manual ? undefined : `invoice:${inv.id}:${inv.number ?? ''}`,
     });
+    if (!r.ok) return fallo(r.error);
     auditSystem('invoice_emailed', `${numero} → ${destino}`);
     return { ok: true };
   } catch (err: any) {
@@ -798,7 +807,7 @@ function performEmission(inv: InvoiceRow, target: 'issued' | 'paid', extra: Reco
     const blocker = fiscalBlocker(inv, profile, ws);
     if (blocker) throw new BillingError(blocker);
   }
-  return transaction(() => {
+  const emitida = transaction(() => {
     const fields: Record<string, unknown> = { ...extra };
     const issuedAt = (extra.issued_at as number | undefined) ?? inv.issued_at ?? Date.now();
     // Congelar emisor y destinatario la primera vez que se emite.
@@ -845,6 +854,10 @@ function performEmission(inv: InvoiceRow, target: 'issued' | 'paid', extra: Reco
     }
     return getInvoice(inv.id)!;
   });
+  // Cobro nuevo, ya guardado: se avisa a quien dependa de él (los presupuestos
+  // que inician los servicios «al cobrar»). Los tres caminos de cobro pasan por aquí.
+  if (target === 'paid' && inv.status !== 'paid') facturaCobrada(emitida.id);
+  return emitida;
 }
 
 /** Datos del `checkout.session` de Stripe que necesita la conciliación del cobro. */
@@ -920,6 +933,21 @@ export function issueInvoice(invoiceId: string): InvoiceRow | null {
   if (!inv) return null;
   if (inv.status !== 'draft') return inv;
   return performEmission(inv, 'issued', {}, { requireFiscalData: true });
+}
+
+/**
+ * Presupuestos y solicitudes: registra el cobro de una factura YA EMITIDA (por
+ * transferencia u otra vía), como el «Marcar como pagada» del panel. Un borrador
+ * no se toca (cobrarlo lo emitiría, y emitir es una decisión aparte); una
+ * pagada o anulada se devuelve tal cual. Idempotente.
+ */
+export function markIssuedInvoicePaid(invoiceId: string, paymentMethod: InvoiceRow['payment_method'] = 'bank_transfer'): InvoiceRow | null {
+  const inv = getInvoice(invoiceId);
+  if (!inv) return null;
+  if (inv.status !== 'issued') return inv;
+  const paid = performEmission(inv, 'paid', { payment_method: inv.payment_method ?? paymentMethod });
+  reactivateWorkspaceIfCurrent(inv.workspace_id);
+  return paid;
 }
 
 /**
@@ -1066,6 +1094,26 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
       });
     }
   }
+  // IA cobrada por modelo (`cost_plus`): una línea por modelo y moneda con la
+  // venta ya medida en `ai_usage_hourly`. Se redondea a céntimos UNA vez por
+  // línea (la medición guarda micro-céntimos). Lo cobrado por catálogo va por
+  // los medidores de arriba y nunca aparece aquí: cada petición tiene una sola vía.
+  // Sin descuento comercial: el precio ya es coste + margen y un descuento podría
+  // dejarlo por debajo del coste del proveedor.
+  for (const r of aiCostPlusLines(ws.id, fromHour, toHour)) {
+    if (!checkCurrency(r.currency, `IA ${r.model}`)) continue;
+    const importe = Math.round(r.sale_micros / 1e6);
+    if (importe <= 0) continue;
+    rawLines.push({
+      label: `IA · ${r.model} (${r.requests} ${r.requests === 1 ? 'petición' : 'peticiones'})`.slice(0, 120),
+      kind: 'usage',
+      qty: 1,
+      unitCents: importe,
+      taxRate: profile.vatRate,
+      irpfRate: 0,
+      discountable: false,
+    });
+  }
   const charges = listPendingCharges(ws.id, 'pending');
   for (const c of charges) {
     rawLines.push({ label: c.label, kind: c.kind === 'product' ? 'product' : 'custom', qty: c.qty, unitCents: c.unit_cents, taxRate: c.tax_rate, irpfRate: c.irpf_rate || 0, chargeId: c.id, discountable: true });
@@ -1209,11 +1257,21 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
     const defaultTaxRate = body.taxRate ?? profile.vatRate;
     const irpfRate = body.irpfRate ?? profile.defaultIrpfRate;
     const regime = body.vatRegime ?? 'general';
-    const periodStart = body.periodStart ?? cycle.start;
-    const periodEnd = body.periodEnd ?? cycle.end;
+    // Sin periodo propio, la factura a medida es PUNTUAL (un trabajo, un pago
+    // único): lleva la fecha de hoy, como las de un presupuesto. Antes tomaba el
+    // ciclo en curso y, al emitirse, daba el mes por facturado: el plan y el
+    // consumo de ese ciclo no se facturaban nunca, y una segunda factura a medida
+    // en el mismo mes fallaba. Quien quiere facturar un periodo (o desatascar un
+    // ciclo a mano) lo indica con `periodStart` y `periodEnd`.
+    const puntual = body.periodStart === undefined && body.periodEnd === undefined;
+    const hoy = Date.now();
+    // Nunca en el ancla exacta: el ciclo la contaría como la factura de su periodo.
+    const fechaPuntual = hoy === ws.last_billed_period_end ? hoy + 1 : hoy;
+    const periodStart = puntual ? fechaPuntual : body.periodStart ?? cycle.start;
+    const periodEnd = puntual ? fechaPuntual : body.periodEnd ?? cycle.end;
     // Un periodo invertido o vacío se imprimiría en la factura y descolocaría el
     // ancla y el libro registro (ordenado por periodo): se corta aquí.
-    if (periodEnd <= periodStart) return reply.code(400).send({ error: 'El fin del periodo facturado debe ser posterior a su inicio.' });
+    if (!puntual && periodEnd <= periodStart) return reply.code(400).send({ error: 'El fin del periodo facturado debe ser posterior a su inicio.' });
     const totals = computeTotals(body.lines, { defaultTaxRate, irpfRate, regime });
     const inv = createInvoice({
       workspace_id: id,
@@ -1363,7 +1421,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
     const inv = getInvoice(id);
     if (!inv) return reply.code(404).send({ error: 'Factura no encontrada' });
     if (inv.status !== 'draft') {
-      return reply.code(409).send({ error: 'Solo se pueden borrar borradores. Una factura emitida debe anularse o rectificarse, nunca borrarse.' });
+      return reply.code(409).send({ error: 'Solo se pueden eliminar borradores. Una factura emitida debe anularse o rectificarse, nunca eliminarse.' });
     }
     deleteInvoice(id); // devuelve además sus cargos puntuales a 'pending'
     rewindAnchorIfLast(inv);

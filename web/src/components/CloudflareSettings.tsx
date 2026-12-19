@@ -245,9 +245,9 @@ function RegistrosCreados() {
       setBorrar(null);
       queryClient.setQueryData(['cloudflareRecords'], { records: res.records });
       const texto = {
-        deleted: `Registro de ${domain} borrado en Cloudflare.`,
+        deleted: `Registro de ${domain} eliminado en Cloudflare.`,
         gone: `El registro de ${domain} ya no existía en Cloudflare: el nombre queda libre.`,
-        released: `El registro de ${domain} ya apuntaba a otro sitio: no se ha tocado y el nombre queda libre.`,
+        released: `El registro de ${domain} ya apuntaba a otro destino: no se ha modificado y el nombre queda libre.`,
       }[res.result];
       toast(texto, 'ok');
     },
@@ -297,18 +297,18 @@ function RegistrosCreados() {
         onClose={() => setBorrar(null)}
         onConfirm={() => borrar && remove.mutate(borrar.domain)}
         loading={remove.isPending}
-        title="Borrar el registro en Cloudflare"
+        title="Eliminar el registro en Cloudflare"
         message={
           borrar
-            ? `Se borrará el registro A de ${borrar.domain} hacia ${borrar.content} en la zona ${borrar.zone}, y el nombre dejará de estar reservado. Si el registro ha cambiado en Cloudflare desde que lo creó Skyway, no se toca.`
+            ? `Se eliminará el registro A de ${borrar.domain} hacia ${borrar.content} en la zona ${borrar.zone}, y el nombre dejará de estar reservado. Si el registro ha cambiado en Cloudflare desde que lo creó Skyway, no se modifica.`
             : ''
         }
-        confirmLabel="Borrar registro"
+        confirmLabel="Eliminar registro"
       >
         {borrar?.replaced && borrar.replaced.length > 0 && (
           <p className="mt-2 text-sm text-warn">
-            Este registro sustituyó a los del hosting anterior. Al borrarlo se pierde la copia y el nombre se queda sin dirección; para
-            volver a como estaba, utiliza «Restaurar».
+            Este registro sustituyó a los del hosting anterior. Al eliminarlo se pierde la copia y el nombre queda sin dirección; para
+            recuperar la configuración anterior, utiliza «Restaurar».
           </p>
         )}
       </ConfirmModal>
@@ -338,7 +338,7 @@ function RegistrosCreados() {
       />
       <p className="mb-1.5 text-subtle">
         Registros creados automáticamente ({lista.length}). Cada nombre queda reservado al proyecto para el que se creó, aunque deje de
-        usarse, hasta que borres aquí su registro.
+        usarse, hasta que elimines aquí su registro.
       </p>
       {lista.length === 0 ? (
         <p className="text-subtle">Todavía no se ha creado ningún registro.</p>
@@ -377,10 +377,10 @@ function RegistrosCreados() {
                 size="sm"
                 onClick={() => setBorrar(r)}
                 disabled={!!r.usedBy}
-                title={r.usedBy ? 'Quita antes el dominio del servicio' : 'Borrar el registro en Cloudflare y liberar el nombre'}
+                title={r.usedBy ? 'Retira antes el dominio del servicio' : 'Eliminar el registro en Cloudflare y liberar el nombre'}
                 className="text-err hover:bg-err/[.1]"
               >
-                <Trash2 size={13} /> Borrar
+                <Trash2 size={13} /> Eliminar
               </Button>
             </li>
           ))}

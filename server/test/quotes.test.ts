@@ -1,0 +1,333 @@
+/**
+ * Presupuestos: los totales cuadran al céntimo con las facturas que generan
+ * (pago único al 100 %, anticipo al 50 % + factura del resto, cuotas y IRPF),
+ * la aceptación es única e idempotente, el enlace público solo se guarda como
+ * hash (y cifrado para volver a copiarlo) y sin SMTP nada se rompe.
+ */
+import crypto from 'node:crypto';
+import type { FastifyInstance } from 'fastify';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app';
+import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
+import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
+import { closeDb, createUser, getInvoice, initDb, insertApiToken, listSubscriptions, negocioAll, negocioGet, negocioRun } from '../src/db';
+import { savePortalSettings } from '../src/brandmail';
+import { generateCycleDraft } from '../src/routes/billing';
+import { getWorkspace } from '../src/db';
+import { QuoteActor, QuoteError, acceptQuote, commentQuote, getQuote, getQuoteByPublicToken, quotesTick, updateQuote } from '../src/quotes';
+import { hashPassword, randomToken } from '../src/util';
+
+// El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
+type Json = any;
+
+let app: FastifyInstance;
+let headers: Record<string, string>;
+
+async function call(method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', url: string, body?: unknown): Promise<{ status: number; json: Json }> {
+  const r = await app.inject({
+    method,
+    url,
+    headers: body === undefined ? headers : { ...headers, 'content-type': 'application/json' },
+    payload: body === undefined ? undefined : JSON.stringify(body),
+  });
+  let json: Json = null;
+  try {
+    json = r.json();
+  } catch {
+    /* sin JSON */
+  }
+  return { status: r.statusCode, json };
+}
+
+const cliente: QuoteActor = { via: 'client_link', ip: '203.0.113.5', ua: 'pruebas' };
+const datosAceptacion = (version: number) => ({
+  version,
+  name: 'Ana García',
+  taxId: 'B12345678',
+  companyName: 'Cliente SL',
+  address: 'Calle Mayor 1, 28001 Madrid',
+  country: 'ES',
+  acceptTerms: true as const,
+});
+
+async function crearYEnviar(body: Record<string, unknown>): Promise<Json> {
+  let r = await call('POST', '/api/quotes', { customerName: 'Cliente SL', title: 'Web corporativa', ...body });
+  expect(r.status, JSON.stringify(r.json)).toBe(201);
+  const id = r.json.quote.id;
+  r = await call('POST', `/api/quotes/${id}/send`, { sendEmail: false });
+  expect(r.status, JSON.stringify(r.json)).toBe(200);
+  return r.json.quote;
+}
+
+let emailN = 0;
+const nuevoEmail = () => `cliente${++emailN}@cliente.test`;
+
+beforeAll(async () => {
+  initDb();
+  const admin = createUser('admin@test.local', hashPassword('secreto123'), 'admin');
+  const secret = `${API_TOKEN_PREFIX}${randomToken(24)}`;
+  insertApiToken({ user_id: admin.id, name: 'pruebas', token_hash: hashApiToken(secret), prefix: secret.slice(0, 12), expires_at: null });
+  headers = { authorization: `Bearer ${secret}` };
+  setBillingProfile({ ...DEFAULT_PROFILE, companyName: 'Nubimio SL', taxId: 'B00000000', email: 'hola@nubimio.test', iban: 'ES0000000000000000000000', currency: 'EUR', vatRate: 21 });
+  savePortalSettings({ publicUrl: 'https://www.nubimio.test', brandName: 'Nubimio' });
+  app = buildApp();
+  await app.ready();
+});
+
+afterAll(async () => {
+  await app.close();
+  closeDb();
+});
+
+describe('totales y vista previa', () => {
+  it('calcula en servidor con IVA redondeado una vez por tipo y el descuento en la base', async () => {
+    const r = await call('POST', '/api/quotes/preview', {
+      lines: [
+        { label: 'A', qty: 3, unitCents: 3333, taxRate: 21 },
+        { label: 'B', qty: 1, unitCents: 1001, taxRate: 10 },
+        { label: 'Hosting', qty: 1, unitCents: 1999, taxRate: 21, period: 'monthly' },
+      ],
+      discountPct: 10,
+    });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    const t = r.json.totals;
+    expect(t.once.subtotalCents).toBe(9999 + 1001);
+    // Descuento por grupo de IVA: 999,9 → 1000 y 100,1 → 100.
+    expect(t.once.discountCents).toBe(1100);
+    expect(t.once.baseCents).toBe(9900);
+    // 8999 × 21 % = 1889,79 → 1890; 901 × 10 % = 90,1 → 90.
+    expect(t.once.taxCents).toBe(1890 + 90);
+    expect(t.once.totalCents).toBe(9900 + 1980);
+    // Cuota: unitario descontado y redondeado (1999 × 0,9 = 1799,1 → 1799).
+    expect(t.monthly.baseCents).toBe(1799);
+    expect(t.monthly.taxCents).toBe(378);
+    expect(t.monthly.totalCents).toBe(2177);
+  });
+
+  it('rechaza líneas inválidas con { error, code, errors }', async () => {
+    const r = await call('POST', '/api/quotes/preview', { lines: [{ label: '', qty: 0, unitCents: -1 }] });
+    expect(r.status).toBe(400);
+    expect(r.json.code).toBe('validation');
+    expect(r.json.errors['lines.0.label']).toBeTruthy();
+    expect(r.json.errors['lines.0.unitCents']).toBeTruthy();
+  });
+
+  it('devuelve las líneas con su id y en el mismo orden', async () => {
+    const r = await call('POST', '/api/quotes/preview', { lines: [{ id: 'l2', label: 'B', qty: 1, unitCents: 1 }, { id: 'l1', label: 'A', qty: 1, unitCents: 2 }] });
+    expect(r.json.lines.map((l: Json) => l.id)).toEqual(['l2', 'l1']);
+  });
+});
+
+describe('ciclo de vida y aceptación', () => {
+  it('pago único al 100 %: la factura cuadra al céntimo con el presupuesto', async () => {
+    const email = nuevoEmail();
+    const q = await crearYEnviar({
+      email,
+      discountPct: 7.5,
+      lines: [
+        { label: 'Diseño', qty: 1, unitCents: 123456, taxRate: 21 },
+        { label: 'Textos', qty: 2.5, unitCents: 3333, taxRate: 21 },
+        { label: 'Libro', qty: 1, unitCents: 1999, taxRate: 4 },
+      ],
+    });
+    expect(q.status).toBe('sent');
+    expect(q.version).toBe(1);
+    const r = acceptQuote(getQuote(q.id)!, datosAceptacion(1), cliente);
+    expect(r.quote.status).toBe('accepted');
+    expect(r.account.created).toBe(true);
+    const inv = getInvoice(r.quote.deposit_invoice_id!)!;
+    expect(inv.status).toBe('draft'); // onAccept por defecto: borrador
+    const det = await call('GET', `/api/quotes/${q.id}`);
+    expect(inv.total_cents).toBe(det.json.quote.totals.once.totalCents);
+    expect(inv.total_cents).toBe(det.json.quote.totals.dueOnAccept.totalCents);
+    expect(inv.tax_cents).toBe(det.json.quote.totals.once.taxCents);
+    expect(inv.subtotal_cents).toBe(det.json.quote.totals.once.baseCents);
+    // Sin resto: no hay factura del resto.
+    const b = await call('POST', `/api/quotes/${q.id}/balance-invoice`);
+    expect(b.status).toBe(409);
+    expect(b.json.code).toBe('quote_no_balance');
+  });
+
+  it('anticipo al 50 % + factura del resto: suman exactamente el pago único', async () => {
+    const q = await crearYEnviar({
+      email: nuevoEmail(),
+      depositPct: 50,
+      discountPct: 10,
+      lines: [
+        { label: 'Desarrollo', qty: 1, unitCents: 100001, taxRate: 21 },
+        { label: 'Formación', qty: 3, unitCents: 3333, taxRate: 10 },
+      ],
+    });
+    const r = acceptQuote(getQuote(q.id)!, datosAceptacion(1), cliente);
+    const det = await call('GET', `/api/quotes/${q.id}`);
+    const t = det.json.quote.totals;
+    const anticipo = getInvoice(r.quote.deposit_invoice_id!)!;
+    expect(anticipo.total_cents).toBe(t.dueOnAccept.totalCents);
+    let p = await call('POST', `/api/quotes/${q.id}/paid`);
+    expect(p.status, JSON.stringify(p.json)).toBe(200);
+    expect(p.json.quote.paidAt).toBeTruthy();
+    expect(getInvoice(anticipo.id)!.status).toBe('draft'); // un borrador no se marca pagado solo
+    let b: { status: number; json: Json };
+    b = await call('POST', `/api/quotes/${q.id}/balance-invoice`);
+    expect(b.status, JSON.stringify(b.json)).toBe(200);
+    expect(b.json.created).toBe(true);
+    const resto = getInvoice(b.json.invoiceId)!;
+    expect(resto.subtotal_cents + anticipo.subtotal_cents).toBe(t.once.baseCents);
+    // El IVA se redondea por factura: la suma puede diferir de un céntimo por tipo como mucho.
+    expect(Math.abs(resto.tax_cents + anticipo.tax_cents - t.once.taxCents)).toBeLessThanOrEqual(2);
+    expect(resto.total_cents).toBe(resto.subtotal_cents + resto.tax_cents - resto.irpf_cents);
+    // Reintentos idempotentes.
+    const b2 = await call('POST', `/api/quotes/${q.id}/balance-invoice`);
+    expect(b2.json.created).toBe(false);
+    expect(b2.json.invoiceId).toBe(resto.id);
+    p = await call('POST', `/api/quotes/${q.id}/paid`);
+    expect(p.status).toBe(200);
+  });
+
+  it('cuotas: la suscripción lleva el unitario descontado y la factura del ciclo cuadra', async () => {
+    const q = await crearYEnviar({
+      email: nuevoEmail(),
+      discountPct: 10,
+      recurringStart: 'manual',
+      lines: [
+        { label: 'Alta', qty: 1, unitCents: 5000, taxRate: 21 },
+        { label: 'Mantenimiento', qty: 3, unitCents: 1999, taxRate: 21, period: 'monthly' },
+      ],
+    });
+    const r = acceptQuote(getQuote(q.id)!, datosAceptacion(1), cliente);
+    const wsId = r.quote.workspace_id!;
+    expect(listSubscriptions(wsId)).toHaveLength(0); // inicio manual
+    let a = await call('POST', `/api/quotes/${q.id}/activate-recurring`);
+    expect(a.status, JSON.stringify(a.json)).toBe(200);
+    expect(a.json.activated).toBe(true);
+    a = await call('POST', `/api/quotes/${q.id}/activate-recurring`);
+    expect(a.json.activated).toBe(false);
+    const subs = listSubscriptions(wsId);
+    expect(subs).toHaveLength(1);
+    expect(subs[0].unit_cents).toBe(1799);
+    expect(subs[0].qty).toBe(3);
+    // Ciclo completo: alta anterior al inicio del ciclo para que no se prorratee.
+    negocioRun('UPDATE workspace_subscriptions SET started_at = 0, status_changed_at = NULL WHERE workspace_id = ?', wsId);
+    // Un mes completo anclado al día de facturación de la cuenta.
+    const ws = getWorkspace(wsId)!;
+    const cycle = { start: new Date(2026, 0, ws.billing_day).getTime(), end: new Date(2026, 1, ws.billing_day).getTime() };
+    const draft = generateCycleDraft(ws, cycle);
+    expect(draft).toBeTruthy();
+    const det = await call('GET', `/api/quotes/${q.id}`);
+    expect(draft!.total_cents).toBe(det.json.quote.totals.monthly.totalCents);
+  });
+
+  it('muestra el IRPF como en las facturas', async () => {
+    setBillingProfile({ ...DEFAULT_PROFILE, companyName: 'Nubimio SL', taxId: 'B00000000', email: 'hola@nubimio.test', iban: 'ES0000000000000000000000', vatRate: 21, defaultIrpfRate: 15 });
+    try {
+      const q = await crearYEnviar({ email: nuevoEmail(), lines: [{ label: 'Consultoría', qty: 1, unitCents: 100000, taxRate: 21 }] });
+      expect(q.totals.once.irpfCents).toBe(15000);
+      expect(q.totals.once.totalCents).toBe(100000 + 21000 - 15000);
+      const r = acceptQuote(getQuote(q.id)!, datosAceptacion(1), cliente);
+      const inv = getInvoice(r.quote.deposit_invoice_id!)!;
+      expect(inv.irpf_cents).toBe(15000);
+      expect(inv.total_cents).toBe(q.totals.once.totalCents);
+    } finally {
+      setBillingProfile({ ...DEFAULT_PROFILE, companyName: 'Nubimio SL', taxId: 'B00000000', email: 'hola@nubimio.test', iban: 'ES0000000000000000000000', vatRate: 21 });
+    }
+  });
+
+  it('solo se acepta una vez y exige la versión vigente', async () => {
+    const q = await crearYEnviar({ email: nuevoEmail(), lines: [{ label: 'Web', qty: 1, unitCents: 50000 }] });
+    // Cambio tras el envío y reenvío: la versión 1 ya no vale.
+    updateQuote(getQuote(q.id)!, { lines: [{ label: 'Web', qty: 1, unitCents: 60000 }] }, 'admin');
+    const s = await call('POST', `/api/quotes/${q.id}/send`, { sendEmail: false });
+    expect(s.json.quote.version).toBe(2);
+    expect(() => acceptQuote(getQuote(q.id)!, datosAceptacion(1), cliente)).toThrow(QuoteError);
+    try {
+      acceptQuote(getQuote(q.id)!, datosAceptacion(1), cliente);
+    } catch (e) {
+      expect((e as QuoteError).code).toBe('quote_changed');
+    }
+    const fila = getQuote(q.id)!;
+    acceptQuote(fila, datosAceptacion(2), cliente);
+    // Segunda aceptación con la fila antigua: la comprobación va dentro de la transacción.
+    let code = '';
+    try {
+      acceptQuote(fila, datosAceptacion(2), cliente);
+    } catch (e) {
+      code = (e as QuoteError).code;
+    }
+    expect(code).toBe('quote_not_open');
+    const invs = negocioAll<{ id: string }>("SELECT id FROM workspace_invoices WHERE workspace_id = ?", getQuote(q.id)!.workspace_id);
+    expect(invs).toHaveLength(1);
+    // Un presupuesto aceptado no se edita.
+    const p = await call('PATCH', `/api/quotes/${q.id}`, { title: 'Otro' });
+    expect(p.status).toBe(409);
+    expect(p.json.code).toBe('quote_locked');
+  });
+
+  it('limita los comentarios a 10 por hora y pasa a cambios pedidos', async () => {
+    const q = await crearYEnviar({ email: nuevoEmail(), lines: [{ label: 'Web', qty: 1, unitCents: 1000 }] });
+    let fila = getQuote(q.id)!;
+    for (let i = 0; i < 10; i++) fila = commentQuote(fila, `Comentario número ${i}`, cliente);
+    expect(fila.status).toBe('changes_requested');
+    let code = '';
+    try {
+      commentQuote(fila, 'Uno más de la cuenta', cliente);
+    } catch (e) {
+      code = (e as QuoteError).code;
+    }
+    expect(code).toBe('rate_limited');
+  });
+
+  it('caduca los vencidos en la tarea programada', async () => {
+    const q = await crearYEnviar({ email: nuevoEmail(), lines: [{ label: 'Web', qty: 1, unitCents: 1000 }] });
+    negocioRun('UPDATE quotes SET valid_until = ? WHERE id = ?', Date.now() - 1000, q.id);
+    await quotesTick();
+    expect(getQuote(q.id)!.status).toBe('expired');
+  });
+});
+
+describe('enlace público y correo', () => {
+  it('guarda solo el hash (y el cifrado) y el administrador puede volver a copiar el enlace', async () => {
+    const q = await crearYEnviar({ email: nuevoEmail(), lines: [{ label: 'Web', qty: 1, unitCents: 1000 }] });
+    const det = await call('GET', `/api/quotes/${q.id}`);
+    const url: string = det.json.url;
+    expect(url).toMatch(/^https:\/\/www\.nubimio\.test\/presupuesto\/[A-Za-z0-9_-]{43}$/);
+    const token = url.split('/presupuesto/')[1];
+    const fila = negocioGet<{ public_token_hash: string; public_token_enc: string }>('SELECT public_token_hash, public_token_enc FROM quotes WHERE id = ?', q.id)!;
+    expect(fila.public_token_hash).toBe(crypto.createHash('sha256').update(token).digest('hex'));
+    expect(fila.public_token_enc).not.toContain(token);
+    expect(getQuoteByPublicToken(token)?.id).toBe(q.id);
+    // Nunca en la auditoría.
+    const audit = negocioAll<{ n: number }>("SELECT COUNT(*) AS n FROM audit_log WHERE detail LIKE ?", `%${token}%`);
+    expect(audit[0].n).toBe(0);
+  });
+
+  it('sin SMTP el envío funciona y lo indica', async () => {
+    let r = await call('POST', '/api/quotes', { customerName: 'X', title: 'Y', email: nuevoEmail(), lines: [{ label: 'Web', qty: 1, unitCents: 1000 }] });
+    r = await call('POST', `/api/quotes/${r.json.quote.id}/send`, { sendEmail: true });
+    expect(r.status).toBe(200);
+    expect(r.json.emailed).toBe(false);
+    expect(typeof r.json.emailError).toBe('string');
+  });
+
+  it('el PDF deja claro que es un presupuesto', async () => {
+    const q = await crearYEnviar({ email: nuevoEmail(), lines: [{ label: 'Web', qty: 1, unitCents: 1000 }] });
+    const r = await app.inject({ method: 'GET', url: `/api/quotes/${q.id}/pdf`, headers });
+    expect(r.statusCode).toBe(200);
+    expect(r.headers['content-type']).toContain('application/pdf');
+    expect(r.headers['content-disposition']).toContain(q.number);
+  });
+
+  it('numera PRE-<año>-<nnnn> y solo deja borrar borradores', async () => {
+    const r = await call('POST', '/api/quotes', { customerName: 'X', title: 'Y' });
+    expect(r.json.quote.number).toMatch(new RegExp(`^PRE-${new Date().getFullYear()}-\\d{4}$`));
+    expect((await call('DELETE', `/api/quotes/${r.json.quote.id}`)).status).toBe(200);
+    const q = await crearYEnviar({ email: nuevoEmail(), lines: [{ label: 'Web', qty: 1, unitCents: 1000 }] });
+    const d = await call('DELETE', `/api/quotes/${q.id}`);
+    expect(d.status).toBe(409);
+    expect(d.json.code).toBe('quote_not_deletable');
+  });
+
+  it('exige administrador', async () => {
+    const r = await app.inject({ method: 'GET', url: '/api/quotes' });
+    expect(r.statusCode).toBe(401);
+  });
+});

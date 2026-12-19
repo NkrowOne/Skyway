@@ -1,0 +1,1273 @@
+/**
+ * «Pendiente»: la bandeja del propietario. Reúne en una sola lista lo que
+ * tiene que hacer a mano (registrar un cobro, emitir un borrador, contestar
+ * una solicitud) y lo que puede pasar sin que se entere (un correo que no
+ * sale, una activación atascada, el disco casi lleno), cada cosa con el enlace
+ * a la pantalla donde se resuelve.
+ *
+ * Reglas del módulo:
+ * - Solo lectura y sin red: cada elemento sale de datos que ya están en la
+ *   base (o de lo último que guardó quien sí sale a la red: el estado de los
+ *   servidores, el de Let's Encrypt). Lo pide el panel cada minuto.
+ * - Sin N+1: una consulta por recolector, con su límite. Lo que se queda
+ *   fuera se anuncia con `hayMas`, nunca se calla.
+ * - Nada de secretos ni de costes: los importes son siempre lo que se cobra
+ *   al cliente (la IA, a precio de venta), y de las claves solo se sabe si
+ *   existen.
+ */
+import {
+  currentCycleStartMs,
+  getAiAccountDefaults,
+  getAllowedModels,
+  getAnthropicApiKey,
+  getGeminiApiKey,
+  getGlobalBillingMode,
+  providerOf,
+} from './aigateway';
+import { getBillingAutomation } from './billingsettings';
+import { adminNotifyEmail, getPortalSettings } from './brandmail';
+import { getBillingProfile } from './company';
+import { getFallbackSmtp, getMailTransport, mailReady, smtpConfigured } from './correo';
+import { getSetting, negocioAll, negocioGet, setSetting } from './db';
+import { hostDisk } from './disk';
+import { mailwayConfigured } from './mailway';
+import { channelsConfigured } from './notify';
+import { parseProvision, provisioningLines } from './provision';
+import { computeQuoteTotals, getQuoteSettings, QuoteLine } from './quotes';
+import { skywayPublicUrl } from './sso';
+import { tlsBlocked } from './tls';
+import { safeParse } from './util';
+import { DIAS_AVISO_CERTIFICADO, DIAS_URGENTE_CERTIFICADO, FALLOS_PARA_AVISAR } from './vigiladominios';
+
+export type Gravedad = 'urgente' | 'atencion' | 'info';
+
+export type GrupoPendiente = 'cobros' | 'servicios' | 'ventas' | 'facturacion' | 'correo' | 'ia' | 'plataforma' | 'puesta_en_marcha';
+
+export interface Pendiente {
+  /** Estable mientras dure el asunto: sirve para omitirlo y para no repetir su alerta. */
+  id: string;
+  tipo: string;
+  grupo: GrupoPendiente;
+  gravedad: Gravedad;
+  titulo: string;
+  detalle: string;
+  cuenta: { id: string; nombre: string } | null;
+  /** Ruta del panel donde se resuelve. */
+  enlace: string;
+  /** Texto del enlace (en infinitivo). */
+  accion: string;
+  /** Desde cuándo está pendiente (ms); null en lo que no tiene fecha (la puesta en marcha). */
+  desde: number | null;
+  /** El propietario puede decidir que no le aplica y quitarlo de la lista. */
+  omitible: boolean;
+  omitido: boolean;
+}
+
+export interface TotalesPendientes {
+  urgente: number;
+  atencion: number;
+  info: number;
+  total: number;
+}
+
+export interface ResultadoPendientes {
+  pendientes: Pendiente[];
+  totales: TotalesPendientes;
+  /** Cuántos de los que aplican ahora ha omitido el propietario. */
+  omitidos: number;
+  /** Algún recolector ha llegado a su límite: hay más de lo que se enseña. */
+  hayMas: boolean;
+  /**
+   * Alguna revisión ha fallado y puede faltar algo. Quien cierra avisos porque
+   * «ya no está pendiente» tiene que saberlo: no ver un asunto no es que esté resuelto.
+   */
+  incompleta: boolean;
+  generadoEn: number;
+}
+
+type Borrador = Omit<Pendiente, 'omitido' | 'omitible'> & { omitible?: boolean };
+
+const HORA = 3_600_000;
+const DIA = 86_400_000;
+/** Elementos por recolector: de sobra para un día normal y acotado en uno malo. */
+const LIMITE = 25;
+/** Tope de la lista entera que viaja al panel. */
+const LIMITE_TOTAL = 120;
+/** Un presupuesto aceptado que sigue sin cobrar pasa a urgente a la semana. */
+const DIAS_COBRO_URGENTE = 7;
+/** Una solicitud sin contestar pasa a urgente a los dos días. */
+const HORAS_SOLICITUD_URGENTE = 48;
+/** Margen para avisar de que un presupuesto enviado caduca. */
+const DIAS_AVISO_CADUCIDAD = 3;
+/** Una activación que lleva este rato en cola ya no es «en curso»: algo la retiene. */
+const MIN_ACTIVACION_ATASCADA = 30;
+/** Ventana en la que un fallo de envío sigue siendo algo que revisar. */
+const DIAS_CORREO_FALLIDO = 7;
+/** El ciclo de facturación se reintenta cada 10 minutos: un error más antiguo ya se resolvió. */
+const MIN_ERROR_CICLO = 30;
+const DISCO_ATENCION = 85;
+const DISCO_URGENTE = 95;
+const IA_ATENCION = 80;
+
+const ORDEN_GRAVEDAD: Record<Gravedad, number> = { urgente: 0, atencion: 1, info: 2 };
+const ORDEN_GRUPO: Record<GrupoPendiente, number> = {
+  cobros: 0,
+  servicios: 1,
+  ventas: 2,
+  facturacion: 3,
+  correo: 4,
+  ia: 5,
+  plataforma: 6,
+  puesta_en_marcha: 7,
+};
+
+// ---------------------------------------------------------------------------
+// Textos
+// ---------------------------------------------------------------------------
+
+function importe(cents: number, currency: string | null | undefined): string {
+  try {
+    return new Intl.NumberFormat('es-ES', { style: 'currency', currency: (currency || 'EUR').toUpperCase() }).format(cents / 100);
+  } catch {
+    // Una moneda que `Intl` no conoce no puede dejar la bandeja sin pintar.
+    return `${(cents / 100).toFixed(2)} ${currency ?? ''}`.trim();
+  }
+}
+
+function plural(n: number, uno: string, varios: string): string {
+  return `${n} ${n === 1 ? uno : varios}`;
+}
+
+/** «hoy», «ayer» o «hace N días», para las frases del detalle. */
+function hace(ts: number, ahora: number): string {
+  const dias = Math.floor((ahora - ts) / DIA);
+  if (dias <= 0) return 'hoy';
+  if (dias === 1) return 'ayer';
+  return `hace ${dias} días`;
+}
+
+function recorta(texto: string | null | undefined, max = 160): string {
+  const limpio = (texto ?? '').replace(/\s+/g, ' ').trim();
+  return limpio.length > max ? `${limpio.slice(0, max - 1)}…` : limpio;
+}
+
+function lista(nombres: string[], max = 3): string {
+  const vistos = nombres.slice(0, max).join(', ');
+  return nombres.length > max ? `${vistos} y ${nombres.length - max} más` : vistos;
+}
+
+const cuentaDe = (id: string | null, nombre: string | null): Pendiente['cuenta'] => (id && nombre ? { id, nombre } : null);
+
+// ---------------------------------------------------------------------------
+// Cobros y servicios de los presupuestos aceptados
+// ---------------------------------------------------------------------------
+
+interface FilaAceptado {
+  id: string;
+  number: string;
+  customer_name: string;
+  workspace_id: string | null;
+  ws_name: string | null;
+  lines: string;
+  discount_pct: number;
+  deposit_pct: number;
+  recurring_start: string;
+  plan_id: string | null;
+  currency: string;
+  accepted_at: number | null;
+  paid_at: number | null;
+  transfer_notified_at: number | null;
+  deposit_invoice_id: string | null;
+  recurring_activated_at: number | null;
+  inv_status: string | null;
+  inv_total: number | null;
+  inv_paid: number | null;
+  inv_notified: number | null;
+  v_content: string | null;
+}
+
+interface ContenidoAceptado {
+  lines?: QuoteLine[];
+  discountPct?: number;
+  depositPct?: number;
+  planId?: string | null;
+}
+
+/**
+ * Lo que firmó el cliente es la VERSIÓN aceptada, no la fila: la fila puede
+ * llevar cambios posteriores sin enviar. Sin versión (presupuestos antiguos)
+ * vale la fila, que en un aceptado ya no se edita.
+ */
+function contenidoAceptado(f: FilaAceptado): { lines: QuoteLine[]; discountPct: number; depositPct: number; planId: string | null } {
+  const v = safeParse<ContenidoAceptado | null>(f.v_content, null);
+  const lines = Array.isArray(v?.lines) ? v.lines : safeParse<QuoteLine[]>(f.lines, []);
+  return {
+    lines: Array.isArray(lines) ? lines : [],
+    discountPct: typeof v?.discountPct === 'number' ? v.discountPct : f.discount_pct,
+    depositPct: typeof v?.depositPct === 'number' ? v.depositPct : f.deposit_pct,
+    planId: v && 'planId' in v ? v.planId ?? null : f.plan_id,
+  };
+}
+
+function recogerAceptados(ahora: number): { items: Borrador[]; lleno: boolean; facturasYaVistas: Set<string> } {
+  // Los más recientes primero: lo cobrado y ya iniciado no entra, pero un
+  // presupuesto solo de cuotas nunca tendrá `paid_at`, así que el conjunto crece
+  // con los años y el límite tiene que dejar fuera lo viejo, no lo de esta semana.
+  const filas = negocioAll<FilaAceptado>(
+    `SELECT q.id, q.number, q.customer_name, q.workspace_id, w.name AS ws_name, q.lines, q.discount_pct, q.deposit_pct,
+            q.recurring_start, q.plan_id, q.currency, q.accepted_at, q.paid_at, q.transfer_notified_at, q.deposit_invoice_id,
+            q.recurring_activated_at,
+            i.status AS inv_status, i.total_cents AS inv_total, i.paid_at AS inv_paid, i.transfer_notified_at AS inv_notified,
+            v.content AS v_content
+       FROM quotes q
+       LEFT JOIN workspaces w ON w.id = q.workspace_id
+       LEFT JOIN workspace_invoices i ON i.id = q.deposit_invoice_id
+       LEFT JOIN quote_versions v ON v.quote_id = q.id
+        AND v.version = CASE WHEN json_valid(q.acceptance) THEN json_extract(q.acceptance, '$.version') END
+      WHERE q.status = 'accepted'
+        AND ((q.paid_at IS NULL AND COALESCE(i.status, '') <> 'paid') OR q.recurring_activated_at IS NULL)
+      ORDER BY q.accepted_at DESC
+      LIMIT 300`,
+  );
+  const cobros: Borrador[] = [];
+  const servicios: Borrador[] = [];
+  const facturasYaVistas = new Set<string>();
+  for (const f of filas) {
+    const c = contenidoAceptado(f);
+    const facturaViva = !!f.inv_status && f.inv_status !== 'void';
+    let debe = 0;
+    try {
+      debe = facturaViva ? f.inv_total ?? 0 : computeQuoteTotals(c.lines, c.discountPct, c.depositPct, f.number).dueOnAccept.totalCents;
+    } catch {
+      // Unas líneas que ya no se dejan calcular no pueden tumbar toda la bandeja.
+      debe = 0;
+    }
+    const cobrado = f.paid_at != null || (facturaViva && f.inv_status !== 'draft' && f.inv_paid != null);
+    const algoQueIniciar = c.lines.some((l) => l.period !== 'once') || !!c.planId || provisioningLines(c.lines).length > 0;
+    const sinIniciar = algoQueIniciar && f.recurring_activated_at == null;
+    // «Al cobrar» (`on_payment`, el modo por defecto): los servicios esperan al cobro.
+    const alCobrar = f.recurring_start !== 'on_accept' && f.recurring_start !== 'manual';
+    const quien = `${f.number} · ${f.customer_name}`;
+    const cuenta = cuentaDe(f.workspace_id, f.ws_name);
+    const aceptado = f.accepted_at ?? ahora;
+
+    if (!cobrado && debe > 0) {
+      if (f.deposit_invoice_id) facturasYaVistas.add(f.deposit_invoice_id);
+      const avisado = f.transfer_notified_at ?? f.inv_notified;
+      const coletilla = [
+        sinIniciar && alCobrar ? 'Los servicios y las cuotas se inician al registrar el cobro.' : '',
+        f.inv_status === 'draft' ? 'Su factura sigue en borrador.' : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+      if (avisado) {
+        cobros.push({
+          id: `cobro:${f.id}`,
+          tipo: 'cobro_avisado',
+          grupo: 'cobros',
+          gravedad: 'urgente',
+          titulo: `Cobro por comprobar: ${quien}`,
+          detalle: `El cliente indica que ya ha pagado ${importe(debe, f.currency)} por transferencia (${hace(avisado, ahora)}). Comprueba el banco y registra el cobro. ${coletilla}`.trim(),
+          cuenta,
+          enlace: `/quotes/${f.id}`,
+          accion: 'Registrar el cobro',
+          desde: avisado,
+        });
+      } else {
+        const dias = Math.floor((ahora - aceptado) / DIA);
+        cobros.push({
+          id: `cobro:${f.id}`,
+          tipo: 'cobro',
+          grupo: 'cobros',
+          gravedad: dias >= DIAS_COBRO_URGENTE ? 'urgente' : 'atencion',
+          titulo: `Aceptado y sin cobrar: ${quien}`,
+          detalle: `Aceptado ${hace(aceptado, ahora)}. Quedan ${importe(debe, f.currency)} por cobrar. ${coletilla}`.trim(),
+          cuenta,
+          enlace: `/quotes/${f.id}`,
+          accion: 'Abrir el presupuesto',
+          desde: aceptado,
+        });
+      }
+    }
+
+    // Con el modo «a mano» los inicia el propietario; en los demás, si ya no
+    // queda nada por cobrar y siguen sin iniciar, nadie más lo va a hacer.
+    if (sinIniciar && (f.recurring_start === 'manual' || cobrado || debe <= 0)) {
+      servicios.push({
+        id: `servicios:${f.id}`,
+        tipo: 'servicios_sin_iniciar',
+        grupo: 'servicios',
+        gravedad: 'atencion',
+        titulo: `Servicios sin iniciar: ${quien}`,
+        detalle: cobrado
+          ? 'El presupuesto está cobrado, pero sus cuotas y servicios todavía no se han iniciado.'
+          : `Aceptado ${hace(aceptado, ahora)}. Sus cuotas y servicios no empiezan hasta que los inicies.`,
+        cuenta,
+        enlace: `/quotes/${f.id}`,
+        accion: 'Iniciar los servicios',
+        desde: aceptado,
+      });
+    }
+  }
+  // Dentro de cada tipo, lo más antiguo arriba: es lo que más tiempo lleva esperando.
+  const porAntiguedad = (a: Borrador, b: Borrador): number => (a.desde ?? 0) - (b.desde ?? 0);
+  cobros.sort(porAntiguedad);
+  servicios.sort(porAntiguedad);
+  return {
+    items: [...cobros.slice(0, LIMITE), ...servicios.slice(0, LIMITE)],
+    lleno: filas.length >= 300 || cobros.length > LIMITE || servicios.length > LIMITE,
+    facturasYaVistas,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Activaciones
+// ---------------------------------------------------------------------------
+
+function recogerActivaciones(ahora: number): { items: Borrador[]; lleno: boolean } {
+  const filas = negocioAll<{
+    id: string;
+    workspace_id: string;
+    ws_name: string | null;
+    quote_id: string | null;
+    q_number: string | null;
+    status: string;
+    attempts: number;
+    last_error: string | null;
+    created_at: number;
+    updated_at: number;
+    etiqueta: string | null;
+  }>(
+    `SELECT j.id, j.workspace_id, w.name AS ws_name, j.quote_id, q.number AS q_number, j.status, j.attempts, j.last_error,
+            j.created_at, j.updated_at,
+            CASE WHEN json_valid(j.payload) THEN json_extract(j.payload, '$.label') END AS etiqueta
+       FROM provision_jobs j
+       LEFT JOIN workspaces w ON w.id = j.workspace_id
+       LEFT JOIN quotes q ON q.id = j.quote_id
+      WHERE j.status = 'failed' OR (j.status = 'pending' AND j.created_at < ?)
+      ORDER BY (j.status = 'failed') DESC, j.created_at ASC
+      LIMIT ?`,
+    ahora - MIN_ACTIVACION_ATASCADA * 60_000,
+    LIMITE + 1,
+  );
+  const items = filas.slice(0, LIMITE).map((j): Borrador => {
+    const que = recorta(j.etiqueta || 'un servicio', 80);
+    const donde = j.ws_name ?? 'cuenta eliminada';
+    const fallida = j.status === 'failed';
+    const motivo = recorta(j.last_error, 200);
+    return {
+      id: `activacion:${j.id}`,
+      tipo: fallida ? 'activacion_fallida' : 'activacion_pendiente',
+      grupo: 'servicios',
+      gravedad: fallida ? 'urgente' : 'atencion',
+      titulo: fallida ? `Activación fallida: ${que} · ${donde}` : `Activación en espera: ${que} · ${donde}`,
+      detalle: fallida
+        ? `${j.q_number ? `Presupuesto ${j.q_number}. ` : ''}${motivo || 'No se ha podido activar.'}`
+        : `En cola desde ${hace(j.created_at, ahora)}, con ${plural(j.attempts, 'intento', 'intentos')}.${motivo ? ` Último motivo: ${motivo}` : ''}`,
+      cuenta: cuentaDe(j.workspace_id, j.ws_name),
+      enlace: j.quote_id ? `/quotes/${j.quote_id}` : `/workspaces/${j.workspace_id}?tab=actividad`,
+      accion: fallida ? 'Revisar y reintentar' : 'Abrir el presupuesto',
+      desde: fallida ? j.updated_at : j.created_at,
+    };
+  });
+  return { items, lleno: filas.length > LIMITE };
+}
+
+// ---------------------------------------------------------------------------
+// Ventas: solicitudes y presupuestos en curso
+// ---------------------------------------------------------------------------
+
+function recogerVentas(ahora: number): { items: Borrador[]; lleno: boolean } {
+  const items: Borrador[] = [];
+  let lleno = false;
+
+  const solicitudes = negocioAll<{
+    id: string;
+    kind: string;
+    source: string;
+    workspace_id: string | null;
+    ws_name: string | null;
+    name: string;
+    company: string;
+    subject: string;
+    created_at: number;
+  }>(
+    `SELECT r.id, r.kind, r.source, r.workspace_id, w.name AS ws_name, r.name, r.company, r.subject, r.created_at
+       FROM requests r LEFT JOIN workspaces w ON w.id = r.workspace_id
+      WHERE r.status = 'new'
+      ORDER BY r.created_at ASC
+      LIMIT ?`,
+    LIMITE + 1,
+  );
+  lleno ||= solicitudes.length > LIMITE;
+  for (const r of solicitudes.slice(0, LIMITE)) {
+    // Una ampliación es lo que el cliente pide desde su área sobre lo que ya tiene.
+    const ampliacion = r.kind === 'change' && r.source === 'portal';
+    const quien = r.ws_name ?? (r.company.trim() || r.name);
+    const horas = (ahora - r.created_at) / HORA;
+    items.push({
+      id: `solicitud:${r.id}`,
+      tipo: ampliacion ? 'ampliacion' : 'solicitud_nueva',
+      grupo: 'ventas',
+      gravedad: horas >= HORAS_SOLICITUD_URGENTE ? 'urgente' : 'atencion',
+      titulo: `${ampliacion ? 'Ampliación solicitada' : 'Solicitud sin contestar'}: ${recorta(quien, 80)}`,
+      detalle: `${recorta(r.subject, 120) || 'Sin asunto'}. Recibida ${hace(r.created_at, ahora)}.`,
+      cuenta: cuentaDe(r.workspace_id, r.ws_name),
+      enlace: `/requests?id=${r.id}`,
+      accion: ampliacion ? 'Preparar el presupuesto' : 'Abrir la solicitud',
+      desde: r.created_at,
+    });
+  }
+
+  const presupuestos = negocioAll<{
+    id: string;
+    number: string;
+    status: string;
+    customer_name: string;
+    workspace_id: string | null;
+    ws_name: string | null;
+    valid_until: number | null;
+    sent_at: number | null;
+    viewed_at: number | null;
+    updated_at: number;
+  }>(
+    `SELECT q.id, q.number, q.status, q.customer_name, q.workspace_id, w.name AS ws_name, q.valid_until, q.sent_at, q.viewed_at, q.updated_at
+       FROM quotes q LEFT JOIN workspaces w ON w.id = q.workspace_id
+      WHERE q.status = 'changes_requested'
+         OR (q.status = 'sent' AND q.valid_until IS NOT NULL AND q.valid_until > ? AND q.valid_until <= ?)
+         OR (q.status = 'draft' AND q.updated_at < ?)
+      ORDER BY q.updated_at ASC
+      LIMIT ?`,
+    ahora,
+    ahora + DIAS_AVISO_CADUCIDAD * DIA,
+    ahora - 3 * DIA,
+    LIMITE + 1,
+  );
+  lleno ||= presupuestos.length > LIMITE;
+  for (const q of presupuestos.slice(0, LIMITE)) {
+    const quien = `${q.number} · ${q.customer_name}`;
+    const base = { cuenta: cuentaDe(q.workspace_id, q.ws_name), enlace: `/quotes/${q.id}` };
+    if (q.status === 'changes_requested') {
+      items.push({
+        ...base,
+        id: `presupuesto:${q.id}:cambios`,
+        tipo: 'presupuesto_cambios',
+        grupo: 'ventas',
+        gravedad: 'atencion',
+        titulo: `Cambios solicitados: ${quien}`,
+        detalle: `El cliente solicitó cambios ${hace(q.updated_at, ahora)}. Revisa el presupuesto y vuelve a enviarlo.`,
+        accion: 'Abrir el presupuesto',
+        desde: q.updated_at,
+      });
+    } else if (q.status === 'sent' && q.valid_until) {
+      const dias = Math.max(0, Math.ceil((q.valid_until - ahora) / DIA));
+      items.push({
+        ...base,
+        id: `presupuesto:${q.id}:caduca`,
+        tipo: 'presupuesto_caduca',
+        grupo: 'ventas',
+        gravedad: 'atencion',
+        titulo: `Caduca ${dias <= 1 ? 'mañana' : `en ${dias} días`}: ${quien}`,
+        detalle: `${q.viewed_at ? 'El cliente lo ha visto y no ha contestado.' : 'El cliente todavía no lo ha abierto.'} Si sigue interesado, amplía la validez o ponte en contacto con él.`,
+        accion: 'Abrir el presupuesto',
+        desde: q.sent_at ?? q.updated_at,
+      });
+    } else {
+      items.push({
+        ...base,
+        id: `presupuesto:${q.id}:borrador`,
+        tipo: 'presupuesto_borrador',
+        grupo: 'ventas',
+        gravedad: 'info',
+        titulo: `Borrador sin enviar: ${quien}`,
+        detalle: `Sin cambios desde ${hace(q.updated_at, ahora)}. Envíalo o descártalo.`,
+        accion: 'Abrir el borrador',
+        desde: q.updated_at,
+      });
+    }
+  }
+  return { items, lleno };
+}
+
+// ---------------------------------------------------------------------------
+// Facturación
+// ---------------------------------------------------------------------------
+
+function recogerFacturacion(ahora: number, facturasYaVistas: Set<string>): { items: Borrador[]; lleno: boolean } {
+  const items: Borrador[] = [];
+  let lleno = false;
+  const perfil = getBillingProfile();
+  const diasPago = Number.isFinite(perfil.paymentTermsDays) ? perfil.paymentTermsDays : 30;
+
+  // Emitidas sin cobrar: una sola lectura para las avisadas y para las vencidas.
+  const emitidas = negocioAll<{
+    id: string;
+    number: string | null;
+    workspace_id: string;
+    ws_name: string;
+    dunning_stage: number;
+    total_cents: number;
+    currency: string;
+    due_at: number | null;
+    issued_at: number | null;
+    created_at: number;
+    transfer_notified_at: number | null;
+  }>(
+    `SELECT i.id, i.number, i.workspace_id, w.name AS ws_name, w.dunning_stage, i.total_cents, i.currency, i.due_at, i.issued_at,
+            i.created_at, i.transfer_notified_at
+       FROM workspace_invoices i JOIN workspaces w ON w.id = i.workspace_id
+      WHERE i.status = 'issued' AND i.paid_at IS NULL
+      ORDER BY i.issued_at ASC
+      LIMIT 2000`,
+  );
+  lleno ||= emitidas.length >= 2000;
+
+  const avisadas = emitidas.filter((i) => i.transfer_notified_at != null && !facturasYaVistas.has(i.id));
+  lleno ||= avisadas.length > LIMITE;
+  for (const i of avisadas.slice(0, LIMITE)) {
+    items.push({
+      id: `factura:${i.id}:avisada`,
+      tipo: 'factura_avisada',
+      grupo: 'cobros',
+      gravedad: 'urgente',
+      titulo: `Cobro por comprobar: factura ${i.number ?? 'sin número'} · ${i.ws_name}`,
+      detalle: `El cliente indica que ya ha pagado ${importe(i.total_cents, i.currency)} por transferencia (${hace(i.transfer_notified_at!, ahora)}). Comprueba el banco y márcala como cobrada.`,
+      cuenta: { id: i.workspace_id, nombre: i.ws_name },
+      enlace: `/workspaces/${i.workspace_id}?tab=facturacion`,
+      accion: 'Registrar el cobro',
+      desde: i.transfer_notified_at,
+    });
+  }
+
+  // Saldo vencido por cuenta, con la regla de la morosidad: los abonos emitidos
+  // (total negativo) compensan la deuda, y sin deuda neta no hay nada que reclamar.
+  interface Saldo {
+    nombre: string;
+    etapa: number;
+    moneda: string;
+    vencido: number;
+    credito: number;
+    facturas: number;
+    masAntigua: number;
+  }
+  const saldos = new Map<string, Saldo>();
+  for (const i of emitidas) {
+    const s = saldos.get(i.workspace_id) ?? { nombre: i.ws_name, etapa: i.dunning_stage, moneda: i.currency, vencido: 0, credito: 0, facturas: 0, masAntigua: Infinity };
+    saldos.set(i.workspace_id, s);
+    if (i.total_cents <= 0) {
+      s.credito -= i.total_cents;
+      continue;
+    }
+    const vence = i.due_at ?? (i.issued_at ?? i.created_at) + diasPago * DIA;
+    // La factura de un presupuesto aceptado ya está arriba como cobro pendiente.
+    if (vence >= ahora || facturasYaVistas.has(i.id)) continue;
+    s.vencido += i.total_cents;
+    s.facturas += 1;
+    s.masAntigua = Math.min(s.masAntigua, vence);
+  }
+  const morosas: Borrador[] = [];
+  for (const [id, s] of saldos) {
+    const debe = s.vencido - s.credito;
+    if (debe <= 0 || s.etapa >= 2) continue; // las cortadas van aparte, con su propio texto
+    morosas.push({
+      id: `vencidas:${id}`,
+      tipo: 'factura_vencida',
+      grupo: 'facturacion',
+      gravedad: 'atencion',
+      titulo: `Facturas vencidas: ${s.nombre}`,
+      detalle: `${plural(s.facturas, 'factura vencida', 'facturas vencidas')}, ${importe(debe, s.moneda)} en total. La más antigua venció ${hace(s.masAntigua, ahora)}.`,
+      cuenta: { id, nombre: s.nombre },
+      enlace: `/workspaces/${id}?tab=facturacion`,
+      accion: 'Abrir las facturas',
+      desde: s.masAntigua,
+    });
+  }
+  morosas.sort((a, b) => (a.desde ?? 0) - (b.desde ?? 0));
+  lleno ||= morosas.length > LIMITE;
+  items.push(...morosas.slice(0, LIMITE));
+
+  const cortadas = negocioAll<{ id: string; name: string; dunning_stage: number; dunning_since: number | null; last_dunning_action_at: number | null }>(
+    'SELECT id, name, dunning_stage, dunning_since, last_dunning_action_at FROM workspaces WHERE dunning_stage >= 2 ORDER BY last_dunning_action_at DESC LIMIT ?',
+    LIMITE + 1,
+  );
+  lleno ||= cortadas.length > LIMITE;
+  for (const w of cortadas.slice(0, LIMITE)) {
+    const s = saldos.get(w.id);
+    const debe = s ? s.vencido - s.credito : 0;
+    const cancelada = w.dunning_stage >= 3;
+    let detalle: string;
+    if (debe > 0) {
+      detalle = cancelada
+        ? `Debe ${importe(debe, s!.moneda)}. Las claves y las suscripciones se han dado de baja: reclama el pago o anula las facturas.`
+        : `Debe ${importe(debe, s!.moneda)}. La cuenta se reactivará automáticamente cuando se registre el pago.`;
+    } else {
+      // Pagar no devuelve lo que la cancelación dio de baja: hay que darlo de alta otra vez.
+      detalle = cancelada
+        ? 'Ya no tiene saldo vencido, pero lo que se dio de baja con la cancelación no se reactiva automáticamente: revisa la cuenta y da de alta lo que proceda.'
+        : 'Ya no tiene saldo vencido: revisa que el servicio se haya reactivado.';
+    }
+    items.push({
+      id: `cortada:${w.id}`,
+      tipo: 'cuenta_cortada',
+      grupo: 'facturacion',
+      // Una suspensión es reciente y reversible; una cancelación con deuda es un
+      // asunto de fondo que no debe llenar el resumen de cada mañana.
+      gravedad: cancelada ? (debe > 0 ? 'info' : 'atencion') : 'urgente',
+      titulo: `${cancelada ? 'Cuenta cancelada por impago' : 'Servicio suspendido por impago'}: ${w.name}`,
+      detalle,
+      cuenta: { id: w.id, nombre: w.name },
+      enlace: `/workspaces/${w.id}?tab=facturacion`,
+      accion: 'Abrir la cuenta',
+      desde: w.last_dunning_action_at ?? w.dunning_since,
+    });
+  }
+
+  // Borradores listos para emitir. Un borrador del ciclo con el periodo abierto
+  // es una previsión, no algo pendiente; los de un presupuesto ya van con su cobro.
+  const borradores = negocioAll<{ id: string; workspace_id: string; ws_name: string; total_cents: number; currency: string; created_at: number }>(
+    `SELECT i.id, i.workspace_id, w.name AS ws_name, i.total_cents, i.currency, i.created_at
+       FROM workspace_invoices i JOIN workspaces w ON w.id = i.workspace_id
+      WHERE i.status = 'draft' AND (i.origin <> 'cycle' OR i.period_end <= ?)
+      ORDER BY i.created_at ASC
+      LIMIT 500`,
+    ahora,
+  );
+  lleno ||= borradores.length >= 500;
+  const porCuenta = new Map<string, { nombre: string; n: number; total: number; moneda: string; desde: number }>();
+  for (const b of borradores) {
+    if (facturasYaVistas.has(b.id)) continue;
+    const c = porCuenta.get(b.workspace_id) ?? { nombre: b.ws_name, n: 0, total: 0, moneda: b.currency, desde: b.created_at };
+    porCuenta.set(b.workspace_id, c);
+    c.n += 1;
+    c.total += b.total_cents;
+    c.desde = Math.min(c.desde, b.created_at);
+  }
+  lleno ||= porCuenta.size > LIMITE;
+  for (const [id, c] of [...porCuenta].slice(0, LIMITE)) {
+    items.push({
+      id: `borradores:${id}`,
+      tipo: 'facturas_borrador',
+      grupo: 'facturacion',
+      gravedad: 'atencion',
+      titulo: `${c.n === 1 ? 'Factura en borrador' : 'Facturas en borrador'}: ${c.nombre}`,
+      detalle: `${plural(c.n, 'borrador por emitir', 'borradores por emitir')}, ${importe(c.total, c.moneda)} en total. El más antiguo es de ${hace(c.desde, ahora)}.`,
+      cuenta: { id, nombre: c.nombre },
+      enlace: `/workspaces/${id}?tab=facturacion`,
+      accion: 'Revisar y emitir',
+      desde: c.desde,
+    });
+  }
+
+  // El ciclo que no se puede generar solo queda hoy en el registro de auditoría.
+  const errores = negocioAll<{ target_id: string | null; ws_name: string | null; detail: string | null; ts: number }>(
+    `SELECT a.target_id, w.name AS ws_name, a.detail, MAX(a.ts) AS ts
+       FROM audit_log a LEFT JOIN workspaces w ON w.id = a.target_id
+      WHERE a.action = 'billing_cycle_error' AND a.ts > ?
+      GROUP BY a.target_id
+      LIMIT ?`,
+    ahora - MIN_ERROR_CICLO * 60_000,
+    LIMITE,
+  );
+  for (const e of errores) {
+    if (!e.target_id || !e.ws_name) continue;
+    // El registro guarda «Cuenta: [revisar] motivo»; aquí solo hace falta el motivo.
+    const motivo = (e.detail ?? '').replace(/^.*?\]\s*/, '');
+    items.push({
+      id: `ciclo:${e.target_id}`,
+      tipo: 'ciclo_error',
+      grupo: 'facturacion',
+      gravedad: 'atencion',
+      titulo: `El ciclo no se ha podido facturar: ${e.ws_name}`,
+      detalle: `${recorta(motivo, 200) || 'Revisa los datos de facturación de la cuenta.'} Se reintenta automáticamente cada 10 minutos.`,
+      cuenta: { id: e.target_id, nombre: e.ws_name },
+      enlace: `/workspaces/${e.target_id}?tab=facturacion`,
+      accion: 'Abrir la cuenta',
+      desde: e.ts,
+    });
+  }
+  return { items, lleno };
+}
+
+// ---------------------------------------------------------------------------
+// Correo
+// ---------------------------------------------------------------------------
+
+function recogerCorreo(ahora: number): Borrador[] {
+  const resumen = negocioGet<{ n: number; ultimo: number | null }>(
+    "SELECT COUNT(*) AS n, MAX(ts) AS ultimo FROM mail_log WHERE status = 'failed' AND ts > ?",
+    ahora - DIAS_CORREO_FALLIDO * DIA,
+  );
+  if (!resumen || resumen.n === 0 || resumen.ultimo == null) return [];
+  const ultimoFallo = negocioGet<{ to_addr: string; subject: string; error: string | null }>(
+    "SELECT to_addr, subject, error FROM mail_log WHERE status = 'failed' ORDER BY ts DESC LIMIT 1",
+  );
+  const ultimoEnvio = negocioGet<{ status: string }>('SELECT status FROM mail_log ORDER BY ts DESC LIMIT 1');
+  // Si lo último que se intentó también falló, el correo está parado ahora mismo.
+  const parado = ultimoEnvio?.status === 'failed';
+  return [
+    {
+      // La marca de tiempo va en el id: al omitirlo se da por revisado lo que
+      // hay, y un fallo nuevo vuelve a traerlo.
+      id: `correo:fallidos:${resumen.ultimo}`,
+      tipo: 'correo_fallido',
+      grupo: 'correo',
+      gravedad: parado ? 'urgente' : 'atencion',
+      titulo: parado ? 'El correo no se está enviando' : `${plural(resumen.n, 'correo sin entregar', 'correos sin entregar')}`,
+      detalle:
+        `${plural(resumen.n, 'envío fallido', 'envíos fallidos')} en los últimos ${DIAS_CORREO_FALLIDO} días. ` +
+        (ultimoFallo ? `El último, «${recorta(ultimoFallo.subject, 80)}» para ${recorta(ultimoFallo.to_addr, 80)}${ultimoFallo.error ? `: ${recorta(ultimoFallo.error, 140)}` : '.'}` : ''),
+      cuenta: null,
+      enlace: '/settings#correo',
+      accion: 'Ver los envíos',
+      desde: resumen.ultimo,
+      omitible: true,
+    },
+  ];
+}
+
+// ---------------------------------------------------------------------------
+// IA
+// ---------------------------------------------------------------------------
+
+function recogerIa(): { items: Borrador[]; lleno: boolean } {
+  const items: Borrador[] = [];
+  const cuentas = negocioAll<{ id: string; name: string; billing_day: number; ai_budget_cents_month: number | null; ai_billing_mode: string | null }>(
+    "SELECT id, name, billing_day, ai_budget_cents_month, ai_billing_mode FROM workspaces WHERE ai_enabled = 1 AND status = 'active' ORDER BY name ASC LIMIT 500",
+  );
+  if (cuentas.length === 0) return { items, lleno: false };
+  const moneda = getBillingProfile().currency || 'EUR';
+  const topePorDefecto = getAiAccountDefaults().accountBudgetCents;
+
+  // Una consulta por día de facturación distinto (28 como mucho), no por cuenta:
+  // el ciclo de cada cuenta empieza en su día.
+  const venta = new Map<string, number>();
+  for (const dia of new Set(cuentas.map((c) => c.billing_day))) {
+    const desdeHora = Math.floor(currentCycleStartMs(dia) / HORA);
+    const filas = negocioAll<{ workspace_id: string; total: number }>(
+      `SELECT u.workspace_id, SUM(u.sale_micros) AS total
+         FROM ai_usage_hourly u JOIN workspaces w ON w.id = u.workspace_id
+        WHERE u.hour >= ? AND w.ai_enabled = 1 AND w.billing_day = ?
+        GROUP BY u.workspace_id`,
+      desdeHora,
+      dia,
+    );
+    for (const f of filas) venta.set(f.workspace_id, f.total);
+  }
+
+  const sinTope: { id: string; name: string }[] = [];
+  const conTope: Borrador[] = [];
+  for (const c of cuentas) {
+    const tope = c.ai_budget_cents_month ?? topePorDefecto;
+    if (tope == null) {
+      sinTope.push(c);
+      continue;
+    }
+    if (tope <= 0) continue; // un tope a cero es un corte deliberado, no un aviso
+    const gastado = Math.floor((venta.get(c.id) ?? 0) / 1e6);
+    const pct = Math.floor((gastado / tope) * 100);
+    if (pct < IA_ATENCION) continue;
+    const agotado = gastado >= tope;
+    conTope.push({
+      id: `ia:tope:${c.id}`,
+      tipo: 'ia_tope',
+      grupo: 'ia',
+      gravedad: agotado ? 'urgente' : 'atencion',
+      titulo: agotado ? `Tope de IA alcanzado: ${c.name}` : `IA al ${pct} % del tope: ${c.name}`,
+      detalle: agotado
+        ? `Ha consumido ${importe(gastado, moneda)} de ${importe(tope, moneda)} este ciclo. Sus peticiones se rechazan hasta que se amplíe el tope o empiece el ciclo siguiente.`
+        : `Ha consumido ${importe(gastado, moneda)} de ${importe(tope, moneda)} este ciclo. Al llegar al tope sus peticiones se rechazan.`,
+      cuenta: { id: c.id, nombre: c.name },
+      enlace: `/workspaces/${c.id}?tab=facturacion`,
+      accion: 'Revisar el tope',
+      desde: null,
+    });
+  }
+  conTope.sort((a, b) => ORDEN_GRAVEDAD[a.gravedad] - ORDEN_GRAVEDAD[b.gravedad]);
+  items.push(...conTope.slice(0, LIMITE));
+
+  if (sinTope.length > 0) {
+    items.push({
+      id: 'ia:sin_tope',
+      tipo: 'ia_sin_tope',
+      grupo: 'ia',
+      gravedad: 'info',
+      titulo: `${plural(sinTope.length, 'cuenta con IA sin tope de gasto', 'cuentas con IA sin tope de gasto')}`,
+      detalle: `${lista(sinTope.map((c) => c.name))}. Sin tope, un error del cliente o una clave filtrada pueden generar un consumo excesivo en el mes.`,
+      cuenta: sinTope.length === 1 ? { id: sinTope[0].id, nombre: sinTope[0].name } : null,
+      enlace: sinTope.length === 1 ? `/workspaces/${sinTope[0].id}?tab=facturacion` : '/accounting?tab=ia#proveedores',
+      accion: sinTope.length === 1 ? 'Establecer un tope' : 'Establecer un tope por defecto',
+      desde: null,
+      omitible: true,
+    });
+  }
+
+  // Un modelo permitido que se cobra por coste más margen y no tiene precio se
+  // rechaza siempre (402): el cliente lo ve fallar y aquí no avisaba nadie.
+  const modoGlobal = getGlobalBillingMode();
+  const algunaPorCoste = modoGlobal === 'cost_plus' || cuentas.some((c) => c.ai_billing_mode === 'cost_plus');
+  const hayGemini = !!getGeminiApiKey();
+  const hayAnthropic = !!getAnthropicApiKey();
+  const precios = new Map(
+    negocioAll<{ model: string; cost_micros_in: number; cost_micros_out: number }>('SELECT model, cost_micros_in, cost_micros_out FROM ai_model_prices').map((p) => [p.model, p]),
+  );
+  const sinPrecio = getAllowedModels().filter((m) => {
+    const anthropic = providerOf(m) === 'anthropic';
+    if (anthropic ? !hayAnthropic : !hayGemini || !algunaPorCoste) return false;
+    const p = precios.get(m);
+    return !p || p.cost_micros_in <= 0 || p.cost_micros_out <= 0;
+  });
+  if (sinPrecio.length > 0) {
+    items.push({
+      id: 'ia:modelos_sin_precio',
+      tipo: 'ia_modelo_sin_precio',
+      grupo: 'ia',
+      gravedad: 'atencion',
+      titulo: `${plural(sinPrecio.length, 'modelo de IA sin precio', 'modelos de IA sin precio')}`,
+      detalle: `${lista(sinPrecio, 4)}. Las peticiones a un modelo sin precio se rechazan para no servirlo sin poder cobrarlo.`,
+      cuenta: null,
+      enlace: '/accounting?tab=ia#margen',
+      accion: 'Revisar los precios',
+      desde: null,
+    });
+  }
+  return { items, lleno: cuentas.length >= 500 || conTope.length > LIMITE };
+}
+
+// ---------------------------------------------------------------------------
+// Plataforma: servidores, disco, certificados y alertas abiertas
+// ---------------------------------------------------------------------------
+
+type LectorDisco = () => Promise<{ total: number; free: number } | null>;
+let lectorDisco: LectorDisco = hostDisk;
+
+/** Las pruebas no pueden depender de lo lleno que esté el disco de quien las pasa. */
+export function fijarLectorDiscoParaPruebas(lector: LectorDisco | null): void {
+  lectorDisco = lector ?? hostDisk;
+}
+
+/** Alertas abiertas que ya entran en la bandeja por sus datos: no se cuentan dos veces. */
+function alertaYaCubierta(type: string): boolean {
+  return (
+    type === 'server_down' ||
+    type === 'negocio' ||
+    type === 'invoice_email_failed' ||
+    type === 'invoice_auto_issued' ||
+    /^(pendiente|quote|request|portal|ws)_/.test(type)
+  );
+}
+
+const FAMILIAS: { casa: (type: string) => boolean; clave: string; uno: string; varios: string }[] = [
+  { casa: (t) => t === 'backup_failed' || t === 'system_backup_failed', clave: 'copias', uno: 'copia de seguridad fallida', varios: 'copias de seguridad fallidas' },
+  { casa: (t) => t === 'db_integrity', clave: 'base', uno: 'aviso de integridad de la base de datos', varios: 'avisos de integridad de la base de datos' },
+  { casa: (t) => t === 'service_down' || t === 'crash_loop', clave: 'servicios', uno: 'servicio caído', varios: 'servicios caídos' },
+  { casa: (t) => t === 'disk_quota' || t === 'disk_quota_soon', clave: 'cuota', uno: 'servicio sin espacio en disco', varios: 'servicios sin espacio en disco' },
+  { casa: (t) => /^deploy_|^autodeploy_/.test(t), clave: 'despliegues', uno: 'despliegue con fallos', varios: 'despliegues con fallos' },
+  { casa: (t) => t.startsWith('stripe_'), clave: 'stripe', uno: 'cobro de Stripe por revisar', varios: 'cobros de Stripe por revisar' },
+  { casa: (t) => t.startsWith('mail_'), clave: 'correo_servicios', uno: 'aviso del correo de los servicios', varios: 'avisos del correo de los servicios' },
+];
+
+async function recogerPlataforma(ahora: number): Promise<{ items: Borrador[]; lleno: boolean }> {
+  const items: Borrador[] = [];
+
+  const servidores = negocioAll<{ id: string; name: string; kind: string; is_local: number; status: string; last_error: string | null; last_ok_at: number | null; stats: string }>(
+    'SELECT id, name, kind, is_local, status, last_error, last_ok_at, stats FROM servers ORDER BY is_local DESC, name ASC LIMIT 100',
+  );
+  const discos: { id: string; nombre: string; pct: number; libreMb: number; local: boolean }[] = [];
+  for (const s of servidores) {
+    if (s.status === 'down') {
+      items.push({
+        id: `servidor:${s.id}`,
+        tipo: 'servidor_caido',
+        grupo: 'plataforma',
+        gravedad: 'urgente',
+        titulo: `${s.kind === 'mailway' ? 'Mailway no responde' : 'Servidor sin respuesta'}: ${s.name}`,
+        detalle: `${recorta(s.last_error, 160) || 'No responde a la comprobación.'}${s.last_ok_at ? ` Respondió por última vez ${hace(s.last_ok_at, ahora)}.` : ''}`,
+        cuenta: null,
+        enlace: '/network',
+        accion: 'Abrir los servidores',
+        desde: s.last_ok_at,
+      });
+    }
+    if (!s.is_local) {
+      const st = safeParse<{ diskTotalMb?: unknown; diskFreeMb?: unknown }>(s.stats, {});
+      if (typeof st.diskTotalMb === 'number' && typeof st.diskFreeMb === 'number' && st.diskTotalMb > 0) {
+        discos.push({ id: s.id, nombre: s.name, pct: Math.floor((1 - st.diskFreeMb / st.diskTotalMb) * 100), libreMb: st.diskFreeMb, local: false });
+      }
+    }
+  }
+  const local = await lectorDisco().catch(() => null);
+  if (local && local.total > 0) {
+    discos.unshift({ id: 'srv_local', nombre: 'este servidor', pct: Math.floor((1 - local.free / local.total) * 100), libreMb: local.free / 1_048_576, local: true });
+  }
+  for (const d of discos) {
+    if (d.pct < DISCO_ATENCION) continue;
+    const libre = d.libreMb >= 1024 ? `${(d.libreMb / 1024).toFixed(1).replace('.', ',')} GB` : `${Math.round(d.libreMb)} MB`;
+    items.push({
+      id: `disco:${d.id}`,
+      tipo: 'disco',
+      grupo: 'plataforma',
+      gravedad: d.pct >= DISCO_URGENTE ? 'urgente' : 'atencion',
+      titulo: `Disco al ${d.pct} %: ${d.nombre}`,
+      detalle: `Quedan ${libre} libres. Con el disco lleno fallan los despliegues, las copias y las bases de datos: libera espacio o amplía el disco.`,
+      cuenta: null,
+      enlace: d.local ? '/monitor' : '/network',
+      accion: d.local ? 'Abrir el monitor' : 'Abrir los servidores',
+      desde: null,
+    });
+  }
+
+  if (tlsBlocked()) {
+    items.push({
+      id: 'tls:bloqueado',
+      tipo: 'certificados',
+      grupo: 'plataforma',
+      gravedad: 'urgente',
+      titulo: 'No se pueden emitir certificados',
+      detalle: "Let's Encrypt rechaza el correo con el que se inició Traefik: los dominios nuevos no tendrán HTTPS hasta que se corrija.",
+      cuenta: null,
+      enlace: '/settings',
+      accion: 'Abrir los ajustes',
+      desde: null,
+    });
+  }
+
+  // El resto de alertas críticas o de aviso que siguen abiertas, por familias:
+  // la bandeja dice que las hay y lleva a Alertas, que es donde se resuelven.
+  const abiertas = negocioAll<{ type: string; severity: string; n: number; desde: number; titulo: string }>(
+    `SELECT type, severity, COUNT(*) AS n, MIN(ts) AS desde, MAX(title) AS titulo
+       FROM alerts
+      WHERE resolved_at IS NULL AND severity IN ('critical', 'warning')
+      GROUP BY type, severity
+      LIMIT 200`,
+  );
+  const familias = new Map<string, { uno: string; varios: string; n: number; critica: boolean; desde: number; titulo: string }>();
+  for (const a of abiertas) {
+    if (alertaYaCubierta(a.type)) continue;
+    const fam = FAMILIAS.find((f) => f.casa(a.type)) ?? { clave: 'otras', uno: 'alerta abierta', varios: 'alertas abiertas' };
+    const f = familias.get(fam.clave) ?? { uno: fam.uno, varios: fam.varios, n: 0, critica: false, desde: a.desde, titulo: a.titulo };
+    familias.set(fam.clave, f);
+    f.n += a.n;
+    f.critica ||= a.severity === 'critical';
+    f.desde = Math.min(f.desde, a.desde);
+  }
+  for (const [clave, f] of familias) {
+    const texto = plural(f.n, f.uno, f.varios);
+    items.push({
+      id: `alertas:${clave}`,
+      tipo: 'alertas_abiertas',
+      grupo: 'plataforma',
+      gravedad: f.critica ? 'urgente' : 'atencion',
+      titulo: texto.charAt(0).toUpperCase() + texto.slice(1),
+      detalle: f.n === 1 ? recorta(f.titulo, 160) : `Entre ellas: ${recorta(f.titulo, 140)}.`,
+      cuenta: null,
+      enlace: '/alerts',
+      accion: 'Abrir las alertas',
+      desde: f.desde,
+    });
+  }
+  return { items, lleno: abiertas.length >= 200 };
+}
+
+// ---------------------------------------------------------------------------
+// Dominios: DNS y certificado
+// ---------------------------------------------------------------------------
+
+interface FilaDominio {
+  host: string;
+  service_id: string;
+  dns: string;
+  dns_detail: string | null;
+  dns_ok_at: number | null;
+  cert: string;
+  cert_detail: string | null;
+  cert_expires_at: number | null;
+  cert_ok_at: number | null;
+  servicio: string;
+  project_id: string;
+  proyecto: string;
+  ws_id: string | null;
+  ws_nombre: string | null;
+}
+
+/**
+ * Dominios que han dejado de funcionar o están a punto. Solo lee lo último que
+ * guardó el sondeo (`vigiladominios.ts`): aquí no se sale a la red. Un dominio
+ * que nunca ha apuntado a este servidor no entra (es un alta a medias, y eso ya
+ * lo dice la pestaña del servicio); uno que apuntaba y ha dejado de hacerlo, sí.
+ */
+function recogerDominios(ahora: number): { items: Borrador[]; lleno: boolean } {
+  const filas = negocioAll<FilaDominio>(
+    `SELECT d.host, d.service_id, d.dns, d.dns_detail, d.dns_ok_at, d.cert, d.cert_detail, d.cert_expires_at, d.cert_ok_at,
+            s.name AS servicio, s.project_id, p.name AS proyecto, w.id AS ws_id, w.name AS ws_nombre
+       FROM domain_watch d
+       JOIN services s ON s.id = d.service_id
+       JOIN projects p ON p.id = s.project_id
+       LEFT JOIN workspaces w ON w.id = p.workspace_id
+      WHERE s.stopped_at IS NULL
+        AND COALESCE(w.status, 'active') = 'active'
+        AND (
+              (d.dns = 'mal' AND d.dns_fails >= ? AND d.dns_ok_at IS NOT NULL)
+           OR (d.dns <> 'mal' AND d.cert = 'por_caducar')
+           OR (d.dns <> 'mal' AND d.cert = 'mal' AND d.cert_fails >= ? AND (d.dns = 'ok' OR d.cert_ok_at IS NOT NULL))
+            )
+      ORDER BY d.host ASC
+      LIMIT ?`,
+    FALLOS_PARA_AVISAR,
+    FALLOS_PARA_AVISAR,
+    LIMITE + 1,
+  );
+  const items: Borrador[] = [];
+  for (const f of filas.slice(0, LIMITE)) {
+    const comun = {
+      grupo: 'plataforma' as const,
+      cuenta: cuentaDe(f.ws_id, f.ws_nombre),
+      enlace: `/projects/${f.project_id}?s=${f.service_id}&tab=settings`,
+      accion: 'Abrir el servicio',
+    };
+    const donde = `Servicio «${recorta(f.servicio, 60)}» de ${recorta(f.proyecto, 60)}.`;
+    if (f.dns === 'mal') {
+      items.push({
+        ...comun,
+        id: `dominio:${f.host}:dns`,
+        tipo: 'dominio_dns',
+        gravedad: 'urgente',
+        titulo: `El dominio ${f.host} ya no apunta a este servidor`,
+        detalle: `${recorta(f.dns_detail, 200) || 'Su DNS ha cambiado o ha dejado de responder.'} Apuntaba aquí ${hace(f.dns_ok_at ?? ahora, ahora)}. ${donde}`,
+        desde: f.dns_ok_at,
+      });
+      continue;
+    }
+    if (f.cert === 'por_caducar' && f.cert_expires_at !== null) {
+      const dias = Math.floor((f.cert_expires_at - ahora) / DIA);
+      // Entre dos sondeos puede haberse renovado: eso lo dirá el siguiente. Aquí se cuenta con la fecha guardada.
+      if (dias > DIAS_AVISO_CERTIFICADO) continue;
+      const cuando = f.cert_expires_at <= ahora ? 'ha caducado' : dias < 1 ? 'caduca hoy' : dias === 1 ? 'caduca mañana' : `caduca en ${dias} días`;
+      items.push({
+        ...comun,
+        id: `dominio:${f.host}:certificado`,
+        tipo: 'dominio_certificado',
+        gravedad: dias <= DIAS_URGENTE_CERTIFICADO ? 'urgente' : 'atencion',
+        titulo: `El certificado de ${f.host} ${cuando}`,
+        detalle: `No se ha renovado automáticamente. Comprueba que el dominio sigue apuntando a este servidor y que Let's Encrypt puede acceder a él. ${donde}`,
+        desde: null,
+      });
+      continue;
+    }
+    if (f.cert === 'mal') {
+      items.push({
+        ...comun,
+        id: `dominio:${f.host}:certificado`,
+        tipo: 'dominio_certificado',
+        // Si antes era válido, se ha roto algo que funcionaba; si no, es un alta que no termina.
+        gravedad: f.cert_ok_at ? 'urgente' : 'atencion',
+        titulo: `${f.host} no tiene un certificado válido`,
+        detalle: `${recorta(f.cert_detail, 200) || 'Traefik no sirve un certificado válido para este nombre.'} ${
+          f.cert_ok_at ? `Era válido ${hace(f.cert_ok_at, ahora)}.` : 'Los visitantes ven un aviso de seguridad del navegador.'
+        } ${donde}`,
+        desde: f.cert_ok_at,
+      });
+    }
+  }
+  return { items, lleno: filas.length > LIMITE };
+}
+
+// ---------------------------------------------------------------------------
+// Puesta en marcha
+// ---------------------------------------------------------------------------
+
+/**
+ * Lo que falta por configurar para que el negocio funcione solo. Cada paso se
+ * calcula del estado real, así que desaparece al completarlo. Los que pueden no
+ * aplicar a una instalación (no todo el mundo usa Mailway o el Área de
+ * clientes) se pueden omitir; los imprescindibles, no.
+ */
+function recogerPuestaEnMarcha(): Borrador[] {
+  const pasos: Borrador[] = [];
+  const paso = (id: string, tipo: 'configuracion' | 'automatizacion', titulo: string, detalle: string, enlace: string, accion: string, omitible = true): void => {
+    pasos.push({ id: `config:${id}`, tipo, grupo: 'puesta_en_marcha', gravedad: 'info', titulo, detalle, cuenta: null, enlace, accion, desde: null, omitible });
+  };
+
+  const perfil = getBillingProfile();
+  if (!perfil.companyName.trim() || !perfil.taxId.trim() || !perfil.address.trim()) {
+    paso('fiscal', 'configuracion', 'Completar los datos fiscales', 'Sin nombre, NIF y domicilio no se pueden emitir facturas.', '/accounting?tab=ajustes#empresa', 'Completar los datos', false);
+  }
+  if (!perfil.iban.trim()) {
+    paso('iban', 'configuracion', 'Añadir el IBAN', 'Los presupuestos y las facturas no pueden indicar al cliente la cuenta para la transferencia.', '/accounting?tab=ajustes#banco', 'Añadir el IBAN');
+  }
+
+  const correoListo = mailReady();
+  if (!correoListo) {
+    paso('correo', 'configuracion', 'Configurar el correo saliente', 'Sin correo saliente no se envían los presupuestos, los accesos de los clientes ni los avisos.', '/settings#correo', 'Abrir el correo saliente', false);
+  } else if (getMailTransport() === 'mailway' && !(getFallbackSmtp() && smtpConfigured())) {
+    paso('correo_respaldo', 'configuracion', 'Añadir un SMTP de respaldo', 'Todo el correo se envía por Mailway: si deja de responder, no hay una vía de envío alternativa.', '/settings#correo', 'Abrir el correo saliente');
+  }
+  if (!adminNotifyEmail()) {
+    paso('aviso_correo', 'configuracion', 'Indicar dónde recibir los avisos', 'No hay un correo del propietario: los avisos y el resumen diario solo se muestran en el panel.', '/accounting?tab=ajustes#empresa', 'Añadir el correo');
+  }
+
+  const portal = getPortalSettings();
+  if (!skywayPublicUrl()) {
+    paso('panel_url', 'configuracion', 'Indicar la dirección pública del panel', 'Los correos de aviso no pueden enlazar al panel y los clientes no pueden acceder a él desde su área.', '/client-area#portal', 'Abrir el Área de clientes');
+  }
+  if (!portal.publicUrl) {
+    paso('portal_url', 'configuracion', 'Indicar la dirección del Área de clientes', 'Sin ella, los correos al cliente no incluyen el enlace a su presupuesto ni a su área.', '/client-area#portal', 'Abrir el Área de clientes');
+  }
+  const claves = negocioGet<{ n: number }>('SELECT COUNT(*) AS n FROM portal_keys WHERE revoked_at IS NULL')?.n ?? 0;
+  if (claves === 0) {
+    paso('portal_clave', 'configuracion', 'Crear la clave del Área de clientes', 'La web necesita una clave para mostrar a cada cliente sus presupuestos, facturas y servicios.', '/client-area#claves', 'Crear la clave');
+  }
+
+  // El catálogo, de una vez: si hay productos, cuáles deberían activar algo y si se vende IA.
+  const productos = negocioAll<{ name: string; category: string; billing_model: string; provision: string }>(
+    'SELECT name, category, billing_model, provision FROM catalog_products WHERE active = 1 AND archived = 0 ORDER BY name ASC LIMIT 500',
+  );
+  if (productos.length === 0) {
+    paso('catalogo', 'configuracion', 'Crear los productos del catálogo', 'Con el catálogo, los presupuestos se elaboran a partir de productos y cada uno activa sus servicios al contratarse.', '/catalog', 'Abrir el catálogo');
+  } else {
+    const sinActivar = productos.filter(
+      (p) => p.billing_model === 'subscription' && (p.category === 'hosting' || p.category === 'ia') && parseProvision(safeParse<unknown>(p.provision, null)).kind === 'none',
+    );
+    if (sinActivar.length > 0) {
+      paso(
+        'catalogo_activacion',
+        'automatizacion',
+        `${plural(sinActivar.length, 'producto no activa nada', 'productos no activan nada')} al contratarse`,
+        `${lista(sinActivar.map((p) => p.name))}. Rellena «Al contratarlo» para que el plan, los recursos o la IA se activen automáticamente al aceptarse el presupuesto.`,
+        '/catalog',
+        'Abrir el catálogo',
+      );
+    }
+  }
+  const usaIa = productos.some((p) => p.category === 'ia') || !!negocioGet<{ uno: number }>('SELECT 1 AS uno FROM workspaces WHERE ai_enabled = 1 LIMIT 1');
+  if (usaIa && !getGeminiApiKey() && !getAnthropicApiKey()) {
+    paso('ia_claves', 'configuracion', 'Añadir la clave del proveedor de IA', 'Se vende IA, pero no hay clave de ningún proveedor: todas las peticiones de los clientes se rechazan.', '/accounting?tab=ia#gateway', 'Añadir la clave', false);
+  }
+  if (!mailwayConfigured()) {
+    paso('mailway', 'configuracion', 'Conectar Mailway', 'Sin Mailway, los buzones y los planes de correo de un presupuesto no se pueden activar automáticamente.', '/settings#mailway', 'Conectar Mailway');
+  }
+  if (channelsConfigured().length === 0) {
+    paso('canales', 'configuracion', 'Conectar un canal de alertas', 'Con Discord, Telegram o un webhook, una caída o una copia fallida se notifican al momento, sin necesidad de abrir el panel.', '/settings', 'Abrir los ajustes');
+  }
+
+  // Lo que hoy se hace a mano y puede ir solo.
+  const auto = getBillingAutomation();
+  if (!auto.autoIssue) {
+    paso('auto_emitir', 'automatizacion', 'Emitir automáticamente las facturas del ciclo', 'Cada mes se genera el borrador, que queda pendiente de emisión manual. Con la emisión automática, la factura se emite numerada el día de facturación.', '/accounting?tab=ajustes#automatizacion', 'Abrir la facturación automática');
+  } else if (!auto.emailOnIssue && correoListo) {
+    paso('auto_enviar_factura', 'automatizacion', 'Enviar la factura al emitirla', 'Las facturas se emiten automáticamente, pero el cliente no las recibe por correo.', '/accounting?tab=ajustes#automatizacion', 'Abrir la facturación automática');
+  }
+  if (!auto.emailOnOverdue && correoListo) {
+    paso('auto_aviso_impago', 'automatizacion', 'Avisar al cliente por correo si no paga', 'Cuando una factura vence, solo se te notifica a ti. Con el aviso, el cliente recibe un correo al vencer, al suspenderse el servicio y al cancelarse.', '/accounting?tab=ajustes#impago', 'Abrir vencimiento e impago');
+  }
+  const presupuestos = getQuoteSettings();
+  if (presupuestos.onAccept === 'draft') {
+    paso('auto_factura_presupuesto', 'automatizacion', 'Emitir la factura al aceptarse un presupuesto', 'Actualmente queda en borrador. Si se emite al aceptarse, el cliente recibe su factura con los datos de pago sin intervención manual.', '/client-area', 'Abrir los ajustes de presupuestos');
+  }
+  if (!presupuestos.autoQuoteUpgrades) {
+    paso('auto_ampliaciones', 'automatizacion', 'Presupuestar automáticamente las ampliaciones', 'Cuando un cliente solicita una ampliación desde su área, la petición espera en Solicitudes. Se puede preparar y enviar el presupuesto sin intervención.', '/client-area', 'Abrir los ajustes de presupuestos');
+  }
+  if (portal.publicUrl && !portal.selfService.ai && !portal.selfService.mail && !portal.selfService.team) {
+    paso('autoservicio', 'automatizacion', 'Activar el autoservicio del Área de clientes', 'Los clientes no pueden gestionar por su cuenta sus buzones, sus claves de IA ni su equipo: cada cambio requiere tu intervención.', '/client-area#autoservicio', 'Abrir el autoservicio');
+  }
+  // Primero lo imprescindible, después lo que falta por configurar y al final lo
+  // que solo ahorra trabajo: quien abre la lista empieza por lo que más pesa.
+  const peso = (p: Borrador): number => (p.omitible === false ? 0 : p.tipo === 'configuracion' ? 1 : 2);
+  return pasos.sort((x, y) => peso(x) - peso(y));
+}
+
+// ---------------------------------------------------------------------------
+// Omitidos
+// ---------------------------------------------------------------------------
+
+const CLAVE_OMITIDOS = 'pendientes.omitidos';
+/** Los ids de los asuntos con fecha cambian solos: sin tope, la lista solo crecería. */
+const MAX_OMITIDOS = 200;
+
+export function idsOmitidos(): string[] {
+  const v = safeParse<unknown>(getSetting(CLAVE_OMITIDOS), []);
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+}
+
+/** Omite o recupera un elemento. Devuelve false si se pide omitir algo que no se puede. */
+export async function omitirPendiente(id: string, omitido: boolean): Promise<boolean> {
+  const actuales = idsOmitidos().filter((x) => x !== id);
+  if (omitido) {
+    const { pendientes } = await listarPendientes({ incluirOmitidos: true });
+    if (!pendientes.some((p) => p.id === id && p.omitible)) return false;
+    actuales.push(id);
+  }
+  setSetting(CLAVE_OMITIDOS, JSON.stringify(actuales.slice(-MAX_OMITIDOS)));
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// La bandeja
+// ---------------------------------------------------------------------------
+
+function totalesDe(pendientes: Pendiente[]): TotalesPendientes {
+  const t: TotalesPendientes = { urgente: 0, atencion: 0, info: 0, total: pendientes.length };
+  for (const p of pendientes) t[p.gravedad] += 1;
+  return t;
+}
+
+export async function listarPendientes(opts: { incluirOmitidos?: boolean; ahora?: number } = {}): Promise<ResultadoPendientes> {
+  const ahora = opts.ahora ?? Date.now();
+  const vacio = { items: [] as Borrador[], lleno: false };
+  let incompleta = false;
+  const fallo = (nombre: string, err: unknown): void => {
+    incompleta = true;
+    console.warn(`[pendientes] no se ha podido revisar «${nombre}»: ${err instanceof Error ? err.message : String(err)}`);
+  };
+  /** Un recolector que falla (un dato roto) no puede dejar al propietario sin los demás. */
+  const seguro = <T>(nombre: string, sinDatos: T, fn: () => T): T => {
+    try {
+      return fn();
+    } catch (err) {
+      fallo(nombre, err);
+      return sinDatos;
+    }
+  };
+
+  const aceptados = seguro('presupuestos aceptados', { ...vacio, facturasYaVistas: new Set<string>() }, () => recogerAceptados(ahora));
+  const activaciones = seguro('activaciones', vacio, () => recogerActivaciones(ahora));
+  const ventas = seguro('ventas', vacio, () => recogerVentas(ahora));
+  const facturacion = seguro('facturación', vacio, () => recogerFacturacion(ahora, aceptados.facturasYaVistas));
+  const correo = seguro('correo', [] as Borrador[], () => recogerCorreo(ahora));
+  const ia = seguro('IA', vacio, () => recogerIa());
+  const plataforma = await recogerPlataforma(ahora).catch((err: unknown) => {
+    fallo('plataforma', err);
+    return vacio;
+  });
+  const dominios = seguro('dominios', vacio, () => recogerDominios(ahora));
+  const puesta = seguro('puesta en marcha', [] as Borrador[], () => recogerPuestaEnMarcha());
+
+  const omitidos = new Set(idsOmitidos());
+  // La puesta en marcha conserva su orden (lo imprescindible primero); lo demás,
+  // por gravedad, por área y por antigüedad.
+  const ordenPuesta = new Map(puesta.map((p, i) => [p.id, i]));
+  const todos = [...aceptados.items, ...activaciones.items, ...ventas.items, ...facturacion.items, ...correo, ...ia.items, ...plataforma.items, ...dominios.items, ...puesta]
+    .map((b): Pendiente => {
+      const omitible = b.omitible === true;
+      return { ...b, omitible, omitido: omitible && omitidos.has(b.id) };
+    })
+    .sort(
+      (a, b) =>
+        ORDEN_GRAVEDAD[a.gravedad] - ORDEN_GRAVEDAD[b.gravedad] ||
+        ORDEN_GRUPO[a.grupo] - ORDEN_GRUPO[b.grupo] ||
+        (ordenPuesta.get(a.id) ?? 0) - (ordenPuesta.get(b.id) ?? 0) ||
+        (a.desde ?? ahora) - (b.desde ?? ahora),
+    );
+
+  const vivos = todos.filter((p) => !p.omitido);
+  const visibles = (opts.incluirOmitidos ? todos : vivos).slice(0, LIMITE_TOTAL);
+  return {
+    pendientes: visibles,
+    // Los totales son de lo que sigue pendiente de verdad: lo omitido no cuenta
+    // en el contador del menú ni en el resumen diario.
+    totales: totalesDe(vivos),
+    omitidos: todos.length - vivos.length,
+    hayMas: aceptados.lleno || activaciones.lleno || ventas.lleno || facturacion.lleno || ia.lleno || plataforma.lleno || dominios.lleno || todos.length > LIMITE_TOTAL,
+    incompleta,
+    generadoEn: ahora,
+  };
+}

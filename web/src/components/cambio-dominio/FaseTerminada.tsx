@@ -29,7 +29,7 @@ export default function FaseTerminada({
     onSuccess: (v) => {
       setQuitarAbierto(false);
       onCambio(v);
-      toast('Redirecciones quitadas', 'ok');
+      toast('Redirecciones retiradas', 'ok');
     },
     onError: (err: Error) => toast(err.message, 'err'),
   });
@@ -84,7 +84,7 @@ export default function FaseTerminada({
       <div className="flex flex-col-reverse gap-2 border-t border-line pt-4 sm:flex-row sm:justify-end">
         {m.redirecciones.length > 0 && (
           <Button variant="danger" onClick={() => setQuitarAbierto(true)} className="max-sm:h-11">
-            Quitar las redirecciones
+            Retirar las redirecciones
           </Button>
         )}
         <Button variant="secondary" onClick={onNuevo} className="max-sm:h-11">
@@ -97,9 +97,9 @@ export default function FaseTerminada({
         onClose={() => setQuitarAbierto(false)}
         onConfirm={() => quitar.mutate()}
         loading={quitar.isPending}
-        title="Quitar las redirecciones"
-        message={`Quien siga entrando por ${m.fromDomain} verá un error. Los buscadores tardan meses en olvidar las direcciones antiguas: mantenlas al menos 12 meses.`}
-        confirmLabel="Quitar las redirecciones"
+        title="Retirar las redirecciones"
+        message={`Quien siga entrando por ${m.fromDomain} verá un error. Los buscadores tardan meses en retirar las direcciones antiguas: se recomienda mantenerlas al menos 12 meses.`}
+        confirmLabel="Retirar las redirecciones"
         typeToConfirm={m.fromDomain}
         typeToConfirmIgnoreCase
       />

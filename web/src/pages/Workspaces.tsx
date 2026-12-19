@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
-import { Building2, CreditCard, Plus, SlidersHorizontal } from 'lucide-react';
+import { Building2, CreditCard, Rocket, SlidersHorizontal, UserPlus } from 'lucide-react';
 import { api } from '../api';
-import { Button, Chip, EmptyState, ErrorState, Field, Modal, Skeleton, StatusBadge, useToast } from '../components/ui';
+import { Button, Chip, EmptyState, ErrorState, Skeleton, StatusBadge } from '../components/ui';
+import { AltaClienteModal } from '../components/negocio/AltaCliente';
 import { MiniMeter } from '../components/QuotaMeter';
 import { Me, Plan, Workspace } from '../types';
-import { cx, fmtMb, fmtMoney } from '../utils';
+import { cx, fmtMb } from '../utils';
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -56,18 +57,8 @@ function WorkspaceCard({ workspace }: { workspace: Workspace }) {
   );
 }
 
-interface Draft {
-  name: string;
-  planId: string;
-  billingEmail: string;
-  billingDay: string;
-}
-const EMPTY: Draft = { name: '', planId: '', billingEmail: '', billingDay: '1' };
-
 export default function WorkspacesPage() {
-  const toast = useToast();
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
 
   const me = useQuery({ queryKey: ['me'], queryFn: () => api.get<Me>('/auth/me'), staleTime: 60_000 });
   const isAdmin = me.data?.user?.role === 'admin';
@@ -86,24 +77,9 @@ export default function WorkspacesPage() {
   // `!!`: `isAdmin` es undefined mientras `me` carga, y eso react-query lo lee como «activada».
   const plans = useQuery({ queryKey: ['plans'], queryFn: () => api.get<{ plans: Plan[] }>('/plans'), enabled: !!isAdmin, staleTime: 60_000 });
 
-  const [draft, setDraft] = useState<Draft | null>(null);
-
-  const create = useMutation({
-    mutationFn: () =>
-      api.post<{ workspace: Workspace }>('/workspaces', {
-        name: draft!.name.trim(),
-        planId: draft!.planId || null,
-        billingEmail: draft!.billingEmail.trim() || null,
-        billingDay: Number(draft!.billingDay) || 1,
-      }),
-    onSuccess: (res) => {
-      toast('Cuenta creada', 'ok');
-      setDraft(null);
-      queryClient.invalidateQueries({ queryKey: ['workspaces'] });
-      navigate(`/workspaces/${res.workspace.id}`);
-    },
-    onError: (err: Error) => toast(err.message, 'err'),
-  });
+  // Alta de cliente en un paso (cuenta, propietario, correo e IA).
+  const [alta, setAlta] = useState(false);
+  const planPorDefecto = plans.data?.plans.find((p) => p.is_default)?.id ?? '';
 
   // Alfabético por nombre (copia: la caché de react-query no se muta).
   const list = useMemo(
@@ -137,12 +113,15 @@ export default function WorkspacesPage() {
           </p>
         </div>
         {isAdmin && (
-          <div className="flex items-center gap-2">
-            <Button variant="secondary" onClick={() => navigate('/plans')}>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="ghost" onClick={() => navigate('/plans')}>
               <SlidersHorizontal size={15} /> Planes
             </Button>
-            <Button onClick={() => setDraft({ ...EMPTY, planId: plans.data?.plans.find((p) => p.is_default)?.id ?? '' })}>
-              <Plus size={15} /> Nueva cuenta
+            <Button variant="secondary" onClick={() => setAlta(true)} title="Crea la cuenta, su propietario, el correo y la IA sin pasar por un presupuesto">
+              <UserPlus size={15} /> Alta rápida sin presupuesto
+            </Button>
+            <Button onClick={() => navigate('/launch')}>
+              <Rocket size={15} /> Lanzar cliente
             </Button>
           </div>
         )}
@@ -184,9 +163,14 @@ export default function WorkspacesPage() {
             Todavía no hay cuentas de cliente. Crea una para asignarle recursos, módulos y usuarios propios.
           </p>
           {isAdmin && (
-            <Button onClick={() => setDraft({ ...EMPTY, planId: plans.data?.plans.find((p) => p.is_default)?.id ?? '' })}>
-              <Plus size={15} /> Nueva cuenta
-            </Button>
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button onClick={() => navigate('/launch')}>
+                <Rocket size={15} /> Lanzar cliente
+              </Button>
+              <Button variant="secondary" onClick={() => setAlta(true)}>
+                <UserPlus size={15} /> Alta rápida sin presupuesto
+              </Button>
+            </div>
           )}
         </div>
       )}
@@ -199,49 +183,7 @@ export default function WorkspacesPage() {
         </div>
       )}
 
-      <Modal open={!!draft} onClose={() => setDraft(null)} title="Nueva cuenta de cliente">
-        {draft && (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (draft.name.trim()) create.mutate();
-            }}
-            className="flex flex-col gap-3.5"
-          >
-            <Field label="Nombre del cliente" hint="Por ejemplo: Acme S.L.">
-              <input className="input" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} autoFocus required />
-            </Field>
-            <Field label="Plan" hint="Define los recursos incluidos y el precio; puede ajustarse después a medida">
-              <select className="input" value={draft.planId} onChange={(e) => setDraft({ ...draft, planId: e.target.value })}>
-                <option value="">Sin plan (cuota mínima)</option>
-                {(plans.data?.plans ?? [])
-                  .filter((p) => !p.archived)
-                  .map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} · {p.price_cents === 0 ? 'gratis' : fmtMoney(p.price_cents, p.currency)}
-                    </option>
-                  ))}
-              </select>
-            </Field>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <Field label="Correo electrónico de facturación" hint="Opcional">
-                <input className="input" type="email" autoComplete="email" autoCapitalize="none" value={draft.billingEmail} onChange={(e) => setDraft({ ...draft, billingEmail: e.target.value })} placeholder="pagos@acme.com" />
-              </Field>
-              <Field label="Día de cobro" hint="1–28 del mes">
-                <input className="input tnum" type="number" inputMode="numeric" min={1} max={28} value={draft.billingDay} onChange={(e) => setDraft({ ...draft, billingDay: e.target.value })} />
-              </Field>
-            </div>
-            <div className="mt-1.5 flex justify-end gap-2">
-              <Button variant="ghost" type="button" onClick={() => setDraft(null)}>
-                Cancelar
-              </Button>
-              <Button type="submit" loading={create.isPending} disabled={!draft.name.trim()}>
-                Crear cuenta
-              </Button>
-            </div>
-          </form>
-        )}
-      </Modal>
+      <AltaClienteModal open={alta} onClose={() => setAlta(false)} defaultPlanId={planPorDefecto} />
     </div>
   );
 }

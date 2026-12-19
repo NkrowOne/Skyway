@@ -1,0 +1,116 @@
+import { useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { api } from '../../api';
+import { PaymentMethod } from '../../types';
+import { fmtMoney } from '../../utils';
+import { ConfirmModal, Segmented, useToast } from '../ui';
+import { FacturaContable, clienteDe } from './contabilidad';
+import { useAutomatizacion, useRefrescarFacturas } from './datos';
+
+/*
+ * Acciones sobre una factura desde las listas de «Contabilidad». Son las
+ * mismas llamadas que hace la ficha de la cuenta (emitir, marcar como pagada,
+ * enviar por correo y crear el enlace de pago): aquí solo se reúnen para que
+ * «Facturas» y «Cobros» las ofrezcan igual y con la misma confirmación.
+ */
+
+const FORMAS_DE_COBRO: { key: PaymentMethod; label: string }[] = [
+  { key: 'bank_transfer', label: 'Transferencia' },
+  { key: 'card', label: 'Tarjeta' },
+  { key: 'cash', label: 'Efectivo' },
+  { key: 'other', label: 'Otra' },
+];
+
+export interface AccionesFactura {
+  emitir: (inv: FacturaContable) => void;
+  marcarPagada: (inv: FacturaContable) => void;
+  enviar: (inv: FacturaContable) => void;
+  crearEnlaceDePago: (inv: FacturaContable) => void;
+  /** Factura con un envío o un enlace de pago en curso, para apagar su menú mientras tanto. */
+  enCurso: string | null;
+  /** Diálogo de confirmación: se pinta una vez por lista. */
+  dialogo: React.ReactNode;
+}
+
+export function useAccionesFactura(): AccionesFactura {
+  const toast = useToast();
+  const refrescar = useRefrescarFacturas();
+  const automatizacion = useAutomatizacion();
+  // Emitir y marcar como pagada no tienen vuelta atrás: se confirman siempre.
+  const [confirmando, setConfirmando] = useState<{ inv: FacturaContable; estado: 'issued' | 'paid' } | null>(null);
+  const [forma, setForma] = useState<PaymentMethod>('bank_transfer');
+
+  const cambiar = useMutation({
+    mutationFn: ({ inv, estado }: { inv: FacturaContable; estado: 'issued' | 'paid' }) =>
+      api.patch(`/invoices/${inv.id}`, estado === 'paid' ? { status: 'paid', paymentMethod: forma } : { status: 'issued' }),
+    onSuccess: (_r, { inv, estado }) => {
+      toast(estado === 'paid' ? 'Factura marcada como pagada' : 'Factura emitida', 'ok');
+      void refrescar(inv.workspace_id);
+    },
+    onError: (err: Error) => toast(err.message, 'err'),
+    onSettled: () => setConfirmando(null),
+  });
+
+  const enviar = useMutation({
+    mutationFn: (inv: FacturaContable) => api.post(`/invoices/${inv.id}/email`),
+    onSuccess: () => toast('Factura enviada al cliente', 'ok'),
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
+
+  const enlace = useMutation({
+    mutationFn: (inv: FacturaContable) => api.post<{ url: string }>(`/invoices/${inv.id}/stripe-link`),
+    onSuccess: (res, inv) => {
+      // Tras la espera ya no hay gesto del usuario y el navegador suele bloquear
+      // la pestaña nueva: se intenta, y el aviso lleva el enlace por si no abre.
+      const ventana = window.open(res.url, '_blank', 'noopener');
+      toast('Enlace de pago creado', 'ok', ventana ? undefined : { action: { label: 'Abrir enlace', onClick: () => window.open(res.url, '_blank', 'noopener') } });
+      // Crear el enlace emite la factura si era un borrador.
+      void refrescar(inv.workspace_id);
+    },
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
+
+  const inv = confirmando?.inv;
+  const importe = inv ? fmtMoney(inv.total_cents, inv.currency) : '';
+  const pagada = confirmando?.estado === 'paid';
+  const dialogo = (
+    <ConfirmModal
+      open={!!confirmando}
+      onClose={() => setConfirmando(null)}
+      onConfirm={() => confirmando && cambiar.mutate(confirmando)}
+      title={pagada ? 'Marcar como pagada' : 'Emitir la factura'}
+      message={
+        !inv
+          ? ''
+          : pagada
+            ? `La factura ${inv.number ?? ''} de ${clienteDe(inv)} por ${importe} pasará a pagada. Es un estado definitivo que no se puede deshacer.`
+            : `Se emitirá la factura de ${clienteDe(inv)} por ${importe}. Al emitirla recibe número de serie y queda bloqueada: ya no podrá editarse ni eliminarse, solo corregirse mediante una factura rectificativa.${
+                automatizacion.data?.automation.emailOnIssue ? ' Se enviará al cliente por correo electrónico.' : ''
+              }`
+      }
+      confirmLabel={pagada ? 'Marcar como pagada' : 'Emitir'}
+      confirmVariant="primary"
+      loading={cambiar.isPending}
+    >
+      {pagada && (
+        <div className="mt-4">
+          <p className="mb-1.5 text-xs font-medium text-sub">Forma de cobro</p>
+          <Segmented options={FORMAS_DE_COBRO} value={forma} onChange={setForma} size="sm" full label="Forma de cobro" />
+        </div>
+      )}
+    </ConfirmModal>
+  );
+
+  return {
+    emitir: (f) => setConfirmando({ inv: f, estado: 'issued' }),
+    marcarPagada: (f) => {
+      // Se propone la forma de cobro que ya constaba; si no, la habitual.
+      setForma(FORMAS_DE_COBRO.some((o) => o.key === f.payment_method) ? (f.payment_method as PaymentMethod) : 'bank_transfer');
+      setConfirmando({ inv: f, estado: 'paid' });
+    },
+    enviar: (f) => enviar.mutate(f),
+    crearEnlaceDePago: (f) => enlace.mutate(f),
+    enCurso: (enviar.isPending ? enviar.variables?.id : enlace.isPending ? enlace.variables?.id : null) ?? null,
+    dialogo,
+  };
+}

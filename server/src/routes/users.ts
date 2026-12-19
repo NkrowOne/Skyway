@@ -2,6 +2,7 @@ import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { currentUser, requireAdmin, setAuthCookie, signToken } from '../auth';
 import { audit } from '../audit';
+import { cerrarSesionesDeCorreo } from '../cuentanubimio';
 import {
   countAdmins,
   countApiTokens,
@@ -23,6 +24,7 @@ import {
   updateUserRole,
   updateUserWorkspace,
 } from '../db';
+import { PasswordLinkError, sendPasswordLink } from '../passwordlinks';
 import { workspaceQuotaSummary } from '../quota';
 import { UserRole } from '../types';
 import { hashPasswordAsync } from '../util';
@@ -193,6 +195,9 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
     // Restablecer la contraseña de OTRA persona es sacar a quien tuviera su
     // cuenta: también sus tokens y llaves de acceso, no solo sus sesiones.
     const revocadas = passwordHash && target.id !== me.id ? revocarCredencialesDeUsuario(id) : null;
+    // Y las sesiones del correo que abrió con la cuenta: con otra contraseña u
+    // otro perfil, lo que tenía abierto allí ya no le corresponde.
+    if ((passwordHash && target.id !== me.id) || roleChange) void cerrarSesionesDeCorreo(target.email);
     if (workspaceChange) {
       const nombre = (wid: string | null) => (wid ? getWorkspace(wid)?.name ?? wid : 'sin cuenta');
       audit(req, 'user_workspace_changed', {
@@ -243,6 +248,27 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
     }
     deleteUser(id); // cascada: workspaces, passkeys y tokens del usuario
     audit(req, 'user_deleted', { type: 'user', id, detail: target.email });
+    // Sin cuenta aquí, tampoco siguen abiertas las sesiones del correo que abrió con ella.
+    void cerrarSesionesDeCorreo(target.email);
     return { ok: true };
+  });
+
+  // Enlace para restablecer la contraseña de un usuario de cliente. Nunca para
+  // un administrador: su acceso no puede depender de un enlace por correo.
+  app.post('/api/users/:id/password-link', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const target = getUser(id);
+    if (!target) return reply.code(404).send({ error: 'Usuario no encontrado', code: 'not_found' });
+    if (target.role === 'admin') {
+      return reply.code(403).send({ error: 'No se pueden enviar enlaces de contraseña a un administrador de la plataforma.', code: 'forbidden' });
+    }
+    try {
+      const r = await sendPasswordLink(target, 'reset', currentUser(req)!.id);
+      audit(req, 'password_link_sent', { type: 'user', id: target.id, detail: `${target.email}${r.sent ? '' : ' (no enviado)'}` });
+      return { ok: true, sent: r.sent };
+    } catch (err) {
+      if (err instanceof PasswordLinkError) return reply.code(err.status).send({ error: err.message, code: err.code });
+      throw err;
+    }
   });
 }

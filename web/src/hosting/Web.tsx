@@ -576,8 +576,8 @@ export default function Web() {
               {dominios.map((d) => (
                 <div key={d} className="flex flex-wrap items-center gap-3">
                   <span className="min-w-0 flex-1 break-all font-bold">{d}</span>
-                  <Boton variante="llano" onClick={() => ponerDominios(dominios.filter((x) => x !== d), 'Dirección quitada.')}>
-                    Quitar
+                  <Boton variante="llano" onClick={() => ponerDominios(dominios.filter((x) => x !== d), 'Dirección retirada.')}>
+                    Retirar
                   </Boton>
                 </div>
               ))}
@@ -673,8 +673,8 @@ export default function Web() {
                   {proteccion ? 'Guardar' : 'Proteger web'}
                 </Boton>
                 {proteccion && (
-                  <Boton variante="llano" onClick={() => ajustar({ staticSite: { auth: null } }, 'Contraseña quitada.')}>
-                    Quitar contraseña
+                  <Boton variante="llano" onClick={() => ajustar({ staticSite: { auth: null } }, 'Contraseña retirada.')}>
+                    Retirar contraseña
                   </Boton>
                 )}
               </div>

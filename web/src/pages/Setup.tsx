@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { Eye, EyeOff, ShieldCheck } from 'lucide-react';
 import { api, ApiError } from '../api';
-import { BrandMark } from '../components/Layout';
+import { Marca } from '../components/Marca';
 import { Button, Field } from '../components/ui';
 import { cx } from '../utils';
 
@@ -39,25 +39,22 @@ export default function Setup() {
   return (
     <div
       className="relative flex min-h-full items-start justify-center overflow-y-auto px-6 py-8 sm:items-center"
-      style={{
-        background:
-          'radial-gradient(1200px 560px at 50% -12%, color-mix(in oklab, var(--color-acc) 5%, transparent), transparent 66%), var(--color-bg)',
-      }}
     >
       <div className="panel-in relative w-full max-w-[400px]">
+        {/* Firma de Nubimio sobre la noche, fuera de la tarjeta: es lo primero que se lee. */}
+        <div className="mb-7 flex justify-center text-txt">
+          <Marca alto={30} />
+        </div>
         <div
           key={errorShake}
           className={cx(
-            'rounded-2xl border border-line bg-surface px-7 py-8 shadow-lvl3',
+            'rounded-2xl border border-line bg-surface px-7 py-8 max-sm:px-5',
             errorShake > 0 && 'shake',
           )}
         >
-          <div className="mb-6 flex flex-col items-center gap-3.5 text-center">
-            <BrandMark size={52} iconSize={24} radius={14} />
-            <div>
-              <h1 className="text-xl font-semibold">Configuración inicial de Skyway</h1>
-              <p className="mt-1 text-sm text-sub">Crea la cuenta de administrador para comenzar</p>
-            </div>
+          <div className="mb-6 text-center">
+            <h1 className="text-xl font-bold">Configuración inicial</h1>
+            <p className="mt-1 text-sm text-sub">Crea la cuenta de administrador de Skyway para comenzar</p>
           </div>
           <form onSubmit={submit} className="flex flex-col gap-4">
             <Field label="Correo electrónico">
@@ -103,7 +100,7 @@ export default function Setup() {
           </form>
         </div>
         <p className="mt-4 flex items-center justify-center gap-1.5 text-xs text-subtle">
-          <ShieldCheck size={12} /> Intentos limitados por IP · toda la actividad se anota en el registro de actividad
+          <ShieldCheck size={12} /> Intentos limitados por IP · toda la actividad queda en el registro de actividad
         </p>
       </div>
     </div>

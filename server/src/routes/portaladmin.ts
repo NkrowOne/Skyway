@@ -1,0 +1,137 @@
+/**
+ * Ajustes del Área de clientes y claves `skp_` de la API del portal (solo
+ * administración). Crear y revocar claves exige sesión de navegador: un token
+ * `sky_` robado no puede fabricarse una credencial que sobreviva a su revocación.
+ * El secreto de una clave se devuelve una sola vez, al crearla.
+ */
+import { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { currentUser, hashApiToken, requireAdmin, requireSession } from '../auth';
+import { audit } from '../audit';
+import { adminNotifyEmail, brandName, canSendMail, getPortalSettings, portalPublicUrl, savePortalSettings, sendBrandMail } from '../brandmail';
+import { cuentaTick } from '../cuentanubimio';
+import { getPortalKey, insertPortalKey, listPortalKeys, revokePortalKey } from '../db';
+import { generatePortalKey } from '../portalauth';
+import { normalizePublicBase, saveSkywayUrlSetting, skywayPublicUrl, skywayUrlFromEnv } from '../sso';
+
+const MAX_CLAVES_VIVAS = 20;
+
+function settingsView() {
+  return {
+    ...getPortalSettings(),
+    // Añadido al contrato: URL pública del panel para los saltos al panel de
+    // Skyway cuando no hay SKYWAY_DOMAIN (con él, manda el dominio y no se edita).
+    skywayUrl: skywayPublicUrl(),
+    skywayUrlFromEnv: skywayUrlFromEnv(),
+  };
+}
+
+const urlOVacia = (msg: string) =>
+  z
+    .string()
+    .trim()
+    .max(300)
+    .refine((v) => v === '' || normalizePublicBase(v) !== '', msg);
+
+const settingsSchema = z
+  .object({
+    publicUrl: urlOVacia('La dirección de la web debe empezar por https:// (o http://) y no contener parámetros.').optional(),
+    brandName: z.string().trim().max(120).optional(),
+    supportEmail: z.union([z.literal(''), z.string().trim().email('El correo de soporte no es válido.').max(200)]).optional(),
+    loginEnabled: z.boolean().optional(),
+    ssoEnabled: z.boolean().optional(),
+    skywayUrl: urlOVacia('La dirección del panel debe empezar por https:// (o http://) y no contener parámetros.').optional(),
+    // Qué gestiona el propio cliente: claves de IA, buzones y alias, y su equipo.
+    selfService: z
+      .object({ ai: z.boolean().optional(), mail: z.boolean().optional(), team: z.boolean().optional() })
+      .strict()
+      .optional(),
+  })
+  .strict();
+
+export async function portalAdminRoutes(app: FastifyInstance): Promise<void> {
+  app.addHook('preHandler', requireAdmin);
+
+  app.get('/api/portal-admin/settings', async () => settingsView());
+
+  app.put('/api/portal-admin/settings', async (req, reply) => {
+    const parsed = settingsSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.issues.map((i) => i.message).join('; '), code: 'validation' });
+    }
+    const { skywayUrl, ...rest } = parsed.data;
+    if (rest.publicUrl !== undefined) rest.publicUrl = normalizePublicBase(rest.publicUrl);
+    savePortalSettings(rest);
+    if (skywayUrl !== undefined && !skywayUrlFromEnv()) saveSkywayUrlSetting(skywayUrl);
+    // La marca y la dirección del panel son lo que Skyway presenta a Mailway
+    // para la cuenta única: si llegan en el cambio, se le dicen ya, sin esperar
+    // al planificador. El resto de ajustes no le dice nada nuevo a Mailway.
+    if (skywayUrl !== undefined || rest.brandName !== undefined) void cuentaTick();
+    audit(req, 'portal_settings_updated', { type: 'settings', id: 'portal', detail: Object.keys(parsed.data).join(', ') });
+    return settingsView();
+  });
+
+  app.get('/api/portal-admin/keys', async () => ({
+    keys: listPortalKeys().map((k) => ({
+      id: k.id,
+      name: k.name,
+      prefix: k.prefix,
+      status: k.revoked_at ? 'revoked' : 'active',
+      createdAt: k.created_at,
+      lastUsedAt: k.last_used_at,
+    })),
+  }));
+
+  app.post('/api/portal-admin/keys', { preHandler: requireSession }, async (req, reply) => {
+    const parsed = z.object({ name: z.string().trim().min(1, 'Indica un nombre para la clave.').max(80) }).safeParse(req.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues[0].message, code: 'validation' });
+    if (listPortalKeys().filter((k) => !k.revoked_at).length >= MAX_CLAVES_VIVAS) {
+      return reply.code(409).send({ error: `No se pueden tener más de ${MAX_CLAVES_VIVAS} claves activas. Revoca alguna antes de crear otra.`, code: 'too_many_keys' });
+    }
+    const secret = generatePortalKey();
+    const row = insertPortalKey({
+      name: parsed.data.name,
+      key_hash: hashApiToken(secret),
+      prefix: secret.slice(0, 12),
+      created_by: currentUser(req)?.id ?? null,
+    });
+    audit(req, 'portal_key_created', { type: 'portal_key', id: row.id, detail: row.name });
+    return {
+      key: secret,
+      info: { id: row.id, name: row.name, prefix: row.prefix, status: 'active', createdAt: row.created_at, lastUsedAt: null },
+    };
+  });
+
+  app.delete('/api/portal-admin/keys/:id', { preHandler: requireSession }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const row = getPortalKey(id);
+    if (!row) return reply.code(404).send({ error: 'La clave no existe.', code: 'not_found' });
+    revokePortalKey(id);
+    audit(req, 'portal_key_revoked', { type: 'portal_key', id, detail: row.name });
+    return { ok: true };
+  });
+
+  app.post('/api/portal-admin/test-email', async (req, reply) => {
+    const parsed = z.object({ to: z.string().trim().email('El correo no es válido.').max(200).optional() }).safeParse(req.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues[0].message, code: 'validation' });
+    const to = parsed.data.to ?? (currentUser(req)?.email || adminNotifyEmail());
+    // La web del panel espera 200 también cuando el envío falla: `{ ok: false, to, error }`.
+    if (!to) return { ok: false, to: '', error: 'No hay ningún correo al que enviar la prueba.' };
+    if (!canSendMail()) return { ok: false, to, error: 'No hay servidor de correo configurado. Configúralo en Contabilidad.' };
+    const url = portalPublicUrl();
+    const r = await sendBrandMail({
+      to,
+      kind: 'test',
+      subject: `Correo de prueba · ${brandName()}`,
+      heading: 'Correo de prueba',
+      paragraphs: [
+        'Este es un correo de prueba del Área de clientes. Así verán tus clientes los correos que envía Skyway.',
+        url ? `El Área de clientes está en ${url}/clientes.` : 'El Área de clientes todavía no tiene una dirección configurada.',
+      ],
+      ...(url ? { action: { label: 'Accede al Área de clientes', url: `${url}/clientes/entrar` } } : {}),
+    });
+    audit(req, 'portal_test_email', { type: 'email', id: to, detail: r.ok ? 'enviado' : 'fallido' });
+    if (!r.ok) return { ok: false, to, error: `No se ha podido enviar el correo de prueba: ${r.error}` };
+    return { ok: true, to };
+  });
+}

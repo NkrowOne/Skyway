@@ -464,7 +464,7 @@ export function resumeInterruptedDeployments(): { retried: number; alerted: numb
           (rollbackTo
             ? 'Para intentarlo de nuevo, pulsa «Volver a esta versión» (no «Desplegar», que desplegaría la última versión de la rama).'
             : 'Para intentarlo de nuevo, pulsa «Desplegar».')
-        : 'Si el reintento termina correctamente, esta alerta se cierra sola.',
+        : 'Si el reintento termina correctamente, esta alerta se cerrará automáticamente.',
       dedupe: true,
       rollbackTo,
       // El reintento suele resolverlo: fuera del panel solo se avisa cuando hay que actuar.
@@ -833,7 +833,7 @@ async function assertPostgresVolumeCompatible(
   if (rootMajor === null && nestedMajor === null && newLayoutMajors.length === 0) return;
 
   const migra =
-    'Para cambiar de versión mayor: crea una copia de seguridad con la versión actual de los datos, cambia la versión en Ajustes, elimina el servicio marcando «borrar también el volumen», vuelve a crearlo y restaura la copia. Para empezar de cero es suficiente con eliminar el servicio con su volumen.';
+    'Para cambiar de versión mayor: crea una copia de seguridad con la versión actual de los datos, cambia la versión en Ajustes, elimina el servicio (su volumen se elimina con él), vuelve a crearlo y restaura la copia. Para empezar de cero es suficiente con eliminar el servicio y volver a crearlo.';
 
   if (rootMajor !== null) {
     if (target >= 18) {
@@ -1158,7 +1158,7 @@ async function buildGitImage(
     try {
       await fs.promises.rm(workDir, { recursive: true, force: true });
     } catch (err: any) {
-      log(`⚠ No se pudo borrar el directorio de trabajo ${workDir}: ${err?.message || err}`);
+      log(`⚠ No se pudo eliminar el directorio de trabajo ${workDir}: ${err?.message || err}`);
     }
   }
 }
@@ -1490,7 +1490,7 @@ async function deployContainer(
   if (sinResolver.length > 0) {
     log(
       `⚠ Referencias sin resolver en ${sinResolver.join(', ')}: la variable referenciada ya no existe. ` +
-        'El contenedor arrancará con el texto literal ${{...}} como valor.',
+        'El contenedor se iniciará con el texto literal ${{...}} como valor.',
     );
   }
   let internalPort: number | null = null;
@@ -1531,7 +1531,7 @@ async function deployContainer(
       cmd = spec.cmd;
       entrypoint = spec.entrypoint ?? null;
       if (spec.replacedEntrypoint) {
-        log(`ℹ La imagen trae ENTRYPOINT «${spec.replacedEntrypoint.join(' ')}»; se aparta para ejecutar el comando de arranque.`);
+        log(`ℹ La imagen incluye ENTRYPOINT «${spec.replacedEntrypoint.join(' ')}»; se omite para ejecutar el comando de arranque.`);
       }
     }
     if (internalPort && !env.PORT) env.PORT = String(internalPort);
@@ -1557,7 +1557,7 @@ async function deployContainer(
       cmd = spec.cmd;
       entrypoint = spec.entrypoint ?? null;
       if (spec.replacedEntrypoint) {
-        log(`ℹ La imagen trae ENTRYPOINT «${spec.replacedEntrypoint.join(' ')}»; se aparta para ejecutar el comando de arranque.`);
+        log(`ℹ La imagen incluye ENTRYPOINT «${spec.replacedEntrypoint.join(' ')}»; se omite para ejecutar el comando de arranque.`);
       }
     }
     if (!env.PORT) env.PORT = String(internalPort);
@@ -1604,7 +1604,7 @@ async function deployContainer(
   // Las bases de datos, no: sus imágenes ya atienden las señales.
   const init = service.type === 'database' ? { init: false, propio: null } : await initParaServicio(image, cmd, entrypoint);
   if (init.propio) {
-    log(`ℹ La imagen arranca con su propio proceso de inicio («${init.propio}»): se ejecuta como proceso principal, sin el init de Docker.`);
+    log(`ℹ La imagen usa su propio proceso de inicio («${init.propio}»): se ejecuta como proceso principal, sin el init de Docker.`);
   }
   const parar = (nombre: string) =>
     pararConGracia(nombre, { graciaSegundos: gracia.segundos, comando, log, initEnServicio: init.init });
@@ -1638,7 +1638,7 @@ async function deployContainer(
     if (preparada.aislada && (await servicioEnRedCompartida(service.id))) {
       log(
         `ℹ El servicio pasa de la red compartida «${EDGE_NETWORK}» a la red de borde de su proyecto (${preparada.red}): ` +
-          'deja de estar al alcance de los contenedores de otros proyectos. Traefik lo sigue publicando igual.',
+          'deja de estar al alcance de los contenedores de otros proyectos. Traefik lo sigue publicando de la misma forma.',
       );
     }
   }
@@ -1719,7 +1719,7 @@ async function deployContainer(
   if (env.RAILWAY_DEPLOYMENT_OVERLAP_SECONDS !== undefined) {
     log(
       'ℹ Skyway no aplica RAILWAY_DEPLOYMENT_OVERLAP_SECONDS: en Railway solo alarga el tiempo en que la versión anterior sigue en ' +
-        'marcha después de arrancar la nueva, y con 0 no evita que haya dos copias a la vez. Para que no las haya, elige la ' +
+        'marcha después de iniciar la nueva, y con 0 no evita que haya dos copias a la vez. Para que no las haya, elige la ' +
         'estrategia en Ajustes del servicio → Despliegue y parada.',
     );
   }
@@ -1745,7 +1745,7 @@ async function deployContainer(
   if (motivoSinTrafico === 'bot') {
     log(
       `ℹ El repositorio usa una biblioteca de bots de Telegram o Discord (${bibliotecasDeBot(service).join(', ')}): con ` +
-        `${replicas} réplicas hay ${replicas} copias del bot en marcha a la vez de forma permanente, y un bot que pide ` +
+        `${replicas} réplicas hay ${replicas} copias del bot en marcha a la vez de forma permanente, y un bot que solicita ` +
         'actualizaciones (polling) o se conecta al gateway de Discord solo admite una. Vuelve a 1 réplica en Ajustes del servicio.',
     );
   } else if (motivoSinTrafico === 'sin_trafico') {
@@ -1895,7 +1895,7 @@ async function deployContainer(
               `La réplica ${i}/${replicas} falló (${err?.message || err}). Su versión anterior sigue en ejecución; las réplicas ya actualizadas conservan la versión nueva hasta el próximo despliegue.`,
             );
           }
-          throw new Error(`La réplica ${i}/${replicas} no arrancó (${err?.message || err}).`);
+          throw new Error(`La réplica ${i}/${replicas} no se inició (${err?.message || err}).`);
         }
         if (hadOld) {
           // Con dominio, la anterior no se para hasta que Traefik ha dejado de
@@ -2139,8 +2139,8 @@ async function desplegarUnaSolaCopia(o: DespliegueUnaSolaCopia): Promise<void> {
     if (anteriores.length > 0) {
       log(
         anteriores.length > 1
-          ? `Una sola copia: se detienen las ${anteriores.length} copias de la versión anterior antes de arrancar la nueva...`
-          : 'Una sola copia: se detiene la versión anterior antes de arrancar la nueva...',
+          ? `Una sola copia: se detienen las ${anteriores.length} copias de la versión anterior antes de iniciar la nueva...`
+          : 'Una sola copia: se detiene la versión anterior antes de iniciar la nueva...',
       );
       for (const n of anteriores) {
         await renameContainer(n, prev(n));
@@ -2244,7 +2244,7 @@ async function desplegarUnaSolaCopia(o: DespliegueUnaSolaCopia): Promise<void> {
     }
     if (errorParada !== null && sinRestaurar.length === 0) {
       throw new Error(
-        `No se pudo detener la versión anterior (${errorParada}): sigue en servicio y no se ha arrancado la nueva. ` +
+        `No se pudo detener la versión anterior (${errorParada}): sigue en servicio y no se ha iniciado la nueva. ` +
           'Comprueba que Docker responde y vuelve a desplegar.',
       );
     }
@@ -2257,7 +2257,7 @@ async function desplegarUnaSolaCopia(o: DespliegueUnaSolaCopia): Promise<void> {
     throw new Error(`La versión nueva falló (${motivo}). Se restauró la versión anterior automáticamente.`);
   }
   for (const n of anteriores) await removeContainer(prev(n));
-  log(anteriores.length > 0 ? 'Versión nueva en marcha (una sola copia: la anterior se detuvo antes de arrancarla).' : 'Servicio en ejecución.');
+  log(anteriores.length > 0 ? 'Versión nueva en marcha (una sola copia: la anterior se detuvo antes de iniciarla).' : 'Servicio en ejecución.');
 }
 
 /**
@@ -2287,11 +2287,11 @@ function avisosDeEstrategia(
     const llamado = llamadoPorOtros(service);
     log(
       `ℹ Una sola copia elegida automáticamente: el repositorio usa una biblioteca de bots (${bots.join(', ')}) y el servicio no ` +
-        'tiene dominio, así que el bot pide sus actualizaciones (polling) o se conecta al gateway de Discord, y dos copias a la vez ' +
-        'se pisan.' +
+        'tiene dominio, por lo que el bot solicita sus actualizaciones (polling) o se conecta al gateway de Discord, y dos copias a la vez ' +
+        'entran en conflicto.' +
         (d.healthcheckPath || llamado
           ? ` ${llamado ? 'Otro servicio lo llama por la red interna: esas llamadas fallarán' : 'Su healthcheck no recibirá respuesta'} ` +
-            'mientras se detiene la versión anterior y arranca la nueva. Si el bot recibe webhooks a través de otro servicio, ' +
+            'mientras se detiene la versión anterior y se inicia la nueva. Si el bot recibe webhooks a través de otro servicio, ' +
             'elige «Sin corte» en Ajustes del servicio → Despliegue y parada.'
           : ''),
     );
@@ -2299,7 +2299,7 @@ function avisosDeEstrategia(
   if (estrategia.estrategia === 'overlap' && estrategia.automatica && d.domains.length > 0 && bots.length > 0) {
     log(
       `ℹ El repositorio usa una biblioteca de bots (${bots.join(', ')}) y el servicio se despliega «sin corte» por su dominio: si ` +
-        'el bot recibe webhooks, dos copias no se pisan; si pide actualizaciones (polling), la segunda recibe un error 409 durante ' +
+        'el bot recibe webhooks, dos copias no entran en conflicto; si solicita actualizaciones (polling), la segunda recibe un error 409 durante ' +
         'el intercambio. En ese caso, elige «Una sola copia» en Ajustes del servicio → Despliegue y parada.',
     );
   }
@@ -2314,7 +2314,7 @@ function avisosDeEstrategia(
   if (estrategia.estrategia === 'overlap' && d.comando) {
     log(
       'ℹ Con «sin corte», el comando al parar de la versión anterior se ejecuta cuando la nueva ya está en servicio (en la ' +
-        'copia de validación no se ejecuta): no debe deshacer lo que la nueva registra al arrancar, como el webhook de un bot.',
+        'copia de validación no se ejecuta): no debe deshacer lo que la nueva registra al iniciarse, como el webhook de un bot.',
     );
   }
 }
@@ -2542,7 +2542,7 @@ export async function limpiarIntercambiosAlArrancar(
   for (const [serviceId, nombres] of porServicio) {
     const service = getService(serviceId);
     if (!service) {
-      log(`Restos de un intercambio de un servicio que ya no existe: ${nombres.join(', ')}. No se tocan; retíralos a mano si no los necesitas.`);
+      log(`Restos de un intercambio de un servicio que ya no existe: ${nombres.join(', ')}. No se modifican; retíralos manualmente si no los necesitas.`);
       continue;
     }
     servicios += 1;
@@ -2777,7 +2777,7 @@ async function validateContainer(
         caido = true;
         enPieDesde = null;
         if (!avisado) {
-          log('El proceso finalizó al arrancar; Docker lo reintenta según la política del repositorio. Esperando a que se estabilice...');
+          log('El proceso finalizó al iniciarse; Docker lo reintenta según la política del repositorio. Esperando a que se estabilice...');
           avisado = true;
         }
         return true;
@@ -2872,7 +2872,7 @@ async function validateContainer(
         return { ok: false, reason: `el proceso terminó enseguida (estado ${runtime.state}, código ${runtime.exitCode ?? 'n/a'})` };
       }
       if (!avisado) {
-        log('El proceso finalizó al arrancar; Docker lo reintenta según la política del repositorio. Esperando a que se estabilice...');
+        log('El proceso finalizó al iniciarse; Docker lo reintenta según la política del repositorio. Esperando a que se estabilice...');
         avisado = true;
       }
     }
@@ -2882,7 +2882,7 @@ async function validateContainer(
     ok: false,
     reason: reintenta
       ? `no se mantuvo en ejecución ${GRACE_MS / 1000}s seguidos en ${budget / 1000}s: continúa finalizando y reiniciándose`
-      : 'el proceso no llegó a arrancar',
+      : 'el proceso no llegó a iniciarse',
   };
 }
 

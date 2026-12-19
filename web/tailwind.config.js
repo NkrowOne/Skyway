@@ -7,33 +7,37 @@ export default {
     extend: {
       colors: {
         /*
-         * Paleta «sala de control»: grafito neutro + color como señal.
-         * El croma del neutro es muy bajo (0.007–0.012) a propósito: si las
-         * superficies ya están teñidas, los estados dejan de destacar. Todos los
-         * pares de contraste están medidos contra WCAG AA (ver docs/DISENO.md).
+         * «La noche de Nubimio»: el oscuro de la web de Nubimio (la banda del
+         * software) llevado al panel. Hex y no oklch para que coincidan al
+         * carácter con la marca; Tailwind los convierte a rgb() con alfa, así
+         * que `bg-acc/10` o `border-line/80` siguen funcionando. Los mismos
+         * valores viven en `:root` de index.css (--color-*): `npm run
+         * check:contrast` falla si se separan. Ratios en docs/DISENO.md.
          */
-        bg: 'oklch(16% 0.007 255 / <alpha-value>)', // fondo de página
-        surface: 'oklch(19.5% 0.008 255 / <alpha-value>)', // tarjetas / drawer
-        surface2: 'oklch(23.5% 0.009 255 / <alpha-value>)', // superficie elevada / hover
-        surface3: 'oklch(27.5% 0.010 255 / <alpha-value>)', // pulsado / selección de fila
-        line: 'oklch(30% 0.010 255 / <alpha-value>)', // bordes hairline
-        line2: 'oklch(36% 0.012 255 / <alpha-value>)', // borde acentuado / hover
-        txt: 'oklch(97% 0.004 255 / <alpha-value>)', // texto principal — 16.8:1
-        sub: 'oklch(77.5% 0.010 255 / <alpha-value>)', // texto secundario — 8.98:1
-        subtle: 'oklch(64% 0.012 255 / <alpha-value>)', // terciario / placeholders — 5.44:1 (antes 4.07, fallaba AA)
+        bg: '#131928', // noche: fondo de página
+        surface: '#1b2234', // noche 2: tarjetas, barra, menús
+        surface2: '#242c41', // noche 3: superficie elevada / hover
+        surface3: '#2e3750', // pulsado / fila elegida
+        line: '#2d364b', // raya de la noche
+        line2: '#3f4a63', // borde acentuado / hover
+        txt: '#f4f4f7', // claro — 15,98:1 sobre bg
+        sub: '#a7aebe', // claro 2 — 7,88:1 sobre bg
+        subtle: '#8b93a6', // terciario / placeholders — 4,51:1 sobre surface2 (el par más justo)
         /*
-         * Azul de instrumento. Dos pasos porque un solo tono no puede ser a la vez
-         * fondo de botón (necesita blanco legible encima: 4.84:1) y texto sobre
-         * oscuro (8.57:1). Es la única familia de marca de la interfaz.
+         * La acción es CLARA: el botón principal de Nubimio sobre la noche es
+         * papel con tinta encima (`bg-acc text-bg`), nunca blanco sobre color.
+         * El acento que se lee sobre oscuro (enlaces, iconos) es el cian
+         * aclarado; el cian puro de marca es `cursor` y solo marca «aquí estás».
          */
-        acc: 'oklch(55% 0.135 250 / <alpha-value>)', // superficie de acción
-        'acc-soft': 'oklch(76% 0.110 250 / <alpha-value>)', // acento sobre oscuro: enlaces, iconos
-        ok: 'oklch(74% 0.150 152 / <alpha-value>)',
-        warn: 'oklch(79.5% 0.140 80 / <alpha-value>)',
-        err: 'oklch(65.5% 0.195 25 / <alpha-value>)',
-        info: 'oklch(76% 0.110 250 / <alpha-value>)', // informativo = el mismo azul: una familia, no dos
-        term: 'oklch(12.5% 0.006 255 / <alpha-value>)', // fondo de terminales/logs
-        term2: 'oklch(17% 0.007 255 / <alpha-value>)', // cromo de la consola (cabecera, canalón, barra)
+        acc: '#f4f4f7',
+        'acc-soft': '#8ad9ec',
+        ok: '#54c57a',
+        warn: '#ebb143',
+        err: '#ff7a6e',
+        info: '#8ad9ec', // informativo = el mismo cian aclarado: una familia, no dos
+        term: '#0d1220', // fondo de terminales/logs: más hondo que la noche
+        term2: '#131928', // cromo de la consola (cabecera, canalón, barra)
+        cursor: '#0bb5d8', // cian de marca: guion del logo, foco y entrada activa. Nada más.
         /*
          * La serie categórica de las gráficas vive solo en index.css como
          * --color-chart-1..6: las consumen atributos SVG (fill/stroke), no
@@ -42,14 +46,15 @@ export default {
          */
       },
       borderRadius: {
-        // Radios unificados: controles 8px, tarjetas 12px, overlays 16px.
-        md: '6px',
-        lg: '8px',
-        xl: '12px',
-        '2xl': '16px',
+        // Radios de Nubimio con la densidad del panel: piezas pequeñas 8px,
+        // controles 10px, tarjetas 16px, overlays 20px. Chips y pastillas, full.
+        md: '8px',
+        lg: '10px',
+        xl: '16px',
+        '2xl': '20px',
       },
       fontFamily: {
-        sans: ['Inter Variable', 'ui-sans-serif', 'system-ui', '-apple-system', 'Segoe UI', 'Roboto', 'Helvetica Neue', 'Arial', 'sans-serif'],
+        sans: ['Figtree Variable', 'system-ui', '-apple-system', 'Segoe UI', 'Roboto', 'Helvetica Neue', 'Arial', 'sans-serif'],
         mono: ['ui-monospace', 'SFMono-Regular', 'SF Mono', 'Menlo', 'Consolas', 'Liberation Mono', 'monospace'],
       },
       fontSize: {
@@ -57,15 +62,17 @@ export default {
          * Escala de 7 pasos. Antes había 20+ tamaños arbitrarios y casi todo
          * caía en 11–13px: de ahí la sensación de interfaz plana. Cada paso
          * lleva su interlineado y su tracking (los tamaños pequeños necesitan
-         * algo de aire entre letras; los grandes, lo contrario).
+         * algo de aire entre letras; los grandes, lo contrario). El tracking
+         * negativo fuerte era para Inter: Figtree ya viene apretada y más
+         * ancha, así que aquí solo se cierra un poco en los titulares.
          */
-        micro: ['10.5px', { lineHeight: '14px', letterSpacing: '0.02em' }],
-        xs: ['11.5px', { lineHeight: '16px', letterSpacing: '0.005em' }],
+        micro: ['10.5px', { lineHeight: '14px', letterSpacing: '0.01em' }],
+        xs: ['11.5px', { lineHeight: '16px', letterSpacing: '0' }],
         sm: ['13px', { lineHeight: '18px', letterSpacing: '0' }],
-        base: ['14px', { lineHeight: '21px', letterSpacing: '-0.006em' }],
-        lg: ['16px', { lineHeight: '23px', letterSpacing: '-0.011em' }],
-        xl: ['20px', { lineHeight: '27px', letterSpacing: '-0.017em' }],
-        '2xl': ['26px', { lineHeight: '32px', letterSpacing: '-0.022em' }],
+        base: ['14px', { lineHeight: '21px', letterSpacing: '0' }],
+        lg: ['16px', { lineHeight: '23px', letterSpacing: '-0.005em' }],
+        xl: ['20px', { lineHeight: '27px', letterSpacing: '-0.01em' }],
+        '2xl': ['26px', { lineHeight: '32px', letterSpacing: '-0.015em' }],
       },
       boxShadow: {
         /*

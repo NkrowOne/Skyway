@@ -1,0 +1,738 @@
+/**
+ * Aprovisionamiento: lo que activa en la cuenta del cliente cada producto del
+ * catálogo cuando se inicia el servicio de un presupuesto aceptado.
+ *
+ * Reglas que sostienen el diseño:
+ * - Todo cambio de servicio pasa por un presupuesto: es el rastro de
+ *   facturación. Cada línea con `provision` deja UN trabajo en `provision_jobs`
+ *   (clave única presupuesto + línea), encolado en la misma transacción que
+ *   inicia las cuotas (`activateRecurringTx`): o nace todo o no nace nada.
+ * - Los trabajos locales (plan, recursos, IA) se ejecutan nada más confirmar,
+ *   cada uno en su propia transacción junto con la marca de «hecho»: ejecutarlo
+ *   dos veces no suma dos veces. El de correo habla con Mailway y se reintenta
+ *   con espera creciente; si se agota, queda `failed` y se avisa.
+ * - Todas las ejecuciones van en fila (`cadena`): la tarea periódica, el
+ *   arranque tras aceptar y el reintento manual nunca se pisan.
+ * - Este módulo no importa `quotes.ts` (que sí lo importa a él): los eventos del
+ *   presupuesto se escriben aquí con el mismo SQL.
+ */
+import { z } from 'zod';
+import { auditSystem } from './audit';
+import { brandName, canSendMail, notifyAdmin, portalPublicUrl, sendBrandMail } from './brandmail';
+import { getBillingProfile } from './company';
+import {
+  getPlan,
+  getWorkspace,
+  listWorkspaceUsers,
+  negocioAll,
+  negocioGet,
+  negocioRun,
+  recordPlanChange,
+  transaction,
+  updateWorkspace,
+  updateWorkspaceAi,
+} from './db';
+import { MailwayError, ensureClient, mailwayConfigured, workspaceExternalRef } from './mailway';
+import { workspaceClientName } from './mailwaycuentas';
+import { setClientPlan } from './mailwayplanes';
+import { EffectiveQuota, effectiveQuota, workspacePlan } from './quota';
+import { id as newId, safeParse } from './util';
+
+// ---------------------------------------------------------------------------
+// Tipos y validación
+// ---------------------------------------------------------------------------
+
+export type Provision =
+  | { kind: 'none' }
+  | { kind: 'hosting_plan'; planId: string }
+  | { kind: 'resources'; cpuCores?: number; memoryMb?: number; diskMb?: number; projects?: number; services?: number; members?: number }
+  | { kind: 'mail'; mailPlanId?: string | null }
+  | { kind: 'ai'; budgetCentsMonth?: number | null };
+
+export type ProvisionKind = Provision['kind'];
+
+export const PROVISION_NONE: Provision = { kind: 'none' };
+
+const RESOURCE_KEYS = ['cpuCores', 'memoryMb', 'diskMb', 'projects', 'services', 'members'] as const;
+type ResourceKey = (typeof RESOURCE_KEYS)[number];
+type Resources = Extract<Provision, { kind: 'resources' }>;
+
+const entero = (max: number) => z.number().int('Debe ser un número entero.').positive('Debe ser mayor que cero.').max(max);
+
+/** Forma de `provision` (sin comprobar referencias: eso es `provisionRefError`). */
+export const provisionSchema = z
+  .discriminatedUnion('kind', [
+    z.object({ kind: z.literal('none') }).strict(),
+    z.object({ kind: z.literal('hosting_plan'), planId: z.string().trim().min(1, 'Elige un plan.').max(60) }).strict(),
+    z
+      .object({
+        kind: z.literal('resources'),
+        cpuCores: z
+          .number()
+          .positive('Debe ser mayor que cero.')
+          .max(512)
+          .refine((n) => Math.abs(Math.round(n * 100) - n * 100) < 1e-6, 'Admite 2 decimales como máximo.')
+          .optional(),
+        memoryMb: entero(4_194_304).optional(),
+        diskMb: entero(100_000_000).optional(),
+        projects: entero(10_000).optional(),
+        services: entero(10_000).optional(),
+        members: entero(10_000).optional(),
+      })
+      .strict(),
+    z.object({ kind: z.literal('mail'), mailPlanId: z.string().trim().min(1).max(60).nullable().optional() }).strict(),
+    z.object({ kind: z.literal('ai'), budgetCentsMonth: z.number().int().min(0).max(10_000_000).nullable().optional() }).strict(),
+  ])
+  .superRefine((p, ctx) => {
+    if (p.kind === 'resources' && !RESOURCE_KEYS.some((k) => typeof p[k] === 'number' && p[k]! > 0)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Indica al menos un recurso que ampliar.', path: ['kind'] });
+    }
+  });
+
+/** `provision` guardada en el catálogo o en una línea; si no es válida, `none` (nunca lanza). */
+export function parseProvision(raw: unknown): Provision {
+  const value = typeof raw === 'string' ? safeParse<unknown>(raw, null) : raw;
+  const r = provisionSchema.safeParse(value);
+  return r.success ? (r.data as Provision) : PROVISION_NONE;
+}
+
+/** Comprueba lo que la forma no puede: el plan de alojamiento existe y no está archivado. */
+export function provisionRefError(p: Provision): string | null {
+  if (p.kind === 'hosting_plan') {
+    const plan = getPlan(p.planId);
+    if (!plan) return 'El plan de alojamiento no existe.';
+    if (plan.archived) return 'El plan de alojamiento está archivado.';
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Textos («qué se activará»)
+// ---------------------------------------------------------------------------
+
+function fmtNum(n: number): string {
+  return new Intl.NumberFormat('es-ES', { maximumFractionDigits: 2 }).format(n);
+}
+
+function fmtEur(cents: number): string {
+  const currency = getBillingProfile().currency || 'EUR';
+  return new Intl.NumberFormat('es-ES', { style: 'currency', currency }).format(cents / 100);
+}
+
+/** Los recursos de la línea multiplicados por la cantidad (redondeados como los guarda la cuenta). */
+export function scaledResources(p: Resources, qty: number): Partial<Record<ResourceKey, number>> {
+  const out: Partial<Record<ResourceKey, number>> = {};
+  for (const k of RESOURCE_KEYS) {
+    const v = p[k];
+    if (typeof v !== 'number' || !(v > 0)) continue;
+    out[k] = k === 'cpuCores' ? Math.round(v * qty * 100) / 100 : Math.round(v * qty);
+  }
+  return out;
+}
+
+const RESOURCE_TEXT: Record<ResourceKey, (n: number) => string> = {
+  cpuCores: (n) => `+${fmtNum(n)} ${n === 1 ? 'núcleo' : 'núcleos'} de CPU`,
+  memoryMb: (n) => `+${fmtNum(n)} MB de memoria`,
+  diskMb: (n) => `+${fmtNum(n)} MB de disco`,
+  projects: (n) => `+${fmtNum(n)} ${n === 1 ? 'proyecto' : 'proyectos'}`,
+  services: (n) => `+${fmtNum(n)} ${n === 1 ? 'servicio' : 'servicios'}`,
+  members: (n) => `+${fmtNum(n)} ${n === 1 ? 'usuario' : 'usuarios'}`,
+};
+
+const KIND_LABEL: Record<ProvisionKind, string> = {
+  none: 'Sin activación',
+  hosting_plan: 'Plan de alojamiento',
+  resources: 'Ampliación de recursos',
+  mail: 'Correo profesional',
+  ai: 'Inteligencia artificial',
+};
+
+/** Qué hará una línea, en texto listo para el panel. */
+export function describeProvision(p: Provision, qty: number): { label: string; detail: string } {
+  const label = KIND_LABEL[p.kind];
+  switch (p.kind) {
+    case 'none':
+      return { label, detail: '' };
+    case 'hosting_plan': {
+      const plan = getPlan(p.planId);
+      return { label, detail: plan ? `Asigna el plan «${plan.name}» a la cuenta.` : 'Asigna un plan que ya no existe.' };
+    }
+    case 'resources': {
+      const r = scaledResources(p, qty);
+      return { label, detail: `Amplía la cuota: ${RESOURCE_KEYS.filter((k) => r[k]).map((k) => RESOURCE_TEXT[k](r[k]!)).join(', ')}.` };
+    }
+    case 'mail':
+      return { label, detail: p.mailPlanId ? `Activa el correo con el plan ${p.mailPlanId} de Mailway.` : 'Activa el correo con el plan por defecto de Mailway.' };
+    case 'ai': {
+      const extra = p.budgetCentsMonth ? Math.round(p.budgetCentsMonth * qty) : 0;
+      return { label, detail: extra > 0 ? `Activa la IA y suma ${fmtEur(extra)} al tope mensual de la cuenta.` : 'Activa la IA en la cuenta.' };
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Trabajos
+// ---------------------------------------------------------------------------
+
+export type ProvisionJobStatus = 'pending' | 'done' | 'failed' | 'cancelled';
+
+export interface ProvisionJobRow {
+  id: string;
+  workspace_id: string;
+  quote_id: string | null;
+  line_id: string | null;
+  kind: string;
+  payload: string;
+  status: ProvisionJobStatus;
+  attempts: number;
+  last_error: string | null;
+  result: string | null;
+  created_at: number;
+  updated_at: number;
+  done_at: number | null;
+  next_attempt_at: number | null;
+}
+
+interface JobPayload {
+  provision: Provision;
+  qty: number;
+  label: string;
+}
+
+/** Línea de presupuesto tal como la necesita el encolado (subconjunto de `QuoteLine`). */
+export interface ProvisionLine {
+  id: string;
+  label: string;
+  qty: number;
+  provision?: Provision;
+}
+
+/** Intentos del trabajo de correo antes de darlo por fallido. */
+export const MAIL_MAX_ATTEMPTS = 8;
+/** Espera tras cada intento fallido (1 min, 5, 15, 60 y después 6 h). */
+const MAIL_BACKOFF_MS = [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000, 6 * 3_600_000, 6 * 3_600_000, 6 * 3_600_000];
+/** Orden de ejecución: el plan antes que los recursos (que se suman a la cuota del plan). */
+const KIND_ORDER: Record<string, number> = { hosting_plan: 0, resources: 1, ai: 2, mail: 3 };
+
+const LOCAL_KINDS = new Set(['hosting_plan', 'resources', 'ai']);
+
+function payloadOf(job: ProvisionJobRow): JobPayload {
+  const raw = safeParse<Partial<JobPayload>>(job.payload, {});
+  return {
+    provision: parseProvision(raw.provision),
+    qty: typeof raw.qty === 'number' && raw.qty > 0 ? raw.qty : 1,
+    label: typeof raw.label === 'string' ? raw.label : KIND_LABEL[job.kind as ProvisionKind] ?? job.kind,
+  };
+}
+
+export function getProvisionJob(jobId: string): ProvisionJobRow | null {
+  return negocioGet<ProvisionJobRow>('SELECT * FROM provision_jobs WHERE id = ?', jobId) ?? null;
+}
+
+function quoteEvent(quoteId: string | null, message: string): void {
+  if (!quoteId) return;
+  try {
+    negocioRun(
+      'INSERT INTO quote_events (id, quote_id, ts, type, actor, message, version) VALUES (?, ?, ?, ?, ?, ?, NULL)',
+      newId('qev'),
+      quoteId,
+      Date.now(),
+      'provision',
+      'sistema',
+      message.slice(0, 2000),
+    );
+  } catch {
+    /* el registro nunca rompe el trabajo */
+  }
+}
+
+/**
+ * Encola los trabajos de las líneas con `provision`. Debe llamarse DENTRO de la
+ * transacción que inicia el servicio. Idempotente por (presupuesto, línea).
+ * Devuelve cuántos trabajos nuevos ha creado.
+ */
+export function enqueueProvisionJobsTx(quoteId: string, workspaceId: string, lines: ProvisionLine[]): number {
+  const t = Date.now();
+  let n = 0;
+  for (const l of lines) {
+    const p = l.provision ? parseProvision(l.provision) : PROVISION_NONE;
+    if (p.kind === 'none') continue;
+    const payload: JobPayload = { provision: p, qty: l.qty, label: l.label.slice(0, 160) };
+    n += negocioRun(
+      `INSERT OR IGNORE INTO provision_jobs (id, workspace_id, quote_id, line_id, kind, payload, status, attempts, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?)`,
+      newId('prv'),
+      workspaceId,
+      quoteId,
+      l.id,
+      p.kind,
+      JSON.stringify(payload),
+      t,
+      t,
+    );
+  }
+  return n;
+}
+
+/** Líneas que aprovisionan algo (las que encolan un trabajo). */
+export function provisioningLines<L extends ProvisionLine>(lines: L[]): L[] {
+  return lines.filter((l) => l.provision && parseProvision(l.provision).kind !== 'none');
+}
+
+// ---------- ejecución local ----------
+
+interface LocalOutcome {
+  result: Record<string, unknown>;
+  summary: string;
+}
+
+class ProvisionFailure extends Error {
+  retry: boolean;
+  constructor(message: string, retry: boolean) {
+    super(message);
+    this.retry = retry;
+  }
+}
+
+const QUOTA_FIELD: Record<ResourceKey, { col: string; quota: keyof EffectiveQuota }> = {
+  cpuCores: { col: 'cpu_cores', quota: 'cpuCores' },
+  memoryMb: { col: 'memory_mb', quota: 'memoryMb' },
+  diskMb: { col: 'disk_mb', quota: 'diskMb' },
+  projects: { col: 'max_projects', quota: 'maxProjects' },
+  services: { col: 'max_services', quota: 'maxServices' },
+  members: { col: 'max_members', quota: 'maxMembers' },
+};
+
+const QUOTA_TEXT: Record<string, string> = {
+  cpuCores: 'CPU (núcleos)',
+  memoryMb: 'memoria (MB)',
+  diskMb: 'disco (MB)',
+  maxProjects: 'proyectos',
+  maxServices: 'servicios',
+  maxMembers: 'usuarios',
+};
+
+function applyLocal(job: ProvisionJobRow, pl: JobPayload): LocalOutcome {
+  const ws = getWorkspace(job.workspace_id);
+  if (!ws) throw new ProvisionFailure('La cuenta ya no existe.', false);
+  const p = pl.provision;
+  const ahora = Date.now();
+  if (p.kind === 'hosting_plan') {
+    const plan = getPlan(p.planId);
+    if (!plan) throw new ProvisionFailure('El plan de alojamiento ya no existe.', false);
+    if (ws.plan_id === plan.id) return { result: { planId: plan.id, planName: plan.name, changed: false }, summary: `la cuenta ya tenía el plan «${plan.name}»` };
+    updateWorkspace(ws.id, { plan_id: plan.id, plan_since: ahora });
+    recordPlanChange(ws.id, plan.id, ahora);
+    return { result: { planId: plan.id, planName: plan.name, previousPlanId: ws.plan_id, changed: true }, summary: `plan «${plan.name}»` };
+  }
+  if (p.kind === 'resources') {
+    const antes = effectiveQuota(ws, workspacePlan(ws));
+    const delta = scaledResources(p, pl.qty);
+    const fields: Record<string, number> = {};
+    const before: Record<string, number> = {};
+    const after: Record<string, number> = {};
+    for (const k of RESOURCE_KEYS) {
+      const d = delta[k];
+      if (!d) continue;
+      const { col, quota } = QUOTA_FIELD[k];
+      const valor = k === 'cpuCores' ? Math.round((antes[quota] + d) * 100) / 100 : antes[quota] + d;
+      fields[col] = valor;
+      before[quota] = antes[quota];
+      after[quota] = valor;
+    }
+    updateWorkspace(ws.id, fields);
+    return {
+      result: { before, after },
+      summary: Object.keys(after)
+        .map((k) => `${QUOTA_TEXT[k] ?? k} ${fmtNum(before[k])} → ${fmtNum(after[k])}`)
+        .join(', '),
+    };
+  }
+  if (p.kind === 'ai') {
+    const fields: Record<string, unknown> = { ai_enabled: 1 };
+    const extra = p.budgetCentsMonth ? Math.round(p.budgetCentsMonth * pl.qty) : 0;
+    const budgetBefore = ws.ai_budget_cents_month ?? null;
+    let budgetAfter = budgetBefore;
+    if (extra > 0) {
+      budgetAfter = (budgetBefore ?? 0) + extra;
+      fields.ai_budget_cents_month = budgetAfter;
+    }
+    updateWorkspaceAi(ws.id, fields);
+    return {
+      result: { enabledBefore: !!ws.ai_enabled, budgetBefore, budgetAfter },
+      summary: extra > 0 ? `IA activada, tope ${budgetBefore == null ? 'sin fijar' : fmtEur(budgetBefore)} → ${fmtEur(budgetAfter!)}` : 'IA activada',
+    };
+  }
+  throw new ProvisionFailure('Tipo de trabajo desconocido.', false);
+}
+
+function markDone(job: ProvisionJobRow, pl: JobPayload, outcome: LocalOutcome): void {
+  const t = Date.now();
+  negocioRun(
+    "UPDATE provision_jobs SET status = 'done', result = ?, last_error = NULL, next_attempt_at = NULL, done_at = ?, updated_at = ? WHERE id = ?",
+    JSON.stringify(outcome.result),
+    t,
+    t,
+    job.id,
+  );
+  quoteEvent(job.quote_id, `${pl.label}: activado (${motivoEnFrase(outcome.summary)}).`);
+  auditSystem('provision_done', `${pl.label} · ${outcome.summary}`, { type: 'workspace', id: job.workspace_id });
+}
+
+/**
+ * Motivo para meterlo entre paréntesis dentro de una frase: sin el punto final
+ * que ya traen los mensajes de error, o la frase acaba en «….).».
+ */
+export function motivoEnFrase(motivo: string): string {
+  return motivo.trim().replace(/[.\s]+$/, '');
+}
+
+function markFailed(job: ProvisionJobRow, pl: JobPayload, message: string): void {
+  const t = Date.now();
+  negocioRun("UPDATE provision_jobs SET status = 'failed', last_error = ?, next_attempt_at = NULL, updated_at = ? WHERE id = ?", message.slice(0, 1000), t, job.id);
+  quoteEvent(job.quote_id, `${pl.label}: no se ha podido activar (${motivoEnFrase(message)}).`);
+  auditSystem('provision_failed', `${pl.label} · ${message}`.slice(0, 1000), { type: 'workspace', id: job.workspace_id });
+  const ws = getWorkspace(job.workspace_id);
+  void notifyAdmin({
+    subject: `No se ha podido activar un servicio · ${ws?.name ?? 'cuenta'}`,
+    heading: 'No se ha podido activar un servicio',
+    paragraphs: [
+      `«${pl.label}» de la cuenta «${ws?.name ?? job.workspace_id}» no se ha activado: ${message}`,
+      'Revísalo en el panel y reinténtalo desde la lista de activaciones de la cuenta.',
+    ],
+    alertTitle: `No se ha podido activar «${pl.label}»`,
+    alertMessage: `${ws?.name ?? job.workspace_id}: ${message}`,
+    workspaceId: job.workspace_id,
+    type: 'quote_provision_failed',
+    dedupeKey: `provision:${job.id}:failed`,
+  });
+}
+
+/**
+ * Ejecuta un trabajo local. El efecto y la marca de «hecho» van en la misma
+ * transacción y se reclaman con `status = 'pending'`: si dos ejecuciones se
+ * cruzan, solo una aplica el cambio.
+ */
+function runLocalJob(jobId: string): void {
+  let failure: { job: ProvisionJobRow; pl: JobPayload; message: string } | null = null;
+  try {
+    transaction(() => {
+      const job = getProvisionJob(jobId);
+      if (!job || job.status !== 'pending') return;
+      const pl = payloadOf(job);
+      negocioRun('UPDATE provision_jobs SET attempts = attempts + 1, updated_at = ? WHERE id = ?', Date.now(), job.id);
+      try {
+        // Punto de guardado: si el efecto falla a medias, se deshace solo él.
+        const outcome = transaction(() => applyLocal(job, pl));
+        markDone(job, pl, outcome);
+      } catch (err) {
+        failure = { job, pl, message: err instanceof Error ? err.message : 'Error desconocido.' };
+      }
+    });
+  } catch {
+    return;
+  }
+  const f = failure as { job: ProvisionJobRow; pl: JobPayload; message: string } | null;
+  if (f) markFailed(f.job, f.pl, f.message);
+}
+
+// ---------- correo (Mailway) ----------
+
+function ownerEmail(workspaceId: string): string | undefined {
+  const owner = listWorkspaceUsers(workspaceId).find((u) => u.role === 'owner');
+  const ws = getWorkspace(workspaceId);
+  const email = owner?.email || ws?.billing_email || '';
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : undefined;
+}
+
+/** Un error de Mailway que puede arreglarse solo (red, caída, configuración pendiente) se reintenta. */
+function mailFailure(err: unknown): ProvisionFailure {
+  if (err instanceof ProvisionFailure) return err;
+  if (err instanceof MailwayError) {
+    const retry =
+      err.kind === 'config' ||
+      err.kind === 'auth' ||
+      err.kind === 'network' ||
+      err.kind === 'timeout' ||
+      (err.kind === 'http' && (err.status == null || err.status >= 500 || err.status === 408 || err.status === 429));
+    return new ProvisionFailure(err.message, retry);
+  }
+  return new ProvisionFailure(err instanceof Error ? err.message : 'Error desconocido.', true);
+}
+
+async function applyMail(job: ProvisionJobRow, pl: JobPayload): Promise<LocalOutcome> {
+  const p = pl.provision;
+  if (p.kind !== 'mail') throw new ProvisionFailure('Tipo de trabajo desconocido.', false);
+  const ws = getWorkspace(job.workspace_id);
+  if (!ws) throw new ProvisionFailure('La cuenta ya no existe.', false);
+  if (!mailwayConfigured()) throw new ProvisionFailure('Mailway no está configurado.', true);
+  const planId = p.mailPlanId || undefined;
+  // `ensure` es idempotente en Mailway: repetirlo devuelve el mismo cliente.
+  const res = await ensureClient({ externalRef: workspaceExternalRef(ws.id), name: workspaceClientName(ws), contactEmail: ownerEmail(ws.id), planId });
+  let planChanged = false;
+  if (!res.created && planId && res.client.planId !== planId) {
+    await setClientPlan(res.client.id, planId);
+    planChanged = true;
+  }
+  return {
+    result: { clientId: res.client.id, created: res.created, planId: planId ?? res.client.planId ?? null, planChanged },
+    summary: res.created ? 'cliente de correo creado' : planChanged ? `plan de correo cambiado a ${planId}` : 'el cliente de correo ya existía',
+  };
+}
+
+async function runMailJob(jobId: string, now: number): Promise<void> {
+  const job = getProvisionJob(jobId);
+  if (!job || job.status !== 'pending') return;
+  const pl = payloadOf(job);
+  const intento = job.attempts + 1;
+  negocioRun('UPDATE provision_jobs SET attempts = ?, updated_at = ? WHERE id = ?', intento, Date.now(), job.id);
+  try {
+    const outcome = await applyMail(job, pl);
+    // Lo cancelado mientras se hablaba con Mailway no se marca como hecho.
+    if (getProvisionJob(job.id)?.status !== 'pending') return;
+    markDone(job, pl, outcome);
+  } catch (err) {
+    const f = mailFailure(err);
+    if (getProvisionJob(job.id)?.status !== 'pending') return;
+    if (f.retry && intento < MAIL_MAX_ATTEMPTS) {
+      const espera = MAIL_BACKOFF_MS[Math.min(intento - 1, MAIL_BACKOFF_MS.length - 1)];
+      negocioRun('UPDATE provision_jobs SET last_error = ?, next_attempt_at = ?, updated_at = ? WHERE id = ?', f.message.slice(0, 1000), now + espera, Date.now(), job.id);
+      if (intento === 1) quoteEvent(job.quote_id, `${pl.label}: no se ha podido activar todavía (${motivoEnFrase(f.message)}). Se reintentará.`);
+    } else {
+      markFailed(job, pl, f.message);
+    }
+  }
+}
+
+// ---------- fila de ejecución ----------
+
+let cadena: Promise<unknown> = Promise.resolve();
+
+/**
+ * Ejecuta los trabajos pendientes que toca (o solo los de un presupuesto o uno
+ * concreto, con `force` sin mirar la espera). Nunca lanza. Va en fila con las
+ * demás ejecuciones.
+ */
+export function runProvisionJobs(opts: { now?: number; quoteId?: string; jobId?: string; force?: boolean } = {}): Promise<void> {
+  const run = cadena.then(() => runNow(opts)).catch(() => undefined);
+  cadena = run;
+  return run;
+}
+
+async function runNow(opts: { now?: number; quoteId?: string; jobId?: string; force?: boolean }): Promise<void> {
+  const now = opts.now ?? Date.now();
+  const where = ["status = 'pending'"];
+  const params: unknown[] = [];
+  if (!opts.force) {
+    where.push('(next_attempt_at IS NULL OR next_attempt_at <= ?)');
+    params.push(now);
+  }
+  if (opts.quoteId) {
+    where.push('quote_id = ?');
+    params.push(opts.quoteId);
+  }
+  if (opts.jobId) {
+    where.push('id = ?');
+    params.push(opts.jobId);
+  }
+  const jobs = negocioAll<ProvisionJobRow>(`SELECT * FROM provision_jobs WHERE ${where.join(' AND ')} ORDER BY created_at ASC LIMIT 200`, ...params).sort(
+    (a, b) => (a.quote_id ?? '').localeCompare(b.quote_id ?? '') || (KIND_ORDER[a.kind] ?? 9) - (KIND_ORDER[b.kind] ?? 9),
+  );
+  const quotes = new Set<string>();
+  for (const j of jobs) {
+    try {
+      if (LOCAL_KINDS.has(j.kind)) runLocalJob(j.id);
+      else if (j.kind === 'mail') await runMailJob(j.id, now);
+      else markFailed(j, payloadOf(j), 'Tipo de trabajo desconocido.');
+    } catch {
+      /* aislado: un trabajo nunca para a los demás */
+    }
+    if (j.quote_id) quotes.add(j.quote_id);
+  }
+  for (const q of quotes) await notifyIfAllDone(q);
+}
+
+/**
+ * Tras iniciar el servicio de un presupuesto (ya confirmada la transacción):
+ * los trabajos locales se ejecutan aquí mismo, para que la respuesta ya refleje
+ * la cuenta como queda; el de correo sigue en segundo plano sin esperar.
+ */
+export function provisionAfterCommit(quoteId: string): void {
+  try {
+    const locales = negocioAll<{ id: string; kind: string }>("SELECT id, kind FROM provision_jobs WHERE quote_id = ? AND status = 'pending'", quoteId)
+      .filter((j) => LOCAL_KINDS.has(j.kind))
+      .sort((a, b) => (KIND_ORDER[a.kind] ?? 9) - (KIND_ORDER[b.kind] ?? 9));
+    for (const j of locales) runLocalJob(j.id);
+  } catch {
+    /* lo que quede pendiente lo recoge la tarea periódica */
+  }
+  void runProvisionJobs({ quoteId });
+}
+
+// ---------- reintentar y cancelar ----------
+
+export class ProvisionError extends Error {
+  status: number;
+  code: string;
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+/** Vuelve a poner en marcha un trabajo fallido (o adelanta uno pendiente) y lo ejecuta. */
+export async function retryProvisionJob(jobId: string): Promise<ProvisionJobRow> {
+  const job = getProvisionJob(jobId);
+  if (!job) throw new ProvisionError(404, 'provision_job_not_found', 'El trabajo no existe.');
+  if (job.status === 'done' || job.status === 'cancelled') {
+    throw new ProvisionError(409, 'provision_job_not_retryable', job.status === 'done' ? 'El trabajo ya está hecho.' : 'El trabajo está cancelado.');
+  }
+  // Un reintento manual empieza la cuenta de intentos de cero.
+  negocioRun("UPDATE provision_jobs SET status = 'pending', attempts = 0, next_attempt_at = NULL, updated_at = ? WHERE id = ? AND status IN ('pending','failed')", Date.now(), job.id);
+  await runProvisionJobs({ jobId: job.id, force: true });
+  return getProvisionJob(job.id)!;
+}
+
+export async function cancelProvisionJob(jobId: string): Promise<ProvisionJobRow> {
+  const job = getProvisionJob(jobId);
+  if (!job) throw new ProvisionError(404, 'provision_job_not_found', 'El trabajo no existe.');
+  if (job.status === 'done') throw new ProvisionError(409, 'provision_job_done', 'La activación ya se ha completado: no se puede cancelar.');
+  if (job.status !== 'cancelled') {
+    const t = Date.now();
+    if (negocioRun("UPDATE provision_jobs SET status = 'cancelled', next_attempt_at = NULL, updated_at = ? WHERE id = ? AND status IN ('pending','failed')", t, job.id) === 1) {
+      const pl = payloadOf(job);
+      quoteEvent(job.quote_id, `${pl.label}: activación cancelada.`);
+    }
+    if (job.quote_id) await notifyIfAllDone(job.quote_id);
+  }
+  return getProvisionJob(job.id)!;
+}
+
+// ---------- correo «Tus servicios están activos» ----------
+
+/** Texto de lo activado para el cliente: nada interno (ni ids de Mailway ni costes). */
+function customerLine(pl: JobPayload): { label: string; value: string } {
+  const p = pl.provision;
+  if (p.kind === 'resources') {
+    const r = scaledResources(p, pl.qty);
+    return { label: pl.label, value: RESOURCE_KEYS.filter((k) => r[k]).map((k) => RESOURCE_TEXT[k](r[k]!)).join(', ') };
+  }
+  if (p.kind === 'hosting_plan') {
+    const plan = getPlan(p.planId);
+    return { label: pl.label, value: plan ? `Plan «${plan.name}»` : 'Plan de alojamiento' };
+  }
+  if (p.kind === 'mail') return { label: pl.label, value: 'Correo profesional activo' };
+  if (p.kind === 'ai') return { label: pl.label, value: 'Inteligencia artificial activa' };
+  return { label: pl.label, value: 'Activo' };
+}
+
+/**
+ * Cuando todos los trabajos de un presupuesto han terminado (hechos o
+ * cancelados, y al menos uno hecho), un único correo al cliente. Se marca ANTES
+ * de enviar: dos ejecuciones que se crucen no mandan dos. Nunca lanza.
+ */
+async function notifyIfAllDone(quoteId: string): Promise<void> {
+  try {
+    const estados = negocioAll<{ status: string; n: number }>('SELECT status, COUNT(*) AS n FROM provision_jobs WHERE quote_id = ? GROUP BY status', quoteId);
+    const n = (s: string) => estados.find((e) => e.status === s)?.n ?? 0;
+    if (n('pending') > 0 || n('failed') > 0 || n('done') === 0) return;
+    const t = Date.now();
+    if (negocioRun('UPDATE quotes SET provision_notified_at = ? WHERE id = ? AND provision_notified_at IS NULL', t, quoteId) !== 1) return;
+    const q = negocioGet<{ id: string; number: string; email: string; contact_name: string; workspace_id: string | null }>(
+      'SELECT id, number, email, contact_name, workspace_id FROM quotes WHERE id = ?',
+      quoteId,
+    );
+    if (!q) return;
+    const ws = q.workspace_id ? getWorkspace(q.workspace_id) : undefined;
+    const to = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(q.email) ? q.email : ws?.billing_email ?? '';
+    if (!to || !canSendMail()) {
+      quoteEvent(quoteId, 'Servicios activos. No se ha enviado el aviso al cliente: no hay correo configurado o falta su dirección.');
+      return;
+    }
+    const hechos = negocioAll<ProvisionJobRow>("SELECT * FROM provision_jobs WHERE quote_id = ? AND status = 'done' ORDER BY created_at ASC", quoteId);
+    const base = portalPublicUrl();
+    const marca = brandName();
+    const res = await sendBrandMail({
+      to,
+      subject: `Tus servicios están activos · ${marca}`,
+      heading: 'Tus servicios están activos',
+      paragraphs: [
+        q.contact_name ? `Hola, ${q.contact_name}:` : 'Hola:',
+        `Los servicios que contrataste con el presupuesto ${q.number}${ws ? ` para la cuenta «${ws.name}»` : ''} ya están activos.`,
+        ...(base ? ['Puedes consultar tus servicios desde el Área de clientes.'] : []),
+      ],
+      details: hechos.map((j) => customerLine(payloadOf(j))).slice(0, 30),
+      action: base ? { label: 'Accede al Área de clientes', url: `${base}/clientes` } : undefined,
+      kind: 'services_active',
+      workspaceId: ws?.id ?? null,
+    });
+    quoteEvent(quoteId, res.ok ? `Aviso de servicios activos enviado a ${to}.` : `No se ha podido enviar el aviso de servicios activos: ${res.error}`);
+  } catch {
+    /* aislado */
+  }
+}
+
+// ---------- consultas ----------
+
+export interface ProvisionJobView {
+  id: string;
+  workspaceId: string;
+  workspaceName: string | null;
+  quoteId: string | null;
+  quoteNumber: string | null;
+  kind: string;
+  label: string;
+  detail: string;
+  status: ProvisionJobStatus;
+  attempts: number;
+  lastError: string | null;
+  result: Record<string, unknown> | null;
+  createdAt: number;
+  doneAt: number | null;
+  nextAttemptAt: number | null;
+}
+
+export function provisionJobView(j: ProvisionJobRow): ProvisionJobView {
+  const pl = payloadOf(j);
+  const q = j.quote_id ? negocioGet<{ number: string }>('SELECT number FROM quotes WHERE id = ?', j.quote_id) : undefined;
+  return {
+    id: j.id,
+    workspaceId: j.workspace_id,
+    workspaceName: getWorkspace(j.workspace_id)?.name ?? null,
+    quoteId: j.quote_id,
+    quoteNumber: q?.number ?? null,
+    kind: j.kind,
+    label: pl.label,
+    detail: describeProvision(pl.provision, pl.qty).detail,
+    status: j.status,
+    attempts: j.attempts,
+    lastError: j.last_error,
+    result: j.result ? safeParse<Record<string, unknown> | null>(j.result, null) : null,
+    createdAt: j.created_at,
+    doneAt: j.done_at,
+    nextAttemptAt: j.next_attempt_at,
+  };
+}
+
+export function listProvisionJobs(filter: { workspaceId?: string; quoteId?: string; status?: string } = {}): ProvisionJobRow[] {
+  const where: string[] = [];
+  const params: unknown[] = [];
+  if (filter.workspaceId) {
+    where.push('workspace_id = ?');
+    params.push(filter.workspaceId);
+  }
+  if (filter.quoteId) {
+    where.push('quote_id = ?');
+    params.push(filter.quoteId);
+  }
+  if (filter.status) {
+    where.push('status = ?');
+    params.push(filter.status);
+  }
+  return negocioAll<ProvisionJobRow>(`SELECT * FROM provision_jobs ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at DESC LIMIT 500`, ...params);
+}
+
+export function countPendingProvisionJobs(workspaceId: string): number {
+  return negocioGet<{ n: number }>("SELECT COUNT(*) AS n FROM provision_jobs WHERE workspace_id = ? AND status = 'pending'", workspaceId)?.n ?? 0;
+}

@@ -28,23 +28,26 @@ export function useFlash(ms = 1600): [boolean, () => void] {
 
 export function Button({ variant = 'primary', size = 'md', loading, success, className, children, disabled, type = 'button', ...rest }: ButtonProps) {
   const base =
-    'inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg font-medium transition-[background-color,border-color,color,filter] duration-[--dur-1] ease-out disabled:opacity-45 disabled:cursor-not-allowed';
+    'inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg font-semibold transition-[background-color,border-color,color] duration-[--dur-1] ease-out disabled:cursor-not-allowed';
   const variants = {
-    // El primario es la única superficie saturada de la pantalla: no necesita
-    // degradado ni resplandor para leerse como la acción principal.
-    primary: 'bg-acc text-white hover:brightness-[1.12] active:brightness-95',
-    secondary: 'border border-line bg-surface2 text-txt hover:border-line2 hover:bg-surface3',
-    outline: 'border border-line bg-transparent text-txt hover:border-line2 hover:bg-surface2',
-    ghost: 'bg-transparent text-sub hover:bg-surface2 hover:text-txt',
-    danger: 'border border-err/30 bg-err/10 text-err hover:border-err/50 hover:bg-err/20',
+    // El botón de Nubimio sobre la noche: papel con tinta encima, y blanco al
+    // pasar. Es la única superficie clara de la pantalla, así que se lee como
+    // la acción principal sin color, degradado ni resplandor.
+    // Desactivado no se transparenta: un claro al 45 % sobre la noche quedaba
+    // gris sucio con la tinta casi ilegible. Pasa a superficie apagada.
+    primary: 'bg-acc text-bg hover:bg-white active:bg-acc/90 disabled:bg-surface3 disabled:text-subtle disabled:hover:bg-surface3',
+    secondary: 'border border-line bg-surface2 text-txt hover:border-line2 hover:bg-surface3 disabled:opacity-45',
+    outline: 'border border-line bg-transparent text-txt hover:border-line2 hover:bg-surface2 disabled:opacity-45',
+    ghost: 'bg-transparent text-sub hover:bg-surface2 hover:text-txt disabled:opacity-45',
+    danger: 'border border-err/30 bg-err/10 text-err hover:border-err/50 hover:bg-err/20 disabled:opacity-45',
   };
   // Alturas que casan con .input (h-9): un botón y un campo en la misma fila
   // deben alinearse sin ajustes puntuales. `lg` llega a 44px, el objetivo
   // táctil mínimo recomendado.
   const sizes = {
-    sm: 'h-8 px-2.5 text-xs',
-    md: 'h-9 px-3.5 text-sm',
-    lg: 'h-11 px-4 text-base font-semibold',
+    sm: 'h-8 px-3 text-xs',
+    md: 'h-9 px-4 text-sm',
+    lg: 'h-11 px-5 text-base',
   };
   return (
     // `type="button"` por defecto: dentro de un <form>, un botón sin tipo
@@ -134,7 +137,7 @@ export function Chip({
   className?: string;
 }) {
   const shape = cx(
-    'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border font-medium transition-colors duration-[--dur-1]',
+    'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border font-medium transition-colors duration-[--dur-1]',
     size === 'sm' ? 'px-1.5 py-px text-micro' : 'px-2 py-0.5 text-xs',
     onClick ? (active ? CHIP_ON : CHIP_IDLE) : cx(CHIP_BASE, CHIP_TEXT[tone]),
     // Un chip que se pulsa es un objetivo táctil: con el relleno de etiqueta se
@@ -243,12 +246,14 @@ export function Toggle({ checked, onChange, disabled, label }: { checked: boolea
       disabled={disabled}
       onClick={() => onChange(!checked)}
       className={cx(
-        'relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors duration-200 before:absolute before:-inset-2.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-acc',
-        checked ? 'bg-acc' : 'bg-surface2',
+        'relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors duration-200 before:absolute before:-inset-2.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cursor',
+        // Encendido: carril claro con el botón en tinta. Apagado: carril de raya
+        // con el botón gris. Se distinguen por tono y por posición, sin color.
+        checked ? 'bg-acc' : 'bg-line2',
         disabled && 'cursor-not-allowed opacity-50',
       )}
     >
-      <span className={cx('inline-block h-[16px] w-[16px] rounded-full bg-white shadow transition-transform duration-200', checked ? 'translate-x-[19px]' : 'translate-x-[3px]')} />
+      <span className={cx('inline-block h-[16px] w-[16px] rounded-full transition-[transform,background-color] duration-200', checked ? 'translate-x-[19px] bg-bg' : 'translate-x-[3px] bg-sub')} />
     </button>
   );
 }
@@ -633,7 +638,7 @@ export function EditorBar({
   if (!dirty && !saved) return null;
 
   return (
-    <div className="lit lit-alto menu-in sticky bottom-[calc(1rem+env(safe-area-inset-bottom))] z-40 mx-auto mt-6 flex w-[calc(100%-1.5rem)] max-w-lg items-center justify-between gap-3 rounded-2xl border border-line/80 bg-surface/95 p-2.5 pl-4 shadow-lvl3 backdrop-blur-xl sm:bottom-6">
+    <div className="lit lit-alto menu-in sticky bottom-[calc(1rem+env(safe-area-inset-bottom))] z-40 mx-auto mt-6 flex w-[calc(100%-1.5rem)] max-w-lg items-center justify-between gap-3 rounded-2xl border border-line2 bg-surface2 p-2.5 pl-4 shadow-lvl3 sm:bottom-6">
       <span className="flex min-w-0 items-center gap-2 text-xs font-medium text-warn">
         <span className="pulse-soft h-2 w-2 shrink-0 rounded-full bg-warn" />
         <span className="truncate">{dirtyLabel}</span>
@@ -651,7 +656,7 @@ export function EditorBar({
           loading={saving}
           disabled={!dirty}
           success={saved && !dirty}
-          className="h-8 font-semibold shadow-md text-xs px-3.5"
+          className="h-8 px-3.5 text-xs"
         >
           {saveLabel}
         </Button>
@@ -679,7 +684,7 @@ const PILL_TINT: Record<Tone, string> = {
   ok: 'border-ok/25 bg-ok/[.09] text-ok',
   warn: 'border-warn/25 bg-warn/[.09] text-warn',
   err: 'border-err/30 bg-err/[.10] text-err',
-  info: 'border-acc/30 bg-acc/[.10] text-acc-soft',
+  info: 'border-info/30 bg-info/[.09] text-info',
   neutral: 'border-line bg-surface2 text-sub',
 };
 
@@ -882,7 +887,7 @@ export function Modal({
         {/* La pregunta se pinta dentro del propio panel: apilar un diálogo
             sobre otro complica el foco sin ganar nada. */}
         {confirmandoCierre && (
-          <div className="overlay-in absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 rounded-2xl bg-surface/95 p-6 text-center backdrop-blur-sm">
+          <div className="overlay-in absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 rounded-2xl bg-surface p-6 text-center">
             <p className="text-base font-semibold">Hay cambios sin guardar</p>
             <p className="max-w-xs text-xs leading-5 text-sub">Si cierras ahora, los cambios se perderán.</p>
             <div className="mt-1 flex gap-2">
@@ -1031,7 +1036,9 @@ export function Tabs({
     const c = listRef.current;
     const el = c?.querySelector<HTMLButtonElement>(`[data-tab-key="${CSS.escape(active)}"]`);
     if (!c || !el) return;
-    setBar({ left: el.offsetLeft + 12, width: el.offsetWidth - 24 });
+    // La marca de la pestaña activa es el guion del logo: corto y bajo el
+    // principio de la etiqueta, no una raya de lado a lado.
+    setBar({ left: el.offsetLeft + 14, width: Math.min(18, el.offsetWidth - 28) });
     // Mantiene visible la pestaña activa cuando la fila desborda (drawer estrecho
     // con muchas pestañas), sin arrastrar el scroll de la página.
     const left = el.offsetLeft;
@@ -1054,7 +1061,9 @@ export function Tabs({
           aria-selected={active === t.key}
           onClick={() => onChange(t.key)}
           className={cx(
-            'shrink-0 whitespace-nowrap px-3.5 py-2.5 text-sm transition-colors duration-150',
+            // La fila desplaza en horizontal y recorta lo que sobresale: el
+            // anillo de foco va por dentro para que se vea entero.
+            'shrink-0 whitespace-nowrap rounded-lg px-3.5 py-2.5 text-sm transition-colors duration-150 focus-visible:outline-offset-[-2px]',
             active === t.key ? 'font-semibold text-txt' : 'text-sub hover:text-txt',
           )}
         >
@@ -1066,7 +1075,7 @@ export function Tabs({
         // animar left y width recalculaba la maquetación en cada fotograma.
         <span
           aria-hidden
-          className="absolute bottom-0 left-0 h-0.5 w-px origin-left bg-acc transition-transform duration-200 ease-out"
+          className="absolute bottom-0 left-0 h-[3px] w-px origin-left bg-cursor transition-transform duration-200 ease-out"
           style={{ transform: `translateX(${bar.left}px) scaleX(${bar.width})` }}
         />
       )}

@@ -1007,7 +1007,7 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
       if (quedaria && !yaEstaba) {
         return reply.code(400).send({
           error:
-            'Un servicio con dominio necesita puerto interno: Traefik tiene que saber a qué puerto del contenedor entregar la petición. Indica el puerto en el que escucha el servicio, o quítale el dominio si es un worker sin HTTP.',
+            'Un servicio con dominio necesita puerto interno: Traefik tiene que saber a qué puerto del contenedor entregar la petición. Indica el puerto en el que escucha el servicio, o retírale el dominio si es un worker sin HTTP.',
         });
       }
     }
@@ -1190,7 +1190,7 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
       const { domain } = z.object({ domain: z.string().trim().toLowerCase().min(1).max(253) }).parse(req.body ?? {});
       const asignados = ((found.service.config as { domains?: string[] }).domains ?? []).map((d) => d.trim().toLowerCase());
       if (!asignados.includes(domain)) {
-        return reply.code(404).send({ error: `El dominio ${domain} no está asignado a este servicio. Guarda antes los cambios.` });
+        return reply.code(404).send({ error: `El dominio ${domain} no está asignado a este servicio. Guarda primero los cambios.` });
       }
       if (!cloudflareConfigurado()) {
         return reply.code(400).send({ error: 'Configura el token de Cloudflare en Ajustes → Cloudflare para crear el registro automáticamente.' });
@@ -1219,7 +1219,7 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
       const { domain, proxied } = z.object({ domain: domainSchema, proxied: z.boolean().optional() }).parse(req.body ?? {});
       const asignados = ((found.service.config as { domains?: string[] }).domains ?? []).map((d) => d.trim().toLowerCase());
       if (!asignados.includes(domain)) {
-        return reply.code(404).send({ error: `El dominio ${domain} no está asignado a este servicio. Guarda antes los cambios.` });
+        return reply.code(404).send({ error: `El dominio ${domain} no está asignado a este servicio. Guarda primero los cambios.` });
       }
       const activar = proxied === true;
       const result = await cambiarProxyCloudflare(domain, activar);
@@ -1254,7 +1254,7 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
       if (!found) return reply.code(404).send({ error: 'Servicio no encontrado' });
       const { domain } = z.object({ domain: z.string().trim().toLowerCase().min(1).max(253) }).parse(req.query ?? {});
       if (!dominioDelServicio(found.service, domain)) {
-        return reply.code(404).send({ error: `El dominio ${domain} no está asignado a este servicio. Guarda antes los cambios.` });
+        return reply.code(404).send({ error: `El dominio ${domain} no está asignado a este servicio. Guarda primero los cambios.` });
       }
       return { plan: await planReemplazo(domain, found.project.id) };
     },
@@ -1278,7 +1278,7 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
         })
         .parse(req.body ?? {});
       if (!dominioDelServicio(found.service, body.domain)) {
-        return reply.code(404).send({ error: `El dominio ${body.domain} no está asignado a este servicio. Guarda antes los cambios.` });
+        return reply.code(404).send({ error: `El dominio ${body.domain} no está asignado a este servicio. Guarda primero los cambios.` });
       }
       const dns = await reemplazarRegistros(
         body.domain,
@@ -1414,7 +1414,7 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
     } catch (err) {
       if (!(err instanceof PurgeBlockedError)) throw err;
       return reply.code(409).send({
-        error: `No se ha podido retirar todo lo que está en marcha, así que no se han eliminado los datos ni el servicio. Vuelve a intentarlo. ${err.message}`,
+        error: `No se ha podido detener todo lo que está en marcha, por lo que no se han eliminado los datos ni el servicio. Vuelve a intentarlo. ${err.message}`,
         warnings: err.warnings,
       });
     } finally {
@@ -1626,7 +1626,7 @@ function auditPlan(req: FastifyRequest, service: ServiceRow, result: ApplyResult
     result.applied.length ? `aplicadas: ${result.applied.join(', ')}` : '',
     result.created.length ? `creados: ${result.created.join(', ')}` : '',
     result.pending.length ? `pendientes de aprobar: ${result.pending.join(', ')}` : '',
-    result.kept.length ? `sin tocar (puestas a mano): ${result.kept.join(', ')}` : '',
+    result.kept.length ? `sin modificar (configuradas manualmente): ${result.kept.join(', ')}` : '',
   ].filter(Boolean);
   audit(req, 'service_integrations_applied', { type: 'service', id: service.id, detail: `${service.name} · ${partes.join(' · ')}` });
 }

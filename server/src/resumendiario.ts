@@ -1,0 +1,315 @@
+/**
+ * Lo que «Pendiente» hace sin que nadie abra el panel:
+ *
+ * - El resumen diario por correo al propietario: una vez al día, a la hora
+ *   elegida, si hay algo urgente o que requiera atención.
+ * - Las alertas de lo que hasta ahora no avisaba nadie (el disco del servidor,
+ *   el correo que no sale, una cuenta en su tope de IA, un modelo sin precio,
+ *   un ciclo que no se factura, una activación atascada, un dominio que deja de
+ *   apuntar aquí o un certificado que no se renueva). Se abren solas, van a
+ *   los canales de alertas y se cierran solas cuando el asunto desaparece.
+ * - El cierre de los avisos de negocio ya atendidos (la solicitud contestada,
+ *   el cobro registrado), que antes se quedaban abiertos hasta marcarlos a mano.
+ *
+ * Todo cuelga de `pendientesTick`, que llama el planificador cada 10 minutos.
+ */
+import { fireAlert } from './alerts';
+import { auditSystem } from './audit';
+import { adminNotifyEmail, canSendMail, sendBrandMail } from './brandmail';
+import { getSetting, negocioAll, resolveAlertsByDedupe, setSetting } from './db';
+import { listarPendientes, Pendiente, ResultadoPendientes } from './pendientes';
+import { skywayPublicUrl } from './sso';
+
+// ---------------------------------------------------------------------------
+// Ajustes
+// ---------------------------------------------------------------------------
+
+const CLAVE_ACTIVADO = 'pendientes.resumen.activado';
+const CLAVE_HORA = 'pendientes.resumen.hora';
+const CLAVE_DIA = 'pendientes.resumen.ultimoDia';
+const CLAVE_ENVIO = 'pendientes.resumen.ultimoEnvio';
+
+export interface AjustesResumen {
+  activado: boolean;
+  /** Hora del servidor (0–23) a partir de la cual se envía. */
+  hora: number;
+}
+
+/** Activado de fábrica: quien instala el panel no debería tener que saber que existe para recibirlo. */
+export const RESUMEN_POR_DEFECTO: AjustesResumen = { activado: true, hora: 8 };
+
+export function getAjustesResumen(): AjustesResumen {
+  const activado = getSetting(CLAVE_ACTIVADO);
+  const hora = parseInt(getSetting(CLAVE_HORA) ?? '', 10);
+  return {
+    activado: activado === null ? RESUMEN_POR_DEFECTO.activado : activado === '1',
+    hora: Number.isInteger(hora) && hora >= 0 && hora <= 23 ? hora : RESUMEN_POR_DEFECTO.hora,
+  };
+}
+
+export function saveAjustesResumen(patch: Partial<AjustesResumen>): AjustesResumen {
+  if (patch.activado !== undefined) setSetting(CLAVE_ACTIVADO, patch.activado ? '1' : '0');
+  if (patch.hora !== undefined) setSetting(CLAVE_HORA, String(patch.hora));
+  return getAjustesResumen();
+}
+
+/** Cuándo salió el último resumen (ms), para enseñarlo junto al ajuste. */
+export function ultimoEnvioResumen(): number | null {
+  const n = parseInt(getSetting(CLAVE_ENVIO) ?? '', 10);
+  return Number.isFinite(n) ? n : null;
+}
+
+/** El día según el reloj del servidor, que es con el que se elige la hora. */
+function diaLocal(d: Date): string {
+  const dos = (n: number): string => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${dos(d.getMonth() + 1)}-${dos(d.getDate())}`;
+}
+
+// ---------------------------------------------------------------------------
+// Resumen diario
+// ---------------------------------------------------------------------------
+
+/** Cuántos asuntos lleva el correo: los más urgentes; el resto se ve en el panel. */
+const MAX_EN_CORREO = 10;
+
+export type MotivoSinResumen = 'desactivado' | 'antes_de_hora' | 'ya_enviado' | 'sin_destino' | 'nada_pendiente' | 'fallo';
+
+export type ResultadoResumen = { enviado: true; asuntos: number } | { enviado: false; motivo: MotivoSinResumen; error?: string };
+
+const no = (motivo: MotivoSinResumen, error?: string): ResultadoResumen => ({ enviado: false, motivo, ...(error ? { error } : {}) });
+
+function plural(n: number, uno: string, varios: string): string {
+  return `${n} ${n === 1 ? uno : varios}`;
+}
+
+/**
+ * Envía el resumen si toca. Con `forzar` (el botón «Enviar ahora») se salta el
+ * ajuste, la hora y la marca del día, y tampoco la pone: es una prueba del
+ * propietario, no el envío del día.
+ */
+export async function enviarResumenDiario(ahora: Date, opts: { forzar?: boolean; resultado?: ResultadoPendientes } = {}): Promise<ResultadoResumen> {
+  const ajustes = getAjustesResumen();
+  const hoy = diaLocal(ahora);
+  if (!opts.forzar) {
+    if (!ajustes.activado) return no('desactivado');
+    if (ahora.getHours() < ajustes.hora) return no('antes_de_hora');
+    if (getSetting(CLAVE_DIA) === hoy) return no('ya_enviado');
+  }
+  // Sin dónde o sin cómo enviarlo no se marca el día: en cuanto se configure el
+  // correo, el resumen de hoy sale en la siguiente pasada.
+  const destino = adminNotifyEmail();
+  if (!destino || !canSendMail()) return no('sin_destino');
+
+  const r = opts.resultado ?? (await listarPendientes({ ahora: ahora.getTime() }));
+  if (!opts.forzar) {
+    // El día se marca ANTES de enviar, y sin ningún `await` entre comprobar y
+    // marcar: si el envío tarda o el proceso se reinicia a medias, la pasada
+    // siguiente no manda un segundo correo. Se marca también cuando no hay nada
+    // que contar: el resumen es de una hora fija, no un aviso al primer asunto.
+    if (getSetting(CLAVE_DIA) === hoy) return no('ya_enviado');
+    setSetting(CLAVE_DIA, hoy);
+  }
+
+  // La puesta en marcha y las recomendaciones no justifican un correo cada mañana.
+  const asuntos = r.totales.urgente + r.totales.atencion;
+  if (asuntos === 0) return no('nada_pendiente');
+
+  const elegidos = r.pendientes.filter((p) => p.gravedad !== 'info' && !p.omitido).slice(0, MAX_EN_CORREO);
+  const reparto = [
+    r.totales.urgente > 0 ? plural(r.totales.urgente, 'urgente', 'urgentes') : '',
+    r.totales.atencion > 0 ? `${r.totales.atencion} que ${r.totales.atencion === 1 ? 'requiere' : 'requieren'} atención` : '',
+  ].filter(Boolean);
+  const panel = skywayPublicUrl();
+  const res = await sendBrandMail({
+    to: destino,
+    // Mismo tipo que los demás avisos al propietario: el registro de correo ya
+    // sabe nombrarlo y el asunto dice que es el resumen.
+    kind: 'admin_notice',
+    subject: `Resumen diario: ${plural(asuntos, 'asunto pendiente', 'asuntos pendientes')}${r.totales.urgente > 0 ? `, ${plural(r.totales.urgente, 'urgente', 'urgentes')}` : ''}`,
+    heading: 'Resumen de pendientes',
+    paragraphs: [
+      `Hay ${plural(asuntos, 'asunto pendiente', 'asuntos pendientes')} en el panel: ${reparto.join(' y ')}.`,
+      asuntos > elegidos.length ? `Estos son los ${elegidos.length} más urgentes. El resto está en el panel.` : '',
+      r.totales.info > 0 ? `Además, hay ${plural(r.totales.info, 'aviso informativo', 'avisos informativos')} de puesta en marcha y recomendaciones.` : '',
+    ].filter(Boolean),
+    details: elegidos.map((p) => ({ label: p.gravedad === 'urgente' ? 'Urgente' : 'Atención', value: `${p.titulo}\n${p.detalle}` })),
+    action: panel ? { label: 'Abrir el panel', url: panel } : undefined,
+    footnote: 'Este resumen se envía una vez al día y solo si hay asuntos pendientes. La hora se cambia, y el resumen se desactiva, en la página Alertas del panel.',
+  });
+  if (!res.ok) {
+    auditSystem('alert_dispatch_failed', `resumen diario: ${res.error}`.slice(0, 300));
+    return no('fallo', res.error);
+  }
+  setSetting(CLAVE_ENVIO, String(Date.now()));
+  return { enviado: true, asuntos };
+}
+
+// ---------------------------------------------------------------------------
+// Alertas de lo que no avisaba nadie
+// ---------------------------------------------------------------------------
+
+/** Asuntos que hoy no generan ninguna alerta en su origen. */
+const TIPOS_CON_ALERTA = new Set([
+  'disco',
+  'correo_fallido',
+  'ia_tope',
+  'ia_modelo_sin_precio',
+  'ciclo_error',
+  'activacion_pendiente',
+  'dominio_dns',
+  'dominio_certificado',
+]);
+/** Correos inmediatos por pasada: si se disparan veinte cosas a la vez, el resto va en el resumen. */
+const MAX_CORREOS_POR_PASADA = 3;
+
+/**
+ * Clave de la alerta. Lleva la gravedad para que el paso de «atención» a
+ * «urgente» abra una alerta nueva (y cierre la anterior) en vez de quedarse
+ * callado detrás de la que ya estaba abierta.
+ */
+function claveAlerta(p: Pendiente): string {
+  // El id de los correos fallidos cambia con cada fallo; la alerta es una sola.
+  const base = p.tipo === 'correo_fallido' ? 'correo:fallidos' : p.id;
+  return `pendiente:${base}:${p.gravedad}`;
+}
+
+/** Abre las alertas nuevas y cierra las de lo que ya no está pendiente. Devuelve cuántas ha abierto y cerrado. */
+export async function sincronizarAlertas(r: ResultadoPendientes): Promise<{ abiertas: number; cerradas: number }> {
+  // Rango en vez de LIKE para que entre por el índice de alertas abiertas.
+  const yaAbiertas = new Set(
+    negocioAll<{ dedupe_key: string }>(
+      "SELECT DISTINCT dedupe_key FROM alerts WHERE resolved_at IS NULL AND dedupe_key >= 'pendiente:' AND dedupe_key < 'pendiente;'",
+    ).map((a) => a.dedupe_key),
+  );
+  const vigentes = new Set<string>();
+  const nuevas: Pendiente[] = [];
+  for (const p of r.pendientes) {
+    if (!TIPOS_CON_ALERTA.has(p.tipo) || p.gravedad === 'info' || p.omitido) continue;
+    const clave = claveAlerta(p);
+    vigentes.add(clave);
+    if (yaAbiertas.has(clave)) continue;
+    // Sin proyecto ni cuenta: solo la ve la administración, nunca el cliente.
+    fireAlert({
+      severity: p.gravedad === 'urgente' ? 'critical' : 'warning',
+      type: `pendiente_${p.tipo}`,
+      title: p.titulo,
+      message: p.detalle,
+      explanation: `Se cerrará automáticamente cuando se resuelva. Figura en «Pendiente», en la página de inicio del panel: ${p.accion.toLowerCase()}.`,
+      dedupeKey: clave,
+    });
+    nuevas.push(p);
+  }
+  let cerradas = 0;
+  // Con la lista recortada o a medias no se sabe si lo que falta sigue pendiente: no se cierra nada.
+  if (!r.hayMas && !r.incompleta) {
+    for (const clave of yaAbiertas) {
+      if (!vigentes.has(clave)) cerradas += resolveAlertsByDedupe(clave).length;
+    }
+  }
+
+  // Lo urgente no espera al resumen de mañana. Un fallo del correo no se avisa
+  // por correo: para eso están los canales de alertas.
+  const destino = adminNotifyEmail();
+  if (destino && canSendMail()) {
+    const panel = skywayPublicUrl();
+    for (const p of nuevas.filter((n) => n.gravedad === 'urgente' && n.tipo !== 'correo_fallido').slice(0, MAX_CORREOS_POR_PASADA)) {
+      const res = await sendBrandMail({
+        to: destino,
+        kind: 'admin_notice',
+        subject: p.titulo,
+        heading: p.titulo,
+        paragraphs: [p.detalle],
+        action: panel ? { label: p.accion, url: `${panel}${p.enlace}` } : undefined,
+        workspaceId: p.cuenta?.id ?? null,
+      });
+      if (!res.ok) auditSystem('alert_dispatch_failed', `aviso de «Pendiente» (${p.tipo}): ${res.error}`.slice(0, 300));
+    }
+  }
+  return { abiertas: nuevas.length, cerradas };
+}
+
+// ---------------------------------------------------------------------------
+// Avisos de negocio ya atendidos
+// ---------------------------------------------------------------------------
+
+/**
+ * De la clave de un aviso de negocio a los asuntos de «Pendiente» que lo
+ * mantienen abierto. Las claves las pone quien avisa (presupuestos,
+ * solicitudes, activaciones y el Área de clientes).
+ */
+const AVISOS_DE_NEGOCIO: { patron: RegExp; asuntos: (id: string) => string[]; aceptado?: boolean }[] = [
+  { patron: /^request:([^:]+)$/, asuntos: (id) => [`solicitud:${id}`] },
+  { patron: /^quote:([^:]+):transfer$/, asuntos: (id) => [`cobro:${id}`] },
+  { patron: /^quote:([^:]+):accepted$/, asuntos: (id) => [`cobro:${id}`, `servicios:${id}`], aceptado: true },
+  { patron: /^quote:([^:]+):changes:\d+$/, asuntos: (id) => [`presupuesto:${id}:cambios`] },
+  { patron: /^quote:([^:]+):start_failed$/, asuntos: (id) => [`servicios:${id}`] },
+  { patron: /^invoice:([^:]+):transfer$/, asuntos: (id) => [`factura:${id}:avisada`] },
+  { patron: /^provision:([^:]+):failed$/, asuntos: (id) => [`activacion:${id}`] },
+];
+/**
+ * Un «presupuesto aceptado» que no pide nada es una buena noticia, no una
+ * tarea: se deja a la vista un día antes de pasarlo al historial.
+ */
+const GRACIA_ACEPTADO_MS = 24 * 3_600_000;
+
+/**
+ * Los avisos de negocio nacían abiertos y solo se cerraban a mano: las alertas
+ * activas seguían enseñando el cobro ya registrado y la solicitud ya
+ * contestada. Se cierran cuando su asunto deja de estar pendiente y pasan al
+ * historial (sin marcarlos como leídos: eso lo decide quien los mira).
+ * Devuelve cuántos ha cerrado.
+ */
+export function cerrarAvisosAtendidos(r: ResultadoPendientes, ahora = Date.now()): number {
+  if (r.hayMas || r.incompleta) return 0;
+  // Por rangos de la clave, para entrar por el índice de alertas abiertas.
+  const abiertos = negocioAll<{ dedupe_key: string; ts: number }>(
+    `SELECT dedupe_key, MIN(ts) AS ts FROM alerts
+      WHERE resolved_at IS NULL
+        AND ((dedupe_key >= 'request:' AND dedupe_key < 'request;') OR (dedupe_key >= 'quote:' AND dedupe_key < 'quote;')
+          OR (dedupe_key >= 'invoice:' AND dedupe_key < 'invoice;') OR (dedupe_key >= 'provision:' AND dedupe_key < 'provision;'))
+      GROUP BY dedupe_key LIMIT 500`,
+  );
+  if (abiertos.length === 0) return 0;
+
+  const pendientes = new Set(r.pendientes.map((p) => p.id));
+  const cerrar: string[] = [];
+  /** Aceptados recientes sin nada pendiente: solo se cierran si el propietario ya ha actuado. */
+  const enGracia = new Map<string, string>();
+  for (const a of abiertos) {
+    const regla = AVISOS_DE_NEGOCIO.find((x) => x.patron.test(a.dedupe_key));
+    if (!regla) continue;
+    const id = regla.patron.exec(a.dedupe_key)![1];
+    if (regla.asuntos(id).some((asunto) => pendientes.has(asunto))) continue;
+    if (regla.aceptado && ahora - a.ts < GRACIA_ACEPTADO_MS) enGracia.set(id, a.dedupe_key);
+    else cerrar.push(a.dedupe_key);
+  }
+  if (enGracia.size > 0) {
+    // Registrar el cobro o iniciar los servicios a mano es haberlo visto.
+    const ids = [...enGracia.keys()];
+    const atendidos = negocioAll<{ id: string }>(
+      `SELECT id FROM quotes WHERE id IN (${ids.map(() => '?').join(',')})
+         AND (paid_at IS NOT NULL OR (recurring_start = 'manual' AND recurring_activated_at IS NOT NULL))`,
+      ...ids,
+    );
+    for (const q of atendidos) cerrar.push(enGracia.get(q.id)!);
+  }
+  let cerrados = 0;
+  for (const clave of cerrar) cerrados += resolveAlertsByDedupe(clave).length;
+  return cerrados;
+}
+
+// ---------------------------------------------------------------------------
+// Tarea periódica
+// ---------------------------------------------------------------------------
+
+/** Una pasada: alertas al día y, si toca, el resumen. Nunca lanza. */
+export async function pendientesTick(ahora = new Date()): Promise<void> {
+  try {
+    const r = await listarPendientes({ ahora: ahora.getTime() });
+    await sincronizarAlertas(r);
+    cerrarAvisosAtendidos(r, ahora.getTime());
+    await enviarResumenDiario(ahora, { resultado: r });
+  } catch (err) {
+    console.warn(`[pendientes] la tarea periódica ha fallado: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}

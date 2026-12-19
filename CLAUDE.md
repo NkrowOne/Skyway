@@ -10,7 +10,11 @@ rendimiento y calidad del código (hallazgos, cambios aplicados y pendientes),
 **[docs/AUDITORIA-RENDIMIENTO.md](docs/AUDITORIA-RENDIMIENTO.md)**. Para control
 remoto por API/agentes, **[docs/CONTROL-REMOTO.md](docs/CONTROL-REMOTO.md)**. El
 manifiesto `skyway.json` de las webs (plan de integraciones con bases y correo)
-está en **[docs/MANIFIESTO.md](docs/MANIFIESTO.md)**. El asistente «Cambiar de
+está en **[docs/MANIFIESTO.md](docs/MANIFIESTO.md)**. Los presupuestos, las
+solicitudes y el alta de cliente en un paso están en
+**[docs/PRESUPUESTOS.md](docs/PRESUPUESTOS.md)**; la API del Área de clientes
+(claves `skp_`, acceso del cliente y saltos de un solo uso), en
+**[docs/AREA-CLIENTES.md](docs/AREA-CLIENTES.md)**. El asistente «Cambiar de
 dominio» (web, variables y correo de Mailway; redirecciones y prepublicación en
 el proveedor HTTP de Traefik) está en
 **[docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.1**. Para configurar y
@@ -85,6 +89,20 @@ Si arreglas un fallo con una prueba que lo reproduce, mejor.
 - **Docker/BBDD/archivos**: nunca interpoles entrada del usuario en un shell;
   pásala como variable de entorno del `exec` (patrón en `dbconsole.ts` y
   `files.ts`).
+- **Área de clientes** (`routes/portal.ts`, `portalauth.ts`): una clave `skp_`
+  solo abre `/api/portal/*`, y cada ruta comprueba que el recurso es de la
+  cuenta del propietario (`requirePortalOwner`). El cliente nunca ve costes ni
+  notas internas: el consumo de IA sale a precio de venta (`portalai.ts`) y los
+  avisos internos se filtran con `esAvisoInterno`. Los saltos al panel
+  (`sso.ts`) son de un solo uso y nunca para un administrador.
+- **Cuenta Nubimio** (`cuentanubimio.ts`, `routes/cuenta.ts`,
+  [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.9): la sesión del panel
+  abre también el correo. El salto solo lo pide la sesión del navegador
+  (`requireSession`), nunca un token `sky_` ni una clave `skp_`. Un
+  administrador entra en la administración de Mailway con su mismo correo
+  (nunca se crea uno) y con una sesión delegada allí; un propietario, en el
+  correo de su cuenta. La URL que devuelve Mailway para la administración
+  solo se entrega si es de su panel. Mailway nunca llama a Skyway.
 - **Secretos**: nunca los registres ni los devuelvas en claro (los tokens se
   guardan hasheados; el token de GitHub se enmascara en los logs de build).
 - **Versión**: `config.version`, `package.json` (raíz/server/web) y el

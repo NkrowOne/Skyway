@@ -165,6 +165,10 @@ export interface MailwayInfo {
     appPasswordInvalidation?: boolean;
     /** Cambio de dominio de un cliente (`/api/domain-migrations`) y usuario del motor en los buzones. */
     domainMigrations?: boolean;
+    /** Acceso de un solo uso al panel de un cliente (`/api/integrations/clients/:id/sso`). */
+    sso?: boolean;
+    /** Cuenta Nubimio (`/api/integrations/cuenta-nubimio*`, Mailway 1.11+): ver `cuentanubimio.ts`. */
+    cuentaNubimio?: boolean;
   };
   /** API del motor de correo con la que trabaja Mailway; ausente en versiones anteriores. */
   engine?: { api?: 'rest015' | 'jmap016' | 'demo' | null } | null;
@@ -1013,8 +1017,8 @@ export async function renameClient(clientId: string, name: string): Promise<void
   }
 }
 
-export async function getSummary(clientId: string): Promise<MailwaySummary> {
-  const res = await mailwayFetch<Partial<MailwaySummary>>(`/api/integrations/clients/${enc(clientId)}/summary`);
+export async function getSummary(clientId: string, opts: { timeoutMs?: number } = {}): Promise<MailwaySummary> {
+  const res = await mailwayFetch<Partial<MailwaySummary>>(`/api/integrations/clients/${enc(clientId)}/summary`, { timeoutMs: opts.timeoutMs });
   if (!res.client || typeof res.client.id !== 'string') {
     throw new MailwayError('http', 'La respuesta de Mailway no es válida: falta el cliente en el resumen.');
   }
@@ -1404,15 +1408,16 @@ export function appendWebRecords(
       );
     } else {
       lines.push(
-        `;  Apuntan a la IP pública del servidor (${ip}) y van comentados a propósito: importar añade y no`,
-        ';  sustituye. Si el nombre ya tiene un registro A, AAAA o CNAME (por ejemplo, del hosting anterior),',
-        ';  bórralo antes en tu proveedor de DNS; si no, quedarían dos y el tráfico se repartiría entre ellos.',
-        ';  Después quita el «; » del principio de la línea para importarla, sin proxy. Si el dominio está en',
-        ';  el Cloudflare del administrador de Skyway, puede sustituirlo él desde los dominios del servicio.',
+        `;  Apuntan a la IP pública del servidor (${ip}) y se incluyen comentados intencionadamente: la importación`,
+        ';  añade registros sin sustituirlos. Si el nombre ya tiene un registro A, AAAA o CNAME (por ejemplo, del',
+        ';  hosting anterior), elimínalo primero en tu proveedor de DNS; en caso contrario, habría dos registros y',
+        ';  el tráfico se repartiría entre ellos. Después elimina el «; » del principio de la línea para importarla,',
+        ';  sin proxy. Si el dominio está en el Cloudflare del administrador de Skyway, este puede sustituirlo',
+        ';  desde los dominios del servicio.',
       );
       for (const h of hosts) {
         if (choca(h, 'A')) {
-          lines.push(`;  ${h}: se omite, el fichero ya trae un registro con ese nombre.`);
+          lines.push(`;  ${h}: se omite; el fichero ya incluye un registro con ese nombre.`);
           continue;
         }
         lines.push(`; ${h}.\t3600\tIN\tA\t${ip}`);
@@ -1428,7 +1433,7 @@ export function appendWebRecords(
     const valueOk = w && (w.type === 'A' ? IPV4_RE.test(w.value) : NOMBRE_DNS_RE.test(w.value.toLowerCase()));
     if (w && inZone(name) && NOMBRE_DNS_RE.test(name) && valueOk && !input.webmailNote) {
       if (choca(name, w.type)) {
-        lines.push(`;  ${name}: se omite, el fichero ya trae un registro con ese nombre.`);
+        lines.push(`;  ${name}: se omite; el fichero ya incluye un registro con ese nombre.`);
       } else {
         const value = w.type === 'CNAME' ? `${w.value.toLowerCase().replace(/\.$/, '')}.` : w.value;
         lines.push(`${name}.\t3600\tIN\t${w.type}\t${value}`);
@@ -1970,3 +1975,46 @@ export async function revokeInvite(clientId: string, inviteId: string): Promise<
 export function getTraefikConfig(token: string, timeoutMs = 5000): Promise<unknown> {
   return requestMailway<unknown>('/api/traefik/config', { headers: { 'X-Mailway-Token': token }, timeoutMs });
 }
+
+// ---------- Área de clientes: acceso de un solo uso al panel del cliente ----------
+
+/** Plazo de las llamadas que hace el Área de clientes: la web espera la respuesta. */
+export const PORTAL_MAILWAY_TIMEOUT_MS = 6_000;
+
+/** Cliente con esa referencia externa, con plazo propio (null si no hay ninguno). */
+export async function getClientByRefWithin(externalRef: string, timeoutMs: number): Promise<MailwayClient | null> {
+  try {
+    const res = await mailwayFetch<{ client?: MailwayClient }>(`/api/integrations/clients/by-ref?externalRef=${enc(externalRef)}`, {
+      timeoutMs,
+    });
+    return res.client ?? null;
+  } catch (err) {
+    if (err instanceof MailwayError && err.status === 404) return null;
+    throw err;
+  }
+}
+
+export interface MailwaySsoResult {
+  url: string;
+  expiresAt: number;
+  user: { id: string; email: string; created: boolean };
+}
+
+/**
+ * Pide a Mailway un acceso de un solo uso (120 s) al panel del cliente para el
+ * usuario con ese correo, que Mailway crea si no existe. La URL que devuelve
+ * Mailway solo se acepta si es http(s): se entrega al navegador de la persona.
+ */
+export async function createClientSso(clientId: string, input: { email: string; name?: string }): Promise<MailwaySsoResult> {
+  const res = await mailwayFetch<Partial<MailwaySsoResult>>(`/api/integrations/clients/${enc(clientId)}/sso`, {
+    method: 'POST',
+    body: input,
+    timeoutMs: PORTAL_MAILWAY_TIMEOUT_MS,
+  });
+  const url = safeHttpUrl(res.url);
+  if (!url || typeof res.expiresAt !== 'number') {
+    throw new MailwayError('http', 'La respuesta de Mailway al acceso de un solo uso no es válida.', 502);
+  }
+  return { url, expiresAt: res.expiresAt, user: res.user as MailwaySsoResult['user'] };
+}
+// ---------- fin del Área de clientes ----------

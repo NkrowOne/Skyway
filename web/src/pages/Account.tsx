@@ -204,7 +204,7 @@ export default function AccountPage() {
         icon={<Bot size={15} />}
         iconClass="text-info"
         title="Tokens de API"
-        description="Para automatizaciones y agentes (Claude, CI/CD). Heredan los permisos de tu usuario."
+        description="Para automatizaciones, agentes e integraciones de CI/CD. Heredan los permisos de tu usuario."
         aside={
           <Button size="sm" onClick={() => { setNewToken(null); setTokModal(true); }}>
             <Plus size={13} /> Crear token
@@ -344,7 +344,7 @@ export default function AccountPage() {
             }}
           >
             <div className="flex flex-col gap-3">
-              <Field label="Nombre" hint="Quién lo utiliza: «Claude», «CI de GitHub»">
+              <Field label="Nombre" hint="Quién lo utiliza: «Agente», «CI de GitHub»">
                 <input className="input" value={tokName} onChange={(e) => setTokName(e.target.value)} maxLength={60} autoFocus />
               </Field>
               <Field label="Caducidad en días" hint="Si se deja vacío, el token no caduca">

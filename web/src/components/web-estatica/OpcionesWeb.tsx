@@ -81,7 +81,7 @@ export default function OpcionesWeb({
           <div className="min-w-0 flex-1">
             <p className="text-sm font-medium text-txt">Protección con contraseña</p>
             <p className="mt-0.5 text-xs text-sub">
-              {protegida ? `Usuario: ${opciones.auth!.user}` : 'Pide usuario y contraseña para ver la web.'}
+              {protegida ? `Usuario: ${opciones.auth!.user}` : 'Solicita usuario y contraseña para ver la web.'}
             </p>
           </div>
           {!editandoClave && (
@@ -91,7 +91,7 @@ export default function OpcionesWeb({
               </Button>
               {protegida && (
                 <Button size="sm" variant="ghost" loading={guardar.isPending} onClick={() => guardar.mutate({ auth: null })}>
-                  Quitar
+                  Retirar
                 </Button>
               )}
             </div>

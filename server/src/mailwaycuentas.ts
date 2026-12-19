@@ -137,7 +137,7 @@ export async function migrarVinculo(
   if (!cuenta) {
     auditSystem(
       'mailway_client_shared',
-      `${project.name}: el cliente «${client.name}» pasa a ser el de la cuenta «${workspace.name}» y lo comparten sus proyectos`,
+      `${project.name}: el cliente «${client.name}» queda asociado a la cuenta «${workspace.name}» y lo comparten sus proyectos`,
       { type: 'project', id: project.id },
     );
   }

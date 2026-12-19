@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { api } from './api';
+import { RUTA_SALTO_CORREO, estadoParaAcceder } from './cuentanubimio';
 import { Spinner } from './components/ui';
 import Layout from './components/Layout';
 import { Me } from './types';
@@ -12,6 +13,7 @@ const AccountPage = lazy(() => import('./pages/Account'));
 const AlertsPage = lazy(() => import('./pages/Alerts'));
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const Login = lazy(() => import('./pages/Login'));
+const AbrirCorreoPage = lazy(() => import('./pages/AbrirCorreo'));
 const MonitorPage = lazy(() => import('./pages/Monitor'));
 const ProjectPage = lazy(() => import('./pages/Project'));
 const PublicStatusPage = lazy(() => import('./pages/PublicStatus'));
@@ -25,7 +27,21 @@ const WorkspacePage = lazy(() => import('./pages/Workspace'));
 const PlansPage = lazy(() => import('./pages/Plans'));
 const CatalogPage = lazy(() => import('./pages/Catalog'));
 const AccountingPage = lazy(() => import('./pages/Accounting'));
+const AiUsagePage = lazy(() => import('./pages/AiUsage'));
 const HelpPage = lazy(() => import('./pages/Help'));
+// Negocio: presupuestos, solicitudes y Área de clientes.
+const PresupuestosPage = lazy(() => import('./pages/Presupuestos'));
+const PresupuestoPage = lazy(() => import('./pages/Presupuesto'));
+const PresupuestoEditorPage = lazy(() => import('./pages/PresupuestoEditor'));
+const SolicitudesPage = lazy(() => import('./pages/Solicitudes'));
+const AreaClientesPage = lazy(() => import('./pages/AreaClientes'));
+// Lanzar un cliente desde un solo sitio (alta o ampliación, con su presupuesto) y la red de servidores.
+const LanzarPage = lazy(() => import('./pages/Lanzar'));
+const RedPage = lazy(() => import('./pages/Red'));
+// Crear o restablecer la contraseña con un enlace de un solo uso: pública, como /acceso.
+const CrearContrasenaPage = lazy(() => import('./pages/CrearContrasena'));
+// Acceso de un solo uso desde el Área de clientes: pública, como /status/.
+const AccesoPage = lazy(() => import('./pages/Acceso'));
 // «Skyway Web»: el panel sencillo de las webs estáticas, con su propio marco y su propia entrada.
 const HostingApp = lazy(() => import('./hosting/HostingApp'));
 const HostingEntrar = lazy(() => import('./hosting/Entrar'));
@@ -58,7 +74,10 @@ const pageFallback = (
 export default function App() {
   const location = useLocation();
   // La página de estado pública no requiere sesión (la ven los clientes).
-  const isPublic = location.pathname.startsWith('/status/');
+  // `/acceso` canjea un acceso de un solo uso: se decide antes de /auth/me,
+  // que sin sesión todavía mandaría al login.
+  const isPublic =
+    location.pathname.startsWith('/status/') || location.pathname === '/acceso' || location.pathname === '/crear-contrasena';
   const me = useQuery({
     queryKey: ['me'],
     queryFn: () => api.get<Me>('/auth/me'),
@@ -71,6 +90,8 @@ export default function App() {
       <Suspense fallback={pageFallback}>
         <Routes>
           <Route path="/status/:token" element={<PublicStatusPage />} />
+          <Route path="/acceso" element={<AccesoPage />} />
+          <Route path="/crear-contrasena" element={<CrearContrasenaPage />} />
           {/* /status/ sin token: al panel (que pedirá login si toca). */}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
@@ -105,7 +126,11 @@ export default function App() {
       </Suspense>
     );
   }
-  if (!needsSetup && !user && location.pathname !== '/login') return <Navigate to="/login" replace />;
+  if (!needsSetup && !user && location.pathname !== '/login') {
+    // Quien llega a abrir el correo con su cuenta (desde la pantalla de acceso
+    // de Mailway) sigue allí después de acceder.
+    return <Navigate to="/login" replace state={estadoParaAcceder(location.pathname)} />;
+  }
   if (user && (location.pathname === '/login' || location.pathname === '/setup')) return <Navigate to="/" replace />;
 
   return (
@@ -115,6 +140,8 @@ export default function App() {
         <Route path="/login" element={<Login />} />
         {/* Fuera del marco del panel: tiene el suyo. */}
         <Route path="/web/*" element={<HostingApp />} />
+        {/* Cuenta Nubimio: pide el acceso al correo y lleva allí; sin el marco del panel. */}
+        <Route path={RUTA_SALTO_CORREO} element={<AbrirCorreoPage />} />
         <Route element={<Layout />}>
           <Route path="/" element={<Dashboard />} />
           <Route path="/projects/:projectId" element={<ProjectPage />} />
@@ -135,9 +162,18 @@ export default function App() {
               <Route path="/plans" element={<PlansPage />} />
               <Route path="/catalog" element={<CatalogPage />} />
               <Route path="/accounting" element={<AccountingPage />} />
+              <Route path="/ai-usage" element={<AiUsagePage />} />
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="/security" element={<SecurityPage />} />
               <Route path="/users" element={<UsersPage />} />
+              <Route path="/quotes" element={<PresupuestosPage />} />
+              <Route path="/quotes/new" element={<PresupuestoEditorPage />} />
+              <Route path="/quotes/:id" element={<PresupuestoPage />} />
+              <Route path="/quotes/:id/edit" element={<PresupuestoEditorPage />} />
+              <Route path="/requests" element={<SolicitudesPage />} />
+              <Route path="/client-area" element={<AreaClientesPage />} />
+              <Route path="/launch" element={<LanzarPage />} />
+              <Route path="/network" element={<RedPage />} />
             </>
           )}
         </Route>

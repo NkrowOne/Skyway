@@ -19,6 +19,7 @@ import {
   Play,
   Plus,
   Receipt,
+  Rocket,
   Send,
   TrendingDown,
   TrendingUp,
@@ -30,6 +31,13 @@ import { api } from '../api';
 import { COUNTRY_OPTIONS, DEFAULT_COUNTRY, countryName } from '../countries';
 import { Button, Chip, ConfirmModal, CopyButton, EditorBar, EmptyState, ErrorState, Field, Modal, NumberInput, Segmented, Skeleton, StatusBadge, Tabs, useToast } from '../components/ui';
 import { QuotaMeter } from '../components/QuotaMeter';
+import { PresupuestosCuenta } from '../components/negocio/PresupuestosCuenta';
+import { WorkspaceAiSection } from '../components/ai/WorkspaceAiSection';
+import { ActividadTab } from '../components/cuenta/ActividadTab';
+import { CorreoTab } from '../components/cuenta/CorreoTab';
+import { EnlaceContrasenaBoton } from '../components/cuenta/EnlaceContrasena';
+import { ServiciosCuenta } from '../components/cuenta/ServiciosCuenta';
+import { ServidorCuenta } from '../components/cuenta/ServidorCuenta';
 // Gráficos de la pestaña «Uso» (no es la pestaña por defecto): carga diferida.
 const UsageBars = lazy(() => import('../components/BillingCharts').then((m) => ({ default: m.UsageBars })));
 import {
@@ -89,7 +97,7 @@ const DIMS: {
   step: number;
   min: number;
 }[] = [
-  { key: 'cpuCores', alloc: 'cpuCores', label: 'CPU', icon: <Cpu size={14} />, fmt: (n) => `${round2(n)} nú`, step: 0.5, min: 0.1 },
+  { key: 'cpuCores', alloc: 'cpuCores', label: 'CPU', icon: <Cpu size={14} />, fmt: (n) => `${round2(n)} núcl.`, step: 0.5, min: 0.1 },
   { key: 'memoryMb', alloc: 'memoryMb', label: 'Memoria', icon: <MemoryStick size={14} />, fmt: fmtMb, step: 512, min: 128 },
   { key: 'diskMb', alloc: 'diskMb', label: 'Disco', icon: <HardDrive size={14} />, fmt: fmtMb, step: 1024, min: 256 },
   { key: 'maxProjects', alloc: 'projects', label: 'Proyectos', icon: <Boxes size={14} />, fmt: (n) => String(n), step: 1, min: 1 },
@@ -333,7 +341,7 @@ function ModulosTab({ detail, isAdmin, modules, onSaved }: { detail: Detail; isA
                           checked ? 'bg-acc' : 'bg-surface2',
                         )}
                       >
-                        <span className={cx('h-3.5 w-3.5 rounded-full bg-white transition-transform', checked && 'translate-x-3.5')} />
+                        <span className={cx('h-3.5 w-3.5 rounded-full transition-transform', checked ? 'translate-x-3.5 bg-bg' : 'bg-sub')} />
                       </span>
                       <span className="min-w-0">
                         <span className="flex items-center gap-2 text-sm font-semibold">
@@ -496,6 +504,7 @@ function UsuariosTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin: bo
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-1">
+              <EnlaceContrasenaBoton workspaceId={ws.id} member={m} isAdmin={isAdmin} />
               <button onClick={() => setDraft({ id: m.id, email: m.email, password: '', role: m.role, projectIds: m.projectIds })} className="rounded-md p-1.5 text-subtle hover:bg-surface2 hover:text-txt max-sm:p-2.5" title="Editar" aria-label="Editar">
                 <Pencil size={14} />
               </button>
@@ -927,7 +936,7 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
                 </div>
                 <p className="mt-0.5 text-xs text-subtle">
                   {inv.invoice_type === 'rectificativa' ? 'Rectificativa: ' : ''}
-                  del {fmtDate(inv.period_start)} al {fmtDate(inv.period_end)}
+                  {periodoDe(inv)}
                   {/* !== 0: en una rectificativa el IVA y el IRPF son NEGATIVOS y
                       con «> 0» desaparecían de la línea. */}
                   {inv.tax_cents !== 0 ? ` · IVA ${fmtMoney(inv.tax_cents, inv.currency)}` : ''}
@@ -1004,6 +1013,8 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
 
       {isAdmin && <SubscriptionsSection workspaceId={ws.id} currency={ws.plan?.currency ?? 'EUR'} onChanged={invalidate} />}
 
+      <WorkspaceAiSection workspaceId={ws.id} currency={ws.plan?.currency ?? 'EUR'} isAdmin={isAdmin} />
+
       {isAdmin && <AiKeysSection workspaceId={ws.id} currency={ws.plan?.currency ?? 'EUR'} />}
 
       {isAdmin && <AiPricingSection workspaceId={ws.id} currency={ws.plan?.currency ?? 'EUR'} />}
@@ -1037,7 +1048,7 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
         title="Eliminar borrador"
         message={
           deleting
-            ? `Se eliminará el borrador por ${fmtMoney(deleting.total_cents, deleting.currency)} (del ${fmtDate(deleting.period_start)} al ${fmtDate(deleting.period_end)}). Los pagos únicos que incluía volverán a quedar pendientes.`
+            ? `Se eliminará el borrador por ${fmtMoney(deleting.total_cents, deleting.currency)} (${periodoDe(deleting)}). Los pagos únicos que incluía volverán a quedar pendientes.`
             : ''
         }
         loading={remove.isPending}
@@ -1162,7 +1173,7 @@ function InvoiceView({ invoice, issuer, client, onClose }: { invoice: Invoice; i
               {invoice.issued_at ? `Expedida ${fmtDate(invoice.issued_at)}` : 'Sin emitir'}
               {invoice.operation_date ? ` · operación ${fmtDate(invoice.operation_date)}` : ''}
             </p>
-            <p className="text-xs text-subtle">Periodo del {fmtDate(invoice.period_start)} al {fmtDate(invoice.period_end)}</p>
+            <p className="text-xs text-subtle">{invoice.period_end > invoice.period_start ? `Periodo ${periodoDe(invoice)}` : `Factura puntual ${periodoDe(invoice)}`}</p>
             <StatusBadge tone={INV_TONE[invoice.status]} label={INV_LABEL[invoice.status]} dot={false} className="mt-1 text-micro" />
           </div>
         </div>
@@ -1256,6 +1267,11 @@ function EMPTY_INVOICE(workspaceId: string, currency: string): Invoice {
     issuer_snapshot: null, client_name: null, client_tax_id: null, client_address: null,
     payment_method: null, stripe_url: null, issued_at: null, paid_at: null, locked: 0, notes: null, created_at: Date.now(),
   };
+}
+
+/** «del 1 dic al 1 ene» o, en una factura puntual (un trabajo, sin periodo), solo su fecha. */
+function periodoDe(inv: { period_start: number; period_end: number }): string {
+  return inv.period_end > inv.period_start ? `del ${fmtDate(inv.period_start)} al ${fmtDate(inv.period_end)}` : `del ${fmtDate(inv.period_start)}`;
 }
 
 function InvoiceEditor({ invoice, workspaceId, onClose, onSaved }: { invoice: Invoice; workspaceId: string; onClose: () => void; onSaved: () => void }) {
@@ -1612,7 +1628,7 @@ function AiKeysSection({ workspaceId, currency }: { workspaceId: string; currenc
   return (
     <section className="card overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-line px-4 py-3">
-        <h2 className="flex min-w-0 items-center gap-2 text-base font-semibold"><KeyRound size={15} className="shrink-0 text-acc-soft" /> Claves de IA (Gemini)</h2>
+        <h2 className="flex min-w-0 items-center gap-2 text-base font-semibold"><KeyRound size={15} className="shrink-0 text-acc-soft" /> Claves de IA</h2>
         <Button size="sm" onClick={() => setCreating(true)}><Plus size={13} /> Nueva clave</Button>
       </div>
 
@@ -1669,7 +1685,7 @@ function AiKeysSection({ workspaceId, currency }: { workspaceId: string; currenc
         ))
       )}
       <p className="border-t border-line px-4 py-2.5 text-xs text-subtle">
-        Se utiliza en <span className="font-mono">/gw/v1beta/models/&lt;modelo&gt;:generateContent</span>; el consumo se factura con los productos de IA del catálogo.
+        Gemini en <span className="font-mono">/gw/v1beta/models/&lt;modelo&gt;:generateContent</span> y Anthropic en <span className="font-mono">/gw/anthropic/v1/messages</span>, con la misma clave. El consumo se factura según el modo de cobro de la cuenta.
       </p>
 
       <ConfirmModal
@@ -1842,7 +1858,11 @@ function BillingSettings({ detail, onSaved }: { detail: Detail; onSaved: () => v
   const initDisc = ws.discount_pct == null ? '' : String(ws.discount_pct);
   const [disc, setDisc] = useState(initDisc);
   const [notes, setNotes] = useState(ws.notes ?? '');
+  const [contactName, setContactName] = useState(ws.contact_name ?? '');
+  const [contactPhone, setContactPhone] = useState(ws.contact_phone ?? '');
   const dirty =
+    contactName !== (ws.contact_name ?? '') ||
+    contactPhone !== (ws.contact_phone ?? '') ||
     email !== (ws.billing_email ?? '') ||
     taxId !== (ws.billing_tax_id ?? '') ||
     address !== (ws.billing_address ?? '') ||
@@ -1861,6 +1881,8 @@ function BillingSettings({ detail, onSaved }: { detail: Detail; onSaved: () => v
         // Vacío = hereda el descuento del plan (null); un número lo sobreescribe.
         discountPct: disc.trim() === '' ? null : Math.max(0, Math.min(100, Number(disc) || 0)),
         notes: notes.trim() || null,
+        contactName: contactName.trim() || null,
+        contactPhone: contactPhone.trim() || null,
       }),
     onSuccess: () => { toast('Datos de facturación guardados', 'ok'); onSaved(); },
     onError: (err: Error) => toast(err.message, 'err'),
@@ -1869,6 +1891,8 @@ function BillingSettings({ detail, onSaved }: { detail: Detail; onSaved: () => v
     <section className="card p-5">
       <h2 className="mb-3 text-base font-semibold">Datos de facturación del cliente</h2>
       <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Persona de contacto"><input className="input" value={contactName} onChange={(e) => setContactName(e.target.value)} /></Field>
+        <Field label="Teléfono"><input className="input" type="tel" value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} /></Field>
         <Field label="NIF / CIF" hint="Obligatorio en factura completa"><input className="input" value={taxId} onChange={(e) => setTaxId(e.target.value)} placeholder="B12345678" /></Field>
         <Field label="Correo electrónico de facturación"><input className="input" type="email" autoComplete="email" autoCapitalize="none" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="pagos@cliente.com" /></Field>
       </div>
@@ -1899,7 +1923,8 @@ export default function WorkspacePage() {
   const navigate = useNavigate();
   const toast = useToast();
   const queryClient = useQueryClient();
-  const [tab, setTab] = useState('resumen');
+  // `?tab=` permite enlazar a una pestaña (p. ej. las facturas desde un presupuesto).
+  const [tab, setTab] = useState(() => new URLSearchParams(window.location.search).get('tab') ?? 'resumen');
   const [toDelete, setToDelete] = useState(false);
 
   const me = useQuery({ queryKey: ['me'], queryFn: () => api.get<Me>('/auth/me'), staleTime: 60_000 });
@@ -1960,9 +1985,12 @@ export default function WorkspacePage() {
 
   const tabs = [
     { key: 'resumen', label: 'Resumen y cuota' },
+    { key: 'correo', label: 'Correo' },
     { key: 'facturacion', label: 'Facturación' },
+    ...(isAdmin ? [{ key: 'presupuestos', label: 'Presupuestos' }] : []),
     { key: 'uso', label: 'Uso' },
     { key: 'usuarios', label: 'Usuarios' },
+    { key: 'actividad', label: 'Actividad' },
     { key: 'modulos', label: 'Módulos' },
   ];
 
@@ -1982,7 +2010,10 @@ export default function WorkspacePage() {
           </p>
         </div>
         {isAdmin && (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" onClick={() => navigate(`/launch?workspace=${encodeURIComponent(ws.id)}`)}>
+              <Rocket size={13} /> Ampliar servicios
+            </Button>
             {suspended ? (
               <Button size="sm" variant="secondary" onClick={() => setStatus.mutate('active')} loading={setStatus.isPending}>
                 <Play size={13} /> Reactivar
@@ -2009,11 +2040,20 @@ export default function WorkspacePage() {
       {/* La clave incluye el id: al cambiar de cuenta se remonta el contenido y
           se reinicia el estado derivado (cuota editable, módulos, borradores). */}
       <div key={`${ws.id}:${tab}`} className="tab-in">
-        {tab === 'resumen' && <ResumenTab detail={d} isAdmin={!!isAdmin} plans={plans.data?.plans ?? []} onSaved={refresh} />}
+        {tab === 'resumen' && (
+          <div className="flex flex-col gap-5">
+            <ServiciosCuenta workspaceId={ws.id} isAdmin={!!isAdmin} sinRecursos onOpenTab={setTab} />
+            <ResumenTab detail={d} isAdmin={!!isAdmin} plans={plans.data?.plans ?? []} onSaved={refresh} />
+            {isAdmin && <ServidorCuenta workspaceId={ws.id} serverId={ws.server_id} />}
+          </div>
+        )}
+        {tab === 'correo' && <CorreoTab workspaceId={ws.id} isAdmin={!!isAdmin} />}
+        {tab === 'actividad' && <ActividadTab workspaceId={ws.id} isAdmin={!!isAdmin} onOpenTab={setTab} />}
         {tab === 'uso' && <UsoTab detail={d} />}
         {tab === 'modulos' && <ModulosTab detail={d} isAdmin={!!isAdmin} modules={modules.data?.modules ?? []} onSaved={refresh} />}
         {tab === 'usuarios' && <UsuariosTab detail={d} isAdmin={!!isAdmin} onSaved={refresh} />}
         {tab === 'facturacion' && <FacturacionTab detail={d} isAdmin={!!isAdmin} onSaved={refresh} />}
+        {tab === 'presupuestos' && isAdmin && <PresupuestosCuenta workspaceId={ws.id} />}
       </div>
 
       <ConfirmModal

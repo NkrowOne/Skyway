@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Outlet, useLocation, useMatch, useNavigate } from 'react-router-dom';
 import {
   Activity,
+  ArrowUpRight,
   AlertCircle,
   AlertTriangle,
   Bell,
@@ -11,40 +12,38 @@ import {
   Building2,
   ChevronRight,
   CreditCard,
+  FileText,
   Globe,
+  Inbox,
   HardDrive,
   Landmark,
   Keyboard,
   LifeBuoy,
+  ListChecks,
   LogOut,
+  Mail,
   Menu,
+  Network,
   Rocket,
   Search,
   Settings,
   ShieldCheck,
+  Store,
+  Sparkles,
   UserRound,
   Users2,
 } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { api } from '../api';
+import { RUTA_SALTO_CORREO } from '../cuentanubimio';
 import { isEditableTarget, useMediaQuery, usePresence } from '../hooks';
 import { Alert, Me, Project, Service, SystemInfo } from '../types';
 import { CMD_K_LABEL, cx, fmtBytes, SEVERITY_TONE, timeAgo } from '../utils';
 import { ModuleLogo, moduleKind } from './ModuleIcon';
 import { Chip, Kbd, Spinner, StatusBadge } from './ui';
 import ErrorBoundary from './ErrorBoundary';
-
-/** Logo de Skyway: chip del color de marca, liso. */
-export function BrandMark({ size = 28, iconSize = 15, radius = 8 }: { size?: number; iconSize?: number; radius?: number }) {
-  return (
-    <span
-      className="flex shrink-0 items-center justify-center text-white"
-      style={{ width: size, height: size, borderRadius: radius, background: 'var(--color-acc)', boxShadow: '0 1px 2px rgb(var(--color-sombra) / 0.3)' }}
-    >
-      <Rocket size={iconSize} />
-    </span>
-  );
-}
+import { AvatarNubimio, Marca } from './Marca';
+import { usePendientes } from './pendientes/tipos';
 
 const PAGE_LABEL: Record<string, string> = {
   '/security': 'Seguridad',
@@ -59,6 +58,11 @@ const PAGE_LABEL: Record<string, string> = {
   '/plans': 'Planes',
   '/catalog': 'Catálogo',
   '/accounting': 'Contabilidad',
+  '/quotes': 'Presupuestos',
+  '/requests': 'Solicitudes',
+  '/client-area': 'Área de clientes',
+  '/launch': 'Lanzar cliente',
+  '/network': 'Red de servidores',
 };
 
 // ---------- Paleta de comandos (⌘K) ----------
@@ -184,12 +188,44 @@ function CommandPalette({ open, onClose, unread, isAdmin, isManager }: { open: b
       ...(isAdmin
         ? [
             {
+              key: 'a-pendiente',
+              group: 'Acciones rápidas' as const,
+              icon: <ListChecks size={15} className="text-subtle" />,
+              label: 'Pendiente: cobros, solicitudes y avisos por atender',
+              keywords: 'pendiente pendientes tareas cobros cobrar transferencia solicitudes avisos puesta en marcha inicio hoy',
+              to: '/',
+            },
+            {
               key: 'a-accounting',
               group: 'Acciones rápidas' as const,
               icon: <Landmark size={15} className="text-subtle" />,
               label: 'Contabilidad de la empresa',
               keywords: 'contabilidad ingresos facturacion cobros stripe impuestos iva empresa exportar',
               to: '/accounting',
+            },
+            {
+              key: 'a-launch',
+              group: 'Acciones rápidas' as const,
+              icon: <Rocket size={15} className="text-subtle" />,
+              label: 'Lanzar cliente: alta o ampliación con su presupuesto',
+              keywords: 'lanzar cliente alta nuevo ampliar servicios recursos presupuesto web correo ia hosting',
+              to: '/launch',
+            },
+            {
+              key: 'a-quotes',
+              group: 'Acciones rápidas' as const,
+              icon: <FileText size={15} className="text-subtle" />,
+              label: 'Presupuestos',
+              keywords: 'presupuestos ofertas propuestas clientes enviar aceptar cobrar',
+              to: '/quotes',
+            },
+            {
+              key: 'a-requests',
+              group: 'Acciones rápidas' as const,
+              icon: <Inbox size={15} className="text-subtle" />,
+              label: 'Solicitudes de clientes',
+              keywords: 'solicitudes peticiones formulario web contacto cambios soporte',
+              to: '/requests',
             },
             {
               key: 'a-plans',
@@ -230,6 +266,14 @@ function CommandPalette({ open, onClose, unread, isAdmin, isManager }: { open: b
               label: 'Ajustes del servidor',
               keywords: 'ajustes configuracion dominios github telegram',
               to: '/settings',
+            },
+            {
+              key: 'a-network',
+              group: 'Acciones rápidas' as const,
+              icon: <Network size={15} className="text-subtle" />,
+              label: 'Red de servidores',
+              keywords: 'red servidores nodos repartir carga mailway skyway estado',
+              to: '/network',
             },
             {
               key: 'a-orphans',
@@ -335,7 +379,7 @@ function CommandPalette({ open, onClose, unread, isAdmin, isManager }: { open: b
                       onMouseMove={() => setSel(idx)}
                       className={cx(
                         'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left max-sm:min-h-11',
-                        selected && 'bg-acc/[.14] shadow-[inset_2px_0_0_var(--color-acc)]',
+                        selected && 'bg-surface2 shadow-[inset_2px_0_0_var(--color-cursor)]',
                       )}
                     >
                       {item.icon}
@@ -403,7 +447,7 @@ function ShortcutsHelp({ open, onClose }: { open: boolean; onClose: () => void }
         onMouseDown={(e) => e.stopPropagation()}
       >
         <div className="mb-3.5 flex items-center gap-2">
-          <Keyboard size={16} className="text-acc" />
+          <Keyboard size={16} className="text-acc-soft" />
           <h2 className="text-base font-semibold">Atajos de teclado</h2>
         </div>
         <div className="flex flex-col gap-2.5 text-sm">
@@ -478,7 +522,7 @@ function AlertBell() {
         {unread > 0 && (
           <span
             key={unread}
-            className="pop-in absolute -right-px -top-px flex h-[15px] min-w-[15px] items-center justify-center rounded-full border-2 border-surface bg-err px-0.5 text-micro font-bold leading-none text-white"
+            className="pop-in absolute -right-px -top-px flex h-[15px] min-w-[15px] items-center justify-center rounded-full border-2 border-surface bg-err px-0.5 text-micro font-bold leading-none text-bg"
           >
             {unread > 9 ? '9+' : unread}
           </span>
@@ -551,6 +595,8 @@ interface MenuItem {
   icon: React.ReactNode;
   label: string;
   meta?: React.ReactNode;
+  /** Sale del panel (otro producto de la cuenta): se abre en otra pestaña. */
+  externo?: boolean;
 }
 
 /**
@@ -559,17 +605,37 @@ interface MenuItem {
  * montar todas las filas con cada cambio de ruta o de contador.
  */
 function MenuRow({ item, active, onNavigate }: { item: MenuItem; active: boolean; onNavigate: () => void }) {
+  if (item.externo) {
+    return (
+      <a
+        href={item.to}
+        target="_blank"
+        rel="noopener"
+        role="menuitem"
+        onClick={onNavigate}
+        className="relative flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm text-sub hover:bg-surface2 hover:text-txt max-sm:min-h-11"
+      >
+        <span className="text-subtle">{item.icon}</span>
+        <span className="flex-1 truncate">{item.label}</span>
+        <span className="sr-only">(se abre en otra pestaña)</span>
+        <ArrowUpRight size={14} aria-hidden className="text-subtle" />
+      </a>
+    );
+  }
   return (
     <Link
       to={item.to}
       role="menuitem"
       onClick={onNavigate}
       className={cx(
-        'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm max-sm:min-h-11',
-        active ? 'bg-acc/[.14] text-txt shadow-[inset_2px_0_0_var(--color-acc)]' : 'text-sub hover:bg-surface2 hover:text-txt',
+        'relative flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm max-sm:min-h-11',
+        active ? 'bg-surface2 font-medium text-txt' : 'text-sub hover:bg-surface2 hover:text-txt',
       )}
+      aria-current={active ? 'page' : undefined}
     >
-      <span className={active ? 'text-acc-soft' : 'text-subtle'}>{item.icon}</span>
+      {/* «Aquí estás»: el guion del logo, recto y sin radio, en el cian de marca. */}
+      {active && <span aria-hidden className="absolute bottom-1 left-2.5 h-0.5 w-3 bg-cursor" />}
+      <span className={active ? 'text-txt' : 'text-subtle'}>{item.icon}</span>
       <span className="flex-1 truncate">{item.label}</span>
       {item.meta}
     </Link>
@@ -600,6 +666,35 @@ function MainMenu({
   const menu = usePresence(open, 160);
   const ref = useRef<HTMLDivElement>(null);
   const location = useLocation();
+  // Solicitudes nuevas (formulario de la web y Área de clientes): contador en
+  // el menú y un punto en su botón para que se vean sin abrirlo.
+  // Cuenta Nubimio: «Correo» solo se ofrece si esta persona tiene adónde ir.
+  const cuenta = useQuery({
+    queryKey: ['cuenta'],
+    queryFn: () => api.get<{ correo: boolean }>('/cuenta'),
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+  const solicitudes = useQuery({
+    queryKey: ['requests-new'],
+    queryFn: () => api.get<{ counts: { new: number } }>('/requests?status=new'),
+    enabled: isAdmin,
+    refetchInterval: 60_000,
+    staleTime: 30_000,
+    retry: false,
+  });
+  const nuevas = solicitudes.data?.counts?.new ?? 0;
+  // «Pendiente»: lo urgente y lo que requiere atención (la puesta en marcha no
+  // cuenta: no es trabajo de hoy). Misma consulta que la página de inicio.
+  const pendientes = usePendientes(isAdmin);
+  const urgentes = pendientes.data?.totales.urgente ?? 0;
+  const porAtender = urgentes + (pendientes.data?.totales.atencion ?? 0);
+  const avisoMenu =
+    porAtender > 0
+      ? `${porAtender} ${porAtender === 1 ? 'asunto pendiente' : 'asuntos pendientes'}`
+      : nuevas > 0
+        ? `${nuevas} solicitud${nuevas === 1 ? '' : 'es'} nueva${nuevas === 1 ? '' : 's'}`
+        : null;
 
   useEffect(() => {
     if (!open) return;
@@ -617,12 +712,30 @@ function MainMenu({
     };
   }, [open]);
 
-  const groups: { label: string; items: MenuItem[] }[] = [
+  const groups: { label: string; items: MenuItem[] }[] = [];
+  if (isAdmin)
+    groups.push({
+      label: 'Inicio',
+      items: [
+        {
+          to: '/',
+          icon: <ListChecks size={16} />,
+          label: 'Pendiente',
+          meta:
+            porAtender > 0 ? (
+              <Chip size="sm" tone={urgentes > 0 ? 'err' : 'warn'}>{porAtender > 99 ? '99+' : porAtender}</Chip>
+            ) : undefined,
+        },
+      ],
+    });
+  groups.push(
     {
       label: 'Plataforma',
       items: [
         { to: '/monitor', icon: <Activity size={16} />, label: 'Monitor' },
         { to: '/sites', icon: <Globe size={16} />, label: 'Sitios web' },
+        // La misma cuenta abre el correo (Mailway), sin otra contraseña.
+        ...(cuenta.data?.correo ? [{ to: RUTA_SALTO_CORREO, icon: <Mail size={16} />, label: 'Correo', externo: true }] : []),
         {
           to: '/alerts',
           icon: <BellRing size={16} />,
@@ -635,15 +748,28 @@ function MainMenu({
         { to: '/help', icon: <LifeBuoy size={16} />, label: 'Ayuda' },
       ],
     },
-  ];
+  );
 
   const negocio: MenuItem[] = [];
   if (isManager) negocio.push({ to: '/workspaces', icon: <Building2 size={16} />, label: 'Cuentas y clientes' });
   if (isAdmin)
     negocio.push(
+      { to: '/launch', icon: <Rocket size={16} />, label: 'Lanzar cliente' },
+      {
+        to: '/requests',
+        icon: <Inbox size={16} />,
+        label: 'Solicitudes',
+        meta:
+          nuevas > 0 ? (
+            <Chip size="sm" tone="info">{nuevas > 9 ? '9+' : nuevas}</Chip>
+          ) : undefined,
+      },
+      { to: '/quotes', icon: <FileText size={16} />, label: 'Presupuestos' },
+      { to: '/client-area', icon: <Store size={16} />, label: 'Área de clientes' },
       { to: '/catalog', icon: <Boxes size={16} />, label: 'Catálogo' },
       { to: '/plans', icon: <CreditCard size={16} />, label: 'Planes' },
       { to: '/accounting', icon: <Landmark size={16} />, label: 'Contabilidad' },
+      { to: '/ai-usage', icon: <Sparkles size={16} />, label: 'Consumo de IA' },
     );
   if (negocio.length) groups.push({ label: 'Negocio', items: negocio });
 
@@ -653,6 +779,7 @@ function MainMenu({
       items: [
         { to: '/users', icon: <Users2 size={16} />, label: 'Usuarios' },
         { to: '/security', icon: <ShieldCheck size={16} />, label: 'Seguridad' },
+        { to: '/network', icon: <Network size={16} />, label: 'Red' },
         { to: '/settings', icon: <Settings size={16} />, label: 'Ajustes' },
       ],
     });
@@ -667,13 +794,15 @@ function MainMenu({
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="press rounded-lg p-2 leading-none text-sub hover:bg-surface2 hover:text-txt max-sm:p-2.5"
-        title="Menú"
-        aria-label="Menú principal"
+        className="press relative rounded-lg p-2 leading-none text-sub hover:bg-surface2 hover:text-txt max-sm:p-2.5"
+        title={avisoMenu ? `Menú: ${avisoMenu}` : 'Menú'}
+        aria-label={avisoMenu ? `Menú principal, ${avisoMenu}` : 'Menú principal'}
         aria-haspopup="menu"
         aria-expanded={open}
       >
         <Menu size={16} />
+        {/* Rojo solo con algo urgente; lo demás, el punto discreto de siempre. */}
+        {avisoMenu && <span aria-hidden className={cx('absolute right-1 top-1 h-2 w-2 rounded-full border border-surface', urgentes > 0 ? 'bg-err' : 'bg-acc-soft')} />}
       </button>
       {menu.mounted && (
         <div
@@ -686,7 +815,7 @@ function MainMenu({
         >
           {user && (
             <div className="flex items-center gap-2.5 border-b border-line px-3.5 py-3">
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-acc/[.15] text-acc-soft">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-surface3 text-txt">
                 <UserRound size={15} />
               </span>
               <span className="min-w-0 flex-1">
@@ -779,7 +908,10 @@ export default function Layout() {
     enabled: false,
   });
 
-  const pageLabel = PAGE_LABEL[location.pathname] ?? (projectId ? projectData.data?.project.name ?? '…' : null);
+  const pageLabel =
+    PAGE_LABEL[location.pathname] ??
+    (location.pathname.startsWith('/quotes/') ? PAGE_LABEL['/quotes'] : null) ??
+    (projectId ? projectData.data?.project.name ?? '…' : null);
   const clientPill = projectId ? projectData.data?.project.client : null;
   const isHome = location.pathname === '/';
 
@@ -851,9 +983,11 @@ export default function Layout() {
         )}
       >
         <div className="flex min-w-0 items-center gap-2.5">
-          <Link to="/" className="-mx-1.5 -my-1 flex min-h-10 shrink-0 items-center gap-2 px-1.5 py-1 text-sm font-semibold text-txt">
-            <BrandMark />
-            <span className={cx(!isHome && 'hidden md:inline')}>Skyway</span>
+          {/* Firma «nubimio_ Skyway». Dentro de una página, en el móvil estrecho
+              solo cabe el avatar: la ruta (la miga) es lo que hay que leer. */}
+          <Link to="/" aria-label="Inicio de Nubimio Skyway" className="-mx-1.5 -my-1 flex min-h-10 shrink-0 items-center rounded-lg px-1.5 py-1 text-txt">
+            <Marca alto={19} className={cx(!isHome && 'hidden md:inline-block')} />
+            {!isHome && <AvatarNubimio size={28} className="md:hidden" />}
           </Link>
           {pageLabel && (
             <>
@@ -884,7 +1018,7 @@ export default function Layout() {
             <button
               type="button"
               onClick={() => setCmdOpen(true)}
-              className="mr-1 flex items-center gap-2 rounded-lg border border-line bg-bg px-2.5 py-1.5 text-xs text-subtle transition-colors duration-150 hover:border-line2 max-sm:h-10 max-sm:w-10 max-sm:justify-center max-sm:px-0"
+              className="mr-1 flex items-center gap-2 rounded-lg border border-line bg-bg px-2.5 py-1.5 text-xs text-subtle transition-colors duration-150 hover:border-line2 max-sm:h-10 max-sm:w-10 max-sm:justify-center max-sm:border-transparent max-sm:bg-transparent max-sm:px-0 max-sm:text-sub"
               title={`Buscar (${CMD_K_LABEL})`}
               aria-label="Buscar"
             >

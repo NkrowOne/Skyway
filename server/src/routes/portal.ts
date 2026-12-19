@@ -1,0 +1,692 @@
+/**
+ * API del portal (`/api/portal/*`): la que consume la web pública (el Área de
+ * clientes) servidor a servidor con una clave `skp_`. Ver `portalauth.ts` para
+ * el modelo de seguridad y `docs/AREA-CLIENTES.md` para el contrato.
+ *
+ * Reglas que cumple cada ruta:
+ * - Nada de borradores de factura, presupuestos en borrador o cancelados,
+ *   notas internas ni secretos. Un id de otra cuenta responde 404, como si no
+ *   existiera (en facturas y presupuestos).
+ * - El resumen no llama a Docker: usa el estado guardado. Mailway se consulta
+ *   con plazo de 6 s y caché de 60 s, y si falla el resumen sigue respondiendo.
+ * - Errores siempre `{ error, code }` (y `errors` en las validaciones).
+ */
+import { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { ZodError, z } from 'zod';
+import { getBillingProfile } from '../company';
+import {
+  getInvoice,
+  getPlan,
+  getProduct,
+  latestDeploymentsByService,
+  listInvoices,
+  listServicesForProjects,
+  listSubscriptions,
+  listWorkspaceAlerts,
+  listWorkspaceProjects,
+  listAlerts,
+  markInvoiceTransferNotified,
+  updateWorkspace,
+  getWorkspace,
+} from '../db';
+import { brandName, esAvisoInterno, getPortalSettings, notifyAdmin, supportEmail } from '../brandmail';
+import {
+  MailwayError,
+  PORTAL_MAILWAY_TIMEOUT_MS,
+  createClientSso,
+  getClientByRefWithin,
+  mailwayConfigured,
+  workspaceExternalRef,
+} from '../mailway';
+import { portalLoginAvailable, requestPortalAccess, verifyPortalAccess } from '../portalaccess';
+import { getAnthropicApiKey, getGeminiApiKey } from '../aigateway';
+import { CuentaCorreoError, clienteLocalComprobado, olvidarCorreoCuenta, vistaCorreoCuenta } from '../cuentacorreo';
+import { portalAiSummary } from '../portalai';
+import { countPendingProvisionJobs } from '../provision';
+import { effectiveQuota, workspaceAllocation, workspacePlan } from '../quota';
+import { portalAudit, portalAuth, portalClient, portalError, portalOwner, requirePortalOwner } from '../portalauth';
+import { portalRequestSummaries, createRequest } from '../requests';
+import {
+  QuoteActor,
+  QuoteError,
+  acceptQuote,
+  commentQuote,
+  getPortalQuoteForWorkspace,
+  getQuoteByPublicToken,
+  markQuoteViewed,
+  notifyQuoteTransfer,
+  portalQuoteSummaries,
+  portalQuoteView,
+  quotePdf,
+  rejectQuote,
+} from '../quotes';
+import { createSkywaySsoTicket, skywayPublicUrl } from '../sso';
+import { invoiceFilename, invoicePdf } from './billing';
+import { InvoiceLine, InvoiceRow, ServiceRow, WorkspaceRow } from '../types';
+import { safeParse } from '../util';
+
+const DAY_MS = 86_400_000;
+const CACHE_MS = 60_000;
+const CACHE_MAX = 1000;
+
+// ---------- utilidades de respuesta ----------
+
+/** Errores de validación por campo, como los espera la web (`errors: Record<campo, mensaje>`). */
+function validationErrors(err: ZodError): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const issue of err.issues) {
+    const campo = issue.path.join('.') || '_';
+    if (!out[campo]) out[campo] = issue.message;
+  }
+  return out;
+}
+
+/** Valida un cuerpo; si no vale responde `400 validation` y devuelve null. */
+function parseBody<T extends z.ZodTypeAny>(schema: T, body: unknown, reply: FastifyReply): z.infer<T> | null {
+  const r = schema.safeParse(body ?? {});
+  if (r.success) return r.data;
+  portalError(reply, 400, 'validation', 'Revisa los datos del formulario.', { errors: validationErrors(r.error) });
+  return null;
+}
+
+function sendQuoteError(reply: FastifyReply, err: QuoteError): FastifyReply {
+  return portalError(reply, err.status, err.code, err.message, err.errors ? { errors: err.errors } : {});
+}
+
+function sendPdf(reply: FastifyReply, filename: string, pdf: Buffer): FastifyReply {
+  reply.header('Content-Disposition', `attachment; filename="${filename.replace(/[^A-Za-z0-9._-]/g, '-')}"`);
+  reply.type('application/pdf');
+  return reply.send(pdf);
+}
+
+// ---------- cuenta ----------
+
+type ConContacto = WorkspaceRow & { contact_name?: string | null; contact_phone?: string | null };
+
+function portalAccount(ws: WorkspaceRow) {
+  const w = ws as ConContacto;
+  return {
+    id: ws.id,
+    name: ws.name,
+    status: ws.status,
+    billingEmail: ws.billing_email ?? '',
+    taxId: ws.billing_tax_id ?? '',
+    address: ws.billing_address ?? '',
+    country: ws.billing_country || 'ES',
+    contactName: w.contact_name ?? '',
+    contactPhone: w.contact_phone ?? '',
+    planName: ws.plan_id ? (getPlan(ws.plan_id)?.name ?? null) : null,
+    since: ws.created_at,
+  };
+}
+
+/**
+ * El plan de la cuenta para su dueño: lo que incluye (la cuota efectiva, con
+ * las ampliaciones ya activadas) y lo que tiene asignado hoy. Es lo que ha
+ * contratado: sin costes ni nada interno.
+ */
+function portalPlan(ws: WorkspaceRow) {
+  const quota = effectiveQuota(ws, workspacePlan(ws));
+  const alloc = workspaceAllocation(ws.id);
+  return {
+    name: ws.plan_id ? (getPlan(ws.plan_id)?.name ?? null) : null,
+    quota: {
+      cpuCores: quota.cpuCores,
+      memoryMb: quota.memoryMb,
+      diskMb: quota.diskMb,
+      maxProjects: quota.maxProjects,
+      maxServices: quota.maxServices,
+      maxMembers: quota.maxMembers,
+    },
+    usage: {
+      projects: alloc.projects,
+      services: alloc.services,
+      members: alloc.members,
+      cpuCores: alloc.cpuCores,
+      memoryMb: alloc.memoryMb,
+      diskMb: alloc.diskMb,
+    },
+  };
+}
+
+// ---------- facturas ----------
+
+/** Solo lo expedido: emitidas, cobradas o anuladas. Un borrador no existe para el cliente. */
+function visibleInvoice(inv: InvoiceRow | undefined, workspaceId: string): inv is InvoiceRow {
+  return !!inv && inv.workspace_id === workspaceId && inv.status !== 'draft';
+}
+
+function invoiceDueAt(inv: InvoiceRow, termsDays: number): number | null {
+  if (inv.due_at != null) return inv.due_at;
+  if (inv.status !== 'issued') return null;
+  return (inv.issued_at ?? inv.created_at) + termsDays * DAY_MS;
+}
+
+function invoiceConcept(inv: InvoiceRow): string {
+  const lineas = safeParse<InvoiceLine[]>(inv.lines, []).filter((l) => l && l.kind !== 'discount' && typeof l.label === 'string');
+  if (lineas.length === 0) return inv.plan_name ?? 'Factura';
+  const primera = lineas[0].label.trim();
+  const texto = lineas.length > 1 ? `${primera} y ${lineas.length - 1} más` : primera;
+  return texto.length > 160 ? `${texto.slice(0, 159)}…` : texto;
+}
+
+function portalInvoice(inv: InvoiceRow, termsDays: number, ahora: number) {
+  const dueAt = invoiceDueAt(inv, termsDays);
+  return {
+    id: inv.id,
+    number: inv.number ?? '',
+    type: inv.invoice_type,
+    status: inv.status as 'issued' | 'paid' | 'void',
+    issuedAt: inv.issued_at ?? inv.created_at,
+    dueAt,
+    paidAt: inv.paid_at,
+    overdue: inv.status === 'issued' && inv.total_cents > 0 && dueAt != null && dueAt < ahora,
+    totalCents: inv.total_cents,
+    currency: inv.currency,
+    concept: invoiceConcept(inv),
+    stripeUrl: inv.status === 'issued' ? inv.stripe_url : null,
+    transferNotifiedAt: inv.transfer_notified_at ?? null,
+  };
+}
+
+// ---------- servicios (sin Docker: estado guardado) ----------
+
+function serviceKind(s: ServiceRow): 'web' | 'app' | 'database' {
+  if (s.type === 'database') return 'database';
+  const cfg = s.config as { staticSite?: unknown; builder?: string; domains?: string[] };
+  if (cfg.staticSite || cfg.builder === 'static' || (cfg.domains ?? []).length > 0) return 'web';
+  return 'app';
+}
+
+function portalServices(workspaceId: string) {
+  const projects = listWorkspaceProjects(workspaceId);
+  const byProject = listServicesForProjects(projects.map((p) => p.id));
+  const all = [...byProject.values()].flat();
+  const latest = latestDeploymentsByService(all.map((s) => s.id));
+  return projects.map((p) => ({
+    id: p.id,
+    name: p.name,
+    services: (byProject.get(p.id) ?? []).map((s) => {
+      const d = latest.get(s.id);
+      let status: 'running' | 'stopped' | 'failed' | 'deploying' | 'unknown' = 'unknown';
+      if (s.stopped_at) status = 'stopped';
+      else if (d?.status === 'success') status = 'running';
+      else if (d?.status === 'failed') status = 'failed';
+      else if (d && ['queued', 'building', 'deploying'].includes(d.status)) status = 'deploying';
+      return { id: s.id, name: s.name, kind: serviceKind(s), status, domains: [...((s.config as { domains?: string[] }).domains ?? [])] };
+    }),
+  }));
+}
+
+// ---------- correo (Mailway, con plazo y caché) ----------
+
+const clientCache = new Map<string, { at: number; clientId: string | null }>();
+
+function cachePut<V>(map: Map<string, V>, key: string, value: V): void {
+  map.delete(key);
+  map.set(key, value);
+  while (map.size > CACHE_MAX) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
+/** Para las pruebas: olvida lo cacheado de Mailway. */
+export function resetPortalMailCache(): void {
+  clientCache.clear();
+  olvidarCorreoCuenta();
+}
+
+/**
+ * Cliente de Mailway de la cuenta: el que lleva su referencia en Mailway (la
+ * fuente de verdad) y, si no hay, el del vínculo local de sus proyectos solo
+ * si Mailway confirma que es de esta cuenta (`clienteLocalComprobado`): un
+ * proyecto movido de cuenta conserva el vínculo de la anterior. Si Mailway no
+ * responde, no hay cliente (ni enlace ni acceso directo al correo).
+ */
+export async function mailClientFor(workspaceId: string): Promise<string | null> {
+  if (!mailwayConfigured()) return null;
+  const hit = clientCache.get(workspaceId);
+  if (hit && Date.now() - hit.at < CACHE_MS) return hit.clientId;
+  let clientId: string | null;
+  try {
+    const client = await getClientByRefWithin(workspaceExternalRef(workspaceId), PORTAL_MAILWAY_TIMEOUT_MS);
+    clientId = client?.id ?? (await clienteLocalComprobado(workspaceId));
+  } catch {
+    try {
+      clientId = await clienteLocalComprobado(workspaceId);
+    } catch {
+      clientId = null;
+    }
+  }
+  cachePut(clientCache, workspaceId, { at: Date.now(), clientId });
+  return clientId;
+}
+
+// ---------- esquemas ----------
+
+// Los límites de `meta` (claves, longitudes, listas) los aplica `createRequest`,
+// que responde `400 validation` con el campo concreto.
+const metaSchema = z.record(z.string(), z.unknown());
+
+const requestSchema = z.object({
+  externalId: z.string().trim().min(8, 'El identificador debe tener entre 8 y 80 caracteres.').max(80, 'El identificador debe tener entre 8 y 80 caracteres.'),
+  kind: z.enum(['quote', 'change', 'support', 'other']),
+  name: z.string().trim().min(1, 'Indica tu nombre.').max(120),
+  company: z.string().trim().max(160).optional(),
+  email: z.string().trim().email('El correo electrónico no es válido.').max(200),
+  phone: z.string().trim().max(40).optional(),
+  subject: z.string().trim().max(200).optional(),
+  message: z.string().trim().min(1, 'Escribe el mensaje.').max(5000),
+  meta: metaSchema.optional(),
+  workspaceId: z.string().max(80).optional(),
+  userId: z.string().max(80).optional(),
+});
+
+const profileSchema = z
+  .object({
+    billingEmail: z.union([z.literal(''), z.string().trim().email('El correo electrónico no es válido.').max(200)]).optional(),
+    taxId: z.string().trim().max(40).optional(),
+    address: z.string().trim().max(300).optional(),
+    country: z
+      .string()
+      .trim()
+      .regex(/^[A-Za-z]{2}$/, 'El país debe ser un código de dos letras.')
+      .transform((c) => c.toUpperCase())
+      .optional(),
+    contactName: z.string().trim().max(120).optional(),
+    contactPhone: z.string().trim().max(40).optional(),
+  })
+  .strict();
+
+const acceptSchema = z.object({
+  version: z.number().int().min(1),
+  name: z.string().trim().min(2, 'Indica el nombre de quien acepta.').max(120),
+  taxId: z.string().trim().min(1, 'Indica el NIF o CIF.').max(40),
+  companyName: z.string().trim().max(160).optional(),
+  address: z.string().trim().min(1, 'Indica el domicilio fiscal.').max(300),
+  country: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z]{2}$/, 'El país debe ser un código de dos letras.')
+    .transform((c) => c.toUpperCase())
+    .optional(),
+  acceptTerms: z.literal(true, { errorMap: () => ({ message: 'Es necesario aceptar las condiciones.' }) }),
+});
+
+const rejectSchema = z.object({ reason: z.string().trim().max(2000).optional() });
+const commentSchema = z.object({
+  message: z.string().trim().min(10, 'El mensaje debe tener al menos 10 caracteres.').max(2000, 'El mensaje no puede superar los 2000 caracteres.'),
+});
+const accessRequestSchema = z.object({ email: z.string().trim().email('El correo electrónico no es válido.').max(200) });
+const accessVerifySchema = z.object({ token: z.string().min(1).max(200) });
+const ssoSchema = z.object({ target: z.enum(['skyway', 'mailway']) });
+
+// ---------- presupuestos ----------
+
+type QuoteRowT = NonNullable<ReturnType<typeof getQuoteByPublicToken>>;
+
+/** Presupuesto del enlace público, o null si no existe o el cliente no debe verlo. */
+function quoteByToken(token: string): QuoteRowT | null {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
+  const q = getQuoteByPublicToken(token);
+  if (!q || q.status === 'draft' || q.status === 'cancelled') return null;
+  return q;
+}
+
+function quoteNotFound(reply: FastifyReply): FastifyReply {
+  return portalError(reply, 404, 'quote_not_found', 'El presupuesto no existe o ya no está disponible.');
+}
+
+function actorFor(req: FastifyRequest, via: 'client_link' | 'client_portal'): QuoteActor {
+  const { ip, ua } = portalClient(req);
+  return { via, ip, ua, userId: req.portalUser?.id ?? null };
+}
+
+/**
+ * Acciones comunes de un presupuesto (por enlace o desde la cuenta). `load`
+ * devuelve el presupuesto o null (404), y `via` dice de dónde vino.
+ */
+function quoteActionRoutes(
+  app: FastifyInstance,
+  base: string,
+  via: 'client_link' | 'client_portal',
+  load: (req: FastifyRequest) => QuoteRowT | null,
+): void {
+  app.get(base, async (req, reply) => {
+    const q = load(req);
+    if (!q) return quoteNotFound(reply);
+    markQuoteViewed(q);
+    return { quote: portalQuoteView(q) };
+  });
+
+  app.get(`${base}/pdf`, async (req, reply) => {
+    const q = load(req);
+    if (!q) return quoteNotFound(reply);
+    const view = portalQuoteView(q);
+    return sendPdf(reply, `presupuesto-${view.number}.pdf`, await quotePdf(q));
+  });
+
+  app.post(`${base}/accept`, async (req, reply) => {
+    const q = load(req);
+    if (!q) return quoteNotFound(reply);
+    const body = parseBody(acceptSchema, req.body, reply);
+    if (!body) return reply;
+    const result = acceptQuote(q, body, actorFor(req, via));
+    const view = portalQuoteView(result.quote);
+    portalAudit(req, 'portal_quote_accepted', { type: 'quote', id: view.id, detail: `${view.number} v${body.version} · ${body.name}` });
+    return { quote: view, account: result.account };
+  });
+
+  app.post(`${base}/reject`, async (req, reply) => {
+    const q = load(req);
+    if (!q) return quoteNotFound(reply);
+    const body = parseBody(rejectSchema, req.body, reply);
+    if (!body) return reply;
+    const view = portalQuoteView(rejectQuote(q, body.reason || undefined, actorFor(req, via)));
+    portalAudit(req, 'portal_quote_rejected', { type: 'quote', id: view.id, detail: view.number });
+    return { quote: view };
+  });
+
+  app.post(`${base}/comment`, async (req, reply) => {
+    const q = load(req);
+    if (!q) return quoteNotFound(reply);
+    const body = parseBody(commentSchema, req.body, reply);
+    if (!body) return reply;
+    const view = portalQuoteView(commentQuote(q, body.message, actorFor(req, via)));
+    portalAudit(req, 'portal_quote_comment', { type: 'quote', id: view.id, detail: view.number });
+    return { quote: view };
+  });
+
+  app.post(`${base}/transfer-notice`, async (req, reply) => {
+    const q = load(req);
+    if (!q) return quoteNotFound(reply);
+    const r = notifyQuoteTransfer(q, actorFor(req, via));
+    portalAudit(req, 'portal_quote_transfer_notice', { type: 'quote', id: portalQuoteView(q).id });
+    return { ok: true, transferNotifiedAt: r.transferNotifiedAt };
+  });
+}
+
+// ---------- rutas ----------
+
+export async function portalRoutes(app: FastifyInstance): Promise<void> {
+  // Encapsulado: el gancho y el manejador de errores solo valen para /api/portal/*.
+  app.addHook('onRequest', portalAuth);
+
+  app.setErrorHandler((err: FastifyError, req, reply) => {
+    if (err instanceof QuoteError) return sendQuoteError(reply, err);
+    if (err instanceof ZodError) {
+      return portalError(reply, 400, 'validation', 'Revisa los datos del formulario.', { errors: validationErrors(err) });
+    }
+    const status = typeof err.statusCode === 'number' && err.statusCode >= 400 ? err.statusCode : 500;
+    if (status < 500) {
+      // JSON mal formado, cuerpo demasiado grande, tipo de contenido no admitido…
+      return portalError(reply, status, status === 413 ? 'payload_too_large' : 'validation', 'La petición no es válida.');
+    }
+    req.log.error(err);
+    return portalError(reply, 500, 'internal', 'Se ha producido un error interno. Vuelve a intentarlo más tarde.');
+  });
+
+  // 3.1 Estado
+  app.get('/api/portal/ping', async () => {
+    const settings = getPortalSettings();
+    return {
+      ok: true,
+      brand: brandName(),
+      features: {
+        login: portalLoginAvailable(),
+        sso: settings.ssoEnabled,
+        mail: mailwayConfigured(),
+        ai: !!getGeminiApiKey() || !!getAnthropicApiKey(),
+        selfService: settings.selfService,
+      },
+    };
+  });
+
+  // 3.2 Solicitudes (formulario de la web y Área de clientes)
+  app.post('/api/portal/requests', async (req, reply) => {
+    const body = parseBody(requestSchema, req.body, reply);
+    if (!body) return reply;
+    let userEmail: string | null = null;
+    let workspaceId: string | null = null;
+    if (body.workspaceId || body.userId) {
+      // Desde el Área de clientes: la pertenencia se comprueba igual que en /accounts/:ws.
+      const owner = portalOwner(body.userId ?? '', body.workspaceId ?? '');
+      if (!owner) return portalError(reply, 403, 'forbidden', 'No tienes acceso a esta cuenta.');
+      userEmail = owner.user.email;
+      workspaceId = owner.workspace.id;
+    }
+    const r = createRequest({
+      externalId: body.externalId,
+      kind: body.kind,
+      source: workspaceId ? 'portal' : 'web_form',
+      name: body.name,
+      company: body.company,
+      email: body.email,
+      phone: body.phone,
+      subject: body.subject,
+      message: body.message,
+      meta: body.meta as Record<string, string | string[]> | undefined,
+      workspaceId,
+      userEmail,
+    });
+    if (r.created) {
+      const owner = workspaceId ? portalOwner(body.userId ?? '', workspaceId) : null;
+      portalAudit(req, 'portal_request_created', { type: 'request', id: r.id, detail: body.kind }, owner?.user ?? null);
+    }
+    return { id: r.id, created: r.created };
+  });
+
+  // 3.3 Acceso por enlace de correo
+  app.post('/api/portal/access/request', async (req, reply) => {
+    const body = parseBody(accessRequestSchema, req.body, reply);
+    if (!body) return reply;
+    const r = requestPortalAccess(body.email, req.portalKey!.id);
+    if (!r.ok) return portalError(reply, r.status, r.code, r.error);
+    // Misma respuesta exista o no el correo (sin enumeración).
+    return reply.code(202).send({ ok: true });
+  });
+
+  app.post('/api/portal/access/verify', async (req, reply) => {
+    const parsed = accessVerifySchema.safeParse(req.body ?? {});
+    const found = parsed.success ? verifyPortalAccess(parsed.data.token) : null;
+    if (!found) {
+      portalAudit(req, 'portal_access_failed');
+      return portalError(reply, 401, 'invalid_token', 'El enlace de acceso no es válido o ha caducado. Solicita uno nuevo.');
+    }
+    portalAudit(req, 'portal_access', { type: 'user', id: found.user.id }, found.user);
+    return {
+      user: { id: found.user.id, email: found.user.email, role: found.user.role },
+      workspace: { id: found.workspace.id, name: found.workspace.name },
+    };
+  });
+
+  // 3.5 Presupuesto por enlace público
+  quoteActionRoutes(app, '/api/portal/quotes/by-token/:token', 'client_link', (req) =>
+    quoteByToken((req.params as { token: string }).token),
+  );
+
+  // 3.4 La cuenta del cliente: siempre con X-Portal-User propietario de :ws.
+  await app.register(async (cuenta) => {
+    cuenta.addHook('preHandler', requirePortalOwner);
+
+    cuenta.get('/api/portal/accounts/:ws/overview', async (req) => {
+      const ws = req.portalWorkspace!;
+      const user = req.portalUser!;
+      const settings = getPortalSettings();
+      const profile = getBillingProfile();
+      const termsDays = Number.isFinite(profile.paymentTermsDays) ? profile.paymentTermsDays : 30;
+      const ahora = Date.now();
+      const invoices = listInvoices(ws.id)
+        .filter((i) => visibleInvoice(i, ws.id))
+        .sort((a, b) => (b.issued_at ?? b.created_at) - (a.issued_at ?? a.created_at))
+        .slice(0, 100)
+        .map((i) => portalInvoice(i, termsDays, ahora));
+      const pendientes = invoices.filter((i) => i.status === 'issued');
+      const subscriptions = listSubscriptions(ws.id)
+        .filter((s) => s.status !== 'cancelled')
+        .map((s) => {
+          const p = getProduct(s.product_id);
+          return {
+            id: s.id,
+            name: p?.name ?? 'Suscripción',
+            qty: s.qty,
+            unitCents: s.unit_cents ?? p?.price_cents ?? 0,
+            interval: s.interval,
+            status: s.status,
+          };
+        });
+      const projectIds = listWorkspaceProjects(ws.id).map((p) => p.id);
+      const alerts = [...listWorkspaceAlerts(ws.id), ...(projectIds.length ? listAlerts({ openOnly: true, projectIds, limit: 50 }) : [])]
+        .filter((a) => !esAvisoInterno(a.type))
+        .sort((a, b) => b.ts - a.ts)
+        .slice(0, 20)
+        .map((a) => ({ id: a.id, severity: a.severity, title: a.title, message: a.message, ts: a.ts }));
+      // Mailway con plazo y caché; si falla, el resumen sigue sin el salto al correo.
+      let mailClient: string | null = null;
+      try {
+        mailClient = await mailClientFor(ws.id);
+      } catch {
+        mailClient = null;
+      }
+      return {
+        account: portalAccount(ws),
+        user: { id: user.id, email: user.email },
+        brand: { name: brandName(), supportEmail: supportEmail() },
+        balance: {
+          dueCents: pendientes.reduce((s, i) => s + Math.max(0, i.totalCents), 0),
+          overdueCents: pendientes.filter((i) => i.overdue).reduce((s, i) => s + i.totalCents, 0),
+          currency: profile.currency || 'EUR',
+        },
+        payment: {
+          iban: profile.iban,
+          bic: profile.bic,
+          bankName: profile.bankName,
+          holder: (profile as { accountHolder?: string }).accountHolder || profile.companyName,
+          termsDays,
+        },
+        quotes: portalQuoteSummaries(ws.id).slice(0, 50),
+        invoices,
+        subscriptions,
+        services: portalServices(ws.id),
+        // Lo contratado aunque todavía no haya nada publicado: el plan con lo que
+        // incluye y lo que se usa, si hay correo y lo que se está activando.
+        plan: portalPlan(ws),
+        mail: { enabled: !!mailClient },
+        pendingJobs: countPendingProvisionJobs(ws.id),
+        ai: portalAiSummary(ws.id),
+        requests: portalRequestSummaries(ws.id).slice(0, 20),
+        alerts,
+        links: {
+          skyway: settings.ssoEnabled && !!skywayPublicUrl(),
+          mail: settings.ssoEnabled && !!mailClient,
+        },
+      };
+    });
+
+    cuenta.get('/api/portal/accounts/:ws/mail', async (req, reply) => {
+      try {
+        // Correo a nivel de cuenta (`cuentacorreo.ts`): ids, alias y si el cliente puede gestionarlo.
+        return await vistaCorreoCuenta(req.portalWorkspace!.id, { canManage: getPortalSettings().selfService.mail });
+      } catch (err) {
+        if (err instanceof CuentaCorreoError && err.status !== 502) return portalError(reply, err.status, err.code, err.message);
+        req.log.warn({ err: err instanceof Error ? err.message : String(err) }, 'Área de clientes: Mailway no responde');
+        return portalError(reply, 502, 'mail_unavailable', 'No se ha podido consultar el correo en este momento. Vuelve a intentarlo más tarde.');
+      }
+    });
+
+    cuenta.patch('/api/portal/accounts/:ws/profile', async (req, reply) => {
+      const body = parseBody(profileSchema, req.body, reply);
+      if (!body) return reply;
+      const ws = req.portalWorkspace!;
+      const fields: Record<string, unknown> = {};
+      if (body.billingEmail !== undefined) fields.billing_email = body.billingEmail || null;
+      if (body.taxId !== undefined) fields.billing_tax_id = body.taxId || null;
+      if (body.address !== undefined) fields.billing_address = body.address || null;
+      if (body.country !== undefined) fields.billing_country = body.country;
+      if (body.contactName !== undefined) fields.contact_name = body.contactName || null;
+      if (body.contactPhone !== undefined) fields.contact_phone = body.contactPhone || null;
+      // Las facturas emitidas no cambian: congelaron los datos del destinatario al emitirse.
+      updateWorkspace(ws.id, fields);
+      portalAudit(req, 'portal_profile_updated', { type: 'workspace', id: ws.id, detail: Object.keys(body).join(', ') });
+      return { account: portalAccount(getWorkspace(ws.id)!) };
+    });
+
+    cuenta.get('/api/portal/accounts/:ws/invoices/:id/pdf', async (req, reply) => {
+      const { id } = req.params as { id: string };
+      const inv = getInvoice(id);
+      if (!visibleInvoice(inv, req.portalWorkspace!.id)) {
+        return portalError(reply, 404, 'invoice_not_found', 'La factura no existe.');
+      }
+      return sendPdf(reply, invoiceFilename(inv), await invoicePdf(inv));
+    });
+
+    cuenta.post('/api/portal/accounts/:ws/invoices/:id/transfer-notice', async (req, reply) => {
+      const { id } = req.params as { id: string };
+      const ws = req.portalWorkspace!;
+      const inv = getInvoice(id);
+      if (!visibleInvoice(inv, ws.id)) return portalError(reply, 404, 'invoice_not_found', 'La factura no existe.');
+      if (inv.transfer_notified_at) return { ok: true, transferNotifiedAt: inv.transfer_notified_at };
+      if (inv.status !== 'issued') {
+        return portalError(reply, 409, 'invoice_not_open', 'La factura ya está cobrada o anulada.');
+      }
+      const mark = markInvoiceTransferNotified(inv.id);
+      if (mark.first) {
+        const numero = inv.number ?? inv.id;
+        const importe = `${(inv.total_cents / 100).toFixed(2)} ${inv.currency}`;
+        portalAudit(req, 'portal_invoice_transfer_notice', { type: 'invoice', id: inv.id, detail: numero });
+        void notifyAdmin({
+          subject: `Transferencia notificada · factura ${numero}`,
+          heading: 'El cliente indica que ha realizado la transferencia',
+          paragraphs: [
+            `${req.portalUser!.email} (cuenta «${ws.name}») indica desde el Área de clientes que ha pagado por transferencia la factura ${numero} de ${importe}.`,
+            'Comprueba el ingreso en el banco y marca la factura como cobrada.',
+          ],
+          alertTitle: `Transferencia notificada: factura ${numero}`,
+          alertMessage: `${ws.name} indica que ha pagado ${importe} por transferencia.`,
+          workspaceId: ws.id,
+          type: 'portal_invoice_transfer_notified',
+          dedupeKey: `invoice:${inv.id}:transfer`,
+        }).catch(() => undefined);
+      }
+      return { ok: true, transferNotifiedAt: mark.at };
+    });
+
+    quoteActionRoutes(cuenta, '/api/portal/accounts/:ws/quotes/:id', 'client_portal', (req) =>
+      getPortalQuoteForWorkspace(req.portalWorkspace!.id, (req.params as { id: string }).id) as QuoteRowT | null,
+    );
+
+    cuenta.post('/api/portal/accounts/:ws/sso', async (req, reply) => {
+      const body = parseBody(ssoSchema, req.body, reply);
+      if (!body) return reply;
+      const user = req.portalUser!;
+      const ws = req.portalWorkspace!;
+      if (!getPortalSettings().ssoEnabled) {
+        return portalError(reply, 409, 'sso_unavailable', 'El acceso directo no está disponible.');
+      }
+      if (body.target === 'skyway') {
+        const t = createSkywaySsoTicket(user, ws.id);
+        if (!t) return portalError(reply, 409, 'sso_unavailable', 'El acceso directo al panel no está disponible.');
+        portalAudit(req, 'portal_sso', { type: 'user', id: user.id, detail: 'skyway' });
+        return { url: t.url, expiresAt: t.expiresAt };
+      }
+      const clientId = await mailClientFor(ws.id);
+      if (!clientId) return portalError(reply, 409, 'sso_unavailable', 'La cuenta no tiene correo contratado.');
+      try {
+        const r = await createClientSso(clientId, { email: user.email, name: ws.name.slice(0, 80) });
+        portalAudit(req, 'portal_sso', { type: 'user', id: user.id, detail: 'mailway' });
+        return { url: r.url, expiresAt: r.expiresAt };
+      } catch (err) {
+        if (err instanceof MailwayError && err.status === 409) {
+          return portalError(reply, 409, 'sso_unavailable', 'No es posible acceder al correo con este usuario. Ponte en contacto con soporte.');
+        }
+        if (err instanceof MailwayError && err.status === 429) {
+          return portalError(reply, 429, 'rate_limited', 'Demasiados accesos en poco tiempo. Espera unos minutos antes de volver a intentarlo.');
+        }
+        req.log.warn({ err: err instanceof Error ? err.message : String(err) }, 'Área de clientes: no se pudo solicitar el acceso a Mailway');
+        return portalError(reply, 502, 'mail_unavailable', 'No se ha podido conectar con el correo en este momento. Vuelve a intentarlo más tarde.');
+      }
+    });
+  });
+}

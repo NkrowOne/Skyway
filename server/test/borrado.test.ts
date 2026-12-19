@@ -435,7 +435,7 @@ describe('borrar un proyecto', () => {
     const r = await call('DELETE', `/api/projects/${project.id}?confirm=${encodeURIComponent('Borde Ocupado')}`, admin());
     expect(r.status, r.raw).toBe(200);
     expect(r.json.warnings).toHaveLength(1);
-    expect(r.json.warnings[0]).toMatch(/No se ha podido borrar la red skyway_edge_borde-ocupado: network has active endpoints/);
+    expect(r.json.warnings[0]).toMatch(/No se ha podido eliminar la red skyway_edge_borde-ocupado: network has active endpoints/);
     expect(getProject(project.id)).toBeUndefined();
   });
 
@@ -445,12 +445,12 @@ describe('borrar un proyecto', () => {
     const r = await call('DELETE', `/api/projects/${project.id}?confirm=${encodeURIComponent('Con Aviso')}`, admin());
     expect(r.status, r.raw).toBe(200);
     expect(r.json.warnings).toHaveLength(1);
-    expect(r.json.warnings[0]).toMatch(/Postgres: no se ha podido borrar el volumen skyway-con-aviso-postgres-data: volume is in use/);
+    expect(r.json.warnings[0]).toMatch(/Postgres: no se ha podido eliminar el volumen skyway-con-aviso-postgres-data: volume is in use/);
     expect(getProject(project.id)).toBeUndefined();
     expect(docker.deletedVolumes).toContain('skyway-con-aviso-web-data');
     // El texto del aviso queda en la auditoría: el toast de la web se cierra.
     const entrada = listAudit({ action: 'project_deleted' }).find((a) => a.target_id === project.id);
-    expect(entrada?.detail).toMatch(/avisos: Postgres: no se ha podido borrar el volumen skyway-con-aviso-postgres-data/);
+    expect(entrada?.detail).toMatch(/avisos: Postgres: no se ha podido eliminar el volumen skyway-con-aviso-postgres-data/);
   });
 
   it('un volumen que usa un contenedor ajeno no se intenta borrar: aviso', async () => {

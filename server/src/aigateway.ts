@@ -5,7 +5,21 @@
  * solo el proxy. Tras cada respuesta lee `usageMetadata` y registra el consumo en
  * la tubería de medición existente, de modo que se factura con el catálogo por uso.
  */
-import { getProduct, getSetting, ingestUsageEvent, listActiveSubscriptions, listTiers, setSetting } from './db';
+import {
+  getModelPrice,
+  getProduct,
+  getSetting,
+  incrementWorkspaceApiKeySpend,
+  ingestUsageEvent,
+  listActiveSubscriptions,
+  listTiers,
+  recordAiUsageEvent,
+  setSetting,
+  workspaceAiSaleMicrosSince,
+} from './db';
+import { getBillingProfile } from './company';
+import { AiModelPriceRow, WorkspaceRow } from './types';
+import { safeParse } from './util';
 
 /** Prefijo de las claves de cliente. NO empieza por `sky_`: así nunca se resuelve como token de panel. */
 export const PROXY_KEY_PREFIX = 'skai_';
@@ -81,11 +95,15 @@ export function tokensFromUsageMetadata(u: any): TokenBreakdown {
   const cache = Number(u?.cachedContentTokenCount ?? 0) || 0;
   const cand = Number(u?.candidatesTokenCount ?? 0) || 0;
   const thoughts = Number(u?.thoughtsTokenCount ?? 0) || 0;
+  // El resultado de las herramientas que Google vuelve a meter en el contexto se
+  // tarifa como entrada y no va dentro de `promptTokenCount`: sin sumarlo se
+  // regalaba esa parte de la entrada.
+  const toolUse = Number(u?.toolUsePromptTokenCount ?? 0) || 0;
   return {
-    in: Math.max(0, prompt - cache), // entrada normal (la cache se tarifa aparte)
+    in: Math.max(0, prompt - cache) + Math.max(0, toolUse), // entrada normal (la cache se tarifa aparte)
     cacheIn: Math.max(0, cache),
     out: Math.max(0, cand + thoughts), // el «thinking» se factura como salida
-    total: Number(u?.totalTokenCount ?? prompt + cand + thoughts) || 0,
+    total: Number(u?.totalTokenCount ?? prompt + cand + thoughts + toolUse) || 0,
   };
 }
 
@@ -186,4 +204,347 @@ export function allowRate(keyId: string, rpm: number | null): boolean {
   if (b.tokens < 1) return false;
   b.tokens -= 1;
   return true;
+}
+
+// ---------- segundo proveedor (Anthropic), modo de cobro y límites por cuenta ----------
+
+/** Host de la API de Anthropic. Configurable solo para pruebas o un proxy propio del operador. */
+const DEFAULT_ANTHROPIC_BASE = 'https://api.anthropic.com';
+/** Versión de la API que se envía si el cliente no indica otra. */
+export const DEFAULT_ANTHROPIC_VERSION = '2023-06-01';
+/**
+ * Cabeceras `anthropic-beta` que se dejan pasar. Corta a propósito: una beta
+ * puede cambiar lo que se cobra (otra velocidad, herramientas del servidor…) sin
+ * que el uso devuelto lo refleje. Solo entran las que no alteran la tarifa.
+ */
+const DEFAULT_ANTHROPIC_BETAS = ['compact-2026-01-12', 'thinking-display-updates-2026-08-18'];
+
+export function getAnthropicApiKey(): string | null {
+  return getSetting('ai.anthropicApiKey');
+}
+export function setAnthropicApiKey(v: string | null): void {
+  setSetting('ai.anthropicApiKey', v);
+}
+export function getAnthropicBaseUrl(): string {
+  return (getSetting('ai.anthropicBaseUrl') || DEFAULT_ANTHROPIC_BASE).replace(/\/+$/, '');
+}
+export function getAnthropicBetas(): string[] {
+  const v = safeParse<unknown>(getSetting('ai.anthropicBetas'), null);
+  return Array.isArray(v) ? v.map(String) : [...DEFAULT_ANTHROPIC_BETAS];
+}
+export function setAnthropicBetas(betas: string[] | null): void {
+  setSetting('ai.anthropicBetas', betas ? JSON.stringify(betas) : null);
+}
+
+export type AiProvider = 'gemini' | 'anthropic';
+/** Proveedor de un modelo por su nombre: `claude-*` es de Anthropic; lo demás, de Gemini. */
+export function providerOf(model: string): AiProvider {
+  return model.startsWith('claude-') ? 'anthropic' : 'gemini';
+}
+
+export type AiBillingMode = 'catalog' | 'cost_plus';
+const isMode = (v: unknown): v is AiBillingMode => v === 'catalog' || v === 'cost_plus';
+
+/** Modo de cobro global. `catalog` por defecto: es como se cobraba antes de existir el otro. */
+export function getGlobalBillingMode(): AiBillingMode {
+  const v = getSetting('ai.billingMode');
+  return isMode(v) ? v : 'catalog';
+}
+export function setGlobalBillingMode(v: AiBillingMode): void {
+  setSetting('ai.billingMode', v);
+}
+/** Modo de la cuenta: su excepción si la tiene; si no, el global. */
+export function workspaceBillingMode(ws: WorkspaceRow): AiBillingMode {
+  return isMode(ws.ai_billing_mode) ? ws.ai_billing_mode : getGlobalBillingMode();
+}
+/**
+ * Vía por la que se cobra una petición. Anthropic siempre por `cost_plus`: el
+ * catálogo solo tiene medidores de Gemini y mezclar tarifas de dos proveedores
+ * en el mismo medidor cobraría mal a uno de los dos.
+ */
+export function billingViaFor(ws: WorkspaceRow, provider: AiProvider): AiBillingMode {
+  return provider === 'anthropic' ? 'cost_plus' : workspaceBillingMode(ws);
+}
+
+/** Valores por defecto de las cuentas (los aplica el servidor; el propietario no los elige). */
+export interface AiAccountDefaults {
+  /** Tope de claves no revocadas por cuenta. */
+  maxKeys: number;
+  /** Presupuesto mensual de la cuenta (céntimos; null = sin tope). */
+  accountBudgetCents: number | null;
+  /** Peticiones por minuto de la cuenta (null = sin tope). */
+  accountRateRpm: number | null;
+  /** Presupuesto y ritmo de una clave nueva creada por el propietario. */
+  keyBudgetCents: number | null;
+  keyRateRpm: number | null;
+}
+const DEFAULT_ACCOUNT_DEFAULTS: AiAccountDefaults = { maxKeys: 10, accountBudgetCents: null, accountRateRpm: null, keyBudgetCents: null, keyRateRpm: null };
+
+export function getAiAccountDefaults(): AiAccountDefaults {
+  const v = safeParse<Partial<AiAccountDefaults> | null>(getSetting('ai.accountDefaults'), null) ?? {};
+  const intOrNull = (x: unknown, min: number) => (typeof x === 'number' && Number.isFinite(x) && x >= min ? Math.round(x) : null);
+  return {
+    maxKeys: intOrNull(v.maxKeys, 1) ?? DEFAULT_ACCOUNT_DEFAULTS.maxKeys,
+    accountBudgetCents: intOrNull(v.accountBudgetCents, 0),
+    accountRateRpm: intOrNull(v.accountRateRpm, 1),
+    keyBudgetCents: intOrNull(v.keyBudgetCents, 0),
+    keyRateRpm: intOrNull(v.keyRateRpm, 1),
+  };
+}
+export function setAiAccountDefaults(patch: Partial<AiAccountDefaults>): AiAccountDefaults {
+  const next = { ...getAiAccountDefaults(), ...patch };
+  setSetting('ai.accountDefaults', JSON.stringify(next));
+  return getAiAccountDefaults();
+}
+
+export function accountBudgetCents(ws: WorkspaceRow): number | null {
+  return ws.ai_budget_cents_month ?? getAiAccountDefaults().accountBudgetCents;
+}
+export function accountRateRpm(ws: WorkspaceRow): number | null {
+  return ws.ai_rate_limit_rpm ?? getAiAccountDefaults().accountRateRpm;
+}
+/** Venta de IA de la cuenta en el ciclo actual (céntimos enteros, todas sus claves, también las revocadas). */
+export function accountSpendCentsCycle(ws: WorkspaceRow): number {
+  const fromHour = Math.floor(currentCycleStartMs(ws.billing_day) / 3_600_000);
+  return Math.floor(workspaceAiSaleMicrosSince(ws.id, fromHour) / 1e6);
+}
+
+/**
+ * Hay con qué cobrar por el catálogo: la cuenta está suscrita a los TRES medidores
+ * de tokens. Con alguno sin suscribir, ese consumo no se facturaría nunca (y el
+ * presupuesto, que se estima con el mismo precio, no se agotaría).
+ */
+export function hasCatalogPrices(workspaceId: string): boolean {
+  return ['ai_tokens_in', 'ai_tokens_cache_in', 'ai_tokens_out'].every((m) => meterUnitPrice(workspaceId, m) != null);
+}
+
+/** Precio del modelo con el que cobrar por `cost_plus`; null si no tiene (entrada y salida a 0 = sin precio). */
+export function costPlusPrice(model: string): AiModelPriceRow | null {
+  const row = getModelPrice(model);
+  if (!row || row.cost_micros_in <= 0 || row.cost_micros_out <= 0) return null;
+  return row;
+}
+
+/** Tokens de UNA llamada al modelo, por tipo de tarifa. */
+export interface AiUsage {
+  in: number;
+  cacheRead: number;
+  cacheWrite5m: number;
+  cacheWrite1h: number;
+  out: number;
+}
+export const ZERO_USAGE: AiUsage = { in: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, out: 0 };
+
+export function sumUsage(segments: AiUsage[]): AiUsage {
+  return segments.reduce(
+    (a, s) => ({ in: a.in + s.in, cacheRead: a.cacheRead + s.cacheRead, cacheWrite5m: a.cacheWrite5m + s.cacheWrite5m, cacheWrite1h: a.cacheWrite1h + s.cacheWrite1h, out: a.out + s.out }),
+    { ...ZERO_USAGE },
+  );
+}
+
+/**
+ * Coste del proveedor (micro-céntimos, con fracción) de las llamadas de una
+ * petición. El tramo de contexto largo se decide por llamada, con toda su
+ * entrada (sin caché, leída y escrita), como lo tarifa el proveedor. Una
+ * escritura de caché sin precio propio vale 1,25× (5 min) o 2× (1 h) la entrada.
+ */
+export function providerCostMicros(row: AiModelPriceRow, segments: AiUsage[]): number {
+  let total = 0;
+  for (const s of segments) {
+    const inputTotal = s.in + s.cacheRead + s.cacheWrite5m + s.cacheWrite1h;
+    const long = row.long_threshold_tokens != null && row.long_threshold_tokens > 0 && inputTotal > row.long_threshold_tokens;
+    const rIn = long ? row.long_cost_micros_in ?? row.cost_micros_in : row.cost_micros_in;
+    const rOut = long ? row.long_cost_micros_out ?? row.cost_micros_out : row.cost_micros_out;
+    const rCache = long
+      ? row.long_cost_micros_cache ?? (row.cost_micros_in > 0 ? (row.cost_micros_cache * rIn) / row.cost_micros_in : row.cost_micros_cache)
+      : row.cost_micros_cache;
+    const rW5 = (long ? row.long_cost_micros_cache_write_5m : row.cost_micros_cache_write_5m) ?? rIn * 1.25;
+    const rW1 = (long ? row.long_cost_micros_cache_write_1h : row.cost_micros_cache_write_1h) ?? rIn * 2;
+    total += (s.in * rIn + s.cacheRead * rCache + s.cacheWrite5m * rW5 + s.cacheWrite1h * rW1 + s.out * rOut) / 1e6;
+  }
+  return total;
+}
+
+/**
+ * Precio de venta a partir del coste con la MISMA semántica de margen que ya usa
+ * `ai_model_prices` (y la calculadora «Beneficio por modelo»): margen sobre la
+ * venta, venta = coste / (1 − margen/100). Un 30 % deja 30 de cada 100 de venta.
+ */
+export function saleFromCost(costMicros: number, marginPct: number): number {
+  const m = Math.max(0, Math.min(95, marginPct || 0));
+  return costMicros / (1 - m / 100);
+}
+
+/** Petición ya medida, lista para registrar y cobrar. */
+export interface MeasuredAiRequest {
+  workspace: WorkspaceRow;
+  keyId: string;
+  provider: AiProvider;
+  model: string;
+  /** Una entrada por llamada al modelo (varias con `usage.iterations`). */
+  segments: AiUsage[];
+  requestId: string;
+  estimated: boolean;
+  /** Vía congelada al empezar la petición. */
+  via: AiBillingMode;
+}
+
+/**
+ * Registra el consumo de una petición en `ai_usage_hourly` (idempotente por
+ * `requestId`) y acumula su precio de venta en la clave (guardarraíl del
+ * presupuesto). Con `cost_plus`, este registro ES lo que se factura; con
+ * `catalog`, se factura por los medidores y este registro sirve para informes.
+ */
+export function recordAiRequest(m: MeasuredAiRequest): { recorded: boolean; costMicros: number; saleMicros: number } {
+  const t = sumUsage(m.segments);
+  const row = getModelPrice(m.model) ?? null;
+  const cost = row ? providerCostMicros(row, m.segments) : 0;
+  let sale: number;
+  let currency: string;
+  if (m.via === 'cost_plus') {
+    sale = row ? saleFromCost(cost, row.margin_pct) : 0;
+    currency = row?.currency ?? getBillingProfile().currency;
+  } else {
+    sale = estimateBudgetCostCents(m.workspace.id, { in: t.in + t.cacheWrite5m + t.cacheWrite1h, cacheIn: t.cacheRead, out: t.out, total: 0 }) * 1e6;
+    currency = getBillingProfile().currency;
+  }
+  const costMicros = Math.round(cost);
+  const saleMicros = Math.round(sale);
+  const recorded = recordAiUsageEvent({
+    idempotencyKey: `gw:${m.provider}:${m.requestId}`,
+    workspaceId: m.workspace.id,
+    keyId: m.keyId,
+    provider: m.provider,
+    model: m.model,
+    billing: m.via,
+    currency: currency.toUpperCase(),
+    tokensIn: t.in,
+    tokensCacheRead: t.cacheRead,
+    tokensCacheWrite5m: t.cacheWrite5m,
+    tokensCacheWrite1h: t.cacheWrite1h,
+    tokensOut: t.out,
+    costMicros,
+    saleMicros,
+    estimated: m.estimated,
+    ts: Date.now(),
+  });
+  if (recorded) {
+    const whole = accrueSpendCents(m.keyId, saleMicros / 1e6);
+    if (whole > 0) incrementWorkspaceApiKeySpend(m.keyId, whole);
+  }
+  return { recorded, costMicros, saleMicros };
+}
+
+/**
+ * Traduce el `usage` de Anthropic a llamadas tarifables. Con `usage.iterations`
+ * (compactación y otras llamadas internas) el uso de arriba no las incluye todas:
+ * se suman las iteraciones, cada una con su propio tramo de contexto.
+ */
+export function anthropicSegments(u: any): AiUsage[] {
+  if (!u || typeof u !== 'object') return [];
+  const num = (x: unknown) => Math.max(0, Number(x ?? 0) || 0);
+  const one = (x: any): AiUsage => {
+    const written = num(x?.cache_creation_input_tokens);
+    const cc = x?.cache_creation;
+    let w5 = written;
+    let w1 = 0;
+    if (cc && typeof cc === 'object' && (cc.ephemeral_5m_input_tokens != null || cc.ephemeral_1h_input_tokens != null)) {
+      w5 = num(cc.ephemeral_5m_input_tokens);
+      w1 = num(cc.ephemeral_1h_input_tokens);
+      // Desglose que no cuadra con el total: lo que falte se cobra como 5 min.
+      if (w5 + w1 < written) w5 += written - w5 - w1;
+    }
+    return { in: num(x?.input_tokens), cacheRead: num(x?.cache_read_input_tokens), cacheWrite5m: w5, cacheWrite1h: w1, out: num(x?.output_tokens) };
+  };
+  if (Array.isArray(u.iterations) && u.iterations.length > 0) return u.iterations.map(one);
+  return [one(u)];
+}
+
+/** Estimación grosera de tokens a partir de texto (≈ 4 caracteres por token). Solo para flujos cortados. */
+export function estimateTokensFromChars(chars: number): number {
+  return chars > 0 ? Math.ceil(chars / 4) : 0;
+}
+
+/**
+ * Herramientas de Anthropic que se ejecutan en el CLIENTE (las paga el cliente
+ * con su propia ejecución): sin `type`, `custom`, y las versiones de bash, editor
+ * de texto, uso del ordenador y memoria. Las del servidor (búsqueda, lectura de
+ * páginas, ejecución de código, MCP, asesor…) se cobran aparte, sin uso medible.
+ */
+function isClientTool(t: any): boolean {
+  if (!t || typeof t !== 'object') return false;
+  const type = t.type;
+  if (type == null || type === 'custom') return true;
+  return typeof type === 'string' && ['bash_', 'text_editor_', 'computer_', 'memory_'].some((p) => type.startsWith(p));
+}
+
+/**
+ * Validación que falla cerrada: todo lo que cambia el precio de una petición de
+ * Anthropic sin que el uso devuelto lo refleje se rechaza. Devuelve el motivo o null.
+ */
+export function anthropicRequestProblem(body: any, betaHeader: string | string[] | undefined): string | null {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return 'El cuerpo de la petición debe ser un objeto JSON.';
+  if (typeof body.model !== 'string' || !body.model.trim()) return 'Falta el modelo en la petición.';
+  if (body.speed !== undefined && body.speed !== 'standard') return 'El parámetro «speed» solo admite «standard» en este gateway.';
+  if (body.fallbacks !== undefined) return 'El parámetro «fallbacks» no está disponible en este gateway.';
+  if (body.inference_geo !== undefined && body.inference_geo !== 'global') return 'El parámetro «inference_geo» solo admite «global» en este gateway.';
+  if (body.service_tier !== undefined && body.service_tier !== 'standard_only') return 'El parámetro «service_tier» solo admite «standard_only» en este gateway.';
+  if (body.container !== undefined) return 'El parámetro «container» no está disponible en este gateway.';
+  if (body.mcp_servers !== undefined) return 'El parámetro «mcp_servers» no está disponible en este gateway.';
+  if (body.tools !== undefined) {
+    if (!Array.isArray(body.tools)) return 'El parámetro «tools» debe ser una lista.';
+    const bad = body.tools.find((t: any) => !isClientTool(t));
+    if (bad) return `La herramienta «${String(bad?.type ?? bad?.name ?? '?')}» se ejecuta en el servidor del proveedor y no está disponible en este gateway.`;
+  }
+  const betas = parseBetas(betaHeader);
+  const allowed = getAnthropicBetas();
+  const badBeta = betas.find((b) => !allowed.includes(b));
+  if (badBeta) return `La beta «${badBeta}» no está disponible en este gateway.`;
+  return null;
+}
+
+/** Lista de betas de la cabecera `anthropic-beta` (separadas por comas, también repetida). */
+export function parseBetas(h: string | string[] | undefined): string[] {
+  const raw = Array.isArray(h) ? h.join(',') : h ?? '';
+  return raw.split(',').map((b) => b.trim()).filter(Boolean);
+}
+
+/** Claves de herramientas de Gemini sin tarifa medible por tokens (búsqueda, URL, ejecución, mapas). */
+const GEMINI_UNMETERED_TOOLS = new Set([
+  'googleSearch', 'google_search', 'googleSearchRetrieval', 'google_search_retrieval', 'urlContext', 'url_context',
+  'codeExecution', 'code_execution', 'googleMaps', 'google_maps', 'web_search_options',
+]);
+
+/**
+ * Busca herramientas de Gemini que se cobran aparte (por consulta, no por
+ * token). Recorre las herramientas, su configuración y `extra_body`/`google` de
+ * la ruta compatible con OpenAI; no mira el contenido de los mensajes.
+ */
+export function geminiUnmeteredTool(body: any): string | null {
+  if (!body || typeof body !== 'object') return null;
+  const walk = (v: any, depth: number): string | null => {
+    if (depth > 8 || v == null || typeof v !== 'object') return null;
+    if (Array.isArray(v)) {
+      for (const x of v) {
+        const hit = walk(x, depth + 1);
+        if (hit) return hit;
+      }
+      return null;
+    }
+    for (const k of Object.keys(v)) {
+      if (GEMINI_UNMETERED_TOOLS.has(k)) return k;
+      // El esquema de una función propia puede tener un campo que se llame igual.
+      if (k === 'function' || k === 'functionDeclarations' || k === 'function_declarations' || k === 'parameters') continue;
+      if (k === 'type' && typeof v[k] === 'string' && GEMINI_UNMETERED_TOOLS.has(v[k])) return v[k];
+      const hit = walk(v[k], depth + 1);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  if (body.web_search_options !== undefined) return 'web_search_options';
+  for (const k of ['tools', 'toolConfig', 'tool_config', 'extra_body', 'extraBody', 'google']) {
+    const hit = walk(body[k], 0);
+    if (hit) return hit;
+  }
+  return null;
 }

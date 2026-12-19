@@ -11,7 +11,7 @@ import { Boton } from './piezas';
  * por el inicio de sesión del panel principal.
  */
 export default function Entrar() {
-  usePaginaPropia('Skyway Web');
+  usePaginaPropia('Skyway Web · Nubimio');
   const queryClient = useQueryClient();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -27,7 +27,7 @@ export default function Entrar() {
       // Vacía la caché: App vuelve a preguntar quién es y pinta el panel.
       queryClient.clear();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'No se ha podido entrar. Vuelve a intentarlo.');
+      setError(err instanceof ApiError ? err.message : 'No se ha podido iniciar sesión. Vuelve a intentarlo.');
     } finally {
       setEntrando(null);
     }
@@ -52,13 +52,12 @@ export default function Entrar() {
   return (
     <div className="mw">
       <main className="mx-auto flex min-h-full max-w-[400px] flex-col justify-center px-5 py-10">
+        {/* Firma sobre el papel, fuera de la tarjeta, como en el acceso del panel. */}
+        <div className="mw-marca mb-6 justify-center">
+          <Marca grande />
+        </div>
         <form onSubmit={entrar} className="mw-tarjeta flex flex-col gap-4" style={{ padding: 28 }}>
-          <div className="mb-2 flex flex-col items-center gap-3 text-center">
-            <div className="mw-marca">
-              <Marca grande />
-            </div>
-            <h1 className="mw-h2">Iniciar sesión</h1>
-          </div>
+          <h1 className="mw-h2 mb-1 text-center">Iniciar sesión</h1>
           <label className="mw-campo">
             <span className="mw-etiqueta">Correo electrónico</span>
             <input
@@ -88,11 +87,11 @@ export default function Entrar() {
             </p>
           )}
           <Boton type="submit" variante="principal" cargando={entrando === 'clave'} disabled={entrando !== null}>
-            Entrar
+            Iniciar sesión
           </Boton>
           {passkeysSupported() && (
             <button type="button" className="mw-enlace mx-auto" onClick={conPasskey} disabled={entrando !== null}>
-              Entrar con passkey
+              Iniciar sesión con passkey
             </button>
           )}
         </form>

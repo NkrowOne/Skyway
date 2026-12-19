@@ -301,7 +301,7 @@ function DetalleDns({
               </>
             )}
             Con el proxy, el modo SSL/TLS de la zona en Cloudflare debe ser «Completo (estricto)» o «Completo», nunca
-            «Flexible». Let&apos;s Encrypt emite el certificado igualmente: Cloudflare deja pasar la ruta{' '}
+            «Flexible». Let&apos;s Encrypt emite el certificado igualmente: Cloudflare permite el acceso a la ruta{' '}
             <span className="font-mono">/.well-known/acme-challenge/</span> hasta este servidor.
           </MasInformacion>
         </>
@@ -315,7 +315,7 @@ function DetalleDns({
               activar={false}
               onClick={onDesactivarProxy}
               loading={cambiandoProxy}
-              nota="Si no puedes cambiar ahora el modo SSL/TLS, desactiva el proxy de este dominio: la web volverá a abrir sin pasar por Cloudflare."
+              nota="Si no puedes cambiar ahora el modo SSL/TLS, desactiva el proxy de este dominio: la web volverá a cargarse sin pasar por Cloudflare."
             />
           )}
           <MasInformacion>
@@ -1216,11 +1216,11 @@ export default function DomainsEditor({
           cambiar(domains.filter((x) => x !== quitando.domain), [...sinPareja, quitando.queda]);
           setQuitando(null);
         }}
-        title="Quitar dominio"
+        title="Retirar dominio"
         message={
-          quitando ? `Si quitas ${quitando.domain}, la web no responderá en esa dirección. ¿Quitar ${quitando.domain}?` : ''
+          quitando ? `Si retiras ${quitando.domain}, la web dejará de responder en esa dirección. ¿Retirar ${quitando.domain}?` : ''
         }
-        confirmLabel="Quitar"
+        confirmLabel="Retirar"
       />
     </div>
   );

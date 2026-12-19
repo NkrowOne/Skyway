@@ -101,7 +101,7 @@ export function domainClaimError(domains: Iterable<string>, claim: DomainClaim):
       // servicio y solo se quita desde el asistente de ese proyecto.
       const proyecto = claim.isAdmin ? getProject(enCambio.project_id) : undefined;
       if (proyecto && ajena) {
-        return `El dominio ${domain} redirige a ${ajena.to_host} por un cambio de dominio del proyecto «${proyecto.name}» y no se puede asignar a este servicio. Para liberarlo, quita las redirecciones desde «Cambiar de dominio» de ese proyecto cuando el cambio haya terminado.`;
+        return `El dominio ${domain} redirige a ${ajena.to_host} por un cambio de dominio del proyecto «${proyecto.name}» y no se puede asignar a este servicio. Para liberarlo, elimina las redirecciones desde «Cambiar de dominio» de ese proyecto cuando el cambio haya terminado.`;
       }
       if (proyecto) {
         return `El dominio ${domain} lo utiliza un cambio de dominio del proyecto «${proyecto.name}» (nombre en preparación) y no se puede asignar a este servicio hasta que ese cambio termine o se cancele.`;

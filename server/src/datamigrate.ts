@@ -245,7 +245,7 @@ async function run(job: RunningJob, service: ServiceRow, project: ProjectRow, pl
       throw new Error('La base de datos de destino no está en marcha: despliégala antes de copiar los datos.');
     }
     if (!(await imageExists(plan.image))) {
-      log(`Descargando ${plan.image} (trae las herramientas de volcado)...`);
+      log(`Descargando ${plan.image} (incluye las herramientas de volcado)...`);
       await spawnLogged('docker', ['pull', plan.image], {}, log);
     }
 

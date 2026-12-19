@@ -268,7 +268,7 @@ async function planService(
     // el volumen en /var/lib/postgresql y el montaje de Railway usa la ruta vieja.
     if (/postg/i.test(raw.image) && raw.volumeMounts.includes('/var/lib/postgresql/data')) {
       notes.push(
-        'Las imágenes basadas en Postgres 18+ no arrancan con el volumen montado en /var/lib/postgresql/data: si el contenedor entra en bucle de reinicio, cambia la ruta del volumen a /var/lib/postgresql en Ajustes.',
+        'Las imágenes basadas en Postgres 18+ no se inician con el volumen montado en /var/lib/postgresql/data: si el contenedor entra en bucle de reinicio, cambia la ruta del volumen a /var/lib/postgresql en Ajustes.',
       );
     }
     return base;
@@ -799,7 +799,7 @@ export async function runRailwayImport(
   const gitCount = report.created.filter((c) => c.kind === 'repositorio').length;
   const domainCount = plan.services.flatMap((s) => s.domains).length;
   if (gitCount > 0) {
-    report.nextSteps.push(`Despliega los ${gitCount} servicio(s) de repositorio (botón «Desplegar»). Si alguno es privado, configura antes el token de GitHub en Ajustes.`);
+    report.nextSteps.push(`Despliega los ${gitCount} servicio(s) de repositorio (botón «Desplegar»). Si alguno es privado, configura primero el token de GitHub en Ajustes.`);
   }
   if (report.dataCopy.some((d) => d.automatable)) {
     report.nextSteps.push('Copia los datos de las bases de datos desde el informe («Copiar datos ahora»); el registro se muestra en tiempo real.');

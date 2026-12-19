@@ -7,6 +7,7 @@
  */
 import { auditSystem } from './audit';
 import { fireWorkspaceAlert } from './alerts';
+import { EtapaImpago, enviarAvisoDeImpago } from './avisosimpago';
 import { getBillingAutomation } from './billingsettings';
 import { getBillingProfile } from './company';
 import { BillingError, generateCycleDraft, issueInvoice, pendingPeriods, sendInvoiceEmail } from './routes/billing';
@@ -81,6 +82,15 @@ function overdueBalance(invoices: InvoiceRow[], workspaceId: string, termsDays: 
 }
 
 /**
+ * Saldo vencido neto de una cuenta ahora mismo, en céntimos (0 o negativo: no
+ * debe nada). Es el mismo cálculo que decide la morosidad, para que nadie más
+ * tenga que reinventar qué es «estar al corriente».
+ */
+export function workspaceOverdueCents(workspaceId: string, nowMs = Date.now()): number {
+  return overdueBalance(listUnpaidIssuedInvoices(), workspaceId, paymentTermsDays(), nowMs).saldo;
+}
+
+/**
  * Reactiva una cuenta cortada por impago SOLO si ya no tiene saldo vencido.
  * Idempotente; el webhook de pago siempre gana la carrera pago-vs-corte.
  * Las claves REVOCADAS (cancelación) no vuelven: eso es terminal.
@@ -114,7 +124,7 @@ export function reactivateWorkspaceIfCurrent(workspaceId: string): void {
       message: 'Pago recibido, pero la cuenta estaba cancelada: requiere alta manual (emitir nuevas claves y reactivar las suscripciones).',
       dedupeKey: `ws:${workspaceId}:cancelled_paid:${nowMs}`,
     });
-    auditSystem('dunning_cancelled_paid', ws.name);
+    auditSystem('dunning_cancelled_paid', ws.name, { type: 'workspace', id: workspaceId });
   } else {
     fireWorkspaceAlert({
       severity: 'info',
@@ -124,17 +134,17 @@ export function reactivateWorkspaceIfCurrent(workspaceId: string): void {
       message: 'Pago regularizado: se reactivan las claves de IA y las suscripciones suspendidas.',
       dedupeKey: `ws:${workspaceId}:reactivated:${nowMs}`,
     });
-    auditSystem('dunning_reactivated', ws.name);
+    auditSystem('dunning_reactivated', ws.name, { type: 'workspace', id: workspaceId });
   }
 }
 
 /** Aplica la etapa de dunning que corresponda a un workspace con facturas vencidas. */
-function dunningForWorkspace(workspaceId: string, overdue: InvoiceRow[], graceDays: number, cancelDays: number, nowMs: number, termsDays: number): void {
+function dunningForWorkspace(workspaceId: string, overdue: InvoiceRow[], saldoCents: number, graceDays: number, cancelDays: number, nowMs: number, termsDays: number): void {
   const ws = getWorkspace(workspaceId) as any;
   if (!ws || ws.dunning_exempt) return;
   const oldestDue = Math.min(...overdue.map((i) => invoiceDueMs(i, termsDays)));
   const daysOverdue = Math.floor((nowMs - oldestDue) / DAY);
-  let target = 1; // vencida (aviso)
+  let target: EtapaImpago = 1; // vencida (aviso)
   if (daysOverdue >= cancelDays) target = 3; // cancelación
   else if (daysOverdue >= graceDays) target = 2; // suspensión
   const stage = ws.dunning_stage ?? 0;
@@ -144,6 +154,7 @@ function dunningForWorkspace(workspaceId: string, overdue: InvoiceRow[], graceDa
   if (!ws.dunning_since) fields.dunning_since = nowMs;
   const totalCents = overdue.reduce((s, i) => s + i.total_cents, 0);
   const money = `${(totalCents / 100).toFixed(2)} ${overdue[0].currency}`;
+  const avisarCliente = getBillingAutomation().emailOnOverdue;
 
   if (target === 1) {
     fireWorkspaceAlert({
@@ -152,7 +163,7 @@ function dunningForWorkspace(workspaceId: string, overdue: InvoiceRow[], graceDa
       type: 'ws_invoice_overdue',
       title: `Factura vencida — ${ws.name}`,
       message: `${overdue.length} factura(s) vencida(s) por ${money}.`,
-      explanation: `Recordatorio de pago. El servicio de IA se suspenderá a los ${graceDays} días de impago.`,
+      explanation: `${avisarCliente ? 'Se avisa al cliente por correo. ' : ''}El servicio de IA se suspenderá a los ${graceDays} días de impago.`,
       dedupeKey: `ws:${workspaceId}:overdue`,
     });
   } else if (target === 2) {
@@ -168,7 +179,7 @@ function dunningForWorkspace(workspaceId: string, overdue: InvoiceRow[], graceDa
       explanation: `Se reactivará automáticamente al pagar. Cancelación a los ${cancelDays} días.`,
       dedupeKey: `ws:${workspaceId}:suspended`,
     });
-    auditSystem('dunning_suspended', `${ws.name} (${daysOverdue}d, ${money})`);
+    auditSystem('dunning_suspended', `${ws.name} (${daysOverdue}d, ${money})`, { type: 'workspace', id: workspaceId });
   } else {
     // Cancelación: revoca las claves (terminal) y cancela las suscripciones.
     setWorkspaceKeysStatus(workspaceId, 'active', 'revoked');
@@ -185,9 +196,15 @@ function dunningForWorkspace(workspaceId: string, overdue: InvoiceRow[], graceDa
       explanation: 'Las facturas emitidas se conservan por obligación fiscal; si procede, emite una rectificativa o dótala como incobrable.',
       dedupeKey: `ws:${workspaceId}:cancelled`,
     });
-    auditSystem('dunning_cancelled', `${ws.name} (${daysOverdue}d, ${money})`);
+    auditSystem('dunning_cancelled', `${ws.name} (${daysOverdue}d, ${money})`, { type: 'workspace', id: workspaceId });
   }
   updateWorkspace(workspaceId, fields);
+  // El aviso al cliente sale DESPUÉS de guardar la etapa: la etapa solo avanza,
+  // así que cada una se avisa una vez aunque el correo tarde o falle (y un fallo
+  // deja su alerta en la cuenta; nunca deshace el corte ni detiene el ciclo).
+  if (avisarCliente) {
+    void enviarAvisoDeImpago({ workspaceId, etapa: target, vencidas: overdue, saldoCents, vencioMs: oldestDue, graceDays, cancelDays }).catch(() => undefined);
+  }
 }
 
 /** Recorre las facturas vencidas y avanza la etapa de dunning de cada cuenta. */
@@ -205,7 +222,7 @@ export function dunningTick(nowMs: number): void {
         reactivateWorkspaceIfCurrent(workspaceId); // deshace un corte anterior ya compensado
         continue;
       }
-      dunningForWorkspace(workspaceId, vencidas, graceDays, cancelDays, nowMs, termsDays);
+      dunningForWorkspace(workspaceId, vencidas, saldo, graceDays, cancelDays, nowMs, termsDays);
     } catch (err: any) {
       auditSystem('dunning_error', `${workspaceId}: ${(err?.message || err).toString().slice(0, 200)}`);
     }
@@ -267,7 +284,7 @@ export function billingCycleTick(now: Date): void {
         // borrador nuevo vuelve a incluirlos: no se pierde nada por el camino.
         if (previo) {
           deleteInvoice(previo.id);
-          auditSystem('invoice_draft_replaced', `${ws.name} · borrador parcial sustituido por la factura del ciclo cerrado`);
+          auditSystem('invoice_draft_replaced', `${ws.name} · borrador parcial sustituido por la factura del ciclo cerrado`, { type: 'workspace', id: ws.id });
         }
         const inv = generateCycleDraft(ws, cycle);
         if (!inv) {
@@ -280,7 +297,7 @@ export function billingCycleTick(now: Date): void {
         const money = `${inv.currency} ${(inv.total_cents / 100).toFixed(2)}`;
         if (auto.autoIssue) {
           const issued = issueInvoice(inv.id) ?? inv;
-          auditSystem('invoice_auto_issued', `${ws.name} · ${issued.number ?? issued.id} · ${money} (emitida automáticamente)`);
+          auditSystem('invoice_auto_issued', `${ws.name} · ${issued.number ?? issued.id} · ${money} (emitida automáticamente)`, { type: 'workspace', id: ws.id });
           // Envío al cliente, si está activado. Best-effort: el fallo se audita y
           // alerta dentro de sendInvoiceEmail, y nunca deshace la emisión. El
           // `.catch` cubre un rechazo inesperado (fuera de su try): sin él sería
@@ -289,7 +306,7 @@ export function billingCycleTick(now: Date): void {
             void sendInvoiceEmail(issued).catch((err: unknown) => {
               const motivo = (err instanceof Error ? err.message : String(err)).slice(0, 200);
               console.warn(`[facturación] fallo inesperado enviando la factura ${issued.number ?? issued.id}: ${motivo}`);
-              auditSystem('invoice_email_failed', `${issued.number ?? issued.id}: ${motivo}`);
+              auditSystem('invoice_email_failed', `${issued.number ?? issued.id}: ${motivo}`, { type: 'workspace', id: ws.id });
             });
           }
           fireWorkspaceAlert({
@@ -302,7 +319,7 @@ export function billingCycleTick(now: Date): void {
             dedupeKey: `ws:${ws.id}:auto_issued:${issued.id}`,
           });
         } else {
-          auditSystem('invoice_auto_generated', `${ws.name} · ${money} (borrador del ciclo)`);
+          auditSystem('invoice_auto_generated', `${ws.name} · ${money} (borrador del ciclo)`, { type: 'workspace', id: ws.id });
         }
       }
     } catch (err: any) {
@@ -310,7 +327,7 @@ export function billingCycleTick(now: Date): void {
       // por el operador: se audita con su mensaje y NO avanza el ancla, así que el
       // periodo se reintenta en el tick siguiente una vez corregido.
       const prefijo = err instanceof BillingError ? 'revisar' : 'error';
-      auditSystem('billing_cycle_error', `${ws.name}: [${prefijo}] ${(err?.message || err).toString().slice(0, 200)}`);
+      auditSystem('billing_cycle_error', `${ws.name}: [${prefijo}] ${(err?.message || err).toString().slice(0, 200)}`, { type: 'workspace', id: ws.id });
     }
   }
 }

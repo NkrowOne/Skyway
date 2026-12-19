@@ -176,7 +176,7 @@ function DiagnosisCard({ deployment, serviceId }: { deployment: Deployment; serv
         desplegar,
       }),
     onSuccess: (res) => {
-      toast(res.deployment ? 'Arreglos aplicados. Desplegando de nuevo…' : 'Arreglos aplicados. Despliega para que surtan efecto.', 'ok');
+      toast(res.deployment ? 'Correcciones aplicadas. Desplegando de nuevo…' : 'Correcciones aplicadas. Despliega para que surtan efecto.', 'ok');
       setDescartados(new Set());
       queryClient.invalidateQueries({ queryKey: ['deploymentDiagnosis', deployment.id] });
       queryClient.invalidateQueries({ queryKey: ['deployments', serviceId] });
@@ -281,7 +281,7 @@ function DiagnosisCard({ deployment, serviceId }: { deployment: Deployment; serv
             </ol>
           )}
           <p className="mt-2 text-[11px] text-subtle">
-            Generada con {explicacion.modelo}. Puede contener errores: compruébala antes de cambiar nada.
+            Generada con {explicacion.modelo}. Puede contener errores: compruébala antes de realizar cambios.
           </p>
         </div>
       )}
@@ -636,7 +636,7 @@ export default function DeploymentsTab({
           setRollbackTo(null);
         }}
         title="Volver a esta versión"
-        message={`El servicio se volverá a desplegar con la imagen de «${rollbackTo?.commit_msg || rollbackTo?.id.slice(0, 8) || ''}». Se producirá una breve interrupción durante el arranque.`}
+        message={`El servicio se volverá a desplegar con la imagen de «${rollbackTo?.commit_msg || rollbackTo?.id.slice(0, 8) || ''}». Se producirá una breve interrupción durante el inicio.`}
         confirmLabel="Volver a esta versión"
         confirmVariant="secondary"
         loading={rollback.isPending}

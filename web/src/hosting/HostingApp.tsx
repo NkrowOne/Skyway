@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import { LogOut } from 'lucide-react';
 import { api } from '../api';
-import { BrandMark } from '../components/Layout';
+import { Marca as MarcaNubimio } from '../components/Marca';
 import { Me } from '../types';
 import { AvisoProvider } from './piezas';
 
@@ -27,15 +27,13 @@ export function usePaginaPropia(titulo: string): void {
   }, [titulo]);
 }
 
-/** Logotipo y nombre: es Skyway, en su versión para webs. */
+/**
+ * Firma «nubimio_ Skyway Web»: lo usan los clientes, y tiene que verse a la
+ * primera que es un servicio de Nubimio. Las letras van en tinta y el nombre
+ * del producto en tinta 2, como en la web de Nubimio.
+ */
 export function Marca({ grande }: { grande?: boolean }) {
-  return (
-    <>
-      {grande ? <BrandMark size={44} iconSize={21} radius={12} /> : <BrandMark size={30} iconSize={15} radius={8} />}
-      <span>Skyway</span>
-      <span className="mw-marca-web">Web</span>
-    </>
-  );
+  return <MarcaNubimio producto="Skyway Web" alto={grande ? 28 : 20} productoClassName="mw-marca-producto" />;
 }
 
 function Barra() {
@@ -69,7 +67,7 @@ function Barra() {
         )}
         {user && <span className="mw-suave mw-pequeno hidden truncate md:inline">{user.email}</span>}
         <button type="button" className="mw-btn mw-btn-llano" onClick={salir}>
-          <LogOut size={17} aria-hidden /> Salir
+          <LogOut size={17} aria-hidden /> Cerrar sesión
         </button>
       </div>
     </header>
@@ -83,7 +81,7 @@ function Barra() {
  * la misma API que el panel principal.
  */
 export default function HostingApp() {
-  usePaginaPropia('Skyway Web');
+  usePaginaPropia('Skyway Web · Nubimio');
   return (
     <div className="mw">
       <AvisoProvider>

@@ -344,12 +344,12 @@ export async function deletePath(
   recursive: boolean,
 ): Promise<void> {
   const norm = normalizePath(target);
-  if (norm === '/') throw new Error('No se puede borrar la raíz del contenedor.');
+  if (norm === '/') throw new Error('No se puede eliminar la raíz del contenedor.');
   const name = await requireRunning(project, service);
   const flag = recursive ? '-rf' : '-f';
   const res = await execInContainer(name, `rm ${flag} -- "$SKYWAY_DIR" 2>&1`, {
     env: [`SKYWAY_DIR=${norm}`],
     timeoutMs: LIST_TIMEOUT_MS,
   });
-  if (res.exitCode !== 0) throw shellError(res, `No se pudo borrar ${norm}`);
+  if (res.exitCode !== 0) throw shellError(res, `No se pudo eliminar ${norm}`);
 }

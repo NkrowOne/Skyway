@@ -13,6 +13,7 @@ import {
   setBillingProfile,
   setSmtpSettings,
 } from '../company';
+import { mailReady } from '../correo';
 import { MailError, verifySmtp } from '../mailer';
 import { BillingProfile, InvoiceRow } from '../types';
 
@@ -38,6 +39,8 @@ const profileSchema = z.object({
   iban: z.string().trim().max(40).optional(),
   bic: z.string().trim().max(20).optional(),
   bankName: z.string().trim().max(120).optional(),
+  // Titular de la cuenta bancaria; vacío = la razón social.
+  accountHolder: z.string().trim().max(120).optional(),
   footer: z.string().trim().max(600).optional(),
   // Claves de Stripe (opcionales): se guardan si se envían; nunca se devuelven.
   stripeSecretKey: z.string().trim().optional(),
@@ -75,6 +78,29 @@ function revenueSeries(invoices: InvoiceRow[], months: number): { t: number; inv
     if (inv.status === 'paid') buckets[bi].paid += inv.total_cents;
   }
   return buckets.map((b) => ({ t: b.t, invoiced: b.invoiced, paid: b.paid }));
+}
+
+const DAY = 86_400_000;
+
+/**
+ * Vencimiento de una factura emitida: el congelado al emitir y, en las
+ * anteriores a esa columna, la expedición más el plazo de pago del perfil. Es
+ * la misma regla que aplica el corte por impago (`billingauto.ts`). Un borrador
+ * no vence: todavía no se ha expedido.
+ */
+function effectiveDueAt(inv: InvoiceRow, termsDays: number): number | null {
+  if (inv.status === 'draft' || inv.issued_at == null) return null;
+  return inv.due_at ?? inv.issued_at + termsDays * DAY;
+}
+
+/**
+ * Vencida: emitida, sin cobrar, con importe a cobrar y fuera de plazo. Un abono
+ * (rectificativa con total negativo o cero) nunca vence: no es una deuda.
+ */
+function isOverdue(inv: InvoiceRow, termsDays: number, nowMs: number): boolean {
+  if (inv.status !== 'issued' || inv.total_cents <= 0) return false;
+  const due = effectiveDueAt(inv, termsDays);
+  return due != null && due < nowMs;
 }
 
 function csvEscape(v: unknown): string {
@@ -132,6 +158,7 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
       iban: body.iban ?? current.iban,
       bic: body.bic ?? current.bic,
       bankName: body.bankName ?? current.bankName,
+      accountHolder: body.accountHolder ?? current.accountHolder,
       footer: body.footer ?? current.footer,
     };
     setBillingProfile(next);
@@ -139,12 +166,6 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     if (body.stripeSecretKey !== undefined) setSetting('stripeSecretKey', body.stripeSecretKey || null);
     if (body.stripeWebhookSecret !== undefined) setSetting('stripeWebhookSecret', body.stripeWebhookSecret || null);
     if (body.stripePublishableKey !== undefined) setSetting('stripePublishableKey', body.stripePublishableKey || null);
-    // Quitar el servidor de correo apaga el envío automático: dejarlo activo haría
-    // que cada emisión fallara en silencio (solo una alerta que nadie pidió).
-    if (body.smtpHost !== undefined && !body.smtpHost.trim() && getBillingAutomation().emailOnIssue) {
-      setBillingAutomation({ emailOnIssue: false });
-      audit(req, 'billing_email_on_issue_off', { type: 'system', id: 'billing', detail: 'sin servidor de correo' });
-    }
     setSmtpSettings({
       host: body.smtpHost,
       port: body.smtpPort,
@@ -154,6 +175,16 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
       from: body.smtpFrom,
       fromName: body.smtpFromName,
     });
+    // Quitar el servidor de correo apaga el envío automático si ya no queda por
+    // dónde enviar: dejarlo activo haría que cada emisión fallara en silencio.
+    // Con Mailway como transporte el correo sigue saliendo y no se toca.
+    if (body.smtpHost !== undefined && !body.smtpHost.trim() && !mailReady()) {
+      const auto = getBillingAutomation();
+      if (auto.emailOnIssue || auto.emailOnOverdue) {
+        setBillingAutomation({ emailOnIssue: false, emailOnOverdue: false });
+        audit(req, 'billing_email_on_issue_off', { type: 'system', id: 'billing', detail: 'sin correo saliente' });
+      }
+    }
     audit(req, 'billing_profile_updated', { type: 'system', id: 'billing' });
     return { ok: true, profile: next };
   });
@@ -170,6 +201,7 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
         dunningGraceDays: z.coerce.number().int().min(0).max(365).optional(),
         dunningCancelDays: z.coerce.number().int().min(0).max(365).optional(),
         emailOnIssue: z.boolean().optional(),
+        emailOnOverdue: z.boolean().optional(),
       })
       .parse(req.body ?? {});
     // La cancelación nunca puede preceder a la suspensión: se validan los valores ya fusionados.
@@ -177,10 +209,15 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     if (merged.dunningCancelDays < merged.dunningGraceDays) {
       return reply.code(400).send({ error: 'Los días para cancelar deben ser ≥ los días para suspender.' });
     }
-    // Activar el envío sin servidor de correo dejaría a cada emisión fallando en
-    // silencio: se corta aquí, donde el operador puede leerlo.
-    if (merged.emailOnIssue && !getSmtpSettings()) {
-      return reply.code(400).send({ error: 'Configura primero el servidor de correo saliente para poder enviar las facturas.' });
+    // Activar el envío sin correo saliente dejaría a cada emisión fallando en
+    // silencio: se corta aquí, donde el operador puede leerlo. Solo al activarlo:
+    // guardar otro ajuste (los días de impago) no debe chocar con esto, y el
+    // correo puede salir por Mailway sin servidor SMTP.
+    if (body.emailOnIssue === true && !mailReady()) {
+      return reply.code(400).send({ error: 'Configura primero el correo saliente para poder enviar las facturas.' });
+    }
+    if (body.emailOnOverdue === true && !mailReady()) {
+      return reply.code(400).send({ error: 'Configura primero el correo saliente para poder avisar a los clientes.' });
     }
     const automation = setBillingAutomation(body);
     audit(req, 'billing_automation_updated', { type: 'system', id: 'billing', detail: `auto-emisión ${automation.autoIssue ? 'on' : 'off'}` });
@@ -228,25 +265,71 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/accounting/summary', async (req) => {
     const { months } = z.object({ months: z.coerce.number().int().min(1).max(36).default(12) }).parse(req.query);
     const all = listAllInvoices();
-    const principal = getBillingProfile().currency.toUpperCase();
-    const emptyTotals = () => ({ invoiced: 0, paid: 0, pending: 0, draft: 0, void: 0, count: 0 });
+    const profile = getBillingProfile();
+    const principal = profile.currency.toUpperCase();
+    const termsDays = Number.isFinite(profile.paymentTermsDays) ? profile.paymentTermsDays : 30;
+    const now = new Date();
+    const nowMs = now.getTime();
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+    const emptyTotals = () => ({
+      invoiced: 0,
+      paid: 0,
+      pending: 0,
+      draft: 0,
+      void: 0,
+      count: 0,
+      // Lo que hay que mirar hoy: cuántas facturas hay detrás de cada importe, lo
+      // vencido y lo expedido y cobrado en el mes natural en curso.
+      draftCount: 0,
+      pendingCount: 0,
+      overdue: 0,
+      overdueCount: 0,
+      monthInvoiced: 0,
+      monthPaid: 0,
+    });
     const porMoneda = new Map<string, ReturnType<typeof emptyTotals>>();
-    const byClient = new Map<string, { workspaceId: string; name: string; currency: string; invoiced: number; paid: number }>();
+    const byClient = new Map<
+      string,
+      { workspaceId: string; name: string; currency: string; invoiced: number; paid: number; pending: number; overdue: number; count: number }
+    >();
     for (const inv of all) {
       const cur = inv.currency.toUpperCase();
       const t = porMoneda.get(cur) ?? emptyTotals();
+      const overdue = isOverdue(inv, termsDays, nowMs);
       t.count += 1;
-      if (inv.status === 'issued' || inv.status === 'paid') t.invoiced += inv.total_cents;
-      if (inv.status === 'paid') t.paid += inv.total_cents;
-      if (inv.status === 'issued') t.pending += inv.total_cents;
-      if (inv.status === 'draft') t.draft += inv.total_cents;
+      if (inv.status === 'issued' || inv.status === 'paid') {
+        t.invoiced += inv.total_cents;
+        // «Facturado este mes» va por fecha de expedición, como el libro registro.
+        if ((inv.issued_at ?? 0) >= monthStart) t.monthInvoiced += inv.total_cents;
+      }
+      if (inv.status === 'paid') {
+        t.paid += inv.total_cents;
+        if ((inv.paid_at ?? 0) >= monthStart) t.monthPaid += inv.total_cents;
+      }
+      if (inv.status === 'issued') {
+        t.pending += inv.total_cents;
+        t.pendingCount += 1;
+      }
+      if (overdue) {
+        t.overdue += inv.total_cents;
+        t.overdueCount += 1;
+      }
+      if (inv.status === 'draft') {
+        t.draft += inv.total_cents;
+        t.draftCount += 1;
+      }
       if (inv.status === 'void') t.void += inv.total_cents;
       porMoneda.set(cur, t);
       if (inv.status === 'issued' || inv.status === 'paid') {
         const key = `${inv.workspace_id}|${cur}`;
-        const e = byClient.get(key) ?? { workspaceId: inv.workspace_id, name: (inv as any).workspace_name ?? 'Sin cuenta', currency: cur, invoiced: 0, paid: 0 };
+        const e =
+          byClient.get(key) ??
+          { workspaceId: inv.workspace_id, name: inv.workspace_name ?? inv.client_name ?? 'Sin cuenta', currency: cur, invoiced: 0, paid: 0, pending: 0, overdue: 0, count: 0 };
         e.invoiced += inv.total_cents;
+        e.count += 1;
         if (inv.status === 'paid') e.paid += inv.total_cents;
+        else e.pending += inv.total_cents;
+        if (overdue) e.overdue += inv.total_cents;
         byClient.set(key, e);
       }
     }
@@ -256,21 +339,30 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
       // `byCurrency` expone el resto para que ninguna factura quede fuera del cuadro.
       totals: porMoneda.get(principal) ?? emptyTotals(),
       byCurrency: [...porMoneda.entries()].map(([currency, t]) => ({ currency, ...t })).sort((a, b) => (a.currency === principal ? -1 : b.currency === principal ? 1 : b.invoiced - a.invoiced)),
+      // Inicio del mes al que se refieren `monthInvoiced` y `monthPaid`.
+      monthStart,
       series: revenueSeries(all.filter((i) => i.currency.toUpperCase() === principal), months),
-      byClient: [...byClient.values()].sort((a, b) => b.invoiced - a.invoiced).slice(0, 12),
+      // Todos los clientes con facturas expedidas: la pestaña «Clientes» los lista
+      // enteros (antes se cortaba en los doce primeros).
+      byClient: [...byClient.values()].sort((a, b) => b.invoiced - a.invoiced),
     };
   });
 
   // Todas las facturas de todos los clientes (para la lista y auditoría contable).
   app.get('/api/accounting/invoices', async (req) => {
     const { status } = z.object({ status: z.enum(['draft', 'issued', 'paid', 'void']).optional() }).parse(req.query);
+    const profile = getBillingProfile();
+    const termsDays = Number.isFinite(profile.paymentTermsDays) ? profile.paymentTermsDays : 30;
+    const nowMs = Date.now();
     return {
       invoices: listAllInvoices({ status }).map((i) => ({
         id: i.id,
         number: i.number,
         invoice_type: i.invoice_type,
         workspace_id: i.workspace_id,
-        workspace_name: (i as any).workspace_name,
+        workspace_name: i.workspace_name,
+        // Nombre congelado al emitir: lo que queda si la cuenta ya no existe.
+        client_name: i.client_name,
         client_tax_id: i.client_tax_id,
         status: i.status,
         currency: i.currency,
@@ -283,7 +375,12 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
         period_end: i.period_end,
         issued_at: i.issued_at,
         due_at: i.due_at,
+        // Vencimiento que de verdad cuenta (también en facturas anteriores a
+        // `due_at`) y si ya ha pasado: el panel no vuelve a calcularlo.
+        effective_due_at: effectiveDueAt(i, termsDays),
+        overdue: isOverdue(i, termsDays, nowMs),
         paid_at: i.paid_at,
+        created_at: i.created_at,
       })),
     };
   });

@@ -122,7 +122,7 @@ export async function deploymentRoutes(app: FastifyInstance): Promise<void> {
     const { id } = req.params as { id: string };
     const body = z
       .object({
-        ids: z.array(z.string().trim().min(1).max(300)).min(1, 'Elige al menos un arreglo').max(10),
+        ids: z.array(z.string().trim().min(1).max(300)).min(1, 'Elige al menos una corrección').max(10),
         desplegar: z.boolean().default(true),
       })
       .parse(req.body ?? {});
@@ -134,7 +134,7 @@ export async function deploymentRoutes(app: FastifyInstance): Promise<void> {
     const { aplicados, noDisponibles } = await aplicarArreglos(project, service, diag, deployment.logs || '', body.ids);
     if (aplicados.length === 0) {
       return reply.code(409).send({
-        error: 'Estos arreglos ya no son necesarios: la configuración ya está corregida. Vuelve a desplegar.',
+        error: 'Estas correcciones ya no son necesarias: la configuración ya está corregida. Vuelve a desplegar.',
         code: 'nothing_to_apply',
         noDisponibles,
       });
@@ -150,7 +150,7 @@ export async function deploymentRoutes(app: FastifyInstance): Promise<void> {
     let nuevo = null;
     if (body.desplegar) {
       markManualAction(service.id);
-      audit(req, 'service_deploy', { type: 'service', id: service.id, detail: `${service.name} (tras aplicar arreglos)` });
+      audit(req, 'service_deploy', { type: 'service', id: service.id, detail: `${service.name} (tras aplicar correcciones)` });
       nuevo = triggerDeploy(service.id, 'manual');
     }
     if (nuevo) reply.code(202);
@@ -233,7 +233,7 @@ export async function deploymentRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(400).send({ error: 'El despliegue ya terminó' });
     }
     if (!cancelDeployment(id)) {
-      return reply.code(409).send({ error: 'No se pudo cancelar (puede haber terminado justo ahora)' });
+      return reply.code(409).send({ error: 'No se pudo cancelar (es posible que acabe de terminar)' });
     }
     audit(req, 'deployment_canceled', { type: 'deployment', id, detail: deployment.service_id });
     return { ok: true };
@@ -246,7 +246,7 @@ export async function deploymentRoutes(app: FastifyInstance): Promise<void> {
     if (!deployment) return reply.code(404).send({ error: 'Despliegue no encontrado' });
     if (!serviceAccess(req, reply, deployment.service_id)) return reply;
     if (deployment.status !== 'success' || !deployment.image_tag) {
-      return reply.code(400).send({ error: 'Solo se puede hacer rollback a un despliegue exitoso' });
+      return reply.code(400).send({ error: 'Solo se puede volver a un despliegue correcto' });
     }
     const service = getService(deployment.service_id);
     if (!service) return reply.code(404).send({ error: 'Servicio no encontrado' });

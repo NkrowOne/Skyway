@@ -339,7 +339,7 @@ const SUPABASE: StackDef = {
   defaultPrefix: 'supabase',
   notes: [
     'Son 9 contenedores: se requieren unos 4 GB de RAM libres y varios GB de disco.',
-    'El Studio y toda la API se sirven a través del servicio «kong»: es el único que lleva dominio.',
+    'El Studio y toda la API se sirven a través del servicio «kong»: es el único que tiene dominio.',
     'El acceso al Studio está protegido con usuario y contraseña: las variables DASHBOARD_* del servicio «db».',
     'El alta pública de usuarios está desactivada: créalos desde el Studio, o establece GOTRUE_DISABLE_SIGNUP a false en el servicio «auth» cuando la aplicación lo necesite.',
     'No incluye Edge Functions (requiere montar el código de las funciones), el pooler ni analytics: se conecta directamente a la base de datos.',
@@ -636,7 +636,7 @@ const WORDPRESS: StackDef = {
   defaultPrefix: 'wordpress',
   notes: [
     'La base de datos es un servicio de Skyway: tiene copias de seguridad y consola de datos.',
-    'Los ficheros de WordPress (temas, plugins, subidas) viven en un volumen propio.',
+    'Los ficheros de WordPress (temas, plugins, subidas) se almacenan en un volumen propio.',
   ],
   makeSecrets: () => ({}),
   secretsService: 'app',
@@ -680,7 +680,7 @@ const GHOST: StackDef = {
   defaultPrefix: 'ghost',
   notes: [
     'Ghost necesita conocer su URL pública: si cambia el dominio, actualiza la variable «url» y vuelve a desplegar.',
-    'Para enviar correos hay que configurar las variables mail__* del servicio.',
+    'Para enviar correos es necesario configurar las variables mail__* del servicio.',
   ],
   makeSecrets: () => ({}),
   secretsService: 'app',
@@ -782,8 +782,8 @@ const METABASE: StackDef = {
   memoryHintMb: 2048,
   defaultPrefix: 'metabase',
   notes: [
-    'El Postgres de la pila es el almacén interno de Metabase, no la fuente de datos que vas a analizar.',
-    'El primer arranque tarda un par de minutos: Metabase crea su esquema antes de responder.',
+    'El Postgres de la pila es el almacén interno de Metabase, no la fuente de datos que se analizará.',
+    'El primer arranque tarda unos minutos: Metabase crea su esquema antes de responder.',
   ],
   makeSecrets: () => ({}),
   secretsService: 'app',

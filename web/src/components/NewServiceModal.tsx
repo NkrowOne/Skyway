@@ -664,7 +664,7 @@ export default function NewServiceModal({
             </Field>
             <Field
               label="Dominio (opcional)"
-              hint="Sin dominio, la pila solo es accesible dentro del proyecto; puede añadirse más adelante"
+              hint="Sin dominio, la pila solo es accesible dentro del proyecto. Puede añadirse más adelante."
             >
               <input
                 className="input font-mono"
