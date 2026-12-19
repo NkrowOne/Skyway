@@ -15,11 +15,12 @@ contrato de la integración; aquí solo se describe cómo los expone el portal.
 Skyway monta el socket de Docker: quien entra en el panel controla el host.
 Por eso el portal está aislado del resto de la API.
 
-- **Una clave `skp_` solo abre `/api/portal/*`.** `currentUser` únicamente
-  reconoce tokens `sky_` y la cookie de sesión, así que una clave `skp_` no
-  abre ninguna otra ruta (ni siquiera `/api/auth/me`). En sentido contrario, el
-  gancho del portal solo acepta `Authorization: Bearer skp_<48 hex>`: ni un
-  token `sky_` ni la cookie del panel abren `/api/portal/*`.
+- **Una clave `skp_` solo abre `/api/portal/*`.** `currentUser` no la
+  reconoce (solo tokens `sky_`, la cookie de sesión y, para su lista cerrada,
+  la clave de gestión del §5), así que una clave `skp_` no abre ninguna otra
+  ruta (ni siquiera `/api/auth/me`). En sentido contrario, el gancho del portal
+  solo acepta `Authorization: Bearer skp_<48 hex>`: ni un token `sky_`, ni la
+  cookie del panel, ni una clave de gestión `skg_` abren `/api/portal/*`.
 - **Sin caché de claves.** Cada petición busca el hash SHA-256 de la clave en
   `portal_keys`; revocarla corta el acceso al instante. Del secreto solo se
   guarda el hash y se muestra una sola vez, al crearla.
@@ -423,3 +424,42 @@ puede llegar a Skyway por la red interna.
    y la cuenta del cliente debe tener su cliente de correo.
 8. **Rotación.** Para cambiar la clave: crea una nueva, cámbiala en la web y
    revoca la anterior. La revocación corta al instante.
+
+## 5. Panel de Nubimio (clave de gestión)
+
+La misma web tiene, en `/panel`, el panel de Nubimio: el panel principal del
+negocio para la administración (cuentas, presupuestos, facturas, catálogo y
+precios, correo y alojamiento). No usa la clave del portal: tiene la suya, una
+**clave de gestión** `skg_…`, con otro alcance. El detalle está en
+[FUNCIONALIDAD.md](FUNCIONALIDAD.md) §6.9.1 y §7.21.
+
+- **Dos claves, dos mundos.** La clave `skp_` solo abre `/api/portal/*` (lo que
+  ve un cliente de su cuenta). La clave `skg_` nunca abre `/api/portal/*`: solo
+  una **lista cerrada** de rutas de administración del negocio, y todo lo demás
+  se deniega (`403 gestion_route_forbidden`). Nunca controla el servidor
+  (proyectos, servicios, despliegues, variables, archivos, bases de datos,
+  dominios), no crea credenciales (tokens, llaves de acceso, claves) y no
+  cambia a dónde va el dinero (cuenta bancaria, Stripe, correo saliente).
+- **Quién actúa.** Cada petición lleva `X-Gestion-User` y `X-Gestion-Epoch`, y
+  Skyway comprueba cada vez que esa persona es administradora y que su
+  `session_epoch` no ha cambiado. Si no, `401 gestion_session_expired`.
+- **Cómo se entra.** Desde Skyway, con la sesión iniciada: «Panel de Nubimio»
+  en el menú. Skyway entrega un acceso de un solo uso (60 s) que la web canjea
+  con su clave (`POST /api/gestion/acceso`). No hay contraseña propia del panel
+  de Nubimio.
+
+| Método y ruta | Qué hace |
+|---|---|
+| `GET /api/gestion-admin/keys` | `{ keys: { id, name, prefix, status, createdAt, lastUsedAt }[] }` (sesión o token `sky_` de administrador) |
+| `POST /api/gestion-admin/keys` | `{ name }` → `201 { key, secret }` (exige sesión de navegador; el secreto, una sola vez; 5 activas como mucho) |
+| `DELETE /api/gestion-admin/keys/:id` | Revoca (exige sesión de navegador). Corta al instante |
+
+**Puesta en marcha**
+
+1. Indica la dirección de la web (`publicUrl`, paso 3 de §4).
+2. En «Área de clientes» → «Panel de Nubimio», crea una clave de gestión
+   (nombre «Panel de Nubimio») y copia el secreto: no se vuelve a mostrar.
+3. En el servicio de la web, define `SKYWAY_GESTION_KEY` con la clave, junto a
+   `SKYWAY_URL`. Desde ese momento el menú de Skyway ofrece «Panel de Nubimio»
+   a la administración.
+4. **Rotación**: crea otra clave, cámbiala en la web y revoca la anterior.

@@ -6,6 +6,7 @@ import fastifyStatic from '@fastify/static';
 import { correoRoutes } from './routes/correo';
 import { ZodError } from 'zod';
 import { COOKIE_NAME } from './auth';
+import { claveGestionDe, resolverGestion, responderRechazoGestion } from './gestionauth';
 import { config } from './config';
 import { authRoutes } from './routes/auth';
 import { connectorRoutes } from './routes/connectors';
@@ -64,6 +65,8 @@ import { portalActividadRoutes } from './routes/portalactividad';
 import { launchRoutes } from './routes/launch';
 import { portalServiciosRoutes } from './routes/portalservicios';
 import { pendientesRoutes } from './routes/pendientes';
+// Panel de Nubimio: claves de gestión (skg_) y las rutas propias de ese panel.
+import { gestionRoutes } from './routes/gestion';
 import { superaTopeElementos } from './topecuerpo';
 import { revisarProxyNoReconocido } from './proxyconfianza';
 import { fireAlert } from './alerts';
@@ -204,6 +207,18 @@ export function buildApp(): FastifyInstance {
     }
   });
 
+  // Clave de gestión (`skg_`, ver `gestionauth.ts`): se comprueba aquí, antes
+  // que cualquier ruta, para que su lista cerrada no dependa de cómo se
+  // autentica cada una. Una ruta que mira `currentUser` a mano, una pública o
+  // una que espera otra credencial (`/api/portal/*`, `/gw/*`) responden lo
+  // mismo a una clave que no las abre: el motivo y su `code`, sin ejecutarse.
+  app.addHook('onRequest', async (req, reply) => {
+    if (claveGestionDe(req) === null) return;
+    if (resolverGestion(req)) return;
+    responderRechazoGestion(req, reply);
+    return reply;
+  });
+
   // Un DELETE u OPTIONS sin cuerpo (ni Content-Length ni Transfer-Encoding) que
   // trae `Content-Type: application/json` —scripts y agentes que mandan esa
   // cabecera en todas sus peticiones, `curl -X DELETE -H 'Content-Type:
@@ -336,6 +351,8 @@ export function buildApp(): FastifyInstance {
   app.register(portalServiciosRoutes);
   // «Pendiente»: la bandeja del propietario y su resumen diario
   app.register(pendientesRoutes);
+  // Panel de Nubimio: la web pública lleva el negocio con una clave de gestión
+  app.register(gestionRoutes);
 
   // Sirve la UI compilada (producción) con fallback SPA optimizado en memoria y caché inmutable.
   const indexHtmlPath = path.join(config.webDist, 'index.html');

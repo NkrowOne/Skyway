@@ -258,3 +258,10 @@ export async function pooled<T>(tasks: (() => Promise<T>)[], limit: number): Pro
   await Promise.all(workers);
   return out;
 }
+
+/**
+ * Opciones de `Intl.NumberFormat` para separar siempre los millares («1.585,10 €»), como en las
+ * facturas y los presupuestos: en español, por defecto, no se separan hasta las cinco cifras.
+ * `useGrouping: 'always'` es de ES2023 y los tipos de ES2022 solo admiten un booleano.
+ */
+export const MILLARES_SIEMPRE = { useGrouping: 'always' } as unknown as Intl.NumberFormatOptions;

@@ -11,7 +11,8 @@ Si esta guía y el código discrepan, gana el código.
 | Nombre | Qué es | Quién lo usa |
 |---|---|---|
 | `nubimio.com` | Web pública y Área de clientes (`/clientes`) | Clientes |
-| `skyway.nubimio.com` | Panel de Skyway: clientes, presupuestos, facturas, despliegues, IA | Nubimio y los clientes con acceso al panel |
+| `nubimio.com/panel` | Panel de Nubimio, el panel principal del negocio: clientes, presupuestos, facturas, catálogo y precios, correo y alojamiento | Nubimio (administración) |
+| `skyway.nubimio.com` | Panel de Skyway: despliegues, servicios, IA y ajustes del servidor. Sigue teniendo clientes, presupuestos y facturas, con los mismos datos que el panel de Nubimio | Nubimio y los clientes con acceso al panel |
 | `mailway.nubimio.com` | Panel de Mailway: dominios, buzones, alias y «Mi buzón» | Nubimio y los clientes de correo |
 | `webmail.nubimio.com` | Webmail general, con la marca Nubimio | Todo buzón sin webmail propio |
 
@@ -92,6 +93,38 @@ Qué arrastra el cambio:
 Para retirar el nombre anterior, quítalo de `SKYWAY_DOMAIN_EXTRA`, repite
 `docker compose up -d` y borra su registro A. Antes, confirma que ninguna
 aplicación de un cliente lo usa para la IA.
+
+### 3.1 Panel de Nubimio: crear la clave de gestión y ponerla en la web
+
+El panel de Nubimio (`nubimio.com/panel`) lleva el negocio con los datos de
+Skyway, servidor a servidor. Para eso la web necesita una **clave de gestión**
+(`skg_…`), distinta de la clave del Área de clientes (`skp_…`).
+
+1. En Skyway, «Área de clientes»: comprueba que la dirección de la web está
+   indicada (`https://nubimio.com`, sin barra final).
+2. En la misma página, sección «Panel de Nubimio» → «Crear clave». Copia el
+   secreto: no se vuelve a mostrar.
+3. En el servicio de la web, define `SKYWAY_GESTION_KEY` con la clave, junto a
+   `SKYWAY_URL` (`https://skyway.nubimio.com`, o la dirección interna), y
+   vuelve a desplegarla.
+4. En Skyway, el menú ofrece ya **Panel de Nubimio**: lo abre con la sesión
+   que tienes, sin otra contraseña. Solo para la administración.
+
+Qué puede hacer esa clave y qué no:
+
+- Abre solo una lista cerrada de rutas del negocio: cuentas, presupuestos,
+  solicitudes, facturas, contabilidad, catálogo y precios, correo, consumo de
+  IA, avisos y «Pendiente».
+- Nunca controla el servidor (proyectos, servicios, despliegues, variables,
+  archivos, bases de datos, dominios), no crea tokens, llaves de acceso ni
+  otras claves, y no cambia la cuenta bancaria, Stripe ni el correo saliente:
+  eso se hace en Skyway, con la sesión iniciada.
+- Cada petición se comprueba contra tu cuenta de administración: si cambias la
+  contraseña en Skyway, la sesión del panel de Nubimio se cierra. Revocar la
+  clave corta el panel al instante.
+
+Para relevarla, crea otra clave, cámbiala en la web y revoca la anterior. El
+detalle técnico está en [FUNCIONALIDAD.md](FUNCIONALIDAD.md) §6.9.1.
 
 ## 4. Panel de Mailway y webmail
 
@@ -221,6 +254,9 @@ Cada envío queda en «Últimos envíos» y en la actividad de la cuenta del cli
 - [ ] El correo de prueba de «Correo a clientes» llega y sale por Mailway.
 - [ ] El Área de clientes de `nubimio.com` abre una cuenta y enseña servicios,
       correo, IA y actividad.
+- [ ] En Skyway, menú → «Panel de Nubimio» abre `nubimio.com/panel` sin pedir
+      contraseña, y el panel enseña cuentas, presupuestos, facturas, correo y
+      alojamiento.
 - [ ] Ajustes → GitHub tiene la dirección nueva.
 
 ## 8. Volver atrás

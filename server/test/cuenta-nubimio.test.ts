@@ -173,7 +173,8 @@ describe('quién puede pedir el salto', () => {
     setSetting(MAILWAY_SETTING.baseUrl, null);
     setSetting(MAILWAY_SETTING.token, null);
     resetMailwayCaches();
-    expect((await call('GET', '/api/cuenta', conSesion(adminCookie))).json).toEqual({ correo: false });
+    // `panel` es la dirección del panel de Nubimio (`gestion.test.ts`): aquí no hay web ni clave de gestión.
+    expect((await call('GET', '/api/cuenta', conSesion(adminCookie))).json).toEqual({ correo: false, panel: null });
     const r = await call('POST', '/api/cuenta/mailway', conSesion(adminCookie), {});
     expect(r.status).toBe(409);
     expect(r.json.code).toBe('mail_not_configured');
@@ -216,7 +217,7 @@ describe('quién puede pedir el salto', () => {
 
 describe('administración', () => {
   it('abre la administración de Mailway con su mismo correo y el token de gestión', async () => {
-    expect((await call('GET', '/api/cuenta', conSesion(adminCookie))).json).toEqual({ correo: true });
+    expect((await call('GET', '/api/cuenta', conSesion(adminCookie))).json).toEqual({ correo: true, panel: null });
     const r = await call('POST', '/api/cuenta/mailway', conSesion(adminCookie), {});
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     expect(r.json.url).toBe(`${MAILWAY}/acceso/${'A'.repeat(43)}`);
@@ -279,7 +280,7 @@ describe('administración', () => {
 
 describe('propietario de una cuenta', () => {
   it('abre el correo de su cuenta, nunca la administración', async () => {
-    expect((await call('GET', '/api/cuenta', conSesion(ownerCookie))).json).toEqual({ correo: true });
+    expect((await call('GET', '/api/cuenta', conSesion(ownerCookie))).json).toEqual({ correo: true, panel: null });
     const r = await call('POST', '/api/cuenta/mailway', conSesion(ownerCookie), {});
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     expect(r.json.url).toBe(`https://correo.cliente.test/acceso/${'B'.repeat(43)}`);
@@ -291,7 +292,7 @@ describe('propietario de una cuenta', () => {
   it('respeta el acceso directo del Área de clientes', async () => {
     await call('PUT', '/api/portal-admin/settings', conSesion(adminCookie), { ssoEnabled: false });
     try {
-      expect((await call('GET', '/api/cuenta', conSesion(ownerCookie))).json).toEqual({ correo: false });
+      expect((await call('GET', '/api/cuenta', conSesion(ownerCookie))).json).toEqual({ correo: false, panel: null });
       const r = await call('POST', '/api/cuenta/mailway', conSesion(ownerCookie), {});
       expect(r.status).toBe(409);
       expect(r.json.code).toBe('sso_unavailable');
@@ -305,13 +306,13 @@ describe('propietario de una cuenta', () => {
 
   it('sin correo contratado, o siendo miembro, no hay salto', async () => {
     const sinCorreo = await entrar(ownerSinCorreo.email);
-    expect((await call('GET', '/api/cuenta', conSesion(sinCorreo))).json).toEqual({ correo: false });
+    expect((await call('GET', '/api/cuenta', conSesion(sinCorreo))).json).toEqual({ correo: false, panel: null });
     const a = await call('POST', '/api/cuenta/mailway', conSesion(sinCorreo), {});
     expect(a.status).toBe(409);
     expect(a.json.code).toBe('mail_not_contracted');
 
     const miembro = await entrar(member.email);
-    expect((await call('GET', '/api/cuenta', conSesion(miembro))).json).toEqual({ correo: false });
+    expect((await call('GET', '/api/cuenta', conSesion(miembro))).json).toEqual({ correo: false, panel: null });
     const b = await call('POST', '/api/cuenta/mailway', conSesion(miembro), {});
     expect(b.status).toBe(403);
     expect(b.json.code).toBe('mail_owner_only');

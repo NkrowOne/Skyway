@@ -8,7 +8,7 @@
 > repos de GitHub y bases de datos sobre Docker, en un único servidor, con panel
 > web, métricas en vivo, dominios con TLS, backups y alertas.
 >
-> Versión de este documento: 0.43.0. Si el código y este documento discrepan,
+> Versión de este documento: 0.44.0. Si el código y este documento discrepan,
 > gana el código (`server/src/`).
 
 ---
@@ -177,6 +177,8 @@ server/src/
   sso.ts                salto al panel de Skyway con un ticket de un solo uso; nunca para la administración (§6.3)
   cuentanubimio.ts      cuenta Nubimio: la sesión del panel abre también el correo (Mailway) y Skyway se da a
                         conocer a Mailway (§6.9)
+  gestionauth.ts        claves de gestión `skg_` del panel de Nubimio (el panel de la web pública): lista cerrada de
+                        rutas, persona administradora y `session_epoch` en cada petición, y acceso de un solo uso (§6.9.1)
   proxyconfianza.ts     de qué proxies se acepta la IP del cliente (loopback y `skyway-traefik`)
   aiusage.ts            consumo de IA por modelo y líneas de cobro por coste más margen (§7.2.3)
   anthropicprices.ts    tarifa de Anthropic: lectura de su página de precios, catálogo interno de reserva y
@@ -207,7 +209,8 @@ server/src/
                         trabajos de aprovisionamiento), `portalservicios.ts` (catálogo y ampliaciones del Área de
                         clientes), `correo.ts` (`/api/mail/*`), `cuentacorreo.ts` (pestaña «Correo» de la cuenta),
                         `portalgestion.ts` (IA, correo y equipo desde el Área de clientes), `timeline.ts` y
-                        `portalactividad.ts` (actividad de la cuenta) y `servers.ts` (red de servidores)
+                        `portalactividad.ts` (actividad de la cuenta), `servers.ts` (red de servidores) y
+                        `gestion.ts` (claves de gestión y rutas propias del panel de Nubimio, §6.9.1)
   tools/                herramientas de terminal del servidor, sin red ni sesión (ver §9):
     reset-password.ts   restablecer la contraseña de un usuario (último recurso)
     token.ts            crear (con caducidad) y revocar tokens de API; la usa el instalador de Mailway
@@ -988,6 +991,8 @@ nunca aplica cambios, y se guarda en el despliegue para no pagarla dos veces.
 | `ai_usage_hourly` | agregado de `ai_usage_events` por `(workspace_id, hour, provider, model, key_id, billing, currency)`: peticiones (y cuántas estimadas), tokens, coste y venta en micro-céntimos. Alimenta los informes y las líneas `cost_plus` de la factura |
 | `passkeys` | credencial WebAuthn: `credential_id`, `public_key`, `counter`, `rp_id`… |
 | `api_tokens` | `token_hash` (sha256 hex), `prefix`, `expires_at` — tokens `sky_…` |
+| `gestion_keys` | claves de gestión `skg_…` del panel de Nubimio (§6.9.1): `id`, `name`, `key_hash` (sha256 hex, único; el secreto no se guarda), `prefix` (los 12 primeros caracteres, para reconocerla), `created_at`, `created_by`, `last_used_at` (se refresca como mucho una vez por minuto) y `revoked_at` |
+| `gestion_tickets` | accesos de un solo uso al panel de Nubimio: `id`, `ticket_hash` (sha256 hex, único), `user_id` (cae en cascada con la persona), `created_at`, `expires_at` (60 s) y `used_at`. Los caducados se purgan con los del Área de clientes |
 | `settings` | pares clave/valor: `jwtSecret`, `githubToken`, `rootDomain`, `letsencryptEmail`, `serverIp`, `serverIpv6` (opcional: sin ella, cualquier AAAA de un dominio cuenta como ajeno), canales de alerta, `importReport:<projectId>`, `billingProfile` (perfil fiscal del emisor, JSON: razón social, NIF, domicilio, IVA por defecto, `defaultIrpfRate`, `sifMode` veri/no-veri, IBAN…), claves de Stripe (`stripeSecretKey`, `stripeWebhookSecret`, `stripePublishableKey` — las secretas nunca se devuelven), gateway de IA (`ai.geminiApiKey` — clave del operador, nunca devuelta; `ai.allowedModels`, `ai.geminiBaseUrl`), autoactualización de la tarifa de IA (`ai.prices.auto` por defecto activada, `ai.prices.url` fuente propia, `ai.prices.currency` por defecto EUR, `ai.prices.fx`/`ai.prices.fxAt` cambio USD→moneda, `ai.prices.defaultMarginPct`, `ai.prices.autoAllow`, `ai.prices.lastAt`/`ai.prices.last` resultado del último pase), dunning (`billing.dunningGraceDays` por defecto 14, `billing.dunningCancelDays` por defecto 44, `billing.emailOnOverdue` aviso de impago al cliente por correo, apagado por defecto), Mailway (`mailway.baseUrl`, `mailway.serviceId`, `mailway.token` — token de gestión, nunca devuelto —, `mailway.traefikToken` y `mailway.traefikCache`, última configuración de Traefik saneada; `mailway.defaultPlanId`, plan con el que se crea el cliente si no lo elige un administrador; `mailway.hosts`, hosts públicos que anuncia la instancia; `mailway.containerHosts`, hosts de las reglas `Host(…)` de las etiquetas de Traefik de los contenedores `mailway-mail`, `mailway-webmail` y `mailway-panel`; `mailway.previousHosts`, nombres que fueron de la instancia (`[{host, lastSeen}]`) y siguen reservados hasta que el administrador los libera; `mailway.whitelabelHosts`, última lista buena de nombres de marca blanca de todos los clientes en cualquier estado, reservados para los servicios; `mailway.previousClient:<projectId>`, cliente que tenía el proyecto antes de desactivar el correo)… |
 | `projects` | `id`, `name`, `slug` (único), `workspace_id` (cuenta de cliente), `client` (reflejo denormalizado del nombre del workspace para la UI), página de estado (`status_token`, `status_enabled`, `status_notice`) |
 | `services` | `id`, `project_id`, `name`, `slug`, `type` (`git`/`database`/`image`), `config` (JSON), `config_rev` (revisión de la configuración: sube con cada cambio guardado que exige redesplegar) |
@@ -1158,6 +1163,12 @@ huérfanos).
   puede fabricarse acceso persistente. La única otra vía es la terminal del
   servidor (`tools/token.ts`, §9), sin endpoint HTTP: quien la ejecuta ya
   controla el Docker en el que corre Skyway.
+- **Claves de gestión** (`skg_…`, §6.9.1): la credencial del panel de Nubimio
+  (la web pública). Solo abren una lista cerrada de rutas del negocio, con la
+  persona administradora y su `session_epoch` comprobados en cada petición;
+  nunca cuentan como sesión, no controlan el servidor, no crean credenciales
+  y no cambian a dónde va el dinero. Hasheadas (sha256), revocables al
+  instante y creadas solo con sesión de navegador.
 - **Roles**: `admin` (control total del servidor), `owner` (propietario de un
   workspace: gestiona sus proyectos, crea sub-usuarios en él, acota sus módulos y
   ve su facturación; nunca toca ajustes del servidor, otros workspaces, su propia
@@ -2552,7 +2563,12 @@ publicar hasta pulsar «Publicar».
   por correo» (`mailto:` con asunto y texto), y la lista de enlaces recientes
   permite volver a ver uno pendiente y revocarlo. Con un Mailway que no
   declara `features.invites` el botón no aparece y sus rutas responden 409 sin
-  llamarle. Ambos son ajustes del cliente de correo: en una cuenta, valen para
+  llamarle. Con un Mailway que exige la cuenta Nubimio a quien administra un
+  cliente enlazado (`features.cuentaNubimioObligatoria`), en lugar del botón
+  se lee «El cliente accede a Mailway con su cuenta Nubimio: no necesita un
+  enlace de bienvenida», y si Mailway rechaza un enlace con
+  `nubimio_account_required` la respuesta es un 409 con ese mismo motivo.
+  Ambos son ajustes del cliente de correo: en una cuenta, valen para
   todos sus proyectos.
   Aislamiento: como el token es de administrador, **cada dominio y buzón se
   comprueba contra el resumen del cliente vinculado** antes de actuar (si no es
@@ -3148,8 +3164,9 @@ sale de aquí, con el token de gestión de administración. Hace falta Mailway
 
 | Ruta | Quién | Qué hace |
 |---|---|---|
-| `GET /api/cuenta` | sesión del navegador | `{ correo }`: si esta persona puede abrir el correo con su cuenta (el menú solo ofrece «Correo» entonces). |
+| `GET /api/cuenta` | sesión del navegador | `{ correo, panel }`: si esta persona puede abrir el correo con su cuenta (el menú solo ofrece «Correo» entonces) y, solo para un administrador, la dirección del panel de Nubimio (`<web>/panel`) cuando ya se puede abrir; `null` si no (§6.9.1). |
 | `POST /api/cuenta/mailway` | **solo sesión del navegador**, 12 por persona y minuto | `{ url, expiresAt }`: acceso de un solo uso al correo (120 s). `Cache-Control: no-store`. |
+| `POST /api/cuenta/panel` | **solo sesión del navegador** de un administrador, 12 por minuto | `{ url, expiresAt }`: acceso de un solo uso al panel de Nubimio (60 s). `Cache-Control: no-store`. Detalle en §6.9.1. |
 
 - **Solo la sesión del navegador** pide el salto (`requireSession`): abre una
   sesión en otro panel, así que ni un token `sky_` ni una clave `skp_` pueden
@@ -3198,6 +3215,122 @@ sale de aquí, con el token de gestión de administración. Hace falta Mailway
   passkeys siguen siendo de cada panel: su identificador (`rpId`) es el nombre
   exacto del panel y no se amplía al dominio común, porque entonces cualquier
   web de ese dominio podría pedirlas.
+
+### 6.9.1 Panel de Nubimio: clave de gestión (`gestionauth.ts`, `routes/gestion.ts`)
+
+El panel de la web pública (`<web>/panel`, el panel de Nubimio) es el panel
+principal del negocio: cuentas, presupuestos, facturas, catálogo y precios,
+correo y alojamiento. No guarda datos: se los pide a Skyway servidor a
+servidor con una **clave de gestión** `skg_…`. Existe para que una web pública
+no tenga que guardar un token `sky_` de administrador, que lo puede todo
+(Docker incluido).
+
+**Modelo de seguridad**
+
+- **Lista cerrada, denegado por defecto.** La clave solo abre las rutas de
+  `RUTAS_GESTION` (`gestionauth.ts`), comparadas con el método y el **patrón**
+  de la ruta que resolvió Fastify (`req.routeOptions.url`), nunca con la URL
+  que envía el cliente. Lo que no está en la lista responde
+  `403 gestion_route_forbidden`, también las rutas públicas, las que no
+  existen y las que se añadan después: una ruta nueva no se abre sola. El
+  criterio: lo que es llevar el negocio, sí; lo que controla el servidor, crea
+  credenciales o cambia a dónde va el dinero, no.
+- **Dos capas.** Un gancho `onRequest` de `app.ts` resuelve cualquier petición
+  con `Authorization: Bearer skg_…` antes que ninguna ruta y la rechaza si no
+  pasa; además, `currentUser` solo reconoce a la persona cuando la clave, la
+  persona y la ruta son buenas. Una petición con `skg_` nunca cae a la cookie
+  de sesión.
+- **La clave identifica a la web, no a la persona.** Cada petición lleva
+  `X-Gestion-User: <id>` y `X-Gestion-Epoch: <session_epoch>`, que la web
+  guarda en su sesión firmada al entrar. Skyway comprueba en CADA petición que
+  la persona existe, es administradora y que su `session_epoch` es el mismo:
+  cambiarle la contraseña, quitarle el rol o eliminarla corta su sesión del
+  panel de Nubimio en la siguiente petición (`401 gestion_session_expired`).
+  «Rotar sesiones» (§7.9) y cerrar sesión en Skyway no cambian el
+  `session_epoch`: la sesión del panel de Nubimio es de la web, que la cierra
+  ella. Para cortarlo de inmediato para todos, revoca la clave.
+- **Sin caché de claves.** Cada petición busca el hash SHA-256 de la clave en
+  `gestion_keys`; revocarla corta al instante (`401 gestion_key_invalid`). El
+  secreto se muestra una sola vez, al crearla. Como mucho hay 5 claves activas.
+- **Nunca cuenta como sesión del navegador.** `requireSession` la rechaza
+  siempre (`403 gestion_session_required`), así que no crea tokens, llaves de
+  acceso, claves del portal ni otras claves de gestión, ni pide los saltos de
+  §6.9. Tampoco abre `/api/portal/*` (exige `skp_`) ni `/gw/*` (exige una clave
+  de IA).
+- **Lo que no cambia aunque la ruta esté en la lista** (`403
+  gestion_session_required`, «se cambia en Skyway, con la sesión iniciada»):
+  la cuenta bancaria, Stripe y el correo saliente del perfil fiscal
+  (`PUT /api/billing/profile`); la dirección de la web y la del panel
+  (`PUT /api/portal-admin/settings`), que deciden a dónde van los enlaces de
+  acceso; y la fuente de las tarifas de IA (`PUT /api/ai/gateway/prices/config`,
+  campo `url`). El alta de cliente con clave de IA (`POST /api/clients/onboard`
+  con `ai`) sigue exigiendo sesión del navegador.
+- **Límite por clave**: 1200 peticiones por minuto (`429 rate_limited` con
+  `Retry-After`). Se cuenta en cuanto la clave es buena, también para lo que
+  después se rechaza.
+- **Auditoría**: cada acción queda con el actor
+  `<correo> · gestión:<nombre de la clave>`. Nunca se registran claves ni
+  accesos de un solo uso.
+- **La guarda de origen (CSRF) no cambia**: la web habla con `Bearer` y sin
+  cookie.
+
+**Entrar en el panel de Nubimio**
+
+1. En Skyway, «Panel de Nubimio» (menú, solo para la administración) lleva a
+   `<web>/panel`. La web, sin sesión propia, genera un `estado` y redirige a
+   `/cuenta/panel?estado=…` de Skyway. Quien llega sin sesión accede primero
+   (solo esa ruta y la del correo: no es un «volver a» genérico).
+2. La página pide `POST /api/cuenta/panel` con `{ state }` (16 a 128
+   caracteres de `A-Z a-z 0-9 _ -`). Solo la sesión del navegador de un
+   administrador: `403 admin_only` para el resto, `409 panel_unavailable` si
+   falta la dirección de la web o no hay ninguna clave de gestión activa.
+   Responde `{ url, expiresAt }` con
+   `url = <web>/panel/acceso?ticket=…&estado=…`. El acceso son 32 bytes
+   aleatorios, solo se guarda su hash, vale 60 s y un solo uso. Queda en el
+   registro como `cuenta_panel`, sin el acceso ni el `estado`.
+3. La web comprueba su `estado` y canjea el acceso con su clave:
+   `POST /api/gestion/acceso` con `{ ticket }` → `{ user: { id, email, name },
+   epoch }` (la única ruta sin `X-Gestion-User`; 30 canjes por clave y minuto).
+   El canje es atómico (un solo ganador) y vuelve a comprobar que la persona
+   sigue siendo administradora; si no vale, `401 invalid_ticket`. Queda en el
+   registro como `login_gestion`. Skyway no guarda el nombre de quien accede:
+   `name` es la parte local de su correo.
+
+**Qué abre la clave** (la lista completa y su porqué, en `RUTAS_GESTION`)
+
+| Área | Rutas |
+|---|---|
+| Cuentas | `GET`/`POST /api/workspaces`, `GET`/`PATCH /api/workspaces/:id`, su consumo (`usage`, `usage/series`), `alerts`, `timeline` y `services`, y `GET /api/modules`. Sin eliminar una cuenta, sin su equipo y sin sus módulos ni su servidor. |
+| Facturas | listar, generar y crear en una cuenta; `PATCH`/`DELETE /api/invoices/:id`, su PDF, enviarla por correo y rectificarla. Sin el enlace de pago de Stripe. |
+| Contabilidad | `GET`/`PUT /api/billing/profile` (con el límite de arriba), `GET`/`PUT /api/billing/automation`, `GET /api/accounting/summary`, `…/invoices` y `…/export.csv`. |
+| Presupuestos | todo su ciclo (`/api/quotes*`: crear, previsualizar, ajustes, cambiar, enviar, duplicar, cancelar, aceptar, factura del resto, activar lo recurrente, registrar el pago y PDF). |
+| Solicitudes | `GET /api/requests`, `GET`/`PATCH`/`DELETE /api/requests/:id` y `POST /api/requests/:id/quote`. |
+| Altas | `POST /api/clients/onboard` (sin `ai`), `GET /api/launch/options`, `POST /api/launch` y los trabajos de aprovisionamiento (listar, reintentar, cancelar). |
+| Catálogo y precios | productos y planes (`GET`, `POST`, `PATCH`, `DELETE`), suscripciones de una cuenta y cargos puntuales. |
+| IA | claves de una cuenta (ver, cambiar límites, bloquear, desbloquear y revocar; **no crear**), `GET /api/ai/gateway/config` (solo dice si hay claves de proveedor), tarifas (`GET`, `PUT …/prices/config` sin `url`, `PUT`/`DELETE …/prices/:model`), ajustes de IA de una cuenta y consumo. |
+| Avisos y «Pendiente» | `GET /api/alerts`, `POST /api/alerts/read-all`, `POST /api/alerts/:id/resolve` y las cinco rutas de `/api/pendientes*`. |
+| Área de clientes | `GET`/`PUT /api/portal-admin/settings` (sin las direcciones). |
+| Correo | `GET /api/mailway/status`, `GET /api/mailway/plans`, el correo de una cuenta (`GET …/mail`, `POST …/mail/enable`, `GET …/mail/activity`, suspender y activar un buzón), `GET /api/mail/settings` y `GET /api/mail/log`. Sin la conexión con Mailway y sin altas de buzones (entregan una contraseña). |
+| Personas | `GET /api/users` y `POST /api/users/:id/password-link` (nunca a un administrador; el enlace viaja solo por correo). Sin altas, cambios ni bajas. |
+| Propias | `POST /api/gestion/acceso`, `GET /api/gestion/ping`, `…/resumen`, `…/correo` y `…/alojamiento` (§7.21). |
+
+**Nunca**: proyectos, servicios, despliegues, variables, archivos, consola de
+base de datos, stacks, dominios, GitHub, WebDAV, monitor, sistema, servidores,
+`POST|PATCH|DELETE /api/users*`, tokens, llaves de acceso, seguridad,
+`PUT /api/mailway/config`, `/api/mail/mailway/connect`, claves del portal,
+claves de gestión, `/api/cuenta/*` y `/api/auth/*`.
+`server/test/gestion.test.ts` lo comprueba con rutas reales, además de que
+todas las de la lista existen.
+
+**Antes de añadir una ruta a la lista**, lee su manejador: no puede devolver un
+secreto en claro, controlar el servidor, crear una credencial ni cambiar a
+dónde va el dinero.
+
+**Puesta en marcha**: en «Área de clientes» → «Panel de Nubimio» se crea la
+clave (con la sesión iniciada) y se copia a la web como `SKYWAY_GESTION_KEY`,
+junto a `SKYWAY_URL`. El menú solo ofrece «Panel de Nubimio» cuando hay
+dirección de la web y al menos una clave activa. Para relevar la clave: crea
+otra, cámbiala en la web y revoca la anterior.
 
 ### 6.10 «Pendiente»: la bandeja del propietario (`pendientes.ts`, `resumendiario.ts`)
 
@@ -3252,6 +3385,7 @@ cubre y lo que queda fuera, está en [PANEL-PENDIENTES.md](PANEL-PENDIENTES.md).
 ## 7. Referencia de la API REST
 
 Convenciones: base `/api`. Autenticación por **cookie** de sesión o **`Authorization: Bearer sky_…`**.
+Las claves `skp_` (Área de clientes) y `skg_` (panel de Nubimio, §7.21) solo abren sus rutas.
 Niveles: **público** · **auth** (sesión o token) · **session** (solo cookie) ·
 **admin** (rol admin) · **+access** (además, acceso al workspace del recurso).
 Los cuerpos son JSON salvo indicación; la subida de archivos es binaria.
@@ -3952,7 +4086,7 @@ traspasan). «manage» = administrador o propietario de la cuenta del proyecto.
 | POST | `/projects/:id/mail/domains/:domainId/webmail/primary` | manage | lo marca como webmail principal del cliente (el que usan sus enlaces y datos de conexión) → `{webmail}`; 400 `webmail_not_active` de Mailway si no está en servicio. Audita `mailway_webmail_primary` |
 | PUT | `/projects/:id/mail/webmail-automatico` | manage | `{activo: boolean}` → `{automatico, global, domains}` (`domains` con la forma de `summary.webmail.domains`). Interruptor del webmail automático del cliente vinculado (`PUT /api/clients/:id/webmail-automatico`): encendido, Mailway prepara al momento `webmail.<dominio>` de cada dominio con la propiedad comprobada (y Skyway reserva esos nombres sin esperar al puente); apagado, retira los que creó solo, con su registro DNS. Con el interruptor global apagado se guarda sin efecto (`global: false`). Encenderlo exige la cuenta y el cliente activos (403/409); apagarlo, no. 409 sin llamar a Mailway si no declara `features.webmailAutomatico`. Audita `mailway_webmail_automatico`. 10/min |
 | GET | `/projects/:id/mail/invites` | manage | `{invites:[{id, email, name, createdAt, expiresAt, openedAt, acceptedAt, revokedAt, status:'pending'\|'accepted'\|'expired'\|'revoked', recoverable}], suggestedEmail, clientName}`: enlaces de bienvenida del cliente (los 50 más recientes, sin URL) y el correo que se propone para uno nuevo (el de contacto del cliente en Mailway o, si no tiene, el del propietario de la cuenta). Esta ruta y las tres siguientes responden 409 sin llamar a Mailway si el Mailway conectado no declara `features.invites` |
-| POST | `/projects/:id/mail/invites` | manage | `{email, name?(≤80), ttlHours?(1-720, 168 por defecto)}` → 201 `{invite:{id, url, email, name, expiresAt, existingUser}}`: enlace de bienvenida de la persona de contacto (crea su acceso al panel de Mailway y entra en la puesta en marcha); sirve una vez y sustituye al pendiente de ese correo. La URL se devuelve aquí y nunca se audita. 403 con la cuenta suspendida; 409 con el cliente suspendido o si el correo ya es de otra cuenta de Mailway (`user_exists`, sin decir de cuál). Audita `mailway_invite_created`. 10/min |
+| POST | `/projects/:id/mail/invites` | manage | `{email, name?(≤80), ttlHours?(1-720, 168 por defecto)}` → 201 `{invite:{id, url, email, name, expiresAt, existingUser}}`: enlace de bienvenida de la persona de contacto (crea su acceso al panel de Mailway y entra en la puesta en marcha); sirve una vez y sustituye al pendiente de ese correo. La URL se devuelve aquí y nunca se audita. 403 con la cuenta suspendida; 409 con el cliente suspendido o si el correo ya es de otra cuenta de Mailway (`user_exists`, sin decir de cuál), y 409 si Mailway exige la cuenta Nubimio a quien administra ese cliente (su `nubimio_account_required`: no hay acceso que crear). Audita `mailway_invite_created`. 10/min |
 | GET | `/projects/:id/mail/invites/:inviteId/url` | manage | `{invite:{id, url, email, name, expiresAt, existingUser:null}}` de un enlace pendiente; 404 si ya no es válido (`invite_invalid`), 409 si Mailway ya no conserva la URL (`invite_not_recoverable`). Audita `mailway_invite_viewed`. 20/min |
 | DELETE | `/projects/:id/mail/invites/:inviteId` | manage | revoca un enlace pendiente → `{ok, revoked:true}`; uno caducado o ya revocado → `{ok, revoked:false}` sin llamar a Mailway; uno aceptado → 409. Audita `mailway_invite_revoked` |
 | POST | `/projects/:id/mail/mailboxes` | manage | `{domainId, localPart, displayName?(≤80)}` → `{mailbox, password}` (la contraseña, **una sola vez**). `localPart` como en Mailway: `a-z0-9._-`, sin `+`. Los nombres reservados (abuse, admin, administrator, hostmaster, postmaster, root, security, ssladmin, webmaster) solo los crea un admin (403) |
@@ -4263,6 +4397,34 @@ Rutas de `routes/pendientes.ts`. Todas **admin**. Errores `{error, code}`.
 | GET | `/pendientes/resumen` | admin | `{resumen: {activado, hora, ultimoEnvio, destino, correoListo}}` |
 | PUT | `/pendientes/resumen` | admin | `{activado?, hora?}` (hora 0–23) → `{resumen}`; `400 validation` |
 | POST | `/pendientes/resumen/enviar` | admin | envía el resumen ahora, sin contar para el del día → `{enviado: true, asuntos, destino}` o `{enviado: false, mensaje}` si no hay nada pendiente; `409 resumen_sin_destino`, `409 resumen_fallo` |
+
+### 7.21 Panel de Nubimio: claves de gestión (§6.9.1)
+Rutas de `routes/gestion.ts` y `routes/cuenta.ts`. Errores `{error, code}`.
+«gestión» = `Authorization: Bearer skg_<48 hex>` con `X-Gestion-User` y
+`X-Gestion-Epoch` (salvo el canje); ni la cookie del panel ni un token `sky_`
+abren `/gestion/*`. Todas las respuestas de `/gestion/*` llevan
+`Cache-Control: no-store`.
+
+| Método | Ruta | Nivel | Descripción |
+| --- | --- | --- | --- |
+| GET | `/gestion-admin/keys` | admin | `{keys: [{id, name, prefix, status: 'active'\|'revoked', createdAt, lastUsedAt}]}` (nunca el secreto) |
+| POST | `/gestion-admin/keys` | admin + session | `{name}` (1 a 80) → `201 {key, secret}` (el secreto, una sola vez); `409 too_many_keys` (5 activas), `400 validation`. Audita `gestion_key_created` |
+| DELETE | `/gestion-admin/keys/:id` | admin + session | revoca la clave → `{ok}`; `404 not_found`. Audita `gestion_key_revoked` |
+| GET | `/cuenta` | session | `{correo, panel}`: `panel` es `<web>/panel` para un administrador con la dirección de la web indicada y una clave de gestión activa; si no, `null` |
+| POST | `/cuenta/panel` | session (administrador) | `{state}` (16 a 128 de `A-Za-z0-9_-`) → `{url, expiresAt}` con `url = <web>/panel/acceso?ticket=…&estado=<state>` (60 s, un uso); `403 admin_only`, `400 validation`, `409 panel_unavailable`, `429 rate_limited` (12/min). Audita `cuenta_panel`, sin el acceso |
+| POST | `/gestion/acceso` | gestión (sin persona) | `{ticket}` → `{user: {id, email, name}, epoch}`; `401 invalid_ticket` (no existe, caducado, ya usado o la persona ya no es administradora); 30/min por clave. Audita `login_gestion` |
+| GET | `/gestion/ping` | gestión | `{ok: true, version, brand, user: {id, email, name}, urls: {skyway, mailway}, features: {mailway, ai, mail}}`. `urls.*` es la dirección pública de cada panel o `null`; `features`: Mailway conectado, alguna clave de proveedor de IA y correo saliente listo |
+| GET | `/gestion/resumen` | gestión | `{accounts: {total, suspended}, quotes: {draft, sent, accepted, awaitingPaymentCents}, invoices: {draft, issuedUnpaid: {count, cents}, overdue: {count, cents}, paidThisMonthCents}, requests: {new}, currency}`. Los importes son de la moneda del perfil fiscal; lo que está en otra divisa cuenta en su número, no en la suma |
+| GET | `/gestion/correo` | gestión | `{configured, status: 'ok'\|'not_configured'\|'unavailable', error?, plans: [{id, name, maxDomains, maxMailboxes, maxAliases, mailboxQuotaMb}], accounts: [{workspaceId, workspaceName, clientId, plan: {id, name}\|null, suspended, domains, mailboxes, aliases, messagesLast30d}], unlinked}`. Siempre `200`: sin Mailway o si no responde en 6 s, listas vacías y el estado (`error` solo con `unavailable`). `unlinked`: clientes de Mailway que no son de ninguna cuenta |
+| GET | `/gestion/alojamiento` | gestión | `{accounts: [{workspaceId, workspaceName, status, plan: {id, name, priceCents, currency, interval}\|null, quota, usage, over, projects: [{id, name, services: [{id, name, type: 'web'\|'app'\|'database', status: 'running'\|'stopped'\|'failed'\|'deploying'\|'unknown', domains}]}]}], unassigned: [{id, name, services}]}`. `quota`: `{cpuCores, memoryMb, diskMb, maxProjects, maxServices, maxMembers}`; `usage`: `{cpuCores, memoryMb, diskMb, projects, services, members}` (lo reservado por sus servicios); `over`: `{cpu, memory, disk, projects, services, members}`, qué supera la cuota. `unassigned`: proyectos sin cuenta. Solo metadatos: nunca variables, tokens, cadenas de conexión ni rutas de ficheros |
+
+Errores comunes de una petición con clave de gestión, en cualquier ruta:
+`401 gestion_key_invalid` (clave mal formada, desconocida o revocada),
+`401 gestion_session_expired` (faltan las cabeceras de la persona, ya no es
+administradora o su `session_epoch` ha cambiado), `403 gestion_route_forbidden`
+(la ruta no está en la lista cerrada), `403 gestion_session_required` (la
+acción se hace en Skyway, con la sesión iniciada) y `429 rate_limited` (1200
+por minuto y clave, con `Retry-After`).
 
 ---
 

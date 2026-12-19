@@ -503,11 +503,16 @@ export default function MailModal({
           )}
           {canManage && (
             <span className="flex flex-wrap items-center gap-1.5">
-              {/* Solo con un Mailway que admite los enlaces de bienvenida. */}
-              {data.features?.invites && (
-                <Button variant="secondary" size="sm" onClick={() => setWelcomeOpen(true)}>
-                  <Send size={12} /> Enviar configuración inicial
-                </Button>
+              {/* Solo con un Mailway que admite los enlaces de bienvenida, y no si
+                  el cliente accede con su cuenta Nubimio: no hay acceso que crear. */}
+              {data.features?.cuentaNubimioObligatoria ? (
+                <span className="text-xs text-subtle">El cliente accede a Mailway con su cuenta Nubimio: no necesita un enlace de bienvenida.</span>
+              ) : (
+                data.features?.invites && (
+                  <Button variant="secondary" size="sm" onClick={() => setWelcomeOpen(true)}>
+                    <Send size={12} /> Enviar configuración inicial
+                  </Button>
+                )
               )}
               <Button variant="ghost" size="sm" onClick={() => setUnlinkOpen(true)} className="text-sub">
                 <Unlink size={13} /> Desactivar correo
@@ -597,6 +602,7 @@ export default function MailModal({
           workspaceName={account?.workspaceName ?? null}
           shared={!!account?.shared}
           blocked={!!data?.accountSuspended || !!data?.summary?.client.suspended}
+          cuentaNubimio={!!data?.features?.cuentaNubimioObligatoria}
           onClose={() => setWelcomeOpen(false)}
         />
       )}

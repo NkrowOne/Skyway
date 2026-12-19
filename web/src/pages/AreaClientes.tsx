@@ -10,14 +10,16 @@ import { cx, timeAgo } from '../utils';
 
 /*
  * Ajustes del «Área de clientes»: la conexión con la web pública (URL y claves
- * `skp_` con las que habla con Skyway), los ajustes de los presupuestos y una
- * lista de comprobación de lo que falta para que todo funcione.
+ * `skp_` con las que habla con Skyway), la clave de gestión `skg_` del panel de
+ * Nubimio, los ajustes de los presupuestos y una lista de comprobación de lo
+ * que falta para que todo funcione.
  */
 
 export default function AreaClientesPage() {
   const perfil = useQuery({ queryKey: ['billing-profile'], queryFn: () => api.get<BillingProfileResponse>('/billing/profile') });
   const portal = useQuery({ queryKey: ['portal-settings'], queryFn: () => api.get<PortalSettings>('/portal-admin/settings') });
   const claves = useQuery({ queryKey: ['portal-keys'], queryFn: () => api.get<{ keys: PortalKey[] }>('/portal-admin/keys') });
+  const gestion = useQuery({ queryKey: ['gestion-keys'], queryFn: () => api.get<{ keys: PortalKey[] }>('/gestion-admin/keys') });
   const mailway = useQuery({ queryKey: ['mailwayConfig'], queryFn: () => api.get<MailwayConfigView>('/mailway/config'), staleTime: 60_000 });
 
   return (
@@ -29,10 +31,18 @@ export default function AreaClientesPage() {
         className="mb-6"
       />
       <div className="flex flex-col gap-5">
-        <Comprobacion perfil={perfil.data} portal={portal.data} claves={claves.data?.keys} mailway={mailway.data} cargando={perfil.isLoading || portal.isLoading || claves.isLoading} />
+        <Comprobacion
+          perfil={perfil.data}
+          portal={portal.data}
+          claves={claves.data?.keys}
+          gestion={gestion.data?.keys}
+          mailway={mailway.data}
+          cargando={perfil.isLoading || portal.isLoading || claves.isLoading}
+        />
         <AjustesPortal q={portal} />
         <Autoservicio q={portal} />
         <Claves q={claves} />
+        <PanelNubimio q={gestion} />
         <AjustesPresupuestos />
         <CorreoPrueba smtp={perfil.data?.smtp.configured ?? null} />
       </div>
@@ -46,12 +56,14 @@ function Comprobacion({
   perfil,
   portal,
   claves,
+  gestion,
   mailway,
   cargando,
 }: {
   perfil?: BillingProfileResponse;
   portal?: PortalSettings;
   claves?: PortalKey[];
+  gestion?: PortalKey[];
   mailway?: MailwayConfigView;
   cargando: boolean;
 }) {
@@ -91,6 +103,14 @@ function Comprobacion({
       detalle: 'Opcional. Para que el cliente acceda al panel de su correo desde el Área de clientes.',
       to: '/settings',
       accion: 'Conectar en Ajustes',
+      opcional: true,
+    },
+    {
+      ok: (gestion ?? []).some((k) => k.status === 'active'),
+      texto: 'Clave de gestión creada',
+      detalle: 'Opcional. Para llevar el negocio desde el panel de la web pública.',
+      to: '#panel-nubimio',
+      accion: 'Crear una clave',
       opcional: true,
     },
   ];
@@ -441,6 +461,153 @@ function Claves({ q }: { q: UseQueryResult<{ keys: PortalKey[] }> }) {
         onConfirm={() => revocando && revocar.mutate(revocando.id)}
         title="Revocar clave"
         message={`La clave «${revocando?.name ?? ''}» dejará de funcionar al instante. Si la web pública la está usando, el Área de clientes dejará de estar disponible hasta que configures otra.`}
+        confirmLabel="Revocar"
+        loading={revocar.isPending}
+      />
+    </section>
+  );
+}
+
+// ---------- Panel de Nubimio: claves de gestión skg_ ----------
+
+function PanelNubimio({ q }: { q: UseQueryResult<{ keys: PortalKey[] }> }) {
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const [creando, setCreando] = useState(false);
+  const [nombre, setNombre] = useState('');
+  const [nueva, setNueva] = useState<string | null>(null);
+  const [revocando, setRevocando] = useState<PortalKey | null>(null);
+
+  // Con la primera clave aparece «Panel de Nubimio» en el menú, y sin ninguna se va.
+  const refrescar = () => {
+    queryClient.invalidateQueries({ queryKey: ['gestion-keys'] });
+    queryClient.invalidateQueries({ queryKey: ['cuenta'] });
+  };
+  const crear = useMutation({
+    mutationFn: () => api.post<{ key: PortalKey; secret: string }>('/gestion-admin/keys', { name: nombre.trim() }),
+    onSuccess: (r) => {
+      setCreando(false);
+      setNombre('');
+      setNueva(r.secret);
+      refrescar();
+    },
+  });
+  const revocar = useMutation({
+    mutationFn: (id: string) => api.del(`/gestion-admin/keys/${id}`),
+    onSuccess: () => {
+      setRevocando(null);
+      toast('Clave revocada: deja de funcionar al instante', 'ok');
+      refrescar();
+    },
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
+
+  const keys = q.data?.keys ?? [];
+  return (
+    <section id="panel-nubimio" className="card scroll-mt-20">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line px-4 py-3">
+        <div className="min-w-0 flex-1 basis-64">
+          <h2 className="text-base font-semibold">Panel de Nubimio</h2>
+          <p className="mt-0.5 text-xs leading-5 text-subtle">
+            Con una clave de gestión, el panel de la web pública lleva el negocio: cuentas, presupuestos, facturas, catálogo, correo y consumo. La web la guarda en{' '}
+            <span className="font-mono">SKYWAY_GESTION_KEY</span>, junto a <span className="font-mono">SKYWAY_URL</span>.
+          </p>
+          <p className="text-xs leading-5 text-subtle">
+            No da acceso a proyectos, servicios, despliegues ni variables, no crea credenciales y no cambia la cuenta bancaria, Stripe ni el correo saliente.
+          </p>
+        </div>
+        <Button size="sm" onClick={() => setCreando(true)}>
+          <Plus size={13} /> Crear clave
+        </Button>
+      </div>
+      {q.isError ? (
+        <ErrorState compact title="No se han podido cargar las claves de gestión" error={q.error} onRetry={() => q.refetch()} retrying={q.isFetching} />
+      ) : q.isLoading ? (
+        <div className="flex flex-col gap-3 p-4" aria-busy>
+          <Skeleton className="h-10 w-full" />
+        </div>
+      ) : keys.length === 0 ? (
+        <EmptyState compact icon={<KeyRound />} title="No hay claves de gestión" description="Crea una y guárdala en la configuración de la web pública para activar su panel." />
+      ) : (
+        <ul className="divide-y divide-line">
+          {keys.map((k) => {
+            const activa = k.status === 'active';
+            return (
+              <li key={k.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                <div className="min-w-0">
+                  <p className="flex flex-wrap items-center gap-2 text-sm">
+                    <span className="min-w-0 break-words font-medium">{k.name}</span>
+                    <span className="font-mono text-xs text-subtle">{k.prefix}…</span>
+                    <StatusBadge tone={activa ? 'ok' : 'neutral'} label={activa ? 'Activa' : 'Revocada'} />
+                  </p>
+                  <p className="text-xs text-subtle">
+                    Creada el {fecha(k.createdAt)} · {k.lastUsedAt ? `último uso ${timeAgo(k.lastUsedAt)}` : 'sin usar todavía'}
+                  </p>
+                </div>
+                {activa && (
+                  <Button size="sm" variant="danger" onClick={() => setRevocando(k)}>
+                    <Trash2 size={13} /> Revocar
+                  </Button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      <Modal open={creando} onClose={() => setCreando(false)} title="Crear clave de gestión">
+        <form
+          className="flex flex-col gap-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (nombre.trim()) crear.mutate();
+          }}
+        >
+          <Field label="Nombre" hint="Para reconocerla después. Por ejemplo: «Panel de Nubimio».">
+            <input className="input" value={nombre} onChange={(e) => setNombre(e.target.value)} autoFocus maxLength={80} />
+          </Field>
+          {crear.isError && (
+            <p role="alert" className="text-sm text-err">
+              {(crear.error as Error).message}
+            </p>
+          )}
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setCreando(false)}>
+              Cancelar
+            </Button>
+            <Button type="submit" loading={crear.isPending} disabled={!nombre.trim()}>
+              Crear clave
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal open={!!nueva} onClose={() => setNueva(null)} title="Clave de gestión creada">
+        {nueva && (
+          <div className="flex flex-col gap-3">
+            <p className="flex items-start gap-2 text-sm text-txt">
+              <AlertTriangle size={15} className="mt-0.5 shrink-0 text-warn" aria-hidden />
+              <span>
+                Cópiala ahora y guárdala en <span className="font-mono">SKYWAY_GESTION_KEY</span> de la web pública: no se volverá a mostrar.
+              </span>
+            </p>
+            <div className="flex items-center gap-1 rounded-lg border border-line bg-surface2/60 pl-3">
+              <code className="min-w-0 flex-1 break-all py-2 font-mono text-xs">{nueva}</code>
+              <CopyButton value={nueva} title="Copiar clave" />
+            </div>
+            <div className="flex justify-end">
+              <Button onClick={() => setNueva(null)}>Ya la he copiado</Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <ConfirmModal
+        open={!!revocando}
+        onClose={() => setRevocando(null)}
+        onConfirm={() => revocando && revocar.mutate(revocando.id)}
+        title="Revocar clave de gestión"
+        message={`La clave «${revocando?.name ?? ''}» dejará de funcionar al instante. Si la web pública la está usando, su panel dejará de estar disponible hasta que configures otra.`}
         confirmLabel="Revocar"
         loading={revocar.isPending}
       />

@@ -18,7 +18,7 @@
 import { brandName } from './brandmail';
 import { emailDelActor, getProject, getService, getUser, listWorkspaceUsers, negocioAll, negocioGet } from './db';
 import type { UserRow } from './types';
-import { safeParse } from './util';
+import { MILLARES_SIEMPRE, safeParse } from './util';
 
 export type TimelineCategory = 'quote' | 'billing' | 'mail' | 'ai' | 'service' | 'team' | 'account' | 'request' | 'email';
 
@@ -95,7 +95,7 @@ const num = (v: unknown): number => (typeof v === 'number' ? v : Number(v) || 0)
 
 function dinero(cents: number, currency: string): string {
   try {
-    return new Intl.NumberFormat('es-ES', { style: 'currency', currency: currency || 'EUR' }).format(cents / 100);
+    return new Intl.NumberFormat('es-ES', { style: 'currency', currency: currency || 'EUR', ...MILLARES_SIEMPRE }).format(cents / 100);
   } catch {
     return `${(cents / 100).toFixed(2)} ${currency}`;
   }
@@ -485,6 +485,7 @@ export const TITULOS_ADMIN: Record<string, string> = {
   cloudflare_token_saved: 'Token de Cloudflare guardado',
   connector_created: 'Conector creado',
   connector_deleted: 'Conector eliminado',
+  cuenta_panel: 'Panel de Nubimio abierto con la cuenta',
   data_migration_canceled: 'Migración de datos cancelada',
   data_migration_started: 'Migración de datos iniciada',
   db_integrity_failed: 'Fallo de integridad de la base de datos',
@@ -505,6 +506,8 @@ export const TITULOS_ADMIN: Record<string, string> = {
   file_downloaded: 'Archivo descargado',
   file_mkdir: 'Carpeta creada',
   file_uploaded: 'Archivo subido',
+  gestion_key_created: 'Clave de gestión del panel de Nubimio creada',
+  gestion_key_revoked: 'Clave de gestión del panel de Nubimio revocada',
   github_app_created: 'Aplicación de GitHub creada',
   github_app_disconnected: 'Aplicación de GitHub desconectada',
   github_app_webhook_updated: 'Webhook de la aplicación de GitHub modificado',
@@ -523,6 +526,7 @@ export const TITULOS_ADMIN: Record<string, string> = {
   invoice_stripe_link_expired: 'Enlace de pago de Stripe caducado',
   login_blocked: 'Inicio de sesión bloqueado',
   login_failed: 'Inicio de sesión fallido',
+  login_gestion: 'Inicio de sesión en el panel de Nubimio',
   recovery_failed: 'Recuperación del acceso fallida',
   login_passkey: 'Inicio de sesión con llave de acceso',
   logout: 'Cierre de sesión',

@@ -3,6 +3,7 @@ import jwt from 'jsonwebtoken';
 import { FastifyReply, FastifyRequest } from 'fastify';
 import { config } from './config';
 import { getApiTokenByHash, getProject, getService, getSetting, getUser, listUserProjectIds, setSetting, touchApiToken, userHasProject } from './db';
+import { actorGestion, claveGestionDe, exigirSesionDeSkyway, resolverGestion, responderRechazoGestion } from './gestionauth';
 import { MODULE_LABEL, ModuleKey } from './modules';
 import { moduleEnabled, workspaceOfProject, workspacePlan } from './quota';
 import { ProjectRow, UserRow } from './types';
@@ -14,8 +15,11 @@ declare module 'fastify' {
     authUser?: UserRow | null;
     /** Cómo nombrar al actor en auditoría (email, o email · token:nombre). */
     authActor?: string;
-    /** Con qué se autenticó: sesión de navegador ('cookie') o token de API ('token'). */
-    authMethod?: 'cookie' | 'token';
+    /**
+     * Con qué se autenticó: sesión de navegador ('cookie'), token de API
+     * ('token') o clave de gestión del panel de Nubimio ('gestion').
+     */
+    authMethod?: 'cookie' | 'token' | 'gestion';
   }
 }
 
@@ -135,10 +139,26 @@ export function hashApiToken(token: string): string {
 /**
  * Resuelve el usuario de la petición: primero token Bearer de API
  * (automatizaciones, Claude), después cookie de sesión. Cachea en la request.
+ *
+ * Una clave de gestión (`skg_`, ver `gestionauth.ts`) va aparte: el usuario es
+ * el administrador que dice la web y se comprueba aquí, y solo en las rutas de
+ * su lista cerrada. Si no pasa, no hay usuario: nunca se mira la cookie, para
+ * que una petición con la clave no pueda acabar con más permisos que ella.
  */
 export function currentUser(req: FastifyRequest): UserRow | null {
   if (req.authUser !== undefined) return req.authUser;
   let user: UserRow | null = null;
+
+  if (claveGestionDe(req) !== null) {
+    const gestion = resolverGestion(req);
+    if (gestion?.user) {
+      user = gestion.user;
+      req.authActor = actorGestion(gestion.user, gestion.key);
+      req.authMethod = 'gestion';
+    }
+    req.authUser = user;
+    return user;
+  }
 
   const header = req.headers.authorization;
   if (typeof header === 'string' && header.startsWith('Bearer ')) {
@@ -181,7 +201,13 @@ export function currentUser(req: FastifyRequest): UserRow | null {
  */
 export async function requireSession(req: FastifyRequest, reply: FastifyReply): Promise<void> {
   if (!currentUser(req)) {
-    reply.code(401).send({ error: 'No autenticado' });
+    noAutenticado(req, reply);
+    return;
+  }
+  // Una clave de gestión tampoco es una sesión del navegador, aunque actúe por
+  // un administrador: lo que crea credenciales se hace en Skyway.
+  if (req.authMethod === 'gestion') {
+    exigirSesionDeSkyway(reply, 'Esta acción se hace en Skyway, con la sesión iniciada.');
     return;
   }
   if (req.authMethod !== 'cookie') {
@@ -189,18 +215,26 @@ export async function requireSession(req: FastifyRequest, reply: FastifyReply): 
   }
 }
 
+/**
+ * 401 de una petición sin usuario. Si traía una clave de gestión que no pasó,
+ * se responde con su motivo y su `code` (clave no válida, sesión caducada,
+ * ruta fuera de la lista), que es lo que el panel de Nubimio sabe interpretar.
+ */
+function noAutenticado(req: FastifyRequest, reply: FastifyReply): void {
+  if (responderRechazoGestion(req, reply)) return;
+  reply.code(401).send({ error: 'No autenticado' });
+}
+
 /** preHandler que exige sesión válida (cookie o token de API). */
 export async function requireAuth(req: FastifyRequest, reply: FastifyReply): Promise<void> {
-  if (!currentUser(req)) {
-    reply.code(401).send({ error: 'No autenticado' });
-  }
+  if (!currentUser(req)) noAutenticado(req, reply);
 }
 
 /** preHandler que exige rol administrador. */
 export async function requireAdmin(req: FastifyRequest, reply: FastifyReply): Promise<void> {
   const user = currentUser(req);
   if (!user) {
-    reply.code(401).send({ error: 'No autenticado' });
+    noAutenticado(req, reply);
     return;
   }
   if (user.role !== 'admin') {
@@ -216,7 +250,7 @@ export async function requireAdmin(req: FastifyRequest, reply: FastifyReply): Pr
 export async function requireManager(req: FastifyRequest, reply: FastifyReply): Promise<void> {
   const user = currentUser(req);
   if (!user) {
-    reply.code(401).send({ error: 'No autenticado' });
+    noAutenticado(req, reply);
     return;
   }
   if (user.role !== 'admin' && !(user.role === 'owner' && user.workspace_id)) {

@@ -169,6 +169,12 @@ export interface MailwayInfo {
     sso?: boolean;
     /** Cuenta Nubimio (`/api/integrations/cuenta-nubimio*`, Mailway 1.11+): ver `cuentanubimio.ts`. */
     cuentaNubimio?: boolean;
+    /**
+     * Quien administra un cliente enlazado a Skyway accede a Mailway solo con
+     * su cuenta Nubimio: los enlaces de bienvenida ya no hacen falta y Mailway
+     * los rechaza con `nubimio_account_required`.
+     */
+    cuentaNubimioObligatoria?: boolean;
   };
   /** API del motor de correo con la que trabaja Mailway; ausente en versiones anteriores. */
   engine?: { api?: 'rest015' | 'jmap016' | 'demo' | null } | null;

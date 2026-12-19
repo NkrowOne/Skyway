@@ -104,6 +104,7 @@ export default function BienvenidaDialog({
   workspaceName,
   shared,
   blocked,
+  cuentaNubimio = false,
   onClose,
 }: {
   projectId: string;
@@ -114,6 +115,8 @@ export default function BienvenidaDialog({
   shared: boolean;
   /** Cuenta o cliente de correo suspendidos: no se pueden crear enlaces. */
   blocked: boolean;
+  /** El cliente accede a Mailway con su cuenta Nubimio: no se ofrece crear enlaces. */
+  cuentaNubimio?: boolean;
   onClose: () => void;
 }) {
   const toast = useToast();
@@ -189,15 +192,22 @@ export default function BienvenidaDialog({
         wide
       >
         <div className="flex flex-col gap-4">
-          <p className="text-sm leading-relaxed text-sub">
-            Envía a la persona de contacto del cliente un enlace para que cree su propio acceso al panel de Mailway. Al acceder, un
-            asistente le guía para añadir el dominio de la empresa y crear los buzones que necesite.
-            {shared && workspaceName
-              ? ` El acceso es al cliente de correo de la cuenta «${workspaceName}», que comparten todos sus proyectos.`
-              : ''}
-          </p>
+          {!cuentaNubimio && (
+            <p className="text-sm leading-relaxed text-sub">
+              Envía a la persona de contacto del cliente un enlace para que cree su propio acceso al panel de Mailway. Al acceder, un
+              asistente le guía para añadir el dominio de la empresa y crear los buzones que necesite.
+              {shared && workspaceName
+                ? ` El acceso es al cliente de correo de la cuenta «${workspaceName}», que comparten todos sus proyectos.`
+                : ''}
+            </p>
+          )}
 
-          {created ? (
+          {cuentaNubimio ? (
+            // Mailway rechazaría el enlace: quien administra este cliente no tiene acceso propio que crear.
+            <p className="rounded-lg border border-line bg-surface2/60 px-3.5 py-2.5 text-sm text-sub">
+              Este cliente accede a Mailway con su cuenta Nubimio. No necesita un enlace de bienvenida.
+            </p>
+          ) : created ? (
             <EnlaceBienvenida invite={created} clientName={clientName} onDismiss={() => setCreated(null)} dismissLabel="Crear otro enlace" />
           ) : (
             <form

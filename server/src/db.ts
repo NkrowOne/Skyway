@@ -943,6 +943,32 @@ export function initDb(): void {
   ensureColumn('workspace_invoices', 'transfer_notified_at', 'INTEGER');
   // --- fin del Área de clientes ---
 
+  // --- Panel de Nubimio (clave de gestión) ---
+  // Claves `skg_` con las que el panel de la web pública lleva el negocio, y
+  // los accesos de un solo uso con los que un administrador entra en él. Como
+  // en el Área de clientes, de cada secreto solo se guarda el hash SHA-256.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS gestion_keys (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      key_hash TEXT NOT NULL UNIQUE,
+      prefix TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      created_by TEXT,
+      last_used_at INTEGER,
+      revoked_at INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS gestion_tickets (
+      id TEXT PRIMARY KEY,
+      ticket_hash TEXT NOT NULL UNIQUE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL,
+      used_at INTEGER
+    );
+  `);
+  // --- fin del Panel de Nubimio ---
+
   // --- Presupuestos y solicitudes ---
   // Persona de contacto de la cuenta (la que acepta un presupuesto o se da de alta).
   ensureColumn('workspaces', 'contact_name', 'TEXT');
@@ -4855,6 +4881,7 @@ export function prunePortalTokens(): void {
   const limite = now() - 86_400_000;
   stmt('DELETE FROM portal_login_tokens WHERE expires_at < ?').run(limite);
   stmt('DELETE FROM sso_tickets WHERE expires_at < ?').run(limite);
+  stmt('DELETE FROM gestion_tickets WHERE expires_at < ?').run(limite);
 }
 
 /** Marca el aviso de transferencia de una factura; idempotente. Devuelve la marca y si es la primera vez. */
@@ -4867,6 +4894,75 @@ export function markInvoiceTransferNotified(invoiceId: string): { at: number; fi
   });
 }
 // ---------- fin del Área de clientes ----------
+
+// ---------- Panel de Nubimio: claves de gestión y accesos de un solo uso ----------
+// Solo hashes, como en el Área de clientes.
+
+export interface GestionKeyRow {
+  id: string;
+  name: string;
+  key_hash: string;
+  prefix: string;
+  created_at: number;
+  created_by: string | null;
+  last_used_at: number | null;
+  revoked_at: number | null;
+}
+
+export function insertGestionKey(row: { name: string; key_hash: string; prefix: string; created_by: string | null }): GestionKeyRow {
+  const r: GestionKeyRow = { id: id('gk'), ...row, created_at: now(), last_used_at: null, revoked_at: null };
+  stmt(
+    `INSERT INTO gestion_keys (id, name, key_hash, prefix, created_at, created_by, last_used_at, revoked_at)
+     VALUES (@id, @name, @key_hash, @prefix, @created_at, @created_by, @last_used_at, @revoked_at)`,
+  ).run(r);
+  return r;
+}
+
+export function listGestionKeys(): GestionKeyRow[] {
+  return stmt('SELECT * FROM gestion_keys ORDER BY created_at DESC').all() as GestionKeyRow[];
+}
+
+export function getGestionKey(keyId: string): GestionKeyRow | undefined {
+  return stmt('SELECT * FROM gestion_keys WHERE id = ?').get(keyId) as GestionKeyRow | undefined;
+}
+
+/** Clave viva con ese hash (las revocadas no se devuelven: revocar corta al instante). */
+export function getActiveGestionKeyByHash(keyHash: string): GestionKeyRow | undefined {
+  return stmt('SELECT * FROM gestion_keys WHERE key_hash = ? AND revoked_at IS NULL').get(keyHash) as GestionKeyRow | undefined;
+}
+
+export function countActiveGestionKeys(): number {
+  return (stmt('SELECT COUNT(*) AS n FROM gestion_keys WHERE revoked_at IS NULL').get() as { n: number }).n;
+}
+
+export function touchGestionKey(keyId: string): void {
+  stmt('UPDATE gestion_keys SET last_used_at = ? WHERE id = ?').run(now(), keyId);
+}
+
+export function revokeGestionKey(keyId: string): boolean {
+  return stmt('UPDATE gestion_keys SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL').run(now(), keyId).changes > 0;
+}
+
+export function insertGestionTicket(row: { ticket_hash: string; user_id: string; expires_at: number }): void {
+  stmt(
+    `INSERT INTO gestion_tickets (id, ticket_hash, user_id, created_at, expires_at, used_at)
+     VALUES (?, ?, ?, ?, ?, NULL)`,
+  ).run(id('gt'), row.ticket_hash, row.user_id, now(), row.expires_at);
+}
+
+/**
+ * Consume un acceso de un solo uso (mismo patrón atómico que los saltos del
+ * Área de clientes): el UPDATE condicionado solo lo gana una petición.
+ */
+export function consumeGestionTicket(ticketHash: string): { user_id: string } | null {
+  const t = now();
+  return transaction(() => {
+    const ok = stmt('UPDATE gestion_tickets SET used_at = ? WHERE ticket_hash = ? AND used_at IS NULL AND expires_at > ?').run(t, ticketHash, t).changes === 1;
+    if (!ok) return null;
+    return stmt('SELECT user_id FROM gestion_tickets WHERE ticket_hash = ?').get(ticketHash) as { user_id: string };
+  });
+}
+// ---------- fin del Panel de Nubimio ----------
 
 // ---------- Presupuestos y solicitudes ----------
 // Acceso genérico para `quotes.ts` y `requests.ts`, que guardan su SQL junto a
