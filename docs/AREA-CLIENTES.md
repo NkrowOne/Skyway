@@ -147,7 +147,13 @@ Notas del resumen (`overview`):
   propósito; si no, el del último despliegue; `unknown` si no lo hay).
   `kind` es `database` para bases de datos, `web` para webs estáticas o
   servicios con dominio, y `app` para el resto.
-- `alerts`: alertas abiertas de la cuenta y de sus proyectos (máx. 20).
+- `alerts`: avisos abiertos de la cuenta escritos para el cliente (máx. 20):
+  factura vencida, servicio suspendido o reactivado y cuenta cancelada. Es una
+  lista cerrada (`esAvisoParaCliente`): los de operación de sus proyectos y los
+  de la administración no salen. Cada uno lleva su `type`
+  (`ws_invoice_overdue`, `ws_ai_suspended`, `ws_reactivated`, `ws_cancelled`):
+  `title` y `message` están escritos para la administración, así que la web
+  muestra su propio texto según el tipo.
 - `ai`: claves de IA de la cuenta y su gasto en el ciclo; `byModel` va vacío
   mientras no haya dato por modelo. `null` si la cuenta no tiene claves.
 - `links`: qué saltos puede ofrecer la web (`skyway` si hay URL pública del
@@ -414,13 +420,14 @@ puede llegar a Skyway por la red interna.
 4. **Clave del portal.** Desde el panel, con sesión de administrador, crea una
    clave (`POST /api/portal-admin/keys`, nombre «Nubimio»). Copia el secreto:
    no se vuelve a mostrar.
-5. **Web pública.** En el servicio de la web, define `SKYWAY_URL` (la URL del
-   panel, sin barra final; puede ser la interna) y `SKYWAY_PORTAL_KEY` con la
-   clave. Comprueba con `GET /api/portal/ping`.
+5. **Web pública.** En el servicio de la web, define `SKYWAY_URL` (la URL
+   pública del panel, con https y sin barra final: el panel de Nubimio manda
+   allí al navegador para acceder) y `SKYWAY_PORTAL_KEY` con la clave.
+   Comprueba con `GET /api/portal/ping`.
 6. **Prueba de correo.** `POST /api/portal-admin/test-email` envía un correo de
    prueba con la plantilla de marca a tu correo.
 7. **Correo (opcional).** Para el salto al panel de Mailway, Skyway tiene que
-   estar conectado a Mailway (Ajustes → Correo) con un token de administración,
+   estar conectado a Mailway (Ajustes → Correo (Mailway)) con un token de administración,
    y la cuenta del cliente debe tener su cliente de correo.
 8. **Rotación.** Para cambiar la clave: crea una nueva, cámbiala en la web y
    revoca la anterior. La revocación corta al instante.
@@ -440,9 +447,12 @@ precios, correo y alojamiento). No usa la clave del portal: tiene la suya, una
   (proyectos, servicios, despliegues, variables, archivos, bases de datos,
   dominios), no crea credenciales (tokens, llaves de acceso, claves) y no
   cambia a dónde va el dinero (cuenta bancaria, Stripe, correo saliente).
-- **Quién actúa.** Cada petición lleva `X-Gestion-User` y `X-Gestion-Epoch`, y
-  Skyway comprueba cada vez que esa persona es administradora y que su
-  `session_epoch` no ha cambiado. Si no, `401 gestion_session_expired`.
+- **Quién actúa.** La clave sola no abre nada: cada petición lleva además
+  `X-Gestion-Session`, la sesión del panel que Skyway entrega al entrar
+  (12 h; la web la guarda en la cookie de la persona). Skyway comprueba cada
+  vez que la sesión es de esa clave y que la persona sigue siendo
+  administradora y no ha cambiado su contraseña. Si no,
+  `401 gestion_session_expired`.
 - **Cómo se entra.** Desde Skyway, con la sesión iniciada: «Panel de Nubimio»
   en el menú. Skyway entrega un acceso de un solo uso (60 s) que la web canjea
   con su clave (`POST /api/gestion/acceso`). No hay contraseña propia del panel

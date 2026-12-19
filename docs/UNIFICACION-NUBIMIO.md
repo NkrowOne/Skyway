@@ -101,12 +101,14 @@ Skyway, servidor a servidor. Para eso la web necesita una **clave de gestión**
 (`skg_…`), distinta de la clave del Área de clientes (`skp_…`).
 
 1. En Skyway, «Área de clientes»: comprueba que la dirección de la web está
-   indicada (`https://nubimio.com`, sin barra final).
+   indicada (`https://www.nubimio.com`, sin barra final): es a donde Skyway
+   devuelve a la persona al abrir el panel.
 2. En la misma página, sección «Panel de Nubimio» → «Crear clave». Copia el
    secreto: no se vuelve a mostrar.
 3. En el servicio de la web, define `SKYWAY_GESTION_KEY` con la clave, junto a
-   `SKYWAY_URL` (`https://skyway.nubimio.com`, o la dirección interna), y
-   vuelve a desplegarla.
+   `SKYWAY_URL` (`https://skyway.nubimio.com`; tiene que ser la pública, con
+   https: al abrir el panel el navegador pasa por ella), y vuelve a
+   desplegarla.
 4. En Skyway, el menú ofrece ya **Panel de Nubimio**: lo abre con la sesión
    que tienes, sin otra contraseña. Solo para la administración.
 
@@ -153,7 +155,7 @@ Después, en `https://mailway.nubimio.com`: Ajustes → Identidad del servidor �
   tenga un webmail con su propio dominio. Los webmails de marca de los clientes
   no cambian.
 - El instalador vuelve a emparejar Mailway con Skyway con las direcciones
-  nuevas. Compruébalo en Skyway: Ajustes → Mailway.
+  nuevas. Compruébalo en Skyway: Ajustes → Correo (Mailway).
 
 ### 4.1 Una sola cuenta para los dos paneles
 
@@ -248,7 +250,7 @@ Cada envío queda en «Últimos envíos» y en la actividad de la cuenta del cli
       `mailway.nubimio.com`; los nombres anteriores siguen respondiendo.
 - [ ] `webmail.nubimio.com` muestra la marca Nubimio; el webmail anterior
       redirige.
-- [ ] Ajustes → Mailway (Skyway) sigue conectado.
+- [ ] Ajustes → Correo (Mailway) (Skyway) sigue conectado.
 - [ ] En Skyway, menú → «Correo» abre Mailway sin pedir contraseña, y en la
       pantalla de acceso de Mailway aparece «Accede con tu cuenta Nubimio».
 - [ ] El correo de prueba de «Correo a clientes» llega y sale por Mailway.

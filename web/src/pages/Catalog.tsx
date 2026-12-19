@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useLatched } from '../hooks';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, Pencil, Plus, Store, Trash2, Zap } from 'lucide-react';
+import { ArchiveRestore, ArrowLeft, Pencil, Plus, Store, Trash2, Zap } from 'lucide-react';
 import { api } from '../api';
 import { Button, Chip, ConfirmModal, EmptyState, ErrorState, Field, Modal, Skeleton, StatusBadge, Toggle, useToast } from '../components/ui';
 import { BillingModel, Plan, Product, ProductCategory, UsageMeter } from '../types';
@@ -147,6 +147,11 @@ export default function CatalogPage() {
     onSuccess: () => { toast(isEdit ? 'Producto actualizado' : 'Producto creado', 'ok'); setDraft(null); invalidate(); },
     onError: (err: Error) => toast(err.message, 'err'),
   });
+  const restore = useMutation({
+    mutationFn: (id: string) => api.patch(`/products/${id}`, { archived: false }),
+    onSuccess: () => { toast('Producto recuperado', 'ok'); invalidate(); },
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
   const remove = useMutation({
     mutationFn: (id: string) => api.del<{ archived?: boolean }>(`/products/${id}`),
     onSuccess: (res) => { toast(res.archived ? 'Producto archivado (estaba en uso)' : 'Producto eliminado', 'ok'); setToDelete(null); invalidate(); },
@@ -242,7 +247,11 @@ export default function CatalogPage() {
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
                         <button onClick={() => abrir(fromProduct(p))} className="rounded-md p-1.5 text-subtle hover:bg-surface2 hover:text-txt max-sm:p-2.5" title="Editar" aria-label="Editar"><Pencil size={14} /></button>
-                        <button onClick={() => setToDelete(p)} className="rounded-md p-1.5 text-subtle hover:bg-err/[.12] hover:text-err max-sm:p-2.5" title={p.in_use ? 'En uso: se archivará en lugar de eliminarse' : 'Eliminar'} aria-label={p.in_use ? 'Archivar' : 'Eliminar'}><Trash2 size={14} /></button>
+                        {p.archived ? (
+                          <button onClick={() => restore.mutate(p.id)} disabled={restore.isPending} className="rounded-md p-1.5 text-subtle hover:bg-surface2 hover:text-txt max-sm:p-2.5" title="Recuperar: vuelve a estar a la venta" aria-label="Recuperar"><ArchiveRestore size={14} /></button>
+                        ) : (
+                          <button onClick={() => setToDelete(p)} className="rounded-md p-1.5 text-subtle hover:bg-err/[.12] hover:text-err max-sm:p-2.5" title={p.in_use ? 'En uso: se archivará en lugar de eliminarse' : 'Eliminar'} aria-label={p.in_use ? 'Archivar' : 'Eliminar'}><Trash2 size={14} /></button>
+                        )}
                       </div>
                     </div>
                     <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs">

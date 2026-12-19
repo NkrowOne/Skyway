@@ -255,4 +255,71 @@ describe('rutas de facturación', () => {
     expect(r.json.invoices.length).toBeGreaterThan(0);
     expect(r.json.invoices.every((i: Json) => 'due_at' in i), 'due_at en contabilidad').toBe(true);
   });
+
+  it('la fecha de cobro: se guarda la que se indica; ni futura, ni anterior a la factura, ni fuera del cobro', async () => {
+    const DIA = 24 * 60 * 60 * 1000;
+    let r = await call('POST', `/api/workspaces/${wsId}/invoices`, { lines: [{ label: 'Transferencia de ayer', unitCents: 5000 }] });
+    expect(r.status, JSON.stringify(r.json)).toBe(201);
+    const id: string = r.json.invoice.id;
+    // En borrador no hay cobro que fechar.
+    r = await call('PATCH', `/api/invoices/${id}`, { notes: 'x', paidAt: Date.now() });
+    expect(r.status, 'sin pasar a cobrada').toBe(409);
+    r = await call('PATCH', `/api/invoices/${id}`, { status: 'issued' });
+    expect(r.status).toBe(200);
+    const emitida: number = r.json.invoice.issued_at;
+
+    r = await call('PATCH', `/api/invoices/${id}`, { status: 'paid', paidAt: Date.now() + 3 * DIA });
+    expect(r.status, 'futura').toBe(400);
+    expect(r.json.error).toMatch(/futura/);
+    r = await call('PATCH', `/api/invoices/${id}`, { status: 'paid', paidAt: emitida - 10 * DIA });
+    expect(r.status, 'anterior a la factura').toBe(400);
+    expect(getInvoice(id)!.status, 'los rechazos no la cobran').toBe('issued');
+
+    // Dentro del margen de un día (el huso de quien escribe la fecha): vale y se guarda tal cual.
+    const cobro = emitida - DIA / 2;
+    r = await call('PATCH', `/api/invoices/${id}`, { status: 'paid', paidAt: cobro, paymentMethod: 'bank_transfer' });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(r.json.invoice.status).toBe('paid');
+    expect(r.json.invoice.paid_at).toBe(cobro);
+    // Ya cobrada, la fecha no se cambia.
+    r = await call('PATCH', `/api/invoices/${id}`, { notes: 'y', paidAt: Date.now() });
+    expect(r.status, 'ya cobrada').toBe(409);
+    expect(getInvoice(id)!.paid_at).toBe(cobro);
+  });
+
+  it('sin fecha, el cobro es de hoy (como siempre)', async () => {
+    let r = await call('POST', `/api/workspaces/${wsId}/invoices`, { lines: [{ label: 'Cobro de hoy', unitCents: 100 }] });
+    const id: string = r.json.invoice.id;
+    const antes = Date.now();
+    r = await call('PATCH', `/api/invoices/${id}`, { status: 'paid' });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(r.json.invoice.paid_at).toBeGreaterThanOrEqual(antes);
+  });
+
+  it('un producto archivado se recupera con archived:false y vuelve a estar a la venta', async () => {
+    // `suscId` está contratado (la cuenta sin plan lo tiene suscrito): eliminarlo lo archiva.
+    let r = await call('DELETE', `/api/products/${suscId}`);
+    expect(r.status).toBe(200);
+    expect(r.json.archived).toBe(true);
+    r = await call('GET', '/api/products');
+    let p = r.json.products.find((x: Json) => x.id === suscId);
+    expect(!!p.archived, 'archivado').toBe(true);
+    expect(!!p.active, 'archivarlo lo deja inactivo').toBe(false);
+    // `archived: true` no es una forma de archivar: eso lo decide DELETE según esté o no contratado.
+    r = await call('PATCH', `/api/products/${suscId}`, { archived: true });
+    expect(r.status, 'archived:true se rechaza').toBe(400);
+
+    r = await call('PATCH', `/api/products/${suscId}`, { archived: false });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(!!r.json.product.archived, 'recuperado').toBe(false);
+    expect(!!r.json.product.active, 'vuelve a estar a la venta').toBe(true);
+    // Sobre uno que no está archivado no cambia nada (ni lo reactiva si estaba inactivo a propósito).
+    r = await call('PATCH', `/api/products/${suscId}`, { active: false });
+    expect(r.status).toBe(200);
+    r = await call('PATCH', `/api/products/${suscId}`, { archived: false });
+    expect(r.status).toBe(200);
+    expect(!!r.json.product.active, 'no reactiva uno que no estaba archivado').toBe(false);
+    r = await call('PATCH', `/api/products/${suscId}`, { active: true });
+    expect(r.status).toBe(200);
+  });
 });

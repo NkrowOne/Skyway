@@ -90,10 +90,10 @@ function errorDeMailway(err: unknown): CuentaError {
       return new CuentaError(
         502,
         'mail_token_invalid',
-        'Mailway ha rechazado el token de gestión. Revisa la conexión en Ajustes → Mailway.',
+        'Mailway ha rechazado el token de gestión. Revisa la conexión en Ajustes → Correo (Mailway).',
       );
     }
-    if (err.kind === 'config') return new CuentaError(409, 'mail_not_configured', 'El correo no está conectado todavía (Ajustes → Mailway).');
+    if (err.kind === 'config') return new CuentaError(409, 'mail_not_configured', 'El correo no está conectado todavía (Ajustes → Correo (Mailway)).');
   }
   return new CuentaError(502, 'mail_unavailable', 'No se ha podido conectar con el correo en este momento. Vuelve a intentarlo.');
 }
@@ -104,7 +104,7 @@ function errorDeMailway(err: unknown): CuentaError {
  * entrega al navegador de quien administra y lleva dentro el acceso.
  */
 export async function saltoDeAdministracion(email: string): Promise<SaltoCorreo> {
-  if (!mailwayConfigured()) throw new CuentaError(409, 'mail_not_configured', 'El correo no está conectado todavía (Ajustes → Mailway).');
+  if (!mailwayConfigured()) throw new CuentaError(409, 'mail_not_configured', 'El correo no está conectado todavía (Ajustes → Correo (Mailway)).');
   let res: { url?: unknown; expiresAt?: unknown };
   try {
     if (!(await mailwayAdmiteCuenta())) {
@@ -131,7 +131,7 @@ export async function saltoDeAdministracion(email: string): Promise<SaltoCorreo>
       );
     }
     if (err instanceof MailwayError && err.code === 'token_required') {
-      throw new CuentaError(502, 'mail_token_invalid', 'El token de gestión de Mailway no es de administración. Revisa la conexión en Ajustes → Mailway.');
+      throw new CuentaError(502, 'mail_token_invalid', 'El token de gestión de Mailway no es de administración. Revisa la conexión en Ajustes → Correo (Mailway).');
     }
     if (err instanceof MailwayError && err.code === 'panel_url_missing') {
       throw new CuentaError(409, 'mail_url_missing', 'Mailway no tiene guardada la URL pública de su panel (Mailway → Ajustes).');

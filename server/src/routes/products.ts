@@ -187,7 +187,8 @@ export async function productRoutes(app: FastifyInstance): Promise<void> {
     const { id } = req.params as { id: string };
     const p = getProduct(id);
     if (!p) return reply.code(404).send({ error: 'Producto no encontrado' });
-    const body = productSchema.partial().parse(req.body);
+    // `archived: false` recupera un producto archivado (se archiva con DELETE cuando está contratado).
+    const body = productSchema.partial().extend({ archived: z.literal(false).optional() }).parse(req.body);
     const tiersBad = body.tiers ? tiersError(body.tiers) : null;
     if (tiersBad) return reply.code(400).send({ error: tiersBad });
     const meterBad = meterError({ billingModel: body.billingModel ?? p.billing_model, meter: body.meter === undefined ? p.meter : body.meter });
@@ -203,9 +204,17 @@ export async function productRoutes(app: FastifyInstance): Promise<void> {
     if (body.currency && body.currency.toUpperCase() !== p.currency.toUpperCase() && productInUse(id)) {
       return reply.code(409).send({ error: 'El producto está contratado: no es posible cambiar su moneda. Archívalo y crea uno nuevo.' });
     }
-    updateProduct(id, toRowFields(body));
+    const fields = toRowFields(body);
+    // Al recuperarlo vuelve a estar a la venta, salvo que la misma petición diga otra cosa:
+    // archivarlo lo dejó inactivo, y un producto recuperado e inactivo no se podría contratar.
+    const restored = body.archived === false && !!p.archived;
+    if (restored) {
+      fields.archived = 0;
+      if (body.active === undefined) fields.active = 1;
+    }
+    updateProduct(id, fields);
     if (body.tiers !== undefined) replaceTiers(id, body.tiers);
-    audit(req, 'product_updated', { type: 'product', id });
+    audit(req, restored ? 'product_restored' : 'product_updated', { type: 'product', id, ...(restored ? { detail: p.name } : {}) });
     const updated = getProduct(id)!;
     return { product: publicProduct(updated, listTiers(id)) };
   });

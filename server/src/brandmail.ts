@@ -286,6 +286,19 @@ export function esAvisoInterno(type: string): boolean {
 }
 
 /**
+ * Lo único que el Área de clientes enseña de las alertas: el estado de los
+ * pagos de la propia cuenta. Es una lista cerrada porque el resto se escribe
+ * para la administración (un despliegue fallido trae detalles de Docker; un
+ * cobro descuadrado, lo que hizo Stripe): un tipo nuevo no llega al cliente
+ * hasta que alguien lo añade aquí sabiendo que su texto es para él.
+ */
+const AVISOS_PARA_CLIENTE: ReadonlySet<string> = new Set(['ws_invoice_overdue', 'ws_ai_suspended', 'ws_reactivated', 'ws_cancelled']);
+
+export function esAvisoParaCliente(type: string): boolean {
+  return AVISOS_PARA_CLIENTE.has(type);
+}
+
+/**
  * Aviso al administrador: alerta en el panel siempre y, si hay SMTP y destino,
  * también por correo. Nunca lanza.
  */

@@ -117,9 +117,10 @@ Si arreglas un fallo con una prueba que lo reproduce, mejor.
   `RUTAS_GESTION` (método y patrón de la ruta); todo lo demás se deniega, y
   una ruta nueva no se abre sola. Nunca añadas a la lista una ruta que
   controle Docker o el servidor, cree credenciales, devuelva un secreto o
-  cambie a dónde va el dinero: lee antes su manejador. La persona
-  (`X-Gestion-User`, administradora) y su `session_epoch`
-  (`X-Gestion-Epoch`) se comprueban en cada petición. Una clave `skg_` nunca
+  cambie a dónde va el dinero: lee antes su manejador. La clave sola no abre
+  nada: cada petición lleva la sesión del panel (`X-Gestion-Session`, un
+  secreto que solo sale del canje del acceso de un administrador), y con ella
+  se comprueban la persona y su `session_epoch`. Una clave `skg_` nunca
   cuenta como sesión (`requireSession` la rechaza) ni abre `/api/portal/*` o
   `/gw/*`; crearla y revocarla exige la sesión del navegador. Si tocas la
   lista, actualiza `server/test/gestion.test.ts`.

@@ -24,12 +24,11 @@ import {
   listSubscriptions,
   listWorkspaceAlerts,
   listWorkspaceProjects,
-  listAlerts,
   markInvoiceTransferNotified,
   updateWorkspace,
   getWorkspace,
 } from '../db';
-import { brandName, esAvisoInterno, getPortalSettings, notifyAdmin, supportEmail } from '../brandmail';
+import { brandName, esAvisoParaCliente, getPortalSettings, notifyAdmin, supportEmail } from '../brandmail';
 import {
   MailwayError,
   PORTAL_MAILWAY_TIMEOUT_MS,
@@ -546,12 +545,13 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
             status: s.status,
           };
         });
-      const projectIds = listWorkspaceProjects(ws.id).map((p) => p.id);
-      const alerts = [...listWorkspaceAlerts(ws.id), ...(projectIds.length ? listAlerts({ openOnly: true, projectIds, limit: 50 }) : [])]
-        .filter((a) => !esAvisoInterno(a.type))
+      // Solo los avisos escritos para el cliente (`esAvisoParaCliente`): los de
+      // sus proyectos son de operación y llevan detalles del servidor.
+      const alerts = listWorkspaceAlerts(ws.id)
+        .filter((a) => esAvisoParaCliente(a.type))
         .sort((a, b) => b.ts - a.ts)
         .slice(0, 20)
-        .map((a) => ({ id: a.id, severity: a.severity, title: a.title, message: a.message, ts: a.ts }));
+        .map((a) => ({ id: a.id, type: a.type, severity: a.severity, title: a.title, message: a.message, ts: a.ts }));
       // Mailway con plazo y caché; si falla, el resumen sigue sin el salto al correo.
       let mailClient: string | null = null;
       try {

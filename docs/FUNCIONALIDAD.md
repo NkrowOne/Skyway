@@ -8,7 +8,7 @@
 > repos de GitHub y bases de datos sobre Docker, en un único servidor, con panel
 > web, métricas en vivo, dominios con TLS, backups y alertas.
 >
-> Versión de este documento: 0.44.0. Si el código y este documento discrepan,
+> Versión de este documento: 0.45.0. Si el código y este documento discrepan,
 > gana el código (`server/src/`).
 
 ---
@@ -178,7 +178,7 @@ server/src/
   cuentanubimio.ts      cuenta Nubimio: la sesión del panel abre también el correo (Mailway) y Skyway se da a
                         conocer a Mailway (§6.9)
   gestionauth.ts        claves de gestión `skg_` del panel de Nubimio (el panel de la web pública): lista cerrada de
-                        rutas, persona administradora y `session_epoch` en cada petición, y acceso de un solo uso (§6.9.1)
+                        rutas, sesión del panel de una persona administradora en cada petición y acceso de un solo uso (§6.9.1)
   proxyconfianza.ts     de qué proxies se acepta la IP del cliente (loopback y `skyway-traefik`)
   aiusage.ts            consumo de IA por modelo y líneas de cobro por coste más margen (§7.2.3)
   anthropicprices.ts    tarifa de Anthropic: lectura de su página de precios, catálogo interno de reserva y
@@ -214,7 +214,7 @@ server/src/
   tools/                herramientas de terminal del servidor, sin red ni sesión (ver §9):
     reset-password.ts   restablecer la contraseña de un usuario (último recurso)
     token.ts            crear (con caducidad) y revocar tokens de API; la usa el instalador de Mailway
-    mailway.ts          conectar Mailway como Ajustes → Correo, con el token `mwt_…` por la entrada estándar
+    mailway.ts          conectar Mailway como Ajustes → Correo (Mailway), con el token `mwt_…` por la entrada estándar
     cloudflare.ts       guardar el token de Cloudflare del administrador como Ajustes → Cloudflare, por la entrada estándar
     aviso.ts            enviar un texto por los canales de alertas, como «Enviar notificación de prueba»; la usa `skyway update --auto`
     argumentos.ts       opciones `--clave valor`, mensajes de error y E/S comunes (inyectable en las pruebas)
@@ -233,7 +233,7 @@ web/src/
   components/DeployBadge.tsx     señales de «hay una versión saliendo» (cinta y franja)
   components/DataMigrationModal.tsx  copia de datos desde una base externa
   components/MailModal.tsx       correo del proyecto (Mailway): activación, dominios, buzones, conectar servicios
-  components/MailwaySettings.tsx conexión con Mailway (Ajustes → Correo)
+  components/MailwaySettings.tsx conexión con Mailway (Ajustes → Correo (Mailway))
   components/CloudflareSettings.tsx  token de Cloudflare del administrador (Ajustes → Cloudflare)
   components/AislamientoRed.tsx  Ajustes → Aislamiento de red: interruptor, servicios pendientes y proyectos de plataforma
   components/DnsAutoResult.tsx   avisos y chips del DNS automático en Cloudflare (servicios, pilas, correo)
@@ -1164,8 +1164,9 @@ huérfanos).
   servidor (`tools/token.ts`, §9), sin endpoint HTTP: quien la ejecuta ya
   controla el Docker en el que corre Skyway.
 - **Claves de gestión** (`skg_…`, §6.9.1): la credencial del panel de Nubimio
-  (la web pública). Solo abren una lista cerrada de rutas del negocio, con la
-  persona administradora y su `session_epoch` comprobados en cada petición;
+  (la web pública). Solo abren una lista cerrada de rutas del negocio, y solo
+  junto a la sesión del panel de una persona administradora (un secreto que
+  sale al entrar), comprobada en cada petición;
   nunca cuentan como sesión, no controlan el servidor, no crean credenciales
   y no cambian a dónde va el dinero. Hasheadas (sha256), revocables al
   instante y creadas solo con sesión de navegador.
@@ -2409,7 +2410,7 @@ publicar hasta pulsar «Publicar».
   y asigna sus repos a los servicios con selector de repo y rama; el admin ve y
   revoca todos los conectores desde Ajustes. Sin conector se usa el token global.
 - **Correo (Mailway)**: Skyway se conecta con la instancia de Mailway del
-  operador (Ajustes → Correo) mediante un **token de gestión de administrador**
+  operador (Ajustes → Correo (Mailway)) mediante un **token de gestión de administrador**
   y, desde el botón «Correo» de cada proyecto, permite activar el correo con
   **un cliente de Mailway por cuenta**: los proyectos de una cuenta (workspace)
   que activan el correo comparten el cliente de la cuenta (referencia externa
@@ -2580,7 +2581,7 @@ publicar hasta pulsar «Publicar».
   de la cuenta ya es de otro cliente). Un miembro con acceso a un proyecto ve
   el correo de la cuenta (es el mismo cliente), pero solo los nombres de los
   proyectos a los que tiene acceso. El plan lo elige el administrador (el
-  propietario recibe el predeterminado de Ajustes → Correo), los buzones los
+  propietario recibe el predeterminado de Ajustes → Correo (Mailway)), los buzones los
   crean el propietario o el administrador (los nombres reservados —postmaster,
   abuse, admin, hostmaster, webmaster, root…— solo el administrador) y, con la
   cuenta suspendida, no se crea nada. Desactivar el correo solo retira el
@@ -3058,7 +3059,7 @@ la prueba de Ajustes) pasa por `deliverMail`. Nunca lanza y deja una fila en
   `mailway` (`POST /v1/send` de Mailway con una clave de envío `mw_…`, a nombre del
   buzón remitente que se eligió al conectar). Ajustes: `mail.transport` y
   `mail.fallbackSmtp` (por defecto activo).
-- **Conectar Mailway**: con Mailway ya conectado a Skyway (Ajustes → Correo
+- **Conectar Mailway**: con Mailway ya conectado a Skyway (Ajustes → Correo (Mailway)
   (Mailway)), se elige un cliente de Mailway y uno de sus buzones activos
   (Ajustes → «Correo a clientes»); Skyway crea la clave de envío con
   `senderMailboxId` de ese buzón, la guarda cifrada con `mail-secrets.key` y pasa
@@ -3240,15 +3241,23 @@ no tenga que guardar un token `sky_` de administrador, que lo puede todo
   pasa; además, `currentUser` solo reconoce a la persona cuando la clave, la
   persona y la ruta son buenas. Una petición con `skg_` nunca cae a la cookie
   de sesión.
-- **La clave identifica a la web, no a la persona.** Cada petición lleva
-  `X-Gestion-User: <id>` y `X-Gestion-Epoch: <session_epoch>`, que la web
-  guarda en su sesión firmada al entrar. Skyway comprueba en CADA petición que
-  la persona existe, es administradora y que su `session_epoch` es el mismo:
-  cambiarle la contraseña, quitarle el rol o eliminarla corta su sesión del
-  panel de Nubimio en la siguiente petición (`401 gestion_session_expired`).
-  «Rotar sesiones» (§7.9) y cerrar sesión en Skyway no cambian el
-  `session_epoch`: la sesión del panel de Nubimio es de la web, que la cierra
-  ella. Para cortarlo de inmediato para todos, revoca la clave.
+- **La clave identifica a la web, no a la persona, y sola no abre nada.**
+  Cada petición lleva además `X-Gestion-Session: sgs_<64 hex>`, la sesión del
+  panel: un secreto de 32 bytes que Skyway entrega al canjear el acceso de un
+  administrador y del que solo guarda el hash (`gestion_sessions`), con la
+  clave que lo pidió y el `session_epoch` de la persona. La web lo deja en la
+  cookie firmada de esa persona, no en su configuración: quien se lleve solo
+  la clave del servicio (una copia, un volcado del entorno) no tiene ninguna
+  sesión que presentar. Skyway comprueba en CADA petición que la sesión
+  existe, es de esa clave, no ha caducado (12 h) y que la persona sigue
+  existiendo, es administradora y conserva su `session_epoch`: cambiarle la
+  contraseña, quitarle el rol o eliminarla corta su sesión del panel de
+  Nubimio en la siguiente petición (`401 gestion_session_expired`). Si la web
+  envía también `X-Gestion-User`, tiene que ser la persona de la sesión.
+  Salir del panel la cierra aquí (`POST /api/gestion/salir`), y revocar la
+  clave borra todas las suyas. «Rotar sesiones» (§7.9) y cerrar sesión en
+  Skyway no cambian el `session_epoch`: para cortar el panel de inmediato
+  para todos, revoca la clave.
 - **Sin caché de claves.** Cada petición busca el hash SHA-256 de la clave en
   `gestion_keys`; revocarla corta al instante (`401 gestion_key_invalid`). El
   secreto se muestra una sola vez, al crearla. Como mucho hay 5 claves activas.
@@ -3263,14 +3272,17 @@ no tenga que guardar un token `sky_` de administrador, que lo puede todo
   (`PUT /api/billing/profile`); la dirección de la web y la del panel
   (`PUT /api/portal-admin/settings`), que deciden a dónde van los enlaces de
   acceso; y la fuente de las tarifas de IA (`PUT /api/ai/gateway/prices/config`,
-  campo `url`). El alta de cliente con clave de IA (`POST /api/clients/onboard`
-  con `ai`) sigue exigiendo sesión del navegador.
+  campo `url`). Los secretos del perfil fiscal (`smtpPass`, `stripeSecretKey`,
+  `stripeWebhookSecret`) no se envían con la clave ni aunque coincidan con el
+  guardado: responder distinto al acertar dejaría adivinarlos. El alta de
+  cliente con clave de IA (`POST /api/clients/onboard` con `ai`) sigue
+  exigiendo sesión del navegador.
 - **Límite por clave**: 1200 peticiones por minuto (`429 rate_limited` con
   `Retry-After`). Se cuenta en cuanto la clave es buena, también para lo que
   después se rechaza.
 - **Auditoría**: cada acción queda con el actor
-  `<correo> · gestión:<nombre de la clave>`. Nunca se registran claves ni
-  accesos de un solo uso.
+  `<correo> · gestión:<nombre de la clave>`. Nunca se registran claves,
+  accesos de un solo uso ni sesiones.
 - **La guarda de origen (CSRF) no cambia**: la web habla con `Bearer` y sin
   cookie.
 
@@ -3290,7 +3302,9 @@ no tenga que guardar un token `sky_` de administrador, que lo puede todo
    registro como `cuenta_panel`, sin el acceso ni el `estado`.
 3. La web comprueba su `estado` y canjea el acceso con su clave:
    `POST /api/gestion/acceso` con `{ ticket }` → `{ user: { id, email, name },
-   epoch }` (la única ruta sin `X-Gestion-User`; 30 canjes por clave y minuto).
+   epoch, session, sessionExpiresAt }` (la única ruta sin `X-Gestion-Session`;
+   30 canjes por clave y minuto). `session` es la sesión del panel: sale aquí
+   una sola vez y la web la envía en cada petición.
    El canje es atómico (un solo ganador) y vuelve a comprobar que la persona
    sigue siendo administradora; si no vale, `401 invalid_ticket`. Queda en el
    registro como `login_gestion`. Skyway no guarda el nombre de quien accede:
@@ -3466,10 +3480,10 @@ con el contrato `{error, code}` de §6.6.
 | POST | `/plans` | admin | crea un plan (usos incluidos + precio + `discount_pct` opcional) |
 | PATCH | `/plans/:id` | admin | edita un plan (409 al cambiar la moneda de uno contratado) |
 | DELETE | `/plans/:id` | admin | borra un plan (bloqueado si alguna cuenta lo usa) |
-| GET | `/workspaces/:id/invoices` | manage | facturas de la cuenta (con `due_at`, el vencimiento congelado) + datos del emisor (perfil fiscal), del cliente y si Stripe está activo |
+| GET | `/workspaces/:id/invoices` | manage | facturas de la cuenta (con `due_at`, el vencimiento congelado; `emailed_at`, el último envío por correo al cliente que salió bien, o `null`; y `quote`, `{id, number}` del presupuesto del que nace, o `null`) + datos del emisor (perfil fiscal), del cliente y si Stripe está activo |
 | POST | `/workspaces/:id/invoices/generate` | admin | genera la factura del ciclo (plan + uso) con el IVA del perfil |
 | POST | `/workspaces/:id/invoices` | admin | crea un borrador a medida (`{lines[], periodStart?, periodEnd?, taxRate?, irpfRate?, vatRegime?, operationDate?, notes?}`); cada línea admite su propio `taxRate`. Sin periodo es una factura **puntual** (fecha de hoy; no mueve el ancla ni cuenta como la factura del ciclo); con periodo, 400 si `periodEnd ≤ periodStart` |
-| PATCH | `/invoices/:id` | admin | edita el borrador o transiciona el estado. **El contenido fiscal solo es editable en borrador**; una factura emitida es inmutable (409). Al emitir (`issued`/`paid`) congela emisor y destinatario, asigna nº de serie del ejercicio y bloquea (`locked`). Transiciones válidas: `draft→issued→paid`, `→void`; nunca vuelve a borrador. Anular una factura con rectificativa viva → 409 (sería un doble abono) |
+| PATCH | `/invoices/:id` | admin | edita el borrador o transiciona el estado. **El contenido fiscal solo es editable en borrador**; una factura emitida es inmutable (409). Al emitir (`issued`/`paid`) congela emisor y destinatario, asigna nº de serie del ejercicio y bloquea (`locked`). Transiciones válidas: `draft→issued→paid`, `→void`; nunca vuelve a borrador. Anular una factura con rectificativa viva → 409 (sería un doble abono) Al pasar a `paid` admite `paidAt` (ms): la fecha real del cobro, para registrar hoy una transferencia que llegó otro día; ni futura ni anterior a la emisión (400), y 409 si no es un paso a cobrada. Sin ella, hoy. |
 | DELETE | `/invoices/:id` | admin | **solo borradores**; una factura emitida se conserva (409): debe anularse o rectificarse, nunca borrarse |
 | POST | `/invoices/:id/rectify` | admin | crea una **factura rectificativa** (borrador, serie REC) que corrige una emitida (`{reason, lines?, operationDate?}`); sin `lines` es anulación total, con `lines` correctas factura la diferencia; enlaza por `rectifies_invoice_id` |
 | POST | `/invoices/:id/stripe-link` | admin | emite la factura (alta antes del cobro) y crea/reutiliza el enlace de pago Stripe; 400 si el total es ≤ 0 (antes de emitir), 409 si ya se está generando; el enlace guardado se renueva si Stripe lo da por caducado (`reused: true` solo si sigue abierto) |
@@ -3508,7 +3522,7 @@ booleanos, igual que el token de GitHub).
 | PUT | `/billing/profile` | admin | actualiza el perfil fiscal (incl. `defaultIrpfRate`, `sifMode`, `paymentTermsDays`); es parcial: solo cambia lo que se envía. Las claves de Stripe se guardan solo si se envían (`''` las borra). Vaciar `smtpHost` desactiva `emailOnIssue` y `emailOnOverdue` únicamente si no queda otro correo saliente (`mailReady()`) |
 | GET·PUT | `/billing/automation` | admin | automatización: `autoGenerate` (generar el borrador del ciclo), `autoIssue` (emitirlo automáticamente; opt-in, off por defecto), `emailOnIssue` (enviar la factura al cliente al emitirla), `emailOnOverdue` (avisar al cliente por correo en cada etapa de impago; opt-in, off por defecto) y umbrales de morosidad (`dunningGraceDays` ≤ `dunningCancelDays`). El `PUT` es parcial. Activar `emailOnIssue` o `emailOnOverdue` sin correo saliente (`mailReady()`: Mailway o SMTP) da 400; la comprobación solo se hace al activarlos, así que el resto de ajustes se guarda aunque no haya correo |
 | GET | `/accounting/summary?months=` | admin | `totals` en la moneda principal (facturado/cobrado/pendiente/borrador/anulado, más `draftCount`, `pendingCount`, `overdue`, `overdueCount` y lo facturado y cobrado en el mes en curso: `monthInvoiced`, `monthPaid`), `monthStart`, serie mensual de ingresos y `byClient` completo, sin recorte (`invoiced`, `paid`, `pending`, `overdue`, `count` por cliente y moneda) |
-| GET | `/accounting/invoices?status=` | admin | todas las facturas de todos los clientes (nº, tipo, NIF, base, IVA, IRPF), cada una con `client_name` (el nombre del cliente guardado en la factura: lo que queda si la cuenta ya no existe), `created_at`, `effective_due_at` (el vencimiento guardado al emitir o, si falta, emisión + plazo de pago) y `overdue` (emitida, sin cobrar y fuera de plazo) |
+| GET | `/accounting/invoices?status=` | admin | todas las facturas de todos los clientes (nº, tipo, NIF, base, IVA, IRPF), cada una con `client_name` (el nombre del cliente guardado en la factura: lo que queda si la cuenta ya no existe), `created_at`, `effective_due_at` (el vencimiento guardado al emitir o, si falta, emisión + plazo de pago), `overdue` (emitida, sin cobrar y fuera de plazo), `emailed_at` (último envío al cliente, o `null`) y `quote_id` y `quote_number` (el presupuesto del que nace, o `null`) |
 | GET | `/accounting/export.csv` | admin | libro registro de facturas emitidas en CSV (nº, tipo, NIF receptor, base, IVA, IRPF, total; guardas anti-inyección de fórmulas) |
 
 **Pantalla (`/accounting`, `web/src/pages/Accounting.tsx` y
@@ -3543,7 +3557,7 @@ ciclo (`/invoices/generate`).
 | --- | --- | --- | --- |
 | GET | `/products` | auth | catálogo de productos (con sus tramos y si están en uso) |
 | POST | `/products` | admin | crea un producto (`{name, category, billingModel, priceCents, meter?, tierMode?, tiers?, taxRate?, …}`); `metered`/`tiered` exigen `meter` (400), también al editar |
-| PATCH | `/products/:id` | admin | edita un producto y sus tramos; `POST` y `PATCH` aceptan además `provision` (qué activa al contratarse, §6.4: `{kind: 'none'}`, `{kind: 'hosting_plan', planId}`, `{kind: 'resources', cpuCores?, memoryMb?, diskMb?, projects?, services?, members?}`, `{kind: 'mail', mailPlanId?}` o `{kind: 'ai', budgetCentsMonth?}`) y `portalOffer` (se ofrece en el Área de clientes); un producto `metered` o `tiered` no admite ninguno de los dos (400 `validation`). La respuesta añade `provision` y `portal_offer` |
+| PATCH | `/products/:id` | admin | edita un producto y sus tramos; `POST` y `PATCH` aceptan además `provision` (qué activa al contratarse, §6.4: `{kind: 'none'}`, `{kind: 'hosting_plan', planId}`, `{kind: 'resources', cpuCores?, memoryMb?, diskMb?, projects?, services?, members?}`, `{kind: 'mail', mailPlanId?}` o `{kind: 'ai', budgetCentsMonth?}`) y `portalOffer` (se ofrece en el Área de clientes); un producto `metered` o `tiered` no admite ninguno de los dos (400 `validation`). La respuesta añade `provision` y `portal_offer` `{archived: false}` **recupera** un producto archivado y lo vuelve a poner a la venta (`archived: true` se rechaza: archivar lo decide `DELETE`). |
 | DELETE | `/products/:id` | admin | borra el producto; si está contratado se **archiva** (conserva el histórico) |
 | GET | `/workspaces/:id/subscriptions` | manage | suscripciones y cargos pendientes de la cuenta |
 | POST | `/workspaces/:id/subscriptions` | admin | suscribe la cuenta a un producto recurrente/por uso (`{productId, qty?, unitCents?}`); **rechaza los de pago único** (`flat_one_off`), que se añaden como cargo |
@@ -4400,8 +4414,9 @@ Rutas de `routes/pendientes.ts`. Todas **admin**. Errores `{error, code}`.
 
 ### 7.21 Panel de Nubimio: claves de gestión (§6.9.1)
 Rutas de `routes/gestion.ts` y `routes/cuenta.ts`. Errores `{error, code}`.
-«gestión» = `Authorization: Bearer skg_<48 hex>` con `X-Gestion-User` y
-`X-Gestion-Epoch` (salvo el canje); ni la cookie del panel ni un token `sky_`
+«gestión» = `Authorization: Bearer skg_<48 hex>` con
+`X-Gestion-Session: sgs_<64 hex>` (salvo el canje, que es quien la entrega);
+ni la cookie del panel ni un token `sky_`
 abren `/gestion/*`. Todas las respuestas de `/gestion/*` llevan
 `Cache-Control: no-store`.
 
@@ -4412,7 +4427,8 @@ abren `/gestion/*`. Todas las respuestas de `/gestion/*` llevan
 | DELETE | `/gestion-admin/keys/:id` | admin + session | revoca la clave → `{ok}`; `404 not_found`. Audita `gestion_key_revoked` |
 | GET | `/cuenta` | session | `{correo, panel}`: `panel` es `<web>/panel` para un administrador con la dirección de la web indicada y una clave de gestión activa; si no, `null` |
 | POST | `/cuenta/panel` | session (administrador) | `{state}` (16 a 128 de `A-Za-z0-9_-`) → `{url, expiresAt}` con `url = <web>/panel/acceso?ticket=…&estado=<state>` (60 s, un uso); `403 admin_only`, `400 validation`, `409 panel_unavailable`, `429 rate_limited` (12/min). Audita `cuenta_panel`, sin el acceso |
-| POST | `/gestion/acceso` | gestión (sin persona) | `{ticket}` → `{user: {id, email, name}, epoch}`; `401 invalid_ticket` (no existe, caducado, ya usado o la persona ya no es administradora); 30/min por clave. Audita `login_gestion` |
+| POST | `/gestion/acceso` | gestión (sin persona) | `{ticket}` → `{user: {id, email, name}, epoch, session, sessionExpiresAt}` (`session`: `sgs_` + 64 hex, 12 h, se muestra solo aquí); `401 invalid_ticket` (no existe, caducado, ya usado o la persona ya no es administradora); 30/min por clave. Audita `login_gestion` |
+| POST | `/gestion/salir` | gestión | cierra la sesión del panel con la que llega la petición → `{ok: true}` |
 | GET | `/gestion/ping` | gestión | `{ok: true, version, brand, user: {id, email, name}, urls: {skyway, mailway}, features: {mailway, ai, mail}}`. `urls.*` es la dirección pública de cada panel o `null`; `features`: Mailway conectado, alguna clave de proveedor de IA y correo saliente listo |
 | GET | `/gestion/resumen` | gestión | `{accounts: {total, suspended}, quotes: {draft, sent, accepted, awaitingPaymentCents}, invoices: {draft, issuedUnpaid: {count, cents}, overdue: {count, cents}, paidThisMonthCents}, requests: {new}, currency}`. Los importes son de la moneda del perfil fiscal; lo que está en otra divisa cuenta en su número, no en la suma |
 | GET | `/gestion/correo` | gestión | `{configured, status: 'ok'\|'not_configured'\|'unavailable', error?, plans: [{id, name, maxDomains, maxMailboxes, maxAliases, mailboxQuotaMb}], accounts: [{workspaceId, workspaceName, clientId, plan: {id, name}\|null, suspended, domains, mailboxes, aliases, messagesLast30d}], unlinked}`. Siempre `200`: sin Mailway o si no responde en 6 s, listas vacías y el estado (`error` solo con `unavailable`). `unlinked`: clientes de Mailway que no son de ninguna cuenta |
@@ -4420,8 +4436,9 @@ abren `/gestion/*`. Todas las respuestas de `/gestion/*` llevan
 
 Errores comunes de una petición con clave de gestión, en cualquier ruta:
 `401 gestion_key_invalid` (clave mal formada, desconocida o revocada),
-`401 gestion_session_expired` (faltan las cabeceras de la persona, ya no es
-administradora o su `session_epoch` ha cambiado), `403 gestion_route_forbidden`
+`401 gestion_session_expired` (falta la sesión del panel, no es de esa clave,
+ha caducado, o la persona ya no es administradora o su `session_epoch` ha
+cambiado), `403 gestion_route_forbidden`
 (la ruta no está en la lista cerrada), `403 gestion_session_required` (la
 acción se hace en Skyway, con la sesión iniciada) y `429 rate_limited` (1200
 por minuto y clave, con `Retry-After`).
