@@ -5,7 +5,8 @@
  *   elegida, si hay algo urgente o que requiera atención.
  * - Las alertas de lo que hasta ahora no avisaba nadie (el disco del servidor,
  *   el correo que no sale, una cuenta en su tope de IA, un modelo sin precio,
- *   un ciclo que no se factura, una activación atascada). Se abren solas, van a
+ *   un ciclo que no se factura, una activación atascada, un dominio que deja de
+ *   apuntar aquí o un certificado que no se renueva). Se abren solas, van a
  *   los canales de alertas y se cierran solas cuando el asunto desaparece.
  * - El cierre de los avisos de negocio ya atendidos (la solicitud contestada,
  *   el cobro registrado), que antes se quedaban abiertos hasta marcarlos a mano.
@@ -148,7 +149,16 @@ export async function enviarResumenDiario(ahora: Date, opts: { forzar?: boolean;
 // ---------------------------------------------------------------------------
 
 /** Asuntos que hoy no generan ninguna alerta en su origen. */
-const TIPOS_CON_ALERTA = new Set(['disco', 'correo_fallido', 'ia_tope', 'ia_modelo_sin_precio', 'ciclo_error', 'activacion_pendiente']);
+const TIPOS_CON_ALERTA = new Set([
+  'disco',
+  'correo_fallido',
+  'ia_tope',
+  'ia_modelo_sin_precio',
+  'ciclo_error',
+  'activacion_pendiente',
+  'dominio_dns',
+  'dominio_certificado',
+]);
 /** Correos inmediatos por pasada: si se disparan veinte cosas a la vez, el resto va en el resumen. */
 const MAX_CORREOS_POR_PASADA = 3;
 

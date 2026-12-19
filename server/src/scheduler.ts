@@ -14,6 +14,7 @@ import { pendientesTick } from './resumendiario';
 import { createSystemBackup, listSystemBackups, pruneSystemBackups } from './sysbackup';
 import { DatabaseConfig } from './types';
 import { withDeadline } from './util';
+import { vigilarDominiosTick } from './vigiladominios';
 
 const TICK_MS = 10 * 60_000;
 /** Hora local a partir de la cual se ejecutan los backups programados. */
@@ -92,6 +93,9 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   // Cuenta Nubimio: Mailway sabe adónde lleva «Accede con tu cuenta…». Solo
   // escribe si cambia la dirección o el nombre de este panel; nunca lanza.
   await cuentaTick();
+  // Dominios: DNS y certificado de cada nombre, por lotes. Sin esperarla (una
+  // resolución lenta no debe retrasar las copias) y nunca lanza ni se solapa.
+  void vigilarDominiosTick(nowDate.getTime());
   // «Pendiente»: alertas de lo que nadie avisaba y resumen diario al propietario (no dependen de Docker; nunca lanza).
   await pendientesTick(nowDate);
   if (!(await dockerAvailable())) return;

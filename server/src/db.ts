@@ -1071,6 +1071,8 @@ export function initDb(): void {
   // Aprovisionamiento de lo que se vende en el catálogo (bloque propio al final).
   ensureProvisionSchema();
   ensureQuoteStartSchema();
+  // Vigilancia de los dominios de los servicios (bloque propio al final).
+  ensureVigilanciaDominiosSchema();
   marcarOrigenGitExistente();
 }
 
@@ -5339,4 +5341,34 @@ function ensureQuoteStartSchema(): void {
   } finally {
     db.pragma('foreign_keys = ON');
   }
+}
+
+// ---------- Vigilancia de dominios: DNS y certificado de cada nombre ----------
+
+/**
+ * Último estado conocido de cada dominio de un servicio en marcha
+ * (`vigiladominios.ts`). «Pendiente» solo lee esta tabla: quien sale a la red
+ * es el sondeo periódico. `*_ok_at` guarda la última vez que algo funcionó,
+ * para distinguir lo que se ha estropeado de lo que nunca llegó a estar bien;
+ * `*_fails`, las comprobaciones malas seguidas (un fallo suelto no avisa).
+ */
+function ensureVigilanciaDominiosSchema(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS domain_watch (
+      host TEXT PRIMARY KEY,
+      service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+      checked_at INTEGER,
+      dns TEXT NOT NULL DEFAULT 'desconocido' CHECK (dns IN ('ok', 'mal', 'desconocido')),
+      dns_detail TEXT,
+      dns_ok_at INTEGER,
+      dns_fails INTEGER NOT NULL DEFAULT 0,
+      cert TEXT NOT NULL DEFAULT 'desconocido' CHECK (cert IN ('ok', 'por_caducar', 'mal', 'desconocido')),
+      cert_detail TEXT,
+      cert_expires_at INTEGER,
+      cert_ok_at INTEGER,
+      cert_fails INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_domain_watch_checked ON domain_watch(checked_at);
+  `);
 }

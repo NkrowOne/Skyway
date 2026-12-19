@@ -37,6 +37,7 @@ import { computeQuoteTotals, getQuoteSettings, QuoteLine } from './quotes';
 import { skywayPublicUrl } from './sso';
 import { tlsBlocked } from './tls';
 import { safeParse } from './util';
+import { DIAS_AVISO_CERTIFICADO, DIAS_URGENTE_CERTIFICADO, FALLOS_PARA_AVISAR } from './vigiladominios';
 
 export type Gravedad = 'urgente' | 'atencion' | 'info';
 
@@ -968,6 +969,109 @@ async function recogerPlataforma(ahora: number): Promise<{ items: Borrador[]; ll
 }
 
 // ---------------------------------------------------------------------------
+// Dominios: DNS y certificado
+// ---------------------------------------------------------------------------
+
+interface FilaDominio {
+  host: string;
+  service_id: string;
+  dns: string;
+  dns_detail: string | null;
+  dns_ok_at: number | null;
+  cert: string;
+  cert_detail: string | null;
+  cert_expires_at: number | null;
+  cert_ok_at: number | null;
+  servicio: string;
+  project_id: string;
+  proyecto: string;
+  ws_id: string | null;
+  ws_nombre: string | null;
+}
+
+/**
+ * Dominios que han dejado de funcionar o están a punto. Solo lee lo último que
+ * guardó el sondeo (`vigiladominios.ts`): aquí no se sale a la red. Un dominio
+ * que nunca ha apuntado a este servidor no entra (es un alta a medias, y eso ya
+ * lo dice la pestaña del servicio); uno que apuntaba y ha dejado de hacerlo, sí.
+ */
+function recogerDominios(ahora: number): { items: Borrador[]; lleno: boolean } {
+  const filas = negocioAll<FilaDominio>(
+    `SELECT d.host, d.service_id, d.dns, d.dns_detail, d.dns_ok_at, d.cert, d.cert_detail, d.cert_expires_at, d.cert_ok_at,
+            s.name AS servicio, s.project_id, p.name AS proyecto, w.id AS ws_id, w.name AS ws_nombre
+       FROM domain_watch d
+       JOIN services s ON s.id = d.service_id
+       JOIN projects p ON p.id = s.project_id
+       LEFT JOIN workspaces w ON w.id = p.workspace_id
+      WHERE s.stopped_at IS NULL
+        AND COALESCE(w.status, 'active') = 'active'
+        AND (
+              (d.dns = 'mal' AND d.dns_fails >= ? AND d.dns_ok_at IS NOT NULL)
+           OR (d.dns <> 'mal' AND d.cert = 'por_caducar')
+           OR (d.dns <> 'mal' AND d.cert = 'mal' AND d.cert_fails >= ? AND (d.dns = 'ok' OR d.cert_ok_at IS NOT NULL))
+            )
+      ORDER BY d.host ASC
+      LIMIT ?`,
+    FALLOS_PARA_AVISAR,
+    FALLOS_PARA_AVISAR,
+    LIMITE + 1,
+  );
+  const items: Borrador[] = [];
+  for (const f of filas.slice(0, LIMITE)) {
+    const comun = {
+      grupo: 'plataforma' as const,
+      cuenta: cuentaDe(f.ws_id, f.ws_nombre),
+      enlace: `/projects/${f.project_id}?s=${f.service_id}&tab=settings`,
+      accion: 'Abrir el servicio',
+    };
+    const donde = `Servicio «${recorta(f.servicio, 60)}» de ${recorta(f.proyecto, 60)}.`;
+    if (f.dns === 'mal') {
+      items.push({
+        ...comun,
+        id: `dominio:${f.host}:dns`,
+        tipo: 'dominio_dns',
+        gravedad: 'urgente',
+        titulo: `El dominio ${f.host} ya no apunta a este servidor`,
+        detalle: `${recorta(f.dns_detail, 200) || 'Su DNS ha cambiado o ha dejado de responder.'} Apuntaba aquí ${hace(f.dns_ok_at ?? ahora, ahora)}. ${donde}`,
+        desde: f.dns_ok_at,
+      });
+      continue;
+    }
+    if (f.cert === 'por_caducar' && f.cert_expires_at !== null) {
+      const dias = Math.floor((f.cert_expires_at - ahora) / DIA);
+      // Entre dos sondeos puede haberse renovado: eso lo dirá el siguiente. Aquí se cuenta con la fecha guardada.
+      if (dias > DIAS_AVISO_CERTIFICADO) continue;
+      const cuando = f.cert_expires_at <= ahora ? 'ha caducado' : dias < 1 ? 'caduca hoy' : dias === 1 ? 'caduca mañana' : `caduca en ${dias} días`;
+      items.push({
+        ...comun,
+        id: `dominio:${f.host}:certificado`,
+        tipo: 'dominio_certificado',
+        gravedad: dias <= DIAS_URGENTE_CERTIFICADO ? 'urgente' : 'atencion',
+        titulo: `El certificado de ${f.host} ${cuando}`,
+        detalle: `Debería haberse renovado solo y no lo ha hecho. Comprueba que el dominio sigue apuntando a este servidor y que Let's Encrypt puede llegar a él. ${donde}`,
+        desde: null,
+      });
+      continue;
+    }
+    if (f.cert === 'mal') {
+      items.push({
+        ...comun,
+        id: `dominio:${f.host}:certificado`,
+        tipo: 'dominio_certificado',
+        // Si antes era válido, se ha roto algo que funcionaba; si no, es un alta que no termina.
+        gravedad: f.cert_ok_at ? 'urgente' : 'atencion',
+        titulo: `${f.host} no tiene un certificado válido`,
+        detalle: `${recorta(f.cert_detail, 200) || 'Traefik no sirve un certificado válido para este nombre.'} ${
+          f.cert_ok_at ? `Era válido ${hace(f.cert_ok_at, ahora)}.` : 'Quien entra ve un aviso de seguridad del navegador.'
+        } ${donde}`,
+        desde: f.cert_ok_at,
+      });
+    }
+  }
+  return { items, lleno: filas.length > LIMITE };
+}
+
+// ---------------------------------------------------------------------------
 // Puesta en marcha
 // ---------------------------------------------------------------------------
 
@@ -1134,13 +1238,14 @@ export async function listarPendientes(opts: { incluirOmitidos?: boolean; ahora?
     fallo('plataforma', err);
     return vacio;
   });
+  const dominios = seguro('dominios', vacio, () => recogerDominios(ahora));
   const puesta = seguro('puesta en marcha', [] as Borrador[], () => recogerPuestaEnMarcha());
 
   const omitidos = new Set(idsOmitidos());
   // La puesta en marcha conserva su orden (lo imprescindible primero); lo demás,
   // por gravedad, por área y por antigüedad.
   const ordenPuesta = new Map(puesta.map((p, i) => [p.id, i]));
-  const todos = [...aceptados.items, ...activaciones.items, ...ventas.items, ...facturacion.items, ...correo, ...ia.items, ...plataforma.items, ...puesta]
+  const todos = [...aceptados.items, ...activaciones.items, ...ventas.items, ...facturacion.items, ...correo, ...ia.items, ...plataforma.items, ...dominios.items, ...puesta]
     .map((b): Pendiente => {
       const omitible = b.omitible === true;
       return { ...b, omitible, omitido: omitible && omitidos.has(b.id) };
@@ -1161,7 +1266,7 @@ export async function listarPendientes(opts: { incluirOmitidos?: boolean; ahora?
     // en el contador del menú ni en el resumen diario.
     totales: totalesDe(vivos),
     omitidos: todos.length - vivos.length,
-    hayMas: aceptados.lleno || activaciones.lleno || ventas.lleno || facturacion.lleno || ia.lleno || plataforma.lleno || todos.length > LIMITE_TOTAL,
+    hayMas: aceptados.lleno || activaciones.lleno || ventas.lleno || facturacion.lleno || ia.lleno || plataforma.lleno || dominios.lleno || todos.length > LIMITE_TOTAL,
     incompleta,
     generadoEn: ahora,
   };

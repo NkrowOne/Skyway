@@ -196,6 +196,8 @@ server/src/
   pendientes.ts         «Pendiente»: la bandeja del propietario, de solo lectura y sin red (§6.10)
   resumendiario.ts      resumen diario por correo, alertas que se abren y se cierran solas y cierre de los avisos
                         de negocio ya atendidos; lo llama `scheduler.ts` cada 10 minutos (§6.10)
+  vigiladominios.ts     vigilancia de los dominios de los servicios en marcha: DNS y certificado de cada nombre,
+                        por lotes, con el último estado en `domain_watch`; lo que se estropea sale en «Pendiente» (§6.10)
   routes/               una ruta por área (ver §7 API). Nuevas: `launch.ts` (lanzar cliente, «qué tiene» la cuenta y
                         trabajos de aprovisionamiento), `portalservicios.ts` (catálogo y ampliaciones del Área de
                         clientes), `correo.ts` (`/api/mail/*`), `cuentacorreo.ts` (pestaña «Correo» de la cuenta),
@@ -1002,6 +1004,7 @@ nunca aplica cambios, y se guarda en el despliegue para no pagarla dos veces.
 | `domain_migration_snapshots` | valores anteriores al pasar, **en claro** como `env_vars`, para deshacer clave a clave: `(migration_id, ambito, service_id, key)` → `valor_original`, `valor_escrito` (`ambito`: `service`/`project`/`build`, o `domains` con la lista de dominios del servicio). Se purgan al volver, al terminar, al dar de baja y al cancelar |
 | `domain_redirects` | redirecciones del nombre viejo al nuevo: `host` (PK), `project_id` (cascada; sobreviven al borrado del servicio), `to_host`, `migration_id`, `permanent_from`, `created_at` |
 | `domain_prepublished` | nombres nuevos servidos antes de pasar: `host` (PK), `project_id`, `service_id` (cascada), `migration_id`, `dns_ok_at` (solo se publican con él), `created_at` |
+| `domain_watch` | último estado de cada dominio de un servicio en marcha (`vigiladominios.ts`): `host` (PK), `service_id` (cascada), `checked_at`, `dns` (`ok`/`mal`/`desconocido`), `dns_detail`, `dns_ok_at` (última vez que apuntó aquí), `dns_fails` (comprobaciones malas seguidas), `cert` (`ok`/`por_caducar`/`mal`/`desconocido`), `cert_detail`, `cert_expires_at`, `cert_ok_at`, `cert_fails` |
 | `provision_jobs` | trabajos de aprovisionamiento (§6.4): `id`, `workspace_id`, `quote_id`, `line_id` (único con `quote_id`: encolar dos veces no duplica), `kind` (`hosting_plan`/`resources`/`ai`/`mail`), `payload` (JSON: `provision`, `qty`, `label`), `status` (`pending`/`done`/`failed`/`cancelled`), `attempts`, `last_error`, `result` (JSON de lo aplicado), `created_at`, `updated_at`, `done_at`, `next_attempt_at` |
 | `quotes` (inicio «al cobrar») | `recurring_start` admite `on_payment` (además de `on_accept` y `manual`); `payment_reminders` y `payment_reminder_at`: cuántos recordatorios de pago se han enviado y cuándo el último. Una base creada con la restricción anterior se rehace al arrancar (`ensureQuoteStartSchema`), sin perder filas |
 | `quotes` (aprovisionamiento) | `provision_notified_at`: el correo «Tus servicios están activos» ya se ha enviado o descartado (se marca antes de enviarlo). Las líneas del presupuesto llevan además `provision`, la instantánea de lo que activa el producto, congelada en la versión enviada |
@@ -3137,19 +3140,35 @@ cubre y lo que queda fuera, está en [PANEL-PENDIENTES.md](PANEL-PENDIENTES.md).
   presupuestos, facturación (borradores por emitir, facturas vencidas, cuentas
   cortadas por impago, ciclos que no se pueden facturar), correo que no sale, IA
   (topes, modelos sin precio) y plataforma (servidores caídos, disco, Let's
-  Encrypt bloqueado, alertas abiertas por familias).
+  Encrypt bloqueado, dominios que dejan de apuntar aquí, certificados que no se
+  renuevan y alertas abiertas por familias).
 - **Gravedad**: `urgente`, `atencion` o `info`. El menú cuenta las dos primeras.
   Un cobro avisado por el cliente es siempre lo primero.
 - **Puesta en marcha**: lo que falta por configurar y lo que se hace a mano y
   puede ir solo (pasos «Recomendado»). Cada paso se calcula del estado real y
   desaparece al completarlo; los que pueden no aplicar se omiten y se recuperan.
+- **Dominios** (`vigiladominios.ts`, tabla `domain_watch`): el planificador
+  comprueba, por lotes de 12 y sin esperar a que terminen, el DNS (`checkDomain`,
+  con la API de Cloudflare si el nombre pasa por su proxy) y el certificado que
+  sirve Traefik (`sondearTlsLocal`) de cada dominio de un servicio en marcha de
+  una cuenta activa: cada 6 horas si está bien y a los 30 minutos si falló. La
+  bandeja lee solo la tabla. Avisa, tras dos comprobaciones malas seguidas, de
+  un dominio que **apuntaba aquí y ha dejado de hacerlo** (urgente), de un
+  certificado al que le quedan menos de 14 días (atención; urgente a 3 o
+  caducado) y de un nombre sin certificado válido (urgente si antes lo tenía;
+  atención si nunca llegó a emitirse con el DNS bien). No avisa de un dominio
+  que nunca ha apuntado aquí (un alta a medias), de un servicio detenido ni de
+  una cuenta suspendida. «No se ha podido saber» (el DNS no responde, Traefik
+  no está al alcance, el proxy de Cloudflare en una zona ajena) no cuenta como
+  fallo ni como arreglo.
 - **Reglas**: solo lectura, sin red, una consulta por recolector con su límite
   (`hayMas` si no cabe todo; `incompleta` si una revisión ha fallado). Los
   importes son siempre lo que se cobra al cliente, nunca costes, y de las claves
   solo se sabe si existen.
 - **Sin abrir el panel** (`pendientesTick`, cada 10 minutos): abre una alerta, que
   sale por los canales, para el disco, el correo que no sale, los topes de IA, los
-  modelos sin precio, los ciclos sin facturar y las activaciones atascadas, y la
+  modelos sin precio, los ciclos sin facturar, las activaciones atascadas, los
+  dominios que dejan de apuntar aquí y los certificados que no se renuevan, y la
   cierra cuando el asunto desaparece; lo urgente manda además un correo al
   propietario. Cierra los avisos de negocio ya atendidos (solicitud contestada,
   cobro registrado, activación reintentada). Y envía el **resumen diario**: una

@@ -36,6 +36,8 @@ diario.
 | Disco del servidor casi lleno | Monitor | Ninguno para el disco del servidor | Las copias y los despliegues fallan después | Bandeja y alerta (85 % atención, 95 % urgente, con correo) |
 | Copias fallidas, bases caídas, servicios caídos, despliegues fallidos | Alertas | Alertas | Repartidas, sin resumen | Agrupadas por familia en la bandeja |
 | Let's Encrypt bloqueado | Ajustes | Ninguno | — | Bandeja, urgente |
+| Un dominio deja de apuntar al servidor (el cliente cambia su DNS o lo deja caducar) | Pestaña del servicio, solo al pulsar «Comprobar DNS» | Ninguno | La web del cliente se cae y nadie lo sabe | Sondeo cada 6 horas (`vigiladominios.ts`); bandeja y alerta, urgente, tras dos comprobaciones seguidas |
+| El certificado de un dominio no se renueva o deja de ser válido | En ningún sitio | Ninguno | Los visitantes ven un aviso de seguridad | Bandeja y alerta: atención a menos de 14 días de caducar, urgente a 3 o si ya no es válido |
 | Configuración incompleta (datos fiscales, IBAN, correo, Área de clientes, catálogo, Mailway, canales) | Repartida en cuatro páginas | Solo el aviso del IBAN al aceptarse un presupuesto | No hay una lista de lo que falta | Puesta en marcha, dentro de «Pendiente» |
 | Lo que se hace a mano y puede ir solo (emitir y enviar facturas, facturar al aceptar, presupuestar ampliaciones, autoservicio) | Cada ajuste en su página | Ninguno | El propietario no sabe que existe | Pasos «Recomendado» de la puesta en marcha |
 | Avisos de negocio que se quedaban abiertos | Alertas | — | Las alertas activas seguían enseñando lo ya resuelto | Se cierran solos cuando su asunto deja de estar pendiente y pasan al historial (también «cambios pedidos», al enviar la versión nueva, y «servicios sin iniciar», al iniciarlos) |
@@ -45,7 +47,8 @@ diario.
 
 | Qué | Por qué |
 | --- | --- |
-| Certificado o DNS de un dominio concreto a punto de fallar | Hay que salir a la red para saberlo y «Pendiente» solo lee la base. Hace falta un sondeo periódico de dominios que guarde su último estado, como el de los servidores |
+| Dominios de redirecciones y nombres prepublicados de un cambio de dominio | El sondeo mira los dominios de los servicios en marcha. Los de un cambio de dominio ya los comprueba su asistente |
+| Caducidad del registro de un dominio (la fecha del registrador) | Hay que preguntar a WHOIS/RDAP por cada dominio. Cuando caduca, su DNS deja de responder y entonces sí avisa el sondeo |
 | Aviso en origen de los borradores del ciclo y de `billing_cycle_error` | Vive en `billingauto.ts`. Hoy se detecta desde fuera (la bandeja y una alerta cada 10 minutos) |
 
 Los pasos de la puesta en marcha y los asuntos de IA enlazan a su apartado de

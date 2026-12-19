@@ -349,6 +349,18 @@ const SIN_CONEXION = new Set([
 /** Certificado autofirmado: el que sirve Traefik por defecto mientras no tiene uno emitido. */
 const AUTOFIRMADO = new Set(['DEPTH_ZERO_SELF_SIGNED_CERT', 'SELF_SIGNED_CERT_IN_CHAIN']);
 
+/** Por qué un certificado no vale, o por qué no se ha podido saber. */
+export type MotivoTls = 'sin_conexion' | 'sin_certificado' | 'otro_nombre' | 'caducado' | 'otro';
+
+export interface SondeoTls {
+  estado: 'ok' | 'invalido' | 'desconocido';
+  detalle: string;
+  /** null si el certificado es válido. */
+  motivo: MotivoTls | null;
+  /** Cuándo caduca el certificado servido (ms); solo se conoce si es válido. */
+  caduca: number | null;
+}
+
 /**
  * TLS local contra Traefik con SNI = host (`tls.connect` a
  * `SKYWAY_TRAEFIK_CONTAINER || 'skyway-traefik'`:443, `rejectUnauthorized:
@@ -356,22 +368,19 @@ const AUTOFIRMADO = new Set(['DEPTH_ZERO_SELF_SIGNED_CERT', 'SELF_SIGNED_CERT_IN
  * público ni de salir a internet. `desconocido` si no se puede conectar (Skyway
  * fuera de la red de Traefik, en desarrollo): no debe bloquear nada.
  */
-export async function comprobarTlsLocal(
-  host: string,
-  opts: OpcionesTlsLocal = {},
-): Promise<{ estado: 'ok' | 'invalido' | 'desconocido'; detalle: string }> {
+export async function sondearTlsLocal(host: string, opts: OpcionesTlsLocal = {}): Promise<SondeoTls> {
   const nombre = host.trim().toLowerCase();
   const destino = opts.destino ?? (process.env.SKYWAY_TRAEFIK_CONTAINER || 'skyway-traefik');
   const puerto = opts.puerto ?? 443;
   const plazoMs = opts.plazoMs ?? 5000;
   return new Promise((resolve) => {
     let resuelto = false;
-    const terminar = (estado: 'ok' | 'invalido' | 'desconocido', detalle: string) => {
+    const terminar = (estado: SondeoTls['estado'], detalle: string, motivo: MotivoTls | null, caduca: number | null = null) => {
       if (resuelto) return;
       resuelto = true;
       clearTimeout(reloj);
       socket.destroy();
-      resolve({ estado, detalle });
+      resolve({ estado, detalle, motivo, caduca });
     };
     const socket = tls.connect({
       host: destino,
@@ -381,30 +390,40 @@ export async function comprobarTlsLocal(
       ...(opts.ca ? { ca: opts.ca } : {}),
     });
     const reloj = setTimeout(
-      () => terminar('desconocido', `Traefik no ha respondido a tiempo al comprobar el certificado de ${nombre}.`),
+      () => terminar('desconocido', `Traefik no ha respondido a tiempo al comprobar el certificado de ${nombre}.`, 'sin_conexion'),
       plazoMs,
     );
     socket.once('secureConnect', () => {
       // Con rejectUnauthorized un certificado no válido llega como error; esto es una segunda red.
       if (!socket.authorized) {
-        terminar('invalido', `El certificado que sirve Traefik para ${nombre} no es válido.`);
+        terminar('invalido', `El certificado que sirve Traefik para ${nombre} no es válido.`, 'otro');
         return;
       }
-      terminar('ok', `Certificado válido para ${nombre}.`);
+      const hasta = Date.parse(socket.getPeerCertificate().valid_to ?? '');
+      terminar('ok', `Certificado válido para ${nombre}.`, null, Number.isFinite(hasta) ? hasta : null);
     });
     socket.once('error', (err: NodeJS.ErrnoException) => {
       const code = err.code ?? '';
       if (SIN_CONEXION.has(code)) {
-        terminar('desconocido', `No se ha podido conectar con Traefik para comprobar el certificado de ${nombre}.`);
+        terminar('desconocido', `No se ha podido conectar con Traefik para comprobar el certificado de ${nombre}.`, 'sin_conexion');
       } else if (AUTOFIRMADO.has(code)) {
-        terminar('invalido', `Traefik todavía no tiene el certificado de ${nombre}: sirve el suyo por defecto.`);
+        terminar('invalido', `Traefik todavía no tiene el certificado de ${nombre}: sirve el suyo por defecto.`, 'sin_certificado');
       } else if (code === 'ERR_TLS_CERT_ALTNAME_INVALID') {
-        terminar('invalido', `El certificado que sirve Traefik no incluye ${nombre}.`);
+        terminar('invalido', `El certificado que sirve Traefik no incluye ${nombre}.`, 'otro_nombre');
       } else if (code === 'CERT_HAS_EXPIRED') {
-        terminar('invalido', `El certificado de ${nombre} ha caducado.`);
+        terminar('invalido', `El certificado de ${nombre} ha caducado.`, 'caducado');
       } else {
-        terminar('invalido', `El certificado de ${nombre} no es válido${code ? ` (${code})` : ''}.`);
+        terminar('invalido', `El certificado de ${nombre} no es válido${code ? ` (${code})` : ''}.`, 'otro');
       }
     });
   });
+}
+
+/** Lo mismo que `sondearTlsLocal`, solo con si vale o no: es lo que necesitan los asistentes. */
+export async function comprobarTlsLocal(
+  host: string,
+  opts: OpcionesTlsLocal = {},
+): Promise<{ estado: 'ok' | 'invalido' | 'desconocido'; detalle: string }> {
+  const { estado, detalle } = await sondearTlsLocal(host, opts);
+  return { estado, detalle };
 }

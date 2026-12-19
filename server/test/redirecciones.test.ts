@@ -34,7 +34,7 @@ import {
 import { traefikLabels, traefikServiceName } from '../src/docker/containers';
 import { domainClaimError, webmailHostError } from '../src/domainguard';
 import { resetMailwayTraefikState, TraefikDynamicConfig } from '../src/mailwaytraefik';
-import { ConfigSkyway, comprobarTlsLocal, configuracionTraefikSkyway, mezclarConfiguracion } from '../src/redirecciones';
+import { ConfigSkyway, comprobarTlsLocal, configuracionTraefikSkyway, mezclarConfiguracion, sondearTlsLocal } from '../src/redirecciones';
 import { setTraefikAcmeStateForTests } from '../src/tls';
 import type { ProjectRow, ServiceRow } from '../src/types';
 import { MW_BASE, MW_TOKEN, fakeFetch, mw } from './mailwayfake';
@@ -572,6 +572,16 @@ describe('comprobarTlsLocal', () => {
       expect(porDefecto.detalle).toMatch(/todavía no tiene el certificado de www\.nuevo\.es/);
       const otroNombre = await comprobarTlsLocal('tienda.nuevo.es', { destino: '127.0.0.1', puerto, ca: cert });
       expect(otroNombre).toEqual({ estado: 'invalido', detalle: 'El certificado que sirve Traefik no incluye tienda.nuevo.es.' });
+    });
+
+    it('el sondeo dice además cuándo caduca el certificado y por qué no vale', async () => {
+      const valido = await sondearTlsLocal('www.nuevo.es', { destino: '127.0.0.1', puerto, ca: cert });
+      expect(valido).toMatchObject({ estado: 'ok', motivo: null });
+      // El certificado de la prueba se emite para dos días.
+      expect(valido.caduca).toBeGreaterThan(Date.now() + 86_400_000);
+      expect(valido.caduca).toBeLessThan(Date.now() + 3 * 86_400_000);
+      expect(await sondearTlsLocal('www.nuevo.es', { destino: '127.0.0.1', puerto })).toMatchObject({ estado: 'invalido', motivo: 'sin_certificado', caduca: null });
+      expect(await sondearTlsLocal('tienda.nuevo.es', { destino: '127.0.0.1', puerto, ca: cert })).toMatchObject({ estado: 'invalido', motivo: 'otro_nombre', caduca: null });
     });
   });
 });
