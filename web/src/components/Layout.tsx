@@ -17,6 +17,7 @@ import {
   Inbox,
   HardDrive,
   Landmark,
+  LayoutDashboard,
   Keyboard,
   LifeBuoy,
   ListChecks,
@@ -35,7 +36,7 @@ import {
 } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { api } from '../api';
-import { RUTA_SALTO_CORREO } from '../cuentanubimio';
+import { RUTA_SALTO_CORREO, urlDePanel } from '../cuentanubimio';
 import { isEditableTarget, useMediaQuery, usePresence } from '../hooks';
 import { Alert, Me, Project, Service, SystemInfo } from '../types';
 import { CMD_K_LABEL, cx, fmtBytes, SEVERITY_TONE, timeAgo } from '../utils';
@@ -668,10 +669,11 @@ function MainMenu({
   const location = useLocation();
   // Solicitudes nuevas (formulario de la web y Área de clientes): contador en
   // el menú y un punto en su botón para que se vean sin abrirlo.
-  // Cuenta Nubimio: «Correo» solo se ofrece si esta persona tiene adónde ir.
+  // Cuenta Nubimio: «Correo» y «Panel de Nubimio» solo se ofrecen si esta
+  // persona tiene adónde ir (el panel, solo la administración y ya configurado).
   const cuenta = useQuery({
     queryKey: ['cuenta'],
-    queryFn: () => api.get<{ correo: boolean }>('/cuenta'),
+    queryFn: () => api.get<{ correo: boolean; panel?: string | null }>('/cuenta'),
     staleTime: 5 * 60_000,
     retry: false,
   });
@@ -751,6 +753,9 @@ function MainMenu({
   );
 
   const negocio: MenuItem[] = [];
+  // El panel de la web pública, donde se lleva el negocio con esta misma cuenta.
+  const panelNubimio = isAdmin ? urlDePanel(cuenta.data?.panel) : null;
+  if (panelNubimio) negocio.push({ to: panelNubimio, icon: <LayoutDashboard size={16} />, label: 'Panel de Nubimio', externo: true });
   if (isManager) negocio.push({ to: '/workspaces', icon: <Building2 size={16} />, label: 'Cuentas y clientes' });
   if (isAdmin)
     negocio.push(

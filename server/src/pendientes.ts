@@ -36,7 +36,7 @@ import { parseProvision, provisioningLines } from './provision';
 import { computeQuoteTotals, getQuoteSettings, QuoteLine } from './quotes';
 import { skywayPublicUrl } from './sso';
 import { tlsBlocked } from './tls';
-import { safeParse } from './util';
+import { MILLARES_SIEMPRE, safeParse } from './util';
 import { DIAS_AVISO_CERTIFICADO, DIAS_URGENTE_CERTIFICADO, FALLOS_PARA_AVISAR } from './vigiladominios';
 
 export type Gravedad = 'urgente' | 'atencion' | 'info';
@@ -127,7 +127,7 @@ const ORDEN_GRUPO: Record<GrupoPendiente, number> = {
 
 function importe(cents: number, currency: string | null | undefined): string {
   try {
-    return new Intl.NumberFormat('es-ES', { style: 'currency', currency: (currency || 'EUR').toUpperCase() }).format(cents / 100);
+    return new Intl.NumberFormat('es-ES', { style: 'currency', currency: (currency || 'EUR').toUpperCase(), ...MILLARES_SIEMPRE }).format(cents / 100);
   } catch {
     // Una moneda que `Intl` no conoce no puede dejar la bandeja sin pintar.
     return `${(cents / 100).toFixed(2)} ${currency ?? ''}`.trim();

@@ -1838,6 +1838,8 @@ export interface ProjectMailView {
     webmailAutomatico: boolean | null;
     /** El Mailway conectado admite los enlaces de bienvenida («Enviar configuración inicial»). */
     invites: boolean;
+    /** El cliente accede a Mailway con su cuenta Nubimio: el enlace de bienvenida no hace falta. */
+    cuentaNubimioObligatoria?: boolean;
   } | null;
   link?: { clientId: string; clientName: string; createdAt: number; createdBy: string | null };
   summary?: MailSummary;

@@ -7,7 +7,7 @@
  * `PATCH /api/clients/:id { planId }` (responde `409 plan_below_usage` si el
  * plan nuevo se queda por debajo del uso del cliente).
  */
-import { MailwayError, MailwayPlan, mailwayFetch } from './mailway';
+import { MailwayClient, MailwayError, MailwayPlan, mailwayFetch } from './mailway';
 
 const enc = encodeURIComponent;
 
@@ -15,6 +15,22 @@ const enc = encodeURIComponent;
 export async function listMailPlansWithin(timeoutMs: number): Promise<MailwayPlan[]> {
   const res = await mailwayFetch<{ plans?: MailwayPlan[] }>('/api/plans', { timeoutMs });
   return Array.isArray(res.plans) ? res.plans : [];
+}
+
+/** Cliente de Mailway con su plan y su uso, como lo devuelve su listado de administración. */
+export interface MailwayClientConUso extends MailwayClient {
+  plan?: Partial<MailwayPlan> | null;
+  usage?: { domains?: number; mailboxes?: number; aliases?: number; apiKeys?: number; messagesLast30d?: number } | null;
+}
+
+/**
+ * Todos los clientes de Mailway con su plan y su uso en una sola llamada, con
+ * un plazo propio: para el resumen de correo de todas las cuentas, que no puede
+ * preguntar cliente a cliente.
+ */
+export async function listClientsConUsoWithin(timeoutMs: number): Promise<MailwayClientConUso[]> {
+  const res = await mailwayFetch<{ clients?: MailwayClientConUso[] }>('/api/clients', { timeoutMs });
+  return Array.isArray(res.clients) ? res.clients : [];
 }
 
 /** Pone al cliente de Mailway ese plan. Idempotente: el mismo plan otra vez no cambia nada. */

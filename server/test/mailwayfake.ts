@@ -189,6 +189,12 @@ export const mw = {
   /** El Mailway conectado declara `features.invites` (enlaces de bienvenida). false = uno anterior. */
   invitesSoportado: true,
   /**
+   * Como un Mailway que exige la cuenta Nubimio a quien administra un cliente
+   * enlazado: declara `features.cuentaNubimioObligatoria` y rechaza los enlaces
+   * de bienvenida con `409 nubimio_account_required`.
+   */
+  cuentaNubimioObligatoria: false,
+  /**
    * El Mailway conectado marca las contraseñas de aplicación que invalida un
    * cambio de motor: declara `features.appPasswordInvalidation` y `engine`, y
    * las contraseñas llevan `invalidatedAt`. false = uno anterior, sin nada de eso.
@@ -479,6 +485,7 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
         cloudflareSoloCrear: true,
         ...(mw.webmailAutoSoportado ? { webmailAutomatico: mw.webmailAutoGlobal } : {}),
         ...(mw.invitesSoportado ? { invites: true } : {}),
+        ...(mw.cuentaNubimioObligatoria ? { cuentaNubimioObligatoria: true } : {}),
         ...(mw.invalidacionSoportada ? { appPasswordInvalidation: true } : {}),
         ...(mw.cambiosDeDominio ? { domainMigrations: true } : {}),
       },
@@ -665,6 +672,9 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
       }
       if (client.suspended) {
         return badRequest('El cliente está suspendido. Reactívalo antes de enviarle un enlace de bienvenida.', 'client_suspended');
+      }
+      if (mw.cuentaNubimioObligatoria) {
+        return json(409, { error: 'Este cliente accede con su cuenta Nubimio.', code: 'nubimio_account_required' });
       }
       const usuario = mw.panelUsers.find((u) => u.email.toLowerCase() === email);
       if (usuario && !(usuario.role === 'client' && usuario.clientId === client.id)) {

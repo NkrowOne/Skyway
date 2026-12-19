@@ -686,6 +686,8 @@ function publicLink(link: MailwayLinkRow) {
  * `webmailAutomatico` es el interruptor global del webmail automático, o null
  * si el Mailway conectado no lo tiene (la interfaz oculta entonces el suyo).
  * `invites`: admite los enlaces de bienvenida («Enviar configuración inicial»).
+ * `cuentaNubimioObligatoria`: el cliente accede a Mailway con su cuenta
+ * Nubimio, así que la interfaz no ofrece el enlace de bienvenida.
  */
 function featuresOf(): {
   cloudflare: boolean;
@@ -693,6 +695,7 @@ function featuresOf(): {
   portal: boolean;
   webmailAutomatico: boolean | null;
   invites: boolean;
+  cuentaNubimioObligatoria: boolean;
 } | null {
   const f = cachedInfo()?.features;
   return f
@@ -702,6 +705,7 @@ function featuresOf(): {
         portal: !!f.portal,
         webmailAutomatico: typeof f.webmailAutomatico === 'boolean' ? f.webmailAutomatico : null,
         invites: f.invites === true,
+        cuentaNubimioObligatoria: f.cuentaNubimioObligatoria === true,
       }
     : null;
 }
@@ -1116,6 +1120,10 @@ function errorBienvenida(err: unknown): unknown {
       return httpError(409, BIENVENIDA_CLIENTE_SUSPENDIDO);
     case 'invite_invalid':
       return httpError(404, 'Este enlace de bienvenida ya no es válido: se ha utilizado, se ha revocado o ha caducado. Crea uno nuevo.');
+    case 'nubimio_account_required':
+      // Mailway exige la cuenta Nubimio a quien administra este cliente: no hay
+      // contraseña local que crear, así que el enlace de bienvenida sobra.
+      return httpError(409, 'Este cliente accede a Mailway con su cuenta Nubimio. No necesita un enlace de bienvenida.');
     case 'invite_not_recoverable':
       return httpError(
         409,

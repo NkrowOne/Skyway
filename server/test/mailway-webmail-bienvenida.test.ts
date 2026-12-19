@@ -529,4 +529,22 @@ describe('configuración inicial: enlace de bienvenida', () => {
       resetMailwayCaches();
     }
   });
+
+  it('si Mailway exige la cuenta Nubimio, la vista lo dice y crear un enlace responde 409 con el motivo', async () => {
+    mw.cuentaNubimioObligatoria = true;
+    resetMailwayCaches();
+    try {
+      const view = await call('GET', `/api/projects/${projA.id}/mail`, ownerA);
+      expect(view.status, view.raw).toBe(200);
+      expect(view.json.features.cuentaNubimioObligatoria).toBe(true);
+      const r = await call('POST', invites(projA.id), ownerA, { email: 'nuevo@empresa.com' });
+      expect(r.status, r.raw).toBe(409);
+      expect(r.json.error).toBe('Este cliente accede a Mailway con su cuenta Nubimio. No necesita un enlace de bienvenida.');
+    } finally {
+      mw.cuentaNubimioObligatoria = false;
+      resetMailwayCaches();
+    }
+    const view = await call('GET', `/api/projects/${projA.id}/mail`, ownerA);
+    expect(view.json.features.cuentaNubimioObligatoria).toBe(false);
+  });
 });

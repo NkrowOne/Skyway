@@ -62,7 +62,7 @@ import {
 } from '../quotes';
 import { createSkywaySsoTicket, skywayPublicUrl } from '../sso';
 import { invoiceFilename, invoicePdf } from './billing';
-import { InvoiceLine, InvoiceRow, ServiceRow, WorkspaceRow } from '../types';
+import { InvoiceLine, InvoiceRow, ProjectRow, ServiceRow, WorkspaceRow } from '../types';
 import { safeParse } from '../util';
 
 const DAY_MS = 86_400_000;
@@ -199,7 +199,16 @@ function serviceKind(s: ServiceRow): 'web' | 'app' | 'database' {
 }
 
 function portalServices(workspaceId: string) {
-  const projects = listWorkspaceProjects(workspaceId);
+  return serviciosDeProyectos(listWorkspaceProjects(workspaceId));
+}
+
+/**
+ * Los servicios de unos proyectos con lo único que se enseña fuera del panel:
+ * nombre, clase, estado guardado y dominios. Nunca su configuración (variables,
+ * cadenas de conexión, rutas). La usa también el panel de Nubimio
+ * (`routes/gestion.ts`), para que el estado se decida en un solo sitio.
+ */
+export function serviciosDeProyectos(projects: ProjectRow[]) {
   const byProject = listServicesForProjects(projects.map((p) => p.id));
   const all = [...byProject.values()].flat();
   const latest = latestDeploymentsByService(all.map((s) => s.id));

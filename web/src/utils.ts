@@ -71,6 +71,11 @@ function dateFmt(opts: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
   }
   return f;
 }
+/**
+ * Para separar siempre los millares («1.585,10 €»), como en las facturas y los presupuestos.
+ * `useGrouping: 'always'` es de ES2023 y los tipos de ES2020 solo admiten un booleano.
+ */
+export const MILLARES_SIEMPRE = { useGrouping: 'always' } as unknown as Intl.NumberFormatOptions;
 const MONEY_FMT = new Map<string, Intl.NumberFormat>();
 
 /** Etiqueta de eje temporal adaptada a la ventana (24 h → hora; días → fecha). */
@@ -91,7 +96,9 @@ export function fmtMoney(cents: number, currency = 'EUR'): string {
   try {
     let f = MONEY_FMT.get(currency);
     if (!f) {
-      f = new Intl.NumberFormat('es', { style: 'currency', currency });
+      // Los millares, siempre con punto («1.585,10 €»), como en las facturas y los presupuestos:
+      // por defecto el español no los separa hasta las cinco cifras.
+      f = new Intl.NumberFormat('es', { style: 'currency', currency, ...MILLARES_SIEMPRE });
       MONEY_FMT.set(currency, f);
     }
     return f.format(cents / 100);

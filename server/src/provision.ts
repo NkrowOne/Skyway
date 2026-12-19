@@ -36,7 +36,7 @@ import { MailwayError, ensureClient, mailwayConfigured, workspaceExternalRef } f
 import { workspaceClientName } from './mailwaycuentas';
 import { setClientPlan } from './mailwayplanes';
 import { EffectiveQuota, effectiveQuota, workspacePlan } from './quota';
-import { id as newId, safeParse } from './util';
+import { MILLARES_SIEMPRE, id as newId, safeParse } from './util';
 
 // ---------------------------------------------------------------------------
 // Tipos y validación
@@ -116,7 +116,7 @@ function fmtNum(n: number): string {
 
 function fmtEur(cents: number): string {
   const currency = getBillingProfile().currency || 'EUR';
-  return new Intl.NumberFormat('es-ES', { style: 'currency', currency }).format(cents / 100);
+  return new Intl.NumberFormat('es-ES', { style: 'currency', currency, ...MILLARES_SIEMPRE }).format(cents / 100);
 }
 
 /** Los recursos de la línea multiplicados por la cantidad (redondeados como los guarda la cuenta). */

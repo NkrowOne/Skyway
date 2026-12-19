@@ -11,6 +11,7 @@ import { audit } from '../audit';
 import { adminNotifyEmail, brandName, canSendMail, getPortalSettings, portalPublicUrl, savePortalSettings, sendBrandMail } from '../brandmail';
 import { cuentaTick } from '../cuentanubimio';
 import { getPortalKey, insertPortalKey, listPortalKeys, revokePortalKey } from '../db';
+import { exigirSesionDeSkyway } from '../gestionauth';
 import { generatePortalKey } from '../portalauth';
 import { normalizePublicBase, saveSkywayUrlSetting, skywayPublicUrl, skywayUrlFromEnv } from '../sso';
 
@@ -61,6 +62,17 @@ export async function portalAdminRoutes(app: FastifyInstance): Promise<void> {
     }
     const { skywayUrl, ...rest } = parsed.data;
     if (rest.publicUrl !== undefined) rest.publicUrl = normalizePublicBase(rest.publicUrl);
+    // Estas dos direcciones deciden a dónde van los enlaces de acceso de los
+    // clientes y el acceso de un administrador al panel de Nubimio. Con la
+    // clave de gestión no se cambian: quien la robara de la web pública podría
+    // apuntarlas a un dominio suyo.
+    if (req.authMethod === 'gestion') {
+      const cambiaWeb = rest.publicUrl !== undefined && rest.publicUrl !== getPortalSettings().publicUrl;
+      const cambiaPanel = skywayUrl !== undefined && !skywayUrlFromEnv() && normalizePublicBase(skywayUrl) !== skywayPublicUrl();
+      if (cambiaWeb || cambiaPanel) {
+        return exigirSesionDeSkyway(reply, 'La dirección de la web y la del panel se cambian en Skyway, con la sesión iniciada.');
+      }
+    }
     savePortalSettings(rest);
     if (skywayUrl !== undefined && !skywayUrlFromEnv()) saveSkywayUrlSetting(skywayUrl);
     // La marca y la dirección del panel son lo que Skyway presenta a Mailway

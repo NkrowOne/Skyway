@@ -2,7 +2,7 @@ import { lazy, Suspense } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { api } from './api';
-import { RUTA_SALTO_CORREO, estadoParaAcceder } from './cuentanubimio';
+import { RUTA_SALTO_CORREO, RUTA_SALTO_PANEL, estadoParaAcceder } from './cuentanubimio';
 import { Spinner } from './components/ui';
 import Layout from './components/Layout';
 import { Me } from './types';
@@ -14,6 +14,7 @@ const AlertsPage = lazy(() => import('./pages/Alerts'));
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const Login = lazy(() => import('./pages/Login'));
 const AbrirCorreoPage = lazy(() => import('./pages/AbrirCorreo'));
+const AbrirPanelPage = lazy(() => import('./pages/AbrirPanel'));
 const MonitorPage = lazy(() => import('./pages/Monitor'));
 const ProjectPage = lazy(() => import('./pages/Project'));
 const PublicStatusPage = lazy(() => import('./pages/PublicStatus'));
@@ -128,8 +129,8 @@ export default function App() {
   }
   if (!needsSetup && !user && location.pathname !== '/login') {
     // Quien llega a abrir el correo con su cuenta (desde la pantalla de acceso
-    // de Mailway) sigue allí después de acceder.
-    return <Navigate to="/login" replace state={estadoParaAcceder(location.pathname)} />;
+    // de Mailway) o el panel de Nubimio (desde la web) sigue allí después de acceder.
+    return <Navigate to="/login" replace state={estadoParaAcceder(location.pathname, location.search)} />;
   }
   if (user && (location.pathname === '/login' || location.pathname === '/setup')) return <Navigate to="/" replace />;
 
@@ -142,6 +143,8 @@ export default function App() {
         <Route path="/web/*" element={<HostingApp />} />
         {/* Cuenta Nubimio: pide el acceso al correo y lleva allí; sin el marco del panel. */}
         <Route path={RUTA_SALTO_CORREO} element={<AbrirCorreoPage />} />
+        {/* Lo mismo para el panel de Nubimio (solo administración). */}
+        <Route path={RUTA_SALTO_PANEL} element={<AbrirPanelPage />} />
         <Route element={<Layout />}>
           <Route path="/" element={<Dashboard />} />
           <Route path="/projects/:projectId" element={<ProjectPage />} />

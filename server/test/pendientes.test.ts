@@ -396,7 +396,7 @@ describe('elementos de la bandeja', () => {
     const cobro = el(b, `cobro:${id}`);
     expect(cobro).toMatchObject({ tipo: 'cobro', grupo: 'cobros', gravedad: 'atencion', enlace: `/quotes/${id}`, cuenta: { id: cuenta } });
     // 1.000 € + 21 % de IVA: el importe del pago al aceptar, no el de las cuotas.
-    expect(cobro.detalle).toContain('1210,00');
+    expect(cobro.detalle).toContain('1.210,00');
     expect(cobro.detalle).toContain('Su factura sigue en borrador');
     expect(el(b, `servicios:${id}`)).toMatchObject({ tipo: 'servicios_sin_iniciar', grupo: 'servicios', gravedad: 'atencion' });
     // El borrador de esa factura no se cuenta otra vez como «por emitir».

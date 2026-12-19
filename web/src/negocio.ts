@@ -7,7 +7,7 @@
  * para que las pantallas de negocio no toquen el fichero de tipos de todo el
  * panel.
  */
-import type { Tone } from './utils';
+import { MILLARES_SIEMPRE, type Tone } from './utils';
 
 // ---------- Presupuestos ----------
 
@@ -365,9 +365,9 @@ export function dinero(cents: number, currency = 'EUR'): string {
   let f = DINERO.get(currency);
   if (!f) {
     try {
-      f = new Intl.NumberFormat('es-ES', { style: 'currency', currency });
+      f = new Intl.NumberFormat('es-ES', { style: 'currency', currency, ...MILLARES_SIEMPRE });
     } catch {
-      f = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' });
+      f = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR', ...MILLARES_SIEMPRE });
     }
     DINERO.set(currency, f);
   }

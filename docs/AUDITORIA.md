@@ -390,6 +390,46 @@ a la copia antes de que se pare (la ruta temporal de `relevotraefik.ts`).
     cuenta y de la actividad; la actividad sale de una lista blanca con textos
     propios, sin IP, sin correos de la administración y sin notas internas.
 
+- **Clave de gestión `skg_` (panel de Nubimio)** (`gestionauth.ts`,
+  `routes/gestion.ts`; revisión del código y `test/gestion.test.ts`, sin prueba
+  de intrusión). Es un tipo de credencial nuevo: la web pública lleva el
+  negocio con ella en vez de guardar un token `sky_` de administrador, que
+  controla el Docker del host. Controles que hay:
+  - *Lista cerrada*: solo abre las rutas de `RUTAS_GESTION`, comparadas con el
+    método y el patrón que resolvió Fastify, nunca con la URL. Todo lo demás se
+    deniega (`403 gestion_route_forbidden`), también una ruta nueva, una
+    pública, una que no existe, `/api/portal/*` y `/gw/*`. Dos capas: un gancho
+    `onRequest` global de `app.ts` y las guardas de `auth.ts`.
+  - *Fuera de su alcance*: proyectos, servicios, despliegues, variables,
+    archivos, consola de base de datos, stacks, dominios, GitHub, WebDAV,
+    monitor, sistema, servidores, altas y cambios de usuarios, tokens, llaves
+    de acceso, seguridad, la conexión con Mailway, las claves del portal, las
+    propias claves de gestión, `/api/cuenta/*` y `/api/auth/*`. La prueba lo
+    comprueba con rutas reales.
+  - *Nunca es una sesión*: `requireSession` la rechaza siempre
+    (`gestion_session_required`), y una petición con `skg_` no cae a la cookie.
+  - *A dónde va el dinero*: aunque guarda el perfil fiscal, no cambia la cuenta
+    bancaria, Stripe ni el correo saliente; tampoco las direcciones de la web y
+    del panel (a dónde van los enlaces de acceso) ni la URL de la fuente de
+    tarifas de IA (una petición saliente del servidor).
+  - *Persona en cada petición*: `X-Gestion-User` y `X-Gestion-Epoch` se
+    comprueban contra la base de datos (existe, es administradora, mismo
+    `session_epoch`). Cambiar la contraseña, quitar el rol o eliminar a la
+    persona corta su sesión del panel de Nubimio.
+  - *La clave*: 24 bytes aleatorios, solo se guarda el hash SHA-256, se
+    muestra una vez, se busca sin caché (revocar corta al instante), 5 activas
+    como mucho y crear o revocar exige sesión del navegador. 1200 peticiones
+    por minuto y clave.
+  - *Entrar*: acceso de un solo uso de 32 bytes que solo pide la sesión del
+    navegador de un administrador; se guarda su hash, vale 60 s, el canje es
+    atómico y vuelve a comprobar a la persona. Ni la clave ni el acceso van a
+    la auditoría; cada acción queda con el actor
+    `<correo> · gestión:<nombre de la clave>`.
+  - *Secretos*: revisados los manejadores de todos los `GET` de la lista;
+    ninguno devuelve un secreto en claro (del perfil fiscal y de la pasarela de
+    IA solo sale si hay clave, no la clave). `GET /api/gestion/alojamiento`
+    solo da metadatos: sin variables, tokens, cadenas de conexión ni rutas.
+
 ---
 
 ## 3. Riesgos aceptados por diseño
@@ -402,6 +442,19 @@ Estos no son defectos, sino consecuencias del propósito de la herramienta
   contraseña de un buzón de esa cuenta; por eso quien apague los saltos de un
   solo uso (`ssoEnabled`) para acotar el alcance de la clave debe apagar también
   el autoservicio.
+
+- **Clave de gestión `skg_` robada**: quien la tenga junto con el id y el
+  `session_epoch` de un administrador (los dos viven en la web) lleva el
+  negocio: ve los datos de los clientes, emite y cambia facturas y
+  presupuestos, cambia precios, da de alta clientes (con su propietario, que
+  recibe su bienvenida) y suspende buzones. No controla el servidor, no crea
+  credenciales y no cambia la cuenta bancaria, Stripe ni el correo saliente;
+  pero los textos libres de una factura o de un presupuesto (pie, condiciones,
+  líneas) admiten cualquier instrucción de pago escrita a mano. Mitigación:
+  la clave solo vive en el servidor de la web, cada acción queda en la
+  auditoría con su actor y revocarla corta al instante. «Rotar sesiones» no
+  cierra las sesiones del panel de Nubimio (no cambia el `session_epoch`):
+  ante una sospecha, se revoca la clave.
 
 - **Control del Docker del host**: montar `/var/run/docker.sock` implica que quien
   entra en Skyway controla todos los contenedores del servidor. Mitigado por bind

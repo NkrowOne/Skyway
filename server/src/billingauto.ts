@@ -27,8 +27,19 @@ import {
   updateWorkspace,
 } from './db';
 import { InvoiceRow } from './types';
+import { MILLARES_SIEMPRE } from './util';
 
 const DAY = 86_400_000;
+
+/** Un importe para los avisos y el registro: «1.887,60 €», como en las facturas. */
+function importeLegible(cents: number, currency: string | null | undefined): string {
+  try {
+    return new Intl.NumberFormat('es-ES', { style: 'currency', currency: (currency || 'EUR').toUpperCase(), ...MILLARES_SIEMPRE }).format(cents / 100);
+  } catch {
+    // Una moneda que `Intl` no conoce no puede dejar sin aviso un impago.
+    return `${(cents / 100).toFixed(2)} ${currency ?? ''}`.trim();
+  }
+}
 
 /** Condiciones de pago del perfil, admitiendo 0 (vencimiento en la expedición). */
 function paymentTermsDays(): number {
@@ -153,7 +164,7 @@ function dunningForWorkspace(workspaceId: string, overdue: InvoiceRow[], saldoCe
   const fields: Record<string, unknown> = { dunning_stage: target, last_dunning_action_at: nowMs };
   if (!ws.dunning_since) fields.dunning_since = nowMs;
   const totalCents = overdue.reduce((s, i) => s + i.total_cents, 0);
-  const money = `${(totalCents / 100).toFixed(2)} ${overdue[0].currency}`;
+  const money = importeLegible(totalCents, overdue[0].currency);
   const avisarCliente = getBillingAutomation().emailOnOverdue;
 
   if (target === 1) {
@@ -161,8 +172,8 @@ function dunningForWorkspace(workspaceId: string, overdue: InvoiceRow[], saldoCe
       severity: 'warning',
       workspaceId,
       type: 'ws_invoice_overdue',
-      title: `Factura vencida — ${ws.name}`,
-      message: `${overdue.length} factura(s) vencida(s) por ${money}.`,
+      title: `Factura vencida: ${ws.name}`,
+      message: `${overdue.length === 1 ? '1 factura vencida' : `${overdue.length} facturas vencidas`} por ${money}.`,
       explanation: `${avisarCliente ? 'Se avisa al cliente por correo. ' : ''}El servicio de IA se suspenderá a los ${graceDays} días de impago.`,
       dedupeKey: `ws:${workspaceId}:overdue`,
     });
@@ -294,7 +305,7 @@ export function billingCycleTick(now: Date): void {
           cerrarAncla(ws.id, cycle);
           continue;
         }
-        const money = `${inv.currency} ${(inv.total_cents / 100).toFixed(2)}`;
+        const money = importeLegible(inv.total_cents, inv.currency);
         if (auto.autoIssue) {
           const issued = issueInvoice(inv.id) ?? inv;
           auditSystem('invoice_auto_issued', `${ws.name} · ${issued.number ?? issued.id} · ${money} (emitida automáticamente)`, { type: 'workspace', id: ws.id });

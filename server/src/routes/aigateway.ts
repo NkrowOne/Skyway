@@ -3,6 +3,7 @@ import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { assertWorkspaceAccess, currentUser, hashApiToken, requireAdmin, requireAuth, requireSession } from '../auth';
 import { audit } from '../audit';
+import { exigirSesionDeSkyway } from '../gestionauth';
 import {
   countLiveWorkspaceApiKeys,
   createWorkspaceApiKey,
@@ -1012,7 +1013,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
     });
 
     // Ajustes de la autoactualización (periodicidad fija: una vez al día).
-    mgmt.put('/api/ai/gateway/prices/config', { preHandler: requireAdmin }, async (req) => {
+    mgmt.put('/api/ai/gateway/prices/config', { preHandler: requireAdmin }, async (req, reply) => {
       const body = z
         .object({
           auto: z.boolean().optional(),
@@ -1025,6 +1026,12 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
           autoAllow: z.boolean().optional(),
         })
         .parse(req.body ?? {});
+      // La fuente propia es una dirección que el servidor descarga cada día.
+      // Con la clave de gestión (panel de Nubimio) se ajustan márgenes y
+      // moneda, pero no a dónde sale el servidor a buscar las tarifas.
+      if (req.authMethod === 'gestion' && body.url !== undefined && body.url !== (getPricesConfig().url ?? '')) {
+        return exigirSesionDeSkyway(reply, 'La fuente de las tarifas se cambia en Skyway, con la sesión iniciada.');
+      }
       setPricesConfig(body);
       audit(req, 'ai_prices_config_updated', { type: 'system', id: 'ai-gateway' });
       return { sync: getPricesConfig() };
