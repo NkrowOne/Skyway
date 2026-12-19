@@ -32,6 +32,7 @@ import {
   deleteUser,
   getUser,
   getUserByEmail,
+  getWorkspace,
   getWorkspaceApiKey,
   listUserProjectIds,
   listWorkspaceProjects,
@@ -42,7 +43,9 @@ import {
   updateWorkspaceApiKey,
 } from '../db';
 import { PasswordLinkError, sendPasswordLink } from '../passwordlinks';
+import { ensureFreshPrices } from '../aiprices';
 import { aiKeyBlock, createPortalAiKey, portalAiDetail, portalAiKeyView } from '../portalai';
+import { disableProjectAi } from '../projectai';
 import { portalAudit, portalAuth, portalError, requirePortalOwner } from '../portalauth';
 import { workspaceQuotaSummary } from '../quota';
 import { dentroDelLimite, limiteAltasEquipoDia, limiteAltasEquipoHora, rateLimit } from '../ratelimit';
@@ -204,8 +207,11 @@ export async function portalGestionRoutes(app: FastifyInstance): Promise<void> {
       if (!autoservicio(reply, 'ai')) return reply;
       const body = parseBody(keyNameSchema, req.body, reply);
       if (!body) return reply;
-      const ws = req.portalWorkspace!;
       const user = req.portalUser!;
+      // Quien recibe una clave paga la tarifa vigente: se refresca antes de emitirla.
+      // Es la única espera; la cuenta se vuelve a leer después.
+      await ensureFreshPrices();
+      const ws = getWorkspace(req.portalWorkspace!.id) ?? req.portalWorkspace!;
       // Comprobación y alta sin `await` de por medio: dos peticiones simultáneas
       // no pueden pasar las dos del tope de claves.
       const block = aiKeyBlock(ws, true);
@@ -249,7 +255,9 @@ export async function portalGestionRoutes(app: FastifyInstance): Promise<void> {
       const key = keyId && keyId.length <= 80 ? getWorkspaceApiKey(keyId) : undefined;
       if (!key || key.workspace_id !== ws.id) return portalError(reply, 404, 'ai_key_not_found', 'La clave no existe.');
       if (key.status !== 'revoked') {
-        updateWorkspaceApiKey(key.id, { status: 'revoked', revoked_at: Date.now() });
+        // La de «IA del proyecto» se revoca por su camino (borra el secreto guardado).
+        if (key.project_id) disableProjectAi(key.project_id);
+        else updateWorkspaceApiKey(key.id, { status: 'revoked', revoked_at: Date.now() });
         portalAudit(req, 'portal_ai_key_revoked', { type: 'workspace', id: ws.id, detail: `${key.name} (${key.prefix}…)` });
       }
       return { ok: true };

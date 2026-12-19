@@ -1652,6 +1652,7 @@ function AiKeysSection({ workspaceId, currency }: { workspaceId: string; currenc
                 <span className="text-sm font-medium">{k.name}</span>
                 <span className="font-mono text-xs text-subtle">{k.prefix}…</span>
                 <StatusBadge tone={KEY_STATUS[k.status].tone} label={KEY_STATUS[k.status].label} dot={false} className="text-micro" />
+                {k.project_id && <Chip size="sm" title="Clave de la IA de un proyecto">Proyecto</Chip>}
               </div>
               <p className="mt-0.5 text-xs text-subtle">
                 {k.allowed_models.length ? `${k.allowed_models.length} modelo(s) · ` : 'todos los modelos · '}

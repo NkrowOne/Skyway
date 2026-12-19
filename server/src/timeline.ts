@@ -266,6 +266,9 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
     detalle: detalleAjustesIa,
     cliente: fijo('Ajustes de IA actualizados'),
   },
+  project_ai_enabled: { cat: 'ai', admin: 'IA del proyecto activada', cliente: fijo('IA activada en un proyecto') },
+  project_ai_rotated: { cat: 'ai', admin: 'Clave de IA del proyecto renovada', cliente: fijo('Clave de IA de un proyecto renovada') },
+  project_ai_disabled: { cat: 'ai', admin: 'IA del proyecto desactivada', cliente: fijo('IA desactivada en un proyecto') },
   subscription_created: {
     cat: 'billing',
     admin: 'Suscripción creada',
@@ -615,6 +618,8 @@ export const TITULOS_ADMIN: Record<string, string> = {
   usage_ingested: 'Consumo registrado',
   webhook_push: 'Envío de GitHub recibido',
   workspace_deleted: 'Cuenta eliminada',
+  ws_ai_billing_mode_set: 'Cobro por modelo activado en la IA de la cuenta',
+  ws_ai_enabled: 'IA activada en la cuenta',
   ws_api_key_block: 'Clave de API bloqueada',
   ws_api_key_unblock: 'Clave de API desbloqueada',
   // Las que la actividad toma de otra fuente (`ACCIONES_CUBIERTAS`), por si se consultan sueltas.

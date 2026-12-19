@@ -651,6 +651,8 @@ export interface WorkspaceApiKey {
   name: string;
   prefix: string;
   provider: string;
+  /** Proyecto al que pertenece la clave (IA del proyecto); null si es de la cuenta. */
+  project_id?: string | null;
   status: 'active' | 'suspended' | 'revoked';
   allowed_models: string[];
   budget_cents_month: number | null;
@@ -700,6 +702,8 @@ export interface AiPriceSync {
   at: number;
   /** De dónde salió la tarifa: fuente propia, Google o el catálogo interno. */
   source: 'propia' | 'google' | 'catálogo';
+  /** Fuente de cada proveedor en el último pase. */
+  sources?: { gemini: 'propia' | 'google' | 'catálogo'; anthropic: 'propia' | 'anthropic' | 'catálogo' };
   currency: string;
   fxRate: number | null;
   added: string[];

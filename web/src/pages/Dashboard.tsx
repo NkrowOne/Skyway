@@ -4,7 +4,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { BellRing, Boxes, Building2, ChevronRight, FolderKanban, MoreHorizontal, Plus, Search, TrainFront, X } from 'lucide-react';
 import { api } from '../api';
 import { useLatch } from '../hooks';
-import { Button, Chip, ErrorState, Field, Menu, MenuItem, Modal, PageHeader, Skeleton, useToast } from '../components/ui';
+import { Button, Chip, CopyButton, ErrorState, Field, Menu, MenuItem, Modal, PageHeader, Skeleton, Toggle, useToast } from '../components/ui';
 import { DeploySweep } from '../components/DeployBadge';
 import { BloquePendiente } from '../components/pendientes/BloquePendiente';
 import { ModuleBadge, ModuleLogo, moduleKind } from '../components/ModuleIcon';
@@ -13,6 +13,7 @@ import { ModuleBadge, ModuleLogo, moduleKind } from '../components/ModuleIcon';
 // (React.lazy) en su 1ª apertura, no al entrar al panel.
 const RailwayImportModal = lazy(() => import('../components/RailwayImportModal'));
 import { Me, Project, ProjectServiceSummary } from '../types';
+import type { AiAvailability, ProjectAiCreateResult } from '../aitypes';
 import { cx, EMPTY_LIST, timeAgo } from '../utils';
 
 /**
@@ -155,6 +156,9 @@ export default function Dashboard() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [name, setName] = useState('');
   const [client, setClient] = useState('');
+  // IA del proyecto: opción al crear y, tras crearlo, la clave que se muestra una sola vez.
+  const [conIa, setConIa] = useState(false);
+  const [iaCreada, setIaCreada] = useState<{ projectId: string; key: string; notices: string[] } | null>(null);
   const [filter, setFilter] = useState<string | null>(null);
   const [projectQuery, setProjectQuery] = useState('');
   const queryClient = useQueryClient();
@@ -174,14 +178,41 @@ export default function Dashboard() {
   // El propietario también crea proyectos (en su cuenta, asignada por el servidor).
   const isManager = isAdmin || me.data?.user?.role === 'owner';
 
+  const availability = useQuery({
+    queryKey: ['ai-availability'],
+    queryFn: () => api.get<AiAvailability>('/ai/availability'),
+    enabled: createOpen,
+  });
+  const iaDisponible = availability.data?.available === true;
+  // El administrador factura la IA a una cuenta de cliente: sin ella no hay a quién cobrarla.
+  const iaSinCuenta = isAdmin && !client.trim();
+  const iaPosible = iaDisponible && availability.data?.canActivate === true && !iaSinCuenta;
+
+  const cerrarCrear = () => {
+    setCreateOpen(false);
+    setIaCreada(null);
+    setConIa(false);
+  };
+
   const create = useMutation({
-    mutationFn: () => api.post<{ project: Project }>('/projects', { name, ...(client.trim() ? { client } : {}) }),
+    mutationFn: () =>
+      api.post<{ project: Project; ai?: ProjectAiCreateResult }>('/projects', {
+        name,
+        ...(client.trim() ? { client } : {}),
+        ...(conIa && iaPosible ? { ai: true } : {}),
+      }),
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ['projects'] });
-      setCreateOpen(false);
       setName('');
       setClient('');
       toast('Proyecto creado', 'ok');
+      if (data.ai?.ok) {
+        // La clave solo se ve ahora: el modal sigue abierto hasta que se copie.
+        setIaCreada({ projectId: data.project.id, key: data.ai.key, notices: data.ai.notices });
+        return;
+      }
+      if (data.ai && !data.ai.ok) toast(`El proyecto se ha creado, pero no se ha podido activar la IA: ${data.ai.error}`, 'err');
+      cerrarCrear();
       // El siguiente paso es siempre añadir un servicio: se entra en el
       // proyecto con «Nuevo servicio» ya abierto en vez de volver a la lista.
       navigate(`/projects/${data.project.id}?nuevo=1`);
@@ -423,7 +454,37 @@ export default function Dashboard() {
         </Suspense>
       )}
 
-      <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Nuevo proyecto">
+      <Modal open={createOpen} onClose={cerrarCrear} title={iaCreada ? 'Proyecto creado' : 'Nuevo proyecto'}>
+        {iaCreada ? (
+          <div className="space-y-4">
+            <p className="text-sm text-sub">
+              La IA del proyecto está activada. Esta clave se muestra una sola vez: cópiala ahora si la necesitas fuera de Skyway.
+              Los servicios del proyecto la reciben como variable de entorno.
+            </p>
+            <div className="flex items-center gap-2 rounded-lg border border-line bg-bg/40 px-3 py-2">
+              <code className="min-w-0 flex-1 break-all font-mono text-xs" aria-label="Clave de IA del proyecto">{iaCreada.key}</code>
+              <CopyButton value={iaCreada.key} title="Copiar la clave" />
+            </div>
+            {iaCreada.notices.length > 0 && (
+              <ul className="list-disc space-y-1 pl-5 text-xs text-subtle">
+                {iaCreada.notices.map((n) => (
+                  <li key={n}>{n}</li>
+                ))}
+              </ul>
+            )}
+            <div className="flex justify-end">
+              <Button
+                onClick={() => {
+                  const id = iaCreada.projectId;
+                  cerrarCrear();
+                  navigate(`/projects/${id}?nuevo=1`);
+                }}
+              >
+                Ir al proyecto
+              </Button>
+            </div>
+          </div>
+        ) : (
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -444,8 +505,23 @@ export default function Dashboard() {
               </datalist>
             </Field>
           )}
+          {iaDisponible && (
+            <div className="flex items-start justify-between gap-3 rounded-lg border border-line p-3">
+              <div className="min-w-0">
+                <p className="text-sm font-medium">Activar la IA en este proyecto</p>
+                <p className="mt-0.5 text-xs text-subtle">
+                  {availability.data?.canActivate === false
+                    ? (availability.data.reasonText ?? 'No puedes activar la IA en este proyecto.')
+                    : iaSinCuenta
+                      ? 'La IA se factura a una cuenta: indica la cuenta de cliente para poder activarla.'
+                      : 'Skyway crea la clave de IA del proyecto, la inyecta en sus servicios y mide su consumo.'}
+                </p>
+              </div>
+              <Toggle checked={conIa && iaPosible} onChange={setConIa} disabled={!iaPosible} label="Activar la IA en este proyecto" />
+            </div>
+          )}
           <div className="flex justify-end gap-2">
-            <Button variant="ghost" type="button" onClick={() => setCreateOpen(false)}>
+            <Button variant="ghost" type="button" onClick={cerrarCrear}>
               Cancelar
             </Button>
             <Button type="submit" loading={create.isPending}>
@@ -453,6 +529,7 @@ export default function Dashboard() {
             </Button>
           </div>
         </form>
+        )}
       </Modal>
     </div>
   );

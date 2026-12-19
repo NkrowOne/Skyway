@@ -23,6 +23,19 @@ const COST_TYPES = [
 const usdM = (n: number) => n.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
 const CUR_SYM: Record<string, string> = { EUR: '€', USD: '$', GBP: '£' };
 
+/** Texto de la fuente de la tarifa de un proveedor. */
+function textoFuente(f: string): string {
+  if (f === 'catálogo') return 'catálogo interno';
+  if (f === 'propia') return 'fuente propia';
+  return 'página oficial';
+}
+
+/** «Google: página oficial · Anthropic: página oficial»; sin desglose, solo la fuente de Gemini. */
+function textoFuentes(r: AiPriceSync): string {
+  if (!r.sources) return `fuente: ${textoFuente(r.source)}`;
+  return `Google: ${textoFuente(r.sources.gemini)} · Anthropic: ${textoFuente(r.sources.anthropic)}`;
+}
+
 export function BeneficioModelos({ allowedModels }: { allowedModels: string[] }) {
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -59,7 +72,7 @@ export function BeneficioModelos({ allowedModels }: { allowedModels: string[] })
       queryClient.invalidateQueries({ queryKey: ['ai-model-prices'] });
       if (!r.ok) return toast(r.error || 'No se ha podido actualizar la tarifa', 'err');
       const changed = r.added.length + r.updated.length;
-      toast(changed ? `Tarifa actualizada (${changed} modelo${changed > 1 ? 's' : ''}, fuente ${r.source})` : 'La tarifa ya estaba actualizada', 'ok');
+      toast(changed ? `Tarifa actualizada (${changed} modelo${changed > 1 ? 's' : ''}, ${textoFuentes(r)})` : 'La tarifa ya estaba actualizada', 'ok');
     },
     onError: (err: Error) => toast(err.message, 'err'),
   });
@@ -273,7 +286,7 @@ function PriceSyncBar({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="flex items-center gap-2 text-sm font-medium">
-            <RefreshCw size={14} className={cx('text-info', refreshing && 'animate-spin')} /> Actualización de la tarifa de Google
+            <RefreshCw size={14} className={cx('text-info', refreshing && 'animate-spin')} /> Actualización de la tarifa de Google y Anthropic
           </p>
           <p className="mt-1 text-xs text-subtle">
             {sync.lastAt ? (
@@ -281,9 +294,9 @@ function PriceSyncBar({
                 Última comprobación {timeAgo(sync.lastAt)}
                 {last && last.ok && (
                   <>
-                    {' '}· fuente <span className="text-sub">{last.source}</span>
+                    {' '}· <span className="text-sub">{textoFuentes(last)}</span>
                     {/* Sin salida a internet el coste viene del catálogo interno: su fecha dice cómo de viejo es. */}
-                    {last.source === 'catálogo' && <> ({sync.catalogDate})</>}
+                    {(last.sources ? Object.values(last.sources).includes('catálogo') : last.source === 'catálogo') && <> (catálogo del {sync.catalogDate})</>}
                   </>
                 )}
                 {sync.auto && <>. Se repite automáticamente cada día.</>}
@@ -307,7 +320,7 @@ function PriceSyncBar({
           {!!last.added.length && <span className="rounded bg-info/[.15] px-2 py-0.5 text-info">{last.added.length} nuevo(s)</span>}
           {!!last.manual.length && <span className="rounded bg-surface2 px-2 py-0.5" title={last.manual.join(', ')}>{last.manual.length} manual(es) (sin cambios)</span>}
           {!!last.missing.length && (
-            <span className="rounded bg-warn/[.15] px-2 py-0.5 text-warn" title="Google no publica tarifa por token para estos modelos; su coste se mantiene sin cambios">
+            <span className="rounded bg-warn/[.15] px-2 py-0.5 text-warn" title="El proveedor no publica tarifa por token para estos modelos; su coste se mantiene sin cambios">
               sin tarifa: {last.missing.join(', ')}
             </span>
           )}
@@ -316,13 +329,13 @@ function PriceSyncBar({
 
       {!!last?.discovered.length && (
         <p className="mt-2 text-xs text-warn">
-          Modelos nuevos en Google con tarifa conocida: <span className="font-mono">{last.discovered.join(', ')}</span>. Añádelos en «Modelos permitidos» si quieres ofrecerlos.
+          Modelos nuevos con tarifa conocida: <span className="font-mono">{last.discovered.join(', ')}</span>. Añádelos en «Modelos permitidos» si quieres ofrecerlos.
         </p>
       )}
 
       <label className="mt-2 flex items-center gap-2 text-xs text-subtle">
         <input type="checkbox" className="h-4 w-4 shrink-0 accent-acc" checked={sync.autoAllow} onChange={(e) => onConfig({ autoAllow: e.target.checked })} disabled={savingConfig} />
-        Permitir automáticamente los modelos nuevos que Google publique con tarifa conocida (en caso contrario, solo se notifica)
+        Permitir automáticamente los modelos nuevos que Google o Anthropic publiquen con tarifa conocida (en caso contrario, solo se notifica)
       </label>
 
       {/* Los dos ajustes que la automatización no puede adivinar. */}

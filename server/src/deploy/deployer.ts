@@ -98,6 +98,7 @@ import { effectiveDbVersion, getTemplate, volumePathFor } from '../templates';
 import { reconcileOnDeploy } from '../integrations';
 import { adviseEnv, detectNeeds } from '../needs';
 import { availableReferences, resolveServiceEnv, systemVars } from '../variables';
+import { applyProjectAiEnv } from '../projectai';
 import { DatabaseConfig, DeploymentRow, GitConfig, ImageConfig, ProjectRow, ServiceRow } from '../types';
 import { now } from '../util';
 import { carpetaContenido, huellaSitio } from '../sitios';
@@ -1575,6 +1576,13 @@ async function deployContainer(
   // nunca un valor que el usuario haya definido.
   for (const [key, value] of Object.entries(systemVars(service, { port: internalPort, domains }))) {
     if (env[key] === undefined) env[key] = value;
+  }
+  // IA del proyecto: la clave del gateway y sus URL, solo para aplicaciones (una
+  // base de datos no las necesita) y sin pisar lo que el servicio ya defina. El
+  // valor nunca se escribe en el registro del despliegue.
+  if (service.type !== 'database') {
+    const iaVars = applyProjectAiEnv(env, project.id);
+    if (iaVars.length) log(`IA del proyecto: variables entregadas al servicio (${iaVars.join(', ')}).`);
   }
   applyRailwayCompatEnv(env, project, service, deploymentId, domains, internalPort, volumes);
 

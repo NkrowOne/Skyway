@@ -19,6 +19,7 @@ import { subscriptionRoutes } from './routes/subscriptions';
 import { usageRoutes } from './routes/usage';
 import { aiGatewayRoutes } from './routes/aigateway';
 import { projectRoutes } from './routes/projects';
+import { projectAiRoutes } from './routes/projectai';
 import { serviceRoutes } from './routes/services';
 import { stackRoutes } from './routes/stacks';
 import { deploymentRoutes } from './routes/deployments';
@@ -285,6 +286,7 @@ export function buildApp(): FastifyInstance {
   app.register(usageRoutes);
   app.register(aiGatewayRoutes);
   app.register(projectRoutes);
+  app.register(projectAiRoutes);
   app.register(serviceRoutes);
   app.register(stackRoutes);
   app.register(deploymentRoutes);

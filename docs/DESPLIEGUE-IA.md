@@ -199,6 +199,18 @@ efectiva y su motivo.
 | `SKYWAY_INSTANCE_ID`, `SKYWAY_REPLICA`, `SKYWAY_REPLICAS` | UUID por contenedor; índice y total de réplicas | siempre |
 | `SKYWAY_VALIDATION` | `1` | solo en la copia `--next` |
 | `RAILWAY_*` | equivalentes de Railway (`RAILWAY_PUBLIC_DOMAIN`, `RAILWAY_PRIVATE_DOMAIN`, `RAILWAY_GIT_COMMIT_SHA`…) | si no las defines |
+| `SKYWAY_AI_API_KEY`, `SKYWAY_AI_GEMINI_BASE_URL`, `SKYWAY_AI_OPENAI_BASE_URL`, `SKYWAY_AI_ANTHROPIC_BASE_URL` | clave de IA del proyecto y direcciones del gateway | con la IA del proyecto activada, si no las defines; no en bases de datos |
+| `ANTHROPIC_API_KEY` + `ANTHROPIC_BASE_URL`, `GEMINI_API_KEY` + `GOOGLE_GEMINI_BASE_URL` | lo mismo con los nombres que leen los SDK oficiales | con la IA del proyecto activada, si no defines ninguna variable de ese SDK |
+
+**IA del proyecto.** Si la aplicación usa Gemini o Anthropic, no pidas una clave del proveedor:
+activa la IA del proyecto y lee las variables de la tabla. El SDK de Anthropic y el de Google
+funcionan sin configurar nada; con un SDK de OpenAI, usa `SKYWAY_AI_API_KEY` como clave y
+`SKYWAY_AI_OPENAI_BASE_URL` como `baseURL`. El consumo se mide por proyecto y se factura a su
+cuenta. Activarla crea una credencial y exige **sesión de navegador** (opción «Activar la IA en
+este proyecto» al crearlo, o botón «IA» del proyecto): con un token `sky_`, `POST /api/projects`
+con `ai: true` crea el proyecto y responde `ai: {ok: false, code: "session_required"}`. Consultar
+el estado (`GET /api/projects/:id/ai`) y desactivarla (`DELETE`) sí funcionan con token. Las
+variables llegan a cada servicio en su siguiente despliegue.
 
 Una variable guardada con el mismo nombre gana a `PORT`, `INTERNAL_*`, `PUBLIC_*` y `RAILWAY_*`;
 las `SKYWAY_*` de esta tabla las pone Skyway siempre y no se pueden sustituir. Skyway **no** fija

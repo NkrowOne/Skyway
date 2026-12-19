@@ -145,6 +145,21 @@ function ProvidersCard() {
   );
 }
 
+/** Origen de la tarifa de una fila con tarifa de lista, para el subtítulo. */
+function subtituloTarifa(m: AiModelPriceFull): string {
+  const ls = m.list_source;
+  if (!ls) return '';
+  const proveedor = ls.provider === 'anthropic' ? 'Anthropic' : 'Google';
+  const origen =
+    ls.source === 'catálogo' ? `Tarifa del catálogo interno de ${proveedor}`
+    : ls.source === 'propia' ? `Tarifa de la fuente propia (${proveedor})`
+    : ls.source ? `Tarifa oficial de ${proveedor}`
+    : `Tarifa de ${proveedor}`;
+  const cambio = `1 USD = ${ls.fxRate} ${ls.currency}`;
+  const cola = m.source === 'auto' ? ' · actualización automática' : m.list_loaded_at ? ` · cargada el ${fmtDate(m.list_loaded_at)}` : '';
+  return `${origen} del ${fmtIso(ls.date)} · ${cambio}${cola}`;
+}
+
 function ModelPricesTable() {
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -155,8 +170,10 @@ function ModelPricesTable() {
 
   const load = useMutation({
     mutationFn: () => {
+      // Sin tipo de cambio escrito, el servidor usa el de referencia del BCE.
+      const body: Record<string, unknown> = {};
       const fxRate = parseFloat(fx.trim().replace(',', '.'));
-      const body: Record<string, unknown> = { fxRate };
+      if (fx.trim() && Number.isFinite(fxRate)) body.fxRate = fxRate;
       const m = parseFloat(margin.trim().replace(',', '.'));
       if (margin.trim() && Number.isFinite(m)) body.marginPct = m;
       return api.post<AnthropicLoadResult>('/ai/gateway/prices/anthropic/load', body);
@@ -172,7 +189,9 @@ function ModelPricesTable() {
   if (q.isLoading) return <Skeleton className="h-40 w-full" />;
   if (q.isError || !q.data) return <div className="card"><ErrorState title="No se han podido cargar los precios por modelo" error={q.error} onRetry={() => q.refetch()} retrying={q.isFetching} /></div>;
   const d = q.data;
-  const fxOk = Number.isFinite(parseFloat(fx.replace(',', '.'))) && parseFloat(fx.replace(',', '.')) > 0;
+  // Opcional: vacío = automático (BCE). Si se escribe, tiene que ser un número positivo.
+  const fxNum = parseFloat(fx.replace(',', '.'));
+  const fxOk = !fx.trim() || (Number.isFinite(fxNum) && fxNum > 0);
   const models = [...d.models].sort((a, b) => a.provider.localeCompare(b.provider) || a.model.localeCompare(b.model));
 
   return (
@@ -184,10 +203,10 @@ function ModelPricesTable() {
         </p>
         <div className="mt-4 flex flex-wrap items-end gap-3 rounded-lg border border-line p-3">
           <div className="min-w-0 basis-full text-xs text-subtle">
-            Cargar tarifas de Anthropic: tarifa de lista del {fmtIso(d.anthropic_list_date)} en USD, convertida con el tipo de cambio que indiques. Sobrescribe el coste de esos modelos y conserva su margen.
+            Las tarifas de Anthropic se leen de su página oficial de precios (con el catálogo interno del {fmtIso(d.anthropic_list_date)} como respaldo) y se mantienen al día automáticamente cada día. Este botón fuerza una carga ahora y añade los modelos a la lista permitida. Sobrescribe el coste de esos modelos y conserva su margen. El tipo de cambio es opcional: sin indicarlo se usa el de referencia del BCE.
           </div>
           <Field label={`Tipo de cambio (1 USD en ${d.billing_currency})`}>
-            <input className="input h-9 w-36 tnum" inputMode="decimal" value={fx} onChange={(e) => setFx(e.target.value)} placeholder="0,92" />
+            <input className="input h-9 w-36 tnum" inputMode="decimal" value={fx} onChange={(e) => setFx(e.target.value)} placeholder="Automático (BCE)" />
           </Field>
           <Field label="Margen de los modelos nuevos (%)">
             <input className="input h-9 w-28 tnum" inputMode="decimal" value={margin} onChange={(e) => setMargin(e.target.value)} placeholder={String(d.sync.defaultMarginPct)} />
@@ -218,7 +237,7 @@ function ModelPricesTable() {
               </div>
               <p className="mt-0.5 text-micro text-subtle">
                 {m.list_source
-                  ? `Tarifa de ${m.list_source.provider === 'anthropic' ? 'Anthropic' : m.list_source.provider} del ${fmtIso(m.list_source.date)} · 1 USD = ${m.list_source.fxRate} ${m.list_source.currency}${m.list_loaded_at ? ` · cargada el ${fmtDate(m.list_loaded_at)}` : ''}`
+                  ? subtituloTarifa(m)
                   : m.source === 'auto'
                     ? 'Tarifa de Google (actualización automática)'
                     : 'Coste introducido manualmente'}

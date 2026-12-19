@@ -28,6 +28,7 @@ import {
   listServices,
   listServicesForProjects,
   releaseProjectDnsReservations,
+  revokeProjectAiKeys,
   setSetting,
 } from './db';
 import { cancelServiceDeployments, markServicesDeleting, unmarkServicesDeleting } from './deploy/deployer';
@@ -600,6 +601,9 @@ async function purgeProjectMarked(project: ProjectRow, services: ServiceRow[]): 
   setSetting(previousClientKey(project.id), null);
   setSetting(ownClientKey(project.id), null);
   releaseProjectDnsReservations(project.id);
+  // La clave de IA del proyecto no cae en cascada (es de la cuenta): se revoca
+  // para que deje de servir, y su consumo ya medido se factura igual.
+  revokeProjectAiKeys(project.id);
   // El resto de filas (servicios, variables, despliegues, vínculo de correo,
   // conectores) caen en cascada.
   deleteProject(project.id);

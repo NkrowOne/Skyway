@@ -20,6 +20,10 @@ process.env.DOCKER_SOCK = path.join(dir, 'docker.sock');
 // Sin Traefik de verdad no hay nada que esperar en el relevo de una copia por
 // otra (`RELEVO_TRAEFIK_MS` en el deployer): las pruebas no pagan esos 4,5 s.
 process.env.SKYWAY_RELEVO_TRAEFIK_MS = '0';
+// Los refrescos de tarifas de IA que nadie pide (tic diario, emisión de claves)
+// salen a internet: aquí quedan apagados. La prueba que los ejercita los
+// enciende ella misma, con `fetch` sustituido.
+process.env.SKYWAY_AI_PRICES_SYNC = 'off';
 
 afterAll(() => {
   fs.rmSync(dir, { recursive: true, force: true });

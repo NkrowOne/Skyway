@@ -4622,13 +4622,36 @@ export function createWorkspaceApiKey(
   const full: WorkspaceApiKeyRow = {
     provider: 'gemini', allowed_models: '[]', status: 'active', budget_cents_month: null, spend_cents_cycle: 0,
     cycle_anchor: null, rate_limit_rpm: null, last_used_at: null, expires_at: null, created_by: null, revoked_at: null,
+    project_id: null, secret_enc: null,
     ...row, id: id('wak'), created_at: now(),
   };
   stmt(
-    `INSERT INTO workspace_api_keys (id, workspace_id, name, key_hash, prefix, provider, allowed_models, status, budget_cents_month, spend_cents_cycle, cycle_anchor, rate_limit_rpm, last_used_at, expires_at, created_by, created_at, revoked_at)
-     VALUES (@id, @workspace_id, @name, @key_hash, @prefix, @provider, @allowed_models, @status, @budget_cents_month, @spend_cents_cycle, @cycle_anchor, @rate_limit_rpm, @last_used_at, @expires_at, @created_by, @created_at, @revoked_at)`,
+    `INSERT INTO workspace_api_keys (id, workspace_id, name, key_hash, prefix, provider, allowed_models, status, budget_cents_month, spend_cents_cycle, cycle_anchor, rate_limit_rpm, last_used_at, expires_at, created_by, created_at, revoked_at, project_id, secret_enc)
+     VALUES (@id, @workspace_id, @name, @key_hash, @prefix, @provider, @allowed_models, @status, @budget_cents_month, @spend_cents_cycle, @cycle_anchor, @rate_limit_rpm, @last_used_at, @expires_at, @created_by, @created_at, @revoked_at, @project_id, @secret_enc)`,
   ).run(full);
   return full;
+}
+
+/** Clave de IA viva del proyecto (la que se inyecta en sus servicios); undefined si no tiene. */
+export function getProjectAiKey(projectId: string): WorkspaceApiKeyRow | undefined {
+  return stmt("SELECT * FROM workspace_api_keys WHERE project_id = ? AND status <> 'revoked' ORDER BY created_at DESC LIMIT 1")
+    .get(projectId) as WorkspaceApiKeyRow | undefined;
+}
+
+/**
+ * Ids de todas las claves que ha tenido el proyecto en una cuenta, también las
+ * revocadas: lo que consumió una clave renovada sigue siendo consumo del proyecto.
+ */
+export function listProjectAiKeyIds(projectId: string, workspaceId: string): string[] {
+  return (stmt('SELECT id FROM workspace_api_keys WHERE project_id = ? AND workspace_id = ? ORDER BY created_at ASC').all(projectId, workspaceId) as { id: string }[])
+    .map((r) => r.id);
+}
+
+/** Revoca las claves de IA vivas de un proyecto. Devuelve cuántas. */
+export function revokeProjectAiKeys(projectId: string): number {
+  // El secreto cifrado se borra con la revocación: una clave revocada no se vuelve a entregar.
+  return stmt("UPDATE workspace_api_keys SET status = 'revoked', revoked_at = ?, secret_enc = NULL WHERE project_id = ? AND status <> 'revoked'")
+    .run(now(), projectId).changes;
 }
 
 export function listWorkspaceApiKeys(workspaceId: string): WorkspaceApiKeyRow[] {
@@ -4928,6 +4951,13 @@ function ensureAiGatewaySchema(): void {
   ensureColumn('ai_model_prices', 'list_source', 'TEXT');
   ensureColumn('ai_model_prices', 'list_loaded_at', 'INTEGER');
   stmt("UPDATE ai_model_prices SET provider = 'anthropic' WHERE model LIKE 'claude-%' AND provider <> 'anthropic'").run();
+  // IA del proyecto: la clave que Skyway emite e inyecta en los servicios de un
+  // proyecto. `project_id` la ata al proyecto (su consumo es el del proyecto) y
+  // `secret_enc` guarda el secreto cifrado, porque hay que volver a entregarlo
+  // en cada despliegue. Las claves que crea una persona no llevan ninguno de los dos.
+  ensureColumn('workspace_api_keys', 'project_id', 'TEXT');
+  ensureColumn('workspace_api_keys', 'secret_enc', 'TEXT');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_ws_api_keys_project ON workspace_api_keys(project_id)');
   // La IA pasa a activarse por cuenta. Para no cortar a nadie al actualizar, se
   // activa (una sola vez) en las cuentas que ya tenían claves emitidas; las demás
   // nacen desactivadas y solo la administración puede activarlas.
@@ -5045,10 +5075,49 @@ export function workspaceAiSaleMicrosSince(workspaceId: string, fromHour: number
   return row.total;
 }
 
-/** Claves no revocadas de la cuenta (activas o suspendidas): cuentan para el tope. */
+/**
+ * Claves no revocadas de la cuenta (activas o suspendidas): cuentan para el tope.
+ * Las de «IA del proyecto» no entran: hay una por proyecto y las emite Skyway,
+ * así que no deben gastar el cupo de las que crea el cliente a mano.
+ */
 export function countLiveWorkspaceApiKeys(workspaceId: string): number {
-  const row = stmt("SELECT COUNT(*) AS n FROM workspace_api_keys WHERE workspace_id = ? AND status <> 'revoked'").get(workspaceId) as { n: number };
+  const row = stmt("SELECT COUNT(*) AS n FROM workspace_api_keys WHERE workspace_id = ? AND status <> 'revoked' AND project_id IS NULL").get(workspaceId) as { n: number };
   return row.n;
+}
+
+/** Consumo de IA de unas claves por modelo y moneda en `[fromHour, toHour)`. */
+export function aiUsageByKeysAndModel(
+  workspaceId: string,
+  keyIds: readonly string[],
+  fromHour: number,
+  toHour: number,
+): { provider: string; model: string; currency: string; requests: number; tokens_in: number; tokens_cache_read: number; tokens_cache_write: number; tokens_out: number; cost_micros: number; sale_micros: number }[] {
+  if (keyIds.length === 0) return [];
+  return stmt(
+    `SELECT provider, model, currency, SUM(requests) AS requests, SUM(tokens_in) AS tokens_in, SUM(tokens_cache_read) AS tokens_cache_read,
+            SUM(tokens_cache_write) AS tokens_cache_write, SUM(tokens_out) AS tokens_out, SUM(cost_micros) AS cost_micros, SUM(sale_micros) AS sale_micros
+     FROM ai_usage_hourly
+     WHERE workspace_id = ? AND hour >= ? AND hour < ? AND key_id IN (${keyIds.map(() => '?').join(',')})
+     GROUP BY provider, model, currency
+     ORDER BY model ASC`,
+  ).all(workspaceId, fromHour, toHour, ...keyIds) as ReturnType<typeof aiUsageByKeysAndModel>;
+}
+
+/** Consumo de IA de unas claves por hora en `[fromHour, toHour)` (para el desglose por día). */
+export function aiUsageByKeysAndHour(
+  workspaceId: string,
+  keyIds: readonly string[],
+  fromHour: number,
+  toHour: number,
+): { hour: number; requests: number; cost_micros: number; sale_micros: number }[] {
+  if (keyIds.length === 0) return [];
+  return stmt(
+    `SELECT hour, SUM(requests) AS requests, SUM(cost_micros) AS cost_micros, SUM(sale_micros) AS sale_micros
+     FROM ai_usage_hourly
+     WHERE workspace_id = ? AND hour >= ? AND hour < ? AND key_id IN (${keyIds.map(() => '?').join(',')})
+     GROUP BY hour
+     ORDER BY hour ASC`,
+  ).all(workspaceId, fromHour, toHour, ...keyIds) as { hour: number; requests: number; cost_micros: number; sale_micros: number }[];
 }
 
 const WORKSPACE_AI_COLUMNS = new Set(['ai_enabled', 'ai_billing_mode', 'ai_budget_cents_month', 'ai_rate_limit_rpm']);
