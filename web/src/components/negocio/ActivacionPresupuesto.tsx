@@ -156,7 +156,7 @@ export function ActivacionPresupuesto({ quote }: { quote: QuoteAdmin }) {
         onClose={() => setCancelar(null)}
         onConfirm={() => cancelar && cancelarJob.mutate(cancelar.id)}
         title="Cancelar la activación"
-        message={`«${cancelarVisible?.label ?? ''}» no se activará y no se volverá a intentar. Lo ya facturado no cambia: si hay que devolver algo, hazlo desde la facturación de la cuenta.`}
+        message={`«${cancelarVisible?.label ?? ''}» no se activará y no se volverá a intentar. Lo ya facturado no cambia: si es necesario un reembolso, gestiónalo desde la facturación de la cuenta.`}
         confirmLabel="Cancelar la activación"
         loading={cancelarJob.isPending}
       />

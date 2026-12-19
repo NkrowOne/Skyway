@@ -732,8 +732,8 @@ con código 1, que es lo que permite a Docker levantarlo limpio.
      versión anterior: «El contenedor terminó inesperadamente (…). Consulta el
      registro del servicio.»). Si van bien, se retiran las `--prev`. El
      registro lo dice al empezar («Una sola copia: se detiene la versión
-     anterior antes de arrancar la nueva…») y al terminar («Versión nueva en
-     marcha (una sola copia: la anterior se detuvo antes de arrancarla).»). Con
+     anterior antes de iniciar la nueva…») y al terminar («Versión nueva en
+     marcha (una sola copia: la anterior se detuvo antes de iniciarla).»). Con
      una réplica y volúmenes se comporta exactamente como antes. Varias réplicas
      siguen exigiendo un servicio sin volúmenes ni puerto público. Una parada no
      se puede interrumpir a mitad: «Cancelar» durante la parada de la versión
@@ -797,7 +797,7 @@ con código 1, que es lo que permite a Docker levantarlo limpio.
      propio proceso de inicio (`initPropioDeLaImagen`: `/init` de s6-overlay o
      variables `S6_*`, systemd, `my_init`, tini, dumb-init, catatonit), que no
      arrancan fuera del PID 1 o ya entregan las señales; el registro del
-     despliegue lo dice («ℹ La imagen arranca con su propio proceso de
+     despliegue lo dice («ℹ La imagen usa su propio proceso de
      inicio…»). Si el daemon no tiene el binario del init, el contenedor se crea
      otra vez sin él y el registro lo avisa. La causa que añade el aviso: con
      init, la aplicación recibe SIGTERM y su manejador tiene que cerrar y salir;
@@ -1427,7 +1427,7 @@ base de datos, solo la gracia):
   corte», según la regla del §2 aplicada al formulario y a `deploy.calledByOthers`,
   `deploy.repoHealthcheckPath` y `deploy.botLibraries` del servidor; la ayuda
   dice qué la decide, también la ruta de healthcheck del repositorio o la
-  biblioteca de bots), «Una sola copia: se detiene la versión anterior antes de arrancar
+  biblioteca de bots), «Una sola copia: se detiene la versión anterior antes de iniciar
   la nueva; unos segundos sin servicio. Recomendado para bots y workers.» y «Sin
   corte: la versión nueva se valida antes de retirar la anterior; durante unos
   segundos hay dos copias.». Con volúmenes o puerto público el selector está
@@ -1450,7 +1450,7 @@ base de datos, solo la gracia):
   Telegram o Discord sin dominio, que esas réplicas son copias del bot y solo
   admite una. El registro del despliegue lo repite (ℹ). La nota de réplicas («siempre queda una réplica en
   servicio») solo aparece con «sin corte»; con «una sola copia»: «Con una sola
-  copia, todas las réplicas se detienen antes de arrancar las nuevas.».
+  copia, todas las réplicas se detienen antes de iniciar las nuevas.».
 
 Los servicios `image` admiten además dos campos que rellenan las pilas y que la
 API devuelve tal cual: `icon` (marca con la que el panel pinta el servicio, en vez
@@ -2167,7 +2167,7 @@ publicar hasta pulsar «Publicar».
      recién activado) fija la línea base sin desplegar. Si no puede leer la rama,
      guarda el error (Ajustes → Despliegue automático lo muestra con la última
      comprobación) y, tras 15 minutos seguidos, lanza la alerta
-     `autodeploy_failing` con el remedio; se cierra sola al recuperarse o al
+     `autodeploy_failing` con el remedio; se cierra automáticamente al recuperarse o al
      desactivar el auto-deploy. Un despliegue correcto no la cierra (no dice
      que la rama vuelva a poder leerse).
 
@@ -2788,7 +2788,7 @@ Fases: **Qué cambia → Preparar → En transición → Terminado**
   «<servicio>» no puede enviar correo: su usuario ya es <a> y el contenedor en
   marcha sigue con <de>. Pulsa «Reintentar este servicio».». La baja no sigue
   (Mailway no da de baja el dominio anterior) y su error lo repite. La alerta
-  se cierra sola con el siguiente despliegue correcto del servicio. Lo usan la
+  se cierra automáticamente con el siguiente despliegue correcto del servicio. Lo usan la
   baja (que espera), «Actualizar ahora» y cancelar (en segundo plano). Cada
   despliegue guarda con el servicio del cambio lo que necesita su seguimiento
   (`correo: {de, a, imageTag, reintento}`): si Skyway se reinicia a mitad,
@@ -2796,7 +2796,7 @@ Fases: **Qué cambia → Preparar → En transición → Terminado**
   automático del arranque en curso, cuenta como el reintento (si falla, la
   alerta salta sin volver a desplegar); si no queda ningún despliegue en
   curso, la alerta `mail_login_deploy_failed` salta al momento, con el texto
-  «no ha terminado bien tras un reinicio de Skyway».
+  «no ha terminado correctamente tras un reinicio de Skyway».
 - **Servicios**: el estado de cada despliegue del cambio es el real
   (`estadoServicio`): un despliegue posterior correcto del servicio (manual, o
   el reintento automático del arranque) resuelve uno fallido. Cancelar,

@@ -158,7 +158,7 @@ export function customerFromWorkspace(ws: WorkspaceRow, email?: string): Pick<Qu
 type ServicesMail = { configured: boolean; clientId: string | null; plan: string | null; mailboxes: number; maxMailboxes: number; domains: number; error?: string };
 
 /** Lo que ve un propietario si el correo falla: el detalle de Mailway puede llevar su dirección interna. */
-const MAIL_NO_RESPONDE = 'El correo no responde ahora mismo.';
+const MAIL_NO_RESPONDE = 'El servicio de correo no responde en este momento.';
 
 async function servicesMail(ws: WorkspaceRow, isAdmin: boolean): Promise<ServicesMail> {
   const vacio: ServicesMail = { configured: mailwayConfigured(), clientId: null, plan: null, mailboxes: 0, maxMailboxes: 0, domains: 0 };
@@ -233,7 +233,7 @@ const qtySchema = z.coerce
   .number()
   .positive('La cantidad debe ser mayor que cero.')
   .max(1_000_000)
-  .refine((n) => Math.abs(Math.round(n * 1000) - n * 1000) < 1e-6, 'La cantidad admite 3 decimales como mucho.');
+  .refine((n) => Math.abs(Math.round(n * 1000) - n * 1000) < 1e-6, 'La cantidad admite 3 decimales como máximo.');
 
 const launchItemSchema = z.object({
   productId: z.string().trim().min(1).max(60),
@@ -427,7 +427,7 @@ export async function launchRoutes(app: FastifyInstance): Promise<void> {
         if (!r.emailed) warnings.push(`El presupuesto está listo, pero no se ha enviado por correo: ${r.emailError ?? 'no hay correo configurado.'} Copia el enlace y envíaselo al cliente.`);
       } catch (err) {
         if (!(err instanceof QuoteError)) throw err;
-        warnings.push(`El presupuesto se ha quedado en borrador: ${err.message}`);
+        warnings.push(`El presupuesto ha quedado en borrador: ${err.message}`);
       }
     } else if (body.mode === 'activate') {
       try {

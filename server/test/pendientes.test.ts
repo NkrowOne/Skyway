@@ -519,7 +519,7 @@ describe('elementos de la bandeja', () => {
     negocioRun('UPDATE workspaces SET dunning_stage = 3 WHERE id = ?', ws.id);
     b = await bandeja();
     expect(el(b, `cortada:${ws.id}`)).toMatchObject({ gravedad: 'atencion' });
-    expect(el(b, `cortada:${ws.id}`).detalle).toContain('no vuelve solo');
+    expect(el(b, `cortada:${ws.id}`).detalle).toContain('no se reactiva automáticamente');
     expect(ids(b)).not.toContain(`factura:${avisada}:avisada`);
   });
 
@@ -542,7 +542,7 @@ describe('elementos de la bandeja', () => {
     correo('failed', ahora - 10 * DIA, 'antiguo'); // fuera de la ventana
     let b = await bandeja();
     let item = deTipo(b, 'correo_fallido')[0];
-    expect(item).toMatchObject({ grupo: 'correo', gravedad: 'urgente', enlace: '/settings#correo', omitible: true, titulo: 'El correo no está saliendo' });
+    expect(item).toMatchObject({ grupo: 'correo', gravedad: 'urgente', enlace: '/settings#correo', omitible: true, titulo: 'El correo no se está enviando' });
     expect(item.detalle).toContain('1 envío fallido');
     expect(item.detalle).toContain('Authentication failed');
 

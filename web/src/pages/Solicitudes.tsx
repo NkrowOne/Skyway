@@ -59,7 +59,7 @@ export default function SolicitudesPage() {
       <PageHeader
         eyebrow="Negocio"
         title="Solicitudes"
-        description="Peticiones de presupuesto que llegan desde la web y peticiones de cambio o ayuda del Área de clientes."
+        description="Solicitudes de presupuesto recibidas desde la web y solicitudes de cambio o ayuda del Área de clientes."
         className="mb-6"
       />
 
@@ -268,7 +268,7 @@ function Detalle({ id, fila, onVolver, mostrarVolver }: { id: string; fila: Requ
           </Link>
         ) : (
           <Button onClick={() => crearPresupuesto.mutate()} loading={crearPresupuesto.isPending}>
-            <FilePlus2 size={14} /> {pedidos.length > 0 ? 'Crear presupuesto con lo pedido' : 'Crear presupuesto'}
+            <FilePlus2 size={14} /> {pedidos.length > 0 ? 'Crear presupuesto con lo solicitado' : 'Crear presupuesto'}
           </Button>
         )}
       </div>
@@ -345,7 +345,7 @@ function Detalle({ id, fila, onVolver, mostrarVolver }: { id: string; fila: Requ
                   .
                 </>
               ) : (
-                '«Crear presupuesto con lo pedido» lo prepara con estas líneas, al precio del catálogo.'
+                '«Crear presupuesto con lo solicitado» lo prepara con estas líneas, al precio del catálogo.'
               )}
             </p>
           </div>
@@ -399,7 +399,7 @@ function Detalle({ id, fila, onVolver, mostrarVolver }: { id: string; fila: Requ
         onClose={() => setBorrando(false)}
         onConfirm={() => borrar.mutate()}
         title="Eliminar solicitud"
-        message={`Se eliminará la solicitud de ${r.name || r.email}. Si solo quieres sacarla de la bandeja, archívala.`}
+        message={`Se eliminará la solicitud de ${r.name || r.email}. Para retirarla solo de la bandeja, archívala.`}
         loading={borrar.isPending}
       />
     </section>

@@ -237,7 +237,7 @@ export default function PresupuestoPage() {
   } else if (s === 'changes_requested') {
     paso = {
       tono: 'warn',
-      texto: 'El cliente ha pedido cambios. Edita el presupuesto y reenvíalo: el cliente verá la versión nueva en el mismo enlace.',
+      texto: 'El cliente ha solicitado cambios. Edita el presupuesto y reenvíalo: el cliente verá la versión nueva en el mismo enlace.',
       accion: (
         <Button onClick={() => navigate(`/quotes/${quote.id}/edit`)}>
           <Pencil size={14} /> Editar
@@ -457,7 +457,7 @@ export default function PresupuestoPage() {
             </dl>
             {quote.requestId && (
               <p className="mt-3 text-xs text-subtle">
-                Nace de una{' '}
+                Procede de una{' '}
                 <Link to={`/requests?id=${quote.requestId}`} className="text-acc-soft hover:underline">
                   solicitud recibida
                 </Link>
@@ -709,7 +709,7 @@ function Aceptado({
             {quote.transferNotifiedAt && !quote.paidAt && (
               <p className="mt-2">
                 <Chip tone="info" dot>
-                  El cliente avisa de que hizo la transferencia el {fecha(quote.transferNotifiedAt)}
+                  El cliente notificó la transferencia el {fecha(quote.transferNotifiedAt)}
                 </Chip>
               </p>
             )}
@@ -728,7 +728,7 @@ function Aceptado({
               <p className="mt-2 flex items-start gap-2 rounded-lg border border-warn/30 bg-warn/[.08] px-3 py-2 text-xs leading-5 text-txt">
                 <AlertTriangle size={13} className="mt-0.5 shrink-0 text-warn" aria-hidden />
                 <span>
-                  Falta el IBAN en el perfil fiscal: el cliente lee que le escribirás con los datos de pago.{' '}
+                  Falta el IBAN en el perfil fiscal: el cliente verá que le enviarás los datos de pago.{' '}
                   <Link to="/accounting?tab=ajustes#banco" className="text-acc-soft underline">
                     Añadirlo en Contabilidad
                   </Link>
@@ -760,7 +760,7 @@ function Aceptado({
               <div className="min-w-0">
                 <p className="text-sm">Factura del resto</p>
                 <p className="text-xs text-subtle">
-                  {quote.balanceInvoiceId ? 'Borrador creado: revísalo y emítelo en la cuenta.' : 'Lleva las líneas completas y descuenta el anticipo.'}
+                  {quote.balanceInvoiceId ? 'Borrador creado: revísalo y emítelo en la cuenta.' : 'Incluye las líneas completas y descuenta el anticipo.'}
                 </p>
               </div>
               {quote.balanceInvoiceId ? (
@@ -912,7 +912,7 @@ function EnviarModal({
         <p className="text-sm text-sub">
           {reenvio
             ? 'El cliente verá la versión nueva en el mismo enlace. Si el contenido no ha cambiado, se mantiene la misma versión.'
-            : 'El presupuesto pasa a enviado y el cliente podrá verlo, aceptarlo o pedir cambios desde su enlace.'}
+            : 'El presupuesto pasa a enviado y el cliente podrá verlo, aceptarlo o solicitar cambios desde su enlace.'}
         </p>
 
         <div className="flex items-start justify-between gap-3 rounded-lg border border-line bg-surface2/40 px-3 py-2.5">

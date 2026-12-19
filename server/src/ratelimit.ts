@@ -122,7 +122,7 @@ function cuentaDeRuta(req: FastifyRequest): string {
 }
 
 const HORA_MS = 60 * 60_000;
-const MENSAJE_EQUIPO = 'Se han añadido demasiadas personas a la cuenta en poco tiempo. Espera un rato antes de volver a intentarlo.';
+const MENSAJE_EQUIPO = 'Se han añadido demasiadas personas a la cuenta en poco tiempo. Espera unos minutos antes de volver a intentarlo.';
 
 /** Altas de personas en el equipo de una cuenta (Área de clientes y panel): 10 por hora. */
 export const limiteAltasEquipoHora = rateLimit({
@@ -148,5 +148,5 @@ export const limiteAmpliaciones = rateLimit({
   windowMs: HORA_MS,
   key: (req) => `ampliaciones:${cuentaDeRuta(req)}`,
   code: 'rate_limited',
-  message: 'Se han pedido demasiadas ampliaciones en poco tiempo. Espera un rato antes de volver a intentarlo.',
+  message: 'Se han solicitado demasiadas ampliaciones en poco tiempo. Espera unos minutos antes de volver a intentarlo.',
 });

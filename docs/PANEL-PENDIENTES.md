@@ -15,9 +15,9 @@ diario.
 
 | Qué | Dónde se veía | Aviso antes | Hueco | Ahora |
 | --- | --- | --- | --- | --- |
-| Solicitud nueva o ampliación pedida desde el Área de clientes | Solicitudes, con su contador | Alerta y correo agrupado | Si no se contesta, nadie insiste | Bandeja; urgente a las 48 h. Su alerta se cierra al atenderla |
+| Solicitud nueva o ampliación solicitada desde el Área de clientes | Solicitudes, con su contador | Alerta y correo agrupado | Si no se contesta, nadie insiste | Bandeja; urgente a las 48 h. Su alerta se cierra al atenderla |
 | Presupuesto aceptado sin cobrar | Un chip en la lista de presupuestos | Alerta y correo al aceptar, una vez | Sin seguimiento: el cobro se queda esperando | Bandeja, con el importe; urgente a los 7 días |
-| El cliente avisa de que ha hecho la transferencia (presupuesto o factura) | Dentro del presupuesto o de la factura | Alerta y correo, una vez | Hay que acordarse de comprobar el banco | Lo primero de la bandeja, urgente. Su alerta se cierra al registrar el cobro |
+| El cliente notifica que ha realizado la transferencia (presupuesto o factura) | Dentro del presupuesto o de la factura | Alerta y correo, una vez | Hay que acordarse de comprobar el banco | Lo primero de la bandeja, urgente. Su alerta se cierra al registrar el cobro |
 | Presupuesto aceptado con los servicios sin iniciar | Solo dentro del presupuesto | Ninguno | El cliente paga y sus cuotas no empiezan | Bandeja |
 | Activación de un servicio fallida | Solo dentro del presupuesto | Alerta y correo | Sin enlace desde ningún listado | Bandeja, urgente, con el motivo |
 | Activación atascada (pendiente más de 30 min) | Solo dentro del presupuesto | Ninguno | Nadie se entera | Bandeja y alerta automática |

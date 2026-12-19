@@ -190,7 +190,7 @@ export default function BienvenidaDialog({
       >
         <div className="flex flex-col gap-4">
           <p className="text-sm leading-relaxed text-sub">
-            Envía a la persona de contacto del cliente un enlace para que cree su propio acceso al panel de Mailway. Al entrar, un
+            Envía a la persona de contacto del cliente un enlace para que cree su propio acceso al panel de Mailway. Al acceder, un
             asistente le guía para añadir el dominio de la empresa y crear los buzones que necesite.
             {shared && workspaceName
               ? ` El acceso es al cliente de correo de la cuenta «${workspaceName}», que comparten todos sus proyectos.`

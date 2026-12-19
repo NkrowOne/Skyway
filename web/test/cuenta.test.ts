@@ -51,11 +51,11 @@ describe('errorParteLocal', () => {
     expect(errorParteLocal('info-2026_x')).toBeNull();
   });
   it('rechaza vacíos, caracteres raros, extremos y dobles puntos', () => {
-    expect(errorParteLocal('  ')).toBe('Indica lo que va antes de la @.');
+    expect(errorParteLocal('  ')).toBe('Indica la parte anterior a la @.');
     expect(errorParteLocal('ana@x')).not.toBeNull();
     expect(errorParteLocal('.ana')).not.toBeNull();
     expect(errorParteLocal('ana.')).not.toBeNull();
-    expect(errorParteLocal('a..b')).toBe('El nombre no puede llevar dos puntos seguidos.');
+    expect(errorParteLocal('a..b')).toBe('El nombre no puede contener dos puntos seguidos.');
     expect(errorParteLocal('a'.repeat(65))).toBe('El nombre no puede superar los 64 caracteres.');
   });
 });

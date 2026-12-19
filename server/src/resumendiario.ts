@@ -194,7 +194,7 @@ export async function sincronizarAlertas(r: ResultadoPendientes): Promise<{ abie
       type: `pendiente_${p.tipo}`,
       title: p.titulo,
       message: p.detalle,
-      explanation: `Se cierra sola cuando se resuelva. Está en «Pendiente», en la página de inicio del panel: ${p.accion.toLowerCase()}.`,
+      explanation: `Se cerrará automáticamente cuando se resuelva. Figura en «Pendiente», en la página de inicio del panel: ${p.accion.toLowerCase()}.`,
       dedupeKey: clave,
     });
     nuevas.push(p);

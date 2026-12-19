@@ -62,7 +62,7 @@ export function ParaQuien({
           onChange={onModo}
           options={[
             { key: 'nuevo', label: 'Cliente nuevo' },
-            { key: 'existente', label: 'Cliente que ya tengo' },
+            { key: 'existente', label: 'Cliente existente' },
           ]}
         />
       </div>
@@ -81,7 +81,7 @@ export function ParaQuien({
                 autoComplete="organization"
               />
             </Field>
-            <Field label="Correo electrónico" error={err('customer.email')} hint="Ahí le llegan el presupuesto y el acceso a su cuenta.">
+            <Field label="Correo electrónico" error={err('customer.email')} hint="Dirección a la que se envían el presupuesto y el acceso a su cuenta.">
               <input
                 className="input"
                 type="email"
@@ -200,7 +200,7 @@ export function ParaQuien({
                 </ul>
               )}
               {cuentas.length > MAX_RESULTADOS && resultados.length === MAX_RESULTADOS && (
-                <p className="px-1 text-micro text-subtle">Se muestran {MAX_RESULTADOS}. Escribe para afinar.</p>
+                <p className="px-1 text-micro text-subtle">Se muestran {MAX_RESULTADOS}. Escribe para acotar la búsqueda.</p>
               )}
             </>
           )}

@@ -369,7 +369,7 @@ export default function MailwaySettings() {
         <div className="border-t border-line pt-3 text-xs">
           <p className="mb-1.5 text-subtle">
             Nombres que fueron de Mailway y siguen reservados ({cfg.previousHosts!.length}). Su DNS puede seguir apuntando a este servidor
-            y los titulares pueden tenerlos configurados como servidor de correo o webmail, así que ningún servicio de un cliente puede
+            y los titulares pueden tenerlos configurados como servidor de correo o webmail, por lo que ningún servicio de un cliente puede
             asignárselos hasta que los liberes.
           </p>
           <ul className="flex flex-col divide-y divide-line rounded-lg border border-line">

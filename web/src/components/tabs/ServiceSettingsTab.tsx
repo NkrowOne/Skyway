@@ -156,7 +156,7 @@ const ESTRATEGIA = {
   recreate: {
     nombre: 'Una sola copia',
     descripcion:
-      'Una sola copia: se detiene la versión anterior antes de arrancar la nueva; unos segundos sin servicio. Recomendado para bots y workers.',
+      'Una sola copia: se detiene la versión anterior antes de iniciar la nueva; unos segundos sin servicio. Recomendado para bots y workers.',
   },
   overlap: {
     nombre: 'Sin corte',
@@ -395,7 +395,7 @@ export default function ServiceSettingsTab({
           `Servicio eliminado, pero no se ha podido retirar todo: ${avisos.join(' · ')} ${
             isAdmin
               ? 'Los avisos quedan en Seguridad → Auditoría; los volúmenes que no use ningún contenedor se eliminan en Ajustes → Datos sin proyecto.'
-              : 'Avisa a la administración del servidor para que lo retire.'
+              : 'Notifícalo a la administración del servidor para que lo retire.'
           }`,
           'info',
           { persist: true },
@@ -451,7 +451,7 @@ export default function ServiceSettingsTab({
           icon={<ModuleLogo kind={moduleKind(service)} size={14} />}
           iconClass="text-txt"
           title="General"
-          description={webSubida ? 'Nombre de la web' : 'Origen, compilación y arranque del servicio'}
+          description={webSubida ? 'Nombre de la web' : 'Origen, compilación e inicio del servicio'}
         >
           <div className="flex flex-col gap-3">
             <Field label="Nombre">
@@ -633,7 +633,7 @@ export default function ServiceSettingsTab({
 
             {webhook?.coveredByApp ? (
               <p className="mt-2.5 text-xs leading-relaxed text-subtle">
-                Este repositorio ya recibe los push al instante por la GitHub App: no hace falta configurar un webhook en el
+                Este repositorio ya recibe los push al instante por la GitHub App: no es necesario configurar un webhook en el
                 repositorio (con los dos, cada push llegaría dos veces).
               </p>
             ) : (
@@ -777,7 +777,7 @@ export default function ServiceSettingsTab({
           icon={<Share2 size={14} />}
           iconClass="text-acc-soft"
           title="Compartir con otros proyectos"
-          description="El servicio pasa a verse también desde la red privada de los proyectos marcados"
+          description="El servicio también es accesible desde la red privada de los proyectos marcados"
         >
           <CompartirServicio serviceId={service.id} />
         </SectionCard>
@@ -810,7 +810,7 @@ export default function ServiceSettingsTab({
               {botSinDominio ? (
                 <span className="leading-relaxed">
                   El repositorio usa una biblioteca de bots de Telegram o Discord: con {replicasN} réplicas hay {replicasN} copias del bot en
-                  marcha a la vez de forma permanente, y un bot que pide actualizaciones (polling) o se conecta al gateway de Discord solo
+                  marcha a la vez de forma permanente, y un bot que solicita actualizaciones (polling) o se conecta al gateway de Discord solo
                   admite una. Vuelve a 1 réplica.
                 </span>
               ) : (
@@ -827,7 +827,7 @@ export default function ServiceSettingsTab({
             <p className="mt-2.5 rounded-lg border border-acc/30 bg-acc/[.08] px-3 py-2.5 text-xs text-sub">
               {efectiva === 'overlap'
                 ? `Con ${replicasN} réplicas el tráfico se distribuye y los despliegues son progresivos: siempre queda una réplica en servicio. `
-                : 'Con una sola copia, todas las réplicas se detienen antes de arrancar las nuevas. '}
+                : 'Con una sola copia, todas las réplicas se detienen antes de iniciar las nuevas. '}
               Requiere un servicio <strong className="text-txt">sin volúmenes ni puerto público</strong>
               {(form.volumePaths.length > 0 || form.hostPort) && (
                 <span className="text-err"> (esta condición no se cumple actualmente: retíralos antes de guardar)</span>
@@ -875,8 +875,8 @@ export default function ServiceSettingsTab({
                   <button
                     onClick={() => set('volumePaths', form.volumePaths.filter((x) => x !== p))}
                     className="press shrink-0 rounded p-0.5 text-subtle transition-colors hover:text-err max-sm:p-2"
-                    title="Quitar"
-                    aria-label={`Quitar el volumen ${p}`}
+                    title="Retirar"
+                    aria-label={`Retirar el volumen ${p}`}
                   >
                     <X size={13} />
                   </button>
@@ -903,7 +903,7 @@ export default function ServiceSettingsTab({
                 </Button>
               </div>
               <p className="text-xs text-subtle">
-                Con volúmenes, el despliegue implica una breve interrupción. Quitar una ruta no elimina los datos.
+                Con volúmenes, el despliegue implica una breve interrupción. Retirar una ruta no elimina los datos.
               </p>
             </div>
           </SectionCard>
@@ -925,19 +925,19 @@ export default function ServiceSettingsTab({
                 label="Al desplegar"
                 hint={
                   conEstado
-                    ? 'Con volúmenes o puerto público, la versión anterior siempre se detiene antes de arrancar la nueva.'
+                    ? 'Con volúmenes o puerto público, la versión anterior siempre se detiene antes de iniciar la nueva.'
                     : form.deployStrategy === 'auto'
                       ? `${ESTRATEGIA[efectiva].descripcion} ${
                           botSinDominio
-                            ? `Se aplica porque el repositorio usa una biblioteca de bots de Telegram o Discord (${bibliotecasBot.join(', ')}) y el servicio no tiene dominio: dos copias del bot a la vez se pisan.${
+                            ? `Se aplica porque el repositorio usa una biblioteca de bots de Telegram o Discord (${bibliotecasBot.join(', ')}) y el servicio no tiene dominio: dos copias del bot a la vez entran en conflicto.${
                                 conHealthcheck || deploy?.calledByOthers
-                                  ? ' Mientras se detiene la versión anterior y arranca la nueva, su healthcheck y las llamadas de otros servicios no reciben respuesta. Si el bot recibe webhooks a través de otro servicio, elige «Sin corte».'
+                                  ? ' Mientras se detiene la versión anterior y se inicia la nueva, su healthcheck y las llamadas de otros servicios no reciben respuesta. Si el bot recibe webhooks a través de otro servicio, elige «Sin corte».'
                                   : ''
                               }`
                             : sinTrafico
                               ? 'Se aplica porque el servicio no tiene dominio, ruta de healthcheck (en Ajustes o en el repositorio) ni llamadas de otros servicios. Las llamadas escritas en el código o la configuración de otro servicio no se detectan: si las hay, elige «Sin corte».'
                               : bibliotecasBot.length > 0
-                                ? 'Se aplica por su dominio, pero el repositorio usa una biblioteca de bots: si el bot pide actualizaciones (polling) en vez de recibir webhooks, elige «Una sola copia», porque con dos copias recibe un error 409.'
+                                ? 'Se aplica por su dominio, pero el repositorio usa una biblioteca de bots: si el bot solicita actualizaciones (polling) en vez de recibir webhooks, elige «Una sola copia», porque con dos copias recibe un error 409.'
                                 : `Se aplica porque el servicio recibe tráfico (dominio, healthcheck o llamadas de otros servicios).${
                                     healthcheckRepo && form.healthcheckPath.trim() === '' && !conDominio && !deploy?.calledByOthers
                                       ? ` La ruta de healthcheck es la del repositorio (${healthcheckRepo}).`
@@ -989,7 +989,7 @@ export default function ServiceSettingsTab({
                   hint={
                     'Opcional. Se ejecuta dentro del contenedor antes del SIGTERM, con el mismo plazo. Usa las variables del servicio ($VARIABLE) en vez de escribir secretos.' +
                     (efectiva === 'overlap' && form.stopCommand.trim() !== ''
-                      ? ' Con «Sin corte», el de la versión anterior se ejecuta cuando la nueva ya está en servicio (en la copia de validación no se ejecuta): no lo uses para deshacer lo que la nueva registra al arrancar, como el webhook de un bot; para eso, elige «Una sola copia».'
+                      ? ' Con «Sin corte», el de la versión anterior se ejecuta cuando la nueva ya está en servicio (en la copia de validación no se ejecuta): no lo uses para deshacer lo que la nueva registra al iniciarse, como el webhook de un bot; para eso, elige «Una sola copia».'
                       : '')
                   }
                 >

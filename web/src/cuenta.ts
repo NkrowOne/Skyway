@@ -149,10 +149,10 @@ const LOCAL_RE = /^[a-z0-9]([a-z0-9._-]{0,62}[a-z0-9])?$/;
 /** Error del nombre antes de la @ (o null si vale), con los textos del servidor. */
 export function errorParteLocal(raw: string): string | null {
   const v = raw.trim().toLowerCase();
-  if (!v) return 'Indica lo que va antes de la @.';
+  if (!v) return 'Indica la parte anterior a la @.';
   if (v.length > 64) return 'El nombre no puede superar los 64 caracteres.';
   if (!LOCAL_RE.test(v)) return 'Usa solo letras minúsculas, números, puntos, guiones y guiones bajos.';
-  if (v.includes('..')) return 'El nombre no puede llevar dos puntos seguidos.';
+  if (v.includes('..')) return 'El nombre no puede contener dos puntos seguidos.';
   return null;
 }
 

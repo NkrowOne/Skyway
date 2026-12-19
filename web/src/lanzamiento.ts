@@ -656,7 +656,7 @@ export interface BorradorProvision {
 }
 
 export const PROVISION_KIND_LABEL: Record<ProvisionKind, string> = {
-  none: 'No activa nada',
+  none: 'No activa servicios',
   hosting_plan: 'Asigna un plan de hosting',
   resources: 'Amplía recursos',
   mail: 'Activa el correo',

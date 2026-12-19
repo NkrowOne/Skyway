@@ -140,8 +140,8 @@ async function segunComodin(
         domain,
         action: 'conflict',
         message:
-          `Ese nombre lo resuelve hoy el comodín ${comodines[i]} (${describir(ajenos)}) y un registro A cambiaría a dónde va su tráfico: no se ha modificado nada. ` +
-          `Si el dominio debe servirlo este servidor, crea a mano un registro A hacia ${ip}.`,
+          `Ese nombre lo resuelve actualmente el comodín ${comodines[i]} (${describir(ajenos)}) y un registro A cambiaría el destino de su tráfico: no se ha modificado nada. ` +
+          `Si el dominio debe servirlo este servidor, crea manualmente un registro A hacia ${ip}.`,
       };
     }
     if (web.length > 0 && i === 0) {
@@ -223,7 +223,7 @@ async function unDominio(cliente: CloudflareClient, domain: string, ip: string, 
       action: 'conflict',
       message:
         `Ya hay ${describir(ajenos)} con ese nombre en Cloudflare y no se ha modificado. ` +
-        `Si el dominio debe servirlo este servidor, utiliza «Reemplazar en Cloudflare» para revisar y sustituir esos registros por un A hacia ${ip}, o cámbialos a mano.`,
+        `Si el dominio debe servirlo este servidor, utiliza «Reemplazar en Cloudflare» para revisar y sustituir esos registros por un A hacia ${ip}, o modifícalos manualmente.`,
     };
   }
   // El A propio; un AAAA hacia la IPv6 del servidor no basta (Skyway crea el A).
@@ -390,7 +390,7 @@ export async function dnsAutomaticoAdmin(
     resultados = nuevos.map((domain) => ({
       domain,
       action: 'error' as const,
-      message: 'No se ha podido configurar el DNS en Cloudflare. Crea el registro a mano o vuelve a intentarlo.',
+      message: 'No se ha podido configurar el DNS en Cloudflare. Crea el registro manualmente o vuelve a intentarlo.',
     }));
   }
   audit(req, 'cloudflare_dns_applied', {
@@ -419,7 +419,7 @@ export function dnsSinBase(req: FastifyRequest, dominios: readonly string[], pro
     action: 'skipped' as const,
     message:
       'No se ha configurado el DNS automáticamente: al editar un servicio, la petición debe indicar en «domainsBase» los dominios de los que parte, ' +
-      'para no crear el registro de un dominio que otra persona haya quitado entretanto. Crea el registro A a mano o repite el cambio con «domainsBase».',
+      'para no crear el registro de un dominio que otra persona haya retirado entretanto. Crea el registro A manualmente o repite el cambio con «domainsBase».',
   }));
 }
 
@@ -631,7 +631,7 @@ export async function borrarRegistroCreado(
   if (servicio) {
     throw httpError(
       409,
-      `El dominio ${fila.domain} sigue asignado al servicio «${getProject(servicio.project_id)?.name ?? '?'} / ${servicio.name}». Quítalo del servicio antes de borrar su registro.`,
+      `El dominio ${fila.domain} sigue asignado al servicio «${getProject(servicio.project_id)?.name ?? '?'} / ${servicio.name}». Retíralo del servicio antes de eliminar su registro.`,
     );
   }
   // Tras un cambio de dominio el nombre viejo ya no lo tiene ningún servicio,
@@ -640,13 +640,13 @@ export async function borrarRegistroCreado(
   // prepara: su registro lo crea el asistente y ningún servicio lo tiene
   // hasta pasar; sin él no se obtendría su certificado ni se podría pasar.
   if (getDomainRedirect(fila.domain)) {
-    throw httpError(409, `El dominio ${fila.domain} redirige a otro nombre; quita antes la redirección.`);
+    throw httpError(409, `El dominio ${fila.domain} redirige a otro nombre; elimina primero la redirección.`);
   }
   if (getPrepublished(fila.domain)) {
-    throw httpError(409, `El dominio ${fila.domain} se está preparando en un cambio de dominio; cancela antes el cambio.`);
+    throw httpError(409, `El dominio ${fila.domain} se está preparando en un cambio de dominio; cancela primero el cambio.`);
   }
   const token = tokenCloudflareGuardado();
-  if (!token) throw httpError(400, 'Configura el token de Cloudflare para borrar el registro.');
+  if (!token) throw httpError(400, 'Configura el token de Cloudflare para eliminar el registro.');
   const cliente = new CloudflareClient(token, { timeoutMs: PLAZO_PETICION_MS });
   const actual = await cliente.getRecord(fila.zone_id, fila.record_id);
   let resultado: ResultadoBorrado;
@@ -658,14 +658,14 @@ export async function borrarRegistroCreado(
   } else if (actual.comment !== COMENTARIO_SKYWAY) {
     throw httpError(
       409,
-      `El registro de ${fila.domain} se ha modificado en Cloudflare desde que lo creó Skyway y sigue apuntando a este servidor: no se ha borrado. Si ya no se utiliza, bórralo en Cloudflare y vuelve a intentarlo.`,
+      `El registro de ${fila.domain} se ha modificado en Cloudflare desde que lo creó Skyway y sigue apuntando a este servidor: no se ha eliminado. Si ya no se utiliza, elimínalo en Cloudflare y vuelve a intentarlo.`,
     );
   } else {
     await cliente.deleteRecord(fila.zone_id, fila.record_id);
     resultado = 'deleted';
   }
   deleteCloudflareDnsRecord(fila.domain);
-  const detalle = { deleted: 'registro borrado', gone: 'ya no existía', released: 'ya apuntaba a otro sitio; nombre liberado' }[resultado];
+  const detalle = { deleted: 'registro eliminado', gone: 'ya no existía', released: 'ya apuntaba a otro sitio; nombre liberado' }[resultado];
   auditar('cloudflare_dns_record_deleted', { type: 'system', id: 'cloudflare', detail: `${fila.domain}: ${detalle}` });
   return resultado;
 }

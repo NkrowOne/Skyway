@@ -544,7 +544,7 @@ describe('pestaña Correo con el dominio recibiendo en otro proveedor', () => {
     expect(r.status, r.raw).toBe(201);
     expect(altas().at(-1)?.body).toMatchObject({ domain: 'cliente.es', autoDns: false });
     expect(r.json.cloudflare).toBeNull();
-    expect(r.json.cloudflareReason).toMatch(/recibe hoy el correo en aspmx\.l\.google\.com/);
+    expect(r.json.cloudflareReason).toMatch(/recibe actualmente el correo en aspmx\.l\.google\.com/);
 
     // Con la casilla marcada, el administrador lo pide igualmente.
     dnsFalso.mx.set('decidido.es', [{ exchange: 'aspmx.l.google.com', priority: 1 }]);
@@ -561,7 +561,7 @@ describe('pestaña Correo con el dominio recibiendo en otro proveedor', () => {
     r = await call('POST', `/api/projects/${projA.id}/mail/domains`, admin(), { domain: 'mudo.es' });
     expect(r.status, r.raw).toBe(201);
     expect(altas().at(-1)?.body).toMatchObject({ domain: 'mudo.es', autoDns: false });
-    expect(r.json.cloudflareReason).toMatch(/No se ha podido comprobar dónde recibe hoy el correo mudo\.es/);
+    expect(r.json.cloudflareReason).toMatch(/No se ha podido comprobar dónde recibe actualmente el correo mudo\.es/);
 
     // Un propietario no lo pide nunca, aunque lo mande.
     r = await call('POST', `/api/projects/${projA.id}/mail/domains`, ownerA, { domain: 'del-cliente.es', autoDns: true });

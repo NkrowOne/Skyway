@@ -182,7 +182,7 @@ export async function runStackDeploy(stack: DeployableStack, steps: StackStep[])
     );
 
     if (results.some((ok) => !ok)) {
-      aborted = `La pila «${stack.label}» se detuvo: un servicio del que este depende no llegó a arrancar. Corrige ese servicio y vuelve a desplegar este.`;
+      aborted = `La pila «${stack.label}» se detuvo: un servicio del que este depende no llegó a iniciarse. Corrige ese servicio y vuelve a desplegar este.`;
     }
   }
 }

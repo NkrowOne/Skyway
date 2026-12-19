@@ -53,7 +53,7 @@ export function panelDomainWarning(): string | null {
   if (!raw.includes(',')) return null;
   return (
     `SKYWAY_DOMAIN contiene varios nombres («${raw}»), pero Traefik lo usa como un único nombre en la regla Host() del panel: ` +
-    'el panel no responderá por ningún dominio. Deja en SKYWAY_DOMAIN el dominio principal y pon los demás en SKYWAY_DOMAIN_EXTRA.'
+    'el panel no responderá por ningún dominio. Deja en SKYWAY_DOMAIN el dominio principal e indica los demás en SKYWAY_DOMAIN_EXTRA.'
   );
 }
 

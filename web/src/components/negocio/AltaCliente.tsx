@@ -253,7 +253,7 @@ function Asistente({ onClose, defaultPlanId }: { onClose: () => void; defaultPla
             <Interruptor
               icon={<UserRound size={16} />}
               titulo="Crear el usuario propietario"
-              texto="El cliente accede al panel y al Área de clientes con este correo. La contraseña se genera al azar y nunca se comunica: entra con un enlace."
+              texto="El cliente accede al panel y al Área de clientes con este correo. La contraseña se genera aleatoriamente y no se comunica: el acceso se realiza mediante un enlace."
               checked={d.ownerOn}
               onChange={(v) => set({ ownerOn: v, ownerEmail: v && !d.ownerEmail ? d.billingEmail : d.ownerEmail })}
             />
@@ -397,7 +397,7 @@ function Revision({ d, plans, mailPlans }: { d: Datos; plans: Plan[]; mailPlans:
   const budget = d.aiBudget.trim() ? parseEuros(d.aiBudget) : null;
   return (
     <>
-      <p className="text-sm text-sub">Revisa los datos. Al pulsar «Dar de alta» se crea todo de una vez.</p>
+      <p className="text-sm text-sub">Revisa los datos. Al pulsar «Dar de alta» se crea todo en una sola operación.</p>
       <dl className="divide-y divide-line rounded-lg border border-line">
         <Fila label="Cuenta">
           {d.name}

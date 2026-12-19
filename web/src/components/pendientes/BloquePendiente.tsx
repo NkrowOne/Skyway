@@ -97,7 +97,7 @@ function PieResumen() {
       ? 'El resumen diario no puede enviarse: falta configurar el correo saliente.'
       : !r.destino
         ? 'El resumen diario no puede enviarse: falta el correo donde recibir los avisos.'
-        : `Si hay algo pendiente, cada día a las ${r.hora}:00 llega un resumen a ${r.destino}.`;
+        : `Si hay asuntos pendientes, cada día a las ${r.hora}:00 se envía un resumen a ${r.destino}.`;
   return (
     <p className="border-t border-line px-4 py-2.5 text-xs leading-relaxed text-subtle">
       <span className="break-words">{texto}</span>{' '}
@@ -127,7 +127,7 @@ export function BloquePendiente() {
     mutationFn: (p: Pendiente) => api.post('/pendientes/omitir', { id: p.id, omitido: !p.omitido }),
     onSuccess: (_r, p) => {
       queryClient.invalidateQueries({ queryKey: CLAVE_PENDIENTES });
-      toast(p.omitido ? 'Vuelve a estar en la lista' : 'Quitado de la lista', 'ok');
+      toast(p.omitido ? 'Vuelve a estar en la lista' : 'Retirado de la lista', 'ok');
     },
     onError: (err: Error) => toast(err.message, 'err'),
   });
@@ -173,7 +173,7 @@ export function BloquePendiente() {
         )}
         {alDia && (
           <Chip tone="ok" icon={<CheckCircle2 size={11} />}>
-            Todo al día
+            Sin pendientes
           </Chip>
         )}
       </header>
@@ -194,9 +194,9 @@ export function BloquePendiente() {
             <div className="flex items-start gap-3 px-4 py-4">
               <CheckCircle2 size={18} className="mt-px shrink-0 text-ok" aria-hidden />
               <div className="min-w-0">
-                <p className="text-sm font-semibold text-txt">Todo al día</p>
+                <p className="text-sm font-semibold text-txt">Sin asuntos pendientes</p>
                 <p className="mt-0.5 text-sm leading-relaxed text-sub">
-                  No hay cobros por registrar, solicitudes sin contestar ni avisos de la plataforma. Lo que aparezca se verá aquí.
+                  No hay cobros por registrar, solicitudes sin contestar ni avisos de la plataforma. Los nuevos asuntos aparecerán aquí.
                 </p>
               </div>
             </div>

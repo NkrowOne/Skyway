@@ -98,7 +98,7 @@ const localPartSchema = z
   .min(1, 'Indica lo que va antes de la @.')
   .max(64, 'El nombre no puede superar los 64 caracteres.')
   .regex(/^[a-z0-9]([a-z0-9._-]{0,62}[a-z0-9])?$/, 'Usa solo letras minúsculas, números, puntos, guiones y guiones bajos.')
-  .refine((v) => !v.includes('..'), 'El nombre no puede llevar dos puntos seguidos.');
+  .refine((v) => !v.includes('..'), 'El nombre no puede contener dos puntos seguidos.');
 
 const idSchema = z.string().trim().min(1).max(80);
 
@@ -158,7 +158,7 @@ function miembroGestionable(req: FastifyRequest, reply: FastifyReply): UserRow |
     return null;
   }
   if (target.id === req.portalUser!.id || target.role !== 'member') {
-    portalError(reply, 403, 'forbidden', 'No es posible cambiar ni quitar a un propietario de la cuenta.');
+    portalError(reply, 403, 'forbidden', 'No es posible modificar ni retirar a un propietario de la cuenta.');
     return null;
   }
   return target;

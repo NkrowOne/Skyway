@@ -265,8 +265,8 @@ export default function NuevaWebEstatica({
                   }}
                   disabled={!!fase}
                   className="press rounded-md p-1.5 text-subtle hover:bg-surface2 hover:text-txt disabled:opacity-40 max-sm:p-2.5"
-                  title="Quitar la selección"
-                  aria-label="Quitar la selección"
+                  title="Anular la selección"
+                  aria-label="Anular la selección"
                 >
                   <X size={14} />
                 </button>

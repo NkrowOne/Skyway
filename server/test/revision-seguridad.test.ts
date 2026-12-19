@@ -410,7 +410,7 @@ describe('L3 · el propietario no ve la dirección interna de Mailway', () => {
     try {
       const own = await call('GET', `/api/workspaces/${ws.id}/services`, bearerFor(owner));
       expect(own.status, own.raw).toBe(200);
-      expect(own.json.mail.error).toBe('El correo no responde ahora mismo.');
+      expect(own.json.mail.error).toBe('El servicio de correo no responde en este momento.');
       expect(own.raw).not.toContain(HOST_MAILWAY);
       const adm = await call('GET', `/api/workspaces/${ws.id}/services`, adminBearer);
       expect(adm.json.mail.error).toContain(HOST_MAILWAY);

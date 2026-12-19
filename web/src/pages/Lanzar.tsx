@@ -390,7 +390,7 @@ function Lanzador({ opciones, currencyPerfil, iva, workspaceParam }: { opciones:
         <div className="mx-auto flex max-w-[1200px] items-center justify-between gap-3">
           <button type="button" className="min-w-0 text-left" onClick={() => setHoja(true)} aria-label="Ver el resumen">
             <span className="flex items-center gap-1 text-xs text-subtle">
-              {resumenLineas.length === 0 ? 'Nada elegido' : `${resumenLineas.length} ${resumenLineas.length === 1 ? 'línea' : 'líneas'}`}
+              {resumenLineas.length === 0 ? 'Sin selección' : `${resumenLineas.length} ${resumenLineas.length === 1 ? 'línea' : 'líneas'}`}
               <ChevronUp size={12} aria-hidden />
             </span>
             <span className={cx('block truncate text-sm font-semibold tnum', calculando && 'opacity-60')}>{totalCorto(preview, currency)}</span>
@@ -430,7 +430,7 @@ function Lanzador({ opciones, currencyPerfil, iva, workspaceParam }: { opciones:
           </ul>
         )}
         <div className="mt-4 flex flex-col gap-3">
-          <Field label="Aceptado por" hint="Quién lo ha confirmado. Queda en el registro de la aceptación.">
+          <Field label="Aceptado por" hint="Quién lo ha confirmado. Consta en el registro de la aceptación.">
             <input className="input" maxLength={120} value={aceptadoPor} onChange={(ev) => setAceptadoPor(ev.target.value)} placeholder={e.modo === 'nuevo' ? e.cliente.contactName || e.cliente.name : cuenta?.contact_name || cuenta?.name || ''} />
           </Field>
           <Field label="Nota" hint="Opcional. Cómo y cuándo lo aceptó.">

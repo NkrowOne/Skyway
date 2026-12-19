@@ -455,23 +455,23 @@ async function purgeServicesData(
         continue;
       }
       if (!isSkywayVolumeName(name)) {
-        warn(s, `el volumen ${name} no sigue el formato de nombres de Skyway: no se ha borrado.`);
+        warn(s, `el volumen ${name} no sigue el formato de nombres de Skyway: no se ha eliminado.`);
         continue;
       }
       const vol = existing?.get(name);
       if (vol && Object.keys(vol.labels).length > 0) {
-        warn(s, `el volumen ${name} tiene etiquetas de otro programa: no se ha borrado.`);
+        warn(s, `el volumen ${name} tiene etiquetas de otro programa: no se ha eliminado.`);
         continue;
       }
       const users = snap?.inUse.get(name);
       if (users?.length) {
-        warn(s, `el volumen ${name} lo utiliza el contenedor ${users.join(', ')}: no se ha borrado.`);
+        warn(s, `el volumen ${name} lo utiliza el contenedor ${users.join(', ')}: no se ha eliminado.`);
         continue;
       }
       try {
         if ((await deleteVolume(name)) === 'removed') report.volumes.push(name);
       } catch (err) {
-        warn(s, `no se ha podido borrar el volumen ${name}: ${dockerErrorText(err)}`);
+        warn(s, `no se ha podido eliminar el volumen ${name}: ${dockerErrorText(err)}`);
       }
     }
   }
@@ -481,7 +481,7 @@ async function purgeServicesData(
     try {
       if ((await deleteImage(tag)) === 'removed') report.images += 1;
     } catch (err) {
-      warn(null, `no se ha podido borrar la imagen ${tag}: ${dockerErrorText(err)}`);
+      warn(null, `no se ha podido eliminar la imagen ${tag}: ${dockerErrorText(err)}`);
     }
   }
 
@@ -490,7 +490,7 @@ async function purgeServicesData(
     try {
       if (deleteServiceBackupDir(s.id)) report.backups += 1;
     } catch (err) {
-      warn(s, `no se han podido borrar sus copias de seguridad: ${(err as Error)?.message ?? err}`);
+      warn(s, `no se han podido eliminar sus copias de seguridad: ${(err as Error)?.message ?? err}`);
     }
   }
 
@@ -499,7 +499,7 @@ async function purgeServicesData(
     try {
       borrarSitio(s.id);
     } catch (err) {
-      warn(s, `no se ha podido borrar el contenido de la web: ${(err as Error)?.message ?? err}`);
+      warn(s, `no se ha podido eliminar el contenido de la web: ${(err as Error)?.message ?? err}`);
     }
   }
   return { report, tried: tratados };
@@ -540,7 +540,7 @@ async function sweepLeftovers(patterns: RegExp[], tried: Set<string>, report: Pu
     try {
       if ((await deleteVolume(vol.name)) === 'removed') report.volumes.push(vol.name);
     } catch (err) {
-      report.warnings.push(`No se ha podido borrar el volumen ${vol.name}: ${dockerErrorText(err)}`);
+      report.warnings.push(`No se ha podido eliminar el volumen ${vol.name}: ${dockerErrorText(err)}`);
     }
   }
 }
@@ -581,7 +581,7 @@ async function purgeProjectMarked(project: ProjectRow, services: ServiceRow[]): 
       await vaciarRed(net);
       await deleteNetwork(net);
     } catch (err) {
-      report.warnings.push(`No se ha podido borrar la red ${net}: ${dockerErrorText(err)}`);
+      report.warnings.push(`No se ha podido eliminar la red ${net}: ${dockerErrorText(err)}`);
     }
   }
 
@@ -590,7 +590,7 @@ async function purgeProjectMarked(project: ProjectRow, services: ServiceRow[]): 
   try {
     await retirarRedDeBorde(project);
   } catch (err) {
-    report.warnings.push(`No se ha podido borrar la red ${projectEdgeNetworkName(project)}: ${dockerErrorText(err)}`);
+    report.warnings.push(`No se ha podido eliminar la red ${projectEdgeNetworkName(project)}: ${dockerErrorText(err)}`);
   }
 
   forgetServices(services);

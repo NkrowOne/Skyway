@@ -39,7 +39,7 @@ export default function AccesoPage() {
       })
       .catch((e: unknown) => {
         const caducado = e instanceof ApiError && [400, 401, 403, 404, 410].includes(e.status);
-        setError(caducado ? 'El enlace de acceso ha caducado o ya se ha utilizado. Los enlaces sirven una sola vez y durante un minuto.' : e instanceof Error ? e.message : 'No se ha podido acceder.');
+        setError(caducado ? 'El enlace de acceso ha caducado o ya se ha utilizado. Los enlaces solo son válidos una vez y durante un minuto.' : e instanceof Error ? e.message : 'No se ha podido acceder.');
       });
   }, [navigate, queryClient]);
 
@@ -54,7 +54,7 @@ export default function AccesoPage() {
             <AlertCircle size={22} className="text-err" aria-hidden />
             <h1 className="text-base font-semibold">No se ha podido acceder</h1>
             <p className="text-sm leading-5 text-sub">{error}</p>
-            <p className="text-xs leading-5 text-subtle">Vuelve al Área de clientes y pide un enlace nuevo, o accede con tu correo electrónico y contraseña.</p>
+            <p className="text-xs leading-5 text-subtle">Vuelve al Área de clientes y solicita un enlace nuevo, o accede con tu correo electrónico y contraseña.</p>
             <Link to="/login" className="mt-3 inline-flex h-9 items-center rounded-lg bg-acc px-4 text-sm font-semibold text-bg transition-colors hover:bg-white">
               Acceder
             </Link>

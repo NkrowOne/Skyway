@@ -31,7 +31,7 @@ export function ResumenDiarioAjuste() {
     mutationFn: () => api.post<{ enviado: boolean; asuntos?: number; destino?: string; mensaje?: string }>('/pendientes/resumen/enviar', {}),
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ['pendientes-resumen'] });
-      toast(data.enviado ? `Resumen enviado a ${data.destino}` : (data.mensaje ?? 'No hay nada que enviar.'), data.enviado ? 'ok' : 'info');
+      toast(data.enviado ? `Resumen enviado a ${data.destino}` : (data.mensaje ?? 'No hay asuntos pendientes que enviar.'), data.enviado ? 'ok' : 'info');
     },
     onError: (err: Error) => toast(err.message, 'err'),
   });
@@ -57,7 +57,7 @@ export function ResumenDiarioAjuste() {
               </>
             ) : (
               <>
-                Una vez al día, y solo si hay algo pendiente, llega a {r.destino} con lo más urgente.
+                Se envía a {r.destino} una vez al día, solo si hay asuntos pendientes, con los más urgentes.
                 {r.ultimoEnvio ? ` Último envío: ${fmtDateTime(r.ultimoEnvio)}.` : ''}
               </>
             )}

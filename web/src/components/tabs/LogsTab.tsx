@@ -373,7 +373,7 @@ export default function LogsTab({
     }
 
     if (isBuildingSelected) {
-      return { displayLines: [], emptyNote: 'Este despliegue todavía se está compilando: la aplicación no ha arrancado.' };
+      return { displayLines: [], emptyNote: 'Este despliegue todavía se está compilando: la aplicación todavía no se ha iniciado.' };
     }
     return {
       displayLines: rLines,
@@ -626,7 +626,7 @@ export default function LogsTab({
               key: 'runtime',
               label: 'Aplicación',
               icon: <Terminal size={13} aria-hidden className="max-sm:hidden" />,
-              title: 'Lo que escribe la aplicación mientras se ejecuta',
+              title: 'Salida de la aplicación durante su ejecución',
             },
             {
               key: 'build',

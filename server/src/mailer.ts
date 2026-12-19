@@ -672,7 +672,7 @@ async function autenticar(sesion: SesionSmtp, cfg: SmtpConfig, ext: Map<string, 
 function comoMailError(err: unknown): MailError {
   if (err instanceof MailError) return err;
   const mensaje = err instanceof Error ? err.message : String(err);
-  return new MailError(`Fallo inesperado enviando el correo: ${mensaje}`);
+  return new MailError(`Se ha producido un error inesperado al enviar el correo: ${mensaje}`);
 }
 
 /** Envía un correo. Lanza MailError con un mensaje accionable si falla. */

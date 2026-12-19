@@ -285,7 +285,7 @@ export default function HelpPage() {
         const revisado = n === 1 ? 'Se ha revisado 1 servicio' : `Se han revisado ${n} servicios`;
         const text =
           res.issues.length === 0
-            ? `${revisado} y no se ha detectado ningún problema. Si el servicio sigue fallando, describe el síntoma observado (un error, una respuesta 502, un contenedor que no arranca) para obtener una revisión más detallada.`
+            ? `${revisado} y no se ha detectado ningún problema. Si el servicio sigue fallando, describe el síntoma observado (un error, una respuesta 502, un contenedor que no se inicia) para obtener una revisión más detallada.`
             : `${revisado} y se ${res.issues.length === 1 ? 'ha detectado 1 problema' : `han detectado ${res.issues.length} problemas`}. Se recomienda empezar por el más grave:`;
         patch(msgId, { pending: false, text, issues: res.issues });
       }
@@ -491,7 +491,7 @@ export default function HelpPage() {
                 autoComplete="off"
               />
               {faqQuery && (
-                <button type="button" onClick={() => setFaqQuery('')} className="press p-1 text-subtle hover:text-txt" aria-label="Borrar búsqueda">
+                <button type="button" onClick={() => setFaqQuery('')} className="press p-1 text-subtle hover:text-txt" aria-label="Limpiar búsqueda">
                   <X size={13} />
                 </button>
               )}
@@ -541,7 +541,7 @@ export default function HelpPage() {
                   }}
                   className="tap font-semibold text-acc-soft hover:underline"
                 >
-                  {searching ? 'Consultar al asistente' : 'Quitar filtros'}
+                  {searching ? 'Consultar al asistente' : 'Restablecer filtros'}
                 </button>
               </div>
             )}

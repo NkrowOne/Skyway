@@ -45,7 +45,7 @@ export function avisarServiciosQuePasanAUnaSolaCopia(): number {
           (e.motivo === 'bot'
             ? `«${service.name}» usa una biblioteca de bots de Telegram o Discord y no tiene dominio. `
             : `«${service.name}» no tiene dominio, ruta de healthcheck ni llamadas de otros servicios. `) +
-          'Desde esta versión de Skyway, a partir de su próximo despliegue se detiene la versión anterior antes de arrancar la ' +
+          'Desde esta versión de Skyway, a partir de su próximo despliegue se detiene la versión anterior antes de iniciar la ' +
           'nueva, para que un bot o un worker nunca tenga dos copias a la vez. Hasta ahora se desplegaba sin corte: ahora estará ' +
           'unos segundos sin servicio en cada despliegue.',
         explanation:
@@ -86,7 +86,7 @@ export function anotarParadaForzada(service: ServiceRow, forzadas: number, graci
     explanation:
       'Haz que el proceso principal del contenedor atienda SIGTERM (un manejador que cierre y salga) y, si el comando de arranque ' +
       'va envuelto en un shell, empiézalo con «exec». Mientras tanto, baja la gracia de parada en Ajustes del servicio → ' +
-      'Despliegue y parada. Esta alerta se cierra sola en el primer despliegue cuya parada no necesite SIGKILL.',
+      'Despliegue y parada. Esta alerta se cerrará automáticamente en el primer despliegue cuya parada no necesite SIGKILL.',
     dedupe: true,
     quiet: true,
   });

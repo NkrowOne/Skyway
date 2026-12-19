@@ -99,8 +99,8 @@ export default function CrearContrasenaPage() {
         <div role="alert" className="flex flex-col items-center gap-2 text-center">
           <AlertCircle size={22} className="text-err" aria-hidden />
           <h1 className="text-base font-semibold">Este enlace ya no es válido</h1>
-          <p className="text-sm leading-5 text-sub">Ha caducado o ya se ha usado: cada enlace sirve una sola vez y durante un tiempo limitado.</p>
-          <p className="text-xs leading-5 text-subtle">Pide uno nuevo a quien te dio acceso o, si ya tienes contraseña, accede con ella.</p>
+          <p className="text-sm leading-5 text-sub">Ha caducado o ya se ha utilizado: cada enlace solo es válido una vez y durante un tiempo limitado.</p>
+          <p className="text-xs leading-5 text-subtle">Solicita uno nuevo a quien te concedió acceso o, si ya tienes contraseña, accede con ella.</p>
           <Link to="/login" className="mt-3 inline-flex h-9 items-center rounded-lg border border-line bg-surface2 px-4 text-sm font-medium hover:bg-surface3">
             Acceder
           </Link>
@@ -115,7 +115,7 @@ export default function CrearContrasenaPage() {
         <div role="alert" className="flex flex-col items-center gap-2 text-center">
           <AlertCircle size={22} className="text-err" aria-hidden />
           <h1 className="text-base font-semibold">No se ha podido comprobar el enlace</h1>
-          <p className="text-sm leading-5 text-sub">{enlace.error instanceof Error ? enlace.error.message : 'Inténtalo de nuevo.'}</p>
+          <p className="text-sm leading-5 text-sub">{enlace.error instanceof Error ? enlace.error.message : 'Vuelve a intentarlo.'}</p>
           <Button className="mt-3" variant="secondary" onClick={() => enlace.refetch()} loading={enlace.isFetching}>
             Reintentar
           </Button>

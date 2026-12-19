@@ -153,7 +153,7 @@ export function BeneficioModelos({ allowedModels }: { allowedModels: string[] })
                       className={cx('rounded px-1.5 py-0.5 text-micro leading-none', existing.source === 'auto' ? 'bg-info/[.15] text-info' : 'bg-surface2 text-subtle')}
                       title={
                         existing.source === 'auto'
-                          ? `Coste tomado de la tarifa de Google${existing.synced_at ? ` (${timeAgo(existing.synced_at)})` : ''}. Si se edita, pasa a manual.`
+                          ? `Coste tomado de la tarifa de Google${existing.synced_at ? ` (${timeAgo(existing.synced_at)})` : ''}. Si se edita, se convierte en manual.`
                           : 'Coste fijado manualmente: la actualización automática no lo modifica. Restablece el modelo para volver al automático.'
                       }
                     >
@@ -322,7 +322,7 @@ function PriceSyncBar({
 
       <label className="mt-2 flex items-center gap-2 text-xs text-subtle">
         <input type="checkbox" className="h-4 w-4 shrink-0 accent-acc" checked={sync.autoAllow} onChange={(e) => onConfig({ autoAllow: e.target.checked })} disabled={savingConfig} />
-        Permitir automáticamente los modelos nuevos que Google publique con tarifa conocida (en caso contrario, solo se avisa)
+        Permitir automáticamente los modelos nuevos que Google publique con tarifa conocida (en caso contrario, solo se notifica)
       </label>
 
       {/* Los dos ajustes que la automatización no puede adivinar. */}

@@ -56,7 +56,7 @@ export function Resumen({
     <div className={cx('flex flex-col gap-4', fijo && 'min-h-0 flex-1')}>
       <div className={cx('flex flex-col gap-4', fijo && '-mx-1 min-h-0 overflow-y-auto px-1')}>
       {lineas.length === 0 ? (
-        <p className="text-xs leading-5 text-subtle">Todavía no has elegido nada. Lo que añadas aparece aquí con su importe.</p>
+        <p className="text-xs leading-5 text-subtle">Todavía no hay productos seleccionados. Los que añadas aparecerán aquí con su importe.</p>
       ) : (
         <ul className="flex flex-col gap-1.5">
           {lineas.map((l, i) => {

@@ -140,7 +140,7 @@ export function ClientesTab() {
           description="Prueba con otro nombre."
           action={
             <Button variant="secondary" size="sm" onClick={() => setTexto('')}>
-              Quitar búsqueda
+              Limpiar búsqueda
             </Button>
           }
         />

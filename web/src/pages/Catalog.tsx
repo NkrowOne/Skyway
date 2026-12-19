@@ -438,7 +438,7 @@ function AlContratarlo({
           Un producto por uso o por tramos no tiene un precio fijo que presupuestar: no activa servicios ni se ofrece en el Área de clientes.
         </p>
       ) : (
-        <p className="mb-3 text-xs leading-5 text-subtle">Lo que se activa solo en la cuenta del cliente cuando acepta el presupuesto que lo incluye.</p>
+        <p className="mb-3 text-xs leading-5 text-subtle">Lo que se activa automáticamente en la cuenta del cliente cuando acepta el presupuesto que lo incluye.</p>
       )}
       <div className="flex flex-col gap-3">
         <Field label="Qué activa">
@@ -467,7 +467,7 @@ function AlContratarlo({
 
         {!usoOTramos && b.kind === 'resources' && (
           <div>
-            <p className="mb-2 text-xs text-sub">Se suma a la cuota de la cuenta, multiplicado por la cantidad contratada. Deja en blanco lo que no amplía.</p>
+            <p className="mb-2 text-xs text-sub">Se suma a la cuota de la cuenta, multiplicado por la cantidad contratada. Deja en blanco los recursos que no amplía.</p>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
               {recurso('cpuCores', 'CPU (núcleos)')}
               {recurso('memoryGb', 'Memoria (GB)')}
@@ -517,7 +517,7 @@ function AlContratarlo({
           <div className="min-w-0">
             <p className="text-sm text-txt">Ofrecer en el Área de clientes</p>
             <p className="mt-0.5 text-xs leading-5 text-subtle">
-              {usoOTramos ? 'No disponible para productos por uso o por tramos.' : 'El cliente puede pedirlo desde su área para ampliar servicios.'}
+              {usoOTramos ? 'No disponible para productos por uso o por tramos.' : 'El cliente puede solicitarlo desde su área para ampliar servicios.'}
             </p>
           </div>
           <Toggle checked={!usoOTramos && draft.portalOffer} onChange={onPortal} disabled={usoOTramos} label="Ofrecer en el Área de clientes" />

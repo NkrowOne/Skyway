@@ -84,7 +84,7 @@ function errorDeMailway(err: unknown): CuentaError {
   if (err instanceof CuentaError) return err;
   if (err instanceof MailwayError) {
     if (err.status === 429) {
-      return new CuentaError(429, 'rate_limited', 'Demasiados accesos seguidos. Espera unos minutos antes de volver a intentarlo.');
+      return new CuentaError(429, 'rate_limited', 'Demasiados accesos en poco tiempo. Espera unos minutos antes de volver a intentarlo.');
     }
     if (err.kind === 'auth') {
       return new CuentaError(
@@ -120,7 +120,7 @@ export async function saltoDeAdministracion(email: string): Promise<SaltoCorreo>
       throw new CuentaError(
         409,
         'mail_admin_missing',
-        `En Mailway no hay ningún administrador con tu correo (${email}). Para usar la misma cuenta, el correo tiene que ser el mismo en los dos paneles.`,
+        `En Mailway no hay ningún administrador con tu correo (${email}). Para usar la misma cuenta, el correo debe coincidir en los dos paneles.`,
       );
     }
     if (err instanceof MailwayError && err.code === 'admin_sso_disabled') {

@@ -99,7 +99,7 @@ export function sanitizeMeta(meta: unknown, errors: Record<string, string>): Rec
   }
   const entradas = Object.entries(meta as Record<string, unknown>);
   if (entradas.length > REQUEST_LIMITS.metaKeys) {
-    errors.meta = `Como mucho ${REQUEST_LIMITS.metaKeys} campos adicionales.`;
+    errors.meta = `Como máximo ${REQUEST_LIMITS.metaKeys} campos adicionales.`;
     return {};
   }
   const out: Record<string, string | string[]> = {};
@@ -117,7 +117,7 @@ export function sanitizeMeta(meta: unknown, errors: Record<string, string>): Rec
       out[key] = texto(v);
     } else if (Array.isArray(v)) {
       if (v.length > REQUEST_LIMITS.metaList || v.some((x) => typeof x !== 'string' || x.length > REQUEST_LIMITS.metaValue)) {
-        errors.meta = `El campo «${key}» debe ser una lista de hasta ${REQUEST_LIMITS.metaList} textos de ${REQUEST_LIMITS.metaValue} caracteres como mucho.`;
+        errors.meta = `El campo «${key}» debe ser una lista de hasta ${REQUEST_LIMITS.metaList} textos de ${REQUEST_LIMITS.metaValue} caracteres como máximo.`;
         return {};
       }
       out[key] = (v as string[]).map(linea);

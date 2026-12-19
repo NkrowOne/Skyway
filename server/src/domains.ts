@@ -246,7 +246,7 @@ export function esIpDeCloudflare(ip: string): boolean {
  * lo único que no se puede hacer desde fuera es ver a dónde lleva.
  */
 const MENSAJE_PROXY_CLOUDFLARE =
-  'El registro pasa por el proxy de Cloudflare: desde aquí no se puede comprobar a dónde lleva el tráfico. Si la web abre, está bien configurado.';
+  'El registro pasa por el proxy de Cloudflare: desde aquí no se puede comprobar el destino del tráfico. Si la web se carga, está bien configurado.';
 const MENSAJE_PROXY_AQUI = 'El dominio apunta a este servidor a través del proxy de Cloudflare.';
 const MENSAJE_PROXY_RECIEN_ACTIVADO =
   'El dominio apunta a este servidor con el proxy de Cloudflare activado; desde fuera puede tardar unos minutos en verse.';

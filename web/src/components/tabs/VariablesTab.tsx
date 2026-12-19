@@ -120,7 +120,7 @@ function ImportRepoModal({
                   <span className="font-mono text-txt">{f}</span>
                 </span>
               ))}
-              {report.files.length > 1 && ' (si una clave se repite, prevalece el último archivo)'}. No se guarda nada hasta que se pulse «Importar».
+              {report.files.length > 1 && ' (si una clave se repite, prevalece el último archivo)'}. Los cambios no se guardan hasta que se pulse «Importar».
             </p>
           )}
 
@@ -1687,7 +1687,7 @@ export default function VariablesTab({
             <p className="mt-1 text-sub">
               {env.data?.mail?.evidence.join(', ')}. Faltan{' '}
               <span className="break-words font-mono text-txt">{pendingMailVars.join(', ')}</span>: en el botón «Correo» del
-              proyecto, «Conectar a un servicio» las escribe con esos nombres
+              proyecto, «Conectar a un servicio» las crea con esos nombres
               {env.data?.mail?.mode === 'api' ? ' (la web usa la API de envío)' : ''}.
             </p>
           </div>
@@ -1930,7 +1930,7 @@ export default function VariablesTab({
                     type="button"
                     onClick={() => setSearchQuery('')}
                     className="press flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-subtle hover:bg-surface2 hover:text-txt max-sm:h-9 max-sm:w-9"
-                    aria-label="Borrar filtro"
+                    aria-label="Limpiar filtro"
                   >
                     <X size={12} aria-hidden />
                   </button>

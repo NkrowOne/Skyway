@@ -52,7 +52,7 @@ export function AjustesBanco({ q }: { q: Consulta }) {
                 <Field label="Banco">
                   <input className="input" value={d.bankName} onChange={(e) => set({ bankName: e.target.value })} />
                 </Field>
-                <Field label="BIC o SWIFT" hint="Solo hace falta para transferencias desde fuera de la zona SEPA.">
+                <Field label="BIC o SWIFT" hint="Solo es necesario para transferencias desde fuera de la zona SEPA.">
                   <input className="input font-mono" value={d.bic} onChange={(e) => set({ bic: e.target.value })} autoCapitalize="characters" spellCheck={false} />
                 </Field>
               </div>
@@ -124,7 +124,7 @@ export function AjustesStripe({ q }: { q: Consulta }) {
                     placeholder={s.hasSecretKey ? '•••••••• configurada' : 'sk_live_…'}
                   />
                 </Field>
-                <Field label="Secreto del webhook (whsec_…)" hint={s.hasWebhookSecret ? 'Ya configurado. Si se deja vacío, no cambia.' : 'Verifica que los avisos de pago vienen de Stripe.'}>
+                <Field label="Secreto del webhook (whsec_…)" hint={s.hasWebhookSecret ? 'Ya configurado. Si se deja vacío, no cambia.' : 'Verifica que las notificaciones de pago proceden de Stripe.'}>
                   <input
                     className="input font-mono"
                     type="password"

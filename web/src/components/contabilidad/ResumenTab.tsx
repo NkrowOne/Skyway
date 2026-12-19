@@ -32,7 +32,7 @@ function ParaHacer({ tareas, cargando, className }: { tareas: Tarea[]; cargando:
           <StatusBadge
             pill
             tone={tareas.length === 0 ? 'ok' : tareas.some((t) => t.tone === 'err') ? 'err' : 'warn'}
-            label={tareas.length === 0 ? 'Todo al día' : tareas.length === 1 ? '1 pendiente' : `${tareas.length} pendientes`}
+            label={tareas.length === 0 ? 'Sin pendientes' : tareas.length === 1 ? '1 pendiente' : `${tareas.length} pendientes`}
           />
         )}
       </div>

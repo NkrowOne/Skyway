@@ -1408,15 +1408,16 @@ export function appendWebRecords(
       );
     } else {
       lines.push(
-        `;  Apuntan a la IP pública del servidor (${ip}) y van comentados a propósito: importar añade y no`,
-        ';  sustituye. Si el nombre ya tiene un registro A, AAAA o CNAME (por ejemplo, del hosting anterior),',
-        ';  bórralo antes en tu proveedor de DNS; si no, quedarían dos y el tráfico se repartiría entre ellos.',
-        ';  Después quita el «; » del principio de la línea para importarla, sin proxy. Si el dominio está en',
-        ';  el Cloudflare del administrador de Skyway, puede sustituirlo él desde los dominios del servicio.',
+        `;  Apuntan a la IP pública del servidor (${ip}) y se incluyen comentados intencionadamente: la importación`,
+        ';  añade registros sin sustituirlos. Si el nombre ya tiene un registro A, AAAA o CNAME (por ejemplo, del',
+        ';  hosting anterior), elimínalo primero en tu proveedor de DNS; en caso contrario, habría dos registros y',
+        ';  el tráfico se repartiría entre ellos. Después elimina el «; » del principio de la línea para importarla,',
+        ';  sin proxy. Si el dominio está en el Cloudflare del administrador de Skyway, este puede sustituirlo',
+        ';  desde los dominios del servicio.',
       );
       for (const h of hosts) {
         if (choca(h, 'A')) {
-          lines.push(`;  ${h}: se omite, el fichero ya trae un registro con ese nombre.`);
+          lines.push(`;  ${h}: se omite; el fichero ya incluye un registro con ese nombre.`);
           continue;
         }
         lines.push(`; ${h}.\t3600\tIN\tA\t${ip}`);
@@ -1432,7 +1433,7 @@ export function appendWebRecords(
     const valueOk = w && (w.type === 'A' ? IPV4_RE.test(w.value) : NOMBRE_DNS_RE.test(w.value.toLowerCase()));
     if (w && inZone(name) && NOMBRE_DNS_RE.test(name) && valueOk && !input.webmailNote) {
       if (choca(name, w.type)) {
-        lines.push(`;  ${name}: se omite, el fichero ya trae un registro con ese nombre.`);
+        lines.push(`;  ${name}: se omite; el fichero ya incluye un registro con ese nombre.`);
       } else {
         const value = w.type === 'CNAME' ? `${w.value.toLowerCase().replace(/\.$/, '')}.` : w.value;
         lines.push(`${name}.\t3600\tIN\t${w.type}\t${value}`);

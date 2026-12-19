@@ -388,7 +388,7 @@ async function renewWithSummary(service: ServiceRow, pass: Pass, summary: Mailwa
         service,
         project,
         `${distintas.join(', ')} ${una ? 'tiene' : 'tienen'} un valor distinto del de Mailway y la conexión es anterior a que Skyway ` +
-          'anotara lo que escribe, así que no se sabe si se ha cambiado a mano. Conecta de nuevo el correo del servicio desde ' +
+          'registrara lo que escribe, por lo que no se puede saber si se ha modificado manualmente. Conecta de nuevo el correo del servicio desde ' +
           '«Correo → Conectar a un servicio».',
       );
     }
@@ -403,7 +403,7 @@ async function renewWithSummary(service: ServiceRow, pass: Pass, summary: Mailwa
     return failed(
       service,
       project,
-      'Ninguna variable del servicio puede recibir la contraseña nueva sin sobrescribir un valor puesto a mano. ' +
+      'Ninguna variable del servicio puede recibir la contraseña nueva sin sobrescribir un valor configurado manualmente. ' +
         'Conecta de nuevo el correo del servicio desde «Correo → Conectar a un servicio».',
     );
   }

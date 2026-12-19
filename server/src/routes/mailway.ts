@@ -372,7 +372,7 @@ async function nombreDeCuenta(req: FastifyRequest, clientId: string, actual: str
     return await alinearNombreCliente(clientId, actual, workspace);
   } catch (err) {
     if (!(err instanceof MailwayError)) throw err;
-    req.log.warn({ clientId }, `No se ha podido poner al cliente de Mailway el nombre de la cuenta: ${err.message}`);
+    req.log.warn({ clientId }, `No se ha podido asignar al cliente de Mailway el nombre de la cuenta: ${err.message}`);
     return actual;
   }
 }
@@ -460,7 +460,7 @@ async function dnsAutomaticoCorreo(boton: string): Promise<{ pedir: boolean; mot
   if (!info) {
     return {
       pedir: false,
-      motivo: `No se ha podido consultar a Mailway si admite el DNS automático, así que no se ha pedido. Aplícalo con «${boton}» tras revisar los cambios.`,
+      motivo: `No se ha podido consultar a Mailway si admite el DNS automático, por lo que no se ha solicitado. Aplícalo con «${boton}» tras revisar los cambios.`,
     };
   }
   if (!info.features?.cloudflare) return { pedir: false, motivo: null };
@@ -469,7 +469,7 @@ async function dnsAutomaticoCorreo(boton: string): Promise<{ pedir: boolean; mot
       pedir: false,
       motivo:
         `La versión de Mailway conectada${versionMailway(info)} no garantiza que el DNS automático solo cree los registros que faltan, ` +
-        `así que no se ha pedido. Actualiza Mailway a la 1.1 o posterior; mientras tanto, aplícalo con «${boton}» tras revisar los cambios.`,
+        `por lo que no se ha solicitado. Actualiza Mailway a la 1.1 o posterior; mientras tanto, aplícalo con «${boton}» tras revisar los cambios.`,
     };
   }
   return { pedir: true, motivo: null };
@@ -1796,7 +1796,7 @@ export async function mailwayRoutes(app: FastifyInstance): Promise<void> {
               dnsCorreo = {
                 pedir: false,
                 motivo:
-                  `${body.domain} recibe hoy el correo en ${mx.join(', ')}, así que no se ha configurado el DNS en Cloudflare para no cambiar nada del proveedor actual. ` +
+                  `${body.domain} recibe actualmente el correo en ${mx.join(', ')}, por lo que no se ha configurado el DNS en Cloudflare para no modificar el proveedor actual. ` +
                   'Revisa los cambios con «Configurar en Cloudflare» cuando vayas a trasladar el correo.',
               };
             } else if (recepcion === 'desconocido') {
@@ -1806,7 +1806,7 @@ export async function mailwayRoutes(app: FastifyInstance): Promise<void> {
               dnsCorreo = {
                 pedir: false,
                 motivo:
-                  `No se ha podido comprobar dónde recibe hoy el correo ${body.domain}, así que no se ha configurado el DNS en Cloudflare para no cambiar nada de un proveedor que pudiera tener. ` +
+                  `No se ha podido comprobar dónde recibe actualmente el correo ${body.domain}, por lo que no se ha configurado el DNS en Cloudflare para no modificar un posible proveedor existente. ` +
                   'Revisa los cambios con «Configurar en Cloudflare».',
               };
             }
@@ -2659,7 +2659,7 @@ export async function mailwayRoutes(app: FastifyInstance): Promise<void> {
           id: service.id,
           detail:
             `${service.name} ← ${mailbox.email} (${body.mode === 'smtp' ? 'SMTP' : 'API'}): ${keys.join(', ')}` +
-            `${kept.length ? ` · sin tocar (puestas a mano): ${kept.join(', ')}` : ''}` +
+            `${kept.length ? ` · sin modificar (configuradas manualmente): ${kept.join(', ')}` : ''}` +
             `${revoked ? ` · ${revoked} credencial(es) anterior(es) revocada(s)` : ''}` +
             `${body.redeploy ? (imagen ? ' · despliegue iniciado con la versión en marcha' : ' · despliegue iniciado') : ''}`,
         });

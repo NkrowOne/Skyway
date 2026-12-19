@@ -35,12 +35,12 @@ const urlOVacia = (msg: string) =>
 
 const settingsSchema = z
   .object({
-    publicUrl: urlOVacia('La dirección de la web debe empezar por https:// (o http://) y no llevar parámetros.').optional(),
+    publicUrl: urlOVacia('La dirección de la web debe empezar por https:// (o http://) y no contener parámetros.').optional(),
     brandName: z.string().trim().max(120).optional(),
     supportEmail: z.union([z.literal(''), z.string().trim().email('El correo de soporte no es válido.').max(200)]).optional(),
     loginEnabled: z.boolean().optional(),
     ssoEnabled: z.boolean().optional(),
-    skywayUrl: urlOVacia('La dirección del panel debe empezar por https:// (o http://) y no llevar parámetros.').optional(),
+    skywayUrl: urlOVacia('La dirección del panel debe empezar por https:// (o http://) y no contener parámetros.').optional(),
     // Qué gestiona el propio cliente: claves de IA, buzones y alias, y su equipo.
     selfService: z
       .object({ ai: z.boolean().optional(), mail: z.boolean().optional(), team: z.boolean().optional() })

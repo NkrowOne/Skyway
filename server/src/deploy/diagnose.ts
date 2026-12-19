@@ -55,7 +55,7 @@ function cleanExitFix(_error: string, logs: string): string {
   return (
     base +
     ' Si el problema comenzó al reconstruir y el commit es el mismo, revisa también las dependencias: sin versiones fijadas, ' +
-    'cada compilación resuelve las últimas y la de hoy puede no ser la de la imagen que sigue en ejecución.'
+    'cada compilación resuelve las últimas y la actual puede no coincidir con la de la imagen que sigue en ejecución.'
   );
 }
 
@@ -195,7 +195,7 @@ const RULES: Rule[] = [
     test: (e, l) => has(e, 'terminó con código') && /error TS\d+/.test(l),
     title: 'El compilador de TypeScript falló',
     cause:
-      'La compilación no llegó a empaquetar nada: `tsc` encontró errores de tipos. Ten en cuenta el más habitual, «Cannot find module X»: casi nunca es un error de tipos, sino que esa dependencia no está en la imagen. `npm ci` instala exactamente lo que indica el package-lock.json de la raíz, por lo que un paquete que en tu equipo está en node_modules pero no declarado (o el package.json de un subproyecto que no es un workspace) no existe en la imagen. Los errores «implicitly has an any type» que aparecen a continuación suelen ser consecuencia del módulo que falta, no errores independientes.',
+      'La compilación no llegó a empaquetar nada: `tsc` encontró errores de tipos. El más habitual es «Cannot find module X»: casi nunca es un error de tipos, sino que esa dependencia no está en la imagen. `npm ci` instala exactamente lo que indica el package-lock.json de la raíz, por lo que un paquete que en tu equipo está en node_modules pero no declarado (o el package.json de un subproyecto que no es un workspace) no existe en la imagen. Los errores «implicitly has an any type» que aparecen a continuación suelen ser consecuencia del módulo que falta, no errores independientes.',
     fix:
       'Reproduce la compilación limpia en local: elimina node_modules y ejecuta `npm ci` y `npm run build`. Si falla igualmente, es necesario declarar la dependencia (`npm i -S paquete`, confirmando también el package-lock). Si el error procede de un subdirectorio que se despliega por separado (un worker, una función), exclúyelo de la compilación de la web retirándolo de las «references» del tsconfig raíz. Revisa también la versión de Node: si el registro incluye avisos EBADENGINE, fija la versión necesaria con «engines.node» en package.json o con la variable NIXPACKS_NODE_VERSION del servicio.',
   },
@@ -219,8 +219,8 @@ const RULES: Rule[] = [
     id: 'postgres18-volume-layout',
     test: (e, l) => has(e + l, 'unused mount/volume', 'appears to be PostgreSQL data in', 'docker-library/postgres/pull/1259'),
     title: 'Postgres 18+ rechaza el volumen (cambio de formato en la versión 18)',
-    cause: 'Desde la versión 18, la imagen oficial almacena los datos en un subdirectorio versionado de /var/lib/postgresql y no arranca si el volumen está montado en la ruta antigua (/var/lib/postgresql/data), aunque esté vacío, o si encuentra datos con el formato de una versión anterior.',
-    fix: 'Con Skyway 0.13.1 o superior es suficiente con volver a desplegar: la ruta de montaje se elige según la versión. Si el volumen contiene datos de un Postgres anterior, mantén esa versión en Ajustes (p. ej. 16-alpine) o migra con Backups (volcado con la versión anterior y restauración en la nueva). Para empezar de cero, elimina el servicio marcando «borrar también el volumen».',
+    cause: 'Desde la versión 18, la imagen oficial almacena los datos en un subdirectorio versionado de /var/lib/postgresql y no se inicia si el volumen está montado en la ruta antigua (/var/lib/postgresql/data), aunque esté vacío, o si encuentra datos con el formato de una versión anterior.',
+    fix: 'Con Skyway 0.13.1 o superior es suficiente con volver a desplegar: la ruta de montaje se elige según la versión. Si el volumen contiene datos de un Postgres anterior, mantén esa versión en Ajustes (p. ej. 16-alpine) o migra con Backups (volcado con la versión anterior y restauración en la nueva). Para empezar de cero, elimina el servicio (su volumen se elimina con él) y vuelve a crearlo.',
   },
   {
     id: 'postgres-version-mismatch',
@@ -245,14 +245,14 @@ const RULES: Rule[] = [
     id: 'healthcheck-failed',
     test: (e) => has(e, 'no pasó la validación', 'no respondió 2xx', 'Se restauró la versión anterior', 'Se mantuvo la versión anterior'),
     title: 'La versión nueva no superó la validación de salud',
-    cause: 'Skyway inició la versión nueva y la comprobó antes de retirar la anterior: el proceso finalizó al arrancar o el healthcheck no respondió 2xx a tiempo. La versión anterior sigue en servicio.',
+    cause: 'Skyway inició la versión nueva y la comprobó antes de retirar la anterior: el proceso finalizó al iniciarse o el healthcheck no respondió 2xx a tiempo. La versión anterior sigue en servicio.',
     fix: healthcheckFix,
   },
   {
     id: 'container-died',
     test: (e) => has(e, 'El contenedor terminó inesperadamente'),
-    title: 'La aplicación arrancó pero se cerró inmediatamente',
-    cause: 'La imagen se construyó correctamente, pero el proceso finalizó nada más arrancar: suele deberse a una variable de entorno que falta (p. ej. DATABASE_URL), un error de conexión con la base de datos o un puerto interno mal configurado.',
+    title: 'La aplicación se inició pero se cerró inmediatamente',
+    cause: 'La imagen se construyó correctamente, pero el proceso finalizó inmediatamente después de iniciarse: suele deberse a una variable de entorno que falta (p. ej. DATABASE_URL), un error de conexión con la base de datos o un puerto interno mal configurado.',
     fix: 'Abre la pestaña «Logs» del servicio para ver el error exacto de la aplicación. Comprueba las Variables (posibles credenciales ausentes) y que el «Puerto interno» coincide con el puerto en el que escucha la aplicación.',
   },
   {
@@ -264,7 +264,7 @@ const RULES: Rule[] = [
     cause:
       'El repositorio no tiene Dockerfile, por lo que Skyway recurre a Nixpacks, que infiere el tipo de proyecto a partir de los archivos del repositorio. En monorepos con varias aplicaciones y lenguajes mezclados (ejemplos de Deno, paquetes de Node, documentación…) esa inferencia falla: selecciona un entorno de ejecución incorrecto o un archivo de entrada que no corresponde a ninguna aplicación real, y la compilación falla con un error ajeno a tu código.',
     fix:
-      'Dirige la compilación a una aplicación concreta: establece el «Directorio raíz» del servicio en el subdirectorio de esa aplicación (p. ej. `apps/web`) y, si esa aplicación incluye su propio Dockerfile, indícalo en «Ruta del Dockerfile» (relativa al directorio raíz). Ten en cuenta que los repositorios que en realidad son una pila de varios contenedores (Supabase, Mastodon, n8n con sus dependencias…) no se despliegan como un único servicio de Skyway: utiliza su docker-compose oficial o crea un servicio de imagen por cada componente.',
+      'Dirige la compilación a una aplicación concreta: establece el «Directorio raíz» del servicio en el subdirectorio de esa aplicación (p. ej. `apps/web`) y, si esa aplicación incluye su propio Dockerfile, indícalo en «Ruta del Dockerfile» (relativa al directorio raíz). Los repositorios que en realidad son una pila de varios contenedores (Supabase, Mastodon, n8n con sus dependencias…) no se despliegan como un único servicio de Skyway: utiliza su docker-compose oficial o crea un servicio de imagen por cada componente.',
   },
   {
     id: 'build-node-version',
@@ -315,7 +315,7 @@ const REGLAS_CONTENEDOR: ReglaContenedor[] = [
   {
     id: 'postgres-sin-password',
     test: /superuser password is not specified|must specify POSTGRES_PASSWORD/i,
-    title: 'PostgreSQL no arranca: falta la variable POSTGRES_PASSWORD',
+    title: 'PostgreSQL no se inicia: falta la variable POSTGRES_PASSWORD',
     cause:
       'La imagen es un PostgreSQL con la base de datos sin inicializar, y la primera vez exige la contraseña del superusuario en ' +
       `la variable POSTGRES_PASSWORD. El servicio no la tiene. ${NOTA_TIPO_BASE}`,
@@ -329,7 +329,7 @@ const REGLAS_CONTENEDOR: ReglaContenedor[] = [
     // en las versiones antiguas, también las variables MYSQL_*.
     id: 'mariadb-sin-password',
     test: /specify one of MARIADB_ROOT_PASSWORD|MARIADB_ROOT_PASSWORD.*(?:not specified|need to specify)/i,
-    title: 'MariaDB no arranca: falta la variable MARIADB_ROOT_PASSWORD',
+    title: 'MariaDB no se inicia: falta la variable MARIADB_ROOT_PASSWORD',
     cause: `La imagen es un MariaDB sin inicializar y exige la contraseña de root en MARIADB_ROOT_PASSWORD. ${NOTA_TIPO_BASE}`,
     fix:
       'Añade la variable MARIADB_ROOT_PASSWORD con una contraseña larga, un volumen persistente en /var/lib/mysql y vuelve a desplegar. ' +
@@ -338,7 +338,7 @@ const REGLAS_CONTENEDOR: ReglaContenedor[] = [
   {
     id: 'mysql-sin-password',
     test: /password option is not specified|MYSQL_ROOT_PASSWORD.*(?:not specified|need to specify)/i,
-    title: 'MySQL no arranca: falta la variable MYSQL_ROOT_PASSWORD',
+    title: 'MySQL no se inicia: falta la variable MYSQL_ROOT_PASSWORD',
     cause: `La imagen es un MySQL sin inicializar y exige la contraseña de root en MYSQL_ROOT_PASSWORD. ${NOTA_TIPO_BASE}`,
     fix:
       'Añade la variable MYSQL_ROOT_PASSWORD con una contraseña larga, un volumen persistente en /var/lib/mysql y vuelve a desplegar. ' +
@@ -413,7 +413,7 @@ function desdeElContenedor(base: Diagnosis, cola: string[]): Diagnosis {
   return {
     id: `app-${hallazgo.id}`,
     title: hallazgo.title,
-    cause: `La imagen se construyó, pero la aplicación se detuvo al arrancar. ${hallazgo.cause}`,
+    cause: `La imagen se construyó, pero la aplicación se detuvo al iniciarse. ${hallazgo.cause}`,
     fix: hallazgo.fix,
     evidence: hallazgo.evidence,
   };
@@ -434,7 +434,7 @@ export function diagnose(error: string | null, logs: string): Diagnosis | null {
         id: 'unknown',
         title: 'Fallo de despliegue',
         cause: 'No se ha podido identificar un patrón conocido en el error.',
-        fix: 'Revisa el registro completo del despliegue; si la aplicación llegó a arrancar, consulta también la pestaña «Logs» del servicio.',
+        fix: 'Revisa el registro completo del despliegue; si la aplicación llegó a iniciarse, consulta también la pestaña «Logs» del servicio.',
       };
   if (!FALLOS_DE_ARRANQUE.has(base.id)) return base;
   return desdeElContenedor(base, colaDelContenedor(logs));

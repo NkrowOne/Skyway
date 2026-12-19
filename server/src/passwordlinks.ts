@@ -115,12 +115,12 @@ export async function sendPasswordLink(
     paragraphs:
       purpose === 'invite'
         ? [
-            ws ? `Te han dado acceso al panel de la cuenta «${ws.name}».` : 'Te han dado acceso al panel.',
-            `Para empezar, crea tu contraseña con el botón. El enlace vale una sola vez y caduca en ${horas} horas.`,
+            ws ? `Se te ha concedido acceso al panel de la cuenta «${ws.name}».` : 'Se te ha concedido acceso al panel.',
+            `Para empezar, crea tu contraseña con el botón. El enlace solo se puede usar una vez y caduca en ${horas} horas.`,
           ]
         : [
             'Se ha solicitado un enlace para restablecer la contraseña de tu acceso al panel.',
-            `El enlace vale una sola vez y caduca en ${horas} horas. Al usarlo se cierran las sesiones abiertas.`,
+            `El enlace solo se puede usar una vez y caduca en ${horas} horas. Al usarlo se cierran las sesiones abiertas.`,
           ],
     action: { label: purpose === 'invite' ? 'Crear contraseña' : 'Restablecer contraseña', url: link.url },
     footnote: 'Si no esperabas este correo, puedes ignorarlo: tu acceso no cambia.',

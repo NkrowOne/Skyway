@@ -108,7 +108,7 @@ export default function ExecModal({
             </span>
           )}
         </div>
-        <p className="text-xs text-subtle">Límite de 60 s. La ejecución se anota en el registro de actividad.</p>
+        <p className="text-xs text-subtle">Límite de 60 s. La ejecución queda en el registro de actividad.</p>
       </div>
     </Modal>
   );

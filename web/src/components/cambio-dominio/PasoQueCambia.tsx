@@ -253,7 +253,7 @@ export default function PasoQueCambia({
                         usuario o dar de baja, quien las usa tiene que entrar con la dirección nueva. */}
                     {b.appsManuales && b.appsManuales.length > 0 && (
                       <span className="text-warn">
-                        · Contraseñas de aplicación creadas a mano ({b.appsManuales.join(', ')}): tendrán que entrar con la dirección nueva
+                        · Contraseñas de aplicación creadas manualmente ({b.appsManuales.join(', ')}): tendrán que entrar con la dirección nueva
                       </span>
                     )}
                   </li>
@@ -325,7 +325,7 @@ function Variables({
       detalle={
         notas.length > 0
           ? `${contar(notas.length, 'mención', 'menciones')} de ${plan.fromDomain} no se ${notas.length === 1 ? 'cambia' : 'cambian'}: revísalas.`
-          : 'Solo cambian los nombres que sirve este proyecto y las direcciones que se mudan.'
+          : 'Solo cambian los nombres que sirve este proyecto y las direcciones que se trasladan.'
       }
     >
       {cambios.length + wordpress.length + notasSueltas.length > 0 && (

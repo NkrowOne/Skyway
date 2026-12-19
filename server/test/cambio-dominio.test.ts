@@ -1110,7 +1110,7 @@ describe('MX del dominio nuevo y fichero de zona cuando recibe en otro proveedor
     expect(r.zona).toContain('; \t3600\tIN\tMX\t20 mail2.example.com.');
     expect(r.zona).toContain('\nnuevo.es.\t3600\tIN\tTXT\t"v=spf1 mx; -all"');
     expect(r.zona).toContain('\n  "p=ABC" )');
-    expect(r.zona).toMatch(/El MX va comentado a propósito: nuevo\.es recibe hoy el correo en otro proveedor/);
+    expect(r.zona).toMatch(/El MX se incluye comentado intencionadamente: nuevo\.es recibe actualmente el correo en otro proveedor/);
   });
 
   it('fichero de zona: con el dominio nuevo en otro proveedor, el MX va comentado', async () => {
@@ -1126,7 +1126,7 @@ describe('MX del dominio nuevo y fichero de zona cuando recibe en otro proveedor
       expect(zona.statusCode, zona.body).toBe(200);
       expect(zona.body).toContain('; otroprov2.es.\t3600\tIN\tMX\t10 mail.example.com.');
       expect(zona.body).not.toMatch(/^otroprov2\.es\.\t3600\tIN\tMX/m);
-      expect(zona.body).toMatch(/El MX va comentado a propósito/);
+      expect(zona.body).toMatch(/El MX se incluye comentado intencionadamente/);
     } finally {
       restaurar();
     }
@@ -1266,7 +1266,7 @@ describe('arranque y módulo del correo', () => {
     expect(r.status, r.raw).toBe(200);
     expect(r.json.correoDisponible).toBe('no_vinculado');
     expect(r.json.avisos).toContain(
-      'Solo la web: el módulo «Correo» no está activo en este workspace, así que el correo de sincorreo.es no se cambia.',
+      'Solo la web: el módulo «Correo» no está activo en este workspace, por lo que el correo de sincorreo.es no se cambia.',
     );
   });
 });
@@ -1648,7 +1648,7 @@ describe('preparar con el proxy de Cloudflare o un CAA en los nombres nuevos', (
       expect(v.estado).toBe('preparando');
       expect(v.compuertas.find((c: Json) => c.id === 'dns_web')).toMatchObject({ ok: false, bloquea: true });
       expect(v.hosts[0]).toMatchObject({ to: 'www.proxy-a2.es', dns: 'desconocido' });
-      expect(v.hosts[0].detalle).toMatch(/pasa por el proxy de Cloudflare y desde aquí no se puede comprobar a dónde lleva/);
+      expect(v.hosts[0].detalle).toMatch(/pasa por el proxy de Cloudflare y desde aquí no se puede comprobar su destino/);
       expect(getPrepublished('www.proxy-a2.es')?.dns_ok_at).toBeNull();
 
       // La administración ya lo comprobó con la API de Cloudflare (o el DNS apuntaba aquí antes de activar el proxy).

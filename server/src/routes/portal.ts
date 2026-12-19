@@ -637,13 +637,13 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
         const importe = `${(inv.total_cents / 100).toFixed(2)} ${inv.currency}`;
         portalAudit(req, 'portal_invoice_transfer_notice', { type: 'invoice', id: inv.id, detail: numero });
         void notifyAdmin({
-          subject: `Transferencia avisada · factura ${numero}`,
-          heading: 'El cliente indica que ha hecho la transferencia',
+          subject: `Transferencia notificada · factura ${numero}`,
+          heading: 'El cliente indica que ha realizado la transferencia',
           paragraphs: [
             `${req.portalUser!.email} (cuenta «${ws.name}») indica desde el Área de clientes que ha pagado por transferencia la factura ${numero} de ${importe}.`,
             'Comprueba el ingreso en el banco y marca la factura como cobrada.',
           ],
-          alertTitle: `Transferencia avisada — factura ${numero}`,
+          alertTitle: `Transferencia notificada: factura ${numero}`,
           alertMessage: `${ws.name} indica que ha pagado ${importe} por transferencia.`,
           workspaceId: ws.id,
           type: 'portal_invoice_transfer_notified',
@@ -682,9 +682,9 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
           return portalError(reply, 409, 'sso_unavailable', 'No es posible acceder al correo con este usuario. Ponte en contacto con soporte.');
         }
         if (err instanceof MailwayError && err.status === 429) {
-          return portalError(reply, 429, 'rate_limited', 'Demasiados accesos seguidos. Espera unos minutos antes de volver a intentarlo.');
+          return portalError(reply, 429, 'rate_limited', 'Demasiados accesos en poco tiempo. Espera unos minutos antes de volver a intentarlo.');
         }
-        req.log.warn({ err: err instanceof Error ? err.message : String(err) }, 'Área de clientes: no se pudo pedir el acceso a Mailway');
+        req.log.warn({ err: err instanceof Error ? err.message : String(err) }, 'Área de clientes: no se pudo solicitar el acceso a Mailway');
         return portalError(reply, 502, 'mail_unavailable', 'No se ha podido conectar con el correo en este momento. Vuelve a intentarlo más tarde.');
       }
     });

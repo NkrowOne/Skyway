@@ -74,7 +74,7 @@ function motivoSinPresupuestoAutomatico(ws: WorkspaceRow, items: { productId: st
   if (ws.ai_suspended || (ws.dunning_stage ?? 0) > 0) return 'La cuenta tiene el servicio suspendido o avisos por impago.';
   if (workspaceOverdueCents(ws.id) > 0) return 'La cuenta tiene facturas vencidas.';
   if (countAutoUpgradeQuotes(ws.id, Date.now() - DIA_MS) >= MAX_AUTOMATICAS_24H) {
-    return `La cuenta ya tiene ${MAX_AUTOMATICAS_24H} ampliaciones presupuestadas solas en las últimas 24 horas.`;
+    return `La cuenta ya tiene ${MAX_AUTOMATICAS_24H} ampliaciones presupuestadas automáticamente en las últimas 24 horas.`;
   }
   return null;
 }
@@ -89,7 +89,7 @@ const upgradesSchema = z.object({
       }),
     )
     .min(1, 'Elige al menos un servicio.')
-    .max(20, 'Como mucho 20 servicios por petición.'),
+    .max(20, 'Como máximo 20 servicios por petición.'),
   message: z.string().trim().max(2000).optional(),
 });
 
@@ -166,7 +166,7 @@ export async function portalServiciosRoutes(app: FastifyInstance): Promise<void>
       company: ws.name,
       email: user.email,
       subject: 'Ampliación de servicios',
-      message: [body.message, `Servicios pedidos:\n${resumen}`].filter(Boolean).join('\n\n'),
+      message: [body.message, `Servicios solicitados:\n${resumen}`].filter(Boolean).join('\n\n'),
       // El motivo lo ve la administración en «Solicitudes»: por qué esta no llegó con presupuesto.
       meta: { items: encodeRequestItems(items), ...(motivo ? { autoQuoteSkipped: motivo } : {}) },
       workspaceId: ws.id,

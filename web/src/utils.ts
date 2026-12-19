@@ -383,7 +383,7 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   domain_migration_mx_changed: 'Cambio de dominio: MX del dominio nuevo cambiado en Cloudflare',
   domain_migration_service_retried: 'Cambio de dominio: despliegue de un servicio reintentado',
   domain_migration_host_mode: 'Cambio de dominio: nombre anterior servido o redirigido',
-  domain_redirects_removed: 'Redirecciones del dominio anterior quitadas',
+  domain_redirects_removed: 'Redirecciones del dominio anterior retiradas',
   service_env_replaced: 'Variables cambiadas por un cambio de dominio',
 };
 
@@ -541,7 +541,7 @@ export interface RespuestaParada {
  * aplicación, sino volver a desplegar una vez.
  */
 export const AVISO_INIT_REDESPLEGAR =
-  'Vuelve a desplegar el servicio una vez: las copias nuevas llevan un init que entrega SIGTERM a la aplicación, y Detener y Reiniciar son inmediatos.';
+  'Vuelve a desplegar el servicio una vez: las copias nuevas incluyen un init que entrega SIGTERM a la aplicación, y Detener y Reiniciar son inmediatos.';
 
 /** Aviso de Reiniciar en las listas (Monitor, Sitios): «reiniciado», o por qué ha tardado. */
 export function avisoReinicio(r: RespuestaParada | undefined): { texto: string; tono: 'ok' | 'info' } {

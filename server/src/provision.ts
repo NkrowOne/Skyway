@@ -71,7 +71,7 @@ export const provisionSchema = z
           .number()
           .positive('Debe ser mayor que cero.')
           .max(512)
-          .refine((n) => Math.abs(Math.round(n * 100) - n * 100) < 1e-6, 'Admite 2 decimales como mucho.')
+          .refine((n) => Math.abs(Math.round(n * 100) - n * 100) < 1e-6, 'Admite 2 decimales como máximo.')
           .optional(),
         memoryMb: entero(4_194_304).optional(),
         diskMb: entero(100_000_000).optional(),
@@ -597,7 +597,7 @@ export async function retryProvisionJob(jobId: string): Promise<ProvisionJobRow>
 export async function cancelProvisionJob(jobId: string): Promise<ProvisionJobRow> {
   const job = getProvisionJob(jobId);
   if (!job) throw new ProvisionError(404, 'provision_job_not_found', 'El trabajo no existe.');
-  if (job.status === 'done') throw new ProvisionError(409, 'provision_job_done', 'El trabajo ya está hecho: no se puede cancelar.');
+  if (job.status === 'done') throw new ProvisionError(409, 'provision_job_done', 'La activación ya se ha completado: no se puede cancelar.');
   if (job.status !== 'cancelled') {
     const t = Date.now();
     if (negocioRun("UPDATE provision_jobs SET status = 'cancelled', next_attempt_at = NULL, updated_at = ? WHERE id = ? AND status IN ('pending','failed')", t, job.id) === 1) {
@@ -659,7 +659,7 @@ async function notifyIfAllDone(quoteId: string): Promise<void> {
       heading: 'Tus servicios están activos',
       paragraphs: [
         q.contact_name ? `Hola, ${q.contact_name}:` : 'Hola:',
-        `Ya está activo lo que contrataste con el presupuesto ${q.number}${ws ? ` para la cuenta «${ws.name}»` : ''}.`,
+        `Los servicios que contrataste con el presupuesto ${q.number}${ws ? ` para la cuenta «${ws.name}»` : ''} ya están activos.`,
         ...(base ? ['Puedes consultar tus servicios desde el Área de clientes.'] : []),
       ],
       details: hechos.map((j) => customerLine(payloadOf(j))).slice(0, 30),

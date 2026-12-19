@@ -63,7 +63,7 @@ export async function cuentaRoutes(app: FastifyInstance): Promise<void> {
         return salto;
       } catch (err) {
         if (err instanceof CuentaError) {
-          if (err.status >= 500) req.log.warn({ code: err.code }, 'Cuenta: no se pudo pedir el acceso a Mailway');
+          if (err.status >= 500) req.log.warn({ code: err.code }, 'Cuenta: no se pudo solicitar el acceso a Mailway');
           return reply.code(err.status).send({ error: err.message, code: err.code });
         }
         throw err;

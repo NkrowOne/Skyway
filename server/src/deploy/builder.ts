@@ -414,7 +414,7 @@ export async function buildStaticImage(
     try {
       await fs.promises.rm(opts.ctxDir, { recursive: true, force: true });
     } catch (err: any) {
-      log(`⚠ No se pudo borrar el directorio de trabajo ${opts.ctxDir}: ${err?.message || err}`);
+      log(`⚠ No se pudo eliminar el directorio de trabajo ${opts.ctxDir}: ${err?.message || err}`);
     }
   }
 }
@@ -485,7 +485,7 @@ export async function buildImage(
     return { varsDelBuild: {}, builderUsado: 'static' as const };
   };
   if (esEstatica) {
-    log('Constructor fijado en los ajustes del servicio: web estática (se publica la carpeta tal cual, sin compilar).');
+    log('Constructor fijado en los ajustes del servicio: web estática (se publica la carpeta sin modificaciones ni compilación).');
     return publicarEstatica();
   }
   const aMano = elegido === 'dockerfile' || elegido === 'nixpacks';

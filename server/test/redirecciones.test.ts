@@ -440,7 +440,7 @@ describe('reservas de los nombres en uso', () => {
     // sobrevive al borrado del servicio y solo se quita desde ese proyecto.
     expect(domainClaimError(['ANTES.viejo.es'], { projectId: projB.id, serviceId: null, isAdmin: true })).toBe(
       'El dominio antes.viejo.es redirige a www.nuevo.es por un cambio de dominio del proyecto «Tienda» y no se puede asignar a este servicio. ' +
-        'Para liberarlo, quita las redirecciones desde «Cambiar de dominio» de ese proyecto cuando el cambio haya terminado.',
+        'Para liberarlo, elimina las redirecciones desde «Cambiar de dominio» de ese proyecto cuando el cambio haya terminado.',
     );
     expect(domainClaimError(['www.nuevo.es'], { projectId: projB.id, serviceId: null, isAdmin: true })).toBe(
       'El dominio www.nuevo.es lo utiliza un cambio de dominio del proyecto «Tienda» (nombre en preparación) y no se puede asignar a este servicio ' +
@@ -467,7 +467,7 @@ describe('reservas de los nombres en uso', () => {
     const auditar = vi.fn();
     await expect(borrarRegistroCreado('antes.viejo.es', auditar)).rejects.toMatchObject({
       statusCode: 409,
-      message: 'El dominio antes.viejo.es redirige a otro nombre; quita antes la redirección.',
+      message: 'El dominio antes.viejo.es redirige a otro nombre; elimina primero la redirección.',
     });
     expect(auditar).not.toHaveBeenCalled();
   });
@@ -486,7 +486,7 @@ describe('reservas de los nombres en uso', () => {
     const auditar = vi.fn();
     await expect(borrarRegistroCreado('www.prep.es', auditar)).rejects.toMatchObject({
       statusCode: 409,
-      message: 'El dominio www.prep.es se está preparando en un cambio de dominio; cancela antes el cambio.',
+      message: 'El dominio www.prep.es se está preparando en un cambio de dominio; cancela primero el cambio.',
     });
     expect(auditar).not.toHaveBeenCalled();
   });

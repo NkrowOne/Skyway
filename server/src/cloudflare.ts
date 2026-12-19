@@ -211,7 +211,7 @@ export function errorDeCloudflare(httpStatus: number, errores: CfMensaje[] = [])
     if (/location/i.test(textos)) {
       return nuevo(
         400,
-        'El token de Cloudflare está restringido a otras direcciones IP y no admite peticiones desde este servidor. Añade su IP a las restricciones del token o quítalas.',
+        'El token de Cloudflare está restringido a otras direcciones IP y no admite peticiones desde este servidor. Añade su IP a las restricciones del token o elimínalas.',
         'cloudflare_token_ip_restricted',
       );
     }

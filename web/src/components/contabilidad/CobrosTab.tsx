@@ -108,7 +108,7 @@ export function CobrosTab() {
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-line px-4 py-3">
           <div className="min-w-0">
             <h2 className="text-base font-semibold text-txt">Facturas por cobrar</h2>
-            <p className="mt-0.5 text-xs text-subtle">Ordenadas por vencimiento: lo más urgente, arriba.</p>
+            <p className="mt-0.5 text-xs text-subtle">Ordenadas por vencimiento: las más urgentes, primero.</p>
           </div>
           <Segmented<Vista>
             size="sm"
@@ -125,7 +125,7 @@ export function CobrosTab() {
         {pendientes.length === 0 ? (
           <EmptyState
             icon={<CheckCircle2 />}
-            title="No hay nada pendiente de cobro"
+            title="No hay facturas pendientes de cobro"
             description="Las facturas emitidas aparecen aquí hasta que se marcan como pagadas."
             action={
               <Link to={rutaContabilidad('facturas')} className={ENLACE_BOTON}>

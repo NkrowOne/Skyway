@@ -1201,7 +1201,7 @@ function LineDetail({
             type="button"
             onClick={onShowContext}
             className="press flex h-9 items-center gap-1.5 rounded-lg border border-acc/40 bg-acc/10 px-2.5 text-xs font-semibold text-acc-soft hover:bg-acc/15 sm:h-8"
-            title="Quitar los filtros y mostrar las líneas de alrededor"
+            title="Restablecer los filtros y mostrar las líneas de alrededor"
           >
             <LocateFixed size={13} aria-hidden /> Ver en contexto
           </button>
@@ -2296,8 +2296,8 @@ function LogViewerImpl({
                     type="button"
                     onClick={() => setFilter('')}
                     className="press -mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded text-subtle hover:text-txt"
-                    title="Borrar la búsqueda"
-                    aria-label="Borrar la búsqueda"
+                    title="Limpiar la búsqueda"
+                    aria-label="Limpiar la búsqueda"
                   >
                     <X size={13} />
                   </button>

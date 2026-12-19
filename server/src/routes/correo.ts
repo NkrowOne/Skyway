@@ -44,7 +44,7 @@ function vista() {
 /** Error de Mailway listo para responder (sin detalles internos). */
 function errorMailway(err: unknown): { status: number; error: string; code: string } {
   if (err instanceof MailwayError) return { status: 502, error: err.message, code: 'mailway_error' };
-  return { status: 502, error: 'No se ha podido hablar con Mailway.', code: 'mailway_error' };
+  return { status: 502, error: 'No se ha podido conectar con Mailway.', code: 'mailway_error' };
 }
 
 const settingsSchema = z
@@ -174,7 +174,7 @@ export async function correoRoutes(app: FastifyInstance): Promise<void> {
       kind: 'test',
       subject: `Correo de prueba · ${brandName()}`,
       heading: 'Correo de prueba',
-      paragraphs: ['Este es un correo de prueba de Skyway. Si lo lees, el envío de correo a clientes funciona.'],
+      paragraphs: ['Este es un correo de prueba de Skyway. Si lo recibes, el envío de correo a clientes funciona correctamente.'],
     });
     audit(req, 'mail_test', { type: 'email', id: to, detail: r.ok ? `enviado por ${r.transport ?? '?'}` : 'fallido' });
     if (!r.ok) return { ok: false, to, error: `No se ha podido enviar el correo de prueba: ${r.error}` };

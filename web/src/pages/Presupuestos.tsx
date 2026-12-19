@@ -112,7 +112,7 @@ export default function PresupuestosPage() {
                     setEstado('');
                   }}
                 >
-                  Quitar filtros
+                  Restablecer filtros
                 </Button>
               }
             />

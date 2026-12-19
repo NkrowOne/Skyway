@@ -11,7 +11,7 @@ import { Button, Chip, useToast } from './ui';
 function statusChip(status: PlanStatus, privileged: boolean, canApprove: boolean): { label: string; tone: Tone } {
   if (status === 'apply') return privileged && !canApprove ? { label: 'Requiere aprobación', tone: 'warn' } : { label: 'Se aplicará', tone: 'info' };
   if (status === 'done') return { label: 'Aplicada', tone: 'ok' };
-  if (status === 'manual') return { label: 'Puesta a mano', tone: 'neutral' };
+  if (status === 'manual') return { label: 'Configurada manualmente', tone: 'neutral' };
   return { label: 'Pendiente', tone: 'warn' };
 }
 
@@ -222,7 +222,7 @@ export function IntegrationsPanel({ serviceId, dirty }: { serviceId: string; dir
       if (res.result.applied.length > 0) partes.push(`Se han aplicado ${res.result.applied.length} variable(s)${res.deploymentId ? ' y se ha iniciado un despliegue' : ''}.`);
       if (res.result.pending.length > 0) partes.push(`Quedan ${res.result.pending.length} pendientes de aprobar.`);
       if (res.result.errors.length > 0) partes.push(res.result.errors.join(' '));
-      toast(partes.join(' ') || 'No había nada que aplicar.', res.result.errors.length > 0 ? 'err' : 'ok');
+      toast(partes.join(' ') || 'No había cambios que aplicar.', res.result.errors.length > 0 ? 'err' : 'ok');
     },
     onError: (err: Error) => {
       // El plan ha cambiado: se vuelve a pedir y el botón no vuelve hasta tenerlo.

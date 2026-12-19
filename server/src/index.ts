@@ -47,7 +47,7 @@ async function main(): Promise<void> {
         severity: 'critical',
         type: 'db_integrity',
         title: 'Base de datos del panel dañada',
-        message: `La comprobación de integridad de skyway.db falló al arrancar: ${integrity.slice(0, 300)}`,
+        message: `La comprobación de integridad de skyway.db falló al iniciar: ${integrity.slice(0, 300)}`,
         explanation:
           'Restaura la copia más reciente (Ajustes → Copia de seguridad del panel, o /data/backups/skyway/) deteniendo Skyway y reemplazando /data/skyway.db. Comprueba también el estado del disco.',
         dedupeKey: 'system:db-integrity',

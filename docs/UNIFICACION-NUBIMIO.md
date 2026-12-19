@@ -176,7 +176,7 @@ Cada envío queda en «Últimos envíos» y en la actividad de la cuenta del cli
   cobro).
 - **Área de clientes** (`/client-area`): los interruptores de autoservicio
   deciden si el cliente crea sus claves de IA, gestiona sus buzones y su equipo;
-  «Preparar el presupuesto solo…» decide si una ampliación pedida por el cliente
+  «Preparar el presupuesto automáticamente…» decide si una ampliación pedida por el cliente
   le llega ya como presupuesto.
 - **Red** (`/network`): registro de servidores y su estado. El reparto entre
   varios servidores está en [MULTISERVIDOR.md](MULTISERVIDOR.md).

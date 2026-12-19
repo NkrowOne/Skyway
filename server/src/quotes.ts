@@ -1373,7 +1373,7 @@ export function cancelQuote(q: QuoteRow, actor: string): QuoteRow {
 
 export function deleteQuote(q: QuoteRow): void {
   if (q.status !== 'draft' || q.version > 0) {
-    throw new QuoteError(409, 'quote_not_deletable', 'Solo se pueden borrar los borradores que nunca se han enviado. Cancela el presupuesto en su lugar.');
+    throw new QuoteError(409, 'quote_not_deletable', 'Solo se pueden eliminar los borradores que nunca se han enviado. Cancela el presupuesto en su lugar.');
   }
   transaction(() => {
     negocioRun("DELETE FROM quotes WHERE id = ? AND status = 'draft' AND version = 0", q.id);
@@ -1780,7 +1780,7 @@ async function afterAccept(q: QuoteRow, warnings: string[], emissionWarning: str
           { label: 'Concepto', value: pago.concept },
         );
       } else {
-        parrafos.push(`${marca} te escribirá con los datos de pago.`);
+        parrafos.push(`${marca} te enviará los datos de pago.`);
       }
       // «Al cobrar»: el cliente sabe qué falta para que empiece su servicio.
       if (awaitsPayment(q)) parrafos.push('Activaremos tus servicios en cuanto recibamos el pago.');
@@ -1807,8 +1807,8 @@ async function afterAccept(q: QuoteRow, warnings: string[], emissionWarning: str
   }
   // Al administrador: alerta y correo.
   const avisos = [...warnings];
-  if (emissionWarning) avisos.push(`La factura se ha quedado en borrador: ${emissionWarning}`);
-  if (pago && !pago.iban && pago.amountCents > 0) avisos.push('El perfil fiscal no tiene IBAN: escribe al cliente con los datos de pago.');
+  if (emissionWarning) avisos.push(`La factura ha quedado en borrador: ${emissionWarning}`);
+  if (pago && !pago.iban && pago.amountCents > 0) avisos.push('El perfil fiscal no tiene IBAN: envía al cliente los datos de pago.');
   if (awaitsPayment(q)) avisos.push('Los servicios y las cuotas empezarán cuando registres el cobro.');
   const acc = acceptanceOf(q);
   await notifyAdmin({
@@ -1880,10 +1880,10 @@ export function commentQuote(q: QuoteRow, message: string, actor: QuoteActor): Q
   const r = getQuote(q.id)!;
   const c = sentContent(r);
   void notifyAdmin({
-    subject: `Cambios pedidos en el presupuesto ${r.number}`,
-    heading: `Cambios pedidos en el presupuesto ${r.number}`,
-    paragraphs: [`${c.customerName} ha pedido cambios en el presupuesto «${c.title}»:`, texto],
-    alertTitle: `Cambios pedidos en el presupuesto ${r.number}`,
+    subject: `Cambios solicitados en el presupuesto ${r.number}`,
+    heading: `Cambios solicitados en el presupuesto ${r.number}`,
+    paragraphs: [`${c.customerName} ha solicitado cambios en el presupuesto «${c.title}»:`, texto],
+    alertTitle: `Cambios solicitados en el presupuesto ${r.number}`,
     alertMessage: `${c.customerName}: ${texto.slice(0, 300)}`,
     workspaceId: r.workspace_id,
     type: 'quote_changes_requested',
@@ -1896,7 +1896,7 @@ export function commentQuote(q: QuoteRow, message: string, actor: QuoteActor): Q
 export function notifyQuoteTransfer(q: QuoteRow, actor: QuoteActor): { transferNotifiedAt: number } {
   const actual = getQuote(q.id);
   if (!actual) throw new QuoteError(404, 'quote_not_found', 'El presupuesto no existe.');
-  if (actual.status !== 'accepted') throw new QuoteError(409, 'quote_not_open', 'Solo se puede avisar del pago de un presupuesto aceptado.');
+  if (actual.status !== 'accepted') throw new QuoteError(409, 'quote_not_open', 'Solo se puede notificar el pago de un presupuesto aceptado.');
   if (actual.transfer_notified_at) return { transferNotifiedAt: actual.transfer_notified_at };
   const t = Date.now();
   if (negocioRun('UPDATE quotes SET transfer_notified_at = ?, updated_at = ? WHERE id = ? AND transfer_notified_at IS NULL', t, t, actual.id) !== 1) {
@@ -1905,13 +1905,13 @@ export function notifyQuoteTransfer(q: QuoteRow, actor: QuoteActor): { transferN
   addEvent(actual.id, 'transfer_notified', actorLabel(actor), null, null);
   const pago = paymentInstructions(getQuote(q.id)!);
   void notifyAdmin({
-    subject: `Transferencia avisada · presupuesto ${actual.number}`,
-    heading: 'El cliente avisa de que ha hecho la transferencia',
+    subject: `Transferencia notificada · presupuesto ${actual.number}`,
+    heading: 'El cliente indica que ha realizado la transferencia',
     paragraphs: [
-      `${actual.customer_name} indica que ha hecho la transferencia del presupuesto ${actual.number}${pago ? ` (${fmtEur(pago.amountCents, pago.currency)}, concepto ${pago.concept})` : ''}.`,
+      `${actual.customer_name} indica que ha realizado la transferencia del presupuesto ${actual.number}${pago ? ` (${fmtEur(pago.amountCents, pago.currency)}, concepto ${pago.concept})` : ''}.`,
       'Comprueba el cobro y regístralo en el presupuesto.',
     ],
-    alertTitle: `Transferencia avisada: ${actual.number}`,
+    alertTitle: `Transferencia notificada: ${actual.number}`,
     alertMessage: `${actual.customer_name}${pago ? ` · ${fmtEur(pago.amountCents, pago.currency)}` : ''}`,
     workspaceId: actual.workspace_id,
     type: 'quote_transfer_notified',
@@ -1952,13 +1952,13 @@ export function createBalanceInvoice(q: QuoteRow, actor: string): { quote: Quote
       return;
     }
     const c = acceptedContent(actual);
-    if (c.depositPct >= 100) throw new QuoteError(409, 'quote_no_balance', 'El pago único se factura entero al aceptar: no hay resto que facturar.');
+    if (c.depositPct >= 100) throw new QuoteError(409, 'quote_no_balance', 'El pago único se factura íntegramente al aceptar: no hay resto que facturar.');
     const onceLines = onceInvoiceLines(c.lines, c.discountPct);
     if (onceLines.length === 0) throw new QuoteError(409, 'quote_no_balance', 'El presupuesto no tiene pago único.');
     const deposito = actual.deposit_invoice_id ? getInvoice(actual.deposit_invoice_id) : undefined;
     const depositoVivo = deposito && deposito.status !== 'void' ? deposito : undefined;
     if (c.depositPct > 0 && !depositoVivo) {
-      throw new QuoteError(409, 'quote_deposit_missing', 'No hay factura de anticipo en Skyway. Crea la factura del resto a mano o factura el anticipo primero.');
+      throw new QuoteError(409, 'quote_deposit_missing', 'No hay factura de anticipo en Skyway. Crea manualmente la factura del resto o factura primero el anticipo.');
     }
     const restar: LineDraft[] = depositoVivo
       ? (safeParse<InvoiceLine[]>(depositoVivo.lines, [])).map((l) => ({
@@ -2126,7 +2126,7 @@ async function paymentRemindersTick(now: number): Promise<void> {
           c.contactName ? `Hola, ${c.contactName}:` : 'Hola:',
           `El presupuesto ${q.number} («${c.title}») está aceptado y falta el pago de ${fmtEur(pago.amountCents, pago.currency)}.`,
           ...(awaitsPayment(q) ? ['Activaremos tus servicios en cuanto lo recibamos.'] : []),
-          `Si ya has hecho la transferencia, no tienes que hacer nada más${url ? ': puedes avisarnos desde el enlace' : ''}.`,
+          `Si ya has realizado la transferencia, no es necesario que hagas nada más${url ? '; también puedes notificárnoslo desde el enlace' : ''}.`,
         ],
         details: [
           { label: 'Importe', value: fmtEur(pago.amountCents, pago.currency) },

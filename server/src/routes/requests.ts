@@ -79,7 +79,7 @@ export async function requestRoutes(app: FastifyInstance): Promise<void> {
         terms: settings.defaultTerms,
         notesInternal: [
           `Solicitud del ${new Date(r.createdAt).toISOString().slice(0, 10)}:\n${r.message}`,
-          omitidos.length ? `Productos pedidos que ya no se ofrecen: ${omitidos.join(', ')}.` : '',
+          omitidos.length ? `Productos solicitados que ya no se ofrecen: ${omitidos.join(', ')}.` : '',
         ]
           .filter(Boolean)
           .join('\n\n')

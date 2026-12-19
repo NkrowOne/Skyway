@@ -348,7 +348,7 @@ export async function pararConGracia(
             'parada en Ajustes del servicio solo si necesita más tiempo para cerrar.'
         : sinInit
           ? `${aviso} Esta copia se creó sin init y la aplicación, como proceso principal del contenedor, no recibe la ` +
-              'señal. Las copias que crea un despliegue llevan un init que se la entrega: tras volver a desplegar, la parada ' +
+              'señal. Las copias que crea un despliegue incluyen un init que se la entrega: tras volver a desplegar, la parada ' +
               'es inmediata.'
           : `${aviso} Si la aplicación es el proceso principal del contenedor, tiene que atender SIGTERM (cerrar y salir): ` +
               'sin un manejador, el sistema descarta la señal. Si el comando de arranque es una sola orden, empiézalo con ' +

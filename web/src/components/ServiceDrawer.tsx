@@ -689,7 +689,7 @@ export default function ServiceDrawer({
         onConfirm={() => action.mutate('restart')}
         loading={action.isPending}
         title={`Reiniciar «${service.name}»`}
-        message="El servicio dejará de responder durante unos segundos mientras vuelve a arrancar."
+        message="El servicio dejará de responder durante unos segundos mientras se reinicia."
         confirmLabel="Reiniciar"
         confirmVariant="primary"
       />
@@ -765,7 +765,7 @@ function avisoParadaForzada(contenedores: string[], slug: string, replicas: numb
         : `Las réplicas ${listaNumeros(indices)} no terminaron`;
   const parada = una ? 'se detuvo' : 'se detuvieron';
   return (
-    `${sujeto} con SIGTERM a tiempo y ${parada} con SIGKILL${reinicio ? ' antes de volver a arrancar' : ''}. ` +
+    `${sujeto} con SIGTERM a tiempo y ${parada} con SIGKILL${reinicio ? ' antes de reiniciarse' : ''}. ` +
     (sinInit
       ? AVISO_INIT_REDESPLEGAR
       : 'Comprueba que el proceso atiende SIGTERM; si ya lo hace y necesita más tiempo para cerrar, aumenta la gracia de parada en Ajustes.')

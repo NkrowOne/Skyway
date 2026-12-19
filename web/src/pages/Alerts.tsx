@@ -43,7 +43,7 @@ const ETIQUETA_NEGOCIO: Record<string, string> = {
   negocio: 'Aviso de negocio',
   quote_accepted: 'Presupuesto aceptado',
   quote_rejected: 'Presupuesto rechazado',
-  quote_changes_requested: 'Cambios pedidos en un presupuesto',
+  quote_changes_requested: 'Cambios solicitados en un presupuesto',
   quote_transfer_notified: 'Transferencia avisada',
   quote_provision_failed: 'Activación fallida',
   request_new: 'Solicitud nueva',
@@ -252,7 +252,7 @@ export default function AlertsPage() {
     mutationFn: (serviceId: string) => api.post(`/services/${serviceId}/deploy`, {}),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['alerts'] });
-      toast('Despliegue iniciado. La alerta se cerrará sola si termina correctamente.', 'ok');
+      toast('Despliegue iniciado. La alerta se cerrará automáticamente si termina correctamente.', 'ok');
     },
     onError: (err: Error) => toast(err.message, 'err'),
   });
@@ -262,7 +262,7 @@ export default function AlertsPage() {
     mutationFn: (deploymentId: string) => api.post(`/deployments/${deploymentId}/rollback`, {}),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['alerts'] });
-      toast('Vuelta a la versión iniciada. La alerta se cerrará sola si termina correctamente.', 'ok');
+      toast('Vuelta a la versión iniciada. La alerta se cerrará automáticamente si termina correctamente.', 'ok');
     },
     onError: (err: Error) => toast(err.message, 'err'),
   });

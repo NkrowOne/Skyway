@@ -354,11 +354,11 @@ export function textoWebhook(w: WebhookEnRiesgo, pasada = false): string {
       ? `«${w.serviceName}» usa ${enumerar(concretos)} y puede recibir sus webhooks en ${hosts}.`
       : `«${w.serviceName}» puede recibir webhooks en ${hosts}.`;
   const estrictos = w.proveedores.filter((p) => p === 'telegram' || p === 'stripe').map((p) => NOMBRE_PROVEEDOR[p]);
-  const efecto = pasada ? 'ya no le llega' : 'dejará de recibir al pasar';
+  const efecto = pasada ? 'el servicio ya no lo recibe' : 'el servicio dejará de recibirlo al pasar';
   const riesgo =
     estrictos.length > 0
       ? `${enumerar(estrictos)} no ${estrictos.length === 1 ? 'sigue' : 'siguen'} redirecciones: si el webhook se registró con la URL anterior, ${efecto}.`
-      : `Si el webhook se registró con la URL anterior, ${pasada ? 'puede que ya no le llegue' : 'puede dejar de recibir al pasar'}.`;
+      : `Si el webhook se registró con la URL anterior, ${pasada ? 'es posible que el servicio ya no lo reciba' : 'el servicio puede dejar de recibirlo al pasar'}.`;
   const salida = pasada
     ? 'Vuelve a registrarlo con la URL nueva, o sirve también el nombre anterior.'
     : 'Vuelve a registrarlo con la URL nueva después de pasar, o sirve también el nombre anterior.';

@@ -410,7 +410,7 @@ function recogerVentas(ahora: number): { items: Borrador[]; lleno: boolean } {
       tipo: ampliacion ? 'ampliacion' : 'solicitud_nueva',
       grupo: 'ventas',
       gravedad: horas >= HORAS_SOLICITUD_URGENTE ? 'urgente' : 'atencion',
-      titulo: `${ampliacion ? 'Ampliación pedida' : 'Solicitud sin contestar'}: ${recorta(quien, 80)}`,
+      titulo: `${ampliacion ? 'Ampliación solicitada' : 'Solicitud sin contestar'}: ${recorta(quien, 80)}`,
       detalle: `${recorta(r.subject, 120) || 'Sin asunto'}. Recibida ${hace(r.created_at, ahora)}.`,
       cuenta: cuentaDe(r.workspace_id, r.ws_name),
       enlace: `/requests?id=${r.id}`,
@@ -454,8 +454,8 @@ function recogerVentas(ahora: number): { items: Borrador[]; lleno: boolean } {
         tipo: 'presupuesto_cambios',
         grupo: 'ventas',
         gravedad: 'atencion',
-        titulo: `Cambios pedidos: ${quien}`,
-        detalle: `El cliente pidió cambios ${hace(q.updated_at, ahora)}. Revisa el presupuesto y vuelve a enviarlo.`,
+        titulo: `Cambios solicitados: ${quien}`,
+        detalle: `El cliente solicitó cambios ${hace(q.updated_at, ahora)}. Revisa el presupuesto y vuelve a enviarlo.`,
         accion: 'Abrir el presupuesto',
         desde: q.updated_at,
       });
@@ -599,11 +599,11 @@ function recogerFacturacion(ahora: number, facturasYaVistas: Set<string>): { ite
     if (debe > 0) {
       detalle = cancelada
         ? `Debe ${importe(debe, s!.moneda)}. Las claves y las suscripciones se han dado de baja: reclama el pago o anula las facturas.`
-        : `Debe ${importe(debe, s!.moneda)}. La cuenta se reactiva sola cuando se registre el pago.`;
+        : `Debe ${importe(debe, s!.moneda)}. La cuenta se reactivará automáticamente cuando se registre el pago.`;
     } else {
       // Pagar no devuelve lo que la cancelación dio de baja: hay que darlo de alta otra vez.
       detalle = cancelada
-        ? 'Ya no tiene saldo vencido, pero lo que la cancelación dio de baja no vuelve solo: revisa la cuenta y da de alta lo que proceda.'
+        ? 'Ya no tiene saldo vencido, pero lo que se dio de baja con la cancelación no se reactiva automáticamente: revisa la cuenta y da de alta lo que proceda.'
         : 'Ya no tiene saldo vencido: revisa que el servicio se haya reactivado.';
     }
     items.push({
@@ -678,7 +678,7 @@ function recogerFacturacion(ahora: number, facturasYaVistas: Set<string>): { ite
       grupo: 'facturacion',
       gravedad: 'atencion',
       titulo: `El ciclo no se ha podido facturar: ${e.ws_name}`,
-      detalle: `${recorta(motivo, 200) || 'Revisa los datos de facturación de la cuenta.'} Se reintenta solo cada 10 minutos.`,
+      detalle: `${recorta(motivo, 200) || 'Revisa los datos de facturación de la cuenta.'} Se reintenta automáticamente cada 10 minutos.`,
       cuenta: { id: e.target_id, nombre: e.ws_name },
       enlace: `/workspaces/${e.target_id}?tab=facturacion`,
       accion: 'Abrir la cuenta',
@@ -712,7 +712,7 @@ function recogerCorreo(ahora: number): Borrador[] {
       tipo: 'correo_fallido',
       grupo: 'correo',
       gravedad: parado ? 'urgente' : 'atencion',
-      titulo: parado ? 'El correo no está saliendo' : `${plural(resumen.n, 'correo sin entregar', 'correos sin entregar')}`,
+      titulo: parado ? 'El correo no se está enviando' : `${plural(resumen.n, 'correo sin entregar', 'correos sin entregar')}`,
       detalle:
         `${plural(resumen.n, 'envío fallido', 'envíos fallidos')} en los últimos ${DIAS_CORREO_FALLIDO} días. ` +
         (ultimoFallo ? `El último, «${recorta(ultimoFallo.subject, 80)}» para ${recorta(ultimoFallo.to_addr, 80)}${ultimoFallo.error ? `: ${recorta(ultimoFallo.error, 140)}` : '.'}` : ''),
@@ -774,7 +774,7 @@ function recogerIa(): { items: Borrador[]; lleno: boolean } {
       gravedad: agotado ? 'urgente' : 'atencion',
       titulo: agotado ? `Tope de IA alcanzado: ${c.name}` : `IA al ${pct} % del tope: ${c.name}`,
       detalle: agotado
-        ? `Ha consumido ${importe(gastado, moneda)} de ${importe(tope, moneda)} este ciclo. Sus peticiones se rechazan hasta que suba el tope o empiece el ciclo siguiente.`
+        ? `Ha consumido ${importe(gastado, moneda)} de ${importe(tope, moneda)} este ciclo. Sus peticiones se rechazan hasta que se amplíe el tope o empiece el ciclo siguiente.`
         : `Ha consumido ${importe(gastado, moneda)} de ${importe(tope, moneda)} este ciclo. Al llegar al tope sus peticiones se rechazan.`,
       cuenta: { id: c.id, nombre: c.name },
       enlace: `/workspaces/${c.id}?tab=facturacion`,
@@ -792,10 +792,10 @@ function recogerIa(): { items: Borrador[]; lleno: boolean } {
       grupo: 'ia',
       gravedad: 'info',
       titulo: `${plural(sinTope.length, 'cuenta con IA sin tope de gasto', 'cuentas con IA sin tope de gasto')}`,
-      detalle: `${lista(sinTope.map((c) => c.name))}. Sin tope, un error del cliente o una clave filtrada pueden disparar el consumo del mes.`,
+      detalle: `${lista(sinTope.map((c) => c.name))}. Sin tope, un error del cliente o una clave filtrada pueden generar un consumo excesivo en el mes.`,
       cuenta: sinTope.length === 1 ? { id: sinTope[0].id, nombre: sinTope[0].name } : null,
       enlace: sinTope.length === 1 ? `/workspaces/${sinTope[0].id}?tab=facturacion` : '/accounting?tab=ia#proveedores',
-      accion: sinTope.length === 1 ? 'Poner un tope' : 'Poner un tope por defecto',
+      accion: sinTope.length === 1 ? 'Establecer un tope' : 'Establecer un tope por defecto',
       desde: null,
       omitible: true,
     });
@@ -881,7 +881,7 @@ async function recogerPlataforma(ahora: number): Promise<{ items: Borrador[]; ll
         grupo: 'plataforma',
         gravedad: 'urgente',
         titulo: `${s.kind === 'mailway' ? 'Mailway no responde' : 'Servidor sin respuesta'}: ${s.name}`,
-        detalle: `${recorta(s.last_error, 160) || 'No contesta a la comprobación.'}${s.last_ok_at ? ` Respondió por última vez ${hace(s.last_ok_at, ahora)}.` : ''}`,
+        detalle: `${recorta(s.last_error, 160) || 'No responde a la comprobación.'}${s.last_ok_at ? ` Respondió por última vez ${hace(s.last_ok_at, ahora)}.` : ''}`,
         cuenta: null,
         enlace: '/network',
         accion: 'Abrir los servidores',
@@ -923,7 +923,7 @@ async function recogerPlataforma(ahora: number): Promise<{ items: Borrador[]; ll
       grupo: 'plataforma',
       gravedad: 'urgente',
       titulo: 'No se pueden emitir certificados',
-      detalle: "Let's Encrypt rechaza el correo con el que arrancó Traefik: los dominios nuevos se quedan sin HTTPS hasta que se corrija.",
+      detalle: "Let's Encrypt rechaza el correo con el que se inició Traefik: los dominios nuevos no tendrán HTTPS hasta que se corrija.",
       cuenta: null,
       enlace: '/settings',
       accion: 'Abrir los ajustes',
@@ -1048,7 +1048,7 @@ function recogerDominios(ahora: number): { items: Borrador[]; lleno: boolean } {
         tipo: 'dominio_certificado',
         gravedad: dias <= DIAS_URGENTE_CERTIFICADO ? 'urgente' : 'atencion',
         titulo: `El certificado de ${f.host} ${cuando}`,
-        detalle: `Debería haberse renovado solo y no lo ha hecho. Comprueba que el dominio sigue apuntando a este servidor y que Let's Encrypt puede llegar a él. ${donde}`,
+        detalle: `No se ha renovado automáticamente. Comprueba que el dominio sigue apuntando a este servidor y que Let's Encrypt puede acceder a él. ${donde}`,
         desde: null,
       });
       continue;
@@ -1062,7 +1062,7 @@ function recogerDominios(ahora: number): { items: Borrador[]; lleno: boolean } {
         gravedad: f.cert_ok_at ? 'urgente' : 'atencion',
         titulo: `${f.host} no tiene un certificado válido`,
         detalle: `${recorta(f.cert_detail, 200) || 'Traefik no sirve un certificado válido para este nombre.'} ${
-          f.cert_ok_at ? `Era válido ${hace(f.cert_ok_at, ahora)}.` : 'Quien entra ve un aviso de seguridad del navegador.'
+          f.cert_ok_at ? `Era válido ${hace(f.cert_ok_at, ahora)}.` : 'Los visitantes ven un aviso de seguridad del navegador.'
         } ${donde}`,
         desde: f.cert_ok_at,
       });
@@ -1092,29 +1092,29 @@ function recogerPuestaEnMarcha(): Borrador[] {
     paso('fiscal', 'configuracion', 'Completar los datos fiscales', 'Sin nombre, NIF y domicilio no se pueden emitir facturas.', '/accounting?tab=ajustes#empresa', 'Completar los datos', false);
   }
   if (!perfil.iban.trim()) {
-    paso('iban', 'configuracion', 'Añadir el IBAN', 'Los presupuestos y las facturas no pueden decir al cliente dónde hacer la transferencia.', '/accounting?tab=ajustes#banco', 'Añadir el IBAN');
+    paso('iban', 'configuracion', 'Añadir el IBAN', 'Los presupuestos y las facturas no pueden indicar al cliente la cuenta para la transferencia.', '/accounting?tab=ajustes#banco', 'Añadir el IBAN');
   }
 
   const correoListo = mailReady();
   if (!correoListo) {
-    paso('correo', 'configuracion', 'Configurar el correo saliente', 'Sin correo no salen los presupuestos, los accesos de los clientes ni los avisos.', '/settings#correo', 'Abrir el correo saliente', false);
+    paso('correo', 'configuracion', 'Configurar el correo saliente', 'Sin correo saliente no se envían los presupuestos, los accesos de los clientes ni los avisos.', '/settings#correo', 'Abrir el correo saliente', false);
   } else if (getMailTransport() === 'mailway' && !(getFallbackSmtp() && smtpConfigured())) {
-    paso('correo_respaldo', 'configuracion', 'Añadir un SMTP de respaldo', 'Todo el correo sale por Mailway: si deja de responder, no hay por dónde enviar.', '/settings#correo', 'Abrir el correo saliente');
+    paso('correo_respaldo', 'configuracion', 'Añadir un SMTP de respaldo', 'Todo el correo se envía por Mailway: si deja de responder, no hay una vía de envío alternativa.', '/settings#correo', 'Abrir el correo saliente');
   }
   if (!adminNotifyEmail()) {
-    paso('aviso_correo', 'configuracion', 'Indicar dónde recibir los avisos', 'No hay un correo del propietario: los avisos y el resumen diario solo se ven en el panel.', '/accounting?tab=ajustes#empresa', 'Añadir el correo');
+    paso('aviso_correo', 'configuracion', 'Indicar dónde recibir los avisos', 'No hay un correo del propietario: los avisos y el resumen diario solo se muestran en el panel.', '/accounting?tab=ajustes#empresa', 'Añadir el correo');
   }
 
   const portal = getPortalSettings();
   if (!skywayPublicUrl()) {
-    paso('panel_url', 'configuracion', 'Indicar la dirección pública del panel', 'Los correos de aviso no pueden enlazar al panel y los clientes no pueden saltar a él desde su área.', '/client-area#portal', 'Abrir el Área de clientes');
+    paso('panel_url', 'configuracion', 'Indicar la dirección pública del panel', 'Los correos de aviso no pueden enlazar al panel y los clientes no pueden acceder a él desde su área.', '/client-area#portal', 'Abrir el Área de clientes');
   }
   if (!portal.publicUrl) {
-    paso('portal_url', 'configuracion', 'Indicar la dirección del Área de clientes', 'Sin ella los correos al cliente no llevan el enlace a su presupuesto ni a su área.', '/client-area#portal', 'Abrir el Área de clientes');
+    paso('portal_url', 'configuracion', 'Indicar la dirección del Área de clientes', 'Sin ella, los correos al cliente no incluyen el enlace a su presupuesto ni a su área.', '/client-area#portal', 'Abrir el Área de clientes');
   }
   const claves = negocioGet<{ n: number }>('SELECT COUNT(*) AS n FROM portal_keys WHERE revoked_at IS NULL')?.n ?? 0;
   if (claves === 0) {
-    paso('portal_clave', 'configuracion', 'Crear la clave del Área de clientes', 'La web necesita una clave para enseñar a cada cliente sus presupuestos, facturas y servicios.', '/client-area#claves', 'Crear la clave');
+    paso('portal_clave', 'configuracion', 'Crear la clave del Área de clientes', 'La web necesita una clave para mostrar a cada cliente sus presupuestos, facturas y servicios.', '/client-area#claves', 'Crear la clave');
   }
 
   // El catálogo, de una vez: si hay productos, cuáles deberían activar algo y si se vende IA.
@@ -1122,7 +1122,7 @@ function recogerPuestaEnMarcha(): Borrador[] {
     'SELECT name, category, billing_model, provision FROM catalog_products WHERE active = 1 AND archived = 0 ORDER BY name ASC LIMIT 500',
   );
   if (productos.length === 0) {
-    paso('catalogo', 'configuracion', 'Crear los productos del catálogo', 'Con el catálogo, los presupuestos se montan eligiendo productos y cada uno activa lo suyo al contratarse.', '/catalog', 'Abrir el catálogo');
+    paso('catalogo', 'configuracion', 'Crear los productos del catálogo', 'Con el catálogo, los presupuestos se elaboran a partir de productos y cada uno activa sus servicios al contratarse.', '/catalog', 'Abrir el catálogo');
   } else {
     const sinActivar = productos.filter(
       (p) => p.billing_model === 'subscription' && (p.category === 'hosting' || p.category === 'ia') && parseProvision(safeParse<unknown>(p.provision, null)).kind === 'none',
@@ -1132,7 +1132,7 @@ function recogerPuestaEnMarcha(): Borrador[] {
         'catalogo_activacion',
         'automatizacion',
         `${plural(sinActivar.length, 'producto no activa nada', 'productos no activan nada')} al contratarse`,
-        `${lista(sinActivar.map((p) => p.name))}. Rellena «Al contratarlo» para que el plan, los recursos o la IA se activen solos al aceptarse el presupuesto.`,
+        `${lista(sinActivar.map((p) => p.name))}. Rellena «Al contratarlo» para que el plan, los recursos o la IA se activen automáticamente al aceptarse el presupuesto.`,
         '/catalog',
         'Abrir el catálogo',
       );
@@ -1143,31 +1143,31 @@ function recogerPuestaEnMarcha(): Borrador[] {
     paso('ia_claves', 'configuracion', 'Añadir la clave del proveedor de IA', 'Se vende IA, pero no hay clave de ningún proveedor: todas las peticiones de los clientes se rechazan.', '/accounting?tab=ia#gateway', 'Añadir la clave', false);
   }
   if (!mailwayConfigured()) {
-    paso('mailway', 'configuracion', 'Conectar Mailway', 'Sin Mailway los buzones y los planes de correo de un presupuesto no se pueden activar solos.', '/settings#mailway', 'Conectar Mailway');
+    paso('mailway', 'configuracion', 'Conectar Mailway', 'Sin Mailway, los buzones y los planes de correo de un presupuesto no se pueden activar automáticamente.', '/settings#mailway', 'Conectar Mailway');
   }
   if (channelsConfigured().length === 0) {
-    paso('canales', 'configuracion', 'Conectar un canal de alertas', 'Con Discord, Telegram o un webhook, una caída o una copia fallida llegan al momento, sin esperar a abrir el panel.', '/settings', 'Abrir los ajustes');
+    paso('canales', 'configuracion', 'Conectar un canal de alertas', 'Con Discord, Telegram o un webhook, una caída o una copia fallida se notifican al momento, sin necesidad de abrir el panel.', '/settings', 'Abrir los ajustes');
   }
 
   // Lo que hoy se hace a mano y puede ir solo.
   const auto = getBillingAutomation();
   if (!auto.autoIssue) {
-    paso('auto_emitir', 'automatizacion', 'Emitir solas las facturas del ciclo', 'Cada mes se genera el borrador y espera a que lo emitas a mano. Con la emisión automática sale numerado el día de facturación.', '/accounting?tab=ajustes#automatizacion', 'Abrir la facturación automática');
+    paso('auto_emitir', 'automatizacion', 'Emitir automáticamente las facturas del ciclo', 'Cada mes se genera el borrador, que queda pendiente de emisión manual. Con la emisión automática, la factura se emite numerada el día de facturación.', '/accounting?tab=ajustes#automatizacion', 'Abrir la facturación automática');
   } else if (!auto.emailOnIssue && correoListo) {
-    paso('auto_enviar_factura', 'automatizacion', 'Enviar la factura al emitirla', 'Las facturas se emiten solas, pero el cliente no las recibe por correo.', '/accounting?tab=ajustes#automatizacion', 'Abrir la facturación automática');
+    paso('auto_enviar_factura', 'automatizacion', 'Enviar la factura al emitirla', 'Las facturas se emiten automáticamente, pero el cliente no las recibe por correo.', '/accounting?tab=ajustes#automatizacion', 'Abrir la facturación automática');
   }
   if (!auto.emailOnOverdue && correoListo) {
-    paso('auto_aviso_impago', 'automatizacion', 'Avisar al cliente por correo si no paga', 'Cuando una factura vence, solo te enteras tú. Con el aviso, el cliente recibe un correo al vencer, al suspenderse el servicio y al cancelarse.', '/accounting?tab=ajustes#impago', 'Abrir vencimiento e impago');
+    paso('auto_aviso_impago', 'automatizacion', 'Avisar al cliente por correo si no paga', 'Cuando una factura vence, solo se te notifica a ti. Con el aviso, el cliente recibe un correo al vencer, al suspenderse el servicio y al cancelarse.', '/accounting?tab=ajustes#impago', 'Abrir vencimiento e impago');
   }
   const presupuestos = getQuoteSettings();
   if (presupuestos.onAccept === 'draft') {
-    paso('auto_factura_presupuesto', 'automatizacion', 'Emitir la factura al aceptarse un presupuesto', 'Hoy se queda en borrador. Emitida al aceptar, el cliente recibe su factura con los datos de pago sin que hagas nada.', '/client-area', 'Abrir los ajustes de presupuestos');
+    paso('auto_factura_presupuesto', 'automatizacion', 'Emitir la factura al aceptarse un presupuesto', 'Actualmente queda en borrador. Si se emite al aceptarse, el cliente recibe su factura con los datos de pago sin intervención manual.', '/client-area', 'Abrir los ajustes de presupuestos');
   }
   if (!presupuestos.autoQuoteUpgrades) {
-    paso('auto_ampliaciones', 'automatizacion', 'Presupuestar solas las ampliaciones', 'Cuando un cliente pide más desde su área, la petición espera en Solicitudes. Se puede preparar y enviar el presupuesto sin intervención.', '/client-area', 'Abrir los ajustes de presupuestos');
+    paso('auto_ampliaciones', 'automatizacion', 'Presupuestar automáticamente las ampliaciones', 'Cuando un cliente solicita una ampliación desde su área, la petición espera en Solicitudes. Se puede preparar y enviar el presupuesto sin intervención.', '/client-area', 'Abrir los ajustes de presupuestos');
   }
   if (portal.publicUrl && !portal.selfService.ai && !portal.selfService.mail && !portal.selfService.team) {
-    paso('autoservicio', 'automatizacion', 'Activar el autoservicio del Área de clientes', 'Los clientes no pueden gestionar por su cuenta sus buzones, sus claves de IA ni su equipo: cada cambio pasa por ti.', '/client-area#autoservicio', 'Abrir el autoservicio');
+    paso('autoservicio', 'automatizacion', 'Activar el autoservicio del Área de clientes', 'Los clientes no pueden gestionar por su cuenta sus buzones, sus claves de IA ni su equipo: cada cambio requiere tu intervención.', '/client-area#autoservicio', 'Abrir el autoservicio');
   }
   // Primero lo imprescindible, después lo que falta por configurar y al final lo
   // que solo ahorra trabajo: quien abre la lista empieza por lo que más pesa.

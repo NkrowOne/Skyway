@@ -253,7 +253,7 @@ export async function getInstallation(installationId: number): Promise<GithubIns
   // Sin id válido no hay nada que guardar: antes acababa una fila con
   // installation_id = NaN en la BD y una conexión que nunca podría clonar.
   if (!Number.isInteger(info.installationId) || info.installationId !== installationId) {
-    throw new GithubError('GitHub devolvió una instalación que no se corresponde con la pedida.');
+    throw new GithubError('GitHub devolvió una instalación que no se corresponde con la solicitada.');
   }
   return info;
 }

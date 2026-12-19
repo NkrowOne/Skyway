@@ -37,7 +37,7 @@ const localPartSchema = z
   .min(1, 'Indica lo que va antes de la @.')
   .max(64, 'El nombre no puede superar los 64 caracteres.')
   .regex(/^[a-z0-9]([a-z0-9._-]{0,62}[a-z0-9])?$/, 'Usa solo letras minúsculas, números, puntos, guiones y guiones bajos.')
-  .refine((v) => !v.includes('..'), 'El nombre no puede llevar dos puntos seguidos.');
+  .refine((v) => !v.includes('..'), 'El nombre no puede contener dos puntos seguidos.');
 const idSchema = z.string().trim().min(1).max(80);
 
 const mailboxSchema = z

@@ -157,7 +157,7 @@ const RULES: RuntimeRule[] = [
     cause:
       'La base de datos existe y responde, pero el esquema no es el que espera el código: las migraciones no se han ejecutado, la conexión apunta a otra base de datos o la URL contiene un nombre de base de datos distinto del creado.',
     fix:
-      'Ejecuta las migraciones al arrancar (por ejemplo `npx prisma migrate deploy && npm start` o `python manage.py migrate && gunicorn …` en el Comando de arranque) o ejecútalas una vez desde la pestaña «Consultas». Comprueba también el nombre de la base de datos en la URL.',
+      'Ejecuta las migraciones al iniciar (por ejemplo `npx prisma migrate deploy && npm start` o `python manage.py migrate && gunicorn …` en el Comando de arranque) o ejecútalas una vez desde la pestaña «Consultas». Comprueba también el nombre de la base de datos en la URL.',
   },
   {
     id: 'port-in-use',

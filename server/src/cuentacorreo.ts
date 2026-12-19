@@ -108,8 +108,8 @@ export function traducirErrorMailway(err: unknown, noEncontrado: () => CuentaCor
         409,
         'mail_domain_not_ready',
         code === 'domain_migrating'
-          ? 'El dominio está en un cambio de dominio y no admite cambios ahora.'
-          : 'Falta comprobar que el dominio es tuyo antes de crear buzones o alias.',
+          ? 'El dominio está en un cambio de dominio y no admite cambios en este momento.'
+          : 'Es necesario verificar la propiedad del dominio antes de crear buzones o alias.',
       );
     case 'reserved_address':
       return new CuentaCorreoError(409, 'mail_reserved', 'Esa dirección está reservada. Elige otro nombre.');

@@ -342,7 +342,7 @@ export class ErrorCambio extends Error {
 }
 
 const ERROR_ESTADO = 'Esta acción no está disponible en el estado actual del cambio de dominio.';
-const PLAN_CAMBIADO = 'Algo ha cambiado desde la vista previa. Revisa el resumen y vuelve a intentarlo.';
+const PLAN_CAMBIADO = 'Se han producido cambios desde la vista previa. Revisa el resumen y vuelve a intentarlo.';
 export const INTERRUMPIDO = 'Interrumpido por un reinicio de Skyway. Pulsa «Reintentar».';
 const SIETE_DIAS_MS = 7 * 24 * 60 * 60_000;
 /** La baja espera a que las aplicaciones que envían correo se desplieguen con su usuario nuevo. */
@@ -701,7 +701,7 @@ function validarHosts(
     if (!actuales.includes(h.from)) return { ...base, error: `${h.from} ya no es un dominio de este servicio.` };
     if (!cuelgaDe(h.from, fromDomain)) return { ...base, error: `${h.from} no es ${fromDomain} ni un subdominio suyo.` };
     if (h.modo === 'no_cambiar') return { ...base, error: null };
-    if (!cuelgaDe(h.to, toDomain)) return { ...base, error: `El nombre nuevo tiene que ser ${toDomain} o un subdominio suyo.` };
+    if (!cuelgaDe(h.to, toDomain)) return { ...base, error: `El nombre nuevo debe ser ${toDomain} o un subdominio suyo.` };
     if ((nuevos.get(h.to) ?? 0) > 1) return { ...base, error: `${h.to} está repetido como nombre nuevo.` };
     const conflicto = domainClaimError([h.to], { projectId: project.id, serviceId: s.id, isAdmin, current: dominiosDe(s) });
     return { ...base, error: conflicto };
@@ -946,7 +946,7 @@ function avisosServirPrincipal(projectId: string, hosts: readonly HostPlan[]): s
     if (!suyos.some((h) => h.modo === 'servir')) continue;
     const principal = dominioPrincipal(dominiosTrasPasar(dominiosDe(s), suyos), raiz);
     const h = suyos.find((x) => x.modo === 'servir' && x.from === principal);
-    if (h) out.push(`Con «Servir también», ${h.from} seguirá siendo el dominio principal de «${s.name}»: su PUBLIC_URL no pasará a ${h.to}.`);
+    if (h) out.push(`Con «Servir también», ${h.from} seguirá siendo el dominio principal de «${s.name}»: su PUBLIC_URL no cambiará a ${h.to}.`);
   }
   return out;
 }
@@ -1167,7 +1167,7 @@ function bloqueoCorreoCompartido(projectId: string, clientId: string, fromDomain
   const lista = otros.length > 3 ? `${otros.slice(0, 3).join(', ')} y ${otros.length - 3} más` : otros.join(', ');
   return (
     `El correo de ${fromDomain} es de toda la cuenta y también envían con él servicios de otros proyectos (${lista}). ` +
-    'Este asistente solo actualiza los servicios de este proyecto: cambia antes el usuario y el remitente de esos servicios, desconecta su correo o cambia solo la web.'
+    'Este asistente solo actualiza los servicios de este proyecto: cambia primero el usuario y el remitente de esos servicios, desconecta su correo o cambia solo la web.'
   );
 }
 
@@ -1191,7 +1191,7 @@ export async function calcularPlan(req: FastifyRequest, project: ProjectRow, bod
   const avisos: string[] = [];
 
   const relacionados = fromDomain === toDomain || cuelgaDe(toDomain, fromDomain) || cuelgaDe(fromDomain, toDomain);
-  if (fromDomain === toDomain) bloqueos.push('El dominio nuevo tiene que ser distinto del actual.');
+  if (fromDomain === toDomain) bloqueos.push('El dominio nuevo debe ser distinto del actual.');
   else if (relacionados) bloqueos.push('El dominio nuevo no puede ser un subdominio del actual, ni al revés.');
 
   const workspace = workspaceOfProject(project.id);
@@ -1251,7 +1251,7 @@ export async function calcularPlan(req: FastifyRequest, project: ProjectRow, bod
       correo.disponible === 'si' || correo.disponible === 'mailway_antiguo'
         ? `Solo la web: el correo de ${fromDomain} sigue en Mailway sin cambios.`
         : correo.sinModulo
-          ? `Solo la web: el módulo «Correo» no está activo en este workspace, así que el correo de ${fromDomain} no se cambia.`
+          ? `Solo la web: el módulo «Correo» no está activo en este workspace, por lo que el correo de ${fromDomain} no se cambia.`
           : `Solo la web: el correo de ${fromDomain} no está en Mailway.`,
     );
   }
@@ -1418,8 +1418,8 @@ async function estadoHost(host: string, isAdmin: boolean): Promise<EstadoHostWeb
     dns = getPrepublished(host)?.dns_ok_at ? 'ok' : 'desconocido';
     if (dns !== 'ok') {
       detalle =
-        `${host} pasa por el proxy de Cloudflare y desde aquí no se puede comprobar a dónde lleva. ` +
-        'Desactiva el proxy de ese nombre mientras se prepara el cambio (puedes activarlo de nuevo después de pasar) o pide a la administración que lo compruebe.';
+        `${host} pasa por el proxy de Cloudflare y desde aquí no se puede comprobar su destino. ` +
+        'Desactiva el proxy de ese nombre mientras se prepara el cambio (puedes activarlo de nuevo después de pasar) o solicita a la administración que lo compruebe.';
     }
   }
   if (dns === 'ok' && getPrepublished(host)?.dns_ok_at == null) markPrepublishedDns(host, Date.now());
@@ -1903,7 +1903,7 @@ function estadoServicio(serviceId: string, s: ServicioMigracion): EstadoServicio
   return {
     estado: 'error',
     deploymentId: s.deploymentId,
-    error: s.error || propio?.error || 'El despliegue no ha terminado bien.',
+    error: s.error || propio?.error || 'El despliegue no ha terminado correctamente.',
   };
 }
 
@@ -1970,7 +1970,7 @@ function seguirDespliegue(mid: string, serviceId: string, deploymentId: string, 
             fin?.error ||
             (fin && ['queued', 'building', 'deploying'].includes(fin.status)
               ? 'El despliegue no ha terminado a tiempo.'
-              : 'El despliegue no ha terminado bien.'),
+              : 'El despliegue no ha terminado correctamente.'),
         };
     setDomainMigrationServicio(mid, serviceId, resultado);
     if (ok) deletePrepublished(mid, serviceId);
@@ -2477,7 +2477,7 @@ export async function cancelarCambio(req: FastifyRequest, project: ProjectRow, m
     avisosAccion.delete(mid);
     if (errorApps) {
       avisosAccion.set(mid, [
-        `No se han podido poner al día las aplicaciones que envían con los buzones del cambio: ${errorApps.replace(/\.$/, '')}. Revisa su usuario de correo en «Variables».`,
+        `No se han podido actualizar las aplicaciones que envían con los buzones del cambio: ${errorApps.replace(/\.$/, '')}. Revisa su usuario de correo en «Variables».`,
       ]);
     }
     audit(req, 'domain_migration_cancelled', { type: 'project', id: project.id, detail: `${row.from_domain} → ${row.to_domain}` });
@@ -2498,7 +2498,7 @@ function errorHostPrincipal(from: string, service: ServiceRow): ErrorCambio {
   return new ErrorCambio(
     409,
     'host_principal',
-    `${from} pasaría a ser otra vez el dominio principal de «${service.name}» y cambiaría su PUBLIC_URL, que ya es la nueva. ` +
+    `${from} volvería a ser el dominio principal de «${service.name}» y cambiaría su PUBLIC_URL, que ya es la nueva. ` +
       'Vuelve a registrar el webhook con la URL nueva en el proveedor.',
   );
 }
@@ -2912,7 +2912,7 @@ async function ponerAlDiaApps(
 /** Por qué no ha terminado bien el despliegue con el usuario nuevo (para el error y la alerta). */
 const MOTIVO_SIN_ENVIAR = {
   doble: 'ha fallado dos veces',
-  reinicio: 'no ha terminado bien tras un reinicio de Skyway',
+  reinicio: 'no ha terminado correctamente tras un reinicio de Skyway',
 } as const;
 
 /** Prefijo del error de un servicio cuyo despliegue con el usuario nuevo ha fallado dos veces. */
@@ -3062,7 +3062,7 @@ export async function darDeBajaCambio(req: FastifyRequest, project: ProjectRow, 
       throw new ErrorCambio(
         409,
         'migration_old_mx_here',
-        `El MX de ${row.from_domain} todavía apunta al servidor de correo. Cámbialo o publica un MX nulo («0 .») antes de darlo de baja: si no, el correo que siga llegando a @${row.from_domain} se rechazaría y el servidor podría bloquear a quien lo envía. No se ha cambiado nada: las aplicaciones siguen como estaban.`,
+        `El MX de ${row.from_domain} todavía apunta al servidor de correo. Cámbialo o publica un MX nulo («0 .») antes de darlo de baja; en caso contrario, el correo que siga llegando a @${row.from_domain} se rechazaría y el servidor podría bloquear a quien lo envía. No se ha cambiado nada: las aplicaciones siguen como estaban.`,
       );
     }
     updateDomainMigration(mid, { estado: 'dando_de_baja', error: null, paso: '' }, { siEstado: [row.estado] });
@@ -3123,7 +3123,7 @@ async function ejecutarBaja(req: FastifyRequest, project: ProjectRow, mid: strin
           ? `«${pendiente.nombre}» no ha terminado de desplegarse: no se ha dado de baja ${row.from_domain}. Espera a que termine y vuelve a dar de baja.`
           : pendiente.error?.startsWith(FALLO_DOBLE)
             ? `${pendiente.error} No se ha dado de baja ${row.from_domain}: vuelve a darlo de baja cuando el servicio esté desplegado.`
-            : `El despliegue de «${pendiente.nombre}» no ha terminado bien: no se ha dado de baja ${row.from_domain}. Reintenta ese servicio y vuelve a dar de baja.`,
+            : `El despliegue de «${pendiente.nombre}» no ha terminado correctamente: no se ha dado de baja ${row.from_domain}. Reintenta ese servicio y vuelve a dar de baja.`,
       );
     }
     updateDomainMigration(mid, { paso: `Dando de baja ${row.from_domain} en Mailway` });
@@ -3291,7 +3291,7 @@ export async function cambiarMx(req: FastifyRequest, project: ProjectRow, mid: s
       throw new ErrorCambio(
         409,
         'migration_state',
-        `Espera a ver «${row.to_domain} ya recibe en los buzones»: hasta entonces, el correo que llegara a @${row.to_domain} se rechazaría.`,
+        `Espera a que se muestre «${row.to_domain} ya recibe en los buzones»: hasta entonces, el correo que llegara a @${row.to_domain} se rechazaría.`,
       );
     }
     const res = await mailwayFetch<unknown>(
@@ -3343,9 +3343,10 @@ export function comentarMx(zona: string, dominio: string): { zona: string; comen
     }
     if (comentados === 0) {
       salida.push(
-        `;  El MX va comentado a propósito: ${dominio} recibe hoy el correo en otro proveedor e importar`,
-        ';  añade y no sustituye. Cuando el asistente diga que el dominio ya recibe en los buzones, sustituye',
-        ';  en tu proveedor de DNS el MX actual por este (bórralo antes) y quita el «; » del principio.',
+        `;  El MX se incluye comentado intencionadamente: ${dominio} recibe actualmente el correo en otro proveedor`,
+        ';  y la importación añade registros sin sustituirlos. Cuando el asistente indique que el dominio ya recibe',
+        ';  en los buzones, sustituye en tu proveedor de DNS el MX actual por este (elimina primero el actual)',
+        ';  y elimina el «; » del principio.',
       );
     }
     salida.push(`; ${linea}`);
@@ -3391,8 +3392,8 @@ export function bloqueoPorCambioConCorreo(projectId: string, accion: string): st
   if (!abierta || abierta.solo_web) return null;
   return (
     `Este proyecto tiene un cambio de dominio abierto con el correo en Mailway (${abierta.from_domain} → ${abierta.to_domain}). ` +
-    `Cancélalo, o da de baja ${abierta.from_domain}, desde «Cambiar de dominio» antes de ${accion}: si no, el cambio del correo ` +
-    'quedaría abierto en Mailway sin que nadie pudiera cerrarlo.'
+    `Cancélalo, o da de baja ${abierta.from_domain}, desde «Cambiar de dominio» antes de ${accion}; en caso contrario, el cambio del correo ` +
+    'quedaría abierto en Mailway sin posibilidad de cerrarlo.'
   );
 }
 

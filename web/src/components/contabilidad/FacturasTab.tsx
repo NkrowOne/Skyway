@@ -123,7 +123,7 @@ export function FacturasTab() {
                 setEstado('');
               }}
             >
-              Quitar filtros
+              Restablecer filtros
             </Button>
           }
         />

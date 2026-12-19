@@ -59,7 +59,7 @@ export function textoAvisoImpago(a: AvisoImpago, marca: string): { subject: stri
     numeros.length === 1 ? `La factura ${numeros[0]}` : numeros.length > 1 ? `Las facturas ${numeros.slice(0, 6).join(', ')}${numeros.length > 6 ? '…' : ''}` : 'Una factura';
   const verbo = numeros.length > 1 ? 'vencieron' : 'venció';
   const sigue = numeros.length > 1 ? 'siguen pendientes' : 'sigue pendiente';
-  const yaPagada = 'Si ya has hecho el pago, no tienes que hacer nada más: lo anotaremos en cuanto lo recibamos.';
+  const yaPagada = 'Si ya has realizado el pago, no es necesario que hagas nada: lo registraremos en cuanto lo recibamos.';
   if (a.etapa === 1) {
     const corte = a.vencioMs + a.graceDays * DAY;
     return {
@@ -68,7 +68,7 @@ export function textoAvisoImpago(a: AvisoImpago, marca: string): { subject: stri
       paragraphs: [
         'Hola:',
         `${cuales} ${verbo} el ${fecha(a.vencioMs)} y ${sigue} de pago. El importe pendiente es de ${total}.`,
-        ...(a.graceDays > 0 ? [`Si el pago no llega antes del ${fecha(corte)}, se suspenderán las claves de IA y las suscripciones de la cuenta hasta regularizarlo.`] : []),
+        ...(a.graceDays > 0 ? [`Si no se recibe el pago antes del ${fecha(corte)}, se suspenderán las claves de IA y las suscripciones de la cuenta hasta regularizarlo.`] : []),
       ],
       footnote: yaPagada,
     };
@@ -82,7 +82,7 @@ export function textoAvisoImpago(a: AvisoImpago, marca: string): { subject: stri
         'Hola:',
         `${cuales} ${verbo} el ${fecha(a.vencioMs)} y ${sigue} de pago (${total}). Se han suspendido las claves de IA y las suscripciones de la cuenta.`,
         'Se reactivan automáticamente en cuanto se reciba el pago.',
-        ...(a.cancelDays > a.graceDays ? [`Si el pago no llega antes del ${fecha(corte)}, se cancelarán.`] : []),
+        ...(a.cancelDays > a.graceDays ? [`Si no se recibe el pago antes del ${fecha(corte)}, se cancelarán.`] : []),
       ],
       footnote: yaPagada,
     };
@@ -116,7 +116,7 @@ export async function enviarAvisoDeImpago(a: AvisoImpago): Promise<boolean> {
       type: 'overdue_notice_failed',
       title: `No se pudo avisar del impago a ${ws.name}`,
       message: detalle.slice(0, 300),
-      explanation: 'El aviso al cliente no ha salido. Las etapas de impago siguen su curso: escríbele tú o revisa el correo saliente.',
+      explanation: 'No se ha podido enviar el aviso al cliente. Las etapas de impago siguen su curso: ponte en contacto con él o revisa el correo saliente.',
       dedupeKey: `ws:${ws.id}:overdue_notice_failed`,
       quiet: true,
     });

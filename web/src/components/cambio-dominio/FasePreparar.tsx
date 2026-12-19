@@ -170,7 +170,7 @@ export default function FasePreparar({
           {correo?.hacia.cloudflare
             ? 'Registros del correo creados en Cloudflare. '
             : 'Añade estos registros en tu proveedor de DNS: el fichero de zona los incluye todos. '}
-          {nuevos.length > 0 && 'Los registros de la web van comentados: quita antes el registro anterior de cada nombre, si lo hay.'}
+          {nuevos.length > 0 && 'Los registros de la web van comentados: elimina antes el registro anterior de cada nombre, si existe.'}
         </p>
         {otroProveedor && correo && (
           <Aviso tono="warn" className="mt-2">
@@ -279,8 +279,8 @@ export default function FasePreparar({
         <div className="flex flex-col gap-2.5 text-sm leading-6 text-sub">
           <p>
             {nuevos.length > 0
-              ? `Al pasar, la web se sirve en ${m.toDomain}${redirige ? ` y ${m.fromDomain} redirige a ella conservando la ruta` : ''}${conCorreo ? `; el correo sale como @${m.toDomain}` : ''}.`
-              : `Al pasar, el correo sale como @${m.toDomain}. Lo que llegue a @${m.fromDomain} sigue entrando en los mismos buzones.`}
+              ? `Al pasar, la web se sirve en ${m.toDomain}${redirige ? ` y ${m.fromDomain} redirige a ella conservando la ruta` : ''}${conCorreo ? `; el correo se envía como @${m.toDomain}` : ''}.`
+              : `Al pasar, el correo se envía como @${m.toDomain}. Lo que llegue a @${m.fromDomain} sigue entrando en los mismos buzones.`}
           </p>
           {(m.alPasar?.length ?? 0) > 0 && (
             <p>
@@ -295,7 +295,7 @@ export default function FasePreparar({
           ))}
           {reinicios.length > 0 && (
             <p>
-              Los servicios que se despliegan con una sola copia ({reinicios.map((s) => s.nombre).join(', ')}) se detienen antes de arrancar la
+              Los servicios que se despliegan con una sola copia ({reinicios.map((s) => s.nombre).join(', ')}) se detienen antes de iniciar la
               versión nueva: unos segundos sin servicio.
             </p>
           )}
@@ -305,7 +305,7 @@ export default function FasePreparar({
               van a redirigir: vuelve a registrarlos con la URL nueva después de pasar.
             </p>
           )}
-          {redirige && <p>Durante 7 días la redirección es temporal; después pasa a ser permanente.</p>}
+          {redirige && <p>Durante 7 días la redirección es temporal; después se convierte en permanente.</p>}
           {variables.length > 0 && (
             <p className="text-xs leading-5 text-subtle">
               Cambian {contar(variables.length, 'variable', 'variables')}: {[...new Set(variables.map((c) => c.key))].join(', ')}.
@@ -358,7 +358,7 @@ export default function FasePreparar({
       >
         {correo && (
           <p className="mt-2 text-sm text-sub">
-            Se quitarán las direcciones de {m.toDomain} de los buzones y alias. {m.fromDomain} sigue igual.
+            Se retirarán las direcciones de {m.toDomain} de los buzones y alias. {m.fromDomain} no cambia.
           </p>
         )}
         {conUsuarioNuevo.length > 0 && (

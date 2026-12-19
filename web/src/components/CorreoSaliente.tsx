@@ -45,7 +45,7 @@ const via = (t: string) => VIA[t] ?? t;
 const ERRORES_CORREO: Record<string, string> = {
   mailway_not_connected: 'Primero conecta Mailway con un buzón remitente.',
   mailway_not_configured: 'Mailway no está conectado a Skyway. Configúralo en la sección «Correo (Mailway)».',
-  mailway_error: 'No se ha podido hablar con Mailway. Inténtalo de nuevo en unos minutos.',
+  mailway_error: 'No se ha podido conectar con Mailway. Vuelve a intentarlo en unos minutos.',
   mailbox_not_found: 'El buzón ya no existe en Mailway. Elige otro.',
   mailbox_suspended: 'El buzón está suspendido. Elige otro.',
   conflict: 'Otro administrador ha cambiado la conexión mientras tanto. Vuelve a intentarlo.',
@@ -117,7 +117,7 @@ export default function CorreoSaliente() {
         <>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <Segmented<TransporteCorreo>
-              label="Cómo sale el correo"
+              label="Envío del correo"
               value={a.transport}
               onChange={(transport) => {
                 if (a.transport === transport) return;
@@ -147,7 +147,7 @@ export default function CorreoSaliente() {
             <div className="rounded-lg border border-line bg-bg p-3.5">
               {!a.mailway.configured ? (
                 <p className="text-xs leading-5 text-sub">
-                  Mailway no está conectado a Skyway, así que no hay desde dónde enviar.{' '}
+                  Mailway no está conectado a Skyway, por lo que no hay ningún remitente disponible.{' '}
                   <Link to="/settings#mailway" className="font-medium text-acc-soft underline-offset-2 hover:underline">
                     Configura Mailway en Ajustes
                   </Link>
@@ -157,7 +157,7 @@ export default function CorreoSaliente() {
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="min-w-0 text-xs leading-5 text-sub">
                     <p>
-                      Sale como <span className="break-all font-mono text-txt">{a.mailway.senderEmail}</span>
+                      Remitente: <span className="break-all font-mono text-txt">{a.mailway.senderEmail}</span>
                     </p>
                     <p className="text-subtle">
                       Cliente de Mailway: {a.mailway.clientName ?? a.mailway.clientId}
@@ -175,7 +175,7 @@ export default function CorreoSaliente() {
               ) : (
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <p className="min-w-0 text-xs leading-5 text-sub">
-                    Elige el buzón de Mailway desde el que saldrán los correos a clientes.
+                    Elige el buzón de Mailway desde el que se enviarán los correos a clientes.
                   </p>
                   <Button size="sm" onClick={() => setConectar(true)}>
                     <Plug size={13} /> Conectar Mailway
@@ -278,7 +278,7 @@ export default function CorreoSaliente() {
         onConfirm={() => quitar.mutate()}
         loading={quitar.isPending}
         title="Desconectar Mailway"
-        message="Se revoca la clave del buzón remitente y el correo a clientes dejará de salir por Mailway hasta que lo vuelvas a conectar."
+        message="Se revoca la clave del buzón remitente y el correo a clientes dejará de enviarse por Mailway hasta que lo vuelvas a conectar."
         confirmLabel="Desconectar"
       />
     </div>
@@ -387,7 +387,7 @@ function ConectarMailway({ onClose, onDone }: { onClose: () => void; onDone: () 
               </select>
             </Field>
             {clienteId && (
-              <Field label="2. Buzón remitente" hint="Los correos saldrán con la dirección de este buzón.">
+              <Field label="2. Buzón remitente" hint="Los correos se enviarán con la dirección de este buzón.">
                 {buzones.isLoading ? (
                   <Skeleton className="h-9 w-full" />
                 ) : buzones.isError ? (

@@ -51,7 +51,7 @@ const qtySchema = z.coerce
   .number()
   .positive('La cantidad debe ser mayor que cero.')
   .max(1_000_000)
-  .refine((n) => Math.abs(Math.round(n * 1000) - n * 1000) < 1e-6, 'La cantidad admite 3 decimales como mucho.');
+  .refine((n) => Math.abs(Math.round(n * 1000) - n * 1000) < 1e-6, 'La cantidad admite 3 decimales como máximo.');
 
 export const quoteLineSchema = z.object({
   id: z.string().trim().max(40).optional(),

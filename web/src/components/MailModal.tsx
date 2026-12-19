@@ -420,7 +420,7 @@ export default function MailModal({
           <p role="note" className="rounded-lg border border-warn/30 bg-warn/[.07] px-3 py-2 text-xs leading-5 text-sub">
             <span className="font-medium text-txt">Este proyecto tiene su propio cliente en Mailway.</span> Los proyectos de una cuenta
             comparten su cliente de correo, pero este proyecto ya tenía el suyo y la cuenta «{account.workspaceName}» tenía otro
-            («{account.ownClient.workspaceClientName}»): para no fusionar nada, lo conserva y sigue funcionando igual. Para unificarlos,
+            («{account.ownClient.workspaceClientName}»): para no fusionarlos, se conserva y sigue funcionando igual. Para unificarlos,
             un administrador debe trasladar sus dominios y buzones en Mailway.
           </p>
         )}
@@ -586,7 +586,7 @@ export default function MailModal({
         title="Desactivar el webmail automático"
         message={`Las direcciones de webmail que Mailway creó automáticamente para ${
           cuentaCompartida ? `la cuenta «${cuentaCompartida}» (todos sus proyectos)` : 'este proyecto'
-        } dejarán de funcionar y los titulares de los buzones volverán a utilizar el webmail general. También se eliminarán los registros DNS que Mailway creó para ellas. Si vuelves a activarlo, se crearán de nuevo. Los webmail configurados a mano se conservan.`}
+        } dejarán de funcionar y los titulares de los buzones volverán a utilizar el webmail general. También se eliminarán los registros DNS que Mailway creó para ellas. Si vuelves a activarlo, se crearán de nuevo. Los webmail configurados manualmente se conservan.`}
         confirmLabel="Desactivar"
       />
 
@@ -819,7 +819,7 @@ function ActivateForm({
             <p className="rounded-lg border border-line bg-bg px-3 py-2.5 text-sm text-sub">
               Se volverá a vincular el cliente <span className="font-semibold text-txt">{previous.clientName}</span>, que este proyecto
               utilizaba antes, con sus dominios, buzones y credenciales.
-              {workspace ? ` Pasará a ser el cliente de correo de la cuenta «${workspace.name}» y tomará su nombre.` : ''}
+              {workspace ? ` Se convertirá en el cliente de correo de la cuenta «${workspace.name}» y tomará su nombre.` : ''}
             </p>
           ) : mode === 'create' ? (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -870,7 +870,7 @@ function ActivateForm({
               label="Cliente de Mailway"
               hint={
                 workspace
-                  ? `Pasará a ser el cliente de correo de la cuenta «${workspace.name}» y tomará su nombre. Los clientes vinculados a otra cuenta, a otro proyecto o a otra integración no se pueden seleccionar.`
+                  ? `Se convertirá en el cliente de correo de la cuenta «${workspace.name}» y tomará su nombre. Los clientes vinculados a otra cuenta, a otro proyecto o a otra integración no se pueden seleccionar.`
                   : 'Los clientes ya vinculados a otro proyecto o integración no se pueden seleccionar.'
               }
             >
@@ -994,7 +994,7 @@ function DomainsTab({
         <Modal open onClose={() => setConfirmar(null)} title={`${confirmar.domain} recibe el correo en otro proveedor`}>
           <div className="flex flex-col gap-3 text-sm text-sub">
             <p>
-              Su registro MX apunta hoy a <span className="break-all font-mono text-txt">{confirmar.mx.join(', ')}</span>. Añadir el
+              Su registro MX apunta actualmente a <span className="break-all font-mono text-txt">{confirmar.mx.join(', ')}</span>. Añadir el
               dominio aquí no cambia el MX: el correo sigue llegando allí hasta que hagas el cambio.
             </p>
             <ul className="list-disc space-y-1 pl-5 text-xs leading-5">
@@ -1016,7 +1016,7 @@ function DomainsTab({
               ) : (
                 <li>
                   Según la versión del servidor de correo, lo que se envíe desde aquí a direcciones de este dominio (por ejemplo, el
-                  formulario de contacto de la web) puede quedarse en este servidor aunque el MX siga allí: la tarjeta del dominio
+                  formulario de contacto de la web) puede permanecer en este servidor aunque el MX siga allí: la tarjeta del dominio
                   indicará cómo se entrega. Si el dominio ya tiene un SPF, complétalo con el valor que se indique en ella en lugar de
                   sustituirlo.
                 </li>
@@ -1302,9 +1302,9 @@ function DomainCard({
         onClose={() => setConfirmarZona(false)}
         onConfirm={() => void downloadZone()}
         title="El dominio recibe el correo en otro proveedor"
-        message={`El fichero de zona trae un MX hacia este servidor. Importarlo ahora añadiría ese MX junto a ${
+        message={`El fichero de zona incluye un MX hacia este servidor. Importarlo ahora añadiría ese MX junto a ${
           otroProveedor?.mxActuales.join(', ') ?? 'los actuales'
-        }: el correo se repartiría entre los dos proveedores y parte se perdería. Impórtalo solo al hacer el cambio, después de borrar los MX del proveedor anterior.`}
+        }: el correo se repartiría entre los dos proveedores y parte se perdería. Impórtalo solo al hacer el cambio, después de eliminar los MX del proveedor anterior.`}
         confirmLabel="Descargar igualmente"
         confirmVariant="secondary"
       />
@@ -1460,9 +1460,9 @@ function DomainCard({
                 </div>
                 <div className="mt-2.5 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                   <p className="text-xs leading-5 text-subtle">
-                    Para crear todos los registros de una vez, descarga el fichero de zona e impórtalo en Cloudflare, en DNS →
+                    Para crear todos los registros en una sola operación, descarga el fichero de zona e impórtalo en Cloudflare, en DNS →
                     Registros → Importar y exportar, sin activar el proxy. Importar añade y no sustituye: los registros de los
-                    servicios de este proyecto que usan el dominio van comentados (borra antes el registro actual de ese nombre) y,
+                    servicios de este proyecto que usan el dominio van comentados (elimina antes el registro actual de ese nombre) y,
                     si el dominio ya tiene un SPF, no importes el del fichero: combínalos en uno
                     {spfSugerido ? <> (<span className="break-all font-mono">{spfSugerido}</span>)</> : ''}.
                   </p>
@@ -1876,7 +1876,7 @@ function CloudflareDialog({
                 <span className="break-all font-mono text-txt">
                   {p.copia.borrados.map((b) => `${b.type} ${b.priority != null ? `${b.priority} ` : ''}${b.content}`).join(', ')}
                 </span>
-                . Mailway guarda una copia por si hay que volver atrás.
+                . Mailway guarda una copia para poder volver atrás.
               </p>
               {confirmarDeshacer ? (
                 <div className="mt-2 flex flex-col gap-2">
@@ -1940,7 +1940,7 @@ function CloudflareDialog({
             <div className="rounded-lg border border-warn/30 bg-warn/[.07] px-3 py-2 text-xs text-sub">
               <p>
                 Marca en cada conflicto si se reemplaza. Mailway guarda una copia de lo que reemplaza para poder deshacerlo. Si el
-                dominio recibe hoy correo en otro proveedor, dejará de recibirlo allí en cuanto se cambie el MX: hazlo solo al
+                dominio recibe actualmente correo en otro proveedor, dejará de recibirlo allí en cuanto se cambie el MX: hazlo solo al
                 trasladar el correo a este servidor, y conserva el resto (autodiscover, el <span className="font-mono">mail.</span> del
                 hosting) hasta terminar la importación y la reconfiguración de los dispositivos.
               </p>
@@ -2682,19 +2682,19 @@ function ConnectTab({
               {i < names.length - 1 ? ', ' : '.'}
             </span>
           ))}{' '}
-          Las que ya tienen un valor puesto a mano no se modifican; el resto de variables se conservan.
+          Las que ya tienen un valor configurado manualmente no se modifican; el resto de variables se conservan.
         </p>
         {kept.length > 0 && (
           <p className="mt-1.5">
             Se conservan sin cambios: <span className="font-mono text-txt">{kept.join(', ')}</span>.
             {preview.data && !preview.data.secretPlaced && (
-              <span className="text-warn"> La credencial no cabe en ninguna variable: elimina o vacía la que tiene un valor puesto a mano.</span>
+              <span className="text-warn"> La credencial no cabe en ninguna variable: elimina o vacía la que tiene un valor configurado manualmente.</span>
             )}
           </p>
         )}
         {conflicts.length > 0 && (
           <p className="mt-1.5 text-warn">
-            <span className="font-mono">{conflicts.join(', ')}</span> {conflicts.length === 1 ? 'tiene' : 'tienen'} un valor puesto a mano
+            <span className="font-mono">{conflicts.join(', ')}</span> {conflicts.length === 1 ? 'tiene' : 'tienen'} un valor configurado manualmente
             distinto del de Mailway: con la credencial de Mailway, el servicio se conectaría a otro servidor. Elimina o vacía{' '}
             {conflicts.length === 1 ? 'esa variable' : 'esas variables'} en la pestaña «Variables» del servicio para conectar el correo.
           </p>
@@ -2770,7 +2770,7 @@ function ConnectTab({
           </p>
           {result.kept.length > 0 && (
             <p className="mt-1">
-              No se han modificado, porque tienen un valor puesto a mano: <span className="font-mono text-txt">{result.kept.join(', ')}</span>.
+              No se han modificado porque tienen un valor configurado manualmente: <span className="font-mono text-txt">{result.kept.join(', ')}</span>.
             </p>
           )}
           {result.revoked > 0 && result.needsRedeploy ? (

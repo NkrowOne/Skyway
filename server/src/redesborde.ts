@@ -640,7 +640,7 @@ function escucharEventos(espera = REINTENTO_EVENTOS_MS): void {
           if (!linea.trim()) continue;
           try {
             const evento = JSON.parse(linea) as { Actor?: { Attributes?: { name?: string } } };
-            if (evento.Actor?.Attributes?.name === TRAEFIK_CONTAINER) void conciliarYAnotar('Traefik ha arrancado');
+            if (evento.Actor?.Attributes?.name === TRAEFIK_CONTAINER) void conciliarYAnotar('Traefik se ha iniciado');
           } catch {
             /* una línea a medias o que no es JSON: se ignora */
           }

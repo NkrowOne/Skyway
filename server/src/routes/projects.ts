@@ -285,7 +285,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
       const report = await purgeProject(project);
       if (mailLink && mailwayConfigured()) {
         void releaseProjectClient(id, mailLink.client_id).catch((err: unknown) => {
-          req.log.warn({ clientId: mailLink.client_id }, `No se pudo soltar el cliente de Mailway: ${(err as Error)?.message ?? err}`);
+          req.log.warn({ clientId: mailLink.client_id }, `No se pudo desvincular el cliente de Mailway: ${(err as Error)?.message ?? err}`);
         });
       }
       // El slug va en el registro: es lo que permite saber, después, qué nombres
@@ -305,7 +305,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
     } catch (err) {
       if (!(err instanceof PurgeBlockedError)) throw err;
       return reply.code(409).send({
-        error: `No se ha podido retirar todo lo que está en marcha, así que no se han eliminado los datos ni el proyecto. Vuelve a intentarlo. ${err.message}`,
+        error: `No se ha podido detener todo lo que está en marcha, por lo que no se han eliminado los datos ni el proyecto. Vuelve a intentarlo. ${err.message}`,
         warnings: err.warnings,
       });
     } finally {

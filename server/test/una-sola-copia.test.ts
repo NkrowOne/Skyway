@@ -255,8 +255,8 @@ describe('una sola copia por defecto en servicios sin tráfico', () => {
     expect(m.eventos.some((e) => e.includes('--next'))).toBe(false);
     expect(m.maximo.get(s.id)).toBe(1);
     expect(dep.logs).toMatch(/Estrategia: una sola copia \(sin dominio, healthcheck ni llamadas de otros servicios\)\. Parada: SIGTERM y 30 s de gracia\./);
-    expect(dep.logs).toMatch(/Una sola copia: se detiene la versión anterior antes de arrancar la nueva/);
-    expect(dep.logs).toMatch(/Versión nueva en marcha \(una sola copia: la anterior se detuvo antes de arrancarla\)/);
+    expect(dep.logs).toMatch(/Una sola copia: se detiene la versión anterior antes de iniciar la nueva/);
+    expect(dep.logs).toMatch(/Versión nueva en marcha \(una sola copia: la anterior se detuvo antes de iniciarla\)/);
   });
 
   it('marca la acción manual antes de parar: el monitor no abre una caída', async () => {
@@ -406,7 +406,7 @@ describe('paradas que fallan y cancelaciones', () => {
     m.espera.set(`${base}--prev`, 120);
     const dep = await desplegar(s.id);
     expect(dep.status).toBe('failed');
-    expect(dep.error).toMatch(/No se pudo detener la versión anterior \(el daemon no responde\): sigue en servicio y no se ha arrancado la nueva/);
+    expect(dep.error).toMatch(/No se pudo detener la versión anterior \(el daemon no responde\): sigue en servicio y no se ha iniciado la nueva/);
     expect(m.eventos.some((e) => e.startsWith('crear:'))).toBe(false);
     // La restauración espera a la parada lenta: si no, la copia «restaurada»
     // caería después por su parada pendiente.

@@ -17,7 +17,7 @@ const ERRORES: Record<string, string> = {
   server_not_found: 'El servidor ya no existe.',
   server_local: 'Este servidor no se puede eliminar.',
   server_in_use: 'Este servidor aloja cuentas. Muévelas antes a otro servidor y vuelve a intentarlo.',
-  token_required: 'Al cambiar la dirección hay que introducir también el token del servidor nuevo.',
+  token_required: 'Al cambiar la dirección, es necesario introducir también el token del servidor nuevo.',
 };
 
 /** Origen de una dirección (esquema, host y puerto); si no es una URL, el texto tal cual. */
@@ -71,7 +71,7 @@ export default function RedPage() {
       <PageHeader
         eyebrow="Plataforma"
         title="Red de servidores"
-        description="Hoy todo vive en este servidor. Si añades otros, aquí ves su estado y cada cuenta indica dónde está alojada. Mover una cuenta de un servidor a otro sigue siendo un paso manual."
+        description="Actualmente todo está alojado en este servidor. Si añades otros, aquí podrás consultar su estado y cada cuenta indicará dónde está alojada. Mover una cuenta de un servidor a otro sigue siendo un paso manual."
         actions={
           <Button onClick={() => setEditor('nuevo')}>
             <Plus size={14} /> Añadir servidor
@@ -105,7 +105,7 @@ export default function RedPage() {
               <EmptyState
                 icon={<Network />}
                 title="Solo hay este servidor"
-                description="Añade un segundo servidor Skyway o Mailway para vigilar su estado desde aquí y repartir cuentas entre máquinas."
+                description="Añade un segundo servidor Skyway o Mailway para supervisar su estado desde aquí y repartir cuentas entre servidores."
                 action={
                   <Button onClick={() => setEditor('nuevo')}>
                     <Plus size={14} /> Añadir el primero
@@ -126,7 +126,7 @@ export default function RedPage() {
         title="Eliminar servidor"
         message={
           borrar
-            ? `Se dejará de vigilar «${borrar.name}». Si aloja cuentas no se podrá eliminar: antes hay que moverlas a otro servidor.`
+            ? `Se dejará de supervisar «${borrar.name}». Si aloja cuentas, no se podrá eliminar: antes es necesario moverlas a otro servidor.`
             : ''
         }
       />

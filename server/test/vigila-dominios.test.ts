@@ -250,7 +250,7 @@ describe('el certificado', () => {
     expect(fila(WEB)).toMatchObject({ cert: 'por_caducar', cert_fails: 0 });
     const [p] = await deDominios();
     expect(p).toMatchObject({ id: `dominio:${WEB}:certificado`, tipo: 'dominio_certificado', gravedad: 'atencion', titulo: `El certificado de ${WEB} caduca en 10 días` });
-    expect(p.detalle).toContain('Debería haberse renovado solo');
+    expect(p.detalle).toContain('No se ha renovado automáticamente');
 
     tls.set(WEB, certOk(ahora + 6 * HORA + 2 * DIA + HORA));
     await pasada(6 * HORA);
@@ -283,7 +283,7 @@ describe('el certificado', () => {
     await pasada();
     const [p] = await deDominios();
     expect(p).toMatchObject({ tipo: 'dominio_certificado', gravedad: 'atencion' });
-    expect(p.detalle).toContain('Quien entra ve un aviso de seguridad del navegador.');
+    expect(p.detalle).toContain('Los visitantes ven un aviso de seguridad del navegador.');
   });
 
   it('tras el proxy de Cloudflare, que Traefik sirva el suyo por defecto no es una avería; sin poder preguntar a Traefik, tampoco', async () => {

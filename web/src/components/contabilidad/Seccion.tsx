@@ -190,7 +190,7 @@ export function Indice({
           )}
         >
           <span className="min-w-0 lg:flex-1 lg:truncate">{s.label}</span>
-          {pendientes?.[s.id] && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-warn" role="img" aria-label="Falta algo por completar" />}
+          {pendientes?.[s.id] && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-warn" role="img" aria-label="Hay campos por completar" />}
         </Link>
       ))}
     </nav>

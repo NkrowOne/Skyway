@@ -126,7 +126,7 @@ export async function fileRoutes(app: FastifyInstance): Promise<void> {
         audit(req, 'file_deleted', { type: 'service', id, detail: `${found.service.name}: ${body.path}${body.recursive ? ' (recursivo)' : ''}` });
         return { ok: true };
       } catch (err) {
-        return sendFileError(reply, err, 'No se pudo borrar');
+        return sendFileError(reply, err, 'No se pudo eliminar');
       }
     });
   });

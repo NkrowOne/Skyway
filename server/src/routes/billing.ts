@@ -488,7 +488,7 @@ export async function sendInvoiceEmail(inv: InvoiceRow, opts: { manual?: boolean
         `Hola:\n\nAdjuntamos la factura ${numero} por ${importe}.\n` +
         (profile.paymentTermsDays > 0 ? `Vencimiento: ${profile.paymentTermsDays} días desde la fecha de expedición.\n` : '') +
         (profile.iban ? `\nPuedes pagarla por transferencia a ${profile.iban}${profile.bankName ? ` (${profile.bankName})` : ''}.\n` : '') +
-        (inv.stripe_url ? `\nO pagarla con tarjeta aquí: ${inv.stripe_url}\n` : '') +
+        (inv.stripe_url ? `\nTambién puedes pagarla con tarjeta en este enlace: ${inv.stripe_url}\n` : '') +
         `\nUn saludo,\n${profile.companyName || 'Skyway'}\n`,
       attachments: [{ filename: invoiceFilename(inv), contentType: 'application/pdf', content: await invoicePdf(inv) }],
     }, {
@@ -1421,7 +1421,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
     const inv = getInvoice(id);
     if (!inv) return reply.code(404).send({ error: 'Factura no encontrada' });
     if (inv.status !== 'draft') {
-      return reply.code(409).send({ error: 'Solo se pueden borrar borradores. Una factura emitida debe anularse o rectificarse, nunca borrarse.' });
+      return reply.code(409).send({ error: 'Solo se pueden eliminar borradores. Una factura emitida debe anularse o rectificarse, nunca eliminarse.' });
     }
     deleteInvoice(id); // devuelve además sus cargos puntuales a 'pending'
     rewindAnchorIfLast(inv);

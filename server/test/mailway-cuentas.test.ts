@@ -326,7 +326,7 @@ describe('vínculos de antes de compartir el cliente por cuenta', () => {
     expect(r.json.summary.domains.map((d: Json) => d.domain)).toEqual(['martinez.es']);
     expect(r.json.account).toEqual({ workspaceName: 'Estudio Martínez', shared: true, projects: [], ownClient: null });
     expect(listAudit({ action: 'mailway_client_shared' }).map((a) => a.detail)).toEqual([
-      'Tienda vieja: el cliente «Tienda vieja» pasa a ser el de la cuenta «Estudio Martínez» y lo comparten sus proyectos',
+      'Tienda vieja: el cliente «Tienda vieja» queda asociado a la cuenta «Estudio Martínez» y lo comparten sus proyectos',
     ]);
   });
 

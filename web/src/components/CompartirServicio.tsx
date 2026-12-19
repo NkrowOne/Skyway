@@ -73,7 +73,7 @@ export default function CompartirServicio({ serviceId }: { serviceId: string }) 
             <CopyButton value={direccion} />
           </div>
           <p className="mt-2 text-xs leading-relaxed text-subtle">
-            Dirección del servicio desde los proyectos marcados. Su dirección interna de siempre solo vale dentro de este proyecto.
+            Dirección del servicio desde los proyectos marcados. Su dirección interna habitual solo es válida dentro de este proyecto.
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-subtle">
             <span>Sus variables, como referencia desde esos proyectos:</span>

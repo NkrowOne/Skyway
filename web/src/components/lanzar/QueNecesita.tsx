@@ -32,7 +32,7 @@ function Cantidad({ nombre, qty, onChange }: { nombre: string; qty: number; onCh
   const boton = 'press flex h-8 w-8 items-center justify-center rounded-md text-sub hover:bg-surface3 hover:text-txt disabled:opacity-30 max-sm:h-10 max-sm:w-10';
   return (
     <div className="flex items-center rounded-lg border border-line bg-surface2" role="group" aria-label={`Cantidad de ${nombre}`}>
-      <button type="button" className={boton} onClick={() => onChange(qty - 1)} aria-label={qty === 1 ? `Quitar ${nombre}` : `Una menos de ${nombre}`}>
+      <button type="button" className={boton} onClick={() => onChange(qty - 1)} aria-label={qty === 1 ? `Eliminar ${nombre}` : `Una menos de ${nombre}`}>
         {qty === 1 ? <Trash2 size={13} /> : <Minus size={13} />}
       </button>
       <input
@@ -150,8 +150,8 @@ function FilaLibre({ l, i, errores, onChange, onQuitar }: { l: LineaLibre; i: nu
           type="button"
           onClick={onQuitar}
           className="press mt-6 shrink-0 rounded-md p-2 text-subtle hover:bg-err/10 hover:text-err"
-          aria-label={`Quitar la línea libre ${i + 1}`}
-          title="Quitar línea"
+          aria-label={`Eliminar la línea libre ${i + 1}`}
+          title="Eliminar línea"
         >
           <Trash2 size={14} />
         </button>
@@ -220,7 +220,7 @@ export function QueNecesita({
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
         <div className="min-w-0">
           <h2 className="text-base font-semibold">Qué necesita</h2>
-          <p className="mt-0.5 text-xs text-subtle">{elegidos === 0 ? 'Añade lo que contrata. Lo que activa cada producto se hace solo al aceptarse.' : `${elegidos} ${elegidos === 1 ? 'producto elegido' : 'productos elegidos'}`}</p>
+          <p className="mt-0.5 text-xs text-subtle">{elegidos === 0 ? 'Añade los productos que contrata. Cada producto se activa automáticamente al aceptarse.' : `${elegidos} ${elegidos === 1 ? 'producto elegido' : 'productos elegidos'}`}</p>
         </div>
         {productos.length >= BUSCADOR_DESDE && (
           <label className="relative w-full sm:w-56">
@@ -256,7 +256,7 @@ export function QueNecesita({
               <p className="flex items-start gap-2 rounded-lg border border-line bg-surface2/60 px-3 py-2 text-xs leading-5 text-sub">
                 <Zap size={13} className="mt-0.5 shrink-0 text-subtle" aria-hidden />
                 <span>
-                  Ningún producto activa servicios todavía, así que al aceptarse solo se facturará. Indica en el{' '}
+                  Ningún producto activa servicios todavía, por lo que al aceptarse solo se facturará. Indica en el{' '}
                   <Link to="/catalog" className="text-acc-soft hover:underline">
                     catálogo
                   </Link>{' '}

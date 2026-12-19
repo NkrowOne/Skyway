@@ -74,7 +74,7 @@ export function AjustesAutomatizacion({ q, correo }: { q: ConsultaAuto; correo?:
     <Seccion
       id="automatizacion"
       titulo="Facturación automática"
-      descripcion="Lo que Skyway hace sin intervención el día de cobro de cada cuenta. Se comprueba cada 10 minutos."
+      descripcion="Acciones que Skyway realiza automáticamente el día de cobro de cada cuenta. Se comprueba cada 10 minutos."
       estado={
         a
           ? a.autoGenerate && a.autoIssue
@@ -94,7 +94,7 @@ export function AjustesAutomatizacion({ q, correo }: { q: ConsultaAuto; correo?:
               </Opcion>
               <Opcion titulo="Emitir las facturas sin revisión" activa={d.autoIssue} onChange={(v) => set({ autoIssue: v })} desactivada={!d.autoGenerate}>
                 Numera y bloquea cada borrador en cuanto se genera. No se puede deshacer: una factura emitida solo se corrige con una rectificativa. Si está desactivado, cada
-                borrador se revisa y se emite a mano.
+                borrador se revisa y se emite manualmente.
               </Opcion>
               <Opcion
                 titulo="Enviar la factura al cliente al emitirla"
@@ -107,7 +107,7 @@ export function AjustesAutomatizacion({ q, correo }: { q: ConsultaAuto; correo?:
             </div>
             {sinCorreo && (
               <p className="border-t border-line px-4 py-2.5 text-xs leading-5 text-warn sm:px-5">
-                El correo saliente no está configurado, así que las facturas no se pueden enviar.{' '}
+                El correo saliente no está configurado, por lo que las facturas no se pueden enviar.{' '}
                 <Link to={dondeCorreo} className={ENLACE_TEXTO}>
                   Configurar correo saliente
                 </Link>
@@ -214,13 +214,13 @@ export function AjustesImpago({ perfil, q, correo }: { perfil: UseQueryResult<Bi
             </Cuerpo>
             <div className="border-t border-line">
               <Opcion titulo="Avisar al cliente por correo" activa={d.avisar} onChange={(v) => set({ avisar: v })} desactivada={sinCorreo && !d.avisar}>
-                Escribe al correo electrónico de facturación de la cuenta cuando la factura vence, cuando se suspende el servicio y cuando se cancela. Lleva el importe, el
+                Envía un correo a la dirección de facturación de la cuenta cuando la factura vence, cuando se suspende el servicio y cuando se cancela. Incluye el importe, el
                 vencimiento y los datos para la transferencia. Si está desactivado, solo se crea el aviso en el panel.
               </Opcion>
             </div>
             {sinCorreo && (
               <p className="border-t border-line px-4 py-2.5 text-xs leading-5 text-warn sm:px-5">
-                El correo saliente no está configurado, así que no se puede avisar a los clientes.{' '}
+                El correo saliente no está configurado, por lo que no se puede notificar a los clientes.{' '}
                 <Link to={dondeCorreo} className={ENLACE_TEXTO}>
                   Configurar correo saliente
                 </Link>

@@ -614,7 +614,7 @@ export default function ProjectPage() {
                   variant="secondary"
                   size="sm"
                   onClick={() => setCambioOpen(true)}
-                  title="Pasar la web y el correo del proyecto a otro dominio sin perder nada"
+                  title="Pasar la web y el correo del proyecto a otro dominio sin perder datos"
                 >
                   <ArrowLeftRight size={13} /> Cambiar de dominio
                 </Button>
@@ -790,8 +790,8 @@ export default function ProjectPage() {
                   type="button"
                   onClick={() => setServiceQuery('')}
                   className="press shrink-0 rounded p-1 text-subtle hover:text-txt max-sm:p-2"
-                  title="Borrar búsqueda"
-                  aria-label="Borrar búsqueda"
+                  title="Limpiar búsqueda"
+                  aria-label="Limpiar búsqueda"
                 >
                   <X size={13} />
                 </button>
@@ -883,7 +883,7 @@ export default function ProjectPage() {
                     setServiceTypeFilter('all');
                   }}
                 >
-                  Quitar filtros
+                  Restablecer filtros
                 </Button>
               }
             />

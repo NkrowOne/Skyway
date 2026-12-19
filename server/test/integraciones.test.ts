@@ -430,7 +430,7 @@ describe('conectar un servicio: nombres que espera la web', () => {
     expect(env.MAIL_PASSWORD).not.toBe(primera);
     expect(env.MAIL_ENCRYPTION).toBe('tls');
     const audit = listAudit({ action: 'mailway_service_connected' }).map((a) => String(a.detail));
-    expect(audit.some((d) => d.includes('sin tocar (puestas a mano): MAIL_FROM_ADDRESS'))).toBe(true);
+    expect(audit.some((d) => d.includes('sin modificar (configuradas manualmente): MAIL_FROM_ADDRESS'))).toBe(true);
   });
 
   it('si la credencial no cabe en ninguna variable (puestas a mano), no se crea nada', async () => {
@@ -439,7 +439,7 @@ describe('conectar un servicio: nombres que espera la web', () => {
     const antes = mw.appPasswords.length;
     const r = await call('POST', `/api/projects/${projA.id}/mail/connect`, ownerA, { serviceId: svc.id, mailboxId, mode: 'smtp' });
     expect(r.status).toBe(409);
-    expect(r.json.error).toMatch(/SMTP_PASSWORD tiene un valor puesto a mano/);
+    expect(r.json.error).toMatch(/SMTP_PASSWORD tiene un valor configurado manualmente/);
     expect(mw.appPasswords.length).toBe(antes);
     expect(getEnv(svc.id).SMTP_PASSWORD).toBe('clave-de-otro-proveedor');
   });
@@ -535,7 +535,7 @@ describe('conectar un servicio: nombres que espera la web', () => {
     const apps = mw.appPasswords.length;
     r = await call('POST', `/api/projects/${projA.id}/mail/connect`, ownerA, { serviceId: aMano.id, mailboxId, mode: 'smtp' });
     expect(r.status).toBe(409);
-    expect(r.json.error).toMatch(/SMTP_HOST tiene un valor puesto a mano distinto del de Mailway/);
+    expect(r.json.error).toMatch(/SMTP_HOST tiene un valor configurado manualmente distinto del de Mailway/);
     expect(mw.appPasswords.length).toBe(apps);
     expect(getEnv(aMano.id)).toEqual({ SMTP_HOST: 'smtp.gmail.com' });
 
@@ -546,7 +546,7 @@ describe('conectar un servicio: nombres que espera la web', () => {
     setEnv(manifiesto.id, { SMTP_SERVER: 'smtp.gmail.com' });
     const plan = (await call('GET', `/api/services/${manifiesto.id}/integrations`, ownerA)).json.plan;
     expect(plan.resources[0]).toMatchObject({ key: 'mail', status: 'blocked' });
-    expect(plan.resources[0].reason).toMatch(/SMTP_SERVER tiene un valor puesto a mano distinto del de Mailway/);
+    expect(plan.resources[0].reason).toMatch(/SMTP_SERVER tiene un valor configurado manualmente distinto del de Mailway/);
     expect(plan.pendingApproval).toEqual([]);
   });
 
@@ -826,7 +826,7 @@ describe('despliegues posteriores', () => {
     log.length = 0;
     expect(reconcileOnDeploy(getService(svc.id)!, cfg, (l) => log.push(l))).toBe(false);
     expect(getEnv(svc.id).CACHE_URL).toBeUndefined();
-    expect(log.join('\n')).toMatch(/pide cambios que requieren aprobación \(Redis: CACHE_URL\)\. El despliegue continúa con lo ya aprobado/);
+    expect(log.join('\n')).toMatch(/solicita cambios que requieren aprobación \(Redis: CACHE_URL\)\. El despliegue continúa con lo ya aprobado/);
     expect((getService(svc.id)!.config as GitConfig).integrationsPending).toEqual(['CACHE_URL']);
 
     // Cualquiera con acceso al proyecto lo aprueba desde el panel (es una base).
@@ -986,8 +986,8 @@ describe('fichero de zona con los registros web del proyecto', () => {
     expect(out).toContain('; www.tienda.es.\t3600\tIN\tA\t203.0.113.5');
     const activas = out.split('\n').filter((l) => l.trim() && !l.trim().startsWith(';'));
     expect(activas.some((l) => /\tIN\tA\t203\.0\.113\.5/.test(l))).toBe(false);
-    expect(out).toMatch(/importar añade y no\n;  sustituye/);
-    expect(out).toMatch(/bórralo antes en tu proveedor de DNS/);
+    expect(out).toMatch(/la importación\n;  añade registros sin sustituirlos/);
+    expect(out).toMatch(/elimínalo primero en tu proveedor de DNS/);
     expect(out).toContain('webmail.tienda.es.\t3600\tIN\tCNAME\tmail.example.com.');
     expect(out).toContain('autoconfig.tienda.es: se omite');
     expect(out).not.toContain('otra.com');

@@ -345,7 +345,7 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     // Conservación fiscal: una cuenta con facturas emitidas NO se borra (la BD
     // las eliminaría en cascada). Debe suspenderse para preservar el histórico.
     if (workspaceHasInvoices(id, true)) {
-      return reply.code(409).send({ error: 'La cuenta tiene facturas emitidas y no puede borrarse (conservación fiscal). Suspéndela en su lugar.' });
+      return reply.code(409).send({ error: 'La cuenta tiene facturas emitidas y no puede eliminarse (conservación fiscal). Suspéndela en su lugar.' });
     }
     // Los proyectos quedan sin asignar; sus sub-usuarios se eliminan (perderían su ámbito).
     const members = listWorkspaceUsers(id);
@@ -364,7 +364,7 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
         })
         .catch((err: unknown) => {
           const message = (err as Error)?.message ?? String(err);
-          req.log.warn({ workspaceId: id }, `No se ha podido soltar en Mailway el cliente de correo de la cuenta: ${message}`);
+          req.log.warn({ workspaceId: id }, `No se ha podido desvincular en Mailway el cliente de correo de la cuenta: ${message}`);
           auditSystem('mailway_client_release_failed', `${ws.name}: ${message}`.slice(0, 300), { type: 'workspace', id });
         });
     }

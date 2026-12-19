@@ -76,7 +76,7 @@ export function BuzonesCorreo({ workspaceId, correo, onChanged }: Props) {
     onSuccess: (r, b) =>
       setSecreto({
         titulo: 'Enlace de configuración',
-        descripcion: `Envía este enlace al titular de ${b.email}: desde él configura el correo en sus dispositivos.`,
+        descripcion: `Envía este enlace al titular de ${b.email}: desde él podrá configurar el correo en sus dispositivos.`,
         filas: [{ etiqueta: 'Enlace', valor: r.url }],
         nota: r.expiresAt ? `Caduca el ${fmtDateTime(r.expiresAt)}.` : undefined,
         unaVez: false,
@@ -124,7 +124,7 @@ export function BuzonesCorreo({ workspaceId, correo, onChanged }: Props) {
           title="No hay buzones"
           description={
             correo.domains.length === 0
-              ? 'Primero hay que añadir un dominio al cliente de correo.'
+              ? 'Primero es necesario añadir un dominio al cliente de correo.'
               : puede
                 ? 'Crea el primer buzón para que la cuenta empiece a recibir correo.'
                 : 'Todavía no se ha creado ningún buzón en esta cuenta.'

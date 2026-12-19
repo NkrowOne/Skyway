@@ -25,7 +25,7 @@ export default function AreaClientesPage() {
       <PageHeader
         eyebrow="Negocio"
         title="Área de clientes"
-        description="Conexión con la web pública, donde tus clientes ven y aceptan presupuestos, consultan facturas y piden cambios, y ajustes de los presupuestos."
+        description="Conexión con la web pública, donde tus clientes revisan y aceptan presupuestos, consultan facturas y solicitan cambios, y ajustes de los presupuestos."
         className="mb-6"
       />
       <div className="flex flex-col gap-5">
@@ -81,7 +81,7 @@ function Comprobacion({
     {
       ok: (claves ?? []).some((k) => k.status === 'active'),
       texto: 'Clave de conexión creada',
-      detalle: 'La web pública la usa para hablar con Skyway.',
+      detalle: 'La web pública la utiliza para comunicarse con Skyway.',
       to: '#claves',
       accion: 'Crear una clave',
     },
@@ -215,8 +215,8 @@ function AjustesPortal({ q }: { q: UseQueryResult<PortalSettings> }) {
             error={panelValido ? null : 'Indica una dirección completa, con https://'}
             hint={
               d.skywayUrlFromEnv
-                ? 'La fija el dominio del servidor. A ella salta el cliente con «Acceso directo».'
-                : 'A ella salta el cliente con «Acceso directo». Sin ella, ese acceso no se ofrece.'
+                ? 'La determina el dominio del servidor. El cliente accede a ella con «Acceso directo».'
+                : 'El cliente accede a ella con «Acceso directo». Sin ella, ese acceso no se ofrece.'
             }
           >
             <input
@@ -267,7 +267,7 @@ function AjustesPortal({ q }: { q: UseQueryResult<PortalSettings> }) {
 const AUTOSERVICIO: { key: keyof PortalSelfService; titulo: string; texto: string }[] = [
   { key: 'ai', titulo: 'IA', texto: 'Crear y revocar sus claves de IA.' },
   { key: 'mail', titulo: 'Correo', texto: 'Crear buzones y alias, cambiar contraseñas, suspender y eliminar buzones, dentro de su plan.' },
-  { key: 'team', titulo: 'Equipo', texto: 'Añadir y quitar personas de su cuenta y enviarles el enlace de contraseña.' },
+  { key: 'team', titulo: 'Equipo', texto: 'Añadir y retirar personas de su cuenta y enviarles el enlace de contraseña.' },
 ];
 
 function Autoservicio({ q }: { q: UseQueryResult<PortalSettings> }) {
@@ -348,7 +348,7 @@ function Claves({ q }: { q: UseQueryResult<{ keys: PortalKey[] }> }) {
         <div className="min-w-0">
           <h2 className="text-base font-semibold">Claves de conexión</h2>
           <p className="mt-0.5 text-xs text-subtle">
-            La web pública guarda una en <span className="font-mono">SKYWAY_PORTAL_KEY</span>. Solo abren la API del Área de clientes.
+            La web pública guarda una en <span className="font-mono">SKYWAY_PORTAL_KEY</span>. Solo dan acceso a la API del Área de clientes.
           </p>
         </div>
         <Button size="sm" onClick={() => setCreando(true)}>
@@ -440,7 +440,7 @@ function Claves({ q }: { q: UseQueryResult<{ keys: PortalKey[] }> }) {
         onClose={() => setRevocando(null)}
         onConfirm={() => revocando && revocar.mutate(revocando.id)}
         title="Revocar clave"
-        message={`La clave «${revocando?.name ?? ''}» dejará de funcionar al instante. Si la web pública la está usando, el Área de clientes dejará de estar disponible hasta que pongas otra.`}
+        message={`La clave «${revocando?.name ?? ''}» dejará de funcionar al instante. Si la web pública la está usando, el Área de clientes dejará de estar disponible hasta que configures otra.`}
         confirmLabel="Revocar"
         loading={revocar.isPending}
       />
@@ -451,8 +451,8 @@ function Claves({ q }: { q: UseQueryResult<{ keys: PortalKey[] }> }) {
 // ---------- Ajustes de presupuestos ----------
 
 const AL_ACEPTAR: { key: QuoteSettings['onAccept']; label: string; texto: string }[] = [
-  { key: 'draft', label: 'Crear borrador', texto: 'Se crea el borrador de la factura del pago al aceptar y se te avisa para que lo revises y lo emitas.' },
-  { key: 'issue', label: 'Emitir factura', texto: 'Se crea y se emite la factura (y se envía si el envío automático está activo). Si faltan datos fiscales, se queda en borrador.' },
+  { key: 'draft', label: 'Crear borrador', texto: 'Se crea el borrador de la factura del pago al aceptar y se te notifica para que lo revises y lo emitas.' },
+  { key: 'issue', label: 'Emitir factura', texto: 'Se crea y se emite la factura (y se envía si el envío automático está activo). Si faltan datos fiscales, queda como borrador.' },
   { key: 'none', label: 'No facturar', texto: 'No se crea factura en Skyway: el cliente solo ve las instrucciones de pago.' },
 ];
 
@@ -560,7 +560,7 @@ function AjustesPresupuestos() {
                 className="max-w-full overflow-x-auto"
               />
             </Field>
-            <Field label="Recordar el pago (días)" error={errs.paymentReminderDays} hint="Días tras aceptar. Se recuerda otra vez a la semana. 0 = sin recordatorio">
+            <Field label="Recordar el pago (días)" error={errs.paymentReminderDays} hint="Días tras aceptar. El recordatorio se repite a la semana. 0 = sin recordatorio">
               <input
                 className="input tnum"
                 inputMode="numeric"
@@ -582,12 +582,12 @@ function AjustesPresupuestos() {
           </Field>
           <label className="flex items-start justify-between gap-3 rounded-lg border border-line px-3 py-2.5">
             <span className="min-w-0">
-              <span className="block text-sm">Preparar el presupuesto solo cuando el cliente pide una ampliación</span>
+              <span className="block text-sm">Preparar el presupuesto automáticamente cuando el cliente pide una ampliación</span>
               <span className="block text-xs text-subtle">
-                Con este ajuste, el cliente recibe al momento un presupuesto con los precios del catálogo y no se activa nada hasta que lo acepta. Sin él, la petición llega a «Solicitudes» y la gestionas tú.
+                Con este ajuste, el cliente recibe al momento un presupuesto con los precios del catálogo y no se activa nada hasta que lo acepta. Sin él, la petición llega a «Solicitudes» para que la gestiones.
               </span>
             </span>
-            <Toggle checked={d.autoQuoteUpgrades} onChange={(v) => set({ autoQuoteUpgrades: v })} label="Preparar el presupuesto solo cuando el cliente pide una ampliación" />
+            <Toggle checked={d.autoQuoteUpgrades} onChange={(v) => set({ autoQuoteUpgrades: v })} label="Preparar el presupuesto automáticamente cuando el cliente pide una ampliación" />
           </label>
           <Field label="Introducción por defecto">
             <textarea className="input min-h-20" value={d.defaultIntro} onChange={(e) => set({ defaultIntro: e.target.value })} />

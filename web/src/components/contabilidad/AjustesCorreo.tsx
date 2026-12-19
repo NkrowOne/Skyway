@@ -57,7 +57,7 @@ export function AjustesCorreo({ q, correo }: { q: UseQueryResult<BillingProfileR
     : porMailway
       ? correo.ready
         ? ({ tone: 'ok', label: 'Envío por Mailway' } as const)
-        : ({ tone: 'warn', label: 'Mailway sin terminar' } as const)
+        : ({ tone: 'warn', label: 'Mailway incompleto' } as const)
       : correo.smtpConfigured
         ? ({ tone: 'ok', label: 'Configurado' } as const)
         : ({ tone: 'warn', label: 'Sin configurar' } as const);
@@ -76,8 +76,8 @@ export function AjustesCorreo({ q, correo }: { q: UseQueryResult<BillingProfileR
               {correo && (
                 <p className="rounded-lg border border-line bg-surface2/50 px-3 py-2.5 text-xs leading-5 text-sub">
                   {porMailway
-                    ? `Ahora el correo a los clientes sale por Mailway${correo.fallbackSmtp ? ', y este servidor se usa de respaldo si Mailway falla' : ''}. `
-                    : 'Ahora el correo a los clientes sale por este servidor. '}
+                    ? `El correo a los clientes se envía por Mailway${correo.fallbackSmtp ? ', y este servidor se usa de respaldo si Mailway falla' : ''}. `
+                    : 'El correo a los clientes se envía por este servidor. '}
                   El transporte se elige en{' '}
                   <Link to="/settings#correo" className={ENLACE_TEXTO}>
                     Ajustes → «Correo a clientes»
