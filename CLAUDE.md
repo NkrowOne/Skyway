@@ -95,6 +95,14 @@ Si arreglas un fallo con una prueba que lo reproduce, mejor.
   notas internas: el consumo de IA sale a precio de venta (`portalai.ts`) y los
   avisos internos se filtran con `esAvisoInterno`. Los saltos al panel
   (`sso.ts`) son de un solo uso y nunca para un administrador.
+- **IA del proyecto** (`projectai.ts`, `routes/projectai.ts`,
+  [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §7.2.3): la clave `skai_` de
+  un proyecto se emite y se renueva solo con sesión de navegador
+  (`requireSession`); su secreto se guarda cifrado con `ai-keys.key` para
+  entregarlo a los servicios al desplegar y nunca se devuelve ni se registra.
+  Una variable del servicio gana siempre a la que pone Skyway. Las tarifas
+  de IA (`aiprices.ts`) nunca se inventan: página oficial o catálogo fechado;
+  en las pruebas, `SKYWAY_AI_PRICES_SYNC=off` evita salir a internet.
 - **Cuenta Nubimio** (`cuentanubimio.ts`, `routes/cuenta.ts`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.9): la sesión del panel
   abre también el correo. El salto solo lo pide la sesión del navegador

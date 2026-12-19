@@ -235,6 +235,7 @@ export const DEPLOY_TRIGGER_LABEL: Record<string, string> = {
   'red-de-borde': 'cambio de red',
   publicacion: 'publicación',
   credenciales: 'subida con credenciales',
+  ia: 'IA del proyecto',
 };
 
 export function isActiveDeploy(status: DeploymentStatus): boolean {

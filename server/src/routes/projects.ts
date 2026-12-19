@@ -36,6 +36,7 @@ import { triggerDeploy } from '../deploy/deployer';
 import { bloqueoPorCambioConCorreo } from '../domainmigration';
 import { markManualAction } from '../monitor';
 import { mailwayConfigured, releaseProjectClient } from '../mailway';
+import { disableProjectAi, enableProjectAi, ProjectAiError } from '../projectai';
 import { confirmsDeletion, purgeProject, PurgeBlockedError, purgeSummary, warningsForAudit } from '../purge';
 import { effectiveQuota, isWorkspaceActive, workspacePlan } from '../quota';
 import { ServiceRow, ServiceRuntime, WorkspaceRow } from '../types';
@@ -115,7 +116,8 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
     if (user.role === 'member') {
       return reply.code(403).send({ error: 'Requiere ser administrador o propietario del workspace' });
     }
-    const body = projectSchema.parse(req.body);
+    // `ai`: activar la IA del proyecto al crearlo (emite su clave del gateway).
+    const body = projectSchema.extend({ ai: z.boolean().optional() }).parse(req.body);
 
     // Resolver el workspace destino según el rol.
     let workspace: WorkspaceRow | undefined;
@@ -158,7 +160,27 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
       detail: workspace ? `${project.name} · ${workspace.name}` : project.name,
     });
     reply.code(201);
-    return { project };
+    if (!body.ai) return { project };
+
+    // La IA va después y aparte: si no se puede activar, el proyecto queda creado
+    // igualmente y se dice por qué (se puede activar luego desde el proyecto).
+    let ai: { ok: true; key: string; notices: string[] } | { ok: false; error: string; code: string };
+    if (req.authMethod !== 'cookie') {
+      // Emite una credencial: como las claves de IA de la cuenta, solo desde el navegador.
+      ai = { ok: false, error: 'Activar la IA requiere una sesión de navegador, no un token de API.', code: 'session_required' };
+    } else {
+      try {
+        const r = await enableProjectAi(project.id, user);
+        ai = { ok: true, key: r.secret, notices: r.notices };
+        audit(req, 'project_ai_enabled', { type: 'project', id: project.id, detail: project.name });
+      } catch (err) {
+        if (!(err instanceof ProjectAiError)) req.log.error({ projectId: project.id, err }, 'No se ha podido activar la IA del proyecto recién creado');
+        ai = err instanceof ProjectAiError
+          ? { ok: false, error: err.message, code: err.code }
+          : { ok: false, error: 'No se ha podido activar la IA. Inténtalo desde el proyecto.', code: 'error' };
+      }
+    }
+    return { project, ai };
   });
 
   app.get('/api/projects/:id', async (req, reply) => {
@@ -220,6 +242,11 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
       // Al cambiar de workspace, se retiran los accesos de miembros del anterior
       // (sus asignaciones puntuales ya no corresponden al nuevo cliente).
       if (changingWorkspace) clearProjectMemberships(id);
+      // La clave de IA del proyecto es de la cuenta anterior: seguir usándola
+      // cargaría el consumo a un cliente que ya no tiene el proyecto.
+      if (changingWorkspace && disableProjectAi(id)) {
+        audit(req, 'project_ai_disabled', { type: 'project', id, detail: `${name}: clave de IA revocada al cambiar de cuenta` });
+      }
       // Y las comparticiones de red, en los dos sentidos: solo se comparte
       // dentro de una misma cuenta, y moverlo dejaba conectadas las redes
       // privadas de dos clientes distintos.

@@ -51,7 +51,14 @@ export interface AiModelPriceFull {
   source: 'auto' | 'manual';
   synced_at: number | null;
   updated_at: number;
-  list_source: { provider: string; date: string; usd: AnthropicListPrice; fxRate: number; currency: string } | null;
+  list_source: {
+    provider: 'anthropic' | 'gemini';
+    date: string;
+    fxRate: number;
+    currency: string;
+    source?: 'propia' | 'google' | 'anthropic' | 'catálogo';
+    usd: unknown;
+  } | null;
   list_loaded_at: number | null;
 }
 
@@ -69,6 +76,7 @@ export interface AnthropicLoadResult {
   currency: string;
   fxRate: number;
   date: string;
+  source: 'propia' | 'anthropic' | 'catálogo';
 }
 
 /** Ajustes de IA de una cuenta (`/api/workspaces/:id/ai/settings`). */
@@ -117,3 +125,78 @@ export const BILLING_MODE_LABEL: Record<AiBillingMode, string> = {
 };
 
 export const PROVIDER_LABEL: Record<AiProvider, string> = { gemini: 'Gemini', anthropic: 'Anthropic' };
+
+// ---------- IA del proyecto ----------
+
+export type ProjectAiReason =
+  | 'no_workspace' | 'no_gateway' | 'no_panel_url' | 'not_enabled' | 'suspended'
+  | 'self_service_disabled' | 'account_inactive' | 'forbidden' | 'not_billable';
+
+/** `GET /ai/availability`: ¿puede el usuario actual activar la IA en un proyecto? */
+export interface AiAvailability {
+  /** Hay pasarela utilizable: algún proveedor configurado y dirección pública del panel conocida. */
+  available: boolean;
+  /** El usuario actual puede activarla (administrador en cualquier proyecto con cuenta; propietario en los de su cuenta con la IA activada). */
+  canActivate: boolean;
+  reason: ProjectAiReason | null;
+  /** Motivo ya redactado para enseñar; null si puede. */
+  reasonText: string | null;
+}
+
+export interface ProjectAiView {
+  /** El proyecto tiene una clave viva (activa o suspendida). */
+  enabled: boolean;
+  canManage: boolean;
+  canActivate: boolean;
+  reason: ProjectAiReason | null;
+  reasonText: string | null;
+  isAdmin: boolean;
+  account: { id: string; name: string; aiEnabled: boolean; billingMode: AiBillingMode } | null;
+  key: {
+    id: string;
+    prefix: string;
+    status: 'active' | 'suspended';
+    budgetCentsMonth: number | null;
+    spendCentsCycle: number;
+    rateLimitRpm: number | null;
+    lastUsedAt: number | null;
+    createdAt: number;
+  } | null;
+  /** Variables que Skyway inyecta en los servicios del proyecto. `value` null = secreto (la clave). */
+  variables: { name: string; value: string | null }[];
+  endpoints: { gemini: string | null; openai: string | null; anthropic: string | null };
+  providers: { provider: AiProvider; configured: boolean; billable: boolean; models: number; problem: string | null }[];
+  /** Tarifa de venta vigente por modelo, en céntimos por millón de tokens (con decimales). */
+  prices: { provider: AiProvider; model: string; currency: string; inCentsMtok: number; cacheCentsMtok: number; outCentsMtok: number }[];
+  /** Nota cuando Gemini se cobra por el catálogo (no hay tarifa por modelo). */
+  pricesNote: string | null;
+  /** Última actualización automática de la tarifa (ms). */
+  pricesUpdatedAt: number | null;
+  services: { id: string; name: string; deployed: boolean; pending: boolean }[];
+  usage: {
+    cycleStart: number;
+    cycleEnd: number;
+    currency: string;
+    requests: number;
+    saleCents: number;
+    /** Solo llega al administrador. */
+    costCents?: number;
+    byModel: {
+      provider: AiProvider;
+      model: string;
+      requests: number;
+      tokensIn: number;
+      tokensCached: number;
+      tokensOut: number;
+      saleCents: number;
+      costCents?: number;
+    }[];
+    /** `day` = 'YYYY-MM-DD'. */
+    byDay: { day: string; requests: number; saleCents: number }[];
+  };
+}
+
+/** Resultado de activar la IA al crear un proyecto (`POST /projects` con `ai: true`). */
+export type ProjectAiCreateResult =
+  | { ok: true; key: string; notices: string[] }
+  | { ok: false; error: string; code: string };

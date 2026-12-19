@@ -318,6 +318,24 @@ export function hasCatalogPrices(workspaceId: string): boolean {
   return ['ai_tokens_in', 'ai_tokens_cache_in', 'ai_tokens_out'].every((m) => meterUnitPrice(workspaceId, m) != null);
 }
 
+/**
+ * Precio de venta del catálogo de la cuenta en céntimos por millón de tokens
+ * (entrada, caché y salida); null si le falta algún medidor. Es el mismo precio
+ * con el que se estima el presupuesto, para enseñárselo a quien va a consumir.
+ */
+export function catalogSalePerMtok(workspaceId: string): { inCentsMtok: number; cacheCentsMtok: number; outCentsMtok: number } | null {
+  const per = (meter: string): number | null => {
+    const pr = meterUnitPrice(workspaceId, meter);
+    if (!pr) return null;
+    return Math.round((pr.unitCents / (pr.unitSize > 1 ? pr.unitSize : 1)) * 1e6 * 10000) / 10000;
+  };
+  const inCentsMtok = per('ai_tokens_in');
+  const cacheCentsMtok = per('ai_tokens_cache_in');
+  const outCentsMtok = per('ai_tokens_out');
+  if (inCentsMtok == null || cacheCentsMtok == null || outCentsMtok == null) return null;
+  return { inCentsMtok, cacheCentsMtok, outCentsMtok };
+}
+
 /** Precio del modelo con el que cobrar por `cost_plus`; null si no tiene (entrada y salida a 0 = sin precio). */
 export function costPlusPrice(model: string): AiModelPriceRow | null {
   const row = getModelPrice(model);

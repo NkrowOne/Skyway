@@ -1,0 +1,478 @@
+import type { FastifyInstance } from 'fastify';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { getAllowedModels, setAllowedModels, setAnthropicApiKey, setGeminiApiKey } from '../src/aigateway';
+import {
+  aiPricesTick, ensureFreshPrices, getSyncState, GOOGLE_PRICING_URL, parseGooglePricingMarkdown, setPricesConfig, syncAiModelPrices,
+} from '../src/aiprices';
+import { ANTHROPIC_PRICING_URL, loadAnthropicPrices, parseAnthropicPricingMarkdown } from '../src/anthropicprices';
+import { buildApp } from '../src/app';
+import { signToken } from '../src/auth';
+import { closeDb, createUser, deleteModelPrice, getModelPrice, initDb, listModelPrices, setModelPrice, setSetting } from '../src/db';
+import { hashPassword } from '../src/util';
+
+/**
+ * Tarifas de IA automáticas: lectura de las páginas oficiales de Google y de
+ * Anthropic (con el formato real que sirven), sincronización de los dos
+ * proveedores con un solo tipo de cambio y refresco al emitir una clave. Las
+ * páginas y el BCE se simulan con `fetch`.
+ */
+
+// Una celda por línea, como la sirve Google.
+const fila = (...celdas: string[]) => `<tr>\n${celdas.map((c) => `<td>\n\n${c}\n\n</td>`).join('\n')}\n</tr>`;
+const tabla = (...filas: string[]) =>
+  `<table>\n<thead>\n<tr>\n<th>\n\nFeature\n\n</th>\n<th>\n\nFree Tier\n\n</th>\n<th>\n\nPaid Tier, per 1M tokens in USD\n\n</th>\n</tr>\n</thead>\n<tbody>\n${filas.join('\n')}\n</tbody>\n</table>`;
+
+const GOOGLE_MD = `# Gemini Developer API pricing
+
+## Gemini Carbon {#gemini-4-carbon}
+
+*[\`gemini-4-carbon\`](/docs/models/gemini-4-carbon)*
+
+[Try it in Google AI Studio](https://aistudio.google.com/prompts/new_chat?model=gemini-4-carbon)
+
+Standard
+
+${tabla(
+  fila('Input price', 'Not available', '$4.00'),
+  fila('Output price (including thinking tokens)', 'Not available', '$20.00'),
+  fila('Context caching price', 'Not available', '$0.20   \nImplicit caching only (explicit caching is not supported).'),
+  fila('Grounding with Google Search*', 'Not available', '5,000 free search requests per month, then $14 per 1,000 requests.'),
+)}
+
+Batch
+
+${tabla(fila('Input price', 'Not available', '$2.00'), fila('Output price (including thinking tokens)', 'Not available', '$10.00'))}
+
+## Gemini 4 Live {#gemini-4-live}
+
+*[\`gemini-4-live\`](/docs/models/gemini-4-live)*
+
+Standard
+
+${tabla(fila('Input price', 'Not available', '$3.00 (audio)'), fila('Output price', 'Not available', '$12.00 (audio)'))}
+
+## Gemini 3.8 Flash {#gemini-3.8-flash}
+
+*[\`gemini-3.8-flash\`](/docs/models/gemini-3.8-flash)*
+
+Standard
+
+${tabla(
+  fila('Input price', 'Free of charge', '$0.75 through December 31, 2026.   \n$1.50 starting January 1, 2027.'),
+  fila('Output price (including thinking tokens)', 'Free of charge', '$3.75 through December 31, 2026.   \n$7.50 starting January 1, 2027.'),
+  fila(
+    'Context caching price',
+    'Free of charge',
+    '$0.075 through December 31, 2026.   \n$0.15 starting January 1, 2027.   \n$0.50 / 1,000,000 tokens per hour (storage price) through December 31, 2026.   \n$1.00 / 1,000,000 tokens per hour (storage price) starting January 1, 2027.',
+  ),
+)}
+
+## Gemini 3.1 Flash-Lite {#gemini-3.1-flash-lite}
+
+*[\`gemini-3.1-flash-lite\`](/docs/models/gemini-3.1-flash-lite)*
+
+Standard
+
+${tabla(
+  fila('Input price', 'Free of charge', '$0.25 (text / image / video)    \n$0.50 (audio)'),
+  fila('Output price (including thinking tokens)', 'Free of charge', '$1.50'),
+  fila('Context caching price', 'Not available', '$0.025 (text / image / video)    \n$0.05 (audio)    \n$1.00 / 1,000,000 tokens per hour (storage price)'),
+)}
+
+## Gemini 3.1 Pro Preview {#gemini-3.1-pro-preview}
+
+*[\`gemini-3.1-pro-preview\`](/docs/models/gemini-3.1-pro-preview) and
+[\`gemini-3.1-pro-preview-customtools\`](/docs/models/gemini-3.1-pro-preview#gemini-31-pro-preview-customtools)*
+
+Standard
+
+${tabla(
+  fila('Input price', 'Not available', '$2.00, prompts <= 200k tokens    \n$4.00, prompts > 200k tokens'),
+  fila('Output price (including thinking tokens)', 'Not available', '$12.00, prompts <= 200k tokens    \n$18.00, prompts > 200k'),
+  fila('Context caching price', 'Not available', '$0.20, prompts <= 200k tokens    \n$0.40, prompts > 200k    \n$4.50 / 1,000,000 tokens per hour (storage price)'),
+)}
+
+## Gemini Nano Banana 3 🍌 {#gemini-nano-banana-3}
+
+*[\`gemini-nano-banana-3\`](/docs/models/gemini-nano-banana-3)*
+
+Standard
+
+${tabla(fila('Input price', 'Not available', '$0.50 (text / image)'), fila('Output price', 'Not available', '$60.00 (images)'))}
+
+## Pricing for tools {#pricing-for-tools}
+
+${tabla(fila('Google Search', 'Not available', '$14 / 1,000 requests'))}
+`;
+
+const ANTHROPIC_MD = `# Pricing
+
+## Model pricing
+
+The following table shows pricing for all Claude models:
+
+| Model | Base input tokens | 5m cache writes | 1h cache writes | Cache hits and refreshes | Output tokens |
+| :---- | :---- | :---- | :---- | :---- | :---- |
+| Claude Fable 5.2 | $8 / MTok | $10 / MTok | $16 / MTok | $0.20 / MTok<sup>1</sup> | $40 / MTok |
+| Claude Mythos 5.2 ([limited availability](https://support.claude.com/articles/14604842)) | $8 / MTok | $10 / MTok | $16 / MTok | $0.20 / MTok<sup>1</sup> | $40 / MTok |
+| Claude Opus 5.5 | $4 / MTok | $5 / MTok | $8 / MTok | $0.20 / MTok<sup>2</sup> | $20 / MTok |
+| Claude Opus 4.1 ([retired, except on Claude Models on Google Cloud (Google managed) and Bedrock](https://platform.claude.com/docs/en/about-claude/model-deprecations)) | $15 / MTok | $18.75 / MTok | $30 / MTok | $1.50 / MTok | $75 / MTok |
+| Claude Sonnet 5.5 | $2.50 / MTok | $3.125 / MTok | $5 / MTok | $0.125 / MTok<sup>2</sup> | $12.50 / MTok |
+| Claude Sonnet 5 | $2 / MTok<sup>3</sup> | $2.50 / MTok | $4 / MTok | $0.20 / MTok | $10 / MTok<sup>3</sup> |
+| Claude Haiku 5.5 (for prompts up to 100,000 tokens) | $0.10 / MTok | $0.125 / MTok | $0.20 / MTok | $0.01 / MTok | $0.50 / MTok |
+| Claude Haiku 5.5 (for prompts over 100,000 tokens) | $0.50 / MTok | $0.625 / MTok | $1 / MTok | $0.05 / MTok | $2.50 / MTok |
+| Claude Haiku 4.5 | $1 / MTok | $1.25 / MTok | $2 / MTok | $0.10 / MTok | $5 / MTok |
+
+*<sup>1 Cache hits and refreshes are priced at 0.025x the base input price.</sup>*
+
+## Batch processing
+
+| Model | Batch input | Batch output |
+| :---- | :---- | :---- |
+| Claude Opus 5.5 | $2 / MTok | $10 / MTok |
+`;
+
+const DIC_2026 = Date.UTC(2026, 11, 19);
+
+describe('lectura de la página de precios de Google (Markdown)', () => {
+  const precios = parseGooglePricingMarkdown(GOOGLE_MD, DIC_2026);
+
+  it('toma la tarifa estándar de pago, no la de batch', () => {
+    expect(precios['gemini-4-carbon']).toEqual({ in: 4, cache: 0.2, out: 20 });
+  });
+
+  it('de un precio con vigencia aplica el que rige en la fecha', () => {
+    expect(precios['gemini-3.8-flash']).toEqual({ in: 0.75, cache: 0.075, out: 3.75 });
+    // El último día del precio de lanzamiento todavía cuenta; al siguiente, el nuevo.
+    expect(parseGooglePricingMarkdown(GOOGLE_MD, Date.UTC(2026, 11, 31, 23))['gemini-3.8-flash'].in).toBe(0.75);
+    expect(parseGooglePricingMarkdown(GOOGLE_MD, Date.UTC(2027, 0, 1, 1))['gemini-3.8-flash']).toEqual({ in: 1.5, cache: 0.15, out: 7.5 });
+  });
+
+  it('de los precios por modalidad toma el de texto y nunca el almacenamiento de la caché', () => {
+    expect(precios['gemini-3.1-flash-lite']).toEqual({ in: 0.25, cache: 0.025, out: 1.5 });
+  });
+
+  it('el precio por tamaño del prompt se convierte en tramo largo, para todos los ids de la sección', () => {
+    const esperado = { in: 2, cache: 0.2, out: 12, long: { threshold: 200_000, in: 4, cache: 0.4, out: 18 } };
+    expect(precios['gemini-3.1-pro-preview']).toEqual(esperado);
+    expect(precios['gemini-3.1-pro-preview-customtools']).toEqual(esperado);
+    // El nombre estable de una preview hereda su tarifa mientras no tenga sección propia.
+    expect(precios['gemini-3.1-pro']).toEqual(esperado);
+  });
+
+  it('descarta las familias que no se tarifan por token de texto y las secciones que no son modelos', () => {
+    expect(Object.keys(precios).sort()).toEqual([
+      'gemini-3.1-flash-lite', 'gemini-3.1-pro', 'gemini-3.1-pro-preview', 'gemini-3.1-pro-preview-customtools', 'gemini-3.8-flash', 'gemini-4-carbon',
+    ]);
+  });
+
+  it('de una página que no se entiende no saca nada (manda el catálogo)', () => {
+    expect(parseGooglePricingMarkdown('<!doctype html><html><body><app-root></app-root></body></html>')).toEqual({});
+    expect(parseGooglePricingMarkdown(`## Gemini X {#gemini-9-pro}\n\n${tabla(fila('Input price', 'n/a', 'Contact sales'))}`)).toEqual({});
+  });
+});
+
+describe('lectura de la página de precios de Anthropic (Markdown)', () => {
+  const precios = parseAnthropicPricingMarkdown(ANTHROPIC_MD);
+
+  it('convierte el nombre comercial en el id de la API y lee las cinco tarifas', () => {
+    expect(precios['claude-opus-5-5']).toEqual({ in: 4, out: 20, cacheRead: 0.2, cacheWrite5m: 5, cacheWrite1h: 8 });
+    expect(precios['claude-sonnet-5']).toEqual({ in: 2, out: 10, cacheRead: 0.2, cacheWrite5m: 2.5, cacheWrite1h: 4 });
+  });
+
+  it('los paréntesis y enlaces del nombre no forman parte del id', () => {
+    expect(precios['claude-mythos-5-2']).toBeDefined();
+    expect(precios['claude-opus-4-1']?.in).toBe(15);
+  });
+
+  it('las dos filas de Haiku 5.5 son un modelo con tramo largo', () => {
+    expect(precios['claude-haiku-5-5']).toEqual({
+      in: 0.1, out: 0.5, cacheRead: 0.01, cacheWrite5m: 0.125, cacheWrite1h: 0.2,
+      long: { threshold: 100_000, in: 0.5, out: 2.5, cacheRead: 0.05, cacheWrite5m: 0.625, cacheWrite1h: 1 },
+    });
+  });
+
+  it('solo lee la tabla de tarifa de lista, no la de batch', () => {
+    expect(Object.keys(precios)).toHaveLength(8);
+    expect(parseAnthropicPricingMarkdown('| Model | Batch input | Batch output |\n| :-- | :-- | :-- |\n| Claude Opus 5.5 | $2 / MTok | $10 / MTok |')).toEqual({});
+  });
+});
+
+// ---------- sincronización ----------
+
+type Red = { google?: string | null; anthropic?: string | null; fx?: number | null; propia?: string | null };
+let red: Red = {};
+let llamadas: string[] = [];
+
+function simularRed(): void {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      const u = String(url);
+      llamadas.push(u);
+      const texto = (body: string | null | undefined) => (body == null ? new Response('', { status: 503 }) : new Response(body, { status: 200 }));
+      if (u === GOOGLE_PRICING_URL) return texto(red.google);
+      if (u === ANTHROPIC_PRICING_URL) return texto(red.anthropic);
+      if (u.startsWith('https://api.frankfurter.app/')) return red.fx == null ? new Response('', { status: 503 }) : texto(JSON.stringify({ base: 'USD', rates: { EUR: red.fx } }));
+      if (u === 'https://precios.test/tarifa.json') return texto(red.propia);
+      if (u.includes('/v1beta/models')) return texto(JSON.stringify({ models: [{ name: 'models/gemini-4-carbon', supportedGenerationMethods: ['generateContent'] }, { name: 'models/gemini-sin-tarifa' }] }));
+      if (u.includes('/v1/models')) return texto(JSON.stringify({ data: [{ id: 'claude-opus-5-5' }, { id: 'claude-haiku-4-5-20251001' }, { id: 'claude-sin-tarifa-9' }], has_more: false }));
+      return new Response('', { status: 404 });
+    }),
+  );
+}
+
+/** micro-céntimos por Mtok de un precio en USD con un cambio dado. */
+const micros = (usd: number, fx: number) => Math.round(usd * fx * 100 * 1e6);
+
+const SO = { 'sec-fetch-site': 'same-origin' };
+let app: FastifyInstance;
+let adminCookie = '';
+
+beforeAll(async () => {
+  initDb();
+  const admin = createUser('admin@test.local', hashPassword('secreto123'), 'admin');
+  adminCookie = `skyway_token=${signToken(admin.id)}`;
+  app = buildApp();
+  await app.ready();
+});
+
+afterAll(async () => {
+  await app.close();
+  closeDb();
+});
+
+beforeEach(() => {
+  // Este fichero sí ejercita la salida a internet (simulada).
+  delete process.env.SKYWAY_AI_PRICES_SYNC;
+  red = { google: GOOGLE_MD, anthropic: ANTHROPIC_MD, fx: 0.9 };
+  llamadas = [];
+  simularRed();
+  for (const p of listModelPrices()) deleteModelPrice(p.model);
+  setAllowedModels(['gemini-4-carbon', 'gemini-3.1-pro-preview', 'claude-opus-5-5', 'claude-haiku-5-5']);
+  setPricesConfig({ auto: true, url: '', currency: 'EUR', defaultMarginPct: 20, autoAllow: false });
+  setGeminiApiKey(null);
+  setAnthropicApiKey(null);
+  for (const k of ['ai.prices.lastAt', 'ai.prices.last', 'ai.prices.fx', 'ai.prices.fxAt']) setSetting(k, null);
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  process.env.SKYWAY_AI_PRICES_SYNC = 'off';
+});
+
+describe('sincronización de precios de los dos proveedores', () => {
+  it('escribe el coste de Gemini y de Anthropic con la tarifa oficial y un solo tipo de cambio', async () => {
+    const r = await syncAiModelPrices('manual');
+    expect(r.ok, r.error ?? '').toBe(true);
+    expect(r.sources).toEqual({ gemini: 'google', anthropic: 'anthropic' });
+    expect(r.fxRate).toBe(0.9);
+    expect(r.added.sort()).toEqual(['claude-haiku-5-5', 'claude-opus-5-5', 'gemini-3.1-pro-preview', 'gemini-4-carbon']);
+
+    const carbon = getModelPrice('gemini-4-carbon')!;
+    expect(carbon).toMatchObject({ source: 'auto', currency: 'EUR', margin_pct: 20, cost_micros_in: micros(4, 0.9), cost_micros_cache: micros(0.2, 0.9), cost_micros_out: micros(20, 0.9) });
+    expect(JSON.parse(carbon.list_source!)).toMatchObject({ provider: 'gemini', source: 'google', fxRate: 0.9, currency: 'EUR' });
+
+    // El tramo largo de Gemini queda guardado y se cobra a partir de su umbral.
+    expect(getModelPrice('gemini-3.1-pro-preview')).toMatchObject({ long_threshold_tokens: 200_000, long_cost_micros_in: micros(4, 0.9), long_cost_micros_out: micros(18, 0.9) });
+
+    const opus = getModelPrice('claude-opus-5-5')!;
+    expect(opus).toMatchObject({
+      source: 'auto', provider: 'anthropic', cost_micros_in: micros(4, 0.9), cost_micros_out: micros(20, 0.9), cost_micros_cache: micros(0.2, 0.9),
+      cost_micros_cache_write_5m: micros(5, 0.9), cost_micros_cache_write_1h: micros(8, 0.9),
+    });
+    expect(JSON.parse(opus.list_source!)).toMatchObject({ provider: 'anthropic', source: 'anthropic' });
+    expect(getModelPrice('claude-haiku-5-5')).toMatchObject({ long_threshold_tokens: 100_000, long_cost_micros_in: micros(0.5, 0.9) });
+  });
+
+  it('un segundo pase sin cambios no reescribe nada; un cambio de tarifa conserva el margen', async () => {
+    await syncAiModelPrices('manual');
+    setModelPrice({ ...getModelPrice('claude-opus-5-5')!, margin_pct: 35 });
+    const igual = await syncAiModelPrices('manual');
+    expect(igual.added).toEqual([]);
+    expect(igual.updated).toEqual([]);
+    expect(igual.unchanged).toHaveLength(4);
+
+    red.anthropic = ANTHROPIC_MD.replace('| Claude Opus 5.5 | $4 / MTok | $5 / MTok | $8 / MTok | $0.20', '| Claude Opus 5.5 | $6 / MTok | $7.50 / MTok | $12 / MTok | $0.30');
+    const cambio = await syncAiModelPrices('auto');
+    expect(cambio.updated).toEqual(['claude-opus-5-5']);
+    expect(getModelPrice('claude-opus-5-5')).toMatchObject({ cost_micros_in: micros(6, 0.9), margin_pct: 35, source: 'auto' });
+  });
+
+  it('un coste fijado a mano no se pisa, tampoco el de un modelo de Anthropic', async () => {
+    setModelPrice({ model: 'claude-opus-5-5', cost_micros_in: 111, cost_micros_cache: 11, cost_micros_out: 999, margin_pct: 10, currency: 'EUR', source: 'manual' });
+    const r = await syncAiModelPrices('manual');
+    expect(r.manual).toEqual(['claude-opus-5-5']);
+    expect(getModelPrice('claude-opus-5-5')).toMatchObject({ cost_micros_in: 111, source: 'manual' });
+  });
+
+  it('las tarifas de Anthropic cargadas antes de la sincronización automática pasan a mantenerse solas', async () => {
+    // Así las dejaba «Cargar tarifas de Anthropic»: `manual`, con la tarifa de origen.
+    loadAnthropicPrices({ fxRate: 1, currency: 'EUR', defaultMarginPct: 25, allow: false, models: ['claude-opus-5-5', 'claude-haiku-5-5'] });
+    for (const m of ['claude-opus-5-5', 'claude-haiku-5-5']) setModelPrice({ ...getModelPrice(m)!, source: 'manual', synced_at: null });
+    // Una de ellas la corrigió después la administración: esa sí es manual de verdad.
+    setModelPrice({ ...getModelPrice('claude-haiku-5-5')!, cost_micros_in: 123456, source: 'manual' });
+
+    const r = await syncAiModelPrices('auto');
+    expect(r.updated).toContain('claude-opus-5-5');
+    expect(r.manual).toEqual(['claude-haiku-5-5']);
+    expect(getModelPrice('claude-opus-5-5')).toMatchObject({ source: 'auto', cost_micros_in: micros(4, 0.9), margin_pct: 25 });
+    expect(getModelPrice('claude-haiku-5-5')).toMatchObject({ source: 'manual', cost_micros_in: 123456 });
+  });
+
+  it('sin página oficial manda el catálogo interno, y el modelo sin tarifa se queda como estaba', async () => {
+    red.google = '<html><body>sin tablas</body></html>';
+    red.anthropic = null;
+    setAllowedModels([...getAllowedModels(), 'gemini-inventado-9', 'claude-inventado-9']);
+    const r = await syncAiModelPrices('manual');
+    expect(r.ok).toBe(true);
+    expect(r.sources).toEqual({ gemini: 'catálogo', anthropic: 'catálogo' });
+    expect(r.source).toBe('catálogo');
+    expect(r.missing.sort()).toEqual(['claude-inventado-9', 'gemini-inventado-9']);
+    expect(getModelPrice('claude-inventado-9')).toBeUndefined();
+    expect(JSON.parse(getModelPrice('claude-opus-5-5')!.list_source!)).toMatchObject({ source: 'catálogo' });
+  });
+
+  it('sin tipo de cambio (ni descargado ni guardado) no escribe ningún precio', async () => {
+    red.fx = null;
+    const r = await syncAiModelPrices('manual');
+    expect(r.ok).toBe(false);
+    expect(r.error).toContain('USD→EUR');
+    expect(listModelPrices()).toEqual([]);
+
+    // Con un cambio guardado (el último descargado o el escrito a mano) sí se puede convertir.
+    setPricesConfig({ fxRate: 0.95 });
+    const r2 = await syncAiModelPrices('manual');
+    expect(r2.ok).toBe(true);
+    expect(getModelPrice('gemini-4-carbon')).toMatchObject({ cost_micros_in: micros(4, 0.95) });
+  });
+
+  it('avisa de los modelos nuevos de los dos proveedores con tarifa conocida y solo los permite si se pidió', async () => {
+    setGeminiApiKey('clave-google');
+    setAnthropicApiKey('sk-ant-operador');
+    setAllowedModels(['gemini-3.1-pro-preview', 'claude-haiku-5-5']);
+    const r = await syncAiModelPrices('manual');
+    // El id con sufijo de fecha se reconoce por su nombre sin sufijo.
+    expect(r.discovered).toEqual(['claude-haiku-4-5', 'claude-opus-5-5', 'gemini-4-carbon']);
+    expect(getAllowedModels()).not.toContain('claude-opus-5-5');
+
+    setPricesConfig({ autoAllow: true });
+    const r2 = await syncAiModelPrices('manual');
+    expect(r2.discovered).toEqual([]);
+    expect(getAllowedModels()).toEqual(expect.arrayContaining(['claude-opus-5-5', 'claude-haiku-4-5', 'gemini-4-carbon']));
+    expect(getModelPrice('claude-opus-5-5')).toMatchObject({ source: 'auto', cost_micros_in: micros(4, 0.9) });
+  });
+
+  it('una fuente propia con modelos de un proveedor sustituye solo la página de ese proveedor', async () => {
+    red.propia = JSON.stringify({ 'claude-opus-5-5': { in: 3, out: 15, cache: 0.3 } });
+    setPricesConfig({ url: 'https://precios.test/tarifa.json' });
+    const r = await syncAiModelPrices('manual');
+    expect(r.sources).toEqual({ gemini: 'google', anthropic: 'propia' });
+    expect(llamadas).not.toContain(ANTHROPIC_PRICING_URL);
+    // Lo que la fuente propia no trae se completa con los multiplicadores estándar.
+    expect(getModelPrice('claude-opus-5-5')).toMatchObject({ cost_micros_in: micros(3, 0.9), cost_micros_cache_write_5m: micros(3.75, 0.9), cost_micros_cache_write_1h: micros(6, 0.9) });
+    expect(getModelPrice('gemini-4-carbon')).toMatchObject({ cost_micros_in: micros(4, 0.9) });
+  });
+});
+
+describe('cuándo se refresca la tarifa', () => {
+  it('al emitir una clave se refresca si la última lectura es antigua, y no si es reciente', async () => {
+    await ensureFreshPrices();
+    expect(getSyncState().last?.ok).toBe(true);
+    expect(getModelPrice('gemini-4-carbon')).toBeDefined();
+
+    llamadas = [];
+    await ensureFreshPrices();
+    expect(llamadas).toEqual([]);
+
+    setSetting('ai.prices.lastAt', String(Date.now() - 2 * 3600_000));
+    await ensureFreshPrices();
+    expect(llamadas).toContain(GOOGLE_PRICING_URL);
+  });
+
+  it('con el automático desactivado o sin salida a internet no se refresca sola', async () => {
+    setPricesConfig({ auto: false });
+    await ensureFreshPrices();
+    await aiPricesTick(new Date());
+    expect(llamadas).toEqual([]);
+
+    setPricesConfig({ auto: true });
+    process.env.SKYWAY_AI_PRICES_SYNC = 'off';
+    await ensureFreshPrices();
+    await aiPricesTick(new Date());
+    expect(llamadas).toEqual([]);
+    expect(getSyncState().lastAt).toBeNull();
+  });
+
+  it('el tic diario no repite el pase, salvo que aparezca un modelo permitido sin precio', async () => {
+    await aiPricesTick(new Date());
+    expect(getSyncState().last?.added).toHaveLength(4);
+    llamadas = [];
+    await aiPricesTick(new Date());
+    expect(llamadas).toEqual([]);
+
+    setAllowedModels([...getAllowedModels(), 'gemini-3.8-flash']);
+    await aiPricesTick(new Date());
+    expect(getModelPrice('gemini-3.8-flash')).toBeDefined();
+
+    // Un modelo sin tarifa en ninguna fuente no dispara un pase en cada tic.
+    setAllowedModels([...getAllowedModels(), 'gemini-inventado-9']);
+    await aiPricesTick(new Date());
+    expect(getSyncState().last?.missing).toEqual(['gemini-inventado-9']);
+    llamadas = [];
+    await aiPricesTick(new Date());
+    expect(llamadas).toEqual([]);
+  });
+});
+
+describe('rutas de precios', () => {
+  const admin = () => ({ cookie: adminCookie, ...SO });
+
+  it('«Cargar tarifas de Anthropic» sin tipo de cambio usa el del BCE y la página oficial', async () => {
+    const r = await app.inject({ method: 'POST', url: '/api/ai/gateway/prices/anthropic/load', payload: { marginPct: 30 }, headers: admin() });
+    expect(r.statusCode, r.body).toBe(200);
+    expect(r.json()).toMatchObject({ source: 'anthropic', fxRate: 0.9, currency: 'EUR' });
+    expect(r.json().loaded).toContain('claude-sonnet-5-5');
+    // La página trae Sonnet 5.5 a 2,50 $; el catálogo interno, a 2 $: manda la página.
+    expect(getModelPrice('claude-sonnet-5-5')).toMatchObject({ source: 'auto', cost_micros_in: micros(2.5, 0.9), margin_pct: 30 });
+    expect(getAllowedModels()).toContain('claude-sonnet-5-5');
+    expect(llamadas).not.toContain(GOOGLE_PRICING_URL);
+  });
+
+  it('con el tipo de cambio escrito se aplica ese', async () => {
+    const r = await app.inject({ method: 'POST', url: '/api/ai/gateway/prices/anthropic/load', payload: { fxRate: 1.1, models: ['claude-opus-5-5'] }, headers: admin() });
+    expect(r.statusCode, r.body).toBe(200);
+    expect(r.json().fxRate).toBe(1.1);
+    expect(getModelPrice('claude-opus-5-5')).toMatchObject({ cost_micros_in: micros(4, 1.1) });
+  });
+
+  it('«Actualizar ahora» devuelve la fuente de cada proveedor y el listado la enseña', async () => {
+    const r = await app.inject({ method: 'POST', url: '/api/ai/gateway/prices/sync', headers: admin() });
+    expect(r.statusCode, r.body).toBe(200);
+    expect(r.json().sources).toEqual({ gemini: 'google', anthropic: 'anthropic' });
+    const lista = await app.inject({ method: 'GET', url: '/api/ai/gateway/prices', headers: admin() });
+    expect(lista.json().sync.last.sources).toEqual({ gemini: 'google', anthropic: 'anthropic' });
+    const opus = lista.json().models.find((m: { model: string }) => m.model === 'claude-opus-5-5');
+    expect(opus).toMatchObject({ source: 'auto', provider: 'anthropic' });
+    expect(opus.list_source).toMatchObject({ provider: 'anthropic', source: 'anthropic', fxRate: 0.9 });
+  });
+
+  it('guardar solo el margen desde el panel no saca la fila del automático; tocar el tramo largo, sí', async () => {
+    await syncAiModelPrices('manual');
+    const leer = async () => (await app.inject({ method: 'GET', url: '/api/ai/gateway/prices', headers: admin() })).json().models.find((m: { model: string }) => m.model === 'claude-haiku-5-5');
+    const fila = await leer();
+    const cuerpo = {
+      costCentsMtokIn: fila.cost_cents_mtok_in, costCentsMtokCache: fila.cost_cents_mtok_cache, costCentsMtokOut: fila.cost_cents_mtok_out, marginPct: 40,
+      costCentsMtokCacheWrite5m: fila.cost_cents_mtok_cache_write_5m, costCentsMtokCacheWrite1h: fila.cost_cents_mtok_cache_write_1h,
+      longThresholdTokens: fila.long_threshold_tokens, longCostCentsMtokIn: fila.long_cost_cents_mtok_in, longCostCentsMtokCache: fila.long_cost_cents_mtok_cache,
+      longCostCentsMtokOut: fila.long_cost_cents_mtok_out, longCostCentsMtokCacheWrite5m: fila.long_cost_cents_mtok_cache_write_5m,
+      longCostCentsMtokCacheWrite1h: fila.long_cost_cents_mtok_cache_write_1h,
+    };
+    const r = await app.inject({ method: 'PUT', url: '/api/ai/gateway/prices/claude-haiku-5-5', payload: cuerpo, headers: admin() });
+    expect(r.statusCode, r.body).toBe(200);
+    expect(getModelPrice('claude-haiku-5-5')).toMatchObject({ source: 'auto', margin_pct: 40, long_cost_micros_in: micros(0.5, 0.9) });
+
+    const r2 = await app.inject({ method: 'PUT', url: '/api/ai/gateway/prices/claude-haiku-5-5', payload: { ...cuerpo, longThresholdTokens: 50_000 }, headers: admin() });
+    expect(r2.statusCode, r2.body).toBe(200);
+    expect(getModelPrice('claude-haiku-5-5')).toMatchObject({ source: 'manual', long_threshold_tokens: 50_000 });
+  });
+});

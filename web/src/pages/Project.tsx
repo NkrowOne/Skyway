@@ -1,7 +1,7 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeftRight, BellRing, Database, FileText, KeyRound, Layers, Mail, MoreHorizontal, Pencil, Plus, RefreshCw, Search, Signal, Trash2, X } from 'lucide-react';
+import { ArrowLeftRight, BellRing, Database, FileText, KeyRound, Layers, Mail, MoreHorizontal, Pencil, Plus, RefreshCw, Search, Signal, Sparkles, Trash2, X } from 'lucide-react';
 import { ApiError, api, openStream } from '../api';
 import { useLatch, usePresence } from '../hooks';
 import { Button, Chip, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, Menu, MenuItem, Modal, Skeleton, useToast } from '../components/ui';
@@ -22,6 +22,7 @@ const SharedVarsModal = lazy(() => import('../components/SharedVarsModal'));
 const GithubModal = lazy(() => import('../components/GithubModal'));
 const StatusPageModal = lazy(() => import('../components/StatusPageModal'));
 const MailModal = lazy(() => import('../components/MailModal'));
+const ProjectAiModal = lazy(() => import('../components/ProjectAiModal'));
 const CambioDominioModal = lazy(() => import('../components/cambio-dominio/CambioDominioModal'));
 const ImportReportView = lazy(() => import('../components/RailwayImportModal').then((m) => ({ default: m.ImportReportView })));
 
@@ -269,6 +270,7 @@ export default function ProjectPage() {
   const [githubOpen, setGithubOpen] = useState(false);
   const [statusOpen, setStatusOpen] = useState(false);
   const [mailOpen, setMailOpen] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
   const [cambioOpen, setCambioOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [editName, setEditName] = useState('');
@@ -296,6 +298,7 @@ export default function ProjectPage() {
   const githubLatched = useLatch(githubOpen);
   const statusLatched = useLatch(statusOpen);
   const mailLatched = useLatch(mailOpen);
+  const aiLatched = useLatch(aiOpen);
   const cambioLatched = useLatch(cambioOpen);
 
   const project = useQuery({
@@ -609,6 +612,14 @@ export default function ProjectPage() {
                   <Mail size={13} /> Correo
                 </Button>
               )}
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setAiOpen(true)}
+                title="Clave de IA del proyecto, uso medido y tarifas vigentes"
+              >
+                <Sparkles size={13} /> IA
+              </Button>
               {isManager && (
                 <Button
                   variant="secondary"
@@ -693,6 +704,16 @@ export default function ProjectPage() {
                       Correo
                     </MenuItem>
                   )}
+                  <MenuItem
+                    className="sm:hidden"
+                    icon={<Sparkles size={14} />}
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setAiOpen(true);
+                    }}
+                  >
+                    IA
+                  </MenuItem>
                   {isManager && (
                     <>
                       <MenuItem
@@ -981,6 +1002,12 @@ export default function ProjectPage() {
             projectName={proj.name}
             services={services}
           />
+        </Suspense>
+      )}
+
+      {aiLatched && (
+        <Suspense fallback={null}>
+          <ProjectAiModal open={aiOpen} onClose={() => setAiOpen(false)} projectId={proj.id} projectName={proj.name} />
         </Suspense>
       )}
 

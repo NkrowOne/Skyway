@@ -64,11 +64,15 @@ import {
   tokensFromUsageMetadata,
   workspaceBillingMode,
 } from '../aigateway';
-import { ANTHROPIC_LIST_DATE, ANTHROPIC_LIST_USD, loadAnthropicPrices } from '../anthropicprices';
+import { ANTHROPIC_LIST_DATE, ANTHROPIC_LIST_USD } from '../anthropicprices';
+import { disableProjectAi } from '../projectai';
 import { aiUsageBreakdown, aiUsageSummary } from '../aiusage';
 import { getPortalSettings } from '../brandmail';
 import { getBillingProfile } from '../company';
-import { GEMINI_LIST_DATE, GEMINI_LIST_USD, getPricesConfig, getSyncState, setPricesConfig, syncAiModelPrices } from '../aiprices';
+import {
+  ensureFreshPrices, GEMINI_LIST_DATE, GEMINI_LIST_USD, getPricesConfig, getSyncState, loadAnthropicTariff, setPricesConfig, syncAiModelPrices,
+  syncPricesInBackground,
+} from '../aiprices';
 import { WorkspaceApiKeyRow, WorkspaceRow } from '../types';
 import { randomToken, safeParse } from '../util';
 
@@ -88,6 +92,8 @@ function publicKey(k: WorkspaceApiKeyRow) {
     last_used_at: k.last_used_at,
     expires_at: k.expires_at,
     created_at: k.created_at,
+    // Clave de «IA del proyecto»: la emite Skyway y la reciben sus servicios al desplegar.
+    project_id: k.project_id ?? null,
   };
 }
 
@@ -763,9 +769,14 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
     // Crear exige sesión de navegador: una clave robada no puede emitir más claves.
     mgmt.post('/api/workspaces/:id/keys', { preHandler: requireSession }, async (req, reply) => {
       const { id } = req.params as { id: string };
+      if (!getWorkspace(id)) return reply.code(404).send({ error: 'Workspace no encontrado' });
+      if (!assertWorkspaceAccess(req, reply, id)) return reply;
+      // Quien recibe una clave paga la tarifa vigente: se refresca antes de emitirla.
+      // Es la única espera de la ruta; la cuenta se lee después, para que ninguna
+      // comprobación (suspensión, tope de claves) se haga con datos de antes.
+      await ensureFreshPrices();
       const ws = getWorkspace(id);
       if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
-      if (!assertWorkspaceAccess(req, reply, id)) return reply;
       // El autoservicio de la IA (Ajustes → Área de clientes) rige también el panel
       // para quien no es administrador. Solo para CREAR: revocar sigue abierto
       // (es lo que corta una clave filtrada) y leer también.
@@ -870,7 +881,10 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       if (!assertWorkspaceAccess(req, reply, id)) return reply;
       const key = getWorkspaceApiKey(keyId);
       if (!key || key.workspace_id !== id) return reply.code(404).send({ error: 'Clave no encontrada' });
-      updateWorkspaceApiKey(keyId, { status: 'revoked', revoked_at: Date.now() });
+      // La de «IA del proyecto» se revoca por su camino: borra el secreto guardado
+      // y deja los servicios con cambios sin aplicar (aún tienen las variables).
+      if (key.project_id && key.status !== 'revoked') disableProjectAi(key.project_id);
+      else updateWorkspaceApiKey(keyId, { status: 'revoked', revoked_at: Date.now() });
       audit(req, 'ws_api_key_revoked', { type: 'workspace', id });
       return { ok: true };
     });
@@ -930,6 +944,9 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       if (body.explainEnabled !== undefined) setExplicacionActivada(body.explainEnabled);
       if (body.explainModel !== undefined) setModeloExplicacion(body.explainModel || null);
       audit(req, 'ai_gateway_config_updated', { type: 'system', id: 'ai-gateway' });
+      // Una clave de proveedor o un modelo recién permitido pueden no tener precio
+      // todavía: se busca ya, sin esperar al pase diario (y sin retrasar la respuesta).
+      if (body.allowedModels !== undefined || body.geminiApiKey || body.anthropicApiKey) syncPricesInBackground();
       return configActual();
     });
 
@@ -1049,17 +1066,6 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       // esa granularidad y conserva el coste exacto que guardó la sincronización.
       const prev = getModelPrice(m);
       const near = (a: number, b: number) => Math.abs(a - b) <= 1e4;
-      const untouched = !!prev && prev.source === 'auto' && near(prev.cost_micros_in, cost.in) && near(prev.cost_micros_cache, cost.cache) && near(prev.cost_micros_out, cost.out);
-      setModelPrice({
-        model: m,
-        cost_micros_in: untouched ? prev.cost_micros_in : cost.in,
-        cost_micros_cache: untouched ? prev.cost_micros_cache : cost.cache,
-        cost_micros_out: untouched ? prev.cost_micros_out : cost.out,
-        margin_pct: body.marginPct,
-        currency: body.currency ?? prev?.currency,
-        source: untouched ? 'auto' : 'manual',
-        synced_at: untouched ? prev?.synced_at ?? null : null,
-      });
       const micros = (v: number | null | undefined) => (v == null ? null : Math.round(v * 1e6));
       const extras: Record<string, unknown> = { provider: providerOf(m) };
       const pairs: [keyof typeof body, string][] = [
@@ -1073,28 +1079,52 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       ];
       for (const [from, to] of pairs) if (body[from] !== undefined) extras[to] = micros(body[from] as number | null);
       if (body.longThresholdTokens !== undefined) extras.long_threshold_tokens = body.longThresholdTokens;
-      setModelPriceExtras(m, extras);
+      // La escritura de caché y el tramo largo también son coste: cambiarlos fija
+      // la fila a mano igual que cambiar la entrada o la salida.
+      const prevExtras = (prev ?? {}) as unknown as Record<string, number | null | undefined>;
+      const extrasIguales = Object.entries(extras).every(([k, v]) => {
+        if (k === 'provider') return true;
+        const antes = prevExtras[k] ?? null;
+        return antes == null || v == null ? antes === v : k === 'long_threshold_tokens' ? antes === v : near(antes, v as number);
+      });
+      const untouched =
+        !!prev && prev.source === 'auto' && near(prev.cost_micros_in, cost.in) && near(prev.cost_micros_cache, cost.cache) && near(prev.cost_micros_out, cost.out) && extrasIguales;
+      setModelPrice({
+        model: m,
+        cost_micros_in: untouched ? prev.cost_micros_in : cost.in,
+        cost_micros_cache: untouched ? prev.cost_micros_cache : cost.cache,
+        cost_micros_out: untouched ? prev.cost_micros_out : cost.out,
+        margin_pct: body.marginPct,
+        currency: body.currency ?? prev?.currency,
+        source: untouched ? 'auto' : 'manual',
+        synced_at: untouched ? prev?.synced_at ?? null : null,
+      });
+      // Sin tocar el coste, los extras se quedan como los dejó la sincronización
+      // (los del panel vienen redondeados y perderían precisión).
+      if (!untouched) setModelPriceExtras(m, extras);
       audit(req, 'ai_model_price_set', { type: 'system', id: 'ai-gateway', detail: m });
       return { ok: true };
     });
 
-    // «Cargar tarifas de Anthropic»: catálogo interno fechado convertido a la
-    // moneda de facturación con el tipo de cambio que escribe la administración
-    // (obligatorio: no hay valor por defecto ni se descarga de ningún sitio).
+    // «Cargar tarifas de Anthropic»: aplica ahora la tarifa vigente (su página
+    // oficial o, sin conexión, el catálogo interno) y permite sus modelos. El tipo
+    // de cambio es opcional: sin él se usa el de referencia del BCE, como en la
+    // sincronización diaria, que mantiene después estos costes al día.
     mgmt.post('/api/ai/gateway/prices/anthropic/load', { preHandler: requireAdmin }, async (req) => {
       const body = z
         .object({
           fxRate: z.coerce
-            .number({ invalid_type_error: 'Indica el tipo de cambio: cuántas unidades de tu moneda vale 1 USD.' })
+            .number({ invalid_type_error: 'El tipo de cambio debe ser un número: cuántas unidades de tu moneda vale 1 USD.' })
             .positive('El tipo de cambio debe ser mayor que cero.')
-            .max(1000, 'El tipo de cambio no puede pasar de 1000.'),
+            .max(1000, 'El tipo de cambio no puede pasar de 1000.')
+            .optional(),
           currency: z.string().trim().length(3).toUpperCase().optional(),
           marginPct: z.coerce.number().min(0).max(95).optional(),
           allow: z.boolean().default(true),
           models: z.array(z.string().trim().min(1)).max(50).optional(),
         })
         .parse(req.body ?? {});
-      const result = loadAnthropicPrices({
+      const result = await loadAnthropicTariff({
         fxRate: body.fxRate,
         currency: body.currency ?? getBillingProfile().currency,
         defaultMarginPct: body.marginPct ?? getPricesConfig().defaultMarginPct,
@@ -1104,7 +1134,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       audit(req, 'ai_prices_anthropic_loaded', {
         type: 'system',
         id: 'ai-gateway',
-        detail: `${result.loaded.length} modelo(s), tarifa ${result.date}, 1 USD = ${result.fxRate} ${result.currency}`,
+        detail: `${result.loaded.length} modelo(s), tarifa ${result.date} (fuente ${result.source}), 1 USD = ${result.fxRate} ${result.currency}`,
       });
       return result;
     });

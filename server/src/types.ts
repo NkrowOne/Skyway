@@ -1007,6 +1007,10 @@ export interface WorkspaceApiKeyRow {
   created_by: string | null;
   created_at: number;
   revoked_at: number | null;
+  /** Proyecto al que pertenece una clave de «IA del proyecto»; null en las que crea una persona. */
+  project_id?: string | null;
+  /** Secreto cifrado de una clave de «IA del proyecto» (se entrega en cada despliegue). Nunca sale por la API. */
+  secret_enc?: string | null;
 }
 
 /** Coste del operador por modelo (micro-céntimos por millón de tokens). Para el margen. */
