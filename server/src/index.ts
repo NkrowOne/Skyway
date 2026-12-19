@@ -227,6 +227,6 @@ async function shutdown(app: FastifyInstance, code: number): Promise<void> {
 }
 
 main().catch((err) => {
-  console.error('Error fatal al arrancar Skyway:', err);
+  console.error('Error fatal al iniciar Skyway:', err);
   process.exit(1);
 });
