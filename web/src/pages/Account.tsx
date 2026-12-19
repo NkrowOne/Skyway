@@ -2,45 +2,12 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bot, Fingerprint, KeyRound, Plus, Trash2 } from 'lucide-react';
 import { api } from '../api';
+import { CodigosRecuperacion } from '../components/CodigosRecuperacion';
+import { SeccionPerfil as Section } from '../components/SeccionPerfil';
 import { Button, ConfirmModal, CopyButton, ErrorState, Field, Modal, useToast } from '../components/ui';
 import { ApiToken, Me, Passkey } from '../types';
 import { fmtDate, timeAgo } from '../utils';
 import { passkeysSupported, registerPasskey } from '../webauthn';
-
-function Section({
-  icon,
-  iconClass,
-  title,
-  description,
-  aside,
-  children,
-}: {
-  icon: React.ReactNode;
-  iconClass: string;
-  title: string;
-  /** Opcional: un título que ya se explica solo no necesita subtítulo de relleno. */
-  description?: React.ReactNode;
-  aside?: React.ReactNode;
-  children: React.ReactNode;
-}) {
-  return (
-    <section className="card p-5">
-      <div className="mb-4 flex flex-wrap items-start justify-between gap-2.5">
-        <div>
-          <h2 className="flex items-center gap-2 text-base font-semibold">
-            <span aria-hidden className={`[&>svg]:block ${iconClass}`}>
-              {icon}
-            </span>
-            {title}
-          </h2>
-          {description && <p className="mt-1 text-xs text-subtle">{description}</p>}
-        </div>
-        {aside}
-      </div>
-      {children}
-    </section>
-  );
-}
 
 export default function AccountPage() {
   const toast = useToast();
@@ -200,6 +167,8 @@ export default function AccountPage() {
         </p>
       </Section>
 
+      <CodigosRecuperacion />
+
       <Section
         icon={<Bot size={15} />}
         iconClass="text-info"
@@ -269,7 +238,7 @@ export default function AccountPage() {
         </div>
         <label className="mt-3 flex items-center gap-2 text-xs text-subtle">
           <input type="checkbox" className="h-4 w-4 shrink-0 accent-acc" checked={revocarAccesos} onChange={(e) => setRevocarAccesos(e.target.checked)} />
-          Revocar también mis tokens de API y llaves de acceso
+          Revocar también mis tokens de API, llaves de acceso y códigos de recuperación
         </label>
         <div className="mt-3.5 flex justify-end">
           <Button size="sm" onClick={() => changePw.mutate()} loading={changePw.isPending} disabled={!currentPw || nextPw.length < 8}>

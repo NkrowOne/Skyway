@@ -103,6 +103,14 @@ Si arreglas un fallo con una prueba que lo reproduce, mejor.
   (nunca se crea uno) y con una sesión delegada allí; un propietario, en el
   correo de su cuenta. La URL que devuelve Mailway para la administración
   solo se entrega si es de su panel. Mailway nunca llama a Skyway.
+- **Recuperación de la cuenta** (`recoverycodes.ts`, `routes/auth.ts`,
+  [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §4): códigos de recuperación
+  para cualquier cuenta (se generan con la sesión del navegador y la
+  contraseña actual) y enlace por correo que pide la propia persona, nunca
+  para un administrador. Las rutas públicas responden igual exista o no la
+  cuenta. No añadas un bloqueo por cuenta a los códigos (cualquiera le
+  cerraría la vía a otra persona): el freno es por IP.
+  `revocarCredencialesDeUsuario` borra también los códigos.
 - **Secretos**: nunca los registres ni los devuelvas en claro (los tokens se
   guardan hasheados; el token de GitHub se enmascara en los logs de build).
 - **Versión**: `config.version`, `package.json` (raíz/server/web) y el

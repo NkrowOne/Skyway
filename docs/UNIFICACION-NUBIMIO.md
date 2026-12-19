@@ -144,7 +144,34 @@ configurar: Skyway se presenta solo a Mailway.
 - Los clientes siguen entrando en su correo desde el Área de clientes, y los
   propietarios con acceso al panel de Skyway, también desde «Correo».
 
-El detalle técnico está en [FUNCIONALIDAD.md](FUNCIONALIDAD.md) §6.9.
+**Dónde vive la cuenta.** Solo en Skyway: su pantalla de acceso es la de la
+«Cuenta Nubimio» y la de Mailway la ofrece como primera opción. Los dos
+paneles no comparten base de datos; Mailway confía en un acceso de un solo
+uso que le pide Skyway. Así hay un único sitio donde se guarda y se comprueba
+la contraseña.
+
+**Passkeys.** Son de cada panel: una passkey registrada en
+`skyway.nubimio.com` no sirve en `mailway.nubimio.com`, y al revés. No hace
+falta: con la de Skyway accedes a la cuenta y, desde ahí, al correo.
+
+**Recuperar la cuenta.** En la pantalla de acceso de Skyway, «Recuperar el
+acceso»:
+
+1. **Código de recuperación** (cualquier cuenta, también la tuya de
+   administración). Genera los tuyos cuanto antes en **Mi perfil → Códigos de
+   recuperación**: son 8, de un solo uso, y se ven una sola vez. Guárdalos
+   fuera del servidor (gestor de contraseñas o papel).
+2. **Enlace por correo**, solo para cuentas que no son de administración y si
+   el correo de Skyway está configurado. Caduca en 2 horas.
+3. **Passkey**, si registraste una.
+4. **Otro administrador**, desde Usuarios.
+5. **Desde el servidor**, como último recurso:
+   `docker exec -it skyway node server/dist/tools/reset-password.js tu-correo@ejemplo.com`
+
+Una cuenta de administración nunca recibe enlaces por correo: quien accede a
+ella controla el servidor, y su buzón no debe bastar para entrar.
+
+El detalle técnico está en [FUNCIONALIDAD.md](FUNCIONALIDAD.md) §4 y §6.9.
 
 ## 5. Correo a los clientes a través de Mailway
 

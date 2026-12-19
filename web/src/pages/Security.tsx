@@ -334,7 +334,7 @@ export default function SecurityPage() {
           </Field>
           <label className="flex items-center gap-2 text-xs text-subtle sm:col-span-2">
             <input type="checkbox" className="h-4 w-4 shrink-0 accent-acc" checked={revocarAccesos} onChange={(e) => setRevocarAccesos(e.target.checked)} />
-            Revocar también mis tokens de API y llaves de acceso
+            Revocar también mis tokens de API, llaves de acceso y códigos de recuperación
           </label>
           <div className="flex flex-wrap items-center justify-between gap-3 sm:col-span-2">
             <Button type="submit" size="sm" loading={changePassword.isPending}>
