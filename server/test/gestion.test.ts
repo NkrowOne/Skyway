@@ -15,10 +15,13 @@ import {
   createService,
   createUser,
   createWorkspaceRow,
+  getActiveGestionKeyByHash,
+  getGestionSessionByHash,
   getUser,
   getWorkspace,
   initDb,
   insertApiToken,
+  insertGestionSession,
   insertGestionTicket,
   listApiTokens,
   listAudit,
@@ -32,7 +35,15 @@ import {
   updateUserRole,
   updateWorkspace,
 } from '../src/db';
-import { RUTAS_GESTION, RUTAS_GESTION_SIN_PERSONA, crearTicketGestion, hashGestion, reiniciarLimiteGestion } from '../src/gestionauth';
+import {
+  GESTION_SESSION_TTL_MS,
+  RUTAS_GESTION,
+  RUTAS_GESTION_SIN_PERSONA,
+  crearSesionGestion,
+  crearTicketGestion,
+  hashGestion,
+  reiniciarLimiteGestion,
+} from '../src/gestionauth';
 import { MAILWAY_SETTING, resetMailwayCaches, workspaceExternalRef } from '../src/mailway';
 import { getBillingProfile } from '../src/company';
 import type { ServiceRow, UserRow, WorkspaceRow } from '../src/types';
@@ -94,12 +105,26 @@ async function entrar(email: string): Promise<string> {
 
 const conSesion = (cookie: string) => ({ cookie, ...SAME_ORIGIN });
 const soloClave = (k = clave) => ({ authorization: `Bearer ${k}` });
-/** Como llama el panel de Nubimio: la clave y la persona de su sesión. */
-const gestion = (u: UserRow = admin, k = clave) => ({
-  authorization: `Bearer ${k}`,
-  'x-gestion-user': u.id,
-  'x-gestion-epoch': String(getUser(u.id)?.session_epoch ?? 0),
-});
+/** Una sesión que no existe, con la forma correcta. */
+const SESION_INVENTADA = `sgs_${'0'.repeat(64)}`;
+const sesiones = new Map<string, string>();
+/**
+ * Como llama el panel de Nubimio: la clave y la sesión que abrió la persona al
+ * entrar. Cada persona entra una vez por clave y por `session_epoch`, como si
+ * hubiera canjeado su acceso (pedirla de nuevo tras cambiar la contraseña es
+ * «otro acceso»).
+ */
+const gestion = (u: UserRow = admin, k = clave) => {
+  const actual = getUser(u.id) ?? u;
+  const ficha = `${k}|${actual.id}|${actual.session_epoch}`;
+  let sesion = sesiones.get(ficha);
+  if (!sesion) {
+    const fila = getActiveGestionKeyByHash(hashGestion(k));
+    sesion = fila ? crearSesionGestion(fila, actual).session : SESION_INVENTADA;
+    sesiones.set(ficha, sesion);
+  }
+  return { authorization: `Bearer ${k}`, 'x-gestion-user': actual.id, 'x-gestion-session': sesion };
+};
 
 async function crearClave(nombre: string): Promise<{ id: string; secret: string }> {
   const r = await call('POST', '/api/gestion-admin/keys', conSesion(adminCookie), { name: nombre });
@@ -226,21 +251,76 @@ describe('claves de gestión', () => {
 });
 
 describe('la persona se comprueba en cada petición', () => {
-  it('sin persona, con una que no existe o que no es administradora: 401 gestion_session_expired', async () => {
+  it('la clave sola, con el id y el epoch de un administrador o con una sesión que no vale: 401 gestion_session_expired', async () => {
+    const epoch = String(getUser(admin.id)!.session_epoch);
+    const buena = gestion()['x-gestion-session'];
     const casos: Record<string, string>[] = [
       soloClave(),
+      // Lo que bastaba antes de las sesiones: nada de esto es un secreto.
+      { ...soloClave(), 'x-gestion-user': admin.id, 'x-gestion-epoch': epoch },
       { ...soloClave(), 'x-gestion-user': admin.id },
-      { ...soloClave(), 'x-gestion-epoch': '0' },
-      { ...soloClave(), 'x-gestion-user': 'usr_noexiste', 'x-gestion-epoch': '0' },
-      { ...soloClave(), 'x-gestion-user': owner.id, 'x-gestion-epoch': String(owner.session_epoch) },
-      { ...soloClave(), 'x-gestion-user': admin.id, 'x-gestion-epoch': 'cero' },
-      { ...soloClave(), 'x-gestion-user': admin.id, 'x-gestion-epoch': '-0' },
+      { ...soloClave(), 'x-gestion-session': SESION_INVENTADA },
+      { ...soloClave(), 'x-gestion-session': 'sgs_corta' },
+      { ...soloClave(), 'x-gestion-session': buena.toUpperCase() },
+      { ...soloClave(), 'x-gestion-session': `${buena} ${buena}` },
+      // La sesión es de una persona: no vale para decir que se es otra.
+      { ...soloClave(), 'x-gestion-session': buena, 'x-gestion-user': admin2.id },
     ];
     for (const headers of casos) {
       const r = await call('GET', '/api/workspaces', headers);
       expect(r.status, JSON.stringify(headers)).toBe(401);
       expect(r.json.code).toBe('gestion_session_expired');
     }
+    // Con la sesión basta: la persona sale de ella.
+    expect((await call('GET', '/api/workspaces', { ...soloClave(), 'x-gestion-session': buena })).status).toBe(200);
+  });
+
+  it('una sesión es de su clave, caduca y no la abre quien no es administrador', async () => {
+    const otra = await crearClave('Otra web');
+    const filaOtra = getActiveGestionKeyByHash(hashGestion(otra.secret))!;
+    const filaPanel = getActiveGestionKeyByHash(hashGestion(clave))!;
+    // Abierta con otra clave: no sirve con la del panel, y al revés.
+    const ajena = crearSesionGestion(filaOtra, getUser(admin.id)!).session;
+    expect((await call('GET', '/api/workspaces', { ...soloClave(), 'x-gestion-session': ajena })).status).toBe(401);
+    expect((await call('GET', '/api/workspaces', { ...soloClave(otra.secret), 'x-gestion-session': ajena })).status).toBe(200);
+    // Revocar la clave se lleva sus sesiones.
+    expect((await call('DELETE', `/api/gestion-admin/keys/${otra.id}`, conSesion(adminCookie))).status).toBe(200);
+    expect(getGestionSessionByHash(hashGestion(ajena))).toBeUndefined();
+
+    // Caducada.
+    const vieja = `sgs_${'a'.repeat(64)}`;
+    insertGestionSession({ token_hash: hashGestion(vieja), key_id: filaPanel.id, user_id: admin.id, epoch: getUser(admin.id)!.session_epoch, expires_at: Date.now() - 1 });
+    const caducada = await call('GET', '/api/workspaces', { ...soloClave(), 'x-gestion-session': vieja });
+    expect(caducada.status).toBe(401);
+    expect(caducada.json.code).toBe('gestion_session_expired');
+
+    // De un propietario (no debería existir: el canje solo la abre a administradores).
+    const dePropietario = crearSesionGestion(filaPanel, owner).session;
+    expect((await call('GET', '/api/workspaces', { ...soloClave(), 'x-gestion-session': dePropietario })).status).toBe(401);
+
+    // Solo se guarda el hash, y dura 12 horas.
+    const nueva = crearSesionGestion(filaPanel, getUser(admin.id)!);
+    expect(nueva.session).toMatch(/^sgs_[0-9a-f]{64}$/);
+    expect(JSON.stringify(negocioAll('SELECT * FROM gestion_sessions'))).not.toContain(nueva.session.slice(4));
+    expect(nueva.expiresAt - Date.now()).toBeLessThanOrEqual(GESTION_SESSION_TTL_MS);
+    expect(nueva.expiresAt - Date.now()).toBeGreaterThan(GESTION_SESSION_TTL_MS - 5000);
+  });
+
+  it('salir cierra la sesión en Skyway, no solo en la web', async () => {
+    const fila = getActiveGestionKeyByHash(hashGestion(clave))!;
+    const s = crearSesionGestion(fila, getUser(admin.id)!).session;
+    const headers = { ...soloClave(), 'x-gestion-session': s };
+    expect((await call('GET', '/api/gestion/ping', headers)).status).toBe(200);
+    const salir = await call('POST', '/api/gestion/salir', headers);
+    expect(salir.status).toBe(200);
+    expect(salir.json).toEqual({ ok: true });
+    const despues = await call('GET', '/api/gestion/ping', headers);
+    expect(despues.status).toBe(401);
+    expect(despues.json.code).toBe('gestion_session_expired');
+    // Sin sesión no hay nada que cerrar.
+    expect((await call('POST', '/api/gestion/salir', soloClave())).status).toBe(401);
+    // Las demás sesiones de la persona siguen abiertas.
+    expect((await call('GET', '/api/gestion/ping', gestion())).status).toBe(200);
   });
 
   it('cambiar la contraseña sube el epoch y corta la sesión del panel; quitar el rol, también', async () => {
@@ -457,6 +537,14 @@ describe('lo que la clave no puede cambiar dentro de una ruta permitida', () => 
     expect(igual.status, JSON.stringify(igual.json)).toBe(200);
     expect(getBillingProfile().companyName).toBe('Nubimio Servicios SL');
 
+    // Un secreto no se envía con la clave ni aunque sea el guardado: responder
+    // 200 al acertar dejaría adivinarlo a base de probar.
+    for (const body of [{ smtpPass: SMTP_PASS }, { stripeSecretKey: STRIPE }, { stripeWebhookSecret: '' }]) {
+      const r = await call('PUT', '/api/billing/profile', gestion(), body);
+      expect(r.status, JSON.stringify(Object.keys(body))).toBe(403);
+      expect(r.json.code).toBe('gestion_session_required');
+    }
+
     // El perfil que lee la clave no trae la clave de Stripe ni la contraseña del correo.
     const leido = await call('GET', '/api/billing/profile', gestion());
     expect(leido.status).toBe(200);
@@ -552,13 +640,18 @@ describe('acceso de un solo uso al panel de Nubimio', () => {
     }
   });
 
-  it('el canje devuelve la persona y su epoch, una sola vez', async () => {
+  it('el canje devuelve la persona y su sesión, una sola vez', async () => {
     const r = await call('POST', '/api/gestion/acceso', soloClave(), { ticket });
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     expect(r.headers['cache-control']).toBe('no-store');
-    expect(r.json).toEqual({ user: { id: admin.id, email: 'admin@test.local', name: 'admin' }, epoch: getUser(admin.id)!.session_epoch });
+    expect(r.json).toEqual({
+      user: { id: admin.id, email: 'admin@test.local', name: 'admin' },
+      epoch: getUser(admin.id)!.session_epoch,
+      session: expect.stringMatching(/^sgs_[0-9a-f]{64}$/),
+      sessionExpiresAt: expect.any(Number),
+    });
     // Lo que devuelve es lo que el panel enviará en cada petición.
-    const sesion = { ...soloClave(), 'x-gestion-user': r.json.user.id, 'x-gestion-epoch': String(r.json.epoch) };
+    const sesion = { ...soloClave(), 'x-gestion-user': r.json.user.id, 'x-gestion-session': r.json.session };
     expect((await call('GET', '/api/gestion/ping', sesion)).status).toBe(200);
 
     const otraVez = await call('POST', '/api/gestion/acceso', soloClave(), { ticket });
@@ -569,6 +662,7 @@ describe('acceso de un solo uso al panel de Nubimio', () => {
     expect(audit).toHaveLength(1);
     expect(audit[0].actor).toBe('admin@test.local · gestión:Panel de Nubimio');
     expect(JSON.stringify(audit)).not.toContain(ticket);
+    expect(JSON.stringify(audit)).not.toContain(r.json.session);
   });
 
   it('caducado, inventado o mal formado: 401 invalid_ticket', async () => {
@@ -622,7 +716,7 @@ describe('rutas propias del panel', () => {
     expect(r.headers['cache-control']).toBe('no-store');
     expect(r.json).toEqual({
       ok: true,
-      version: '0.44.0',
+      version: '0.45.0',
       brand: 'Nubimio',
       user: { id: admin.id, email: 'admin@test.local', name: 'admin' },
       urls: { skyway: 'https://skyway.nubimio.test', mailway: null },

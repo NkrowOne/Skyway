@@ -2063,7 +2063,7 @@ alCobrarFactura(onInvoicePaid);
  * emitida). Con «al cobrar», aquí empiezan las cuotas y los servicios.
  * Idempotente.
  */
-export function markQuotePaid(q: QuoteRow, actor: string): QuoteRow {
+export function markQuotePaid(q: QuoteRow, actor: string, paidAt?: number): QuoteRow {
   const actual = getQuote(q.id);
   if (!actual) throw new QuoteError(404, 'quote_not_found', 'El presupuesto no existe.');
   if (actual.status !== 'accepted') throw new QuoteError(409, 'quote_not_accepted', 'El presupuesto todavía no está aceptado.');
@@ -2071,10 +2071,11 @@ export function markQuotePaid(q: QuoteRow, actor: string): QuoteRow {
     // El presupuesto se marca ANTES que la factura: el aviso de «factura
     // cobrada» ya lo encuentra cobrado y no lo anota como cobro del sistema.
     const t = Date.now();
-    if (negocioRun('UPDATE quotes SET paid_at = ?, updated_at = ? WHERE id = ? AND paid_at IS NULL', t, t, actual.id) === 1) {
+    // `paidAt`: la fecha real del cobro, cuando se registra otro día (una transferencia que llegó ayer).
+    if (negocioRun('UPDATE quotes SET paid_at = ?, updated_at = ? WHERE id = ? AND paid_at IS NULL', paidAt ?? t, t, actual.id) === 1) {
       addEvent(actual.id, 'paid', actor, null, null);
     }
-    if (actual.deposit_invoice_id) markIssuedInvoicePaid(actual.deposit_invoice_id, 'bank_transfer');
+    if (actual.deposit_invoice_id) markIssuedInvoicePaid(actual.deposit_invoice_id, 'bank_transfer', paidAt);
   }
   // También si ya estaba cobrado: repetir la llamada reintenta un inicio que no llegó a hacerse.
   startOnPayment(actual.id, actor);

@@ -39,6 +39,7 @@ import {
   updateQuote,
 } from '../quotes';
 import { VISIBLE_NAME_RE } from '../util';
+import { paidAtError } from './billing';
 
 const MONEY = 100_000_00;
 const NO_CONTROL = 'No puede contener saltos de línea ni caracteres de control.';
@@ -260,9 +261,15 @@ export async function quoteRoutes(app: FastifyInstance): Promise<void> {
     return { quote: quoteAdminView(r.quote), activated: r.activated };
   });
 
-  app.post('/api/quotes/:id/paid', async (req) => {
+  app.post('/api/quotes/:id/paid', async (req, reply) => {
     const q = load((req.params as { id: string }).id);
-    const r = markQuotePaid(q, actorOf(req));
+    // Sin cuerpo, el cobro es de hoy. Con `paidAt` (ms), del día que se indique.
+    const { paidAt } = z.object({ paidAt: z.coerce.number().int().positive().optional() }).parse(req.body ?? {});
+    if (paidAt !== undefined && !q.paid_at) {
+      const mal = paidAtError(paidAt, q.accepted_at);
+      if (mal) return reply.code(400).send({ error: mal, code: 'validation' });
+    }
+    const r = markQuotePaid(q, actorOf(req), paidAt);
     if (!q.paid_at) audit(req, 'quote_paid', { type: 'quote', id: q.id, detail: q.number });
     return { quote: quoteAdminView(r) };
   });

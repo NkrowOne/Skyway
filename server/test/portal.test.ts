@@ -33,10 +33,12 @@ import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import {
   closeDb,
   createInvoice,
+  createProject,
   createUser,
   createWorkspaceRow,
   getWorkspace,
   initDb,
+  insertAlert,
   insertApiToken,
   insertPortalLoginToken,
   listAudit,
@@ -354,6 +356,30 @@ describe('resumen, facturas y datos de la cuenta', () => {
     expect(texto).not.toContain(borrador);
     expect(texto).not.toContain('nota interna secreta');
     expect(texto).not.toContain(ajena);
+  });
+
+  it('avisos del resumen: solo los escritos para el cliente, nunca los de operación ni los internos', async () => {
+    const proyecto = createProject('Web del cliente A', 'web-cliente-a', null, wsA.id);
+    const comun = { explanation: null, dedupe_key: null };
+    insertAlert({ ...comun, severity: 'warning', type: 'ws_invoice_overdue', workspace_id: wsA.id, title: 'Factura vencida: Cliente A', message: '1 factura vencida por 121,00 €.' });
+    // De operación (del proyecto) y de la administración (de la cuenta).
+    insertAlert({ ...comun, severity: 'critical', type: 'deploy_failed', project_id: proyecto.id, title: 'Despliegue fallido', message: 'Docker no está disponible: /var/run/docker.sock' });
+    insertAlert({ ...comun, severity: 'warning', type: 'service_down', project_id: proyecto.id, title: 'Servicio caído', message: 'El contenedor skyway-web-1 no responde.' });
+    insertAlert({ ...comun, severity: 'warning', type: 'stripe_pago_factura_anulada', workspace_id: wsA.id, title: 'Cobro sobre una factura anulada', message: 'Stripe ha cobrado la sesión cs_test_1.' });
+    insertAlert({ ...comun, severity: 'info', type: 'invoice_auto_issued', workspace_id: wsA.id, title: 'Factura emitida automáticamente', message: 'Revísala antes de enviarla.' });
+    insertAlert({ ...comun, severity: 'warning', type: 'ws_cancelled_paid', workspace_id: wsA.id, title: 'Cuenta cancelada regularizada', message: 'Requiere alta manual.' });
+    insertAlert({ ...comun, severity: 'info', type: 'negocio', workspace_id: wsA.id, title: 'Aviso interno', message: 'Nota para la administración.' });
+    insertAlert({ ...comun, severity: 'info', type: 'tipo_que_aun_no_existe', workspace_id: wsA.id, title: 'Tipo nuevo', message: 'Un tipo nuevo no llega solo al cliente.' });
+
+    const r = await call('GET', `/api/portal/accounts/${wsA.id}/overview`, como(ownerA));
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(r.json.alerts.map((a: Json) => a.title)).toEqual(['Factura vencida: Cliente A']);
+    expect(Object.keys(r.json.alerts[0]).sort()).toEqual(['id', 'message', 'severity', 'title', 'ts', 'type']);
+    expect(r.json.alerts[0].type).toBe('ws_invoice_overdue');
+    const texto = JSON.stringify(r.json);
+    for (const interno of ['docker', 'Docker', 'skyway-web-1', 'cs_test_1', 'alta manual', 'Nota para la administración', 'Tipo nuevo', 'Revísala']) {
+      expect(texto, interno).not.toContain(interno);
+    }
   });
 
   it('PDF: el propio sí; un borrador o una factura de otra cuenta, 404', async () => {

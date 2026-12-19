@@ -235,6 +235,51 @@ describe('la factura cobrada en Contabilidad también inicia', () => {
     }
   });
 
+  it('la factura dice de qué presupuesto sale y cuándo se ha enviado al cliente', async () => {
+    const antes = (await call('GET', '/api/quotes/settings', admin)).json;
+    await call('PUT', '/api/quotes/settings', admin, { ...antes, onAccept: 'issue' });
+    try {
+      const q = await presupuesto();
+      await aceptarPorEnlace(q);
+      const d = await detalle(q.id);
+      const numero = getQuote(q.id)!.number;
+      const enLista = async () => {
+        const l = await call('GET', '/api/accounting/invoices', admin);
+        expect(l.status).toBe(200);
+        return (l.json.invoices as Record<string, unknown>[]).find((i) => i.id === d.depositInvoiceId)!;
+      };
+      const ws = getQuote(q.id)!.workspace_id!;
+      const enFicha = async () => {
+        const l = await call('GET', `/api/workspaces/${ws}/invoices`, admin);
+        expect(l.status).toBe(200);
+        return (l.json.invoices as Record<string, unknown>[]).find((i) => i.id === d.depositInvoiceId)!;
+      };
+      expect(await enLista()).toMatchObject({ quote_id: q.id, quote_number: numero });
+      expect((await enFicha()).quote).toEqual({ id: q.id, number: numero });
+      // Sin correo configurado el envío falla y no se anota nada.
+      expect((await enLista()).emailed_at).toBeNull();
+      expect((await call('POST', `/api/invoices/${d.depositInvoiceId}/email`, admin)).status).toBe(502);
+      expect((await enLista()).emailed_at).toBeNull();
+      // Con correo, el envío a mano queda anotado en la lista y en la ficha.
+      setSmtpSettings({ host: 'smtp.test', from: 'avisos@nubimio.test' });
+      try {
+        const t0 = Date.now();
+        const r = await call('POST', `/api/invoices/${d.depositInvoiceId}/email`, admin);
+        expect(r.status, JSON.stringify(r.json)).toBe(200);
+        const tras = (await enLista()).emailed_at as number;
+        expect(tras).toBeGreaterThanOrEqual(t0);
+        expect((await enFicha()).emailed_at).toBe(tras);
+      } finally {
+        setSmtpSettings({ host: '', from: '' });
+      }
+      // Una factura que no nace de un presupuesto no enlaza ninguno.
+      const otras = (await call('GET', '/api/accounting/invoices', admin)).json.invoices as Record<string, unknown>[];
+      for (const i of otras.filter((x) => x.quote_id === null)) expect(i.quote_number).toBeNull();
+    } finally {
+      await call('PUT', '/api/quotes/settings', admin, antes);
+    }
+  });
+
   it('registrar el cobro en el presupuesto paga la factura emitida sin anotar dos cobros', async () => {
     const antes = (await call('GET', '/api/quotes/settings', admin)).json;
     await call('PUT', '/api/quotes/settings', admin, { ...antes, onAccept: 'issue' });

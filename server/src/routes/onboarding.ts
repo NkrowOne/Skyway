@@ -15,6 +15,7 @@ import { MailwayError, ensureClient, mailwayConfigured, workspaceExternalRef } f
 import { workspaceClientName } from '../mailwaycuentas';
 import { QuoteError } from '../quotes';
 import { VISIBLE_NAME_RE, randomToken } from '../util';
+import { MAX_TAGS, MAX_TAG_LENGTH } from '../workspacetags';
 import { negocioErrorHandler, parseBody } from './quotes';
 
 const NO_CONTROL = 'No puede contener saltos de línea ni caracteres de control.';
@@ -33,6 +34,11 @@ const onboardSchema = z.object({
     planId: z.string().trim().max(60).optional(),
     billingDay: z.coerce.number().int().min(1).max(28).optional(),
     notes: z.string().trim().max(2000).optional(),
+    // Clasificación del operador (interna, como las notas).
+    tags: z
+      .array(unaLinea(MAX_TAG_LENGTH, 1))
+      .max(MAX_TAGS, `Una cuenta admite ${MAX_TAGS} etiquetas como máximo.`)
+      .optional(),
   }),
   owner: z.object({ email, sendWelcome: z.boolean().optional() }).optional(),
   mail: z.object({ planId: z.string().trim().max(60).optional() }).optional(),
@@ -77,6 +83,7 @@ export async function onboardingRoutes(app: FastifyInstance): Promise<void> {
         planId: body.account.planId ?? null,
         billingDay: body.account.billingDay,
         notes: body.account.notes,
+        tags: body.account.tags,
         // Un alta explícita siempre crea una cuenta nueva.
         reuseOwnerAccount: false,
       }),

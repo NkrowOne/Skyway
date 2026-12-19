@@ -183,7 +183,7 @@ presupuesto para obtener uno nuevo.
 | `POST /api/quotes/:id/accept` | Aceptación registrada por la administración → `{ quote, account }`. |
 | `POST /api/quotes/:id/balance-invoice` | `{ quote, invoiceId, created }`. |
 | `POST /api/quotes/:id/activate-recurring` | `{ quote, activated }`. |
-| `POST /api/quotes/:id/paid` | Marcar pagado. |
+| `POST /api/quotes/:id/paid` | Marcar pagado. Con `{ paidAt }` (ms), con la fecha real del cobro: ni futura ni anterior a la aceptación (400). Sin cuerpo, hoy. |
 | `GET /api/quotes/:id/pdf` | PDF rotulado «PRESUPUESTO», con la advertencia de que no es una factura. |
 | `GET /api/requests?status=&kind=` | Solicitudes y `counts.new`. |
 | `GET/PATCH/DELETE /api/requests/:id` | Ver, cambiar estado o notas, borrar. |
@@ -335,7 +335,8 @@ Ampliar servicios es presupuestar de nuevo, nunca tocar la cuenta a mano:
 ## Alta de cliente en un paso
 
 `POST /api/clients/onboard` con `account` (nombre, datos fiscales, contacto,
-plan, día de facturación, notas), `owner` opcional (`email`, `sendWelcome`),
+plan, día de facturación, notas y `tags`, las etiquetas internas con las que
+se clasifica al cliente), `owner` opcional (`email`, `sendWelcome`),
 `mail` opcional (`planId` de Mailway) y `ai` opcional (`keyName`,
 `budgetCentsMonth`, `rateLimitRpm`). Respuesta: `{ workspace, owner,
 welcomeSent, mail, aiKey, warnings }`. Crear la clave de IA exige sesión de

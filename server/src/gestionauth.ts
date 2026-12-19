@@ -13,12 +13,17 @@
  *   añadan después: una ruta nueva no se abre sola. El criterio de la lista:
  *   lo que es llevar el negocio, sí; lo que controla el servidor, crea
  *   credenciales o cambia a dónde va el dinero, no.
- * - La clave identifica a la web, no a una persona. Quién actúa lo dicen
- *   `X-Gestion-User` y `X-Gestion-Epoch`, que la web solo envía tras comprobar
- *   su propia sesión firmada, y aquí se comprueban en CADA petición contra la
- *   base de datos: la persona existe, es administradora y su `session_epoch`
- *   es el que tenía al entrar. Cambiar su contraseña, quitarle el rol o
- *   eliminarla corta su sesión del panel de Nubimio en la siguiente petición.
+ * - La clave identifica a la web, no a una persona, y sola no abre nada. Quién
+ *   actúa lo dice `X-Gestion-Session`: un secreto de sesión (`sgs_`, 32 bytes)
+ *   que Skyway entrega al canjear el acceso de un administrador y del que solo
+ *   guarda el hash. La web lo deja en la cookie firmada de esa persona, no en
+ *   su configuración: quien se lleve la clave del servicio (una copia de
+ *   seguridad, un volcado del entorno) no tiene ninguna sesión que presentar.
+ *   Se comprueba en CADA petición: la sesión existe, es de esta clave, no ha
+ *   caducado (12 h), y la persona sigue existiendo, es administradora y
+ *   conserva el `session_epoch` con el que entró. Cambiar su contraseña,
+ *   quitarle el rol o eliminarla corta su sesión del panel de Nubimio en la
+ *   siguiente petición.
  * - La clave se busca por su hash en cada petición, sin caché: revocarla corta
  *   el acceso al instante. Solo se guarda el hash SHA-256.
  * - Una petición que trae `skg_` nunca cae a la cookie de sesión ni cuenta
@@ -37,7 +42,17 @@
  */
 import crypto from 'crypto';
 import { FastifyReply, FastifyRequest } from 'fastify';
-import { GestionKeyRow, consumeGestionTicket, getActiveGestionKeyByHash, getUser, insertGestionTicket, touchGestionKey } from './db';
+import {
+  GestionKeyRow,
+  consumeGestionTicket,
+  deleteGestionSession,
+  getActiveGestionKeyByHash,
+  getGestionSessionByHash,
+  getUser,
+  insertGestionSession,
+  insertGestionTicket,
+  touchGestionKey,
+} from './db';
 import { UserRow } from './types';
 import { randomToken } from './util';
 
@@ -55,6 +70,8 @@ export interface AccesoGestion {
   key: GestionKeyRow;
   /** Administrador que actúa; null solo en las rutas sin persona (el canje del acceso). */
   user: UserRow | null;
+  /** Sesión del panel con la que llega la petición; null en las rutas sin persona. */
+  sessionId: string | null;
 }
 
 declare module 'fastify' {
@@ -217,6 +234,7 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
 
   // Rutas propias del panel de Nubimio (`routes/gestion.ts`).
   'POST /api/gestion/acceso',
+  'POST /api/gestion/salir',
   'GET /api/gestion/ping',
   'GET /api/gestion/resumen',
   'GET /api/gestion/correo',
@@ -225,7 +243,7 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
 
 /**
  * Rutas que se piden sin persona: el canje del acceso, que es justo lo que
- * dice quién entra. El resto exige `X-Gestion-User` y `X-Gestion-Epoch`.
+ * abre la sesión. El resto exige `X-Gestion-Session`.
  */
 export const RUTAS_GESTION_SIN_PERSONA: ReadonlySet<string> = new Set(['POST /api/gestion/acceso']);
 
@@ -234,7 +252,7 @@ export function generateGestionKey(): string {
   return `${GESTION_KEY_PREFIX}${randomToken(24)}`;
 }
 
-/** Hash con el que se guarda y se busca una clave o un acceso de un solo uso. */
+/** Hash con el que se guarda y se busca una clave, un acceso de un solo uso o una sesión. */
 export function hashGestion(secreto: string): string {
   return crypto.createHash('sha256').update(secreto).digest('hex');
 }
@@ -304,21 +322,27 @@ function comprobar(req: FastifyRequest): AccesoGestion | RechazoGestion {
   // El patrón de la ruta, no la URL: `/api/workspaces/x/../../tokens` o una
   // query no pueden hacer pasar una ruta por otra. Sin ruta (404) no hay patrón.
   const ruta = `${req.method} ${req.routeOptions?.url ?? ''}`;
-  if (RUTAS_GESTION_SIN_PERSONA.has(ruta)) return { key, user: null };
+  if (RUTAS_GESTION_SIN_PERSONA.has(ruta)) return { key, user: null, sessionId: null };
 
-  const userId = cabecera(req, 'x-gestion-user').trim();
-  const epoch = cabecera(req, 'x-gestion-epoch').trim();
-  if (!userId || userId.length > 80 || !/^\d{1,12}$/.test(epoch)) return SESION_CADUCADA;
-  const user = getUser(userId);
-  if (!user || user.role !== 'admin' || user.session_epoch !== Number(epoch)) return SESION_CADUCADA;
+  // La sesión es un secreto que solo sale del canje de un acceso: sin ella la
+  // clave no sirve, y con la de otra clave tampoco.
+  const secreto = cabecera(req, 'x-gestion-session').trim();
+  if (!GESTION_SESSION_RE.test(secreto)) return SESION_CADUCADA;
+  const sesion = getGestionSessionByHash(hashGestion(secreto));
+  if (!sesion || sesion.key_id !== key.id || sesion.expires_at <= ahora) return SESION_CADUCADA;
+  const user = getUser(sesion.user_id);
+  if (!user || user.role !== 'admin' || user.session_epoch !== sesion.epoch) return SESION_CADUCADA;
+  // Si la web dice además quién cree que es, tiene que coincidir con la sesión.
+  const dicho = cabecera(req, 'x-gestion-user').trim();
+  if (dicho && dicho !== user.id) return SESION_CADUCADA;
 
   if (!RUTAS_GESTION.has(ruta)) return RUTA_CERRADA;
-  return { key, user };
+  return { key, user, sessionId: sesion.id };
 }
 
 /**
- * Comprueba la clave de gestión de la petición: clave viva, cupo, persona
- * administradora con su `session_epoch` y ruta de la lista cerrada. Se calcula
+ * Comprueba la clave de gestión de la petición: clave viva, cupo, sesión del
+ * panel de una persona administradora y ruta de la lista cerrada. Se calcula
  * una vez por petición. Devuelve null si no pasa, con el motivo en
  * `req.gestionRechazo`.
  */
@@ -369,6 +393,33 @@ export function actorGestion(user: UserRow, key: GestionKeyRow): string {
  */
 export function exigirSesionDeSkyway(reply: FastifyReply, error: string): FastifyReply {
   return reply.code(403).send({ error, code: 'gestion_session_required' });
+}
+
+// --- sesión del panel de Nubimio ---
+
+export const GESTION_SESSION_PREFIX = 'sgs_';
+const GESTION_SESSION_RE = /^sgs_[0-9a-f]{64}$/;
+/**
+ * Vigencia de una sesión: algo más que la del panel de Nubimio (8 h), para
+ * que quien caduque primero sea la cookie de la web y no una petición a medias.
+ */
+export const GESTION_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+
+/**
+ * Abre la sesión del panel de una persona que acaba de canjear su acceso. El
+ * secreto sale aquí una sola vez; se guarda su hash, la clave que lo pidió y
+ * el `session_epoch` de la persona en ese momento.
+ */
+export function crearSesionGestion(key: GestionKeyRow, user: UserRow): { session: string; expiresAt: number } {
+  const session = `${GESTION_SESSION_PREFIX}${randomToken(32)}`;
+  const expiresAt = Date.now() + GESTION_SESSION_TTL_MS;
+  insertGestionSession({ token_hash: hashGestion(session), key_id: key.id, user_id: user.id, epoch: user.session_epoch, expires_at: expiresAt });
+  return { session, expiresAt };
+}
+
+/** Cierra la sesión del panel con la que llegó la petición (al salir del panel). */
+export function cerrarSesionGestion(acceso: AccesoGestion): void {
+  if (acceso.sessionId) deleteGestionSession(acceso.sessionId);
 }
 
 // --- acceso de un solo uso al panel de Nubimio ---

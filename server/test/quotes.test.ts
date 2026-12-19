@@ -326,6 +326,38 @@ describe('enlace público y correo', () => {
     expect(d.json.code).toBe('quote_not_deletable');
   });
 
+  it('registrar el cobro con su fecha: guarda la indicada y rechaza una futura o anterior a la aceptación', async () => {
+    const DIA = 24 * 60 * 60 * 1000;
+    const q = await crearYEnviar({ email: nuevoEmail(), lines: [{ label: 'Web', qty: 1, unitCents: 100000 }] });
+    const ac = acceptQuote(getQuote(q.id)!, datosAceptacion(1), cliente);
+    const aceptado = ac.quote.accepted_at!;
+
+    let r = await call('POST', `/api/quotes/${q.id}/paid`, { paidAt: Date.now() + 3 * DIA });
+    expect(r.status, 'futura').toBe(400);
+    expect(r.json.error).toMatch(/futura/);
+    r = await call('POST', `/api/quotes/${q.id}/paid`, { paidAt: aceptado - 10 * DIA });
+    expect(r.status, 'anterior a la aceptación').toBe(400);
+    expect(getQuote(q.id)!.paid_at, 'los rechazos no lo cobran').toBeNull();
+
+    const cobro = aceptado - DIA / 2;
+    r = await call('POST', `/api/quotes/${q.id}/paid`, { paidAt: cobro });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(getQuote(q.id)!.paid_at).toBe(cobro);
+    // Repetir la llamada (reintenta un inicio pendiente) no mueve la fecha.
+    r = await call('POST', `/api/quotes/${q.id}/paid`, { paidAt: Date.now() });
+    expect(r.status).toBe(200);
+    expect(getQuote(q.id)!.paid_at).toBe(cobro);
+  });
+
+  it('registrar el cobro sin fecha sigue siendo de hoy', async () => {
+    const q = await crearYEnviar({ email: nuevoEmail(), lines: [{ label: 'Web', qty: 1, unitCents: 100000 }] });
+    acceptQuote(getQuote(q.id)!, datosAceptacion(1), cliente);
+    const antes = Date.now();
+    const r = await call('POST', `/api/quotes/${q.id}/paid`);
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(getQuote(q.id)!.paid_at).toBeGreaterThanOrEqual(antes);
+  });
+
   it('exige administrador', async () => {
     const r = await app.inject({ method: 'GET', url: '/api/quotes' });
     expect(r.statusCode).toBe(401);

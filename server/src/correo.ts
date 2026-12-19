@@ -429,7 +429,7 @@ async function unIntentoMailway(
     return {
       ok: false,
       reintentable: false,
-      error: `Mailway ha rechazado la clave de envío (401)${mensaje ? `: ${mensaje}` : ''}. Desconecta y vuelve a conectar Mailway en Ajustes → Correo.`,
+      error: `Mailway ha rechazado la clave de envío (401)${mensaje ? `: ${mensaje}` : ''}. Desconecta y vuelve a conectar Mailway en Ajustes → Correo (Mailway).`,
     };
   }
   if (res.status >= 500) {

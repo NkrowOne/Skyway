@@ -941,6 +941,9 @@ export function initDb(): void {
   `);
   // El cliente avisa desde el Área de clientes de que ha hecho la transferencia.
   ensureColumn('workspace_invoices', 'transfer_notified_at', 'INTEGER');
+  // Cuándo salió por correo hacia el cliente (el último envío correcto): el panel
+  // dice «Enviada el…» o «Sin enviar» sin buscar en el registro de correo.
+  ensureColumn('workspace_invoices', 'emailed_at', 'INTEGER');
   // --- fin del Área de clientes ---
 
   // --- Panel de Nubimio (clave de gestión) ---
@@ -966,6 +969,15 @@ export function initDb(): void {
       expires_at INTEGER NOT NULL,
       used_at INTEGER
     );
+    CREATE TABLE IF NOT EXISTS gestion_sessions (
+      id TEXT PRIMARY KEY,
+      token_hash TEXT NOT NULL UNIQUE,
+      key_id TEXT NOT NULL REFERENCES gestion_keys(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      epoch INTEGER NOT NULL,
+      created_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL
+    );
   `);
   // --- fin del Panel de Nubimio ---
 
@@ -973,6 +985,8 @@ export function initDb(): void {
   // Persona de contacto de la cuenta (la que acepta un presupuesto o se da de alta).
   ensureColumn('workspaces', 'contact_name', 'TEXT');
   ensureColumn('workspaces', 'contact_phone', 'TEXT');
+  // Etiquetas con las que el operador clasifica a sus clientes (lista JSON; internas).
+  ensureColumn('workspaces', 'tags', "TEXT NOT NULL DEFAULT '[]'");
   // Presupuestos (no son documentos fiscales: serie propia PRE-<año>-<nnnn>). El
   // cliente ve siempre la última versión ENVIADA (`quote_versions`), nunca el
   // borrador en curso. Del enlace público se guarda el hash para buscarlo y el
@@ -1534,11 +1548,15 @@ export function getApiToken(tokenId: string): ApiTokenRow | undefined {
  * de quien robó la cuenta seguirían valiendo.
  */
 export function revocarCredencialesDeUsuario(userId: string): { tokens: number; llaves: number; codigos: number } {
-  return db.transaction(() => ({
-    tokens: stmt('DELETE FROM api_tokens WHERE user_id = ?').run(userId).changes,
-    llaves: stmt('DELETE FROM passkeys WHERE user_id = ?').run(userId).changes,
-    codigos: stmt('DELETE FROM recovery_codes WHERE user_id = ?').run(userId).changes,
-  }))();
+  return db.transaction(() => {
+    // Las sesiones del panel de Nubimio ya caen con el epoch; se borran para no dejar rastro.
+    stmt('DELETE FROM gestion_sessions WHERE user_id = ?').run(userId);
+    return {
+      tokens: stmt('DELETE FROM api_tokens WHERE user_id = ?').run(userId).changes,
+      llaves: stmt('DELETE FROM passkeys WHERE user_id = ?').run(userId).changes,
+      codigos: stmt('DELETE FROM recovery_codes WHERE user_id = ?').run(userId).changes,
+    };
+  })();
 }
 
 /** Revoca un token sea de quien sea: solo para la terminal del servidor (`tools/token.ts`). */
@@ -3950,6 +3968,8 @@ const WORKSPACE_COLUMNS = new Set([
   'plan_since', 'last_billed_period_end',
   // Presupuestos y solicitudes: persona de contacto de la cuenta.
   'contact_name', 'contact_phone',
+  // Clasificación del operador (lista JSON de etiquetas).
+  'tags',
 ]);
 
 export function updateWorkspace(workspaceId: string, fields: Record<string, unknown>): void {
@@ -4882,6 +4902,7 @@ export function prunePortalTokens(): void {
   stmt('DELETE FROM portal_login_tokens WHERE expires_at < ?').run(limite);
   stmt('DELETE FROM sso_tickets WHERE expires_at < ?').run(limite);
   stmt('DELETE FROM gestion_tickets WHERE expires_at < ?').run(limite);
+  stmt('DELETE FROM gestion_sessions WHERE expires_at < ?').run(now());
 }
 
 /** Marca el aviso de transferencia de una factura; idempotente. Devuelve la marca y si es la primera vez. */
@@ -4892,6 +4913,38 @@ export function markInvoiceTransferNotified(invoiceId: string): { at: number; fi
     const row = stmt('SELECT transfer_notified_at AS at FROM workspace_invoices WHERE id = ?').get(invoiceId) as { at: number | null } | undefined;
     return { at: row?.at ?? t, first };
   });
+}
+
+/**
+ * Anota que la factura ha salido por correo hacia el cliente. No es un dato
+ * fiscal: no toca nada de lo que queda congelado al emitir.
+ */
+export function markInvoiceEmailed(invoiceId: string, at: number = now()): void {
+  stmt('UPDATE workspace_invoices SET emailed_at = ? WHERE id = ?').run(at, invoiceId);
+}
+
+/** El presupuesto del que sale una factura (su pago al aceptar o su resto). */
+export interface InvoiceQuoteRef {
+  id: string;
+  number: string;
+}
+
+/** De cada factura nacida de un presupuesto, cuál es: una sola consulta para las listas. */
+export function quoteRefsByInvoice(): Map<string, InvoiceQuoteRef> {
+  const filas = stmt(
+    'SELECT id, number, deposit_invoice_id AS d, balance_invoice_id AS b FROM quotes WHERE deposit_invoice_id IS NOT NULL OR balance_invoice_id IS NOT NULL',
+  ).all() as { id: string; number: string; d: string | null; b: string | null }[];
+  const mapa = new Map<string, InvoiceQuoteRef>();
+  for (const f of filas) {
+    if (f.d) mapa.set(f.d, { id: f.id, number: f.number });
+    if (f.b) mapa.set(f.b, { id: f.id, number: f.number });
+  }
+  return mapa;
+}
+
+export function quoteRefOfInvoice(invoiceId: string): InvoiceQuoteRef | null {
+  const f = stmt('SELECT id, number FROM quotes WHERE deposit_invoice_id = ? OR balance_invoice_id = ? LIMIT 1').get(invoiceId, invoiceId) as InvoiceQuoteRef | undefined;
+  return f ? { id: f.id, number: f.number } : null;
 }
 // ---------- fin del Área de clientes ----------
 
@@ -4940,7 +4993,11 @@ export function touchGestionKey(keyId: string): void {
 }
 
 export function revokeGestionKey(keyId: string): boolean {
-  return stmt('UPDATE gestion_keys SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL').run(now(), keyId).changes > 0;
+  return transaction(() => {
+    // Una clave revocada ya no pasa; sus sesiones del panel no tienen a qué volver.
+    stmt('DELETE FROM gestion_sessions WHERE key_id = ?').run(keyId);
+    return stmt('UPDATE gestion_keys SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL').run(now(), keyId).changes > 0;
+  });
 }
 
 export function insertGestionTicket(row: { ticket_hash: string; user_id: string; expires_at: number }): void {
@@ -4962,6 +5019,38 @@ export function consumeGestionTicket(ticketHash: string): { user_id: string } | 
     return stmt('SELECT user_id FROM gestion_tickets WHERE ticket_hash = ?').get(ticketHash) as { user_id: string };
   });
 }
+
+/** Sesión del panel de Nubimio: la abre el canje de un acceso y la exige cada petición. */
+export interface GestionSessionRow {
+  id: string;
+  token_hash: string;
+  key_id: string;
+  user_id: string;
+  /** `session_epoch` de la persona al entrar: si cambia, la sesión deja de valer. */
+  epoch: number;
+  created_at: number;
+  expires_at: number;
+}
+
+export function insertGestionSession(row: { token_hash: string; key_id: string; user_id: string; epoch: number; expires_at: number }): GestionSessionRow {
+  const r: GestionSessionRow = { id: id('gs'), ...row, created_at: now() };
+  // De paso se van las caducadas: la tabla no pasa de las sesiones vivas.
+  stmt('DELETE FROM gestion_sessions WHERE expires_at < ?').run(r.created_at);
+  stmt(
+    `INSERT INTO gestion_sessions (id, token_hash, key_id, user_id, epoch, created_at, expires_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  ).run(r.id, r.token_hash, r.key_id, r.user_id, r.epoch, r.created_at, r.expires_at);
+  return r;
+}
+
+export function getGestionSessionByHash(tokenHash: string): GestionSessionRow | undefined {
+  return stmt('SELECT * FROM gestion_sessions WHERE token_hash = ?').get(tokenHash) as GestionSessionRow | undefined;
+}
+
+export function deleteGestionSession(sessionId: string): void {
+  stmt('DELETE FROM gestion_sessions WHERE id = ?').run(sessionId);
+}
+
 // ---------- fin del Panel de Nubimio ----------
 
 // ---------- Presupuestos y solicitudes ----------

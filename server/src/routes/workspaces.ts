@@ -44,6 +44,7 @@ import { PasswordLinkError, sendPasswordLink } from '../passwordlinks';
 import { dentroDelLimite, limiteAltasEquipoDia, limiteAltasEquipoHora, rateLimit } from '../ratelimit';
 import { UserRow, WorkspaceRow } from '../types';
 import { hashPasswordAsync } from '../util';
+import { MAX_TAGS, MAX_TAG_LENGTH, normalizeTags, parseTags } from '../workspacetags';
 
 const HOUR_MS = 3_600_000;
 
@@ -84,6 +85,11 @@ const patchWorkspaceSchema = z.object({
   // Presupuestos y solicitudes: persona y teléfono de contacto de la cuenta.
   contactName: z.string().trim().max(120).regex(/^[^\u0000-\u001f\u007f]*$/, 'No puede contener saltos de línea.').nullable().optional(),
   contactPhone: z.string().trim().max(40).regex(/^[^\u0000-\u001f\u007f]*$/, 'No puede contener saltos de línea.').nullable().optional(),
+  // Clasificación del operador: la lista entera sustituye a la anterior ([] las quita).
+  tags: z
+    .array(z.string().trim().min(1).max(MAX_TAG_LENGTH, `Cada etiqueta admite ${MAX_TAG_LENGTH} caracteres como máximo.`))
+    .max(MAX_TAGS, `Una cuenta admite ${MAX_TAGS} etiquetas como máximo.`)
+    .optional(),
 });
 
 const memberSchema = z.object({
@@ -112,13 +118,16 @@ function planBlocker(planId: string): string | null {
 // --- vistas ---
 /**
  * Vista de la cuenta. `esAdmin` es obligatorio a propósito: las notas internas,
- * la exención de morosidad y el servidor asignado son del operador y el
- * propietario no debe verlos.
+ * las etiquetas, la exención de morosidad y el servidor asignado son del
+ * operador y el propietario no debe verlos.
  */
 function publicWorkspace(ws: WorkspaceRow, esAdmin: boolean) {
   const summary = workspaceQuotaSummary(ws);
   // El servidor que la aloja también es del operador: el propietario no lo necesita.
-  const interno = esAdmin ? { notes: ws.notes, dunning_exempt: ws.dunning_exempt ?? 0, server_id: ws.server_id ?? null } : {};
+  // Las etiquetas y si tiene la IA activada sirven al operador para clasificar su lista.
+  const interno = esAdmin
+    ? { notes: ws.notes, tags: parseTags(ws.tags), ai_enabled: ws.ai_enabled ?? 0, dunning_exempt: ws.dunning_exempt ?? 0, server_id: ws.server_id ?? null }
+    : {};
   return {
     id: ws.id,
     name: ws.name,
@@ -292,6 +301,7 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     // Presupuestos y solicitudes
     if (body.contactName !== undefined) fields.contact_name = body.contactName || null;
     if (body.contactPhone !== undefined) fields.contact_phone = body.contactPhone || null;
+    if (body.tags !== undefined) fields.tags = JSON.stringify(normalizeTags(body.tags));
 
     // El plan de la cuenta y su historial se mueven juntos: si el tramo no se
     // cerrara, el ciclo facturaría el mes entero al plan que ya no está vigente.

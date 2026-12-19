@@ -118,4 +118,53 @@ describe('POST /api/clients/onboard', () => {
     const g = await app.inject({ method: 'GET', url: '/api/billing/profile', headers: tokenHeaders });
     expect(JSON.stringify(g.json())).toContain('Emisor Sociedad Limitada');
   });
+
+  it('las etiquetas clasifican la cuenta: se limpian, no se repiten y solo las ve el operador', async () => {
+    const json = { ...tokenHeaders, 'content-type': 'application/json' };
+    const patch = (id: string, body: unknown, h = json) => app.inject({ method: 'PATCH', url: `/api/workspaces/${id}`, headers: h, payload: JSON.stringify(body) });
+
+    // En el alta: sin repetidas aunque cambien las mayúsculas o las tildes, y con la primera grafía.
+    const r = await onboard(tokenHeaders, { account: { name: 'Etiquetada SL', tags: ['Hostelería', '  hosteleria ', 'Web   a medida'] }, owner: { email: 'dueno@etiquetada.test' } });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    const id = r.json.workspace.id as string;
+    expect(JSON.parse(getWorkspace(id)!.tags ?? '[]')).toEqual(['Hostelería', 'Web a medida']);
+
+    // La lista del operador las trae, con la IA de la cuenta; una cuenta sin etiquetas, lista vacía.
+    const lista = await app.inject({ method: 'GET', url: '/api/workspaces', headers: tokenHeaders });
+    const cuentas = lista.json().workspaces as { id: string; tags: string[]; ai_enabled: number }[];
+    expect(cuentas.find((w) => w.id === id)!.tags).toEqual(['Hostelería', 'Web a medida']);
+    expect(cuentas.find((w) => w.id === id)!.ai_enabled).toBe(0);
+    expect(cuentas.every((w) => Array.isArray(w.tags))).toBe(true);
+
+    // La lista entera sustituye a la anterior; una coma no puede colarse en una etiqueta.
+    let p = await patch(id, { tags: ['VIP', 'Mantenimiento, anual'] });
+    expect(p.statusCode, p.body).toBe(200);
+    expect(p.json().workspace.tags).toEqual(['VIP', 'Mantenimiento anual']);
+    // Cambiar otro dato no las toca, y [] las quita.
+    p = await patch(id, { contactName: 'Lola' });
+    expect(p.json().workspace.tags).toEqual(['VIP', 'Mantenimiento anual']);
+    p = await patch(id, { tags: [] });
+    expect(p.json().workspace.tags).toEqual([]);
+
+    // Topes: 10 etiquetas de 30 caracteres.
+    p = await patch(id, { tags: Array.from({ length: 11 }, (_, i) => `Etiqueta ${i}`) });
+    expect(p.statusCode).toBe(400);
+    p = await patch(id, { tags: ['x'.repeat(31)] });
+    expect(p.statusCode).toBe(400);
+
+    // El propietario ve su cuenta sin las etiquetas ni las notas, y no puede cambiarlas.
+    await patch(id, { tags: ['Moroso'] });
+    const dueno = getUserByEmail('dueno@etiquetada.test')!;
+    const suya = { cookie: `skyway_token=${signToken(dueno.id)}`, 'sec-fetch-site': 'same-origin' };
+    const vista = await app.inject({ method: 'GET', url: '/api/workspaces', headers: suya });
+    expect(vista.statusCode).toBe(200);
+    expect(vista.json().workspaces).toHaveLength(1);
+    expect(vista.body).not.toContain('Moroso');
+    expect(vista.json().workspaces[0].tags).toBeUndefined();
+    const ficha = await app.inject({ method: 'GET', url: `/api/workspaces/${id}`, headers: suya });
+    expect(ficha.body).not.toContain('Moroso');
+    const intento = await patch(id, { tags: [] }, { ...suya, 'content-type': 'application/json' });
+    expect(intento.statusCode).toBe(403);
+    expect(JSON.parse(getWorkspace(id)!.tags ?? '[]')).toEqual(['Moroso']);
+  });
 });

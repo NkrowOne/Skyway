@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { requireAdmin, requireAuth } from '../auth';
 import { audit } from '../audit';
 import { exigirSesionDeSkyway } from '../gestionauth';
-import { getSetting, listAllInvoices, setSetting } from '../db';
+import { getSetting, listAllInvoices, quoteRefsByInvoice, setSetting } from '../db';
 import { getBillingAutomation, setBillingAutomation } from '../billingsettings';
 import {
   getBillingProfile,
@@ -181,7 +181,10 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     // pero no lo que decide a dónde va el dinero ni por dónde sale el correo:
     // una clave robada de la web pública no debe poder desviar los cobros a
     // otra cuenta ni hacerse con el correo de las facturas.
-    if (req.authMethod === 'gestion' && cambiaCobroOCorreo(body, current)) {
+    // Los secretos ni siquiera se comparan: responder distinto según coincidan
+    // con el guardado dejaría adivinarlos a base de probar.
+    const traeSecreto = body.smtpPass !== undefined || body.stripeSecretKey !== undefined || body.stripeWebhookSecret !== undefined;
+    if (req.authMethod === 'gestion' && (traeSecreto || cambiaCobroOCorreo(body, current))) {
       return exigirSesionDeSkyway(reply, 'La cuenta bancaria, Stripe y el correo saliente se cambian en Skyway, con la sesión iniciada.');
     }
     const next: BillingProfile = {
@@ -395,6 +398,7 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     const profile = getBillingProfile();
     const termsDays = Number.isFinite(profile.paymentTermsDays) ? profile.paymentTermsDays : 30;
     const nowMs = Date.now();
+    const refs = quoteRefsByInvoice();
     return {
       invoices: listAllInvoices({ status }).map((i) => ({
         id: i.id,
@@ -421,6 +425,11 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
         effective_due_at: effectiveDueAt(i, termsDays),
         overdue: isOverdue(i, termsDays, nowMs),
         paid_at: i.paid_at,
+        // Último envío por correo al cliente (null = sin enviar) y el presupuesto
+        // del que nace la factura, para enlazarlo desde la lista.
+        emailed_at: i.emailed_at ?? null,
+        quote_id: refs.get(i.id)?.id ?? null,
+        quote_number: refs.get(i.id)?.number ?? null,
         created_at: i.created_at,
       })),
     };

@@ -20,7 +20,12 @@ services:
       # anterior mientras se cambia de dominio). Sus routers los publica Skyway
       # en el proveedor dinámico de Traefik, cada uno con su certificado.
       SKYWAY_DOMAIN_EXTRA: ${SKYWAY_DOMAIN_EXTRA:-}
-      # JWT_SECRET: define uno propio si quieres sesiones estables entre reinstalaciones
+      # Opcionales, desde `.env` (vacías valen lo mismo que no definirlas):
+      # JWT_SECRET, para sesiones estables entre reinstalaciones; TRUST_PROXY y
+      # BUILD_CONCURRENCY, explicadas en `.env.example`.
+      JWT_SECRET: ${JWT_SECRET:-}
+      TRUST_PROXY: ${TRUST_PROXY:-}
+      BUILD_CONCURRENCY: ${BUILD_CONCURRENCY:-}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - skyway-data:/data

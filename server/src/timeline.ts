@@ -574,6 +574,7 @@ export const TITULOS_ADMIN: Record<string, string> = {
   product_archived: 'Producto archivado',
   product_created: 'Producto creado',
   product_deleted: 'Producto eliminado',
+  product_restored: 'Producto recuperado',
   product_updated: 'Producto modificado',
   project_deploy_all: 'Proyecto desplegado completo',
   project_updated: 'Proyecto modificado',

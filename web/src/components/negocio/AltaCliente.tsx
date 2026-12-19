@@ -290,7 +290,7 @@ function Asistente({ onClose, defaultPlanId }: { onClose: () => void; defaultPla
               texto={
                 mailConfigurado
                   ? 'Crea el cliente de correo en Mailway para esta cuenta, o enlaza el que ya exista con su nombre.'
-                  : 'Mailway no está conectado. Conéctalo en Ajustes → Correo para activar este paso.'
+                  : 'Mailway no está conectado. Conéctalo en Ajustes → Correo (Mailway) para activar este paso.'
               }
               checked={d.mailOn && mailConfigurado}
               disabled={!mailConfigurado}

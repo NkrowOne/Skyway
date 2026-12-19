@@ -8,6 +8,10 @@ import {
   createInvoice,
   deleteInvoice,
   getInvoice,
+  InvoiceQuoteRef,
+  markInvoiceEmailed,
+  quoteRefOfInvoice,
+  quoteRefsByInvoice,
   getInvoiceByStripeSession,
   getPlan,
   getProduct,
@@ -499,6 +503,7 @@ export async function sendInvoiceEmail(inv: InvoiceRow, opts: { manual?: boolean
       idempotencyKey: opts.manual ? undefined : `invoice:${inv.id}:${inv.number ?? ''}`,
     });
     if (!r.ok) return fallo(r.error);
+    markInvoiceEmailed(inv.id);
     auditSystem('invoice_emailed', `${numero} → ${destino}`);
     return { ok: true };
   } catch (err: any) {
@@ -518,7 +523,7 @@ function issuerSnapshot(profile: BillingProfile): IssuerSnapshot {
   };
 }
 
-function publicInvoice(inv: InvoiceRow) {
+function publicInvoice(inv: InvoiceRow, refs?: Map<string, InvoiceQuoteRef>) {
   return {
     id: inv.id,
     workspace_id: inv.workspace_id,
@@ -556,6 +561,10 @@ function publicInvoice(inv: InvoiceRow) {
     due_at: inv.due_at,
     paid_at: inv.paid_at,
     locked: inv.locked,
+    // Último envío al cliente por correo que salió bien (null = sin enviar) y el
+    // presupuesto del que nace, si nace de uno: el panel enlaza los dos.
+    emailed_at: inv.emailed_at ?? null,
+    quote: (refs ? refs.get(inv.id) : quoteRefOfInvoice(inv.id)) ?? null,
     notes: inv.notes,
     created_at: inv.created_at,
   };
@@ -936,16 +945,30 @@ export function issueInvoice(invoiceId: string): InvoiceRow | null {
 }
 
 /**
+ * ¿Vale esta fecha de cobro? Un cobro no puede ser futuro ni anterior al
+ * documento que cobra (`desde`: la emisión de la factura o la aceptación del
+ * presupuesto). Se deja un día de margen a cada lado: la fecha llega como un
+ * instante del día elegido y el servidor no sabe en qué huso lo eligió quien
+ * la escribe. Devuelve el mensaje de error o `null`.
+ */
+export function paidAtError(paidAt: number, desde: number | null): string | null {
+  const DIA = 24 * 60 * 60 * 1000;
+  if (paidAt > Date.now() + DIA) return 'La fecha de cobro no puede ser futura.';
+  if (desde && paidAt < desde - DIA) return 'La fecha de cobro no puede ser anterior a la del documento.';
+  return null;
+}
+
+/**
  * Presupuestos y solicitudes: registra el cobro de una factura YA EMITIDA (por
  * transferencia u otra vía), como el «Marcar como pagada» del panel. Un borrador
  * no se toca (cobrarlo lo emitiría, y emitir es una decisión aparte); una
  * pagada o anulada se devuelve tal cual. Idempotente.
  */
-export function markIssuedInvoicePaid(invoiceId: string, paymentMethod: InvoiceRow['payment_method'] = 'bank_transfer'): InvoiceRow | null {
+export function markIssuedInvoicePaid(invoiceId: string, paymentMethod: InvoiceRow['payment_method'] = 'bank_transfer', paidAt?: number): InvoiceRow | null {
   const inv = getInvoice(invoiceId);
   if (!inv) return null;
   if (inv.status !== 'issued') return inv;
-  const paid = performEmission(inv, 'paid', { payment_method: inv.payment_method ?? paymentMethod });
+  const paid = performEmission(inv, 'paid', { payment_method: inv.payment_method ?? paymentMethod, ...(paidAt ? { paid_at: paidAt } : {}) });
   reactivateWorkspaceIfCurrent(inv.workspace_id);
   return paid;
 }
@@ -1186,10 +1209,11 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
     // Los borradores (y sus notas) son trabajo interno del operador hasta que
     // se emiten: el propietario ve solo las facturas emitidas.
     const esAdmin = currentUser(req)!.role === 'admin';
+    const refs = quoteRefsByInvoice();
     return {
       invoices: listInvoices(id)
         .filter((inv) => esAdmin || inv.status !== 'draft')
-        .map(publicInvoice),
+        .map((inv) => publicInvoice(inv, refs)),
       issuer: getBillingProfile(),
       client: {
         name: ws.name,
@@ -1316,6 +1340,8 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
         operationDate: z.coerce.number().int().nullable().optional(),
         notes: z.string().trim().max(2000).nullable().optional(),
         currency: z.string().trim().length(3).toUpperCase().optional(),
+        // Fecha real del cobro (ms), para registrar hoy una transferencia que llegó otro día.
+        paidAt: z.coerce.number().int().positive().optional(),
       })
       .parse(req.body);
 
@@ -1343,7 +1369,16 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
       }
     }
 
+    if (body.paidAt !== undefined) {
+      if (target !== 'paid' || inv.status === 'paid') {
+        return reply.code(409).send({ error: 'La fecha de cobro solo se indica al marcar la factura como cobrada.' });
+      }
+      const mal = paidAtError(body.paidAt, inv.issued_at);
+      if (mal) return reply.code(400).send({ error: mal, code: 'validation' });
+    }
+
     const fields: Record<string, unknown> = {};
+    if (body.paidAt !== undefined) fields.paid_at = body.paidAt;
     if (inv.status === 'draft' && editsContent) {
       const regime = body.vatRegime ?? inv.vat_regime;
       const defaultTaxRate = body.taxRate ?? inv.tax_rate;

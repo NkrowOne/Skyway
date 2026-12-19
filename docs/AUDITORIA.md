@@ -412,10 +412,19 @@ a la copia antes de que se pare (la ruta temporal de `relevotraefik.ts`).
     bancaria, Stripe ni el correo saliente; tampoco las direcciones de la web y
     del panel (a dónde van los enlaces de acceso) ni la URL de la fuente de
     tarifas de IA (una petición saliente del servidor).
-  - *Persona en cada petición*: `X-Gestion-User` y `X-Gestion-Epoch` se
-    comprueban contra la base de datos (existe, es administradora, mismo
-    `session_epoch`). Cambiar la contraseña, quitar el rol o eliminar a la
-    persona corta su sesión del panel de Nubimio.
+  - *Persona en cada petición*: la clave sola no abre nada. Hace falta
+    `X-Gestion-Session`, un secreto de 32 bytes que solo sale del canje del
+    acceso de un administrador, del que se guarda el hash y que la web deja en
+    la cookie de esa persona (no en su configuración). Se comprueba contra la
+    base de datos en cada petición: es de esa clave, no ha caducado (12 h) y
+    la persona existe, es administradora y conserva su `session_epoch`.
+    Cambiar la contraseña, quitar el rol o eliminar a la persona corta su
+    sesión del panel de Nubimio. Antes bastaban el id de un administrador y su
+    `session_epoch`, que no son secretos: una clave robada servía ella sola.
+  - *Secretos del perfil fiscal*: `smtpPass`, `stripeSecretKey` y
+    `stripeWebhookSecret` no se aceptan con la clave ni con el valor guardado;
+    comparar y responder distinto dejaba adivinarlos a 1200 intentos por
+    minuto.
   - *La clave*: 24 bytes aleatorios, solo se guarda el hash SHA-256, se
     muestra una vez, se busca sin caché (revocar corta al instante), 5 activas
     como mucho y crear o revocar exige sesión del navegador. 1200 peticiones
@@ -443,18 +452,23 @@ Estos no son defectos, sino consecuencias del propósito de la herramienta
   solo uso (`ssoEnabled`) para acotar el alcance de la clave debe apagar también
   el autoservicio.
 
-- **Clave de gestión `skg_` robada**: quien la tenga junto con el id y el
-  `session_epoch` de un administrador (los dos viven en la web) lleva el
-  negocio: ve los datos de los clientes, emite y cambia facturas y
+- **Clave de gestión `skg_` robada**: sola no abre nada. Quien la tenga
+  junto con la sesión del panel de un administrador (su cookie de la web,
+  vigente; es decir, quien controle el servidor de la web mientras alguien la
+  usa) lleva el negocio: ve los datos de los clientes, emite y cambia facturas y
   presupuestos, cambia precios, da de alta clientes (con su propietario, que
   recibe su bienvenida) y suspende buzones. No controla el servidor, no crea
   credenciales y no cambia la cuenta bancaria, Stripe ni el correo saliente;
   pero los textos libres de una factura o de un presupuesto (pie, condiciones,
   líneas) admiten cualquier instrucción de pago escrita a mano. Mitigación:
-  la clave solo vive en el servidor de la web, cada acción queda en la
-  auditoría con su actor y revocarla corta al instante. «Rotar sesiones» no
-  cierra las sesiones del panel de Nubimio (no cambia el `session_epoch`):
-  ante una sospecha, se revoca la clave.
+  la clave solo vive en el servidor de la web, la sesión solo en la cookie de
+  la persona y caduca a las 12 h, cada acción queda en la auditoría con su
+  actor y revocar la clave corta al instante y borra sus sesiones. «Rotar
+  sesiones» no cierra las sesiones del panel de Nubimio (no cambia el
+  `session_epoch`): ante una sospecha, se revoca la clave. Dar de alta un
+  cliente crea a su propietario, que accede a Skyway con lo que su plan le
+  permita (desplegar incluido): es el propósito del alta y por eso queda
+  detrás de la sesión de un administrador, no de la clave sola.
 
 - **Control del Docker del host**: montar `/var/run/docker.sock` implica que quien
   entra en Skyway controla todos los contenedores del servidor. Mitigado por bind

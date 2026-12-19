@@ -20,7 +20,7 @@ import { brandName, canSendMail } from '../brandmail';
 import { getBillingProfile } from '../company';
 import { config } from '../config';
 import { getGestionKey, insertGestionKey, listAllInvoices, listGestionKeys, listProjects, listWorkspaces, revokeGestionKey } from '../db';
-import { actorGestion, canjearTicketGestion, generateGestionKey, gestionAuth, hashGestion } from '../gestionauth';
+import { actorGestion, canjearTicketGestion, cerrarSesionGestion, crearSesionGestion, generateGestionKey, gestionAuth, hashGestion } from '../gestionauth';
 import { MailwayPlan, mailwayConfigured, publicPanelUrl, workspaceExternalRef } from '../mailway';
 import { MailwayClientConUso, listClientsConUsoWithin, listMailPlansWithin } from '../mailwayplanes';
 import { awaitsPayment, listQuotes, paymentInstructions, quoteStatusCounts } from '../quotes';
@@ -169,7 +169,8 @@ export async function gestionRoutes(app: FastifyInstance): Promise<void> {
 
     // Canjea el acceso de un solo uso que pidió un administrador desde su
     // sesión de Skyway (`POST /api/cuenta/panel`). Es la única ruta sin
-    // `X-Gestion-User`: su respuesta es justo lo que la web guardará en su sesión.
+    // `X-Gestion-Session`: su respuesta trae la sesión, que la web guardará en
+    // la cookie de esa persona y enviará en cada petición.
     api.post('/api/gestion/acceso', { preHandler: limiteAcceso }, async (req, reply) => {
       const parsed = z.object({ ticket: z.string().max(200) }).safeParse(req.body ?? {});
       const user = parsed.success ? canjearTicketGestion(parsed.data.ticket) : null;
@@ -178,7 +179,15 @@ export async function gestionRoutes(app: FastifyInstance): Promise<void> {
       }
       // Sin el ticket: aunque ya esté usado, no es un dato para el registro.
       audit(req, 'login_gestion', { type: 'user', id: user.id, detail: 'Panel de Nubimio' }, actorGestion(user, req.gestion!.key));
-      return { user: persona(user), epoch: user.session_epoch };
+      const sesion = crearSesionGestion(req.gestion!.key, user);
+      return { user: persona(user), epoch: user.session_epoch, session: sesion.session, sessionExpiresAt: sesion.expiresAt };
+    });
+
+    // Salir del panel: la sesión deja de valer aquí también, no solo la cookie
+    // de la web. Idempotente.
+    api.post('/api/gestion/salir', async (req) => {
+      cerrarSesionGestion(req.gestion!);
+      return { ok: true };
     });
 
     // Comprobación de la conexión y de la sesión, y lo que el panel necesita

@@ -164,7 +164,7 @@ acceso a su contenido. Detalle en `docs/FUNCIONALIDAD.md` §2 y §5.
 
 ### Correo (Mailway) a través de Skyway
 
-Si el administrador ha conectado Mailway (Ajustes → Correo), el correo de cada
+Si el administrador ha conectado Mailway (Ajustes → Correo (Mailway)), el correo de cada
 proyecto se gestiona con el mismo token de Skyway: no hace falta un token de
 Mailway en el script, y el token solo alcanza el cliente de correo de los
 proyectos a los que da acceso (cada dominio y buzón se comprueba contra el
@@ -265,7 +265,7 @@ credenciales persistentes; con un token de API se puede consultar
 (`GET /api/mailway/config`, `GET /api/mailway/plans`) y probar
 (`POST /api/mailway/test`). Quitar el token no retira las rutas publicadas.
 Desde la terminal del servidor, `tools/mailway.js conectar` prueba y guarda la
-conexión igual que Ajustes → Correo, con el token `mwt_…` por la entrada
+conexión igual que Ajustes → Correo (Mailway), con el token `mwt_…` por la entrada
 estándar (nunca como argumento); es lo que usa el instalador de Mailway para
 emparejar los dos paneles (`docs/FUNCIONALIDAD.md` §9).
 

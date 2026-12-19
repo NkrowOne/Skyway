@@ -644,6 +644,8 @@ export interface WorkspaceRow {
   // Presupuestos y solicitudes: persona de contacto de la cuenta (null = sin dato).
   contact_name?: string | null;
   contact_phone?: string | null;
+  /** Etiquetas del operador para clasificar la cuenta (lista JSON; internas). */
+  tags?: string;
   /** Servidor que aloja la cuenta (`servers.ts`); null = este servidor. La columna se añade con `ensureColumn`. */
   server_id?: string | null;
 }
@@ -803,6 +805,8 @@ export interface InvoiceRow {
   locked: number;
   /** Área de clientes: cuándo avisó el cliente de que había hecho la transferencia (null = no avisó). */
   transfer_notified_at?: number | null;
+  /** Último envío de la factura al cliente por correo que salió bien (null = no se ha enviado). */
+  emailed_at?: number | null;
   notes: string | null;
   created_at: number;
 }
