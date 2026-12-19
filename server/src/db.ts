@@ -985,6 +985,8 @@ export function initDb(): void {
   // Persona de contacto de la cuenta (la que acepta un presupuesto o se da de alta).
   ensureColumn('workspaces', 'contact_name', 'TEXT');
   ensureColumn('workspaces', 'contact_phone', 'TEXT');
+  // Etiquetas con las que el operador clasifica a sus clientes (lista JSON; internas).
+  ensureColumn('workspaces', 'tags', "TEXT NOT NULL DEFAULT '[]'");
   // Presupuestos (no son documentos fiscales: serie propia PRE-<año>-<nnnn>). El
   // cliente ve siempre la última versión ENVIADA (`quote_versions`), nunca el
   // borrador en curso. Del enlace público se guarda el hash para buscarlo y el
@@ -3966,6 +3968,8 @@ const WORKSPACE_COLUMNS = new Set([
   'plan_since', 'last_billed_period_end',
   // Presupuestos y solicitudes: persona de contacto de la cuenta.
   'contact_name', 'contact_phone',
+  // Clasificación del operador (lista JSON de etiquetas).
+  'tags',
 ]);
 
 export function updateWorkspace(workspaceId: string, fields: Record<string, unknown>): void {

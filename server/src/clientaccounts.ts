@@ -14,6 +14,7 @@ import { normalizeCountry } from './countries';
 import { createUser, createWorkspaceRow, getPlan, getUser, getUserByEmail, getWorkspace, listWorkspaceUsers, updateWorkspace } from './db';
 import { UserRow, WorkspaceRow } from './types';
 import { hashPassword, randomToken } from './util';
+import { normalizeTags } from './workspacetags';
 
 export interface EnsureClientAccountInput {
   workspaceId?: string | null;
@@ -28,6 +29,8 @@ export interface EnsureClientAccountInput {
   planId?: string | null;
   billingDay?: number;
   notes?: string;
+  /** Etiquetas del operador; solo se ponen al crear la cuenta (una que ya existe conserva las suyas). */
+  tags?: string[];
   /**
    * Si el correo es de un propietario que ya tiene cuenta, usar esa cuenta en vez
    * de crear otra (por defecto, sí: es lo que se quiere al aceptar un
@@ -146,6 +149,8 @@ export function ensureClientAccount(input: EnsureClientAccountInput): EnsureClie
   const contactPhone = limpio(input.contactPhone, 40);
   if (contactName) fields.contact_name = contactName;
   if (contactPhone) fields.contact_phone = contactPhone;
+  const tags = normalizeTags(input.tags);
+  if (tags.length > 0) fields.tags = JSON.stringify(tags);
   updateWorkspace(ws.id, fields);
 
   let owner: UserRow | null = null;

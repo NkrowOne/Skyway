@@ -335,7 +335,8 @@ Ampliar servicios es presupuestar de nuevo, nunca tocar la cuenta a mano:
 ## Alta de cliente en un paso
 
 `POST /api/clients/onboard` con `account` (nombre, datos fiscales, contacto,
-plan, día de facturación, notas), `owner` opcional (`email`, `sendWelcome`),
+plan, día de facturación, notas y `tags`, las etiquetas internas con las que
+se clasifica al cliente), `owner` opcional (`email`, `sendWelcome`),
 `mail` opcional (`planId` de Mailway) y `ai` opcional (`keyName`,
 `budgetCentsMonth`, `rateLimitRpm`). Respuesta: `{ workspace, owner,
 welcomeSent, mail, aiKey, warnings }`. Crear la clave de IA exige sesión de
