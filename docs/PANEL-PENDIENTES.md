@@ -38,7 +38,8 @@ diario.
 | Let's Encrypt bloqueado | Ajustes | Ninguno | — | Bandeja, urgente |
 | Configuración incompleta (datos fiscales, IBAN, correo, Área de clientes, catálogo, Mailway, canales) | Repartida en cuatro páginas | Solo el aviso del IBAN al aceptarse un presupuesto | No hay una lista de lo que falta | Puesta en marcha, dentro de «Pendiente» |
 | Lo que se hace a mano y puede ir solo (emitir y enviar facturas, facturar al aceptar, presupuestar ampliaciones, autoservicio) | Cada ajuste en su página | Ninguno | El propietario no sabe que existe | Pasos «Recomendado» de la puesta en marcha |
-| Avisos de negocio que se quedaban abiertos | Alertas | — | Las alertas activas seguían enseñando lo ya resuelto | Se cierran solos cuando su asunto deja de estar pendiente y pasan al historial |
+| Avisos de negocio que se quedaban abiertos | Alertas | — | Las alertas activas seguían enseñando lo ya resuelto | Se cierran solos cuando su asunto deja de estar pendiente y pasan al historial (también «cambios pedidos», al enviar la versión nueva, y «servicios sin iniciar», al iniciarlos) |
+| El cliente no paga una factura | Alertas del panel | Solo al propietario | El cliente no recibía ningún recordatorio | Aviso por correo al cliente en cada etapa (vencida, suspendida, cancelada), opt-in en Contabilidad → Ajustes → «Vencimiento e impago»; paso «Recomendado» de la puesta en marcha |
 
 ## Lo que queda fuera
 
@@ -46,9 +47,13 @@ diario.
 | --- | --- |
 | Certificado o DNS de un dominio concreto a punto de fallar | Hay que salir a la red para saberlo y «Pendiente» solo lee la base. Hace falta un sondeo periódico de dominios que guarde su último estado, como el de los servidores |
 | Aviso en origen de los borradores del ciclo y de `billing_cycle_error` | Vive en `billingauto.ts`. Hoy se detecta desde fuera (la bandeja y una alerta cada 10 minutos) |
-| Cierre de la alerta «cambios pedidos» | `quotes.ts` la crea sin clave de deduplicación, así que no se puede saber de qué presupuesto es |
-| Enlaces a un apartado concreto de Contabilidad y del Área de clientes | Esas páginas no tienen anclas: el enlace lleva a la página |
-| «Servicios y cuotas al cobrar» en los presupuestos | El modo todavía no existe. La bandeja ya trata cualquier modo que no sea «al aceptar» o «a mano» como «se inician al registrar el cobro» |
+
+Los pasos de la puesta en marcha y los asuntos de IA enlazan a su apartado de
+Contabilidad (`/accounting?tab=ajustes#empresa`, `#banco`, `#automatizacion`,
+`#impago`; `/accounting?tab=ia#gateway`, `#margen`, `#proveedores`). Con el
+inicio «al cobrar» (`on_payment`, el modo por defecto), un presupuesto aceptado
+y sin cobrar dice que sus servicios se inician al registrar el cobro, y no
+cuenta como «servicios sin iniciar» hasta que esté cobrado.
 
 ## Cómo se mantiene
 

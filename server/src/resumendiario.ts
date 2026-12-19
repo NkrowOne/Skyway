@@ -231,6 +231,8 @@ const AVISOS_DE_NEGOCIO: { patron: RegExp; asuntos: (id: string) => string[]; ac
   { patron: /^request:([^:]+)$/, asuntos: (id) => [`solicitud:${id}`] },
   { patron: /^quote:([^:]+):transfer$/, asuntos: (id) => [`cobro:${id}`] },
   { patron: /^quote:([^:]+):accepted$/, asuntos: (id) => [`cobro:${id}`, `servicios:${id}`], aceptado: true },
+  { patron: /^quote:([^:]+):changes:\d+$/, asuntos: (id) => [`presupuesto:${id}:cambios`] },
+  { patron: /^quote:([^:]+):start_failed$/, asuntos: (id) => [`servicios:${id}`] },
   { patron: /^invoice:([^:]+):transfer$/, asuntos: (id) => [`factura:${id}:avisada`] },
   { patron: /^provision:([^:]+):failed$/, asuntos: (id) => [`activacion:${id}`] },
 ];

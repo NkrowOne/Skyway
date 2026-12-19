@@ -51,7 +51,7 @@ export function ResumenDiarioAjuste() {
             {!puede ? (
               <>
                 {r.correoListo ? 'Falta el correo donde recibir los avisos.' : 'Falta configurar el correo saliente.'}{' '}
-                <Link to={r.correoListo ? '/accounting' : '/settings#correo'} className="tap font-medium text-acc-soft hover:underline">
+                <Link to={r.correoListo ? '/accounting?tab=ajustes#empresa' : '/settings#correo'} className="tap font-medium text-acc-soft hover:underline">
                   {r.correoListo ? 'Añadirlo en Contabilidad' : 'Configurar el correo'}
                 </Link>
               </>

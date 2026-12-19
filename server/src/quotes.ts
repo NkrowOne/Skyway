@@ -1887,6 +1887,8 @@ export function commentQuote(q: QuoteRow, message: string, actor: QuoteActor): Q
     alertMessage: `${c.customerName}: ${texto.slice(0, 300)}`,
     workspaceId: r.workspace_id,
     type: 'quote_changes_requested',
+    // Con clave propia (por versión): «Pendiente» cierra el aviso al enviar la versión nueva.
+    dedupeKey: `quote:${r.id}:changes:${r.version}`,
   });
   return r;
 }

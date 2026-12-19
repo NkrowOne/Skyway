@@ -64,8 +64,9 @@ export async function portalAdminRoutes(app: FastifyInstance): Promise<void> {
     savePortalSettings(rest);
     if (skywayUrl !== undefined && !skywayUrlFromEnv()) saveSkywayUrlSetting(skywayUrl);
     // La marca y la dirección del panel son lo que Skyway presenta a Mailway
-    // para la cuenta única: si cambian, se le dicen ya, sin esperar al planificador.
-    void cuentaTick();
+    // para la cuenta única: si llegan en el cambio, se le dicen ya, sin esperar
+    // al planificador. El resto de ajustes no le dice nada nuevo a Mailway.
+    if (skywayUrl !== undefined || rest.brandName !== undefined) void cuentaTick();
     audit(req, 'portal_settings_updated', { type: 'settings', id: 'portal', detail: Object.keys(parsed.data).join(', ') });
     return settingsView();
   });

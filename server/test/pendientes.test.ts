@@ -27,7 +27,7 @@ import { auditSystem } from '../src/audit';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { savePortalSettings } from '../src/brandmail';
 import { DEFAULT_PROFILE, setBillingProfile, setSmtpSettings } from '../src/company';
-import { closeDb, createUser, createWorkspaceRow, getSetting, initDb, insertAlert, insertApiToken, insertPortalKey, negocioAll, negocioRun, setSetting, updateWorkspaceAi } from '../src/db';
+import { closeDb, createUser, createWorkspaceRow, getSetting, initDb, insertAlert, insertApiToken, insertPortalKey, negocioAll, negocioGet, negocioRun, setSetting, updateWorkspaceAi } from '../src/db';
 import { fijarLectorDiscoParaPruebas, listarPendientes } from '../src/pendientes';
 import { generatePortalKey } from '../src/portalauth';
 import { createQuote } from '../src/quotes';
@@ -154,6 +154,19 @@ function limpiar(): void {
   disco = { total: 100, free: 90 };
 }
 
+/** Espera a que el registro de correo deje de crecer (envíos en segundo plano). */
+async function correoAsentado(): Promise<void> {
+  const cuantos = (): number => negocioGet<{ n: number }>('SELECT COUNT(*) AS n FROM mail_log')?.n ?? 0;
+  let antes = -1;
+  let quietos = 0;
+  for (let i = 0; i < 100 && quietos < 5; i++) {
+    await new Promise((r) => setTimeout(r, 20));
+    const ahora = cuantos();
+    quietos = ahora === antes ? quietos + 1 : 0;
+    antes = ahora;
+  }
+}
+
 /** Todo lo que hace falta para que la puesta en marcha quede completa. */
 function completarPuestaEnMarcha(): void {
   setBillingProfile({ ...DEFAULT_PROFILE, companyName: 'Nubimio SL', taxId: 'B00000000', address: 'Calle Mayor 1, Madrid', email: 'propietario@nubimio.test', iban: IBAN });
@@ -273,6 +286,12 @@ describe('puesta en marcha', () => {
     expect(ids(b)).toContain('config:auto_enviar_factura');
     setSetting('billing.emailOnIssue', '1');
     expect(ids(await bandeja())).not.toContain('config:auto_enviar_factura');
+    // Y el aviso de impago al cliente, que lleva a su sección de Contabilidad.
+    b = await bandeja();
+    expect(el(b, 'config:auto_aviso_impago')).toMatchObject({ tipo: 'automatizacion', enlace: '/accounting?tab=ajustes#impago' });
+    setSetting('billing.emailOnOverdue', '1');
+    expect(ids(await bandeja())).not.toContain('config:auto_aviso_impago');
+    setSetting('billing.emailOnOverdue', '0');
   });
 
   it('un paso que no aplica se omite y se recupera; lo imprescindible, no', async () => {
@@ -405,6 +424,42 @@ describe('elementos de la bandeja', () => {
     r = await call('POST', `/api/quotes/${id}/activate-recurring`, admin, {});
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     expect(ids(await bandeja())).not.toContain(`servicios:${id}`);
+  });
+
+  it('«al cobrar» (el modo por defecto): avisa de que los servicios esperan al cobro y, cobrado, no queda nada', async () => {
+    let r = await call('POST', '/api/quotes', admin, {
+      customerName: 'Al Cobrar SL',
+      title: 'Web y alojamiento',
+      email: 'alcobrar@cliente.test',
+      taxId: 'B87654321',
+      address: 'Calle Mayor 2, Madrid',
+      lines: [
+        { label: 'Diseño web', qty: 1, unitCents: 50_000 },
+        { label: 'Alojamiento', qty: 1, unitCents: 2900, period: 'monthly' },
+      ],
+    });
+    expect(r.status, JSON.stringify(r.json)).toBe(201);
+    const id = r.json.quote.id as string;
+    expect(r.json.quote.recurringStart).toBe('on_payment');
+    r = await call('POST', `/api/quotes/${id}/send`, admin, { sendEmail: false });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    r = await call('POST', `/api/quotes/${id}/accept`, admin, {});
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+
+    let b = await bandeja();
+    expect(el(b, `cobro:${id}`).detalle).toContain('Los servicios y las cuotas se inician al registrar el cobro');
+    // Mientras se espera el cobro no es «servicios sin iniciar»: nadie tiene que iniciarlos a mano.
+    expect(ids(b)).not.toContain(`servicios:${id}`);
+
+    // Al registrar el cobro se inician solos: ni cobro ni servicios pendientes.
+    r = await call('POST', `/api/quotes/${id}/paid`, admin, {});
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    b = await bandeja();
+    expect(ids(b)).not.toContain(`cobro:${id}`);
+    expect(ids(b)).not.toContain(`servicios:${id}`);
+    // El inicio «al cobrar» avisa al cliente en segundo plano: se espera a que
+    // ese correo quede anotado para que no caiga en el registro de otra prueba.
+    await correoAsentado();
   });
 
   it('un presupuesto solo de cuotas, ya iniciado, no deja nada pendiente', async () => {
@@ -854,6 +909,19 @@ describe('avisos de negocio que se cierran al atenderlos', () => {
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     expect(await cerrar()).toBe(2);
     expect(abiertos().filter((k) => k.startsWith('quote:'))).toEqual([]);
+  });
+
+  it('el aviso de «cambios pedidos» se cierra al dejar de estar pendiente el presupuesto', async () => {
+    const q = createQuote({ customerName: 'Cliente SL', title: 'Servicios', email: 'cliente@cliente.test', lines: [{ label: 'Diseño web', qty: 1, unitCents: 100_000 }] }, 'pruebas');
+    negocioRun("UPDATE quotes SET status = 'changes_requested', updated_at = ? WHERE id = ?", Date.now() - HORA, q.id);
+    insertAlert({ severity: 'info', type: 'quote_changes_requested', title: 'Cambios pedidos', message: 'Cliente SL', workspace_id: ws.id, dedupe_key: `quote:${q.id}:changes:1` });
+    // Mientras siga con cambios pedidos, el aviso se queda.
+    expect(await cerrar()).toBe(0);
+    expect(abiertos()).toEqual([`quote:${q.id}:changes:1`]);
+    // Enviada la versión nueva, ya no hay nada que atender.
+    negocioRun("UPDATE quotes SET status = 'sent', sent_at = ?, valid_until = ? WHERE id = ?", Date.now(), Date.now() + 20 * DIA, q.id);
+    expect(await cerrar()).toBe(1);
+    expect(abiertos()).toEqual([]);
   });
 
   it('un aceptado que no pide nada se deja a la vista un día', async () => {

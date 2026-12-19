@@ -218,13 +218,41 @@ export async function conectarCuentaEnMailway(): Promise<'conectada' | 'sin-camb
   return resultado;
 }
 
-/** Paso periódico (y al arrancar): nunca lanza; si Mailway no responde, se reintenta en el siguiente. */
-export async function cuentaTick(): Promise<void> {
-  try {
-    await conectarCuentaEnMailway();
-  } catch {
-    /* Mailway caído o sin permiso: no es un error del panel */
+/** La presentación en curso, y si alguien pidió otra mientras tanto. */
+let enCurso: Promise<void> | null = null;
+let otraVez = false;
+
+/**
+ * Paso periódico (y al arrancar, o al cambiar lo que se presenta): nunca
+ * lanza; si Mailway no responde, se reintenta en el siguiente. Solo hay una
+ * presentación a la vez: quien llega durante otra la espera y, como pudo
+ * leer los ajustes de antes, se repite una vez al terminar.
+ */
+export function cuentaTick(): Promise<void> {
+  if (enCurso) {
+    otraVez = true;
+    return enCurso;
   }
+  enCurso = (async () => {
+    try {
+      do {
+        otraVez = false;
+        try {
+          await conectarCuentaEnMailway();
+        } catch {
+          /* Mailway caído o sin permiso: no es un error del panel */
+        }
+      } while (otraVez);
+    } finally {
+      enCurso = null;
+    }
+  })();
+  return enCurso;
+}
+
+/** Espera a la presentación en curso, si la hay (las rutas la lanzan sin esperarla). */
+export async function cuentaAsentada(): Promise<void> {
+  while (enCurso) await enCurso;
 }
 
 /**

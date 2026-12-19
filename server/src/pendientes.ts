@@ -244,7 +244,7 @@ function recogerAceptados(ahora: number): { items: Borrador[]; lleno: boolean; f
     const cobrado = f.paid_at != null || (facturaViva && f.inv_status !== 'draft' && f.inv_paid != null);
     const algoQueIniciar = c.lines.some((l) => l.period !== 'once') || !!c.planId || provisioningLines(c.lines).length > 0;
     const sinIniciar = algoQueIniciar && f.recurring_activated_at == null;
-    // Modo que no es «al aceptar» ni «a mano»: los servicios esperan al cobro.
+    // «Al cobrar» (`on_payment`, el modo por defecto): los servicios esperan al cobro.
     const alCobrar = f.recurring_start !== 'on_accept' && f.recurring_start !== 'manual';
     const quien = `${f.number} · ${f.customer_name}`;
     const cuenta = cuentaDe(f.workspace_id, f.ws_name);
@@ -793,7 +793,7 @@ function recogerIa(): { items: Borrador[]; lleno: boolean } {
       titulo: `${plural(sinTope.length, 'cuenta con IA sin tope de gasto', 'cuentas con IA sin tope de gasto')}`,
       detalle: `${lista(sinTope.map((c) => c.name))}. Sin tope, un error del cliente o una clave filtrada pueden disparar el consumo del mes.`,
       cuenta: sinTope.length === 1 ? { id: sinTope[0].id, nombre: sinTope[0].name } : null,
-      enlace: sinTope.length === 1 ? `/workspaces/${sinTope[0].id}?tab=facturacion` : '/accounting',
+      enlace: sinTope.length === 1 ? `/workspaces/${sinTope[0].id}?tab=facturacion` : '/accounting?tab=ia#proveedores',
       accion: sinTope.length === 1 ? 'Poner un tope' : 'Poner un tope por defecto',
       desde: null,
       omitible: true,
@@ -824,7 +824,7 @@ function recogerIa(): { items: Borrador[]; lleno: boolean } {
       titulo: `${plural(sinPrecio.length, 'modelo de IA sin precio', 'modelos de IA sin precio')}`,
       detalle: `${lista(sinPrecio, 4)}. Las peticiones a un modelo sin precio se rechazan para no servirlo sin poder cobrarlo.`,
       cuenta: null,
-      enlace: '/accounting',
+      enlace: '/accounting?tab=ia#margen',
       accion: 'Revisar los precios',
       desde: null,
     });
@@ -985,10 +985,10 @@ function recogerPuestaEnMarcha(): Borrador[] {
 
   const perfil = getBillingProfile();
   if (!perfil.companyName.trim() || !perfil.taxId.trim() || !perfil.address.trim()) {
-    paso('fiscal', 'configuracion', 'Completar los datos fiscales', 'Sin nombre, NIF y domicilio no se pueden emitir facturas.', '/accounting', 'Abrir Contabilidad', false);
+    paso('fiscal', 'configuracion', 'Completar los datos fiscales', 'Sin nombre, NIF y domicilio no se pueden emitir facturas.', '/accounting?tab=ajustes#empresa', 'Completar los datos', false);
   }
   if (!perfil.iban.trim()) {
-    paso('iban', 'configuracion', 'Añadir el IBAN', 'Los presupuestos y las facturas no pueden decir al cliente dónde hacer la transferencia.', '/accounting', 'Abrir Contabilidad');
+    paso('iban', 'configuracion', 'Añadir el IBAN', 'Los presupuestos y las facturas no pueden decir al cliente dónde hacer la transferencia.', '/accounting?tab=ajustes#banco', 'Añadir el IBAN');
   }
 
   const correoListo = mailReady();
@@ -998,7 +998,7 @@ function recogerPuestaEnMarcha(): Borrador[] {
     paso('correo_respaldo', 'configuracion', 'Añadir un SMTP de respaldo', 'Todo el correo sale por Mailway: si deja de responder, no hay por dónde enviar.', '/settings#correo', 'Abrir el correo saliente');
   }
   if (!adminNotifyEmail()) {
-    paso('aviso_correo', 'configuracion', 'Indicar dónde recibir los avisos', 'No hay un correo del propietario: los avisos y el resumen diario solo se ven en el panel.', '/accounting', 'Añadir el correo');
+    paso('aviso_correo', 'configuracion', 'Indicar dónde recibir los avisos', 'No hay un correo del propietario: los avisos y el resumen diario solo se ven en el panel.', '/accounting?tab=ajustes#empresa', 'Añadir el correo');
   }
 
   const portal = getPortalSettings();
@@ -1036,7 +1036,7 @@ function recogerPuestaEnMarcha(): Borrador[] {
   }
   const usaIa = productos.some((p) => p.category === 'ia') || !!negocioGet<{ uno: number }>('SELECT 1 AS uno FROM workspaces WHERE ai_enabled = 1 LIMIT 1');
   if (usaIa && !getGeminiApiKey() && !getAnthropicApiKey()) {
-    paso('ia_claves', 'configuracion', 'Añadir la clave del proveedor de IA', 'Se vende IA, pero no hay clave de ningún proveedor: todas las peticiones de los clientes se rechazan.', '/accounting', 'Abrir Contabilidad', false);
+    paso('ia_claves', 'configuracion', 'Añadir la clave del proveedor de IA', 'Se vende IA, pero no hay clave de ningún proveedor: todas las peticiones de los clientes se rechazan.', '/accounting?tab=ia#gateway', 'Añadir la clave', false);
   }
   if (!mailwayConfigured()) {
     paso('mailway', 'configuracion', 'Conectar Mailway', 'Sin Mailway los buzones y los planes de correo de un presupuesto no se pueden activar solos.', '/settings#mailway', 'Conectar Mailway');
@@ -1048,9 +1048,12 @@ function recogerPuestaEnMarcha(): Borrador[] {
   // Lo que hoy se hace a mano y puede ir solo.
   const auto = getBillingAutomation();
   if (!auto.autoIssue) {
-    paso('auto_emitir', 'automatizacion', 'Emitir solas las facturas del ciclo', 'Cada mes se genera el borrador y espera a que lo emitas a mano. Con la emisión automática sale numerado el día de facturación.', '/accounting', 'Abrir Contabilidad');
+    paso('auto_emitir', 'automatizacion', 'Emitir solas las facturas del ciclo', 'Cada mes se genera el borrador y espera a que lo emitas a mano. Con la emisión automática sale numerado el día de facturación.', '/accounting?tab=ajustes#automatizacion', 'Abrir la facturación automática');
   } else if (!auto.emailOnIssue && correoListo) {
-    paso('auto_enviar_factura', 'automatizacion', 'Enviar la factura al emitirla', 'Las facturas se emiten solas, pero el cliente no las recibe por correo.', '/accounting', 'Abrir Contabilidad');
+    paso('auto_enviar_factura', 'automatizacion', 'Enviar la factura al emitirla', 'Las facturas se emiten solas, pero el cliente no las recibe por correo.', '/accounting?tab=ajustes#automatizacion', 'Abrir la facturación automática');
+  }
+  if (!auto.emailOnOverdue && correoListo) {
+    paso('auto_aviso_impago', 'automatizacion', 'Avisar al cliente por correo si no paga', 'Cuando una factura vence, solo te enteras tú. Con el aviso, el cliente recibe un correo al vencer, al suspenderse el servicio y al cancelarse.', '/accounting?tab=ajustes#impago', 'Abrir vencimiento e impago');
   }
   const presupuestos = getQuoteSettings();
   if (presupuestos.onAccept === 'draft') {

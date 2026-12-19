@@ -3110,9 +3110,12 @@ sale de aquí, con el token de gestión de administración. Hace falta Mailway
 - **Skyway se da a conocer a Mailway** (`conectarCuentaEnMailway`): guarda en
   Mailway el origen público de este panel y el nombre de la marca
   (`PUT /api/integrations/cuenta-nubimio`). Al arrancar, al cambiar la
-  conexión con Mailway y en cada pasada del planificador, y solo escribe si
-  algo cambia. Sin URL pública del panel (`SKYWAY_DOMAIN` o Ajustes → Área de
-  clientes) no hay nada que guardar.
+  conexión con Mailway, al guardar la URL del panel o el nombre de la marca
+  en «Área de clientes» y en cada pasada del planificador, y solo escribe si
+  algo cambia. Solo hay una presentación a la vez (`cuentaTick`): la que
+  llega durante otra la espera y se repite con los ajustes nuevos. Sin URL
+  pública del panel (`SKYWAY_DOMAIN` o Ajustes → Área de clientes) no hay
+  nada que guardar.
 - **Salida encadenada**: al cerrar sesión, cambiar la contraseña, o cuando la
   administración elimina a un usuario, le cambia el perfil o le restablece la
   contraseña, Skyway cierra en Mailway las sesiones que esa persona abrió con

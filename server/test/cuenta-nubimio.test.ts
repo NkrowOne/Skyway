@@ -7,10 +7,11 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app';
-import { conectarCuentaEnMailway, olvidarCuentaConectada } from '../src/cuentanubimio';
+import { conectarCuentaEnMailway, cuentaAsentada, olvidarCuentaConectada } from '../src/cuentanubimio';
 import { closeDb, createUser, createWorkspaceRow, initDb, listAudit, setSetting } from '../src/db';
 import { MAILWAY_SETTING, resetMailwayCaches } from '../src/mailway';
 import { resetPortalMailCache } from '../src/routes/portal';
+import { SKYWAY_URL_SETTING } from '../src/sso';
 import type { UserRow, WorkspaceRow } from '../src/types';
 import { hashPassword } from '../src/util';
 
@@ -322,13 +323,17 @@ describe('propietario de una cuenta', () => {
 describe('Skyway se da a conocer a Mailway', () => {
   it('sin URL pública del panel no hay nada que guardar', async () => {
     await call('PUT', '/api/portal-admin/settings', conSesion(adminCookie), { skywayUrl: '' });
+    await cuentaAsentada();
     expect(await conectarCuentaEnMailway()).toBe('no-aplica');
     expect(llamadas).toHaveLength(0);
   });
 
   it('guarda su origen y su nombre una vez, y no vuelve a escribir si no cambia', async () => {
-    const s = await call('PUT', '/api/portal-admin/settings', conSesion(adminCookie), { skywayUrl: 'https://panel.skyway.test/', brandName: 'Nubimio' });
-    expect(s.status, JSON.stringify(s.json)).toBe(200);
+    // Sin dirección del panel todavía no hay nada que presentar.
+    olvidarCuentaConectada();
+    setSetting(SKYWAY_URL_SETTING, null);
+    expect(await conectarCuentaEnMailway()).toBe('no-aplica');
+    setSetting(SKYWAY_URL_SETTING, 'https://panel.skyway.test');
     expect(await conectarCuentaEnMailway()).toBe('conectada');
     expect(mailway.cuenta).toMatchObject({ url: 'https://panel.skyway.test', nombre: 'Nubimio' });
     const [guardado] = rutas('PUT', '/api/integrations/cuenta-nubimio');
@@ -344,13 +349,47 @@ describe('Skyway se da a conocer a Mailway', () => {
     olvidarCuentaConectada();
     expect(await conectarCuentaEnMailway()).toBe('sin-cambios');
     expect(rutas('PUT', '/api/integrations/cuenta-nubimio')).toHaveLength(1);
+  });
 
-    // Cambia el nombre de la marca: se actualiza.
+  it('al guardar la dirección del panel o la marca, se presenta ya a Mailway, sin esperar al planificador', async () => {
+    await call('PUT', '/api/portal-admin/settings', conSesion(adminCookie), { skywayUrl: '' });
+    await cuentaAsentada();
+    reiniciarMailway();
+
+    const s = await call('PUT', '/api/portal-admin/settings', conSesion(adminCookie), { skywayUrl: 'https://panel.skyway.test/', brandName: 'Nubimio' });
+    expect(s.status, JSON.stringify(s.json)).toBe(200);
+    await cuentaAsentada();
+    expect(mailway.cuenta).toMatchObject({ url: 'https://panel.skyway.test', nombre: 'Nubimio' });
+    expect(rutas('PUT', '/api/integrations/cuenta-nubimio')).toHaveLength(1);
+    // Ya está dicho: el paso del planificador no repite nada.
+    expect(await conectarCuentaEnMailway()).toBe('sin-cambios');
+
+    // Cambia el nombre de la marca: se actualiza, recortado y sin marcas de HTML.
     await call('PUT', '/api/portal-admin/settings', conSesion(adminCookie), { brandName: 'Nubimio <b>Hosting</b> con un nombre larguísimo que no cabe' });
-    expect(await conectarCuentaEnMailway()).toBe('conectada');
+    await cuentaAsentada();
+    expect(rutas('PUT', '/api/integrations/cuenta-nubimio')).toHaveLength(2);
     expect(mailway.cuenta.nombre.length).toBeLessThanOrEqual(40);
     expect(mailway.cuenta.nombre).not.toMatch(/[<>]/);
+
+    // Un ajuste que no se presenta a Mailway no le escribe ni le pregunta.
+    const antes = llamadas.length;
+    await call('PUT', '/api/portal-admin/settings', conSesion(adminCookie), { loginEnabled: true });
+    await cuentaAsentada();
+    expect(llamadas.length).toBe(antes);
+
     await call('PUT', '/api/portal-admin/settings', conSesion(adminCookie), { brandName: 'Nubimio' });
+    await cuentaAsentada();
+    expect(mailway.cuenta.nombre).toBe('Nubimio');
+  });
+
+  it('dos avisos seguidos no se pisan: el segundo espera y se repite con los ajustes nuevos', async () => {
+    await call('PUT', '/api/portal-admin/settings', conSesion(adminCookie), { brandName: 'Primera' });
+    await call('PUT', '/api/portal-admin/settings', conSesion(adminCookie), { brandName: 'Segunda' });
+    await cuentaAsentada();
+    expect(mailway.cuenta.nombre).toBe('Segunda');
+    await call('PUT', '/api/portal-admin/settings', conSesion(adminCookie), { brandName: 'Nubimio' });
+    await cuentaAsentada();
+    expect(mailway.cuenta.nombre).toBe('Nubimio');
   });
 
   it('con un Mailway anterior, o un token que no es de administración, no escribe', async () => {
