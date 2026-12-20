@@ -16,12 +16,12 @@
  *   existen.
  */
 import {
+  anyProviderConfigured,
   currentCycleStartMs,
   getAiAccountDefaults,
   getAllowedModels,
-  getAnthropicApiKey,
-  getGeminiApiKey,
   getGlobalBillingMode,
+  getProviderApiKey,
   providerOf,
 } from './aigateway';
 import { getBillingAutomation } from './billingsettings';
@@ -805,14 +805,13 @@ function recogerIa(): { items: Borrador[]; lleno: boolean } {
   // rechaza siempre (402): el cliente lo ve fallar y aquí no avisaba nadie.
   const modoGlobal = getGlobalBillingMode();
   const algunaPorCoste = modoGlobal === 'cost_plus' || cuentas.some((c) => c.ai_billing_mode === 'cost_plus');
-  const hayGemini = !!getGeminiApiKey();
-  const hayAnthropic = !!getAnthropicApiKey();
   const precios = new Map(
     negocioAll<{ model: string; cost_micros_in: number; cost_micros_out: number }>('SELECT model, cost_micros_in, cost_micros_out FROM ai_model_prices').map((p) => [p.model, p]),
   );
   const sinPrecio = getAllowedModels().filter((m) => {
-    const anthropic = providerOf(m) === 'anthropic';
-    if (anthropic ? !hayAnthropic : !hayGemini || !algunaPorCoste) return false;
+    // Solo Gemini puede cobrarse por el catálogo, donde no hace falta precio por modelo.
+    const proveedor = providerOf(m);
+    if (!getProviderApiKey(proveedor) || (proveedor === 'gemini' && !algunaPorCoste)) return false;
     const p = precios.get(m);
     return !p || p.cost_micros_in <= 0 || p.cost_micros_out <= 0;
   });
@@ -1139,7 +1138,7 @@ function recogerPuestaEnMarcha(): Borrador[] {
     }
   }
   const usaIa = productos.some((p) => p.category === 'ia') || !!negocioGet<{ uno: number }>('SELECT 1 AS uno FROM workspaces WHERE ai_enabled = 1 LIMIT 1');
-  if (usaIa && !getGeminiApiKey() && !getAnthropicApiKey()) {
+  if (usaIa && !anyProviderConfigured()) {
     paso('ia_claves', 'configuracion', 'Añadir la clave del proveedor de IA', 'Se vende IA, pero no hay clave de ningún proveedor: todas las peticiones de los clientes se rechazan.', '/accounting?tab=ia#gateway', 'Añadir la clave', false);
   }
   if (!mailwayConfigured()) {

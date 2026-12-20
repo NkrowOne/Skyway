@@ -38,7 +38,7 @@ import {
   workspaceExternalRef,
 } from '../mailway';
 import { portalLoginAvailable, requestPortalAccess, verifyPortalAccess } from '../portalaccess';
-import { getAnthropicApiKey, getGeminiApiKey } from '../aigateway';
+import { anyProviderConfigured } from '../aigateway';
 import { CuentaCorreoError, clienteLocalComprobado, olvidarCorreoCuenta, vistaCorreoCuenta } from '../cuentacorreo';
 import { portalAiSummary } from '../portalai';
 import { countPendingProvisionJobs } from '../provision';
@@ -446,7 +446,7 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
         login: portalLoginAvailable(),
         sso: settings.ssoEnabled,
         mail: mailwayConfigured(),
-        ai: !!getGeminiApiKey() || !!getAnthropicApiKey(),
+        ai: anyProviderConfigured(),
         selfService: settings.selfService,
       },
     };

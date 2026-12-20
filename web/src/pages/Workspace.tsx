@@ -1586,7 +1586,7 @@ const KEY_STATUS: Record<WorkspaceApiKey['status'], { tone: 'ok' | 'warn' | 'neu
   revoked: { tone: 'neutral', label: 'revocada' },
 };
 
-/** Claves de API de IA del cliente: acceso al proxy de Gemini, con corte reversible. */
+/** Claves de API de IA del cliente: acceso al gateway de los proveedores, con corte reversible. */
 function AiKeysSection({ workspaceId, currency }: { workspaceId: string; currency: string }) {
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -1632,9 +1632,9 @@ function AiKeysSection({ workspaceId, currency }: { workspaceId: string; currenc
         <Button size="sm" onClick={() => setCreating(true)}><Plus size={13} /> Nueva clave</Button>
       </div>
 
-      {q.data && !q.data.geminiConfigured && (
+      {q.data && !q.data.geminiConfigured && !q.data.anthropicConfigured && !q.data.openaiConfigured && (
         <p className="border-b border-line bg-warn/[.08] px-4 py-2 text-xs text-warn">
-          El gateway de IA todavía no tiene configurada la clave de Gemini (en Contabilidad → Gateway de IA). Las claves emitidas no funcionarán hasta que se configure.
+          El gateway de IA todavía no tiene la clave de ningún proveedor (en Contabilidad → Gateway de IA). Las claves emitidas no funcionarán hasta que se añada alguna.
         </p>
       )}
 
@@ -1643,7 +1643,7 @@ function AiKeysSection({ workspaceId, currency }: { workspaceId: string; currenc
       ) : q.isError ? (
         <ErrorState compact title="No se han podido cargar las claves" error={q.error} onRetry={() => q.refetch()} retrying={q.isFetching} />
       ) : keys.length === 0 ? (
-        <p className="px-4 py-8 text-center text-xs text-subtle">No hay claves. Emite una para que el cliente consuma Gemini a través del proxy y se le facture el uso.</p>
+        <p className="px-4 py-8 text-center text-xs text-subtle">No hay claves. Emite una para que el cliente use los modelos de IA a través del gateway y se le facture el consumo.</p>
       ) : (
         keys.map((k, i) => (
           <div key={k.id} className={cx('flex flex-wrap items-center gap-3 px-4 py-3', i > 0 && 'border-t border-line')}>
@@ -1686,7 +1686,7 @@ function AiKeysSection({ workspaceId, currency }: { workspaceId: string; currenc
         ))
       )}
       <p className="border-t border-line px-4 py-2.5 text-xs text-subtle">
-        Gemini en <span className="font-mono">/gw/v1beta/models/&lt;modelo&gt;:generateContent</span> y Anthropic en <span className="font-mono">/gw/anthropic/v1/messages</span>, con la misma clave. El consumo se factura según el modo de cobro de la cuenta.
+        Gemini en <span className="font-mono">/gw/v1beta/models/&lt;modelo&gt;:generateContent</span>, Anthropic en <span className="font-mono">/gw/anthropic/v1/messages</span> y OpenAI en <span className="font-mono">/gw/openai/v1/responses</span> (o <span className="font-mono">/chat/completions</span>), con la misma clave. El consumo se factura según el modo de cobro de la cuenta.
       </p>
 
       <ConfirmModal

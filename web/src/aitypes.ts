@@ -1,8 +1,33 @@
-// Tipos del gateway de IA con dos proveedores y cobro por modelo. En un fichero
+// Tipos del gateway de IA con varios proveedores y cobro por modelo. En un fichero
 // propio para no mezclarse con `types.ts`, que editan otras áreas a la vez.
 
 export type AiBillingMode = 'catalog' | 'cost_plus';
-export type AiProvider = 'gemini' | 'anthropic';
+export type AiProvider = 'gemini' | 'anthropic' | 'openai';
+
+/** Proveedores en el orden en que se enseñan. */
+export const AI_PROVIDERS: AiProvider[] = ['gemini', 'anthropic', 'openai'];
+
+/** De dónde sale la tarifa de un modelo: fuente propia, página oficial de su proveedor o catálogo interno. */
+export type AiPriceSource = 'propia' | 'google' | 'anthropic' | 'openai' | 'catálogo';
+
+/**
+ * Proveedor de un modelo por su nombre, con la misma regla que el servidor
+ * (`aiproviders.ts`): sirve para los modelos permitidos que aún no tienen precio.
+ */
+export function providerOfModel(model: string): AiProvider {
+  if (model.startsWith('claude-')) return 'anthropic';
+  if (/^(?:gpt-|chatgpt-|codex-|o[0-9])/.test(model) || model === 'chat-latest') return 'openai';
+  return 'gemini';
+}
+
+/** Estado de un proveedor en el gateway (`providers` de la configuración y de los precios). */
+export interface AiProviderStatus {
+  id: AiProvider;
+  label: string;
+  /** Hay clave del operador guardada; la clave nunca se devuelve. */
+  hasKey: boolean;
+  baseUrl: string;
+}
 
 /** Valores por defecto de las cuentas (los aplica el servidor). */
 export interface AiAccountDefaults {
@@ -13,9 +38,9 @@ export interface AiAccountDefaults {
   keyRateRpm: number | null;
 }
 
-/** Parte de `GET /api/ai/gateway/config` que añade el segundo proveedor. */
+/** Parte de `GET /api/ai/gateway/config` del cobro por modelo y de los límites. */
 export interface AiProvidersConfig {
-  hasAnthropicKey: boolean;
+  providers: AiProviderStatus[];
   anthropicBetas: string[];
   billingMode: AiBillingMode;
   accountDefaults: AiAccountDefaults;
@@ -52,11 +77,11 @@ export interface AiModelPriceFull {
   synced_at: number | null;
   updated_at: number;
   list_source: {
-    provider: 'anthropic' | 'gemini';
+    provider: AiProvider;
     date: string;
     fxRate: number;
     currency: string;
-    source?: 'propia' | 'google' | 'anthropic' | 'catálogo';
+    source?: AiPriceSource;
     usd: unknown;
   } | null;
   list_loaded_at: number | null;
@@ -68,6 +93,7 @@ export interface AiModelPricesFull {
   anthropic_list_date: string;
   billing_currency: string;
   sync: { defaultMarginPct: number; currency: string };
+  providers: AiProviderStatus[];
 }
 
 export interface AnthropicLoadResult {
@@ -96,6 +122,7 @@ export interface WorkspaceAiSettings {
   catalogReady: boolean;
   geminiConfigured: boolean;
   anthropicConfigured: boolean;
+  openaiConfigured: boolean;
 }
 
 /** Consumo de IA por modelo (contrato §4). */
@@ -124,7 +151,25 @@ export const BILLING_MODE_LABEL: Record<AiBillingMode, string> = {
   cost_plus: 'Coste + margen por modelo',
 };
 
-export const PROVIDER_LABEL: Record<AiProvider, string> = { gemini: 'Gemini', anthropic: 'Anthropic' };
+export const PROVIDER_LABEL: Record<AiProvider, string> = { gemini: 'Gemini', anthropic: 'Anthropic', openai: 'OpenAI' };
+/** Empresa que publica la tarifa de cada proveedor. */
+export const PROVIDER_VENDOR: Record<AiProvider, string> = { gemini: 'Google', anthropic: 'Anthropic', openai: 'OpenAI' };
+/** Duración de las dos escrituras de caché que tarifa cada proveedor (corta y larga). */
+export const CACHE_WRITE_LABEL: Record<AiProvider, { corta: string; larga: string }> = {
+  gemini: { corta: '5 min', larga: '1 h' },
+  anthropic: { corta: '5 min', larga: '1 h' },
+  openai: { corta: '30 min', larga: '12 h' },
+};
+/**
+ * Cuántas veces la entrada vale cada escritura de caché cuando no se escribe su
+ * precio. Los mismos valores que aplica el servidor al cobrar
+ * (`cacheWrite` en `server/src/aiproviders.ts`): si cambian allí, cambian aquí.
+ */
+export const CACHE_WRITE_FALLBACK: Record<AiProvider, { corta: string; larga: string }> = {
+  gemini: { corta: '1,25', larga: '2' },
+  anthropic: { corta: '1,25', larga: '2' },
+  openai: { corta: '1,25', larga: '2,5' },
+};
 
 // ---------- IA del proyecto ----------
 

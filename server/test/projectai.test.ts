@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { setAllowedModels, setAnthropicApiKey, setGeminiApiKey } from '../src/aigateway';
+import { setAllowedModels, setAnthropicApiKey, setGeminiApiKey, setOpenAIApiKey } from '../src/aigateway';
 import { buildApp } from '../src/app';
 import { hashApiToken, signToken } from '../src/auth';
 import { savePortalSettings } from '../src/brandmail';
@@ -101,6 +101,7 @@ afterAll(async () => {
 beforeEach(() => {
   setAnthropicApiKey('sk-ant-operador');
   setGeminiApiKey(null);
+  setOpenAIApiKey(null);
   saveSkywayUrlSetting(PANEL);
   setAllowedModels(['claude-sonnet-5-5']);
   // 2 €/M de entrada y 10 €/M de salida, con un 20 % de margen sobre la venta.
@@ -228,8 +229,9 @@ describe('crear un proyecto con la IA activada', () => {
     expect(vista.json.providers).toEqual([
       { provider: 'gemini', configured: true, billable: true, models: 1, problem: null },
       { provider: 'anthropic', configured: true, billable: true, models: 1, problem: null },
+      { provider: 'openai', configured: false, billable: false, models: 0, problem: 'Falta la clave de OpenAI del operador.' },
     ]);
-    expect(vista.json.endpoints).toEqual({ gemini: `${PANEL}/gw`, openai: `${PANEL}/gw/v1beta/openai`, anthropic: `${PANEL}/gw/anthropic` });
+    expect(vista.json.endpoints).toEqual({ gemini: `${PANEL}/gw`, openai: `${PANEL}/gw/openai/v1`, anthropic: `${PANEL}/gw/anthropic` });
   });
 });
 
@@ -362,7 +364,7 @@ describe('variables que reciben los servicios', () => {
       PORT: '3000',
       SKYWAY_AI_API_KEY: json.key,
       SKYWAY_AI_GEMINI_BASE_URL: `${PANEL}/gw`,
-      SKYWAY_AI_OPENAI_BASE_URL: `${PANEL}/gw/v1beta/openai`,
+      SKYWAY_AI_OPENAI_BASE_URL: `${PANEL}/gw/openai/v1`,
       SKYWAY_AI_ANTHROPIC_BASE_URL: `${PANEL}/gw/anthropic`,
       ANTHROPIC_API_KEY: json.key,
       ANTHROPIC_BASE_URL: `${PANEL}/gw/anthropic`,
@@ -370,6 +372,31 @@ describe('variables que reciben los servicios', () => {
       GOOGLE_GEMINI_BASE_URL: `${PANEL}/gw`,
     });
     expect(added).toHaveLength(8);
+  });
+
+  it('con la clave de OpenAI del operador entrega también las variables de su SDK, y solo entonces', async () => {
+    const p = proyecto();
+    const { json } = await call('POST', `/api/projects/${p.id}/ai`, admin(), {});
+    // Solo con Anthropic no hay raíz compatible con OpenAI que entregar.
+    const sin: Record<string, string> = {};
+    applyProjectAiEnv(sin, p.id);
+    expect(Object.keys(sin).filter((k) => k.includes('OPENAI'))).toEqual([]);
+
+    setOpenAIApiKey('sk-operador');
+    const env: Record<string, string> = {};
+    applyProjectAiEnv(env, p.id);
+    expect(env).toMatchObject({ SKYWAY_AI_OPENAI_BASE_URL: `${PANEL}/gw/openai/v1`, OPENAI_API_KEY: json.key, OPENAI_BASE_URL: `${PANEL}/gw/openai/v1` });
+    expect(env.GEMINI_API_KEY).toBeUndefined();
+
+    // Una clave de OpenAI propia del servicio gana, y no se le cambia la dirección.
+    const propio: Record<string, string> = { OPENAI_API_KEY: 'sk-del-cliente' };
+    applyProjectAiEnv(propio, p.id);
+    expect(propio.OPENAI_API_KEY).toBe('sk-del-cliente');
+    expect(propio.OPENAI_BASE_URL).toBeUndefined();
+
+    const vista = await call('GET', `/api/projects/${p.id}/ai`, admin());
+    expect(vista.json.providers.find((x: { provider: string }) => x.provider === 'openai')).toMatchObject({ configured: true, billable: false, models: 0 });
+    expect(vista.json.endpoints.openai).toBe(`${PANEL}/gw/openai/v1`);
   });
 
   it('no mezcla la URL del gateway con una clave propia del servicio', async () => {

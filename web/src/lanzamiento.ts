@@ -50,7 +50,7 @@ export interface LaunchOptions {
   products: Product[];
   plans: LaunchPlan[];
   mail: { configured: boolean; plans: MailPlan[]; error?: string };
-  ai: { geminiConfigured: boolean; anthropicConfigured: boolean };
+  ai: { geminiConfigured: boolean; anthropicConfigured: boolean; openaiConfigured: boolean };
   quoteDefaults: { validDays: number; intro: string; terms: string; recurringStart?: RecurringStart };
   canSendMail: boolean;
   portalUrl: string | null;

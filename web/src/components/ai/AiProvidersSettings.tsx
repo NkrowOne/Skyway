@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, Pencil } from 'lucide-react';
+import { Pencil } from 'lucide-react';
 import { api } from '../../api';
 import { Button, Chip, ErrorState, Field, Modal, Segmented, Skeleton, useToast } from '../ui';
-import { AiBillingMode, AiModelPriceFull, AiModelPricesFull, AiProvidersConfig, AnthropicLoadResult, PROVIDER_LABEL } from '../../aitypes';
+import {
+  AI_PROVIDERS, AiBillingMode, AiModelPriceFull, AiModelPricesFull, AiProvidersConfig, CACHE_WRITE_FALLBACK, CACHE_WRITE_LABEL, PROVIDER_LABEL, PROVIDER_VENDOR,
+} from '../../aitypes';
 import { cx, fmtDate } from '../../utils';
 
 /** Céntimos por millón de tokens → unidades de moneda por millón, como texto editable. */
@@ -29,9 +31,10 @@ const intOrNull = (v: string) => {
 };
 
 /**
- * Ajustes de IA de Contabilidad que añade el segundo proveedor: clave de
- * Anthropic, modo de cobro general, valores por defecto de las cuentas, betas
- * permitidas y la tabla de precios por modelo con «Cargar tarifas de Anthropic».
+ * Ajustes de IA de Contabilidad del cobro por modelo: modo de cobro general,
+ * valores por defecto de las cuentas, betas permitidas y la tabla de precios
+ * por modelo de todos los proveedores. Las claves de los proveedores están en
+ * «Gateway de IA» y los modelos nuevos se permiten en «Modelos disponibles».
  */
 export function AiProvidersSettings() {
   return (
@@ -48,7 +51,6 @@ function ProvidersCard() {
   const toast = useToast();
   const queryClient = useQueryClient();
   const q = useQuery({ queryKey: ['ai-gateway-config'], queryFn: () => api.get<AiProvidersConfig>('/ai/gateway/config') });
-  const [key, setKey] = useState('');
   const [mode, setMode] = useState<AiBillingMode>('catalog');
   const [betas, setBetas] = useState('');
   const [maxKeys, setMaxKeys] = useState('10');
@@ -81,12 +83,10 @@ function ProvidersCard() {
           keyRateRpm: intOrNull(keyRpm),
         },
       };
-      if (key.trim()) payload.anthropicApiKey = key.trim();
       return api.put('/ai/gateway/config', payload);
     },
     onSuccess: () => {
       toast('Ajustes de IA guardados', 'ok');
-      setKey('');
       queryClient.invalidateQueries({ queryKey: ['ai-gateway-config'] });
     },
     onError: (err: Error) => toast(err.message, 'err'),
@@ -94,17 +94,13 @@ function ProvidersCard() {
 
   if (q.isLoading) return <Skeleton className="h-48 w-full" />;
   if (q.isError || !q.data) return <div className="card"><ErrorState title="No se han podido cargar los ajustes de IA" error={q.error} onRetry={() => q.refetch()} retrying={q.isFetching} /></div>;
-  const d = q.data;
   return (
     <section className="card p-5">
-      <h2 className="text-base font-semibold">Anthropic y modo de cobro</h2>
+      <h2 className="text-base font-semibold">Modo de cobro y límites</h2>
       <p className="mt-1 max-w-2xl text-xs text-subtle">
-        La misma clave <span className="font-mono">skai_…</span> de cada cuenta sirve para Gemini y para Anthropic (<span className="font-mono">/gw/anthropic</span>). Anthropic se cobra siempre por coste del proveedor más el margen de cada modelo.
+        La misma clave <span className="font-mono">skai_…</span> de cada cuenta sirve para todos los proveedores: Gemini (<span className="font-mono">/gw</span>), Anthropic (<span className="font-mono">/gw/anthropic</span>) y OpenAI (<span className="font-mono">/gw/openai/v1</span>). Anthropic y OpenAI se cobran siempre por coste del proveedor más el margen de cada modelo; en Gemini se puede elegir.
       </p>
       <div className="mt-4 grid gap-3">
-        <Field label="Clave de Anthropic (API key)" hint={d.hasAnthropicKey ? 'Ya configurada; si se deja vacío, no cambia' : 'Necesaria para servir los modelos de Anthropic'}>
-          <input className="input font-mono" type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder={d.hasAnthropicKey ? '•••••••• configurada' : 'sk-ant-…'} autoComplete="off" />
-        </Field>
         <Field label="Modo de cobro de Gemini" group hint="Catálogo: medidores de tokens y productos del catálogo. Coste + margen: coste del proveedor por modelo más su margen, con una línea por modelo en la factura. Cada cuenta puede tener el suyo.">
           <Segmented<AiBillingMode>
             value={mode}
@@ -149,7 +145,7 @@ function ProvidersCard() {
 function subtituloTarifa(m: AiModelPriceFull): string {
   const ls = m.list_source;
   if (!ls) return '';
-  const proveedor = ls.provider === 'anthropic' ? 'Anthropic' : 'Google';
+  const proveedor = PROVIDER_VENDOR[ls.provider] ?? PROVIDER_VENDOR[m.provider];
   const origen =
     ls.source === 'catálogo' ? `Tarifa del catálogo interno de ${proveedor}`
     : ls.source === 'propia' ? `Tarifa de la fuente propia (${proveedor})`
@@ -161,38 +157,14 @@ function subtituloTarifa(m: AiModelPriceFull): string {
 }
 
 function ModelPricesTable() {
-  const toast = useToast();
-  const queryClient = useQueryClient();
   const q = useQuery({ queryKey: ['ai-model-prices'], queryFn: () => api.get<AiModelPricesFull>('/ai/gateway/prices') });
-  const [fx, setFx] = useState('');
-  const [margin, setMargin] = useState('');
   const [editing, setEditing] = useState<AiModelPriceFull | null>(null);
-
-  const load = useMutation({
-    mutationFn: () => {
-      // Sin tipo de cambio escrito, el servidor usa el de referencia del BCE.
-      const body: Record<string, unknown> = {};
-      const fxRate = parseFloat(fx.trim().replace(',', '.'));
-      if (fx.trim() && Number.isFinite(fxRate)) body.fxRate = fxRate;
-      const m = parseFloat(margin.trim().replace(',', '.'));
-      if (margin.trim() && Number.isFinite(m)) body.marginPct = m;
-      return api.post<AnthropicLoadResult>('/ai/gateway/prices/anthropic/load', body);
-    },
-    onSuccess: (r) => {
-      toast(`Tarifas de Anthropic cargadas (${r.loaded.length} modelos, 1 USD = ${r.fxRate} ${r.currency})`, 'ok');
-      queryClient.invalidateQueries({ queryKey: ['ai-model-prices'] });
-      queryClient.invalidateQueries({ queryKey: ['ai-gateway-config'] });
-    },
-    onError: (err: Error) => toast(err.message, 'err'),
-  });
 
   if (q.isLoading) return <Skeleton className="h-40 w-full" />;
   if (q.isError || !q.data) return <div className="card"><ErrorState title="No se han podido cargar los precios por modelo" error={q.error} onRetry={() => q.refetch()} retrying={q.isFetching} /></div>;
   const d = q.data;
-  // Opcional: vacío = automático (BCE). Si se escribe, tiene que ser un número positivo.
-  const fxNum = parseFloat(fx.replace(',', '.'));
-  const fxOk = !fx.trim() || (Number.isFinite(fxNum) && fxNum > 0);
-  const models = [...d.models].sort((a, b) => a.provider.localeCompare(b.provider) || a.model.localeCompare(b.model));
+  const orden = (p: AiModelPriceFull) => AI_PROVIDERS.indexOf(p.provider);
+  const models = [...d.models].sort((a, b) => orden(a) - orden(b) || a.model.localeCompare(b.model));
 
   return (
     <section className="card overflow-hidden">
@@ -201,35 +173,26 @@ function ModelPricesTable() {
         <p className="mt-1 max-w-2xl text-xs text-subtle">
           Coste del proveedor por millón de tokens en la moneda de facturación ({d.billing_currency}). Con coste + margen, el precio de venta es coste / (1 − margen), el mismo margen sobre la venta que en «Beneficio por modelo». Un modelo sin precio no se sirve.
         </p>
-        <div className="mt-4 flex flex-wrap items-end gap-3 rounded-lg border border-line p-3">
-          <div className="min-w-0 basis-full text-xs text-subtle">
-            Las tarifas de Anthropic se leen de su página oficial de precios (con el catálogo interno del {fmtIso(d.anthropic_list_date)} como respaldo) y se mantienen al día automáticamente cada día. Este botón fuerza una carga ahora y añade los modelos a la lista permitida. Sobrescribe el coste de esos modelos y conserva su margen. El tipo de cambio es opcional: sin indicarlo se usa el de referencia del BCE.
-          </div>
-          <Field label={`Tipo de cambio (1 USD en ${d.billing_currency})`}>
-            <input className="input h-9 w-36 tnum" inputMode="decimal" value={fx} onChange={(e) => setFx(e.target.value)} placeholder="Automático (BCE)" />
-          </Field>
-          <Field label="Margen de los modelos nuevos (%)">
-            <input className="input h-9 w-28 tnum" inputMode="decimal" value={margin} onChange={(e) => setMargin(e.target.value)} placeholder={String(d.sync.defaultMarginPct)} />
-          </Field>
-          <Button size="sm" onClick={() => load.mutate()} loading={load.isPending} disabled={!fxOk}><Download size={13} /> Cargar tarifas de Anthropic</Button>
-        </div>
+        <p className="mt-2 max-w-2xl text-xs text-subtle">
+          El coste de cada modelo sale de la tarifa oficial de su proveedor y se actualiza cada día (ver «Beneficio por modelo»). Para ofrecer un modelo nuevo, permítelo en «Modelos disponibles».
+        </p>
       </div>
 
       <div className="hidden border-b border-line px-4 py-2 text-micro uppercase tracking-wide text-subtle lg:flex">
         <span className="flex-1">Modelo</span>
         <span className="w-20 text-right">Entrada</span>
         <span className="w-20 text-right">Caché leída</span>
-        <span className="w-24 text-right">Caché 5 min / 1 h</span>
+        <span className="w-24 text-right">Caché escrita</span>
         <span className="w-20 text-right">Salida</span>
         <span className="w-16 text-right">Margen</span>
         <span className="w-10" />
       </div>
       {models.length === 0 ? (
-        <p className="px-4 py-8 text-center text-xs text-subtle">No hay precios por modelo. Carga las tarifas de Anthropic o actualiza la tarifa de Google.</p>
+        <p className="px-4 py-8 text-center text-xs text-subtle">No hay precios por modelo. Permite un modelo en «Modelos disponibles» o pulsa «Actualizar ahora» en «Beneficio por modelo».</p>
       ) : (
         models.map((m, i) => (
           <div key={m.model} className={cx('flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3', i > 0 && 'border-t border-line')}>
-            <div className="min-w-0 flex-1 basis-full lg:basis-auto">
+            <div className="min-w-0 flex-1 basis-full lg:basis-0">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="break-all font-mono text-sm">{m.model}</span>
                 <Chip size="sm">{PROVIDER_LABEL[m.provider] ?? m.provider}</Chip>
@@ -239,14 +202,14 @@ function ModelPricesTable() {
                 {m.list_source
                   ? subtituloTarifa(m)
                   : m.source === 'auto'
-                    ? 'Tarifa de Google (actualización automática)'
+                    ? `Tarifa de ${PROVIDER_VENDOR[m.provider]} (actualización automática)`
                     : 'Coste introducido manualmente'}
                 {m.long_threshold_tokens ? ` · tramo largo desde ${m.long_threshold_tokens.toLocaleString('es-ES')} tokens (${fmtPerM(m.long_cost_cents_mtok_in)} / ${fmtPerM(m.long_cost_cents_mtok_out)})` : ''}
               </p>
             </div>
             <span className="tnum text-sm lg:w-20 lg:text-right"><span className="text-xs text-subtle lg:hidden">Entrada </span>{fmtPerM(m.cost_cents_mtok_in)}</span>
             <span className="tnum text-sm lg:w-20 lg:text-right"><span className="text-xs text-subtle lg:hidden">Caché leída </span>{fmtPerM(m.cost_cents_mtok_cache)}</span>
-            <span className="tnum text-sm lg:w-24 lg:text-right"><span className="text-xs text-subtle lg:hidden">Caché escrita </span>{fmtPerM(m.cost_cents_mtok_cache_write_5m)} / {fmtPerM(m.cost_cents_mtok_cache_write_1h)}</span>
+            <span className="tnum text-sm lg:w-24 lg:text-right" title={`Caché escrita de ${CACHE_WRITE_LABEL[m.provider].corta} / ${CACHE_WRITE_LABEL[m.provider].larga}`}><span className="text-xs text-subtle lg:hidden">Caché escrita </span>{fmtPerM(m.cost_cents_mtok_cache_write_5m)} / {fmtPerM(m.cost_cents_mtok_cache_write_1h)}</span>
             <span className="tnum text-sm lg:w-20 lg:text-right"><span className="text-xs text-subtle lg:hidden">Salida </span>{fmtPerM(m.cost_cents_mtok_out)}</span>
             <span className="tnum text-sm lg:w-16 lg:text-right"><span className="text-xs text-subtle lg:hidden">Margen </span>{m.margin_pct} %</span>
             <span className="lg:w-10 lg:text-right">
@@ -256,7 +219,7 @@ function ModelPricesTable() {
         ))
       )}
       <p className="border-t border-line px-4 py-2.5 text-xs text-subtle">
-        Si la escritura de caché no tiene precio propio, se cobra a 1,25 veces la entrada (5 min) o 2 veces la entrada (1 h).
+        Caché escrita: corta / larga (5 min y 1 h en Anthropic; 30 min y 12 h en OpenAI). Si no tiene precio propio, se cobra a 1,25 veces la entrada (corta) o 2 veces la entrada (larga; 2,5 veces en OpenAI).
       </p>
       {editing && <PriceEditor price={editing} onClose={() => setEditing(null)} />}
     </section>
@@ -312,6 +275,8 @@ function PriceEditor({ price, onClose }: { price: AiModelPriceFull; onClose: () 
     onError: (err: Error) => toast(err.message, 'err'),
   });
   const cur = `${price.currency}/M`;
+  const escritura = CACHE_WRITE_LABEL[price.provider];
+  const recargo = CACHE_WRITE_FALLBACK[price.provider];
   const input = (k: keyof typeof f, placeholder = '') => <input className="input tnum" inputMode="decimal" value={f[k]} onChange={set(k)} placeholder={placeholder} />;
   return (
     <Modal open onClose={onClose} title={`Precio de ${price.model}`} wide>
@@ -320,20 +285,20 @@ function PriceEditor({ price, onClose }: { price: AiModelPriceFull; onClose: () 
           <Field label={`Entrada (${cur})`}>{input('in')}</Field>
           <Field label={`Caché leída (${cur})`}>{input('cache')}</Field>
           <Field label={`Salida (${cur})`}>{input('out')}</Field>
-          <Field label={`Caché escrita 5 min (${cur})`} hint="Vacío: 1,25 × entrada">{input('w5')}</Field>
-          <Field label={`Caché escrita 1 h (${cur})`} hint="Vacío: 2 × entrada">{input('w1')}</Field>
+          <Field label={`Caché escrita ${escritura.corta} (${cur})`} hint={`Vacío: ${recargo.corta} × entrada`}>{input('w5')}</Field>
+          <Field label={`Caché escrita ${escritura.larga} (${cur})`} hint={`Vacío: ${recargo.larga} × entrada`}>{input('w1')}</Field>
           <Field label="Margen sobre la venta (%)">{input('margin', '0')}</Field>
         </div>
         <div className="rounded-lg border border-line p-3">
           <p className="text-sm font-medium">Tramo de contexto largo</p>
           <p className="mt-0.5 text-xs text-subtle">Se aplica a toda la llamada cuando su entrada (sin caché, leída y escrita) supera el umbral. Vacío: sin tramo.</p>
           <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
-            <Field label="Umbral (tokens de entrada)">{input('threshold', '100000')}</Field>
+            <Field label="Umbral (tokens de entrada)">{input('threshold', price.provider === 'openai' ? '272000' : price.provider === 'gemini' ? '200000' : '100000')}</Field>
             <Field label={`Entrada (${cur})`}>{input('lin')}</Field>
             <Field label={`Salida (${cur})`}>{input('lout')}</Field>
             <Field label={`Caché leída (${cur})`}>{input('lcache')}</Field>
-            <Field label={`Caché escrita 5 min (${cur})`}>{input('lw5')}</Field>
-            <Field label={`Caché escrita 1 h (${cur})`}>{input('lw1')}</Field>
+            <Field label={`Caché escrita ${escritura.corta} (${cur})`}>{input('lw5')}</Field>
+            <Field label={`Caché escrita ${escritura.larga} (${cur})`}>{input('lw1')}</Field>
           </div>
         </div>
         <div className="flex justify-end gap-2">

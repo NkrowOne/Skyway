@@ -1,3 +1,5 @@
+import type { AiPriceSource, AiProvider, AiProviderStatus } from './aitypes';
+
 export type UserRole = 'admin' | 'owner' | 'member';
 
 export interface Me {
@@ -675,10 +677,16 @@ export interface WorkspaceApiKey {
 export interface WorkspaceKeysResponse {
   keys: WorkspaceApiKey[];
   geminiConfigured: boolean;
+  anthropicConfigured: boolean;
+  openaiConfigured: boolean;
 }
 
 export interface AiGatewayConfig {
+  /** Proveedores del gateway y si tienen clave del operador (la clave nunca se devuelve). */
+  providers: AiProviderStatus[];
   hasGeminiKey: boolean;
+  hasAnthropicKey: boolean;
+  hasOpenaiKey: boolean;
   baseUrl: string;
   allowedModels: string[];
   /** Botón «Explicar con IA» en los despliegues fallidos. */
@@ -689,6 +697,7 @@ export interface AiGatewayConfig {
 /** Coste del operador por modelo (céntimos por millón de tokens) y PVP de referencia. */
 export interface AiModelCost {
   model: string;
+  provider: AiProvider;
   currency: string;
   /** Margen objetivo sobre venta (%); guía el PVP sugerido. */
   margin_pct: number;
@@ -699,7 +708,7 @@ export interface AiModelCost {
   pvp_cents_mtok_in: number | null;
   pvp_cents_mtok_cache: number | null;
   pvp_cents_mtok_out: number | null;
-  /** `auto` = lo mantiene al día la tarifa de Google; `manual` = fijado por el operador. */
+  /** `auto` = lo mantiene al día la tarifa del proveedor; `manual` = fijado por el operador. */
   source: 'auto' | 'manual';
   synced_at: number | null;
   updated_at: number;
@@ -709,10 +718,10 @@ export interface AiModelCost {
 export interface AiPriceSync {
   ok: boolean;
   at: number;
-  /** De dónde salió la tarifa: fuente propia, Google o el catálogo interno. */
-  source: 'propia' | 'google' | 'catálogo';
+  /** De dónde salió la tarifa de Gemini (se conserva por compatibilidad; ver `sources`). */
+  source: AiPriceSource;
   /** Fuente de cada proveedor en el último pase. */
-  sources?: { gemini: 'propia' | 'google' | 'catálogo'; anthropic: 'propia' | 'anthropic' | 'catálogo' };
+  sources?: Partial<Record<AiProvider, AiPriceSource>>;
   currency: string;
   fxRate: number | null;
   added: string[];
@@ -736,25 +745,31 @@ export interface AiPriceSyncState {
   lastAt: number | null;
   last: AiPriceSync | null;
   catalogDate: string;
+  /** Fecha del catálogo interno de cada proveedor (AAAA-MM-DD). */
+  catalogDates?: Partial<Record<AiProvider, string>>;
 }
 
-/** Tarifa de lista de un modelo de Gemini (USD por millón de tokens). */
+/** Tarifa de lista de un modelo (USD por millón de tokens). */
 export interface AiListUsd {
   in: number;
   cache: number;
   out: number;
+  /** Escritura de caché corta y larga, en los proveedores que la cobran aparte. */
+  cacheWrite5m?: number;
+  cacheWrite1h?: number;
   /** Tarifa cuando la entrada de la petición supera `threshold` tokens. */
   long?: { threshold: number; in: number; cache: number; out: number };
 }
 
-/** Modelo de Gemini con tarifa conocida que todavía no está permitido. */
+/** Modelo con tarifa conocida que todavía no está permitido. */
 export interface AiModelAvailable {
+  provider: AiProvider;
   model: string;
   usd: AiListUsd;
-  source: 'propia' | 'google' | 'catálogo';
+  source: AiPriceSource;
   /** Fecha de la tarifa (AAAA-MM-DD). */
   date: string;
-  /** Si la clave de Gemini lo lista; null si no se ha podido comprobar. */
+  /** Si la clave del proveedor lo lista; null si no se ha podido comprobar. */
   listed: boolean | null;
 }
 
@@ -762,9 +777,10 @@ export interface AiModelPrices {
   models: AiModelCost[];
   sell_cents_mtok: { in: number | null; cache: number | null; out: number | null };
   sync: AiPriceSyncState;
-  /** Tarifa de lista de Google conocida (USD por millón de tokens). */
+  /** Tarifa de lista conocida de cada modelo (USD por millón de tokens). */
   list_usd: Record<string, AiListUsd>;
   available: AiModelAvailable[];
+  providers: AiProviderStatus[];
 }
 
 export interface WorkspaceAlert {

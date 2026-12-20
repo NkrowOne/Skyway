@@ -5069,7 +5069,7 @@ export function negocioRun(sql: string, ...params: unknown[]): number {
   return stmt(sql).run(...params).changes;
 }
 // ---------- fin de Presupuestos y solicitudes ----------
-// ---------- Gateway de IA: dos proveedores (Gemini y Anthropic) y cobro por modelo ----------
+// ---------- Gateway de IA: varios proveedores (Gemini, Anthropic y OpenAI) y cobro por modelo ----------
 
 /**
  * Esquema del cobro por modelo. Va en su propia función (llamada al final de

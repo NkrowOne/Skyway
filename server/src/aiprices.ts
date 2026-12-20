@@ -1,9 +1,9 @@
 /**
  * Precios de los modelos de IA autoactualizables. `ai_model_prices` guarda lo que
- * Google y Anthropic nos cobran por modelo; si esa cifra se queda congelada, el
- * margen y el precio de venta mienten. Este módulo la refresca con la tarifa
- * vigente de los dos proveedores y recalcula el PVP con el margen que ya tenga
- * cada modelo (el margen es del operador: nunca se toca).
+ * cada proveedor (Google, Anthropic y OpenAI) nos cobra por modelo; si esa cifra
+ * se queda congelada, el margen y el precio de venta mienten. Este módulo la
+ * refresca con la tarifa vigente de todos los proveedores y recalcula el PVP con
+ * el margen que ya tenga cada modelo (el margen es del operador: nunca se toca).
  *
  * Tres fuentes, por orden: la que configure el operador (un JSON propio), la
  * página oficial de precios de cada proveedor y el catálogo interno (con fecha)
@@ -12,21 +12,27 @@
  * se reporta como «sin tarifa». Un precio puesto a mano tampoco se pisa (queda
  * `manual`).
  *
- * Los modelos de Gemini con tarifa conocida que aún no están permitidos se
- * ofrecen con su precio (`getAvailableGeminiModels`): permitirlos es decisión
- * del operador, pero no tiene que ir a buscar el nombre ni el precio.
+ * Los modelos con tarifa conocida que aún no están permitidos se ofrecen con su
+ * precio (`getAvailableModels`), sean del proveedor que sean: permitirlos es
+ * decisión del operador, pero no tiene que ir a buscar el nombre ni el precio.
+ *
+ * Los tres proveedores pasan por el mismo camino: una lectura (`Lectura`) por
+ * proveedor con la tarifa en el formato común `ListPrice`. Lo único propio de
+ * cada uno es cómo se lee su página y qué catálogo tiene (`FUENTES`).
  */
 import { auditSystem } from './audit';
 import { getModelPrice, getSetting, listModelPrices, setModelPrice, setModelPriceExtras, setSetting } from './db';
 import {
-  getAllowedModels, getAnthropicApiKey, getAnthropicBaseUrl, getGeminiApiKey, getGeminiBaseUrl, providerOf, setAllowedModels,
+  AI_PROVIDERS, getAllowedModels, getGeminiBaseUrl, getProviderApiKey, getProviderBaseUrl, providerLabel, providerOf, setAllowedModels,
 } from './aigateway';
+import type { AiProvider } from './aigateway';
 import {
   ANTHROPIC_LIST_DATE, ANTHROPIC_LIST_USD, ANTHROPIC_PRICING_URL, anthropicRowIsLegacyAuto, anthropicRowUpToDate, loadAnthropicPrices,
   parseAnthropicPricingMarkdown, writeAnthropicPrice,
 } from './anthropicprices';
 import type { AnthropicListPrice, AnthropicLoadResult, AnthropicSource } from './anthropicprices';
 import { getBillingProfile } from './company';
+import { esModeloDeTextoOpenAI, leerPaginaOpenAI, OPENAI_LIST_DATE, OPENAI_LIST_USD, OPENAI_PRICING_URL } from './openaiprices';
 import type { AiModelPriceRow } from './types';
 import { safeParse } from './util';
 
@@ -36,7 +42,11 @@ export interface ListPrice {
   /** Lectura de caché. */
   cache: number;
   out: number;
-  /** Escritura de caché (solo Anthropic; sin dato vale 1,25× y 2× la entrada). */
+  /**
+   * Escritura de caché corta y larga: 5 min y 1 h en Anthropic, 30 min y 12 h en
+   * OpenAI (Gemini no la cobra por token). Sin dato vale el recargo del
+   * proveedor sobre la entrada (`cacheWriteFallback`).
+   */
   cacheWrite5m?: number;
   cacheWrite1h?: number;
   /** Tramo de contexto largo: la tarifa cuando la entrada de la petición supera `threshold` tokens. */
@@ -69,7 +79,7 @@ const ISSUE_WAIT_MS = 8_000;
 /**
  * `SKYWAY_AI_PRICES_SYNC=off`: las tarifas no salen a internet. No hay refrescos
  * automáticos (tic diario, emisión de claves) y las acciones explícitas
- * («Actualizar ahora», «Cargar tarifas de Anthropic») usan solo el catálogo
+ * («Actualizar ahora», «Permitir», «Cargar tarifas de Anthropic») usan solo el catálogo
  * interno y el tipo de cambio guardado o escrito. Para instalaciones sin salida
  * y para las pruebas. Se lee en cada llamada.
  */
@@ -122,7 +132,7 @@ export interface PricesConfig {
   fxAt: number | null;
   /** Margen que se aplica a un modelo que aparece por primera vez. */
   defaultMarginPct: number;
-  /** Añadir a la allowlist los modelos nuevos de los proveedores que tengan tarifa conocida. */
+  /** Añadir a los permitidos los modelos nuevos de los proveedores que tengan tarifa conocida. */
   autoAllow: boolean;
 }
 
@@ -136,7 +146,9 @@ const S = {
   autoAllow: 'ai.prices.autoAllow',
   lastAt: 'ai.prices.lastAt',
   last: 'ai.prices.last',
-  lectura: 'ai.prices.geminiList',
+  lectura: 'ai.prices.lists',
+  /** Lectura de cuando solo se guardaba la de Gemini: vale hasta el primer pase y se elimina al guardar la nueva. */
+  lecturaAntigua: 'ai.prices.geminiList',
 } as const;
 
 const numOr = (raw: string | null, fallback: number | null): number | null => {
@@ -445,8 +457,8 @@ function leerPaginaGoogle(md: string, now: number): LecturaGoogle {
 }
 
 /**
- * Acepta también una fuente propia en JSON, con modelos de cualquiera de los
- * dos proveedores: `{ "gemini-2.5-pro": { "in": 1.25, "cache": 0.31, "out": 10 } }`.
+ * Acepta también una fuente propia en JSON, con modelos de cualquier proveedor:
+ * `{ "gemini-2.5-pro": { "in": 1.25, "cache": 0.31, "out": 10 } }`.
  * Opcionales: `cacheWrite5m`, `cacheWrite1h` y `long` (`threshold` y sus precios).
  */
 export function parsePricingJson(raw: string): Record<string, ListPrice> {
@@ -482,13 +494,15 @@ export function parsePricingJson(raw: string): Record<string, ListPrice> {
   return out;
 }
 
-export type GeminiSource = 'propia' | 'google' | 'catálogo';
-type Source = GeminiSource;
+/** De dónde sale una tarifa: la fuente propia del operador, la página oficial del proveedor o el catálogo interno. */
+export type PriceSource = 'propia' | 'google' | 'anthropic' | 'openai' | 'catálogo';
+/** Se conservan los nombres por proveedor para quien ya los usaba. */
+export type GeminiSource = PriceSource;
 
 /**
- * Tarifa de un modelo de Anthropic a partir del formato común de la fuente
- * propia. Lo que no venga se rellena con los multiplicadores estándar de
- * Anthropic sobre la entrada (lectura 0,1×, escritura 1,25× y 2×).
+ * Tarifa de un modelo de Anthropic a partir del formato común. Lo que no venga
+ * se rellena con los multiplicadores estándar de Anthropic sobre la entrada
+ * (lectura 0,1×, escritura 1,25× y 2×).
  */
 function comoAnthropic(p: ListPrice): AnthropicListPrice {
   const completa = (x: { in: number; cache: number; out: number; cacheWrite5m?: number; cacheWrite1h?: number }) => ({
@@ -501,27 +515,118 @@ function comoAnthropic(p: ListPrice): AnthropicListPrice {
   return p.long ? { ...completa(p), long: { threshold: p.long.threshold, ...completa(p.long) } } : completa(p);
 }
 
-/** Tarifa vigente de un modelo y de dónde sale (para guardarlo junto al coste). */
-interface Tarifa<P, S> {
-  price: P;
-  source: S;
-  date: string;
+/** Tarifa de Anthropic en el formato común (ida y vuelta exacta con `comoAnthropic`). */
+function deAnthropic(p: AnthropicListPrice): ListPrice {
+  const comun = (x: { in: number; out: number; cacheRead: number; cacheWrite5m: number; cacheWrite1h: number }) => ({
+    in: x.in, cache: x.cacheRead, out: x.out, cacheWrite5m: x.cacheWrite5m, cacheWrite1h: x.cacheWrite1h,
+  });
+  return p.long ? { ...comun(p), long: { threshold: p.long.threshold, ...comun(p.long) } } : comun(p);
 }
-interface Tarifas {
-  gemini: {
-    source: GeminiSource;
-    byModel: Map<string, Tarifa<ListPrice, GeminiSource>>;
-    /** Lo que traía la fuente remota (vacío si no respondió) y sus nombres heredados de una «preview». */
-    remoto: Record<string, ListPrice>;
-    heredados: Set<string>;
-  };
-  anthropic: { source: AnthropicSource; byModel: Map<string, Tarifa<AnthropicListPrice, AnthropicSource>> };
+const deAnthropicTodas = (prices: Record<string, AnthropicListPrice>): Record<string, ListPrice> =>
+  Object.fromEntries(Object.entries(prices).map(([m, p]) => [m, deAnthropic(p)]));
+
+/**
+ * Tarifa de un modelo de OpenAI a partir de una fuente propia. OpenAI cobra como
+ * entrada lo que no tiene precio propio: la lectura de caché sin descuento y las
+ * escrituras de caché de los modelos que no las tarifan aparte.
+ */
+function comoOpenAI(p: ListPrice): ListPrice {
+  const completa = <T extends { in: number; cache: number; out: number; cacheWrite5m?: number; cacheWrite1h?: number }>(x: T): T => ({
+    ...x, cache: x.cache > 0 ? x.cache : x.in, cacheWrite5m: x.cacheWrite5m ?? x.in, cacheWrite1h: x.cacheWrite1h ?? x.in,
+  });
+  return p.long ? { ...completa(p), long: completa(p.long) } : completa(p);
 }
 
+/** Lo que se saca de una fuente remota para un proveedor. */
+interface Lectura {
+  prices: Record<string, ListPrice>;
+  /**
+   * Modelos con tarifa que solo se ofrecen si la clave del operador los lista: en
+   * Gemini, los nombres estables que heredan la tarifa de su «preview» (pueden no
+   * existir en la API); en OpenAI, los de la tabla de especializados (no todas
+   * las claves tienen acceso). Sirven siempre para tarifar a quien ya los permita.
+   */
+  condicionados: Set<string>;
+}
+const LECTURA_VACIA = (): Lectura => ({ prices: {}, condicionados: new Set() });
+
+/** Lo propio de cada proveedor: su catálogo interno y cómo se lee su página oficial. */
+interface FuenteProveedor {
+  /** Nombre de su página oficial como origen de una tarifa. */
+  oficial: Exclude<PriceSource, 'propia' | 'catálogo'>;
+  catalogo: Record<string, ListPrice>;
+  fechaCatalogo: string;
+  /** Un modelo del catálogo que solo se ofrece si la clave lo lista (ver `Lectura.condicionados`). */
+  catalogoCondicionado: (model: string) => boolean;
+  leerOficial: (at: number) => Promise<Lectura>;
+}
+
+/** Página oficial de Google: la dirección de siempre y, si no responde, la nueva. */
+async function fetchGooglePage(): Promise<string | null> {
+  return (await fetchText(GOOGLE_PRICING_URL)) ?? (await fetchText(GOOGLE_PRICING_URL_ALT));
+}
+
+const FUENTES: Record<AiProvider, FuenteProveedor> = {
+  gemini: {
+    oficial: 'google',
+    catalogo: GEMINI_LIST_USD,
+    fechaCatalogo: GEMINI_LIST_DATE,
+    catalogoCondicionado: (model) => `${model}-preview` in GEMINI_LIST_USD,
+    leerOficial: async (at) => {
+      const body = await fetchGooglePage();
+      if (!body) return LECTURA_VACIA();
+      const { prices, heredados } = leerPaginaGoogle(body, at);
+      return { prices, condicionados: heredados };
+    },
+  },
+  anthropic: {
+    oficial: 'anthropic',
+    catalogo: deAnthropicTodas(ANTHROPIC_LIST_USD),
+    fechaCatalogo: ANTHROPIC_LIST_DATE,
+    catalogoCondicionado: () => false,
+    leerOficial: async () => {
+      const body = await fetchText(ANTHROPIC_PRICING_URL);
+      return body ? { prices: deAnthropicTodas(parseAnthropicPricingMarkdown(body)), condicionados: new Set() } : LECTURA_VACIA();
+    },
+  },
+  openai: {
+    oficial: 'openai',
+    catalogo: OPENAI_LIST_USD,
+    fechaCatalogo: OPENAI_LIST_DATE,
+    catalogoCondicionado: () => false,
+    leerOficial: async () => {
+      const body = await fetchText(OPENAI_PRICING_URL);
+      if (!body) return LECTURA_VACIA();
+      const { prices, especializados } = leerPaginaOpenAI(body);
+      return { prices, condicionados: especializados };
+    },
+  },
+};
+
+/** Fecha del catálogo interno de cada proveedor (dice cómo de viejo es un coste tomado de él). */
+export function catalogDates(): Record<AiProvider, string> {
+  return { gemini: FUENTES.gemini.fechaCatalogo, anthropic: FUENTES.anthropic.fechaCatalogo, openai: FUENTES.openai.fechaCatalogo };
+}
+
+/** Tarifa vigente de un modelo y de dónde sale (para guardarlo junto al coste). */
+interface Tarifa {
+  price: ListPrice;
+  source: PriceSource;
+  date: string;
+}
+interface TarifaProveedor {
+  /** Fuente de lo remoto; `catálogo` si no respondió ninguna. */
+  source: PriceSource;
+  /** Catálogo interno corregido con lo remoto. */
+  byModel: Map<string, Tarifa>;
+  /** Lo que traía la fuente remota (vacío si no respondió). */
+  remoto: Record<string, ListPrice>;
+  condicionados: Set<string>;
+}
+type Tarifas = Record<AiProvider, TarifaProveedor>;
+
 /** Fuente propia del operador, repartida por proveedor. null si no hay, no responde o no se entiende. */
-async function fetchOwnPrices(
-  url: string | null,
-): Promise<{ gemini: Record<string, ListPrice>; heredados: Set<string>; anthropic: Record<string, AnthropicListPrice> } | null> {
+async function fetchOwnPrices(url: string | null): Promise<Record<AiProvider, Lectura> | null> {
   if (!url) return null;
   const body = await fetchText(url);
   if (!body) return null;
@@ -538,18 +643,13 @@ async function fetchOwnPrices(
     ({ prices, heredados } = leerPaginaGoogle(body, Date.now()));
     if (!Object.keys(prices).length) prices = parsePricingHtml(body);
   }
-  const gemini: Record<string, ListPrice> = {};
-  const anthropic: Record<string, AnthropicListPrice> = {};
+  const out: Record<AiProvider, Lectura> = { gemini: { prices: {}, condicionados: heredados }, anthropic: LECTURA_VACIA(), openai: LECTURA_VACIA() };
   for (const [model, price] of Object.entries(prices)) {
-    if (providerOf(model) === 'anthropic') anthropic[model] = comoAnthropic(price);
-    else gemini[model] = price;
+    const p = providerOf(model);
+    // Lo que la fuente no traiga se completa como lo tarifa cada proveedor.
+    out[p].prices[model] = p === 'anthropic' ? deAnthropic(comoAnthropic(price)) : p === 'openai' ? comoOpenAI(price) : price;
   }
-  return { gemini, heredados, anthropic };
-}
-
-/** Página oficial de Google: la dirección de siempre y, si no responde, la nueva. */
-async function fetchGooglePage(): Promise<string | null> {
-  return (await fetchText(GOOGLE_PRICING_URL)) ?? (await fetchText(GOOGLE_PRICING_URL_ALT));
+  return out;
 }
 
 /**
@@ -560,45 +660,28 @@ async function fetchGooglePage(): Promise<string | null> {
 const lecturaFiable = (prices: Record<string, unknown>): boolean => Object.keys(prices).length >= 3;
 
 /**
- * Tarifa vigente de los dos proveedores. Para cada uno: la fuente propia si trae
- * modelos suyos; si no, su página oficial; y el catálogo interno rellena los
- * huecos (nunca pisa una lectura remota). Con `solo`, la página del otro
- * proveedor no se descarga.
+ * Tarifa vigente de cada proveedor: la fuente propia si trae modelos suyos; si
+ * no, su página oficial; y el catálogo interno rellena los huecos (nunca pisa
+ * una lectura remota). Con `solo`, las páginas de los demás no se descargan.
  */
-async function fetchTariffs(url: string | null, at: number, solo?: 'anthropic'): Promise<Tarifas> {
+async function fetchTariffs(url: string | null, at: number, solo?: AiProvider[]): Promise<Tarifas> {
   const hoy = new Date(at).toISOString().slice(0, 10);
   const own = await fetchOwnPrices(url);
-  const ownGemini = own && Object.keys(own.gemini).length ? own.gemini : null;
-  const ownAnthropic = own && Object.keys(own.anthropic).length ? own.anthropic : null;
-  const [googleBody, anthropicBody] = await Promise.all([
-    ownGemini || solo === 'anthropic' ? null : fetchGooglePage(),
-    ownAnthropic ? null : fetchText(ANTHROPIC_PRICING_URL),
-  ]);
-  const google: LecturaGoogle = googleBody ? leerPaginaGoogle(googleBody, at) : { prices: {}, heredados: new Set() };
-  const anthropicWeb = anthropicBody ? parseAnthropicPricingMarkdown(anthropicBody) : {};
-
-  const gRemote: { source: GeminiSource; prices: Record<string, ListPrice>; heredados: Set<string> } | null = ownGemini
-    ? { source: 'propia', prices: ownGemini, heredados: own!.heredados }
-    : lecturaFiable(google.prices) ? { source: 'google', ...google } : null;
-  const aRemote: { source: AnthropicSource; prices: Record<string, AnthropicListPrice> } | null = ownAnthropic
-    ? { source: 'propia', prices: ownAnthropic }
-    : lecturaFiable(anthropicWeb) ? { source: 'anthropic', prices: anthropicWeb } : null;
-
-  const mezcla = <P, S extends string>(catalogo: Record<string, P>, fechaCatalogo: string, remoto: { source: S; prices: Record<string, P> } | null) => {
-    const byModel = new Map<string, Tarifa<P, S | 'catálogo'>>();
-    for (const [model, price] of Object.entries(catalogo)) byModel.set(model, { price, source: 'catálogo', date: fechaCatalogo });
+  const una = async (p: AiProvider): Promise<TarifaProveedor> => {
+    const f = FUENTES[p];
+    const propia = own && Object.keys(own[p].prices).length ? own[p] : null;
+    let remoto: (Lectura & { source: PriceSource }) | null = propia ? { ...propia, source: 'propia' } : null;
+    if (!remoto && (!solo || solo.includes(p))) {
+      const oficial = await f.leerOficial(at);
+      if (lecturaFiable(oficial.prices)) remoto = { ...oficial, source: f.oficial };
+    }
+    const byModel = new Map<string, Tarifa>();
+    for (const [model, price] of Object.entries(f.catalogo)) byModel.set(model, { price, source: 'catálogo', date: f.fechaCatalogo });
     for (const [model, price] of Object.entries(remoto?.prices ?? {})) byModel.set(model, { price, source: remoto!.source, date: hoy });
-    return byModel;
+    return { source: remoto?.source ?? 'catálogo', byModel, remoto: remoto?.prices ?? {}, condicionados: remoto?.condicionados ?? new Set() };
   };
-  return {
-    gemini: {
-      source: gRemote?.source ?? 'catálogo',
-      byModel: mezcla(GEMINI_LIST_USD, GEMINI_LIST_DATE, gRemote),
-      remoto: gRemote?.prices ?? {},
-      heredados: gRemote?.heredados ?? new Set(),
-    },
-    anthropic: { source: aRemote?.source ?? 'catálogo', byModel: mezcla(ANTHROPIC_LIST_USD, ANTHROPIC_LIST_DATE, aRemote) },
-  };
+  const [gemini, anthropic, openai] = await Promise.all([una('gemini'), una('anthropic'), una('openai')]);
+  return { gemini, anthropic, openai };
 }
 
 /**
@@ -631,7 +714,7 @@ async function resolveFxRate(cfg: PricesConfig): Promise<number | null> {
  * sin red devuelve null (no es un error de sincronización).
  */
 async function fetchGoogleModels(): Promise<string[] | null> {
-  const key = getGeminiApiKey();
+  const key = getProviderApiKey('gemini');
   if (!key || sinRed()) return null;
   try {
     const ids = new Set<string>();
@@ -666,10 +749,10 @@ async function fetchGoogleModels(): Promise<string[] | null> {
  * gateway trabajan con el id sin sufijo. Best-effort, como la de Google.
  */
 async function fetchAnthropicModels(): Promise<string[] | null> {
-  const key = getAnthropicApiKey();
+  const key = getProviderApiKey('anthropic');
   if (!key || sinRed()) return null;
   try {
-    const res = await fetch(`${getAnthropicBaseUrl()}/v1/models?limit=1000`, {
+    const res = await fetch(`${getProviderBaseUrl('anthropic')}/v1/models?limit=1000`, {
       headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' },
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
@@ -683,87 +766,156 @@ async function fetchAnthropicModels(): Promise<string[] | null> {
   }
 }
 
+/**
+ * Modelos que la clave del operador puede usar hoy en OpenAI. La lista trae de
+ * todo (imagen, audio, embeddings…) y versiones con fecha
+ * (`gpt-5.5-2026-04-23`): se queda con los de texto y con el id sin fecha, que
+ * es el de la tarifa. Best-effort, como las otras.
+ */
+async function fetchOpenAIModels(): Promise<string[] | null> {
+  const key = getProviderApiKey('openai');
+  if (!key || sinRed()) return null;
+  try {
+    const res = await fetch(`${getProviderBaseUrl('openai')}/v1/models`, {
+      headers: { Authorization: `Bearer ${key}` },
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
+    if (!res.ok) return null;
+    const data: any = await res.json();
+    if (!Array.isArray(data?.data)) return null;
+    const ids: string[] = data.data.map((m: any) => String(m?.id || '').trim().replace(/-\d{4}-\d{2}-\d{2}$/, '')).filter(esModeloDeTextoOpenAI);
+    return [...new Set(ids)];
+  } catch {
+    return null;
+  }
+}
+
+/** Modelos que lista la clave del operador en cada proveedor (null = no se pudo preguntar). */
+async function fetchProviderModels(): Promise<Record<AiProvider, string[] | null>> {
+  const [gemini, anthropic, openai] = await Promise.all([fetchGoogleModels(), fetchAnthropicModels(), fetchOpenAIModels()]);
+  return { gemini, anthropic, openai };
+}
+
 // ---------- modelos disponibles ----------
 
 /**
- * Lo que publicaba la fuente remota de Gemini en el último pase. Se guarda para
- * ofrecer los modelos nuevos con su precio al pintar el panel, sin salir a
- * internet en cada consulta. El catálogo interno no se guarda: se lee siempre
- * del código, que es donde se actualiza.
+ * Lo que publicaba la fuente remota de cada proveedor en el último pase. Se
+ * guarda para ofrecer los modelos nuevos con su precio al pintar el panel, sin
+ * salir a internet en cada consulta. El catálogo interno no se guarda: se lee
+ * siempre del código, que es donde se actualiza.
  */
-interface LecturaGemini {
+interface LecturaGuardada {
   at: number;
-  /** Fuente de `prices`; null si en el último pase no respondió ninguna. */
-  source: Exclude<GeminiSource, 'catálogo'> | null;
   date: string;
-  prices: Record<string, ListPrice>;
-  heredados: string[];
-  /** Modelos con tarifa que la clave del operador lista en Google; null si no se pudo preguntar. */
-  listados: string[] | null;
+  providers: Partial<Record<AiProvider, {
+    /** Fuente de `prices`; null si en el último pase no respondió ninguna. */
+    source: Exclude<PriceSource, 'catálogo'> | null;
+    prices: Record<string, ListPrice>;
+    condicionados: string[];
+    /** Modelos con tarifa que la clave del operador lista en el proveedor; null si no se pudo preguntar. */
+    listados: string[] | null;
+  }>>;
 }
 
-function guardarLectura(g: Tarifas['gemini'], listados: string[] | null, at: number): void {
-  const lectura: LecturaGemini = {
-    at,
-    source: g.source === 'catálogo' ? null : g.source,
-    date: new Date(at).toISOString().slice(0, 10),
-    prices: g.remoto,
-    heredados: [...g.heredados],
-    listados: listados ? listados.filter((m) => g.byModel.has(m)) : null,
-  };
+function guardarLectura(tarifas: Tarifas, listados: Record<AiProvider, string[] | null>, at: number): void {
+  const lectura: LecturaGuardada = { at, date: new Date(at).toISOString().slice(0, 10), providers: {} };
+  for (const p of AI_PROVIDERS) {
+    const t = tarifas[p];
+    lectura.providers[p] = {
+      source: t.source === 'catálogo' ? null : t.source,
+      prices: t.remoto,
+      condicionados: [...t.condicionados],
+      listados: listados[p] ? listados[p]!.filter((m) => t.byModel.has(m)) : null,
+    };
+  }
   setSetting(S.lectura, JSON.stringify(lectura));
+  setSetting(S.lecturaAntigua, null);
 }
 
-function lecturaGuardada(): LecturaGemini | null {
-  const l = safeParse<LecturaGemini | null>(getSetting(S.lectura), null);
-  return l && typeof l === 'object' && l.prices && typeof l.prices === 'object' ? l : null;
+/** Lectura del último pase de esta versión (la de todos los proveedores). */
+function lecturaNueva(): LecturaGuardada | null {
+  const l = safeParse<LecturaGuardada | null>(getSetting(S.lectura), null);
+  return l && typeof l === 'object' && l.providers && typeof l.providers === 'object' ? l : null;
 }
 
-/** Tarifa de lista de Gemini conocida hoy (USD/Mtok): el catálogo, corregido con la última lectura remota. */
-export function getGeminiListUsd(): Record<string, ListPrice> {
-  return { ...GEMINI_LIST_USD, ...(lecturaGuardada()?.prices ?? {}) };
+function lecturaGuardada(): LecturaGuardada | null {
+  return lecturaNueva() ?? lecturaAntigua();
 }
 
-/** Modelo de Gemini con tarifa conocida que el operador todavía no permite. */
+/**
+ * Lectura guardada por una versión anterior, que solo recogía la de Gemini. Sin
+ * ella, tras actualizar Skyway y hasta el primer pase, se ofrecería el catálogo
+ * de Gemini entero, con los modelos que Google ya no publica.
+ */
+function lecturaAntigua(): LecturaGuardada | null {
+  type Antigua = { at: number; source: Exclude<PriceSource, 'catálogo'> | null; date: string; prices: Record<string, ListPrice>; heredados?: string[]; listados?: string[] | null };
+  const a = safeParse<Antigua | null>(getSetting(S.lecturaAntigua), null);
+  if (!a || typeof a !== 'object' || !a.prices || typeof a.prices !== 'object') return null;
+  return {
+    at: Number(a.at) || 0,
+    date: String(a.date ?? ''),
+    providers: {
+      gemini: {
+        source: a.source ?? null,
+        prices: a.prices,
+        condicionados: Array.isArray(a.heredados) ? a.heredados : [],
+        listados: Array.isArray(a.listados) ? a.listados : null,
+      },
+    },
+  };
+}
+
+/** Tarifa de lista conocida hoy de cada modelo (USD/Mtok): los catálogos, corregidos con la última lectura remota. */
+export function getListUsd(): Record<string, ListPrice> {
+  const lectura = lecturaGuardada();
+  const out: Record<string, ListPrice> = {};
+  for (const p of AI_PROVIDERS) Object.assign(out, FUENTES[p].catalogo, lectura?.providers[p]?.prices ?? {});
+  return out;
+}
+
+/** Modelo con tarifa conocida que el operador todavía no permite. */
 export interface ModeloDisponible {
+  provider: AiProvider;
   model: string;
   /** Tarifa de lista (USD por millón de tokens), de dónde sale y su fecha. */
   usd: ListPrice;
-  source: GeminiSource;
+  source: PriceSource;
   date: string;
-  /** ¿Lo lista la clave de Gemini del operador? null si no se pudo preguntar. */
+  /** ¿Lo lista la clave del operador en su proveedor? null si no se pudo preguntar. */
   listed: boolean | null;
 }
 
 /**
- * Modelos de Gemini que se pueden ofrecer hoy y aún no están permitidos, con su
- * precio. Salen de la tarifa publicada, no de la lista de modelos de la clave:
- * así se ofrecen aunque no haya clave o Google no la deje listar. Con lectura
+ * Modelos que se pueden ofrecer hoy y aún no están permitidos, con su precio, de
+ * todos los proveedores. Salen de la tarifa publicada, no de la lista de modelos
+ * de la clave: así se ofrecen aunque el proveedor no la deje listar. Con lectura
  * remota solo cuenta lo que el proveedor publica hoy (el catálogo guarda también
  * modelos retirados, que solo se ofrecen si la clave los sigue listando); sin
  * ella, el catálogo entero. Nunca se inventa un precio: sin tarifa no hay oferta.
  */
-export function getAvailableGeminiModels(): ModeloDisponible[] {
+export function getAvailableModels(): ModeloDisponible[] {
   const lectura = lecturaGuardada();
-  const remoto = lectura?.source ? lectura.prices : {};
-  const hayRemoto = Object.keys(remoto).length > 0;
-  const heredados = new Set(lectura?.heredados ?? []);
-  const listados = lectura?.listados ? new Set(lectura.listados) : null;
   const permitidos = new Set(getAllowedModels());
-
   const out: ModeloDisponible[] = [];
-  const ofrecer = (model: string, usd: ListPrice, source: GeminiSource, date: string, heredado: boolean) => {
-    if (permitidos.has(model)) return;
-    // Un nombre estable que solo hereda la tarifa de su «preview» puede no existir
-    // en la API: se ofrece solo si la clave lo lista.
-    if (heredado && !listados?.has(model)) return;
-    out.push({ model, usd, source, date, listed: listados ? listados.has(model) : null });
-  };
-  for (const [model, usd] of Object.entries(remoto)) ofrecer(model, usd, lectura!.source!, lectura!.date, heredados.has(model));
-  for (const [model, usd] of Object.entries(GEMINI_LIST_USD)) {
-    if (model in remoto) continue;
-    if (hayRemoto && !listados?.has(model)) continue;
-    ofrecer(model, usd, 'catálogo', GEMINI_LIST_DATE, `${model}-preview` in GEMINI_LIST_USD);
+  for (const provider of AI_PROVIDERS) {
+    const f = FUENTES[provider];
+    const l = lectura?.providers[provider];
+    const remoto = l?.source ? l.prices : {};
+    const hayRemoto = Object.keys(remoto).length > 0;
+    const condicionados = new Set(l?.condicionados ?? []);
+    const listados = l?.listados ? new Set(l.listados) : null;
+    const ofrecer = (model: string, usd: ListPrice, source: PriceSource, date: string, condicionado: boolean) => {
+      if (permitidos.has(model)) return;
+      // Un modelo condicionado puede no estar al alcance de esta clave: se ofrece solo si la clave lo lista.
+      if (condicionado && !listados?.has(model)) return;
+      out.push({ provider, model, usd, source, date, listed: listados ? listados.has(model) : null });
+    };
+    for (const [model, usd] of Object.entries(remoto)) ofrecer(model, usd, l!.source!, lectura!.date, condicionados.has(model));
+    for (const [model, usd] of Object.entries(f.catalogo)) {
+      if (model in remoto) continue;
+      if (hayRemoto && !listados?.has(model)) continue;
+      ofrecer(model, usd, 'catálogo', f.fechaCatalogo, f.catalogoCondicionado(model));
+    }
   }
   return out;
 }
@@ -774,9 +926,9 @@ export interface SyncResult {
   ok: boolean;
   at: number;
   /** De dónde salió la tarifa de Gemini (se conserva por compatibilidad; ver `sources`). */
-  source: Source;
+  source: PriceSource;
   /** De dónde salió la tarifa de cada proveedor. */
-  sources: { gemini: GeminiSource; anthropic: AnthropicSource };
+  sources: Record<AiProvider, PriceSource>;
   currency: string;
   fxRate: number | null;
   /** Modelos con coste nuevo (alta) y con coste corregido. */
@@ -808,49 +960,66 @@ function remember(result: SyncResult): SyncResult {
 /** USD/Mtok → micro-céntimos/Mtok en la moneda del operador (×100 céntimos, ×1e6 micros). */
 const aMicros = (usd: number, fxRate: number) => Math.round(usd * fxRate * 100 * 1e6);
 
-/** Columnas de coste de un modelo de Gemini ya convertidas. */
-function columnasGemini(list: ListPrice, fxRate: number) {
-  return {
+/**
+ * Columnas de coste de una tarifa ya convertida. Las de escritura de caché solo
+ * van si la tarifa las trae: en Gemini no existen y se dejan como estén.
+ */
+function columnasLista(list: ListPrice, fxRate: number) {
+  const m = (v: number | undefined) => (v == null ? null : aMicros(v, fxRate));
+  const cols: Record<string, number | null> = {
     cost_micros_in: aMicros(list.in, fxRate),
     cost_micros_cache: aMicros(list.cache, fxRate),
     cost_micros_out: aMicros(list.out, fxRate),
     long_threshold_tokens: list.long?.threshold ?? null,
-    long_cost_micros_in: list.long ? aMicros(list.long.in, fxRate) : null,
-    long_cost_micros_cache: list.long ? aMicros(list.long.cache, fxRate) : null,
-    long_cost_micros_out: list.long ? aMicros(list.long.out, fxRate) : null,
+    long_cost_micros_in: m(list.long?.in),
+    long_cost_micros_cache: m(list.long?.cache),
+    long_cost_micros_out: m(list.long?.out),
   };
+  if (list.cacheWrite5m != null || list.cacheWrite1h != null) {
+    cols.cost_micros_cache_write_5m = m(list.cacheWrite5m);
+    cols.cost_micros_cache_write_1h = m(list.cacheWrite1h);
+    cols.long_cost_micros_cache_write_5m = m(list.long?.cacheWrite5m);
+    cols.long_cost_micros_cache_write_1h = m(list.long?.cacheWrite1h);
+  }
+  return cols;
 }
 
-function geminiRowUpToDate(row: AiModelPriceRow, list: ListPrice, fxRate: number, currency: string): boolean {
+/** La fila ya tiene exactamente esta tarifa en esta moneda (no hay nada que escribir). */
+function filaAlDia(provider: AiProvider, row: AiModelPriceRow, list: ListPrice, fxRate: number, currency: string): boolean {
+  if (provider === 'anthropic') return anthropicRowUpToDate(row, comoAnthropic(list), fxRate, currency);
   if (row.currency !== currency) return false;
-  const next = columnasGemini(list, fxRate) as Record<string, number | null>;
+  const next = columnasLista(list, fxRate);
   const prev = row as unknown as Record<string, number | null | undefined>;
   return Object.keys(next).every((k) => (prev[k] ?? null) === next[k]);
 }
 
-function writeGeminiPrice(
-  model: string,
-  t: Tarifa<ListPrice, GeminiSource>,
-  o: { fxRate: number; currency: string; marginPct: number; at: number },
-): void {
-  const cols = columnasGemini(t.price, o.fxRate);
+/**
+ * Escribe el coste de un modelo con su tarifa, sea del proveedor que sea, y deja
+ * guardado de dónde sale. La fila queda `auto`: la mantiene la sincronización.
+ */
+function escribirPrecio(provider: AiProvider, model: string, t: Tarifa, o: { fxRate: number; currency: string; marginPct: number; at: number }): void {
+  if (provider === 'anthropic') {
+    // Anthropic conserva su escritura (y la forma de su tarifa de origen), que es la que leen las filas ya guardadas.
+    writeAnthropicPrice(model, comoAnthropic(t.price), {
+      fxRate: o.fxRate, currency: o.currency, defaultMarginPct: o.marginPct, source: t.source as AnthropicSource, date: t.date, at: o.at,
+    });
+    return;
+  }
+  const { cost_micros_in, cost_micros_cache, cost_micros_out, ...extras } = columnasLista(t.price, o.fxRate);
   setModelPrice({
     model,
-    cost_micros_in: cols.cost_micros_in,
-    cost_micros_cache: cols.cost_micros_cache,
-    cost_micros_out: cols.cost_micros_out,
+    cost_micros_in: cost_micros_in!,
+    cost_micros_cache: cost_micros_cache!,
+    cost_micros_out: cost_micros_out!,
     margin_pct: o.marginPct,
     currency: o.currency,
     source: 'auto',
     synced_at: o.at,
   });
   setModelPriceExtras(model, {
-    provider: 'gemini',
-    long_threshold_tokens: cols.long_threshold_tokens,
-    long_cost_micros_in: cols.long_cost_micros_in,
-    long_cost_micros_cache: cols.long_cost_micros_cache,
-    long_cost_micros_out: cols.long_cost_micros_out,
-    list_source: JSON.stringify({ provider: 'gemini', date: t.date, source: t.source, usd: t.price, fxRate: o.fxRate, currency: o.currency }),
+    provider,
+    ...extras,
+    list_source: JSON.stringify({ provider, date: t.date, source: t.source, usd: t.price, fxRate: o.fxRate, currency: o.currency }),
     list_loaded_at: o.at,
   });
 }
@@ -859,11 +1028,11 @@ function writeGeminiPrice(
 let enCurso: Promise<SyncResult> | null = null;
 
 /**
- * Refresca el coste de cada modelo (Gemini y Anthropic) con la tarifa vigente.
- * Solo toca las filas `auto`: lo que el operador escribió a mano es su decisión
- * y manda sobre la automática (para devolver un modelo al automático, basta con
- * borrar su fila). El margen de cada modelo se conserva, así que el precio de
- * venta se recalcula solo.
+ * Refresca el coste de cada modelo (de todos los proveedores) con la tarifa
+ * vigente. Solo toca las filas `auto`: lo que el operador escribió a mano es su
+ * decisión y prevalece sobre la automática (para devolver un modelo al
+ * automático, basta con borrar su fila). El margen de cada modelo se conserva,
+ * así que el precio de venta se recalcula solo.
  */
 export function syncAiModelPrices(trigger: 'manual' | 'auto' = 'manual'): Promise<SyncResult> {
   enCurso ??= runSync(trigger).finally(() => {
@@ -876,15 +1045,15 @@ async function runSync(trigger: 'manual' | 'auto'): Promise<SyncResult> {
   const cfg = getPricesConfig();
   const at = Date.now();
   const base: SyncResult = {
-    ok: false, at, source: 'catálogo', sources: { gemini: 'catálogo', anthropic: 'catálogo' }, currency: cfg.currency, fxRate: cfg.fxRate,
+    ok: false, at, source: 'catálogo', sources: { gemini: 'catálogo', anthropic: 'catálogo', openai: 'catálogo' }, currency: cfg.currency, fxRate: cfg.fxRate,
     added: [], updated: [], unchanged: [], manual: [], missing: [], discovered: [], error: null,
   };
 
-  const [tarifas, googleModels, anthropicModels] = await Promise.all([fetchTariffs(cfg.url, at), fetchGoogleModels(), fetchAnthropicModels()]);
+  const [tarifas, listados] = await Promise.all([fetchTariffs(cfg.url, at), fetchProviderModels()]);
   base.source = tarifas.gemini.source;
-  base.sources = { gemini: tarifas.gemini.source, anthropic: tarifas.anthropic.source };
+  base.sources = { gemini: tarifas.gemini.source, anthropic: tarifas.anthropic.source, openai: tarifas.openai.source };
   // Antes de mirar el cambio de divisa: lo que se ofrece va en USD y no depende de él.
-  guardarLectura(tarifas.gemini, googleModels, at);
+  guardarLectura(tarifas, listados, at);
 
   const fxRate = await resolveFxRate(cfg);
   if (fxRate == null) {
@@ -898,21 +1067,14 @@ async function runSync(trigger: 'manual' | 'auto'): Promise<SyncResult> {
   const existing = new Map(listModelPrices().map((r) => [r.model, r]));
   const models = [...new Set([...getAllowedModels(), ...existing.keys()])].sort();
 
-  /** Escribe la tarifa de un modelo si la hay; devuelve false cuando no aparece en ninguna fuente. */
+  /** Escribe la tarifa de un modelo si la hay; `sin tarifa` cuando no aparece en ninguna fuente. */
   const aplicar = (model: string, row: AiModelPriceRow | undefined): 'escrito' | 'al día' | 'sin tarifa' => {
-    // El margen es del operador: se conserva tal cual y solo se estrena en las altas.
-    const marginPct = row?.margin_pct ?? cfg.defaultMarginPct;
-    if (providerOf(model) === 'anthropic') {
-      const t = tarifas.anthropic.byModel.get(model);
-      if (!t) return 'sin tarifa';
-      if (row && row.source === 'auto' && anthropicRowUpToDate(row, t.price, fxRate, cfg.currency)) return 'al día';
-      writeAnthropicPrice(model, t.price, { fxRate, currency: cfg.currency, defaultMarginPct: marginPct, source: t.source, date: t.date, at });
-      return 'escrito';
-    }
-    const t = tarifas.gemini.byModel.get(model);
+    const provider = providerOf(model);
+    const t = tarifas[provider].byModel.get(model);
     if (!t) return 'sin tarifa';
-    if (row && geminiRowUpToDate(row, t.price, fxRate, cfg.currency)) return 'al día';
-    writeGeminiPrice(model, t, { fxRate, currency: cfg.currency, marginPct, at });
+    if (row && row.source === 'auto' && filaAlDia(provider, row, t.price, fxRate, cfg.currency)) return 'al día';
+    // El margen es del operador: se conserva tal cual y solo se estrena en las altas.
+    escribirPrecio(provider, model, t, { fxRate, currency: cfg.currency, marginPct: row?.margin_pct ?? cfg.defaultMarginPct, at });
     return 'escrito';
   };
 
@@ -932,8 +1094,8 @@ async function runSync(trigger: 'manual' | 'auto'): Promise<SyncResult> {
   // operador lo pidió Y sabemos tarifarlas (permitir un modelo sin precio sería
   // facturar a ciegas).
   const allowed = getAllowedModels();
-  const conTarifa = (m: string) => (providerOf(m) === 'anthropic' ? tarifas.anthropic.byModel.has(m) : tarifas.gemini.byModel.has(m));
-  base.discovered = [...new Set([...(googleModels ?? []), ...(anthropicModels ?? [])])].filter((m) => !allowed.includes(m) && conTarifa(m)).sort();
+  const conTarifa = (m: string) => tarifas[providerOf(m)].byModel.has(m);
+  base.discovered = [...new Set(AI_PROVIDERS.flatMap((p) => listados[p] ?? []))].filter((m) => !allowed.includes(m) && conTarifa(m)).sort();
   if (cfg.autoAllow && base.discovered.length) {
     setAllowedModels([...allowed, ...base.discovered]);
     for (const model of base.discovered) {
@@ -947,25 +1109,26 @@ async function runSync(trigger: 'manual' | 'auto'): Promise<SyncResult> {
 
   base.ok = true;
   const changed = base.added.length + base.updated.length;
+  const fuentes = AI_PROVIDERS.map((p) => `${providerLabel(p)}: fuente ${base.sources[p]}`).join('; ');
   auditSystem(
     'ai_prices_synced',
-    `Precios de IA (${trigger === 'auto' ? 'automático' : 'manual'}; Gemini: fuente ${base.sources.gemini}; Anthropic: fuente ${base.sources.anthropic}): ${changed} modelo(s) actualizado(s), ${base.unchanged.length} sin cambios, ${base.missing.length} sin tarifa`,
+    `Precios de IA (${trigger === 'auto' ? 'automático' : 'manual'}; ${fuentes}): ${changed} modelo(s) actualizado(s), ${base.unchanged.length} sin cambios, ${base.missing.length} sin tarifa`,
   );
   return remember(base);
 }
 
 /**
- * «Permitir» modelos de los que se ofrecen: guarda su coste con la tarifa
- * conocida y el margen para modelos nuevos y, después, los añade a los
- * permitidos. En ese orden y sin esperar al pase diario: un modelo permitido
- * sin precio no se sirve. Solo acepta modelos con tarifa (para el resto está
- * «Modelos permitidos», con el coste escrito a mano) y respeta un coste que ya
- * estuviera fijado a mano.
+ * «Permitir» modelos de los que se ofrecen, de cualquier proveedor: guarda su
+ * coste con la tarifa conocida y el margen para modelos nuevos y, después, los
+ * añade a los permitidos. En ese orden y sin esperar al pase diario: un modelo
+ * permitido sin precio no se sirve. Solo acepta modelos con tarifa (para el
+ * resto está «Modelos permitidos», con el coste escrito a mano) y respeta un
+ * coste que ya estuviera fijado a mano.
  */
 export async function allowAvailableModels(models: string[]): Promise<{ allowed: string[]; currency: string; fxRate: number }> {
   const yaPermitidos = getAllowedModels();
   const pedidos = [...new Set(models)].filter((m) => !yaPermitidos.includes(m));
-  const disponibles = new Map(getAvailableGeminiModels().map((m) => [m.model, m]));
+  const disponibles = new Map(getAvailableModels().map((m) => [m.model, m]));
   const sinTarifa = pedidos.filter((m) => !disponibles.has(m));
   // 400: lo arregla quien llama; no es un fallo del servidor.
   if (sinTarifa.length) {
@@ -979,9 +1142,9 @@ export async function allowAvailableModels(models: string[]): Promise<{ allowed:
   const at = Date.now();
   for (const model of pedidos) {
     const row = getModelPrice(model);
-    if (row && row.source === 'manual') continue;
+    if (row && row.source === 'manual' && !anthropicRowIsLegacyAuto(row)) continue;
     const d = disponibles.get(model)!;
-    writeGeminiPrice(model, { price: d.usd, source: d.source, date: d.date }, { fxRate, currency: cfg.currency, marginPct: row?.margin_pct ?? cfg.defaultMarginPct, at });
+    escribirPrecio(d.provider, model, { price: d.usd, source: d.source, date: d.date }, { fxRate, currency: cfg.currency, marginPct: row?.margin_pct ?? cfg.defaultMarginPct, at });
   }
   if (pedidos.length) setAllowedModels([...yaPermitidos, ...pedidos]);
   return { allowed: pedidos, currency: cfg.currency, fxRate };
@@ -992,6 +1155,8 @@ export async function allowAvailableModels(models: string[]): Promise<{ allowed:
  * página oficial o, sin conexión, el catálogo interno) y permite sus modelos.
  * Sin tipo de cambio escrito se usa el de referencia del BCE, como en la
  * sincronización; si tampoco hay ninguno guardado, falla con un mensaje claro.
+ * Se conserva para quien ya la usa por la API: en el panel, los modelos de
+ * Anthropic se permiten como los de cualquier proveedor.
  */
 export async function loadAnthropicTariff(input: {
   fxRate?: number;
@@ -1008,9 +1173,9 @@ export async function loadAnthropicTariff(input: {
     throw Object.assign(new Error(`No se ha podido obtener el tipo de cambio USD→${currency}. Escríbelo para cargar las tarifas: cuántas unidades de tu moneda vale 1 USD.`), { statusCode: 400 });
   }
   const at = Date.now();
-  const { anthropic } = await fetchTariffs(cfg.url, at, 'anthropic');
+  const { anthropic } = await fetchTariffs(cfg.url, at, ['anthropic']);
   const prices: Record<string, AnthropicListPrice> = {};
-  for (const [model, t] of anthropic.byModel) prices[model] = t.price;
+  for (const [model, t] of anthropic.byModel) prices[model] = comoAnthropic(t.price);
   return loadAnthropicPrices({
     fxRate,
     currency,
@@ -1018,7 +1183,7 @@ export async function loadAnthropicTariff(input: {
     allow: input.allow,
     models: input.models,
     prices,
-    source: anthropic.source,
+    source: anthropic.source as AnthropicSource,
     date: anthropic.source === 'catálogo' ? ANTHROPIC_LIST_DATE : new Date(at).toISOString().slice(0, 10),
   });
 }
@@ -1068,9 +1233,10 @@ export async function aiPricesTick(now: Date): Promise<void> {
   if (lastAt && now.getTime() - lastAt < SYNC_INTERVAL_MS) {
     const conPrecio = new Set(listModelPrices().map((r) => r.model));
     const yaAvisados = new Set(last?.missing ?? []);
-    // Una instalación recién actualizada aún no ha guardado lo que publica Google:
-    // sin esa lectura, los modelos nuevos se ofrecerían con el catálogo hasta mañana.
-    const sinLectura = !lecturaGuardada();
+    // Una instalación recién actualizada aún no ha guardado lo que publican los
+    // proveedores: sin esa lectura, los modelos nuevos se ofrecerían con el
+    // catálogo hasta mañana. La de una versión anterior (solo Gemini) no basta.
+    const sinLectura = !lecturaNueva();
     // Tras un pase fallido (sin cambio de divisa) no se reintenta en cada tic.
     if (!last?.ok || !(sinLectura || getAllowedModels().some((m) => !conPrecio.has(m) && !yaAvisados.has(m)))) return;
   }
