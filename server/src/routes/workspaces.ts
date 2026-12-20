@@ -15,6 +15,7 @@ import {
   getUserByEmail,
   getWorkspace,
   listServices,
+  listWorkspaceServices,
   listUserProjectIds,
   projectsBelongToWorkspace,
   listPlanPeriods,
@@ -35,9 +36,12 @@ import {
   workspaceUsageRange,
   workspaceUsageSeries,
 } from '../db';
+import { dockerAvailable } from '../docker/client';
+import { dockerSnapshot } from '../docker/sampler';
 import { mailwayConfigured, releaseWorkspaceClient } from '../mailway';
 import { sincronizarNombreCuenta } from '../mailwaycuentas';
 import { grantedModules, workspaceQuotaSummary, workspacePlan } from '../quota';
+import { Reparto, aplicarEnCaliente, escribirReparto, planificarConsumo, repartoDeCuenta, suscribirExcesoDelPlan, usoDeCuenta } from '../tope';
 import { DEFAULT_COUNTRY, normalizeCountry } from '../countries';
 import { MODULES, sanitizeModules } from '../modules';
 import { PasswordLinkError, sendPasswordLink } from '../passwordlinks';
@@ -85,11 +89,28 @@ const patchWorkspaceSchema = z.object({
   // Presupuestos y solicitudes: persona y teléfono de contacto de la cuenta.
   contactName: z.string().trim().max(120).regex(/^[^\u0000-\u001f\u007f]*$/, 'No puede contener saltos de línea.').nullable().optional(),
   contactPhone: z.string().trim().max(40).regex(/^[^\u0000-\u001f\u007f]*$/, 'No puede contener saltos de línea.').nullable().optional(),
+  // Modo de consumo: `cerrado`, `ampliable`, `sin_tope` o null (hereda el del plan).
+  consumptionMode: z.enum(['cerrado', 'ampliable', 'sin_tope']).nullable().optional(),
+  // Techos propios en `ampliable` (null = los del plan).
+  cpuCeiling: z.coerce.number().min(0.1).max(256).nullable().optional(),
+  memoryCeilingMb: nullableInt(128, 1024 * 1024).optional(),
+  // Confirmación expresa: aplica el reparto aunque algún servicio pueda caerse por RAM.
+  forzar: z.boolean().optional(),
   // Clasificación del operador: la lista entera sustituye a la anterior ([] las quita).
   tags: z
     .array(z.string().trim().min(1).max(MAX_TAG_LENGTH, `Cada etiqueta admite ${MAX_TAG_LENGTH} caracteres como máximo.`))
     .max(MAX_TAGS, `Una cuenta admite ${MAX_TAGS} etiquetas como máximo.`)
     .optional(),
+});
+
+/** Lo que cambia el consumo de la cuenta (para la vista previa del reparto). */
+const consumoSchema = patchWorkspaceSchema.pick({
+  planId: true,
+  cpuCores: true,
+  memoryMb: true,
+  consumptionMode: true,
+  cpuCeiling: true,
+  memoryCeilingMb: true,
 });
 
 const memberSchema = z.object({
@@ -220,6 +241,8 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
       billing_day: body.billingDay,
       notes: body.notes ?? null,
     });
+    // Un plan `ampliable` trae los productos que cobran su exceso.
+    suscribirExcesoDelPlan(ws, workspacePlan(ws));
     audit(req, 'workspace_created', { type: 'workspace', id: ws.id, detail: ws.name });
     reply.code(201);
     return { workspace: publicWorkspace(ws, true) };
@@ -303,12 +326,57 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     if (body.contactPhone !== undefined) fields.contact_phone = body.contactPhone || null;
     if (body.tags !== undefined) fields.tags = JSON.stringify(normalizeTags(body.tags));
 
+    if (body.consumptionMode !== undefined) fields.consumption_mode = body.consumptionMode;
+    if (body.cpuCeiling !== undefined) fields.cpu_ceiling = body.cpuCeiling;
+    if (body.memoryCeilingMb !== undefined) fields.memory_ceiling_mb = body.memoryCeilingMb;
+
+    // Tope real de la cuenta. Si el cambio pone o mueve el tope (modo, cuota,
+    // techo o plan), antes de tocar nada se calcula el reparto: los servicios
+    // sin límite reciben uno y la suma tiene que caber.
+    // Solo si la petición toca el consumo: renombrar la cuenta o suspenderla
+    // no puede fallar por cómo esté su tope.
+    const tocaConsumo = (['planId', 'cpuCores', 'memoryMb', 'consumptionMode', 'cpuCeiling', 'memoryCeilingMb'] as const).some((k) => body[k] !== undefined);
+    const consumo = planificarConsumo(ws, tocaConsumo ? body : {});
+    if (consumo.error) return reply.code(consumo.error.status).send({ error: consumo.error.message, code: consumo.error.code });
+    // El uso de RAM se pide a Docker ANTES de la tanda síncrona de abajo.
+    const uso = consumo.tocaTope ? await usoDeCuenta(id) : new Map<string, number>();
+    let reparto: Reparto | null = null;
+    if (consumo.tocaTope) {
+      reparto = repartoDeCuenta(id, consumo.despues.cap!, uso);
+      if (reparto.bloqueos.length > 0) {
+        return reply.code(409).send({ error: reparto.bloqueos.map((b) => b.message).join(' '), code: 'cap_conflict', reparto });
+      }
+      if (reparto.riesgos.length > 0 && !body.forzar) {
+        const nombres = reparto.lineas.filter((l) => l.riesgoRam).map((l) => `«${l.name}»`).join(', ');
+        return reply.code(409).send({
+          error: `El reparto dejaría a ${nombres} con menos RAM de la que usa ahora (con un margen del 25 %) y podría caerse. Amplía la cuota, fija antes su límite o confirma el cambio de todos modos.`,
+          code: 'cap_ram_risk',
+          reparto,
+        });
+      }
+    }
+
     // El plan de la cuenta y su historial se mueven juntos: si el tramo no se
     // cerrara, el ciclo facturaría el mes entero al plan que ya no está vigente.
+    // El reparto se escribe en la misma tanda que el modo: sin `await` entre la
+    // comprobación de arriba y la escritura, nadie cuela un servicio en medio.
+    let conLimiteNuevo: string[] = [];
     transaction(() => {
       updateWorkspace(id, fields);
       if (cambiaPlan) recordPlanChange(id, (body.planId || null) as string | null, ahora);
+      if (consumo.suscribir) suscribirExcesoDelPlan(getWorkspace(id)!, consumo.plan, ahora);
+      if (reparto) conLimiteNuevo = escribirReparto(reparto);
     });
+    // En caliente a los contenedores en marcha; los parados lo toman al crearse.
+    const aplicacion = await aplicarEnCaliente(conLimiteNuevo);
+    if (consumo.despues.mode !== consumo.antes.mode || consumo.tocaTope) {
+      const cap = consumo.despues.cap;
+      audit(req, 'workspace_consumption_changed', {
+        type: 'workspace',
+        id,
+        detail: `${consumo.antes.mode} → ${consumo.despues.mode}${cap ? ` · tope ${cap.cpuCores} núcleos / ${cap.memoryMb} MB` : ''}${conLimiteNuevo.length ? ` · ${conLimiteNuevo.length} servicio(s) con límite nuevo` : ''}${reparto?.riesgos.length ? ' · forzado' : ''}`.slice(0, 300),
+      });
+    }
     if (cambiaPlan) {
       const antes = ws.plan_id ? getPlan(ws.plan_id)?.name ?? ws.plan_id : 'sin plan';
       const despues = body.planId ? getPlan(body.planId)?.name ?? body.planId : 'sin plan';
@@ -329,7 +397,32 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
         auditSystem('mailway_client_rename_failed', `${body.name}: ${message}`.slice(0, 300), { type: 'workspace', id });
       });
     }
-    return { workspace: publicWorkspace(getWorkspace(id)!, true) };
+    return {
+      workspace: publicWorkspace(getWorkspace(id)!, true),
+      // Solo si el cambio ha puesto o movido el tope: lo que se ha repartido.
+      ...(reparto ? { reparto, aplicados: aplicacion.aplicados, pendientes: aplicacion.pendientes } : {}),
+    };
+  });
+
+  // Vista previa del reparto: qué límite recibiría cada servicio si la cuenta
+  // pasara al modo (o a la cuota, techo o plan) indicado. No cambia nada.
+  app.post('/api/workspaces/:id/consumption/preview', { preHandler: requireAdmin }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const ws = getWorkspace(id);
+    if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+    const body = consumoSchema.parse(req.body ?? {});
+    if (body.planId && !getPlan(body.planId)) return reply.code(400).send({ error: 'Plan desconocido' });
+    const consumo = planificarConsumo(ws, body);
+    const cap = consumo.despues.cap;
+    const reparto = cap ? repartoDeCuenta(id, cap, await usoDeCuenta(id)) : null;
+    return {
+      consumption: consumo.despues,
+      reparto,
+      // Motivo por el que el cambio se rechazaría tal cual (null si se puede aplicar).
+      error: consumo.error?.message ?? (reparto?.bloqueos.length ? reparto.bloqueos.map((b) => b.message).join(' ') : null),
+      // Hace falta `forzar` para aplicarlo: algún servicio puede caerse por RAM.
+      requiereForzar: !!reparto && reparto.bloqueos.length === 0 && reparto.riesgos.length > 0,
+    };
   });
 
   // Acotar módulos: el propietario desactiva módulos bajo su cuenta (subconjunto
@@ -400,6 +493,33 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
       cpuMaxCores: Math.round((usage.cpuMax / 100) * 100) / 100,
       ramMaxGb: Math.round((usage.memMax / 1e9) * 100) / 100,
       diskMaxGb: Math.round((usage.diskMax / 1e9) * 100) / 100,
+    };
+  });
+
+  // Uso real de la cuenta AHORA: la CPU y la RAM que consumen sus contenedores
+  // en este momento. Es otra cosa que lo reservado (la suma de límites).
+  app.get('/api/workspaces/:id/usage/now', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const ws = getWorkspace(id);
+    if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+    if (!assertWorkspaceAccess(req, reply, id)) return reply;
+    if (!(await dockerAvailable())) return { available: false, cpuCores: 0, memoryMb: 0, running: 0 };
+    const snap = await dockerSnapshot(15_000, { stats: true });
+    let cpuPct = 0;
+    let memBytes = 0;
+    let running = 0;
+    for (const s of listWorkspaceServices(id)) {
+      const sample = snap.byService.get(s.id);
+      if (!sample?.stats) continue;
+      cpuPct += sample.stats.cpuPercent;
+      memBytes += sample.stats.memUsage;
+      running += 1;
+    }
+    return {
+      available: true,
+      cpuCores: Math.round(cpuPct) / 100,
+      memoryMb: Math.round(memBytes / (1024 * 1024)),
+      running,
     };
   });
 

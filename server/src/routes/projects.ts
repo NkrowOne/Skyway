@@ -38,7 +38,8 @@ import { markManualAction } from '../monitor';
 import { mailwayConfigured, releaseProjectClient } from '../mailway';
 import { disableProjectAi, enableProjectAi, ProjectAiError } from '../projectai';
 import { confirmsDeletion, purgeProject, PurgeBlockedError, purgeSummary, warningsForAudit } from '../purge';
-import { effectiveQuota, isWorkspaceActive, workspacePlan } from '../quota';
+import { consumoDeCuenta, effectiveQuota, isWorkspaceActive, workspacePlan } from '../quota';
+import { Reparto, aplicarEnCaliente, escribirReparto, repartoDeCuenta, usoDeCuenta } from '../tope';
 import { ServiceRow, ServiceRuntime, WorkspaceRow } from '../types';
 import { slugify, VISIBLE_NAME_ERROR, VISIBLE_NAME_RE } from '../util';
 
@@ -237,8 +238,30 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
           return reply.code(409).send({ error: `El workspace destino ha alcanzado su límite de ${quota.maxProjects} proyectos.` });
         }
       }
+      // Cuenta destino con tope real: los servicios del proyecto entran con
+      // límite (el que no lo traiga recibe uno del reparto) y todos tienen que
+      // caber. Si no caben, o alguno quedaría con menos RAM de la que usa, el
+      // proyecto no se mueve.
+      let repartoEntrada: Reparto | null = null;
+      if (workspace && changingWorkspace) {
+        const cap = consumoDeCuenta(workspace, workspacePlan(workspace)).cap;
+        if (cap) {
+          const entran = listServices(id);
+          const uso = await usoDeCuenta(workspace.id, entran);
+          repartoEntrada = repartoDeCuenta(workspace.id, cap, uso, entran);
+          const motivo =
+            repartoEntrada.bloqueos.map((b) => b.message).join(' ') ||
+            (repartoEntrada.riesgos.length > 0
+              ? `Algún servicio quedaría con menos RAM de la que usa ahora: ${repartoEntrada.lineas.filter((l) => l.riesgoRam).map((l) => `«${l.name}»`).join(', ')}. Fija antes su límite en Ajustes → Recursos.`
+              : '');
+          if (motivo) {
+            return reply.code(409).send({ error: `La cuenta destino tiene tope de recursos y el proyecto no cabe. ${motivo}`, code: 'cap_conflict', reparto: repartoEntrada });
+          }
+        }
+      }
       updateProjectMeta(id, name, workspace?.name ?? null);
       setProjectWorkspace(id, workspace?.id ?? null, workspace?.name ?? null);
+      if (repartoEntrada) void aplicarEnCaliente(escribirReparto(repartoEntrada));
       // Al cambiar de workspace, se retiran los accesos de miembros del anterior
       // (sus asignaciones puntuales ya no corresponden al nuevo cliente).
       if (changingWorkspace) clearProjectMemberships(id);

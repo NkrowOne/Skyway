@@ -46,7 +46,8 @@ import { renderInvoicePdf } from './invoicepdf';
 import { LineDraft, applyAccountDiscount, computeTotals, cuota, issueInvoice, legalMention, markIssuedInvoicePaid, roundCents, sendInvoiceEmail } from './routes/billing';
 import { getBillingAutomation } from './billingsettings';
 import { alCobrarFactura } from './pagos';
-import { Provision, describeProvision, enqueueProvisionJobsTx, parseProvision, provisionAfterCommit, provisioningLines, runProvisionJobs } from './provision';
+import { planNoCabe, suscribirExcesoDelPlan } from './tope';
+import { Provision, condicionDelPlan, describeProvision, enqueueProvisionJobsTx, parseProvision, provisionAfterCommit, provisioningLines, runProvisionJobs } from './provision';
 import { InvoiceLine, InvoiceRow, WorkspaceRow } from './types';
 import { id as newId, safeParse } from './util';
 
@@ -89,6 +90,12 @@ export interface QuoteLine {
    * en la versión enviada. Ausente = nada. El cliente no la ve nunca.
    */
   provision?: Provision;
+  /**
+   * Condición de consumo de una línea de plan de alojamiento, resuelta al
+   * guardar: cerrado («no consume más de lo contratado») o ampliable («el uso
+   * por encima se factura», con el precio). El cliente la ve junto a la línea.
+   */
+  condition?: string;
 }
 
 /** Línea tal como llega de la API (sin `id` o con él; `taxRate` y `period` opcionales). */
@@ -297,7 +304,7 @@ export interface PortalQuote {
   terms: string;
   customer: { name: string; contactName: string; email: string; taxId: string; address: string; country: string };
   issuer: { companyName: string; taxId: string; address: string; email: string; phone: string };
-  lines: (Omit<QuoteLine, 'productId' | 'provision'> & { amountCents: number })[];
+  lines: (Omit<QuoteLine, 'productId' | 'provision' | 'condition'> & { amountCents: number })[];
   discountPct: number;
   depositPct: number;
   recurringStart: RecurringStart;
@@ -479,6 +486,11 @@ export function quotePublicUrl(q: QuoteRow): string | null {
 // Líneas y totales
 // ---------------------------------------------------------------------------
 
+/** Descripción de la línea para el cliente: la suya y, debajo, la condición de consumo del plan. */
+function conCondicion(l: Pick<QuoteLine, 'description' | 'condition'>): string | undefined {
+  return [l.description, l.condition].filter(Boolean).join('\n') || undefined;
+}
+
 /** Etiqueta de línea de factura: el esquema de facturas admite 120 caracteres. */
 const invoiceLabel = (s: string): string => s.slice(0, 120);
 
@@ -512,6 +524,13 @@ export function normalizeLines(input: QuoteLineInput[]): QuoteLine[] {
     // La instantánea solo sale del catálogo: lo que diga la petición se ignora.
     const provision = product ? parseProvision(product.provision) : null;
     if (provision && provision.kind !== 'none') line.provision = provision;
+    // Un plan de alojamiento dice en la propia línea su condición de consumo
+    // (cerrado o ampliable, con el precio del exceso): el cliente la ve y queda
+    // congelada en la versión enviada, como el resto de la línea.
+    if (provision?.kind === 'hosting_plan') {
+      const plan = getPlan(provision.planId);
+      if (plan) line.condition = condicionDelPlan(plan);
+    }
     return line;
   });
   if (Object.keys(errors).length > 0) throw new QuoteError(400, 'validation', 'Revisa las líneas del presupuesto.', errors);
@@ -975,7 +994,9 @@ export function portalQuoteView(q: QuoteRow): PortalQuote {
     terms: c.terms,
     customer: { name: c.customerName, contactName: c.contactName, email: c.email, taxId: c.taxId, address: c.address, country: c.country },
     issuer: issuerOf(),
-    lines: linesWithAmounts(c.lines).map(({ productId: _p, provision: _v, ...l }) => l),
+    // La condición de consumo va también dentro de la descripción: quien pinta
+    // el presupuesto sin conocer `condition` la enseña igual.
+    lines: linesWithAmounts(c.lines).map(({ productId: _p, provision: _v, condition: _c, ...l }) => ({ ...l, description: conCondicion({ description: l.description, condition: _c }) })),
     discountPct: c.discountPct,
     depositPct: c.depositPct,
     recurringStart: c.recurringStart,
@@ -1395,7 +1416,7 @@ export async function quotePdf(q: QuoteRow): Promise<Buffer> {
   const PERIODO: Record<QuotePeriod, string> = { once: '', monthly: ' (mensual)', yearly: ' (anual)' };
   const lines = c.lines.map((l) => ({
     label: `${l.label}${PERIODO[l.period]}`,
-    description: l.description,
+    description: conCondicion(l),
     qty: l.qty,
     unitCents: l.unitCents,
     amountCents: lineAmount(l),
@@ -1605,9 +1626,18 @@ function activateRecurringTx(q: QuoteRow, c: QuoteContent, workspaceId: string, 
       cancelled_at: null,
     });
   }
-  if (c.planId && ws.plan_id !== c.planId && getPlan(c.planId)) {
-    updateWorkspace(ws.id, { plan_id: c.planId, plan_since: ahora });
-    recordPlanChange(ws.id, c.planId, ahora);
+  const planNuevo = c.planId && ws.plan_id !== c.planId ? getPlan(c.planId) : undefined;
+  if (planNuevo) {
+    // Cuenta con tope real: si sus límites no caben en el plan nuevo, el plan
+    // no se asigna (las cuotas sí se inician) y queda dicho en el historial.
+    const noCabe = planNoCabe(ws, planNuevo);
+    if (noCabe) {
+      addEvent(q.id, 'note', 'system', `El plan «${planNuevo.name}» no se ha asignado a la cuenta: ${noCabe}`);
+    } else {
+      updateWorkspace(ws.id, { plan_id: planNuevo.id, plan_since: ahora });
+      recordPlanChange(ws.id, planNuevo.id, ahora);
+      suscribirExcesoDelPlan(getWorkspace(ws.id)!, planNuevo, ahora);
+    }
   }
   // Los trabajos de aprovisionamiento nacen con las cuotas, en la misma
   // transacción: «servicios y cuotas iniciados» es una sola marca.

@@ -413,6 +413,7 @@ export default function PresupuestoPage() {
                       <div className="min-w-0 flex-1">
                         <p className="text-sm font-medium text-txt">{l.label}</p>
                         {l.description && <p className="mt-0.5 whitespace-pre-wrap text-xs text-sub">{l.description}</p>}
+                        {l.condition && <p className="mt-0.5 text-xs text-sub">{l.condition}</p>}
                         <p className="mt-1 flex flex-wrap gap-x-3 text-xs text-subtle tnum">
                           <span>
                             {numero(l.qty)} × {dinero(l.unitCents, quote.currency)}

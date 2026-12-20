@@ -25,6 +25,8 @@ export interface QuoteLine {
   productId?: string | null;
   /** Lo que activa la línea, copiado del producto al guardar (solo administración). */
   provision?: import('./lanzamiento').Provision;
+  /** Condición de consumo del plan de alojamiento de la línea (cerrado o ampliable); el cliente la ve. */
+  condition?: string;
 }
 
 export interface QuoteBucket {

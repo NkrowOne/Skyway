@@ -47,6 +47,7 @@ import { githubAppConfigured } from '../github/app';
 import { panelBaseUrl } from '../paneldomain';
 import { normalizeRootDir, ROOT_DIR_FUERA } from '../paths';
 import {
+  consumoDeCuenta,
   effectiveQuota,
   isWorkspaceActive,
   moduleAllowedForProject,
@@ -980,6 +981,12 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
         if (key === 'cpus' || key === 'memoryMb') {
           if ((oldCfg[key] ?? null) !== (value ?? null)) resourcesChanged = true;
           newCfg[key] = value; // conserva null explícito para "sin límite"
+          // Un límite que cambia a mano deja de ser «puesto por Skyway».
+          if ((oldCfg[key] ?? null) !== (value ?? null) && newCfg.limitesAuto) {
+            const auto = { ...newCfg.limitesAuto };
+            delete auto[key === 'cpus' ? 'cpu' : 'memory'];
+            newCfg.limitesAuto = Object.keys(auto).length > 0 ? auto : undefined;
+          }
           continue;
         }
         newCfg[key] = normalized;
@@ -1055,12 +1062,24 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
       // por estar ya la CPU excedida. Mantener o reducir una dimensión ya por encima
       // (p. ej. tras un «live resize» a la baja del admin) sigue permitido.
       const quota = effectiveQuota(workspace, workspacePlan(workspace));
+      // Con tope real (`cerrado` o `ampliable`) no hay servicios sin límite, y
+      // la CPU y la RAM se miden contra el tope (el techo en `ampliable`).
+      const cap = consumoDeCuenta(workspace, workspacePlan(workspace)).cap;
+      if (cap) {
+        const falta = !(typeof newCfg.cpus === 'number' && newCfg.cpus > 0) ? 'CPU' : !(typeof newCfg.memoryMb === 'number' && newCfg.memoryMb > 0) ? 'RAM' : null;
+        if (falta) {
+          return reply.code(409).send({
+            code: 'limit_required',
+            error: `En esta cuenta todos los servicios llevan límite de ${falta}: no se puede dejar sin límite. Indica un valor.`,
+          });
+        }
+      }
       const alloc = workspaceAllocation(workspace.id);
       const oldRes = serviceReservation(found.service.type, oldCfg);
       const newRes = serviceReservation(found.service.type, newCfg);
       const dims = [
-        { field: 'cpu' as const, old: oldRes.cpuCores, neu: newRes.cpuCores, prospective: Math.round((alloc.cpuCores - oldRes.cpuCores + newRes.cpuCores) * 100) / 100, limit: quota.cpuCores, unit: 'núcleos', eps: 0.001 },
-        { field: 'memory' as const, old: oldRes.memoryMb, neu: newRes.memoryMb, prospective: alloc.memoryMb - oldRes.memoryMb + newRes.memoryMb, limit: quota.memoryMb, unit: 'MB', eps: 0 },
+        { field: 'cpu' as const, old: oldRes.cpuCores, neu: newRes.cpuCores, prospective: Math.round((alloc.cpuCores - oldRes.cpuCores + newRes.cpuCores) * 100) / 100, limit: cap?.cpuCores ?? quota.cpuCores, unit: 'núcleos', eps: 0.001 },
+        { field: 'memory' as const, old: oldRes.memoryMb, neu: newRes.memoryMb, prospective: alloc.memoryMb - oldRes.memoryMb + newRes.memoryMb, limit: cap?.memoryMb ?? quota.memoryMb, unit: 'MB', eps: 0 },
         { field: 'disk' as const, old: oldRes.diskMb, neu: newRes.diskMb, prospective: alloc.diskMb - oldRes.diskMb + newRes.diskMb, limit: quota.diskMb, unit: 'MB', eps: 0 },
       ];
       for (const dm of dims) {

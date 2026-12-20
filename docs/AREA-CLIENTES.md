@@ -169,7 +169,8 @@ Notas del resumen (`overview`):
   las cuotas y los servicios de un presupuesto aceptado esperan a ese pago
   (inicio «al cobrar»); el presupuesto completo lo lleva también.
 - `plan`: lo contratado aunque no haya nada publicado.
-  `{ name, quota: { cpuCores, memoryMb, diskMb, maxProjects, maxServices, maxMembers }, usage: { projects, services, members, cpuCores, memoryMb, diskMb } }`.
+  `{ name, consumption: { mode, cpuCeiling, memoryCeilingMb }, quota: { cpuCores, memoryMb, diskMb, maxProjects, maxServices, maxMembers }, usage: { projects, services, members, cpuCores, memoryMb, diskMb } }`.
+  `consumption.mode` es la condición contratada: `cerrado` (no consume más de la cuota y no se factura uso), `ampliable` (puede llegar al techo y lo consumido sobre la cuota se factura) o `sin_tope`; `cpuCeiling` y `memoryCeilingMb` son el tope real (`null` en `sin_tope`). `usage.cpuCores` y `usage.memoryMb` son lo reservado (la suma de límites de los servicios), no el uso del momento. Ver [CONSUMO-CUENTAS.md](CONSUMO-CUENTAS.md).
   `quota` es la cuota efectiva (el plan más las ampliaciones ya activadas) y
   `usage`, lo asignado hoy. `name` es `null` si la cuenta no tiene plan asignado.
 - `mail`: `{ enabled }`, si la cuenta tiene correo en Mailway.

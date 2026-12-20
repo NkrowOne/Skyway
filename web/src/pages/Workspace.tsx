@@ -42,6 +42,8 @@ import { ServidorCuenta } from '../components/cuenta/ServidorCuenta';
 const UsageBars = lazy(() => import('../components/BillingCharts').then((m) => ({ default: m.UsageBars })));
 import {
   BillingProfile,
+  ConsumoPrevia,
+  ConsumptionMode,
   Invoice,
   InvoicesResponse,
   Me,
@@ -105,6 +107,16 @@ const DIMS: {
   { key: 'maxMembers', alloc: 'members', label: 'Usuarios', icon: <Users2 size={14} />, fmt: (n) => String(n), step: 1, min: 1 },
 ];
 
+type ModoSel = 'heredar' | ConsumptionMode;
+const MODO_TXT: Record<ConsumptionMode, string> = { cerrado: 'Cerrado', ampliable: 'Ampliable', sin_tope: 'Sin tope' };
+const MODO_AYUDA: Record<ConsumptionMode, string> = {
+  cerrado: 'La cuenta no consume más de su cuota: la suma de los límites de sus servicios no la supera. No se factura uso.',
+  ampliable: 'Los servicios pueden pasar de la cuota hasta el techo. Lo consumido por encima de la cuota se factura.',
+  sin_tope: 'La cuota no limita el consumo: un servicio sin límite puede usar todos los recursos del servidor.',
+};
+/** Qué mide «núcleo·h», allí donde aparece. */
+const AYUDA_NUCLEO_H = 'Núcleo·h: 1 núcleo al 100 % durante 1 hora. Mide el uso para facturar; no es un límite.';
+
 /**
  * Id local de una línea de factura mientras se edita. Con la posición como
  * clave, borrar una línea del medio reutilizaba los campos de la siguiente y el
@@ -124,29 +136,88 @@ function ResumenTab({ detail, isAdmin, plans, onSaved }: { detail: Detail; isAdm
   }, [ws]);
   const [rows, setRows] = useState<Record<QuotaKey, Row>>(initial);
   const [planId, setPlanId] = useState<string>(ws.plan_id ?? '');
+  // Modo de consumo: «heredar» sigue el del plan; los techos solo cuentan en «ampliable».
+  const consumo = ws.consumption;
+  const modoInicial: ModoSel = consumo.inherited ? 'heredar' : consumo.mode;
+  const techoCpuInicial = consumo.cpuCeilingOwn != null ? String(consumo.cpuCeilingOwn) : '';
+  const techoMemInicial = consumo.memoryCeilingMbOwn != null ? String(consumo.memoryCeilingMbOwn) : '';
+  const [modo, setModo] = useState<ModoSel>(modoInicial);
+  const [techoCpu, setTechoCpu] = useState(techoCpuInicial);
+  const [techoMem, setTechoMem] = useState(techoMemInicial);
+  // Reparto propuesto, a la espera de que se confirme (o se descarte).
+  const [previa, setPrevia] = useState<ConsumoPrevia | null>(null);
   // Tras guardar llega la cuenta recargada: el formulario se alinea con ella.
   // Si no, `dirty` volvía a encenderse solo porque `initial` ya era lo nuevo.
   useEffect(() => {
     setRows(initial);
     setPlanId(ws.plan_id ?? '');
-  }, [initial, ws.plan_id]);
+    setModo(modoInicial);
+    setTechoCpu(techoCpuInicial);
+    setTechoMem(techoMemInicial);
+  }, [initial, ws.plan_id, modoInicial, techoCpuInicial, techoMemInicial]);
 
   const dirty =
     planId !== (ws.plan_id ?? '') ||
+    modo !== modoInicial ||
+    techoCpu !== techoCpuInicial ||
+    techoMem !== techoMemInicial ||
     DIMS.some((d) => rows[d.key].inherit !== initial[d.key].inherit || (!rows[d.key].inherit && rows[d.key].value !== initial[d.key].value));
 
+  const payload = (): Record<string, unknown> => {
+    const out: Record<string, unknown> = { planId: planId || null };
+    for (const d of DIMS) out[d.key] = rows[d.key].inherit ? null : rows[d.key].value;
+    out.consumptionMode = modo === 'heredar' ? null : modo;
+    out.cpuCeiling = techoCpu.trim() ? Number(techoCpu) : null;
+    out.memoryCeilingMb = techoMem.trim() ? Math.round(Number(techoMem)) : null;
+    return out;
+  };
+
   const save = useMutation({
-    mutationFn: () => {
-      const payload: Record<string, unknown> = { planId: planId || null };
-      for (const d of DIMS) payload[d.key] = rows[d.key].inherit ? null : rows[d.key].value;
-      return api.patch(`/workspaces/${ws.id}`, payload);
-    },
+    mutationFn: (forzar: boolean) => api.patch(`/workspaces/${ws.id}`, { ...payload(), ...(forzar ? { forzar: true } : {}) }),
     onSuccess: () => {
       toast('Cuota actualizada', 'ok');
+      setPrevia(null);
       onSaved();
     },
     onError: (err: Error) => toast(err.message, 'err'),
   });
+
+  // Antes de aplicar se pide el reparto: si pone límite a algún servicio, o no
+  // se puede aplicar tal cual, se enseña y se confirma. Si no cambia nada en
+  // los servicios, se guarda directamente.
+  const preparar = useMutation({
+    mutationFn: () => {
+      const { planId: plan, cpuCores, memoryMb, consumptionMode, cpuCeiling, memoryCeilingMb } = payload();
+      return api.post<ConsumoPrevia>(`/workspaces/${ws.id}/consumption/preview`, { planId: plan, cpuCores, memoryMb, consumptionMode, cpuCeiling, memoryCeilingMb });
+    },
+    onSuccess: (p) => {
+      if (p.error || p.requiereForzar || p.reparto?.cambios) setPrevia(p);
+      else save.mutate(false);
+    },
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
+
+  const descartar = () => {
+    setRows(initial);
+    setPlanId(ws.plan_id ?? '');
+    setModo(modoInicial);
+    setTechoCpu(techoCpuInicial);
+    setTechoMem(techoMemInicial);
+  };
+
+  // Uso real de este momento (otra cosa que lo reservado): se refresca solo.
+  const ahora = useQuery({
+    queryKey: ['workspace', ws.id, 'usage-now'],
+    queryFn: () => api.get<{ available: boolean; cpuCores: number; memoryMb: number; running: number }>(`/workspaces/${ws.id}/usage/now`),
+    refetchInterval: 30_000,
+  });
+  const cap = consumo.cap;
+  const usoAhora = (key: QuotaKey): string | null => {
+    if (!ahora.data?.available) return null;
+    if (key === 'cpuCores') return `${round2(ahora.data.cpuCores)} núcl.`;
+    if (key === 'memoryMb') return fmtMb(ahora.data.memoryMb);
+    return null;
+  };
 
   const setRow = (key: QuotaKey, patch: Partial<Row>) => setRows((r) => ({ ...r, [key]: { ...r[key], ...patch } }));
 
@@ -170,7 +241,8 @@ function ResumenTab({ detail, isAdmin, plans, onSaved }: { detail: Detail; isAdm
           )}
         </div>
         <p className="mb-4 text-xs text-subtle">
-          {isAdmin ? 'Suma de todos los proyectos de la cuenta; los servicios en ejecución aplican el cambio al volver a desplegar.' : 'Suma de todos los proyectos de la cuenta; la define tu proveedor.'}
+          {isAdmin ? 'Suma de todos los proyectos de la cuenta; los servicios en ejecución aplican el cambio al volver a desplegar.' : 'Suma de todos los proyectos de la cuenta; la define tu proveedor.'}{' '}
+          En CPU y memoria, «reservado» es la suma de los límites de los servicios; «uso ahora» es lo que consumen en este momento.
         </p>
 
         <div className="grid gap-x-8 gap-y-5 sm:grid-cols-2">
@@ -181,9 +253,32 @@ function ResumenTab({ detail, isAdmin, plans, onSaved }: { detail: Detail; isAdm
             // valor efectivo actual, no el buffer local (que solo importa al fijar override).
             const effectiveNow = (ws.quota as any)[d.key] as number;
             const ceiling = row.inherit ? effectiveNow : row.value;
+            // CPU y RAM: lo de la izquierda es lo RESERVADO (suma de límites de
+            // los servicios), no lo que se está usando; el uso real va debajo.
+            const esComputo = d.key === 'cpuCores' || d.key === 'memoryMb';
+            const uso = usoAhora(d.key);
+            const techo = cap ? (d.key === 'cpuCores' ? cap.cpuCores : d.key === 'memoryMb' ? cap.memoryMb : null) : null;
+            const notas = esComputo
+              ? [
+                  uso != null ? `Uso ahora: ${uso}` : null,
+                  techo != null && techo > ceiling + 1e-9 ? `Cuota: ${d.fmt(ceiling)} · techo ampliable: ${d.fmt(techo)}` : null,
+                ].filter(Boolean).join(' · ')
+              : '';
+            // En «ampliable» la barra se mide contra el techo: reservar por
+            // encima de la cuota está permitido y no es un exceso de asignación.
+            const tope = techo != null && techo > ceiling ? techo : ceiling;
             return (
               <div key={d.key}>
-                <QuotaMeter label={d.label} icon={d.icon} used={used} ceiling={ceiling} format={d.fmt} inheriting={row.inherit} />
+                <QuotaMeter
+                  label={d.label}
+                  icon={d.icon}
+                  used={used}
+                  ceiling={tope}
+                  format={d.fmt}
+                  inheriting={row.inherit}
+                  usedLabel={esComputo ? 'reservado' : undefined}
+                  hint={notas || undefined}
+                />
                 {isAdmin && (
                   <div className="mt-2 flex items-center gap-2">
                     <div className="flex items-center overflow-hidden rounded-lg border border-line">
@@ -229,11 +324,50 @@ function ResumenTab({ detail, isAdmin, plans, onSaved }: { detail: Detail; isAdm
           })}
         </div>
 
-        {(ws.allocation.unlimited.cpu > 0 || ws.allocation.unlimited.memory > 0) && (
+        {/* Solo en «sin tope»: con tope real no hay servicios sin límite. */}
+        {consumo.mode === 'sin_tope' && (ws.allocation.unlimited.cpu > 0 || ws.allocation.unlimited.memory > 0) && (
           <p className="mt-4 rounded-lg border border-warn/25 bg-warn/[.08] px-3 py-2 text-xs text-warn">
-            Hay servicios sin límite de recursos: no reservan cuota, pero pueden crecer sin límite. Asígnales CPU/RAM en sus ajustes para acotarlos.
+            Hay servicios sin límite de recursos: no reservan cuota, pero pueden crecer sin límite. Asígnales CPU/RAM en sus ajustes para acotarlos{isAdmin ? ', o pasa la cuenta a consumo cerrado' : ''}.
           </p>
         )}
+
+        <div className="mt-5 border-t border-line pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+            <h3 className="text-sm font-semibold">Modo de consumo</h3>
+            {isAdmin ? (
+              <select className="input h-8 w-auto py-0 text-sm" value={modo} onChange={(e) => setModo(e.target.value as ModoSel)} aria-label="Modo de consumo">
+                <option value="heredar">Heredar del plan</option>
+                <option value="cerrado">Cerrado</option>
+                <option value="ampliable">Ampliable</option>
+                <option value="sin_tope">Sin tope</option>
+              </select>
+            ) : (
+              <Chip tone={consumo.mode === 'sin_tope' ? 'warn' : 'neutral'}>{MODO_TXT[consumo.mode]}</Chip>
+            )}
+          </div>
+          <p className="mt-1 text-xs text-subtle">
+            {MODO_AYUDA[modo === 'heredar' ? (modoInicial === 'heredar' ? consumo.mode : 'cerrado') : modo]}
+            {isAdmin && modo === 'heredar' && ' El modo lo marca el plan de la cuenta.'}
+          </p>
+          {isAdmin && modo === 'ampliable' && (
+            <div className="mt-3 grid max-w-md grid-cols-2 gap-3">
+              <Field label="Techo de CPU (núcleos)" hint="Vacío: el del plan o la cuota">
+                <input className="input tnum" type="number" inputMode="decimal" min={0.1} step="0.5" value={techoCpu} onChange={(e) => setTechoCpu(e.target.value)} />
+              </Field>
+              <Field label="Techo de RAM (MB)" hint="Vacío: el del plan o la cuota">
+                <input className="input tnum" type="number" inputMode="numeric" min={128} step={256} value={techoMem} onChange={(e) => setTechoMem(e.target.value)} />
+              </Field>
+            </div>
+          )}
+          {consumo.mode === 'ampliable' && (
+            <p className="mt-2 text-xs text-subtle">
+              Exceso que se factura: {consumo.overage.cpu ? 'CPU' : null}
+              {consumo.overage.cpu && consumo.overage.memory ? ' y ' : null}
+              {consumo.overage.memory ? 'RAM' : null}
+              {!consumo.overage.cpu && !consumo.overage.memory ? 'ninguno (sin un producto que lo cobre, la cuenta no pasa de su cuota)' : null}.
+            </p>
+          )}
+        </div>
       </section>
 
       <section className="card p-5">
@@ -260,8 +394,65 @@ function ResumenTab({ detail, isAdmin, plans, onSaved }: { detail: Detail; isAdm
       {/* Fuera de la tarjeta: dentro de ella el `sticky` se pegaba al borde de la
           caja y no al de la ventana, y la barra se perdía al bajar. */}
       {isAdmin && (
-        <EditorBar dirty={dirty} saving={save.isPending} onSave={() => save.mutate()} onDiscard={() => { setRows(initial); setPlanId(ws.plan_id ?? ''); }} saveLabel="Aplicar cuota" />
+        <EditorBar dirty={dirty} saving={save.isPending || preparar.isPending} onSave={() => preparar.mutate()} onDiscard={descartar} saveLabel="Aplicar cuota" />
       )}
+      {/* Reparto propuesto: qué límite recibe cada servicio, antes de confirmar. */}
+      <ConfirmModal
+        open={!!previa}
+        onClose={() => setPrevia(null)}
+        onConfirm={() => (previa?.error ? setPrevia(null) : save.mutate(!!previa?.requiereForzar))}
+        title="Límites de los servicios"
+        message={
+          previa?.error
+            ? 'El cambio no se puede aplicar así.'
+            : 'Con el tope activo, todos los servicios llevan límite de CPU y de RAM. Los que no lo tienen reciben este; después se puede cambiar en los ajustes de cada servicio.'
+        }
+        confirmLabel={previa?.error ? 'Entendido' : previa?.requiereForzar ? 'Aplicar de todos modos' : 'Aplicar'}
+        confirmVariant={previa?.requiereForzar && !previa.error ? 'danger' : 'primary'}
+        loading={save.isPending}
+      >
+        {previa?.error && <p className="mt-3 rounded-lg border border-err/25 bg-err/[.08] px-3 py-2 text-xs text-err">{previa.error}</p>}
+        {previa?.reparto && previa.reparto.lineas.length > 0 && (
+          <div className="mt-3 max-h-72 overflow-auto rounded-lg border border-line">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-surface2 text-subtle">
+                <tr>
+                  <th className="px-3 py-2 font-medium">Servicio</th>
+                  <th className="px-3 py-2 text-right font-medium">CPU</th>
+                  <th className="px-3 py-2 text-right font-medium">RAM</th>
+                  <th className="px-3 py-2 text-right font-medium">Usa ahora</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {previa.reparto.lineas.map((l) => (
+                  <tr key={l.serviceId} className={l.riesgoRam ? 'bg-err/[.06]' : undefined}>
+                    <td className="px-3 py-2">
+                      <span className="font-medium text-txt">{l.name}</span>
+                      {l.replicas > 1 && <span className="text-subtle"> × {l.replicas}</span>}
+                      {l.aviso && <p className="mt-0.5 text-err">{l.aviso}</p>}
+                    </td>
+                    <td className="tnum px-3 py-2 text-right">
+                      {l.cpus > 0 ? `${round2(l.cpus)} núcl.` : '—'}
+                      {l.cpuAsignada && <span className="text-subtle"> nuevo</span>}
+                    </td>
+                    <td className="tnum px-3 py-2 text-right">
+                      {l.memoryMb > 0 ? fmtMb(l.memoryMb) : '—'}
+                      {l.memoriaAsignada && <span className="text-subtle"> nuevo</span>}
+                    </td>
+                    <td className="tnum px-3 py-2 text-right text-subtle">{l.usoMemoriaMb != null ? fmtMb(l.usoMemoriaMb) : 'sin dato'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {previa?.reparto && !previa.error && (
+          <p className="mt-2 text-xs text-subtle">
+            Suma: {round2(previa.reparto.total.cpuCores)} de {round2(previa.reparto.cap.cpuCores)} núcleos y {fmtMb(previa.reparto.total.memoryMb)} de {fmtMb(previa.reparto.cap.memoryMb)}.
+            {previa.requiereForzar && ' Los servicios marcados pueden caerse por falta de memoria al aplicar el límite.'}
+          </p>
+        )}
+      </ConfirmModal>
     </div>
   );
 }
@@ -702,10 +893,11 @@ function UsoTab({ detail }: { detail: Detail }) {
         </div>
       ) : (
         <>
+          <p className="text-xs text-subtle">{AYUDA_NUCLEO_H} GB·h es lo mismo para la memoria: 1 GB ocupado durante 1 hora.</p>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Insight label="CPU acumulada" value={String(round1(cpuTotal))} unit="núcleo·h" trend={cpuTrend} />
             <Insight label="Memoria acumulada" value={String(round1(ramTotal))} unit="GB·h" trend={ramTrend} />
-            <Insight label="Utilización de CPU" value={`${util}%`} hint={`de la reservada (${ws.quota.cpuCores} núcleos)`} />
+            <Insight label="Utilización de CPU" value={`${util}%`} hint={`de la cuota (${ws.quota.cpuCores} núcleos)`} />
             <Insight label="Estimación mensual" value={String(monthlyCpu)} unit="núcleo·h/mes" hint="Al ritmo de consumo actual" />
           </div>
 
@@ -874,7 +1066,8 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
         </section>
       )}
       <section className="card p-5">
-        <h2 className="mb-3 text-base font-semibold">Uso de los últimos 30 días</h2>
+        <h2 className="text-base font-semibold">Uso de los últimos 30 días</h2>
+        <p className="mb-3 mt-1 text-xs text-subtle">{AYUDA_NUCLEO_H}</p>
         {usage.isLoading ? (
           <Skeleton className="h-16 w-full" />
         ) : (

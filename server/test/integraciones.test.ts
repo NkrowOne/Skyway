@@ -190,14 +190,14 @@ beforeAll(async () => {
   expect((await call('POST', '/api/mailway/test', admin(), {})).status).toBe(200);
 
   const modules = JSON.stringify(['mail', 'domains', 'databases']);
-  const wsA = createWorkspaceRow('Tienda', { modules_override: modules, max_services: 100 });
+  const wsA = createWorkspaceRow('Tienda', { cpu_cores: 64, memory_mb: 131072, modules_override: modules, max_services: 100 });
   projA = createProject('Tienda', 'tienda', null, wsA.id);
   ownerA = bearerFor(createUser('owner@example.com', hashPassword('contraseña1'), 'owner', wsA.id));
   const member = createUser('member@example.com', hashPassword('contraseña1'), 'member', wsA.id);
   setUserProjects(member.id, [projA.id]);
   memberA = bearerFor(member);
 
-  const wsB = createWorkspaceRow('Otro', { modules_override: modules });
+  const wsB = createWorkspaceRow('Otro', { cpu_cores: 64, memory_mb: 131072, modules_override: modules });
   projB = createProject('Otro', 'otro', null, wsB.id);
   ownerB = bearerFor(createUser('ownerb@example.com', hashPassword('contraseña1'), 'owner', wsB.id));
   // Una base de OTRO proyecto: el plan de A no puede reutilizarla jamás.
@@ -678,7 +678,7 @@ describe('plan de integraciones', () => {
   });
 
   it('con la propiedad del dominio pendiente, el correo queda pendiente con su motivo', async () => {
-    const ws = createWorkspaceRow('Pendiente', { modules_override: JSON.stringify(['mail', 'databases']) });
+    const ws = createWorkspaceRow('Pendiente', { cpu_cores: 64, memory_mb: 131072, modules_override: JSON.stringify(['mail', 'databases']) });
     const proj = createProject('Pendiente', 'pendiente', null, ws.id);
     const owner = bearerFor(createUser('owner-p@example.com', hashPassword('contraseña1'), 'owner', ws.id));
     expect((await call('POST', `/api/projects/${proj.id}/mail/link`, owner, { mode: 'create' })).status).toBe(201);
@@ -697,7 +697,7 @@ describe('plan de integraciones', () => {
   });
 
   it('sin el módulo «Correo» el correo se bloquea, y sin «Bases de datos» la base', async () => {
-    const ws = createWorkspaceRow('Sin módulos', { modules_override: JSON.stringify(['domains']) });
+    const ws = createWorkspaceRow('Sin módulos', { cpu_cores: 64, memory_mb: 131072, modules_override: JSON.stringify(['domains']) });
     const proj = createProject('Sin módulos', 'sin-modulos', null, ws.id);
     const owner = bearerFor(createUser('owner-s@example.com', hashPassword('contraseña1'), 'owner', ws.id));
     const svc = webService(proj, 'Web', { 'skyway.json': MANIFIESTO });

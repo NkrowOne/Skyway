@@ -70,6 +70,8 @@ import { gestionRoutes } from './routes/gestion';
 // Páginas de error de las webs alojadas: las pide Traefik cuando una web no carga.
 import { paginaErrorRoutes } from './routes/paginaerror';
 import { superaTopeElementos } from './topecuerpo';
+// Registra las guardas del tope de la cuenta en `db.ts` (alta y edición de servicios).
+import './tope';
 import { revisarProxyNoReconocido } from './proxyconfianza';
 import { fireAlert } from './alerts';
 

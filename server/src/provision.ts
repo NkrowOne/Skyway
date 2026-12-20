@@ -22,6 +22,7 @@ import { brandName, canSendMail, notifyAdmin, portalPublicUrl, sendBrandMail } f
 import { getBillingProfile } from './company';
 import {
   getPlan,
+  getProduct,
   getWorkspace,
   listWorkspaceUsers,
   negocioAll,
@@ -35,7 +36,9 @@ import {
 import { MailwayError, ensureClient, mailwayConfigured, workspaceExternalRef } from './mailway';
 import { workspaceClientName } from './mailwaycuentas';
 import { setClientPlan } from './mailwayplanes';
-import { EffectiveQuota, effectiveQuota, workspacePlan } from './quota';
+import { EffectiveQuota, effectiveQuota, productosDeExceso, workspacePlan } from './quota';
+import { planNoCabe, suscribirExcesoDelPlan } from './tope';
+import { PlanRow } from './types';
 import { MILLARES_SIEMPRE, id as newId, safeParse } from './util';
 
 // ---------------------------------------------------------------------------
@@ -139,6 +142,38 @@ const RESOURCE_TEXT: Record<ResourceKey, (n: number) => string> = {
   members: (n) => `+${fmtNum(n)} ${n === 1 ? 'usuario' : 'usuarios'}`,
 };
 
+/** Precio de un producto por uso, para la condición del plan («0,05 € por núcleo·h»). */
+function precioDeExceso(productId: string): string | null {
+  const prod = getProduct(productId);
+  if (!prod || prod.archived) return null;
+  const queMide = prod.meter === 'cpu_core_hour_overage' ? 'CPU' : prod.meter === 'mem_gb_hour_overage' ? 'RAM' : null;
+  if (!queMide) return null;
+  const moneda = new Intl.NumberFormat('es-ES', { style: 'currency', currency: prod.currency || 'EUR', maximumFractionDigits: 4, ...MILLARES_SIEMPRE }).format(prod.price_cents / 100);
+  // Por tramos no hay un precio único que citar: se remite a la tarifa.
+  if (prod.billing_model === 'tiered') return `${queMide}: según la tarifa por tramos de «${prod.name}»`;
+  const unidad = prod.unit || (queMide === 'CPU' ? 'núcleo·h' : 'GB·h');
+  return `${queMide}: ${moneda} por ${prod.unit_size > 1 ? `${fmtNum(prod.unit_size)} ` : ''}${unidad}`;
+}
+
+/**
+ * Condición de consumo de un plan de alojamiento, en claro y para el cliente:
+ * cerrado (no consume más de lo contratado) o ampliable (el uso por encima se
+ * factura, con el precio del catálogo). Va en la línea del presupuesto.
+ */
+export function condicionDelPlan(plan: PlanRow): string {
+  const cuota = `${fmtNum(plan.cpu_cores)} ${plan.cpu_cores === 1 ? 'núcleo' : 'núcleos'} de CPU y ${fmtNum(plan.memory_mb)} MB de RAM`;
+  if (plan.consumption_mode !== 'ampliable') {
+    return `Consumo cerrado: el servicio no consume más de lo contratado (${cuota}) y no se factura uso.`;
+  }
+  const techoCpu = plan.cpu_ceiling ?? plan.cpu_cores;
+  const techoMem = plan.memory_ceiling_mb ?? plan.memory_mb;
+  const precios = productosDeExceso(plan).map(precioDeExceso).filter((x): x is string => !!x);
+  if (precios.length === 0 || (techoCpu <= plan.cpu_cores && techoMem <= plan.memory_mb)) {
+    return `Consumo cerrado: el servicio no consume más de lo contratado (${cuota}) y no se factura uso.`;
+  }
+  return `Consumo ampliable: incluye ${cuota}; puede llegar a ${fmtNum(techoCpu)} ${techoCpu === 1 ? 'núcleo' : 'núcleos'} y ${fmtNum(techoMem)} MB, y el uso por encima de lo incluido se factura (${precios.join('; ')}; impuestos no incluidos).`;
+}
+
 const KIND_LABEL: Record<ProvisionKind, string> = {
   none: 'Sin activación',
   hosting_plan: 'Plan de alojamiento',
@@ -155,7 +190,7 @@ export function describeProvision(p: Provision, qty: number): { label: string; d
       return { label, detail: '' };
     case 'hosting_plan': {
       const plan = getPlan(p.planId);
-      return { label, detail: plan ? `Asigna el plan «${plan.name}» a la cuenta.` : 'Asigna un plan que ya no existe.' };
+      return { label, detail: plan ? `Asigna el plan «${plan.name}» a la cuenta. ${condicionDelPlan(plan)}` : 'Asigna un plan que ya no existe.' };
     }
     case 'resources': {
       const r = scaledResources(p, qty);
@@ -321,9 +356,18 @@ function applyLocal(job: ProvisionJobRow, pl: JobPayload): LocalOutcome {
     const plan = getPlan(p.planId);
     if (!plan) throw new ProvisionFailure('El plan de alojamiento ya no existe.', false);
     if (ws.plan_id === plan.id) return { result: { planId: plan.id, planName: plan.name, changed: false }, summary: `la cuenta ya tenía el plan «${plan.name}»` };
+    // Cuenta con tope real: sus límites tienen que caber en el plan nuevo. Si
+    // no caben, el trabajo falla con el motivo y se reintenta al corregirlo.
+    const noCabe = planNoCabe(ws, plan);
+    if (noCabe) throw new ProvisionFailure(`El plan «${plan.name}» no se ha asignado: ${noCabe}`, false);
     updateWorkspace(ws.id, { plan_id: plan.id, plan_since: ahora });
     recordPlanChange(ws.id, plan.id, ahora);
-    return { result: { planId: plan.id, planName: plan.name, previousPlanId: ws.plan_id, changed: true }, summary: `plan «${plan.name}»` };
+    // Un plan `ampliable` trae los productos que cobran su exceso: la cuenta queda suscrita.
+    const exceso = suscribirExcesoDelPlan(getWorkspace(ws.id)!, plan, ahora);
+    return {
+      result: { planId: plan.id, planName: plan.name, previousPlanId: ws.plan_id, changed: true, overageSubscriptions: exceso.map((s) => s.id) },
+      summary: `plan «${plan.name}»${exceso.length ? ` (con ${exceso.length === 1 ? 'el producto' : 'los productos'} que cobra${exceso.length === 1 ? '' : 'n'} el exceso)` : ''}`,
+    };
   }
   if (p.kind === 'resources') {
     const antes = effectiveQuota(ws, workspacePlan(ws));

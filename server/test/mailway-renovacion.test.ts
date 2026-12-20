@@ -192,7 +192,7 @@ beforeAll(async () => {
   expect((await call('PUT', '/api/mailway/config', admin(), { baseUrl: MW_BASE, token: MW_TOKEN })).status).toBe(200);
   expect((await call('POST', '/api/mailway/test', admin(), {})).status).toBe(200);
 
-  const ws = createWorkspaceRow('Tienda S.L.', { modules_override: JSON.stringify(['mail', 'domains']) });
+  const ws = createWorkspaceRow('Tienda S.L.', { cpu_cores: 64, memory_mb: 131072, modules_override: JSON.stringify(['mail', 'domains']) });
   tienda = createProject('Tienda', 'tienda', null, ws.id);
   blog = createProject('Blog', 'blog', null, ws.id);
   ownerHeaders = bearerFor(createUser('owner@example.com', hashPassword('contraseña1'), 'owner', ws.id));
@@ -205,7 +205,7 @@ beforeAll(async () => {
   expect(r.status, r.raw).toBe(201);
   expect(getMailwayLink(blog.id)?.client_id).toBe(getMailwayLink(tienda.id)?.client_id);
 
-  const ws2 = createWorkspaceRow('Otra S.L.', { modules_override: JSON.stringify(['mail', 'domains']) });
+  const ws2 = createWorkspaceRow('Otra S.L.', { cpu_cores: 64, memory_mb: 131072, modules_override: JSON.stringify(['mail', 'domains']) });
   otra = createProject('Otra', 'otra', null, ws2.id);
   buzonOtra = await activarCorreo(otra, 'otra.example', 'info');
 });

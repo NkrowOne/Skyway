@@ -28,7 +28,8 @@ server/src/
   apitokens.ts          emisión de tokens de API `sky_…` (`emitirTokenApi`): la comparten Mi perfil y `tools/token.ts`
   audit.ts              registro de auditoría (actor, acción, IP)
   modules.ts            catálogo de módulos (capacidades que un plan/workspace activa)
-  quota.ts              cuota efectiva, asignación agregada de recursos y módulos por workspace
+  quota.ts              cuota efectiva, asignación agregada de recursos y módulos por workspace; modo de consumo y tope
+  tope.ts               la cuota como tope real: reparto de límites, guardas de alta y edición de servicios (docs/CONSUMO-CUENTAS.md)
   company.ts            perfil fiscal de la empresa emisora + claves de Stripe (en settings)
   stripe.ts             cliente mínimo de Stripe (Checkout Session + verificación de firma de webhook)
   mailway.ts            cliente de la API de integraciones de Mailway (correo): configuración en settings,
@@ -1055,8 +1056,8 @@ nunca aplica cambios, y se guarda en el despliegue para no pagarla dos veces.
 | --- | --- |
 | `users` | `id`, `email` (único), `password_hash` (scrypt `s2:salt:hash`), `role` (`admin`/`owner`/`member`), `workspace_id` (owner/member), `session_epoch` |
 | `user_projects` | `(user_id, project_id)` — proyectos asignados a un miembro |
-| `plans` | `id`, `name`, `slug`, `price_cents`, `currency`, `interval`, cuotas incluidas (`cpu_cores`, `memory_mb`, `disk_mb`, `max_projects`, `max_services`, `max_members`), `modules` (JSON), `is_default`, `archived`, `discount_pct` (descuento comercial % de las cuentas del plan) |
-| `workspaces` | `id`, `name`, `slug`, `plan_id`, overrides de cuota (mismos campos, null = hereda del plan), `modules_override` (concesión del admin), `owner_disabled_modules` (acotado del propietario), `status` (`active`/`suspended`), `billing_email`, `billing_tax_id` (NIF/CIF del cliente), `billing_address` (domicilio fiscal del cliente), `billing_country` (ISO 3166-1 alfa-2, `ES` por defecto), `billing_day`, `discount_pct` (descuento % de la cuenta; null = hereda del plan), `plan_since` (contratación del plan vigente: ancla del aniversario de las cuotas anuales), `last_billed_period_end` (ancla de facturación: fin de lo último facturado), `notes`, y estado de morosidad (`ai_suspended`, `dunning_stage` 0→3, `dunning_since`, `last_dunning_action_at`, `dunning_exempt`) y `server_id` (servidor donde vive la cuenta; null = «Este servidor», §6.8) |
+| `plans` | `id`, `name`, `slug`, `price_cents`, `currency`, `interval`, cuotas incluidas (`cpu_cores`, `memory_mb`, `disk_mb`, `max_projects`, `max_services`, `max_members`), `modules` (JSON), `is_default`, `archived`, `discount_pct` (descuento comercial % de las cuentas del plan), y el consumo de sus cuentas: `consumption_mode` (`cerrado`/`ampliable`), `cpu_ceiling`, `memory_ceiling_mb` (techos en `ampliable`; null = la cuota) y `overage_products` (JSON: productos del catálogo que cobran el exceso) |
+| `workspaces` | `id`, `name`, `slug`, `plan_id`, overrides de cuota (mismos campos, null = hereda del plan), `modules_override` (concesión del admin), `owner_disabled_modules` (acotado del propietario), `status` (`active`/`suspended`), `billing_email`, `billing_tax_id` (NIF/CIF del cliente), `billing_address` (domicilio fiscal del cliente), `billing_country` (ISO 3166-1 alfa-2, `ES` por defecto), `billing_day`, `discount_pct` (descuento % de la cuenta; null = hereda del plan), `plan_since` (contratación del plan vigente: ancla del aniversario de las cuotas anuales), `last_billed_period_end` (ancla de facturación: fin de lo último facturado), `notes`, y estado de morosidad (`ai_suspended`, `dunning_stage` 0→3, `dunning_since`, `last_dunning_action_at`, `dunning_exempt`) y `server_id` (servidor donde vive la cuenta; null = «Este servidor», §6.8), y el modo de consumo propio: `consumption_mode` (`cerrado`/`ampliable`/`sin_tope`; null = hereda del plan; las cuentas anteriores a 0.46.0 quedan en `sin_tope`), `cpu_ceiling`, `memory_ceiling_mb` |
 | `workspace_plan_periods` | historial de plan **por tramos**: `id`, `workspace_id`, `plan_id` (null = sin plan en ese intervalo), `from_ms`, `to_ms` (null = tramo vigente), y una copia congelada de la tarifa (`plan_name`, `price_cents`, `currency`, `interval`) que solo se usa si el plan se borró del catálogo. Se abre en el alta y se parte en cada cambio de plan, en la misma transacción que `workspaces.plan_id`: el ciclo factura **cada tramo a su precio**, prorrateado por los días servidos |
 | `workspace_invoices` | `id`, `workspace_id`, `series_id` (FK `invoice_series`), `number` (nº correlativo por serie/ejercicio, p. ej. `FRA-2026-0001`), `invoice_type` (`normal`/`simplificada`/`rectificativa`), `rectifies_invoice_id`+`rectify_reason` (si rectificativa), `period_start/end`, `operation_date` (fecha de operación si difiere de la expedición), `status` (`draft`/`issued`/`paid`/`void`), `currency`, `subtotal_cents` (base imponible), `tax_cents`, `tax_rate` (tipo por defecto), `tax_breakdown` (JSON: bases y cuotas **por tipo de IVA**), `vat_regime` (general/exento/inversión SP…), `legal_mentions`, `irpf_rate`+`irpf_cents` (retención), `total_cents`, `lines` (JSON, con `taxRate` por línea), `plan_name`, `issuer_snapshot` (datos fiscales del emisor congelados al emitir), `client_name`+`client_tax_id`+`client_address` (destinatario congelado al emitir), `payment_method` (`bank_transfer`/`stripe`/`card`/`cash`/`other`), `stripe_session_id`, `stripe_url`, `issued_at`, `paid_at`, `locked` (1 = emitida, inmutable), `notes` |
 | `invoice_series` | `id`, `code`, `year` (ejercicio; reinicio anual), `prefix`, `padding`, `next_seq` (incremento atómico al emitir), `kind` (`ordinaria`/`rectificativa`/`simplificada`), `UNIQUE(code, year)`. Sustituye al contador global; las rectificativas usan serie propia |
@@ -1088,7 +1089,8 @@ nunca aplica cambios, y se guarda en el despliegue para no pagarla dos veces.
 | `audit_log` | `ts`, `actor`, `action`, `target_*`, `detail`, `ip` y `workspace_id` (la cuenta a la que pertenece la acción; la rellena `insertAudit` por el destino o por quien actúa y, para lo anterior, una migración única; índice `(workspace_id, ts)`; alimenta la actividad de la cuenta, §6.7) |
 | `alerts` | `severity`, `type`, `title`, `message`, `explanation`, `dedupe_key`, `resolved_at`, `read_at`, `rollback_to` (despliegue correcto al que volvía una vuelta atrás fallida o interrumpida) |
 | `uptime_hourly` | `(service_id, hour)` → `up`, `total` — histórico de disponibilidad |
-| `service_metrics_hourly` | `(service_id, hour)` → sumas y máximos de CPU/RAM, bytes de red del periodo (delta) y foto de disco — histórico de consumo (~90 d) |
+| `service_metrics_hourly` | `(service_id, hour)` → sumas y máximos de CPU/RAM, bytes de red del periodo (delta) y foto de disco — histórico de consumo (~90 d). `cpu_ns` y `mem_byte_s`: consumo real del cubo (nanosegundos de CPU y bytes × segundos de RAM); null en los cubos anteriores a 0.46.0, que se leen con la fórmula antigua |
+| `workspace_quota_hourly` | `(workspace_id, hour)` → `mode`, `cpu_cores`, `memory_mb`: la cuota vigente de la cuenta en cada hora (la anota el monitor), contra la que se calcula el exceso de una cuenta `ampliable` |
 | `host_metrics_hourly` | `hour` → carga, RAM y disco del host (sumas, máximos y última foto) — histórico de consumo del servidor (~90 d) |
 | `github_connectors` | `id`, `project_id`, `name`, `token` (en claro: se necesita para clonar; jamás sale por la API), `gh_login`, `token_type`, `created_by`, `last_used_at` — cae en cascada con el proyecto |
 | `mailway_links` | correo del proyecto: `project_id` (PK, cae en cascada con el proyecto), `client_id` (cliente de Mailway; índice normal, no único: lo **comparten los proyectos de una misma cuenta**, nunca proyectos de cuentas distintas), `client_name` (copia del nombre en Mailway), `created_by`, `created_at`, `legacy_credentials` (1 = vínculo anterior a compartir clientes: las credenciales de envío con el nombre de antes que haya en su cliente son de este proyecto). En Mailway el cliente lleva la referencia externa de la cuenta, `skyway:workspace:<workspaceId>`, o, en un proyecto sin cuenta (y en el cliente propio que conserve un proyecto de una cuenta), `skyway:project:<projectId>`; es la fuente de verdad. Si falta la fila de un proyecto con cliente propio, `GET /api/projects/:id/mail` la recupera; con la referencia de la cuenta no (la comparten todos sus proyectos): al activar el correo se vincula de nuevo al mismo cliente. No guarda credenciales. La migración `mailway_links_shared_v1` retiró el índice único anterior |
@@ -1269,7 +1271,16 @@ huérfanos).
   operaciones nuevas. El admin la amplía/recorta en vivo; el propietario solo
   **acota** (desactiva) los módulos concedidos, nunca los amplía. La comprobación
   de cuota es atómica (lectura+escritura síncrona, sin `await` intermedio) y
-  cubre todas las dimensiones. Las gates de módulo se aplican de verdad a
+  cubre todas las dimensiones.
+- **La cuota como tope real** (`tope.ts`, [CONSUMO-CUENTAS.md](CONSUMO-CUENTAS.md)):
+  cada cuenta tiene un modo de consumo, propio o heredado del plan. En `cerrado`
+  y en `ampliable` todo servicio lleva límite de CPU y de RAM y la suma de
+  límites × réplicas no pasa del tope (la cuota en `cerrado`; el techo en
+  `ampliable`, donde lo consumido sobre la cuota se factura). Las guardas viven
+  en `createService` y `updateService`, así que ningún camino que cree o cambie
+  un servicio se las salta. `sin_tope` es el comportamiento anterior (la cuota
+  solo suma lo que cada servicio declara) y es donde quedan las cuentas que ya
+  existían: al actualizar no se frena a nadie. Las gates de módulo se aplican de verdad a
   propietarios y miembros (el admin las traspasa): bases de datos, consola de
   datos, archivos, backups, terminal, réplicas, dominios y conectores de GitHub.
 - **Token de Cloudflare del operador**: lo guarda el administrador (Ajustes →
@@ -3066,7 +3077,7 @@ servicio. Ver también [PRESUPUESTOS.md](PRESUPUESTOS.md).
   | `kind` | Campos | Efecto al activarse |
   | --- | --- | --- |
   | `none` | — | Nada (el valor por defecto). |
-  | `hosting_plan` | `planId` (un plan que exista y no esté archivado) | Asigna el plan a la cuenta y lo anota en su historial. Si ya lo tenía, no cambia nada. |
+  | `hosting_plan` | `planId` (un plan que exista y no esté archivado) | Asigna el plan a la cuenta y lo anota en su historial. Si ya lo tenía, no cambia nada. Si el plan es `ampliable`, suscribe la cuenta a los productos que cobran su exceso. En una cuenta con tope, si sus límites no caben en el plan nuevo el trabajo falla con el motivo. La línea del presupuesto lleva la condición de consumo del plan (`condition`). |
   | `resources` | al menos uno de `cpuCores` (hasta 512, 2 decimales), `memoryMb`, `diskMb`, `projects`, `services`, `members` | Suma `cantidad × valor` a la cuota efectiva de la cuenta (guarda el resultado como ajuste de la cuenta). |
   | `mail` | `mailPlanId?` (plan de Mailway) | Crea el cliente de correo de la cuenta en Mailway (idempotente por su referencia externa) y, si ya existía con otro plan, se lo cambia. |
   | `ai` | `budgetCentsMonth?` (0 a 10 000 000, o null) | Activa la IA de la cuenta y suma `cantidad × presupuesto` a su tope mensual. |
@@ -3537,13 +3548,15 @@ Niveles: **manage** = admin o propietario del workspace del recurso; **admin** =
 | Método | Ruta | Nivel | Descripción |
 | --- | --- | --- | --- |
 | GET | `/modules` | auth | catálogo de módulos (capacidades) para las etiquetas de la UI |
-| GET | `/workspaces` | auth | admin: todas; propietario: la suya; miembro: ninguna. Incluye cuota, asignación y módulos. Para el administrador, además, lo interno: notas, `tags` (etiquetas con las que clasifica a sus clientes), `ai_enabled`, exención de morosidad y servidor |
+| GET | `/workspaces` | auth | admin: todas; propietario: la suya; miembro: ninguna. Incluye cuota, asignación (lo **reservado**: suma de límites), `consumption` (modo de consumo, techos y `cap`, el tope real) y módulos. Para el administrador, además, lo interno: notas, `tags` (etiquetas con las que clasifica a sus clientes), `ai_enabled`, exención de morosidad y servidor |
 | POST | `/workspaces` | admin | crea una cuenta (`{name, planId?, billingEmail?, billingDay?}`); un plan archivado no se contrata (400), aquí ni en el PATCH |
 | GET | `/workspaces/:id` | manage | cuenta + proyectos + sub-usuarios + `planHistory` (tramos de plan con su tarifa y sus fechas) |
-| PATCH | `/workspaces/:id` | admin | **live resize**: cuota, plan, concesión de módulos, estado (suspender), facturación. Cambiar de plan cierra el tramo vigente del historial y abre otro en la misma transacción. Cambiar el nombre renombra también, en segundo plano, el cliente de correo de la cuenta en Mailway (`PATCH /api/clients/:id`), si lo tiene; un fallo no deshace nada y se audita (`mailway_client_rename_failed`) `tags` (hasta 10 etiquetas de 30 caracteres; la lista entera sustituye a la anterior y `[]` las quita) se guarda sin repetidas aunque cambien las mayúsculas o las tildes; el propietario nunca las ve |
+| PATCH | `/workspaces/:id` | admin | **live resize**: cuota, plan, concesión de módulos, estado (suspender), facturación. **Modo de consumo**: `consumptionMode` (`cerrado`/`ampliable`/`sin_tope`/`null` = hereda), `cpuCeiling`, `memoryCeilingMb` y `forzar`; si el cambio pone o mueve el tope, reparte límites entre los servicios sin él y los aplica en caliente, o responde 409 `cap_conflict`/`cap_ram_risk` con el `reparto` y sin cambiar nada, o 409 `overage_product_required` ([CONSUMO-CUENTAS.md](CONSUMO-CUENTAS.md)). Cambiar de plan cierra el tramo vigente del historial y abre otro en la misma transacción. Cambiar el nombre renombra también, en segundo plano, el cliente de correo de la cuenta en Mailway (`PATCH /api/clients/:id`), si lo tiene; un fallo no deshace nada y se audita (`mailway_client_rename_failed`) `tags` (hasta 10 etiquetas de 30 caracteres; la lista entera sustituye a la anterior y `[]` las quita) se guarda sin repetidas aunque cambien las mayúsculas o las tildes; el propietario nunca las ve |
 | DELETE | `/workspaces/:id` | admin | elimina la cuenta y sus sub-usuarios; sus proyectos quedan sin asignar. En segundo plano suelta en Mailway la referencia `skyway:workspace:<id>` de su cliente de correo, solo si todavía la lleva (el cliente y sus buzones siguen en Mailway) |
 | PATCH | `/workspaces/:id/modules` | manage | el propietario **acota** (desactiva) módulos concedidos (`{disabled}`) |
-| GET | `/workspaces/:id/usage?days=` | manage | uso agregado (núcleo·h, GB·h, picos) del periodo |
+| POST | `/workspaces/:id/consumption/preview` | admin | vista previa del reparto de límites si la cuenta pasara al modo, cuota, techo o plan indicados (`{consumptionMode?, cpuCeiling?, memoryCeilingMb?, cpuCores?, memoryMb?, planId?}`): `{consumption, reparto, error, requiereForzar}`. No cambia nada ([CONSUMO-CUENTAS.md](CONSUMO-CUENTAS.md) §6) |
+| GET | `/workspaces/:id/usage?days=` | manage | uso agregado (núcleo·h, GB·h, picos) del periodo. Núcleo·h: 1 núcleo al 100 % durante 1 hora; se mide por el tiempo real de CPU (un servicio que corre 10 minutos a 1 núcleo son 0,17) |
+| GET | `/workspaces/:id/usage/now` | manage | uso real de este momento: `{available, cpuCores, memoryMb, running}` (suma de los contenedores en marcha). Es otra cosa que lo reservado (`allocation`, la suma de límites) |
 | GET | `/workspaces/:id/usage/series?days=` | manage | serie temporal de uso por cubos (para gráficas) + top de proyectos por consumo |
 | POST | `/workspaces/:id/members` | manage (session) | crea un sub-usuario del workspace (el propietario solo crea miembros) |
 | PATCH | `/workspaces/:id/members/:userId` | manage | cambia rol/proyectos/contraseña de un sub-usuario |
@@ -3651,14 +3664,25 @@ ciclo (`/invoices/generate`).
 | DELETE | `/products/:id` | admin | borra el producto; si está contratado se **archiva** (conserva el histórico) |
 | GET | `/workspaces/:id/subscriptions` | manage | suscripciones y cargos pendientes de la cuenta |
 | POST | `/workspaces/:id/subscriptions` | admin | suscribe la cuenta a un producto recurrente/por uso (`{productId, qty?, unitCents?}`); **rechaza los de pago único** (`flat_one_off`), que se añaden como cargo |
-| PATCH | `/subscriptions/:subId` | admin | cambia cantidad/precio/estado (pausar, cancelar) |
+| PATCH | `/subscriptions/:subId` | admin | cambia cantidad/precio/estado (pausar, cancelar). La que cobra el exceso de una cuenta `ampliable` con el techo sobre la cuota no se pausa, cancela ni elimina (409 `overage_product_required`) |
 | DELETE | `/subscriptions/:subId` | admin | elimina la suscripción |
 | POST | `/workspaces/:id/charges` | admin | añade un pago único al próximo ciclo (`{label?, qty?, unitCents?, taxRate?, productId?}`); con `productId` de catálogo autocompleta concepto, precio e IVA (una sola vez, no recurrente) |
 | DELETE | `/charges/:chargeId` | admin | cancela un cargo puntual pendiente |
 | POST | `/usage` | +access | ingesta idempotente de consumo IA/lógico (`{idempotencyKey, subjectType, subjectId, meter, quantity, ts?}`); exige acceso al workspace del sujeto |
 
 **Medición y generación.** Los medidores de infraestructura (`cpu_core_hour`,
-`mem_gb_hour`) se derivan de `service_metrics_hourly`; los lógicos/IA
+`mem_gb_hour`) se derivan de `service_metrics_hourly` y cuentan el consumo real
+en el tiempo: **núcleo·h** es 1 núcleo al 100 % durante 1 hora (un servicio que
+corre 10 minutos a 1 núcleo son 0,17) y **GB·h**, 1 GB de RAM ocupado durante 1
+hora. El monitor acumula por cubo los nanosegundos de CPU entre dos lecturas del
+contador de Docker del mismo contenedor y los bytes × segundos de RAM; sin
+línea base (primera lectura, contenedor recreado) el intervalo no se cobra. Los
+cubos anteriores a 0.46.0 se leen con la fórmula antigua (media × 1 h) y no se
+reescriben. Los de exceso (`cpu_core_hour_overage`, `mem_gb_hour_overage`)
+cobran, hora a hora, lo que una cuenta `ampliable` consume por encima de la
+cuota vigente en esa hora (`workspace_quota_hourly`); en `cerrado` y en
+`sin_tope` son siempre cero, y su precio lo pone el operador en el catálogo
+([CONSUMO-CUENTAS.md](CONSUMO-CUENTAS.md) §4 y §5). Los lógicos/IA
 (`ai_tokens_in`, `ai_tokens_cache_in`, `ai_tokens_out`, `ai_requests`, `ai_bytes`,
 `unit`) se ingieren por `/usage` o por el gateway. Al generar el borrador del
 ciclo se suman: plan + suscripciones activas (recurrentes fijas, por uso medido y
@@ -4599,7 +4623,7 @@ abren `/gestion/*`. Todas las respuestas de `/gestion/*` llevan
 | GET | `/gestion/ping` | gestión | `{ok: true, version, brand, user: {id, email, name}, urls: {skyway, mailway}, features: {mailway, ai, mail}}`. `urls.*` es la dirección pública de cada panel o `null`; `features`: Mailway conectado, alguna clave de proveedor de IA y correo saliente listo |
 | GET | `/gestion/resumen` | gestión | `{accounts: {total, suspended}, quotes: {draft, sent, accepted, awaitingPaymentCents}, invoices: {draft, issuedUnpaid: {count, cents}, overdue: {count, cents}, paidThisMonthCents}, requests: {new}, currency}`. Los importes son de la moneda del perfil fiscal; lo que está en otra divisa cuenta en su número, no en la suma |
 | GET | `/gestion/correo` | gestión | `{configured, status: 'ok'\|'not_configured'\|'unavailable', error?, plans: [{id, name, maxDomains, maxMailboxes, maxAliases, mailboxQuotaMb}], accounts: [{workspaceId, workspaceName, clientId, plan: {id, name}\|null, suspended, domains, mailboxes, aliases, messagesLast30d}], unlinked}`. Siempre `200`: sin Mailway o si no responde en 6 s, listas vacías y el estado (`error` solo con `unavailable`). `unlinked`: clientes de Mailway que no son de ninguna cuenta |
-| GET | `/gestion/alojamiento` | gestión | `{accounts: [{workspaceId, workspaceName, status, plan: {id, name, priceCents, currency, interval}\|null, quota, usage, over, projects: [{id, name, services: [{id, name, type: 'web'\|'app'\|'database', status: 'running'\|'stopped'\|'failed'\|'deploying'\|'unknown', domains}]}]}], unassigned: [{id, name, services}]}`. `quota`: `{cpuCores, memoryMb, diskMb, maxProjects, maxServices, maxMembers}`; `usage`: `{cpuCores, memoryMb, diskMb, projects, services, members}` (lo reservado por sus servicios); `over`: `{cpu, memory, disk, projects, services, members}`, qué supera la cuota. `unassigned`: proyectos sin cuenta. Solo metadatos: nunca variables, tokens, cadenas de conexión ni rutas de ficheros |
+| GET | `/gestion/alojamiento` | gestión | `{accounts: [{workspaceId, workspaceName, status, plan: {id, name, priceCents, currency, interval}\|null, quota, usage, over, projects: [{id, name, services: [{id, name, type: 'web'\|'app'\|'database', status: 'running'\|'stopped'\|'failed'\|'deploying'\|'unknown', domains}]}]}], unassigned: [{id, name, services}]}`. `quota`: `{cpuCores, memoryMb, diskMb, maxProjects, maxServices, maxMembers}`; cada cuenta lleva además `consumption` (modo de consumo, techos y `cap`, [CONSUMO-CUENTAS.md](CONSUMO-CUENTAS.md) §6); `usage`: `{cpuCores, memoryMb, diskMb, projects, services, members}` (lo reservado por sus servicios); `over`: `{cpu, memory, disk, projects, services, members}`, qué supera la cuota. `unassigned`: proyectos sin cuenta. Solo metadatos: nunca variables, tokens, cadenas de conexión ni rutas de ficheros |
 
 Errores comunes de una petición con clave de gestión, en cualquier ruta:
 `401 gestion_key_invalid` (clave mal formada, desconocida o revocada),

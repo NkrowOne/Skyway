@@ -345,7 +345,9 @@ describe('resumen, facturas y datos de la cuenta', () => {
     expect(o.ai).toBeNull();
     expect(o.links).toEqual({ skyway: false, mail: false });
     // Lo contratado: la cuota del plan y lo asignado hoy, sin precios ni nada interno.
-    expect(Object.keys(o.plan).sort()).toEqual(['name', 'quota', 'usage']);
+    expect(Object.keys(o.plan).sort()).toEqual(['consumption', 'name', 'quota', 'usage']);
+    // La condición de consumo contratada, sin precios.
+    expect(Object.keys(o.plan.consumption).sort()).toEqual(['cpuCeiling', 'memoryCeilingMb', 'mode']);
     expect(Object.keys(o.plan.quota).sort()).toEqual(['cpuCores', 'diskMb', 'maxMembers', 'maxProjects', 'maxServices', 'memoryMb']);
     expect(Object.keys(o.plan.usage).sort()).toEqual(['cpuCores', 'diskMb', 'members', 'memoryMb', 'projects', 'services']);
     expect(o.plan.quota.maxProjects).toBeGreaterThan(0);

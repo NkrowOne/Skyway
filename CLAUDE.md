@@ -22,6 +22,11 @@ desplegar bots, aplicaciones y webs (desde un repositorio o por la API), con la
 integración opcional de Skyway webtools, la guía para agentes es
 **[docs/DESPLIEGUE-IA.md](docs/DESPLIEGUE-IA.md)**.
 
+El modo de consumo de las cuentas (la cuota como tope real, el reparto de
+límites, el exceso facturable y la medida «núcleo·h»), con su contrato de API
+para el panel de Nubimio, está en
+**[docs/CONSUMO-CUENTAS.md](docs/CONSUMO-CUENTAS.md)**.
+
 ## Qué es
 
 Plataforma de despliegue auto-alojada estilo Railway: despliega repos de GitHub
@@ -146,6 +151,17 @@ Si arreglas un fallo con una prueba que lo reproduce, mejor.
   cuenta. No añadas un bloqueo por cuenta a los códigos (cualquiera le
   cerraría la vía a otra persona): el freno es por IP.
   `revocarCredencialesDeUsuario` borra también los códigos.
+- **Tope de la cuenta** (`tope.ts`, `quota.ts`,
+  [docs/CONSUMO-CUENTAS.md](docs/CONSUMO-CUENTAS.md)): en una cuenta `cerrado`
+  o `ampliable` todo servicio lleva límite de CPU y de RAM y la suma no pasa
+  del tope. Las guardas van en `createService` y `updateService`: crea y cambia
+  servicios siempre por ahí, nunca con SQL directo. Las cuentas anteriores
+  quedan en `sin_tope` y no se tocan solas. `ampliable` falla cerrado: sin una
+  suscripción activa a un producto con el medidor de exceso de una dimensión,
+  su tope es la cuota. Los precios del exceso los pone el operador en el
+  catálogo: no siembres productos con precio. Núcleo·h y GB·h se leen siempre
+  con `CPU_PCT_HORAS_SQL` y `MEM_BYTE_HORAS_SQL` (`db.ts`); los cubos antiguos
+  no se reescriben.
 - **Secretos**: nunca los registres ni los devuelvas en claro (los tokens se
   guardan hasheados; el token de GitHub se enmascara en los logs de build).
 - **Versión**: `config.version`, `package.json` (raíz/server/web) y el

@@ -14,6 +14,7 @@ export function QuotaMeter({
   format = (n) => String(n),
   inheriting,
   hint,
+  usedLabel,
 }: {
   label: string;
   icon?: React.ReactNode;
@@ -22,6 +23,8 @@ export function QuotaMeter({
   format?: (n: number) => string;
   inheriting?: boolean;
   hint?: React.ReactNode;
+  /** Qué es la cifra de la izquierda cuando no es obvio (p. ej. «reservado»). */
+  usedLabel?: string;
 }) {
   const ratio = ceiling > 0 ? used / ceiling : used > 0 ? 1.5 : 0;
   const over = used > ceiling + 1e-9;
@@ -42,7 +45,8 @@ export function QuotaMeter({
           )}
         </span>
         <span className={cx('tnum text-sm', over ? 'font-semibold text-err' : 'text-txt')}>
-          {format(used)} <span className="text-subtle">/ {format(ceiling)}</span>
+          {format(used)}
+          {usedLabel && <span className="text-xs text-subtle"> {usedLabel}</span>} <span className="text-subtle">/ {format(ceiling)}</span>
         </span>
       </div>
       <div className="relative h-2.5 overflow-hidden rounded-full bg-surface2 shadow-[inset_0_1px_2px_rgb(var(--color-sombra)/0.35)]">
@@ -51,11 +55,8 @@ export function QuotaMeter({
           style={{ transform: `scaleX(${Math.min(1, Math.max(0, pct / 100))})` }}
         />
       </div>
-      {(hint || over) && (
-        <p className={cx('mt-1 text-xs', over ? 'text-err' : 'text-subtle')}>
-          {over ? `Asignación por encima del límite · ${format(used - ceiling)} de exceso` : hint}
-        </p>
-      )}
+      {over && <p className="mt-1 text-xs text-err">{`Asignación por encima del límite · ${format(used - ceiling)} de exceso`}</p>}
+      {hint && <p className="mt-1 text-xs text-subtle">{hint}</p>}
     </div>
   );
 }

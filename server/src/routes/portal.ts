@@ -42,7 +42,7 @@ import { anyProviderConfigured } from '../aigateway';
 import { CuentaCorreoError, clienteLocalComprobado, olvidarCorreoCuenta, vistaCorreoCuenta } from '../cuentacorreo';
 import { portalAiSummary } from '../portalai';
 import { countPendingProvisionJobs } from '../provision';
-import { effectiveQuota, workspaceAllocation, workspacePlan } from '../quota';
+import { consumoDeCuenta, effectiveQuota, workspaceAllocation, workspacePlan } from '../quota';
 import { portalAudit, portalAuth, portalClient, portalError, portalOwner, requirePortalOwner } from '../portalauth';
 import { portalRequestSummaries, createRequest } from '../requests';
 import {
@@ -127,8 +127,17 @@ function portalAccount(ws: WorkspaceRow) {
 function portalPlan(ws: WorkspaceRow) {
   const quota = effectiveQuota(ws, workspacePlan(ws));
   const alloc = workspaceAllocation(ws.id);
+  const consumo = consumoDeCuenta(ws, workspacePlan(ws));
   return {
     name: ws.plan_id ? (getPlan(ws.plan_id)?.name ?? null) : null,
+    // Condición de consumo contratada: `cerrado` (no consume más de la cuota y
+    // no se factura uso), `ampliable` (hasta el techo; el exceso se factura) o
+    // `sin_tope`. Sin precios: los del exceso están en su presupuesto.
+    consumption: {
+      mode: consumo.mode,
+      cpuCeiling: consumo.cap?.cpuCores ?? null,
+      memoryCeilingMb: consumo.cap?.memoryMb ?? null,
+    },
     quota: {
       cpuCores: quota.cpuCores,
       memoryMb: quota.memoryMb,

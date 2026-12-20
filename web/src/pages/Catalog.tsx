@@ -32,8 +32,19 @@ const MODEL_HELP: Record<BillingModel, string> = {
   metered: 'Por uso: se cobra según el consumo medido en el ciclo (tokens de IA, CPU·h, unidades, etc.), con un precio por unidad.',
   tiered: 'Por tramos: el precio por unidad cambia según el volumen consumido (progresivo o por volumen).',
 };
+/** Explicación de los medidores de infraestructura (se muestra bajo el selector). */
+const METER_HELP: Partial<Record<UsageMeter, string>> = {
+  cpu_core_hour: 'Núcleo·h: 1 núcleo al 100 % durante 1 hora. Mide el uso para facturar; no es un límite.',
+  mem_gb_hour: 'GB·h: 1 GB de RAM ocupado durante 1 hora. Mide el uso para facturar; no es un límite.',
+  cpu_core_hour_overage:
+    'Núcleo·h (1 núcleo al 100 % durante 1 hora) que la cuenta consume por encima de su cuota, hora a hora. Solo se cobra en cuentas con consumo ampliable.',
+  mem_gb_hour_overage:
+    'GB·h (1 GB de RAM durante 1 hora) que la cuenta consume por encima de su cuota, hora a hora. Solo se cobra en cuentas con consumo ampliable.',
+};
 const METERS: Record<UsageMeter, string> = {
-  cpu_core_hour: 'CPU núcleo·h', mem_gb_hour: 'RAM GB·h', ai_tokens_in: 'IA tokens entrada', ai_tokens_cache_in: 'IA tokens entrada (caché)',
+  cpu_core_hour: 'CPU núcleo·h', mem_gb_hour: 'RAM GB·h',
+  cpu_core_hour_overage: 'Exceso de CPU (núcleo·h sobre la cuota)', mem_gb_hour_overage: 'Exceso de RAM (GB·h sobre la cuota)',
+  ai_tokens_in: 'IA tokens entrada', ai_tokens_cache_in: 'IA tokens entrada (caché)',
   ai_tokens_out: 'IA tokens salida', ai_requests: 'IA peticiones', ai_bytes: 'IA bytes', unit: 'Unidad',
 };
 
@@ -322,6 +333,9 @@ export default function CatalogPage() {
               )}
             </div>
 
+            {metered && draft.meter && METER_HELP[draft.meter] && (
+              <p className="rounded-lg border border-line bg-bg px-3 py-2 text-xs text-sub">{METER_HELP[draft.meter]}</p>
+            )}
             {metered && (
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 <Field label="Medidor">

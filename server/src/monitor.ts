@@ -5,6 +5,7 @@ import {
   latestDeploymentsByService,
   listProjects,
   listServicesForProjects,
+  listWorkspaces,
   pruneMetrics,
   pruneUptime,
   recordHostDisk,
@@ -12,6 +13,7 @@ import {
   recordServiceDisk,
   recordServiceMetrics,
   recordUptimeSample,
+  recordWorkspaceQuotaHour,
   transaction,
 } from './db';
 import { diskUsageByService, hostDisk } from './disk';
@@ -19,7 +21,8 @@ import { dockerAvailable } from './docker/client';
 import { configuredReplicas, replicaName } from './docker/containers';
 import { dockerSnapshot } from './docker/sampler';
 import { explainExitCode } from './deploy/diagnose';
-import { netDelta, pruneNetCounters } from './metrics';
+import { netDelta, pruneNetCounters, pruneUsoBases, usoDelta } from './metrics';
+import { consumoDeCuenta, effectiveQuota, workspacePlan } from './quota';
 import { ContainerState } from './types';
 import { fmtBytesEs, withTimeout } from './util';
 
@@ -125,6 +128,9 @@ async function tick(): Promise<void> {
         // línea base y no pierde bytes en el siguiente tick.
         const agg = { cpuPercent: 0, memUsage: 0, memLimit: 0 };
         const rawNet: { name: string; rx: number; tx: number }[] = [];
+        // Lecturas crudas para el consumo real (CPU acumulada y RAM): el delta
+        // se calcula al registrar, igual que la red.
+        const rawUso: { name: string; containerId?: string; cpuTotalNs?: number; memUsage: number }[] = [];
         let statsReplicas = 0;
         for (let idx = 1; idx <= totalReplicas; idx++) {
         const name = replicaName(project, service, idx);
@@ -205,6 +211,7 @@ async function tick(): Promise<void> {
             agg.memUsage += stats.memUsage;
             agg.memLimit += stats.memLimit;
             rawNet.push({ name, rx: stats.netRx, tx: stats.netTx });
+            rawUso.push({ name, containerId: stats.containerId, cpuTotalNs: stats.cpuTotalNs, memUsage: stats.memUsage });
 
             const cfg = service.config as any;
             const cpuAllowance = (cfg.cpus && cfg.cpus > 0 ? cfg.cpus : hostCores) * 100;
@@ -285,17 +292,41 @@ async function tick(): Promise<void> {
               netRxDelta += d.rx;
               netTxDelta += d.tx;
             }
-            recordServiceMetrics(service.id, { ...agg, netRxDelta, netTxDelta }, project.workspace_id);
+            // Consumo real desde la muestra anterior de cada réplica: lo que
+            // alimenta núcleo·h y GB·h. Un servicio que corre diez minutos
+            // cuenta diez minutos, no la hora entera del cubo.
+            let cpuNsDelta = 0;
+            let memByteSeconds = 0;
+            for (const r of rawUso) {
+              const d = usoDelta(r.name, r, snap.at);
+              cpuNsDelta += d.cpuNs;
+              memByteSeconds += d.memByteSeconds;
+            }
+            recordServiceMetrics(service.id, { ...agg, netRxDelta, netTxDelta, cpuNsDelta, memByteSeconds }, project.workspace_id);
           }
         } catch {
           /* histórico best-effort: se reintenta en el siguiente tick */
         }
       }
     }
+    // Cuota vigente de cada cuenta en esta hora: el exceso de una cuenta
+    // `ampliable` se calcula contra la cuota que tenía en cada hora.
+    if (!repeated) {
+      try {
+        for (const ws of listWorkspaces()) {
+          const plan = workspacePlan(ws);
+          const quota = effectiveQuota(ws, plan);
+          recordWorkspaceQuotaHour(ws.id, consumoDeCuenta(ws, plan).mode, quota.cpuCores, quota.memoryMb);
+        }
+      } catch {
+        /* best-effort: una hora sin cuota anotada no genera exceso */
+      }
+    }
   });
 
   // Se olvidan los contadores de red de réplicas que ya no corren.
   pruneNetCounters(seenReplicas);
+  pruneUsoBases(seenReplicas);
 
   // Limpieza: servicios eliminados y réplicas por encima de las configuradas
   // (al bajar de 3 réplicas a 1, las claves «svc#2» y «svc#3» se quedaban

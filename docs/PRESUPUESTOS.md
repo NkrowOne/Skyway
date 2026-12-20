@@ -277,7 +277,7 @@ Qué activa cada tipo de producto lo fija el catálogo (`provision` del producto
 | Tipo | Al activarse |
 |---|---|
 | `none` | Nada. Es solo una línea de factura. |
-| `hosting_plan` | Asigna el plan de alojamiento a la cuenta (y deja el cambio en su historial). |
+| `hosting_plan` | Asigna el plan de alojamiento a la cuenta (y deja el cambio en su historial). Si el plan es de consumo ampliable, la cuenta queda suscrita a los productos que cobran su exceso. |
 | `resources` | Suma a la cuota de la cuenta `cantidad × recursos` (CPU, memoria, disco, proyectos, servicios, usuarios). |
 | `ai` | Activa la IA de la cuenta y suma `cantidad × presupuesto` a su tope mensual. |
 | `mail` | Crea el cliente de correo de la cuenta en Mailway y le pone el plan indicado (o el predeterminado). |
@@ -362,3 +362,22 @@ no falla nada: la respuesta lo indica (`emailed: false`, `emailError`).
 La tarea programada (`quotesTick`, cada 10 minutos) caduca los vencidos y
 manda el recordatorio. El recordatorio se marca antes de enviarse para que dos
 pasadas no manden dos.
+
+## Condición de consumo en la línea del plan de alojamiento
+
+Una línea cuyo producto activa un plan de alojamiento (`hosting_plan`) dice en
+claro la condición de consumo de ese plan. El texto se resuelve al guardar el
+presupuesto (campo `condition` de la línea), queda congelado en la versión
+enviada y el cliente lo ve debajo de la descripción de la línea, en el enlace
+público, en el Área de clientes y en el PDF:
+
+- Plan **cerrado**: «Consumo cerrado: el servicio no consume más de lo
+  contratado (2 núcleos de CPU y 2048 MB de RAM) y no se factura uso.»
+- Plan **ampliable**: «Consumo ampliable: incluye 2 núcleos de CPU y 2048 MB de
+  RAM; puede llegar a 4 núcleos y 4096 MB, y el uso por encima de lo incluido se
+  factura (CPU: 0,05 € por núcleo·h; RAM: 0,02 € por GB·h; impuestos no
+  incluidos).» Los precios son los de los productos de exceso del plan en el
+  catálogo; un producto por tramos remite a su tarifa.
+
+El modo, el tope y los medidores de exceso están en
+[CONSUMO-CUENTAS.md](CONSUMO-CUENTAS.md).

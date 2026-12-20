@@ -2,6 +2,7 @@ import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { assertWorkspaceAccess, requireAdmin, requireAuth } from '../auth';
 import { audit } from '../audit';
+import { bajaDeExcesoBloqueada } from '../tope';
 import {
   cancelPendingCharge,
   createPendingCharge,
@@ -144,6 +145,11 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
         status: z.enum(['active', 'paused', 'cancelled']).optional(),
       })
       .parse(req.body);
+    // Falla cerrado: una cuenta `ampliable` no se queda sin quien cobre su exceso.
+    if (body.status !== undefined && body.status !== 'active') {
+      const bloqueo = bajaDeExcesoBloqueada(sub);
+      if (bloqueo) return reply.code(409).send({ error: bloqueo, code: 'overage_product_required' });
+    }
     const fields: Record<string, unknown> = {};
     if (body.qty !== undefined) fields.qty = body.qty;
     if (body.unitCents !== undefined) fields.unit_cents = body.unitCents;
@@ -164,6 +170,8 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
     const { subId } = req.params as { subId: string };
     const sub = getSubscription(subId);
     if (!sub) return reply.code(404).send({ error: 'Suscripción no encontrada' });
+    const bloqueo = bajaDeExcesoBloqueada(sub);
+    if (bloqueo) return reply.code(409).send({ error: bloqueo, code: 'overage_product_required' });
     deleteSubscription(subId);
     audit(req, 'subscription_deleted', { type: 'workspace', id: sub.workspace_id });
     return { ok: true };

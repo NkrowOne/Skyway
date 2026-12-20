@@ -142,6 +142,8 @@ export interface GitConfig {
   hostPort?: number | null;
   cpus?: number | null;
   memoryMb?: number | null;
+  /** Límites que puso Skyway al aplicar el tope de la cuenta (no la persona); se quita al cambiarlos a mano. */
+  limitesAuto?: { cpu?: boolean; memory?: boolean };
   /** Cuota de disco orientativa en MB (volúmenes + capa de escritura): al superarla salta una alerta. */
   diskMb?: number | null;
   webhookSecret: string;
@@ -215,6 +217,8 @@ export interface DatabaseConfig {
   hostPort?: number | null;
   cpus?: number | null;
   memoryMb?: number | null;
+  /** Límites que puso Skyway al aplicar el tope de la cuenta (no la persona); se quita al cambiarlos a mano. */
+  limitesAuto?: { cpu?: boolean; memory?: boolean };
   diskMb?: number | null;
   backupSchedule?: 'daily' | 'weekly' | null;
   backupRetention?: number;
@@ -258,6 +262,8 @@ export interface ImageConfig {
   hostPort?: number | null;
   cpus?: number | null;
   memoryMb?: number | null;
+  /** Límites que puso Skyway al aplicar el tope de la cuenta (no la persona); se quita al cambiarlos a mano. */
+  limitesAuto?: { cpu?: boolean; memory?: boolean };
   diskMb?: number | null;
   volumes?: VolumeMount[];
   /**
@@ -475,6 +481,13 @@ export interface ServiceStats {
   memLimit: number;
   netRx: number;
   netTx: number;
+  /**
+   * Contador acumulado de CPU del contenedor (ns) y su id: con dos lecturas del
+   * mismo contenedor se sabe la CPU consumida entre ambas. Solo por réplica; en
+   * el agregado del servicio no tienen sentido y no se rellenan.
+   */
+  cpuTotalNs?: number;
+  containerId?: string;
 }
 
 /** Muestra puntual del consumo de un servicio (agregada de sus réplicas). */
@@ -486,6 +499,10 @@ export interface ServiceMetricSample {
   /** Bytes transferidos DESDE la muestra anterior (no acumulado): permite sumar por hora. */
   netRxDelta: number;
   netTxDelta: number;
+  /** Nanosegundos de CPU consumidos desde la muestra anterior (0 sin línea base). */
+  cpuNsDelta?: number;
+  /** Bytes de RAM × segundos observados desde la muestra anterior (0 sin línea base). */
+  memByteSeconds?: number;
 }
 
 /** Fila horaria del histórico de un servicio (sumas para medias + máximos para picos). */
@@ -500,6 +517,9 @@ export interface ServiceMetricHour {
   net_rx: number;
   net_tx: number;
   disk_last: number | null;
+  /** Consumo real del cubo; null en los cubos anteriores a esta medida. */
+  cpu_ns?: number | null;
+  mem_byte_s?: number | null;
 }
 
 /** Fila horaria del histórico del host. */
@@ -568,8 +588,27 @@ export interface PlanRow {
   archived: number;
   /** Descuento comercial (%) aplicado a las facturas de las cuentas de este plan. */
   discount_pct: number;
+  /** Modo de consumo de las cuentas del plan (ver `ConsumptionMode`). */
+  consumption_mode: PlanConsumptionMode;
+  /** Techo de CPU (núcleos) en `ampliable`; null = la cuota. */
+  cpu_ceiling: number | null;
+  /** Techo de RAM (MB) en `ampliable`; null = la cuota. */
+  memory_ceiling_mb: number | null;
+  /** Productos del catálogo que cobran el exceso (JSON array de ids). */
+  overage_products: string;
   created_at: number;
 }
+
+/**
+ * Modo de consumo de una cuenta:
+ * - `cerrado`: la suma de límites de sus servicios no pasa de la cuota y no se factura uso.
+ * - `ampliable`: puede llegar hasta el techo y lo consumido sobre la cuota se factura.
+ * - `sin_tope`: el comportamiento anterior (la cuota no frena); solo para cuentas que ya existían.
+ */
+export type ConsumptionMode = 'cerrado' | 'ampliable' | 'sin_tope';
+/** Un plan nunca es «sin tope». */
+export type PlanConsumptionMode = 'cerrado' | 'ampliable';
+
 
 export type WorkspaceStatus = 'active' | 'suspended';
 
@@ -606,6 +645,11 @@ export interface WorkspaceRow {
   billing_day: number;
   /** Descuento comercial (%) de la cuenta; null = hereda el del plan. */
   discount_pct: number | null;
+  /** Modo de consumo propio; null o ausente = hereda el del plan. */
+  consumption_mode?: ConsumptionMode | null;
+  /** Techos propios en `ampliable` (núcleos / MB); null = el del plan. */
+  cpu_ceiling?: number | null;
+  memory_ceiling_mb?: number | null;
   /**
    * Fecha de contratación del plan actual. Ancla el aniversario de las cuotas
    * ANUALES: una cuota anual solo se devenga en el ciclo que la contiene. Null en
@@ -885,6 +929,9 @@ export type BillingModel = 'flat_one_off' | 'subscription' | 'metered' | 'tiered
 export type UsageMeter =
   | 'cpu_core_hour'
   | 'mem_gb_hour'
+  /** Exceso sobre la cuota de una cuenta `ampliable` (núcleo·h y GB·h por encima, hora a hora). */
+  | 'cpu_core_hour_overage'
+  | 'mem_gb_hour_overage'
   | 'ai_tokens_in'
   | 'ai_tokens_cache_in'
   | 'ai_tokens_out'

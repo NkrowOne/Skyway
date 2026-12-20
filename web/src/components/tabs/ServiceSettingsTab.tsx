@@ -789,10 +789,10 @@ export default function ServiceSettingsTab({
           description="Los límites se aplican de inmediato, sin reiniciar el servicio"
         >
           <div className={cx('grid gap-2.5 grid-cols-2', isDb ? 'sm:grid-cols-3' : 'sm:grid-cols-4')}>
-            <Field label="CPU" hint="Vacío: sin límite">
+            <Field label="CPU" hint={cfg.limitesAuto?.cpu ? 'Asignado por Skyway al aplicar el tope de la cuenta. Se puede cambiar.' : 'Vacío: sin límite (no se admite en cuentas con tope)'}>
               <input className="input tnum" type="number" inputMode="decimal" step="0.1" min="0.1" placeholder="1.5" value={form.cpus} onChange={(e) => set('cpus', e.target.value)} />
             </Field>
-            <Field label="RAM (MB)" hint="Vacío: sin límite">
+            <Field label="RAM (MB)" hint={cfg.limitesAuto?.memory ? 'Asignado por Skyway al aplicar el tope de la cuenta. Se puede cambiar.' : 'Vacío: sin límite (no se admite en cuentas con tope)'}>
               <input className="input tnum" type="number" inputMode="numeric" min="32" placeholder="512" value={form.memoryMb} onChange={(e) => set('memoryMb', e.target.value)} />
             </Field>
             <Field label="Disco (MB)" hint="No limita el uso: genera un aviso al superarlo.">

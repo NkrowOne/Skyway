@@ -152,7 +152,7 @@ beforeAll(async () => {
   setSetting(MAILWAY_SETTING.baseUrl, MW_BASE);
   setSetting(MAILWAY_SETTING.token, MW_TOKEN);
   resetMailwayCaches();
-  workspaceId = createWorkspaceRow('Cliente', { modules_override: JSON.stringify(['mail', 'domains']) }).id;
+  workspaceId = createWorkspaceRow('Cliente', { cpu_cores: 64, memory_mb: 131072, modules_override: JSON.stringify(['mail', 'domains']) }).id;
 });
 
 afterAll(async () => {
