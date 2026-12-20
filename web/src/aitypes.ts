@@ -160,6 +160,16 @@ export const CACHE_WRITE_LABEL: Record<AiProvider, { corta: string; larga: strin
   anthropic: { corta: '5 min', larga: '1 h' },
   openai: { corta: '30 min', larga: '12 h' },
 };
+/**
+ * Cuántas veces la entrada vale cada escritura de caché cuando no se escribe su
+ * precio. Los mismos valores que aplica el servidor al cobrar
+ * (`cacheWrite` en `server/src/aiproviders.ts`): si cambian allí, cambian aquí.
+ */
+export const CACHE_WRITE_FALLBACK: Record<AiProvider, { corta: string; larga: string }> = {
+  gemini: { corta: '1,25', larga: '2' },
+  anthropic: { corta: '1,25', larga: '2' },
+  openai: { corta: '1,25', larga: '2,5' },
+};
 
 // ---------- IA del proyecto ----------
 

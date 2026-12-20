@@ -44,7 +44,8 @@ export interface ListPrice {
   out: number;
   /**
    * Escritura de caché corta y larga: 5 min y 1 h en Anthropic, 30 min y 12 h en
-   * OpenAI (Gemini no la cobra por token). Sin dato vale 1,25× y 2× la entrada.
+   * OpenAI (Gemini no la cobra por token). Sin dato vale el recargo del
+   * proveedor sobre la entrada (`cacheWriteFallback`).
    */
   cacheWrite5m?: number;
   cacheWrite1h?: number;
@@ -146,7 +147,7 @@ const S = {
   lastAt: 'ai.prices.lastAt',
   last: 'ai.prices.last',
   lectura: 'ai.prices.lists',
-  /** Lectura de cuando solo se guardaba la de Gemini: se elimina al guardar la nueva. */
+  /** Lectura de cuando solo se guardaba la de Gemini: vale hasta el primer pase y se elimina al guardar la nueva. */
   lecturaAntigua: 'ai.prices.geminiList',
 } as const;
 
@@ -831,9 +832,37 @@ function guardarLectura(tarifas: Tarifas, listados: Record<AiProvider, string[] 
   setSetting(S.lecturaAntigua, null);
 }
 
-function lecturaGuardada(): LecturaGuardada | null {
+/** Lectura del último pase de esta versión (la de todos los proveedores). */
+function lecturaNueva(): LecturaGuardada | null {
   const l = safeParse<LecturaGuardada | null>(getSetting(S.lectura), null);
   return l && typeof l === 'object' && l.providers && typeof l.providers === 'object' ? l : null;
+}
+
+function lecturaGuardada(): LecturaGuardada | null {
+  return lecturaNueva() ?? lecturaAntigua();
+}
+
+/**
+ * Lectura guardada por una versión anterior, que solo recogía la de Gemini. Sin
+ * ella, tras actualizar Skyway y hasta el primer pase, se ofrecería el catálogo
+ * de Gemini entero, con los modelos que Google ya no publica.
+ */
+function lecturaAntigua(): LecturaGuardada | null {
+  type Antigua = { at: number; source: Exclude<PriceSource, 'catálogo'> | null; date: string; prices: Record<string, ListPrice>; heredados?: string[]; listados?: string[] | null };
+  const a = safeParse<Antigua | null>(getSetting(S.lecturaAntigua), null);
+  if (!a || typeof a !== 'object' || !a.prices || typeof a.prices !== 'object') return null;
+  return {
+    at: Number(a.at) || 0,
+    date: String(a.date ?? ''),
+    providers: {
+      gemini: {
+        source: a.source ?? null,
+        prices: a.prices,
+        condicionados: Array.isArray(a.heredados) ? a.heredados : [],
+        listados: Array.isArray(a.listados) ? a.listados : null,
+      },
+    },
+  };
 }
 
 /** Tarifa de lista conocida hoy de cada modelo (USD/Mtok): los catálogos, corregidos con la última lectura remota. */
@@ -1204,9 +1233,10 @@ export async function aiPricesTick(now: Date): Promise<void> {
   if (lastAt && now.getTime() - lastAt < SYNC_INTERVAL_MS) {
     const conPrecio = new Set(listModelPrices().map((r) => r.model));
     const yaAvisados = new Set(last?.missing ?? []);
-    // Una instalación recién actualizada aún no ha guardado lo que publica Google:
-    // sin esa lectura, los modelos nuevos se ofrecerían con el catálogo hasta mañana.
-    const sinLectura = !lecturaGuardada();
+    // Una instalación recién actualizada aún no ha guardado lo que publican los
+    // proveedores: sin esa lectura, los modelos nuevos se ofrecerían con el
+    // catálogo hasta mañana. La de una versión anterior (solo Gemini) no basta.
+    const sinLectura = !lecturaNueva();
     // Tras un pase fallido (sin cambio de divisa) no se reintenta en cada tic.
     if (!last?.ok || !(sinLectura || getAllowedModels().some((m) => !conPrecio.has(m) && !yaAvisados.has(m)))) return;
   }

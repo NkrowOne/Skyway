@@ -989,7 +989,7 @@ nunca aplica cambios, y se guarda en el despliegue para no pagarla dos veces.
 | `invoice_events_log` | **reservada** (Verifactu): registro de eventos del SIF encadenado por huella |
 | `workspaces` (IA) | `ai_enabled` (la IA de la cuenta; solo la cambia la administración), `ai_billing_mode` (excepción al modo global; null = el global), `ai_budget_cents_month` y `ai_rate_limit_rpm` (presupuesto y ritmo de la cuenta, suma de sus claves; null = el valor por defecto) |
 | `workspace_api_keys` | claves de API por cuenta para el proxy de IA: `id`, `workspace_id`, `name`, `key_hash` (sha256, único; el secreto `skai_…` solo se muestra al crear), `prefix`, `provider`, `allowed_models` (JSON), `status` (`active`/`suspended`/`revoked`), `budget_cents_month`, `spend_cents_cycle`, `rate_limit_rpm`, `last_used_at`, `expires_at`, `revoked_at`; en la clave de la IA de un proyecto, además, `project_id` y `secret_enc` (el secreto cifrado con `ai-keys.key` para entregarlo a los servicios; se borra al revocar). El prefijo **no** empieza por `sky_`: nunca se resuelve como token de panel |
-| `ai_model_prices` | coste del operador por modelo y margen: `model` (PK), `provider` (`gemini`/`anthropic`/`openai`, por el nombre), `cost_micros_in`/`cost_micros_cache`/`cost_micros_out` (micro-céntimos por millón de tokens; `cache` = lectura de caché), `cost_micros_cache_write_5m`/`_1h` (escritura de caché corta y larga: 5 min y 1 h en Anthropic, 30 min y 12 h en OpenAI; null = 1,25×/2× la entrada), `long_threshold_tokens` y `long_cost_micros_*` (tramo de contexto largo), `margin_pct` (margen s/ venta), `currency`, `source` (`auto` = lo mantiene la sincronización con la tarifa de su proveedor, `manual` = fijado por el operador), `synced_at`, `list_source` (JSON: proveedor, fecha, USD/Mtok y cambio aplicado) y `list_loaded_at`, `updated_at`. Con el cobro `cost_plus` **es** el precio que se factura |
+| `ai_model_prices` | coste del operador por modelo y margen: `model` (PK), `provider` (`gemini`/`anthropic`/`openai`, por el nombre), `cost_micros_in`/`cost_micros_cache`/`cost_micros_out` (micro-céntimos por millón de tokens; `cache` = lectura de caché), `cost_micros_cache_write_5m`/`_1h` (escritura de caché corta y larga: 5 min y 1 h en Anthropic, 30 min y 12 h en OpenAI; null = 1,25×/2× la entrada, y 1,25×/2,5× en OpenAI), `long_threshold_tokens` y `long_cost_micros_*` (tramo de contexto largo), `margin_pct` (margen s/ venta), `currency`, `source` (`auto` = lo mantiene la sincronización con la tarifa de su proveedor, `manual` = fijado por el operador), `synced_at`, `list_source` (JSON: proveedor, fecha, USD/Mtok y cambio aplicado) y `list_loaded_at`, `updated_at`. Con el cobro `cost_plus` **es** el precio que se factura |
 | `ai_usage_events` | una fila por petición medida del gateway, con clave idempotente (`gw:<proveedor>:<id de respuesta>`): cuenta, clave, proveedor, modelo, vía de cobro (`catalog`/`cost_plus`, congelada al medir), moneda, tokens (entrada, caché leída, caché escrita corta y larga, salida), `cost_micros`, `sale_micros` y `estimated`. Se poda con `usage_events` |
 | `ai_usage_hourly` | agregado de `ai_usage_events` por `(workspace_id, hour, provider, model, key_id, billing, currency)`: peticiones (y cuántas estimadas), tokens, coste y venta en micro-céntimos. Alimenta los informes y las líneas `cost_plus` de la factura |
 | `passkeys` | credencial WebAuthn: `credential_id`, `public_key`, `counter`, `rp_id`… |
@@ -3621,9 +3621,19 @@ dos la entrada total incluye lo leído de caché (`cached_tokens`) y lo escrito
 que se tarifan aparte y por eso se restan; la escritura de 30 min ocupa la columna
 de la escritura corta y la de 12 h, la de la larga. En streaming el uso llega en el
 último trozo (Chat Completions, que el gateway pide siempre con
-`stream_options.include_usage`) o en `response.completed` (Responses); un flujo
-cortado antes se cobra con una estimación marcada `estimated`, y una respuesta que
-falla sin uso no se cobra. Cada petición es idempotente por su id de respuesta.
+`stream_options.include_usage`) o en `response.completed` (Responses). Como OpenAI
+solo dice el uso al final, **su flujo no se corta cuando el cliente se va**: se deja
+de reenviar y se lee hasta el final (con el tope de 10 minutos de una petición sin
+streaming, que tampoco se interrumpe) para cobrar el uso exacto; cortándolo, la
+entrada, el razonamiento y el contexto de una respuesta anterior se cobrarían por
+debajo del coste. Los flujos de Gemini y de Anthropic sí se cortan con el cliente,
+porque dan el uso por el camino. Si el uso no llega (OpenAI corta o vence el tope) se
+registra una estimación marcada `estimated`: la entrada por el tamaño de lo enviado
+(con las herramientas y sin el base64 de imágenes y ficheros) y la salida por lo
+recibido. Una respuesta que falla sin uso no se cobra, tampoco un error a mitad de un
+flujo de Chat Completions. Cada petición es idempotente por su id de respuesta. Un
+401 de OpenAI es por la clave del operador y su mensaje trae parte de ella: el
+cliente recibe un 502 propio.
 
 **Falla cerrado.** No se reenvía una petición que no se pueda cobrar: en `catalog`,
 si la cuenta no está suscrita a los tres medidores de tokens (402); en `cost_plus`, si
@@ -3645,8 +3655,15 @@ otra y con otro precio), el modo en segundo plano (`background`,
 OpenAI (búsqueda web, búsqueda en archivos, intérprete de código, generación de
 imágenes, MCP, shell con contenedor…). Se admiten las del cliente: `function`,
 `custom`, `namespace` con herramientas del cliente dentro, `apply_patch`, `computer`,
-`shell` con entorno `local` y `tool_search`/`video_read` con `execution: 'client'`
-(en Chat Completions, solo `function` y `custom`).
+`shell` con entorno `local` y `tool_search` con `execution: 'client'` (en Chat
+Completions, solo `function` y `custom`). El mismo filtro se aplica a las
+herramientas que llegan dentro de la entrada de Responses y no en `tools`
+(`additional_tools`, `tool_search_output` y `configuration_update` con `add` o
+`replace`; una referencia solo vale si es a una herramienta del cliente). Tampoco
+pasan el audio ni el vídeo de entrada (`input_audio`, `input_video_reference`, la
+herramienta `video_read`), que OpenAI cuenta con otra regla que el texto. La tarifa
+leída es la estándar global: si el proyecto del operador tiene un recargo (residencia
+de datos, FedRAMP…), el precio de esos modelos se fija a mano.
 
 **IA por cuenta.** La IA se **activa por cuenta** (`ai_enabled`, solo la
 administración; al actualizar se activó en las cuentas que ya tenían claves). Un

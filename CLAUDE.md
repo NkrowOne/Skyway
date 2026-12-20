@@ -105,15 +105,18 @@ Si arreglas un fallo con una prueba que lo reproduce, mejor.
   en las pruebas, `SKYWAY_AI_PRICES_SYNC=off` evita salir a internet.
 - **Proveedores de IA** (`aiproviders.ts`, `aigateway.ts`, `aiprices.ts`):
   Gemini, Anthropic y OpenAI se tratan igual. Lo propio de cada uno (nombre,
-  host, ajuste de la clave del operador y qué modelos son suyos) está en la
-  tabla de `aiproviders.ts`, y su tarifa (página oficial y catálogo fechado),
+  host, ajuste de la clave del operador, qué modelos son suyos y el recargo
+  de la escritura de caché) está en la tabla de `aiproviders.ts`, y su tarifa (página oficial y catálogo fechado),
   en `FUENTES` de `aiprices.ts`: el resto del código recorre `AI_PROVIDERS`,
   no añadas condiciones por proveedor fuera de ahí. La clave del operador
   nunca se devuelve ni se registra (hacia fuera solo sale `hasKey`). Una
   ruta nueva del gateway falla cerrada: se rechaza todo lo que cambie el
   precio sin que el uso devuelto lo refleje (otra velocidad, herramientas
-  que ejecuta el proveedor, modos con descuento) y no se envía nada que no
-  se pueda cobrar.
+  que ejecuta el proveedor, modos con descuento, audio y vídeo), también si
+  llega dentro de la entrada y no en `tools`, y no se envía nada que no se
+  pueda cobrar. El flujo de un proveedor que solo da el uso al final
+  (OpenAI) no se corta cuando el cliente se va: se lee entero para cobrar
+  el uso exacto.
 - **Cuenta Nubimio** (`cuentanubimio.ts`, `routes/cuenta.ts`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.9): la sesión del panel
   abre también el correo. El salto solo lo pide la sesión del navegador

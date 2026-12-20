@@ -23,6 +23,12 @@ interface ProviderDef {
   baseUrlSetting: string;
   /** ¿Es suyo un modelo con este nombre? Gemini no lo define: se queda con el resto. */
   owns?: (model: string) => boolean;
+  /**
+   * Cuántas veces la entrada vale una escritura de caché corta y una larga cuando
+   * la fila de precios no trae el suyo (una tarifa manual sin esas casillas). Es
+   * el recargo que publica cada proveedor para sus modelos actuales.
+   */
+  cacheWrite: readonly [corta: number, larga: number];
 }
 
 const DEFS: Record<AiProvider, ProviderDef> = {
@@ -32,6 +38,7 @@ const DEFS: Record<AiProvider, ProviderDef> = {
     defaultBaseUrl: 'https://generativelanguage.googleapis.com',
     keySetting: 'ai.geminiApiKey',
     baseUrlSetting: 'ai.geminiBaseUrl',
+    cacheWrite: [1.25, 2],
   },
   anthropic: {
     label: 'Anthropic',
@@ -40,6 +47,7 @@ const DEFS: Record<AiProvider, ProviderDef> = {
     keySetting: 'ai.anthropicApiKey',
     baseUrlSetting: 'ai.anthropicBaseUrl',
     owns: (model) => model.startsWith('claude-'),
+    cacheWrite: [1.25, 2],
   },
   openai: {
     label: 'OpenAI',
@@ -49,6 +57,7 @@ const DEFS: Record<AiProvider, ProviderDef> = {
     baseUrlSetting: 'ai.openaiBaseUrl',
     // `gpt-…`, las series `o3`, `o4-mini`…, `chatgpt-…`, `codex-…` y el alias `chat-latest`.
     owns: (model) => /^(?:gpt-|chatgpt-|codex-|o[0-9])/.test(model) || model === 'chat-latest',
+    cacheWrite: [1.25, 2.5],
   },
 };
 
@@ -71,6 +80,8 @@ export function providerOf(model: string): AiProvider {
 
 export const providerLabel = (p: AiProvider): string => DEFS[p].label;
 export const providerVendor = (p: AiProvider): string => DEFS[p].vendor;
+/** Recargo de una escritura de caché sin precio propio: [corta, larga] veces la entrada. */
+export const cacheWriteFallback = (p: AiProvider): readonly [number, number] => DEFS[p].cacheWrite;
 
 export function getProviderApiKey(p: AiProvider): string | null {
   return getSetting(DEFS[p].keySetting);

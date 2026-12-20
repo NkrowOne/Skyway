@@ -298,13 +298,18 @@ function usageMetadataFromOpenAI(usage: any): any | null {
   return { promptTokenCount: prompt, cachedContentTokenCount: cached, candidatesTokenCount: completion, totalTokenCount: total };
 }
 
-/** Longitud de los textos de un objeto (sin firmas ni tipos): base de la estimación de un flujo cortado. */
+/**
+ * Longitud de los textos de un objeto (sin firmas ni tipos): base de la
+ * estimación de un flujo cortado. Una imagen o un fichero incrustados (URL
+ * `data:` o `file_data`) no cuentan: son megas de base64 que el proveedor no
+ * cobra por carácter, y contarlos inflaba la estimación hasta el tramo largo.
+ */
 function textChars(v: any, depth = 0): number {
-  if (typeof v === 'string') return v.length;
+  if (typeof v === 'string') return v.startsWith('data:') ? 0 : v.length;
   if (!v || typeof v !== 'object' || depth > 4) return 0;
   let n = 0;
   for (const [k, x] of Object.entries(v)) {
-    if (k === 'type' || k === 'signature' || k === 'id' || k === 'index') continue;
+    if (k === 'type' || k === 'signature' || k === 'id' || k === 'index' || k === 'file_data') continue;
     n += textChars(x, depth + 1);
   }
   return n;
@@ -340,12 +345,39 @@ function abortWithClient(reply: FastifyReply, timeoutMs: number): { signal: Abor
  * cada línea `data:` ya parseada a `onData`. Al cerrar el flujo (completo o
  * cortado) llama a `onEnd`, que mide con lo visto. Respeta la contrapresión del
  * cliente (no pide más al proveedor mientras el socket no drene) y se detiene en
- * cuanto `signal` aborta (cliente cerrado o tope vencido). Debe llamarse solo
- * cuando `upstream.ok` y hay cuerpo; toma control de la respuesta.
+ * cuanto `signal` aborta. Debe llamarse solo cuando `upstream.ok` y hay cuerpo;
+ * toma control de la respuesta.
+ *
+ * Quien manda es `signal`. Si está atada al cliente (`abortWithClient`), el flujo
+ * se corta cuando este se va. Si solo lleva el tope, se deja de reenviar y se
+ * sigue leyendo del proveedor hasta el final: es lo que necesita el que solo
+ * dice el uso en el último evento.
  */
 async function pipeSse(upstream: Response, reply: FastifyReply, signal: AbortSignal, onData: (obj: any) => void, onEnd: () => void): Promise<void> {
   reply.hijack();
   const raw = reply.raw;
+  let clienteFuera = raw.destroyed;
+  const alCerrar = () => {
+    clienteFuera = true;
+  };
+  raw.on('close', alCerrar);
+  // Espera a que el cliente drene o se vaya, lo que ocurra antes (un socket
+  // destruido no emite 'drain' jamás), sin dejar escuchas colgadas.
+  const drenajeOCierre = async (): Promise<void> => {
+    if (signal.aborted) return;
+    const ac = new AbortController();
+    const cortar = () => ac.abort();
+    signal.addEventListener('abort', cortar, { once: true });
+    const esperas = [once(raw, 'drain', { signal: ac.signal }), once(raw, 'close', { signal: ac.signal })];
+    // La que pierde se cancela con `ac`: su rechazo no debe quedar sin atender.
+    for (const e of esperas) e.catch(() => undefined);
+    try {
+      await Promise.race(esperas);
+    } finally {
+      signal.removeEventListener('abort', cortar);
+      ac.abort();
+    }
+  };
   raw.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
     'Cache-Control': 'no-cache, no-transform',
@@ -360,12 +392,13 @@ async function pipeSse(upstream: Response, reply: FastifyReply, signal: AbortSig
       if (signal.aborted) break;
       const { done, value } = await reader.read();
       if (done) break;
-      const drained = raw.write(Buffer.from(value)); // passthrough exacto (bytes) al cliente
-      // `write` devuelve false cuando el cliente no da abasto: se espera al
-      // 'drain' antes de pedir más al proveedor, en vez de acumularlo todo en
-      // memoria. Si mientras tanto el cliente se va o vence el tope, `signal`
-      // corta la espera (un socket destruido no emite 'drain' jamás).
-      if (!drained) await once(raw, 'drain', { signal });
+      if (!clienteFuera) {
+        const drained = raw.write(Buffer.from(value)); // passthrough exacto (bytes) al cliente
+        // `write` devuelve false cuando el cliente no da abasto: se espera al
+        // 'drain' antes de pedir más al proveedor, en vez de acumularlo todo en
+        // memoria. La espera termina también si el cliente se va o vence el tope.
+        if (!drained) await drenajeOCierre();
+      }
       pending += decoder.decode(value, { stream: true });
       let nl: number;
       while ((nl = pending.indexOf('\n')) >= 0) {
@@ -390,6 +423,7 @@ async function pipeSse(upstream: Response, reply: FastifyReply, signal: AbortSig
   } catch {
     /* corte del upstream, del cliente o del tope (`signal`): cerramos con lo que haya */
   } finally {
+    raw.off('close', alCerrar);
     try {
       raw.end();
     } catch {
@@ -804,8 +838,11 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       const url = `${getOpenAIBaseUrl()}/v1/${api === 'chat' ? 'chat/completions' : 'responses'}`;
       const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${pre.apiKey}` };
       const invalida = () => ({ error: { message: 'Respuesta no válida de OpenAI.', param: null, ...openaiErrorFor(502) } });
+      // Un 401 de OpenAI es por la clave del OPERADOR y su mensaje trae parte de
+      // ella: el cliente recibe un error propio, y no un 401 que achacaría a su clave.
+      const claveRechazada = () => gwError(req, reply, 502, 'El gateway de IA no ha podido autenticarse en OpenAI: revisa la clave de OpenAI del operador.');
       const bill = (usage: any, id: string | null, estimated: boolean) => {
-        const segments = openaiSegments(usage);
+        const segments = openaiSegments(usage, api);
         if (segments.length === 0) return;
         recordAiRequest({ workspace: ctx.workspace, keyId: ctx.key.id, provider: 'openai', model, segments, requestId: id || randomToken(12), estimated, via: pre.via });
       };
@@ -821,68 +858,81 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
         } catch (err: any) {
           return gwError(req, reply, 502, `No se pudo contactar con OpenAI: ${err?.message || 'error de red'}`);
         }
+        if (res.status === 401) return claveRechazada();
         if (data?.usage) bill(data.usage, typeof data.id === 'string' ? data.id : null, false);
         return reply.code(res.status).send(data);
       }
 
-      const link = abortWithClient(reply, 600_000);
+      // A diferencia de Gemini y de Anthropic, este flujo NO se corta cuando el
+      // cliente se va. OpenAI solo dice el uso en el último evento: cortando, lo ya
+      // gastado (la entrada, el razonamiento, el contexto de una respuesta
+      // anterior) se cobraría por una estimación muy por debajo del coste. Se deja
+      // de reenviar y se lee hasta el final, con el mismo tope que una petición sin
+      // streaming, que tampoco se interrumpe.
+      const signal = AbortSignal.timeout(600_000);
+      let upstream: Response;
       try {
-        let upstream: Response;
-        try {
-          upstream = await fetch(url, { method: 'POST', headers, body: JSON.stringify(outBody), signal: link.signal });
-        } catch (err: any) {
-          return gwError(req, reply, 502, `No se pudo contactar con OpenAI: ${err?.message || 'error de red'}`);
-        }
-        if (!upstream.ok || !upstream.body) {
-          const data = await upstream.json().catch(invalida);
-          return reply.code(upstream.status).send(data);
-        }
-        // El uso llega al final: en Chat Completions, en el último trozo; en
-        // Responses, en `response.completed`. Si el flujo se corta antes, OpenAI
-        // ya ha cobrado la entrada y lo generado: se registra una estimación
-        // (entrada por el tamaño de lo enviado, salida por lo reenviado) marcada
-        // `estimated`. Un `response.failed` sin uso no se cobra.
-        let usage: any = null;
-        let id: string | null = null;
-        let started = false;
-        let failed = false;
-        let outChars = 0;
-        await pipeSse(
-          upstream,
-          reply,
-          link.signal,
-          (obj) => {
-            if (api === 'chat') {
-              started = true;
-              if (obj.usage) usage = obj.usage;
-              if (typeof obj.id === 'string') id = obj.id;
-              if (Array.isArray(obj.choices)) for (const c of obj.choices) outChars += textChars(c?.delta);
-              return;
-            }
-            const r = obj.response;
-            if (r && typeof r === 'object') {
-              started = true;
-              if (typeof r.id === 'string') id = r.id;
-              if (r.usage && typeof r.usage === 'object') usage = r.usage;
-            }
-            if (obj.type === 'response.failed' || obj.type === 'error') failed = true;
-            else if (typeof obj.type === 'string' && obj.type.endsWith('.delta')) outChars += textChars(obj.delta);
-          },
-          () => {
-            if (usage) return bill(usage, id, false);
-            if (!started || failed) return;
-            const enviado = api === 'chat' ? textChars(body.messages ?? '') : textChars(body.input ?? '') + textChars(body.instructions ?? '');
-            const estimate =
-              api === 'chat'
-                ? { prompt_tokens: estimateTokensFromChars(enviado), completion_tokens: estimateTokensFromChars(outChars) }
-                : { input_tokens: estimateTokensFromChars(enviado), output_tokens: estimateTokensFromChars(outChars) };
-            bill(estimate, id ? `${id}:est` : null, true);
-          },
-        );
-        return reply;
-      } finally {
-        link.release();
+        upstream = await fetch(url, { method: 'POST', headers, body: JSON.stringify(outBody), signal });
+      } catch (err: any) {
+        return gwError(req, reply, 502, `No se pudo contactar con OpenAI: ${err?.message || 'error de red'}`);
       }
+      if (upstream.status === 401) {
+        await upstream.body?.cancel().catch(() => undefined);
+        return claveRechazada();
+      }
+      if (!upstream.ok || !upstream.body) {
+        const data = await upstream.json().catch(invalida);
+        return reply.code(upstream.status).send(data);
+      }
+      // El uso llega al final: en Chat Completions, en el último trozo; en
+      // Responses, en `response.completed`. Si no llega (OpenAI corta o vence el
+      // tope), la entrada y lo generado ya están cobrados: se registra una
+      // estimación (entrada por el tamaño de lo enviado, herramientas incluidas;
+      // salida por lo recibido) marcada `estimated`. Una respuesta que falla sin
+      // uso no se cobra.
+      let usage: any = null;
+      let id: string | null = null;
+      let started = false;
+      let failed = false;
+      let outChars = 0;
+      await pipeSse(
+        upstream,
+        reply,
+        signal,
+        (obj) => {
+          if (api === 'chat') {
+            // Un trozo con `error` es un fallo a mitad de flujo, no una respuesta.
+            if (obj.error) failed = true;
+            if (obj.usage) usage = obj.usage;
+            if (typeof obj.id === 'string') id = obj.id;
+            if (Array.isArray(obj.choices)) {
+              started = true;
+              for (const c of obj.choices) outChars += textChars(c?.delta);
+            }
+            return;
+          }
+          const r = obj.response;
+          if (r && typeof r === 'object') {
+            started = true;
+            if (typeof r.id === 'string') id = r.id;
+            if (r.usage && typeof r.usage === 'object') usage = r.usage;
+          }
+          if (obj.type === 'response.failed' || obj.type === 'error') failed = true;
+          else if (typeof obj.type === 'string' && obj.type.endsWith('.delta')) outChars += textChars(obj.delta);
+        },
+        () => {
+          if (usage) return bill(usage, id, false);
+          if (!started || failed) return;
+          const herramientas = Array.isArray(body.tools) ? JSON.stringify(body.tools).length : 0;
+          const enviado = herramientas + (api === 'chat' ? textChars(body.messages ?? '') : textChars(body.input ?? '') + textChars(body.instructions ?? ''));
+          const estimate =
+            api === 'chat'
+              ? { prompt_tokens: estimateTokensFromChars(enviado), completion_tokens: estimateTokensFromChars(outChars) }
+              : { input_tokens: estimateTokensFromChars(enviado), output_tokens: estimateTokensFromChars(outChars) };
+          bill(estimate, id ? `${id}:est` : null, true);
+        },
+      );
+      return reply;
     };
     proxy.post('/gw/openai/v1/chat/completions', { bodyLimit: GW_BODY_LIMIT }, openaiProxy('chat'));
     proxy.post('/gw/openai/v1/responses', { bodyLimit: GW_BODY_LIMIT }, openaiProxy('responses'));

@@ -2,14 +2,14 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getAllowedModels, setAllowedModels, setAnthropicApiKey, setGeminiApiKey, setOpenAIApiKey } from '../src/aigateway';
 import {
-  aiPricesTick, ensureFreshPrices, GEMINI_LIST_DATE, getAvailableModels, getSyncState, GOOGLE_PRICING_URL, GOOGLE_PRICING_URL_ALT,
+  aiPricesTick, ensureFreshPrices, GEMINI_LIST_DATE, getAvailableModels, getListUsd, getSyncState, GOOGLE_PRICING_URL, GOOGLE_PRICING_URL_ALT,
   parseGooglePricingMarkdown, setPricesConfig, syncAiModelPrices,
 } from '../src/aiprices';
 import { ANTHROPIC_LIST_DATE, ANTHROPIC_PRICING_URL, loadAnthropicPrices, parseAnthropicPricingMarkdown } from '../src/anthropicprices';
 import { leerPaginaOpenAI, OPENAI_LIST_DATE, OPENAI_LIST_USD, OPENAI_PRICING_URL, parseOpenAIPricingMarkdown } from '../src/openaiprices';
 import { buildApp } from '../src/app';
 import { signToken } from '../src/auth';
-import { closeDb, createUser, deleteModelPrice, getModelPrice, initDb, listModelPrices, setModelPrice, setSetting } from '../src/db';
+import { closeDb, createUser, deleteModelPrice, getModelPrice, getSetting, initDb, listModelPrices, setModelPrice, setSetting } from '../src/db';
 import { hashPassword } from '../src/util';
 
 /**
@@ -307,6 +307,25 @@ describe('página de precios de OpenAI', () => {
     // Un tramo largo sin precio no crea tramo.
     expect(prices['gpt-5.6-cyber'].long).toBeUndefined();
     expect(prices['gpt-5.3-codex']).toMatchObject({ in: 1.75, cache: 0.175, out: 14 });
+  });
+
+  it('si la primera tabla de especializados pasa a ser de otra velocidad, no se lee', () => {
+    const otraVelocidad = leerPaginaOpenAI(OPENAI_MD.replace('Specialized models\n\nStandard\n', 'Specialized models\n\nStandard\n\nBatch\n'));
+    expect([...otraVelocidad.especializados]).toEqual([]);
+    expect(otraVelocidad.prices['gpt-6-cyber']).toBeUndefined();
+    // El resto de la página se lee igual.
+    expect(otraVelocidad.prices['gpt-6.2-sol']).toEqual(prices['gpt-6.2-sol']);
+    const sinEtiqueta = leerPaginaOpenAI(OPENAI_MD.replace('Specialized models\n\nStandard\n', 'Specialized models\n'));
+    expect([...sinEtiqueta.especializados]).toEqual([]);
+  });
+
+  it('el umbral del tramo largo solo sale de su frase; otra cifra de tokens no lo cambia', () => {
+    const md = OPENAI_MD.replace('# Pricing', '# Pricing\n\nSearch content is billed as a fixed block of up to 8,000 input tokens per call.');
+    expect(md).not.toBe(OPENAI_MD);
+    expect(leerPaginaOpenAI(md).prices['gpt-6.2-sol'].long?.threshold).toBe(272_000);
+    const otro = OPENAI_MD.replace(/requests with up to [0-9,]+ input tokens/, 'requests with up to 400,000 input tokens');
+    expect(otro).not.toBe(OPENAI_MD);
+    expect(leerPaginaOpenAI(otro).prices['gpt-6.2-sol'].long?.threshold).toBe(400_000);
   });
 
   it('una página sin la sección estándar no da ninguna tarifa, y el catálogo interno es coherente', () => {
@@ -767,6 +786,28 @@ describe('cuándo se refresca la tarifa', () => {
     llamadas = [];
     await aiPricesTick(new Date());
     expect(llamadas).toEqual([]);
+  });
+
+  it('la lectura que guardó una versión anterior (solo la de Gemini) vale hasta el primer pase', async () => {
+    await aiPricesTick(new Date());
+    setSetting('ai.prices.lists', null);
+    setSetting(
+      'ai.prices.geminiList',
+      JSON.stringify({ at: Date.now(), source: 'google', date: '2026-12-01', prices: { 'gemini-9-de-antes': { in: 1, cache: 0.1, out: 4 } }, heredados: [], listados: null }),
+    );
+    expect(getListUsd()['gemini-9-de-antes']).toMatchObject({ in: 1, out: 4 });
+    // Se ofrece lo que Google publicaba entonces, no el catálogo entero con los modelos retirados.
+    const gemini = getAvailableModels().filter((m) => m.provider === 'gemini');
+    expect(gemini.map((m) => m.model)).toEqual(['gemini-9-de-antes']);
+    expect(gemini[0]).toMatchObject({ source: 'google', date: '2026-12-01', listed: null });
+
+    // El siguiente tic hace el pase que la sustituye por la de todos los proveedores.
+    llamadas = [];
+    await aiPricesTick(new Date());
+    expect(llamadas).toContain(GOOGLE_PRICING_URL);
+    expect(getSetting('ai.prices.geminiList')).toBeNull();
+    expect(getSetting('ai.prices.lists')).not.toBeNull();
+    expect(getListUsd()['gemini-9-de-antes']).toBeUndefined();
   });
 });
 

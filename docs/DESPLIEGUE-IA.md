@@ -209,7 +209,10 @@ Google y de OpenAI funcionan sin configurar nada. `SKYWAY_AI_OPENAI_BASE_URL`
 Completions) y, por Chat Completions, los de Gemini: si el operador no tiene clave de OpenAI,
 usa `SKYWAY_AI_API_KEY` como clave y esa dirección como `baseURL` para llegar a Gemini. El
 gateway sirve siempre la velocidad estándar y rechaza lo que el proveedor cobra aparte
-(herramientas que ejecuta el proveedor, modo en segundo plano, audio). El consumo se mide por proyecto y se factura a su
+(herramientas que ejecuta el proveedor, modo en segundo plano, audio y vídeo). Una respuesta en
+streaming de OpenAI se cobra entera aunque cierres la conexión a la mitad (OpenAI solo da el
+consumo al final): para acotar el gasto, limita la salida con `max_output_tokens` o
+`max_completion_tokens`. El consumo se mide por proyecto y se factura a su
 cuenta. Activarla crea una credencial y exige **sesión de navegador** (opción «Activar la IA en
 este proyecto» al crearlo, o botón «IA» del proyecto): con un token `sky_`, `POST /api/projects`
 con `ai: true` crea el proyecto y responde `ai: {ok: false, code: "session_required"}`. Consultar

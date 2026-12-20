@@ -219,7 +219,9 @@ Al desconectarse el cliente a mitad de una respuesta en streaming, Skyway
 seguía leyendo la respuesta de Gemini hasta el final (hasta 300 s) y esos
 tokens se facturaban al workspace; además se escribía en el socket sin mirar
 si admitía más. Ahora la petición se aborta al cerrarse la respuesta y se
-respeta la contrapresión (`drain`).
+respeta la contrapresión (`drain`). La excepción es OpenAI, que solo dice el
+uso en el último evento: su flujo se lee hasta el final aunque el cliente se
+vaya (sin reenviarlo), porque cortarlo dejaría sin cobrar lo ya gastado.
 
 ### 3.12 Panel (`web/`)
 

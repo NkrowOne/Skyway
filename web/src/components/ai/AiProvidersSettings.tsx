@@ -3,7 +3,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Pencil } from 'lucide-react';
 import { api } from '../../api';
 import { Button, Chip, ErrorState, Field, Modal, Segmented, Skeleton, useToast } from '../ui';
-import { AI_PROVIDERS, AiBillingMode, AiModelPriceFull, AiModelPricesFull, AiProvidersConfig, CACHE_WRITE_LABEL, PROVIDER_LABEL, PROVIDER_VENDOR } from '../../aitypes';
+import {
+  AI_PROVIDERS, AiBillingMode, AiModelPriceFull, AiModelPricesFull, AiProvidersConfig, CACHE_WRITE_FALLBACK, CACHE_WRITE_LABEL, PROVIDER_LABEL, PROVIDER_VENDOR,
+} from '../../aitypes';
 import { cx, fmtDate } from '../../utils';
 
 /** Céntimos por millón de tokens → unidades de moneda por millón, como texto editable. */
@@ -217,7 +219,7 @@ function ModelPricesTable() {
         ))
       )}
       <p className="border-t border-line px-4 py-2.5 text-xs text-subtle">
-        Caché escrita: corta / larga (5 min y 1 h en Anthropic; 30 min y 12 h en OpenAI). Si no tiene precio propio, se cobra a 1,25 veces la entrada (corta) o 2 veces la entrada (larga).
+        Caché escrita: corta / larga (5 min y 1 h en Anthropic; 30 min y 12 h en OpenAI). Si no tiene precio propio, se cobra a 1,25 veces la entrada (corta) o 2 veces la entrada (larga; 2,5 veces en OpenAI).
       </p>
       {editing && <PriceEditor price={editing} onClose={() => setEditing(null)} />}
     </section>
@@ -274,6 +276,7 @@ function PriceEditor({ price, onClose }: { price: AiModelPriceFull; onClose: () 
   });
   const cur = `${price.currency}/M`;
   const escritura = CACHE_WRITE_LABEL[price.provider];
+  const recargo = CACHE_WRITE_FALLBACK[price.provider];
   const input = (k: keyof typeof f, placeholder = '') => <input className="input tnum" inputMode="decimal" value={f[k]} onChange={set(k)} placeholder={placeholder} />;
   return (
     <Modal open onClose={onClose} title={`Precio de ${price.model}`} wide>
@@ -282,8 +285,8 @@ function PriceEditor({ price, onClose }: { price: AiModelPriceFull; onClose: () 
           <Field label={`Entrada (${cur})`}>{input('in')}</Field>
           <Field label={`Caché leída (${cur})`}>{input('cache')}</Field>
           <Field label={`Salida (${cur})`}>{input('out')}</Field>
-          <Field label={`Caché escrita ${escritura.corta} (${cur})`} hint="Vacío: 1,25 × entrada">{input('w5')}</Field>
-          <Field label={`Caché escrita ${escritura.larga} (${cur})`} hint="Vacío: 2 × entrada">{input('w1')}</Field>
+          <Field label={`Caché escrita ${escritura.corta} (${cur})`} hint={`Vacío: ${recargo.corta} × entrada`}>{input('w5')}</Field>
+          <Field label={`Caché escrita ${escritura.larga} (${cur})`} hint={`Vacío: ${recargo.larga} × entrada`}>{input('w1')}</Field>
           <Field label="Margen sobre la venta (%)">{input('margin', '0')}</Field>
         </div>
         <div className="rounded-lg border border-line p-3">

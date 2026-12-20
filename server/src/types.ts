@@ -1035,7 +1035,7 @@ export interface AiModelPriceRow {
   // la misma razón que en `WorkspaceRow`.
   /** `gemini` | `anthropic` | `openai`, derivado del nombre del modelo (`providerOf`). */
   provider?: string;
-  /** Escritura de caché corta y larga (5 min y 1 h en Anthropic, 30 min y 12 h en OpenAI; micro-céntimos/Mtok); null = 1,25× y 2× la entrada. */
+  /** Escritura de caché corta y larga (5 min y 1 h en Anthropic, 30 min y 12 h en OpenAI; micro-céntimos/Mtok); null = el recargo del proveedor sobre la entrada (1,25× y 2×; en OpenAI, 1,25× y 2,5×). */
   cost_micros_cache_write_5m?: number | null;
   cost_micros_cache_write_1h?: number | null;
   /** Tramo de contexto largo: a partir de cuántos tokens de entrada se aplica (null = sin tramo). */

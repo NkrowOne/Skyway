@@ -139,8 +139,8 @@ function tablas(md: string): { head: string[]; rows: string[][] }[] {
  * Lee la tarifa «Standard» de la página de precios de OpenAI:
  *  - la sección «Standard pricing data», con una tabla de modelos con tarifa
  *    corta y larga y otra de modelos con una sola tarifa;
- *  - la primera tabla de «Specialized models» (también estándar), donde el
- *    tramo va en el nombre de la fila.
+ *  - la primera tabla de «Specialized models», solo si va bajo la etiqueta
+ *    «Standard»; ahí el tramo va en el nombre de la fila.
  * Las columnas se localizan por el texto de la cabecera. Es contenido ajeno:
  * una fila sin entrada o sin salida se descarta, y una tabla con columnas que
  * no se reconocen, también.
@@ -148,10 +148,12 @@ function tablas(md: string): { head: string[]; rows: string[][] }[] {
 export function leerPaginaOpenAI(md: string): LecturaOpenAI {
   const prices: Record<string, ListPrice> = {};
   const especializados = new Set<string>();
-  // El umbral del tramo largo lo dice la propia página.
-  const umbralTexto = /up to\s+([0-9][0-9,]*)\s+input tokens/i.exec(md)?.[1];
+  // El umbral del tramo largo lo dice la propia página («use Short for requests
+  // with up to 272,000 input tokens»). Otra frase con otra cifra de tokens no vale:
+  // un umbral mal leído y bajo cobraría casi todo a la tarifa larga.
+  const umbralTexto = /requests with up to\s+([0-9][0-9,]*)\s+input tokens/i.exec(md)?.[1];
   const umbralLeido = umbralTexto ? Number(umbralTexto.replace(/,/g, '')) : NaN;
-  const threshold = Number.isFinite(umbralLeido) && umbralLeido >= 1000 ? umbralLeido : OPENAI_LONG_THRESHOLD;
+  const threshold = Number.isFinite(umbralLeido) && umbralLeido >= 100_000 ? umbralLeido : OPENAI_LONG_THRESHOLD;
 
   const col = (head: string[], name: string) => head.indexOf(name);
   const fila = (row: string[], c: { in: number; out: number; cache: number; w30: number; w12: number }) => {
@@ -191,11 +193,17 @@ export function leerPaginaOpenAI(md: string): LecturaOpenAI {
     }
   }
 
-  // Modelos especializados: la primera tabla tras el ancla es la estándar.
+  // Modelos especializados: la primera tabla tras el ancla, que va bajo la
+  // etiqueta «Standard». Si la página cambia el orden y la primera pasa a ser de
+  // otra velocidad, no se lee: esos precios no son los que cobra el gateway.
   const ancla = md.indexOf('id="specialized-models"');
   if (ancla >= 0) {
-    const t = tablas(md.slice(ancla)).find((x) => col(x.head, 'model') >= 0 && col(x.head, 'input') >= 0 && col(x.head, 'output') >= 0);
-    if (t) {
+    const seccion = md.slice(ancla);
+    const primera = /^[ \t]*\|/m.exec(seccion);
+    const etiquetas = (primera ? seccion.slice(0, primera.index) : '').match(/^[ \t]*(?:Standard|Fast|Ultrafast|Priority|Batch|Flex)[ \t]*$/gim) ?? [];
+    const estandar = etiquetas.length > 0 && etiquetas[etiquetas.length - 1].trim().toLowerCase() === 'standard';
+    const t = estandar ? tablas(seccion)[0] : undefined;
+    if (t && col(t.head, 'model') >= 0 && col(t.head, 'input') >= 0 && col(t.head, 'output') >= 0) {
       const m = col(t.head, 'model');
       const c = { in: col(t.head, 'input'), out: col(t.head, 'output'), cache: col(t.head, 'cached input'), w30: col(t.head, '30m write'), w12: col(t.head, '12h write') };
       const cortas = new Map<string, Omit<ListPrice, 'long'>>();

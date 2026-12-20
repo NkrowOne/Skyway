@@ -18,7 +18,7 @@ import {
   setSetting,
   workspaceAiSaleMicrosSince,
 } from './db';
-import { getProviderApiKey, getProviderBaseUrl, setProviderApiKey, setProviderBaseUrl } from './aiproviders';
+import { cacheWriteFallback, getProviderApiKey, getProviderBaseUrl, providerOf, setProviderApiKey, setProviderBaseUrl } from './aiproviders';
 import type { AiProvider } from './aiproviders';
 import { getBillingProfile } from './company';
 import { AiModelPriceRow, WorkspaceRow } from './types';
@@ -353,9 +353,12 @@ export function sumUsage(segments: AiUsage[]): AiUsage {
  * Coste del proveedor (micro-céntimos, con fracción) de las llamadas de una
  * petición. El tramo de contexto largo se decide por llamada, con toda su
  * entrada (sin caché, leída y escrita), como lo tarifa el proveedor. Una
- * escritura de caché sin precio propio vale 1,25× (5 min) o 2× (1 h) la entrada.
+ * escritura de caché sin precio propio vale lo que recarga su proveedor sobre
+ * la entrada (`cacheWriteFallback`: 1,25× y 2× en Anthropic, 1,25× y 2,5× en
+ * OpenAI).
  */
 export function providerCostMicros(row: AiModelPriceRow, segments: AiUsage[]): number {
+  const [xCorta, xLarga] = cacheWriteFallback(providerOf(row.model));
   let total = 0;
   for (const s of segments) {
     const inputTotal = s.in + s.cacheRead + s.cacheWrite5m + s.cacheWrite1h;
@@ -365,8 +368,8 @@ export function providerCostMicros(row: AiModelPriceRow, segments: AiUsage[]): n
     const rCache = long
       ? row.long_cost_micros_cache ?? (row.cost_micros_in > 0 ? (row.cost_micros_cache * rIn) / row.cost_micros_in : row.cost_micros_cache)
       : row.cost_micros_cache;
-    const rW5 = (long ? row.long_cost_micros_cache_write_5m : row.cost_micros_cache_write_5m) ?? rIn * 1.25;
-    const rW1 = (long ? row.long_cost_micros_cache_write_1h : row.cost_micros_cache_write_1h) ?? rIn * 2;
+    const rW5 = (long ? row.long_cost_micros_cache_write_5m : row.cost_micros_cache_write_5m) ?? rIn * xCorta;
+    const rW1 = (long ? row.long_cost_micros_cache_write_1h : row.cost_micros_cache_write_1h) ?? rIn * xLarga;
     total += (s.in * rIn + s.cacheRead * rCache + s.cacheWrite5m * rW5 + s.cacheWrite1h * rW1 + s.out * rOut) / 1e6;
   }
   return total;
@@ -522,17 +525,17 @@ export function parseBetas(h: string | string[] | undefined): string[] {
 export type OpenAIApi = 'chat' | 'responses';
 
 /**
- * Traduce el `usage` de OpenAI a una llamada tarifable. Sirve para las dos API:
- * Chat Completions (`prompt_tokens`, `completion_tokens`) y Responses
- * (`input_tokens`, `output_tokens`). En ambas la entrada total incluye lo leído
+ * Traduce el `usage` de OpenAI a una llamada tarifable. Cada API lo da con sus
+ * nombres: Chat Completions, `prompt_tokens` y `completion_tokens`; Responses,
+ * `input_tokens` y `output_tokens`. En ambas la entrada total incluye lo leído
  * y lo escrito en caché, que se tarifan aparte y por eso se restan. La escritura
  * de 30 min ocupa la columna de escritura corta y la de 12 h, la larga; lo que
  * no venga desglosado se cobra como 30 min, que es la de por defecto.
  */
-export function openaiSegments(u: any): AiUsage[] {
+export function openaiSegments(u: any, api: OpenAIApi): AiUsage[] {
   if (!u || typeof u !== 'object') return [];
   const num = (x: unknown) => Math.max(0, Number(x ?? 0) || 0);
-  const chat = u.prompt_tokens != null || u.completion_tokens != null;
+  const chat = api === 'chat';
   const total = num(chat ? u.prompt_tokens : u.input_tokens);
   const d = (chat ? u.prompt_tokens_details : u.input_tokens_details) ?? {};
   const cacheRead = Math.min(num(d.cached_tokens), total);
@@ -541,7 +544,11 @@ export function openaiSegments(u: any): AiUsage[] {
   return [{ in: total - cacheRead - written, cacheRead, cacheWrite5m: written - w12h, cacheWrite1h: w12h, out: num(chat ? u.completion_tokens : u.output_tokens) }];
 }
 
-/** Herramientas de Responses que ejecuta el CLIENTE; el resto las ejecuta OpenAI y las cobra aparte. */
+/**
+ * Herramientas que ejecuta el CLIENTE; el resto las ejecuta OpenAI y las cobra
+ * aparte (por llamada o por sesión). La lectura de vídeo queda fuera aunque la
+ * ejecute el cliente: su audio no se puede cobrar con la tarifa de texto.
+ */
 function isOpenAIClientTool(t: any, api: OpenAIApi, depth = 0): boolean {
   if (!t || typeof t !== 'object') return false;
   const type = t.type ?? 'function';
@@ -552,14 +559,76 @@ function isOpenAIClientTool(t: any, api: OpenAIApi, depth = 0): boolean {
   if (type === 'namespace') return depth < 2 && Array.isArray(t.tools) && t.tools.every((x: any) => isOpenAIClientTool(x, api, depth + 1));
   // Con contenedor, el shell corre en OpenAI (se cobra por sesión); en local, en el cliente.
   if (type === 'shell') return t.environment?.type === 'local';
-  if (type === 'tool_search' || type === 'video_read') return t.execution === 'client';
+  if (type === 'tool_search') return t.execution === 'client';
   return false;
+}
+
+const herramientaNoDisponible = (t: any): string =>
+  `La herramienta «${String(t?.type ?? t?.name ?? '?')}» se ejecuta en el servidor del proveedor y no está disponible en este gateway.`;
+
+/**
+ * Herramientas que llegan DENTRO de la entrada de Responses y no en `tools`: un
+ * elemento puede añadirlas a mitad de conversación (`additional_tools`), darlas
+ * como resultado de una búsqueda (`tool_search_output`) o cambiarlas
+ * (`configuration_update`, con `add`/`replace`). Pasan el mismo filtro que
+ * `tools`; si no, cualquiera activaría por ahí las que ejecuta OpenAI. Se mira
+ * todo elemento que traiga `tools`, sea del tipo que sea, y lo que no se
+ * reconoce se rechaza.
+ */
+function openaiInputToolsProblem(item: any): string | null {
+  const tools = item.tools;
+  if (tools == null) return null;
+  if (Array.isArray(tools)) {
+    const bad = tools.find((t: any) => !isOpenAIClientTool(t, 'responses'));
+    return bad === undefined ? null : herramientaNoDisponible(bad);
+  }
+  if (typeof tools !== 'object') return 'El campo «tools» de un elemento de la entrada no es válido.';
+  for (const k of Object.keys(tools)) {
+    // Quitar herramientas no cambia el precio.
+    if (k === 'remove') continue;
+    if ((k !== 'add' && k !== 'replace') || !Array.isArray(tools[k])) return `El cambio de herramientas «${k}» no está disponible en este gateway.`;
+    for (const e of tools[k]) {
+      if (e?.definition != null) {
+        if (!isOpenAIClientTool(e.definition, 'responses')) return herramientaNoDisponible(e.definition);
+        continue;
+      }
+      // Una referencia reactiva una herramienta ya declarada: solo las del cliente.
+      const ref = e?.reference;
+      if (!ref || typeof ref !== 'object' || !['function', 'custom', 'namespace'].includes(ref.type)) return herramientaNoDisponible(ref ?? e);
+    }
+  }
+  return null;
+}
+
+/** Tipo de la primera parte de audio o de vídeo de una lista de contenido, o null. */
+function openaiMediaPart(parts: unknown): string | null {
+  if (!Array.isArray(parts)) return null;
+  for (const p of parts) if (p && typeof p === 'object' && typeof p.type === 'string' && /audio|video/.test(p.type)) return p.type;
+  return null;
+}
+
+/**
+ * Audio o vídeo en lo que se envía (mensajes, entrada y resultados de
+ * herramientas). OpenAI los cuenta con otra regla que el texto y el uso que
+ * devuelve no basta para cobrarlos, así que no pasan.
+ */
+function openaiMediaProblem(body: any, api: OpenAIApi): string | null {
+  const items = api === 'chat' ? body.messages : body.input;
+  if (!Array.isArray(items)) return null;
+  // La entrada de Responses puede ser también una lista directa de partes.
+  let found = openaiMediaPart(items);
+  for (const it of items) {
+    if (found) break;
+    if (!it || typeof it !== 'object') continue;
+    found = openaiMediaPart(it.content) ?? openaiMediaPart(it.output) ?? (api === 'chat' && it.audio != null ? 'audio' : null);
+  }
+  return found ? `El contenido de tipo «${found}» (audio o vídeo) no está disponible en este gateway.` : null;
 }
 
 /**
  * Validación que falla cerrada para OpenAI: todo lo que cambia el precio de una
  * petición sin que el uso devuelto lo refleje se rechaza (otra velocidad, modo en
- * segundo plano con descuento, herramientas que ejecuta OpenAI, audio…), y
+ * segundo plano con descuento, herramientas que ejecuta OpenAI, audio y vídeo…), y
  * también lo que usa estado guardado en la cuenta del operador que no se creó
  * por este gateway. Devuelve el motivo o null.
  */
@@ -579,9 +648,15 @@ export function openaiRequestProblem(body: any, api: OpenAIApi): string | null {
   if (body.tools != null) {
     if (!Array.isArray(body.tools)) return 'El parámetro «tools» debe ser una lista.';
     const bad = body.tools.find((t: any) => !isOpenAIClientTool(t, api));
-    if (bad) return `La herramienta «${String(bad?.type ?? bad?.name ?? '?')}» se ejecuta en el servidor del proveedor y no está disponible en este gateway.`;
+    if (bad !== undefined) return herramientaNoDisponible(bad);
   }
-  return null;
+  if (api === 'responses' && Array.isArray(body.input)) {
+    for (const item of body.input) {
+      const problem = item && typeof item === 'object' ? openaiInputToolsProblem(item) : null;
+      if (problem) return problem;
+    }
+  }
+  return openaiMediaProblem(body, api);
 }
 
 /** Claves de herramientas de Gemini sin tarifa medible por tokens (búsqueda, URL, ejecución, mapas). */

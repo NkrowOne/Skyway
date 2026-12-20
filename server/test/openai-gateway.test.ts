@@ -1,6 +1,10 @@
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { getAllowedModels, PROXY_KEY_PREFIX, setAllowedModels, setAnthropicApiKey, setGeminiApiKey, setOpenAIApiKey } from '../src/aigateway';
+import {
+  getAllowedModels, PROXY_KEY_PREFIX, providerCostMicros, setAllowedModels, setAnthropicApiKey, setGeminiApiKey, setOpenAIApiKey,
+} from '../src/aigateway';
 import { setPricesConfig } from '../src/aiprices';
 import { buildApp } from '../src/app';
 import { hashApiToken, signToken } from '../src/auth';
@@ -8,7 +12,7 @@ import {
   aiUsageAggregate, closeDb, createUser, createWorkspaceApiKey, createWorkspaceRow, getModelPrice, getWorkspace, initDb, setModelPrice, updateWorkspaceAi,
 } from '../src/db';
 import { OPENAI_LIST_USD } from '../src/openaiprices';
-import type { WorkspaceRow } from '../src/types';
+import type { AiModelPriceRow, WorkspaceRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
 
 /**
@@ -28,7 +32,7 @@ let adminCookie = '';
 
 type Llamada = { url: string; headers: Record<string, string>; body: Json };
 let llamadas: Llamada[] = [];
-let respuesta: () => Response = () => new Response('{}');
+let respuesta: (init: RequestInit) => Response = () => new Response('{}');
 
 function json(body: Json, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -113,7 +117,7 @@ beforeEach(() => {
     'fetch',
     vi.fn(async (url: string, init: RequestInit) => {
       llamadas.push({ url: String(url), headers: init.headers as Record<string, string>, body: init.body ? JSON.parse(String(init.body)) : null });
-      return respuesta();
+      return respuesta(init);
     }),
   );
 });
@@ -189,6 +193,41 @@ describe('Responses sin streaming', () => {
     expect(r.status).toBe(429);
     expect(r.json.error.code).toBe('rate_limit_exceeded');
     expect(uso(ws, 'gpt-6.2-sol')).toEqual([]);
+  });
+});
+
+describe('clave del operador rechazada por OpenAI', () => {
+  it('responde con un error propio, sin el mensaje de OpenAI (que trae parte de la clave)', async () => {
+    const { ws, clave } = cuentaNueva();
+    respuesta = () => json({ error: { message: 'Incorrect API key provided: sk-opera*******enai. You can find your API key at…', type: 'invalid_request_error', param: null, code: 'invalid_api_key' } }, 401);
+    for (const stream of [false, true]) {
+      const r = await llamar('responses', { model: 'gpt-6.2-sol', input: 'x', stream }, clave);
+      // No es un 401: la clave `skai_` del cliente es buena, la que falla es la del operador.
+      expect(r.status, r.body).toBe(502);
+      expect(r.json.error).toMatchObject({ type: 'api_error', param: null, code: null });
+      expect(r.json.error.message).toContain('clave de OpenAI del operador');
+      expect(r.body).not.toContain('sk-opera');
+      expect(r.body).not.toContain('Incorrect API key');
+    }
+    const chat = await llamar('chat/completions', { model: 'gpt-6.2-sol', messages: [{ role: 'user', content: 'x' }] }, clave);
+    expect(chat.status).toBe(502);
+    expect(chat.body).not.toContain('sk-opera');
+    expect(uso(ws, 'gpt-6.2-sol')).toEqual([]);
+  });
+});
+
+describe('escritura de caché sin precio propio', () => {
+  // Una tarifa escrita a mano puede dejar vacías las casillas de la escritura de caché.
+  const fila = (model: string): AiModelPriceRow => ({
+    model, cost_micros_in: 100e6, cost_micros_cache: 10e6, cost_micros_out: 400e6, margin_pct: 0, currency: 'EUR', source: 'manual', synced_at: null, updated_at: 0,
+  });
+  const escrito = [{ in: 0, cacheRead: 0, cacheWrite5m: 1_000_000, cacheWrite1h: 1_000_000, out: 0 }];
+
+  it('vale el recargo de su proveedor sobre la entrada: 1,25× y 2,5× en OpenAI, 1,25× y 2× en Anthropic', () => {
+    expect(providerCostMicros(fila('gpt-manual-1'), escrito)).toBe(100e6 * 1.25 + 100e6 * 2.5);
+    expect(providerCostMicros(fila('claude-manual-1'), escrito)).toBe(100e6 * 1.25 + 100e6 * 2);
+    // Con precio propio, manda el de la fila.
+    expect(providerCostMicros({ ...fila('gpt-manual-1'), cost_micros_cache_write_5m: 100e6, cost_micros_cache_write_1h: 100e6 }, escrito)).toBe(200e6);
   });
 });
 
@@ -279,6 +318,108 @@ describe('streaming', () => {
     expect(uso(ws, 'gpt-6.2-sol')).toEqual([]);
   });
 
+  it('si el cliente se va a mitad del flujo, se lee hasta el final y se cobra el uso exacto', async () => {
+    const { ws, clave } = cuentaNueva();
+    const enc = new TextEncoder();
+    const evento = (e: Json) => enc.encode(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`);
+    let flujo!: ReadableStreamDefaultController<Uint8Array>;
+    let abortado = false;
+    respuesta = (init) => {
+      const body = new ReadableStream<Uint8Array>({
+        start(c) {
+          flujo = c;
+          c.enqueue(evento({ type: 'response.created', response: { id: 'resp_se_va' } }));
+          c.enqueue(evento({ type: 'response.output_text.delta', delta: 'ho' }));
+        },
+      });
+      // Como el `fetch` de verdad: si la petición se aborta, el cuerpo se corta.
+      init.signal?.addEventListener('abort', () => {
+        abortado = true;
+        flujo.error(new Error('abortado'));
+      });
+      return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    };
+
+    // Un cliente de verdad (por red) que cierra la conexión al recibir el primer trozo.
+    await app.listen({ port: 0, host: '127.0.0.1' });
+    const { port } = app.server.address() as AddressInfo;
+    await new Promise<void>((resolve, reject) => {
+      const req = http.request({
+        host: '127.0.0.1', port, path: '/gw/openai/v1/responses', method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${clave}` },
+      });
+      req.on('response', (res) => {
+        res.once('data', () => {
+          req.destroy();
+          resolve();
+        });
+      });
+      req.on('error', (err) => (req.destroyed ? resolve() : reject(err)));
+      req.end(JSON.stringify({ model: 'gpt-6.2-sol', stream: true, input: 'hola' }));
+    });
+    // Margen para que el servidor vea el cierre antes de que OpenAI termine.
+    await new Promise((r) => setTimeout(r, 150));
+    expect(abortado).toBe(false);
+    expect(uso(ws, 'gpt-6.2-sol')).toEqual([]);
+
+    // OpenAI sigue generando (razonamiento incluido) y da el uso al final.
+    flujo.enqueue(evento({ type: 'response.output_text.delta', delta: 'la' }));
+    flujo.enqueue(evento({ type: 'response.completed', response: { id: 'resp_se_va', usage: { input_tokens: 5000, output_tokens: 3000, output_tokens_details: { reasoning_tokens: 2900 } } } }));
+    flujo.close();
+    await vi.waitFor(() => {
+      expect(uso(ws, 'gpt-6.2-sol')[0]).toMatchObject({
+        requests: 1, estimated_requests: 0, tokens_in: 5000, tokens_out: 3000, cost_micros: 5000 * porToken(SOL.in) + 3000 * porToken(SOL.out),
+      });
+    });
+    expect(abortado).toBe(false);
+  });
+
+  it('la estimación no cuenta el base64 de imágenes y ficheros, y sí las herramientas', async () => {
+    const { ws, clave } = cuentaNueva();
+    const base64 = 'A'.repeat(2_000_000);
+    respuesta = () => sse([{ type: 'response.created', response: { id: 'resp_b64' } }, { type: 'response.output_text.delta', delta: 'y'.repeat(40) }], { cortar: true });
+    const tools = [{ type: 'function', name: 'f', description: 'd'.repeat(400), parameters: { type: 'object', properties: {} } }];
+    const r = await llamar(
+      'responses',
+      {
+        model: 'gpt-6.2-sol', stream: true, tools,
+        input: [
+          {
+            role: 'user',
+            content: [
+              { type: 'input_text', text: 'z'.repeat(400) },
+              { type: 'input_image', image_url: `data:image/png;base64,${base64}` },
+              { type: 'input_file', filename: 'a.pdf', file_data: base64 },
+            ],
+          },
+        ],
+      },
+      clave,
+    );
+    expect(r.status).toBe(200);
+    const [row] = uso(ws, 'gpt-6.2-sol');
+    expect(row.estimated_requests).toBe(1);
+    // 400 caracteres de texto y unos 480 de herramientas: unos 220 tokens, no un millón.
+    expect(row.tokens_in).toBeGreaterThanOrEqual(200);
+    expect(row.tokens_in).toBeLessThan(400);
+    // Y a la tarifa corta: con el base64 contado habría saltado al tramo largo.
+    expect(row.cost_micros).toBe(row.tokens_in * porToken(SOL.in) + row.tokens_out * porToken(SOL.out));
+  });
+
+  it('en Chat Completions, un error a mitad del flujo sin uso no se cobra', async () => {
+    const { ws, clave } = cuentaNueva();
+    respuesta = () => sse([{ error: { message: 'The server had an error', type: 'server_error', param: null, code: null } }], { chat: true, cortar: true });
+    const r = await llamar('chat/completions', { model: 'gpt-6.2-sol', stream: true, messages: [{ role: 'user', content: 'z'.repeat(400) }] }, clave);
+    expect(r.status).toBe(200);
+    expect(uso(ws, 'gpt-6.2-sol')).toEqual([]);
+
+    // Tampoco si antes llegó algún trozo de la respuesta.
+    respuesta = () =>
+      sse([{ id: 'chatcmpl_err', choices: [{ delta: { content: 'ho' } }] }, { error: { message: 'The server had an error', type: 'server_error' } }], { chat: true, cortar: true });
+    await llamar('chat/completions', { model: 'gpt-6.2-sol', stream: true, messages: [{ role: 'user', content: 'hola' }] }, clave);
+    expect(uso(ws, 'gpt-6.2-sol')).toEqual([]);
+  });
+
   it('un error antes de empezar el flujo se devuelve con su estado', async () => {
     const { clave } = cuentaNueva();
     respuesta = () => json({ error: { message: 'Invalid value', type: 'invalid_request_error', param: 'input', code: null } }, 400);
@@ -313,6 +454,25 @@ describe('validación que falla cerrada', () => {
       { ...base, tools: [{ type: 'tool_search' }] },
       { ...base, tools: [{ type: 'namespace', name: 'n', tools: [{ type: 'function', name: 'f' }, { type: 'web_search' }] }] },
       { ...base, tools: 'web_search' },
+      { ...base, tools: [null] },
+      // La lectura de vídeo trae audio, que no se cobra como texto: ni ejecutada por el cliente.
+      { ...base, tools: [{ type: 'video_read', execution: 'client' }] },
+      // Herramientas que ejecuta OpenAI metidas en la entrada en vez de en `tools`.
+      { ...base, input: [{ type: 'additional_tools', role: 'developer', tools: [{ type: 'web_search' }] }, { role: 'user', content: 'hola' }] },
+      { ...base, input: [{ type: 'tool_search_output', call_id: 'c1', execution: 'client', tools: [{ type: 'function', name: 'f' }, { type: 'code_interpreter', container: { type: 'auto' } }] }] },
+      { ...base, input: [{ type: 'configuration_update', tools: { add: [{ definition: { type: 'image_generation' } }] } }] },
+      { ...base, input: [{ type: 'configuration_update', tools: { replace: [{ definition: { type: 'function', name: 'f' } }, { definition: { type: 'mcp', server_label: 'x', server_url: 'https://mcp.test' } }] } }] },
+      { ...base, input: [{ type: 'configuration_update', tools: { add: [{ reference: { type: 'web_search' } }] } }] },
+      { ...base, input: [{ type: 'configuration_update', tools: { add: [{ reference: { type: 'mcp', server_label: 'x' } }] } }] },
+      { ...base, input: [{ type: 'configuration_update', tools: { add: [{}] } }] },
+      { ...base, input: [{ type: 'configuration_update', tools: { enable: [{ definition: { type: 'function', name: 'f' } }] } }] },
+      { ...base, input: [{ type: 'configuration_update', tools: 'web_search' }] },
+      { ...base, input: [{ type: 'elemento_futuro', tools: [{ type: 'file_search', vector_store_ids: ['vs_1'] }] }] },
+      // Audio y vídeo de entrada: en un mensaje, en el resultado de una herramienta y como lista directa de partes.
+      { ...base, input: [{ role: 'user', content: [{ type: 'input_text', text: 'hola' }, { type: 'input_audio', audio_url: 'data:audio/wav;base64,AAAA' }] }] },
+      { ...base, input: [{ type: 'function_call_output', call_id: 'c1', output: [{ type: 'input_audio', file_id: 'file_1' }] }] },
+      { ...base, input: [{ type: 'input_audio', file_id: 'file_1' }] },
+      { ...base, input: [{ role: 'user', content: [{ type: 'input_video_reference', video_id: 'v1', execution: 'client' }] }] },
     ];
     for (const body of casos) {
       const r = await llamar('responses', body, clave);
@@ -327,6 +487,8 @@ describe('validación que falla cerrada', () => {
       { ...chat, modalities: ['text', 'audio'] },
       { ...chat, service_tier: 'scale' },
       { ...chat, tools: [{ type: 'web_search' }] },
+      { ...chat, messages: [{ role: 'user', content: [{ type: 'input_audio', input_audio: { data: 'AAAA', format: 'wav' } }] }] },
+      { ...chat, messages: [{ role: 'assistant', audio: { id: 'audio_1' } }] },
       { messages: [] },
     ]) {
       const r = await llamar('chat/completions', body, clave);
@@ -350,6 +512,27 @@ describe('validación que falla cerrada', () => {
     const r = await llamar('responses', { model: 'gpt-6.2-sol', input: 'hola', tools, service_tier: 'default', background: false, modalities: undefined }, clave);
     expect(r.status, r.body).toBe(200);
     expect(llamadas[0].body.tools).toHaveLength(tools.length);
+  });
+
+  it('las herramientas del cliente también pasan dentro de la entrada, y las imágenes y los ficheros', async () => {
+    respuesta = () => json({ id: `resp_${randomToken(6)}`, usage: { input_tokens: 1, output_tokens: 1 } });
+    const fn = { type: 'function', name: 'f', parameters: { type: 'object', properties: { audio: { type: 'string' } } } };
+    const input = [
+      { type: 'additional_tools', role: 'developer', tools: [fn, { type: 'custom', name: 'c' }] },
+      { type: 'tool_search_output', call_id: 'c1', execution: 'client', tools: [fn] },
+      // Quitar una herramienta no cambia el precio, sea del tipo que sea.
+      { type: 'configuration_update', tools: { add: [{ definition: fn }, { reference: { type: 'function', name: 'g' } }], remove: [{ type: 'web_search' }] } },
+      { type: 'configuration_update', tools: { replace: [] } },
+      { type: 'configuration_update', reasoning: { effort: 'high' } },
+      { role: 'user', content: [{ type: 'input_text', text: 'hola' }, { type: 'input_image', image_url: 'data:image/png;base64,AAAA' }, { type: 'input_file', file_id: 'file_1' }] },
+      { type: 'function_call_output', call_id: 'c2', output: 'un texto que habla de audio y de vídeo' },
+    ];
+    const r = await llamar('responses', { model: 'gpt-6.2-sol', input }, clave);
+    expect(r.status, r.body).toBe(200);
+    expect(llamadas[0].body.input).toEqual(input);
+
+    const chat = await llamar('chat/completions', { model: 'gpt-6.2-sol', messages: [{ role: 'user', content: [{ type: 'text', text: 'hola' }, { type: 'image_url', image_url: { url: 'https://img.test/a.png' } }] }] }, clave);
+    expect(chat.status, chat.body).toBe(200);
   });
 });
 

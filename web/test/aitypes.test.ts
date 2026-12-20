@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AI_PROVIDERS, CACHE_WRITE_LABEL, PROVIDER_LABEL, PROVIDER_VENDOR, providerOfModel } from '../src/aitypes';
+import { AI_PROVIDERS, CACHE_WRITE_FALLBACK, CACHE_WRITE_LABEL, PROVIDER_LABEL, PROVIDER_VENDOR, providerOfModel } from '../src/aitypes';
 
 // El proveedor de un modelo se decide por su nombre con la misma regla que el
 // servidor (`server/src/aiproviders.ts`): si cambia allí, cambia aquí.
@@ -18,5 +18,8 @@ describe('proveedor de un modelo por su nombre', () => {
       expect(CACHE_WRITE_LABEL[p].corta).not.toBe(CACHE_WRITE_LABEL[p].larga);
     }
     expect(CACHE_WRITE_LABEL.openai).toEqual({ corta: '30 min', larga: '12 h' });
+    // Los mismos recargos que cobra el servidor cuando la casilla queda vacía.
+    expect(CACHE_WRITE_FALLBACK.anthropic).toEqual({ corta: '1,25', larga: '2' });
+    expect(CACHE_WRITE_FALLBACK.openai).toEqual({ corta: '1,25', larga: '2,5' });
   });
 });
