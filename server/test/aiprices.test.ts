@@ -1,21 +1,23 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { getAllowedModels, setAllowedModels, setAnthropicApiKey, setGeminiApiKey } from '../src/aigateway';
+import { getAllowedModels, setAllowedModels, setAnthropicApiKey, setGeminiApiKey, setOpenAIApiKey } from '../src/aigateway';
 import {
-  aiPricesTick, ensureFreshPrices, GEMINI_LIST_DATE, getAvailableGeminiModels, getSyncState, GOOGLE_PRICING_URL, GOOGLE_PRICING_URL_ALT,
+  aiPricesTick, ensureFreshPrices, GEMINI_LIST_DATE, getAvailableModels, getSyncState, GOOGLE_PRICING_URL, GOOGLE_PRICING_URL_ALT,
   parseGooglePricingMarkdown, setPricesConfig, syncAiModelPrices,
 } from '../src/aiprices';
-import { ANTHROPIC_PRICING_URL, loadAnthropicPrices, parseAnthropicPricingMarkdown } from '../src/anthropicprices';
+import { ANTHROPIC_LIST_DATE, ANTHROPIC_PRICING_URL, loadAnthropicPrices, parseAnthropicPricingMarkdown } from '../src/anthropicprices';
+import { leerPaginaOpenAI, OPENAI_LIST_DATE, OPENAI_LIST_USD, OPENAI_PRICING_URL, parseOpenAIPricingMarkdown } from '../src/openaiprices';
 import { buildApp } from '../src/app';
 import { signToken } from '../src/auth';
 import { closeDb, createUser, deleteModelPrice, getModelPrice, initDb, listModelPrices, setModelPrice, setSetting } from '../src/db';
 import { hashPassword } from '../src/util';
 
 /**
- * Tarifas de IA automáticas: lectura de las páginas oficiales de Google y de
- * Anthropic (con el formato real que sirven), sincronización de los dos
- * proveedores con un solo tipo de cambio y refresco al emitir una clave. Las
- * páginas y el BCE se simulan con `fetch`.
+ * Tarifas de IA automáticas: lectura de las páginas oficiales de Google, de
+ * Anthropic y de OpenAI (con el formato real que sirven), sincronización de los
+ * tres proveedores con un solo tipo de cambio, oferta de los modelos que aún no
+ * están permitidos y refresco al emitir una clave. Las páginas y el BCE se
+ * simulan con `fetch`.
  */
 
 // Una celda por línea, como la sirve Google.
@@ -133,6 +135,81 @@ The following table shows pricing for all Claude models:
 | Claude Opus 5.5 | $2 / MTok | $10 / MTok |
 `;
 
+// Mismo formato que la página de OpenAI: una sección por velocidad y, en la
+// estándar, una tabla con tarifa corta y larga y otra con una sola tarifa.
+const OPENAI_LARGA = '| Model | Short context input | Short context output | Short context cached input | Short context 30m write | Short context 12h write | Long context input | Long context output | Long context cached input | Long context 30m write | Long context 12h write |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |';
+const OPENAI_MD = `# Pricing
+
+<a id="text-tokens"></a>
+
+For models and service tiers with **Long** rates, use **Short** for requests with up to 272,000 input tokens, including cached input. Above 272,000 input tokens, Long rates apply to all input and output tokens in that request.
+
+Standard
+
+### Standard pricing data
+
+${OPENAI_LARGA}
+| gpt-6.2-sol | $2.00 | $10.00 | $0.10 | $2.50 | $5.00 | $4.00 | $15.00 | $0.20 | $5.00 | $10.00 |
+| gpt-6-luna | $0.10 | $0.50 | $0.01 | $0.125 | $0.25 | $0.20 | $0.75 | $0.02 | $0.25 | $0.50 |
+| gpt-5.5 (<272K context length) | $5.00 | $30.00 | $0.50 | - | - | $10.00 | $45.00 | $1.00 | - | - |
+| gpt-5.5-pro (<272K context length) | $30.00 | $180.00 | - | - | - | $60.00 | $270.00 | - | - | - |
+
+| Model | Input | Output | Cached input |
+| --- | --- | --- | --- |
+| gpt-5.4-mini | $0.75 | $4.50 | $0.075 |
+| gpt-5.2-pro | $21.00 | $168.00 | - |
+| gpt-image-2.6-sunburst | $5.00 | $40.00 | $1.25 |
+
+<a id="background-completion-windows"></a>
+
+Fast
+
+### Fast pricing data
+
+${OPENAI_LARGA}
+| gpt-6.2-sol | $4.00 | $20.00 | $0.20 | $5.00 | $10.00 | $8.00 | $30.00 | $0.40 | $10.00 | $20.00 |
+| gpt-6-fast-only | $4.00 | $20.00 | $0.20 | $5.00 | $10.00 | $8.00 | $30.00 | $0.40 | $10.00 | $20.00 |
+
+### Batch pricing data
+
+| Model | Input | Output | Cached input |
+| --- | --- | --- | --- |
+| gpt-5.4-mini | $0.375 | $2.25 | $0.0375 |
+
+<a id="specialized-models"></a>
+
+Specialized models
+
+Standard
+
+### Grouped Pricing Table data
+
+| Category | Model | Input | Output | Cached input | 30m write | 12h write |
+| --- | --- | --- | --- | --- | --- | --- |
+| <a id="cyber-models"></a>Cyber — Trusted Access: [Daybreak](https://openai.com/daybreak/) | gpt-6-cyber (short context) | $20.00 | $100.00 | $2.00 | $25.00 | $50.00 |
+| Cyber — Trusted Access: [Daybreak](https://openai.com/daybreak/) | gpt-6-cyber (long context) | $40.00 | $150.00 | $4.00 | $50.00 | $100.00 |
+| Cyber — Trusted Access: [Daybreak](https://openai.com/daybreak/) | gpt-5.6-cyber (short context) | $12.50 | $75.00 | $1.25 | $15.625 | $31.25 |
+| Cyber — Trusted Access: [Daybreak](https://openai.com/daybreak/) | gpt-5.6-cyber (long context) | - | - | - | - | - |
+| Codex | gpt-5.3-codex | $1.75 | $14.00 | $0.175 | - | - |
+| Search | gpt-5-search-api | $1.25 | $10.00 | $0.125 | - | - |
+| Embedding | text-embedding-3-small | $0.02 | - | - | - | - |
+| Moderation | omni-moderation-latest | Free | - | - | - | - |
+
+Fast
+
+### Grouped Pricing Table data
+
+| Category | Model | Input | Output | Cached input |
+| --- | --- | --- | --- | --- |
+| Codex | gpt-5.3-codex | $3.50 | $28.00 | $0.35 |
+
+<a id="built-in-tools"></a>
+
+| Tool | Details | Pricing |
+| --- | --- | --- |
+| Web search | All models | $10.00 / 1k calls |
+`;
+
 const DIC_2026 = Date.UTC(2026, 11, 19);
 
 describe('lectura de la página de precios de Google (Markdown)', () => {
@@ -199,6 +276,54 @@ describe('lectura de la página de precios de Anthropic (Markdown)', () => {
   });
 });
 
+describe('página de precios de OpenAI', () => {
+  const { prices, especializados } = leerPaginaOpenAI(OPENAI_MD);
+
+  it('lee la tarifa estándar con su tramo largo y las escrituras de caché de 30 min y 12 h', () => {
+    expect(prices['gpt-6.2-sol']).toEqual({
+      in: 2, cache: 0.1, out: 10, cacheWrite5m: 2.5, cacheWrite1h: 5,
+      long: { threshold: 272_000, in: 4, cache: 0.2, out: 15, cacheWrite5m: 5, cacheWrite1h: 10 },
+    });
+    expect(prices['gpt-5.4-mini']).toEqual({ in: 0.75, cache: 0.075, out: 4.5, cacheWrite5m: 0.75, cacheWrite1h: 0.75 });
+    expect(parseOpenAIPricingMarkdown(OPENAI_MD)).toEqual(prices);
+  });
+
+  it('lo que no tiene precio propio («-») se cobra como entrada, y el paréntesis no es parte del nombre', () => {
+    expect(prices['gpt-5.5']).toMatchObject({ in: 5, cache: 0.5, cacheWrite5m: 5, cacheWrite1h: 5, long: { in: 10, cache: 1, out: 45, cacheWrite5m: 10 } });
+    expect(prices['gpt-5.5-pro']).toMatchObject({ in: 30, cache: 30, out: 180, long: { in: 60, cache: 60 } });
+    expect(prices['gpt-5.2-pro']).toMatchObject({ in: 21, cache: 21, out: 168 });
+  });
+
+  it('no toma las tarifas de otra velocidad (Fast, Batch) ni los modelos que no son de texto', () => {
+    expect(prices['gpt-6.2-sol'].in).toBe(2);
+    expect(prices['gpt-5.4-mini'].in).toBe(0.75);
+    expect(prices['gpt-6-fast-only']).toBeUndefined();
+    for (const m of ['gpt-image-2.6-sunburst', 'gpt-5-search-api', 'text-embedding-3-small', 'omni-moderation-latest']) expect(prices[m]).toBeUndefined();
+  });
+
+  it('de los especializados lee la tabla estándar y junta el tramo corto con el largo', () => {
+    expect([...especializados].sort()).toEqual(['gpt-5.3-codex', 'gpt-5.6-cyber', 'gpt-6-cyber']);
+    expect(prices['gpt-6-cyber']).toMatchObject({ in: 20, out: 100, cacheWrite1h: 50, long: { threshold: 272_000, in: 40, out: 150 } });
+    // Un tramo largo sin precio no crea tramo.
+    expect(prices['gpt-5.6-cyber'].long).toBeUndefined();
+    expect(prices['gpt-5.3-codex']).toMatchObject({ in: 1.75, cache: 0.175, out: 14 });
+  });
+
+  it('una página sin la sección estándar no da ninguna tarifa, y el catálogo interno es coherente', () => {
+    expect(leerPaginaOpenAI('# Pricing\n\n### Fast pricing data\n\n| Model | Input | Output |\n| --- | --- | --- |\n| gpt-6.2-sol | $4 | $20 |').prices).toEqual({});
+    for (const [model, p] of Object.entries(OPENAI_LIST_USD)) {
+      expect(p.in, model).toBeGreaterThan(0);
+      expect(p.out, model).toBeGreaterThan(p.in);
+      expect(p.cache, model).toBeLessThanOrEqual(p.in);
+      expect(p.cacheWrite5m, model).toBeGreaterThanOrEqual(p.in);
+      if (p.long) expect(p.long.in, model).toBeGreaterThan(p.in);
+    }
+    // El catálogo dice lo mismo que la página para los modelos que comparten.
+    expect(OPENAI_LIST_USD['gpt-6.2-sol']).toEqual(prices['gpt-6.2-sol']);
+    expect(OPENAI_LIST_USD['gpt-5.5-pro']).toEqual(prices['gpt-5.5-pro']);
+  });
+});
+
 // ---------- sincronización ----------
 
 type Red = {
@@ -206,6 +331,7 @@ type Red = {
   /** La dirección nueva de la página de Google (por defecto no responde). */
   googleAlt?: string | null;
   anthropic?: string | null;
+  openai?: string | null;
   fx?: number | null;
   propia?: string | null;
   /** Páginas de la lista de modelos de Google; sin ellas, una sola con dos modelos. */
@@ -224,6 +350,7 @@ function simularRed(): void {
       if (u === GOOGLE_PRICING_URL) return texto(red.google);
       if (u === GOOGLE_PRICING_URL_ALT) return texto(red.googleAlt);
       if (u === ANTHROPIC_PRICING_URL) return texto(red.anthropic);
+      if (u === OPENAI_PRICING_URL) return texto(red.openai);
       if (u.startsWith('https://api.frankfurter.app/')) return red.fx == null ? new Response('', { status: 503 }) : texto(JSON.stringify({ base: 'USD', rates: { EUR: red.fx } }));
       if (u === 'https://precios.test/tarifa.json') return texto(red.propia);
       if (u.includes('/v1beta/models') && red.paginasGoogle) {
@@ -232,6 +359,11 @@ function simularRed(): void {
         return texto(JSON.stringify(n + 1 < red.paginasGoogle.length ? { models, nextPageToken: String(n + 1) } : { models }));
       }
       if (u.includes('/v1beta/models')) return texto(JSON.stringify({ models: [{ name: 'models/gemini-4-carbon', supportedGenerationMethods: ['generateContent'] }, { name: 'models/gemini-sin-tarifa' }] }));
+      // La lista de OpenAI trae de todo: versiones con fecha, modelos de imagen y alguno sin tarifa.
+      if (u === 'https://api.openai.com/v1/models') {
+        const ids = ['gpt-6-luna', 'gpt-5.5-2026-04-23', 'gpt-5.3-codex', 'gpt-image-2.6-sunburst', 'gpt-sin-tarifa-9'];
+        return texto(JSON.stringify({ object: 'list', data: ids.map((id) => ({ id, object: 'model', created: 1, owned_by: 'openai' })) }));
+      }
       if (u.includes('/v1/models')) return texto(JSON.stringify({ data: [{ id: 'claude-opus-5-5' }, { id: 'claude-haiku-4-5-20251001' }, { id: 'claude-sin-tarifa-9' }], has_more: false }));
       return new Response('', { status: 404 });
     }),
@@ -261,7 +393,7 @@ afterAll(async () => {
 beforeEach(() => {
   // Este fichero sí ejercita la salida a internet (simulada).
   delete process.env.SKYWAY_AI_PRICES_SYNC;
-  red = { google: GOOGLE_MD, anthropic: ANTHROPIC_MD, fx: 0.9 };
+  red = { google: GOOGLE_MD, anthropic: ANTHROPIC_MD, openai: OPENAI_MD, fx: 0.9 };
   llamadas = [];
   simularRed();
   for (const p of listModelPrices()) deleteModelPrice(p.model);
@@ -269,18 +401,19 @@ beforeEach(() => {
   setPricesConfig({ auto: true, url: '', currency: 'EUR', defaultMarginPct: 20, autoAllow: false });
   setGeminiApiKey(null);
   setAnthropicApiKey(null);
-  for (const k of ['ai.prices.lastAt', 'ai.prices.last', 'ai.prices.fx', 'ai.prices.fxAt', 'ai.prices.geminiList']) setSetting(k, null);
+  setOpenAIApiKey(null);
+  for (const k of ['ai.prices.lastAt', 'ai.prices.last', 'ai.prices.fx', 'ai.prices.fxAt', 'ai.prices.lists']) setSetting(k, null);
 });
 afterEach(() => {
   vi.unstubAllGlobals();
   process.env.SKYWAY_AI_PRICES_SYNC = 'off';
 });
 
-describe('sincronización de precios de los dos proveedores', () => {
+describe('sincronización de precios de los proveedores', () => {
   it('escribe el coste de Gemini y de Anthropic con la tarifa oficial y un solo tipo de cambio', async () => {
     const r = await syncAiModelPrices('manual');
     expect(r.ok, r.error ?? '').toBe(true);
-    expect(r.sources).toEqual({ gemini: 'google', anthropic: 'anthropic' });
+    expect(r.sources).toEqual({ gemini: 'google', anthropic: 'anthropic', openai: 'openai' });
     expect(r.fxRate).toBe(0.9);
     expect(r.added.sort()).toEqual(['claude-haiku-5-5', 'claude-opus-5-5', 'gemini-3.1-pro-preview', 'gemini-4-carbon']);
 
@@ -338,10 +471,11 @@ describe('sincronización de precios de los dos proveedores', () => {
   it('sin página oficial manda el catálogo interno, y el modelo sin tarifa se queda como estaba', async () => {
     red.google = '<html><body>sin tablas</body></html>';
     red.anthropic = null;
+    red.openai = null;
     setAllowedModels([...getAllowedModels(), 'gemini-inventado-9', 'claude-inventado-9']);
     const r = await syncAiModelPrices('manual');
     expect(r.ok).toBe(true);
-    expect(r.sources).toEqual({ gemini: 'catálogo', anthropic: 'catálogo' });
+    expect(r.sources).toEqual({ gemini: 'catálogo', anthropic: 'catálogo', openai: 'catálogo' });
     expect(r.source).toBe('catálogo');
     expect(r.missing.sort()).toEqual(['claude-inventado-9', 'gemini-inventado-9']);
     expect(getModelPrice('claude-inventado-9')).toBeUndefined();
@@ -399,7 +533,7 @@ describe('sincronización de precios de los dos proveedores', () => {
     red.propia = JSON.stringify({ 'claude-opus-5-5': { in: 3, out: 15, cache: 0.3 } });
     setPricesConfig({ url: 'https://precios.test/tarifa.json' });
     const r = await syncAiModelPrices('manual');
-    expect(r.sources).toEqual({ gemini: 'google', anthropic: 'propia' });
+    expect(r.sources).toEqual({ gemini: 'google', anthropic: 'propia', openai: 'openai' });
     expect(llamadas).not.toContain(ANTHROPIC_PRICING_URL);
     // Lo que la fuente propia no trae se completa con los multiplicadores estándar.
     expect(getModelPrice('claude-opus-5-5')).toMatchObject({ cost_micros_in: micros(3, 0.9), cost_micros_cache_write_5m: micros(3.75, 0.9), cost_micros_cache_write_1h: micros(6, 0.9) });
@@ -407,12 +541,77 @@ describe('sincronización de precios de los dos proveedores', () => {
   });
 });
 
+describe('sincronización de los precios de OpenAI', () => {
+  it('escribe el coste con las escrituras de caché y el tramo largo, como en los demás proveedores', async () => {
+    setAllowedModels([...getAllowedModels(), 'gpt-6.2-sol', 'gpt-5.5', 'gpt-5.4-mini']);
+    const r = await syncAiModelPrices('manual');
+    expect(r.ok, r.error ?? '').toBe(true);
+    expect(r.added).toEqual(expect.arrayContaining(['gpt-6.2-sol', 'gpt-5.5', 'gpt-5.4-mini']));
+
+    const sol = getModelPrice('gpt-6.2-sol')!;
+    expect(sol).toMatchObject({
+      source: 'auto', provider: 'openai', currency: 'EUR', margin_pct: 20,
+      cost_micros_in: micros(2, 0.9), cost_micros_cache: micros(0.1, 0.9), cost_micros_out: micros(10, 0.9),
+      // Las escrituras de 30 min y de 12 h ocupan las columnas de las de 5 min y 1 h.
+      cost_micros_cache_write_5m: micros(2.5, 0.9), cost_micros_cache_write_1h: micros(5, 0.9),
+      long_threshold_tokens: 272_000, long_cost_micros_in: micros(4, 0.9), long_cost_micros_cache: micros(0.2, 0.9), long_cost_micros_out: micros(15, 0.9),
+      long_cost_micros_cache_write_5m: micros(5, 0.9), long_cost_micros_cache_write_1h: micros(10, 0.9),
+    });
+    expect(JSON.parse(sol.list_source!)).toMatchObject({ provider: 'openai', source: 'openai', fxRate: 0.9, currency: 'EUR' });
+    // Un modelo que no cobra la escritura aparte la lleva al precio de la entrada.
+    expect(getModelPrice('gpt-5.5')).toMatchObject({ cost_micros_in: micros(5, 0.9), cost_micros_cache_write_5m: micros(5, 0.9), cost_micros_cache_write_1h: micros(5, 0.9) });
+    expect(getModelPrice('gpt-5.4-mini')).toMatchObject({ provider: 'openai', long_threshold_tokens: null, cost_micros_cache: micros(0.075, 0.9) });
+
+    // Un segundo pase no reescribe nada.
+    const r2 = await syncAiModelPrices('manual');
+    expect(r2.unchanged).toEqual(expect.arrayContaining(['gpt-6.2-sol', 'gpt-5.5', 'gpt-5.4-mini']));
+  });
+
+  it('sin su página manda el catálogo interno; un coste fijado a mano no se pisa', async () => {
+    red.openai = null;
+    setAllowedModels([...getAllowedModels(), 'gpt-6.2-sol', 'gpt-4.1', 'gpt-inventado-9']);
+    setModelPrice({ model: 'gpt-4.1', cost_micros_in: 111, cost_micros_cache: 11, cost_micros_out: 999, margin_pct: 10, currency: 'EUR', source: 'manual' });
+    const r = await syncAiModelPrices('manual');
+    expect(r.sources.openai).toBe('catálogo');
+    expect(r.manual).toContain('gpt-4.1');
+    expect(r.missing).toContain('gpt-inventado-9');
+    expect(getModelPrice('gpt-4.1')).toMatchObject({ source: 'manual', cost_micros_in: 111 });
+    const sol = getModelPrice('gpt-6.2-sol')!;
+    expect(sol).toMatchObject({ cost_micros_in: micros(OPENAI_LIST_USD['gpt-6.2-sol'].in, 0.9) });
+    expect(JSON.parse(sol.list_source!)).toMatchObject({ provider: 'openai', source: 'catálogo', date: OPENAI_LIST_DATE });
+  });
+
+  it('avisa de los modelos que lista la clave (sin la fecha de la versión) y los permite si se pidió', async () => {
+    setOpenAIApiKey('sk-operador');
+    const r = await syncAiModelPrices('manual');
+    // Ni el de imagen ni el que no tiene tarifa; `gpt-5.5-2026-04-23` es `gpt-5.5`.
+    expect(r.discovered).toEqual(['gpt-5.3-codex', 'gpt-5.5', 'gpt-6-luna']);
+    expect(llamadas).toContain('https://api.openai.com/v1/models');
+
+    setPricesConfig({ autoAllow: true });
+    await syncAiModelPrices('manual');
+    expect(getAllowedModels()).toEqual(expect.arrayContaining(['gpt-5.3-codex', 'gpt-5.5', 'gpt-6-luna']));
+    expect(getModelPrice('gpt-6-luna')).toMatchObject({ source: 'auto', provider: 'openai', cost_micros_in: micros(0.1, 0.9) });
+  });
+
+  it('una fuente propia con un modelo de OpenAI sustituye su página y completa lo que no trae', async () => {
+    red.propia = JSON.stringify({ 'gpt-6.2-sol': { in: 3, out: 12 } });
+    setPricesConfig({ url: 'https://precios.test/tarifa.json' });
+    setAllowedModels([...getAllowedModels(), 'gpt-6.2-sol']);
+    const r = await syncAiModelPrices('manual');
+    expect(r.sources).toEqual({ gemini: 'google', anthropic: 'anthropic', openai: 'propia' });
+    expect(llamadas).not.toContain(OPENAI_PRICING_URL);
+    expect(getModelPrice('gpt-6.2-sol')).toMatchObject({ cost_micros_in: micros(3, 0.9), cost_micros_cache: micros(3, 0.9), cost_micros_cache_write_5m: micros(3, 0.9), cost_micros_out: micros(12, 0.9) });
+  });
+});
+
 describe('modelos de Gemini disponibles', () => {
-  const nombres = () => getAvailableGeminiModels().map((m) => m.model);
+  const deGemini = () => getAvailableModels().filter((m) => m.provider === 'gemini');
+  const nombres = () => deGemini().map((m) => m.model);
 
   it('ofrece con su precio lo que Google publica y aún no está permitido, sin depender de la clave', async () => {
     await syncAiModelPrices('manual');
-    const flash = getAvailableGeminiModels().find((m) => m.model === 'gemini-3.8-flash');
+    const flash = deGemini().find((m) => m.model === 'gemini-3.8-flash');
     // El precio es el de la página (el de lanzamiento), no el del catálogo; sin clave no se sabe si la lista.
     expect(flash).toMatchObject({ usd: { in: 0.75, cache: 0.075, out: 3.75 }, source: 'google', listed: null });
     expect(nombres()).toEqual(['gemini-3.8-flash', 'gemini-3.1-flash-lite', 'gemini-3.1-pro-preview-customtools']);
@@ -430,7 +629,7 @@ describe('modelos de Gemini disponibles', () => {
     setGeminiApiKey('clave-google');
     red.paginasGoogle = [['gemini-3.8-flash', 'gemini-3.1-pro', 'gemini-2.5-pro']];
     await syncAiModelPrices('manual');
-    const por = new Map(getAvailableGeminiModels().map((m) => [m.model, m]));
+    const por = new Map(deGemini().map((m) => [m.model, m]));
     expect(por.get('gemini-3.8-flash')?.listed).toBe(true);
     expect(por.get('gemini-3.1-flash-lite')?.listed).toBe(false);
     // Si la clave los lista, también se ofrecen el nombre estable y el modelo que solo queda en el catálogo.
@@ -439,13 +638,74 @@ describe('modelos de Gemini disponibles', () => {
   });
 
   it('sin ningún pase (o sin página oficial) ofrece el catálogo interno', async () => {
-    expect(getAvailableGeminiModels().find((m) => m.model === 'gemini-4-neon')).toMatchObject({ usd: { in: 3, cache: 0.15, out: 15 }, source: 'catálogo', date: GEMINI_LIST_DATE });
+    expect(deGemini().find((m) => m.model === 'gemini-4-neon')).toMatchObject({ usd: { in: 3, cache: 0.15, out: 15 }, source: 'catálogo', date: GEMINI_LIST_DATE });
     expect(nombres()).not.toContain('gemini-3.1-pro');
 
     red.google = null;
     await syncAiModelPrices('manual');
     expect(nombres()).toContain('gemini-4-neon');
     expect(nombres()).toContain('gemini-2.5-pro');
+  });
+});
+
+describe('modelos de Anthropic y de OpenAI disponibles', () => {
+  const de = (provider: string) => getAvailableModels().filter((m) => m.provider === provider);
+  const nombres = (provider: string) => de(provider).map((m) => m.model).sort();
+
+  it('ofrece con su precio lo que publica cada proveedor y aún no está permitido', async () => {
+    await syncAiModelPrices('manual');
+    expect(nombres('anthropic')).toEqual(['claude-fable-5-2', 'claude-haiku-4-5', 'claude-mythos-5-2', 'claude-opus-4-1', 'claude-sonnet-5', 'claude-sonnet-5-5']);
+    expect(de('anthropic').find((m) => m.model === 'claude-sonnet-5-5')).toMatchObject({
+      usd: { in: 2.5, cache: 0.125, out: 12.5, cacheWrite5m: 3.125, cacheWrite1h: 5 }, source: 'anthropic', listed: null,
+    });
+    // Los especializados de OpenAI no se ofrecen sin saber si la clave los tiene.
+    expect(nombres('openai')).toEqual(['gpt-5.2-pro', 'gpt-5.4-mini', 'gpt-5.5', 'gpt-5.5-pro', 'gpt-6-luna', 'gpt-6.2-sol']);
+    expect(de('openai').find((m) => m.model === 'gpt-6.2-sol')).toMatchObject({ usd: { in: 2, out: 10, long: { threshold: 272_000, in: 4 } }, source: 'openai', listed: null });
+  });
+
+  it('con la clave del proveedor dice si la lista cada modelo y ofrece los especializados que sí lista', async () => {
+    setAnthropicApiKey('sk-ant-operador');
+    setOpenAIApiKey('sk-operador');
+    await syncAiModelPrices('manual');
+    const anthropic = new Map(de('anthropic').map((m) => [m.model, m]));
+    // `claude-opus-5-5` ya está permitido; el de sufijo de fecha se reconoce por su nombre.
+    expect(anthropic.get('claude-haiku-4-5')?.listed).toBe(true);
+    expect(anthropic.get('claude-sonnet-5-5')?.listed).toBe(false);
+
+    const openai = new Map(de('openai').map((m) => [m.model, m]));
+    expect(openai.get('gpt-6-luna')?.listed).toBe(true);
+    expect(openai.get('gpt-5.5')?.listed).toBe(true);
+    expect(openai.get('gpt-6.2-sol')?.listed).toBe(false);
+    expect(openai.get('gpt-5.3-codex')).toMatchObject({ source: 'openai', listed: true, usd: { in: 1.75, out: 14 } });
+    expect(openai.has('gpt-6-cyber')).toBe(false);
+  });
+
+  it('sin ningún pase ofrece los catálogos internos, con su fecha', () => {
+    expect(de('openai').find((m) => m.model === 'gpt-6.2-sol')).toMatchObject({ source: 'catálogo', date: OPENAI_LIST_DATE, listed: null });
+    expect(de('anthropic').find((m) => m.model === 'claude-sonnet-5-5')).toMatchObject({ source: 'catálogo', date: ANTHROPIC_LIST_DATE, listed: null });
+    expect(nombres('anthropic')).not.toContain('claude-opus-5-5');
+  });
+
+  it('«Permitir» guarda el coste de un modelo de cada proveedor y lo añade a los permitidos', async () => {
+    await syncAiModelPrices('manual');
+    const admin = { cookie: adminCookie, ...SO };
+    const r = await app.inject({ method: 'POST', url: '/api/ai/gateway/prices/allow', payload: { models: ['gpt-6.2-sol', 'claude-sonnet-5-5'] }, headers: admin });
+    expect(r.statusCode, r.body).toBe(200);
+    expect(r.json().allowed).toEqual(['gpt-6.2-sol', 'claude-sonnet-5-5']);
+    expect(getAllowedModels()).toEqual(expect.arrayContaining(['gpt-6.2-sol', 'claude-sonnet-5-5']));
+    expect(getModelPrice('gpt-6.2-sol')).toMatchObject({
+      source: 'auto', provider: 'openai', margin_pct: 20, cost_micros_in: micros(2, 0.9), cost_micros_cache_write_1h: micros(5, 0.9), long_threshold_tokens: 272_000,
+    });
+    expect(getModelPrice('claude-sonnet-5-5')).toMatchObject({ source: 'auto', provider: 'anthropic', cost_micros_in: micros(2.5, 0.9), cost_micros_cache_write_5m: micros(3.125, 0.9) });
+
+    // El listado dice de qué proveedor es cada modelo y cuáles tienen clave, sin devolver ninguna.
+    const lista = (await app.inject({ method: 'GET', url: '/api/ai/gateway/prices', headers: admin })).json();
+    expect(lista.models.find((m: { model: string }) => m.model === 'gpt-6.2-sol')).toMatchObject({ provider: 'openai' });
+    expect(lista.available.map((m: { model: string }) => m.model)).not.toContain('gpt-6.2-sol');
+    expect(lista.available.find((m: { model: string }) => m.model === 'gpt-6-luna')).toMatchObject({ provider: 'openai', source: 'openai' });
+    expect(lista.providers.map((p: { id: string; hasKey: boolean }) => [p.id, p.hasKey])).toEqual([['gemini', false], ['anthropic', false], ['openai', false]]);
+    expect(lista.sync.catalogDates).toEqual({ gemini: GEMINI_LIST_DATE, anthropic: ANTHROPIC_LIST_DATE, openai: OPENAI_LIST_DATE });
+    expect(JSON.stringify(lista)).not.toContain('sk-');
   });
 });
 
@@ -498,9 +758,9 @@ describe('cuándo se refresca la tarifa', () => {
     expect(llamadas).toEqual([]);
   });
 
-  it('una instalación recién actualizada, sin la lectura de Google guardada, la obtiene en el siguiente tic', async () => {
+  it('una instalación recién actualizada, sin la lectura de las tarifas guardada, la obtiene en el siguiente tic', async () => {
     await aiPricesTick(new Date());
-    setSetting('ai.prices.geminiList', null);
+    setSetting('ai.prices.lists', null);
     llamadas = [];
     await aiPricesTick(new Date());
     expect(llamadas).toContain(GOOGLE_PRICING_URL);
@@ -534,9 +794,9 @@ describe('rutas de precios', () => {
   it('«Actualizar ahora» devuelve la fuente de cada proveedor y el listado la enseña', async () => {
     const r = await app.inject({ method: 'POST', url: '/api/ai/gateway/prices/sync', headers: admin() });
     expect(r.statusCode, r.body).toBe(200);
-    expect(r.json().sources).toEqual({ gemini: 'google', anthropic: 'anthropic' });
+    expect(r.json().sources).toEqual({ gemini: 'google', anthropic: 'anthropic', openai: 'openai' });
     const lista = await app.inject({ method: 'GET', url: '/api/ai/gateway/prices', headers: admin() });
-    expect(lista.json().sync.last.sources).toEqual({ gemini: 'google', anthropic: 'anthropic' });
+    expect(lista.json().sync.last.sources).toEqual({ gemini: 'google', anthropic: 'anthropic', openai: 'openai' });
     const opus = lista.json().models.find((m: { model: string }) => m.model === 'claude-opus-5-5');
     expect(opus).toMatchObject({ source: 'auto', provider: 'anthropic' });
     expect(opus.list_source).toMatchObject({ provider: 'anthropic', source: 'anthropic', fxRate: 0.9 });

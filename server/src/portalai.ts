@@ -7,14 +7,8 @@
  * cliente no los ve nunca. Las claves llevan su gasto del ciclo.
  */
 import { hashApiToken } from './auth';
-import {
-  PROXY_KEY_PREFIX,
-  accountBudgetCents,
-  currentCycleStartMs,
-  getAiAccountDefaults,
-  getAnthropicApiKey,
-  getGeminiApiKey,
-} from './aigateway';
+import { PROXY_KEY_PREFIX, accountBudgetCents, currentCycleStartMs, getAiAccountDefaults, getProviderApiKey } from './aigateway';
+import type { AiProvider } from './aigateway';
 import { aiUsageBreakdown, aiUsageSummary } from './aiusage';
 import { getBillingProfile } from './company';
 import { countLiveWorkspaceApiKeys, createWorkspaceApiKey, getWorkspace, listWorkspaceApiKeys } from './db';
@@ -29,7 +23,7 @@ export interface PortalAi {
   /** Importe estimado del consumo del ciclo en curso (céntimos). */
   totalCents: number;
   byModel: {
-    provider: 'gemini' | 'anthropic';
+    provider: AiProvider;
     model: string;
     requests: number;
     tokensIn: number;
@@ -48,6 +42,24 @@ export interface PortalAi {
     createdAt: number;
     expiresAt: number | null;
   }[];
+}
+
+/**
+ * Raíces del gateway que esperan los SDK, por la URL pública del panel (null si
+ * no se conoce o falta la clave del proveedor). Gemini añade `/v1beta/…`;
+ * Anthropic, `/v1/messages`; un SDK de OpenAI, `/chat/completions` o
+ * `/responses`. La raíz de OpenAI sirve los modelos de OpenAI y, por Chat
+ * Completions, también los de Gemini: por eso existe con la clave de cualquiera
+ * de los dos.
+ */
+export function aiEndpoints(): { gemini: string | null; openai: string | null; anthropic: string | null } {
+  const base = skywayPublicUrl();
+  const con = (p: AiProvider) => !!base && !!getProviderApiKey(p);
+  return {
+    gemini: con('gemini') ? `${base}/gw` : null,
+    openai: con('openai') || con('gemini') ? `${base}/gw/openai/v1` : null,
+    anthropic: con('anthropic') ? `${base}/gw/anthropic` : null,
+  };
 }
 
 /** Fin del ciclo que empieza en `start` (siguiente corte en el mismo día del mes). */
@@ -131,9 +143,6 @@ export function portalAiDetail(ws: WorkspaceRow, selfService: boolean) {
   const spendCentsCycle = resumen?.totalCents ?? 0;
   const { byKey, byDay } = aiUsageBreakdown(ws.id, cycleStart, Date.now(), { costCents: 0, saleCents: spendCentsCycle });
   const block = aiKeyBlock(ws, selfService);
-  const base = skywayPublicUrl();
-  const gemini = !!getGeminiApiKey();
-  const anthropic = !!getAnthropicApiKey();
   return {
     enabled: !!ws.ai_enabled,
     selfService,
@@ -146,13 +155,8 @@ export function portalAiDetail(ws: WorkspaceRow, selfService: boolean) {
     cycleStart,
     cycleEnd: resumen?.cycleEnd ?? cycleEndFrom(cycleStart, ws.billing_day),
     currency: resumen?.currency ?? (getBillingProfile().currency || 'EUR'),
-    // Raíces que esperan los SDK: Gemini añade `/v1beta/…`; la API compatible
-    // con OpenAI va sobre Gemini; Anthropic añade `/v1/messages`.
-    endpoints: {
-      gemini: base && gemini ? `${base}/gw` : null,
-      openai: base && gemini ? `${base}/gw/v1beta/openai` : null,
-      anthropic: base && anthropic ? `${base}/gw/anthropic` : null,
-    },
+    // Raíces que esperan los SDK (las mismas que reciben los servicios de un proyecto).
+    endpoints: aiEndpoints(),
     keys: resumen?.keys ?? [],
     byModel: resumen?.byModel ?? [],
     byKey: byKey.map((k) => ({ keyId: k.keyId, name: k.name, requests: k.requests, cents: k.saleCents })),

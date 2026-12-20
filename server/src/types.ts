@@ -1026,16 +1026,16 @@ export interface AiModelPriceRow {
   /** Margen objetivo sobre venta (%); guía el PVP sugerido = coste/(1−m/100). */
   margin_pct: number;
   currency: string;
-  /** `auto` = lo mantiene la sincronización con la tarifa de Google; `manual` = lo fijó el operador y no se pisa. */
+  /** `auto` = lo mantiene la sincronización con la tarifa del proveedor; `manual` = lo fijó el operador y no se pisa. */
   source: 'auto' | 'manual';
   /** Última vez que la sincronización escribió este coste (null si nunca). */
   synced_at: number | null;
   updated_at: number;
   // Cobro por modelo (`cost_plus`) y segundo proveedor. Opcionales en el tipo por
   // la misma razón que en `WorkspaceRow`.
-  /** `gemini` | `anthropic`, derivado del nombre del modelo. */
+  /** `gemini` | `anthropic` | `openai`, derivado del nombre del modelo (`providerOf`). */
   provider?: string;
-  /** Escritura de caché de 5 min y de 1 h (micro-céntimos/Mtok); null = 1,25× y 2× la entrada. */
+  /** Escritura de caché corta y larga (5 min y 1 h en Anthropic, 30 min y 12 h en OpenAI; micro-céntimos/Mtok); null = 1,25× y 2× la entrada. */
   cost_micros_cache_write_5m?: number | null;
   cost_micros_cache_write_1h?: number | null;
   /** Tramo de contexto largo: a partir de cuántos tokens de entrada se aplica (null = sin tramo). */

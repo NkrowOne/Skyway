@@ -75,7 +75,7 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
     /* aislado: un fallo de facturación no debe tumbar el resto del tick */
   }
   try {
-    // Tarifa de Gemini al día (una vez al día): el margen se calcula sobre el
+    // Tarifa de los proveedores de IA al día (una vez al día): el margen se calcula sobre el
     // coste real, no sobre el que había cuando se configuró el gateway.
     await aiPricesTick(nowDate);
   } catch {

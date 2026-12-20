@@ -1,9 +1,10 @@
 /**
  * Gateway de IA: configuración y medición. Skyway actúa de proxy multiplexado
- * ante Gemini (Google): guarda UNA clave de proyecto del operador (en `settings`,
- * nunca devuelta ni registrada) y emite una clave `skai_…` por cliente que abre
- * solo el proxy. Tras cada respuesta lee `usageMetadata` y registra el consumo en
- * la tubería de medición existente, de modo que se factura con el catálogo por uso.
+ * ante los proveedores (Gemini, Anthropic y OpenAI; ver `aiproviders.ts`): guarda
+ * UNA clave del operador por proveedor (en `settings`, nunca devuelta ni
+ * registrada) y emite una clave `skai_…` por cliente que abre solo el proxy y
+ * sirve para todos. Tras cada respuesta lee el uso que devuelve el proveedor y
+ * lo registra, de modo que se factura por el catálogo o por modelo.
  */
 import {
   getModelPrice,
@@ -17,15 +18,20 @@ import {
   setSetting,
   workspaceAiSaleMicrosSince,
 } from './db';
+import { getProviderApiKey, getProviderBaseUrl, setProviderApiKey, setProviderBaseUrl } from './aiproviders';
+import type { AiProvider } from './aiproviders';
 import { getBillingProfile } from './company';
 import { AiModelPriceRow, WorkspaceRow } from './types';
 import { safeParse } from './util';
 
+export {
+  AI_PROVIDERS, anyProviderConfigured, asAiProvider, configuredProviders, getProviderApiKey, getProviderBaseUrl, isAiProvider, providerLabel, providerOf,
+  providersStatus, providerVendor, setProviderApiKey, setProviderBaseUrl,
+} from './aiproviders';
+export type { AiProvider } from './aiproviders';
+
 /** Prefijo de las claves de cliente. NO empieza por `sky_`: así nunca se resuelve como token de panel. */
 export const PROXY_KEY_PREFIX = 'skai_';
-
-/** Host por defecto de la Generative Language API (Google AI). Configurable (Vertex/regional/pruebas). */
-const DEFAULT_GEMINI_BASE = 'https://generativelanguage.googleapis.com';
 
 /**
  * Modelos permitidos por defecto (allowlist global del operador). Solo modelos
@@ -43,19 +49,18 @@ const DEFAULT_ALLOWED_MODELS = [
   'gemini-3.1-pro',
 ];
 
-export function getGeminiApiKey(): string | null {
-  return getSetting('ai.geminiApiKey');
-}
-export function setGeminiApiKey(v: string | null): void {
-  setSetting('ai.geminiApiKey', v);
-}
-
-export function getGeminiBaseUrl(): string {
-  return (getSetting('ai.geminiBaseUrl') || DEFAULT_GEMINI_BASE).replace(/\/+$/, '');
-}
-export function setGeminiBaseUrl(v: string | null): void {
-  setSetting('ai.geminiBaseUrl', v);
-}
+// Atajos por proveedor sobre la tabla de `aiproviders.ts`, para el código que
+// habla con uno concreto (su ruta del proxy, la explicación de fallos…).
+export const getGeminiApiKey = (): string | null => getProviderApiKey('gemini');
+export const setGeminiApiKey = (v: string | null): void => setProviderApiKey('gemini', v);
+export const getGeminiBaseUrl = (): string => getProviderBaseUrl('gemini');
+export const setGeminiBaseUrl = (v: string | null): void => setProviderBaseUrl('gemini', v);
+export const getAnthropicApiKey = (): string | null => getProviderApiKey('anthropic');
+export const setAnthropicApiKey = (v: string | null): void => setProviderApiKey('anthropic', v);
+export const getAnthropicBaseUrl = (): string => getProviderBaseUrl('anthropic');
+export const getOpenAIApiKey = (): string | null => getProviderApiKey('openai');
+export const setOpenAIApiKey = (v: string | null): void => setProviderApiKey('openai', v);
+export const getOpenAIBaseUrl = (): string => getProviderBaseUrl('openai');
 
 export function getAllowedModels(): string[] {
   const raw = getSetting('ai.allowedModels');
@@ -206,10 +211,8 @@ export function allowRate(keyId: string, rpm: number | null): boolean {
   return true;
 }
 
-// ---------- segundo proveedor (Anthropic), modo de cobro y límites por cuenta ----------
+// ---------- Anthropic, modo de cobro y límites por cuenta ----------
 
-/** Host de la API de Anthropic. Configurable solo para pruebas o un proxy propio del operador. */
-const DEFAULT_ANTHROPIC_BASE = 'https://api.anthropic.com';
 /** Versión de la API que se envía si el cliente no indica otra. */
 export const DEFAULT_ANTHROPIC_VERSION = '2023-06-01';
 /**
@@ -219,27 +222,12 @@ export const DEFAULT_ANTHROPIC_VERSION = '2023-06-01';
  */
 const DEFAULT_ANTHROPIC_BETAS = ['compact-2026-01-12', 'thinking-display-updates-2026-08-18'];
 
-export function getAnthropicApiKey(): string | null {
-  return getSetting('ai.anthropicApiKey');
-}
-export function setAnthropicApiKey(v: string | null): void {
-  setSetting('ai.anthropicApiKey', v);
-}
-export function getAnthropicBaseUrl(): string {
-  return (getSetting('ai.anthropicBaseUrl') || DEFAULT_ANTHROPIC_BASE).replace(/\/+$/, '');
-}
 export function getAnthropicBetas(): string[] {
   const v = safeParse<unknown>(getSetting('ai.anthropicBetas'), null);
   return Array.isArray(v) ? v.map(String) : [...DEFAULT_ANTHROPIC_BETAS];
 }
 export function setAnthropicBetas(betas: string[] | null): void {
   setSetting('ai.anthropicBetas', betas ? JSON.stringify(betas) : null);
-}
-
-export type AiProvider = 'gemini' | 'anthropic';
-/** Proveedor de un modelo por su nombre: `claude-*` es de Anthropic; lo demás, de Gemini. */
-export function providerOf(model: string): AiProvider {
-  return model.startsWith('claude-') ? 'anthropic' : 'gemini';
 }
 
 export type AiBillingMode = 'catalog' | 'cost_plus';
@@ -258,12 +246,13 @@ export function workspaceBillingMode(ws: WorkspaceRow): AiBillingMode {
   return isMode(ws.ai_billing_mode) ? ws.ai_billing_mode : getGlobalBillingMode();
 }
 /**
- * Vía por la que se cobra una petición. Anthropic siempre por `cost_plus`: el
- * catálogo solo tiene medidores de Gemini y mezclar tarifas de dos proveedores
- * en el mismo medidor cobraría mal a uno de los dos.
+ * Vía por la que se cobra una petición. Solo Gemini puede ir por el catálogo: sus
+ * medidores de tokens tienen un único precio, y mezclar en ellos las tarifas de
+ * otro proveedor cobraría mal a uno de los dos. Anthropic y OpenAI van siempre
+ * por `cost_plus`.
  */
 export function billingViaFor(ws: WorkspaceRow, provider: AiProvider): AiBillingMode {
-  return provider === 'anthropic' ? 'cost_plus' : workspaceBillingMode(ws);
+  return provider === 'gemini' ? workspaceBillingMode(ws) : 'cost_plus';
 }
 
 /** Valores por defecto de las cuentas (los aplica el servidor; el propietario no los elige). */
@@ -525,6 +514,74 @@ export function anthropicRequestProblem(body: any, betaHeader: string | string[]
 export function parseBetas(h: string | string[] | undefined): string[] {
   const raw = Array.isArray(h) ? h.join(',') : h ?? '';
   return raw.split(',').map((b) => b.trim()).filter(Boolean);
+}
+
+// ---------- OpenAI ----------
+
+/** API de OpenAI por la que llega una petición: cada una tiene su forma de cuerpo y de uso. */
+export type OpenAIApi = 'chat' | 'responses';
+
+/**
+ * Traduce el `usage` de OpenAI a una llamada tarifable. Sirve para las dos API:
+ * Chat Completions (`prompt_tokens`, `completion_tokens`) y Responses
+ * (`input_tokens`, `output_tokens`). En ambas la entrada total incluye lo leído
+ * y lo escrito en caché, que se tarifan aparte y por eso se restan. La escritura
+ * de 30 min ocupa la columna de escritura corta y la de 12 h, la larga; lo que
+ * no venga desglosado se cobra como 30 min, que es la de por defecto.
+ */
+export function openaiSegments(u: any): AiUsage[] {
+  if (!u || typeof u !== 'object') return [];
+  const num = (x: unknown) => Math.max(0, Number(x ?? 0) || 0);
+  const chat = u.prompt_tokens != null || u.completion_tokens != null;
+  const total = num(chat ? u.prompt_tokens : u.input_tokens);
+  const d = (chat ? u.prompt_tokens_details : u.input_tokens_details) ?? {};
+  const cacheRead = Math.min(num(d.cached_tokens), total);
+  const written = Math.min(num(d.cache_write_tokens), total - cacheRead);
+  const w12h = Math.min(num(d.cache_write_tokens_details?.ttl_12h_tokens), written);
+  return [{ in: total - cacheRead - written, cacheRead, cacheWrite5m: written - w12h, cacheWrite1h: w12h, out: num(chat ? u.completion_tokens : u.output_tokens) }];
+}
+
+/** Herramientas de Responses que ejecuta el CLIENTE; el resto las ejecuta OpenAI y las cobra aparte. */
+function isOpenAIClientTool(t: any, api: OpenAIApi, depth = 0): boolean {
+  if (!t || typeof t !== 'object') return false;
+  const type = t.type ?? 'function';
+  if (type === 'function' || type === 'custom') return true;
+  if (api === 'chat') return false;
+  if (type === 'apply_patch' || type === 'computer' || type === 'computer_use_preview') return true;
+  // Un espacio de nombres solo agrupa herramientas: valen si valen las de dentro.
+  if (type === 'namespace') return depth < 2 && Array.isArray(t.tools) && t.tools.every((x: any) => isOpenAIClientTool(x, api, depth + 1));
+  // Con contenedor, el shell corre en OpenAI (se cobra por sesión); en local, en el cliente.
+  if (type === 'shell') return t.environment?.type === 'local';
+  if (type === 'tool_search' || type === 'video_read') return t.execution === 'client';
+  return false;
+}
+
+/**
+ * Validación que falla cerrada para OpenAI: todo lo que cambia el precio de una
+ * petición sin que el uso devuelto lo refleje se rechaza (otra velocidad, modo en
+ * segundo plano con descuento, herramientas que ejecuta OpenAI, audio…), y
+ * también lo que usa estado guardado en la cuenta del operador que no se creó
+ * por este gateway. Devuelve el motivo o null.
+ */
+export function openaiRequestProblem(body: any, api: OpenAIApi): string | null {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return 'El cuerpo de la petición debe ser un objeto JSON.';
+  if (typeof body.model !== 'string' || !body.model.trim()) return 'Falta el modelo en la petición.';
+  // `auto` es la velocidad configurada en el proyecto del operador: el gateway envía siempre `default`.
+  if (body.service_tier != null && body.service_tier !== 'default' && body.service_tier !== 'auto') {
+    return 'El parámetro «service_tier» solo admite «default» en este gateway.';
+  }
+  const noDisponibles = api === 'chat' ? ['web_search_options', 'audio', 'moderation'] : ['background_options', 'prompt', 'conversation', 'access_programs', 'moderation', 'storage_routing'];
+  for (const k of noDisponibles) if (body[k] != null) return `El parámetro «${k}» no está disponible en este gateway.`;
+  if (api === 'responses' && body.background != null && body.background !== false) return 'El parámetro «background» no está disponible en este gateway.';
+  if (api === 'chat' && body.modalities != null && (!Array.isArray(body.modalities) || body.modalities.some((m: unknown) => m !== 'text'))) {
+    return 'El parámetro «modalities» solo admite «text» en este gateway.';
+  }
+  if (body.tools != null) {
+    if (!Array.isArray(body.tools)) return 'El parámetro «tools» debe ser una lista.';
+    const bad = body.tools.find((t: any) => !isOpenAIClientTool(t, api));
+    if (bad) return `La herramienta «${String(bad?.type ?? bad?.name ?? '?')}» se ejecuta en el servidor del proveedor y no está disponible en este gateway.`;
+  }
+  return null;
 }
 
 /** Claves de herramientas de Gemini sin tarifa medible por tokens (búsqueda, URL, ejecución, mapas). */

@@ -3,16 +3,19 @@ import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { RefreshCw, Trash2 } from 'lucide-react';
 import { api } from '../../api';
+import { AI_PROVIDERS, AiProvider, AiProviderStatus, CACHE_WRITE_LABEL, PROVIDER_LABEL, PROVIDER_VENDOR, providerOfModel } from '../../aitypes';
 import { AiModelAvailable, AiModelPrices, AiPriceSync, AiPriceSyncState } from '../../types';
 import { cx, timeAgo } from '../../utils';
-import { Button, Field, Toggle, useToast } from '../ui';
+import { Button, Chip, Field, Toggle, useToast } from '../ui';
 import { Carga, Cuerpo, ENLACE_TEXTO, Seccion } from './Seccion';
 
 /**
- * «Cuánto ganas por modelo»: calculadora de beneficio para revender IA. El operador
- * escribe lo que le cuesta cada modelo en Google y el margen que quiere; la tarjeta
- * muestra el precio de venta y el beneficio, con una barra coste/beneficio. Es una
- * guía de precios (el PVP real se fija en el catálogo); no interviene en la factura.
+ * «Cuánto ganas por modelo»: calculadora de beneficio para revender IA, igual
+ * para todos los proveedores. El coste de cada modelo sale de la tarifa de su
+ * proveedor (o lo escribe el operador) y el margen lo decide el operador; la
+ * tarjeta muestra el precio de venta y el beneficio, con una barra
+ * coste/beneficio. Con el cobro por coste + margen, ese margen es el que se
+ * factura; con el cobro por catálogo de Gemini es una guía.
  */
 const COST_TYPES = [
   { key: 'out' as const, label: 'Salida', hint: 'Respuesta del modelo' },
@@ -27,6 +30,14 @@ const fechaIso = (day: string) => {
   return y && m && d ? `${d}/${m}/${y}` : day;
 };
 const CUR_SYM: Record<string, string> = { EUR: '€', USD: '$', GBP: '£' };
+/** Página pública de precios de cada proveedor. */
+const PAGINA_PRECIOS: Record<AiProvider, { nombre: string; url: string }> = {
+  gemini: { nombre: 'ai.google.dev', url: 'https://ai.google.dev/gemini-api/docs/pricing' },
+  anthropic: { nombre: 'platform.claude.com', url: 'https://platform.claude.com/docs/en/about-claude/pricing' },
+  openai: { nombre: 'developers.openai.com', url: 'https://developers.openai.com/api/docs/pricing' },
+};
+/** Cuántos modelos disponibles de un proveedor se enseñan antes de «Ver todos». */
+const DISPONIBLES_A_LA_VISTA = 6;
 
 /** Texto de la fuente de la tarifa de un proveedor. */
 function textoFuente(f: string): string {
@@ -35,10 +46,20 @@ function textoFuente(f: string): string {
   return 'página oficial';
 }
 
-/** «Google: página oficial · Anthropic: página oficial»; sin desglose, solo la fuente de Gemini. */
-function textoFuentes(r: AiPriceSync): string {
+/**
+ * «Google: página oficial · Anthropic: página oficial · OpenAI: catálogo interno
+ * del 20/12/2026»; sin desglose, solo la fuente de Gemini. La fecha del catálogo
+ * dice cómo de viejo es un coste que no se ha podido leer de la página oficial.
+ */
+function textoFuentes(r: AiPriceSync, catalogos?: AiPriceSyncState['catalogDates']): string {
   if (!r.sources) return `fuente: ${textoFuente(r.source)}`;
-  return `Google: ${textoFuente(r.sources.gemini)} · Anthropic: ${textoFuente(r.sources.anthropic)}`;
+  return AI_PROVIDERS.filter((p) => r.sources?.[p])
+    .map((p) => {
+      const fuente = r.sources![p]!;
+      const fecha = fuente === 'catálogo' && catalogos?.[p] ? ` del ${fechaIso(catalogos[p]!)}` : '';
+      return `${PROVIDER_VENDOR[p]}: ${textoFuente(fuente)}${fecha}`;
+    })
+    .join(' · ');
 }
 
 export function BeneficioModelos({ allowedModels }: { allowedModels: string[] }) {
@@ -104,7 +125,8 @@ export function BeneficioModelos({ allowedModels }: { allowedModels: string[] })
     titulo: 'Beneficio por modelo',
     descripcion: (
       <>
-        Coste de Google + margen = precio de venta. Es una guía: el precio que se cobra al cliente se fija en el producto de IA del{' '}
+        Coste del proveedor + margen = precio de venta. Con el cobro por coste + margen (siempre en Anthropic y OpenAI), este margen es el que se factura. Con el
+        cobro por catálogo de Gemini es una guía: el precio se fija en el producto de IA del{' '}
         <Link to="/catalog" className={ENLACE_TEXTO}>
           catálogo
         </Link>
@@ -143,8 +165,12 @@ export function BeneficioModelos({ allowedModels }: { allowedModels: string[] })
   // Precio de venta para un margen sobre venta: precio = coste/(1−m/100). En €/M.
   const priceOf = (cost: number, margin: number): number | null => (cost > 0 && margin > 0 && margin < 100 ? cost / (1 - margin / 100) : null);
 
-  // Solo Gemini: los modelos de Anthropic se editan en «Precios por modelo».
-  const rows = (allowedModels.length ? allowedModels : q.data.models.map((m) => m.model)).filter((m) => !m.startsWith('claude-'));
+  // Todos los proveedores con la misma tarjeta; la escritura de caché y el tramo
+  // largo, que no caben aquí, se editan en «Precios por modelo» y se conservan al guardar.
+  const proveedorDe = (model: string): AiProvider => byModel.get(model)?.provider ?? providerOfModel(model);
+  const permitidos = allowedModels.length ? allowedModels : q.data.models.map((m) => m.model);
+  const conClave = new Map(q.data.providers.map((p) => [p.id, p.hasKey]));
+  const grupos = AI_PROVIDERS.map((provider) => ({ provider, rows: permitidos.filter((m) => proveedorDe(m) === provider) })).filter((g) => g.rows.length > 0);
   const disponibles = q.data.available;
   // Del aviso del último pase solo queda lo que no se ofrece ya más abajo con su precio.
   const yaVistos = new Set([...allowedModels, ...disponibles.map((m) => m.model)]);
@@ -163,16 +189,27 @@ export function BeneficioModelos({ allowedModels }: { allowedModels: string[] })
 
       <ModelosDisponibles
         disponibles={disponibles}
+        proveedores={q.data.providers}
         sync={s}
         onPermitir={(models) => allow.mutate(models)}
         enCurso={allow.isPending ? allow.variables ?? null : null}
       />
 
-      {rows.length === 0 && (
+      {grupos.length === 0 && (
         <p className="rounded-xl border border-line px-4 py-6 text-center text-xs leading-5 text-subtle">
-          No hay modelos de Gemini permitidos. Añádelos en «Modelos permitidos», en la sección «Gateway de IA».
+          No hay modelos permitidos. Permite uno de los «Modelos disponibles» o añádelo en «Modelos permitidos», en la sección «Gateway de IA».
         </p>
       )}
+      {grupos.map(({ provider, rows }) => (
+      <div key={provider} className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+        <h3 className="text-sm font-medium">
+          {PROVIDER_LABEL[provider]} <span className="text-subtle">({rows.length})</span>
+        </h3>
+        {conClave.get(provider) === false && (
+          <p className="text-xs text-warn">Falta la clave de {PROVIDER_LABEL[provider]} en «Gateway de IA»: estos modelos no se sirven.</p>
+        )}
+      </div>
       <div className="grid gap-3 lg:grid-cols-2">
         {rows.map((model) => {
           const d = draftFor(model);
@@ -184,6 +221,7 @@ export function BeneficioModelos({ allowedModels }: { allowedModels: string[] })
           const costFrac = priceOut && priceOut > 0 ? Math.min(1, costOut / priceOut) : 1;
           const ref = q.data.list_usd[model];
           const currency = existing?.currency ?? s.currency;
+          const vendor = PROVIDER_VENDOR[provider];
           return (
             <div key={model} className="rounded-xl border border-line bg-bg/40 p-4">
               {/* Cabecera: modelo + beneficio como cifra protagonista. */}
@@ -195,7 +233,7 @@ export function BeneficioModelos({ allowedModels }: { allowedModels: string[] })
                       className={cx('rounded px-1.5 py-0.5 text-micro leading-none', existing.source === 'auto' ? 'bg-info/[.15] text-info' : 'bg-surface2 text-subtle')}
                       title={
                         existing.source === 'auto'
-                          ? `Coste tomado de la tarifa de Google${existing.synced_at ? ` (${timeAgo(existing.synced_at)})` : ''}. Si se edita, se convierte en manual.`
+                          ? `Coste tomado de la tarifa de ${vendor}${existing.synced_at ? ` (${timeAgo(existing.synced_at)})` : ''}. Si se edita, se convierte en manual.`
                           : 'Coste fijado manualmente: la actualización automática no lo modifica. Restablece el modelo para volver al automático.'
                       }
                     >
@@ -252,10 +290,10 @@ export function BeneficioModelos({ allowedModels }: { allowedModels: string[] })
                 })}
               </div>
 
-              {/* Precio de lista de Google (referencia en USD) para comparar con tu coste. */}
+              {/* Precio de lista del proveedor (referencia en USD) para comparar con el coste. */}
               {ref && (
                 <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-micro text-subtle">
-                  <span className="eyebrow">Lista Google ($/M)</span>
+                  <span className="eyebrow">Lista {vendor} ($/M)</span>
                   <span className="tnum">entrada {usdM(ref.in)}, caché {usdM(ref.cache)}, salida {usdM(ref.out)}</span>
                   <button className="tap text-acc-soft hover:underline" title="Copiar estos precios a los campos de coste (ajústalos al coste real en €)" aria-label="Copiar estos precios a los campos de coste (ajústalos al coste real en €)" onClick={() => setDraft(model, { in: String(ref.in), cache: String(ref.cache), out: String(ref.out) })}>usar</button>
                 </div>
@@ -265,7 +303,7 @@ export function BeneficioModelos({ allowedModels }: { allowedModels: string[] })
                 {existing && (
                   <button
                     className="mr-auto rounded p-1.5 text-subtle hover:text-err max-sm:p-2.5"
-                    title={existing.source === 'manual' ? 'Descartar el coste manual y volver a la tarifa automática de Google' : 'Eliminar el coste guardado (la próxima actualización lo repondrá)'} aria-label={existing.source === 'manual' ? 'Descartar el coste manual y volver a la tarifa automática de Google' : 'Eliminar el coste guardado (la próxima actualización lo repondrá)'}
+                    title={existing.source === 'manual' ? `Descartar el coste manual y volver a la tarifa automática de ${vendor}` : 'Eliminar el coste guardado (la actualización automática lo repondrá)'} aria-label={existing.source === 'manual' ? `Descartar el coste manual y volver a la tarifa automática de ${vendor}` : 'Eliminar el coste guardado (la actualización automática lo repondrá)'}
                     onClick={() => del.mutate(model)}
                   >
                     <Trash2 size={13} />
@@ -277,8 +315,17 @@ export function BeneficioModelos({ allowedModels }: { allowedModels: string[] })
           );
         })}
       </div>
+      </div>
+      ))}
       <p className="text-xs leading-5 text-subtle">
-        «Lista Google» es la tarifa publicada en USD antes de convertir a {s.currency}; el coste real puede variar (precio vigente en <a href="https://ai.google.dev/gemini-api/docs/pricing" target="_blank" rel="noopener noreferrer" className="text-acc-soft hover:underline">ai.google.dev</a>).
+        «Lista» es la tarifa que publica cada proveedor en USD antes de convertir a {s.currency}; el coste real puede variar. Precio vigente en{' '}
+        {AI_PROVIDERS.map((p, i) => (
+          <Fragment key={p}>
+            {i > 0 && (i === AI_PROVIDERS.length - 1 ? ' y ' : ', ')}
+            <a href={PAGINA_PRECIOS[p].url} target="_blank" rel="noopener noreferrer" className="text-acc-soft hover:underline">{PAGINA_PRECIOS[p].nombre}</a>
+          </Fragment>
+        ))}
+        .
       </p>
       </Cuerpo>
     </Seccion>
@@ -300,7 +347,7 @@ function PriceSyncBar({
   savingConfig,
 }: {
   sync: AiPriceSyncState;
-  /** Modelos nuevos del último pase que no figuran en «Modelos de Gemini disponibles». */
+  /** Modelos nuevos del último pase que no figuran en «Modelos disponibles». */
   otrosNuevos: string[];
   onRefresh: () => void;
   refreshing: boolean;
@@ -318,7 +365,7 @@ function PriceSyncBar({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="flex items-center gap-2 text-sm font-medium">
-            <RefreshCw size={14} className={cx('text-info', refreshing && 'animate-spin')} /> Actualización de la tarifa de Google y Anthropic
+            <RefreshCw size={14} className={cx('text-info', refreshing && 'animate-spin')} /> Actualización de las tarifas de los proveedores
           </p>
           <p className="mt-1 text-xs text-subtle">
             {sync.lastAt ? (
@@ -326,9 +373,9 @@ function PriceSyncBar({
                 Última comprobación {timeAgo(sync.lastAt)}
                 {last && last.ok && (
                   <>
-                    {' '}· <span className="text-sub">{textoFuentes(last)}</span>
+                    {' '}· <span className="text-sub">{textoFuentes(last, sync.catalogDates)}</span>
                     {/* Sin salida a internet el coste viene del catálogo interno: su fecha dice cómo de viejo es. */}
-                    {(last.sources ? Object.values(last.sources).includes('catálogo') : last.source === 'catálogo') && <> (catálogo del {sync.catalogDate})</>}
+                    {!last.sources && last.source === 'catálogo' && <> (catálogo del {fechaIso(sync.catalogDate)})</>}
                   </>
                 )}
                 {sync.auto && <>. Se repite automáticamente cada día.</>}
@@ -367,7 +414,7 @@ function PriceSyncBar({
 
       <label className="mt-2 flex items-center gap-2 text-xs text-subtle">
         <input type="checkbox" className="h-4 w-4 shrink-0 accent-acc" checked={sync.autoAllow} onChange={(e) => onConfig({ autoAllow: e.target.checked })} disabled={savingConfig} />
-        Permitir automáticamente los modelos nuevos que Google o Anthropic publiquen con tarifa conocida (en caso contrario, solo se notifica)
+        Permitir automáticamente los modelos nuevos con tarifa conocida que liste la clave de cada proveedor (en caso contrario, solo se notifica)
       </label>
 
       {/* Los dos ajustes que la automatización no puede adivinar. */}
@@ -411,73 +458,116 @@ function PriceSyncBar({
 }
 
 /**
- * Modelos de Gemini con tarifa conocida que todavía no están permitidos, con su
- * precio a la vista. Un modelo nuevo de Google aparece aquí sin que nadie tenga
- * que buscar su nombre ni su tarifa; permitirlo sigue siendo decisión del operador.
+ * Modelos con tarifa conocida que todavía no están permitidos, de todos los
+ * proveedores y con su precio a la vista. Un modelo nuevo aparece aquí sin que
+ * nadie tenga que buscar su nombre ni su tarifa; permitirlo sigue siendo
+ * decisión del operador. De un proveedor sin clave solo se dice cuántos hay:
+ * permitirlos no serviría de nada hasta añadirla.
  */
 function ModelosDisponibles({
   disponibles,
+  proveedores,
   sync,
   onPermitir,
   enCurso,
 }: {
   disponibles: AiModelAvailable[];
+  proveedores: AiProviderStatus[];
   sync: AiPriceSyncState;
   onPermitir: (models: string[]) => void;
   /** Modelos de la petición en curso; null si no hay ninguna. */
   enCurso: string[] | null;
 }) {
+  const [abiertos, setAbiertos] = useState<Partial<Record<AiProvider, boolean>>>({});
   if (!disponibles.length) return null;
   const fx = sync.currency === 'USD' ? 1 : sync.fxRate;
   const simbolo = CUR_SYM[sync.currency] ?? sync.currency;
   const origen = (m: AiModelAvailable) =>
-    `${m.source === 'catálogo' ? 'Tarifa del catálogo interno' : m.source === 'propia' ? 'Tarifa de la fuente propia' : 'Tarifa oficial de Google'} del ${fechaIso(m.date)}`;
+    `${m.source === 'catálogo' ? 'Tarifa del catálogo interno' : m.source === 'propia' ? 'Tarifa de la fuente propia' : `Tarifa oficial de ${PROVIDER_VENDOR[m.provider]}`} del ${fechaIso(m.date)}`;
   const tarifa = (p: { in: number; cache: number; out: number }, k = 1) => `entrada ${usdM(p.in * k)} · caché ${usdM(p.cache * k)} · salida ${usdM(p.out * k)}`;
-  const todos = disponibles.map((m) => m.model);
+  const mismos = (a: string[] | null, b: string[]) => !!a && a.length === b.length && a.every((m, i) => m === b[i]);
+  const grupos = proveedores
+    .map((p) => {
+      // Primero los que la clave lista: son los que se pueden servir ya.
+      const modelos = disponibles.filter((m) => m.provider === p.id).sort((a, b) => Number(b.listed === true) - Number(a.listed === true));
+      return { ...p, modelos, nombres: modelos.map((m) => m.model) };
+    })
+    .filter((g) => g.modelos.length > 0);
+  const conClave = grupos.filter((g) => g.hasKey);
+  const sinClave = grupos.filter((g) => !g.hasKey);
   return (
     <div className="rounded-xl border border-info/30 bg-info/[.06] p-3.5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1 basis-64">
-          <p className="text-sm font-medium">Modelos de Gemini disponibles ({disponibles.length})</p>
-          <p className="mt-1 text-xs leading-5 text-subtle">
-            Tienen tarifa conocida y todavía no están permitidos. Al permitir un modelo se guarda su coste y se le aplica el margen para modelos nuevos ({sync.defaultMarginPct} %).
-          </p>
-        </div>
-        {disponibles.length > 1 && (
-          <Button size="sm" variant="secondary" onClick={() => onPermitir(todos)} loading={enCurso?.length === todos.length} disabled={!!enCurso}>
-            Permitir todos
-          </Button>
-        )}
-      </div>
-      <div className="mt-2 divide-y divide-line/60">
-        {disponibles.map((m) => (
-          <div key={m.model} className="flex flex-wrap items-center gap-x-4 gap-y-1.5 py-2.5">
-            <div className="min-w-0 flex-1 basis-48">
-              <p className="break-all font-mono text-sm">{m.model}</p>
-              <p className="mt-0.5 text-micro text-subtle">{origen(m)}</p>
-              {m.listed === false && <p className="mt-0.5 text-micro text-warn">No figura en la lista de modelos de la clave de Gemini.</p>}
-            </div>
-            <div className="min-w-0 flex-1 basis-64 text-xs text-sub">
-              <p>
-                <span className="eyebrow text-subtle">Lista $/M</span> <span className="tnum">{tarifa(m.usd)}</span>
+      <p className="text-sm font-medium">Modelos disponibles ({disponibles.length})</p>
+      <p className="mt-1 text-xs leading-5 text-subtle">
+        Tienen tarifa conocida y todavía no están permitidos. Al permitir un modelo se guarda su coste y se le aplica el margen para modelos nuevos ({sync.defaultMarginPct} %).
+      </p>
+      {conClave.map((g) => {
+        const abierto = !!abiertos[g.id] || g.modelos.length <= DISPONIBLES_A_LA_VISTA;
+        const visibles = abierto ? g.modelos : g.modelos.slice(0, DISPONIBLES_A_LA_VISTA);
+        const escritura = CACHE_WRITE_LABEL[g.id];
+        return (
+          <div key={g.id} className="mt-3 border-t border-line/60 pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="flex items-center gap-1.5 text-sm font-medium">
+                <Chip size="sm">{g.label}</Chip>
+                <span className="text-xs font-normal text-subtle">
+                  {g.modelos.length} {g.modelos.length === 1 ? 'modelo' : 'modelos'}
+                </span>
               </p>
-              {fx != null && (
-                <p className="mt-0.5">
-                  <span className="eyebrow text-subtle">Coste {simbolo}/M</span> <span className="tnum">{tarifa(m.usd, fx)}</span>
-                </p>
-              )}
-              {m.usd.long && (
-                <p className="mt-0.5 text-micro text-subtle">
-                  Desde {m.usd.long.threshold.toLocaleString('es-ES')} tokens de entrada, en $/M: <span className="tnum">{tarifa(m.usd.long)}</span>
-                </p>
+              {g.modelos.length > 1 && (
+                <Button size="sm" variant="secondary" onClick={() => onPermitir(g.nombres)} loading={mismos(enCurso, g.nombres)} disabled={!!enCurso}>
+                  Permitir todos los de {g.label}
+                </Button>
               )}
             </div>
-            <Button size="sm" onClick={() => onPermitir([m.model])} loading={enCurso?.length === 1 && enCurso[0] === m.model} disabled={!!enCurso}>
-              Permitir
-            </Button>
+            <div className="mt-1 divide-y divide-line/60">
+              {visibles.map((m) => (
+                <div key={m.model} className="flex flex-wrap items-center gap-x-4 gap-y-1.5 py-2.5">
+                  <div className="min-w-0 flex-1 basis-48">
+                    <p className="break-all font-mono text-sm">{m.model}</p>
+                    <p className="mt-0.5 text-micro text-subtle">{origen(m)}</p>
+                    {m.listed === false && <p className="mt-0.5 text-micro text-warn">No figura en la lista de modelos de la clave de {g.label}.</p>}
+                  </div>
+                  <div className="min-w-0 flex-1 basis-64 text-xs text-sub">
+                    <p>
+                      <span className="eyebrow text-subtle">Lista $/M</span> <span className="tnum">{tarifa(m.usd)}</span>
+                    </p>
+                    {fx != null && (
+                      <p className="mt-0.5">
+                        <span className="eyebrow text-subtle">Coste {simbolo}/M</span> <span className="tnum">{tarifa(m.usd, fx)}</span>
+                      </p>
+                    )}
+                    {m.usd.cacheWrite5m != null && m.usd.cacheWrite1h != null && (m.usd.cacheWrite5m !== m.usd.in || m.usd.cacheWrite1h !== m.usd.in) && (
+                      <p className="mt-0.5 text-micro text-subtle">
+                        Escritura de caché, en $/M: <span className="tnum">{escritura.corta} {usdM(m.usd.cacheWrite5m)} · {escritura.larga} {usdM(m.usd.cacheWrite1h)}</span>
+                      </p>
+                    )}
+                    {m.usd.long && (
+                      <p className="mt-0.5 text-micro text-subtle">
+                        Desde {m.usd.long.threshold.toLocaleString('es-ES')} tokens de entrada, en $/M: <span className="tnum">{tarifa(m.usd.long)}</span>
+                      </p>
+                    )}
+                  </div>
+                  <Button size="sm" onClick={() => onPermitir([m.model])} loading={mismos(enCurso, [m.model])} disabled={!!enCurso}>
+                    Permitir
+                  </Button>
+                </div>
+              ))}
+            </div>
+            {g.modelos.length > DISPONIBLES_A_LA_VISTA && (
+              <button className="tap mt-1 text-xs text-acc-soft hover:underline" onClick={() => setAbiertos((prev) => ({ ...prev, [g.id]: !abierto }))} aria-expanded={abierto}>
+                {abierto ? 'Ver menos' : `Ver los ${g.modelos.length} modelos de ${g.label}`}
+              </button>
+            )}
           </div>
-        ))}
-      </div>
+        );
+      })}
+      {sinClave.map((g) => (
+        <p key={g.id} className="mt-3 border-t border-line/60 pt-3 text-xs leading-5 text-subtle">
+          <span className="font-medium text-sub">{g.label}:</span> {g.modelos.length} {g.modelos.length === 1 ? 'modelo' : 'modelos'} con tarifa conocida. Añade la clave de {g.label} en «Gateway de IA» para
+          ofrecerlos.
+        </p>
+      ))}
     </div>
   );
 }

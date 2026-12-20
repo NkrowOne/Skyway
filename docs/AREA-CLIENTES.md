@@ -227,7 +227,7 @@ Reglas de todas estas rutas (las mismas que el resto del portal):
   "currency": "EUR",
   "endpoints": {
     "gemini": "https://panel.ejemplo.com/gw",
-    "openai": "https://panel.ejemplo.com/gw/v1beta/openai",
+    "openai": "https://panel.ejemplo.com/gw/openai/v1",
     "anthropic": null
   },
   "keys": [
@@ -245,7 +245,9 @@ Reglas de todas estas rutas (las mismas que el resto del portal):
 Si no puede crear claves, `canCreate` es `false` y llega `reason`: `disabled`
 (autoservicio apagado), `not_enabled` (la cuenta no tiene IA), `suspended` (IA
 suspendida por impago) o `limit` (ya tiene `maxKeys` claves vivas). `endpoints` son las
-raíces que esperan los SDK y valen `null` si ese proveedor no está configurado.
+raíces que esperan los SDK y valen `null` si ese proveedor no está configurado. La de
+`openai` existe con la clave de OpenAI o con la de Gemini: por Chat Completions sirve
+también los modelos de Gemini. `provider` en `byModel` es `gemini`, `anthropic` u `openai`.
 `POST …/ai/keys` responde `201` con la clave y su vista:
 
 ```json

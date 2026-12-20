@@ -18,8 +18,8 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import {
-  PROXY_KEY_PREFIX, billingViaFor, catalogSalePerMtok, costPlusPrice, currentCycleStartMs, getAiAccountDefaults, getAllowedModels, getAnthropicApiKey,
-  getGeminiApiKey, hasCatalogPrices, providerOf, workspaceBillingMode,
+  AI_PROVIDERS, PROXY_KEY_PREFIX, anyProviderConfigured, asAiProvider, billingViaFor, catalogSalePerMtok, costPlusPrice, currentCycleStartMs,
+  getAiAccountDefaults, getAllowedModels, getProviderApiKey, hasCatalogPrices, providerLabel, providerOf, workspaceBillingMode,
 } from './aigateway';
 import type { AiBillingMode, AiProvider } from './aigateway';
 import { ensureFreshPrices, getSyncState } from './aiprices';
@@ -33,7 +33,7 @@ import {
   aiUsageByKeysAndHour, aiUsageByKeysAndModel, appliedConfigRevs, bumpProjectConfigRev, createWorkspaceApiKey, getProject, getProjectAiKey,
   getWorkspace, listProjectAiKeyIds, listServices, revokeProjectAiKeys, servicesWithPendingChanges, updateWorkspaceAi,
 } from './db';
-import { cycleEndFrom } from './portalai';
+import { aiEndpoints, cycleEndFrom } from './portalai';
 import { skywayPublicUrl } from './sso';
 import type { ProjectRow, UserRow, WorkspaceApiKeyRow, WorkspaceRow } from './types';
 import { randomToken } from './util';
@@ -82,18 +82,8 @@ function descifrar(enc: string | null | undefined): string | null {
 
 // ---------- variables que reciben los servicios ----------
 
-/** Raíces del gateway que esperan los SDK, por la URL pública del panel (null si no se conoce o falta la clave del proveedor). */
-function endpoints(): { gemini: string | null; openai: string | null; anthropic: string | null } {
-  const base = skywayPublicUrl();
-  const gemini = !!getGeminiApiKey();
-  const anthropic = !!getAnthropicApiKey();
-  return {
-    // Gemini añade `/v1beta/…`; la API compatible con OpenAI va sobre Gemini; Anthropic añade `/v1/messages`.
-    gemini: base && gemini ? `${base}/gw` : null,
-    openai: base && gemini ? `${base}/gw/v1beta/openai` : null,
-    anthropic: base && anthropic ? `${base}/gw/anthropic` : null,
-  };
-}
+/** Raíces del gateway que esperan los SDK (las mismas que se enseñan en el Área de clientes). */
+const endpoints = aiEndpoints;
 
 /** Nombres de variable de cada grupo; `secret` marca las que llevan la clave. */
 interface VarGroup {
@@ -104,9 +94,10 @@ interface VarGroup {
 
 /**
  * Variables de la IA del proyecto. Las `SKYWAY_AI_*` van siempre; los nombres
- * que leen solos los SDK oficiales (`ANTHROPIC_*`, `GEMINI_API_KEY`…) van por
- * grupos: clave y URL juntas o ninguna. Mezclar la URL del gateway con una clave
- * propia del servicio mandaría esa clave al gateway, que la rechazaría.
+ * que leen solos los SDK oficiales (`ANTHROPIC_*`, `GEMINI_API_KEY`,
+ * `OPENAI_*`…) van por grupos, uno por proveedor con clave del operador: clave y
+ * URL juntas o ninguna. Mezclar la URL del gateway con una clave propia del
+ * servicio mandaría esa clave al gateway, que la rechazaría.
  */
 function varGroups(secret: string): VarGroup[] {
   const e = endpoints();
@@ -131,6 +122,17 @@ function varGroups(secret: string): VarGroup[] {
       vars: [
         { name: 'GEMINI_API_KEY', value: secret, secret: true },
         { name: 'GOOGLE_GEMINI_BASE_URL', value: e.gemini, secret: false },
+      ],
+    });
+  }
+  // Solo con la clave de OpenAI del operador: sin ella, un servicio que use el SDK
+  // de OpenAI por su cuenta empezaría a llamar a un gateway que no sirve sus modelos.
+  if (e.openai && getProviderApiKey('openai')) {
+    groups.push({
+      guard: ['OPENAI_API_KEY', 'OPENAI_BASE_URL'],
+      vars: [
+        { name: 'OPENAI_API_KEY', value: secret, secret: true },
+        { name: 'OPENAI_BASE_URL', value: e.openai, secret: false },
       ],
     });
   }
@@ -197,7 +199,7 @@ export class ProjectAiError extends Error {
  * activada: al activar la del proyecto se activa la de la cuenta.
  */
 export function projectAiBlock(user: UserRow, ws: WorkspaceRow | undefined, canManage: boolean): ProjectAiReason | null {
-  if (!getGeminiApiKey() && !getAnthropicApiKey()) return 'no_gateway';
+  if (!anyProviderConfigured()) return 'no_gateway';
   if (!skywayPublicUrl()) return 'no_panel_url';
   if (!ws) return 'no_workspace';
   if (!canManage) return 'forbidden';
@@ -268,9 +270,9 @@ function tarifasDeLaCuenta(ws: WorkspaceRow, mode?: AiBillingMode): { providers:
   const allowed = getAllowedModels();
   const prices: SalePrice[] = [];
   let catalogo = false;
-  const providers = (['gemini', 'anthropic'] as const).map((provider): ProviderStatus => {
-    const nombre = provider === 'anthropic' ? 'Anthropic' : 'Gemini';
-    const configured = !!(provider === 'anthropic' ? getAnthropicApiKey() : getGeminiApiKey());
+  const providers = AI_PROVIDERS.map((provider): ProviderStatus => {
+    const nombre = providerLabel(provider);
+    const configured = !!getProviderApiKey(provider);
     const models = allowed.filter((m) => providerOf(m) === provider);
     if (!configured) return { provider, configured, billable: false, models: 0, problem: `Falta la clave de ${nombre} del operador.` };
     if (models.length === 0) return { provider, configured, billable: false, models: 0, problem: `No hay ningún modelo de ${nombre} permitido.` };
@@ -466,7 +468,7 @@ function consumo(project: ProjectRow, ws: WorkspaceRow, conCoste: boolean) {
   const modelos = new Map<string, { provider: AiProvider; model: string; requests: number; tokensIn: number; tokensCached: number; tokensOut: number; cost: number; sale: number }>();
   for (const r of filas) {
     const k = `${r.provider}\u0000${r.model}`;
-    const m = modelos.get(k) ?? { provider: r.provider === 'anthropic' ? 'anthropic' : 'gemini', model: r.model, requests: 0, tokensIn: 0, tokensCached: 0, tokensOut: 0, cost: 0, sale: 0 };
+    const m = modelos.get(k) ?? { provider: asAiProvider(r.provider), model: r.model, requests: 0, tokensIn: 0, tokensCached: 0, tokensOut: 0, cost: 0, sale: 0 };
     m.requests += r.requests;
     // La escritura de caché es entrada para quien paga: no se le enseña aparte.
     m.tokensIn += r.tokens_in + r.tokens_cache_write;

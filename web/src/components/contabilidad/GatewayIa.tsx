@@ -1,27 +1,37 @@
 import { Link } from 'react-router-dom';
 import { useMutation, useQueryClient, UseQueryResult } from '@tanstack/react-query';
 import { api } from '../../api';
+import { AiProvider } from '../../aitypes';
 import { AiGatewayConfig } from '../../types';
 import { Field, Toggle, useFlash, useToast } from '../ui';
 import { Carga, Cuerpo, ENLACE_TEXTO, PieGuardar, Seccion } from './Seccion';
 import { useBorrador } from './useBorrador';
 
 interface Borrador {
-  /** Clave nueva de Gemini; vacía significa «no cambiar la guardada». */
-  clave: string;
+  /** Clave nueva de cada proveedor; vacía significa «no cambiar la guardada». */
+  claves: Record<AiProvider, string>;
   modelos: string;
   explicar: boolean;
   modeloExplicar: string;
 }
 
-/** Gateway de IA: la clave de Gemini del operador, los modelos que se ofrecen y la explicación de fallos. */
+const SIN_CLAVES: Record<AiProvider, string> = { gemini: '', anthropic: '', openai: '' };
+
+/** Lo propio de la clave de cada proveedor: cómo se llama, a qué se parece y el campo con el que se guarda. */
+const CLAVES: Record<AiProvider, { etiqueta: string; ejemplo: string; campo: string }> = {
+  gemini: { etiqueta: 'Clave de Gemini (API key de Google AI)', ejemplo: 'AIza…', campo: 'geminiApiKey' },
+  anthropic: { etiqueta: 'Clave de Anthropic (API key)', ejemplo: 'sk-ant-…', campo: 'anthropicApiKey' },
+  openai: { etiqueta: 'Clave de OpenAI (API key)', ejemplo: 'sk-…', campo: 'openaiApiKey' },
+};
+
+/** Gateway de IA: las claves de los proveedores del operador, los modelos que se ofrecen y la explicación de fallos. */
 export function GatewayIa({ q }: { q: UseQueryResult<AiGatewayConfig> }) {
   const toast = useToast();
   const queryClient = useQueryClient();
   const [guardado, destello] = useFlash();
   const c = q.data;
   const { d, set, sucio, descartar } = useBorrador<Borrador>(
-    c ? { clave: '', modelos: c.allowedModels.join(', '), explicar: c.explainEnabled, modeloExplicar: c.explainModel } : undefined,
+    c ? { claves: SIN_CLAVES, modelos: c.allowedModels.join(', '), explicar: c.explainEnabled, modeloExplicar: c.explainModel } : undefined,
   );
 
   const guardar = useMutation({
@@ -32,51 +42,70 @@ export function GatewayIa({ q }: { q: UseQueryResult<AiGatewayConfig> }) {
         explainEnabled: d.explicar,
         explainModel: d.modeloExplicar.trim(),
       };
-      // La clave solo viaja si se ha escrito: vacía no borra la guardada.
-      if (d.clave.trim()) cuerpo.geminiApiKey = d.clave.trim();
+      // Una clave solo viaja si se ha escrito: vacía no borra la guardada.
+      for (const p of Object.keys(CLAVES) as AiProvider[]) {
+        if (d.claves[p].trim()) cuerpo[CLAVES[p].campo] = d.claves[p].trim();
+      }
       await api.put('/ai/gateway/config', cuerpo);
-      await queryClient.invalidateQueries({ queryKey: ['ai-gateway-config'] });
+      // Con una clave nueva cambian también los modelos que se ofrecen y sus precios.
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['ai-gateway-config'] }),
+        queryClient.invalidateQueries({ queryKey: ['ai-model-prices'] }),
+      ]);
     },
     onSuccess: () => {
-      set({ clave: '' });
+      set({ claves: SIN_CLAVES });
       destello();
       toast('Gateway de IA guardado', 'ok');
     },
     onError: (err: Error) => toast(err.message, 'err'),
   });
 
+  const conClave = c ? c.providers.filter((p) => p.hasKey) : [];
   return (
     <Seccion
       id="gateway"
       titulo="Gateway de IA"
       descripcion={
         <>
-          Las peticiones de los clientes pasan por la clave de Gemini de la empresa, que nunca se expone. Cada cuenta usa su propia clave{' '}
-          <span className="font-mono">skai_…</span> y su consumo se factura por separado.
+          Las peticiones de los clientes pasan por las claves de la empresa en cada proveedor, que nunca se exponen. Cada cuenta usa su propia clave{' '}
+          <span className="font-mono">skai_…</span>, válida para todos los proveedores con clave, y su consumo se factura por separado.
         </>
       }
-      estado={c ? (c.hasGeminiKey ? { tone: 'ok', label: 'Clave configurada' } : { tone: 'neutral', label: 'Sin clave de Gemini' }) : null}
+      estado={
+        c
+          ? conClave.length
+            ? { tone: 'ok', label: conClave.length === c.providers.length ? 'Todos los proveedores con clave' : `Con clave: ${conClave.map((p) => p.label).join(', ')}` }
+            : { tone: 'neutral', label: 'Sin clave de ningún proveedor' }
+          : null
+      }
     >
       <Carga listo={!!c && !!d} consulta={q} alto="h-48">
         {c && d && (
           <>
             <Cuerpo>
-              <Field label="Clave de Gemini (API key de Google AI)" hint={c.hasGeminiKey ? 'Ya configurada. Si se deja vacío, no cambia.' : 'Necesaria para que el gateway funcione.'}>
-                <input
-                  className="input font-mono"
-                  type="password"
-                  autoComplete="off"
-                  value={d.clave}
-                  onChange={(e) => set({ clave: e.target.value })}
-                  placeholder={c.hasGeminiKey ? '•••••••• configurada' : 'AIza…'}
-                />
-              </Field>
-              <Field label="Modelos permitidos" hint="Separados por comas. Los modelos de imagen quedan excluidos.">
+              {c.providers.map((p) => (
+                <Field
+                  key={p.id}
+                  label={CLAVES[p.id].etiqueta}
+                  hint={p.hasKey ? 'Ya configurada. Si se deja vacío, no cambia.' : `Necesaria para servir los modelos de ${p.label}.`}
+                >
+                  <input
+                    className="input font-mono"
+                    type="password"
+                    autoComplete="off"
+                    value={d.claves[p.id]}
+                    onChange={(e) => set({ claves: { ...d.claves, [p.id]: e.target.value } })}
+                    placeholder={p.hasKey ? '•••••••• configurada' : CLAVES[p.id].ejemplo}
+                  />
+                </Field>
+              ))}
+              <Field label="Modelos permitidos" hint="Separados por comas, de cualquier proveedor. Los modelos de imagen quedan excluidos. Los modelos nuevos con tarifa conocida se ofrecen en «Modelos disponibles».">
                 <textarea
                   className="input min-h-16 font-mono text-xs"
                   value={d.modelos}
                   onChange={(e) => set({ modelos: e.target.value })}
-                  placeholder="gemini-2.5-flash, gemini-2.5-pro"
+                  placeholder="gemini-2.5-flash, claude-sonnet-5-5, gpt-5.4-mini"
                   spellCheck={false}
                 />
               </Field>
@@ -85,7 +114,7 @@ export function GatewayIa({ q }: { q: UseQueryResult<AiGatewayConfig> }) {
                   <p className="text-sm font-medium text-txt">Explicar fallos de despliegue con IA</p>
                   <p className="mt-0.5 text-xs leading-5 text-subtle">
                     Muestra «Explicar con IA» en los despliegues fallidos. Envía a Gemini el registro del despliegue con los valores de las variables tachados; el coste va a
-                    esta clave.
+                    la clave de Gemini.
                   </p>
                 </div>
                 <Toggle checked={d.explicar} onChange={(v) => set({ explicar: v })} label="Explicar fallos de despliegue con IA" />
@@ -111,11 +140,11 @@ export function GatewayIa({ q }: { q: UseQueryResult<AiGatewayConfig> }) {
               onDescartar={descartar}
               nota={
                 <>
-                  Los precios de venta se definen como productos de categoría IA en el{' '}
+                  Con el cobro por catálogo, los precios de venta se definen como productos de categoría IA en el{' '}
                   <Link to="/catalog" className={ENLACE_TEXTO}>
                     catálogo
                   </Link>
-                  .
+                  ; con coste + margen, en «Beneficio por modelo».
                 </>
               }
             />

@@ -8,7 +8,7 @@
 > repos de GitHub y bases de datos sobre Docker, en un único servidor, con panel
 > web, métricas en vivo, dominios con TLS, backups y alertas.
 >
-> Versión de este documento: 0.45.0. Si el código y este documento discrepan,
+> Versión de este documento: 0.46.0. Si el código y este documento discrepan,
 > gana el código (`server/src/`).
 
 ---
@@ -77,9 +77,12 @@ server/src/
   relevotraefik.ts      relevo sin corte detrás de Traefik (§2): la ruta temporal del proveedor HTTP hacia
                         las copias que se quedan, lo que Traefik ha leído y la espera antes de parar cada copia
   pricing.ts            cálculo de precios por tramos (graduated/volume) del catálogo
-  aigateway.ts          gateway de IA: config (clave de Gemini del operador, modelos), medición de tokens,
-                        streaming SSE, API compatible con OpenAI y coste/margen por modelo
-  aiprices.ts           autoactualización de la tarifa de Gemini y de Anthropic: lee la tarifa vigente (fuente
+  aigateway.ts          gateway de IA: config (modelos, modo de cobro), medición de tokens de Gemini, Anthropic
+                        y OpenAI, validación que falla cerrada y coste/margen por modelo
+  aiproviders.ts        registro de proveedores de IA (Gemini, Anthropic, OpenAI): nombre, host, ajuste de la
+                        clave del operador y qué modelos son de cada uno; el resto del código lo recorre
+  openaiprices.ts       tarifa de OpenAI: lectura de su página de precios y catálogo interno de reserva
+  aiprices.ts           autoactualización de la tarifa de todos los proveedores: lee la tarifa vigente (fuente
                         propia, página oficial de cada proveedor o catálogo interno), la convierte a la moneda
                         del operador y refresca `ai_model_prices` conservando el margen de cada modelo; también
                         la refresca antes de emitir una clave (§7.2.3)
@@ -986,8 +989,8 @@ nunca aplica cambios, y se guarda en el despliegue para no pagarla dos veces.
 | `invoice_events_log` | **reservada** (Verifactu): registro de eventos del SIF encadenado por huella |
 | `workspaces` (IA) | `ai_enabled` (la IA de la cuenta; solo la cambia la administración), `ai_billing_mode` (excepción al modo global; null = el global), `ai_budget_cents_month` y `ai_rate_limit_rpm` (presupuesto y ritmo de la cuenta, suma de sus claves; null = el valor por defecto) |
 | `workspace_api_keys` | claves de API por cuenta para el proxy de IA: `id`, `workspace_id`, `name`, `key_hash` (sha256, único; el secreto `skai_…` solo se muestra al crear), `prefix`, `provider`, `allowed_models` (JSON), `status` (`active`/`suspended`/`revoked`), `budget_cents_month`, `spend_cents_cycle`, `rate_limit_rpm`, `last_used_at`, `expires_at`, `revoked_at`; en la clave de la IA de un proyecto, además, `project_id` y `secret_enc` (el secreto cifrado con `ai-keys.key` para entregarlo a los servicios; se borra al revocar). El prefijo **no** empieza por `sky_`: nunca se resuelve como token de panel |
-| `ai_model_prices` | coste del operador por modelo y margen: `model` (PK), `provider` (`gemini`/`anthropic`, por el nombre), `cost_micros_in`/`cost_micros_cache`/`cost_micros_out` (micro-céntimos por millón de tokens; `cache` = lectura de caché), `cost_micros_cache_write_5m`/`_1h` (escritura de caché; null = 1,25×/2× la entrada), `long_threshold_tokens` y `long_cost_micros_*` (tramo de contexto largo), `margin_pct` (margen s/ venta), `currency`, `source` (`auto` = sincronización con Google, `manual` = fijado por el operador o cargado de la tarifa de Anthropic), `synced_at`, `list_source` (JSON: proveedor, fecha, USD/Mtok y cambio aplicado) y `list_loaded_at`, `updated_at`. Con el cobro `cost_plus` **es** el precio que se factura |
-| `ai_usage_events` | una fila por petición medida del gateway, con clave idempotente (`gw:<proveedor>:<id de respuesta>`): cuenta, clave, proveedor, modelo, vía de cobro (`catalog`/`cost_plus`, congelada al medir), moneda, tokens (entrada, caché leída, caché escrita 5 min y 1 h, salida), `cost_micros`, `sale_micros` y `estimated`. Se poda con `usage_events` |
+| `ai_model_prices` | coste del operador por modelo y margen: `model` (PK), `provider` (`gemini`/`anthropic`/`openai`, por el nombre), `cost_micros_in`/`cost_micros_cache`/`cost_micros_out` (micro-céntimos por millón de tokens; `cache` = lectura de caché), `cost_micros_cache_write_5m`/`_1h` (escritura de caché corta y larga: 5 min y 1 h en Anthropic, 30 min y 12 h en OpenAI; null = 1,25×/2× la entrada), `long_threshold_tokens` y `long_cost_micros_*` (tramo de contexto largo), `margin_pct` (margen s/ venta), `currency`, `source` (`auto` = lo mantiene la sincronización con la tarifa de su proveedor, `manual` = fijado por el operador), `synced_at`, `list_source` (JSON: proveedor, fecha, USD/Mtok y cambio aplicado) y `list_loaded_at`, `updated_at`. Con el cobro `cost_plus` **es** el precio que se factura |
+| `ai_usage_events` | una fila por petición medida del gateway, con clave idempotente (`gw:<proveedor>:<id de respuesta>`): cuenta, clave, proveedor, modelo, vía de cobro (`catalog`/`cost_plus`, congelada al medir), moneda, tokens (entrada, caché leída, caché escrita corta y larga, salida), `cost_micros`, `sale_micros` y `estimated`. Se poda con `usage_events` |
 | `ai_usage_hourly` | agregado de `ai_usage_events` por `(workspace_id, hour, provider, model, key_id, billing, currency)`: peticiones (y cuántas estimadas), tokens, coste y venta en micro-céntimos. Alimenta los informes y las líneas `cost_plus` de la factura |
 | `passkeys` | credencial WebAuthn: `credential_id`, `public_key`, `counter`, `rp_id`… |
 | `api_tokens` | `token_hash` (sha256 hex), `prefix`, `expires_at` — tokens `sky_…` |
@@ -1740,10 +1743,11 @@ proyecto, cada servicio que no sea una base de datos recibe al desplegar:
 | --- | --- |
 | `SKYWAY_AI_API_KEY` | la clave `skai_…` del proyecto |
 | `SKYWAY_AI_GEMINI_BASE_URL` | `<panel>/gw` (API nativa de Gemini) |
-| `SKYWAY_AI_OPENAI_BASE_URL` | `<panel>/gw/v1beta/openai` (API compatible con OpenAI) |
+| `SKYWAY_AI_OPENAI_BASE_URL` | `<panel>/gw/openai/v1` (API de OpenAI: Responses y Chat Completions; por Chat Completions sirve también los modelos de Gemini) |
 | `SKYWAY_AI_ANTHROPIC_BASE_URL` | `<panel>/gw/anthropic` (Messages API) |
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` | la clave y la dirección de Anthropic, para que el SDK oficial funcione sin configurar nada |
 | `GEMINI_API_KEY`, `GOOGLE_GEMINI_BASE_URL` | lo mismo para el SDK de Google |
+| `OPENAI_API_KEY`, `OPENAI_BASE_URL` | lo mismo para el SDK de OpenAI; solo con la clave de OpenAI del operador |
 
 `<panel>` es la dirección pública del panel: los contenedores de un proyecto no
 alcanzan a Skyway por la red interna. Solo se entregan las direcciones de los
@@ -1751,7 +1755,7 @@ proveedores configurados. Una variable guardada con el mismo nombre gana
 siempre, y cada pareja de un SDK se entrega entera o no se entrega: si el
 servicio define `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` o
 `ANTHROPIC_BASE_URL` (o `GEMINI_API_KEY`, `GOOGLE_API_KEY` o
-`GOOGLE_GEMINI_BASE_URL`), Skyway no toca esa pareja, para no mandar una clave
+`GOOGLE_GEMINI_BASE_URL`; o `OPENAI_API_KEY` u `OPENAI_BASE_URL`), Skyway no toca esa pareja, para no mandar una clave
 propia del cliente al gateway ni la del gateway al proveedor. El registro del
 despliegue nombra las variables entregadas, nunca su valor.
 
@@ -3575,11 +3579,14 @@ ciclo se suman: plan + suscripciones activas (recurrentes fijas, por uso medido 
 por tramos graduated/volume) + cargos puntuales pendientes; el IVA se desglosa por
 tipo y los cargos se marcan como facturados.
 
-### 7.2.3 Gateway de IA (Gemini y Anthropic) — proxy con medición por cliente
-Skyway actúa de **proxy multiplexado** ante Gemini y Anthropic: guarda una clave
-del operador por proveedor (en `settings`, nunca expuesta) y emite una clave
-`skai_…` por cuenta que abre **solo** el proxy (jamás el panel) y sirve para los
-dos proveedores. Tras cada respuesta lee el uso y lo registra por petición y por
+### 7.2.3 Gateway de IA (Gemini, Anthropic y OpenAI) — proxy con medición por cliente
+Skyway actúa de **proxy multiplexado** ante Gemini, Anthropic y OpenAI: guarda una
+clave del operador por proveedor (en `settings`, nunca expuesta) y emite una clave
+`skai_…` por cuenta que abre **solo** el proxy (jamás el panel) y sirve para
+todos los proveedores con clave. Los proveedores se tratan igual: lo que distingue a
+uno de otro (nombre, host, ajuste de la clave y qué modelos son suyos) está en una
+sola tabla (`aiproviders.ts`), y la clave, la tarifa automática, la oferta de
+modelos nuevos y el cobro siguen el mismo camino para los tres. Tras cada respuesta lee el uso y lo registra por petición y por
 modelo en `ai_usage_hourly`. El corte (impago o manual) es inmediato y
 reversible: se hace sobre la clave de Skyway, sin tocar al proveedor.
 
@@ -3587,7 +3594,7 @@ reversible: se hace sobre la clave de Skyway, sin tocar al proveedor.
 `workspaces.ai_billing_mode` (excepción por cuenta) eligen la vía de Gemini:
 `catalog` (como antes: medidores `ai_tokens_in`/`ai_tokens_cache_in`/`ai_tokens_out`/`ai_requests`
 y productos del catálogo) o `cost_plus` (coste del proveedor del modelo + su margen,
-sin tocar el catálogo). **Anthropic se cobra siempre por `cost_plus`.** La vía se
+sin tocar el catálogo). **Anthropic y OpenAI se cobran siempre por `cost_plus`.** La vía se
 decide antes de reenviar y se congela al medir: lo de `cost_plus` no pasa por los
 medidores, y lo de `catalog` no genera líneas por modelo, así que nada se cobra dos
 veces. Precio de venta = coste / (1 − margen/100), la misma semántica de margen sobre
@@ -3607,8 +3614,16 @@ y `output_tokens`; en streaming se combinan `message_start` y `message_delta`
 tramo de contexto largo. Un flujo cortado antes del uso final se cobra con lo medido
 (la entrada llega en `message_start`) más una estimación de la salida reenviada
 (≈ 4 caracteres por token), marcado `estimated`; la ruta compatible con OpenAI hace lo
-mismo cuando falta el trozo final con el uso. Cada petición es idempotente por su id de
-respuesta.
+mismo cuando falta el trozo final con el uso. OpenAI: en Responses, `input_tokens` y
+`output_tokens`; en Chat Completions, `prompt_tokens` y `completion_tokens`. En las
+dos la entrada total incluye lo leído de caché (`cached_tokens`) y lo escrito
+(`cache_write_tokens`, con el desglose `ttl_30m_tokens`/`ttl_12h_tokens` si viene),
+que se tarifan aparte y por eso se restan; la escritura de 30 min ocupa la columna
+de la escritura corta y la de 12 h, la de la larga. En streaming el uso llega en el
+último trozo (Chat Completions, que el gateway pide siempre con
+`stream_options.include_usage`) o en `response.completed` (Responses); un flujo
+cortado antes se cobra con una estimación marcada `estimated`, y una respuesta que
+falla sin uso no se cobra. Cada petición es idempotente por su id de respuesta.
 
 **Falla cerrado.** No se reenvía una petición que no se pueda cobrar: en `catalog`,
 si la cuenta no está suscrita a los tres medidores de tokens (402); en `cost_plus`, si
@@ -3620,7 +3635,18 @@ sin `type`, `custom`, `bash_*`, `text_editor_*`, `computer_*`, `memory_*`) y bet
 de `ai.anthropicBetas` (por defecto `compact-2026-01-12` y
 `thinking-display-updates-2026-08-18`); en Gemini, las herramientas cobradas por
 consulta (`googleSearch`, `googleSearchRetrieval`, `urlContext`, `codeExecution`,
-`googleMaps`, también por la ruta compatible con OpenAI y `extra_body`).
+`googleMaps`, también por la ruta compatible con OpenAI y `extra_body`); en OpenAI,
+`service_tier` distinto de `default` o `auto` (el gateway envía siempre `default`:
+sin indicarlo, OpenAI aplica la velocidad del proyecto del operador, que puede ser
+otra y con otro precio), el modo en segundo plano (`background`,
+`background_options`), `prompt`, `conversation`, `access_programs`, `moderation` y
+`storage_routing` en Responses, `web_search_options`, `audio`, `moderation` y
+`modalities` que no sea texto en Chat Completions, y las herramientas que ejecuta
+OpenAI (búsqueda web, búsqueda en archivos, intérprete de código, generación de
+imágenes, MCP, shell con contenedor…). Se admiten las del cliente: `function`,
+`custom`, `namespace` con herramientas del cliente dentro, `apply_patch`, `computer`,
+`shell` con entorno `local` y `tool_search`/`video_read` con `execution: 'client'`
+(en Chat Completions, solo `function` y `custom`).
 
 **IA por cuenta.** La IA se **activa por cuenta** (`ai_enabled`, solo la
 administración; al actualizar se activó en las cuentas que ya tenían claves). Un
@@ -3630,22 +3656,31 @@ claves sin revocar por cuenta (10 por defecto, configurable) y un **presupuesto 
 ritmo de cuenta** (suma de sus claves, también las revocadas) además de los de cada
 clave. Todo se comprueba en cada petición, también con las claves ya emitidas.
 
-**Tarifa de Anthropic.** Se actualiza sola, igual que la de Gemini
-(«Autoactualización de la tarifa», más abajo): la página oficial de precios y, si no
-se puede leer, un catálogo interno fechado (`anthropicprices.ts`, USD/Mtok a
-3-11-2026, ids exactos sin sufijo de fecha). Cada fila guarda la tarifa de origen, su
-fuente y su fecha, con las escrituras de caché (5 min y 1 h) y el tramo largo cuando
-el modelo lo tiene. «Cargar tarifas de Anthropic» (Contabilidad) fuerza la carga ahora
-y añade los modelos a los permitidos; el tipo de cambio es opcional (vacío = el del
-BCE) y las filas quedan en `auto`, así que la autoactualización las mantiene al día.
-Una fila cargada con una versión anterior (marcada `manual` sin que nadie tocara su
-coste) pasa a `auto` en el primer pase; la que se editó a mano se respeta.
+**Tarifa de Anthropic y de OpenAI.** Se actualizan solas, igual que la de Gemini
+(«Autoactualización de la tarifa», más abajo): la página oficial de precios de cada
+proveedor y, si no se puede leer, un catálogo interno fechado (`anthropicprices.ts`
+y `openaiprices.ts`, USD/Mtok, ids exactos sin sufijo de fecha). Cada fila guarda la
+tarifa de origen, su fuente y su fecha, con las dos escrituras de caché (5 min y 1 h
+en Anthropic; 30 min y 12 h en OpenAI) y el tramo largo cuando el modelo lo tiene.
+De la página de OpenAI se lee solo la tarifa **estándar** (ni Fast, ni Flex, ni
+Batch) y, de los modelos especializados, su tabla estándar; un modelo que no cobra
+aparte la caché o su escritura las lleva al precio de la entrada, y por encima de
+272 000 tokens de entrada la petición entera va a la tarifa larga. Los modelos
+nuevos de cualquier proveedor se permiten desde «Modelos disponibles». La ruta
+`POST /ai/gateway/prices/anthropic/load` se conserva para quien ya la usa por la API
+(el panel ya no la necesita): aplica ahora la tarifa de Anthropic y añade sus modelos
+a los permitidos. Una fila cargada con una versión anterior (marcada `manual` sin
+que nadie tocara su coste) pasa a `auto` en el primer pase; la que se editó a mano
+se respeta.
 
 | Método | Ruta | Nivel | Descripción |
 | --- | --- | --- | --- |
 | POST | `/gw/v1beta/models/<modelo>:generateContent` | clave `skai_` (auth propia) | proxya a Gemini con la clave del operador; valida modelo (allowlist fail-closed), herramientas y precio; mide `usageMetadata` |
 | POST | `/gw/v1beta/models/<modelo>:streamGenerateContent` | clave `skai_` | igual, en **streaming SSE** (`?alt=sse` reenviado byte a byte); mide el último `usageMetadata` al cerrar |
-| POST | `/gw/v1beta/openai/chat/completions` | clave `skai_` | API **compatible con OpenAI** (streaming y no-streaming); el `usage` se mapea a la medición; sin trozo final, estimación |
+| POST | `/gw/v1beta/openai/chat/completions` | clave `skai_` | Chat Completions sobre **Gemini** (la API de Google compatible con OpenAI; streaming y no-streaming); el `usage` se mapea a la medición; sin trozo final, estimación. Se conserva: la raíz recomendada para un SDK de OpenAI es `/gw/openai/v1` |
+| POST | `/gw/openai/v1/responses` | clave `skai_` (`Bearer`) | Responses API de OpenAI con y sin `stream`; `service_tier` siempre `default`; errores propios en la forma de OpenAI (`{error: {message, type, param, code}}`) |
+| POST | `/gw/openai/v1/chat/completions` | clave `skai_` (`Bearer`) | Chat Completions de OpenAI con y sin `stream`; si el modelo es de Gemini, lo sirve la API de Google compatible con OpenAI y se cobra como Gemini |
+| GET | `/gw/openai/v1/models`, `/gw/openai/v1/models/:id` | clave `skai_` | lista **propia** (no se reenvía): modelos de OpenAI permitidos y con precio y, si hay clave de Gemini, los de Gemini permitidos |
 | GET | `/gw/v1beta/models` | clave `skai_` | modelos de Gemini permitidos para esa clave |
 | POST | `/gw/anthropic/v1/messages` | clave `skai_` (`x-api-key` o `Bearer`) | Messages API de Anthropic con y sin `stream`; `anthropic-version` del cliente (por defecto `2023-06-01`); errores propios en la forma de Anthropic |
 | POST | `/gw/anthropic/v1/messages/count_tokens` | clave `skai_` | se reenvía y no se cobra; 60 por minuto y clave |
@@ -3658,11 +3693,11 @@ coste) pasa a `auto` en el primer pase; la que se editó a mano se respeta.
 | GET·PUT | `/workspaces/:id/ai/settings` | manage · admin | IA de la cuenta: `enabled`, `billingMode` (null = global), `budgetCentsMonth`, `rateLimitRpm`, y en lectura los efectivos, la venta del ciclo y las claves vivas |
 | GET | `/workspaces/:id/ai/usage?from=&to=` | manage | consumo por modelo de la cuenta (forma de abajo) y, además, `byKey` (`keyId`, `name`, `requests`, `costCents`, `saleCents`) y `byDay` (`day`, `requests`, `costCents`, `saleCents`); ambas suman exactamente `totals`. Un propietario recibe solo precio de venta: `totals` con `requests` y `saleCents`, y ningún `costCents` |
 | GET | `/ai/usage?from=&to=` | admin | consumo por modelo y por cuenta de todas las cuentas |
-| GET·PUT | `/ai/gateway/config` | admin | claves de Gemini y de Anthropic (enmascaradas), host y modelos permitidos; `explainEnabled`/`explainModel`; `anthropicBetas`, `billingMode` y `accountDefaults` (`maxKeys`, `accountBudgetCents`, `accountRateRpm`, `keyBudgetCents`, `keyRateRpm`) |
-| GET | `/ai/gateway/prices` | admin | precios por modelo (`ai_model_prices`) con proveedor, escritura de caché, tramo largo y tarifa de origen; PVP sugerido, PVP de referencia del catálogo, estado de la autoactualización (`sync`), tarifas de lista de Google (`list_usd`: el catálogo interno corregido con la última lectura) y de Anthropic (`anthropic_list_usd`, `anthropic_list_date`), y `available`: los modelos de Gemini con tarifa conocida que aún no están permitidos (`model`, `usd`, `source`, `date`, `listed`) |
-| PUT·DELETE | `/ai/gateway/prices/:model` | admin | fija/borra coste (€/M: entrada, caché leída, salida; opcionales: escritura de caché 5 min/1 h y tramo largo) y `marginPct`. Tocar el coste marca la fila `manual`; cambiar solo el margen la deja en `auto`; borrarla la devuelve al automático |
-| POST | `/ai/gateway/prices/anthropic/load` | admin | «Cargar tarifas de Anthropic» ahora: `fxRate` opcional (vacío = BCE; 400 si no hay cambio fiable), `currency`, `marginPct` (modelos nuevos), `allow` (añadir a los permitidos, sí por defecto), `models`; responde también `source` (`propia`/`anthropic`/`catálogo`) |
-| POST | `/ai/gateway/prices/sync` | admin+sesión | refresca ahora la tarifa de los dos proveedores; `sources` dice de dónde salió la de cada uno |
+| GET·PUT | `/ai/gateway/config` | admin | claves de los proveedores (`geminiApiKey`, `anthropicApiKey`, `openaiApiKey` al guardar; en lectura solo `providers`: `id`, `label`, `hasKey`, `baseUrl`, y `hasGeminiKey`/`hasAnthropicKey`/`hasOpenaiKey`), host y modelos permitidos; `explainEnabled`/`explainModel`; `anthropicBetas`, `billingMode` y `accountDefaults` (`maxKeys`, `accountBudgetCents`, `accountRateRpm`, `keyBudgetCents`, `keyRateRpm`) |
+| GET | `/ai/gateway/prices` | admin | precios por modelo (`ai_model_prices`) con proveedor, escritura de caché, tramo largo y tarifa de origen; PVP sugerido, PVP de referencia del catálogo, estado de la autoactualización (`sync`, con `catalogDates` por proveedor), tarifa de lista de cada modelo (`list_usd`: los catálogos internos corregidos con la última lectura; `anthropic_list_usd` y `anthropic_list_date` se conservan), `providers` (qué proveedores tienen clave) y `available`: los modelos de cualquier proveedor con tarifa conocida que aún no están permitidos (`provider`, `model`, `usd`, `source`, `date`, `listed`) |
+| PUT·DELETE | `/ai/gateway/prices/:model` | admin | fija/borra coste (€/M: entrada, caché leída, salida; opcionales: escritura de caché corta/larga y tramo largo) y `marginPct`. Tocar el coste marca la fila `manual`; cambiar solo el margen la deja en `auto`; borrarla la devuelve al automático (desde el panel la tarifa se repone en segundo plano; con un token o una clave de gestión, en el siguiente tic) |
+| POST | `/ai/gateway/prices/anthropic/load` | admin | carga ahora la tarifa de Anthropic (se conserva por compatibilidad; en el panel se usa «Permitir»): `fxRate` opcional (vacío = BCE; 400 si no hay cambio fiable), `currency`, `marginPct` (modelos nuevos), `allow` (añadir a los permitidos, sí por defecto), `models`; responde también `source` (`propia`/`anthropic`/`catálogo`) |
+| POST | `/ai/gateway/prices/sync` | admin+sesión | refresca ahora la tarifa de todos los proveedores; `sources` (`gemini`, `anthropic`, `openai`) dice de dónde salió la de cada uno |
 | POST | `/ai/gateway/prices/allow` | admin | «Permitir» modelos de `available` (`models`): guarda su coste con la tarifa conocida y el margen para modelos nuevos, y los añade a los permitidos. 400 si alguno no tiene tarifa o no hay cambio de divisa (no se permite ninguno); un coste fijado a mano se respeta |
 | PUT | `/ai/gateway/prices/config` | admin | ajustes de la autoactualización: `auto`, `url` (fuente propia), `currency`, `fxRate`, `defaultMarginPct`, `autoAllow` |
 | GET | `/workspaces/:id/alerts` | manage | avisos de la cuenta (facturación, uso, morosidad) |
@@ -3695,9 +3730,9 @@ alertas por cuenta reutilizan `alerts` (con `workspace_id`).
 separada (`requireProxyKey`, en un hook `onRequest` **antes** de leer el cuerpo,
 nunca `requireAuth`) y un prefijo que **no** empieza por `sky_`, de modo que no
 puede alcanzar el panel ni el `docker.sock` del host; se valida en cada petición
-(sin caché → suspender surte efecto al instante). La clave de Gemini del operador
-nunca se registra ni se reenvía, y las cabeceras de Google no se propagan al
-cliente. La URL upstream se construye en servidor a partir del modelo validado (no
+(sin caché → suspender surte efecto al instante). La clave del operador en cada
+proveedor nunca se registra ni se devuelve, y las cabeceras del proveedor no se
+propagan al cliente. La URL upstream se construye en servidor a partir del modelo validado (no
 se refleja el path del cliente → anti-SSRF).
 
 **Presupuesto y límite por clave y por cuenta.** Cada clave admite
@@ -3721,7 +3756,9 @@ ficha de la cuenta lo enseñan con rango de fechas, coste, venta y margen.
 `streamGenerateContent` (SSE nativo de Gemini, `?alt=sse`, reenviado tal cual al
 cliente) y una **API compatible con OpenAI** (`/gw/v1beta/openai/chat/completions`,
 streaming y no-streaming) para reutilizar SDKs existentes apuntando el `baseURL` al
-gateway. En ambos casos se lee el **último** bloque de uso del flujo y se factura
+gateway. Un SDK de OpenAI usa `<panel>/gw/openai/v1` como `baseURL`: sirve los
+modelos de OpenAI (Responses y Chat Completions) y, por Chat Completions, los de
+Gemini. En ambos casos se lee el **último** bloque de uso del flujo y se factura
 igual que en la vía no-streaming; el presupuesto/límite se comprueban antes de abrir
 el flujo. La `usage` de OpenAI se traduce a un `usageMetadata` sintético
 (`prompt_tokens`→entrada, `cached_tokens`→cache, `completion_tokens`→salida).
@@ -3733,16 +3770,18 @@ apoya en el override `unit_cents` de la suscripción (vacío = precio global del
 catálogo; restablecer lo vuelve a vaciar). Un precio propio queda excluido del
 descuento por cuenta (ya es un precio pactado). No cambia la lógica de facturación.
 
-**Coste y margen (informativo).** `ai_model_prices` guarda el **coste del operador**
-por modelo (lo que cobra Google, en micro-céntimos por millón de tokens: entrada,
-cache y salida) y un **margen objetivo** sobre venta (`margin_pct`). Contabilidad
-muestra ese coste, el **PVP sugerido** = coste/(1−margen/100) (para copiarlo al
-producto de IA del catálogo) y el **margen actual** frente al PVP de referencia del
-catálogo (primer producto de IA activo de cada medidor). Es una guía de precios: no
-interviene en la factura; el PVP real lo fija el catálogo por medidor.
+**Coste y margen.** `ai_model_prices` guarda el **coste del operador** por modelo
+(lo que cobra su proveedor, en micro-céntimos por millón de tokens: entrada, caché
+y salida, más las escrituras de caché y el tramo largo donde existen) y un **margen**
+sobre venta (`margin_pct`). «Beneficio por modelo» (Contabilidad) enseña con la
+misma tarjeta los modelos permitidos de todos los proveedores, agrupados por
+proveedor: su coste, el **precio de venta** = coste/(1−margen/100) y el beneficio.
+Con `cost_plus` (siempre en Anthropic y OpenAI) ese margen es el que se factura; con
+`catalog` (Gemini) es una guía de precios y el PVP real lo fija el catálogo por
+medidor. Las claves de los tres proveedores se guardan en «Gateway de IA».
 
 **Autoactualización de la tarifa (`aiprices.ts`).** El coste no se teclea: Skyway lo
-trae de la tarifa vigente de **Google y de Anthropic** y recalcula el precio de venta
+trae de la tarifa vigente de **Google, Anthropic y OpenAI** y recalcula el precio de venta
 con el margen que ya tuviera cada modelo. Cuándo se ejecuta el pase:
 
 - **Una vez al día** (tic del `scheduler`) y con «Actualizar ahora» en Contabilidad.
@@ -3760,7 +3799,7 @@ Detalles del pase:
 - **Fuentes, por orden y por proveedor**: la que configure el operador
   (`ai.prices.url`, un JSON `{modelo: {in, cache, out}}` en USD/Mtok, con
   `cacheWrite5m`, `cacheWrite1h` y `long` opcionales), la **página oficial** de precios
-  (la versión en Markdown de la de Google y de la de Anthropic) y el **catálogo
+  (la versión en Markdown de la de Google, la de Anthropic y la de OpenAI) y el **catálogo
   interno** con fecha (red de seguridad sin conexión). El catálogo solo rellena huecos
   de una lectura parcial; nunca la pisa. De la página se toma la tarifa *estándar* (no
   batch); el tramo de contexto largo se guarda aparte cuando el modelo lo tiene y, si
@@ -3768,7 +3807,7 @@ Detalles del pase:
 - **Nunca inventa un precio**: el modelo sin tarifa en ninguna fuente se deja como
   esté y se reporta en `missing` (p. ej. un modelo permitido que Google no tarifa
   por token). Una lectura de la página con menos de tres modelos se descarta entera.
-- **Moneda**: Google tarifa en USD y el coste se guarda en `ai.prices.currency`
+- **Moneda**: los proveedores tarifan en USD y el coste se guarda en `ai.prices.currency`
   (EUR por defecto) usando la referencia del BCE, cacheada en `ai.prices.fx`. Sin
   cambio fiable la sincronización **falla con aviso** en vez de guardar dólares como
   si fueran euros; el operador puede fijar el cambio a mano. Cambiar de moneda
@@ -3782,17 +3821,23 @@ Detalles del pase:
   puede usar en cada proveedor y tienen tarifa conocida, pero **no** se permiten solos
   salvo que se active `ai.prices.autoAllow` (fail-closed: permitir un modelo sin tarifa
   sería tarifar a ciegas). La lista de modelos de Google se recorre entera (viene
-  paginada). Cada pase queda en auditoría (`ai_prices_synced`).
-- **Modelos de Gemini disponibles**: «Beneficio por modelo» ofrece, con su precio de
-  lista y su coste convertido, los modelos de Gemini con tarifa conocida que aún no
-  están permitidos, y un botón «Permitir» por modelo (`POST /ai/gateway/prices/allow`).
-  La oferta sale de la **tarifa publicada**, no de la lista de modelos de la clave: no
-  depende de que haya clave de Gemini ni de que Google la deje listar. Con lectura
-  remota se ofrece lo que el proveedor publica ese día (un modelo que solo queda en el
-  catálogo interno se ofrece si la clave lo sigue listando); sin ella, el catálogo
-  entero. El nombre estable que solo hereda la tarifa de su «preview» se ofrece
-  únicamente si la clave lo lista. `listed` dice si la clave lista el modelo (`null`:
-  no se ha podido comprobar). Permitir sigue siendo decisión del operador.
+  paginada); de la de OpenAI se toman los modelos de texto y el id sin la fecha de
+  la versión (`gpt-5.5-2026-04-23` es `gpt-5.5`). Cada pase queda en auditoría
+  (`ai_prices_synced`).
+- **Modelos disponibles**: «Beneficio por modelo» ofrece, con su precio de lista y
+  su coste convertido, los modelos de **cualquier proveedor** con tarifa conocida que
+  aún no están permitidos, agrupados por proveedor, con un botón «Permitir» por
+  modelo y otro por proveedor (`POST /ai/gateway/prices/allow`). De un proveedor sin
+  clave el panel solo dice cuántos hay e indica añadir su clave. La oferta sale de la
+  **tarifa publicada**, no de la lista de modelos de la clave: no depende de que el
+  proveedor la deje listar. Con lectura remota se ofrece lo que el proveedor publica
+  ese día (un modelo que solo queda en el catálogo interno se ofrece si la clave lo
+  sigue listando); sin ella, el catálogo entero. Algunos modelos se ofrecen
+  únicamente si la clave los lista: en Gemini, el nombre estable que solo hereda la
+  tarifa de su «preview»; en OpenAI, los especializados (no todas las claves tienen
+  acceso). `listed` dice si la clave lista el modelo (`null`: no se ha podido
+  comprobar). Permitir sigue siendo decisión del operador.
+- **Dirección de la página de OpenAI**: `developers.openai.com/api/docs/pricing.md`.
 - **Dirección de la página de Google**: se lee la de siempre
   (`ai.google.dev/gemini-api/docs/pricing.md.txt`, que hoy redirige a AI Studio) y, si
   no responde, `aistudio.google.com/docs/pricing.md`.

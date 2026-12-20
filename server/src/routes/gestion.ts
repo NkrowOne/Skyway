@@ -13,7 +13,7 @@
  */
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { getAnthropicApiKey, getGeminiApiKey } from '../aigateway';
+import { anyProviderConfigured } from '../aigateway';
 import { audit } from '../audit';
 import { currentUser, requireAdmin, requireSession } from '../auth';
 import { brandName, canSendMail } from '../brandmail';
@@ -200,7 +200,7 @@ export async function gestionRoutes(app: FastifyInstance): Promise<void> {
         brand: brandName(),
         user: persona(req.gestion!.user!),
         urls: { skyway: skywayPublicUrl() || null, mailway: mailway ? publicPanelUrl() : null },
-        features: { mailway, ai: !!getGeminiApiKey() || !!getAnthropicApiKey(), mail: canSendMail() },
+        features: { mailway, ai: anyProviderConfigured(), mail: canSendMail() },
       };
     });
 

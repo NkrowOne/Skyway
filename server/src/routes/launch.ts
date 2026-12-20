@@ -15,7 +15,7 @@ import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { assertWorkspaceAccess, currentUser, requireAdmin, requireAuth } from '../auth';
 import { audit } from '../audit';
-import { accountBudgetCents, accountSpendCentsCycle, getAiAccountDefaults, getAnthropicApiKey, getGeminiApiKey } from '../aigateway';
+import { accountBudgetCents, accountSpendCentsCycle, getAiAccountDefaults, getProviderApiKey } from '../aigateway';
 import { canSendMail, portalPublicUrl } from '../brandmail';
 import { ClientAccountError } from '../clientaccounts';
 import { getBillingProfile } from '../company';
@@ -355,7 +355,7 @@ export async function launchRoutes(app: FastifyInstance): Promise<void> {
         .map((p) => publicProduct(p, listTiers(p.id))),
       plans: listPlans(false).map((p) => ({ id: p.id, name: p.name, priceCents: p.price_cents, currency: p.currency, interval: p.interval, isDefault: !!p.is_default })),
       mail,
-      ai: { geminiConfigured: !!getGeminiApiKey(), anthropicConfigured: !!getAnthropicApiKey() },
+      ai: { geminiConfigured: !!getProviderApiKey('gemini'), anthropicConfigured: !!getProviderApiKey('anthropic'), openaiConfigured: !!getProviderApiKey('openai') },
       quoteDefaults: { validDays: settings.validDays, intro: settings.defaultIntro, terms: settings.defaultTerms, recurringStart: settings.defaultStart },
       canSendMail: canSendMail(),
       portalUrl: portalPublicUrl() || null,

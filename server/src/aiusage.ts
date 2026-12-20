@@ -6,10 +6,12 @@
  * a céntimos una sola vez, al final de cada agregado.
  */
 import { aiUsageAggregate, aiUsageByHourAndKey, getPlan, getWorkspace, listWorkspaceApiKeys, listWorkspaces } from './db';
+import { asAiProvider } from './aiproviders';
+import type { AiProvider } from './aiproviders';
 import { getBillingProfile } from './company';
 
 export interface AiUsageByModel {
-  provider: 'gemini' | 'anthropic';
+  provider: AiProvider;
   model: string;
   requests: number;
   tokensIn: number;
@@ -53,7 +55,7 @@ export function aiUsageSummary(workspaceId: string | null, fromMs: number, toMs:
     const m =
       models.get(k) ??
       {
-        provider: r.provider === 'anthropic' ? 'anthropic' : 'gemini',
+        provider: asAiProvider(r.provider),
         model: r.model,
         requests: 0,
         tokensIn: 0,

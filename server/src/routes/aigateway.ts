@@ -25,10 +25,12 @@ import {
 } from '../db';
 import { explicacionActivada, getModeloExplicacion, setExplicacionActivada, setModeloExplicacion } from '../deploy/explicacionia';
 import {
+  AI_PROVIDERS,
   AiBillingMode,
   AiProvider,
   AiUsage,
   DEFAULT_ANTHROPIC_VERSION,
+  OpenAIApi,
   PROXY_KEY_PREFIX,
   accountBudgetCents,
   accountRateRpm,
@@ -43,25 +45,28 @@ import {
   geminiUnmeteredTool,
   getAiAccountDefaults,
   getAllowedModels,
-  getAnthropicApiKey,
   getAnthropicBaseUrl,
   getAnthropicBetas,
-  getGeminiApiKey,
   getGeminiBaseUrl,
   getGlobalBillingMode,
+  getOpenAIBaseUrl,
+  getProviderApiKey,
   hasCatalogPrices,
   isModelAllowed,
+  openaiRequestProblem,
+  openaiSegments,
   parseBetas,
+  providerLabel,
   providerOf,
+  providersStatus,
   recordAiRequest,
   recordGeminiUsage,
   setAiAccountDefaults,
   setAllowedModels,
-  setAnthropicApiKey,
   setAnthropicBetas,
-  setGeminiApiKey,
   setGeminiBaseUrl,
   setGlobalBillingMode,
+  setProviderApiKey,
   tokensFromUsageMetadata,
   workspaceBillingMode,
 } from '../aigateway';
@@ -71,7 +76,7 @@ import { aiUsageBreakdown, aiUsageSummary } from '../aiusage';
 import { getPortalSettings } from '../brandmail';
 import { getBillingProfile } from '../company';
 import {
-  allowAvailableModels, ensureFreshPrices, GEMINI_LIST_DATE, getAvailableGeminiModels, getGeminiListUsd, getPricesConfig, getSyncState, loadAnthropicTariff,
+  allowAvailableModels, catalogDates, ensureFreshPrices, GEMINI_LIST_DATE, getAvailableModels, getListUsd, getPricesConfig, getSyncState, loadAnthropicTariff,
   setPricesConfig, syncAiModelPrices, syncPricesInBackground,
 } from '../aiprices';
 import { WorkspaceApiKeyRow, WorkspaceRow } from '../types';
@@ -98,7 +103,7 @@ function publicKey(k: WorkspaceApiKeyRow) {
   };
 }
 
-/** Lee la clave del cliente de `x-goog-api-key`, `x-api-key` (SDK de Anthropic) o `Authorization: Bearer`. */
+/** Lee la clave del cliente de `x-goog-api-key`, `x-api-key` (SDK de Anthropic) o `Authorization: Bearer` (SDK de OpenAI). */
 function readProxyKey(req: FastifyRequest): string | null {
   for (const name of ['x-goog-api-key', 'x-api-key']) {
     const h = req.headers[name];
@@ -123,13 +128,28 @@ function anthropicTypeFor(status: number): AnthropicErrorType {
   return 'invalid_request_error';
 }
 
+const isOpenAIPath = (req: FastifyRequest) => (req.url || '').startsWith('/gw/openai/');
+
+/** Tipo y código de error de OpenAI que corresponden a un estado HTTP. */
+function openaiErrorFor(status: number): { type: string; code: string | null } {
+  if (status === 401) return { type: 'authentication_error', code: 'invalid_api_key' };
+  if (status === 402) return { type: 'insufficient_quota', code: 'insufficient_quota' };
+  if (status === 403) return { type: 'permission_error', code: null };
+  if (status === 404) return { type: 'not_found_error', code: null };
+  if (status === 429) return { type: 'rate_limit_error', code: 'rate_limit_exceeded' };
+  if (status >= 500) return { type: 'api_error', code: null };
+  return { type: 'invalid_request_error', code: null };
+}
+
 /**
  * Error propio del gateway en la forma del proveedor de la ruta: los SDK de
- * Anthropic esperan `{ type: 'error', error: { type, message } }` y los de Google
+ * Anthropic esperan `{ type: 'error', error: { type, message } }`, los de OpenAI
+ * `{ error: { message, type, param, code } }` y los de Google
  * `{ error: { code, message } }`. Con otra forma, el SDK no enseña el motivo.
  */
 function gwError(req: FastifyRequest, reply: FastifyReply, status: number, message: string): FastifyReply {
   if (isAnthropicPath(req)) return reply.code(status).send({ type: 'error', error: { type: anthropicTypeFor(status), message } });
+  if (isOpenAIPath(req)) return reply.code(status).send({ error: { message, param: null, ...openaiErrorFor(status) } });
   return reply.code(status).send({ error: { code: status, message } });
 }
 
@@ -235,9 +255,9 @@ function preflight(
       return null;
     }
   }
-  const apiKey = provider === 'anthropic' ? getAnthropicApiKey() : getGeminiApiKey();
+  const apiKey = getProviderApiKey(provider);
   if (!apiKey) {
-    gwError(req, reply, 502, `El gateway de IA no está configurado (falta la clave de ${provider === 'anthropic' ? 'Anthropic' : 'Gemini'} del operador).`);
+    gwError(req, reply, 502, `El gateway de IA no está configurado (falta la clave de ${providerLabel(provider)} del operador).`);
     return null;
   }
   return { apiKey, via };
@@ -438,6 +458,15 @@ function anthropicStreamSegments(st: AnthropicStreamState): { segments: AiUsage[
   return { segments, estimated: true };
 }
 
+/** Qué proveedores tienen clave del operador, con los nombres que ya usan los paneles (`geminiConfigured`…). */
+function proveedoresConfigurados(): { geminiConfigured: boolean; anthropicConfigured: boolean; openaiConfigured: boolean } {
+  return {
+    geminiConfigured: !!getProviderApiKey('gemini'),
+    anthropicConfigured: !!getProviderApiKey('anthropic'),
+    openaiConfigured: !!getProviderApiKey('openai'),
+  };
+}
+
 export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
   // ---- Proxy de IA (auth propia; SIN requireAuth; cuerpo grande) ----
   app.register(async (proxy) => {
@@ -537,13 +566,15 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(res.status).send(data);
     });
 
-    // Compatible con la API de OpenAI (chat/completions): permite reutilizar SDKs de
-    // OpenAI apuntando el baseURL al gateway. El modelo viaja en el cuerpo.
-    proxy.post('/gw/v1beta/openai/chat/completions', { bodyLimit: GW_BODY_LIMIT }, async (req, reply) => {
+    // Chat Completions sobre Gemini (la API de Google compatible con OpenAI). El
+    // modelo viaja en el cuerpo. Lo usan dos rutas: la de siempre
+    // (`/gw/v1beta/openai`) y la raíz única de OpenAI (`/gw/openai/v1`), que
+    // reparte por el proveedor del modelo; el error sale en la forma de cada una.
+    const geminiChatCompletions = async (req: FastifyRequest, reply: FastifyReply): Promise<FastifyReply> => {
       const ctx = (req as any).proxyCtx as ProxyCtx;
       const body = (req.body ?? {}) as any;
       const model = String(body.model || '').replace(/^models\//, '').trim();
-      if (!model) return reply.code(400).send({ error: { code: 400, message: 'Falta el modelo en la petición.' } });
+      if (!model) return gwError(req, reply, 400, 'Falta el modelo en la petición.');
       const tool = geminiUnmeteredTool(body);
       if (tool) return gwError(req, reply, 400, `La herramienta «${tool}» se cobra aparte del uso por tokens y no está disponible en este gateway.`);
       const pre = preflight(req, ctx, model, 'gemini', reply);
@@ -570,7 +601,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
             signal,
           });
         } catch (err: any) {
-          return reply.code(502).send({ error: { code: 502, message: `No se pudo contactar con Gemini: ${err?.message || 'error de red'}` } });
+          return gwError(req, reply, 502, `No se pudo contactar con Gemini: ${err?.message || 'error de red'}`);
         }
 
         if (!stream) {
@@ -610,7 +641,8 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       } finally {
         link?.release();
       }
-    });
+    };
+    proxy.post('/gw/v1beta/openai/chat/completions', { bodyLimit: GW_BODY_LIMIT }, geminiChatCompletions);
 
     // Lista de modelos de Gemini que esta clave puede usar (allowlist del operador ∩ de la clave).
     proxy.get('/gw/v1beta/models', async (req) => {
@@ -747,6 +779,133 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       if (!found) return gwError(req, reply, 404, `Modelo no disponible: ${model}.`);
       return found;
     });
+
+    // ---- OpenAI (Chat Completions y Responses). Un SDK de OpenAI funciona con
+    // baseURL = <panel>/gw/openai/v1 y apiKey = skai_…. Proxy de paso con fetch:
+    // la ruta de destino la decide el servidor, nunca el cliente.
+    const openaiProxy = (api: OpenAIApi) => async (req: FastifyRequest, reply: FastifyReply): Promise<FastifyReply> => {
+      const ctx = (req as any).proxyCtx as ProxyCtx;
+      const body = req.body as any;
+      // La misma raíz sirve los modelos de Gemini con un SDK de OpenAI (solo Chat Completions).
+      if (api === 'chat' && typeof body?.model === 'string' && providerOf(body.model.replace(/^models\//, '').trim()) === 'gemini') {
+        return geminiChatCompletions(req, reply);
+      }
+      const problem = openaiRequestProblem(body, api);
+      if (problem) return gwError(req, reply, 400, problem);
+      const model = String(body.model).trim();
+      const pre = preflight(req, ctx, model, 'openai', reply);
+      if (!pre) return reply;
+      const stream = body.stream === true;
+      // Siempre a velocidad estándar: sin indicarla, OpenAI aplica la del proyecto
+      // del operador, que puede ser otra (y otro precio).
+      const outBody = { ...body, model, service_tier: 'default' };
+      // Chat Completions solo da el uso de un flujo si se pide.
+      if (api === 'chat' && stream) outBody.stream_options = { ...(body.stream_options || {}), include_usage: true };
+      const url = `${getOpenAIBaseUrl()}/v1/${api === 'chat' ? 'chat/completions' : 'responses'}`;
+      const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${pre.apiKey}` };
+      const invalida = () => ({ error: { message: 'Respuesta no válida de OpenAI.', param: null, ...openaiErrorFor(502) } });
+      const bill = (usage: any, id: string | null, estimated: boolean) => {
+        const segments = openaiSegments(usage);
+        if (segments.length === 0) return;
+        recordAiRequest({ workspace: ctx.workspace, keyId: ctx.key.id, provider: 'openai', model, segments, requestId: id || randomToken(12), estimated, via: pre.via });
+      };
+
+      if (!stream) {
+        // Sin streaming: el proveedor cobra la respuesta entera aunque el cliente se
+        // vaya, así que se espera a ella (con tope) y se factura completa.
+        let res: Response;
+        let data: any;
+        try {
+          res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(outBody), signal: AbortSignal.timeout(600_000) });
+          data = await res.json().catch(invalida);
+        } catch (err: any) {
+          return gwError(req, reply, 502, `No se pudo contactar con OpenAI: ${err?.message || 'error de red'}`);
+        }
+        if (data?.usage) bill(data.usage, typeof data.id === 'string' ? data.id : null, false);
+        return reply.code(res.status).send(data);
+      }
+
+      const link = abortWithClient(reply, 600_000);
+      try {
+        let upstream: Response;
+        try {
+          upstream = await fetch(url, { method: 'POST', headers, body: JSON.stringify(outBody), signal: link.signal });
+        } catch (err: any) {
+          return gwError(req, reply, 502, `No se pudo contactar con OpenAI: ${err?.message || 'error de red'}`);
+        }
+        if (!upstream.ok || !upstream.body) {
+          const data = await upstream.json().catch(invalida);
+          return reply.code(upstream.status).send(data);
+        }
+        // El uso llega al final: en Chat Completions, en el último trozo; en
+        // Responses, en `response.completed`. Si el flujo se corta antes, OpenAI
+        // ya ha cobrado la entrada y lo generado: se registra una estimación
+        // (entrada por el tamaño de lo enviado, salida por lo reenviado) marcada
+        // `estimated`. Un `response.failed` sin uso no se cobra.
+        let usage: any = null;
+        let id: string | null = null;
+        let started = false;
+        let failed = false;
+        let outChars = 0;
+        await pipeSse(
+          upstream,
+          reply,
+          link.signal,
+          (obj) => {
+            if (api === 'chat') {
+              started = true;
+              if (obj.usage) usage = obj.usage;
+              if (typeof obj.id === 'string') id = obj.id;
+              if (Array.isArray(obj.choices)) for (const c of obj.choices) outChars += textChars(c?.delta);
+              return;
+            }
+            const r = obj.response;
+            if (r && typeof r === 'object') {
+              started = true;
+              if (typeof r.id === 'string') id = r.id;
+              if (r.usage && typeof r.usage === 'object') usage = r.usage;
+            }
+            if (obj.type === 'response.failed' || obj.type === 'error') failed = true;
+            else if (typeof obj.type === 'string' && obj.type.endsWith('.delta')) outChars += textChars(obj.delta);
+          },
+          () => {
+            if (usage) return bill(usage, id, false);
+            if (!started || failed) return;
+            const enviado = api === 'chat' ? textChars(body.messages ?? '') : textChars(body.input ?? '') + textChars(body.instructions ?? '');
+            const estimate =
+              api === 'chat'
+                ? { prompt_tokens: estimateTokensFromChars(enviado), completion_tokens: estimateTokensFromChars(outChars) }
+                : { input_tokens: estimateTokensFromChars(enviado), output_tokens: estimateTokensFromChars(outChars) };
+            bill(estimate, id ? `${id}:est` : null, true);
+          },
+        );
+        return reply;
+      } finally {
+        link.release();
+      }
+    };
+    proxy.post('/gw/openai/v1/chat/completions', { bodyLimit: GW_BODY_LIMIT }, openaiProxy('chat'));
+    proxy.post('/gw/openai/v1/responses', { bodyLimit: GW_BODY_LIMIT }, openaiProxy('responses'));
+
+    // Lista PROPIA (no se reenvía), en la forma de la API de OpenAI: los modelos
+    // de OpenAI que esta clave puede usar y que tienen precio y, como la raíz
+    // sirve también Chat Completions de Gemini, los de Gemini permitidos.
+    const openaiModelsFor = (ctx: ProxyCtx) => {
+      const keyAllowed = safeParse<string[]>(ctx.key.allowed_models, []);
+      const hayGemini = !!getProviderApiKey('gemini');
+      return getAllowedModels()
+        .filter((m) => keyAllowed.length === 0 || keyAllowed.includes(m))
+        .map((m) => ({ m, provider: providerOf(m), price: costPlusPrice(m) }))
+        .filter((x) => (x.provider === 'openai' ? !!x.price : x.provider === 'gemini' && hayGemini))
+        .map(({ m, provider, price }) => ({ id: m, object: 'model', created: Math.floor((price?.updated_at ?? 0) / 1000), owned_by: provider === 'openai' ? 'openai' : 'google' }));
+    };
+    proxy.get('/gw/openai/v1/models', async (req) => ({ object: 'list', data: openaiModelsFor((req as any).proxyCtx as ProxyCtx) }));
+    proxy.get('/gw/openai/v1/models/:model', async (req, reply) => {
+      const { model } = req.params as { model: string };
+      const found = openaiModelsFor((req as any).proxyCtx as ProxyCtx).find((x) => x.id === model);
+      if (!found) return gwError(req, reply, 404, `Modelo no disponible: ${model}.`);
+      return found;
+    });
   });
 
   // ---- Gestión de claves y configuración del gateway (requireAuth) ----
@@ -760,8 +919,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       if (!assertWorkspaceAccess(req, reply, id)) return reply;
       return {
         keys: listWorkspaceApiKeys(id).map(publicKey),
-        geminiConfigured: !!getGeminiApiKey(),
-        anthropicConfigured: !!getAnthropicApiKey(),
+        ...proveedoresConfigurados(),
         aiEnabled: !!ws.ai_enabled,
         maxKeys: getAiAccountDefaults().maxKeys,
       };
@@ -890,16 +1048,19 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       return { ok: true };
     });
 
-    // Configuración del gateway (clave de Gemini del operador, host y modelos permitidos).
-    // La explicación de fallos con IA usa la misma clave del operador.
+    // Configuración del gateway (claves de los proveedores, modelos permitidos y
+    // cobro). Una clave nunca se devuelve: solo si existe. La explicación de
+    // fallos con IA usa la clave de Gemini del operador.
     const configActual = () => ({
-      hasGeminiKey: !!getGeminiApiKey(),
+      // Estado de cada proveedor, en el orden en que se enseñan.
+      providers: providersStatus(),
+      hasGeminiKey: !!getProviderApiKey('gemini'),
+      hasAnthropicKey: !!getProviderApiKey('anthropic'),
+      hasOpenaiKey: !!getProviderApiKey('openai'),
       baseUrl: getGeminiBaseUrl(),
       allowedModels: getAllowedModels(),
       explainEnabled: explicacionActivada(),
       explainModel: getModeloExplicacion(),
-      // Segundo proveedor y cobro (la clave nunca se devuelve: solo si existe).
-      hasAnthropicKey: !!getAnthropicApiKey(),
       anthropicBetas: getAnthropicBetas(),
       billingMode: getGlobalBillingMode(),
       accountDefaults: getAiAccountDefaults(),
@@ -910,7 +1071,10 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
     mgmt.put('/api/ai/gateway/config', { preHandler: requireAdmin }, async (req) => {
       const body = z
         .object({
-          geminiApiKey: z.string().trim().optional(),
+          // Una clave por proveedor; vacía la elimina y sin el campo no cambia.
+          geminiApiKey: z.string().trim().max(500).optional(),
+          anthropicApiKey: z.string().trim().max(500).optional(),
+          openaiApiKey: z.string().trim().max(500).optional(),
           baseUrl: z.string().trim().url().optional(),
           allowedModels: z.array(z.string().trim().min(1)).max(100).optional(),
           explainEnabled: z.boolean().optional(),
@@ -921,7 +1085,6 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
             .max(100)
             .regex(/^$|^[a-z0-9][a-z0-9.\-]*$/, 'Nombre de modelo no válido (p. ej. gemini-4-hydrogen)')
             .optional(),
-          anthropicApiKey: z.string().trim().max(500).optional(),
           anthropicBetas: z.array(z.string().trim().min(1).max(80).regex(/^[a-z0-9-]+$/)).max(20).nullable().optional(),
           billingMode: z.enum(['catalog', 'cost_plus']).optional(),
           accountDefaults: z
@@ -935,11 +1098,11 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
             .optional(),
         })
         .parse(req.body ?? {});
-      if (body.anthropicApiKey !== undefined) setAnthropicApiKey(body.anthropicApiKey || null);
+      const claves = { gemini: body.geminiApiKey, anthropic: body.anthropicApiKey, openai: body.openaiApiKey };
+      for (const p of AI_PROVIDERS) if (claves[p] !== undefined) setProviderApiKey(p, claves[p] || null);
       if (body.anthropicBetas !== undefined) setAnthropicBetas(body.anthropicBetas);
       if (body.billingMode !== undefined) setGlobalBillingMode(body.billingMode);
       if (body.accountDefaults !== undefined) setAiAccountDefaults(body.accountDefaults);
-      if (body.geminiApiKey !== undefined) setGeminiApiKey(body.geminiApiKey || null);
       if (body.baseUrl !== undefined) setGeminiBaseUrl(body.baseUrl || null);
       if (body.allowedModels !== undefined) setAllowedModels(body.allowedModels);
       if (body.explainEnabled !== undefined) setExplicacionActivada(body.explainEnabled);
@@ -947,7 +1110,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       audit(req, 'ai_gateway_config_updated', { type: 'system', id: 'ai-gateway' });
       // Una clave de proveedor o un modelo recién permitido pueden no tener precio
       // todavía: se busca ya, sin esperar al pase diario (y sin retrasar la respuesta).
-      if (body.allowedModels !== undefined || body.geminiApiKey || body.anthropicApiKey) syncPricesInBackground();
+      if (body.allowedModels !== undefined || AI_PROVIDERS.some((p) => !!claves[p])) syncPricesInBackground();
       return configActual();
     });
 
@@ -978,8 +1141,8 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
           source: p.source,
           synced_at: p.synced_at,
           updated_at: p.updated_at,
-          // Cobro por modelo: proveedor, escritura de caché y tramo de contexto largo.
-          provider: p.provider ?? providerOf(p.model),
+          // Cobro por modelo: proveedor (lo dice el nombre), escritura de caché y tramo de contexto largo.
+          provider: providerOf(p.model),
           cost_cents_mtok_cache_write_5m: tocN(p.cost_micros_cache_write_5m),
           cost_cents_mtok_cache_write_1h: tocN(p.cost_micros_cache_write_1h),
           long_threshold_tokens: p.long_threshold_tokens ?? null,
@@ -997,12 +1160,15 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
         billing_currency: getBillingProfile().currency,
         // Referencia de venta (céntimos por millón de tokens) tomada del catálogo activo.
         sell_cents_mtok: sell,
-        // Autoactualización con la tarifa de Google: ajustes y resultado del último pase.
-        sync: { ...cfg, lastAt: state.lastAt, last: state.last, catalogDate: GEMINI_LIST_DATE },
-        // Tarifa de lista de Google (USD/Mtok) conocida, para comparar con el coste real.
-        list_usd: getGeminiListUsd(),
-        // Modelos de Gemini con tarifa conocida que aún no están permitidos, con su precio.
-        available: getAvailableGeminiModels(),
+        // Autoactualización con la tarifa de los proveedores: ajustes y resultado del
+        // último pase. `catalogDate` es la del catálogo de Gemini (se conserva por
+        // compatibilidad); `catalogDates`, la de cada proveedor.
+        sync: { ...cfg, lastAt: state.lastAt, last: state.last, catalogDate: GEMINI_LIST_DATE, catalogDates: catalogDates() },
+        // Tarifa de lista (USD/Mtok) conocida de cada modelo, para comparar con el coste real.
+        list_usd: getListUsd(),
+        // Modelos con tarifa conocida que aún no están permitidos, con su precio y su proveedor.
+        available: getAvailableModels(),
+        providers: providersStatus(),
       };
     });
 
@@ -1174,8 +1340,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
         liveKeys: countLiveWorkspaceApiKeys(ws.id),
         maxKeys: d.maxKeys,
         catalogReady: hasCatalogPrices(ws.id),
-        geminiConfigured: !!getGeminiApiKey(),
-        anthropicConfigured: !!getAnthropicApiKey(),
+        ...proveedoresConfigurados(),
       };
     };
 
@@ -1248,6 +1413,11 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       const { model } = req.params as { model: string };
       deleteModelPrice(String(model || '').trim());
       audit(req, 'ai_model_price_deleted', { type: 'system', id: 'ai-gateway', detail: String(model) });
+      // Un modelo permitido sin precio no se sirve con el cobro por coste + margen:
+      // desde el panel, la tarifa automática se repone ahora. Con un token o una
+      // clave de gestión no se sale a internet (como en «Actualizar ahora»): la
+      // repone el siguiente tic del planificador.
+      if (req.authMethod === 'cookie') syncPricesInBackground();
       return reply.send({ ok: true });
     });
   });

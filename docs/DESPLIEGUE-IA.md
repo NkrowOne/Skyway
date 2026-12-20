@@ -200,12 +200,16 @@ efectiva y su motivo.
 | `SKYWAY_VALIDATION` | `1` | solo en la copia `--next` |
 | `RAILWAY_*` | equivalentes de Railway (`RAILWAY_PUBLIC_DOMAIN`, `RAILWAY_PRIVATE_DOMAIN`, `RAILWAY_GIT_COMMIT_SHA`…) | si no las defines |
 | `SKYWAY_AI_API_KEY`, `SKYWAY_AI_GEMINI_BASE_URL`, `SKYWAY_AI_OPENAI_BASE_URL`, `SKYWAY_AI_ANTHROPIC_BASE_URL` | clave de IA del proyecto y direcciones del gateway | con la IA del proyecto activada, si no las defines; no en bases de datos |
-| `ANTHROPIC_API_KEY` + `ANTHROPIC_BASE_URL`, `GEMINI_API_KEY` + `GOOGLE_GEMINI_BASE_URL` | lo mismo con los nombres que leen los SDK oficiales | con la IA del proyecto activada, si no defines ninguna variable de ese SDK |
+| `ANTHROPIC_API_KEY` + `ANTHROPIC_BASE_URL`, `GEMINI_API_KEY` + `GOOGLE_GEMINI_BASE_URL`, `OPENAI_API_KEY` + `OPENAI_BASE_URL` | lo mismo con los nombres que leen los SDK oficiales | con la IA del proyecto activada, si no defines ninguna variable de ese SDK; las de OpenAI, solo si el operador tiene clave de OpenAI |
 
-**IA del proyecto.** Si la aplicación usa Gemini o Anthropic, no pidas una clave del proveedor:
-activa la IA del proyecto y lee las variables de la tabla. El SDK de Anthropic y el de Google
-funcionan sin configurar nada; con un SDK de OpenAI, usa `SKYWAY_AI_API_KEY` como clave y
-`SKYWAY_AI_OPENAI_BASE_URL` como `baseURL`. El consumo se mide por proyecto y se factura a su
+**IA del proyecto.** Si la aplicación usa Gemini, Anthropic u OpenAI, no pidas una clave del
+proveedor: activa la IA del proyecto y lee las variables de la tabla. Los SDK de Anthropic, de
+Google y de OpenAI funcionan sin configurar nada. `SKYWAY_AI_OPENAI_BASE_URL`
+(`<panel>/gw/openai/v1`) sirve con un SDK de OpenAI los modelos de OpenAI (Responses y Chat
+Completions) y, por Chat Completions, los de Gemini: si el operador no tiene clave de OpenAI,
+usa `SKYWAY_AI_API_KEY` como clave y esa dirección como `baseURL` para llegar a Gemini. El
+gateway sirve siempre la velocidad estándar y rechaza lo que el proveedor cobra aparte
+(herramientas que ejecuta el proveedor, modo en segundo plano, audio). El consumo se mide por proyecto y se factura a su
 cuenta. Activarla crea una credencial y exige **sesión de navegador** (opción «Activar la IA en
 este proyecto» al crearlo, o botón «IA» del proyecto): con un token `sky_`, `POST /api/projects`
 con `ai: true` crea el proyecto y responde `ai: {ok: false, code: "session_required"}`. Consultar
