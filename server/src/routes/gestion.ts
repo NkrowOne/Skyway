@@ -302,6 +302,8 @@ export async function gestionRoutes(app: FastifyInstance): Promise<void> {
             status: ws.status,
             plan: q.plan ? { id: q.plan.id, name: q.plan.name, priceCents: q.plan.price_cents, currency: q.plan.currency, interval: q.plan.interval } : null,
             quota: q.quota,
+            // Modo de consumo y tope real de la suma de límites (null en «sin tope»).
+            consumption: q.consumption,
             usage: {
               cpuCores: q.allocation.cpuCores,
               memoryMb: q.allocation.memoryMb,

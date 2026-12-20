@@ -15,6 +15,7 @@ import {
   getUserByEmail,
   getWorkspace,
   listServices,
+  listWorkspaceServices,
   listUserProjectIds,
   projectsBelongToWorkspace,
   listPlanPeriods,
@@ -35,6 +36,8 @@ import {
   workspaceUsageRange,
   workspaceUsageSeries,
 } from '../db';
+import { dockerAvailable } from '../docker/client';
+import { dockerSnapshot } from '../docker/sampler';
 import { mailwayConfigured, releaseWorkspaceClient } from '../mailway';
 import { sincronizarNombreCuenta } from '../mailwaycuentas';
 import { grantedModules, workspaceQuotaSummary, workspacePlan } from '../quota';
@@ -490,6 +493,33 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
       cpuMaxCores: Math.round((usage.cpuMax / 100) * 100) / 100,
       ramMaxGb: Math.round((usage.memMax / 1e9) * 100) / 100,
       diskMaxGb: Math.round((usage.diskMax / 1e9) * 100) / 100,
+    };
+  });
+
+  // Uso real de la cuenta AHORA: la CPU y la RAM que consumen sus contenedores
+  // en este momento. Es otra cosa que lo reservado (la suma de límites).
+  app.get('/api/workspaces/:id/usage/now', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const ws = getWorkspace(id);
+    if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+    if (!assertWorkspaceAccess(req, reply, id)) return reply;
+    if (!(await dockerAvailable())) return { available: false, cpuCores: 0, memoryMb: 0, running: 0 };
+    const snap = await dockerSnapshot(15_000, { stats: true });
+    let cpuPct = 0;
+    let memBytes = 0;
+    let running = 0;
+    for (const s of listWorkspaceServices(id)) {
+      const sample = snap.byService.get(s.id);
+      if (!sample?.stats) continue;
+      cpuPct += sample.stats.cpuPercent;
+      memBytes += sample.stats.memUsage;
+      running += 1;
+    }
+    return {
+      available: true,
+      cpuCores: Math.round(cpuPct) / 100,
+      memoryMb: Math.round(memBytes / (1024 * 1024)),
+      running,
     };
   });
 

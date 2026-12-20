@@ -105,6 +105,10 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   'PATCH /api/workspaces/:id',
   'GET /api/workspaces/:id/usage',
   'GET /api/workspaces/:id/usage/series',
+  // Consumo real de este momento (lectura) y vista previa del reparto de
+  // límites al cambiar el modo de consumo (no cambia nada: aplicar es el PATCH).
+  'GET /api/workspaces/:id/usage/now',
+  'POST /api/workspaces/:id/consumption/preview',
   'GET /api/workspaces/:id/alerts',
   'GET /api/workspaces/:id/timeline',
   'GET /api/workspaces/:id/services',

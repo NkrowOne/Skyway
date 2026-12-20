@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { ArrowLeft, Check, Pencil, Plus, Star, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import { Button, ConfirmModal, EmptyState, ErrorState, Field, Modal, Skeleton, useToast } from '../components/ui';
-import { ModuleDef, Plan } from '../types';
+import { ModuleDef, Plan, Product } from '../types';
 import { cx, fmtMb, fmtMoney } from '../utils';
 
 interface Draft {
@@ -20,6 +20,10 @@ interface Draft {
   max_services: string;
   max_members: string;
   discount_pct: string;
+  consumption_mode: 'cerrado' | 'ampliable';
+  cpu_ceiling: string;
+  memory_ceiling_mb: string;
+  overage_products: string[];
   modules: string[];
   is_default: boolean;
   archived: boolean;
@@ -28,7 +32,8 @@ interface Draft {
 const EMPTY: Draft = {
   name: '', priceUnits: '0', currency: 'EUR', interval: 'monthly',
   cpu_cores: '2', memory_mb: '2048', disk_mb: '20480', max_projects: '5', max_services: '15', max_members: '5',
-  discount_pct: '0', modules: [], is_default: false, archived: false,
+  discount_pct: '0', consumption_mode: 'cerrado', cpu_ceiling: '', memory_ceiling_mb: '', overage_products: [],
+  modules: [], is_default: false, archived: false,
 };
 
 function fromPlan(p: Plan): Draft {
@@ -36,7 +41,12 @@ function fromPlan(p: Plan): Draft {
     id: p.id, name: p.name, priceUnits: String(p.price_cents / 100), currency: p.currency, interval: p.interval,
     cpu_cores: String(p.cpu_cores), memory_mb: String(p.memory_mb), disk_mb: String(p.disk_mb),
     max_projects: String(p.max_projects), max_services: String(p.max_services), max_members: String(p.max_members),
-    discount_pct: String(p.discount_pct ?? 0), modules: [...p.modules], is_default: p.is_default, archived: p.archived,
+    discount_pct: String(p.discount_pct ?? 0),
+    consumption_mode: p.consumption_mode ?? 'cerrado',
+    cpu_ceiling: p.cpu_ceiling != null ? String(p.cpu_ceiling) : '',
+    memory_ceiling_mb: p.memory_ceiling_mb != null ? String(p.memory_ceiling_mb) : '',
+    overage_products: [...(p.overage_products ?? [])],
+    modules: [...p.modules], is_default: p.is_default, archived: p.archived,
   };
 }
 
@@ -44,6 +54,9 @@ export default function PlansPage() {
   const toast = useToast();
   const queryClient = useQueryClient();
   const plans = useQuery({ queryKey: ['plans'], queryFn: () => api.get<{ plans: Plan[] }>('/plans') });
+  // Productos del catálogo que cobran exceso (para los planes de consumo ampliable).
+  const products = useQuery({ queryKey: ['products'], queryFn: () => api.get<{ products: Product[] }>('/products') });
+  const deExceso = (products.data?.products ?? []).filter((p) => !p.archived && (p.meter === 'cpu_core_hour_overage' || p.meter === 'mem_gb_hour_overage'));
   const modules = useQuery({ queryKey: ['modules'], queryFn: () => api.get<{ modules: ModuleDef[] }>('/modules'), staleTime: 300_000 });
   const [draft, setDraft] = useState<Draft | null>(null);
   const [toDelete, setToDelete] = useState<Plan | null>(null);
@@ -71,6 +84,11 @@ export default function PlansPage() {
         max_services: Number(d.max_services) || 1,
         max_members: Number(d.max_members) || 1,
         discount_pct: Math.max(0, Math.min(100, Number(d.discount_pct) || 0)),
+        consumption_mode: d.consumption_mode,
+        // Los techos y los productos de exceso solo cuentan en «ampliable».
+        cpu_ceiling: d.consumption_mode === 'ampliable' && d.cpu_ceiling.trim() ? Number(d.cpu_ceiling) : null,
+        memory_ceiling_mb: d.consumption_mode === 'ampliable' && d.memory_ceiling_mb.trim() ? Math.round(Number(d.memory_ceiling_mb)) : null,
+        overage_products: d.consumption_mode === 'ampliable' ? d.overage_products : [],
         modules: d.modules,
         is_default: d.is_default,
         archived: d.archived,
@@ -175,6 +193,7 @@ export default function PlansPage() {
             <dl className="mt-4 grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs">
               <Row label="CPU" value={`${p.cpu_cores} nú`} />
               <Row label="RAM" value={fmtMb(p.memory_mb)} />
+              <Row label="Consumo" value={p.consumption_mode === 'ampliable' ? 'Ampliable' : 'Cerrado'} />
               <Row label="Disco" value={fmtMb(p.disk_mb)} />
               <Row label="Proyectos" value={String(p.max_projects)} />
               <Row label="Servicios" value={String(p.max_services)} />
@@ -211,6 +230,56 @@ export default function PlansPage() {
               <Field label="Usuarios"><input className="input tnum" type="number" inputMode="numeric" min={1} value={draft.max_members} onChange={(e) => setDraft({ ...draft, max_members: e.target.value })} /></Field>
               <Field label="Descuento (%)" hint="Se aplica a las facturas de sus cuentas"><input className="input tnum" type="number" inputMode="decimal" min={0} max={100} step="0.5" value={draft.discount_pct} onChange={(e) => setDraft({ ...draft, discount_pct: e.target.value })} /></Field>
             </div>
+            <Field
+              label="Modo de consumo"
+              hint={
+                draft.consumption_mode === 'cerrado'
+                  ? 'Cerrado: la cuenta no consume más de su cuota y no se factura uso.'
+                  : 'Ampliable: la cuenta puede pasar de la cuota hasta el techo, y lo consumido por encima se factura.'
+              }
+            >
+              <select className="input" value={draft.consumption_mode} onChange={(e) => setDraft({ ...draft, consumption_mode: e.target.value as 'cerrado' | 'ampliable' })}>
+                <option value="cerrado">Cerrado</option>
+                <option value="ampliable">Ampliable</option>
+              </select>
+            </Field>
+            {draft.consumption_mode === 'ampliable' && (
+              <>
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label="Techo de CPU (núcleos)" hint="Vacío: la cuota">
+                    <input className="input tnum" type="number" inputMode="decimal" min={0.1} step="0.5" value={draft.cpu_ceiling} onChange={(e) => setDraft({ ...draft, cpu_ceiling: e.target.value })} />
+                  </Field>
+                  <Field label="Techo de RAM (MB)" hint="Vacío: la cuota">
+                    <input className="input tnum" type="number" inputMode="numeric" min={128} step={256} value={draft.memory_ceiling_mb} onChange={(e) => setDraft({ ...draft, memory_ceiling_mb: e.target.value })} />
+                  </Field>
+                </div>
+                <Field label="Productos que cobran el exceso" hint="Las cuentas del plan quedan suscritas a ellos. Sin el de una dimensión, su techo no puede pasar de la cuota." group>
+                  {deExceso.length === 0 ? (
+                    <p className="rounded-lg border border-dashed border-line bg-bg px-3 py-2 text-xs text-subtle">
+                      No hay productos de exceso en el catálogo. Crea uno «Por uso» con el medidor «Exceso de CPU» o «Exceso de RAM» y su precio.
+                    </p>
+                  ) : (
+                    <div className="flex flex-col gap-1.5">
+                      {deExceso.map((p) => {
+                        const on = draft.overage_products.includes(p.id);
+                        return (
+                          <label key={p.id} className="flex cursor-pointer items-center gap-2 text-sm">
+                            <input
+                              type="checkbox"
+                              className="h-4 w-4 shrink-0 accent-acc"
+                              checked={on}
+                              onChange={() => setDraft({ ...draft, overage_products: on ? draft.overage_products.filter((x) => x !== p.id) : [...draft.overage_products, p.id] })}
+                            />
+                            <span className="min-w-0 truncate">{p.name}</span>
+                            <span className="shrink-0 text-xs text-subtle">{p.meter === 'cpu_core_hour_overage' ? 'CPU' : 'RAM'}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                </Field>
+              </>
+            )}
             <Field label="Módulos incluidos" group>
               <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
                 {(modules.data?.modules ?? []).map((m) => {

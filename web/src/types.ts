@@ -256,6 +256,55 @@ export interface WorkspaceAllocation {
   unlimited: { cpu: number; memory: number; disk: number };
 }
 
+export type ConsumptionMode = 'cerrado' | 'ampliable' | 'sin_tope';
+
+/** Modo de consumo de la cuenta y su tope real (la suma de límites de sus servicios). */
+export interface WorkspaceConsumption {
+  mode: ConsumptionMode;
+  /** La cuenta sigue el modo de su plan. */
+  inherited: boolean;
+  cpuCeiling: number;
+  memoryCeilingMb: number;
+  /** Techos propios de la cuenta; null = los del plan. */
+  cpuCeilingOwn: number | null;
+  memoryCeilingMbOwn: number | null;
+  /** Dimensiones cuyo exceso se puede cobrar. */
+  overage: { cpu: boolean; memory: boolean };
+  /** Tope de la suma de límites; null en «sin tope». */
+  cap: { cpuCores: number; memoryMb: number } | null;
+}
+
+/** Una fila del reparto de límites al poner tope a una cuenta. */
+export interface RepartoLinea {
+  serviceId: string;
+  name: string;
+  replicas: number;
+  cpus: number;
+  memoryMb: number;
+  cpuAsignada: boolean;
+  memoriaAsignada: boolean;
+  usoMemoriaMb: number | null;
+  riesgoRam: boolean;
+  aviso: string | null;
+}
+
+export interface Reparto {
+  cap: { cpuCores: number; memoryMb: number };
+  lineas: RepartoLinea[];
+  total: { cpuCores: number; memoryMb: number };
+  bloqueos: { code: string; dimension: 'cpu' | 'memory'; message: string }[];
+  riesgos: string[];
+  cambios: boolean;
+}
+
+/** Respuesta de la vista previa del reparto (`POST /workspaces/:id/consumption/preview`). */
+export interface ConsumoPrevia {
+  consumption: WorkspaceConsumption;
+  reparto: Reparto | null;
+  error: string | null;
+  requiereForzar: boolean;
+}
+
 export interface WorkspaceModules {
   granted: string[];
   disabled: string[];
@@ -302,6 +351,7 @@ export interface Workspace {
   created_at: number;
   plan: WorkspacePlanRef | null;
   quota: EffectiveQuota;
+  consumption: WorkspaceConsumption;
   allocation: WorkspaceAllocation;
   modules: WorkspaceModules;
   over: { cpu: boolean; memory: boolean; disk: boolean; projects: boolean; services: boolean; members: boolean };
@@ -361,6 +411,11 @@ export interface Plan {
   archived: boolean;
   /** Descuento comercial (%) aplicado a las facturas de las cuentas de este plan. */
   discount_pct: number;
+  /** Modo de consumo de sus cuentas, techos en `ampliable` y productos que cobran el exceso. */
+  consumption_mode: 'cerrado' | 'ampliable';
+  cpu_ceiling: number | null;
+  memory_ceiling_mb: number | null;
+  overage_products: string[];
   created_at: number;
   inUse: number;
 }
@@ -578,7 +633,7 @@ export interface BillingAutomation {
 
 export type ProductCategory = 'web' | 'ia' | 'app' | 'hosting' | 'bbdd' | 'dominio' | 'soporte' | 'custom';
 export type BillingModel = 'flat_one_off' | 'subscription' | 'metered' | 'tiered';
-export type UsageMeter = 'cpu_core_hour' | 'mem_gb_hour' | 'ai_tokens_in' | 'ai_tokens_cache_in' | 'ai_tokens_out' | 'ai_requests' | 'ai_bytes' | 'unit';
+export type UsageMeter = 'cpu_core_hour' | 'mem_gb_hour' | 'cpu_core_hour_overage' | 'mem_gb_hour_overage' | 'ai_tokens_in' | 'ai_tokens_cache_in' | 'ai_tokens_out' | 'ai_requests' | 'ai_bytes' | 'unit';
 
 export interface PriceTier {
   up_to: number | null;
@@ -838,6 +893,8 @@ export interface GitConfig {
   hostPort?: number | null;
   cpus?: number | null;
   memoryMb?: number | null;
+  /** Límites que puso Skyway al aplicar el tope de la cuenta. */
+  limitesAuto?: { cpu?: boolean; memory?: boolean };
   diskMb?: number | null;
   webhookSecret: string;
   healthcheckPath?: string | null;
@@ -955,6 +1012,8 @@ export interface DatabaseConfig {
   hostPort?: number | null;
   cpus?: number | null;
   memoryMb?: number | null;
+  /** Límites que puso Skyway al aplicar el tope de la cuenta. */
+  limitesAuto?: { cpu?: boolean; memory?: boolean };
   diskMb?: number | null;
   backupSchedule?: 'daily' | 'weekly' | null;
   backupRetention?: number;
