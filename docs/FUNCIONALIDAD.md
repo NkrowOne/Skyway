@@ -3063,6 +3063,14 @@ buzones y alias y su equipo (§6.6), ver su actividad (§6.7) y pedir ampliacion
 del catálogo (§6.4). Cada área se puede apagar en Ajustes → Área de clientes
 (`selfService`, visible en `features.selfService` de `GET /api/portal/ping`).
 
+Pago con tarjeta: si Stripe está configurado, el cliente pide él mismo el enlace
+de pago del presupuesto aceptado (`POST /api/portal/quotes/by-token/:token/stripe-link`)
+o de una factura emitida de su cuenta (`POST /api/portal/accounts/:ws/invoices/:id/stripe-link`),
+con la misma lógica que `POST /api/invoices/:id/stripe-link` (`enlaceStripeFactura`):
+reutiliza la sesión abierta o emite y crea otra. La vuelta solo puede ser del
+origen de la URL pública del Área de clientes. Detalle en AREA-CLIENTES.md,
+«Pago con tarjeta».
+
 ### 6.4 Lanzar cliente y aprovisionamiento (`provision.ts`, `routes/launch.ts`)
 
 Regla de partida: **todo cambio de servicio pasa por un presupuesto**, que es el
@@ -3589,7 +3597,7 @@ con el contrato `{error, code}` de §6.6.
 | PATCH | `/invoices/:id` | admin | edita el borrador o transiciona el estado. **El contenido fiscal solo es editable en borrador**; una factura emitida es inmutable (409). Al emitir (`issued`/`paid`) congela emisor y destinatario, asigna nº de serie del ejercicio y bloquea (`locked`). Transiciones válidas: `draft→issued→paid`, `→void`; nunca vuelve a borrador. Anular una factura con rectificativa viva → 409 (sería un doble abono) Al pasar a `paid` admite `paidAt` (ms): la fecha real del cobro, para registrar hoy una transferencia que llegó otro día; ni futura ni anterior a la emisión (400), y 409 si no es un paso a cobrada. Sin ella, hoy. |
 | DELETE | `/invoices/:id` | admin | **solo borradores**; una factura emitida se conserva (409): debe anularse o rectificarse, nunca borrarse |
 | POST | `/invoices/:id/rectify` | admin | crea una **factura rectificativa** (borrador, serie REC) que corrige una emitida (`{reason, lines?, operationDate?}`); sin `lines` es anulación total, con `lines` correctas factura la diferencia; enlaza por `rectifies_invoice_id` |
-| POST | `/invoices/:id/stripe-link` | admin | emite la factura (alta antes del cobro) y crea/reutiliza el enlace de pago Stripe; 400 si el total es ≤ 0 (antes de emitir), 409 si ya se está generando; el enlace guardado se renueva si Stripe lo da por caducado (`reused: true` solo si sigue abierto) |
+| POST | `/invoices/:id/stripe-link` | admin | emite la factura (alta antes del cobro) y crea/reutiliza el enlace de pago Stripe; 400 si el total es ≤ 0 (antes de emitir), 409 si ya se está generando; el enlace guardado se renueva si Stripe lo da por caducado (`reused: true` solo si sigue abierto). La misma lógica (`enlaceStripeFactura`) la usa el Área de clientes (§6.3) |
 
 **Motor de factura conforme (RD 1619/2012).** El total se recomputa siempre en
 servidor: la cuota de IVA se agrupa por tipo y se redondea **una vez por base de

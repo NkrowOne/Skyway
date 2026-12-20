@@ -1204,6 +1204,115 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
 /** Facturas cuyo enlace de Stripe se está creando ahora mismo (guarda contra el doble clic). */
 const stripeLinkEnCurso = new Set<string>();
 
+/** Por qué no se ha podido dar un enlace de pago (cada llamante lo traduce a su respuesta). */
+export type MotivoEnlaceStripe = 'pagada' | 'anulada' | 'sin_importe' | 'sin_stripe' | 'en_curso' | 'emision' | 'cambio_estado' | 'stripe';
+
+export type ResultadoEnlaceStripe =
+  | { ok: true; url: string; invoice: InvoiceRow; reused: boolean }
+  | { ok: false; motivo: MotivoEnlaceStripe; error: string };
+
+/** Respuesta de la ruta de administración para cada motivo (la que tenía antes de compartir la lógica). */
+const ESTADO_ADMIN_ENLACE: Record<MotivoEnlaceStripe, number> = {
+  pagada: 400,
+  anulada: 400,
+  sin_importe: 400,
+  sin_stripe: 400,
+  en_curso: 409,
+  emision: 409,
+  cambio_estado: 409,
+  stripe: 502,
+};
+
+/** ¿Hay clave de Stripe? El Área de clientes solo ofrece pagar con tarjeta si la hay. */
+export function stripeDisponible(): boolean {
+  return !!getStripeSecretKey();
+}
+
+/**
+ * Enlace de pago con Stripe de una factura: lo usan la administración y el
+ * Área de clientes. Reutiliza la sesión de Checkout si sigue abierta y, si no,
+ * emite la factura (si era borrador) y crea otra. Las URL de vuelta solo se
+ * usan al crear una sesión: una abierta conserva las suyas.
+ */
+export async function enlaceStripeFactura(
+  inv: InvoiceRow,
+  opts: { successUrl: string; cancelUrl: string; alRegistrar: (accion: 'caducado' | 'creado', detail: string) => void },
+): Promise<ResultadoEnlaceStripe> {
+  const id = inv.id;
+  if (inv.status === 'paid') return { ok: false, motivo: 'pagada', error: 'La factura ya está pagada.' };
+  if (inv.status === 'void') return { ok: false, motivo: 'anulada', error: 'La factura está anulada.' };
+  // Se comprueba ANTES de emitir: Stripe rechaza un importe no positivo, y
+  // emitir primero dejaba una factura numerada y bloqueada como efecto
+  // secundario de un enlace que nunca llegó a crearse.
+  if (inv.total_cents <= 0) {
+    return { ok: false, motivo: 'sin_importe', error: 'La factura no tiene importe a cobrar: un enlace de pago exige un total positivo.' };
+  }
+  const secret = getStripeSecretKey();
+  if (!secret) return { ok: false, motivo: 'sin_stripe', error: 'Configura primero la clave de Stripe en Contabilidad.' };
+  // Dos clics seguidos entraban a la vez: mientras el primero esperaba a Stripe,
+  // el segundo creaba otra sesión y la última escritura pisaba a la primera.
+  if (stripeLinkEnCurso.has(id)) return { ok: false, motivo: 'en_curso', error: 'Ya se está generando el enlace de pago de esta factura.' };
+  stripeLinkEnCurso.add(id);
+  try {
+    const ws = getWorkspace(inv.workspace_id);
+
+    // Reutilizar el enlace vigente en vez de crear otra sesión: cada sesión nueva
+    // sobrescribía `stripe_session_id` y el cobro hecho con el enlace anterior
+    // quedaba sin factura a la que imputarse. (El webhook concilia además por el
+    // id de factura, así que un enlace viejo tampoco se pierde.) Pero una sesión
+    // de Checkout CADUCA (24 h por defecto): reutilizar a ciegas devolvía para
+    // siempre un enlace muerto, así que se pregunta a Stripe si sigue abierta y,
+    // si no, se crea otra. Si Stripe no responde se devuelve el enlace guardado.
+    if (inv.stripe_url && inv.stripe_session_id) {
+      let abierta = true;
+      try {
+        abierta = (await retrieveStripeCheckout(secret, inv.stripe_session_id)).status === 'open';
+      } catch (err) {
+        if (!(err instanceof StripeError)) throw err;
+      }
+      if (abierta) return { ok: true, url: inv.stripe_url, invoice: inv, reused: true };
+      opts.alRegistrar('caducado', inv.stripe_session_id);
+    }
+
+    // Emitir la factura antes de cobrar (alta antes del pago): asigna número/serie
+    // y la congela. Si ya estaba emitida, no reasigna nada.
+    let issued: InvoiceRow;
+    try {
+      issued = inv.status === 'draft' ? performEmission(inv, 'issued', {}, { requireFiscalData: true }) : inv;
+    } catch (err) {
+      if (err instanceof BillingError) return { ok: false, motivo: 'emision', error: err.message };
+      throw err;
+    }
+    const number = issued.number ?? issued.id;
+
+    try {
+      const session = await createStripeCheckout(secret, {
+        amountCents: issued.total_cents,
+        currency: issued.currency,
+        invoiceNumber: number,
+        invoiceId: issued.id,
+        successUrl: opts.successUrl,
+        cancelUrl: opts.cancelUrl,
+        customerEmail: ws?.billing_email ?? null,
+      });
+      // Si el webhook la ha cobrado mientras se creaba la sesión, no se pisa el
+      // cobro real con un enlace que ya no sirve.
+      const actual = getInvoice(id);
+      if (!actual || actual.status === 'paid' || actual.status === 'void') {
+        return { ok: false, motivo: 'cambio_estado', error: 'La factura ha cambiado de estado mientras se creaba el enlace; recarga la página.' };
+      }
+      updateInvoice(id, { stripe_session_id: session.id, stripe_url: session.url, payment_method: 'stripe' });
+      opts.alRegistrar('creado', number);
+      return { ok: true, url: session.url, invoice: getInvoice(id)!, reused: false };
+    } catch (err) {
+      if (err instanceof StripeError) return { ok: false, motivo: 'stripe', error: err.message };
+      throw err;
+    }
+  } finally {
+    stripeLinkEnCurso.delete(id);
+  }
+}
+
 export async function billingRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('preHandler', requireAuth);
 
@@ -1580,80 +1689,20 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
   });
 
   // Crea (o reutiliza) un enlace de pago con Stripe para la factura. Solo admin.
+  // El cliente pide el suyo desde el Área de clientes (`routes/portal.ts`) con la
+  // misma lógica (`enlaceStripeFactura`).
   app.post('/api/invoices/:id/stripe-link', { preHandler: requireAdmin }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const inv = getInvoice(id);
     if (!inv) return reply.code(404).send({ error: 'Factura no encontrada' });
-    if (inv.status === 'paid') return reply.code(400).send({ error: 'La factura ya está pagada.' });
-    if (inv.status === 'void') return reply.code(400).send({ error: 'La factura está anulada.' });
-    // Se comprueba ANTES de emitir: Stripe rechaza un importe no positivo, y
-    // emitir primero dejaba una factura numerada y bloqueada como efecto
-    // secundario de un enlace que nunca llegó a crearse.
-    if (inv.total_cents <= 0) return reply.code(400).send({ error: 'La factura no tiene importe a cobrar: un enlace de pago exige un total positivo.' });
-    const secret = getStripeSecretKey();
-    if (!secret) return reply.code(400).send({ error: 'Configura primero la clave de Stripe en Contabilidad.' });
-    // Dos clics seguidos entraban a la vez: mientras el primero esperaba a Stripe,
-    // el segundo creaba otra sesión y la última escritura pisaba a la primera.
-    if (stripeLinkEnCurso.has(id)) return reply.code(409).send({ error: 'Ya se está generando el enlace de pago de esta factura.' });
-    stripeLinkEnCurso.add(id);
-    try {
-      const ws = getWorkspace(inv.workspace_id);
-      const origin = `${req.protocol}://${req.headers.host}`;
-
-      // Reutilizar el enlace vigente en vez de crear otra sesión: cada sesión nueva
-      // sobrescribía `stripe_session_id` y el cobro hecho con el enlace anterior
-      // quedaba sin factura a la que imputarse. (El webhook concilia además por el
-      // id de factura, así que un enlace viejo tampoco se pierde.) Pero una sesión
-      // de Checkout CADUCA (24 h por defecto): reutilizar a ciegas devolvía para
-      // siempre un enlace muerto, así que se pregunta a Stripe si sigue abierta y,
-      // si no, se crea otra. Si Stripe no responde se devuelve el enlace guardado.
-      if (inv.stripe_url && inv.stripe_session_id) {
-        let abierta = true;
-        try {
-          abierta = (await retrieveStripeCheckout(secret, inv.stripe_session_id)).status === 'open';
-        } catch (err) {
-          if (!(err instanceof StripeError)) throw err;
-        }
-        if (abierta) return { url: inv.stripe_url, invoice: publicInvoice(inv), reused: true };
-        audit(req, 'invoice_stripe_link_expired', { type: 'invoice', id, detail: inv.stripe_session_id });
-      }
-
-      // Emitir la factura antes de cobrar (alta antes del pago): asigna número/serie
-      // y la congela. Si ya estaba emitida, no reasigna nada.
-      let issued: InvoiceRow;
-      try {
-        issued = inv.status === 'draft' ? performEmission(inv, 'issued', {}, { requireFiscalData: true }) : inv;
-      } catch (err) {
-        if (err instanceof BillingError) return reply.code(409).send({ error: err.message });
-        throw err;
-      }
-      const number = issued.number ?? issued.id;
-
-      try {
-        const session = await createStripeCheckout(secret, {
-          amountCents: issued.total_cents,
-          currency: issued.currency,
-          invoiceNumber: number,
-          invoiceId: issued.id,
-          successUrl: `${origin}/workspaces/${issued.workspace_id}?paid=1`,
-          cancelUrl: `${origin}/workspaces/${issued.workspace_id}`,
-          customerEmail: ws?.billing_email ?? null,
-        });
-        // Si el webhook la ha cobrado mientras se creaba la sesión, no se pisa el
-        // cobro real con un enlace que ya no sirve.
-        const actual = getInvoice(id);
-        if (!actual || actual.status === 'paid' || actual.status === 'void') {
-          return reply.code(409).send({ error: 'La factura ha cambiado de estado mientras se creaba el enlace; recarga la página.' });
-        }
-        updateInvoice(id, { stripe_session_id: session.id, stripe_url: session.url, payment_method: 'stripe' });
-        audit(req, 'invoice_stripe_link', { type: 'invoice', id, detail: number });
-        return { url: session.url, invoice: publicInvoice(getInvoice(id)!) };
-      } catch (err: any) {
-        if (err instanceof StripeError) return reply.code(502).send({ error: err.message });
-        throw err;
-      }
-    } finally {
-      stripeLinkEnCurso.delete(id);
-    }
+    const origin = `${req.protocol}://${req.headers.host}`;
+    const r = await enlaceStripeFactura(inv, {
+      successUrl: `${origin}/workspaces/${inv.workspace_id}?paid=1`,
+      cancelUrl: `${origin}/workspaces/${inv.workspace_id}`,
+      alRegistrar: (accion, detail) =>
+        audit(req, accion === 'caducado' ? 'invoice_stripe_link_expired' : 'invoice_stripe_link', { type: 'invoice', id, detail }),
+    });
+    if (!r.ok) return reply.code(ESTADO_ADMIN_ENLACE[r.motivo]).send({ error: r.error });
+    return r.reused ? { url: r.url, invoice: publicInvoice(r.invoice), reused: true } : { url: r.url, invoice: publicInvoice(r.invoice) };
   });
 }

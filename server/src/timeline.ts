@@ -527,6 +527,8 @@ export const TITULOS_ADMIN: Record<string, string> = {
   invoice_paid_stripe: 'Factura pagada con Stripe',
   invoice_stripe_link: 'Enlace de pago de Stripe creado',
   invoice_stripe_link_expired: 'Enlace de pago de Stripe caducado',
+  portal_invoice_stripe_link: 'Enlace de pago con tarjeta creado desde el Área de clientes',
+  portal_invoice_stripe_link_expired: 'Enlace de pago con tarjeta caducado (Área de clientes)',
   login_blocked: 'Inicio de sesión bloqueado',
   login_failed: 'Inicio de sesión fallido',
   login_gestion: 'Inicio de sesión en el panel de Nubimio',

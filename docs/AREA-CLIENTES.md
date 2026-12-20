@@ -104,6 +104,7 @@ mensaje>` en `400 validation`). Importes en céntimos; fechas en milisegundos.
 | `POST /api/portal/quotes/by-token/:token/reject` | `{ reason? }` → `{ quote }` |
 | `POST /api/portal/quotes/by-token/:token/comment` | `{ message }` (10-2000) → `{ quote }` |
 | `POST /api/portal/quotes/by-token/:token/transfer-notice` | `{ ok: true, transferNotifiedAt }` |
+| `POST /api/portal/quotes/by-token/:token/stripe-link` | `{ vuelta? }` → `{ url }`: enlace de pago con tarjeta de la factura del pago al aceptar (ver «Pago con tarjeta») |
 
 Rutas de una cuenta (todas con `X-Portal-User`):
 
@@ -114,9 +115,10 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 | `PATCH /api/portal/accounts/:ws/profile` | `{ billingEmail?, taxId?, address?, country?, contactName?, contactPhone? }` → `{ account }` |
 | `GET /api/portal/accounts/:ws/invoices/:id/pdf` | PDF (404 si es borrador o de otra cuenta) |
 | `POST /api/portal/accounts/:ws/invoices/:id/transfer-notice` | `{ ok: true, transferNotifiedAt }` (idempotente; avisa al administrador la primera vez) |
+| `POST /api/portal/accounts/:ws/invoices/:id/stripe-link` | `{ vuelta? }` → `{ url }`: enlace de pago con tarjeta de una factura emitida de la cuenta (404 si es borrador o de otra cuenta) |
 | `GET /api/portal/accounts/:ws/quotes/:id` | `{ quote }` |
 | `GET /api/portal/accounts/:ws/quotes/:id/pdf` | PDF |
-| `POST /api/portal/accounts/:ws/quotes/:id/accept` · `reject` · `comment` · `transfer-notice` | Igual que por enlace |
+| `POST /api/portal/accounts/:ws/quotes/:id/accept` · `reject` · `comment` · `transfer-notice` · `stripe-link` | Igual que por enlace |
 | `POST /api/portal/accounts/:ws/sso` | `{ target: 'skyway' \| 'mailway' }` → `{ url, expiresAt }` |
 | `GET /api/portal/accounts/:ws/activity?limit=&before=` | Actividad de la cuenta → `{ items, nextBefore }` (ver «Actividad») |
 | `GET /api/portal/accounts/:ws/catalog` | Servicios que se pueden pedir → `{ currency, autoQuote, items }` |
@@ -141,7 +143,10 @@ Notas del resumen (`overview`):
 
 - `invoices`: solo emitidas, cobradas o anuladas, de la más reciente a la más
   antigua (máx. 100). `overdue` = emitida, con importe y vencimiento pasado.
-  `stripeUrl` solo mientras está pendiente de cobro.
+  `stripeUrl` solo mientras está pendiente de cobro (el último enlace creado,
+  que puede haber caducado). `cardPayment` dice si la web puede ofrecer «Pagar
+  con tarjeta» (emitida, con importe y Stripe configurado): el enlace se pide
+  entonces con `…/invoices/:id/stripe-link`.
 - `balance.dueCents`: emitidas sin cobrar; `overdueCents`: las vencidas.
 - `services`: estado guardado, sin consultar Docker (`stopped` si se detuvo a
   propósito; si no, el del último despliegue; `unknown` si no lo hay).
@@ -390,6 +395,50 @@ Códigos de error: `portal_key_invalid` (401), `forbidden` (403),
 `invoice_not_found` (404), `invoice_not_open` (409), `quote_not_found` (404),
 `quote_changed`, `quote_expired`, `quote_not_open` (409), `internal` (500), `self_service_disabled` (403), `payload_too_large` (413), y los de cada área
 (arriba).
+
+### Pago con tarjeta
+
+El cliente paga con Stripe sin que la administración cree el enlace. La web
+pide el enlace al pulsar «Pagar con tarjeta» y lleva a la persona a la URL que
+recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h.
+
+- Rutas: `POST /api/portal/quotes/by-token/:token/stripe-link` (y la misma
+  desde la cuenta, `…/accounts/:ws/quotes/:id/stripe-link`), sobre la factura
+  del pago al aceptar del presupuesto aceptado; y
+  `POST /api/portal/accounts/:ws/invoices/:id/stripe-link`, sobre una factura
+  emitida de la cuenta (por ejemplo, la renovación anual).
+- Lógica común con la administración (`enlaceStripeFactura` en
+  `routes/billing.ts`): una sola petición a la vez por factura, reutiliza la
+  sesión si Stripe dice que sigue abierta, comprueba el total (> 0) antes de
+  emitir y emite el borrador (alta antes del cobro) antes de crear la sesión.
+  La factura del pago al aceptar se emite, por tanto, cuando el cliente pide
+  pagar con tarjeta, aunque siga en borrador. El webhook de Stripe la da por
+  cobrada y, con ella, el presupuesto.
+- Vuelta: `vuelta` es la página de la web a la que vuelve la persona. Solo se
+  admite el origen de la URL pública del Área de clientes (Ajustes → Área de
+  clientes), en https (http solo en `localhost`), sin usuario ni contraseña:
+  nada de redirección abierta. Stripe vuelve a ella con `?pago=ok` o
+  `?pago=cancelado`. Sin `vuelta`, la del presupuesto (`/presupuesto/<token>`)
+  o `/clientes/facturas`. Una sesión que se reutiliza conserva la vuelta con la
+  que se creó.
+- `payment.cardPayment` del presupuesto y `cardPayment` de cada factura dicen si
+  conviene enseñar el botón.
+- Límite: 10 peticiones por minuto por presupuesto o factura (`429
+  rate_limited`).
+- Auditoría: `portal_invoice_stripe_link` (sesión creada) y
+  `portal_invoice_stripe_link_expired` (la anterior había caducado), con la
+  factura como objetivo.
+
+| Código | Estado | Cuándo |
+|---|---|---|
+| `stripe_unavailable` | 409 | No hay clave de Stripe: queda la transferencia |
+| `return_url_invalid` | 400 | `vuelta` de otro origen, sin https, o no hay URL pública configurada |
+| `nothing_to_pay` | 409 | Presupuesto sin aceptar, ya cobrado o sin pago al aceptar; o factura con total ≤ 0 |
+| `invoice_not_open` | 409 | Factura cobrada o anulada (también si cambió mientras se creaba la sesión) |
+| `payment_link_in_progress` | 409 | Ya se está creando el enlace de esa factura |
+| `invoice_incomplete` | 409 | No se ha podido emitir el borrador (faltan datos fiscales); el motivo va al registro |
+| `payment_unavailable` | 502 | Stripe no ha respondido o ha rechazado la sesión |
+| `invoice_not_found` · `quote_not_found` | 404 | No existe o no es de la cuenta |
 
 ## 3. Administración (sesión o token `sky_` de administrador)
 
