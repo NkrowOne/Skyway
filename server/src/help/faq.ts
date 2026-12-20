@@ -135,7 +135,7 @@ export const FAQ: FaqEntry[] = [
     category: 'primeros-pasos',
     question: '¿Qué son el puerto interno y la ruta de healthcheck?',
     answer:
-      'El **Puerto interno** (Ajustes del servicio) es el puerto en el que escucha el proceso **dentro** del contenedor. Traefik entrega en él las peticiones del dominio, por lo que si no coincide con el puerto real el dominio responde **502 Bad Gateway** aunque la aplicación esté en ejecución. Skyway proporciona ese número en la variable `PORT`: la opción más fiable es que la aplicación ejecute `listen(process.env.PORT)`.\n\n' +
+      'El **Puerto interno** (Ajustes del servicio) es el puerto en el que escucha el proceso **dentro** del contenedor. Traefik entrega en él las peticiones del dominio, por lo que si no coincide con el puerto real el dominio responde **502** («Error de conexión») aunque la aplicación esté en ejecución. Skyway proporciona ese número en la variable `PORT`: la opción más fiable es que la aplicación ejecute `listen(process.env.PORT)`.\n\n' +
       'La aplicación debe escuchar en `0.0.0.0`, no en `127.0.0.1`/`localhost`: desde fuera del contenedor no es posible acceder a localhost.\n\n' +
       'La **Ruta de healthcheck** (por ejemplo `/health`) es la que Skyway consulta al desplegar: solo cuando responde 2xx se retira la versión anterior. Sin ruta, se espera un periodo de gracia y se comprueba que el proceso siga en ejecución. Debe responder sin autenticación.',
     keywords: ['puerto', 'port', 'interno', 'healthcheck', 'health', 'salud', '502', 'bad gateway', 'localhost', '0.0.0.0', 'escucha', 'listen', 'no responde', 'validacion'],
@@ -344,12 +344,14 @@ export const FAQ: FaqEntry[] = [
   {
     id: 'dominio-502',
     category: 'dominios',
-    question: 'Mi dominio responde 502 Bad Gateway o 404. ¿Cuál es la causa?',
+    question: 'Mi dominio responde 502, 503, 504 o 404. ¿Cuál es la causa?',
     answer:
-      '**502/504**: Traefik llega al contenedor pero no hay respuesta en el puerto esperado. Casi siempre se debe a que el **Puerto interno** (Ajustes) no coincide con el puerto en el que escucha la aplicación, o a que la aplicación escucha en `localhost` en lugar de `0.0.0.0`. Comprueba en **Logs** en qué puerto se inicia y ajusta uno u otro; lo recomendable es que la aplicación lea la variable `PORT`.\n\n' +
-      '**404 de Traefik**: el dominio no está asignado a ningún servicio en ejecución. Comprueba que está escrito exactamente igual en Ajustes → Dominios, que el servicio se ha desplegado después de añadirlo y que tiene puerto interno.\n\n' +
-      '**503**: el servicio está detenido o reiniciándose. Consulta su estado y el registro.',
-    keywords: ['502', '503', '504', 'bad gateway', 'gateway timeout', '404', 'not found', 'dominio no funciona', 'no carga', 'no responde', 'se queda cargando', 'caido', 'traefik'],
+      'Cuando una web no carga, quien la visita ve una página con el código del error y un título. El código indica la causa.\n\n' +
+      '**502 «Error de conexión» o 504 «Tiempo de espera agotado»**: Traefik llega al contenedor pero no hay respuesta en el puerto esperado. Casi siempre se debe a que el **Puerto interno** (Ajustes) no coincide con el puerto en el que escucha la aplicación, o a que la aplicación escucha en `localhost` en lugar de `0.0.0.0`. Comprueba en **Logs** en qué puerto se inicia y ajusta uno u otro; lo recomendable es que la aplicación lea la variable `PORT`.\n\n' +
+      '**404 «Web no encontrada»**: el dominio no está asignado a ningún servicio. Comprueba que está escrito exactamente igual en Ajustes → Dominios.\n\n' +
+      '**503 «Servicio no disponible»**: el dominio es de un servicio que no está en ejecución (detenido, sin desplegar o con el último despliegue fallido), o que se desplegó antes de añadir el dominio o sin puerto interno. Consulta su estado y el registro, y vuelve a desplegarlo.\n\n' +
+      'Si la aplicación responde ella misma un 404, un 500 o un 503, se ve su propia página, no esta.',
+    keywords: ['502', '503', '504', 'bad gateway', 'gateway timeout', '404', 'not found', 'dominio no funciona', 'no carga', 'no responde', 'se queda cargando', 'caido', 'traefik', 'error de conexion', 'tiempo de espera agotado', 'servicio no disponible', 'web no encontrada', 'pagina de error'],
   },
   {
     id: 'ip-real-cloudflare',

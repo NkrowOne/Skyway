@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { fichaDe, paginaDeError } from './paginaerror';
 import { insideDir } from './paths';
 import { esBasura } from './sitios';
 import { GitConfig, ImageConfig, ServiceRow, StaticSiteOptions } from './types';
@@ -37,7 +38,7 @@ export function imagenServidorWeb(): string {
  * Entra en la huella de cada publicación: al subirla, las webs se vuelven a
  * construir en su siguiente despliegue en vez de reutilizar la imagen anterior.
  */
-export const VERSION_GENERADOR = 1;
+export const VERSION_GENERADOR = 2;
 
 /** Usuario de la protección por contraseña: lo que admite un fichero htpasswd sin escapes. */
 export const USUARIO_WEB_RE = /^[A-Za-z0-9._@-]{1,64}$/;
@@ -261,11 +262,19 @@ export function confServidor(datos: DatosConf): string {
     '    }',
     '',
   );
-  if (!datos.pagina404) {
+  // Páginas de error propias (ver `PAGINAS_DE_ERROR`): solo se llega a ellas
+  // desde `error_page`. La de 404 no hace falta si la web trae la suya, ni la
+  // de 401 si la web no pide contraseña.
+  const propias = CODIGOS_DE_ERROR_PROPIOS.filter((codigo) => (codigo === 404 ? !datos.pagina404 : codigo === 401 ? !!opciones.auth : true));
+  for (const codigo of propias) {
     lineas.push(
-      '    location = /.skyway/404.html {',
+      `    location = /.skyway/${codigo}.html {`,
       '        internal;',
-      '        alias /usr/share/skyway/404.html;',
+      // Quien no ha escrito la contraseña tiene que poder ver la página que se
+      // lo dice. Las demás tampoco la piden: no enseñan nada de la web, y pedirla
+      // dentro de una página de error dejaría a la vista la de nginx.
+      ...(opciones.auth ? ['        auth_basic off;'] : []),
+      `        alias /usr/share/skyway/${codigo}.html;`,
       '    }',
       '',
     );
@@ -274,6 +283,7 @@ export function confServidor(datos: DatosConf): string {
     `    error_page 404 ${no404};`,
     // Una carpeta sin página de inicio responde 403 en nginx: para quien visita es un «no encontrado».
     `    error_page 403 =404 ${no404};`,
+    ...propias.filter((codigo) => codigo !== 404).map((codigo) => `    error_page ${codigo} /.skyway/${codigo}.html;`),
     '',
     // Ficheros y carpetas ocultos (.git, .env, .htpasswd…): nunca se sirven.
     '    location ~ /\\.(?!well-known/) {',
@@ -328,7 +338,21 @@ function pagina(titulo: string, texto: string): string {
 `;
 }
 
-export const PAGINA_404 = pagina('Página no encontrada', 'La dirección no corresponde a ninguna página de esta web.');
+/**
+ * Los errores que nginx puede responder en una web estática y que salen con la
+ * página de Skyway (`paginaerror.ts`, la misma de las demás webs alojadas) en
+ * lugar de con la de nginx: pedir la contraseña (401), una dirección que no
+ * existe (404, y 403 de una carpeta sin página de inicio), un método que una
+ * web estática no admite (405) y un fallo del servidor (500). Las páginas van
+ * dentro de la imagen: se sirven aunque Skyway no esté.
+ */
+export const CODIGOS_DE_ERROR_PROPIOS = [401, 404, 405, 500] as const;
+
+/** El HTML de cada una, por su código. */
+export const PAGINAS_DE_ERROR: ReadonlyMap<number, string> = new Map(
+  CODIGOS_DE_ERROR_PROPIOS.map((codigo) => [codigo, paginaDeError(fichaDe(codigo))]),
+);
+
 export const PAGINA_VACIA = pagina('Web en preparación', 'Esta web todavía no tiene contenido publicado.');
 
 // ---------- contexto de compilación ----------
@@ -477,7 +501,7 @@ export async function prepararContexto(opts: {
 
   await fs.promises.mkdir(path.join(opts.destino, 'skyway'), { recursive: true });
   await fs.promises.chmod(path.join(opts.destino, 'skyway'), 0o755);
-  await escribir(path.join(opts.destino, 'skyway', '404.html'), PAGINA_404);
+  for (const [codigo, html] of PAGINAS_DE_ERROR) await escribir(path.join(opts.destino, 'skyway', `${codigo}.html`), html);
   await escribir(path.join(opts.destino, 'nginx.conf'), NGINX_CONF);
   await escribir(
     path.join(opts.destino, 'default.conf.template'),

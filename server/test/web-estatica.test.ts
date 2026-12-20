@@ -11,7 +11,8 @@ import { closeDb, getService, getSiteAccess, initDb, listDeployments, setSetting
 import { cancelarPublicaciones, olvidarFallosDeAcceso, publicacionProgramada } from '../src/sitioacceso';
 import { borrarSitio, carpetaContenido, esBasura, normalizarRuta } from '../src/sitios';
 import { ImageConfig } from '../src/types';
-import { confServidor, opcionesWeb, pareceWebEstatica, prepararContexto } from '../src/webestatica';
+import { fichaDe, paginaDeError } from '../src/paginaerror';
+import { CODIGOS_DE_ERROR_PROPIOS, PAGINAS_DE_ERROR, confServidor, huellaOpciones, opcionesWeb, pareceWebEstatica, prepararContexto } from '../src/webestatica';
 import { escribirZip } from '../src/zip';
 
 /**
@@ -213,6 +214,45 @@ describe('configuración de nginx', () => {
     expect(conf).toContain('index index.html index.htm "informe.html";');
     expect(conf).toContain('error_page 404 /404.html;');
     expect(conf).not.toContain('/usr/share/skyway/404.html');
+    // Las demás páginas de error siguen siendo las de Skyway.
+    expect(conf).toContain('error_page 403 =404 /404.html;');
+    expect(conf).toContain('error_page 500 /.skyway/500.html;');
+  });
+
+  it('los errores que responde nginx salen con la página de Skyway, que no se puede pedir directamente', () => {
+    const conf = confServidor(base);
+    expect(conf).toContain('error_page 404 /.skyway/404.html;');
+    // Una carpeta sin página de inicio es un «no encontrado» para quien visita.
+    expect(conf).toContain('error_page 403 =404 /.skyway/404.html;');
+    expect(conf).toContain('error_page 405 /.skyway/405.html;');
+    expect(conf).toContain('error_page 500 /.skyway/500.html;');
+    for (const codigo of [404, 405, 500]) {
+      expect(conf).toContain(`location = /.skyway/${codigo}.html {\n        internal;\n        alias /usr/share/skyway/${codigo}.html;\n    }`);
+    }
+    // Sin contraseña no hay 401 que pintar.
+    expect(conf).not.toContain('401');
+    expect(conf).not.toContain('auth_basic_user_file');
+    // Ningún código cambia: la página no convierte un error en un 200.
+    expect(conf).not.toMatch(/error_page \d+ =200/);
+  });
+
+  it('con contraseña: la página de «Acceso restringido», y ninguna página de error la pide', () => {
+    const conf = confServidor({ ...base, opciones: opcionesWeb({ auth: { user: 'cliente', hash: cryptSha512('una-contraseña') } }) });
+    expect(conf).toContain('error_page 401 /.skyway/401.html;');
+    for (const codigo of CODIGOS_DE_ERROR_PROPIOS) {
+      expect(conf).toContain(
+        `location = /.skyway/${codigo}.html {\n        internal;\n        auth_basic off;\n        alias /usr/share/skyway/${codigo}.html;\n    }`,
+      );
+    }
+    // La web sí la pide.
+    expect(conf).toMatch(/\n    auth_basic "Acceso restringido";\n    auth_basic_user_file \/etc\/nginx\/skyway\.htpasswd;\n/);
+  });
+
+  it('las páginas son las mismas que las de las demás webs alojadas', () => {
+    expect([...PAGINAS_DE_ERROR.keys()]).toEqual([401, 404, 405, 500]);
+    for (const [codigo, html] of PAGINAS_DE_ERROR) expect(html).toBe(paginaDeError(fichaDe(codigo)));
+    // Cambiar lo que se genera obliga a reconstruir las webs: la huella lleva la versión del generador.
+    expect(JSON.parse(huellaOpciones({}))[0]).toBe(2);
   });
 });
 
@@ -262,6 +302,15 @@ describe('contexto de compilación', () => {
     expect(fs.readFileSync(path.join(destino, 'htpasswd'), 'utf8')).toMatch(/^u:\$6\$/);
     expect(fs.existsSync(path.join(destino, 'default.conf.template'))).toBe(true);
     expect(fs.existsSync(path.join(destino, 'skyway', '404.html'))).toBe(true);
+    // Todas las páginas de error van en la imagen, también las que esta web no usa.
+    expect(fs.readdirSync(path.join(destino, 'skyway')).sort()).toEqual(['401.html', '404.html', '405.html', '500.html']);
+    for (const [codigo, html] of PAGINAS_DE_ERROR) {
+      expect(fs.readFileSync(path.join(destino, 'skyway', `${codigo}.html`), 'utf8')).toBe(html);
+      expect(fs.statSync(path.join(destino, 'skyway', `${codigo}.html`)).mode & 0o777).toBe(0o644);
+    }
+    expect(dockerfile).toContain('skyway/ /usr/share/skyway/');
+    const plantilla = fs.readFileSync(path.join(destino, 'default.conf.template'), 'utf8');
+    expect(plantilla).toContain('error_page 401 /.skyway/401.html;');
   });
 
   it('una web vacía publica la página «Web en preparación»', async () => {

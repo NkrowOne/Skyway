@@ -67,6 +67,8 @@ import { portalServiciosRoutes } from './routes/portalservicios';
 import { pendientesRoutes } from './routes/pendientes';
 // Panel de Nubimio: claves de gestión (skg_) y las rutas propias de ese panel.
 import { gestionRoutes } from './routes/gestion';
+// Páginas de error de las webs alojadas: las pide Traefik cuando una web no carga.
+import { paginaErrorRoutes } from './routes/paginaerror';
 import { superaTopeElementos } from './topecuerpo';
 import { revisarProxyNoReconocido } from './proxyconfianza';
 import { fireAlert } from './alerts';
@@ -353,6 +355,8 @@ export function buildApp(): FastifyInstance {
   app.register(pendientesRoutes);
   // Panel de Nubimio: la web pública lleva el negocio con una clave de gestión
   app.register(gestionRoutes);
+  // Páginas de error de las webs alojadas
+  app.register(paginaErrorRoutes);
 
   // Sirve la UI compilada (producción) con fallback SPA optimizado en memoria y caché inmutable.
   const indexHtmlPath = path.join(config.webDist, 'index.html');
