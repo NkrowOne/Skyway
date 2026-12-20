@@ -496,7 +496,7 @@ export default function SettingsPage() {
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Field
                 label="Correo electrónico para Let's Encrypt"
-                hint="Activa HTTPS y la redirección a HTTPS en cada dominio. Traefik solicita los certificados con el correo LETSENCRYPT_EMAIL del .env del servidor."
+                hint="Activa HTTPS y la redirección a HTTPS en cada dominio. Traefik solicita los certificados con el correo LETSENCRYPT_EMAIL del .env del servidor o, si está vacío, con secure@nubimio.com."
               >
                 <input
                   className="input"

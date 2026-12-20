@@ -4476,13 +4476,16 @@ Ajustes en la UI (tabla `settings`, solo admin): `rootDomain`, `letsencryptEmail
 `serverIp`, `githubToken`, umbrales de alerta y canales (Discord/Telegram/webhook)
 y `keepImages` (versiones por servicio cuya imagen se conserva, 1–50; por
 defecto 5). `letsencryptEmail` solo activa las etiquetas HTTPS: los certificados
-los pide Traefik con `LETSENCRYPT_EMAIL` del `.env` (docker-compose ya no pone un
-correo de `example.com` por defecto). Skyway lee el correo real de Traefik
+los pide Traefik con `LETSENCRYPT_EMAIL` del `.env` (vacío o sin definir,
+`secure@nubimio.com`, el valor por defecto de docker-compose; Traefik conserva
+en `acme.json` la cuenta ya registrada y solo usa el correo nuevo si no había
+cuenta o se registró sin correo). Skyway lee el correo real de Traefik
 (`docker inspect`, `tls.ts`) y, si es de un dominio que Let's Encrypt rechaza
 (`example.com`, `.test`, `.local`…), no pone el router HTTPS ni la redirección
 (los dominios siguen por HTTP), `GET /domains/config` devuelve
 `tlsBlocked: true` y el informe de seguridad añade el hallazgo `tls-blocked`.
-Vacío no bloquea: Traefik registra la cuenta sin contacto, que Let's Encrypt
+Un Traefik sin correo (iniciado antes de ese valor por defecto o con otra
+configuración) no bloquea: registra la cuenta sin contacto, que Let's Encrypt
 acepta, y Ajustes solo lo informa. `GET /settings` devuelve
 `traefikAcme: {status, email}` en todos los casos. Si no se puede leer, se
 confía en el ajuste.

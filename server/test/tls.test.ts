@@ -78,10 +78,13 @@ describe('correo de Let\'s Encrypt de Traefik', () => {
     expect(acmeEmailFromTraefik(['--entrypoints.web.address=:80'], [])).toBeUndefined();
   });
 
-  it('el docker-compose ya no da un correo de example.com por defecto', () => {
+  it('el docker-compose registra por defecto con el correo de seguridad de Nubimio, nunca con uno de ejemplo', () => {
     const compose = fs.readFileSync(path.resolve(__dirname, '../../docker-compose.yml'), 'utf8');
     expect(compose).not.toMatch(/acme\.email=.*example/);
-    expect(compose).toMatch(/--certificatesresolvers\.le\.acme\.email=\$\{LETSENCRYPT_EMAIL:-\}/);
+    // «:-» y no «-»: el LETSENCRYPT_EMAIL= vacío de .env.example también toma el valor por defecto.
+    const porDefecto = /--certificatesresolvers\.le\.acme\.email=\$\{LETSENCRYPT_EMAIL:-([^}]*)\}/.exec(compose)?.[1];
+    expect(porDefecto).toBe('secure@nubimio.com');
+    expect(classifyAcmeEmail(porDefecto ?? null)).toBe('ok');
   });
 });
 

@@ -4,9 +4,10 @@
  * El correo de Let's Encrypt que se escribe en Ajustes → Dominios solo decide
  * las etiquetas que Skyway pone a los contenedores (router HTTPS y redirección
  * 301 a https). El correo con el que Traefik se registra en Let's Encrypt es
- * OTRO: lo recibe Traefik al arrancar (`LETSENCRYPT_EMAIL` del `.env`, ver
- * docker-compose.yml). Con el `.env` vacío Traefik se quedaba con un correo de
- * `example.com`, que Let's Encrypt rechaza al registrar la cuenta: no se emitía
+ * OTRO: lo recibe Traefik al arrancar (`LETSENCRYPT_EMAIL` del `.env` o, si
+ * está vacío, `secure@nubimio.com`; ver docker-compose.yml). Antes, con el
+ * `.env` vacío, Traefik se quedaba con un correo de `example.com`, que Let's
+ * Encrypt rechaza al registrar la cuenta: no se emitía
  * ningún certificado y aun así cada dominio redirigía a HTTPS con el
  * certificado por defecto de Traefik, mientras el panel y el informe de
  * seguridad decían que TLS estaba activo.
