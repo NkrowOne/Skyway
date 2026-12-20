@@ -71,8 +71,8 @@ import { aiUsageBreakdown, aiUsageSummary } from '../aiusage';
 import { getPortalSettings } from '../brandmail';
 import { getBillingProfile } from '../company';
 import {
-  ensureFreshPrices, GEMINI_LIST_DATE, GEMINI_LIST_USD, getPricesConfig, getSyncState, loadAnthropicTariff, setPricesConfig, syncAiModelPrices,
-  syncPricesInBackground,
+  allowAvailableModels, ensureFreshPrices, GEMINI_LIST_DATE, getAvailableGeminiModels, getGeminiListUsd, getPricesConfig, getSyncState, loadAnthropicTariff,
+  setPricesConfig, syncAiModelPrices, syncPricesInBackground,
 } from '../aiprices';
 import { WorkspaceApiKeyRow, WorkspaceRow } from '../types';
 import { randomToken, safeParse } from '../util';
@@ -1000,8 +1000,19 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
         // Autoactualización con la tarifa de Google: ajustes y resultado del último pase.
         sync: { ...cfg, lastAt: state.lastAt, last: state.last, catalogDate: GEMINI_LIST_DATE },
         // Tarifa de lista de Google (USD/Mtok) conocida, para comparar con el coste real.
-        list_usd: GEMINI_LIST_USD,
+        list_usd: getGeminiListUsd(),
+        // Modelos de Gemini con tarifa conocida que aún no están permitidos, con su precio.
+        available: getAvailableGeminiModels(),
       };
+    });
+
+    // «Permitir» modelos de los ofrecidos en `available`: guarda su coste con la
+    // tarifa conocida y los añade a los permitidos. No acepta un modelo sin tarifa.
+    mgmt.post('/api/ai/gateway/prices/allow', { preHandler: requireAdmin }, async (req) => {
+      const body = z.object({ models: z.array(z.string().trim().min(1).max(100)).min(1).max(50) }).parse(req.body ?? {});
+      const result = await allowAvailableModels(body.models);
+      audit(req, 'ai_models_allowed', { type: 'system', id: 'ai-gateway', detail: result.allowed.join(', ') || 'sin cambios' });
+      return result;
     });
 
     // Refresco de la tarifa bajo demanda («Actualizar ahora»). Sale a internet, así
