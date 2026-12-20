@@ -329,15 +329,18 @@ export function workspaceQuotaSummary(ws: WorkspaceRow) {
   const granted = grantedModules(ws, plan);
   const disabled = ownerDisabledModules(ws);
   const effective = effectiveModules(ws, plan);
+  // En `ampliable` reservar sobre la cuota está permitido: «por encima» es pasar del techo.
+  const consumo = consumoDeCuenta(ws, plan);
+  const topeCpu = consumo.cap?.cpuCores ?? quota.cpuCores;
+  const topeMem = consumo.cap?.memoryMb ?? quota.memoryMb;
   const over = {
-    cpu: allocation.cpuCores > quota.cpuCores,
-    memory: allocation.memoryMb > quota.memoryMb,
+    cpu: allocation.cpuCores > topeCpu + 0.001,
+    memory: allocation.memoryMb > topeMem,
     disk: allocation.diskMb > quota.diskMb,
     projects: allocation.projects > quota.maxProjects,
     services: allocation.services > quota.maxServices,
     members: allocation.members > quota.maxMembers,
   };
-  const consumo = consumoDeCuenta(ws, plan);
   return {
     plan: plan ? { id: plan.id, name: plan.name, price_cents: plan.price_cents, currency: plan.currency, interval: plan.interval } : null,
     quota,

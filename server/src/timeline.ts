@@ -215,6 +215,8 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
       return { title: 'Tu plan se ha actualizado', ...(m ? { detail: `De «${m[1]}» a «${m[2]}».` } : {}) };
     },
   },
+  // Solo para la administración: el detalle lleva el tope y los servicios tocados.
+  workspace_consumption_changed: { cat: 'service', admin: 'Modo de consumo cambiado' },
   workspace_modules_limited: { cat: 'service', admin: 'Módulos acotados' },
   workspace_member_created: {
     cat: 'team',

@@ -40,8 +40,9 @@ function WorkspaceCard({ workspace }: { workspace: Workspace }) {
       </div>
 
       <div className="mt-4 flex flex-col gap-2.5">
-        <MiniMeter label="CPU" used={a.cpuCores} ceiling={q.cpuCores} format={(n) => `${round2(n)}`} />
-        <MiniMeter label="RAM" used={a.memoryMb} ceiling={q.memoryMb} format={fmtMb} />
+        {/* Lo reservado frente al tope real: la cuota, o el techo en una cuenta ampliable. */}
+        <MiniMeter label="CPU" used={a.cpuCores} ceiling={workspace.consumption?.cap?.cpuCores ?? q.cpuCores} format={(n) => `${round2(n)}`} />
+        <MiniMeter label="RAM" used={a.memoryMb} ceiling={workspace.consumption?.cap?.memoryMb ?? q.memoryMb} format={fmtMb} />
         <MiniMeter label="Disco" used={a.diskMb} ceiling={q.diskMb} format={fmtMb} />
       </div>
 
