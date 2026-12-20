@@ -36,6 +36,7 @@ import {
 } from './db';
 import { traefikServiceName } from './docker/containers';
 import { parseHostRule, TraefikDynamicConfig } from './mailwaytraefik';
+import { ConfigErrores, SIN_ERRORES } from './paginaerrortraefik';
 import type { ConfigRelevos } from './relevotraefik';
 import { tlsEnabled } from './tls';
 
@@ -272,12 +273,19 @@ function esObjeto(v: unknown): v is Record<string, unknown> {
  * ya no deja reclamar a Mailway; no cuentan como hosts propios porque duran
  * unos segundos, y quitar por ellos un router de Mailway sería quitarlo y
  * volver a ponerlo.
+ *
+ * `errores` son las rutas de último recurso de las páginas de error
+ * (`paginaerrortraefik.ts`), con su servicio y sus middlewares. Tampoco
+ * cuentan como hosts propios: nombran los dominios de los servicios, que el
+ * puente ya no deja reclamar a Mailway, y con prioridad negativa no le quitan
+ * nada a nadie.
  */
 export function mezclarConfiguracion(
   mailway: TraefikDynamicConfig,
   propia: ConfigSkyway,
   panel: TraefikDynamicConfig = {},
   relevos: ConfigRelevos = { http: { routers: {}, services: {} } },
+  errores: ConfigErrores = SIN_ERRORES,
 ): ConfigTraefikMezclada {
   const deSkyway = (nombre: string) => nombre.startsWith(PREFIJO_SKYWAY);
   const hostsPropios = new Set<string>();
@@ -305,20 +313,23 @@ export function mezclarConfiguracion(
     ...(panel.http?.routers ?? {}),
     ...propia.http.routers,
     ...relevos.http.routers,
+    ...errores.http.routers,
   };
   const services: Record<string, unknown> = {
     ...Object.fromEntries(mwServicios.filter(([n]) => serviciosUsados.has(n))),
     ...(panel.http?.services ?? {}),
     ...relevos.http.services,
+    ...errores.http.services,
   };
   const middlewares: Record<string, unknown> = {
     ...Object.fromEntries(mwMiddlewares.filter(([n]) => middlewaresUsados.has(n))),
     ...(panel.http?.middlewares ?? {}),
     ...propia.http.middlewares,
+    ...errores.http.middlewares,
   };
 
-  // Sin nada que publicar, `{}` como hasta ahora: Traefik la acepta y la
-  // respuesta no cambia para quien no usa redirecciones.
+  // Sin nada que publicar (ni las páginas de error, desactivadas), `{}`:
+  // Traefik la acepta.
   const http: NonNullable<ConfigTraefikMezclada['http']> = {};
   if (Object.keys(routers).length > 0) http.routers = routers;
   if (Object.keys(services).length > 0) http.services = services;

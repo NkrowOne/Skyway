@@ -76,6 +76,11 @@ server/src/
                         Traefik (prioridad 1) y comprobación local del certificado (`comprobarTlsLocal`)
   relevotraefik.ts      relevo sin corte detrás de Traefik (§2): la ruta temporal del proveedor HTTP hacia
                         las copias que se quedan, lo que Traefik ha leído y la espera antes de parar cada copia
+  paginaerror.ts        página de error de las webs alojadas (§2, «Páginas de error»): fichas por código, HTML
+                        autocontenido (hoja y letra dentro) y su política de contenido; `paginaerrorletra.ts`
+                        es la letra recortada (generada)
+  paginaerrortraefik.ts cómo llega Traefik a esa página: el middleware `errors` de cada servicio (etiquetas),
+                        las rutas de último recurso del proveedor HTTP y la versión mínima de Traefik
   pricing.ts            cálculo de precios por tramos (graduated/volume) del catálogo
   aigateway.ts          gateway de IA: config (modelos, modo de cobro), medición de tokens de Gemini, Anthropic
                         y OpenAI, validación que falla cerrada y coste/margen por modelo
@@ -134,7 +139,8 @@ server/src/
                         las contraseñas de aplicación invalidadas por Mailway (`mailwayrenovacion.ts`)
   autodeploy.ts         bucle ~1 min: sondea la cabeza de la rama (API con ETag, o git ls-remote) y despliega si cambió;
                         línea base y última comprobación persistidas (`autodeploy_state`)
-  tls.ts                TLS efectivo: ajuste del panel + correo de Let's Encrypt REAL de Traefik (docker inspect)
+  tls.ts                TLS efectivo: ajuste del panel + correo de Let's Encrypt REAL de Traefik (docker inspect);
+                        y la versión de Traefik (`traefikAlMenos`), de la misma lectura
   paneldomain.ts        dominios del panel (`SKYWAY_DOMAIN`, `SKYWAY_DOMAIN_EXTRA`) y routers de los adicionales
   redesborde.ts         redes de borde (§2): una por proyecto con solo Traefik y sus servicios con dominio,
                         proyectos de plataforma, subredes, conexión de Traefik y conciliador
@@ -212,8 +218,9 @@ server/src/
                         trabajos de aprovisionamiento), `portalservicios.ts` (catálogo y ampliaciones del Área de
                         clientes), `correo.ts` (`/api/mail/*`), `cuentacorreo.ts` (pestaña «Correo» de la cuenta),
                         `portalgestion.ts` (IA, correo y equipo desde el Área de clientes), `timeline.ts` y
-                        `portalactividad.ts` (actividad de la cuenta), `servers.ts` (red de servidores) y
-                        `gestion.ts` (claves de gestión y rutas propias del panel de Nubimio, §6.9.1)
+                        `portalactividad.ts` (actividad de la cuenta), `servers.ts` (red de servidores),
+                        `gestion.ts` (claves de gestión y rutas propias del panel de Nubimio, §6.9.1) y
+                        `paginaerror.ts` (páginas de error de las webs alojadas, §2)
   tools/                herramientas de terminal del servidor, sin red ni sesión (ver §9):
     reset-password.ts   restablecer la contraseña de un usuario (último recurso)
     token.ts            crear (con caducidad) y revocar tokens de API; la usa el instalador de Mailway
@@ -300,7 +307,8 @@ web/src/
   - **Router con huella** (`traefikRouter` en `docker/containers.ts`): el router
     de un servicio se llama `skyway-<proyecto>-<servicio>-<huella>`, donde la
     huella son 8 caracteres del sha256 de sus hosts (en minúsculas, sin
-    repetidos y ordenados); la regla se escribe con ese mismo orden. El
+    repetidos y ordenados) y, con las páginas de error activas, del nombre de
+    su middleware de errores; la regla se escribe con ese mismo orden. El
     servicio de Traefik (`skyway-<proyecto>-<servicio>`, explícito en la
     etiqueta `service` del router) y los middlewares (`…-https`, `…-retry`)
     conservan el nombre base. Así, durante un relevo, dos versiones con los
@@ -326,7 +334,80 @@ web/src/
     temporal** del servicio (`skyway-relevo-…`, con su propio servicio y
     prioridad 1 000 000, por encima de sus etiquetas; ver «Sin corte» en el
     pipeline de despliegue): son nombres que el servicio ya tiene, así que no
-    le quita nada a la prepublicación, a las redirecciones ni a Mailway.
+    le quita nada a la prepublicación, a las redirecciones ni a Mailway. Y,
+    por debajo de todo, las **rutas de último recurso** de las páginas de
+    error (ver «Páginas de error de las webs alojadas»).
+
+### Páginas de error de las webs alojadas (`paginaerror.ts`, `paginaerrortraefik.ts`)
+
+Cuando una web alojada no carga, quien la visita ve una página de Skyway con el
+código del error («502_»), un título, una frase y, según el caso, «Volver a
+intentarlo» y «Volver al inicio», en lugar del texto de Traefik («Bad Gateway»,
+«404 page not found»). Es la misma página en todas las webs: neutra (sin
+marca), en claro y en oscuro, sin JavaScript y autocontenida (la hoja y la
+letra van dentro del HTML: no pide nada más a un servidor que puede estar
+caído). A quien no pide HTML se le responde el título en JSON
+(`{"error": "…"}`) o en texto. El código HTTP es siempre el del error.
+
+| Qué pasa | Qué se ve | Quién lo pone |
+| --- | --- | --- |
+| El contenedor no contesta (caído, arrancando, puerto equivocado) | 502 «Error de conexión» o 504 «Tiempo de espera agotado» | las etiquetas del servicio |
+| El dominio es de un servicio que no está en marcha (parado, sin desplegar, despliegue fallido) | 503 «Servicio no disponible» | el proveedor HTTP |
+| El dominio no es de ningún servicio (también la IP del servidor) | 404 «Web no encontrada» | el proveedor HTTP |
+| Una web estática: dirección que no existe, contraseña, método no admitido, fallo de nginx | 404, 401, 405 y 500 | la imagen de la web (§5.8) |
+
+- **Contenedor que no contesta** (`erroresDeServicio`): las etiquetas de cada
+  servicio llevan un middleware `errors` (`…-errores-<huella>`, por fuera del
+  `…-retry`: la página sale cuando se han agotado los reintentos) y su propio
+  servicio de Traefik hacia Skyway (`…-errores`, con
+  `loadbalancer.server.url`). Solo cubre **502 y 504**: los errores que
+  responde la propia aplicación (404, 500, 503…) pasan tal cual, con su cuerpo.
+  Traefik no distingue un 502 suyo de uno que devuelva la aplicación: ese
+  también sale con la página. Todo va en las etiquetas del contenedor: no
+  depende de otro contenedor ni de otro proveedor, así que un fallo del
+  proveedor HTTP no deja a ningún servicio sin router. No retiene las
+  respuestas (SSE, descargas) ni estorba a los WebSocket.
+- **Rutas de último recurso** (`configuracionDeErrores`, en el proveedor
+  HTTP): `skyway-error-parada-<n>` (los dominios de todos los servicios, en
+  reglas de 40 nombres, prioridad −1) y `skyway-error-sin-web`
+  (``PathPrefix(`/`)``, prioridad −2), hacia `noop@internal` (que responde 418)
+  con un middleware `errors` que convierte ese 418 en 503 o en 404
+  (`statusRewrites`). Quedan por debajo de todo lo demás: etiquetas,
+  prepublicación, redirecciones, Mailway y el reto de Let's Encrypt. Con TLS
+  van también en `websecure`, con `tls: {}` y sin `certResolver`: no piden
+  certificados, y un dominio ajeno que apunte al servidor se sirve con el
+  certificado por defecto de Traefik.
+- **Lo que recibe Skyway**: Traefik hace una petición `GET` nueva a
+  `/api/public/error/<código>`, `/sin-web` o `/parada` (§7.10) con una sola
+  cabecera de la original, `Accept` (`errorRequestHeaders`). Ni el método, ni
+  la ruta, ni el cuerpo, ni las cookies ni la autorización de la petición a la
+  web del cliente llegan al panel. La respuesta no depende de quién pregunta;
+  no lleva HSTS (se ve en el dominio del cliente) y sí su propia política de
+  contenido (`CSP_PAGINA_ERROR`, con la huella de la hoja), `no-store` y
+  `X-Robots-Tag: noindex`.
+- **Versión de Traefik**: `errorRequestHeaders` existe desde Traefik 3.7.0, y
+  una opción que Traefik no conoce le hace descartar **todas** las etiquetas
+  del contenedor que la lleva (la web dejaría de servirse) o toda la
+  configuración del proveedor HTTP. Por eso las páginas solo se activan si
+  Skyway sabe que Traefik es 3.7.0 o posterior (`traefikAlMenos` en `tls.ts`:
+  la etiqueta `org.opencontainers.image.version` del contenedor o la etiqueta
+  de su imagen, leídas en el mismo `docker inspect` que el correo de Let's
+  Encrypt); si no lo sabe, todo queda como antes. Si Docker deja de contestar
+  un momento vale la última versión leída. `SKYWAY_ERROR_PAGES=off` las
+  desactiva (§8).
+- **Al actualizar Skyway**: las etiquetas se ponen al crear el contenedor, así
+  que cada servicio estrena su página de 502 y 504 en su siguiente despliegue;
+  las rutas de último recurso valen desde el primer momento. El nombre del
+  router lleva en su huella el del middleware de errores, y este la de su
+  definición: la copia anterior y la nueva de un relevo nunca definen el mismo
+  router de forma distinta (Traefik lo borraría). La ruta temporal del relevo
+  copia el middleware como los demás (`…@docker`).
+- **Si Skyway no responde**: las webs se siguen sirviendo igual; el error sale
+  con su código y el texto de Traefik.
+- La letra (`paginaerrorletra.ts`) es Figtree recortada a los caracteres de
+  los textos, con licencia SIL OFL 1.1. Una prueba comprueba que todos los
+  textos caben en el recorte: al añadir un texto con un carácter nuevo hay que
+  volver a generarla.
 
 ### Redes de borde: aislamiento entre proyectos (`redesborde.ts`, `aislamientored.ts`)
 
@@ -2106,8 +2187,13 @@ aplica el `EXPOSE` a un servicio con `builder: 'static'`). Al copiar:
 - `cleanUrls` (ausente = activado): `/contacto` sirve `contacto.html`.
 - `spa`: una ruta que no existe sirve la página de inicio (aplicaciones de una
   sola página). Un recurso con huella que falta sigue dando 404.
-- 404 con la `404.html` de la web si la trae; si no, una página propia. Una
-  carpeta sin página de inicio también responde 404.
+- 404 con la `404.html` de la web si la trae; si no, la página de error de
+  Skyway (§2, «Páginas de error de las webs alojadas»). Una carpeta sin página
+  de inicio también responde 404. Con esa misma página salen el 401 de una web
+  con contraseña, el 405 y el 500 de nginx. Las páginas van dentro de la
+  imagen (`/usr/share/skyway/<código>.html`, `PAGINAS_DE_ERROR`): se sirven
+  aunque Skyway no esté, y una web ya publicada las estrena en su siguiente
+  publicación.
 - Lo oculto responde 404 aunque estuviera en la imagen (`.well-known` no).
 - Caché: todo con `Cache-Control: public, max-age=0, must-revalidate` (lo
   publicado se ve al momento; las revalidaciones son 304 con `ETag`), salvo los
@@ -4123,6 +4209,8 @@ distroless), el explorador lo indica y no está disponible.
 | GET | `/projects/:id/github/needs` | +access | dependencias del repo antes de crearlo (`repo`, `branch`, `rootDir?`, `source?`, `name?`): `needs`, `suggestions`, `missing`, `mail`, `manifest`, `envFile` (§5.5) y `plan`, el plan de integraciones sin efectos (§5.7) |
 | POST | `/domains/check` | auth | verifica DNS de un dominio (`{domain, sinCache?}`) → `{check: {domain, status, resolvedIps, resolvedIpv6, expectedIp, zone, name, caa, message, viaCloudflare?, sinCache?}}`. Con `sinCache: true` (botón «Volver a comprobar» del editor) los A y AAAA se preguntan a los servidores DNS del propio dominio —sus NS, del proveedor que sea— en vez de al resolutor del servidor, que guarda la respuesta anterior lo que diga su TTL; un CNAME que sale de la zona se sigue hasta 8 saltos, y si no se puede preguntar a esos servidores (o no dan ningún A: un subdominio delegado) se comprueba como siempre, sin `sinCache` en la respuesta. Lo que dijeron se usa también en las comprobaciones normales de ese dominio durante 30 minutos, para que la repetición automática no vuelva a la IP de la caché. Entre dos comprobaciones sin caché del mismo dominio hay que esperar 60 s: antes, 429 con `Retry-After`, `code: 'espera_sin_cache'` y `retryAfter` (segundos), sin preguntar a nadie; `status`: `ok`, `wrong_ip` (el A no es el del servidor, hay **otro A además del suyo** —el del hosting anterior, que un importador de zona no sustituye— o, sin el proxy de Cloudflare, un **AAAA que no es la IPv6 del servidor**: los visitantes con IPv6 y Let's Encrypt irían allí), `cloudflare_proxy` (resuelve solo a IP del proxy de Cloudflare y no se ha podido ver a dónde lleva), `cloudflare_flexible` (con el proxy apunta aquí, pero Cloudflare entra en el bucle de redirecciones del modo SSL/TLS «Flexible»), `caa` (apunta aquí, pero el CAA más cercano —el del nombre o el de su padre más próximo que tenga— no autoriza a `letsencrypt.org`; solo con HTTPS configurado; `caa = {name, issuers}` y el mensaje da el registro exacto, `0 issue "letsencrypt.org"`; un CAA que no se pudo consultar no lo impide), `no_record` o `unknown`; `message` es siempre una sola frase. `zone`/`name`: la zona del dominio y el nombre del registro según la lista de sufijos públicos (`www.panaderia.com.es` → zona `panaderia.com.es`, nombre `www`; `@` para el propio dominio; `null` si no se sabe); el editor los usa en las instrucciones. Solo para el administrador, un nombre con el proxy se comprueba con la API de Cloudflare (solo lectura, `verificarEnCloudflare`: sigue un CNAME hasta tres saltos y el comodín más cercano) y, si apunta aquí, sale `ok` con `viaCloudflare: true` (o `cloudflare_flexible`, si con HTTPS la portada pedida a través de Cloudflare redirige a sí misma); si apunta a otro sitio, `wrong_ip`. La API manda sobre el proxy mientras el DNS público se pone al día: un nombre que aún resuelve a la IP del servidor pero ya tiene el proxy sale con `viaCloudflare: true`, y uno que aún resuelve a Cloudflare pero ya no lo tiene, `ok` sin él. Para cualquier otro no sale ninguna petición a Cloudflare ni a la web; 30 por minuto y usuario, después 429 (el editor repite sola la comprobación de los dominios pendientes por debajo de ese tope) |
 | GET | `/public/status/:token` | público | página de estado pública (cacheada) |
+| GET | `/public/error/:codigo` | público | página de error de las webs alojadas (§2, «Páginas de error») para un código de 400 a 599, con ese código de estado: HTML, `{error}` en JSON o texto según `Accept`. La pide Traefik cuando un contenedor no contesta; no lee nada más de la petición. Otro valor responde 404 |
+| GET | `/public/error/sin-web`, `/public/error/parada` | público | las de las rutas de último recurso: 404 «Web no encontrada» (el dominio no es de ningún servicio) y 503 «Servicio no disponible» (es de un servicio que no está en marcha) |
 | GET | `/projects/:id/status-page` | +access | config de la página de estado |
 | POST | `/projects/:id/status-page` | admin | activa/desactiva y aviso |
 | POST | `/projects/:id/status-page/rotate` | admin | rota el token del enlace |
@@ -4151,7 +4239,7 @@ traspasan). «manage» = administrador o propietario de la cuenta del proyecto.
 
 | Método | Ruta | Nivel | Descripción |
 | --- | --- | --- | --- |
-| GET | `/traefik/mailway` | público¹ | configuración dinámica **saneada** para el proveedor HTTP de Traefik, más la prepublicación y las redirecciones del cambio de dominio y los routers de `SKYWAY_DOMAIN_EXTRA` (§2; `{}` si no hay nada, también sin Mailway). ¹Responde 404 si la petición trae `X-Forwarded-*`/`X-Real-IP`/`Forwarded` (llegó desde internet a través de Traefik). Siempre 200: si Mailway falla, la última buena (memoria → `settings`), vuelta a sanear. En cada lectura obtiene también, en paralelo y con plazo de 5 s, todos los nombres de marca blanca de la instancia (`GET /api/whitelabel/domains`), que ningún servicio de un cliente puede asignarse; si falla, se conserva la lista anterior |
+| GET | `/traefik/mailway` | público¹ | configuración dinámica **saneada** para el proveedor HTTP de Traefik, más la prepublicación y las redirecciones del cambio de dominio, los routers de `SKYWAY_DOMAIN_EXTRA` y las rutas de último recurso de las páginas de error (§2; `{}` si no hay nada, también sin Mailway). ¹Responde 404 si la petición trae `X-Forwarded-*`/`X-Real-IP`/`Forwarded` (llegó desde internet a través de Traefik). Siempre 200: si Mailway falla, la última buena (memoria → `settings`), vuelta a sanear. En cada lectura obtiene también, en paralelo y con plazo de 5 s, todos los nombres de marca blanca de la instancia (`GET /api/whitelabel/domains`), que ningún servicio de un cliente puede asignarse; si falla, se conserva la lista anterior |
 | GET | `/mailway/status` | auth | `{configured, panelUrl}` (la interfaz decide si muestra «Correo») |
 | GET | `/mailway/config` | admin | `{configured, baseUrl, serviceId, serviceName, internalUrl, hasToken, panelUrl, defaultPlanId, traefik:{routers, dropped, syncedAt, error}, previousHosts:[{host, lastSeen}]}`. Nunca devuelve el token. `previousHosts`: nombres que fueron de la instancia y siguen reservados |
 | DELETE | `/mailway/previous-hosts/:host` | admin + session | libera un nombre anterior de Mailway (un servidor de correo o un webmail que ya no se usan): desde entonces, cualquier servicio puede asignárselo → `{ok, config}`; 404 si no estaba. Audita `mailway_host_released` |
@@ -4543,6 +4631,8 @@ por minuto y clave, con `Retry-After`).
 | `SKYWAY_TRAEFIK_CONTAINER` | `skyway-traefik` | contenedor de Traefik: de él se lee el correo de Let's Encrypt (`tls.ts`) y sus IP de confianza (`proxyconfianza.ts`), y es el que Skyway conecta a las redes de borde (`redesborde.ts`) |
 | `SKYWAY_EDGE_SUBNET_BITS` | `25` | tamaño de la subred de cada red de borde de proyecto, de 22 a 28 (§2). Solo cuenta al crear una red |
 | `SKYWAY_RELEVO_TRAEFIK_MS` | `4500` | lo que Skyway espera a Traefik en el relevo de un servicio con dominio (§2): desde que para una copia hasta retirar la ruta temporal y, si no hay ruta temporal, entre que la copia nueva atiende y la parada de la anterior; `0` quita la espera y la ruta temporal, tope de 60000 |
+| `SKYWAY_ERROR_PAGES` | — | `off` (o `false`, `0`) desactiva las páginas de error de las webs alojadas (§2): las rutas de último recurso, al momento; el middleware de cada servicio, en su siguiente despliegue. Sin definir, se activan solas con Traefik 3.7.0 o posterior. El `docker-compose.yml` la lee del `.env` |
+| `SKYWAY_ERROR_PAGES_URL` | `http://skyway:<PORT>` | dirección por la que Traefik llega a Skyway para pedir esas páginas (`http://host[:puerto]`, sin ruta). Solo hace falta si el contenedor del panel no se llama `skyway` en la red de Traefik; otro formato se ignora |
 | `SKYWAY_AI_PRICES_SYNC` | — | `off` impide que Skyway salga a internet por las tarifas de IA (§7.2.3): sin pases automáticos, y las acciones explícitas usan el catálogo interno y el tipo de cambio guardado. Para instalaciones sin salida a internet y para las pruebas |
 | `STATIC_SERVER_IMAGE` | `nginx:stable-alpine` | imagen del servidor web de las webs estáticas (§5.8). Tiene que ser una imagen oficial de nginx (o derivada) que procese `/etc/nginx/templates`; fijar una versión exacta hace que todas las webs partan de la misma |
 

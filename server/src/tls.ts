@@ -46,6 +46,31 @@ export interface TraefikAcmeState {
 
 let state: TraefikAcmeState = { status: 'unknown', email: null, checkedAt: null };
 let inflight: Promise<TraefikAcmeState> | null = null;
+/** Versión de Traefik (`[3, 7, 22]`), leída en la misma inspección; null si no se ha podido saber. */
+let version: VersionDeTraefik | null = null;
+
+export type VersionDeTraefik = readonly [number, number, number];
+
+/**
+ * La versión de Traefik a partir de su contenedor: la etiqueta
+ * `org.opencontainers.image.version` de la imagen oficial (`v3.7.22`) o, si no
+ * la trae, la etiqueta de la imagen (`traefik:v3.7.22`; una flotante como
+ * `v3.7` cuenta como `3.7.0`, la más antigua que puede ser). null si no se
+ * reconoce (`latest`, una imagen propia sin versión): quien pregunta decide
+ * entonces lo más prudente.
+ */
+export function versionDeTraefik(labels: Record<string, string> | null | undefined, image: string | null | undefined): VersionDeTraefik | null {
+  const leer = (texto: string | undefined): VersionDeTraefik | null => {
+    const m = /^v?(\d{1,4})\.(\d{1,4})(?:\.(\d{1,4}))?(?:[-+].*)?$/.exec((texto ?? '').trim());
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3] ?? 0)] : null;
+  };
+  const deEtiqueta = leer(labels?.['org.opencontainers.image.version']);
+  if (deEtiqueta) return deEtiqueta;
+  // `registro:5000/traefik:v3.7.22@sha256:…`: la etiqueta va tras el último «:» del nombre.
+  const nombre = (image ?? '').split('@')[0];
+  const corte = nombre.lastIndexOf(':');
+  return corte > nombre.lastIndexOf('/') ? leer(nombre.slice(corte + 1)) : null;
+}
 
 /**
  * Dominios de correo que Let's Encrypt no acepta como contacto: los de ejemplo
@@ -93,13 +118,19 @@ export function refreshTraefikAcme(opts: { force?: boolean } = {}): Promise<Trae
       const info = await dockerQuery.getContainer(TRAEFIK_CONTAINER).inspect();
       const args = [...((info.Config?.Cmd as string[] | null) ?? []), ...((info.Args as string[] | null) ?? [])];
       const email = acmeEmailFromTraefik(args, (info.Config?.Env as string[] | null) ?? []);
+      version = versionDeTraefik(info.Config?.Labels as Record<string, string> | null, info.Config?.Image as string | null);
       next =
         email === undefined
           ? { status: 'unknown', email: null, checkedAt: Date.now() }
           : { status: classifyAcmeEmail(email), email: email.trim() || null, checkedAt: Date.now() };
-    } catch {
+    } catch (err) {
       // Sin Docker o sin ese contenedor: no se sabe, y se confía en el ajuste.
       next = { status: 'unknown', email: null, checkedAt: Date.now() };
+      // La versión solo se olvida si Docker dice que el contenedor no existe
+      // (Traefik no es el de Skyway). Si Docker no contesta un momento, vale la
+      // última que se leyó: lo que depende de ella no debe encenderse y
+      // apagarse con cada tropiezo.
+      if ((err as { statusCode?: number } | null)?.statusCode === 404) version = null;
     }
     state = next;
     return next;
@@ -138,4 +169,25 @@ export function tlsEnabled(): boolean {
 /** Solo para las pruebas: fija el estado sin preguntar a Docker. */
 export function setTraefikAcmeStateForTests(next: TraefikAcmeState | null): void {
   state = next ?? { status: 'unknown', email: null, checkedAt: null };
+}
+
+/**
+ * ¿Es Traefik al menos de esa versión? false también si no se sabe cuál es:
+ * lo que depende de una versión (las páginas de error, `paginaerrortraefik.ts`)
+ * no se activa a ciegas, porque una opción que Traefik no conoce le hace
+ * descartar todas las etiquetas del contenedor que la lleva.
+ */
+export function traefikAlMenos(minima: VersionDeTraefik): boolean {
+  // Como el correo: la lee de nuevo en segundo plano si ha caducado.
+  traefikAcmeState();
+  if (!version) return false;
+  for (let i = 0; i < 3; i++) {
+    if (version[i] !== minima[i]) return version[i] > minima[i];
+  }
+  return true;
+}
+
+/** Solo para las pruebas: fija la versión de Traefik sin preguntar a Docker. */
+export function setTraefikVersionForTests(next: VersionDeTraefik | null): void {
+  version = next;
 }

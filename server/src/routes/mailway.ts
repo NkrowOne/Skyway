@@ -21,6 +21,7 @@ import {
   getService,
   getSetting,
   insertMailwayLink,
+  listAssignedDomains,
   listDomainMigrations,
   listMailwayLinks,
   listMailwayLinksByClient,
@@ -134,6 +135,7 @@ import {
   reserveWhitelabelHost,
   stableStringify,
 } from '../mailwaytraefik';
+import { configuracionDeErrores } from '../paginaerrortraefik';
 import { panelExtraTraefikConfig } from '../paneldomain';
 import { configuracionTraefikSkyway, mezclarConfiguracion } from '../redirecciones';
 import { anotarLecturaDeTraefik, configuracionDeRelevos } from '../relevotraefik';
@@ -163,6 +165,7 @@ import { forgetProjectRenewals, renewalsOfProject, renovarCorreoDelProyecto } fr
 import { markManualAction } from '../monitor';
 import { isWorkspaceActive, moduleAllowedForProject, workspaceOfProject } from '../quota';
 import { rateLimit } from '../ratelimit';
+import { tlsEnabled } from '../tls';
 import { MailwayLinkRow, ProjectRow, ServiceRow, UserRow, WorkspaceRow } from '../types';
 import { withTimeout } from '../util';
 import { domainSchema } from './services';
@@ -1329,7 +1332,16 @@ export async function mailwayRoutes(app: FastifyInstance): Promise<void> {
     // generación que se anota es la de lo que Traefik se lleva, y con ella un
     // despliegue sabe que ya puede parar la copia anterior.
     const relevos = configuracionDeRelevos();
-    const mezclada = mezclarConfiguracion(deMailway, configuracionTraefikSkyway(), panelExtraTraefikConfig(), relevos.config);
+    // Y las rutas de último recurso: la página de error de los dominios que
+    // ahora no sirve nadie (paginaerrortraefik.ts).
+    const errores = configuracionDeErrores({ hosts: listAssignedDomains(), tls: tlsEnabled() });
+    const mezclada = mezclarConfiguracion(
+      deMailway,
+      configuracionTraefikSkyway(),
+      panelExtraTraefikConfig(),
+      relevos.config,
+      errores,
+    );
     const cuerpo = stableStringify(mezclada);
     // Solo cuenta como lectura de Traefik la que llega desde una de sus
     // direcciones, mientras alguna lo haga (ver `anotarLecturaDeTraefik`). Una

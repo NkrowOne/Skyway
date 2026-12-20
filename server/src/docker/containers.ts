@@ -6,6 +6,7 @@ import { docker, dockerQuery } from './client';
 import { baselineFrom, CpuBaseline, cpuPercentFromBaseline, cpuPercentFromDocker, DockerStatsSample } from './cpu';
 import { countStrictlyBefore } from './logcursor';
 import { EDGE_NETWORK, ensureNetwork, projectNetworkName } from './networks';
+import { erroresDeServicio } from '../paginaerrortraefik';
 import { RedCompartida, redesCompartidas } from '../shares';
 import { tlsEnabled } from '../tls';
 import { ContainerState, ProjectRow, ServiceRow, ServiceRuntime, ServiceStats } from '../types';
@@ -612,11 +613,24 @@ export function traefikServiceName(project: ProjectRow, service: ServiceRow): st
  * hosts distintos, routers distintos que conviven. Por eso la regla se escribe
  * también con los hosts ordenados: el mismo conjunto en otro orden no puede
  * dar dos definiciones distintas del mismo router.
+ *
+ * Por lo mismo, en la huella entra el middleware de las páginas de error
+ * (`erroresDeServicio`), que el router que sirve nombra en sus etiquetas: un
+ * contenedor anterior a esas páginas (o con otra definición de ellas) y el
+ * nuevo publican los mismos hosts con routers de distinto nombre, que conviven
+ * hacia el mismo servicio. Con las páginas desactivadas, la huella es solo la
+ * de los hosts, como antes.
  */
 export function traefikRouter(project: ProjectRow, service: ServiceRow, domains: string[]): { router: string; hosts: string[] } {
   const hosts = [...new Set(domains.map((d) => d.trim().toLowerCase()).filter(Boolean))].sort();
-  const huella = crypto.createHash('sha256').update(hosts.join(',')).digest('hex').slice(0, 8);
-  return { router: `${traefikServiceName(project, service)}-${huella}`, hosts };
+  const base = traefikServiceName(project, service);
+  const errores = erroresDeServicio(base);
+  const huella = crypto
+    .createHash('sha256')
+    .update(hosts.join(',') + (errores ? `|${errores.middleware}` : ''))
+    .digest('hex')
+    .slice(0, 8);
+  return { router: `${base}-${huella}`, hosts };
 }
 
 export function traefikLabels(
@@ -674,7 +688,14 @@ export function traefikLabels(
   // reintenta si el servidor no llegó a contestar.
   labels[`traefik.http.middlewares.${base}-retry.retry.attempts`] = '3';
   labels[`traefik.http.middlewares.${base}-retry.retry.initialinterval`] = '100ms';
-  labels[`traefik.http.routers.${router}${tls ? '-secure' : ''}.middlewares`] = `${base}-retry`;
+  // Página de error cuando el contenedor no responde (502 y 504), en lugar del
+  // «Bad Gateway» de Traefik (ver `paginaerrortraefik.ts`). Va antes que el
+  // «retry», por fuera: solo ve el fallo que queda después de los reintentos.
+  const errores = erroresDeServicio(base);
+  if (errores) Object.assign(labels, errores.etiquetas);
+  labels[`traefik.http.routers.${router}${tls ? '-secure' : ''}.middlewares`] = [errores?.middleware, `${base}-retry`]
+    .filter(Boolean)
+    .join(',');
   labels[`traefik.http.services.${base}.loadbalancer.server.port`] = String(port);
   return labels;
 }
