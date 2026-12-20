@@ -55,7 +55,7 @@ cp .env.example .env      # SKYWAY_DOMAIN (dominio del panel) y LETSENCRYPT_EMAI
 docker compose up -d --build
 ```
 
-`LETSENCRYPT_EMAIL` es el correo de contacto con el que Traefik se registra en Let's Encrypt. Puede quedar vacío (la cuenta se registra sin contacto y los certificados se emiten igual), pero **no puede ser de ejemplo** (`example.com`, `.test`, `.local`…): Let's Encrypt rechaza la cuenta y no se emite ningún certificado. Skyway lo comprueba: en ese caso, Ajustes → Dominios y TLS lo avisa y los dominios se sirven por HTTP en vez de redirigir a un HTTPS sin certificado válido. Si lo cambias después, `docker compose up -d traefik`.
+`LETSENCRYPT_EMAIL` es el correo de contacto con el que Traefik se registra en Let's Encrypt. Vacío o sin definir, se usa `secure@nubimio.com` (el valor por defecto de `docker-compose.yml`). **No puede ser de ejemplo** (`example.com`, `.test`, `.local`…): Let's Encrypt rechaza la cuenta y no se emite ningún certificado. Skyway lo comprueba: en ese caso, Ajustes → Dominios y TLS lo avisa y los dominios se sirven por HTTP en vez de redirigir a un HTTPS sin certificado válido. Si lo cambias después, `docker compose up -d traefik`. Traefik conserva en `acme.json` la cuenta que ya tenga registrada: el correo nuevo solo se aplica si no había cuenta o si se registró sin correo.
 
 Después, crea la cuenta de administrador:
 
