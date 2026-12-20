@@ -1067,6 +1067,8 @@ export async function getStats(name: string, signal?: AbortSignal): Promise<Serv
       memLimit: s.memory_stats?.limit || 0,
       netRx,
       netTx,
+      cpuTotalNs: s.cpu_stats?.cpu_usage?.total_usage ?? 0,
+      containerId: s.id ?? '',
     };
   } catch {
     return null;

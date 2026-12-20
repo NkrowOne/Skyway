@@ -112,7 +112,7 @@ beforeAll(async () => {
   // Dominio raíz con el que la plataforma genera los subdominios de los servicios.
   setSetting('rootDomain', 'apps.nube.com');
 
-  wsA = createWorkspaceRow('Cliente Correo', { modules_override: JSON.stringify(['mail', 'domains']) });
+  wsA = createWorkspaceRow('Cliente Correo', { cpu_cores: 64, memory_mb: 131072, modules_override: JSON.stringify(['mail', 'domains']) });
   projA = createProject('Tienda', 'tienda', null, wsA.id);
   ownerA = bearerFor(createUser('owner@example.com', hashPassword('contraseña1'), 'owner', wsA.id));
   const member = createUser('member@example.com', hashPassword('contraseña1'), 'member', wsA.id);
@@ -135,7 +135,7 @@ beforeAll(async () => {
     ]),
   );
 
-  const wsB = createWorkspaceRow('Otro inquilino', { modules_override: JSON.stringify(['mail', 'domains']) });
+  const wsB = createWorkspaceRow('Otro inquilino', { cpu_cores: 64, memory_mb: 131072, modules_override: JSON.stringify(['mail', 'domains']) });
   projB = createProject('Otro', 'otro', null, wsB.id);
   ownerB = bearerFor(createUser('ownerb@example.com', hashPassword('contraseña1'), 'owner', wsB.id));
   // Un servicio de otro proyecto que ya sirve el nombre del webmail de un dominio de A.
@@ -199,7 +199,7 @@ describe('dominios sugeridos', () => {
       expect(r.json.suggestedDomains).toEqual(['tienda.es', 'empresa.com', 'tienda.co.uk']);
     }
     // Sin el módulo o sin Mailway no se calcula nada.
-    const sinCorreo = createProject('Sin correo', 'sin-correo', null, createWorkspaceRow('Sin módulo', { modules_override: JSON.stringify(['domains']) }).id);
+    const sinCorreo = createProject('Sin correo', 'sin-correo', null, createWorkspaceRow('Sin módulo', { cpu_cores: 64, memory_mb: 131072, modules_override: JSON.stringify(['domains']) }).id);
     const owner = bearerFor(createUser('owner3@example.com', hashPassword('contraseña1'), 'owner', sinCorreo.workspace_id));
     const r = await call('GET', `/api/projects/${sinCorreo.id}/mail`, owner);
     expect(r.json.moduleEnabled).toBe(false);

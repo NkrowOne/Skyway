@@ -68,6 +68,8 @@ import { pendientesRoutes } from './routes/pendientes';
 // Panel de Nubimio: claves de gestión (skg_) y las rutas propias de ese panel.
 import { gestionRoutes } from './routes/gestion';
 import { superaTopeElementos } from './topecuerpo';
+// Registra las guardas del tope de la cuenta en `db.ts` (alta y edición de servicios).
+import './tope';
 import { revisarProxyNoReconocido } from './proxyconfianza';
 import { fireAlert } from './alerts';
 

@@ -181,7 +181,7 @@ beforeAll(async () => {
   setSetting('serverIp', IP);
 
   projAdmin = createProject('Operador', 'operador', null, null);
-  const wsA = createWorkspaceRow('Cliente', { modules_override: JSON.stringify(['mail', 'domains', 'databases']), max_services: 50 });
+  const wsA = createWorkspaceRow('Cliente', { cpu_cores: 64, memory_mb: 131072, modules_override: JSON.stringify(['mail', 'domains', 'databases']), max_services: 50 });
   projA = createProject('Tienda', 'tienda', null, wsA.id);
   ownerA = bearerFor(createUser('owner@example.com', hashPassword('contraseña1'), 'owner', wsA.id));
   const member = createUser('member@example.com', hashPassword('contraseña1'), 'member', wsA.id);
@@ -1111,7 +1111,7 @@ describe('los registros que crea el DNS automático quedan reservados hasta que 
   let ownerB: Record<string, string> = {};
 
   beforeAll(() => {
-    const wsB = createWorkspaceRow('Otro cliente', { modules_override: JSON.stringify(['domains', 'databases']), max_services: 50 });
+    const wsB = createWorkspaceRow('Otro cliente', { cpu_cores: 64, memory_mb: 131072, modules_override: JSON.stringify(['domains', 'databases']), max_services: 50 });
     projB = createProject('Otra tienda', 'otra-tienda', null, wsB.id);
     ownerB = bearerFor(createUser('owner-b@example.com', hashPassword('contraseña1'), 'owner', wsB.id));
   });

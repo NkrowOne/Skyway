@@ -114,7 +114,7 @@ beforeAll(async () => {
   adminCookie = String(setup.headers['set-cookie']).split(';')[0];
   setSetting('githubToken', TOKEN_GLOBAL);
 
-  const ws = createWorkspaceRow('Cliente', { max_services: 100, max_projects: 10, notes: 'Paga tarde; no renovar descuento' });
+  const ws = createWorkspaceRow('Cliente', { cpu_cores: 64, memory_mb: 131072, max_services: 100, max_projects: 10, notes: 'Paga tarde; no renovar descuento' });
   wsId = ws.id;
   updateWorkspace(ws.id, { dunning_exempt: 1 });
   proj = createProject('Web del cliente', 'web-cliente', null, ws.id);
@@ -372,7 +372,7 @@ describe('comparticiones de red al mover un proyecto de cuenta', () => {
     setServiceShares(deB.id, [a.id]);
     setServiceShares(deC.id, [b.id]);
 
-    const otra = createWorkspaceRow('Otra cuenta', { max_projects: 10 });
+    const otra = createWorkspaceRow('Otra cuenta', { cpu_cores: 64, memory_mb: 131072, max_projects: 10 });
     const r = await call('PATCH', `/api/projects/${a.id}`, admin(), { workspaceId: otra.id });
     expect(r.status, r.raw).toBe(200);
     expect(listServiceShares(deA.id)).toEqual([]);

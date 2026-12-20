@@ -189,7 +189,7 @@ beforeAll(async () => {
   setSetting(MAILWAY_SETTING.baseUrl, MW_BASE);
   setSetting(MAILWAY_SETTING.token, MW_TOKEN);
   resetMailwayCaches();
-  const ws = createWorkspaceRow('Cliente', { modules_override: JSON.stringify(['mail', 'domains']) });
+  const ws = createWorkspaceRow('Cliente', { cpu_cores: 64, memory_mb: 131072, modules_override: JSON.stringify(['mail', 'domains']) });
   workspaceId = ws.id;
   ownerHeaders = bearerFor(createUser('owner@example.com', hashPassword('contraseña1'), 'owner', ws.id));
   // El miembro opera los proyectos que se le asignen, pero no gestiona su estructura.
@@ -1258,7 +1258,7 @@ describe('arranque y módulo del correo', () => {
   });
 
   it('con el módulo «Correo» desactivado, el plan lo dice en vez de «no está en Mailway»', async () => {
-    const ws = createWorkspaceRow('Sin correo', { modules_override: JSON.stringify(['domains']) });
+    const ws = createWorkspaceRow('Sin correo', { cpu_cores: 64, memory_mb: 131072, modules_override: JSON.stringify(['domains']) });
     const owner = bearerFor(createUser('owner-sin-correo@example.com', hashPassword('contraseña1'), 'owner', ws.id));
     const proj = createProject('Sin correo', 'sin-correo', null, ws.id);
     createService(proj.id, 'Web', 'web', 'git', gitCfg(['www.sincorreo.es']));

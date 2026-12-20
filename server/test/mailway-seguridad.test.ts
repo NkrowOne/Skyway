@@ -105,7 +105,7 @@ beforeAll(async () => {
   // Aprende los hosts de la instancia (panel, webmail, servidor de correo).
   expect((await call('POST', '/api/mailway/test', admin(), {})).status).toBe(200);
 
-  wsA = createWorkspaceRow('Cliente Correo', { modules_override: JSON.stringify(['mail', 'domains']) });
+  wsA = createWorkspaceRow('Cliente Correo', { cpu_cores: 64, memory_mb: 131072, modules_override: JSON.stringify(['mail', 'domains']) });
   projA = createProject('Tienda', 'tienda', null, wsA.id);
   svcA = createService(projA.id, 'API', 'api', 'git', gitCfg([], 3000));
   ownerA = bearerFor(createUser('owner@example.com', hashPassword('contraseña1'), 'owner', wsA.id));
@@ -114,7 +114,7 @@ beforeAll(async () => {
   setUserProjects(member.id, [projA.id]);
   memberA = bearerFor(member);
 
-  const wsB = createWorkspaceRow('Inquilino', { modules_override: JSON.stringify(['mail', 'domains']) });
+  const wsB = createWorkspaceRow('Inquilino', { cpu_cores: 64, memory_mb: 131072, modules_override: JSON.stringify(['mail', 'domains']) });
   projB = createProject('Atacante', 'atacante', null, wsB.id);
   svcB = createService(projB.id, 'Web', 'web', 'git', gitCfg([], 3000));
   ownerB = bearerFor(createUser('ownerb@example.com', hashPassword('contraseña1'), 'owner', wsB.id));

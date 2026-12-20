@@ -12,6 +12,7 @@ import { auditSystem } from './audit';
 import { brandName, portalPublicUrl, sendBrandMail, supportEmail } from './brandmail';
 import { normalizeCountry } from './countries';
 import { createUser, createWorkspaceRow, getPlan, getUser, getUserByEmail, getWorkspace, listWorkspaceUsers, updateWorkspace } from './db';
+import { suscribirExcesoDelPlan } from './tope';
 import { UserRow, WorkspaceRow } from './types';
 import { hashPassword, randomToken } from './util';
 import { normalizeTags } from './workspacetags';
@@ -139,6 +140,8 @@ export function ensureClientAccount(input: EnsureClientAccountInput): EnsureClie
     billing_day: billingDay,
     notes: limpio(input.notes, 2000) || null,
   });
+  // Un plan `ampliable` trae los productos que cobran su exceso.
+  suscribirExcesoDelPlan(ws, plan && !plan.archived ? plan : undefined);
   const fields: Record<string, unknown> = {};
   const taxId = limpio(input.taxId, 60);
   const address = limpio(input.address, 400);

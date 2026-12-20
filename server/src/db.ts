@@ -774,6 +774,42 @@ export function initDb(): void {
   // ciclo de `billing_day`, que refacturaba el tramo solapado al cambiar el día y
   // perdía el ciclo entero si el servidor estaba caído justo el día de cierre.
   ensureColumn('workspaces', 'last_billed_period_end', 'INTEGER');
+
+  // --- Medida real del consumo (núcleo·h y GB·h) ---
+  // Nanosegundos de CPU y bytes·segundo de RAM del cubo. NULL = cubo anterior a
+  // estas columnas: se sigue leyendo con la fórmula antigua (media × 1 h) y no
+  // se reescribe (ver `CPU_PCT_HORAS_SQL`).
+  ensureColumn('service_metrics_hourly', 'cpu_ns', 'REAL');
+  ensureColumn('service_metrics_hourly', 'mem_byte_s', 'REAL');
+
+  // --- Modo de consumo de la cuenta (cuota como tope real) ---
+  // Plan: `cerrado` (por defecto) o `ampliable`, con techo por dimensión y los
+  // productos del catálogo que cobran el exceso. Cuenta: NULL = hereda el del
+  // plan; `sin_tope` es el comportamiento anterior a este modo.
+  ensureColumn('plans', 'consumption_mode', "TEXT NOT NULL DEFAULT 'cerrado'");
+  ensureColumn('plans', 'cpu_ceiling', 'REAL');
+  ensureColumn('plans', 'memory_ceiling_mb', 'INTEGER');
+  ensureColumn('plans', 'overage_products', "TEXT NOT NULL DEFAULT '[]'");
+  // Las cuentas que ya existían quedan en «sin tope» de forma explícita: al
+  // desplegar esta versión no se frena a nadie. Solo ocurre la vez que se crea
+  // la columna; las cuentas nuevas nacen con NULL y heredan del plan.
+  if (ensureColumn('workspaces', 'consumption_mode', 'TEXT')) {
+    db.exec("UPDATE workspaces SET consumption_mode = 'sin_tope'");
+  }
+  ensureColumn('workspaces', 'cpu_ceiling', 'REAL');
+  ensureColumn('workspaces', 'memory_ceiling_mb', 'INTEGER');
+  // Cuota vigente de la cuenta en cada hora (la escribe el monitor): con ella
+  // se calcula el exceso de esa hora aunque la cuota cambie a mitad de ciclo.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS workspace_quota_hourly (
+      workspace_id TEXT NOT NULL,
+      hour INTEGER NOT NULL,
+      mode TEXT NOT NULL,
+      cpu_cores REAL NOT NULL,
+      memory_mb REAL NOT NULL,
+      PRIMARY KEY (workspace_id, hour)
+    );
+  `);
   // Momento del último cambio de estado de una suscripción: sin él, prorratear una
   // baja es imposible (`setWorkspaceSubscriptionsStatus` no escribe `cancelled_at`).
   ensureColumn('workspace_subscriptions', 'status_changed_at', 'INTEGER');
@@ -1240,7 +1276,8 @@ function backfillUsageAttribution(): void {
 function seedDefaultPlans(): void {
   const count = (stmt('SELECT COUNT(*) AS c FROM plans').get() as any).c as number;
   if (count > 0) return;
-  const base: Omit<PlanRow, 'id' | 'created_at'>[] = [
+  // El modo de consumo lo pone el valor por defecto de la columna (`cerrado`).
+  const base: Omit<PlanRow, 'id' | 'created_at' | 'consumption_mode' | 'cpu_ceiling' | 'memory_ceiling_mb' | 'overage_products'>[] = [
     {
       name: 'Arranque', slug: 'arranque', price_cents: 0, currency: 'EUR', interval: 'monthly',
       cpu_cores: 1, memory_mb: 1024, disk_mb: 10240, max_projects: 2, max_services: 6, max_members: 2,
@@ -1303,11 +1340,12 @@ function migrateClientsToWorkspaces(): void {
   tx();
 }
 
-function ensureColumn(table: string, column: string, ddl: string): void {
+/** Añade la columna si falta. Devuelve true solo la vez que la crea. */
+function ensureColumn(table: string, column: string, ddl: string): boolean {
   const cols = db.pragma(`table_info(${table})`) as { name: string }[];
-  if (!cols.some((c) => c.name === column)) {
-    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
-  }
+  if (cols.some((c) => c.name === column)) return false;
+  db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
+  return true;
 }
 
 /**
@@ -1758,14 +1796,22 @@ export function pruneUptime(keepDays = 92): void {
  */
 export function recordServiceMetrics(serviceId: string, s: ServiceMetricSample, workspaceId: string | null = null): void {
   const hour = Math.floor(now() / 3_600_000);
+  const cpuNs = s.cpuNsDelta ?? 0;
+  const memByteS = s.memByteSeconds ?? 0;
   // `workspace_id` solo se fija al CREAR el cubo: el titular de una hora ya
   // empezada no cambia a media hora. Una reasignación de proyecto surte efecto
   // desde el cubo siguiente (granularidad de una hora, la del propio medidor).
+  //
+  // `cpu_ns` y `mem_byte_s` son el consumo real del cubo (ver `monitor.ts`). Un
+  // cubo que ya tenía muestras sin ellas (empezó con la versión anterior) se
+  // queda en NULL: mezclar media hora de cada medida lo dejaría corto.
   stmt(
     `INSERT INTO service_metrics_hourly
-       (service_id, hour, workspace_id, samples, cpu_sum, cpu_max, mem_sum, mem_max, mem_limit_last, net_rx, net_tx)
-     VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)
+       (service_id, hour, workspace_id, samples, cpu_sum, cpu_max, mem_sum, mem_max, mem_limit_last, net_rx, net_tx, cpu_ns, mem_byte_s)
+     VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(service_id, hour) DO UPDATE SET
+       cpu_ns = CASE WHEN cpu_ns IS NULL AND samples > 0 THEN NULL ELSE COALESCE(cpu_ns, 0) + excluded.cpu_ns END,
+       mem_byte_s = CASE WHEN mem_byte_s IS NULL AND samples > 0 THEN NULL ELSE COALESCE(mem_byte_s, 0) + excluded.mem_byte_s END,
        samples = samples + 1,
        cpu_sum = cpu_sum + excluded.cpu_sum,
        cpu_max = MAX(cpu_max, excluded.cpu_max),
@@ -1775,14 +1821,16 @@ export function recordServiceMetrics(serviceId: string, s: ServiceMetricSample, 
        net_rx = net_rx + excluded.net_rx,
        net_tx = net_tx + excluded.net_tx,
        workspace_id = COALESCE(workspace_id, excluded.workspace_id)`,
-  ).run(serviceId, hour, workspaceId, s.cpuPercent, s.cpuPercent, s.memUsage, s.memUsage, s.memLimit, s.netRxDelta, s.netTxDelta);
+  ).run(serviceId, hour, workspaceId, s.cpuPercent, s.cpuPercent, s.memUsage, s.memUsage, s.memLimit, s.netRxDelta, s.netTxDelta, cpuNs, memByteS);
 }
 
 /** Registra la foto de disco de un servicio en el cubo horario actual (sobrescribe). */
 export function recordServiceDisk(serviceId: string, totalBytes: number, workspaceId: string | null = null): void {
   const hour = Math.floor(now() / 3_600_000);
   stmt(
-    `INSERT INTO service_metrics_hourly (service_id, hour, workspace_id, disk_last) VALUES (?, ?, ?, ?)
+    // Nace con la medida real a cero: si no, el cubo que abre la foto de disco
+    // se quedaría para siempre con la fórmula antigua.
+    `INSERT INTO service_metrics_hourly (service_id, hour, workspace_id, disk_last, cpu_ns, mem_byte_s) VALUES (?, ?, ?, ?, 0, 0)
      ON CONFLICT(service_id, hour) DO UPDATE SET
        disk_last = excluded.disk_last,
        workspace_id = COALESCE(workspace_id, excluded.workspace_id)`,
@@ -1839,6 +1887,7 @@ export function pruneMetrics(keepDays = 90): void {
   const cutoff = Math.floor(now() / 3_600_000) - keepDays * 24;
   stmt('DELETE FROM service_metrics_hourly WHERE hour < ?').run(cutoff);
   stmt('DELETE FROM host_metrics_hourly WHERE hour < ?').run(cutoff);
+  stmt('DELETE FROM workspace_quota_hourly WHERE hour < ?').run(cutoff);
   stmt('DELETE FROM usage_meter_hourly WHERE hour < ?').run(cutoff);
   stmt('DELETE FROM usage_events WHERE ts < ?').run(cutoff * 3_600_000);
   stmt('DELETE FROM ai_usage_events WHERE ts < ?').run(cutoff * 3_600_000);
@@ -1859,6 +1908,21 @@ function pruneResolvedAlerts(): void {
 }
 
 // ---------- services ----------
+/**
+ * Guardas del tope de la cuenta (`tope.ts`). Se llaman aquí, en el único sitio
+ * por el que pasa todo alta y toda edición de un servicio, para que ningún
+ * camino (panel, plantillas, importación, API) se las salte. Pueden completar
+ * la configuración (límites por defecto) o lanzar un error 409.
+ */
+export interface GuardaServicios {
+  alCrear(projectId: string, type: ServiceType, cfg: ServiceConfig): void;
+  alActualizar(serviceId: string, cfg: ServiceConfig): void;
+}
+let guardaServicios: GuardaServicios | null = null;
+export function setGuardaServicios(g: GuardaServicios | null): void {
+  guardaServicios = g;
+}
+
 export function createService(
   projectId: string,
   name: string,
@@ -1866,6 +1930,7 @@ export function createService(
   type: ServiceType,
   cfg: ServiceConfig,
 ): ServiceRow {
+  guardaServicios?.alCrear(projectId, type, cfg);
   const row = { id: id('svc'), project_id: projectId, name, slug, type, config: cfg, created_at: now() };
   stmt(
     'INSERT INTO services (id, project_id, name, slug, type, config, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
@@ -1920,6 +1985,7 @@ export function setServiceStopped(serviceId: string, stopped: boolean): void {
 }
 
 export function updateService(serviceId: string, name: string, cfg: ServiceConfig): void {
+  guardaServicios?.alActualizar(serviceId, cfg);
   stmt('UPDATE services SET name = ?, config = ? WHERE id = ?').run(name, JSON.stringify(cfg), serviceId);
 }
 
@@ -3832,16 +3898,20 @@ export function planSlugExists(slug: string): boolean {
   return !!stmt('SELECT 1 FROM plans WHERE slug = ?').get(slug);
 }
 
-type PlanInput = Omit<PlanRow, 'id' | 'slug' | 'created_at'>;
+type PlanInput = Omit<PlanRow, 'id' | 'slug' | 'created_at' | 'consumption_mode' | 'cpu_ceiling' | 'memory_ceiling_mb' | 'overage_products'> &
+  Partial<Pick<PlanRow, 'consumption_mode' | 'cpu_ceiling' | 'memory_ceiling_mb' | 'overage_products'>>;
 
 export function createPlan(name: string, fields: Omit<PlanInput, 'name'>): PlanRow {
   let slug = slugify(name);
   let i = 2;
   while (planSlugExists(slug)) slug = `${slugify(name)}-${i++}`;
-  const row: PlanRow = { ...fields, name, id: id('pln'), slug, created_at: now() };
+  const row: PlanRow = {
+    consumption_mode: 'cerrado', cpu_ceiling: null, memory_ceiling_mb: null, overage_products: '[]',
+    ...fields, name, id: id('pln'), slug, created_at: now(),
+  };
   stmt(
-    `INSERT INTO plans (id, name, slug, price_cents, currency, interval, cpu_cores, memory_mb, disk_mb, max_projects, max_services, max_members, modules, is_default, archived, discount_pct, created_at)
-     VALUES (@id, @name, @slug, @price_cents, @currency, @interval, @cpu_cores, @memory_mb, @disk_mb, @max_projects, @max_services, @max_members, @modules, @is_default, @archived, @discount_pct, @created_at)`,
+    `INSERT INTO plans (id, name, slug, price_cents, currency, interval, cpu_cores, memory_mb, disk_mb, max_projects, max_services, max_members, modules, is_default, archived, discount_pct, consumption_mode, cpu_ceiling, memory_ceiling_mb, overage_products, created_at)
+     VALUES (@id, @name, @slug, @price_cents, @currency, @interval, @cpu_cores, @memory_mb, @disk_mb, @max_projects, @max_services, @max_members, @modules, @is_default, @archived, @discount_pct, @consumption_mode, @cpu_ceiling, @memory_ceiling_mb, @overage_products, @created_at)`,
   ).run(row);
   if (row.is_default) clearOtherDefaultPlans(row.id);
   return row;
@@ -3850,6 +3920,7 @@ export function createPlan(name: string, fields: Omit<PlanInput, 'name'>): PlanR
 const PLAN_COLUMNS = new Set([
   'name', 'price_cents', 'currency', 'interval', 'cpu_cores', 'memory_mb', 'disk_mb',
   'max_projects', 'max_services', 'max_members', 'modules', 'is_default', 'archived', 'discount_pct',
+  'consumption_mode', 'cpu_ceiling', 'memory_ceiling_mb', 'overage_products',
 ]);
 
 export function updatePlan(planId: string, fields: Record<string, unknown>): void {
@@ -3927,6 +3998,10 @@ export function createWorkspaceRow(name: string, init: WorkspaceInit = {}): Work
     dunning_exempt: 0,
     ai_suspended: 0,
     notes: init.notes ?? null,
+    // Sin modo propio: la cuenta nueva hereda el modo de consumo de su plan.
+    consumption_mode: null,
+    cpu_ceiling: null,
+    memory_ceiling_mb: null,
     created_at: now(),
   };
   stmt(
@@ -3970,6 +4045,8 @@ const WORKSPACE_COLUMNS = new Set([
   'contact_name', 'contact_phone',
   // Clasificación del operador (lista JSON de etiquetas).
   'tags',
+  // Modo de consumo y techos propios de la cuenta (NULL = hereda del plan).
+  'consumption_mode', 'cpu_ceiling', 'memory_ceiling_mb',
 ]);
 
 export function updateWorkspace(workspaceId: string, fields: Record<string, unknown>): void {
@@ -4094,6 +4171,71 @@ export function countWorkspaceServices(workspaceId: string): number {
   ).c;
 }
 
+/**
+ * Consumo de UN cubo horario, la única fórmula para todas las lecturas (uso de
+ * la cuenta, serie, por proyecto, facturación y exceso), en las unidades de
+ * siempre: %·h de CPU (100 = un núcleo durante una hora) y bytes·h de RAM.
+ *
+ * Un cubo con la medida real (`cpu_ns`, `mem_byte_s`) cuenta lo consumido en el
+ * tiempo: 10 minutos a un núcleo son 0,17 núcleo·h. Los cubos anteriores no la
+ * tienen y siguen con la fórmula antigua (la media de las muestras, como si el
+ * servicio hubiera corrido la hora entera): no se reescribe el histórico.
+ */
+const CPU_PCT_HORAS_SQL = `CASE
+  WHEN m.cpu_ns IS NOT NULL THEN m.cpu_ns / 36000000000.0
+  WHEN m.samples > 0 THEN m.cpu_sum * 1.0 / m.samples
+  ELSE 0 END`;
+const MEM_BYTE_HORAS_SQL = `CASE
+  WHEN m.mem_byte_s IS NOT NULL THEN m.mem_byte_s / 3600.0
+  WHEN m.samples > 0 THEN m.mem_sum * 1.0 / m.samples
+  ELSE 0 END`;
+
+/** Bytes de un MB de cuota, como los cuenta Docker al aplicar el límite. */
+const BYTES_POR_MB = 1024 * 1024;
+
+/** Anota la cuota vigente de la cuenta en la hora en curso (la escribe el monitor en cada muestreo). */
+export function recordWorkspaceQuotaHour(workspaceId: string, mode: string, cpuCores: number, memoryMb: number): void {
+  const hour = Math.floor(now() / 3_600_000);
+  // Si la cuota cambia dentro de la hora, vale la mayor: una ampliación nunca
+  // genera exceso contra la cuota que ya no está. El modo es el último visto.
+  stmt(
+    `INSERT INTO workspace_quota_hourly (workspace_id, hour, mode, cpu_cores, memory_mb) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(workspace_id, hour) DO UPDATE SET
+       mode = excluded.mode,
+       cpu_cores = MAX(cpu_cores, excluded.cpu_cores),
+       memory_mb = MAX(memory_mb, excluded.memory_mb)`,
+  ).run(workspaceId, hour, mode, cpuCores, memoryMb);
+}
+
+/**
+ * Exceso de la cuenta en un rango: por cada hora en modo `ampliable`, lo que la
+ * cuenta ENTERA consumió por encima de la cuota vigente en esa hora (núcleo·h
+ * menos núcleos × 1 h; GB·h igual), nunca negativo. Una hora sin cuota anotada
+ * (anterior a este modo, o en `cerrado` o «sin tope») no genera exceso. Es una
+ * lectura pura: regenerar el borrador del ciclo da siempre lo mismo.
+ */
+export function workspaceOverageRange(
+  workspaceId: string,
+  fromHour: number,
+  toHour: number,
+): { cpuCoreHours: number; memGbHours: number } {
+  const row = stmt(
+      `SELECT
+         COALESCE(SUM(MAX(0, u.cpuPctHoras / 100.0 - q.cpu_cores)), 0) AS cpuCoreHours,
+         COALESCE(SUM(MAX(0, u.memByteHoras - q.memory_mb * ${BYTES_POR_MB})), 0) / 1e9 AS memGbHours
+       FROM (
+         SELECT m.hour AS hour, SUM(${CPU_PCT_HORAS_SQL}) AS cpuPctHoras, SUM(${MEM_BYTE_HORAS_SQL}) AS memByteHoras
+         FROM service_metrics_hourly m
+         WHERE m.workspace_id = ? AND m.hour >= ? AND m.hour < ?
+         GROUP BY m.hour
+       ) u
+       JOIN workspace_quota_hourly q ON q.workspace_id = ? AND q.hour = u.hour
+       WHERE q.mode = 'ampliable'`,
+    )
+    .get(workspaceId, fromHour, toHour, workspaceId) as { cpuCoreHours: number; memGbHours: number };
+  return { cpuCoreHours: row.cpuCoreHours, memGbHours: row.memGbHours };
+}
+
 /** Suma del histórico de consumo del workspace en un rango horario, para facturación/uso. */
 export function workspaceUsageRange(
   workspaceId: string,
@@ -4103,8 +4245,8 @@ export function workspaceUsageRange(
   const row = stmt(
       `SELECT
          COUNT(*) AS buckets,
-         COALESCE(SUM(CASE WHEN m.samples > 0 THEN m.cpu_sum * 1.0 / m.samples ELSE 0 END), 0) AS cpuCorePctHours,
-         COALESCE(SUM(CASE WHEN m.samples > 0 THEN m.mem_sum * 1.0 / m.samples ELSE 0 END), 0) AS memByteHours,
+         COALESCE(SUM(${CPU_PCT_HORAS_SQL}), 0) AS cpuCorePctHours,
+         COALESCE(SUM(${MEM_BYTE_HORAS_SQL}), 0) AS memByteHours,
          COALESCE(MAX(m.cpu_max), 0) AS cpuMax,
          COALESCE(MAX(m.mem_max), 0) AS memMax,
          COALESCE(MAX(m.disk_last), 0) AS diskMax
@@ -4302,8 +4444,8 @@ export function workspaceUsageSeries(
       // CAST a INTEGER: la división debe ser entera (cubo por día/hora); si no, la
       // clave sale fraccionaria y no casa con la rejilla entera del bucle de abajo.
       `SELECT CAST(m.hour / ? AS INTEGER) AS bucket,
-         COALESCE(SUM(CASE WHEN m.samples > 0 THEN m.cpu_sum * 1.0 / m.samples ELSE 0 END), 0) AS cpuPctHours,
-         COALESCE(SUM(CASE WHEN m.samples > 0 THEN m.mem_sum * 1.0 / m.samples ELSE 0 END), 0) AS memByteHours,
+         COALESCE(SUM(${CPU_PCT_HORAS_SQL}), 0) AS cpuPctHours,
+         COALESCE(SUM(${MEM_BYTE_HORAS_SQL}), 0) AS memByteHours,
          COALESCE(MAX(m.disk_last), 0) AS diskLast,
          COALESCE(SUM(m.net_rx + m.net_tx), 0) AS netBytes
        FROM service_metrics_hourly m
@@ -4346,8 +4488,8 @@ export function workspaceUsageByProject(
 ): { projectId: string; name: string; cpuCoreHours: number; ramGbHours: number }[] {
   return stmt(
       `SELECT p.id AS projectId, p.name AS name,
-         COALESCE(SUM(CASE WHEN m.samples > 0 THEN m.cpu_sum * 1.0 / m.samples ELSE 0 END), 0) / 100.0 AS cpuCoreHours,
-         COALESCE(SUM(CASE WHEN m.samples > 0 THEN m.mem_sum * 1.0 / m.samples ELSE 0 END), 0) / 1e9 AS ramGbHours
+         COALESCE(SUM(${CPU_PCT_HORAS_SQL}), 0) / 100.0 AS cpuCoreHours,
+         COALESCE(SUM(${MEM_BYTE_HORAS_SQL}), 0) / 1e9 AS ramGbHours
        FROM service_metrics_hourly m
        JOIN services s ON s.id = m.service_id
        JOIN projects p ON p.id = s.project_id

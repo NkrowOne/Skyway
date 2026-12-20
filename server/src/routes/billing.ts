@@ -31,6 +31,7 @@ import {
   updateInvoice,
   updateWorkspace,
   workspaceMeterUsage,
+  workspaceOverageRange,
   workspaceUsageRange,
 } from '../db';
 import { getBillingProfile, getStripeSecretKey } from '../company';
@@ -588,6 +589,12 @@ function meterQuantity(
       return round2(usage.cpuCorePctHours / 100);
     case 'mem_gb_hour':
       return round2(usage.memByteHours / 1e9);
+    // Exceso de una cuenta `ampliable`: lo consumido por encima de la cuota,
+    // hora a hora. En `cerrado` y en «sin tope» es siempre cero.
+    case 'cpu_core_hour_overage':
+      return round2(workspaceOverageRange(workspaceId, fromHour, toHour).cpuCoreHours);
+    case 'mem_gb_hour_overage':
+      return round2(workspaceOverageRange(workspaceId, fromHour, toHour).memGbHours);
     default:
       return round2(workspaceMeterUsage(workspaceId, meter, fromHour, toHour));
   }

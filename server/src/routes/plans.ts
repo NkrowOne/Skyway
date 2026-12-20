@@ -7,9 +7,14 @@ import {
   createPlan,
   deletePlan,
   getPlan,
+  getProduct,
   listPlans,
+  listWorkspaces,
+  transaction,
   updatePlan,
 } from '../db';
+import { METER_EXCESO_CPU, METER_EXCESO_RAM, consumoDeCuenta, medidoresDeExceso, productosDeExceso, workspacePlan } from '../quota';
+import { excesoPrevisto, faltaProductoDeExceso, sumaSobreTope, suscribirExcesoDelPlan } from '../tope';
 import { sanitizeModules } from '../modules';
 import { PlanRow } from '../types';
 import { safeParse } from '../util';
@@ -31,7 +36,40 @@ const planSchema = z.object({
   is_default: z.boolean().default(false),
   archived: z.boolean().default(false),
   discount_pct: z.coerce.number().min(0).max(100).default(0),
+  // Modo de consumo de las cuentas del plan: `cerrado` (no consume más de la
+  // cuota y no se factura uso) o `ampliable` (hasta el techo; el exceso se factura).
+  consumption_mode: z.enum(['cerrado', 'ampliable']).default('cerrado'),
+  // Techo por dimensión en `ampliable`; null = la cuota.
+  cpu_ceiling: z.coerce.number().min(0.1).max(256).nullable().default(null),
+  memory_ceiling_mb: z.coerce.number().int().min(128).max(1024 * 1024).nullable().default(null),
+  // Productos del catálogo que cobran el exceso (medidores de exceso de CPU y de RAM).
+  overage_products: z.array(z.string().trim().min(1).max(60)).max(10).default([]),
 });
+
+/**
+ * Comprueba el consumo de un plan tal como quedaría. Devuelve el motivo del
+ * rechazo o null: los techos no bajan de la cuota, los productos de exceso
+ * existen y miden exceso, y un plan `ampliable` con techo sobre la cuota lleva
+ * el producto que cobra esa dimensión (falla cerrado).
+ */
+function errorDeConsumo(p: Pick<PlanRow, 'consumption_mode' | 'cpu_cores' | 'memory_mb' | 'cpu_ceiling' | 'memory_ceiling_mb'>, productos: string[]): { status: 400 | 409; error: string; code?: string } | null {
+  if (p.cpu_ceiling != null && p.cpu_ceiling < p.cpu_cores) return { status: 400, error: 'El techo de CPU no puede ser menor que la cuota de CPU del plan.' };
+  if (p.memory_ceiling_mb != null && p.memory_ceiling_mb < p.memory_mb) return { status: 400, error: 'El techo de RAM no puede ser menor que la cuota de RAM del plan.' };
+  for (const pid of productos) {
+    const prod = getProduct(pid);
+    if (!prod || prod.archived) return { status: 400, error: 'Uno de los productos de exceso no existe o está archivado.' };
+    if (prod.meter !== METER_EXCESO_CPU && prod.meter !== METER_EXCESO_RAM) {
+      return { status: 400, error: `El producto «${prod.name}» no cobra exceso: su medidor tiene que ser «exceso de CPU» o «exceso de RAM».` };
+    }
+  }
+  const falta = faltaProductoDeExceso(
+    p.consumption_mode,
+    { cpuCores: p.cpu_cores, memoryMb: p.memory_mb },
+    { cpuCores: p.cpu_ceiling ?? p.cpu_cores, memoryMb: p.memory_ceiling_mb ?? p.memory_mb },
+    medidoresDeExceso(productos),
+  );
+  return falta ? { status: 409, error: falta, code: 'overage_product_required' } : null;
+}
 
 function publicPlan(p: PlanRow) {
   return {
@@ -51,6 +89,10 @@ function publicPlan(p: PlanRow) {
     is_default: !!p.is_default,
     archived: !!p.archived,
     discount_pct: p.discount_pct,
+    consumption_mode: p.consumption_mode ?? 'cerrado',
+    cpu_ceiling: p.cpu_ceiling ?? null,
+    memory_ceiling_mb: p.memory_ceiling_mb ?? null,
+    overage_products: productosDeExceso(p),
     created_at: p.created_at,
     inUse: countWorkspacesOnPlan(p.id),
   };
@@ -64,7 +106,13 @@ export async function planRoutes(app: FastifyInstance): Promise<void> {
 
   app.post('/api/plans', async (req, reply) => {
     const body = planSchema.parse(req.body);
+    const malo = errorDeConsumo(body, body.overage_products);
+    if (malo) return reply.code(malo.status).send({ error: malo.error, code: malo.code });
     const plan = createPlan(body.name, {
+      consumption_mode: body.consumption_mode,
+      cpu_ceiling: body.cpu_ceiling,
+      memory_ceiling_mb: body.memory_ceiling_mb,
+      overage_products: JSON.stringify(body.overage_products),
       price_cents: body.price_cents,
       currency: body.currency,
       interval: body.interval,
@@ -110,7 +158,33 @@ export async function planRoutes(app: FastifyInstance): Promise<void> {
     if (body.is_default !== undefined) fields.is_default = body.is_default ? 1 : 0;
     if (body.archived !== undefined) fields.archived = body.archived ? 1 : 0;
     if (body.discount_pct !== undefined) fields.discount_pct = body.discount_pct;
-    updatePlan(id, fields);
+    if (body.consumption_mode !== undefined) fields.consumption_mode = body.consumption_mode;
+    if (body.cpu_ceiling !== undefined) fields.cpu_ceiling = body.cpu_ceiling;
+    if (body.memory_ceiling_mb !== undefined) fields.memory_ceiling_mb = body.memory_ceiling_mb;
+    if (body.overage_products !== undefined) fields.overage_products = JSON.stringify(body.overage_products);
+
+    // Consumo del plan tal como quedaría: solo se valida si la petición lo toca
+    // (o toca la cuota, que mueve el tope de sus cuentas).
+    const tocaConsumo = (['consumption_mode', 'cpu_ceiling', 'memory_ceiling_mb', 'overage_products', 'cpu_cores', 'memory_mb'] as const).some((k) => body[k] !== undefined);
+    const futuro: PlanRow = { ...plan, ...(fields as Partial<PlanRow>) };
+    // Cuentas que siguen este plan (también las que no tienen plan, si es el de por defecto).
+    const cuentas = tocaConsumo ? listWorkspaces().filter((w) => workspacePlan(w)?.id === id) : [];
+    if (tocaConsumo) {
+      const malo = errorDeConsumo(futuro, productosDeExceso(futuro));
+      if (malo) return reply.code(malo.status).send({ error: malo.error, code: malo.code });
+      // Bajar la cuota o el techo del plan por debajo de la suma de límites de
+      // una cuenta con tope la dejaría fuera de él: se rechaza y se dice cuál.
+      for (const w of cuentas) {
+        const cap = consumoDeCuenta(w, futuro, excesoPrevisto(w, futuro, true)).cap;
+        const sobra = cap ? sumaSobreTope(w.id, cap) : null;
+        if (sobra) return reply.code(409).send({ error: `La cuenta «${w.name}» no cabe en el plan así: ${sobra}`, code: 'cap_conflict' });
+      }
+    }
+    transaction(() => {
+      updatePlan(id, fields);
+      // Las cuentas del plan quedan suscritas a los productos que cobran su exceso.
+      if (tocaConsumo && futuro.consumption_mode === 'ampliable') for (const w of cuentas) suscribirExcesoDelPlan(w, getPlan(id));
+    });
     audit(req, 'plan_updated', { type: 'plan', id, detail: getPlan(id)!.name });
     return { plan: publicPlan(getPlan(id)!) };
   });

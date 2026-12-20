@@ -32,6 +32,57 @@ export function pruneNetCounters(seen: Set<string>): void {
   for (const name of netCounters.keys()) if (!seen.has(name)) netCounters.delete(name);
 }
 
+// ---------- consumo real entre dos muestras (núcleo·h y GB·h) ----------
+
+/**
+ * Intervalo máximo que se cobra entre dos muestras. El monitor muestrea cada
+ * 30 s; si pasa más (Skyway parado, Docker sin contestar), de ese hueco solo se
+ * cobra esta parte: lo que no se observó no se atribuye.
+ */
+export const USO_INTERVALO_MAX_MS = 120_000;
+
+interface UsoBase {
+  /** Id del contenedor: uno recreado con el mismo nombre empieza de cero. */
+  id: string;
+  cpuTotalNs: number;
+  memUsage: number;
+  at: number;
+}
+const usoBases = new Map<string, UsoBase>();
+
+/**
+ * Consumo de una réplica desde su muestra anterior: nanosegundos de CPU (del
+ * contador acumulado de Docker) y bytes × segundos de RAM (media de las dos
+ * lecturas por el tiempo entre ambas). Sin línea base que valga —primera
+ * muestra, contenedor recreado o contador que retrocede— el intervalo NO se
+ * cobra: se devuelve cero y la muestra queda como base de la siguiente.
+ */
+export function usoDelta(
+  replicaName: string,
+  cur: { containerId?: string; cpuTotalNs?: number; memUsage: number },
+  atMs: number,
+): { cpuNs: number; memByteSeconds: number } {
+  const prev = usoBases.get(replicaName);
+  const id = cur.containerId ?? '';
+  const cpuTotalNs = cur.cpuTotalNs ?? 0;
+  usoBases.set(replicaName, { id, cpuTotalNs, memUsage: cur.memUsage, at: atMs });
+  if (!prev || !id || prev.id !== id || cur.cpuTotalNs === undefined) return { cpuNs: 0, memByteSeconds: 0 };
+  const dt = atMs - prev.at;
+  const cpuDelta = cpuTotalNs - prev.cpuTotalNs;
+  if (dt <= 0 || cpuDelta < 0) return { cpuNs: 0, memByteSeconds: 0 };
+  // Un hueco más largo que el máximo se cobra solo en esa proporción.
+  const cobrado = Math.min(dt, USO_INTERVALO_MAX_MS);
+  return {
+    cpuNs: cpuDelta * (cobrado / dt),
+    memByteSeconds: ((prev.memUsage + cur.memUsage) / 2) * (cobrado / 1000),
+  };
+}
+
+/** Olvida las bases de réplicas que ya no corren (al volver, su primer intervalo no se cobra). */
+export function pruneUsoBases(seen: Set<string>): void {
+  for (const name of usoBases.keys()) if (!seen.has(name)) usoBases.delete(name);
+}
+
 // ---------- agrupado del histórico para la API ----------
 
 export interface ServiceMetricPoint {

@@ -143,7 +143,7 @@ beforeAll(async () => {
 
   // Una cuenta con correo (cliente compartido por sus proyectos) y un
   // proyecto suelto, sin cuenta, con su propio cliente.
-  const ws = createWorkspaceRow('Cuenta Bots', { modules_override: JSON.stringify(['mail', 'domains']), max_services: 100 });
+  const ws = createWorkspaceRow('Cuenta Bots', { cpu_cores: 64, memory_mb: 131072, modules_override: JSON.stringify(['mail', 'domains']), max_services: 100 });
   tienda = createProject('Tienda', 'tienda', null, ws.id);
   owner = bearerFor(createUser('owner@example.com', hashPassword('contraseña1'), 'owner', ws.id));
   let r = await call('POST', `/api/projects/${tienda.id}/mail/link`, owner, { mode: 'create' });

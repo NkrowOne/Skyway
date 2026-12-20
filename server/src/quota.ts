@@ -14,12 +14,14 @@ import {
   countWorkspaceServices,
   getDefaultPlan,
   getPlan,
+  getProduct,
   getProject,
   getWorkspace,
+  listActiveSubscriptions,
   listWorkspaceServices,
 } from './db';
 import { ALL_MODULE_KEYS, ModuleKey, sanitizeModules } from './modules';
-import { PlanRow, ServiceConfig, ServiceType, WorkspaceRow } from './types';
+import { ConsumptionMode, PlanRow, ServiceConfig, ServiceType, WorkspaceRow } from './types';
 
 export interface EffectiveQuota {
   cpuCores: number;
@@ -66,7 +68,7 @@ function parseJsonArray(value: string | null): string[] {
 }
 
 /** Réplicas efectivas de un servicio (bases de datos siempre 1). */
-function serviceReplicas(type: ServiceType, cfg: any): number {
+export function serviceReplicas(type: ServiceType, cfg: any): number {
   if (type === 'database') return 1;
   const n = cfg?.replicas;
   return Number.isInteger(n) && n > 1 ? Math.min(n, 10) : 1;
@@ -97,6 +99,94 @@ export function effectiveQuota(ws: WorkspaceRow, plan: PlanRow | undefined): Eff
     maxServices: ws.max_services ?? plan?.max_services ?? FALLBACK.maxServices,
     maxMembers: ws.max_members ?? plan?.max_members ?? FALLBACK.maxMembers,
   };
+}
+
+// ---------- modo de consumo: la cuota como tope real ----------
+
+/** Dimensiones con tope real (el disco y los recuentos siguen como estaban). */
+export interface Tope {
+  cpuCores: number;
+  memoryMb: number;
+}
+
+export interface ConsumoCuenta {
+  mode: ConsumptionMode;
+  /** La cuenta no fija modo propio: sigue el del plan. */
+  inherited: boolean;
+  /** Techo configurado en `ampliable` (nunca por debajo de la cuota). */
+  cpuCeiling: number;
+  memoryCeilingMb: number;
+  /** Dimensiones cuyo exceso se puede cobrar (suscripción activa a un producto con ese medidor). */
+  overage: { cpu: boolean; memory: boolean };
+  /**
+   * Lo máximo que pueden sumar los límites de los servicios; null en «sin tope».
+   * En `ampliable` el techo solo cuenta en las dimensiones con exceso cobrable:
+   * sin producto que lo cobre, la cuenta no pasa de su cuota (falla cerrado).
+   */
+  cap: Tope | null;
+}
+
+export const METER_EXCESO_CPU = 'cpu_core_hour_overage';
+export const METER_EXCESO_RAM = 'mem_gb_hour_overage';
+
+/** Medidores de exceso de una lista de productos del catálogo (los archivados o inactivos no cuentan). */
+export function medidoresDeExceso(productIds: string[]): { cpu: boolean; memory: boolean } {
+  const out = { cpu: false, memory: false };
+  for (const pid of productIds) {
+    const p = getProduct(pid);
+    if (!p || p.archived || !p.active) continue;
+    if (p.meter === METER_EXCESO_CPU) out.cpu = true;
+    if (p.meter === METER_EXCESO_RAM) out.memory = true;
+  }
+  return out;
+}
+
+/** Dimensiones cuyo exceso cobra hoy la cuenta: sus suscripciones ACTIVAS. */
+export function excesoCobrable(workspaceId: string): { cpu: boolean; memory: boolean } {
+  return medidoresDeExceso(listActiveSubscriptions(workspaceId).map((s) => s.product_id));
+}
+
+/** Productos de exceso de un plan (ids del catálogo). */
+export function productosDeExceso(plan: PlanRow | undefined): string[] {
+  if (!plan) return [];
+  try {
+    const v = JSON.parse(plan.overage_products || '[]');
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Modo de consumo efectivo y tope de la cuenta. `overage` permite calcularlo
+ * con los medidores que la cuenta TENDRÁ tras un cambio (antes de suscribirla).
+ */
+export function consumoDeCuenta(
+  ws: WorkspaceRow,
+  plan: PlanRow | undefined,
+  overage: { cpu: boolean; memory: boolean } = excesoCobrable(ws.id),
+): ConsumoCuenta {
+  const quota = effectiveQuota(ws, plan);
+  const mode: ConsumptionMode = ws.consumption_mode ?? plan?.consumption_mode ?? 'cerrado';
+  const cpuCeiling = Math.max(quota.cpuCores, ws.cpu_ceiling ?? plan?.cpu_ceiling ?? quota.cpuCores);
+  const memoryCeilingMb = Math.max(quota.memoryMb, ws.memory_ceiling_mb ?? plan?.memory_ceiling_mb ?? quota.memoryMb);
+  let cap: Tope | null = null;
+  if (mode === 'cerrado') cap = { cpuCores: quota.cpuCores, memoryMb: quota.memoryMb };
+  if (mode === 'ampliable') {
+    cap = {
+      cpuCores: overage.cpu ? cpuCeiling : quota.cpuCores,
+      memoryMb: overage.memory ? memoryCeilingMb : quota.memoryMb,
+    };
+  }
+  return { mode, inherited: ws.consumption_mode == null, cpuCeiling, memoryCeilingMb, overage, cap };
+}
+
+/** Tope vigente de la cuenta de un proyecto; null si no tiene cuenta o está «sin tope». */
+export function topeDeProyecto(projectId: string): { ws: WorkspaceRow; cap: Tope } | null {
+  const ws = workspaceOfProject(projectId);
+  if (!ws) return null;
+  const cap = consumoDeCuenta(ws, workspacePlan(ws)).cap;
+  return cap ? { ws, cap } : null;
 }
 
 /** Módulos concedidos por el admin (override del workspace ?? del plan ?? todos). */
@@ -247,9 +337,20 @@ export function workspaceQuotaSummary(ws: WorkspaceRow) {
     services: allocation.services > quota.maxServices,
     members: allocation.members > quota.maxMembers,
   };
+  const consumo = consumoDeCuenta(ws, plan);
   return {
     plan: plan ? { id: plan.id, name: plan.name, price_cents: plan.price_cents, currency: plan.currency, interval: plan.interval } : null,
     quota,
+    /**
+     * Modo de consumo. `cap` es el tope real de la suma de límites (null en
+     * «sin tope»); `cpuCeilingOwn`/`memoryCeilingMbOwn` son los techos propios
+     * de la cuenta (null = los del plan).
+     */
+    consumption: {
+      ...consumo,
+      cpuCeilingOwn: ws.cpu_ceiling ?? null,
+      memoryCeilingMbOwn: ws.memory_ceiling_mb ?? null,
+    },
     allocation,
     modules: { granted, disabled, effective },
     over,
