@@ -738,12 +738,33 @@ export interface AiPriceSyncState {
   catalogDate: string;
 }
 
+/** Tarifa de lista de un modelo de Gemini (USD por millón de tokens). */
+export interface AiListUsd {
+  in: number;
+  cache: number;
+  out: number;
+  /** Tarifa cuando la entrada de la petición supera `threshold` tokens. */
+  long?: { threshold: number; in: number; cache: number; out: number };
+}
+
+/** Modelo de Gemini con tarifa conocida que todavía no está permitido. */
+export interface AiModelAvailable {
+  model: string;
+  usd: AiListUsd;
+  source: 'propia' | 'google' | 'catálogo';
+  /** Fecha de la tarifa (AAAA-MM-DD). */
+  date: string;
+  /** Si la clave de Gemini lo lista; null si no se ha podido comprobar. */
+  listed: boolean | null;
+}
+
 export interface AiModelPrices {
   models: AiModelCost[];
   sell_cents_mtok: { in: number | null; cache: number | null; out: number | null };
   sync: AiPriceSyncState;
   /** Tarifa de lista de Google conocida (USD por millón de tokens). */
-  list_usd: Record<string, { in: number; cache: number; out: number }>;
+  list_usd: Record<string, AiListUsd>;
+  available: AiModelAvailable[];
 }
 
 export interface WorkspaceAlert {

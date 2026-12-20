@@ -993,7 +993,7 @@ nunca aplica cambios, y se guarda en el despliegue para no pagarla dos veces.
 | `api_tokens` | `token_hash` (sha256 hex), `prefix`, `expires_at` — tokens `sky_…` |
 | `gestion_keys` | claves de gestión `skg_…` del panel de Nubimio (§6.9.1): `id`, `name`, `key_hash` (sha256 hex, único; el secreto no se guarda), `prefix` (los 12 primeros caracteres, para reconocerla), `created_at`, `created_by`, `last_used_at` (se refresca como mucho una vez por minuto) y `revoked_at` |
 | `gestion_tickets` | accesos de un solo uso al panel de Nubimio: `id`, `ticket_hash` (sha256 hex, único), `user_id` (cae en cascada con la persona), `created_at`, `expires_at` (60 s) y `used_at`. Los caducados se purgan con los del Área de clientes |
-| `settings` | pares clave/valor: `jwtSecret`, `githubToken`, `rootDomain`, `letsencryptEmail`, `serverIp`, `serverIpv6` (opcional: sin ella, cualquier AAAA de un dominio cuenta como ajeno), canales de alerta, `importReport:<projectId>`, `billingProfile` (perfil fiscal del emisor, JSON: razón social, NIF, domicilio, IVA por defecto, `defaultIrpfRate`, `sifMode` veri/no-veri, IBAN…), claves de Stripe (`stripeSecretKey`, `stripeWebhookSecret`, `stripePublishableKey` — las secretas nunca se devuelven), gateway de IA (`ai.geminiApiKey` — clave del operador, nunca devuelta; `ai.allowedModels`, `ai.geminiBaseUrl`), autoactualización de la tarifa de IA (`ai.prices.auto` por defecto activada, `ai.prices.url` fuente propia, `ai.prices.currency` por defecto EUR, `ai.prices.fx`/`ai.prices.fxAt` cambio USD→moneda, `ai.prices.defaultMarginPct`, `ai.prices.autoAllow`, `ai.prices.lastAt`/`ai.prices.last` resultado del último pase), dunning (`billing.dunningGraceDays` por defecto 14, `billing.dunningCancelDays` por defecto 44, `billing.emailOnOverdue` aviso de impago al cliente por correo, apagado por defecto), Mailway (`mailway.baseUrl`, `mailway.serviceId`, `mailway.token` — token de gestión, nunca devuelto —, `mailway.traefikToken` y `mailway.traefikCache`, última configuración de Traefik saneada; `mailway.defaultPlanId`, plan con el que se crea el cliente si no lo elige un administrador; `mailway.hosts`, hosts públicos que anuncia la instancia; `mailway.containerHosts`, hosts de las reglas `Host(…)` de las etiquetas de Traefik de los contenedores `mailway-mail`, `mailway-webmail` y `mailway-panel`; `mailway.previousHosts`, nombres que fueron de la instancia (`[{host, lastSeen}]`) y siguen reservados hasta que el administrador los libera; `mailway.whitelabelHosts`, última lista buena de nombres de marca blanca de todos los clientes en cualquier estado, reservados para los servicios; `mailway.previousClient:<projectId>`, cliente que tenía el proyecto antes de desactivar el correo)… |
+| `settings` | pares clave/valor: `jwtSecret`, `githubToken`, `rootDomain`, `letsencryptEmail`, `serverIp`, `serverIpv6` (opcional: sin ella, cualquier AAAA de un dominio cuenta como ajeno), canales de alerta, `importReport:<projectId>`, `billingProfile` (perfil fiscal del emisor, JSON: razón social, NIF, domicilio, IVA por defecto, `defaultIrpfRate`, `sifMode` veri/no-veri, IBAN…), claves de Stripe (`stripeSecretKey`, `stripeWebhookSecret`, `stripePublishableKey` — las secretas nunca se devuelven), gateway de IA (`ai.geminiApiKey` — clave del operador, nunca devuelta; `ai.allowedModels`, `ai.geminiBaseUrl`), autoactualización de la tarifa de IA (`ai.prices.auto` por defecto activada, `ai.prices.url` fuente propia, `ai.prices.currency` por defecto EUR, `ai.prices.fx`/`ai.prices.fxAt` cambio USD→moneda, `ai.prices.defaultMarginPct`, `ai.prices.autoAllow`, `ai.prices.lastAt`/`ai.prices.last` resultado del último pase, `ai.prices.geminiList` lo que publicaba la fuente de Gemini en ese pase, para ofrecer los modelos nuevos con su precio), dunning (`billing.dunningGraceDays` por defecto 14, `billing.dunningCancelDays` por defecto 44, `billing.emailOnOverdue` aviso de impago al cliente por correo, apagado por defecto), Mailway (`mailway.baseUrl`, `mailway.serviceId`, `mailway.token` — token de gestión, nunca devuelto —, `mailway.traefikToken` y `mailway.traefikCache`, última configuración de Traefik saneada; `mailway.defaultPlanId`, plan con el que se crea el cliente si no lo elige un administrador; `mailway.hosts`, hosts públicos que anuncia la instancia; `mailway.containerHosts`, hosts de las reglas `Host(…)` de las etiquetas de Traefik de los contenedores `mailway-mail`, `mailway-webmail` y `mailway-panel`; `mailway.previousHosts`, nombres que fueron de la instancia (`[{host, lastSeen}]`) y siguen reservados hasta que el administrador los libera; `mailway.whitelabelHosts`, última lista buena de nombres de marca blanca de todos los clientes en cualquier estado, reservados para los servicios; `mailway.previousClient:<projectId>`, cliente que tenía el proyecto antes de desactivar el correo)… |
 | `projects` | `id`, `name`, `slug` (único), `workspace_id` (cuenta de cliente), `client` (reflejo denormalizado del nombre del workspace para la UI), página de estado (`status_token`, `status_enabled`, `status_notice`) |
 | `services` | `id`, `project_id`, `name`, `slug`, `type` (`git`/`database`/`image`), `config` (JSON), `config_rev` (revisión de la configuración: sube con cada cambio guardado que exige redesplegar) |
 | `env_vars` | `(service_id, key)` → `value` — variables por servicio |
@@ -3659,10 +3659,11 @@ coste) pasa a `auto` en el primer pase; la que se editó a mano se respeta.
 | GET | `/workspaces/:id/ai/usage?from=&to=` | manage | consumo por modelo de la cuenta (forma de abajo) y, además, `byKey` (`keyId`, `name`, `requests`, `costCents`, `saleCents`) y `byDay` (`day`, `requests`, `costCents`, `saleCents`); ambas suman exactamente `totals`. Un propietario recibe solo precio de venta: `totals` con `requests` y `saleCents`, y ningún `costCents` |
 | GET | `/ai/usage?from=&to=` | admin | consumo por modelo y por cuenta de todas las cuentas |
 | GET·PUT | `/ai/gateway/config` | admin | claves de Gemini y de Anthropic (enmascaradas), host y modelos permitidos; `explainEnabled`/`explainModel`; `anthropicBetas`, `billingMode` y `accountDefaults` (`maxKeys`, `accountBudgetCents`, `accountRateRpm`, `keyBudgetCents`, `keyRateRpm`) |
-| GET | `/ai/gateway/prices` | admin | precios por modelo (`ai_model_prices`) con proveedor, escritura de caché, tramo largo y tarifa de origen; PVP sugerido, PVP de referencia del catálogo, estado de la autoactualización (`sync`), tarifas de lista de Google (`list_usd`) y de Anthropic (`anthropic_list_usd`, `anthropic_list_date`) |
+| GET | `/ai/gateway/prices` | admin | precios por modelo (`ai_model_prices`) con proveedor, escritura de caché, tramo largo y tarifa de origen; PVP sugerido, PVP de referencia del catálogo, estado de la autoactualización (`sync`), tarifas de lista de Google (`list_usd`: el catálogo interno corregido con la última lectura) y de Anthropic (`anthropic_list_usd`, `anthropic_list_date`), y `available`: los modelos de Gemini con tarifa conocida que aún no están permitidos (`model`, `usd`, `source`, `date`, `listed`) |
 | PUT·DELETE | `/ai/gateway/prices/:model` | admin | fija/borra coste (€/M: entrada, caché leída, salida; opcionales: escritura de caché 5 min/1 h y tramo largo) y `marginPct`. Tocar el coste marca la fila `manual`; cambiar solo el margen la deja en `auto`; borrarla la devuelve al automático |
 | POST | `/ai/gateway/prices/anthropic/load` | admin | «Cargar tarifas de Anthropic» ahora: `fxRate` opcional (vacío = BCE; 400 si no hay cambio fiable), `currency`, `marginPct` (modelos nuevos), `allow` (añadir a los permitidos, sí por defecto), `models`; responde también `source` (`propia`/`anthropic`/`catálogo`) |
 | POST | `/ai/gateway/prices/sync` | admin+sesión | refresca ahora la tarifa de los dos proveedores; `sources` dice de dónde salió la de cada uno |
+| POST | `/ai/gateway/prices/allow` | admin | «Permitir» modelos de `available` (`models`): guarda su coste con la tarifa conocida y el margen para modelos nuevos, y los añade a los permitidos. 400 si alguno no tiene tarifa o no hay cambio de divisa (no se permite ninguno); un coste fijado a mano se respeta |
 | PUT | `/ai/gateway/prices/config` | admin | ajustes de la autoactualización: `auto`, `url` (fuente propia), `currency`, `fxRate`, `defaultMarginPct`, `autoAllow` |
 | GET | `/workspaces/:id/alerts` | manage | avisos de la cuenta (facturación, uso, morosidad) |
 
@@ -3750,7 +3751,9 @@ con el margen que ya tuviera cada modelo. Cuándo se ejecuta el pase:
   espera 8 s como mucho; si la lectura tarda más, sigue en segundo plano y la clave
   sale con la tarifa guardada. Tras un pase fallido no se reintenta hasta 5 minutos después.
 - **Al cambiar los modelos permitidos o la clave de un proveedor** en la
-  configuración del gateway, y en el siguiente tic si un modelo permitido sigue sin precio.
+  configuración del gateway, y en el siguiente tic si un modelo permitido sigue sin precio
+  o si falta la lectura con la que se ofrecen los modelos nuevos (instalación recién
+  actualizada).
 
 Detalles del pase:
 
@@ -3778,7 +3781,21 @@ Detalles del pase:
 - **Altas de los proveedores**: se listan los modelos que la clave del operador ya
   puede usar en cada proveedor y tienen tarifa conocida, pero **no** se permiten solos
   salvo que se active `ai.prices.autoAllow` (fail-closed: permitir un modelo sin tarifa
-  sería tarifar a ciegas). Cada pase queda en auditoría (`ai_prices_synced`).
+  sería tarifar a ciegas). La lista de modelos de Google se recorre entera (viene
+  paginada). Cada pase queda en auditoría (`ai_prices_synced`).
+- **Modelos de Gemini disponibles**: «Beneficio por modelo» ofrece, con su precio de
+  lista y su coste convertido, los modelos de Gemini con tarifa conocida que aún no
+  están permitidos, y un botón «Permitir» por modelo (`POST /ai/gateway/prices/allow`).
+  La oferta sale de la **tarifa publicada**, no de la lista de modelos de la clave: no
+  depende de que haya clave de Gemini ni de que Google la deje listar. Con lectura
+  remota se ofrece lo que el proveedor publica ese día (un modelo que solo queda en el
+  catálogo interno se ofrece si la clave lo sigue listando); sin ella, el catálogo
+  entero. El nombre estable que solo hereda la tarifa de su «preview» se ofrece
+  únicamente si la clave lo lista. `listed` dice si la clave lista el modelo (`null`:
+  no se ha podido comprobar). Permitir sigue siendo decisión del operador.
+- **Dirección de la página de Google**: se lee la de siempre
+  (`ai.google.dev/gemini-api/docs/pricing.md.txt`, que hoy redirige a AI Studio) y, si
+  no responde, `aistudio.google.com/docs/pricing.md`.
 - **Sin red**: con `SKYWAY_AI_PRICES_SYNC=off` (§8) Skyway no sale a internet por
   tarifas: no hay pases automáticos y las acciones explícitas usan solo el catálogo
   interno y el tipo de cambio guardado o escrito.

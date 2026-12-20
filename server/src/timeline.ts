@@ -460,6 +460,7 @@ export const TITULOS_ADMIN: Record<string, string> = {
   ai_gateway_config_updated: 'Configuración de la IA modificada',
   ai_model_price_deleted: 'Precio de un modelo de IA eliminado',
   ai_model_price_set: 'Precio de un modelo de IA fijado',
+  ai_models_allowed: 'Modelos de IA permitidos',
   ai_prices_anthropic_loaded: 'Precios de Anthropic cargados',
   ai_prices_config_updated: 'Ajustes de precios de IA modificados',
   ai_prices_sync: 'Precios de IA sincronizados',

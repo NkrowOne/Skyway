@@ -2,7 +2,8 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getAllowedModels, setAllowedModels, setAnthropicApiKey, setGeminiApiKey } from '../src/aigateway';
 import {
-  aiPricesTick, ensureFreshPrices, getSyncState, GOOGLE_PRICING_URL, parseGooglePricingMarkdown, setPricesConfig, syncAiModelPrices,
+  aiPricesTick, ensureFreshPrices, GEMINI_LIST_DATE, getAvailableGeminiModels, getSyncState, GOOGLE_PRICING_URL, GOOGLE_PRICING_URL_ALT,
+  parseGooglePricingMarkdown, setPricesConfig, syncAiModelPrices,
 } from '../src/aiprices';
 import { ANTHROPIC_PRICING_URL, loadAnthropicPrices, parseAnthropicPricingMarkdown } from '../src/anthropicprices';
 import { buildApp } from '../src/app';
@@ -200,7 +201,16 @@ describe('lectura de la página de precios de Anthropic (Markdown)', () => {
 
 // ---------- sincronización ----------
 
-type Red = { google?: string | null; anthropic?: string | null; fx?: number | null; propia?: string | null };
+type Red = {
+  google?: string | null;
+  /** La dirección nueva de la página de Google (por defecto no responde). */
+  googleAlt?: string | null;
+  anthropic?: string | null;
+  fx?: number | null;
+  propia?: string | null;
+  /** Páginas de la lista de modelos de Google; sin ellas, una sola con dos modelos. */
+  paginasGoogle?: string[][];
+};
 let red: Red = {};
 let llamadas: string[] = [];
 
@@ -212,9 +222,15 @@ function simularRed(): void {
       llamadas.push(u);
       const texto = (body: string | null | undefined) => (body == null ? new Response('', { status: 503 }) : new Response(body, { status: 200 }));
       if (u === GOOGLE_PRICING_URL) return texto(red.google);
+      if (u === GOOGLE_PRICING_URL_ALT) return texto(red.googleAlt);
       if (u === ANTHROPIC_PRICING_URL) return texto(red.anthropic);
       if (u.startsWith('https://api.frankfurter.app/')) return red.fx == null ? new Response('', { status: 503 }) : texto(JSON.stringify({ base: 'USD', rates: { EUR: red.fx } }));
       if (u === 'https://precios.test/tarifa.json') return texto(red.propia);
+      if (u.includes('/v1beta/models') && red.paginasGoogle) {
+        const n = Number(new URL(u).searchParams.get('pageToken') ?? 0);
+        const models = (red.paginasGoogle[n] ?? []).map((id) => ({ name: `models/${id}`, supportedGenerationMethods: ['generateContent'] }));
+        return texto(JSON.stringify(n + 1 < red.paginasGoogle.length ? { models, nextPageToken: String(n + 1) } : { models }));
+      }
       if (u.includes('/v1beta/models')) return texto(JSON.stringify({ models: [{ name: 'models/gemini-4-carbon', supportedGenerationMethods: ['generateContent'] }, { name: 'models/gemini-sin-tarifa' }] }));
       if (u.includes('/v1/models')) return texto(JSON.stringify({ data: [{ id: 'claude-opus-5-5' }, { id: 'claude-haiku-4-5-20251001' }, { id: 'claude-sin-tarifa-9' }], has_more: false }));
       return new Response('', { status: 404 });
@@ -253,7 +269,7 @@ beforeEach(() => {
   setPricesConfig({ auto: true, url: '', currency: 'EUR', defaultMarginPct: 20, autoAllow: false });
   setGeminiApiKey(null);
   setAnthropicApiKey(null);
-  for (const k of ['ai.prices.lastAt', 'ai.prices.last', 'ai.prices.fx', 'ai.prices.fxAt']) setSetting(k, null);
+  for (const k of ['ai.prices.lastAt', 'ai.prices.last', 'ai.prices.fx', 'ai.prices.fxAt', 'ai.prices.geminiList']) setSetting(k, null);
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -362,6 +378,23 @@ describe('sincronización de precios de los dos proveedores', () => {
     expect(getModelPrice('claude-opus-5-5')).toMatchObject({ source: 'auto', cost_micros_in: micros(4, 0.9) });
   });
 
+  it('la lista de modelos de Google se lee entera, no solo su primera página', async () => {
+    setGeminiApiKey('clave-google');
+    red.paginasGoogle = [['gemini-2.5-flash-lite'], ['gemini-sin-tarifa'], ['gemini-3.8-flash']];
+    const r = await syncAiModelPrices('manual');
+    // El de la tercera página también se avisa (el de la primera tiene tarifa en el catálogo).
+    expect(r.discovered).toEqual(['gemini-2.5-flash-lite', 'gemini-3.8-flash']);
+    expect(llamadas.filter((u) => u.includes('/v1beta/models'))).toHaveLength(3);
+  });
+
+  it('si la dirección de siempre de Google no responde, se lee la página de la nueva', async () => {
+    red.google = null;
+    red.googleAlt = GOOGLE_MD;
+    const r = await syncAiModelPrices('manual');
+    expect(r.sources.gemini).toBe('google');
+    expect(getModelPrice('gemini-4-carbon')).toMatchObject({ cost_micros_in: micros(4, 0.9) });
+  });
+
   it('una fuente propia con modelos de un proveedor sustituye solo la página de ese proveedor', async () => {
     red.propia = JSON.stringify({ 'claude-opus-5-5': { in: 3, out: 15, cache: 0.3 } });
     setPricesConfig({ url: 'https://precios.test/tarifa.json' });
@@ -371,6 +404,48 @@ describe('sincronización de precios de los dos proveedores', () => {
     // Lo que la fuente propia no trae se completa con los multiplicadores estándar.
     expect(getModelPrice('claude-opus-5-5')).toMatchObject({ cost_micros_in: micros(3, 0.9), cost_micros_cache_write_5m: micros(3.75, 0.9), cost_micros_cache_write_1h: micros(6, 0.9) });
     expect(getModelPrice('gemini-4-carbon')).toMatchObject({ cost_micros_in: micros(4, 0.9) });
+  });
+});
+
+describe('modelos de Gemini disponibles', () => {
+  const nombres = () => getAvailableGeminiModels().map((m) => m.model);
+
+  it('ofrece con su precio lo que Google publica y aún no está permitido, sin depender de la clave', async () => {
+    await syncAiModelPrices('manual');
+    const flash = getAvailableGeminiModels().find((m) => m.model === 'gemini-3.8-flash');
+    // El precio es el de la página (el de lanzamiento), no el del catálogo; sin clave no se sabe si la lista.
+    expect(flash).toMatchObject({ usd: { in: 0.75, cache: 0.075, out: 3.75 }, source: 'google', listed: null });
+    expect(nombres()).toEqual(['gemini-3.8-flash', 'gemini-3.1-flash-lite', 'gemini-3.1-pro-preview-customtools']);
+  });
+
+  it('no ofrece lo ya permitido, ni el nombre estable que solo hereda de su «preview», ni lo que Google ya no publica', async () => {
+    await syncAiModelPrices('manual');
+    expect(nombres()).not.toContain('gemini-4-carbon');
+    expect(nombres()).not.toContain('gemini-3.1-pro');
+    // Está en el catálogo interno, pero no en la página de hoy.
+    expect(nombres()).not.toContain('gemini-2.5-pro');
+  });
+
+  it('con clave de Gemini dice si la clave lista cada modelo', async () => {
+    setGeminiApiKey('clave-google');
+    red.paginasGoogle = [['gemini-3.8-flash', 'gemini-3.1-pro', 'gemini-2.5-pro']];
+    await syncAiModelPrices('manual');
+    const por = new Map(getAvailableGeminiModels().map((m) => [m.model, m]));
+    expect(por.get('gemini-3.8-flash')?.listed).toBe(true);
+    expect(por.get('gemini-3.1-flash-lite')?.listed).toBe(false);
+    // Si la clave los lista, también se ofrecen el nombre estable y el modelo que solo queda en el catálogo.
+    expect(por.get('gemini-3.1-pro')).toMatchObject({ source: 'google', listed: true });
+    expect(por.get('gemini-2.5-pro')).toMatchObject({ source: 'catálogo', date: GEMINI_LIST_DATE, listed: true });
+  });
+
+  it('sin ningún pase (o sin página oficial) ofrece el catálogo interno', async () => {
+    expect(getAvailableGeminiModels().find((m) => m.model === 'gemini-4-neon')).toMatchObject({ usd: { in: 3, cache: 0.15, out: 15 }, source: 'catálogo', date: GEMINI_LIST_DATE });
+    expect(nombres()).not.toContain('gemini-3.1-pro');
+
+    red.google = null;
+    await syncAiModelPrices('manual');
+    expect(nombres()).toContain('gemini-4-neon');
+    expect(nombres()).toContain('gemini-2.5-pro');
   });
 });
 
@@ -422,6 +497,17 @@ describe('cuándo se refresca la tarifa', () => {
     await aiPricesTick(new Date());
     expect(llamadas).toEqual([]);
   });
+
+  it('una instalación recién actualizada, sin la lectura de Google guardada, la obtiene en el siguiente tic', async () => {
+    await aiPricesTick(new Date());
+    setSetting('ai.prices.geminiList', null);
+    llamadas = [];
+    await aiPricesTick(new Date());
+    expect(llamadas).toContain(GOOGLE_PRICING_URL);
+    llamadas = [];
+    await aiPricesTick(new Date());
+    expect(llamadas).toEqual([]);
+  });
 });
 
 describe('rutas de precios', () => {
@@ -454,6 +540,57 @@ describe('rutas de precios', () => {
     const opus = lista.json().models.find((m: { model: string }) => m.model === 'claude-opus-5-5');
     expect(opus).toMatchObject({ source: 'auto', provider: 'anthropic' });
     expect(opus.list_source).toMatchObject({ provider: 'anthropic', source: 'anthropic', fxRate: 0.9 });
+  });
+
+  it('el listado ofrece los modelos disponibles y «Permitir» guarda su coste y lo añade a los permitidos', async () => {
+    await syncAiModelPrices('manual');
+    const leer = async () => (await app.inject({ method: 'GET', url: '/api/ai/gateway/prices', headers: admin() })).json();
+    const antes = await leer();
+    expect(antes.available.map((m: { model: string }) => m.model)).toContain('gemini-3.8-flash');
+    // La referencia de lista es la tarifa leída, no la del catálogo interno.
+    expect(antes.list_usd['gemini-3.8-flash']).toMatchObject({ in: 0.75, out: 3.75 });
+    expect(getModelPrice('gemini-3.8-flash')).toBeUndefined();
+
+    const r = await app.inject({ method: 'POST', url: '/api/ai/gateway/prices/allow', payload: { models: ['gemini-3.8-flash'] }, headers: admin() });
+    expect(r.statusCode, r.body).toBe(200);
+    expect(r.json()).toMatchObject({ allowed: ['gemini-3.8-flash'], currency: 'EUR', fxRate: 0.9 });
+    expect(getAllowedModels()).toContain('gemini-3.8-flash');
+    const fila = getModelPrice('gemini-3.8-flash')!;
+    expect(fila).toMatchObject({ source: 'auto', currency: 'EUR', margin_pct: 20, cost_micros_in: micros(0.75, 0.9), cost_micros_out: micros(3.75, 0.9) });
+    expect(JSON.parse(fila.list_source!)).toMatchObject({ provider: 'gemini', source: 'google' });
+    expect((await leer()).available.map((m: { model: string }) => m.model)).not.toContain('gemini-3.8-flash');
+
+    // El pase siguiente la encuentra ya escrita, y repetir la petición no cambia nada.
+    expect((await syncAiModelPrices('manual')).unchanged).toContain('gemini-3.8-flash');
+    const otra = await app.inject({ method: 'POST', url: '/api/ai/gateway/prices/allow', payload: { models: ['gemini-3.8-flash'] }, headers: admin() });
+    expect(otra.json().allowed).toEqual([]);
+  });
+
+  it('«Permitir» respeta un coste fijado a mano y rechaza un modelo sin tarifa', async () => {
+    await syncAiModelPrices('manual');
+    setModelPrice({ model: 'gemini-3.1-flash-lite', cost_micros_in: 111, cost_micros_cache: 11, cost_micros_out: 999, margin_pct: 10, currency: 'EUR', source: 'manual' });
+    const r = await app.inject({ method: 'POST', url: '/api/ai/gateway/prices/allow', payload: { models: ['gemini-3.1-flash-lite'] }, headers: admin() });
+    expect(r.statusCode, r.body).toBe(200);
+    expect(getAllowedModels()).toContain('gemini-3.1-flash-lite');
+    expect(getModelPrice('gemini-3.1-flash-lite')).toMatchObject({ source: 'manual', cost_micros_in: 111, margin_pct: 10 });
+
+    // Ni uno de los pedidos se permite si alguno no tiene tarifa.
+    const mal = await app.inject({ method: 'POST', url: '/api/ai/gateway/prices/allow', payload: { models: ['gemini-3.8-flash', 'gemini-inventado-9'] }, headers: admin() });
+    expect(mal.statusCode).toBe(400);
+    expect(mal.json().error).toContain('gemini-inventado-9');
+    expect(getAllowedModels()).not.toContain('gemini-3.8-flash');
+    expect(getAllowedModels()).not.toContain('gemini-inventado-9');
+  });
+
+  it('«Permitir» sin tipo de cambio no permite el modelo: no se sirve sin precio', async () => {
+    await syncAiModelPrices('manual');
+    red.fx = null;
+    for (const k of ['ai.prices.fx', 'ai.prices.fxAt']) setSetting(k, null);
+    const r = await app.inject({ method: 'POST', url: '/api/ai/gateway/prices/allow', payload: { models: ['gemini-3.8-flash'] }, headers: admin() });
+    expect(r.statusCode).toBe(400);
+    expect(r.json().error).toContain('USD→EUR');
+    expect(getAllowedModels()).not.toContain('gemini-3.8-flash');
+    expect(getModelPrice('gemini-3.8-flash')).toBeUndefined();
   });
 
   it('guardar solo el margen desde el panel no saca la fila del automático; tocar el tramo largo, sí', async () => {

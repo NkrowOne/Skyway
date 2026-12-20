@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { RefreshCw, Trash2 } from 'lucide-react';
 import { api } from '../../api';
-import { AiModelPrices, AiPriceSync, AiPriceSyncState } from '../../types';
+import { AiModelAvailable, AiModelPrices, AiPriceSync, AiPriceSyncState } from '../../types';
 import { cx, timeAgo } from '../../utils';
 import { Button, Field, Toggle, useToast } from '../ui';
 import { Carga, Cuerpo, ENLACE_TEXTO, Seccion } from './Seccion';
@@ -21,6 +21,11 @@ const COST_TYPES = [
 ];
 
 const usdM = (n: number) => n.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+/** «2026-12-20» → «20/12/2026» sin pasar por zonas horarias. */
+const fechaIso = (day: string) => {
+  const [y, m, d] = day.split('-').map(Number);
+  return y && m && d ? `${d}/${m}/${y}` : day;
+};
 const CUR_SYM: Record<string, string> = { EUR: '€', USD: '$', GBP: '£' };
 
 /** Texto de la fuente de la tarifa de un proveedor. */
@@ -81,6 +86,18 @@ export function BeneficioModelos({ allowedModels }: { allowedModels: string[] })
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['ai-model-prices'] }),
     onError: (err: Error) => toast(err.message, 'err'),
   });
+  // Permitir un modelo disponible: el servidor guarda su coste y lo añade a los
+  // permitidos, así que cambian las dos consultas (precios y gateway).
+  const allow = useMutation({
+    mutationFn: (models: string[]) => api.post<{ allowed: string[] }>('/ai/gateway/prices/allow', { models }),
+    onSuccess: (r) => {
+      queryClient.invalidateQueries({ queryKey: ['ai-model-prices'] });
+      queryClient.invalidateQueries({ queryKey: ['ai-gateway-config'] });
+      const n = r.allowed.length;
+      toast(n === 0 ? 'El modelo ya estaba permitido' : n === 1 ? `Modelo permitido: ${r.allowed[0]}` : `${n} modelos permitidos`, 'ok');
+    },
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
 
   const cabecera = {
     id: 'margen',
@@ -128,15 +145,27 @@ export function BeneficioModelos({ allowedModels }: { allowedModels: string[] })
 
   // Solo Gemini: los modelos de Anthropic se editan en «Precios por modelo».
   const rows = (allowedModels.length ? allowedModels : q.data.models.map((m) => m.model)).filter((m) => !m.startsWith('claude-'));
+  const disponibles = q.data.available;
+  // Del aviso del último pase solo queda lo que no se ofrece ya más abajo con su precio.
+  const yaVistos = new Set([...allowedModels, ...disponibles.map((m) => m.model)]);
+  const otrosNuevos = (s.last?.discovered ?? []).filter((m) => !yaVistos.has(m));
   return (
     <Seccion {...cabecera}>
       <Cuerpo className="gap-4">
       <PriceSyncBar
         sync={s}
+        otrosNuevos={otrosNuevos}
         onRefresh={() => sync.mutate()}
         refreshing={sync.isPending}
         onConfig={(patch) => cfg.mutate(patch)}
         savingConfig={cfg.isPending}
+      />
+
+      <ModelosDisponibles
+        disponibles={disponibles}
+        sync={s}
+        onPermitir={(models) => allow.mutate(models)}
+        enCurso={allow.isPending ? allow.variables ?? null : null}
       />
 
       {rows.length === 0 && (
@@ -264,12 +293,15 @@ export function BeneficioModelos({ allowedModels }: { allowedModels: string[] })
  */
 function PriceSyncBar({
   sync,
+  otrosNuevos,
   onRefresh,
   refreshing,
   onConfig,
   savingConfig,
 }: {
   sync: AiPriceSyncState;
+  /** Modelos nuevos del último pase que no figuran en «Modelos de Gemini disponibles». */
+  otrosNuevos: string[];
   onRefresh: () => void;
   refreshing: boolean;
   onConfig: (patch: Record<string, unknown>) => void;
@@ -327,9 +359,9 @@ function PriceSyncBar({
         </div>
       )}
 
-      {!!last?.discovered.length && (
+      {!!otrosNuevos.length && (
         <p className="mt-2 text-xs text-warn">
-          Modelos nuevos con tarifa conocida: <span className="font-mono">{last.discovered.join(', ')}</span>. Añádelos en «Modelos permitidos» si quieres ofrecerlos.
+          Modelos nuevos con tarifa conocida: <span className="font-mono">{otrosNuevos.join(', ')}</span>. Añádelos en «Modelos permitidos» si quieres ofrecerlos.
         </p>
       )}
 
@@ -373,6 +405,78 @@ function PriceSyncBar({
             <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-xs text-subtle">%</span>
           </div>
         </Field>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Modelos de Gemini con tarifa conocida que todavía no están permitidos, con su
+ * precio a la vista. Un modelo nuevo de Google aparece aquí sin que nadie tenga
+ * que buscar su nombre ni su tarifa; permitirlo sigue siendo decisión del operador.
+ */
+function ModelosDisponibles({
+  disponibles,
+  sync,
+  onPermitir,
+  enCurso,
+}: {
+  disponibles: AiModelAvailable[];
+  sync: AiPriceSyncState;
+  onPermitir: (models: string[]) => void;
+  /** Modelos de la petición en curso; null si no hay ninguna. */
+  enCurso: string[] | null;
+}) {
+  if (!disponibles.length) return null;
+  const fx = sync.currency === 'USD' ? 1 : sync.fxRate;
+  const simbolo = CUR_SYM[sync.currency] ?? sync.currency;
+  const origen = (m: AiModelAvailable) =>
+    `${m.source === 'catálogo' ? 'Tarifa del catálogo interno' : m.source === 'propia' ? 'Tarifa de la fuente propia' : 'Tarifa oficial de Google'} del ${fechaIso(m.date)}`;
+  const tarifa = (p: { in: number; cache: number; out: number }, k = 1) => `entrada ${usdM(p.in * k)} · caché ${usdM(p.cache * k)} · salida ${usdM(p.out * k)}`;
+  const todos = disponibles.map((m) => m.model);
+  return (
+    <div className="rounded-xl border border-info/30 bg-info/[.06] p-3.5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1 basis-64">
+          <p className="text-sm font-medium">Modelos de Gemini disponibles ({disponibles.length})</p>
+          <p className="mt-1 text-xs leading-5 text-subtle">
+            Tienen tarifa conocida y todavía no están permitidos. Al permitir un modelo se guarda su coste y se le aplica el margen para modelos nuevos ({sync.defaultMarginPct} %).
+          </p>
+        </div>
+        {disponibles.length > 1 && (
+          <Button size="sm" variant="secondary" onClick={() => onPermitir(todos)} loading={enCurso?.length === todos.length} disabled={!!enCurso}>
+            Permitir todos
+          </Button>
+        )}
+      </div>
+      <div className="mt-2 divide-y divide-line/60">
+        {disponibles.map((m) => (
+          <div key={m.model} className="flex flex-wrap items-center gap-x-4 gap-y-1.5 py-2.5">
+            <div className="min-w-0 flex-1 basis-48">
+              <p className="break-all font-mono text-sm">{m.model}</p>
+              <p className="mt-0.5 text-micro text-subtle">{origen(m)}</p>
+              {m.listed === false && <p className="mt-0.5 text-micro text-warn">No figura en la lista de modelos de la clave de Gemini.</p>}
+            </div>
+            <div className="min-w-0 flex-1 basis-64 text-xs text-sub">
+              <p>
+                <span className="eyebrow text-subtle">Lista $/M</span> <span className="tnum">{tarifa(m.usd)}</span>
+              </p>
+              {fx != null && (
+                <p className="mt-0.5">
+                  <span className="eyebrow text-subtle">Coste {simbolo}/M</span> <span className="tnum">{tarifa(m.usd, fx)}</span>
+                </p>
+              )}
+              {m.usd.long && (
+                <p className="mt-0.5 text-micro text-subtle">
+                  Desde {m.usd.long.threshold.toLocaleString('es-ES')} tokens de entrada, en $/M: <span className="tnum">{tarifa(m.usd.long)}</span>
+                </p>
+              )}
+            </div>
+            <Button size="sm" onClick={() => onPermitir([m.model])} loading={enCurso?.length === 1 && enCurso[0] === m.model} disabled={!!enCurso}>
+              Permitir
+            </Button>
+          </div>
+        ))}
       </div>
     </div>
   );
