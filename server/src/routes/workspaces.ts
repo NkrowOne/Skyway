@@ -3,6 +3,7 @@ import { esAvisoInterno, getPortalSettings } from '../brandmail';
 import { z } from 'zod';
 import { assertWorkspaceAccess, currentUser, requireAdmin, requireAuth, requireManager, requireSession } from '../auth';
 import { audit, auditSystem } from '../audit';
+import { resolverGestion } from '../gestionauth';
 import {
   countWorkspaceMembers,
   createUser,
@@ -285,6 +286,11 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     const ws = getWorkspace(id);
     if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
     const body = patchWorkspaceSchema.parse(req.body);
+    // `forzar` aplica límites de RAM a contenedores en marcha y puede tumbarlos.
+    // La clave de gestión (`skg_`) no controla Docker: nunca lo fuerza.
+    if (body.forzar && resolverGestion(req)) {
+      return reply.code(403).send({ error: 'La clave de gestión no puede forzar el reparto de RAM.', code: 'gestion_forzar_denied' });
+    }
     const cambiaPlan = body.planId !== undefined && (body.planId || null) !== ws.plan_id;
     // Solo se comprueba al CAMBIAR de plan: reenviar el plan actual (aunque se haya
     // archivado después de contratarlo) no es una contratación nueva.
