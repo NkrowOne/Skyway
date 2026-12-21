@@ -13,6 +13,7 @@ import {
 } from '../db';
 import { getStripeWebhookSecret } from '../company';
 import { verifyStripeSignature } from '../stripe';
+import { avisoDeStripe, esEventoAvisoStripe } from '../stripeavisos';
 import { cobroStripeEnCurso, cobroStripeFallido, conciliarCobroStripe } from './billing';
 import { triggerDeploy } from '../deploy/deployer';
 import { forgetInstallationToken, githubAppConfig } from '../github/app';
@@ -270,6 +271,10 @@ export async function webhookRoutes(app: FastifyInstance): Promise<void> {
       } else if (ref && event?.type === 'checkout.session.async_payment_failed') {
         // El cobro diferido no se ha hecho: se puede volver a pagar.
         cobroStripeFallido(ref);
+      } else if (esEventoAvisoStripe(event?.type)) {
+        // Dinero que Stripe ha movido sin que la factura lo refleje (devolución,
+        // reclamación, transferencia por otro importe): solo avisa.
+        avisoDeStripe(event);
       }
       return { received: true };
     });

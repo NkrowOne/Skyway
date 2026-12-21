@@ -205,8 +205,8 @@ describe('transferencia por Stripe', () => {
     const r = await enlace(token);
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     const p = creadas.at(-1)!;
-    expect(p.get('payment_method_types[0]')).toBe('card');
-    expect(p.get('payment_method_types[1]')).toBeNull();
+    expect(p.get('allowed_payment_method_types[0]')).toBe('card');
+    expect(p.get('allowed_payment_method_types[1]')).toBeNull();
     expect(p.get('customer')).toBeNull();
     expect(p.get('customer_email')).toBe('apagada@nuevo.test');
     expect(clientesCreados).toHaveLength(0);
@@ -247,9 +247,9 @@ describe('transferencia por Stripe', () => {
     expect(p.get('payment_method_options[customer_balance][bank_transfer][type]')).toBe('eu_bank_transfer');
     expect(p.get('payment_method_options[customer_balance][bank_transfer][eu_bank_transfer][country]')).toBe('IE');
     // El Área de clientes: tarjeta y transferencia, nunca el adeudo SEPA.
-    expect(p.getAll('payment_method_types[0]')).toEqual(['card']);
-    expect(p.get('payment_method_types[1]')).toBe('customer_balance');
-    expect(p.get('payment_method_types[2]')).toBeNull();
+    expect(p.getAll('allowed_payment_method_types[0]')).toEqual(['card']);
+    expect(p.get('allowed_payment_method_types[1]')).toBe('customer_balance');
+    expect(p.get('allowed_payment_method_types[2]')).toBeNull();
     invTransferencia = invId;
     sesionTransferencia = getInvoice(invId)!.stripe_session_id!;
   });
@@ -290,7 +290,7 @@ describe('transferencia por Stripe', () => {
     let p = creadas.at(-1)!;
     expect(p.get('customer')).toBe('cus_prueba1');
     // La administración no limita los métodos: los dinámicos del Dashboard.
-    expect(p.get('payment_method_types[0]')).toBeNull();
+    expect(p.get('allowed_payment_method_types[0]')).toBeNull();
     expect(p.get('payment_method_options[customer_balance][bank_transfer][type]')).toBe('eu_bank_transfer');
 
     clientes.set('cus_prueba1', { deleted: true });
@@ -311,8 +311,8 @@ describe('transferencia por Stripe', () => {
       expect(r.status, JSON.stringify(r.json)).toBe(200);
       const p = creadas.at(-1)!;
       expect(p.get('customer')).toBeNull();
-      expect(p.get('payment_method_types[0]')).toBe('card');
-      expect(p.get('payment_method_types[1]')).toBeNull();
+      expect(p.get('allowed_payment_method_types[0]')).toBe('card');
+      expect(p.get('allowed_payment_method_types[1]')).toBeNull();
       const notas = listAudit({ action: 'stripe_cliente_fallido' });
       expect(notas).toHaveLength(1);
       expect(JSON.stringify(notas)).not.toContain('sk_test_x');

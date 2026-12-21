@@ -241,7 +241,7 @@ describe('presupuesto aceptado por enlace público', () => {
     expect(params.get('success_url')).toBe(`${vuelta}?pago=ok`);
     expect(params.get('cancel_url')).toBe(`${vuelta}?pago=cancelado`);
     expect(params.get('metadata[invoiceId]')).toBe(inv.id);
-    expect(params.get('payment_method_types[0]')).toBe('card');
+    expect(params.get('allowed_payment_method_types[0]')).toBe('card');
     expect(Number(params.get('line_items[0][price_data][unit_amount]'))).toBe(inv.total_cents);
     const auditoria = listAudit({ action: 'portal_invoice_stripe_link' });
     expect(auditoria.some((a) => a.target_id === inv.id)).toBe(true);
@@ -255,7 +255,7 @@ describe('presupuesto aceptado por enlace público', () => {
     r = await call(ruta(), portal());
     expect(r.status).toBe(200);
     expect(r.json.url).toBe('https://checkout.stripe.com/c/pay/cs_test_2');
-    expect(creadas[1].get('payment_method_types[0]')).toBe('card');
+    expect(creadas[1].get('allowed_payment_method_types[0]')).toBe('card');
     expect(listAudit({ action: 'portal_invoice_stripe_link_expired' })).toHaveLength(1);
     // Sin vuelta, la página del presupuesto en la web.
     expect(creadas[1].get('success_url')).toBe(`https://www.nubimio.test/presupuesto/${token}?pago=ok`);
@@ -457,7 +457,7 @@ describe('enlace creado por la administración', () => {
     expect(params.get('cancel_url')).toBe('https://www.nubimio.test/clientes/facturas?pago=cancelado');
     expect(params.get('success_url')).not.toContain('panel.interno.test');
     // La administración no limita los métodos de pago.
-    expect(params.get('payment_method_types[0]')).toBeNull();
+    expect(params.get('allowed_payment_method_types[0]')).toBeNull();
   });
 
   it('con un cobro en curso, la administración tampoco crea otra sesión', async () => {
