@@ -13,14 +13,14 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@fastify/cookie": "^11.1.5",
+    "@fastify/cookie": "^11.1.6",
     "@fastify/static": "^10.1.12",
-    "@simplewebauthn/server": "^14.2.0",
+    "@simplewebauthn/server": "^14.2.1",
     "better-sqlite3": "^13.2.0",
     "dockerode": "^5.0.1",
-    "fastify": "^5.12.8",
+    "fastify": "^5.12.10",
     "jsonwebtoken": "^9.0.2",
-    "tldts": "^7.6.6",
+    "tldts": "^7.6.9",
     "zod": "^3.23.8"
   },
   "devDependencies": {
@@ -28,7 +28,7 @@
     "@types/dockerode": "^4.0.2",
     "@types/jsonwebtoken": "^9.0.6",
     "@types/node": "^22.20.8",
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.16",
     "typescript": "^5.5.4",
     "vite": "^7.3.8",
     "vitest": "^5.1.2"
