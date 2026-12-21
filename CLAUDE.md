@@ -150,6 +150,11 @@ Si arreglas un fallo con una prueba que lo reproduce, mejor.
   cuenta como sesión (`requireSession` la rechaza) ni abre `/api/portal/*` o
   `/gw/*`; crearla y revocarla exige la sesión del navegador. Si tocas la
   lista, actualiza `server/test/gestion.test.ts`.
+- **Captación** (`captacionauth.ts`, `routes/captacion.ts`,
+  [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.9.2): la clave `skc_` de
+  la herramienta de prospección solo abre `RUTAS_CAPTACION`, no es una persona
+  y caduca siempre. Una baja no se borra ni se lista por ninguna ruta. Si tocas
+  la lista, actualiza `server/test/captacion.test.ts`.
 - **Recuperación de la cuenta** (`recoverycodes.ts`, `routes/auth.ts`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §4): códigos de recuperación
   para cualquier cuenta (se generan con la sesión del navegador y la

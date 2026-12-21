@@ -43,6 +43,7 @@ export default function AreaClientesPage() {
         <Autoservicio q={portal} />
         <Claves q={claves} />
         <PanelNubimio q={gestion} />
+        <ClavesCaptacion />
         <AjustesPresupuestos />
         <CorreoPrueba smtp={perfil.data?.smtp.configured ?? null} />
       </div>
@@ -608,6 +609,175 @@ function PanelNubimio({ q }: { q: UseQueryResult<{ keys: PortalKey[] }> }) {
         onConfirm={() => revocando && revocar.mutate(revocando.id)}
         title="Revocar clave de gestión"
         message={`La clave «${revocando?.name ?? ''}» dejará de funcionar al instante. Si la web pública la está usando, su panel dejará de estar disponible hasta que configures otra.`}
+        confirmLabel="Revocar"
+        loading={revocar.isPending}
+      />
+    </section>
+  );
+}
+
+// ---------- Claves de captación ----------
+
+interface CaptacionKey {
+  id: string;
+  name: string;
+  prefix: string;
+  status: 'active' | 'expired' | 'revoked';
+  createdAt: number;
+  expiresAt: number;
+  lastUsedAt: number | null;
+}
+
+const ESTADO_CLAVE_CAPTACION: Record<CaptacionKey['status'], { tone: 'ok' | 'neutral' | 'warn'; label: string }> = {
+  active: { tone: 'ok', label: 'Activa' },
+  expired: { tone: 'warn', label: 'Caducada' },
+  revoked: { tone: 'neutral', label: 'Revocada' },
+};
+
+/**
+ * Clave `skc_` de la herramienta de prospección de Nubimio: guarda las
+ * oportunidades de captación y consulta las bajas, y nada más. Caduca siempre.
+ */
+function ClavesCaptacion() {
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const q = useQuery({ queryKey: ['captacion-keys'], queryFn: () => api.get<{ keys: CaptacionKey[] }>('/captacion-admin/keys') });
+  const [creando, setCreando] = useState(false);
+  const [nombre, setNombre] = useState('');
+  const [dias, setDias] = useState('90');
+  const [nueva, setNueva] = useState<string | null>(null);
+  const [revocando, setRevocando] = useState<CaptacionKey | null>(null);
+
+  const refrescar = () => queryClient.invalidateQueries({ queryKey: ['captacion-keys'] });
+  const crear = useMutation({
+    mutationFn: () => api.post<{ key: CaptacionKey; secret: string }>('/captacion-admin/keys', { name: nombre.trim(), dias: Number(dias) }),
+    onSuccess: (r) => {
+      setCreando(false);
+      setNombre('');
+      setNueva(r.secret);
+      refrescar();
+    },
+  });
+  const revocar = useMutation({
+    mutationFn: (id: string) => api.del(`/captacion-admin/keys/${id}`),
+    onSuccess: () => {
+      setRevocando(null);
+      toast('Clave revocada: deja de funcionar al instante', 'ok');
+      refrescar();
+    },
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
+
+  const diasValidos = /^\d+$/.test(dias) && Number(dias) >= 1 && Number(dias) <= 365;
+  const keys = q.data?.keys ?? [];
+  return (
+    <section id="captacion" className="card scroll-mt-20">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line px-4 py-3">
+        <div className="min-w-0 flex-1 basis-64">
+          <h2 className="text-base font-semibold">Captación</h2>
+          <p className="mt-0.5 text-xs leading-5 text-subtle">
+            La herramienta de prospección guarda aquí las oportunidades y consulta las bajas antes de preparar un correo. Lee la clave de{' '}
+            <span className="font-mono">SKYWAY_CAPTACION_KEY</span>, junto a <span className="font-mono">SKYWAY_URL</span>, en los ajustes del entorno donde se ejecuta.
+          </p>
+          <p className="text-xs leading-5 text-subtle">
+            Solo abre las oportunidades y las bajas: no lee cuentas ni facturas, no borra ni lista bajas y caduca siempre.
+          </p>
+        </div>
+        <Button size="sm" onClick={() => setCreando(true)}>
+          <Plus size={13} /> Crear clave
+        </Button>
+      </div>
+      {q.isError ? (
+        <ErrorState compact title="No se han podido cargar las claves de captación" error={q.error} onRetry={() => q.refetch()} retrying={q.isFetching} />
+      ) : q.isLoading ? (
+        <div className="flex flex-col gap-3 p-4" aria-busy>
+          <Skeleton className="h-10 w-full" />
+        </div>
+      ) : keys.length === 0 ? (
+        <EmptyState compact icon={<KeyRound />} title="No hay claves de captación" description="Crea una y guárdala en los ajustes del entorno de la herramienta de prospección." />
+      ) : (
+        <ul className="divide-y divide-line">
+          {keys.map((k) => {
+            const estado = ESTADO_CLAVE_CAPTACION[k.status];
+            return (
+              <li key={k.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                <div className="min-w-0">
+                  <p className="flex flex-wrap items-center gap-2 text-sm">
+                    <span className="min-w-0 break-words font-medium">{k.name}</span>
+                    <span className="font-mono text-xs text-subtle">{k.prefix}…</span>
+                    <StatusBadge tone={estado.tone} label={estado.label} />
+                  </p>
+                  <p className="text-xs text-subtle">
+                    Creada el {fecha(k.createdAt)} · caduca el {fecha(k.expiresAt)} · {k.lastUsedAt ? `último uso ${timeAgo(k.lastUsedAt)}` : 'sin usar todavía'}
+                  </p>
+                </div>
+                {k.status === 'active' && (
+                  <Button size="sm" variant="danger" onClick={() => setRevocando(k)}>
+                    <Trash2 size={13} /> Revocar
+                  </Button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      <Modal open={creando} onClose={() => setCreando(false)} title="Crear clave de captación">
+        <form
+          className="flex flex-col gap-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (nombre.trim() && diasValidos) crear.mutate();
+          }}
+        >
+          <Field label="Nombre" hint="Para reconocerla después. Por ejemplo: «Prospección».">
+            <input className="input" value={nombre} onChange={(e) => setNombre(e.target.value)} autoFocus maxLength={80} />
+          </Field>
+          <Field label="Días de validez" hint="Entre 1 y 365. Al caducar, crea otra y cámbiala en el entorno.">
+            <input className="input" inputMode="numeric" value={dias} onChange={(e) => setDias(e.target.value)} maxLength={3} />
+          </Field>
+          {crear.isError && (
+            <p role="alert" className="text-sm text-err">
+              {(crear.error as Error).message}
+            </p>
+          )}
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setCreando(false)}>
+              Cancelar
+            </Button>
+            <Button type="submit" loading={crear.isPending} disabled={!nombre.trim() || !diasValidos}>
+              Crear clave
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal open={!!nueva} onClose={() => setNueva(null)} title="Clave de captación creada">
+        {nueva && (
+          <div className="flex flex-col gap-3">
+            <p className="flex items-start gap-2 text-sm text-txt">
+              <AlertTriangle size={15} className="mt-0.5 shrink-0 text-warn" aria-hidden />
+              <span>
+                Cópiala ahora y guárdala en <span className="font-mono">SKYWAY_CAPTACION_KEY</span> de los ajustes del entorno: no se volverá a mostrar.
+              </span>
+            </p>
+            <div className="flex items-center gap-1 rounded-lg border border-line bg-surface2/60 pl-3">
+              <code className="min-w-0 flex-1 break-all py-2 font-mono text-xs">{nueva}</code>
+              <CopyButton value={nueva} title="Copiar clave" />
+            </div>
+            <div className="flex justify-end">
+              <Button onClick={() => setNueva(null)}>Ya la he copiado</Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <ConfirmModal
+        open={!!revocando}
+        onClose={() => setRevocando(null)}
+        onConfirm={() => revocando && revocar.mutate(revocando.id)}
+        title="Revocar clave de captación"
+        message={`La clave «${revocando?.name ?? ''}» dejará de funcionar al instante. La herramienta de prospección no podrá guardar oportunidades ni preparar correos hasta que configures otra.`}
         confirmLabel="Revocar"
         loading={revocar.isPending}
       />

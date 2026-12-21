@@ -3332,6 +3332,12 @@ sale de aquí, con el token de gestión de administración. Hace falta Mailway
   passkeys siguen siendo de cada panel: su identificador (`rpId`) es el nombre
   exacto del panel y no se amplía al dominio común, porque entonces cualquier
   web de ese dominio podría pedirlas.
+- **Una sola llave de acceso**: la llave de la cuenta se registra solo aquí.
+  En Mailway, quien accede con la cuenta usa el botón de la cuenta, que trae
+  a `/cuenta/mailway`: se entra con la llave de Skyway y el salto de un solo
+  uso abre Mailway. Si allí prueba una llave local y su usuario debe entrar
+  con la cuenta, Mailway lleva al navegador a esa misma dirección fija (Mailway
+  #191). Skyway no cambia para esto.
 
 ### 6.9.1 Panel de Nubimio: clave de gestión (`gestionauth.ts`, `routes/gestion.ts`)
 
@@ -3461,6 +3467,46 @@ clave (con la sesión iniciada) y se copia a la web como `SKYWAY_GESTION_KEY`,
 junto a `SKYWAY_URL`. El menú solo ofrece «Panel de Nubimio» cuando hay
 dirección de la web y al menos una clave activa. Para relevar la clave: crea
 otra, cámbiala en la web y revoca la anterior.
+
+### 6.9.2 Captación: oportunidades, bajas y clave `skc_` (`captacionauth.ts`, `routes/captacion.ts`)
+
+La herramienta de prospección de Nubimio (`herramientas/prospeccion/`) guarda
+aquí sus oportunidades de captación y consulta las bajas antes de preparar un
+correo. Antes vivían en un fichero JSON fuera del servidor, sin copia; ahora
+están en `skyway.db` y entran en sus copias.
+
+**Clave `skc_`.** La herramienta corre en sesiones de agentes, sin navegador:
+no le vale `skg_` (exige la sesión de una persona) y no debe tener un token
+`sky_` (el de un administrador gobierna Docker). Su clave propia:
+
+- Abre solo `RUTAS_CAPTACION` (método y patrón de la ruta), comprobada en
+  `app.ts` antes que cualquier ruta. Lo demás responde
+  `403 captacion_route_forbidden`, también lo que se añada después.
+- No es una persona: `currentUser` no la toma por nadie y no mira la cookie que
+  viaje con ella, así que `requireSession` y `requireAdmin` la rechazan.
+- Solo se guarda su hash SHA-256, caduca siempre (90 días por defecto, 365 como
+  mucho) y se busca en cada petición: revocarla corta al instante. Límite: 600
+  peticiones por minuto.
+- Se crea y se revoca en «Área de clientes» → «Captación», con la sesión del
+  navegador de un administrador (`/api/captacion-admin/keys`). Como mucho tres
+  vivas. La herramienta la lee de `SKYWAY_CAPTACION_KEY` en los ajustes del
+  entorno, nunca de un fichero.
+
+| Ruta | Qué hace |
+|---|---|
+| `GET /api/captacion/oportunidades?estado=` | Lista las oportunidades (ficha completa en `datos`). |
+| `GET /api/captacion/oportunidades/:slug` | Una oportunidad. |
+| `PUT /api/captacion/oportunidades/:slug` | Crea o sustituye: `{ idFuente?, nombre, estado, datos, correos?, dominios? }`. Si alguno de esos contactos ya está de baja, queda `noContactar` y `descartada`. `datos` hasta 256 KB. `409 id_fuente_duplicado` si el negocio ya está con otro `slug`; `409 baja` si pidió la baja y el estado no es `descartada`. |
+| `POST /api/captacion/bajas` | Registra una baja: `{ slug?, correos?, dominios?, motivo? }`. Marca la oportunidad (`noContactar`, `descartada`) y guarda solo la huella de cada correo y dominio normalizados: HMAC-SHA-256 con un secreto del servidor, creado la primera vez y guardado cifrado en los ajustes (`captacion_bajas_hmac`). |
+| `POST /api/captacion/bajas/consulta` | `{ slug?, correos?, dominios? }` → `{ deBaja, motivos }`. POST para que los correos no queden en la URL. |
+
+Una baja no se borra ni se lista: no hay ruta para ello, tampoco para un
+administrador. Solo sirve para bloquear envíos (condición de Ciberseguridad).
+Un administrador con sesión o token también abre `/api/captacion/*`. En la
+auditoría: `captacion_oportunidad_creada`, `captacion_oportunidad_estado` y
+`captacion_baja` (sin correos ni dominios, solo cuántos), con el actor
+`captación:<nombre de la clave>`, y `captacion_key_created` /
+`captacion_key_revoked`. Pruebas: `server/test/captacion.test.ts`.
 
 ### 6.10 «Pendiente»: la bandeja del propietario (`pendientes.ts`, `resumendiario.ts`)
 
