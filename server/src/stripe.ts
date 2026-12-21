@@ -6,7 +6,7 @@
  * Todo es opcional: si no hay clave configurada, la ruta lo indica y sigue
  * ofreciéndose la transferencia bancaria. Nunca se registran las claves.
  */
-import { getSetting, setSetting } from './db';
+import { getSetting } from './db';
 import { hmacSha256, randomToken, safeEqual } from './util';
 
 const STRIPE_API = 'https://api.stripe.com/v1';
@@ -93,19 +93,20 @@ export interface StripeBankTransferSettings {
   country: TransferCountry;
 }
 
-/** Ajustes de la transferencia por Stripe (en `settings`, como las claves). Por defecto, apagada y NL. */
+/**
+ * Transferencia por Stripe: RETIRADA. Stripe solo da IBAN virtuales de otros
+ * países, y a un negocio de aquí le da más confianza pagar a un IBAN español:
+ * la transferencia va a la cuenta propia (Qonto) y la concilia
+ * `transferencias.ts`. Queda siempre apagada aunque el ajuste antiguo siga
+ * guardado; el código que la usaba se mantiene para leer un cobro que ya
+ * estuviera en curso.
+ */
 export function getStripeBankTransfer(): StripeBankTransferSettings {
   const country = (getSetting('stripeBankTransferCountry') ?? '').toUpperCase();
   return {
-    enabled: getSetting('stripeBankTransfer') === '1',
+    enabled: false,
     country: (TRANSFER_COUNTRIES as readonly string[]).includes(country) ? (country as TransferCountry) : 'NL',
   };
-}
-
-export function setStripeBankTransfer(patch: Partial<StripeBankTransferSettings>): StripeBankTransferSettings {
-  if (patch.enabled !== undefined) setSetting('stripeBankTransfer', patch.enabled ? '1' : null);
-  if (patch.country !== undefined) setSetting('stripeBankTransferCountry', patch.country);
-  return getStripeBankTransfer();
 }
 
 /**

@@ -11,6 +11,7 @@
  *   con plazo de 6 s y caché de 60 s, y si falla el resumen sigue respondiendo.
  * - Errores siempre `{ error, code }` (y `errors` en las validaciones).
  */
+import { metodosDeCobro } from '../cobro';
 import { errorNifCliente } from '../nif';
 import { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { ZodError, z } from 'zod';
@@ -574,6 +575,7 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
   // 3.1 Estado
   app.get('/api/portal/ping', async () => {
     const settings = getPortalSettings();
+    const metodos = metodosDeCobro();
     return {
       ok: true,
       brand: brandName(),
@@ -583,9 +585,15 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
         mail: mailwayConfigured(),
         ai: anyProviderConfigured(),
         selfService: settings.selfService,
-        // Cómo se puede pagar con Stripe (la web lo dice junto al botón).
-        // `bankTransfer`: transferencia por Stripe (IBAN europeo de Stripe).
-        payments: { card: stripeDisponible(), bankTransfer: transferenciaStripeDisponible() },
+        // Cómo se puede pagar (la web lo dice junto al botón). `bankTransfer`
+        // era la transferencia por Stripe (IBAN extranjero): ya no se ofrece y
+        // queda siempre en false por compatibilidad. `transfer`: la
+        // transferencia a nuestra cuenta, y si su cobro se registra solo.
+        payments: {
+          card: stripeDisponible(),
+          bankTransfer: transferenciaStripeDisponible(),
+          transfer: { available: metodos.transferencia.disponible, automatic: metodos.transferencia.conciliacionAutomatica },
+        },
       },
     };
   });

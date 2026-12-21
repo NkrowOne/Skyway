@@ -77,27 +77,13 @@ interface BorradorStripe {
   secreta: string;
   webhook: string;
   publicable: string;
-  /** Transferencia por Stripe: IBAN virtual europeo de Stripe y conciliación automática. */
-  transferencia: boolean;
-  paisTransferencia: string;
 }
-
-/** Países con IBAN virtual de Stripe (España no: Stripe lo retira). */
-const PAISES_TRANSFERENCIA: { value: string; label: string }[] = [
-  { value: 'NL', label: 'Países Bajos' },
-  { value: 'IE', label: 'Irlanda' },
-  { value: 'DE', label: 'Alemania' },
-  { value: 'BE', label: 'Bélgica' },
-  { value: 'FR', label: 'Francia' },
-];
 
 /** Stripe, para cobrar con tarjeta mediante un enlace de pago. Es opcional. */
 export function AjustesStripe({ q }: { q: Consulta }) {
   const s = q.data?.stripe;
   const { d, set, sucio, descartar } = useBorrador<BorradorStripe>(
-    s
-      ? { secreta: '', webhook: '', publicable: s.publishableKey, transferencia: !!s.bankTransfer, paisTransferencia: s.bankTransferCountry || 'NL' }
-      : undefined,
+    s ? { secreta: '', webhook: '', publicable: s.publishableKey } : undefined,
   );
   const guardar = useGuardarPerfil('Claves de Stripe guardadas');
   const [guardado, destello] = useFlash();
@@ -107,7 +93,7 @@ export function AjustesStripe({ q }: { q: Consulta }) {
     <Seccion
       id="stripe"
       titulo="Cobro con tarjeta"
-      descripcion="Opcional. Con Stripe conectado, cada factura puede cobrarse con un enlace de pago y se marca como pagada al completarse."
+      descripcion="Opcional. Con Stripe conectado, cada factura puede cobrarse con tarjeta mediante un enlace de pago y se marca como pagada al completarse. La transferencia va a la cuenta de «Cobro por transferencia»."
       estado={
         s
           ? s.hasSecretKey && s.hasWebhookSecret
@@ -154,37 +140,13 @@ export function AjustesStripe({ q }: { q: Consulta }) {
               <Field label="Clave publicable (pk_…)">
                 <input className="input font-mono" value={d.publicable} onChange={(e) => set({ publicable: e.target.value })} placeholder="pk_live_…" spellCheck={false} />
               </Field>
-              <div className="grid gap-3.5 sm:grid-cols-2">
-                <label className="flex items-start gap-2.5 text-sm text-txt">
-                  <input type="checkbox" className="mt-1" checked={d.transferencia} onChange={(e) => set({ transferencia: e.target.checked })} />
-                  <span>
-                    Ofrecer también la transferencia por Stripe
-                    <span className="block text-xs leading-5 text-sub">
-                      El cliente recibe un IBAN de Stripe y una referencia; el cobro se registra solo al llegar el dinero. Actívala también en los métodos de pago del panel de Stripe.
-                    </span>
-                  </span>
-                </label>
-                <Field label="País del IBAN" hint="Stripe ya no da IBAN de España.">
-                  <select className="input" value={d.paisTransferencia} disabled={!d.transferencia} onChange={(e) => set({ paisTransferencia: e.target.value })}>
-                    {PAISES_TRANSFERENCIA.map((p) => (
-                      <option key={p.value} value={p.value}>
-                        {p.label}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-              </div>
             </Cuerpo>
             <PieGuardar
               sucio={sucio}
               guardando={guardar.isPending}
               guardado={guardado}
               onGuardar={() => {
-                const cuerpo: Record<string, unknown> = {
-                  stripePublishableKey: d.publicable.trim(),
-                  stripeBankTransfer: d.transferencia,
-                  stripeBankTransferCountry: d.paisTransferencia,
-                };
+                const cuerpo: Record<string, unknown> = { stripePublishableKey: d.publicable.trim() };
                 // Las claves secretas solo viajan si se han escrito: vacías no borran las guardadas.
                 if (d.secreta.trim()) cuerpo.stripeSecretKey = d.secreta.trim();
                 if (d.webhook.trim()) cuerpo.stripeWebhookSecret = d.webhook.trim();
