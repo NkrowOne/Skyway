@@ -97,11 +97,14 @@ const entero = (que: string, min: number, max: number) =>
     .min(min, `${que} debe estar entre ${min} y ${max}.`)
     .max(max, `${que} debe estar entre ${min} y ${max}.`);
 
+// Topes: ninguna copia pasa de unos 6 meses. Con la rotación del archivo de
+// Drive (30 días), el plazo máximo de conservación queda en los 7 meses que
+// fija Legal (RGPD art. 5.1.e; docs/COPIAS.md §8).
 const retencionSchema = z
   .object({
-    diarias: entero('Las copias diarias', 1, 365),
-    semanales: entero('Las copias semanales', 0, 520),
-    mensuales: entero('Las copias mensuales', 0, 240),
+    diarias: entero('Las copias diarias', 1, 180),
+    semanales: entero('Las copias semanales', 0, 26),
+    mensuales: entero('Las copias mensuales', 0, 6),
   })
   .strict('La retención solo admite «diarias», «semanales» y «mensuales».');
 

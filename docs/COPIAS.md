@@ -538,6 +538,10 @@ Skyway y Mailway cambian; las copias se pensaron para eso:
   días (7), de las últimas `RETENCION_SEMANALES` semanas (4) y de los últimos
   `RETENCION_MENSUALES` meses (6). Las parciales (antes de actualizar, de un
   proyecto) se guardan 14 días.
+- **Plazo máximo de conservación: 7 meses** (Legal, RGPD art. 5.1.e). Por eso
+  la retención tiene tope en el panel, en la ruta y en `copias.sh`: 180
+  diarias, 26 semanales y 6 mensuales. Con la rotación de 30 días del archivo
+  de Drive (§1.6), ningún dato pasa de unos 7 meses fuera del servidor.
 - Una vez por semana, tras la copia, se limpian los datos que ya no usa
   ninguna copia (`restic prune`) y se comprueba el repositorio
   (`restic check`); una vez al mes, leyendo además el 5 % de los datos.

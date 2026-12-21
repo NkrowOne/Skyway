@@ -259,6 +259,10 @@ validar_ajustes() {
     [[ "$n" =~ ^[0-9]{1,5}$ ]] || die "Los valores de retención y PAUSA_MAXIMA deben ser números enteros."
   done
   (( CFG_RETENCION_DIARIAS >= 1 )) || die "RETENCION_DIARIAS debe ser al menos 1."
+  # Plazo máximo de conservación (Legal, 7 meses con el archivo de Drive):
+  # ninguna copia pasa de unos 6 meses (docs/COPIAS.md §8).
+  (( CFG_RETENCION_DIARIAS <= 180 && CFG_RETENCION_SEMANALES <= 26 && CFG_RETENCION_MENSUALES <= 6 )) \
+    || die "La retención máxima es de 180 diarias, 26 semanales y 6 mensuales (plazo de conservación de 7 meses, docs/COPIAS.md §8)."
   [[ -z "$CFG_AVISO_URL" || "$CFG_AVISO_URL" =~ ^https://[^[:space:]]+$ ]] || die "AVISO_URL debe empezar por https://."
 }
 

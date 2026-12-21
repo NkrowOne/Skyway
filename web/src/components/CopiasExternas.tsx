@@ -726,9 +726,9 @@ function FormAjustes({ datos }: { datos: SituacionCopias }) {
         <Field label="Hora de la copia diaria" hint="Hora del servidor.">
           <input type="time" className="input tnum" value={hora} onChange={(e) => setHora(e.target.value)} />
         </Field>
-        {numero('diarias', 'Copias diarias que se conservan', 1, 365)}
-        {numero('semanales', 'Copias semanales', 0, 520)}
-        {numero('mensuales', 'Copias mensuales', 0, 240)}
+        {numero('diarias', 'Copias diarias que se conservan', 1, 180)}
+        {numero('semanales', 'Copias semanales', 0, 26)}
+        {numero('mensuales', 'Copias mensuales', 0, 6)}
       </div>
 
       <div className="flex flex-col gap-2">
