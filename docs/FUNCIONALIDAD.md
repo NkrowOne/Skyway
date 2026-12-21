@@ -3709,17 +3709,51 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
 - Topes: 5 intentos por `waId` y hora → 24 h de bloqueo y aviso a la
   administración; 3 códigos por cuenta y día; 30 códigos por hora en total;
   acciones por día (`topeAccionesDiario`, `429 tope_acciones`).
+- **Prueba firmada de Meta** (`whatsappprueba.ts`): la clave sola no actúa en
+  nombre de ningún número. Toda ruta que lo hace (entrada, verificar,
+  confirmar el código, ficha, IA, proponer y confirmar acciones, derivar,
+  avisos y todas las `/admin/*`) lleva `{ waId, wamid, prueba: { cuerpo,
+  firma } }`: el cuerpo crudo del webhook en base64 y su
+  `X-Hub-Signature-256`. Skyway comprueba el HMAC SHA-256 con el secreto de la
+  aplicación de Ajustes (tiempo constante), busca dentro el mensaje `wamid`
+  escrito desde `waId`, exige su `timestamp` de Meta de menos de 10 minutos y
+  lo que pida la ruta (confirmar: el botón `acc:<id>` de esa acción; cerrar:
+  `cerrar:<conversación>`; activar avisos: `avisos:si`; desactivar: el texto
+  «BAJA»; verificar, el código, el PIN y la respuesta de la administración:
+  ese mismo texto en el mensaje firmado; IA y consulta: un texto). Las que
+  cambian algo consumen el `wamid` una vez por ámbito (`whatsapp_pruebas`,
+  purga a los 20 min); la entrada no, porque ya es idempotente por `wamid` y
+  Meta reenvía los avisos. Errores: sin secreto `503 whatsapp_no_configurado`
+  (falla cerrado), sin prueba `401 prueba_requerida`, firma que no cuadra
+  `401 prueba_invalida`, otro mensaje o contenido `403 prueba_no_corresponde`,
+  más de 10 minutos `403 prueba_caducada`, reutilizada `409 prueba_usada`.
+  La prueba nunca se guarda ni se registra (puede llevar el PIN).
 - Acciones (`enlace_pago`, `transferencia`, `elegir_dominio`,
-  `dominio_propio`, `crear_buzon`, `crear_alias`, `reenviar_configuracion`,
-  `enlace_contrasena`): se guardan en el servidor y el botón lleva un id de un
-  solo uso que caduca a los 10 minutos (`410 accion_caducada`). El importe
-  sale de la factura. Todo lo de Mailway comprueba antes que el dominio o el
-  buzón es de la cuenta (`404 no_encontrado` sin detalle). Las contraseñas de
-  buzón nunca pasan por WhatsApp: van en el enlace de configuración al correo
-  de facturación.
+  `dominio_propio`, `crear_buzon`, `crear_alias`, `reenviar_configuracion`):
+  se guardan en el servidor y el botón lleva un id de un solo uso que caduca a
+  los 10 minutos (`410 accion_caducada`). Sus `params` se validan con zod
+  estricto (`.strict()`, dominio por etiquetas, parte local sin puntos
+  seguidos, nombre visible sin saltos de línea, ids `[A-Za-z0-9_-]`) al
+  proponer y otra vez al ejecutar; los ids (factura, alta, buzón) solo valen si
+  son de la cuenta. El importe sale de la factura. Todo lo de Mailway comprueba
+  antes que el dominio o el buzón es de la cuenta (`404 no_encontrado` sin
+  detalle). **Por WhatsApp no se cambia ni se pide cambiar ninguna
+  contraseña** (sin `enlace_contrasena`, veto de Ciberseguridad): el bot
+  ofrece una persona o el Área de clientes. Una acción pendiente de un tipo
+  retirado responde `410`.
+- Topes de IA (`POST /ia`, antes de cada uso de la IA): por número y día de
+  Madrid (`topeIaPorNumero`, 30 por defecto) y entre todos
+  (`topeIaDiario`, 500), en `whatsapp_ia_usos`; con 0, sin IA. Responde
+  `{ permitido }` (y `motivo`: `numero`, `global` o `no_verificado`); al
+  agotar el global, un aviso a la administración al día.
+- PIN de la administración: nunca en claro. El bot envía a `entrada` el texto
+  redactado («pin ······») y Skyway redacta además cualquier texto del número
+  de la administración que parezca un PIN antes de guardarlo; la auditoría
+  solo anota el tipo del mensaje.
 - Administración: el número de la administración (Ajustes) y un PIN (scrypt,
   6–12 cifras; 5 fallos → 1 h de bloqueo y aviso; vale 12 h) para consultar,
-  responder y cerrar desde WhatsApp.
+  responder y cerrar desde WhatsApp; cada orden, con la prueba firmada de su
+  mensaje.
 - Cola de salida: el bot recoge los mensajes (`GET salida`, con reserva de
   2 minutos) y marca cada uno; fuera de la ventana de 24 h sale la plantilla
   `aviso_nubimio`; los avisos no urgentes esperan al fin del silencio.
@@ -3741,18 +3775,19 @@ clave, con las reglas de `managedenv`: una variable puesta a mano gana):
 
 | Ruta (clave `skw_`, prefijo `/api/whatsapp/bot`) | Qué hace |
 |---|---|
-| `GET /config` | Activo, número de la administración, silencio y topes. |
-| `POST /entrada` | Registra un mensaje entrante (idempotente por `wamid`) y devuelve la identidad del número. |
+| `GET /config` | Activo, número de la administración, silencio y topes (`topeIaDiario`, `topeIaPorNumero`, `topeAccionesDiario`). |
+| `POST /entrada` | Con prueba. Registra un mensaje entrante (idempotente por `wamid`) y devuelve la identidad del número. |
 | `POST /salida-registro` | Registra un mensaje que el bot ha enviado en la conversación. |
-| `POST /verificar` | `{ waId, codigoCliente }`: vincula por teléfono o envía el código al correo. |
-| `POST /confirmar-codigo` | `{ waId, codigo }`. |
-| `GET /ficha?waId=` | Ficha común de la cuenta: datos, facturas, altas, dominios, correo. |
-| `POST /acciones` | `{ waId, tipo, params }`: propone una acción; devuelve su id y el resumen a confirmar. |
-| `POST /acciones/:id/confirmar` | `{ waId }`: la ejecuta una vez. |
-| `POST /derivar` | `{ waId, motivo }`: pasa a atención personal y avisa a la administración. |
-| `POST /avisos` | `{ waId, activar }`: avisos de la cuenta por WhatsApp. |
+| `POST /verificar` | Con prueba. `{ codigoCliente }`: vincula por teléfono o envía el código al correo. |
+| `POST /confirmar-codigo` | Con prueba. `{ codigo }`. |
+| `POST /ficha` | Con prueba. Ficha común de la cuenta: datos, facturas, altas, dominios, correo. |
+| `POST /ia` | Con prueba (un texto). Cuenta un uso de la IA si quedan: `{ permitido, motivo? }`. |
+| `POST /acciones` | Con prueba. `{ tipo, params }`: propone una acción; devuelve su id y el resumen a confirmar. |
+| `POST /acciones/:id/confirmar` | Con prueba del botón `acc:<id>`: la ejecuta una vez. |
+| `POST /derivar` | Con prueba. `{ motivo }`: pasa a atención personal y avisa a la administración. |
+| `POST /avisos` | Con prueba. `{ activar }`: avisos de la cuenta por WhatsApp. |
 | `GET /salida`, `POST /salida/:id` | Cola de salida y su resultado (`enviado`/`fallido`). |
-| `POST /admin/pin`, `GET /admin/consulta`, `POST /admin/responder`, `POST /admin/cerrar` | Solo el número de la administración (si no, `404`); consulta, responder y cerrar piden el PIN vigente (`403 pin_requerido`). |
+| `POST /admin/pin`, `POST /admin/consulta`, `POST /admin/responder`, `POST /admin/cerrar` | Con prueba. Solo el número de la administración (si no, `404`); consulta, responder y cerrar piden el PIN vigente (`403 pin_requerido`). |
 
 | Ruta del panel (administrador) | Qué hace |
 |---|---|

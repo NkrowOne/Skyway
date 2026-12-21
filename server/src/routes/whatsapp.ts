@@ -46,10 +46,12 @@ import {
   responderACliente,
   tomarSalida,
   cuentaDeNumero,
+  usarIa,
   verificarNumero,
   vistaConversacion,
   vistaNumero,
 } from '../whatsapp';
+import { MensajeFirmado, Prueba, PruebaError, comprobarPrueba, pruebaSchema } from '../whatsappprueba';
 import { WHATSAPP_DIAS, actorWhatsapp, generateWhatsappKey, hashWhatsapp } from '../whatsappauth';
 import {
   WhatsappAjustes,
@@ -176,6 +178,7 @@ function vistaAjustes() {
     dondominioUmbralCents: a.dondominioUmbralCents,
     silencio: a.silencio,
     topeIaDiario: a.topeIaDiario,
+    topeIaPorNumero: a.topeIaPorNumero,
     topeAccionesDiario: a.topeAccionesDiario,
     verifyToken: a.verifyToken,
     webhookUrl: urlWebhook(a.serviceId),
@@ -205,6 +208,7 @@ const ajustesSchema = z
     dondominioUmbralCents: z.number().int().min(0).max(10_000_000),
     silencio: z.object({ desde: hora, hasta: hora }),
     topeIaDiario: z.number().int().min(0).max(100_000),
+    topeIaPorNumero: z.number().int().min(0).max(10_000),
     topeAccionesDiario: z.number().int().min(0).max(100_000),
     /** Cadena vacía = borrar; ausente = no cambiar. */
     token: z.string().trim().max(2000).optional(),
@@ -216,7 +220,7 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
   escucharPagosWhatsapp();
 
   app.setErrorHandler((err: FastifyError, req, reply) => {
-    if (err instanceof WhatsappError) return error(reply, err.status, err.code, err.message);
+    if (err instanceof WhatsappError || err instanceof PruebaError) return error(reply, err.status, err.code, err.message);
     if (err instanceof ZodError) return error(reply, 400, 'validation', err.issues[0]?.message ?? 'Los datos no son válidos.');
     const status = typeof err.statusCode === 'number' && err.statusCode >= 400 ? err.statusCode : 500;
     if (status >= 500) req.log.error(err);
@@ -224,41 +228,65 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
   });
 
   // ---- API del bot (clave skw_) ----
+  // Toda ruta que actúa en nombre de un número exige la prueba firmada de Meta
+  // (`whatsappprueba.ts`): la clave sola no basta para hablar como nadie.
   app.register(async (bot) => {
     bot.addHook('preHandler', soloBot);
 
+    /** La prueba del mensaje `wamid` de `waId`; con `ambito`, se consume (una vez). */
+    const probar = (b: { waId: string; wamid: string; prueba?: Prueba }, ambito?: string, cumple?: (m: MensajeFirmado) => boolean) =>
+      comprobarPrueba(b.prueba, { waId: b.waId, wamid: b.wamid, ambito, cumple });
+    const conPrueba = { waId, wamid, prueba: pruebaSchema.optional() };
+    const esBoton = (id: string) => (m: MensajeFirmado) => (m.tipo === 'boton' || m.tipo === 'lista') && m.botonId === id;
+    const esTexto = (m: MensajeFirmado) => m.tipo === 'texto';
+    const sinEspacios = (t: string) => t.replace(/[\s-]/g, '').toUpperCase();
+
     bot.get('/api/whatsapp/bot/config', async () => {
       const a = leerAjustesWhatsapp();
-      return { activo: a.activo, adminNumber: a.adminNumber, silencio: a.silencio, topeIaDiario: a.topeIaDiario, topeAccionesDiario: a.topeAccionesDiario };
+      return {
+        activo: a.activo,
+        adminNumber: a.adminNumber,
+        silencio: a.silencio,
+        topeIaDiario: a.topeIaDiario,
+        topeIaPorNumero: a.topeIaPorNumero,
+        topeAccionesDiario: a.topeAccionesDiario,
+      };
     });
 
     bot.post('/api/whatsapp/bot/entrada', async (req) => {
       const b = parse(
-        z.object({
-          waId,
-          wamid,
-          nombrePerfil: z.string().trim().max(120).optional(),
-          tipo: z.enum(['texto', 'boton', 'lista', 'otro']),
-          texto: z.string().max(4096).optional(),
-          botonId: z.string().max(256).optional(),
-          citaWamid: wamid.optional(),
-        }),
+        z
+          .object({
+            ...conPrueba,
+            nombrePerfil: z.string().trim().max(120).optional(),
+            tipo: z.enum(['texto', 'boton', 'lista', 'otro']),
+            texto: z.string().max(4096).optional(),
+            botonId: z.string().max(256).optional(),
+            citaWamid: wamid.optional(),
+          })
+          .strict(),
         req.body,
       );
-      const r = registrarEntrada(b);
+      // Sin consumir: la entrada ya es idempotente por `wamid` (Meta reenvía los avisos).
+      probar(b);
+      const { prueba: _prueba, ...entrada } = b;
+      const r = registrarEntrada(entrada);
+      // En la auditoría, solo el tipo: nunca el texto (puede ser el PIN de la administración).
       if (!r.duplicado) anotar(req, 'whatsapp_entrada', { type: 'whatsapp_conversacion', id: r.conversacion.id, detail: b.tipo });
       return r;
     });
 
     bot.post('/api/whatsapp/bot/salida-registro', async (req) => {
-      const b = parse(z.object({ waId, wamid: wamid.optional(), autor: z.literal('bot'), tipo: z.string().trim().min(1).max(40), texto: z.string().max(4096) }), req.body);
+      const b = parse(z.object({ waId, wamid: wamid.optional(), autor: z.literal('bot'), tipo: z.string().trim().min(1).max(40), texto: z.string().max(4096) }).strict(), req.body);
       registrarSalidaDelBot(b);
       anotar(req, 'whatsapp_salida_registro', { type: 'whatsapp_numero', id: b.waId.slice(-4), detail: b.tipo });
       return { ok: true };
     });
 
     bot.post('/api/whatsapp/bot/verificar', async (req) => {
-      const b = parse(z.object({ waId, codigoCliente: z.string().trim().min(1).max(20) }), req.body);
+      const b = parse(z.object({ ...conPrueba, codigoCliente: z.string().trim().min(1).max(20) }).strict(), req.body);
+      // El código tiene que estar en el mensaje firmado: nadie verifica un número con un código que no escribió.
+      probar(b, 'verificar', (m) => esTexto(m) && sinEspacios(m.texto).includes(sinEspacios(b.codigoCliente)));
       const resultado = await verificarNumero(b.waId, b.codigoCliente);
       // Sin el código en la auditoría: solo el resultado (que ya es igual exista o no).
       anotar(req, 'whatsapp_verificar', { type: 'whatsapp_numero', id: b.waId.slice(-4), detail: resultado });
@@ -266,23 +294,37 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
     });
 
     bot.post('/api/whatsapp/bot/confirmar-codigo', async (req) => {
-      const b = parse(z.object({ waId, codigo: z.string().trim().min(1).max(12) }), req.body);
+      const b = parse(z.object({ ...conPrueba, codigo: z.string().trim().min(1).max(12) }).strict(), req.body);
+      probar(b, 'confirmar-codigo', (m) => esTexto(m) && m.texto.replace(/\D/g, '') === b.codigo.replace(/\D/g, ''));
       const resultado = confirmarCodigo(b.waId, b.codigo);
       anotar(req, 'whatsapp_confirmar_codigo', { type: 'whatsapp_numero', id: b.waId.slice(-4), detail: resultado });
       return { resultado };
     });
 
-    bot.get('/api/whatsapp/bot/ficha', async (req) => {
-      const q = parse(z.object({ waId }), req.query);
-      const ws = cuentaDeNumero(q.waId);
+    bot.post('/api/whatsapp/bot/ficha', async (req) => {
+      const b = parse(z.object(conPrueba).strict(), req.body);
+      // Lectura: sin consumir (un mismo mensaje puede leer la ficha varias veces).
+      probar(b);
+      const ws = cuentaDeNumero(b.waId);
       if (!ws) throw new WhatsappError(404, 'no_verificado', 'El número no está vinculado a ninguna cuenta.');
       const ficha = await fichaComun(ws.id);
       if (!ficha) throw new WhatsappError(404, 'no_verificado', 'El número no está vinculado a ninguna cuenta.');
       return ficha;
     });
 
+    bot.post('/api/whatsapp/bot/ia', async (req) => {
+      const b = parse(z.object(conPrueba).strict(), req.body);
+      // Una respuesta con IA por mensaje de texto del cliente.
+      probar(b, 'ia', esTexto);
+      const r = usarIa(b.waId);
+      if (!r.permitido) anotar(req, 'whatsapp_tope_ia', { type: 'whatsapp_numero', id: b.waId.slice(-4), detail: r.motivo });
+      return r;
+    });
+
     bot.post('/api/whatsapp/bot/acciones', async (req) => {
-      const b = parse(z.object({ waId, tipo: z.enum(TIPOS_ACCION), params: z.record(z.unknown()).default({}) }), req.body);
+      const b = parse(z.object({ ...conPrueba, tipo: z.enum(TIPOS_ACCION), params: z.record(z.unknown()).default({}) }).strict(), req.body);
+      // Proponer no ejecuta nada, pero el resumen lleva datos de la cuenta: solo para quien escribió.
+      probar(b);
       const r = await proponerAccion(b.waId, b.tipo, b.params);
       anotar(req, 'whatsapp_accion_propuesta', { type: 'whatsapp_accion', id: r.id.slice(0, 8), detail: b.tipo });
       return r;
@@ -291,34 +333,39 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
     bot.post('/api/whatsapp/bot/acciones/:id/confirmar', async (req) => {
       const { id } = req.params as { id: string };
       if (!/^[A-Za-z0-9_-]{16,64}$/.test(id)) throw new WhatsappError(404, 'no_encontrado', 'No se ha encontrado.');
-      const b = parse(z.object({ waId }), req.body);
+      const b = parse(z.object(conPrueba).strict(), req.body);
+      // Solo el botón «Confirmar» de esta acción, pulsado por ese número.
+      probar(b, 'confirmar', esBoton(`acc:${id}`));
       const { accion, resultado } = await confirmarAccion(id, b.waId);
       audit(req, `whatsapp_accion_${accion.tipo}`, { type: 'workspace', id: accion.workspace_id, detail: resultado.resultado }, req.whatsapp ? actorWhatsapp(req.whatsapp) : undefined);
       return resultado;
     });
 
     bot.post('/api/whatsapp/bot/derivar', async (req) => {
-      const b = parse(z.object({ waId, motivo: z.string().trim().min(1).max(500) }), req.body);
+      const b = parse(z.object({ ...conPrueba, motivo: z.string().trim().min(1).max(500) }).strict(), req.body);
+      probar(b, 'derivar');
       derivar(b.waId, b.motivo);
       anotar(req, 'whatsapp_derivar', { type: 'whatsapp_numero', id: b.waId.slice(-4) });
       return { ok: true };
     });
 
     bot.post('/api/whatsapp/bot/avisos', async (req) => {
-      const b = parse(z.object({ waId, activar: z.boolean() }), req.body);
+      const b = parse(z.object({ ...conPrueba, activar: z.boolean() }).strict(), req.body);
+      // Activar: el botón «Recibir avisos». Desactivar: el texto «BAJA».
+      probar(b, 'avisos', b.activar ? esBoton('avisos:si') : (m) => esTexto(m) && /^\s*baja[\s!.]*$/i.test(m.texto));
       cambiarAvisos(b.waId, b.activar);
       anotar(req, b.activar ? 'whatsapp_avisos_on' : 'whatsapp_avisos_off', { type: 'whatsapp_numero', id: b.waId.slice(-4) });
       return { ok: true };
     });
 
     bot.get('/api/whatsapp/bot/salida', async (req) => {
-      const q = parse(z.object({ limite: z.coerce.number().int().min(1).max(50).default(20) }), req.query);
+      const q = parse(z.object({ limite: z.coerce.number().int().min(1).max(50).default(20) }).strict(), req.query);
       return { mensajes: tomarSalida(q.limite) };
     });
 
     bot.post('/api/whatsapp/bot/salida/:id', async (req) => {
       const { id } = req.params as { id: string };
-      const b = parse(z.object({ estado: z.enum(['enviado', 'fallido']), wamid: wamid.optional(), error: z.string().max(500).optional() }), req.body);
+      const b = parse(z.object({ estado: z.enum(['enviado', 'fallido']), wamid: wamid.optional(), error: z.string().max(500).optional() }).strict(), req.body);
       if (!marcarSalida(id, b)) throw new WhatsappError(404, 'no_encontrado', 'No se ha encontrado.');
       anotar(req, 'whatsapp_salida', { type: 'whatsapp_salida', id, detail: b.estado });
       return { ok: true };
@@ -334,26 +381,36 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
     };
 
     bot.post('/api/whatsapp/bot/admin/pin', async (req) => {
-      const b = parse(z.object({ waId, pin: z.string().trim().min(1).max(20) }), req.body);
+      const b = parse(z.object({ ...conPrueba, pin: z.string().trim().min(1).max(20) }).strict(), req.body);
       soloAdmin(b.waId);
+      // El PIN tiene que ser el del mensaje firmado. Se compara aquí y nunca se guarda ni se registra.
+      probar(b, 'pin', (m) => esTexto(m) && m.texto.replace(/\D/g, '') === b.pin.replace(/\D/g, ''));
       const resultado = comprobarPin(b.pin);
       anotar(req, 'whatsapp_admin_pin', { type: 'whatsapp_admin', id: 'pin', detail: resultado });
       return { resultado };
     });
 
-    bot.get('/api/whatsapp/bot/admin/consulta', async (req) => {
-      const q = parse(
-        z.object({ waId, que: z.enum(['pendientes', 'impagadas', 'altas', 'saldo', 'cliente']), codigo: z.string().trim().max(20).optional() }),
-        req.query,
+    bot.post('/api/whatsapp/bot/admin/consulta', async (req) => {
+      const b = parse(
+        z
+          .object({ ...conPrueba, que: z.enum(['pendientes', 'impagadas', 'altas', 'saldo', 'cliente']), codigo: z.string().trim().max(20).optional() })
+          .strict(),
+        req.body,
       );
-      soloAdmin(q.waId);
-      if (q.que !== 'pendientes') conPin();
-      return consultaAdmin(q.que, q.codigo);
+      soloAdmin(b.waId);
+      probar(b, 'consulta', esTexto);
+      if (b.que !== 'pendientes') conPin();
+      return consultaAdmin(b.que, b.codigo);
     });
 
     bot.post('/api/whatsapp/bot/admin/responder', async (req) => {
-      const b = parse(z.object({ waId, conversacionId: z.string().trim().max(80).optional(), citaWamid: wamid.optional(), texto: z.string().trim().min(1).max(3500) }), req.body);
+      const b = parse(
+        z.object({ ...conPrueba, conversacionId: z.string().trim().max(80).optional(), citaWamid: wamid.optional(), texto: z.string().trim().min(1).max(3500) }).strict(),
+        req.body,
+      );
       soloAdmin(b.waId);
+      // Lo que llega al cliente es lo que Eduardo escribió de verdad, citando lo que dice que cita.
+      probar(b, 'responder', (m) => esTexto(m) && m.texto.trim() === b.texto && (!b.citaWamid || m.citaWamid === b.citaWamid));
       conPin();
       const destino = b.conversacionId ?? (b.citaWamid ? conversacionCitada(b.citaWamid) : null);
       // Nunca la conversación del propio Eduardo: citar uno de sus mensajes no es responder a un cliente.
@@ -365,8 +422,10 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
     });
 
     bot.post('/api/whatsapp/bot/admin/cerrar', async (req) => {
-      const b = parse(z.object({ waId, conversacionId: z.string().trim().min(1).max(80) }), req.body);
+      const b = parse(z.object({ ...conPrueba, conversacionId: z.string().trim().min(1).max(80) }).strict(), req.body);
       soloAdmin(b.waId);
+      // El botón «Cerrar» de esa conversación.
+      probar(b, 'cerrar', esBoton(`cerrar:${b.conversacionId}`));
       conPin();
       const conv = cerrarConversacion(b.conversacionId, 'bot');
       anotar(req, 'whatsapp_admin_cerrar', { type: 'whatsapp_conversacion', id: conv.id });
@@ -396,6 +455,7 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
         ...(b.dondominioUmbralCents !== undefined ? { dondominioUmbralCents: b.dondominioUmbralCents } : {}),
         ...(b.silencio !== undefined ? { silencio: b.silencio } : {}),
         ...(b.topeIaDiario !== undefined ? { topeIaDiario: b.topeIaDiario } : {}),
+        ...(b.topeIaPorNumero !== undefined ? { topeIaPorNumero: b.topeIaPorNumero } : {}),
         ...(b.topeAccionesDiario !== undefined ? { topeAccionesDiario: b.topeAccionesDiario } : {}),
       };
       guardarAjustesWhatsapp(siguiente);

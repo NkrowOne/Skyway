@@ -39,7 +39,10 @@ export interface WhatsappAjustes {
   adminPinHash: string;
   dondominioUmbralCents: number;
   silencio: Silencio;
+  /** Respuestas con IA al día entre todos los números (0: sin IA). */
   topeIaDiario: number;
+  /** Respuestas con IA al día de un mismo número (0: sin IA). */
+  topeIaPorNumero: number;
   topeAccionesDiario: number;
 }
 
@@ -60,6 +63,7 @@ export const AJUSTES_POR_DEFECTO: WhatsappAjustes = {
   dondominioUmbralCents: 3000,
   silencio: { desde: '22:00', hasta: '08:00' },
   topeIaDiario: 500,
+  topeIaPorNumero: 30,
   topeAccionesDiario: 200,
 };
 
@@ -94,6 +98,7 @@ export function leerAjustesWhatsapp(): WhatsappAjustes {
       hasta: HORA_RE.test(texto(sil.hasta, 5)) ? texto(sil.hasta, 5) : d.silencio.hasta,
     },
     topeIaDiario: entero(raw.topeIaDiario, d.topeIaDiario, 0, 100_000),
+    topeIaPorNumero: entero(raw.topeIaPorNumero, d.topeIaPorNumero, 0, 10_000),
     topeAccionesDiario: entero(raw.topeAccionesDiario, d.topeAccionesDiario, 0, 100_000),
   };
 }

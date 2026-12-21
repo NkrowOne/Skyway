@@ -48,6 +48,7 @@ interface Ajustes {
   dondominioUmbralCents: number;
   silencio: { desde: string; hasta: string };
   topeIaDiario: number;
+  topeIaPorNumero: number;
   topeAccionesDiario: number;
   verifyToken: string;
   webhookUrl: string | null;
@@ -368,6 +369,7 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
     desde: ajustes.silencio.desde,
     hasta: ajustes.silencio.hasta,
     topeIaDiario: String(ajustes.topeIaDiario),
+    topeIaPorNumero: String(ajustes.topeIaPorNumero),
     topeAccionesDiario: String(ajustes.topeAccionesDiario),
   }));
   const [token, setToken] = useState('');
@@ -391,6 +393,7 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
         dondominioUmbralCents: Math.round(Number(f.umbral.replace(',', '.')) * 100) || 0,
         silencio: { desde: f.desde, hasta: f.hasta },
         topeIaDiario: Number(f.topeIaDiario) || 0,
+        topeIaPorNumero: Number(f.topeIaPorNumero) || 0,
         topeAccionesDiario: Number(f.topeAccionesDiario) || 0,
         ...(token ? { token } : {}),
         ...(appSecret ? { appSecret } : {}),
@@ -543,8 +546,11 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
               <input className="input" type="time" value={f.hasta} onChange={(e) => set('hasta', e.target.value)} />
             </Field>
           </div>
-          <Field label="Tope diario de respuestas con IA">
+          <Field label="Tope diario de respuestas con IA" hint="Entre todos los números. Al llegar, el bot responde con el menú. Con 0, sin IA.">
             <input className="input" inputMode="numeric" value={f.topeIaDiario} onChange={(e) => set('topeIaDiario', e.target.value)} />
+          </Field>
+          <Field label="Tope diario de respuestas con IA por número" hint="Para cada cliente. Con 0, sin IA.">
+            <input className="input" inputMode="numeric" value={f.topeIaPorNumero} onChange={(e) => set('topeIaPorNumero', e.target.value)} />
           </Field>
           <Field label="Tope diario de acciones" hint="Pagos, transferencias, buzones y dominios propuestos por el bot.">
             <input className="input" inputMode="numeric" value={f.topeAccionesDiario} onChange={(e) => set('topeAccionesDiario', e.target.value)} />

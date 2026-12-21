@@ -45,6 +45,7 @@ import { saldoDondominio } from './registrador';
 import { enlaceStripeFactura, transferenciaStripeDisponible, urlsDeVuelta, vueltaFacturasAreaClientes } from './routes/billing';
 import { serviciosDeProyectos } from './routes/portal';
 import { InvoiceRow, WorkspaceRow } from './types';
+import { purgarPruebas } from './whatsappprueba';
 import { id as newId, verifyPassword } from './util';
 import {
   Boton,
@@ -435,6 +436,15 @@ export interface Entrada {
   citaWamid?: string;
 }
 
+/** Lo que parece un PIN: «pin 123456» o solo cifras (4 a 12), con o sin espacios. */
+const PARECE_PIN = /^\s*(?:pin\b[\s:]*)?[\d\s·•*]{4,}\s*$|\bpin\b/i;
+export const PIN_REDACTADO = 'pin ······';
+
+/** El texto que se guarda de un mensaje del número de la administración: un PIN nunca, ni redactado por el bot ni sin redactar. */
+export function textoSinPin(waId: string, texto: string): string {
+  return esNumeroAdmin(waId) && PARECE_PIN.test(texto) ? PIN_REDACTADO : texto;
+}
+
 /** Mensaje recibido por el bot. Idempotente por `wamid`. */
 export function registrarEntrada(e: Entrada, ahora = Date.now()) {
   const { conv, nueva } = asegurarConversacion(e.waId, ahora, e.nombrePerfil);
@@ -443,7 +453,7 @@ export function registrarEntrada(e: Entrada, ahora = Date.now()) {
   if (!duplicado) {
     primeraVez = nueva || conv.estado === 'cerrada';
     if (conv.estado === 'cerrada') negocioRun("UPDATE whatsapp_conversations SET estado = 'bot', motivo = NULL, updated_at = ? WHERE id = ?", ahora, conv.id);
-    const texto = e.tipo === 'boton' || e.tipo === 'lista' ? (e.texto ?? e.botonId ?? '') : (e.texto ?? '');
+    const texto = e.tipo === 'boton' || e.tipo === 'lista' ? (e.texto ?? e.botonId ?? '') : textoSinPin(e.waId, e.texto ?? '');
     anotarMensaje({ conversation_id: conv.id, wa_id: e.waId, direccion: 'in', autor: 'cliente', tipo: e.tipo, texto, wamid: e.wamid, cita_wamid: e.citaWamid ?? null }, ahora);
   }
   const actual = getConversacion(conv.id)!;
@@ -595,22 +605,49 @@ export const TIPOS_ACCION = [
   'crear_buzon',
   'crear_alias',
   'reenviar_configuracion',
-  'enlace_contrasena',
 ] as const;
+// Sin `enlace_contrasena` (veto de Ciberseguridad, 21-12-2026): por WhatsApp no se cambia ni se pide
+// cambiar ninguna contraseña. Si el cliente lo pide, el bot ofrece una persona o el Área de clientes.
 
-const idCorto = z.string().trim().min(1).max(80);
-const dominioTexto = z.string().trim().toLowerCase().min(3).max(253).regex(/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z]{2,}$/, 'El dominio no es válido.');
-const parteLocal = z.string().trim().toLowerCase().min(1).max(64).regex(/^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$/, 'El nombre del buzón no es válido.');
+/** Un id nuestro o de Mailway: letras, cifras, «_» y «-». Nada que pueda salir de un texto libre. */
+const idCorto = z.string().trim().min(1).max(80).regex(/^[A-Za-z0-9_-]+$/, 'El identificador no es válido.');
+/** Dominio por etiquetas (1–63, sin guion en los bordes) y un TLD de letras. */
+const dominioTexto = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .min(3)
+  .max(253)
+  .regex(/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/, 'El dominio no es válido.');
+/** Parte local de un buzón o alias: sin puntos seguidos ni en los bordes. */
+const parteLocal = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .min(1)
+  .max(64)
+  .regex(/^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$/, 'El nombre del buzón no es válido.')
+  .refine((v) => !v.includes('..'), 'El nombre del buzón no es válido.');
+/** Nombre visible: letras, cifras, espacios y poca puntuación; sin saltos de línea ni símbolos de marcado. */
+const nombreVisible = z.string().trim().min(1).max(80).regex(/^[\p{L}\p{M}0-9 .'’-]+$/u, 'El nombre no es válido.');
+const direccion = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .max(254)
+  .refine((v) => {
+    const [local, dominio, ...resto] = v.split('@');
+    return resto.length === 0 && parteLocal.safeParse(local).success && dominioTexto.safeParse(dominio).success;
+  }, 'La dirección no es válida.');
 
 export const PARAMS_ACCION = {
   enlace_pago: z.object({ facturaId: idCorto }).strict(),
   transferencia: z.object({ facturaId: idCorto }).strict(),
   elegir_dominio: z.object({ altaId: idCorto, dominio: dominioTexto }).strict(),
   dominio_propio: z.object({ altaId: idCorto, dominio: dominioTexto }).strict(),
-  crear_buzon: z.object({ dominio: dominioTexto, usuario: parteLocal, nombre: z.string().trim().max(80).optional() }).strict(),
-  crear_alias: z.object({ dominio: dominioTexto, alias: parteLocal, destino: z.string().trim().toLowerCase().email().max(254) }).strict(),
+  crear_buzon: z.object({ dominio: dominioTexto, usuario: parteLocal, nombre: nombreVisible.optional() }).strict(),
+  crear_alias: z.object({ dominio: dominioTexto, alias: parteLocal, destino: direccion }).strict(),
   reenviar_configuracion: z.object({ buzonId: idCorto }).strict(),
-  enlace_contrasena: z.object({ buzonId: idCorto }).strict(),
 } as const;
 
 export type TipoAccion = (typeof TIPOS_ACCION)[number];
@@ -708,16 +745,13 @@ async function prepararAccion(ws: WorkspaceRow, tipo: TipoAccion, params: Record
       }
       return `Crearé el alias ${String(params.alias)}@${d.domain}, que entregará el correo en ${destino.email}.`;
     }
-    case 'reenviar_configuracion':
-    case 'enlace_contrasena': {
+    case 'reenviar_configuracion': {
       const v = await correoDeLaCuenta(ws);
       const m = v.mailboxes.find((x) => x.id === params.buzonId);
       if (!m) throw noEncontrado();
       const correo = correoDeCuenta(ws);
       if (!correo || correo === m.email.toLowerCase()) throw new WhatsappError(409, 'sin_correo', 'La cuenta no tiene otro correo al que enviar el enlace.');
-      return tipo === 'reenviar_configuracion'
-        ? `Enviaré a ${correoEnmascarado(correo)} el enlace de configuración de ${m.email}.`
-        : `Enviaré a ${correoEnmascarado(correo)} un enlace con una contraseña nueva para ${m.email}. Los dispositivos con la contraseña actual dejarán de conectar hasta que se configuren con la nueva.`;
+      return `Enviaré a ${correoEnmascarado(correo)} el enlace de configuración de ${m.email}.`;
     }
   }
 }
@@ -763,6 +797,10 @@ export async function confirmarAccion(id: string, waId: string, ahora = Date.now
   // El id se compara en la consulta (índice); el número, en tiempo constante.
   if (!a || !igualesEnTiempoConstante(a.wa_id, waId)) throw noEncontrado();
   if (a.used_at !== null || a.expires_at <= ahora) throw new WhatsappError(410, 'accion_caducada', 'La acción ya se ha usado o ha caducado.');
+  // Un tipo retirado (p. ej. `enlace_contrasena`) o unos parámetros que ya no pasan la validación no se ejecutan.
+  if (!(TIPOS_ACCION as readonly string[]).includes(a.tipo) || !PARAMS_ACCION[a.tipo].safeParse(JSON.parse(a.params)).success) {
+    throw new WhatsappError(410, 'accion_caducada', 'La acción ya se ha usado o ha caducado.');
+  }
   const ws = cuentaDeNumero(waId);
   // El número tiene que seguir siendo de la misma cuenta que cuando se propuso.
   if (!ws || ws.id !== a.workspace_id) throw noEncontrado();
@@ -771,7 +809,7 @@ export async function confirmarAccion(id: string, waId: string, ahora = Date.now
   }
   let resultado: ResultadoAccion;
   try {
-    resultado = await ejecutar(ws, a.tipo, JSON.parse(a.params) as Record<string, unknown>);
+    resultado = await ejecutar(ws, a.tipo, PARAMS_ACCION[a.tipo].parse(JSON.parse(a.params)) as Record<string, unknown>);
   } catch (err) {
     if (err instanceof WhatsappError && err.status === 404) throw err;
     const texto =
@@ -857,18 +895,15 @@ async function ejecutar(ws: WorkspaceRow, tipo: TipoAccion, p: Record<string, un
       const alias = await crearAlias(ws, { domainId: d.id, localPart: String(p.alias), destinations: [destino.email] });
       return { resultado: 'hecho', texto: `Se ha creado el alias ${alias.address}, que entrega el correo en ${destino.email}.` };
     }
-    case 'reenviar_configuracion':
-    case 'enlace_contrasena': {
+    case 'reenviar_configuracion': {
       const correo = correoDeCuenta(ws);
-      if (!correo) throw noEncontrado();
-      const r = await enviarConfiguracionBuzon(ws, String(p.buzonId), { to: correo, includePassword: tipo === 'enlace_contrasena' });
-      return {
-        resultado: 'hecho',
-        texto:
-          tipo === 'reenviar_configuracion'
-            ? `Hemos enviado a ${correoEnmascarado(correo)} el enlace de configuración de ${r.email}.`
-            : `Hemos enviado a ${correoEnmascarado(correo)} un enlace con la contraseña nueva de ${r.email}.`,
-      };
+      // El buzón se vuelve a comprobar contra la cuenta al ejecutar, no solo al proponer.
+      const v = await correoDeLaCuenta(ws);
+      const m = v.mailboxes.find((x) => x.id === p.buzonId);
+      if (!correo || !m) throw noEncontrado();
+      // Nunca con contraseña: el enlace de configuración, tal cual.
+      const r = await enviarConfiguracionBuzon(ws, m.id, { to: correo, includePassword: false });
+      return { resultado: 'hecho', texto: `Hemos enviado a ${correoEnmascarado(correo)} el enlace de configuración de ${r.email}.` };
     }
   }
 }
@@ -1119,6 +1154,36 @@ export function mensajesDe(conversacionId: string, limite = 200) {
     .map((m) => ({ id: m.id, direccion: m.direccion, autor: m.autor, tipo: m.tipo, texto: m.texto, fecha: m.created_at }));
 }
 
+// ---------- topes de IA ----------
+
+/** «2026-12-21»: el día de Madrid, que es el que cuenta para los topes. */
+export function diaMadrid(ms: number): string {
+  return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Madrid' }).format(ms);
+}
+
+export type UsoIa = { permitido: true } | { permitido: false; motivo: 'no_verificado' | 'numero' | 'global' };
+
+/**
+ * Un uso de la IA para un número verificado, si quedan: por número y día
+ * (`topeIaPorNumero`) y entre todos (`topeIaDiario`). Persistente: el bot
+ * pregunta antes de cada llamada y, si no, sigue con el menú sin IA. Con el
+ * tope global agotado, un aviso a la administración al día.
+ */
+export function usarIa(waId: string, ahora = Date.now()): UsoIa {
+  if (!cuentaDeNumero(waId)) return { permitido: false, motivo: 'no_verificado' };
+  const a = leerAjustesWhatsapp();
+  const dia = diaMadrid(ahora);
+  const delNumero = negocioGet<{ n: number }>('SELECT n FROM whatsapp_ia_usos WHERE dia = ? AND wa_id = ?', dia, waId)?.n ?? 0;
+  if (delNumero >= a.topeIaPorNumero) return { permitido: false, motivo: 'numero' };
+  const total = negocioGet<{ n: number | null }>('SELECT SUM(n) AS n FROM whatsapp_ia_usos WHERE dia = ?', dia)?.n ?? 0;
+  if (total >= a.topeIaDiario) {
+    avisarAdminWhatsapp({ clave: `tope_ia:${dia}`, texto: `Se ha alcanzado el tope diario de ${a.topeIaDiario} respuestas con IA del WhatsApp. Hasta mañana, el bot responde solo con el menú.` });
+    return { permitido: false, motivo: 'global' };
+  }
+  negocioRun('INSERT INTO whatsapp_ia_usos (dia, wa_id, n) VALUES (?, ?, 1) ON CONFLICT(dia, wa_id) DO UPDATE SET n = n + 1', dia, waId);
+  return { permitido: true };
+}
+
 // ---------- tareas periódicas ----------
 
 const SALDO_CADA_MS = 6 * HORA;
@@ -1136,6 +1201,8 @@ export function purgarWhatsapp(ahora = Date.now()): void {
   negocioRun('DELETE FROM whatsapp_bloqueos WHERE hasta < ?', ahora - DIA);
   negocioRun('DELETE FROM whatsapp_acciones WHERE created_at < ?', ahora - 90 * DIA);
   negocioRun("DELETE FROM whatsapp_salida WHERE estado IN ('enviado', 'fallido') AND updated_at < ?", ahora - 90 * DIA);
+  negocioRun('DELETE FROM whatsapp_ia_usos WHERE dia < ?', diaMadrid(ahora - 7 * DIA));
+  purgarPruebas(ahora);
 }
 
 let tickEnCurso = false;

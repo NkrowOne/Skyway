@@ -6372,6 +6372,9 @@ export function getWorkspaceByClientCode(codigo: string): WorkspaceRow | undefin
  * - `whatsapp_salida`: cola de mensajes que Skyway quiere enviar; el bot la vacía.
  * - `whatsapp_avisos`: qué aviso a Eduardo ya se dio (uno hasta que cambie algo).
  * - `whatsapp_keys`: claves `skw_` del bot, solo su hash.
+ * - `whatsapp_pruebas`: `wamid` de las pruebas firmadas de Meta ya usadas, por
+ *   ámbito (`whatsappprueba.ts`): cada una vale una vez. Se purgan a los 20 min.
+ * - `whatsapp_ia_usos`: respuestas con IA por día de Madrid y número (topes).
  */
 let codigoClienteListo = false;
 
@@ -6478,6 +6481,19 @@ function ensureWhatsappSchema(): void {
     CREATE TABLE IF NOT EXISTS whatsapp_avisos (
       clave TEXT PRIMARY KEY,
       created_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS whatsapp_pruebas (
+      wamid TEXT NOT NULL,
+      ambito TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (wamid, ambito)
+    );
+    CREATE INDEX IF NOT EXISTS idx_whatsapp_pruebas_fecha ON whatsapp_pruebas(created_at);
+    CREATE TABLE IF NOT EXISTS whatsapp_ia_usos (
+      dia TEXT NOT NULL,
+      wa_id TEXT NOT NULL,
+      n INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (dia, wa_id)
     );
     CREATE TABLE IF NOT EXISTS whatsapp_keys (
       id TEXT PRIMARY KEY,

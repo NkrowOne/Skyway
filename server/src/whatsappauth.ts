@@ -7,7 +7,9 @@
  *
  * Además de lo de abajo: ningún cuerpo de sus rutas lleva un id de cuenta (la
  * cuenta sale del número verificado), y la clave no puede marcar un número como
- * verificado sin la prueba ni tocar datos fiscales.
+ * verificado sin la prueba ni tocar datos fiscales. La clave sola tampoco actúa
+ * en nombre de un número: toda ruta que lo hace exige la prueba firmada de Meta
+ * del mensaje (`whatsappprueba.ts`).
  *
  * Modelo de seguridad, el mismo que `gestionauth.ts` en pequeño:
  * - Lista cerrada. Solo abre `RUTAS_WHATSAPP`, comparadas con el patrón de la
@@ -37,8 +39,10 @@ export const WHATSAPP_DIAS = 365;
 /**
  * Lo único que abre una clave del WhatsApp. Antes de añadir una línea, lee su
  * manejador: ninguna toma un id de cuenta del cuerpo, ninguna toca datos
- * fiscales, borra o da de baja nada, y ninguna verifica un número sin la
- * prueba. `test/whatsapp.test.ts` comprueba que todas existen y que una
+ * fiscales, borra o da de baja nada, ninguna verifica un número sin la
+ * prueba, y toda la que actúa en nombre de un número exige la prueba firmada
+ * de Meta (salvo `config`, `salida-registro` y la cola de salida, que son del
+ * propio bot). `test/whatsapp.test.ts` comprueba que todas existen y que una
  * muestra de las prohibidas sigue cerrada.
  */
 export const RUTAS_WHATSAPP: ReadonlySet<string> = new Set([
@@ -47,7 +51,8 @@ export const RUTAS_WHATSAPP: ReadonlySet<string> = new Set([
   'POST /api/whatsapp/bot/salida-registro',
   'POST /api/whatsapp/bot/verificar',
   'POST /api/whatsapp/bot/confirmar-codigo',
-  'GET /api/whatsapp/bot/ficha',
+  'POST /api/whatsapp/bot/ficha',
+  'POST /api/whatsapp/bot/ia',
   'POST /api/whatsapp/bot/acciones',
   'POST /api/whatsapp/bot/acciones/:id/confirmar',
   'POST /api/whatsapp/bot/derivar',
@@ -55,7 +60,7 @@ export const RUTAS_WHATSAPP: ReadonlySet<string> = new Set([
   'GET /api/whatsapp/bot/salida',
   'POST /api/whatsapp/bot/salida/:id',
   'POST /api/whatsapp/bot/admin/pin',
-  'GET /api/whatsapp/bot/admin/consulta',
+  'POST /api/whatsapp/bot/admin/consulta',
   'POST /api/whatsapp/bot/admin/responder',
   'POST /api/whatsapp/bot/admin/cerrar',
 ]);
