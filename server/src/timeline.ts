@@ -217,6 +217,13 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
   },
   exportacion_lista: { cat: 'account', admin: 'Exportación de datos lista', cliente: fijo('Tu copia de datos está lista para descargar') },
   exportacion_fallida: { cat: 'account', admin: 'Exportación de datos fallida' },
+  // Fin del contrato y supresión de los datos (RGPD 2, `supresion.ts`): solo administración.
+  contrato_terminado: { cat: 'account', admin: 'Contrato terminado' },
+  contrato_terminado_admin: { cat: 'account', admin: 'Fin del contrato anotado' },
+  supresion_pedida: { cat: 'account', admin: 'Supresión de datos pedida' },
+  supresion_hecha: { cat: 'account', admin: 'Datos suprimidos' },
+  supresion_pendiente: { cat: 'account', admin: 'Supresión de datos pendiente' },
+  supresion_reabierta: { cat: 'account', admin: 'Supresión de datos reabierta tras restaurar una copia' },
   exportacion_descargada: { cat: 'account', admin: 'Exportación de datos descargada por la administración' },
   portal_exportacion_descargada: {
     cat: 'account',
@@ -1012,6 +1019,8 @@ export const TIPO_CORREO: Record<string, string> = {
   invoice: 'factura',
   invoice_overdue: 'aviso de pago pendiente',
   access_export: 'copia de tus datos lista',
+  legal_fin_contrato: 'aviso de fin de los servicios',
+  legal_supresion: 'certificado de supresión',
   renewal_reminder: 'recordatorio de renovación',
   welcome: 'bienvenida',
   services_active: 'servicios activos',

@@ -6758,6 +6758,30 @@ function ensureExportacionesSchema(): void {
     );
     CREATE INDEX IF NOT EXISTS idx_exportaciones_ws ON exportaciones(workspace_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_exportaciones_estado ON exportaciones(estado, expires_at);
+    -- Supresiones de los datos de una cuenta (RGPD 2, supresion.ts). Sin clave
+    -- foránea: es el registro de lo hecho (art. 5.2) y sobrevive a la cuenta.
+    -- Guarda el contacto al que va el certificado, capturado antes de borrar.
+    CREATE TABLE IF NOT EXISTS supresiones (
+      id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL,
+      estado TEXT NOT NULL CHECK (estado IN ('pendiente', 'hecha')),
+      motivo TEXT,
+      pasos TEXT NOT NULL DEFAULT '{}',
+      deuda INTEGER NOT NULL DEFAULT 0,
+      anonimizada INTEGER NOT NULL DEFAULT 0,
+      contacto TEXT,
+      nombre TEXT NOT NULL,
+      codigo TEXT,
+      via TEXT NOT NULL CHECK (via IN ('correo_cuenta', 'sesion_cliente', 'fin_contrato')),
+      entrega TEXT NOT NULL,
+      pedida_por TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      intento_at INTEGER,
+      hecha_at INTEGER,
+      certificado_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_supresiones_ws ON supresiones(workspace_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_supresiones_estado ON supresiones(estado, intento_at);
   `);
 }
 // ---------- fin de Exportaciones ----------

@@ -14,6 +14,7 @@ import { documentosTick } from './documentos';
 import { plazosTick } from './plazos';
 import { registrosContenedoresTick } from './registroscontenedores';
 import { exportacionesTick } from './exportaciones';
+import { supresionesTick } from './supresion';
 import { cuentaTick } from './cuentanubimio';
 import { pedidosImpagadosTick } from './pedidosimpagados';
 import { quotesTick } from './quotes';
@@ -146,6 +147,8 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   void registrosContenedoresTick(nowDate.getTime());
   // ZIP de exportaciones caducados (7 días) y preparaciones interrumpidas.
   void exportacionesTick(nowDate.getTime());
+  // Supresiones pendientes (Mailway o Docker no respondían) y certificados sin enviar.
+  void supresionesTick(nowDate.getTime());
   // Cuenta Nubimio: Mailway sabe adónde lleva «Accede con tu cuenta…». Solo
   // escribe si cambia la dirección o el nombre de este panel; nunca lanza.
   await cuentaTick();

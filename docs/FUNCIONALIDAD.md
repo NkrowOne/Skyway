@@ -1315,6 +1315,56 @@ va en `DATA_DIR/exportaciones` (0600, fuera de las copias externas) y caduca a
 los 7 días (`exportacionesTick`). Contenido, rutas y límites en
 [AREA-CLIENTES.md](AREA-CLIENTES.md), «Exportación de los datos de la cuenta».
 
+### 3.3 Fin del contrato y supresión de los datos (`supresion.ts`, RGPD 2)
+
+Solo el administrador con la sesión del navegador (ni `sky_` ni `skg_`), y
+confirmando con el nombre de la cuenta:
+
+- `POST /api/workspaces/:id/fin-contrato` `{ confirm }` → `{ finAt, avisado }`:
+  anota `contratos_fin` (idempotente) y avisa al cliente, de usted
+  (`legal_fin_contrato`): puede descargar sus datos y pedir el código de
+  traslado de sus dominios; la supresión llega a los 30 días o antes si lo pide.
+- `POST /api/workspaces/:id/supresion` `{ confirm, via, renuncia? }` →
+  `200 { supresion }` (hecha) o `202` (pendiente). `via`: `correo_cuenta`,
+  `sesion_cliente` o `fin_contrato` (cómo se comprobó que es el cliente).
+  Exige el contrato terminado (`409 contract_active`), ningún alta en marcha
+  (`409 provision_running`) y la entrega de los datos: una exportación
+  descargada por el cliente o su renuncia por escrito en `renuncia`
+  (`409 delivery_missing`). Idempotente: una supresión por cuenta.
+- `GET /api/workspaces/:id/supresion` → `{ finContrato, deuda, supresion }`.
+
+Pasos, en este orden e idempotentes (`pasos` en la fila):
+1. **Correo**: en Mailway, los clientes con la referencia de la cuenta o de
+   uno de sus proyectos (`acceptedClientRefs`): primero sus dominios (con sus
+   buzones, `DELETE /api/domains/:id?confirm=`), después el cliente
+   (`DELETE /api/clients/:id`). Un 404 cuenta como hecho; un 503, un 409 o
+   Mailway sin responder dejan la supresión `pendiente` con el motivo, y
+   `supresionesTick` la reintenta cada 15 minutos. Antes de seguir se comprueba
+   que no queda ningún cliente de la cuenta.
+2. **Proyectos**: `purgeProject` de cada uno (sin Docker, pendiente).
+3. **Datos**: se borran las personas (y con ellas sesiones, llaves, códigos y
+   enlaces), WhatsApp, las claves de IA y los avisos; se vacían los datos
+   personales de solicitudes, presupuestos (salvo los aceptados si hay deuda,
+   con sus versiones y eventos), `mail_log`, `altas_web` y la oportunidad de
+   captación de la que nació. Con facturas emitidas, la cuenta se anonimiza
+   («Cliente suprimido ‹código›») y queda suspendida; con deuda conserva,
+   bloqueados, nombre, NIF, dirección y correo hasta el cobro o 5 años (CC
+   art. 1964.2). Sin facturas ni deuda, la cuenta se elimina.
+4. **Certificado**: correo de usted (`legal_supresion`) al contacto guardado
+   antes de borrar, con lo suprimido, lo conservado y por qué, la caducidad de
+   las copias (210 días, `DIAS_COPIAS`) y el código de traslado de los dominios.
+
+Se conservan `aceptaciones_legales`, `audit_log`, las facturas y
+`captacion_bajas`. La tabla `supresiones` (sin clave foránea) es el registro de
+lo hecho (art. 5.2).
+
+**Restaurar una copia.** Al arrancar, `revisarSupresiones` reabre toda
+supresión hecha cuya cuenta vuelve a tener personas, proyectos o datos sin
+anonimizar, y `importarSupresionesTrasRestaurar` importa las filas de
+`DATA_DIR/supresiones-tras-restaurar.json` (las de la copia más reciente, que
+deja ahí la restauración): las dos vuelven a aplicarse sin repetir el
+certificado.
+
 ---
 
 ## 4. Modelo de seguridad

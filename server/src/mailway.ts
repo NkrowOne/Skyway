@@ -1494,6 +1494,20 @@ export function resetMailboxPassword(mailboxId: string): Promise<{ ok: boolean; 
   return mailwayFetch(`/api/mailboxes/${enc(mailboxId)}/password`, { method: 'POST', body: {} });
 }
 
+/**
+ * Elimina un dominio de correo con sus buzones (RGPD 2, `supresion.ts`). La
+ * confirmación es el propio dominio, como en el panel de Mailway. Mailway
+ * conserva el tráfico 12 meses (Ley 25/2007) aunque el buzón ya no exista.
+ */
+export async function deleteMailwayDomain(domainId: string, domain: string): Promise<void> {
+  await mailwayFetch(`/api/domains/${enc(domainId)}?confirm=${encodeURIComponent(domain)}`, { method: 'DELETE' });
+}
+
+/** Elimina un cliente de Mailway ya sin dominios (si le queda alguno, 409 `client_has_domains`). */
+export async function deleteMailwayClient(clientId: string): Promise<void> {
+  await mailwayFetch(`/api/clients/${enc(clientId)}`, { method: 'DELETE' });
+}
+
 export async function deleteMailbox(mailboxId: string): Promise<void> {
   await mailwayFetch(`/api/mailboxes/${enc(mailboxId)}`, { method: 'DELETE' });
 }
