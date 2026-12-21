@@ -1041,7 +1041,7 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
   const alertsQ = useQuery({ queryKey: ['ws-alerts', ws.id], queryFn: () => api.get<{ alerts: WorkspaceAlert[] }>(`/workspaces/${ws.id}/alerts`) });
   const u = usage.data;
   const alerts = alertsQ.data?.alerts ?? [];
-  const dunLabel = ws.dunning_stage >= 3 ? 'Cuenta cancelada por impago' : ws.dunning_stage === 2 ? 'Servicio de IA suspendido por impago' : ws.dunning_stage === 1 ? 'Factura vencida' : null;
+  const dunLabel = ws.dunning_stage >= 3 ? 'Cuenta cancelada por impago' : ws.dunning_stage === 2 ? 'Servicio suspendido por impago' : ws.dunning_stage === 1 ? 'Factura vencida' : null;
   return (
     <div className="flex flex-col gap-5">
       {dunLabel && (

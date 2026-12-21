@@ -59,7 +59,7 @@ async function call(method: 'GET' | 'POST' | 'PATCH' | 'PUT', url: string, heade
 
 let n = 0;
 const correo = () => `cliente${++n}@cobro.test`;
-const aceptar = (version: number) => ({ version, name: 'Ana García', taxId: 'B12345678', address: 'Calle Mayor 1, Madrid', country: 'ES', acceptTerms: true as const });
+const aceptar = (version: number) => ({ version, name: 'Ana García', taxId: 'B12345674', address: 'Calle Mayor 1, Madrid', country: 'ES', acceptTerms: true as const });
 
 /** Líneas con un pago único (hay algo que cobrar al aceptar), una cuota y un plan que se activa. */
 const lineasConPago = () => [
@@ -381,7 +381,7 @@ describe('«Lanzar cliente»', () => {
 
   it('«Activar ya» inicia en el momento, sin esperar al cobro', async () => {
     const r = await call('POST', '/api/launch', admin, {
-      customer: { name: 'Ya SL', email: correo(), taxId: 'B12345678', address: 'Calle Mayor 1, Madrid' },
+      customer: { name: 'Ya SL', email: correo(), taxId: 'B12345674', address: 'Calle Mayor 1, Madrid' },
       items: [{ productId: prod.web, qty: 1 }, { productId: prod.plan, qty: 1 }],
       mode: 'activate',
       acceptedBy: 'Ana García',
@@ -396,7 +396,7 @@ describe('«Lanzar cliente»', () => {
 
   it('«Activar ya» con inicio manual respeta el manual', async () => {
     const r = await call('POST', '/api/launch', admin, {
-      customer: { name: 'Manual SL', email: correo(), taxId: 'B12345678', address: 'Calle Mayor 1, Madrid' },
+      customer: { name: 'Manual SL', email: correo(), taxId: 'B12345674', address: 'Calle Mayor 1, Madrid' },
       items: [{ productId: prod.web, qty: 1 }, { productId: prod.plan, qty: 1 }],
       mode: 'activate',
       recurringStart: 'manual',

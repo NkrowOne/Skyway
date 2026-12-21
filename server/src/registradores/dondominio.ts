@@ -11,9 +11,23 @@
  * - `domain/create` `{domain, period, premium, nameservers, ownerContact*}`.
  * - `domain/getinfo` `{domain, infoType: status}` y `domain/getauthcode`
  *   `{domain}` → `responseData.authcode`.
+ * - `domain/update` `{domain, updateType: renewalMode, renewalMode}` con
+ *   `autorenew`, `manual` o `letexpire`: Nubimio deja cada dominio en `manual`
+ *   y lo renueva solo tras cobrar la renovación al cliente.
+ * - `domain/renew` `{domain, curExpDate (AAAAMMDD), period}`: renueva; pide la
+ *   caducidad actual precisamente para que una orden repetida no renueve dos
+ *   veces el mismo año.
+ * Comprobado (21-12-2026) contra el SDK oficial (github.com/dondominio/sdk-php,
+ * `src/Wrappers/Domain.php`): `domain/update` admite `updateType: renewalMode`
+ * con `autorenew`, `manual` o `letexpire`; `domain/renew` pide `curExpDate`
+ * (AAAAMMDD o AAAA-MM-DD) y admite `period`; `tsExpir` es el campo de la
+ * caducidad de cada dominio (lo usan sus ejemplos).
  * SIN CONFIRMAR en la documentación: los campos de la respuesta de
  * `domain/create` (se lee `responseData.domains[0].domainID` si viene) y si
- * `domain/check` admite varios dominios a la vez (se pregunta de uno en uno).
+ * `domain/check` admite varios dominios a la vez (se pregunta de uno en uno);
+ * el formato de la caducidad `tsExpir` (se acepta «AAAA-MM-DD» con o sin hora,
+ * en `responseData` o en `responseData.domains[0]`; si no se entiende, quien
+ * llama la calcula).
  *
  * La contraseña solo viaja en el cuerpo de la petición: nunca en un mensaje.
  */
@@ -128,7 +142,7 @@ export interface DdTitular {
 export async function registrarDd(
   cred: DdCredenciales,
   i: { dominio: string; titular: DdTitular; nameServers: string[]; premium: boolean },
-): Promise<{ referencia: string | null }> {
+): Promise<{ referencia: string | null; expiraMs: number | null }> {
   const t = i.titular;
   const params: Record<string, string> = {
     domain: i.dominio,
@@ -151,7 +165,46 @@ export async function registrarDd(
   const data = await llamar(cred, 'domain/create', params);
   const d = Array.isArray(data.domains) ? data.domains[0] : undefined;
   const ref = d?.domainID ?? d?.domainId ?? null;
-  return { referencia: ref == null ? null : String(ref) };
+  return { referencia: ref == null ? null : String(ref), expiraMs: caducidadDe(d) };
+}
+
+/** Caducidad `tsExpir` de Dondominio («AAAA-MM-DD», con o sin hora) en milisegundos UTC, o null. */
+export function caducidadDe(d: Record<string, any> | undefined | null): number | null {
+  const t = d?.tsExpir;
+  if (typeof t !== 'string') return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(t.trim());
+  if (!m) return null;
+  const ms = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function aaaammdd(ms: number): string {
+  const d = new Date(ms);
+  return `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, '0')}${String(d.getUTCDate()).padStart(2, '0')}`;
+}
+
+/**
+ * Deja el dominio en renovación manual: Dondominio ya no lo renueva solo (ni
+ * lo cobra) al caducar. Es la condición para renovar solo lo que el cliente ha
+ * pagado.
+ */
+export async function renovacionManualDd(cred: DdCredenciales, dominio: string): Promise<void> {
+  await llamar(cred, 'domain/update', { domain: dominio, updateType: 'renewalMode', renewalMode: 'manual' });
+}
+
+/** Caducidad actual del dominio en Dondominio (null si no la da). */
+export async function caducidadDd(cred: DdCredenciales, dominio: string): Promise<number | null> {
+  const data = await llamar(cred, 'domain/getinfo', { domain: dominio, infoType: 'status' });
+  return caducidadDe(data) ?? caducidadDe(Array.isArray(data.domains) ? data.domains[0] : undefined);
+}
+
+/**
+ * Renueva un año. `expiraMs` es la caducidad que se cree vigente: Dondominio
+ * rechaza la orden si no coincide, así que repetirla tras renovar no paga otro año.
+ */
+export async function renovarDd(cred: DdCredenciales, dominio: string, expiraMs: number): Promise<{ expiraMs: number | null }> {
+  const data = await llamar(cred, 'domain/renew', { domain: dominio, curExpDate: aaaammdd(expiraMs), period: '1' });
+  return { expiraMs: caducidadDe(Array.isArray(data.domains) ? data.domains[0] : undefined) ?? caducidadDe(data) };
 }
 
 /** ¿El dominio ya está en la cuenta de Dondominio? (para reconciliar una compra a medias). */

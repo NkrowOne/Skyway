@@ -41,7 +41,7 @@ afterAll(async () => {
 describe('POST /api/clients/onboard', () => {
   it('crea la cuenta con sus datos y el propietario; sin SMTP avisa y sin Mailway también', async () => {
     const r = await onboard(tokenHeaders, {
-      account: { name: 'Panadería Sol', taxId: 'B11111111', address: 'Calle Sol 2', country: 'ES', contactName: 'Luis', contactPhone: '600000000', billingDay: 5 },
+      account: { name: 'Panadería Sol', taxId: 'B11111119', address: 'Calle Sol 2', country: 'ES', contactName: 'Luis', contactPhone: '600000000', billingDay: 5 },
       owner: { email: 'luis@panaderia.test' },
       mail: {},
     });

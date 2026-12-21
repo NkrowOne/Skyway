@@ -43,7 +43,7 @@ const cliente: QuoteActor = { via: 'client_link', ip: '203.0.113.5', ua: 'prueba
 const datosAceptacion = (version: number) => ({
   version,
   name: 'Ana García',
-  taxId: 'B12345678',
+  taxId: 'B12345674',
   companyName: 'Cliente SL',
   address: 'Calle Mayor 1, 28001 Madrid',
   country: 'ES',

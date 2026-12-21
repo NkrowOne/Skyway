@@ -88,7 +88,7 @@ async function presupuesto(body: Record<string, unknown>): Promise<Json> {
   return r.json.quote;
 }
 
-const aceptar = (version: number) => ({ version, name: 'Ana García', taxId: 'B12345678', address: 'Calle Mayor 1, Madrid', country: 'ES', acceptTerms: true as const });
+const aceptar = (version: number) => ({ version, name: 'Ana García', taxId: 'B12345674', address: 'Calle Mayor 1, Madrid', country: 'ES', acceptTerms: true as const });
 const jobsDe = (quoteId: string) => listProvisionJobs({ quoteId });
 
 beforeAll(async () => {
@@ -376,7 +376,7 @@ describe('POST /api/launch', () => {
 
   it('activar ya un cliente nuevo: cuenta, cuotas y servicios', async () => {
     const r = await call('POST', '/api/launch', admin, {
-      customer: { name: 'Activa SL', email: 'hola@activa.test', taxId: 'B11111111', address: 'Calle 1' },
+      customer: { name: 'Activa SL', email: 'hola@activa.test', taxId: 'B11111119', address: 'Calle 1' },
       items: [{ productId: prod.plan, qty: 1 }, { productId: prod.ia, qty: 2 }],
       mode: 'activate',
       acceptedBy: 'Llamada con Ana',
