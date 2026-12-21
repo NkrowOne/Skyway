@@ -3063,6 +3063,17 @@ buzones y alias y su equipo (§6.6), ver su actividad (§6.7) y pedir ampliacion
 del catálogo (§6.4). Cada área se puede apagar en Ajustes → Área de clientes
 (`selfService`, visible en `features.selfService` de `GET /api/portal/ping`).
 
+Pago con tarjeta: si Stripe está configurado, el cliente pide él mismo el enlace
+de pago del presupuesto aceptado (`POST /api/portal/quotes/by-token/:token/stripe-link`)
+o de una factura emitida de su cuenta (`POST /api/portal/accounts/:ws/invoices/:id/stripe-link`),
+con la misma lógica que `POST /api/invoices/:id/stripe-link` (`enlaceStripeFactura`):
+reutiliza la sesión abierta, concilia la cerrada y cobrada (como el webhook),
+no crea otra con un cobro en curso y solo crea una nueva si la anterior
+caducó. El cliente solo paga facturas ya emitidas (nunca emite un borrador) y
+sus sesiones solo admiten tarjeta. La vuelta solo puede ser del origen de la
+URL pública del Área de clientes. Detalle en AREA-CLIENTES.md, «Pago con
+tarjeta».
+
 ### 6.4 Lanzar cliente y aprovisionamiento (`provision.ts`, `routes/launch.ts`)
 
 Regla de partida: **todo cambio de servicio pasa por un presupuesto**, que es el
@@ -3589,7 +3600,7 @@ con el contrato `{error, code}` de §6.6.
 | PATCH | `/invoices/:id` | admin | edita el borrador o transiciona el estado. **El contenido fiscal solo es editable en borrador**; una factura emitida es inmutable (409). Al emitir (`issued`/`paid`) congela emisor y destinatario, asigna nº de serie del ejercicio y bloquea (`locked`). Transiciones válidas: `draft→issued→paid`, `→void`; nunca vuelve a borrador. Anular una factura con rectificativa viva → 409 (sería un doble abono) Al pasar a `paid` admite `paidAt` (ms): la fecha real del cobro, para registrar hoy una transferencia que llegó otro día; ni futura ni anterior a la emisión (400), y 409 si no es un paso a cobrada. Sin ella, hoy. |
 | DELETE | `/invoices/:id` | admin | **solo borradores**; una factura emitida se conserva (409): debe anularse o rectificarse, nunca borrarse |
 | POST | `/invoices/:id/rectify` | admin | crea una **factura rectificativa** (borrador, serie REC) que corrige una emitida (`{reason, lines?, operationDate?}`); sin `lines` es anulación total, con `lines` correctas factura la diferencia; enlaza por `rectifies_invoice_id` |
-| POST | `/invoices/:id/stripe-link` | admin | emite la factura (alta antes del cobro) y crea/reutiliza el enlace de pago Stripe; 400 si el total es ≤ 0 (antes de emitir), 409 si ya se está generando; el enlace guardado se renueva si Stripe lo da por caducado (`reused: true` solo si sigue abierto) |
+| POST | `/invoices/:id/stripe-link` | admin | emite la factura (alta antes del cobro) y crea/reutiliza el enlace de pago Stripe; 400 si el total es ≤ 0 (antes de emitir), 409 si ya se está generando; el enlace guardado se renueva solo si Stripe lo da por caducado (`reused: true` solo si sigue abierto); si Stripe la da por cerrada y cobrada, concilia el cobro como el webhook y responde 400 «ya está pagada»; cerrada con el cobro en curso, 409 sin crear otra. Con URL pública del Área de clientes, la vuelta es su `/clientes/facturas` (nunca el panel). La misma lógica (`enlaceStripeFactura`) la usa el Área de clientes (§6.3), que no emite borradores y crea sesiones solo con tarjeta |
 
 **Motor de factura conforme (RD 1619/2012).** El total se recomputa siempre en
 servidor: la cuota de IVA se agrupa por tipo y se redondea **una vez por base de
@@ -4245,7 +4256,7 @@ distroless), el explorador lo indica y no está disponible.
 | POST | `/import/railway/run` | admin | ejecuta la importación; los dominios propios que ya usa otro servicio (o el panel) se omiten con una nota en el informe. `dnsDomains` (opcional): los dominios que el admin marca en la vista previa para el DNS automático (§7.13); solo esos, y solo si el proyecto importado los sirve, reciben su registro (los demás los eligió quien los puso en Railway, que no exige demostrar la propiedad) y la respuesta añade `dns`. Los que aún apuntan a Railway son conflictos y no se tocan |
 | POST | `/webhooks/github/app` | público (HMAC de la App) | webhook **único** de la GitHub App: reparte cada push entre los servicios que apuntan a ese repo y esa rama y cuyo proyecto tenga conectada esa instalación; también sincroniza altas, bajas y suspensiones de instalaciones |
 | POST | `/webhooks/github/:serviceId` | público (HMAC) | auto-deploy por servicio en push (firma verificada); respeta `autoDeploy` y deduplica como el de la App: commit ya desplegado o en curso, o un despliegue vivo que aún no ha clonado → `ignored`; complementa al sondeo interno de `autodeploy.ts` |
-| POST | `/webhooks/stripe` | público (firma Stripe) | marca la factura como pagada al confirmarse el cobro; firma `Stripe-Signature` verificada (HMAC-SHA256 con tolerancia temporal anti-replay); exige `payment_status == paid`; idempotente |
+| POST | `/webhooks/stripe` | público (firma Stripe) | marca la factura como pagada al confirmarse el cobro (`checkout.session.completed` y `checkout.session.async_payment_succeeded`, con la misma conciliación que el enlace de pago, `conciliarCobroStripe`); firma `Stripe-Signature` verificada (HMAC-SHA256 con tolerancia temporal anti-replay); exige `payment_status == paid`; idempotente. `completed` sin cobrar marca la factura con el cobro en curso y `async_payment_failed` quita la marca |
 
 ### 7.11 Ayuda y asistente
 | Método | Ruta | Nivel | Descripción |

@@ -21,7 +21,7 @@ import path from 'path';
 import { auditSystem } from './audit';
 import { brandName, canSendMail, notifyAdmin, portalPublicUrl, sendBrandMail, supportEmail } from './brandmail';
 import { ClientAccountError, ensureClientAccount, sendPortalWelcome } from './clientaccounts';
-import { getBillingProfile } from './company';
+import { getBillingProfile, getStripeSecretKey } from './company';
 import { config } from './config';
 import { countryName, normalizeCountry } from './countries';
 import {
@@ -290,6 +290,12 @@ export interface PaymentInstructions {
   concept: string;
   invoiceNumber: string | null;
   stripeUrl: string | null;
+  /**
+   * Se puede pedir el enlace de pago con tarjeta (`…/stripe-link`): Stripe está
+   * configurado, la factura del anticipo está emitida (no en borrador), tiene
+   * importe, no está cobrada y no hay un cobro de Stripe en curso.
+   */
+  cardPayment: boolean;
   paidAt: number | null;
   transferNotifiedAt: number | null;
 }
@@ -973,6 +979,10 @@ export function paymentInstructions(q: QuoteRow): PaymentInstructions | null {
     concept: emitida?.number ?? q.number,
     invoiceNumber: emitida?.number ?? null,
     stripeUrl: viva?.stripe_url ?? null,
+    // Solo con la factura ya emitida (el cliente no emite borradores) y sin un
+    // cobro de Stripe en curso sin conciliar (sería un segundo cobro).
+    cardPayment:
+      !!emitida && emitida.status === 'issued' && !emitida.stripe_pending_session && !q.paid_at && emitida.total_cents > 0 && !!getStripeSecretKey(),
     paidAt: q.paid_at ?? emitida?.paid_at ?? null,
     transferNotifiedAt: q.transfer_notified_at,
   };

@@ -25,6 +25,12 @@ export interface StripeCheckoutOpts {
   successUrl: string;
   cancelUrl: string;
   customerEmail?: string | null;
+  /**
+   * Solo tarjeta (`payment_method_types[]=card`). Lo pide el Área de clientes,
+   * cuyo botón es «Pagar con tarjeta»: sin esto Stripe ofrece también métodos
+   * diferidos (adeudo SEPA) cuya sesión queda «complete» días antes de cobrarse.
+   */
+  soloTarjeta?: boolean;
 }
 
 /**
@@ -61,6 +67,7 @@ export async function createStripeCheckout(secretKey: string, opts: StripeChecko
   params.set('line_items[0][price_data][unit_amount]', String(stripeAmount(opts.amountCents, opts.currency)));
   params.set('line_items[0][price_data][product_data][name]', `Factura ${opts.invoiceNumber}`);
   if (opts.customerEmail) params.set('customer_email', opts.customerEmail);
+  if (opts.soloTarjeta) params.set('payment_method_types[0]', 'card');
 
   let res: Response;
   try {
@@ -83,20 +90,42 @@ export async function createStripeCheckout(secretKey: string, opts: StripeChecko
   return { id: body.id, url: body.url };
 }
 
-/** Estado de una Checkout Session: `open` admite pago; `complete` ya se pagó; `expired` caducó. */
+/** Estado de una Checkout Session: `open` admite pago; `complete` ya se cerró (pagada o cobrándose); `expired` caducó. */
 export type StripeCheckoutStatus = 'open' | 'complete' | 'expired';
+
+/** Lo que se lee de una Checkout Session existente (`retrieveStripeCheckout`). */
+export interface StripeCheckoutSession {
+  id: string;
+  status: StripeCheckoutStatus;
+  url: string | null;
+  /** `paid` solo cuando el dinero está cobrado; una sesión `complete` puede seguir en `unpaid` (método diferido). */
+  paymentStatus: string | null;
+  amountTotal: number | null;
+  currency: string | null;
+  clientReferenceId: string | null;
+  metadata: { invoiceId?: string } | null;
+  /**
+   * Estado del PaymentIntent (`processing`, `succeeded`, `requires_payment_method`…).
+   * Distingue un pago diferido en curso de uno que ha fallado: los dos dejan la
+   * sesión `complete` y `unpaid`.
+   */
+  paymentIntentStatus: string | null;
+}
 
 /**
  * Consulta una Checkout Session existente. Sirve para no reutilizar un enlace
- * caducado: Stripe cierra las sesiones a las 24 h y un enlace guardado más tiempo
- * lleva a una página de error. El id va en la ruta ya codificado.
+ * caducado (Stripe cierra las sesiones a las 24 h y un enlace guardado más
+ * tiempo lleva a una página de error) y para saber si una sesión cerrada ya se
+ * ha cobrado. El id va en la ruta ya codificado; el PaymentIntent se pide
+ * expandido para conocer su estado.
  */
-export async function retrieveStripeCheckout(secretKey: string, sessionId: string): Promise<{ id: string; status: StripeCheckoutStatus; url: string | null }> {
+export async function retrieveStripeCheckout(secretKey: string, sessionId: string): Promise<StripeCheckoutSession> {
   if (!secretKey) throw new StripeError('No hay ninguna clave secreta de Stripe configurada.');
   if (!/^[A-Za-z0-9_]+$/.test(sessionId)) throw new StripeError('Identificador de sesión de Stripe no válido.');
+  const query = new URLSearchParams({ 'expand[]': 'payment_intent' });
   let res: Response;
   try {
-    res = await fetch(`${STRIPE_API}/checkout/sessions/${encodeURIComponent(sessionId)}`, {
+    res = await fetch(`${STRIPE_API}/checkout/sessions/${encodeURIComponent(sessionId)}?${query.toString()}`, {
       headers: { Authorization: `Bearer ${secretKey}` },
       signal: AbortSignal.timeout(15_000),
     });
@@ -105,12 +134,24 @@ export async function retrieveStripeCheckout(secretKey: string, sessionId: strin
   }
   const body: any = await res.json().catch(() => ({}));
   if (res.status === 401) throw new StripeError('Stripe rechazó la clave secreta (401).');
+  const vacia = { paymentStatus: null, amountTotal: null, currency: null, clientReferenceId: null, metadata: null, paymentIntentStatus: null };
   // Una sesión que Stripe ya no conoce (borrada, otra cuenta) se trata como caducada:
   // el llamante crea una nueva en vez de devolver un enlace que no lleva a nada.
-  if (res.status === 404) return { id: sessionId, status: 'expired', url: null };
+  if (res.status === 404) return { id: sessionId, status: 'expired', url: null, ...vacia };
   if (!res.ok) throw new StripeError(body?.error?.message || `Stripe respondió HTTP ${res.status}`);
   const status: StripeCheckoutStatus = body?.status === 'open' ? 'open' : body?.status === 'complete' ? 'complete' : 'expired';
-  return { id: String(body?.id ?? sessionId), status, url: typeof body?.url === 'string' ? body.url : null };
+  const pi = body?.payment_intent;
+  return {
+    id: String(body?.id ?? sessionId),
+    status,
+    url: typeof body?.url === 'string' ? body.url : null,
+    paymentStatus: typeof body?.payment_status === 'string' ? body.payment_status : null,
+    amountTotal: typeof body?.amount_total === 'number' ? body.amount_total : null,
+    currency: typeof body?.currency === 'string' ? body.currency : null,
+    clientReferenceId: typeof body?.client_reference_id === 'string' ? body.client_reference_id : null,
+    metadata: body?.metadata && typeof body.metadata === 'object' ? { invoiceId: typeof body.metadata.invoiceId === 'string' ? body.metadata.invoiceId : undefined } : null,
+    paymentIntentStatus: pi && typeof pi === 'object' && typeof pi.status === 'string' ? pi.status : null,
+  };
 }
 
 /**
