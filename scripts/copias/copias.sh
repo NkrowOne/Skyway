@@ -2260,7 +2260,7 @@ restaurar_todo() {
   ok "Restauración de la copia $EJECUCION terminada."
   if [[ -z "$REPO_LOCAL" ]]; then
     # Solo con systemd como sistema de arranque (no dentro de un contenedor).
-    if [[ -d /run/systemd/system ]] && confirmar "¿Activar la copia diaria en este servidor (a las $CFG_HORA)?"; then
+    if hay_systemd && [[ -d /run/systemd/system ]] && confirmar "¿Activar la copia diaria en este servidor (a las $CFG_HORA)?"; then
       cmd_activar
     else
       info "Para seguir haciendo copias desde aquí: «sudo skyway copias activar»."

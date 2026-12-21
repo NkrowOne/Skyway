@@ -35,6 +35,9 @@ SRV="$TMP/srv"
 export COPIAS_CONFIG_DIR="$TMP/etc"
 export COPIAS_ESTADO_DIR="$TMP/var"
 export COPIAS_SYSTEMD_DIR="$TMP/systemd"
+# Las unidades van a una carpeta temporal que systemd no conoce: nada de
+# activarlas (en la CI hay systemd y fallaría «systemctl enable»).
+export COPIAS_SIN_SYSTEMD=1
 export COPIAS_VOLUMEN_CACHE=copias-prueba-cache
 export COPIAS_URL_PANEL="http://127.0.0.1:$PUERTO_API"
 # Sin red hacia GitHub en la prueba: los binarios de otros sistemas fallan
