@@ -2,11 +2,13 @@ import { aiPricesTick } from './aiprices';
 import { auditSystem } from './audit';
 import { fireAlert, resolveServiceAlerts } from './alerts';
 import { billingAutomationTick } from './billingauto';
+import { comprobarCopiasExternas } from './copiasexternas';
 import { backupSupported, createBackup, deleteBackup, listBackups } from './backups';
 import { listProjects, listServicesForProjects, resolveAlertsByDedupe } from './db';
 import { dockerAvailable } from './docker/client';
 import { renovarContrasenasInvalidadas } from './mailwayrenovacion';
 // Presupuestos y solicitudes: caducidad y recordatorio de los presupuestos enviados.
+import { paqueteFacturasTick } from './paquetefacturas';
 import { plazosTick } from './plazos';
 import { cuentaTick } from './cuentanubimio';
 import { quotesTick } from './quotes';
@@ -79,6 +81,14 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
     /* aislado: un fallo de facturación no debe tumbar el resto del tick */
   }
   try {
+    // Copias externas que se atrasan o fallan: solo lee los ficheros que deja el
+    // host (no depende de Docker), y precisamente cuando algo va mal en el
+    // servidor es cuando más importa enterarse.
+    comprobarCopiasExternas(nowDate);
+  } catch (err: any) {
+    log.warn(`Copias externas: ${err?.message || err}`);
+  }
+  try {
     // Tarifa de los proveedores de IA al día (una vez al día): el margen se calcula sobre el
     // coste real, no sobre el que había cuando se configuró el gateway.
     await aiPricesTick(nowDate);
@@ -92,6 +102,10 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   } catch {
     /* aislado: un fallo con los presupuestos no debe tumbar el resto del tick */
   }
+  // Paquete anual de facturas (una comprobación al día): el del año anterior,
+  // para que el host lo suba a las copias externas con bloqueo de 6 años. Sin
+  // esperarlo (pinta un PDF por factura) y nunca lanza ni se solapa.
+  void paqueteFacturasTick(nowDate);
   // Alta automática de la web: dominio, DNS, publicación, buzón, recordatorios y
   // respuestas por correo. Sin esperarla (habla con registradores y Mailway) y
   // nunca lanza ni se solapa.

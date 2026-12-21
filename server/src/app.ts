@@ -82,6 +82,7 @@ import { superaTopeElementos } from './topecuerpo';
 import './tope';
 import { revisarProxyNoReconocido } from './proxyconfianza';
 import { fireAlert } from './alerts';
+import { copiasExternasRoutes } from './routes/copias';
 
 const METODOS_SEGUROS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -408,6 +409,7 @@ export function buildApp(): FastifyInstance {
   app.register(legalRoutes);
   // Páginas de error de las webs alojadas
   app.register(paginaErrorRoutes);
+  app.register(copiasExternasRoutes);
 
   // Sirve la UI compilada (producción) con fallback SPA optimizado en memoria y caché inmutable.
   const indexHtmlPath = path.join(config.webDist, 'index.html');
