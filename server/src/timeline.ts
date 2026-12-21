@@ -529,6 +529,7 @@ export const TITULOS_ADMIN: Record<string, string> = {
   copias_externas_kit_descargado: 'Kit de copias externas descargado',
   copias_externas_kit_eliminado: 'Kit de copias externas eliminado',
   copias_externas_peticion: 'Petición de copias externas enviada al servidor',
+  orden_servidor: 'Orden de actualizar o reiniciar enviada al servidor',
   cuenta_panel: 'Panel de Nubimio abierto con la cuenta',
   data_migration_canceled: 'Migración de datos cancelada',
   data_migration_started: 'Migración de datos iniciada',

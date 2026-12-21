@@ -365,6 +365,53 @@ un servidor, exigen sesión de navegador: un token, aunque sea de administrador,
 recibe `403`. Lo mismo vale para crear un buzón o restablecer su
 contraseña desde `/api/workspaces/:id/mail/mailboxes`.
 
+### Actualizar y reiniciar Skyway y Mailway (administrador)
+
+Los servicios (webs, bots, el panel de Mailway) ya se despliegan, reinician y
+revierten con las rutas de la sección 1. Para las piezas del propio servidor hay
+una lista cerrada de órdenes, que el panel deja en un fichero y ejecuta el host:
+
+| Acción | Pieza | Qué hace el servidor |
+|---|---|---|
+| `actualizar` | `skyway` | `skyway update --auto`: con copia previa, comprobación y vuelta atrás |
+| `actualizar` | `mailway` | `mailway update --auto`: lo mismo con el panel y la pila de correo |
+| `reiniciar` | `skyway` | Reinicia el contenedor del panel y lo comprueba (las webs no se tocan) |
+| `reiniciar` | `traefik` | Reinicia Traefik (unos segundos sin webs) y lo comprueba |
+| `reiniciar` | `mailway` | Para y arranca la pila de correo (alrededor de un minuto) y la comprueba |
+
+Se instalan **desactivadas**. Se activan una vez en el servidor con `sudo skyway
+ordenes on` (`off` las retira y `estado` muestra las últimas).
+
+```bash
+# Pedir una orden (202). El motivo, de 10 a 300 caracteres, queda en la auditoría
+curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"accion":"actualizar","pieza":"mailway","motivo":"Aplicar el arreglo del webmail"}' \
+  "$BASE/api/system/ordenes"
+
+# Seguirla: «pendientes», «enCurso» y, al terminar, la primera de «historial» con
+# su resultado (correcta, fallida, rechazada o interrumpida) y su detalle
+curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/system/ordenes"
+```
+
+Antes de actualizar:
+
+1. «Actualizar» trae **todo** lo fusionado en `main`, no solo un cambio. Hay que
+   mirar «Pendiente» en `docs/PLATAFORMA.md` de Nubimio y los PR fusionados con
+   el apartado «Despliegue: no es compatible hacia atrás»: ese PR marca el orden.
+2. La CI de `main` tiene que haber terminado en verde: si no, el host rechaza la
+   orden.
+
+Después, leer `resultado` y comprobar la versión (`versiones` en la misma
+respuesta, con el commit, y `GET /api/health`). Al actualizar o reiniciar
+`skyway`, la API no responde durante unos segundos: es lo esperado, y el
+resultado se conserva.
+
+Límites: una orden a la vez, 2 minutos desde que termina una hasta la siguiente
+y 6 por hora. Una orden que el servidor no atiende en 15 minutos caduca, y
+ninguna se cruza con una copia, una restauración o una actualización programada.
+Una orden `fallida` no se repite sin leer antes su `detalle`; el registro
+completo está en `sudo journalctl -u skyway-ordenes`.
+
 ### CLI rápida: el comando `skyway`
 
 Para el día a día hay un script en `scripts/skyway` que envuelve la API: elige el

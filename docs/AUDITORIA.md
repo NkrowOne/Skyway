@@ -346,6 +346,17 @@ a la copia antes de que se pare (la ruta temporal de `relevotraefik.ts`).
   actualización (05:30 por defecto). Lo prueban
   `server/test/actualizacion-automatica.test.ts` (el script real con dobles de
   docker, curl y systemctl) y `server/test/herramientas.test.ts`.
+- **Órdenes del panel al servidor** (0.49.0, FUNCIONALIDAD §9.2): un token de
+  administrador puede actualizar y reiniciar Skyway y Mailway. Se instalan
+  desactivadas y solo se activan con `sudo skyway ordenes on`. La petición solo
+  lleva acción, pieza y motivo; el host tiene su propia lista cerrada, descarta
+  (y avisa) cualquier fichero con otra cosa, no sigue enlaces y solo actualiza a
+  la punta de `main` con la CI en verde. Tope de 6 por hora y 2 minutos entre
+  órdenes, aplicados también en el host. **Límite conocido**: el contenedor del
+  panel corre como root y monta `docker.sock`, así que los permisos de la
+  carpeta de peticiones no lo frenan; por eso el host trata su contenido como no
+  fiable y guarda el estado y la activación fuera del volumen. Lo prueba
+  `server/test/ordenes.test.ts`.
 - **Copias externas** (0.41.0, `docs/COPIAS.md`): todo sale del servidor
   cifrado por restic (AES-256) con una contraseña que solo está en
   `/etc/skyway-copias/contrasena` (root, 600) y en los datos de recuperación
