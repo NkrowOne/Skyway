@@ -1073,6 +1073,10 @@ export async function consultaAdmin(que: Consulta, codigo: string | undefined, a
 
 export function vistaConversacion(c: ConversacionRow) {
   const ws = c.workspace_id ? getWorkspace(c.workspace_id) : undefined;
+  const ultimo = negocioGet<{ texto: string; autor: string }>(
+    'SELECT texto, autor FROM whatsapp_messages WHERE conversation_id = ? ORDER BY created_at DESC LIMIT 1',
+    c.id,
+  );
   return {
     id: c.id,
     numero: telefonoEnmascarado(c.wa_id),
@@ -1084,6 +1088,10 @@ export function vistaConversacion(c: ConversacionRow) {
     ultimoMensaje: c.last_message_at,
     ultimoDelCliente: c.last_inbound_at,
     derivadaEl: c.derivada_at,
+    ultimoTexto: ultimo ? ultimo.texto.slice(0, 200) : '',
+    ultimoAutor: ultimo?.autor ?? 'cliente',
+    // Derivada y el último en escribir fue el cliente: espera una respuesta.
+    sinResponder: c.estado === 'persona' && ultimo?.autor === 'cliente',
     // Fuera de la ventana de 24 h, la respuesta sale como plantilla.
     enVentana: !!c.last_inbound_at && Date.now() - c.last_inbound_at < VENTANA_MS,
   };

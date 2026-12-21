@@ -594,6 +594,16 @@ describe('derivación, cola de salida y PIN', () => {
     expect(negocioGet<{ estado: string }>('SELECT estado FROM whatsapp_conversations WHERE id = ?', conv.id)!.estado).toBe('bot');
   });
 
+  it('responder con la conversación del propio Eduardo no envía nada', async () => {
+    await call('POST', '/api/whatsapp/bot/entrada', bot(), { waId: ADMIN_WA, wamid: 'wamid.propio', tipo: 'texto', texto: 'pendientes' });
+    const propia = negocioGet<{ id: string }>('SELECT id FROM whatsapp_conversations WHERE wa_id = ?', ADMIN_WA)!;
+    expect(propia).toBeTruthy();
+    const antes = salidaPara(ADMIN_WA).length;
+    const r = await call('POST', '/api/whatsapp/bot/admin/responder', bot(), { waId: ADMIN_WA, conversacionId: propia.id, texto: 'Hola' });
+    expect(r.status).toBe(404);
+    expect(salidaPara(ADMIN_WA).length).toBe(antes);
+  });
+
   it('5 fallos del PIN: una hora de bloqueo y aviso', async () => {
     let ultimo = '';
     for (let i = 0; i < 5; i++) ultimo = (await call('POST', '/api/whatsapp/bot/admin/pin', bot(), { waId: ADMIN_WA, pin: '000000' })).json.resultado;

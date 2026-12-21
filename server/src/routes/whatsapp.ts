@@ -356,8 +356,10 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
       soloAdmin(b.waId);
       conPin();
       const destino = b.conversacionId ?? (b.citaWamid ? conversacionCitada(b.citaWamid) : null);
-      if (!destino) throw new WhatsappError(404, 'no_encontrado', 'No se ha encontrado la conversación.');
-      const conv = responderACliente(destino, b.texto);
+      // Nunca la conversación del propio Eduardo: citar uno de sus mensajes no es responder a un cliente.
+      const dest = destino ? getConversacion(destino) : null;
+      if (!dest || esNumeroAdmin(dest.wa_id)) throw new WhatsappError(404, 'no_encontrado', 'No se ha encontrado la conversación.');
+      const conv = responderACliente(dest.id, b.texto);
       anotar(req, 'whatsapp_admin_responder', { type: 'whatsapp_conversacion', id: conv.id });
       return { ok: true };
     });
