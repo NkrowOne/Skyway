@@ -44,6 +44,7 @@ import { aiCostPlusLines } from '../aiusage';
 import { DEFAULT_COUNTRY, countryName } from '../countries';
 import { fireAlert, fireWorkspaceAlert } from '../alerts';
 import { InvoicePdfData, renderInvoicePdf } from '../invoicepdf';
+import { lineaWhatsapp } from '../whatsappavisos';
 import { MailError } from '../mailer';
 import { getBillingAutomation } from '../billingsettings';
 import { priceTiers } from '../pricing';
@@ -392,6 +393,7 @@ function invoicePdfData(inv: InvoiceRow): InvoicePdfData {
   // Emisor y destinatario: los CONGELADOS al emitir mandan sobre los vivos. Un
   // borrador aún no los tiene, así que se cae a los actuales (es una previsión).
   const snap = safeParse<IssuerSnapshot | null>(inv.issuer_snapshot, null);
+  const lineaWa = lineaWhatsapp(ws?.client_code);
   return {
     number: inv.number ?? 'BORRADOR',
     status: inv.status,
@@ -430,6 +432,8 @@ function invoicePdfData(inv: InvoiceRow): InvoicePdfData {
     paymentMethod: inv.payment_method,
     bank: { iban: profile.iban, bic: profile.bic, bankName: profile.bankName },
     footer: profile.footer,
+    // «Hable con nosotros por WhatsApp…» con el código del cliente, solo con WhatsApp activo y número público.
+    ...(lineaWa ? { extraBlocks: [{ rotulo: 'ATENCIÓN AL CLIENTE', texto: lineaWa }] } : {}),
   };
 }
 
@@ -515,6 +519,7 @@ export async function sendInvoiceEmail(inv: InvoiceRow, opts: { manual?: boolean
         (profile.paymentTermsDays > 0 ? `Vencimiento: ${profile.paymentTermsDays} días desde la fecha de expedición.\n` : '') +
         (profile.iban ? `\nPuedes pagarla por transferencia a ${profile.iban}${profile.bankName ? ` (${profile.bankName})` : ''}.\n` : '') +
         (inv.stripe_url ? `\nTambién puedes pagarla con tarjeta en este enlace: ${inv.stripe_url}\n` : '') +
+        (lineaWhatsapp(ws?.client_code) ? `\n${lineaWhatsapp(ws?.client_code)}\n` : '') +
         `\nUn saludo,\n${profile.companyName || 'Skyway'}\n`,
       attachments: [{ filename: invoiceFilename(inv), contentType: 'application/pdf', content: await invoicePdf(inv) }],
     }, {

@@ -13,7 +13,8 @@
 import { fireAlert, fireWorkspaceAlert } from './alerts';
 import { auditSystem } from './audit';
 import { getBillingProfile } from './company';
-import { getSetting, setSetting } from './db';
+import { getSetting, getWorkspace, setSetting } from './db';
+import { lineaWhatsapp } from './whatsappavisos';
 import { deliverMail, mailReady } from './correo';
 import { safeParse } from './util';
 
@@ -265,13 +266,25 @@ export function renderBrandMail(
   return { html, text: lineas.join('\n') };
 }
 
+/**
+ * Los correos a un cliente llevan al pie «Hable con nosotros por WhatsApp…»
+ * con su código, solo con WhatsApp activo y número público. Los avisos al
+ * administrador, no.
+ */
+function conLineaWhatsapp(msg: BrandMail): BrandMail {
+  if (!msg.workspaceId || msg.kind === 'admin_notice') return msg;
+  const linea = lineaWhatsapp(getWorkspace(msg.workspaceId)?.client_code);
+  if (!linea) return msg;
+  return { ...msg, footnote: msg.footnote ? `${msg.footnote}\n\n${linea}` : linea };
+}
+
 /** Envía un correo de marca por el transporte elegido. Nunca lanza: devuelve el motivo si no se ha podido. */
 export async function sendBrandMail(msg: BrandMail): Promise<{ ok: true; transport?: 'smtp' | 'mailway' } | { ok: false; error: string }> {
   try {
     const to = (msg.to ?? '').trim();
     if (!EMAIL_RE.test(to) || to.length > 200) return { ok: false, error: 'La dirección de destino no es válida.' };
     const replyTo = (msg.replyTo ?? supportEmail()).trim();
-    const { html, text } = renderBrandMail(msg);
+    const { html, text } = renderBrandMail(conLineaWhatsapp(msg));
     const r = await deliverMail(
       {
         to,

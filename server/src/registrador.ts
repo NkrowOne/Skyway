@@ -45,7 +45,9 @@ import {
   registrarDd,
   renovacionManualDd,
   renovarDd,
+  saldoDd,
 } from './registradores/dondominio';
+import { avisarAdminWhatsapp, leerAjustesWhatsapp, olvidarAviso } from './whatsappavisos';
 import { WorkspaceRow } from './types';
 import { id as newId, safeParse } from './util';
 
@@ -651,6 +653,16 @@ export async function registrarDominio(i: {
     }
     const cf = credCloudflare()!;
     const dd = credDondominio()!;
+    // Antes de pagar, el saldo: sin él, Dondominio rechaza la compra y el alta se queda esperando.
+    const saldo = await saldoDondominio({ antesDeComprarCents: precio });
+    if (saldo !== null && saldo < precio) {
+      avisarAdminWhatsapp({
+        clave: `dondominio:compra:${dominio}`,
+        urgente: true,
+        texto: `No se ha podido comprar ${dominio}: el saldo de Dondominio (${euros(saldo)}) no llega al precio (${euros(precio)}). Recargue el saldo; la compra se reintentará sola.`,
+      });
+      fallar(`Saldo insuficiente en Dondominio para comprar ${dominio}.`, 'proveedor', true);
+    }
     const zona = await asegurarZonaCf(cf, dominio);
     marcar(filaId, { zona_id: zona.id });
     const r = await registrarDd(dd, { dominio, titular: aTitularDd(i.titular), nameServers: zona.nameServers, premium: disp.premium });
@@ -762,4 +774,42 @@ export async function renovarEnRegistrador(dominio: string, expiraMs: number): P
   } catch (e) {
     throw errorDeProveedor(e);
   }
+}
+
+// ---------------------------------------------------------------------------
+// Saldo de Dondominio (aviso a Eduardo por WhatsApp)
+// ---------------------------------------------------------------------------
+
+function euros(cents: number): string {
+  return `${new Intl.NumberFormat('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(cents / 100)} €`;
+}
+
+/**
+ * Consulta el saldo de Dondominio y avisa a Eduardo por WhatsApp si está por
+ * debajo del umbral de Ajustes → WhatsApp (una vez, hasta que vuelva a
+ * subir). Devuelve el saldo en céntimos, o null si no hay Dondominio o no
+ * responde. Nunca lanza.
+ */
+export async function saldoDondominio(opts: { antesDeComprarCents?: number } = {}): Promise<number | null> {
+  const dd = credDondominio();
+  if (!dd) return null;
+  let saldo: number | null;
+  try {
+    const r = await saldoDd(dd);
+    saldo = r.moneda && r.moneda !== 'EUR' ? null : r.saldoCents;
+  } catch {
+    return null;
+  }
+  if (saldo === null) return null;
+  const umbral = leerAjustesWhatsapp().dondominioUmbralCents;
+  if (saldo < umbral) {
+    avisarAdminWhatsapp({
+      clave: 'dondominio:saldo_bajo',
+      urgente: opts.antesDeComprarCents !== undefined,
+      texto: `El saldo de Dondominio es de ${euros(saldo)}, por debajo del aviso de ${euros(umbral)}. Recárguelo para que las compras de dominios no se detengan.`,
+    });
+  } else {
+    olvidarAviso('dondominio:saldo_bajo');
+  }
+  return saldo;
 }

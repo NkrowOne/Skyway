@@ -223,6 +223,11 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   'GET /api/alerts',
   'POST /api/alerts/read-all',
   'POST /api/alerts/:id/resolve',
+  // WhatsApp: la bandeja (leer, responder y cerrar). Sin ajustes, PIN ni la clave del bot.
+  'GET /api/whatsapp/conversaciones',
+  'GET /api/whatsapp/conversaciones/:id',
+  'POST /api/whatsapp/conversaciones/:id/responder',
+  'POST /api/whatsapp/conversaciones/:id/cerrar',
   'GET /api/pendientes',
   'POST /api/pendientes/omitir',
   'GET /api/pendientes/resumen',

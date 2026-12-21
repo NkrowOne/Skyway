@@ -438,6 +438,33 @@ export async function enlaceConfiguracion(ws: WorkspaceRow, mailboxId: string): 
   return { email: m.email, url, expiresAt: res.link.expiresAt };
 }
 
+/**
+ * Envía al titular, por correo y a `to`, el enlace de configuración del buzón
+ * (Mailway lo manda desde `configuration@<dominio>`; nunca devuelve la URL ni
+ * la contraseña). Con `includePassword`, Mailway pone una contraseña nueva
+ * dentro del enlace (los dispositivos con la anterior dejan de conectar): es
+ * el «cambio de contraseña» del WhatsApp. Pertenencia comprobada antes.
+ */
+export async function enviarConfiguracionBuzon(
+  ws: WorkspaceRow,
+  mailboxId: string,
+  opts: { to: string; includePassword: boolean },
+): Promise<{ email: string }> {
+  const { summary } = await contexto(ws.id);
+  const m = buzonDeCuenta(summary, mailboxId);
+  await llamar(
+    () =>
+      mailwayFetch(`/api/mailboxes/${enc(m.id)}/setup-email`, {
+        method: 'POST',
+        body: { to: opts.to, includePassword: opts.includePassword },
+        timeoutMs: WRITE_TIMEOUT_MS,
+      }),
+    buzonNoEncontrado,
+  );
+  olvidarCorreoCuenta(ws.id);
+  return { email: m.email };
+}
+
 /** Baja de un buzón: exige escribir la dirección completa, exacta. */
 export async function eliminarBuzon(ws: WorkspaceRow, mailboxId: string, confirm: string): Promise<{ email: string }> {
   const { summary } = await contexto(ws.id);
