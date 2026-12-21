@@ -13,6 +13,8 @@ import { savePortalSettings } from '../src/brandmail';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
 import { closeDb, createUser, createWorkspaceRow, initDb, insertApiToken, insertPortalKey, negocioGet, transaction } from '../src/db';
 import { aceptacionesDe, cuentaConContrato, estadoLegalDe, guardarDocumentoLegal } from '../src/legal';
+import { RUTAS_GESTION } from '../src/gestionauth';
+import { listarPendientes } from '../src/pendientes';
 import { generatePortalKey } from '../src/portalauth';
 import { MOTIVO_SIN_CONTRATO, enqueueProvisionJobsTx, runProvisionJobs } from '../src/provision';
 import { QuoteRow, adminAcceptQuote, createQuote, getQuote, quotePublicUrl, sendQuote } from '../src/quotes';
@@ -95,6 +97,11 @@ afterAll(async () => {
 });
 
 describe('aceptar un presupuesto', () => {
+  it('sin versiones, «Pendiente» lo avisa y el aviso se va al guardarlas', async () => {
+    const antes = await listarPendientes();
+    expect(antes.pendientes.some((p) => p.id === 'config:documentos_legales')).toBe(true);
+  });
+
   it('sin versiones configuradas no se puede aceptar (falla cerrado)', async () => {
     const q = await presupuestoEnviado('sin@config.test');
     const ver = await call('GET', `/api/portal/quotes/by-token/${tokenDe(q)}`, portal());
@@ -202,6 +209,7 @@ describe('panel: versiones, aviso y ficha', () => {
     const ok = await call('PUT', '/api/legal/documentos/encargo', conSesion(), { version: '2', url: 'https://nubimio.test/legal/contrato-encargo' });
     expect(ok.status, JSON.stringify(ok.json)).toBe(200);
     expect(ok.json).toMatchObject({ versionNueva: true, configurado: true, documento: { version: '2' } });
+    expect((await listarPendientes()).pendientes.some((p) => p.id === 'config:documentos_legales')).toBe(false);
     const lista = await call('GET', '/api/legal/documentos', conToken());
     expect(lista.json.documentos.find((d: Json) => d.id === 'encargo').version).toBe('2');
   });
@@ -229,5 +237,14 @@ describe('panel: versiones, aviso y ficha', () => {
     expect(ficha.status).toBe(200);
     expect(ficha.json.aceptaciones).toHaveLength(2);
     expect(ficha.json.aceptaciones[0]).toMatchObject({ version: '1', via: 'client_link', quoteId: q.id });
+  });
+});
+
+describe('la prueba no se toca', () => {
+  it('la clave de gestión solo lee los documentos y las aceptaciones; nadie las borra ni las cambia', () => {
+    const legales = [...RUTAS_GESTION].filter((r) => /legal/.test(r));
+    expect(legales.sort()).toEqual(['GET /api/legal/documentos', 'GET /api/workspaces/:id/legal']);
+    const rutas = app.printRoutes({ commonPrefix: false });
+    expect(rutas).not.toMatch(/aceptaciones/);
   });
 });
