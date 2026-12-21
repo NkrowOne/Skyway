@@ -982,8 +982,8 @@ export function marcarSalida(id: string, r: { estado: 'enviado' | 'fallido'; wam
 export function responderACliente(conversacionId: string, texto: string, ahora = Date.now()): ConversacionRow {
   const conv = getConversacion(conversacionId);
   if (!conv) throw noEncontrado();
-  const limpio = texto.trim().replace(/^Eduardo, de Nubimio:\s*/i, '');
-  encolarSalida({ waId: conv.wa_id, texto: `Eduardo, de Nubimio: ${limpio}`, tipo: 'respuesta', conversationId: conv.id, urgente: true }, null, ahora);
+  const limpio = texto.trim().replace(/^Equipo de Nubimio:\s*/i, '');
+  encolarSalida({ waId: conv.wa_id, texto: `Equipo de Nubimio: ${limpio}`, tipo: 'respuesta', conversationId: conv.id, urgente: true }, null, ahora);
   if (conv.estado !== 'persona') negocioRun("UPDATE whatsapp_conversations SET estado = 'persona', updated_at = ? WHERE id = ?", ahora, conv.id);
   return getConversacion(conv.id)!;
 }

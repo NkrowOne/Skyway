@@ -624,7 +624,7 @@ describe('derivación, cola de salida y PIN', () => {
     const r = await call('POST', '/api/whatsapp/bot/admin/responder', bot(), { ...mensaje(ADMIN_WA, { texto: 'Le llamo mañana.', cita: 'wamid.aviso' }), citaWamid: 'wamid.aviso', texto: 'Le llamo mañana.' });
     expect(r.status, r.raw).toBe(200);
     const s = salidaPara('34600112233');
-    expect(s.at(-1)?.texto).toBe('Eduardo, de Nubimio: Le llamo mañana.');
+    expect(s.at(-1)?.texto).toBe('Equipo de Nubimio: Le llamo mañana.');
     expect(s.at(-1)?.tipo).toBe('respuesta');
     const conv = negocioGet<{ id: string }>("SELECT id FROM whatsapp_conversations WHERE wa_id = '34600112233'")!;
     expect((await call('POST', '/api/whatsapp/bot/admin/cerrar', bot(), { ...mensaje(ADMIN_WA, { boton: `cerrar:${conv.id}` }), conversacionId: conv.id })).status).toBe(200);

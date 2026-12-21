@@ -310,7 +310,7 @@ function DetalleConversacion({ id, onVolver, mostrarVolver }: { id: string; onVo
           label="Responder"
           hint={
             c.enVentana
-              ? 'Se envía como «Eduardo, de Nubimio» y la conversación pasa a atención personal.'
+              ? 'Se envía como «Equipo de Nubimio» y la conversación pasa a atención personal.'
               : 'Han pasado más de 24 horas desde el último mensaje del cliente: se envía la plantilla de aviso y el texto llega cuando responda.'
           }
         >
