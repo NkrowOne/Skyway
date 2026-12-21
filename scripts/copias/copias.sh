@@ -50,11 +50,15 @@ IMAGEN_RESTIC="${COPIAS_IMAGEN_RESTIC:-restic/restic:0.19.1}"
 VERSION_RESTIC="${IMAGEN_RESTIC##*:}"
 IMAGEN_AWS="${COPIAS_IMAGEN_AWS:-amazon/aws-cli:2.37.4}"
 IMAGEN_AUX="${COPIAS_IMAGEN_AUX:-alpine:3.22.2}"
+# Solo con Google Drive como destino: de esta imagen sale el binario de rclone
+# que usa restic (backend «rclone:»).
+IMAGEN_RCLONE="${COPIAS_IMAGEN_RCLONE:-rclone/rclone:1.76.1}"
 # Las variables COPIAS_* de rutas existen para las pruebas; en un servidor no se definen.
 CONFIG_DIR="${COPIAS_CONFIG_DIR:-/etc/skyway-copias}"
 ESTADO_DIR="${COPIAS_ESTADO_DIR:-/var/lib/skyway-copias}"
 SYSTEMD_DIR="${COPIAS_SYSTEMD_DIR:-/etc/systemd/system}"
 VOLUMEN_CACHE="${COPIAS_VOLUMEN_CACHE:-skyway-copias-cache}"
+VOLUMEN_RCLONE="${COPIAS_VOLUMEN_RCLONE:-skyway-copias-rclone}"
 URL_PANEL="${COPIAS_URL_PANEL:-http://127.0.0.1:4000}"
 URL_B2="${COPIAS_URL_B2:-https://api.backblazeb2.com}"
 # Todas las instantáneas llevan este «host»: así, tras restaurar en otra
@@ -173,11 +177,14 @@ version_posterior() {
 # contrasena: la de restic, en una línea. Los tres, 600 y de root.
 
 CFG_S3_ENDPOINT=''; CFG_S3_REGION=''; CFG_S3_BUCKET=''; CFG_S3_PREFIJO=''; CFG_S3_ESTILO='auto'; CFG_S3_PROVEEDOR=''
+# s3 (Backblaze B2 u otro S3 compatible) o drive (Google Drive con rclone). En
+# drive, S3_PREFIJO es la carpeta de Drive y las credenciales van en rclone/rclone.conf.
+CFG_DESTINO='s3'
 CFG_RETENCION_DIARIAS=7; CFG_RETENCION_SEMANALES=4; CFG_RETENCION_MENSUALES=6
 CFG_HORA='03:30'; CFG_AVISO_URL=''; CFG_IMAGENES='si'; CFG_EXCLUIR=''
 CFG_SKYWAY_DIR=''; CFG_MAILWAY_DIR='auto'; CFG_PAUSA_MAXIMA=900
 
-CLAVES_CONFIG=(S3_ENDPOINT S3_REGION S3_BUCKET S3_PREFIJO S3_ESTILO S3_PROVEEDOR RETENCION_DIARIAS RETENCION_SEMANALES RETENCION_MENSUALES HORA AVISO_URL IMAGENES EXCLUIR SKYWAY_DIR MAILWAY_DIR PAUSA_MAXIMA)
+CLAVES_CONFIG=(DESTINO S3_ENDPOINT S3_REGION S3_BUCKET S3_PREFIJO S3_ESTILO S3_PROVEEDOR RETENCION_DIARIAS RETENCION_SEMANALES RETENCION_MENSUALES HORA AVISO_URL IMAGENES EXCLUIR SKYWAY_DIR MAILWAY_DIR PAUSA_MAXIMA)
 
 leer_config() {
   local f="$CONFIG_DIR/config" linea clave valor k
@@ -193,7 +200,15 @@ leer_config() {
 }
 
 configuradas() {
-  [[ -f "$CONFIG_DIR/config" && -f "$CONFIG_DIR/s3.env" && -s "$CONFIG_DIR/contrasena" ]]
+  [[ -f "$CONFIG_DIR/config" && -s "$CONFIG_DIR/contrasena" ]] || return 1
+  [[ -f "$CONFIG_DIR/s3.env" || -s "$CONFIG_DIR/rclone/rclone.conf" ]]
+}
+
+es_drive() { [[ "$CFG_DESTINO" == drive ]]; }
+
+# Cómo se nombra el destino en los mensajes.
+destino_legible() {
+  if es_drive; then printf 'Google Drive (carpeta %s)' "$CFG_S3_PREFIJO"; else printf '%s' "$CFG_S3_ENDPOINT"; fi
 }
 
 # Escribe un fichero de una vez (temporal y renombrado), con los permisos dados.
@@ -220,12 +235,22 @@ escribir_config() {
 }
 
 validar_config() {
+  [[ "$CFG_DESTINO" =~ ^(s3|drive)$ ]] || die "DESTINO debe ser s3 o drive."
+  if es_drive; then
+    [[ "$CFG_S3_PREFIJO" =~ ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ && "$CFG_S3_PREFIJO" != *..* ]] || die "La carpeta de Google Drive no es válida (letras, números, «.», «_», «-» y «/»)."
+    validar_ajustes
+    return 0
+  fi
   [[ "$CFG_S3_ENDPOINT" =~ ^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?$ ]] || die "El endpoint del S3 no es válido (p. ej. https://s3.eu-central-003.backblazeb2.com)."
   [[ "$CFG_S3_BUCKET" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]] || die "El nombre del bucket no es válido (minúsculas, números, puntos y guiones; de 3 a 63 caracteres)."
   [[ "$CFG_S3_PREFIJO" =~ ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ && "$CFG_S3_PREFIJO" != *..* ]] || die "La carpeta dentro del bucket no es válida (letras, números, «.», «_», «-» y «/»)."
   [[ "$CFG_S3_REGION" =~ ^[a-z0-9-]{1,40}$ ]] || die "La región del S3 no es válida (p. ej. eu-west-1)."
   [[ "$CFG_S3_ESTILO" =~ ^(auto|path|dns)$ ]] || die "S3_ESTILO debe ser auto, path o dns."
   [[ -z "$CFG_S3_PROVEEDOR" || "$CFG_S3_PROVEEDOR" =~ ^(backblaze|otro)$ ]] || die "S3_PROVEEDOR debe ser backblaze, otro o estar vacío."
+  validar_ajustes
+}
+
+validar_ajustes() {
   [[ "$CFG_HORA" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || die "La hora debe tener el formato HH:MM."
   local n
   for n in "$CFG_RETENCION_DIARIAS" "$CFG_RETENCION_SEMANALES" "$CFG_RETENCION_MENSUALES" "$CFG_PAUSA_MAXIMA"; do
@@ -262,12 +287,32 @@ cargar_config() {
     asegurar_imagen "$IMAGEN_RESTIC"
     return 0
   fi
-  configuradas || die "Las copias externas no están configuradas en este servidor. Ejecuta «sudo skyway copias configurar»."
+  configuradas || die "Las copias externas no están configuradas. Configúralas en el panel (Ajustes → Copias externas) o con «sudo skyway copias configurar»."
   leer_config
   validar_config
-  REPO_RESTIC="s3:${CFG_S3_ENDPOINT}/${CFG_S3_BUCKET}/${CFG_S3_PREFIJO}"
-  OPCIONES_S3=(-o "s3.region=$CFG_S3_REGION" -o "s3.bucket-lookup=$CFG_S3_ESTILO")
+  if es_drive; then
+    REPO_RESTIC="rclone:skyway:${CFG_S3_PREFIJO}"
+    OPCIONES_S3=(-o rclone.program=/opt/rclone/rclone)
+    asegurar_rclone
+  else
+    REPO_RESTIC="s3:${CFG_S3_ENDPOINT}/${CFG_S3_BUCKET}/${CFG_S3_PREFIJO}"
+    OPCIONES_S3=(-o "s3.region=$CFG_S3_REGION" -o "s3.bucket-lookup=$CFG_S3_ESTILO")
+  fi
   asegurar_imagen "$IMAGEN_RESTIC"
+}
+
+# El binario de rclone (estático) en un volumen, para montarlo en el
+# contenedor de restic: la imagen oficial de restic no lo trae. Se renueva
+# cuando cambia la versión de la imagen.
+asegurar_rclone() {
+  local marca
+  marca="$(docker run --rm -v "$VOLUMEN_RCLONE:/opt/rclone" "$IMAGEN_AUX" cat /opt/rclone/version 2>/dev/null || true)"
+  [[ "$marca" == "$IMAGEN_RCLONE" ]] && return 0
+  asegurar_imagen "$IMAGEN_RCLONE"
+  # shellcheck disable=SC2016 # $1 es del sh del contenedor
+  docker run --rm --entrypoint /bin/sh -v "$VOLUMEN_RCLONE:/opt/rclone" "$IMAGEN_RCLONE" \
+    -c 'cp /usr/local/bin/rclone /opt/rclone/rclone.tmp && chmod 755 /opt/rclone/rclone.tmp && mv -f /opt/rclone/rclone.tmp /opt/rclone/rclone && printf "%s" "$1" > /opt/rclone/version' \
+    sh "$IMAGEN_RCLONE" >/dev/null || die "No se ha podido preparar rclone ($IMAGEN_RCLONE) para Google Drive."
 }
 
 # Variables de proxy del entorno, si las hay (servidores que solo salen por un
@@ -293,6 +338,12 @@ restic_() {
   local -a origen_repo=()
   if [[ -n "$REPO_LOCAL" ]]; then
     origen_repo=(-v "$REPO_LOCAL:/repositorio" -e RESTIC_REPOSITORY=/repositorio)
+  elif es_drive; then
+    # rclone renueva el token de acceso y lo vuelve a escribir en su
+    # configuración: por eso la carpeta (solo root) va con escritura.
+    origen_repo=(-e "RESTIC_REPOSITORY=$REPO_RESTIC"
+      -v "$CONFIG_DIR/rclone:/run/skyway-copias/rclone" -e RCLONE_CONFIG=/run/skyway-copias/rclone/rclone.conf
+      -v "$VOLUMEN_RCLONE:/opt/rclone:ro")
   else
     origen_repo=(--env-file "$CONFIG_DIR/s3.env" -e "RESTIC_REPOSITORY=$REPO_RESTIC")
   fi
@@ -314,8 +365,9 @@ restic_() {
 # cualquier respuesta HTTP, aunque sea un 403: lo que importa es la red).
 s3_responde() {
   [[ -n "$REPO_LOCAL" ]] && return 0
-  local codigo
-  codigo="$(curl -sS -o /dev/null -m 15 -w '%{http_code}' "$CFG_S3_ENDPOINT" 2>/dev/null || true)"
+  local codigo url="$CFG_S3_ENDPOINT"
+  if es_drive; then url="${COPIAS_URL_DRIVE:-https://www.googleapis.com/drive/v3/about}"; fi
+  codigo="$(curl -sS -o /dev/null -m 15 -w '%{http_code}' "$url" 2>/dev/null || true)"
   [[ "$codigo" =~ ^[1-5][0-9][0-9]$ ]]
 }
 
@@ -326,7 +378,7 @@ exigir_conexion() {
     s3_responde && return 0
     if (( i < intentos )); then sleep "${COPIAS_PAUSA_CONEXION:-60}"; fi
   done
-  die "No se puede conectar con $CFG_S3_ENDPOINT. Comprueba la red del servidor y el endpoint en $CONFIG_DIR/config."
+  die "No se puede conectar con $(destino_legible). Comprueba la red del servidor y el destino en $CONFIG_DIR/config."
 }
 
 # CLI de AWS contra el S3 configurado (operaciones del bucket que restic no hace).
@@ -519,7 +571,7 @@ b2_borrar_clave() {
 # «configurar» con Backblaze: $1 = carpeta por defecto, $2 = 1 si ya estaba
 # configurado con Backblaze (se reutiliza el bucket y se avisa de la clave anterior).
 configurar_backblaze() {
-  local prefijo_defecto="$1" era_b2="$2" id clave par ak sk anterior='' nombre bucket_defecto
+  local prefijo_defecto="$1" era_b2="$2" id clave bucket_defecto
   info "En la web de Backblaze: «Application Keys» → «Generate New Master Application Key». La clave maestra solo se usa ahora (prepara el bucket y crea una clave limitada para este servidor) y no se guarda aquí. Guárdala en tu gestor de contraseñas: hace falta para «recuperar-bucket»."
   id="$(preguntar 'keyID de la clave maestra')"
   clave="$(preguntar_secreto 'applicationKey de la clave maestra')"
@@ -536,6 +588,14 @@ configurar_backblaze() {
   CFG_S3_ESTILO="${CFG_S3_ESTILO:-auto}"
   validar_config
   b2_preparar_bucket
+  b2_clave_del_servidor "$era_b2"
+}
+
+# Crea la clave del servidor (solo para el bucket, sin bypassGovernance) y la
+# guarda en s3.env. $1 = 1 si ya estaba configurado con Backblaze: se avisa
+# de la clave anterior, que sigue activa en la cuenta.
+b2_clave_del_servidor() {
+  local era_b2="$1" anterior='' nombre par ak sk
   if [[ "$era_b2" == 1 && -f "$CONFIG_DIR/s3.env" ]]; then anterior="$(sed -n 's/^AWS_ACCESS_KEY_ID=//p' "$CONFIG_DIR/s3.env")"; fi
   nombre="skyway-copias-$(hostname -s 2>/dev/null | tr -cd 'A-Za-z0-9-' | cut -c1-60 || true)"
   nombre="${nombre%-}"
@@ -593,11 +653,24 @@ estado_base() {
     proxima="$(systemctl show "$UNIDAD.timer" -p NextElapseUSecRealtime --value 2>/dev/null || true)"
     if [[ -n "$proxima" ]]; then proxima="$(date -u -d "$proxima" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || true)"; fi
   fi
+  local contrasena=false aviso=false
+  [[ -s "$CONFIG_DIR/contrasena" ]] && contrasena=true
+  [[ -n "$CFG_AVISO_URL" ]] && aviso=true
+  # Sin secretos: del vigilante externo solo se dice si hay uno (su URL basta
+  # para darle noticias falsas), y de la contraseña, si está guardada.
+  local pv="$CFG_S3_PROVEEDOR"
+  if es_drive; then pv=drive; fi
   estado_set '.configuradas = true
-    | .destino = {endpoint: $e, bucket: $b, prefijo: $p}
-    | .programacion = {activa: $activa, hora: $hora, proxima: (if $proxima == "" then null else $proxima end)}' \
-    --arg e "$CFG_S3_ENDPOINT" --arg b "$CFG_S3_BUCKET" --arg p "$CFG_S3_PREFIJO" \
-    --argjson activa "$activa" --arg hora "$CFG_HORA" --arg proxima "$proxima"
+    | .destino = (if $pv == "drive" then {endpoint: null, bucket: null, prefijo: $p, region: null, proveedor: "drive"}
+        else {endpoint: $e, bucket: $b, prefijo: $p, region: $r, proveedor: (if $pv == "" then null else $pv end)} end)
+    | .programacion = {activa: $activa, hora: $hora, proxima: (if $proxima == "" then null else $proxima end)}
+    | .retencion = {diarias: ($rd | tonumber), semanales: ($rs | tonumber), mensuales: ($rm | tonumber)}
+    | .avisoExterno = $aviso
+    | .contrasenaGuardada = $contrasena' \
+    --arg e "$CFG_S3_ENDPOINT" --arg b "$CFG_S3_BUCKET" --arg p "$CFG_S3_PREFIJO" --arg r "$CFG_S3_REGION" --arg pv "$pv" \
+    --argjson activa "$activa" --arg hora "$CFG_HORA" --arg proxima "$proxima" \
+    --arg rd "$CFG_RETENCION_DIARIAS" --arg rs "$CFG_RETENCION_SEMANALES" --arg rm "$CFG_RETENCION_MENSUALES" \
+    --argjson aviso "$aviso" --argjson contrasena "$contrasena"
 }
 
 en_curso() {
@@ -2602,7 +2675,7 @@ prueba_restauracion() {
   if [[ -z "$snap" ]]; then
     detalle="La copia $id no tiene la base del panel."
   elif ! restic_ -v "$TRABAJO/prueba:/salida" -- restore "$snap:/volumenes/$vol" --target /salida --include /skyway.db >/dev/null 2>&1 \
-      || [[ ! -s "$TRABAJO/prueba/skyway.db" ]] || ! head -c 16 "$TRABAJO/prueba/skyway.db" | grep -q 'SQLite format 3'; then
+      || [[ ! -s "$TRABAJO/prueba/skyway.db" ]] || ! grep -q 'SQLite format 3' < <(head -c 16 "$TRABAJO/prueba/skyway.db"); then
     detalle="No se ha podido restaurar la base del panel de la copia $id."
   else
     if [[ -n "$IMAGEN_SKYWAY" ]]; then
@@ -2610,8 +2683,29 @@ prueba_restauracion() {
         -e "const D=require('better-sqlite3');const db=new D('/p/skyway.db',{readonly:true});console.log(db.pragma('integrity_check',{simple:true}))" 2>/dev/null || echo 'sin comprobar')"
     fi
     if [[ "$integridad" == ok || "$integridad" == 'sin comprobar' ]]; then
-      resultado=correcta
-      detalle="La base del panel de la copia $id se restaura y se abre bien (integridad: $integridad)."
+      CLAVES_DETALLE=''
+      local inicio vol_mw claves_ok=1
+      inicio="$(jq -r '.inicio // empty' "$MANIFIESTO")"
+      comprobar_claves_copia "$vol" "$snap" '*.key' "Skyway" "$inicio" || claves_ok=0
+      vol_mw="$(jq -r '[(.mailway.volumenes // [])[] | select(.rol == "panel") | .nombre] | first // empty' "$MANIFIESTO")"
+      # Con Skyway, el panel de Mailway es un servicio más: su volumen es el que monta en /data.
+      [[ -n "$vol_mw" ]] || vol_mw="$(jq -r '.mailway.panel.volumen // empty' "$MANIFIESTO")"
+      if [[ -z "$vol_mw" ]]; then
+        local cont_mw
+        cont_mw="$(jq -r '.mailway.panel.contenedor // empty' "$MANIFIESTO")"
+        [[ -z "$cont_mw" ]] || vol_mw="$(montaje_de "$cont_mw" /data)"
+      fi
+      if [[ -n "$vol_mw" ]]; then
+        local snap_mw
+        snap_mw="$(instantanea_de ".tipo == \"volumen\" and .nombre == \"$vol_mw\"")"
+        if [[ -n "$snap_mw" ]]; then comprobar_claves_copia "$vol_mw" "$snap_mw" '.secret' "Mailway" "$inicio" || claves_ok=0; fi
+      fi
+      if [[ "$claves_ok" == 1 ]]; then
+        resultado=correcta
+        detalle="La base del panel de la copia $id se restaura y se abre bien (integridad: $integridad).$CLAVES_DETALLE"
+      else
+        detalle="La base del panel de la copia $id se abre, pero faltan claves de cifrado:$CLAVES_DETALLE"
+      fi
     else
       detalle="La base del panel de la copia $id no pasa la comprobación de integridad: $integridad"
     fi
@@ -2624,6 +2718,42 @@ prueba_restauracion() {
   fallo "$detalle"
   notificar error "Restauración de prueba de las copias externas: $detalle"
   return 1
+}
+
+# Las claves con las que Skyway (los *.key de su carpeta de datos) y Mailway
+# (su .secret) cifran lo que guardan en la base: sin ellas, lo cifrado no se
+# puede leer después de restaurar (credenciales, la lista de bajas…). Cada
+# clave que ya existía cuando se hizo la copia tiene que estar en ella, entera.
+# Uso: comprobar_claves_copia <volumen> <instantánea> <patrón> <de quién> <inicio ISO>
+CLAVES_DETALLE=''
+comprobar_claves_copia() {
+  local vol="$1" snap="$2" patron="$3" quien="$4" inicio="$5" mp f b desde n=0
+  local -a faltan=()
+  mp="$(docker volume inspect -f '{{.Mountpoint}}' "$vol" 2>/dev/null || true)"
+  # En otro servidor (o con el volumen borrado) no hay con qué comparar.
+  [[ -n "$mp" && -d "$mp" ]] || return 0
+  desde="$(date -u -d "$inicio" +%s 2>/dev/null || echo 0)"
+  rm -rf "$TRABAJO/claves" && mkdir -p "$TRABAJO/claves"
+  if ! restic_ -v "$TRABAJO/claves:/salida" -- restore "$snap:/volumenes/$vol" --target /salida --include "/$patron" >/dev/null 2>&1; then
+    CLAVES_DETALLE+=" no se han podido restaurar las claves de $quien."
+    rm -rf "$TRABAJO/claves"
+    return 1
+  fi
+  for f in "$mp"/$patron; do
+    [[ -f "$f" ]] || continue
+    # Una clave creada después de la copia no puede estar en ella.
+    (( $(stat -c %Y "$f") < desde )) || continue
+    b="$(basename "$f")"
+    n=$((n + 1))
+    [[ -s "$TRABAJO/claves/$b" ]] || faltan+=("$b")
+  done
+  rm -rf "$TRABAJO/claves"
+  if (( ${#faltan[@]} > 0 )); then
+    CLAVES_DETALLE+=" $quien: ${faltan[*]}."
+    return 1
+  fi
+  (( n == 0 )) || CLAVES_DETALLE+=" Claves de $quien en la copia: $n."
+  return 0
 }
 
 # comprobar: el repositorio y, además, una restauración de prueba de la base
@@ -2651,6 +2781,8 @@ cmd_configurar() {
   exigir_root; need jq; need curl; docker_disponible
   [[ -t 0 ]] || die "«configurar» es interactivo: ejecútalo en una terminal."
   leer_config || true
+  # La terminal configura un S3; Google Drive solo se configura desde el panel.
+  CFG_DESTINO=s3
   local era_b2=0 prefijo region_defecto
   if configuradas && es_backblaze; then era_b2=1; fi
   prefijo="${CFG_S3_PREFIJO:-$(hostname -s 2>/dev/null | tr -cd 'A-Za-z0-9._-' || echo servidor)}"
@@ -2675,10 +2807,7 @@ cmd_configurar() {
     printf 'AWS_ACCESS_KEY_ID=%s\nAWS_SECRET_ACCESS_KEY=%s\n' "$ak" "$sk" | escribir_atomico "$CONFIG_DIR/s3.env" 600
   fi
   escribir_config
-
-  titulo "Bucket"
-  s3_responde || die "No se puede conectar con $CFG_S3_ENDPOINT: revisa el endpoint y la red del servidor."
-  comprobar_bucket
+  configurar_bucket
 
   titulo "Contraseña de las copias"
   if [[ -s "$CONFIG_DIR/contrasena" ]]; then
@@ -2695,6 +2824,26 @@ cmd_configurar() {
     fi
     printf '%s\n' "$c" | escribir_atomico "$CONFIG_DIR/contrasena" 600
   fi
+  configurar_repositorio
+  imprimir_datos_recuperacion
+  info "Siguiente paso: «sudo skyway copias activar» (copia diaria) y «sudo skyway copias copia» para la primera."
+}
+
+configurar_bucket() {
+  if es_drive; then
+    titulo "Google Drive"
+    s3_responde || die "No se puede conectar con Google Drive: revisa la red del servidor."
+    warn "Google Drive no tiene bloqueo de objetos: quien entrara en este servidor podría borrar las copias (lo borrado pasa 30 días en la papelera de Drive). Para protegerlas de verdad, usa un S3 con bloqueo de objetos, como Backblaze B2."
+    return 0
+  fi
+  titulo "Bucket"
+  s3_responde || die "No se puede conectar con $CFG_S3_ENDPOINT: revisa el endpoint y la red del servidor."
+  comprobar_bucket
+}
+
+# Con la configuración y la contraseña ya escritas: inicia el repositorio, lo
+# prueba de verdad y deja el estado que lee el panel.
+configurar_repositorio() {
   cargar_config
   titulo "Repositorio"
   asegurar_repositorio
@@ -2709,8 +2858,6 @@ cmd_configurar() {
   mkdir_estado
   localizar_skyway
   estado_base
-  imprimir_datos_recuperacion
-  info "Siguiente paso: «sudo skyway copias activar» (copia diaria) y «sudo skyway copias copia» para la primera."
 }
 
 # Bloqueo de objetos y ciclo de vida. Si la clave no puede consultarlo
@@ -2781,6 +2928,19 @@ comprobar_bucket() {
 
 imprimir_datos_recuperacion() {
   leer_config
+  if es_drive; then
+    titulo "DATOS DE RECUPERACIÓN — guárdalos FUERA de este servidor (gestor de contraseñas)"
+    cat >&2 <<FIN
+Sin estos datos las copias no se pueden leer. Con ellos, en un servidor nuevo:
+  sudo bash restaurar.sh      (de github.com/NkrowOne/Skyway, scripts/copias/restaurar.sh, o del kit)
+
+DESTINO=drive
+DRIVE_CARPETA=$CFG_S3_PREFIJO
+RCLONE_CONF=$(base64 -w0 < "$CONFIG_DIR/rclone/rclone.conf")
+CONTRASENA=$(cat "$CONFIG_DIR/contrasena")
+FIN
+    return 0
+  fi
   local ak sk
   ak="$(sed -n 's/^AWS_ACCESS_KEY_ID=//p' "$CONFIG_DIR/s3.env")"; sk="$(sed -n 's/^AWS_SECRET_ACCESS_KEY=//p' "$CONFIG_DIR/s3.env")"
   titulo "DATOS DE RECUPERACIÓN — guárdalos FUERA de este servidor (gestor de contraseñas)"
@@ -2862,37 +3022,11 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 EOF
-  escribir_atomico "$SYSTEMD_DIR/$UNIDAD_PETICIONES.service" 644 <<EOF
-# Generado por «skyway copias activar»: atiende lo que se pide desde el panel.
-[Unit]
-Description=Peticiones del panel para las copias externas
-After=docker.service
-
-[Service]
-Type=oneshot
-User=root
-ExecStart=$exec atender
-TimeoutStartSec=12h
-Nice=10
-EOF
-  if [[ -n "$DIR_PANEL" ]]; then
-    escribir_atomico "$SYSTEMD_DIR/$UNIDAD_PETICIONES.path" 644 <<EOF
-# Generado por «skyway copias activar». La carpeta es la de los datos del
-# panel: si el volumen de datos de Skyway cambia, vuelve a ejecutar «activar».
-[Unit]
-Description=Peticiones del panel para las copias externas
-
-[Path]
-DirectoryNotEmpty=$DIR_PANEL/peticiones
-MakeDirectory=yes
-
-[Install]
-WantedBy=paths.target
-EOF
-  fi
+  instalar_unidades_peticiones "$exec"
   systemctl daemon-reload || die "No se ha podido recargar systemd."
   systemctl enable --now "$UNIDAD.timer" >/dev/null || die "No se ha podido activar $UNIDAD.timer."
   if [[ -n "$DIR_PANEL" ]]; then systemctl enable --now "$UNIDAD_PETICIONES.path" >/dev/null || warn "No se ha podido activar la recepción de peticiones del panel."; fi
+  publicar_clave_panel
   mkdir_estado
   estado_base
   ok "Copia diaria activada a las $CFG_HORA (con hasta 10 minutos de margen)."
@@ -2917,7 +3051,7 @@ cmd_estado() {
     return 0
   fi
   leer_config
-  printf '%s\n' "Destino: $CFG_S3_ENDPOINT · bucket $CFG_S3_BUCKET · carpeta $CFG_S3_PREFIJO"
+  if es_drive; then printf '%s\n' "Destino: $(destino_legible)"; else printf '%s\n' "Destino: $CFG_S3_ENDPOINT · bucket $CFG_S3_BUCKET · carpeta $CFG_S3_PREFIJO"; fi
   printf '%s\n' "Retención: $CFG_RETENCION_DIARIAS diarias, $CFG_RETENCION_SEMANALES semanales, $CFG_RETENCION_MENSUALES mensuales"
   if [[ -f "$SYSTEMD_DIR/$UNIDAD.timer" ]]; then
     printf '%s\n' "Copia diaria: activada a las $CFG_HORA. Próxima: $(systemctl show "$UNIDAD.timer" -p NextElapseUSecRealtime --value 2>/dev/null || echo '?')."
@@ -2938,7 +3072,9 @@ cmd_estado() {
 # Atiende las peticiones del panel (las lanza la unidad .path de systemd).
 cmd_atender() {
   exigir_root; need jq; docker_disponible
-  cargar_config
+  # Sin configurar solo se atiende la configuración que manda el panel.
+  local listas=0
+  if configuradas; then cargar_config; listas=1; fi
   tomar_cerrojo si
   localizar_skyway
   [[ -n "$DIR_PANEL" ]] || return 0
@@ -2947,13 +3083,27 @@ cmd_atender() {
     [[ -e "$f" ]] || continue
     nombre="$(basename "$f")"
     peticion=''
-    if [[ "$nombre" =~ ^[0-9]{13}-[0-9a-f]{4}\.json$ && -f "$f" && ! -L "$f" && $(stat -c %s "$f") -lt 4096 ]]; then peticion="$(cat "$f")"; fi
+    # 32 KB: la de configuración lleva varios secretos cifrados (unos 700 bytes cada uno).
+    if [[ "$nombre" =~ ^[0-9]{13}-[0-9a-f]{4}\.json$ && -f "$f" && ! -L "$f" && $(stat -c %s "$f") -lt 32768 ]]; then peticion="$(cat "$f")"; fi
     rm -f "$f"
-    jq -e '.formato == 1 and (.accion | IN("copia", "comprobar", "kit"))' >/dev/null 2>&1 <<< "$peticion" || {
+    jq -e '.formato == 1 and (.accion | IN("copia", "comprobar", "kit", "configurar", "ajustes"))' >/dev/null 2>&1 <<< "$peticion" || {
       [[ -n "$peticion" ]] && estado_set '.ultimaPeticion = {id: $id, accion: null, resultado: "fallida", detalle: "Petición no válida.", fecha: $f}' --arg id "${nombre%.json}" --arg f "$(ahora_iso)"
       continue
     }
     accion="$(jq -r '.accion' <<< "$peticion")"
+    if [[ "$accion" == configurar || "$accion" == ajustes ]]; then
+      # Los secretos van cifrados por la entrada estándar, nunca en la línea de órdenes.
+      if detalle="$(COPIAS_CERROJO_HEREDADO=1 bash "$SELF" "$accion-panel" 2>&1 <<< "$peticion")"; then resultado=correcta; else resultado=fallida; fi
+      if configuradas; then leer_config; listas=1; fi
+      estado_set '.ultimaPeticion = {id: $id, accion: $a, resultado: $r, detalle: $d, fecha: $f}' \
+        --arg id "${nombre%.json}" --arg a "$accion" --arg r "$resultado" --arg d "$(printf '%s' "$detalle" | sed 's/\x1b\[[0-9;]*m//g' | tail -n 3 | tr '\n' ' ' | head -c 400)" --arg f "$(ahora_iso)"
+      continue
+    fi
+    if [[ "$listas" != 1 ]]; then
+      estado_set '.ultimaPeticion = {id: $id, accion: $a, resultado: "fallida", detalle: "Las copias externas aún no están configuradas.", fecha: $f}' \
+        --arg id "${nombre%.json}" --arg a "$accion" --arg f "$(ahora_iso)"
+      continue
+    fi
     alcance="$(jq -r '.alcance // "todo"' <<< "$peticion")"
     proyecto="$(jq -r '.proyecto // empty' <<< "$peticion")"
     ejecucion="$(jq -r '.ejecucion // empty' <<< "$peticion")"
@@ -2979,6 +3129,299 @@ cmd_atender() {
   done
 }
 
+# La unidad que atiende las peticiones del panel (y su .path, si se conoce la
+# carpeta de datos del panel). $1 = ExecStart sin la orden.
+instalar_unidades_peticiones() {
+  local exec="$1"
+  mkdir -p "$SYSTEMD_DIR"
+  escribir_atomico "$SYSTEMD_DIR/$UNIDAD_PETICIONES.service" 644 <<EOF
+# Generado por «skyway copias activar» o «preparar»: atiende lo que se pide desde el panel.
+[Unit]
+Description=Peticiones del panel para las copias externas
+After=docker.service
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=$exec atender
+TimeoutStartSec=12h
+Nice=10
+EOF
+  if [[ -n "$DIR_PANEL" ]]; then
+    escribir_atomico "$SYSTEMD_DIR/$UNIDAD_PETICIONES.path" 644 <<EOF
+# Generado por «skyway copias activar» o «preparar». La carpeta es la de los datos del
+# panel: si el volumen de datos de Skyway cambia, vuelve a ejecutar «activar».
+[Unit]
+Description=Peticiones del panel para las copias externas
+
+[Path]
+DirectoryNotEmpty=$DIR_PANEL/peticiones
+MakeDirectory=yes
+
+[Install]
+WantedBy=paths.target
+EOF
+  fi
+}
+
+# ---------- configuración desde el panel ----------
+#
+# Las claves del destino se escriben en una pantalla del panel, nunca en un
+# chat ni en un fichero que se pasa a mano. El panel no puede escribir en
+# /etc/skyway-copias (corre en un contenedor sin root en el host), así que se
+# hace con una clave pública: el host guarda la privada (solo root) y deja la
+# pública en la carpeta del panel; el panel cifra cada secreto con ella
+# (RSA-OAEP con SHA-256) y deja la petición; solo este script la descifra. En
+# el volumen del panel nunca queda un secreto en claro.
+
+CLAVE_PANEL="$CONFIG_DIR/panel.key"
+
+# COPIAS_SIN_SYSTEMD es para las pruebas (prueba-real.sh): las unidades irían a
+# una carpeta temporal que systemd no conoce.
+hay_systemd() { [[ -z "${COPIAS_SIN_SYSTEMD:-}" ]] && command -v systemctl >/dev/null 2>&1; }
+
+publicar_clave_panel() {
+  [[ -n "$DIR_PANEL" && -s "$CLAVE_PANEL" ]] || return 0
+  openssl pkey -in "$CLAVE_PANEL" -pubout 2>/dev/null | escribir_atomico "$DIR_PANEL/clave-publica.pem" 644
+}
+
+# Deja el servidor listo para recibir la configuración desde el panel: la
+# pareja de claves y la unidad que atiende las peticiones. No toca las copias
+# ni la configuración. Idempotente: «skyway update» lo llama en cada
+# actualización (con --auto, sin ruido si falta algo).
+cmd_preparar() {
+  exigir_root
+  if ! command -v openssl >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
+    [[ "$AUTO" == 1 ]] && return 0
+    need openssl; need jq; docker_disponible
+  fi
+  mkdir -p "$CONFIG_DIR" && chmod 700 "$CONFIG_DIR"
+  if [[ ! -s "$CLAVE_PANEL" ]]; then
+    local tmp
+    tmp="$(mktemp "$CLAVE_PANEL.XXXXXX")"
+    chmod 600 "$tmp"
+    openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -out "$tmp" 2>/dev/null \
+      || { rm -f "$tmp"; die "No se ha podido generar la clave para recibir la configuración del panel."; }
+    mv -f "$tmp" "$CLAVE_PANEL"
+  fi
+  localizar_skyway
+  if [[ -z "$DIR_PANEL" ]]; then
+    [[ "$AUTO" == 1 ]] && return 0
+    die "No se ha encontrado el volumen de datos de Skyway: el panel no podrá enviar la configuración."
+  fi
+  publicar_clave_panel
+  if hay_systemd; then
+    instalar_unidades_peticiones "/bin/bash $(systemd_ruta "$SELF")"
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    systemctl enable --now "$UNIDAD_PETICIONES.path" >/dev/null 2>&1 || warn "No se ha podido activar la recepción de peticiones del panel."
+  fi
+  if configuradas; then leer_config; mkdir_estado; estado_base; fi
+  [[ "$AUTO" == 1 ]] || ok "El panel ya puede enviar la configuración de las copias (Ajustes → Copias externas)."
+}
+
+# Descifra un bloque de la petición (base64 de RSA-OAEP/SHA-256) a stdout.
+descifrar_del_panel() {
+  local b64="$1"
+  [[ "$b64" =~ ^[A-Za-z0-9+/]+={0,2}$ && ${#b64} -le 2048 ]] || return 1
+  [[ -s "$CLAVE_PANEL" ]] || return 1
+  printf '%s' "$b64" | base64 -d 2>/dev/null \
+    | openssl pkeyutl -decrypt -inkey "$CLAVE_PANEL" \
+        -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -pkeyopt rsa_mgf1_md:sha256 2>/dev/null
+}
+
+# Un secreto llega en bloques (RSA solo cifra unos cientos de bytes de una
+# vez): se descifra cada uno y se juntan los bytes. Se pasa por base64 para que
+# un carácter de varios bytes partido entre dos bloques llegue entero.
+descifrar_bloques() {
+  local peticion="$1" campo="$2" b64 juntos='' n
+  n="$(jq -r --arg c "$campo" '.cifrado[$c] | if type == "array" then length elif type == "string" then 1 else 0 end' <<< "$peticion")"
+  [[ "$n" =~ ^[0-9]+$ && "$n" -ge 1 && "$n" -le 20 ]] || return 1
+  while IFS= read -r b64; do
+    juntos+="$(descifrar_del_panel "$b64" | base64 -w0)" || return 1
+    juntos+=$'\n'
+  done < <(jq -r --arg c "$campo" '.cifrado[$c] | if type == "array" then .[] else . end' <<< "$peticion")
+  # Cada bloque se decodifica por separado: base64 no admite juntar las cadenas.
+  while IFS= read -r b64; do
+    [[ -n "$b64" ]] || return 1
+    printf '%s' "$b64" | base64 -d || return 1
+  done <<< "${juntos%$'\n'}"
+}
+
+# panel_secreto <petición> <campo> <variable>: descifra .cifrado.<campo> en
+# la variable (vacía si el campo no viene). Un campo que viene y no se
+# descifra corta la configuración: nunca se sigue con un dato a medias.
+panel_secreto() {
+  local peticion="$1" campo="$2" destino="$3" b64 valor
+  b64="$(jq -r --arg c "$campo" '.cifrado[$c] // empty | tostring' <<< "$peticion")"
+  if [[ -z "$b64" ]]; then printf -v "$destino" '%s' ''; return 0; fi
+  valor="$(descifrar_bloques "$peticion" "$campo")" \
+    || die "No se ha podido descifrar «$campo». Vuelve a enviar los datos desde Ajustes → Copias externas (si el servidor se ha reinstalado, recarga antes la página)."
+  [[ "$valor" != *$'\n'* && "$valor" != *$'\r'* ]] || die "«$campo» no puede tener saltos de línea."
+  printf -v "$destino" '%s' "$valor"
+}
+
+panel_texto() { jq -r --arg c "$2" '.[$c] // empty | tostring' <<< "$1"; }
+
+# Hora y retención que vienen del panel (las comprueba validar_config).
+panel_ajustes_comunes() {
+  local peticion="$1" v
+  v="$(panel_texto "$peticion" hora)"; [[ -z "$v" ]] || CFG_HORA="$v"
+  v="$(jq -r '.retencion.diarias // empty' <<< "$peticion")"; [[ -z "$v" ]] || CFG_RETENCION_DIARIAS="$v"
+  v="$(jq -r '.retencion.semanales // empty' <<< "$peticion")"; [[ -z "$v" ]] || CFG_RETENCION_SEMANALES="$v"
+  v="$(jq -r '.retencion.mensuales // empty' <<< "$peticion")"; [[ -z "$v" ]] || CFG_RETENCION_MENSUALES="$v"
+  if jq -e '.quitarAviso == true' >/dev/null <<< "$peticion"; then CFG_AVISO_URL=''; fi
+  local aviso; panel_secreto "$peticion" avisoUrl aviso
+  [[ -z "$aviso" ]] || CFG_AVISO_URL="$aviso"
+}
+
+# Lee la petición del panel por la entrada estándar (nunca por argumentos:
+# se verían con «ps»).
+leer_peticion_panel() {
+  local peticion
+  peticion="$(head -c 32768)"
+  jq -e '.formato == 1 and (.accion | type == "string")' >/dev/null 2>&1 <<< "$peticion" || die "La petición del panel no es válida."
+  # Una petición de configuración con más de una hora no se aplica: alguien la
+  # dejó y el servidor no la atendió a tiempo; que se vuelva a enviar.
+  local fecha ahora
+  fecha="$(date -u -d "$(jq -r '.fecha // empty' <<< "$peticion")" +%s 2>/dev/null || echo 0)"
+  ahora="$(date -u +%s)"
+  (( ahora - fecha <= 3600 && fecha - ahora <= 300 )) || die "La petición ha caducado (más de una hora sin atender). Vuelve a enviarla desde el panel."
+  printf '%s' "$peticion"
+}
+
+# Configura el destino con lo que manda el panel. Lo mismo que «configurar»,
+# sin preguntas: crea el bucket o lo completa con las opciones seguras
+# (bloqueo de 30 días, borrar lo retirado a los 31) y deja activada la copia
+# diaria.
+cmd_configurar_panel() {
+  exigir_root; need jq; need openssl; need curl; docker_disponible
+  ASUMIR_SI=1
+  local peticion proveedor era_b2=0 v
+  peticion="$(leer_peticion_panel)"
+  jq -e '.accion == "configurar"' >/dev/null <<< "$peticion" || die "La petición no es de configuración."
+  leer_config || true
+  if configuradas && es_backblaze; then era_b2=1; fi
+  proveedor="$(panel_texto "$peticion" proveedor)"
+  [[ "$proveedor" =~ ^(backblaze|otro|drive)$ ]] || die "Proveedor no válido."
+  [[ "$proveedor" == drive ]] || CFG_S3_PROVEEDOR="$proveedor"
+  CFG_S3_PREFIJO="$(panel_texto "$peticion" prefijo)"
+  if [[ -z "$CFG_S3_PREFIJO" ]]; then
+    CFG_S3_PREFIJO="$(hostname -s 2>/dev/null | tr -cd 'A-Za-z0-9._-' || echo servidor)"
+    # En Drive, todo dentro de una carpeta propia y reconocible.
+    if [[ "$proveedor" == drive ]]; then CFG_S3_PREFIJO="skyway-copias/$CFG_S3_PREFIJO"; fi
+  fi
+  CFG_S3_ESTILO="${CFG_S3_ESTILO:-auto}"
+  panel_ajustes_comunes "$peticion"
+
+  local clave_id clave_secreta contrasena token cliente_id cliente_secreto
+  panel_secreto "$peticion" contrasena contrasena
+  if [[ "$proveedor" == drive ]]; then
+    panel_secreto "$peticion" driveToken token
+    panel_secreto "$peticion" driveClienteId cliente_id
+    panel_secreto "$peticion" driveClienteSecreto cliente_secreto
+    [[ -n "$token" ]] || die "Falta la autorización de Google Drive (el texto que muestra «rclone authorize»)."
+  else
+    panel_secreto "$peticion" claveId clave_id
+    panel_secreto "$peticion" claveSecreta clave_secreta
+    [[ -n "$clave_id" && -n "$clave_secreta" ]] || die "Faltan las credenciales del destino."
+  fi
+
+  if [[ "$proveedor" == drive ]]; then
+    titulo "Copias externas: Google Drive (desde el panel)"
+    CFG_DESTINO=drive
+    CFG_S3_PROVEEDOR=''
+    escribir_rclone_drive "$token" "$cliente_id" "$cliente_secreto"
+    # Con S3 ya no se usa: que no quede una clave vieja en el servidor.
+    rm -f "$CONFIG_DIR/s3.env"
+  elif [[ "$proveedor" == backblaze ]]; then
+    titulo "Copias externas: destino S3 (desde el panel)"
+    CFG_DESTINO=s3
+    b2_autorizar "$clave_id" "$clave_secreta"
+    CFG_S3_ENDPOINT="$B2_S3"
+    CFG_S3_REGION="$(region_de_endpoint "$CFG_S3_ENDPOINT")"
+    [[ -n "$CFG_S3_REGION" ]] || die "No se reconoce la región de la cuenta de Backblaze ($CFG_S3_ENDPOINT)."
+    ok "Cuenta de Backblaze: $CFG_S3_ENDPOINT"
+    [[ "$CFG_S3_REGION" == eu-* ]] || warn "La cuenta de Backblaze está en $CFG_S3_REGION, fuera de la Unión Europea. La región se elige al crear la cuenta: para guardar en la UE, crea otra con «EU Central»."
+    v="$(panel_texto "$peticion" bucket)"
+    if [[ -n "$v" ]]; then CFG_S3_BUCKET="$v"
+    elif [[ "$era_b2" == 1 && -n "$CFG_S3_BUCKET" ]]; then :
+    else CFG_S3_BUCKET="skyway-copias-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"; fi
+    validar_config
+    b2_preparar_bucket
+    # La clave maestra solo vive en esta ejecución: no se escribe en ningún sitio.
+    b2_clave_del_servidor "$era_b2"
+  else
+    titulo "Copias externas: destino S3 (desde el panel)"
+    CFG_DESTINO=s3
+    CFG_S3_ENDPOINT="$(panel_texto "$peticion" endpoint)"
+    CFG_S3_REGION="$(panel_texto "$peticion" region)"
+    [[ -n "$CFG_S3_REGION" ]] || CFG_S3_REGION="$(region_de_endpoint "$CFG_S3_ENDPOINT")"
+    CFG_S3_BUCKET="$(panel_texto "$peticion" bucket)"
+    validar_config
+    [[ "$clave_id$clave_secreta" != *[[:space:]]* ]] || die "Las credenciales no pueden tener espacios."
+    mkdir -p "$CONFIG_DIR" && chmod 700 "$CONFIG_DIR"
+    printf 'AWS_ACCESS_KEY_ID=%s\nAWS_SECRET_ACCESS_KEY=%s\n' "$clave_id" "$clave_secreta" | escribir_atomico "$CONFIG_DIR/s3.env" 600
+  fi
+  # Con un S3, la autorización de Drive de antes ya no sirve: fuera del servidor.
+  [[ "$CFG_DESTINO" == drive ]] || rm -rf "$CONFIG_DIR/rclone"
+  validar_config
+  escribir_config
+  configurar_bucket
+
+  titulo "Contraseña de las copias"
+  if [[ -s "$CONFIG_DIR/contrasena" ]]; then
+    # Cambiarla dejaría ilegibles las copias que ya hay: se mantiene siempre.
+    info "Ya hay una contraseña guardada: se mantiene."
+  else
+    [[ ${#contrasena} -ge 16 ]] || die "Falta la contraseña de las copias (mínimo 16 caracteres)."
+    printf '%s\n' "$contrasena" | escribir_atomico "$CONFIG_DIR/contrasena" 600
+    ok "Contraseña guardada (solo root puede leerla)."
+  fi
+  configurar_repositorio
+  if hay_systemd; then
+    cmd_activar
+  fi
+  ok "Copias externas configuradas desde el panel."
+}
+
+# Configuración de rclone para Google Drive. scope=drive.file: el token solo
+# alcanza los ficheros que crean las copias, nunca el resto de la unidad.
+escribir_rclone_drive() {
+  local token="$1" cliente_id="$2" cliente_secreto="$3"
+  jq -e 'type == "object" and ((.access_token // .refresh_token) | type == "string")' >/dev/null 2>&1 <<< "$token" \
+    || die "La autorización de Google Drive no es válida: pega el texto completo que muestra «rclone authorize» (empieza por «{»)."
+  token="$(jq -c . <<< "$token")"
+  [[ -z "$cliente_id$cliente_secreto" || ( "$cliente_id" =~ ^[A-Za-z0-9._-]+$ && "$cliente_secreto" =~ ^[A-Za-z0-9._-]+$ ) ]] \
+    || die "El ID o el secreto del cliente de Google no son válidos."
+  mkdir -p "$CONFIG_DIR/rclone" && chmod 700 "$CONFIG_DIR" "$CONFIG_DIR/rclone"
+  {
+    printf '[skyway]\ntype = drive\nscope = drive.file\n'
+    if [[ -n "$cliente_id" ]]; then printf 'client_id = %s\nclient_secret = %s\n' "$cliente_id" "$cliente_secreto"; fi
+    printf 'token = %s\n' "$token"
+  } | escribir_atomico "$CONFIG_DIR/rclone/rclone.conf" 600
+  ok "Autorización de Google Drive guardada (solo root puede leerla)."
+}
+
+# Cambia la hora, la retención o el vigilante externo desde el panel.
+cmd_ajustes_panel() {
+  exigir_root; need jq; need openssl
+  local peticion
+  peticion="$(leer_peticion_panel)"
+  jq -e '.accion == "ajustes"' >/dev/null <<< "$peticion" || die "La petición no es de ajustes."
+  configuradas || die "Las copias externas aún no están configuradas."
+  leer_config
+  panel_ajustes_comunes "$peticion"
+  validar_config
+  escribir_config
+  localizar_skyway
+  if [[ -f "$SYSTEMD_DIR/$UNIDAD.timer" ]] && hay_systemd; then
+    cmd_activar
+  else
+    mkdir_estado; estado_base
+  fi
+  ok "Ajustes de las copias guardados."
+}
+
 # ---------- recuperar el bucket tras un borrado ----------
 #
 # Con el bloqueo de objetos, borrar (o sobrescribir) solo añade marcas y
@@ -2993,6 +3436,8 @@ cmd_recuperar_bucket() {
   [[ "${1:-}" == --desde ]] && desde="${2:-}"
   [[ "$desde" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}(:[0-9]{2})?Z?)?$ ]] || die "Uso: skyway copias recuperar-bucket --desde AAAA-MM-DD[THH:MM:SSZ] (lo hecho en el bucket desde ese momento se deshace)."
   [[ "$desde" == *T* ]] || desde="${desde}T00:00:00Z"
+  if configuradas; then leer_config; fi
+  if es_drive; then die "«recuperar-bucket» es solo para un S3 con bloqueo de objetos. En Google Drive, lo borrado se recupera desde su papelera durante 30 días."; fi
   [[ "$desde" == *Z ]] || desde="${desde}Z"
   exigir_root; need jq; docker_disponible
   cargar_config
@@ -3089,7 +3534,8 @@ ayuda() {
   cat >&2 <<EOF
 ${C_BOLD}skyway copias${C_RESET} — copias externas cifradas (S3) de Skyway, sus proyectos y Mailway
 
-  ${C_ACC}configurar${C_RESET}                    Destino S3 (Backblaze B2…), contraseña y prueba del bucket
+  ${C_ACC}preparar${C_RESET}                      Deja que el panel envíe el destino y las claves (Ajustes → Copias externas)
+  ${C_ACC}configurar${C_RESET}                    En la terminal: destino S3 (Backblaze B2…), contraseña y prueba del bucket
   ${C_ACC}activar${C_RESET} [--hora HH:MM]        Copia diaria (por defecto 03:30) y peticiones del panel
   ${C_ACC}desactivar${C_RESET} | ${C_ACC}estado${C_RESET}
   ${C_ACC}copia${C_RESET} [--alcance A]           Copia ahora (todo, skyway, correo o proyecto:<id>)
@@ -3148,6 +3594,9 @@ main() {
     datos-recuperacion) cmd_datos_recuperacion;;
     recuperar-bucket) cmd_recuperar_bucket "$@";;
     atender) cmd_atender;;
+    preparar) cmd_preparar;;
+    configurar-panel) cmd_configurar_panel;;
+    ajustes-panel) cmd_ajustes_panel;;
     -h|--help|help|ayuda) ayuda;;
     *) die "Orden desconocida: «$cmd» (prueba «skyway copias ayuda»).";;
   esac

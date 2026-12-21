@@ -9,8 +9,11 @@
  *   navegador, como la copia del panel.
  * - Peticiones: validación, una a la vez, nombre del fichero y contenido.
  * - Kit: descarga, nombres con `..` o enlaces simbólicos, borrado.
+ * - Configuración del destino y ajustes desde el panel: las claves viajan
+ *   cifradas con la clave pública del host y no quedan en claro en ningún sitio.
  * - Avisos de copias atrasadas o fallidas, sin duplicados.
  */
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import type { FastifyInstance } from 'fastify';
@@ -244,7 +247,7 @@ describe('sin copias instaladas', () => {
     const p = await call('POST', `${RUTA}/peticiones`, admin(), { accion: 'copia' });
     expect(p.status).toBe(409);
     expect(p.json.code).toBe('copias_no_instaladas');
-    expect(p.json.error).toMatch(/sudo skyway copias configurar/);
+    expect(p.json.error).toMatch(/Configura el destino en Ajustes → Copias externas/);
     expect(peticiones()).toEqual([]);
 
     expect((await call('GET', `${RUTA}/kit`, admin())).status).toBe(404);
@@ -346,7 +349,7 @@ describe('copias instaladas', () => {
     const d = (await call('GET', RUTA, admin())).json;
     expect(d.instalada).toBe(true);
     expect(d.estado.programacion).toBeNull();
-    expect(d.estado.destino).toEqual({ endpoint: null, bucket: 'mi-bucket', prefijo: null });
+    expect(d.estado.destino).toEqual({ proveedor: null, endpoint: null, region: null, bucket: 'mi-bucket', prefijo: null });
     expect(d.estado.ultima).toMatchObject({ id: '20261013-033000', bytesNuevos: null, avisos: ['aviso'], fin: null });
     expect(d.estado.actualizado).toBeNull();
     expect(d.estado).not.toHaveProperty('campoNuevoDelHost');
@@ -415,7 +418,7 @@ describe('peticiones al servidor', () => {
     const d = (await call('GET', RUTA, admin())).json;
     expect(d).toMatchObject({ peticionesPendientes: 1, ocupada: true });
     expect(d.peticiones).toEqual([
-      { id, accion: 'copia', alcance: null, proyecto: null, ejecucion: null, solicitadoPor: 'admin@example.com', fecha: contenido.fecha },
+      { id, accion: 'copia', proveedor: null, alcance: null, proyecto: null, ejecucion: null, solicitadoPor: 'admin@example.com', fecha: contenido.fecha },
     ]);
     const otra = await call('POST', `${RUTA}/peticiones`, admin(), { accion: 'comprobar' });
     expect(otra.status).toBe(409);
@@ -624,6 +627,377 @@ describe('kit', () => {
 });
 
 // ======================= avisos =======================
+
+// ======================= configuración desde el panel =======================
+
+describe('configuración del destino y ajustes', () => {
+  const CONFIG = `${RUTA}/configuracion`;
+  const AJUSTES = `${RUTA}/ajustes`;
+  let privada: crypto.KeyObject;
+  let publicaPem = '';
+
+  // Secretos reconocibles: ninguno puede aparecer en claro en la petición, la respuesta ni la auditoría.
+  const CLAVE_ID = '0051a2b3c4d5e6f0000000001';
+  const CLAVE_SECRETA = 'K005SecretoDeLaClaveMaestraXyZ123';
+  const CONTRASENA = 'contraseña-de-las-copias-ñandú-€-2026';
+  const AVISO = 'https://hc-ping.com/1b2c3d4e-5f60-7182-93a4-b5c6d7e8f901';
+  // Más de 400 bytes: se trocea en varios bloques.
+  const TOKEN_DRIVE = JSON.stringify({
+    access_token: `ya29.${'A'.repeat(300)}`,
+    token_type: 'Bearer',
+    refresh_token: `1//${'r'.repeat(200)}`,
+    expiry: '2026-12-21T12:00:00.000Z',
+  });
+
+  beforeAll(() => {
+    const par = crypto.generateKeyPairSync('rsa', { modulusLength: 4096 });
+    privada = par.privateKey;
+    publicaPem = par.publicKey.export({ type: 'spki', format: 'pem' }).toString();
+  });
+
+  /** Copias preparadas para recibir configuración: clave pública del host y, si se indica, un estado. */
+  function preparar(estado?: Record<string, unknown>): void {
+    escribir('clave-publica.pem', publicaPem);
+    if (estado) escribir('estado.json', estado);
+  }
+
+  function descifrar(bloques: unknown): string {
+    expect(Array.isArray(bloques)).toBe(true);
+    const partes = (bloques as unknown[]).map((b) => {
+      expect(typeof b).toBe('string');
+      const claro = crypto.privateDecrypt(
+        { key: privada, padding: crypto.constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' },
+        Buffer.from(b as string, 'base64'),
+      );
+      expect(claro.length).toBeLessThanOrEqual(400);
+      return claro;
+    });
+    return Buffer.concat(partes).toString('utf8');
+  }
+
+  function unicaPeticion(): Json {
+    const ficheros = peticiones();
+    expect(ficheros).toHaveLength(1);
+    return JSON.parse(fs.readFileSync(carpeta('peticiones', ficheros[0]), 'utf8'));
+  }
+
+  function sinSecretos(texto: string, secretos: string[]): void {
+    for (const secreto of secretos) {
+      expect(texto).not.toContain(secreto);
+      // Tampoco una parte reconocible (el primer bloque de un secreto largo).
+      expect(texto).not.toContain(secreto.slice(0, 24));
+    }
+  }
+
+  const backblaze = (cambios: Record<string, unknown> = {}) => ({
+    proveedor: 'backblaze',
+    bucket: 'copias-skyway',
+    prefijo: 'servidor-1',
+    claveId: CLAVE_ID,
+    claveSecreta: CLAVE_SECRETA,
+    contrasena: CONTRASENA,
+    ...cambios,
+  });
+
+  it('sin la clave pública del host no se puede enviar: 409 y la situación lo indica', async () => {
+    escribir('estado.json', estadoEjemplo({ configuradas: false }));
+    expect((await call('GET', RUTA, admin())).json.receptor).toBe(false);
+    const r = await call('POST', CONFIG, admin(), backblaze());
+    expect(r.status).toBe(409);
+    expect(r.json.code).toBe('copias_no_preparadas');
+    expect(r.json.error).toMatch(/sudo skyway copias preparar/);
+    expect(peticiones()).toEqual([]);
+
+    preparar();
+    expect((await call('GET', RUTA, admin())).json.receptor).toBe(true);
+  });
+
+  it('una clave pública rota, pequeña, que no es RSA, desmesurada o enlazada no cuenta como receptor', async () => {
+    const pequena = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }).publicKey.export({ type: 'spki', format: 'pem' });
+    const ec = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' }).publicKey.export({ type: 'spki', format: 'pem' });
+    const malas: (string | Buffer)[] = [
+      'no es una clave',
+      publicaPem.slice(0, 200),
+      pequena,
+      ec,
+      `${publicaPem}${' '.repeat(17 * 1024)}`,
+    ];
+    for (const mala of malas) {
+      escribir('clave-publica.pem', mala);
+      expect((await call('GET', RUTA, admin())).json.receptor).toBe(false);
+      expect((await call('POST', CONFIG, admin(), backblaze())).json.code).toBe('copias_no_preparadas');
+    }
+    // Un enlace simbólico a una clave válida tampoco: el host la escribe como fichero normal.
+    fs.rmSync(carpeta('clave-publica.pem'));
+    escribir('otra.pem', publicaPem);
+    fs.symlinkSync(carpeta('otra.pem'), carpeta('clave-publica.pem'));
+    expect((await call('GET', RUTA, admin())).json.receptor).toBe(false);
+    expect(peticiones()).toEqual([]);
+  });
+
+  it('exige administrador con sesión de navegador', async () => {
+    preparar();
+    for (const url of [CONFIG, AJUSTES]) {
+      const body = url === CONFIG ? backblaze() : { hora: '04:00' };
+      expect((await call('POST', url, {}, body)).status, url).toBe(401);
+      for (const quien of [ownerA, memberA]) expect((await call('POST', url, quien, body)).status, url).toBe(403);
+      const token = await call('POST', url, adminBearer, body);
+      expect(token.status, url).toBe(403);
+      expect(token.json.error).toMatch(/sesión de navegador/);
+    }
+    expect(peticiones()).toEqual([]);
+  });
+
+  it('Backblaze: la petición lleva el destino en claro y los secretos cifrados por bloques', async () => {
+    preparar();
+    const r = await call('POST', CONFIG, admin(), backblaze({ hora: '04:15', retencion: { diarias: 7, semanales: 4, mensuales: 6 }, avisoUrl: AVISO }));
+    expect(r.status, r.raw.toString()).toBe(202);
+    const id = peticiones()[0].replace(/\.json$/, '');
+    expect(r.json).toEqual({ ok: true, peticion: { id, accion: 'configurar', proveedor: 'backblaze' } });
+
+    const crudo = fs.readFileSync(carpeta('peticiones', `${id}.json`), 'utf8');
+    sinSecretos(crudo, [CLAVE_ID, CLAVE_SECRETA, CONTRASENA, AVISO]);
+    sinSecretos(r.raw.toString(), [CLAVE_ID, CLAVE_SECRETA, CONTRASENA, AVISO]);
+    const p = JSON.parse(crudo);
+    expect(p).toMatchObject({
+      formato: 1,
+      accion: 'configurar',
+      proveedor: 'backblaze',
+      bucket: 'copias-skyway',
+      prefijo: 'servidor-1',
+      hora: '04:15',
+      retencion: { diarias: 7, semanales: 4, mensuales: 6 },
+      solicitadoPor: 'admin@example.com',
+      fecha: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/),
+    });
+    expect(Object.keys(p.cifrado).sort()).toEqual(['avisoUrl', 'claveId', 'claveSecreta', 'contrasena']);
+    expect(descifrar(p.cifrado.claveId)).toBe(CLAVE_ID);
+    expect(descifrar(p.cifrado.claveSecreta)).toBe(CLAVE_SECRETA);
+    // Caracteres de varios bytes: se recuperan igual.
+    expect(descifrar(p.cifrado.contrasena)).toBe(CONTRASENA);
+    expect(descifrar(p.cifrado.avisoUrl)).toBe(AVISO);
+    // Nada de secretos fuera de `cifrado`.
+    expect(p.claveId).toBeUndefined();
+    expect(p.contrasena).toBeUndefined();
+
+    const auditoria = listAudit({ action: 'copias_externas_configuracion' });
+    expect(auditoria[0]).toMatchObject({ actor: 'admin@example.com', target_id: 'copias-externas' });
+    expect(auditoria[0].detail).toBe(`${id}: configurar · Backblaze B2 · bucket copias-skyway · prefijo servidor-1`);
+    sinSecretos(JSON.stringify(listAudit({})), [CLAVE_ID, CLAVE_SECRETA, CONTRASENA, AVISO, TOKEN_DRIVE]);
+
+    // La situación la cuenta como pendiente, con su destino y sin nada más.
+    const d = (await call('GET', RUTA, admin())).json;
+    expect(d).toMatchObject({ ocupada: true, receptor: true });
+    expect(d.peticiones[0]).toMatchObject({ id, accion: 'configurar', proveedor: 'backblaze' });
+    sinSecretos(JSON.stringify(d), [CLAVE_ID, CLAVE_SECRETA, CONTRASENA, AVISO]);
+
+    // Ocupada: no se admite otra.
+    const otra = await call('POST', CONFIG, admin(), backblaze());
+    expect(otra.status).toBe(409);
+    expect(otra.json.code).toBe('copias_ocupadas');
+    expect(peticiones()).toHaveLength(1);
+  });
+
+  it('Google Drive: un token de más de 400 bytes se trocea y se recupera entero', async () => {
+    preparar();
+    expect(Buffer.byteLength(TOKEN_DRIVE)).toBeGreaterThan(400);
+    const r = await call('POST', CONFIG, admin(), {
+      proveedor: 'drive',
+      carpeta: 'Copias/skyway',
+      driveToken: TOKEN_DRIVE,
+      driveClienteId: '1234-abc.apps.googleusercontent.com',
+      driveClienteSecreto: 'GOCSPX-secretoDelCliente',
+      contrasena: CONTRASENA,
+    });
+    expect(r.status, r.raw.toString()).toBe(202);
+    expect(r.json.peticion).toMatchObject({ accion: 'configurar', proveedor: 'drive' });
+    const crudo = fs.readFileSync(carpeta('peticiones', peticiones()[0]), 'utf8');
+    sinSecretos(crudo, [TOKEN_DRIVE, 'GOCSPX-secretoDelCliente', '1234-abc.apps.googleusercontent.com', CONTRASENA, 'ya29.AAAA']);
+    const p = unicaPeticion();
+    expect(p).toMatchObject({ accion: 'configurar', proveedor: 'drive', prefijo: 'Copias/skyway' });
+    expect(p.bucket).toBeUndefined();
+    expect(p.endpoint).toBeUndefined();
+    expect(p.cifrado.driveToken.length).toBeGreaterThan(1);
+    expect(descifrar(p.cifrado.driveToken)).toBe(TOKEN_DRIVE);
+    expect(descifrar(p.cifrado.driveClienteId)).toBe('1234-abc.apps.googleusercontent.com');
+    expect(descifrar(p.cifrado.driveClienteSecreto)).toBe('GOCSPX-secretoDelCliente');
+    expect(descifrar(p.cifrado.contrasena)).toBe(CONTRASENA);
+    expect(listAudit({ action: 'copias_externas_configuracion' })[0].detail).toContain('Google Drive · carpeta Copias/skyway');
+  });
+
+  it('otro S3 compatible: endpoint, región y bucket', async () => {
+    preparar();
+    const r = await call('POST', CONFIG, admin(), {
+      proveedor: 'otro',
+      endpoint: 'https://s3.eu-central-003.example.com:8443',
+      region: 'eu-central-003',
+      bucket: 'mi.bucket-1',
+      claveId: CLAVE_ID,
+      claveSecreta: CLAVE_SECRETA,
+      contrasena: CONTRASENA,
+    });
+    expect(r.status, r.raw.toString()).toBe(202);
+    const p = unicaPeticion();
+    expect(p).toMatchObject({
+      proveedor: 'otro',
+      endpoint: 'https://s3.eu-central-003.example.com:8443',
+      region: 'eu-central-003',
+      bucket: 'mi.bucket-1',
+    });
+    expect(descifrar(p.cifrado.claveSecreta)).toBe(CLAVE_SECRETA);
+  });
+
+  it('la contraseña es obligatoria hasta que el host la guarda, y después no se admite', async () => {
+    preparar(estadoEjemplo({ configuradas: false, contrasenaGuardada: false }));
+    const sin = await call('POST', CONFIG, admin(), backblaze({ contrasena: undefined }));
+    expect(sin.status).toBe(400);
+    expect(sin.json.code).toBe('contrasena_obligatoria');
+
+    preparar(estadoEjemplo({ contrasenaGuardada: true }));
+    const con = await call('POST', CONFIG, admin(), backblaze());
+    expect(con.status).toBe(400);
+    expect(con.json.code).toBe('contrasena_guardada');
+    expect(con.json.error).toMatch(/se mantiene la existente/);
+    expect(peticiones()).toEqual([]);
+
+    const r = await call('POST', CONFIG, admin(), backblaze({ contrasena: undefined }));
+    expect(r.status, r.raw.toString()).toBe(202);
+    const p = unicaPeticion();
+    expect(p.cifrado.contrasena).toBeUndefined();
+    expect(descifrar(p.cifrado.claveId)).toBe(CLAVE_ID);
+  });
+
+  it('rechaza las configuraciones no válidas sin escribir nada ni mostrar los secretos', async () => {
+    preparar();
+    const auditadas = listAudit({ action: 'copias_externas_configuracion' }).length;
+    const malos: unknown[] = [
+      {},
+      { proveedor: 'dropbox', claveId: CLAVE_ID },
+      backblaze({ claveId: undefined }),
+      backblaze({ claveSecreta: '' }),
+      backblaze({ claveSecreta: `${CLAVE_SECRETA} con espacios` }),
+      backblaze({ bucket: 'Bucket_Mayúsculas' }),
+      backblaze({ bucket: 'ab' }),
+      backblaze({ prefijo: '../fuera' }),
+      backblaze({ prefijo: 'a/../b' }),
+      backblaze({ prefijo: '/absoluta' }),
+      backblaze({ prefijo: 'x'.repeat(201) }),
+      backblaze({ endpoint: 'https://s3.example.com' }),
+      backblaze({ hora: '24:00' }),
+      backblaze({ hora: '3:30' }),
+      backblaze({ retencion: { diarias: 0, semanales: 4, mensuales: 6 } }),
+      backblaze({ retencion: { diarias: 7, semanales: 521, mensuales: 6 } }),
+      backblaze({ retencion: { diarias: 7, semanales: 4, mensuales: 241 } }),
+      backblaze({ retencion: { diarias: 7.5, semanales: 4, mensuales: 6 } }),
+      backblaze({ retencion: { diarias: 7 } }),
+      backblaze({ avisoUrl: 'http://hc-ping.com/abc' }),
+      backblaze({ avisoUrl: `https://hc-ping.com/${'a'.repeat(300)}` }),
+      backblaze({ contrasena: 'corta' }),
+      backblaze({ contrasena: 'x'.repeat(129) }),
+      backblaze({ contrasena: `${CONTRASENA}\nsalto` }),
+      { proveedor: 'otro', bucket: 'mi-bucket', claveId: CLAVE_ID, claveSecreta: CLAVE_SECRETA, contrasena: CONTRASENA },
+      { proveedor: 'otro', endpoint: 'ftp://s3.example.com', bucket: 'mi-bucket', claveId: CLAVE_ID, claveSecreta: CLAVE_SECRETA, contrasena: CONTRASENA },
+      { proveedor: 'otro', endpoint: 'https://s3.example.com/ruta', bucket: 'mi-bucket', claveId: CLAVE_ID, claveSecreta: CLAVE_SECRETA, contrasena: CONTRASENA },
+      { proveedor: 'otro', endpoint: 'https://s3.example.com', region: 'EU Central', bucket: 'mi-bucket', claveId: CLAVE_ID, claveSecreta: CLAVE_SECRETA, contrasena: CONTRASENA },
+      { proveedor: 'drive', driveToken: 'no es JSON', contrasena: CONTRASENA },
+      { proveedor: 'drive', driveToken: JSON.stringify({ token_type: 'Bearer' }), contrasena: CONTRASENA },
+      { proveedor: 'drive', driveToken: JSON.stringify({ refresh_token: 'x'.repeat(4100) }), contrasena: CONTRASENA },
+      { proveedor: 'drive', driveToken: TOKEN_DRIVE, driveClienteId: 'solo-el-id', contrasena: CONTRASENA },
+      { proveedor: 'drive', driveToken: TOKEN_DRIVE, bucket: 'mi-bucket', contrasena: CONTRASENA },
+      { proveedor: 'drive', driveToken: TOKEN_DRIVE, carpeta: '..', contrasena: CONTRASENA },
+    ];
+    for (const body of malos) {
+      const r = await call('POST', CONFIG, admin(), body);
+      expect(r.status, JSON.stringify(body).slice(0, 200)).toBe(400);
+      expect(r.json.code).toMatch(/^(peticion_no_valida|contrasena_obligatoria)$/);
+      sinSecretos(r.raw.toString(), [CLAVE_ID, CLAVE_SECRETA, CONTRASENA, TOKEN_DRIVE]);
+    }
+    expect(peticiones()).toEqual([]);
+    expect(listAudit({ action: 'copias_externas_configuracion' })).toHaveLength(auditadas);
+  });
+
+  it('ajustes: exigen copias instaladas y llevan la URL del vigilante cifrada', async () => {
+    preparar();
+    let r = await call('POST', AJUSTES, admin(), { hora: '04:00' });
+    expect(r.status).toBe(409);
+    expect(r.json.code).toBe('copias_no_instaladas');
+
+    instalar();
+    fs.rmSync(carpeta('clave-publica.pem'));
+    r = await call('POST', AJUSTES, admin(), { hora: '04:00' });
+    expect(r.status).toBe(409);
+    expect(r.json.code).toBe('copias_no_preparadas');
+
+    preparar();
+    for (const malo of [
+      {},
+      { avisoUrl: AVISO, quitarAviso: true },
+      { quitarAviso: false },
+      { hora: '04:00', bucket: 'otro' },
+      { retencion: { diarias: 366, semanales: 4, mensuales: 6 } },
+      { avisoUrl: 'hc-ping.com/abc' },
+    ]) {
+      r = await call('POST', AJUSTES, admin(), malo);
+      expect(r.status, JSON.stringify(malo)).toBe(400);
+      expect(r.json.code).toBe('peticion_no_valida');
+    }
+    expect(peticiones()).toEqual([]);
+
+    r = await call('POST', AJUSTES, admin(), { hora: '05:45', retencion: { diarias: 14, semanales: 8, mensuales: 12 }, avisoUrl: AVISO });
+    expect(r.status, r.raw.toString()).toBe(202);
+    const id = peticiones()[0].replace(/\.json$/, '');
+    expect(r.json).toEqual({ ok: true, peticion: { id, accion: 'ajustes' } });
+    const crudo = fs.readFileSync(carpeta('peticiones', `${id}.json`), 'utf8');
+    sinSecretos(crudo, [AVISO]);
+    const p = JSON.parse(crudo);
+    expect(p).toMatchObject({
+      formato: 1,
+      accion: 'ajustes',
+      hora: '05:45',
+      retencion: { diarias: 14, semanales: 8, mensuales: 12 },
+      solicitadoPor: 'admin@example.com',
+    });
+    expect(p.quitarAviso).toBeUndefined();
+    expect(descifrar(p.cifrado.avisoUrl)).toBe(AVISO);
+    const auditoria = listAudit({ action: 'copias_externas_ajustes' });
+    expect(auditoria[0].detail).toBe(`${id}: ajustes · hora 05:45 · retención 14/8/12 · vigilante externo configurado`);
+    sinSecretos(JSON.stringify(listAudit({})), [AVISO]);
+
+    // Ocupada por la anterior.
+    r = await call('POST', AJUSTES, admin(), { quitarAviso: true });
+    expect(r.status).toBe(409);
+    expect(r.json.code).toBe('copias_ocupadas');
+
+    fs.rmSync(carpeta('peticiones'), { recursive: true });
+    r = await call('POST', AJUSTES, admin(), { quitarAviso: true });
+    expect(r.status, r.raw.toString()).toBe(202);
+    expect(unicaPeticion()).toMatchObject({ accion: 'ajustes', quitarAviso: true, cifrado: {} });
+  });
+
+  it('el estado nuevo del host se lee: proveedor, región, retención, vigilante y contraseña', async () => {
+    preparar(
+      estadoEjemplo({
+        destino: { proveedor: 'drive', endpoint: null, region: null, bucket: null, prefijo: 'Copias/skyway' },
+        retencion: { diarias: 7, semanales: 4, mensuales: 6 },
+        avisoExterno: true,
+        contrasenaGuardada: true,
+      }),
+    );
+    const d = (await call('GET', RUTA, admin())).json;
+    expect(d.estado).toMatchObject({
+      destino: { proveedor: 'drive', endpoint: null, region: null, bucket: null, prefijo: 'Copias/skyway' },
+      retencion: { diarias: 7, semanales: 4, mensuales: 6 },
+      avisoExterno: true,
+      contrasenaGuardada: true,
+    });
+    // Un proveedor desconocido o un tipo inesperado quedan en null sin invalidar el resto.
+    preparar(estadoEjemplo({ destino: { proveedor: 'ftp', bucket: 'b' }, avisoExterno: 'sí', contrasenaGuardada: 1 }));
+    const e = (await call('GET', RUTA, admin())).json.estado;
+    expect(e.destino).toMatchObject({ proveedor: null, bucket: 'b' });
+    expect(e.avisoExterno).toBeNull();
+    expect(e.contrasenaGuardada).toBeNull();
+  });
+});
 
 describe('avisos de copias atrasadas o fallidas', () => {
   const abiertas = (tipo: string) => listAlerts({ openOnly: true, limit: 200 }).filter((a) => a.type === tipo);

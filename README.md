@@ -92,7 +92,7 @@ skyway update                          # actualizar ahora, a mano
 Copia cifrada de todo el servidor fuera de él, cada noche, en un S3 (la guía usa [Backblaze B2](https://www.backblaze.com/cloud-storage)). Con el comando `skyway` ya enlazado:
 
 ```bash
-sudo skyway copias configurar     # destino S3, clave y contraseña (guarda los datos de recuperación FUERA del servidor)
+sudo skyway copias preparar       # una vez: el destino y sus claves se ponen en Ajustes → Copias externas
 sudo skyway copias activar        # copia diaria a las 03:30
 sudo skyway copias                # menú: ver copias, restaurar todo o por partes, preparar un kit…
 ```

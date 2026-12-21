@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, ChevronDown, CloudUpload, Download, FileArchive, Loader2, ShieldCheck, Trash2 } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ChevronDown, CloudUpload, Download, FileArchive, KeyRound, Loader2, ShieldCheck, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import { cx, fmtBytes, timeAgo, Tone } from '../utils';
-import { Button, Chip, ConfirmModal, CopyButton, ErrorState, Skeleton, useToast } from './ui';
+import { Button, Chip, ConfirmModal, CopyButton, ErrorState, Field, NumberInput, Skeleton, useToast } from './ui';
 
 // ---------- lo que devuelve /system/copias-externas ----------
 
@@ -24,7 +24,19 @@ interface UltimaCopia {
 interface EstadoCopias {
   formato: number;
   configuradas: boolean | null;
-  destino: { endpoint: string | null; bucket: string | null; prefijo: string | null } | null;
+  /** En Google Drive, endpoint y bucket vienen en null y el prefijo es la carpeta. */
+  destino: {
+    proveedor: Proveedor | null;
+    endpoint: string | null;
+    region: string | null;
+    bucket: string | null;
+    prefijo: string | null;
+  } | null;
+  retencion: { diarias: number | null; semanales: number | null; mensuales: number | null } | null;
+  /** Hay un vigilante externo configurado; su URL no sale del servidor. */
+  avisoExterno: boolean | null;
+  /** El servidor ya guarda la contraseña de las copias: no se puede cambiar desde el panel. */
+  contrasenaGuardada: boolean | null;
   programacion: { activa: boolean | null; hora: string | null; proxima: string | null } | null;
   ultima: UltimaCopia | null;
   ultimaCorrecta: { id: string | null; fin: string | null } | null;
@@ -70,6 +82,7 @@ interface KitCopias {
 interface PeticionPendiente {
   id: string;
   accion: string | null;
+  proveedor: string | null;
   alcance: string | null;
   proyecto: string | null;
   ejecucion: string | null;
@@ -90,6 +103,16 @@ interface SituacionCopias {
   enCurso: boolean;
   enCursoInterrumpido: boolean;
   ocupada: boolean;
+  /** El servidor ha publicado su clave pública y puede recibir la configuración cifrada. */
+  receptor: boolean;
+}
+
+type Proveedor = 'drive' | 'backblaze' | 'otro';
+
+interface Retencion {
+  diarias: number;
+  semanales: number;
+  mensuales: number;
 }
 
 type AlcanceKit = 'todo' | 'skyway' | 'correo' | 'proyecto';
@@ -126,7 +149,24 @@ const ACCION: Record<string, string> = {
   kit: 'Preparación del kit',
   restaurar: 'Restauración',
   mantenimiento: 'Mantenimiento',
+  configurar: 'Configuración del destino',
+  ajustes: 'Cambio de ajustes',
 };
+
+const PROVEEDOR: Record<Proveedor, string> = {
+  drive: 'Google Drive',
+  backblaze: 'Backblaze B2',
+  otro: 'S3 compatible',
+};
+
+/** La retención que aplica el servidor si no se ha cambiado (`scripts/copias/copias.sh`). */
+const RETENCION_POR_DEFECTO: Retencion = { diarias: 7, semanales: 4, mensuales: 6 };
+
+/** El resultado de una configuración o un cambio de ajustes se muestra durante este tiempo. */
+const RESULTADO_VISIBLE_MS = 24 * 3600_000;
+
+/** Autorización de rclone limitada a los ficheros que crean las propias copias (`{"scope":"drive.file"}` en base64). */
+const ORDEN_AUTORIZAR_DRIVE = 'rclone authorize "drive" "eyJzY29wZSI6ImRyaXZlLmZpbGUifQ"';
 
 const ALCANCE_KIT: Record<string, string> = {
   todo: 'completo',
@@ -255,11 +295,468 @@ function ChipResultado({ resultado }: { resultado: string | null }) {
   );
 }
 
-/** Sin copias instaladas: qué son y cómo se activan en el servidor. */
-function SinInstalar({ ilegible }: { ilegible: boolean }) {
+/** Contraseña de las copias generada en el navegador: 32 bytes aleatorios en hexadecimal, en grupos de 8. */
+function generarContrasena(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return hex.match(/.{8}/g)!.join('-');
+}
+
+/** Atributos de un campo secreto: sin autocompletar, sin corrector y sin sugerencias del gestor de contraseñas. */
+const SECRETO = {
+  autoComplete: 'off',
+  autoCorrect: 'off',
+  autoCapitalize: 'off',
+  spellCheck: false,
+  'data-1p-ignore': true,
+  'data-lpignore': 'true',
+} as const;
+
+/** El servidor aún no ha publicado su clave pública: no se le puede enviar la configuración. */
+function SinReceptor() {
+  return (
+    <Aviso tono="warn">
+      El servidor todavía no puede recibir la configuración de las copias. Se prepara automáticamente con la próxima actualización
+      de Skyway, o una sola vez con esta orden en el servidor:
+      <Orden orden="sudo skyway copias preparar" />
+    </Aviso>
+  );
+}
+
+const OPCIONES_DESTINO: { clave: Proveedor; titulo: string; descripcion: string }[] = [
+  {
+    clave: 'drive',
+    titulo: 'Google Drive',
+    descripcion: 'Para empezar: económico y con el espacio de tu cuenta, aunque sin bloqueo contra borrados.',
+  },
+  {
+    clave: 'backblaze',
+    titulo: 'Backblaze B2',
+    descripcion: 'Recomendada a futuro: almacenamiento S3 con bloqueo contra borrados durante 30 días.',
+  },
+  {
+    clave: 'otro',
+    titulo: 'Otro S3 compatible',
+    descripcion: 'Cualquier almacenamiento compatible con S3, con su endpoint y sus claves de acceso.',
+  },
+];
+
+/**
+ * Formulario del destino: Google Drive, Backblaze B2 u otro S3. Las claves se
+ * escriben solo aquí y el panel las cifra para el servidor al recibirlas; nunca
+ * se rellenan con valores guardados. La contraseña de las copias se genera en
+ * el navegador la primera vez y no se puede cambiar después.
+ */
+function FormDestino({ datos, onCerrar }: { datos: SituacionCopias; onCerrar?: () => void }) {
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const estado = datos.estado;
+  const destino = estado?.destino ?? null;
+  const guardada = estado?.contrasenaGuardada === true;
+
+  const [proveedor, setProveedor] = useState<Proveedor>(destino?.proveedor ?? 'drive');
+  // Los datos del destino actual que no son secretos se proponen para no tener que escribirlos de nuevo.
+  const [bucket, setBucket] = useState(destino?.proveedor !== 'drive' ? (destino?.bucket ?? '') : '');
+  const [prefijo, setPrefijo] = useState(destino?.proveedor !== 'drive' ? (destino?.prefijo ?? '') : '');
+  const [endpoint, setEndpoint] = useState(destino?.proveedor === 'otro' ? (destino.endpoint ?? '') : '');
+  const [region, setRegion] = useState(destino?.proveedor === 'otro' ? (destino.region ?? '') : '');
+  const [carpeta, setCarpeta] = useState(destino?.proveedor === 'drive' ? (destino.prefijo ?? '') : '');
+  const [claveId, setClaveId] = useState('');
+  const [claveSecreta, setClaveSecreta] = useState('');
+  const [driveToken, setDriveToken] = useState('');
+  const [clienteId, setClienteId] = useState('');
+  const [clienteSecreto, setClienteSecreto] = useState('');
+  const [contrasena] = useState(() => (guardada ? '' : generarContrasena()));
+  const [contrasenaAnotada, setContrasenaAnotada] = useState(false);
+
+  const enviar = useMutation({
+    mutationFn: (cuerpo: Record<string, unknown>) =>
+      api.post<{ ok: boolean; peticion: { id: string; accion: string; proveedor: Proveedor } }>(
+        '/system/copias-externas/configuracion',
+        cuerpo,
+      ),
+    onSuccess: () => {
+      // Los secretos no se conservan en el navegador más de lo necesario.
+      setClaveId('');
+      setClaveSecreta('');
+      setDriveToken('');
+      setClienteId('');
+      setClienteSecreto('');
+      toast('Configuración enviada. El servidor la aplicará en unos instantes.', 'ok');
+      queryClient.invalidateQueries({ queryKey: ['copiasExternas'] });
+      onCerrar?.();
+    },
+    onError: (err: Error) => {
+      toast(err.message, 'err');
+      queryClient.invalidateQueries({ queryKey: ['copiasExternas'] });
+    },
+  });
+
+  const opcional = (v: string) => (v.trim() ? v.trim() : undefined);
+  const faltan =
+    proveedor === 'drive'
+      ? !driveToken.trim() || !!clienteId.trim() !== !!clienteSecreto.trim()
+      : !claveId.trim() || !claveSecreta.trim() || (proveedor === 'otro' && (!endpoint.trim() || !bucket.trim()));
+  const bloqueo = datos.ocupada
+    ? 'Hay una operación o una petición en curso. Espera a que termine.'
+    : faltan
+      ? 'Completa los campos obligatorios del destino.'
+      : !guardada && !contrasenaAnotada
+        ? 'Confirma que has guardado la contraseña de las copias fuera del servidor.'
+        : null;
+
+  const enviarFormulario = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (bloqueo) return;
+    const comun = { contrasena: guardada ? undefined : contrasena };
+    const cuerpo =
+      proveedor === 'drive'
+        ? {
+            proveedor,
+            carpeta: opcional(carpeta),
+            driveToken: driveToken.trim(),
+            driveClienteId: opcional(clienteId),
+            driveClienteSecreto: opcional(clienteSecreto),
+            ...comun,
+          }
+        : proveedor === 'otro'
+          ? {
+              proveedor,
+              endpoint: endpoint.trim(),
+              region: opcional(region),
+              bucket: bucket.trim(),
+              prefijo: opcional(prefijo),
+              claveId: claveId.trim(),
+              claveSecreta: claveSecreta.trim(),
+              ...comun,
+            }
+          : {
+              proveedor,
+              bucket: opcional(bucket),
+              prefijo: opcional(prefijo),
+              claveId: claveId.trim(),
+              claveSecreta: claveSecreta.trim(),
+              ...comun,
+            };
+    enviar.mutate(cuerpo);
+  };
+
+  return (
+    <form className="flex flex-col gap-3.5 rounded-lg border border-line bg-bg px-3.5 py-3.5" onSubmit={enviarFormulario} autoComplete="off">
+      <fieldset className="min-w-0">
+        <legend className="mb-1.5 text-xs font-medium text-sub">Dónde se guardan las copias</legend>
+        <div className="grid gap-2 sm:grid-cols-3">
+          {OPCIONES_DESTINO.map((o) => (
+            <label
+              key={o.clave}
+              className={cx(
+                'flex cursor-pointer items-start gap-2 rounded-lg border px-3 py-2.5 transition-colors',
+                proveedor === o.clave ? 'border-acc/50 bg-acc/[.06]' : 'border-line bg-surface hover:border-line2',
+              )}
+            >
+              <input
+                type="radio"
+                name="proveedor-copias"
+                className="mt-0.5 h-4 w-4 shrink-0 accent-acc"
+                checked={proveedor === o.clave}
+                onChange={() => setProveedor(o.clave)}
+              />
+              <span className="min-w-0">
+                <span className="block text-sm font-medium text-txt">{o.titulo}</span>
+                <span className="mt-0.5 block text-xs leading-5 text-subtle">{o.descripcion}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+
+      {proveedor === 'drive' && (
+        <>
+          <ol className="list-decimal space-y-2 rounded-lg border border-line bg-surface py-3 pl-8 pr-3.5 text-xs leading-5 text-sub">
+            <li>
+              Instala rclone en tu ordenador desde{' '}
+              <a href="https://rclone.org/downloads/" target="_blank" rel="noreferrer noopener" className="text-acc-soft underline">
+                rclone.org/downloads
+              </a>
+              .
+            </li>
+            <li>
+              Ejecuta esta orden en la terminal de tu ordenador e inicia sesión con la cuenta de Google donde se guardarán las
+              copias. Solo pide acceso a los ficheros que crean las propias copias.
+              <Orden orden={ORDEN_AUTORIZAR_DRIVE} />
+            </li>
+            <li>Copia el texto JSON que muestra al terminar y pégalo en el campo siguiente.</li>
+          </ol>
+          <Field label="Token de Google Drive" hint="El texto JSON completo, entre llaves. Se envía cifrado al servidor y no se muestra de nuevo.">
+            <textarea
+              className="input min-h-[5.5rem] font-mono text-xs"
+              value={driveToken}
+              onChange={(e) => setDriveToken(e.target.value)}
+              placeholder='{"access_token":"…","token_type":"Bearer","refresh_token":"…","expiry":"…"}'
+              {...SECRETO}
+            />
+          </Field>
+          <Field label="Carpeta en Google Drive" hint="Opcional. Si la dejas vacía, se utiliza la carpeta predeterminada del servidor.">
+            <input className="input" value={carpeta} onChange={(e) => setCarpeta(e.target.value)} placeholder="Copias/skyway" />
+          </Field>
+          <details className="group animate-details">
+            <summary className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-sub hover:text-txt">
+              <ChevronDown size={12} className="shrink-0 transition-transform duration-200 ease-out group-open:rotate-180" />
+              Cliente de Google propio (opcional)
+            </summary>
+            <div className="details-body mt-2 flex flex-col gap-2.5">
+              <p className="text-xs leading-5 text-subtle">
+                Solo si has creado un cliente OAuth en Google Cloud y lo has usado con <span className="font-mono">rclone authorize</span>.
+                Se indican los dos datos o ninguno.
+              </p>
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                <Field label="ID de cliente">
+                  <input className="input font-mono text-xs" value={clienteId} onChange={(e) => setClienteId(e.target.value)} {...SECRETO} />
+                </Field>
+                <Field label="Secreto de cliente">
+                  <input
+                    type="password"
+                    className="input font-mono text-xs"
+                    value={clienteSecreto}
+                    onChange={(e) => setClienteSecreto(e.target.value)}
+                    {...SECRETO}
+                    autoComplete="new-password"
+                  />
+                </Field>
+              </div>
+            </div>
+          </details>
+        </>
+      )}
+
+      {proveedor !== 'drive' && (
+        <>
+          {proveedor === 'backblaze' ? (
+            <p className="text-xs leading-5 text-sub">
+              Indica la clave maestra de tu cuenta de Backblaze (en «Application Keys», la «Master Application Key»). Solo se utiliza
+              para preparar el bucket con bloqueo contra borrados y crear una clave limitada para este servidor; la clave maestra no
+              se guarda.
+            </p>
+          ) : (
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              <Field label="Endpoint" hint="Dirección del servicio S3, sin ruta.">
+                <input className="input font-mono text-xs" value={endpoint} onChange={(e) => setEndpoint(e.target.value)} placeholder="https://s3.eu-central-1.example.com" />
+              </Field>
+              <Field label="Región" hint="Opcional. Solo si el proveedor la exige.">
+                <input className="input font-mono text-xs" value={region} onChange={(e) => setRegion(e.target.value)} placeholder="eu-central-1" />
+              </Field>
+            </div>
+          )}
+          <div className="grid gap-2.5 sm:grid-cols-2">
+            <Field
+              label="Bucket"
+              hint={proveedor === 'backblaze' ? 'Opcional. Si lo dejas vacío, el servidor crea uno.' : 'Minúsculas, números, puntos y guiones.'}
+            >
+              <input className="input font-mono text-xs" value={bucket} onChange={(e) => setBucket(e.target.value)} placeholder="copias-skyway" />
+            </Field>
+            <Field label="Carpeta dentro del bucket" hint="Opcional.">
+              <input className="input font-mono text-xs" value={prefijo} onChange={(e) => setPrefijo(e.target.value)} placeholder="servidor-1" />
+            </Field>
+          </div>
+          <div className="grid gap-2.5 sm:grid-cols-2">
+            <Field label={proveedor === 'backblaze' ? 'keyID de la clave maestra' : 'ID de la clave de acceso'}>
+              <input className="input font-mono text-xs" value={claveId} onChange={(e) => setClaveId(e.target.value)} {...SECRETO} />
+            </Field>
+            <Field label={proveedor === 'backblaze' ? 'applicationKey de la clave maestra' : 'Clave secreta'}>
+              <input
+                type="password"
+                className="input font-mono text-xs"
+                value={claveSecreta}
+                onChange={(e) => setClaveSecreta(e.target.value)}
+                {...SECRETO}
+                autoComplete="new-password"
+              />
+            </Field>
+          </div>
+        </>
+      )}
+
+      {guardada ? (
+        <p className="flex items-start gap-1.5 text-xs leading-5 text-subtle">
+          <KeyRound size={12} className="mt-1 shrink-0" aria-hidden />
+          Se mantiene la contraseña actual de las copias: cambiarla dejaría ilegibles las copias ya guardadas.
+        </p>
+      ) : (
+        <div className="rounded-lg border border-warn/30 bg-warn/[.06] px-3.5 py-3 text-xs leading-5 text-sub">
+          <p className="flex items-center gap-1.5 font-medium text-txt">
+            <KeyRound size={13} aria-hidden className="text-warn" /> Contraseña de las copias
+          </p>
+          <p className="mt-1">
+            Las copias se cifran con esta contraseña, generada en tu navegador. Sin ella no se pueden leer ni restaurar, y nadie
+            puede recuperarla: guárdala ahora fuera del servidor, por ejemplo en tu gestor de contraseñas.
+          </p>
+          <div className="mt-2 flex items-start gap-1 rounded-md border border-line bg-term py-1 pl-2.5 pr-1">
+            <code className="min-w-0 flex-1 break-all py-0.5 font-mono text-xs leading-5 text-txt">{contrasena}</code>
+            <CopyButton value={contrasena} title="Copiar contraseña" className="shrink-0" />
+          </div>
+          <label className="mt-2.5 flex cursor-pointer items-start gap-2 text-sub">
+            <input
+              type="checkbox"
+              className="mt-0.5 h-4 w-4 shrink-0 accent-acc"
+              checked={contrasenaAnotada}
+              onChange={(e) => setContrasenaAnotada(e.target.checked)}
+            />
+            He guardado la contraseña fuera del servidor
+          </label>
+        </div>
+      )}
+
+      {datos.instalada && (
+        <p className="text-xs leading-5 text-subtle">Las copias anteriores permanecen en el destino actual.</p>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="submit" size="sm" loading={enviar.isPending} disabled={bloqueo !== null} title={bloqueo ?? undefined}>
+          <CloudUpload size={13} /> Guardar destino
+        </Button>
+        {onCerrar && (
+          <Button type="button" size="sm" variant="ghost" onClick={onCerrar} disabled={enviar.isPending}>
+            Cancelar
+          </Button>
+        )}
+        {bloqueo && !enviar.isPending && <span className="text-xs text-subtle">{bloqueo}</span>}
+      </div>
+    </form>
+  );
+}
+
+/** Hora, retención y vigilante externo de unas copias ya configuradas. */
+function FormAjustes({ datos }: { datos: SituacionCopias }) {
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const estado = datos.estado;
+  const horaActual = estado?.programacion?.hora ?? '';
+  const r = estado?.retencion;
+  const retencionActual: Retencion = {
+    diarias: r?.diarias ?? RETENCION_POR_DEFECTO.diarias,
+    semanales: r?.semanales ?? RETENCION_POR_DEFECTO.semanales,
+    mensuales: r?.mensuales ?? RETENCION_POR_DEFECTO.mensuales,
+  };
+  const [hora, setHora] = useState(horaActual);
+  const [retencion, setRetencion] = useState<Retencion>(retencionActual);
+  const [avisoUrl, setAvisoUrl] = useState('');
+
+  const enviar = useMutation({
+    mutationFn: (cuerpo: { hora?: string; retencion?: Retencion; avisoUrl?: string; quitarAviso?: true }) =>
+      api.post<{ ok: boolean }>('/system/copias-externas/ajustes', cuerpo),
+    onSuccess: () => {
+      setAvisoUrl('');
+      toast('Ajustes enviados. El servidor los aplicará en unos instantes.', 'ok');
+      queryClient.invalidateQueries({ queryKey: ['copiasExternas'] });
+    },
+    onError: (err: Error) => {
+      toast(err.message, 'err');
+      queryClient.invalidateQueries({ queryKey: ['copiasExternas'] });
+    },
+  });
+
+  const cambiaHora = hora !== '' && hora !== horaActual;
+  const cambiaRetencion =
+    retencion.diarias !== retencionActual.diarias ||
+    retencion.semanales !== retencionActual.semanales ||
+    retencion.mensuales !== retencionActual.mensuales;
+  const url = avisoUrl.trim();
+  const sinCambios = !cambiaHora && !cambiaRetencion && !url;
+  const ocupada = datos.ocupada ? 'Hay una operación o una petición en curso. Espera a que termine.' : null;
+  const quitando = enviar.isPending && enviar.variables?.quitarAviso === true;
+
+  const guardar = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (sinCambios || ocupada) return;
+    enviar.mutate({
+      hora: cambiaHora ? hora : undefined,
+      retencion: cambiaRetencion ? retencion : undefined,
+      avisoUrl: url || undefined,
+    });
+  };
+
+  const numero = (clave: keyof Retencion, etiqueta: string, min: number, max: number) => (
+    <Field label={etiqueta}>
+      <NumberInput
+        className="input tnum"
+        min={min}
+        max={max}
+        step={1}
+        value={retencion[clave]}
+        emptyValue={min}
+        onChange={(v) => setRetencion((actual) => ({ ...actual, [clave]: v }))}
+      />
+    </Field>
+  );
+
+  return (
+    <form className="flex flex-col gap-3.5 rounded-lg border border-line bg-bg px-3.5 py-3.5" onSubmit={guardar} autoComplete="off">
+      <div className="grid gap-2.5 sm:grid-cols-4">
+        <Field label="Hora de la copia diaria" hint="Hora del servidor.">
+          <input type="time" className="input tnum" value={hora} onChange={(e) => setHora(e.target.value)} />
+        </Field>
+        {numero('diarias', 'Copias diarias que se conservan', 1, 365)}
+        {numero('semanales', 'Copias semanales', 0, 520)}
+        {numero('mensuales', 'Copias mensuales', 0, 240)}
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-medium text-sub">Vigilante externo</span>
+          <Chip size="sm" tone={estado?.avisoExterno ? 'ok' : 'neutral'} dot>
+            {estado?.avisoExterno ? 'Configurado' : 'Sin configurar'}
+          </Chip>
+          {estado?.avisoExterno && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => enviar.mutate({ quitarAviso: true })}
+              loading={quitando}
+              disabled={ocupada !== null || enviar.isPending}
+              title={ocupada ?? 'Retirar el vigilante externo'}
+            >
+              Retirar
+            </Button>
+          )}
+        </div>
+        <p className="text-xs leading-5 text-subtle">
+          Un servicio como healthchecks.io avisa por su cuenta si el servidor deja de enviar la señal de cada copia, también cuando el
+          propio servidor no responde. La URL se envía cifrada y no se muestra de nuevo.
+        </p>
+        <input
+          type="url"
+          className="input font-mono text-xs"
+          value={avisoUrl}
+          onChange={(e) => setAvisoUrl(e.target.value)}
+          placeholder={estado?.avisoExterno ? 'Nueva URL para sustituir la actual' : 'https://hc-ping.com/…'}
+          aria-label="URL del vigilante externo"
+          {...SECRETO}
+        />
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="submit"
+          size="sm"
+          variant="secondary"
+          loading={enviar.isPending && !quitando}
+          disabled={sinCambios || ocupada !== null || enviar.isPending}
+          title={ocupada ?? (sinCambios ? 'No hay cambios que guardar' : undefined)}
+        >
+          Guardar ajustes
+        </Button>
+        {ocupada && <span className="text-xs text-subtle">{ocupada}</span>}
+      </div>
+    </form>
+  );
+}
+
+/** Sin copias configuradas: qué son y el formulario del destino. */
+function SinInstalar({ datos }: { datos: SituacionCopias }) {
   return (
     <div className="flex flex-col gap-3">
-      {ilegible && (
+      {datos.estadoIlegible && (
         <Aviso tono="warn">
           No se puede leer el estado de las copias externas (<span className="font-mono">copias/estado.json</span>). Comprueba su
           estado en el servidor con <span className="font-mono">sudo skyway copias estado</span>.
@@ -267,26 +764,13 @@ function SinInstalar({ ilegible }: { ilegible: boolean }) {
       )}
       <p className="text-xs leading-5 text-sub">
         Las copias incluyen la configuración de Skyway y de Mailway, el correo y los volúmenes, bases de datos e imágenes de los
-        servicios, y se guardan en un almacenamiento compatible con S3, como Backblaze B2. Se activan en la terminal del servidor:
+        servicios. Se cifran en el servidor y se guardan en Google Drive, Backblaze B2 u otro almacenamiento compatible con S3.
+        Para activarlas, configura el destino.
       </p>
-      <ol className="list-decimal space-y-3 rounded-lg border border-line bg-bg py-3 pl-8 pr-3.5 text-xs leading-5 text-sub">
-        <li>
-          Configura el almacenamiento S3 y la contraseña de las copias. La orden comprueba el bucket y prepara el repositorio
-          cifrado.
-          <Orden orden="sudo skyway copias configurar" />
-        </li>
-        <li>
-          Activa la copia diaria y las peticiones desde este panel.
-          <Orden orden="sudo skyway copias activar" />
-        </li>
-        <li>
-          Guarda fuera del servidor los datos de recuperación: sin la contraseña de las copias no se pueden descodificar.
-          <Orden orden="sudo skyway copias datos-recuperacion" />
-        </li>
-      </ol>
+      <Actividad datos={datos} />
+      {!datos.receptor ? <SinReceptor /> : datos.peticionesPendientes === 0 && <FormDestino datos={datos} />}
       <p className="text-xs leading-5 text-subtle">
-        Las órdenes se ejecutan en la terminal del servidor. La guía completa está en{' '}
-        <span className="font-mono">docs/COPIAS.md</span>, en la carpeta de Skyway.
+        La guía completa está en <span className="font-mono">docs/COPIAS.md</span>, en la carpeta de Skyway.
       </p>
     </div>
   );
@@ -296,8 +780,19 @@ function SinInstalar({ ilegible }: { ilegible: boolean }) {
 function Actividad({ datos }: { datos: SituacionCopias }) {
   const estado = datos.estado;
   const enCurso = estado?.enCurso;
-  const fallo = estado?.ultimaPeticion?.resultado === 'fallida' ? estado.ultimaPeticion : null;
-  if (!datos.enCurso && !datos.enCursoInterrumpido && datos.peticiones.length === 0 && !fallo) return null;
+  const ultimaPeticion = estado?.ultimaPeticion ?? null;
+  const fallo = ultimaPeticion?.resultado === 'fallida' ? ultimaPeticion : null;
+  const fechaPeticion = instante(ultimaPeticion?.fecha);
+  // El resultado de configurar o de cambiar ajustes no se ve en otro sitio: se confirma durante un día.
+  const aplicada =
+    !fallo &&
+    ultimaPeticion?.resultado &&
+    (ultimaPeticion.accion === 'configurar' || ultimaPeticion.accion === 'ajustes') &&
+    fechaPeticion !== null &&
+    Date.now() - fechaPeticion < RESULTADO_VISIBLE_MS
+      ? ultimaPeticion
+      : null;
+  if (!datos.enCurso && !datos.enCursoInterrumpido && datos.peticiones.length === 0 && !fallo && !aplicada) return null;
   return (
     <div className="flex flex-col gap-2">
       {datos.enCurso && enCurso && (
@@ -317,7 +812,11 @@ function Actividad({ datos }: { datos: SituacionCopias }) {
       {datos.peticiones.map((p) => {
         const enviada = instante(p.fecha);
         const atascada = enviada !== null && Date.now() - enviada > PETICION_SIN_ATENDER_MS;
-        const que = `${accionDe(p.accion).toLowerCase()}${p.accion === 'kit' && p.alcance ? ` ${alcanceKitDe(p.alcance)}` : ''}`;
+        const proveedor = p.proveedor && p.proveedor in PROVEEDOR ? PROVEEDOR[p.proveedor as Proveedor] : null;
+        const que =
+          `${accionDe(p.accion).toLowerCase()}` +
+          (p.accion === 'kit' && p.alcance ? ` ${alcanceKitDe(p.alcance)}` : '') +
+          (p.accion === 'configurar' && proveedor ? ` (${proveedor})` : '');
         return atascada ? (
           <Aviso key={p.id} tono="warn">
             La petición «{que}» lleva {enviada !== null ? timeAgo(enviada).replace(/^hace /, '') : 'un tiempo'} sin atenderse.
@@ -335,6 +834,15 @@ function Actividad({ datos }: { datos: SituacionCopias }) {
           La última petición del panel ({accionDe(fallo.accion).toLowerCase()}
           {fmtFecha(fallo.fecha) ? `, ${fmtFecha(fallo.fecha)}` : ''}) no se ha podido completar
           {fallo.detalle ? `: ${fallo.detalle}` : '.'}
+        </Aviso>
+      )}
+      {aplicada && datos.peticiones.length === 0 && (
+        <Aviso tono="info" icono={<CheckCircle2 size={13} aria-hidden />}>
+          <span className="font-medium text-txt">
+            {aplicada.accion === 'configurar' ? 'Se ha configurado el destino de las copias' : 'Se han aplicado los ajustes de las copias'}
+          </span>
+          {fmtFecha(aplicada.fecha) ? ` (${fmtFecha(aplicada.fecha)})` : ''}.
+          {aplicada.detalle && <span className="block break-words text-subtle">{aplicada.detalle}</span>}
         </Aviso>
       )}
     </div>
@@ -667,6 +1175,7 @@ export default function CopiasExternas() {
   const toast = useToast();
   const queryClient = useQueryClient();
   const [confirmarEliminar, setConfirmarEliminar] = useState(false);
+  const [cambiarDestino, setCambiarDestino] = useState(false);
 
   const copias = useQuery({
     queryKey: ['copiasExternas'],
@@ -714,7 +1223,7 @@ export default function CopiasExternas() {
 
   const datos = copias.data;
   const estado = datos.estado;
-  if (!datos.instalada || !estado) return <SinInstalar ilegible={datos.estadoIlegible} />;
+  if (!datos.instalada || !estado) return <SinInstalar datos={datos} />;
 
   const programacion = estado.programacion;
   const desactivada = programacion?.activa === false;
@@ -734,7 +1243,13 @@ export default function CopiasExternas() {
   const finCorrecta = instante(estado.ultimaCorrecta?.fin);
   const destino = estado.destino;
   const destinoTexto = destino
-    ? [destino.endpoint?.replace(/^https?:\/\//, ''), [destino.bucket, destino.prefijo].filter(Boolean).join('/')].filter(Boolean).join(' · ')
+    ? [
+        destino.proveedor ? PROVEEDOR[destino.proveedor] : null,
+        destino.endpoint?.replace(/^https?:\/\//, ''),
+        [destino.bucket, destino.prefijo].filter(Boolean).join('/'),
+      ]
+        .filter(Boolean)
+        .join(' · ')
     : '';
   const actualizado = instante(estado.actualizado);
   const datosUltima = ultima
@@ -890,6 +1405,31 @@ export default function CopiasExternas() {
         onDescartar={() => eliminarKit.mutate()}
         descartando={eliminarKit.isPending && !confirmarEliminar}
       />
+
+      <div>
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0">
+            <h3 className="text-sm font-semibold">Destino</h3>
+            <p className="break-all font-mono text-xs text-subtle">{destinoTexto || 'Sin datos del destino'}</p>
+          </div>
+          {!cambiarDestino && datos.receptor && (
+            <Button size="sm" variant="secondary" onClick={() => setCambiarDestino(true)} disabled={datos.ocupada} title={datos.ocupada ? (bloqueo ?? undefined) : undefined}>
+              Cambiar destino
+            </Button>
+          )}
+        </div>
+        {!datos.receptor ? <SinReceptor /> : cambiarDestino && <FormDestino datos={datos} onCerrar={() => setCambiarDestino(false)} />}
+      </div>
+
+      {datos.receptor && (
+        <div>
+          <h3 className="mb-1 text-sm font-semibold">Ajustes</h3>
+          <p className="mb-2.5 text-xs leading-5 text-subtle">
+            Hora de la copia diaria, cuántas copias se conservan y el vigilante externo que avisa si dejan de hacerse.
+          </p>
+          <FormAjustes key={`${programacion?.hora ?? ''}-${estado.retencion?.diarias ?? ''}-${estado.retencion?.semanales ?? ''}-${estado.retencion?.mensuales ?? ''}`} datos={datos} />
+        </div>
+      )}
 
       <div>
         <h3 className="mb-1 text-sm font-semibold">Copias disponibles</h3>

@@ -106,7 +106,11 @@ Si arreglas un fallo con una prueba que lo reproduce, mejor.
   viaja dentro de ella, y `restaurar.sh` debe seguir sabiendo arrancar
   cualquiera. Si tocas `scripts/copias/`, pasa `shellcheck -S warning` y
   `sudo bash scripts/copias/prueba-real.sh` (la CI la ejecuta en
-  `.github/workflows/copias.yml`).
+  `.github/workflows/copias.yml`). Las claves del destino se ponen en el
+  panel (Ajustes → Copias externas) y solo viajan cifradas con la clave
+  pública del host (`copias/clave-publica.pem`): nunca las guardes en claro
+  en el panel ni las pidas por chat. Un fichero de claves nuevo en `/data`
+  se llama `*.key`: así la restauración de prueba comprueba que va en la copia.
 - **Docker/BBDD/archivos**: nunca interpoles entrada del usuario en un shell;
   pásala como variable de entorno del `exec` (patrón en `dbconsole.ts` y
   `files.ts`).

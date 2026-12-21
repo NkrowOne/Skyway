@@ -531,6 +531,19 @@ copia_previa() {
   confirm "La copia previa ha fallado. ¿Actualizar igualmente?" || no_aplicada "Actualización cancelada: la copia previa ha fallado."
 }
 
+# Deja que el panel pueda enviar la configuración de las copias externas
+# (Ajustes → Copias externas): clave para recibirla y unidad que la atiende.
+# Idempotente y en silencio; nunca hace fallar la actualización.
+preparar_copias() {
+  local copias="$1/scripts/copias/copias.sh"
+  [[ -f "$copias" ]] || return 0
+  if [[ "$(id -u)" != 0 ]]; then
+    info "Para configurar las copias externas desde el panel: «sudo skyway copias preparar» (una vez)."
+    return 0
+  fi
+  bash "$copias" preparar --auto >/dev/null 2>&1 || warn "No se ha podido preparar la recepción de la configuración de las copias externas («sudo skyway copias preparar» lo explica)."
+}
+
 # Termina sin haber aplicado nada: el servidor sigue con la versión que tenía (código 1).
 no_aplicada() {
   fallo "$1"
@@ -781,6 +794,7 @@ cmd_update() {
   if [[ -z "$motivo" ]]; then
     rm -f "$en_curso" "$fallida"
     comprobar_nixpacks
+    preparar_copias "$repo"
     if [[ "$AUTO" != 1 ]]; then ofrecer_limpieza; fi
     if [[ "$previo" == "$nuevo" ]]; then
       # --forzar sin nada nuevo: se ha reconstruido lo mismo que ya había.

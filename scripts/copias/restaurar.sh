@@ -18,6 +18,8 @@
 set -euo pipefail
 
 IMAGEN_RESTIC="${COPIAS_IMAGEN_RESTIC:-restic/restic:0.19.1}"
+IMAGEN_RCLONE="${COPIAS_IMAGEN_RCLONE:-rclone/rclone:1.76.1}"
+VOLUMEN_RCLONE="${COPIAS_VOLUMEN_RCLONE:-skyway-copias-rclone}"
 CONFIG_DIR="${COPIAS_CONFIG_DIR:-/etc/skyway-copias}"
 ESTADO_DIR="${COPIAS_ESTADO_DIR:-/var/lib/skyway-copias}"
 
@@ -123,35 +125,56 @@ else
   if [[ -n "$DATOS" ]]; then
     [[ -f "$DATOS" ]] || die "No existe el fichero $DATOS."
     while IFS= read -r linea || [[ -n "$linea" ]]; do
-      [[ "$linea" =~ ^(S3_ENDPOINT|S3_REGION|S3_BUCKET|S3_PREFIJO|S3_ACCESS_KEY|S3_SECRET_KEY|CONTRASENA)=(.*)$ ]] || continue
+      [[ "$linea" =~ ^(DESTINO|DRIVE_CARPETA|RCLONE_CONF|S3_ENDPOINT|S3_REGION|S3_BUCKET|S3_PREFIJO|S3_ACCESS_KEY|S3_SECRET_KEY|CONTRASENA)=(.*)$ ]] || continue
       D[${BASH_REMATCH[1]}]="${BASH_REMATCH[2]}"
     done < "$DATOS"
   fi
   info "Datos de recuperación (los que guardaste al configurar las copias):"
-  [[ -n "${D[S3_ENDPOINT]:-}" ]] || D[S3_ENDPOINT]="$(preguntar 'Endpoint del S3' https://s3.eu-central-003.backblazeb2.com)"
-  # En Backblaze la región es la segunda parte del endpoint.
-  if [[ -z "${D[S3_REGION]:-}" && "${D[S3_ENDPOINT]}" =~ ^https://s3\.([a-z0-9-]+)\.backblazeb2\.com/?$ ]]; then
-    D[S3_REGION]="${BASH_REMATCH[1]}"
+  # Los datos de antes de Google Drive no traen DESTINO: son de un S3.
+  if [[ -z "${D[DESTINO]:-}" && ( -n "$DATOS" || -n "${D[S3_ENDPOINT]:-}" ) ]]; then D[DESTINO]=s3; fi
+  [[ -n "${D[DESTINO]:-}" ]] || D[DESTINO]="$(preguntar 'Dónde están las copias: s3 (Backblaze B2 u otro S3) o drive (Google Drive)' s3)"
+  [[ "${D[DESTINO]}" =~ ^(s3|drive)$ ]] || die "El destino debe ser s3 o drive."
+  if [[ "${D[DESTINO]}" == drive ]]; then
+    [[ -n "${D[DRIVE_CARPETA]:-}" ]] || D[DRIVE_CARPETA]="$(preguntar 'Carpeta de Google Drive')"
+    [[ -n "${D[RCLONE_CONF]:-}" ]] || D[RCLONE_CONF]="$(preguntar_secreto 'RCLONE_CONF (de los datos de recuperación)')"
+    [[ -n "${D[CONTRASENA]:-}" ]] || D[CONTRASENA]="$(preguntar_secreto 'Contraseña de las copias')"
+    [[ "${D[DRIVE_CARPETA]}" =~ ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ && "${D[DRIVE_CARPETA]}" != *..* ]] || die "La carpeta no es válida."
+    umask 077
+    mkdir -p "$CONFIG_DIR/rclone"
+    printf '%s' "${D[RCLONE_CONF]}" | base64 -d > "$CONFIG_DIR/rclone/rclone.conf" 2>/dev/null || die "RCLONE_CONF no es válido."
+    grep -q '^type = drive' "$CONFIG_DIR/rclone/rclone.conf" || die "RCLONE_CONF no es una configuración de Google Drive."
+    printf '%s\n' "${D[CONTRASENA]}" > "$CONFIG_DIR/contrasena"
+    if [[ ! -f "$CONFIG_DIR/config" ]]; then
+      printf 'DESTINO=drive\nS3_PREFIJO=%s\n' "${D[DRIVE_CARPETA]}" > "$CONFIG_DIR/config"
+    fi
+    chmod 700 "$CONFIG_DIR/rclone"; chmod 600 "$CONFIG_DIR/rclone/rclone.conf" "$CONFIG_DIR/contrasena" "$CONFIG_DIR/config"
+    umask 022
+  else
+    [[ -n "${D[S3_ENDPOINT]:-}" ]] || D[S3_ENDPOINT]="$(preguntar 'Endpoint del S3' https://s3.eu-central-003.backblazeb2.com)"
+    # En Backblaze la región es la segunda parte del endpoint.
+    if [[ -z "${D[S3_REGION]:-}" && "${D[S3_ENDPOINT]}" =~ ^https://s3\.([a-z0-9-]+)\.backblazeb2\.com/?$ ]]; then
+      D[S3_REGION]="${BASH_REMATCH[1]}"
+    fi
+    [[ -n "${D[S3_REGION]:-}" ]] || D[S3_REGION]="$(preguntar 'Región')"
+    [[ -n "${D[S3_BUCKET]:-}" ]] || D[S3_BUCKET]="$(preguntar 'Bucket')"
+    [[ -n "${D[S3_PREFIJO]:-}" ]] || D[S3_PREFIJO]="$(preguntar 'Carpeta dentro del bucket')"
+    [[ -n "${D[S3_ACCESS_KEY]:-}" ]] || D[S3_ACCESS_KEY]="$(preguntar 'Access key')"
+    [[ -n "${D[S3_SECRET_KEY]:-}" ]] || D[S3_SECRET_KEY]="$(preguntar_secreto 'Secret key')"
+    [[ -n "${D[CONTRASENA]:-}" ]] || D[CONTRASENA]="$(preguntar_secreto 'Contraseña de las copias')"
+    for k in S3_ENDPOINT S3_REGION S3_BUCKET S3_PREFIJO S3_ACCESS_KEY S3_SECRET_KEY CONTRASENA; do
+      [[ -n "${D[$k]}" && "${D[$k]}" != *$'\n'* ]] || die "Falta $k."
+    done
+    [[ "${D[S3_ENDPOINT]}" =~ ^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?$ ]] || die "El endpoint no es válido."
+    umask 077
+    printf 'AWS_ACCESS_KEY_ID=%s\nAWS_SECRET_ACCESS_KEY=%s\n' "${D[S3_ACCESS_KEY]}" "${D[S3_SECRET_KEY]}" > "$CONFIG_DIR/s3.env"
+    printf '%s\n' "${D[CONTRASENA]}" > "$CONFIG_DIR/contrasena"
+    if [[ ! -f "$CONFIG_DIR/config" ]]; then
+      printf 'S3_ENDPOINT=%s\nS3_REGION=%s\nS3_BUCKET=%s\nS3_PREFIJO=%s\nS3_ESTILO=auto\n' \
+        "${D[S3_ENDPOINT]}" "${D[S3_REGION]}" "${D[S3_BUCKET]}" "${D[S3_PREFIJO]}" > "$CONFIG_DIR/config"
+    fi
+    chmod 600 "$CONFIG_DIR/s3.env" "$CONFIG_DIR/contrasena" "$CONFIG_DIR/config"
+    umask 022
   fi
-  [[ -n "${D[S3_REGION]:-}" ]] || D[S3_REGION]="$(preguntar 'Región')"
-  [[ -n "${D[S3_BUCKET]:-}" ]] || D[S3_BUCKET]="$(preguntar 'Bucket')"
-  [[ -n "${D[S3_PREFIJO]:-}" ]] || D[S3_PREFIJO]="$(preguntar 'Carpeta dentro del bucket')"
-  [[ -n "${D[S3_ACCESS_KEY]:-}" ]] || D[S3_ACCESS_KEY]="$(preguntar 'Access key')"
-  [[ -n "${D[S3_SECRET_KEY]:-}" ]] || D[S3_SECRET_KEY]="$(preguntar_secreto 'Secret key')"
-  [[ -n "${D[CONTRASENA]:-}" ]] || D[CONTRASENA]="$(preguntar_secreto 'Contraseña de las copias')"
-  for k in S3_ENDPOINT S3_REGION S3_BUCKET S3_PREFIJO S3_ACCESS_KEY S3_SECRET_KEY CONTRASENA; do
-    [[ -n "${D[$k]}" && "${D[$k]}" != *$'\n'* ]] || die "Falta $k."
-  done
-  [[ "${D[S3_ENDPOINT]}" =~ ^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?$ ]] || die "El endpoint no es válido."
-  umask 077
-  printf 'AWS_ACCESS_KEY_ID=%s\nAWS_SECRET_ACCESS_KEY=%s\n' "${D[S3_ACCESS_KEY]}" "${D[S3_SECRET_KEY]}" > "$CONFIG_DIR/s3.env"
-  printf '%s\n' "${D[CONTRASENA]}" > "$CONFIG_DIR/contrasena"
-  if [[ ! -f "$CONFIG_DIR/config" ]]; then
-    printf 'S3_ENDPOINT=%s\nS3_REGION=%s\nS3_BUCKET=%s\nS3_PREFIJO=%s\nS3_ESTILO=auto\n' \
-      "${D[S3_ENDPOINT]}" "${D[S3_REGION]}" "${D[S3_BUCKET]}" "${D[S3_PREFIJO]}" > "$CONFIG_DIR/config"
-  fi
-  chmod 600 "$CONFIG_DIR/s3.env" "$CONFIG_DIR/contrasena" "$CONFIG_DIR/config"
-  umask 022
 fi
 
 # restic en su contenedor, contra el S3 o contra la carpeta del kit.
@@ -161,6 +184,10 @@ restic_() {
   [[ "${1:-}" == "--" ]] && shift
   if [[ -n "$REPO_LOCAL" ]]; then
     repo=(-v "$REPO_LOCAL:/repositorio" -e RESTIC_REPOSITORY=/repositorio)
+  elif [[ "${D[DESTINO]:-s3}" == drive ]]; then
+    repo=(-e "RESTIC_REPOSITORY=rclone:skyway:${D[DRIVE_CARPETA]}" -v "$CONFIG_DIR/rclone:/run/rclone"
+      -e RCLONE_CONFIG=/run/rclone/rclone.conf -v "$VOLUMEN_RCLONE:/opt/rclone:ro")
+    s3=(-o rclone.program=/opt/rclone/rclone)
   else
     repo=(--env-file "$CONFIG_DIR/s3.env" -e "RESTIC_REPOSITORY=s3:${D[S3_ENDPOINT]}/${D[S3_BUCKET]}/${D[S3_PREFIJO]}")
     s3=(-o "s3.region=${D[S3_REGION]}")
@@ -170,7 +197,16 @@ restic_() {
     ${dopts[@]+"${dopts[@]}"} "$IMAGEN_RESTIC" ${s3[@]+"${s3[@]}"} "$@"
 }
 
-if [[ -z "$REPO_LOCAL" ]]; then
+if [[ -z "$REPO_LOCAL" && "${D[DESTINO]:-s3}" == drive ]]; then
+  codigo_http="$(curl -sS -o /dev/null -m 15 -w '%{http_code}' "${COPIAS_URL_DRIVE:-https://www.googleapis.com/drive/v3/about}" 2>/dev/null || true)"
+  [[ "$codigo_http" =~ ^[1-5][0-9][0-9]$ ]] || die "No se puede conectar con Google Drive: comprueba la red de este servidor."
+  # restic no trae rclone: se saca su binario de la imagen oficial a un volumen.
+  docker image inspect "$IMAGEN_RCLONE" >/dev/null 2>&1 || docker pull -q "$IMAGEN_RCLONE" >/dev/null || die "No se ha podido descargar $IMAGEN_RCLONE."
+  # shellcheck disable=SC2016 # $1 es del sh del contenedor
+  docker run --rm --entrypoint /bin/sh -v "$VOLUMEN_RCLONE:/opt/rclone" "$IMAGEN_RCLONE" \
+    -c 'cp /usr/local/bin/rclone /opt/rclone/rclone && chmod 755 /opt/rclone/rclone && printf "%s" "$1" > /opt/rclone/version' sh "$IMAGEN_RCLONE" >/dev/null \
+    || die "No se ha podido preparar rclone para Google Drive."
+elif [[ -z "$REPO_LOCAL" ]]; then
   # restic insiste muchos minutos si no hay respuesta: antes, una consulta rápida.
   codigo_http="$(curl -sS -o /dev/null -m 15 -w '%{http_code}' "${D[S3_ENDPOINT]}" 2>/dev/null || true)"
   [[ "$codigo_http" =~ ^[1-5][0-9][0-9]$ ]] || die "No se puede conectar con ${D[S3_ENDPOINT]}: comprueba el endpoint y la red de este servidor."

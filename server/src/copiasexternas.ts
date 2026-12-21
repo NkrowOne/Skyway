@@ -135,11 +135,25 @@ const estadoSchema = z.object({
   configuradas: campo(z.boolean()),
   destino: campo(
     z.object({
+      // En Google Drive, endpoint y bucket vienen en null y el prefijo es la carpeta.
+      proveedor: campo(z.enum(['backblaze', 'otro', 'drive'])),
       endpoint: campo(texto(300)),
+      region: campo(texto(40)),
       bucket: campo(texto(200)),
       prefijo: campo(texto(200)),
     }),
   ),
+  retencion: campo(
+    z.object({
+      diarias: campo(z.number().int().nonnegative()),
+      semanales: campo(z.number().int().nonnegative()),
+      mensuales: campo(z.number().int().nonnegative()),
+    }),
+  ),
+  /** Hay un vigilante externo configurado (su URL es secreta y no sale del host). */
+  avisoExterno: campo(z.boolean()),
+  /** El host ya guarda la contraseña de las copias: cambiarla dejaría ilegibles las existentes. */
+  contrasenaGuardada: campo(z.boolean()),
   programacion: campo(
     z.object({
       activa: campo(z.boolean()),
@@ -236,6 +250,7 @@ const kitSchema = z.object({
 
 const peticionLeidaSchema = z.object({
   accion: campo(texto(40)),
+  proveedor: campo(texto(40)),
   alcance: campo(texto(40)),
   proyecto: campo(z.string().regex(RE_PROYECTO)),
   ejecucion: campo(z.string().regex(RE_EJECUCION)),
@@ -250,6 +265,8 @@ export type KitCopias = z.output<typeof kitSchema>;
 export interface PeticionPendiente {
   id: string;
   accion: string | null;
+  /** Solo en las de configurar: el destino elegido (nunca sus claves). */
+  proveedor: string | null;
   alcance: string | null;
   proyecto: string | null;
   ejecucion: string | null;
@@ -404,6 +421,7 @@ export function peticionesPendientes(): PeticionPendiente[] {
       return {
         id,
         accion: leida?.accion ?? null,
+        proveedor: leida?.proveedor ?? null,
         alcance: leida?.alcance ?? null,
         proyecto: leida?.proyecto ?? null,
         ejecucion: leida?.ejecucion ?? null,
@@ -434,6 +452,11 @@ export interface SituacionCopias {
   enCursoInterrumpido: boolean;
   /** No se admite otra petición: hay una pendiente, una operación en marcha o un kit en preparación. */
   ocupada: boolean;
+  /**
+   * El host ha publicado una clave pública válida (`copias/clave-publica.pem`):
+   * el panel puede enviarle la configuración y las claves cifradas.
+   */
+  receptor: boolean;
 }
 
 export function situacionCopias(ahora = Date.now()): SituacionCopias {
@@ -458,17 +481,110 @@ export function situacionCopias(ahora = Date.now()): SituacionCopias {
     enCurso,
     enCursoInterrumpido: !!estado?.enCurso && !enCurso,
     ocupada: pendientes > 0 || enCurso || kitPreparando,
+    receptor: leerClavePublicaCopias() !== null,
   };
+}
+
+// ---------- configuración cifrada para el host ----------
+
+/** La clave pública es un PEM de unos 800 bytes: uno mayor no es del host. */
+const MAX_CLAVE_PUBLICA = 16 * 1024;
+/** Por debajo de esto, la clave no protege lo bastante las claves de almacenamiento que viajan por el disco. */
+export const BITS_MINIMOS_CLAVE = 3072;
+/** Tamaño máximo de cada bloque en claro: el host descifra cada uno y concatena los bytes. */
+const BLOQUE_MAXIMO = 400;
+/** Relleno de OAEP con SHA-256: 2 × 32 + 2 bytes que no quedan para el mensaje. */
+const RELLENO_OAEP_SHA256 = 66;
+
+/**
+ * Clave pública con la que el host recibe la configuración
+ * (`copias/clave-publica.pem`, RSA de 3072 bits o más). Se lee sin seguir
+ * enlaces simbólicos y con un tope de tamaño: si alguien la sustituyera por
+ * un enlace a otra clave, las claves de almacenamiento irían cifradas para
+ * quien tuviera su privada. Ausente, rota o débil → null, y el panel no envía
+ * nada.
+ */
+export function leerClavePublicaCopias(): crypto.KeyObject | null {
+  const ruta = path.join(carpetaCopias(), 'clave-publica.pem');
+  let fd: number;
+  try {
+    fd = fs.openSync(ruta, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+  } catch {
+    return null;
+  }
+  try {
+    const st = fs.fstatSync(fd);
+    if (!st.isFile() || st.size > MAX_CLAVE_PUBLICA) return null;
+    const pem = Buffer.alloc(st.size);
+    const leidos = fs.readSync(fd, pem, 0, st.size, 0);
+    const clave = crypto.createPublicKey({ key: pem.subarray(0, leidos), format: 'pem' });
+    if (clave.asymmetricKeyType !== 'rsa') return null;
+    const bits = clave.asymmetricKeyDetails?.modulusLength ?? 0;
+    return bits >= BITS_MINIMOS_CLAVE ? clave : null;
+  } catch {
+    return null;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/**
+ * Cifra un secreto para el host con RSA-OAEP (SHA-256). El texto se trocea en
+ * bloques de 400 bytes como mucho (menos si la clave no admite tanto) y cada
+ * bloque cifrado va en base64; el host los descifra y concatena los bytes. Un
+ * carácter de varios bytes puede quedar partido entre dos bloques: no importa,
+ * porque se une antes de interpretarlo.
+ */
+export function cifrarParaHost(clave: crypto.KeyObject, valor: string): string[] {
+  const bits = clave.asymmetricKeyDetails?.modulusLength ?? 0;
+  const tamano = Math.min(BLOQUE_MAXIMO, Math.floor(bits / 8) - RELLENO_OAEP_SHA256);
+  if (tamano <= 0) throw new Error('La clave pública de las copias no admite bloques cifrados');
+  const datos = Buffer.from(valor, 'utf8');
+  const bloques: string[] = [];
+  for (let i = 0; i < datos.length || bloques.length === 0; i += tamano) {
+    const cifrado = crypto.publicEncrypt(
+      { key: clave, padding: crypto.constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' },
+      datos.subarray(i, i + tamano),
+    );
+    bloques.push(cifrado.toString('base64'));
+  }
+  return bloques;
 }
 
 // ---------- peticiones ----------
 
 export type AlcanceKit = 'todo' | 'skyway' | 'correo' | 'proyecto';
 
+export type ProveedorCopias = 'backblaze' | 'otro' | 'drive';
+
+export interface RetencionCopias {
+  diarias: number;
+  semanales: number;
+  mensuales: number;
+}
+
+/** Secretos cifrados para el host: cada valor es la lista de bloques en base64 (`cifrarParaHost`). */
+export type CifradoCopias = Partial<
+  Record<'claveId' | 'claveSecreta' | 'driveToken' | 'driveClienteId' | 'driveClienteSecreto' | 'contrasena' | 'avisoUrl', string[]>
+>;
+
 export type PeticionCopias =
   | { accion: 'copia' }
   | { accion: 'comprobar' }
-  | { accion: 'kit'; alcance: AlcanceKit; proyecto?: string; ejecucion?: string };
+  | { accion: 'kit'; alcance: AlcanceKit; proyecto?: string; ejecucion?: string }
+  | {
+      accion: 'configurar';
+      proveedor: ProveedorCopias;
+      endpoint?: string;
+      region?: string;
+      bucket?: string;
+      /** En Google Drive, la carpeta. */
+      prefijo?: string;
+      hora?: string;
+      retencion?: RetencionCopias;
+      cifrado: CifradoCopias;
+    }
+  | { accion: 'ajustes'; hora?: string; retencion?: RetencionCopias; quitarAviso?: true; cifrado: Pick<CifradoCopias, 'avisoUrl'> };
 
 /** Lo que se escribe en `peticiones/<id>.json` (formato del host). */
 export type PeticionEscrita = PeticionCopias & { formato: 1; solicitadoPor: string; fecha: string };

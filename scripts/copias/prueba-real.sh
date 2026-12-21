@@ -215,6 +215,9 @@ db = sqlite3.connect(sys.argv[1]); db.execute("create table proyectos (id text, 
 db.execute("insert into proyectos values ('prj_0000000000000001', 'Demo')"); db.commit(); db.close()
 PY
 mkdir -p "$DATOS/builds/dep_temporal" "$DATOS/backups"
+# Una clave de cifrado del panel, como servers.key: la restauración de prueba
+# comprueba que viaja en la copia.
+head -c 32 /dev/urandom > "$DATOS/servers.key"
 echo "clon temporal" > "$DATOS/builds/dep_temporal/fichero"
 cat > "$DATOS/inventario.json" <<'EOF'
 {"formato":1,"producto":"skyway","version":"9.9.9","ajustes":{"serverIp":"203.0.113.10","serverIpv6":null,"rootDomain":"prueba.test","cloudflare":false},
@@ -426,6 +429,8 @@ rm -f "$COPIAS_ESTADO_DIR/ultima-prueba-restauracion"
 bash "$COPIAS" copia --motivo programada --auto > "$TMP/programada.log" 2>&1 || { cat "$TMP/programada.log"; mal "La copia programada ha fallado"; }
 comprobar "La copia programada hace la restauración de prueba mensual" test -s "$COPIAS_ESTADO_DIR/ultima-prueba-restauracion"
 comprobar "y el panel la ve, correcta" jq -e '.ultimaPruebaRestauracion.resultado == "correcta"' "$DATOS/copias/estado.json"
+comprobar "y comprueba que las claves de cifrado de Skyway y Mailway van en la copia" \
+  jq -e '.ultimaPruebaRestauracion.detalle | contains("Claves de Skyway en la copia: 1") and contains("Claves de Mailway en la copia: 1")' "$DATOS/copias/estado.json"
 comprobar "y aplica la retención: queda solo la última" test "$(bash "$COPIAS" lista --json | jq 'length')" = 1
 ID_ULTIMA="$(bash "$COPIAS" lista --json | jq -r '.[0].id')"
 
@@ -586,6 +591,92 @@ comprobar "Backblaze: y la borra al terminar" test "$(peticion_b2 b2_delete_key)
 # repositorio.
 comprobar "Backblaze: recuperar-bucket deshace los cambios y revisa el repositorio" \
   bash -c "grep -q 'Desde $DESDE hay' '$TMP/b2-recuperar.log' && grep -q 'Comprobando el repositorio' '$TMP/b2-recuperar.log'"
+
+seccion "Configurar desde el panel (claves cifradas) y Google Drive (rclone)"
+# El panel no escribe en /etc: cifra cada secreto con la clave pública que deja
+# el host y este lo descifra al atender la petición. Aquí se cifra con openssl,
+# con los mismos parámetros que el panel (RSA-OAEP, SHA-256).
+PAN="$TMP/panel"
+mkdir -p "$PAN"
+con_panel() { COPIAS_CONFIG_DIR="$PAN/etc" COPIAS_ESTADO_DIR="$PAN/var" COPIAS_SIN_SYSTEMD=1 "$@"; }
+DATOS="$(docker volume inspect -f '{{.Mountpoint}}' skyway_skyway-data)"
+rm -f "$DATOS/copias/clave-publica.pem"
+con_panel bash "$COPIAS" preparar > "$TMP/preparar.log" 2>&1 || { cat "$TMP/preparar.log"; mal "preparar ha fallado"; }
+comprobar "preparar: la clave privada queda solo para root" test "$(stat -c %a "$PAN/etc/panel.key")" = 600
+comprobar "preparar: la clave pública queda en la carpeta del panel" grep -q 'BEGIN PUBLIC KEY' "$DATOS/copias/clave-publica.pem"
+cifrar() {
+  printf '%s' "$1" | openssl pkeyutl -encrypt -pubin -inkey "$DATOS/copias/clave-publica.pem" \
+    -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -pkeyopt rsa_mgf1_md:sha256 | base64 -w0
+}
+peticion_panel() {
+  local id="$(($(date +%s) * 1000))-c0de"
+  jq -c --arg f "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '. + {formato: 1, solicitadoPor: "admin@prueba.test", fecha: $f}' \
+    > "$DATOS/copias/.peticion.tmp"
+  mv "$DATOS/copias/.peticion.tmp" "$DATOS/copias/peticiones/$id.json"
+}
+jq -n --arg e "http://127.0.0.1:$PUERTO_S3" --arg a "$(cifrar clave-prueba)" --arg s "$(cifrar secreto-prueba-123)" \
+  --arg c "$(cifrar 'contraseña-del-panel-ñ-123456')" \
+  '{accion: "configurar", proveedor: "otro", endpoint: $e, region: "us-east-1", bucket: "copias-panel", prefijo: "servidor-panel",
+    hora: "04:15", retencion: {diarias: 3, semanales: 2, mensuales: 1}, cifrado: {claveId: [$a], claveSecreta: [$s], contrasena: [$c]}}' | peticion_panel
+con_panel bash "$COPIAS" atender > "$TMP/atender-configurar.log" 2>&1 || { cat "$TMP/atender-configurar.log"; mal "atender (configurar) ha fallado"; }
+comprobar "Panel: la configuración se aplica" jq -e '.ultimaPeticion.accion == "configurar" and .ultimaPeticion.resultado == "correcta"' "$DATOS/copias/estado.json" \
+  || jq . "$DATOS/copias/estado.json" >&2
+comprobar "Panel: el bucket nuevo se crea" docker run --rm --network host -e AWS_ACCESS_KEY_ID=clave-prueba -e AWS_SECRET_ACCESS_KEY=secreto-prueba-123 \
+  -e AWS_DEFAULT_REGION=us-east-1 "$IMG_AWS" --endpoint-url "http://127.0.0.1:$PUERTO_S3" s3api head-bucket --bucket copias-panel
+comprobar "Panel: las claves quedan en el servidor, solo para root" bash -c "grep -qx 'AWS_SECRET_ACCESS_KEY=secreto-prueba-123' '$PAN/etc/s3.env' && test \"\$(stat -c %a '$PAN/etc/s3.env')\" = 600"
+comprobar "Panel: la contraseña con caracteres no ASCII llega entera" grep -qx 'contraseña-del-panel-ñ-123456' "$PAN/etc/contrasena"
+comprobar "Panel: ningún secreto en claro en la carpeta del panel" bash -c "! grep -rqE 'secreto-prueba-123|contraseña-del-panel' '$DATOS/copias'"
+comprobar "Panel: hora y retención guardadas" bash -c "grep -qx 'HORA=04:15' '$PAN/etc/config' && grep -qx 'RETENCION_DIARIAS=3' '$PAN/etc/config'"
+comprobar "Panel: el estado dice qué hay sin secretos" \
+  jq -e '.destino.proveedor == "otro" and .destino.bucket == "copias-panel" and .contrasenaGuardada == true and .retencion.diarias == 3' "$DATOS/copias/estado.json"
+con_panel bash "$COPIAS" copia --alcance skyway > "$TMP/copia-panel.log" 2>&1 || { cat "$TMP/copia-panel.log"; mal "La copia tras configurar desde el panel ha fallado"; }
+comprobar "Panel: la primera copia sale bien" jq -e '.ultima.resultado == "correcta"' "$DATOS/copias/estado.json"
+# Una petición con un secreto que no es para esta clave no se aplica.
+jq -n --arg x "$(printf 'otra-clave' | base64 -w0)" \
+  '{accion: "ajustes", cifrado: {avisoUrl: [$x]}}' | peticion_panel
+con_panel bash "$COPIAS" atender > "$TMP/atender-mal.log" 2>&1 || true
+comprobar "Panel: un dato que no se descifra no se aplica" jq -e '.ultimaPeticion.accion == "ajustes" and .ultimaPeticion.resultado == "fallida"' "$DATOS/copias/estado.json"
+jq -n --arg u "$(cifrar 'https://hc-ping.com/prueba-uuid')" '{accion: "ajustes", hora: "05:00", cifrado: {avisoUrl: [$u]}}' | peticion_panel
+con_panel bash "$COPIAS" atender > "$TMP/atender-ajustes.log" 2>&1 || { cat "$TMP/atender-ajustes.log"; mal "atender (ajustes) ha fallado"; }
+comprobar "Panel: los ajustes se aplican y el vigilante queda configurado" \
+  bash -c "grep -qx 'HORA=05:00' '$PAN/etc/config' && grep -qx 'AVISO_URL=https://hc-ping.com/prueba-uuid' '$PAN/etc/config' && jq -e '.avisoExterno == true' '$DATOS/copias/estado.json' >/dev/null"
+
+# Google Drive: lo que manda el panel se convierte en la configuración de
+# rclone (solo los ficheros que crean las copias: drive.file). Sin una cuenta
+# de Google de verdad, la conexión falla; se comprueba lo que queda escrito.
+DRV="$TMP/drive"
+mkdir -p "$DRV"
+con_drive() { COPIAS_CONFIG_DIR="$DRV/etc" COPIAS_ESTADO_DIR="$DRV/var" COPIAS_SIN_SYSTEMD=1 "$@"; }
+mkdir -p "$DRV/etc" && cp "$PAN/etc/panel.key" "$DRV/etc/panel.key"
+TOKEN_FALSO='{"access_token":"ya29.prueba","token_type":"Bearer","refresh_token":"1//prueba-refresco","expiry":"2026-12-21T14:00:00Z"}'
+jq -n --arg t "$(cifrar "$TOKEN_FALSO")" --arg c "$(cifrar 'contrasena-drive-0123456789')" \
+  '{accion: "configurar", proveedor: "drive", prefijo: "skyway-copias/prueba", cifrado: {driveToken: [$t], contrasena: [$c]}}' | peticion_panel
+con_drive bash "$COPIAS" atender > "$TMP/atender-drive.log" 2>&1 || true
+comprobar "Drive: la configuración de rclone pide solo los ficheros de las copias" \
+  bash -c "grep -qx 'type = drive' '$DRV/etc/rclone/rclone.conf' && grep -qx 'scope = drive.file' '$DRV/etc/rclone/rclone.conf' && grep -q '1//prueba-refresco' '$DRV/etc/rclone/rclone.conf'"
+comprobar "Drive: queda solo para root" test "$(stat -c %a "$DRV/etc/rclone/rclone.conf")" = 600
+comprobar "Drive: el token no queda en claro en la carpeta del panel" bash -c "! grep -rq 'prueba-refresco' '$DATOS/copias'"
+# El camino de restic con rclone, de verdad: el mismo «skyway» de rclone, pero
+# contra el S3 local (un remoto de Drive necesitaría una cuenta de Google).
+docker run --rm --network host -e AWS_ACCESS_KEY_ID=clave-prueba -e AWS_SECRET_ACCESS_KEY=secreto-prueba-123 -e AWS_DEFAULT_REGION=us-east-1 \
+  "$IMG_AWS" --endpoint-url "http://127.0.0.1:$PUERTO_S3" s3api create-bucket --bucket copias-rclone >/dev/null 2>&1 || true
+cat > "$DRV/etc/rclone/rclone.conf" <<RCL
+[skyway]
+type = s3
+provider = Other
+endpoint = http://127.0.0.1:$PUERTO_S3
+access_key_id = clave-prueba
+secret_access_key = secreto-prueba-123
+RCL
+printf 'DESTINO=drive\nS3_PREFIJO=copias-rclone/servidor\nMAILWAY_DIR=%s\nPAUSA_MAXIMA=120\n' "$SRV/Mailway" > "$DRV/etc/config"
+rm -f "$DRV/etc/s3.env"
+export COPIAS_URL_DRIVE="http://127.0.0.1:$PUERTO_S3"
+con_drive bash "$COPIAS" copia --alcance skyway > "$TMP/copia-rclone.log" 2>&1 \
+  || { cat "$TMP/copia-rclone.log"; mal "La copia por rclone ha fallado"; }
+comprobar "rclone: la copia sale bien" jq -e '.ultima.resultado == "correcta"' "$DRV/var/estado.json"
+comprobar "rclone: y se lista" bash -c "COPIAS_CONFIG_DIR='$DRV/etc' COPIAS_ESTADO_DIR='$DRV/var' bash '$COPIAS' lista --json | jq -e 'length >= 1' >/dev/null"
+comprobar "rclone: datos de recuperación con DESTINO=drive" \
+  bash -c "printf 's\n' | COPIAS_CONFIG_DIR='$DRV/etc' COPIAS_ESTADO_DIR='$DRV/var' bash '$COPIAS' datos-recuperacion -y 2>&1 | grep -qx 'DESTINO=drive'"
 
 printf '\n%d comprobaciones correctas, %d fallos.\n' "$PASOS" "$FALLOS"
 (( FALLOS == 0 ))

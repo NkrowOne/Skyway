@@ -1,4 +1,4 @@
-# Copias externas (S3)
+# Copias externas (S3 o Google Drive)
 
 Copia de seguridad cifrada de **todo el servidor** fuera de él, cada noche:
 el panel de Skyway, todos sus proyectos y webs, y Mailway. Se restaura todo o
@@ -19,7 +19,7 @@ Storage, Amazon S3 o un MinIO propio (§1.2).
 
 ## Índice
 
-1. [Puesta en marcha](#1-puesta-en-marcha)
+1. [Puesta en marcha](#1-puesta-en-marcha) (desde el panel, §1.0)
 2. [Qué se copia y cómo](#2-qué-se-copia-y-cómo)
 3. [Restaurar](#3-restaurar)
 4. [Servidor nuevo: restaurar.sh](#4-servidor-nuevo-restaurarsh)
@@ -33,6 +33,39 @@ Storage, Amazon S3 o un MinIO propio (§1.2).
 12. [Para desarrollar](#12-para-desarrollar)
 
 ## 1. Puesta en marcha
+
+### 1.0 Desde el panel (recomendado)
+
+El destino y sus claves se escriben en **Ajustes → Copias externas**, nunca en
+un chat ni en un fichero que se pasa a mano. Hace falta sesión de
+administrador en el navegador (un token `sky_` no puede).
+
+1. El servidor tiene que estar preparado para recibirlas. Lo deja así cada
+   `skyway update` (con `sudo`), o una sola vez `sudo skyway copias preparar`.
+   Sin eso, la pantalla lo explica y no deja enviar nada.
+2. Elige el destino: **Google Drive** (§1.6), **Backblaze B2** (§1.1, con la
+   clave maestra) u **otro S3 compatible** (§1.2), y escribe sus claves.
+3. La primera vez, el navegador genera la **contraseña de las copias** y la
+   enseña una sola vez: guárdala en tu gestor de contraseñas antes de enviar
+   (la pantalla lo pide). Sin ella las copias no se pueden leer y nadie puede
+   recuperarla. Ya guardada, no cambia nunca: cambiarla dejaría ilegibles las
+   copias que ya hay.
+4. «Guardar». El servidor hace lo mismo que `configurar` (§1.3) sin preguntas,
+   con las opciones seguras (crear el bucket con bloqueo de 30 días y borrar lo
+   retirado a los 31), prueba de verdad a escribir y deja activada la copia
+   diaria. La pantalla enseña el resultado.
+
+Cómo viajan las claves: el servidor guarda una clave privada RSA de 4096 bits
+(`/etc/skyway-copias/panel.key`, solo root) y deja la pública en la carpeta
+del panel (`copias/clave-publica.pem`). El panel cifra cada secreto con ella
+(RSA-OAEP con SHA-256, en bloques) en el momento de recibirlo y deja la
+petición en `copias/peticiones/`; solo `copias.sh` (root) la descifra. En el
+volumen del panel nunca queda un secreto en claro, el panel no lo devuelve y
+la auditoría solo apunta el proveedor, el bucket y la carpeta. Una petición
+de configuración con más de una hora sin atender no se aplica.
+
+En la misma pantalla, «Ajustes» cambia la hora, la retención y el vigilante
+externo (§1.4), que también se guarda cifrado.
 
 En el servidor donde corre Skyway, con `sudo`. Hace falta `jq`, `git` y `curl`
 (y `zip` o `python3` para el kit); restic y la CLI de AWS corren en
@@ -190,6 +223,31 @@ una del correo (alcance `correo`). Si la versión nueva estropeara algo, se
 vuelve a ese momento con `restaurar skyway` o `restaurar correo`. Si esa copia
 falla, la actualización nocturna sigue (la copia de esa noche existe) y a mano
 se pregunta.
+
+### 1.6 Google Drive (para empezar)
+
+Sirve una cuenta de Google con espacio libre (por ejemplo, Google One). Es la
+opción más barata si ya se paga ese espacio, pero **no tiene bloqueo de
+objetos**: quien entrara en el servidor podría borrar las copias (lo borrado
+pasa 30 días en la papelera de Drive). Para protegerlas de verdad, el destino
+es un S3 con bloqueo de objetos (§1.1).
+
+1. En tu ordenador, instala rclone (https://rclone.org/downloads/).
+2. Ejecuta `rclone authorize "drive" "eyJzY29wZSI6ImRyaXZlLmZpbGUifQ"` y
+   acepta en el navegador con la cuenta de Google. Ese texto pide el permiso
+   `drive.file`: el servidor solo verá los ficheros que creen las copias,
+   nunca el resto de la unidad.
+3. Pega en el panel el texto que muestra (empieza por `{`). Opcional: un ID y
+   secreto de cliente propios de Google Cloud, si los tienes (evitan los
+   límites del cliente compartido de rclone).
+
+Las copias van a la carpeta `skyway-copias/<servidor>` de la unidad (o la que
+indiques). restic usa rclone (`rclone/rclone`, versión exacta en
+`IMAGEN_RCLONE`) con la configuración en `/etc/skyway-copias/rclone/`
+(solo root). `recuperar-bucket` no existe en Drive: lo borrado se recupera
+desde su papelera. Los datos de recuperación llevan `DESTINO=drive`,
+`DRIVE_CARPETA`, `RCLONE_CONF` (la configuración en base64, con el token) y la
+contraseña; `restaurar.sh` los acepta igual que los de un S3.
 
 ## 2. Qué se copia y cómo
 
@@ -357,7 +415,7 @@ desde el kit, hace falta uno de alcance `todo`: `sudo bash restaurar.sh --kit ki
 
 ## 6. El panel: Ajustes → Copias externas
 
-Solo administradores. Sin configurar, explica los pasos. Configuradas,
+Solo administradores. Sin configurar, enseña el formulario del destino (§1.0). Configuradas,
 muestra la última copia (fecha, resultado, duración, tamaño nuevo y avisos),
 la última correcta, la próxima, la última comprobación y lo que está en
 curso; permite «Hacer copia ahora», «Comprobar copias» y preparar, descargar
@@ -366,8 +424,9 @@ enseña, por cada copia, las órdenes para restaurarla.
 
 El panel **nunca ejecuta nada en el servidor**: lee el estado que escribe el
 script en `<datos de Skyway>/copias/` y deja peticiones en
-`copias/peticiones/`, que atiende la unidad `skyway-copias-peticiones` (solo
-copia, comprobación y kit; restaurar se hace siempre desde la terminal).
+`copias/peticiones/`, que atiende la unidad `skyway-copias-peticiones` (copia,
+comprobación, kit, configuración del destino y ajustes; restaurar se hace
+siempre desde la terminal).
 Detalle de las rutas en [FUNCIONALIDAD.md](FUNCIONALIDAD.md) §7.8.
 
 ## 7. Versiones y compatibilidad
@@ -406,8 +465,12 @@ Skyway y Mailway cambian; las copias se pensaron para eso:
   (`restic check`); una vez al mes, leyendo además el 5 % de los datos.
 - **Restauración de prueba mensual:** la copia programada restaura una vez al
   mes, en una carpeta temporal, la base del panel de la última copia completa
-  y comprueba que se abre (integridad de SQLite). Si falla, avisa. El panel
-  muestra la última.
+  y comprueba que se abre (integridad de SQLite). Comprueba también que van
+  en la copia, enteras, las **claves de cifrado** que ya existían cuando se
+  hizo: los `*.key` de la carpeta de datos de Skyway (`servers.key`,
+  `ai-keys.key`, `mail-secrets.key`…) y el `.secret` del panel de Mailway. Sin
+  ellas, lo cifrado en las bases (credenciales, la lista de bajas) no se
+  podría leer tras restaurar. Si algo falla, avisa. El panel muestra la última.
 - `sudo skyway copias comprobar` hace las dos cosas a demanda.
 - Con el bloqueo de objetos, lo que se retira no se borra al momento: queda
   como versión antigua hasta que la regla de ciclo de vida la borra (31 días).
@@ -458,13 +521,24 @@ Skyway y Mailway cambian; las copias se pensaron para eso:
   copias bloqueadas. En modo COMPLIANCE nadie, ni la administración, puede
   borrar antes de que caduque el bloqueo.
 
+### 9.1 Lo que todavía no cubren
+
+- **Oportunidades de captación y bajas:** hoy viven en la carpeta del proyecto
+  (`PROSPECCION_DATOS`), fuera del servidor, y ninguna copia del servidor las
+  cubre. Cuando pasen a Skyway (fase 2 del plan de plataforma, PR aparte)
+  entrarán solas, porque irán en `skyway.db`.
+- **Descifrar con cada clave en la prueba mensual:** hoy se comprueba que las
+  claves van en la copia; descifrar un dato con cada una (por ejemplo,
+  consultar una baja) llega cuando la captación esté en Skyway.
+
 ## 10. Configuración
 
 `/etc/skyway-copias/config`, una clave por línea (`CLAVE=valor`, sin
-comillas). La escribe `configurar`; se puede editar a mano.
+comillas). La escriben el panel (§1.0) o `configurar`; se puede editar a mano.
 
 | Clave | Por defecto | Qué es |
 | --- | --- | --- |
+| `DESTINO` | `s3` | `s3` o `drive` (Google Drive, §1.6; entonces `S3_PREFIJO` es la carpeta de Drive y las claves están en `rclone/rclone.conf`) |
 | `S3_PROVEEDOR` | — | `backblaze` u `otro`; lo escribe `configurar`. Con `backblaze`, `recuperar-bucket` usa la clave maestra y la regla de ciclo de vida se gestiona en Backblaze. Un endpoint `https://s3.<región>.backblazeb2.com` cuenta siempre como Backblaze |
 | `S3_ENDPOINT` | — | `https://s3.eu-central-003.backblazeb2.com` |
 | `S3_REGION` | — | `eu-central-003` |
