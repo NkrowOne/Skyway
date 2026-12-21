@@ -292,7 +292,8 @@ export interface PaymentInstructions {
   stripeUrl: string | null;
   /**
    * Se puede pedir el enlace de pago con tarjeta (`…/stripe-link`): Stripe está
-   * configurado, hay factura del anticipo con importe y no está cobrada.
+   * configurado, la factura del anticipo está emitida (no en borrador), tiene
+   * importe, no está cobrada y no hay un cobro de Stripe en curso.
    */
   cardPayment: boolean;
   paidAt: number | null;
@@ -978,7 +979,10 @@ export function paymentInstructions(q: QuoteRow): PaymentInstructions | null {
     concept: emitida?.number ?? q.number,
     invoiceNumber: emitida?.number ?? null,
     stripeUrl: viva?.stripe_url ?? null,
-    cardPayment: !!viva && viva.status !== 'paid' && !q.paid_at && viva.total_cents > 0 && !!getStripeSecretKey(),
+    // Solo con la factura ya emitida (el cliente no emite borradores) y sin un
+    // cobro de Stripe en curso sin conciliar (sería un segundo cobro).
+    cardPayment:
+      !!emitida && emitida.status === 'issued' && !emitida.stripe_pending_session && !q.paid_at && emitida.total_cents > 0 && !!getStripeSecretKey(),
     paidAt: q.paid_at ?? emitida?.paid_at ?? null,
     transferNotifiedAt: q.transfer_notified_at,
   };

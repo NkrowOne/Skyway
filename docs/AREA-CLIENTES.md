@@ -145,7 +145,8 @@ Notas del resumen (`overview`):
   antigua (máx. 100). `overdue` = emitida, con importe y vencimiento pasado.
   `stripeUrl` solo mientras está pendiente de cobro (el último enlace creado,
   que puede haber caducado). `cardPayment` dice si la web puede ofrecer «Pagar
-  con tarjeta» (emitida, con importe y Stripe configurado): el enlace se pide
+  con tarjeta» (emitida, con importe, sin un cobro de Stripe en curso y con
+  Stripe configurado): el enlace se pide
   entonces con `…/invoices/:id/stripe-link`.
 - `balance.dueCents`: emitidas sin cobrar; `overdueCents`: las vencidas.
 - `services`: estado guardado, sin consultar Docker (`stopped` si se detuvo a
@@ -408,12 +409,49 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
   `POST /api/portal/accounts/:ws/invoices/:id/stripe-link`, sobre una factura
   emitida de la cuenta (por ejemplo, la renovación anual).
 - Lógica común con la administración (`enlaceStripeFactura` en
-  `routes/billing.ts`): una sola petición a la vez por factura, reutiliza la
-  sesión si Stripe dice que sigue abierta, comprueba el total (> 0) antes de
-  emitir y emite el borrador (alta antes del cobro) antes de crear la sesión.
-  La factura del pago al aceptar se emite, por tanto, cuando el cliente pide
-  pagar con tarjeta, aunque siga en borrador. El webhook de Stripe la da por
-  cobrada y, con ella, el presupuesto.
+  `routes/billing.ts`): una sola petición a la vez por factura y el total
+  (> 0) se comprueba antes de nada. Antes de crear otra sesión se pregunta a
+  Stripe por la guardada:
+  - `open`: se reutiliza.
+  - `complete` y `payment_status: 'paid'`: el cobro ya está hecho. Se concilia
+    en ese momento con la misma función que el webhook
+    (`conciliarCobroStripe`: importe y moneda comprobados, idempotente) y se
+    responde `invoice_not_open`. Un webhook perdido o sin configurar ya no
+    permite cobrar dos veces; si el webhook llega después, no cambia nada.
+  - `complete` sin cobrar (pago diferido en curso): no se crea otra sesión
+    (`payment_processing`) y la factura queda marcada
+    (`stripe_pending_session`). Si el PaymentIntent ha fallado
+    (`requires_payment_method` o `canceled`), se crea otra.
+  - `expired` (o Stripe ya no la conoce): se crea otra.
+  - Si Stripe no responde, se devuelve el enlace guardado.
+- Las sesiones que crea el Área de clientes solo admiten tarjeta
+  (`payment_method_types[]=card`): el botón es «Pagar con tarjeta» y así no hay
+  cobros que tarden días. Las de la administración admiten los métodos que
+  tenga activos la cuenta de Stripe.
+- El cliente **nunca emite** una factura: solo se cobra con tarjeta una factura
+  ya emitida. Con la factura del pago al aceptar en borrador, la ruta responde
+  `card_payment_not_ready` y `cardPayment` es `false`; el cliente puede pagar
+  por transferencia o esperar a que la administración la emita. **Para que el
+  cobro con tarjeta sea automático** al aceptar, pon en Ajustes → Área de
+  clientes → Presupuestos «Al aceptar el cliente: Emitir factura»
+  (`onAccept: 'issue'` en los ajustes de presupuestos, ver PRESUPUESTOS.md): la
+  factura nace emitida y el botón sale solo. Si faltan datos fiscales, se queda
+  en borrador y se avisa. La administración sí puede emitir el borrador al
+  crear el enlace (`POST /api/invoices/:id/stripe-link`).
+- Marca de cobro en curso (`stripe_pending_session` de la factura): se pone
+  cuando, al pedir el enlace, Stripe da la sesión por cerrada sin cobrar, o
+  cuando llega el webhook `checkout.session.completed` con `payment_status`
+  distinto de `paid`, y también si un cobro no cuadra con la factura (importe
+  o moneda; queda para la administración, con su aviso). Se quita cuando el
+  cobro se concilia (`checkout.session.completed` o
+  `checkout.session.async_payment_succeeded` con `paid`) o falla
+  (`checkout.session.async_payment_failed`). Mientras está puesta,
+  `cardPayment` es `false`: las lecturas no consultan a Stripe.
+- El webhook de Stripe da la factura por cobrada y, con ella, el presupuesto.
+- La sesión que crea la administración (`POST /api/invoices/:id/stripe-link`)
+  también vuelve a `/clientes/facturas` de la URL pública del Área de clientes
+  cuando está configurada, porque la reutiliza el cliente; solo sin URL
+  configurada vuelve al panel.
 - Vuelta: `vuelta` es la página de la web a la que vuelve la persona. Solo se
   admite el origen de la URL pública del Área de clientes (Ajustes → Área de
   clientes), en https (http solo en `localhost`), sin usuario ni contraseña:
@@ -422,12 +460,19 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
   o `/clientes/facturas`. Una sesión que se reutiliza conserva la vuelta con la
   que se creó.
 - `payment.cardPayment` del presupuesto y `cardPayment` de cada factura dicen si
-  conviene enseñar el botón.
+  conviene enseñar el botón: factura emitida, con importe, sin cobrar, sin un
+  cobro de Stripe en curso y con Stripe configurado.
+- Riesgo aceptado: la vuelta por defecto del presupuesto lleva el token público
+  (`/presupuesto/<token>`) en la `success_url` y la `cancel_url`, que quedan
+  guardadas en Stripe. Se acepta porque el token ya está en el correo y en el
+  historial del navegador del cliente, Stripe es el encargado del cobro y, cuando
+  se paga, el presupuesto ya está aceptado (el token ya no permite cambiarlo).
 - Límite: 10 peticiones por minuto por presupuesto o factura (`429
   rate_limited`).
 - Auditoría: `portal_invoice_stripe_link` (sesión creada) y
-  `portal_invoice_stripe_link_expired` (la anterior había caducado), con la
-  factura como objetivo.
+  `portal_invoice_stripe_link_expired` (la anterior había caducado o su cobro
+  diferido falló), con la factura como objetivo. La conciliación al pedir el
+  enlace deja `invoice_paid_stripe`, como el webhook.
 
 | Código | Estado | Cuándo |
 |---|---|---|
@@ -436,7 +481,8 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
 | `nothing_to_pay` | 409 | Presupuesto sin aceptar, ya cobrado o sin pago al aceptar; o factura con total ≤ 0 |
 | `invoice_not_open` | 409 | Factura cobrada o anulada (también si cambió mientras se creaba la sesión) |
 | `payment_link_in_progress` | 409 | Ya se está creando el enlace de esa factura |
-| `invoice_incomplete` | 409 | No se ha podido emitir el borrador (faltan datos fiscales); el motivo va al registro |
+| `card_payment_not_ready` | 409 | La factura del pago al aceptar sigue en borrador: la emite la administración (queda la transferencia) |
+| `payment_processing` | 409 | Stripe tiene un cobro de esa factura en curso (o cobrado sin conciliar): no se crea otro enlace |
 | `payment_unavailable` | 502 | Stripe no ha respondido o ha rechazado la sesión |
 | `invoice_not_found` · `quote_not_found` | 404 | No existe o no es de la cuenta |
 

@@ -35,17 +35,18 @@ import {
   workspaceUsageRange,
 } from '../db';
 import { getBillingProfile, getStripeSecretKey } from '../company';
+import { portalPublicUrl } from '../brandmail';
 import { deliverMail, mailReady } from '../correo';
 import { aiCostPlusLines } from '../aiusage';
 import { DEFAULT_COUNTRY, countryName } from '../countries';
-import { fireWorkspaceAlert } from '../alerts';
+import { fireAlert, fireWorkspaceAlert } from '../alerts';
 import { InvoicePdfData, renderInvoicePdf } from '../invoicepdf';
 import { MailError } from '../mailer';
 import { getBillingAutomation } from '../billingsettings';
 import { priceTiers } from '../pricing';
 import { reactivateWorkspaceIfCurrent } from '../billingauto';
 import { facturaCobrada } from '../pagos';
-import { StripeError, createStripeCheckout, retrieveStripeCheckout, stripeAmount } from '../stripe';
+import { StripeCheckoutSession, StripeError, createStripeCheckout, retrieveStripeCheckout, stripeAmount } from '../stripe';
 import { BillingProfile, InvoiceLine, InvoiceRow, InvoiceStatus, IssuerSnapshot, PlanRow, TaxBreakdownEntry, VatRegime, WorkspaceRow } from '../types';
 import { safeParse } from '../util';
 
@@ -895,7 +896,7 @@ export type StripePaymentOutcome =
 
 /**
  * Concilia un cobro de Stripe con su factura y la marca como pagada.
- * La usa el webhook (verificado) de `routes/webhooks.ts`. Idempotente.
+ * La usa `conciliarCobroStripe` (webhook y petición del enlace). Idempotente.
  *
  * La factura se busca PRIMERO por el identificador propio que viaja en la sesión
  * (`metadata.invoiceId` / `client_reference_id`, puestos en `stripe.ts`) y solo
@@ -906,8 +907,7 @@ export type StripePaymentOutcome =
  * (el dinero está en Stripe y hay que devolverlo a mano).
  */
 export function markInvoicePaidByStripeSession(session: StripeSessionRef): StripePaymentOutcome {
-  const byRef = session.metadata?.invoiceId ?? session.client_reference_id ?? null;
-  const inv = (byRef ? getInvoice(byRef) : undefined) ?? getInvoiceByStripeSession(session.id);
+  const inv = facturaDeSesionStripe(session);
   if (!inv) return { result: 'sin_factura' };
   if (inv.status === 'paid') {
     // Cortar por estado a secas escondía un cobro REAL: si la factura ya se saldó
@@ -936,6 +936,120 @@ export function markInvoicePaidByStripeSession(session: StripeSessionRef): Strip
   const paid = performEmission(inv, 'paid', { payment_method: 'stripe', stripe_session_id: session.id });
   reactivateWorkspaceIfCurrent(inv.workspace_id); // levanta el corte por impago si ya no debe nada
   return { result: 'pagada', invoice: paid };
+}
+
+/**
+ * Concilia un cobro de Stripe que Stripe da por pagado y deja constancia de lo
+ * que no se puede imputar: registro y aviso. Es la conciliación ÚNICA: la usan
+ * el webhook (firma verificada) y `enlaceStripeFactura` cuando, al pedir el
+ * enlace, Stripe responde (con nuestra clave) que la sesión guardada ya está
+ * cobrada; así un webhook perdido o sin configurar no permite cobrar dos veces.
+ * Idempotente: el mismo cobro por las dos vías se marca una sola vez.
+ */
+export function conciliarCobroStripe(session: StripeSessionRef): StripePaymentOutcome {
+  const sessionId = session.id;
+  const outcome = markInvoicePaidByStripeSession(session);
+  // Un cobro que no se puede imputar a una factura NUNCA debe pasar en
+  // silencio: el dinero ya está en Stripe y alguien tiene que actuar.
+  switch (outcome.result) {
+    case 'pagada':
+      auditSystem('invoice_paid_stripe', `${outcome.invoice.number ?? outcome.invoice.id} · ${sessionId}`);
+      break;
+    case 'ya_pagada':
+      break; // reenvío del mismo evento: idempotente
+    case 'anulada':
+      auditSystem('invoice_paid_anulada', `${outcome.invoice.number ?? outcome.invoice.id} · ${sessionId}`);
+      fireWorkspaceAlert({
+        severity: 'critical',
+        workspaceId: outcome.invoice.workspace_id,
+        type: 'stripe_pago_factura_anulada',
+        title: 'Cobro sobre una factura anulada',
+        message: `Stripe ha cobrado la sesión ${sessionId} de la factura ${outcome.invoice.number ?? outcome.invoice.id}, que está ANULADA.`,
+        explanation:
+          'Una factura anulada es un estado terminal y no se marca como pagada. Revisa el cobro en Stripe: normalmente procede devolverlo, o imputarlo a la factura que sustituyó a la anulada.',
+        dedupeKey: `stripe:anulada:${sessionId}`,
+      });
+      break;
+    case 'importe_no_cuadra':
+      auditSystem('invoice_paid_descuadre', `${outcome.invoice.number ?? outcome.invoice.id} · ${outcome.detail}`);
+      fireWorkspaceAlert({
+        severity: 'critical',
+        workspaceId: outcome.invoice.workspace_id,
+        type: 'stripe_importe_descuadrado',
+        title: 'Cobro de Stripe con importe distinto al facturado',
+        message: `Sesión ${sessionId}: ${outcome.detail}.`,
+        explanation: 'La factura no se ha marcado como pagada. Comprueba el cobro en Stripe antes de marcarla como cobrada manualmente.',
+        dedupeKey: `stripe:descuadre:${sessionId}`,
+      });
+      break;
+    case 'cobro_duplicado':
+      // La factura ya estaba saldada por otra vía o con otra sesión: este
+      // cobro es dinero de más que hay que devolver, no un reenvío.
+      auditSystem('invoice_paid_duplicado', `${outcome.invoice.number ?? outcome.invoice.id} · ${sessionId} · ${outcome.detail}`);
+      fireWorkspaceAlert({
+        severity: 'critical',
+        workspaceId: outcome.invoice.workspace_id,
+        type: 'stripe_cobro_duplicado',
+        title: 'Posible cobro duplicado en Stripe',
+        message: `Sesión ${sessionId} sobre la factura ${outcome.invoice.number ?? outcome.invoice.id}, que ${outcome.detail}.`,
+        explanation: 'La factura no se ha vuelto a marcar como pagada. Comprueba en Stripe si procede devolver este cobro.',
+        dedupeKey: `stripe:duplicado:${sessionId}`,
+      });
+      break;
+    case 'sin_factura':
+      auditSystem('invoice_paid_huerfano', sessionId);
+      fireAlert({
+        severity: 'critical',
+        type: 'stripe_pago_huerfano',
+        title: 'Cobro de Stripe sin factura asociada',
+        message: `La sesión ${sessionId} se ha cobrado pero no corresponde a ninguna factura de Skyway.`,
+        explanation: 'Puede tratarse de un enlace de una factura eliminada o de un cobro ajeno a Skyway. Revísalo en el panel de Stripe.',
+        dedupeKey: `stripe:huerfano:${sessionId}`,
+      });
+      break;
+  }
+  if (outcome.result === 'importe_no_cuadra') {
+    // Hay dinero cobrado que no se ha imputado: no se ofrece otro pago con
+    // tarjeta hasta que la administración lo resuelva.
+    marcarCobroEnCurso(outcome.invoice.id, sessionId);
+  } else if (outcome.result !== 'sin_factura') {
+    limpiarCobroEnCurso(outcome.invoice.id);
+  }
+  return outcome;
+}
+
+/** Factura a la que pertenece una sesión de Stripe: por su id propio y, si no, por la sesión guardada. */
+function facturaDeSesionStripe(session: Pick<StripeSessionRef, 'id' | 'client_reference_id' | 'metadata'>): InvoiceRow | undefined {
+  const byRef = session.metadata?.invoiceId ?? session.client_reference_id ?? null;
+  return (byRef ? getInvoice(byRef) : undefined) ?? getInvoiceByStripeSession(session.id);
+}
+
+/** Apunta que la sesión está cobrándose (o cobrada sin conciliar): el Área de clientes deja de ofrecer la tarjeta. */
+function marcarCobroEnCurso(invoiceId: string, sessionId: string): void {
+  updateInvoice(invoiceId, { stripe_pending_session: sessionId });
+}
+
+/** Quita la marca de cobro en curso; con `sessionId`, solo si es la de esa sesión. */
+function limpiarCobroEnCurso(invoiceId: string, sessionId?: string): void {
+  const inv = getInvoice(invoiceId);
+  if (!inv?.stripe_pending_session) return;
+  if (sessionId && inv.stripe_pending_session !== sessionId) return;
+  updateInvoice(invoiceId, { stripe_pending_session: null });
+}
+
+/**
+ * Webhook `checkout.session.completed` sin cobro todavía (método diferido): la
+ * factura emitida queda con el cobro en curso hasta que llegue el resultado.
+ */
+export function cobroStripeEnCurso(session: Pick<StripeSessionRef, 'id' | 'client_reference_id' | 'metadata'>): void {
+  const inv = facturaDeSesionStripe(session);
+  if (inv && inv.status === 'issued') marcarCobroEnCurso(inv.id, session.id);
+}
+
+/** Webhook `checkout.session.async_payment_failed`: el cobro diferido no se ha hecho y se puede volver a pagar. */
+export function cobroStripeFallido(session: Pick<StripeSessionRef, 'id' | 'client_reference_id' | 'metadata'>): void {
+  const inv = facturaDeSesionStripe(session);
+  if (inv) limpiarCobroEnCurso(inv.id, session.id);
 }
 
 /**
@@ -1205,7 +1319,17 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
 const stripeLinkEnCurso = new Set<string>();
 
 /** Por qué no se ha podido dar un enlace de pago (cada llamante lo traduce a su respuesta). */
-export type MotivoEnlaceStripe = 'pagada' | 'anulada' | 'sin_importe' | 'sin_stripe' | 'en_curso' | 'emision' | 'cambio_estado' | 'stripe';
+export type MotivoEnlaceStripe =
+  | 'pagada'
+  | 'anulada'
+  | 'sin_importe'
+  | 'sin_stripe'
+  | 'en_curso'
+  | 'borrador'
+  | 'cobro_en_curso'
+  | 'emision'
+  | 'cambio_estado'
+  | 'stripe';
 
 export type ResultadoEnlaceStripe =
   | { ok: true; url: string; invoice: InvoiceRow; reused: boolean }
@@ -1218,6 +1342,8 @@ const ESTADO_ADMIN_ENLACE: Record<MotivoEnlaceStripe, number> = {
   sin_importe: 400,
   sin_stripe: 400,
   en_curso: 409,
+  borrador: 409,
+  cobro_en_curso: 409,
   emision: 409,
   cambio_estado: 409,
   stripe: 502,
@@ -1228,15 +1354,75 @@ export function stripeDisponible(): boolean {
   return !!getStripeSecretKey();
 }
 
+function esLocal(host: string): boolean {
+  return host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
+}
+
+/**
+ * URL de éxito y de cancelación de Stripe a partir de la `vuelta` que manda la
+ * web. Solo se admite el origen de la URL pública del Área de clientes
+ * (Ajustes): cualquier otro sería una redirección abierta firmada por el
+ * cobro. Exige https salvo en local. Sin `vuelta`, la página por defecto.
+ * Devuelve null si la vuelta no es válida o no hay ninguna posible (también si
+ * la URL pública guardada no se puede leer).
+ */
+export function urlsDeVuelta(vuelta: string | undefined, porDefecto: string | null): { successUrl: string; cancelUrl: string } | null {
+  const base = portalPublicUrl();
+  if (!base) return null;
+  let permitido: URL;
+  let destino: URL;
+  try {
+    permitido = new URL(base);
+    destino = new URL(vuelta || porDefecto || base);
+  } catch {
+    return null;
+  }
+  if (destino.origin !== permitido.origin || destino.username || destino.password) return null;
+  if (destino.protocol !== 'https:' && !(destino.protocol === 'http:' && esLocal(destino.hostname))) return null;
+  destino.hash = '';
+  const exito = new URL(destino.href);
+  exito.searchParams.set('pago', 'ok');
+  const cancelar = new URL(destino.href);
+  cancelar.searchParams.set('pago', 'cancelado');
+  return { successUrl: exito.href, cancelUrl: cancelar.href };
+}
+
+/** Página de facturas del Área de clientes: la vuelta por defecto del pago de una factura. */
+export function vueltaFacturasAreaClientes(): string | null {
+  const base = portalPublicUrl();
+  return base ? `${base}/clientes/facturas` : null;
+}
+
+/** ¿El PaymentIntent de una sesión cerrada sin cobrar ha fallado (se puede volver a pagar)? */
+function cobroDiferidoFallido(sesion: StripeCheckoutSession): boolean {
+  return sesion.paymentIntentStatus === 'requires_payment_method' || sesion.paymentIntentStatus === 'canceled';
+}
+
+const ERROR_COBRO_EN_CURSO = 'Stripe tiene un pago de esta factura en curso o pendiente de conciliar: no se crea otro enlace hasta que se resuelva. Revísalo en Stripe.';
+
 /**
  * Enlace de pago con Stripe de una factura: lo usan la administración y el
- * Área de clientes. Reutiliza la sesión de Checkout si sigue abierta y, si no,
- * emite la factura (si era borrador) y crea otra. Las URL de vuelta solo se
- * usan al crear una sesión: una abierta conserva las suyas.
+ * Área de clientes. Reutiliza la sesión de Checkout si sigue abierta; si Stripe
+ * la da por cerrada y cobrada, concilia el cobro en ese momento (la misma
+ * conciliación que el webhook) en vez de crear otra; si está cerrada con un
+ * cobro en curso, no crea otra. Solo con la anterior caducada (o fallida) se
+ * crea una nueva. Las URL de vuelta solo se usan al crear una sesión: una
+ * abierta conserva las suyas.
+ *
+ * `emitirBorrador`: solo la administración emite el borrador al pedir el
+ * enlace. El cliente nunca: emitir un borrador es una decisión del operador
+ * (`onAccept = 'draft'` pide revisarlo antes).
+ * `soloTarjeta`: la sesión nueva solo admite tarjeta (la del Área de clientes).
  */
 export async function enlaceStripeFactura(
   inv: InvoiceRow,
-  opts: { successUrl: string; cancelUrl: string; alRegistrar: (accion: 'caducado' | 'creado', detail: string) => void },
+  opts: {
+    successUrl: string;
+    cancelUrl: string;
+    emitirBorrador: boolean;
+    soloTarjeta: boolean;
+    alRegistrar: (accion: 'caducado' | 'creado', detail: string) => void;
+  },
 ): Promise<ResultadoEnlaceStripe> {
   const id = inv.id;
   if (inv.status === 'paid') return { ok: false, motivo: 'pagada', error: 'La factura ya está pagada.' };
@@ -1246,6 +1432,9 @@ export async function enlaceStripeFactura(
   // secundario de un enlace que nunca llegó a crearse.
   if (inv.total_cents <= 0) {
     return { ok: false, motivo: 'sin_importe', error: 'La factura no tiene importe a cobrar: un enlace de pago exige un total positivo.' };
+  }
+  if (inv.status === 'draft' && !opts.emitirBorrador) {
+    return { ok: false, motivo: 'borrador', error: 'La factura está en borrador: hay que emitirla antes de cobrarla con tarjeta.' };
   }
   const secret = getStripeSecretKey();
   if (!secret) return { ok: false, motivo: 'sin_stripe', error: 'Configura primero la clave de Stripe en Contabilidad.' };
@@ -1261,21 +1450,57 @@ export async function enlaceStripeFactura(
     // quedaba sin factura a la que imputarse. (El webhook concilia además por el
     // id de factura, así que un enlace viejo tampoco se pierde.) Pero una sesión
     // de Checkout CADUCA (24 h por defecto): reutilizar a ciegas devolvía para
-    // siempre un enlace muerto, así que se pregunta a Stripe si sigue abierta y,
-    // si no, se crea otra. Si Stripe no responde se devuelve el enlace guardado.
+    // siempre un enlace muerto, así que se pregunta a Stripe por ella. Si Stripe
+    // no responde se devuelve el enlace guardado.
     if (inv.stripe_url && inv.stripe_session_id) {
-      let abierta = true;
+      let sesion: StripeCheckoutSession | null = null;
       try {
-        abierta = (await retrieveStripeCheckout(secret, inv.stripe_session_id)).status === 'open';
+        sesion = await retrieveStripeCheckout(secret, inv.stripe_session_id);
       } catch (err) {
         if (!(err instanceof StripeError)) throw err;
       }
-      if (abierta) return { ok: true, url: inv.stripe_url, invoice: inv, reused: true };
-      opts.alRegistrar('caducado', inv.stripe_session_id);
+      if (!sesion || sesion.status === 'open') return { ok: true, url: inv.stripe_url, invoice: inv, reused: true };
+
+      if (sesion.status === 'complete') {
+        // Cerrada no es caducada: crear otra permitía cobrar dos veces. La
+        // respuesta de Stripe a nuestra clave es de fiar; nada del cliente lo es.
+        if (sesion.paymentStatus === 'paid') {
+          const outcome = conciliarCobroStripe({
+            id: sesion.id,
+            client_reference_id: sesion.clientReferenceId,
+            metadata: sesion.metadata,
+            amount_total: sesion.amountTotal,
+            currency: sesion.currency,
+          });
+          switch (outcome.result) {
+            case 'pagada':
+            case 'ya_pagada':
+            case 'cobro_duplicado':
+              return { ok: false, motivo: 'pagada', error: 'La factura ya está pagada.' };
+            case 'anulada':
+              return { ok: false, motivo: 'anulada', error: 'La factura está anulada.' };
+            case 'importe_no_cuadra':
+            case 'sin_factura':
+              return { ok: false, motivo: 'cobro_en_curso', error: ERROR_COBRO_EN_CURSO };
+          }
+        }
+        if (!cobroDiferidoFallido(sesion)) {
+          // Pago diferido en curso (o sin datos para saberlo): se espera.
+          marcarCobroEnCurso(id, sesion.id);
+          return { ok: false, motivo: 'cobro_en_curso', error: ERROR_COBRO_EN_CURSO };
+        }
+        // El cobro diferido ha fallado: se puede volver a pagar con otra sesión.
+        limpiarCobroEnCurso(id, sesion.id);
+        opts.alRegistrar('caducado', `${inv.stripe_session_id} · cobro rechazado`);
+      } else {
+        limpiarCobroEnCurso(id, sesion.id);
+        opts.alRegistrar('caducado', inv.stripe_session_id);
+      }
     }
 
     // Emitir la factura antes de cobrar (alta antes del pago): asigna número/serie
-    // y la congela. Si ya estaba emitida, no reasigna nada.
+    // y la congela. Si ya estaba emitida, no reasigna nada. Solo la administración
+    // llega aquí con un borrador (`emitirBorrador`).
     let issued: InvoiceRow;
     try {
       issued = inv.status === 'draft' ? performEmission(inv, 'issued', {}, { requireFiscalData: true }) : inv;
@@ -1294,6 +1519,7 @@ export async function enlaceStripeFactura(
         successUrl: opts.successUrl,
         cancelUrl: opts.cancelUrl,
         customerEmail: ws?.billing_email ?? null,
+        soloTarjeta: opts.soloTarjeta,
       });
       // Si el webhook la ha cobrado mientras se creaba la sesión, no se pisa el
       // cobro real con un enlace que ya no sirve.
@@ -1695,10 +1921,17 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
     const { id } = req.params as { id: string };
     const inv = getInvoice(id);
     if (!inv) return reply.code(404).send({ error: 'Factura no encontrada' });
+    // El enlace lo abre el cliente: si el Área de clientes tiene URL pública,
+    // vuelve a sus facturas (como el que pide el portal), nunca al panel, que
+    // le enseñaría el host de administración y el id interno de la cuenta.
+    // La cabecera `Host` solo se usa cuando no hay URL configurada.
+    const vueltaCliente = urlsDeVuelta(undefined, vueltaFacturasAreaClientes());
     const origin = `${req.protocol}://${req.headers.host}`;
     const r = await enlaceStripeFactura(inv, {
-      successUrl: `${origin}/workspaces/${inv.workspace_id}?paid=1`,
-      cancelUrl: `${origin}/workspaces/${inv.workspace_id}`,
+      successUrl: vueltaCliente?.successUrl ?? `${origin}/workspaces/${inv.workspace_id}?paid=1`,
+      cancelUrl: vueltaCliente?.cancelUrl ?? `${origin}/workspaces/${inv.workspace_id}`,
+      emitirBorrador: true,
+      soloTarjeta: false,
       alRegistrar: (accion, detail) =>
         audit(req, accion === 'caducado' ? 'invoice_stripe_link_expired' : 'invoice_stripe_link', { type: 'invoice', id, detail }),
     });

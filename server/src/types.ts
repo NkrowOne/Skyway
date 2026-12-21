@@ -843,6 +843,11 @@ export interface InvoiceRow {
   payment_method: PaymentMethod | null;
   stripe_session_id: string | null;
   stripe_url: string | null;
+  /**
+   * Sesión de Checkout cerrada cuyo cobro aún no se ha conciliado (pago diferido
+   * en curso o importe que no cuadra). Con valor no se ofrece pagar con tarjeta.
+   */
+  stripe_pending_session?: string | null;
   issued_at: number | null;
   paid_at: number | null;
   /** 1 una vez emitida: la factura es inmutable (solo se corrige con rectificativa). */

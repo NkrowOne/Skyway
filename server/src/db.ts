@@ -1152,6 +1152,8 @@ export function initDb(): void {
   // Vigilancia de los dominios de los servicios (bloque propio al final).
   ensureVigilanciaDominiosSchema();
   marcarOrigenGitExistente();
+  // Cobro con tarjeta en curso sin conciliar (bloque propio al final).
+  ensureCobroEnCursoSchema();
 }
 
 /**
@@ -4312,7 +4314,7 @@ const INVOICE_COLUMNS = new Set([
   'period_end', 'operation_date', 'status', 'currency', 'subtotal_cents', 'tax_cents', 'tax_rate',
   'tax_breakdown', 'vat_regime', 'legal_mentions', 'irpf_rate', 'irpf_cents', 'total_cents', 'lines',
   'plan_name', 'issuer_snapshot', 'client_name', 'client_tax_id', 'client_address', 'client_country', 'payment_method',
-  'stripe_session_id', 'stripe_url', 'issued_at', 'due_at', 'paid_at', 'locked', 'notes',
+  'stripe_session_id', 'stripe_url', 'stripe_pending_session', 'issued_at', 'due_at', 'paid_at', 'locked', 'notes',
 ]);
 
 export function updateInvoice(invoiceId: string, fields: Record<string, unknown>): void {
@@ -5839,4 +5841,17 @@ function ensureVigilanciaDominiosSchema(): void {
     );
     CREATE INDEX IF NOT EXISTS idx_domain_watch_checked ON domain_watch(checked_at);
   `);
+}
+
+/**
+ * Cobro de Stripe en curso sin conciliar (`enlaceStripeFactura` y el webhook).
+ *
+ * - `workspace_invoices.stripe_pending_session`: sesión de Checkout que Stripe
+ *   ha cerrado («complete») pero cuyo cobro aún no consta en la factura (pago
+ *   diferido en curso o cobro que no cuadra). Mientras tenga valor, el Área de
+ *   clientes no ofrece pagar con tarjeta: las lecturas no consultan a Stripe y
+ *   un segundo enlace sería un segundo cobro.
+ */
+function ensureCobroEnCursoSchema(): void {
+  ensureColumn('workspace_invoices', 'stripe_pending_session', 'TEXT');
 }

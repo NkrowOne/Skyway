@@ -6,16 +6,16 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app';
-import { hashApiToken } from '../src/auth';
+import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { savePortalSettings } from '../src/brandmail';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
-import { closeDb, createInvoice, createUser, createWorkspaceRow, getInvoice, getUserByEmail, initDb, insertPortalKey, listAudit, setSetting, updateInvoice } from '../src/db';
+import { closeDb, createInvoice, createUser, createWorkspaceRow, getInvoice, getUserByEmail, initDb, insertApiToken, insertPortalKey, listAudit, setSetting, updateInvoice } from '../src/db';
 import { generatePortalKey } from '../src/portalauth';
-import { QuoteRow, acceptQuote, createQuote, getQuote, quotePublicUrl, sendQuote } from '../src/quotes';
-import { markInvoicePaidByStripeSession } from '../src/routes/billing';
+import { QuoteRow, acceptQuote, createQuote, getQuote, quotePublicUrl, saveQuoteSettings, sendQuote } from '../src/quotes';
+import { issueInvoice, markInvoicePaidByStripeSession } from '../src/routes/billing';
 import { urlsDeVuelta } from '../src/routes/portal';
 import type { UserRow, WorkspaceRow } from '../src/types';
-import { hashPassword } from '../src/util';
+import { hashPassword, hmacSha256, randomToken } from '../src/util';
 
 // El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
 type Json = any;
@@ -24,11 +24,27 @@ let app: FastifyInstance;
 let portalKey = '';
 let wsB: WorkspaceRow;
 let ownerB: UserRow;
+let admin: Record<string, string> = {};
+
+/** Una sesión de Checkout del doble, como la devuelve Stripe al consultarla. */
+interface SesionFalsa {
+  status: 'open' | 'complete' | 'expired';
+  payment_status: 'paid' | 'unpaid';
+  /** Estado del PaymentIntent expandido (null: sin PaymentIntent). */
+  pi: string | null;
+  invoiceId: string;
+  amount: number;
+}
 
 /** Sesiones de Checkout del doble: id → estado. */
-const sesiones = new Map<string, 'open' | 'complete' | 'expired'>();
+const sesiones = new Map<string, SesionFalsa>();
 /** Parámetros de cada sesión creada, en orden. */
 const creadas: URLSearchParams[] = [];
+
+/** Cambia el estado de una sesión del doble (Stripe la ha cerrado, cobrado o caducado). */
+function stripeDice(id: string, cambio: Partial<SesionFalsa>): void {
+  sesiones.set(id, { ...sesiones.get(id)!, ...cambio });
+}
 
 async function fakeFetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
@@ -37,16 +53,49 @@ async function fakeFetch(input: string | URL | Request, init?: RequestInit): Pro
     const params = new URLSearchParams(String(init.body));
     creadas.push(params);
     const id = `cs_test_${creadas.length}`;
-    sesiones.set(id, 'open');
+    sesiones.set(id, {
+      status: 'open',
+      payment_status: 'unpaid',
+      pi: null,
+      invoiceId: params.get('metadata[invoiceId]')!,
+      amount: Number(params.get('line_items[0][price_data][unit_amount]')),
+    });
     return json(200, { id, url: `https://checkout.stripe.com/c/pay/${id}` });
   }
-  const m = /^https:\/\/api\.stripe\.com\/v1\/checkout\/sessions\/([A-Za-z0-9_]+)$/.exec(url);
+  const m = /^https:\/\/api\.stripe\.com\/v1\/checkout\/sessions\/([A-Za-z0-9_]+)(\?expand%5B%5D=payment_intent)?$/.exec(url);
   if (m) {
-    const estado = sesiones.get(m[1]);
-    return estado ? json(200, { id: m[1], status: estado, url: `https://checkout.stripe.com/c/pay/${m[1]}` }) : json(404, { error: { message: 'No such session' } });
+    const s = sesiones.get(m[1]);
+    if (!s) return json(404, { error: { message: 'No such session' } });
+    return json(200, {
+      id: m[1],
+      status: s.status,
+      payment_status: s.payment_status,
+      url: s.status === 'open' ? `https://checkout.stripe.com/c/pay/${m[1]}` : null,
+      amount_total: s.amount,
+      currency: 'eur',
+      client_reference_id: s.invoiceId,
+      metadata: { invoiceId: s.invoiceId },
+      // Solo se expande si se pide: sin `expand`, Stripe da el id.
+      payment_intent: m[2] && s.pi ? { id: `pi_${m[1]}`, status: s.pi } : s.pi ? `pi_${m[1]}` : null,
+    });
   }
   return json(404, { error: { message: `sin doble para ${url}` } });
 }
+
+/** Evento de webhook de Stripe firmado con el secreto del endpoint. */
+async function webhook(type: string, object: Record<string, unknown>) {
+  const raw = JSON.stringify({ id: `evt_${Math.random().toString(36).slice(2)}`, type, data: { object } });
+  const t = Math.floor(Date.now() / 1000);
+  const r = await app.inject({
+    method: 'POST',
+    url: '/api/webhooks/stripe',
+    headers: { 'content-type': 'application/json', 'stripe-signature': `t=${t},v1=${hmacSha256(WHSEC, `${t}.${raw}`)}` },
+    payload: raw,
+  });
+  return r.statusCode;
+}
+
+const WHSEC = 'whsec_prueba';
 
 async function call(url: string, headers: Record<string, string>, body?: unknown) {
   const r = await app.inject({
@@ -96,11 +145,15 @@ async function presupuestoAceptado(email: string): Promise<QuoteRow> {
 
 beforeAll(async () => {
   initDb();
-  createUser('admin@test.local', hashPassword('secreto123'), 'admin');
+  const adminUser = createUser('admin@test.local', hashPassword('secreto123'), 'admin');
+  const secreto = `${API_TOKEN_PREFIX}${randomToken(24)}`;
+  insertApiToken({ user_id: adminUser.id, name: 'pruebas', token_hash: hashApiToken(secreto), prefix: secreto.slice(0, 12), expires_at: null });
+  admin = { authorization: `Bearer ${secreto}` };
   wsB = createWorkspaceRow('Otra cuenta');
   ownerB = createUser('dueno@b.test', hashPassword('secreto123'), 'owner', wsB.id);
   setBillingProfile({ ...DEFAULT_PROFILE, companyName: 'Nubimio SL', taxId: 'B00000000', email: 'hola@nubimio.test', iban: 'ES0000000000000000000000' });
   savePortalSettings({ publicUrl: 'https://www.nubimio.test', brandName: 'Nubimio' });
+  setSetting('stripeWebhookSecret', WHSEC);
   portalKey = generatePortalKey();
   insertPortalKey({ name: 'Nubimio', key_hash: hashApiToken(portalKey), prefix: portalKey.slice(0, 12), created_by: null });
   vi.stubGlobal('fetch', vi.fn(fakeFetch));
@@ -158,7 +211,22 @@ describe('presupuesto aceptado por enlace público', () => {
     expect(creadas).toHaveLength(0);
   });
 
-  it('crea el enlace: emite la factura del anticipo y vuelve a la web', async () => {
+  it('con la factura del anticipo en borrador: 409 card_payment_not_ready, cardPayment false y no se emite', async () => {
+    // Antes el clic del cliente emitía el borrador (y se saltaba la revisión que
+    // pide `onAccept = 'draft'`): ahora solo la administración lo emite.
+    const vista = await get(`/api/portal/quotes/by-token/${token}`, portal());
+    expect(vista.json.quote.payment.cardPayment).toBe(false);
+    const r = await call(ruta(), portal());
+    expect(r.status).toBe(409);
+    expect(r.json.code).toBe('card_payment_not_ready');
+    const inv = getInvoice(q.deposit_invoice_id!)!;
+    expect(inv.status).toBe('draft');
+    expect(inv.number).toBeNull();
+    expect(creadas).toHaveLength(0);
+  });
+
+  it('emitida por la administración: crea el enlace solo con tarjeta y vuelve a la web', async () => {
+    expect(issueInvoice(q.deposit_invoice_id!)!.status).toBe('issued');
     const vista = await get(`/api/portal/quotes/by-token/${token}`, portal());
     expect(vista.json.quote.payment.cardPayment).toBe(true);
     const vuelta = `https://www.nubimio.test/presupuesto/${token}`;
@@ -173,6 +241,7 @@ describe('presupuesto aceptado por enlace público', () => {
     expect(params.get('success_url')).toBe(`${vuelta}?pago=ok`);
     expect(params.get('cancel_url')).toBe(`${vuelta}?pago=cancelado`);
     expect(params.get('metadata[invoiceId]')).toBe(inv.id);
+    expect(params.get('payment_method_types[0]')).toBe('card');
     expect(Number(params.get('line_items[0][price_data][unit_amount]'))).toBe(inv.total_cents);
     const auditoria = listAudit({ action: 'portal_invoice_stripe_link' });
     expect(auditoria.some((a) => a.target_id === inv.id)).toBe(true);
@@ -182,10 +251,11 @@ describe('presupuesto aceptado por enlace público', () => {
     let r = await call(ruta(), portal());
     expect(r.json.url).toBe('https://checkout.stripe.com/c/pay/cs_test_1');
     expect(creadas).toHaveLength(1);
-    sesiones.set('cs_test_1', 'expired');
+    stripeDice('cs_test_1', { status: 'expired' });
     r = await call(ruta(), portal());
     expect(r.status).toBe(200);
     expect(r.json.url).toBe('https://checkout.stripe.com/c/pay/cs_test_2');
+    expect(creadas[1].get('payment_method_types[0]')).toBe('card');
     expect(listAudit({ action: 'portal_invoice_stripe_link_expired' })).toHaveLength(1);
     // Sin vuelta, la página del presupuesto en la web.
     expect(creadas[1].get('success_url')).toBe(`https://www.nubimio.test/presupuesto/${token}?pago=ok`);
@@ -256,6 +326,152 @@ describe('facturas de la cuenta', () => {
     });
     expect(r.status).toBe(400);
     expect(r.json.code).toBe('validation');
+  });
+});
+
+describe('sesión cerrada en Stripe («complete»): nunca se trata como caducada', () => {
+  /** Presupuesto aceptado con la factura del anticipo emitida y un enlace ya creado. */
+  async function conEnlace(email: string) {
+    const q = await presupuestoAceptado(email);
+    issueInvoice(q.deposit_invoice_id!);
+    const token = tokenDe(q);
+    const ruta = `/api/portal/quotes/by-token/${token}/stripe-link`;
+    const r = await call(ruta, portal());
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    const inv = getInvoice(q.deposit_invoice_id!)!;
+    return { q, token, ruta, invId: inv.id, sesion: inv.stripe_session_id! };
+  }
+  const vista = async (token: string) => (await get(`/api/portal/quotes/by-token/${token}`, portal())).json.quote.payment;
+
+  it('cobrada y sin webhook: se concilia al pedir el enlace, no se crea otra y el webhook posterior no la cobra dos veces', async () => {
+    const { token, ruta, invId, sesion } = await conEnlace('cobrada@nuevo.test');
+    const antes = creadas.length;
+    const pagadasAntes = listAudit({ action: 'invoice_paid_stripe' }).length;
+    stripeDice(sesion, { status: 'complete', payment_status: 'paid', pi: 'succeeded' });
+    const r = await call(ruta, portal());
+    expect(r.status).toBe(409);
+    expect(r.json.code).toBe('invoice_not_open');
+    expect(creadas).toHaveLength(antes);
+    const inv = getInvoice(invId)!;
+    expect(inv.status).toBe('paid');
+    expect(inv.payment_method).toBe('stripe');
+    expect(inv.stripe_session_id).toBe(sesion);
+    expect((await vista(token)).cardPayment).toBe(false);
+    expect(listAudit({ action: 'invoice_paid_stripe' })).toHaveLength(pagadasAntes + 1);
+
+    // Llega después el webhook del mismo cobro: idempotente.
+    const estado = await webhook('checkout.session.completed', {
+      id: sesion,
+      payment_status: 'paid',
+      client_reference_id: invId,
+      metadata: { invoiceId: invId },
+      amount_total: inv.total_cents,
+      currency: 'eur',
+    });
+    expect(estado).toBe(200);
+    expect(getInvoice(invId)!.paid_at).toBe(inv.paid_at);
+    expect(listAudit({ action: 'invoice_paid_stripe' })).toHaveLength(pagadasAntes + 1);
+    expect(listAudit({ action: 'invoice_paid_duplicado' })).toHaveLength(0);
+  });
+
+  it('cerrada con el cobro en curso: 409 payment_processing, cardPayment false y no se crea otra; si el cobro falla, se puede volver a pagar', async () => {
+    const { token, ruta, invId, sesion } = await conEnlace('encurso@nuevo.test');
+    const antes = creadas.length;
+    stripeDice(sesion, { status: 'complete', payment_status: 'unpaid', pi: 'processing' });
+    const r = await call(ruta, portal());
+    expect(r.status).toBe(409);
+    expect(r.json.code).toBe('payment_processing');
+    expect(creadas).toHaveLength(antes);
+    expect(getInvoice(invId)!.status).toBe('issued');
+    expect(getInvoice(invId)!.stripe_pending_session).toBe(sesion);
+    expect((await vista(token)).cardPayment).toBe(false);
+    // También en la lista de facturas de la cuenta.
+    const owner = getUserByEmail('encurso@nuevo.test')!;
+    const ws = getInvoice(invId)!.workspace_id;
+    const resumen = await get(`/api/portal/accounts/${ws}/overview`, portal({ 'x-portal-user': owner.id }));
+    expect(resumen.json.invoices.find((i: Json) => i.id === invId).cardPayment).toBe(false);
+    const desdeCuenta = await call(`/api/portal/accounts/${ws}/invoices/${invId}/stripe-link`, portal({ 'x-portal-user': owner.id }));
+    expect(desdeCuenta.status).toBe(409);
+    expect(desdeCuenta.json.code).toBe('payment_processing');
+    expect(creadas).toHaveLength(antes);
+
+    // El cobro diferido falla (webhook firmado): vuelve a ofrecerse la tarjeta.
+    expect(await webhook('checkout.session.async_payment_failed', { id: sesion, payment_status: 'unpaid', metadata: { invoiceId: invId } })).toBe(200);
+    expect(getInvoice(invId)!.stripe_pending_session).toBeNull();
+    expect((await vista(token)).cardPayment).toBe(true);
+    stripeDice(sesion, { pi: 'requires_payment_method' });
+    const otra = await call(ruta, portal());
+    expect(otra.status, JSON.stringify(otra.json)).toBe(200);
+    expect(creadas).toHaveLength(antes + 1);
+  });
+
+  it('el webhook marca el cobro en curso y lo concilia cuando se liquida', async () => {
+    const { token, invId, sesion } = await conEnlace('diferido@nuevo.test');
+    expect(await webhook('checkout.session.completed', { id: sesion, payment_status: 'unpaid', metadata: { invoiceId: invId } })).toBe(200);
+    expect(getInvoice(invId)!.stripe_pending_session).toBe(sesion);
+    expect((await vista(token)).cardPayment).toBe(false);
+    const total = getInvoice(invId)!.total_cents;
+    expect(
+      await webhook('checkout.session.async_payment_succeeded', {
+        id: sesion,
+        payment_status: 'paid',
+        metadata: { invoiceId: invId },
+        amount_total: total,
+        currency: 'eur',
+      }),
+    ).toBe(200);
+    const inv = getInvoice(invId)!;
+    expect(inv.status).toBe('paid');
+    expect(inv.stripe_pending_session).toBeNull();
+  });
+});
+
+describe('al aceptar: emitir', () => {
+  it('la factura del anticipo nace emitida y el pago con tarjeta está disponible', async () => {
+    saveQuoteSettings({ onAccept: 'issue' });
+    try {
+      const q = await presupuestoAceptado('emitir@nuevo.test');
+      const inv = getInvoice(q.deposit_invoice_id!)!;
+      expect(inv.status).toBe('issued');
+      const token = tokenDe(q);
+      const vista = await get(`/api/portal/quotes/by-token/${token}`, portal());
+      expect(vista.json.quote.payment.cardPayment).toBe(true);
+      const r = await call(`/api/portal/quotes/by-token/${token}/stripe-link`, portal());
+      expect(r.status, JSON.stringify(r.json)).toBe(200);
+      expect(getInvoice(inv.id)!.number).toBe(inv.number);
+    } finally {
+      saveQuoteSettings({ onAccept: 'draft' });
+    }
+  });
+});
+
+describe('enlace creado por la administración', () => {
+  it('vuelve al Área de clientes, no al panel, y puede emitir el borrador', async () => {
+    const q = await presupuestoAceptado('admin-enlace@nuevo.test');
+    const antes = creadas.length;
+    const r = await app.inject({ method: 'POST', url: `/api/invoices/${q.deposit_invoice_id}/stripe-link`, headers: { ...admin, host: 'panel.interno.test' } });
+    expect(r.statusCode, r.body).toBe(200);
+    expect(getInvoice(q.deposit_invoice_id!)!.status).toBe('issued');
+    const params = creadas[antes];
+    expect(params.get('success_url')).toBe('https://www.nubimio.test/clientes/facturas?pago=ok');
+    expect(params.get('cancel_url')).toBe('https://www.nubimio.test/clientes/facturas?pago=cancelado');
+    expect(params.get('success_url')).not.toContain('panel.interno.test');
+    // La administración no limita los métodos de pago.
+    expect(params.get('payment_method_types[0]')).toBeNull();
+  });
+
+  it('con un cobro en curso, la administración tampoco crea otra sesión', async () => {
+    const q = await presupuestoAceptado('admin-encurso@nuevo.test');
+    const ruta = `/api/invoices/${q.deposit_invoice_id}/stripe-link`;
+    let r = await app.inject({ method: 'POST', url: ruta, headers: admin });
+    expect(r.statusCode, r.body).toBe(200);
+    const sesion = getInvoice(q.deposit_invoice_id!)!.stripe_session_id!;
+    stripeDice(sesion, { status: 'complete', payment_status: 'unpaid', pi: 'processing' });
+    const antes = creadas.length;
+    r = await app.inject({ method: 'POST', url: ruta, headers: admin });
+    expect(r.statusCode).toBe(409);
+    expect(r.json().error).toMatch(/en curso/);
+    expect(creadas).toHaveLength(antes);
   });
 });
 

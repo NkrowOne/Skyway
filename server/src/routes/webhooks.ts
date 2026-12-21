@@ -1,6 +1,5 @@
 import { FastifyInstance } from 'fastify';
 import { auditSystem } from '../audit';
-import { fireAlert, fireWorkspaceAlert } from '../alerts';
 import { noteAutoDeployBaseline } from '../autodeploy';
 import {
   deleteGithubInstallationsByNumber,
@@ -14,7 +13,7 @@ import {
 } from '../db';
 import { getStripeWebhookSecret } from '../company';
 import { verifyStripeSignature } from '../stripe';
-import { markInvoicePaidByStripeSession } from './billing';
+import { cobroStripeEnCurso, cobroStripeFallido, conciliarCobroStripe } from './billing';
 import { triggerDeploy } from '../deploy/deployer';
 import { forgetInstallationToken, githubAppConfig } from '../github/app';
 import { parseGithubSlug } from '../github/client';
@@ -250,81 +249,27 @@ export async function webhookRoutes(app: FastifyInstance): Promise<void> {
         return reply.code(401).send({ error: 'Firma inválida' });
       }
       const event = req.body as any;
+      const session = event?.data?.object;
+      const sessionId = typeof session?.id === 'string' ? (session.id as string) : undefined;
+      const ref = sessionId
+        ? { id: sessionId, client_reference_id: session.client_reference_id ?? null, metadata: session.metadata ?? null }
+        : null;
       // `completed` cubre el pago inmediato (tarjeta); `async_payment_succeeded`
       // cubre los métodos diferidos (p. ej. SEPA) que liquidan después de cerrar
       // la sesión. En AMBOS exigimos payment_status === 'paid': la sesión puede
-      // cerrarse («complete») sin que el cobro esté aún liquidado.
-      if (event?.type === 'checkout.session.completed' || event?.type === 'checkout.session.async_payment_succeeded') {
-        const session = event.data?.object;
-        const sessionId = session?.id as string | undefined;
-        if (sessionId && session?.payment_status === 'paid') {
-          const outcome = markInvoicePaidByStripeSession({
-            id: sessionId,
-            client_reference_id: session.client_reference_id ?? null,
-            metadata: session.metadata ?? null,
-            amount_total: session.amount_total ?? null,
-            currency: session.currency ?? null,
-          });
-          // Un cobro que no se puede imputar a una factura NUNCA debe pasar en
-          // silencio: el dinero ya está en Stripe y alguien tiene que actuar.
-          switch (outcome.result) {
-            case 'pagada':
-              auditSystem('invoice_paid_stripe', `${outcome.invoice.number ?? outcome.invoice.id} · ${sessionId}`);
-              break;
-            case 'ya_pagada':
-              break; // reenvío del mismo evento: idempotente
-            case 'anulada':
-              auditSystem('invoice_paid_anulada', `${outcome.invoice.number ?? outcome.invoice.id} · ${sessionId}`);
-              fireWorkspaceAlert({
-                severity: 'critical',
-                workspaceId: outcome.invoice.workspace_id,
-                type: 'stripe_pago_factura_anulada',
-                title: 'Cobro sobre una factura anulada',
-                message: `Stripe ha cobrado la sesión ${sessionId} de la factura ${outcome.invoice.number ?? outcome.invoice.id}, que está ANULADA.`,
-                explanation:
-                  'Una factura anulada es un estado terminal y no se marca como pagada. Revisa el cobro en Stripe: normalmente procede devolverlo, o imputarlo a la factura que sustituyó a la anulada.',
-                dedupeKey: `stripe:anulada:${sessionId}`,
-              });
-              break;
-            case 'importe_no_cuadra':
-              auditSystem('invoice_paid_descuadre', `${outcome.invoice.number ?? outcome.invoice.id} · ${outcome.detail}`);
-              fireWorkspaceAlert({
-                severity: 'critical',
-                workspaceId: outcome.invoice.workspace_id,
-                type: 'stripe_importe_descuadrado',
-                title: 'Cobro de Stripe con importe distinto al facturado',
-                message: `Sesión ${sessionId}: ${outcome.detail}.`,
-                explanation: 'La factura no se ha marcado como pagada. Comprueba el cobro en Stripe antes de marcarla como cobrada manualmente.',
-                dedupeKey: `stripe:descuadre:${sessionId}`,
-              });
-              break;
-            case 'cobro_duplicado':
-              // La factura ya estaba saldada por otra vía o con otra sesión: este
-              // cobro es dinero de más que hay que devolver, no un reenvío.
-              auditSystem('invoice_paid_duplicado', `${outcome.invoice.number ?? outcome.invoice.id} · ${sessionId} · ${outcome.detail}`);
-              fireWorkspaceAlert({
-                severity: 'critical',
-                workspaceId: outcome.invoice.workspace_id,
-                type: 'stripe_cobro_duplicado',
-                title: 'Posible cobro duplicado en Stripe',
-                message: `Sesión ${sessionId} sobre la factura ${outcome.invoice.number ?? outcome.invoice.id}, que ${outcome.detail}.`,
-                explanation: 'La factura no se ha vuelto a marcar como pagada. Comprueba en Stripe si procede devolver este cobro.',
-                dedupeKey: `stripe:duplicado:${sessionId}`,
-              });
-              break;
-            case 'sin_factura':
-              auditSystem('invoice_paid_huerfano', sessionId);
-              fireAlert({
-                severity: 'critical',
-                type: 'stripe_pago_huerfano',
-                title: 'Cobro de Stripe sin factura asociada',
-                message: `La sesión ${sessionId} se ha cobrado pero no corresponde a ninguna factura de Skyway.`,
-                explanation: 'Puede tratarse de un enlace de una factura eliminada o de un cobro ajeno a Skyway. Revísalo en el panel de Stripe.',
-                dedupeKey: `stripe:huerfano:${sessionId}`,
-              });
-              break;
-          }
+      // cerrarse («complete») sin que el cobro esté aún liquidado. La
+      // conciliación es la misma que usa el enlace de pago (`conciliarCobroStripe`).
+      if (ref && (event?.type === 'checkout.session.completed' || event?.type === 'checkout.session.async_payment_succeeded')) {
+        if (session?.payment_status === 'paid') {
+          conciliarCobroStripe({ ...ref, amount_total: session.amount_total ?? null, currency: session.currency ?? null });
+        } else if (event.type === 'checkout.session.completed') {
+          // Cerrada sin cobrar todavía (método diferido): la factura queda con el
+          // cobro en curso y el Área de clientes deja de ofrecer otro pago.
+          cobroStripeEnCurso(ref);
         }
+      } else if (ref && event?.type === 'checkout.session.async_payment_failed') {
+        // El cobro diferido no se ha hecho: se puede volver a pagar.
+        cobroStripeFallido(ref);
       }
       return { received: true };
     });

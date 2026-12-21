@@ -28,7 +28,7 @@ import {
   updateWorkspace,
   getWorkspace,
 } from '../db';
-import { brandName, esAvisoParaCliente, getPortalSettings, notifyAdmin, portalPublicUrl, supportEmail } from '../brandmail';
+import { brandName, esAvisoParaCliente, getPortalSettings, notifyAdmin, supportEmail } from '../brandmail';
 import {
   MailwayError,
   PORTAL_MAILWAY_TIMEOUT_MS,
@@ -61,7 +61,7 @@ import {
   rejectQuote,
 } from '../quotes';
 import { createSkywaySsoTicket, skywayPublicUrl } from '../sso';
-import { ResultadoEnlaceStripe, enlaceStripeFactura, invoiceFilename, invoicePdf, stripeDisponible } from './billing';
+import { ResultadoEnlaceStripe, enlaceStripeFactura, invoiceFilename, invoicePdf, stripeDisponible, urlsDeVuelta, vueltaFacturasAreaClientes } from './billing';
 import { rateLimit } from '../ratelimit';
 import { InvoiceLine, InvoiceRow, ProjectRow, ServiceRow, WorkspaceRow } from '../types';
 import { safeParse } from '../util';
@@ -196,7 +196,8 @@ function portalInvoice(inv: InvoiceRow, termsDays: number, ahora: number) {
     concept: invoiceConcept(inv),
     stripeUrl: inv.status === 'issued' ? inv.stripe_url : null,
     // Se puede pedir el enlace de pago con tarjeta (`…/invoices/:id/stripe-link`).
-    cardPayment: inv.status === 'issued' && inv.total_cents > 0 && stripeDisponible(),
+    // Nunca con un cobro de Stripe en curso sin conciliar: sería un segundo cobro.
+    cardPayment: inv.status === 'issued' && !inv.stripe_pending_session && inv.total_cents > 0 && stripeDisponible(),
     transferNotifiedAt: inv.transfer_notified_at ?? null,
   };
 }
@@ -347,36 +348,9 @@ const stripeLinkSchema = z.object({ vuelta: z.string().trim().max(2000).optional
 
 // ---------- pago con tarjeta (Stripe) ----------
 
-function esLocal(host: string): boolean {
-  return host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
-}
-
-/**
- * URL de éxito y de cancelación de Stripe a partir de la `vuelta` que manda la
- * web. Solo se admite el origen de la URL pública del Área de clientes
- * (Ajustes): cualquier otro sería una redirección abierta firmada por el
- * cobro. Exige https salvo en local. Sin `vuelta`, la página por defecto.
- * Devuelve null si la vuelta no es válida o no hay ninguna posible.
- */
-export function urlsDeVuelta(vuelta: string | undefined, porDefecto: string | null): { successUrl: string; cancelUrl: string } | null {
-  const base = portalPublicUrl();
-  if (!base) return null;
-  const permitido = new URL(base);
-  let destino: URL;
-  try {
-    destino = new URL(vuelta || porDefecto || base);
-  } catch {
-    return null;
-  }
-  if (destino.origin !== permitido.origin || destino.username || destino.password) return null;
-  if (destino.protocol !== 'https:' && !(destino.protocol === 'http:' && esLocal(destino.hostname))) return null;
-  destino.hash = '';
-  const exito = new URL(destino.href);
-  exito.searchParams.set('pago', 'ok');
-  const cancelar = new URL(destino.href);
-  cancelar.searchParams.set('pago', 'cancelado');
-  return { successUrl: exito.href, cancelUrl: cancelar.href };
-}
+// `urlsDeVuelta` vive en `billing.ts`: la usa también la ruta de administración
+// para que su enlace devuelva al cliente al Área de clientes y no al panel.
+export { urlsDeVuelta };
 
 /**
  * Tope por recurso (presupuesto o factura): cada petición puede consultar o
@@ -408,6 +382,12 @@ function responderEnlace(req: FastifyRequest, reply: FastifyReply, r: ResultadoE
       return portalError(reply, 409, 'stripe_unavailable', NO_DISPONIBLE);
     case 'en_curso':
       return portalError(reply, 409, 'payment_link_in_progress', 'Se está preparando el pago. Vuelve a intentarlo en unos segundos.');
+    case 'borrador':
+      // La factura del anticipo sigue en borrador: la emite la administración, nunca el cliente.
+      return portalError(reply, 409, 'card_payment_not_ready', 'El pago con tarjeta estará disponible cuando se emita la factura. Mientras tanto, puedes pagar por transferencia.');
+    case 'cobro_en_curso':
+      req.log.warn({ motivo: r.error }, 'Área de clientes: hay un cobro de Stripe en curso o sin conciliar');
+      return portalError(reply, 409, 'payment_processing', 'Ya hay un pago de esta factura en curso. Cuando se confirme, la factura constará como pagada.');
     case 'emision':
       // El motivo (un dato fiscal que falta) es para la administración.
       req.log.warn({ motivo: r.error }, 'Área de clientes: no se ha podido emitir la factura para cobrarla con tarjeta');
@@ -433,6 +413,13 @@ function prepararEnlace(req: FastifyRequest, reply: FastifyReply, porDefecto: st
   }
   return urls;
 }
+
+/**
+ * El cliente nunca emite un borrador (emitir es decisión del operador) y su
+ * botón es «Pagar con tarjeta»: la sesión solo admite tarjeta, sin métodos
+ * diferidos que dejen un cobro días en el aire.
+ */
+const OPCIONES_PORTAL = { emitirBorrador: false, soloTarjeta: true } as const;
 
 /** Auditoría del enlace pedido por el cliente (la factura en su Actividad). */
 function auditarEnlace(req: FastifyRequest, invoiceId: string) {
@@ -524,8 +511,9 @@ function quoteActionRoutes(
     return { ok: true, transferNotifiedAt: r.transferNotifiedAt };
   });
 
-  // Pago con tarjeta de lo que se paga al aceptar: la factura del anticipo.
-  // Si sigue en borrador, se emite al crear el enlace (alta antes del cobro).
+  // Pago con tarjeta de lo que se paga al aceptar: la factura del anticipo, solo
+  // ya emitida. Un borrador no se emite desde aquí (`card_payment_not_ready`):
+  // con «Al aceptar: emitir» la factura ya nace emitida.
   app.post(`${base}/stripe-link`, { preHandler: limiteEnlacePago() }, async (req, reply) => {
     const q = load(req);
     if (!q) return quoteNotFound(reply);
@@ -536,7 +524,7 @@ function quoteActionRoutes(
     }
     const inv = q.deposit_invoice_id ? getInvoice(q.deposit_invoice_id) : undefined;
     if (!inv) return portalError(reply, 409, 'nothing_to_pay', 'Este presupuesto no tiene ningún pago pendiente.');
-    const r = await enlaceStripeFactura(inv, { ...urls, alRegistrar: auditarEnlace(req, inv.id) });
+    const r = await enlaceStripeFactura(inv, { ...urls, ...OPCIONES_PORTAL, alRegistrar: auditarEnlace(req, inv.id) });
     return responderEnlace(req, reply, r);
   });
 }
@@ -793,10 +781,9 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
       const ws = req.portalWorkspace!;
       const inv = getInvoice(id);
       if (!visibleInvoice(inv, ws.id)) return portalError(reply, 404, 'invoice_not_found', 'La factura no existe.');
-      const base = portalPublicUrl();
-      const urls = prepararEnlace(req, reply, base ? `${base}/clientes/facturas` : null);
+      const urls = prepararEnlace(req, reply, vueltaFacturasAreaClientes());
       if (!urls) return reply;
-      const r = await enlaceStripeFactura(inv, { ...urls, alRegistrar: auditarEnlace(req, inv.id) });
+      const r = await enlaceStripeFactura(inv, { ...urls, ...OPCIONES_PORTAL, alRegistrar: auditarEnlace(req, inv.id) });
       return responderEnlace(req, reply, r);
     });
 
