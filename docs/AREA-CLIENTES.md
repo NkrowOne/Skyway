@@ -642,8 +642,8 @@ terminar el servicio (cláusula 13 del contrato de encargo). La lógica está en
   configuración), `web/…` (los ficheros de cada web subida, o el repositorio del
   que sale) y `bases/…` (una copia nueva de cada base de datos, hecha al
   exportar; si pasa de 500 MB se entrega aparte). El contenido de los buzones no
-  pasa por Skyway: `correo/LEEME.txt` explica que se entrega desde el panel de
-  Mailway.
+  pasa por Skyway: `correo/LEEME.txt` dice que se entrega aparte si se pide (la
+  entrega desde el panel de Mailway será la fase 2).
 - **Qué no lleva nunca**: contraseñas, hashes, tokens, claves, valores de
   variables, notas internas, costes, avisos de operación ni `audit_log`.
 - **Dónde y cuánto**: `DATA_DIR/exportaciones/<id>.zip`, con permisos 0600 y

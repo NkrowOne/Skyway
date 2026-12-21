@@ -7,7 +7,7 @@
  * nueva de sus bases de datos. Nunca va lo interno: costes, notas internas,
  * avisos de operación, el registro de auditoría, contraseñas, tokens, claves
  * ni valores de variables. El contenido de los buzones no pasa por Skyway:
- * Mailway lo entrega en su propio panel (fase 2; `correo/LEEME.txt`).
+ * se entrega aparte (`correo/LEEME.txt`; la entrega desde el panel de Mailway es la fase 2).
  *
  * El ZIP se prepara en segundo plano en `DATA_DIR/exportaciones` (fuera de
  * las copias externas, ver `scripts/copias/copias.sh`), con permisos 0600, y
@@ -380,8 +380,7 @@ async function* piezas(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): A
     'El contenido de los buzones no va en este archivo.',
     '',
     'Por seguridad, el correo nunca sale del servidor de correo hacia el resto de la plataforma.',
-    'Los buzones se entregan en formato estándar (mbox) desde el panel del correo, con tu',
-    'cuenta Nubimio. Si los necesitas, pídelos respondiendo al correo que te avisó de esta exportación.',
+    'Si necesitas el contenido de tus buzones, pídelo y se te entrega aparte, en formato estándar.',
   ]);
 
   yield texto('LEEME.txt', leeme(ws, ex, notas));

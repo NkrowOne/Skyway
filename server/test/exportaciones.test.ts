@@ -238,7 +238,7 @@ describe('exportación pedida por el propietario', () => {
     expect(JSON.parse(zip.get('aceptaciones.json')!.toString())[0]).toMatchObject({ documento: 'encargo', ip: '203.0.113.7' });
     expect(zip.has('servicios.json')).toBe(true);
     expect(zip.has('actividad.json')).toBe(true);
-    expect(zip.get('correo/LEEME.txt')!.toString()).toContain('mbox');
+    expect(zip.get('correo/LEEME.txt')!.toString()).toContain('se te entrega aparte');
   });
 
   it('el LEEME explica para qué se usan los datos y enlaza la privacidad (art. 15.1)', () => {
