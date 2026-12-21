@@ -177,6 +177,8 @@ export interface QuoteRow {
   created_by: string | null;
   created_at: number;
   updated_at: number;
+  /** Maqueta que acompaña al presupuesto (servicio `maqueta-<slug>` del proyecto de maquetas). */
+  propuesta_slug?: string | null;
 }
 
 /** Lo que se congela en cada versión enviada: exactamente lo que ve y acepta el cliente. */
