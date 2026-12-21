@@ -6203,6 +6203,9 @@ export function revokeCaptacionKey(keyId: string): boolean {
 function ensureRenovacionesSchema(): void {
   ensureColumn('registros_dominio', 'expira_at', 'INTEGER');
   ensureColumn('registros_dominio', 'renovacion_auto', 'TEXT');
+  // Servidores de nombres comprobados en Dondominio (null: falta comprobarlo) y correcciones hechas.
+  ensureColumn('registros_dominio', 'ns_comprobado_at', 'INTEGER');
+  ensureColumn('registros_dominio', 'ns_correcciones', 'INTEGER NOT NULL DEFAULT 0');
   db.exec(`
     CREATE TABLE IF NOT EXISTS recordatorios_renovacion (
       id TEXT PRIMARY KEY,

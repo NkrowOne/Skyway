@@ -192,6 +192,25 @@ export async function renovacionManualDd(cred: DdCredenciales, dominio: string):
   await llamar(cred, 'domain/update', { domain: dominio, updateType: 'renewalMode', renewalMode: 'manual' });
 }
 
+/**
+ * Servidores de nombres que tiene el dominio en Dondominio (`domain/getinfo`
+ * con `infoType: nameservers`), en minúsculas. Se aceptan las dos formas en que
+ * puede venir la lista: textos o filas con `name`.
+ */
+export async function nameserversDd(cred: DdCredenciales, dominio: string): Promise<string[]> {
+  const data = await llamar(cred, 'domain/getinfo', { domain: dominio, infoType: 'nameservers' });
+  const lista = Array.isArray(data.nameservers) ? data.nameservers : Array.isArray(data.domains?.[0]?.nameservers) ? data.domains[0].nameservers : [];
+  return lista
+    .map((n: unknown) => (typeof n === 'string' ? n : typeof (n as { name?: unknown })?.name === 'string' ? (n as { name: string }).name : ''))
+    .map((n: string) => n.trim().toLowerCase().replace(/\.$/, ''))
+    .filter(Boolean);
+}
+
+/** Pone los servidores de nombres (`domain/update`, `updateType: nameservers`, de 2 a 7 separados por comas). */
+export async function ponerNameserversDd(cred: DdCredenciales, dominio: string, nameServers: string[]): Promise<void> {
+  await llamar(cred, 'domain/update', { domain: dominio, updateType: 'nameservers', nameservers: nameServers.join(',') });
+}
+
 /** Caducidad actual del dominio en Dondominio (null si no la da). */
 export async function caducidadDd(cred: DdCredenciales, dominio: string): Promise<number | null> {
   const data = await llamar(cred, 'domain/getinfo', { domain: dominio, infoType: 'status' });

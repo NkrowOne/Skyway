@@ -3705,6 +3705,12 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
     `renewalMode=manual`) en el primer ciclo tras la compra; un fallo se
     reintenta. Cloudflare: su API no permite renovar a demanda, así que sus
     dominios conservan la renovación automática (`renovacion_auto = 'activa'`).
+  - Servidores de nombres: un dominio de Dondominio se compra ya con los de su
+    zona de Cloudflare, y el mismo ciclo lo comprueba (`domain/getinfo` con
+    `infoType: nameservers`). Si no coinciden, los pone (`domain/update` con
+    `updateType: nameservers`) y lo vuelve a mirar en el ciclo siguiente; a la
+    tercera corrección sin efecto avisa a la administración y deja de insistir
+    (`ns_comprobado_at`, `ns_correcciones`).
   - Cobrada la renovación —una factura **pagada** del ciclo cuyo periodo
     contiene el aniversario de una cuota anual de la cuenta y la cobra (línea
     «<producto> (anual)»), o una factura pagada cuyo concepto nombra el dominio,
