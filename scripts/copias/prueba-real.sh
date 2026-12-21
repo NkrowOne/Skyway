@@ -407,10 +407,10 @@ supresiones_panel() {
   python3 - "$DATOS/skyway.db" "$@" <<'PY'
 import sqlite3, sys
 db = sqlite3.connect(sys.argv[1])
-db.execute("create table if not exists supresiones (id text primary key, workspace_id text not null, estado text not null, created_at integer not null)")
+db.execute("create table if not exists supresiones (id text primary key, workspace_id text not null, estado text not null, contacto text, nombre text, created_at integer not null)")
 accion, ids = sys.argv[2], sys.argv[3:]
 for i in ids:
-  if accion == 'poner': db.execute("insert into supresiones values (?, 'wsp_' || ?, 'hecha', 1)", (i, i))
+  if accion == 'poner': db.execute("insert into supresiones values (?, 'wsp_' || ?, 'hecha', 'persona@cliente.test', 'Cliente', 1)", (i, i))
   else: db.execute("delete from supresiones where id = ?", (i,))
 db.commit(); db.close()
 PY
@@ -425,6 +425,9 @@ bash "$COPIAS" restaurar skyway --ejecucion "$ID1" -y > "$TMP/r-supr.log" 2>&1 |
 comprobar "La base del panel vuelve a la copia anterior, sin supresiones" test "$(tabla_supresiones)" = 0
 comprobar "Las supresiones de la base actual y de la copia más reciente quedan para volver a aplicarse" \
   bash -c "docker run --rm -v skyway_skyway-data:/v:ro '$IMG_ALPINE' cat /v/supresiones-tras-restaurar.json | jq -e 'map(.id) | sort == [\"sup_actual\", \"sup_reciente\"]'"
+comprobar "sin el contacto ni el nombre" \
+  bash -c "! docker run --rm -v skyway_skyway-data:/v:ro '$IMG_ALPINE' cat /v/supresiones-tras-restaurar.json | grep -q -e persona@cliente.test -e '\"nombre\"'"
+comprobar "y sin temporales en el volumen" test "$(leer_vol skyway_skyway-data .supresiones.tmp)" = '(no existe)'
 comprobar "y lo dice" grep -q '2 supresiones de datos se vuelven a aplicar' "$TMP/r-supr.log"
 comprobar "y el panel vuelve a estar en marcha" todos_en_marcha
 docker run --rm -v skyway_skyway-data:/v "$IMG_ALPINE" rm -f /v/supresiones-tras-restaurar.json

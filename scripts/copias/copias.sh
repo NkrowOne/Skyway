@@ -764,6 +764,9 @@ al_salir() {
       --arg d "$motivo_fallo" 2>/dev/null || true
     notificar error "La copia externa${ID_EJECUCION:+ $ID_EJECUCION} no ha terminado: $motivo_fallo" || true
   fi
+  # Los temporales de las supresiones (datos personales) se van también si la
+  # restauración se corta: los de TRABAJO con él y el del volumen aquí.
+  limpiar_supresiones_pendientes
   if [[ -n "$TRABAJO" && -d "$TRABAJO" ]]; then rm -rf "$TRABAJO"; fi
   if [[ -f "$ESTADO_DIR/estado.json" ]] && jq -e --arg pid "$$" '.enCurso.pid == ($pid | tonumber)' "$ESTADO_DIR/estado.json" >/dev/null 2>&1; then
     fin_en_curso 2>/dev/null || true
@@ -1937,6 +1940,13 @@ cmd_restaurar() {
 # red y en solo lectura; una base o una copia sin la tabla no aporta ninguna.
 FICHERO_SUPRESIONES=supresiones-tras-restaurar.json
 SUPRESIONES_FALLO=''
+# Volumen con una escritura a medias: al_salir borra su temporal si el script se corta.
+SUPRESIONES_VOL_PENDIENTE=''
+
+limpiar_supresiones_pendientes() {
+  [[ -n "$SUPRESIONES_VOL_PENDIENTE" && -n "$IMAGEN_SKYWAY" ]] || return 0
+  docker run --rm --network none --entrypoint rm -v "$SUPRESIONES_VOL_PENDIENTE:/supr" "$IMAGEN_SKYWAY" -f /supr/.supresiones.tmp >/dev/null 2>&1 || true
+}
 
 # leer_supresiones <volumen o carpeta> <fichero de salida>
 leer_supresiones() {
@@ -1989,16 +1999,22 @@ dejar_supresiones() {
     [[ -s "$f" ]] && fuentes+=("$f")
   done
   if (( ${#fuentes[@]} > 0 )); then
-    jq -cs 'add | map(select(type == "object" and (.id | type) == "string")) | unique_by(.id)' "${fuentes[@]}" > "$TRABAJO/supresiones.json"
+    # Solo lo que hace falta para volver a aplicarlas (Ciberseguridad): ni el
+    # contacto ni el nombre ni quién la pidió; el certificado ya se envió.
+    jq -cs 'add | map(select(type == "object" and (.id | type) == "string")) | unique_by(.id)
+      | map({id, workspace_id, deuda, via, created_at, hecha_at, certificado_at})' "${fuentes[@]}" > "$TRABAJO/supresiones.json"
     n="$(jq 'length' "$TRABAJO/supresiones.json")"
   fi
   if (( n > 0 )); then
+    SUPRESIONES_VOL_PENDIENTE="$vol"
     if docker run --rm -i --network none --entrypoint sh -v "$vol:/supr" "$IMAGEN_SKYWAY" \
         -c 'umask 077 && cat > /supr/.supresiones.tmp && mv -f /supr/.supresiones.tmp "/supr/$1"' sh "$FICHERO_SUPRESIONES" < "$TRABAJO/supresiones.json"; then
       ok "  $n supresiones de datos se vuelven a aplicar al arrancar el panel."
     else
       SUPRESIONES_FALLO+=" No se ha podido dejar $FICHERO_SUPRESIONES en el volumen $vol."
+      limpiar_supresiones_pendientes
     fi
+    SUPRESIONES_VOL_PENDIENTE=
   fi
   rm -f "$TRABAJO"/supresiones*.json
   if [[ -n "$SUPRESIONES_FALLO" ]]; then

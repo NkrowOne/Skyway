@@ -419,7 +419,10 @@ se deshace al restaurar (criterio de Legal). Cuando se restaura el panel
 reúnen las filas de la tabla `supresiones` de la base que hay ahora (si la
 hay) y de la copia más reciente del panel, si es posterior a la que se
 restaura. Ya restaurada la base, y antes de arrancar el panel, quedan en
-`supresiones-tras-restaurar.json` en su carpeta de datos (solo root, `0600`).
+`supresiones-tras-restaurar.json` en su carpeta de datos (solo root, `0600`),
+solo con lo necesario para volver a aplicarlas: id, cuenta, deuda, vía y
+fechas, sin contacto ni nombre. Los temporales se borran también si la
+restauración se corta.
 Al arrancar, Skyway las importa, las vuelve a aplicar sin repetir el
 certificado y renombra el fichero (`importarSupresionesTrasRestaurar`). Las
 lee `copias.js supresiones` con la imagen del panel, sin red y en solo
