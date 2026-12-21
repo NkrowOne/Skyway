@@ -3553,6 +3553,7 @@ seguir: repetir no duplica nada.
   `Authentication-Results`, y solo si eligen una de las opciones propuestas.
   Lo demás pasa a una persona.
 - **Recordatorios**: a los 3 y 7 días; a los 14, `atencion`.
+- **Enlace del cliente**: cada acción vale una vez (después el alta cambia de estado) y el enlace caduca a los 7 días de cerrar el alta y, en cualquier caso, a los 90 días de crearla (`enlaceCaducado`).
 - **Ajustes** (Ajustes → Dominios): token y cuenta de Cloudflare, usuario y clave
   de Dondominio, buzón de respuestas, tope y cambio USD/EUR. Los secretos se
   guardan cifrados y no se devuelven. El tope (1–50 €) y el cambio (0,80–1,20)

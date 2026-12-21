@@ -350,6 +350,13 @@ describe('página del dominio (portal)', () => {
     const final = correosA(email).find((c) => c.subject.startsWith('Su web y su correo ya funcionan'))!;
     expect(final.html).toContain('/conectar/');
 
+    // Caduca: 7 días después de cerrar el alta el enlace ya no abre nada.
+    const { enlaceCaducado } = await import('../src/altaweb');
+    const cerrada = altaDe(quoteId);
+    expect(enlaceCaducado(cerrada, Date.now())).toBe(false);
+    expect(enlaceCaducado(cerrada, (cerrada.hecha_at ?? Date.now()) + 8 * 86_400_000)).toBe(true);
+    expect(enlaceCaducado({ ...cerrada, estado: 'esperando_dominio' }, cerrada.created_at + 91 * 86_400_000)).toBe(true);
+
     // Cerrada: ya no se puede elegir otra vez.
     r = await call('POST', `/api/portal/altas/${token}/elegir`, portal, { dominio: 'otro.es' });
     expect(r.json.code).toBe('alta_cerrada');
