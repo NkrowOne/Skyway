@@ -11,6 +11,8 @@
  *   con plazo de 6 s y caché de 60 s, y si falla el resumen sigue respondiendo.
  * - Errores siempre `{ error, code }` (y `errors` en las validaciones).
  */
+import { numerosDeCuenta, quitarNumero, vistaNumero } from '../whatsapp';
+import { leerAjustesWhatsapp, lineaWhatsapp, telefonoLegible } from '../whatsappavisos';
 import { metodosDeCobro } from '../cobro';
 import { errorNifCliente } from '../nif';
 import { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -785,6 +787,30 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
         req.log.warn({ err: err instanceof Error ? err.message : String(err) }, 'Área de clientes: Mailway no responde');
         return portalError(reply, 502, 'mail_unavailable', 'No se ha podido consultar el correo en este momento. Vuelve a intentarlo más tarde.');
       }
+    });
+
+    // WhatsApp: código de cliente, número de contacto y números vinculados (quitar uno).
+    cuenta.get('/api/portal/accounts/:ws/whatsapp', async (req) => {
+      const ws = req.portalWorkspace!;
+      const ajustes = leerAjustesWhatsapp();
+      const anunciable = ajustes.activo && !!ajustes.numeroPublico;
+      return {
+        activo: anunciable,
+        codigo: ws.client_code ?? '',
+        numeroPublico: anunciable ? telefonoLegible(ajustes.numeroPublico) : null,
+        enlace: anunciable ? `https://wa.me/${ajustes.numeroPublico}` : null,
+        linea: lineaWhatsapp(ws.client_code),
+        numeros: numerosDeCuenta(ws.id).map(vistaNumero),
+      };
+    });
+
+    cuenta.delete('/api/portal/accounts/:ws/whatsapp/numeros/:id', async (req, reply) => {
+      const { id } = req.params as { id: string };
+      const ws = req.portalWorkspace!;
+      const n = quitarNumero(ws.id, id);
+      if (!n) return portalError(reply, 404, 'whatsapp_number_not_found', 'El número no está vinculado a esta cuenta.');
+      portalAudit(req, 'portal_whatsapp_number_removed', { type: 'workspace', id: ws.id, detail: vistaNumero(n).numero });
+      return { ok: true };
     });
 
     cuenta.patch('/api/portal/accounts/:ws/profile', async (req, reply) => {

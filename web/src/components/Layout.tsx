@@ -24,6 +24,7 @@ import {
   LogOut,
   Mail,
   Menu,
+  MessageCircle,
   Network,
   Rocket,
   Search,
@@ -61,6 +62,7 @@ const PAGE_LABEL: Record<string, string> = {
   '/accounting': 'Contabilidad',
   '/quotes': 'Presupuestos',
   '/requests': 'Solicitudes',
+  '/whatsapp': 'WhatsApp',
   '/client-area': 'Área de clientes',
   '/launch': 'Lanzar cliente',
   '/network': 'Red de servidores',
@@ -769,6 +771,7 @@ function MainMenu({
             <Chip size="sm" tone="info">{nuevas > 9 ? '9+' : nuevas}</Chip>
           ) : undefined,
       },
+      { to: '/whatsapp', icon: <MessageCircle size={16} />, label: 'WhatsApp' },
       { to: '/quotes', icon: <FileText size={16} />, label: 'Presupuestos' },
       { to: '/client-area', icon: <Store size={16} />, label: 'Área de clientes' },
       { to: '/catalog', icon: <Boxes size={16} />, label: 'Catálogo' },

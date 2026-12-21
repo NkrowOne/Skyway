@@ -5,6 +5,7 @@ import { config } from './config';
 import { getApiTokenByHash, getProject, getService, getSetting, getUser, listUserProjectIds, setSetting, touchApiToken, userHasProject } from './db';
 import { actorGestion, claveGestionDe, exigirSesionDeSkyway, resolverGestion, responderRechazoGestion } from './gestionauth';
 import { claveCaptacionDe } from './captacionauth';
+import { claveWhatsappDe } from './whatsappauth';
 import { MODULE_LABEL, ModuleKey } from './modules';
 import { moduleEnabled, workspaceOfProject, workspacePlan } from './quota';
 import { ProjectRow, UserRow } from './types';
@@ -153,6 +154,11 @@ export function currentUser(req: FastifyRequest): UserRow | null {
   // Una clave de captación (`skc_`) no es nadie: ni un usuario ni la cookie
   // que viaje con ella. Sus rutas la aceptan aparte (`routes/captacion.ts`).
   if (claveCaptacionDe(req) !== null) {
+    req.authUser = null;
+    return null;
+  }
+  // Tampoco la clave del bot de WhatsApp (`skw_`): sus rutas la aceptan aparte (`routes/whatsapp.ts`).
+  if (claveWhatsappDe(req) !== null) {
     req.authUser = null;
     return null;
   }

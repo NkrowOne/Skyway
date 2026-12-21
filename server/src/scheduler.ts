@@ -11,6 +11,7 @@ import { plazosTick } from './plazos';
 import { cuentaTick } from './cuentanubimio';
 import { quotesTick } from './quotes';
 import { altasTick } from './altaweb';
+import { whatsappTick } from './whatsapp';
 import { cortesImpagoTick } from './corteimpago';
 import { renovacionesTick } from './renovaciones';
 import { pendientesTick } from './resumendiario';
@@ -95,6 +96,8 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   // respuestas por correo. Sin esperarla (habla con registradores y Mailway) y
   // nunca lanza ni se solapa.
   void altasTick(nowDate.getTime());
+  // WhatsApp: purga a los 12 meses, saldo de Dondominio cada 6 h y altas atascadas. Nunca lanza.
+  void whatsappTick(nowDate.getTime());
   // Impago: parar o volver a arrancar la web y suspender o reactivar el correo
   // de las cuentas que lo tengan pendiente (Docker o Mailway pudieron no estar).
   // Sin esperarlo y nunca lanza.

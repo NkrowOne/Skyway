@@ -8,6 +8,7 @@ import { ZodError } from 'zod';
 import { COOKIE_NAME } from './auth';
 import { claveGestionDe, resolverGestion, responderRechazoGestion } from './gestionauth';
 import { claveCaptacionDe, resolverCaptacion, responderRechazoCaptacion } from './captacionauth';
+import { claveWhatsappDe, resolverWhatsapp, responderRechazoWhatsapp } from './whatsappauth';
 import { config } from './config';
 import { authRoutes } from './routes/auth';
 import { connectorRoutes } from './routes/connectors';
@@ -72,6 +73,7 @@ import { pendientesRoutes } from './routes/pendientes';
 // Panel de Nubimio: claves de gestión (skg_) y las rutas propias de ese panel.
 import { gestionRoutes } from './routes/gestion';
 import { captacionRoutes } from './routes/captacion';
+import { whatsappRoutes } from './routes/whatsapp';
 import { legalRoutes } from './routes/legal';
 // Páginas de error de las webs alojadas: las pide Traefik cuando una web no carga.
 import { paginaErrorRoutes } from './routes/paginaerror';
@@ -252,6 +254,15 @@ export function buildApp(): FastifyInstance {
     return reply;
   });
 
+  // Clave del WhatsApp (`skw_`, ver `whatsappauth.ts`): la del bot, con su
+  // lista cerrada aplicada aquí, antes que cualquier ruta.
+  app.addHook('onRequest', async (req, reply) => {
+    if (claveWhatsappDe(req) === null) return;
+    if (resolverWhatsapp(req)) return;
+    responderRechazoWhatsapp(req, reply);
+    return reply;
+  });
+
   // Un DELETE u OPTIONS sin cuerpo (ni Content-Length ni Transfer-Encoding) que
   // trae `Content-Type: application/json` —scripts y agentes que mandan esa
   // cabecera en todas sus peticiones, `curl -X DELETE -H 'Content-Type:
@@ -392,6 +403,8 @@ export function buildApp(): FastifyInstance {
   app.register(gestionRoutes);
   // Captación: oportunidades y bajas de la herramienta de prospección (claves skc_).
   app.register(captacionRoutes);
+  // WhatsApp de Nubimio: API del bot (claves skw_), bandeja y ajustes.
+  app.register(whatsappRoutes);
   app.register(legalRoutes);
   // Páginas de error de las webs alojadas
   app.register(paginaErrorRoutes);
