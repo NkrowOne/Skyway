@@ -4,6 +4,7 @@ import { FastifyReply, FastifyRequest } from 'fastify';
 import { config } from './config';
 import { getApiTokenByHash, getProject, getService, getSetting, getUser, listUserProjectIds, setSetting, touchApiToken, userHasProject } from './db';
 import { actorGestion, claveGestionDe, exigirSesionDeSkyway, resolverGestion, responderRechazoGestion } from './gestionauth';
+import { claveCaptacionDe } from './captacionauth';
 import { MODULE_LABEL, ModuleKey } from './modules';
 import { moduleEnabled, workspaceOfProject, workspacePlan } from './quota';
 import { ProjectRow, UserRow } from './types';
@@ -148,6 +149,13 @@ export function hashApiToken(token: string): string {
 export function currentUser(req: FastifyRequest): UserRow | null {
   if (req.authUser !== undefined) return req.authUser;
   let user: UserRow | null = null;
+
+  // Una clave de captación (`skc_`) no es nadie: ni un usuario ni la cookie
+  // que viaje con ella. Sus rutas la aceptan aparte (`routes/captacion.ts`).
+  if (claveCaptacionDe(req) !== null) {
+    req.authUser = null;
+    return null;
+  }
 
   if (claveGestionDe(req) !== null) {
     const gestion = resolverGestion(req);

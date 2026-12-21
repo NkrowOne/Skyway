@@ -1156,6 +1156,8 @@ export function initDb(): void {
   ensureCobroEnCursoSchema();
   // Alta automática de la web tras el pago: dominio, web y buzón (bloque propio al final).
   ensureAltaWebSchema();
+  // Captación: oportunidades, bajas y claves `skc_` (bloque propio al final).
+  ensureCaptacionSchema();
 }
 
 /**
@@ -5938,3 +5940,178 @@ function ensureAltaWebSchema(): void {
   // Último resultado de la comprobación del DNS (web y correo) que ve el cliente.
   ensureColumn('altas_web', 'estado_dns', 'TEXT');
 }
+
+
+// --- Captación: oportunidades, bajas y claves de la herramienta (`skc_`) ---
+
+/**
+ * La herramienta de prospección de Nubimio guardaba sus oportunidades y las
+ * bajas en un fichero suelto, sin copia. Viven aquí, en `skyway.db`, y entran
+ * en las copias del servidor.
+ *
+ * - `captacion_oportunidades`: una por negocio, con `slug` único. `datos` es
+ *   la ficha completa tal como la lleva la herramienta (JSON); las columnas
+ *   sueltas son lo que se busca o se protege (`no_contactar`).
+ * - `captacion_bajas`: quien pidió que no se le escriba. Solo la huella
+ *   SHA-256 del valor normalizado (un correo o un dominio): sirve para
+ *   bloquear envíos y no para saber a quién (condición de Ciberseguridad).
+ *   Nunca se borra ni se exporta por la clave de la herramienta.
+ * - `captacion_keys`: claves `skc_`, solo su hash, con caducidad obligatoria.
+ */
+function ensureCaptacionSchema(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS captacion_oportunidades (
+      id TEXT PRIMARY KEY,
+      slug TEXT NOT NULL UNIQUE,
+      id_fuente TEXT UNIQUE,
+      nombre TEXT NOT NULL,
+      estado TEXT NOT NULL,
+      no_contactar INTEGER NOT NULL DEFAULT 0,
+      datos TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_captacion_op_estado ON captacion_oportunidades(estado, updated_at);
+    CREATE TABLE IF NOT EXISTS captacion_bajas (
+      id TEXT PRIMARY KEY,
+      tipo TEXT NOT NULL CHECK (tipo IN ('correo', 'dominio')),
+      huella TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      UNIQUE (tipo, huella)
+    );
+    CREATE TABLE IF NOT EXISTS captacion_keys (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      key_hash TEXT NOT NULL UNIQUE,
+      prefix TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      created_by TEXT,
+      expires_at INTEGER NOT NULL,
+      last_used_at INTEGER,
+      revoked_at INTEGER
+    );
+  `);
+}
+
+export interface CaptacionOportunidadRow {
+  id: string;
+  slug: string;
+  id_fuente: string | null;
+  nombre: string;
+  estado: string;
+  no_contactar: number;
+  datos: string;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface CaptacionKeyRow {
+  id: string;
+  name: string;
+  key_hash: string;
+  prefix: string;
+  created_at: number;
+  created_by: string | null;
+  expires_at: number;
+  last_used_at: number | null;
+  revoked_at: number | null;
+}
+
+export function listCaptacionOportunidades(estado?: string): CaptacionOportunidadRow[] {
+  return (
+    estado
+      ? stmt('SELECT * FROM captacion_oportunidades WHERE estado = ? ORDER BY created_at, slug').all(estado)
+      : stmt('SELECT * FROM captacion_oportunidades ORDER BY created_at, slug').all()
+  ) as CaptacionOportunidadRow[];
+}
+
+export function getCaptacionOportunidad(slug: string): CaptacionOportunidadRow | undefined {
+  return stmt('SELECT * FROM captacion_oportunidades WHERE slug = ?').get(slug) as CaptacionOportunidadRow | undefined;
+}
+
+export function getCaptacionOportunidadPorFuente(idFuente: string): CaptacionOportunidadRow | undefined {
+  return stmt('SELECT * FROM captacion_oportunidades WHERE id_fuente = ?').get(idFuente) as CaptacionOportunidadRow | undefined;
+}
+
+/** Crea o sustituye la ficha. `no_contactar` solo sube: quitarlo no es cosa de esta función. */
+export function guardarCaptacionOportunidad(o: {
+  slug: string;
+  id_fuente: string | null;
+  nombre: string;
+  estado: string;
+  datos: string;
+  no_contactar?: boolean;
+}): { row: CaptacionOportunidadRow; creada: boolean } {
+  const ts = now();
+  const actual = getCaptacionOportunidad(o.slug);
+  if (actual) {
+    stmt(
+      `UPDATE captacion_oportunidades
+          SET id_fuente = ?, nombre = ?, estado = ?, datos = ?, no_contactar = MAX(no_contactar, ?), updated_at = ?
+        WHERE slug = ?`,
+    ).run(o.id_fuente, o.nombre, o.estado, o.datos, o.no_contactar ? 1 : 0, ts, o.slug);
+  } else {
+    stmt(
+      `INSERT INTO captacion_oportunidades (id, slug, id_fuente, nombre, estado, no_contactar, datos, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(id('cop'), o.slug, o.id_fuente, o.nombre, o.estado, o.no_contactar ? 1 : 0, o.datos, ts, ts);
+  }
+  return { row: getCaptacionOportunidad(o.slug)!, creada: !actual };
+}
+
+/** Baja de una oportunidad: no se le contacta más y queda descartada. Definitiva. */
+export function marcarCaptacionNoContactar(slug: string): boolean {
+  return (
+    stmt("UPDATE captacion_oportunidades SET no_contactar = 1, estado = 'descartada', updated_at = ? WHERE slug = ?").run(now(), slug)
+      .changes > 0
+  );
+}
+
+/** Registra la huella de una baja; devuelve true si es nueva. */
+export function insertCaptacionBaja(tipo: 'correo' | 'dominio', huella: string): boolean {
+  return (
+    stmt('INSERT OR IGNORE INTO captacion_bajas (id, tipo, huella, created_at) VALUES (?, ?, ?, ?)').run(id('cbj'), tipo, huella, now())
+      .changes > 0
+  );
+}
+
+export function existeCaptacionBaja(tipo: 'correo' | 'dominio', huella: string): boolean {
+  return stmt('SELECT 1 FROM captacion_bajas WHERE tipo = ? AND huella = ?').get(tipo, huella) !== undefined;
+}
+
+export function countCaptacionBajas(): number {
+  return (stmt('SELECT COUNT(*) AS n FROM captacion_bajas').get() as { n: number }).n;
+}
+
+export function insertCaptacionKey(k: { name: string; key_hash: string; prefix: string; created_by: string | null; expires_at: number }): CaptacionKeyRow {
+  const row: CaptacionKeyRow = { id: id('ckey'), created_at: now(), last_used_at: null, revoked_at: null, ...k };
+  stmt(
+    `INSERT INTO captacion_keys (id, name, key_hash, prefix, created_at, created_by, expires_at, last_used_at, revoked_at)
+     VALUES (@id, @name, @key_hash, @prefix, @created_at, @created_by, @expires_at, NULL, NULL)`,
+  ).run(row);
+  return row;
+}
+
+export function listCaptacionKeys(): CaptacionKeyRow[] {
+  return stmt('SELECT * FROM captacion_keys ORDER BY created_at DESC').all() as CaptacionKeyRow[];
+}
+
+export function getCaptacionKey(keyId: string): CaptacionKeyRow | undefined {
+  return stmt('SELECT * FROM captacion_keys WHERE id = ?').get(keyId) as CaptacionKeyRow | undefined;
+}
+
+/** Viva: sin revocar y sin caducar. */
+export function getActiveCaptacionKeyByHash(keyHash: string): CaptacionKeyRow | undefined {
+  return stmt('SELECT * FROM captacion_keys WHERE key_hash = ? AND revoked_at IS NULL AND expires_at > ?').get(keyHash, now()) as
+    | CaptacionKeyRow
+    | undefined;
+}
+
+export function touchCaptacionKey(keyId: string): void {
+  stmt('UPDATE captacion_keys SET last_used_at = ? WHERE id = ?').run(now(), keyId);
+}
+
+export function revokeCaptacionKey(keyId: string): boolean {
+  return stmt('UPDATE captacion_keys SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL').run(now(), keyId).changes > 0;
+}
+// --- fin de Captación ---
