@@ -274,6 +274,7 @@ export const ALERT_TYPE_LABEL: Record<string, string> = {
   db_integrity: 'Base de datos del panel dañada',
   disk_quota: 'Espacio asignado superado',
   disk_quota_soon: 'Espacio asignado al 90 %',
+  host_disk: 'Disco del servidor casi lleno',
   mail_password_renewed: 'Contraseña de aplicación renovada',
   mail_password_renewal_failed: 'Contraseña de aplicación sin renovar',
   deploy_interrupted: 'Despliegue interrumpido',
