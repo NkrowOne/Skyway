@@ -274,7 +274,8 @@ describe('inicio tras el cobro', () => {
     expect(correo.replyTo).toBe('respuestas@nubimio.test');
     // Un botón por opción, que solo abre la confirmación (?elegir=).
     expect((correo.html.match(/\?elegir=/g) ?? []).length).toBe(opciones.length);
-    expect(correo.html).toContain('copie esta dirección');
+    // La dirección en texto solo se repite en los correos de acceso (el del buzón, al final).
+    expect(correo.html).not.toContain('copie esta dirección');
     expect(listProvisionJobs({ quoteId }).every((j) => j.status === 'done')).toBe(true);
 
     // Repetir el trabajo no duplica el alta ni el correo.
@@ -351,6 +352,7 @@ describe('página del dominio (portal)', () => {
     // Correo final con el enlace de configuración del buzón.
     const final = correosA(email).find((c) => c.subject.startsWith('Su web y su correo ya funcionan'))!;
     expect(final.html).toContain('/conectar/');
+    expect(final.html).toContain('copie esta dirección');
 
     // Caduca: 7 días después de cerrar el alta el enlace ya no abre nada.
     const { enlaceCaducado } = await import('../src/altaweb');

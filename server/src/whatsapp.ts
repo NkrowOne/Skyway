@@ -23,7 +23,7 @@ import crypto from 'crypto';
 import { z } from 'zod';
 import { AltaError, AltaRow, elegirDominio, enlaceAlta, getAlta, indicarDominioPropio, listAltas, opcionesDe } from './altaweb';
 import { auditSystem } from './audit';
-import { sendBrandMail } from './brandmail';
+import { saludoCorreo, sendBrandMail } from './brandmail';
 import { getBillingProfile } from './company';
 import { CuentaCorreoError, crearAlias, crearBuzon, enviarConfiguracionBuzon, vistaCorreoCuenta } from './cuentacorreo';
 import {
@@ -46,7 +46,7 @@ import { enlaceStripeFactura, transferenciaStripeDisponible, urlsDeVuelta, vuelt
 import { serviciosDeProyectos } from './routes/portal';
 import { InvoiceRow, WorkspaceRow } from './types';
 import { purgarPruebas } from './whatsappprueba';
-import { id as newId, verifyPassword } from './util';
+import { conceptoTransferencia, id as newId, titularCuenta, verifyPassword } from './util';
 import {
   Boton,
   avisarAdminWhatsapp,
@@ -242,6 +242,7 @@ function vincular(ws: WorkspaceRow, waId: string, metodo: 'telefono' | 'correo',
       subject: 'Número vinculado a su cuenta para WhatsApp',
       heading: 'Número vinculado para WhatsApp',
       paragraphs: [
+        saludoCorreo(ws.contact_name || ws.name),
         `Se ha vinculado el número ${telefonoEnmascarado(waId)} a su cuenta de Nubimio para atenderle por WhatsApp. Si no ha sido usted, responda a este correo y lo desvincularemos.`,
       ],
       formal: true,
@@ -297,7 +298,7 @@ export async function verificarNumero(waId: string, codigoCliente: string, ahora
     to: correo,
     subject: 'Código de verificación de WhatsApp',
     heading: 'Código de verificación de WhatsApp',
-    paragraphs: [`Su código de verificación de WhatsApp es ${seis}. Caduca en 10 minutos y solo puede usarse una vez.`, 'Si no lo ha pedido usted, ignore este correo.'],
+    paragraphs: [saludoCorreo(ws.contact_name || ws.name), `Su código de verificación de WhatsApp es ${seis}. Caduca en 10 minutos y solo puede usarse una vez.`, 'Si no lo ha pedido usted, ignore este correo.'],
     formal: true,
     kind: 'whatsapp_codigo',
     workspaceId: ws.id,
@@ -829,7 +830,7 @@ async function ejecutar(ws: WorkspaceRow, tipo: TipoAccion, p: Record<string, un
       const inv = facturaPagable(ws, String(p.facturaId));
       const perfil = getBillingProfile();
       if (tipo === 'transferencia' && perfil.iban) {
-        const titular = perfil.accountHolder || perfil.companyName;
+        const titular = titularCuenta(perfil);
         return {
           resultado: 'hecho',
           texto: [
@@ -837,7 +838,7 @@ async function ejecutar(ws: WorkspaceRow, tipo: TipoAccion, p: Record<string, un
             `IBAN: ${perfil.iban}${perfil.bic ? ` (BIC ${perfil.bic})` : ''}`,
             titular ? `Titular: ${titular}` : '',
             `Importe: ${euros(inv.total_cents)}`,
-            `Concepto: ${inv.number ?? ''}`,
+            `Concepto: ${conceptoTransferencia(inv.number ?? '')}`,
           ]
             .filter(Boolean)
             .join('\n'),

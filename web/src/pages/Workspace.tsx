@@ -1332,7 +1332,13 @@ function RectifyModal({ invoice, onClose, onSaved }: { invoice: Invoice; onClose
 /** Vista de factura completa: emisor, cliente, líneas, impuestos y método de pago. */
 function InvoiceView({ invoice, issuer, client, onClose }: { invoice: Invoice; issuer: BillingProfile; client: InvoicesResponse['client']; onClose: () => void }) {
   // Datos congelados al emitir (si existen); en borrador, los vivos del perfil/cliente.
-  const em = invoice.issuer_snapshot ?? { companyName: issuer.companyName, taxId: issuer.taxId, address: issuer.address, email: issuer.email };
+  const em = invoice.issuer_snapshot ?? { tradeName: issuer.tradeName, companyName: issuer.companyName, taxId: issuer.taxId, address: issuer.address, email: issuer.email };
+  // Con nombre comercial, la marca encabeza y debajo va el titular con su NIF y su dirección.
+  const marca = em.tradeName?.trim() ?? '';
+  const conMarca = marca !== '' && marca !== em.companyName.trim();
+  const titular = [em.companyName.trim() && `Titular: ${em.companyName.trim()}`, em.taxId && `NIF ${em.taxId}`, em.address?.trim().replace(/\s*\n\s*/g, ', ')]
+    .filter(Boolean)
+    .join(' · ');
   const clientName = invoice.client_name ?? client.name;
   const clientTaxId = invoice.client_tax_id ?? client.billing_tax_id;
   const clientAddress = invoice.client_address ?? client.billing_address;
@@ -1350,9 +1356,18 @@ function InvoiceView({ invoice, issuer, client, onClose }: { invoice: Invoice; i
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
             <p className="mb-1 eyebrow text-subtle">Emisor</p>
-            <p className="font-semibold">{em.companyName || 'Empresa emisora'}</p>
-            {em.taxId && <p className="text-subtle">NIF {em.taxId}</p>}
-            {em.address && <p className="whitespace-pre-line text-subtle">{em.address}</p>}
+            {conMarca ? (
+              <>
+                <p className="font-semibold">{marca}</p>
+                {titular && <p className="text-xs text-subtle">{titular}</p>}
+              </>
+            ) : (
+              <>
+                <p className="font-semibold">{em.companyName || 'Empresa emisora'}</p>
+                {em.taxId && <p className="text-subtle">NIF {em.taxId}</p>}
+                {em.address && <p className="whitespace-pre-line text-subtle">{em.address}</p>}
+              </>
+            )}
             {em.email && <p className="text-subtle">{em.email}</p>}
           </div>
           <div className="sm:text-right">

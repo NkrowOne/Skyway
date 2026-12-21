@@ -468,6 +468,8 @@ export interface TaxBreakdownEntry {
 }
 
 export interface IssuerSnapshot {
+  /** Nombre comercial al emitir; las facturas anteriores al campo no lo llevan. */
+  tradeName?: string;
   companyName: string;
   taxId: string;
   address: string;
@@ -515,6 +517,8 @@ export interface Invoice {
 
 /** Perfil fiscal de la empresa emisora (nosotros). */
 export interface BillingProfile {
+  /** Nombre comercial que encabeza facturas y presupuestos; vacío = la razón social. */
+  tradeName?: string;
   companyName: string;
   taxId: string;
   address: string;

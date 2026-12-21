@@ -125,6 +125,9 @@ export async function enviarResumenDiario(ahora: Date, opts: { forzar?: boolean;
     // Mismo tipo que los demás avisos al propietario: el registro de correo ya
     // sabe nombrarlo y el asunto dice que es el resumen.
     kind: 'admin_notice',
+    internal: true,
+    label: 'Resumen diario',
+    preheader: `${plural(asuntos, 'asunto pendiente', 'asuntos pendientes')}: ${reparto.join(' y ')}.`,
     subject: `Resumen diario: ${plural(asuntos, 'asunto pendiente', 'asuntos pendientes')}${r.totales.urgente > 0 ? `, ${plural(r.totales.urgente, 'urgente', 'urgentes')}` : ''}`,
     heading: 'Resumen de pendientes',
     paragraphs: [
@@ -216,9 +219,13 @@ export async function sincronizarAlertas(r: ResultadoPendientes): Promise<{ abie
       const res = await sendBrandMail({
         to: destino,
         kind: 'admin_notice',
+        internal: true,
+        label: 'Urgente',
+        preheader: p.detalle,
         subject: p.titulo,
         heading: p.titulo,
         paragraphs: [p.detalle],
+        details: p.cuenta ? [{ label: 'Cuenta', value: p.cuenta.nombre }] : undefined,
         action: panel ? { label: p.accion, url: `${panel}${p.enlace}` } : undefined,
         workspaceId: p.cuenta?.id ?? null,
       });
