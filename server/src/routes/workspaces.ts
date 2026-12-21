@@ -3,6 +3,7 @@ import { esAvisoInterno, getPortalSettings } from '../brandmail';
 import { z } from 'zod';
 import { assertWorkspaceAccess, currentUser, requireAdmin, requireAuth, requireManager, requireSession } from '../auth';
 import { audit, auditSystem } from '../audit';
+import { exigirSesionDeSkyway } from '../gestionauth';
 import {
   countWorkspaceMembers,
   createUser,
@@ -285,6 +286,11 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     const ws = getWorkspace(id);
     if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
     const body = patchWorkspaceSchema.parse(req.body);
+    // Forzar un reparto que puede tumbar servicios por RAM se decide en Skyway,
+    // con la sesión iniciada: la clave de gestión del panel de Nubimio no puede.
+    if (req.authMethod === 'gestion' && body.forzar === true) {
+      return exigirSesionDeSkyway(reply, 'Forzar el reparto se hace en Skyway, con la sesión iniciada.');
+    }
     const cambiaPlan = body.planId !== undefined && (body.planId || null) !== ws.plan_id;
     // Solo se comprueba al CAMBIAR de plan: reenviar el plan actual (aunque se haya
     // archivado después de contratarlo) no es una contratación nueva.

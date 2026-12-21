@@ -362,6 +362,19 @@ describe('lista cerrada', () => {
     expect((await call('GET', '/api/ai/gateway/config', gestion())).status).toBe(200);
   });
 
+  it('la clave de gestión no puede forzar el reparto de la cuenta (403, sesión de Skyway)', async () => {
+    const alta = await call('POST', '/api/workspaces', gestion(), { name: 'Cuenta sin forzar' });
+    expect(alta.status, JSON.stringify(alta.json)).toBe(201);
+    const id = alta.json.workspace.id;
+
+    const forzada = await call('PATCH', `/api/workspaces/${id}`, gestion(), { consumptionMode: 'cerrado', forzar: true });
+    expect(forzada.status).toBe(403);
+    expect(forzada.json.code).toBe('gestion_session_required');
+
+    const normal = await call('PATCH', `/api/workspaces/${id}`, gestion(), { name: 'Cuenta sin forzar (renombrada)' });
+    expect(normal.status, JSON.stringify(normal.json)).toBe(200);
+  });
+
   it('lo que controla el servidor, crea credenciales o es de otra credencial: 403 sin ejecutarse', async () => {
     const usuarios = listUsers().length;
     const tokens = listApiTokens(admin.id).length;
