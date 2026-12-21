@@ -1154,6 +1154,8 @@ export function initDb(): void {
   marcarOrigenGitExistente();
   // Cobro con tarjeta en curso sin conciliar (bloque propio al final).
   ensureCobroEnCursoSchema();
+  // Alta automática de la web tras el pago: dominio, web y buzón (bloque propio al final).
+  ensureAltaWebSchema();
 }
 
 /**
@@ -5854,4 +5856,85 @@ function ensureVigilanciaDominiosSchema(): void {
  */
 function ensureCobroEnCursoSchema(): void {
   ensureColumn('workspace_invoices', 'stripe_pending_session', 'TEXT');
+}
+
+// ---------- Alta automática de la web: dominio, web y buzón ----------
+
+/**
+ * Esquema del alta automática tras el pago (`altaweb.ts`, `registrador.ts`).
+ *
+ * - `altas_web`: una por presupuesto con la línea `web` (Pack Arranque). Lleva
+ *   el estado del circuito (dominio, registro, DNS, publicación y buzón), el
+ *   token del enlace del cliente (solo su hash, y cifrado para volver a mandarlo)
+ *   y lo que se ha ido creando, para que cada paso sea idempotente.
+ * - `altas_web_eventos`: su historial, que ven la administración y el panel.
+ * - `registros_dominio`: UNA fila por dominio que se compra. Se escribe
+ *   `en_curso` antes de llamar al registrador y la clave única impide pagar dos
+ *   veces el mismo nombre aunque dos pasadas se crucen.
+ * - `workspaces.stripe_customer_id`: el cliente de Stripe de la cuenta (la
+ *   transferencia de Stripe lo exige y le da siempre el mismo IBAN).
+ * - `quotes.propuesta_slug`: la maqueta que acompaña al presupuesto.
+ */
+function ensureAltaWebSchema(): void {
+  ensureColumn('workspaces', 'stripe_customer_id', 'TEXT');
+  ensureColumn('quotes', 'propuesta_slug', 'TEXT');
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS altas_web (
+      id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL,
+      quote_id TEXT NOT NULL UNIQUE,
+      propuesta_slug TEXT,
+      negocio TEXT NOT NULL,
+      municipio TEXT,
+      modo TEXT NOT NULL DEFAULT 'pendiente' CHECK (modo IN ('pendiente', 'propio', 'nuevo')),
+      estado TEXT NOT NULL DEFAULT 'esperando_dominio'
+        CHECK (estado IN ('esperando_dominio', 'esperando_pago_extra', 'registrando', 'esperando_dns', 'publicando', 'hecho', 'atencion', 'cancelada')),
+      dominio TEXT,
+      opciones TEXT NOT NULL DEFAULT '[]',
+      token_hash TEXT NOT NULL UNIQUE,
+      token_enc TEXT,
+      extra_quote_id TEXT,
+      registrador TEXT,
+      proyecto_id TEXT,
+      servicio_id TEXT,
+      mail_domain_id TEXT,
+      buzon_id TEXT,
+      buzon TEXT,
+      recordatorios INTEGER NOT NULL DEFAULT 0,
+      recordatorio_at INTEGER,
+      intentos INTEGER NOT NULL DEFAULT 0,
+      siguiente_at INTEGER,
+      ultimo_error TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      hecha_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_altas_web_ws ON altas_web(workspace_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_altas_web_estado ON altas_web(estado, siguiente_at);
+    CREATE TABLE IF NOT EXISTS altas_web_eventos (
+      id TEXT PRIMARY KEY,
+      alta_id TEXT NOT NULL REFERENCES altas_web(id) ON DELETE CASCADE,
+      tipo TEXT NOT NULL,
+      mensaje TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_altas_web_eventos ON altas_web_eventos(alta_id, created_at);
+    CREATE TABLE IF NOT EXISTS registros_dominio (
+      id TEXT PRIMARY KEY,
+      dominio TEXT NOT NULL UNIQUE,
+      alta_id TEXT,
+      workspace_id TEXT,
+      registrador TEXT NOT NULL,
+      estado TEXT NOT NULL CHECK (estado IN ('en_curso', 'hecho', 'fallido')),
+      precio_cents INTEGER,
+      moneda TEXT,
+      referencia TEXT,
+      zona_id TEXT,
+      ultimo_error TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+  `);
+  // Último resultado de la comprobación del DNS (web y correo) que ve el cliente.
+  ensureColumn('altas_web', 'estado_dns', 'TEXT');
 }

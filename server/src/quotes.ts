@@ -177,6 +177,8 @@ export interface QuoteRow {
   created_by: string | null;
   created_at: number;
   updated_at: number;
+  /** Maqueta que acompaña al presupuesto (servicio `maqueta-<slug>` del proyecto de maquetas). */
+  propuesta_slug?: string | null;
 }
 
 /** Lo que se congela en cada versión enviada: exactamente lo que ve y acepta el cliente. */
@@ -220,6 +222,8 @@ export interface QuoteInput {
   planId?: string | null;
   validUntil?: number | null;
   currency?: string;
+  /** Maqueta que se convierte en la web del cliente al cobrar (alta automática). */
+  propuestaSlug?: string | null;
 }
 
 export interface QuoteAcceptance {
@@ -848,6 +852,7 @@ export function quoteAdminView(q: QuoteRow) {
     intro: q.intro,
     terms: q.terms,
     notesInternal: q.notes_internal,
+    propuestaSlug: q.propuesta_slug ?? null,
     lines: c.lines,
     discountPct: q.discount_pct,
     depositPct: q.deposit_pct,
@@ -1152,6 +1157,7 @@ export function createQuote(input: QuoteInput, actor: string, createdBy: string 
       t,
       t,
     );
+    if (input.propuestaSlug) negocioRun('UPDATE quotes SET propuesta_slug = ? WHERE id = ?', input.propuestaSlug, id);
     addEvent(id, 'created', actor);
     if (input.requestId) {
       negocioRun("UPDATE requests SET quote_id = COALESCE(quote_id, ?), status = CASE WHEN status = 'new' THEN 'in_progress' ELSE status END, updated_at = ? WHERE id = ?", id, t, input.requestId);
@@ -1190,6 +1196,7 @@ export function updateQuote(q: QuoteRow, patch: Partial<QuoteInput>, actor: stri
   if (patch.planId !== undefined) fields.plan_id = patch.planId || null;
   if (patch.validUntil !== undefined) fields.valid_until = patch.validUntil;
   if (patch.currency !== undefined) fields.currency = patch.currency.toUpperCase();
+  if (patch.propuestaSlug !== undefined) fields.propuesta_slug = patch.propuestaSlug || null;
   const keys = Object.keys(fields);
   if (keys.length === 0) return q;
   fields.updated_at = Date.now();

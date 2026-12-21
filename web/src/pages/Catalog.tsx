@@ -423,7 +423,7 @@ export default function CatalogPage() {
 
 // ---------- «Al contratarlo» ----------
 
-const KINDS: ProvisionKind[] = ['none', 'hosting_plan', 'resources', 'mail', 'ai'];
+const KINDS: ProvisionKind[] = ['none', 'hosting_plan', 'resources', 'mail', 'ai', 'web', 'domain'];
 
 function AlContratarlo({
   draft,
@@ -534,6 +534,16 @@ function AlContratarlo({
               <input className="input tnum" inputMode="decimal" value={b.aiBudget} aria-invalid={!!err('aiBudget')} onChange={(e) => onProv({ aiBudget: e.target.value })} placeholder="20,00" />
             </Field>
           </div>
+        )}
+
+        {!usoOTramos && b.kind === 'web' && (
+          <p className="text-xs leading-5 text-sub">
+            Al cobrarse, publica en la cuenta del cliente la maqueta del presupuesto, le pide el dominio (o le propone nombres si el presupuesto incluye «Dominio nuevo») y crea el buzón info@.
+          </p>
+        )}
+
+        {!usoOTramos && b.kind === 'domain' && (
+          <p className="text-xs leading-5 text-sub">Registra el dominio que elija el cliente, a su nombre. Va junto a «Web con dominio y buzón» o como sobrecoste de un dominio más caro.</p>
         )}
 
         <div className="flex items-start justify-between gap-3 border-t border-line pt-3">

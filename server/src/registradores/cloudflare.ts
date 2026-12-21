@@ -1,0 +1,202 @@
+/**
+ * Cloudflare Registrar API (beta desde abril de 2026) y la creación de zonas.
+ *
+ * Solo lo que necesita la compra automática de dominios (`registrador.ts`):
+ * comprobar disponibilidad y precio, registrar, consultar el estado de un
+ * registro en curso y crear o localizar la zona DNS de un dominio.
+ *
+ * Campos tomados de la documentación oficial
+ * (developers.cloudflare.com/registrar/registrar-api/ y
+ * blog.cloudflare.com/registrar-api-beta/, consultadas el 21-12-2026):
+ * - `POST /accounts/{id}/registrar/domain-check` `{domains: [...]}` (hasta 20) →
+ *   `result.domains[]` con `name`, `registrable`, `tier`, `reason` y
+ *   `pricing.{currency, registration_cost, renewal_cost}` (importes en texto).
+ * - `POST /accounts/{id}/registrar/registrations` `{domain_name, contacts?}` →
+ *   201 si ha terminado; 202 con `state: in_progress` si sigue en marcha.
+ * - `GET /accounts/{id}/registrar/registrations/{dominio}/registration-status`
+ *   → `state`: in_progress | succeeded | failed | action_required | blocked.
+ * SIN CONFIRMAR en la documentación (beta): el nombre exacto de los campos del
+ * contacto del titular (se usa la forma del ejemplo: `email`, `phone`,
+ * `postal_info.{name, organization, address.{street, city, state,
+ * postal_code, country_code}}`), si `result` envuelve la respuesta de la
+ * registración y cómo se marca un dominio premium (solo se ve `tier:
+ * "standard"`): todo lo que no es `standard` se trata como premium.
+ *
+ * El token solo viaja en la cabecera Authorization: nunca en un mensaje.
+ */
+import { CLOUDFLARE_API } from '../cloudflare';
+
+const TIMEOUT_MS = 20_000;
+
+export interface CfCredenciales {
+  accountId: string;
+  token: string;
+}
+
+export interface CfComprobacion {
+  dominio: string;
+  libre: boolean;
+  /** Precio de registro en céntimos de USD (null si no lo da). */
+  precioUsdCents: number | null;
+  premium: boolean;
+  /** Motivo de Cloudflare cuando no se puede registrar. */
+  motivo?: string;
+}
+
+export type CfEstadoRegistro = 'in_progress' | 'succeeded' | 'failed' | 'action_required' | 'blocked' | 'desconocido';
+
+export interface CfContacto {
+  email: string;
+  phone: string;
+  postal_info: {
+    name: string;
+    organization?: string;
+    address: { street: string; city: string; state: string; postal_code: string; country_code: string };
+  };
+}
+
+/** Error de Cloudflare ya traducido: `red` si no se sabe qué ha pasado. */
+export class CfRegistrarError extends Error {
+  constructor(
+    message: string,
+    readonly tipo: 'red' | 'proveedor' | 'auth',
+    readonly status: number | null = null,
+  ) {
+    super(message);
+  }
+}
+
+interface Sobre<T> {
+  success?: boolean;
+  errors?: { code?: number; message?: string }[];
+  result?: T;
+}
+
+async function llamar<T>(cred: CfCredenciales, metodo: string, ruta: string, cuerpo?: unknown, extra: Record<string, string> = {}): Promise<{ status: number; sobre: Sobre<T> }> {
+  let res: Response;
+  try {
+    res = await fetch(`${CLOUDFLARE_API}${ruta}`, {
+      method: metodo,
+      headers: { Authorization: `Bearer ${cred.token}`, 'Content-Type': 'application/json', ...extra },
+      body: cuerpo === undefined ? undefined : JSON.stringify(cuerpo),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+  } catch {
+    throw new CfRegistrarError('No se ha podido conectar con Cloudflare.', 'red');
+  }
+  const sobre = (await res.json().catch(() => ({}))) as Sobre<T>;
+  if (res.status === 401 || res.status === 403) {
+    throw new CfRegistrarError('Cloudflare ha rechazado el token del registrador (sin permiso o caducado).', 'auth', res.status);
+  }
+  if (res.status >= 500) throw new CfRegistrarError(`Cloudflare respondió HTTP ${res.status}.`, 'red', res.status);
+  return { status: res.status, sobre };
+}
+
+function mensajeDe(sobre: Sobre<unknown>, status: number): string {
+  const m = sobre.errors?.map((e) => e.message).filter(Boolean).join(' · ');
+  return (m || `Cloudflare respondió HTTP ${status}`).slice(0, 300);
+}
+
+/** Importe en texto de Cloudflare («8.57») a céntimos, hacia arriba. */
+export function aCentimos(texto: unknown): number | null {
+  if (typeof texto !== 'string' && typeof texto !== 'number') return null;
+  const n = Number(texto);
+  if (!Number.isFinite(n) || n < 0) return null;
+  return Math.ceil(Math.round(n * 1000) / 10);
+}
+
+const cuenta = (cred: CfCredenciales) => `/accounts/${encodeURIComponent(cred.accountId)}`;
+
+export async function comprobarCf(cred: CfCredenciales, dominios: string[]): Promise<CfComprobacion[]> {
+  const out: CfComprobacion[] = [];
+  for (let i = 0; i < dominios.length; i += 20) {
+    const lote = dominios.slice(i, i + 20);
+    const { status, sobre } = await llamar<{ domains?: unknown[] }>(cred, 'POST', `${cuenta(cred)}/registrar/domain-check`, { domains: lote });
+    if (status >= 400 || sobre.success === false) throw new CfRegistrarError(mensajeDe(sobre, status), 'proveedor', status);
+    const filas = Array.isArray(sobre.result?.domains) ? (sobre.result!.domains as Record<string, any>[]) : [];
+    for (const d of lote) {
+      const f = filas.find((x) => typeof x?.name === 'string' && x.name.toLowerCase() === d);
+      if (!f) {
+        out.push({ dominio: d, libre: false, precioUsdCents: null, premium: false, motivo: 'sin_respuesta' });
+        continue;
+      }
+      const libre = f.registrable === true;
+      const precio = libre ? aCentimos(f.pricing?.registration_cost) : null;
+      const moneda = typeof f.pricing?.currency === 'string' ? f.pricing.currency.toUpperCase() : 'USD';
+      out.push({
+        dominio: d,
+        // Un precio en otra moneda o ilegible no se puede comparar con el tope:
+        // se trata como no disponible antes que comprar a ciegas.
+        libre: libre && precio !== null && moneda === 'USD',
+        precioUsdCents: moneda === 'USD' ? precio : null,
+        premium: typeof f.tier === 'string' ? f.tier !== 'standard' : false,
+        motivo: libre ? (precio === null || moneda !== 'USD' ? 'precio_desconocido' : undefined) : String(f.reason ?? 'domain_unavailable'),
+      });
+    }
+  }
+  return out;
+}
+
+/** Registra. Devuelve el estado: `succeeded` (201) o el que diga Cloudflare (202). */
+export async function registrarCf(cred: CfCredenciales, dominio: string, contacto: CfContacto): Promise<CfEstadoRegistro> {
+  const { status, sobre } = await llamar<Record<string, any>>(cred, 'POST', `${cuenta(cred)}/registrar/registrations`, {
+    domain_name: dominio,
+    contacts: { registrant: contacto },
+  });
+  if (status === 201) return 'succeeded';
+  if (status === 202) return estadoDe(sobre.result) === 'desconocido' ? 'in_progress' : estadoDe(sobre.result);
+  if (status >= 400 || sobre.success === false) throw new CfRegistrarError(mensajeDe(sobre, status), 'proveedor', status);
+  return estadoDe(sobre.result);
+}
+
+function estadoDe(r: Record<string, any> | undefined): CfEstadoRegistro {
+  const s = r?.state ?? r?.status;
+  return s === 'in_progress' || s === 'succeeded' || s === 'failed' || s === 'action_required' || s === 'blocked' ? s : 'desconocido';
+}
+
+export async function estadoRegistroCf(cred: CfCredenciales, dominio: string): Promise<{ estado: CfEstadoRegistro; error?: string }> {
+  const { status, sobre } = await llamar<Record<string, any>>(
+    cred,
+    'GET',
+    `${cuenta(cred)}/registrar/registrations/${encodeURIComponent(dominio)}/registration-status`,
+  );
+  if (status === 404) return { estado: 'desconocido' };
+  if (status >= 400) throw new CfRegistrarError(mensajeDe(sobre, status), 'proveedor', status);
+  const estado = estadoDe(sobre.result);
+  const e = sobre.result?.error;
+  return { estado, error: e ? String(e.message ?? e.code ?? '').slice(0, 300) : undefined };
+}
+
+/** Zona de un dominio en la cuenta, o null. */
+export async function buscarZonaCf(cred: CfCredenciales, dominio: string): Promise<{ id: string; nameServers: string[] } | null> {
+  const q = new URLSearchParams({ name: dominio, 'account.id': cred.accountId });
+  const { status, sobre } = await llamar<Record<string, any>[]>(cred, 'GET', `/zones?${q}`);
+  if (status >= 400) throw new CfRegistrarError(mensajeDe(sobre, status), 'proveedor', status);
+  const z = (sobre.result ?? []).find((x) => x?.name === dominio);
+  return z ? { id: String(z.id), nameServers: Array.isArray(z.name_servers) ? z.name_servers.map(String) : [] } : null;
+}
+
+/** Crea la zona (o devuelve la que ya hay) para que el DNS del dominio viva en Cloudflare. */
+export async function asegurarZonaCf(cred: CfCredenciales, dominio: string): Promise<{ id: string; nameServers: string[] }> {
+  const ya = await buscarZonaCf(cred, dominio);
+  if (ya && ya.nameServers.length >= 2) return ya;
+  if (!ya) {
+    const { status, sobre } = await llamar<Record<string, any>>(cred, 'POST', '/zones', {
+      name: dominio,
+      account: { id: cred.accountId },
+      type: 'full',
+    });
+    if (status < 400 && sobre.result?.id) {
+      const ns = Array.isArray(sobre.result.name_servers) ? sobre.result.name_servers.map(String) : [];
+      if (ns.length >= 2) return { id: String(sobre.result.id), nameServers: ns };
+    } else if (status >= 400) {
+      // Puede que otra pasada la haya creado entretanto: se vuelve a buscar abajo.
+      const otra = await buscarZonaCf(cred, dominio);
+      if (!otra) throw new CfRegistrarError(mensajeDe(sobre, status), 'proveedor', status);
+      if (otra.nameServers.length >= 2) return otra;
+    }
+  }
+  const final = await buscarZonaCf(cred, dominio);
+  if (!final || final.nameServers.length < 2) throw new CfRegistrarError('Cloudflare no ha devuelto los servidores de nombres de la zona.', 'proveedor');
+  return final;
+}

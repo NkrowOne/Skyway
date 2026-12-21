@@ -6,6 +6,7 @@
  * Todo es opcional: si no hay clave configurada, la ruta lo indica y sigue
  * ofreciéndose la transferencia bancaria. Nunca se registran las claves.
  */
+import { getSetting, setSetting } from './db';
 import { hmacSha256, safeEqual } from './util';
 
 const STRIPE_API = 'https://api.stripe.com/v1';
@@ -31,6 +32,39 @@ export interface StripeCheckoutOpts {
    * diferidos (adeudo SEPA) cuya sesión queda «complete» días antes de cobrarse.
    */
   soloTarjeta?: boolean;
+  /**
+   * Transferencia bancaria de Stripe (saldo del cliente): Stripe da al cliente un
+   * IBAN virtual y una referencia, y concilia solo. Exige `customer`. Con
+   * `soloTarjeta`, los métodos quedan en tarjeta + transferencia (nunca adeudo).
+   */
+  transferencia?: { customer: string; country: TransferCountry } | null;
+}
+
+/**
+ * Países con IBAN virtual de Stripe para la transferencia europea. España no:
+ * Stripe retira los IBAN españoles (aviso de Stripe sobre los VBAN de España).
+ */
+export const TRANSFER_COUNTRIES = ['BE', 'DE', 'FR', 'IE', 'NL'] as const;
+export type TransferCountry = (typeof TRANSFER_COUNTRIES)[number];
+
+export interface StripeBankTransferSettings {
+  enabled: boolean;
+  country: TransferCountry;
+}
+
+/** Ajustes de la transferencia por Stripe (en `settings`, como las claves). Por defecto, apagada y NL. */
+export function getStripeBankTransfer(): StripeBankTransferSettings {
+  const country = (getSetting('stripeBankTransferCountry') ?? '').toUpperCase();
+  return {
+    enabled: getSetting('stripeBankTransfer') === '1',
+    country: (TRANSFER_COUNTRIES as readonly string[]).includes(country) ? (country as TransferCountry) : 'NL',
+  };
+}
+
+export function setStripeBankTransfer(patch: Partial<StripeBankTransferSettings>): StripeBankTransferSettings {
+  if (patch.enabled !== undefined) setSetting('stripeBankTransfer', patch.enabled ? '1' : null);
+  if (patch.country !== undefined) setSetting('stripeBankTransferCountry', patch.country);
+  return getStripeBankTransfer();
 }
 
 /**
@@ -66,8 +100,23 @@ export async function createStripeCheckout(secretKey: string, opts: StripeChecko
   params.set('line_items[0][price_data][currency]', opts.currency.toLowerCase());
   params.set('line_items[0][price_data][unit_amount]', String(stripeAmount(opts.amountCents, opts.currency)));
   params.set('line_items[0][price_data][product_data][name]', `Factura ${opts.invoiceNumber}`);
-  if (opts.customerEmail) params.set('customer_email', opts.customerEmail);
-  if (opts.soloTarjeta) params.set('payment_method_types[0]', 'card');
+  // `customer_email` y `customer` son excluyentes en Stripe: con cliente, el correo ya va en él.
+  if (opts.customerEmail && !opts.transferencia) params.set('customer_email', opts.customerEmail);
+  if (opts.transferencia) {
+    params.set('customer', opts.transferencia.customer);
+    params.set('payment_method_options[customer_balance][funding_type]', 'bank_transfer');
+    params.set('payment_method_options[customer_balance][bank_transfer][type]', 'eu_bank_transfer');
+    params.set('payment_method_options[customer_balance][bank_transfer][eu_bank_transfer][country]', opts.transferencia.country);
+    // Con métodos dinámicos (sin `payment_method_types`) Stripe enseña lo que
+    // esté activo en el Dashboard. Solo tarjeta + transferencia cuando se pide
+    // `soloTarjeta`: así nunca entra un adeudo SEPA.
+    if (opts.soloTarjeta) {
+      params.set('payment_method_types[0]', 'card');
+      params.set('payment_method_types[1]', 'customer_balance');
+    }
+  } else if (opts.soloTarjeta) {
+    params.set('payment_method_types[0]', 'card');
+  }
 
   let res: Response;
   try {
@@ -186,4 +235,53 @@ export function verifyStripeSignature(
   const expected = hmacSha256(secret, `${t}.${rawBody}`);
   // safeEqual sobre TODAS: no se corta al primer acierto para no filtrar por tiempo.
   return signatures.reduce((ok, sig) => safeEqual(sig, expected) || ok, false);
+}
+
+/**
+ * Cliente de Stripe de una cuenta: lo reutiliza si Stripe aún lo conoce y, si
+ * no (borrado, de otra cuenta de Stripe o sin crear), crea otro. La
+ * transferencia lo exige y así cada cuenta conserva su IBAN virtual. Devuelve
+ * el id y si es nuevo (el llamante lo guarda).
+ */
+export async function ensureStripeCustomer(
+  secretKey: string,
+  input: { existingId: string | null | undefined; name: string; email: string | null; workspaceId: string },
+): Promise<{ id: string; created: boolean }> {
+  if (!secretKey) throw new StripeError('No hay ninguna clave secreta de Stripe configurada.');
+  const auth = { Authorization: `Bearer ${secretKey}` };
+  if (input.existingId && /^cus_[A-Za-z0-9]+$/.test(input.existingId)) {
+    let res: Response;
+    try {
+      res = await fetch(`${STRIPE_API}/customers/${encodeURIComponent(input.existingId)}`, { headers: auth, signal: AbortSignal.timeout(15_000) });
+    } catch (err: any) {
+      throw new StripeError(`No se pudo conectar con Stripe: ${err?.message || 'error de red'}`);
+    }
+    const body: any = await res.json().catch(() => ({}));
+    if (res.status === 401) throw new StripeError('Stripe rechazó la clave secreta (401).');
+    if (res.ok && body?.id === input.existingId && !body?.deleted) return { id: input.existingId, created: false };
+    if (res.ok || res.status === 404) {
+      // Borrado o desconocido: se crea otro abajo.
+    } else {
+      throw new StripeError(body?.error?.message || `Stripe respondió HTTP ${res.status}`);
+    }
+  }
+  const params = new URLSearchParams();
+  params.set('name', input.name.slice(0, 250));
+  if (input.email) params.set('email', input.email);
+  params.set('metadata[workspaceId]', input.workspaceId);
+  let res: Response;
+  try {
+    res = await fetch(`${STRIPE_API}/customers`, {
+      method: 'POST',
+      headers: { ...auth, 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: params.toString(),
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch (err: any) {
+    throw new StripeError(`No se pudo conectar con Stripe: ${err?.message || 'error de red'}`);
+  }
+  const body: any = await res.json().catch(() => ({}));
+  if (res.status === 401) throw new StripeError('Stripe rechazó la clave secreta (401).');
+  if (!res.ok || typeof body?.id !== 'string') throw new StripeError(body?.error?.message || `Stripe respondió HTTP ${res.status}`);
+  return { id: body.id, created: true };
 }
