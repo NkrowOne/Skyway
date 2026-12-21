@@ -1,0 +1,260 @@
+/**
+ * Documentos que el cliente acepta al contratar (RGPD art. 28.9): el contrato
+ * de encargo del tratamiento, con la lista de subencargados como anexo, y las
+ * condiciones de dominios (contrato de revendedor, cláusulas 4.1, 4.7 y 4.8).
+ *
+ * - La versión y la URL vigentes de cada documento son un ajuste del panel
+ *   (`legal_documentos`). El texto lo publica la web de Nubimio
+ *   (`docs/legal/` de ese repositorio).
+ * - Cada aceptación queda en `aceptaciones_legales` con la versión, la URL, la
+ *   fecha, la IP, el navegador y por dónde llegó. No se borra ni se edita: es
+ *   la prueba de la aceptación.
+ * - Falla cerrado: sin versión configurada no se acepta ningún presupuesto, y
+ *   sin una aceptación de cada documento no se activa el correo, la web ni el
+ *   dominio de la cuenta (`provision.ts`).
+ * - Una versión nueva no bloquea lo que ya funciona: el contrato prevé avisar
+ *   con 30 días y que el cliente pueda oponerse (cláusula 8). El Área de
+ *   clientes la enseña para aceptarla y el panel envía el aviso por correo.
+ */
+import crypto from 'crypto';
+import { getSetting, negocioAll, negocioGet, negocioRun, setSetting } from './db';
+import { safeParse } from './util';
+
+export type DocumentoLegalId = 'encargo' | 'dominios';
+
+export const DOCUMENTOS_LEGALES: readonly { id: DocumentoLegalId; titulo: string }[] = [
+  { id: 'encargo', titulo: 'Contrato de encargo del tratamiento' },
+  { id: 'dominios', titulo: 'Condiciones de dominios' },
+];
+
+export const ID_DOCUMENTOS = DOCUMENTOS_LEGALES.map((d) => d.id) as [DocumentoLegalId, ...DocumentoLegalId[]];
+
+export type ViaAceptacion = 'client_link' | 'client_portal';
+
+export interface DocumentoLegal {
+  id: DocumentoLegalId;
+  titulo: string;
+  /** Vacío mientras no se configure en el panel. */
+  version: string;
+  url: string;
+  /** Cuándo se guardó esta versión. */
+  desde: number | null;
+  /** Última versión de la que se avisó por correo a los clientes, y cuándo. */
+  avisada: { version: string; at: number } | null;
+}
+
+export interface AceptacionLegalRow {
+  id: string;
+  workspace_id: string;
+  documento: DocumentoLegalId;
+  version: string;
+  url: string;
+  at: number;
+  ip: string;
+  ua: string;
+  via: ViaAceptacion;
+  nombre: string;
+  user_id: string | null;
+  quote_id: string | null;
+}
+
+export class LegalError extends Error {
+  constructor(
+    public status: number,
+    public code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+const AJUSTE = 'legal_documentos';
+const VERSION_RE = /^[0-9A-Za-z][0-9A-Za-z.\-]{0,39}$/;
+
+interface Guardado {
+  version?: string;
+  url?: string;
+  desde?: number;
+  avisada?: { version: string; at: number };
+}
+
+function leerAjuste(): Partial<Record<DocumentoLegalId, Guardado>> {
+  const raw = safeParse<unknown>(getSetting(AJUSTE), {});
+  return raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Partial<Record<DocumentoLegalId, Guardado>>) : {};
+}
+
+export function getDocumentosLegales(): DocumentoLegal[] {
+  const ajuste = leerAjuste();
+  return DOCUMENTOS_LEGALES.map((d) => {
+    const g = ajuste[d.id] ?? {};
+    const version = typeof g.version === 'string' ? g.version : '';
+    const url = typeof g.url === 'string' ? g.url : '';
+    return {
+      id: d.id,
+      titulo: d.titulo,
+      version,
+      url,
+      desde: typeof g.desde === 'number' ? g.desde : null,
+      avisada: g.avisada && typeof g.avisada.version === 'string' && typeof g.avisada.at === 'number' ? g.avisada : null,
+    };
+  });
+}
+
+export function documentoLegal(id: DocumentoLegalId): DocumentoLegal {
+  return getDocumentosLegales().find((d) => d.id === id)!;
+}
+
+/** Todos los documentos tienen versión y URL. */
+export function legalConfigurado(): boolean {
+  return getDocumentosLegales().every((d) => d.version !== '' && d.url !== '');
+}
+
+/**
+ * La URL del texto: siempre https (en local, también http://localhost), sin
+ * usuario ni contraseña. Es lo que el cliente abre antes de marcar la casilla.
+ */
+export function urlDocumentoValida(url: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  if (u.username || u.password) return false;
+  if (u.protocol === 'https:') return true;
+  return u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1');
+}
+
+/** Guarda la versión y la URL vigentes de un documento. Devuelve si la versión ha cambiado. */
+export function guardarDocumentoLegal(id: DocumentoLegalId, datos: { version: string; url: string }): { documento: DocumentoLegal; versionNueva: boolean } {
+  const version = datos.version.trim();
+  const url = datos.url.trim();
+  if (!VERSION_RE.test(version)) throw new LegalError(400, 'validation', 'La versión solo admite letras, números, puntos y guiones (hasta 40).');
+  if (url.length > 500 || !urlDocumentoValida(url)) throw new LegalError(400, 'validation', 'La dirección del documento debe empezar por https://.');
+  const ajuste = leerAjuste();
+  const antes = ajuste[id] ?? {};
+  const versionNueva = antes.version !== version;
+  ajuste[id] = { ...antes, version, url, desde: versionNueva || typeof antes.desde !== 'number' ? Date.now() : antes.desde };
+  setSetting(AJUSTE, JSON.stringify(ajuste));
+  return { documento: documentoLegal(id), versionNueva };
+}
+
+export function marcarAvisoEnviado(id: DocumentoLegalId, version: string): void {
+  const ajuste = leerAjuste();
+  ajuste[id] = { ...(ajuste[id] ?? {}), avisada: { version, at: Date.now() } };
+  setSetting(AJUSTE, JSON.stringify(ajuste));
+}
+
+/**
+ * Comprueba que lo que el cliente ha visto es lo vigente. Sin configurar, 409
+ * `legal_not_configured`; con una versión distinta, 409 `legal_changed` (se
+ * publicó otra mientras el cliente tenía la página abierta).
+ */
+export function comprobarVersionesVistas(vistas: unknown): Record<DocumentoLegalId, DocumentoLegal> {
+  if (!legalConfigurado()) {
+    throw new LegalError(409, 'legal_not_configured', 'Todavía no se puede contratar: faltan por publicar las condiciones. Inténtelo más tarde o póngase en contacto con nosotros.');
+  }
+  const v = vistas && typeof vistas === 'object' ? (vistas as Record<string, unknown>) : {};
+  const out = {} as Record<DocumentoLegalId, DocumentoLegal>;
+  for (const d of getDocumentosLegales()) {
+    if (v[d.id] !== d.version) {
+      throw new LegalError(409, 'legal_changed', `Se ha publicado una versión nueva de «${d.titulo}». Vuelva a cargar la página y revísela antes de aceptar.`);
+    }
+    out[d.id] = d;
+  }
+  return out;
+}
+
+/**
+ * Apunta la aceptación de cada documento vigente. Va dentro de la transacción
+ * de quien la llama (aceptar un presupuesto) o sola (Área de clientes).
+ * Idempotente por cuenta, documento y versión: aceptar dos veces la misma no
+ * duplica la prueba.
+ */
+export function registrarAceptacionesLegales(
+  workspaceId: string,
+  documentos: Record<DocumentoLegalId, DocumentoLegal>,
+  actor: { via: ViaAceptacion; ip: string; ua: string; nombre: string; userId: string | null; quoteId: string | null },
+  at = Date.now(),
+): Record<DocumentoLegalId, string> {
+  const versiones = {} as Record<DocumentoLegalId, string>;
+  for (const d of Object.values(documentos)) {
+    versiones[d.id] = d.version;
+    negocioRun(
+      `INSERT INTO aceptaciones_legales (id, workspace_id, documento, version, url, at, ip, ua, via, nombre, user_id, quote_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (workspace_id, documento, version) DO NOTHING`,
+      `acl_${crypto.randomBytes(10).toString('hex')}`,
+      workspaceId,
+      d.id,
+      d.version,
+      d.url,
+      at,
+      actor.ip.slice(0, 100),
+      actor.ua.slice(0, 400),
+      actor.via,
+      actor.nombre.slice(0, 120),
+      actor.userId,
+      actor.quoteId,
+    );
+  }
+  return versiones;
+}
+
+export function aceptacionesDe(workspaceId: string): AceptacionLegalRow[] {
+  return negocioAll<AceptacionLegalRow>('SELECT * FROM aceptaciones_legales WHERE workspace_id = ? ORDER BY at DESC LIMIT 200', workspaceId);
+}
+
+/**
+ * La cuenta ha aceptado alguna versión de cada documento: puede darse de alta
+ * (correo, web y dominio). Una versión posterior sin aceptar no lo impide.
+ */
+export function cuentaConContrato(workspaceId: string): boolean {
+  for (const d of DOCUMENTOS_LEGALES) {
+    if (!negocioGet('SELECT 1 FROM aceptaciones_legales WHERE workspace_id = ? AND documento = ? LIMIT 1', workspaceId, d.id)) return false;
+  }
+  return true;
+}
+
+export interface EstadoLegalCuenta {
+  documento: DocumentoLegalId;
+  titulo: string;
+  version: string;
+  url: string;
+  /** La última versión que aceptó la cuenta, si aceptó alguna. */
+  aceptada: { version: string; at: number } | null;
+  /** Hay una versión vigente que la cuenta no ha aceptado. */
+  pendiente: boolean;
+}
+
+export function estadoLegalDe(workspaceId: string): EstadoLegalCuenta[] {
+  return getDocumentosLegales().map((d) => {
+    const ultima = negocioGet<{ version: string; at: number }>(
+      'SELECT version, at FROM aceptaciones_legales WHERE workspace_id = ? AND documento = ? ORDER BY at DESC LIMIT 1',
+      workspaceId,
+      d.id,
+    );
+    const actual = d.version
+      ? negocioGet('SELECT 1 FROM aceptaciones_legales WHERE workspace_id = ? AND documento = ? AND version = ?', workspaceId, d.id, d.version)
+      : undefined;
+    return {
+      documento: d.id,
+      titulo: d.titulo,
+      version: d.version,
+      url: d.url,
+      aceptada: ultima ? { version: ultima.version, at: ultima.at } : null,
+      pendiente: d.version !== '' && !actual,
+    };
+  });
+}
+
+/** Cuentas que aceptaron alguna versión de un documento: a quién avisar de un cambio. */
+export function cuentasConAceptacion(documento: DocumentoLegalId): string[] {
+  return negocioAll<{ workspace_id: string }>('SELECT DISTINCT workspace_id FROM aceptaciones_legales WHERE documento = ?', documento).map((r) => r.workspace_id);
+}
+
+/** Vista pública de los documentos para quien va a aceptar (presupuesto o Área de clientes). */
+export function documentosParaAceptar(): { id: DocumentoLegalId; titulo: string; version: string; url: string }[] {
+  if (!legalConfigurado()) return [];
+  return getDocumentosLegales().map(({ id, titulo, version, url }) => ({ id, titulo, version, url }));
+}

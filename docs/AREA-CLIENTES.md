@@ -100,7 +100,7 @@ mensaje>` en `400 validation`). Importes en céntimos; fechas en milisegundos.
 | `POST /api/portal/access/verify` | `{ token }` → `{ user: { id, email, role }, workspace: { id, name } }` o `401 invalid_token` |
 | `GET /api/portal/quotes/by-token/:token` | `{ quote }` (marca «visto») |
 | `GET /api/portal/quotes/by-token/:token/pdf` | PDF |
-| `POST /api/portal/quotes/by-token/:token/accept` | `QuoteAcceptInput` → `{ quote, account: { created, accessEmailSent } }` |
+| `POST /api/portal/quotes/by-token/:token/accept` | `QuoteAcceptInput` (con `acceptLegal: true` y `legalVersions: { encargo, dominios }`, las versiones de `quote.legalDocuments` que ha visto el cliente) → `{ quote, account: { created, accessEmailSent } }`; `409 legal_not_configured` sin versiones en el panel, `409 legal_changed` si se publicó otra (ver «Contrato de encargo») |
 | `POST /api/portal/quotes/by-token/:token/reject` | `{ reason? }` → `{ quote }` |
 | `POST /api/portal/quotes/by-token/:token/comment` | `{ message }` (10-2000) → `{ quote }` |
 | `POST /api/portal/quotes/by-token/:token/transfer-notice` | `{ ok: true, transferNotifiedAt }` |
@@ -119,6 +119,8 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 | `GET /api/portal/accounts/:ws/quotes/:id` | `{ quote }` |
 | `GET /api/portal/accounts/:ws/quotes/:id/pdf` | PDF |
 | `POST /api/portal/accounts/:ws/quotes/:id/accept` · `reject` · `comment` · `transfer-notice` · `stripe-link` | Igual que por enlace |
+| `GET /api/portal/accounts/:ws/legal` | `{ documentos: [{ documento, titulo, version, url, aceptada: { version, at } \| null, pendiente }] }` (también en `overview.legal`) |
+| `POST /api/portal/accounts/:ws/legal/accept` | `{ name, accept: true, versions: { encargo, dominios } }` → `{ documentos }`; pone en marcha lo que esperaba al contrato |
 | `POST /api/portal/accounts/:ws/sso` | `{ target: 'skyway' \| 'mailway' }` → `{ url, expiresAt }` |
 | `GET /api/portal/accounts/:ws/activity?limit=&before=` | Actividad de la cuenta → `{ items, nextBefore }` (ver «Actividad») |
 | `GET /api/portal/accounts/:ws/catalog` | Servicios que se pueden pedir → `{ currency, autoQuote, items }` |
@@ -500,6 +502,24 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
   - Códigos: `not_found`, `alta_cerrada`, `dominio_invalido`, `dominio_ocupado`,
     `ya_elegido`, `registrador_no_configurado` y `demasiadas_peticiones`.
 
+### Contrato de encargo
+
+El cliente acepta el contrato de encargo del tratamiento (RGPD art. 28.9) y las
+condiciones de dominios al aceptar un presupuesto, con una casilla y las
+versiones que ha visto (`legal.ts`). Se guarda en `aceptaciones_legales` la
+versión, la URL, la fecha, la IP y el navegador (`X-Portal-Client-Ip` y
+`X-Portal-Client-Ua`), por dónde llegó y el presupuesto. Falla cerrado: sin
+versión y URL configuradas en el panel (Área de clientes → «Contrato de encargo
+y condiciones de dominios») no se acepta ningún presupuesto.
+
+La aceptación manual del administrador no los da por aceptados. Mientras la
+cuenta no haya aceptado alguna versión de cada documento, los trabajos que
+tratan datos del cliente o registran a su nombre (`mail`, `web` y `domain`)
+esperan sin gastar intentos, con el motivo en el presupuesto; el cliente los
+acepta en el Área de clientes. Una versión nueva no para lo que ya funciona:
+queda `pendiente` y el panel avisa por correo, una vez por versión y con 30 días
+de preaviso (cláusula 8 del contrato).
+
 ## 3. Administración (sesión o token `sky_` de administrador)
 
 | Método y ruta | Qué hace |
@@ -508,6 +528,10 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
 | `GET /api/portal-admin/keys` | `{ keys: { id, name, prefix, status, createdAt, lastUsedAt }[] }` |
 | `POST /api/portal-admin/keys` | `{ name }` → `{ key, info }` (exige sesión de navegador; el secreto, una sola vez) |
 | `DELETE /api/portal-admin/keys/:id` | Revoca (exige sesión de navegador) |
+| `GET /api/legal/documentos` | `{ documentos: [{ id, titulo, version, url, desde, avisada }], configurado }` |
+| `PUT /api/legal/documentos/:id` | `{ version, url }` (https) → `{ documento, versionNueva, configurado }` (exige sesión de navegador) |
+| `POST /api/legal/documentos/:id/avisar` | `{ cambios, desde: 'AAAA-MM-DD' }` (30 días o más) → `{ enviados, fallidos }`; una vez por versión (`409 already_notified`; exige sesión de navegador) |
+| `GET /api/workspaces/:id/legal` | `{ documentos, aceptaciones: [{ documento, version, url, at, ip, ua, via, nombre, quoteId }] }` |
 | `POST /api/portal-admin/test-email` | `{ to? }` → correo de prueba con la plantilla de marca |
 
 `skywayUrl` es la URL pública del panel para los saltos. Si el servidor tiene

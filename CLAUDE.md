@@ -162,6 +162,14 @@ Si arreglas un fallo con una prueba que lo reproduce, mejor.
   en el servidor con un id de un solo uso (10 min) y comprueba la pertenencia
   antes de llamar a Mailway. Si tocas la lista, actualiza
   `server/test/whatsapp.test.ts`.
+- **Contrato de encargo** (`legal.ts`, `routes/legal.ts`,
+  [docs/AREA-CLIENTES.md](docs/AREA-CLIENTES.md), «Contrato de encargo»):
+  ningún alta sin el contrato de encargo y las condiciones de dominios
+  aceptados por el cliente (casilla al aceptar el presupuesto o en el Área de
+  clientes). Falla cerrado: sin versión configurada no se acepta un
+  presupuesto, y los trabajos `mail`, `web` y `domain` esperan a que la cuenta
+  los acepte. La aceptación del administrador nunca cuenta como la del
+  cliente. `aceptaciones_legales` es la prueba: no se edita ni se borra.
 - **Recuperación de la cuenta** (`recoverycodes.ts`, `routes/auth.ts`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §4): códigos de recuperación
   para cualquier cuenta (se generan con la sesión del navegador y la
