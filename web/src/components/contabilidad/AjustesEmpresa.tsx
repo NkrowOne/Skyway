@@ -13,7 +13,7 @@ const esCorreo = (v: string) => !v.trim() || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v
 export function AjustesEmpresa({ q }: { q: Consulta }) {
   const p = q.data?.profile;
   const { d, set, sucio, descartar } = useBorrador(
-    p ? { companyName: p.companyName, taxId: p.taxId, email: p.email, phone: p.phone, address: p.address } : undefined,
+    p ? { tradeName: p.tradeName ?? '', companyName: p.companyName, taxId: p.taxId, email: p.email, phone: p.phone, address: p.address } : undefined,
   );
   const guardar = useGuardarPerfil('Datos de la empresa guardados');
   const [guardado, destello] = useFlash();
@@ -31,6 +31,12 @@ export function AjustesEmpresa({ q }: { q: Consulta }) {
         {d && (
           <>
             <Cuerpo>
+              <Field
+                label="Nombre comercial"
+                hint="Opcional. Encabeza facturas y presupuestos; debajo, en pequeño, salen el titular, el NIF y la dirección. Si se deja vacío, los encabeza el nombre o razón social."
+              >
+                <input className="input sm:max-w-sm" maxLength={120} value={d.tradeName} onChange={(e) => set({ tradeName: e.target.value })} placeholder="Marca Ejemplo" autoComplete="off" />
+              </Field>
               <div className="grid gap-3.5 sm:grid-cols-2">
                 <Field label="Nombre o razón social" hint={d.companyName.trim() ? undefined : 'Obligatorio para emitir facturas.'}>
                   <input className="input" value={d.companyName} onChange={(e) => set({ companyName: e.target.value })} placeholder="Empresa Ejemplo, S. L." autoComplete="organization" />
@@ -62,7 +68,7 @@ export function AjustesEmpresa({ q }: { q: Consulta }) {
               guardando={guardar.isPending}
               guardado={guardado}
               invalido={!correoValido}
-              onGuardar={() => guardar.mutate({ ...d, email: d.email.trim() }, { onSuccess: destello })}
+              onGuardar={() => guardar.mutate({ ...d, tradeName: d.tradeName.trim(), email: d.email.trim() }, { onSuccess: destello })}
               onDescartar={descartar}
               nota="Las facturas ya emitidas conservan los datos con los que se emitieron."
             />

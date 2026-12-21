@@ -404,6 +404,9 @@ function invoicePdfData(inv: InvoiceRow): InvoicePdfData {
     dueAt: inv.due_at ?? (inv.issued_at ? inv.issued_at + profile.paymentTermsDays * 86_400_000 : null),
     currency: inv.currency,
     issuer: {
+      // Una factura emitida conserva la cabecera con la que salió: si se emitió
+      // antes del nombre comercial, sigue encabezada por la razón social.
+      tradeName: snap ? (snap.tradeName ?? '') : profile.tradeName,
       companyName: snap?.companyName ?? profile.companyName,
       taxId: snap?.taxId ?? profile.taxId,
       address: snap?.address ?? profile.address,
@@ -537,6 +540,7 @@ export async function sendInvoiceEmail(inv: InvoiceRow, opts: { manual?: boolean
 
 function issuerSnapshot(profile: BillingProfile): IssuerSnapshot {
   return {
+    tradeName: profile.tradeName,
     companyName: profile.companyName,
     taxId: profile.taxId,
     address: profile.address,

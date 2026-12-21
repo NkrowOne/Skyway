@@ -332,7 +332,8 @@ export interface PortalQuote {
   intro: string;
   terms: string;
   customer: { name: string; contactName: string; email: string; taxId: string; address: string; country: string };
-  issuer: { companyName: string; taxId: string; address: string; email: string; phone: string };
+  /** `tradeName`: nombre comercial que encabeza el presupuesto ('' = la razón social). */
+  issuer: { tradeName: string; companyName: string; taxId: string; address: string; email: string; phone: string };
   lines: (Omit<QuoteLine, 'productId' | 'provision' | 'condition'> & { amountCents: number })[];
   discountPct: number;
   depositPct: number;
@@ -965,7 +966,7 @@ function isExpired(q: QuoteRow, now = Date.now()): boolean {
 
 function issuerOf() {
   const p = getBillingProfile();
-  return { companyName: p.companyName || brandName(), taxId: p.taxId, address: p.address, email: supportEmail() || p.email, phone: p.phone };
+  return { tradeName: p.tradeName, companyName: p.companyName || brandName(), taxId: p.taxId, address: p.address, email: supportEmail() || p.email, phone: p.phone };
 }
 
 /** Contenido aceptado (la versión que firmó el cliente); si no, la última enviada. */

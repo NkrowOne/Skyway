@@ -27,7 +27,13 @@ y trabajos) y `routes/portalservicios.ts` (ampliaciones del Área de clientes).
 `workspaces` tiene además `contact_name` y `contact_phone` (`contactName` y
 `contactPhone` en `PATCH /api/workspaces/:id`), y el perfil fiscal,
 `accountHolder`: titular de la cuenta bancaria que se muestra en el pago por
-transferencia (si está vacío, la razón social).
+transferencia (si está vacío, la razón social), y `tradeName`: nombre comercial.
+Si lo hay (y no es la razón social), encabeza el presupuesto y la factura, en
+pantalla y en el PDF, y debajo, en una línea pequeña, va «Titular: nombre · NIF
+· dirección»; vacío, los encabeza la razón social, como antes. Sale en
+`issuer.tradeName` del presupuesto (`/api/portal/*`) y en el `issuer_snapshot`
+de las facturas emitidas desde este cambio (las anteriores siguen con la
+cabecera con la que se emitieron).
 
 Cada línea lleva `label`, `description` opcional, `qty` (hasta 3 decimales),
 `unitCents`, `taxRate` (el indicado, el del producto o el del perfil),
