@@ -287,6 +287,39 @@ function Dondominio({ ajustes }: { ajustes: RegistradorAjustesView }) {
   );
 }
 
+/**
+ * Buzón de respuestas en un paso: Skyway busca el buzón en Mailway, crea la
+ * contraseña de aplicación y la guarda sin enseñarla. Solo con la sesión.
+ */
+function ConectarRespuestas({ actual }: { actual: string | null }) {
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const [buzon, setBuzon] = useState(actual ?? '');
+  const conectar = useMutation({
+    mutationFn: () => api.post<{ ok: boolean; ajustes: RegistradorAjustesView }>('/registrador/respuestas/conectar', { buzon: buzon.trim() }),
+    onSuccess: (res) => {
+      queryClient.setQueryData(['registradorAjustes'], res.ajustes);
+      toast('Buzón de respuestas conectado con Mailway.', 'ok');
+    },
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
+  return (
+    <div className="flex flex-col gap-2 rounded-lg border border-line p-3">
+      <p className="text-xs leading-5 text-sub">
+        Con Mailway conectado, escribe la dirección del buzón: Skyway crea la contraseña de aplicación y la guarda sin mostrarla.
+      </p>
+      <div className="flex flex-wrap items-end gap-2">
+        <Field label="Buzón en Mailway">
+          <input className="input" type="email" autoComplete="off" value={buzon} onChange={(e) => setBuzon(e.target.value)} />
+        </Field>
+        <Button size="sm" onClick={() => conectar.mutate()} loading={conectar.isPending} disabled={!buzon.trim()}>
+          Conectar con Mailway
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 function Respuestas({ ajustes }: { ajustes: RegistradorAjustesView }) {
   const r = ajustes.respuestas;
   const [sessionUrl, setSessionUrl] = useState(r.sessionUrl ?? '');
@@ -317,6 +350,8 @@ function Respuestas({ ajustes }: { ajustes: RegistradorAjustesView }) {
       <p className="text-xs leading-5 text-sub">
         Los correos de elección de dominio piden responder a este buzón. Se lee por JMAP con una contraseña de aplicación de Mailway.
       </p>
+      <ConectarRespuestas actual={r.buzon} />
+      <p className="text-xs leading-5 text-sub">O a mano, con otro servidor JMAP:</p>
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="URL de sesión JMAP" hint="Por ejemplo, https://mail.tudominio.es/.well-known/jmap">
           <input className="input font-mono text-xs" autoComplete="off" spellCheck={false} value={sessionUrl} onChange={(e) => setSessionUrl(e.target.value)} />

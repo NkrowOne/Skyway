@@ -557,6 +557,7 @@ export const TITULOS_ADMIN: Record<string, string> = {
   legal_documento_guardado: 'Versión de un documento legal guardada',
   legal_cambio_avisado: 'Cambio de un documento legal avisado a los clientes',
   plazos_purgados: 'Datos borrados al pasar su plazo de conservación',
+  respuestas_conectadas: 'Buzón de respuestas conectado con Mailway',
   github_app_created: 'Aplicación de GitHub creada',
   github_app_disconnected: 'Aplicación de GitHub desconectada',
   github_app_webhook_updated: 'Webhook de la aplicación de GitHub modificado',
