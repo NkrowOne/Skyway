@@ -119,7 +119,7 @@ function sendPdf(reply: FastifyReply, filename: string, pdf: Buffer): FastifyRep
 
 type ConContacto = WorkspaceRow & { contact_name?: string | null; contact_phone?: string | null };
 
-function portalAccount(ws: WorkspaceRow) {
+export function portalAccount(ws: WorkspaceRow) {
   const w = ws as ConContacto;
   return {
     id: ws.id,
@@ -177,7 +177,7 @@ function portalPlan(ws: WorkspaceRow) {
 // ---------- facturas ----------
 
 /** Solo lo expedido: emitidas, cobradas o anuladas. Un borrador no existe para el cliente. */
-function visibleInvoice(inv: InvoiceRow | undefined, workspaceId: string): inv is InvoiceRow {
+export function visibleInvoice(inv: InvoiceRow | undefined, workspaceId: string): inv is InvoiceRow {
   return !!inv && inv.workspace_id === workspaceId && inv.status !== 'draft';
 }
 
@@ -215,6 +215,13 @@ function portalInvoice(inv: InvoiceRow, termsDays: number, ahora: number) {
     cardPayment: inv.status === 'issued' && !inv.stripe_pending_session && inv.total_cents > 0 && stripeDisponible(),
     transferNotifiedAt: inv.transfer_notified_at ?? null,
   };
+}
+
+/** La factura como la ve el cliente, con el plazo de pago del perfil vivo (exportación de datos). */
+export function portalInvoiceView(inv: InvoiceRow, ahora = Date.now()) {
+  const days = getBillingProfile().paymentTermsDays;
+  const { stripeUrl: _url, cardPayment: _pago, ...vista } = portalInvoice(inv, Number.isFinite(days) ? days : 30, ahora);
+  return vista;
 }
 
 // ---------- servicios (sin Docker: estado guardado) ----------

@@ -1,0 +1,550 @@
+/**
+ * Exportación de los datos de una cuenta (RGPD art. 15 y 20; encargo RGPD 1
+ * de Nubimio; cláusula 13 del contrato de encargo).
+ *
+ * Un ZIP con lo que la cuenta tiene en Skyway, contado como lo ve el cliente
+ * en el Área de clientes, más los ficheros de sus webs subidas y una copia
+ * nueva de sus bases de datos. Nunca va lo interno: costes, notas internas,
+ * avisos de operación, el registro de auditoría, contraseñas, tokens, claves
+ * ni valores de variables. El contenido de los buzones no pasa por Skyway:
+ * Mailway lo entrega en su propio panel (fase 2; `correo/LEEME.txt`).
+ *
+ * El ZIP se prepara en segundo plano en `DATA_DIR/exportaciones` (fuera de
+ * las copias externas, ver `scripts/copias/copias.sh`), con permisos 0600, y
+ * se borra a los 7 días. La fila queda como prueba de la entrega: fecha,
+ * tamaño y huella. Solo se descarga con la sesión del administrador o la del
+ * propietario en el Área de clientes: no hay enlace público.
+ */
+import { createHash } from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import { Transform } from 'stream';
+import { auditSystem } from './audit';
+import { backupSupported, createBackup, deleteBackup, resolveBackupFile } from './backups';
+import { brandName, portalPublicUrl, sendBrandMail } from './brandmail';
+import { config } from './config';
+import { mailReady } from './correo';
+import {
+  getWorkspace,
+  listInvoices,
+  listServicesForProjects,
+  listWorkspaceProjects,
+  listWorkspaceUsers,
+  negocioAll,
+  negocioGet,
+  negocioRun,
+} from './db';
+import { QuoteRow, getQuote, portalQuoteSummaries, quotePdf } from './quotes';
+import { invoiceFilename, invoicePdf } from './routes/billing';
+import { portalAccount, portalInvoiceView, serviciosDeProyectos, visibleInvoice } from './routes/portal';
+import { MAX_BYTES_ARCHIVO, leerArchivo, listarSitio } from './sitios';
+import { itemParaPortal, workspaceTimeline, TIMELINE_MAX_LIMIT } from './timeline';
+import { GitConfig, WorkspaceRow } from './types';
+import { esWebDeRepositorio, esWebSubida } from './webestatica';
+import { ArchivoParaZip, escribirZip } from './zip';
+import { id as newId } from './util';
+
+const DAY_MS = 86_400_000;
+/** Días que el ZIP está disponible (Legal, 21-12-2026: valen porque se puede volver a pedir). */
+export const DIAS_EXPORTACION = 7;
+/** Una petición del cliente cada 24 h (las del administrador no tienen tope). */
+export const ESPERA_PORTAL_MS = DAY_MS;
+/** Tope del ZIP: sin ZIP64, y para que una exportación no llene el disco. */
+export const MAX_BYTES_EXPORTACION = 2 * 1024 ** 3;
+/** Una copia de base de datos mayor que esto no se mete en el ZIP (se dice en LEEME). */
+export const MAX_BYTES_COPIA_BASE = 500 * 1024 ** 2;
+/** Margen de disco libre que se deja además de lo que ocupará el ZIP. */
+const MARGEN_DISCO = 512 * 1024 ** 2;
+
+export type EstadoExportacion = 'preparando' | 'lista' | 'error' | 'caducada';
+
+export interface ExportacionRow {
+  id: string;
+  workspace_id: string;
+  estado: EstadoExportacion;
+  motivo: string | null;
+  bytes: number | null;
+  sha256: string | null;
+  pedida_por: string;
+  via: 'admin' | 'portal';
+  created_at: number;
+  lista_at: number | null;
+  expires_at: number | null;
+  descargada_at: number | null;
+}
+
+/** Lo que se enseña de una exportación (al administrador y al cliente). */
+export interface VistaExportacion {
+  id: string;
+  estado: EstadoExportacion;
+  motivo: string | null;
+  bytes: number | null;
+  sha256: string | null;
+  pedidaEn: number;
+  listaEn: number | null;
+  caduca: number | null;
+  descargadaEn: number | null;
+}
+
+export class ErrorExportacion extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code: string,
+  ) {
+    super(message);
+  }
+}
+
+export function carpetaExportaciones(): string {
+  return path.join(config.dataDir, 'exportaciones');
+}
+
+const ID_RE = /^exp_[A-Za-z0-9_-]{6,60}$/;
+
+/** Ruta del ZIP; null si el id no tiene la forma esperada. */
+export function rutaExportacion(id: string): string | null {
+  return ID_RE.test(id) ? path.join(carpetaExportaciones(), `${id}.zip`) : null;
+}
+
+export function vistaExportacion(e: ExportacionRow): VistaExportacion {
+  return {
+    id: e.id,
+    estado: e.estado,
+    motivo: e.motivo,
+    bytes: e.bytes,
+    sha256: e.sha256,
+    pedidaEn: e.created_at,
+    listaEn: e.lista_at,
+    caduca: e.expires_at,
+    descargadaEn: e.descargada_at,
+  };
+}
+
+export function listarExportaciones(workspaceId: string): ExportacionRow[] {
+  return negocioAll<ExportacionRow>(
+    'SELECT * FROM exportaciones WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 20',
+    workspaceId,
+  );
+}
+
+export function getExportacion(workspaceId: string, id: string): ExportacionRow | undefined {
+  return negocioGet<ExportacionRow>('SELECT * FROM exportaciones WHERE id = ? AND workspace_id = ?', id, workspaceId);
+}
+
+/** Cuentas con una exportación en marcha en este proceso (el cerrojo). */
+const enCurso = new Set<string>();
+
+/**
+ * Pide una exportación. Devuelve la fila en `preparando`; el ZIP se hace en
+ * segundo plano. Una en curso por cuenta; el cliente, una cada 24 h.
+ */
+export async function pedirExportacion(
+  workspaceId: string,
+  quien: string,
+  via: 'admin' | 'portal',
+  ahora = Date.now(),
+): Promise<ExportacionRow> {
+  const ws = getWorkspace(workspaceId);
+  if (!ws) throw new ErrorExportacion('La cuenta no existe.', 404, 'workspace_not_found');
+  if (enCurso.has(workspaceId)) {
+    throw new ErrorExportacion('Ya se está preparando una exportación de esta cuenta.', 409, 'export_in_progress');
+  }
+  if (via === 'portal') {
+    const ultima = negocioGet<{ created_at: number }>(
+      "SELECT created_at FROM exportaciones WHERE workspace_id = ? AND via = 'portal' AND estado != 'error' ORDER BY created_at DESC LIMIT 1",
+      workspaceId,
+    );
+    if (ultima && ahora - ultima.created_at < ESPERA_PORTAL_MS) {
+      throw new ErrorExportacion('Ya has pedido tus datos hoy. Puedes volver a pedirlos pasadas 24 horas.', 429, 'export_too_soon');
+    }
+  }
+  const estimado = await estimarBytes(ws);
+  await comprobarEspacio(estimado);
+
+  const id = newId('exp');
+  negocioRun(
+    "INSERT INTO exportaciones (id, workspace_id, estado, pedida_por, via, created_at) VALUES (?, ?, 'preparando', ?, ?, ?)",
+    id,
+    workspaceId,
+    quien.slice(0, 200),
+    via,
+    ahora,
+  );
+  enCurso.add(workspaceId);
+  const fila = getExportacion(workspaceId, id)!;
+  promesaActual = prepararExportacion(fila)
+    .catch(() => undefined)
+    .finally(() => enCurso.delete(workspaceId));
+  return fila;
+}
+
+/** La última preparación lanzada (para las pruebas: esperar a que acabe). */
+let promesaActual: Promise<void> = Promise.resolve();
+export function esperarExportaciones(): Promise<void> {
+  return promesaActual;
+}
+
+/** Suma de lo que más pesa: webs subidas y copias de bases (la última, como estimación). */
+async function estimarBytes(ws: WorkspaceRow): Promise<number> {
+  let total = 0;
+  for (const s of serviciosDeLaCuenta(ws.id)) {
+    if (esWebSubida(s)) {
+      try {
+        total += (await listarSitio(s.id)).bytes;
+      } catch {
+        /* sin contenido aún */
+      }
+    }
+  }
+  return total;
+}
+
+async function comprobarEspacio(estimado: number): Promise<void> {
+  if (estimado > MAX_BYTES_EXPORTACION) {
+    throw new ErrorExportacion('Los datos de la cuenta superan el tamaño máximo de una exportación (2 GB).', 413, 'export_too_large');
+  }
+  const dir = carpetaExportaciones();
+  await fs.promises.mkdir(dir, { recursive: true, mode: 0o700 });
+  const st = await fs.promises.statfs(dir);
+  const libre = Number(st.bavail) * Number(st.bsize);
+  if (libre < estimado * 2 + MARGEN_DISCO) {
+    throw new ErrorExportacion('No hay espacio libre suficiente en el servidor para preparar la exportación.', 507, 'export_no_space');
+  }
+}
+
+function serviciosDeLaCuenta(workspaceId: string) {
+  const proyectos = listWorkspaceProjects(workspaceId);
+  const porProyecto = listServicesForProjects(proyectos.map((p) => p.id));
+  return proyectos.flatMap((p) => (porProyecto.get(p.id) ?? []).map((s) => Object.assign(s, { proyecto: p })));
+}
+
+function json(nombre: string, valor: unknown): ArchivoParaZip {
+  return { nombre, contenido: Buffer.from(`${JSON.stringify(valor, null, 2)}\n`, 'utf8') };
+}
+
+function texto(nombre: string, lineas: string[]): ArchivoParaZip {
+  return { nombre, contenido: Buffer.from(`${lineas.join('\n')}\n`, 'utf8') };
+}
+
+/** Un nombre de carpeta seguro dentro del ZIP. */
+function carpeta(nombre: string, id: string): string {
+  const limpio = nombre
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^A-Za-z0-9._-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60);
+  return limpio || id;
+}
+
+function fechaEs(ms: number): string {
+  return new Intl.DateTimeFormat('es-ES', { dateStyle: 'long', timeZone: 'Europe/Madrid' }).format(new Date(ms));
+}
+
+/**
+ * Las piezas del ZIP, una a una: los JSON primero (pequeños) y después lo que
+ * pesa (ficheros de la web y copias de bases), para no tenerlo todo en memoria.
+ */
+async function* piezas(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): AsyncGenerator<ArchivoParaZip> {
+  // Cuenta y equipo: lo mismo que ve el cliente en «Mi cuenta» y «Equipo».
+  const equipo = listWorkspaceUsers(ws.id)
+    .filter((u) => u.role === 'owner' || u.role === 'member')
+    .map((u) => ({ email: u.email, rol: u.role === 'owner' ? 'propietario' : 'miembro', alta: u.created_at }));
+  const codigo = (ws as WorkspaceRow & { client_code?: string | null }).client_code ?? null;
+  yield json('cuenta.json', { ...portalAccount(ws), codigoCliente: codigo, equipo });
+
+  // Presupuestos que el cliente ve (sin borradores ni notas internas), con su PDF.
+  const presupuestos = portalQuoteSummaries(ws.id, 1000);
+  yield json('presupuestos.json', presupuestos);
+  for (const p of presupuestos) {
+    const q: QuoteRow | null = getQuote(p.id);
+    if (!q || q.workspace_id !== ws.id) continue;
+    yield { nombre: `presupuestos/${carpeta(q.number, q.id)}.pdf`, contenido: await quotePdf(q) };
+  }
+
+  // Facturas expedidas (emitidas, cobradas o anuladas) con su PDF.
+  const facturas = listInvoices(ws.id).filter((i) => visibleInvoice(i, ws.id));
+  yield json(
+    'facturas.json',
+    facturas.map((i) => portalInvoiceView(i)),
+  );
+  for (const inv of facturas) yield { nombre: `facturas/${invoiceFilename(inv)}`, contenido: await invoicePdf(inv) };
+
+  // Contrato de encargo y condiciones de dominios aceptados.
+  yield json(
+    'aceptaciones.json',
+    negocioAll(
+      'SELECT documento, version, url, at AS fecha, ip, ua AS navegador, via, nombre FROM aceptaciones_legales WHERE workspace_id = ? ORDER BY at',
+      ws.id,
+    ),
+  );
+
+  // Solicitudes: lo que escribió el cliente, sin las notas internas.
+  yield json(
+    'solicitudes.json',
+    negocioAll(
+      'SELECT id, kind AS tipo, status AS estado, name AS nombre, company AS empresa, email, phone AS telefono, subject AS asunto, message AS mensaje, created_at AS fecha FROM requests WHERE workspace_id = ? ORDER BY created_at',
+      ws.id,
+    ),
+  );
+
+  // Actividad: la misma lista blanca que el Área de clientes.
+  const actividad: ReturnType<typeof itemParaPortal>[] = [];
+  let before: string | undefined;
+  for (let i = 0; i < 1000; i++) {
+    const page = workspaceTimeline(ws.id, { audience: 'client', limit: TIMELINE_MAX_LIMIT, before });
+    actividad.push(...page.items.map(itemParaPortal));
+    if (!page.nextBefore) break;
+    before = page.nextBefore;
+  }
+  yield json('actividad.json', actividad);
+
+  // WhatsApp: números vinculados y conversaciones de la cuenta.
+  const numeros = negocioAll<{ wa_id: string; method: string; verified_at: number }>(
+    'SELECT wa_id, method, verified_at FROM whatsapp_numbers WHERE workspace_id = ? ORDER BY created_at',
+    ws.id,
+  );
+  const conversaciones = negocioAll<{ id: string; wa_id: string; nombre_perfil: string | null; created_at: number }>(
+    'SELECT id, wa_id, nombre_perfil, created_at FROM whatsapp_conversations WHERE workspace_id = ? ORDER BY created_at',
+    ws.id,
+  ).map((c) => ({
+    numero: c.wa_id,
+    nombrePerfil: c.nombre_perfil,
+    inicio: c.created_at,
+    mensajes: negocioAll(
+      'SELECT direccion, autor, tipo, texto, created_at AS fecha FROM whatsapp_messages WHERE conversation_id = ? ORDER BY created_at',
+      c.id,
+    ),
+  }));
+  yield json('whatsapp.json', {
+    numeros: numeros.map((n) => ({ numero: n.wa_id, verificadoPor: n.method, verificado: n.verified_at })),
+    conversaciones,
+  });
+
+  // Servicios: nombre, clase, estado y dominios. Nunca su configuración.
+  yield json('servicios.json', serviciosDeProyectos(listWorkspaceProjects(ws.id)));
+
+  // Ficheros de las webs y copia nueva de las bases de datos.
+  for (const s of serviciosDeLaCuenta(ws.id)) {
+    const base = `${carpeta(s.proyecto.name, s.proyecto.id)}/${carpeta(s.name, s.id)}`;
+    if (esWebSubida(s)) {
+      let files: { path: string; mtime: number }[] = [];
+      try {
+        files = (await listarSitio(s.id)).files;
+      } catch {
+        files = [];
+      }
+      for (const f of files) {
+        let contenido: Buffer;
+        try {
+          contenido = await leerArchivo(s.id, f.path, MAX_BYTES_ARCHIVO);
+        } catch {
+          continue; // borrado mientras se exportaba
+        }
+        yield { nombre: `web/${base}/${f.path}`, contenido, mtimeMs: f.mtime };
+      }
+    } else if (s.type === 'git') {
+      const cfg = s.config as GitConfig;
+      yield texto(`web/${base}/REPOSITORIO.txt`, [
+        esWebDeRepositorio(s)
+          ? 'Esta web se publica desde un repositorio. Su código está allí:'
+          : 'Este servicio se publica desde un repositorio. Su código está allí:',
+        '',
+        `Repositorio: ${cfg.repoUrl}`,
+        `Rama: ${cfg.branch}`,
+      ]);
+    } else if (s.type === 'database' && backupSupported(s)) {
+      // Legal: los datos de ese momento, no la última copia que hubiera.
+      try {
+        const copia = await createBackup(s.proyecto, s);
+        try {
+          const ruta = resolveBackupFile(s.id, copia.file);
+          if (!ruta) throw new Error('copia no encontrada');
+          if (copia.size > MAX_BYTES_COPIA_BASE) {
+            notas.push(`La base de datos «${s.name}» ocupa más de 500 MB: se entrega aparte. Pídela respondiendo a este correo.`);
+          } else {
+            yield { nombre: `bases/${base}/${copia.file}`, contenido: await fs.promises.readFile(ruta) };
+          }
+        } finally {
+          deleteBackup(s.id, copia.file);
+        }
+      } catch {
+        notas.push(`No se ha podido copiar la base de datos «${s.name}» (¿está parada?). Se entrega aparte.`);
+      }
+    }
+  }
+
+  // Correo: el contenido no pasa por Skyway (lo entrega Mailway en su panel).
+  yield texto('correo/LEEME.txt', [
+    'El contenido de los buzones no va en este archivo.',
+    '',
+    'Por seguridad, el correo nunca sale del servidor de correo hacia el resto de la plataforma.',
+    'Los buzones se entregan en formato estándar (mbox) desde el panel del correo, con tu',
+    'cuenta Nubimio. Si los necesitas, pídelos respondiendo al correo que te avisó de esta exportación.',
+  ]);
+
+  yield texto('LEEME.txt', leeme(ws, ex, notas));
+}
+
+function leeme(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): string[] {
+  const marca = brandName();
+  const privacidad = portalPublicUrl() ? `${new URL(portalPublicUrl()).origin}/privacidad` : '';
+  return [
+    `Datos de la cuenta «${ws.name}» en ${marca}`,
+    `Preparados el ${fechaEs(Date.now())}.`,
+    '',
+    'Qué contiene',
+    '- cuenta.json: datos de la cuenta, de facturación y del equipo.',
+    '- presupuestos.json y presupuestos/: los presupuestos enviados, con su PDF.',
+    '- facturas.json y facturas/: las facturas expedidas, con su PDF.',
+    '- aceptaciones.json: el contrato de encargo y las condiciones de dominios aceptados (fecha, IP y navegador).',
+    '- solicitudes.json: las solicitudes enviadas.',
+    '- actividad.json: la actividad de la cuenta, como en el Área de clientes.',
+    '- whatsapp.json: los números vinculados y las conversaciones por WhatsApp.',
+    '- servicios.json: proyectos, servicios y dominios.',
+    '- web/: los ficheros de cada web, o el repositorio del que sale.',
+    '- bases/: una copia de cada base de datos, hecha al preparar este archivo.',
+    '- correo/LEEME.txt: cómo se entregan los buzones.',
+    '',
+    'Qué no contiene, y por qué',
+    '- Contraseñas, claves y valores de variables: son credenciales y no se entregan.',
+    '- Notas internas, costes y registros de seguridad: son de uso interno.',
+    '',
+    'Para qué se usan tus datos, a quién se comunican y cuánto tiempo se guardan',
+    privacidad
+      ? `Está explicado en la política de privacidad: ${privacidad}`
+      : 'Está explicado en la política de privacidad de la web.',
+    '',
+    `Pedido por: ${ex.via === 'portal' ? 'el titular de la cuenta, desde el Área de clientes' : 'la administración, a petición del titular'}.`,
+    ...(notas.length ? ['', 'Avisos', ...notas.map((n) => `- ${n}`)] : []),
+  ];
+}
+
+/** Prepara el ZIP de una exportación ya anotada en `preparando`. */
+async function prepararExportacion(ex: ExportacionRow): Promise<void> {
+  const ws = getWorkspace(ex.workspace_id);
+  const ruta = rutaExportacion(ex.id)!;
+  const temporal = `${ruta}.parcial`;
+  try {
+    if (!ws) throw new ErrorExportacion('La cuenta ya no existe.', 404, 'workspace_not_found');
+    await fs.promises.mkdir(carpetaExportaciones(), { recursive: true, mode: 0o700 });
+    const salida = fs.createWriteStream(temporal, { mode: 0o600 });
+    const hash = createHash('sha256');
+    let bytes = 0;
+    const cerrada = new Promise<void>((resolve, reject) => {
+      salida.on('finish', resolve);
+      salida.on('error', reject);
+    });
+    const contador = new Transform({
+      transform(chunk: Buffer, _enc, cb) {
+        bytes += chunk.length;
+        if (bytes > MAX_BYTES_EXPORTACION) {
+          cb(new ErrorExportacion('Los datos de la cuenta superan el tamaño máximo de una exportación (2 GB).', 413, 'export_too_large'));
+          return;
+        }
+        hash.update(chunk);
+        cb(null, chunk);
+      },
+    });
+    contador.pipe(salida);
+    const notas: string[] = [];
+    const it = piezas(ws, ex, notas);
+    await escribirZip(contador, async () => {
+      const r = await it.next();
+      return r.done ? null : r.value;
+    });
+    contador.end();
+    await cerrada;
+    await fs.promises.rename(temporal, ruta);
+    const ahora = Date.now();
+    negocioRun(
+      "UPDATE exportaciones SET estado = 'lista', bytes = ?, sha256 = ?, lista_at = ?, expires_at = ? WHERE id = ?",
+      bytes,
+      hash.digest('hex'),
+      ahora,
+      ahora + DIAS_EXPORTACION * DAY_MS,
+      ex.id,
+    );
+    auditSystem('exportacion_lista', `${fmtMb(bytes)}`, { type: 'workspace', id: ex.workspace_id });
+    await avisarLista(ws, getExportacion(ex.workspace_id, ex.id)!);
+  } catch (err) {
+    await fs.promises.rm(temporal, { force: true }).catch(() => undefined);
+    const motivo =
+      err instanceof ErrorExportacion ? err.message : 'No se ha podido preparar la exportación. Vuelve a intentarlo más tarde.';
+    negocioRun("UPDATE exportaciones SET estado = 'error', motivo = ? WHERE id = ?", motivo, ex.id);
+    auditSystem('exportacion_fallida', err instanceof Error ? err.message.slice(0, 300) : 'error desconocido', {
+      type: 'workspace',
+      id: ex.workspace_id,
+    });
+  }
+}
+
+function fmtMb(bytes: number): string {
+  return `${(bytes / 1024 ** 2).toLocaleString('es-ES', { maximumFractionDigits: 1 })} MB`;
+}
+
+/**
+ * Aviso al titular (de usted: es un cliente) con la fecha en que caduca. El
+ * enlace lleva al Área de clientes: la descarga exige su sesión.
+ */
+async function avisarLista(ws: WorkspaceRow, ex: ExportacionRow): Promise<void> {
+  if (!mailReady()) return;
+  const destinos = listWorkspaceUsers(ws.id)
+    .filter((u) => u.role === 'owner')
+    .map((u) => u.email);
+  const base = portalPublicUrl();
+  for (const to of destinos) {
+    await sendBrandMail({
+      to,
+      kind: 'access_export',
+      workspaceId: ws.id,
+      formal: true,
+      subject: 'Sus datos están listos para descargar',
+      heading: 'Sus datos están listos para descargar',
+      paragraphs: [
+        'Hemos preparado una copia de los datos de su cuenta: datos de facturación, presupuestos, facturas, contratos aceptados, solicitudes, actividad, conversaciones de WhatsApp y los ficheros de sus webs.',
+        'La descarga está en el Área de clientes y exige iniciar sesión con su cuenta.',
+      ],
+      details: [
+        { label: 'Tamaño', value: fmtMb(ex.bytes ?? 0) },
+        { label: 'Disponible hasta', value: fechaEs(ex.expires_at ?? Date.now()) },
+      ],
+      action: base ? { label: 'Descargar mis datos', url: `${base}/clientes/datos` } : undefined,
+      footnote: 'Después de esa fecha el archivo se borra. Puede volver a pedirlo desde el Área de clientes.',
+      idempotencyKey: `exportacion:${ex.id}:${to}`,
+    });
+  }
+}
+
+/** Marca la descarga (la primera) y la deja en la auditoría de quien llama. */
+export function marcarDescargada(ex: ExportacionRow, ahora = Date.now()): void {
+  negocioRun('UPDATE exportaciones SET descargada_at = COALESCE(descargada_at, ?) WHERE id = ?', ahora, ex.id);
+}
+
+/**
+ * Tick: borra los ZIP caducados (la fila queda como prueba) y da por fallidas
+ * las que se quedaron a medias por un reinicio.
+ */
+export async function exportacionesTick(ahora = Date.now()): Promise<void> {
+  const caducadas = negocioAll<{ id: string; workspace_id: string }>(
+    "SELECT id, workspace_id FROM exportaciones WHERE estado = 'lista' AND expires_at <= ?",
+    ahora,
+  );
+  for (const e of caducadas) {
+    const ruta = rutaExportacion(e.id);
+    if (ruta) await fs.promises.rm(ruta, { force: true }).catch(() => undefined);
+    negocioRun("UPDATE exportaciones SET estado = 'caducada' WHERE id = ?", e.id);
+  }
+  const colgadas = negocioAll<{ id: string; workspace_id: string }>(
+    "SELECT id, workspace_id FROM exportaciones WHERE estado = 'preparando'",
+  ).filter((e) => !enCurso.has(e.workspace_id));
+  for (const e of colgadas) {
+    const ruta = rutaExportacion(e.id);
+    if (ruta) await fs.promises.rm(`${ruta}.parcial`, { force: true }).catch(() => undefined);
+    negocioRun(
+      "UPDATE exportaciones SET estado = 'error', motivo = 'La preparación se interrumpió. Vuelve a pedirla.' WHERE id = ?",
+      e.id,
+    );
+  }
+}

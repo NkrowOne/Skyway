@@ -205,6 +205,21 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
     admin: 'Contrato de encargo y condiciones de dominios aceptados',
     cliente: fijo('Contrato de encargo y condiciones de dominios aceptados'),
   },
+  // Exportación de los datos de la cuenta (RGPD 1, `exportaciones.ts`).
+  exportacion_pedida: { cat: 'account', admin: 'Exportación de datos pedida', cliente: fijo('Se ha pedido una copia de tus datos') },
+  portal_exportacion_pedida: {
+    cat: 'account',
+    admin: 'Exportación de datos pedida desde el Área de clientes',
+    cliente: fijo('Has pedido una copia de tus datos'),
+  },
+  exportacion_lista: { cat: 'account', admin: 'Exportación de datos lista', cliente: fijo('Tu copia de datos está lista para descargar') },
+  exportacion_fallida: { cat: 'account', admin: 'Exportación de datos fallida' },
+  exportacion_descargada: { cat: 'account', admin: 'Exportación de datos descargada por la administración' },
+  portal_exportacion_descargada: {
+    cat: 'account',
+    admin: 'Exportación de datos descargada por el cliente',
+    cliente: fijo('Has descargado la copia de tus datos'),
+  },
   client_onboarded_mail: { cat: 'mail', admin: 'Correo activado en el alta' },
   workspace_updated: { cat: 'account', admin: 'Cuenta modificada' },
   workspace_suspended: {
@@ -955,6 +970,7 @@ export const TIPO_CORREO: Record<string, string> = {
   quote_payment_reminder: 'recordatorio de pago',
   invoice: 'factura',
   invoice_overdue: 'aviso de pago pendiente',
+  access_export: 'copia de tus datos lista',
   renewal_reminder: 'recordatorio de renovación',
   welcome: 'bienvenida',
   services_active: 'servicios activos',

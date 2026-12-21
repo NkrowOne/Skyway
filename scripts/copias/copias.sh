@@ -957,7 +957,7 @@ plan_copia() {
       {tipo: "config"},
       {tipo: "codigo"},
       (if incluye_sistema and $datos != "" then {tipo: "volumen", nombre: $datos, origen: "sistema", rol: "datos-skyway", consistencia: "pausar",
-         excluir: ["builds", "copias"]} else empty end),
+         excluir: ["builds", "copias", "exportaciones"]} else empty end),
       (if incluye_sistema and $certs != "" then {tipo: "volumen", nombre: $certs, origen: "sistema", rol: "certificados", consistencia: "pausar"} else empty end),
       ( $proyectos[] | . as $p | select(incluye_proyecto($p.id)) | .servicios[] | . as $s
         | ( ($s.volumenes // [])[] | . as $v | select((incluye_correo and ($vol_panel | index($v))) | not)

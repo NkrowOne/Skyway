@@ -6593,6 +6593,25 @@ function ensureAceptacionesLegalesSchema(): void {
       workspace_id TEXT PRIMARY KEY,
       fin_at INTEGER NOT NULL
     );
+    -- Exportaciones de los datos de una cuenta (RGPD 1, exportaciones.ts). Sin
+    -- clave foránea: la fila (fecha, tamaño y huella) es la prueba de la entrega
+    -- y se conserva aunque la cuenta se suprima. El ZIP se borra al caducar.
+    CREATE TABLE IF NOT EXISTS exportaciones (
+      id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL,
+      estado TEXT NOT NULL CHECK (estado IN ('preparando', 'lista', 'error', 'caducada')),
+      motivo TEXT,
+      bytes INTEGER,
+      sha256 TEXT,
+      pedida_por TEXT NOT NULL,
+      via TEXT NOT NULL CHECK (via IN ('admin', 'portal')),
+      created_at INTEGER NOT NULL,
+      lista_at INTEGER,
+      expires_at INTEGER,
+      descargada_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_exportaciones_ws ON exportaciones(workspace_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_exportaciones_estado ON exportaciones(estado, expires_at);
   `);
 }
 // ---------- fin de Documentos legales ----------

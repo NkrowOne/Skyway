@@ -8,7 +8,7 @@
 > repos de GitHub y bases de datos sobre Docker, en un único servidor, con panel
 > web, métricas en vivo, dominios con TLS, backups y alertas.
 >
-> Versión de este documento: 0.47.0. Si el código y este documento discrepan,
+> Versión de este documento: 0.48.0. Si el código y este documento discrepan,
 > gana el código (`server/src/`).
 
 ---
@@ -1279,6 +1279,15 @@ en la actividad `plazos_purgados` si borró algo.
 
 Las alertas resueltas tienen su propio plazo, más corto (90 días, `db.ts`).
 Los meses se cuentan por el calendario (UTC).
+
+### 3.2 Exportación de los datos de una cuenta (`exportaciones.ts`, RGPD 1)
+
+Tabla `exportaciones` (sin clave foránea: la fila es la prueba de la entrega y
+sobrevive a la cuenta): `estado` (`preparando`, `lista`, `error`, `caducada`),
+`bytes`, `sha256`, `pedida_por`, `via` (`admin` o `portal`) y las fechas. El ZIP
+va en `DATA_DIR/exportaciones` (0600, fuera de las copias externas) y caduca a
+los 7 días (`exportacionesTick`). Contenido, rutas y límites en
+[AREA-CLIENTES.md](AREA-CLIENTES.md), «Exportación de los datos de la cuenta».
 
 ---
 
