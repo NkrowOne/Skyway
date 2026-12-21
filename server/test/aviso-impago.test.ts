@@ -148,8 +148,9 @@ describe('aviso de impago al cliente', () => {
     expect(texto).toContain('121,00 €');
     expect(texto).toContain('ES9121000418450200051332');
     expect(texto).toContain('Importe pendiente: 121,00 €');
-    // Ni el titular de la cuenta ni el NIF salen en un correo.
-    expect(`${String(msg.subject)}\n${texto}\n${String(msg.html)}`).not.toMatch(/Nubimio Pruebas|B12345674/);
+    // El titular de la cuenta sale solo junto al IBAN; el NIF, nunca.
+    expect(texto).toContain('Titular de la cuenta: Nubimio Pruebas');
+    expect(`${String(msg.subject)}\n${texto}\n${String(msg.html)}`).not.toMatch(/B12345674/);
     expect(texto).toContain('https://nubimio.test/clientes/facturas');
 
     // El ciclo vuelve a pasar: la etapa no avanza y no se repite el aviso.

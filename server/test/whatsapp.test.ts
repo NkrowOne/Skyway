@@ -517,7 +517,7 @@ describe('ficha común y acciones', () => {
     expect(ok.json.resultado).toBe('hecho');
     expect(ok.json.texto).toContain('IBAN: ES9121000418450200051332');
     expect(ok.json.texto).toContain('Importe: 145,20');
-    expect(ok.json.texto).toContain('Concepto: FAC-2027-0012');
+    expect(ok.json.texto).toContain('Concepto: FAC20270012');
     const otraVez = await call('POST', `/api/whatsapp/bot/acciones/${p.json.id}/confirmar`, bot(), mensaje('34600112233', { boton: `acc:${p.json.id}` }));
     expect(otraVez.status).toBe(410);
     expect(listAudit({ limit: 50 }).some((a) => a.action === 'whatsapp_accion_transferencia')).toBe(true);

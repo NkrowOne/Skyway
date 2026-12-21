@@ -13,6 +13,7 @@ import { fijarFetchQontoParaPruebas, getQontoWebhookSecret, guardarClaveQonto, v
 import { QuoteRow, acceptQuote, createQuote, getQuote, sendQuote } from '../src/quotes';
 import { issueInvoice, markIssuedInvoicePaid } from '../src/routes/billing';
 import { patronNumero, sincronizarQonto } from '../src/transferencias';
+import { conceptoTransferencia } from '../src/util';
 import { hmacSha256, randomToken } from '../src/util';
 import { ACEPTA_LEGAL, configurarLegal } from './legal-helper';
 
@@ -166,6 +167,12 @@ describe('número de factura en el concepto', () => {
     expect(p.test('XFRA-2027-0001')).toBe(false);
     expect(p.test('FRA-2026-0001')).toBe(false);
     expect(patronNumero('7')).toBeNull();
+  });
+
+  it('el concepto que se enseña al cliente (sin guiones) se reconoce', () => {
+    expect(conceptoTransferencia('FAC-2026-0012')).toBe('FAC20260012');
+    expect(patronNumero('FAC-2026-0012')!.test(conceptoTransferencia('FAC-2026-0012'))).toBe(true);
+    expect(patronNumero('PRE-2026-0001')!.test(conceptoTransferencia('PRE-2026-0001'))).toBe(true);
   });
 });
 

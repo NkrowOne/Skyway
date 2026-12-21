@@ -52,7 +52,7 @@ import { planNoCabe, suscribirExcesoDelPlan } from './tope';
 import { Provision, condicionDelPlan, describeProvision, enqueueProvisionJobsTx, parseProvision, provisionAfterCommit, provisioningLines, runProvisionJobs } from './provision';
 import { InvoiceLine, InvoiceRow, WorkspaceRow } from './types';
 import { DocumentoLegal, DocumentoLegalId, LegalError, comprobarVersionesVistas, documentosParaAceptar, registrarAceptacionesLegales } from './legal';
-import { id as newId, safeParse, sumarMeses } from './util';
+import { conceptoTransferencia, id as newId, safeParse, sumarMeses, titularCuenta } from './util';
 
 const DAY_MS = 86_400_000;
 
@@ -1022,8 +1022,8 @@ export function paymentInstructions(q: QuoteRow): PaymentInstructions | null {
     iban: profile.iban,
     bic: profile.bic,
     bankName: profile.bankName,
-    holder: profile.accountHolder?.trim() || profile.companyName,
-    concept: emitida?.number ?? q.number,
+    holder: titularCuenta(profile),
+    concept: conceptoTransferencia(emitida?.number ?? q.number),
     invoiceNumber: emitida?.number ?? null,
     stripeUrl: viva?.stripe_url ?? null,
     // Solo con la factura ya emitida (el cliente no emite borradores) y sin un
@@ -1337,14 +1337,15 @@ function frasePago(conTarjeta: boolean): string {
 }
 
 /**
- * Datos de la transferencia para el resumen. Sin el titular de la cuenta: el
- * nombre del titular de la empresa no sale en ningún correo (va en la factura y
- * en el presupuesto adjunto); para transferir basta con el IBAN.
+ * Datos de la transferencia para el resumen, con el titular de la cuenta: el
+ * banco del cliente comprueba que coincide con el IBAN (decisión del
+ * presidente, 21-12-2026; es la única vez que el nombre sale en un correo).
  */
 function datosTransferencia(pago: PaymentInstructions): { label: string; value: string }[] {
   return [
     { label: 'Importe', value: fmtEur(pago.amountCents, pago.currency) },
     { label: 'IBAN', value: pago.iban },
+    ...(pago.holder ? [{ label: 'Titular de la cuenta', value: pago.holder }] : []),
     ...(pago.bic ? [{ label: 'BIC', value: pago.bic }] : []),
     { label: 'Concepto de la transferencia', value: pago.concept },
   ];

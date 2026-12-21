@@ -277,7 +277,10 @@ describe('la factura cobrada en Contabilidad también inicia', () => {
         expect(String(factura.subject)).toMatch(/^Factura \S+ · /);
         expect(String(factura.text)).toContain('Le adjuntamos la factura en PDF.');
         expect(String(factura.text)).toContain('IBAN: ES0000000000000000000000');
-        expect(cuerpo).not.toContain('Nubimio SL');
+        // La razón social solo sale como titular de la cuenta, junto al IBAN; el NIF, nunca.
+        expect(String(factura.text)).toContain('Titular de la cuenta: Nubimio SL');
+        expect(String(factura.text).split('Nubimio SL').length - 1).toBe(1);
+        expect(String(factura.text)).toContain('Concepto: ' + String(factura.subject).split(' ')[1].replace(/[^A-Za-z0-9]/g, ''));
         expect(cuerpo).not.toContain('B00000000');
         expect((factura.attachments as { filename: string }[]).some((a) => a.filename.endsWith('.pdf'))).toBe(true);
       } finally {

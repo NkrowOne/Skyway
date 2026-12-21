@@ -46,7 +46,7 @@ import { enlaceStripeFactura, transferenciaStripeDisponible, urlsDeVuelta, vuelt
 import { serviciosDeProyectos } from './routes/portal';
 import { InvoiceRow, WorkspaceRow } from './types';
 import { purgarPruebas } from './whatsappprueba';
-import { id as newId, verifyPassword } from './util';
+import { conceptoTransferencia, id as newId, titularCuenta, verifyPassword } from './util';
 import {
   Boton,
   avisarAdminWhatsapp,
@@ -830,7 +830,7 @@ async function ejecutar(ws: WorkspaceRow, tipo: TipoAccion, p: Record<string, un
       const inv = facturaPagable(ws, String(p.facturaId));
       const perfil = getBillingProfile();
       if (tipo === 'transferencia' && perfil.iban) {
-        const titular = perfil.accountHolder || perfil.companyName;
+        const titular = titularCuenta(perfil);
         return {
           resultado: 'hecho',
           texto: [
@@ -838,7 +838,7 @@ async function ejecutar(ws: WorkspaceRow, tipo: TipoAccion, p: Record<string, un
             `IBAN: ${perfil.iban}${perfil.bic ? ` (BIC ${perfil.bic})` : ''}`,
             titular ? `Titular: ${titular}` : '',
             `Importe: ${euros(inv.total_cents)}`,
-            `Concepto: ${inv.number ?? ''}`,
+            `Concepto: ${conceptoTransferencia(inv.number ?? '')}`,
           ]
             .filter(Boolean)
             .join('\n'),

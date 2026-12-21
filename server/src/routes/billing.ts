@@ -61,7 +61,7 @@ import {
   stripeAmount,
 } from '../stripe';
 import { BillingProfile, InvoiceLine, InvoiceRow, InvoiceStatus, IssuerSnapshot, PlanRow, TaxBreakdownEntry, VatRegime, WorkspaceRow } from '../types';
-import { MILLARES_SIEMPRE, safeParse } from '../util';
+import { MILLARES_SIEMPRE, conceptoTransferencia, safeParse, titularCuenta } from '../util';
 
 const HOUR_MS = 3_600_000;
 
@@ -519,7 +519,7 @@ export async function sendInvoiceEmail(inv: InvoiceRow, opts: { manual?: boolean
   const transferencia = aPagar && !!profile.iban;
   const rectificativa = inv.invoice_type === 'rectificativa';
   try {
-    // Sin el nombre del titular ni el NIF en el correo: solo van en el PDF adjunto.
+    // Sin el NIF ni la razón social en el cuerpo (van en el PDF adjunto); el titular de la cuenta, solo junto al IBAN.
     const r = await sendBrandMail({
       to: destino,
       kind: 'invoice',
@@ -546,8 +546,10 @@ export async function sendInvoiceEmail(inv: InvoiceRow, opts: { manual?: boolean
         { label: 'Importe', value: importe },
         ...(aPagar && vencimiento ? [{ label: 'Vencimiento', value: vencimiento }] : []),
         ...(transferencia ? [{ label: 'IBAN', value: profile.iban }] : []),
+        // El titular de la cuenta junto al IBAN: el banco del cliente lo comprueba.
+        ...(transferencia && titularCuenta(profile) ? [{ label: 'Titular de la cuenta', value: titularCuenta(profile) }] : []),
         ...(transferencia && profile.bankName ? [{ label: 'Banco', value: profile.bankName }] : []),
-        ...(transferencia ? [{ label: 'Concepto', value: numero }] : []),
+        ...(transferencia ? [{ label: 'Concepto', value: conceptoTransferencia(numero) }] : []),
       ],
       action: tarjeta ? { label: 'Pagar con tarjeta', url: inv.stripe_url! } : undefined,
       attachments: [{ filename: invoiceFilename(inv), contentType: 'application/pdf', content: await invoicePdf(inv) }],

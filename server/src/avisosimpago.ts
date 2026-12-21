@@ -15,6 +15,7 @@ import { getBillingProfile } from './company';
 import { mailReady } from './correo';
 import { getWorkspace } from './db';
 import { InvoiceRow } from './types';
+import { conceptoTransferencia, titularCuenta } from './util';
 
 const DAY = 86_400_000;
 
@@ -149,7 +150,7 @@ export async function enviarAvisoDeImpago(a: AvisoImpago): Promise<boolean> {
     const profile = getBillingProfile();
     const marca = brandName();
     const texto = textoAvisoImpago(a, marca);
-    const concepto = a.vencidas.map((i) => i.number ?? '').filter(Boolean).slice(0, 3).join(' ');
+    const concepto = a.vencidas.map((i) => conceptoTransferencia(i.number ?? '')).filter(Boolean).slice(0, 3).join(' ');
     const base = portalPublicUrl();
     const res = await sendBrandMail({
       to: destino,
@@ -167,11 +168,12 @@ export async function enviarAvisoDeImpago(a: AvisoImpago): Promise<boolean> {
         ...texto.paragraphs,
         ...(profile.iban ? ['Puede pagar por transferencia bancaria con los datos del resumen.'] : []),
       ],
-      // Sin el titular de la cuenta bancaria: el nombre del titular de la empresa
-      // no sale en ningún correo (solo en la factura).
+      // Con el titular de la cuenta junto al IBAN: el banco del cliente lo comprueba
+      // (decisión del presidente, 21-12-2026).
       details: [
         ...texto.details,
         ...(profile.iban ? [{ label: 'IBAN', value: profile.iban }] : []),
+        ...(profile.iban && titularCuenta(profile) ? [{ label: 'Titular de la cuenta', value: titularCuenta(profile) }] : []),
         ...(profile.iban && profile.bic ? [{ label: 'BIC', value: profile.bic }] : []),
         ...(profile.iban && concepto ? [{ label: 'Concepto', value: concepto }] : []),
       ],

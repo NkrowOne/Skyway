@@ -723,7 +723,7 @@ function Aceptado({
                 <Dato label="Titular">{titular}</Dato>
                 {bic && <Dato label="BIC / SWIFT">{bic}</Dato>}
                 {banco && <Dato label="Banco">{banco}</Dato>}
-                <Dato label="Concepto">{quote.number}</Dato>
+                <Dato label="Concepto">{quote.number.normalize('NFD').replace(/[^A-Za-z0-9]/g, '').toUpperCase()}</Dato>
               </dl>
             ) : (
               <p className="mt-2 flex items-start gap-2 rounded-lg border border-warn/30 bg-warn/[.08] px-3 py-2 text-xs leading-5 text-txt">
