@@ -1,0 +1,686 @@
+/**
+ * Compra automática de dominios para el alta de la web (`altaweb.ts`).
+ *
+ * - `.com` por la API de Cloudflare Registrar (a precio de coste) y `.es` por
+ *   la de Dondominio: Cloudflare no vende `.es`. Si Cloudflare no está
+ *   configurado o no admite la extensión por la API, el `.com` también va a
+ *   Dondominio. El DNS de los dos queda en Cloudflare: antes de comprar un
+ *   dominio en Dondominio se crea su zona y se registra con sus servidores.
+ * - Comprar es gastar dinero y no se devuelve. Por eso:
+ *   1. Una fila `en_curso` en `registros_dominio` ANTES de llamar a comprar.
+ *      La clave única del dominio impide que dos pasadas lo paguen dos veces.
+ *   2. Justo antes de comprar se vuelven a comprobar disponibilidad y precio,
+ *      y se corta si el precio supera el máximo que pasa quien llama (el tope
+ *      que autorizó Eduardo, o lo que pagó el cliente de más).
+ *   3. Un fallo de red durante la compra deja la fila `en_curso` (no se sabe si
+ *      se ha cobrado): la siguiente llamada pregunta al registrador antes de
+ *      hacer nada, nunca vuelve a comprar a ciegas.
+ * - Las claves de los registradores se guardan cifradas (fichero de clave
+ *   aparte en la carpeta de datos) y nunca salen de este módulo: hacia fuera
+ *   solo `configurado`.
+ */
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { config } from './config';
+import { getSetting, negocioGet, negocioRun, setSetting } from './db';
+import {
+  CfContacto,
+  CfCredenciales,
+  CfRegistrarError,
+  asegurarZonaCf,
+  buscarZonaCf,
+  comprobarCf,
+  estadoRegistroCf,
+  registrarCf,
+} from './registradores/cloudflare';
+import {
+  DdCredenciales,
+  DdError,
+  DdTitular,
+  codigoTrasladoDd,
+  comprobarDd,
+  estaEnCuentaDd,
+  registrarDd,
+} from './registradores/dondominio';
+import { WorkspaceRow } from './types';
+import { id as newId, safeParse } from './util';
+
+// ---------------------------------------------------------------------------
+// Tipos públicos
+// ---------------------------------------------------------------------------
+
+export type NombreRegistrador = 'cloudflare' | 'dondominio';
+
+export interface Disponibilidad {
+  dominio: string;
+  libre: boolean;
+  /** Precio del primer año en céntimos de euro (null si no se sabe). */
+  precioCents: number | null;
+  registrador: NombreRegistrador | null;
+  premium: boolean;
+  motivo?: string;
+}
+
+export interface Titular {
+  nombre: string;
+  organizacion?: string;
+  nif: string;
+  email: string;
+  telefono: string;
+  direccion: string;
+  codigoPostal: string;
+  ciudad: string;
+  provincia: string;
+  /** ISO 3166-1 alfa-2. */
+  pais: string;
+}
+
+export type CodigoRegistrador = 'no_configurado' | 'no_disponible' | 'precio' | 'en_curso' | 'titular' | 'red' | 'proveedor';
+
+export class RegistradorError extends Error {
+  constructor(
+    message: string,
+    readonly code: CodigoRegistrador,
+    /** ¿Tiene sentido volver a intentarlo solo, más tarde? */
+    readonly reintentable: boolean,
+  ) {
+    super(message);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Ajustes y secretos
+// ---------------------------------------------------------------------------
+
+const AJUSTES = 'registrador.ajustes';
+export const SECRETO = { cloudflare: 'registrador.cloudflareToken', dondominio: 'registrador.dondominioClave' } as const;
+
+/** Decisión de Eduardo (21-12-2026): hasta 15 € por dominio sin preguntar. */
+export const TOPE_POR_DEFECTO_CENTS = 1500;
+/** Céntimos de euro por dólar; Cloudflare cobra en USD. Se redondea hacia arriba. */
+export const USD_EUR_POR_DEFECTO = 95;
+
+interface AjustesGuardados {
+  topeCents?: number;
+  usdEurCents?: number;
+  cloudflareAccountId?: string;
+  dondominioUsuario?: string;
+}
+
+export interface VistaAjustesRegistrador {
+  topeCents: number;
+  usdEurCents: number;
+  cloudflare: { configurado: boolean; accountId: string | null };
+  dondominio: { configurado: boolean; usuario: string | null };
+}
+
+function ajustes(): AjustesGuardados {
+  const a = safeParse<AjustesGuardados>(getSetting(AJUSTES), {});
+  return a && typeof a === 'object' ? a : {};
+}
+
+export function topeDominioCents(): number {
+  const t = ajustes().topeCents;
+  return typeof t === 'number' && Number.isInteger(t) && t > 0 ? t : TOPE_POR_DEFECTO_CENTS;
+}
+
+function usdEur(): number {
+  const t = ajustes().usdEurCents;
+  return typeof t === 'number' && Number.isInteger(t) && t > 0 ? t : USD_EUR_POR_DEFECTO;
+}
+
+/** USD (céntimos) → EUR (céntimos), siempre hacia arriba: mejor pasarse que comprar por encima del tope. */
+export function usdAEur(usdCents: number): number {
+  return Math.ceil((usdCents * usdEur()) / 100);
+}
+
+const CLAVE_FICHERO = 'registrador-secrets.key';
+
+function claveDeCifrado(crear: boolean): Buffer | null {
+  const file = path.join(config.dataDir, CLAVE_FICHERO);
+  try {
+    const hex = fs.readFileSync(file, 'utf8').trim();
+    if (/^[0-9a-f]{64}$/.test(hex)) return Buffer.from(hex, 'hex');
+  } catch {
+    /* todavía no existe */
+  }
+  if (!crear) return null;
+  const nueva = crypto.randomBytes(32);
+  try {
+    fs.writeFileSync(file, nueva.toString('hex'), { mode: 0o600, flag: 'wx' });
+    return nueva;
+  } catch {
+    const hex = fs.readFileSync(file, 'utf8').trim();
+    return /^[0-9a-f]{64}$/.test(hex) ? Buffer.from(hex, 'hex') : null;
+  }
+}
+
+/** Cifra un secreto de este módulo o de `respuestascorreo.ts` (AES-256-GCM). */
+export function cifrarSecreto(texto: string): string {
+  const clave = claveDeCifrado(true);
+  if (!clave) throw new Error('No se ha podido crear la clave de cifrado de los registradores.');
+  const iv = crypto.randomBytes(12);
+  const c = crypto.createCipheriv('aes-256-gcm', clave, iv);
+  const ct = Buffer.concat([c.update(texto, 'utf8'), c.final()]);
+  return `v1.${Buffer.concat([iv, c.getAuthTag(), ct]).toString('base64url')}`;
+}
+
+export function descifrarSecreto(enc: string | null): string | null {
+  if (!enc || !enc.startsWith('v1.')) return null;
+  const clave = claveDeCifrado(false);
+  if (!clave) return null;
+  try {
+    const raw = Buffer.from(enc.slice(3), 'base64url');
+    const d = crypto.createDecipheriv('aes-256-gcm', clave, raw.subarray(0, 12));
+    d.setAuthTag(raw.subarray(12, 28));
+    return Buffer.concat([d.update(raw.subarray(28)), d.final()]).toString('utf8');
+  } catch {
+    return null;
+  }
+}
+
+function credCloudflare(): CfCredenciales | null {
+  const accountId = ajustes().cloudflareAccountId;
+  const token = descifrarSecreto(getSetting(SECRETO.cloudflare));
+  return accountId && token ? { accountId, token } : null;
+}
+
+function credDondominio(): DdCredenciales | null {
+  const usuario = ajustes().dondominioUsuario;
+  const clave = descifrarSecreto(getSetting(SECRETO.dondominio));
+  return usuario && clave ? { usuario, clave } : null;
+}
+
+export function vistaAjustesRegistrador(): VistaAjustesRegistrador {
+  const a = ajustes();
+  return {
+    topeCents: topeDominioCents(),
+    usdEurCents: usdEur(),
+    cloudflare: { configurado: !!credCloudflare(), accountId: a.cloudflareAccountId ?? null },
+    dondominio: { configurado: !!credDondominio(), usuario: a.dondominioUsuario ?? null },
+  };
+}
+
+export interface CambioAjustesRegistrador {
+  topeCents?: number;
+  usdEurCents?: number;
+  cloudflare?: { accountId: string; token?: string | null } | null;
+  dondominio?: { usuario: string; clave?: string | null } | null;
+}
+
+/** Guarda los ajustes. Un secreto `undefined` se conserva; `null` o la sección a `null` lo borran. */
+export function guardarAjustesRegistrador(c: CambioAjustesRegistrador): VistaAjustesRegistrador {
+  const a = ajustes();
+  if (c.topeCents !== undefined) a.topeCents = c.topeCents;
+  if (c.usdEurCents !== undefined) a.usdEurCents = c.usdEurCents;
+  if (c.cloudflare === null) {
+    delete a.cloudflareAccountId;
+    setSetting(SECRETO.cloudflare, null);
+  } else if (c.cloudflare) {
+    a.cloudflareAccountId = c.cloudflare.accountId;
+    if (c.cloudflare.token === null) setSetting(SECRETO.cloudflare, null);
+    else if (c.cloudflare.token) setSetting(SECRETO.cloudflare, cifrarSecreto(c.cloudflare.token));
+  }
+  if (c.dondominio === null) {
+    delete a.dondominioUsuario;
+    setSetting(SECRETO.dondominio, null);
+  } else if (c.dondominio) {
+    a.dondominioUsuario = c.dondominio.usuario;
+    if (c.dondominio.clave === null) setSetting(SECRETO.dondominio, null);
+    else if (c.dondominio.clave) setSetting(SECRETO.dondominio, cifrarSecreto(c.dondominio.clave));
+  }
+  setSetting(AJUSTES, JSON.stringify(a));
+  return vistaAjustesRegistrador();
+}
+
+// ---------------------------------------------------------------------------
+// Qué registrador vende cada extensión
+// ---------------------------------------------------------------------------
+
+export function extensionDe(dominio: string): 'es' | 'com' | null {
+  if (dominio.endsWith('.es')) return 'es';
+  if (dominio.endsWith('.com')) return 'com';
+  return null;
+}
+
+/** ¿Se puede comprar esa extensión? El `.es` necesita además Cloudflare para su zona. */
+export function registradorConfigurado(ext: 'es' | 'com'): boolean {
+  if (ext === 'es') return !!credDondominio() && !!credCloudflare();
+  // Si la API de Cloudflare no admite el .com, se compra en Dondominio, pero la
+  // zona sigue en Cloudflare: en los dos casos hace falta Cloudflare.
+  return !!credCloudflare();
+}
+
+const DOMINIO_RE = /^(?!-)[a-z0-9-]{1,63}(?<!-)\.(es|com)$/;
+
+function limpiar(d: string): string {
+  return d.trim().toLowerCase().replace(/\.$/, '');
+}
+
+// ---------------------------------------------------------------------------
+// Disponibilidad y precio
+// ---------------------------------------------------------------------------
+
+function noDisponible(dominio: string, motivo: string): Disponibilidad {
+  return { dominio, libre: false, precioCents: null, registrador: null, premium: false, motivo };
+}
+
+async function comprobarEnDondominio(dominio: string): Promise<Disponibilidad> {
+  const dd = credDondominio();
+  if (!dd) return noDisponible(dominio, 'no_configurado');
+  try {
+    const r = await comprobarDd(dd, dominio);
+    return { dominio, libre: r.libre, precioCents: r.precioCents, registrador: 'dondominio', premium: r.premium, motivo: r.motivo };
+  } catch {
+    return noDisponible(dominio, 'error');
+  }
+}
+
+/**
+ * Disponibilidad y precio de cada dominio, en el mismo orden. Nunca lanza: lo
+ * que no se puede saber sale como no disponible con su `motivo`. Hasta 40.
+ */
+export async function comprobarDominios(dominios: string[]): Promise<Disponibilidad[]> {
+  const lista = [...new Set(dominios.map(limpiar))].slice(0, 40);
+  const res = new Map<string, Disponibilidad>();
+  const coms: string[] = [];
+  for (const d of lista) {
+    if (!DOMINIO_RE.test(d)) res.set(d, noDisponible(d, 'no_valido'));
+    else if (extensionDe(d) === 'com') coms.push(d);
+  }
+  const cf = credCloudflare();
+  const aDondominio: string[] = lista.filter((d) => DOMINIO_RE.test(d) && extensionDe(d) === 'es');
+  if (coms.length && cf) {
+    try {
+      for (const r of await comprobarCf(cf, coms)) {
+        // La beta no admite todas las extensiones por API: se pregunta a Dondominio.
+        if (!r.libre && (r.motivo === 'extension_not_supported_via_api' || r.motivo === 'extension_not_supported')) {
+          aDondominio.push(r.dominio);
+          continue;
+        }
+        res.set(r.dominio, {
+          dominio: r.dominio,
+          libre: r.libre,
+          precioCents: r.precioUsdCents === null ? null : usdAEur(r.precioUsdCents),
+          registrador: 'cloudflare',
+          premium: r.premium,
+          motivo: r.motivo,
+        });
+      }
+    } catch {
+      for (const d of coms) res.set(d, noDisponible(d, 'error'));
+    }
+  } else {
+    aDondominio.push(...coms);
+  }
+  // El .es se compra en Dondominio con la zona en Cloudflare: sin Cloudflare no se puede.
+  for (const d of aDondominio) res.set(d, cf ? await comprobarEnDondominio(d) : noDisponible(d, 'no_configurado'));
+  return lista.map((d) => res.get(d) ?? noDisponible(d, 'error'));
+}
+
+// ---------------------------------------------------------------------------
+// Titular: los datos fiscales de la cuenta del cliente
+// ---------------------------------------------------------------------------
+
+/** Provincia por los dos primeros dígitos del código postal español. */
+const PROVINCIAS: Record<string, string> = {
+  '01': 'Álava', '02': 'Albacete', '03': 'Alicante', '04': 'Almería', '05': 'Ávila', '06': 'Badajoz', '07': 'Illes Balears',
+  '08': 'Barcelona', '09': 'Burgos', '10': 'Cáceres', '11': 'Cádiz', '12': 'Castellón', '13': 'Ciudad Real', '14': 'Córdoba',
+  '15': 'A Coruña', '16': 'Cuenca', '17': 'Girona', '18': 'Granada', '19': 'Guadalajara', '20': 'Gipuzkoa', '21': 'Huelva',
+  '22': 'Huesca', '23': 'Jaén', '24': 'León', '25': 'Lleida', '26': 'La Rioja', '27': 'Lugo', '28': 'Madrid', '29': 'Málaga',
+  '30': 'Murcia', '31': 'Navarra', '32': 'Ourense', '33': 'Asturias', '34': 'Palencia', '35': 'Las Palmas', '36': 'Pontevedra',
+  '37': 'Salamanca', '38': 'Santa Cruz de Tenerife', '39': 'Cantabria', '40': 'Segovia', '41': 'Sevilla', '42': 'Soria',
+  '43': 'Tarragona', '44': 'Teruel', '45': 'Toledo', '46': 'Valencia', '47': 'Valladolid', '48': 'Bizkaia', '49': 'Zamora',
+  '50': 'Zaragoza', '51': 'Ceuta', '52': 'Melilla',
+};
+
+/**
+ * Separa un domicilio de una sola línea («C/ Mayor 5, 2º B, 28013 Madrid
+ * (Madrid)»). Sin un código postal de cinco cifras no se adivina nada: el
+ * registro de un dominio con la dirección mal no se arregla después.
+ */
+export function partirDomicilio(texto: string): { direccion: string; codigoPostal: string; ciudad: string; provincia: string } | null {
+  const plano = texto.replace(/\s+/g, ' ').trim();
+  const m = /(?:^|[\s,])(\d{5})(?=[\s,]|$)/.exec(plano);
+  if (!m) return null;
+  const cp = m[1];
+  const antes = plano.slice(0, m.index).replace(/[\s,;-]+$/, '').trim();
+  const despues = plano.slice(m.index + m[0].length).trim();
+  const entreParentesis = /\(([^)]+)\)/.exec(despues)?.[1]?.trim();
+  const ciudad = despues.replace(/\([^)]*\)/g, '').split(/[,;]/)[0].trim();
+  const resto = despues.replace(/\([^)]*\)/g, '').split(/[,;]/).slice(1).map((s) => s.trim()).filter(Boolean);
+  const provincia = entreParentesis || resto[0] || PROVINCIAS[cp.slice(0, 2)] || '';
+  if (!antes || !ciudad || !provincia) return null;
+  return { direccion: antes, codigoPostal: cp, ciudad, provincia };
+}
+
+/** Un CIF (persona jurídica) empieza por letra de entidad; un NIF/NIE de persona, no. */
+export function esPersonaJuridica(nif: string): boolean {
+  return /^[ABCDEFGHJNPQRSUVW]\d{7}[0-9A-J]$/i.test(nif.trim());
+}
+
+/** Prefijos telefónicos de los países con los que trabaja Nubimio (el resto no se adivina). */
+const PREFIJOS: Record<string, string> = { ES: '34', PT: '351', FR: '33', AD: '376', DE: '49', IT: '39', GB: '44', IE: '353', NL: '31', BE: '32', US: '1' };
+
+/** Teléfono al formato que piden los registradores: +34.600000000 */
+export function telefonoRegistrador(texto: string, pais = 'ES'): string | null {
+  const limpio = texto.replace(/[\s().-]/g, '');
+  const internacional = /^(?:\+|00)(\d{7,17})$/.exec(limpio)?.[1];
+  if (internacional) {
+    // El prefijo del país de la cuenta primero; si no, el más largo que encaje.
+    const candidatos = [PREFIJOS[pais], ...Object.values(PREFIJOS).sort((a, b) => b.length - a.length)].filter(Boolean) as string[];
+    const p = candidatos.find((c) => internacional.startsWith(c) && internacional.length - c.length >= 6);
+    return p ? `+${p}.${internacional.slice(p.length)}` : null;
+  }
+  if (pais === 'ES' && /^[6789]\d{8}$/.test(limpio)) return `+34.${limpio}`;
+  return null;
+}
+
+/**
+ * El titular del dominio es SIEMPRE el cliente (sus datos fiscales y su correo):
+ * el dominio es suyo y, para trasladarlo, el .es se confirma desde ese correo.
+ */
+export function titularDeCuenta(ws: WorkspaceRow, email: string, telefono?: string | null): Titular {
+  const nif = (ws.billing_tax_id ?? '').replace(/[\s.-]/g, '').toUpperCase();
+  if (!nif) throw new RegistradorError('La cuenta no tiene NIF: hace falta para registrar el dominio a nombre del cliente.', 'titular', false);
+  const dom = partirDomicilio(ws.billing_address ?? '');
+  if (!dom) {
+    throw new RegistradorError(
+      'No se ha podido leer el domicilio fiscal (dirección, código postal y ciudad) para registrar el dominio.',
+      'titular',
+      false,
+    );
+  }
+  const pais = (ws.billing_country || 'ES').toUpperCase();
+  const tel = telefonoRegistrador(telefono || ws.contact_phone || '', pais);
+  if (!tel) throw new RegistradorError('Falta un teléfono válido del cliente para registrar el dominio.', 'titular', false);
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+    throw new RegistradorError('Falta el correo del cliente para registrar el dominio.', 'titular', false);
+  }
+  const juridica = esPersonaJuridica(nif);
+  const contacto = (ws.contact_name ?? '').trim();
+  return {
+    // Persona jurídica: figura la empresa y, como persona, quien la representa.
+    nombre: juridica ? contacto || ws.name : ws.name,
+    organizacion: juridica ? ws.name : undefined,
+    nif,
+    email: email.trim(),
+    telefono: tel,
+    ...dom,
+    pais,
+  };
+}
+
+function aTitularDd(t: Titular): DdTitular {
+  const partes = t.nombre.trim().split(/\s+/);
+  const nombre = partes.shift() ?? t.nombre;
+  return {
+    tipo: t.organizacion ? 'organization' : 'individual',
+    nombre,
+    // Dondominio pide los apellidos aparte; con una sola palabra se repite el nombre.
+    apellidos: partes.join(' ') || nombre,
+    organizacion: t.organizacion,
+    nif: t.nif,
+    email: t.email,
+    telefono: t.telefono,
+    direccion: t.direccion,
+    codigoPostal: t.codigoPostal,
+    ciudad: t.ciudad,
+    provincia: t.provincia,
+    pais: t.pais,
+  };
+}
+
+function aContactoCf(t: Titular): CfContacto {
+  return {
+    email: t.email,
+    phone: t.telefono,
+    postal_info: {
+      name: t.nombre,
+      organization: t.organizacion,
+      address: { street: t.direccion, city: t.ciudad, state: t.provincia, postal_code: t.codigoPostal, country_code: t.pais },
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Compra
+// ---------------------------------------------------------------------------
+
+interface FilaRegistro {
+  id: string;
+  dominio: string;
+  registrador: NombreRegistrador;
+  estado: 'en_curso' | 'hecho' | 'fallido';
+  precio_cents: number | null;
+  referencia: string | null;
+  zona_id: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface CompraHecha {
+  registrador: NombreRegistrador;
+  referencia: string | null;
+  precioCents: number;
+  zonaId: string | null;
+}
+
+function fila(dominio: string): FilaRegistro | undefined {
+  return negocioGet<FilaRegistro>('SELECT * FROM registros_dominio WHERE dominio = ?', dominio);
+}
+
+function hecha(f: FilaRegistro): CompraHecha {
+  return { registrador: f.registrador, referencia: f.referencia, precioCents: f.precio_cents ?? 0, zonaId: f.zona_id };
+}
+
+function marcar(id: string, cambios: Partial<Pick<FilaRegistro, 'estado' | 'referencia' | 'zona_id' | 'precio_cents'>> & { ultimo_error?: string | null }): void {
+  const claves = Object.keys(cambios) as (keyof typeof cambios)[];
+  if (!claves.length) return;
+  negocioRun(
+    `UPDATE registros_dominio SET ${claves.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`,
+    ...claves.map((k) => cambios[k] ?? null),
+    Date.now(),
+    id,
+  );
+}
+
+/** Espera entre consultas del estado de un registro de Cloudflare (se cambia en las pruebas). */
+export const sondeo = { intervaloMs: 3_000, maximoMs: 60_000 };
+const dormir = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function errorDeProveedor(e: unknown): RegistradorError {
+  if (e instanceof RegistradorError) return e;
+  if (e instanceof CfRegistrarError || e instanceof DdError) {
+    if (e.tipo === 'red') return new RegistradorError(e.message, 'red', true);
+    return new RegistradorError(e.message, 'proveedor', false);
+  }
+  return new RegistradorError('Error inesperado al hablar con el registrador.', 'red', true);
+}
+
+/**
+ * Pregunta al registrador por una compra que quedó `en_curso` (un corte de red
+ * en mitad de la compra o un registro de Cloudflare que tardó). Devuelve la
+ * compra si ya está hecha; si sigue sin saberse, lanza `en_curso`.
+ */
+async function reconciliar(f: FilaRegistro): Promise<CompraHecha> {
+  try {
+    if (f.registrador === 'cloudflare') {
+      const cf = credCloudflare();
+      if (!cf) throw new RegistradorError('Cloudflare no está configurado.', 'no_configurado', false);
+      const { estado, error } = await estadoRegistroCf(cf, f.dominio);
+      if (estado === 'succeeded') {
+        const zona = await buscarZonaCf(cf, f.dominio).catch(() => null);
+        marcar(f.id, { estado: 'hecho', zona_id: zona?.id ?? null, ultimo_error: null });
+        return hecha(fila(f.dominio)!);
+      }
+      if (estado === 'failed') {
+        marcar(f.id, { estado: 'fallido', ultimo_error: error ?? 'Cloudflare ha rechazado el registro.' });
+        throw new RegistradorError(`Cloudflare no ha registrado el dominio: ${error ?? 'sin motivo'}.`, 'proveedor', false);
+      }
+      if (estado === 'action_required' || estado === 'blocked') {
+        marcar(f.id, { ultimo_error: `Cloudflare pide una acción en el panel (${estado}).` });
+        throw new RegistradorError(`El registro en Cloudflare necesita una acción en su panel (${estado}).`, 'en_curso', false);
+      }
+      if (estado === 'desconocido' && Date.now() - f.updated_at > 15 * 60_000) {
+        // Cloudflare no sabe nada de este registro: la compra no llegó a hacerse.
+        marcar(f.id, { estado: 'fallido', ultimo_error: 'El registro no consta en Cloudflare.' });
+        throw new RegistradorError('La compra anterior no consta en Cloudflare: se puede volver a intentar.', 'red', true);
+      }
+      throw new RegistradorError('El registro del dominio sigue en curso en Cloudflare.', 'en_curso', true);
+    }
+    const dd = credDondominio();
+    if (!dd) throw new RegistradorError('Dondominio no está configurado.', 'no_configurado', false);
+    const r = await estaEnCuentaDd(dd, f.dominio);
+    if (r.si) {
+      marcar(f.id, { estado: 'hecho', referencia: r.referencia ?? f.referencia, ultimo_error: null });
+      return hecha(fila(f.dominio)!);
+    }
+    // Dondominio no lo tiene. Si la compra se cortó hace poco, puede estar aún
+    // en marcha; pasado un rato, se da por no hecha y se puede volver a intentar.
+    if (Date.now() - f.updated_at > 15 * 60_000) {
+      marcar(f.id, { estado: 'fallido', ultimo_error: 'La compra no consta en Dondominio.' });
+      throw new RegistradorError('La compra anterior no consta en Dondominio: se puede volver a intentar.', 'red', true);
+    }
+    throw new RegistradorError('La compra del dominio sigue sin confirmar en Dondominio.', 'en_curso', true);
+  } catch (e) {
+    throw errorDeProveedor(e);
+  }
+}
+
+/**
+ * Compra el dominio a nombre del cliente. Idempotente: un dominio ya comprado
+ * devuelve la compra guardada sin volver a pagar.
+ */
+export async function registrarDominio(i: {
+  dominio: string;
+  titular: Titular;
+  maxCents: number;
+  altaId: string;
+  workspaceId: string;
+}): Promise<CompraHecha> {
+  const dominio = limpiar(i.dominio);
+  const ext = extensionDe(dominio);
+  if (!ext || !DOMINIO_RE.test(dominio)) throw new RegistradorError('El dominio no es válido (.es o .com).', 'no_disponible', false);
+  if (!registradorConfigurado(ext)) throw new RegistradorError(`No hay ningún registrador configurado para .${ext}.`, 'no_configurado', false);
+  if (!(i.maxCents > 0)) throw new RegistradorError('No hay un importe máximo para la compra.', 'precio', false);
+
+  const previa = fila(dominio);
+  if (previa?.estado === 'hecho') return hecha(previa);
+  if (previa?.estado === 'en_curso') return reconciliar(previa);
+
+  // 1. La reserva, antes de nada. La clave única del dominio y el UPDATE
+  //    condicionado (`fallido` → `en_curso`) hacen que solo una pasada compre.
+  const ahora = Date.now();
+  let filaId: string;
+  if (previa) {
+    const n = negocioRun(
+      `UPDATE registros_dominio SET estado = 'en_curso', alta_id = ?, workspace_id = ?, ultimo_error = NULL, updated_at = ?
+       WHERE id = ? AND estado = 'fallido'`,
+      i.altaId, i.workspaceId, ahora, previa.id,
+    );
+    if (n !== 1) throw new RegistradorError('Otra pasada está comprando este dominio.', 'en_curso', true);
+    filaId = previa.id;
+  } else {
+    filaId = newId('dom');
+    try {
+      negocioRun(
+        `INSERT INTO registros_dominio (id, dominio, alta_id, workspace_id, registrador, estado, moneda, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'pendiente', 'en_curso', 'EUR', ?, ?)`,
+        filaId, dominio, i.altaId, i.workspaceId, ahora, ahora,
+      );
+    } catch {
+      throw new RegistradorError('Otra pasada está comprando este dominio.', 'en_curso', true);
+    }
+  }
+
+  // 2. Disponibilidad y precio de nuevo, justo antes de pagar.
+  const [disp] = await comprobarDominios([dominio]);
+  const fallar = (msg: string, code: CodigoRegistrador, reintentable: boolean): never => {
+    marcar(filaId, { estado: 'fallido', ultimo_error: msg });
+    throw new RegistradorError(msg, code, reintentable);
+  };
+  if (!disp || disp.motivo === 'error') fallar('No se ha podido comprobar el dominio justo antes de comprarlo.', 'red', true);
+  if (!disp.libre || !disp.registrador) fallar('El dominio ya no está disponible.', 'no_disponible', false);
+  if (disp.precioCents === null || disp.precioCents > i.maxCents) {
+    fallar(`El dominio cuesta más del máximo autorizado (${disp.precioCents ?? '¿?'} > ${i.maxCents} céntimos).`, 'precio', false);
+  }
+  const precio = disp.precioCents as number;
+  const registrador = disp.registrador as NombreRegistrador;
+  negocioRun('UPDATE registros_dominio SET registrador = ?, precio_cents = ?, updated_at = ? WHERE id = ?', registrador, precio, Date.now(), filaId);
+
+  // 3. La compra. Desde aquí, un fallo de red NO marca `fallido`: puede que se
+  //    haya cobrado. La fila queda `en_curso` y la próxima vez se reconcilia.
+  try {
+    if (registrador === 'cloudflare') {
+      const cf = credCloudflare()!;
+      let estado = await registrarCf(cf, dominio, aContactoCf(i.titular));
+      const limite = Date.now() + sondeo.maximoMs;
+      while (estado === 'in_progress' && Date.now() < limite) {
+        await dormir(sondeo.intervaloMs);
+        estado = (await estadoRegistroCf(cf, dominio)).estado;
+      }
+      if (estado === 'succeeded') {
+        const zona = await buscarZonaCf(cf, dominio).catch(() => null);
+        marcar(filaId, { estado: 'hecho', zona_id: zona?.id ?? null, ultimo_error: null });
+        return hecha(fila(dominio)!);
+      }
+      if (estado === 'failed') fallar('Cloudflare ha rechazado el registro del dominio.', 'proveedor', false);
+      marcar(filaId, { ultimo_error: `Registro en Cloudflare sin terminar (${estado}).` });
+      throw new RegistradorError(`El registro en Cloudflare no ha terminado (${estado}).`, 'en_curso', estado === 'in_progress' || estado === 'desconocido');
+    }
+    const cf = credCloudflare()!;
+    const dd = credDondominio()!;
+    const zona = await asegurarZonaCf(cf, dominio);
+    marcar(filaId, { zona_id: zona.id });
+    const r = await registrarDd(dd, { dominio, titular: aTitularDd(i.titular), nameServers: zona.nameServers, premium: disp.premium });
+    marcar(filaId, { estado: 'hecho', referencia: r.referencia, ultimo_error: null });
+    return hecha(fila(dominio)!);
+  } catch (e) {
+    if (e instanceof RegistradorError) throw e;
+    const err = errorDeProveedor(e);
+    // Un rechazo claro del registrador (no de la red) no ha cobrado nada.
+    if (err.code === 'proveedor') marcar(filaId, { estado: 'fallido', ultimo_error: err.message });
+    else marcar(filaId, { ultimo_error: err.message });
+    throw err;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Traslado a otro proveedor
+// ---------------------------------------------------------------------------
+
+/**
+ * Código de traslado (EPP). El .es no lo usa: el titular confirma el traslado
+ * desde su correo. La API de Cloudflare todavía no lo da: se saca en su panel.
+ */
+export async function obtenerCodigoTraslado(
+  dominio: string,
+): Promise<{ codigo: string | null; motivo: 'ok' | 'es_sin_codigo' | 'manual_cloudflare' | 'no_registrado' }> {
+  const d = limpiar(dominio);
+  const f = fila(d);
+  if (!f || f.estado !== 'hecho') return { codigo: null, motivo: 'no_registrado' };
+  if (extensionDe(d) === 'es') return { codigo: null, motivo: 'es_sin_codigo' };
+  if (f.registrador === 'cloudflare') return { codigo: null, motivo: 'manual_cloudflare' };
+  const dd = credDondominio();
+  if (!dd) throw new RegistradorError('Dondominio no está configurado.', 'no_configurado', false);
+  try {
+    const codigo = await codigoTrasladoDd(dd, d);
+    return codigo ? { codigo, motivo: 'ok' } : { codigo: null, motivo: 'no_registrado' };
+  } catch (e) {
+    throw errorDeProveedor(e);
+  }
+}
+
+/** Dónde se gestiona el dominio en el panel del registrador (para la administración). */
+export function panelRegistradorUrl(dominio: string): string | null {
+  const f = fila(limpiar(dominio));
+  if (!f || f.estado !== 'hecho') return null;
+  if (f.registrador === 'cloudflare') {
+    const accountId = ajustes().cloudflareAccountId;
+    // SIN CONFIRMAR: ruta del registro en el panel de Cloudflare; la de la zona sí existe.
+    return accountId ? `https://dash.cloudflare.com/${encodeURIComponent(accountId)}/${encodeURIComponent(f.dominio)}` : null;
+  }
+  return 'https://www.dondominio.com/';
+}
