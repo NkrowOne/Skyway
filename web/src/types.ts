@@ -670,6 +670,8 @@ export interface Product {
   provision?: import('./lanzamiento').Provision;
   /** 1 si se ofrece en el Área de clientes para ampliar servicios. */
   portal_offer?: number;
+  /** Meses desde la contratación hasta la primera cuota (0 = desde el primer ciclo). */
+  first_charge_months?: number;
 }
 
 export interface Subscription {

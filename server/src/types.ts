@@ -979,6 +979,12 @@ export interface ProductRow {
   provision?: string;
   /** 1 = se ofrece en el Área de clientes para ampliar servicios. */
   portal_offer?: number;
+  /**
+   * Meses desde la contratación hasta la primera cuota (solo productos de
+   * cuota; 0 = desde el primer ciclo). La suscripción nace con `started_at` en
+   * esa fecha, así que el ciclo no la cobra antes.
+   */
+  first_charge_months?: number;
 }
 
 /** Tramo de precio para productos con billing_model='tiered'. */

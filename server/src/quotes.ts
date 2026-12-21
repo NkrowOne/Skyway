@@ -49,7 +49,7 @@ import { alCobrarFactura } from './pagos';
 import { planNoCabe, suscribirExcesoDelPlan } from './tope';
 import { Provision, condicionDelPlan, describeProvision, enqueueProvisionJobsTx, parseProvision, provisionAfterCommit, provisioningLines, runProvisionJobs } from './provision';
 import { InvoiceLine, InvoiceRow, WorkspaceRow } from './types';
-import { id as newId, safeParse } from './util';
+import { id as newId, safeParse, sumarMeses } from './util';
 
 const DAY_MS = 86_400_000;
 
@@ -94,8 +94,17 @@ export interface QuoteLine {
    * Condición de consumo de una línea de plan de alojamiento, resuelta al
    * guardar: cerrado («no consume más de lo contratado») o ampliable («el uso
    * por encima se factura», con el precio). El cliente la ve junto a la línea.
+   * Una cuota con la primera aplazada (`firstChargeMonths`) lo dice aquí también.
    */
   condition?: string;
+  /**
+   * Meses desde el inicio del servicio hasta la primera cuota de una línea
+   * `monthly` o `yearly`: instantánea de `first_charge_months` del producto,
+   * resuelta al guardar (como `provision`) y congelada en la versión enviada.
+   * Ausente = se cobra desde el primer ciclo. Es lo que permite vender una
+   * renovación anual con el primer año incluido en el alta.
+   */
+  firstChargeMonths?: number;
 }
 
 /** Línea tal como llega de la API (sin `id` o con él; `taxRate` y `period` opcionales). */
@@ -492,6 +501,16 @@ export function quotePublicUrl(q: QuoteRow): string | null {
 // Líneas y totales
 // ---------------------------------------------------------------------------
 
+/**
+ * Lo que lee el cliente junto a una cuota con la primera aplazada. Impersonal:
+ * vale igual para la web que tutea y para la que habla de usted.
+ */
+export function condicionPrimeraCuota(meses: number): string {
+  return meses === 1
+    ? 'La primera cuota se factura al mes del inicio del servicio.'
+    : `La primera cuota se factura a los ${meses} meses del inicio del servicio.`;
+}
+
 /** Descripción de la línea para el cliente: la suya y, debajo, la condición de consumo del plan. */
 function conCondicion(l: Pick<QuoteLine, 'description' | 'condition'>): string | undefined {
   return [l.description, l.condition].filter(Boolean).join('\n') || undefined;
@@ -536,6 +555,15 @@ export function normalizeLines(input: QuoteLineInput[]): QuoteLine[] {
     if (provision?.kind === 'hosting_plan') {
       const plan = getPlan(provision.planId);
       if (plan) line.condition = condicionDelPlan(plan);
+    }
+    // Cuota con la primera aplazada (una renovación anual con el primer año
+    // incluido en el alta): sale del catálogo, como `provision`, y el cliente
+    // la lee junto a la línea. Sin ella, la primera anualidad se facturaría en
+    // el primer ciclo, a las pocas semanas de pagar el alta.
+    const aplazada = product && line.period !== 'once' ? Math.trunc(product.first_charge_months ?? 0) : 0;
+    if (aplazada > 0) {
+      line.firstChargeMonths = aplazada;
+      line.condition = [line.condition, condicionPrimeraCuota(aplazada)].filter(Boolean).join('\n');
     }
     return line;
   });
@@ -1632,7 +1660,9 @@ function activateRecurringTx(q: QuoteRow, c: QuoteContent, workspaceId: string, 
       interval: period,
       status: 'active',
       anchor_day: ws.billing_day,
-      started_at: ahora,
+      // Con la primera cuota aplazada, la suscripción empieza en esa fecha: el
+      // ciclo no la cobra antes y la anualidad vence cada año ese día.
+      started_at: sumarMeses(ahora, l.firstChargeMonths ?? 0),
       cancelled_at: null,
     });
   }

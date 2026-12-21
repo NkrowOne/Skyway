@@ -656,6 +656,8 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
             unitCents: s.unit_cents ?? p?.price_cents ?? 0,
             interval: s.interval,
             status: s.status,
+            // Cuota con la primera aplazada: cuándo se factura por primera vez (null si ya se cobra).
+            firstChargeAt: s.started_at > ahora ? s.started_at : null,
           };
         });
       // Solo los avisos escritos para el cliente (`esAvisoParaCliente`): los de

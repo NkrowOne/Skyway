@@ -49,7 +49,11 @@ const METERS: Record<UsageMeter, string> = {
 };
 
 function priceSummary(p: Product): string {
-  if (p.billing_model === 'subscription') return `${fmtMoney(p.price_cents, p.currency)}/${p.interval === 'yearly' ? 'año' : 'mes'}`;
+  if (p.billing_model === 'subscription') {
+    const cuota = `${fmtMoney(p.price_cents, p.currency)}/${p.interval === 'yearly' ? 'año' : 'mes'}`;
+    const meses = p.first_charge_months ?? 0;
+    return meses > 0 ? `${cuota} · primera cuota ${meses === 1 ? 'al mes' : `a los ${meses} meses`}` : cuota;
+  }
   if (p.billing_model === 'metered') return `${fmtMoney(p.price_cents, p.currency)}/${p.unit || 'ud'}`;
   if (p.billing_model === 'tiered') return `por tramos · ${p.unit || 'ud'}`;
   return `${fmtMoney(p.price_cents, p.currency)} · pago único`;
@@ -73,6 +77,8 @@ interface Draft {
   priceUnits: string;
   currency: string;
   interval: 'monthly' | 'yearly';
+  /** Meses hasta la primera cuota (solo cuotas; '0' = desde el primer ciclo). */
+  firstChargeMonths: string;
   unit: string;
   unitSize: string;
   meter: UsageMeter | '';
@@ -89,7 +95,7 @@ interface Draft {
 }
 
 const EMPTY: Draft = {
-  name: '', category: 'web', billingModel: 'subscription', priceUnits: '0', currency: 'EUR', interval: 'monthly',
+  name: '', category: 'web', billingModel: 'subscription', priceUnits: '0', currency: 'EUR', interval: 'monthly', firstChargeMonths: '0',
   unit: 'mes', unitSize: '1', meter: 'ai_tokens_out', tierMode: 'graduated', taxRate: '21', irpfRate: '0', taxExempt: false,
   description: '', active: true, tiers: [{ id: tierId(), upTo: '', unitUnits: '0' }],
   prov: borradorProvision(undefined), portalOffer: false,
@@ -99,7 +105,8 @@ function fromProduct(p: Product): Draft {
   return {
     id: p.id, name: p.name, category: p.category, billingModel: p.billing_model,
     priceUnits: String(p.price_cents / 100), currency: p.currency,
-    interval: p.interval === 'yearly' ? 'yearly' : 'monthly', unit: p.unit, unitSize: String(p.unit_size || 1),
+    interval: p.interval === 'yearly' ? 'yearly' : 'monthly', firstChargeMonths: String(p.first_charge_months ?? 0),
+    unit: p.unit, unitSize: String(p.unit_size || 1),
     meter: p.meter ?? 'ai_tokens_out', tierMode: p.tier_mode ?? 'graduated',
     taxRate: String(p.tax_rate), irpfRate: String(p.irpf_rate), taxExempt: !!p.tax_exempt,
     description: p.description ?? '', active: !!p.active,
@@ -147,6 +154,8 @@ export default function CatalogPage() {
         // Un producto por uso no activa nada ni se ofrece en el Área (lo rechaza el servidor).
         provision: metered ? { kind: 'none' } : provision,
         portalOffer: metered ? false : d.portalOffer,
+        // Solo una cuota fija puede aplazar su primer cobro (el servidor rechaza el resto).
+        firstChargeMonths: d.billingModel === 'subscription' ? Math.min(60, Math.max(0, Math.trunc(Number(d.firstChargeMonths) || 0))) : 0,
       };
       if (d.billingModel === 'tiered') {
         payload.tiers = d.tiers
@@ -329,6 +338,11 @@ export default function CatalogPage() {
                     <option value="monthly">Mensual</option>
                     <option value="yearly">Anual</option>
                   </select>
+                </Field>
+              )}
+              {draft.billingModel === 'subscription' && (
+                <Field label="Primera cuota" hint="Meses desde la contratación. 0: desde el primer ciclo">
+                  <input className="input tnum" type="number" inputMode="numeric" min={0} max={60} step={1} value={draft.firstChargeMonths} onChange={(e) => set({ firstChargeMonths: e.target.value })} />
                 </Field>
               )}
             </div>

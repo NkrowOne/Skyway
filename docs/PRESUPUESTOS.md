@@ -37,6 +37,8 @@ Si la línea viene de un producto del catálogo, guarda también `provision`: lo
 ese producto activa al contratarse (`hosting_plan`, `resources`, `mail` o `ai`).
 La copia se hace al guardar, desde el catálogo (lo que llegue en la petición se
 ignora), y queda congelada en la versión enviada. El cliente no la ve nunca.
+Con la misma regla, una línea `monthly` o `yearly` de un producto con la primera
+cuota aplazada guarda `firstChargeMonths` (ver «Cuota con la primera aplazada»).
 
 ## Estados
 
@@ -154,6 +156,30 @@ Con «al cobrar» (`pagos.ts`, `quotes.ts`):
   inicia a mano desde la ficha; el sistema no lo reintenta solo.
 - **Tras un reinicio**: la tarea periódica inicia lo que consta cobrado y sigue
   sin empezar.
+
+### Cuota con la primera aplazada
+
+Sirve para vender un alta que incluye el primer periodo: por ejemplo, un pago
+único que cubre el primer año y una renovación anual desde el segundo.
+
+- En el catálogo, el producto de cuota lleva «Primera cuota»: los meses que pasan
+  desde que se contrata hasta que se factura por primera vez
+  (`first_charge_months`, de 0 a 60; 0 = desde el primer ciclo).
+- Al guardar el presupuesto, la línea `monthly` o `yearly` de ese producto copia
+  el dato en `firstChargeMonths` y el cliente lo lee junto a la línea («La
+  primera cuota se factura a los 12 meses del inicio del servicio.»). Una línea
+  sin producto, o de pago único, no lo lleva.
+- Al iniciarse las cuotas, la suscripción nace con `started_at` en esa fecha
+  (el mismo día del mes, o el último si el mes es más corto). El ciclo no la
+  cobra antes: la anual vence entera en el ciclo de esa fecha y en cada
+  aniversario; la mensual, prorrateada desde ese día.
+- Sin el aplazamiento, una cuota anual vence en el ciclo en que se contrata: el
+  cliente recibiría la factura del alta y, en el primer cierre, la de la cuota.
+- En la ficha de la cuenta, la suscripción indica «primera cuota el…» y no suma
+  al ingreso mensual recurrente hasta esa fecha. El Área de clientes recibe
+  `firstChargeAt` en cada suscripción (`null` si ya se cobra).
+- Cambiar el dato en el catálogo no toca las suscripciones ni las versiones ya
+  enviadas.
 
 ## Enlace público
 
