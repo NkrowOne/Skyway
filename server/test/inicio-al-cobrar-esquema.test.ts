@@ -52,7 +52,7 @@ describe('la tabla de presupuestos se rehace con la restricción nueva', () => {
     const borrador = createQuote({ customerName: 'Borrador SL', email: 'b@vieja.test', title: 'Borrador', lines: lineas, recurringStart: 'manual' }, 'admin', null);
     const enviado = await sendQuote(createQuote({ customerName: 'Enviada SL', email: 'e@vieja.test', title: 'Enviado', lines: lineas, recurringStart: 'on_accept' }, 'admin', null), { sendEmail: false }, 'admin');
     const aceptado = await sendQuote(createQuote({ customerName: 'Aceptada SL', email: 'a@vieja.test', title: 'Aceptado', lines: lineas, recurringStart: 'on_accept' }, 'admin', null), { sendEmail: false }, 'admin');
-    acceptQuote(getQuote(aceptado.quote.id)!, { version: 1, name: 'Ana García', taxId: 'B12345678', address: 'Calle Mayor 1, Madrid', country: 'ES', acceptTerms: true }, { via: 'client_link', ip: '203.0.113.9', ua: 'pruebas' });
+    acceptQuote(getQuote(aceptado.quote.id)!, { version: 1, name: 'Ana García', taxId: 'B12345674', address: 'Calle Mayor 1, Madrid', country: 'ES', acceptTerms: true }, { via: 'client_link', ip: '203.0.113.9', ua: 'pruebas' });
 
     const foto = () => ({
       quotes: negocioAll<Record<string, unknown>>('SELECT id, number, status, recurring_start, lines, workspace_id, accepted_at, recurring_activated_at, deposit_invoice_id, public_token_hash FROM quotes ORDER BY id'),

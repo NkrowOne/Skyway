@@ -322,7 +322,7 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
   dunning_suspended: {
     cat: 'billing',
     admin: 'Servicios suspendidos por impago',
-    cliente: fijo('Servicio de IA suspendido por impago', 'Se reactiva en cuanto se regularice el pago.'),
+    cliente: fijo('Servicio suspendido por impago', 'La web, el correo y la IA se reactivan en cuanto se regularice el pago.'),
   },
   dunning_reactivated: {
     cat: 'billing',
@@ -335,6 +335,15 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
     cliente: fijo('Servicios cancelados por impago', 'Ponte en contacto con nosotros para recuperarlos.'),
   },
   dunning_cancelled_paid: { cat: 'billing', admin: 'Pago recibido tras la cancelación por impago' },
+  dunning_mail_suspended: { cat: 'billing', admin: 'Correo suspendido por impago', cliente: fijo('Correo suspendido por impago', 'El correo que llega se sigue recibiendo.') },
+  dunning_mail_resumed: { cat: 'billing', admin: 'Correo reactivado tras el pago', cliente: fijo('Correo reactivado') },
+  dunning_cut_failed: { cat: 'billing', admin: 'Suspensión o reactivación por impago pendiente de reintento' },
+  renewal_reminder_sent: { cat: 'email', admin: 'Recordatorio de renovación enviado al cliente', cliente: fijo('Recordatorio de renovación enviado por correo') },
+  renewal_reminder_failed: { cat: 'email', admin: 'Recordatorio de renovación al cliente fallido' },
+  domain_renewed: { cat: 'billing', admin: 'Dominio renovado tras el cobro', cliente: fijo('Dominio renovado') },
+  domain_renewal_failed: { cat: 'billing', admin: 'Renovación del dominio fallida' },
+  domain_renewal_unpaid: { cat: 'billing', admin: 'Dominio sin renovar: renovación no cobrada' },
+  domain_autorenew_off: { cat: 'billing', admin: 'Renovación automática del dominio desactivada en el registrador' },
   invoice_draft_replaced: { cat: 'billing', admin: 'Borrador de factura sustituido' },
   billing_cycle_error: { cat: 'billing', admin: 'Error en el ciclo de facturación' },
   // Lo que el cliente hace por su cuenta en el Área de clientes y lo mismo hecho desde el panel.
@@ -505,6 +514,8 @@ export const TITULOS_ADMIN: Record<string, string> = {
   domain_migration_switched: 'Paso al dominio nuevo',
   domain_redirects_removed: 'Redirecciones del dominio anterior retiradas',
   dunning_error: 'Error en la gestión de impagos',
+  dunning_service_started: 'Servicio arrancado tras el pago',
+  dunning_service_stopped: 'Servicio parado por impago',
   file_deleted: 'Archivo eliminado',
   file_downloaded: 'Archivo descargado',
   file_mkdir: 'Carpeta creada',
@@ -895,6 +906,7 @@ export const TIPO_CORREO: Record<string, string> = {
   quote_payment_reminder: 'recordatorio de pago',
   invoice: 'factura',
   invoice_overdue: 'aviso de pago pendiente',
+  renewal_reminder: 'recordatorio de renovación',
   welcome: 'bienvenida',
   services_active: 'servicios activos',
   ai_key: 'clave de IA',
@@ -989,7 +1001,7 @@ function fuentes(workspaceId: string, c: Contexto): Fuente[] {
   const cliente = c.audience === 'client';
   const lista: Fuente[] = [];
 
-  const excluidas = [...ACCIONES_CUBIERTAS, ...(c.hayMailLog ? ['invoice_emailed', 'invoice_email_failed', 'overdue_notice_sent', 'overdue_notice_failed'] : [])];
+  const excluidas = [...ACCIONES_CUBIERTAS, ...(c.hayMailLog ? ['invoice_emailed', 'invoice_email_failed', 'overdue_notice_sent', 'overdue_notice_failed', 'renewal_reminder_sent', 'renewal_reminder_failed'] : [])];
   lista.push({
     prefix: '',
     select: 'a.id, a.ts, a.actor, a.action, a.target_type, a.target_id, a.detail',

@@ -27,6 +27,13 @@ límites, el exceso facturable y la medida «núcleo·h»), con su contrato de A
 para el panel de Nubimio, está en
 **[docs/CONSUMO-CUENTAS.md](docs/CONSUMO-CUENTAS.md)**.
 
+Skyway es el registro único del negocio de Nubimio. Qué pieza es dueña de cada
+dato, las uniones con la web de Nubimio y con Mailway y las reglas para
+cambiarlas (compatibles hacia atrás, lista cerrada, los dos lados en el mismo
+cambio) están en `docs/PLATAFORMA.md` del repositorio `NkrowOne/Nubimio`. Léelo
+antes de cambiar una ruta de `/api/portal/*`, de `RUTAS_GESTION` o del cliente
+de Mailway (`mailway.ts`).
+
 ## Qué es
 
 Plataforma de despliegue auto-alojada estilo Railway: despliega repos de GitHub

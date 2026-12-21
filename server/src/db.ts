@@ -1158,6 +1158,9 @@ export function initDb(): void {
   ensureAltaWebSchema();
   // Captación: oportunidades, bajas y claves `skc_` (bloque propio al final).
   ensureCaptacionSchema();
+
+  // Renovaciones anuales: recordatorios, corte de la web y el correo por impago y renovación del dominio (bloque propio al final).
+  ensureRenovacionesSchema();
 }
 
 /**
@@ -5953,7 +5956,7 @@ function ensureAltaWebSchema(): void {
  *   la ficha completa tal como la lleva la herramienta (JSON); las columnas
  *   sueltas son lo que se busca o se protege (`no_contactar`).
  * - `captacion_bajas`: quien pidió que no se le escriba. Solo la huella
- *   SHA-256 del valor normalizado (un correo o un dominio): sirve para
+ *   (HMAC-SHA-256 con un secreto del servidor) del valor normalizado (un correo o un dominio): sirve para
  *   bloquear envíos y no para saber a quién (condición de Ciberseguridad).
  *   Nunca se borra ni se exporta por la clave de la herramienta.
  * - `captacion_keys`: claves `skc_`, solo su hash, con caducidad obligatoria.
@@ -6115,3 +6118,74 @@ export function revokeCaptacionKey(keyId: string): boolean {
   return stmt('UPDATE captacion_keys SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL').run(now(), keyId).changes > 0;
 }
 // --- fin de Captación ---
+
+// ---------- Renovaciones anuales y vencimiento por impago ----------
+
+/**
+ * Esquema de las renovaciones anuales (`renovaciones.ts`) y del corte de la
+ * web y el correo por impago (`corteimpago.ts`).
+ *
+ * - `recordatorios_renovacion`: UNA fila por cuenta, fecha de renovación y
+ *   aviso (30 o 7 días antes). La clave única hace que cada recordatorio salga
+ *   una sola vez aunque el ciclo pase cien veces o se reinicie a mitad.
+ * - `cortes_impago`: lo que el impago tiene pendiente en una cuenta fuera de la
+ *   base de datos (parar la web, suspender el correo o deshacerlo al pagar).
+ *   Docker y Mailway pueden no estar: el trabajo se guarda y se reintenta en el
+ *   ciclo siguiente.
+ * - `cortes_impago_servicios`: los servicios que paró el impago. Al pagar solo
+ *   se arrancan estos: uno que el operador había parado a mano no se toca.
+ * - `registros_dominio.expira_at` / `renovacion_auto`: caducidad del dominio y
+ *   si su renovación automática en el registrador está apagada (solo se renueva
+ *   tras cobrar).
+ * - `renovaciones_dominio`: UNA fila por dominio y caducidad. Se escribe antes
+ *   de pedir la renovación: la clave única impide pagar dos veces el mismo año.
+ */
+function ensureRenovacionesSchema(): void {
+  ensureColumn('registros_dominio', 'expira_at', 'INTEGER');
+  ensureColumn('registros_dominio', 'renovacion_auto', 'TEXT');
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS recordatorios_renovacion (
+      id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      vence_at INTEGER NOT NULL,
+      dias INTEGER NOT NULL,
+      estado TEXT NOT NULL DEFAULT 'enviando' CHECK (estado IN ('enviando', 'enviado', 'fallido')),
+      intentos INTEGER NOT NULL DEFAULT 0,
+      ultimo_error TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      UNIQUE (workspace_id, vence_at, dias)
+    );
+    CREATE TABLE IF NOT EXISTS cortes_impago (
+      workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
+      objetivo TEXT NOT NULL CHECK (objetivo IN ('suspendido', 'activo')),
+      web_hecho INTEGER NOT NULL DEFAULT 0,
+      correo_hecho INTEGER NOT NULL DEFAULT 0,
+      correo_clientes TEXT NOT NULL DEFAULT '[]',
+      intentos INTEGER NOT NULL DEFAULT 0,
+      ultimo_error TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS cortes_impago_servicios (
+      service_id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL,
+      parado INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_cortes_impago_servicios_ws ON cortes_impago_servicios(workspace_id);
+    CREATE TABLE IF NOT EXISTS renovaciones_dominio (
+      id TEXT PRIMARY KEY,
+      dominio TEXT NOT NULL,
+      workspace_id TEXT,
+      expira_at INTEGER NOT NULL,
+      estado TEXT NOT NULL CHECK (estado IN ('sin_cobrar', 'en_curso', 'hecha', 'fallida', 'automatica', 'caducado')),
+      factura_id TEXT,
+      nueva_expira_at INTEGER,
+      ultimo_error TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      UNIQUE (dominio, expira_at)
+    );
+  `);
+}

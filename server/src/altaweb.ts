@@ -201,7 +201,25 @@ function hashToken(token: string): string {
 
 export function getAltaPorToken(token: string): AltaRow | null {
   if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
-  return negocioGet<AltaRow>('SELECT * FROM altas_web WHERE token_hash = ?', hashToken(token)) ?? null;
+  const a = negocioGet<AltaRow>('SELECT * FROM altas_web WHERE token_hash = ?', hashToken(token)) ?? null;
+  return a && !enlaceCaducado(a, Date.now()) ? a : null;
+}
+
+/** Días que sigue abierto el enlace de un alta terminada o cancelada (para ver el resultado). */
+export const ENLACE_TRAS_CERRAR_MS = 7 * 86_400_000;
+/** Vida máxima del enlace, pase lo que pase: los recordatorios acaban a los 14 días. */
+export const ENLACE_MAXIMO_MS = 90 * 86_400_000;
+
+/**
+ * El enlace del cliente caduca: a los 7 días de cerrar el alta (hecha o
+ * cancelada) y, en cualquier caso, a los 90 días de crearla. Cada acción
+ * (elegir, dominio propio, pedir uno nuevo) además solo vale una vez: después el
+ * alta cambia de estado y la siguiente responde `ya_elegido` o `alta_cerrada`.
+ */
+export function enlaceCaducado(a: AltaRow, ahora: number): boolean {
+  if (ahora - a.created_at > ENLACE_MAXIMO_MS) return true;
+  if (a.estado === 'hecho' || a.estado === 'cancelada') return ahora - (a.hecha_at ?? a.updated_at) > ENLACE_TRAS_CERRAR_MS;
+  return false;
 }
 
 export function listAltas(filtro: { estado?: string; q?: string; workspaceId?: string } = {}): AltaRow[] {

@@ -9,8 +9,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { RUTAS_CAPTACION, hashCaptacion, reiniciarLimiteCaptacion } from '../src/captacionauth';
-import { closeDb, countCaptacionBajas, createUser, initDb, insertApiToken, insertCaptacionKey, listAudit, listCaptacionKeys } from '../src/db';
-import { huellaBaja, normalizarDominio } from '../src/routes/captacion';
+import { closeDb, countCaptacionBajas, createUser, getSetting, initDb, insertApiToken, insertCaptacionKey, listAudit, listCaptacionKeys } from '../src/db';
+import { createHash } from 'crypto';
+import { huellaBaja, normalizarDominio, olvidarSecretoBajas } from '../src/routes/captacion';
 import type { UserRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
 
@@ -218,10 +219,27 @@ describe('bajas', () => {
     expect(countCaptacionBajas()).toBe(2);
   });
 
-  it('normaliza dominios y la huella no es el valor', () => {
+  it('normaliza dominios y la huella es un HMAC con un secreto guardado cifrado', () => {
     expect(normalizarDominio('HTTPS://WWW.Ejemplo.es:443/a?b')).toBe('ejemplo.es');
     expect(normalizarDominio('no es dominio')).toBeNull();
-    expect(huellaBaja('correo', 'hola@ejemplo.es')).toMatch(/^[0-9a-f]{64}$/);
+    const h = huellaBaja('correo', 'hola@ejemplo.es');
+    expect(h).toMatch(/^[0-9a-f]{64}$/);
+    expect(h).not.toBe(createHash('sha256').update('captacion-baja:correo:hola@ejemplo.es').digest('hex'));
+    const guardado = getSetting('captacion_bajas_hmac') ?? '';
+    expect(guardado.startsWith('v1.')).toBe(true);
+    // El mismo secreto tras olvidarlo en memoria: las bajas se siguen reconociendo.
+    olvidarSecretoBajas();
+    expect(huellaBaja('correo', 'hola@ejemplo.es')).toBe(h);
+  });
+
+  it('una oportunidad nueva con un contacto de baja nace como «no contactar»', async () => {
+    const r = await call('PUT', '/api/captacion/oportunidades/otro-bar', conClave(), {
+      ...ficha('Otro bar'),
+      idFuente: 'osm:node/999',
+      correos: ['hola@ejemplo.es'],
+    });
+    expect(r.status).toBe(201);
+    expect(r.json.oportunidad).toMatchObject({ noContactar: true, estado: 'descartada' });
   });
 });
 

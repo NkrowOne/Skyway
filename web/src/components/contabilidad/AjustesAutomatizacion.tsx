@@ -155,7 +155,7 @@ export function AjustesImpago({ perfil, q, correo }: { perfil: UseQueryResult<Bi
   const p = perfil.data?.profile;
   const a = q.data?.automation;
   const { d, set, sucio, descartar } = useBorrador(
-    p && a ? { plazo: p.paymentTermsDays, suspender: a.dunningGraceDays, cancelar: a.dunningCancelDays, avisar: a.emailOnOverdue } : undefined,
+    p && a ? { plazo: p.paymentTermsDays, suspender: a.dunningGraceDays, cancelar: a.dunningCancelDays, avisar: a.emailOnOverdue, renovacion: a.emailOnRenewal } : undefined,
   );
   const sinCorreo = !!correo && !correo.ready;
   const dondeCorreo = correo?.transport === 'mailway' ? '/settings#correo' : rutaContabilidad('ajustes', { ancla: 'correo' });
@@ -177,6 +177,7 @@ export function AjustesImpago({ perfil, q, correo }: { perfil: UseQueryResult<Bi
         cambios.dunningCancelDays = d.cancelar;
       }
       if (d.avisar !== a.emailOnOverdue) cambios.emailOnOverdue = d.avisar;
+      if (d.renovacion !== a.emailOnRenewal) cambios.emailOnRenewal = d.renovacion;
       if (Object.keys(cambios).length > 0) await api.put('/billing/automation', cambios);
       // El plazo mueve el vencimiento de las facturas antiguas sin fecha propia.
       await Promise.all([CLAVES.perfil, CLAVES.automatizacion, CLAVES.resumen, CLAVES.facturas].map((queryKey) => queryClient.invalidateQueries({ queryKey })));
@@ -212,10 +213,19 @@ export function AjustesImpago({ perfil, q, correo }: { perfil: UseQueryResult<Bi
                 <Calendario hitos={hitosImpago(d.plazo, d.suspender, Math.max(d.suspender, d.cancelar), d.avisar)} />
               </div>
             </Cuerpo>
-            <div className="border-t border-line">
+            <div className="divide-y divide-line border-t border-line">
               <Opcion titulo="Avisar al cliente por correo" activa={d.avisar} onChange={(v) => set({ avisar: v })} desactivada={sinCorreo && !d.avisar}>
                 Envía un correo a la dirección de facturación de la cuenta cuando la factura vence, cuando se suspende el servicio y cuando se cancela. Incluye el importe, el
                 vencimiento y los datos para la transferencia. Si está desactivado, solo se crea el aviso en el panel.
+              </Opcion>
+              <Opcion
+                titulo="Recordar las renovaciones anuales"
+                activa={d.renovacion}
+                onChange={(v) => set({ renovacion: v })}
+                desactivada={sinCorreo && !d.renovacion}
+              >
+                Envía un correo a la dirección de facturación 30 y 7 días antes de cada cuota anual (web, dominio y correo), con lo que se renueva, el importe previsto
+                y el enlace al Área de clientes. El dominio comprado por Nubimio solo se renueva en el registrador cuando la renovación está cobrada.
               </Opcion>
             </div>
             {sinCorreo && (
@@ -233,7 +243,7 @@ export function AjustesImpago({ perfil, q, correo }: { perfil: UseQueryResult<Bi
               invalido={invalido}
               onGuardar={() => guardar.mutate()}
               onDescartar={descartar}
-              nota="El plazo de pago se aplica a las facturas que se emitan a partir de ahora. Al cobrarse una factura vencida, el servicio se reactiva automáticamente, salvo en las cuentas ya canceladas."
+              nota="El plazo de pago se aplica a las facturas que se emitan a partir de ahora. Al cobrarse una factura vencida, el servicio se reactiva automáticamente; en las cuentas ya canceladas solo vuelven la web y el correo."
             />
           </>
         )}

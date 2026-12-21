@@ -23,7 +23,10 @@ import {
   generateCaptacionKey,
   hashCaptacion,
 } from '../captacionauth';
+import { descifrarToken, cifrarToken } from '../servers';
 import {
+  getSetting,
+  setSetting,
   CaptacionKeyRow,
   CaptacionOportunidadRow,
   existeCaptacionBaja,
@@ -70,9 +73,56 @@ export function normalizarDominio(valor: string): string | null {
   return /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/.test(v) ? v : null;
 }
 
-/** Huella de una baja: lo justo para reconocerla, no para saber de quién es. */
+const AJUSTE_SECRETO_BAJAS = 'captacion_bajas_hmac';
+let secretoBajasEnMemoria: Buffer | null = null;
+
+/**
+ * Secreto del HMAC de las bajas (condición de Ciberseguridad): con un SHA-256
+ * plano, quien se llevara la base podría probar correos uno a uno. Se crea la
+ * primera vez, se guarda en los ajustes cifrado (AES-256-GCM, la clave de
+ * `servers.ts` en la carpeta de datos) y nunca sale por ninguna ruta. Si se
+ * perdiera, las bajas anteriores dejarían de reconocerse: por eso va con la
+ * base y la carpeta de datos en las copias.
+ */
+function secretoBajas(): Buffer {
+  if (secretoBajasEnMemoria) return secretoBajasEnMemoria;
+  const guardado = descifrarToken(getSetting(AJUSTE_SECRETO_BAJAS));
+  if (guardado && /^[0-9a-f]{64}$/.test(guardado)) {
+    secretoBajasEnMemoria = Buffer.from(guardado, 'hex');
+    return secretoBajasEnMemoria;
+  }
+  if (getSetting(AJUSTE_SECRETO_BAJAS)) {
+    // Hay uno que no se puede descifrar: crear otro borraría en silencio todas las bajas.
+    throw new Error('No se puede descifrar el secreto de las bajas de captación.');
+  }
+  const nuevo = crypto.randomBytes(32);
+  setSetting(AJUSTE_SECRETO_BAJAS, cifrarToken(nuevo.toString('hex')));
+  secretoBajasEnMemoria = nuevo;
+  return nuevo;
+}
+
+/** Olvida el secreto en memoria (solo para las pruebas, que abren otra base). */
+export function olvidarSecretoBajas(): void {
+  secretoBajasEnMemoria = null;
+}
+
+/** Huella de una baja (HMAC-SHA-256): lo justo para reconocerla, no para saber de quién es. */
 export function huellaBaja(tipo: 'correo' | 'dominio', valorNormalizado: string): string {
-  return crypto.createHash('sha256').update(`captacion-baja:${tipo}:${valorNormalizado}`).digest('hex');
+  return crypto.createHmac('sha256', secretoBajas()).update(`captacion-baja:${tipo}:${valorNormalizado}`).digest('hex');
+}
+
+/** ¿Está de baja alguno de estos correos o dominios? (Se ignoran los que no son válidos.) */
+function motivosDeBaja(correos: string[], dominios: string[]): Set<'correo' | 'dominio'> {
+  const motivos = new Set<'correo' | 'dominio'>();
+  for (const c of correos) {
+    const n = normalizarCorreo(c);
+    if (n && existeCaptacionBaja('correo', huellaBaja('correo', n))) motivos.add('correo');
+  }
+  for (const d of dominios) {
+    const n = normalizarDominio(d);
+    if (n && existeCaptacionBaja('dominio', huellaBaja('dominio', n))) motivos.add('dominio');
+  }
+  return motivos;
 }
 
 function vista(o: CaptacionOportunidadRow) {
@@ -140,6 +190,10 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
           nombre: z.string().trim().min(1, 'Indica el nombre del negocio.').max(200),
           estado: z.enum(ESTADOS_CAPTACION),
           datos: z.record(z.unknown()),
+          // Los contactos de la ficha (`datos` es opaco para Skyway): si alguno
+          // ya está de baja, la oportunidad nace o queda como «no contactar».
+          correos: listaCorreos,
+          dominios: listaDominios,
         })
         .safeParse(req.body ?? {});
       if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues[0].message, code: 'validation' });
@@ -159,7 +213,15 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
       if (actual?.no_contactar && parsed.data.estado !== 'descartada') {
         return reply.code(409).send({ error: 'Ese negocio ha pedido la baja: solo puede quedar descartado.', code: 'baja' });
       }
-      const { row, creada } = guardarCaptacionOportunidad({ slug, id_fuente: idFuente, nombre: parsed.data.nombre, estado: parsed.data.estado, datos });
+      const yaDeBaja = motivosDeBaja(parsed.data.correos ?? [], parsed.data.dominios ?? []).size > 0;
+      const { row, creada } = guardarCaptacionOportunidad({
+        slug,
+        id_fuente: idFuente,
+        nombre: parsed.data.nombre,
+        estado: yaDeBaja ? 'descartada' : parsed.data.estado,
+        datos,
+        no_contactar: yaDeBaja,
+      });
       if (creada || actual?.estado !== row.estado) {
         anotar(req, creada ? 'captacion_oportunidad_creada' : 'captacion_oportunidad_estado', {
           type: 'captacion_oportunidad',
@@ -211,14 +273,7 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
       if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues[0].message, code: 'validation' });
       const motivos = new Set<'oportunidad' | 'correo' | 'dominio'>();
       if (parsed.data.slug && getCaptacionOportunidad(parsed.data.slug)?.no_contactar) motivos.add('oportunidad');
-      for (const c of parsed.data.correos ?? []) {
-        const n = normalizarCorreo(c);
-        if (n && existeCaptacionBaja('correo', huellaBaja('correo', n))) motivos.add('correo');
-      }
-      for (const d of parsed.data.dominios ?? []) {
-        const n = normalizarDominio(d);
-        if (n && existeCaptacionBaja('dominio', huellaBaja('dominio', n))) motivos.add('dominio');
-      }
+      for (const m of motivosDeBaja(parsed.data.correos ?? [], parsed.data.dominios ?? [])) motivos.add(m);
       return { deBaja: motivos.size > 0, motivos: [...motivos] };
     });
   });
