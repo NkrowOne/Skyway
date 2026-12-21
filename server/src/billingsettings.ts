@@ -22,6 +22,12 @@ export interface BillingAutomation {
    * cancelada). Opt-in: es un correo a un tercero y lo decide quien factura.
    */
   emailOnOverdue: boolean;
+  /**
+   * Recordar al cliente por correo, 30 y 7 días antes, cada cuota anual que se
+   * renueva (web, dominio, correo). Opt-in por la misma razón que el aviso de
+   * impago: es un correo a un tercero.
+   */
+  emailOnRenewal: boolean;
 }
 
 export const DEFAULT_AUTOMATION: BillingAutomation = {
@@ -31,6 +37,7 @@ export const DEFAULT_AUTOMATION: BillingAutomation = {
   dunningCancelDays: 44,
   emailOnIssue: false,
   emailOnOverdue: false,
+  emailOnRenewal: false,
 };
 
 /** Lee un booleano de settings admitiendo «1»/«true»; ausente = valor por defecto. */
@@ -54,6 +61,7 @@ export function getBillingAutomation(): BillingAutomation {
     dunningCancelDays: intSetting('billing.dunningCancelDays', DEFAULT_AUTOMATION.dunningCancelDays),
     emailOnIssue: boolSetting('billing.emailOnIssue', DEFAULT_AUTOMATION.emailOnIssue),
     emailOnOverdue: boolSetting('billing.emailOnOverdue', DEFAULT_AUTOMATION.emailOnOverdue),
+    emailOnRenewal: boolSetting('billing.emailOnRenewal', DEFAULT_AUTOMATION.emailOnRenewal),
   };
 }
 
@@ -64,5 +72,6 @@ export function setBillingAutomation(patch: Partial<BillingAutomation>): Billing
   if (patch.dunningCancelDays !== undefined) setSetting('billing.dunningCancelDays', String(patch.dunningCancelDays));
   if (patch.emailOnIssue !== undefined) setSetting('billing.emailOnIssue', patch.emailOnIssue ? '1' : '0');
   if (patch.emailOnOverdue !== undefined) setSetting('billing.emailOnOverdue', patch.emailOnOverdue ? '1' : '0');
+  if (patch.emailOnRenewal !== undefined) setSetting('billing.emailOnRenewal', patch.emailOnRenewal ? '1' : '0');
   return getBillingAutomation();
 }

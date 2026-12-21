@@ -168,6 +168,8 @@ const PLANES = [
 
 export const mw = {
   role: 'admin' as 'admin' | 'client',
+  /** El motor no aplica la suspensión a los buzones: Mailway responde con buzones fallidos. */
+  fallarSuspension: false,
   traefikToken: TRAEFIK_TOKEN,
   down: false,
   plans: PLANES,
@@ -596,6 +598,16 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
       if (b.planId !== undefined) {
         if (typeof b.planId !== 'string' || !mw.plans.some((p) => p.id === b.planId)) return badRequest('El plan indicado no existe.', 'plan_not_found');
         client.planId = b.planId;
+      }
+      // Como Mailway: suspender lleva el estado a los buzones del motor y responde cómo ha ido.
+      if (b.suspended !== undefined) {
+        if (typeof b.suspended !== 'boolean') return badRequest('Indica si el cliente debe quedar suspendido.');
+        if (mw.fallarSuspension) {
+          return json(200, { client: { ...client, contactEmail: client.contactEmail ?? '' }, suspension: { updated: 0, skipped: 0, failed: [{ email: 'buzon@example.com', error: 'motor' }] } });
+        }
+        client.suspended = b.suspended;
+        const plan = mw.plans.find((p) => p.id === client.planId) ?? mw.plans[0];
+        return json(200, { client: { ...client, contactEmail: client.contactEmail ?? '', plan, users: [] }, suspension: { updated: 0, skipped: 0, failed: [] } });
       }
     }
     const plan = mw.plans.find((p) => p.id === client.planId) ?? mw.plans[0];

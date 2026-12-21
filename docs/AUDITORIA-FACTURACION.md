@@ -272,6 +272,19 @@ facturar un ciclo a mano o desatascarlo. El PDF de una factura puntual imprime
 Los puntos 2 y 3 se dejan conscientemente fuera: el negocio factura hoy solo en
 régimen general español.
 
+Cerrado en la tanda de renovaciones anuales (21-12-2026): la suspensión por
+impago para también la web y el correo de la cuenta y el pago los reactiva
+(solo lo que paró el impago); las cuotas anuales se recuerdan al cliente 30 y 7
+días antes (`billing.emailOnRenewal`, opt-in); y el dominio comprado por
+Nubimio ya no se renueva solo en Dondominio: se renueva por la API cuando la
+renovación consta cobrada, una vez por año (FUNCIONALIDAD §6.11.1). Queda
+abierto:
+
+5. **Cloudflare renueva sus dominios aunque no se cobre.** Su API de registro no
+   permite renovar a demanda, así que la renovación automática se queda
+   encendida y, si la renovación no se ha cobrado a 15 días de caducar, se avisa
+   a la administración para que la apague en su panel.
+
 ---
 
 ## 3.bis Estado original de estos puntos (para trazabilidad)

@@ -629,6 +629,8 @@ export interface BillingAutomation {
   emailOnIssue: boolean;
   /** Avisar al cliente por correo en cada etapa de impago. Requiere correo saliente. */
   emailOnOverdue: boolean;
+  /** Recordar al cliente por correo, 30 y 7 días antes, cada renovación anual. Requiere correo saliente. */
+  emailOnRenewal: boolean;
 }
 
 // ---------- catálogo multimodular ----------

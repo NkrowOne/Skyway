@@ -154,7 +154,7 @@ async function presupuestoAceptado(email: string): Promise<QuoteRow> {
   const enviado = (await sendQuote(q, { sendEmail: false }, 'admin@test.local')).quote;
   acceptQuote(
     enviado,
-    { version: enviado.version, name: 'Ana García', taxId: 'B12345678', address: 'Calle Mayor 1, 28001 Madrid', country: 'ES', acceptTerms: true },
+    { version: enviado.version, name: 'Ana García', taxId: 'B12345674', address: 'Calle Mayor 1, 28001 Madrid', country: 'ES', acceptTerms: true },
     { via: 'client_link', ip: '', ua: '', userId: null },
   );
   return getQuote(q.id)!;

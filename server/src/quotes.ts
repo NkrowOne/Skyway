@@ -15,6 +15,7 @@
  * - Aceptar es una única transacción local; correos y avisos van después, sin
  *   esperar y sin deshacer nada si fallan.
  */
+import { nifEspanolValido } from './nif';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -1541,6 +1542,9 @@ function validateAcceptInput(input: QuoteAcceptInput, via: QuoteActor['via']): {
   if (name.length < 2 || name.length > 120) errors.name = 'Indica el nombre de quien acepta (entre 2 y 120 caracteres).';
   if (via !== 'admin') {
     if (!taxId || taxId.length > 40) errors.taxId = 'Indica el NIF o CIF.';
+    // En España se comprueba el carácter de control: con un NIF mal escrito la
+    // factura que se emite al cobrar no sería completa.
+    else if ((country === '' || country === 'ES') && !nifEspanolValido(taxId)) errors.taxId = 'El NIF o CIF no es válido. Revisa los números y la letra.';
     if (!address || address.length > 400) errors.address = 'Indica el domicilio fiscal.';
     if (raw.acceptTerms !== true) errors.acceptTerms = 'Es necesario aceptar las condiciones.';
   }
