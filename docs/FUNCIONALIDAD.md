@@ -3688,6 +3688,8 @@ Si esa cuenta es de Qonto y está conectada, los ingresos se cuadran solos.
   identificador y la clave secreta de la clave de API de Qonto (Ajustes →
   Integraciones y asociaciones → Clave de API). Solo con la sesión del
   navegador (`requireSession`); la clave nunca se devuelve ni se registra.
+  La clave y el secreto del aviso se guardan cifrados (AES-256-GCM, con la
+  clave de `registrador-secrets.key`, fuera de la base de datos).
   Al guardar se prueba con `GET /v2/organization` y se elige la cuenta del
   IBAN de las facturas (si no está, la principal en euros, con aviso).
 - **Lectura**: cada 10 minutos (`iniciarRepasoQonto`) se piden los ingresos

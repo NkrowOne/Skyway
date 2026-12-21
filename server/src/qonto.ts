@@ -12,6 +12,7 @@
  * Documentación: https://docs.qonto.com (API key, transactions, webhooks).
  */
 import { getSetting, setSetting } from './db';
+import { cifrarSecreto, descifrarSecreto } from './registrador';
 import { hmacSha256, safeEqual } from './util';
 
 const QONTO_API = 'https://thirdparty.qonto.com/v2';
@@ -64,7 +65,7 @@ export function getQontoAjustes(): QontoAjustes {
 /** Credenciales para la cabecera, o null si falta alguna. */
 export function credencialesQonto(): { login: string; secret: string } | null {
   const login = getSetting('qontoLogin');
-  const secret = getSetting('qontoSecretKey');
+  const secret = descifrarSecreto(getSetting('qontoSecretKey'));
   return login && secret ? { login, secret } : null;
 }
 
@@ -74,7 +75,26 @@ export function qontoConectado(): boolean {
 }
 
 export function getQontoWebhookSecret(): string | null {
-  return getSetting('qontoWebhookSecret');
+  return descifrarSecreto(getSetting('qontoWebhookSecret'));
+}
+
+/**
+ * Los dos secretos de Qonto hay que recuperarlos (para llamar a su API y para
+ * comprobar la firma del aviso), así que se guardan cifrados con AES-256-GCM y
+ * la clave en un fichero aparte de la base de datos: una copia de la base sola
+ * no los revela. Un valor que no se puede descifrar cuenta como ausente.
+ */
+export function guardarClaveQonto(secret: string): void {
+  setSetting('qontoSecretKey', cifrarSecreto(secret));
+}
+
+export function guardarSecretoAvisoQonto(secreto: string): void {
+  setSetting('qontoWebhookSecret', cifrarSecreto(secreto));
+}
+
+/** La clave secreta guardada, descifrada (solo para llamar a Qonto). */
+export function claveQontoGuardada(): string | null {
+  return descifrarSecreto(getSetting('qontoSecretKey'));
 }
 
 /** Quita la conexión entera (credenciales, cuenta, aviso y posición de lectura). */

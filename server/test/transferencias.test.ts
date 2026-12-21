@@ -9,7 +9,7 @@ import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
 import { closeDb, getInvoice, getSetting, getUserByEmail, initDb, insertApiToken, listAlerts, setSetting } from '../src/db';
-import { fijarFetchQontoParaPruebas, verificarFirmaQonto } from '../src/qonto';
+import { fijarFetchQontoParaPruebas, getQontoWebhookSecret, guardarClaveQonto, verificarFirmaQonto } from '../src/qonto';
 import { QuoteRow, acceptQuote, createQuote, getQuote, sendQuote } from '../src/quotes';
 import { issueInvoice, markIssuedInvoicePaid } from '../src/routes/billing';
 import { patronNumero, sincronizarQonto } from '../src/transferencias';
@@ -185,6 +185,9 @@ describe('conexión y rutas', () => {
     expect(j.ibanDistinto).toBe(false);
     expect(r.body).not.toContain('clave-secreta-qonto');
     expect(getSetting('qontoBankAccountId')).toBe('cta-1');
+    // La clave se guarda cifrada, nunca en claro en la base.
+    expect(getSetting('qontoSecretKey')).toMatch(/^v1\./);
+    expect(getSetting('qontoSecretKey')).not.toContain('clave-secreta-qonto');
     expect(peticiones.at(-1)!.auth).toBe('nubimio-1234:clave-secreta-qonto');
     const g = await app.inject({ method: 'GET', url: '/api/billing/qonto', headers: token });
     expect(g.statusCode).toBe(200);
@@ -197,12 +200,14 @@ describe('conexión y rutas', () => {
     expect(r.json().aviso).toEqual({ activo: true, url: 'https://panel.nubimio.test/api/webhooks/qonto' });
     const enviado = JSON.parse(peticiones.at(-1)!.body!);
     expect(enviado.types).toEqual(['v1/transactions']);
-    expect(enviado.secret).toBe(getSetting('qontoWebhookSecret'));
+    expect(enviado.secret).toBe(getQontoWebhookSecret());
+    // Guardado cifrado: el valor de la base no contiene el secreto.
+    expect(getSetting('qontoWebhookSecret')).not.toContain(enviado.secret);
     expect(r.body).not.toContain(enviado.secret);
   });
 
   it('el webhook exige la firma y solo dispara una lectura', async () => {
-    const secreto = getSetting('qontoWebhookSecret')!;
+    const secreto = getQontoWebhookSecret()!;
     const raw = JSON.stringify({ type: 'v1/transactions', data: { id: 'falso', amount: 999999, reference: 'FRA-2027-0001' } });
     const mala = await app.inject({ method: 'POST', url: '/api/webhooks/qonto', headers: { 'content-type': 'application/json', 'x-qonto-signature': 't=1,v1=00' }, payload: raw });
     expect(mala.statusCode).toBe(401);
@@ -223,7 +228,7 @@ describe('conciliación de los ingresos', () => {
   // Cada prueba de este bloque puede ejecutarse sola: la conexión se pone aquí.
   beforeEach(() => {
     setSetting('qontoLogin', 'nubimio-1234');
-    setSetting('qontoSecretKey', 'clave-secreta-qonto');
+    guardarClaveQonto('clave-secreta-qonto');
     setSetting('qontoBankAccountId', 'cta-1');
     if (!getSetting('qontoCursor')) setSetting('qontoCursor', String(Date.now()));
   });

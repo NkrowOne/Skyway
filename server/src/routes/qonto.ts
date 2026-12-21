@@ -13,6 +13,9 @@ import {
   elegirCuenta,
   getQontoAjustes,
   leerOrganizacion,
+  claveQontoGuardada,
+  guardarClaveQonto,
+  guardarSecretoAvisoQonto,
 } from '../qonto';
 import { skywayPublicUrl } from '../sso';
 import { ibanDistintoDeQonto, sincronizarQonto, ultimosIngresos } from '../transferencias';
@@ -80,7 +83,7 @@ export async function qontoRoutes(app: FastifyInstance): Promise<void> {
    */
   app.put('/api/billing/qonto', { preHandler: requireSession }, async (req, reply) => {
     const body = conexionSchema.parse(req.body ?? {});
-    const secret = body.secretKey || getSetting('qontoSecretKey');
+    const secret = body.secretKey || claveQontoGuardada();
     if (!secret) return reply.code(400).send({ error: 'Falta la clave secreta de Qonto.', code: 'validation' });
     let org;
     try {
@@ -92,7 +95,7 @@ export async function qontoRoutes(app: FastifyInstance): Promise<void> {
     if (!cuenta) return reply.code(409).send({ error: 'La organización de Qonto no tiene ninguna cuenta activa en euros.', code: 'qonto_sin_cuenta' });
     const cambiaCuenta = getSetting('qontoBankAccountId') !== cuenta.id;
     setSetting('qontoLogin', body.login);
-    if (body.secretKey) setSetting('qontoSecretKey', body.secretKey);
+    if (body.secretKey) guardarClaveQonto(body.secretKey);
     setSetting('qontoBankAccountId', cuenta.id);
     setSetting('qontoIban', cuenta.iban || null);
     setSetting('qontoOrganizacion', org.nombre || null);
@@ -133,7 +136,7 @@ export async function qontoRoutes(app: FastifyInstance): Promise<void> {
     }
     const anterior = getSetting('qontoWebhookId');
     setSetting('qontoWebhookId', nuevo);
-    setSetting('qontoWebhookSecret', secreto);
+    guardarSecretoAvisoQonto(secreto);
     if (anterior && anterior !== nuevo) await borrarAvisoQonto(cred, anterior).catch(() => undefined);
     audit(req, 'billing_qonto_webhook', { type: 'system', id: 'qonto' });
     return estado();
