@@ -3535,7 +3535,12 @@ escribir_rclone_drive() {
   jq -e 'type == "object" and ((.access_token // .refresh_token) | type == "string")' >/dev/null 2>&1 <<< "$token" \
     || die "La autorización de Google Drive no es válida: pega el texto completo que muestra «rclone authorize» (empieza por «{»)."
   token="$(jq -c . <<< "$token")"
-  [[ -z "$cliente_id$cliente_secreto" || ( "$cliente_id" =~ ^[A-Za-z0-9._-]+$ && "$cliente_secreto" =~ ^[A-Za-z0-9._-]+$ ) ]] \
+  # Cliente propio obligatorio: el compartido de rclone deja de funcionar
+  # (rclone.org/drive) y, con drive.file, las copias solo las ve el cliente
+  # que las creó: tiene que ser el definitivo desde la primera.
+  [[ -n "$cliente_id" && -n "$cliente_secreto" ]] \
+    || die "Falta el cliente de Google propio (ID y secreto): créalo en Google Cloud (docs/COPIAS.md §1.6)."
+  [[ "$cliente_id" =~ ^[A-Za-z0-9._-]+$ && "$cliente_secreto" =~ ^[A-Za-z0-9._-]+$ ]] \
     || die "El ID o el secreto del cliente de Google no son válidos."
   mkdir -p "$CONFIG_DIR/rclone" && chmod 700 "$CONFIG_DIR" "$CONFIG_DIR/rclone"
   {

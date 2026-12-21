@@ -241,14 +241,30 @@ servidor. Sin él, quien entrara en el servidor podría borrar todas las
 copias. Para el bloqueo de verdad, el destino es un S3 con bloqueo de objetos
 (§1.1).
 
-1. En tu ordenador, instala rclone (https://rclone.org/downloads/).
-2. Ejecuta `rclone authorize "drive" "eyJzY29wZSI6ImRyaXZlLmZpbGUifQ"` y
-   acepta en el navegador con la cuenta de Google. Ese texto pide el permiso
-   `drive.file`: el servidor solo verá los ficheros que creen las copias,
-   nunca el resto de la unidad.
-3. Pega en el panel el texto que muestra (empieza por `{`). Opcional: un ID y
-   secreto de cliente propios de Google Cloud, si los tienes (evitan los
-   límites del cliente compartido de rclone).
+1. **Cliente de Google propio (obligatorio).** En https://console.cloud.google.com
+   (sirve el proyecto de Skyway Connect), habilita la **Google Drive API**,
+   pon la pantalla de consentimiento **en producción** (en «Prueba», el acceso
+   caduca a los 7 días; publicada y sin verificar funciona, con el aviso de
+   «app no verificada»: `drive.file` no es un permiso sensible) y crea un **ID
+   de cliente de OAuth** de tipo **App de escritorio**. No sirve el cliente
+   compartido de rclone: Google lo frena («límite de frecuencia de inicio de
+   sesión») y deja de funcionar durante 2026 (https://rclone.org/drive/).
+   **Tiene que ser el definitivo:** con `drive.file`, las copias solo las ve
+   el cliente que las creó; si se cambia después, el servidor deja de ver las
+   anteriores.
+2. Escribe el ID y el secreto en el panel. El panel enseña la orden de rclone
+   con ellos y el permiso `drive.file` (la configuración en base64, sin
+   relleno). En Windows, en PowerShell:
+
+   ```powershell
+   winget install Rclone.Rclone
+   $c = '{"scope":"drive.file","client_id":"TU_ID","client_secret":"TU_SECRETO"}'
+   rclone authorize "drive" ([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($c)).TrimEnd('='))
+   ```
+
+3. Acepta en el navegador con la cuenta de Google de las copias y pega en el
+   panel el texto que muestra (empieza por `{`). El servidor solo verá los
+   ficheros que creen las copias, nunca el resto de la unidad.
 
 Las copias van a la carpeta `skyway-copias/<servidor>` de la unidad (o la que
 indiques). restic usa rclone (`rclone/rclone`, versión exacta en

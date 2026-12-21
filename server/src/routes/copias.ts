@@ -354,9 +354,11 @@ export async function copiasExternasRoutes(app: FastifyInstance): Promise<void> 
           return reply.code(400).send({ error: mensajeValidacion(parsed.error), code: 'peticion_no_valida' });
         }
         const body = parsed.data;
-        if (body.proveedor === 'drive' && (body.driveClienteId === undefined) !== (body.driveClienteSecreto === undefined)) {
+        // Cliente propio obligatorio: el compartido de rclone deja de funcionar
+        // y, con drive.file, las copias solo las ve el cliente que las creó.
+        if (body.proveedor === 'drive' && (body.driveClienteId === undefined || body.driveClienteSecreto === undefined)) {
           return reply.code(400).send({
-            error: 'Indica el ID y el secreto de cliente de Google juntos, o ninguno de los dos.',
+            error: 'Indica el ID y el secreto del cliente de Google propio (docs/COPIAS.md §1.6).',
             code: 'peticion_no_valida',
           });
         }

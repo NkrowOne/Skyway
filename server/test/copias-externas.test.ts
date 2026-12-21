@@ -908,6 +908,7 @@ describe('configuración del destino y ajustes', () => {
       { proveedor: 'drive', driveToken: JSON.stringify({ token_type: 'Bearer' }), contrasena: CONTRASENA },
       { proveedor: 'drive', driveToken: JSON.stringify({ refresh_token: 'x'.repeat(4100) }), contrasena: CONTRASENA },
       { proveedor: 'drive', driveToken: TOKEN_DRIVE, driveClienteId: 'solo-el-id', contrasena: CONTRASENA },
+      { proveedor: 'drive', driveToken: TOKEN_DRIVE, contrasena: CONTRASENA },
       { proveedor: 'drive', driveToken: TOKEN_DRIVE, bucket: 'mi-bucket', contrasena: CONTRASENA },
       { proveedor: 'drive', driveToken: TOKEN_DRIVE, carpeta: '..', contrasena: CONTRASENA },
     ];

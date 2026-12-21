@@ -697,11 +697,17 @@ mkdir -p "$DRV"
 con_drive() { COPIAS_CONFIG_DIR="$DRV/etc" COPIAS_ESTADO_DIR="$DRV/var" COPIAS_SIN_SYSTEMD=1 "$@"; }
 mkdir -p "$DRV/etc" && cp "$PAN/etc/panel.key" "$DRV/etc/panel.key"
 TOKEN_FALSO='{"access_token":"ya29.prueba","token_type":"Bearer","refresh_token":"1//prueba-refresco","expiry":"2026-12-21T14:00:00Z"}'
+# Sin cliente propio no se acepta.
 jq -n --arg t "$(cifrar "$TOKEN_FALSO")" --arg c "$(cifrar 'contrasena-drive-0123456789')" \
   '{accion: "configurar", proveedor: "drive", prefijo: "skyway-copias/prueba", cifrado: {driveToken: [$t], contrasena: [$c]}}' | peticion_panel
+con_drive bash "$COPIAS" atender > "$TMP/atender-drive-sin-cliente.log" 2>&1 || true
+comprobar "Drive: sin cliente de Google propio no se configura" test ! -e "$DRV/etc/rclone/rclone.conf"
+jq -n --arg t "$(cifrar "$TOKEN_FALSO")" --arg c "$(cifrar 'contrasena-drive-0123456789')" \
+  --arg i "$(cifrar '1234-abc.apps.googleusercontent.com')" --arg s "$(cifrar 'GOCSPX-secretoDePrueba')" \
+  '{accion: "configurar", proveedor: "drive", prefijo: "skyway-copias/prueba", cifrado: {driveToken: [$t], contrasena: [$c], driveClienteId: [$i], driveClienteSecreto: [$s]}}' | peticion_panel
 con_drive bash "$COPIAS" atender > "$TMP/atender-drive.log" 2>&1 || true
 comprobar "Drive: la configuración de rclone pide solo los ficheros de las copias" \
-  bash -c "grep -qx 'type = drive' '$DRV/etc/rclone/rclone.conf' && grep -qx 'scope = drive.file' '$DRV/etc/rclone/rclone.conf' && grep -q '1//prueba-refresco' '$DRV/etc/rclone/rclone.conf'"
+  bash -c "grep -qx 'type = drive' '$DRV/etc/rclone/rclone.conf' && grep -qx 'scope = drive.file' '$DRV/etc/rclone/rclone.conf' && grep -q '1//prueba-refresco' '$DRV/etc/rclone/rclone.conf' && grep -qx 'client_id = 1234-abc.apps.googleusercontent.com' '$DRV/etc/rclone/rclone.conf'"
 comprobar "Drive: queda solo para root" test "$(stat -c %a "$DRV/etc/rclone/rclone.conf")" = 600
 comprobar "Drive: el token no queda en claro en la carpeta del panel" bash -c "! grep -rq 'prueba-refresco' '$DATOS/copias'"
 # El camino de restic con rclone, de verdad: el mismo «skyway» de rclone, pero

@@ -169,7 +169,15 @@ const RETENCION_POR_DEFECTO: Retencion = { diarias: 7, semanales: 4, mensuales: 
 const RESULTADO_VISIBLE_MS = 24 * 3600_000;
 
 /** Autorización de rclone limitada a los ficheros que crean las propias copias (`{"scope":"drive.file"}` en base64). */
-const ORDEN_AUTORIZAR_DRIVE = 'rclone authorize "drive" "eyJzY29wZSI6ImRyaXZlLmZpbGUifQ"';
+/**
+ * Orden de rclone con el cliente propio y solo el permiso drive.file. rclone
+ * lee la configuración en base64 sin relleno (RawStdEncoding).
+ */
+function ordenAutorizarDrive(clienteId: string, clienteSecreto: string): string {
+  const json = JSON.stringify({ scope: 'drive.file', client_id: clienteId, client_secret: clienteSecreto });
+  const b64 = btoa(String.fromCharCode(...new TextEncoder().encode(json))).replace(/=+$/, '');
+  return `rclone authorize "drive" "${b64}"`;
+}
 
 const ALCANCE_KIT: Record<string, string> = {
   todo: 'completo',
@@ -399,7 +407,7 @@ function FormDestino({ datos, onCerrar }: { datos: SituacionCopias; onCerrar?: (
   const opcional = (v: string) => (v.trim() ? v.trim() : undefined);
   const faltan =
     proveedor === 'drive'
-      ? !driveToken.trim() || !!clienteId.trim() !== !!clienteSecreto.trim()
+      ? !driveToken.trim() || !clienteId.trim() || !clienteSecreto.trim()
       : !claveId.trim() || !claveSecreta.trim() || (proveedor === 'otro' && (!endpoint.trim() || !bucket.trim()));
   const bloqueo = datos.ocupada
     ? 'Hay una operación o una petición en curso. Espera a que termine.'
@@ -421,8 +429,8 @@ function FormDestino({ datos, onCerrar }: { datos: SituacionCopias; onCerrar?: (
             proveedor,
             carpeta: opcional(carpeta),
             driveToken: driveToken.trim(),
-            driveClienteId: opcional(clienteId),
-            driveClienteSecreto: opcional(clienteSecreto),
+            driveClienteId: clienteId.trim(),
+            driveClienteSecreto: clienteSecreto.trim(),
             ...comun,
           }
         : proveedor === 'otro'
@@ -480,6 +488,12 @@ function FormDestino({ datos, onCerrar }: { datos: SituacionCopias; onCerrar?: (
         <>
           <ol className="list-decimal space-y-2 rounded-lg border border-line bg-surface py-3 pl-8 pr-3.5 text-xs leading-5 text-sub">
             <li>
+              Crea un cliente de Google propio: en Google Cloud, habilita la Google Drive API y crea un «ID de cliente de OAuth»
+              de tipo «App de escritorio», con la pantalla de consentimiento en producción. Tiene que ser el definitivo: las copias
+              solo las ve el cliente que las creó.
+            </li>
+            <li>Escribe su ID y su secreto en los campos siguientes.</li>
+            <li>
               Instala rclone en tu ordenador desde{' '}
               <a href="https://rclone.org/downloads/" target="_blank" rel="noreferrer noopener" className="text-acc-soft underline">
                 rclone.org/downloads
@@ -489,10 +503,29 @@ function FormDestino({ datos, onCerrar }: { datos: SituacionCopias; onCerrar?: (
             <li>
               Ejecuta esta orden en la terminal de tu ordenador e inicia sesión con la cuenta de Google donde se guardarán las
               copias. Solo pide acceso a los ficheros que crean las propias copias.
-              <Orden orden={ORDEN_AUTORIZAR_DRIVE} />
+              {clienteId.trim() && clienteSecreto.trim() ? (
+                <Orden orden={ordenAutorizarDrive(clienteId.trim(), clienteSecreto.trim())} />
+              ) : (
+                <span className="mt-1 block text-subtle">La orden aparece al escribir el ID y el secreto.</span>
+              )}
             </li>
-            <li>Copia el texto JSON que muestra al terminar y pégalo en el campo siguiente.</li>
+            <li>Copia el texto JSON que muestra al terminar y pégalo en el campo «Token de Google Drive».</li>
           </ol>
+          <div className="grid gap-2.5 sm:grid-cols-2">
+            <Field label="ID de cliente de Google">
+              <input className="input font-mono text-xs" value={clienteId} onChange={(e) => setClienteId(e.target.value)} {...SECRETO} />
+            </Field>
+            <Field label="Secreto de cliente de Google">
+              <input
+                type="password"
+                className="input font-mono text-xs"
+                value={clienteSecreto}
+                onChange={(e) => setClienteSecreto(e.target.value)}
+                {...SECRETO}
+                autoComplete="new-password"
+              />
+            </Field>
+          </div>
           <Field label="Token de Google Drive" hint="El texto JSON completo, entre llaves. Se envía cifrado al servidor y no se muestra de nuevo.">
             <textarea
               className="input min-h-[5.5rem] font-mono text-xs"
@@ -505,33 +538,6 @@ function FormDestino({ datos, onCerrar }: { datos: SituacionCopias; onCerrar?: (
           <Field label="Carpeta en Google Drive" hint="Opcional. Si la dejas vacía, se utiliza la carpeta predeterminada del servidor.">
             <input className="input" value={carpeta} onChange={(e) => setCarpeta(e.target.value)} placeholder="Copias/skyway" />
           </Field>
-          <details className="group animate-details">
-            <summary className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-sub hover:text-txt">
-              <ChevronDown size={12} className="shrink-0 transition-transform duration-200 ease-out group-open:rotate-180" />
-              Cliente de Google propio (opcional)
-            </summary>
-            <div className="details-body mt-2 flex flex-col gap-2.5">
-              <p className="text-xs leading-5 text-subtle">
-                Solo si has creado un cliente OAuth en Google Cloud y lo has usado con <span className="font-mono">rclone authorize</span>.
-                Se indican los dos datos o ninguno.
-              </p>
-              <div className="grid gap-2.5 sm:grid-cols-2">
-                <Field label="ID de cliente">
-                  <input className="input font-mono text-xs" value={clienteId} onChange={(e) => setClienteId(e.target.value)} {...SECRETO} />
-                </Field>
-                <Field label="Secreto de cliente">
-                  <input
-                    type="password"
-                    className="input font-mono text-xs"
-                    value={clienteSecreto}
-                    onChange={(e) => setClienteSecreto(e.target.value)}
-                    {...SECRETO}
-                    autoComplete="new-password"
-                  />
-                </Field>
-              </div>
-            </div>
-          </details>
         </>
       )}
 
