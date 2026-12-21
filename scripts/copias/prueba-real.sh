@@ -25,6 +25,9 @@ IMG_ALPINE="${COPIAS_IMAGEN_AUX:-alpine:3.22.2}"
 IMG_PG='postgres:16.10-alpine3.22'
 IMG_S3='versity/versitygw:v1.8.0'
 IMG_AWS="${COPIAS_IMAGEN_AWS:-amazon/aws-cli:2.37.4}"
+# La imagen del panel falso: alpine con su «node» y sqlite3, para que las
+# copias lean las supresiones de una base de verdad (copias.js supresiones).
+IMG_PANEL=copias-prueba-skyway:1
 PUERTO_S3=7071
 PUERTO_API=7072
 PUERTO_B2=7073
@@ -63,7 +66,7 @@ limpiar() {
   for c in "${CONTENEDORES[@]}"; do docker rm -f "$c" >/dev/null 2>&1 || true; done
   docker ps -aq --filter "label=$ETIQUETA" | xargs -r docker rm -f >/dev/null 2>&1 || true
   for v in "${VOLUMENES[@]}"; do docker volume rm -f "$v" >/dev/null 2>&1 || true; done
-  docker image rm -f skyway/demo-web:prueba01 >/dev/null 2>&1 || true
+  docker image rm -f skyway/demo-web:prueba01 "$IMG_PANEL" >/dev/null 2>&1 || true
   docker network rm skyway-edge >/dev/null 2>&1 || true
 }
 
@@ -136,14 +139,13 @@ printf 'SKYWAY_DOMAIN=panel.prueba.test\nLETSENCRYPT_EMAIL=\n' > "$SRV/Skyway/.e
 cat > "$SRV/Skyway/docker-compose.yml" <<EOF
 services:
   skyway:
-    image: $IMG_ALPINE
+    image: $IMG_PANEL
     container_name: skyway
     command: ["sleep", "infinity"]
     labels: ["$ETIQUETA"]
     networks: [skyway-edge]
     volumes:
       - skyway-data:/data
-      - ./falso/node:/usr/local/bin/node:ro
   traefik:
     image: $IMG_ALPINE
     container_name: skyway-traefik
@@ -164,7 +166,16 @@ cat > "$SRV/Skyway/falso/node" <<'EOF'
 case "$1" in
   server/dist/tools/copias.js)
     case "$2" in
-      inventario) cat /data/inventario.json;;
+      # Lanzado aparte (docker run, con DATA_DIR) hace de panel que no puede
+      # leer su base: la copia con el panel parado deduce lo que hay de Docker.
+      inventario) [ -z "${DATA_DIR:-}" ] || exit 1; cat /data/inventario.json;;
+      supresiones)
+        [ -f "$3" ] || { echo '[]'; exit 0; }
+        if [ -n "$(sqlite3 "$3" "select 1 from sqlite_master where type = 'table' and name = 'supresiones'")" ]; then
+          filas="$(sqlite3 -json "$3" 'select * from supresiones order by created_at')"; echo "${filas:-[]}"
+        else
+          echo '[]'
+        fi;;
       repuntar)
         echo "$*" >> /data/repuntar.log
         aplicado=false; case "$*" in *"--aplicar si"*) aplicado=true;; esac
@@ -181,6 +192,8 @@ case "$1" in
 esac
 EOF
 chmod 755 "$SRV/Skyway/falso/node"
+printf 'FROM %s\nRUN apk add --no-cache sqlite\nCOPY node /usr/local/bin/node\n' "$IMG_ALPINE" \
+  | docker build -q -t "$IMG_PANEL" -f - "$SRV/Skyway/falso" >/dev/null || mal "No se ha podido construir la imagen del panel falso"
 ( cd "$SRV/Skyway" && git init -q -b main && git add -A && git -c user.email=p@p -c user.name=p commit -qm "Skyway de prueba" \
   && git remote add origin https://origen.invalid/Skyway.git && git update-ref refs/remotes/origin/main HEAD && git branch -q --set-upstream-to=origin/main main )
 COMMIT_SKYWAY="$(git -C "$SRV/Skyway" rev-parse HEAD)"
@@ -389,6 +402,33 @@ comprobar "Mailway se ha parado y arrancado con su copias.sh" grep -q '^arrancar
 bash "$COPIAS" restaurar volumen copias-prueba-suelto --ejecucion "$ID1" -y > "$TMP/r4.log" 2>&1 || { cat "$TMP/r4.log"; mal "restaurar volumen ha fallado"; }
 comprobar "El volumen suelto vuelve" test "$(leer_vol copias-prueba-suelto importante.txt)" = "dato suelto"
 
+seccion "Supresiones posteriores a la copia que se restaura (RGPD 2)"
+supresiones_panel() {
+  python3 - "$DATOS/skyway.db" "$@" <<'PY'
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.execute("create table if not exists supresiones (id text primary key, workspace_id text not null, estado text not null, created_at integer not null)")
+accion, ids = sys.argv[2], sys.argv[3:]
+for i in ids:
+  if accion == 'poner': db.execute("insert into supresiones values (?, 'wsp_' || ?, 'hecha', 1)", (i, i))
+  else: db.execute("delete from supresiones where id = ?", (i,))
+db.commit(); db.close()
+PY
+}
+tabla_supresiones() { python3 -c 'import sqlite3, sys; print(len(sqlite3.connect(sys.argv[1]).execute("select name from sqlite_master where name = ?", ("supresiones",)).fetchall()))' "$DATOS/skyway.db"; }
+supresiones_panel poner sup_reciente
+bash "$COPIAS" copia --motivo manual > "$TMP/copia-supr.log" 2>&1 || { cat "$TMP/copia-supr.log"; mal "La copia con una supresión ha fallado"; }
+# Hoy la base tiene otra supresión, y ya no la de la copia reciente: así se ve que esa sale de la copia.
+supresiones_panel quitar sup_reciente
+supresiones_panel poner sup_actual
+bash "$COPIAS" restaurar skyway --ejecucion "$ID1" -y > "$TMP/r-supr.log" 2>&1 || { cat "$TMP/r-supr.log"; mal "restaurar skyway ha fallado"; }
+comprobar "La base del panel vuelve a la copia anterior, sin supresiones" test "$(tabla_supresiones)" = 0
+comprobar "Las supresiones de la base actual y de la copia más reciente quedan para volver a aplicarse" \
+  bash -c "docker run --rm -v skyway_skyway-data:/v:ro '$IMG_ALPINE' cat /v/supresiones-tras-restaurar.json | jq -e 'map(.id) | sort == [\"sup_actual\", \"sup_reciente\"]'"
+comprobar "y lo dice" grep -q '2 supresiones de datos se vuelven a aplicar' "$TMP/r-supr.log"
+comprobar "y el panel vuelve a estar en marcha" todos_en_marcha
+docker run --rm -v skyway_skyway-data:/v "$IMG_ALPINE" rm -f /v/supresiones-tras-restaurar.json
+
 seccion "Kit para guardar en local"
 bash "$COPIAS" kit todo --ejecucion "$ID1" > "$TMP/kit.log" 2>&1 || { cat "$TMP/kit.log"; mal "El kit ha fallado"; }
 ZIP="$(ls "$DATOS"/copias/kits/kit-*.zip 2>/dev/null | head -n 1)"
@@ -424,7 +464,7 @@ comprobar "y queda como fallida en lo que ve el panel" jq -e '.ultima.resultado 
 comprobar "y avisa por los canales del panel" grep -q 'Copias externas' "$DATOS/avisos.log"
 docker start copias-prueba-s3 >/dev/null
 for _ in $(seq 1 30); do curl -s -o /dev/null "http://127.0.0.1:$PUERTO_S3" && break; sleep 1; done
-comprobar "Hay 3 copias antes de la retención" test "$(bash "$COPIAS" lista --json | jq 'length')" = 3
+comprobar "Hay 4 copias antes de la retención" test "$(bash "$COPIAS" lista --json | jq 'length')" = 4
 bash "$COPIAS" mantenimiento > "$TMP/mant.log" 2>&1 || { cat "$TMP/mant.log"; mal "El mantenimiento ha fallado"; }
 comprobar "La retención (1 diaria) deja solo la última copia completa del día" test "$(bash "$COPIAS" lista --json | jq 'length')" = 1
 bash "$COPIAS" comprobar > "$TMP/comprobar.log" 2>&1 && bien "El repositorio pasa la comprobación" || { cat "$TMP/comprobar.log"; mal "comprobar ha fallado"; }

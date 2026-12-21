@@ -413,6 +413,19 @@ sudo skyway copias extraer /root/recuperado --elemento /volumenes/skyway-web-acm
 Restaurar un proyecto que ya no existe en el panel no recrea sus servicios:
 la copia lo dice y propone restaurar antes el panel de esa fecha.
 
+**Supresiones de datos (RGPD).** Una supresión hecha después de la copia no
+se deshace al restaurar (criterio de Legal). Cuando se restaura el panel
+(`skyway`, `todo` o el volumen de datos del panel), antes de tocar nada se
+reúnen las filas de la tabla `supresiones` de la base que hay ahora (si la
+hay) y de la copia más reciente del panel, si es posterior a la que se
+restaura. Ya restaurada la base, y antes de arrancar el panel, quedan en
+`supresiones-tras-restaurar.json` en su carpeta de datos (solo root, `0600`).
+Al arrancar, Skyway las importa, las vuelve a aplicar sin repetir el
+certificado y renombra el fichero (`importarSupresionesTrasRestaurar`). Las
+lee `copias.js supresiones` con la imagen del panel, sin red y en solo
+lectura. Si no se pueden reunir, la restauración sigue, lo avisa por los
+canales del panel y hay que volver a aplicarlas a mano.
+
 ## 4. Servidor nuevo: restaurar.sh
 
 Con el servidor perdido, en uno nuevo (Ubuntu o Debian, con el DNS aún

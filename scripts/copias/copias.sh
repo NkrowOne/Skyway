@@ -1912,13 +1912,100 @@ cmd_restaurar() {
       local c
       while IFS= read -r c; do [[ -n "$c" ]] && cs+=("$c"); done < <(contenedores_de_volumen "$objetivo")
       parar_para_restaurar ${cs[@]+"${cs[@]}"}
+      local es_panel=0
+      [[ "$objetivo" == "$(jq -r '.skyway.volumenes.datos // empty' "$MANIFIESTO")" ]] && es_panel=1
+      if [[ "$es_panel" == 1 ]]; then supresiones_actuales "$objetivo"; supresiones_recientes "$objetivo"; fi
       restaurar_volumen_de_manifiesto "$objetivo"
+      [[ "$es_panel" == 1 ]] && dejar_supresiones "$objetivo"
       arrancar_parados
       ok "Volumen $objetivo restaurado a la copia $EJECUCION."
       ;;
     *) die "Indica qué restaurar: todo, skyway, correo, proyecto <nombre>, servicio <nombre> o volumen <nombre>.";;
   esac
   fin_en_curso
+}
+
+# ---------- Supresiones tras restaurar (RGPD 2) ----------
+# Criterio de Legal: una supresión de datos hecha después de la copia que se
+# restaura no puede deshacerse con ella. Antes de restaurar la base del panel
+# se reúnen las supresiones de la base que hay ahora (si la hay) y las de la
+# copia más reciente del panel; después de restaurarla, y antes de arrancar el
+# panel, quedan en FICHERO_SUPRESIONES dentro de su carpeta de datos. Al
+# arrancar, Skyway las importa sin repetir el certificado y las vuelve a
+# aplicar (importarSupresionesTrasRestaurar, en server/src/supresion.ts).
+# Las lee la herramienta del panel (copias.js supresiones) con su imagen, sin
+# red y en solo lectura; una base o una copia sin la tabla no aporta ninguna.
+FICHERO_SUPRESIONES=supresiones-tras-restaurar.json
+SUPRESIONES_FALLO=''
+
+# leer_supresiones <volumen o carpeta> <fichero de salida>
+leer_supresiones() {
+  local origen="$1" salida="$2"
+  [[ -n "$IMAGEN_SKYWAY" ]] || return 1
+  docker run --rm --network none --entrypoint node -v "$origen:/supr" "$IMAGEN_SKYWAY" \
+    server/dist/tools/copias.js supresiones /supr/skyway.db > "$salida.tmp" 2>/dev/null \
+    && jq -e 'type == "array"' "$salida.tmp" >/dev/null 2>&1 \
+    && mv -f "$salida.tmp" "$salida" \
+    || { rm -f "$salida.tmp"; return 1; }
+}
+
+# Las de la base actual del panel. Quien llama ya lo ha parado.
+supresiones_actuales() {
+  local vol="$1"
+  [[ -n "$TRABAJO" && -d "$TRABAJO" ]] || nuevo_trabajo
+  rm -f "$TRABAJO/supresiones-actuales.json"
+  docker volume inspect "$vol" >/dev/null 2>&1 || return 0
+  leer_supresiones "$vol" "$TRABAJO/supresiones-actuales.json" \
+    || SUPRESIONES_FALLO+=" No se han podido leer las supresiones de la base actual del panel."
+}
+
+# Las de la copia más reciente del volumen de datos del panel, si es
+# posterior a la que se restaura.
+supresiones_recientes() {
+  local vol="$1" restaurada reciente
+  [[ -n "$TRABAJO" && -d "$TRABAJO" ]] || nuevo_trabajo
+  rm -rf "$TRABAJO/supresiones-recientes.json" "$TRABAJO/supresiones-copia"
+  [[ -n "$INSTANTANEAS" ]] || leer_instantaneas
+  restaurada="$(instantanea_de ".tipo == \"volumen\" and .nombre == \"$vol\"")"
+  reciente="$(jq -r --arg p "/volumenes/$vol" '[.[] | select((.paths // []) | index($p))] | sort_by(.time) | last | .id // empty' <<< "$INSTANTANEAS")"
+  [[ -n "$reciente" && "$reciente" != "$restaurada"* && "$restaurada" != "$reciente"* ]] || return 0
+  mkdir -p "$TRABAJO/supresiones-copia"
+  if ! restic_ -v "$TRABAJO/supresiones-copia:/salida" -- restore "$reciente:/volumenes/$vol" --target /salida \
+      --include '/skyway.db' --include '/skyway.db-wal' >/dev/null 2>&1; then
+    SUPRESIONES_FALLO+=" No se ha podido leer la base del panel de la copia más reciente."
+    return 0
+  fi
+  leer_supresiones "$TRABAJO/supresiones-copia" "$TRABAJO/supresiones-recientes.json" \
+    || SUPRESIONES_FALLO+=" No se han podido leer las supresiones de la copia más reciente."
+  rm -rf "$TRABAJO/supresiones-copia"
+}
+
+# Deja en el volumen ya restaurado las supresiones reunidas (las de la base
+# actual mandan sobre las de la copia). Quien llama arranca después el panel.
+dejar_supresiones() {
+  local vol="$1" f n=0
+  local -a fuentes=()
+  for f in "$TRABAJO/supresiones-actuales.json" "$TRABAJO/supresiones-recientes.json"; do
+    [[ -s "$f" ]] && fuentes+=("$f")
+  done
+  if (( ${#fuentes[@]} > 0 )); then
+    jq -cs 'add | map(select(type == "object" and (.id | type) == "string")) | unique_by(.id)' "${fuentes[@]}" > "$TRABAJO/supresiones.json"
+    n="$(jq 'length' "$TRABAJO/supresiones.json")"
+  fi
+  if (( n > 0 )); then
+    if docker run --rm -i --network none --entrypoint sh -v "$vol:/supr" "$IMAGEN_SKYWAY" \
+        -c 'umask 077 && cat > /supr/.supresiones.tmp && mv -f /supr/.supresiones.tmp "/supr/$1"' sh "$FICHERO_SUPRESIONES" < "$TRABAJO/supresiones.json"; then
+      ok "  $n supresiones de datos se vuelven a aplicar al arrancar el panel."
+    else
+      SUPRESIONES_FALLO+=" No se ha podido dejar $FICHERO_SUPRESIONES en el volumen $vol."
+    fi
+  fi
+  rm -f "$TRABAJO"/supresiones*.json
+  if [[ -n "$SUPRESIONES_FALLO" ]]; then
+    warn "  Supresiones de datos:$SUPRESIONES_FALLO Vuelve a aplicar a mano las supresiones hechas después de la fecha de la copia (RGPD)."
+    notificar error "Restauración de la copia $EJECUCION: las supresiones de datos posteriores no se han podido reunir.$SUPRESIONES_FALLO Hay que volver a aplicarlas a mano."
+    SUPRESIONES_FALLO=''
+  fi
 }
 
 restaurar_panel_skyway() {
@@ -1939,7 +2026,10 @@ restaurar_panel_skyway() {
   en_curso restauracion "Panel de Skyway"
   docker stop -t 30 skyway >/dev/null 2>&1 || true
   [[ "$vol" == "$VOL_DATOS" || -z "$VOL_DATOS" ]] || warn "El volumen de datos de la copia ($vol) no es el que usa ahora el panel ($VOL_DATOS): se restaura el de la copia."
+  supresiones_actuales "$vol"
+  supresiones_recientes "$vol"
   restaurar_volumen_de_manifiesto "$vol"
+  dejar_supresiones "$vol"
   if [[ "$con_config" == 1 ]]; then restaurar_config_skyway; fi
   docker start skyway >/dev/null 2>&1 || warn "No se ha podido arrancar el panel: «cd $SKYWAY_DIR && docker compose up -d»."
   esperar_panel 120 && ok "Panel de Skyway restaurado a la copia $EJECUCION y en marcha." || warn "El panel aún no responde en $URL_PANEL/api/health; revisa «docker logs skyway»."
@@ -2244,6 +2334,10 @@ restaurar_todo() {
     if [[ -n "$MAILWAY_DIR" && -f "$MAILWAY_DIR/deploy/copias.sh" ]]; then bash "$MAILWAY_DIR/deploy/copias.sh" parar >/dev/null 2>&1 || true; fi
     docker stop -t 30 skyway skyway-traefik >/dev/null 2>&1 || true
   fi
+  local vol_panel
+  vol_panel="$(jq -r '.skyway.volumenes.datos // empty' "$MANIFIESTO")"
+  # Con el panel de este servidor (la imagen ya está); en uno nuevo no hay base actual.
+  [[ -n "$vol_panel" && "$nuevo" == 0 ]] && supresiones_actuales "$vol_panel"
 
   paso "3/7 Volúmenes"
   local v snap et c2
@@ -2269,7 +2363,16 @@ restaurar_todo() {
 
   paso "5/7 Arrancando Skyway"
   local dc='docker compose'
-  ( cd "$SKYWAY_DIR" && $dc up -d --build ) || die "No se ha podido arrancar Skyway («cd $SKYWAY_DIR && docker compose up -d --build»)."
+  ( cd "$SKYWAY_DIR" && $dc build ) || die "No se ha podido construir Skyway («cd $SKYWAY_DIR && docker compose build»)."
+  if [[ -n "$vol_panel" ]]; then
+    # La imagen recién construida (o la de compose) lee las supresiones antes de arrancar el panel.
+    local img_compose
+    img_compose="$(cd "$SKYWAY_DIR" && $dc config --format json 2>/dev/null | jq -r '.services.skyway.image // ((.name // empty) + "-skyway")' 2>/dev/null || true)"
+    [[ -n "$img_compose" ]] && docker image inspect "$img_compose" >/dev/null 2>&1 && IMAGEN_SKYWAY="$img_compose"
+    supresiones_recientes "$vol_panel"
+    dejar_supresiones "$vol_panel"
+  fi
+  ( cd "$SKYWAY_DIR" && $dc up -d ) || die "No se ha podido arrancar Skyway («cd $SKYWAY_DIR && docker compose up -d»)."
   esperar_panel 900 || die "Skyway no responde en $URL_PANEL/api/health tras 15 minutos: revisa «docker logs skyway»."
   ok "  Skyway en marcha."
   localizar_skyway
