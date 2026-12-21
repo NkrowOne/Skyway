@@ -147,7 +147,9 @@ describe('aviso de impago al cliente', () => {
     const texto = String(msg.text);
     expect(texto).toContain('121,00 €');
     expect(texto).toContain('ES9121000418450200051332');
-    expect(texto).toContain('Nubimio Pruebas SL');
+    expect(texto).toContain('Importe pendiente: 121,00 €');
+    // Ni el titular de la cuenta ni el NIF salen en un correo.
+    expect(`${String(msg.subject)}\n${texto}\n${String(msg.html)}`).not.toMatch(/Nubimio Pruebas|B12345674/);
     expect(texto).toContain('https://nubimio.test/clientes/facturas');
 
     // El ciclo vuelve a pasar: la etapa no avanza y no se repite el aviso.
@@ -223,16 +225,22 @@ describe('texto del aviso', () => {
 
   it('dice cuándo se suspende y solo promete lo que ocurre', () => {
     const t = textoAvisoImpago({ ...base, etapa: 1, vencidas: [factura('F-1')], saldoCents: 10000 }, 'Nubimio');
-    expect(t.paragraphs.join(' ')).toContain('La factura F-1 venció el 01/12/2026');
-    expect(t.paragraphs.join(' ')).toContain('antes del 15/12/2026');
+    expect(t.details).toEqual(
+      expect.arrayContaining([
+        { label: 'Factura', value: 'F-1' },
+        { label: 'Vencimiento', value: '01/12/2026' },
+        { label: 'Importe pendiente', value: '100,00 €' },
+      ]),
+    );
+    expect(t.paragraphs.join(' ')).toContain('antes del **15/12/2026**');
     expect(t.paragraphs.join(' ')).toContain('la web, el acceso al correo, las claves de IA y las suscripciones');
   });
 
   it('con varias facturas habla en plural y con el saldo neto', () => {
     const t = textoAvisoImpago({ ...base, etapa: 2, vencidas: [factura('F-1'), factura('F-2')], saldoCents: 15000 }, 'Nubimio');
-    expect(t.paragraphs.join(' ')).toContain('Las facturas F-1, F-2 vencieron');
-    expect(t.paragraphs.join(' ')).toContain('150,00 €');
-    expect(t.paragraphs.join(' ')).toContain('antes del 14/01/2027');
+    expect(t.paragraphs.join(' ')).toContain('Las facturas indicadas en el resumen han vencido');
+    expect(t.details).toEqual(expect.arrayContaining([{ label: 'Facturas', value: 'F-1, F-2' }, { label: 'Importe pendiente', value: '150,00 €' }]));
+    expect(t.paragraphs.join(' ')).toContain('antes del **14/01/2027**');
   });
 
   it('sin días de gracia no anuncia una fecha de suspensión', () => {

@@ -53,6 +53,7 @@ import {
   QuoteError,
   acceptQuote,
   commentQuote,
+  fmtEur,
   getPortalQuoteForWorkspace,
   getQuoteByPublicToken,
   markQuoteViewed,
@@ -828,15 +829,21 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
       const mark = markInvoiceTransferNotified(inv.id);
       if (mark.first) {
         const numero = inv.number ?? inv.id;
-        const importe = `${(inv.total_cents / 100).toFixed(2)} ${inv.currency}`;
+        const importe = fmtEur(inv.total_cents, inv.currency);
+        const panel = skywayPublicUrl();
         portalAudit(req, 'portal_invoice_transfer_notice', { type: 'invoice', id: inv.id, detail: numero });
         void notifyAdmin({
           subject: `Transferencia notificada · factura ${numero}`,
           heading: 'El cliente indica que ha realizado la transferencia',
-          paragraphs: [
-            `${req.portalUser!.email} (cuenta «${ws.name}») indica desde el Área de clientes que ha pagado por transferencia la factura ${numero} de ${importe}.`,
-            'Comprueba el ingreso en el banco y marca la factura como cobrada.',
+          preheader: `${ws.name} indica que ha pagado la factura ${numero} por transferencia.`,
+          paragraphs: ['El cliente indica desde el Área de clientes que ha pagado la factura por transferencia. Comprueba el ingreso en el banco y marca la factura como cobrada.'],
+          details: [
+            { label: 'Cuenta', value: ws.name },
+            { label: 'Notificado por', value: req.portalUser!.email },
+            { label: 'Factura', value: numero },
+            { label: 'Importe', value: importe },
           ],
+          action: panel ? { label: 'Abrir la facturación de la cuenta', url: `${panel}/workspaces/${ws.id}?tab=facturacion` } : undefined,
           alertTitle: `Transferencia notificada: factura ${numero}`,
           alertMessage: `${ws.name} indica que ha pagado ${importe} por transferencia.`,
           workspaceId: ws.id,

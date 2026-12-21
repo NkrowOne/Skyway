@@ -135,12 +135,18 @@ export async function portalAdminRoutes(app: FastifyInstance): Promise<void> {
       to,
       kind: 'test',
       subject: `Correo de prueba · ${brandName()}`,
+      label: 'Prueba',
+      preheader: 'Vista previa de los correos que reciben tus clientes.',
       heading: 'Correo de prueba',
       paragraphs: [
-        'Este es un correo de prueba del Área de clientes. Así verán tus clientes los correos que envía Skyway.',
-        url ? `El Área de clientes está en ${url}/clientes.` : 'El Área de clientes todavía no tiene una dirección configurada.',
+        'Este es un correo de prueba del Área de clientes. Así verán tus clientes los correos de tu marca, con el logotipo y el pie de los ajustes.',
+        ...(url ? [] : ['El Área de clientes todavía no tiene una dirección configurada.']),
       ],
-      ...(url ? { action: { label: 'Accede al Área de clientes', url: `${url}/clientes/entrar` } } : {}),
+      details: [
+        { label: 'Marca', value: brandName() },
+        { label: 'Área de clientes', value: url ? `${url}/clientes` : '' },
+      ],
+      ...(url ? { action: { label: 'Acceder al Área de clientes', url: `${url}/clientes/entrar` } } : {}),
     });
     audit(req, 'portal_test_email', { type: 'email', id: to, detail: r.ok ? 'enviado' : 'fallido' });
     if (!r.ok) return { ok: false, to, error: `No se ha podido enviar el correo de prueba: ${r.error}` };

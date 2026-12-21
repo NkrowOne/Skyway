@@ -24,7 +24,7 @@ import { getSmtpSettings } from './company';
 import { config } from './config';
 import { getSetting, getWorkspace, negocioAll, negocioGet, negocioRun, setSetting } from './db';
 import { MailAttachment, MailError, MailMessage, sendMail } from './mailer';
-import { internalPanelUrl, mailwayConfigured, publicBaseConflict, readMailwayConfig } from './mailway';
+import { cachedInfo, getInfo, internalPanelUrl, mailwayConfigured, publicBaseConflict, readMailwayConfig } from './mailway';
 
 // ---------------------------------------------------------------------------
 // Ajustes
@@ -431,6 +431,12 @@ async function unIntentoMailway(
   return { ok: false, reintentable: false, error: 'La respuesta de Mailway no es válida: comprueba la dirección configurada.' };
 }
 
+/** ¿El Mailway conectado admite imágenes en línea? Ante la duda, no. */
+async function admiteEnLinea(): Promise<boolean> {
+  const info = cachedInfo() ?? (mailwayConfigured() ? await getInfo().catch(() => null) : null);
+  return info?.features?.inlineImages === true;
+}
+
 async function enviarPorMailway(msg: MailMessage, meta: MailMeta, marca: { fromName: string; replyTo: string }): Promise<ResultadoMailway> {
   const clave = claveDeEnvio();
   if (!clave) return { ok: false, reintentable: true, error: 'Mailway no está conectado para enviar: falta la clave de envío.' };
@@ -441,7 +447,13 @@ async function enviarPorMailway(msg: MailMessage, meta: MailMeta, marca: { fromN
   if (para.length === 0 || para.length > 50 || !para.every((d) => EMAIL_SIMPLE.test(d))) {
     return { ok: false, reintentable: false, error: 'La dirección de destino no es válida.' };
   }
-  const html = msg.html && msg.html.trim() ? msg.html : undefined;
+  // Un Mailway anterior a la 1.13 no sabe de imágenes en línea: el logotipo
+  // llegaría como adjunto suelto y el HTML con una imagen rota. Entonces se
+  // manda la versión sin imágenes (la marca en texto) y sin esos adjuntos.
+  const conEnLinea = (msg.attachments ?? []).some((a) => a.contentId) && (await admiteEnLinea());
+  const adjuntos = (msg.attachments ?? []).filter((a) => conEnLinea || !a.contentId);
+  const htmlElegido = conEnLinea || !msg.htmlSinImagenes ? msg.html : msg.htmlSinImagenes;
+  const html = htmlElegido && htmlElegido.trim() ? htmlElegido : undefined;
   const text = msg.text && msg.text.trim() ? msg.text : undefined;
   if (!html && !text) return { ok: false, reintentable: false, error: 'El mensaje no tiene contenido.' };
   const respuestas = direcciones(msg.replyTo ?? marca.replyTo).filter((d) => EMAIL_SIMPLE.test(d));
@@ -453,12 +465,13 @@ async function enviarPorMailway(msg: MailMessage, meta: MailMeta, marca: { fromN
     ...(text ? { text } : {}),
     ...(marca.fromName ? { fromName: marca.fromName.slice(0, 80) } : {}),
     ...(respuestas[0] ? { replyTo: respuestas[0] } : {}),
-    ...(msg.attachments && msg.attachments.length > 0
+    ...(adjuntos.length > 0
       ? {
-          attachments: msg.attachments.map((a) => ({
+          attachments: adjuntos.map((a) => ({
             filename: a.filename,
             contentType: a.contentType,
             content: a.content.toString('base64'),
+            ...(a.contentId ? { contentId: a.contentId } : {}),
           })),
         }
       : {}),

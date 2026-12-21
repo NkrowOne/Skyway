@@ -111,10 +111,18 @@ export async function legalRoutes(app: FastifyInstance): Promise<void> {
           idempotencyKey: `legal:${doc.id}:${doc.version}:${wsId}`,
           subject: `Cambio en «${doc.titulo}» · ${marca}`,
           heading: `Cambio en «${doc.titulo}»`,
+          label: 'Condiciones',
+          preheader: `A partir del ${fechaCorta(body.data.desde)} se aplicará una versión nueva de «${doc.titulo}».`,
+          // Texto del aviso de cambio (Legal): solo cambia la forma (negrita y resumen), no lo que dice.
           paragraphs: [
-            `Le informamos de que, a partir del ${fechaCorta(body.data.desde)}, se aplicará la versión ${doc.version} de «${doc.titulo}».`,
+            `Le informamos de que, **a partir del ${fechaCorta(body.data.desde)}**, se aplicará la versión ${doc.version} de «${doc.titulo}».`,
             body.data.cambios,
             'Si no está de acuerdo, puede oponerse respondiendo a este correo antes de esa fecha y, si no se encuentra una alternativa, dar de baja el servicio sin coste.',
+          ],
+          details: [
+            { label: 'Documento', value: doc.titulo },
+            { label: 'Versión nueva', value: doc.version },
+            { label: 'Se aplica desde', value: fechaCorta(body.data.desde) },
           ],
           action: { label: 'Consultar el documento', url: doc.url },
         });

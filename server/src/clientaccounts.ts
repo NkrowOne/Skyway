@@ -186,16 +186,20 @@ export async function sendPortalWelcome(userId: string): Promise<boolean> {
     const soporte = supportEmail();
     const res = await sendBrandMail({
       to: user.email,
-      subject: `Tu acceso al Área de clientes de ${marca}`,
-      heading: `Te damos la bienvenida a ${marca}`,
+      subject: `Su acceso al Área de clientes de ${marca}`,
+      heading: `Le damos la bienvenida a ${marca}`,
+      formal: true,
+      label: 'Bienvenida',
+      preheader: 'Su cuenta está creada. Así accede al Área de clientes.',
       paragraphs: [
-        ws ? `Se ha creado la cuenta «${ws.name}» con tu correo electrónico.` : 'Se ha creado tu cuenta con este correo electrónico.',
-        'Desde el Área de clientes puedes consultar tus presupuestos, facturas y servicios. Para acceder, introduce tu correo electrónico y recibirás un enlace de acceso. No necesitas contraseña.',
+        'Hemos creado su cuenta con este correo electrónico.',
+        'Desde el Área de clientes puede consultar sus presupuestos, facturas y servicios. Para acceder, introduzca su correo electrónico y recibirá un enlace de acceso: **no necesita contraseña**.',
       ],
-      action: { label: 'Accede al Área de clientes', url: `${base}/clientes/entrar` },
+      details: [...(ws ? [{ label: 'Cuenta', value: ws.name }] : []), { label: 'Correo de acceso', value: user.email }],
+      action: { label: 'Acceder al Área de clientes', url: `${base}/clientes/entrar` },
       kind: 'welcome',
       workspaceId: user.workspace_id,
-      footnote: soporte ? `Si tienes cualquier duda, escribe a ${soporte}.` : undefined,
+      footnote: soporte ? `Si tiene cualquier duda, responda a este correo o escriba a ${soporte}.` : 'Si tiene cualquier duda, responda a este correo.',
     });
     if (!res.ok) {
       auditSystem('portal_welcome_failed', `${user.email}: ${res.error}`, { type: 'user', id: user.id });

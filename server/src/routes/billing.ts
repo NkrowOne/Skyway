@@ -38,8 +38,8 @@ import {
   workspaceUsageRange,
 } from '../db';
 import { getBillingProfile, getStripeSecretKey } from '../company';
-import { portalPublicUrl } from '../brandmail';
-import { deliverMail, mailReady } from '../correo';
+import { brandName, portalPublicUrl, sendBrandMail } from '../brandmail';
+import { mailReady } from '../correo';
 import { aiCostPlusLines } from '../aiusage';
 import { DEFAULT_COUNTRY, countryName } from '../countries';
 import { fireAlert, fireWorkspaceAlert } from '../alerts';
@@ -60,7 +60,7 @@ import {
   stripeAmount,
 } from '../stripe';
 import { BillingProfile, InvoiceLine, InvoiceRow, InvoiceStatus, IssuerSnapshot, PlanRow, TaxBreakdownEntry, VatRegime, WorkspaceRow } from '../types';
-import { safeParse } from '../util';
+import { MILLARES_SIEMPRE, safeParse } from '../util';
 
 const HOUR_MS = 3_600_000;
 
@@ -507,22 +507,48 @@ export async function sendInvoiceEmail(inv: InvoiceRow, opts: { manual?: boolean
   if (!mailReady()) return fallo('No hay servidor de correo configurado en Contabilidad.');
   if (!destino) return fallo(`La cuenta «${ws?.name ?? inv.workspace_id}» no tiene email de facturación.`);
   const profile = getBillingProfile();
-  const importe = `${(inv.total_cents / 100).toFixed(2)} ${inv.currency}`;
+  const importe = new Intl.NumberFormat('es-ES', { style: 'currency', currency: (inv.currency || 'EUR').toUpperCase(), ...MILLARES_SIEMPRE }).format(inv.total_cents / 100);
+  const fechaEs = (ms: number) => new Intl.DateTimeFormat('es-ES', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Europe/Madrid' }).format(new Date(ms));
+  const vencimiento = inv.due_at ? fechaEs(inv.due_at) : profile.paymentTermsDays > 0 ? `${profile.paymentTermsDays} días desde la fecha de expedición` : '';
+  // Una rectificativa (o una factura a cero) no se paga: sin formas de pago ni botón.
+  const aPagar = inv.total_cents > 0 && inv.invoice_type !== 'rectificativa';
+  const tarjeta = aPagar && !!inv.stripe_url;
+  const transferencia = aPagar && !!profile.iban;
+  const pago = tarjeta && transferencia ? 'Con tarjeta desde un enlace de pago o por transferencia bancaria' : tarjeta ? 'Con tarjeta desde un enlace de pago' : transferencia ? 'Por transferencia bancaria' : '';
+  const rectificativa = inv.invoice_type === 'rectificativa';
   try {
-    const r = await deliverMail({
+    // Sin el nombre del titular ni el NIF en el correo: solo van en el PDF adjunto.
+    const r = await sendBrandMail({
       to: destino,
-      replyTo: profile.email || undefined,
-      subject: `Factura ${numero} · ${profile.companyName || 'Skyway'}`,
-      text:
-        `Hola:\n\nAdjuntamos la factura ${numero} por ${importe}.\n` +
-        (profile.paymentTermsDays > 0 ? `Vencimiento: ${profile.paymentTermsDays} días desde la fecha de expedición.\n` : '') +
-        (profile.iban ? `\nPuedes pagarla por transferencia a ${profile.iban}${profile.bankName ? ` (${profile.bankName})` : ''}.\n` : '') +
-        (inv.stripe_url ? `\nTambién puedes pagarla con tarjeta en este enlace: ${inv.stripe_url}\n` : '') +
-        `\nUn saludo,\n${profile.companyName || 'Skyway'}\n`,
-      attachments: [{ filename: invoiceFilename(inv), contentType: 'application/pdf', content: await invoicePdf(inv) }],
-    }, {
       kind: 'invoice',
       workspaceId: inv.workspace_id,
+      replyTo: profile.email || undefined,
+      formal: true,
+      subject: `${rectificativa ? 'Factura rectificativa' : 'Factura'} ${numero} · ${brandName()}`,
+      label: 'Factura',
+      preheader: rectificativa ? `Factura rectificativa ${numero}.` : `Factura ${numero} por ${importe}.`,
+      heading: `${rectificativa ? 'Factura rectificativa' : 'Factura'} ${numero}`,
+      paragraphs: [
+        'Le adjuntamos la factura en PDF.',
+        tarjeta && transferencia
+          ? 'Puede pagarla con tarjeta desde el enlace de pago o por transferencia bancaria con los datos del resumen.'
+          : tarjeta
+            ? 'Puede pagarla con tarjeta desde el enlace de pago.'
+            : transferencia
+              ? 'Puede pagarla por transferencia bancaria con los datos del resumen.'
+              : '',
+      ],
+      details: [
+        { label: 'Factura nº', value: numero },
+        { label: 'Importe', value: importe },
+        ...(aPagar && vencimiento ? [{ label: 'Vencimiento', value: vencimiento }] : []),
+        ...(pago ? [{ label: 'Pago', value: pago }] : []),
+        ...(transferencia ? [{ label: 'IBAN', value: profile.iban }] : []),
+        ...(transferencia && profile.bankName ? [{ label: 'Banco', value: profile.bankName }] : []),
+        ...(transferencia ? [{ label: 'Concepto', value: numero }] : []),
+      ],
+      action: tarjeta ? { label: 'Pagar con tarjeta', url: inv.stripe_url! } : undefined,
+      attachments: [{ filename: invoiceFilename(inv), contentType: 'application/pdf', content: await invoicePdf(inv) }],
       // Determinista: reenviar la misma factura no la duplica en Mailway durante 24 h.
       // Un reenvío manual necesita otra clave, o Mailway devolvería el envío anterior.
       idempotencyKey: opts.manual ? undefined : `invoice:${inv.id}:${inv.number ?? ''}`,

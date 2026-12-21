@@ -21,6 +21,7 @@ import { auditSystem } from './audit';
 import { brandName, canSendMail, notifyAdmin, portalPublicUrl, sendBrandMail } from './brandmail';
 import { getBillingProfile } from './company';
 import { cuentaConContrato } from './legal';
+import { skywayPublicUrl } from './sso';
 import {
   getPlan,
   getProduct,
@@ -450,13 +451,21 @@ function markFailed(job: ProvisionJobRow, pl: JobPayload, message: string): void
   quoteEvent(job.quote_id, `${pl.label}: no se ha podido activar (${motivoEnFrase(message)}).`);
   auditSystem('provision_failed', `${pl.label} · ${message}`.slice(0, 1000), { type: 'workspace', id: job.workspace_id });
   const ws = getWorkspace(job.workspace_id);
+  const presupuesto = job.quote_id ? negocioGet<{ number: string }>('SELECT number FROM quotes WHERE id = ?', job.quote_id)?.number : undefined;
+  const panel = skywayPublicUrl();
   void notifyAdmin({
     subject: `No se ha podido activar un servicio · ${ws?.name ?? 'cuenta'}`,
+    label: 'Activación',
+    preheader: `«${pl.label}» no se ha activado y necesita revisión.`,
     heading: 'No se ha podido activar un servicio',
-    paragraphs: [
-      `«${pl.label}» de la cuenta «${ws?.name ?? job.workspace_id}» no se ha activado: ${message}`,
-      'Revísalo en el panel y reinténtalo desde la lista de activaciones de la cuenta.',
+    paragraphs: ['La activación ha fallado y no se reintentará automáticamente. Revisa el motivo y reinténtala desde la lista de activaciones.'],
+    details: [
+      { label: 'Servicio', value: pl.label },
+      { label: 'Cuenta', value: ws?.name ?? job.workspace_id },
+      { label: 'Presupuesto', value: presupuesto ?? '' },
+      { label: 'Motivo', value: message.slice(0, 500) },
     ],
+    action: panel ? { label: 'Revisar la activación', url: `${panel}${job.quote_id ? `/quotes/${job.quote_id}` : `/workspaces/${job.workspace_id}?tab=actividad`}` } : undefined,
     alertTitle: `No se ha podido activar «${pl.label}»`,
     alertMessage: `${ws?.name ?? job.workspace_id}: ${message}`,
     workspaceId: job.workspace_id,
@@ -783,15 +792,21 @@ async function notifyIfAllDone(quoteId: string): Promise<void> {
     const marca = brandName();
     const res = await sendBrandMail({
       to,
-      subject: `Tus servicios están activos · ${marca}`,
-      heading: 'Tus servicios están activos',
+      formal: true,
+      subject: `Sus servicios están activos · ${marca}`,
+      label: 'Servicios',
+      preheader: 'Los servicios que contrató ya están activos.',
+      heading: 'Sus servicios están activos',
       paragraphs: [
-        q.contact_name ? `Hola, ${q.contact_name}:` : 'Hola:',
-        `Los servicios que contrataste con el presupuesto ${q.number}${ws ? ` para la cuenta «${ws.name}»` : ''} ya están activos.`,
-        ...(base ? ['Puedes consultar tus servicios desde el Área de clientes.'] : []),
+        'Los servicios que contrató ya están activos. En el resumen figura el estado de cada uno.',
+        ...(base ? ['Puede consultarlos en cualquier momento desde el Área de clientes.'] : []),
       ],
-      details: hechos.map((j) => customerLine(payloadOf(j))).slice(0, 30),
-      action: base ? { label: 'Accede al Área de clientes', url: `${base}/clientes` } : undefined,
+      details: [
+        { label: 'Presupuesto', value: q.number },
+        ...(ws ? [{ label: 'Cuenta', value: ws.name }] : []),
+        ...hechos.map((j) => customerLine(payloadOf(j))),
+      ].slice(0, 30),
+      action: base ? { label: 'Acceder al Área de clientes', url: `${base}/clientes` } : undefined,
       kind: 'services_active',
       workspaceId: ws?.id ?? null,
     });

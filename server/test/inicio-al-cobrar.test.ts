@@ -271,6 +271,15 @@ describe('la factura cobrada en Contabilidad también inicia', () => {
         const tras = (await enLista()).emailed_at as number;
         expect(tras).toBeGreaterThanOrEqual(t0);
         expect((await enFicha()).emailed_at).toBe(tras);
+        // La factura va con la plantilla de marca, de usted y sin la razón social ni el NIF del titular.
+        const factura = smtp.enviados.filter((e) => String(e.msg.subject).startsWith('Factura ')).at(-1)!.msg;
+        const cuerpo = `${String(factura.subject)}\n${String(factura.text)}\n${String(factura.html)}`;
+        expect(String(factura.subject)).toMatch(/^Factura \S+ · /);
+        expect(String(factura.text)).toContain('Le adjuntamos la factura en PDF.');
+        expect(String(factura.text)).toContain('IBAN: ES0000000000000000000000');
+        expect(cuerpo).not.toContain('Nubimio SL');
+        expect(cuerpo).not.toContain('B00000000');
+        expect((factura.attachments as { filename: string }[]).some((a) => a.filename.endsWith('.pdf'))).toBe(true);
       } finally {
         setSmtpSettings({ host: '', from: '' });
       }
@@ -451,7 +460,7 @@ describe('recordatorio de pago al cliente', () => {
     await quotesTick(t0 + 3 * DIA + 1000);
     expect(recordatorios(q.id)).toBe(1);
     const [m] = enviadosA(email);
-    expect(String(m.msg.text)).toContain('Activaremos tus servicios en cuanto lo recibamos.');
+    expect(String(m.msg.text)).toContain('Activaremos sus servicios en cuanto recibamos el pago.');
     expect(String(m.msg.text)).toContain('ES0000000000000000000000');
     expect(String(m.msg.text)).toContain(q.number);
     await quotesTick(t0 + 4 * DIA);

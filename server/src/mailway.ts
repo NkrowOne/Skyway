@@ -170,6 +170,12 @@ export interface MailwayInfo {
     /** Cuenta Nubimio (`/api/integrations/cuenta-nubimio*`, Mailway 1.11+): ver `cuentanubimio.ts`. */
     cuentaNubimio?: boolean;
     /**
+     * `POST /v1/send` admite imágenes en línea (`attachments[].contentId`,
+     * Mailway 1.13+). Sin ella, Skyway manda sus correos de marca con la marca
+     * en texto en lugar del logotipo (`correo.ts`).
+     */
+    inlineImages?: boolean;
+    /**
      * Quien administra un cliente enlazado a Skyway accede a Mailway solo con
      * su cuenta Nubimio: los enlaces de bienvenida ya no hacen falta y Mailway
      * los rechaza con `nubimio_account_required`.

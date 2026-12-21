@@ -227,21 +227,28 @@ export async function portalGestionRoutes(app: FastifyInstance): Promise<void> {
       const { secret, row } = createPortalAiKey(ws, body.name, user.id);
       portalAudit(req, 'portal_ai_key_created', { type: 'workspace', id: ws.id, detail: `${row.name} (${row.prefix}…)` });
       // Aviso a los propietarios: si no la ha creado ninguno de ellos, lo sabrán. Sin el secreto.
+      const areaClientes = getPortalSettings().publicUrl;
       for (const o of owners(ws)) {
         void sendBrandMail({
           to: o.email,
           kind: 'ai_key',
           workspaceId: ws.id,
+          formal: true,
+          label: 'Seguridad',
+          preheader: 'Aviso de seguridad: se ha creado una clave de IA en su cuenta.',
           subject: `Se ha creado una clave de IA · ${brandName()}`,
           heading: 'Se ha creado una clave de IA',
           paragraphs: [
-            `Se ha creado la clave «${row.name}» en la cuenta «${ws.name}» desde el Área de clientes.`,
-            'Si no la has creado tú ni nadie de tu equipo, revócala desde el Área de clientes y escríbenos.',
+            'Se ha creado una clave de IA en su cuenta desde el Área de clientes. Le avisamos por seguridad: el correo no incluye la clave.',
+            'Si no la ha creado usted ni nadie de su equipo, **revóquela desde el Área de clientes** y responda a este correo.',
           ],
           details: [
+            { label: 'Cuenta', value: ws.name },
+            { label: 'Nombre de la clave', value: row.name },
             { label: 'Clave', value: `${row.prefix}…` },
             { label: 'Creada por', value: user.email },
           ],
+          action: areaClientes ? { label: 'Revisar las claves en el Área de clientes', url: `${areaClientes}/clientes` } : undefined,
         });
       }
       reply.code(201);

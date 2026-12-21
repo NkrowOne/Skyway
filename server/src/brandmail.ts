@@ -15,6 +15,7 @@ import { auditSystem } from './audit';
 import { getBillingProfile } from './company';
 import { getSetting, setSetting } from './db';
 import { deliverMail, mailReady } from './correo';
+import { LOGO_POR_DEFECTO_PNG } from './logomarca';
 import { safeParse } from './util';
 
 export interface PortalSettings {
@@ -24,6 +25,10 @@ export interface PortalSettings {
   brandName: string;
   /** Respuesta de los correos al cliente. Vacío = correo del perfil fiscal. */
   supportEmail: string;
+  /** Actividad que acompaña a la marca en el pie de los correos («Webs, correo profesional…»). Vacío = no sale. */
+  activity: string;
+  /** WhatsApp de atención al cliente para el pie de los correos (formato libre, p. ej. «+34 600 000 000»). Vacío = no sale. */
+  whatsapp: string;
   /** Enlaces de acceso por correo al Área de clientes. */
   loginEnabled: boolean;
   /** Saltos del Área de clientes a Skyway y Mailway. */
@@ -50,6 +55,8 @@ const DEFAULT_PORTAL: PortalSettings = {
   publicUrl: '',
   brandName: '',
   supportEmail: '',
+  activity: '',
+  whatsapp: '',
   loginEnabled: true,
   ssoEnabled: true,
   selfService: { ai: true, mail: true, team: true },
@@ -73,6 +80,12 @@ const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g;
 
 function unaLinea(texto: string, max: number): string {
   return texto.replace(CONTROL_RE, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+}
+
+/** Un teléfono: solo cifras, espacios, «+», guiones y paréntesis; si trae otra cosa, vacío. */
+function telefono(raw: string): string {
+  const v = unaLinea(raw, 40);
+  return /^\+?[0-9 ()-]{6,40}$/.test(v) && /[0-9]{6,}/.test(v.replace(/\D/g, '')) ? v : '';
 }
 
 /**
@@ -101,6 +114,8 @@ export function getPortalSettings(): PortalSettings {
     publicUrl: typeof raw.publicUrl === 'string' ? normalizePublicUrl(raw.publicUrl) : '',
     brandName: typeof raw.brandName === 'string' ? unaLinea(raw.brandName, 80) : '',
     supportEmail: typeof raw.supportEmail === 'string' && EMAIL_RE.test(raw.supportEmail) ? raw.supportEmail : '',
+    activity: typeof raw.activity === 'string' ? unaLinea(raw.activity, 120) : '',
+    whatsapp: typeof raw.whatsapp === 'string' ? telefono(raw.whatsapp) : '',
     loginEnabled: typeof raw.loginEnabled === 'boolean' ? raw.loginEnabled : DEFAULT_PORTAL.loginEnabled,
     ssoEnabled: typeof raw.ssoEnabled === 'boolean' ? raw.ssoEnabled : DEFAULT_PORTAL.ssoEnabled,
     selfService: leerAutoservicio(raw.selfService),
@@ -116,6 +131,8 @@ export function savePortalSettings(patch: PortalSettingsPatch): PortalSettings {
     const e = String(patch.supportEmail).trim();
     next.supportEmail = EMAIL_RE.test(e) && e.length <= 200 ? e : '';
   }
+  if (patch.activity !== undefined) next.activity = unaLinea(String(patch.activity), 120);
+  if (patch.whatsapp !== undefined) next.whatsapp = telefono(String(patch.whatsapp));
   if (patch.loginEnabled !== undefined) next.loginEnabled = !!patch.loginEnabled;
   if (patch.ssoEnabled !== undefined) next.ssoEnabled = !!patch.ssoEnabled;
   if (patch.selfService !== undefined) next.selfService = leerAutoservicio({ ...next.selfService, ...patch.selfService });
@@ -128,9 +145,58 @@ export function portalPublicUrl(): string {
   return getPortalSettings().publicUrl;
 }
 
-/** Nombre con el que firman los correos y las páginas del cliente. */
+/**
+ * Nombre con el que firman los correos y las páginas del cliente: la marca de
+ * los ajustes o el nombre comercial del perfil fiscal. Nunca la razón social:
+ * el titular solo sale donde la ley lo pide (facturas y presupuestos).
+ */
 export function brandName(): string {
-  return getPortalSettings().brandName || unaLinea(getBillingProfile().companyName, 80) || 'Nubimio';
+  return getPortalSettings().brandName || unaLinea(getBillingProfile().tradeName ?? '', 80) || 'Nubimio';
+}
+
+// ---------------------------------------------------------------------------
+// Logotipo de los correos
+// ---------------------------------------------------------------------------
+
+const LOGO_SETTING = 'brandMailLogo';
+/** Tope del PNG subido: el logotipo viaja en cada correo. */
+export const MAX_LOGO_BYTES = 200 * 1024;
+const FIRMA_PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+/** Ancho y alto de un PNG por su cabecera IHDR, o null si no es un PNG. */
+export function medidasPng(buf: Buffer): { width: number; height: number } | null {
+  if (buf.length < 24 || !buf.subarray(0, 8).equals(FIRMA_PNG) || buf.toString('ascii', 12, 16) !== 'IHDR') return null;
+  const width = buf.readUInt32BE(16);
+  const height = buf.readUInt32BE(20);
+  return width > 0 && height > 0 && width <= 4000 && height <= 4000 ? { width, height } : null;
+}
+
+/** Comprueba un logotipo subido: PNG de verdad (por su contenido), con tope de tamaño. Devuelve el error o null. */
+export function validarLogo(buf: Buffer): string | null {
+  if (buf.length === 0) return 'El fichero está vacío.';
+  if (buf.length > MAX_LOGO_BYTES) return `El logotipo no puede pasar de ${MAX_LOGO_BYTES / 1024} KB.`;
+  if (!medidasPng(buf)) return 'El logotipo debe ser una imagen PNG.';
+  return null;
+}
+
+/** Guarda el logotipo de los correos (PNG claro, para la cabecera en tinta) o lo quita con null. */
+export function saveBrandLogo(png: Buffer | null): void {
+  setSetting(LOGO_SETTING, png ? png.toString('base64') : '');
+}
+
+/** ¿Hay un logotipo propio subido? */
+export function hasCustomBrandLogo(): boolean {
+  return !!getSetting(LOGO_SETTING);
+}
+
+/** Logotipo que llevan los correos: el subido o, si no hay, el de Nubimio. */
+export function brandLogo(): Buffer {
+  const raw = getSetting(LOGO_SETTING);
+  if (raw) {
+    const buf = Buffer.from(raw, 'base64');
+    if (!validarLogo(buf)) return buf;
+  }
+  return LOGO_POR_DEFECTO_PNG;
 }
 
 /** Correo al que responde el cliente: el de soporte o, si no hay, el del perfil fiscal. */
@@ -150,6 +216,10 @@ export interface BrandMail {
   to: string;
   subject: string;
   heading: string;
+  /**
+   * Párrafos. Admiten `**texto**` para la negrita (lo importante); el resto se
+   * escapa entero. Los datos (importes, códigos, nombres) van en `details`.
+   */
   paragraphs: string[];
   action?: { label: string; url: string };
   /**
@@ -160,8 +230,17 @@ export interface BrandMail {
   choices?: { label: string; url: string }[];
   /** Trato de usted en las frases fijas del correo (clientes del negocio). */
   formal?: boolean;
+  /** Resumen: etiqueta a la izquierda y valor a la derecha, en una caja. */
   details?: { label: string; value: string }[];
   footnote?: string;
+  /** Tipo de correo en la cabecera, en versalitas («Presupuesto», «Factura»…). */
+  label?: string;
+  /** Frase que se ve en la bandeja de entrada junto al asunto. */
+  preheader?: string;
+  /** Aviso para la administración: pie propio, de tú, nunca a un cliente. */
+  internal?: boolean;
+  /** Repite la dirección del botón en texto (solo en los correos de acceso). */
+  showUrl?: boolean;
   replyTo?: string;
   attachments?: { filename: string; content: Buffer; contentType: string }[];
   /** Para qué es el correo (`quote`, `welcome`, `portal_access`, `admin_notice`…): queda en `mail_log`. */
@@ -171,6 +250,42 @@ export interface BrandMail {
   /** Clave propia y determinista del mensaje: repetir el envío no lo duplica en Mailway. */
   idempotencyKey?: string;
 }
+
+/**
+ * Lo que pone la marca en cada correo: nombre, logotipo y los datos del pie.
+ * Sale de los ajustes del Área de clientes y del perfil fiscal, nunca escrito a
+ * mano. La dirección del perfil es la de la oficina (`docs/legal/domicilio.md`
+ * de Nubimio); el titular y el NIF no salen nunca en un correo.
+ */
+export interface ContextoMarca {
+  brand: string;
+  /** PNG claro para la cabecera en tinta, o null (la marca en texto). */
+  logo: Buffer | null;
+  activity: string;
+  address: string;
+  publicUrl: string;
+  supportEmail: string;
+  whatsapp: string;
+}
+
+export function contextoMarca(): ContextoMarca {
+  const ajustes = getPortalSettings();
+  return {
+    brand: brandName(),
+    logo: brandLogo(),
+    activity: ajustes.activity,
+    address: unaLinea(getBillingProfile().address ?? '', 200),
+    publicUrl: ajustes.publicUrl,
+    supportEmail: supportEmail(),
+    whatsapp: ajustes.whatsapp,
+  };
+}
+
+/** Identificador del logotipo en el mensaje (`cid:`). */
+export const CID_LOGO = 'logo-marca@correo';
+/** Ancho al que se pinta el logotipo; el alto sale de su proporción (máximo 40). */
+const ANCHO_LOGO = 132;
+const ALTO_MAX_LOGO = 40;
 
 function escapeHtml(texto: string): string {
   return texto
@@ -191,78 +306,223 @@ function safeLink(url: string): string | null {
   }
 }
 
-/** Párrafos con sus saltos de línea, escapados. */
-function parrafoHtml(texto: string): string {
-  return escapeHtml(texto.slice(0, 5000)).replace(/\r?\n/g, '<br>');
+/** Espacio duro antes de «€» y «%», como en el resto de la marca. */
+function espaciosDuros(html: string): string {
+  return html.replace(/ (€|%)/g, '&nbsp;$1');
 }
 
-/** Monta las versiones HTML y de texto de un correo de marca. Pura: la usan las pruebas. */
+/** Párrafos con sus saltos de línea y su negrita (`**…**`), escapados. */
+function parrafoHtml(texto: string): string {
+  const escapado = escapeHtml(texto.slice(0, 5000)).replace(/\r?\n/g, '<br>');
+  return espaciosDuros(escapado.replace(/\*\*([^*]+?)\*\*/g, '<strong>$1</strong>'));
+}
+
+/** El texto plano no lleva marcas de negrita. */
+function sinMarcas(texto: string): string {
+  return texto.replace(/\*\*([^*]+?)\*\*/g, '$1');
+}
+
+/** Los códigos (PRE-2026-0001, FAC-…) no se parten al final de una línea. */
+function tituloHtml(titulo: string): string {
+  return escapeHtml(titulo).replace(/\b([A-Z]{2,6}-[0-9A-Z-]{3,})\b/g, '<span style="white-space:nowrap;">$1</span>');
+}
+
+/** Alto del logotipo pintado a 132 px de ancho, sin pasar de 40. */
+function medidasLogo(logo: Buffer): { width: number; height: number } {
+  const m = medidasPng(logo) ?? { width: 264, height: 56 };
+  let width = ANCHO_LOGO;
+  let height = Math.round((ANCHO_LOGO * m.height) / m.width);
+  if (height > ALTO_MAX_LOGO) {
+    height = ALTO_MAX_LOGO;
+    width = Math.round((ALTO_MAX_LOGO * m.width) / m.height);
+  }
+  return { width, height: Math.max(height, 1) };
+}
+
+const FUENTE = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
+const TINTA = '#131928';
+const GRIS = '#4b5264';
+const LINEA = '#e3e6ec';
+
+/**
+ * Estilos que no caben en línea: el móvil (menos de 620 px) y el modo oscuro
+ * de Apple Mail y otros. Gmail y Outlook los ignoran y se quedan con los de en
+ * línea; la cabecera en tinta aguanta su modo oscuro sin perder el logotipo.
+ */
+const ESTILOS = [
+  '@media (max-width:620px){',
+  '.caja{border-radius:0!important;border-left:0!important;border-right:0!important}',
+  '.exterior-td{padding:0!important}',
+  '.pad{padding-left:22px!important;padding-right:22px!important}',
+  '.btn{width:100%!important}',
+  '.btn a{display:block!important;text-align:center}',
+  'h1{font-size:22px!important}',
+  '.res-td{padding-left:16px!important;padding-right:16px!important}',
+  '}',
+  '@media (prefers-color-scheme:dark){',
+  'body,.exterior{background:#0b0f19!important}',
+  '.caja{background:#161b28!important;border-color:#262c3b!important}',
+  '.txt,h1,.val,a.val,strong{color:#eef1f6!important}',
+  '.lbl,.sub{color:#a3aab8!important}',
+  '.res{background:#1d2333!important}',
+  '.btn td{background:#ffffff!important}',
+  '.btn a{color:#131928!important}',
+  '.btn2 td{background:transparent!important;border-color:#eef1f6!important}',
+  '.btn2 a{color:#eef1f6!important}',
+  '.lbl,.val{border-color:#2c3344!important}',
+  '.linea{border-color:#2c3344!important}',
+  '.cab{background:#0b0f19!important}',
+  '}',
+].join('');
+
+/** Línea de pie en HTML a partir de trozos; los vacíos no salen. */
+function lineaPie(trozos: string[]): string {
+  return trozos.filter(Boolean).join(' · ');
+}
+
+function hostDe(url: string): string {
+  try {
+    return new URL(url).host.replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+}
+
+/** Pie del correo a un cliente: solo los datos que estén en los ajustes. */
+function pieCliente(ctx: ContextoMarca): { html: string; text: string[] } {
+  const web = ctx.publicUrl ? safeLink(ctx.publicUrl) : null;
+  const enlace = (href: string, texto: string) => `<a href="${escapeHtml(href)}" class="val" style="color:${TINTA};">${escapeHtml(texto)}</a>`;
+  const lineasHtml = [
+    lineaPie([`<strong class="val" style="color:${TINTA};">${escapeHtml(ctx.brand)}</strong>`, ctx.activity ? escapeHtml(ctx.activity) : '']),
+    ctx.address ? escapeHtml(ctx.address) : '',
+    lineaPie([
+      web ? enlace(web, hostDe(web)) : '',
+      ctx.supportEmail ? enlace(`mailto:${ctx.supportEmail}`, ctx.supportEmail) : '',
+      ctx.whatsapp ? `WhatsApp ${escapeHtml(ctx.whatsapp)}` : '',
+    ]),
+    web ? lineaPie([enlace(`${web.replace(/\/$/, '')}/aviso-legal`, 'Aviso legal'), enlace(`${web.replace(/\/$/, '')}/privacidad`, 'Privacidad')]) : '',
+  ].filter(Boolean);
+  const lineasTexto = [
+    [ctx.brand, ctx.activity].filter(Boolean).join(' · '),
+    ctx.address,
+    [web ? hostDe(web) : '', ctx.supportEmail, ctx.whatsapp ? `WhatsApp ${ctx.whatsapp}` : ''].filter(Boolean).join(' · '),
+    web ? `Aviso legal: ${web.replace(/\/$/, '')}/aviso-legal · Privacidad: ${web.replace(/\/$/, '')}/privacidad` : '',
+  ].filter(Boolean);
+  return { html: lineasHtml.join('<br>'), text: lineasTexto };
+}
+
+const PIE_INTERNO = 'Aviso interno de Skyway para la administración. No se envía a clientes.';
+
+/**
+ * Monta las versiones HTML y de texto de un correo de marca. Pura: la usan las
+ * pruebas y el script de capturas. `html` lleva el logotipo por `cid:` (hay
+ * que adjuntarlo en línea con `CID_LOGO`); `htmlSinLogo`, la marca en texto,
+ * para un transporte que no admite imágenes en línea.
+ */
 export function renderBrandMail(
-  msg: Pick<BrandMail, 'heading' | 'paragraphs' | 'action' | 'details' | 'footnote' | 'choices' | 'formal'>,
-  brand = brandName(),
-): { html: string; text: string } {
+  msg: Pick<BrandMail, 'heading' | 'paragraphs' | 'action' | 'details' | 'footnote' | 'choices' | 'formal' | 'label' | 'preheader' | 'internal' | 'showUrl'>,
+  contexto: ContextoMarca | string = contextoMarca(),
+): { html: string; htmlSinLogo: string; text: string } {
+  const ctx: ContextoMarca =
+    typeof contexto === 'string'
+      ? { brand: contexto, logo: null, activity: '', address: '', publicUrl: '', supportEmail: '', whatsapp: '' }
+      : contexto;
   const heading = unaLinea(msg.heading, 200);
-  const marca = unaLinea(brand, 80);
+  const marca = unaLinea(ctx.brand, 80);
+  const etiquetaTipo = unaLinea(msg.label ?? (msg.internal ? 'Aviso interno' : ''), 40);
+  const preheader = unaLinea(msg.preheader ?? '', 200);
   const enlace = msg.action ? safeLink(msg.action.url) : null;
   const etiqueta = msg.action ? unaLinea(msg.action.label, 80) : '';
-  const detalles = (msg.details ?? []).slice(0, 30).map((d) => ({ label: unaLinea(d.label, 80), value: d.value.slice(0, 500) }));
+  const detalles = (msg.details ?? [])
+    .slice(0, 30)
+    .map((d) => ({ label: unaLinea(d.label, 80), value: String(d.value ?? '').slice(0, 500) }))
+    .filter((d) => d.label.length > 0 && d.value.trim().length > 0);
   const parrafos = msg.paragraphs.slice(0, 30).filter((p) => p.trim().length > 0);
   const opciones = (msg.choices ?? [])
     .slice(0, 12)
     .map((c) => ({ label: unaLinea(c.label, 120), url: safeLink(c.url) }))
     .filter((c): c is { label: string; url: string } => !!c.url && c.label.length > 0);
-  const copiaEsto = msg.formal ? 'Si el botón no funciona, copie esta dirección en el navegador:' : 'Si el botón no funciona, copia esta dirección en el navegador:';
+  const copiaEsto = msg.formal ? 'Si el botón no funciona, copie esta dirección en su navegador:' : 'Si el botón no funciona, copia esta dirección en el navegador:';
+  const pie = msg.internal ? { html: escapeHtml(PIE_INTERNO), text: [PIE_INTERNO] } : pieCliente({ ...ctx, brand: marca });
 
-  const FUENTE = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
-  const html = [
-    '<!DOCTYPE html>',
-    '<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">',
-    `<title>${escapeHtml(heading)}</title></head>`,
-    `<body style="margin:0;padding:0;background:#f4f4f7;color:#131928;font-family:${FUENTE};">`,
-    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f4f4f7;padding:24px 12px;"><tr><td align="center">',
-    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:#ffffff;border:1px solid #dcdfe6;border-radius:20px;">',
-    // La barra cian es el motivo de la marca (el guion del logotipo); no lleva texto ni es la única señal.
-    '<tr><td style="padding:22px 28px;border-bottom:1px solid #dcdfe6;"><table role="presentation" cellspacing="0" cellpadding="0"><tr>' +
-      '<td style="width:14px;height:4px;background:#0bb5d8;font-size:0;line-height:0;">&nbsp;</td>' +
-      `<td style="padding-left:10px;font-size:16px;font-weight:700;color:#131928;">${escapeHtml(marca)}</td></tr></table></td></tr>`,
-    '<tr><td style="padding:24px 28px;">',
-    `<h1 style="margin:0 0 16px;font-size:20px;line-height:1.3;font-weight:700;color:#131928;">${escapeHtml(heading)}</h1>`,
-    ...parrafos.map((p) => `<p style="margin:0 0 14px;font-size:15px;line-height:1.55;color:#131928;">${parrafoHtml(p)}</p>`),
+  const P = (texto: string) => `<p class="txt" style="margin:0 0 16px;font-size:16px;line-height:1.6;color:${TINTA};">${parrafoHtml(texto)}</p>`;
+  const boton = (url: string, texto: string, secundario: boolean) =>
+    `<table role="presentation" cellspacing="0" cellpadding="0" class="${secundario ? 'btn btn2' : 'btn'}" style="margin:${secundario ? '0 0 12px' : '28px 0 8px'};">` +
+    `<tr><td style="${secundario ? `background:#ffffff;border:1px solid ${TINTA};` : `background:${TINTA};`}border-radius:999px;">` +
+    `<a href="${escapeHtml(url)}" style="display:inline-block;padding:${secundario ? '14px 28px' : '15px 30px'};font-size:16px;font-weight:600;line-height:18px;color:${secundario ? TINTA : '#ffffff'};text-decoration:none;">${escapeHtml(texto)}</a>` +
+    '</td></tr></table>';
+
+  const cabecera = (conLogo: boolean) => {
+    const logo = conLogo && ctx.logo ? medidasLogo(ctx.logo) : null;
+    const marcaHtml = logo
+      ? `<img src="cid:${CID_LOGO}" width="${logo.width}" height="${logo.height}" alt="${escapeHtml(marca)}" style="display:block;border:0;outline:none;text-decoration:none;">`
+      : // Sin logotipo: la marca en blanco con el guion cian, el motivo del logotipo.
+        `<span style="font-size:20px;font-weight:700;letter-spacing:-.01em;color:#ffffff;">${escapeHtml(marca)}</span><span style="font-size:20px;font-weight:700;color:#0bb5d8;">_</span>`;
+    return (
+      `<tr><td class="pad cab" style="background:${TINTA};padding:26px 36px;">` +
+      '<table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr>' +
+      `<td style="vertical-align:middle;">${marcaHtml}</td>` +
+      (etiquetaTipo
+        ? `<td align="right" style="vertical-align:middle;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:#a3aab8;">${escapeHtml(etiquetaTipo)}</td>`
+        : '') +
+      '</tr></table></td></tr>'
+    );
+  };
+
+  const cuerpo = [
+    `<tr><td class="pad" style="padding:36px 36px 8px;">`,
+    `<h1 style="margin:0 0 18px;font-size:26px;line-height:1.25;font-weight:700;letter-spacing:-.01em;color:${TINTA};">${tituloHtml(heading)}</h1>`,
+    ...parrafos.map(P),
     detalles.length > 0
-      ? '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:8px 0 18px;border-collapse:collapse;font-size:14px;">' +
+      ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" class="res" style="margin:8px 0 4px;background:#f6f7fa;border-radius:14px;"><tr><td class="res-td" style="padding:6px 22px;">` +
+        '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;">' +
         detalles
           .map(
-            (d) =>
-              `<tr><td style="padding:6px 0;border-bottom:1px solid #dcdfe6;color:#4b5264;width:40%;vertical-align:top;">${escapeHtml(d.label)}</td>` +
-              `<td style="padding:6px 0;border-bottom:1px solid #dcdfe6;color:#131928;vertical-align:top;">${parrafoHtml(d.value)}</td></tr>`,
+            (d, i) =>
+              `<tr><td class="lbl" style="padding:10px 16px 10px 0;${i < detalles.length - 1 ? `border-bottom:1px solid ${LINEA};` : ''}font-size:14px;line-height:1.45;color:${GRIS};vertical-align:top;">${espaciosDuros(escapeHtml(d.label))}</td>` +
+              `<td align="right" class="val" style="padding:10px 0;${i < detalles.length - 1 ? `border-bottom:1px solid ${LINEA};` : ''}font-size:14px;line-height:1.45;font-weight:600;color:${TINTA};font-variant-numeric:tabular-nums;vertical-align:top;word-break:break-word;">${parrafoHtml(d.value)}</td></tr>`,
           )
           .join('') +
-        '</table>'
+        '</table></td></tr></table>'
       : '',
-    ...opciones.map(
-      (c) =>
-        `<p style="margin:0 0 10px;"><a href="${escapeHtml(c.url)}" style="display:inline-block;background:#ffffff;color:#131928;border:1px solid #131928;text-decoration:none;padding:10px 20px;border-radius:999px;font-size:15px;font-weight:600;">${escapeHtml(c.label)}</a></p>`,
-    ),
-    enlace
-      ? `<p style="margin:20px 0;"><a href="${escapeHtml(enlace)}" style="display:inline-block;background:#131928;color:#ffffff;text-decoration:none;padding:12px 24px;border-radius:999px;font-size:15px;font-weight:600;">${escapeHtml(etiqueta)}</a></p>` +
-        `<p style="margin:0 0 14px;font-size:13px;line-height:1.5;color:#4b5264;">${copiaEsto}<br><span style="word-break:break-all;">${escapeHtml(enlace)}</span></p>`
+    opciones.length > 0 ? `<div style="margin-top:24px;">${opciones.map((c) => boton(c.url, c.label, true)).join('')}</div>` : '',
+    enlace ? boton(enlace, etiqueta, false) : '',
+    enlace && msg.showUrl
+      ? `<p class="sub" style="margin:14px 0 0;font-size:13px;line-height:1.5;color:${GRIS};">${copiaEsto}<br><span style="word-break:break-all;">${escapeHtml(enlace)}</span></p>`
       : '',
-    msg.footnote ? `<p style="margin:18px 0 0;font-size:13px;line-height:1.5;color:#4b5264;">${parrafoHtml(msg.footnote)}</p>` : '',
+    msg.footnote ? `<p class="sub" style="margin:18px 0 0;font-size:14px;line-height:1.55;color:${GRIS};">${parrafoHtml(msg.footnote)}</p>` : '',
     '</td></tr>',
-    `<tr><td style="padding:16px 28px;border-top:1px solid #dcdfe6;font-size:12px;color:#5f6676;">${escapeHtml(marca)}</td></tr>`,
-    '</table></td></tr></table></body></html>',
+    `<tr><td class="pad" style="padding:28px 36px 32px;"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" class="linea" style="border-top:1px solid ${LINEA};"><tr>` +
+      `<td class="sub" style="padding-top:20px;font-size:12px;line-height:1.6;color:${GRIS};">${pie.html}</td></tr></table></td></tr>`,
   ].join('');
 
+  const montar = (conLogo: boolean) =>
+    [
+      '<!DOCTYPE html>',
+      '<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
+      '<meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark">',
+      `<title>${escapeHtml(heading)}</title><style>${ESTILOS}</style></head>`,
+      `<body style="margin:0;padding:0;background:#eef1f5;font-family:${FUENTE};color:${TINTA};">`,
+      preheader
+        ? `<div style="display:none;max-height:0;max-width:0;overflow:hidden;opacity:0;mso-hide:all;">${escapeHtml(preheader)}</div>`
+        : '',
+      '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" class="exterior" style="background:#eef1f5;"><tr><td align="center" class="exterior-td" style="padding:32px 12px;">',
+      `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" class="caja" style="max-width:600px;background:#ffffff;border-radius:20px;overflow:hidden;border:1px solid ${LINEA};font-family:${FUENTE};">`,
+      cabecera(conLogo),
+      cuerpo,
+      '</table></td></tr></table></body></html>',
+    ].join('');
+
   const lineas: string[] = [heading, ''];
-  for (const p of parrafos) lineas.push(p.slice(0, 5000), '');
-  for (const d of detalles) lineas.push(`${d.label}: ${d.value}`);
+  for (const p of parrafos) lineas.push(sinMarcas(p.slice(0, 5000)), '');
+  for (const d of detalles) lineas.push(`${d.label}: ${sinMarcas(d.value)}`);
   if (detalles.length > 0) lineas.push('');
   for (const c of opciones) lineas.push(`${c.label}: ${c.url}`);
   if (opciones.length > 0) lineas.push('');
   if (enlace) lineas.push(`${etiqueta}: ${enlace}`, '');
-  if (msg.footnote) lineas.push(msg.footnote, '');
-  lineas.push('--', marca);
-  return { html, text: lineas.join('\n') };
+  if (msg.footnote) lineas.push(sinMarcas(msg.footnote), '');
+  lineas.push('--', ...pie.text);
+  return { html: montar(true), htmlSinLogo: montar(false), text: lineas.join('\n') };
 }
 
 /** Envía un correo de marca por el transporte elegido. Nunca lanza: devuelve el motivo si no se ha podido. */
@@ -271,15 +531,18 @@ export async function sendBrandMail(msg: BrandMail): Promise<{ ok: true; transpo
     const to = (msg.to ?? '').trim();
     if (!EMAIL_RE.test(to) || to.length > 200) return { ok: false, error: 'La dirección de destino no es válida.' };
     const replyTo = (msg.replyTo ?? supportEmail()).trim();
-    const { html, text } = renderBrandMail(msg);
+    const ctx = contextoMarca();
+    const { html, htmlSinLogo, text } = renderBrandMail(msg, ctx);
+    const logo = ctx.logo ? [{ filename: 'logo.png', content: ctx.logo, contentType: 'image/png', contentId: CID_LOGO }] : [];
     const r = await deliverMail(
       {
         to,
         subject: unaLinea(msg.subject, 200) || unaLinea(msg.heading, 200),
         text,
-        html,
+        html: ctx.logo ? html : htmlSinLogo,
+        htmlSinImagenes: htmlSinLogo,
         replyTo: EMAIL_RE.test(replyTo) ? replyTo : undefined,
-        attachments: msg.attachments,
+        attachments: [...logo, ...(msg.attachments ?? [])],
       },
       { kind: msg.kind ?? 'brand', workspaceId: msg.workspaceId ?? null, idempotencyKey: msg.idempotencyKey },
     );
@@ -328,6 +591,12 @@ export async function notifyAdmin(n: {
   subject: string;
   heading: string;
   paragraphs: string[];
+  /** Resumen del aviso (Cliente, Cuenta, Importe…): los datos van aquí, no en una frase. */
+  details?: { label: string; value: string }[];
+  /** Frase de la bandeja de entrada. */
+  preheader?: string;
+  /** Etiqueta de la cabecera; por defecto «Aviso interno». */
+  label?: string;
   action?: { label: string; url: string };
   alertTitle?: string;
   alertMessage?: string;
@@ -341,7 +610,9 @@ export async function notifyAdmin(n: {
 }): Promise<void> {
   try {
     const title = unaLinea(n.alertTitle ?? n.heading, 200);
-    const message = (n.alertMessage ?? n.paragraphs.join(' ')).slice(0, 600);
+    // En la alerta del panel van también los datos del resumen: sin ellos el aviso no dice de quién es.
+    const resumen = (n.details ?? []).filter((d) => d.value && d.value.trim()).map((d) => `${d.label}: ${d.value}`);
+    const message = (n.alertMessage ?? sinMarcas([...n.paragraphs, ...resumen].join(' '))).slice(0, 600);
     // Quiet: el correo de marca ya es el canal externo; sin él la misma
     // incidencia llegaría además por los canales de alertas de la plataforma.
     if (n.workspaceId) {
@@ -375,6 +646,10 @@ export async function notifyAdmin(n: {
     subject: n.subject,
     heading: n.heading,
     paragraphs: n.paragraphs,
+    details: n.details,
+    preheader: n.preheader,
+    label: n.label,
+    internal: true,
     action: n.action,
     kind: 'admin_notice',
     workspaceId: n.workspaceId ?? null,
