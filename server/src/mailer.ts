@@ -326,7 +326,7 @@ function envolver(partes: string[], tipo: string, limite: string): string {
  * del diálogo SMTP. La estructura depende de lo que haya: texto suelto,
  * multipart/alternative con HTML y multipart/mixed cuando hay adjuntos.
  */
-function construirMime(cfg: SmtpConfig, msg: MailMessage, ahora = new Date()): string {
+export function construirMime(cfg: SmtpConfig, msg: MailMessage, ahora = new Date()): string {
   // Las imágenes en línea solo tienen sentido con HTML: sin él viajan como adjuntos.
   const enLinea = msg.html ? (msg.attachments ?? []).filter((a) => a.contentId && idEnLinea(a.contentId)) : [];
   const adjuntos = (msg.attachments ?? []).filter((a) => !enLinea.includes(a));

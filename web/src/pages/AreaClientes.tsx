@@ -166,6 +166,77 @@ function Comprobacion({
 
 // ---------- Ajustes del portal ----------
 
+/**
+ * Logotipo de la cabecera de los correos. La cabecera es tinta: el logotipo
+ * tiene que ser claro (blanco). Se ve sobre ese fondo, como en el correo.
+ */
+function LogoCorreos({ custom }: { custom: boolean }) {
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const [version, setVersion] = useState(0);
+  const listo = (r: PortalSettings) => {
+    queryClient.setQueryData(['portal-settings'], r);
+    setVersion((v) => v + 1);
+  };
+  const subir = useMutation({
+    mutationFn: async (fichero: File) => {
+      if (fichero.type !== 'image/png') throw new Error('El logotipo debe ser una imagen PNG.');
+      if (fichero.size > 200 * 1024) throw new Error('El logotipo no puede pasar de 200 KB.');
+      const bytes = new Uint8Array(await fichero.arrayBuffer());
+      let binario = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) binario += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      return api.put<PortalSettings>('/portal-admin/logo', { png: btoa(binario) });
+    },
+    onSuccess: (r) => {
+      listo(r);
+      toast('Se ha guardado el logotipo de los correos', 'ok');
+    },
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
+  const quitar = useMutation({
+    mutationFn: () => api.del<PortalSettings>('/portal-admin/logo'),
+    onSuccess: (r) => {
+      listo(r);
+      toast('Los correos vuelven a llevar el logotipo de Nubimio', 'ok');
+    },
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
+  return (
+    <div className="flex flex-col gap-2 rounded-lg border border-line p-3">
+      <div>
+        <span className="block text-sm font-medium">Logotipo de los correos</span>
+        <span className="block text-xs text-subtle">
+          PNG claro sobre fondo transparente, a doble tamaño (por ejemplo, 264 × 56 px), de 200 KB como máximo. Va incrustado en cada correo. {custom ? 'Ahora lleva el subido.' : 'Ahora lleva el de Nubimio.'}
+        </span>
+      </div>
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="flex h-14 items-center rounded-md bg-[#131928] px-4">
+          <img src={`/api/portal-admin/logo?v=${version}`} alt="Logotipo actual de los correos" className="h-7 w-auto" />
+        </div>
+        <label className="inline-flex h-9 cursor-pointer items-center justify-center rounded-lg border border-line bg-surface2 px-3 text-sm font-semibold text-txt hover:border-line2 hover:bg-surface3 focus-within:ring-2 focus-within:ring-acc">
+          {subir.isPending ? 'Subiendo…' : 'Subir logotipo'}
+          <input
+            type="file"
+            accept="image/png"
+            className="sr-only"
+            disabled={subir.isPending}
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = '';
+              if (f) subir.mutate(f);
+            }}
+          />
+        </label>
+        {custom && (
+          <Button variant="ghost" onClick={() => quitar.mutate()} loading={quitar.isPending}>
+            Usar el de Nubimio
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function AjustesPortal({ q }: { q: UseQueryResult<PortalSettings> }) {
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -187,6 +258,8 @@ function AjustesPortal({ q }: { q: UseQueryResult<PortalSettings> }) {
         publicUrl: sinBarra(d!.publicUrl),
         brandName: d!.brandName,
         supportEmail: d!.supportEmail,
+        activity: d!.activity ?? '',
+        whatsapp: (d!.whatsapp ?? '').trim(),
         loginEnabled: d!.loginEnabled,
         ssoEnabled: d!.ssoEnabled,
         ...(d!.skywayUrlFromEnv ? {} : { skywayUrl: sinBarra(d!.skywayUrl ?? '') }),
@@ -225,13 +298,22 @@ function AjustesPortal({ q }: { q: UseQueryResult<PortalSettings> }) {
             <input className="input font-mono" type="url" autoCapitalize="none" value={d.publicUrl} onChange={(e) => set({ publicUrl: e.target.value })} aria-invalid={!urlValida} placeholder="https://www.nubimio.com" />
           </Field>
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Nombre de la marca" hint="Vacío = la razón social del perfil fiscal.">
+            <Field label="Nombre de la marca" hint="Vacío = el nombre comercial del perfil fiscal o, si no hay, «Nubimio». Nunca la razón social.">
               <input className="input" value={d.brandName} onChange={(e) => set({ brandName: e.target.value })} />
             </Field>
             <Field label="Correo electrónico de soporte" hint="Dirección de respuesta de los correos al cliente.">
               <input className="input" type="email" autoCapitalize="none" value={d.supportEmail} onChange={(e) => set({ supportEmail: e.target.value })} />
             </Field>
           </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Actividad" hint="Sale junto a la marca en el pie de los correos. Por ejemplo, «Webs, correo profesional y agentes de IA».">
+              <input className="input" maxLength={120} value={d.activity ?? ''} onChange={(e) => set({ activity: e.target.value })} />
+            </Field>
+            <Field label="WhatsApp de atención" hint="Sale en el pie de los correos a clientes. Vacío = no sale.">
+              <input className="input" type="tel" maxLength={40} value={d.whatsapp ?? ''} onChange={(e) => set({ whatsapp: e.target.value })} placeholder="+34 600 000 000" />
+            </Field>
+          </div>
+          <LogoCorreos custom={!!d.customLogo} />
           <Field
             label="Dirección del panel de Skyway"
             error={panelValido ? null : 'Indica una dirección completa, con https://'}
