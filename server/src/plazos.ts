@@ -16,7 +16,9 @@
  * - Aceptaciones del contrato (`aceptaciones_legales`): mientras dure el
  *   contrato. Al terminar (la cuenta se elimina) se anota el fin en
  *   `contratos_fin` y se borran 5 años después. Si no hay fin anotado y la
- *   cuenta ya no existe, cuentan desde la última aceptación.
+ *   cuenta ya no existe, cuentan desde la última aceptación. Criterio de
+ *   Legal: el fin es el día en que termina el último servicio (baja o corte
+ *   definitivo por impago), no el borrado de la cuenta; RGPD 2 lo anotará ahí.
  * - Facturas (`workspace_invoices`): nunca se borran solas. Pasados 6 años
  *   desde su emisión se abre un aviso para revisarlas con el asesor.
  *
