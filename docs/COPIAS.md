@@ -241,14 +241,30 @@ servidor. Sin él, quien entrara en el servidor podría borrar todas las
 copias. Para el bloqueo de verdad, el destino es un S3 con bloqueo de objetos
 (§1.1).
 
-1. En tu ordenador, instala rclone (https://rclone.org/downloads/).
-2. Ejecuta `rclone authorize "drive" "eyJzY29wZSI6ImRyaXZlLmZpbGUifQ"` y
-   acepta en el navegador con la cuenta de Google. Ese texto pide el permiso
-   `drive.file`: el servidor solo verá los ficheros que creen las copias,
-   nunca el resto de la unidad.
-3. Pega en el panel el texto que muestra (empieza por `{`). Opcional: un ID y
-   secreto de cliente propios de Google Cloud, si los tienes (evitan los
-   límites del cliente compartido de rclone).
+1. **Cliente de Google propio (obligatorio).** En https://console.cloud.google.com
+   (sirve el proyecto de Skyway Connect), habilita la **Google Drive API**,
+   pon la pantalla de consentimiento **en producción** (en «Prueba», el acceso
+   caduca a los 7 días; publicada y sin verificar funciona, con el aviso de
+   «app no verificada»: `drive.file` no es un permiso sensible) y crea un **ID
+   de cliente de OAuth** de tipo **App de escritorio**. No sirve el cliente
+   compartido de rclone: Google lo frena («límite de frecuencia de inicio de
+   sesión») y deja de funcionar durante 2026 (https://rclone.org/drive/).
+   **Tiene que ser el definitivo:** con `drive.file`, las copias solo las ve
+   el cliente que las creó; si se cambia después, el servidor deja de ver las
+   anteriores.
+2. Escribe el ID y el secreto en el panel. El panel enseña la orden de rclone
+   con ellos y el permiso `drive.file` (la configuración en base64, sin
+   relleno). En Windows, en PowerShell:
+
+   ```powershell
+   winget install Rclone.Rclone
+   $c = '{"scope":"drive.file","client_id":"TU_ID","client_secret":"TU_SECRETO"}'
+   rclone authorize "drive" ([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($c)).TrimEnd('='))
+   ```
+
+3. Acepta en el navegador con la cuenta de Google de las copias y pega en el
+   panel el texto que muestra (empieza por `{`). El servidor solo verá los
+   ficheros que creen las copias, nunca el resto de la unidad.
 
 Las copias van a la carpeta `skyway-copias/<servidor>` de la unidad (o la que
 indiques). restic usa rclone (`rclone/rclone`, versión exacta en
@@ -260,29 +276,54 @@ contraseña; `restaurar.sh` los acepta igual que los de un S3.
 
 **Archivo de Drive (obligatorio con Drive).** `scripts/copias/drive-archivo.gs`
 es un script de Google Apps Script que corre en la cuenta de Google, no en el
-servidor. Cada hora copia los ficheros nuevos de `skyway-copias` a
-`skyway-copias-archivo` y nunca borra nada. Esas copias las crea el script,
-no la aplicación del servidor: con el permiso `drive.file`, el token del
-servidor no las ve ni las puede borrar. Como los ficheros de restic no cambian
-nunca, el archivo es siempre un repositorio completo, con todas las copias que
-han existido (crece con el tiempo; con 5 TB no es un problema). Si en tres
-días no llega ninguna copia nueva, el script avisa por correo a la cuenta que
-lo ejecuta y a `AVISAR_TAMBIEN` (el buzón de Programación), y Google avisa si
-el script falla. Es un aviso que no depende del servidor; el propio panel
-avisa además por los canales de Ajustes → Alertas si las copias se atrasan.
-El script pide solo lo que usa: Drive (de esa cuenta), enviar correo y
-ejecutarse cada hora.
+servidor. Cada hora copia a `skyway-copias-archivo` lo que falte del
+repositorio de `skyway-copias`. Esas copias las crea el script, no la
+aplicación del servidor: con el permiso `drive.file`, el token del servidor no
+las ve ni las puede borrar. El script solo tiene Drive en lectura y escritura
+en lo que crea él (`drive.readonly` y `drive.file`, en
+`drive-archivo.appsscript.json`): no puede cambiar ni borrar nada más.
+
+- **Rotación (plazo máximo, RGPD art. 5.1.e).** El archivo va por
+  rotaciones: cada 30 días (`ROTAR_CADA_DIAS`) empieza una carpeta nueva con el
+  repositorio entero. Cuando está completa (los mismos ficheros y tamaños que
+  el origen), se borra de forma definitiva, sin papelera, la anterior. Siempre
+  queda al menos una rotación completa. Con la retención por defecto del
+  servidor (unos 6 meses), un dato borrado no pasa de unos **7 meses** en el
+  archivo, el plazo que fija Legal (210 días).
+- **Reglas del borrado (Ciberseguridad).** Solo borra carpetas que creó él,
+  por su ID guardado en el manifiesto (propiedades del script), y solo si
+  siguen dentro del archivo; nunca por nombre. No borra si la rotación nueva
+  no tiene instantáneas o tiene menos de la mitad de los datos de la anterior
+  (alguien puede haber vaciado las copias del servidor): avisa. El primer
+  borrado lo autoriza quien guarda las copias poniendo `BORRADO_AUTORIZADO =
+  true`; hasta entonces avisa y no borra. Cada rotación y cada borrado quedan
+  en el registro (fecha, IDs y número de ficheros, sin nombres): «verRegistro».
+- **Avisos.** Si en tres días no llega ninguna copia nueva, o hay algo que
+  borrar sin autorización, avisa por correo a la cuenta que lo ejecuta y a
+  `AVISAR_TAMBIEN` (el buzón de Programación). Google avisa si el script
+  falla. El panel avisa además por Ajustes → Alertas si las copias se atrasan.
+- **Prueba antes de usarlo.** Crea a mano una carpeta `prueba-copias` con
+  algún fichero, pon `ORIGEN = 'prueba-copias'`, `ARCHIVO =
+  'prueba-archivo'` y `ROTAR_CADA_DIAS = 0`, y ejecuta `archivarCopias` dos
+  veces: la segunda crea otra rotación y avisa de que hay una para borrar.
+  Después borra las propiedades del script (Configuración del proyecto →
+  Propiedades), vuelve a los valores reales y sigue con `instalar`. Las
+  pruebas del servidor lo ejecutan con un Drive simulado
+  (`server/test/drive-archivo.test.ts`).
 
 1. Con la cuenta de Google de las copias, abre https://script.google.com →
-   «Nuevo proyecto» y pega el contenido de `drive-archivo.gs`.
-2. Si en el panel pusiste otra carpeta, cambia `ORIGEN`. Pon en
+   «Nuevo proyecto» y pega `drive-archivo.gs`.
+2. En Configuración del proyecto, marca «Mostrar el archivo de manifiesto
+   appsscript.json» y pega en él `drive-archivo.appsscript.json`.
+3. Si en el panel pusiste otra carpeta, cambia `ORIGEN`. Pon en
    `AVISAR_TAMBIEN` el correo de Programación.
-3. Ejecuta `instalar` y acepta los permisos. Queda programado cada hora.
+4. Haz la prueba de arriba y ejecuta `instalar`. Queda programado cada hora.
 
 Para restaurar desde el archivo (si las copias de `skyway-copias` se han
 borrado): autoriza rclone con permiso completo,
 `rclone authorize "drive"`, y usa esa autorización con
-`DRIVE_CARPETA=skyway-copias-archivo/<servidor>` en los datos de recuperación
+`DRIVE_CARPETA=skyway-copias-archivo/<rotación>/<servidor>` (la última
+rotación completa, «verRegistro») en los datos de recuperación
 de `restaurar.sh` (§4). El permiso `drive.file` no basta, porque el archivo no
 lo ha creado rclone.
 
@@ -371,6 +412,22 @@ sudo skyway copias extraer /root/recuperado --elemento /volumenes/skyway-web-acm
 
 Restaurar un proyecto que ya no existe en el panel no recrea sus servicios:
 la copia lo dice y propone restaurar antes el panel de esa fecha.
+
+**Supresiones de datos (RGPD).** Una supresión hecha después de la copia no
+se deshace al restaurar (criterio de Legal). Cuando se restaura el panel
+(`skyway`, `todo` o el volumen de datos del panel), antes de tocar nada se
+reúnen las filas de la tabla `supresiones` de la base que hay ahora (si la
+hay) y de la copia más reciente del panel, si es posterior a la que se
+restaura. Ya restaurada la base, y antes de arrancar el panel, quedan en
+`supresiones-tras-restaurar.json` en su carpeta de datos (solo root, `0600`),
+solo con lo necesario para volver a aplicarlas: id, cuenta, deuda, vía y
+fechas, sin contacto ni nombre. Los temporales se borran también si la
+restauración se corta.
+Al arrancar, Skyway las importa, las vuelve a aplicar sin repetir el
+certificado y renombra el fichero (`importarSupresionesTrasRestaurar`). Las
+lee `copias.js supresiones` con la imagen del panel, sin red y en solo
+lectura. Si no se pueden reunir, la restauración sigue, lo avisa por los
+canales del panel y hay que volver a aplicarlas a mano.
 
 ## 4. Servidor nuevo: restaurar.sh
 
@@ -497,6 +554,10 @@ Skyway y Mailway cambian; las copias se pensaron para eso:
   días (7), de las últimas `RETENCION_SEMANALES` semanas (4) y de los últimos
   `RETENCION_MENSUALES` meses (6). Las parciales (antes de actualizar, de un
   proyecto) se guardan 14 días.
+- **Plazo máximo de conservación: 7 meses** (Legal, RGPD art. 5.1.e). Por eso
+  la retención tiene tope en el panel, en la ruta y en `copias.sh`: 180
+  diarias, 26 semanales y 6 mensuales. Con la rotación de 30 días del archivo
+  de Drive (§1.6), ningún dato pasa de unos 7 meses fuera del servidor.
 - Una vez por semana, tras la copia, se limpian los datos que ya no usa
   ninguna copia (`restic prune`) y se comprueba el repositorio
   (`restic check`); una vez al mes, leyendo además el 5 % de los datos.
@@ -601,6 +662,12 @@ B2; mientras, va en las copias diarias como el resto de los datos. Lo subido
 queda apuntado en `/var/lib/skyway-copias/facturas-anuales.json`.
 
 ### 9.2 Lo que todavía no cubren
+
+- **Acuerdo de tratamiento de Google Drive:** una cuenta personal de Google
+  (Google One) no da acuerdo de tratamiento (RGPD art. 28). Legal lo admite de
+  forma provisional porque las copias van cifradas con una clave que Google no
+  tiene (docs/legal/subencargados.md de Nubimio). Lo correcto es Google
+  Workspace o Backblaze B2 en la UE, y figurar en «Otros encargados».
 
 - **Oportunidades de captación y bajas:** hoy viven en la carpeta del proyecto
   (`PROSPECCION_DATOS`), fuera del servidor, y ninguna copia del servidor las

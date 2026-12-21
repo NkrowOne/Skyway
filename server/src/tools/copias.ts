@@ -10,6 +10,8 @@
  *     → stdout: {"formato":1,"producto":"skyway","version":"…","ajustes":{…},"proyectos":[…]}
  *   docker exec skyway node server/dist/tools/copias.js repuntar --ip-anterior <IPv4> --ip-nueva <IPv4> [--aplicar si]
  *     → stdout: {"ok":true,"aplicado":false,"serverIp":{…},"cloudflare":{…}}
+ *   docker run … node server/dist/tools/copias.js supresiones <ruta de un skyway.db>
+ *     → stdout: [{…fila de la tabla supresiones…}, …]
  *
  * `inventario` solo lee la base: cada servicio con sus contenedores (réplicas
  * incluidas), sus volúmenes (`serviceVolumeNames`, la misma lista que mide el
@@ -29,11 +31,20 @@
  * IP nueva no se vuelve a tocar. Lo aplicado queda en la auditoría con el
  * actor «sistema».
  *
+ * `supresiones` lee las filas de la tabla `supresiones` de OTRA base (la que
+ * había antes de restaurar o la de la copia más reciente), en solo lectura y
+ * sin abrir la del panel. Con ellas, la restauración deja
+ * `supresiones-tras-restaurar.json` en la carpeta de datos, y el panel vuelve a
+ * aplicar al arrancar las supresiones hechas después de la copia restaurada
+ * (RGPD 2, criterio de Legal). Una base sin la tabla da `[]`.
+ *
  * La salida nunca lleva secretos: ni variables, ni tokens, ni la configuración
  * de los servicios (secretos de webhook, argumentos de compilación). Código 1 y
  * el motivo en stderr si algo falla; los avisos van a stderr con el prefijo
  * «Aviso:» y no cambian el código.
  */
+import Database from 'better-sqlite3';
+import fs from 'fs';
 import { z } from 'zod';
 import { auditSystem } from '../audit';
 import { plantillaCopia } from '../backups';
@@ -57,6 +68,7 @@ const USO = [
   'Uso:',
   '  copias inventario',
   '  copias repuntar --ip-anterior <IPv4> --ip-nueva <IPv4> [--aplicar si]',
+  '  copias supresiones <ruta de skyway.db>',
 ].join('\n');
 
 /* ------------------------------- Inventario ------------------------------- */
@@ -313,6 +325,27 @@ async function repuntar(argv: readonly string[], io: EntradaSalida): Promise<num
   return ok ? 0 : 1;
 }
 
+/* ------------------------------- Supresiones ------------------------------ */
+
+function supresiones(argv: readonly string[], io: EntradaSalida): number {
+  if (argv.length !== 1 || !argv[0]) throw new ErrorHerramienta(USO);
+  const ruta = argv[0];
+  if (!fs.existsSync(ruta)) {
+    io.out('[]');
+    return 0;
+  }
+  // Solo lectura y sin las migraciones de initDb: es otra base (la de antes de
+  // restaurar o la de una copia) y no se cambia.
+  const db = new Database(ruta, { readonly: true, fileMustExist: true });
+  try {
+    const hay = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'supresiones'").get();
+    io.out(JSON.stringify(hay ? db.prepare('SELECT * FROM supresiones ORDER BY created_at').all() : []));
+  } finally {
+    db.close();
+  }
+  return 0;
+}
+
 /* --------------------------------- Entrada -------------------------------- */
 
 /** Ejecuta la herramienta y devuelve el código de salida. La base de datos ya debe estar abierta. */
@@ -321,6 +354,7 @@ export async function ejecutarCopias(argv: readonly string[], io: EntradaSalida)
   try {
     if (orden === 'inventario') return inventario(resto, io);
     if (orden === 'repuntar') return await repuntar(resto, io);
+    if (orden === 'supresiones') return supresiones(resto, io);
     throw new ErrorHerramienta(USO);
   } catch (err) {
     io.err(mensajeDeError(err));
@@ -329,6 +363,7 @@ export async function ejecutarCopias(argv: readonly string[], io: EntradaSalida)
 }
 
 if (require.main === module) {
-  initDb();
+  // `supresiones` lee otra base: la del panel (DATA_DIR) ni se abre.
+  if (process.argv[2] !== 'supresiones') initDb();
   void ejecutarCopias(process.argv.slice(2), ENTRADA_SALIDA_PROCESO).then((code) => process.exit(code));
 }

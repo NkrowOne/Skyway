@@ -13,6 +13,9 @@
  *   herramienta (un PATCH cuyo cuerpo es solo `content`); sin token de
  *   Cloudflare; fallos de Cloudflare; argumentos no válidos.
  */
+import Database from 'better-sqlite3';
+import fs from 'fs';
+import path from 'path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CLOUDFLARE_SETTING } from '../src/cloudflareconfig';
 import { config } from '../src/config';
@@ -653,5 +656,42 @@ describe('repuntar: la IP del servidor anterior pasa a la nueva', () => {
     expect(getSetting('serverIp')).toBe(ANTERIOR);
     expect(cf.calls).toEqual([]);
     expect(auditoriaNueva(auditoria)).toEqual([]);
+  });
+});
+
+// ======================= supresiones =======================
+
+describe('supresiones: las de otra base, para volver a aplicarlas tras restaurar (RGPD 2)', () => {
+  const dir = () => fs.mkdtempSync(path.join(config.dataDir, 'supr-'));
+
+  it('lee las filas de otra base en solo lectura, sin tocarla ni abrir la del panel', async () => {
+    const ruta = path.join(dir(), 'skyway.db');
+    const otra = new Database(ruta);
+    otra.exec('CREATE TABLE supresiones (id TEXT PRIMARY KEY, workspace_id TEXT, estado TEXT, created_at INTEGER, certificado_at INTEGER)');
+    otra.prepare('INSERT INTO supresiones VALUES (?, ?, ?, ?, ?)').run('sup_segunda', 'wsp_b', 'pendiente', 2000, null);
+    otra.prepare('INSERT INTO supresiones VALUES (?, ?, ?, ?, ?)').run('sup_primera', 'wsp_a', 'hecha', 1000, 1500);
+    otra.close();
+    const antes = fs.readFileSync(ruta);
+
+    const r = await copias(['supresiones', ruta]);
+    expect(r.code).toBe(0);
+    expect(JSON.parse(r.out.join('\n'))).toEqual([
+      { id: 'sup_primera', workspace_id: 'wsp_a', estado: 'hecha', created_at: 1000, certificado_at: 1500 },
+      { id: 'sup_segunda', workspace_id: 'wsp_b', estado: 'pendiente', created_at: 2000, certificado_at: null },
+    ]);
+    expect(fs.readFileSync(ruta).equals(antes)).toBe(true);
+  });
+
+  it('una base sin la tabla, o que no existe, da una lista vacía', async () => {
+    const ruta = path.join(dir(), 'skyway.db');
+    new Database(ruta).close();
+    expect(JSON.parse((await copias(['supresiones', ruta])).out.join('\n'))).toEqual([]);
+    expect(JSON.parse((await copias(['supresiones', path.join(dir(), 'no-existe.db')])).out.join('\n'))).toEqual([]);
+  });
+
+  it('sin la ruta, explica el uso', async () => {
+    const r = await copias(['supresiones']);
+    expect(r.code).toBe(1);
+    expect(r.err.join('\n')).toContain('copias supresiones <ruta de skyway.db>');
   });
 });
