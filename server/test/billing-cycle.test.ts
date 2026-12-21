@@ -63,7 +63,7 @@ describe('ciclo de facturación', () => {
     const ws = createWorkspaceRow('Cliente', { billing_day: 1 });
     wsId = ws.id;
     recordPlanChange(ws.id, plan.id, haceTres);
-    updateWorkspace(ws.id, { plan_id: plan.id, plan_since: haceTres, billing_tax_id: 'A11111111', last_billed_period_end: haceTres });
+    updateWorkspace(ws.id, { plan_id: plan.id, plan_since: haceTres, billing_tax_id: 'A11111119', billing_address: 'Calle Mayor 1, 28001 Madrid', last_billed_period_end: haceTres });
   });
 
   it('con el ancla tres meses atrás los periodos pendientes salen de uno en uno', () => {

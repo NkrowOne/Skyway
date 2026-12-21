@@ -75,7 +75,7 @@ describe('rutas de facturación', () => {
     r = await call('POST', '/api/workspaces', { name: 'Cliente', planId, billingDay: 1 });
     expect(r.status, JSON.stringify(r.json)).toBe(201);
     wsId = r.json.workspace.id;
-    r = await call('PATCH', `/api/workspaces/${wsId}`, { billingTaxId: 'A11111111' });
+    r = await call('PATCH', `/api/workspaces/${wsId}`, { billingTaxId: 'A11111119', billingAddress: 'Calle Mayor 1, 28001 Madrid' });
     expect(r.status).toBe(200);
   });
 
@@ -210,7 +210,7 @@ describe('rutas de facturación', () => {
     let r = await call('POST', '/api/workspaces', { name: 'Con cuota', planId, billingDay: 1 });
     expect(r.status, JSON.stringify(r.json)).toBe(201);
     const id = r.json.workspace.id as string;
-    r = await call('PATCH', `/api/workspaces/${id}`, { billingTaxId: 'B22222222' });
+    r = await call('PATCH', `/api/workspaces/${id}`, { billingTaxId: 'B22222228', billingAddress: 'Calle Mayor 1, 28001 Madrid' });
     expect(r.status).toBe(200);
     recordPlanChange(id, planId, corte);
     updateWorkspace(id, { plan_since: corte, last_billed_period_end: corte });
@@ -239,7 +239,7 @@ describe('rutas de facturación', () => {
     const corte = lastCutoff(1);
     let r = await call('POST', '/api/workspaces', { name: 'Ciclo a mano', billingDay: 1 });
     const id = r.json.workspace.id as string;
-    await call('PATCH', `/api/workspaces/${id}`, { billingTaxId: 'B33333333' });
+    await call('PATCH', `/api/workspaces/${id}`, { billingTaxId: 'B33333337', billingAddress: 'Calle Mayor 1, 28001 Madrid' });
     updateWorkspace(id, { last_billed_period_end: corte });
     const fin = nextCut(corte);
     r = await call('POST', `/api/workspaces/${id}/invoices`, { lines: [{ label: 'Mes', unitCents: 1000 }], periodStart: corte, periodEnd: fin });

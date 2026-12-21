@@ -1,3 +1,4 @@
+import { errorNifCliente } from '../nif';
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { esAvisoInterno, getPortalSettings } from '../brandmail';
 import { z } from 'zod';
@@ -297,6 +298,10 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     if (body.planId && !getPlan(body.planId)) return reply.code(400).send({ error: 'Plan desconocido' });
     const planError = body.planId && cambiaPlan ? planBlocker(body.planId) : null;
     if (planError) return reply.code(400).send({ error: planError });
+    if (body.billingTaxId !== undefined) {
+      const errorNif = errorNifCliente(body.billingTaxId, body.billingCountry ?? ws.billing_country);
+      if (errorNif) return reply.code(400).send({ error: errorNif, code: 'invalid_tax_id' });
+    }
 
     const fields: Record<string, unknown> = {};
     // Instante único para el cambio de plan: el `plan_since` de la cuenta y el

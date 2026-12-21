@@ -99,11 +99,11 @@ describe('contabilidad: lo que hay que hacer hoy', () => {
     let r = await call('POST', '/api/workspaces', { name: 'Alfa' });
     expect(r.status, JSON.stringify(r.json)).toBe(201);
     alfa = r.json.workspace.id;
-    r = await call('PATCH', `/api/workspaces/${alfa}`, { billingTaxId: 'A11111111' });
+    r = await call('PATCH', `/api/workspaces/${alfa}`, { billingTaxId: 'A11111119', billingAddress: 'Calle Mayor 1, 28001 Madrid' });
     expect(r.status).toBe(200);
     r = await call('POST', '/api/workspaces', { name: 'Beta' });
     beta = r.json.workspace.id;
-    r = await call('PATCH', `/api/workspaces/${beta}`, { billingTaxId: 'B22222222' });
+    r = await call('PATCH', `/api/workspaces/${beta}`, { billingTaxId: 'B22222228', billingAddress: 'Calle Mayor 1, 28001 Madrid' });
     expect(r.status).toBe(200);
 
     await factura(alfa, 5000, 'draft');

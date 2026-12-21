@@ -51,3 +51,16 @@ export function nifEspanolValido(nif: string): boolean {
   const n = normalizarNif(nif);
   return dniValido(n) || nieValido(n) || cifValido(n);
 }
+
+/**
+ * Error de la identificación fiscal de un cliente según su país (sin país,
+ * España), o null si vale. Vacía vale: no todos los clientes la tienen al
+ * darse de alta; la factura completa la exige al emitirse (`fiscalBlocker`).
+ */
+export function errorNifCliente(taxId: string | null | undefined, country: string | null | undefined): string | null {
+  const nif = (taxId ?? '').trim();
+  if (!nif) return null;
+  const pais = (country ?? '').trim().toUpperCase();
+  if ((pais === '' || pais === 'ES') && !nifEspanolValido(nif)) return 'El NIF o CIF no es válido. Revisa los números y la letra.';
+  return null;
+}
