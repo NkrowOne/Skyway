@@ -215,7 +215,9 @@ destino_legible() {
 escribir_atomico() {
   local destino="$1" modo="${2:-600}" tmp
   tmp="$(mktemp "$destino.XXXXXX")" || die "No se ha podido escribir $destino."
-  if ! { cat > "$tmp" && chmod "$modo" "$tmp" && mv -f "$tmp" "$destino"; }; then
+  # mv -T: si el destino fuera un enlace a una carpeta, se reemplaza el enlace
+  # (rename) en vez de dejar el fichero dentro de la carpeta a la que apunta.
+  if ! { cat > "$tmp" && chmod "$modo" "$tmp" && mv -fT "$tmp" "$destino"; }; then
     rm -f "$tmp"
     die "No se ha podido escribir $destino."
   fi
@@ -389,6 +391,7 @@ aws_() {
     --env-file "${AWS_ENV_FILE:-$CONFIG_DIR/s3.env}" \
     -e "AWS_DEFAULT_REGION=$CFG_S3_REGION" \
     ${proxy[@]+"${proxy[@]}"} \
+    ${AWS_MONTAJE:+-v "$AWS_MONTAJE:/datos:ro"} \
     "$IMAGEN_AWS" --endpoint-url "$CFG_S3_ENDPOINT" "$@"
 }
 
@@ -619,19 +622,48 @@ mkdir_estado() {
 # Carpeta «copias» dentro del volumen de datos de Skyway (la que lee el panel),
 # o nada si no se puede localizar.
 DIR_PANEL=''
+DIR_PANEL_RAIZ=''
+SUBCARPETAS_PANEL=(peticiones kits facturas)
 localizar_dir_panel() {
   [[ -n "$VOL_DATOS" ]] || return 0
   local mp
   mp="$(docker volume inspect -f '{{.Mountpoint}}' "$VOL_DATOS" 2>/dev/null)" || return 0
-  [[ -n "$mp" && -d "$mp" ]] || return 0
-  DIR_PANEL="$mp/copias"
-  mkdir -p "$DIR_PANEL/peticiones" "$DIR_PANEL/kits" 2>/dev/null || DIR_PANEL=''
+  [[ -n "$mp" && -d "$mp" && ! -L "$mp" ]] || return 0
+  DIR_PANEL_RAIZ="$(realpath -e "$mp" 2>/dev/null)" || return 0
+  DIR_PANEL="$DIR_PANEL_RAIZ/copias"
+  local d
+  for d in "" "${SUBCARPETAS_PANEL[@]/#//}"; do
+    # Se crea carpeta a carpeta y sin seguir enlaces: mkdir -p atravesaría uno
+    # que el contenedor hubiera dejado en su lugar.
+    if [[ ! -e "$DIR_PANEL$d" && ! -L "$DIR_PANEL$d" ]]; then mkdir "$DIR_PANEL$d" 2>/dev/null || true; fi
+  done
+  dir_panel_seguro || { warn "La carpeta de copias del panel ($DIR_PANEL) contiene enlaces simbólicos: no se usa. Revisa el volumen de datos de Skyway."; DIR_PANEL=''; }
+}
+
+# Lo que se escribe como root en el volumen del panel (que el contenedor
+# también puede escribir) solo va a carpetas reales dentro del volumen: ningún
+# tramo puede ser un enlace simbólico ni salir de él. Se comprueba justo antes
+# de cada escritura. $1 (opcional) = subcarpeta que se va a usar.
+dir_panel_seguro() {
+  [[ -n "$DIR_PANEL" && -n "$DIR_PANEL_RAIZ" ]] || return 1
+  local d real
+  for d in "$DIR_PANEL" ${1:+"$DIR_PANEL/$1"}; do
+    [[ -d "$d" && ! -L "$d" ]] || return 1
+    real="$(realpath -e "$d" 2>/dev/null)" || return 1
+    [[ "$real" == "$d" && "$real" == "$DIR_PANEL_RAIZ"/* ]] || return 1
+  done
+  if [[ -z "${1:-}" ]]; then
+    for d in "${SUBCARPETAS_PANEL[@]}"; do
+      [[ ! -L "$DIR_PANEL/$d" ]] || return 1
+    done
+  fi
 }
 
 reflejar_en_panel() {
   local f="$1"
   [[ -n "$DIR_PANEL" && -f "$ESTADO_DIR/$f" ]] || return 0
-  cp "$ESTADO_DIR/$f" "$DIR_PANEL/.$f.tmp" 2>/dev/null && mv -f "$DIR_PANEL/.$f.tmp" "$DIR_PANEL/$f" 2>/dev/null || true
+  dir_panel_seguro || return 0
+  escribir_atomico "$DIR_PANEL/$f" 600 < "$ESTADO_DIR/$f" 2>/dev/null || true
 }
 
 # estado_set '<filtro jq>' [argumentos de jq…]: aplica el filtro a estado.json.
@@ -2346,7 +2378,7 @@ cmd_extraer() {
 DIR_KITS=''
 
 carpeta_kits() {
-  if [[ -n "$DIR_PANEL" ]]; then DIR_KITS="$DIR_PANEL/kits"; else DIR_KITS="$ESTADO_DIR/kits"; fi
+  if [[ -n "$DIR_PANEL" ]] && dir_panel_seguro kits; then DIR_KITS="$DIR_PANEL/kits"; else DIR_KITS="$ESTADO_DIR/kits"; fi
   mkdir -p "$DIR_KITS"
 }
 
@@ -2363,7 +2395,7 @@ limpiar_kits_caducados() {
 
 kit_estado() {
   # kit_estado <estado> <fichero> <tamaño> <alcance> [detalle]
-  [[ -n "$DIR_PANEL" ]] || return 0
+  [[ -n "$DIR_PANEL" ]] && dir_panel_seguro || return 0
   jq -n --argjson f "$FORMATO" --arg e "$1" --arg fic "$2" --arg t "${3:-0}" --arg ej "$EJECUCION" --arg a "$4" \
     --arg c "$(ahora_iso)" --arg cad "$(date -u -d '+24 hours' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || true)" --arg d "${5:-}" \
     '{formato: $f, estado: $e, fichero: (if $fic == "" then null else $fic end), tamano: ($t | tonumber), ejecucion: $ej, alcance: $a,
@@ -2545,9 +2577,15 @@ cmd_kit() {
   paso "Comprimiendo el kit"
   local zip="$DIR_KITS/$nombre.zip"
   find "$DIR_KITS" -maxdepth 1 -name 'kit-*.zip' -delete 2>/dev/null || true
-  comprimir_zip "$k" "$zip.parcial" || { kit_estado fallido "" 0 "$nombre_alcance" "No se ha podido comprimir el kit."; die "No se ha podido comprimir el kit."; }
-  mv -f "$zip.parcial" "$zip"
-  chmod 600 "$zip"
+  # Se comprime en la carpeta de trabajo (solo de root) y se mueve al final: en
+  # la del panel, un enlace puesto en lugar del temporal haría escribir fuera.
+  comprimir_zip "$k" "$TRABAJO/$nombre.zip" || { kit_estado fallido "" 0 "$nombre_alcance" "No se ha podido comprimir el kit."; die "No se ha podido comprimir el kit."; }
+  chmod 600 "$TRABAJO/$nombre.zip"
+  if [[ "$DIR_KITS" == "$DIR_PANEL/kits" ]] && ! dir_panel_seguro kits; then
+    kit_estado fallido "" 0 "$nombre_alcance" "La carpeta de kits del panel no es una carpeta normal."
+    die "La carpeta de kits del panel no es una carpeta normal: no se deja el kit."
+  fi
+  mv -fT "$TRABAJO/$nombre.zip" "$zip"
   local tam; tam="$(stat -c %s "$zip")"
   kit_estado listo "$nombre.zip" "$tam" "$nombre_alcance"
   ok "Kit listo: $zip ($(bytes_legibles "$tam"))."
@@ -2625,6 +2663,7 @@ mantenimiento_limpieza() {
 mantenimiento_programado() {
   mantenimiento_retencion && mantenimiento_limpieza || return 1
   local ultima
+  ( subir_facturas_anuales ) || warn "El paquete anual de facturas no se ha podido subir; se reintentará en la próxima copia."
   ultima="$(cat "$ESTADO_DIR/ultima-prueba-restauracion" 2>/dev/null || echo 0)"
   if (( $(date -u +%s) - ultima > 27 * 86400 )); then
     info "Restauración de prueba mensual…"
@@ -2632,6 +2671,89 @@ mantenimiento_programado() {
     # copia que acaba de terminar bien (ya avisa la propia prueba).
     ( prueba_restauracion ) || warn "La restauración de prueba ha fallado: revisa «sudo skyway copias comprobar»."
   fi
+}
+
+# ---------- paquete anual de facturas (bloqueo COMPLIANCE) ----------
+#
+# El panel deja en copias/facturas/ el paquete de cada año cerrado
+# (facturas-AAAA.zip y, el último, su descriptor facturas-AAAA.json). Aquí se
+# sube al bucket fuera del repositorio de restic, con bloqueo COMPLIANCE hasta
+# el 31 de enero del séptimo año: seis años desde el cierre (art. 30 del Código
+# de Comercio) y un mes de margen. Con COMPLIANCE nadie puede borrarlo antes,
+# ni con la clave maestra. Los ficheros del panel no se tocan: si se borraran,
+# el panel generaría otro paquete del mismo año.
+REGISTRO_FACTURAS=''
+clave_facturas() { local p="${CFG_S3_PREFIJO%/}"; printf 'facturas-anuales/%sfacturas-%s.zip' "${p:+$p/}" "$1"; }
+
+subir_facturas_anuales() {
+  [[ -n "$DIR_PANEL" ]] && dir_panel_seguro facturas || return 0
+  REGISTRO_FACTURAS="$ESTADO_DIR/facturas-anuales.json"
+  local registro desc anio fichero sha zip copia md5 hasta clave err codigo bloqueo=''
+  local -a subidos=() pendientes=() fallidos=()
+  registro="$(cat "$REGISTRO_FACTURAS" 2>/dev/null || true)"
+  jq -e 'type == "object"' >/dev/null 2>&1 <<< "$registro" || registro='{}'
+  for desc in "$DIR_PANEL"/facturas/facturas-*.json; do
+    [[ -f "$desc" && ! -L "$desc" && $(stat -c %s "$desc") -lt 4096 ]] || continue
+    anio="$(jq -r 'select(.formato == 1 and (.anio | type == "number") and .anio >= 2000 and .anio <= 2999
+      and .fichero == "facturas-\(.anio).zip" and (.sha256 | test("^[0-9a-f]{64}$"))) | .anio' "$desc" 2>/dev/null)" || continue
+    [[ "$anio" =~ ^[0-9]{4}$ && "$(basename "$desc")" == "facturas-$anio.json" ]] || continue
+    if jq -e --arg a "$anio" 'has($a)' >/dev/null <<< "$registro"; then subidos+=("$anio"); continue; fi
+    if es_drive; then pendientes+=("$anio"); bloqueo='Google Drive no tiene bloqueo COMPLIANCE: el paquete se sube cuando el destino sea Backblaze B2 u otro S3 con bloqueo.'; continue; fi
+    if [[ -z "$bloqueo" ]]; then
+      if ! aws_ s3api get-object-lock-configuration --bucket "$CFG_S3_BUCKET" 2>/dev/null | jq -e '.ObjectLockConfiguration.ObjectLockEnabled == "Enabled"' >/dev/null 2>&1; then
+        bloqueo='El bucket no tiene el bloqueo de objetos activado: el paquete no se sube.'
+      fi
+    fi
+    if [[ -n "$bloqueo" ]]; then pendientes+=("$anio"); continue; fi
+    sha="$(jq -r '.sha256' "$desc")"
+    zip="$DIR_PANEL/facturas/facturas-$anio.zip"
+    # Se sube una copia hecha por root, comprobada contra el descriptor.
+    copia="$(mktemp -d "$ESTADO_DIR/trabajo/facturas.XXXXXX")"
+    if [[ ! -f "$zip" || -L "$zip" ]] || ! cp -- "$zip" "$copia/paquete.zip" || [[ "$(sha256sum "$copia/paquete.zip" | cut -c1-64)" != "$sha" ]]; then
+      rm -rf "$copia"; fallidos+=("$anio"); warn "El paquete de facturas de $anio no coincide con su descriptor: no se sube."; continue
+    fi
+    clave="$(clave_facturas "$anio")"
+    hasta="$((anio + 7))-01-31T00:00:00Z"
+    md5="$(openssl md5 -binary "$copia/paquete.zip" | base64)"
+    err="$(mktemp)"; codigo=0
+    if aws_ s3api head-object --bucket "$CFG_S3_BUCKET" --key "$clave" >/dev/null 2>&1; then
+      info "El paquete de facturas de $anio ya está en el bucket."
+    else
+      AWS_MONTAJE="$copia" aws_ s3api put-object --bucket "$CFG_S3_BUCKET" --key "$clave" --body /datos/paquete.zip \
+        --content-md5 "$md5" --object-lock-mode COMPLIANCE --object-lock-retain-until-date "$hasta" \
+        --metadata "sha256=$sha" >/dev/null 2>"$err" || codigo=$?
+    fi
+    rm -rf "$copia"
+    if (( codigo != 0 )); then
+      fallidos+=("$anio"); warn "No se ha podido subir el paquete de facturas de $anio: $(tail -n 1 "$err")"; rm -f "$err"; continue
+    fi
+    rm -f "$err"
+    registro="$(jq --arg a "$anio" --arg s "$sha" --arg k "$clave" --arg h "$hasta" --arg f "$(ahora_iso)" \
+      '.[$a] = {sha256: $s, clave: $k, bloqueadoHasta: $h, subido: $f}' <<< "$registro")"
+    printf '%s\n' "$registro" | escribir_atomico "$REGISTRO_FACTURAS" 600
+    subidos+=("$anio")
+    ok "Paquete de facturas de $anio subido con bloqueo COMPLIANCE hasta $hasta."
+  done
+  (( ${#subidos[@]} + ${#pendientes[@]} + ${#fallidos[@]} > 0 )) || return 0
+  estado_set '.facturasAnuales = {subidos: ($s | map(tonumber) | sort), pendientes: ($p | map(tonumber) | sort), fallidos: ($x | map(tonumber) | sort), detalle: (if $d == "" then null else $d end), fecha: $ahora}' \
+    --argjson s "$(printf '%s\n' ${subidos[@]+"${subidos[@]}"} | jq -R . | jq -sc 'map(select(. != ""))')" \
+    --argjson p "$(printf '%s\n' ${pendientes[@]+"${pendientes[@]}"} | jq -R . | jq -sc 'map(select(. != ""))')" \
+    --argjson x "$(printf '%s\n' ${fallidos[@]+"${fallidos[@]}"} | jq -R . | jq -sc 'map(select(. != ""))')" \
+    --arg d "$bloqueo"
+  if (( ${#fallidos[@]} > 0 )); then
+    notificar error "No se ha podido subir el paquete anual de facturas (${fallidos[*]})."
+    return 1
+  fi
+}
+
+cmd_facturas_anuales() {
+  exigir_root; need jq; need openssl; docker_disponible
+  cargar_config
+  tomar_cerrojo
+  localizar_skyway
+  mkdir_estado
+  [[ -n "$DIR_PANEL" ]] || die "No se ha encontrado el volumen de datos de Skyway."
+  subir_facturas_anuales
 }
 
 comprobar_repositorio() {
@@ -3046,6 +3168,8 @@ cmd_desactivar() {
 
 cmd_estado() {
   exigir_root
+  local huella
+  if huella="$(huella_clave_panel)"; then printf '%s\n' "Huella de la clave del panel: $huella"; fi
   if ! configuradas; then
     printf '%s\n' "Copias externas: sin configurar. Empieza con «sudo skyway copias configurar»."
     return 0
@@ -3078,6 +3202,7 @@ cmd_atender() {
   tomar_cerrojo si
   localizar_skyway
   [[ -n "$DIR_PANEL" ]] || return 0
+  dir_panel_seguro peticiones || die "La carpeta de peticiones del panel no es una carpeta normal dentro del volumen: no se atiende."
   local f nombre peticion accion alcance proyecto ejecucion resultado detalle
   for f in "$DIR_PANEL"/peticiones/*; do
     [[ -e "$f" ]] || continue
@@ -3180,8 +3305,27 @@ CLAVE_PANEL="$CONFIG_DIR/panel.key"
 # una carpeta temporal que systemd no conoce.
 hay_systemd() { [[ -z "${COPIAS_SIN_SYSTEMD:-}" ]] && command -v systemctl >/dev/null 2>&1; }
 
+# Huella de la clave con la que el panel cifra las claves de almacenamiento:
+# SHA-256 de la clave pública (DER), en grupos de 4. El panel enseña la de la
+# clave que ha leído; si no coincide con esta, alguien la ha cambiado en el
+# volumen y no hay que enviar nada.
+huella_clave_panel() {
+  [[ -s "$CLAVE_PANEL" ]] || return 1
+  openssl pkey -in "$CLAVE_PANEL" -pubout -outform DER 2>/dev/null | sha256sum | cut -c1-64 \
+    | tr '[:lower:]' '[:upper:]' | sed 's/..../& /g; s/ $//'
+}
+
+cmd_huella() {
+  exigir_root
+  local h
+  h="$(huella_clave_panel)" || die "Todavía no hay clave para el panel. Ejecuta «sudo skyway copias preparar»."
+  printf '%s\n' "Huella de la clave del panel: $h"
+  info "Compárala con la que enseña el panel en Ajustes → Copias externas antes de enviar claves."
+}
+
 publicar_clave_panel() {
   [[ -n "$DIR_PANEL" && -s "$CLAVE_PANEL" ]] || return 0
+  dir_panel_seguro || die "La carpeta de copias del panel no es una carpeta normal: no se publica la clave."
   openssl pkey -in "$CLAVE_PANEL" -pubout 2>/dev/null | escribir_atomico "$DIR_PANEL/clave-publica.pem" 644
 }
 
@@ -3216,7 +3360,7 @@ cmd_preparar() {
     systemctl enable --now "$UNIDAD_PETICIONES.path" >/dev/null 2>&1 || warn "No se ha podido activar la recepción de peticiones del panel."
   fi
   if configuradas; then leer_config; mkdir_estado; estado_base; fi
-  [[ "$AUTO" == 1 ]] || ok "El panel ya puede enviar la configuración de las copias (Ajustes → Copias externas)."
+  [[ "$AUTO" == 1 ]] || { ok "El panel ya puede enviar la configuración de las copias (Ajustes → Copias externas)."; cmd_huella; }
 }
 
 # Descifra un bloque de la petición (base64 de RSA-OAEP/SHA-256) a stdout.
@@ -3535,6 +3679,8 @@ ayuda() {
 ${C_BOLD}skyway copias${C_RESET} — copias externas cifradas (S3) de Skyway, sus proyectos y Mailway
 
   ${C_ACC}preparar${C_RESET}                      Deja que el panel envíe el destino y las claves (Ajustes → Copias externas)
+  ${C_ACC}huella${C_RESET}                        Huella de la clave del panel, para compararla con la que enseña el panel
+  ${C_ACC}facturas-anuales${C_RESET}              Sube los paquetes anuales de facturas con bloqueo COMPLIANCE de 6 años
   ${C_ACC}configurar${C_RESET}                    En la terminal: destino S3 (Backblaze B2…), contraseña y prueba del bucket
   ${C_ACC}activar${C_RESET} [--hora HH:MM]        Copia diaria (por defecto 03:30) y peticiones del panel
   ${C_ACC}desactivar${C_RESET} | ${C_ACC}estado${C_RESET}
@@ -3595,6 +3741,8 @@ main() {
     recuperar-bucket) cmd_recuperar_bucket "$@";;
     atender) cmd_atender;;
     preparar) cmd_preparar;;
+    huella) cmd_huella;;
+    facturas-anuales) cmd_facturas_anuales;;
     configurar-panel) cmd_configurar_panel;;
     ajustes-panel) cmd_ajustes_panel;;
     -h|--help|help|ayuda) ayuda;;

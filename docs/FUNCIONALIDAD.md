@@ -119,6 +119,17 @@ server/src/
   copiasexternas.ts     copias externas en S3 vistas desde el panel (docs/COPIAS.md): lee el estado que deja el
                         host en `DATA_DIR/copias`, deja peticiones (copia, comprobación, kit), descarga del kit y
                         alertas de atraso o fallo (`comprobarCopiasExternas`, desde el scheduler)
+  paquetefacturas.ts    paquete anual de facturas para su conservación (6 años): una vez al día, desde el
+                        scheduler, deja en `DATA_DIR/copias/facturas/` el del año anterior si no existe y hubo
+                        facturas expedidas: `facturas-AAAA.zip` (LEEME, libro registro en CSV y el PDF de cada
+                        factura expedida, también las anuladas) y, el último, su descriptor `facturas-AAAA.json`
+                        (`formato`, `anio`, `fichero`, `sha256`, `tamano`, `facturas`, `creado`). El año es el de
+                        `issued_at` en la hora local del proceso, el mismo que numera la serie. Inmutable: con
+                        el descriptor ya escrito no se vuelve a generar. Audita `invoice_archive_created`; un
+                        fallo abre la alerta `invoice_archive_failed` y se reintenta al día siguiente. El host lo
+                        sube a las copias externas con bloqueo (docs/COPIAS.md)
+  libroregistro.ts      libro registro de facturas emitidas en CSV (`facturasDelLibro`, `libroRegistroCsv`),
+                        común a `GET /accounting/export.csv` y al paquete anual de facturas
   disk.ts               uso de disco por servicio y del host
   purge.ts              borrado completo de proyectos y servicios (siempre con sus datos) y «Datos sin
                         proyecto»: regla de volúmenes huérfanos, listado y limpieza (§3.1)
@@ -143,7 +154,8 @@ server/src/
   monitor.ts            bucle 30 s: caídas, bucles de reinicio, CPU/RAM, uptime, disco, histórico
   scheduler.ts          bucle 10 min: backups programados de BBDD + snapshot diario del panel + renovación de
                         las contraseñas de aplicación invalidadas por Mailway (`mailwayrenovacion.ts`) + aviso
-                        de copias externas atrasadas o fallidas (`copiasexternas.ts`)
+                        de copias externas atrasadas o fallidas (`copiasexternas.ts`) + paquete anual de
+                        facturas (`paquetefacturas.ts`)
   autodeploy.ts         bucle ~1 min: sondea la cabeza de la rama (API con ETag, o git ls-remote) y despliega si cambió;
                         línea base y última comprobación persistidas (`autodeploy_state`)
   tls.ts                TLS efectivo: ajuste del panel + correo de Let's Encrypt REAL de Traefik (docker inspect);
@@ -4307,7 +4319,7 @@ distroless), el explorador lo indica y no está disponible.
 | POST | `/system/backups` | admin | crea un snapshot ahora (VACUUM INTO) |
 | GET | `/system/backups/:file/download` | admin + session | descarga un snapshot (.db restaurable). Exige sesión de navegador: lleva en claro los secretos que la API nunca devuelve (token de Cloudflare, de Mailway, de GitHub…) |
 | DELETE | `/system/backups/:file` | admin | borra un snapshot |
-| GET | `/system/copias-externas` | admin | copias externas (docs/COPIAS.md): `{instalada, estado, estadoIlegible, ejecuciones, kit, kitDisponible, kitPreparando, kitInterrumpido, peticiones, peticionesPendientes, enCurso, enCursoInterrumpido, ocupada}`. Lee lo que deja el host en `DATA_DIR/copias` (estado.json, ejecuciones.json, kit.json) con tolerancia: un fichero roto o ausente no rompe la respuesta; una operación en curso con más de 12 h cuenta como interrumpida. Cada proyecto de una copia lleva `enPanel` |
+| GET | `/system/copias-externas` | admin | copias externas (docs/COPIAS.md): `{instalada, estado, estadoIlegible, ejecuciones, kit, kitDisponible, kitPreparando, kitInterrumpido, peticiones, peticionesPendientes, enCurso, enCursoInterrumpido, ocupada, receptor, huellaClave}` (`huellaClave`: SHA-256 de la clave pública del host, la misma que da `sudo skyway copias huella`). Lee lo que deja el host en `DATA_DIR/copias` (estado.json, ejecuciones.json, kit.json) con tolerancia: un fichero roto o ausente no rompe la respuesta; una operación en curso con más de 12 h cuenta como interrumpida. Cada proyecto de una copia lleva `enPanel` |
 | POST | `/system/copias-externas/peticiones` | admin | `{accion: 'copia'\|'comprobar'}` o `{accion: 'kit', alcance: 'todo'\|'skyway'\|'correo'\|'proyecto', proyecto?, ejecucion?}` → 202 `{ok, peticion}`: escribe la petición (temporal en `copias/` y renombrado a `copias/peticiones/`), que atiende la unidad `skyway-copias-peticiones` del host; el panel nunca ejecuta nada en el host. 400 `peticion_no_valida`; 404 `proyecto_no_encontrado`; 409 `copias_no_instaladas`, `copias_desactivadas` (sin la copia diaria activa no hay quien atienda) o `copias_ocupadas` (una petición pendiente o una operación en curso); 500 `peticion_no_registrada`. Audita `copias_externas_peticion` |
 | GET | `/system/copias-externas/kit` | admin + session | descarga el kit (ZIP con los datos cifrados de la copia: exige sesión de navegador, como `/system/backups/:file/download`). Solo el nombre de `kit.json` con su patrón, sin enlaces simbólicos. 404 `kit_no_disponible`. Audita `copias_externas_kit_descargado` |
 | POST | `/system/copias-externas/configuracion` | admin + session | destino de las copias desde el panel (docs/COPIAS.md §1.0): `{proveedor: 'drive'\|'backblaze'\|'otro', endpoint?, region?, bucket?, prefijo?, hora?, retencion?, claveId?, claveSecreta?, driveToken?, driveClienteId?, driveClienteSecreto?, contrasena?, avisoUrl?}` → 202. Cada secreto se cifra al momento con `copias/clave-publica.pem` (RSA-OAEP SHA-256, en bloques) y solo viaja cifrado en la petición; nunca se guarda en claro ni se devuelve. La contraseña es obligatoria si el host no tiene una y se rechaza si ya la tiene (400 `contrasena_obligatoria`, `contrasena_guardada`). 400 `peticion_no_valida`; 409 `copias_no_preparadas` (sin clave pública del host: `sudo skyway copias preparar`) o `copias_ocupadas`. Audita `copias_externas_configuracion` (proveedor, bucket y carpeta) |
@@ -4854,6 +4866,8 @@ sudo skyway auto-update on --sistema
 
 # Copias externas en S3 (en el servidor, con sudo; guía completa en docs/COPIAS.md):
 sudo skyway copias preparar        # una vez (lo hace también skyway update); el destino y las claves, en Ajustes → Copias externas
+sudo skyway copias huella          # huella de la clave del panel, para compararla con la de Ajustes → Copias externas
+sudo skyway copias facturas-anuales  # sube los paquetes anuales de facturas con bloqueo COMPLIANCE (lo hace cada copia)
 sudo skyway copias lista
 sudo skyway copias restaurar proyecto <slug> [--ejecucion AAAAMMDD-HHMMSS | --fecha AAAA-MM-DD]
 sudo bash scripts/copias/restaurar.sh            # en un servidor nuevo, sin nada instalado

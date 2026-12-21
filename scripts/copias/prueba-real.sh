@@ -634,6 +634,46 @@ comprobar "Panel: el estado dice qué hay sin secretos" \
   jq -e '.destino.proveedor == "otro" and .destino.bucket == "copias-panel" and .contrasenaGuardada == true and .retencion.diarias == 3' "$DATOS/copias/estado.json"
 con_panel bash "$COPIAS" copia --alcance skyway > "$TMP/copia-panel.log" 2>&1 || { cat "$TMP/copia-panel.log"; mal "La copia tras configurar desde el panel ha fallado"; }
 comprobar "Panel: la primera copia sale bien" jq -e '.ultima.resultado == "correcta"' "$DATOS/copias/estado.json"
+huella_esperada="$(openssl pkey -pubin -in "$DATOS/copias/clave-publica.pem" -outform DER | sha256sum | cut -c1-64 | tr '[:lower:]' '[:upper:]' | sed 's/..../& /g; s/ $//')"
+comprobar "Huella: el host da la de la clave que lee el panel" bash -c "con_huella=\"\$(COPIAS_CONFIG_DIR='$PAN/etc' COPIAS_ESTADO_DIR='$PAN/var' bash '$COPIAS' huella 2>/dev/null)\"; [[ \"\$con_huella\" == *'$huella_esperada'* ]]"
+
+# Paquete anual de facturas: el panel lo deja en copias/facturas y el host lo
+# sube con bloqueo COMPLIANCE fuera del repositorio de restic.
+aws_panel() { docker run --rm --network host -e AWS_ACCESS_KEY_ID=clave-prueba -e AWS_SECRET_ACCESS_KEY=secreto-prueba-123 \
+  -e AWS_DEFAULT_REGION=us-east-1 "$IMG_AWS" --endpoint-url "http://127.0.0.1:$PUERTO_S3" "$@"; }
+mkdir -p "$DATOS/copias/facturas"
+head -c 20000 /dev/urandom > "$DATOS/copias/facturas/facturas-2025.zip"
+jq -n --arg s "$(sha256sum "$DATOS/copias/facturas/facturas-2025.zip" | cut -c1-64)" \
+  '{formato: 1, anio: 2025, fichero: "facturas-2025.zip", sha256: $s, tamano: 20000, facturas: 2, creado: "2026-01-01T00:00:00Z"}' \
+  > "$DATOS/copias/facturas/facturas-2025.json"
+# Uno que no coincide con su descriptor no se sube.
+printf 'manipulado' > "$DATOS/copias/facturas/facturas-2024.zip"
+jq -n '{formato: 1, anio: 2024, fichero: "facturas-2024.zip", sha256: ("0" * 64), tamano: 10, facturas: 1, creado: "2025-01-01T00:00:00Z"}' \
+  > "$DATOS/copias/facturas/facturas-2024.json"
+# estado.json cambiado por un enlace: el host no escribe a través de él.
+printf 'no tocar' > "$TMP/victima"
+rm -f "$DATOS/copias/estado.json" && ln -s "$TMP/victima" "$DATOS/copias/estado.json"
+con_panel bash "$COPIAS" facturas-anuales > "$TMP/facturas.log" 2>&1 && mal "facturas-anuales debía fallar por el paquete manipulado"
+comprobar "Facturas: el paquete se sube con COMPLIANCE hasta el 31-1 del séptimo año" \
+  bash -c "aws_out=\"\$(docker run --rm --network host -e AWS_ACCESS_KEY_ID=clave-prueba -e AWS_SECRET_ACCESS_KEY=secreto-prueba-123 -e AWS_DEFAULT_REGION=us-east-1 '$IMG_AWS' --endpoint-url 'http://127.0.0.1:$PUERTO_S3' s3api head-object --bucket copias-panel --key facturas-anuales/servidor-panel/facturas-2025.zip)\" && jq -e '.ObjectLockMode == \"COMPLIANCE\" and (.ObjectLockRetainUntilDate | startswith(\"2032-01-31\"))' <<< \"\$aws_out\"" \
+  || cat "$TMP/facturas.log" >&2
+comprobar "Facturas: el manipulado no se sube" bash -c "! docker run --rm --network host -e AWS_ACCESS_KEY_ID=clave-prueba -e AWS_SECRET_ACCESS_KEY=secreto-prueba-123 -e AWS_DEFAULT_REGION=us-east-1 '$IMG_AWS' --endpoint-url 'http://127.0.0.1:$PUERTO_S3' s3api head-object --bucket copias-panel --key facturas-anuales/servidor-panel/facturas-2024.zip >/dev/null 2>&1"
+version="$(aws_panel s3api list-object-versions --bucket copias-panel --prefix facturas-anuales/servidor-panel/facturas-2025.zip | jq -r '.Versions[0].VersionId')"
+comprobar "Facturas: nadie puede borrarlo, ni saltándose el modo GOVERNANCE" \
+  bash -c "! docker run --rm --network host -e AWS_ACCESS_KEY_ID=clave-prueba -e AWS_SECRET_ACCESS_KEY=secreto-prueba-123 -e AWS_DEFAULT_REGION=us-east-1 '$IMG_AWS' --endpoint-url 'http://127.0.0.1:$PUERTO_S3' s3api delete-object --bucket copias-panel --key facturas-anuales/servidor-panel/facturas-2025.zip --version-id '$version' --bypass-governance-retention >/dev/null 2>&1"
+comprobar "Enlaces: el host no escribe a través de un enlace en la carpeta del panel" test "$(cat "$TMP/victima")" = 'no tocar'
+comprobar "Enlaces: estado.json vuelve a ser un fichero normal" test -f "$DATOS/copias/estado.json" -a ! -L "$DATOS/copias/estado.json"
+comprobar "Facturas: el estado dice lo subido y lo fallido" jq -e '.facturasAnuales.subidos == [2025] and .facturasAnuales.fallidos == [2024]' "$DATOS/copias/estado.json"
+rm -f "$DATOS/copias/facturas/facturas-2024."*
+con_panel bash "$COPIAS" facturas-anuales > "$TMP/facturas2.log" 2>&1 || { cat "$TMP/facturas2.log"; mal "facturas-anuales (segunda vez) ha fallado"; }
+comprobar "Facturas: un año ya subido no se vuelve a subir" bash -c "! grep -q 'subido con bloqueo' '$TMP/facturas2.log'"
+# peticiones/ cambiada por un enlace a otra carpeta: no se atiende nada.
+mv "$DATOS/copias/peticiones" "$TMP/peticiones-reales"
+mkdir -p "$TMP/otra-carpeta" && ln -s "$TMP/otra-carpeta" "$DATOS/copias/peticiones"
+printf '{}' > "$TMP/otra-carpeta/1700000000000-abcd.json"
+con_panel bash "$COPIAS" atender > "$TMP/atender-enlace.log" 2>&1 || true
+comprobar "Enlaces: con peticiones/ como enlace no se toca la carpeta a la que apunta" test -f "$TMP/otra-carpeta/1700000000000-abcd.json"
+rm -f "$DATOS/copias/peticiones" && mv "$TMP/peticiones-reales" "$DATOS/copias/peticiones"
 # Una petición con un secreto que no es para esta clave no se aplica.
 jq -n --arg x "$(printf 'otra-clave' | base64 -w0)" \
   '{accion: "ajustes", cifrado: {avisoUrl: [$x]}}' | peticion_panel

@@ -192,6 +192,16 @@ const estadoSchema = z.object({
       detalle: campo(texto(2000)),
     }),
   ),
+  // Paquetes anuales de facturas subidos con bloqueo COMPLIANCE (o pendientes, con el motivo).
+  facturasAnuales: campo(
+    z.object({
+      subidos: listaValida(z.number().int(), 100),
+      pendientes: listaValida(z.number().int(), 100),
+      fallidos: listaValida(z.number().int(), 100),
+      detalle: campo(texto(400)),
+      fecha: campo(fecha),
+    }),
+  ),
   ultimaPeticion: campo(
     z.object({
       id: campo(texto(40)),
@@ -457,6 +467,12 @@ export interface SituacionCopias {
    * el panel puede enviarle la configuración y las claves cifradas.
    */
   receptor: boolean;
+  /**
+   * Huella (SHA-256 de la clave pública en DER, en grupos de 4) de la clave con
+   * la que se cifrarán las claves. Se compara con la que da el host
+   * (`skyway copias huella`): si no coinciden, alguien la ha cambiado.
+   */
+  huellaClave: string | null;
 }
 
 export function situacionCopias(ahora = Date.now()): SituacionCopias {
@@ -467,6 +483,7 @@ export function situacionCopias(ahora = Date.now()): SituacionCopias {
   const enCurso = operacionEnCurso(lectura, ahora);
   const kitPreparando = kitEnPreparacion(lecturaKit, ahora);
   const pendientes = contarPeticionesPendientes();
+  const clave = leerClavePublicaCopias();
   return {
     instalada: copiasInstaladas(estado),
     estadoIlegible: lectura.ilegible,
@@ -481,7 +498,8 @@ export function situacionCopias(ahora = Date.now()): SituacionCopias {
     enCurso,
     enCursoInterrumpido: !!estado?.enCurso && !enCurso,
     ocupada: pendientes > 0 || enCurso || kitPreparando,
-    receptor: leerClavePublicaCopias() !== null,
+    receptor: clave !== null,
+    huellaClave: clave ? huellaClavePublica(clave) : null,
   };
 }
 
@@ -526,6 +544,12 @@ export function leerClavePublicaCopias(): crypto.KeyObject | null {
   } finally {
     fs.closeSync(fd);
   }
+}
+
+/** La misma huella que imprime el host: SHA-256 del DER, en mayúsculas y en grupos de 4. */
+export function huellaClavePublica(clave: crypto.KeyObject): string {
+  const hex = crypto.createHash('sha256').update(clave.export({ type: 'spki', format: 'der' })).digest('hex').toUpperCase();
+  return hex.match(/.{4}/g)!.join(' ');
 }
 
 /**

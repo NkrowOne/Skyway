@@ -43,6 +43,7 @@ interface EstadoCopias {
   enCurso: { accion: string | null; inicio: string | null; paso: string | null } | null;
   ultimaComprobacion: { fecha: string | null; resultado: string | null; detalle: string | null } | null;
   ultimaPruebaRestauracion: { fecha: string | null; ejecucion: string | null; resultado: string | null; detalle: string | null } | null;
+  facturasAnuales?: { subidos: number[]; pendientes: number[]; fallidos: number[]; detalle: string | null; fecha: string | null } | null;
   ultimaPeticion: { id: string | null; accion: string | null; resultado: string | null; detalle: string | null; fecha: string | null } | null;
   actualizado: string | null;
 }
@@ -105,6 +106,8 @@ interface SituacionCopias {
   ocupada: boolean;
   /** El servidor ha publicado su clave pública y puede recibir la configuración cifrada. */
   receptor: boolean;
+  /** Huella de la clave pública del servidor, para compararla con «sudo skyway copias huella». */
+  huellaClave: string | null;
 }
 
 type Proveedor = 'drive' | 'backblaze' | 'otro';
@@ -327,12 +330,12 @@ const OPCIONES_DESTINO: { clave: Proveedor; titulo: string; descripcion: string 
   {
     clave: 'drive',
     titulo: 'Google Drive',
-    descripcion: 'Para empezar: económico y con el espacio de tu cuenta, aunque sin bloqueo contra borrados.',
+    descripcion: 'Para empezar: económico y con el espacio de tu cuenta. Sin bloqueo contra borrados: protégelo con el archivo de Drive (docs/COPIAS.md §1.6).',
   },
   {
     clave: 'backblaze',
     titulo: 'Backblaze B2',
-    descripcion: 'Recomendada a futuro: almacenamiento S3 con bloqueo contra borrados durante 30 días.',
+    descripcion: 'Recomendada a futuro: almacenamiento S3 con bloqueo contra borrados durante 30 días. Pasado ese plazo, el servidor puede borrar las copias.',
   },
   {
     clave: 'otro',
@@ -366,6 +369,7 @@ function FormDestino({ datos, onCerrar }: { datos: SituacionCopias; onCerrar?: (
   const [driveToken, setDriveToken] = useState('');
   const [clienteId, setClienteId] = useState('');
   const [clienteSecreto, setClienteSecreto] = useState('');
+  const [huellaComprobada, setHuellaComprobada] = useState(false);
   const [contrasena] = useState(() => (guardada ? '' : generarContrasena()));
   const [contrasenaAnotada, setContrasenaAnotada] = useState(false);
 
@@ -403,7 +407,9 @@ function FormDestino({ datos, onCerrar }: { datos: SituacionCopias; onCerrar?: (
       ? 'Completa los campos obligatorios del destino.'
       : !guardada && !contrasenaAnotada
         ? 'Confirma que has guardado la contraseña de las copias fuera del servidor.'
-        : null;
+        : !huellaComprobada
+          ? 'Confirma que la huella coincide con la del servidor.'
+          : null;
 
   const enviarFormulario = (e: React.FormEvent) => {
     e.preventDefault();
@@ -609,6 +615,25 @@ function FormDestino({ datos, onCerrar }: { datos: SituacionCopias; onCerrar?: (
       {datos.instalada && (
         <p className="text-xs leading-5 text-subtle">Las copias anteriores permanecen en el destino actual.</p>
       )}
+
+      <div className="rounded-md border border-line p-3 text-xs leading-5 text-sub">
+        <p>
+          Las claves viajan cifradas con la clave pública del servidor. Antes de enviarlas, comprueba que esta huella es la misma
+          que muestra <code className="font-mono">sudo skyway copias huella</code> en el servidor. Si no coincide, no las envíes.
+        </p>
+        <code className="mt-2 block break-all rounded-md border border-line bg-term px-2.5 py-1 font-mono text-xs leading-5 text-txt">
+          {datos.huellaClave ?? 'Sin clave del servidor'}
+        </code>
+        <label className="mt-2.5 flex cursor-pointer items-start gap-2 text-sub">
+          <input
+            type="checkbox"
+            className="mt-0.5 h-4 w-4 shrink-0 accent-acc"
+            checked={huellaComprobada}
+            onChange={(e) => setHuellaComprobada(e.target.checked)}
+          />
+          He comprobado que la huella coincide con la del servidor
+        </label>
+      </div>
 
       <div className="flex flex-wrap items-center gap-2">
         <Button type="submit" size="sm" loading={enviar.isPending} disabled={bloqueo !== null} title={bloqueo ?? undefined}>
@@ -1266,6 +1291,7 @@ export default function CopiasExternas() {
   const detalleUltima = ultima && ultima.resultado !== 'correcta' && ultima.resultado !== 'con-avisos' ? ultima.detalle : null;
   const comprobacion = estado.ultimaComprobacion;
   const prueba = estado.ultimaPruebaRestauracion;
+  const facturas = estado.facturasAnuales;
 
   return (
     <div className="flex flex-col gap-3.5">
@@ -1347,6 +1373,23 @@ export default function CopiasExternas() {
           {prueba.resultado && <ChipResultado resultado={prueba.resultado} />}
           {prueba.resultado && prueba.resultado !== 'correcta' && prueba.detalle && (
             <span className="basis-full break-words text-sub">{prueba.detalle}</span>
+          )}
+        </div>
+      )}
+
+      {facturas && (facturas.subidos.length > 0 || facturas.pendientes.length > 0 || facturas.fallidos.length > 0) && (
+        <div className="flex flex-col gap-1 text-xs text-subtle">
+          {facturas.subidos.length > 0 && (
+            <span>Facturas con bloqueo de 6 años (COMPLIANCE): {facturas.subidos.join(', ')}</span>
+          )}
+          {facturas.pendientes.length > 0 && (
+            <span className="text-sub">
+              Facturas pendientes de subir: {facturas.pendientes.join(', ')}
+              {facturas.detalle ? `. ${facturas.detalle}` : ''}
+            </span>
+          )}
+          {facturas.fallidos.length > 0 && (
+            <span className="text-sub">No se ha podido subir el paquete de facturas de {facturas.fallidos.join(', ')}.</span>
           )}
         </div>
       )}

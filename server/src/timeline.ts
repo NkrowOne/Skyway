@@ -459,6 +459,7 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
  */
 export const TITULOS_ADMIN: Record<string, string> = {
   accounting_exported: 'Contabilidad exportada',
+  invoice_archive_created: 'Paquete anual de facturas creado',
   ai_gateway_config_updated: 'Configuración de la IA modificada',
   ai_model_price_deleted: 'Precio de un modelo de IA eliminado',
   ai_model_price_set: 'Precio de un modelo de IA fijado',

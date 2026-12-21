@@ -9,6 +9,7 @@ import { dockerAvailable } from './docker/client';
 import { renovarContrasenasInvalidadas } from './mailwayrenovacion';
 // Presupuestos y solicitudes: caducidad y recordatorio de los presupuestos enviados.
 import { mailLogTick } from './correo';
+import { paqueteFacturasTick } from './paquetefacturas';
 import { cuentaTick } from './cuentanubimio';
 import { quotesTick } from './quotes';
 import { altasTick } from './altaweb';
@@ -98,6 +99,10 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   } catch {
     /* aislado: un fallo con los presupuestos no debe tumbar el resto del tick */
   }
+  // Paquete anual de facturas (una comprobación al día): el del año anterior,
+  // para que el host lo suba a las copias externas con bloqueo de 6 años. Sin
+  // esperarlo (pinta un PDF por factura) y nunca lanza ni se solapa.
+  void paqueteFacturasTick(nowDate);
   // Alta automática de la web: dominio, DNS, publicación, buzón, recordatorios y
   // respuestas por correo. Sin esperarla (habla con registradores y Mailway) y
   // nunca lanza ni se solapa.

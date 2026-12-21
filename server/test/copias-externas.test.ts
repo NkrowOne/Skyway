@@ -788,6 +788,11 @@ describe('configuración del destino y ajustes', () => {
     // La situación la cuenta como pendiente, con su destino y sin nada más.
     const d = (await call('GET', RUTA, admin())).json;
     expect(d).toMatchObject({ ocupada: true, receptor: true });
+    // La huella es la que imprime el host (SHA-256 del DER de la clave pública).
+    const der = crypto.createPublicKey(publicaPem).export({ type: 'spki', format: 'der' });
+    const hex = crypto.createHash('sha256').update(der).digest('hex').toUpperCase();
+    expect(d.huellaClave).toBe(hex.match(/.{4}/g)!.join(' '));
+    expect(d.huellaClave).toMatch(/^([0-9A-F]{4} ){15}[0-9A-F]{4}$/);
     expect(d.peticiones[0]).toMatchObject({ id, accion: 'configurar', proveedor: 'backblaze' });
     sinSecretos(JSON.stringify(d), [CLAVE_ID, CLAVE_SECRETA, CONTRASENA, AVISO]);
 

@@ -50,7 +50,12 @@ administrador en el navegador (un token `sky_` no puede).
    (la pantalla lo pide). Sin ella las copias no se pueden leer y nadie puede
    recuperarla. Ya guardada, no cambia nunca: cambiarla dejaría ilegibles las
    copias que ya hay.
-4. «Guardar». El servidor hace lo mismo que `configurar` (§1.3) sin preguntas,
+4. Comprueba la **huella de la clave del servidor**. La pantalla la enseña y
+   pide confirmar que es la misma que da `sudo skyway copias huella` en el
+   servidor (también la imprimen `preparar` y `estado`). Si no coincide,
+   alguien ha cambiado la clave pública en el volumen del panel: no envíes
+   nada.
+5. «Guardar». El servidor hace lo mismo que `configurar` (§1.3) sin preguntas,
    con las opciones seguras (crear el bucket con bloqueo de 30 días y borrar lo
    retirado a los 31), prueba de verdad a escribir y deja activada la copia
    diaria. La pantalla enseña el resultado.
@@ -228,9 +233,13 @@ se pregunta.
 
 Sirve una cuenta de Google con espacio libre (por ejemplo, Google One). Es la
 opción más barata si ya se paga ese espacio, pero **no tiene bloqueo de
-objetos**: quien entrara en el servidor podría borrar las copias (lo borrado
-pasa 30 días en la papelera de Drive). Para protegerlas de verdad, el destino
-es un S3 con bloqueo de objetos (§1.1).
+objetos**: el token que guarda el servidor puede borrar lo que ha subido, y
+por la API se puede borrar sin pasar por la papelera. Google no ofrece un
+permiso de solo escritura, así que la protección es el **archivo de Drive**
+(abajo): una copia que hace la cuenta de Google, fuera del alcance del
+servidor. Sin él, quien entrara en el servidor podría borrar todas las
+copias. Para el bloqueo de verdad, el destino es un S3 con bloqueo de objetos
+(§1.1).
 
 1. En tu ordenador, instala rclone (https://rclone.org/downloads/).
 2. Ejecuta `rclone authorize "drive" "eyJzY29wZSI6ImRyaXZlLmZpbGUifQ"` y
@@ -248,6 +257,29 @@ indiques). restic usa rclone (`rclone/rclone`, versión exacta en
 desde su papelera. Los datos de recuperación llevan `DESTINO=drive`,
 `DRIVE_CARPETA`, `RCLONE_CONF` (la configuración en base64, con el token) y la
 contraseña; `restaurar.sh` los acepta igual que los de un S3.
+
+**Archivo de Drive (obligatorio con Drive).** `scripts/copias/drive-archivo.gs`
+es un script de Google Apps Script que corre en la cuenta de Google, no en el
+servidor. Cada hora copia los ficheros nuevos de `skyway-copias` a
+`skyway-copias-archivo` y nunca borra nada. Esas copias las crea el script,
+no la aplicación del servidor: con el permiso `drive.file`, el token del
+servidor no las ve ni las puede borrar. Como los ficheros de restic no cambian
+nunca, el archivo es siempre un repositorio completo, con todas las copias que
+han existido (crece con el tiempo; con 5 TB no es un problema). Si en tres
+días no llega ninguna copia nueva, el script avisa por correo, y Google avisa
+si el script falla.
+
+1. Con la cuenta de Google de las copias, abre https://script.google.com →
+   «Nuevo proyecto» y pega el contenido de `drive-archivo.gs`.
+2. Si en el panel pusiste otra carpeta, cambia `ORIGEN`.
+3. Ejecuta `instalar` y acepta los permisos. Queda programado cada hora.
+
+Para restaurar desde el archivo (si las copias de `skyway-copias` se han
+borrado): autoriza rclone con permiso completo,
+`rclone authorize "drive"`, y usa esa autorización con
+`DRIVE_CARPETA=skyway-copias-archivo/<servidor>` en los datos de recuperación
+de `restaurar.sh` (§4). El permiso `drive.file` no basta, porque el archivo no
+lo ha creado rclone.
 
 ## 2. Qué se copia y cómo
 
@@ -495,7 +527,13 @@ Skyway y Mailway cambian; las copias se pensaron para eso:
   secretos (tokens, claves). Por eso la copia va cifrada y la descarga del kit
   desde el panel exige sesión de administrador en el navegador.
 - **Bloqueo de objetos:** con Object Lock, borrar o sobrescribir solo añade
-  marcas y versiones nuevas; lo anterior queda bloqueado 30 días. Si alguien
+  marcas y versiones nuevas; lo anterior queda bloqueado 30 días. **Solo 30
+  días:** pasado ese plazo, la clave del servidor (que necesita `deleteFiles`
+  para que restic retire las copias viejas) puede borrar las versiones
+  antiguas, y quien entrara en el servidor y esperara lo podría hacer. El
+  bloqueo da 30 días para darse cuenta y recuperar; lo que cubre más tiempo
+  es la copia que se guarda fuera (el kit, §5, guardado por quien custodia la
+  contraseña) y, para las facturas, el paquete anual en COMPLIANCE (§9.1). Si alguien
   con acceso al servidor borrara las copias, se deshace con una clave de
   **administración** que el servidor no guarda:
 
@@ -520,8 +558,35 @@ Skyway y Mailway cambian; las copias se pensaron para eso:
   `bypassGovernance`, y con él quien entrara en el servidor podría borrar
   copias bloqueadas. En modo COMPLIANCE nadie, ni la administración, puede
   borrar antes de que caduque el bloqueo.
+- **Google Drive:** no tiene bloqueo. Lo cubre el archivo de Drive (§1.6),
+  fuera del alcance del servidor.
+- **Lo que el host escribe como root en el volumen del panel** (`copias/`,
+  que el contenedor también puede escribir): `copias.sh` comprueba antes de
+  cada escritura que `copias/` y sus carpetas (`peticiones`, `kits`,
+  `facturas`) son carpetas reales dentro del volumen, sin enlaces simbólicos
+  (`dir_panel_seguro`), escribe con temporal propio y `mv -T` (que reemplaza
+  un enlace en vez de seguirlo), prepara el kit en su carpeta de trabajo y no
+  lee peticiones que sean enlaces. Si encuentra un enlace, no usa la carpeta.
 
-### 9.1 Lo que todavía no cubren
+### 9.1 Paquete anual de facturas (COMPLIANCE)
+
+Cada año cerrado, el panel deja en `copias/facturas/` el paquete del año
+anterior (`facturas-AAAA.zip`: libro registro en CSV y el PDF de cada factura
+expedida, con su descriptor `facturas-AAAA.json` y su SHA-256; ver
+`paquetefacturas.ts`). Tras cada copia programada, `copias.sh` lo comprueba
+contra el descriptor y lo sube fuera del repositorio de restic, a
+`facturas-anuales/<carpeta>/facturas-AAAA.zip`, con bloqueo **COMPLIANCE**
+hasta el 31 de enero del séptimo año (seis años desde el cierre, art. 30 del
+Código de Comercio, y un mes de margen). Con COMPLIANCE nadie puede borrarlo
+ni acortar el plazo, tampoco con la clave maestra. A mano:
+`sudo skyway copias facturas-anuales`.
+
+Necesita un bucket con bloqueo de objetos (Backblaze B2 u otro S3). Con Google
+Drive el paquete queda pendiente (el panel lo dice) y se sube solo al pasar a
+B2; mientras, va en las copias diarias como el resto de los datos. Lo subido
+queda apuntado en `/var/lib/skyway-copias/facturas-anuales.json`.
+
+### 9.2 Lo que todavía no cubren
 
 - **Oportunidades de captación y bajas:** hoy viven en la carpeta del proyecto
   (`PROSPECCION_DATOS`), fuera del servidor, y ninguna copia del servidor las
