@@ -11,6 +11,8 @@ import { mailLogTick } from './correo';
 import { cuentaTick } from './cuentanubimio';
 import { quotesTick } from './quotes';
 import { altasTick } from './altaweb';
+import { cortesImpagoTick } from './corteimpago';
+import { renovacionesTick } from './renovaciones';
 import { pendientesTick } from './resumendiario';
 import { createSystemBackup, listSystemBackups, pruneSystemBackups } from './sysbackup';
 import { DatabaseConfig } from './types';
@@ -93,6 +95,13 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   // respuestas por correo. Sin esperarla (habla con registradores y Mailway) y
   // nunca lanza ni se solapa.
   void altasTick(nowDate.getTime());
+  // Impago: parar o volver a arrancar la web y suspender o reactivar el correo
+  // de las cuentas que lo tengan pendiente (Docker o Mailway pudieron no estar).
+  // Sin esperarlo y nunca lanza.
+  void cortesImpagoTick();
+  // Renovaciones anuales: recordatorio al cliente y renovación del dominio solo
+  // tras cobrar. Sin esperarla (habla con los registradores) y nunca se solapa.
+  void renovacionesTick(nowDate.getTime());
   // Registro de correo: purga de lo anterior a 365 días (como mucho cada 6 h).
   mailLogTick(nowDate.getTime());
   // Cuenta Nubimio: Mailway sabe adónde lleva «Accede con tu cuenta…». Solo

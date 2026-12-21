@@ -162,7 +162,7 @@ async function call(method: 'GET' | 'POST', url: string, headers: Record<string,
 
 let n = 0;
 const nuevoCorreo = () => `cliente${++n}@negocio.test`;
-const aceptar = (version: number) => ({ version, name: 'Ana García', taxId: 'B12345678', address: 'Calle Mayor 1, 28001 Madrid', country: 'ES', acceptTerms: true as const });
+const aceptar = (version: number) => ({ version, name: 'Ana García', taxId: 'B12345674', address: 'Calle Mayor 1, 28001 Madrid', country: 'ES', acceptTerms: true as const });
 
 /** Presupuesto enviado, aceptado por el enlace del cliente y cobrado. Devuelve su id y el correo del cliente. */
 async function contratarYCobrar(opts: { conDominio: boolean; maqueta?: string | null; negocio?: string }): Promise<{ quoteId: string; email: string; workspaceId: string }> {

@@ -48,8 +48,9 @@ function fecha(ms: number): string {
 
 /**
  * Texto del aviso de cada etapa. Pura, para probarla sin correo: solo dice lo
- * que de verdad ocurre (se suspenden las claves de IA y las suscripciones; el
- * resto del servicio no se toca desde aquí).
+ * que de verdad ocurre: se paran la web y el acceso al correo (el correo que
+ * llega se sigue recibiendo) y se suspenden las claves de IA y las
+ * suscripciones (`billingauto.ts` y `corteimpago.ts`).
  */
 export function textoAvisoImpago(a: AvisoImpago, marca: string): { subject: string; heading: string; paragraphs: string[]; footnote: string } {
   const moneda = a.vencidas[0]?.currency ?? 'EUR';
@@ -68,7 +69,7 @@ export function textoAvisoImpago(a: AvisoImpago, marca: string): { subject: stri
       paragraphs: [
         'Hola:',
         `${cuales} ${verbo} el ${fecha(a.vencioMs)} y ${sigue} de pago. El importe pendiente es de ${total}.`,
-        ...(a.graceDays > 0 ? [`Si no se recibe el pago antes del ${fecha(corte)}, se suspenderán las claves de IA y las suscripciones de la cuenta hasta regularizarlo.`] : []),
+        ...(a.graceDays > 0 ? [`Si no se recibe el pago antes del ${fecha(corte)}, se suspenderán la web, el acceso al correo, las claves de IA y las suscripciones de la cuenta hasta regularizarlo. El correo que llegue a los buzones se seguirá recibiendo.`] : []),
       ],
       footnote: yaPagada,
     };
@@ -80,9 +81,9 @@ export function textoAvisoImpago(a: AvisoImpago, marca: string): { subject: stri
       heading: 'Servicio suspendido por falta de pago',
       paragraphs: [
         'Hola:',
-        `${cuales} ${verbo} el ${fecha(a.vencioMs)} y ${sigue} de pago (${total}). Se han suspendido las claves de IA y las suscripciones de la cuenta.`,
-        'Se reactivan automáticamente en cuanto se reciba el pago.',
-        ...(a.cancelDays > a.graceDays ? [`Si no se recibe el pago antes del ${fecha(corte)}, se cancelarán.`] : []),
+        `${cuales} ${verbo} el ${fecha(a.vencioMs)} y ${sigue} de pago (${total}). Se han suspendido la web, el acceso al correo, las claves de IA y las suscripciones de la cuenta. El correo que llegue a los buzones se sigue recibiendo.`,
+        'Todo se reactiva automáticamente en cuanto se reciba el pago.',
+        ...(a.cancelDays > a.graceDays ? [`Si no se recibe el pago antes del ${fecha(corte)}, se cancelarán las claves de IA y las suscripciones.`] : []),
       ],
       footnote: yaPagada,
     };
@@ -92,8 +93,8 @@ export function textoAvisoImpago(a: AvisoImpago, marca: string): { subject: stri
     heading: 'Servicios cancelados por falta de pago',
     paragraphs: [
       'Hola:',
-      `${cuales} ${verbo} el ${fecha(a.vencioMs)} y ${sigue} de pago (${total}). Se han cancelado las suscripciones y las claves de IA de la cuenta.`,
-      'Las facturas emitidas siguen pendientes. Para recuperar el servicio, responde a este correo.',
+      `${cuales} ${verbo} el ${fecha(a.vencioMs)} y ${sigue} de pago (${total}). Se han cancelado las suscripciones y las claves de IA de la cuenta, y la web y el acceso al correo siguen suspendidos.`,
+      'Las facturas emitidas siguen pendientes. Al recibir el pago se reactivan la web y el correo; para recuperar el resto del servicio, responde a este correo.',
     ],
     footnote: yaPagada,
   };

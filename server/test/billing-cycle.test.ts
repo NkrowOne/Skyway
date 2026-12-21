@@ -28,7 +28,7 @@ describe('perfil fiscal', () => {
   });
 
   it('guarda y devuelve el perfil del emisor', () => {
-    setBillingProfile({ ...DEFAULT_PROFILE, companyName: 'Emisor SL', taxId: 'B12345678' });
+    setBillingProfile({ ...DEFAULT_PROFILE, companyName: 'Emisor SL', taxId: 'B12345674' });
     expect(getBillingProfile().companyName).toBe('Emisor SL');
   });
 });

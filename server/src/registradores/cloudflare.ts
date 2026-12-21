@@ -22,6 +22,11 @@
  * registración y cómo se marca un dominio premium (solo se ve `tier:
  * "standard"`): todo lo que no es `standard` se trata como premium.
  *
+ * Renovación: la API no tiene una orden para renovar a demanda; Cloudflare
+ * renueva sola, al caducar, cada dominio con la renovación automática activa.
+ * Por eso los dominios de Cloudflare la conservan (`renovaciones.ts` avisa a la
+ * administración si la renovación no se ha cobrado, para que decida en su panel).
+ *
  * El token solo viaja en la cabecera Authorization: nunca en un mensaje.
  */
 import { CLOUDFLARE_API } from '../cloudflare';

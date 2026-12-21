@@ -86,7 +86,7 @@ describe('contabilidad: lo que hay que hacer hoy', () => {
   let abonoId = '';
 
   it('sin facturas, el resumen sale a cero y con los campos nuevos', async () => {
-    let r = await call('PUT', '/api/billing/profile', { companyName: 'Emisor SL', taxId: 'B12345678', currency: 'EUR', vatRate: 0, paymentTermsDays: 30 });
+    let r = await call('PUT', '/api/billing/profile', { companyName: 'Emisor SL', taxId: 'B12345674', currency: 'EUR', vatRate: 0, paymentTermsDays: 30 });
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     r = await call('GET', '/api/accounting/summary');
     expect(r.status).toBe(200);

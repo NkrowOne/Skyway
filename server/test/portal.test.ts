@@ -414,15 +414,15 @@ describe('resumen, facturas y datos de la cuenta', () => {
 
   it('el cliente corrige sus datos (auditado, con la marca del portal)', async () => {
     const r = await call('PATCH', `/api/portal/accounts/${wsA.id}/profile`, como(ownerA, { 'x-portal-client-ip': '203.0.113.7' }), {
-      taxId: 'B11111111',
+      taxId: 'B11111119',
       address: 'Calle Mayor 1, Madrid',
       country: 'es',
       billingEmail: 'facturas@a.test',
       contactName: 'Ana',
     });
     expect(r.status, JSON.stringify(r.json)).toBe(200);
-    expect(r.json.account).toMatchObject({ taxId: 'B11111111', country: 'ES', billingEmail: 'facturas@a.test', contactName: 'Ana' });
-    expect(getWorkspace(wsA.id)!.billing_tax_id).toBe('B11111111');
+    expect(r.json.account).toMatchObject({ taxId: 'B11111119', country: 'ES', billingEmail: 'facturas@a.test', contactName: 'Ana' });
+    expect(getWorkspace(wsA.id)!.billing_tax_id).toBe('B11111119');
     const entrada = listAudit({ limit: 50, action: 'portal_profile_updated' })[0];
     expect(entrada.actor).toBe('duena@a.test · portal:Nubimio');
     expect(entrada.detail).toContain('203.0.113.7');

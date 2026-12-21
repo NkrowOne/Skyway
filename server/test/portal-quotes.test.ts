@@ -65,7 +65,7 @@ async function presupuestoEnviado(email: string, titulo = 'Web corporativa'): Pr
 const aceptar = (version: number) => ({
   version,
   name: 'Ana García',
-  taxId: 'B12345678',
+  taxId: 'B12345674',
   address: 'Calle Mayor 1, 28001 Madrid',
   country: 'ES',
   acceptTerms: true,

@@ -61,7 +61,7 @@ describe('rutas de facturación', () => {
   let rect: Json;
 
   it('guarda el perfil del emisor con NIF (la emisión lo exige)', async () => {
-    const r = await call('PUT', '/api/billing/profile', { companyName: 'Emisor SL', taxId: 'B12345678', currency: 'EUR' });
+    const r = await call('PUT', '/api/billing/profile', { companyName: 'Emisor SL', taxId: 'B12345674', currency: 'EUR' });
     expect(r.status, JSON.stringify(r.json)).toBe(200);
   });
 
