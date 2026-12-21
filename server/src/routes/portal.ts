@@ -11,6 +11,7 @@
  *   con plazo de 6 s y caché de 60 s, y si falla el resumen sigue respondiendo.
  * - Errores siempre `{ error, code }` (y `errors` en las validaciones).
  */
+import { errorNifCliente } from '../nif';
 import { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { ZodError, z } from 'zod';
 import { getBillingProfile } from '../company';
@@ -741,6 +742,9 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
       const body = parseBody(profileSchema, req.body, reply);
       if (!body) return reply;
       const ws = req.portalWorkspace!;
+      // El NIF se comprueba con el país que quedará guardado (el nuevo o el de siempre).
+      const errorNif = errorNifCliente(body.taxId ?? ws.billing_tax_id, body.country ?? ws.billing_country);
+      if (body.taxId !== undefined && errorNif) return portalError(reply, 400, 'invalid_tax_id', errorNif);
       const fields: Record<string, unknown> = {};
       if (body.billingEmail !== undefined) fields.billing_email = body.billingEmail || null;
       if (body.taxId !== undefined) fields.billing_tax_id = body.taxId || null;

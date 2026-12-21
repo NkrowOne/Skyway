@@ -56,7 +56,7 @@ async function cuenta(nombre: string, billingEmail: string | null): Promise<stri
   expect(r.status, JSON.stringify(r.json)).toBe(201);
   const id = r.json.workspace.id as string;
   // Una factura completa exige el NIF del cliente.
-  const p = await call('PATCH', `/api/workspaces/${id}`, { billingTaxId: 'A11111111' });
+  const p = await call('PATCH', `/api/workspaces/${id}`, { billingTaxId: 'A11111119', billingAddress: 'Calle Mayor 1, 28001 Madrid' });
   expect(p.status, JSON.stringify(p.json)).toBe(200);
   return id;
 }
