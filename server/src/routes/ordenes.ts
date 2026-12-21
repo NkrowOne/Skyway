@@ -54,9 +54,11 @@ export async function ordenesRoutes(app: FastifyInstance): Promise<void> {
           .send({ error: `Acaba de terminar otra orden. Espera ${pausa} segundos.`, code: 'ordenes_en_pausa' });
       }
 
+      // Solo el código de usuario: el correo queda en la auditoría, no en el
+      // fichero que lee el host ni en el historial.
       let dejada: ReturnType<typeof dejarOrden>;
       try {
-        dejada = dejarOrden(orden, currentUser(req)?.email ?? 'desconocido');
+        dejada = dejarOrden(orden, currentUser(req)?.id ?? 'desconocido');
       } catch (err) {
         req.log.error({ err }, 'No se ha podido dejar la orden para el servidor');
         return reply.code(500).send({ error: 'No se ha podido registrar la orden en el servidor.', code: 'orden_no_registrada' });

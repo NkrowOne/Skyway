@@ -75,9 +75,11 @@ describe('API de las órdenes', () => {
       accion: 'reiniciar',
       pieza: 'mailway',
       motivo: MOTIVO,
-      solicitadoPor: 'operacion@example.com',
+      solicitadoPor: expect.stringMatching(/^usr_/),
       fecha: expect.any(String),
     });
+    // El correo solo consta en la auditoría.
+    expect(JSON.stringify(dejada)).not.toContain('@');
     expect(JSON.stringify(listAudit({ limit: 5 }))).toContain(`reiniciar mailway · ${MOTIVO}`);
     const g = (await app.inject({ method: 'GET', url: RUTA, headers: admin })).json();
     expect(g).toMatchObject({ activas: true, instaladas: true, enCurso: null, pendientes: [r.json().orden.id] });
@@ -178,7 +180,7 @@ describe('ordenes.sh en el host', () => {
     const id = `${1797895955000 + serie++}-abcd`;
     fs.writeFileSync(
       en('volumen/ordenes/peticiones', nombre ?? `${id}.json`),
-      JSON.stringify({ formato: 1, motivo: MOTIVO, solicitadoPor: 'operacion@example.com', fecha: iso(Date.now()), ...orden }),
+      JSON.stringify({ formato: 1, motivo: MOTIVO, solicitadoPor: 'usr_operacion', fecha: iso(Date.now()), ...orden }),
     );
     return id;
   }
