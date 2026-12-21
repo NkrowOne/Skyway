@@ -187,15 +187,26 @@ export async function workspaceServices(ws: WorkspaceRow, isAdmin: boolean) {
   const asignado = ws.plan_id ? getPlan(ws.plan_id) : undefined;
   const quota = effectiveQuota(ws, plan);
   const alloc = workspaceAllocation(ws.id);
+  const ahora = Date.now();
   const subscriptions = listSubscriptions(ws.id)
     .filter((s) => s.status !== 'cancelled')
     .map((s) => {
       const p = getProduct(s.product_id);
-      return { id: s.id, name: p?.name ?? 'Suscripción', qty: s.qty, unitCents: s.unit_cents ?? p?.price_cents ?? 0, interval: s.interval, status: s.status };
+      return {
+        id: s.id,
+        name: p?.name ?? 'Suscripción',
+        qty: s.qty,
+        unitCents: s.unit_cents ?? p?.price_cents ?? 0,
+        interval: s.interval,
+        status: s.status,
+        // Cuota con la primera aplazada: cuándo se factura por primera vez (null si ya se cobra).
+        firstChargeAt: s.started_at > ahora ? s.started_at : null,
+      };
     });
   // Ingreso mensual recurrente: cuotas activas (las anuales, a doceavos) y el plan con precio.
+  // Una cuota con la primera aplazada no cuenta hasta que empieza a cobrarse.
   let mrr = subscriptions
-    .filter((s) => s.status === 'active')
+    .filter((s) => s.status === 'active' && s.firstChargeAt === null)
     .reduce((sum, s) => sum + (s.interval === 'yearly' ? Math.round((s.qty * s.unitCents) / 12) : Math.round(s.qty * s.unitCents)), 0);
   if (asignado && asignado.price_cents > 0) mrr += asignado.interval === 'yearly' ? Math.round(asignado.price_cents / 12) : asignado.price_cents;
   const estados = isAdmin ? ['draft', 'sent', 'changes_requested'] : ['sent', 'changes_requested'];

@@ -4543,11 +4543,16 @@ export function createProduct(row: Pick<ProductRow, 'name'> & Partial<ProductRow
   return full;
 }
 
+/** Tope de meses de una primera cuota aplazada (`first_charge_months`): cinco años. */
+export const PRIMERA_CUOTA_MESES_MAX = 60;
+
 const PRODUCT_COLUMNS = new Set([
   'name', 'category', 'billing_model', 'price_cents', 'currency', 'interval', 'unit', 'unit_size', 'meter', 'tier_mode',
   'tax_rate', 'irpf_rate', 'tax_exempt', 'modules', 'description', 'active', 'archived',
   // Aprovisionamiento: qué activa el producto al contratarse y si se ofrece en el Área de clientes.
   'provision', 'portal_offer',
+  // Cuota con la primera aplazada: meses desde la contratación hasta el primer cobro.
+  'first_charge_months',
 ]);
 
 export function updateProduct(productId: string, fields: Record<string, unknown>): void {
@@ -5742,6 +5747,9 @@ export function aiUsageByHourAndKey(
  *
  * - `catalog_products.provision`: qué activa el producto al contratarse (JSON;
  *   `{"kind":"none"}` = nada). `portal_offer`: se ofrece en el Área de clientes.
+ *   `first_charge_months`: meses que pasan desde que se contrata hasta la
+ *   primera cuota (0 = se cobra desde el primer ciclo). Es lo que deja vender
+ *   una renovación anual con el primer año incluido en el alta.
  * - `provision_jobs`: un trabajo por línea de presupuesto que aprovisiona. La
  *   clave única `(quote_id, line_id)` hace que encolar dos veces no duplique.
  * - `quotes.provision_notified_at`: el correo «Tus servicios están activos» ya
@@ -5750,6 +5758,7 @@ export function aiUsageByHourAndKey(
 function ensureProvisionSchema(): void {
   ensureColumn('catalog_products', 'provision', `TEXT NOT NULL DEFAULT '{"kind":"none"}'`);
   ensureColumn('catalog_products', 'portal_offer', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('catalog_products', 'first_charge_months', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('quotes', 'provision_notified_at', 'INTEGER');
   db.exec(`
     CREATE TABLE IF NOT EXISTS provision_jobs (

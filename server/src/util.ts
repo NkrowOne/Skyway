@@ -62,6 +62,22 @@ export function now(): number {
   return Date.now();
 }
 
+/**
+ * La misma fecha `meses` meses después (hora local). Si el mes de destino es más
+ * corto, su último día: el 31 de enero más un mes es el 28 o el 29 de febrero,
+ * no el 3 de marzo.
+ */
+export function sumarMeses(ms: number, meses: number): number {
+  if (!meses) return ms;
+  const d = new Date(ms);
+  const dia = d.getDate();
+  d.setDate(1);
+  d.setMonth(d.getMonth() + meses);
+  const ultimo = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+  d.setDate(Math.min(dia, ultimo));
+  return d.getTime();
+}
+
 /** Formatea bytes de forma legible para mensajes de alerta. */
 export function fmtBytesEs(bytes: number): string {
   if (!bytes || bytes <= 0) return '0 B';

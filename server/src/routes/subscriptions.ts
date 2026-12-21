@@ -4,6 +4,7 @@ import { assertWorkspaceAccess, requireAdmin, requireAuth } from '../auth';
 import { audit } from '../audit';
 import { bajaDeExcesoBloqueada } from '../tope';
 import {
+  PRIMERA_CUOTA_MESES_MAX,
   cancelPendingCharge,
   createPendingCharge,
   createSubscription,
@@ -20,6 +21,7 @@ import {
 } from '../db';
 import { getBillingProfile } from '../company';
 import { PendingChargeRow, ProductRow, SubscriptionRow, WorkspaceRow } from '../types';
+import { sumarMeses } from '../util';
 
 const MONEY = 100_000_00;
 
@@ -101,6 +103,8 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
         serviceId: z.string().trim().nullable().optional(),
         // Precio a congelar; omitir para seguir el precio vivo del catálogo.
         unitCents: z.coerce.number().int().min(0).max(MONEY).nullable().optional(),
+        // Meses hasta la primera cuota; omitir para aplicar los del producto (0 = desde este ciclo).
+        firstChargeMonths: z.coerce.number().int().min(0).max(PRIMERA_CUOTA_MESES_MAX).optional(),
       })
       .parse(req.body);
     const product = getProduct(body.productId);
@@ -116,6 +120,9 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(400).send({ error: `El producto está en ${product.currency.toUpperCase()} y esta cuenta factura en ${currency}. Una factura no puede mezclar monedas.` });
     }
     const interval: SubscriptionRow['interval'] = product.interval === 'yearly' ? 'yearly' : 'monthly';
+    // Cuota con la primera aplazada (solo las de cuota fija): la suscripción
+    // nace con el inicio en esa fecha y el ciclo no la cobra antes.
+    const aplazada = product.billing_model === 'subscription' ? body.firstChargeMonths ?? product.first_charge_months ?? 0 : 0;
     const sub = createSubscription({
       workspace_id: id,
       product_id: product.id,
@@ -126,10 +133,10 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
       interval,
       status: 'active',
       anchor_day: ws.billing_day,
-      started_at: Date.now(),
+      started_at: sumarMeses(Date.now(), aplazada),
       cancelled_at: null,
     });
-    audit(req, 'subscription_created', { type: 'workspace', id, detail: product.name });
+    audit(req, 'subscription_created', { type: 'workspace', id, detail: aplazada > 0 ? `${product.name} · primera cuota a los ${aplazada} meses` : product.name });
     reply.code(201);
     return { subscription: publicSubscription(sub, product) };
   });

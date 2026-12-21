@@ -1622,6 +1622,8 @@ function SubscriptionsSection({ workspaceId, currency, onChanged }: { workspaceI
                     ? `${fmtMoney(s.unit_cents, s.currency)}/${s.unit || 'ud'} · por uso`
                     : `${fmtMoney(s.unit_cents, s.currency)} × ${s.qty}/${s.interval === 'yearly' ? 'año' : 'mes'}`}
                   {s.frozen ? ' · precio fijo' : ' · precio de catálogo'}
+                  {/* Cuota con la primera aplazada: hasta esa fecha el ciclo no la cobra. */}
+                  {s.status === 'active' && s.started_at > Date.now() && ` · primera cuota el ${fmtDate(s.started_at)}`}
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-1">
