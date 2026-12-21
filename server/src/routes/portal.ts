@@ -61,7 +61,16 @@ import {
   rejectQuote,
 } from '../quotes';
 import { createSkywaySsoTicket, skywayPublicUrl } from '../sso';
-import { ResultadoEnlaceStripe, enlaceStripeFactura, invoiceFilename, invoicePdf, stripeDisponible, urlsDeVuelta, vueltaFacturasAreaClientes } from './billing';
+import {
+  ResultadoEnlaceStripe,
+  enlaceStripeFactura,
+  invoiceFilename,
+  invoicePdf,
+  stripeDisponible,
+  transferenciaStripeDisponible,
+  urlsDeVuelta,
+  vueltaFacturasAreaClientes,
+} from './billing';
 import { rateLimit } from '../ratelimit';
 import { InvoiceLine, InvoiceRow, ProjectRow, ServiceRow, WorkspaceRow } from '../types';
 import { safeParse } from '../util';
@@ -415,9 +424,10 @@ function prepararEnlace(req: FastifyRequest, reply: FastifyReply, porDefecto: st
 }
 
 /**
- * El cliente nunca emite un borrador (emitir es decisión del operador) y su
- * botón es «Pagar con tarjeta»: la sesión solo admite tarjeta, sin métodos
- * diferidos que dejen un cobro días en el aire.
+ * El cliente nunca emite un borrador (emitir es decisión del operador). La
+ * sesión admite tarjeta y, si está activa en Ajustes, la transferencia de
+ * Stripe; nunca el adeudo SEPA. La transferencia es diferida, pero queda en
+ * curso (`cobro_en_curso`) hasta que Stripe confirma el cobro por el webhook.
  */
 const OPCIONES_PORTAL = { emitirBorrador: false, soloTarjeta: true } as const;
 
@@ -561,6 +571,9 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
         mail: mailwayConfigured(),
         ai: anyProviderConfigured(),
         selfService: settings.selfService,
+        // Cómo se puede pagar con Stripe (la web lo dice junto al botón).
+        // `bankTransfer`: transferencia por Stripe (IBAN europeo de Stripe).
+        payments: { card: stripeDisponible(), bankTransfer: transferenciaStripeDisponible() },
       },
     };
   });
