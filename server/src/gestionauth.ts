@@ -152,6 +152,20 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   'POST /api/quotes/:id/activate-recurring',
   'POST /api/quotes/:id/paid',
   'GET /api/quotes/:id/pdf',
+  // Alta automática de la web: lista, ficha, reintentar y cancelar. El código
+  // de traslado va por correo al titular: la respuesta nunca lo lleva.
+  'GET /api/altas-web',
+  'GET /api/altas-web/:id',
+  'POST /api/altas-web/:id/reintentar',
+  'POST /api/altas-web/:id/cancelar',
+  'POST /api/altas-web/:id/codigo-traslado',
+  // Compra de dominios: ver el estado (nunca los secretos) y el tope. Las claves
+  // del registrador solo se cambian en Skyway con sesión de navegador.
+  'GET /api/registrador/ajustes',
+  'PUT /api/registrador/limites',
+  // Remitente de las propuestas: datos públicos del aviso legal.
+  'GET /api/remitente',
+  'PUT /api/remitente',
 
   // Solicitudes que llegan por la web.
   'GET /api/requests',

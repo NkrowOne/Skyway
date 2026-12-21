@@ -5,6 +5,7 @@ import { AlertTriangle, BellRing, CheckCircle2, ChevronDown, Cloud, Cpu, Databas
 import { api } from '../api';
 import AislamientoRed from '../components/AislamientoRed';
 import CloudflareSettings from '../components/CloudflareSettings';
+import DominiosSettings from '../components/DominiosSettings';
 import GithubAppPanel from '../components/GithubAppPanel';
 import CorreoSaliente from '../components/CorreoSaliente';
 import MailwaySettings from '../components/MailwaySettings';
@@ -552,6 +553,17 @@ export default function SettingsPage() {
         description="Token de Cloudflare del administrador. Con él, los dominios nuevos que des de alta en los servicios —también en proyectos de clientes— se configuran automáticamente en tu Cloudflare, sin modificar registros existentes. Las acciones de los clientes nunca lo usan. Esta sección se guarda con su propio botón."
       >
         <CloudflareSettings />
+      </SettingsSection>
+
+      {/* Compra de dominios tras el cobro y buzón de respuestas: sus propios botones. */}
+      <SettingsSection
+        id="dominios"
+        icon={<Globe size={15} />}
+        iconClass="text-acc-soft"
+        title="Dominios"
+        description="Compra automática del dominio del cliente cuando ha pagado: los .com en Cloudflare y los .es en Dondominio, siempre a nombre del cliente y con el tope que pongas. Cada bloque se guarda con su propio botón."
+      >
+        <DominiosSettings />
       </SettingsSection>
 
       <SettingsSection

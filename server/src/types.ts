@@ -641,6 +641,8 @@ export interface WorkspaceRow {
   billing_address: string | null;
   /** País del cliente en ISO 3166-1 alfa-2. «ES» por defecto. */
   billing_country: string;
+  /** Cliente de Stripe de la cuenta (transferencia por Stripe). */
+  stripe_customer_id?: string | null;
   /** Día del mes (1–28) en que renueva el ciclo de facturación. */
   billing_day: number;
   /** Descuento comercial (%) de la cuenta; null = hereda el del plan. */

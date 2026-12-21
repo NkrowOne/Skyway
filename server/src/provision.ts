@@ -50,7 +50,11 @@ export type Provision =
   | { kind: 'hosting_plan'; planId: string }
   | { kind: 'resources'; cpuCores?: number; memoryMb?: number; diskMb?: number; projects?: number; services?: number; members?: number }
   | { kind: 'mail'; mailPlanId?: string | null }
-  | { kind: 'ai'; budgetCentsMonth?: number | null };
+  | { kind: 'ai'; budgetCentsMonth?: number | null }
+  // Alta automática de la web (`altaweb.ts`): la maqueta pasa a ser la web del cliente,
+  // con su dominio y un buzón. `domain`: el dominio lo compra Nubimio (o un sobrecoste).
+  | { kind: 'web' }
+  | { kind: 'domain' };
 
 export type ProvisionKind = Provision['kind'];
 
@@ -85,6 +89,8 @@ export const provisionSchema = z
       .strict(),
     z.object({ kind: z.literal('mail'), mailPlanId: z.string().trim().min(1).max(60).nullable().optional() }).strict(),
     z.object({ kind: z.literal('ai'), budgetCentsMonth: z.number().int().min(0).max(10_000_000).nullable().optional() }).strict(),
+    z.object({ kind: z.literal('web') }).strict(),
+    z.object({ kind: z.literal('domain') }).strict(),
   ])
   .superRefine((p, ctx) => {
     if (p.kind === 'resources' && !RESOURCE_KEYS.some((k) => typeof p[k] === 'number' && p[k]! > 0)) {
@@ -180,6 +186,8 @@ const KIND_LABEL: Record<ProvisionKind, string> = {
   resources: 'Ampliación de recursos',
   mail: 'Correo profesional',
   ai: 'Inteligencia artificial',
+  web: 'Web con dominio y buzón',
+  domain: 'Dominio nuevo',
 };
 
 /** Qué hará una línea, en texto listo para el panel. */
@@ -202,6 +210,10 @@ export function describeProvision(p: Provision, qty: number): { label: string; d
       const extra = p.budgetCentsMonth ? Math.round(p.budgetCentsMonth * qty) : 0;
       return { label, detail: extra > 0 ? `Activa la IA y suma ${fmtEur(extra)} al tope mensual de la cuenta.` : 'Activa la IA en la cuenta.' };
     }
+    case 'web':
+      return { label, detail: 'Publica la maqueta del presupuesto como web del cliente en su dominio y crea su buzón (alta automática).' };
+    case 'domain':
+      return { label, detail: 'Nubimio compra el dominio que elija el cliente entre los propuestos, a su nombre.' };
   }
 }
 
@@ -247,7 +259,7 @@ export const MAIL_MAX_ATTEMPTS = 8;
 /** Espera tras cada intento fallido (1 min, 5, 15, 60 y después 6 h). */
 const MAIL_BACKOFF_MS = [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000, 6 * 3_600_000, 6 * 3_600_000, 6 * 3_600_000];
 /** Orden de ejecución: el plan antes que los recursos (que se suman a la cuota del plan). */
-const KIND_ORDER: Record<string, number> = { hosting_plan: 0, resources: 1, ai: 2, mail: 3 };
+const KIND_ORDER: Record<string, number> = { hosting_plan: 0, resources: 1, ai: 2, mail: 3, web: 4, domain: 5 };
 
 const LOCAL_KINDS = new Set(['hosting_plan', 'resources', 'ai']);
 
@@ -548,6 +560,41 @@ async function runMailJob(jobId: string, now: number): Promise<void> {
   }
 }
 
+/**
+ * Trabajos del alta automática (`web` y `domain`). Solo dejan en marcha el alta
+ * (`altaweb.ts`), que sigue sola durante días (dominio, DNS, web y buzón) con su
+ * propio estado y su tarea periódica: el trabajo no espera a que acabe. Se
+ * importa en diferido porque `altaweb.ts` usa `quotes.ts`, que importa este
+ * módulo. Se reintenta como el correo si Mailway o la red fallan.
+ */
+async function runAltaJob(jobId: string, now: number): Promise<void> {
+  const job = getProvisionJob(jobId);
+  if (!job || job.status !== 'pending') return;
+  const pl = payloadOf(job);
+  const intento = job.attempts + 1;
+  negocioRun('UPDATE provision_jobs SET attempts = ?, updated_at = ? WHERE id = ?', intento, Date.now(), job.id);
+  try {
+    if (!job.quote_id) throw new ProvisionFailure('El trabajo no tiene presupuesto.', false);
+    const alta = await import('./altaweb');
+    const r =
+      pl.provision.kind === 'web'
+        ? await alta.iniciarAltaDesdePresupuesto(job.quote_id, job.workspace_id)
+        : await alta.alCobrarDominio(job.quote_id, job.workspace_id);
+    if (getProvisionJob(job.id)?.status !== 'pending') return;
+    markDone(job, pl, { result: r.result, summary: r.summary });
+  } catch (err) {
+    const f = err instanceof ProvisionFailure ? err : new ProvisionFailure((err as Error)?.message || 'Error desconocido.', !(err as { definitivo?: boolean })?.definitivo);
+    if (getProvisionJob(job.id)?.status !== 'pending') return;
+    if (f.retry && intento < MAIL_MAX_ATTEMPTS) {
+      const espera = MAIL_BACKOFF_MS[Math.min(intento - 1, MAIL_BACKOFF_MS.length - 1)];
+      negocioRun('UPDATE provision_jobs SET last_error = ?, next_attempt_at = ?, updated_at = ? WHERE id = ?', f.message.slice(0, 1000), now + espera, Date.now(), job.id);
+      if (intento === 1) quoteEvent(job.quote_id, `${pl.label}: no se ha podido poner en marcha todavía (${motivoEnFrase(f.message)}). Se reintentará.`);
+    } else {
+      markFailed(job, pl, f.message);
+    }
+  }
+}
+
 // ---------- fila de ejecución ----------
 
 let cadena: Promise<unknown> = Promise.resolve();
@@ -587,6 +634,7 @@ async function runNow(opts: { now?: number; quoteId?: string; jobId?: string; fo
     try {
       if (LOCAL_KINDS.has(j.kind)) runLocalJob(j.id);
       else if (j.kind === 'mail') await runMailJob(j.id, now);
+      else if (j.kind === 'web' || j.kind === 'domain') await runAltaJob(j.id, now);
       else markFailed(j, payloadOf(j), 'Tipo de trabajo desconocido.');
     } catch {
       /* aislado: un trabajo nunca para a los demás */
@@ -668,6 +716,8 @@ function customerLine(pl: JobPayload): { label: string; value: string } {
   }
   if (p.kind === 'mail') return { label: pl.label, value: 'Correo profesional activo' };
   if (p.kind === 'ai') return { label: pl.label, value: 'Inteligencia artificial activa' };
+  if (p.kind === 'web') return { label: pl.label, value: 'En marcha: le escribimos para el dominio' };
+  if (p.kind === 'domain') return { label: pl.label, value: 'Le enviamos los nombres disponibles para elegir' };
   return { label: pl.label, value: 'Activo' };
 }
 

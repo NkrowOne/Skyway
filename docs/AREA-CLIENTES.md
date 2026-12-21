@@ -486,6 +486,20 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
 | `payment_unavailable` | 502 | Stripe no ha respondido o ha rechazado la sesión |
 | `invoice_not_found` · `quote_not_found` | 404 | No existe o no es de la cuenta |
 
+### Formas de pago y alta de la web
+
+- `GET /api/portal/ping` devuelve `features.payments` con `card` y
+  `bankTransfer` (la transferencia por Stripe, solo si la tarjeta también está).
+- Elección del dominio tras el cobro (`/dominio/<token>` en la web; token de 43
+  caracteres, solo su hash en la base de datos):
+  - `GET /api/portal/altas/:token`: estado, opciones, registros DNS y, si hay,
+    el presupuesto pendiente. Nunca ids internos.
+  - `POST …/comprobar` (`{ nombre }`, 20/min): si está libre, precio y sobrecoste.
+  - `POST …/elegir` (`{ dominio }`), `POST …/propio` (`{ dominio }`) y
+    `POST …/nuevo` (pide «Dominio nuevo»), 10/min.
+  - Códigos: `not_found`, `alta_cerrada`, `dominio_invalido`, `dominio_ocupado`,
+    `ya_elegido`, `registrador_no_configurado` y `demasiadas_peticiones`.
+
 ## 3. Administración (sesión o token `sky_` de administrador)
 
 | Método y ruta | Qué hace |

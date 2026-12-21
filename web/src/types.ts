@@ -614,7 +614,7 @@ export interface AccountingInvoice {
 
 export interface BillingProfileResponse {
   profile: BillingProfile;
-  stripe: { hasSecretKey: boolean; hasWebhookSecret: boolean; publishableKey: string };
+  stripe: { hasSecretKey: boolean; hasWebhookSecret: boolean; publishableKey: string; bankTransfer?: boolean; bankTransferCountry?: string };
   /** Servidor de correo saliente. La contraseña nunca viaja: solo si la hay. */
   smtp: { configured: boolean; host: string; port: number; secure: boolean; user: string; from: string; fromName: string; hasPassword: boolean };
   invoiceSeq: number;
@@ -2029,4 +2029,23 @@ export interface MailCloudflareResult {
   applied: { action: string; type: string; name: string }[];
   errors: { type: string; name: string; error: string }[];
   domain: MailDomain | null;
+}
+
+/** Ajustes → Dominios (`GET /api/registrador/ajustes`). Los secretos nunca vuelven: solo `configurado`. */
+export interface RegistradorAjustesView {
+  topeCents: number;
+  usdEurCents: number;
+  cloudflare: { configurado: boolean; accountId: string | null };
+  dondominio: { configurado: boolean; usuario: string | null };
+  respuestas: { configurado: boolean; sessionUrl: string | null; usuario: string | null; buzon: string | null };
+}
+
+/** Resultado de `POST /api/registrador/comprobar`. */
+export interface DisponibilidadDominio {
+  dominio: string;
+  libre: boolean;
+  precioCents: number | null;
+  registrador: 'cloudflare' | 'dondominio' | null;
+  premium: boolean;
+  motivo?: string;
 }

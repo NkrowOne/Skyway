@@ -660,6 +660,13 @@ export const TITULOS_ADMIN: Record<string, string> = {
   portal_upgrade_requested: 'Ampliación solicitada desde el Área de clientes',
   provision_done: 'Servicio activado',
   provision_failed: 'Fallo al activar un servicio',
+  // Alta automática de la web y compra de dominios.
+  alta_web_reintentar: 'Alta de la web reintentada',
+  alta_web_cancelar: 'Alta de la web cancelada',
+  alta_web_codigo_traslado: 'Código de traslado del dominio enviado al titular',
+  stripe_cliente_fallido: 'No se ha podido crear el cliente de Stripe para la transferencia',
+  registrador_ajustes: 'Ajustes de la compra de dominios cambiados',
+  remitente_ajustes: 'Datos del remitente cambiados',
 };
 
 /** Título de una acción para la administración; nunca su nombre técnico. */
@@ -891,6 +898,7 @@ export const TIPO_CORREO: Record<string, string> = {
   portal_access: 'acceso al Área de clientes',
   admin_notice: 'aviso a la administración',
   test: 'correo de prueba',
+  alta_web: 'alta de la web',
 };
 
 export function tituloCorreo(kind: string, enviado: boolean): string {

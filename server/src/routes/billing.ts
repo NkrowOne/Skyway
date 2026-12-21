@@ -24,6 +24,7 @@ import {
   listRectificationsOf,
   listTiers,
   markChargesInvoiced,
+  negocioRun,
   planContractedSince,
   reopenChargesForInvoice,
   reopenChargesNotIn,
@@ -46,7 +47,16 @@ import { getBillingAutomation } from '../billingsettings';
 import { priceTiers } from '../pricing';
 import { reactivateWorkspaceIfCurrent } from '../billingauto';
 import { facturaCobrada } from '../pagos';
-import { StripeCheckoutSession, StripeError, createStripeCheckout, retrieveStripeCheckout, stripeAmount } from '../stripe';
+import {
+  StripeCheckoutSession,
+  StripeError,
+  TransferCountry,
+  createStripeCheckout,
+  ensureStripeCustomer,
+  getStripeBankTransfer,
+  retrieveStripeCheckout,
+  stripeAmount,
+} from '../stripe';
 import { BillingProfile, InvoiceLine, InvoiceRow, InvoiceStatus, IssuerSnapshot, PlanRow, TaxBreakdownEntry, VatRegime, WorkspaceRow } from '../types';
 import { safeParse } from '../util';
 
@@ -1393,6 +1403,41 @@ export function vueltaFacturasAreaClientes(): string | null {
   return base ? `${base}/clientes/facturas` : null;
 }
 
+/** ¿Ofrece Stripe la transferencia bancaria (ajuste activo y clave puesta)? */
+export function transferenciaStripeDisponible(): boolean {
+  return stripeDisponible() && getStripeBankTransfer().enabled;
+}
+
+/**
+ * Datos de la transferencia por Stripe para la sesión de una factura: solo en
+ * euros (la transferencia europea de Stripe) y con el ajuste activo. Crea o
+ * reutiliza el cliente de Stripe de la cuenta y guarda su id. Si Stripe falla
+ * al crearlo, se sigue sin transferencia: la tarjeta no debe dejar de
+ * funcionar por esto (queda en el registro, sin la clave).
+ */
+async function transferenciaDeLaCuenta(
+  secret: string,
+  ws: { id: string; name: string; billing_email: string | null; stripe_customer_id?: string | null },
+  currency: string,
+): Promise<{ customer: string; country: TransferCountry } | null> {
+  const ajustes = getStripeBankTransfer();
+  if (!ajustes.enabled || currency.toUpperCase() !== 'EUR') return null;
+  try {
+    const cliente = await ensureStripeCustomer(secret, {
+      existingId: ws.stripe_customer_id ?? null,
+      name: ws.name,
+      email: ws.billing_email,
+      workspaceId: ws.id,
+    });
+    if (cliente.id !== ws.stripe_customer_id) negocioRun('UPDATE workspaces SET stripe_customer_id = ? WHERE id = ?', cliente.id, ws.id);
+    return { customer: cliente.id, country: ajustes.country };
+  } catch (err) {
+    if (!(err instanceof StripeError)) throw err;
+    auditSystem('stripe_cliente_fallido', `${ws.id} · ${err.message.slice(0, 200)}`);
+    return null;
+  }
+}
+
 /** ¿El PaymentIntent de una sesión cerrada sin cobrar ha fallado (se puede volver a pagar)? */
 function cobroDiferidoFallido(sesion: StripeCheckoutSession): boolean {
   return sesion.paymentIntentStatus === 'requires_payment_method' || sesion.paymentIntentStatus === 'canceled';
@@ -1510,8 +1555,10 @@ export async function enlaceStripeFactura(
     }
     const number = issued.number ?? issued.id;
 
+    const transferencia = ws ? await transferenciaDeLaCuenta(secret, ws, issued.currency) : null;
     try {
       const session = await createStripeCheckout(secret, {
+        transferencia,
         amountCents: issued.total_cents,
         currency: issued.currency,
         invoiceNumber: number,

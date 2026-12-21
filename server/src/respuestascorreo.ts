@@ -1,0 +1,259 @@
+/**
+ * Lectura de las respuestas por correo al «Elija el nombre de su web».
+ *
+ * El correo sale con `Reply-To` al buzón de respuestas de Nubimio (en Mailway).
+ * Este módulo lo lee por JMAP (RFC 8620 y 8621, el protocolo de Stalwart) con
+ * una contraseña de aplicación de ese buzón, y entiende la elección sin IA: un
+ * número de la lista o un dominio escrito. Lo que no entiende no se adivina:
+ * pasa a una persona.
+ *
+ * La contraseña se guarda cifrada (`cifrarSecreto`) y solo viaja en la
+ * cabecera Authorization de las peticiones al servidor JMAP.
+ */
+import { getSetting, setSetting } from './db';
+import { cifrarSecreto, descifrarSecreto } from './registrador';
+import { normalizarDominio } from './nombresdominio';
+import { safeParse } from './util';
+
+const AJUSTES = 'respuestas.ajustes';
+const SECRETO = 'respuestas.clave';
+const TIMEOUT_MS = 20_000;
+/** Cuántos correos sin leer se traen por pasada. */
+const POR_PASADA = 50;
+
+interface AjustesGuardados {
+  sessionUrl?: string;
+  usuario?: string;
+  buzon?: string;
+}
+
+export interface VistaAjustesRespuestas {
+  configurado: boolean;
+  sessionUrl: string | null;
+  usuario: string | null;
+  buzon: string | null;
+}
+
+function ajustes(): AjustesGuardados {
+  const a = safeParse<AjustesGuardados>(getSetting(AJUSTES), {});
+  return a && typeof a === 'object' ? a : {};
+}
+
+function credenciales(): { sessionUrl: string; usuario: string; clave: string } | null {
+  const a = ajustes();
+  const clave = descifrarSecreto(getSetting(SECRETO));
+  return a.sessionUrl && a.usuario && clave ? { sessionUrl: a.sessionUrl, usuario: a.usuario, clave } : null;
+}
+
+export function respuestasConfiguradas(): boolean {
+  return !!credenciales() && !!ajustes().buzon;
+}
+
+/** Dirección a la que el cliente responde (`Reply-To`), o null. */
+export function buzonRespuestas(): string | null {
+  return respuestasConfiguradas() ? ajustes().buzon! : null;
+}
+
+export function vistaAjustesRespuestas(): VistaAjustesRespuestas {
+  const a = ajustes();
+  return { configurado: respuestasConfiguradas(), sessionUrl: a.sessionUrl ?? null, usuario: a.usuario ?? null, buzon: a.buzon ?? null };
+}
+
+/** `null` borra todo; `clave` `undefined` conserva la guardada y `null` la borra. */
+export function guardarAjustesRespuestas(c: { sessionUrl: string; usuario: string; buzon: string; clave?: string | null } | null): VistaAjustesRespuestas {
+  if (c === null) {
+    setSetting(AJUSTES, null);
+    setSetting(SECRETO, null);
+    return vistaAjustesRespuestas();
+  }
+  setSetting(AJUSTES, JSON.stringify({ sessionUrl: c.sessionUrl, usuario: c.usuario, buzon: c.buzon }));
+  if (c.clave === null) setSetting(SECRETO, null);
+  else if (c.clave) setSetting(SECRETO, cifrarSecreto(c.clave));
+  return vistaAjustesRespuestas();
+}
+
+export class RespuestasError extends Error {}
+
+// ---------------------------------------------------------------------------
+// JMAP
+// ---------------------------------------------------------------------------
+
+const USING = ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:mail'];
+
+interface Sesion {
+  apiUrl: string;
+  accountId: string;
+}
+
+function autorizacion(c: { usuario: string; clave: string }): string {
+  return `Basic ${Buffer.from(`${c.usuario}:${c.clave}`, 'utf8').toString('base64')}`;
+}
+
+async function pedir(url: string, c: { usuario: string; clave: string }, cuerpo?: unknown): Promise<any> {
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: cuerpo === undefined ? 'GET' : 'POST',
+      headers: { Authorization: autorizacion(c), Accept: 'application/json', ...(cuerpo === undefined ? {} : { 'Content-Type': 'application/json' }) },
+      body: cuerpo === undefined ? undefined : JSON.stringify(cuerpo),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+  } catch {
+    throw new RespuestasError('No se ha podido conectar con el servidor de correo (JMAP).');
+  }
+  if (res.status === 401 || res.status === 403) throw new RespuestasError('El servidor de correo ha rechazado el usuario o la contraseña de aplicación.');
+  if (!res.ok) throw new RespuestasError(`El servidor de correo respondió HTTP ${res.status}.`);
+  const json = await res.json().catch(() => null);
+  if (!json) throw new RespuestasError('El servidor de correo no ha devuelto JSON.');
+  return json;
+}
+
+async function sesion(c: { sessionUrl: string; usuario: string; clave: string }): Promise<Sesion> {
+  const s = await pedir(c.sessionUrl, c);
+  const accountId = s?.primaryAccounts?.['urn:ietf:params:jmap:mail'];
+  if (typeof s?.apiUrl !== 'string' || typeof accountId !== 'string') throw new RespuestasError('La sesión JMAP no trae la cuenta de correo.');
+  // La apiUrl la elige el servidor: se acepta solo si es del mismo origen que la
+  // sesión configurada, para que las credenciales no viajen a otro sitio.
+  const api = new URL(s.apiUrl, c.sessionUrl);
+  if (api.origin !== new URL(c.sessionUrl).origin) throw new RespuestasError('La URL de la API JMAP no es del mismo servidor que la sesión.');
+  return { apiUrl: api.toString(), accountId };
+}
+
+async function llamar(c: { sessionUrl: string; usuario: string; clave: string }, metodos: unknown[]): Promise<any[]> {
+  const s = await sesion(c);
+  const conCuenta = (metodos as [string, Record<string, unknown>, string][]).map(([n, args, tag]) => [n, { accountId: s.accountId, ...args }, tag]);
+  const r = await pedir(s.apiUrl, c, { using: USING, methodCalls: conCuenta });
+  const out = Array.isArray(r?.methodResponses) ? r.methodResponses : [];
+  const error = out.find((m: any) => m?.[0] === 'error');
+  if (error) throw new RespuestasError(`El servidor de correo devolvió un error JMAP (${String(error[1]?.type ?? 'desconocido')}).`);
+  return out;
+}
+
+export interface Respuesta {
+  id: string;
+  de: string;
+  asunto: string;
+  texto: string;
+  recibidaAt: number;
+  /** El servidor que lo recibió validó al remitente (DMARC, o DKIM y SPF). */
+  autenticado: boolean;
+}
+
+/** Quita las etiquetas de un HTML y deja el texto con sus saltos de línea. */
+export function textoDeHtml(html: string): string {
+  return html
+    .replace(/<(script|style)[\s\S]*?<\/\1>/gi, '')
+    .replace(/<blockquote[\s\S]*?<\/blockquote>/gi, '\n')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li|tr|h[1-6])>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&');
+}
+
+/**
+ * Lo que escribió el cliente, sin la cita del mensaje original: se corta en
+ * la primera línea citada («>») o en la cabecera de la cita («El … escribió:»,
+ * «On … wrote:», «-----Mensaje original-----», «De: …»).
+ */
+export function quitarCita(texto: string): string {
+  const lineas = texto.replace(/\r\n?/g, '\n').split('\n');
+  const out: string[] = [];
+  for (const l of lineas) {
+    const t = l.trim();
+    if (t.startsWith('>')) break;
+    if (/^(el|on)\b.*\b(escribi[oó]|wrote)\s*:?\s*$/i.test(t)) break;
+    if (/^-{2,}\s*(mensaje original|original message)/i.test(t)) break;
+    if (/^(de|from)\s*:\s*\S+/i.test(t) && out.some((x) => x.trim())) break;
+    out.push(l);
+  }
+  return out.join('\n').trim();
+}
+
+/** Correos sin leer del buzón de entrada, del más antiguo al más reciente. */
+export async function leerRespuestas(): Promise<Respuesta[]> {
+  const c = credenciales();
+  if (!c) throw new RespuestasError('El buzón de respuestas no está configurado.');
+  const r = await llamar(c, [['Mailbox/query', { filter: { role: 'inbox' } }, 'b']]);
+  const inbox = r.find((m) => m[0] === 'Mailbox/query')?.[1]?.ids?.[0];
+  if (typeof inbox !== 'string') throw new RespuestasError('No se encuentra el buzón de entrada.');
+  const r2 = await llamar(c, [
+    ['Email/query', { filter: { inMailbox: inbox, notKeyword: '$seen' }, sort: [{ property: 'receivedAt', isAscending: true }], limit: POR_PASADA }, 'q'],
+    [
+      'Email/get',
+      {
+        '#ids': { resultOf: 'q', name: 'Email/query', path: '/ids' },
+        properties: ['id', 'from', 'subject', 'receivedAt', 'textBody', 'htmlBody', 'bodyValues', 'header:Authentication-Results:asText:all'],
+        fetchTextBodyValues: true,
+        fetchHTMLBodyValues: true,
+        maxBodyValueBytes: 100_000,
+      },
+      'g',
+    ],
+  ]);
+  const lista = r2.find((m) => m[0] === 'Email/get')?.[1]?.list;
+  if (!Array.isArray(lista)) return [];
+  return lista.map((e: any): Respuesta => {
+    const valores = e.bodyValues && typeof e.bodyValues === 'object' ? e.bodyValues : {};
+    const partes = (ps: any) => (Array.isArray(ps) ? ps.map((p: any) => valores[p?.partId]?.value).filter((v: any) => typeof v === 'string') : []);
+    const plano = partes(e.textBody).join('\n');
+    const html = plano.trim() ? '' : partes(e.htmlBody).join('\n');
+    const texto = quitarCita(plano.trim() ? plano : textoDeHtml(html));
+    const de = Array.isArray(e.from) && typeof e.from[0]?.email === 'string' ? e.from[0].email.trim().toLowerCase() : '';
+    const t = Date.parse(e.receivedAt);
+    // La cabecera `From` se puede falsificar: solo cuenta si el servidor que lo
+    // recibió comprobó DMARC (o DKIM y SPF) del remitente.
+    const resultados = Array.isArray(e['header:Authentication-Results:asText:all']) ? e['header:Authentication-Results:asText:all'].join('\n') : '';
+    const autenticado = /\bdmarc=pass\b/i.test(resultados) || (/\bdkim=pass\b/i.test(resultados) && /\bspf=pass\b/i.test(resultados));
+    return { id: String(e.id), de, asunto: typeof e.subject === 'string' ? e.subject : '', texto, recibidaAt: Number.isFinite(t) ? t : Date.now(), autenticado };
+  });
+}
+
+/** Marca el correo como leído (`$seen`): no se vuelve a procesar. */
+export async function marcarProcesada(id: string): Promise<void> {
+  const c = credenciales();
+  if (!c) throw new RespuestasError('El buzón de respuestas no está configurado.');
+  const r = await llamar(c, [['Email/set', { update: { [id]: { 'keywords/$seen': true } } }, 's']]);
+  const res = r.find((m) => m[0] === 'Email/set')?.[1];
+  if (res?.notUpdated?.[id]) throw new RespuestasError('El servidor de correo no ha marcado la respuesta como leída.');
+}
+
+// ---------------------------------------------------------------------------
+// Qué ha elegido el cliente
+// ---------------------------------------------------------------------------
+
+const DOMINIO_EN_TEXTO = /(^|[^a-z0-9@.-])((?:www\.)?[a-z0-9áéíóúüñ-]+(?:\.[a-z0-9-]+)*\.(?:es|com))(?![a-z0-9.-])/gi;
+
+/**
+ * La elección del cliente en su respuesta, o null si no queda clara. Vale:
+ * - un número de la lista (1 a N) al principio del texto («2», «La 2, por
+ *   favor», «Opción 3») o en una línea que solo tiene ese número;
+ * - un dominio escrito (de la lista o no; si no, ya normalizado). Las
+ *   direcciones de correo no cuentan (la firma lleva el dominio de su correo).
+ * Si salen dos elecciones distintas, es ambiguo: null.
+ */
+export function interpretarEleccion(texto: string, opciones: string[]): { dominio: string } | null {
+  const limpio = quitarCita(texto);
+  const elegidos = new Set<string>();
+  const lineas = limpio.split('\n').map((l) => l.trim()).filter(Boolean);
+  const porNumero = (n: number) => {
+    if (Number.isInteger(n) && n >= 1 && n <= opciones.length) elegidos.add(opciones[n - 1]);
+  };
+  const primera = lineas[0] ?? '';
+  // El número tiene que cerrar la frase («La 2, por favor»): «El 2 de enero…» no es una elección.
+  const alPrincipio = /^(?:(?:me quedo con|elijo|prefiero|quiero)\s+)?(?:(?:la|el)\s+)?(?:opci[oó]n\s*(?:n[uú]mero\s*)?|n[uú]mero\s*|n\.?[º°]\s*)?(\d{1,2})(?![.,]?\d)(?=\s*(?:$|[,.;:!)\-]|por favor|gracias))/i.exec(primera);
+  if (alPrincipio) porNumero(Number(alPrincipio[1]));
+  for (const l of lineas) {
+    const solo = /^(?:opci[oó]n\s*)?(\d{1,2})[.)]?$/i.exec(l);
+    if (solo) porNumero(Number(solo[1]));
+  }
+  for (const m of limpio.matchAll(DOMINIO_EN_TEXTO)) {
+    const d = normalizarDominio(m[2]);
+    if (d) elegidos.add(d);
+  }
+  return elegidos.size === 1 ? { dominio: [...elegidos][0] } : null;
+}

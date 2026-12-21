@@ -57,6 +57,8 @@ import { cuentaCorreoRoutes } from './routes/cuentacorreo';
 import { skywaySsoRoutes } from './sso';
 // Presupuestos y solicitudes: presupuestos, solicitudes y alta de cliente en un paso.
 import { quoteRoutes } from './routes/quotes';
+import { altaWebRoutes } from './routes/altaweb';
+import { registerRegistradorRoutes } from './routes/registrador';
 import { requestRoutes } from './routes/requests';
 import { onboardingRoutes } from './routes/onboarding';
 import { timelineRoutes } from './routes/timeline';
@@ -151,9 +153,23 @@ function esErrorInterno(err: unknown): boolean {
   return typeof e?.errno === 'number';
 }
 
+/** Ruta para el registro, sin los tokens de los enlaces públicos (`by-token/<token>`, `altas/<token>`). */
+export function ocultarTokensDeRuta(url: string): string {
+  return url.replace(/\/(by-token|altas)\/[A-Za-z0-9_-]{20,}/g, '/$1/***');
+}
+
 export function buildApp(): FastifyInstance {
   const app = Fastify({
-    logger: { level: process.env.LOG_LEVEL || 'info' },
+    logger: {
+      level: process.env.LOG_LEVEL || 'info',
+      // Los enlaces del cliente llevan su token en la ruta (presupuesto, alta de
+      // la web): quien lea el registro no debe poder usarlos.
+      serializers: {
+        req(req: { method: string; url: string; hostname?: string; ip?: string }) {
+          return { method: req.method, url: ocultarTokensDeRuta(req.url), hostname: req.hostname, remoteAddress: req.ip };
+        },
+      },
+    },
     // Solo se confía en cabeceras de proxy de rangos privados/loopback por
     // defecto (ver config.trustProxy): impide falsear la IP del cliente. Con
     // Fastify 5 (desde 5.8.3), X-Forwarded-Host y X-Forwarded-Proto también
@@ -344,6 +360,9 @@ export function buildApp(): FastifyInstance {
   app.register(cuentaRoutes);
   // Presupuestos y solicitudes
   app.register(quoteRoutes);
+  // Alta automática de la web tras el pago y compra de dominios.
+  app.register(altaWebRoutes);
+  app.register(registerRegistradorRoutes);
   app.register(requestRoutes);
   app.register(onboardingRoutes);
   app.register(correoRoutes);

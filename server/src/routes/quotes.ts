@@ -89,6 +89,8 @@ const quoteInputSchema = z.object({
   planId: z.string().trim().max(60).nullable().optional(),
   validUntil: z.coerce.number().int().positive().nullable().optional(),
   currency: z.string().trim().length(3).toUpperCase().optional(),
+  // Slug de la maqueta (`maqueta-<slug>` en Skyway) que pasa a ser la web del cliente al cobrar.
+  propuestaSlug: z.string().trim().max(63).regex(/^[a-z0-9-]+$/, 'Solo minúsculas, cifras y guiones.').nullable().optional(),
 });
 
 const settingsSchema = z.object({

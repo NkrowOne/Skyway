@@ -10,6 +10,7 @@ import { renovarContrasenasInvalidadas } from './mailwayrenovacion';
 import { mailLogTick } from './correo';
 import { cuentaTick } from './cuentanubimio';
 import { quotesTick } from './quotes';
+import { altasTick } from './altaweb';
 import { pendientesTick } from './resumendiario';
 import { createSystemBackup, listSystemBackups, pruneSystemBackups } from './sysbackup';
 import { DatabaseConfig } from './types';
@@ -88,6 +89,10 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   } catch {
     /* aislado: un fallo con los presupuestos no debe tumbar el resto del tick */
   }
+  // Alta automática de la web: dominio, DNS, publicación, buzón, recordatorios y
+  // respuestas por correo. Sin esperarla (habla con registradores y Mailway) y
+  // nunca lanza ni se solapa.
+  void altasTick(nowDate.getTime());
   // Registro de correo: purga de lo anterior a 365 días (como mucho cada 6 h).
   mailLogTick(nowDate.getTime());
   // Cuenta Nubimio: Mailway sabe adónde lleva «Accede con tu cuenta…». Solo

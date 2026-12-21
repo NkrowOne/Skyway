@@ -18,6 +18,7 @@ import {
 import { mailReady } from '../correo';
 import { MailError, verifySmtp } from '../mailer';
 import { BillingProfile, InvoiceRow } from '../types';
+import { TRANSFER_COUNTRIES, getStripeBankTransfer, setStripeBankTransfer } from '../stripe';
 
 const profileSchema = z.object({
   companyName: z.string().trim().max(120).optional(),
@@ -48,6 +49,9 @@ const profileSchema = z.object({
   stripeSecretKey: z.string().trim().optional(),
   stripeWebhookSecret: z.string().trim().optional(),
   stripePublishableKey: z.string().trim().optional(),
+  // Transferencia por Stripe (IBAN virtual europeo de Stripe). España no: Stripe la retira.
+  stripeBankTransfer: z.boolean().optional(),
+  stripeBankTransferCountry: z.enum(TRANSFER_COUNTRIES).optional(),
   // Correo saliente para enviar la factura al cliente. La contraseña se guarda
   // pero nunca se devuelve (igual que las claves de Stripe).
   smtpHost: z.string().trim().max(200).optional(),
@@ -79,6 +83,9 @@ function cambiaCobroOCorreo(body: z.infer<typeof profileSchema>, current: Billin
   if (distinto(body.bankName, current.bankName) || distinto(body.accountHolder, current.accountHolder)) return true;
   if (secretoDistinto(body.stripeSecretKey, getStripeSecretKey()) || secretoDistinto(body.stripeWebhookSecret, getStripeWebhookSecret())) return true;
   if (distinto(body.stripePublishableKey, getStripePublishableKey())) return true;
+  const transferencia = getStripeBankTransfer();
+  if (body.stripeBankTransfer !== undefined && body.stripeBankTransfer !== transferencia.enabled) return true;
+  if (body.stripeBankTransferCountry !== undefined && body.stripeBankTransferCountry !== transferencia.country) return true;
   // Se compara con los ajustes tal como están guardados, no con
   // `getSmtpSettings()`, que da null en cuanto falta el servidor o el remitente.
   if (distinto(body.smtpHost, getSetting('smtpHost')) || distinto(body.smtpUser, getSetting('smtpUser'))) return true;
@@ -157,6 +164,8 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
       hasSecretKey: !!getStripeSecretKey(),
       hasWebhookSecret: !!getStripeWebhookSecret(),
       publishableKey: getStripePublishableKey() ?? '',
+      bankTransfer: getStripeBankTransfer().enabled,
+      bankTransferCountry: getStripeBankTransfer().country,
     },
     invoiceSeq: parseInt(getSetting('billing.invoiceSeq') || '0', 10) || 0,
     smtp: (() => {
@@ -210,6 +219,7 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     if (body.stripeSecretKey !== undefined) setSetting('stripeSecretKey', body.stripeSecretKey || null);
     if (body.stripeWebhookSecret !== undefined) setSetting('stripeWebhookSecret', body.stripeWebhookSecret || null);
     if (body.stripePublishableKey !== undefined) setSetting('stripePublishableKey', body.stripePublishableKey || null);
+    setStripeBankTransfer({ enabled: body.stripeBankTransfer, country: body.stripeBankTransferCountry });
     setSmtpSettings({
       host: body.smtpHost,
       port: body.smtpPort,

@@ -22,7 +22,9 @@ export type Provision =
   | { kind: 'hosting_plan'; planId: string }
   | { kind: 'resources'; cpuCores?: number; memoryMb?: number; diskMb?: number; projects?: number; services?: number; members?: number }
   | { kind: 'mail'; mailPlanId?: string | null }
-  | { kind: 'ai'; budgetCentsMonth?: number | null };
+  | { kind: 'ai'; budgetCentsMonth?: number | null }
+  | { kind: 'web' }
+  | { kind: 'domain' };
 
 export type ProvisionKind = Provision['kind'];
 export type ProvisionRecursos = Extract<Provision, { kind: 'resources' }>;
@@ -260,6 +262,10 @@ export function textoActiva(p: Provision, qty: number, ctx: ContextoTextos = {})
       const tope = p.budgetCentsMonth ? Math.round(p.budgetCentsMonth * qty) : 0;
       return tope > 0 ? `Activa la IA con ${dinero(tope, ctx.currency ?? 'EUR')} de tope al mes` : 'Activa la IA';
     }
+    case 'web':
+      return 'Publica la web propuesta con su dominio y un buzón';
+    case 'domain':
+      return 'Registra un dominio nuevo a nombre del cliente';
   }
 }
 
@@ -661,6 +667,8 @@ export const PROVISION_KIND_LABEL: Record<ProvisionKind, string> = {
   resources: 'Amplía recursos',
   mail: 'Activa el correo',
   ai: 'Activa la IA',
+  web: 'Web con dominio y buzón',
+  domain: 'Dominio nuevo',
 };
 
 const sinCeros = (n: number) => decimalTexto(Math.round(n * 1000) / 1000);
@@ -740,5 +748,9 @@ export function provisionDeBorrador(b: BorradorProvision): { provision: Provisio
       }
       return { provision: { kind: 'ai', budgetCentsMonth: c }, errores };
     }
+    case 'web':
+      return { provision: { kind: 'web' }, errores };
+    case 'domain':
+      return { provision: { kind: 'domain' }, errores };
   }
 }
