@@ -1,3 +1,4 @@
+import { iniciarRepasoCuadreStripe } from './stripecuadre';
 import { FastifyInstance } from 'fastify';
 import { buildApp } from './app';
 import { fireAlert } from './alerts';
@@ -132,6 +133,8 @@ async function main(): Promise<void> {
     void revisarAislamiento().catch(() => undefined);
     setInterval(() => void revisarAislamiento().catch(() => undefined), 10 * 60_000).unref();
   }
+  // Cobros de Stripe sin comisión conocida todavía: se repasan cada 15 minutos.
+  iniciarRepasoCuadreStripe();
   auditSystem('server_started', `v${config.version}`);
 
   installProcessHandlers(app);

@@ -14,6 +14,7 @@ import {
 import { getStripeWebhookSecret } from '../company';
 import { verifyStripeSignature } from '../stripe';
 import { avisoDeStripe, esEventoAvisoStripe } from '../stripeavisos';
+import { esEventoIngresoStripe, ingresoStripe } from '../stripecuadre';
 import { cobroStripeEnCurso, cobroStripeFallido, conciliarCobroStripe } from './billing';
 import { triggerDeploy } from '../deploy/deployer';
 import { forgetInstallationToken, githubAppConfig } from '../github/app';
@@ -271,6 +272,10 @@ export async function webhookRoutes(app: FastifyInstance): Promise<void> {
       } else if (ref && event?.type === 'checkout.session.async_payment_failed') {
         // El cobro diferido no se ha hecho: se puede volver a pagar.
         cobroStripeFallido(ref);
+      } else if (esEventoIngresoStripe(event?.type)) {
+        // Ingreso de Stripe en el banco: qué cobros lleva. Sin esperar: Stripe
+        // reintenta un webhook lento, y el cuadre se puede repetir sin daño.
+        void ingresoStripe(event).catch((err) => req.log.warn({ err: err instanceof Error ? err.message : String(err) }, 'Stripe: no se ha podido leer el ingreso'));
       } else if (esEventoAvisoStripe(event?.type)) {
         // Dinero que Stripe ha movido sin que la factura lo refleje (devolución,
         // reclamación, transferencia por otro importe): solo avisa.

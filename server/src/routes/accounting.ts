@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { requireAdmin, requireAuth } from '../auth';
 import { audit } from '../audit';
 import { exigirSesionDeSkyway } from '../gestionauth';
-import { getSetting, listAllInvoices, quoteRefsByInvoice, setSetting } from '../db';
+import { getInvoice, getSetting, listAllInvoices, listStripeCobros, quoteRefsByInvoice, setSetting } from '../db';
 import { getBillingAutomation, setBillingAutomation } from '../billingsettings';
 import {
   getBillingProfile,
@@ -446,6 +446,60 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
         quote_number: refs.get(i.id)?.number ?? null,
         created_at: i.created_at,
       })),
+    };
+  });
+
+  // Cuadre de los cobros de Stripe de un mes (o de un año sin `month`): por
+  // cada cobro, bruto, comisión, neto e ingreso al banco, y los totales por
+  // moneda. La comisión del mes es un gasto (encargo de Finanzas n.º 2).
+  app.get('/api/accounting/stripe', async (req, reply) => {
+    const q = z
+      .object({ year: z.coerce.number().int().min(2020).max(2100), month: z.coerce.number().int().min(1).max(12).optional() })
+      .safeParse(req.query ?? {});
+    if (!q.success) return reply.code(400).send({ error: 'Indica el año y, si quieres, el mes.', code: 'validation' });
+    const { year, month } = q.data;
+    // Mes natural en la hora del servidor, como el resto de la contabilidad.
+    const desde = new Date(year, (month ?? 1) - 1, 1).getTime();
+    const hasta = month ? new Date(year, month, 1).getTime() : new Date(year + 1, 0, 1).getTime();
+    const cobros = listStripeCobros(desde, hasta);
+    const facturas = new Map(cobros.map((c) => [c.invoice_id, getInvoice(c.invoice_id)]));
+    const totales = new Map<string, { currency: string; bruto: number; comision: number; neto: number; ingresado: number; sinCuadrar: number }>();
+    for (const c of cobros) {
+      const moneda = (c.currency ?? facturas.get(c.invoice_id)?.currency ?? 'EUR').toUpperCase();
+      const t = totales.get(moneda) ?? { currency: moneda, bruto: 0, comision: 0, neto: 0, ingresado: 0, sinCuadrar: 0 };
+      totales.set(moneda, t);
+      if (c.fee_cents === null) {
+        t.sinCuadrar += 1;
+        continue;
+      }
+      t.bruto += c.amount_cents ?? 0;
+      t.comision += c.fee_cents;
+      t.neto += c.net_cents ?? 0;
+      if (c.payout_status === 'paid') t.ingresado += c.net_cents ?? 0;
+    }
+    return {
+      year,
+      month: month ?? null,
+      cobros: cobros.map((c) => {
+        const f = facturas.get(c.invoice_id);
+        return {
+          id: c.id,
+          invoiceId: c.invoice_id,
+          invoiceNumber: f?.number ?? null,
+          workspaceId: c.workspace_id,
+          paidAt: c.paid_at,
+          currency: c.currency ?? f?.currency ?? null,
+          amountCents: c.amount_cents,
+          feeCents: c.fee_cents,
+          netCents: c.net_cents,
+          availableAt: c.available_at,
+          payoutId: c.payout_id,
+          payoutArrivalAt: c.payout_arrival_at,
+          payoutStatus: c.payout_status,
+          cuadrado: c.fee_cents !== null,
+        };
+      }),
+      totales: [...totales.values()],
     };
   });
 
