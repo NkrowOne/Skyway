@@ -25,7 +25,7 @@ import { buildApp } from '../src/app';
 import { savePortalSettings } from '../src/brandmail';
 import { setSmtpSettings } from '../src/company';
 import { config } from '../src/config';
-import { MAIL_SETTING, ajustarEsperaReintentoMailway, deliverMail, listMailLog, purgeMailLog } from '../src/correo';
+import { MAIL_SETTING, ajustarEsperaReintentoMailway, deliverMail, listMailLog } from '../src/correo';
 import { closeDb, createWorkspaceRow, getSetting, initDb, negocioRun, setSetting } from '../src/db';
 import { MAILWAY_SETTING } from '../src/mailway';
 import { canSendMail } from '../src/brandmail';
@@ -271,14 +271,6 @@ describe('envío por SMTP y registro', () => {
     expect(r).toEqual({ ok: false, error: 'Contraseña rechazada' });
     expect(ultimoLog()).toMatchObject({ transport: 'smtp', status: 'failed', error: 'Contraseña rechazada' });
     await call('PUT', '/api/mail/settings', admin(), { transport: 'mailway' });
-  });
-
-  it('purga lo anterior a 365 días', () => {
-    negocioRun(
-      "INSERT INTO mail_log (id, ts, kind, to_addr, subject, transport, status) VALUES ('ml_viejo', ?, 'test', 'a@b.c', 's', 'smtp', 'sent')",
-      Date.now() - 366 * 24 * 3600 * 1000,
-    );
-    expect(purgeMailLog()).toBe(1);
   });
 
   it('GET /api/mail/log filtra por estado y por cuenta', async () => {

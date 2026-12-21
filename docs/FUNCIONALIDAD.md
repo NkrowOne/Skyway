@@ -1108,7 +1108,7 @@ nunca aplica cambios, y se guarda en el despliegue para no pagarla dos veces.
 | `provision_jobs` | trabajos de aprovisionamiento (§6.4): `id`, `workspace_id`, `quote_id`, `line_id` (único con `quote_id`: encolar dos veces no duplica), `kind` (`hosting_plan`/`resources`/`ai`/`mail`), `payload` (JSON: `provision`, `qty`, `label`), `status` (`pending`/`done`/`failed`/`cancelled`), `attempts`, `last_error`, `result` (JSON de lo aplicado), `created_at`, `updated_at`, `done_at`, `next_attempt_at` |
 | `quotes` (inicio «al cobrar») | `recurring_start` admite `on_payment` (además de `on_accept` y `manual`); `payment_reminders` y `payment_reminder_at`: cuántos recordatorios de pago se han enviado y cuándo el último. Una base creada con la restricción anterior se rehace al arrancar (`ensureQuoteStartSchema`), sin perder filas |
 | `quotes` (aprovisionamiento) | `provision_notified_at`: el correo «Tus servicios están activos» ya se ha enviado o descartado (se marca antes de enviarlo). Las líneas del presupuesto llevan además `provision`, la instantánea de lo que activa el producto, congelada en la versión enviada |
-| `mail_log` | un registro por correo enviado o fallido por `deliverMail` (§6.5): `id`, `ts`, `workspace_id`, `kind` (`quote`, `quote_accepted`, `quote_reminder`, `quote_payment_reminder`, `welcome`, `portal_access`, `invoice`, `admin_notice`, `services_active`, `ai_key`, `invite`, `password`, `test`; `brand` si el envío no indica tipo), `to_addr`, `subject`, `transport` (`smtp`/`mailway`), `status` (`sent`/`failed`), `error`, `message_id`. Nunca guarda el cuerpo ni secretos; se purga a los 365 días |
+| `mail_log` | un registro por correo enviado o fallido por `deliverMail` (§6.5): `id`, `ts`, `workspace_id`, `kind` (`quote`, `quote_accepted`, `quote_reminder`, `quote_payment_reminder`, `welcome`, `portal_access`, `invoice`, `admin_notice`, `services_active`, `ai_key`, `invite`, `password`, `test`; `brand` si el envío no indica tipo), `to_addr`, `subject`, `transport` (`smtp`/`mailway`), `status` (`sent`/`failed`), `error`, `message_id`. Nunca guarda el cuerpo ni secretos; se borra a los 12 meses y el asunto se vacía a los 30 días (`plazos.ts`) |
 | `password_links` | enlaces de un solo uso para crear o restablecer la contraseña del panel (§4): `id`, `user_id` (cae en cascada con el usuario), `token_hash` (único; el token nunca se guarda), `purpose` (`invite`/`reset`), `created_by`, `created_at`, `expires_at`, `used_at` |
 | `recovery_codes` | códigos de recuperación de la cuenta (§4): `id`, `user_id` (cae en cascada con el usuario), `code_hash` (único; el código nunca se guarda), `created_at`, `used_at`. Generar una tanda nueva sustituye la anterior; `revocarCredencialesDeUsuario` los borra junto con los tokens y las llaves de acceso |
 | `servers` | red de servidores (§6.8): `id`, `name`, `kind` (`skyway`/`mailway`), `base_url`, `token_enc` (token cifrado; no sale por la API), `region`, `notes`, `is_local` (la fila `srv_local`, «Este servidor», se crea sola), `status` (`ok`/`down`/`unknown`), `last_checked_at`, `last_ok_at`, `last_error`, `version`, `stats` (JSON), `created_at` |
@@ -1234,6 +1234,24 @@ persistente), las imágenes `skyway/…` de proyectos borrados antes de la 0.36
 (no son datos: se pueden reconstruir y ningún proyecto nuevo las hereda) y dos
 instancias de Skyway contra el mismo Docker (los de la otra parecerían
 huérfanos).
+
+### 3.1 Plazos de conservación (`plazos.ts`, RGPD 3)
+
+Una sola tabla (`PLAZOS`) con lo que se guarda con fecha y cuánto tiempo. Los
+plazos los fija Legal (registro de tratamientos de Nubimio). La purga la hace el
+planificador una vez al día (`plazosTick`, ajuste `plazos:ultima_purga`) y deja
+en la actividad `plazos_purgados` si borró algo.
+
+| Plazo | Tabla | Conservación |
+|---|---|---|
+| `actividad` | `audit_log` | 12 meses. Con una alerta crítica abierta, desde 30 días antes de que empezara |
+| `correo_enviado` | `mail_log` | 12 meses; el asunto se vacía a los 30 días |
+| `captacion` | `captacion_oportunidades` | 12 meses desde el último cambio, salvo las `aceptada`. `captacion_bajas` nunca se borra |
+| `aceptaciones` | `aceptaciones_legales` | 5 años desde el fin del contrato (`contratos_fin`, al eliminar la cuenta) |
+| `facturas` | `workspace_invoices` | Nunca se borran solas: a los 6 años de su emisión se abre un aviso |
+
+Las alertas resueltas tienen su propio plazo, más corto (90 días, `db.ts`).
+Los meses se cuentan por el calendario (UTC).
 
 ---
 
@@ -3199,8 +3217,8 @@ la prueba de Ajustes) pasa por `deliverMail`. Nunca lanza y deja una fila en
   no indica tipo. Los que afectan a una cuenta llevan su `workspace_id`.
 - **Registro**: `GET /api/mail/log` (filtros `workspaceId`, `status`, `limit` hasta
   500). Sin cuerpos ni claves; el error de un envío fallido se guarda con lo que
-  parezca una clave tachado. La tarea periódica borra lo de más de 365 días (como
-  mucho cada 6 horas).
+  parezca una clave tachado. Los plazos de conservación (`plazos.ts`) borran lo
+  de más de 12 meses y vacían el asunto a los 30 días, una vez al día.
 - **Disponibilidad** (`mailReady`): con `mailway`, hay clave legible, Mailway
   conectado y dirección del panel (o, si no, SMTP permitido y configurado); con
   `smtp`, el SMTP configurado. `canSendMail()` de los avisos y del acceso al Área

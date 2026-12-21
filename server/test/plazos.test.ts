@@ -1,0 +1,173 @@
+/**
+ * Plazos de conservación (RGPD 3): una sola tabla, 12 meses por el calendario
+ * para la actividad, el correo enviado y la captación sin respuesta; el asunto
+ * del correo se vacía a los 30 días; las aceptaciones del contrato duran 5 años
+ * desde el fin; las facturas nunca se borran solas, solo se avisa.
+ */
+import type { FastifyInstance } from 'fastify';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app';
+import { closeDb, createUser, createWorkspaceRow, getSetting, initDb, insertAlert, negocioAll, negocioGet, negocioRun } from '../src/db';
+import { registrarFinContrato } from '../src/legal';
+import { PLAZOS, haceMeses, plazosTick, purgarPlazos } from '../src/plazos';
+import { hashPassword } from '../src/util';
+
+const SAME_ORIGIN = { 'sec-fetch-site': 'same-origin' };
+const DIA = 86_400_000;
+let app: FastifyInstance;
+let adminCookie = '';
+
+beforeAll(async () => {
+  initDb();
+  createUser('admin@plazos.test', hashPassword('secreto123'), 'admin');
+  app = buildApp();
+  await app.ready();
+  const r = await app.inject({
+    method: 'POST',
+    url: '/api/auth/login',
+    headers: { ...SAME_ORIGIN, 'content-type': 'application/json' },
+    payload: JSON.stringify({ email: 'admin@plazos.test', password: 'secreto123' }),
+  });
+  const set = r.headers['set-cookie'];
+  adminCookie = (Array.isArray(set) ? set[0] : String(set)).split(';')[0];
+});
+
+afterAll(async () => {
+  await app.close();
+  closeDb();
+});
+
+function aceptacion(id: string, workspaceId: string, at: number): void {
+  negocioRun(
+    `INSERT INTO aceptaciones_legales (id, workspace_id, documento, version, url, at, via) VALUES (?, ?, 'encargo', '1', 'https://nubimio.test/contrato', ?, 'client_link')`,
+    id,
+    workspaceId,
+    at,
+  );
+}
+
+const idsDe = (sql: string) => negocioAll<{ id: string }>(sql).map((f) => f.id).sort();
+
+describe('tabla de plazos', () => {
+  it('cada plazo apunta a una tabla y una columna que existen', () => {
+    for (const p of PLAZOS) {
+      const cols = negocioAll<{ name: string }>(`PRAGMA table_info(${p.tabla})`).map((c) => c.name);
+      expect(cols, `${p.tabla}.${p.columna}`).toContain(p.columna);
+    }
+    expect(Object.fromEntries(PLAZOS.map((p) => [p.id, p.meses]))).toEqual({
+      actividad: 12,
+      correo_enviado: 12,
+      captacion: 12,
+      aceptaciones: 60,
+      facturas: 72,
+    });
+  });
+
+  it('haceMeses cuenta por meses del calendario y ajusta el último día', () => {
+    expect(new Date(haceMeses(Date.UTC(2027, 2, 31, 10), 12)).toISOString()).toBe('2026-03-31T10:00:00.000Z');
+    expect(new Date(haceMeses(Date.UTC(2028, 1, 29), 12)).toISOString()).toBe('2027-02-28T00:00:00.000Z');
+  });
+});
+
+describe('purga', () => {
+  const ahora = Date.UTC(2030, 5, 15, 12);
+
+  it('actividad, correo y captación: borra lo de más de 12 meses y conserva lo demás', () => {
+    const viejo = Date.UTC(2029, 5, 15, 11);
+    const justo = Date.UTC(2029, 5, 15, 13);
+    const audit = { run: (...a: unknown[]) => negocioRun("INSERT INTO audit_log (id, ts, actor, action) VALUES (?, ?, 'prueba', 'prueba')", ...a) };
+    audit.run('au_viejo', viejo);
+    audit.run('au_justo', justo);
+    const mail = { run: (...a: unknown[]) => negocioRun("INSERT INTO mail_log (id, ts, kind, to_addr, subject, transport, status) VALUES (?, ?, 'test', 'a@b.test', 'Asunto', 'smtp', 'sent')", ...a) };
+    mail.run('ml_viejo', viejo);
+    mail.run('ml_justo', justo);
+    const op = { run: (...a: unknown[]) => negocioRun("INSERT INTO captacion_oportunidades (id, slug, nombre, estado, datos, created_at, updated_at) VALUES (?, ?, 'Negocio', ?, '{}', ?, ?)", ...a) };
+    op.run('op_vieja', 'op-vieja', 'presentada', viejo, viejo);
+    op.run('op_rechazada', 'op-rechazada', 'rechazada', viejo, viejo);
+    op.run('op_aceptada', 'op-aceptada', 'aceptada', viejo, viejo);
+    op.run('op_reciente', 'op-reciente', 'presentada', viejo, justo);
+    negocioRun("INSERT INTO captacion_bajas (id, tipo, huella, created_at) VALUES ('baja_vieja', 'correo', 'h', ?)", viejo);
+
+    purgarPlazos(ahora);
+
+    expect(idsDe("SELECT id FROM audit_log WHERE id LIKE 'au_%'")).toEqual(['au_justo']);
+    expect(idsDe("SELECT id FROM mail_log WHERE id LIKE 'ml_%'")).toEqual(['ml_justo']);
+    expect(idsDe('SELECT id FROM captacion_oportunidades')).toEqual(['op_aceptada', 'op_reciente']);
+    // La lista de no contactar nunca se borra.
+    expect(idsDe('SELECT id FROM captacion_bajas')).toEqual(['baja_vieja']);
+  });
+
+  it('el asunto del correo se vacía a los 30 días y la fila sigue', () => {
+    const mail = { run: (...a: unknown[]) => negocioRun("INSERT INTO mail_log (id, ts, kind, to_addr, subject, transport, status) VALUES (?, ?, 'test', 'a@b.test', 'Factura 12', 'smtp', 'sent')", ...a) };
+    mail.run('asu_viejo', ahora - 31 * DIA);
+    mail.run('asu_reciente', ahora - 29 * DIA);
+    const r = purgarPlazos(ahora);
+    expect(r.asunto_correo).toBeGreaterThanOrEqual(1);
+    expect(negocioAll("SELECT id, subject, to_addr FROM mail_log WHERE id LIKE 'asu_%' ORDER BY id")).toEqual([
+      { id: 'asu_reciente', subject: 'Factura 12', to_addr: 'a@b.test' },
+      { id: 'asu_viejo', subject: '', to_addr: 'a@b.test' },
+    ]);
+  });
+
+  it('con una incidencia crítica abierta no se borra la actividad de esas fechas', () => {
+    const viejo = Date.UTC(2029, 0, 1);
+    negocioRun("INSERT INTO audit_log (id, ts, actor, action) VALUES ('au_incidencia', ?, 'prueba', 'prueba')", viejo);
+    const alerta = insertAlert({ severity: 'critical', type: 'prueba', title: 'Incidencia', message: 'En curso' })!;
+    negocioRun('UPDATE alerts SET ts = ? WHERE id = ?', viejo + 10 * DIA, alerta.id);
+    purgarPlazos(ahora);
+    expect(idsDe("SELECT id FROM audit_log WHERE id = 'au_incidencia'")).toEqual(['au_incidencia']);
+    negocioRun('UPDATE alerts SET resolved_at = ? WHERE id = ?', ahora, alerta.id);
+    purgarPlazos(ahora);
+    expect(idsDe("SELECT id FROM audit_log WHERE id = 'au_incidencia'")).toEqual([]);
+  });
+
+  it('aceptaciones: con la cuenta viva se quedan; tras el fin, 5 años desde el fin', () => {
+    const viva = createWorkspaceRow('Cuenta viva');
+    aceptacion('ac_viva', viva.id, Date.UTC(2020, 0, 1));
+    aceptacion('ac_fin_reciente', 'ws_fin_reciente', Date.UTC(2020, 0, 1));
+    registrarFinContrato('ws_fin_reciente', Date.UTC(2026, 0, 1));
+    aceptacion('ac_fin_viejo', 'ws_fin_viejo', Date.UTC(2020, 0, 1));
+    registrarFinContrato('ws_fin_viejo', Date.UTC(2025, 5, 1));
+    // Una cuenta borrada antes de anotar el fin: cuenta desde la última aceptación.
+    aceptacion('ac_huerfana_vieja', 'ws_huerfana', Date.UTC(2024, 0, 1));
+    aceptacion('ac_huerfana_otra', 'ws_huerfana_2', Date.UTC(2026, 0, 1));
+
+    purgarPlazos(ahora);
+
+    expect(idsDe('SELECT id FROM aceptaciones_legales')).toEqual(['ac_fin_reciente', 'ac_huerfana_otra', 'ac_viva']);
+    expect(negocioGet("SELECT 1 AS n FROM contratos_fin WHERE workspace_id = 'ws_fin_viejo'")).toBeUndefined();
+  });
+
+  it('facturas de más de 6 años: no se borran, se abre un aviso', () => {
+    const ws = createWorkspaceRow('Cuenta con facturas');
+    negocioRun(
+      "INSERT INTO workspace_invoices (id, workspace_id, period_start, period_end, status, issued_at, created_at) VALUES ('inv_vieja', ?, 0, 0, 'issued', ?, ?)",
+      ws.id,
+      Date.UTC(2024, 0, 1),
+      Date.UTC(2024, 0, 1),
+    );
+    const r = purgarPlazos(Date.UTC(2030, 1, 1));
+    expect(r.facturas_antiguas).toBe(1);
+    expect(negocioGet("SELECT id FROM workspace_invoices WHERE id = 'inv_vieja'")).toBeTruthy();
+    expect(negocioGet("SELECT title FROM alerts WHERE dedupe_key = 'plazos:facturas_antiguas' AND resolved_at IS NULL")).toEqual({
+      title: 'Facturas con más de 6 años',
+    });
+  });
+
+  it('el planificador purga una vez al día como mucho', () => {
+    const t = Date.UTC(2031, 0, 10);
+    expect(plazosTick(t)).not.toBeNull();
+    expect(plazosTick(t + 3_600_000)).toBeNull();
+    expect(getSetting('plazos:ultima_purga')).toBe(String(t));
+    expect(plazosTick(t + DIA)).not.toBeNull();
+  });
+});
+
+describe('fin del contrato', () => {
+  it('eliminar una cuenta anota el fin del contrato', async () => {
+    const ws = createWorkspaceRow('Cuenta que se va');
+    const r = await app.inject({ method: 'DELETE', url: `/api/workspaces/${ws.id}`, headers: { cookie: adminCookie, ...SAME_ORIGIN } });
+    expect(r.statusCode, r.body).toBe(200);
+    expect(negocioGet<{ fin_at: number }>('SELECT fin_at FROM contratos_fin WHERE workspace_id = ?', ws.id)?.fin_at).toBeGreaterThan(0);
+  });
+});

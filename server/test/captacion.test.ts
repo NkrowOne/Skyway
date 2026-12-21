@@ -9,7 +9,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { RUTAS_CAPTACION, hashCaptacion, reiniciarLimiteCaptacion } from '../src/captacionauth';
-import { closeDb, countCaptacionBajas, createUser, getSetting, initDb, insertApiToken, insertCaptacionKey, listAudit, listCaptacionKeys } from '../src/db';
+import { closeDb, countCaptacionBajas, createUser, getSetting, initDb, insertApiToken, insertCaptacionKey, listAudit, listCaptacionKeys, negocioGet, negocioRun } from '../src/db';
+import { purgarPlazos } from '../src/plazos';
 import { createHash } from 'crypto';
 import { huellaBaja, normalizarDominio, olvidarSecretoBajas } from '../src/routes/captacion';
 import type { UserRow } from '../src/types';
@@ -230,6 +231,18 @@ describe('bajas', () => {
     // El mismo secreto tras olvidarlo en memoria: las bajas se siguen reconociendo.
     olvidarSecretoBajas();
     expect(huellaBaja('correo', 'hola@ejemplo.es')).toBe(h);
+  });
+
+  it('una baja de hace 2 años sigue bloqueando tras la purga de los plazos (RGPD 3)', async () => {
+    const haceDosAnios = Date.now() - 730 * 86_400_000;
+    negocioRun('UPDATE captacion_bajas SET created_at = ?', haceDosAnios);
+    negocioRun("UPDATE captacion_oportunidades SET updated_at = ? WHERE slug = 'beer-66'", haceDosAnios);
+    purgarPlazos();
+    // La ficha del negocio se va; la lista de no contactar se queda entera.
+    expect(negocioGet("SELECT 1 AS n FROM captacion_oportunidades WHERE slug = 'beer-66'")).toBeUndefined();
+    expect(countCaptacionBajas()).toBe(2);
+    const r = await call('POST', '/api/captacion/bajas/consulta', conClave(), { correos: ['hola@ejemplo.es'], dominios: ['www.ejemplo.es'] });
+    expect(r.json).toEqual({ deBaja: true, motivos: ['correo', 'dominio'] });
   });
 
   it('una oportunidad nueva con un contacto de baja nace como «no contactar»', async () => {

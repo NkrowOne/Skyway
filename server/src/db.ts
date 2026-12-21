@@ -5503,7 +5503,8 @@ export function setModelPriceExtras(model: string, fields: Record<string, unknow
 
 /**
  * `mail_log`: una fila por mensaje enviado (o fallido) por `deliverMail`, con el
- * transporte que acabó usándose. Se purga a los 365 días (`correo.ts`). Nunca
+ * transporte que acabó usándose. Se borra a los 12 meses y el asunto se vacía a
+ * los 30 días (`plazos.ts`). Nunca
  * guarda el cuerpo ni secretos.
  */
 function ensureMailSchema(): void {
@@ -6334,6 +6335,13 @@ function ensureAceptacionesLegalesSchema(): void {
       UNIQUE (workspace_id, documento, version)
     );
     CREATE INDEX IF NOT EXISTS idx_aceptaciones_legales_doc ON aceptaciones_legales(documento, workspace_id);
+    -- Fin del contrato de una cuenta (RGPD 3, plazos.ts): desde aquí cuentan
+    -- los 5 años de conservación de sus aceptaciones. Sin clave foránea: la
+    -- cuenta ya no existe cuando se anota.
+    CREATE TABLE IF NOT EXISTS contratos_fin (
+      workspace_id TEXT PRIMARY KEY,
+      fin_at INTEGER NOT NULL
+    );
   `);
 }
 // ---------- fin de Documentos legales ----------
