@@ -1177,6 +1177,9 @@ export function initDb(): void {
   // Exportaciones de los datos de una cuenta (RGPD 1, bloque propio al final).
   ensureExportacionesSchema();
 
+  // Supresiones de los datos de una cuenta (RGPD 2, bloque propio al final).
+  ensureSupresionesSchema();
+
   // Transferencias recibidas en Qonto y su conciliación (bloque propio al final).
   ensureQontoSchema();
   // Siempre lo último: recorre tablas de todos los bloques de arriba.
@@ -6758,6 +6761,14 @@ function ensureExportacionesSchema(): void {
     );
     CREATE INDEX IF NOT EXISTS idx_exportaciones_ws ON exportaciones(workspace_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_exportaciones_estado ON exportaciones(estado, expires_at);
+  `);
+}
+// ---------- fin de Exportaciones ----------
+// ---------- Supresiones de los datos de una cuenta ----------
+// RGPD 2. La lógica, en `supresion.ts`. Función propia para que, al partir
+// `db.ts` por áreas, se mueva entera.
+function ensureSupresionesSchema(): void {
+  db.exec(`
     -- Supresiones de los datos de una cuenta (RGPD 2, supresion.ts). Sin clave
     -- foránea: es el registro de lo hecho (art. 5.2) y sobrevive a la cuenta.
     -- Guarda el contacto al que va el certificado, capturado antes de borrar.
@@ -6784,7 +6795,7 @@ function ensureExportacionesSchema(): void {
     CREATE INDEX IF NOT EXISTS idx_supresiones_estado ON supresiones(estado, intento_at);
   `);
 }
-// ---------- fin de Exportaciones ----------
+// ---------- fin de Supresiones ----------
 // ---------- Transferencias recibidas en Qonto ----------
 // Un ingreso por movimiento de Qonto (`qonto_id` único): es lo que impide
 // imputar dos veces la misma transferencia. La lógica, en `transferencias.ts`.
