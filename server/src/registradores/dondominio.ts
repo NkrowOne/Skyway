@@ -224,3 +224,30 @@ export async function codigoTrasladoDd(cred: DdCredenciales, dominio: string): P
   const data = await llamar(cred, 'domain/getauthcode', { domain: dominio });
   return typeof data.authcode === 'string' && data.authcode ? data.authcode : null;
 }
+
+export interface DdSaldo {
+  /** Saldo disponible en céntimos (hacia abajo); null si no se entiende. */
+  saldoCents: number | null;
+  /** Umbral de aviso que tiene puesto la cuenta en Dondominio, en céntimos. */
+  umbralCents: number | null;
+  moneda: string | null;
+}
+
+/**
+ * Saldo de la cuenta de Dondominio (`account/info`). Campos según su
+ * documentación (consultada el 21-12-2026, https://dondominio.dev/es/api/docs/api/):
+ * `balance` (saldo disponible), `threshold` (umbral de aviso) y `currency`.
+ * Tolerante: acepta número o texto, y si no lo entiende devuelve null.
+ */
+export async function saldoDd(cred: DdCredenciales): Promise<DdSaldo> {
+  const data = await llamar(cred, 'account/info', {});
+  const cents = (v: unknown): number | null => {
+    const n = typeof v === 'number' ? v : typeof v === 'string' ? Number(v.replace(',', '.')) : NaN;
+    return Number.isFinite(n) ? Math.floor(Math.round(n * 1000) / 10) : null;
+  };
+  return {
+    saldoCents: cents(data.balance),
+    umbralCents: cents(data.threshold),
+    moneda: typeof data.currency === 'string' ? data.currency.toUpperCase() : null,
+  };
+}

@@ -2129,6 +2129,77 @@ function BillingSettings({ detail, onSaved }: { detail: Detail; onSaved: () => v
 
 // ---------------- Página ----------------
 
+/** Código de cliente y números de WhatsApp vinculados a la cuenta. */
+function WhatsappCuenta({ workspaceId }: { workspaceId: string }) {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const [quitar, setQuitar] = useState<{ id: string; numero: string } | null>(null);
+  const datos = useQuery({
+    queryKey: ['workspace-whatsapp', workspaceId],
+    queryFn: () =>
+      api.get<{ codigo: string; numeros: { id: string; numero: string; metodo: 'telefono' | 'correo'; verificadoEl: number }[] }>(
+        `/workspaces/${encodeURIComponent(workspaceId)}/whatsapp`,
+      ),
+  });
+  const quitarNumero = useMutation({
+    mutationFn: (numeroId: string) => api.del(`/workspaces/${encodeURIComponent(workspaceId)}/whatsapp/numeros/${encodeURIComponent(numeroId)}`),
+    onSuccess: () => {
+      setQuitar(null);
+      toast('Número desvinculado', 'ok');
+      void qc.invalidateQueries({ queryKey: ['workspace-whatsapp', workspaceId] });
+    },
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
+
+  return (
+    <section className="card p-5">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-base font-semibold">WhatsApp</h2>
+        {datos.data?.codigo && (
+          <span className="inline-flex items-center gap-1.5 text-sm">
+            <span className="text-sub">Código de cliente</span>
+            <span className="font-mono font-medium">{datos.data.codigo}</span>
+            <CopyButton value={datos.data.codigo} />
+          </span>
+        )}
+      </div>
+      {datos.isLoading ? (
+        <Skeleton className="h-10" />
+      ) : datos.isError ? (
+        <ErrorState compact error={datos.error} onRetry={() => datos.refetch()} retrying={datos.isFetching} />
+      ) : !datos.data || datos.data.numeros.length === 0 ? (
+        <p className="text-sm text-sub">Ningún número vinculado. El cliente lo vincula escribiendo su código de cliente por WhatsApp.</p>
+      ) : (
+        <ul className="divide-y divide-line">
+          {datos.data.numeros.map((n) => (
+            <li key={n.id} className="flex min-w-0 items-center justify-between gap-3 py-2">
+              <span className="min-w-0 text-sm">
+                <span className="tnum">{n.numero}</span>
+                <span className="text-sub">
+                  {' · '}
+                  {n.metodo === 'telefono' ? 'verificado por el teléfono de la ficha' : 'verificado por correo'} · {new Date(n.verificadoEl).toLocaleDateString('es-ES')}
+                </span>
+              </span>
+              <Button size="sm" variant="secondary" onClick={() => setQuitar({ id: n.id, numero: n.numero })}>
+                Quitar
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <ConfirmModal
+        open={!!quitar}
+        title="Quitar el número"
+        message={`${quitar?.numero ?? ''} dejará de poder consultar esta cuenta por WhatsApp hasta que se vuelva a verificar.`}
+        confirmLabel="Quitar"
+        onConfirm={() => quitar && quitarNumero.mutate(quitar.id)}
+        onClose={() => setQuitar(null)}
+        loading={quitarNumero.isPending}
+      />
+    </section>
+  );
+}
+
 export default function WorkspacePage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -2255,6 +2326,7 @@ export default function WorkspacePage() {
           <div className="flex flex-col gap-5">
             <ServiciosCuenta workspaceId={ws.id} isAdmin={!!isAdmin} sinRecursos onOpenTab={setTab} />
             <ResumenTab detail={d} isAdmin={!!isAdmin} plans={plans.data?.plans ?? []} onSaved={refresh} />
+            {isAdmin && <WhatsappCuenta workspaceId={ws.id} />}
             {isAdmin && <ServidorCuenta workspaceId={ws.id} serverId={ws.server_id} />}
           </div>
         )}

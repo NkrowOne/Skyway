@@ -9,7 +9,7 @@
  * no nacer junto con todo lo demás.
  */
 import { auditSystem } from './audit';
-import { brandName, portalPublicUrl, sendBrandMail, supportEmail } from './brandmail';
+import { brandName, portalPublicUrl, saludoCorreo, sendBrandMail, supportEmail } from './brandmail';
 import { normalizeCountry } from './countries';
 import { createUser, createWorkspaceRow, getPlan, getUser, getUserByEmail, getWorkspace, listWorkspaceUsers, updateWorkspace } from './db';
 import { suscribirExcesoDelPlan } from './tope';
@@ -192,6 +192,7 @@ export async function sendPortalWelcome(userId: string): Promise<boolean> {
       label: 'Bienvenida',
       preheader: 'Su cuenta está creada. Así accede al Área de clientes.',
       paragraphs: [
+        saludoCorreo(ws?.contact_name || ws?.name),
         'Hemos creado su cuenta con este correo electrónico.',
         'Desde el Área de clientes puede consultar sus presupuestos, facturas y servicios. Para acceder, introduzca su correo electrónico y recibirá un enlace de acceso: **no necesita contraseña**.',
       ],

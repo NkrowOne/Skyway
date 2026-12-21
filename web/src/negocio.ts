@@ -256,8 +256,6 @@ export interface PortalSettings {
   supportEmail: string;
   /** Actividad que acompaña a la marca en el pie de los correos. */
   activity?: string;
-  /** WhatsApp de atención al cliente en el pie de los correos. */
-  whatsapp?: string;
   /** Los correos llevan un logotipo subido (si no, el de Nubimio). */
   customLogo?: boolean;
   loginEnabled: boolean;

@@ -13,7 +13,7 @@
  */
 import crypto from 'crypto';
 import { hashApiToken } from './auth';
-import { brandName, canSendMail, getPortalSettings, portalPublicUrl, sendBrandMail } from './brandmail';
+import { brandName, canSendMail, getPortalSettings, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
 import { consumePortalLoginToken, countPortalLoginTokensSince, getUser, getUserByEmail, getWorkspace, insertPortalLoginToken, prunePortalTokens } from './db';
 import { UserRow, WorkspaceRow } from './types';
 
@@ -100,6 +100,7 @@ export function requestPortalAccess(emailRaw: string, keyId: string): AccessRequ
     preheader: 'Su enlace de acceso caduca en 15 minutos y solo se puede usar una vez.',
     showUrl: true,
     paragraphs: [
+      saludoCorreo(workspace.name),
       'Se ha solicitado un enlace para acceder al Área de clientes con su cuenta. Pulse el botón para acceder.',
       'El enlace **caduca en 15 minutos** y solo se puede usar una vez.',
     ],

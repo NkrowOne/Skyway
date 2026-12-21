@@ -28,7 +28,7 @@
  *   mandarlo en los recordatorios.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { canSendMail, notifyAdmin, portalPublicUrl, sendBrandMail } from './brandmail';
+import { canSendMail, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
 import { aplicarDnsDominios } from './cloudflaredns';
 import { tokenCloudflareGuardado } from './cloudflareconfig';
 import {
@@ -280,6 +280,12 @@ function correoCliente(a: Pick<AltaRow, 'workspace_id' | 'quote_id'>): string | 
   if (q?.email && EMAIL_RE.test(q.email)) return q.email.toLowerCase();
   const ws = getWorkspace(a.workspace_id);
   return ws?.billing_email && EMAIL_RE.test(ws.billing_email) ? ws.billing_email.toLowerCase() : null;
+}
+
+/** Saludo de los correos al cliente: la persona de contacto del presupuesto o de la cuenta y, sin ella, el nombre de la cuenta. */
+function saludoCliente(a: Pick<AltaRow, 'workspace_id' | 'quote_id'>): string {
+  const ws = getWorkspace(a.workspace_id);
+  return saludoCorreo(getQuote(a.quote_id)?.contact_name?.trim() || ws?.contact_name?.trim() || ws?.name);
 }
 
 /** Enlace del cliente a su página del alta, o null si no hay URL pública o no se puede descifrar. */
@@ -799,7 +805,7 @@ async function presupuestoExtra(a: AltaRow, linea: { label: string; unitCents: n
 }
 
 /** El cliente elige un nombre (de la lista o uno que ha comprobado). */
-export async function elegirDominio(a: AltaRow, texto: string, via: 'web' | 'correo'): Promise<{ alta: AltaRow; presupuestoUrl: string | null }> {
+export async function elegirDominio(a: AltaRow, texto: string, via: 'web' | 'correo' | 'whatsapp'): Promise<{ alta: AltaRow; presupuestoUrl: string | null }> {
   asegurarAbierta(a);
   if (a.dominio && a.estado !== 'esperando_dominio') throw new AltaError(409, 'ya_elegido', 'Ya ha elegido un dominio.');
   if (a.modo !== 'nuevo' || a.estado !== 'esperando_dominio') throw new AltaError(409, 'ya_elegido', 'En este momento no se puede elegir un dominio.');
@@ -810,7 +816,7 @@ export async function elegirDominio(a: AltaRow, texto: string, via: 'web' | 'cor
   const opciones = opcionesDe(a).filter((o) => o.dominio !== dominio);
   const ext = extensionDe(dominio) ?? 'es';
   opciones.push({ dominio, precioCents: comprobado.precioCents, sobrecosteCents: comprobado.sobrecosteCents, extension: ext });
-  evento(a.id, 'elegido', `El cliente ha elegido ${dominio} (${via === 'correo' ? 'respondiendo al correo' : 'en la web'}).`);
+  evento(a.id, 'elegido', `El cliente ha elegido ${dominio} (${via === 'correo' ? 'respondiendo al correo' : via === 'whatsapp' ? 'por WhatsApp' : 'en la web'}).`);
   if (comprobado.sobrecosteCents > 0) {
     const reservada = negocioRun(
       "UPDATE altas_web SET dominio = ?, opciones = ?, estado = 'esperando_pago_extra', siguiente_at = NULL, updated_at = ? WHERE id = ? AND estado = 'esperando_dominio' AND modo = 'nuevo' AND dominio IS NULL",
@@ -915,6 +921,7 @@ export async function enviarCodigoTraslado(altaId: string): Promise<{ enviado: b
         preheader: 'Instrucciones para trasladar su dominio .es a otro proveedor.',
         heading: 'Cómo trasladar su dominio',
         paragraphs: [
+          saludoCliente(a),
           'Los dominios .es no utilizan código de traslado. Para llevar su dominio a otro proveedor, solicite el traslado en el proveedor nuevo.',
           'Recibirá un correo en esta dirección, que es la del titular del dominio, para confirmarlo. El traslado se completa en unos días.',
         ],
@@ -940,6 +947,7 @@ export async function enviarCodigoTraslado(altaId: string): Promise<{ enviado: b
     preheader: 'El código para trasladar su dominio a otro proveedor.',
     heading: 'Código de traslado de su dominio',
     paragraphs: [
+      saludoCliente(a),
       'Este es el código para trasladar su dominio a otro proveedor. Introdúzcalo en el proveedor nuevo cuando se lo solicite.',
       '**No lo comparta con nadie más**: con él se puede trasladar el dominio.',
     ],
@@ -1034,6 +1042,7 @@ async function enviar(a: AltaRow, correo: CorreoAlta, clave: string): Promise<bo
     to,
     formal: true,
     ...correo,
+    paragraphs: [saludoCliente(a), ...correo.paragraphs],
     subject: `${correo.subject} [${referenciaAlta(a)}]`,
     replyTo: buzonRespuestas() ?? undefined,
     kind: 'alta_web',

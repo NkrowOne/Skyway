@@ -82,6 +82,7 @@ function stmt(sql: string): Database.Statement<unknown[], unknown> {
 
 export function initDb(): void {
   stmtCache.clear();
+  codigoClienteListo = false;
   db = new Database(path.join(config.dataDir, 'skyway.db'));
   db.pragma('journal_mode = WAL');
   db.pragma('synchronous = NORMAL');
@@ -1163,6 +1164,8 @@ export function initDb(): void {
 
   // Renovaciones anuales: recordatorios, corte de la web y el correo por impago y renovación del dominio (bloque propio al final).
   ensureRenovacionesSchema();
+  // WhatsApp de Nubimio: código de cliente, números, conversaciones, acciones y cola de salida (bloque propio al final).
+  ensureWhatsappSchema();
 
   // Documentos aceptados al contratar: contrato de encargo y condiciones de dominios (bloque propio al final).
   ensureAceptacionesLegalesSchema();
@@ -4027,6 +4030,9 @@ export function createWorkspaceRow(name: string, init: WorkspaceInit = {}): Work
   ).run(row);
   // Primer tramo del historial de plan: desde la contratación (o el alta si no hay plan).
   recordPlanChange(row.id, row.plan_id, row.plan_since ?? row.created_at);
+  // Código de cliente (`NB-XXXX`): lo llevan sus facturas y correos y es con el que habla por WhatsApp.
+  // Durante `initDb` la columna puede no existir aún: la rellena `ensureWhatsappSchema` al final.
+  if (codigoClienteListo) row.client_code = asignarCodigoCliente(row.id);
   return row;
 }
 
@@ -6316,6 +6322,212 @@ export function listStripeCobros(desde: number, hasta: number): StripeCobroRow[]
   return stmt('SELECT * FROM stripe_cobros WHERE paid_at >= ? AND paid_at < ? ORDER BY paid_at, id').all(desde, hasta) as StripeCobroRow[];
 }
 // --- fin del cuadre de Stripe ---
+
+
+// --- WhatsApp de Nubimio (contrato v1, 21-12-2026) ---
+
+/** Alfabeto del código de cliente: sin 0/O, 1/I ni letras que se confunden al dictarlo. */
+export const ALFABETO_CODIGO_CLIENTE = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+export const CODIGO_CLIENTE_RE = /^NB-[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}$/;
+
+function codigoClienteAleatorio(): string {
+  let out = 'NB-';
+  for (let i = 0; i < 4; i++) out += ALFABETO_CODIGO_CLIENTE[crypto.randomInt(ALFABETO_CODIGO_CLIENTE.length)];
+  return out;
+}
+
+/**
+ * Da a la cuenta su código de cliente si aún no lo tiene y lo devuelve. Único
+ * por el índice: si el sorteo choca (32^4 ≈ un millón de códigos), se repite.
+ */
+export function asignarCodigoCliente(workspaceId: string): string {
+  const actual = stmt('SELECT client_code FROM workspaces WHERE id = ?').get(workspaceId) as { client_code: string | null } | undefined;
+  if (actual?.client_code) return actual.client_code;
+  for (let intento = 0; intento < 50; intento++) {
+    const codigo = codigoClienteAleatorio();
+    try {
+      const n = stmt('UPDATE workspaces SET client_code = ? WHERE id = ? AND client_code IS NULL').run(codigo, workspaceId).changes;
+      if (n === 1) return codigo;
+      const otra = stmt('SELECT client_code FROM workspaces WHERE id = ?').get(workspaceId) as { client_code: string | null } | undefined;
+      if (otra?.client_code) return otra.client_code;
+    } catch {
+      /* el código ya era de otra cuenta: se sortea otro */
+    }
+  }
+  throw new Error('No se ha podido asignar un código de cliente.');
+}
+
+export function getWorkspaceByClientCode(codigo: string): WorkspaceRow | undefined {
+  return stmt('SELECT * FROM workspaces WHERE client_code = ?').get(codigo) as WorkspaceRow | undefined;
+}
+
+/**
+ * Esquema del WhatsApp de Nubimio (`whatsapp.ts`). Skyway es el registro: el
+ * bot no tiene base de datos propia.
+ *
+ * - `workspaces.client_code`: `NB-XXXX`, único; se da a todas las cuentas que
+ *   existan (idempotente) y a cada una nueva al crearla.
+ * - `whatsapp_numbers`: números verificados. Un número habla por UNA cuenta
+ *   (`wa_id` único): la cuenta de cada petición del bot sale de aquí.
+ * - `whatsapp_verifications`: código de 6 cifras enviado al correo (solo su hash).
+ * - `whatsapp_intentos` y `whatsapp_bloqueos`: topes por número, cuenta y global.
+ * - `whatsapp_conversations` / `whatsapp_messages`: la bandeja (se purgan a los 12 meses).
+ * - `whatsapp_acciones`: lo que el bot propone y la persona confirma con un botón.
+ * - `whatsapp_salida`: cola de mensajes que Skyway quiere enviar; el bot la vacía.
+ * - `whatsapp_avisos`: qué aviso a Eduardo ya se dio (uno hasta que cambie algo).
+ * - `whatsapp_keys`: claves `skw_` del bot, solo su hash.
+ * - `whatsapp_pruebas`: `wamid` de las pruebas firmadas de Meta ya usadas, por
+ *   ámbito (`whatsappprueba.ts`): cada una vale una vez. Se purgan a los 20 min.
+ * - `whatsapp_ia_usos`: respuestas con IA por día de Madrid y número (topes).
+ */
+let codigoClienteListo = false;
+
+function ensureWhatsappSchema(): void {
+  ensureColumn('workspaces', 'client_code', 'TEXT');
+  codigoClienteListo = true;
+  db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_workspaces_client_code ON workspaces(client_code) WHERE client_code IS NOT NULL;
+    CREATE TABLE IF NOT EXISTS whatsapp_numbers (
+      id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      wa_id TEXT NOT NULL UNIQUE,
+      method TEXT NOT NULL CHECK (method IN ('telefono', 'correo')),
+      verified_at INTEGER NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_whatsapp_numbers_ws ON whatsapp_numbers(workspace_id);
+    CREATE TABLE IF NOT EXISTS whatsapp_verifications (
+      id TEXT PRIMARY KEY,
+      wa_id TEXT NOT NULL,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      code_hash TEXT NOT NULL,
+      expires_at INTEGER NOT NULL,
+      used_at INTEGER,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_whatsapp_verif_wa ON whatsapp_verifications(wa_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_whatsapp_verif_ws ON whatsapp_verifications(workspace_id, created_at);
+    CREATE TABLE IF NOT EXISTS whatsapp_intentos (
+      id TEXT PRIMARY KEY,
+      clave TEXT NOT NULL,
+      tipo TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_whatsapp_intentos ON whatsapp_intentos(tipo, clave, created_at);
+    CREATE TABLE IF NOT EXISTS whatsapp_bloqueos (
+      clave TEXT NOT NULL,
+      tipo TEXT NOT NULL,
+      hasta INTEGER NOT NULL,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (tipo, clave)
+    );
+    CREATE TABLE IF NOT EXISTS whatsapp_conversations (
+      id TEXT PRIMARY KEY,
+      wa_id TEXT NOT NULL UNIQUE,
+      workspace_id TEXT REFERENCES workspaces(id) ON DELETE SET NULL,
+      nombre_perfil TEXT,
+      estado TEXT NOT NULL DEFAULT 'bot' CHECK (estado IN ('bot', 'persona', 'cerrada')),
+      motivo TEXT,
+      avisos_whatsapp INTEGER NOT NULL DEFAULT 0,
+      last_inbound_at INTEGER,
+      last_message_at INTEGER,
+      derivada_at INTEGER,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_whatsapp_conv_estado ON whatsapp_conversations(estado, last_message_at);
+    CREATE TABLE IF NOT EXISTS whatsapp_messages (
+      id TEXT PRIMARY KEY,
+      conversation_id TEXT NOT NULL REFERENCES whatsapp_conversations(id) ON DELETE CASCADE,
+      wa_id TEXT NOT NULL,
+      direccion TEXT NOT NULL CHECK (direccion IN ('in', 'out')),
+      autor TEXT NOT NULL CHECK (autor IN ('cliente', 'bot', 'persona', 'sistema')),
+      tipo TEXT NOT NULL,
+      texto TEXT NOT NULL DEFAULT '',
+      wamid TEXT UNIQUE,
+      cita_wamid TEXT,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_whatsapp_msg_conv ON whatsapp_messages(conversation_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_whatsapp_msg_fecha ON whatsapp_messages(created_at);
+    CREATE TABLE IF NOT EXISTS whatsapp_acciones (
+      id TEXT PRIMARY KEY,
+      tipo TEXT NOT NULL,
+      params TEXT NOT NULL,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      wa_id TEXT NOT NULL,
+      resumen TEXT NOT NULL,
+      expires_at INTEGER NOT NULL,
+      used_at INTEGER,
+      resultado TEXT,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_whatsapp_acciones_fecha ON whatsapp_acciones(created_at);
+    CREATE TABLE IF NOT EXISTS whatsapp_salida (
+      id TEXT PRIMARY KEY,
+      wa_id TEXT NOT NULL,
+      texto TEXT NOT NULL,
+      botones TEXT,
+      tipo TEXT NOT NULL,
+      conversation_id TEXT,
+      dedupe_key TEXT UNIQUE,
+      no_antes_de INTEGER NOT NULL,
+      estado TEXT NOT NULL DEFAULT 'pendiente' CHECK (estado IN ('pendiente', 'enviando', 'enviado', 'fallido')),
+      enviando_hasta INTEGER,
+      intentos INTEGER NOT NULL DEFAULT 0,
+      wamid TEXT,
+      error TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_whatsapp_salida_estado ON whatsapp_salida(estado, no_antes_de);
+    CREATE INDEX IF NOT EXISTS idx_whatsapp_salida_wamid ON whatsapp_salida(wamid);
+    CREATE TABLE IF NOT EXISTS whatsapp_avisos (
+      clave TEXT PRIMARY KEY,
+      created_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS whatsapp_pruebas (
+      wamid TEXT NOT NULL,
+      ambito TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (wamid, ambito)
+    );
+    CREATE INDEX IF NOT EXISTS idx_whatsapp_pruebas_fecha ON whatsapp_pruebas(created_at);
+    CREATE TABLE IF NOT EXISTS whatsapp_ia_usos (
+      dia TEXT NOT NULL,
+      wa_id TEXT NOT NULL,
+      n INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (dia, wa_id)
+    );
+    CREATE TABLE IF NOT EXISTS whatsapp_keys (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      key_hash TEXT NOT NULL UNIQUE,
+      prefix TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      created_by TEXT,
+      expires_at INTEGER NOT NULL,
+      last_used_at INTEGER,
+      revoked_at INTEGER
+    );
+  `);
+  // Todas las cuentas que ya existían reciben su código (idempotente: solo las que no lo tienen).
+  const sinCodigo = stmt('SELECT id FROM workspaces WHERE client_code IS NULL').all() as { id: string }[];
+  for (const w of sinCodigo) asignarCodigoCliente(w.id);
+}
+
+export interface WhatsappKeyRow {
+  id: string;
+  name: string;
+  key_hash: string;
+  prefix: string;
+  created_at: number;
+  created_by: string | null;
+  expires_at: number;
+  last_used_at: number | null;
+  revoked_at: number | null;
+}
+// --- fin de WhatsApp ---
 // ---------- Documentos legales aceptados al contratar (RGPD art. 28.9) ----------
 // Sin clave foránea a `workspaces`: la prueba de la aceptación se conserva
 // aunque la cuenta se borre. Una fila por cuenta, documento y versión. La

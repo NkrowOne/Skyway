@@ -155,6 +155,13 @@ Si arreglas un fallo con una prueba que lo reproduce, mejor.
   la herramienta de prospección solo abre `RUTAS_CAPTACION`, no es una persona
   y caduca siempre. Una baja no se borra ni se lista por ninguna ruta. Si tocas
   la lista, actualiza `server/test/captacion.test.ts`.
+- **WhatsApp** (`whatsappauth.ts`, `whatsapp.ts`, `routes/whatsapp.ts`,
+  [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.13): la clave `skw_` del
+  bot solo abre `RUTAS_WHATSAPP`. Ningún cuerpo del bot lleva el id de la
+  cuenta: sale del `waId` verificado. Toda acción con dinero o buzón se guarda
+  en el servidor con un id de un solo uso (10 min) y comprueba la pertenencia
+  antes de llamar a Mailway. Si tocas la lista, actualiza
+  `server/test/whatsapp.test.ts`.
 - **Contrato de encargo** (`legal.ts`, `routes/legal.ts`,
   [docs/AREA-CLIENTES.md](docs/AREA-CLIENTES.md), «Contrato de encargo»):
   ningún alta sin el contrato de encargo y las condiciones de dominios

@@ -24,7 +24,7 @@
 import { auditSystem } from './audit';
 import { fireWorkspaceAlert } from './alerts';
 import { getBillingAutomation } from './billingsettings';
-import { brandName, notifyAdmin, portalPublicUrl, sendBrandMail } from './brandmail';
+import { brandName, fechaCorreo, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
 import { getBillingProfile } from './company';
 import { mailReady } from './correo';
 import { skywayPublicUrl } from './sso';
@@ -177,7 +177,7 @@ export function textoRecordatorioRenovacion(
   marca: string,
   dominio: { dominio: string; expiraMs: number | null } | null,
 ): { subject: string; label: string; preheader: string; heading: string; paragraphs: string[]; details: { label: string; value: string }[]; footnote: string } {
-  const fecha = fechaLocal(r.venceMs);
+  const fecha = fechaCorreo(r.venceMs);
   const varios = r.conceptos.length > 1;
   const conceptos = varios ? `${r.conceptos.slice(0, -1).join(', ')} y ${r.conceptos[r.conceptos.length - 1]}` : r.conceptos[0];
   const paragraphs = [
@@ -203,7 +203,7 @@ export function textoRecordatorioRenovacion(
       { label: 'Importe', value: `${importe(r.baseCents, r.currency)} + IVA` },
       { label: 'Importe con IVA', value: importe(r.totalCents, r.currency) },
       ...(dominio ? [{ label: 'Dominio', value: dominio.dominio }] : []),
-      ...(dominio?.expiraMs ? [{ label: 'Caducidad del dominio', value: fechaUtc(dominio.expiraMs) }] : []),
+      ...(dominio?.expiraMs ? [{ label: 'Caducidad del dominio', value: fechaCorreo(dominio.expiraMs) }] : []),
     ],
     footnote: 'Este recordatorio se envía 30 y 7 días antes de cada renovación anual.',
   };
@@ -259,7 +259,7 @@ async function enviarRecordatorio(fila: FilaRecordatorio, r: Renovacion, dias: n
       label: texto.label,
       preheader: texto.preheader,
       heading: texto.heading,
-      paragraphs: texto.paragraphs,
+      paragraphs: [saludoCorreo(ws.contact_name || ws.name), ...texto.paragraphs],
       details: texto.details,
       action: base ? { label: 'Ver las facturas', url: `${base}/clientes/facturas` } : undefined,
       footnote: texto.footnote,
@@ -409,7 +409,7 @@ async function avisarAdministracion(d: FilaDominio, expiraMs: number, titulo: st
   await notifyAdmin({
     subject: `${titulo}: ${d.dominio}`,
     label: 'Dominio',
-    preheader: `${d.dominio} caduca el ${fechaUtc(expiraMs)}.`,
+    preheader: `${d.dominio} caduca el ${fechaCorreo(expiraMs)}.`,
     heading: titulo,
     alertTitle: `${titulo}: ${d.dominio}`,
     paragraphs: parrafos,
@@ -417,7 +417,7 @@ async function avisarAdministracion(d: FilaDominio, expiraMs: number, titulo: st
       { label: 'Dominio', value: d.dominio },
       { label: 'Cuenta', value: nombreCuenta(d.workspace_id) },
       { label: 'Registrador', value: d.registrador === 'cloudflare' ? 'Cloudflare' : d.registrador === 'dondominio' ? 'Dondominio' : d.registrador },
-      { label: 'Caducidad', value: fechaUtc(expiraMs) },
+      { label: 'Caducidad', value: fechaCorreo(expiraMs) },
       ...(motivo ? [{ label: 'Motivo', value: motivo.slice(0, 500) }] : []),
     ],
     action: panel && d.workspace_id ? { label: 'Ver la cuenta', url: `${panel}/workspaces/${d.workspace_id}?tab=facturacion` } : undefined,

@@ -20,7 +20,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { auditSystem } from './audit';
-import { brandName, canSendMail, notifyAdmin, portalPublicUrl, sendBrandMail, supportEmail } from './brandmail';
+import { brandName, canSendMail, fechaCorreo, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail, supportEmail } from './brandmail';
 import { ClientAccountError, ensureClientAccount, sendPortalWelcome } from './clientaccounts';
 import { getBillingProfile, getStripeSecretKey } from './company';
 import { config } from './config';
@@ -1311,7 +1311,7 @@ function totalsDetails(t: QuoteTotals, currency: string, depositPct: number): { 
 
 /** Saludo de los correos al cliente: de usted, con su nombre si lo hay. */
 function saludo(nombre: string | null | undefined): string {
-  return nombre?.trim() ? `Buenos días, ${nombre.trim()}:` : 'Buenos días:';
+  return saludoCorreo(nombre);
 }
 
 /** Enlace al panel de Skyway para los avisos a la administración, o undefined si no se conoce su URL. */
@@ -1446,7 +1446,7 @@ async function emailQuoteToClient(q: QuoteRow, url: string | null, message?: str
     subject: `Su presupuesto ${q.number} · ${marca}`,
     heading: `Su presupuesto ${q.number}`,
     paragraphs: parrafos,
-    details: [{ label: 'Concepto', value: c.title }, ...totalsDetails(t, c.currency, c.depositPct), ...(q.valid_until ? [{ label: 'Válido hasta', value: fmtFecha(q.valid_until) }] : [])],
+    details: [{ label: 'Concepto', value: c.title }, ...totalsDetails(t, c.currency, c.depositPct), ...(q.valid_until ? [{ label: 'Válido hasta', value: fechaCorreo(q.valid_until) }] : [])],
     action: { label: 'Revisar y aceptar el presupuesto', url },
     footnote: 'Este presupuesto no es una factura: la factura se emite cuando se acepta. Si tiene cualquier duda, responda a este correo y le atenderemos personalmente.',
     attachments: pdf ? [{ filename: pdfFilename(q), content: pdf, contentType: 'application/pdf' }] : undefined,
@@ -2407,7 +2407,7 @@ export async function quotesTick(now = Date.now()): Promise<void> {
         workspaceId: q.workspace_id,
         formal: true,
         label: 'Presupuesto',
-        preheader: `Su presupuesto es válido hasta el ${fmtFecha(q.valid_until)}.`,
+        preheader: `Su presupuesto es válido hasta el ${q.valid_until != null ? fechaCorreo(q.valid_until) : ''}.`,
         subject: `El presupuesto ${q.number} caduca pronto · ${brandName()}`,
         heading: `El presupuesto ${q.number} caduca pronto`,
         paragraphs: [
@@ -2416,7 +2416,7 @@ export async function quotesTick(now = Date.now()): Promise<void> {
         ],
         details: [
           { label: 'Concepto', value: c.title },
-          { label: 'Válido hasta', value: fmtFecha(q.valid_until) },
+          { label: 'Válido hasta', value: q.valid_until != null ? fechaCorreo(q.valid_until) : '' },
         ],
         action: { label: 'Revisar y aceptar el presupuesto', url },
         footnote: 'Si tiene cualquier duda, responda a este correo y le atenderemos personalmente.',

@@ -690,6 +690,8 @@ export interface WorkspaceRow {
   // Presupuestos y solicitudes: persona de contacto de la cuenta (null = sin dato).
   contact_name?: string | null;
   contact_phone?: string | null;
+  /** Código de cliente (`NB-XXXX`, único): en facturas, correos y WhatsApp. La columna se añade con `ensureColumn`. */
+  client_code?: string | null;
   /** Etiquetas del operador para clasificar la cuenta (lista JSON; internas). */
   tags?: string;
   /** Servidor que aloja la cuenta (`servers.ts`); null = este servidor. La columna se añade con `ensureColumn`. */

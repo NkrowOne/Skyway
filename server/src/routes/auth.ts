@@ -11,7 +11,7 @@ import {
   signToken,
 } from '../auth';
 import { audit } from '../audit';
-import { brandName, canSendMail, sendBrandMail } from '../brandmail';
+import { brandName, canSendMail, saludoCorreo, sendBrandMail } from '../brandmail';
 import { cerrarSesionesDeCorreo } from '../cuentanubimio';
 import { countUsers, createUser, getUser, getUserByEmail, getWorkspace, revocarCredencialesDeUsuario, updateUserPassword } from '../db';
 import {
@@ -100,6 +100,7 @@ function avisarRecuperacion(user: UserRow, remaining: number): void {
     label: 'Seguridad',
     preheader: 'Aviso de seguridad: se ha cambiado su contraseña con un código de recuperación.',
     paragraphs: [
+      saludoCorreo(user.workspace_id ? getWorkspace(user.workspace_id)?.name : null),
       'Se ha cambiado la contraseña de su cuenta con un código de recuperación y se han cerrado las demás sesiones.',
       remaining === 1 ? 'Le queda 1 código de recuperación sin usar.' : `Le quedan ${remaining} códigos de recuperación sin usar.`,
       '**Si no ha sido usted**, recupere el acceso con otro de sus códigos o avise a quien administra el servicio. Después, genere códigos nuevos en «Mi perfil» y revise sus passkeys y tokens de API.',

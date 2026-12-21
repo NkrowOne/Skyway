@@ -51,7 +51,7 @@ export const MUESTRAS: Muestra[] = [
         'Le enviamos su presupuesto. Puede revisarlo y aceptarlo en línea, o solicitar cambios desde la misma página. También se lo adjuntamos en PDF.',
         'El pago se hace con tarjeta desde un enlace de pago o por transferencia bancaria.',
       ],
-      details: [{ label: 'Concepto', value: 'Web y correo profesional' }, ...totales, { label: 'Válido hasta', value: '20/01/2027' }],
+      details: [{ label: 'Concepto', value: 'Web y correo profesional' }, ...totales, { label: 'Válido hasta', value: '20 de enero de 2027' }],
       action: { label: 'Revisar y aceptar el presupuesto', url: PRESUPUESTO },
       footnote: 'Este presupuesto no es una factura: la factura se emite cuando se acepta. Si tiene cualquier duda, responda a este correo y le atenderemos personalmente.',
     },
@@ -283,7 +283,7 @@ export const MUESTRAS: Muestra[] = [
       kind: 'quote_reminder',
       formal: true,
       label: 'Presupuesto',
-      preheader: 'Su presupuesto es válido hasta el 20/01/2027.',
+      preheader: 'Su presupuesto es válido hasta el 20 de enero de 2027.',
       subject: 'El presupuesto PRE-2026-0001 caduca pronto · Nubimio',
       heading: 'El presupuesto PRE-2026-0001 caduca pronto',
       paragraphs: [
@@ -292,7 +292,7 @@ export const MUESTRAS: Muestra[] = [
       ],
       details: [
         { label: 'Concepto', value: 'Web y correo profesional' },
-        { label: 'Válido hasta', value: '20/01/2027' },
+        { label: 'Válido hasta', value: '20 de enero de 2027' },
       ],
       action: { label: 'Revisar y aceptar el presupuesto', url: PRESUPUESTO },
       footnote: 'Si tiene cualquier duda, responda a este correo y le atenderemos personalmente.',
@@ -373,18 +373,19 @@ export const MUESTRAS: Muestra[] = [
       kind: 'legal_change',
       formal: true,
       label: 'Condiciones',
-      preheader: 'A partir del 21-1-2027 se aplicará una versión nueva de «Contrato de encargo».',
+      preheader: 'A partir del 21 de enero de 2027 se aplicará una versión nueva de «Contrato de encargo».',
       subject: 'Cambio en «Contrato de encargo» · Nubimio',
       heading: 'Cambio en «Contrato de encargo»',
       paragraphs: [
-        'Le informamos de que, **a partir del 21-1-2027**, se aplicará la versión 2026-12 de «Contrato de encargo».',
+        'Buenos días, Laura Martín:',
+        'Le informamos de que, **a partir del 21 de enero de 2027**, se aplicará la versión 2026-12 de «Contrato de encargo».',
         'Se actualiza el plazo de entrega de la web.',
         'Si no está de acuerdo, puede oponerse respondiendo a este correo antes de esa fecha y, si no se encuentra una alternativa, dar de baja el servicio sin coste.',
       ],
       details: [
         { label: 'Documento', value: 'Contrato de encargo' },
         { label: 'Versión nueva', value: '2026-12' },
-        { label: 'Se aplica desde', value: '21-1-2027' },
+        { label: 'Se aplica desde', value: '21 de enero de 2027' },
       ],
       action: { label: 'Consultar el documento', url: `${WEB}/legal/contrato-de-encargo` },
     },
@@ -437,6 +438,7 @@ export const MUESTRAS: Muestra[] = [
       subject: 'Se ha creado una clave de IA · Nubimio',
       heading: 'Se ha creado una clave de IA',
       paragraphs: [
+        'Buenos días, Clínica Dental Ejemplo:',
         'Se ha creado una clave de IA en su cuenta desde el Área de clientes. Le avisamos por seguridad: el correo no incluye la clave.',
         'Si no la ha creado usted ni nadie de su equipo, **revóquela desde el Área de clientes** y responda a este correo.',
       ],
@@ -470,6 +472,7 @@ export const MUESTRAS: Muestra[] = [
       subject: 'Su enlace de acceso al Área de clientes de Nubimio',
       heading: 'Acceda al Área de clientes',
       paragraphs: [
+        'Buenos días, Clínica Dental Ejemplo:',
         'Se ha solicitado un enlace para acceder al Área de clientes con su cuenta. Pulse el botón para acceder.',
         'El enlace **caduca en 15 minutos** y solo se puede usar una vez.',
       ],
@@ -498,7 +501,7 @@ export const MUESTRAS: Muestra[] = [
       showUrl: true,
       subject: 'Su acceso al panel · Nubimio',
       heading: 'Cree su contraseña',
-      paragraphs: ['Se le ha concedido acceso al panel. Para empezar, cree su contraseña con el botón.', 'El enlace solo se puede usar una vez y **caduca en 72 horas**.'],
+      paragraphs: ['Buenos días, Clínica Dental Ejemplo:', 'Se le ha concedido acceso al panel. Para empezar, cree su contraseña con el botón.', 'El enlace solo se puede usar una vez y **caduca en 72 horas**.'],
       details: [
         { label: 'Cuenta', value: 'Clínica Dental Ejemplo' },
         { label: 'Usuario', value: 'laura@clinica-ejemplo.es' },
@@ -528,6 +531,7 @@ export const MUESTRAS: Muestra[] = [
       subject: 'Restablezca su contraseña · Nubimio',
       heading: 'Restablezca su contraseña',
       paragraphs: [
+        'Buenos días, Clínica Dental Ejemplo:',
         'Se ha solicitado un enlace para restablecer la contraseña de su acceso al panel.',
         'El enlace solo se puede usar una vez y **caduca en 2 horas**. Al usarlo se cierran las sesiones abiertas.',
       ],
@@ -558,6 +562,7 @@ export const MUESTRAS: Muestra[] = [
       subject: 'Se ha recuperado el acceso a su cuenta · Nubimio',
       heading: 'Se ha recuperado el acceso a su cuenta',
       paragraphs: [
+        'Buenos días, Clínica Dental Ejemplo:',
         'Se ha cambiado la contraseña de su cuenta con un código de recuperación y se han cerrado las demás sesiones.',
         'Le quedan 7 códigos de recuperación sin usar.',
         '**Si no ha sido usted**, recupere el acceso con otro de sus códigos o avise a quien administra el servicio. Después, genere códigos nuevos en «Mi perfil» y revise sus passkeys y tokens de API.',
@@ -585,6 +590,7 @@ export const MUESTRAS: Muestra[] = [
       subject: 'Su acceso al Área de clientes de Nubimio',
       heading: 'Le damos la bienvenida a Nubimio',
       paragraphs: [
+        'Buenos días, Laura Martín:',
         'Hemos creado su cuenta con este correo electrónico.',
         'Desde el Área de clientes puede consultar sus presupuestos, facturas y servicios. Para acceder, introduzca su correo electrónico y recibirá un enlace de acceso: **no necesita contraseña**.',
       ],

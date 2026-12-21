@@ -438,6 +438,8 @@ describe('lista cerrada', () => {
       '/api/db', '/api/monitor', '/api/metrics', '/api/system', '/api/servers', '/api/security', '/api/tokens', '/api/passkeys', '/api/auth',
       '/api/cuenta', '/api/portal/', '/api/portal-admin/keys', '/api/gestion-admin', '/api/mailway/config', '/api/mail/mailway', '/api/audit',
       '/api/import', '/api/migrate', '/api/ops', '/api/cloudflare', '/api/connectors', '/gw/', '/dav',
+      // WhatsApp: los ajustes (secretos de Meta), el PIN, la clave del bot y su API.
+      '/api/whatsapp/ajustes', '/api/whatsapp/pin', '/api/whatsapp/clave', '/api/whatsapp/bot',
     ];
     for (const ruta of RUTAS_GESTION) {
       const [metodo, patron] = ruta.split(' ');

@@ -228,11 +228,11 @@ describe('texto del aviso', () => {
     expect(t.details).toEqual(
       expect.arrayContaining([
         { label: 'Factura', value: 'F-1' },
-        { label: 'Vencimiento', value: '01/12/2026' },
+        { label: 'Vencimiento', value: '1 de diciembre de 2026' },
         { label: 'Importe pendiente', value: '100,00 €' },
       ]),
     );
-    expect(t.paragraphs.join(' ')).toContain('antes del **15/12/2026**');
+    expect(t.paragraphs.join(' ')).toContain('antes del **15 de diciembre de 2026**');
     expect(t.paragraphs.join(' ')).toContain('la web, el acceso al correo, las claves de IA y las suscripciones');
   });
 
@@ -240,7 +240,7 @@ describe('texto del aviso', () => {
     const t = textoAvisoImpago({ ...base, etapa: 2, vencidas: [factura('F-1'), factura('F-2')], saldoCents: 15000 }, 'Nubimio');
     expect(t.paragraphs.join(' ')).toContain('Las facturas indicadas en el resumen han vencido');
     expect(t.details).toEqual(expect.arrayContaining([{ label: 'Facturas', value: 'F-1, F-2' }, { label: 'Importe pendiente', value: '150,00 €' }]));
-    expect(t.paragraphs.join(' ')).toContain('antes del **14/01/2027**');
+    expect(t.paragraphs.join(' ')).toContain('antes del **14 de enero de 2027**');
   });
 
   it('sin días de gracia no anuncia una fecha de suspensión', () => {

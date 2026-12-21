@@ -10,7 +10,7 @@
  */
 import { auditSystem } from './audit';
 import { fireWorkspaceAlert } from './alerts';
-import { brandName, portalPublicUrl, sendBrandMail } from './brandmail';
+import { brandName, fechaCorreo, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
 import { getBillingProfile } from './company';
 import { mailReady } from './correo';
 import { getWorkspace } from './db';
@@ -42,8 +42,7 @@ function importe(cents: number, currency: string): string {
 }
 
 function fecha(ms: number): string {
-  const d = new Date(ms);
-  return `${String(d.getUTCDate()).padStart(2, '0')}/${String(d.getUTCMonth() + 1).padStart(2, '0')}/${d.getUTCFullYear()}`;
+  return fechaCorreo(ms);
 }
 
 /**
@@ -163,7 +162,11 @@ export async function enviarAvisoDeImpago(a: AvisoImpago): Promise<boolean> {
       label: texto.label,
       preheader: texto.preheader,
       heading: texto.heading,
-      paragraphs: profile.iban ? [...texto.paragraphs, 'Puede pagar por transferencia bancaria con los datos del resumen.'] : texto.paragraphs,
+      paragraphs: [
+        saludoCorreo(ws.contact_name || ws.name),
+        ...texto.paragraphs,
+        ...(profile.iban ? ['Puede pagar por transferencia bancaria con los datos del resumen.'] : []),
+      ],
       // Sin el titular de la cuenta bancaria: el nombre del titular de la empresa
       // no sale en ningún correo (solo en la factura).
       details: [

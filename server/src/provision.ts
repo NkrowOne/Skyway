@@ -18,7 +18,7 @@
  */
 import { z } from 'zod';
 import { auditSystem } from './audit';
-import { brandName, canSendMail, notifyAdmin, portalPublicUrl, sendBrandMail } from './brandmail';
+import { brandName, canSendMail, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
 import { getBillingProfile } from './company';
 import { cuentaConContrato } from './legal';
 import { skywayPublicUrl } from './sso';
@@ -798,6 +798,7 @@ async function notifyIfAllDone(quoteId: string): Promise<void> {
       preheader: 'Los servicios que contrató ya están activos.',
       heading: 'Sus servicios están activos',
       paragraphs: [
+        saludoCorreo(q.contact_name?.trim() || ws?.contact_name?.trim() || ws?.name),
         'Los servicios que contrató ya están activos. En el resumen figura el estado de cada uno.',
         ...(base ? ['Puede consultarlos en cualquier momento desde el Área de clientes.'] : []),
       ],

@@ -29,7 +29,7 @@ const CONTEXTO: ContextoMarca = {
   address: '[Dirección de la oficina, del perfil fiscal]',
   publicUrl: 'https://nubimio.com',
   supportEmail: 'hola@nubimio.com',
-  whatsapp: '[WhatsApp de los ajustes]',
+  whatsapp: '[Número público de Ajustes → WhatsApp]',
 };
 
 async function main(): Promise<void> {

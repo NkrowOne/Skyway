@@ -14,7 +14,7 @@
  */
 import { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { ZodError, z } from 'zod';
-import { PortalSelfService, brandName, getPortalSettings, sendBrandMail } from '../brandmail';
+import { PortalSelfService, brandName, getPortalSettings, saludoCorreo, sendBrandMail } from '../brandmail';
 import {
   CuentaCorreoError,
   cambiarEstadoBuzon,
@@ -239,6 +239,7 @@ export async function portalGestionRoutes(app: FastifyInstance): Promise<void> {
           subject: `Se ha creado una clave de IA · ${brandName()}`,
           heading: 'Se ha creado una clave de IA',
           paragraphs: [
+            saludoCorreo(ws.name),
             'Se ha creado una clave de IA en su cuenta desde el Área de clientes. Le avisamos por seguridad: el correo no incluye la clave.',
             'Si no la ha creado usted ni nadie de su equipo, **revóquela desde el Área de clientes** y responda a este correo.',
           ],

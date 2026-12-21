@@ -270,6 +270,13 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
     admin: 'Datos de la cuenta modificados desde el Área de clientes',
     cliente: fijo('Datos de la cuenta actualizados'),
   },
+  portal_whatsapp_number_removed: {
+    cat: 'account',
+    admin: 'Número de WhatsApp quitado desde el Área de clientes',
+    cliente: fijo('Número de WhatsApp quitado'),
+  },
+  whatsapp_numero_vinculado: { cat: 'account', admin: 'Número de WhatsApp vinculado', cliente: fijo('Número de WhatsApp vinculado') },
+  whatsapp_numero_quitado: { cat: 'account', admin: 'Número de WhatsApp quitado', cliente: fijo('Número de WhatsApp quitado') },
   portal_welcome_sent: { cat: 'email', admin: 'Correo de bienvenida enviado' },
   portal_welcome_failed: { cat: 'email', admin: 'Correo de bienvenida fallido' },
   ws_api_key_created: { cat: 'account', admin: 'Clave de API creada', cliente: fijo('Clave de API creada') },
@@ -472,6 +479,20 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
  * (lo vigila `timeline.test.ts` recorriendo las llamadas a `audit()`).
  */
 export const TITULOS_ADMIN: Record<string, string> = {
+  whatsapp_ajustes: 'Ajustes de WhatsApp modificados',
+  whatsapp_pin: 'PIN de WhatsApp de la administración cambiado',
+  whatsapp_key_created: 'Clave del bot de WhatsApp emitida',
+  whatsapp_key_revoked: 'Clave del bot de WhatsApp revocada',
+  whatsapp_responder: 'Respuesta enviada por WhatsApp',
+  whatsapp_cerrar: 'Conversación de WhatsApp cerrada',
+  whatsapp_numero_bloqueado: 'Número de WhatsApp bloqueado por intentos de verificación',
+  whatsapp_tope_numeros: 'Número de WhatsApp no vinculado: la cuenta ya tiene el máximo',
+  whatsapp_codigo_tope: 'Código de verificación de WhatsApp no enviado: tope alcanzado',
+  whatsapp_enlace_pago: 'Enlace de pago enviado por WhatsApp',
+  whatsapp_enlace_pago_caducado: 'Enlace de pago por WhatsApp caducado',
+  whatsapp_pin_bloqueado: 'PIN de WhatsApp bloqueado por intentos fallidos',
+  whatsapp_vinculado: 'Correo de número de WhatsApp vinculado',
+  whatsapp_codigo: 'Correo con el código de verificación de WhatsApp',
   accounting_exported: 'Contabilidad exportada',
   ai_gateway_config_updated: 'Configuración de la IA modificada',
   ai_model_price_deleted: 'Precio de un modelo de IA eliminado',
@@ -938,6 +959,8 @@ export const TIPO_CORREO: Record<string, string> = {
   admin_notice: 'aviso a la administración',
   test: 'correo de prueba',
   alta_web: 'alta de la web',
+  whatsapp_codigo: 'código de verificación de WhatsApp',
+  whatsapp_vinculado: 'número de WhatsApp vinculado',
 };
 
 export function tituloCorreo(kind: string, enviado: boolean): string {

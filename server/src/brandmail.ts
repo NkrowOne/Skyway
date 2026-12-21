@@ -13,7 +13,8 @@
 import { fireAlert, fireWorkspaceAlert } from './alerts';
 import { auditSystem } from './audit';
 import { getBillingProfile } from './company';
-import { getSetting, setSetting } from './db';
+import { getSetting, getWorkspace, setSetting } from './db';
+import { leerAjustesWhatsapp, lineaWhatsapp, telefonoLegible } from './whatsappavisos';
 import { deliverMail, mailReady } from './correo';
 import { LOGO_POR_DEFECTO_PNG } from './logomarca';
 import { safeParse } from './util';
@@ -27,8 +28,6 @@ export interface PortalSettings {
   supportEmail: string;
   /** Actividad que acompaña a la marca en el pie de los correos («Webs, correo profesional…»). Vacío = no sale. */
   activity: string;
-  /** WhatsApp de atención al cliente para el pie de los correos (formato libre, p. ej. «+34 600 000 000»). Vacío = no sale. */
-  whatsapp: string;
   /** Enlaces de acceso por correo al Área de clientes. */
   loginEnabled: boolean;
   /** Saltos del Área de clientes a Skyway y Mailway. */
@@ -56,7 +55,6 @@ const DEFAULT_PORTAL: PortalSettings = {
   brandName: '',
   supportEmail: '',
   activity: '',
-  whatsapp: '',
   loginEnabled: true,
   ssoEnabled: true,
   selfService: { ai: true, mail: true, team: true },
@@ -80,12 +78,6 @@ const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g;
 
 function unaLinea(texto: string, max: number): string {
   return texto.replace(CONTROL_RE, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
-}
-
-/** Un teléfono: solo cifras, espacios, «+», guiones y paréntesis; si trae otra cosa, vacío. */
-function telefono(raw: string): string {
-  const v = unaLinea(raw, 40);
-  return /^\+?[0-9 ()-]{6,40}$/.test(v) && /[0-9]{6,}/.test(v.replace(/\D/g, '')) ? v : '';
 }
 
 /**
@@ -115,7 +107,6 @@ export function getPortalSettings(): PortalSettings {
     brandName: typeof raw.brandName === 'string' ? unaLinea(raw.brandName, 80) : '',
     supportEmail: typeof raw.supportEmail === 'string' && EMAIL_RE.test(raw.supportEmail) ? raw.supportEmail : '',
     activity: typeof raw.activity === 'string' ? unaLinea(raw.activity, 120) : '',
-    whatsapp: typeof raw.whatsapp === 'string' ? telefono(raw.whatsapp) : '',
     loginEnabled: typeof raw.loginEnabled === 'boolean' ? raw.loginEnabled : DEFAULT_PORTAL.loginEnabled,
     ssoEnabled: typeof raw.ssoEnabled === 'boolean' ? raw.ssoEnabled : DEFAULT_PORTAL.ssoEnabled,
     selfService: leerAutoservicio(raw.selfService),
@@ -132,7 +123,6 @@ export function savePortalSettings(patch: PortalSettingsPatch): PortalSettings {
     next.supportEmail = EMAIL_RE.test(e) && e.length <= 200 ? e : '';
   }
   if (patch.activity !== undefined) next.activity = unaLinea(String(patch.activity), 120);
-  if (patch.whatsapp !== undefined) next.whatsapp = telefono(String(patch.whatsapp));
   if (patch.loginEnabled !== undefined) next.loginEnabled = !!patch.loginEnabled;
   if (patch.ssoEnabled !== undefined) next.ssoEnabled = !!patch.ssoEnabled;
   if (patch.selfService !== undefined) next.selfService = leerAutoservicio({ ...next.selfService, ...patch.selfService });
@@ -268,6 +258,12 @@ export interface ContextoMarca {
   whatsapp: string;
 }
 
+/** Número público de WhatsApp (Ajustes → WhatsApp), solo si está activo; si no, vacío. */
+function whatsappPublico(): string {
+  const a = leerAjustesWhatsapp();
+  return a.activo && a.numeroPublico ? telefonoLegible(a.numeroPublico) : '';
+}
+
 export function contextoMarca(): ContextoMarca {
   const ajustes = getPortalSettings();
   return {
@@ -277,8 +273,24 @@ export function contextoMarca(): ContextoMarca {
     address: unaLinea(getBillingProfile().address ?? '', 200),
     publicUrl: ajustes.publicUrl,
     supportEmail: supportEmail(),
-    whatsapp: ajustes.whatsapp,
+    whatsapp: whatsappPublico(),
   };
+}
+
+/**
+ * Fecha de los correos, siempre igual: «31 de diciembre de 2026», en hora de
+ * Madrid. Acepta milisegundos, una fecha ISO o un `Date`; vacío si no es válida.
+ */
+export function fechaCorreo(valor: number | string | Date): string {
+  const d = valor instanceof Date ? valor : new Date(valor);
+  if (Number.isNaN(d.getTime())) return '';
+  return new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Madrid' }).format(d);
+}
+
+/** Saludo de los correos a un cliente: «Buenos días, Laura:» o, sin nombre, «Buenos días:». */
+export function saludoCorreo(nombre: string | null | undefined): string {
+  const n = unaLinea(nombre ?? '', 80);
+  return n ? `Buenos días, ${n}:` : 'Buenos días:';
 }
 
 /** Identificador del logotipo en el mensaje (`cid:`). */
@@ -312,6 +324,11 @@ function espaciosDuros(html: string): string {
 }
 
 /** Párrafos con sus saltos de línea y su negrita (`**…**`), escapados. */
+/** Un IBAN (ES00 0000 …) no se parte entre líneas. */
+function ibanSinCortes(html: string): string {
+  return html.replace(/\b([A-Z]{2}\d{2}(?: ?[0-9A-Z]{4}){3,7}(?: ?[0-9A-Z]{1,4})?)\b/g, '<span style="white-space:nowrap;">$1</span>');
+}
+
 function parrafoHtml(texto: string): string {
   const escapado = escapeHtml(texto.slice(0, 5000)).replace(/\r?\n/g, '<br>');
   return espaciosDuros(escapado.replace(/\*\*([^*]+?)\*\*/g, '<strong>$1</strong>'));
@@ -457,7 +474,9 @@ export function renderBrandMail(
     const marcaHtml = logo
       ? `<img src="cid:${CID_LOGO}" width="${logo.width}" height="${logo.height}" alt="${escapeHtml(marca)}" style="display:block;border:0;outline:none;text-decoration:none;">`
       : // Sin logotipo: la marca en blanco con el guion cian, el motivo del logotipo.
-        `<span style="font-size:20px;font-weight:700;letter-spacing:-.01em;color:#ffffff;">${escapeHtml(marca)}</span><span style="font-size:20px;font-weight:700;color:#0bb5d8;">_</span>`;
+        // El cursor cian es de Nubimio: con otra marca no se pone.
+        `<span style="font-size:20px;font-weight:700;letter-spacing:-.01em;color:#ffffff;">${escapeHtml(marca)}</span>` +
+        (marca.toLowerCase() === 'nubimio' ? '<span style="font-size:20px;font-weight:700;color:#0bb5d8;">_</span>' : '');
     return (
       `<tr><td class="pad cab" style="background:${TINTA};padding:26px 36px;">` +
       '<table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr>' +
@@ -480,7 +499,7 @@ export function renderBrandMail(
           .map(
             (d, i) =>
               `<tr><td class="lbl" style="padding:10px 16px 10px 0;${i < detalles.length - 1 ? `border-bottom:1px solid ${LINEA};` : ''}font-size:14px;line-height:1.45;color:${GRIS};vertical-align:top;">${espaciosDuros(escapeHtml(d.label))}</td>` +
-              `<td align="right" class="val" style="padding:10px 0;${i < detalles.length - 1 ? `border-bottom:1px solid ${LINEA};` : ''}font-size:14px;line-height:1.45;font-weight:600;color:${TINTA};font-variant-numeric:tabular-nums;vertical-align:top;word-break:break-word;">${parrafoHtml(d.value)}</td></tr>`,
+              `<td align="right" class="val" style="padding:10px 0;${i < detalles.length - 1 ? `border-bottom:1px solid ${LINEA};` : ''}font-size:14px;line-height:1.45;font-weight:600;color:${TINTA};font-variant-numeric:tabular-nums;vertical-align:top;word-break:break-word;">${ibanSinCortes(parrafoHtml(d.value))}</td></tr>`,
           )
           .join('') +
         '</table></td></tr></table>'
@@ -525,14 +544,28 @@ export function renderBrandMail(
   return { html: montar(true), htmlSinLogo: montar(false), text: lineas.join('\n') };
 }
 
+/**
+ * Los correos a un cliente llevan al pie «Hable con nosotros por WhatsApp…»
+ * con su código, solo con WhatsApp activo y número público. Los avisos al
+ * administrador, no.
+ */
+function conLineaWhatsapp(msg: BrandMail): BrandMail {
+  if (!msg.workspaceId || msg.kind === 'admin_notice') return msg;
+  const linea = lineaWhatsapp(getWorkspace(msg.workspaceId)?.client_code);
+  if (!linea) return msg;
+  return { ...msg, footnote: msg.footnote ? `${msg.footnote}\n\n${linea}` : linea };
+}
+
 /** Envía un correo de marca por el transporte elegido. Nunca lanza: devuelve el motivo si no se ha podido. */
 export async function sendBrandMail(msg: BrandMail): Promise<{ ok: true; transport?: 'smtp' | 'mailway' } | { ok: false; error: string }> {
   try {
     const to = (msg.to ?? '').trim();
     if (!EMAIL_RE.test(to) || to.length > 200) return { ok: false, error: 'La dirección de destino no es válida.' };
     const replyTo = (msg.replyTo ?? supportEmail()).trim();
-    const ctx = contextoMarca();
-    const { html, htmlSinLogo, text } = renderBrandMail(msg, ctx);
+    const conLinea = conLineaWhatsapp(msg);
+    // Si la nota ya invita a escribir por WhatsApp (con su código), el número no se repite en el pie.
+    const ctx = conLinea === msg ? contextoMarca() : { ...contextoMarca(), whatsapp: '' };
+    const { html, htmlSinLogo, text } = renderBrandMail(conLinea, ctx);
     const logo = ctx.logo ? [{ filename: 'logo.png', content: ctx.logo, contentType: 'image/png', contentId: CID_LOGO }] : [];
     const r = await deliverMail(
       {

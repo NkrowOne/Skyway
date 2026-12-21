@@ -13,7 +13,7 @@ import { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { audit } from '../audit';
 import { requireAdmin, requireSession } from '../auth';
-import { brandName, canSendMail, sendBrandMail } from '../brandmail';
+import { brandName, canSendMail, fechaCorreo, saludoCorreo, sendBrandMail } from '../brandmail';
 import { getWorkspace, listWorkspaceUsers } from '../db';
 import {
   DocumentoLegalId,
@@ -45,10 +45,9 @@ function correoDeCuenta(workspaceId: string): string | null {
   return EMAIL_RE.test(email) ? email : null;
 }
 
-/** «2027-02-01» → «1-2-2027». */
-function fechaCorta(iso: string): string {
-  const [a, m, d] = iso.split('-').map(Number);
-  return `${d}-${m}-${a}`;
+/** «2027-02-01» → «1 de febrero de 2027». Al mediodía UTC: el día no cambia con la zona horaria. */
+function fechaAviso(iso: string): string {
+  return fechaCorreo(`${iso}T12:00:00Z`);
 }
 
 export async function legalRoutes(app: FastifyInstance): Promise<void> {
@@ -112,17 +111,18 @@ export async function legalRoutes(app: FastifyInstance): Promise<void> {
           subject: `Cambio en «${doc.titulo}» · ${marca}`,
           heading: `Cambio en «${doc.titulo}»`,
           label: 'Condiciones',
-          preheader: `A partir del ${fechaCorta(body.data.desde)} se aplicará una versión nueva de «${doc.titulo}».`,
+          preheader: `A partir del ${fechaAviso(body.data.desde)} se aplicará una versión nueva de «${doc.titulo}».`,
           // Texto del aviso de cambio (Legal): solo cambia la forma (negrita y resumen), no lo que dice.
           paragraphs: [
-            `Le informamos de que, **a partir del ${fechaCorta(body.data.desde)}**, se aplicará la versión ${doc.version} de «${doc.titulo}».`,
+            saludoCorreo(getWorkspace(wsId)?.contact_name || getWorkspace(wsId)?.name),
+            `Le informamos de que, **a partir del ${fechaAviso(body.data.desde)}**, se aplicará la versión ${doc.version} de «${doc.titulo}».`,
             body.data.cambios,
             'Si no está de acuerdo, puede oponerse respondiendo a este correo antes de esa fecha y, si no se encuentra una alternativa, dar de baja el servicio sin coste.',
           ],
           details: [
             { label: 'Documento', value: doc.titulo },
             { label: 'Versión nueva', value: doc.version },
-            { label: 'Se aplica desde', value: fechaCorta(body.data.desde) },
+            { label: 'Se aplica desde', value: fechaAviso(body.data.desde) },
           ],
           action: { label: 'Consultar el documento', url: doc.url },
         });

@@ -259,7 +259,6 @@ function AjustesPortal({ q }: { q: UseQueryResult<PortalSettings> }) {
         brandName: d!.brandName,
         supportEmail: d!.supportEmail,
         activity: d!.activity ?? '',
-        whatsapp: (d!.whatsapp ?? '').trim(),
         loginEnabled: d!.loginEnabled,
         ssoEnabled: d!.ssoEnabled,
         ...(d!.skywayUrlFromEnv ? {} : { skywayUrl: sinBarra(d!.skywayUrl ?? '') }),
@@ -305,14 +304,9 @@ function AjustesPortal({ q }: { q: UseQueryResult<PortalSettings> }) {
               <input className="input" type="email" autoCapitalize="none" value={d.supportEmail} onChange={(e) => set({ supportEmail: e.target.value })} />
             </Field>
           </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Actividad" hint="Sale junto a la marca en el pie de los correos. Por ejemplo, «Webs, correo profesional y agentes de IA».">
+          <Field label="Actividad" hint="Sale junto a la marca en el pie de los correos, por ejemplo «Webs, correo profesional y agentes de IA». El WhatsApp del pie es el número público de Ajustes → WhatsApp.">
               <input className="input" maxLength={120} value={d.activity ?? ''} onChange={(e) => set({ activity: e.target.value })} />
             </Field>
-            <Field label="WhatsApp de atención" hint="Sale en el pie de los correos a clientes. Vacío = no sale.">
-              <input className="input" type="tel" maxLength={40} value={d.whatsapp ?? ''} onChange={(e) => set({ whatsapp: e.target.value })} placeholder="+34 600 000 000" />
-            </Field>
-          </div>
           <LogoCorreos custom={!!d.customLogo} />
           <Field
             label="Dirección del panel de Skyway"

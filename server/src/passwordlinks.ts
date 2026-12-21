@@ -14,7 +14,7 @@
  * - Canjearlo equivale a que otra persona restablezca la contraseña: se cierran
  *   las sesiones (epoch) y se revocan tokens y llaves de acceso.
  */
-import { brandName, canSendMail, sendBrandMail } from './brandmail';
+import { brandName, canSendMail, saludoCorreo, sendBrandMail } from './brandmail';
 import { hashApiToken } from './auth';
 import {
   consumePasswordLink,
@@ -122,10 +122,12 @@ export async function sendPasswordLink(
     paragraphs:
       purpose === 'invite'
         ? [
+            saludoCorreo(ws?.name),
             'Se le ha concedido acceso al panel. Para empezar, cree su contraseña con el botón.',
             `El enlace solo se puede usar una vez y **caduca en ${horas} horas**.`,
           ]
         : [
+            saludoCorreo(ws?.name),
             'Se ha solicitado un enlace para restablecer la contraseña de su acceso al panel.',
             `El enlace solo se puede usar una vez y **caduca en ${horas} horas**. Al usarlo se cierran las sesiones abiertas.`,
           ],

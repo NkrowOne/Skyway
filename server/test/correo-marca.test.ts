@@ -11,6 +11,8 @@ import {
   brandLogo,
   brandName,
   contextoMarca,
+  fechaCorreo,
+  saludoCorreo,
   hasCustomBrandLogo,
   medidasPng,
   renderBrandMail,
@@ -77,7 +79,7 @@ describe('marca', () => {
 
 describe('renderBrandMail', () => {
   it('logotipo por cid, etiqueta, preencabezado, negrita, móvil y modo oscuro', () => {
-    savePortalSettings({ publicUrl: 'https://www.marca.test', supportEmail: 'hola@marca.test', activity: 'Webs y correo', whatsapp: '+34 600 000 000' });
+    savePortalSettings({ publicUrl: 'https://www.marca.test', supportEmail: 'hola@marca.test', activity: 'Webs y correo' });
     const { html, htmlSinLogo, text } = renderBrandMail(msg, contextoMarca());
     expect(html).toContain(`src="cid:${CID_LOGO}"`);
     expect(html).toContain('width="132" height="28"');
@@ -98,7 +100,7 @@ describe('renderBrandMail', () => {
   });
 
   it('pie del cliente: de los ajustes, con aviso legal y privacidad, y sin titular ni NIF', () => {
-    const { html, text } = renderBrandMail(msg, contextoMarca());
+    const { html, text } = renderBrandMail(msg, { ...contextoMarca(), whatsapp: '+34 600 000 000' });
     for (const salida of [html, text]) {
       expect(salida).toContain('Calle Oficina 1, 28001 Madrid');
       expect(salida).toContain('marca.test');
@@ -110,6 +112,26 @@ describe('renderBrandMail', () => {
       expect(salida).not.toContain('Ana Ejemplo Titular');
       expect(salida).not.toContain('00000000T');
     }
+  });
+
+  it('el pie solo enseña lo que existe: sin WhatsApp ni dirección, ni etiqueta ni separador suelto', () => {
+    const { html, text } = renderBrandMail(msg, { ...contextoMarca(), whatsapp: '', address: '', activity: '' });
+    expect(html).not.toContain('WhatsApp');
+    expect(text).not.toContain('WhatsApp');
+    expect(html).not.toMatch(/· ?<br>|<br> ?·|· ·/);
+    expect(text).not.toMatch(/· *\n|\n *·/);
+  });
+
+  it('marca blanca sin logotipo: su nombre sin el cursor cian de Nubimio', () => {
+    const ajena = renderBrandMail(msg, 'Acme Hosting').html;
+    expect(ajena).toContain('Acme Hosting</span>');
+    expect(ajena).not.toContain('#0bb5d8;">_');
+    expect(renderBrandMail(msg, 'Nubimio').html).toContain('#0bb5d8;">_');
+  });
+
+  it('el IBAN del resumen no se parte', () => {
+    const { html } = renderBrandMail({ ...msg, details: [{ label: 'IBAN', value: 'ES00 0000 0000 0000 0000 0000' }] }, 'Marca');
+    expect(html).toContain('<span style="white-space:nowrap;">ES00 0000 0000 0000 0000 0000</span>');
   });
 
   it('aviso interno: su pie y su etiqueta', () => {
@@ -128,6 +150,16 @@ describe('renderBrandMail', () => {
   it('un dato vacío del resumen no sale', () => {
     const { html } = renderBrandMail({ ...msg, details: [{ label: 'Vacío', value: '  ' }, { label: 'Total', value: '1 €' }] }, 'Marca');
     expect(html).not.toContain('Vacío');
+  });
+});
+
+describe('fecha y saludo', () => {
+  it('fecha larga en hora de Madrid y saludo con o sin nombre', () => {
+    expect(fechaCorreo(Date.UTC(2026, 11, 31, 12))).toBe('31 de diciembre de 2026');
+    expect(fechaCorreo('2026-12-31T23:30:00Z')).toBe('1 de enero de 2027');
+    expect(fechaCorreo('no')).toBe('');
+    expect(saludoCorreo('Laura')).toBe('Buenos días, Laura:');
+    expect(saludoCorreo('  ')).toBe('Buenos días:');
   });
 });
 
@@ -167,10 +199,11 @@ describe('logotipo', () => {
     expect(sinSesion.statusCode).toBe(401);
   });
 
-  it('el pie toma la actividad y el WhatsApp de los ajustes, y rechaza un WhatsApp con letras', async () => {
+  it('la actividad del pie se guarda en los ajustes', async () => {
     const headers = { cookie, ...SAME_ORIGIN, 'content-type': 'application/json' };
-    const r = await app.inject({ method: 'PUT', url: '/api/portal-admin/settings', headers, payload: JSON.stringify({ whatsapp: 'llámame' }) });
-    expect(r.statusCode).toBe(400);
+    const r = await app.inject({ method: 'PUT', url: '/api/portal-admin/settings', headers, payload: JSON.stringify({ activity: 'Webs y correo profesional' }) });
+    expect(r.statusCode, r.body).toBe(200);
+    expect(r.json().activity).toBe('Webs y correo profesional');
   });
 });
 

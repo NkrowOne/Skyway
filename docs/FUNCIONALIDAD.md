@@ -1061,7 +1061,7 @@ nunca aplica cambios, y se guarda en el despliegue para no pagarla dos veces.
 | `users` | `id`, `email` (único), `password_hash` (scrypt `s2:salt:hash`), `role` (`admin`/`owner`/`member`), `workspace_id` (owner/member), `session_epoch` |
 | `user_projects` | `(user_id, project_id)` — proyectos asignados a un miembro |
 | `plans` | `id`, `name`, `slug`, `price_cents`, `currency`, `interval`, cuotas incluidas (`cpu_cores`, `memory_mb`, `disk_mb`, `max_projects`, `max_services`, `max_members`), `modules` (JSON), `is_default`, `archived`, `discount_pct` (descuento comercial % de las cuentas del plan), y el consumo de sus cuentas: `consumption_mode` (`cerrado`/`ampliable`), `cpu_ceiling`, `memory_ceiling_mb` (techos en `ampliable`; null = la cuota) y `overage_products` (JSON: productos del catálogo que cobran el exceso) |
-| `workspaces` | `id`, `name`, `slug`, `plan_id`, overrides de cuota (mismos campos, null = hereda del plan), `modules_override` (concesión del admin), `owner_disabled_modules` (acotado del propietario), `status` (`active`/`suspended`), `billing_email`, `billing_tax_id` (NIF/CIF del cliente), `billing_address` (domicilio fiscal del cliente), `billing_country` (ISO 3166-1 alfa-2, `ES` por defecto), `billing_day`, `discount_pct` (descuento % de la cuenta; null = hereda del plan), `plan_since` (contratación del plan vigente: ancla del aniversario de las cuotas anuales), `last_billed_period_end` (ancla de facturación: fin de lo último facturado), `notes`, y estado de morosidad (`ai_suspended`, `dunning_stage` 0→3, `dunning_since`, `last_dunning_action_at`, `dunning_exempt`) y `server_id` (servidor donde vive la cuenta; null = «Este servidor», §6.8), y el modo de consumo propio: `consumption_mode` (`cerrado`/`ampliable`/`sin_tope`; null = hereda del plan; las cuentas anteriores a 0.48.0 quedan en `sin_tope`), `cpu_ceiling`, `memory_ceiling_mb` |
+| `workspaces` | `id`, `name`, `slug`, `plan_id`, overrides de cuota (mismos campos, null = hereda del plan), `modules_override` (concesión del admin), `owner_disabled_modules` (acotado del propietario), `status` (`active`/`suspended`), `billing_email`, `billing_tax_id` (NIF/CIF del cliente), `billing_address` (domicilio fiscal del cliente), `billing_country` (ISO 3166-1 alfa-2, `ES` por defecto), `billing_day`, `discount_pct` (descuento % de la cuenta; null = hereda del plan), `plan_since` (contratación del plan vigente: ancla del aniversario de las cuotas anuales), `last_billed_period_end` (ancla de facturación: fin de lo último facturado), `notes`, y estado de morosidad (`ai_suspended`, `dunning_stage` 0→3, `dunning_since`, `last_dunning_action_at`, `dunning_exempt`) y `server_id` (servidor donde vive la cuenta; null = «Este servidor», §6.8), y el modo de consumo propio: `consumption_mode` (`cerrado`/`ampliable`/`sin_tope`; null = hereda del plan; las cuentas anteriores a 0.46.0 quedan en `sin_tope`), `cpu_ceiling`, `memory_ceiling_mb` |
 | `workspace_plan_periods` | historial de plan **por tramos**: `id`, `workspace_id`, `plan_id` (null = sin plan en ese intervalo), `from_ms`, `to_ms` (null = tramo vigente), y una copia congelada de la tarifa (`plan_name`, `price_cents`, `currency`, `interval`) que solo se usa si el plan se borró del catálogo. Se abre en el alta y se parte en cada cambio de plan, en la misma transacción que `workspaces.plan_id`: el ciclo factura **cada tramo a su precio**, prorrateado por los días servidos |
 | `workspace_invoices` | `id`, `workspace_id`, `series_id` (FK `invoice_series`), `number` (nº correlativo por serie/ejercicio, p. ej. `FRA-2026-0001`), `invoice_type` (`normal`/`simplificada`/`rectificativa`), `rectifies_invoice_id`+`rectify_reason` (si rectificativa), `period_start/end`, `operation_date` (fecha de operación si difiere de la expedición), `status` (`draft`/`issued`/`paid`/`void`), `currency`, `subtotal_cents` (base imponible), `tax_cents`, `tax_rate` (tipo por defecto), `tax_breakdown` (JSON: bases y cuotas **por tipo de IVA**), `vat_regime` (general/exento/inversión SP…), `legal_mentions`, `irpf_rate`+`irpf_cents` (retención), `total_cents`, `lines` (JSON, con `taxRate` por línea), `plan_name`, `issuer_snapshot` (datos fiscales del emisor congelados al emitir), `client_name`+`client_tax_id`+`client_address` (destinatario congelado al emitir), `payment_method` (`bank_transfer`/`stripe`/`card`/`cash`/`other`), `stripe_session_id`, `stripe_url`, `issued_at`, `paid_at`, `locked` (1 = emitida, inmutable), `notes` |
 | `qonto_ingresos` | un apunte por ingreso de Qonto ya procesado (§6.13): `qonto_id` (único: idempotencia), `importe_cents`, `moneda`, `referencia`, `ordenante`, `liquidado_en`, `resultado` (`cobrada`/`sin_referencia`/`importe_distinto`/`duplicado`/`ya_cobrada`/`anulada`/`otra_moneda`), `detalle`, `facturas` (ids separados por comas) y `procesado_en` |
@@ -1094,7 +1094,7 @@ nunca aplica cambios, y se guarda en el despliegue para no pagarla dos veces.
 | `audit_log` | `ts`, `actor`, `action`, `target_*`, `detail`, `ip` y `workspace_id` (la cuenta a la que pertenece la acción; la rellena `insertAudit` por el destino o por quien actúa y, para lo anterior, una migración única; índice `(workspace_id, ts)`; alimenta la actividad de la cuenta, §6.7) |
 | `alerts` | `severity`, `type`, `title`, `message`, `explanation`, `dedupe_key`, `resolved_at`, `read_at`, `rollback_to` (despliegue correcto al que volvía una vuelta atrás fallida o interrumpida) |
 | `uptime_hourly` | `(service_id, hour)` → `up`, `total` — histórico de disponibilidad |
-| `service_metrics_hourly` | `(service_id, hour)` → sumas y máximos de CPU/RAM, bytes de red del periodo (delta) y foto de disco — histórico de consumo (~90 d). `cpu_ns` y `mem_byte_s`: consumo real del cubo (nanosegundos de CPU y bytes × segundos de RAM); null en los cubos anteriores a 0.48.0, que se leen con la fórmula antigua |
+| `service_metrics_hourly` | `(service_id, hour)` → sumas y máximos de CPU/RAM, bytes de red del periodo (delta) y foto de disco — histórico de consumo (~90 d). `cpu_ns` y `mem_byte_s`: consumo real del cubo (nanosegundos de CPU y bytes × segundos de RAM); null en los cubos anteriores a 0.46.0, que se leen con la fórmula antigua |
 | `workspace_quota_hourly` | `(workspace_id, hour)` → `mode`, `cpu_cores`, `memory_mb`: la cuota vigente de la cuenta en cada hora (la anota el monitor), contra la que se calcula el exceso de una cuenta `ampliable` |
 | `host_metrics_hourly` | `hour` → carga, RAM y disco del host (sumas, máximos y última foto) — histórico de consumo del servidor (~90 d) |
 | `github_connectors` | `id`, `project_id`, `name`, `token` (en claro: se necesita para clonar; jamás sale por la API), `gh_login`, `token_type`, `created_by`, `last_used_at` — cae en cascada con el proyecto |
@@ -3733,6 +3733,126 @@ Si esa cuenta es de Qonto y está conectada, los ingresos se cuadran solos.
   (`qonto_id` único) con su resultado. Si un ingreso falla, la posición de
   lectura no avanza y se reintenta en la siguiente vuelta.
 
+### 6.13 WhatsApp de Nubimio: clave `skw_`, bandeja y avisos (`whatsappauth.ts`, `whatsapp.ts`, `whatsappavisos.ts`, `routes/whatsapp.ts`)
+
+Los clientes hablan con Nubimio por WhatsApp. El bot (un servicio aparte,
+desplegado en Skyway, que recibe el webhook de Meta y llama a la IA) no guarda
+nada del negocio: todo lo consulta y lo cambia aquí con una clave propia.
+
+**Código de cliente.** Cada cuenta tiene un código `NB-XXXX`
+(`workspaces.client_code`, único, alfabeto sin 0/O/1/I), asignado al crearla y,
+a las anteriores, en la migración. Aparece en la ficha de la cuenta, en el Área
+de clientes y en el pie de los correos al cliente y del PDF de la factura
+(«Hable con nosotros por WhatsApp: +34 … Su código de cliente es NB-XXXX.»),
+solo con el WhatsApp activo y el número público configurado.
+
+**Clave `skw_`.** Igual que `skc_`: abre solo `RUTAS_WHATSAPP` (lo demás,
+`403 whatsapp_route_forbidden`), no es una persona, solo se guarda su hash,
+caduca a los 365 días, 600 peticiones por minuto. Hay una sola viva: se emite y
+se revoca en WhatsApp → Ajustes con la sesión del navegador y Skyway la escribe
+directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
+
+**Reglas.**
+
+- Ningún cuerpo de la API del bot lleva el id de la cuenta: la cuenta sale del
+  `waId` verificado (`400` si llega `workspaceId`).
+- Verificar un número exige una prueba: el teléfono de la ficha igual al `waId`
+  o un código de 6 cifras enviado al correo de facturación (10 minutos, un
+  uso). Hasta 3 números por cuenta; un número habla por una sola cuenta.
+  La respuesta es la misma exista o no el código de cliente.
+- Topes: 5 intentos por `waId` y hora → 24 h de bloqueo y aviso a la
+  administración; 3 códigos por cuenta y día; 30 códigos por hora en total;
+  acciones por día (`topeAccionesDiario`, `429 tope_acciones`).
+- **Prueba firmada de Meta** (`whatsappprueba.ts`): la clave sola no actúa en
+  nombre de ningún número. Toda ruta que lo hace (entrada, verificar,
+  confirmar el código, ficha, IA, proponer y confirmar acciones, derivar,
+  avisos y todas las `/admin/*`) lleva `{ waId, wamid, prueba: { cuerpo,
+  firma } }`: el cuerpo crudo del webhook en base64 y su
+  `X-Hub-Signature-256`. Skyway comprueba el HMAC SHA-256 con el secreto de la
+  aplicación de Ajustes (tiempo constante), busca dentro el mensaje `wamid`
+  escrito desde `waId`, exige su `timestamp` de Meta de menos de 10 minutos y
+  lo que pida la ruta (confirmar: el botón `acc:<id>` de esa acción; cerrar:
+  `cerrar:<conversación>`; activar avisos: `avisos:si`; desactivar: el texto
+  «BAJA»; verificar, el código, el PIN y la respuesta de la administración:
+  ese mismo texto en el mensaje firmado; IA y consulta: un texto). Las que
+  cambian algo consumen el `wamid` una vez por ámbito (`whatsapp_pruebas`,
+  purga a los 20 min); la entrada no, porque ya es idempotente por `wamid` y
+  Meta reenvía los avisos. Errores: sin secreto `503 whatsapp_no_configurado`
+  (falla cerrado), sin prueba `401 prueba_requerida`, firma que no cuadra
+  `401 prueba_invalida`, otro mensaje o contenido `403 prueba_no_corresponde`,
+  más de 10 minutos `403 prueba_caducada`, reutilizada `409 prueba_usada`.
+  La prueba nunca se guarda ni se registra (puede llevar el PIN).
+- Acciones (`enlace_pago`, `transferencia`, `elegir_dominio`,
+  `dominio_propio`, `crear_buzon`, `crear_alias`, `reenviar_configuracion`):
+  se guardan en el servidor y el botón lleva un id de un solo uso que caduca a
+  los 10 minutos (`410 accion_caducada`). Sus `params` se validan con zod
+  estricto (`.strict()`, dominio por etiquetas, parte local sin puntos
+  seguidos, nombre visible sin saltos de línea, ids `[A-Za-z0-9_-]`) al
+  proponer y otra vez al ejecutar; los ids (factura, alta, buzón) solo valen si
+  son de la cuenta. El importe sale de la factura. Todo lo de Mailway comprueba
+  antes que el dominio o el buzón es de la cuenta (`404 no_encontrado` sin
+  detalle). **Por WhatsApp no se cambia ni se pide cambiar ninguna
+  contraseña** (sin `enlace_contrasena`, veto de Ciberseguridad): el bot
+  ofrece una persona o el Área de clientes. Una acción pendiente de un tipo
+  retirado responde `410`.
+- Topes de IA (`POST /ia`, antes de cada uso de la IA): por número y día de
+  Madrid (`topeIaPorNumero`, 30 por defecto) y entre todos
+  (`topeIaDiario`, 500), en `whatsapp_ia_usos`; con 0, sin IA. Responde
+  `{ permitido }` (y `motivo`: `numero`, `global` o `no_verificado`); al
+  agotar el global, un aviso a la administración al día.
+- PIN de la administración: nunca en claro. El bot envía a `entrada` el texto
+  redactado («pin ······») y Skyway redacta además cualquier texto del número
+  de la administración que parezca un PIN antes de guardarlo; la auditoría
+  solo anota el tipo del mensaje.
+- Administración: el número de la administración (Ajustes) y un PIN (scrypt,
+  6–12 cifras; 5 fallos → 1 h de bloqueo y aviso; vale 12 h) para consultar,
+  responder y cerrar desde WhatsApp; cada orden, con la prueba firmada de su
+  mensaje.
+- Cola de salida: el bot recoge los mensajes (`GET salida`, con reserva de
+  2 minutos) y marca cada uno; fuera de la ventana de 24 h sale la plantilla
+  `aviso_nubimio`; los avisos no urgentes esperan al fin del silencio.
+- Mensajes purgados a los 12 meses. Teléfonos en E.164 sin `+` (España por
+  defecto). Secretos comparados en tiempo constante. Todo lo que cambia algo
+  queda en la auditoría (`whatsapp_*`).
+
+**Avisos a la administración** (`avisarAdminWhatsapp`, sin repetir por
+clave): derivaciones, bloqueos, pagos recibidos, altas que piden atención y
+saldo de Dondominio (`account/info`, cada 6 h y antes de cada registro; por
+debajo de `dondominioUmbralCents`, y si no llega para la compra, el registro
+falla con aviso urgente).
+
+**Variables del servicio del bot** (escritas al guardar Ajustes o emitir la
+clave, con las reglas de `managedenv`: una variable puesta a mano gana):
+`WHATSAPP_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN`,
+`WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_GRAPH_VERSION`, `SKYWAY_URL` y
+`SKYWAY_WHATSAPP_KEY`. Después se vuelve a desplegar el servicio.
+
+| Ruta (clave `skw_`, prefijo `/api/whatsapp/bot`) | Qué hace |
+|---|---|
+| `GET /config` | Activo, número de la administración, silencio y topes (`topeIaDiario`, `topeIaPorNumero`, `topeAccionesDiario`). |
+| `POST /entrada` | Con prueba. Registra un mensaje entrante (idempotente por `wamid`) y devuelve la identidad del número. |
+| `POST /salida-registro` | Registra un mensaje que el bot ha enviado en la conversación. |
+| `POST /verificar` | Con prueba. `{ codigoCliente }`: vincula por teléfono o envía el código al correo. |
+| `POST /confirmar-codigo` | Con prueba. `{ codigo }`. |
+| `POST /ficha` | Con prueba. Ficha común de la cuenta: datos, facturas, altas, dominios, correo. |
+| `POST /ia` | Con prueba (un texto). Cuenta un uso de la IA si quedan: `{ permitido, motivo? }`. |
+| `POST /acciones` | Con prueba. `{ tipo, params }`: propone una acción; devuelve su id y el resumen a confirmar. |
+| `POST /acciones/:id/confirmar` | Con prueba del botón `acc:<id>`: la ejecuta una vez. |
+| `POST /derivar` | Con prueba. `{ motivo }`: pasa a atención personal y avisa a la administración. |
+| `POST /avisos` | Con prueba. `{ activar }`: avisos de la cuenta por WhatsApp. |
+| `GET /salida`, `POST /salida/:id` | Cola de salida y su resultado (`enviado`/`fallido`). |
+| `POST /admin/pin`, `POST /admin/consulta`, `POST /admin/responder`, `POST /admin/cerrar` | Con prueba. Solo el número de la administración (si no, `404`); consulta, responder y cerrar piden el PIN vigente (`403 pin_requerido`). |
+
+| Ruta del panel (administrador) | Qué hace |
+|---|---|
+| `GET/PUT /api/whatsapp/ajustes` | Ajustes; el `PUT` exige sesión del navegador. `token` y `appSecret` solo se escriben (cifrados); vacío los borra. |
+| `PUT /api/whatsapp/pin` | PIN de la administración (sesión del navegador). |
+| `POST/DELETE /api/whatsapp/clave` | Emite (o renueva) y revoca la clave `skw_` (sesión del navegador; `409 sin_servicio` sin servicio del bot). |
+| `GET /api/whatsapp/conversaciones[?estado=]`, `GET /:id`, `POST /:id/responder`, `POST /:id/cerrar` | Bandeja: derivadas primero. Estas cuatro están también en `RUTAS_GESTION`. |
+| `GET /api/workspaces/:id/whatsapp`, `DELETE /api/workspaces/:id/whatsapp/numeros/:numeroId` | Código de cliente y números vinculados. |
+| `GET /api/workspaces/:id/ficha` | La misma ficha común que ve el bot. |
+| `GET /api/portal/accounts/:ws/whatsapp`, `DELETE /api/portal/accounts/:ws/whatsapp/numeros/:id` | Área de clientes (`requirePortalOwner`): código, número público, enlace `wa.me` y números vinculados. |
+
 ## 7. Referencia de la API REST
 
 Convenciones: base `/api`. Autenticación por **cookie** de sesión o **`Authorization: Bearer sky_…`**.
@@ -3920,7 +4040,7 @@ corre 10 minutos a 1 núcleo son 0,17) y **GB·h**, 1 GB de RAM ocupado durante 
 hora. El monitor acumula por cubo los nanosegundos de CPU entre dos lecturas del
 contador de Docker del mismo contenedor y los bytes × segundos de RAM; sin
 línea base (primera lectura, contenedor recreado) el intervalo no se cobra. Los
-cubos anteriores a 0.48.0 se leen con la fórmula antigua (media × 1 h) y no se
+cubos anteriores a 0.46.0 se leen con la fórmula antigua (media × 1 h) y no se
 reescriben. Los de exceso (`cpu_core_hour_overage`, `mem_gb_hour_overage`)
 cobran, hora a hora, lo que una cuenta `ampliable` consume por encima de la
 cuota vigente en esa hora (`workspace_quota_hourly`); en `cerrado` y en

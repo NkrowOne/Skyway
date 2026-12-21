@@ -38,12 +38,13 @@ import {
   workspaceUsageRange,
 } from '../db';
 import { getBillingProfile, getStripeSecretKey } from '../company';
-import { brandName, portalPublicUrl, sendBrandMail } from '../brandmail';
+import { brandName, fechaCorreo, portalPublicUrl, saludoCorreo, sendBrandMail } from '../brandmail';
 import { mailReady } from '../correo';
 import { aiCostPlusLines } from '../aiusage';
 import { DEFAULT_COUNTRY, countryName } from '../countries';
 import { fireAlert, fireWorkspaceAlert } from '../alerts';
 import { InvoicePdfData, renderInvoicePdf } from '../invoicepdf';
+import { lineaWhatsapp } from '../whatsappavisos';
 import { MailError } from '../mailer';
 import { getBillingAutomation } from '../billingsettings';
 import { priceTiers } from '../pricing';
@@ -392,6 +393,7 @@ function invoicePdfData(inv: InvoiceRow): InvoicePdfData {
   // Emisor y destinatario: los CONGELADOS al emitir mandan sobre los vivos. Un
   // borrador aún no los tiene, así que se cae a los actuales (es una previsión).
   const snap = safeParse<IssuerSnapshot | null>(inv.issuer_snapshot, null);
+  const lineaWa = lineaWhatsapp(ws?.client_code);
   return {
     number: inv.number ?? 'BORRADOR',
     status: inv.status,
@@ -433,6 +435,8 @@ function invoicePdfData(inv: InvoiceRow): InvoicePdfData {
     paymentMethod: inv.payment_method,
     bank: { iban: profile.iban, bic: profile.bic, bankName: profile.bankName },
     footer: profile.footer,
+    // «Hable con nosotros por WhatsApp…» con el código del cliente, solo con WhatsApp activo y número público.
+    ...(lineaWa ? { extraBlocks: [{ rotulo: 'ATENCIÓN AL CLIENTE', texto: lineaWa }] } : {}),
   };
 }
 
@@ -508,13 +512,11 @@ export async function sendInvoiceEmail(inv: InvoiceRow, opts: { manual?: boolean
   if (!destino) return fallo(`La cuenta «${ws?.name ?? inv.workspace_id}» no tiene email de facturación.`);
   const profile = getBillingProfile();
   const importe = new Intl.NumberFormat('es-ES', { style: 'currency', currency: (inv.currency || 'EUR').toUpperCase(), ...MILLARES_SIEMPRE }).format(inv.total_cents / 100);
-  const fechaEs = (ms: number) => new Intl.DateTimeFormat('es-ES', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Europe/Madrid' }).format(new Date(ms));
-  const vencimiento = inv.due_at ? fechaEs(inv.due_at) : profile.paymentTermsDays > 0 ? `${profile.paymentTermsDays} días desde la fecha de expedición` : '';
+  const vencimiento = inv.due_at ? fechaCorreo(inv.due_at) : profile.paymentTermsDays > 0 ? `${profile.paymentTermsDays} días desde la fecha de expedición` : '';
   // Una rectificativa (o una factura a cero) no se paga: sin formas de pago ni botón.
   const aPagar = inv.total_cents > 0 && inv.invoice_type !== 'rectificativa';
   const tarjeta = aPagar && !!inv.stripe_url;
   const transferencia = aPagar && !!profile.iban;
-  const pago = tarjeta && transferencia ? 'Con tarjeta desde un enlace de pago o por transferencia bancaria' : tarjeta ? 'Con tarjeta desde un enlace de pago' : transferencia ? 'Por transferencia bancaria' : '';
   const rectificativa = inv.invoice_type === 'rectificativa';
   try {
     // Sin el nombre del titular ni el NIF en el correo: solo van en el PDF adjunto.
@@ -529,6 +531,7 @@ export async function sendInvoiceEmail(inv: InvoiceRow, opts: { manual?: boolean
       preheader: rectificativa ? `Factura rectificativa ${numero}.` : `Factura ${numero} por ${importe}.`,
       heading: `${rectificativa ? 'Factura rectificativa' : 'Factura'} ${numero}`,
       paragraphs: [
+        saludoCorreo(ws?.contact_name || ws?.name),
         'Le adjuntamos la factura en PDF.',
         tarjeta && transferencia
           ? 'Puede pagarla con tarjeta desde el enlace de pago o por transferencia bancaria con los datos del resumen.'
@@ -542,7 +545,6 @@ export async function sendInvoiceEmail(inv: InvoiceRow, opts: { manual?: boolean
         { label: 'Factura nº', value: numero },
         { label: 'Importe', value: importe },
         ...(aPagar && vencimiento ? [{ label: 'Vencimiento', value: vencimiento }] : []),
-        ...(pago ? [{ label: 'Pago', value: pago }] : []),
         ...(transferencia ? [{ label: 'IBAN', value: profile.iban }] : []),
         ...(transferencia && profile.bankName ? [{ label: 'Banco', value: profile.bankName }] : []),
         ...(transferencia ? [{ label: 'Concepto', value: numero }] : []),

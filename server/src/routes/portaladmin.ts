@@ -54,14 +54,8 @@ const settingsSchema = z
     publicUrl: urlOVacia('La dirección de la web debe empezar por https:// (o http://) y no contener parámetros.').optional(),
     brandName: z.string().trim().max(120).optional(),
     supportEmail: z.union([z.literal(''), z.string().trim().email('El correo de soporte no es válido.').max(200)]).optional(),
-    // Pie de los correos a clientes.
+    // Pie de los correos a clientes (el WhatsApp sale de Ajustes → WhatsApp).
     activity: z.string().trim().max(120).optional(),
-    whatsapp: z
-      .string()
-      .trim()
-      .max(40)
-      .refine((v) => v === '' || /^\+?[0-9 ()-]{6,40}$/.test(v), 'El WhatsApp solo admite cifras, espacios, «+», guiones y paréntesis.')
-      .optional(),
     loginEnabled: z.boolean().optional(),
     ssoEnabled: z.boolean().optional(),
     skywayUrl: urlOVacia('La dirección del panel debe empezar por https:// (o http://) y no contener parámetros.').optional(),

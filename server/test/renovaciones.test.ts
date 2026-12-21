@@ -255,7 +255,7 @@ describe('recordatorio de la renovación anual', () => {
     expect(t.paragraphs[0]).toBe('Los servicios indicados en el resumen se renuevan por un año en la fecha de renovación.');
     expect(t.details.slice(0, 2)).toEqual([
       { label: 'Servicios', value: 'Web y Correo' },
-      { label: 'Fecha de renovación', value: '15/01/2027' },
+      { label: 'Fecha de renovación', value: '15 de enero de 2027' },
     ]);
   });
 });
