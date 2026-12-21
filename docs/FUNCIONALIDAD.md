@@ -3624,6 +3624,12 @@ seguir: repetir no duplica nada.
   guardan cifrados y no se devuelven. El tope (1–50 €) y el cambio (0,80–1,20)
   los puede cambiar también la clave de gestión (`PUT /api/registrador/limites`);
   los secretos, solo la sesión del navegador.
+- **Buzón de respuestas en un paso** (`POST /api/registrador/respuestas/conectar`
+  `{ buzon }`, `respuestasmailway.ts`): Skyway busca el buzón en Mailway, crea
+  una contraseña de aplicación («Skyway: lectura de respuestas»), la guarda
+  cifrada sin devolverla y revoca la anterior que hubiera creado. Pone la URL
+  JMAP (`https://<mailHostname>/.well-known/jmap`) y el usuario del motor. Solo
+  con la sesión del navegador: ni token `sky_` ni clave `skg_`.
 - **Remitente** (`GET`/`PUT /api/remitente`): quién firma las propuestas y los
   correos (titular, NIF, dirección, correo y WhatsApp). Sin guardar, sale del
   perfil fiscal.
@@ -3633,7 +3639,7 @@ seguir: repetir no duplica nada.
 Rutas: `GET /api/altas-web`, `GET /api/altas-web/:id`, `POST
 /api/altas-web/:id/reintentar|cancelar|codigo-traslado` (administración y clave
 de gestión), `GET|PATCH /api/registrador/ajustes`, `POST
-/api/registrador/comprobar` y las del portal (`docs/AREA-CLIENTES.md`).
+/api/registrador/respuestas/conectar`, `POST /api/registrador/comprobar` y las del portal (`docs/AREA-CLIENTES.md`).
 
 #### 6.11.1 Renovaciones anuales (`renovaciones.ts`, `corteimpago.ts`)
 
