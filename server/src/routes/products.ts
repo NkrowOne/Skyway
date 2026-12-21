@@ -128,6 +128,35 @@ export function publicProduct(p: ProductRow, tiers: PriceTierRow[]) {
   };
 }
 
+const COBRO_ES: Record<string, string> = { flat_one_off: 'pago único', subscription: 'cuota', metered: 'por uso', tiered: 'por tramos' };
+
+/**
+ * Qué condiciones de cobro cambia una edición, para la auditoría: «precio
+ * 30,00 → 0,00 EUR · primera cuota 12 → 0 meses». El precio, cuándo empieza a
+ * cobrarse y lo que activa deciden lo que se factura: quien revise el registro
+ * tiene que ver el antes y el después, y quién lo hizo (también cuando el
+ * cambio llega del panel de Nubimio con la clave de gestión).
+ */
+function cambiosDeCobro(antes: ProductRow, despues: ProductRow, tramos: boolean): string {
+  const partes: string[] = [];
+  const importe = (c: number) => (c / 100).toFixed(2).replace('.', ',');
+  if (antes.price_cents !== despues.price_cents || antes.currency !== despues.currency) {
+    partes.push(`precio ${importe(antes.price_cents)} ${antes.currency} → ${importe(despues.price_cents)} ${despues.currency}`);
+  }
+  if (antes.billing_model !== despues.billing_model || antes.interval !== despues.interval) {
+    const cobro = (p: ProductRow) => `${COBRO_ES[p.billing_model] ?? p.billing_model}${p.billing_model === 'subscription' ? (p.interval === 'yearly' ? ' anual' : ' mensual') : ''}`;
+    partes.push(`cobro ${cobro(antes)} → ${cobro(despues)}`);
+  }
+  const mesesAntes = antes.first_charge_months ?? 0;
+  const mesesDespues = despues.first_charge_months ?? 0;
+  if (mesesAntes !== mesesDespues) partes.push(`primera cuota ${mesesAntes} → ${mesesDespues} meses`);
+  if (tramos) partes.push('tramos de precio');
+  const activaAntes = parseProvision(antes.provision).kind;
+  const activaDespues = parseProvision(despues.provision).kind;
+  if (activaAntes !== activaDespues) partes.push(`activa ${activaAntes} → ${activaDespues}`);
+  return partes.join(' · ');
+}
+
 /** Convierte los campos del body al formato de columnas de la fila. */
 function toRowFields(body: Partial<z.infer<typeof productSchema>>): Record<string, unknown> {
   const f: Record<string, unknown> = {};
@@ -238,8 +267,13 @@ export async function productRoutes(app: FastifyInstance): Promise<void> {
     }
     updateProduct(id, fields);
     if (body.tiers !== undefined) replaceTiers(id, body.tiers);
-    audit(req, restored ? 'product_restored' : 'product_updated', { type: 'product', id, ...(restored ? { detail: p.name } : {}) });
     const updated = getProduct(id)!;
+    const cambios = cambiosDeCobro(p, updated, body.tiers !== undefined);
+    audit(req, restored ? 'product_restored' : 'product_updated', {
+      type: 'product',
+      id,
+      ...(restored || cambios ? { detail: [p.name, cambios].filter(Boolean).join(' · ').slice(0, 300) } : {}),
+    });
     return { product: publicProduct(updated, listTiers(id)) };
   });
 

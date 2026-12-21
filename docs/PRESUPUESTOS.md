@@ -179,7 +179,16 @@ Sirve para vender un alta que incluye el primer periodo: por ejemplo, un pago
   al ingreso mensual recurrente hasta esa fecha. El Área de clientes recibe
   `firstChargeAt` en cada suscripción (`null` si ya se cobra).
 - Cambiar el dato en el catálogo no toca las suscripciones ni las versiones ya
-  enviadas.
+  enviadas. La edición queda en la auditoría con el antes y el después
+  (`product_updated`: «precio 30,00 EUR → 0,00 EUR · primera cuota 12 → 0
+  meses»), también cuando llega del panel de Nubimio.
+- Pausar y reanudar antes de la primera cuota no mueve su fecha. Cancelada
+  antes, no se factura nunca.
+- Límite conocido, igual que en cualquier cuota anual: si la suscripción está en
+  pausa durante todo el ciclo en que vence la anualidad (la primera o la de un
+  aniversario), esa anualidad no se factura al reanudar; vuelve a vencer en el
+  aniversario siguiente. No hay un registro de la última anualidad facturada
+  por suscripción.
 
 ## Enlace público
 

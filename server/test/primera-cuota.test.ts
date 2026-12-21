@@ -13,7 +13,7 @@ import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { savePortalSettings } from '../src/brandmail';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
-import { closeDb, createUser, getWorkspace, initDb, insertApiToken, listSubscriptions } from '../src/db';
+import { closeDb, createUser, getWorkspace, initDb, insertApiToken, listAudit, listSubscriptions, negocioRun } from '../src/db';
 import { QuoteActor, acceptQuote, condicionPrimeraCuota, getQuote, portalQuoteView } from '../src/quotes';
 import { generateCycleDraft } from '../src/routes/billing';
 import { hashPassword, randomToken, sumarMeses } from '../src/util';
@@ -228,6 +228,77 @@ describe('presupuesto con el primer año incluido', () => {
     const r = await call('POST', '/api/quotes/preview', { lines: [{ label: 'Soporte, primer año', qty: 1, unitCents: 9000, taxRate: 21, period: 'once', productId: cuota.id }] });
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     expect(r.json.lines[0].firstChargeMonths).toBeUndefined();
+  });
+});
+
+describe('pausa, baja y días que no existen dentro del plazo', () => {
+  /** Cuenta con una renovación anual aplazada 12 meses, contratada por la vía directa. */
+  async function cuentaConRenovacion(nombre: string): Promise<{ wsId: string; subId: string; primera: number }> {
+    const cuota = await crearProducto({ name: `Renovación ${nombre}`, billingModel: 'subscription', interval: 'yearly', priceCents: 3000, firstChargeMonths: 12 });
+    const ws = await call('POST', '/api/workspaces', { name: `Cuenta ${nombre}` });
+    const wsId = ws.json.workspace?.id ?? ws.json.id;
+    const r = await call('POST', `/api/workspaces/${wsId}/subscriptions`, { productId: cuota.id });
+    expect(r.status, JSON.stringify(r.json)).toBe(201);
+    return { wsId, subId: r.json.subscription.id, primera: r.json.subscription.started_at };
+  }
+  const lineasDe = (wsId: string, ms: number, texto: string): string[] => {
+    const ws = getWorkspace(wsId)!;
+    return etiquetas(generateCycleDraft(ws, cicloDe(ms, ws.billing_day))).filter((l) => l.includes(texto));
+  };
+
+  it('pausada y reanudada antes de la primera cuota: se factura en su fecha, una vez', async () => {
+    const { wsId, subId, primera } = await cuentaConRenovacion('pausa');
+    let r = await call('PATCH', `/api/subscriptions/${subId}`, { status: 'paused' });
+    expect(r.status).toBe(200);
+    expect(lineasDe(wsId, Date.now(), 'Renovación pausa')).toHaveLength(0);
+    r = await call('PATCH', `/api/subscriptions/${subId}`, { status: 'active' });
+    expect(r.status).toBe(200);
+    // Reanudar no mueve la fecha de la primera cuota.
+    expect(listSubscriptions(wsId)[0].started_at).toBe(primera);
+    expect(lineasDe(wsId, Date.now(), 'Renovación pausa')).toHaveLength(0);
+    expect(lineasDe(wsId, primera, 'Renovación pausa')).toHaveLength(1);
+    expect(lineasDe(wsId, sumarMeses(primera, 1), 'Renovación pausa')).toHaveLength(0);
+  });
+
+  it('cancelada antes de la primera cuota: no se factura ni ahora ni en su fecha', async () => {
+    const { wsId, subId, primera } = await cuentaConRenovacion('baja');
+    const r = await call('PATCH', `/api/subscriptions/${subId}`, { status: 'cancelled' });
+    expect(r.status).toBe(200);
+    expect(lineasDe(wsId, Date.now(), 'Renovación baja')).toHaveLength(0);
+    expect(lineasDe(wsId, primera, 'Renovación baja')).toHaveLength(0);
+    expect(lineasDe(wsId, sumarMeses(primera, 12), 'Renovación baja')).toHaveLength(0);
+  });
+
+  it('una primera cuota a fin de febrero vence una vez cada año, también en bisiesto', async () => {
+    const { wsId } = await cuentaConRenovacion('febrero');
+    // Contratada un 31 de enero con un mes de plazo: la primera cuota es el 28 de febrero.
+    const primera = sumarMeses(new Date(2027, 0, 31, 12).getTime(), 1);
+    expect(new Date(primera).getDate()).toBe(28);
+    negocioRun('UPDATE workspace_subscriptions SET started_at = ?, status_changed_at = ? WHERE workspace_id = ?', primera, primera, wsId);
+    for (const anio of [2027, 2028, 2029]) {
+      const aniversario = new Date(anio, 1, 28, 12).getTime();
+      expect(lineasDe(wsId, aniversario, 'Renovación febrero'), String(anio)).toHaveLength(1);
+      // Ni el mes anterior ni el siguiente.
+      expect(lineasDe(wsId, sumarMeses(aniversario, -1), 'Renovación febrero'), `${anio} antes`).toHaveLength(0);
+      expect(lineasDe(wsId, sumarMeses(aniversario, 1), 'Renovación febrero'), `${anio} después`).toHaveLength(0);
+    }
+  });
+});
+
+describe('auditoría', () => {
+  it('editar el precio o la primera cuota deja el antes y el después', async () => {
+    const p = await crearProducto({ name: 'Renovación auditada', billingModel: 'subscription', interval: 'yearly', priceCents: 3000, firstChargeMonths: 12 });
+    const r = await call('PATCH', `/api/products/${p.id}`, { priceCents: 0, firstChargeMonths: 0 });
+    expect(r.status).toBe(200);
+    const fila = listAudit({ action: 'product_updated', limit: 5 }).find((a) => a.target_id === p.id)!;
+    expect(fila.detail).toContain('Renovación auditada');
+    expect(fila.detail).toContain('precio 30,00 EUR → 0,00 EUR');
+    expect(fila.detail).toContain('primera cuota 12 → 0 meses');
+    // Una edición que no toca el cobro no añade detalle.
+    await call('PATCH', `/api/products/${p.id}`, { description: 'Texto nuevo' });
+    const filas = listAudit({ action: 'product_updated', limit: 10 }).filter((a) => a.target_id === p.id);
+    expect(filas).toHaveLength(2);
+    expect(filas.filter((a) => (a.detail ?? '').includes('precio'))).toHaveLength(1);
   });
 });
 
