@@ -309,4 +309,12 @@ describe('restaurar una copia', () => {
     expect(getWorkspace(ws.id)!.name).toMatch(/^Cliente suprimido /);
     expect(correo.enviados.some((m) => m.kind === 'legal_supresion')).toBe(false);
   });
+
+  it('borra el fichero de supresiones aunque no se pueda leer, sin importar nada', () => {
+    const ruta = path.join(config.dataDir, 'supresiones-tras-restaurar.json');
+    fs.writeFileSync(ruta, '{roto');
+    expect(importarSupresionesTrasRestaurar(config.dataDir)).toBe(0);
+    expect(fs.existsSync(ruta)).toBe(false);
+    expect(fs.readdirSync(config.dataDir).some((f) => f.startsWith('supresiones-tras-restaurar'))).toBe(false);
+  });
 });

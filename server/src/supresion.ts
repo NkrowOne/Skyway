@@ -38,7 +38,7 @@
 import fs from 'fs';
 import path from 'path';
 import { auditSystem } from './audit';
-import { brandName, portalPublicUrl, sendBrandMail } from './brandmail';
+import { brandName, notifyAdmin, portalPublicUrl, sendBrandMail } from './brandmail';
 import { mailReady } from './correo';
 import {
   deleteUser,
@@ -543,7 +543,10 @@ export function revisarSupresiones(): number {
  * Al restaurar una copia anterior, su `skyway.db` no tiene las supresiones
  * hechas después. `scripts/copias/` deja en `DATA_DIR/supresiones-tras-restaurar.json`
  * las filas de `supresiones` de la copia más reciente; al arrancar se importan
- * las que falten (como pendientes, desde el principio) y el fichero se renombra.
+ * las que falten (como pendientes, desde el principio). El fichero se borra
+ * siempre, también si no se puede leer (condición de Ciberseguridad: no queda
+ * en el volumen); en ese caso se avisa, sin su contenido, de que hay que
+ * repetir la importación.
  */
 export function importarSupresionesTrasRestaurar(dataDir: string): number {
   const ruta = path.join(dataDir, 'supresiones-tras-restaurar.json');
@@ -552,7 +555,18 @@ export function importarSupresionesTrasRestaurar(dataDir: string): number {
   try {
     filas = JSON.parse(fs.readFileSync(ruta, 'utf8'));
   } catch {
+    borrarFichero(ruta);
     auditSystem('supresion_reabierta', 'no se ha podido leer supresiones-tras-restaurar.json');
+    void notifyAdmin({
+      subject: 'Supresiones sin volver a aplicar tras restaurar',
+      heading: 'No se han podido importar las supresiones tras restaurar una copia',
+      paragraphs: [
+        'El fichero con las supresiones posteriores a la copia no se ha podido leer y se ha borrado.',
+        'Vuelve a generarlo con «node server/dist/tools/copias.js supresiones <ruta>» sobre la copia más reciente y reinicia el panel.',
+      ],
+      type: 'sistema',
+      dedupeKey: 'supresiones-tras-restaurar',
+    });
     return 0;
   }
   let nuevas = 0;
@@ -578,7 +592,16 @@ export function importarSupresionesTrasRestaurar(dataDir: string): number {
       Number(r.certificado_at) || null,
     );
   }
-  fs.renameSync(ruta, `${ruta}.aplicado-${Date.now()}`);
+  // Importadas ya en la base: el fichero no se conserva en /data.
+  borrarFichero(ruta);
   if (nuevas) auditSystem('supresion_reabierta', `${nuevas} supresiones importadas tras restaurar una copia`);
   return nuevas;
+}
+
+function borrarFichero(ruta: string): void {
+  try {
+    fs.rmSync(ruta, { force: true });
+  } catch {
+    /* Sin permiso para borrarlo: se intenta en el próximo arranque. */
+  }
 }

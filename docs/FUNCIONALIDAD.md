@@ -1362,8 +1362,10 @@ lo hecho (art. 5.2).
 supresión hecha cuya cuenta vuelve a tener personas, proyectos o datos sin
 anonimizar, y `importarSupresionesTrasRestaurar` importa las filas de
 `DATA_DIR/supresiones-tras-restaurar.json` (las de la copia más reciente, que
-deja ahí la restauración): las dos vuelven a aplicarse sin repetir el
-certificado.
+deja ahí la restauración; solo ids, cuenta, deuda, vía y fechas): las dos
+vuelven a aplicarse sin repetir el certificado. El fichero se borra siempre
+tras leerlo; si no se puede leer, también se borra y se avisa al
+administrador, sin su contenido, de que hay que generarlo de nuevo.
 
 ---
 
