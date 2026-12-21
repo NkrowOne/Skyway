@@ -20,6 +20,7 @@ import { z } from 'zod';
 import { auditSystem } from './audit';
 import { brandName, canSendMail, notifyAdmin, portalPublicUrl, sendBrandMail } from './brandmail';
 import { getBillingProfile } from './company';
+import { cuentaConContrato } from './legal';
 import {
   getPlan,
   getProduct,
@@ -595,6 +596,31 @@ async function runAltaJob(jobId: string, now: number): Promise<void> {
   }
 }
 
+// ---------- contrato de encargo ----------
+
+/**
+ * Lo que trata datos por cuenta del cliente (buzones, web) o le registra un
+ * dominio a su nombre no se activa sin que la cuenta haya aceptado el contrato
+ * de encargo y las condiciones de dominios (`legal.ts`). Pasa en las cuentas
+ * que da de alta el administrador: el cliente lo acepta en el Área de clientes.
+ */
+const CON_DATOS_DEL_CLIENTE = new Set(['mail', 'web', 'domain']);
+const ESPERA_CONTRATO_MS = 15 * 60_000;
+export const MOTIVO_SIN_CONTRATO = 'Falta que el cliente acepte el contrato de encargo y las condiciones de dominios en el Área de clientes.';
+
+/** El trabajo espera sin gastar intentos; el aviso en el presupuesto, una sola vez. */
+function esperarContrato(job: ProvisionJobRow, now: number): void {
+  const primera = job.last_error !== MOTIVO_SIN_CONTRATO;
+  negocioRun(
+    "UPDATE provision_jobs SET last_error = ?, next_attempt_at = ?, updated_at = ? WHERE id = ? AND status = 'pending'",
+    MOTIVO_SIN_CONTRATO,
+    now + ESPERA_CONTRATO_MS,
+    Date.now(),
+    job.id,
+  );
+  if (primera) quoteEvent(job.quote_id, `${payloadOf(job).label}: en espera. ${MOTIVO_SIN_CONTRATO}`);
+}
+
 // ---------- fila de ejecución ----------
 
 let cadena: Promise<unknown> = Promise.resolve();
@@ -604,13 +630,13 @@ let cadena: Promise<unknown> = Promise.resolve();
  * concreto, con `force` sin mirar la espera). Nunca lanza. Va en fila con las
  * demás ejecuciones.
  */
-export function runProvisionJobs(opts: { now?: number; quoteId?: string; jobId?: string; force?: boolean } = {}): Promise<void> {
+export function runProvisionJobs(opts: { now?: number; quoteId?: string; jobId?: string; workspaceId?: string; force?: boolean } = {}): Promise<void> {
   const run = cadena.then(() => runNow(opts)).catch(() => undefined);
   cadena = run;
   return run;
 }
 
-async function runNow(opts: { now?: number; quoteId?: string; jobId?: string; force?: boolean }): Promise<void> {
+async function runNow(opts: { now?: number; quoteId?: string; jobId?: string; workspaceId?: string; force?: boolean }): Promise<void> {
   const now = opts.now ?? Date.now();
   const where = ["status = 'pending'"];
   const params: unknown[] = [];
@@ -626,12 +652,20 @@ async function runNow(opts: { now?: number; quoteId?: string; jobId?: string; fo
     where.push('id = ?');
     params.push(opts.jobId);
   }
+  if (opts.workspaceId) {
+    where.push('workspace_id = ?');
+    params.push(opts.workspaceId);
+  }
   const jobs = negocioAll<ProvisionJobRow>(`SELECT * FROM provision_jobs WHERE ${where.join(' AND ')} ORDER BY created_at ASC LIMIT 200`, ...params).sort(
     (a, b) => (a.quote_id ?? '').localeCompare(b.quote_id ?? '') || (KIND_ORDER[a.kind] ?? 9) - (KIND_ORDER[b.kind] ?? 9),
   );
   const quotes = new Set<string>();
   for (const j of jobs) {
     try {
+      if (CON_DATOS_DEL_CLIENTE.has(j.kind) && !cuentaConContrato(j.workspace_id)) {
+        esperarContrato(j, now);
+        continue;
+      }
       if (LOCAL_KINDS.has(j.kind)) runLocalJob(j.id);
       else if (j.kind === 'mail') await runMailJob(j.id, now);
       else if (j.kind === 'web' || j.kind === 'domain') await runAltaJob(j.id, now);

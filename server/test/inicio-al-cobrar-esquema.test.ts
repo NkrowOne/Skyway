@@ -11,6 +11,7 @@ import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
 import { config } from '../src/config';
 import { closeDb, initDb, negocioAll, negocioGet } from '../src/db';
 import { acceptQuote, createQuote, getQuote, sendQuote } from '../src/quotes';
+import { ACEPTA_LEGAL, configurarLegal } from './legal-helper';
 
 const VIEJA = "CHECK (recurring_start IN ('on_accept','manual'))";
 const NUEVA = "CHECK (recurring_start IN ('on_accept','on_payment','manual'))";
@@ -44,6 +45,7 @@ afterAll(() => {
 describe('la tabla de presupuestos se rehace con la restricción nueva', () => {
   it('conserva los presupuestos, sus versiones y sus eventos, y admite «al cobrar»', async () => {
     initDb();
+    configurarLegal();
     setBillingProfile({ ...DEFAULT_PROFILE, companyName: 'Nubimio SL', taxId: 'B00000000', email: 'hola@nubimio.test', iban: 'ES0000000000000000000000', currency: 'EUR', vatRate: 21 });
     const lineas = [
       { label: 'Diseño web', qty: 1, unitCents: 90000, period: 'once' as const },
@@ -52,7 +54,7 @@ describe('la tabla de presupuestos se rehace con la restricción nueva', () => {
     const borrador = createQuote({ customerName: 'Borrador SL', email: 'b@vieja.test', title: 'Borrador', lines: lineas, recurringStart: 'manual' }, 'admin', null);
     const enviado = await sendQuote(createQuote({ customerName: 'Enviada SL', email: 'e@vieja.test', title: 'Enviado', lines: lineas, recurringStart: 'on_accept' }, 'admin', null), { sendEmail: false }, 'admin');
     const aceptado = await sendQuote(createQuote({ customerName: 'Aceptada SL', email: 'a@vieja.test', title: 'Aceptado', lines: lineas, recurringStart: 'on_accept' }, 'admin', null), { sendEmail: false }, 'admin');
-    acceptQuote(getQuote(aceptado.quote.id)!, { version: 1, name: 'Ana García', taxId: 'B12345674', address: 'Calle Mayor 1, Madrid', country: 'ES', acceptTerms: true }, { via: 'client_link', ip: '203.0.113.9', ua: 'pruebas' });
+    acceptQuote(getQuote(aceptado.quote.id)!, { version: 1, name: 'Ana García', taxId: 'B12345674', address: 'Calle Mayor 1, Madrid', country: 'ES', acceptTerms: true, ...ACEPTA_LEGAL }, { via: 'client_link', ip: '203.0.113.9', ua: 'pruebas' });
 
     const foto = () => ({
       quotes: negocioAll<Record<string, unknown>>('SELECT id, number, status, recurring_start, lines, workspace_id, accepted_at, recurring_activated_at, deposit_invoice_id, public_token_hash FROM quotes ORDER BY id'),
@@ -67,6 +69,7 @@ describe('la tabla de presupuestos se rehace con la restricción nueva', () => {
     closeDb();
     envejecer();
     initDb();
+    configurarLegal();
 
     expect(foto()).toEqual(antes);
     const raw = new Database(ruta(), { readonly: true });
@@ -95,6 +98,7 @@ describe('la tabla de presupuestos se rehace con la restricción nueva', () => {
     const antes = negocioGet<{ sql: string }>("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'quotes'")!.sql;
     closeDb();
     initDb();
+    configurarLegal();
     expect(negocioGet<{ sql: string }>("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'quotes'")!.sql).toBe(antes);
   });
 });

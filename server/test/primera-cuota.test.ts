@@ -17,6 +17,7 @@ import { closeDb, createUser, getWorkspace, initDb, insertApiToken, listAudit, l
 import { QuoteActor, acceptQuote, condicionPrimeraCuota, getQuote, portalQuoteView } from '../src/quotes';
 import { generateCycleDraft } from '../src/routes/billing';
 import { hashPassword, randomToken, sumarMeses } from '../src/util';
+import { ACEPTA_LEGAL, configurarLegal } from './legal-helper';
 
 // El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
 type Json = any;
@@ -48,7 +49,7 @@ const datosAceptacion = (version: number) => ({
   companyName: 'Cliente SL',
   address: 'Calle Mayor 1, 28001 Madrid',
   country: 'ES',
-  acceptTerms: true as const,
+  acceptTerms: true as const, ...ACEPTA_LEGAL,
 });
 
 let emailN = 0;
@@ -73,6 +74,7 @@ const etiquetas = (draft: { lines: string } | null): string[] => (draft ? (JSON.
 
 beforeAll(async () => {
   initDb();
+  configurarLegal();
   const admin = createUser('admin@test.local', hashPassword('secreto123'), 'admin');
   const secret = `${API_TOKEN_PREFIX}${randomToken(24)}`;
   insertApiToken({ user_id: admin.id, name: 'pruebas', token_hash: hashApiToken(secret), prefix: secret.slice(0, 12), expires_at: null });

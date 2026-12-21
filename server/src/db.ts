@@ -1163,6 +1163,9 @@ export function initDb(): void {
 
   // Renovaciones anuales: recordatorios, corte de la web y el correo por impago y renovación del dominio (bloque propio al final).
   ensureRenovacionesSchema();
+
+  // Documentos aceptados al contratar: contrato de encargo y condiciones de dominios (bloque propio al final).
+  ensureAceptacionesLegalesSchema();
 }
 
 /**
@@ -6309,3 +6312,28 @@ export function listStripeCobros(desde: number, hasta: number): StripeCobroRow[]
   return stmt('SELECT * FROM stripe_cobros WHERE paid_at >= ? AND paid_at < ? ORDER BY paid_at, id').all(desde, hasta) as StripeCobroRow[];
 }
 // --- fin del cuadre de Stripe ---
+// ---------- Documentos legales aceptados al contratar (RGPD art. 28.9) ----------
+// Sin clave foránea a `workspaces`: la prueba de la aceptación se conserva
+// aunque la cuenta se borre. Una fila por cuenta, documento y versión. La
+// lógica, en `legal.ts`.
+function ensureAceptacionesLegalesSchema(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS aceptaciones_legales (
+      id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL,
+      documento TEXT NOT NULL,
+      version TEXT NOT NULL,
+      url TEXT NOT NULL,
+      at INTEGER NOT NULL,
+      ip TEXT NOT NULL DEFAULT '',
+      ua TEXT NOT NULL DEFAULT '',
+      via TEXT NOT NULL,
+      nombre TEXT NOT NULL DEFAULT '',
+      user_id TEXT,
+      quote_id TEXT,
+      UNIQUE (workspace_id, documento, version)
+    );
+    CREATE INDEX IF NOT EXISTS idx_aceptaciones_legales_doc ON aceptaciones_legales(documento, workspace_id);
+  `);
+}
+// ---------- fin de Documentos legales ----------

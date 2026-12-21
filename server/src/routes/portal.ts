@@ -42,8 +42,9 @@ import { portalLoginAvailable, requestPortalAccess, verifyPortalAccess } from '.
 import { anyProviderConfigured } from '../aigateway';
 import { CuentaCorreoError, clienteLocalComprobado, olvidarCorreoCuenta, vistaCorreoCuenta } from '../cuentacorreo';
 import { portalAiSummary } from '../portalai';
-import { countPendingProvisionJobs } from '../provision';
+import { countPendingProvisionJobs, runProvisionJobs } from '../provision';
 import { consumoDeCuenta, effectiveQuota, workspaceAllocation, workspacePlan } from '../quota';
+import { ID_DOCUMENTOS, LegalError, comprobarVersionesVistas, estadoLegalDe, registrarAceptacionesLegales } from '../legal';
 import { portalAudit, portalAuth, portalClient, portalError, portalOwner, requirePortalOwner } from '../portalauth';
 import { portalRequestSummaries, createRequest } from '../requests';
 import {
@@ -346,6 +347,15 @@ const acceptSchema = z.object({
     .transform((c) => c.toUpperCase())
     .optional(),
   acceptTerms: z.literal(true, { errorMap: () => ({ message: 'Es necesario aceptar las condiciones.' }) }),
+  // Contrato de encargo y condiciones de dominios, con las versiones que se han visto (`legal.ts`).
+  acceptLegal: z.literal(true, { errorMap: () => ({ message: 'Es necesario aceptar el contrato de encargo del tratamiento y las condiciones de dominios.' }) }),
+  legalVersions: z.record(z.enum(ID_DOCUMENTOS), z.string().max(40)),
+});
+
+const legalAcceptSchema = z.object({
+  name: z.string().trim().min(2, 'Indique el nombre de quien acepta.').max(120),
+  accept: z.literal(true, { errorMap: () => ({ message: 'Es necesario aceptar el contrato de encargo del tratamiento y las condiciones de dominios.' }) }),
+  versions: z.record(z.enum(ID_DOCUMENTOS), z.string().max(40)),
 });
 
 const rejectSchema = z.object({ reason: z.string().trim().max(2000).optional() });
@@ -717,6 +727,8 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
         plan: portalPlan(ws),
         mail: { enabled: !!mailClient },
         pendingJobs: countPendingProvisionJobs(ws.id),
+        // Contrato de encargo y condiciones de dominios: lo aceptado y lo que falta.
+        legal: estadoLegalDe(ws.id),
         ai: portalAiSummary(ws.id),
         requests: portalRequestSummaries(ws.id).slice(0, 20),
         alerts,
@@ -725,6 +737,35 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
           mail: settings.ssoEnabled && !!mailClient,
         },
       };
+    });
+
+    // Contrato de encargo y condiciones de dominios (`legal.ts`). Una cuenta que
+    // dio de alta el administrador, o una versión nueva, se acepta aquí.
+    cuenta.get('/api/portal/accounts/:ws/legal', async (req) => ({ documentos: estadoLegalDe(req.portalWorkspace!.id) }));
+
+    cuenta.post('/api/portal/accounts/:ws/legal/accept', async (req, reply) => {
+      const body = parseBody(legalAcceptSchema, req.body, reply);
+      if (!body) return reply;
+      const ws = req.portalWorkspace!;
+      let docs;
+      try {
+        docs = comprobarVersionesVistas(body.versions);
+      } catch (err) {
+        if (err instanceof LegalError) return portalError(reply, err.status, err.code, err.message);
+        throw err;
+      }
+      const { ip, ua } = portalClient(req);
+      const versiones = registrarAceptacionesLegales(ws.id, docs, { via: 'client_portal', ip, ua, nombre: body.name, userId: req.portalUser!.id, quoteId: null });
+      portalAudit(req, 'portal_legal_accepted', {
+        type: 'workspace',
+        id: ws.id,
+        detail: Object.entries(versiones)
+          .map(([d, v]) => `${d} ${v}`)
+          .join(' · '),
+      });
+      // Lo que esperaba al contrato se pone en marcha ya, sin esperar a la tarea periódica.
+      void runProvisionJobs({ workspaceId: ws.id, force: true }).catch(() => undefined);
+      return { documentos: estadoLegalDe(ws.id) };
     });
 
     cuenta.get('/api/portal/accounts/:ws/mail', async (req, reply) => {

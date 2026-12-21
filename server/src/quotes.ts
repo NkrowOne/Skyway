@@ -50,6 +50,7 @@ import { alCobrarFactura } from './pagos';
 import { planNoCabe, suscribirExcesoDelPlan } from './tope';
 import { Provision, condicionDelPlan, describeProvision, enqueueProvisionJobsTx, parseProvision, provisionAfterCommit, provisioningLines, runProvisionJobs } from './provision';
 import { InvoiceLine, InvoiceRow, WorkspaceRow } from './types';
+import { DocumentoLegal, DocumentoLegalId, LegalError, comprobarVersionesVistas, documentosParaAceptar, registrarAceptacionesLegales } from './legal';
 import { id as newId, safeParse, sumarMeses } from './util';
 
 const DAY_MS = 86_400_000;
@@ -250,6 +251,8 @@ export interface QuoteAcceptance {
   hash: string;
   at: number;
   note?: string;
+  /** Versiones aceptadas del contrato de encargo y las condiciones de dominios. */
+  legal?: Partial<Record<DocumentoLegalId, string>>;
 }
 
 export interface QuoteSettings {
@@ -291,6 +294,12 @@ export interface QuoteAcceptInput {
   address: string;
   country?: string;
   acceptTerms: true;
+  /**
+   * Contrato de encargo y condiciones de dominios (`legal.ts`): obligatorios
+   * cuando acepta el cliente, con las versiones que ha visto.
+   */
+  acceptLegal?: boolean;
+  legalVersions?: Partial<Record<DocumentoLegalId, string>>;
 }
 
 export interface PaymentInstructions {
@@ -334,6 +343,8 @@ export interface PortalQuote {
   sentAt: number | null;
   expired: boolean;
   canAccept: boolean;
+  /** Lo que se acepta junto al presupuesto (vacío si aún no se puede aceptar). */
+  legalDocuments: { id: DocumentoLegalId; titulo: string; version: string; url: string }[];
   acceptance: null | { name: string; at: number; version: number };
   payment: PaymentInstructions | null;
   /** Aceptado y a la espera del cobro para iniciar las cuotas y los servicios. */
@@ -1050,6 +1061,7 @@ export function portalQuoteView(q: QuoteRow): PortalQuote {
     sentAt: q.sent_at,
     expired,
     canAccept: (q.status === 'sent' || q.status === 'changes_requested') && !expired,
+    legalDocuments: (q.status === 'sent' || q.status === 'changes_requested') && !expired ? documentosParaAceptar() : [],
     acceptance: acc ? { name: acc.name, at: acc.at, version: acc.version } : null,
     payment: paymentInstructions(q),
     awaitingPayment: awaitsPayment(q),
@@ -1575,6 +1587,7 @@ function validateAcceptInput(input: QuoteAcceptInput, via: QuoteActor['via']): {
     else if ((country === '' || country === 'ES') && !nifEspanolValido(taxId)) errors.taxId = 'El NIF o CIF no es válido. Revisa los números y la letra.';
     if (!address || address.length > 400) errors.address = 'Indica el domicilio fiscal.';
     if (raw.acceptTerms !== true) errors.acceptTerms = 'Es necesario aceptar las condiciones.';
+    if (raw.acceptLegal !== true) errors.acceptLegal = 'Es necesario aceptar el contrato de encargo del tratamiento y las condiciones de dominios.';
   }
   if (companyName.length > 160) errors.companyName = 'La razón social es demasiado larga.';
   if (country && !/^[A-Z]{2}$/.test(country)) errors.country = 'El país no es válido.';
@@ -1710,6 +1723,19 @@ function activateRecurringTx(q: QuoteRow, c: QuoteContent, workspaceId: string, 
  */
 export function acceptQuote(q: QuoteRow, input: QuoteAcceptInput, actor: QuoteActor): { quote: QuoteRow; account: { created: boolean; accessEmailSent: boolean } } {
   const datos = validateAcceptInput(input, actor.via);
+  // El cliente acepta también el contrato de encargo y las condiciones de
+  // dominios vigentes (`legal.ts`). La aceptación manual del administrador no
+  // los da por aceptados: el cliente lo hará en el Área de clientes, y hasta
+  // entonces no se activa el correo, la web ni el dominio.
+  let legal: Record<DocumentoLegalId, DocumentoLegal> | null = null;
+  if (actor.via !== 'admin') {
+    try {
+      legal = comprobarVersionesVistas(input.legalVersions);
+    } catch (err) {
+      if (err instanceof LegalError) throw new QuoteError(err.status, err.code, err.message);
+      throw err;
+    }
+  }
   const settings = getQuoteSettings();
   const who = actorLabel(actor);
   let ownerCreatedId: string | null = null;
@@ -1775,6 +1801,14 @@ export function acceptQuote(q: QuoteRow, input: QuoteAcceptInput, actor: QuoteAc
       hash: v.hash,
       at: now,
     };
+    if (legal && (actor.via === 'client_link' || actor.via === 'client_portal')) {
+      acceptance.legal = registrarAceptacionesLegales(
+        workspaceId,
+        legal,
+        { via: actor.via, ip: acceptance.ip, ua: acceptance.ua, nombre: datos.name, userId: actor.userId ?? null, quoteId: actual.id },
+        now,
+      );
+    }
 
     // 4. Cobro del pago único.
     const onceLines = onceInvoiceLines(c.lines, c.discountPct);
