@@ -56,7 +56,7 @@ async function cuenta(nombre: string, billingEmail: string | null): Promise<stri
   expect(r.status, JSON.stringify(r.json)).toBe(201);
   const id = r.json.workspace.id as string;
   // Una factura completa exige el NIF del cliente.
-  const p = await call('PATCH', `/api/workspaces/${id}`, { billingTaxId: 'A11111111' });
+  const p = await call('PATCH', `/api/workspaces/${id}`, { billingTaxId: 'A11111119', billingAddress: 'Calle Mayor 1, 28001 Madrid' });
   expect(p.status, JSON.stringify(p.json)).toBe(200);
   return id;
 }
@@ -225,7 +225,7 @@ describe('texto del aviso', () => {
     const t = textoAvisoImpago({ ...base, etapa: 1, vencidas: [factura('F-1')], saldoCents: 10000 }, 'Nubimio');
     expect(t.paragraphs.join(' ')).toContain('La factura F-1 venció el 01/12/2026');
     expect(t.paragraphs.join(' ')).toContain('antes del 15/12/2026');
-    expect(t.paragraphs.join(' ')).toContain('claves de IA y las suscripciones');
+    expect(t.paragraphs.join(' ')).toContain('la web, el acceso al correo, las claves de IA y las suscripciones');
   });
 
   it('con varias facturas habla en plural y con el saldo neto', () => {

@@ -266,12 +266,17 @@ no la aplicación del servidor: con el permiso `drive.file`, el token del
 servidor no las ve ni las puede borrar. Como los ficheros de restic no cambian
 nunca, el archivo es siempre un repositorio completo, con todas las copias que
 han existido (crece con el tiempo; con 5 TB no es un problema). Si en tres
-días no llega ninguna copia nueva, el script avisa por correo, y Google avisa
-si el script falla.
+días no llega ninguna copia nueva, el script avisa por correo a la cuenta que
+lo ejecuta y a `AVISAR_TAMBIEN` (el buzón de Programación), y Google avisa si
+el script falla. Es un aviso que no depende del servidor; el propio panel
+avisa además por los canales de Ajustes → Alertas si las copias se atrasan.
+El script pide solo lo que usa: Drive (de esa cuenta), enviar correo y
+ejecutarse cada hora.
 
 1. Con la cuenta de Google de las copias, abre https://script.google.com →
    «Nuevo proyecto» y pega el contenido de `drive-archivo.gs`.
-2. Si en el panel pusiste otra carpeta, cambia `ORIGEN`.
+2. Si en el panel pusiste otra carpeta, cambia `ORIGEN`. Pon en
+   `AVISAR_TAMBIEN` el correo de Programación.
 3. Ejecuta `instalar` y acepta los permisos. Queda programado cada hora.
 
 Para restaurar desde el archivo (si las copias de `skyway-copias` se han
@@ -542,7 +547,10 @@ Skyway y Mailway cambian; las copias se pensaron para eso:
   ```
 
   Devuelve la carpeta de las copias a como estaba en esa fecha (las copias
-  posteriores también desaparecen) y comprueba el repositorio. La clave que
+  posteriores también desaparecen) y comprueba el repositorio. **Es
+  destructivo:** solo la lanza a mano quien custodia las copias (Eduardo), en
+  una terminal, escribiendo `DESHACER` para confirmar (`-y` no lo salta y con
+  `--auto` no funciona). Ningún agente ni tarea programada la ejecuta. La clave que
   pide depende del proveedor:
 
   - **Backblaze B2:** la clave maestra de la cuenta. Con ella crea una clave
@@ -551,6 +559,12 @@ Skyway y Mailway cambian; las copias se pensaron para eso:
     terminar.
   - **Otro S3:** la clave de acceso y la clave secreta de administración del
     bucket.
+- **Clave maestra de Backblaze:** nunca se guarda en el servidor ni en un
+  fichero; `configurar` y `recuperar-bucket` la piden en el momento. Después
+  de configurar (y de cada `recuperar-bucket`), **genera una clave maestra
+  nueva** en la web de Backblaze (*Application Keys → Generate New Master
+  Application Key*): la anterior deja de valer y la clave del servidor sigue
+  funcionando. Guárdala con la contraseña de las copias, fuera del servidor.
 - **Clave del servidor sin permisos de más:** sin `BypassGovernanceRetention`
   (`bypassGovernance` en Backblaze) ni permisos sobre el bucket (§1.1 y §1.2).
   En Backblaze, `configurar` la crea así (`skyway-copias-<servidor>`, solo para

@@ -7,6 +7,7 @@ import { correoRoutes } from './routes/correo';
 import { ZodError } from 'zod';
 import { COOKIE_NAME } from './auth';
 import { claveGestionDe, resolverGestion, responderRechazoGestion } from './gestionauth';
+import { claveCaptacionDe, resolverCaptacion, responderRechazoCaptacion } from './captacionauth';
 import { config } from './config';
 import { authRoutes } from './routes/auth';
 import { connectorRoutes } from './routes/connectors';
@@ -15,6 +16,7 @@ import { workspaceRoutes } from './routes/workspaces';
 import { planRoutes } from './routes/plans';
 import { billingRoutes } from './routes/billing';
 import { accountingRoutes } from './routes/accounting';
+import { qontoRoutes } from './routes/qonto';
 import { productRoutes } from './routes/products';
 import { subscriptionRoutes } from './routes/subscriptions';
 import { usageRoutes } from './routes/usage';
@@ -69,6 +71,8 @@ import { portalServiciosRoutes } from './routes/portalservicios';
 import { pendientesRoutes } from './routes/pendientes';
 // Panel de Nubimio: claves de gestión (skg_) y las rutas propias de ese panel.
 import { gestionRoutes } from './routes/gestion';
+import { captacionRoutes } from './routes/captacion';
+import { legalRoutes } from './routes/legal';
 // Páginas de error de las webs alojadas: las pide Traefik cuando una web no carga.
 import { paginaErrorRoutes } from './routes/paginaerror';
 import { superaTopeElementos } from './topecuerpo';
@@ -240,6 +244,15 @@ export function buildApp(): FastifyInstance {
     return reply;
   });
 
+  // Clave de captación (`skc_`, ver `captacionauth.ts`): igual que la de
+  // gestión, su lista cerrada se aplica aquí, antes que cualquier ruta.
+  app.addHook('onRequest', async (req, reply) => {
+    if (claveCaptacionDe(req) === null) return;
+    if (resolverCaptacion(req)) return;
+    responderRechazoCaptacion(req, reply);
+    return reply;
+  });
+
   // Un DELETE u OPTIONS sin cuerpo (ni Content-Length ni Transfer-Encoding) que
   // trae `Content-Type: application/json` —scripts y agentes que mandan esa
   // cabecera en todas sus peticiones, `curl -X DELETE -H 'Content-Type:
@@ -317,6 +330,7 @@ export function buildApp(): FastifyInstance {
   app.register(planRoutes);
   app.register(billingRoutes);
   app.register(accountingRoutes);
+  app.register(qontoRoutes);
   app.register(productRoutes);
   app.register(subscriptionRoutes);
   app.register(usageRoutes);
@@ -377,6 +391,9 @@ export function buildApp(): FastifyInstance {
   app.register(pendientesRoutes);
   // Panel de Nubimio: la web pública lleva el negocio con una clave de gestión
   app.register(gestionRoutes);
+  // Captación: oportunidades y bajas de la herramienta de prospección (claves skc_).
+  app.register(captacionRoutes);
+  app.register(legalRoutes);
   // Páginas de error de las webs alojadas
   app.register(paginaErrorRoutes);
   app.register(copiasExternasRoutes);

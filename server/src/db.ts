@@ -1156,6 +1156,19 @@ export function initDb(): void {
   ensureCobroEnCursoSchema();
   // Alta automática de la web tras el pago: dominio, web y buzón (bloque propio al final).
   ensureAltaWebSchema();
+  // Captación: oportunidades, bajas y claves `skc_` (bloque propio al final).
+  ensureCaptacionSchema();
+  // Cuadre de los cobros de Stripe: comisión, neto e ingreso en el banco (bloque propio al final).
+  ensureStripeCuadreSchema();
+
+  // Renovaciones anuales: recordatorios, corte de la web y el correo por impago y renovación del dominio (bloque propio al final).
+  ensureRenovacionesSchema();
+
+  // Documentos aceptados al contratar: contrato de encargo y condiciones de dominios (bloque propio al final).
+  ensureAceptacionesLegalesSchema();
+
+  // Transferencias recibidas en Qonto y su conciliación (bloque propio al final).
+  ensureQontoSchema();
 }
 
 /**
@@ -4577,11 +4590,16 @@ export function createProduct(row: Pick<ProductRow, 'name'> & Partial<ProductRow
   return full;
 }
 
+/** Tope de meses de una primera cuota aplazada (`first_charge_months`): cinco años. */
+export const PRIMERA_CUOTA_MESES_MAX = 60;
+
 const PRODUCT_COLUMNS = new Set([
   'name', 'category', 'billing_model', 'price_cents', 'currency', 'interval', 'unit', 'unit_size', 'meter', 'tier_mode',
   'tax_rate', 'irpf_rate', 'tax_exempt', 'modules', 'description', 'active', 'archived',
   // Aprovisionamiento: qué activa el producto al contratarse y si se ofrece en el Área de clientes.
   'provision', 'portal_offer',
+  // Cuota con la primera aplazada: meses desde la contratación hasta el primer cobro.
+  'first_charge_months',
 ]);
 
 export function updateProduct(productId: string, fields: Record<string, unknown>): void {
@@ -5524,7 +5542,8 @@ export function setModelPriceExtras(model: string, fields: Record<string, unknow
 
 /**
  * `mail_log`: una fila por mensaje enviado (o fallido) por `deliverMail`, con el
- * transporte que acabó usándose. Se purga a los 365 días (`correo.ts`). Nunca
+ * transporte que acabó usándose. Se borra a los 12 meses y el asunto se vacía a
+ * los 30 días (`plazos.ts`). Nunca
  * guarda el cuerpo ni secretos.
  */
 function ensureMailSchema(): void {
@@ -5776,6 +5795,9 @@ export function aiUsageByHourAndKey(
  *
  * - `catalog_products.provision`: qué activa el producto al contratarse (JSON;
  *   `{"kind":"none"}` = nada). `portal_offer`: se ofrece en el Área de clientes.
+ *   `first_charge_months`: meses que pasan desde que se contrata hasta la
+ *   primera cuota (0 = se cobra desde el primer ciclo). Es lo que deja vender
+ *   una renovación anual con el primer año incluido en el alta.
  * - `provision_jobs`: un trabajo por línea de presupuesto que aprovisiona. La
  *   clave única `(quote_id, line_id)` hace que encolar dos veces no duplique.
  * - `quotes.provision_notified_at`: el correo «Tus servicios están activos» ya
@@ -5784,6 +5806,7 @@ export function aiUsageByHourAndKey(
 function ensureProvisionSchema(): void {
   ensureColumn('catalog_products', 'provision', `TEXT NOT NULL DEFAULT '{"kind":"none"}'`);
   ensureColumn('catalog_products', 'portal_offer', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('catalog_products', 'first_charge_months', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('quotes', 'provision_notified_at', 'INTEGER');
   db.exec(`
     CREATE TABLE IF NOT EXISTS provision_jobs (
@@ -5974,3 +5997,412 @@ function ensureAltaWebSchema(): void {
   // Último resultado de la comprobación del DNS (web y correo) que ve el cliente.
   ensureColumn('altas_web', 'estado_dns', 'TEXT');
 }
+
+
+// --- Captación: oportunidades, bajas y claves de la herramienta (`skc_`) ---
+
+/**
+ * La herramienta de prospección de Nubimio guardaba sus oportunidades y las
+ * bajas en un fichero suelto, sin copia. Viven aquí, en `skyway.db`, y entran
+ * en las copias del servidor.
+ *
+ * - `captacion_oportunidades`: una por negocio, con `slug` único. `datos` es
+ *   la ficha completa tal como la lleva la herramienta (JSON); las columnas
+ *   sueltas son lo que se busca o se protege (`no_contactar`).
+ * - `captacion_bajas`: quien pidió que no se le escriba. Solo la huella
+ *   (HMAC-SHA-256 con un secreto del servidor) del valor normalizado (un correo o un dominio): sirve para
+ *   bloquear envíos y no para saber a quién (condición de Ciberseguridad).
+ *   Nunca se borra ni se exporta por la clave de la herramienta.
+ * - `captacion_keys`: claves `skc_`, solo su hash, con caducidad obligatoria.
+ */
+function ensureCaptacionSchema(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS captacion_oportunidades (
+      id TEXT PRIMARY KEY,
+      slug TEXT NOT NULL UNIQUE,
+      id_fuente TEXT UNIQUE,
+      nombre TEXT NOT NULL,
+      estado TEXT NOT NULL,
+      no_contactar INTEGER NOT NULL DEFAULT 0,
+      datos TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_captacion_op_estado ON captacion_oportunidades(estado, updated_at);
+    CREATE TABLE IF NOT EXISTS captacion_bajas (
+      id TEXT PRIMARY KEY,
+      tipo TEXT NOT NULL CHECK (tipo IN ('correo', 'dominio')),
+      huella TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      UNIQUE (tipo, huella)
+    );
+    CREATE TABLE IF NOT EXISTS captacion_keys (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      key_hash TEXT NOT NULL UNIQUE,
+      prefix TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      created_by TEXT,
+      expires_at INTEGER NOT NULL,
+      last_used_at INTEGER,
+      revoked_at INTEGER
+    );
+  `);
+}
+
+export interface CaptacionOportunidadRow {
+  id: string;
+  slug: string;
+  id_fuente: string | null;
+  nombre: string;
+  estado: string;
+  no_contactar: number;
+  datos: string;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface CaptacionKeyRow {
+  id: string;
+  name: string;
+  key_hash: string;
+  prefix: string;
+  created_at: number;
+  created_by: string | null;
+  expires_at: number;
+  last_used_at: number | null;
+  revoked_at: number | null;
+}
+
+export function listCaptacionOportunidades(estado?: string): CaptacionOportunidadRow[] {
+  return (
+    estado
+      ? stmt('SELECT * FROM captacion_oportunidades WHERE estado = ? ORDER BY created_at, slug').all(estado)
+      : stmt('SELECT * FROM captacion_oportunidades ORDER BY created_at, slug').all()
+  ) as CaptacionOportunidadRow[];
+}
+
+export function getCaptacionOportunidad(slug: string): CaptacionOportunidadRow | undefined {
+  return stmt('SELECT * FROM captacion_oportunidades WHERE slug = ?').get(slug) as CaptacionOportunidadRow | undefined;
+}
+
+export function getCaptacionOportunidadPorFuente(idFuente: string): CaptacionOportunidadRow | undefined {
+  return stmt('SELECT * FROM captacion_oportunidades WHERE id_fuente = ?').get(idFuente) as CaptacionOportunidadRow | undefined;
+}
+
+/** Crea o sustituye la ficha. `no_contactar` solo sube: quitarlo no es cosa de esta función. */
+export function guardarCaptacionOportunidad(o: {
+  slug: string;
+  id_fuente: string | null;
+  nombre: string;
+  estado: string;
+  datos: string;
+  no_contactar?: boolean;
+}): { row: CaptacionOportunidadRow; creada: boolean } {
+  const ts = now();
+  const actual = getCaptacionOportunidad(o.slug);
+  if (actual) {
+    stmt(
+      `UPDATE captacion_oportunidades
+          SET id_fuente = ?, nombre = ?, estado = ?, datos = ?, no_contactar = MAX(no_contactar, ?), updated_at = ?
+        WHERE slug = ?`,
+    ).run(o.id_fuente, o.nombre, o.estado, o.datos, o.no_contactar ? 1 : 0, ts, o.slug);
+  } else {
+    stmt(
+      `INSERT INTO captacion_oportunidades (id, slug, id_fuente, nombre, estado, no_contactar, datos, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(id('cop'), o.slug, o.id_fuente, o.nombre, o.estado, o.no_contactar ? 1 : 0, o.datos, ts, ts);
+  }
+  return { row: getCaptacionOportunidad(o.slug)!, creada: !actual };
+}
+
+/** Baja de una oportunidad: no se le contacta más y queda descartada. Definitiva. */
+export function marcarCaptacionNoContactar(slug: string): boolean {
+  return (
+    stmt("UPDATE captacion_oportunidades SET no_contactar = 1, estado = 'descartada', updated_at = ? WHERE slug = ?").run(now(), slug)
+      .changes > 0
+  );
+}
+
+/** Registra la huella de una baja; devuelve true si es nueva. */
+export function insertCaptacionBaja(tipo: 'correo' | 'dominio', huella: string): boolean {
+  return (
+    stmt('INSERT OR IGNORE INTO captacion_bajas (id, tipo, huella, created_at) VALUES (?, ?, ?, ?)').run(id('cbj'), tipo, huella, now())
+      .changes > 0
+  );
+}
+
+export function existeCaptacionBaja(tipo: 'correo' | 'dominio', huella: string): boolean {
+  return stmt('SELECT 1 FROM captacion_bajas WHERE tipo = ? AND huella = ?').get(tipo, huella) !== undefined;
+}
+
+export function countCaptacionBajas(): number {
+  return (stmt('SELECT COUNT(*) AS n FROM captacion_bajas').get() as { n: number }).n;
+}
+
+export function insertCaptacionKey(k: { name: string; key_hash: string; prefix: string; created_by: string | null; expires_at: number }): CaptacionKeyRow {
+  const row: CaptacionKeyRow = { id: id('ckey'), created_at: now(), last_used_at: null, revoked_at: null, ...k };
+  stmt(
+    `INSERT INTO captacion_keys (id, name, key_hash, prefix, created_at, created_by, expires_at, last_used_at, revoked_at)
+     VALUES (@id, @name, @key_hash, @prefix, @created_at, @created_by, @expires_at, NULL, NULL)`,
+  ).run(row);
+  return row;
+}
+
+export function listCaptacionKeys(): CaptacionKeyRow[] {
+  return stmt('SELECT * FROM captacion_keys ORDER BY created_at DESC').all() as CaptacionKeyRow[];
+}
+
+export function getCaptacionKey(keyId: string): CaptacionKeyRow | undefined {
+  return stmt('SELECT * FROM captacion_keys WHERE id = ?').get(keyId) as CaptacionKeyRow | undefined;
+}
+
+/** Viva: sin revocar y sin caducar. */
+export function getActiveCaptacionKeyByHash(keyHash: string): CaptacionKeyRow | undefined {
+  return stmt('SELECT * FROM captacion_keys WHERE key_hash = ? AND revoked_at IS NULL AND expires_at > ?').get(keyHash, now()) as
+    | CaptacionKeyRow
+    | undefined;
+}
+
+export function touchCaptacionKey(keyId: string): void {
+  stmt('UPDATE captacion_keys SET last_used_at = ? WHERE id = ?').run(now(), keyId);
+}
+
+export function revokeCaptacionKey(keyId: string): boolean {
+  return stmt('UPDATE captacion_keys SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL').run(now(), keyId).changes > 0;
+}
+// --- fin de Captación ---
+
+// ---------- Renovaciones anuales y vencimiento por impago ----------
+
+/**
+ * Esquema de las renovaciones anuales (`renovaciones.ts`) y del corte de la
+ * web y el correo por impago (`corteimpago.ts`).
+ *
+ * - `recordatorios_renovacion`: UNA fila por cuenta, fecha de renovación y
+ *   aviso (30 o 7 días antes). La clave única hace que cada recordatorio salga
+ *   una sola vez aunque el ciclo pase cien veces o se reinicie a mitad.
+ * - `cortes_impago`: lo que el impago tiene pendiente en una cuenta fuera de la
+ *   base de datos (parar la web, suspender el correo o deshacerlo al pagar).
+ *   Docker y Mailway pueden no estar: el trabajo se guarda y se reintenta en el
+ *   ciclo siguiente.
+ * - `cortes_impago_servicios`: los servicios que paró el impago. Al pagar solo
+ *   se arrancan estos: uno que el operador había parado a mano no se toca.
+ * - `registros_dominio.expira_at` / `renovacion_auto`: caducidad del dominio y
+ *   si su renovación automática en el registrador está apagada (solo se renueva
+ *   tras cobrar).
+ * - `renovaciones_dominio`: UNA fila por dominio y caducidad. Se escribe antes
+ *   de pedir la renovación: la clave única impide pagar dos veces el mismo año.
+ */
+function ensureRenovacionesSchema(): void {
+  ensureColumn('registros_dominio', 'expira_at', 'INTEGER');
+  ensureColumn('registros_dominio', 'renovacion_auto', 'TEXT');
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS recordatorios_renovacion (
+      id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      vence_at INTEGER NOT NULL,
+      dias INTEGER NOT NULL,
+      estado TEXT NOT NULL DEFAULT 'enviando' CHECK (estado IN ('enviando', 'enviado', 'fallido')),
+      intentos INTEGER NOT NULL DEFAULT 0,
+      ultimo_error TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      UNIQUE (workspace_id, vence_at, dias)
+    );
+    CREATE TABLE IF NOT EXISTS cortes_impago (
+      workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
+      objetivo TEXT NOT NULL CHECK (objetivo IN ('suspendido', 'activo')),
+      web_hecho INTEGER NOT NULL DEFAULT 0,
+      correo_hecho INTEGER NOT NULL DEFAULT 0,
+      correo_clientes TEXT NOT NULL DEFAULT '[]',
+      intentos INTEGER NOT NULL DEFAULT 0,
+      ultimo_error TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS cortes_impago_servicios (
+      service_id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL,
+      parado INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_cortes_impago_servicios_ws ON cortes_impago_servicios(workspace_id);
+    CREATE TABLE IF NOT EXISTS renovaciones_dominio (
+      id TEXT PRIMARY KEY,
+      dominio TEXT NOT NULL,
+      workspace_id TEXT,
+      expira_at INTEGER NOT NULL,
+      estado TEXT NOT NULL CHECK (estado IN ('sin_cobrar', 'en_curso', 'hecha', 'fallida', 'automatica', 'caducado')),
+      factura_id TEXT,
+      nueva_expira_at INTEGER,
+      ultimo_error TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      UNIQUE (dominio, expira_at)
+    );
+  `);
+}
+
+
+// --- Cuadre de los cobros de Stripe (encargo de Finanzas n.º 3) ---
+
+/**
+ * `stripe_cobros`: una fila por cobro de Stripe imputado a una factura. Lo que
+ * Stripe se queda (`fee_cents`), lo que llega (`net_cents`) y en qué ingreso
+ * al banco (`payout_id`, `payout_arrival_at`). Se rellena en dos tiempos: al
+ * cobrar se apunta la sesión; la comisión y el neto se piden después a Stripe
+ * (la balance transaction), y el ingreso llega con el evento `payout.paid`.
+ * Importes en la unidad mínima de la moneda, como Stripe.
+ */
+function ensureStripeCuadreSchema(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS stripe_cobros (
+      id TEXT PRIMARY KEY,
+      invoice_id TEXT NOT NULL,
+      workspace_id TEXT,
+      session_id TEXT NOT NULL UNIQUE,
+      payment_intent_id TEXT,
+      charge_id TEXT UNIQUE,
+      balance_transaction_id TEXT,
+      currency TEXT,
+      amount_cents INTEGER,
+      fee_cents INTEGER,
+      net_cents INTEGER,
+      available_at INTEGER,
+      payout_id TEXT,
+      payout_arrival_at INTEGER,
+      payout_status TEXT,
+      intentos INTEGER NOT NULL DEFAULT 0,
+      ultimo_error TEXT,
+      paid_at INTEGER NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_stripe_cobros_paid ON stripe_cobros(paid_at);
+    CREATE INDEX IF NOT EXISTS idx_stripe_cobros_payout ON stripe_cobros(payout_id);
+  `);
+}
+
+export interface StripeCobroRow {
+  id: string;
+  invoice_id: string;
+  workspace_id: string | null;
+  session_id: string;
+  payment_intent_id: string | null;
+  charge_id: string | null;
+  balance_transaction_id: string | null;
+  currency: string | null;
+  amount_cents: number | null;
+  fee_cents: number | null;
+  net_cents: number | null;
+  available_at: number | null;
+  payout_id: string | null;
+  payout_arrival_at: number | null;
+  payout_status: string | null;
+  intentos: number;
+  ultimo_error: string | null;
+  paid_at: number;
+  created_at: number;
+  updated_at: number;
+}
+
+/** Apunta un cobro (idempotente por sesión). Devuelve la fila. */
+export function apuntarStripeCobro(c: { invoice_id: string; workspace_id: string | null; session_id: string; paid_at: number }): StripeCobroRow {
+  const ts = now();
+  stmt(
+    `INSERT OR IGNORE INTO stripe_cobros (id, invoice_id, workspace_id, session_id, paid_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  ).run(id('scb'), c.invoice_id, c.workspace_id, c.session_id, c.paid_at, ts, ts);
+  return stmt('SELECT * FROM stripe_cobros WHERE session_id = ?').get(c.session_id) as StripeCobroRow;
+}
+
+export function getStripeCobro(cobroId: string): StripeCobroRow | undefined {
+  return stmt('SELECT * FROM stripe_cobros WHERE id = ?').get(cobroId) as StripeCobroRow | undefined;
+}
+
+/** Cobros sin comisión todavía, los más antiguos primero, con menos de `maxIntentos`. */
+export function stripeCobrosSinCuadre(limite: number, maxIntentos: number): StripeCobroRow[] {
+  return stmt('SELECT * FROM stripe_cobros WHERE fee_cents IS NULL AND intentos < ? ORDER BY created_at LIMIT ?').all(maxIntentos, limite) as StripeCobroRow[];
+}
+
+export function actualizarStripeCobro(cobroId: string, campos: Partial<Omit<StripeCobroRow, 'id' | 'created_at'>>): void {
+  const claves = Object.keys(campos);
+  if (claves.length === 0) return;
+  const set = claves.map((k) => `${k} = @${k}`).join(', ');
+  stmt(`UPDATE stripe_cobros SET ${set}, updated_at = @__ts WHERE id = @__id`).run({ ...campos, __ts: now(), __id: cobroId });
+}
+
+/** Marca con su ingreso al banco los cobros de estos cargos; devuelve cuántos. */
+export function asignarPayoutStripeCobros(chargeIds: string[], payout: { id: string; arrival_at: number | null; status: string }): number {
+  let n = 0;
+  for (const charge of chargeIds) {
+    n += stmt('UPDATE stripe_cobros SET payout_id = ?, payout_arrival_at = ?, payout_status = ?, updated_at = ? WHERE charge_id = ?').run(
+      payout.id,
+      payout.arrival_at,
+      payout.status,
+      now(),
+      charge,
+    ).changes;
+  }
+  return n;
+}
+
+export function listStripeCobros(desde: number, hasta: number): StripeCobroRow[] {
+  return stmt('SELECT * FROM stripe_cobros WHERE paid_at >= ? AND paid_at < ? ORDER BY paid_at, id').all(desde, hasta) as StripeCobroRow[];
+}
+// --- fin del cuadre de Stripe ---
+// ---------- Documentos legales aceptados al contratar (RGPD art. 28.9) ----------
+// Sin clave foránea a `workspaces`: la prueba de la aceptación se conserva
+// aunque la cuenta se borre. Una fila por cuenta, documento y versión. La
+// lógica, en `legal.ts`.
+function ensureAceptacionesLegalesSchema(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS aceptaciones_legales (
+      id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL,
+      documento TEXT NOT NULL,
+      version TEXT NOT NULL,
+      url TEXT NOT NULL,
+      at INTEGER NOT NULL,
+      ip TEXT NOT NULL DEFAULT '',
+      ua TEXT NOT NULL DEFAULT '',
+      via TEXT NOT NULL,
+      nombre TEXT NOT NULL DEFAULT '',
+      user_id TEXT,
+      quote_id TEXT,
+      UNIQUE (workspace_id, documento, version)
+    );
+    CREATE INDEX IF NOT EXISTS idx_aceptaciones_legales_doc ON aceptaciones_legales(documento, workspace_id);
+    -- Fin del contrato de una cuenta (RGPD 3, plazos.ts): desde aquí cuentan
+    -- los 5 años de conservación de sus aceptaciones. Sin clave foránea: la
+    -- cuenta ya no existe cuando se anota.
+    CREATE TABLE IF NOT EXISTS contratos_fin (
+      workspace_id TEXT PRIMARY KEY,
+      fin_at INTEGER NOT NULL
+    );
+  `);
+}
+// ---------- fin de Documentos legales ----------
+// ---------- Transferencias recibidas en Qonto ----------
+// Un ingreso por movimiento de Qonto (`qonto_id` único): es lo que impide
+// imputar dos veces la misma transferencia. La lógica, en `transferencias.ts`.
+function ensureQontoSchema(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS qonto_ingresos (
+      id TEXT PRIMARY KEY,
+      qonto_id TEXT NOT NULL UNIQUE,
+      importe_cents INTEGER NOT NULL,
+      moneda TEXT NOT NULL,
+      referencia TEXT NOT NULL DEFAULT '',
+      ordenante TEXT NOT NULL DEFAULT '',
+      liquidado_en INTEGER,
+      resultado TEXT NOT NULL,
+      detalle TEXT,
+      facturas TEXT,
+      procesado_en INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_qonto_ingresos_procesado ON qonto_ingresos(procesado_en);
+  `);
+}
+// ---------- fin de Transferencias recibidas en Qonto ----------

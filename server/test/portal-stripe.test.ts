@@ -16,6 +16,7 @@ import { issueInvoice, markInvoicePaidByStripeSession } from '../src/routes/bill
 import { urlsDeVuelta } from '../src/routes/portal';
 import type { UserRow, WorkspaceRow } from '../src/types';
 import { hashPassword, hmacSha256, randomToken } from '../src/util';
+import { ACEPTA_LEGAL, configurarLegal } from './legal-helper';
 
 // El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
 type Json = any;
@@ -137,7 +138,7 @@ async function presupuestoAceptado(email: string): Promise<QuoteRow> {
   const enviado = (await sendQuote(q, { sendEmail: false }, 'admin@test.local')).quote;
   acceptQuote(
     enviado,
-    { version: enviado.version, name: 'Ana García', taxId: 'B12345678', address: 'Calle Mayor 1, 28001 Madrid', country: 'ES', acceptTerms: true },
+    { version: enviado.version, name: 'Ana García', taxId: 'B12345674', address: 'Calle Mayor 1, 28001 Madrid', country: 'ES', acceptTerms: true, ...ACEPTA_LEGAL },
     { via: 'client_link', ip: '', ua: '', userId: null },
   );
   return getQuote(q.id)!;
@@ -145,6 +146,7 @@ async function presupuestoAceptado(email: string): Promise<QuoteRow> {
 
 beforeAll(async () => {
   initDb();
+  configurarLegal();
   const adminUser = createUser('admin@test.local', hashPassword('secreto123'), 'admin');
   const secreto = `${API_TOKEN_PREFIX}${randomToken(24)}`;
   insertApiToken({ user_id: adminUser.id, name: 'pruebas', token_hash: hashApiToken(secreto), prefix: secreto.slice(0, 12), expires_at: null });
@@ -241,7 +243,7 @@ describe('presupuesto aceptado por enlace público', () => {
     expect(params.get('success_url')).toBe(`${vuelta}?pago=ok`);
     expect(params.get('cancel_url')).toBe(`${vuelta}?pago=cancelado`);
     expect(params.get('metadata[invoiceId]')).toBe(inv.id);
-    expect(params.get('payment_method_types[0]')).toBe('card');
+    expect(params.get('allowed_payment_method_types[0]')).toBe('card');
     expect(Number(params.get('line_items[0][price_data][unit_amount]'))).toBe(inv.total_cents);
     const auditoria = listAudit({ action: 'portal_invoice_stripe_link' });
     expect(auditoria.some((a) => a.target_id === inv.id)).toBe(true);
@@ -255,7 +257,7 @@ describe('presupuesto aceptado por enlace público', () => {
     r = await call(ruta(), portal());
     expect(r.status).toBe(200);
     expect(r.json.url).toBe('https://checkout.stripe.com/c/pay/cs_test_2');
-    expect(creadas[1].get('payment_method_types[0]')).toBe('card');
+    expect(creadas[1].get('allowed_payment_method_types[0]')).toBe('card');
     expect(listAudit({ action: 'portal_invoice_stripe_link_expired' })).toHaveLength(1);
     // Sin vuelta, la página del presupuesto en la web.
     expect(creadas[1].get('success_url')).toBe(`https://www.nubimio.test/presupuesto/${token}?pago=ok`);
@@ -457,7 +459,7 @@ describe('enlace creado por la administración', () => {
     expect(params.get('cancel_url')).toBe('https://www.nubimio.test/clientes/facturas?pago=cancelado');
     expect(params.get('success_url')).not.toContain('panel.interno.test');
     // La administración no limita los métodos de pago.
-    expect(params.get('payment_method_types[0]')).toBeNull();
+    expect(params.get('allowed_payment_method_types[0]')).toBeNull();
   });
 
   it('con un cobro en curso, la administración tampoco crea otra sesión', async () => {

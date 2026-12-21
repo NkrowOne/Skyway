@@ -2,7 +2,7 @@ import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { requireAdmin, requireAuth, requireManager } from '../auth';
 import { audit } from '../audit';
-import { createProduct, deleteProduct, getProduct, listProducts, listTiers, productInUse, replaceTiers, updateProduct } from '../db';
+import { PRIMERA_CUOTA_MESES_MAX, createProduct, deleteProduct, getProduct, listProducts, listTiers, productInUse, replaceTiers, updateProduct } from '../db';
 import { sanitizeModules } from '../modules';
 import { Provision, parseProvision, provisionRefError, provisionSchema } from '../provision';
 import { PriceTierRow, ProductRow } from '../types';
@@ -58,7 +58,21 @@ const productSchema = z.object({
   provision: provisionSchema.optional(),
   /** Se ofrece en el Área de clientes para ampliar servicios. */
   portalOffer: z.boolean().optional(),
+  /** Meses desde la contratación hasta la primera cuota (solo productos de cuota; 0 = desde el primer ciclo). */
+  firstChargeMonths: z.coerce.number().int().min(0).max(PRIMERA_CUOTA_MESES_MAX).optional(),
 });
+
+/**
+ * Una primera cuota aplazada solo tiene sentido en un producto de cuota fija:
+ * un pago único no tiene cuotas y el uso medido se factura cuando se consume.
+ * Sobre los campos fusionados.
+ */
+function primeraCuotaError(merged: { billingModel: string; firstChargeMonths: number }): string | null {
+  if (merged.firstChargeMonths > 0 && merged.billingModel !== 'subscription') {
+    return 'La primera cuota solo se puede aplazar en un producto de cuota mensual o anual.';
+  }
+  return null;
+}
 
 /**
  * Un producto por uso no tiene un precio que presupuestar ni un momento en que
@@ -108,9 +122,39 @@ export function publicProduct(p: ProductRow, tiers: PriceTierRow[]) {
     in_use: productInUse(p.id),
     provision: parseProvision(p.provision),
     portal_offer: p.portal_offer ? 1 : 0,
+    first_charge_months: p.first_charge_months ?? 0,
     tiers: tiers.map((t) => ({ up_to: t.up_to, unit_cents: t.unit_cents, flat_cents: t.flat_cents })),
     created_at: p.created_at,
   };
+}
+
+const COBRO_ES: Record<string, string> = { flat_one_off: 'pago único', subscription: 'cuota', metered: 'por uso', tiered: 'por tramos' };
+
+/**
+ * Qué condiciones de cobro cambia una edición, para la auditoría: «precio
+ * 30,00 → 0,00 EUR · primera cuota 12 → 0 meses». El precio, cuándo empieza a
+ * cobrarse y lo que activa deciden lo que se factura: quien revise el registro
+ * tiene que ver el antes y el después, y quién lo hizo (también cuando el
+ * cambio llega del panel de Nubimio con la clave de gestión).
+ */
+function cambiosDeCobro(antes: ProductRow, despues: ProductRow, tramos: boolean): string {
+  const partes: string[] = [];
+  const importe = (c: number) => (c / 100).toFixed(2).replace('.', ',');
+  if (antes.price_cents !== despues.price_cents || antes.currency !== despues.currency) {
+    partes.push(`precio ${importe(antes.price_cents)} ${antes.currency} → ${importe(despues.price_cents)} ${despues.currency}`);
+  }
+  if (antes.billing_model !== despues.billing_model || antes.interval !== despues.interval) {
+    const cobro = (p: ProductRow) => `${COBRO_ES[p.billing_model] ?? p.billing_model}${p.billing_model === 'subscription' ? (p.interval === 'yearly' ? ' anual' : ' mensual') : ''}`;
+    partes.push(`cobro ${cobro(antes)} → ${cobro(despues)}`);
+  }
+  const mesesAntes = antes.first_charge_months ?? 0;
+  const mesesDespues = despues.first_charge_months ?? 0;
+  if (mesesAntes !== mesesDespues) partes.push(`primera cuota ${mesesAntes} → ${mesesDespues} meses`);
+  if (tramos) partes.push('tramos de precio');
+  const activaAntes = parseProvision(antes.provision).kind;
+  const activaDespues = parseProvision(despues.provision).kind;
+  if (activaAntes !== activaDespues) partes.push(`activa ${activaAntes} → ${activaDespues}`);
+  return partes.join(' · ');
 }
 
 /** Convierte los campos del body al formato de columnas de la fila. */
@@ -134,6 +178,7 @@ function toRowFields(body: Partial<z.infer<typeof productSchema>>): Record<strin
   if (body.active !== undefined) f.active = body.active ? 1 : 0;
   if (body.provision !== undefined) f.provision = JSON.stringify(body.provision);
   if (body.portalOffer !== undefined) f.portal_offer = body.portalOffer ? 1 : 0;
+  if (body.firstChargeMonths !== undefined) f.first_charge_months = body.firstChargeMonths;
   return f;
 }
 
@@ -155,6 +200,8 @@ export async function productRoutes(app: FastifyInstance): Promise<void> {
     if (meterBad) return reply.code(400).send({ error: meterBad });
     const provBad = provisionError({ billingModel: body.billingModel, provision: (body.provision as Provision | undefined) ?? { kind: 'none' }, portalOffer: !!body.portalOffer });
     if (provBad) return reply.code(400).send({ error: provBad, code: 'validation' });
+    const cuotaBad = primeraCuotaError({ billingModel: body.billingModel, firstChargeMonths: body.firstChargeMonths ?? 0 });
+    if (cuotaBad) return reply.code(400).send({ error: cuotaBad, code: 'validation' });
     const p = createProduct({
       name: body.name,
       category: body.category,
@@ -174,9 +221,9 @@ export async function productRoutes(app: FastifyInstance): Promise<void> {
       active: body.active ? 1 : 0,
     });
     if (body.tiers) replaceTiers(p.id, body.tiers);
-    // `createProduct` solo conoce las columnas de siempre: lo del aprovisionamiento va después.
-    if (body.provision !== undefined || body.portalOffer !== undefined) {
-      updateProduct(p.id, toRowFields({ provision: body.provision, portalOffer: body.portalOffer }));
+    // `createProduct` solo conoce las columnas de siempre: lo del aprovisionamiento y la primera cuota van después.
+    if (body.provision !== undefined || body.portalOffer !== undefined || body.firstChargeMonths !== undefined) {
+      updateProduct(p.id, toRowFields({ provision: body.provision, portalOffer: body.portalOffer, firstChargeMonths: body.firstChargeMonths }));
     }
     audit(req, 'product_created', { type: 'product', id: p.id, detail: p.name });
     reply.code(201);
@@ -199,12 +246,18 @@ export async function productRoutes(app: FastifyInstance): Promise<void> {
       portalOffer: body.portalOffer !== undefined ? body.portalOffer : !!p.portal_offer,
     });
     if (provBad) return reply.code(400).send({ error: provBad, code: 'validation' });
+    // Solo se rechaza lo que pide la petición: un producto que deja de ser de
+    // cuota pierde su aplazamiento sin más (más abajo), no bloquea el cambio.
+    const modelo = body.billingModel ?? p.billing_model;
+    const cuotaBad = primeraCuotaError({ billingModel: modelo, firstChargeMonths: body.firstChargeMonths ?? 0 });
+    if (cuotaBad) return reply.code(400).send({ error: cuotaBad, code: 'validation' });
     // La moneda de un producto ya contratado no puede cambiar: las suscripciones
     // vivas la tienen congelada y la factura acabaría mezclando divisas.
     if (body.currency && body.currency.toUpperCase() !== p.currency.toUpperCase() && productInUse(id)) {
       return reply.code(409).send({ error: 'El producto está contratado: no es posible cambiar su moneda. Archívalo y crea uno nuevo.' });
     }
     const fields = toRowFields(body);
+    if (modelo !== 'subscription' && (p.first_charge_months ?? 0) > 0) fields.first_charge_months = 0;
     // Al recuperarlo vuelve a estar a la venta, salvo que la misma petición diga otra cosa:
     // archivarlo lo dejó inactivo, y un producto recuperado e inactivo no se podría contratar.
     const restored = body.archived === false && !!p.archived;
@@ -214,8 +267,13 @@ export async function productRoutes(app: FastifyInstance): Promise<void> {
     }
     updateProduct(id, fields);
     if (body.tiers !== undefined) replaceTiers(id, body.tiers);
-    audit(req, restored ? 'product_restored' : 'product_updated', { type: 'product', id, ...(restored ? { detail: p.name } : {}) });
     const updated = getProduct(id)!;
+    const cambios = cambiosDeCobro(p, updated, body.tiers !== undefined);
+    audit(req, restored ? 'product_restored' : 'product_updated', {
+      type: 'product',
+      id,
+      ...(restored || cambios ? { detail: [p.name, cambios].filter(Boolean).join(' · ').slice(0, 300) } : {}),
+    });
     return { product: publicProduct(updated, listTiers(id)) };
   });
 

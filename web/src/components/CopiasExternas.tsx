@@ -541,7 +541,7 @@ function FormDestino({ datos, onCerrar }: { datos: SituacionCopias; onCerrar?: (
             <p className="text-xs leading-5 text-sub">
               Indica la clave maestra de tu cuenta de Backblaze (en «Application Keys», la «Master Application Key»). Solo se utiliza
               para preparar el bucket con bloqueo contra borrados y crear una clave limitada para este servidor; la clave maestra no
-              se guarda.
+              se guarda. Cuando termine, genera una clave maestra nueva en Backblaze para que la que escribes aquí deje de valer.
             </p>
           ) : (
             <div className="grid gap-2.5 sm:grid-cols-2">

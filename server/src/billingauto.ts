@@ -4,12 +4,17 @@
  * (bucle de 10 min). Todo el estado de morosidad se persiste en `workspaces`
  * para que sea idempotente y sobreviva a reinicios; cada workspace se aísla en
  * su propio try/catch para que un fallo no detenga a los demás.
+ *
+ * La suspensión (etapa 2) para también la web y el correo de la cuenta, y el
+ * pago los reactiva: ese trabajo habla con Docker y con Mailway, así que va en
+ * segundo plano y con reintentos (`corteimpago.ts`); aquí solo se anota.
  */
 import { auditSystem } from './audit';
 import { fireWorkspaceAlert } from './alerts';
 import { EtapaImpago, enviarAvisoDeImpago } from './avisosimpago';
 import { getBillingAutomation } from './billingsettings';
 import { getBillingProfile } from './company';
+import { programarCorte } from './corteimpago';
 import { BillingError, generateCycleDraft, issueInvoice, pendingPeriods, sendInvoiceEmail } from './routes/billing';
 import {
   deleteInvoice,
@@ -123,6 +128,9 @@ export function reactivateWorkspaceIfCurrent(workspaceId: string): void {
   reviveDunningKeys(workspaceId, 'suspended');
   reviveDunningSubscriptions(workspaceId, 'paused');
   updateWorkspace(workspaceId, { dunning_stage: 0, dunning_since: null, ai_suspended: 0, last_dunning_action_at: nowMs });
+  // La web y el correo sí vuelven también tras una cancelación: no se borró
+  // nada, solo se pararon. Solo se arranca lo que paró el impago.
+  programarCorte(workspaceId, 'activo');
   resolveAlertsByDedupe(`ws:${workspaceId}:overdue`);
   resolveAlertsByDedupe(`ws:${workspaceId}:suspended`);
   resolveAlertsByDedupe(`ws:${workspaceId}:cancelled`);
@@ -132,7 +140,7 @@ export function reactivateWorkspaceIfCurrent(workspaceId: string): void {
       workspaceId,
       type: 'ws_cancelled_paid',
       title: `Cuenta cancelada regularizada — ${ws.name}`,
-      message: 'Pago recibido, pero la cuenta estaba cancelada: requiere alta manual (emitir nuevas claves y reactivar las suscripciones).',
+      message: 'Pago recibido, pero la cuenta estaba cancelada: se reactivan la web y el correo, y las claves de IA y las suscripciones requieren alta manual (emitir claves nuevas y reactivar las suscripciones).',
       dedupeKey: `ws:${workspaceId}:cancelled_paid:${nowMs}`,
     });
     auditSystem('dunning_cancelled_paid', ws.name, { type: 'workspace', id: workspaceId });
@@ -142,7 +150,7 @@ export function reactivateWorkspaceIfCurrent(workspaceId: string): void {
       workspaceId,
       type: 'ws_reactivated',
       title: `Servicio reactivado — ${ws.name}`,
-      message: 'Pago regularizado: se reactivan las claves de IA y las suscripciones suspendidas.',
+      message: 'Pago regularizado: se reactivan la web, el correo, las claves de IA y las suscripciones suspendidas.',
       dedupeKey: `ws:${workspaceId}:reactivated:${nowMs}`,
     });
     auditSystem('dunning_reactivated', ws.name, { type: 'workspace', id: workspaceId });
@@ -174,20 +182,23 @@ function dunningForWorkspace(workspaceId: string, overdue: InvoiceRow[], saldoCe
       type: 'ws_invoice_overdue',
       title: `Factura vencida: ${ws.name}`,
       message: `${overdue.length === 1 ? '1 factura vencida' : `${overdue.length} facturas vencidas`} por ${money}.`,
-      explanation: `${avisarCliente ? 'Se avisa al cliente por correo. ' : ''}El servicio de IA se suspenderá a los ${graceDays} días de impago.`,
+      explanation: `${avisarCliente ? 'Se avisa al cliente por correo. ' : ''}A los ${graceDays} días de impago se suspenderán la web, el correo, las claves de IA y las suscripciones.`,
       dedupeKey: `ws:${workspaceId}:overdue`,
     });
   } else if (target === 2) {
     setWorkspaceKeysStatus(workspaceId, 'active', 'suspended');
     setWorkspaceSubscriptionsStatus(workspaceId, 'active', 'paused');
     fields.ai_suspended = 1;
+    // La web se para y los buzones dejan de iniciar sesión y de enviar (el
+    // correo les sigue llegando). En segundo plano y con reintentos.
+    programarCorte(workspaceId, 'suspendido');
     fireWorkspaceAlert({
       severity: 'critical',
       workspaceId,
       type: 'ws_ai_suspended',
       title: `Servicio suspendido por impago — ${ws.name}`,
-      message: `Suspendidas las claves de IA y las suscripciones por impago (${money}, ${daysOverdue} días).`,
-      explanation: `Se reactivará automáticamente al pagar. Cancelación a los ${cancelDays} días.`,
+      message: `Suspendidas la web, el correo, las claves de IA y las suscripciones por impago (${money}, ${daysOverdue} días).`,
+      explanation: `Se reactivará automáticamente al pagar. El correo que llegue a los buzones se sigue recibiendo. Cancelación a los ${cancelDays} días.`,
       dedupeKey: `ws:${workspaceId}:suspended`,
     });
     auditSystem('dunning_suspended', `${ws.name} (${daysOverdue}d, ${money})`, { type: 'workspace', id: workspaceId });
@@ -198,12 +209,15 @@ function dunningForWorkspace(workspaceId: string, overdue: InvoiceRow[], saldoCe
     setWorkspaceSubscriptionsStatus(workspaceId, 'active', 'cancelled');
     setWorkspaceSubscriptionsStatus(workspaceId, 'paused', 'cancelled');
     fields.ai_suspended = 1;
+    // Una cuenta que llega aquí sin pasar por la suspensión (el servidor estuvo
+    // parado) tampoco conserva la web y el correo. Si ya estaban, no cambia nada.
+    programarCorte(workspaceId, 'suspendido');
     fireWorkspaceAlert({
       severity: 'critical',
       workspaceId,
       type: 'ws_cancelled',
       title: `Cuenta cancelada por impago — ${ws.name}`,
-      message: `Claves revocadas y suscripciones canceladas tras ${daysOverdue} días de impago (${money}).`,
+      message: `Claves revocadas y suscripciones canceladas tras ${daysOverdue} días de impago (${money}). La web y el correo siguen suspendidos.`,
       explanation: 'Las facturas emitidas se conservan por obligación fiscal; si procede, emite una rectificativa o dótala como incobrable.',
       dedupeKey: `ws:${workspaceId}:cancelled`,
     });

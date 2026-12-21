@@ -30,6 +30,7 @@ import { listProvisionJobs } from '../src/provision';
 import { getQuote, quotePublicUrl, quotesTick } from '../src/quotes';
 import type { PlanRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
+import { ACEPTA_LEGAL, configurarLegal } from './legal-helper';
 
 // El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
 type Json = any;
@@ -59,7 +60,7 @@ async function call(method: 'GET' | 'POST' | 'PATCH' | 'PUT', url: string, heade
 
 let n = 0;
 const correo = () => `cliente${++n}@cobro.test`;
-const aceptar = (version: number) => ({ version, name: 'Ana García', taxId: 'B12345678', address: 'Calle Mayor 1, Madrid', country: 'ES', acceptTerms: true as const });
+const aceptar = (version: number) => ({ version, name: 'Ana García', taxId: 'B12345674', address: 'Calle Mayor 1, Madrid', country: 'ES', acceptTerms: true as const, ...ACEPTA_LEGAL });
 
 /** Líneas con un pago único (hay algo que cobrar al aceptar), una cuota y un plan que se activa. */
 const lineasConPago = () => [
@@ -95,6 +96,7 @@ function iniciado(id: string): { subs: number; jobs: number; planId: string | nu
 
 beforeAll(async () => {
   initDb();
+  configurarLegal();
   const adminUser = createUser('admin@test.local', hashPassword('secreto123'), 'admin');
   const secret = `${API_TOKEN_PREFIX}${randomToken(24)}`;
   insertApiToken({ user_id: adminUser.id, name: 'pruebas', token_hash: hashApiToken(secret), prefix: secret.slice(0, 12), expires_at: null });
@@ -381,7 +383,7 @@ describe('«Lanzar cliente»', () => {
 
   it('«Activar ya» inicia en el momento, sin esperar al cobro', async () => {
     const r = await call('POST', '/api/launch', admin, {
-      customer: { name: 'Ya SL', email: correo(), taxId: 'B12345678', address: 'Calle Mayor 1, Madrid' },
+      customer: { name: 'Ya SL', email: correo(), taxId: 'B12345674', address: 'Calle Mayor 1, Madrid' },
       items: [{ productId: prod.web, qty: 1 }, { productId: prod.plan, qty: 1 }],
       mode: 'activate',
       acceptedBy: 'Ana García',
@@ -396,7 +398,7 @@ describe('«Lanzar cliente»', () => {
 
   it('«Activar ya» con inicio manual respeta el manual', async () => {
     const r = await call('POST', '/api/launch', admin, {
-      customer: { name: 'Manual SL', email: correo(), taxId: 'B12345678', address: 'Calle Mayor 1, Madrid' },
+      customer: { name: 'Manual SL', email: correo(), taxId: 'B12345674', address: 'Calle Mayor 1, Madrid' },
       items: [{ productId: prod.web, qty: 1 }, { productId: prod.plan, qty: 1 }],
       mode: 'activate',
       recurringStart: 'manual',

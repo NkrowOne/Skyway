@@ -350,7 +350,7 @@ describe('lista cerrada', () => {
     expect(lista.status).toBe(200);
     expect(lista.json.workspaces.some((w: Json) => w.id === ws.id)).toBe(true);
 
-    const r = await call('PUT', '/api/billing/profile', gestion(), { companyName: 'Nubimio SL', taxId: 'B12345678', currency: 'EUR', paymentTermsDays: 30 });
+    const r = await call('PUT', '/api/billing/profile', gestion(), { companyName: 'Nubimio SL', taxId: 'B12345674', currency: 'EUR', paymentTermsDays: 30 });
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     const audit = listAudit({ action: 'billing_profile_updated' });
     expect(audit[0].actor).toBe('admin@test.local · gestión:Panel de Nubimio');

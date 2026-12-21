@@ -583,7 +583,12 @@ sleep 2
 docker run --rm --network host -e AWS_ACCESS_KEY_ID=clave-prueba -e AWS_SECRET_ACCESS_KEY=secreto-prueba-123 -e AWS_DEFAULT_REGION=us-east-1 \
   "$IMG_AWS" --endpoint-url "http://127.0.0.1:$PUERTO_S3" s3 rm --recursive --quiet s3://copias-b2/b2-servidor/ >/dev/null 2>&1 || true
 comprobar "Backblaze: tras el borrado, las copias no se leen" bash -c "! COPIAS_CONFIG_DIR='$B2/etc' COPIAS_ESTADO_DIR='$B2/var' bash '$COPIAS' lista --json >/dev/null 2>&1"
-con_b2 python3 "$TMP/terminal.py" $'cuentab2prueba\nK00maestraDePrueba+/123\n' \
+# Con «-y» y sin escribir DESHACER no se deshace nada.
+con_b2 python3 "$TMP/terminal.py" $'cuentab2prueba\nK00maestraDePrueba+/123\ns\n' \
+  bash "$COPIAS" recuperar-bucket --desde "$DESDE" -y > "$TMP/b2-recuperar-no.log" 2>&1 || true
+comprobar "Backblaze: recuperar-bucket no deshace nada sin escribir DESHACER, ni con -y" \
+  bash -c "grep -q Cancelado '$TMP/b2-recuperar-no.log' && ! COPIAS_CONFIG_DIR='$B2/etc' COPIAS_ESTADO_DIR='$B2/var' bash '$COPIAS' lista --json >/dev/null 2>&1"
+con_b2 python3 "$TMP/terminal.py" $'cuentab2prueba\nK00maestraDePrueba+/123\nDESHACER\n' \
   bash "$COPIAS" recuperar-bucket --desde "$DESDE" -y > "$TMP/b2-recuperar.log" 2>&1 || { cat "$TMP/b2-recuperar.log"; mal "recuperar-bucket con Backblaze ha fallado"; }
 comprobar "Backblaze: recuperar-bucket usa una clave temporal de una hora que sí puede saltarse el bloqueo" \
   jq -e '(.capabilities | index("bypassGovernance") != null) and .validDurationInSeconds == 3600 and .bucketIds == ["bucketb21"]' <<< "$(peticion_b2 b2_create_key 2)"

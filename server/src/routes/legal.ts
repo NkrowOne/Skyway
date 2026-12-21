@@ -1,0 +1,150 @@
+/**
+ * Documentos que el cliente acepta al contratar (ver `legal.ts`), desde el
+ * panel de Skyway:
+ *
+ * - Leer y guardar la versión y la URL vigentes. Guardar exige la sesión del
+ *   navegador: cambia lo que aceptan los clientes a partir de ese momento.
+ * - Avisar por correo a los clientes de una versión nueva del contrato de
+ *   encargo (lista de subencargados), con los 30 días que fija su cláusula 8.
+ *   También con la sesión del navegador, y una sola vez por versión.
+ * - Ver lo que ha aceptado una cuenta, con la prueba de cada aceptación.
+ */
+import { FastifyInstance, FastifyReply } from 'fastify';
+import { z } from 'zod';
+import { audit } from '../audit';
+import { requireAdmin, requireSession } from '../auth';
+import { brandName, canSendMail, sendBrandMail } from '../brandmail';
+import { getWorkspace, listWorkspaceUsers } from '../db';
+import {
+  DocumentoLegalId,
+  ID_DOCUMENTOS,
+  LegalError,
+  aceptacionesDe,
+  cuentasConAceptacion,
+  documentoLegal,
+  estadoLegalDe,
+  getDocumentosLegales,
+  guardarDocumentoLegal,
+  legalConfigurado,
+  marcarAvisoEnviado,
+} from '../legal';
+
+const DIA_MS = 86_400_000;
+/** Cláusula 8 del contrato de encargo: un cambio de subencargados se avisa con 30 días. */
+export const DIAS_PREAVISO = 30;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function enviarError(reply: FastifyReply, err: unknown): FastifyReply {
+  if (err instanceof LegalError) return reply.code(err.status).send({ error: err.message, code: err.code });
+  throw err;
+}
+
+function correoDeCuenta(workspaceId: string): string | null {
+  const owner = listWorkspaceUsers(workspaceId).find((u) => u.role === 'owner');
+  const email = owner?.email || getWorkspace(workspaceId)?.billing_email || '';
+  return EMAIL_RE.test(email) ? email : null;
+}
+
+/** «2027-02-01» → «1-2-2027». */
+function fechaCorta(iso: string): string {
+  const [a, m, d] = iso.split('-').map(Number);
+  return `${d}-${m}-${a}`;
+}
+
+export async function legalRoutes(app: FastifyInstance): Promise<void> {
+  app.register(async (admin) => {
+    admin.addHook('preHandler', requireAdmin);
+
+    admin.get('/api/legal/documentos', async () => ({ documentos: getDocumentosLegales(), configurado: legalConfigurado() }));
+
+    admin.put('/api/legal/documentos/:id', { preHandler: requireSession }, async (req, reply) => {
+      const id = z.enum(ID_DOCUMENTOS).safeParse((req.params as { id: string }).id);
+      if (!id.success) return reply.code(404).send({ error: 'El documento no existe.', code: 'not_found' });
+      const body = z
+        .object({ version: z.string().trim().min(1, 'Indica la versión.').max(40), url: z.string().trim().min(1, 'Indica la dirección del documento.').max(500) })
+        .safeParse(req.body ?? {});
+      if (!body.success) return reply.code(400).send({ error: body.error.issues[0].message, code: 'validation' });
+      try {
+        const r = guardarDocumentoLegal(id.data, body.data);
+        audit(req, 'legal_documento_guardado', { type: 'legal', id: id.data, detail: `${r.documento.titulo} · versión ${r.documento.version}` });
+        return { documento: r.documento, versionNueva: r.versionNueva, configurado: legalConfigurado() };
+      } catch (err) {
+        return enviarError(reply, err);
+      }
+    });
+
+    admin.post('/api/legal/documentos/:id/avisar', { preHandler: requireSession }, async (req, reply) => {
+      const id = z.enum(ID_DOCUMENTOS).safeParse((req.params as { id: string }).id);
+      if (!id.success) return reply.code(404).send({ error: 'El documento no existe.', code: 'not_found' });
+      const body = z
+        .object({
+          cambios: z.string().trim().min(10, 'Describe el cambio en al menos 10 caracteres.').max(2000),
+          desde: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'La fecha debe tener el formato AAAA-MM-DD.'),
+        })
+        .safeParse(req.body ?? {});
+      if (!body.success) return reply.code(400).send({ error: body.error.issues[0].message, code: 'validation' });
+      const doc = documentoLegal(id.data as DocumentoLegalId);
+      if (!doc.version || !doc.url) return reply.code(409).send({ error: 'Guarda antes la versión y la dirección del documento.', code: 'legal_not_configured' });
+      if (doc.avisada?.version === doc.version) {
+        return reply.code(409).send({ error: `Ya se avisó de la versión ${doc.version}.`, code: 'already_notified' });
+      }
+      const desde = new Date(`${body.data.desde}T00:00:00`).getTime();
+      if (!Number.isFinite(desde) || desde < Date.now() + (DIAS_PREAVISO - 1) * DIA_MS) {
+        return reply.code(400).send({ error: `El cambio debe aplicarse dentro de ${DIAS_PREAVISO} días o más.`, code: 'validation' });
+      }
+      if (!canSendMail()) return reply.code(409).send({ error: 'El correo saliente no está configurado.', code: 'mail_not_configured' });
+
+      const marca = brandName();
+      let enviados = 0;
+      const fallidos: { id: string; nombre: string }[] = [];
+      for (const wsId of cuentasConAceptacion(doc.id)) {
+        const to = correoDeCuenta(wsId);
+        if (!to) {
+          fallidos.push({ id: wsId, nombre: getWorkspace(wsId)?.name ?? wsId });
+          continue;
+        }
+        const r = await sendBrandMail({
+          to,
+          formal: true,
+          kind: 'legal_change',
+          workspaceId: wsId,
+          idempotencyKey: `legal:${doc.id}:${doc.version}:${wsId}`,
+          subject: `Cambio en «${doc.titulo}» · ${marca}`,
+          heading: `Cambio en «${doc.titulo}»`,
+          paragraphs: [
+            `Le informamos de que, a partir del ${fechaCorta(body.data.desde)}, se aplicará la versión ${doc.version} de «${doc.titulo}».`,
+            body.data.cambios,
+            'Si no está de acuerdo, puede oponerse respondiendo a este correo antes de esa fecha y, si no se encuentra una alternativa, dar de baja el servicio sin coste.',
+          ],
+          action: { label: 'Consultar el documento', url: doc.url },
+        });
+        if (r.ok) enviados++;
+        else fallidos.push({ id: wsId, nombre: getWorkspace(wsId)?.name ?? wsId });
+      }
+      // Con algún envío hecho no se repite (el correo por SMTP se duplicaría): los
+      // que han fallado salen en la respuesta para avisarles a mano.
+      if (enviados > 0 || fallidos.length === 0) marcarAvisoEnviado(doc.id, doc.version);
+      audit(req, 'legal_cambio_avisado', { type: 'legal', id: doc.id, detail: `versión ${doc.version} · ${enviados} enviados · ${fallidos.length} sin enviar` });
+      return { enviados, fallidos };
+    });
+
+    admin.get('/api/workspaces/:id/legal', async (req, reply) => {
+      const { id } = req.params as { id: string };
+      if (!getWorkspace(id)) return reply.code(404).send({ error: 'La cuenta no existe.', code: 'not_found' });
+      return {
+        documentos: estadoLegalDe(id),
+        aceptaciones: aceptacionesDe(id).map((a) => ({
+          documento: a.documento,
+          version: a.version,
+          url: a.url,
+          at: a.at,
+          ip: a.ip,
+          ua: a.ua,
+          via: a.via,
+          nombre: a.nombre,
+          quoteId: a.quote_id,
+        })),
+      };
+    });
+  });
+}

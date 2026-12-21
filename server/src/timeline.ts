@@ -200,6 +200,11 @@ const conCorreo = (title: string, extra: (f: FilaAuditoria, c: Contexto) => stri
 export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
   workspace_created: { cat: 'account', admin: 'Cuenta creada', cliente: fijo('Tu cuenta se ha creado') },
   client_onboarded: { cat: 'account', admin: 'Cliente dado de alta' },
+  portal_legal_accepted: {
+    cat: 'account',
+    admin: 'Contrato de encargo y condiciones de dominios aceptados',
+    cliente: fijo('Contrato de encargo y condiciones de dominios aceptados'),
+  },
   client_onboarded_mail: { cat: 'mail', admin: 'Correo activado en el alta' },
   workspace_updated: { cat: 'account', admin: 'Cuenta modificada' },
   workspace_suspended: {
@@ -322,7 +327,7 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
   dunning_suspended: {
     cat: 'billing',
     admin: 'Servicios suspendidos por impago',
-    cliente: fijo('Servicio de IA suspendido por impago', 'Se reactiva en cuanto se regularice el pago.'),
+    cliente: fijo('Servicio suspendido por impago', 'La web, el correo y la IA se reactivan en cuanto se regularice el pago.'),
   },
   dunning_reactivated: {
     cat: 'billing',
@@ -335,6 +340,15 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
     cliente: fijo('Servicios cancelados por impago', 'Ponte en contacto con nosotros para recuperarlos.'),
   },
   dunning_cancelled_paid: { cat: 'billing', admin: 'Pago recibido tras la cancelación por impago' },
+  dunning_mail_suspended: { cat: 'billing', admin: 'Correo suspendido por impago', cliente: fijo('Correo suspendido por impago', 'El correo que llega se sigue recibiendo.') },
+  dunning_mail_resumed: { cat: 'billing', admin: 'Correo reactivado tras el pago', cliente: fijo('Correo reactivado') },
+  dunning_cut_failed: { cat: 'billing', admin: 'Suspensión o reactivación por impago pendiente de reintento' },
+  renewal_reminder_sent: { cat: 'email', admin: 'Recordatorio de renovación enviado al cliente', cliente: fijo('Recordatorio de renovación enviado por correo') },
+  renewal_reminder_failed: { cat: 'email', admin: 'Recordatorio de renovación al cliente fallido' },
+  domain_renewed: { cat: 'billing', admin: 'Dominio renovado tras el cobro', cliente: fijo('Dominio renovado') },
+  domain_renewal_failed: { cat: 'billing', admin: 'Renovación del dominio fallida' },
+  domain_renewal_unpaid: { cat: 'billing', admin: 'Dominio sin renovar: renovación no cobrada' },
+  domain_autorenew_off: { cat: 'billing', admin: 'Renovación automática del dominio desactivada en el registrador' },
   invoice_draft_replaced: { cat: 'billing', admin: 'Borrador de factura sustituido' },
   billing_cycle_error: { cat: 'billing', admin: 'Error en el ciclo de facturación' },
   // Lo que el cliente hace por su cuenta en el Área de clientes y lo mismo hecho desde el panel.
@@ -511,12 +525,23 @@ export const TITULOS_ADMIN: Record<string, string> = {
   domain_migration_switched: 'Paso al dominio nuevo',
   domain_redirects_removed: 'Redirecciones del dominio anterior retiradas',
   dunning_error: 'Error en la gestión de impagos',
+  dunning_service_started: 'Servicio arrancado tras el pago',
+  dunning_service_stopped: 'Servicio parado por impago',
   file_deleted: 'Archivo eliminado',
   file_downloaded: 'Archivo descargado',
   file_mkdir: 'Carpeta creada',
   file_uploaded: 'Archivo subido',
   gestion_key_created: 'Clave de gestión del panel de Nubimio creada',
   gestion_key_revoked: 'Clave de gestión del panel de Nubimio revocada',
+  captacion_key_created: 'Clave de captación creada',
+  stripe_ingreso_banco: 'Ingreso de Stripe en el banco cuadrado',
+  captacion_key_revoked: 'Clave de captación revocada',
+  captacion_oportunidad_creada: 'Oportunidad de captación guardada',
+  captacion_oportunidad_estado: 'Oportunidad de captación cambiada de estado',
+  captacion_baja: 'Baja de captación registrada',
+  legal_documento_guardado: 'Versión de un documento legal guardada',
+  legal_cambio_avisado: 'Cambio de un documento legal avisado a los clientes',
+  plazos_purgados: 'Datos borrados al pasar su plazo de conservación',
   github_app_created: 'Aplicación de GitHub creada',
   github_app_disconnected: 'Aplicación de GitHub desconectada',
   github_app_webhook_updated: 'Webhook de la aplicación de GitHub modificado',
@@ -530,6 +555,16 @@ export const TITULOS_ADMIN: Record<string, string> = {
   invoice_paid_descuadre: 'Pago recibido con un importe distinto',
   invoice_paid_duplicado: 'Pago duplicado recibido',
   invoice_paid_huerfano: 'Pago recibido sin factura',
+  stripe_refund: 'Devolución en Stripe',
+  stripe_dispute: 'Reclamación de un cobro en Stripe',
+  stripe_partially_funded: 'Transferencia por menos importe del facturado',
+  stripe_cash_balance: 'Dinero sin aplicar en Stripe',
+  billing_qonto_set: 'Conexión con Qonto guardada',
+  billing_qonto_removed: 'Conexión con Qonto quitada',
+  billing_qonto_webhook: 'Aviso de Qonto activado',
+  qonto_transferencia_cobrada: 'Transferencia recibida en Qonto y factura cobrada',
+  qonto_ingreso_ya_cobrado: 'Transferencia recibida en Qonto para una factura ya cobrada',
+  qonto_ingreso_error: 'No se ha podido procesar un ingreso de Qonto',
   invoice_paid_stripe: 'Factura pagada con Stripe',
   invoice_stripe_link: 'Enlace de pago de Stripe creado',
   invoice_stripe_link_expired: 'Enlace de pago de Stripe caducado',
@@ -883,7 +918,7 @@ function mapSolicitud(f: Fila): Mapeado {
  * Tipos de correo que se le cuentan al cliente (los de `kind` de `mail_log`).
  * Los avisos a la administración (`admin_notice`, `admin_*`) nunca.
  */
-const RE_CORREO_CLIENTE = /^(quote|invoice|welcome|access|portal_access|request|password|invite|team|ai_key|mail|services_active)(_[a-z_]*)?$/;
+const RE_CORREO_CLIENTE = /^(quote|invoice|welcome|access|portal_access|request|password|invite|team|ai_key|mail|services_active|legal)(_[a-z_]*)?$/;
 
 /**
  * Qué es cada tipo de correo de `mail_log` (el `kind` que pasa cada envío a
@@ -893,10 +928,12 @@ const RE_CORREO_CLIENTE = /^(quote|invoice|welcome|access|portal_access|request|
 export const TIPO_CORREO: Record<string, string> = {
   quote: 'presupuesto',
   quote_accepted: 'presupuesto aceptado',
+  legal_change: 'aviso de cambio en el contrato de encargo o las condiciones',
   quote_reminder: 'recordatorio de presupuesto',
   quote_payment_reminder: 'recordatorio de pago',
   invoice: 'factura',
   invoice_overdue: 'aviso de pago pendiente',
+  renewal_reminder: 'recordatorio de renovación',
   welcome: 'bienvenida',
   services_active: 'servicios activos',
   ai_key: 'clave de IA',
@@ -991,7 +1028,7 @@ function fuentes(workspaceId: string, c: Contexto): Fuente[] {
   const cliente = c.audience === 'client';
   const lista: Fuente[] = [];
 
-  const excluidas = [...ACCIONES_CUBIERTAS, ...(c.hayMailLog ? ['invoice_emailed', 'invoice_email_failed', 'overdue_notice_sent', 'overdue_notice_failed'] : [])];
+  const excluidas = [...ACCIONES_CUBIERTAS, ...(c.hayMailLog ? ['invoice_emailed', 'invoice_email_failed', 'overdue_notice_sent', 'overdue_notice_failed', 'renewal_reminder_sent', 'renewal_reminder_failed'] : [])];
   lista.push({
     prefix: '',
     select: 'a.id, a.ts, a.actor, a.action, a.target_type, a.target_id, a.detail',

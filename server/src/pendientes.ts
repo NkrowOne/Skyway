@@ -15,6 +15,7 @@
  *   al cliente (la IA, a precio de venta), y de las claves solo se sabe si
  *   existen.
  */
+import { legalConfigurado } from './legal';
 import {
   anyProviderConfigured,
   currentCycleStartMs,
@@ -536,6 +537,35 @@ function recogerFacturacion(ahora: number, facturasYaVistas: Set<string>): { ite
       enlace: `/workspaces/${i.workspace_id}?tab=facturacion`,
       accion: 'Registrar el cobro',
       desde: i.transfer_notified_at,
+    });
+  }
+
+  // Cobradas sin los datos fiscales del cliente: el webhook registra el cobro
+  // aunque falten (un pago hecho nunca se queda sin factura), pero una factura
+  // completa sin NIF o sin domicilio no vale. Se arregla con una rectificativa.
+  const incompletas = negocioAll<{ id: string; number: string | null; workspace_id: string; ws_name: string; paid_at: number | null }>(
+    `SELECT i.id, i.number, i.workspace_id, w.name AS ws_name, i.paid_at
+       FROM workspace_invoices i JOIN workspaces w ON w.id = i.workspace_id
+      WHERE i.status = 'paid' AND i.invoice_type = 'normal' AND i.total_cents > 0
+        AND (TRIM(COALESCE(i.client_tax_id, '')) = '' OR TRIM(COALESCE(i.client_address, '')) = '')
+        AND NOT EXISTS (SELECT 1 FROM workspace_invoices r WHERE r.rectifies_invoice_id = i.id AND r.status <> 'void')
+      ORDER BY i.paid_at DESC
+      LIMIT ?`,
+    LIMITE + 1,
+  );
+  lleno ||= incompletas.length > LIMITE;
+  for (const i of incompletas.slice(0, LIMITE)) {
+    items.push({
+      id: `factura:${i.id}:sin_datos_fiscales`,
+      tipo: 'factura_sin_datos_fiscales',
+      grupo: 'cobros',
+      gravedad: 'urgente',
+      titulo: `Factura cobrada sin datos fiscales: ${i.number ?? 'sin número'} · ${i.ws_name}`,
+      detalle: 'Le falta el NIF o el domicilio del cliente, obligatorios en una factura completa. Pide los datos al cliente, complétalos en su ficha y emite una rectificativa.',
+      cuenta: { id: i.workspace_id, nombre: i.ws_name },
+      enlace: `/workspaces/${i.workspace_id}?tab=facturacion`,
+      accion: 'Completar los datos',
+      desde: i.paid_at,
     });
   }
 
@@ -1114,6 +1144,21 @@ function recogerPuestaEnMarcha(): Borrador[] {
   const claves = negocioGet<{ n: number }>('SELECT COUNT(*) AS n FROM portal_keys WHERE revoked_at IS NULL')?.n ?? 0;
   if (claves === 0) {
     paso('portal_clave', 'configuracion', 'Crear la clave del Área de clientes', 'La web necesita una clave para mostrar a cada cliente sus presupuestos, facturas y servicios.', '/client-area#claves', 'Crear la clave');
+  }
+
+  // Sin la versión y la dirección del contrato de encargo y de las condiciones de
+  // dominios no se acepta ningún presupuesto (`legal.ts` falla cerrado): se
+  // paran las ventas. Desaparece sola al guardarlos.
+  if (!legalConfigurado()) {
+    paso(
+      'documentos_legales',
+      'configuracion',
+      'Faltan los documentos legales: los clientes no pueden aceptar presupuestos',
+      'Indica la versión y la dirección del contrato de encargo y de las condiciones de dominios. Hasta entonces no se acepta ningún presupuesto.',
+      '/client-area#documentos-legales',
+      'Abrir los documentos',
+      false,
+    );
   }
 
   // El catálogo, de una vez: si hay productos, cuáles deberían activar algo y si se vende IA.

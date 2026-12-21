@@ -16,7 +16,8 @@
  *
  * Instalación (una vez, desde la cuenta de Google de las copias):
  *   1. script.google.com → Nuevo proyecto → pega este fichero.
- *   2. Ajusta ORIGEN si en el panel pusiste otra carpeta en Drive.
+ *   2. Ajusta ORIGEN si en el panel pusiste otra carpeta en Drive, y pon en
+ *      AVISAR_TAMBIEN el correo de Programación.
  *   3. Ejecuta «instalar» y acepta los permisos que pide Google.
  * Desde entonces se ejecuta cada hora. Si falla, Google avisa por correo, y
  * el propio script avisa si en 3 días no ha llegado ninguna copia nueva.
@@ -34,6 +35,10 @@ const LIMITE_MS = 5 * 60 * 1000;
 // Sin una instantánea nueva en este tiempo, se avisa por correo.
 const AVISO_SIN_COPIAS_MS = 3 * 24 * 60 * 60 * 1000;
 const OMITIR = ['locks'];
+// Quién más recibe el aviso de «no llegan copias», además de la cuenta que
+// ejecuta el script: el buzón de Programación (o de quien opere el servidor).
+// Varias direcciones separadas por comas.
+const AVISAR_TAMBIEN = '';
 
 function instalar() {
   for (const t of ScriptApp.getProjectTriggers()) {
@@ -105,8 +110,11 @@ function comprobarCopiasRecientes(origen) {
   const hoy = new Date().toISOString().slice(0, 10);
   if (props.getProperty('avisado') === hoy) return;
   props.setProperty('avisado', hoy);
+  const destinatarios = [Session.getEffectiveUser().getEmail()]
+    .concat(AVISAR_TAMBIEN.split(',').map((d) => d.trim()).filter(String))
+    .join(',');
   MailApp.sendEmail(
-    Session.getEffectiveUser().getEmail(),
+    destinatarios,
     'Copias de Skyway: no llegan copias nuevas',
     'En la carpeta «' + ORIGEN + '» de Google Drive no hay ninguna copia nueva desde ' +
       (ultima ? new Date(ultima).toLocaleString('es-ES', { timeZone: 'Europe/Madrid' }) : 'nunca') +

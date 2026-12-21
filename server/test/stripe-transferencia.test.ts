@@ -1,8 +1,9 @@
 /**
- * Transferencia por Stripe: con el ajuste activo, el Checkout de una factura
- * lleva el cliente de Stripe de la cuenta (creado o reutilizado) y las opciones
- * de la transferencia europea; el cobro diferido solo se registra cuando Stripe
- * lo da por pagado. Stripe es un doble de `fetch`.
+ * Transferencia por Stripe: RETIRADA (IBAN extranjero). Aunque quede guardado
+ * el ajuste antiguo, el Checkout es solo tarjeta y no se crea cliente de
+ * Stripe; la transferencia va a la cuenta propia y la concilia Qonto
+ * (`transferencias.test.ts`). Un cobro diferido que ya estuviera en curso se
+ * sigue registrando cuando Stripe lo da por pagado. Stripe es un doble de `fetch`.
  */
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -15,6 +16,7 @@ import { generatePortalKey } from '../src/portalauth';
 import { QuoteRow, acceptQuote, createQuote, getQuote, quotePublicUrl, saveQuoteSettings, sendQuote } from '../src/quotes';
 import { issueInvoice } from '../src/routes/billing';
 import { hashPassword, hmacSha256, randomToken } from '../src/util';
+import { ACEPTA_LEGAL, configurarLegal } from './legal-helper';
 
 // El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
 type Json = any;
@@ -154,7 +156,7 @@ async function presupuestoAceptado(email: string): Promise<QuoteRow> {
   const enviado = (await sendQuote(q, { sendEmail: false }, 'admin@test.local')).quote;
   acceptQuote(
     enviado,
-    { version: enviado.version, name: 'Ana García', taxId: 'B12345678', address: 'Calle Mayor 1, 28001 Madrid', country: 'ES', acceptTerms: true },
+    { version: enviado.version, name: 'Ana García', taxId: 'B12345674', address: 'Calle Mayor 1, 28001 Madrid', country: 'ES', acceptTerms: true, ...ACEPTA_LEGAL },
     { via: 'client_link', ip: '', ua: '', userId: null },
   );
   return getQuote(q.id)!;
@@ -162,6 +164,7 @@ async function presupuestoAceptado(email: string): Promise<QuoteRow> {
 
 beforeAll(async () => {
   initDb();
+  configurarLegal();
   const adminUser = createUser('admin@test.local', hashPassword('secreto123'), 'admin');
   const secreto = `${API_TOKEN_PREFIX}${randomToken(24)}`;
   insertApiToken({ user_id: adminUser.id, name: 'pruebas', token_hash: hashApiToken(secreto), prefix: secreto.slice(0, 12), expires_at: null });
@@ -197,127 +200,65 @@ async function listoParaPagar(email: string) {
 
 const enlace = (token: string) => call(`/api/portal/quotes/by-token/${token}/stripe-link`, portal());
 
-describe('transferencia por Stripe', () => {
-  it('apagada por defecto: solo tarjeta, sin cliente de Stripe, y el ping lo dice', async () => {
+describe('transferencia por Stripe retirada', () => {
+  it('el ping ofrece tarjeta y la transferencia a la cuenta propia, nunca la de Stripe', async () => {
     const ping = await get('/api/portal/ping', portal());
-    expect(ping.json.features.payments).toEqual({ card: true, bankTransfer: false });
+    expect(ping.json.features.payments).toEqual({ card: true, bankTransfer: false, transfer: { available: true, automatic: false } });
+  });
+
+  it('el ajuste antiguo guardado no la reactiva: solo tarjeta y sin cliente de Stripe', async () => {
+    setSetting('stripeBankTransfer', '1');
+    setSetting('stripeBankTransferCountry', 'IE');
+    const ping = await get('/api/portal/ping', portal());
+    expect(ping.json.features.payments.bankTransfer).toBe(false);
+    expect((await get('/api/billing/profile', admin)).json.stripe.bankTransfer).toBe(false);
     const { token, invId } = await listoParaPagar('apagada@nuevo.test');
     const r = await enlace(token);
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     const p = creadas.at(-1)!;
-    expect(p.get('payment_method_types[0]')).toBe('card');
-    expect(p.get('payment_method_types[1]')).toBeNull();
+    expect(p.get('allowed_payment_method_types[0]')).toBe('card');
+    expect(p.get('allowed_payment_method_types[1]')).toBeNull();
     expect(p.get('customer')).toBeNull();
-    expect(p.get('customer_email')).toBe('apagada@nuevo.test');
+    expect(p.get('payment_method_options[customer_balance][funding_type]')).toBeNull();
     expect(clientesCreados).toHaveLength(0);
     expect(getWorkspace(getInvoice(invId)!.workspace_id)!.stripe_customer_id ?? null).toBeNull();
+    // La administración tampoco la ofrece.
+    const otro = await listoParaPagar('apagada@nuevo.test');
+    const a = await call(`/api/invoices/${otro.q.deposit_invoice_id}/stripe-link`, admin);
+    expect(a.status, JSON.stringify(a.json)).toBe(200);
+    expect(creadas.at(-1)!.get('payment_method_options[customer_balance][bank_transfer][type]')).toBeNull();
+    expect(clientesCreados).toHaveLength(0);
   });
 
-  it('se activa en el perfil de facturación; España no se admite como país del IBAN', async () => {
-    const mal = await put('/api/billing/profile', admin, { stripeBankTransfer: true, stripeBankTransferCountry: 'ES' });
-    expect(mal.status).toBe(400);
-    const ok = await put('/api/billing/profile', admin, { stripeBankTransfer: true, stripeBankTransferCountry: 'IE' });
-    expect(ok.status, JSON.stringify(ok.json)).toBe(200);
-    const perfil = await get('/api/billing/profile', admin);
-    expect(perfil.json.stripe.bankTransfer).toBe(true);
-    expect(perfil.json.stripe.bankTransferCountry).toBe('IE');
-    const ping = await get('/api/portal/ping', portal());
-    expect(ping.json.features.payments).toEqual({ card: true, bankTransfer: true });
-    // Reenviar el perfil sin los campos no la apaga.
-    await put('/api/billing/profile', admin, { companyName: 'Nubimio SL' });
-    expect((await get('/api/billing/profile', admin)).json.stripe.bankTransfer).toBe(true);
-  });
-
-  let invTransferencia = '';
-  let sesionTransferencia = '';
-
-  it('activa: crea el cliente de Stripe, lo guarda y la sesión lleva la transferencia europea', async () => {
-    const { token, invId } = await listoParaPagar('transferencia@nuevo.test');
-    const r = await enlace(token);
+  it('el perfil ya no la activa: los campos antiguos se ignoran', async () => {
+    const r = await put('/api/billing/profile', admin, { stripeBankTransfer: true, stripeBankTransferCountry: 'IE' });
     expect(r.status, JSON.stringify(r.json)).toBe(200);
-    expect(clientesCreados).toHaveLength(1);
-    expect(clientesCreados[0].get('email')).toBe('transferencia@nuevo.test');
-    const ws = getWorkspace(getInvoice(invId)!.workspace_id)!;
-    expect(clientesCreados[0].get('metadata[workspaceId]')).toBe(ws.id);
-    expect(ws.stripe_customer_id).toBe('cus_prueba1');
-    const p = creadas.at(-1)!;
-    expect(p.get('customer')).toBe('cus_prueba1');
-    expect(p.get('customer_email'), 'customer y customer_email son excluyentes').toBeNull();
-    expect(p.get('payment_method_options[customer_balance][funding_type]')).toBe('bank_transfer');
-    expect(p.get('payment_method_options[customer_balance][bank_transfer][type]')).toBe('eu_bank_transfer');
-    expect(p.get('payment_method_options[customer_balance][bank_transfer][eu_bank_transfer][country]')).toBe('IE');
-    // El Área de clientes: tarjeta y transferencia, nunca el adeudo SEPA.
-    expect(p.getAll('payment_method_types[0]')).toEqual(['card']);
-    expect(p.get('payment_method_types[1]')).toBe('customer_balance');
-    expect(p.get('payment_method_types[2]')).toBeNull();
-    invTransferencia = invId;
-    sesionTransferencia = getInvoice(invId)!.stripe_session_id!;
+    expect((await get('/api/billing/profile', admin)).json.stripe.bankTransfer).toBe(false);
   });
 
-  it('el cobro diferido: «completed» sin pagar no marca la factura; «async_payment_succeeded» sí', async () => {
-    const total = getInvoice(invTransferencia)!.total_cents;
-    expect(
-      await webhook('checkout.session.completed', { id: sesionTransferencia, payment_status: 'unpaid', metadata: { invoiceId: invTransferencia } }),
-    ).toBe(200);
-    let inv = getInvoice(invTransferencia)!;
+  it('un cobro diferido ya en curso: «completed» sin pagar no marca la factura; «async_payment_succeeded» sí', async () => {
+    const { token, invId } = await listoParaPagar('diferido@nuevo.test');
+    expect((await enlace(token)).status).toBe(200);
+    const sesion = getInvoice(invId)!.stripe_session_id!;
+    const total = getInvoice(invId)!.total_cents;
+    expect(await webhook('checkout.session.completed', { id: sesion, payment_status: 'unpaid', metadata: { invoiceId: invId } })).toBe(200);
+    let inv = getInvoice(invId)!;
     expect(inv.status).toBe('issued');
     expect(inv.paid_at).toBeNull();
-    expect(inv.stripe_pending_session).toBe(sesionTransferencia);
+    expect(inv.stripe_pending_session).toBe(sesion);
     expect(
       await webhook('checkout.session.async_payment_succeeded', {
-        id: sesionTransferencia,
+        id: sesion,
         payment_status: 'paid',
-        metadata: { invoiceId: invTransferencia },
-        client_reference_id: invTransferencia,
+        metadata: { invoiceId: invId },
+        client_reference_id: invId,
         amount_total: total,
         currency: 'eur',
       }),
     ).toBe(200);
-    inv = getInvoice(invTransferencia)!;
+    inv = getInvoice(invId)!;
     expect(inv.status).toBe('paid');
     expect(inv.payment_method).toBe('stripe');
     expect(inv.stripe_pending_session).toBeNull();
-  });
-
-  it('la siguiente factura de la misma cuenta reutiliza el cliente; si Stripe lo borró, crea otro', async () => {
-    const wsId = getInvoice(invTransferencia)!.workspace_id;
-    // Otra factura de la misma cuenta: la administración pide su enlace.
-    const { q } = await listoParaPagar('transferencia@nuevo.test');
-    expect(getInvoice(q.deposit_invoice_id!)!.workspace_id).toBe(wsId);
-    let r = await call(`/api/invoices/${q.deposit_invoice_id}/stripe-link`, admin);
-    expect(r.status, JSON.stringify(r.json)).toBe(200);
-    expect(clientesCreados).toHaveLength(1);
-    let p = creadas.at(-1)!;
-    expect(p.get('customer')).toBe('cus_prueba1');
-    // La administración no limita los métodos: los dinámicos del Dashboard.
-    expect(p.get('payment_method_types[0]')).toBeNull();
-    expect(p.get('payment_method_options[customer_balance][bank_transfer][type]')).toBe('eu_bank_transfer');
-
-    clientes.set('cus_prueba1', { deleted: true });
-    const otro = await listoParaPagar('transferencia@nuevo.test');
-    r = await enlace(otro.token);
-    expect(r.status, JSON.stringify(r.json)).toBe(200);
-    expect(clientesCreados).toHaveLength(2);
-    expect(getWorkspace(wsId)!.stripe_customer_id).toBe('cus_prueba2');
-    p = creadas.at(-1)!;
-    expect(p.get('customer')).toBe('cus_prueba2');
-  });
-
-  it('si Stripe no deja crear el cliente, el enlace sale solo con tarjeta y queda anotado', async () => {
-    clientesRotos = true;
-    try {
-      const { token } = await listoParaPagar('roto@nuevo.test');
-      const r = await enlace(token);
-      expect(r.status, JSON.stringify(r.json)).toBe(200);
-      const p = creadas.at(-1)!;
-      expect(p.get('customer')).toBeNull();
-      expect(p.get('payment_method_types[0]')).toBe('card');
-      expect(p.get('payment_method_types[1]')).toBeNull();
-      const notas = listAudit({ action: 'stripe_cliente_fallido' });
-      expect(notas).toHaveLength(1);
-      expect(JSON.stringify(notas)).not.toContain('sk_test_x');
-    } finally {
-      clientesRotos = false;
-    }
   });
 });

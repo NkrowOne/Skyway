@@ -83,7 +83,7 @@ beforeAll(async () => {
   r = await call('POST', '/api/workspaces', { name: 'Alfa' });
   expect(r.status, JSON.stringify(r.json)).toBe(201);
   const ws = r.json.workspace.id as string;
-  r = await call('PATCH', `/api/workspaces/${ws}`, { billingTaxId: 'A11111111' });
+  r = await call('PATCH', `/api/workspaces/${ws}`, { billingTaxId: 'A11111119', billingAddress: 'Calle Mayor 1, 28001 Madrid' });
   expect(r.status).toBe(200);
 
   // Dos expedidas en 2025 (una el 31 de diciembre por la noche, hora local),

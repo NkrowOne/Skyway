@@ -1,3 +1,4 @@
+import { errorNifCliente } from '../nif';
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { esAvisoInterno, getPortalSettings } from '../brandmail';
 import { z } from 'zod';
@@ -37,6 +38,7 @@ import {
   workspaceUsageRange,
   workspaceUsageSeries,
 } from '../db';
+import { registrarFinContrato } from '../legal';
 import { dockerAvailable } from '../docker/client';
 import { dockerSnapshot } from '../docker/sampler';
 import { mailwayConfigured, releaseWorkspaceClient } from '../mailway';
@@ -297,6 +299,10 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     if (body.planId && !getPlan(body.planId)) return reply.code(400).send({ error: 'Plan desconocido' });
     const planError = body.planId && cambiaPlan ? planBlocker(body.planId) : null;
     if (planError) return reply.code(400).send({ error: planError });
+    if (body.billingTaxId !== undefined) {
+      const errorNif = errorNifCliente(body.billingTaxId, body.billingCountry ?? ws.billing_country);
+      if (errorNif) return reply.code(400).send({ error: errorNif, code: 'invalid_tax_id' });
+    }
 
     const fields: Record<string, unknown> = {};
     // Instante único para el cambio de plan: el `plan_since` de la cuenta y el
@@ -461,6 +467,8 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     transaction(() => {
       for (const m of members) deleteUser(m.id);
       deleteWorkspace(id); // desasigna proyectos y borra el workspace
+      // Fin del contrato: desde hoy cuentan los 5 años de sus aceptaciones.
+      registrarFinContrato(id);
     });
     audit(req, 'workspace_deleted', { type: 'workspace', id, detail: `${ws.name} (${members.length} usuarios)` });
     // Su cliente de correo en Mailway deja de ser el de una cuenta que ya no

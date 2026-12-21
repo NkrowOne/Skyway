@@ -614,7 +614,7 @@ export interface AccountingInvoice {
 
 export interface BillingProfileResponse {
   profile: BillingProfile;
-  stripe: { hasSecretKey: boolean; hasWebhookSecret: boolean; publishableKey: string; bankTransfer?: boolean; bankTransferCountry?: string };
+  stripe: { hasSecretKey: boolean; hasWebhookSecret: boolean; publishableKey: string; bankTransfer?: boolean };
   /** Servidor de correo saliente. La contraseña nunca viaja: solo si la hay. */
   smtp: { configured: boolean; host: string; port: number; secure: boolean; user: string; from: string; fromName: string; hasPassword: boolean };
   invoiceSeq: number;
@@ -629,6 +629,8 @@ export interface BillingAutomation {
   emailOnIssue: boolean;
   /** Avisar al cliente por correo en cada etapa de impago. Requiere correo saliente. */
   emailOnOverdue: boolean;
+  /** Recordar al cliente por correo, 30 y 7 días antes, cada renovación anual. Requiere correo saliente. */
+  emailOnRenewal: boolean;
 }
 
 // ---------- catálogo multimodular ----------
@@ -670,6 +672,8 @@ export interface Product {
   provision?: import('./lanzamiento').Provision;
   /** 1 si se ofrece en el Área de clientes para ampliar servicios. */
   portal_offer?: number;
+  /** Meses desde la contratación hasta la primera cuota (0 = desde el primer ciclo). */
+  first_charge_months?: number;
 }
 
 export interface Subscription {

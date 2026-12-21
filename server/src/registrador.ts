@@ -38,10 +38,13 @@ import {
   DdCredenciales,
   DdError,
   DdTitular,
+  caducidadDd,
   codigoTrasladoDd,
   comprobarDd,
   estaEnCuentaDd,
   registrarDd,
+  renovacionManualDd,
+  renovarDd,
 } from './registradores/dondominio';
 import { WorkspaceRow } from './types';
 import { id as newId, safeParse } from './util';
@@ -156,7 +159,7 @@ function claveDeCifrado(crear: boolean): Buffer | null {
   }
 }
 
-/** Cifra un secreto de este módulo o de `respuestascorreo.ts` (AES-256-GCM). */
+/** Cifra un secreto de este módulo, de `respuestascorreo.ts` o de Qonto (`qonto.ts`) con AES-256-GCM. */
 export function cifrarSecreto(texto: string): string {
   const clave = claveDeCifrado(true);
   if (!clave) throw new Error('No se ha podido crear la clave de cifrado de los registradores.');
@@ -476,7 +479,10 @@ function hecha(f: FilaRegistro): CompraHecha {
   return { registrador: f.registrador, referencia: f.referencia, precioCents: f.precio_cents ?? 0, zonaId: f.zona_id };
 }
 
-function marcar(id: string, cambios: Partial<Pick<FilaRegistro, 'estado' | 'referencia' | 'zona_id' | 'precio_cents'>> & { ultimo_error?: string | null }): void {
+function marcar(
+  id: string,
+  cambios: Partial<Pick<FilaRegistro, 'estado' | 'referencia' | 'zona_id' | 'precio_cents'>> & { ultimo_error?: string | null; expira_at?: number | null },
+): void {
   const claves = Object.keys(cambios) as (keyof typeof cambios)[];
   if (!claves.length) return;
   negocioRun(
@@ -648,7 +654,8 @@ export async function registrarDominio(i: {
     const zona = await asegurarZonaCf(cf, dominio);
     marcar(filaId, { zona_id: zona.id });
     const r = await registrarDd(dd, { dominio, titular: aTitularDd(i.titular), nameServers: zona.nameServers, premium: disp.premium });
-    marcar(filaId, { estado: 'hecho', referencia: r.referencia, ultimo_error: null });
+    // La caducidad que dé Dondominio; si no la da, `renovaciones.ts` la calcula (alta + un año).
+    marcar(filaId, { estado: 'hecho', referencia: r.referencia, ultimo_error: null, ...(r.expiraMs ? { expira_at: r.expiraMs } : {}) });
     return hecha(fila(dominio)!);
   } catch (e) {
     if (e instanceof RegistradorError) throw e;
@@ -696,4 +703,63 @@ export function panelRegistradorUrl(dominio: string): string | null {
     return accountId ? `https://dash.cloudflare.com/${encodeURIComponent(accountId)}/${encodeURIComponent(f.dominio)}` : null;
   }
   return 'https://www.dondominio.com/';
+}
+
+// ---------------------------------------------------------------------------
+// Renovación (solo tras cobrar; la decisión es de `renovaciones.ts`)
+// ---------------------------------------------------------------------------
+
+/**
+ * Apaga la renovación automática del dominio en su registrador, para que no se
+ * renueve a cargo de Nubimio si el cliente no paga. Devuelve cómo queda:
+ * - `desactivada`: Dondominio lo deja en renovación manual.
+ * - `activa`: Cloudflare. Su API no permite renovar a demanda (solo renueva sola
+ *   al caducar), así que apagarla dejaría caducar también los dominios pagados.
+ *   Se queda encendida y, si la renovación no se cobra, se avisa a la
+ *   administración para que la apague en el panel de Cloudflare.
+ */
+export async function desactivarRenovacionAutomatica(dominio: string): Promise<'desactivada' | 'activa'> {
+  const f = fila(limpiar(dominio));
+  if (!f || f.estado !== 'hecho') throw new RegistradorError('El dominio no consta como registrado.', 'no_disponible', false);
+  if (f.registrador === 'cloudflare') return 'activa';
+  const dd = credDondominio();
+  if (!dd) throw new RegistradorError('Dondominio no está configurado.', 'no_configurado', false);
+  try {
+    await renovacionManualDd(dd, f.dominio);
+    return 'desactivada';
+  } catch (e) {
+    throw errorDeProveedor(e);
+  }
+}
+
+/** Caducidad que tiene ahora el dominio en el registrador (null si no la da o no se puede preguntar). */
+export async function caducidadEnRegistrador(dominio: string): Promise<number | null> {
+  const f = fila(limpiar(dominio));
+  if (!f || f.estado !== 'hecho' || f.registrador !== 'dondominio') return null;
+  const dd = credDondominio();
+  if (!dd) throw new RegistradorError('Dondominio no está configurado.', 'no_configurado', false);
+  try {
+    return await caducidadDd(dd, f.dominio);
+  } catch (e) {
+    throw errorDeProveedor(e);
+  }
+}
+
+/**
+ * Renueva un año un dominio de Dondominio cuya caducidad vigente es
+ * `expiraMs`. No decide nada: quien llama ya ha comprobado el cobro y ha
+ * reservado el periodo. Un fallo de red lanza `red` (no se sabe si se ha
+ * renovado: hay que preguntar antes de repetir).
+ */
+export async function renovarEnRegistrador(dominio: string, expiraMs: number): Promise<{ expiraMs: number | null }> {
+  const f = fila(limpiar(dominio));
+  if (!f || f.estado !== 'hecho') throw new RegistradorError('El dominio no consta como registrado.', 'no_disponible', false);
+  if (f.registrador !== 'dondominio') throw new RegistradorError('Este registrador no permite renovar por la API.', 'proveedor', false);
+  const dd = credDondominio();
+  if (!dd) throw new RegistradorError('Dondominio no está configurado.', 'no_configurado', false);
+  try {
+    return await renovarDd(dd, f.dominio, expiraMs);
+  } catch (e) {
+    throw errorDeProveedor(e);
+  }
 }

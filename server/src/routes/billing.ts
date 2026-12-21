@@ -1,3 +1,5 @@
+import { errorNifCliente } from '../nif';
+import { apuntarCobroStripe } from '../stripecuadre';
 import { createHash } from 'crypto';
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -340,6 +342,14 @@ function fiscalBlocker(inv: InvoiceRow, profile: BillingProfile, ws: WorkspaceRo
     if (!taxId.trim()) {
       return 'Falta el NIF/CIF del cliente, obligatorio en una factura completa. Rellénalo en la ficha de la cuenta o emítela como simplificada.';
     }
+    // Una factura completa lleva también el domicilio del destinatario
+    // (art. 6 del Reglamento de facturación), y en España un NIF con su control.
+    const address = inv.client_address ?? ws?.billing_address ?? '';
+    if (!address.trim()) {
+      return 'Falta el domicilio fiscal del cliente, obligatorio en una factura completa. Rellénalo en la ficha de la cuenta o emítela como simplificada.';
+    }
+    const errorNif = errorNifCliente(taxId, inv.client_country ?? ws?.billing_country ?? null);
+    if (errorNif) return `${errorNif} Corrígelo en la ficha de la cuenta antes de emitir.`;
   }
   return null;
 }
@@ -964,6 +974,8 @@ export function conciliarCobroStripe(session: StripeSessionRef): StripePaymentOu
   switch (outcome.result) {
     case 'pagada':
       auditSystem('invoice_paid_stripe', `${outcome.invoice.number ?? outcome.invoice.id} · ${sessionId}`);
+      // Comisión, neto e ingreso al banco: se piden a Stripe en segundo plano.
+      apuntarCobroStripe(outcome.invoice.id, sessionId);
       break;
     case 'ya_pagada':
       break; // reenvío del mismo evento: idempotente

@@ -12,7 +12,11 @@ import {
   setGithubInstallationSuspended,
 } from '../db';
 import { getStripeWebhookSecret } from '../company';
+import { getQontoWebhookSecret, verificarFirmaQonto } from '../qonto';
+import { programarLecturaQonto } from '../transferencias';
 import { verifyStripeSignature } from '../stripe';
+import { avisoDeStripe, esEventoAvisoStripe } from '../stripeavisos';
+import { esEventoIngresoStripe, ingresoStripe } from '../stripecuadre';
 import { cobroStripeEnCurso, cobroStripeFallido, conciliarCobroStripe } from './billing';
 import { triggerDeploy } from '../deploy/deployer';
 import { forgetInstallationToken, githubAppConfig } from '../github/app';
@@ -236,6 +240,24 @@ export async function webhookRoutes(app: FastifyInstance): Promise<void> {
     });
 
     /**
+     * Aviso de Qonto (`v1/transactions`): ha cambiado un movimiento de la
+     * cuenta. Con la firma válida se responde enseguida (Qonto espera 1 s) y se
+     * leen los ingresos por la API con nuestra clave: el cuerpo no se usa para
+     * conciliar, así que un aviso repetido o viejo solo provoca otra lectura.
+     */
+    scope.post('/api/webhooks/qonto', async (req, reply) => {
+      const secret = getQontoWebhookSecret();
+      if (!secret) return reply.code(400).send({ error: 'Aviso de Qonto no configurado' });
+      const rawBody = (req as any).rawBody as string | undefined;
+      const sig = req.headers['x-qonto-signature'] as string | undefined;
+      if (!rawBody || !verificarFirmaQonto(rawBody, sig, secret)) {
+        return reply.code(401).send({ error: 'Firma inválida' });
+      }
+      programarLecturaQonto();
+      return { ok: true };
+    });
+
+    /**
      * Webhook de Stripe: al completarse el pago de una factura, se marca como
      * pagada. La firma se verifica con el secreto del endpoint (HMAC + tiempo);
      * sin firma válida, 401. Configura la URL /api/webhooks/stripe en Stripe.
@@ -270,6 +292,14 @@ export async function webhookRoutes(app: FastifyInstance): Promise<void> {
       } else if (ref && event?.type === 'checkout.session.async_payment_failed') {
         // El cobro diferido no se ha hecho: se puede volver a pagar.
         cobroStripeFallido(ref);
+      } else if (esEventoIngresoStripe(event?.type)) {
+        // Ingreso de Stripe en el banco: qué cobros lleva. Sin esperar: Stripe
+        // reintenta un webhook lento, y el cuadre se puede repetir sin daño.
+        void ingresoStripe(event).catch((err) => req.log.warn({ err: err instanceof Error ? err.message : String(err) }, 'Stripe: no se ha podido leer el ingreso'));
+      } else if (esEventoAvisoStripe(event?.type)) {
+        // Dinero que Stripe ha movido sin que la factura lo refleje (devolución,
+        // reclamación, transferencia por otro importe): solo avisa.
+        avisoDeStripe(event);
       }
       return { received: true };
     });

@@ -3585,7 +3585,7 @@ cmd_recuperar_bucket() {
   [[ "$desde" == *Z ]] || desde="${desde}Z"
   exigir_root; need jq; docker_disponible
   cargar_config
-  [[ -t 0 ]] || die "Es interactivo: ejecútalo en una terminal."
+  [[ -t 0 && "$AUTO" != 1 ]] || die "Es interactivo: ejecútalo en una terminal."
   local ak sk tmp temporal=''
   if es_backblaze; then
     info "Backblaze: con la clave maestra se crea una clave temporal (una hora, solo para este bucket) que puede saltarse el bloqueo. Se borra al terminar."
@@ -3622,7 +3622,13 @@ cmd_recuperar_bucket() {
   n_v="$(jq '[.[] | select(.tipo == "version")] | length' <<< "$plan")"; n_m="$(jq '[.[] | select(.tipo == "marca")] | length' <<< "$plan")"
   if [[ "$n_v" == 0 && "$n_m" == 0 ]]; then fin_recuperar; ok "No hay cambios en el bucket desde $desde."; return 0; fi
   warn "Desde $desde hay $n_m borrados y $n_v objetos nuevos o sobrescritos en $CFG_S3_BUCKET/$CFG_S3_PREFIJO. Se deshacen todos: las copias hechas después de esa fecha también desaparecen."
-  confirmar "¿Devolver la carpeta de copias a como estaba el $desde?" || { fin_recuperar; info "Cancelado."; return 0; }
+  # Destructivo (las copias posteriores desaparecen): la confirmación se
+  # escribe a mano en la terminal y no la salta «-y». Nunca la lanza un agente
+  # ni una tarea programada; solo quien custodia las copias (docs/COPIAS.md §9).
+  local respuesta
+  printf '%s ' "Se deshará todo lo hecho en el bucket desde el $desde. Escribe DESHACER para seguir:" >&2
+  read -r respuesta < /dev/tty || respuesta=''
+  [[ "$respuesta" == DESHACER ]] || { fin_recuperar; info "Cancelado."; return 0; }
   local k v t err=0
   while IFS=$'\t' read -r k v t; do
     [[ -n "$k" ]] || continue

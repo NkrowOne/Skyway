@@ -1041,7 +1041,7 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
   const alertsQ = useQuery({ queryKey: ['ws-alerts', ws.id], queryFn: () => api.get<{ alerts: WorkspaceAlert[] }>(`/workspaces/${ws.id}/alerts`) });
   const u = usage.data;
   const alerts = alertsQ.data?.alerts ?? [];
-  const dunLabel = ws.dunning_stage >= 3 ? 'Cuenta cancelada por impago' : ws.dunning_stage === 2 ? 'Servicio de IA suspendido por impago' : ws.dunning_stage === 1 ? 'Factura vencida' : null;
+  const dunLabel = ws.dunning_stage >= 3 ? 'Cuenta cancelada por impago' : ws.dunning_stage === 2 ? 'Servicio suspendido por impago' : ws.dunning_stage === 1 ? 'Factura vencida' : null;
   return (
     <div className="flex flex-col gap-5">
       {dunLabel && (
@@ -1622,6 +1622,8 @@ function SubscriptionsSection({ workspaceId, currency, onChanged }: { workspaceI
                     ? `${fmtMoney(s.unit_cents, s.currency)}/${s.unit || 'ud'} · por uso`
                     : `${fmtMoney(s.unit_cents, s.currency)} × ${s.qty}/${s.interval === 'yearly' ? 'año' : 'mes'}`}
                   {s.frozen ? ' · precio fijo' : ' · precio de catálogo'}
+                  {/* Cuota con la primera aplazada: hasta esa fecha el ciclo no la cobra. */}
+                  {s.status === 'active' && s.started_at > Date.now() && ` · primera cuota el ${fmtDate(s.started_at)}`}
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-1">
