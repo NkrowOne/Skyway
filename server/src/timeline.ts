@@ -523,6 +523,7 @@ export const TITULOS_ADMIN: Record<string, string> = {
   gestion_key_created: 'Clave de gestión del panel de Nubimio creada',
   gestion_key_revoked: 'Clave de gestión del panel de Nubimio revocada',
   captacion_key_created: 'Clave de captación creada',
+  stripe_ingreso_banco: 'Ingreso de Stripe en el banco cuadrado',
   captacion_key_revoked: 'Clave de captación revocada',
   captacion_oportunidad_creada: 'Oportunidad de captación guardada',
   captacion_oportunidad_estado: 'Oportunidad de captación cambiada de estado',

@@ -1,4 +1,5 @@
 import { errorNifCliente } from '../nif';
+import { apuntarCobroStripe } from '../stripecuadre';
 import { createHash } from 'crypto';
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -973,6 +974,8 @@ export function conciliarCobroStripe(session: StripeSessionRef): StripePaymentOu
   switch (outcome.result) {
     case 'pagada':
       auditSystem('invoice_paid_stripe', `${outcome.invoice.number ?? outcome.invoice.id} · ${sessionId}`);
+      // Comisión, neto e ingreso al banco: se piden a Stripe en segundo plano.
+      apuntarCobroStripe(outcome.invoice.id, sessionId);
       break;
     case 'ya_pagada':
       break; // reenvío del mismo evento: idempotente

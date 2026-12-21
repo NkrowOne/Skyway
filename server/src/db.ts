@@ -1158,6 +1158,8 @@ export function initDb(): void {
   ensureAltaWebSchema();
   // Captación: oportunidades, bajas y claves `skc_` (bloque propio al final).
   ensureCaptacionSchema();
+  // Cuadre de los cobros de Stripe: comisión, neto e ingreso en el banco (bloque propio al final).
+  ensureStripeCuadreSchema();
 
   // Renovaciones anuales: recordatorios, corte de la web y el correo por impago y renovación del dominio (bloque propio al final).
   ensureRenovacionesSchema();
@@ -6198,3 +6200,112 @@ function ensureRenovacionesSchema(): void {
     );
   `);
 }
+
+
+// --- Cuadre de los cobros de Stripe (encargo de Finanzas n.º 3) ---
+
+/**
+ * `stripe_cobros`: una fila por cobro de Stripe imputado a una factura. Lo que
+ * Stripe se queda (`fee_cents`), lo que llega (`net_cents`) y en qué ingreso
+ * al banco (`payout_id`, `payout_arrival_at`). Se rellena en dos tiempos: al
+ * cobrar se apunta la sesión; la comisión y el neto se piden después a Stripe
+ * (la balance transaction), y el ingreso llega con el evento `payout.paid`.
+ * Importes en la unidad mínima de la moneda, como Stripe.
+ */
+function ensureStripeCuadreSchema(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS stripe_cobros (
+      id TEXT PRIMARY KEY,
+      invoice_id TEXT NOT NULL,
+      workspace_id TEXT,
+      session_id TEXT NOT NULL UNIQUE,
+      payment_intent_id TEXT,
+      charge_id TEXT UNIQUE,
+      balance_transaction_id TEXT,
+      currency TEXT,
+      amount_cents INTEGER,
+      fee_cents INTEGER,
+      net_cents INTEGER,
+      available_at INTEGER,
+      payout_id TEXT,
+      payout_arrival_at INTEGER,
+      payout_status TEXT,
+      intentos INTEGER NOT NULL DEFAULT 0,
+      ultimo_error TEXT,
+      paid_at INTEGER NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_stripe_cobros_paid ON stripe_cobros(paid_at);
+    CREATE INDEX IF NOT EXISTS idx_stripe_cobros_payout ON stripe_cobros(payout_id);
+  `);
+}
+
+export interface StripeCobroRow {
+  id: string;
+  invoice_id: string;
+  workspace_id: string | null;
+  session_id: string;
+  payment_intent_id: string | null;
+  charge_id: string | null;
+  balance_transaction_id: string | null;
+  currency: string | null;
+  amount_cents: number | null;
+  fee_cents: number | null;
+  net_cents: number | null;
+  available_at: number | null;
+  payout_id: string | null;
+  payout_arrival_at: number | null;
+  payout_status: string | null;
+  intentos: number;
+  ultimo_error: string | null;
+  paid_at: number;
+  created_at: number;
+  updated_at: number;
+}
+
+/** Apunta un cobro (idempotente por sesión). Devuelve la fila. */
+export function apuntarStripeCobro(c: { invoice_id: string; workspace_id: string | null; session_id: string; paid_at: number }): StripeCobroRow {
+  const ts = now();
+  stmt(
+    `INSERT OR IGNORE INTO stripe_cobros (id, invoice_id, workspace_id, session_id, paid_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  ).run(id('scb'), c.invoice_id, c.workspace_id, c.session_id, c.paid_at, ts, ts);
+  return stmt('SELECT * FROM stripe_cobros WHERE session_id = ?').get(c.session_id) as StripeCobroRow;
+}
+
+export function getStripeCobro(cobroId: string): StripeCobroRow | undefined {
+  return stmt('SELECT * FROM stripe_cobros WHERE id = ?').get(cobroId) as StripeCobroRow | undefined;
+}
+
+/** Cobros sin comisión todavía, los más antiguos primero, con menos de `maxIntentos`. */
+export function stripeCobrosSinCuadre(limite: number, maxIntentos: number): StripeCobroRow[] {
+  return stmt('SELECT * FROM stripe_cobros WHERE fee_cents IS NULL AND intentos < ? ORDER BY created_at LIMIT ?').all(maxIntentos, limite) as StripeCobroRow[];
+}
+
+export function actualizarStripeCobro(cobroId: string, campos: Partial<Omit<StripeCobroRow, 'id' | 'created_at'>>): void {
+  const claves = Object.keys(campos);
+  if (claves.length === 0) return;
+  const set = claves.map((k) => `${k} = @${k}`).join(', ');
+  stmt(`UPDATE stripe_cobros SET ${set}, updated_at = @__ts WHERE id = @__id`).run({ ...campos, __ts: now(), __id: cobroId });
+}
+
+/** Marca con su ingreso al banco los cobros de estos cargos; devuelve cuántos. */
+export function asignarPayoutStripeCobros(chargeIds: string[], payout: { id: string; arrival_at: number | null; status: string }): number {
+  let n = 0;
+  for (const charge of chargeIds) {
+    n += stmt('UPDATE stripe_cobros SET payout_id = ?, payout_arrival_at = ?, payout_status = ?, updated_at = ? WHERE charge_id = ?').run(
+      payout.id,
+      payout.arrival_at,
+      payout.status,
+      now(),
+      charge,
+    ).changes;
+  }
+  return n;
+}
+
+export function listStripeCobros(desde: number, hasta: number): StripeCobroRow[] {
+  return stmt('SELECT * FROM stripe_cobros WHERE paid_at >= ? AND paid_at < ? ORDER BY paid_at, id').all(desde, hasta) as StripeCobroRow[];
+}
+// --- fin del cuadre de Stripe ---

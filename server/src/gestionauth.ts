@@ -134,6 +134,8 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   'GET /api/accounting/summary',
   'GET /api/accounting/invoices',
   'GET /api/accounting/export.csv',
+  // Cuadre de los cobros de Stripe: comisión, neto e ingreso al banco (solo lectura).
+  'GET /api/accounting/stripe',
 
   // Presupuestos: todo su ciclo, de borrador a cobrado.
   'GET /api/quotes',
