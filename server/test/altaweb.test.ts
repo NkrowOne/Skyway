@@ -88,7 +88,7 @@ vi.mock('../src/deploy/deployer', async (importOriginal) => {
   };
 });
 
-const resp = vi.hoisted(() => ({ activas: false, cola: [] as { id: string; de: string; asunto: string; texto: string; recibidaAt: number }[], procesadas: [] as string[] }));
+const resp = vi.hoisted(() => ({ activas: false, cola: [] as { id: string; de: string; asunto: string; texto: string; recibidaAt: number; autenticado: boolean }[], procesadas: [] as string[] }));
 vi.mock('../src/respuestascorreo', async (importOriginal) => {
   const real = await importOriginal<typeof import('../src/respuestascorreo')>();
   return {
@@ -401,6 +401,15 @@ describe('página del dominio (portal)', () => {
     expect(a.registrador).toBeNull();
   });
 
+  it('dominio propio: nunca un subdominio, y sin la propiedad comprobada no publica', async () => {
+    const { email } = await contratarYCobrar({ conDominio: false, negocio: 'Sub Dominio' });
+    const token = tokenDe(email);
+    for (const d of ['tienda.nubimio.com', 'a.b.example.net', 'cliente.skyway.app']) {
+      expect((await call('POST', `/api/portal/altas/${token}/propio`, portal, { dominio: d })).json.code, d).toBe('dominio_invalido');
+    }
+    expect((await call('POST', `/api/portal/altas/${token}/propio`, portal, { dominio: 'mitienda.com.es' })).status).toBe(200);
+  });
+
   it('pide un dominio nuevo desde «pendiente»: presupuesto «Dominio nuevo» y, al cobrarlo, las opciones', async () => {
     const { quoteId, email } = await contratarYCobrar({ conDominio: false, negocio: 'Floristería Luz' });
     const token = tokenDe(email);
@@ -471,12 +480,16 @@ describe('recordatorios y respuestas por correo', () => {
     const opciones = JSON.parse(a.opciones);
     resp.activas = true;
     try {
-      resp.cola.push({ id: 'm-ajeno', de: 'otro@ajeno.test', asunto: `Re: ${asunto}`, texto: '1', recibidaAt: Date.now() });
+      resp.cola.push({ id: 'm-ajeno', de: 'otro@ajeno.test', asunto: `Re: ${asunto}`, texto: '1', recibidaAt: Date.now(), autenticado: true });
+      // Su dirección, pero sin DMARC: se pasa a una persona y no se compra nada.
+      resp.cola.push({ id: 'm-falso', de: email, asunto: `Re: ${asunto}`, texto: '1', recibidaAt: Date.now(), autenticado: false });
+      // Su dirección y autenticado, pero un nombre que no estaba en la lista: tampoco.
+      resp.cola.push({ id: 'm-libre', de: email, asunto: `Re: ${asunto}`, texto: 'caro-de-verdad.com', recibidaAt: Date.now(), autenticado: true });
       await altasTick(Date.now());
       expect(getAlta(a.id)!.dominio).toBeNull();
-      expect(resp.procesadas).toContain('m-ajeno');
+      expect(resp.procesadas).toEqual(expect.arrayContaining(['m-ajeno', 'm-falso', 'm-libre']));
 
-      resp.cola.push({ id: 'm-bueno', de: email.toUpperCase(), asunto: `RE: ${asunto}`, texto: '2\n\nEl mié., Nubimio escribió:\n> 1. otro', recibidaAt: Date.now() });
+      resp.cola.push({ id: 'm-bueno', de: email.toUpperCase(), asunto: `RE: ${asunto}`, texto: '2\n\nEl mié., Nubimio escribió:\n> 1. otro', recibidaAt: Date.now(), autenticado: true });
       await altasTick(Date.now());
       const despues = getAlta(a.id)!;
       expect(despues.dominio).toBe(opciones[1].dominio);
@@ -536,9 +549,54 @@ describe('administración y panel de Nubimio', () => {
   });
 });
 
+describe('registro de peticiones', () => {
+  it('no guarda los tokens de los enlaces del cliente', async () => {
+    const { ocultarTokensDeRuta } = await import('../src/app');
+    const t = 'A'.repeat(43);
+    expect(ocultarTokensDeRuta(`/api/portal/altas/${t}/elegir`)).toBe('/api/portal/altas/***/elegir');
+    expect(ocultarTokensDeRuta(`/api/portal/quotes/by-token/${t}`)).toBe('/api/portal/quotes/by-token/***');
+    expect(ocultarTokensDeRuta('/api/altas-web/alta_1')).toBe('/api/altas-web/alta_1');
+  });
+});
+
 describe('sinPropuesta', () => {
   it('quita todos los bloques marcados y nada más', () => {
     expect(sinPropuesta('a<!--nubimio:propuesta-->x\ny<!--/nubimio:propuesta-->b<!--nubimio:propuesta-->z<!--/nubimio:propuesta-->c')).toBe('abc');
     expect(sinPropuesta('<p>sin marcas</p>')).toBe('<p>sin marcas</p>');
+  });
+});
+
+describe('remitente y límites del registrador', () => {
+  async function put(url: string, headers: Record<string, string>, body: unknown) {
+    const r = await app.inject({ method: 'PUT', url, headers: { ...headers, 'content-type': 'application/json' }, payload: JSON.stringify(body) });
+    return { status: r.statusCode, json: r.json() as Json };
+  }
+
+  it('el remitente sale del perfil fiscal hasta que se guarda, y solo lo cambia la administración', async () => {
+    expect((await call('GET', '/api/remitente', {})).status).toBe(401);
+    const antes = await call('GET', '/api/remitente', admin);
+    expect(antes.status).toBe(200);
+    expect(Object.keys(antes.json.remitente).sort()).toEqual(['correo', 'direccion', 'nif', 'titular', 'whatsapp']);
+    const r = await put('/api/remitente', admin, { titular: 'Nubimio S.L.', nif: 'B00000000', direccion: 'Calle Uno 1, 28001 Madrid', correo: 'hola@nubimio.test', whatsapp: '+34600000000' });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(r.json.remitente.titular).toBe('Nubimio S.L.');
+    expect((await put('/api/remitente', admin, { titular: 'X', nif: '', direccion: '', correo: 'no-es-correo', whatsapp: '' })).status).toBe(400);
+    expect((await put('/api/remitente', admin, { titular: 'X\nY', nif: '', direccion: '', correo: '', whatsapp: '' })).status).toBe(400);
+
+    const clave = generateGestionKey();
+    const fila = insertGestionKey({ name: 'Panel 2', key_hash: hashGestion(clave), prefix: clave.slice(0, 12), created_by: adminUser.id });
+    const gestion = { authorization: `Bearer ${clave}`, 'x-gestion-user': adminUser.id, 'x-gestion-session': crearSesionGestion(fila, adminUser).session };
+    expect((await call('GET', '/api/remitente', gestion)).json.remitente.nif).toBe('B00000000');
+    expect((await put('/api/registrador/limites', gestion, { topeCents: 1800 })).json.ajustes.topeCents).toBe(1800);
+    // Topes estrechos: ni la clave de gestión ni un token suben el tope a lo grande.
+    expect((await put('/api/registrador/limites', gestion, { topeCents: 50_000 })).status).toBe(400);
+    expect((await put('/api/registrador/limites', gestion, { usdEurCents: 150 })).status).toBe(400);
+    // La clave de gestión ve el estado del registrador, nunca sus secretos, y no puede cambiarlos.
+    const ajustes = await call('GET', '/api/registrador/ajustes', gestion);
+    expect(ajustes.status).toBe(200);
+    expect(JSON.stringify(ajustes.json)).not.toMatch(/"token"|"clave"/);
+    const r2 = await app.inject({ method: 'PATCH', url: '/api/registrador/ajustes', headers: { ...gestion, 'content-type': 'application/json' }, payload: JSON.stringify({ cloudflare: { accountId: 'x', token: 'y' } }) });
+    expect(r2.statusCode).toBe(403);
+    await put('/api/registrador/limites', admin, { topeCents: 1500 });
   });
 });

@@ -135,6 +135,8 @@ export interface Respuesta {
   asunto: string;
   texto: string;
   recibidaAt: number;
+  /** El servidor que lo recibió validó al remitente (DMARC, o DKIM y SPF). */
+  autenticado: boolean;
 }
 
 /** Quita las etiquetas de un HTML y deja el texto con sus saltos de línea. */
@@ -185,7 +187,7 @@ export async function leerRespuestas(): Promise<Respuesta[]> {
       'Email/get',
       {
         '#ids': { resultOf: 'q', name: 'Email/query', path: '/ids' },
-        properties: ['id', 'from', 'subject', 'receivedAt', 'textBody', 'htmlBody', 'bodyValues'],
+        properties: ['id', 'from', 'subject', 'receivedAt', 'textBody', 'htmlBody', 'bodyValues', 'header:Authentication-Results:asText:all'],
         fetchTextBodyValues: true,
         fetchHTMLBodyValues: true,
         maxBodyValueBytes: 100_000,
@@ -203,7 +205,11 @@ export async function leerRespuestas(): Promise<Respuesta[]> {
     const texto = quitarCita(plano.trim() ? plano : textoDeHtml(html));
     const de = Array.isArray(e.from) && typeof e.from[0]?.email === 'string' ? e.from[0].email.trim().toLowerCase() : '';
     const t = Date.parse(e.receivedAt);
-    return { id: String(e.id), de, asunto: typeof e.subject === 'string' ? e.subject : '', texto, recibidaAt: Number.isFinite(t) ? t : Date.now() };
+    // La cabecera `From` se puede falsificar: solo cuenta si el servidor que lo
+    // recibió comprobó DMARC (o DKIM y SPF) del remitente.
+    const resultados = Array.isArray(e['header:Authentication-Results:asText:all']) ? e['header:Authentication-Results:asText:all'].join('\n') : '';
+    const autenticado = /\bdmarc=pass\b/i.test(resultados) || (/\bdkim=pass\b/i.test(resultados) && /\bspf=pass\b/i.test(resultados));
+    return { id: String(e.id), de, asunto: typeof e.subject === 'string' ? e.subject : '', texto, recibidaAt: Number.isFinite(t) ? t : Date.now(), autenticado };
   });
 }
 

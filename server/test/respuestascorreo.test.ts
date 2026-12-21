@@ -76,6 +76,7 @@ describe('JMAP', () => {
       textBody: [{ partId: '1' }],
       htmlBody: [{ partId: '2' }],
       bodyValues: { '1': { value: 'La 2\n\nEl lun, Nubimio escribió:\n> 1. a.es' }, '2': { value: '<p>ignorado</p>' } },
+      'header:Authentication-Results:asText:all': ['mail.nubimio.com; spf=pass smtp.mailfrom=example.com; dkim=pass header.d=example.com; dmarc=pass header.from=example.com'],
     },
     {
       id: 'm2',
@@ -85,6 +86,7 @@ describe('JMAP', () => {
       textBody: [],
       htmlBody: [{ partId: '9' }],
       bodyValues: { '9': { value: '<div>panaderia.es</div>' } },
+      'header:Authentication-Results:asText:all': ['mail.nubimio.com; spf=softfail; dkim=none; dmarc=fail header.from=example.com'],
     },
   ];
 
@@ -146,8 +148,8 @@ describe('JMAP', () => {
   it('lee los no leídos del buzón de entrada, sin la cita, y los marca', async () => {
     const r = await leerRespuestas();
     expect(r).toEqual([
-      { id: 'm1', de: 'ana@example.com', asunto: 'Re: Elija el nombre de su web [ALTA-abc]', texto: 'La 2', recibidaAt: Date.parse('2026-12-21T10:00:00Z') },
-      { id: 'm2', de: 'luis@example.com', asunto: 'Re: Elija', texto: 'panaderia.es', recibidaAt: Date.parse('2026-12-21T11:00:00Z') },
+      { id: 'm1', de: 'ana@example.com', asunto: 'Re: Elija el nombre de su web [ALTA-abc]', texto: 'La 2', recibidaAt: Date.parse('2026-12-21T10:00:00Z'), autenticado: true },
+      { id: 'm2', de: 'luis@example.com', asunto: 'Re: Elija', texto: 'panaderia.es', recibidaAt: Date.parse('2026-12-21T11:00:00Z'), autenticado: false },
     ]);
     const query = llamadas.at(-1).methodCalls[0];
     expect(query[1].filter).toEqual({ inMailbox: 'inbox1', notKeyword: '$seen' });

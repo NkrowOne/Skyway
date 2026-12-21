@@ -482,9 +482,11 @@ async function pasoEsperandoDns(a: AltaRow): Promise<void> {
     await correoRegistros(a, dns, false);
     a = actualizar(a.id, { recordatorio_at: Date.now() });
   }
-  if (dns.web) {
+  // Que apunte aquí no prueba que sea suyo: hace falta además la comprobación de
+  // propiedad de Mailway (su MX o su TXT), que solo puede poner quien controla el dominio.
+  if (dns.web && dns.correo) {
     actualizar(a.id, { estado: 'publicando', siguiente_at: Date.now() });
-    evento(a.id, 'dns', `El DNS de ${a.dominio} ya apunta al servidor.`);
+    evento(a.id, 'dns', `El DNS de ${a.dominio} ya apunta al servidor y la propiedad está comprobada.`);
     return;
   }
   actualizar(a.id, { siguiente_at: Date.now() + ESPERA_DNS_MS });
@@ -615,7 +617,8 @@ async function asegurarWeb(a: AltaRow): Promise<AltaRow> {
     a = actualizar(a.id, { proyecto_id: proyectoId });
   }
 
-  const claim = { projectId: proyectoId, serviceId: null, isAdmin: true };
+  // La misma regla que para un cliente: nunca un nombre de Mailway ni uno reservado por el operador.
+  const claim = { projectId: proyectoId, serviceId: null, isAdmin: false };
   const conflicto = domainClaimError([dominio], claim);
   if (conflicto) throw new FalloPaso(conflicto, false);
   const { domains, sinPareja } = dominiosConPareja([dominio], { claim });
@@ -700,8 +703,17 @@ function dominioPropioValido(texto: string): string | null {
     .replace(/^https?:\/\//, '')
     .replace(/\/.*$/, '')
     .replace(/^www\./, '');
-  return DOMINIO_PROPIO_RE.test(d) ? d : null;
+  if (!DOMINIO_PROPIO_RE.test(d)) return null;
+  // Solo el dominio registrable (sunegocio.es, sunegocio.com.es), nunca un
+  // subdominio: un subdominio de otra zona podría ser de otro cliente.
+  const partes = d.split('.');
+  if (partes.length === 2) return d;
+  if (partes.length === 3 && SEGUNDO_NIVEL.has(`${partes[1]}.${partes[2]}`)) return d;
+  return null;
 }
+
+/** Segundos niveles públicos habituales en los que el dominio registrable tiene tres partes. */
+const SEGUNDO_NIVEL = new Set(['com.es', 'org.es', 'nom.es', 'gob.es', 'edu.es', 'co.uk', 'org.uk', 'com.ar', 'com.mx', 'com.co', 'com.pe', 'com.br']);
 
 /** Precio y sobrecoste de un nombre que escribe el cliente. */
 export async function comprobarNombre(a: AltaRow, nombre: string): Promise<{ dominio: string; libre: boolean; precioCents: number | null; sobrecosteCents: number; motivo?: string }> {
@@ -761,12 +773,30 @@ export async function elegirDominio(a: AltaRow, texto: string, via: 'web' | 'cor
   opciones.push({ dominio, precioCents: comprobado.precioCents, sobrecosteCents: comprobado.sobrecosteCents, extension: ext });
   evento(a.id, 'elegido', `El cliente ha elegido ${dominio} (${via === 'correo' ? 'respondiendo al correo' : 'en la web'}).`);
   if (comprobado.sobrecosteCents > 0) {
+    const reservada = negocioRun(
+      "UPDATE altas_web SET dominio = ?, opciones = ?, estado = 'esperando_pago_extra', siguiente_at = NULL, updated_at = ? WHERE id = ? AND estado = 'esperando_dominio' AND modo = 'nuevo' AND dominio IS NULL",
+      dominio,
+      JSON.stringify(opciones),
+      Date.now(),
+      a.id,
+    );
+    if (reservada !== 1) throw new AltaError(409, 'ya_elegido', 'Ya ha elegido un dominio.');
     const extra = await presupuestoExtra(a, { label: `Sobrecoste del dominio ${dominio}`, unitCents: comprobado.sobrecosteCents });
-    const alta = actualizar(a.id, { dominio, opciones: JSON.stringify(opciones), estado: 'esperando_pago_extra', extra_quote_id: extra.id, siguiente_at: null });
+    const alta = actualizar(a.id, { extra_quote_id: extra.id });
     evento(a.id, 'pago_extra', `Enviado el presupuesto del sobrecoste de ${dominio}.`);
     return { alta, presupuestoUrl: extra.url };
   }
-  actualizar(a.id, { dominio, opciones: JSON.stringify(opciones), estado: 'registrando', siguiente_at: Date.now() });
+  // Reserva atómica: dos elecciones cruzadas (dos pestañas, la web y el correo)
+  // no pueden pasar las dos a comprar.
+  const reservada = negocioRun(
+    "UPDATE altas_web SET dominio = ?, opciones = ?, estado = 'registrando', siguiente_at = ?, updated_at = ? WHERE id = ? AND estado = 'esperando_dominio' AND modo = 'nuevo' AND dominio IS NULL",
+    dominio,
+    JSON.stringify(opciones),
+    Date.now(),
+    Date.now(),
+    a.id,
+  );
+  if (reservada !== 1) throw new AltaError(409, 'ya_elegido', 'Ya ha elegido un dominio.');
   await avanzarAlta(a.id);
   return { alta: getAlta(a.id)!, presupuestoUrl: null };
 }
@@ -791,7 +821,8 @@ export async function pedirDominioNuevo(a: AltaRow): Promise<{ alta: AltaRow; pr
   const producto = productoDominio();
   if (!producto) throw new AltaError(503, 'registrador_no_configurado', 'Ahora mismo no se puede ofrecer un dominio nuevo. Le escribiremos en breve.');
   const extra = await presupuestoExtra(a, { label: producto.name, unitCents: producto.price_cents });
-  const alta = actualizar(a.id, { modo: 'nuevo', dominio: null, estado: 'esperando_pago_extra', extra_quote_id: extra.id, siguiente_at: null, recordatorio_at: null, recordatorios: 0 });
+  // El dominio propio anterior deja de contar: el correo irá en el nuevo.
+  const alta = actualizar(a.id, { modo: 'nuevo', dominio: null, mail_domain_id: null, estado_dns: null, estado: 'esperando_pago_extra', extra_quote_id: extra.id, siguiente_at: null, recordatorio_at: null, recordatorios: 0 });
   evento(a.id, 'pago_extra', 'El cliente pide un dominio nuevo: enviado su presupuesto.');
   return { alta, presupuestoUrl: extra.url };
 }
@@ -1116,8 +1147,16 @@ async function procesarRespuestas(): Promise<void> {
         await marcarProcesada(r.id);
         continue;
       }
+      if (!r.autenticado) {
+        evento(a.id, 'respuesta', 'Respuesta sin remitente comprobado (DMARC): no se compra nada por correo.');
+        await avisarRespuesta(a, r.texto);
+        await marcarProcesada(r.id);
+        continue;
+      }
       const opciones = opcionesDe(a).map((o) => o.dominio);
-      const eleccion = a.estado === 'esperando_dominio' && a.modo === 'nuevo' ? interpretarEleccion(r.texto, opciones) : null;
+      const leida = a.estado === 'esperando_dominio' && a.modo === 'nuevo' ? interpretarEleccion(r.texto, opciones) : null;
+      // Por correo solo vale una de las opciones propuestas: un nombre escrito a mano se elige en la web.
+      const eleccion = leida && opciones.includes(leida.dominio) ? leida : null;
       if (eleccion) {
         try {
           await elegirDominio(a, eleccion.dominio, 'correo');

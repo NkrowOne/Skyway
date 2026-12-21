@@ -250,7 +250,7 @@ describe('comprobarDominios', () => {
 });
 
 describe('registrarDominio', () => {
-  const pedir = (dominio: string, maxCents = 1500) => registrarDominio({ dominio, titular, maxCents, altaId: 'alta1', workspaceId: 'ws1' });
+  const pedir = (dominio: string, maxCents = 1500) => registrarDominio({ dominio, titular, maxCents, altaId: `alta-${dominio}`, workspaceId: 'ws1' });
 
   it('.com: compra en Cloudflare a nombre del cliente y es idempotente', async () => {
     cf.precios.set('panaderiaruiz.com', { registrable: true, cost: '8.57' });
@@ -397,17 +397,29 @@ describe('código de traslado y panel', () => {
   it('.es sin código, .com de Cloudflare a mano, .com de Dondominio por la API', async () => {
     expect(await obtenerCodigoTraslado('nada.com')).toEqual({ codigo: null, motivo: 'no_registrado' });
     dd.check.set('tienda.es', { available: true, price: 6.95 });
-    await registrarDominio({ dominio: 'tienda.es', titular, maxCents: 1500, altaId: 'a', workspaceId: 'w' });
+    await registrarDominio({ dominio: 'tienda.es', titular, maxCents: 1500, altaId: 'a1', workspaceId: 'w' });
     expect(await obtenerCodigoTraslado('tienda.es')).toEqual({ codigo: null, motivo: 'es_sin_codigo' });
     cf.precios.set('tienda.com', { registrable: true, cost: '8.57' });
-    await registrarDominio({ dominio: 'tienda.com', titular, maxCents: 1500, altaId: 'a', workspaceId: 'w' });
+    await registrarDominio({ dominio: 'tienda.com', titular, maxCents: 1500, altaId: 'a2', workspaceId: 'w' });
     expect(await obtenerCodigoTraslado('tienda.com')).toEqual({ codigo: null, motivo: 'manual_cloudflare' });
     expect(panelRegistradorUrl('tienda.com')).toBe(`https://dash.cloudflare.com/${CUENTA}/tienda.com`);
     cf.precios.set('otra.com', { registrable: false, reason: 'extension_not_supported_via_api' });
     dd.check.set('otra.com', { available: true, price: 11 });
-    await registrarDominio({ dominio: 'otra.com', titular, maxCents: 1500, altaId: 'a', workspaceId: 'w' });
+    await registrarDominio({ dominio: 'otra.com', titular, maxCents: 1500, altaId: 'a3', workspaceId: 'w' });
     dd.authcodes.set('otra.com', 'Xy7#codigo');
     expect(await obtenerCodigoTraslado('otra.com')).toEqual({ codigo: 'Xy7#codigo', motivo: 'ok' });
+  });
+});
+
+describe('una compra por alta', () => {
+  it('no compra un segundo dominio para la misma alta ni entrega uno comprado para otra', async () => {
+    dd.check.set('primero.es', { available: true, price: 6.95 });
+    dd.check.set('segundo.es', { available: true, price: 6.95 });
+    await registrarDominio({ dominio: 'primero.es', titular, maxCents: 1500, altaId: 'unica', workspaceId: 'w' });
+    await expect(registrarDominio({ dominio: 'segundo.es', titular, maxCents: 1500, altaId: 'unica', workspaceId: 'w' })).rejects.toMatchObject({ code: 'no_disponible', reintentable: false });
+    await expect(registrarDominio({ dominio: 'primero.es', titular, maxCents: 1500, altaId: 'ajena', workspaceId: 'w2' })).rejects.toMatchObject({ code: 'no_disponible' });
+    // La misma alta y el mismo dominio: idempotente.
+    expect((await registrarDominio({ dominio: 'primero.es', titular, maxCents: 1500, altaId: 'unica', workspaceId: 'w' })).registrador).toBe('dondominio');
   });
 });
 

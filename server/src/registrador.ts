@@ -456,6 +456,7 @@ interface FilaRegistro {
   precio_cents: number | null;
   referencia: string | null;
   zona_id: string | null;
+  alta_id: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -566,7 +567,19 @@ export async function registrarDominio(i: {
   if (!registradorConfigurado(ext)) throw new RegistradorError(`No hay ningún registrador configurado para .${ext}.`, 'no_configurado', false);
   if (!(i.maxCents > 0)) throw new RegistradorError('No hay un importe máximo para la compra.', 'precio', false);
 
+  // Una sola compra por alta: si el alta ya tiene otro dominio comprado o en
+  // curso, no se paga otro (dos elecciones cruzadas no compran dos nombres).
+  const otra = negocioGet<{ dominio: string }>(
+    "SELECT dominio FROM registros_dominio WHERE alta_id = ? AND dominio <> ? AND estado IN ('en_curso', 'hecho')",
+    i.altaId,
+    dominio,
+  );
+  if (otra) throw new RegistradorError(`Esta alta ya tiene comprado el dominio ${otra.dominio}.`, 'no_disponible', false);
   const previa = fila(dominio);
+  // Lo comprado para otra alta no se entrega a esta.
+  if (previa && previa.estado !== 'fallido' && previa.alta_id && previa.alta_id !== i.altaId) {
+    throw new RegistradorError(`${dominio} ya se ha comprado para otro cliente.`, 'no_disponible', false);
+  }
   if (previa?.estado === 'hecho') return hecha(previa);
   if (previa?.estado === 'en_curso') return reconciliar(previa);
 

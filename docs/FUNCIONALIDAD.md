@@ -3508,6 +3508,74 @@ cubre y lo que queda fuera, está en [PANEL-PENDIENTES.md](PANEL-PENDIENTES.md).
   asuntos más urgentes. El día se marca antes de enviar: nunca sale dos veces.
   Se apaga y se cambia de hora en Alertas.
 
+### 6.11 Alta automática de la web (`altaweb.ts`, `registrador.ts`, `routes/altaweb.ts`)
+
+Tras cobrar un presupuesto con una línea de tipo `web` (el Pack Arranque), el
+cliente queda con su web publicada, su dominio y un buzón sin que nadie
+intervenga. Cada paso es una tarea (`altas_web`, una por presupuesto) que
+avanza sola desde la tarea programada (`altasTick`) y guarda su estado antes de
+seguir: repetir no duplica nada.
+
+- **Estados**: `esperando_dominio` → (`esperando_pago_extra`) → `registrando` →
+  `esperando_dns` → `publicando` → `hecho`. Lo que falla 10 veces, o lo que no
+  puede seguir (sin maqueta), pasa a `atencion` y avisa a la administración
+  (`alta_web`). `cancelada` la pone solo la administración.
+- **Modo**: `nuevo` (con la línea «Dominio nuevo», tipo `domain`), `propio` (el
+  cliente ya tiene dominio) o `pendiente` (aún no lo ha dicho). El cliente
+  elige en `/dominio/<token>` de la web o respondiendo al correo.
+- **Dominio nuevo**: se proponen nombres `.com` y `.es` libres (`nombresdominio.ts`)
+  con un botón por nombre. Solo se compra tras el cobro y solo el que elige el
+  cliente, con un tope (Ajustes → Dominios, 15 € por defecto). Uno más caro se
+  ofrece solo si es más corto o encaja mejor, y se compra tras cobrar la
+  diferencia en otro presupuesto. La elección se reserva con una sola
+  actualización atómica (`… WHERE estado = 'esperando_dominio' AND dominio IS NULL`)
+  y `registrarDominio` rechaza un segundo dominio para la misma alta: dos
+  elecciones cruzadas no compran dos nombres.
+- **Registradores**: `.com` y similares por Cloudflare Registrar (API beta) y
+  `.es` por Dondominio, con el cliente como titular y en la cuenta de Nubimio. El
+  DNS va siempre en Cloudflare. Código de traslado: Dondominio por la API;
+  Cloudflare, a mano en su panel (la API no lo da); `.es` no usa código.
+- **Dominio propio**: solo el dominio registrable (nunca un subdominio). Se le
+  mandan los registros A, CNAME `www` y los del correo, y no se publica hasta
+  que el DNS apunta aquí **y** Mailway ha comprobado la propiedad del dominio.
+  El dominio se reclama con la regla de un cliente (`isAdmin: false`).
+- **Publicar**: proyecto «Web de X» en la cuenta del cliente, servicio de web
+  estática con los ficheros de la maqueta (`maqueta-<propuestaSlug>`) sin las
+  partes de la propuesta (`<!--nubimio:propuesta-->`, páginas con
+  `nubimio-solo-propuesta` y el `robots.txt` de la maqueta), despliegue y buzón
+  `info@` del plan básico de Mailway con su enlace de configuración.
+- **Respuestas por correo** (`respuestascorreo.ts`, JMAP): solo cuentan las del
+  correo del cliente, con DMARC (o DKIM y SPF) aprobado en
+  `Authentication-Results`, y solo si eligen una de las opciones propuestas.
+  Lo demás pasa a una persona.
+- **Recordatorios**: a los 3 y 7 días; a los 14, `atencion`.
+- **Ajustes** (Ajustes → Dominios): token y cuenta de Cloudflare, usuario y clave
+  de Dondominio, buzón de respuestas, tope y cambio USD/EUR. Los secretos se
+  guardan cifrados y no se devuelven. El tope (1–50 €) y el cambio (0,80–1,20)
+  los puede cambiar también la clave de gestión (`PUT /api/registrador/limites`);
+  los secretos, solo la sesión del navegador.
+- **Remitente** (`GET`/`PUT /api/remitente`): quién firma las propuestas y los
+  correos (titular, NIF, dirección, correo y WhatsApp). Sin guardar, sale del
+  perfil fiscal.
+- Los tokens de los enlaces del cliente (`/altas/<token>`, `/by-token/<token>`)
+  no se escriben en el registro de peticiones (`ocultarTokensDeRuta`).
+
+Rutas: `GET /api/altas-web`, `GET /api/altas-web/:id`, `POST
+/api/altas-web/:id/reintentar|cancelar|codigo-traslado` (administración y clave
+de gestión), `GET|PATCH /api/registrador/ajustes`, `POST
+/api/registrador/comprobar` y las del portal (`docs/AREA-CLIENTES.md`).
+
+### 6.12 Transferencia por Stripe (`stripe.ts`)
+
+Con Ajustes → Cobro → «Transferencia bancaria por Stripe», el Checkout de Stripe
+ofrece también la transferencia (`customer_balance` con `eu_bank_transfer`):
+Stripe da al cliente un IBAN propio y concilia el pago solo. Exige un cliente de
+Stripe por cuenta (`workspaces.stripe_customer_id`, `ensureStripeCustomer`) y un
+país de la lista (`TRANSFER_COUNTRIES`: BE, DE, FR, IE o NL). El cobro se
+registra con `checkout.session.async_payment_succeeded`; con
+`async_payment_failed` no se registra nada. Hay que activar también
+«Transferencia bancaria» en el panel de Stripe.
+
 ## 7. Referencia de la API REST
 
 Convenciones: base `/api`. Autenticación por **cookie** de sesión o **`Authorization: Bearer sky_…`**.

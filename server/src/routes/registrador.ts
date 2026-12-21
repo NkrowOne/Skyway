@@ -1,6 +1,9 @@
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { audit } from '../audit';
+import { getBillingProfile } from '../company';
+import { getSetting, setSetting } from '../db';
+import { safeParse } from '../util';
 import { requireAdmin, requireAuth, requireSession } from '../auth';
 import { rateLimit } from '../ratelimit';
 import { comprobarDominios, guardarAjustesRegistrador, vistaAjustesRegistrador } from '../registrador';
@@ -59,6 +62,51 @@ const comprobarSchema = z
   .object({ dominios: z.array(z.string().trim().toLowerCase().min(3).max(253)).min(1).max(20) })
   .strict();
 
+const limitesSchema = z
+  .object({
+    // Topes estrechos: esta ruta la abre también la clave de gestión.
+    topeCents: z.number().int().min(100).max(5_000).optional(),
+    usdEurCents: z.number().int().min(80).max(120).optional(),
+  })
+  .strict();
+
+const linea = (max: number) => z.string().trim().max(max).regex(/^[^\u0000-\u001f\u007f]*$/, 'No puede contener saltos de línea.');
+const remitenteSchema = z
+  .object({
+    titular: linea(160),
+    nif: linea(20),
+    direccion: linea(300),
+    correo: z.union([z.literal(''), z.string().trim().email('El correo no es válido.').max(200)]),
+    whatsapp: linea(30),
+  })
+  .strict();
+
+export interface Remitente {
+  titular: string;
+  nif: string;
+  direccion: string;
+  correo: string;
+  whatsapp: string;
+}
+
+/** Lo guardado o, si falta un dato, el del perfil fiscal: así no hay que escribirlo dos veces. */
+export function getRemitente(): Remitente {
+  const g = safeParse<Partial<Remitente>>(getSetting('remitente'), {});
+  const p = getBillingProfile();
+  return {
+    titular: g.titular || p.companyName || '',
+    nif: g.nif || p.taxId || '',
+    direccion: g.direccion || p.address || '',
+    correo: g.correo || p.email || '',
+    whatsapp: g.whatsapp || '',
+  };
+}
+
+function guardarRemitente(r: Remitente): Remitente {
+  setSetting('remitente', JSON.stringify(r));
+  return getRemitente();
+}
+
 function vista() {
   return { ...vistaAjustesRegistrador(), respuestas: vistaAjustesRespuestas() };
 }
@@ -84,6 +132,25 @@ export async function registerRegistradorRoutes(app: FastifyInstance): Promise<v
       ].filter(Boolean);
       audit(req, 'registrador_ajustes', { type: 'settings', id: 'registrador', detail: cambios.join(', ') || 'sin cambios' });
       return { ok: true, ajustes: vista() };
+    });
+
+    // Límites de compra (sin secretos): también desde el panel de Nubimio con la clave de gestión.
+    secured.put('/api/registrador/limites', { preHandler: requireAdmin }, async (req) => {
+      const body = limitesSchema.parse(req.body ?? {});
+      guardarAjustesRegistrador(body);
+      audit(req, 'registrador_ajustes', { type: 'settings', id: 'registrador', detail: `tope ${body.topeCents ?? '-'} céntimos, cambio ${body.usdEurCents ?? '-'}` });
+      return { ok: true, ajustes: vista() };
+    });
+
+    // Quién firma las propuestas (titular, NIF, dirección, correo y WhatsApp): datos públicos del
+    // aviso legal. Los lee cualquier usuario con sesión o token (las herramientas de maquetas usan un
+    // token sin administración); solo la administración los cambia.
+    secured.get('/api/remitente', async () => ({ remitente: getRemitente() }));
+    secured.put('/api/remitente', { preHandler: requireAdmin }, async (req) => {
+      const body = remitenteSchema.parse(req.body ?? {});
+      const r = guardarRemitente(body);
+      audit(req, 'remitente_ajustes', { type: 'settings', id: 'remitente', detail: 'datos del remitente' });
+      return { ok: true, remitente: r };
     });
 
     secured.post(
