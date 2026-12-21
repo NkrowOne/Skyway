@@ -216,6 +216,15 @@ export function cuentaConContrato(workspaceId: string): boolean {
   return true;
 }
 
+/**
+ * El contrato de la cuenta ha terminado (se elimina la cuenta): sus
+ * aceptaciones quedan como prueba y se borran a los 5 años (`plazos.ts`).
+ * Si ya estaba anotado, se queda la primera fecha.
+ */
+export function registrarFinContrato(workspaceId: string, at = Date.now()): void {
+  negocioRun('INSERT INTO contratos_fin (workspace_id, fin_at) VALUES (?, ?) ON CONFLICT (workspace_id) DO NOTHING', workspaceId, at);
+}
+
 export interface EstadoLegalCuenta {
   documento: DocumentoLegalId;
   titulo: string;

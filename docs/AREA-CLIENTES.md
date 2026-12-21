@@ -520,6 +520,11 @@ acepta en el Área de clientes. Una versión nueva no para lo que ya funciona:
 queda `pendiente` y el panel avisa por correo, una vez por versión y con 30 días
 de preaviso (cláusula 8 del contrato).
 
+Conservación (RGPD 3, `plazos.ts`): las aceptaciones se guardan mientras dure el
+contrato. Al eliminar la cuenta se anota el fin en `contratos_fin` y se borran 5
+años después. Si no hay fin anotado y la cuenta ya no existe, los 5 años cuentan
+desde su última aceptación.
+
 ## 3. Administración (sesión o token `sky_` de administrador)
 
 | Método y ruta | Qué hace |
