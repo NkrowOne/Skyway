@@ -112,6 +112,10 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   'GET /api/workspaces/:id/alerts',
   'GET /api/workspaces/:id/timeline',
   'GET /api/workspaces/:id/services',
+  // Contrato de encargo y condiciones de dominios aceptados (solo lectura:
+  // cambiar las versiones o avisar a los clientes exige la sesión de Skyway).
+  'GET /api/workspaces/:id/legal',
+  'GET /api/legal/documentos',
   'GET /api/modules',
 
   // Facturas: emitir, corregir, cobrar y enviar. Sin el enlace de pago de

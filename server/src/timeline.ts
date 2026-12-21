@@ -200,6 +200,11 @@ const conCorreo = (title: string, extra: (f: FilaAuditoria, c: Contexto) => stri
 export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
   workspace_created: { cat: 'account', admin: 'Cuenta creada', cliente: fijo('Tu cuenta se ha creado') },
   client_onboarded: { cat: 'account', admin: 'Cliente dado de alta' },
+  portal_legal_accepted: {
+    cat: 'account',
+    admin: 'Contrato de encargo y condiciones de dominios aceptados',
+    cliente: fijo('Contrato de encargo y condiciones de dominios aceptados'),
+  },
   client_onboarded_mail: { cat: 'mail', admin: 'Correo activado en el alta' },
   workspace_updated: { cat: 'account', admin: 'Cuenta modificada' },
   workspace_suspended: {
@@ -528,6 +533,8 @@ export const TITULOS_ADMIN: Record<string, string> = {
   captacion_oportunidad_creada: 'Oportunidad de captación guardada',
   captacion_oportunidad_estado: 'Oportunidad de captación cambiada de estado',
   captacion_baja: 'Baja de captación registrada',
+  legal_documento_guardado: 'Versión de un documento legal guardada',
+  legal_cambio_avisado: 'Cambio de un documento legal avisado a los clientes',
   github_app_created: 'Aplicación de GitHub creada',
   github_app_disconnected: 'Aplicación de GitHub desconectada',
   github_app_webhook_updated: 'Webhook de la aplicación de GitHub modificado',
@@ -897,7 +904,7 @@ function mapSolicitud(f: Fila): Mapeado {
  * Tipos de correo que se le cuentan al cliente (los de `kind` de `mail_log`).
  * Los avisos a la administración (`admin_notice`, `admin_*`) nunca.
  */
-const RE_CORREO_CLIENTE = /^(quote|invoice|welcome|access|portal_access|request|password|invite|team|ai_key|mail|services_active)(_[a-z_]*)?$/;
+const RE_CORREO_CLIENTE = /^(quote|invoice|welcome|access|portal_access|request|password|invite|team|ai_key|mail|services_active|legal)(_[a-z_]*)?$/;
 
 /**
  * Qué es cada tipo de correo de `mail_log` (el `kind` que pasa cada envío a
@@ -907,6 +914,7 @@ const RE_CORREO_CLIENTE = /^(quote|invoice|welcome|access|portal_access|request|
 export const TIPO_CORREO: Record<string, string> = {
   quote: 'presupuesto',
   quote_accepted: 'presupuesto aceptado',
+  legal_change: 'aviso de cambio en el contrato de encargo o las condiciones',
   quote_reminder: 'recordatorio de presupuesto',
   quote_payment_reminder: 'recordatorio de pago',
   invoice: 'factura',

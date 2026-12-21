@@ -35,6 +35,7 @@ import { createRequest } from '../src/requests';
 import type { PlanRow, UserRow, WorkspaceRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
 import { MW_BASE, MW_TOKEN, fakeFetch, mw } from './mailwayfake';
+import { ACEPTA_LEGAL, configurarLegal } from './legal-helper';
 
 // El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
 type Json = any;
@@ -88,11 +89,12 @@ async function presupuesto(body: Record<string, unknown>): Promise<Json> {
   return r.json.quote;
 }
 
-const aceptar = (version: number) => ({ version, name: 'Ana García', taxId: 'B12345674', address: 'Calle Mayor 1, Madrid', country: 'ES', acceptTerms: true as const });
+const aceptar = (version: number) => ({ version, name: 'Ana García', taxId: 'B12345674', address: 'Calle Mayor 1, Madrid', country: 'ES', acceptTerms: true as const, ...ACEPTA_LEGAL });
 const jobsDe = (quoteId: string) => listProvisionJobs({ quoteId });
 
 beforeAll(async () => {
   initDb();
+  configurarLegal();
   vi.stubGlobal('fetch', vi.fn(fakeFetch));
   const adminUser = createUser('admin@test.local', hashPassword('secreto123'), 'admin');
   admin = bearerFor(adminUser);

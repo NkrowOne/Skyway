@@ -16,6 +16,7 @@ import { issueInvoice, markInvoicePaidByStripeSession } from '../src/routes/bill
 import { urlsDeVuelta } from '../src/routes/portal';
 import type { UserRow, WorkspaceRow } from '../src/types';
 import { hashPassword, hmacSha256, randomToken } from '../src/util';
+import { ACEPTA_LEGAL, configurarLegal } from './legal-helper';
 
 // El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
 type Json = any;
@@ -137,7 +138,7 @@ async function presupuestoAceptado(email: string): Promise<QuoteRow> {
   const enviado = (await sendQuote(q, { sendEmail: false }, 'admin@test.local')).quote;
   acceptQuote(
     enviado,
-    { version: enviado.version, name: 'Ana García', taxId: 'B12345674', address: 'Calle Mayor 1, 28001 Madrid', country: 'ES', acceptTerms: true },
+    { version: enviado.version, name: 'Ana García', taxId: 'B12345674', address: 'Calle Mayor 1, 28001 Madrid', country: 'ES', acceptTerms: true, ...ACEPTA_LEGAL },
     { via: 'client_link', ip: '', ua: '', userId: null },
   );
   return getQuote(q.id)!;
@@ -145,6 +146,7 @@ async function presupuestoAceptado(email: string): Promise<QuoteRow> {
 
 beforeAll(async () => {
   initDb();
+  configurarLegal();
   const adminUser = createUser('admin@test.local', hashPassword('secreto123'), 'admin');
   const secreto = `${API_TOKEN_PREFIX}${randomToken(24)}`;
   insertApiToken({ user_id: adminUser.id, name: 'pruebas', token_hash: hashApiToken(secreto), prefix: secreto.slice(0, 12), expires_at: null });

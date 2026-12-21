@@ -15,6 +15,7 @@
  *   al cliente (la IA, a precio de venta), y de las claves solo se sabe si
  *   existen.
  */
+import { legalConfigurado } from './legal';
 import {
   anyProviderConfigured,
   currentCycleStartMs,
@@ -1143,6 +1144,21 @@ function recogerPuestaEnMarcha(): Borrador[] {
   const claves = negocioGet<{ n: number }>('SELECT COUNT(*) AS n FROM portal_keys WHERE revoked_at IS NULL')?.n ?? 0;
   if (claves === 0) {
     paso('portal_clave', 'configuracion', 'Crear la clave del Área de clientes', 'La web necesita una clave para mostrar a cada cliente sus presupuestos, facturas y servicios.', '/client-area#claves', 'Crear la clave');
+  }
+
+  // Sin la versión y la dirección del contrato de encargo y de las condiciones de
+  // dominios no se acepta ningún presupuesto (`legal.ts` falla cerrado): se
+  // paran las ventas. Desaparece sola al guardarlos.
+  if (!legalConfigurado()) {
+    paso(
+      'documentos_legales',
+      'configuracion',
+      'Faltan los documentos legales: los clientes no pueden aceptar presupuestos',
+      'Indica la versión y la dirección del contrato de encargo y de las condiciones de dominios. Hasta entonces no se acepta ningún presupuesto.',
+      '/client-area#documentos-legales',
+      'Abrir los documentos',
+      false,
+    );
   }
 
   // El catálogo, de una vez: si hay productos, cuáles deberían activar algo y si se vende IA.
