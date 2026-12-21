@@ -5935,4 +5935,6 @@ function ensureAltaWebSchema(): void {
       updated_at INTEGER NOT NULL
     );
   `);
+  // Último resultado de la comprobación del DNS (web y correo) que ve el cliente.
+  ensureColumn('altas_web', 'estado_dns', 'TEXT');
 }

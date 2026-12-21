@@ -57,6 +57,8 @@ import { cuentaCorreoRoutes } from './routes/cuentacorreo';
 import { skywaySsoRoutes } from './sso';
 // Presupuestos y solicitudes: presupuestos, solicitudes y alta de cliente en un paso.
 import { quoteRoutes } from './routes/quotes';
+import { altaWebRoutes } from './routes/altaweb';
+import { registerRegistradorRoutes } from './routes/registrador';
 import { requestRoutes } from './routes/requests';
 import { onboardingRoutes } from './routes/onboarding';
 import { timelineRoutes } from './routes/timeline';
@@ -344,6 +346,9 @@ export function buildApp(): FastifyInstance {
   app.register(cuentaRoutes);
   // Presupuestos y solicitudes
   app.register(quoteRoutes);
+  // Alta automática de la web tras el pago y compra de dominios.
+  app.register(altaWebRoutes);
+  app.register(registerRegistradorRoutes);
   app.register(requestRoutes);
   app.register(onboardingRoutes);
   app.register(correoRoutes);

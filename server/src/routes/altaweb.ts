@@ -1,0 +1,201 @@
+/**
+ * Rutas del alta automática de la web (`altaweb.ts`).
+ *
+ * - Portal (`altaPortalRoutes`, dentro de `/api/portal/*`: clave `skp_` de la
+ *   web pública + el token del enlace del cliente en la ruta). Es lo que pinta
+ *   `/dominio/<token>` en la web. Nada de lo que devuelve es interno: ni ids de
+ *   Mailway, ni costes, ni errores de los proveedores.
+ * - Administración (`altaWebRoutes`): administrador, y la clave de gestión del
+ *   panel de Nubimio para las rutas de `RUTAS_GESTION`. Ninguna devuelve un
+ *   secreto: el código de traslado va por correo al titular.
+ */
+import { FastifyInstance, FastifyReply } from 'fastify';
+import { z } from 'zod';
+import {
+  AltaError,
+  AltaRow,
+  cancelarAlta,
+  comprobarNombre,
+  elegirDominio,
+  enviarCodigoTraslado,
+  getAlta,
+  getAltaPorToken,
+  indicarDominioPropio,
+  listAltas,
+  pedirDominioNuevo,
+  reintentarAlta,
+  vistaAdmin,
+  vistaPortal,
+} from '../altaweb';
+import { audit } from '../audit';
+import { requireAdmin, requireAuth } from '../auth';
+import { portalError } from '../portalauth';
+import { rateLimit } from '../ratelimit';
+import { RegistradorError } from '../registrador';
+
+const nombreSchema = z.object({ nombre: z.string().trim().min(1).max(253) }).strict();
+const dominioSchema = z.object({ dominio: z.string().trim().min(1).max(253) }).strict();
+
+function enviarError(reply: FastifyReply, err: unknown): FastifyReply {
+  if (err instanceof AltaError) return portalError(reply, err.status, err.code, err.message);
+  if (err instanceof RegistradorError) {
+    if (err.code === 'no_configurado') return portalError(reply, 503, 'registrador_no_configurado', 'Ahora mismo no se pueden comprobar dominios. Inténtelo más tarde.');
+    return portalError(reply, 502, 'registrador', 'No se ha podido consultar el registro de dominios. Inténtelo más tarde.');
+  }
+  throw err;
+}
+
+// ---------- portal ----------
+
+/** Freno por alta y por clave: cada «comprobar» sale a la API del registrador. */
+function limiteComprobar() {
+  return rateLimit({
+    max: 20,
+    windowMs: 60_000,
+    key: (req) => `alta:${req.portalKey?.id ?? ''}:${(req.params as { token?: string }).token ?? ''}`,
+    code: 'demasiadas_peticiones',
+    message: 'Ha hecho demasiadas comprobaciones seguidas. Espere un minuto.',
+  });
+}
+
+function limiteAcciones() {
+  return rateLimit({
+    max: 10,
+    windowMs: 60_000,
+    key: (req) => `alta-accion:${req.portalKey?.id ?? ''}:${(req.params as { token?: string }).token ?? ''}`,
+    code: 'demasiadas_peticiones',
+    message: 'Ha hecho demasiadas peticiones seguidas. Espere un minuto.',
+  });
+}
+
+function cargar(token: string, reply: FastifyReply): AltaRow | null {
+  const a = getAltaPorToken(token);
+  if (!a) {
+    portalError(reply, 404, 'not_found', 'El enlace no es válido.');
+    return null;
+  }
+  return a;
+}
+
+export async function altaPortalRoutes(app: FastifyInstance): Promise<void> {
+  const base = '/api/portal/altas/:token';
+
+  app.get(base, async (req, reply) => {
+    const a = cargar((req.params as { token: string }).token, reply);
+    if (!a) return reply;
+    reply.header('Cache-Control', 'no-store');
+    return { alta: vistaPortal(a) };
+  });
+
+  app.post(`${base}/comprobar`, { preHandler: limiteComprobar() }, async (req, reply) => {
+    const a = cargar((req.params as { token: string }).token, reply);
+    if (!a) return reply;
+    const body = nombreSchema.safeParse(req.body ?? {});
+    if (!body.success) return portalError(reply, 400, 'dominio_invalido', 'Escriba un nombre terminado en .es o .com.');
+    try {
+      return await comprobarNombre(a, body.data.nombre);
+    } catch (err) {
+      return enviarError(reply, err);
+    }
+  });
+
+  app.post(`${base}/elegir`, { preHandler: limiteAcciones() }, async (req, reply) => {
+    const a = cargar((req.params as { token: string }).token, reply);
+    if (!a) return reply;
+    const body = dominioSchema.safeParse(req.body ?? {});
+    if (!body.success) return portalError(reply, 400, 'dominio_invalido', 'Escriba un nombre terminado en .es o .com.');
+    try {
+      const r = await elegirDominio(a, body.data.dominio, 'web');
+      return { alta: vistaPortal(r.alta), ...(r.presupuestoUrl ? { presupuestoUrl: r.presupuestoUrl } : {}) };
+    } catch (err) {
+      return enviarError(reply, err);
+    }
+  });
+
+  app.post(`${base}/propio`, { preHandler: limiteAcciones() }, async (req, reply) => {
+    const a = cargar((req.params as { token: string }).token, reply);
+    if (!a) return reply;
+    const body = dominioSchema.safeParse(req.body ?? {});
+    if (!body.success) return portalError(reply, 400, 'dominio_invalido', 'Escriba su dominio, por ejemplo «sunegocio.es».');
+    try {
+      return { alta: vistaPortal(await indicarDominioPropio(a, body.data.dominio)) };
+    } catch (err) {
+      return enviarError(reply, err);
+    }
+  });
+
+  app.post(`${base}/nuevo`, { preHandler: limiteAcciones() }, async (req, reply) => {
+    const a = cargar((req.params as { token: string }).token, reply);
+    if (!a) return reply;
+    try {
+      const r = await pedirDominioNuevo(a);
+      return { alta: vistaPortal(r.alta), presupuestoUrl: r.presupuestoUrl };
+    } catch (err) {
+      return enviarError(reply, err);
+    }
+  });
+}
+
+// ---------- administración y panel de Nubimio ----------
+
+const ESTADOS = ['esperando_dominio', 'esperando_pago_extra', 'registrando', 'esperando_dns', 'publicando', 'hecho', 'atencion', 'cancelada'] as const;
+
+function errorAdmin(reply: FastifyReply, err: unknown): FastifyReply {
+  if (err instanceof AltaError) return reply.code(err.status).send({ error: err.message, code: err.code });
+  if (err instanceof RegistradorError) return reply.code(502).send({ error: err.message, code: `registrador_${err.code}` });
+  throw err;
+}
+
+export async function altaWebRoutes(app: FastifyInstance): Promise<void> {
+  app.addHook('preHandler', requireAuth);
+  app.addHook('preHandler', requireAdmin);
+
+  app.get('/api/altas-web', async (req, reply) => {
+    const qs = z
+      .object({
+        estado: z.enum(ESTADOS).optional().or(z.literal('').transform(() => undefined)),
+        q: z.string().trim().max(120).optional(),
+        workspaceId: z.string().trim().max(60).optional(),
+      })
+      .safeParse(req.query ?? {});
+    if (!qs.success) return reply.code(400).send({ error: 'Filtro no válido.', code: 'validation' });
+    return { altas: listAltas(qs.data).map((a) => vistaAdmin(a)) };
+  });
+
+  app.get('/api/altas-web/:id', async (req, reply) => {
+    const a = getAlta((req.params as { id: string }).id);
+    if (!a) return reply.code(404).send({ error: 'El alta no existe.', code: 'not_found' });
+    return { alta: vistaAdmin(a, true) };
+  });
+
+  app.post('/api/altas-web/:id/reintentar', async (req, reply) => {
+    try {
+      const a = await reintentarAlta((req.params as { id: string }).id);
+      audit(req, 'alta_web_reintentar', { type: 'alta_web', id: a.id, detail: a.negocio });
+      return { alta: vistaAdmin(a, true) };
+    } catch (err) {
+      return errorAdmin(reply, err);
+    }
+  });
+
+  app.post('/api/altas-web/:id/cancelar', async (req, reply) => {
+    try {
+      const a = cancelarAlta((req.params as { id: string }).id);
+      audit(req, 'alta_web_cancelar', { type: 'alta_web', id: a.id, detail: a.negocio });
+      return { alta: vistaAdmin(a, true) };
+    } catch (err) {
+      return errorAdmin(reply, err);
+    }
+  });
+
+  app.post('/api/altas-web/:id/codigo-traslado', async (req, reply) => {
+    try {
+      const id = (req.params as { id: string }).id;
+      const r = await enviarCodigoTraslado(id);
+      audit(req, 'alta_web_codigo_traslado', { type: 'alta_web', id, detail: r.motivo });
+      return r;
+    } catch (err) {
+      return errorAdmin(reply, err);
+    }
+  });
+}

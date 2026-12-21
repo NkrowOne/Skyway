@@ -152,6 +152,14 @@ export interface BrandMail {
   heading: string;
   paragraphs: string[];
   action?: { label: string; url: string };
+  /**
+   * Botones de elección (uno por opción, p. ej. cada dominio propuesto), debajo
+   * de los detalles. Cada enlace abre una página que pide confirmar: un enlace de
+   * correo nunca hace nada por sí solo (los antivirus los abren).
+   */
+  choices?: { label: string; url: string }[];
+  /** Trato de usted en las frases fijas del correo (clientes del negocio). */
+  formal?: boolean;
   details?: { label: string; value: string }[];
   footnote?: string;
   replyTo?: string;
@@ -189,13 +197,21 @@ function parrafoHtml(texto: string): string {
 }
 
 /** Monta las versiones HTML y de texto de un correo de marca. Pura: la usan las pruebas. */
-export function renderBrandMail(msg: Pick<BrandMail, 'heading' | 'paragraphs' | 'action' | 'details' | 'footnote'>, brand = brandName()): { html: string; text: string } {
+export function renderBrandMail(
+  msg: Pick<BrandMail, 'heading' | 'paragraphs' | 'action' | 'details' | 'footnote' | 'choices' | 'formal'>,
+  brand = brandName(),
+): { html: string; text: string } {
   const heading = unaLinea(msg.heading, 200);
   const marca = unaLinea(brand, 80);
   const enlace = msg.action ? safeLink(msg.action.url) : null;
   const etiqueta = msg.action ? unaLinea(msg.action.label, 80) : '';
   const detalles = (msg.details ?? []).slice(0, 30).map((d) => ({ label: unaLinea(d.label, 80), value: d.value.slice(0, 500) }));
   const parrafos = msg.paragraphs.slice(0, 30).filter((p) => p.trim().length > 0);
+  const opciones = (msg.choices ?? [])
+    .slice(0, 12)
+    .map((c) => ({ label: unaLinea(c.label, 120), url: safeLink(c.url) }))
+    .filter((c): c is { label: string; url: string } => !!c.url && c.label.length > 0);
+  const copiaEsto = msg.formal ? 'Si el botón no funciona, copie esta dirección en el navegador:' : 'Si el botón no funciona, copia esta dirección en el navegador:';
 
   const FUENTE = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
   const html = [
@@ -223,9 +239,13 @@ export function renderBrandMail(msg: Pick<BrandMail, 'heading' | 'paragraphs' | 
           .join('') +
         '</table>'
       : '',
+    ...opciones.map(
+      (c) =>
+        `<p style="margin:0 0 10px;"><a href="${escapeHtml(c.url)}" style="display:inline-block;background:#ffffff;color:#131928;border:1px solid #131928;text-decoration:none;padding:10px 20px;border-radius:999px;font-size:15px;font-weight:600;">${escapeHtml(c.label)}</a></p>`,
+    ),
     enlace
       ? `<p style="margin:20px 0;"><a href="${escapeHtml(enlace)}" style="display:inline-block;background:#131928;color:#ffffff;text-decoration:none;padding:12px 24px;border-radius:999px;font-size:15px;font-weight:600;">${escapeHtml(etiqueta)}</a></p>` +
-        `<p style="margin:0 0 14px;font-size:13px;line-height:1.5;color:#4b5264;">Si el botón no funciona, copia esta dirección en el navegador:<br><span style="word-break:break-all;">${escapeHtml(enlace)}</span></p>`
+        `<p style="margin:0 0 14px;font-size:13px;line-height:1.5;color:#4b5264;">${copiaEsto}<br><span style="word-break:break-all;">${escapeHtml(enlace)}</span></p>`
       : '',
     msg.footnote ? `<p style="margin:18px 0 0;font-size:13px;line-height:1.5;color:#4b5264;">${parrafoHtml(msg.footnote)}</p>` : '',
     '</td></tr>',
@@ -237,6 +257,8 @@ export function renderBrandMail(msg: Pick<BrandMail, 'heading' | 'paragraphs' | 
   for (const p of parrafos) lineas.push(p.slice(0, 5000), '');
   for (const d of detalles) lineas.push(`${d.label}: ${d.value}`);
   if (detalles.length > 0) lineas.push('');
+  for (const c of opciones) lineas.push(`${c.label}: ${c.url}`);
+  if (opciones.length > 0) lineas.push('');
   if (enlace) lineas.push(`${etiqueta}: ${enlace}`, '');
   if (msg.footnote) lineas.push(msg.footnote, '');
   lineas.push('--', marca);

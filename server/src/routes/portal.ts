@@ -72,6 +72,7 @@ import {
   vueltaFacturasAreaClientes,
 } from './billing';
 import { rateLimit } from '../ratelimit';
+import { altaPortalRoutes } from './altaweb';
 import { InvoiceLine, InvoiceRow, ProjectRow, ServiceRow, WorkspaceRow } from '../types';
 import { safeParse } from '../util';
 
@@ -635,6 +636,9 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
       workspace: { id: found.workspace.id, name: found.workspace.name },
     };
   });
+
+  // 3.6 Alta automática de la web: la página del dominio (`/dominio/<token>` en la web)
+  await altaPortalRoutes(app);
 
   // 3.5 Presupuesto por enlace público
   quoteActionRoutes(app, '/api/portal/quotes/by-token/:token', 'client_link', (req) =>
