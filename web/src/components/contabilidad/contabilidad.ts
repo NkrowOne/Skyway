@@ -71,6 +71,7 @@ export const SECCIONES_AJUSTES = [
   { id: 'empresa', label: 'Datos de la empresa' },
   { id: 'impuestos', label: 'Numeración e impuestos' },
   { id: 'banco', label: 'Cobro por transferencia' },
+  { id: 'qonto', label: 'Transferencias con Qonto' },
   { id: 'stripe', label: 'Cobro con tarjeta' },
   { id: 'automatizacion', label: 'Facturación automática' },
   { id: 'impago', label: 'Vencimiento e impago' },

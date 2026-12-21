@@ -1166,6 +1166,9 @@ export function initDb(): void {
 
   // Documentos aceptados al contratar: contrato de encargo y condiciones de dominios (bloque propio al final).
   ensureAceptacionesLegalesSchema();
+
+  // Transferencias recibidas en Qonto y su conciliación (bloque propio al final).
+  ensureQontoSchema();
 }
 
 /**
@@ -6345,3 +6348,25 @@ function ensureAceptacionesLegalesSchema(): void {
   `);
 }
 // ---------- fin de Documentos legales ----------
+// ---------- Transferencias recibidas en Qonto ----------
+// Un ingreso por movimiento de Qonto (`qonto_id` único): es lo que impide
+// imputar dos veces la misma transferencia. La lógica, en `transferencias.ts`.
+function ensureQontoSchema(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS qonto_ingresos (
+      id TEXT PRIMARY KEY,
+      qonto_id TEXT NOT NULL UNIQUE,
+      importe_cents INTEGER NOT NULL,
+      moneda TEXT NOT NULL,
+      referencia TEXT NOT NULL DEFAULT '',
+      ordenante TEXT NOT NULL DEFAULT '',
+      liquidado_en INTEGER,
+      resultado TEXT NOT NULL,
+      detalle TEXT,
+      facturas TEXT,
+      procesado_en INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_qonto_ingresos_procesado ON qonto_ingresos(procesado_en);
+  `);
+}
+// ---------- fin de Transferencias recibidas en Qonto ----------

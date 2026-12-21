@@ -12,6 +12,8 @@ import {
   setGithubInstallationSuspended,
 } from '../db';
 import { getStripeWebhookSecret } from '../company';
+import { getQontoWebhookSecret, verificarFirmaQonto } from '../qonto';
+import { programarLecturaQonto } from '../transferencias';
 import { verifyStripeSignature } from '../stripe';
 import { avisoDeStripe, esEventoAvisoStripe } from '../stripeavisos';
 import { esEventoIngresoStripe, ingresoStripe } from '../stripecuadre';
@@ -235,6 +237,24 @@ export async function webhookRoutes(app: FastifyInstance): Promise<void> {
       markManualAction(service.id);
       const deployment = triggerDeploy(service.id, 'webhook');
       return { ok: true, deployment: { id: deployment.id, status: deployment.status } };
+    });
+
+    /**
+     * Aviso de Qonto (`v1/transactions`): ha cambiado un movimiento de la
+     * cuenta. Con la firma válida se responde enseguida (Qonto espera 1 s) y se
+     * leen los ingresos por la API con nuestra clave: el cuerpo no se usa para
+     * conciliar, así que un aviso repetido o viejo solo provoca otra lectura.
+     */
+    scope.post('/api/webhooks/qonto', async (req, reply) => {
+      const secret = getQontoWebhookSecret();
+      if (!secret) return reply.code(400).send({ error: 'Aviso de Qonto no configurado' });
+      const rawBody = (req as any).rawBody as string | undefined;
+      const sig = req.headers['x-qonto-signature'] as string | undefined;
+      if (!rawBody || !verificarFirmaQonto(rawBody, sig, secret)) {
+        return reply.code(401).send({ error: 'Firma inválida' });
+      }
+      programarLecturaQonto();
+      return { ok: true };
     });
 
     /**
