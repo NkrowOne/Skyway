@@ -32,6 +32,8 @@ const DOBLES: Record<string, string[]> = {
     'ups=$(cat "$e/ups" 2>/dev/null || echo 0)',
     'case "$1 ${2:-}" in',
     '  "compose version") echo "Docker Compose version v2.29.7"; exit 0;;',
+    // Con el panel parado, la copia de la base va con la imagen nueva (compose run).
+    '  "compose run") if [ -n "${FALSO_COPIA_PANEL_FALLA:-}" ]; then exit 1; fi; echo "skyway-2026-10-09T02-00-00.db"; exit 0;;',
     '  "compose build") if [ -n "${FALSO_BUILD_FALLA:-}" ]; then echo "fallo simulado del build" >&2; exit 1; fi; exit 0;;',
     '  "compose up")',
     '    ups=$((ups + 1)); echo "$ups" > "$e/ups"',
@@ -64,6 +66,11 @@ const DOBLES: Record<string, string[]> = {
     '      n=$(cat "$e/despliegues" 2>/dev/null || echo "${FALSO_DESPLIEGUES:-0}")',
     '      if [ "$n" -gt 0 ]; then echo "web (building)"; echo $((n - 1)) > "$e/despliegues"; else echo 0 > "$e/despliegues"; fi',
     '      exit 0',
+    '    fi',
+    // Copia de la base del panel antes de recrear el contenedor (falla con FALSO_COPIA_PANEL_FALLA).
+    '    if [ "${3:-}" = "node" ] && [ "${4:-}" = "-e" ]; then',
+    '      if [ -n "${FALSO_COPIA_PANEL_FALLA:-}" ]; then echo "SqliteError: disk I/O error" >&2; exit 1; fi',
+    '      echo "skyway-2026-10-09T02-00-00.db"; exit 0',
     '    fi',
     '    if [ "${3:-}" = "nixpacks" ]; then',
     '      if [ -n "${FALSO_SIN_NIXPACKS:-}" ]; then exit 127; fi',
@@ -512,6 +519,28 @@ function conCopiasFalsas(): void {
 }
 
 describe('skyway update y las copias externas', () => {
+  it('copia la base del panel justo antes de recrear el contenedor', () => {
+    publicar('0.2.0');
+    const r = skyway(['update', '--auto']);
+    expect(r.code, r.salida).toBe(0);
+    const orden = llamadas()
+      .filter((l) => l.startsWith('docker exec skyway node -e') || l === 'docker compose up -d --build')
+      .map((l) => l.trim());
+    expect(orden).toEqual(['docker exec skyway node -e', 'docker compose up -d --build']);
+    expect(llamadas()).toContain('b.prepare("VACUUM INTO ?").run(tmp);');
+    expect(r.salida).toMatch(/Copia de la base del panel antes de actualizar: skyway-2026-10-09T02-00-00\.db/);
+  });
+
+  it('sin la copia de la base del panel no se migra: no recrea nada y avisa (código 1)', () => {
+    publicar('0.2.0');
+    const r = skyway(['update', '--auto'], { FALSO_COPIA_PANEL_FALLA: '1' });
+    expect(r.code, r.salida).toBe(1);
+    expect(ups()).toBe(0);
+    expect(desplegada()).not.toBe('0.2.0');
+    expect(r.salida).toMatch(/No se ha podido hacer la copia de la base del panel/);
+    expect(avisos().some((a) => a.nivel === 'error' && a.mensaje.includes('copia de la base del panel'))).toBe(true);
+  });
+
   it('con las copias configuradas, hace una copia del panel antes de tocar nada', () => {
     conCopiasFalsas();
     publicar('0.2.0');

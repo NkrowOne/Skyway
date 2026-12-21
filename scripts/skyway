@@ -544,6 +544,44 @@ preparar_copias() {
   bash "$copias" preparar --auto >/dev/null 2>&1 || warn "No se ha podido preparar la recepción de la configuración de las copias externas («sudo skyway copias preparar» lo explica)."
 }
 
+# Copia de la base del panel (skyway.db) justo antes de recrear el contenedor,
+# que es cuando la versión nueva aplica sus migraciones. Va a la carpeta de las
+# copias del panel (backups/skyway, la que enseña Ajustes → Copias de
+# seguridad y descarga quien administra) con el mismo nombre que las diarias.
+# Se hace con better-sqlite3 dentro del contenedor (VACUUM INTO: consistente
+# aunque el panel siga escribiendo) y no con una herramienta compilada, porque
+# la versión que corre puede no tenerla. Si el panel está parado, con la imagen
+# recién construida y el mismo volumen. Sin base todavía (instalación nueva) no
+# hay nada que copiar. Escribe en stdout el nombre de la copia.
+COPIA_PANEL_JS='
+const D = require("better-sqlite3"), fs = require("fs"), path = require("path");
+const raiz = process.env.DATA_DIR || "/data", db = path.join(raiz, "skyway.db");
+if (!fs.existsSync(db)) { console.log("sin-base"); process.exit(0); }
+const dir = path.join(raiz, "backups", "skyway");
+fs.mkdirSync(dir, { recursive: true });
+const nombre = "skyway-" + new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19) + ".db";
+const fin = path.join(dir, nombre), tmp = fin + ".tmp";
+fs.rmSync(tmp, { force: true });
+const b = new D(db, { fileMustExist: true });
+b.prepare("VACUUM INTO ?").run(tmp);
+b.close();
+if (fs.statSync(tmp).size < 4096) { fs.rmSync(tmp, { force: true }); throw new Error("copia demasiado pequeña"); }
+fs.renameSync(tmp, fin);
+console.log(nombre);
+'
+copia_antes_de_actualizar() {
+  local dc="$1" salida
+  local en_marcha; en_marcha="$(docker inspect -f '{{.State.Running}}' skyway 2>/dev/null || true)"
+  if [[ "${en_marcha%% *}" == true ]]; then
+    salida="$(docker exec skyway node -e "$COPIA_PANEL_JS" 2>&1)" || { printf '%s\n' "$salida" | tail -n 3 >&2; return 1; }
+  else
+    salida="$(cd "$repo" && $dc run --rm --no-deps -T --entrypoint node skyway -e "$COPIA_PANEL_JS" 2>&1)" || { printf '%s\n' "$salida" | tail -n 3 >&2; return 1; }
+  fi
+  salida="$(printf '%s\n' "$salida" | tail -n 1)"
+  [[ "$salida" =~ ^(sin-base|skyway-[0-9T-]+\.db)$ ]] || return 1
+  if [[ "$salida" == sin-base ]]; then info "Todavía no hay base del panel: no hace falta copia previa."; else ok "Copia de la base del panel antes de actualizar: $salida (Ajustes → Copias de seguridad)."; fi
+}
+
 # Termina sin haber aplicado nada: el servidor sigue con la versión que tenía (código 1).
 no_aplicada() {
   fallo "$1"
@@ -780,6 +818,11 @@ cmd_update() {
       fallo "Actualización detenida antes de reiniciar el panel. Vuelve a ejecutar «skyway update» cuando terminen los despliegues: reconstruirá y comprobará de nuevo."
     fi
     exit 1
+  elif ! copia_antes_de_actualizar "$dc"; then
+    # Sin copia no se migra: la versión que corre sigue intacta y el código
+    # vuelve a ella.
+    if [[ "$reanudar" == 0 ]] && git -C "$repo" reset --keep --quiet "$actual" 2>/dev/null; then rm -f "$en_curso"; fi
+    no_aplicada "No se ha podido hacer la copia de la base del panel antes de actualizar, y sin ella no se aplican las migraciones. Comprueba el espacio libre y vuelve a ejecutar «skyway update»."
   else
     info "Recreando los contenedores…"
     if ! ( cd "$repo" && $dc up -d --build ); then

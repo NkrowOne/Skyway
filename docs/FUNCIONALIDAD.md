@@ -5181,7 +5181,13 @@ para que actualizar el código no lo reescriba a mitad de ejecución.
    preguntar; como mucho 30 minutos). Un despliegue cortado por el reinicio se
    reintenta una vez al arrancar, con su alerta. A mano, quien actualiza puede
    no esperar y no reiniciar: el código vuelve a la versión que corre y termina
-   con código 1 sin cambiar nada. Después recrea los contenedores (`docker
+   con código 1 sin cambiar nada. Justo antes de recrear, que es cuando la
+   versión nueva aplica sus migraciones, copia la base del panel
+   (`skyway.db`, con `VACUUM INTO` desde el contenedor, o con la imagen nueva
+   si el panel está parado) a `backups/skyway/skyway-<fecha>.db`, la carpeta
+   que enseña Ajustes → Copias de seguridad. Esta copia no depende de las
+   copias externas. **Si falla, no se migra**: el código vuelve a la versión
+   que corre, se avisa y termina con código 1. Después recrea los contenedores (`docker
    compose up -d --build`, que ya no compila nada). Si esa orden recrea
    Traefik (una versión nueva, un cambio en sus opciones), el contenedor nuevo
    nace solo en `skyway-edge`: acto seguido se le vuelve a conectar a cada red
