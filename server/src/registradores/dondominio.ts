@@ -17,6 +17,11 @@
  * - `domain/renew` `{domain, curExpDate (AAAAMMDD), period}`: renueva; pide la
  *   caducidad actual precisamente para que una orden repetida no renueve dos
  *   veces el mismo año.
+ * Comprobado (21-12-2026) contra el SDK oficial (github.com/dondominio/sdk-php,
+ * `src/Wrappers/Domain.php`): `domain/update` admite `updateType: renewalMode`
+ * con `autorenew`, `manual` o `letexpire`; `domain/renew` pide `curExpDate`
+ * (AAAAMMDD o AAAA-MM-DD) y admite `period`; `tsExpir` es el campo de la
+ * caducidad de cada dominio (lo usan sus ejemplos).
  * SIN CONFIRMAR en la documentación: los campos de la respuesta de
  * `domain/create` (se lee `responseData.domains[0].domainID` si viene) y si
  * `domain/check` admite varios dominios a la vez (se pregunta de uno en uno);
