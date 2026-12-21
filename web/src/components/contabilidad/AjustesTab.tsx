@@ -1,6 +1,7 @@
 import { AjustesAutomatizacion, AjustesImpago } from './AjustesAutomatizacion';
 import { AjustesBanco, AjustesStripe } from './AjustesCobro';
 import { AjustesCorreo } from './AjustesCorreo';
+import { AjustesQonto } from './AjustesQonto';
 import { AjustesEmpresa, AjustesImpuestos } from './AjustesEmpresa';
 import { SECCIONES_AJUSTES } from './contabilidad';
 import { useAutomatizacion, useCorreo, usePerfil } from './datos';
@@ -30,6 +31,7 @@ export function AjustesTab() {
       <AjustesEmpresa q={perfil} />
       <AjustesImpuestos q={perfil} />
       <AjustesBanco q={perfil} />
+      <AjustesQonto />
       <AjustesStripe q={perfil} />
       <AjustesAutomatizacion q={automatizacion} correo={correo.data} />
       <AjustesImpago perfil={perfil} q={automatizacion} correo={correo.data} />

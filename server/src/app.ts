@@ -17,6 +17,7 @@ import { workspaceRoutes } from './routes/workspaces';
 import { planRoutes } from './routes/plans';
 import { billingRoutes } from './routes/billing';
 import { accountingRoutes } from './routes/accounting';
+import { qontoRoutes } from './routes/qonto';
 import { productRoutes } from './routes/products';
 import { subscriptionRoutes } from './routes/subscriptions';
 import { usageRoutes } from './routes/usage';
@@ -339,6 +340,7 @@ export function buildApp(): FastifyInstance {
   app.register(planRoutes);
   app.register(billingRoutes);
   app.register(accountingRoutes);
+  app.register(qontoRoutes);
   app.register(productRoutes);
   app.register(subscriptionRoutes);
   app.register(usageRoutes);

@@ -195,8 +195,6 @@ export function mailReady(): boolean {
 // Registro (mail_log)
 // ---------------------------------------------------------------------------
 
-const RETENCION_MS = 365 * 24 * 3600 * 1000;
-
 /** Quita de cualquier texto lo que parezca una clave de envío: el registro y las respuestas nunca la llevan. */
 function sinSecretos(texto: string): string {
   return texto.replace(/\bmw[a-z]?_[A-Za-z0-9_-]{6,}/g, 'mw_***');
@@ -290,22 +288,8 @@ export function listMailLog(filter: { workspaceId?: string; status?: 'sent' | 'f
   }));
 }
 
-/** Borra lo anterior a 365 días. Devuelve cuántas filas se han ido. */
-export function purgeMailLog(now = Date.now()): number {
-  return negocioRun('DELETE FROM mail_log WHERE ts < ?', now - RETENCION_MS);
-}
-
-let ultimaPurga = 0;
-/** Tarea periódica: purga como mucho una vez cada seis horas. Nunca lanza. */
-export function mailLogTick(now = Date.now()): void {
-  if (now - ultimaPurga < 6 * 3600 * 1000) return;
-  ultimaPurga = now;
-  try {
-    purgeMailLog(now);
-  } catch {
-    /* aislado */
-  }
-}
+// El plazo del registro (12 meses, y el asunto vaciado a los 30 días) vive en
+// la tabla común de conservación: `plazos.ts`.
 
 // ---------------------------------------------------------------------------
 // Envío por Mailway

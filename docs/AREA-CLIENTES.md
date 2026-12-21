@@ -490,8 +490,11 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
 
 ### Formas de pago y alta de la web
 
-- `GET /api/portal/ping` devuelve `features.payments` con `card` y
-  `bankTransfer` (la transferencia por Stripe, solo si la tarjeta también está).
+- `GET /api/portal/ping` devuelve `features.payments` con `card`,
+  `bankTransfer` (la transferencia por Stripe: retirada, siempre `false`; se
+  mantiene para las versiones anteriores de la web) y `transfer`
+  (`{ available, automatic }`: la transferencia al IBAN de las facturas y si
+  Qonto la cuadra sola).
 - Elección del dominio tras el cobro (`/dominio/<token>` en la web; token de 43
   caracteres, solo su hash en la base de datos):
   - `GET /api/portal/altas/:token`: estado, opciones, registros DNS y, si hay,
@@ -519,6 +522,11 @@ esperan sin gastar intentos, con el motivo en el presupuesto; el cliente los
 acepta en el Área de clientes. Una versión nueva no para lo que ya funciona:
 queda `pendiente` y el panel avisa por correo, una vez por versión y con 30 días
 de preaviso (cláusula 8 del contrato).
+
+Conservación (RGPD 3, `plazos.ts`): las aceptaciones se guardan mientras dure el
+contrato. Al eliminar la cuenta se anota el fin en `contratos_fin` y se borran 5
+años después. Si no hay fin anotado y la cuenta ya no existe, los 5 años cuentan
+desde su última aceptación.
 
 ## 3. Administración (sesión o token `sky_` de administrador)
 

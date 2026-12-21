@@ -1169,6 +1169,9 @@ export function initDb(): void {
 
   // Documentos aceptados al contratar: contrato de encargo y condiciones de dominios (bloque propio al final).
   ensureAceptacionesLegalesSchema();
+
+  // Transferencias recibidas en Qonto y su conciliación (bloque propio al final).
+  ensureQontoSchema();
 }
 
 /**
@@ -5509,7 +5512,8 @@ export function setModelPriceExtras(model: string, fields: Record<string, unknow
 
 /**
  * `mail_log`: una fila por mensaje enviado (o fallido) por `deliverMail`, con el
- * transporte que acabó usándose. Se purga a los 365 días (`correo.ts`). Nunca
+ * transporte que acabó usándose. Se borra a los 12 meses y el asunto se vacía a
+ * los 30 días (`plazos.ts`). Nunca
  * guarda el cuerpo ni secretos.
  */
 function ensureMailSchema(): void {
@@ -6546,6 +6550,35 @@ function ensureAceptacionesLegalesSchema(): void {
       UNIQUE (workspace_id, documento, version)
     );
     CREATE INDEX IF NOT EXISTS idx_aceptaciones_legales_doc ON aceptaciones_legales(documento, workspace_id);
+    -- Fin del contrato de una cuenta (RGPD 3, plazos.ts): desde aquí cuentan
+    -- los 5 años de conservación de sus aceptaciones. Sin clave foránea: la
+    -- cuenta ya no existe cuando se anota.
+    CREATE TABLE IF NOT EXISTS contratos_fin (
+      workspace_id TEXT PRIMARY KEY,
+      fin_at INTEGER NOT NULL
+    );
   `);
 }
 // ---------- fin de Documentos legales ----------
+// ---------- Transferencias recibidas en Qonto ----------
+// Un ingreso por movimiento de Qonto (`qonto_id` único): es lo que impide
+// imputar dos veces la misma transferencia. La lógica, en `transferencias.ts`.
+function ensureQontoSchema(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS qonto_ingresos (
+      id TEXT PRIMARY KEY,
+      qonto_id TEXT NOT NULL UNIQUE,
+      importe_cents INTEGER NOT NULL,
+      moneda TEXT NOT NULL,
+      referencia TEXT NOT NULL DEFAULT '',
+      ordenante TEXT NOT NULL DEFAULT '',
+      liquidado_en INTEGER,
+      resultado TEXT NOT NULL,
+      detalle TEXT,
+      facturas TEXT,
+      procesado_en INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_qonto_ingresos_procesado ON qonto_ingresos(procesado_en);
+  `);
+}
+// ---------- fin de Transferencias recibidas en Qonto ----------

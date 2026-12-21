@@ -1,4 +1,5 @@
 import { iniciarRepasoCuadreStripe } from './stripecuadre';
+import { iniciarRepasoQonto } from './transferencias';
 import { FastifyInstance } from 'fastify';
 import { buildApp } from './app';
 import { fireAlert } from './alerts';
@@ -135,6 +136,8 @@ async function main(): Promise<void> {
   }
   // Cobros de Stripe sin comisión conocida todavía: se repasan cada 15 minutos.
   iniciarRepasoCuadreStripe();
+  // Transferencias recibidas en Qonto: se leen cada 10 minutos (y al llegar su aviso).
+  iniciarRepasoQonto();
   auditSystem('server_started', `v${config.version}`);
 
   installProcessHandlers(app);

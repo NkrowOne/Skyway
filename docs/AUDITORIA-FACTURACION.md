@@ -116,7 +116,9 @@ descartar un hallazgo que no se sostenía:
   esquema, así que no existe el desbordamiento de fin de mes (un `billing_day`
   31 en febrero) que sí afectaría a `new Date(año, mes, día)`.
 - **Conservación fiscal**: borrar una cuenta con facturas emitidas se rechaza con
-  409 (la clave foránea las arrastraría en cascada); hay que suspenderla.
+  409 (la clave foránea las arrastraría en cascada); hay que suspenderla. Las
+  facturas nunca se borran solas: pasados 6 años desde su emisión, los plazos de
+  conservación (`plazos.ts`) abren un aviso para revisarlas con el asesor.
 - **Ventanas de consumo**: los rangos horarios son semiabiertos `[from, to)` en
   ambas consultas (`workspaceUsageRange`, `workspaceMeterUsage`), así que la hora
   frontera no se cuenta dos veces ni se pierde.
