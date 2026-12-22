@@ -289,7 +289,7 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
       const { slug } = req.params as { slug: string };
       if (!getCaptacionOportunidad(slug)) return reply.code(404).send({ error: 'No existe esa oportunidad.', code: 'not_found' });
       const nueva = marcarCaptacionRespondio(slug, Date.now());
-      if (nueva) anotar(req, 'captacion_respondio', { type: 'captacion_oportunidad', id: slug, detail: 'apuntado a mano' });
+      if (nueva) anotar(req, 'captacion_respondio', { type: 'captacion_oportunidad', id: slug, detail: 'apuntado manualmente' });
       return { ok: true, nueva };
     });
   });

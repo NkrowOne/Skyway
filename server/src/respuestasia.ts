@@ -231,7 +231,7 @@ function avisar(texto: string): void {
   insertAlert({
     severity: 'warning',
     type: 'captacion_respuesta',
-    title: 'Las respuestas de los clientes se leen a mano',
+    title: 'Las respuestas de los clientes se leen manualmente',
     message: `${texto} Mientras tanto, cada mensaje se lee y se contesta en el panel de Nubimio, en Captación → Respuestas.`,
     dedupe_key: AVISO,
   });
