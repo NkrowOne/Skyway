@@ -283,7 +283,7 @@ describe('presupuesto de una oportunidad', () => {
     };
     // Un .es no se paga hasta que caduque; un .com, al trasladarlo, con el precio del catálogo.
     const es = await pedir('traslado-es', 'es');
-    expect(es.dominio).toMatchObject({ label: 'Traslado del dominio .es', description: '12 € + IVA al año desde la fecha de caducidad que ya tiene el dominio.', unitCents: 0, period: 'once' });
+    expect(es.dominio).toMatchObject({ label: 'Traslado del dominio .es', description: '12 € + IVA al año, a partir de la fecha de caducidad actual del dominio.', unitCents: 0, period: 'once' });
     expect(es.q.notes_internal).toContain('30 días o menos');
     const c = await pedir('traslado-com', 'com');
     expect(c.dominio).toMatchObject({ label: 'Traslado del dominio .com, con un año de renovación', unitCents: com.price_cents, period: 'once' });

@@ -210,10 +210,10 @@ type ClaveCondiciones = 'defaultTerms' | 'mailOnlyTerms' | 'mailDomainTerms' | '
 
 /** Las condiciones de cada tipo de presupuesto, para elegirlas en el editor. */
 export const TIPOS_CONDICIONES: { clave: ClaveCondiciones; label: string }[] = [
-  { clave: 'defaultTerms', label: 'Por defecto' },
-  { clave: 'mailOnlyTerms', label: '«Solo correo»' },
-  { clave: 'mailDomainTerms', label: '«Solo correo» con dominio nuevo' },
-  { clave: 'mailTransferTerms', label: '«Solo correo» con traslado de dominio' },
+  { clave: 'defaultTerms', label: 'Web' },
+  { clave: 'mailOnlyTerms', label: 'Solo correo' },
+  { clave: 'mailDomainTerms', label: 'Solo correo, con dominio nuevo' },
+  { clave: 'mailTransferTerms', label: 'Solo correo, con traslado de dominio' },
   { clave: 'domainTerms', label: 'Dominio nuevo' },
   { clave: 'transferTerms', label: 'Traslado de dominio' },
 ];

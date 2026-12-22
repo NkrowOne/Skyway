@@ -230,7 +230,7 @@ function lineaTraslado(activos: ProductRow[], extension: ExtensionDominio | null
   const anual = `${comoEnElTexto(dominio.price_cents)} + IVA al año`;
   return extension === 'com'
     ? { label: `${LINEA_TRASLADO} .com, con un año de renovación`, description: `Después, ${anual}.`, qty: 1, unitCents: dominio.price_cents, taxRate: dominio.tax_rate, period: 'once' }
-    : { label: `${LINEA_TRASLADO} .es`, description: `${anual} desde la fecha de caducidad que ya tiene el dominio.`, qty: 1, unitCents: 0, taxRate: dominio.tax_rate, period: 'once' };
+    : { label: `${LINEA_TRASLADO} .es`, description: `${anual}, a partir de la fecha de caducidad actual del dominio.`, qty: 1, unitCents: 0, taxRate: dominio.tax_rate, period: 'once' };
 }
 
 const NOTA_TRASLADO: Record<ExtensionDominio, string> = {
