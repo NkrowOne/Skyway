@@ -4340,8 +4340,8 @@ con la factura rectificada; la original permanece intacta. Los **regímenes de I
 corresponde: exención por exportación (art. 21) o entrega intracomunitaria
 (art. 25), inversión del sujeto pasivo (art. 84), recargo de equivalencia, no
 sujeción y otras exenciones. Reservado: la estructura Verifactu (cadena de hash,
-QR, registros de alta/anulación y remisión a la AEAT — no obligatoria hasta 2027,
-RDL 15/2025).
+QR, registros de alta/anulación y remisión a la AEAT — obligatoria desde el 6-10-2028,
+RDL 43/2026).
 
 ### 7.2.1 Contabilidad de la empresa y facturación (nosotros como emisor)
 Perfil fiscal, resumen contable y cobros con Stripe. **Solo admin.** Las claves
