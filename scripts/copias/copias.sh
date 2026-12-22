@@ -2288,16 +2288,23 @@ reponer_repo() {
   fi
   [[ -f "$bundle" ]] || die "No existe $destino y la copia no tiene el código de $nombre."
   mkdir -p "$(dirname "$destino")"
-  git clone -q "$bundle" "$destino" || die "No se ha podido recuperar el código de $nombre."
-  if [[ -n "$rama" ]]; then git -C "$destino" checkout -q -B "$rama" "${commit:-HEAD}" 2>/dev/null || true; fi
+  # Se prepara aparte y se pone en su sitio al final: si el servidor se corta a
+  # medias, la restauración siguiente no se encuentra un repositorio incompleto.
+  local parcial="$destino.sin-terminar"
+  rm -rf "${parcial:?}"
+  git clone -q "$bundle" "$parcial" || die "No se ha podido recuperar el código de $nombre."
+  if [[ -n "$rama" ]]; then git -C "$parcial" checkout -q -B "$rama" "${commit:-HEAD}" 2>/dev/null || true; fi
   if [[ -n "$origen" ]]; then
-    git -C "$destino" remote set-url origin "$origen"
+    git -C "$parcial" remote set-url origin "$origen"
     # La rama vuelve a seguir a la de GitHub: «skyway update» y «mailway
     # update» funcionan como antes. La referencia origin/<rama> ya viene del
     # paquete de la copia, así que no hace falta red para fijarla.
-    if [[ -n "$rama" ]]; then git -C "$destino" branch -q --set-upstream-to="origin/$rama" "$rama" 2>/dev/null || true; fi
-    git -C "$destino" fetch -q origin 2>/dev/null || warn "  No se ha podido consultar $origen: «git -C $destino fetch» cuando haya red."
+    if [[ -n "$rama" ]]; then git -C "$parcial" branch -q --set-upstream-to="origin/$rama" "$rama" 2>/dev/null || true; fi
+    git -C "$parcial" fetch -q origin 2>/dev/null || warn "  No se ha podido consultar $origen: «git -C $destino fetch» cuando haya red."
   fi
+  rmdir "$destino" 2>/dev/null || true
+  [[ ! -e "$destino" ]] || die "Ya existe $destino y no es un repositorio de $nombre: muévelo a otro sitio y repite."
+  mv -T "$parcial" "$destino"
   ok "  $nombre: código recuperado en $destino (commit ${commit:0:7})."
 }
 
@@ -3472,7 +3479,7 @@ cmd_atender() {
   localizar_skyway
   [[ -n "$DIR_PANEL" ]] || return 0
   dir_panel_seguro peticiones || die "La carpeta de peticiones del panel no es una carpeta normal dentro del volumen: no se atiende."
-  local f nombre peticion accion alcance proyecto ejecucion buzon documento resultado detalle
+  local f nombre peticion accion alcance proyecto ejecucion buzon web documento resultado detalle
   for f in "$DIR_PANEL"/peticiones/*; do
     [[ -e "$f" ]] || continue
     nombre="$(basename "$f")"
@@ -3511,6 +3518,8 @@ cmd_atender() {
         buzon="$(jq -r '.buzon // empty' <<< "$peticion")"
         if [[ -n "$proyecto" ]]; then args+=(--proyecto "$proyecto"); fi
         if [[ -n "$buzon" ]]; then args+=(--buzon "$buzon"); fi
+        web="$(jq -r '.web // empty' <<< "$peticion")"
+        if [[ -n "$web" ]]; then args+=(--web "$web"); fi
         documento="$(jq -r '.documento // empty' <<< "$peticion")"
         if [[ -n "$documento" ]]; then args+=(--documento "$documento"); fi
         if [[ -n "$ejecucion" ]]; then args+=(--ejecucion "$ejecucion"); fi;;
@@ -3998,7 +4007,7 @@ ${C_BOLD}skyway copias${C_RESET} — copias externas cifradas (S3) de Skyway, su
   ${C_ACC}extraer${C_RESET} <carpeta>             Saca ficheros de una copia sin tocar nada en marcha
   ${C_ACC}kit${C_RESET} [todo|skyway|correo|proyecto <x>]   ZIP para guardar en local (se descodifica con la contraseña)
   ${C_ACC}comprobar${C_RESET} [--a-fondo]         Revisa el repositorio y prueba a restaurar la base del panel
-  ${C_ACC}ensayo${C_RESET} [--proyecto prj_…] [--buzon a@b.es] [--documento DOC…]   Carga esas bases, abre ese buzón y lee ese documento desde la copia, aislados
+  ${C_ACC}ensayo${C_RESET} [--proyecto prj_…] [--buzon a@b.es] [--web svc_…] [--documento DOC…]   Carga esas bases, abre ese buzón, arranca esa web y lee ese documento desde la copia, aislados
   ${C_ACC}mantenimiento${C_RESET}                 Retención y limpieza ahora (la copia diaria lo hace automáticamente)
   ${C_ACC}proyectos-excluidos${C_RESET}           Proyectos fuera de las copias externas: excluir, incluir o retirar <prj_…>
   ${C_ACC}datos-recuperacion${C_RESET}            Lo que hay que guardar fuera para restaurar en otro servidor
