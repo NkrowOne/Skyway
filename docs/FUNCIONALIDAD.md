@@ -124,7 +124,8 @@ server/src/
   cryptsha512.ts        `crypt` SHA-512 (`$6$…`) para la contraseña de una web protegida (formato de nginx)
   backups.ts            volcado/restauración de BBDD (dump dentro del contenedor); `plantillaCopia` da las
                         mismas órdenes a las copias externas
-  sysbackup.ts          snapshots del propio skyway.db (VACUUM INTO + retención)
+  sysbackup.ts          snapshots del propio skyway.db (VACUUM INTO en otro hilo + retención)
+  hilobase.ts           copia e integridad de skyway.db en un hilo propio, sin parar el panel
   copiasexternas.ts     copias externas en S3 vistas desde el panel (docs/COPIAS.md): lee el estado que deja el
                         host en `DATA_DIR/copias`, deja peticiones (copia, comprobación, kit), descarga del kit y
                         alertas de atraso o fallo (`comprobarCopiasExternas`, desde el scheduler)
@@ -4984,7 +4985,7 @@ distroless), el explorador lo indica y no está disponible.
 | GET | `/system/orphans` | admin + session | datos sin proyecto (§3.1) → `{docker, volumes: [{name, sizeBytes, createdAt}], volumesError, backups: [{serviceId, files, sizeBytes, updatedAt}], confirmWord}`. Un token de API, aunque sea de administrador, recibe 403 |
 | POST | `/system/orphans/purge` | admin + session | `{confirm: "eliminar", volumes?: string[], backups?: string[]}`: recalcula y borra solo lo que sigue siendo huérfano → `{deleted: {volumes, backups}, skipped: [{kind, name, reason}], failed: [{kind, name, error}]}`. 400 sin la palabra o sin nada que borrar; 503 si hay volúmenes y Docker no responde. Audita cada borrado |
 | GET | `/system/backups` | admin | snapshots del propio skyway.db (+ retención) |
-| POST | `/system/backups` | admin | crea un snapshot ahora (VACUUM INTO) |
+| POST | `/system/backups` | admin | crea un snapshot ahora (VACUUM INTO en otro hilo); si ya hay uno en marcha, devuelve ese |
 | GET | `/system/backups/:file/download` | admin + session | descarga un snapshot (.db restaurable). Exige sesión de navegador: lleva en claro los secretos que la API nunca devuelve (token de Cloudflare, de Mailway, de GitHub…) |
 | DELETE | `/system/backups/:file` | admin | borra un snapshot |
 | GET | `/system/ordenes` | admin | órdenes del servidor (§9.2): `{activas, instaladas, enCurso, pendientes, historial, versiones, actualizado}`. Lee lo que deja el host en `DATA_DIR/ordenes/estado.json` con tolerancia: un fichero roto no rompe la respuesta y una orden en curso con más de 3 h no cuenta |
