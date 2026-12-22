@@ -335,6 +335,43 @@ describe('cambio de año', () => {
     expect(await trimestres(2027)).toEqual([0, 0, 0, 0]);
     expect(await trimestres(2028)).toEqual([20000, 0, 0, 0]);
   });
+
+  // El cliente paga con el número del presupuesto y su factura sigue en borrador.
+  it('un pedido cobrado en diciembre es de diciembre aunque su factura se emita en enero', async () => {
+    saveQuoteSettings({ onAccept: 'draft' });
+    es('2027-12-30');
+    const { quoteId, factura } = await aceptar([linea('Web de una página', 20000)]);
+    es('2027-12-31', 23, 30);
+    await bien('POST', `/api/quotes/${quoteId}/paid`, {});
+    es('2028-01-03');
+    expect((await cambiar(factura.id, { status: 'issued' })).status).toBe(200);
+
+    const f = getInvoice(factura.id)!;
+    expect(f).toMatchObject({ number: 'FRA-2028-0001', issued_at: madrid('2028-01-03'), operation_date: madrid('2027-12-31', 23, 30) });
+    expect(await trimestres(2027)).toEqual([0, 0, 0, 20000]);
+    expect(await trimestres(2028)).toEqual([0, 0, 0, 0]);
+    const pdf = textoPdf((await pedir('GET', `/api/invoices/${f.id}/pdf`, admin)).bruto);
+    expect(pdf).toMatch(/Fecha de expedici.{1,4}n: 03\/01\/2028/);
+    expect(pdf).toMatch(/Fecha de operaci.{1,4}n: 31\/12\/2027/);
+  });
+
+  it('la fecha de operación es la del cobro solo si es anterior a la factura y no hay otra previa', async () => {
+    saveQuoteSettings({ onAccept: 'draft' });
+    es('2027-12-30', 9);
+    const a = await aceptar([linea('Web de una página', 20000)]);
+    const b = await aceptar([linea('Web de una página', 20000)]);
+    for (const x of [a, b]) await bien('POST', `/api/quotes/${x.quoteId}/paid`, {});
+    es('2027-12-30', 18);
+    expect((await cambiar(a.factura.id, { status: 'issued' })).status).toBe(200);
+    expect(getInvoice(a.factura.id)!.operation_date).toBeNull();
+    es('2028-01-03');
+    expect((await cambiar(b.factura.id, { operationDate: madrid('2027-12-15'), status: 'issued' })).status).toBe(200);
+    expect(getInvoice(b.factura.id)!.operation_date).toBe(madrid('2027-12-15'));
+    // Un borrador que se registra como cobrado, con la fecha de un cobro anterior.
+    const c = await borrador(cuenta(), [{ label: 'Web', kind: 'custom', qty: 1, unitCents: 10000, taxRate: 21 }]);
+    expect((await cambiar(c, { status: 'paid', paidAt: madrid('2027-12-31') })).status).toBe(200);
+    expect(getInvoice(c)).toMatchObject({ number: 'FRA-2028-0002', operation_date: madrid('2027-12-31'), paid_at: madrid('2027-12-31') });
+  });
 });
 
 describe('cuota anual por adelantado', () => {

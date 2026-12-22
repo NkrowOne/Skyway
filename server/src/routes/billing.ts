@@ -27,6 +27,7 @@ import {
   listRectificationsOf,
   listTiers,
   markChargesInvoiced,
+  negocioGet,
   negocioRun,
   planContractedSince,
   reopenChargesForInvoice,
@@ -935,6 +936,24 @@ function prorationLabel(factor: number, nominalMs: number): string {
 }
 
 /**
+ * Fecha de operación que le corresponde a una factura que se emite otro día que
+ * su cobro, o null si no cambia. Un pago recibido antes de la factura es un
+ * anticipo: el IVA nace ese día (art. 75.Dos LIVA) y la factura lo dice (art.
+ * 6.1.i RD 1619/2012). Sin ella, un cobro de diciembre facturado en enero iría
+ * al libro del año siguiente. Una fecha de operación anterior al cobro se respeta.
+ */
+function cobroAnterior(inv: InvoiceRow, issuedAt: number, extra: Record<string, unknown>): number | null {
+  if (inv.invoice_type === 'rectificativa') return null;
+  const cobro =
+    (extra.paid_at as number | undefined) ??
+    inv.paid_at ??
+    negocioGet<{ paid_at: number }>('SELECT paid_at FROM quotes WHERE deposit_invoice_id = ? AND paid_at IS NOT NULL LIMIT 1', inv.id)?.paid_at;
+  if (!cobro || diaMadrid(cobro) >= diaMadrid(issuedAt)) return null;
+  const operacion = (extra.operation_date as number | null | undefined) ?? inv.operation_date;
+  return operacion && operacion <= cobro ? null : cobro;
+}
+
+/**
  * Emite una factura de forma atómica: congela los datos fiscales del emisor y del
  * destinatario, asigna el número de la serie que corresponda (por ejercicio) y la
  * bloquea (inmutable). Idempotente sobre lo ya congelado/numerado; sirve para los
@@ -956,6 +975,8 @@ function performEmission(inv: InvoiceRow, target: 'issued' | 'paid', extra: Reco
       // El vencimiento se resuelve AQUÍ y se congela: es lo que se imprime en la
       // factura y lo que la morosidad usa para contar los días de impago.
       fields.due_at = issuedAt + profile.paymentTermsDays * 86_400_000;
+      const cobro = cobroAnterior(inv, issuedAt, extra);
+      if (cobro !== null) fields.operation_date = cobro;
       fields.issuer_snapshot = JSON.stringify(issuerSnapshot(profile));
       if (ws) {
         fields.client_name = ws.name;

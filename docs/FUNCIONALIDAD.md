@@ -4645,7 +4645,8 @@ siguen en la ficha de su cuenta (Facturación).
 importarlo en los modelos 303 y 130. Siempre va desde el 1 de enero: la Agencia no
 admite un trimestre suelto. Los días son los de Madrid; el trimestre de una factura
 emitida sale de la operación (o de la expedición) y el de una recibida, del día en
-que se apunta. Una rectificativa va al trimestre en que se emite, nunca al de la
+que se apunta. Si el cobro llega un día antes que la factura, la operación es la del
+cobro (`cobroAnterior`, art. 75.Dos de la Ley del IVA). Una rectificativa va al trimestre en que se emite, nunca al de la
 factura que corrige (art. 89.cinco de la Ley del IVA); la columna «Fecha Operación»
 conserva la de la original. Una fila por tipo de IVA; la retención, solo en la primera. No
 entran borradores, anuladas ni facturas en otra moneda. Un gasto y su anulación en

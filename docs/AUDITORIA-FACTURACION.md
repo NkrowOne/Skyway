@@ -250,6 +250,7 @@ temporal (`scratchpad/r2/`).
 | 77 | **Fechas del PDF en UTC**: emitida el 1 de enero a las 00:30, llevaba número del año nuevo y fecha del 31 de diciembre. «Facturado este mes» y el cuadre de Stripe tenían el mismo desfase. | Todo en `Europe/Madrid`. |
 | 78 | Anular una factura de un trimestre terminado la quitaba de su libro sin dejar rastro. | 409 `closed_quarter`: se rectifica. |
 | 79 | Una factura rectificada en parte no se podía volver a corregir. | Cada rectificativa parte de lo que dejó la anterior. |
+| 80 | **Cobro de un año con la factura emitida en el siguiente**: si el cliente pagaba con el número del presupuesto y la factura seguía en borrador, el libro la contaba en el año de la emisión. | La fecha de operación es la del cobro (art. 75.Dos LIVA; art. 6.1.i RD 1619/2012). |
 
 Resuelto (18-12-2026): la factura **a medida** tomaba por defecto el periodo
 del ciclo en curso y, al emitirse con `period_start` igual al ancla, la
