@@ -80,6 +80,21 @@ export const RUTAS_AGENTES = {
   'GET /api/agentes/trabajos': 'clientes',
 } as const satisfies Record<string, ClaseRuta>;
 
+/**
+ * Las órdenes del servidor que puede pedir la clave, aparte de `ORDENES`
+ * (`ordenes.ts`): una orden nueva del panel no se abre sola a los agentes.
+ */
+const ORDENES_AGENTES: Record<string, readonly string[]> = {
+  actualizar: ['skyway', 'mailway'],
+  reiniciar: ['skyway', 'traefik', 'mailway'],
+  activar: ['parches'],
+};
+
+export function ordenDeAgentes(cuerpo: unknown): boolean {
+  const { accion, pieza } = (cuerpo ?? {}) as { accion?: unknown; pieza?: unknown };
+  return typeof accion === 'string' && typeof pieza === 'string' && Object.hasOwn(ORDENES_AGENTES, accion) && ORDENES_AGENTES[accion].includes(pieza);
+}
+
 export interface AgentesKeyRow extends ClaveGuardada {
   key_hash: string;
   prefix: string;

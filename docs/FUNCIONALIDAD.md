@@ -3724,7 +3724,7 @@ no tenga que guardar un token `sky_` de administrador, que lo puede todo
   cliente con clave de IA (`POST /api/clients/onboard` con `ai`) sigue
   exigiendo sesión del navegador.
 - **Aviso de cambios que reducen un cobro** (`avisoprecios.ts`): lo que reduce un cobro y
-  llega con la clave de gestión (bajar un precio, ponerlo a 0, archivar o
+  llega con la clave de gestión o la de los agentes (bajar un precio, ponerlo a 0, archivar o
   eliminar en productos, planes, suscripciones, cargos y tarifas de IA; cambiar
   el medidor de un producto; el descuento o el plan de una cuenta; más cuota,
   otro modo de consumo o la exención de impago; rectificar a la baja, reducir,

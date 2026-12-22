@@ -36,7 +36,8 @@ no una norma escrita.**
 **Proyecto de webs.** Se comprueba en cada petición: sin cuenta de cliente y con
 solo webs subidas dentro. Si recibe otro tipo de servicio o pasa a un cliente, la
 clave deja de abrirlo. Así no alcanza Skyway, Mailway ni la base de nubimio.com.
-Una web nueva es siempre `<palabra>.<dominio de la clave>`.
+Una web nueva es siempre `<palabra>.<dominio de la clave>`, nunca `www`, que se
+quedaría también con el propio dominio.
 
 **Clientes.** La respuesta se monta campo a campo y cada texto tiene que tener la
 forma de su campo: un nombre escrito en el número de un documento no sale. El
@@ -57,8 +58,21 @@ están configurados.
 **Textos libres.** Solo hay cuatro, y cada uno con su motivo: el catálogo y las
 condiciones del presupuesto (son de Nubimio y los mismos para todos), la salida de
 una orden del servidor y el registro de construcción y arranque de un despliegue, sin
-el que no se puede corregir uno fallido. El registro de la aplicación en marcha no se
-abre: lleva nombres, correos e IP.
+el que no se puede corregir uno fallido. Los dos últimos salen tachados
+(`limpiarParaIA`): los valores de las variables del proyecto, todo lo que tenga forma
+de clave, y los correos, teléfonos, NIF e IP públicas. El registro de la aplicación en
+marcha no se abre: lleva nombres, correos e IP.
+
+**Órdenes del servidor.** Lista propia (`ORDENES_AGENTES`): actualizar Skyway y
+Mailway; reiniciar Skyway, Traefik y Mailway; activar los parches. Una orden nueva del
+panel no se abre a los agentes hasta añadirla ahí.
+
+**Precios.** Bajar un precio del catálogo con esta clave avisa a la administración,
+igual que desde el panel de Nubimio (`avisoprecios.ts`).
+
+**Cuentas suspendidas.** Si la cuenta no está activa o tiene la web parada por impago,
+reiniciar, desplegar y volver atrás responden `409 cuenta_suspendida`: la web vuelve
+con el pago o la pone en marcha una persona.
 
 ## Lo que no abre y quién lo hace
 

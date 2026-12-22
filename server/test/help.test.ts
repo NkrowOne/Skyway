@@ -183,6 +183,12 @@ describe('detectRuntimeIssues', () => {
     expect(out).not.toContain('abcdefghijklmnop');
   });
 
+  it('maskSecrets conoce todas las claves de Skyway y de Mailway', () => {
+    for (const prefijo of ['skai', 'sky', 'ska', 'skg', 'sgs', 'skp', 'skc', 'ske', 'skw', 'mwt', 'mw']) {
+      expect(maskSecrets(`usando ${prefijo}_AbCdEf0123456789`), prefijo).toBe(`usando ${prefijo}_•••`);
+    }
+  });
+
   it('no devuelve más de cinco hallazgos', () => {
     const logs = [
       'X is not defined',

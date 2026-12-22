@@ -9,6 +9,7 @@ import {
   crearClaveAgentes,
   getClaveAgentes,
   listarClavesAgentes,
+  ordenDeAgentes,
   revocarClaveAgentes,
   RUTAS_AGENTES,
 } from '../agentesauth';
@@ -32,12 +33,14 @@ import { estadoClave } from '../clavecerrada';
 import { getBillingProfile } from '../company';
 import { config } from '../config';
 import { situacionCopias } from '../copiasexternas';
+import { cortadaPorImpago } from '../corteimpago';
 import {
   createService,
   deploymentSummary,
   getDeployment,
   getProject,
   getService,
+  getWorkspace,
   hostMetricsRange,
   lastSuccessfulBuildKey,
   latestDeployment,
@@ -56,6 +59,7 @@ import {
   uniqueServiceSlug,
 } from '../db';
 import { claveWebSubida, triggerDeploy } from '../deploy/deployer';
+import { limpiarParaIA, secretosDelServicio } from '../deploy/explicacionia';
 import { hostDisk } from '../disk';
 import { dockerAvailable } from '../docker/client';
 import { dockerSnapshot, runtimeIn } from '../docker/sampler';
@@ -67,6 +71,7 @@ import { bucketHostMetrics } from '../metrics';
 import { situacionOrdenes } from '../ordenes';
 import { listProvisionJobs } from '../provision';
 import { confirmsDeletion } from '../purge';
+import { isWorkspaceActive } from '../quota';
 import { listQuotes, quoteSummary } from '../quotes';
 import { rateLimit } from '../ratelimit';
 import { listRequests } from '../requests';
@@ -149,6 +154,17 @@ function esDelRepo(s: ServiceRow, repo: string): boolean {
   if (s.type !== 'git') return false;
   const slug = parseGithubSlug((s.config as GitConfig).repoUrl ?? '');
   return !!slug && `${slug.owner}/${slug.repo}`.toLowerCase() === repo;
+}
+
+/**
+ * El impago para la web de un cliente y reiniciarla, desplegarla o volver atrás
+ * la pondría otra vez en marcha: eso lo hace el pago, o una persona en el panel.
+ */
+function cuentaParada(project: ProjectRow, reply: FastifyReply): boolean {
+  const cuenta = project.workspace_id ? getWorkspace(project.workspace_id) : undefined;
+  if (!cuenta || (isWorkspaceActive(cuenta) && !cortadaPorImpago(cuenta.id))) return false;
+  reply.code(409).send({ error: 'La cuenta está suspendida: sus servicios no se pueden poner en marcha con esta clave.', code: 'cuenta_suspendida' });
+  return true;
 }
 
 /** Cuenta de cada proyecto, para ponerle el código a un servicio o a una alerta. */
@@ -245,11 +261,14 @@ export async function agentesRoutes(app: FastifyInstance): Promise<void> {
         activas: s.activas,
         enCurso: s.enCurso ? una(s.enCurso) : null,
         pendientes: s.pendientes,
-        historial: s.historial?.map((o) => ({ ...una(o), fin: o.fin, resultado: o.resultado, codigo: o.codigo, detalle: o.detalle })) ?? [],
+        historial: s.historial?.map((o) => ({ ...una(o), fin: o.fin, resultado: o.resultado, codigo: o.codigo, detalle: o.detalle && limpiarParaIA(o.detalle, []) })) ?? [],
         versiones: s.versiones,
       };
     });
-    scope.post('/api/agentes/ordenes', async (req, reply) => pedirOrden(req, reply, claveAgentes.actor(req.agente!)));
+    scope.post('/api/agentes/ordenes', async (req, reply) => {
+      if (!ordenDeAgentes(req.body)) return reply.code(403).send({ error: 'Esta clave no puede pedir esa orden.', code: 'orden_no_permitida' });
+      return pedirOrden(req, reply, claveAgentes.actor(req.agente!));
+    });
 
     // ===== Solo las webs del proyecto de la clave =====
 
@@ -285,7 +304,11 @@ export async function agentesRoutes(app: FastifyInstance): Promise<void> {
       const body = z
         .object({
           nombre: z.string().regex(NOMBRE_WEB, 'El nombre solo admite minúsculas, cifras y guiones.'),
-          subdominio: z.string().regex(NOMBRE_WEB, 'El subdominio es una sola palabra: minúsculas, cifras y guiones.'),
+          subdominio: z
+            .string()
+            .regex(NOMBRE_WEB, 'El subdominio es una sola palabra: minúsculas, cifras y guiones.')
+            // Con «www», la pareja sería el propio dominio de la clave.
+            .refine((s) => s !== 'www', '«www» no se admite como subdominio.'),
         })
         .strict('Una web nueva solo lleva nombre y subdominio.')
         .parse(req.body);
@@ -393,6 +416,7 @@ export async function agentesRoutes(app: FastifyInstance): Promise<void> {
       if (found.service.type !== 'git') {
         return reply.code(400).send({ error: 'Solo se despliegan los servicios de repositorio.', code: 'not_git' });
       }
+      if (cuentaParada(found.project, reply)) return reply;
       markManualAction(found.service.id);
       audit(req, 'service_deploy', { type: 'service', id: found.service.id, detail: `${found.service.name}${forzar ? ' (reconstrucción forzada)' : ''}` });
       return reply.code(202).send({ despliegue: vistaDespliegue(triggerDeploy(found.service.id, 'manual', { forceBuild: forzar })) });
@@ -400,7 +424,8 @@ export async function agentesRoutes(app: FastifyInstance): Promise<void> {
 
     scope.post('/api/agentes/servicios/:id/reiniciar', async (req, reply) => {
       const found = servicioDe(req, reply);
-      return found ? responderAccion(req, reply, found, 'restart') : reply;
+      if (!found || cuentaParada(found.project, reply)) return reply;
+      return responderAccion(req, reply, found, 'restart');
     });
 
     scope.get('/api/agentes/despliegues/:id', async (req, reply) => {
@@ -413,17 +438,21 @@ export async function agentesRoutes(app: FastifyInstance): Promise<void> {
      * El registro de construcción y arranque: el único texto libre de esta
      * clase, porque sin él no se puede arreglar un despliegue fallido. El de la
      * aplicación en marcha (`runtime_logs` y Docker) no se lee: lleva nombres,
-     * correos e IP de los visitantes.
+     * correos e IP de los visitantes. Este también puede llevar algo así (las
+     * últimas líneas de un contenedor que no arranca), y sale tachado.
      */
     scope.get('/api/agentes/despliegues/:id/registro', async (req, reply) => {
       const d = getDeployment(idDe(req));
       if (!d) return reply.code(404).send({ error: 'Despliegue no encontrado', code: 'despliegue_no_encontrado' });
-      return { despliegue: vistaDespliegue(d), registro: d.logs };
+      const service = getService(d.service_id);
+      return { despliegue: vistaDespliegue(d), registro: limpiarParaIA(d.logs ?? '', service ? secretosDelServicio(service) : []) };
     });
 
     scope.post('/api/agentes/despliegues/:id/volver', async (req, reply) => {
       const d = deploymentSummary(idDe(req));
       if (!d) return reply.code(404).send({ error: 'Despliegue no encontrado', code: 'despliegue_no_encontrado' });
+      const project = getProject(getService(d.service_id)?.project_id ?? '');
+      if (project && cuentaParada(project, reply)) return reply;
       const r = await volverAVersion(req, d);
       if (!r.ok) return reply.code(r.status).send(r.cuerpo);
       return reply.code(202).send({ despliegue: vistaDespliegue(r.deployment) });

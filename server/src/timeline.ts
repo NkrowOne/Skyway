@@ -803,7 +803,7 @@ export const TITULOS_ADMIN: Record<string, string> = {
   analitica_visitante_consultado: 'Datos de un visitante consultados',
   analitica_visitante_borrado: 'Recorridos de un visitante eliminados',
   sessions_rotated: 'Sesiones cerradas',
-  price_lowered: 'Cobro reducido desde el panel de Nubimio',
+  price_lowered: 'Cobro reducido',
   settings_updated: 'Ajustes modificados',
   setting_encrypted: 'Clave de Ajustes cifrada',
   setup: 'Instalación inicial',

@@ -14,7 +14,8 @@ import { vistaAlerta, vistaDespliegue, vistaFactura } from '../src/agentesvistas
 import { buildApp } from '../src/app';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
-import { closeDb, createProject, createService, createUser, createWorkspaceRow, getService, initDb, insertApiToken, negocioAll, negocioRun } from '../src/db';
+import { closeDb, createDeployment, createProject, createService, createUser, createWorkspaceRow, getService, initDb, insertApiToken, negocioAll, negocioRun, setEnv, updateDeployment, updateWorkspace } from '../src/db';
+import { ORDENES } from '../src/ordenes';
 import { saveQuoteSettings } from '../src/quotes';
 import { guardarAjustesRegistrador } from '../src/registrador';
 import { guardarRemitente } from '../src/remitente';
@@ -221,7 +222,7 @@ describe('las webs propias', () => {
     expect(r.status, r.texto).toBe(201);
     expect(r.json.web.dominios).toContain(`prueba.${DOMINIO}`);
     web = r.json.web.id;
-    for (const malo of [{ subdominio: 'a.b' }, { subdominio: 'cliente.test' }, { subdominio: '' }, { subdominio: 'otra', domains: ['cliente.test'] }, { subdominio: 'otra', redirecciones: [] }]) {
+    for (const malo of [{ subdominio: 'www' }, { subdominio: 'a.b' }, { subdominio: 'cliente.test' }, { subdominio: '' }, { subdominio: 'otra', domains: ['cliente.test'] }, { subdominio: 'otra', redirecciones: [] }]) {
       expect((await pedir('POST', '/api/agentes/webs', agente, { nombre: 'otra', ...malo })).status, JSON.stringify(malo)).toBe(400);
     }
     expect((await pedir('POST', '/api/agentes/webs', agente, { nombre: 'maqueta-prueba', subdominio: 'otra' })).json.code).toBe('nombre_ocupado');
@@ -287,6 +288,88 @@ describe('los servicios de un cliente', () => {
     expect(r.json.despliegue).toMatchObject({ servicio: servicioAjeno, disparador: 'manual' });
     const actores = negocioAll<{ actor: string }>("SELECT actor FROM audit_log WHERE action = 'service_deploy'").map((a) => a.actor);
     expect(actores).toEqual(['agentes:PRUEBA']);
+  });
+});
+
+describe('el registro de un despliegue', () => {
+  const registroDe = async (logs: string) => {
+    const d = createDeployment(servicioAjeno, 'manual');
+    updateDeployment(d.id, { logs });
+    const r = await pedir('GET', `/api/agentes/despliegues/${d.id}/registro`, agente);
+    expect(r.status).toBe(200);
+    return r.json.registro as string;
+  };
+
+  it('sale sin las variables del servicio ni la contraseña de la base a la que se conecta', async () => {
+    const base = createService(ajeno.id, 'Datos', 'datos', 'database', { template: 'postgres', version: '16' } as never);
+    setEnv(base.id, { POSTGRES_PASSWORD: 'clavebase99', DATABASE_URL: 'postgres://app:clavebase99@datos:5432/app' });
+    setEnv(servicioAjeno, { TOKEN_X: 'valorOpaco123456', DATABASE_URL: '${{Datos.DATABASE_URL}}' });
+    const registro = await registroDe('usando valorOpaco123456\npostgres://app:clavebase99@datos:5432/app\nla contraseña es clavebase99\nerror en server.js:12');
+    expect(registro).not.toMatch(/valorOpaco|clavebase99/);
+    expect(registro).toContain('error en server.js:12');
+    negocioRun('DELETE FROM services WHERE id = ?', base.id);
+    setEnv(servicioAjeno, {});
+  });
+
+  it('sale sin correos, teléfonos, NIF ni IP públicas, y conserva lo que sirve para corregirlo', async () => {
+    const registro = await registroDe(
+      ['de ana.garcia@cliente.test y peña@año.es desde 85.54.12.9 y 2a02:9130:80::1f', 'tel 612345678, +34 612 34 56 78, 91 123 45 67, +44 20 7946 0958', 'NIF 12345678Z y X1234567L', '2026-12-22T22:17:29.123Z connect ECONNREFUSED 172.18.0.5:5432', 'npm error typescript@5.0.4 std::vector 1797978255050 a1b2c3d4e5f6'].join('\n'),
+    );
+    expect(registro).not.toMatch(/garcia|peña|85\.54|9130|612|7946|91 123|12345678Z|X1234567L/);
+    for (const util of ['2026-12-22T22:17:29.123Z', '172.18.0.5:5432', 'typescript@5.0.4', 'std::vector', '1797978255050', 'a1b2c3d4e5f6']) expect(registro).toContain(util);
+  });
+
+  it('una línea de cientos de miles de caracteres no bloquea el panel', async () => {
+    for (const linea of ['a'.repeat(400_000), '1.'.repeat(200_000), 'ab:'.repeat(130_000), '6 '.repeat(200_000)]) {
+      const inicio = performance.now();
+      await registroDe(linea);
+      expect(performance.now() - inicio, linea.slice(0, 6)).toBeLessThan(2000);
+    }
+  });
+});
+
+describe('una cuenta con la web parada por impago', () => {
+  const acciones = async () => {
+    const d = createDeployment(servicioAjeno, 'manual');
+    updateDeployment(d.id, { status: 'success', image_tag: 'imagen:1' });
+    const codigos = [];
+    for (const ruta of [`servicios/${servicioAjeno}/reiniciar`, `servicios/${servicioAjeno}/desplegar`, `despliegues/${d.id}/volver`]) {
+      codigos.push((await pedir('POST', `/api/agentes/${ruta}`, agente)).json.code);
+    }
+    return codigos;
+  };
+  const corte = (objetivo: string) =>
+    negocioRun('INSERT OR REPLACE INTO cortes_impago (workspace_id, objetivo, web_hecho, correo_hecho, correo_clientes, created_at, updated_at) VALUES (?, ?, 1, 1, ?, 1, 1)', ajeno.workspace_id, objetivo, '[]');
+  const PARADA = ['cuenta_suspendida', 'cuenta_suspendida', 'cuenta_suspendida'];
+
+  it('no se pone en marcha con esta clave, aunque la cuenta siga activa', async () => {
+    corte('suspendido');
+    expect(await acciones()).toEqual(PARADA);
+    corte('activo');
+    expect(await acciones()).not.toContain('cuenta_suspendida');
+    negocioRun('DELETE FROM cortes_impago');
+  });
+
+  it('tampoco si la cuenta no está activa', async () => {
+    updateWorkspace(ajeno.workspace_id!, { status: 'suspended' });
+    expect(await acciones()).toEqual(PARADA);
+    updateWorkspace(ajeno.workspace_id!, { status: 'active' });
+  });
+});
+
+describe('las órdenes del servidor', () => {
+  const pedirOrden = (accion: string, pieza: string) => pedir('POST', '/api/agentes/ordenes', agente, { accion, pieza, motivo: 'PRUEBA de la lista de órdenes' });
+
+  it('son una lista propia: una orden nueva de Skyway no se abre a la clave', async () => {
+    const abiertas = ['actualizar skyway', 'actualizar mailway', 'reiniciar skyway', 'reiniciar traefik', 'reiniciar mailway', 'activar parches'];
+    const piezas = ['skyway', 'traefik', 'mailway', 'parches', 'traslado', 'constructor'];
+    for (const accion of [...Object.keys(ORDENES), 'desactivar', 'constructor']) {
+      for (const pieza of piezas) {
+        const { json } = await pedirOrden(accion, pieza);
+        // Las admitidas llegan hasta el servidor, que en las pruebas no atiende órdenes.
+        expect(json.code, `${accion} ${pieza}`).toBe(abiertas.includes(`${accion} ${pieza}`) ? 'ordenes_no_instaladas' : 'orden_no_permitida');
+      }
+    }
   });
 });
 
