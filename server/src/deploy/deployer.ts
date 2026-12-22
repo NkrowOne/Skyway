@@ -27,6 +27,7 @@ import {
   takeInterruptedDeployments,
 } from '../db';
 import { limpiarCacheCompilacion } from '../cachecompilacion';
+import { cortadoPorImpago, marcarTratados, MOTIVO_RETENIDO, RETENIDO_POR_IMPAGO, retenidosDeCuenta } from '../cortado';
 import {
   AUTODEPLOY_ALERT_TYPE,
   ESTRATEGIA_ALERT_TYPE,
@@ -286,6 +287,30 @@ export async function cancelServiceDeployments(serviceIds: string[], graceMs = 1
   return vivos();
 }
 
+/**
+ * Deja un despliegue retenido por el impago de la cuenta: no se ejecuta, se ve
+ * en el historial con su motivo y `desplegarRetenidos` lo lanza al pagar.
+ */
+function retener(deploymentId: string): void {
+  updateDeployment(deploymentId, { status: 'canceled', error: MOTIVO_RETENIDO, finished_at: now(), interrupted: RETENIDO_POR_IMPAGO });
+  emitDeploy(deploymentId, { type: 'done', status: 'canceled', error: null });
+  publishFeed(deploymentId);
+}
+
+/**
+ * El impago va a parar un servicio: su despliegue en marcha se corta y queda
+ * retenido, como los que lleguen después (los que están en cola se retienen
+ * solos al tocarles el turno). Devuelve `false` si sigue vivo al vencer el
+ * plazo: pararlo entonces no serviría, porque volvería a crear el contenedor.
+ */
+export async function retenerDespliegueEnMarcha(serviceId: string, graceMs = 30_000): Promise<boolean> {
+  const vivos = () => activeDeploymentIdsForServices([serviceId]).filter((id) => activeJobs.has(id));
+  for (const id of vivos()) abortJob(activeJobs.get(id)!, MOTIVO_RETENIDO);
+  const deadline = Date.now() + graceMs;
+  while (vivos().length > 0 && Date.now() < deadline) await sleep(100);
+  return vivos().length === 0;
+}
+
 interface DeployContext {
   deployment: DeploymentRow;
   log: (line: string) => void;
@@ -374,10 +399,20 @@ export function triggerDeploy(
   trigger: string,
   opts: { imageTag?: string; forceBuild?: boolean; targetCommit?: string } = {},
 ): DeploymentRow {
+  // Cortado por impago: se comprueba antes de crear la fila, para que la parada
+  // del servicio no se borre. Vale para todos los orígenes (el botón, GitHub,
+  // la consulta periódica, la API, una web subida, las variables de correo).
+  const servicio = getService(serviceId);
+  const retenido = !!servicio && cortadoPorImpago(servicio);
   const deployment = createDeployment(serviceId, trigger, opts.imageTag ?? null, {
     forceBuild: opts.forceBuild,
     targetCommit: opts.targetCommit ?? null,
+    conservarParada: retenido,
   });
+  if (retenido) {
+    retener(deployment.id);
+    return getDeployment(deployment.id) ?? deployment;
+  }
   // Se anuncia YA, en cola: el aviso de «versión nueva en camino» no puede
   // esperar a que haya un hueco de build libre.
   if (deletingServices.has(serviceId)) {
@@ -491,6 +526,32 @@ export function resumeInterruptedDeployments(): { retried: number; alerted: numb
   return { retried, alerted };
 }
 
+/**
+ * Al pagar: lo que llegó durante el corte por impago se despliega una vez por
+ * servicio. Si algo de lo retenido traía código nuevo, se construye; si todo
+ * era la misma versión con otras variables, se repite el último tal cual.
+ */
+export function desplegarRetenidos(workspaceId: string): number {
+  let lanzados = 0;
+  for (const { serviceId, filas, vigente } of retenidosDeCuenta(workspaceId)) {
+    if (vigente) {
+      const conImagen = (f: (typeof filas)[number]) => !!f.image_tag && CON_IMAGEN_AL_REINTENTAR.has(f.trigger);
+      const conCodigo = filas.filter((f) => !conImagen(f));
+      const candidatas = conCodigo.length > 0 ? conCodigo : filas;
+      const manda = candidatas[candidatas.length - 1];
+      markManualAction(serviceId); // el intercambio no es una caída
+      triggerDeploy(serviceId, manda.trigger, {
+        imageTag: conImagen(manda) ? manda.image_tag! : undefined,
+        forceBuild: filas.some((f) => f.force_build === 1),
+        targetCommit: manda.target_commit ?? undefined,
+      });
+      lanzados += 1;
+    }
+    marcarTratados(filas);
+  }
+  return lanzados;
+}
+
 async function runDeployment(deploymentId: string): Promise<void> {
   if (shuttingDown) return;
   const deployment = getDeployment(deploymentId);
@@ -502,6 +563,8 @@ async function runDeployment(deploymentId: string): Promise<void> {
     return;
   }
   const service = getService(deployment.service_id);
+  // El corte por impago llegó mientras esperaba en la cola.
+  if (service && cortadoPorImpago(service)) return retener(deploymentId);
   const project = service ? getProject(service.project_id) : undefined;
   const log = makeLogger(deploymentId);
   const job: ActiveJob = { canceled: false, procs: new Set(), onCancel: new Set() };
@@ -642,6 +705,8 @@ async function runDeployment(deploymentId: string): Promise<void> {
         finished_at: now(),
         // Cortado por el apagado: el siguiente arranque avisa y lo reintenta.
         ...(reason === SHUTDOWN_REASON ? { interrupted: 1 } : {}),
+        // Cortado por el impago: se lanza otra vez al pagar.
+        ...(reason === MOTIVO_RETENIDO ? { interrupted: RETENIDO_POR_IMPAGO } : {}),
       });
       emitDeploy(deploymentId, { type: 'done', status: 'canceled', error: null });
       publishFeed(deploymentId);
