@@ -71,7 +71,12 @@ guarda) y `vence`. Esos datos se corrigen con `PATCH /api/documentos/:id` (`inte
   o ya han vencido. La administración recibe un aviso 30 días antes de cada vencimiento (`documentosTick`).
 - Qué documentos tiene que haber lo decide Legal y lo enseña el panel de Nubimio. La lista no está aquí.
 - Un token de API de administración puede guardarlos, archivarlos y eliminar un borrador. Con los de un
-  cliente no puede hacer nada: `403 session_required`.
+  cliente solo puede preparar el borrador de una plantilla, retirarlo y marcar los casos de la cuenta: el
+  historial lo apunta como «(token de API)». Subir un PDF, firmar, enviar, avisar, anular o dar por buena una
+  firma exige la sesión de una persona: `403 session_required`.
+- Al avisar a una cuenta sin nadie con acceso, se le da con el correo de su ficha (`acceso_creado` en el historial).
+  La ficha del documento lo dice en `destinatario`, quien envía lo devuelve en `correo` y, si ya no es el mismo,
+  no se firma ni se envía: `409 recipient_changed`. Sin `correo` no se da acceso.
 - `pdfFirmado` guarda, junto al original sin cambios, una copia completada con la firma.
 - El fichero puede llevar datos personales de quien firma: nunca va a un repositorio.
 
