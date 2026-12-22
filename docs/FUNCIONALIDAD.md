@@ -3918,7 +3918,10 @@ seguir: repetir no duplica nada.
 - **Publicar**: proyecto «Web de X» en la cuenta del cliente, servicio de web
   estática con los ficheros de la maqueta (`maqueta-<propuestaSlug>`) sin las
   partes de la propuesta (`<!--nubimio:propuesta-->`, páginas con
-  `nubimio-solo-propuesta` y el `robots.txt` de la maqueta), despliegue y buzón
+  `nubimio-solo-propuesta` y el `robots.txt` de la maqueta) y con lo que piden los
+  buscadores en el dominio del cliente: `robots.txt`, `sitemap.xml` y la
+  dirección canónica de cada página. Si una maqueta sin esas marcas conserva el
+  aviso de propuesta o el `noindex`, no se publica. Después, despliegue y buzón
   del plan básico de Mailway (`info@` si el dominio es nuevo) con su enlace de
   configuración.
 - **Aviso legal** (`avisoweb.ts`, texto según el modelo de Legal): ninguna web se
@@ -4185,7 +4188,9 @@ saldo de Dondominio. El saldo (`account/info`) se consulta cada 6 h y antes de
 cada registro, también con WhatsApp apagado (`saldoDondominioTick`): por debajo de
 `dondominioUmbralCents` se abre además una alerta de Skyway, con sus canales, que
 se cierra al recargar. Un día sin poder leerlo también avisa. La última lectura
-sale en `GET /api/registrador/ajustes` (`dondominio.saldo`). Si no llega para la
+sale en `GET /api/registrador/ajustes` (`dondominio.saldo`).
+Si Dondominio rechaza la consulta (clave, IP sin autorizar), avisa enseguida, guarda el
+motivo en `dondominio.saldoError` y repite cada hora. Si no llega para la
 compra, el registro falla con aviso urgente.
 
 **Variables del servicio del bot** (escritas al guardar Ajustes o emitir la
