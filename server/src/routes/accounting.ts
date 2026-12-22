@@ -5,6 +5,7 @@ import { requireAdmin, requireAuth } from '../auth';
 import { audit } from '../audit';
 import { exigirSesionDeSkyway } from '../gestionauth';
 import { getInvoice, getSetting, listAllInvoices, listStripeCobros, quoteRefsByInvoice, setSetting } from '../db';
+import { avisarCambioDeEmisor } from '../legal';
 import { facturasDelLibro, libroRegistroCsv } from '../libroregistro';
 import { getBillingAutomation, setBillingAutomation } from '../billingsettings';
 import {
@@ -203,6 +204,7 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
       footer: body.footer ?? current.footer,
     };
     setBillingProfile(next);
+    avisarCambioDeEmisor(current, next);
     // Claves de Stripe: se actualizan solo si se envían; '' las borra.
     if (body.stripeSecretKey !== undefined) setSetting('stripeSecretKey', body.stripeSecretKey || null);
     if (body.stripeWebhookSecret !== undefined) setSetting('stripeWebhookSecret', body.stripeWebhookSecret || null);

@@ -718,7 +718,7 @@ describe('rutas propias del panel', () => {
     expect(r.headers['cache-control']).toBe('no-store');
     expect(r.json).toEqual({
       ok: true,
-      version: '0.49.0',
+      version: '0.50.0',
       brand: 'Nubimio',
       user: { id: admin.id, email: 'admin@test.local', name: 'admin' },
       urls: { skyway: 'https://skyway.nubimio.test', mailway: null },

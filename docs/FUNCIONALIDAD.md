@@ -8,7 +8,7 @@
 > repos de GitHub y bases de datos sobre Docker, en un único servidor, con panel
 > web, métricas en vivo, dominios con TLS, backups y alertas.
 >
-> Versión de este documento: 0.49.0. Si el código y este documento discrepan,
+> Versión de este documento: 0.50.0. Si el código y este documento discrepan,
 > gana el código (`server/src/`).
 
 ---
@@ -202,6 +202,7 @@ server/src/
   railway/client.ts     cliente GraphQL de Railway (solo en memoria)
   railway/importer.ts   análisis y ejecución de la importación desde Railway
   quotes.ts             presupuestos: numeración, versiones, totales, enlace público, aceptación, facturas y PDF (§6.2)
+  correoaceptacion.ts   confirmación de un presupuesto aceptado en un solo correo: PDF, versiones legales, pago, factura y acceso (§6.2)
   requests.ts           solicitudes de presupuesto que llegan de la web pública (§6.2)
   brandmail.ts          correos de marca al cliente y avisos internos del negocio (`esAvisoInterno`)
   clientaccounts.ts     cuenta de cliente con su propietario y su bienvenida (alta en un paso y aceptación)
@@ -4294,7 +4295,9 @@ de la anterior enviado para la factura vencida más antigua (tabla
 antes de 7 días desde el envío. Si el plazo se cumple sin aviso, también con
 `emailOnOverdue` desactivado, no se suspende y queda la alerta interna
 `overdue_held`. La factura de un pedido que espera al cobro para empezar no
-entra en la morosidad: sigue su propio recorrido (`docs/PRESUPUESTOS.md`). Las
+entra en la morosidad: sigue su propio recorrido (`docs/PRESUPUESTOS.md`). Su
+abono tampoco, para que no tape otra deuda vencida, salvo que la factura se
+hubiera cobrado. Las
 cuentas exentas (`dunning_exempt`) no entran en ninguna etapa ni reciben avisos. Al **cobrarse** (webhook de Stripe o marca manual)
 se **reactiva** automáticamente si ya no queda ninguna factura vencida (tras
 una cancelación vuelven la web y el correo; las claves y las suscripciones

@@ -6606,6 +6606,17 @@ function ensureAceptacionesLegalesSchema(): void {
       UNIQUE (workspace_id, documento, version)
     );
     CREATE INDEX IF NOT EXISTS idx_aceptaciones_legales_doc ON aceptaciones_legales(documento, workspace_id);
+    -- El texto que enseñaba la web en cada versión (legalweb.ts). Las
+    -- aceptaciones apuntan a él con su huella. No se edita.
+    CREATE TABLE IF NOT EXISTS textos_legales (
+      documento TEXT NOT NULL,
+      version TEXT NOT NULL,
+      huella TEXT NOT NULL,
+      texto TEXT NOT NULL,
+      url TEXT NOT NULL,
+      at INTEGER NOT NULL,
+      PRIMARY KEY (documento, version, huella)
+    );
     -- Fin del contrato de una cuenta (RGPD 3, plazos.ts): desde aquí cuentan
     -- los 5 años de conservación de sus aceptaciones. Sin clave foránea: la
     -- cuenta ya no existe cuando se anota.
@@ -6614,6 +6625,7 @@ function ensureAceptacionesLegalesSchema(): void {
       fin_at INTEGER NOT NULL
     );
   `);
+  ensureColumn('aceptaciones_legales', 'huella', "huella TEXT NOT NULL DEFAULT ''");
 }
 // ---------- fin de Documentos legales ----------
 // ---------- Exportaciones de los datos de una cuenta ----------

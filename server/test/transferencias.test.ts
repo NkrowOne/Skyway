@@ -12,7 +12,7 @@ import { closeDb, getInvoice, getSetting, getUserByEmail, initDb, insertApiToken
 import { fijarFetchQontoParaPruebas, getQontoWebhookSecret, guardarClaveQonto, verificarFirmaQonto } from '../src/qonto';
 import { QuoteRow, acceptQuote, createQuote, getQuote, sendQuote } from '../src/quotes';
 import { issueInvoice, markIssuedInvoicePaid } from '../src/routes/billing';
-import { patronNumero, sincronizarQonto } from '../src/transferencias';
+import { patronNumero, sincronizarQonto, transferenciasAlDia } from '../src/transferencias';
 import { conceptoTransferencia } from '../src/util';
 import { hmacSha256, randomToken } from '../src/util';
 import { ACEPTA_LEGAL, configurarLegal } from './legal-helper';
@@ -253,6 +253,27 @@ describe('conciliación de los ingresos', () => {
     expect(getQuote(q.id)!.paid_at).not.toBeNull();
     // Leer otra vez el mismo movimiento no hace nada.
     expect((await sincronizarQonto()).cobradas).toBe(0);
+  });
+
+  it('un ingreso que no se puede procesar deja la lectura sin dar por buena', async () => {
+    const { inv } = await facturaPendiente('atasco@nuevo.test');
+    movimientos = [];
+    await sincronizarQonto();
+    expect(transferenciasAlDia()).toBe(true);
+    const buena = String(Date.now() - 2 * 86_400_000);
+    setSetting('qontoUltimaLectura', buena);
+    negocioRun("CREATE TRIGGER falla_ingreso BEFORE INSERT ON qonto_ingresos BEGIN SELECT RAISE(ABORT, 'prueba'); END");
+    try {
+      movimientos = [ingreso(inv.total_cents, inv.number!)];
+      await sincronizarQonto();
+      expect(getSetting('qontoUltimaLectura')).toBe(buena);
+      expect(transferenciasAlDia()).toBe(false);
+    } finally {
+      negocioRun('DROP TRIGGER falla_ingreso');
+    }
+    await sincronizarQonto();
+    expect(transferenciasAlDia()).toBe(true);
+    expect(getInvoice(inv.id)!.status).toBe('paid');
   });
 
   it('una transferencia de un pedido ya cancelado no se pierde: avisa y no cobra nada', async () => {
