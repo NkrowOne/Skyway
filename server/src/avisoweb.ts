@@ -5,21 +5,36 @@
  * web sin formularios, cookies ni contenido incrustado: solo se cambia con su
  * visto bueno. Los datos salen de la cuenta (los que aceptó el cliente en el
  * presupuesto) y de lo que el cliente confirma en su página del alta; nunca de
- * la maqueta. Sin titular, NIF, domicilio o correo no hay página, y sin página
- * la web no se publica (artículo 10 de la LSSI).
+ * la maqueta. Sin titular, NIF, domicilio o correo (y, en una sociedad, sin sus
+ * datos registrales) no hay página, y sin página la web no se publica (artículo
+ * 10 de la LSSI).
  *
  * Funciones puras: ni base de datos ni red.
  */
+import type { ExigeRegistro } from './registrador';
+
+export interface ProfesionAviso {
+  /** Título y país en el que se obtuvo. */
+  titulo: string;
+  normas: string;
+  /** Null si su profesión no exige colegiación. */
+  colegiado: { colegio: string; numero: string } | null;
+  /** Homologación o reconocimiento de un título de otro país. */
+  homologacion: string;
+}
 
 /** Lo que confirma el cliente. Se guarda en `altas_web.aviso_legal`. */
 export interface ConfirmacionAviso {
   /** El que se enseña: el de la actividad, que puede no ser el de facturación. */
   domicilio: string;
+  /** Cuándo son obligatorios: `exigeRegistro`. */
   registrales: string;
-  /** Actividad con autorización administrativa: sus datos y quién la supervisa. */
-  autorizacion: string;
+  /** Ha declarado que la entidad no consta en ningún registro. */
+  sinRegistro: boolean;
+  /** Actividad que necesita autorización administrativa previa: sus datos y quién la supervisa. */
+  autorizacion: { datos: string; organo: string } | null;
   /** Solo profesiones reguladas (sanidad, abogacía, arquitectura…). */
-  profesion: { titulo: string; colegio: string; numero: string; normas: string } | null;
+  profesion: ProfesionAviso | null;
   confirmadoAt: number;
 }
 
@@ -29,6 +44,7 @@ export interface DatosAviso extends Omit<ConfirmacionAviso, 'confirmadoAt'> {
   nif: string;
   correo: string;
   telefono: string;
+  registro: ExigeRegistro;
 }
 
 export interface SeccionAviso {
@@ -41,15 +57,18 @@ export const RUTA_AVISO = 'aviso-legal.html';
 const TITULO = 'Aviso legal y privacidad';
 
 /** Los datos obligatorios que faltan, con su nombre para la administración. */
-export function faltanEnAviso(d: Pick<DatosAviso, 'titular' | 'nif' | 'domicilio' | 'correo'>): string[] {
+export function faltanEnAviso(d: Pick<DatosAviso, 'titular' | 'nif' | 'domicilio' | 'correo' | 'registrales' | 'sinRegistro' | 'registro'>): string[] {
   const obligatorios: [string, string][] = [
     ['el titular', d.titular],
     ['el NIF', d.nif],
     ['el domicilio', d.domicilio],
     ['el correo', d.correo],
+    ...(d.registro === 'obligatorio' || (d.registro === 'declarado' && !d.sinRegistro) ? ([['los datos registrales, que indica el cliente en la página de su alta', d.registrales]] as [string, string][]) : []),
   ];
   return obligatorios.filter(([, v]) => !v.trim()).map(([n]) => n);
 }
+
+const sinPunto = (t: string) => t.trim().replace(/\.+$/, '');
 
 /** El modelo de Legal con los datos puestos. `visitas`: la web cuenta visitas (totales diarios, sin cookies). */
 export function seccionesAviso(d: DatosAviso, o: { visitas: boolean }): SeccionAviso[] {
@@ -61,21 +80,18 @@ export function seccionesAviso(d: DatosAviso, o: { visitas: boolean }): SeccionA
     { nombre: 'Correo electrónico', valor: d.correo },
     { nombre: 'Teléfono', valor: d.telefono },
     { nombre: 'Datos registrales', valor: d.registrales },
-    { nombre: 'Autorización administrativa', valor: d.autorizacion },
+    { nombre: 'Autorización administrativa', valor: d.autorizacion ? `${sinPunto(d.autorizacion.datos)}. Órgano supervisor: ${sinPunto(d.autorizacion.organo)}.` : '' },
   ].filter((x) => x.valor.trim());
   const p = d.profesion;
+  const profesion = p && [
+    `Título: ${sinPunto(p.titulo)}.`,
+    ...(p.homologacion ? [`Homologación o reconocimiento del título: ${sinPunto(p.homologacion)}.`] : []),
+    ...(p.colegiado ? [`Colegio profesional: ${p.colegiado.colegio} y número de colegiado: ${sinPunto(p.colegiado.numero)}.`] : []),
+    `Las normas de la profesión pueden consultarse en ${p.normas}.`,
+  ];
   return [
     { titulo: 'Titular de la web', datos, parrafos: [] },
-    ...(p
-      ? [
-          {
-            titulo: 'Datos profesionales',
-            parrafos: [
-              { texto: `Título: ${p.titulo}. Colegio profesional: ${p.colegio} y número de colegiado: ${p.numero}. Las normas de la profesión pueden consultarse en ${p.normas}.` },
-            ],
-          },
-        ]
-      : []),
+    ...(profesion ? [{ titulo: 'Datos profesionales', parrafos: [{ texto: profesion.join(' ') }] }] : []),
     {
       titulo: 'Uso de la web',
       parrafos: [

@@ -98,7 +98,7 @@ mensaje>` en `400 validation`). Importes en céntimos; fechas en milisegundos.
 | `GET /api/portal/tarifa` | Precios del catálogo que enseña la web → `{ items: [{ slug, name, priceCents, currency, interval }] }`: productos activos a precio fijo, sin IVA. `slug` no cambia al renombrar el producto; `interval`, `one_off`, `monthly` o `yearly`. El catálogo es el único sitio donde se cambia un precio |
 | `GET /api/portal/emisor` | `{ titular, nif, domicilio }` del perfil de facturación, para el aviso legal, la privacidad y los contratos de la web. Lista cerrada; vacíos si faltan. Si cambian con los documentos legales ya configurados, aviso `legal_emisor` |
 | `POST /api/portal/requests` | Solicitud (idempotente por `externalId`) → `{ id, created }` |
-| `POST /api/portal/access/request` | `{ email }` → `202 { ok: true }` |
+| `POST /api/portal/access/request` | `{ email, next? }` → `202 { ok: true }`. `next`, el nombre de la sección a la que se quería entrar (`primeros-pasos`), viaja en el enlace como `&ir=`; si no es un nombre, se ignora |
 | `POST /api/portal/access/verify` | `{ token }` → `{ user: { id, email, role }, workspace: { id, name } }` o `401 invalid_token` |
 | `GET /api/portal/quotes/by-token/:token` | `{ quote }` (marca «visto») |
 | `GET /api/portal/quotes/by-token/:token/pdf` | PDF |
@@ -121,8 +121,8 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 | `GET /api/portal/accounts/:ws/quotes/:id` | `{ quote }` |
 | `GET /api/portal/accounts/:ws/quotes/:id/pdf` | PDF |
 | `POST /api/portal/accounts/:ws/quotes/:id/accept` · `reject` · `comment` · `transfer-notice` · `stripe-link` | Igual que por enlace |
-| `GET /api/portal/accounts/:ws/legal` | `{ documentos: [{ documento, titulo, version, url, aceptada: { version, at } \| null, pendiente }] }` (también en `overview.legal`) |
-| `POST /api/portal/accounts/:ws/legal/accept` | `{ name, accept: true, versions: { encargo, dominios }, hashes }` (`hashes`, como `legalHashes`) → `{ documentos }`; pone en marcha lo que esperaba al contrato |
+| `GET /api/portal/accounts/:ws/legal` | `{ documentos: [{ documento, titulo, version, url, aceptada: { version, at } \| null, pendiente, aplica }] }`; `aplica` es falso en las condiciones de dominios si Nubimio no registra ni renueva ninguno de la cuenta (también en `overview.legal`) |
+| `POST /api/portal/accounts/:ws/legal/accept` | `{ name, accept: true, versions, hashes }` (`versions`, solo de los documentos que acepta: `encargo`, `dominios` o los dos; `hashes`, como `legalHashes`). Con el contrato enviado a firmar, `encargo` da 409 `contract_pending_signature` → `{ documentos }`; pone en marcha lo que esperaba al contrato |
 | `GET /api/portal/accounts/:ws/documentos` | `{ documentos: [{ id, referencia, tipo, tipoTitulo, titulo, version, estado, creado, enviado, firmado }] }`; nunca los borradores |
 | `GET /api/portal/accounts/:ws/documentos/:doc` | `{ documento: { …, aconsejaCertificado, declaracion, ficheros: [{ clase, sha256, bytes, creado }], firmas: [{ parte, metodo, nombre, calidad, at }] }, calidades, maxBytes }` |
 | `GET /api/portal/accounts/:ws/documentos/:doc/ficheros/:clase` | el PDF (`original`, `firmado` o `justificante`), como adjunto; cada descarga queda registrada |
@@ -132,6 +132,8 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 | `POST /api/portal/accounts/:ws/documentos/:doc/firmado` | `{ nombre, nif, calidad, acepto: true, pdf }` (base64, 10 MB) → queda `por_revisar` |
 | `POST /api/portal/accounts/:ws/sso` | `{ target: 'skyway' \| 'mailway' }` → `{ url, expiresAt }` |
 | `GET /api/portal/accounts/:ws/activity?limit=&before=` | Actividad de la cuenta → `{ items, nextBefore }` (ver «Actividad») |
+| `GET /api/portal/accounts/:ws/encargos` | Webs a medida de la cuenta → `{ encargos: [{ id, titulo, tipo, estado, urlPrueba, version, texto, conformidad, entregado }] }`. `estado`: `preparacion`, `construccion`, `revision`, `para_ti` (espera su conformidad), `publicacion` o `entregado`. `urlPrueba`, `version` y `texto` (`{ contenido, nota, huella }`: la casilla y la nota de debajo, un párrafo por línea, que se enseñan tal cual. La nota cambia si queda un segundo pago), solo en `para_ti` |
+| `POST /api/portal/accounts/:ws/encargos/:id/conformidad` | `{ commit, texto, nombre }`: la `version` que ha visto, la huella del texto leído y el nombre de quien la da → `{ ok, fecha }`. Queda como prueba 5 años desde el fin del contrato. `409 otro_texto` si el texto ha cambiado. `409 otra_version` si ya hay otra; `409 paso_no_valido` si todavía no puede darla. No publica la web: falta la aprobación de Nubimio |
 | `GET /api/portal/accounts/:ws/exportaciones` | Exportaciones de los datos de la cuenta (RGPD 1) → `{ exportaciones: [{ id, estado, motivo, bytes, sha256, pedidaEn, listaEn, caduca, descargadaEn }] }`. `estado`: `preparando`, `lista`, `error` o `caducada` |
 | `POST /api/portal/accounts/:ws/exportaciones` | Pide una → `202 { exportacion }` (se prepara en segundo plano). Una cada 24 h (`429 export_too_soon`); una a la vez (`409 export_in_progress`); `413 export_too_large`, `507 export_no_space` |
 | `GET /api/portal/accounts/:ws/exportaciones/:exp/descarga` | El ZIP en flujo (`application/zip`, `no-store`, hasta 2 GB); `410 export_gone` si caducó. La web lo pasa en flujo, nunca entero en memoria. Anota la entrega (`descargadaEn`) |
@@ -539,10 +541,17 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
     un dato que ya sirve no cambia (`409 titular_completo`). Si el alta se había
     detenido por eso, continúa. `400 telefono_invalido` o `domicilio_invalido`.
   - `POST …/aviso` (10/min): el cliente confirma el aviso legal de su web.
-    `{ domicilio, registrales?, autorizacion?, regulada, profesion? }`;
-    `profesion` (`{ titulo, colegio, numero, normas }`, `normas` una URL) solo y
-    siempre con `regulada: true`. `400 aviso_invalido`; `409 aviso_cerrado` si la
-    web ya está publicada. La vista lleva `aviso` (datos, `confirmado` y el
+    `{ domicilio, registrales?, sinRegistro?, autorizada, autorizacion?, regulada, profesion? }`.
+    Las dos preguntas (`autorizada` y `regulada`) se contestan siempre.
+    `autorizacion` (`{ datos, organo }`) va solo y siempre con `autorizada: true`;
+    `profesion` (`{ titulo, normas, colegiado, homologacion? }`, `normas` una URL y
+    `colegiado` `{ colegio, numero }` o `null` si no se exige colegiación), con
+    `regulada: true`. `registro`, en la vista, dice qué se exige por la letra
+    del NIF: `obligatorio` (sociedades y cooperativas), `declarado` (asociaciones y
+    fundaciones: `registrales` o `sinRegistro: true`, no los dos) u `opcional`. Si
+    falta: `400 faltan_registrales`. `400 aviso_invalido`; `409 aviso_cerrado` si la
+    web ya está publicada. La vista lleva `aviso` (datos, `maquetaUrl` para
+    revisar la web antes, `confirmado` y el
     texto por `secciones`), o `null` si no se puede confirmar.
   - Códigos: `not_found`, `alta_cerrada`, `dominio_invalido`, `dominio_ocupado`,
     `ya_elegido`, `buzones_invalidos`, `demasiados_buzones`,
@@ -612,7 +621,7 @@ desde su última aceptación.
 | `PUT /api/legal/web` | `{ activo }`: leer la versión de la web o ponerla a mano (exige sesión de navegador) |
 | `GET /api/legal/textos/:huella` | El texto aceptado, como `text/plain` |
 | `POST /api/legal/documentos/:id/avisar` | `{ cambios, desde: 'AAAA-MM-DD' }` (30 días o más) → `{ enviados, fallidos }`; una vez por versión (`409 already_notified`; exige sesión de navegador) |
-| `GET /api/workspaces/:id/legal` | `{ documentos, aceptaciones: [{ documento, version, url, huella, at, ip, ua, via, nombre, quoteId }] }` |
+| `GET /api/workspaces/:id/legal` | `{ documentos, aceptaciones: [{ documento, version, url, huella, at, ip, ua, via, nombre, quoteId, presupuesto }] }`. De una cuenta suprimida, solo con la sesión del navegador (`404` con `skg_` o `sky_`) |
 | `POST /api/portal-admin/test-email` | `{ to? }` → correo de prueba con la plantilla de marca |
 
 `skywayUrl` es la URL pública del panel para los saltos. Si el servidor tiene

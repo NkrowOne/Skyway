@@ -106,7 +106,28 @@ describe('factura de la renovación del dominio', () => {
 
     const d = new Date(c.vence);
     const inicio = new Date(d.getFullYear(), d.getMonth(), 1).getTime();
-    expect(generateCycleDraft(getWorkspace(c.ws.id)!, { start: inicio, end: cutoffAfter(inicio, 1) })).toBeNull();
+    const ciclo = { start: inicio, end: cutoffAfter(inicio, 1) };
+    expect(generateCycleDraft(getWorkspace(c.ws.id)!, ciclo)).toBeNull();
+    // El alta de verdad guarda su hora, no la medianoche del aniversario.
+    negocioRun('UPDATE workspace_subscriptions SET started_at = ? WHERE id = ?', c.vence + 10 * 3600_000, c.subId);
+    expect(generateCycleDraft(getWorkspace(c.ws.id)!, ciclo)).toBeNull();
+  });
+
+  it('una cuota que empieza a media mañana tampoco se cobra dos veces', () => {
+    const c = conDominio('Horaria', 31);
+    // Así la deja el presupuesto: la fecha del primer cargo lleva la hora a la que pagó el cliente.
+    const conHora = c.vence + 10.5 * 3_600_000;
+    negocioRun('UPDATE workspace_subscriptions SET started_at = ? WHERE id = ?', conHora, c.subId);
+    renovacionDominioTick(c.vence - 29 * DAY);
+    expect(facturas(c.ws.id)).toHaveLength(1);
+
+    const d = new Date(c.vence);
+    const inicio = new Date(d.getFullYear(), d.getMonth(), 1).getTime();
+    const ciclo = { start: inicio, end: cutoffAfter(inicio, 1) };
+    expect(generateCycleDraft(getWorkspace(c.ws.id)!, ciclo)).toBeNull();
+    // La del año siguiente es otra anualidad: sí se factura.
+    renovacionDominioTick(aniversario(conHora, 1) - 29 * DAY);
+    expect(facturas(c.ws.id)).toHaveLength(2);
   });
 
   it('una factura anulada no se vuelve a emitir, y sin emisión automática queda en borrador', () => {

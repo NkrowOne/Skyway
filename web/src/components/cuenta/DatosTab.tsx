@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import type { EstadoOfertas } from '../../types';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Check, Circle, Download } from 'lucide-react';
 import { api } from '../../api';
-import { ESTADO_OFERTAS, EstadoDatos, Exportacion, Supresion, Via, pasosDe, pideRenuncia, queQueda, textoFin, textoOfertas, viasPosibles } from '../../datosCliente';
+import { ESTADO_OFERTAS, EstadoDatos, Exportacion, Supresion, Via, avisoArchivados, pasosDe, pideRenuncia, queQueda, textoFin, textoOfertas, textoStripe, viasPosibles } from '../../datosCliente';
 import { fmtBytes, fmtDate, fmtDateTime } from '../../utils';
 import { Button, ErrorState, Field, Modal, Section, Skeleton, StatusBadge, useToast } from '../ui';
 
@@ -218,6 +218,7 @@ function SupresionDatos({ workspaceId, nombre, estado, onChanged }: { workspaceI
   const via = elegida ?? vias[0].key;
   const [renuncia, setRenuncia] = useState('');
   const conRenuncia = pideRenuncia(estado);
+  const archivados = avisoArchivados(estado.archivadosQueSeBorran);
 
   const suprimir = useMutation({
     mutationFn: (confirm: string) =>
@@ -247,6 +248,11 @@ function SupresionDatos({ workspaceId, nombre, estado, onChanged }: { workspaceI
             <StatusBadge tone={s.estado === 'hecha' ? 'ok' : 'warn'} label={s.estado === 'hecha' ? 'Terminada' : 'Pendiente'} />
             <span>{s.hechaEn ? `Suprimidos el ${fmtDate(s.hechaEn)}` : `Pedida el ${fmtDate(s.pedidaEn)}`}</span>
             {s.certificadoEn && <span>Certificado enviado el {fmtDate(s.certificadoEn)}</span>}
+            {s.certificadoEnEspera && (
+              <Link to="/client-area#certificados" className="font-medium text-acc-soft hover:underline">
+                Certificado en espera
+              </Link>
+            )}
           </div>
           <ul className="flex flex-wrap gap-x-4 gap-y-1">
             {pasosDe(s).map((p) => (
@@ -262,6 +268,7 @@ function SupresionDatos({ workspaceId, nombre, estado, onChanged }: { workspaceI
           ) : (
             <p>{queQueda(s)}</p>
           )}
+          {textoStripe(s) && <p>{textoStripe(s)}</p>}
         </div>
       </Section>
     );
@@ -292,6 +299,7 @@ function SupresionDatos({ workspaceId, nombre, estado, onChanged }: { workspaceI
         onConfirm={(confirm) => suprimir.mutate(confirm)}
       >
         <p>Se borran los buzones con su correo, los proyectos con sus bases de datos y los datos personales. No se puede deshacer. Las copias externas caducan en 7 meses como máximo.</p>
+        {archivados && <p>{archivados}</p>}
         <Field label="Solicitante">
           <select className="input" value={via} onChange={(ev) => setElegida(ev.target.value as Via)}>
             {vias.map((v) => (

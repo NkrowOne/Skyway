@@ -285,6 +285,16 @@ describe('acceso por enlace de correo', () => {
     expect(otra.json.code).toBe('invalid_token');
   });
 
+  it('el enlace lleva la sección pedida; una dirección o un valor raro se ignoran', async () => {
+    correo.enviados.length = 0;
+    const con = (next: unknown) => call('POST', '/api/portal/access/request', portal(), { email: 'duena@a.test', next });
+    expect((await con('primeros-pasos')).status).toBe(202);
+    expect((await con('https://otra.test/x?a=1')).status).toBe(202);
+    const [bien, mal] = correo.enviados.map((m) => m.action!.url);
+    expect(bien).toMatch(/\/clientes\/acceso\?t=[A-Za-z0-9_-]{43}&ir=primeros-pasos$/);
+    expect(mal).toMatch(/\/clientes\/acceso\?t=[A-Za-z0-9_-]{43}$/);
+  });
+
   it('un enlace caducado o inventado es invalid_token', async () => {
     const token = 'A'.repeat(43);
     insertPortalLoginToken({ token_hash: hashApiToken(token), user_id: ownerA.id, workspace_id: wsA.id, key_id: null, expires_at: Date.now() - 1000 });

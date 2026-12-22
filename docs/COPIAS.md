@@ -378,6 +378,31 @@ para que su vigilante no lo tome por una caída.
   en Docker (etiquetas `skyway.project`/`skyway.service`), sin nombres ni
   volcados, y lo avisa.
 
+### 2.3 Copia de Skyway cada hora
+
+La copia diaria deja hasta un día sin cubrir. Con ella activada, el servidor
+hace además una copia de Skyway a los 20 minutos de cada hora
+(`skyway-copias-horaria.timer`, código en `horaria.sh`): clientes, facturas,
+documentos, claves de cifrado, certificados y configuración. El correo, las
+webs y sus bases siguen en la diaria.
+
+- **Sin pausas.** SQLite hace una copia coherente de la base con el panel en
+  marcha (`copias.js base`); el resto se lee en caliente.
+- **Se restaura igual:** `sudo skyway copias restaurar skyway` usa la más
+  reciente, sea diaria o de cada hora. Las copias locales de las bases
+  (`backups/`), que esta copia no lleva, se conservan en el servidor.
+- **Un kit y un servidor nuevo** parten siempre de una copia completa: un kit
+  de una copia de cada hora se rechaza. Tras
+  `restaurar.sh`, `restaurar skyway` recupera además las horas posteriores.
+- **Conservación:** las 24 últimas; el mantenimiento diario retira las demás.
+- **No oculta un fallo de la diaria:** su resultado va aparte en el panel. Si
+  falla tres horas seguidas, avisa por los canales del panel; si deja de
+  ejecutarse más de tres horas, avisa el panel.
+- Si hay otra operación de copias en curso, se omite. Una actualización o una
+  copia pedida desde el panel esperan a que termine.
+- Copia inmediata: `sudo skyway copias horaria`. Para desactivarla o volver a
+  activarla: `sudo skyway copias horaria off` y `… on`.
+
 ## 3. Restaurar
 
 Todo con `sudo skyway copias restaurar …` (o el menú `sudo skyway copias`).
@@ -557,7 +582,7 @@ Skyway y Mailway cambian; las copias se pensaron para eso:
   última completa, la última de cada uno de los últimos `RETENCION_DIARIAS`
   días (7), de las últimas `RETENCION_SEMANALES` semanas (4) y de los últimos
   `RETENCION_MENSUALES` meses (6). Las parciales (antes de actualizar, de un
-  proyecto) se guardan 14 días.
+  proyecto) se guardan 14 días. De las de cada hora (§2.3), las 24 últimas.
 - **Plazo máximo de conservación: 7 meses** (Legal, RGPD art. 5.1.e). Por eso
   la retención tiene tope en el panel, en la ruta y en `copias.sh`: 180
   diarias, 26 semanales y 6 mensuales. Con la rotación de 30 días del archivo
@@ -616,16 +641,19 @@ proyecto depende solo de las copias locales, en el mismo disco.
 ### 8.2 Ensayo de restauración
 
 La prueba mensual lee los volcados y el correo no lo abre. El ensayo va más
-allá: **carga de verdad** las bases de un proyecto y **abre de verdad** un buzón
-a partir de la última copia completa (o de la que diga `--ejecucion`).
+allá: **carga de verdad** las bases de un proyecto, **abre de verdad** un buzón y
+**lee** un documento guardado en Skyway (Contratos y documentos), a partir de la
+última copia completa o de la que diga `--ejecucion`. Las tres opciones se
+pueden pedir juntas o por separado. Solo con el documento vale también la copia
+que se hace antes de actualizar, que lleva los datos del panel.
 
 ```bash
-sudo skyway copias ensayo --proyecto prj_… --buzon soporte@midominio.es
+sudo skyway copias ensayo --proyecto prj_… --buzon soporte@midominio.es --documento DOC20260004
 ```
 
 También se pide al panel, con un administrador: `POST
 /api/system/copias-externas/peticiones` con `{"accion": "ensayo", "proyecto":
-"prj_…", "buzon": "soporte@midominio.es"}`. El resultado queda en Ajustes →
+"prj_…", "buzon": "soporte@midominio.es", "documento": "DOC20260004"}`. El resultado queda en Ajustes →
 Copias externas.
 
 - No toca nada de lo que está en marcha: usa contenedores temporales con
@@ -635,10 +663,29 @@ Copias externas.
 - El correo se restaura entero en una carpeta temporal (solo root), porque el
   almacén es uno para todos los clientes, pero solo se abre el buzón indicado.
   Del contenido solo salen recuentos y tamaños.
-- Usa siempre un proyecto y un buzón **propios**, nunca los de un cliente.
+- El documento se descifra con la clave que viaja en la copia
+  (`documentos.key`) y se compara con la huella guardada al archivarlo. El
+  resultado da el tamaño y la huella, nunca el título ni el contenido.
+- Usa siempre un proyecto, un buzón y un documento **propios**, nunca los de un
+  cliente.
+- El resultado incluye la duración y lo que ha tardado en bajar el correo: sirve
+  para calcular una restauración entera.
 - Carga bases PostgreSQL y abre buzones de Stalwart 0.16 o 1.x. Un buzón sin
   mensajes no vale: no demostraría nada.
 - Conviene repetirlo tras cambiar de versión el motor de correo o PostgreSQL.
+
+Medido en el servidor el 22-12-2026, con Backblaze:
+
+| Qué | Tiempo |
+|---|---|
+| Base de un proyecto y correo entero, hasta abrir un buzón | 25 s |
+| Solo bajar el correo (688,8 MB) | 14 s, unos 49 MB por segundo |
+| Un documento, con los datos del panel que lo acompañan | 6 s |
+
+A ese ritmo, bajar una copia completa (8,4 GB) lleva unos 3 minutos. Es un
+cálculo, y no incluye preparar el servidor, el DNS ni los certificados: **la
+restauración completa en un servidor nuevo con los datos reales no se ha
+medido**; en la CI se prueba con datos de ejemplo.
 
 El primer ensayo real (22-12-2026) encontró un fallo de la restauración: la
 carpeta raíz de un volumen nuevo se quedaba de root y el motor de correo no
@@ -805,6 +852,7 @@ comillas). La escriben el panel (§1.0) o `configurar`; se puede editar a mano.
 | `EXCLUIR` | — | Volúmenes que no se copian, separados por espacios |
 | `EXCLUIR_PROYECTOS` | — | Proyectos que no salen del servidor, con sus servicios y volúmenes. Lo escribe `proyectos-excluidos` (§8.1): no lo edites a mano |
 | `PAUSA_MAXIMA` | `900` | Segundos máximos de pausa en la segunda pasada |
+| `HORARIA` | `si` | Copia de Skyway cada hora (§2.3). Se cambia con `skyway copias horaria on\|off` |
 | `FACTURAS_BORRADO` | `no` | `si` borra los paquetes de facturas que han cumplido los seis años (§9.1) |
 | `SKYWAY_DIR` / `MAILWAY_DIR` | detectados | Carpetas de los repositorios (`MAILWAY_DIR=no`: sin Mailway) |
 
@@ -813,7 +861,8 @@ hechas desde aquí, caché de los binarios de restic del kit, cerrojo). La cach�
 de restic, en el volumen `skyway-copias-cache`.
 
 Horarios por defecto: actualización de Mailway 03:00, **copias 03:30**,
-copias internas del panel 04:00, actualización de Skyway 04:30.
+copias internas del panel 04:00, actualización de Skyway 04:30. La de Skyway,
+a los 20 minutos de cada hora.
 
 ## 11. Problemas frecuentes
 

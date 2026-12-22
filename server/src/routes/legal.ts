@@ -29,6 +29,8 @@ import {
   marcarAvisoEnviado,
 } from '../legal';
 import { activarLegalWeb, estadoLegalWeb, sincronizarLegalWeb, textoLegal } from '../legalweb';
+import { getSupresion } from '../supresion';
+import { safeParse } from '../util';
 
 const DIA_MS = 86_400_000;
 /** Cláusula 8 del contrato de encargo: un cambio de subencargados se avisa con 30 días. */
@@ -159,10 +161,17 @@ export async function legalRoutes(app: FastifyInstance): Promise<void> {
 
     admin.get('/api/workspaces/:id/legal', async (req, reply) => {
       const { id } = req.params as { id: string };
-      if (!getWorkspace(id)) return reply.code(404).send({ error: 'La cuenta no existe.', code: 'not_found' });
+      const aceptaciones = aceptacionesDe(id);
+      // Los datos de una cuenta suprimida están bloqueados: solo se consultan por una
+      // reclamación y con la sesión del navegador, nunca con una clave ni un token. Con
+      // facturas la cuenta sigue existiendo sin datos personales: manda su supresión.
+      const activa = getWorkspace(id) && !getSupresion(id);
+      if (!activa && (req.authMethod !== 'cookie' || !aceptaciones.length)) {
+        return reply.code(404).send({ error: 'La cuenta no existe.', code: 'not_found' });
+      }
       return {
         documentos: estadoLegalDe(id),
-        aceptaciones: aceptacionesDe(id).map((a) => ({
+        aceptaciones: aceptaciones.map((a) => ({
           documento: a.documento,
           version: a.version,
           url: a.url,
@@ -173,6 +182,7 @@ export async function legalRoutes(app: FastifyInstance): Promise<void> {
           via: a.via,
           nombre: a.nombre,
           quoteId: a.quote_id,
+          presupuesto: a.presupuesto ? safeParse<unknown>(a.presupuesto, null) : null,
         })),
       };
     });

@@ -121,7 +121,7 @@ export interface VistaAjustesRegistrador {
   usdEurCents: number;
   cloudflare: { configurado: boolean; accountId: string | null };
   /** `saldo`: la última lectura que salió bien; null si no ha habido ninguna. */
-  dondominio: { configurado: boolean; usuario: string | null; saldo: { cents: number; leidoAt: number } | null };
+  dondominio: { configurado: boolean; usuario: string | null; saldo: { cents: number; leidoAt: number } | null; /** Por qué falló la última consulta; null si salió bien. */ saldoError: string | null };
 }
 
 function ajustes(): AjustesGuardados {
@@ -207,7 +207,7 @@ export function vistaAjustesRegistrador(): VistaAjustesRegistrador {
     topeCents: topeDominioCents(),
     usdEurCents: usdEur(),
     cloudflare: { configurado: !!credCloudflare(), accountId: a.cloudflareAccountId ?? null },
-    dondominio: { configurado: !!credDondominio(), usuario: a.dondominioUsuario ?? null, saldo: ultimoSaldo() },
+    dondominio: { configurado: !!credDondominio(), usuario: a.dondominioUsuario ?? null, saldo: ultimoSaldo(), saldoError: (credDondominio() && lecturaSaldo().error) || null },
   };
 }
 
@@ -231,6 +231,8 @@ export function guardarAjustesRegistrador(c: CambioAjustesRegistrador): VistaAju
     if (c.cloudflare.token === null) setSetting(SECRETO.cloudflare, null);
     else if (c.cloudflare.token) setSetting(SECRETO.cloudflare, cifrarSecreto(c.cloudflare.token));
   }
+  // Credenciales nuevas: el saldo se vuelve a consultar en la próxima pasada (un minuto).
+  if (c.dondominio !== undefined) setSetting(AJUSTE_SALDO, null);
   if (c.dondominio === null) {
     delete a.dondominioUsuario;
     setSetting(SECRETO.dondominio, null);
@@ -367,6 +369,21 @@ export function partirDomicilio(texto: string): { direccion: string; codigoPosta
 /** Un CIF (persona jurídica) empieza por letra de entidad; un NIF/NIE de persona, no. */
 export function esPersonaJuridica(nif: string): boolean {
   return /^[ABCDEFGHJNPQRSUVW]\d{7}[0-9A-J]$/i.test(nif.trim());
+}
+
+/**
+ * Qué se exige del registro público en el que consta el titular (Legal,
+ * 22-12-2026; LSSI, artículo 10.1.b), por la letra de su NIF:
+ * - `obligatorio`: sociedades mercantiles, cooperativas y entidades religiosas.
+ * - `declarado`: asociaciones, fundaciones y otras (G y V), que pueden no estar
+ *   inscritas: o dan los datos o dicen que no lo están.
+ * - `opcional`: los demás.
+ */
+export type ExigeRegistro = 'obligatorio' | 'declarado' | 'opcional';
+export function exigeRegistro(nif: string): ExigeRegistro {
+  if (!esPersonaJuridica(nif)) return 'opcional';
+  const letra = nif.trim()[0].toUpperCase();
+  return 'ABCDFR'.includes(letra) ? 'obligatorio' : 'GV'.includes(letra) ? 'declarado' : 'opcional';
 }
 
 /** Prefijos telefónicos de los países con los que trabaja Nubimio (el resto no se adivina). */
@@ -832,6 +849,8 @@ const AJUSTE_SALDO = 'registrador.saldo';
 const AVISO_SALDO = 'dondominio:saldo_bajo';
 const AVISO_SIN_SALDO = 'dondominio:saldo_ilegible';
 const SALDO_CADA_MS = 6 * 60 * 60_000;
+/** Tras un fallo se insiste antes: una autorización de IP recién dada se nota en una hora. */
+const SALDO_TRAS_FALLO_MS = 60 * 60_000;
 
 interface LecturaSaldo {
   /** Sin él, no se ha podido leer nunca. */
@@ -839,6 +858,8 @@ interface LecturaSaldo {
   leidoAt?: number;
   /** Cuándo se intentó, saliera o no. */
   intentoAt: number;
+  /** El motivo del último fallo, tal como lo da Dondominio (nunca lleva la clave). */
+  error?: string;
 }
 
 const lecturaSaldo = (): LecturaSaldo => safeParse<LecturaSaldo>(getSetting(AJUSTE_SALDO), { intentoAt: 0 });
@@ -850,7 +871,8 @@ function ultimoSaldo(): { cents: number; leidoAt: number } | null {
 
 /** Consulta el saldo cada 6 h, también con WhatsApp apagado. Nunca lanza. */
 export async function saldoDondominioTick(ahora = Date.now()): Promise<void> {
-  if (!credDondominio() || ahora - lecturaSaldo().intentoAt < SALDO_CADA_MS) return;
+  const { intentoAt, error } = lecturaSaldo();
+  if (!credDondominio() || ahora - intentoAt < (error ? SALDO_TRAS_FALLO_MS : SALDO_CADA_MS)) return;
   await saldoDondominio();
 }
 
@@ -861,7 +883,8 @@ function euros(cents: number): string {
 /**
  * Consulta el saldo de Dondominio y avisa a la administración si está por
  * debajo del umbral de Ajustes → WhatsApp (una vez, hasta que vuelva a
- * subir). También avisa si lleva un día sin poder leerse. Devuelve el saldo en céntimos, o null si no hay Dondominio o no
+ * subir). También avisa si Dondominio rechaza la consulta o si lleva un día sin
+ * poder leerse. Devuelve el saldo en céntimos, o null si no hay Dondominio o no
  * responde. Nunca lanza.
  */
 export async function saldoDondominio(opts: { antesDeComprarCents?: number } = {}): Promise<number | null> {
@@ -869,22 +892,27 @@ export async function saldoDondominio(opts: { antesDeComprarCents?: number } = {
   if (!dd) return null;
   const ahora = Date.now();
   let saldo: number | null = null;
+  let motivo = 'Dondominio ha respondido sin el saldo.';
+  // Un rechazo (clave, IP sin autorizar) no se arregla esperando: se avisa ya.
+  let rechazado = true;
   try {
     const r = await saldoDd(dd);
-    saldo = r.moneda && r.moneda !== 'EUR' ? null : r.saldoCents;
-  } catch {
-    /* sin respuesta: cuenta como no leído */
+    if (r.moneda && r.moneda !== 'EUR') motivo = `Dondominio da el saldo en otra moneda (${r.moneda.slice(0, 10)}).`;
+    else saldo = r.saldoCents;
+  } catch (e) {
+    motivo = (e instanceof Error ? e.message : 'Error desconocido.').split(dd.clave).join('***');
+    rechazado = e instanceof DdError && e.tipo !== 'red';
   }
   if (saldo === null) {
     const antes = lecturaSaldo();
     // La primera vez, el día empieza a contar ahora.
-    setSetting(AJUSTE_SALDO, JSON.stringify({ ...antes, leidoAt: antes.leidoAt ?? ahora, intentoAt: ahora } satisfies LecturaSaldo));
-    if (antes.leidoAt && ahora - antes.leidoAt >= 24 * 60 * 60_000) {
+    setSetting(AJUSTE_SALDO, JSON.stringify({ ...antes, leidoAt: antes.leidoAt ?? ahora, intentoAt: ahora, error: motivo } satisfies LecturaSaldo));
+    if (rechazado || (antes.leidoAt && ahora - antes.leidoAt >= 24 * 60 * 60_000)) {
       fireAlert({
         severity: 'warning',
         type: 'dondominio_saldo',
         title: 'No se puede consultar el saldo de Dondominio',
-        message: 'Hace más de un día que Dondominio no da el saldo. Comprueba en su panel que hay saldo y que la API admite la IP del servidor.',
+        message: `${motivo} Comprueba en el panel de Dondominio que la API está activa y que admite la IP de este servidor. Sin esa conexión no se pueden comprar ni renovar dominios .es.`,
         dedupeKey: AVISO_SIN_SALDO,
       });
     }

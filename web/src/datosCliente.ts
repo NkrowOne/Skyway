@@ -20,13 +20,19 @@ export interface Supresion {
   pedidaEn: number;
   hechaEn: number | null;
   certificadoEn: number | null;
+  /** Hecha y con el certificado sin enviar. */
+  certificadoEnEspera: boolean;
   cobroCerradoEn: number | null;
+  /** Ficha del cliente en Stripe; null si no tenía. */
+  stripe: { eliminada: boolean; motivo: string | null } | null;
 }
 
 export interface EstadoDatos {
   finContrato: number | null;
   descargaHasta: number | null;
   deuda: boolean;
+  /** Documentos archivados que no prueban un contrato ni un pago: se borran al suprimir. */
+  archivadosQueSeBorran: number;
   supresion: Supresion | null;
 }
 
@@ -74,6 +80,20 @@ export function pasosDe(s: Supresion): { label: string; hecho: boolean }[] {
 export function queQueda(s: Supresion): string {
   if (s.deuda && !s.cobroCerradoEn) return 'Se conservan las facturas y, bloqueados, los datos necesarios para cobrar el importe pendiente.';
   return s.anonimizada ? 'Se conservan las facturas y la prueba del contrato durante los plazos legales.' : 'La cuenta se ha eliminado.';
+}
+
+/** Ficha de Stripe: se elimina aparte, cuando no queda ningún pago pendiente. */
+export function textoStripe(s: Supresion): string | null {
+  if (s.estado !== 'hecha' || !s.stripe) return null;
+  if (s.stripe.eliminada) return 'La ficha del cliente en Stripe se ha eliminado. El historial de pagos se conserva 6 años.';
+  return `La ficha del cliente en Stripe está pendiente de eliminar. ${s.stripe.motivo ?? ''} Skyway lo vuelve a intentar cada hora.`.replace(/ {2,}/g, ' ');
+}
+
+/** Aviso antes de confirmar: qué documentos archivados se van a borrar. */
+export function avisoArchivados(n: number): string | null {
+  if (n <= 0) return null;
+  const cuantos = n === 1 ? 'Se borra también 1 documento archivado que no prueba' : `Se borran también ${n} documentos archivados que no prueban`;
+  return `${cuantos} un contrato ni un pago. Si hay que conservar alguno, súbelo antes con el tipo que le corresponde (por ejemplo, «Factura o justificante de pago»).`;
 }
 
 export function textoFin(e: EstadoDatos): string {

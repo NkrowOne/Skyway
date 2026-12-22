@@ -60,6 +60,9 @@ export class ClientAccountError extends Error {
   }
 }
 
+/** El nombre de la cuenta es también el titular de sus facturas, su dominio y su aviso legal: cabe la razón social entera. */
+export const MAX_NOMBRE_CUENTA = 160;
+
 const limpio = (v: string | undefined | null, max: number): string => (v ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim().slice(0, max);
 
 /**
@@ -88,6 +91,25 @@ function completarVacios(ws: WorkspaceRow, input: EnsureClientAccountInput): voi
 function crearPropietario(email: string, workspaceId: string): UserRow {
   // Contraseña aleatoria que nadie conoce: el cliente entra por enlace.
   return createUser(email, hashPassword(randomToken(24)), 'owner', workspaceId);
+}
+
+/**
+ * A quién se avisa de lo que hay que firmar: a su titular o, si la cuenta no tiene a nadie, al correo de
+ * la ficha, que recibirá acceso (`acceso`). Null si ese correo falta o ya es de otra persona.
+ */
+export function destinatarioDe(ws: WorkspaceRow): { correo: string; acceso: boolean } | null {
+  const owner = listWorkspaceUsers(ws.id).find((u) => u.role === 'owner');
+  if (owner) return { correo: owner.email, acceso: true };
+  const correo = limpio(ws.billing_email, 200).toLowerCase();
+  return correo && !getUserByEmail(correo) ? { correo, acceso: false } : null;
+}
+
+/** Da acceso al destinatario si aún no lo tiene. Solo tras confirmar una persona su correo. */
+export function darAcceso(ws: WorkspaceRow, correo: string): boolean {
+  const d = destinatarioDe(ws);
+  if (!d || d.acceso || d.correo !== correo) return false;
+  crearPropietario(correo, ws.id);
+  return true;
 }
 
 /** Crea o reutiliza la cuenta del cliente (y su propietario). Síncrona. */
@@ -129,7 +151,7 @@ export function ensureClientAccount(input: EnsureClientAccountInput): EnsureClie
   }
 
   // 3. Cuenta nueva.
-  const name = limpio(input.name, 80) || email || 'Cliente';
+  const name = limpio(input.name, MAX_NOMBRE_CUENTA) || email || 'Cliente';
   const plan = input.planId ? getPlan(input.planId) : undefined;
   if (input.planId && (!plan || plan.archived)) {
     warnings.push('El plan indicado no existe o está archivado; la cuenta se ha creado sin plan.');

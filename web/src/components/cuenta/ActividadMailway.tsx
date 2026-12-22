@@ -32,7 +32,7 @@ export function ActividadMailway({ workspaceId }: { workspaceId: string }) {
             <li key={e.id || `${e.ts}-${i}`} className={cx('flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-4 py-2.5', i > 0 && 'border-t border-line')}>
               <span className="w-28 shrink-0 tnum text-xs text-subtle">{e.ts ? fmtDateTime(e.ts) : '—'}</span>
               <div className="min-w-0 flex-1">
-                <p className="text-sm">{etiquetaAccionMailway(e.action)}</p>
+                <p className="text-sm">{etiquetaAccionMailway(e)}</p>
                 {(detalle || e.actor) && <p className="break-words text-xs text-subtle">{[e.actor, detalle].filter(Boolean).join(' · ')}</p>}
               </div>
             </li>

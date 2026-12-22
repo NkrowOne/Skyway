@@ -26,14 +26,15 @@
 import crypto from 'crypto';
 import { MAX_PDF_BYTES, archivoCifrado, errorPdf, sha256 } from './archivocifrado';
 import { brandName, canSendMail, contextoMarca, fechaCorreo, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
+import { darAcceso, destinatarioDe } from './clientaccounts';
 import { getBillingProfile } from './company';
 import { ParteDocumento, renderDocumentoPdf } from './contratopdf';
 import { admiteFirma, estamparFirma, leerFirmaPng } from './firmapdf';
 import { getWorkspace, listWorkspaceUsers, negocioAll, negocioGet, negocioRun, transaction } from './db';
 import { sinAcentos } from './documentosesquema';
-import { DOCUMENTOS_LEGALES, documentoLegal } from './legal';
+import { DOCUMENTO_CONFORMIDAD, DOCUMENTOS_LEGALES, documentoLegal } from './legal';
 import { estadoLegalWeb, sincronizarLegalWeb, textoVigente } from './legalweb';
-import { CASOS, CasoId, Plantilla, coincideConPublicado, mismosSubencargados, plantillaDe, rellenar, tipoDocumento } from './plantillasdocumentos';
+import { CASOS, CasoId, Plantilla, coincideConPublicado, mismosSubencargados, plantillaDe, rellenar, TIPOS_DOCUMENTO, tipoDocumento, tiposDePrueba } from './plantillasdocumentos';
 import { UserRow, WorkspaceRow } from './types';
 
 export type EstadoDocumento = 'borrador' | 'pendiente' | 'por_revisar' | 'firmado' | 'rechazado' | 'anulado' | 'archivado';
@@ -61,6 +62,8 @@ export interface DocumentoRow {
   updated_at: number;
   enviado_at: number | null;
   firmado_at: number | null;
+  /** Una autorización que el cliente ha retirado o que ha dejado de usarse: desde aquí cuentan sus 5 años. */
+  fin_uso_at: number | null;
   copia_pendiente: number;
   /** Documentación interna: la otra parte, y su fecha y su vencimiento («2026-12-22»). */
   tercero: string;
@@ -137,6 +140,8 @@ export type Calidad = (typeof CALIDADES)[number];
 const nuevoId = (prefijo: string): string => `${prefijo}_${crypto.randomBytes(10).toString('hex')}`;
 // eslint-disable-next-line no-control-regex
 const limpio = (t: string, max: number): string => t.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, max);
+/** Un texto de varios párrafos: conserva los saltos de línea. */
+const limpioConParrafos = (t: string, max: number): string => t.split(/\r?\n/).map((l) => limpio(l, max)).join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, max);
 
 // ---------------------------------------------------------------------------
 // Ficheros cifrados
@@ -182,6 +187,22 @@ export async function leerFichero(docId: string, clase: ClaseFichero): Promise<B
   throw new DocumentoError(500, 'file_damaged', 'El fichero guardado no se puede leer o no coincide con su huella. Recupéralo de una copia de seguridad.');
 }
 
+/**
+ * Lee todos los ficheros de un documento y devuelve sus huellas ya comprobadas.
+ * Lo usa el ensayo de las copias externas (`tools/copias.ts`): nunca devuelve el contenido.
+ */
+export async function comprobarDocumento(referencia: string): Promise<{ clase: ClaseFichero; bytes: number; sha256: string }[]> {
+  const d = negocioGet<{ id: string }>('SELECT id FROM documentos WHERE referencia = ?', referencia);
+  const ficheros = d ? ficherosDe(d.id) : [];
+  if (!d || ficheros.length === 0) throw new DocumentoError(404, 'document_not_found', `El documento ${referencia} no está en esta base.`);
+  const leidos = [];
+  for (const f of ficheros) {
+    const pdf = await leerFichero(d.id, f.clase);
+    leidos.push({ clase: f.clase, bytes: pdf.length, sha256: sha256(pdf) });
+  }
+  return leidos;
+}
+
 function borrarFicheros(docId: string): void {
   for (const clase of CLASES_FICHERO) archivo.borrar(nombreEnDisco(docId, clase));
 }
@@ -219,14 +240,14 @@ export function borrarFirmaTitular(): boolean {
   return habia;
 }
 
-/** El PDF con la firma, el lugar y la fecha. Null si no la hay, si es de otra persona o si el PDF no tiene su recuadro. */
-async function conFirmaTitular(pdf: Buffer, actor: Actor, at: number): Promise<Buffer | null> {
+/** El PDF con la firma. Null si no la hay, si es de otra persona o si el PDF no tiene su recuadro. */
+async function conFirmaTitular(pdf: Buffer, actor: Actor): Promise<Buffer | null> {
   const f = firmaTitular();
   if (!f || f.user_id !== actor.userId || !admiteFirma(pdf)) return null;
   const png = await archivo.leer(FIRMA_TITULAR, FIRMA_TITULAR, f.sha256);
   const imagen = png && (await leerFirmaPng(png));
   if (!imagen) throw new DocumentoError(500, 'file_damaged', 'La firma guardada no se puede leer. Elimínala y guárdala de nuevo.');
-  return estamparFirma(pdf, imagen, [`${f.lugar},`, fechaCorreo(at)]);
+  return estamparFirma(pdf, imagen);
 }
 
 function exigirPdf(b: Buffer): void {
@@ -242,14 +263,14 @@ export const llevaFirmaDigital = (b: Buffer): boolean => b.includes('/ByteRange'
 // ---------------------------------------------------------------------------
 
 /** Cabe entero el mensaje al cliente: es la prueba de lo que se le dijo. */
-export const MAX_DETALLE = 1000;
+export const MAX_DETALLE = 2000;
 
 const huellaEvento = (anterior: string, e: Omit<EventoRow, 'id' | 'huella'>): string =>
   sha256(JSON.stringify([anterior, e.documento_id, e.tipo, e.actor, e.detalle, e.ip, e.at]));
 
 function evento(docId: string, tipo: string, actor: Pick<Actor, 'nombre' | 'ip'>, detalle = '', at = Date.now()): void {
   const anterior = negocioGet<{ huella: string }>('SELECT huella FROM documento_eventos WHERE documento_id = ? ORDER BY id DESC LIMIT 1', docId)?.huella ?? '';
-  const e = { documento_id: docId, tipo, actor: limpio(actor.nombre, 200), detalle: limpio(detalle, MAX_DETALLE), ip: limpio(actor.ip, 64), at };
+  const e = { documento_id: docId, tipo, actor: limpio(actor.nombre, 200), detalle: limpioConParrafos(detalle, MAX_DETALLE), ip: limpio(actor.ip, 64), at };
   negocioRun(
     'INSERT INTO documento_eventos (documento_id, tipo, actor, detalle, ip, at, huella) VALUES (?, ?, ?, ?, ?, ?, ?)',
     docId, tipo, e.actor, e.detalle, e.ip, at, huellaEvento(anterior, e),
@@ -350,7 +371,7 @@ const FILAS = `
     FROM documentos d LEFT JOIN workspaces w ON w.id = d.workspace_id
   UNION ALL
   SELECT 'aceptacion', a.id, '', a.workspace_id, COALESCE(w.name, a.workspace_id), '', NULL, a.documento,
-         CASE a.documento ${DOCUMENTOS_LEGALES.map((d) => `WHEN '${d.id}' THEN '${d.titulo}'`).join(' ')} ELSE a.documento END,
+         CASE a.documento ${DOCUMENTOS_LEGALES.map((d) => `WHEN '${d.id}' THEN '${d.titulo}'`).join(' ')} WHEN '${DOCUMENTO_CONFORMIDAD}' THEN 'Conformidad con la web' ELSE a.documento END,
          a.version, 'firmado', a.nombre, a.at, a.url, COALESCE(w.billing_tax_id, '')
     FROM aceptaciones_legales a LEFT JOIN workspaces w ON w.id = a.workspace_id`;
 
@@ -703,7 +724,8 @@ export function urlDocumentoCliente(docId: string): string {
 /** Mientras se estampa la firma, un segundo envío del mismo documento espera su turno fuera: escribirían los dos el mismo fichero. */
 const enviando = new Set<string>();
 
-export async function enviarAFirmar(docId: string, o: { avisar: boolean; motivo?: string; mensaje?: string }, actor: Actor): Promise<{ documento: DocumentoRow; avisado: boolean; motivo: string | null }> {
+export async function enviarAFirmar(docId: string, o: { avisar: boolean; correo?: string; motivo?: string; mensaje?: string }, actor: Actor): Promise<{ documento: DocumentoRow; avisado: boolean; motivo: string | null }> {
+  if (o.avisar) exigirDestinatario(getDocumento(docId), o.correo);
   if (enviando.has(docId)) throw new DocumentoError(409, 'document_state', 'El documento ya se está enviando.');
   enviando.add(docId);
   try {
@@ -711,7 +733,7 @@ export async function enviarAFirmar(docId: string, o: { avisar: boolean; motivo?
   } finally {
     enviando.delete(docId);
   }
-  const r = o.avisar ? await avisarCliente(docId, actor) : { avisado: false, motivo: null };
+  const r = o.avisar ? await avisarCliente(docId, actor, o.correo) : { avisado: false, motivo: null };
   return { documento: getDocumento(docId), ...r };
 }
 
@@ -724,6 +746,10 @@ async function firmarPorNubimio(docId: string, o: { avisar: boolean; motivo?: st
     const { version } = await versionVigente(plantilla);
     if (version !== d.version) {
       throw new DocumentoError(409, 'version_outdated', `Este borrador es de la versión ${d.version} y la vigente es la ${version}. Elimínalo y crea otro.`);
+    }
+    // La cabecera lleva la fecha del borrador y es la de nuestra firma: tiene que ser la de hoy.
+    if (fechaCorreo(d.created_at) !== fechaCorreo(Date.now())) {
+      throw new DocumentoError(409, 'date_outdated', `Este borrador lleva la fecha del ${fechaCorreo(d.created_at)} y la firma tiene que ser del mismo día. Elimínalo y crea otro.`);
     }
   }
   // Otra lista de subencargados puede ser correcta, pero quien la envía deja escrito por qué.
@@ -739,7 +765,7 @@ async function firmarPorNubimio(docId: string, o: { avisar: boolean; motivo?: st
   const borrador = await leerFichero(docId, 'original');
   const at = Date.now();
   // Lo que firma el cliente es el PDF ya firmado por Nubimio: su huella es la de los dos.
-  const firmado = await conFirmaTitular(borrador, actor, at);
+  const firmado = await conFirmaTitular(borrador, actor);
   const f = firmado ? await guardarFichero(docId, 'original', firmado) : fichero(docId, 'original');
   const apuntar = () => transaction(() => {
     pasarA(docId, ['borrador'], 'pendiente', at);
@@ -780,16 +806,30 @@ async function firmarPorNubimio(docId: string, o: { avisar: boolean; motivo?: st
   }
 }
 
+/**
+ * La persona que envía ha visto a qué correo se avisa. La ficha puede haber cambiado desde entonces, también
+ * con un token: si ya no es el mismo, no se firma ni se envía nada.
+ */
+function exigirDestinatario(d: DocumentoRow, visto: string | undefined): void {
+  const ws = d.workspace_id ? getWorkspace(d.workspace_id) : undefined;
+  if (visto && ws && destinatarioDe(ws)?.correo !== visto) {
+    throw new DocumentoError(409, 'recipient_changed', 'El correo que recibe el aviso ha cambiado. Vuelve a cargar la página y revísalo.');
+  }
+}
+
 /** Correo al cliente con el enlace para leer y firmar. El PDF no va adjunto: se lee con la sesión iniciada. */
-export async function avisarCliente(docId: string, actor: Actor): Promise<{ avisado: boolean; motivo: string | null }> {
+export async function avisarCliente(docId: string, actor: Actor, correo?: string): Promise<{ avisado: boolean; motivo: string | null }> {
   const d = getDocumento(docId);
   if (d.estado !== 'pendiente' || !d.workspace_id) throw new DocumentoError(409, 'document_state', 'Solo se avisa de un documento pendiente de firma.');
-  const owner = ownerDe(d.workspace_id);
+  exigirDestinatario(d, correo);
   const url = urlDocumentoCliente(docId);
-  if (!owner) return { avisado: false, motivo: 'La cuenta no tiene ninguna persona con acceso al Área de clientes.' };
   if (!url) return { avisado: false, motivo: 'Falta la dirección de la web en los ajustes del Área de clientes.' };
   if (!canSendMail()) return { avisado: false, motivo: 'El correo saliente no está configurado.' };
   const ws = getWorkspace(d.workspace_id);
+  // El acceso solo se da al correo que la persona ha visto y confirmado (`correo`).
+  if (ws && correo && darAcceso(ws, correo)) evento(docId, 'acceso_creado', actor, `Acceso al Área de clientes para ${correo}`);
+  const owner = ownerDe(d.workspace_id);
+  if (!owner) return { avisado: false, motivo: 'La cuenta no tiene ninguna persona con acceso al Área de clientes. Revisa el correo de su ficha: falta o ya lo usa otra persona.' };
   // Se guarda con el documento: si el aviso se repite, el mensaje va otra vez.
   const mensaje = eventosDe(docId).filter((e) => e.tipo === 'mensaje_cliente').at(-1)?.detalle;
   const r = await sendBrandMail({
@@ -803,7 +843,7 @@ export async function avisarCliente(docId: string, actor: Actor): Promise<{ avis
     paragraphs: [
       saludoCorreo(ws?.contact_name),
       `El documento **${d.titulo}** está listo para tu firma. Puedes leerlo y descargarlo en tu Área de clientes.`,
-      ...(mensaje ? [mensaje] : []),
+      ...(mensaje?.split(/\n\s*\n/) ?? []),
       `Abre el documento con el botón y accede con este correo, ${owner.email}. Recibirás otro mensaje con un enlace de acceso de un solo uso, válido durante 15 minutos. Después, abre «Documentos».`,
       'Para la firma en línea, recibirás un código en este correo. También puedes firmar con tu certificado electrónico o en papel y subir el PDF en la misma página.',
     ],
@@ -844,6 +884,7 @@ export function archivarDocumento(docId: string, visible: boolean, actor: Actor)
 /** Solo un borrador, que nadie ha visto ni firmado, se borra. */
 export function borrarBorrador(docId: string): DocumentoRow {
   const d = getDocumento(docId);
+  if (d.conservar) throw new DocumentoError(409, 'document_claim_open', 'El documento tiene una reclamación abierta: no se puede eliminar.');
   if (negocioRun("DELETE FROM documentos WHERE id = ? AND estado = 'borrador'", docId) !== 1) {
     throw new DocumentoError(409, 'document_state', 'Solo se puede eliminar un borrador. Un documento enviado se anula y se conserva.');
   }
@@ -877,6 +918,24 @@ export function marcarConservar(docId: string, conservar: boolean, actor: Actor)
   transaction(() => {
     negocioRun('UPDATE documentos SET conservar = ? WHERE id = ?', conservar ? 1 : 0, docId);
     evento(docId, conservar ? 'reclamacion_abierta' : 'reclamacion_cerrada', actor);
+  });
+  return getDocumento(docId);
+}
+
+/** Los tipos cuyo plazo cuenta desde que se retiran o dejan de usarse, no desde el fin del contrato (Legal, 22-12-2026). */
+const TIPOS_CON_USO = TIPOS_DOCUMENTO.filter((t) => t.plazoDesdeUso).map((t) => t.id);
+
+/** El cliente retira su autorización, o ya no se usa. Se anota una vez: la primera fecha es la que cuenta. */
+export function marcarFinDeUso(docId: string, actor: Actor): DocumentoRow {
+  const d = getDocumento(docId);
+  if (!TIPOS_CON_USO.includes(d.tipo) || !['firmado', 'archivado'].includes(d.estado)) {
+    throw new DocumentoError(409, 'document_state', 'Solo se puede retirar una autorización firmada.');
+  }
+  if (d.fin_uso_at) return d;
+  const at = Date.now();
+  transaction(() => {
+    negocioRun('UPDATE documentos SET fin_uso_at = ?, updated_at = ? WHERE id = ?', at, at, docId);
+    evento(docId, 'fin_uso', actor, '', at);
   });
   return getDocumento(docId);
 }
@@ -1141,6 +1200,7 @@ const HECHOS: Record<string, string> = {
   firma_estampada: 'Firma manuscrita del titular añadida al documento',
   firmado_nubimio: 'Firmado por Nubimio',
   mensaje_cliente: 'Mensaje para el cliente en el aviso',
+  acceso_creado: 'Acceso al Área de clientes creado',
   avisado: 'Aviso enviado al cliente',
   codigo_enviado: 'Código de firma enviado',
   codigo_erroneo: 'Código incorrecto',
@@ -1156,6 +1216,7 @@ const HECHOS: Record<string, string> = {
   datos_internos: 'Datos del documento cambiados',
   reclamacion_abierta: 'Reclamación abierta: no se borra',
   reclamacion_cerrada: 'Reclamación cerrada',
+  fin_uso: 'Autorización retirada o sin uso',
   justificante: 'Justificante emitido',
 };
 /** Hechos que no salen en el justificante: están en el historial, y el cliente puede pedirlo. */
@@ -1315,24 +1376,9 @@ export async function documentosTick(ahora = Date.now()): Promise<void> {
 // Plazo de conservación
 // ---------------------------------------------------------------------------
 
-/**
- * Borra, con sus ficheros, los documentos cuyo contrato terminó antes de `corte`
- * (cinco años; `plazos.ts`). Sin fin anotado y sin cuenta, cuentan desde su
- * último cambio. Si el cliente vuelve, `reanudarContratos` (`legal.ts`) quita
- * antes el fin anterior; lo firmado después de `corte` se queda en todo caso.
- * Los de una cuenta viva, los propios de Nubimio y los que tienen una
- * reclamación abierta no se tocan.
- */
-export function purgarDocumentos(corte: number): number {
-  const ids = negocioAll<{ id: string }>(
-    `SELECT id FROM documentos
-      WHERE workspace_id IS NOT NULL AND conservar = 0
-        AND ((COALESCE(firmado_at, created_at) < ? AND workspace_id IN (SELECT workspace_id FROM contratos_fin WHERE fin_at < ?))
-          OR (updated_at < ? AND workspace_id NOT IN (SELECT id FROM workspaces) AND workspace_id NOT IN (SELECT workspace_id FROM contratos_fin)))`,
-    corte,
-    corte,
-    corte,
-  );
+const lista = (valores: readonly string[]): string => valores.map(() => '?').join(', ');
+
+function borrarDocumentos(ids: readonly { id: string }[]): number {
   for (const { id } of ids) {
     borrarFicheros(id);
     negocioRun('DELETE FROM documentos WHERE id = ?', id);
@@ -1341,23 +1387,95 @@ export function purgarDocumentos(corte: number): number {
 }
 
 /**
- * Al suprimir los datos de un cliente (`supresion.ts`) solo se queda lo que
- * prueba un contrato: lo que firmó él, lo archivado y lo que tiene una
- * reclamación abierta, hasta su plazo y sin notas ni acceso. Lo demás
- * (borradores, sin firmar, rechazados y anulados) se borra con sus ficheros.
+ * Borra, con sus ficheros, los documentos cuyo contrato terminó antes de `corte`
+ * (cinco años; `plazos.ts`). Sin fin anotado y sin cuenta, cuentan desde su
+ * último cambio. Si el cliente vuelve, `reanudarContratos` (`legal.ts`) quita
+ * antes el fin anterior; lo firmado después de `corte` se queda en todo caso.
+ * Una autorización (`plazoDesdeUso`) cuenta desde que se retira o deja de
+ * usarse (`fin_uso_at`), aunque el contrato terminara antes: mientras la cuenta
+ * exista y nadie lo anote, se queda.
+ * Las facturas y justificantes de pago archivados cuentan desde que se
+ * guardaron, con su propio plazo (`cortePagos`, seis años).
+ * Los de una cuenta viva, los propios de Nubimio y los que tienen una
+ * reclamación abierta no se tocan.
+ */
+export function purgarDocumentos(corte: number, cortePagos: number): number {
+  const pagos = tiposDePrueba('pago');
+  const esPago = `(estado = 'archivado' AND tipo IN (${lista(pagos)}))`;
+  // Con el fin de uso anotado manda esa fecha; sin él, solo espera si la cuenta sigue existiendo.
+  const porUso = `(tipo IN (${lista(TIPOS_CON_USO)}) AND estado IN ('firmado', 'archivado') AND (fin_uso_at IS NOT NULL OR workspace_id IN (SELECT id FROM workspaces)))`;
+  return borrarDocumentos(
+    negocioAll<{ id: string }>(
+      `SELECT id FROM documentos
+        WHERE workspace_id IS NOT NULL AND conservar = 0 AND NOT ${esPago} AND NOT ${porUso}
+          AND ((COALESCE(firmado_at, created_at) < ? AND workspace_id IN (SELECT workspace_id FROM contratos_fin WHERE fin_at < ?))
+            OR (updated_at < ? AND workspace_id NOT IN (SELECT id FROM workspaces) AND workspace_id NOT IN (SELECT workspace_id FROM contratos_fin)))
+       UNION ALL
+       SELECT id FROM documentos WHERE workspace_id IS NOT NULL AND conservar = 0 AND ${porUso} AND fin_uso_at < ?
+       UNION ALL
+       SELECT id FROM documentos
+        WHERE workspace_id IS NOT NULL AND conservar = 0 AND ${esPago} AND created_at < ?
+          AND (workspace_id IN (SELECT workspace_id FROM contratos_fin) OR workspace_id NOT IN (SELECT id FROM workspaces))`,
+      ...pagos,
+      ...TIPOS_CON_USO,
+      corte,
+      corte,
+      corte,
+      ...TIPOS_CON_USO,
+      corte,
+      ...pagos,
+      cortePagos,
+    ),
+  );
+}
+
+/** Lo firmó el cliente, o las dos partes. */
+const FIRMADO = "(d.estado = 'firmado' OR EXISTS (SELECT 1 FROM documento_firmas f WHERE f.documento_id = d.id AND f.parte = 'cliente'))";
+
+/** Los archivados que no prueban nada y se borrarían al suprimir: el panel lo avisa antes. */
+export function archivadosSinPrueba(workspaceId: string): number {
+  const prueba = [...tiposDePrueba('contrato'), ...tiposDePrueba('pago')];
+  return negocioGet<{ n: number }>(
+    `SELECT COUNT(*) AS n FROM documentos d WHERE workspace_id = ? AND conservar = 0 AND estado = 'archivado' AND tipo NOT IN (${lista(prueba)}) AND NOT ${FIRMADO}`,
+    workspaceId,
+    ...prueba,
+  )!.n;
+}
+
+/**
+ * Al suprimir los datos de un cliente (`supresion.ts`) solo se queda, hasta su
+ * plazo y sin notas ni acceso (Legal, 22-12-2026): lo que firmó él, los
+ * archivados que prueban un contrato, un encargo o un pago (`prueba` en
+ * `TIPOS_DOCUMENTO`) y lo que tiene una reclamación abierta, esté como esté. Lo
+ * demás (borradores, sin firmar, rechazados, anulados y otros archivados) se
+ * borra con sus ficheros.
  */
 export function suprimirDocumentos(workspaceId: string): number {
-  const ids = negocioAll<{ id: string }>(
-    `SELECT id FROM documentos d
-      WHERE workspace_id = ? AND conservar = 0 AND estado NOT IN ('firmado', 'archivado')
-        AND NOT EXISTS (SELECT 1 FROM documento_firmas f WHERE f.documento_id = d.id AND f.parte = 'cliente')`,
-    workspaceId,
+  const prueba = [...tiposDePrueba('contrato'), ...tiposDePrueba('pago')];
+  const n = borrarDocumentos(
+    negocioAll<{ id: string }>(
+      `SELECT id FROM documentos d
+        WHERE workspace_id = ? AND conservar = 0 AND NOT ${FIRMADO}
+          AND NOT (estado = 'archivado' AND tipo IN (${lista(prueba)}))`,
+      workspaceId,
+      ...prueba,
+    ),
   );
-  for (const { id } of ids) {
-    borrarFicheros(id);
-    negocioRun('DELETE FROM documentos WHERE id = ?', id);
-  }
   negocioRun('DELETE FROM documento_codigos WHERE documento_id IN (SELECT id FROM documentos WHERE workspace_id = ?)', workspaceId);
   negocioRun("UPDATE documentos SET notas = '', visible = 0 WHERE workspace_id = ?", workspaceId);
-  return ids.length;
+  // Sin web que enseñar, sus autorizaciones dejan de usarse hoy.
+  negocioRun(`UPDATE documentos SET fin_uso_at = COALESCE(fin_uso_at, ?) WHERE workspace_id = ? AND tipo IN (${lista(TIPOS_CON_USO)})`, Date.now(), workspaceId, ...TIPOS_CON_USO);
+  return n;
+}
+
+/** Qué documentos se quedan tras la supresión, para decirlo en el certificado. */
+export function documentosConservados(workspaceId: string): { contratos: boolean; pagos: boolean; reclamaciones: boolean } {
+  const pagos = tiposDePrueba('pago');
+  const r = negocioGet<{ contratos: number | null; pagos: number | null; reclamaciones: number | null }>(
+    `SELECT MAX(conservar = 0 AND NOT pago) AS contratos, MAX(conservar = 0 AND pago) AS pagos, MAX(conservar = 1) AS reclamaciones
+       FROM (SELECT conservar, (estado = 'archivado' AND tipo IN (${lista(pagos)})) AS pago FROM documentos WHERE workspace_id = ?)`,
+    ...pagos,
+    workspaceId,
+  );
+  return { contratos: !!r?.contratos, pagos: !!r?.pagos, reclamaciones: !!r?.reclamaciones };
 }

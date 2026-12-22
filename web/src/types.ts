@@ -2052,7 +2052,7 @@ export interface RegistradorAjustesView {
   topeCents: number;
   usdEurCents: number;
   cloudflare: { configurado: boolean; accountId: string | null };
-  dondominio: { configurado: boolean; usuario: string | null };
+  dondominio: { configurado: boolean; usuario: string | null; saldo: { cents: number; leidoAt: number } | null; saldoError: string | null };
   respuestas: { configurado: boolean; sessionUrl: string | null; usuario: string | null; buzon: string | null };
 }
 
