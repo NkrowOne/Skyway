@@ -30,9 +30,9 @@ import {
   hashCaptacion,
 } from '../captacionauth';
 import { motivosDeBaja, normalizarCorreo, normalizarDominio, registrarBaja } from '../captacionbajas';
+import { rebotesDesde, rebotesTick } from '../captacionrebotes';
 import { MAX_BUZONES, crearPresupuestoDeOportunidad, embudoCaptacion } from '../captacioncircuito';
 import {
-  USOS_BUZON,
   atenderRespuesta,
   conectarBuzon,
   correosDe,
@@ -43,9 +43,9 @@ import {
   registrarBajaDe,
   respuestasCaptacionTick,
   vistaBuzones,
+  vistaBuzonesConEnvio,
   vistaSegura,
   type SinRevocar,
-  type UsoBuzon,
 } from '../captacionrespuestas';
 import {
   CaptacionKeyRow,
@@ -87,7 +87,7 @@ function avisoSinRevocar(cuales: SinRevocar[]): string {
   return nombres.length ? ` · sin revocar en Mailway: ${nombres.join(' y ')}` : '';
 }
 
-const usoSchema = z.enum(USOS_BUZON as [UsoBuzon, ...UsoBuzon[]]);
+const usoLeidoSchema = z.enum(['captacion', 'soporte', 'envio']);
 const correo = z.string().trim().min(3).max(254);
 const dominio = z.string().trim().min(1).max(300);
 const listaCorreos = z.array(correo).max(20).optional();
@@ -291,6 +291,15 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
       return { ok: true };
     });
 
+    // Lo pregunta la orden de envío antes de cada correo: lee el buzón en ese momento.
+    api.get('/api/captacion/rebotes', async (req, reply) => {
+      const q = z.object({ desde: z.coerce.number().int().min(0) }).safeParse(req.query ?? {});
+      if (!q.success) return reply.code(400).send({ error: 'Indica desde cuándo, en milisegundos.', code: 'validation' });
+      reply.header('Cache-Control', 'no-store');
+      await rebotesTick();
+      return rebotesDesde(q.data.desde);
+    });
+
     // Respondió por teléfono o por WhatsApp: se apunta a mano.
     api.post('/api/captacion/oportunidades/:slug/respondio', async (req, reply) => {
       const { slug } = req.params as { slug: string };
@@ -417,7 +426,7 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
   app.register(async (admin) => {
     admin.addHook('preHandler', requireAdmin);
 
-    admin.get('/api/captacion-admin/buzones', async () => ({ buzones: vistaBuzones() }));
+    admin.get('/api/captacion-admin/buzones', async () => ({ buzones: vistaBuzonesConEnvio() }));
 
     // Crea una credencial que lee correo: solo con la sesión del navegador,
     // como el buzón de los dominios (Ciberseguridad, 21-12-2026).
@@ -425,7 +434,7 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
       '/api/captacion-admin/buzones/:uso/conectar',
       { preHandler: [requireSession, rateLimit({ max: 5, windowMs: 60_000 })] },
       async (req, reply) => {
-        const uso = usoSchema.safeParse((req.params as { uso: string }).uso);
+        const uso = usoLeidoSchema.safeParse((req.params as { uso: string }).uso);
         const body = z.object({ buzon: z.string().trim().toLowerCase().email().max(200) }).strict().safeParse(req.body ?? {});
         if (!uso.success || !body.success) return reply.code(400).send({ error: 'Indica la dirección del buzón.', code: 'validation' });
         try {
@@ -435,7 +444,7 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
             id: `captacion.${uso.data}`,
             detail: `${body.data.buzon}${r.anteriorRevocada ? ' (contraseña anterior revocada)' : ''}${avisoSinRevocar(r.sinRevocar)}`,
           });
-          return { ok: true, sinRevocar: r.sinRevocar, buzones: vistaBuzones() };
+          return { ok: true, sinRevocar: r.sinRevocar, buzones: vistaBuzonesConEnvio() };
         } catch (err) {
           if (err instanceof ConexionRespuestasError) return reply.code(err.status).send({ error: err.message, code: err.code });
           throw err;
@@ -444,7 +453,7 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
     );
 
     admin.delete('/api/captacion-admin/buzones/:uso', { preHandler: requireSession }, async (req, reply) => {
-      const uso = usoSchema.safeParse((req.params as { uso: string }).uso);
+      const uso = usoLeidoSchema.safeParse((req.params as { uso: string }).uso);
       if (!uso.success) return reply.code(404).send({ error: 'No existe ese buzón.', code: 'not_found' });
       const sinRevocar = await quitarBuzon(uso.data);
       audit(req, 'respuestas_desconectadas', {
@@ -452,7 +461,7 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
         id: `captacion.${uso.data}`,
         ...(sinRevocar.length ? { detail: avisoSinRevocar(sinRevocar).trim() } : {}),
       });
-      return { ok: true, sinRevocar, buzones: vistaBuzones() };
+      return { ok: true, sinRevocar, buzones: vistaBuzonesConEnvio() };
     });
 
     admin.get('/api/captacion-admin/keys', async () => ({ keys: listCaptacionKeys().map(vistaClave) }));

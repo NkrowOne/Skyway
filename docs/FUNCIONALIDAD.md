@@ -1312,7 +1312,7 @@ en la actividad `plazos_purgados` si borró algo.
 | `captacion` | `captacion_oportunidades` | 12 meses desde el último cambio, salvo las `aceptada`. `captacion_bajas` nunca se borra |
 | `encargos` | `encargos_web_eventos` | 12 meses, solo de los encargos cerrados. El resto del encargo dura lo que su presupuesto |
 | `minutos` | `minutos_trabajo` | 24 meses. Sin datos del cliente |
-| `respuestas` | `captacion_respuestas` | 12 meses desde que se recibió el correo. Sin su texto ni su remitente, que no se guardan. El borrador, cifrado, se borra al atenderla |
+| `respuestas` | `captacion_respuestas` y `captacion_envio` | 12 meses desde que se recibió el correo. Sin su texto ni su remitente, que no se guardan. El borrador, cifrado, se borra al atenderla |
 | `aceptaciones` | `aceptaciones_legales` | 5 años desde el fin del contrato (`contratos_fin`, al eliminar la cuenta) |
 | `declaraciones` | `declaraciones_contenidos` | Los permisos de las fotografías del cliente: 5 años desde el fin del contrato, como las aceptaciones |
 | (90 días) | `alta_contenidos` y sus ficheros | Fotografías y textos del cliente: 90 días desde que se publica la web o se cancela el alta (`contenidos.ts`) |
@@ -3873,8 +3873,17 @@ sesiones de agente no pueden ver datos personales de los clientes:
 | `POST /api/captacion-admin/respuestas/:id/atendida`, `…/baja` | Una persona: la cierra sin contestar o registra la baja de quien escribió. |
 | `POST /api/captacion/respuestas/:id/atendida` | La da por atendida. Con `{ slug }` dice de quién era una sin identificar. |
 | `POST /api/captacion/oportunidades/:slug/respondio` | Apunta a mano que respondió (por teléfono o WhatsApp). |
-| `GET /api/captacion-admin/buzones` | Administrador: estado de los dos buzones. |
+| `GET /api/captacion/rebotes?desde=ms` | Lee el buzón de envío y devuelve `{ buzon: { leidoAt, error }, rebotes, retrasos }`, cada uno con `slug` y `recibidaAt`, sin direcciones. Exige `lee_respuestas`. |
+| `GET /api/captacion-admin/buzones` | Administrador: estado de los tres buzones. |
 | `POST /api/captacion-admin/buzones/:uso/conectar`, `DELETE …/:uso` | Administrador y sesión del navegador. Solo buzones de la empresa: el dominio del correo de contacto o del remitente, o un subdominio suyo; con el de un cliente, `403 mailbox_not_ours`. |
+
+**Correos devueltos** (`captacionrebotes.ts`). El tercer buzón, `envio`, es el que
+envía las propuestas. Se conecta igual que los otros dos y no tiene clave para
+contestar. La orden de envío de Nubimio pregunta antes de cada correo: un rebote
+definitivo detiene el día. Un aviso de retraso no lo detiene; en la duda, cuenta
+como definitivo. Si alguien escribe a ese buzón, sale un aviso, y
+si pide la baja, se registra. `captacion_envio` guarda el tipo, el negocio y la
+fecha, nunca el texto ni la dirección.
 
 **De la oportunidad al cliente** (`captacioncircuito.ts`). Las dos rutas son de
 administrador y están en `RUTAS_GESTION`: las usa la sección «Captación» del
