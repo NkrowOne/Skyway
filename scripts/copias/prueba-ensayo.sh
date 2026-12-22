@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+# Prueba del ensayo de restauración (ensayo.sh) con contenedores de verdad: un
+# PostgreSQL y un Stalwart 1.x con un buzón y un mensaje. De mentira solo es
+# restic: entrega ficheros locales. El circuito con restic y con las peticiones
+# del panel está en prueba-real.sh. La CI la ejecuta en copias.yml.
+#
+#   sudo bash scripts/copias/prueba-ensayo.sh     # código 1 si algo falla
+set -euo pipefail
+
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+[[ "$(id -u)" == 0 ]] || { echo "Ejecútala como root: el motor de correo escribe con su propio usuario." >&2; exit 2; }
+IMG_PG=postgres:16.10-alpine3.22
+IMG_CORREO=stalwartlabs/stalwart:v1.3.1
+TMP="$(mktemp -d)"
+FALLOS=0
+bien() { printf '  ✓ %s\n' "$*"; }
+mal() { printf '  ✗ %s\n' "$*"; FALLOS=$((FALLOS + 1)); }
+comprobar() { local t="$1"; shift; if "$@"; then bien "$t"; else mal "$t"; fi; }
+
+# ---------- lo que ensayo.sh toma de copias.sh ----------
+export ESTADO_DIR="$TMP/estado"
+export MANIFIESTO="$TMP/manifiesto.json"
+paso() { :; }
+warn() { echo "! $*" >&2; }
+bytes_legibles() { printf '%s B' "$1"; }
+restic_() {
+  local destino=''
+  if [[ "$1" == -v ]]; then destino="${2%%:*}"; shift 2; fi
+  shift
+  case "$1" in
+    dump) cat "$TMP/$2";;
+    restore) cp -a "$TMP/${2%%:*}/." "$destino/";;
+  esac
+}
+# La espera de verdad, sacada de copias.sh.
+eval "$(sed -n '/^esperar_base() {/,/^}/p' "$DIR/copias.sh")"
+# shellcheck source=scripts/copias/ensayo.sh
+source "$DIR/ensayo.sh"
+
+terminar() { docker rm -fv ensayo-origen >/dev/null 2>&1 || true; limpiar_ensayo; rm -rf "$TMP"; }
+trap terminar EXIT
+mkdir -p "$ESTADO_DIR/trabajo"
+empezar() { limpiar_ensayo; ENSAYO_DIR="$(mktemp -d "$ESTADO_DIR/trabajo/ensayo.XXXXXX")"; ENSAYO_DETALLE=(); }
+
+# ---------- los datos «de la copia» ----------
+echo "== Preparar una base y un buzón =="
+docker run -d --name ensayo-origen --network none -e POSTGRES_USER=skyway -e POSTGRES_DB=skyway -e POSTGRES_PASSWORD=x "$IMG_PG" >/dev/null
+esperar_base ensayo-origen postgres
+docker exec ensayo-origen psql -U skyway -d skyway -q -c "create schema otro; create table clientes (id serial primary key, nombre text);
+  insert into clientes (nombre) select 'cliente ' || g from generate_series(1, 250) g; create table otro.\"Con Mayúsculas\" as select 1 as a;"
+docker exec ensayo-origen pg_dump -U skyway -d skyway --no-owner --no-acl > "$TMP/base.sql"
+gzip -c "$TMP/base.sql" > "$TMP/base"
+{ sed 's/^COPY public.clientes /COPY public.no_existe /' "$TMP/base.sql"; } | gzip -c > "$TMP/base-rota"
+head -c 900 "$TMP/base" > "$TMP/base-cortada"
+docker rm -fv ensayo-origen >/dev/null
+
+mkdir -p "$TMP/etc" "$TMP/datos"
+chown 2000:2000 "$TMP/etc" "$TMP/datos"
+docker run -d --name ensayo-origen --network none -e STALWART_RECOVERY_ADMIN=admin:clave-de-la-copia \
+  -v "$TMP/etc:/etc/stalwart" -v "$TMP/datos:/var/lib/stalwart" "$IMG_CORREO" >/dev/null
+lista() { local i; for i in $(seq 1 60); do docker exec ensayo-origen curl -fsS -o /dev/null http://127.0.0.1:8080/healthz/ready 2>/dev/null && return 0; sleep 1; done; return 1; }
+jmap() { # jmap <usuario:clave> <llamadas>
+  jq -cn --argjson m "$2" '{using: ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail", "urn:stalwart:jmap"], methodCalls: $m}' \
+    | docker exec -i ensayo-origen curl -sS -u "$1" -H 'Content-Type: application/json' -d @- http://127.0.0.1:8080/jmap
+}
+lista
+jmap admin:clave-de-la-copia '[["x:Bootstrap/set", {"update": {"singleton": {"defaultHostname": "mail.prueba-copias.es", "defaultDomain": "prueba-copias.es",
+  "requestTlsCertificate": false, "generateDkimKeys": false, "tracer": {"@type": "Stdout", "ansi": false, "buffered": false}}}}, "b"]]' >/dev/null
+docker restart ensayo-origen >/dev/null
+lista
+dominio="$(jmap admin:clave-de-la-copia '[["x:Domain/query", {"filter": {"name": "prueba-copias.es"}}, "d"]]' | jq -r '.methodResponses[0][1].ids[0]')"
+for nombre in soporte vacio; do
+  cuenta="$(jmap admin:clave-de-la-copia "$(jq -cn --arg n "$nombre" --arg d "$dominio" '[["x:Account/set", {create: {a: {"@type": "User", name: $n, domainId: $d,
+    credentials: {"0": {"@type": "Password", secret: "Clave-larga-de-prueba-88"}}, roles: {"@type": "User"}, permissions: {"@type": "Inherit"},
+    aliases: {}, quotas: {}, encryptionAtRest: {"@type": "Disabled"}, memberGroupIds: {}}}}, "a"]]')" | jq -r '.methodResponses[0][1].created.a.id')"
+  [[ "$nombre" == soporte ]] || continue
+  yo="soporte@prueba-copias.es:Clave-larga-de-prueba-88"
+  entrada="$(jmap "$yo" "$(jq -cn --arg c "$cuenta" '[["Mailbox/get", {accountId: $c, ids: null, properties: ["role"]}, "m"]]')" \
+    | jq -r '.methodResponses[0][1].list[] | select(.role == "inbox") | .id')"
+  jmap "$yo" "$(jq -cn --arg c "$cuenta" --arg m "$entrada" '[["Email/set", {accountId: $c, create: {e: {mailboxIds: {($m): true}, subject: "ASUNTO-PRIVADO",
+    from: [{email: "persona@ejemplo.es"}], bodyStructure: {type: "text/plain", partId: "1"}, bodyValues: {"1": {value: "Hola, ¿qué tal?"}}}}}, "e"]]')" \
+    | jq -e '.methodResponses[0][1].created.e.id' >/dev/null
+done
+docker stop -t 30 ensayo-origen >/dev/null; docker rm -fv ensayo-origen >/dev/null
+bien "Datos preparados"
+
+volcado() { jq -cn --arg s "$1" --arg p "$2" '{tipo: "volcado", estado: "ok", proyecto: "prj_a", servicio: "svc_a", plantilla: $p, versionPlantilla: "16.10-alpine3.22",
+  contenedores: ["no-existe"], snapshot: $s, ruta: "/v.sql.gz", restaurar: "psql -U skyway -d skyway -q -v ON_ERROR_STOP=0"}'; }
+manifiesto() { # manifiesto <volcado> [serie]
+  jq -n --argjson v "$1" --arg img "$IMG_CORREO" --arg serie "${2:-1}" '{elementos: [$v,
+    {tipo: "volumen", origen: "mailway", rol: "motor-config", nombre: "etc", snapshot: "etc", estado: "ok", bytes: 1000},
+    {tipo: "volumen", origen: "mailway", rol: "motor-datos", nombre: "datos", snapshot: "datos", estado: "ok", bytes: 1000}],
+    mailway: {motor: {serie: $serie, imagen: $img}}}' > "$MANIFIESTO"
+}
+ultimo() { printf '%s' "${ENSAYO_DETALLE[-1]:-}"; }
+falla_con() { local texto="$1"; shift; if "$@"; then return 1; fi; [[ "$(ultimo)" == *"$texto"* ]] || { echo "    $(ultimo)"; return 1; }; }
+
+echo "== Base de datos =="
+manifiesto "$(volcado base postgres)"; empezar
+comprobar "La base se carga" ensayar_proyecto prj_a
+comprobar "y se cuentan sus tablas y filas" test "$(ultimo)" = "Base svc_a cargada sin errores (tablas: 2; filas: 251)."
+manifiesto "$(volcado base-rota postgres)"; empezar
+comprobar "Un volcado con errores de SQL falla" falla_con "la carga ha fallado" ensayar_proyecto prj_a
+comprobar "sin enseñar datos de las filas" bash -c '[[ "$1" != *"cliente "* ]]' _ "$(ultimo)"
+manifiesto "$(volcado base-cortada postgres)"; empezar
+comprobar "Un volcado cortado falla" falla_con "la carga ha fallado" ensayar_proyecto prj_a
+manifiesto "$(volcado base mysql)"; empezar
+comprobar "Otro motor se rechaza" falla_con "solo carga PostgreSQL" ensayar_proyecto prj_a
+comprobar "Un proyecto sin bases se rechaza" falla_con "no tiene el volcado" ensayar_proyecto prj_b
+
+echo "== Correo =="
+manifiesto "$(volcado base postgres)"; empezar
+comprobar "El buzón se abre" ensayar_buzon soporte@prueba-copias.es
+echo "    $(ultimo)"
+comprobar "con sus carpetas y su mensaje" bash -c '[[ "$1" =~ ^Buzón\ soporte@prueba-copias.es\ abierto\ \(carpetas:\ [1-9][0-9]*\;\ mensajes:\ 1\) ]]' _ "$(ultimo)"
+comprobar "sin enseñar el contenido" bash -c '[[ "$1" != *ASUNTO* && "$1" != *persona@* ]]' _ "$(ultimo)"
+comprobar "El motor del ensayo no tiene red" test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' skyway-ensayo-correo)" = none
+empezar; comprobar "Un buzón vacío no vale como ensayo" falla_con "ningún mensaje" ensayar_buzon vacio@prueba-copias.es
+empezar; comprobar "Un buzón que no existe se dice" falla_con "no está en la copia" ensayar_buzon nadie@prueba-copias.es
+manifiesto "$(volcado base postgres)" 0.15; empezar
+comprobar "La serie 0.15 se rechaza" falla_con "0.16 o 1.x" ensayar_buzon soporte@prueba-copias.es
+
+echo "== Limpieza =="
+empezar; : > "$ENSAYO_DIR/resto"
+docker run -d --label "$ETIQUETA_ENSAYO" --network none "$IMG_PG" sleep 600 >/dev/null
+limpiar_ensayo
+comprobar "No queda ningún contenedor" test -z "$(docker ps -aq --filter "label=$ETIQUETA_ENSAYO")"
+comprobar "ni ningún fichero" test -z "$(ls "$ESTADO_DIR/trabajo")"
+
+echo
+if (( FALLOS == 0 )); then echo "Todo correcto."; else echo "$FALLOS comprobaciones han fallado."; exit 1; fi

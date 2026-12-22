@@ -463,6 +463,12 @@ printf '{"formato":1,"accion":"copia","solicitadoPor":"admin@prueba.test","fecha
 bash "$COPIAS" atender > "$TMP/atender.log" 2>&1 || { cat "$TMP/atender.log"; mal "atender ha fallado"; }
 comprobar "La petición del panel se atiende y se borra" jq -e '.ultimaPeticion.resultado == "correcta" and .ultimaPeticion.accion == "copia"' "$DATOS/copias/estado.json"
 comprobar "No quedan peticiones" test -z "$(ls -A "$DATOS/copias/peticiones")"
+printf '{"formato":1,"accion":"ensayo","proyecto":"prj_0000000000000001","solicitadoPor":"admin@prueba.test","fecha":"2026-10-13T10:05:00Z"}\n' > "$DATOS/copias/peticiones/1760349900000-ab13.json"
+bash "$COPIAS" atender > "$TMP/atender-ensayo.log" 2>&1 || { cat "$TMP/atender-ensayo.log"; mal "atender ha fallado con el ensayo"; }
+comprobar "Ensayo pedido desde el panel: la base del proyecto se carga desde la copia" \
+  jq -e '.ultimaPeticion.resultado == "correcta" and .ultimoEnsayo.resultado == "correcta" and (.ultimoEnsayo.detalle | contains("(tablas: 1; filas: 250)"))' "$DATOS/copias/estado.json"
+comprobar "y no deja contenedores ni ficheros" bash -c "test -z \"\$(docker ps -aq --filter label=skyway.ensayo=1)\" && test -z \"\$(ls '$COPIAS_ESTADO_DIR/trabajo' | grep '^ensayo')\""
+comprobar "y la base en marcha sigue igual" todos_en_marcha
 docker stop copias-prueba-s3 >/dev/null
 inicio_s=$SECONDS
 COPIAS_PAUSA_CONEXION=1 bash "$COPIAS" copia --auto > "$TMP/copia-sin-s3.log" 2>&1 && mal "Con el S3 caído, la copia no falla" || bien "Con el S3 caído, la copia falla"
