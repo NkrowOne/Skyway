@@ -1074,7 +1074,7 @@ export default function SettingsPage() {
         <details className="group animate-details mt-2">
           <summary className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-sub hover:text-txt">
             <ChevronDown size={12} className="shrink-0 transition-transform duration-200 ease-out group-open:rotate-180" />
-            Cómo restaurar
+            Restauración de una copia
           </summary>
           <p className="details-body mt-1.5 text-xs leading-relaxed text-subtle">
             Para restaurar el panel, sustituye <span className="font-mono">/data/skyway.db</span> por la copia y reinicia el servicio.

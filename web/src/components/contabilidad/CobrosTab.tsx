@@ -112,7 +112,7 @@ export function CobrosTab() {
           </div>
           <Segmented<Vista>
             size="sm"
-            label="Qué facturas ver"
+            label="Filtro de facturas"
             value={vista}
             onChange={setVista}
             options={[

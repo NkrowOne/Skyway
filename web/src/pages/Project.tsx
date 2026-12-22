@@ -201,7 +201,7 @@ const HealthChips = memo(function HealthChips({
       </Chip>
       {downCount > 0 && (
         <Chip tone="err" dot>
-          <span className="tnum font-semibold">{downCount}</span> {downCount === 1 ? 'caído' : 'caídos'}
+          <span className="tnum font-semibold">{downCount}</span> {downCount === 1 ? 'interrumpido' : 'interrumpidos'}
         </Chip>
       )}
       {deployServicesCount > 0 && (

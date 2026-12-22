@@ -94,6 +94,8 @@ server/src/
                         la refresca antes de emitir una clave (§7.2.3)
   billingauto.ts        automatización: corte por impago (dunning), reactivación y factura automática del ciclo
   avisosimpago.ts       aviso de impago al cliente por correo en cada etapa (opt-in `emailOnOverdue`); sin él no hay corte
+  correobienvenida.ts   texto del correo único de primeros pasos, 7 días después de publicar; todavía no lo envía
+                        nadie: lo hará el alta automática (`altaweb.ts`)
   pedidosimpagados.ts   cancela los pedidos aceptados sin pagar a los `cancelUnpaidDays` días y avisa a la administración
   corteimpago.ts        vencimiento por impago de la web y el correo: para los servicios y suspende el cliente de
                         Mailway en la suspensión, y deshace solo eso al pagar (en segundo plano y con reintentos)
@@ -1331,7 +1333,7 @@ confirmando con el nombre de la cuenta. Pantalla: ficha de la cuenta, pestaña
 supresión, en ese orden:
 
 - `POST /api/workspaces/:id/fin-contrato` `{ confirm }` → `{ finAt, avisado }`:
-  anota `contratos_fin` (idempotente), cancela sus suscripciones y avisa al cliente, de usted
+  anota `contratos_fin` (idempotente), cancela sus suscripciones y avisa al cliente, de tú
   (`legal_fin_contrato`): puede descargar sus datos y pedir el código de
   traslado de sus dominios durante 30 días, y después se suprime en 30 días
   como máximo, o antes si lo pide por escrito. Si el aviso no salió, repetir
@@ -1378,7 +1380,7 @@ Pasos, en este orden e idempotentes (`pasos` en la fila):
    art. 1964.2): `supresionesTick` los borra entonces, sin repetir el
    certificado (`cobro_cerrado_at`). Qué ocurre con cada tabla, en
    `supresiontablas.ts`: la prueba exige que estén todas. Sin facturas ni deuda, la cuenta se elimina.
-4. **Certificado**: correo de usted (`legal_supresion`) al contacto guardado
+4. **Certificado**: correo de tú (`legal_supresion`) al contacto guardado
    antes de borrar, con lo suprimido, lo conservado y por qué, la caducidad de
    las copias (210 días, `DIAS_COPIAS`) y el código de traslado de los dominios.
    Al enviarlo (o a los 30 días si no puede salir) se vacían el contacto, el
@@ -3748,7 +3750,8 @@ sesiones de agente no pueden ver datos personales de los clientes:
   (`pideDerechosDeDatos`: acceso, rectificación, supresión, oposición,
   portabilidad, limitación, de dónde salieron sus datos o cualquier correo dirigido a `privacidad@`): se
   reconocen al llegar, aunque no haya clave de IA, y llevan el motivo `datos`,
-  visible también sin datos personales. Una baja que además lo pide se registra
+  visible también sin datos personales. Si es la IA quien clasifica un mensaje
+  como `datos`, queda igual: a mano y sin guardar nada de lo que haya escrito. Una baja que además lo pide se registra
   igual, pero queda pendiente para una persona. A «¿de dónde han sacado mi
   correo?» se le propone el texto fijo de Legal. También sin clave, con el tope alcanzado o tras tres fallos.
 - Enviar lo hace siempre una persona, mensaje a mensaje (`respuestasenvio.ts`),
@@ -3970,7 +3973,7 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
 - **Recordatorio al cliente** (Contabilidad → Ajustes → «Vencimiento e impago»
   → «Recordar las renovaciones anuales», `billing.emailOnRenewal`, apagado por
   defecto: es un correo a un tercero). 30 días antes del aniversario y en la
-  última semana, al correo de facturación, de usted (`formal`), con lo que se
+  última semana, al correo de facturación, de tú, con lo que se
   renueva (las cuotas que caen ese día, en un solo correo), el importe previsto
   (precio pactado, o el de tarifa con el descuento de la cuenta, más IVA), el
   dominio y su caducidad si Nubimio lo compró, y el enlace al Área de clientes.
@@ -4172,9 +4175,12 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
 
 **Avisos a la administración** (`avisarAdminWhatsapp`, sin repetir por
 clave): derivaciones, bloqueos, pagos recibidos, altas que piden atención y
-saldo de Dondominio (`account/info`, cada 6 h y antes de cada registro; por
-debajo de `dondominioUmbralCents`, y si no llega para la compra, el registro
-falla con aviso urgente).
+saldo de Dondominio. El saldo (`account/info`) se consulta cada 6 h y antes de
+cada registro, también con WhatsApp apagado (`saldoDondominioTick`): por debajo de
+`dondominioUmbralCents` se abre además una alerta de Skyway, con sus canales, que
+se cierra al recargar. Un día sin poder leerlo también avisa. La última lectura
+sale en `GET /api/registrador/ajustes` (`dondominio.saldo`). Si no llega para la
+compra, el registro falla con aviso urgente.
 
 **Variables del servicio del bot** (escritas al guardar Ajustes o emitir la
 clave, con las reglas de `managedenv`: una variable puesta a mano gana):

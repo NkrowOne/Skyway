@@ -305,7 +305,7 @@ describe('exportación pedida por el propietario', () => {
 
   it('el LEEME explica para qué se usan los datos y enlaza la privacidad (art. 15.1)', () => {
     const leeme = zip.get('LEEME.txt')!.toString();
-    expect(leeme).toContain('Para qué se usan tus datos');
+    expect(leeme).toContain('Finalidad, destinatarios y plazo de conservación de tus datos');
     expect(leeme).toContain('https://www.nubimio.test/privacidad');
   });
 

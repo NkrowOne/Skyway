@@ -21,11 +21,11 @@ vi.mock('../src/mailer', async (importOriginal) => {
 
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
-import { textoAvisoImpago } from '../src/avisosimpago';
+import { exigibleAlTerminar, textoAvisoImpago } from '../src/avisosimpago';
 import { dunningTick } from '../src/billingauto';
 import { esAvisoInterno, savePortalSettings } from '../src/brandmail';
 import { closeDb, createUser, getWorkspace, initDb, insertApiToken, listWorkspaceAlerts, updateInvoice } from '../src/db';
-import type { InvoiceRow } from '../src/types';
+import type { InvoiceLine, InvoiceRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
 
 // El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
@@ -179,7 +179,7 @@ describe('aviso de impago al cliente', () => {
     expect(asuntos).toHaveLength(3);
     expect(asuntos[0]).toContain('Factura pendiente de pago');
     expect(asuntos[1]).toContain('Servicio suspendido');
-    expect(asuntos[2]).toContain('Servicios cancelados');
+    expect(asuntos[2]).toContain('Contrato terminado');
   });
 
   it('una factura que ya llega muy vencida no corta: primero avisa y da 7 días', async () => {
@@ -311,18 +311,47 @@ describe('texto del aviso', () => {
       ]),
     );
     expect(t.paragraphs.join(' ')).toContain('antes del **15 de diciembre de 2026**');
-    expect(t.paragraphs.join(' ')).toContain('la web, el acceso al correo, las claves de IA y las suscripciones');
+    expect(t.paragraphs.join(' ')).toContain('la web, el acceso al correo y los demás servicios');
   });
 
   it('con varias facturas habla en plural y con el saldo neto', () => {
     const t = textoAvisoImpago({ ...base, limiteMs: Date.UTC(2027, 0, 14), etapa: 2, vencidas: [factura('F-1'), factura('F-2')], saldoCents: 15000 }, 'Nubimio');
     expect(t.paragraphs.join(' ')).toContain('Las facturas indicadas en el resumen han vencido');
     expect(t.details).toEqual(expect.arrayContaining([{ label: 'Facturas', value: 'F-1, F-2' }, { label: 'Importe pendiente', value: '150,00 €' }]));
-    expect(t.paragraphs.join(' ')).toContain('antes del **14 de enero de 2027**');
+    expect(t.paragraphs.join(' ')).toContain('antes del **14 de enero de 2027**, el contrato terminará. Después tendrás al menos 30 días');
+    expect(t.details).toContainEqual({ label: 'Fin del contrato previsto', value: '14 de enero de 2027' });
   });
 
-  it('la cancelación es la última etapa: no anuncia otra fecha', () => {
-    const t = textoAvisoImpago({ ...base, limiteMs: null, etapa: 3, vencidas: [factura('F-1')], saldoCents: 10000 }, 'Nubimio');
-    expect(t.paragraphs.join(' ')).not.toContain('antes del');
+  const conLineas = (total: number, lineas: Partial<InvoiceLine>[]): InvoiceRow =>
+    ({ ...factura('F-1'), total_cents: total, tax_cents: 1, tax_rate: 21, irpf_rate: 0, lines: JSON.stringify(lineas) }) as InvoiceRow;
+  const anual = { kind: 'subscription' as const, label: 'Web', amountCents: 3900, taxRate: 21, annualFee: { subscriptionId: 's', dueAt: vencio } };
+  const mensual = { kind: 'subscription' as const, label: 'IA', amountCents: 1000, taxRate: 21 };
+
+  it('fin del contrato por una renovación: 30 días para los datos y no se reclama el año', () => {
+    const t = textoAvisoImpago({ ...base, limiteMs: null, etapa: 3, vencidas: [conLineas(4719, [anual])], saldoCents: 4719 }, 'Nubimio');
+    const texto = t.paragraphs.join(' ');
+    expect(t.subject).toContain('Contrato terminado por falta de pago');
+    expect(texto).toContain('la factura indicada sigue pendiente de pago');
+    // 30 días desde el aviso, no desde el vencimiento de la factura.
+    expect(texto).toContain('al menos hasta el **31 de diciembre de 2026**');
+    expect(texto).not.toMatch(/pendientes de pago|claves de IA/);
+    expect(t.details.map((d) => d.label)).not.toContain('Importe pendiente');
+    expect(t.pago).toBe(false);
+    // No se pide ningún pago, pero una transferencia puede haberse cruzado con el aviso.
+    expect(t.footnote).toContain('Si pagaste la renovación antes de recibir este correo');
+  });
+
+  it('fin del contrato con cuotas mensuales o trabajos: pide solo ese importe', () => {
+    const t = textoAvisoImpago({ ...base, limiteMs: null, etapa: 3, vencidas: [conLineas(5929, [anual, mensual])], saldoCents: 5929 }, 'Nubimio');
+    expect(t.paragraphs.join(' ')).toContain('los trabajos entregados siguen pendientes de pago: **12,10 €**');
+    expect(t.details).toContainEqual({ label: 'Importe pendiente', value: '12,10 €' });
+    expect(t.pago).toBe(true);
+  });
+
+  it('lo exigible: líneas anuales antiguas, abonos y facturas sin IVA', () => {
+    expect(exigibleAlTerminar([conLineas(4719, [{ ...anual, annualFee: undefined, label: 'Web (anual)' }])], 4719)).toBe(0);
+    expect(exigibleAlTerminar([conLineas(4719, [anual]), conLineas(1210, [mensual])], 5929)).toBe(1210);
+    expect(exigibleAlTerminar([conLineas(4719, [anual]), conLineas(1210, [mensual])], 5429)).toBe(710);
+    expect(exigibleAlTerminar([{ ...conLineas(4900, [anual, mensual]), tax_cents: 0 }], 4900)).toBe(1000);
   });
 });

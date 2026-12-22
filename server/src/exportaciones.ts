@@ -511,7 +511,7 @@ function leeme(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): string[] 
     `Datos de la cuenta «${ws.name}» en ${marca}`,
     `Preparados el ${fechaEs(Date.now())}.`,
     '',
-    'Qué contiene',
+    'Contenido',
     '- cuenta.json: datos de la cuenta, de facturación y del equipo.',
     '- presupuestos.json y presupuestos/: los presupuestos enviados, con su PDF.',
     '- facturas.json y facturas/: las facturas expedidas, con su PDF.',
@@ -526,11 +526,11 @@ function leeme(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): string[] 
     '- bases/: una copia de cada base de datos, hecha al preparar este archivo.',
     '- correo/LEEME.txt: cómo se entregan los buzones.',
     '',
-    'Qué no contiene, y por qué',
+    'Datos excluidos y motivo',
     '- Contraseñas, claves, códigos y valores de variables: son credenciales y no se entregan.',
     '- Notas internas, costes y registros de seguridad: son de uso interno.',
     '',
-    'Para qué se usan tus datos, a quién se comunican y cuánto tiempo se guardan',
+    'Finalidad, destinatarios y plazo de conservación de tus datos',
     privacidad
       ? `Está explicado en la política de privacidad: ${privacidad}`
       : 'Está explicado en la política de privacidad de la web.',
@@ -604,7 +604,7 @@ function fmtMb(bytes: number): string {
 }
 
 /**
- * Aviso al titular (de usted: es un cliente) con la fecha en que caduca. El
+ * Aviso al titular (de tú, como todo correo a un cliente) con la fecha en que caduca. El
  * enlace lleva al Área de clientes: la descarga exige su sesión.
  */
 async function avisarLista(ws: WorkspaceRow, ex: ExportacionRow): Promise<void> {
@@ -618,19 +618,18 @@ async function avisarLista(ws: WorkspaceRow, ex: ExportacionRow): Promise<void> 
       to,
       kind: 'access_export',
       workspaceId: ws.id,
-      formal: true,
-      subject: 'Sus datos están listos para descargar',
-      heading: 'Sus datos están listos para descargar',
+      subject: 'Tus datos están listos para descargar',
+      heading: 'Tus datos están listos para descargar',
       paragraphs: [
-        'Hemos preparado una copia de los datos de su cuenta: datos de facturación, presupuestos, facturas, contratos aceptados, solicitudes, actividad, conversaciones de WhatsApp y los ficheros de sus webs.',
-        'La descarga está en el Área de clientes y exige iniciar sesión con su cuenta.',
+        'Hemos preparado una copia de los datos de tu cuenta: datos de facturación, presupuestos, facturas, contratos aceptados, solicitudes, actividad, conversaciones de WhatsApp y los ficheros de tus webs.',
+        'La descarga está en el Área de clientes y exige iniciar sesión con tu cuenta.',
       ],
       details: [
         { label: 'Tamaño', value: fmtMb(ex.bytes ?? 0) },
         { label: 'Disponible hasta', value: fechaEs(ex.expires_at ?? Date.now()) },
       ],
       action: base ? { label: 'Descargar mis datos', url: `${base}/clientes/datos` } : undefined,
-      footnote: 'Después de esa fecha el archivo se borra. Puede volver a pedirlo desde el Área de clientes.',
+      footnote: 'Después de esa fecha el archivo se borra. Puedes volver a pedirlo desde el Área de clientes.',
       idempotencyKey: `exportacion:${ex.id}:${to}`,
     });
   }
