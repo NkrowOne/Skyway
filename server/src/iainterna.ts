@@ -1,5 +1,5 @@
 /**
- * IA de uso interno: la que usa la propia empresa (hoy, leer lo que contestan
+ * IA interna: la que usa la propia empresa (hoy, leer lo que contestan
  * negocios y clientes), aparte de la que se revende a los clientes.
  *
  * - Usa su propia clave o, si un administrador lo elige, la de los clientes
@@ -43,9 +43,9 @@ const TIMEOUT_MS = 90_000;
 export type MotivoParada = 'sin_clave' | 'clave_cambiada' | 'tope' | 'tope_total';
 
 const TEXTO_PARADA: Record<MotivoParada, string> = {
-  sin_clave: 'Falta la clave de la IA de uso interno.',
+  sin_clave: 'Falta la clave de la IA interna.',
   clave_cambiada: 'La clave de la IA de los clientes ha cambiado: hay que volver a elegirla.',
-  tope: 'Se ha alcanzado el tope mensual de la IA de uso interno.',
+  tope: 'Se ha alcanzado el tope mensual de la IA interna.',
   tope_total: 'Se ha alcanzado el tope total de IA de este mes.',
 };
 
@@ -219,7 +219,7 @@ export async function preguntarJson(p: { sistema: string; mensaje: string; esque
   } catch (err) {
     // Nunca el mensaje de la API: podría repetir parte de lo enviado.
     if (err instanceof Anthropic.AuthenticationError || err instanceof Anthropic.PermissionDeniedError) {
-      throw new IaInternaError('clave_rechazada', 'Anthropic ha rechazado la clave de la IA de uso interno.');
+      throw new IaInternaError('clave_rechazada', 'Anthropic ha rechazado la clave de la IA interna.');
     }
     const estado = err instanceof Anthropic.APIError && err.status ? ` (${err.status})` : '';
     throw new IaInternaError('sin_respuesta', `La IA no ha respondido${estado}.`);

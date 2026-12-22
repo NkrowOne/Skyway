@@ -1193,7 +1193,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       return configActual();
     });
 
-    // IA de uso interno: su clave, o la de los clientes si un administrador lo
+    // IA interna: su clave, o la de los clientes si un administrador lo
     // elige, y su tope. Solo con la sesión del navegador, y la clave nunca se devuelve.
     mgmt.get('/api/ai/interna', { preHandler: requireAdmin }, async () => estadoIaInterna());
     mgmt.put('/api/ai/interna', { preHandler: [requireAdmin, requireSession] }, async (req, reply) => {

@@ -92,12 +92,12 @@ function PieResumen() {
   const r = q.data?.resumen;
   if (!r) return null;
   const texto = !r.activado
-    ? 'El resumen diario por correo está desactivado.'
+    ? 'Resumen diario desactivado.'
     : !r.correoListo
-      ? 'El resumen diario no puede enviarse: falta configurar el correo saliente.'
+      ? 'Resumen diario sin enviar: falta el correo saliente.'
       : !r.destino
-        ? 'El resumen diario no puede enviarse: falta el correo donde recibir los avisos.'
-        : `Si hay asuntos pendientes, cada día a las ${r.hora}:00 se envía un resumen a ${r.destino}.`;
+        ? 'Resumen diario sin enviar: falta el correo de avisos.'
+        : `Resumen diario a las ${r.hora}:00 en ${r.destino}.`;
   return (
     <p className="border-t border-line px-4 py-2.5 text-xs leading-relaxed text-subtle">
       <span className="break-words">{texto}</span>{' '}
@@ -157,7 +157,7 @@ export function BloquePendiente() {
 
   return (
     <section aria-labelledby="pendiente-titulo" className="card mb-9 overflow-hidden">
-      <header className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b border-line px-4 py-3">
+      <header className={cx('flex flex-wrap items-center gap-x-2.5 gap-y-1.5 px-4 py-3', (!q.data || asuntos.length > 0) && 'border-b border-line')}>
         <h2 id="pendiente-titulo" className="mr-1 text-base font-semibold text-txt">
           Pendiente
         </h2>
@@ -190,17 +190,7 @@ export function BloquePendiente() {
 
       {q.data && (
         <>
-          {asuntos.length === 0 ? (
-            <div className="flex items-start gap-3 px-4 py-4">
-              <CheckCircle2 size={18} className="mt-px shrink-0 text-ok" aria-hidden />
-              <div className="min-w-0">
-                <p className="text-sm font-semibold text-txt">Sin asuntos pendientes</p>
-                <p className="mt-0.5 text-sm leading-relaxed text-sub">
-                  No hay cobros por registrar, solicitudes sin contestar ni avisos de la plataforma. Los nuevos asuntos aparecerán aquí.
-                </p>
-              </div>
-            </div>
-          ) : (
+          {asuntos.length > 0 && (
             <div className="divide-y divide-line">
               {grupos.map((g) => (
                 <div key={g.clave}>
@@ -219,7 +209,7 @@ export function BloquePendiente() {
                   </button>
                 </div>
               )}
-              {q.data.hayMas && <p className="px-4 py-2.5 text-xs text-subtle">Hay más asuntos de los que caben en esta lista. Al resolver estos aparecen los siguientes.</p>}
+              {q.data.hayMas && <p className="px-4 py-2.5 text-xs text-subtle">Hay más asuntos. Aparecen al resolver estos.</p>}
             </div>
           )}
 

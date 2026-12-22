@@ -57,7 +57,7 @@ export function ResumenDiarioAjuste() {
               </>
             ) : (
               <>
-                Se envía a {r.destino} una vez al día, solo si hay asuntos pendientes, con los más urgentes.
+                A {r.destino}, si hay asuntos pendientes.
                 {r.ultimoEnvio ? ` Último envío: ${fmtDateTime(r.ultimoEnvio)}.` : ''}
               </>
             )}

@@ -28,7 +28,7 @@ import { auditSystem } from '../src/audit';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { savePortalSettings } from '../src/brandmail';
 import { DEFAULT_PROFILE, setBillingProfile, setSmtpSettings } from '../src/company';
-import { closeDb, createUser, createWorkspaceRow, getSetting, initDb, insertAlert, insertApiToken, insertPortalKey, negocioAll, negocioGet, negocioRun, setSetting, updateWorkspaceAi } from '../src/db';
+import { closeDb, createProject, createService, createUser, createWorkspaceRow, getSetting, initDb, insertAlert, insertApiToken, insertPortalKey, negocioAll, negocioGet, negocioRun, setSetting, updateWorkspaceAi } from '../src/db';
 import { fijarLectorDiscoParaPruebas, listarPendientes } from '../src/pendientes';
 import { generatePortalKey } from '../src/portalauth';
 import { createQuote } from '../src/quotes';
@@ -649,6 +649,30 @@ describe('elementos de la bandeja', () => {
     expect(el(b, 'disco:srv_local')).toMatchObject({ gravedad: 'urgente' });
     disco = { total: 1000, free: 500 };
     expect(ids(await bandeja())).not.toContain('disco:srv_local');
+  });
+
+  it('cada alerta va en su fila, con el enlace al sitio donde se arregla', async () => {
+    limpiar();
+    const proyecto = createProject('Tienda', 'tienda');
+    const servicio = createService(proyecto.id, 'web', 'web', 'image', {} as never);
+    insertAlert({ severity: 'critical', type: 'service_down', project_id: proyecto.id, service_id: servicio.id, title: 'web se ha detenido', message: 'Código de salida 1' });
+    insertAlert({ severity: 'warning', type: 'dondominio_saldo', title: 'Queda poco saldo en Dondominio', message: 'Quedan 4 €.' });
+    insertAlert({ severity: 'warning', type: 'ia_interna', title: 'La IA interna está detenida', message: 'Anthropic ha rechazado la clave.' });
+    insertAlert({ severity: 'warning', type: 'conexion', dedupe_key: 'conexion:stripe', title: 'Stripe ha dejado de funcionar', message: 'La clave no vale o no tiene permiso.' });
+    insertAlert({ severity: 'warning', type: 'algo_nuevo', title: 'Aviso sin sitio propio', message: 'Detalle.' });
+
+    const b = await bandeja();
+    const fila = (titulo: string): Json => deTipo(b, 'alertas_abiertas').find((p: Json) => p.titulo === titulo);
+    expect(fila('web se ha detenido')).toMatchObject({ gravedad: 'urgente', detalle: 'Código de salida 1', enlace: `/projects/${proyecto.id}?s=${servicio.id}` });
+    expect(fila('Queda poco saldo en Dondominio').enlace).toBe('/settings#dominios');
+    expect(fila('La IA interna está detenida').enlace).toBe('/accounting?tab=ia#ia-interna');
+    expect(fila('Stripe ha dejado de funcionar').enlace).toBe('/accounting?tab=ajustes#stripe');
+    expect(fila('Aviso sin sitio propio').enlace).toBe('/alerts');
+
+    // Varios servicios caídos a la vez son un solo asunto: la lista completa está en Alertas.
+    insertAlert({ severity: 'critical', type: 'crash_loop', title: 'api se reinicia sin parar', message: '5 reinicios' });
+    expect(el(await bandeja(), 'alertas:servicios')).toMatchObject({ titulo: '2 servicios interrumpidos', detalle: 'web se ha detenido, api se reinicia sin parar', enlace: '/alerts' });
+    limpiar();
   });
 
   it('cada elemento trae lo que promete y nada que no deba salir', async () => {

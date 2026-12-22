@@ -1,0 +1,41 @@
+/**
+ * Un aviso lleva a su casilla, no a la página donde hay que buscarla: cada enlace del panel con
+ * ancla (`/settings#correo`) que escriben el servidor o la web tiene que tener su sección. Sin
+ * ella el navegador abre la página por arriba y no da ningún error.
+ */
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { destinoAncla, SECCIONES_AJUSTES, SECCIONES_IA } from '../src/components/contabilidad/contabilidad';
+
+const RAIZ = resolve(__dirname, '../..');
+
+const codigo = (carpeta: string, ficheros = /\.tsx?$/): string =>
+  readdirSync(join(RAIZ, carpeta), { recursive: true, encoding: 'utf8' })
+    .filter((f) => ficheros.test(f))
+    .map((f) => readFileSync(join(RAIZ, carpeta, f), 'utf8'))
+    .join('\n');
+
+const pantallas = codigo('web/src', /\.tsx$/);
+const enlaces = [...new Set([...`${codigo('server/src')}\n${codigo('web/src')}`.matchAll(/['"`](\/[a-z-]+(?:\?[^'"`#\s]*)?#[a-z][a-z-]*)['"`]/g)].map((x) => x[1]))].sort();
+const rutas = new Set([...pantallas.matchAll(/<Route path="([^"]+)"/g)].map((x) => x[1]));
+const ids = new Set([...pantallas.matchAll(/\bid(?:="|: ')([a-z][a-z-]*)["']/g)].map((x) => x[1]));
+
+describe('enlaces del panel con ancla', () => {
+  it('los encuentra en el servidor y en la web', () => {
+    expect(enlaces.length).toBeGreaterThan(20);
+    expect(enlaces).toContain('/accounting?tab=ia#ia-interna');
+  });
+
+  it.each(enlaces)('%s tiene su sección', (enlace) => {
+    const [ruta, ancla] = [enlace.split(/[?#]/)[0], enlace.split('#')[1]];
+    expect(rutas).toContain(ruta);
+    if (ruta !== '/accounting') return void expect(ids).toContain(ancla);
+    // En Contabilidad, la sección tiene además que estar en la pestaña que dice el enlace.
+    const { tab, id } = destinoAncla(`#${ancla}`) ?? { tab: null, id: null };
+    expect([...SECCIONES_AJUSTES, ...SECCIONES_IA].map((s) => s.id)).toContain(id);
+    expect(ids).toContain(id);
+    const pestana = new URL(enlace, 'http://x').searchParams.get('tab');
+    if (pestana) expect(pestana).toBe(tab);
+  });
+});

@@ -1557,7 +1557,7 @@ export function avisoDescuentoAnulado(q: QuoteRow): string | null {
 
 async function emailQuoteToClient(q: QuoteRow, url: string | null, message?: string): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!url) return { ok: false, error: 'Configura la URL pública del Área de clientes para enviar el enlace del presupuesto.' };
-  if (!canSendMail()) return { ok: false, error: 'No hay servidor de correo configurado en Contabilidad.' };
+  if (!canSendMail()) return { ok: false, error: 'Falta configurar el correo saliente.' };
   const c = sentContent(q);
   const t = computeQuoteTotals(c.lines, c.discountPct, c.depositPct, q.number);
   const marca = brandName();

@@ -173,7 +173,7 @@ export async function portalAdminRoutes(app: FastifyInstance): Promise<void> {
     const to = parsed.data.to ?? (currentUser(req)?.email || adminNotifyEmail());
     // La web del panel espera 200 también cuando el envío falla: `{ ok: false, to, error }`.
     if (!to) return { ok: false, to: '', error: 'No hay ningún correo al que enviar la prueba.' };
-    if (!canSendMail()) return { ok: false, to, error: 'No hay servidor de correo configurado. Configúralo en Contabilidad.' };
+    if (!canSendMail()) return { ok: false, to, error: 'Falta configurar el correo saliente.' };
     const url = portalPublicUrl();
     const r = await sendBrandMail({
       to,

@@ -635,11 +635,11 @@ export const FAQ: FaqEntry[] = [
     category: 'cuenta-y-facturacion',
     question: '¿Cómo envía Skyway el correo a los clientes (presupuestos, enlaces, avisos)?',
     answer:
-      'En **Ajustes → Correo a clientes** eliges la vía: **Mailway (recomendado)** o un servidor **SMTP**. Para Mailway, conéctalo en dos pasos: elige el cliente de Mailway y, después, el buzón remitente.\n\n' +
+      'En **Ajustes → Correo saliente** eliges la vía: **Mailway (recomendado)** o un servidor **SMTP**. Para Mailway, conéctalo en dos pasos: elige el cliente de Mailway y, después, el buzón remitente.\n\n' +
       'Con el interruptor «Si Mailway falla, enviar por SMTP» el correo se envía por SMTP cuando Mailway no responde. **Enviar correo de prueba** comprueba la vía y **Últimos envíos** lista cada correo con su estado y el error, si lo hubo.\n\n' +
       'Si Mailway no está conectado en Skyway, esa sección te lo indica y enlaza a su ajuste.',
     keywords: ['correo a clientes', 'mailway', 'smtp', 'remitente', 'enviar correo', 'correo de prueba', 'no se envia', 'no llega', 'ultimos envios', 'presupuesto no llega'],
-    links: [{ label: 'Correo a clientes', to: '/settings#correo' }],
+    links: [{ label: 'Correo saliente', to: '/settings#correo' }],
   },
   {
     id: 'autoservicio-area-clientes',
@@ -661,11 +661,11 @@ export const FAQ: FaqEntry[] = [
     answer:
       'En **Usuarios**, pulsa **Enviar enlace para crear contraseña** en el usuario. Recibe un correo con un enlace a `/crear-contrasena` donde elige su contraseña.\n\n' +
       'El enlace es válido **una sola vez** y caduca (2 horas para restablecer, 72 horas para una invitación). Al usarlo se cierran sus sesiones y se revocan sus tokens y llaves de acceso. Solicitar uno nuevo anula el anterior.\n\n' +
-      'No se envía a administradores de la plataforma. Si el correo no está configurado, el aviso lo indica y no se genera ningún enlace; configúralo en **Ajustes → Correo a clientes**. También es necesaria la dirección pública del panel.',
+      'No se envía a administradores de la plataforma. Si el correo no está configurado, el aviso lo indica y no se genera ningún enlace; configúralo en **Ajustes → Correo saliente**. También es necesaria la dirección pública del panel.',
     keywords: ['enlace contraseña', 'crear contraseña', 'restablecer contraseña', 'olvide contraseña', 'invitar usuario', 'enlace caducado', 'enlace no valido', 'reset', 'password'],
     links: [
       { label: 'Usuarios', to: '/users' },
-      { label: 'Correo a clientes', to: '/settings#correo' },
+      { label: 'Correo saliente', to: '/settings#correo' },
     ],
   },
   {

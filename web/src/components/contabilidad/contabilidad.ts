@@ -95,7 +95,7 @@ export const SECCIONES_AJUSTES = [
   { id: 'stripe', label: 'Cobro con tarjeta' },
   { id: 'automatizacion', label: 'Facturación automática' },
   { id: 'impago', label: 'Vencimiento e impago' },
-  { id: 'correo', label: 'Correo saliente' },
+  { id: 'correo', label: 'Servidor SMTP' },
 ] as const;
 
 /** Secciones de «IA». */
@@ -125,6 +125,7 @@ const ANCLAS: Record<string, { tab: Pestana; id: string }> = {
   iban: { tab: 'ajustes', id: 'banco' },
   transferencia: { tab: 'ajustes', id: 'banco' },
   stripe: { tab: 'ajustes', id: 'stripe' },
+  qonto: { tab: 'ajustes', id: 'qonto' },
   automatizacion: { tab: 'ajustes', id: 'automatizacion' },
   impago: { tab: 'ajustes', id: 'impago' },
   vencimiento: { tab: 'ajustes', id: 'impago' },
@@ -401,9 +402,9 @@ export function paraHacer(datos: {
     tareas.push({
       key: 'correo',
       tone: 'warn',
-      titulo: 'El correo saliente no está configurado',
-      detalle: 'Sin él no se pueden enviar a los clientes las facturas, los presupuestos ni los enlaces de acceso.',
-      accion: 'Configurar correo',
+      titulo: 'Falta el correo saliente',
+      detalle: 'Sin él no se envían facturas, presupuestos ni accesos.',
+      accion: 'Configurar',
       to: porMailway ? '/settings#correo' : rutaContabilidad('ajustes', { ancla: 'correo' }),
     });
   }

@@ -1424,10 +1424,10 @@ function recogerPuestaEnMarcha(): Borrador[] {
   }
   const presupuestos = getQuoteSettings();
   if (presupuestos.onAccept === 'draft') {
-    paso('auto_factura_presupuesto', 'automatizacion', 'Emitir la factura al aceptar un presupuesto', 'Ahora queda en borrador.', '/client-area', 'Activar');
+    paso('auto_factura_presupuesto', 'automatizacion', 'Emitir la factura al aceptar un presupuesto', 'Ahora queda en borrador.', '/client-area#presupuestos', 'Activar');
   }
   if (!presupuestos.autoQuoteUpgrades) {
-    paso('auto_ampliaciones', 'automatizacion', 'Presupuestar las ampliaciones automáticamente', 'Ahora cada petición espera en Solicitudes.', '/client-area', 'Activar');
+    paso('auto_ampliaciones', 'automatizacion', 'Presupuestar las ampliaciones automáticamente', 'Ahora cada petición espera en Solicitudes.', '/client-area#presupuestos', 'Activar');
   }
   if (portal.publicUrl && !portal.selfService.ai && !portal.selfService.mail && !portal.selfService.team) {
     paso('autoservicio', 'automatizacion', 'Activar el autoservicio de los clientes', 'Gestionan sus buzones, sus claves de IA y su equipo.', '/client-area#autoservicio', 'Activar');
