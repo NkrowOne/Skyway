@@ -8,7 +8,7 @@
 > repos de GitHub y bases de datos sobre Docker, en un único servidor, con panel
 > web, métricas en vivo, dominios con TLS, backups y alertas.
 >
-> Versión de este documento: 0.56.0. Si el código y este documento discrepan,
+> Versión de este documento: 0.59.0. Si el código y este documento discrepan,
 > gana el código (`server/src/`).
 
 ---
@@ -229,6 +229,8 @@ server/src/
                         escritura de cada fila con su tarifa de origen (§7.2.3)
   projectai.ts          IA del proyecto: la clave `skai_` del proyecto, su secreto cifrado con `ai-keys.key`,
                         las variables que reciben sus servicios y su consumo (§7.2.3, rutas en `routes/projectai.ts`)
+  asistente.ts          asistente con IA de una web: conversaciones, máximo del mes, avisos y adicionales
+                        (docs/ASISTENTE.md; apagado de fábrica, esquema en `asistenteesquema.ts`)
   provision.ts          aprovisionamiento (§6.4): qué activa cada producto del catálogo al iniciarse el servicio de un
                         presupuesto aceptado, tabla de trabajos `provision_jobs`, ejecución en fila, reintentos del
                         correo y aviso «Tus servicios están activos»
@@ -1291,6 +1293,7 @@ en la actividad `plazos_purgados` si borró algo.
 | `documentos` | `documentos` y sus PDF | 5 años desde el fin del contrato, como las aceptaciones. Con una reclamación abierta (`conservar`) no se borran; los propios de Nubimio, tampoco |
 | `facturas` | `workspace_invoices` | Nunca se borran solas: a los 6 años de su emisión se abre un aviso |
 | `gastos` | `gastos` y sus justificantes | Igual que las facturas, desde la fecha del gasto |
+| `asistente` | `asistente_dias` y sus avisos, cierres y cambios de máximo | 6 años desde la factura, que es del mes siguiente. Las conversaciones, 30 días |
 
 Las alertas resueltas tienen su propio plazo, más corto (90 días, `db.ts`).
 Los meses se cuentan por el calendario (UTC).

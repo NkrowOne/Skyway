@@ -64,6 +64,7 @@ describe('tabla de plazos', () => {
       documentos: 60,
       facturas: 72,
       gastos: 72,
+      asistente: 73,
     });
   });
 

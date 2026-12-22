@@ -144,6 +144,11 @@ Si arreglas un fallo con una prueba que lo reproduce, mejor.
   Una variable del servicio gana siempre a la que pone Skyway. Las tarifas
   de IA (`aiprices.ts`) nunca se inventan: página oficial o catálogo fechado;
   en las pruebas, `SKYWAY_AI_PRICES_SYNC=off` evita salir a internet.
+- **Asistente con IA de una web** (`asistente.ts`, `routes/asistente.ts`,
+  [docs/ASISTENTE.md](docs/ASISTENTE.md)): qué cuenta como conversación, los
+  avisos y cuándo no se cobra son una condición del contrato (Legal): no se
+  cambian solo aquí. Nunca se guarda el texto, la IP ni nada del visitante. El
+  proyecto sale de la clave `skai_`, nunca del cuerpo. Apagado de fábrica.
 - **Proveedores de IA** (`aiproviders.ts`, `aigateway.ts`, `aiprices.ts`):
   Gemini, Anthropic y OpenAI se tratan igual. Lo propio de cada uno (nombre,
   host, ajuste de la clave del operador, qué modelos son suyos y el recargo

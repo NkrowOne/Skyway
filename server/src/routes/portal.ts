@@ -46,6 +46,7 @@ import { productInterval, quotableProduct } from './launch';
 import { portalLoginAvailable, requestPortalAccess, verifyPortalAccess } from '../portalaccess';
 import { anyProviderConfigured } from '../aigateway';
 import { CuentaCorreoError, clienteLocalComprobado, olvidarCorreoCuenta, vistaCorreoCuenta } from '../cuentacorreo';
+import { asistentesDeCuenta } from '../asistente';
 import { portalAiSummary } from '../portalai';
 import { countPendingProvisionJobs, runProvisionJobs } from '../provision';
 import { consumoDeCuenta, effectiveQuota, workspaceAllocation, workspacePlan } from '../quota';
@@ -792,6 +793,8 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
         // Contrato de encargo y condiciones de dominios: lo aceptado y lo que falta.
         legal: estadoLegalDe(ws.id),
         ai: portalAiSummary(ws.id),
+        // Webs con asistente con IA: el detalle, en `/asistentes`.
+        assistants: asistentesDeCuenta(ws.id).length,
         requests: portalRequestSummaries(ws.id).slice(0, 20),
         alerts,
         links: {

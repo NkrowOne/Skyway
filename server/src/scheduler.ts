@@ -1,4 +1,5 @@
 import { aiPricesTick } from './aiprices';
+import { asistenteTick, cerrarMeses } from './asistente';
 import { auditSystem } from './audit';
 import { fireAlert, resolveServiceAlerts } from './alerts';
 import { billingAutomationTick } from './billingauto';
@@ -86,6 +87,12 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
     /* nunca debe tumbar el tick de los backups de servicios */
   }
   try {
+    // Antes de facturar: las conversaciones adicionales del mes acabado entran en esa factura.
+    cerrarMeses(nowDate.getTime());
+  } catch (err: any) {
+    log.warn(`Asistente con IA, cierre del mes: ${err?.message || err}`);
+  }
+  try {
     // Facturación automática del ciclo + corte por impago (no dependen de Docker).
     billingAutomationTick(nowDate);
   } catch {
@@ -128,6 +135,8 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   // Captación: primero las respuestas de los negocios; después, su lectura con IA y el cierre de las
   // propuestas terminadas o sin respuesta. Sin esperarlas y nunca lanzan.
   void respuestasCaptacionTick(nowDate.getTime()).then(() => Promise.all([respuestasIaTick(), cierreCaptacionTick()]));
+  // Asistente con IA: conversaciones terminadas y avisos de uso. Sin esperarla y nunca lanza.
+  void asistenteTick(nowDate.getTime());
   // WhatsApp: purga a los 12 meses y altas atascadas. Nunca lanza.
   void whatsappTick(nowDate.getTime());
   // Saldo de Dondominio cada 6 h: sin saldo no se compran ni se renuevan los .es. Nunca lanza.
