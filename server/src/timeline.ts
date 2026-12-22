@@ -618,6 +618,7 @@ export const TITULOS_ADMIN: Record<string, string> = {
   file_downloaded: 'Archivo descargado',
   file_mkdir: 'Carpeta creada',
   file_uploaded: 'Archivo subido',
+  redes_archivo: 'Archivo para redes sociales enviado a la web',
   gestion_key_created: 'Clave de gestión del panel de Nubimio creada',
   gestion_key_revoked: 'Clave de gestión del panel de Nubimio revocada',
   captacion_key_created: 'Clave de captación creada',

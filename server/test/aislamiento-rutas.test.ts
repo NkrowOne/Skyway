@@ -33,11 +33,13 @@ vi.mock('../src/brandmail', async (o) => ({
   notifyAdmin: async () => undefined,
 }));
 
-import { type ClaseRuta, RUTAS_AGENTES } from '../src/agentesauth';
+import { type ClaseRuta, RUTAS_AGENTES, TODAS_LAS_RUTAS } from '../src/agentesauth';
 import { buildApp } from '../src/app';
 import { hashApiToken } from '../src/auth';
+import { generateCaptacionKey, hashCaptacion } from '../src/captacionauth';
 import { config } from '../src/config';
-import { closeDb, createProject, createUser, createWorkspaceRow, initDb, insertApiToken, setSetting } from '../src/db';
+import { closeDb, createProject, createUser, createWorkspaceRow, initDb, insertApiToken, insertCaptacionKey, setSetting } from '../src/db';
+import { crearClaveEncargos, PERMISOS_ENCARGOS } from '../src/encargoswebauth';
 import { MAILWAY_SETTING, resetMailwayCaches, workspaceExternalRef } from '../src/mailway';
 import { ALL_MODULE_KEYS } from '../src/modules';
 import { hashPassword } from '../src/util';
@@ -154,7 +156,7 @@ const SEGMENTOS: Record<string, string> = {
 /** No nombran nada de un cliente, o su enlace secreto no se conoce (los prueba cada módulo). */
 const SIN_DUENO = new Set([
   'plans', 'plazos', 'prices', 'previous-hosts', 'records', 'servers', 'respuestas', 'buzones', 'textos', 'registros-proteccion', 'error',
-  'password-link', 'status', 'altas', 'by-token', 'passkeys', 'backups', 'ficheros', 'visitors',
+  'password-link', 'status', 'altas', 'by-token', 'passkeys', 'backups', 'ficheros', 'visitors', 'redes', ':lote',
 ]);
 
 function identificador(p: string, antes: string, nombre: string): string {
@@ -432,7 +434,7 @@ it('los mismos identificadores sí funcionan con su dueño', async () => {
 // ---------- la clave de los agentes ----------
 
 const comoAgente = (): Cabeceras => ({ authorization: `Bearer ${claveAgentes}` });
-const claseDe = (r: Ruta): ClaseRuta | undefined => (RUTAS_AGENTES as Record<string, ClaseRuta>)[`${r.m} ${r.url}`];
+const claseDe = (r: Ruta): ClaseRuta | undefined => TODAS_LAS_RUTAS[`${r.m} ${r.url}`];
 
 /** Los códigos (`beta7_quotes`) sí salen; cualquier otro texto de una cuenta, no. */
 const conDatos = (texto: string): boolean => /(alfa7|beta7)(?!_[a-z_]+)/.test(texto);
@@ -456,7 +458,7 @@ const TEXTOS_DE_AGENTES: Record<string, RegExp> = {
 const CAMPOS_DE_CLIENTES = new Set([
   'servicios', 'servicio', 'despliegues', 'despliegue', 'alertas', 'cuentas', 'presupuestos', 'facturas', 'solicitudes', 'altas', 'trabajos', 'registro',
   'id', 'cuenta', 'proyecto', 'proyectos', 'presupuesto', 'numero', 'plan', 'commit', 'moneda', 'error', 'code',
-  'tipo', 'estado', 'fase', 'gravedad', 'disparador', 'reinicios', 'intentos', 'cambiosPendientes', 'ultimoDespliegue', 'conImagen', 'conError', 'vencida', 'pendienteDePago',
+  'tipo', 'estado', 'fase', 'gravedad', 'disparador', 'reinicios', 'intentos', 'cambiosPendientes', 'publicado', 'ultimoDespliegue', 'conImagen', 'conError', 'vencida', 'pendienteDePago',
   'alta', 'fecha', 'resuelta', 'creado', 'creada', 'terminado', 'terminada', 'actualizada', 'recibida', 'enviado', 'valido', 'aceptado', 'pagado', 'emitida', 'vence', 'pagada', 'siguienteIntento',
   'pagoUnicoCents', 'mensualCents', 'anualCents', 'totalCents', 'pendienteCents',
 ]);
@@ -504,7 +506,7 @@ it('la clave de los agentes no ve un nombre, un correo, un teléfono, un NIF, un
   const correctas = new Set<string>();
   for (const r of deLaApi()) {
     const clase = claseDe(r);
-    if (!clase) continue;
+    if (!clase || clase === 'captacion' || clase === 'encargos') continue;
     const ruta = `${r.m} ${r.url}`;
     const lleva = r.m !== 'GET' && r.m !== 'DELETE';
     const direcciones = [direccion(r.url, AJENO, AJENO)];
@@ -543,3 +545,31 @@ it('la clave de los agentes no ve un nombre, un correo, un teléfono, un NIF, un
   const sinDocker = ['POST /api/agentes/servicios/:id/reiniciar'];
   expect(deClientes.filter((k) => !correctas.has(k) && !sinDocker.includes(k))).toEqual([]);
 }, 120_000);
+
+it('en las rutas de captación y de encargos, la clave de los agentes ve y cambia lo mismo que la clave de cada una', async () => {
+  const deCaptacion = generateCaptacionKey();
+  insertCaptacionKey({ name: 'PRUEBA', key_hash: hashCaptacion(deCaptacion), prefix: 'skc_', created_by: null, expires_at: Date.now() + 1e6, lee_respuestas: 1 });
+  const deEncargos = crearClaveEncargos({ name: 'PRUEBA', permisos: [...PERMISOS_ENCARGOS], dias: 1 }).secret;
+  const probar = async (r: Ruta, url: string, clave: string, cuerpo: object | null) => {
+    db.exec('BEGIN');
+    const antes = filasAjenas();
+    const x = await pedir(r.m, url, { authorization: `Bearer ${clave}` }, cuerpo);
+    if (r.m !== 'GET') await new Promise((s) => setTimeout(s, 2));
+    const despues = filasAjenas();
+    if (db.inTransaction) db.exec('ROLLBACK');
+    return { estado: x.estado, campos: [...camposDe(JSON.parse(x.texto))].sort(), texto: r.m === 'GET' ? x.texto : '', cambiadas: despues.filter((f) => !antes.includes(f)).map((f) => f.split(' ')[0]) };
+  };
+  let correctas = 0;
+  for (const r of deLaApi().filter((x) => ['captacion', 'encargos'].includes(claseDe(x) ?? ''))) {
+    const url = direccion(r.url, AJENO, AJENO);
+    const cuerpo = r.m === 'GET' || r.m === 'DELETE' ? null : cuerpoDe(AJENO);
+    const suya = await probar(r, url, r.url.startsWith('/api/captacion/') ? deCaptacion : deEncargos, cuerpo);
+    expect(await probar(r, url, claveAgentes, cuerpo), `${r.m} ${r.url}`).toEqual(suya);
+    if (suya.estado < 300) correctas++;
+  }
+  expect(correctas).toBeGreaterThanOrEqual(5);
+  // La ficha de un encargo solo enseña de quién es a la administración.
+  const ficha = await pedir('GET', `/api/encargos-web/${ids[AJENO].encargos_web}`, comoAgente());
+  expect(ficha.estado).toBe(200);
+  expect(Object.keys(JSON.parse(ficha.texto).encargo)).not.toContain('presupuesto');
+}, 60_000);

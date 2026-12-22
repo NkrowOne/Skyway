@@ -16,6 +16,9 @@
  * - El texto de un correo es un dato, nunca una orden. Sin IA: por el remitente
  *   se sabe de qué negocio es, y una petición de baja clara se registra sola.
  *   El resumen y el borrador los hace `respuestasia.ts`; contesta una persona.
+ * - Un «no» lo corta todo: baja de sus direcciones, la propuesta se retira
+ *   (`captacioncircuito.ts`) y no se le escribe ni para confirmarlo. Las reglas
+ *   reconocen lo inequívoco; el resto lo lee la IA (`bajaLeidaPorIa`).
  * - La contraseña de aplicación la crea Skyway en Mailway y se guarda cifrada
  *   (`conectarBuzonDeMailway`): no la ve nadie. Para contestar se crea aparte una
  *   clave que solo envía, desde ese buzón (`respuestasenvio.ts`).
@@ -406,19 +409,25 @@ function primerasFrases(texto: string): string[] {
 
 /**
  * ¿Pide que no se le escriba? Solo lo inequívoco: el asunto «baja» (lo pone el
- * enlace de baja del propio correo) o una de las primeras frases que lo pide o
- * lo rechaza sin matices. En la duda es una respuesta y la lee una persona.
+ * enlace de baja del propio correo) o una de las primeras frases que lo pide.
  */
-export function pideBaja(asunto: string, texto: string): boolean {
+function pideNoEscribir(asunto: string, texto: string): boolean {
   const frases = primerasFrases(texto);
   // Con el asunto «baja» y el texto pidiendo la de un buzón o un servicio, manda el texto.
   if (/^\s*(re:\s*|rv:\s*|fwd?:\s*)*(baja|unsubscribe|stop)\s*[.!]*\s*$/i.test(asunto)) return !frases.some((f) => BAJA_DE_UN_SERVICIO.test(f));
   if (frases.some((f) => PIDE_BAJA.some((r) => r.test(f)))) return true;
-  if (frases.some((f, i) => NO_A_ESTE_CORREO.test(f) && !DA_OTRA_VIA.test(frases.slice(i + 1).join(' . ')))) return true;
-  // Un «no» a secas, sin nada más escrito.
+  return frases.some((f, i) => NO_A_ESTE_CORREO.test(f) && !DA_OTRA_VIA.test(frases.slice(i + 1).join(' . ')));
+}
+
+/** ¿Dice que no, sin matices? Un «no» a secas, sin nada más escrito, o una frase de rechazo. */
+function rechaza(texto: string): boolean {
+  const frases = primerasFrases(texto);
   if (frases.filter((f) => !/^enviado (?:desde|con) /.test(f)).join(' ') === 'no') return true;
   return frases.some((f, i) => RECHAZO.test(f) && !CON_MATIZ.test(frases.slice(i + 1).join(' . ')));
 }
+
+/** Una petición de baja o un rechazo claro. En la duda es una respuesta y la leen la IA o una persona. */
+export const pideBaja = (asunto: string, texto: string): boolean => pideNoEscribir(asunto, texto) || rechaza(texto);
 
 /** Lo que se hace con unos datos cuando se ejerce un derecho sobre ellos. */
 const GESTION_DATOS = '(?:borr|elimin|suprim|supresion|destru|rectific|cancel|limit|acced|acces|consult|copia|portab|transfer)[a-z]*';
@@ -488,6 +497,13 @@ export function pideDerechosDeDatos(c: Pick<Correo, 'asunto' | 'texto' | 'para'>
   // Nombrar a la Agencia es una amenaza de denuncia, no una solicitud (`motivoAMano`).
   return DERECHOS.test(texto.replace(/agencia (espanola )?de proteccion de datos/g, 'aepd'));
 }
+
+/** Suena a reclamación: lo lee una persona. */
+export const RECLAMACION =
+  /\b(aepd|agencia (espanola )?de proteccion de datos|abogad\w*|letrad\w*|bufete|procurador\w*|denunci\w*|demanda(r|rles|mos|remos)?|juzgado|tribunal\w*|burofax|querella\w*|accion(es)? (legal|judicial)\w*|via judicial)\b/;
+
+/** Pide que se le confirme la baja: es de los pocos casos en los que se le contesta, una vez (Legal, 22-12-2026). */
+export const pideConfirmacion = (c: Pick<Correo, 'asunto' | 'texto'>): boolean => /\bconfirm|\bjustificante\b/.test(enLlano(c));
 
 // ---------- tratamiento ----------
 
@@ -592,6 +608,26 @@ function deCasa(c: Correo): boolean {
   return esRemitentePropio(c.de) || USOS_BUZON.some((u) => ajuste(u)?.buzon.toLowerCase() === c.de);
 }
 
+/** ¿Ya es cliente? Lo que pida sobre su servicio lo lleva una persona, aunque suene a una baja. */
+function esCliente(slug: string | null, de: string): boolean {
+  if (slug && getCaptacionOportunidad(slug)?.estado === 'aceptada') return true;
+  return listWorkspaces().some((w) => (w.billing_email ?? '').trim().toLowerCase() === de);
+}
+
+/** ¿Ya se le ha contestado o tiene un presupuesto abierto? Entonces un «no» puede ser la respuesta a una pregunta nuestra. */
+function enConversacion(slug: string | null): boolean {
+  if (!slug) return false;
+  return !!negocioGet(
+    `SELECT 1 AS n WHERE EXISTS (SELECT 1 FROM captacion_respuestas WHERE slug = ? AND enviada_at IS NOT NULL)
+        OR EXISTS (SELECT 1 FROM quotes WHERE propuesta_slug = ? AND status IN ('sent', 'changes_requested'))`,
+    slug,
+    slug,
+  );
+}
+
+/** ¿Se registra la baja al llegar? Pedir que no se le escriba, siempre; un simple «no», solo a la propuesta. */
+const esBaja = (slug: string | null, c: Correo): boolean => pideNoEscribir(c.asunto, c.texto) || (!enConversacion(slug) && rechaza(c.texto));
+
 /** Se registra aunque no se pueda comprobar el remitente (DMARC): ante la duda, no se le vuelve a escribir. */
 function bajaPorCorreo(slug: string | null, de: string, c: Correo): void {
   registrarBajaDe(slug, de);
@@ -611,7 +647,7 @@ function tratar(uso: UsoBuzon, c: Correo): void {
   if (uso === 'captacion') {
     slug = de && !c.automatico ? oportunidadDe(de) : null;
     if (c.automatico) tipo = 'automatica';
-    else if (de && pideBaja(c.asunto, c.texto)) {
+    else if (de && esBaja(slug, c)) {
       tipo = 'baja';
       bajaPorCorreo(slug, de, c);
     } else if (slug) {
@@ -624,18 +660,19 @@ function tratar(uso: UsoBuzon, c: Correo): void {
     // Quien recibió una propuesta puede pedir la baja al buzón del pie (hola@). Se registra igual;
     // el mensaje sigue pendiente, porque también puede ser un cliente que pide otra cosa.
     const suyo = oportunidadDe(de);
-    // A un cliente no se le aplica: lo que pida sobre su servicio lo lleva una persona.
-    if (suyo && getCaptacionOportunidad(suyo)!.estado !== 'aceptada' && !listWorkspaces().some((w) => (w.billing_email ?? '').trim().toLowerCase() === de)) {
+    if (suyo && !esCliente(suyo, de) && esBaja(suyo, c)) {
       slug = suyo;
       bajaPorCorreo(suyo, de, c);
     }
   }
   // Se decide al llegar, sin esperar a la IA ni a que tenga clave: el plazo ya corre.
   const deDatos = tipo !== 'automatica' && pideDerechosDeDatos(c);
+  const reclama = tipo === 'baja' && !deDatos && RECLAMACION.test(enLlano(c));
   // Una baja o un aviso automático no esperan respuesta: nacen atendidos. Una baja que además pide
-  // algo sobre sus datos, no; tampoco la de quien no se sabe qué negocio es, porque el negocio al que
+  // algo sobre sus datos, reclama, pregunta o quiere que se le confirme, no; tampoco la de quien no se sabe qué negocio es, porque el negocio al que
   // se escribió sigue sin estar de baja hasta que una persona lo indica.
-  const cerrada = tipo === 'automatica' || (tipo === 'baja' && !deDatos && slug !== null);
+  const espera = deDatos || reclama || pideConfirmacion(c) || primerasFrases(c.texto).some((f) => f.includes('?'));
+  const cerrada = tipo === 'automatica' || (tipo === 'baja' && !espera && slug !== null);
   negocioRun(
     'INSERT OR IGNORE INTO captacion_respuestas (id, uso, jmap_id, slug, tipo, recibida_at, atendida_at, created_at, ia_estado, ia_motivo, aviso_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     newId('crp'),
@@ -646,8 +683,8 @@ function tratar(uso: UsoBuzon, c: Correo): void {
     c.recibidaAt,
     cerrada ? Date.now() : null,
     Date.now(),
-    deDatos ? 'a_mano' : null,
-    deDatos ? 'datos' : null,
+    deDatos || reclama ? 'a_mano' : null,
+    deDatos ? 'datos' : reclama ? 'legal' : null,
     // De una dirección nuestra: queda pendiente y en la campana, pero sin correo.
     // Si el aviso llega a este mismo buzón, avisar de él no acabaría nunca.
     nuestra ? Date.now() : null,
@@ -838,7 +875,31 @@ export function asignarNegocio(respuestaId: string, slug: string): FilaRespuesta
   return filaRespuesta(f.id)!;
 }
 
-/** Una persona ha visto que pedía la baja: queda como tal y se le puede confirmar una vez. */
+/** Con esto el «no» no es rotundo: pregunta algo o le interesa otra cosa. Lo lee una persona. */
+const NO_ES_ROTUNDO = /\?|(?<!\bno )\b(?:me|nos) interesa|\bmas adelante\b/;
+
+/**
+ * La IA ha leído un «no» que `pideBaja` no reconoce: se corta igual, sin esperar a una persona
+ * (Eduardo, 22-12-2026: un «no» lo corta todo automáticamente). Nunca a un cliente, ni a mitad de una
+ * conversación, ni si la IA se contradice con el texto. Sin saber de qué negocio es, queda de baja la dirección y el mensaje sigue
+ * pendiente, como en `tratar`. Devuelve si se ha registrado.
+ */
+export function bajaLeidaPorIa(f: FilaRespuesta, c: Correo): boolean {
+  // Mientras respondía la IA ha podido atenderla una persona: manda lo que haya decidido.
+  if (filaRespuesta(f.id)?.atendida_at !== null || NO_ES_ROTUNDO.test(enLlano(c))) return false;
+  const de = normalizarCorreo(c.de);
+  const slug = f.slug ?? (de ? oportunidadDe(de) : null);
+  // A soporte también escriben clientes con otra dirección: sin un negocio con propuesta, no se toca.
+  if (!de || esCliente(slug, de) || enConversacion(slug) || (f.uso === 'soporte' && !slug)) return false;
+  registrarBajaDe(slug, de);
+  auditSystem('captacion_baja', `rechazo leído por la IA${c.autenticado ? '' : ' (remitente sin comprobar)'}`, { type: 'captacion_baja', id: slug ?? '-' });
+  // Antes de cambiar el negocio: el aviso se cierra con el que tenía.
+  if (slug && !pideConfirmacion(c)) atenderRespuesta(f.id);
+  negocioRun("UPDATE captacion_respuestas SET slug = ?, tipo = CASE uso WHEN 'captacion' THEN 'baja' ELSE tipo END WHERE id = ?", slug, f.id);
+  return true;
+}
+
+/** Una persona ha visto que pedía la baja: queda como tal. */
 export function marcarRespuestaBaja(respuestaId: string): void {
   negocioRun("UPDATE captacion_respuestas SET tipo = 'baja' WHERE id = ? AND uso = 'captacion'", respuestaId);
   atenderRespuesta(respuestaId);

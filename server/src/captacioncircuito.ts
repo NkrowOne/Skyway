@@ -10,6 +10,8 @@
  * - Presentada hace 30 días y sin respuesta: pasa a «rechazada» y se retira su
  *   maqueta. Falla cerrado: si el buzón de respuestas no se está leyendo, o hay
  *   correos sin identificar, no se cierra ninguna (podría haber contestado).
+ * - De baja: se retira su maqueta en la pasada siguiente. Un presupuesto que
+ *   siguiera abierto se cancela, para que no quede nada que le escriba.
  * - Retirar solo borra el servicio `maqueta-<slug>` del proyecto «Maquetas».
  *
  * Nada de esto escribe a nadie.
@@ -25,6 +27,7 @@ import {
   getService,
   listCaptacionOportunidades,
   listProducts,
+  listWorkspaces,
   negocioAll,
 } from './db';
 import { dockerAvailable } from './docker/client';
@@ -40,7 +43,7 @@ import {
 } from './nombrescatalogo';
 import { ExtensionDominio, parseProvision, periodoDominio, preciosDominio, productoDominio } from './provision';
 import { purgeService, purgeSummary, warningsForAudit } from './purge';
-import { QuoteError, QuoteLineInput, QuoteRow, createQuote, getQuoteSettings } from './quotes';
+import { QuoteError, QuoteLineInput, QuoteRow, cancelQuote, createQuote, getQuoteSettings } from './quotes';
 import { ImageConfig, ProductRow, ServiceRow } from './types';
 
 /** Buzones que admite el plan básico de correo. */
@@ -311,6 +314,7 @@ export async function cierreCaptacionTick(now = Date.now()): Promise<void> {
     const altas = altasPorSlug();
     const publicadas = maquetas();
     const limite = now - DIAS_SIN_RESPUESTA * DIA_MS;
+    const conCuenta = new Set(listWorkspaces().map((w) => (w.billing_email ?? '').trim().toLowerCase()));
     for (const o of listCaptacionOportunidades()) {
       try {
         const q = presupuestos.get(o.slug);
@@ -318,6 +322,12 @@ export async function cierreCaptacionTick(now = Date.now()): Promise<void> {
         let motivo: string | null = null;
         if (!o.no_contactar && o.estado !== 'aceptada' && q?.status === 'accepted') {
           if (cambiarEstadoCaptacion(o.slug, o.estado, 'aceptada')) anotarCambio(o.slug, 'aceptada', `presupuesto ${q.number} aceptado`);
+        } else if (o.no_contactar && q?.status !== 'accepted' && suyas.length === 0 && !contactoDe(o).correos.some((c) => conCuenta.has(c))) {
+          if (q && vivo(q) && q.status !== 'draft') {
+            cancelQuote(q, 'sistema');
+            anotarCambio(o.slug, 'descartada', `presupuesto ${q.number} cancelado por la baja`);
+          }
+          motivo = 'baja';
         } else if (
           o.estado === 'presentada' &&
           o.presentada_at &&
