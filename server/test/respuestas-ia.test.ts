@@ -408,6 +408,9 @@ describe('qué ve cada uno', () => {
       'I want my data deleted',
       'Quiero que borréis todo lo que tengáis mío.',
       'Borrad todo sobre nosotros.',
+      'Borren cuanto sepan de mí.',
+      'Exijo que me quiten de sus ficheros.',
+      'Sáquenme de su base de datos.',
       'Mi correo no es público, ¿por qué me escribís?',
     ]) expect(c(t), t).toBe('datos');
     for (const t of [
@@ -430,6 +433,8 @@ describe('qué ve cada uno', () => {
       'Borrad todo lo que pone en la portada.',
       'Borrad todo lo de mi portada y poned otra cosa.',
       'Eliminad todo nuestro texto y os paso otro.',
+      'Borrad cuanto antes la foto.',
+      'Quitadme de la portada.',
       '¿Por qué no me escribís mañana?',
       'Mi correo no está en la web.',
     ]) expect(c(t), t).toBeNull();

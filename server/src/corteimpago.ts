@@ -14,12 +14,16 @@
  *   `cortes_impago_servicios`; al pagar se arrancan esos y ninguno más (uno que
  *   el operador había parado a mano sigue parado). Del correo, igual: solo se
  *   reactiva un cliente de Mailway que suspendió el impago.
+ * - Mientras dura el corte nada vuelve a poner en marcha la web sin que la
+ *   administración la inicie: los despliegues quedan retenidos y el propietario
+ *   no puede iniciarla (`cortado.ts`). Al pagar se despliega lo retenido.
  * - Las bases de datos no se paran: no sirven nada al público y pararlas solo
  *   arriesga los datos. Tampoco el proyecto de Mailway, aunque sea de la cuenta.
  */
 import { auditSystem } from './audit';
 import { fireWorkspaceAlert } from './alerts';
 import { getProject, getService, getWorkspace, listServices, listWorkspaceProjects, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, trasGuardar } from './db';
+import { desplegarRetenidos, retenerDespliegueEnMarcha } from './deploy/deployer';
 import { dockerAvailable } from './docker/client';
 import { getClientByRef, mailwayConfigured, mailwayProject, projectExternalRef, setClientSuspended, workspaceExternalRef } from './mailway';
 import { pararOArrancarServicio } from './routes/services';
@@ -47,11 +51,6 @@ interface FilaServicioCortado {
 const enCurso = new Set<string>();
 
 const silencioso = { info: () => undefined, warn: () => undefined };
-
-/** Si el impago mantiene parada la web de la cuenta. La cuenta sigue `active` durante el corte: su estado no basta. */
-export function cortadaPorImpago(workspaceId: string): boolean {
-  return negocioGet<FilaCorte>('SELECT * FROM cortes_impago WHERE workspace_id = ?', workspaceId)?.objetivo === 'suspendido';
-}
 
 /**
  * Anota lo que el impago quiere para la cuenta. Síncrona e idempotente: la
@@ -142,6 +141,12 @@ async function pararWeb(workspaceId: string): Promise<void> {
     for (const service of listServices(project.id)) {
       if (service.type === 'database') continue;
       const ya = negocioGet<FilaServicioCortado>('SELECT * FROM cortes_impago_servicios WHERE service_id = ?', service.id);
+      // Un despliegue a medias crearía su contenedor después de la parada: se
+      // corta antes. Si no termina a tiempo, el ciclo siguiente lo reintenta.
+      if (!(await retenerDespliegueEnMarcha(service.id))) {
+        fallo = new Error(`«${service.name}» tiene un despliegue en curso que no se ha podido detener.`);
+        continue;
+      }
       // Uno parado a mano (y que no paró el impago) se queda como está y no se apunta.
       if (service.stopped_at && !ya) continue;
       if (ya?.parado) continue;
@@ -180,6 +185,9 @@ async function arrancarWeb(workspaceId: string): Promise<void> {
     }
     negocioRun('DELETE FROM cortes_impago_servicios WHERE service_id = ?', fila.service_id);
   }
+  // Primero vuelve la versión que había y después se despliega lo que llegó
+  // durante el corte: si falla, la web sigue en marcha con la anterior.
+  desplegarRetenidos(workspaceId);
   if (fallo) throw fallo;
 }
 

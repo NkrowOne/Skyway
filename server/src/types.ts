@@ -427,7 +427,7 @@ export interface DeploymentRow {
   build_vars?: string | null;
   /** 1 = reconstruir sin reutilizar imagen, aunque el commit ya esté construido. */
   force_build: number;
-  /** 1 = cortado por un reinicio de Skyway y pendiente de tratar; 2 = ya tratado. */
+  /** 1 = cortado por un reinicio de Skyway y pendiente de tratar; 2 = ya tratado; 3 = retenido por el impago de la cuenta (`cortado.ts`). */
   interrupted?: number;
   /** Revisión de la configuración del servicio que aplicó este despliegue. */
   config_rev?: number | null;
