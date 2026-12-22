@@ -33,7 +33,7 @@ export interface DocumentoPdf {
   partes?: ParteDocumento[];
   cuerpo: string;
   /** Recuadros para firmar en papel, uno por parte, con el nombre de quien firma. */
-  firmas?: { rotulo: string; nombre: string; detalle: string; /** Solo en la de Nubimio: la fecha del documento. En su recuadro va la firma del titular (`firmapdf.ts`). */ fecha?: string }[];
+  firmas?: { rotulo: string; nombre: string; detalle: string; /** Solo en la de Nubimio: la fecha del documento. En su recuadro va la firma del titular (`firmapdf.ts`). */ fecha?: string; /** El cliente ya lo aceptó en línea: lo dice su recuadro, sin sitio para firmar. */ aceptado?: string }[];
   /** Frase antes de los recuadros. */
   cierre?: string;
   /** Izquierda del pie de cada página. */
@@ -297,10 +297,11 @@ export async function renderDocumentoPdf(d: DocumentoPdf): Promise<Buffer> {
       const x = MARGEN + i * (col + hueco);
       texto(x, inicio, f.rotulo, 11, true);
       ops.push(`q ${POZO} rg ${n(x)} ${n(inicio - 78)} ${n(col)} 66 re f Q`);
-      raya(x + 12, x + col - 12, inicio - 64, TINTA_2, 0.5);
+      if (f.aceptado) lineasDe(f.aceptado, col - 24, 8.5).slice(0, 5).forEach((l, k) => pinta(l, x + 12, inicio - 28 - k * 11, 8.5));
+      else raya(x + 12, x + col - 12, inicio - 64, TINTA_2, 0.5);
       if (f.fecha) recuadro = { pagina: paginas.length - 1, caja: [x + 12, inicio - 76, col - 24, 62].map(n).join(' ') };
       let cy = inicio - 90;
-      texto(x, cy, f.fecha ? `Fecha: ${f.fecha}` : 'Firma y fecha. En línea, constan en el justificante.', 8, false, TINTA_2);
+      if (!f.aceptado) texto(x, cy, f.fecha ? `Fecha: ${f.fecha}` : 'Firma y fecha. En línea, constan en el justificante.', 8, false, TINTA_2);
       cy -= 16;
       for (const l of lineasDe(f.nombre, col, CUERPO, true)) {
         pinta(l, x, cy, CUERPO);

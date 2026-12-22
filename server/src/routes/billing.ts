@@ -43,6 +43,7 @@ import { brandName, fechaCorreo, portalPublicUrl, saludoCorreo, sendBrandMail } 
 import { mailReady } from '../correo';
 import { aiCostPlusLines } from '../aiusage';
 import { DEFAULT_COUNTRY, countryName } from '../countries';
+import { anioMadrid } from '../fechamadrid';
 import { fireAlert, fireWorkspaceAlert } from '../alerts';
 import { InvoicePdfData, renderInvoicePdf } from '../invoicepdf';
 import { lineaWhatsapp } from '../whatsappavisos';
@@ -602,6 +603,7 @@ function publicInvoice(inv: InvoiceRow, refs?: Map<string, InvoiceQuoteRef>) {
     invoice_type: inv.invoice_type,
     rectifies_invoice_id: inv.rectifies_invoice_id,
     rectify_reason: inv.rectify_reason,
+    rectify_cause: inv.rectify_cause,
     period_start: inv.period_start,
     period_end: inv.period_end,
     operation_date: inv.operation_date,
@@ -916,7 +918,8 @@ function performEmission(inv: InvoiceRow, target: 'issued' | 'paid', extra: Reco
       const code = isRect ? 'REC' : (profile.invoicePrefix || 'FRA').trim() || 'FRA';
       const assigned = assignSeriesNumber({
         code,
-        year: new Date(issuedAt).getFullYear(),
+        // El año fiscal es el de Madrid, no el del servidor: el mismo que en el libro registro.
+        year: anioMadrid(issuedAt),
         prefix: code,
         kind: isRect ? 'rectificativa' : inv.invoice_type === 'simplificada' ? 'simplificada' : 'ordinaria',
       });
@@ -1977,6 +1980,8 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
     const body = z
       .object({
         reason: z.string().trim().min(3).max(500),
+        // Causa del libro registro. En una simplificada no cuenta: siempre es R5.
+        cause: z.enum(['R1', 'R3', 'R4']).default('R1'),
         // Líneas CORRECTAS (lo que la factura debería decir). Vacío = anulación total.
         lines: z.array(lineSchema).max(100).default([]),
         operationDate: z.coerce.number().int().nullable().optional(),
@@ -2009,6 +2014,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
       invoice_type: 'rectificativa',
       rectifies_invoice_id: original.id,
       rectify_reason: body.reason,
+      rectify_cause: body.cause,
       currency: original.currency,
       subtotal_cents: totals.subtotal,
       tax_cents: totals.tax,

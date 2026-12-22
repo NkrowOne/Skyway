@@ -495,6 +495,8 @@ export interface Invoice {
   invoice_type: InvoiceType;
   rectifies_invoice_id: string | null;
   rectify_reason: string | null;
+  /** Causa para el libro registro: devolución o descuento, impagada o error en los datos. */
+  rectify_cause: 'R1' | 'R3' | 'R4' | null;
   period_start: number;
   period_end: number;
   operation_date: number | null;

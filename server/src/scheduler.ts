@@ -1,4 +1,5 @@
 import { aiPricesTick } from './aiprices';
+import { asistenteTick, cerrarMeses } from './asistente';
 import { auditSystem } from './audit';
 import { fireAlert, resolveServiceAlerts } from './alerts';
 import { billingAutomationTick } from './billingauto';
@@ -11,6 +12,7 @@ import { renovarContrasenasInvalidadas } from './mailwayrenovacion';
 // Presupuestos y solicitudes: caducidad y recordatorio de los presupuestos enviados.
 import { paqueteFacturasTick } from './paquetefacturas';
 import { documentosTick } from './documentos';
+import { contratosAutomaticosTick } from './firmaautomatica';
 import { plazosTick } from './plazos';
 import { registrosContenedoresTick } from './registroscontenedores';
 import { exportacionesTick } from './exportaciones';
@@ -86,6 +88,12 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
     /* nunca debe tumbar el tick de los backups de servicios */
   }
   try {
+    // Antes de facturar: las conversaciones adicionales del mes acabado entran en esa factura.
+    cerrarMeses(nowDate.getTime());
+  } catch (err: any) {
+    log.warn(`Asistente con IA, cierre del mes: ${err?.message || err}`);
+  }
+  try {
     // Facturación automática del ciclo + corte por impago (no dependen de Docker).
     billingAutomationTick(nowDate);
   } catch {
@@ -128,6 +136,8 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   // Captación: primero las respuestas de los negocios; después, su lectura con IA y el cierre de las
   // propuestas terminadas o sin respuesta. Sin esperarlas y nunca lanzan.
   void respuestasCaptacionTick(nowDate.getTime()).then(() => Promise.all([respuestasIaTick(), cierreCaptacionTick()]));
+  // Asistente con IA: conversaciones terminadas y avisos de uso. Sin esperarla y nunca lanza.
+  void asistenteTick(nowDate.getTime());
   // WhatsApp: purga a los 12 meses y altas atascadas. Nunca lanza.
   void whatsappTick(nowDate.getTime());
   // Saldo de Dondominio cada 6 h: sin saldo no se compran ni se renuevan los .es. Nunca lanza.
@@ -142,6 +152,8 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   // Documentos firmados: justificante y copia al cliente que no salieron a la
   // primera. Sin esperarla y nunca lanza ni se solapa.
   void documentosTick(nowDate.getTime());
+  // Contratos aceptados al contratar que no se generaron a la primera. Nunca lanza ni se solapa.
+  void contratosAutomaticosTick(nowDate.getTime());
   // Plazos de conservación (RGPD 3): actividad, correo enviado, captación y
   // aceptaciones del contrato; una vez al día como mucho y nunca lanza.
   plazosTick(nowDate.getTime());

@@ -18,6 +18,7 @@ import { archivoCifrado, errorPdf } from './archivocifrado';
 import { getWorkspace, negocioAll, negocioGet, negocioRun, transaction } from './db';
 import { parseCsv } from './dbconsole';
 import { sinAcentos } from './documentosesquema';
+import { diaMadrid, inicioDiaMadrid } from './fechamadrid';
 import { csvEscape } from './libroregistro';
 import { errorNifCliente, normalizarNif } from './nif';
 import { WorkspaceRow } from './types';
@@ -140,12 +141,8 @@ const contexto = (id: string): string => `gasto:${id}`;
 // Fechas y cierre
 // ---------------------------------------------------------------------------
 
-const dosCifras = (n: number): string => String(n).padStart(2, '0');
-/** El día en la hora del servidor, como el resto de la contabilidad. */
-export const diaDe = (ms: number): string => {
-  const d = new Date(ms);
-  return `${d.getFullYear()}-${dosCifras(d.getMonth() + 1)}-${dosCifras(d.getDate())}`;
-};
+/** El día en Madrid, como el libro registro. */
+export const diaDe = diaMadrid;
 
 /** ¿Existe ese día? El 30 de febrero, no. */
 export function fechaValida(fecha: string): boolean {
@@ -155,7 +152,7 @@ export function fechaValida(fecha: string): boolean {
 }
 
 /** Cierre de un año: el 1 de febrero del siguiente. Desde ahí se hace su paquete y no admite más gastos. */
-export const cierreDelAnio = (anio: number): number => new Date(anio + 1, 1, 1).getTime();
+export const cierreDelAnio = (anio: number): number => inicioDiaMadrid(anio + 1, 2, 1);
 
 function exigirFecha(fecha: string, ahora: number): void {
   if (!fechaValida(fecha)) throw new GastoError(400, 'validation', 'La fecha no es válida.');
@@ -477,6 +474,11 @@ export function buscarGastos(f: FiltroGastos & { pagina?: number; porPagina?: nu
 export function gastosDelLibro(f: FiltroGastos = {}): GastoVista[] {
   const { sql, valores } = condicion(f);
   return negocioAll<GastoVista>(`${VISTA}${sql} ORDER BY g.fecha, g.apuntado_at, g.id`, ...valores);
+}
+
+/** Los apuntados en un intervalo (fin excluido), por orden de apunte: el de su número de recepción. */
+export function gastosApuntados(desdeMs: number, hastaMs: number): GastoVista[] {
+  return negocioAll<GastoVista>(`${VISTA} WHERE g.apuntado_at >= ? AND g.apuntado_at < ? ORDER BY g.apuntado_at, g.rowid`, desdeMs, hastaMs);
 }
 
 // ---------------------------------------------------------------------------

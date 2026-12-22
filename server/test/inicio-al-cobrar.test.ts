@@ -569,6 +569,20 @@ describe('pedidos aceptados sin pagar', () => {
     expect(getWorkspace(wsId)!.dunning_stage).toBe(1);
   });
 
+  it('un pedido a medida (inicio manual) sin entregar no avisa ni corta; entregado, sí', async () => {
+    const q = await presupuesto({ recurringStart: 'manual' });
+    await aceptarPorEnlace(q);
+    const inv = issueInvoice(getQuote(q.id)!.deposit_invoice_id!)!;
+    const wsId = getQuote(q.id)!.workspace_id!;
+    updateInvoice(inv.id, { due_at: Date.now() - 20 * DIA });
+    dunningTick(Date.now());
+    expect(getWorkspace(wsId)!.dunning_stage).toBe(0);
+    const a = await call('POST', `/api/quotes/${q.id}/activate-recurring`, admin, {});
+    expect(a.status, JSON.stringify(a.json)).toBe(200);
+    dunningTick(Date.now());
+    expect(getWorkspace(wsId)!.dunning_stage).toBe(1);
+  });
+
   it('el abono de un pedido sin empezar no tapa otra deuda vencida de la cuenta', async () => {
     const q = await presupuesto();
     await aceptarPorEnlace(q);
