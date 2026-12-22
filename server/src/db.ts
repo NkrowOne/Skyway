@@ -6136,6 +6136,10 @@ function ensureAltaWebSchema(): void {
   // todavía no) y cuándo se le pidió por correo.
   ensureColumn('altas_web', 'aviso_legal', 'TEXT');
   ensureColumn('altas_web', 'aviso_pedido_at', 'INTEGER');
+  // Correo de primeros pasos: null = pendiente, `enviado`, `omitido` (no
+  // corresponde) o `no_enviar` (el cliente no lo quiere), y el último intento.
+  ensureColumn('altas_web', 'primeros_pasos', 'TEXT');
+  ensureColumn('altas_web', 'primeros_pasos_at', 'INTEGER');
 }
 
 

@@ -16,6 +16,7 @@ import {
   AltaError,
   AltaRow,
   cancelarAlta,
+  elegirPrimerosPasos,
   completarTitular,
   comprobarNombre,
   confirmarAviso,
@@ -349,6 +350,18 @@ export async function altaWebRoutes(app: FastifyInstance): Promise<void> {
     try {
       const a = cancelarAlta((req.params as { id: string }).id);
       audit(req, 'alta_web_cancelar', { type: 'alta_web', id: a.id, detail: a.negocio });
+      return { alta: vistaAdmin(a, true) };
+    } catch (err) {
+      return errorAdmin(reply, err);
+    }
+  });
+
+  app.post('/api/altas-web/:id/primeros-pasos', async (req, reply) => {
+    const body = z.object({ enviar: z.boolean() }).strict().safeParse(req.body ?? {});
+    if (!body.success) return reply.code(400).send({ error: 'Indica si se envía el correo.', code: 'validation' });
+    try {
+      const a = elegirPrimerosPasos((req.params as { id: string }).id, body.data.enviar);
+      audit(req, 'alta_web_primeros_pasos', { type: 'alta_web', id: a.id, detail: body.data.enviar ? 'se enviará' : 'no se enviará' });
       return { alta: vistaAdmin(a, true) };
     } catch (err) {
       return errorAdmin(reply, err);

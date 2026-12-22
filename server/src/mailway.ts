@@ -304,6 +304,8 @@ export interface MailwayMailbox {
   status: 'active' | 'suspended';
   createdAt?: number;
   usedBytes?: number | null;
+  /** Cuándo lo configuró su titular; solo en `listClientMailboxes` (el resumen no lo lleva). */
+  configuredAt?: number | null;
   /**
    * Usuario con el que se entra (Mailway 1.3+). Tras pasar a un dominio nuevo
    * sigue siendo la dirección anterior hasta «Actualizar mis dispositivos»
@@ -1084,6 +1086,13 @@ export async function getSummary(clientId: string, opts: { timeoutMs?: number } 
     connection: res.connection,
     webmailDomains: Array.isArray(res.webmailDomains) ? res.webmailDomains : null,
   };
+}
+
+/** Buzones de un cliente, con su fecha de configuración. */
+export async function listClientMailboxes(clientId: string): Promise<MailwayMailbox[]> {
+  const res = await mailwayFetch<{ mailboxes?: MailwayMailbox[] }>(`/api/mailboxes?clientId=${enc(clientId)}`);
+  if (!Array.isArray(res.mailboxes)) throw new MailwayError('http', 'La respuesta de Mailway no es válida: faltan los buzones.');
+  return res.mailboxes;
 }
 
 /** Forma mínima de una dirección de correo (la validación de verdad la hacen el formulario y Mailway). */
