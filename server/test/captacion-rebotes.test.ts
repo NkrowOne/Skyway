@@ -8,6 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { buildApp } from '../src/app';
 import { savePortalSettings } from '../src/brandmail';
 import { hashCaptacion } from '../src/captacionauth';
+import { esperaPorAvisoDevuelto } from '../src/avisosimpago';
 import { rebotesTick } from '../src/captacionrebotes';
 import { respuestasCaptacionTick } from '../src/captacionrespuestas';
 import { tipoDeEntrega } from '../src/correosdevueltos';
@@ -299,6 +300,25 @@ describe('un correo a un cliente que vuelve sin entregar', () => {
     expect(q.detalle).toMatch(/«Segundo aviso».*ni 1 otro anterior/);
     sale('ml_c', 'Segundo aviso', 0, { kind: 'invoice_overdue', a: 'nuevo@cliente.example' });
     expect(await pendientes()).toEqual([]);
+  });
+
+  it('si por esa devolución espera un corte por impago, lo dice', async () => {
+    sale('ml_corte', 'Factura pendiente de pago', DIA, { kind: 'invoice_overdue' });
+    negocioRun('UPDATE workspaces SET dunning_stage = 1 WHERE id = ?', cuenta);
+    negocioRun(
+      "INSERT INTO avisos_impago (workspace_id, etapa, invoice_id, intento_en, enviado_en, limite_en, correo_id) VALUES (?, 1, 'fac_1', ?, ?, ?, 'ml_corte')",
+      cuenta,
+      Date.now() - DIA,
+      Date.now() - DIA,
+      Date.now() + 13 * DIA,
+    );
+    expect(esperaPorAvisoDevuelto(cuenta, 1)).toBe(false);
+    vuelve();
+    await respuestasCaptacionTick();
+    expect(esperaPorAvisoDevuelto(cuenta, 1)).toBe(true);
+    expect((await pendientes())[0]).toMatchObject({ gravedad: 'urgente', detalle: expect.stringMatching(/El corte por impago espera mientras tanto\.$/) });
+    negocioRun('UPDATE workspaces SET dunning_stage = 0 WHERE id = ?', cuenta);
+    negocioRun('DELETE FROM avisos_impago');
   });
 
   it('no se fía de cualquiera: un retraso, una persona, un envío antiguo, un aviso interno o una dirección desconocida no anotan nada', async () => {

@@ -8,7 +8,8 @@
  * una persona lo revisa (Legal, 22-12-2026).
  *
  * El aviso de devolución lo puede escribir cualquiera: solo sirve para anotar un
- * envío que consta en el registro, nunca cambia una cuenta ni su etapa de impago.
+ * envío que consta en el registro. Si era un aviso de impago, el corte espera a
+ * una persona (`avisosimpago.ts`): uno falso retrasa un corte, nunca lo provoca.
  */
 import type { Correo } from './captacionrespuestas';
 import { negocioGet, negocioRun } from './db';
