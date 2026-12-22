@@ -347,7 +347,8 @@ a la copia antes de que se pare (la ruta temporal de `relevotraefik.ts`).
   `server/test/actualizacion-automatica.test.ts` (el script real con dobles de
   docker, curl y systemctl) y `server/test/herramientas.test.ts`.
 - **Órdenes del panel al servidor** (0.49.0, FUNCIONALIDAD §9.2): un token de
-  administrador puede actualizar y reiniciar Skyway y Mailway. Se instalan
+  administrador puede actualizar y reiniciar Skyway y Mailway, activar los
+  parches del sistema y activar o desactivar el traslado de buzones. Se instalan
   desactivadas y solo se activan con `sudo skyway ordenes on`. La petición solo
   lleva acción, pieza y motivo; el host tiene su propia lista cerrada, descarta
   (y avisa) cualquier fichero con otra cosa, no sigue enlaces y solo actualiza a
