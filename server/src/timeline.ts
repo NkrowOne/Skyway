@@ -381,6 +381,7 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
   renewal_reminder_failed: { cat: 'email', admin: 'Recordatorio de renovación al cliente fallido' },
   domain_renewed: { cat: 'billing', admin: 'Dominio renovado tras el cobro', cliente: fijo('Dominio renovado') },
   domain_renewal_failed: { cat: 'billing', admin: 'Renovación del dominio fallida' },
+  domain_fee_ended: { cat: 'billing', admin: 'Cuota del dominio cancelada: ha caducado sin pagar' },
   domain_renewal_unpaid: { cat: 'billing', admin: 'Dominio sin renovar: renovación no cobrada' },
   domain_autorenew_off: { cat: 'billing', admin: 'Renovación automática del dominio desactivada en el registrador' },
   domain_nameservers_fixed: { cat: 'billing', admin: 'Servidores de nombres del dominio corregidos en el registrador' },

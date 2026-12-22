@@ -97,6 +97,7 @@ server/src/
   pedidosimpagados.ts   cancela los pedidos aceptados sin pagar a los `cancelUnpaidDays` días y avisa a la administración
   corteimpago.ts        vencimiento por impago de la web y el correo: para los servicios y suspende el cliente de
                         Mailway en la suspensión, y deshace solo eso al pagar (en segundo plano y con reintentos)
+  cuotadominio.ts       cuota anual del dominio: su factura, 30 días antes y aparte, y qué cuota paga qué dominio
   cuotaanual.ts         cuándo toca cobrar cada anualidad de una cuota de catálogo (también tras una pausa, y nunca dos veces)
   renovaciones.ts       renovaciones anuales: recordatorio al cliente 30 y 7 días antes (opt-in `emailOnRenewal`)
                         y renovación del dominio comprado solo tras cobrarla (§6.11.1)
@@ -3863,9 +3864,8 @@ seguir: repetir no duplica nada.
   elige en `/dominio/<token>` de la web o respondiendo al correo.
 - **Precio del dominio**: un producto anual por terminación (`provision`
   `{ kind: 'domain', extension }`, cuota sin aplazar). El primer año se paga al
-  aceptar y la misma línea lo renueva a los 12 meses. Pedido después de
-  contratar, su renovación se adelanta a la del alta para que vaya en la misma
-  factura (`igualarRenovacion`, hasta 60 días). Si va incluido en un plan, se
+  aceptar y la misma línea lo renueva a los 12 meses. Su renovación
+  tiene factura propia, 30 días antes (§6.11.1). Si va incluido en un plan, se
   pone la misma línea a 0 €. Un producto de pago único se cobra una sola vez.
 - **Dominio nuevo**: se proponen nombres `.com` y `.es` libres (`nombresdominio.ts`)
   con un botón por nombre. Solo se compra tras el cobro y solo el que elige el
@@ -3966,6 +3966,25 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
   (ajuste activado tarde), no se manda con retraso. Cuentas canceladas, no.
 - **Vencimiento**: la factura de la renovación sigue las etapas de impago
   normales (§ facturación): a los `dunningGraceDays` se paran la web y el correo.
+  La del dominio, no.
+- **Cuota propia del dominio** (`cuotadominio.ts`; condiciones de Legal): las
+  suscripciones anuales a un producto con `provision` `domain`.
+  - Factura aparte, 30 días antes del aniversario o de la caducidad, lo que
+    llegue antes (`renovacionDominioTick`, con el ciclo de facturación):
+    respeta la generación, la emisión y el envío automáticos. La línea nombra el
+    dominio y lleva `annualFee` con `domain: true`, así que el ciclo mensual no la
+    repite. Una factura anulada no se vuelve a generar.
+  - Una factura que solo cobra dominios (`esFacturaSoloDeDominio`) no cuenta para
+    la morosidad: su impago no suspende la web ni el correo. Si lleva algo más,
+    sigue las reglas de lo demás.
+  - Solo esa cuota renueva el dominio: la de la web no lo cubre. A 0 € (incluido
+    en un plan), se renueva si la cuenta está al corriente y ha pagado alguna
+    factura. El vínculo entre cuota y dominio se deduce por la terminación y el
+    orden de contratación (`dominiosPorCuota`); si no cuadra, no se supone.
+  - Sin pagar a 15 días de caducar: correo al cliente (con `emailOnOverdue`) y aviso
+    a la administración, que dice si el cliente lo ha recibido. Pasados 30 días de la
+    caducidad, la cuota se cancela (en Cloudflare no: lo decide una persona) y se
+    avisa de la factura que sigue sin cobrar.
 - **Dominio comprado solo tras cobrar** (`registros_dominio.expira_at`,
   `renovacion_auto`, `renovaciones_dominio`):
   - La caducidad sale del registrador (`tsExpir` de Dondominio) o, si no la da,
@@ -3983,7 +4002,8 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
     Skyway y en los 3 días siguientes a la compra: visto bien una vez, o pasado
     ese plazo, no se tocan (el cliente puede cambiarlos a propósito). La
     auditoría guarda los servidores de antes y de después.
-  - Cobrada la renovación —una factura **pagada** del ciclo cuyo periodo
+  - Cobrada la renovación —la de su cuota propia o, en las cuentas sin ella, una
+    factura **pagada** del ciclo cuyo periodo
     contiene el aniversario de una cuota anual de la cuenta y la cobra (línea
     «<producto> (anual)»), o una factura pagada cuyo concepto nombra el dominio,
     entre 120 días antes y un mes después de caducar—, desde 90 días antes de
@@ -4003,7 +4023,7 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
     caducidad guardada no se actualiza sola en ese caso.
 
 Auditoría: `renewal_reminder_sent|failed`, `domain_autorenew_off`,
-`domain_renewed`, `domain_renewal_unpaid`, `domain_renewal_failed`,
+`domain_renewed`, `domain_fee_ended`, `domain_renewal_unpaid`, `domain_renewal_failed`,
 `dunning_mail_suspended|resumed`, `dunning_service_stopped|started`,
 `dunning_cut_failed`.
 

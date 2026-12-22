@@ -767,8 +767,8 @@ export interface InvoiceLine {
    * contiene, y no volvía a facturarse nunca.
    */
   chargeId?: string;
-  /** Anualidad que cobra la línea (suscripción y vencimiento): constancia de que ya está facturada. */
-  annualFee?: { subscriptionId: string; dueAt: number };
+  /** Anualidad que cobra la línea (suscripción y vencimiento): constancia de que ya está facturada. `domain`: es de un dominio, y su impago no suspende la cuenta. */
+  annualFee?: { subscriptionId: string; dueAt: number; domain?: boolean };
 }
 
 /** Desglose de bases y cuotas por tipo impositivo (obligatorio si concurren varios tipos). */

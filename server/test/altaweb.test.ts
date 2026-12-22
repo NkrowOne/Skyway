@@ -622,9 +622,6 @@ describe('terminación del dominio pagada', () => {
     const ids = [await crea('es', 1200), await crea('com', 2000)];
     try {
       const { quoteId, email, workspaceId } = await contratarYCobrar({ conDominio: false, negocio: 'Zapatería Lola' });
-      // El alta empezó hace diez días: la renovación del dominio se adelanta a la suya.
-      const inicio = Date.now() - 10 * 86_400_000;
-      negocioRun('UPDATE quotes SET recurring_activated_at = ? WHERE id = ?', inicio, quoteId);
       const url = `/api/portal/altas/${tokenDe(email)}`;
       expect((await call('GET', url, portal)).json.alta).toMatchObject({
         extension: null,
@@ -639,7 +636,8 @@ describe('terminación del dominio pagada', () => {
       expect(JSON.parse(extra.lines)[0]).toMatchObject({ label: 'Dominio nuevo .es', unitCents: 1200, period: 'yearly', firstYearOnAccept: true, provision: { kind: 'domain', extension: 'es' } });
       await pagar(extra.id);
       const cuotas = listSubscriptions(workspaceId).filter((s) => s.product_id === ids[0]);
-      expect(cuotas.map((s) => [s.unit_cents, s.interval, s.started_at])).toEqual([[1200, 'yearly', sumarMeses(inicio, 12)]]);
+      // Se renueva al año de pagarlo, con su propia factura.
+      expect(cuotas.map((s) => [s.unit_cents, s.interval, s.started_at])).toEqual([[1200, 'yearly', sumarMeses(getQuote(extra.id)!.recurring_activated_at!, 12)]]);
       const opciones = JSON.parse(altaDe(quoteId).opciones) as Json[];
       expect(opciones.length).toBeGreaterThan(0);
       expect(opciones.every((o) => o.dominio.endsWith('.es'))).toBe(true);

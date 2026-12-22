@@ -51,6 +51,7 @@ import { getBillingAutomation } from '../billingsettings';
 import { priceTiers } from '../pricing';
 import { reactivateWorkspaceIfCurrent } from '../billingauto';
 import { anualidadDelCiclo } from '../cuotaanual';
+import { parseProvision } from '../provision';
 import { facturaCobrada } from '../pagos';
 import {
   StripeCheckoutSession,
@@ -99,7 +100,7 @@ const lineSchema = z.object({
   // para poder reabrir el cargo si se elimina su línea.
   chargeId: z.string().trim().max(60).optional(),
   // Anualidad que cobra la línea: es la constancia de que ya está facturada.
-  annualFee: z.object({ subscriptionId: z.string().trim().max(60), dueAt: z.number().int() }).optional(),
+  annualFee: z.object({ subscriptionId: z.string().trim().max(60), dueAt: z.number().int(), domain: z.boolean().optional() }).optional(),
 });
 
 /** Acota a entero seguro: por encima de 2^53 se perdería precisión al almacenar. */
@@ -1306,7 +1307,7 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
         unitCents: Math.round(unitPrice * factor),
         taxRate: rate,
         irpfRate: irpf,
-        ...(vence !== null ? { annualFee: { subscriptionId: sub.id, dueAt: vence } } : {}),
+        ...(vence !== null ? { annualFee: { subscriptionId: sub.id, dueAt: vence, ...(parseProvision(product.provision).kind === 'domain' ? { domain: true } : {}) } } : {}),
         discountable: !negotiated,
       });
     }

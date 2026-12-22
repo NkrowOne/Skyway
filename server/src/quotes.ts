@@ -30,6 +30,7 @@ import { countryName, normalizeCountry } from './countries';
 import {
   createInvoice,
   createProduct,
+  updateProduct,
   createSubscription,
   getInvoice,
   getPlan,
@@ -1774,6 +1775,8 @@ function activateRecurringTx(q: QuoteRow, c: QuoteContent, workspaceId: string, 
           // Archivado: es de este cliente y no se ofrece para contrataciones nuevas.
           archived: 1,
         });
+    // Un dominio conserva sus reglas de renovación e impago aunque su línea sea a medida (`cuotadominio.ts`).
+    if (product !== prod && l.provision?.kind === 'domain') updateProduct(product.id, { provision: JSON.stringify(l.provision) });
     createSubscription({
       workspace_id: ws.id,
       product_id: product.id,
