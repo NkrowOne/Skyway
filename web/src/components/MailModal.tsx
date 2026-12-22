@@ -24,7 +24,7 @@ import {
   Trash2,
   Unlink,
 } from 'lucide-react';
-import { api } from '../api';
+import { api, ApiError } from '../api';
 import {
   actualizaUsuarioAlConectar,
   desplegarPorDefecto,
@@ -53,6 +53,7 @@ import {
   MailWebmailStatus,
   MailWebmailView,
   ProjectMailView,
+  RegistroPropiedad,
   Service,
 } from '../types';
 import { avisoRenovacion } from '../renovacion';
@@ -702,7 +703,11 @@ function ActivateForm({
             const aviso = avisoDnsCorreo(domain, res.cloudflare, res.cloudflareReason);
             if (aviso) dns.push(aviso);
           } catch (err) {
-            failed.push(`${domain}: ${(err as Error).message}`);
+            failed.push(
+              faltaPropiedad(err)
+                ? `${domain}: antes es necesario comprobar que es tuyo. Añádelo en «Dominios» para ver el registro.`
+                : `${domain}: ${(err as Error).message}`,
+            );
           }
         }
       }
@@ -917,6 +922,12 @@ function AccountNote({ account }: { account: MailAccountView }) {
 
 // ---------- dominios ----------
 
+/** Lo que hay que publicar antes de añadir un dominio, si el servidor ha respondido que falta; si no, null. */
+function faltaPropiedad(err: unknown): { domain: string; record: RegistroPropiedad } | null {
+  if (!(err instanceof ApiError) || !err.cuerpo || typeof err.cuerpo !== 'object') return null;
+  return (err.cuerpo as { propiedad?: { domain: string; record: RegistroPropiedad } }).propiedad ?? null;
+}
+
 function DomainsTab({
   projectId,
   blocked,
@@ -946,12 +957,15 @@ function DomainsTab({
   // Dominio que recibe hoy el correo en otro proveedor: se pide confirmación antes de añadirlo.
   const [confirmar, setConfirmar] = useState<MailDomainPrecheck | null>(null);
   const [dnsAhora, setDnsAhora] = useState(false);
+  // Falta demostrar que el dominio es del cliente: no se ha creado nada. `aviso`, el resultado de haberlo comprobado ya.
+  const [prueba, setPrueba] = useState<{ domain: string; record: RegistroPropiedad; aviso: string | null } | null>(null);
 
   const add = useMutation({
     mutationFn: (v: { domain: string; autoDns?: boolean }) => api.post<AltaDominioCorreo>(`/projects/${projectId}/mail/domains`, v),
     onSuccess: (res) => {
       setDomain('');
       setConfirmar(null);
+      setPrueba(null);
       onInvalidate();
       // Con el DNS automático (administrador con Cloudflare en Mailway), el segundo aviso dice qué se ha hecho.
       const aviso = avisoDnsCorreo(res.domain.domain, res.cloudflare, res.cloudflareReason);
@@ -963,7 +977,20 @@ function DomainsTab({
       );
       if (aviso) toast(aviso.message, aviso.kind);
     },
-    onError: (err: Error) => toast(err.message, 'err'),
+    onError: (err: Error) => {
+      const falta = faltaPropiedad(err);
+      if (!falta) return toast(err.message, 'err');
+      setConfirmar(null);
+      const sinRespuesta = (err as ApiError).code === 'domain_ownership_unchecked';
+      setPrueba((previa) => ({
+        ...falta,
+        aviso: sinRespuesta
+          ? 'No se ha podido consultar el DNS del dominio. Vuelve a intentarlo en unos minutos.'
+          : previa?.domain === falta.domain
+            ? 'Todavía no se encuentra el registro. Comprueba el nombre y el valor. Si acabas de añadirlo, puede tardar unos minutos o, en algunos proveedores, varias horas.'
+            : null,
+      }));
+    },
   });
 
   /*
@@ -996,6 +1023,44 @@ function DomainsTab({
 
   return (
     <div className="flex flex-col gap-3">
+      {prueba && (
+        <Modal open onClose={() => setPrueba(null)} title="Comprobación del dominio">
+          <div className="flex flex-col gap-3 text-sm text-sub">
+            <p>
+              Antes de añadir <span className="break-all font-mono text-txt">{prueba.domain}</span> es necesario comprobar que es tuyo.
+              Añade este registro en su DNS. El correo y la web actuales seguirán funcionando igual.
+            </p>
+            <dl className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1.5 rounded-md border border-line bg-surface px-3 py-2 text-xs">
+              <dt>Tipo</dt>
+              <dd className="col-span-2 font-mono text-txt">{prueba.record.type}</dd>
+              <dt>Nombre</dt>
+              <dd className="break-all font-mono text-txt">{prueba.record.name}</dd>
+              <CopyButton value={prueba.record.name} title="Copiar nombre" className="-my-0.5" />
+              <dt>Valor</dt>
+              <dd className="break-all font-mono text-txt">{prueba.record.content}</dd>
+              <CopyButton value={prueba.record.content} title="Copiar valor" className="-my-0.5" />
+            </dl>
+            <p className="text-xs leading-5">
+              Los registros se añaden en el panel del proveedor donde gestionas el dominio, en «DNS» o «Zona DNS». Puedes cerrar esta
+              página: cuando vuelvas a introducir el dominio, aparecerá el mismo registro.
+            </p>
+            {prueba.aviso && (
+              <p role="status" className="flex items-start gap-1.5 text-xs leading-5 text-txt">
+                <AlertTriangle size={13} className="mt-1 shrink-0 text-warn" />
+                {prueba.aviso}
+              </p>
+            )}
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setPrueba(null)}>
+                Cancelar
+              </Button>
+              <Button onClick={() => add.mutate({ domain: prueba.domain })} loading={add.isPending}>
+                Comprobar y añadir
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
       {confirmar && (
         <Modal open onClose={() => setConfirmar(null)} title={`${confirmar.domain} recibe el correo en otro proveedor`}>
           <div className="flex flex-col gap-3 text-sm text-sub">

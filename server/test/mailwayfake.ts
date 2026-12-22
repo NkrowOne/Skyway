@@ -29,6 +29,8 @@ export interface FakeDomain {
   status: 'pending_dns' | 'active' | 'error';
   /** null = propiedad sin probar: Mailway no deja crear buzones. */
   ownershipVerifiedAt: number | null;
+  /** Cliente del TXT de verificación; ausente = el del dominio, sin cliente. */
+  propiedadRef?: string;
   /** Cuenta de Cloudflare asociada al dominio (Mailway la guarda al aplicar su DNS). */
   cloudflareAccountId?: string | null;
   /** Comprobaciones DNS que devuelve Mailway (vacías si no se indican). */
@@ -246,11 +248,13 @@ export const mw = {
   infoOverride: {} as Record<string, unknown>,
   /** Si es true, los dominios nuevos nacen con la propiedad pendiente (como Mailway). */
   requireOwnership: false,
+  /** A un cliente se le exige el TXT antes de crear el dominio (Mailway #244). */
+  propiedadAntesDelAlta: false,
   /**
    * Dominios cuyo DNS se comprueba como en Mailway: `verify` da la propiedad con
-   * `txt` y solo los activa con `mx`. Sin entrada, la primera comprobación los activa.
+   * `txt` (true, el correcto; un texto, el valor que hay publicado) y solo los activa con `mx`. Sin entrada, la primera comprobación los activa.
    */
-  dnsDelDominio: new Map<string, { txt?: boolean; mx?: boolean }>(),
+  dnsDelDominio: new Map<string, { txt?: boolean | string; mx?: boolean }>(),
   /** Con `autoDns`, Mailway crea también los CNAME de autoconfiguración (como el real con los recomendados). */
   autoDnsConAutoconfig: false,
   /** Si se indica, toda petición con Bearer recibe este 401 (token revocado, caducado…). */
@@ -351,7 +355,7 @@ const appsManuales = (mailboxId: string) =>
   mw.appPasswords.filter((a) => a.mailboxId === mailboxId && !a.revokedAt && !a.name.startsWith('skyway:')).map((a) => a.name);
 
 function domainRecord(fake: FakeDomain) {
-  const { cloudflareAccountId, checks, ...d } = fake;
+  const { cloudflareAccountId, checks, propiedadRef, ...d } = fake;
   return {
     ...(mw.cambiosDeDominio ? { migracion: migracionDe(fake.id) } : {}),
     ...d,
@@ -362,7 +366,7 @@ function domainRecord(fake: FakeDomain) {
     createdAt: 1,
     cloudflare: cloudflareAccountId ? { accountId: cloudflareAccountId, zoneId: 'z1' } : null,
     ownershipVerifiedAt: d.ownershipVerifiedAt,
-    ownershipRecord: registroPropiedad(d.domain),
+    ownershipRecord: registroPropiedad(d.domain, propiedadRef),
   };
 }
 
@@ -373,9 +377,13 @@ function superaPlan(clientId: string, limite: 'maxDomains' | 'maxMailboxes'): bo
   return (limite === 'maxDomains' ? suyos.length : mw.mailboxes.filter((m) => suyos.some((d) => d.id === m.domainId)).length) >= plan[limite];
 }
 
-/** Como en Mailway, depende solo del dominio: es el mismo antes y después del alta. */
-function registroPropiedad(domain: string): { type: string; name: string; content: string } {
-  return { type: 'TXT', name: `_mailway.${domain}`, content: `mailway-verificacion=${domain}` };
+function txtPublicado(dns: { txt?: boolean | string }, record: { content: string }): boolean {
+  return dns.txt === true || dns.txt === record.content;
+}
+
+/** Como en Mailway, es el mismo antes y después del alta y, si se dice el cliente, solo suyo. */
+export function registroPropiedad(domain: string, clientId?: string | null): { type: string; name: string; content: string } {
+  return { type: 'TXT', name: `_mailway.${domain}`, content: `mailway-verificacion=${clientId ? `${domain}:${clientId}` : domain}` };
 }
 
 /** Mismo patrón que `mailboxes.ts` de Mailway. */
@@ -798,10 +806,15 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
   }
   if (path === '/api/integrations/propiedad') {
     const domain = url.searchParams.get('domain')!;
+    const clientId = url.searchParams.get('clientId');
+    if (clientId && !mw.clients.some((c) => c.id === clientId)) return json(404, { error: 'Cliente no encontrado.', code: 'not_found' });
     const dns = mw.dnsDelDominio.get(domain);
-    return json(200, { domain, record: registroPropiedad(domain), verified: dns ? !!(dns.txt || dns.mx) : !mw.requireOwnership });
+    const record = registroPropiedad(domain, clientId);
+    // Con cliente, el MX no demuestra nada: pudo dejarlo así quien se fue.
+    return json(200, { domain, record, verified: dns ? txtPublicado(dns, record) || (!clientId && !!dns.mx) : !mw.requireOwnership });
   }
   if (path === '/api/domains' && method === 'POST') {
+    const soloCliente = url.searchParams.get('soloCliente') === '1';
     // Como Mailway: el plan se mira antes que el nombre, y el dominio que ya está también cuenta.
     if (superaPlan(String(b.clientId), 'maxDomains')) return json(400, { error: 'Se ha alcanzado el máximo de dominios del plan.', code: 'plan_limit_reached' });
     if (mw.domains.some((x) => x.domain === b.domain)) {
@@ -813,7 +826,17 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
       domain: String(b.domain),
       status: 'pending_dns',
       ownershipVerifiedAt: mw.requireOwnership ? null : 1,
+      ...(b.propiedadPorCliente === true || soloCliente ? { propiedadRef: String(b.clientId) } : {}),
     };
+    // A un cliente se le exige antes de crear nada.
+    if (soloCliente && mw.propiedadAntesDelAlta) {
+      const dns = mw.dnsDelDominio.get(d.domain);
+      const record = registroPropiedad(d.domain, d.clientId);
+      if (!dns || !txtPublicado(dns, record)) {
+        return json(409, { error: `Añade en su DNS este registro TXT, nombre «${record.name}», valor «${record.content}».`, code: 'domain_ownership_required' });
+      }
+      d.ownershipVerifiedAt = 1;
+    }
     mw.domains.push(d);
     // Como Mailway: con `autoDns` aplica los registros que faltan sin reemplazar
     // nada (aquí, siempre el MX); sin él, `cloudflare: null`.
@@ -866,7 +889,7 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
     if (m[2] === 'verify') {
       const dns = mw.dnsDelDominio.get(d.domain);
       if (!dns || dns.mx) d.status = 'active';
-      if (!dns || dns.txt || dns.mx) d.ownershipVerifiedAt ??= Date.now();
+      if (!dns || txtPublicado(dns, registroPropiedad(d.domain, d.propiedadRef)) || dns.mx) d.ownershipVerifiedAt ??= Date.now();
       return json(200, { domain: domainRecord(d) });
     }
     if (m[2] === 'dns') return json(200, { records: [{ type: 'MX', name: d.domain, content: '10 mail.example.com' }] });

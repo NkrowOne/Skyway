@@ -1039,6 +1039,12 @@ async function clienteCorreo(a: AltaRow): Promise<string> {
   return r.client.id;
 }
 
+/** Como `clienteCorreo`, sin volver a escribirlo si ya existe: se pide en cada comprobación del DNS. */
+async function clienteCorreoExistente(a: AltaRow): Promise<string> {
+  const client = mailwayConfigured() ? await getClientByRef(workspaceExternalRef(a.workspace_id)) : null;
+  return client?.id ?? clienteCorreo(a);
+}
+
 /** El correo que ya tiene la cuenta en Mailway (sin crear nada). */
 async function correoDeLaCuenta(workspaceId: string): Promise<{ client: { id: string } | null; summary: { domains: unknown[] } }> {
   if (!mailwayConfigured()) throw new FalloPaso('Mailway no está configurado.', true);
@@ -1125,7 +1131,7 @@ async function comprobarDns(a: AltaRow): Promise<EstadoDns> {
   let sinRespuesta = false;
   if (!a.mail_domain_id && a.modo === 'propio') {
     // Si Mailway no contesta, el paso se repite y la página conserva lo último que se supo.
-    const previa = await propiedadPrevia(dominio).catch((err: unknown) => {
+    const previa = await propiedadPrevia(dominio, await clienteCorreoExistente(a)).catch((err: unknown) => {
       // Un Mailway anterior no la da: se espera a que se actualice en lugar de crear el dominio sin comprobarlo.
       if (err instanceof MailwayError && err.status === 404) throw new FalloPaso('Mailway no puede comprobar todavía la propiedad del dominio: actualízalo.', true);
       throw err;

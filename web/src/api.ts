@@ -8,12 +8,15 @@ export class ApiError extends Error {
   retryAfter?: number;
   /** Errores por campo de una validación (`400 validation`), si el servidor los envía. */
   errors?: Record<string, string>;
-  constructor(status: number, message: string, code?: string, retryAfter?: number, errors?: Record<string, string>) {
+  /** El cuerpo entero, para los errores que llevan algo que enseñar además del mensaje. */
+  cuerpo?: unknown;
+  constructor(status: number, message: string, code?: string, retryAfter?: number, errors?: Record<string, string>, cuerpo?: unknown) {
     super(message);
     this.status = status;
     this.code = code;
     this.retryAfter = retryAfter;
     this.errors = errors;
+    this.cuerpo = cuerpo;
   }
 }
 
@@ -61,6 +64,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
       typeof body?.code === 'string' ? body.code : undefined,
       Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : undefined,
       body?.errors && typeof body.errors === 'object' ? (body.errors as Record<string, string>) : undefined,
+      body ?? undefined,
     );
   }
   return body as T;
