@@ -19,6 +19,9 @@
  *   cuenta ya no existe, cuentan desde la última aceptación. Criterio de
  *   Legal: el fin es el día en que termina el último servicio (baja o corte
  *   definitivo por impago), no el borrado de la cuenta; RGPD 2 lo anotará ahí.
+ * - Documentos y contratos (`documentos`, con sus PDF): igual que las
+ *   aceptaciones, 5 años desde el fin. Con una reclamación abierta no se borran,
+ *   y los propios de Nubimio (contratos con proveedores), tampoco.
  * - Facturas (`workspace_invoices`): nunca se borran solas. Pasados 6 años
  *   desde su emisión se abre un aviso para revisarlas con el asesor.
  * - Visitas de las webs (`visitas.ts`): 25 meses los totales de cada día, para
@@ -30,6 +33,7 @@
  */
 import { insertAlert, negocioGet, negocioRun, getSetting, setSetting } from './db';
 import { auditSystem } from './audit';
+import { purgarDocumentos } from './documentos';
 
 export interface Plazo {
   id: string;
@@ -46,6 +50,7 @@ export const PLAZOS: readonly Plazo[] = [
   { id: 'correo_enviado', tabla: 'mail_log', columna: 'ts', meses: 12, motivo: 'Registro de los correos que envía Skyway' },
   { id: 'captacion', tabla: 'captacion_oportunidades', columna: 'updated_at', meses: 12, motivo: 'Negocios contactados que no han respondido' },
   { id: 'aceptaciones', tabla: 'aceptaciones_legales', columna: 'at', meses: 60, motivo: 'Prueba de la aceptación del contrato: 5 años desde su fin (art. 1964 CC)' },
+  { id: 'documentos', tabla: 'documentos', columna: 'updated_at', meses: 60, motivo: 'Contratos y documentos del cliente: 5 años desde el fin del contrato (art. 1964 CC)' },
   { id: 'facturas', tabla: 'workspace_invoices', columna: 'issued_at', meses: 72, motivo: 'Facturas: 6 años (art. 30 Código de Comercio). Solo avisa, no borra' },
   { id: 'visitas', tabla: 'visitas_dia', columna: 'dia', meses: 25, motivo: 'Totales diarios de visitas de las webs, sin datos personales' },
   { id: 'visitas_detalle', tabla: 'visitas_detalle', columna: 'dia', meses: 13, motivo: 'Páginas y procedencias de cada día, sin datos personales' },
@@ -84,6 +89,7 @@ export interface ResultadoPurga {
   asunto_correo: number;
   captacion: number;
   aceptaciones: number;
+  documentos: number;
   /** Facturas con más de 6 años: no se borran, se avisa. */
   facturas_antiguas: number;
 }
@@ -114,7 +120,12 @@ export function purgarPlazos(ahora = Date.now()): ResultadoPurga {
           GROUP BY a.workspace_id HAVING MAX(a.at) < ?)`,
       corteAceptaciones,
     );
-  negocioRun('DELETE FROM contratos_fin WHERE fin_at < ? AND workspace_id NOT IN (SELECT workspace_id FROM aceptaciones_legales)', corteAceptaciones);
+  const documentos = purgarDocumentos(haceMeses(ahora, meses('documentos')));
+  negocioRun(
+    `DELETE FROM contratos_fin WHERE fin_at < ? AND workspace_id NOT IN (SELECT workspace_id FROM aceptaciones_legales)
+       AND workspace_id NOT IN (SELECT workspace_id FROM documentos WHERE workspace_id IS NOT NULL)`,
+    corteAceptaciones,
+  );
   // El texto de una versión se guarda mientras lo use alguna aceptación, y el vigente siempre.
   negocioRun(
     `DELETE FROM textos_legales WHERE at < ?
@@ -136,11 +147,11 @@ export function purgarPlazos(ahora = Date.now()): ResultadoPurga {
       severity: 'info',
       type: 'plazos_facturas',
       title: 'Facturas con más de 6 años',
-      message: `Hay ${facturas_antiguas} facturas emitidas hace más de 6 años. No se borran solas: revísalas con el asesor fiscal antes de eliminarlas.`,
+      message: `Hay ${facturas_antiguas} facturas emitidas hace más de 6 años. No se eliminan automáticamente: revísalas con el asesor fiscal antes de eliminarlas.`,
       dedupe_key: 'plazos:facturas_antiguas',
     });
   }
-  return { actividad, correo_enviado, asunto_correo, captacion, aceptaciones, facturas_antiguas };
+  return { actividad, correo_enviado, asunto_correo, captacion, aceptaciones, documentos, facturas_antiguas };
 }
 
 const CLAVE_ULTIMA = 'plazos:ultima_purga';
@@ -152,11 +163,11 @@ export function plazosTick(ahora = Date.now()): ResultadoPurga | null {
     if (Number.isFinite(ultima) && ahora - ultima < DIA_MS) return null;
     setSetting(CLAVE_ULTIMA, String(ahora));
     const r = purgarPlazos(ahora);
-    const borradas = r.actividad + r.correo_enviado + r.captacion + r.aceptaciones;
+    const borradas = r.actividad + r.correo_enviado + r.captacion + r.aceptaciones + r.documentos;
     if (borradas > 0) {
       auditSystem(
         'plazos_purgados',
-        `actividad ${r.actividad}, correo ${r.correo_enviado}, captación ${r.captacion}, aceptaciones ${r.aceptaciones}`,
+        `actividad ${r.actividad}, correo ${r.correo_enviado}, captación ${r.captacion}, aceptaciones ${r.aceptaciones}, documentos ${r.documentos}`,
       );
     }
     return r;

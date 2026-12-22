@@ -119,6 +119,24 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   // cambiar las versiones o avisar a los clientes exige la sesión de Skyway).
   'GET /api/workspaces/:id/legal',
   'GET /api/legal/documentos',
+  // Documentos y contratos: el archivo, enviarlos a la firma y revisar lo
+  // firmado. Ninguna firma por el cliente; el código solo va a su correo.
+  'GET /api/documentos',
+  'GET /api/documentos/tipos',
+  'POST /api/documentos/generar',
+  'POST /api/documentos/subir',
+  'GET /api/documentos/:id',
+  'PATCH /api/documentos/:id',
+  'DELETE /api/documentos/:id',
+  'GET /api/documentos/:id/ficheros/:clase',
+  'POST /api/documentos/:id/enviar',
+  'POST /api/documentos/:id/avisar',
+  'POST /api/documentos/:id/anular',
+  'POST /api/documentos/:id/archivar',
+  'POST /api/documentos/:id/firmado',
+  'POST /api/documentos/:id/revisar',
+  'GET /api/workspaces/:id/documentos',
+  'PUT /api/workspaces/:id/casos',
   'GET /api/modules',
 
   // Facturas: emitir, corregir, cobrar y enviar. Sin el enlace de pago de

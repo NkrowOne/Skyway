@@ -4,6 +4,7 @@ import { iniciarLegalWeb } from './legalweb';
 import { iniciarVisitas } from './visitas';
 import { FastifyInstance } from 'fastify';
 import { buildApp } from './app';
+import { prepararSecretos } from './ajustessecretos';
 import { fireAlert } from './alerts';
 import { auditSystem } from './audit';
 import { config, ensureDataDirs } from './config';
@@ -39,6 +40,9 @@ async function main(): Promise<void> {
   if (stale > 0) app.log.warn(`${stale} despliegues interrumpidos marcados como fallidos`);
   const avisoDominio = panelDomainWarning();
   if (avisoDominio) app.log.warn(avisoDominio);
+  for (const ajuste of prepararSecretos()) {
+    app.log.warn(`El ajuste ${ajuste} no se puede descifrar: falta su clave en la carpeta de datos. Vuelve a guardarlo en Ajustes.`);
+  }
 
   // Integridad de la BD del panel: detectar corrupción (disco, apagón) al
   // arrancar, cuando aún hay backups recientes, y no semanas después.
