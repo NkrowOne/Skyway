@@ -1,0 +1,168 @@
+/**
+ * Clave de los agentes (`ska_`): la credencial de las sesiones de IA que operan
+ * la plataforma. Sustituye al token `sky_` de un administrador, que abre las
+ * bases, los ficheros, la consola y los datos de todos los clientes. El modelo
+ * común está en `clavecerrada.ts`; lo propio de esta (docs/AGENTES.md):
+ *
+ * - No es una persona ni tiene rol: `currentUser` devuelve null, así que ningún
+ *   `role === 'admin'` del código le abre nada.
+ * - Solo abre `RUTAS_AGENTES`, que viven en `routes/agentes.ts` y, las del correo
+ *   propio, en `routes/correoagentes.ts`. Las rutas del panel no saben que existe.
+ * - Cada ruta es de una sola clase (`ClaseRuta`), y la clase dice qué puede
+ *   contestar. `test/aislamiento-rutas.test.ts` lo comprueba con datos marcados.
+ * - Lleva el único proyecto cuyas webs puede publicar y el dominio del que
+ *   cuelgan. En los demás proyectos solo despliega, vuelve atrás y reinicia.
+ * - Crearla y revocarla exige la sesión del navegador de un administrador.
+ *
+ * Este módulo no importa `auth.ts` (que lo usa en `currentUser`).
+ */
+import { claveCerrada, ClaveGuardada, nuevoSecreto } from './clavecerrada';
+import { negocioAll, negocioGet, negocioRun } from './db';
+import { id as newId } from './util';
+
+const PREFIJO = 'ska_';
+
+/** Ciberseguridad: 90 días como mucho, sin excepciones. */
+export const AGENTES_DIAS = 90;
+
+/**
+ * - `nadie`: no contesta datos de ninguna persona ni de ningún cliente.
+ * - `propias`: solo las webs subidas del proyecto que lleva la clave.
+ * - `clientes`: puede hablar de un cliente, con los campos de `agentesvistas.ts`
+ *   (códigos, estados, fechas e importes) y nada más.
+ * - `correo`: los buzones de la empresa, con las reglas de `correoagentes.ts`.
+ */
+export type ClaseRuta = 'nadie' | 'propias' | 'clientes' | 'correo';
+
+/**
+ * Lo único que abre una clave `ska_`. Fuera, siempre: consola de bases, `exec`,
+ * ficheros, variables, descargas, documentos, mensajes, buzones de clientes, visitas una a
+ * una, usuarios, tokens y destinos del dinero. Una línea nueva la revisa
+ * Ciberseguridad antes de fusionarse.
+ */
+export const RUTAS_AGENTES = {
+  'GET /api/health': 'nadie',
+  'GET /api/agentes': 'nadie',
+  'GET /api/agentes/estado': 'nadie',
+  'GET /api/agentes/metricas': 'nadie',
+  'GET /api/agentes/copias': 'nadie',
+  'GET /api/agentes/configuracion': 'nadie',
+  'GET /api/agentes/planes': 'nadie',
+  'GET /api/agentes/catalogo': 'nadie',
+  'POST /api/agentes/catalogo': 'nadie',
+  'PATCH /api/agentes/catalogo/:id': 'nadie',
+  'GET /api/agentes/ordenes': 'nadie',
+  'POST /api/agentes/ordenes': 'nadie',
+
+  'GET /api/agentes/webs': 'propias',
+  'POST /api/agentes/webs': 'propias',
+  'GET /api/agentes/webs/:id': 'propias',
+  'PUT /api/agentes/webs/:id/archivos': 'propias',
+  'POST /api/agentes/webs/:id/archivos/eliminar': 'propias',
+  'POST /api/agentes/webs/:id/publicar': 'propias',
+  'POST /api/agentes/webs/:id/arrancar': 'propias',
+  'POST /api/agentes/webs/:id/detener': 'propias',
+  'DELETE /api/agentes/webs/:id': 'propias',
+
+  'GET /api/agentes/servicios': 'clientes',
+  'GET /api/agentes/servicios/:id': 'clientes',
+  'GET /api/agentes/servicios/:id/despliegues': 'clientes',
+  'POST /api/agentes/servicios/:id/desplegar': 'clientes',
+  'POST /api/agentes/servicios/:id/reiniciar': 'clientes',
+  'GET /api/agentes/despliegues/:id': 'clientes',
+  'GET /api/agentes/despliegues/:id/registro': 'clientes',
+  'POST /api/agentes/despliegues/:id/volver': 'clientes',
+  'GET /api/agentes/alertas': 'clientes',
+  'GET /api/agentes/cuentas': 'clientes',
+  'GET /api/agentes/presupuestos': 'clientes',
+  'GET /api/agentes/facturas': 'clientes',
+  'GET /api/agentes/solicitudes': 'clientes',
+  'GET /api/agentes/altas': 'clientes',
+  'GET /api/agentes/trabajos': 'clientes',
+
+  'GET /api/agentes/correo': 'correo',
+  'GET /api/agentes/correo/:id': 'correo',
+  'POST /api/agentes/correo/:id/clasificar': 'correo',
+  'POST /api/agentes/correo/:id/atendido': 'correo',
+} as const satisfies Record<string, ClaseRuta>;
+
+/**
+ * Las órdenes del servidor que puede pedir la clave, aparte de `ORDENES`
+ * (`ordenes.ts`): una orden nueva del panel no se abre sola a los agentes.
+ */
+const ORDENES_AGENTES: Record<string, readonly string[]> = {
+  actualizar: ['skyway', 'mailway'],
+  reiniciar: ['skyway', 'traefik', 'mailway'],
+  activar: ['parches'],
+};
+
+export function ordenDeAgentes(cuerpo: unknown): boolean {
+  const { accion, pieza } = (cuerpo ?? {}) as { accion?: unknown; pieza?: unknown };
+  return typeof accion === 'string' && typeof pieza === 'string' && Object.hasOwn(ORDENES_AGENTES, accion) && ORDENES_AGENTES[accion].includes(pieza);
+}
+
+export interface AgentesKeyRow extends ClaveGuardada {
+  key_hash: string;
+  prefix: string;
+  /** Proyecto cuyas webs publica; null = ninguno (o se eliminó). */
+  project_id: string | null;
+  /** Las webs que crea son `<nombre>.<dominio>`. */
+  dominio: string | null;
+  created_by: string | null;
+  created_at: number;
+}
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    /** La clave de los agentes comprobada en `app.ts`; sin definir si la petición no trae una. */
+    agente?: AgentesKeyRow;
+  }
+}
+
+export const claveAgentes = claveCerrada<AgentesKeyRow>({
+  prefijo: PREFIJO,
+  codigo: 'agentes',
+  nombre: 'de los agentes',
+  rutas: new Set(Object.keys(RUTAS_AGENTES)),
+  // Publicar una web sube sus archivos uno a uno: unos cien en ráfaga.
+  porMinuto: 1200,
+  buscar: (hash, ahora) =>
+    negocioGet<AgentesKeyRow>('SELECT * FROM agentes_keys WHERE key_hash = ? AND revoked_at IS NULL AND expires_at > ?', hash, ahora),
+  tocar: (id, ahora) => {
+    negocioRun('UPDATE agentes_keys SET last_used_at = ? WHERE id = ?', ahora, id);
+  },
+});
+
+export function crearClaveAgentes(input: { name: string; projectId: string | null; dominio: string | null; createdBy: string | null }): {
+  key: AgentesKeyRow;
+  secret: string;
+} {
+  const t = Date.now();
+  const s = nuevoSecreto(PREFIJO, AGENTES_DIAS, t);
+  const id = newId('akey');
+  negocioRun(
+    'INSERT INTO agentes_keys (id, name, key_hash, prefix, project_id, dominio, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    id,
+    input.name,
+    s.hash,
+    s.prefijoVisible,
+    input.projectId,
+    input.dominio,
+    input.createdBy,
+    t,
+    s.caduca,
+  );
+  return { key: getClaveAgentes(id)!, secret: s.secreto };
+}
+
+export function getClaveAgentes(id: string): AgentesKeyRow | undefined {
+  return negocioGet<AgentesKeyRow>('SELECT * FROM agentes_keys WHERE id = ?', id);
+}
+
+export function listarClavesAgentes(): AgentesKeyRow[] {
+  return negocioAll<AgentesKeyRow>('SELECT * FROM agentes_keys ORDER BY created_at DESC LIMIT 100');
+}
+
+export function revocarClaveAgentes(id: string): void {
+  negocioRun('UPDATE agentes_keys SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL', Date.now(), id);
+}

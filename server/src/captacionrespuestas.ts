@@ -348,9 +348,9 @@ export function oportunidadDe(remitente: string): string | null {
 }
 
 /** Lo que puede seguir a «no me escriban» sin cambiar lo que pide: nada que lo limite («… al correo antiguo»). */
-const COLA = '(?: mas)?(?: (?:correos?|mensajes?|publicidad|e-?mails?|propuestas|cosas|nada))?(?: (?:mas|de este tipo))?(?: (?:suyos?|vuestros?|tuyos?|de ustedes|de vosotros))?(?: (?:por favor|gracias|un saludo))*$';
-const RUEGO = '(?:(?:rogamos|ruego|pido|pedimos|solicito|les? ruego|les? pido)(?: que)? )?';
-const VERBO_CONTACTO = '(?:escrib(?:a|an|as|ais|ir)|envi(?:e|en|es|eis|ar)|mand(?:e|en|es|eis|ar)|contact(?:e|en|es|eis|ar)|llam(?:e|en|es|eis|ar))';
+const COLA = '(?: mas)?(?: (?:correos?|mensajes?|publicidad|propaganda|spam|e-?mails?|propuestas|cosas|nada))?(?: (?:mas|de este tipo))?(?: (?:suyos?|vuestros?|tuyos?|de ustedes|de vosotros))?(?: (?:por favor|gracias|un saludo))*$';
+const RUEGO = '(?:(?:rogamos|ruego|pido|pedimos|solicito|les? ruego|les? pido|(?:(?:les?|os|te) )?agradec(?:eria|eriamos|emos)|(?:(?:les?|os|te) )?agradezco)(?: que)? )?';
+const VERBO_CONTACTO = '(?:escrib(?:a|an|as|ais|ir|iera|ieran)|envi(?:e|en|es|eis|ar|ara|aran)|mand(?:e|en|es|eis|ar|ara|aran)|contact(?:e|en|es|eis|ar|ara|aran)|llam(?:e|en|es|eis|ar|ara|aran))';
 
 /** Darse de baja de un servicio que se tiene contratado no es pedir que no se le escriba. */
 const DE_UN_SERVICIO = '(?! (?:de |del )?(?:(?:un|una|el|la|mi|nuestro|nuestra|ese|este) )?(?:buzon|cuenta|servicio|dominio|web|plan|contrato|alias|temporada|precio))';
@@ -368,7 +368,12 @@ const PIDE_BAJA: readonly RegExp[] = [
   `^${RUEGO}no ${VERBO_CONTACTO} mas(?: (?:correos?|mensajes?|publicidad))?(?: (?:por favor|gracias))*$`,
   `^(?:deja|dejad|deje|dejen) de (?:escribir|enviar|mandar|contactar|llamar)(?:me|nos)?${COLA}`,
   `^no (?:quiero|queremos|deseo|deseamos) (?:recibir|que (?:me|nos) ${VERBO_CONTACTO})${COLA}`,
-  `^${RUEGO}no (?:quiero|queremos|deseo|deseamos)(?: mas)? (?:publicidad|correos comerciales)${COLA}`,
+  `^${RUEGO}no (?:quiero|queremos|deseo|deseamos)(?: mas)? (?:publicidad|propaganda|spam|correos comerciales)${COLA}`,
+  `^${RUEGO}no (?:quiero|queremos|deseo|deseamos) mas (?:correos?|mensajes?|e-?mails?)${COLA}`,
+  `^basta(?: ya)? de (?:correos?|mensajes?|publicidad|propaganda|e-?mails?|escribir(?:me|nos)?|molestar)${COLA}`,
+  `^(?:estoy|estamos) hart[oa]s? de (?:estos|sus|vuestros|tus) (?:correos?|mensajes?|e-?mails?)(?: no (?:quiero|queremos) recibir (?:ninguno|mas)(?: mas)?)?(?: (?:por favor|gracias))*$`,
+  `^(?:deja|dejad|deje|dejen)(?:me|nos) en paz(?: (?:por favor|gracias))*$`,
+  `^${RUEGO}(?:quit(?:a|e|ad|en)|sa(?:ca|cad|que|quen)|borr(?:a|e|ad|en)|elimin(?:a|e|ad|en)) (?:mi|nuestr[oa]|este|esta) (?:direccion(?: de (?:correo|e-?mail))?|correo|e-?mail|contacto) de (?:vuestr[ao]s?|su|sus|la|las|tu) (?:listas?|base de datos|envios)(?: (?:por favor|gracias))*$`,
   `^(?:deja|dejad|deje|dejen) de molestar(?:me|nos)?${COLA}`,
   `^no (?:quiero|queremos) saber nada(?: mas)?(?: de (?:esto|vosotros|ustedes))?(?: no (?:me|nos) ${VERBO_CONTACTO}(?: mas)?)?$`,
   '^(?:quit|sac|borr|elimin|suprim)(?:a|e|ad|en)?(?:me|nos) de (?:vuestr[ao]s?|su|sus|la|las|tu) (?:listas?|base de datos|envios)\\b',
@@ -383,7 +388,7 @@ const DA_OTRA_VIA = /\b(?:escrib(?:e|a|an|id|eme|idme|anme)|usa|usad|usen|mejor|
 
 /** «No me interesa» también es una baja: la respuesta que le toca promete no volver a escribir. */
 const RECHAZO =
-  /^(?:(?:no )?gracias |ya (?:tengo|tenemos)(?: una?)? (?:web|pagina(?: web)?) )?(?:no (?:me|nos) interesa(?: (?:la|su|vuestra|tu) (?:propuesta|oferta|web))?|no (?:estoy|estamos) interesad[oa]s?|no gracias|paso gracias|not interested)(?: gracias(?: por (?:escribir(?:me|nos)?|(?:el|tu|su|vuestro) (?:correo|mensaje|interes)))?| thanks| thank you)?$/;
+  /^(?:(?:no )?gracias |ya (?:tengo|tenemos)(?: una?)? (?:web|pagina(?: web)?) )?(?:no (?:me|nos) interesa(?: (?:la|su|vuestra|tu|ninguna) (?:propuesta|oferta|web|pagina(?: web)?))?(?: (?:en absoluto|para nada|nada))?|no (?:estoy|estamos) interesad[oa]s?|no (?:necesito|necesitamos) nada|no gracias|paso gracias|not interested)(?: gracias(?: por (?:escribir(?:me|nos)?|(?:el|tu|su|vuestro) (?:correo|mensaje|interes)))?| thanks| thank you)?$/;
 /** Con algo de esto detrás, el «no» no es rotundo: lo lee una persona. */
 const CON_MATIZ = /\?|\b(?:pero|aunque|sin embargo|precio|presupuesto|cuanto|me interesa|nos interesa|mas adelante)\b/;
 
@@ -428,6 +433,8 @@ export function pideBaja(asunto: string, texto: string): boolean {
 const GESTION_DATOS = '(?:borr|elimin|suprim|supresion|destru|rectific|cancel|limit|acced|acces|consult|copia|portab|transfer)[a-z]*';
 const DATOS = '(?:datos|informacion (?:personal|que (?:ten|guard|conserv)))';
 const MI_CONTACTO = '(?:mi|mis|nuestr[oa]s?) (?:datos|correos?|e-?mails?|mail|direccion de (?:correo|e-?mail))';
+/** Lo que alguien dice que tienen o saben de él. */
+const SE_TIENE = '(?:teneis|tengais|tienen?|tengan?|guardais|guardeis|guarden?|sabeis|sepais|saben?|sepan?)';
 /** De dónde salieron sus datos: también es un derecho. No «¿dónde veo mi correo?». */
 const ORIGEN = [
   '(?:quien|donde|como)\\b[^.;:!?]{0,40}\\b(?:sac[a-z]*|obt[a-z]*|consegu[a-z]*|encontra(?:do|ron|steis)|dado|dio|dieron|facilit[a-z]*|sal(?:e|en|io|ido)|tiene[ns]?|teneis)\\b[^.;:!?]{0,20}\\b(?:mi|mis|nuestr[oa]s?|este|esta) (?:datos|correo|e-?mail|mail|direccion|telefono|numero|contacto)',
@@ -458,9 +465,12 @@ const DERECHOS = new RegExp(
     // «Que me borren», «bórrenme de su lista»; no «bórrame la foto».
     `(?:(?:me|nos) (?:borr|elimin|suprim)[a-z]*|(?:borr|elimin|suprim)[a-z]*(?:me|nos))\\b(?! (?:el|la|los|las|un|una|unos|unas|es[aeo]s?|est[aeo]s?) )`,
     `(?:mis|nuestros) datos\\b[^.;:!?]{0,40}\\b(?:borr|elimin|suprim|rectific)[a-z]*`,
-    // «Borrad todo lo que tengáis mío»: sin decir «datos».
-    // Sin «que tengáis», detrás no puede venir nada: «todo lo de mi portada» es un cambio de la web.
-    '(?:borr|elimin|suprim)[a-z]* todo (?:lo )?(?:que (?:teneis|tengais|tienen?|tengan?|guardais|guardeis|guarden?) (?:mio|mia|nuestro|nuestra|(?:de|sobre) (?:mi|nosotros))\\b|(?:mio|nuestro|(?:de|sobre) (?:mi|nosotros))\\b(?! [a-z]))',
+    // «Borrad todo lo que tengáis mío», «cuanto sepan de mí»: sin decir «datos».
+    `(?:borr|elimin|suprim)[a-z]* (?:todo (?:lo que|cuanto)|cuanto) ${SE_TIENE} (?:mio|mia|nuestro|nuestra|(?:de|sobre) (?:mi|nosotros))\\b`,
+    // Sin verbo, detrás no puede venir nada: «todo lo de mi portada» es un cambio de la web.
+    '(?:borr|elimin|suprim)[a-z]* todo (?:lo )?(?:mio|nuestro|(?:de|sobre) (?:mi|nosotros))\\b(?! [a-z])',
+    // «Que me quiten de sus ficheros»; las listas de envío son solo una baja.
+    '(?:(?:me|nos) (?:quit|sac|saqu)[a-z]*|(?:quit|sac|saqu)[a-z]*(?:me|nos)) de (?:su|sus|vuestr[oa]s?|tus?|la|las|los) (?:ficheros?|bases? de datos|registros?)',
     '(?:que|cuales|cuantos) (?:son los )?(?:datos|informacion)\\b[^.;:!?]{0,30}\\b(?:tiene[ns]?|teneis|tengan|tengais|guarda[ns]?|guardais|conserva[ns]?|conservais|almacena[ns]?)',
     ORIGEN,
     '(?:delete|remove|erase|access|correct|copy of)\\b[^.;:!?]{0,30}\\b(?:my|our) (?:data|information|details)|(?:my|our) personal data|data protection|remove me|(?:meves|nostres) dades|proteccio de dades',

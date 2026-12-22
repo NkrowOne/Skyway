@@ -32,6 +32,7 @@ import {
   negocioRun,
   recordPlanChange,
   transaction,
+  trasGuardar,
   updateWorkspace,
   updateWorkspaceAi,
 } from './db';
@@ -468,14 +469,16 @@ function applyLocal(job: ProvisionJobRow, pl: JobPayload): LocalOutcome {
 
 function markDone(job: ProvisionJobRow, pl: JobPayload, outcome: LocalOutcome): void {
   const t = Date.now();
-  negocioRun(
-    "UPDATE provision_jobs SET status = 'done', result = ?, last_error = NULL, next_attempt_at = NULL, done_at = ?, updated_at = ? WHERE id = ?",
-    JSON.stringify(outcome.result),
-    t,
-    t,
-    job.id,
-  );
-  quoteEvent(job.quote_id, `${pl.label}: activado (${motivoEnFrase(outcome.summary)}).`);
+  transaction(() => {
+    negocioRun(
+      "UPDATE provision_jobs SET status = 'done', result = ?, last_error = NULL, next_attempt_at = NULL, done_at = ?, updated_at = ? WHERE id = ?",
+      JSON.stringify(outcome.result),
+      t,
+      t,
+      job.id,
+    );
+    quoteEvent(job.quote_id, `${pl.label}: activado (${motivoEnFrase(outcome.summary)}).`);
+  });
   auditSystem('provision_done', `${pl.label} · ${outcome.summary}`, { type: 'workspace', id: job.workspace_id });
 }
 
@@ -735,6 +738,7 @@ async function runNow(opts: { now?: number; quoteId?: string; jobId?: string; wo
     }
     if (j.quote_id) quotes.add(j.quote_id);
   }
+  if (!opts.quoteId && !opts.jobId && !opts.workspaceId) for (const q of avisosSinSalir(now)) quotes.add(q);
   for (const q of quotes) await notifyIfAllDone(q);
 }
 
@@ -744,15 +748,17 @@ async function runNow(opts: { now?: number; quoteId?: string; jobId?: string; wo
  * la cuenta como queda; el de correo sigue en segundo plano sin esperar.
  */
 export function provisionAfterCommit(quoteId: string): void {
-  try {
-    const locales = negocioAll<{ id: string; kind: string }>("SELECT id, kind FROM provision_jobs WHERE quote_id = ? AND status = 'pending'", quoteId)
-      .filter((j) => LOCAL_KINDS.has(j.kind))
-      .sort((a, b) => (KIND_ORDER[a.kind] ?? 9) - (KIND_ORDER[b.kind] ?? 9));
-    for (const j of locales) runLocalJob(j.id);
-  } catch {
-    /* lo que quede pendiente lo recoge la tarea periódica */
-  }
-  void runProvisionJobs({ quoteId });
+  trasGuardar(() => {
+    try {
+      const locales = negocioAll<{ id: string; kind: string }>("SELECT id, kind FROM provision_jobs WHERE quote_id = ? AND status = 'pending'", quoteId)
+        .filter((j) => LOCAL_KINDS.has(j.kind))
+        .sort((a, b) => (KIND_ORDER[a.kind] ?? 9) - (KIND_ORDER[b.kind] ?? 9));
+      for (const j of locales) runLocalJob(j.id);
+    } catch {
+      /* lo que quede pendiente lo recoge la tarea periódica */
+    }
+    void runProvisionJobs({ quoteId });
+  });
 }
 
 // ---------- reintentar y cancelar ----------
@@ -815,23 +821,27 @@ function customerLine(pl: JobPayload): { label: string; value: string } {
 
 /**
  * Cuando todos los trabajos de un presupuesto han terminado (hechos o
- * cancelados, y al menos uno hecho), un único correo al cliente. Se marca ANTES
- * de enviar: dos ejecuciones que se crucen no mandan dos. Nunca lanza.
+ * cancelados, y al menos uno hecho), un único correo al cliente. Se marca al
+ * terminar: si Skyway se reinicia a mitad, el aviso sale después
+ * (`avisosSinSalir`) en vez de perderse. Dos ejecuciones que se crucen no mandan
+ * dos (`avisando`). Nunca lanza.
  *
  * El trabajo de una web, un dominio o unos buzones termina al ponerse en marcha
  * su alta, no al acabarla: esos servicios aún no están activos y el alta escribe
  * sus propios correos (el dominio y «Tu web y tu correo ya están activos»). Aquí
  * solo se anuncia lo demás y, si no hay nada más, no se envía este correo.
  */
+const avisando = new Set<string>();
+
 async function notifyIfAllDone(quoteId: string): Promise<void> {
+  if (avisando.has(quoteId)) return;
+  avisando.add(quoteId);
   try {
     const estados = negocioAll<{ status: string; n: number }>('SELECT status, COUNT(*) AS n FROM provision_jobs WHERE quote_id = ? GROUP BY status', quoteId);
     const n = (s: string) => estados.find((e) => e.status === s)?.n ?? 0;
     if (n('pending') > 0 || n('failed') > 0 || n('done') === 0) return;
-    const t = Date.now();
-    if (negocioRun('UPDATE quotes SET provision_notified_at = ? WHERE id = ? AND provision_notified_at IS NULL', t, quoteId) !== 1) return;
     const q = negocioGet<{ id: string; number: string; email: string; contact_name: string; workspace_id: string | null }>(
-      'SELECT id, number, email, contact_name, workspace_id FROM quotes WHERE id = ?',
+      'SELECT id, number, email, contact_name, workspace_id FROM quotes WHERE id = ? AND provision_notified_at IS NULL',
       quoteId,
     );
     if (!q) return;
@@ -840,13 +850,13 @@ async function notifyIfAllDone(quoteId: string): Promise<void> {
     // El plan de correo que acompaña a un alta no sirve hasta que esta crea los buzones.
     const activos = hechos.filter((j) => !KINDS_DEL_ALTA.has(j.kind) && !(conAlta && j.kind === 'mail'));
     if (!activos.length) {
-      quoteEvent(quoteId, 'Alta en marcha. El aviso de servicios activos llegará al cliente con el último correo del alta.');
+      avisado(quoteId, 'Alta en marcha. El aviso de servicios activos llegará al cliente con el último correo del alta.');
       return;
     }
     const ws = q.workspace_id ? getWorkspace(q.workspace_id) : undefined;
     const to = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(q.email) ? q.email : ws?.billing_email ?? '';
     if (!to || !canSendMail()) {
-      quoteEvent(quoteId, 'Servicios activos. No se ha enviado el aviso al cliente: no hay correo configurado o falta su dirección.');
+      avisado(quoteId, 'Servicios activos. No se ha enviado el aviso al cliente: no hay correo configurado o falta su dirección.');
       return;
     }
     const base = portalPublicUrl();
@@ -873,10 +883,32 @@ async function notifyIfAllDone(quoteId: string): Promise<void> {
       kind: 'services_active',
       workspaceId: ws?.id ?? null,
     });
-    quoteEvent(quoteId, res.ok ? `Aviso de servicios activos enviado a ${to}.` : `No se ha podido enviar el aviso de servicios activos: ${res.error}`);
+    avisado(quoteId, res.ok ? `Aviso de servicios activos enviado a ${to}.` : `No se ha podido enviar el aviso de servicios activos: ${res.error}`);
   } catch {
     /* aislado */
+  } finally {
+    avisando.delete(quoteId);
   }
+}
+
+/** Cierra el aviso con su línea en el historial: no vuelve a intentarse. */
+function avisado(quoteId: string, texto: string): void {
+  transaction(() => {
+    negocioRun('UPDATE quotes SET provision_notified_at = ? WHERE id = ?', Date.now(), quoteId);
+    quoteEvent(quoteId, texto);
+  });
+}
+
+/** Días en los que aún tiene sentido enviar un aviso que un reinicio dejó sin salir. */
+const DIAS_AVISO_ATRASADO = 3;
+
+/** Presupuestos con todo terminado y sin cerrar su aviso: Skyway se reinició justo antes. */
+function avisosSinSalir(now: number): string[] {
+  return negocioAll<{ id: string }>(
+    `SELECT DISTINCT q.id FROM provision_jobs j JOIN quotes q ON q.id = j.quote_id
+      WHERE j.status = 'done' AND j.done_at > ? AND q.provision_notified_at IS NULL`,
+    now - DIAS_AVISO_ATRASADO * 86_400_000,
+  ).map((q) => q.id);
 }
 
 // ---------- consultas ----------

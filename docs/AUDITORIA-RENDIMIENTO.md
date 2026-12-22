@@ -61,7 +61,7 @@ typecheck, lint y build en verde.
 diferida por ruta ya presente (18 páginas con `lazy()`), y dentro del drawer
 del servicio por pestaña.
 
-**SQLite**: WAL, `synchronous=NORMAL`, `busy_timeout` 5 s, caché de 64 MB,
+**SQLite**: WAL, `synchronous=NORMAL` (`FULL` dentro de `transaction`), `busy_timeout` 5 s, caché de 64 MB,
 `mmap` de 256 MB, `foreign_keys` activas. 26 índices (todos los predicados
 calientes cubiertos, salvo `usage_events(ts)` para la poda diaria). Retención:
 disponibilidad 92 días, consumo y contadores 90 días, alertas resueltas 90

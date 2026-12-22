@@ -10,7 +10,8 @@
  *   (`contenidos.key`). Nunca tienen una dirección pública: las ven el cliente y
  *   quien trabaja en su web, desde el panel.
  * - Se eliminan 90 días después de publicar la web o de cancelar el alta
- *   (`purgarContenidos`, cada día), y el cliente puede eliminarlas antes.
+ *   (`purgarContenidos`, cada día), y el cliente puede eliminarlas antes. La
+ *   misma limpieza borra los ficheros que un corte dejó sin apuntar.
  */
 import { AltaRow, getAlta, registrarEventoAlta } from './altaweb';
 import { fireAlert } from './alerts';
@@ -210,10 +211,19 @@ export async function descargarContenido(altaId: string, contenidoId: string): P
 /** ¿Ha enviado archivos alguna vez? Las declaraciones se conservan aunque los archivos ya no estén. */
 export const hayDeclaraciones = (workspaceId: string): boolean => !!negocioGet('SELECT 1 FROM declaraciones_contenidos WHERE workspace_id = ? LIMIT 1', workspaceId);
 
+/**
+ * Ficheros sin su fila: Skyway se paró mientras el cliente los subía. No se sabe
+ * de quién son; el margen es para no tocar un envío en marcha.
+ */
+const borrarSueltos = (antesDe: number): number =>
+  archivo.borrarSueltos(new Set(negocioAll<{ id: string }>('SELECT id FROM alta_contenidos').map((c) => c.id)), antesDe);
+
 /** Todos los de una cuenta, cuando pide que se supriman sus datos. */
 export function suprimirContenidos(workspaceId: string): number {
   const lista = contenidosDeCuenta(workspaceId);
   for (const c of lista) borrar(c);
+  // Puede haber sueltos suyos: con una hora de margen, que ningún envío tarda tanto.
+  borrarSueltos(Date.now() - DIA_MS / 24);
   return lista.length;
 }
 
@@ -231,5 +241,5 @@ export function purgarContenidos(ahora = Date.now()): number {
     borrar(c);
     resolveAlertsByDedupe(claveAviso(c.alta_id));
   }
-  return lista.length;
+  return lista.length + borrarSueltos(ahora - DIA_MS);
 }

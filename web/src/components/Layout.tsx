@@ -1042,8 +1042,8 @@ export default function Layout() {
               <ChevronRight size={14} className="shrink-0 text-subtle" />
               <span className="truncate text-sm font-medium">{pageLabel}</span>
               {clientPill && (
-                <Chip className="hidden sm:inline-flex" icon={<Building2 size={10} aria-hidden />}>
-                  {clientPill}
+                <Chip className="hidden min-w-0 !shrink-[3] sm:inline-flex" title={clientPill} icon={<Building2 size={10} aria-hidden />}>
+                  <span className="truncate">{clientPill}</span>
                 </Chip>
               )}
             </>

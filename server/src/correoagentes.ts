@@ -239,6 +239,9 @@ async function copiaSinDatos(f: FilaRespuesta, c: Correo, texto: string): Promis
   return restos.length > 0 || (!copia.texto && texto) ? 'sin_comprobar' : copia;
 }
 
+/** Solo una de la lista: es lo que promete la respuesta. */
+const categoriaDe = (f: FilaRespuesta): Categoria | null => CATEGORIAS.find((c) => c === f.categoria) ?? null;
+
 // ---------- abrir ----------
 
 export interface MensajeAbierto {
@@ -249,7 +252,7 @@ export interface MensajeAbierto {
   automatico: boolean;
   autenticado: boolean;
   adjuntos: number;
-  categoria: string | null;
+  categoria: Categoria | null;
   resumen: string | null;
   asunto: string | null;
   texto: string | null;
@@ -292,7 +295,7 @@ export async function abrirMensaje(f: FilaRespuesta, ahora = Date.now()): Promis
     automatico: c.automatico || f.tipo === 'automatica',
     autenticado: c.autenticado,
     adjuntos: c.numAdjuntos,
-    categoria: f.categoria,
+    categoria: categoriaDe(f),
     resumen: f.resumen,
   };
   const propio = esPropio(c);
@@ -337,7 +340,7 @@ export interface MensajeEnLista {
   atendidaAt: number | null;
   enviadaAt: number | null;
   tipo: FilaRespuesta['tipo'];
-  categoria: string | null;
+  categoria: Categoria | null;
   resumen: string | null;
   automatico: boolean;
   /** Lo abre una persona. */
@@ -377,7 +380,7 @@ export async function listarMensajes(p: { pendientes: boolean; antes?: { at: num
         atendidaAt: f.atendida_at,
         enviadaAt: f.enviada_at,
         tipo: f.tipo,
-        categoria: f.categoria,
+        categoria: categoriaDe(f),
         resumen: reserva ? null : f.resumen,
         automatico: f.tipo === 'automatica' || f.categoria === 'automatico' || c?.automatico === true,
         reservado: reserva,

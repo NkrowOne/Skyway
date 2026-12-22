@@ -47,6 +47,8 @@ export const RE_FICHERO_KIT = /^kit-[0-9]{8}-[0-9]{6}-[a-z0-9_-]{1,80}\.zip$/;
 export const RE_PROYECTO = /^prj_[0-9a-f]{16}$/;
 /** Dirección de un buzón propio, en minúsculas (la misma regla que `scripts/copias/ensayo.sh`). */
 export const RE_BUZON = /^[a-z0-9][a-z0-9._+-]{0,63}@[a-z0-9][a-z0-9.-]{1,189}$/;
+/** Servicio con imagen propia: una web o una aplicación. */
+export const RE_WEB = /^svc_[0-9a-f]{16}$/;
 /** Referencia de un documento guardado (la misma regla que `scripts/copias/ensayo.sh`). */
 export const RE_DOCUMENTO = /^DOC[0-9]{8,12}$/;
 /** Slug de proyecto: va dentro de las órdenes de restaurar que el panel ofrece copiar. */
@@ -542,7 +544,7 @@ export type CifradoCopias = Partial<
 export type PeticionCopias =
   | { accion: 'copia' }
   | { accion: 'comprobar' }
-  | { accion: 'ensayo'; proyecto?: string; buzon?: string; documento?: string; ejecucion?: string }
+  | { accion: 'ensayo'; proyecto?: string; buzon?: string; web?: string; documento?: string; ejecucion?: string }
   | { accion: 'kit'; alcance: AlcanceKit; proyecto?: string; ejecucion?: string }
   | {
       accion: 'configurar';

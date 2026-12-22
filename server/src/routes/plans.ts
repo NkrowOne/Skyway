@@ -72,7 +72,7 @@ function errorDeConsumo(p: Pick<PlanRow, 'consumption_mode' | 'cpu_cores' | 'mem
   return falta ? { status: 409, error: falta, code: 'overage_product_required' } : null;
 }
 
-function publicPlan(p: PlanRow) {
+export function publicPlan(p: PlanRow) {
   return {
     id: p.id,
     name: p.name,

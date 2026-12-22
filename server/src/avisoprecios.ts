@@ -1,9 +1,9 @@
 /**
  * Aviso de los cambios que reducen lo que se cobra, hechos con la clave de
- * gestión (el panel de Nubimio): un precio más bajo, un cargo eliminado, una
- * factura anulada, un cobro marcado a mano, más cuota por el mismo precio o la
- * facturación automática apagada. La clave puede hacerlos; quien se haya hecho con una
- * sesión de ese panel no puede evitar que la administración se entere.
+ * gestión (el panel de Nubimio) o con la de los agentes: un precio más bajo, un
+ * cargo eliminado, una factura anulada, un cobro marcado a mano, más cuota por el
+ * mismo precio o la facturación automática apagada. La clave puede hacerlos; quien
+ * se haya hecho con ella no puede evitar que la administración se entere.
  *
  * - Cada cambio queda en la auditoría (`price_lowered`) con el antes y el
  *   después. Esa es también la cola: un reinicio no pierde avisos.
@@ -24,7 +24,8 @@ import { skywayPublicUrl } from './sso';
 import { AiModelPriceRow, AuditRow, InvoiceRow, PlanRow, PriceTierRow, ProductRow, SubscriptionRow, WorkspaceRow } from './types';
 
 export const ACCION_REBAJA = 'price_lowered';
-export const ASUNTO = 'Cambios que reducen un cobro desde el panel de Nubimio';
+export const ASUNTO = 'Cambios que reducen un cobro';
+const QUE_HACER = 'Si no reconoces algún cambio, revoca en Skyway la clave que figura junto a él, cambia tu contraseña y deshaz el cambio.';
 const CLAVE_HASTA = 'avisoPrecios.hasta';
 const ESPERA_MS = 60_000;
 const ESPERA_MAXIMA_MS = 10 * 60_000;
@@ -213,9 +214,9 @@ export function rebajaDeTarifaIa(antes: AiModelPriceRow | undefined, despues: Ai
   return partes;
 }
 
-/** Anota la rebaja si la petición llega con la clave de gestión y hay algo que contar. */
+/** Anota la rebaja si la petición llega con la clave de gestión o la de los agentes y hay algo que contar. */
 export function anotarRebaja(req: FastifyRequest, que: string, partes: string[], target: { type: string; id: string }): void {
-  if (req.authMethod !== 'gestion' || partes.length === 0) return;
+  if ((req.authMethod !== 'gestion' && !req.agente) || partes.length === 0) return;
   audit(req, ACCION_REBAJA, { ...target, detail: `${que}: ${partes.join(' · ')}`.slice(0, 600) });
   programarAviso();
 }
@@ -252,6 +253,8 @@ export async function avisoPreciosTick(ahora = Date.now()): Promise<boolean> {
     const lineas = filas.slice(0, MAX_LINEAS).map((f) => ({ quien: f.actor, que: f.detail ?? '' }));
     const resto = filas.length - lineas.length;
     const cuantos = filas.length === 1 ? 'Un cambio reduce' : `${filas.length} cambios reducen`;
+    const deAgentes = filas.filter((f) => f.actor.startsWith('agentes:')).length;
+    const origen = deAgentes === 0 ? 'panel de Nubimio' : deAgentes === filas.length ? 'clave de los agentes' : 'panel de Nubimio y clave de los agentes';
     const sobran = resto > 0 ? `Hay ${resto} más en la auditoría.` : '';
 
     fireAlert({
@@ -259,7 +262,7 @@ export async function avisoPreciosTick(ahora = Date.now()): Promise<boolean> {
       type: 'negocio',
       title: ASUNTO,
       message: [...lineas.map((l) => `${l.que} (${l.quien})`), sobran].filter(Boolean).join('\n'),
-      explanation: 'Si no reconoces algún cambio, revoca la clave de gestión en Skyway, cambia tu contraseña y deshaz el cambio.',
+      explanation: QUE_HACER,
       dedupeKey: `precios:${filas[0].id}`,
     });
 
@@ -273,11 +276,11 @@ export async function avisoPreciosTick(ahora = Date.now()): Promise<boolean> {
           internal: true,
           label: 'Cobros',
           subject: ASUNTO,
-          heading: 'Cambios que reducen un cobro',
-          paragraphs: [`${cuantos} los importes que pagan los clientes. Origen: panel de Nubimio.`, sobran].filter(Boolean),
+          heading: ASUNTO,
+          paragraphs: [`${cuantos} los importes que pagan los clientes. Origen: ${origen}.`, sobran].filter(Boolean),
           details: lineas.map((l) => ({ label: l.quien, value: l.que })),
           action: panel ? { label: 'Abrir Skyway', url: panel } : undefined,
-          footnote: 'Si no reconoces algún cambio, revoca la clave de gestión en Skyway, cambia tu contraseña y deshaz el cambio.',
+          footnote: QUE_HACER,
           idempotencyKey: `precios:${ultimo.id}:${admin.id}`,
         });
         if (r.ok) enviado = true;

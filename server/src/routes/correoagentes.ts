@@ -2,8 +2,8 @@
  * Los buzones propios de Nubimio, para los agentes que la atienden
  * (`correoagentes.ts`): lista, abrir, clasificar y dar por atendido.
  *
- * Con la sesión o el token `sky_` de un administrador. La clave de los agentes
- * (`ska_`), cuando exista, llevará estas rutas en su lista. Ninguna otra las abre.
+ * Con la clave de los agentes (`ska_`, `RUTAS_AGENTES`) o con la sesión o el token
+ * `sky_` de un administrador. Ninguna otra clave las abre, y el interruptor, tampoco `ska_`.
  */
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -23,7 +23,10 @@ function validar<T extends z.ZodTypeAny>(esquema: T, valor: unknown): z.infer<T>
 
 export async function correoAgentesRoutes(app: FastifyInstance): Promise<void> {
   app.register(async (api) => {
-    api.addHook('preHandler', requireAdminSinGestion);
+    // `ska_` ya se ha comprobado en `app.ts`, y solo llega a las rutas de su lista.
+    api.addHook('preHandler', async (req, reply) => {
+      if (!req.agente) await requireAdminSinGestion(req, reply);
+    });
     api.addHook('onSend', async (_req, reply) => {
       reply.header('Cache-Control', 'no-store');
     });

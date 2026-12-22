@@ -54,3 +54,26 @@ jobs:
       - name: Prueba real
         # Como root, igual que las copias en un servidor (las órdenes lo exigen).
         run: sudo bash scripts/copias/prueba-real.sh
+
+  servidor-nuevo:
+    name: restauración completa en un servidor nuevo
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Con Mailway tarda el doble: cada semana y a mano. Si su repositorio
+      # pasa a privado, este paso necesitará un token de lectura.
+      - name: Código de Mailway
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NkrowOne/Mailway
+          path: .mailway
+          persist-credentials: false
+      - name: Restauración completa (Skyway, Traefik, PostgreSQL y una web de verdad)
+        run: |
+          opciones=()
+          if [[ -d .mailway ]]; then mv .mailway "$RUNNER_TEMP/mailway"; opciones=(--mailway "$RUNNER_TEMP/mailway"); fi
+          sudo COPIAS_PRUEBA_SIN_CACHE=1 bash scripts/copias/prueba-servidor-nuevo.sh "${opciones[@]}"

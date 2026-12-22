@@ -48,6 +48,26 @@ jobs:
           TRAEFIK_BIN="$RUNNER_TEMP/traefik" npm run test -w server -- test/visitas-traefik.test.ts test/medicion-traefik.test.ts
       - run: npm run build
 
+  # Cada pantalla del panel en el móvil y en la tableta, con datos largos (scripts/pantallas/).
+  pantallas:
+    name: Pantallas en el móvil
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      # El panel arranca de verdad, con su base.
+      - run: npm rebuild better-sqlite3
+      - run: npm run build -w web
+      - run: npx playwright-core install --with-deps chromium
+      - run: npm run pantallas
+
   # La imagen del panel tal como la construye el servidor (`skyway update`). Las
   # pruebas de arriba usan el Node del runner: sin esto, un parche de la imagen
   # base o de una dependencia nativa se fusionaría sin construirse ni arrancar.

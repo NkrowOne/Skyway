@@ -128,7 +128,7 @@ import { getQuote, quotePublicUrl } from '../src/quotes';
 import { escribirArchivo, leerArchivo, listarSitio, MAX_BYTES_SITIO } from '../src/sitios';
 import type { ImageConfig, UserRow } from '../src/types';
 import { hashPassword, randomToken, sumarMeses } from '../src/util';
-import { MW_BASE, MW_TOKEN, fakeFetch, mw } from './mailwayfake';
+import { MW_BASE, MW_TOKEN, fakeFetch, mw, registroPropiedad } from './mailwayfake';
 import { ACEPTA_LEGAL, configurarLegal } from './legal-helper';
 
 // El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
@@ -553,6 +553,30 @@ describe('página del dominio (portal)', () => {
     expect(a).toMatchObject({ registrador: null, buzon: `pedidos@${d}` });
     expect(a.buzones_creados).not.toContain('enlace_enc');
     expect(mw.mailboxes.filter((m) => m.domain === d).map((m) => m.email)).toEqual([`pedidos@${d}`]);
+  });
+
+  it('dominio propio: el TXT y el MX que dejó publicados otro cliente no demuestran que sea de este', async () => {
+    const d = 'cambiodemanos.net';
+    // Quien lo tuvo antes en Nubimio se fue sin tocar su DNS.
+    mw.dnsDelDominio.set(d, { txt: registroPropiedad(d, 'cli_anterior').content, mx: true });
+    const { quoteId, email, workspaceId } = await contratarYCobrar({ conDominio: false, negocio: 'Relevo' });
+    const token = tokenDe(email);
+    let r = await call('POST', `/api/portal/altas/${token}/propio`, portal, { dominio: d });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    const suyo = mw.clients.find((c) => c.externalRef === workspaceExternalRef(workspaceId))!;
+    const registro = registroPropiedad(d, suyo.id);
+    expect(r.json.alta.registros).toEqual([expect.objectContaining({ tipo: 'TXT', nombre: registro.name, valor: registro.content, listo: false })]);
+    await altasTick(Date.now() + 20 * 60_000);
+    expect(mw.domains.some((x) => x.domain === d)).toBe(false);
+    expect(altaDe(quoteId)).toMatchObject({ fase: 'preparar', mail_domain_id: null });
+
+    mw.dnsDelDominio.set(d, { txt: registro.content, mx: true });
+    await altasTick(Date.now() + 40 * 60_000);
+    const creado = mw.domains.find((x) => x.domain === d)!;
+    // El dominio nace con el mismo TXT que ha publicado el cliente: no se le pide otro.
+    expect(creado).toMatchObject({ clientId: suyo.id, propiedadRef: suyo.id });
+    r = await call('GET', `/api/portal/altas/${token}`, portal);
+    expect(r.json.alta.registros[0]).toMatchObject({ valor: registro.content, listo: true });
   });
 
   it('dominio propio: nunca un subdominio, y sin la propiedad comprobada no publica', async () => {
@@ -981,6 +1005,74 @@ describe('«Solo correo»', () => {
     const a = altaDe(quoteId);
     expect(a.estado, a.ultimo_error ?? '').toBe('hecho');
     expect(a).toMatchObject({ dominio: d, servicio_id: null, buzon: `info@${d}` });
+  });
+
+  describe('dominio nuevo: las direcciones se eligen con el nombre', () => {
+    /** Con el dominio nuevo pagado y los nombres propuestos. */
+    async function conDominioNuevo(buzones: number, d: string) {
+      const c = await contratarCorreo(buzones);
+      const token = tokenDe(c.email);
+      expect((await call('POST', `/api/portal/altas/${token}/nuevo`, portal)).status).toBe(200);
+      await pagar(altaDe(c.quoteId).extra_quote_id!);
+      mw.dnsDelDominio.set(d, { txt: true, mx: true });
+      const elegir = (cuerpo: Json) => call('POST', `/api/portal/altas/${token}/elegir`, portal, { dominio: d, ...cuerpo });
+      return { ...c, token, elegir };
+    }
+
+    it('crea las que indica, no «info», y el correo final no dice que falte ninguna', async () => {
+      const d = 'dosdirecciones.es';
+      const { quoteId, email, workspaceId, token, elegir } = await conDominioNuevo(2, d);
+      const antes = (await call('GET', `/api/portal/altas/${token}`, portal)).json.alta;
+      expect(antes).toMatchObject({ puedeElegir: true, direccionesAlElegir: ['info'], buzones: [], buzonesMax: 2 });
+
+      const r = await elegir({ buzones: ['Hola', `citas@${d}`, 'hola'] });
+      expect(r.status, JSON.stringify(r.json)).toBe(200);
+      expect(r.json.alta).toMatchObject({ direccionesAlElegir: null, buzones: [`hola@${d}`, `citas@${d}`] });
+      await altasTick(Date.now() + 20 * 60_000);
+      const a = altaDe(quoteId);
+      expect(a.estado, a.ultimo_error ?? '').toBe('hecho');
+      expect(mw.mailboxes.filter((m) => m.domain === d).map((m) => m.localPart).sort()).toEqual(['citas', 'hola']);
+      const fin = correosA(email).find((c) => c.subject.startsWith('Tu correo ya está activo'))!;
+      expect(fin.html).toContain(`hola@${d}`);
+      expect(fin.html).not.toContain('sin crear');
+      expect(listAltas({ workspaceId })).toHaveLength(1);
+    });
+
+    it('una dirección que no vale o de más se corrige antes de comprar nada', async () => {
+      const d = 'unadireccion.es';
+      const { quoteId, elegir } = await conDominioNuevo(1, d);
+      const compras = reg.compras.length;
+      for (const [buzones, code] of [
+        [['hola', 'citas'], 'demasiados_buzones'],
+        [['hola@otro.es'], 'buzones_invalidos'],
+        [['con espacios'], 'buzones_invalidos'],
+        [['configuration'], 'buzones_invalidos'],
+        [[], 'buzones_invalidos'],
+      ] as const) {
+        const r = await elegir({ buzones });
+        expect([r.status, r.json.code], JSON.stringify(buzones)).toEqual([400, code]);
+      }
+      expect(altaDe(quoteId)).toMatchObject({ estado: 'esperando_dominio', dominio: null, buzones: null });
+      expect(reg.compras.length).toBe(compras);
+      expect((await elegir({ buzones: ['hola'] })).json.alta.buzones).toEqual([`hola@${d}`]);
+    });
+
+    it('al contratar otro buzón a mitad del alta no se crea «info» además de las elegidas', async () => {
+      const d = 'otradireccion.es';
+      const { quoteId, workspaceId, email, elegir } = await conDominioNuevo(1, d);
+      reg.caido = true;
+      try {
+        await elegir({ buzones: ['hola'] });
+        await contratarCorreo(1, workspaceId);
+        expect(altaDe(quoteId)).toMatchObject({ estado: 'registrando', buzones_max: 2, buzones: '["hola"]' });
+      } finally {
+        reg.caido = false;
+      }
+      await altasTick(Date.now() + 20 * 60_000);
+      expect(altaDe(quoteId).estado).toBe('hecho');
+      expect(mw.mailboxes.filter((m) => m.domain === d).map((m) => m.localPart)).toEqual(['hola']);
+      expect(correosA(email).find((c) => c.subject.startsWith('Tu correo ya está activo'))!.html).toContain('un buzón contratado sin crear');
+    });
   });
 
   it('utiliza más direcciones de las contratadas: se para, avisa y sigue sola al cobrar las que faltan', async () => {

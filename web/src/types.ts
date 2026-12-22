@@ -1219,6 +1219,8 @@ export interface AuditEntry {
   ts: number;
   actor: string;
   action: string;
+  /** La acción en palabras. */
+  title: string;
   target_type: string | null;
   target_id: string | null;
   detail: string | null;
@@ -1740,6 +1742,13 @@ export interface MailwayTestResult {
 
 export type MailDnsCheckStatus = 'ok' | 'missing' | 'mismatch' | 'unknown';
 
+/** El TXT que demuestra que un dominio de correo es del cliente. */
+export interface RegistroPropiedad {
+  type: string;
+  name: string;
+  content: string;
+}
+
 export interface MailDomain {
   id: string;
   domain: string;
@@ -1753,7 +1762,7 @@ export interface MailDomain {
   /** Propiedad sin probar: Mailway no deja crear buzones en el dominio. */
   ownershipPending: boolean;
   /** Registro TXT que prueba la propiedad sin cambiar el MX. */
-  ownershipRecord: { type: string; name: string; content: string } | null;
+  ownershipRecord: RegistroPropiedad | null;
   dns: {
     requiredTotal: number;
     requiredOk: number;

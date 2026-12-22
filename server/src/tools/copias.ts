@@ -75,7 +75,7 @@ import {
 } from '../db';
 import { configuredReplicas, replicaName, serviceVolumeNames } from '../docker/containers';
 import { comprobarDocumento } from '../documentos';
-import { DatabaseConfig, ImageConfig, ProjectRow, ServiceRow, ServiceType } from '../types';
+import { DatabaseConfig, GitConfig, ImageConfig, ProjectRow, ServiceRow, ServiceType } from '../types';
 import { ENTRADA_SALIDA_PROCESO, EntradaSalida, ErrorHerramienta, leerOpciones, mensajeDeError } from './argumentos';
 
 const USO = [
@@ -106,6 +106,9 @@ export interface ServicioInventario {
   volcado: { orden: string; restaurar: string; extension: string } | null;
   /** Servicio de repositorio: su último despliegue correcto con imagen (el que corre). */
   despliegue: { id: string; imagen: string; commit: string | null } | null;
+  /** Servicio de repositorio: puerto y ruta de comprobación con los que lo arranca Skyway (ensayo de restauración). */
+  puerto: number | null;
+  salud: string | null;
   /** Servicio de imagen: la imagen configurada (informativo). */
   imagen: string | null;
 }
@@ -130,8 +133,19 @@ function ajuste(clave: string): string | null {
   return getSetting(clave)?.trim() || null;
 }
 
+/** Ruta de comprobación que declara el repositorio (railway.json): manda sobre la del servicio, como al desplegar. */
+function rutaDeSalud(repoConfig: string | null): string | null {
+  try {
+    const ruta = (JSON.parse(repoConfig ?? 'null') as { healthcheckPath?: unknown } | null)?.healthcheckPath;
+    return typeof ruta === 'string' && ruta ? ruta : null;
+  } catch {
+    return null;
+  }
+}
+
 function servicioInventario(project: ProjectRow, service: ServiceRow): ServicioInventario {
   const base = service.type === 'database' ? (service.config as DatabaseConfig) : null;
+  const git = service.type === 'git' ? (service.config as GitConfig) : null;
   const copia = plantillaCopia(service);
   const ultimo = service.type === 'git' ? lastSuccessfulDeployment(service.id) : undefined;
   return {
@@ -146,6 +160,8 @@ function servicioInventario(project: ProjectRow, service: ServiceRow): ServicioI
     volumenes: serviceVolumeNames(project, service),
     volcado: copia ? { orden: copia.dump, restaurar: copia.restore, extension: copia.ext } : null,
     despliegue: ultimo?.image_tag ? { id: ultimo.id, imagen: ultimo.image_tag, commit: ultimo.commit_sha } : null,
+    puerto: git?.port ?? null,
+    salud: rutaDeSalud(ultimo?.repo_config ?? null) ?? git?.healthcheckPath ?? null,
     imagen: service.type === 'image' ? (service.config as ImageConfig).image || null : null,
   };
 }

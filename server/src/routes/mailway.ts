@@ -70,6 +70,7 @@ import {
   cachedInfo,
   clientRefFor,
   createDomain,
+  propiedadPrevia,
   createInvite,
   createMailbox,
   createSetupLink,
@@ -170,6 +171,9 @@ import { tlsEnabled } from '../tls';
 import { MailwayLinkRow, ProjectRow, ServiceRow, UserRow, WorkspaceRow } from '../types';
 import { withTimeout } from '../util';
 import { domainSchema } from './services';
+
+/** Mailway no ha creado el dominio: falta el TXT que demuestra que es del cliente, o su DNS no contesta. */
+const FALTA_PROPIEDAD = new Set(['domain_ownership_required', 'domain_ownership_unchecked']);
 
 const MODULO_INACTIVO = 'El módulo «Correo» no está activo en este workspace.';
 
@@ -1834,7 +1838,16 @@ export async function mailwayRoutes(app: FastifyInstance): Promise<void> {
             }
           }
         }
-        const created = await createDomain(link.client_id, body.domain, { soloCliente: !ctx.isAdmin, autoDns: dnsCorreo.pedir });
+        let created: Awaited<ReturnType<typeof createDomain>>;
+        try {
+          created = await createDomain(link.client_id, body.domain, { soloCliente: !ctx.isAdmin, autoDns: dnsCorreo.pedir });
+        } catch (err) {
+          // A quien no es administrador, Mailway le pide antes demostrar que el
+          // dominio es suyo: la interfaz necesita el registro, no solo la frase.
+          if (!(err instanceof MailwayError) || !err.code || !FALTA_PROPIEDAD.has(err.code)) throw err;
+          const { record } = await propiedadPrevia(body.domain, link.client_id);
+          return reply.code(409).send({ error: err.message, code: err.code, propiedad: { domain: body.domain, record } });
+        }
         const cf = created.cloudflare;
         if (ctx.isAdmin && cf) reservarCreadosPorMailway(cf.applied, ctx.project.id);
         audit(req, 'mailway_domain_added', {

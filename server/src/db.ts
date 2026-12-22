@@ -53,6 +53,7 @@ import { ALL_MODULE_KEYS } from './modules';
 import { crearTablasDeVisitas } from './visitasesquema';
 import { ordenarCatalogoPorServicios } from './catalogoesquema';
 import { crearIndicesDeClaves } from './indicesclaves';
+import { crearEsquemaAgentes } from './agentesesquema';
 import { crearEsquemaEncargosWeb } from './encargoswebesquema';
 import { crearEsquemaMinutos } from './minutostrabajo';
 import { id, now, PROJECT_SLUGS_RESERVADOS, slugify } from './util';
@@ -1200,6 +1201,8 @@ export function initDb(): void {
   // Encargos web: etapas, controles, minutos y claves `ske_` (`encargoswebesquema.ts`).
   crearEsquemaEncargosWeb(db);
   crearEsquemaMinutos(db);
+  // Claves `ska_` de los agentes (`agentesesquema.ts`).
+  crearEsquemaAgentes(db);
   // Cuadre de los cobros de Stripe: comisión, neto e ingreso en el banco (bloque propio al final).
   ensureStripeCuadreSchema();
 
@@ -1477,9 +1480,42 @@ export function vaciarRegistroDeEscritura(): boolean {
   return r?.busy === 0;
 }
 
-/** Ejecuta varias escrituras de forma atómica (todo o nada). */
+/** Lo que espera a que lo escrito quede guardado de verdad (`trasGuardar`). */
+const trasElGuardado: (() => void)[] = [];
+
+/**
+ * Ejecuta varias escrituras de forma atómica (todo o nada). Al terminar están en
+ * el disco: con `NORMAL`, un corte de luz se lleva lo último que se guardó, y
+ * aquí van los cobros y los números de factura, de los que ya se ha respondido a
+ * Stripe o al cliente. Las escrituras sueltas (métricas, contadores) no esperan.
+ */
 export function transaction<T>(fn: () => T): T {
-  return db.transaction(fn)();
+  const antes = trasElGuardado.length;
+  const primera = !db.inTransaction;
+  let r: T;
+  if (primera) db.pragma('synchronous = FULL');
+  try {
+    r = db.transaction(fn)();
+  } catch (err) {
+    // Se ha deshecho: lo que iba a seguirla tampoco ocurre.
+    trasElGuardado.length = antes;
+    throw err;
+  } finally {
+    if (primera) db.pragma('synchronous = NORMAL');
+  }
+  if (!db.inTransaction) for (const tarea of trasElGuardado.splice(0)) tarea();
+  return r;
+}
+
+/**
+ * Ejecuta `tarea` cuando lo escrito ya está guardado: al terminar la transacción
+ * en curso o, si no hay ninguna, ahora mismo. Para lo que sale de la base (Docker,
+ * Mailway, Stripe): empezarlo antes haría fuera algo que aún puede deshacerse
+ * aquí. `tarea` no debe lanzar.
+ */
+export function trasGuardar(tarea: () => void): void {
+  if (db.inTransaction) trasElGuardado.push(tarea);
+  else tarea();
 }
 
 /** Servicios cuya `config` corrupta ya se ha avisado: una línea de log por fila, no una por lectura. */
@@ -2368,7 +2404,12 @@ export function createDeployment(
   serviceId: string,
   trigger: string,
   imageTag?: string | null,
-  opts: { forceBuild?: boolean; targetCommit?: string | null } = {},
+  opts: {
+    forceBuild?: boolean;
+    targetCommit?: string | null;
+    /** El despliegue no va a arrancar nada (retenido por impago): el servicio parado sigue parado. */
+    conservarParada?: boolean;
+  } = {},
 ): DeploymentRow {
   const row: DeploymentRow = {
     id: id('dep'),
@@ -2397,7 +2438,7 @@ export function createDeployment(
     ).run(row.id, row.service_id, row.status, row.trigger, row.commit_sha, row.commit_msg, row.image_tag, row.logs, row.error, row.force_build, row.target_commit, row.created_at, row.finished_at);
     stmt('INSERT INTO deployment_logs (deployment_id, logs) VALUES (?, ?)').run(row.id, row.logs);
     // Desplegar arranca el contenedor: la parada manual anterior deja de contar.
-    setServiceStopped(serviceId, false);
+    if (!opts.conservarParada) setServiceStopped(serviceId, false);
   })();
   return row;
 }
@@ -6098,6 +6139,8 @@ function ensureVigilanciaDominiosSchema(): void {
  */
 function ensureCobroEnCursoSchema(): void {
   ensureColumn('workspace_invoices', 'stripe_pending_session', 'TEXT');
+  // Factura emitida que aún hay que enviar al cliente (`programarEnvioFactura`).
+  ensureColumn('workspace_invoices', 'envio_pendiente', 'INTEGER NOT NULL DEFAULT 0');
 }
 
 // ---------- Alta automática de la web: dominio, web y buzón ----------

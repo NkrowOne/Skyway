@@ -537,27 +537,29 @@ export async function iniciarAltaDesdePresupuesto(quoteId: string, workspaceId: 
     const token = randomBytes(32).toString('base64url');
     const ahora = Date.now();
     const id = newId('alw');
-    negocioRun(
-      `INSERT OR IGNORE INTO altas_web (id, workspace_id, quote_id, propuesta_slug, negocio, modo, estado, token_hash, token_enc, created_at, updated_at, siguiente_at, tipo, buzones_max, extension)
-       VALUES (?, ?, ?, ?, ?, ?, 'esperando_dominio', ?, ?, ?, ?, ?, ?, ?, ?)`,
-      id,
-      workspaceId,
-      quoteId,
-      q.propuesta_slug ?? null,
-      recortarTexto((q.customer_name || ws.name).trim(), 160),
-      conDominio ? 'nuevo' : 'pendiente',
-      hashToken(token),
-      cifrarSecreto(token),
-      ahora,
-      ahora,
-      ahora,
-      tipo,
-      buzonesDe(q, tipo),
-      lineaDominio?.extension ?? null,
-    );
+    transaction(() => {
+      const creada = negocioRun(
+        `INSERT OR IGNORE INTO altas_web (id, workspace_id, quote_id, propuesta_slug, negocio, modo, estado, token_hash, token_enc, created_at, updated_at, siguiente_at, tipo, buzones_max, extension)
+         VALUES (?, ?, ?, ?, ?, ?, 'esperando_dominio', ?, ?, ?, ?, ?, ?, ?, ?)`,
+        id,
+        workspaceId,
+        quoteId,
+        q.propuesta_slug ?? null,
+        recortarTexto((q.customer_name || ws.name).trim(), 160),
+        conDominio ? 'nuevo' : 'pendiente',
+        hashToken(token),
+        cifrarSecreto(token),
+        ahora,
+        ahora,
+        ahora,
+        tipo,
+        buzonesDe(q, tipo),
+        lineaDominio?.extension ?? null,
+      );
+      if (creada === 1) evento(id, 'creada', conDominio ? 'Alta creada tras el cobro: Nubimio compra el dominio.' : 'Alta creada tras el cobro: falta saber si el cliente tiene dominio.');
+    });
     alta = negocioGet<AltaRow>('SELECT * FROM altas_web WHERE quote_id = ?', quoteId) ?? null;
     if (!alta) throw new Error('No se ha podido crear el alta.');
-    if (alta.id === id) evento(alta.id, 'creada', conDominio ? 'Alta creada tras el cobro: Nubimio compra el dominio.' : 'Alta creada tras el cobro: falta saber si el cliente tiene dominio.');
   }
   await avanzarAlta(alta.id);
   return { result: { altaId: alta.id }, summary: tipo === 'correo' ? 'alta del correo en marcha' : 'alta de la web en marcha' };
@@ -587,7 +589,8 @@ export async function alCobrarBuzones(quoteId: string, workspaceId: string, cant
       const max = Math.min(MAX_BUZONES, abierta.buzones_max + cantidad);
       transaction(() => {
         evento(abierta.id, tipoEvento, `Contratados ${cantidad} ${cantidad === 1 ? 'buzón más' : 'buzones más'}: ${max} en total.`);
-        actualizar(abierta.id, { buzones_max: max, buzones: null, recordatorio_at: null, recordatorios: 0, fase_at: Date.now() });
+        // Con un dominio nuevo no hay direcciones anteriores que completar: valen las que eligió, y sin ellas se crearía otro «info».
+        actualizar(abierta.id, { buzones_max: max, ...(abierta.modo === 'nuevo' ? {} : { buzones: null }), recordatorio_at: null, recordatorios: 0, fase_at: Date.now() });
       });
     }
     if (getAlta(abierta.id)?.estado === 'atencion') await reintentarAlta(abierta.id, 'El alta continúa: se han contratado más buzones.');
@@ -1046,6 +1049,12 @@ async function clienteCorreo(a: AltaRow): Promise<string> {
   return r.client.id;
 }
 
+/** Como `clienteCorreo`, sin volver a escribirlo si ya existe: se pide en cada comprobación del DNS. */
+async function clienteCorreoExistente(a: AltaRow): Promise<string> {
+  const client = mailwayConfigured() ? await getClientByRef(workspaceExternalRef(a.workspace_id)) : null;
+  return client?.id ?? clienteCorreo(a);
+}
+
 /** El correo que ya tiene la cuenta en Mailway (sin crear nada). */
 async function correoDeLaCuenta(workspaceId: string): Promise<{ client: { id: string } | null; summary: { domains: unknown[] } }> {
   if (!mailwayConfigured()) throw new FalloPaso('Mailway no está configurado.', true);
@@ -1132,7 +1141,7 @@ async function comprobarDns(a: AltaRow): Promise<EstadoDns> {
   let sinRespuesta = false;
   if (!a.mail_domain_id && a.modo === 'propio') {
     // Si Mailway no contesta, el paso se repite y la página conserva lo último que se supo.
-    const previa = await propiedadPrevia(dominio).catch((err: unknown) => {
+    const previa = await propiedadPrevia(dominio, await clienteCorreoExistente(a)).catch((err: unknown) => {
       // Un Mailway anterior no la da: se espera a que se actualice en lugar de crear el dominio sin comprobarlo.
       if (err instanceof MailwayError && err.status === 404) throw new FalloPaso('Mailway no puede comprobar todavía la propiedad del dominio: actualízalo.', true);
       throw err;
@@ -1572,7 +1581,7 @@ async function conReserva<T>(antes: AltaRow, enviar: () => Promise<T>): Promise<
 }
 
 /** El cliente elige un nombre (de la lista o uno que ha comprobado). */
-export async function elegirDominio(a: AltaRow, texto: string, via: 'web' | 'correo' | 'whatsapp'): Promise<{ alta: AltaRow; presupuestoUrl: string | null }> {
+export async function elegirDominio(a: AltaRow, texto: string, via: 'web' | 'correo' | 'whatsapp', direcciones?: string[]): Promise<{ alta: AltaRow; presupuestoUrl: string | null }> {
   asegurarAbierta(a);
   if (a.dominio && a.estado !== 'esperando_dominio') throw new AltaError(409, 'ya_elegido', 'Ya has elegido un dominio.');
   if (a.modo !== 'nuevo' || a.estado !== 'esperando_dominio') throw new AltaError(409, 'ya_elegido', 'En este momento no se puede elegir un dominio.');
@@ -1580,6 +1589,8 @@ export async function elegirDominio(a: AltaRow, texto: string, via: 'web' | 'cor
   if (faltaTitular(a).length > 0) throw new AltaError(409, 'faltan_datos_titular', 'Antes de elegir el nombre, completa los datos del titular del dominio.');
   const dominio = normalizarDominio(texto);
   if (!dominio) throw new AltaError(400, 'dominio_invalido', 'Escribe un nombre terminado en .es o .com.');
+  // Con el dominio reservado los buzones se crean enseguida: unas direcciones mal escritas se corrigen antes.
+  const nombres = direcciones ? nombresDeBuzones(a, direcciones, dominio) : null;
   const comprobado = await comprobarNombre(a, dominio);
   if (!comprobado.libre || comprobado.precioCents == null) {
     // Fuera de la lista: no se le vuelve a ofrecer.
@@ -1589,16 +1600,20 @@ export async function elegirDominio(a: AltaRow, texto: string, via: 'web' | 'cor
   const opciones = opcionesDe(a).filter((o) => o.dominio !== dominio);
   const ext = extensionDe(dominio) ?? 'es';
   opciones.push({ dominio, precioCents: comprobado.precioCents, sobrecosteCents: comprobado.sobrecosteCents, extension: ext });
+  // Sin direcciones (por correo o por WhatsApp) se conservan las que indicara antes.
+  const buzones = nombres ? JSON.stringify(nombres) : a.buzones;
   evento(a.id, 'elegido', `El cliente ha elegido ${dominio} (${via === 'correo' ? 'respondiendo al correo' : via === 'whatsapp' ? 'por WhatsApp' : 'en la web'}).`);
   if (comprobado.sobrecosteCents > 0) {
     const reservada = negocioRun(
-      "UPDATE altas_web SET dominio = ?, opciones = ?, estado = 'esperando_pago_extra', siguiente_at = NULL, updated_at = ? WHERE id = ? AND estado = 'esperando_dominio' AND modo = 'nuevo' AND dominio IS NULL",
+      "UPDATE altas_web SET dominio = ?, opciones = ?, buzones = ?, estado = 'esperando_pago_extra', siguiente_at = NULL, updated_at = ? WHERE id = ? AND estado = 'esperando_dominio' AND modo = 'nuevo' AND dominio IS NULL",
       dominio,
       JSON.stringify(opciones),
+      buzones,
       Date.now(),
       a.id,
     );
     if (reservada !== 1) throw new AltaError(409, 'ya_elegido', 'Ya has elegido un dominio.');
+    anotarDirecciones(a.id, nombres);
     const extra = await conReserva(a, () => presupuestoExtra(a, { label: `Sobrecoste del dominio ${dominio}`, unitCents: comprobado.sobrecosteCents }));
     evento(a.id, 'pago_extra', `Enviado el presupuesto del sobrecoste de ${dominio}.`);
     return { alta: getAlta(a.id)!, presupuestoUrl: extra.url };
@@ -1606,14 +1621,16 @@ export async function elegirDominio(a: AltaRow, texto: string, via: 'web' | 'cor
   // Reserva atómica: dos elecciones cruzadas (dos pestañas, la web y el correo)
   // no pueden pasar las dos a comprar.
   const reservada = negocioRun(
-    "UPDATE altas_web SET dominio = ?, opciones = ?, estado = 'registrando', siguiente_at = ?, updated_at = ? WHERE id = ? AND estado = 'esperando_dominio' AND modo = 'nuevo' AND dominio IS NULL",
+    "UPDATE altas_web SET dominio = ?, opciones = ?, buzones = ?, estado = 'registrando', siguiente_at = ?, updated_at = ? WHERE id = ? AND estado = 'esperando_dominio' AND modo = 'nuevo' AND dominio IS NULL",
     dominio,
     JSON.stringify(opciones),
+    buzones,
     Date.now(),
     Date.now(),
     a.id,
   );
   if (reservada !== 1) throw new AltaError(409, 'ya_elegido', 'Ya has elegido un dominio.');
+  anotarDirecciones(a.id, nombres);
   await avanzarAlta(a.id);
   return { alta: getAlta(a.id)!, presupuestoUrl: null };
 }
@@ -1721,6 +1738,23 @@ function nombreDeBuzon(texto: string, dominio: string): string | null {
   return BUZON_RE.test(nombre) && nombre !== BUZON_RESERVADO ? nombre : null;
 }
 
+function anotarDirecciones(altaId: string, nombres: string[] | null): void {
+  if (nombres) evento(altaId, 'buzones', `Direcciones indicadas por el cliente: ${nombres.join(', ')}.`);
+}
+
+/** Los nombres de las direcciones escritas, sin repetir; lanza si alguna no vale o son más de las contratadas. */
+function nombresDeBuzones(a: AltaRow, textos: string[], dominio: string): string[] {
+  const nombres: string[] = [];
+  for (const t of textos) {
+    const nombre = nombreDeBuzon(t, dominio);
+    if (!nombre) throw new AltaError(400, 'buzones_invalidos', `«${t.slice(0, 80)}» no es una dirección válida de ${dominio}.`);
+    if (!nombres.includes(nombre)) nombres.push(nombre);
+  }
+  if (nombres.length === 0) throw new AltaError(400, 'buzones_invalidos', 'Escribe al menos una dirección, por ejemplo «info».');
+  if (nombres.length > a.buzones_max) throw new AltaError(400, 'demasiados_buzones', `Has contratado ${a.buzones_max} ${a.buzones_max === 1 ? 'buzón' : 'buzones'}.`);
+  return nombres;
+}
+
 /**
  * Las direcciones que utiliza (o quiere) el cliente en su dominio. Con `faltan`
  * dice que utiliza más de las que ha contratado: se para y decide una persona,
@@ -1729,18 +1763,11 @@ function nombreDeBuzon(texto: string, dominio: string): string | null {
 export async function indicarBuzones(a: AltaRow, textos: string[], faltan: boolean): Promise<AltaRow> {
   asegurarAbierta(a);
   if (!puedeIndicarBuzones(a)) throw new AltaError(409, 'buzones_cerrados', 'En este momento no se pueden cambiar las direcciones.');
-  const nombres: string[] = [];
-  for (const t of textos) {
-    const nombre = nombreDeBuzon(t, a.dominio!);
-    if (!nombre) throw new AltaError(400, 'buzones_invalidos', `«${t.slice(0, 80)}» no es una dirección válida de ${a.dominio}.`);
-    if (!nombres.includes(nombre)) nombres.push(nombre);
-  }
-  if (nombres.length === 0) throw new AltaError(400, 'buzones_invalidos', 'Escribe al menos una dirección, por ejemplo «info».');
-  if (nombres.length > a.buzones_max) throw new AltaError(400, 'demasiados_buzones', `Has contratado ${a.buzones_max} ${a.buzones_max === 1 ? 'buzón' : 'buzones'}.`);
+  const nombres = nombresDeBuzones(a, textos, a.dominio!);
   const antes = webLista(a);
   a = actualizar(a.id, { buzones: JSON.stringify(nombres), siguiente_at: Date.now() });
   if (!antes) a = pedirRegistrosWeb(a);
-  evento(a.id, 'buzones', `Direcciones indicadas por el cliente: ${nombres.join(', ')}.`);
+  anotarDirecciones(a.id, nombres);
   if (faltan) {
     pasarAAtencion(getAlta(a.id)!, `El cliente utiliza más direcciones en ${a.dominio} que los buzones contratados (${a.buzones_max}). Acuerda con el cliente los que faltan antes de seguir: al cobrarlos, el alta continúa automáticamente.`);
   } else {
@@ -1941,6 +1968,8 @@ export function vistaPortal(a: AltaRow) {
     opciones: a.modo === 'nuevo' ? opcionesDe(a).map((o) => ({ dominio: o.dominio, precioCents: o.precioCents, sobrecosteCents: o.sobrecosteCents, extension: o.extension })) : [],
     registros: a.modo === 'propio' ? (dns?.registros ?? []) : [],
     puedeElegir: a.estado === 'esperando_dominio' && a.modo === 'nuevo' && !a.dominio,
+    /** Al elegir el dominio indica también sus direcciones (`buzones` en `/elegir`): estos son los nombres propuestos, sin el dominio. */
+    direccionesAlElegir: a.modo === 'nuevo' && !a.dominio ? (buzonesPedidos(a) ?? [BUZON_POR_DEFECTO]) : null,
     // Lo que hay que pedirle antes de elegir (o para seguir, si se detuvo por eso).
     faltaTitular: faltaTitular(a),
     puedeIndicarPropio: a.estado === 'esperando_dominio' && a.modo === 'pendiente',
@@ -1955,7 +1984,7 @@ export function vistaPortal(a: AltaRow) {
     extension: a.extension,
     preciosDominio: puedePedirNuevo(a) ? preciosDominio(listProducts(false)) : [],
     // Las direcciones: las creadas o, antes, las que ha indicado el cliente.
-    buzones: buzonesCreados(a).length > 0 ? buzonesCreados(a).map((b) => b.email) : (buzonesPedidos(a) ?? []).map((n) => `${n}@${a.dominio}`),
+    buzones: buzonesCreados(a).length > 0 ? buzonesCreados(a).map((b) => b.email) : a.dominio ? (buzonesPedidos(a) ?? []).map((n) => `${n}@${a.dominio}`) : [],
     buzonesMax: a.buzones_max,
     presupuestoUrl: extra ? quotePublicUrl(extra) : null,
     topeCents: topeDominioCents(),

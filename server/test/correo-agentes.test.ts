@@ -6,6 +6,7 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app';
+import { crearClaveAgentes } from '../src/agentesauth';
 import { cabeceraDeAviso } from '../src/avisospropios';
 import { savePortalSettings } from '../src/brandmail';
 import { setSmtpSettings } from '../src/company';
@@ -148,6 +149,11 @@ describe('quién puede y con qué límites', () => {
       expect((await abrir(id, { authorization: `Bearer ${clave}${randomToken(24)}` })).status, clave).toBeGreaterThanOrEqual(401);
     }
     for (const q of ['', '?motivo=porque_si']) expect((await call('GET', `${RUTA}/${id}${q}`, agente())).status).toBe(400);
+    const ska = { authorization: `Bearer ${crearClaveAgentes({ name: 'Agentes', projectId: null, dominio: null, createdBy: null }).secret}` };
+    expect((await abrir(id, ska)).status).toBe(200);
+    expect((await call('GET', RUTA, ska)).status).toBe(200);
+    expect((await call('PUT', '/api/correo-agentes', ska, { activa: false })).status).toBe(403);
+    expect((await call('GET', `/api/captacion-admin/respuestas/${id}`, ska)).status).toBe(403);
     const r = await abrir(id);
     expect(r.status).toBe(200);
     expect(r.headers['cache-control']).toBe('no-store');
