@@ -352,16 +352,18 @@ Para cualquier consulta sobre este presupuesto, puede escribirnos a hola@nubimio
   },
   {
     tipo: 'permiso_web',
-    version: '1.0',
+    version: '1.1',
     clase: 'esta autorización',
     entrada: '',
     campos: [
       { id: 'del_negocio', rotulo: 'Forma de nombrar el negocio', tipo: 'texto', valor: 'del negocio', ayuda: 'Por ejemplo: del despacho, de la clínica o del taller.' },
-      { id: 'imagenes', rotulo: 'Imágenes que se muestran', tipo: 'texto', valor: 'imágenes de su web', ayuda: 'Siempre con datos de ejemplo.' },
+      { id: 'imagenes', rotulo: 'Imágenes que se muestran', tipo: 'texto', valor: 'imágenes y vídeos de su web', ayuda: 'Siempre con datos de ejemplo.' },
     ],
-    cuerpo: `{{firmante}}, {{papel}} de {{cliente}}, autoriza a Nubimio a mostrar en nubimio.com el nombre y el logotipo {{del_negocio}}, {{imagenes}} con datos de ejemplo, un enlace a su web y una descripción del trabajo realizado, como ejemplo de cliente real.
+    cuerpo: `{{firmante}}, {{papel}} de {{cliente}}, autoriza a Nubimio a mostrar en nubimio.com y en los perfiles de Nubimio en redes sociales (Instagram, TikTok y YouTube) el nombre y el logotipo {{del_negocio}}, {{imagenes}} con datos de ejemplo, un enlace a su web y una descripción del trabajo realizado, como ejemplo de cliente real.
 
 La autorización es gratuita y voluntaria, y no afecta a los servicios contratados ni a su precio. No incluye fotografías de personas, datos de clientes {{del_negocio}}, opiniones ni recomendaciones. Cualquier otro uso requiere un permiso nuevo.
+
+Si prefiere limitarla a nubimio.com, puede indicarlo antes de firmar y le enviaremos otra versión.
 
 Puede retirarla en cualquier momento escribiendo a hola@nubimio.com. Nubimio dejará de mostrar estos contenidos en un plazo máximo de 5 días laborables.`,
   },
