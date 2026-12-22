@@ -39,6 +39,7 @@ import {
   DdError,
   DdTitular,
   caducidadDd,
+  vigenciaDd,
   codigoTrasladoDd,
   comprobarDd,
   estaEnCuentaDd,
@@ -817,6 +818,17 @@ export async function caducidadEnRegistrador(dominio: string): Promise<number | 
   if (!dd) throw new RegistradorError('Dondominio no está configurado.', 'no_configurado', false);
   try {
     return await caducidadDd(dd, f.dominio);
+  } catch (e) {
+    throw errorDeProveedor(e);
+  }
+}
+
+/** Caducidad real y si está en plazo de renovación, justo antes de renovar en Dondominio. */
+export async function vigenciaEnRegistrador(dominio: string): Promise<{ expiraMs: number | null; renovable: boolean }> {
+  const dd = credDondominio();
+  if (!dd) throw new RegistradorError('Dondominio no está configurado.', 'no_configurado', false);
+  try {
+    return await vigenciaDd(dd, limpiar(dominio));
   } catch (e) {
     throw errorDeProveedor(e);
   }

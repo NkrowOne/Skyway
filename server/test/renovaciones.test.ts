@@ -86,6 +86,9 @@ const dd = {
   ordenes: [] as { orden: string; params: Record<string, string> }[],
   caducidad: new Map<string, string>(),
   alRenovar: 'ok' as 'ok' | 'error' | 'red',
+  /** Dominios que aún no están en plazo de renovación. */
+  fueraDePlazo: new Set<string>(),
+  alPreguntar: 'ok' as 'ok' | 'red',
   ns: new Map<string, string[]>(),
   /** Dondominio no aplica los servidores de nombres que se le mandan. */
   ignorarNs: false,
@@ -107,10 +110,16 @@ async function fetchDoble(input: string | URL | Request, init: RequestInit = {})
     if (orden === 'domain/getinfo' && params.infoType === 'nameservers') {
       return ok({ name: params.domain, nameservers: (dd.ns.get(params.domain) ?? []).map((name, i) => ({ order: i + 1, name })) });
     }
-    if (orden === 'domain/getinfo') return ok({ name: params.domain, tsExpir: dd.caducidad.get(params.domain) ?? '' });
+    if (orden === 'domain/getinfo') {
+      if (dd.alPreguntar === 'red') throw new TypeError('fetch failed');
+      return ok({ name: params.domain, tsExpir: dd.caducidad.get(params.domain) ?? '', renewable: !dd.fueraDePlazo.has(params.domain) });
+    }
     if (orden === 'domain/renew') {
       if (dd.alRenovar === 'red') throw new TypeError('fetch failed');
       if (dd.alRenovar === 'error') return new Response(JSON.stringify({ success: false, errorCode: 2100, errorCodeMsg: 'No renovable' }), { status: 200 });
+      // Como la API real: la caducidad que se manda tiene que ser la vigente.
+      const actual = dd.caducidad.get(params.domain)?.replace(/-/g, '');
+      if (actual && actual !== params.curExpDate) return new Response(JSON.stringify({ success: false, errorCode: 2100, errorCodeMsg: 'curExpDate' }), { status: 200 });
       const nueva = `${Number(params.curExpDate.slice(0, 4)) + 1}-${params.curExpDate.slice(4, 6)}-${params.curExpDate.slice(6, 8)}`;
       dd.caducidad.set(params.domain, nueva);
       return ok({ domains: [{ name: params.domain, tsExpir: nueva }] });
@@ -507,6 +516,45 @@ describe('renovación del dominio solo tras cobrar', () => {
       factura_id: factura.id,
     });
     expect(listAudit({ limit: 500 }).some((a) => a.action === 'domain_renewed' && (a.detail ?? '').includes('cobrado.es'))).toBe(true);
+  });
+
+  it('si la caducidad guardada es calculada, renueva con la real del registrador', async () => {
+    const expira = Date.UTC(2027, 1, 10, 9, 30);
+    const { factura } = dominioConCuota('calculada.es', 'dondominio', expira);
+    updateInvoice(factura.id, { status: 'paid', paid_at: Date.now() });
+    dd.caducidad.set('calculada.es', '2027-02-11');
+    await renovacionesDominioTick(expira - 25 * DAY);
+    expect(renovaciones('calculada.es').map((o) => o.params.curExpDate)).toEqual(['20270211']);
+    expect(negocioGet<{ expira_at: number }>("SELECT expira_at FROM registros_dominio WHERE dominio = 'calculada.es'")?.expira_at).toBe(Date.UTC(2028, 1, 11));
+    expect(negocioGet<{ estado: string }>("SELECT estado FROM renovaciones_dominio WHERE dominio = 'calculada.es'")?.estado).toBe('hecha');
+  });
+
+  it('si ya se renovó a mano en el registrador, no paga otro año', async () => {
+    const expira = Date.UTC(2027, 1, 10);
+    const { factura } = dominioConCuota('amano.es', 'dondominio', expira);
+    updateInvoice(factura.id, { status: 'paid', paid_at: Date.now() });
+    dd.caducidad.set('amano.es', '2028-02-10');
+    await renovacionesDominioTick(expira - 25 * DAY);
+    expect(renovaciones('amano.es')).toHaveLength(0);
+    expect(negocioGet<{ expira_at: number }>("SELECT expira_at FROM registros_dominio WHERE dominio = 'amano.es'")?.expira_at).toBe(Date.UTC(2028, 1, 10));
+  });
+
+  it('fuera de plazo o sin respuesta espera; cerca de caducar lo pide igualmente', async () => {
+    const expira = Date.UTC(2027, 1, 10);
+    const { factura } = dominioConCuota('espera.es', 'dondominio', expira);
+    updateInvoice(factura.id, { status: 'paid', paid_at: Date.now() });
+    dd.caducidad.set('espera.es', '2027-02-10');
+    dd.fueraDePlazo.add('espera.es');
+    await renovacionesDominioTick(expira - 60 * DAY);
+    expect(renovaciones('espera.es')).toHaveLength(0);
+    dd.fueraDePlazo.delete('espera.es');
+    dd.alPreguntar = 'red';
+    await renovacionesDominioTick(expira - 40 * DAY);
+    expect(renovaciones('espera.es')).toHaveLength(0);
+    dd.alPreguntar = 'ok';
+    dd.fueraDePlazo.add('espera.es');
+    await renovacionesDominioTick(expira - 14 * DAY);
+    expect(renovaciones('espera.es')).toHaveLength(1);
   });
 
   it('un corte de red al renovar no repite la orden: pregunta al registrador', async () => {

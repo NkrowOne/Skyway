@@ -4027,7 +4027,11 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
 - **Dominio comprado solo tras cobrar** (`registros_dominio.expira_at`,
   `renovacion_auto`, `renovaciones_dominio`):
   - La caducidad sale del registrador (`tsExpir` de Dondominio) o, si no la da,
-    del alta más un año.
+    del alta más un año. La compra en Dondominio no la devuelve, y su
+    `domain/renew` rechaza una caducidad que no sea la vigente: antes de renovar se
+    pregunta la real (`domain/getinfo`). Si el dominio ya consta renovado, no se
+    paga otro año; si está fuera de plazo (`renewable`) o no hay respuesta, se
+    espera, y a 15 días de caducar se pide igualmente para que un rechazo avise.
   - Dondominio: la renovación automática se apaga (`domain/update`,
     `renewalMode=manual`) en el primer ciclo tras la compra; un fallo se
     reintenta. Cloudflare: su API no permite renovar a demanda, así que sus
