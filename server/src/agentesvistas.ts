@@ -40,6 +40,8 @@ export function vistaServicio(s: ServiceRow, cuenta: string | null, runtime: Ser
     reinicios: cifra(runtime.restartCount),
     /** Hay cambios guardados que su último despliegue no lleva. */
     cambiosPendientes: pendiente,
+    /** Tiene algún dominio. Cuál es, no: el de un cliente dice quién es. */
+    publicado: ((s.config as { domains?: string[] }).domains ?? []).length > 0,
     ultimoDespliegue: ultimo ? vistaDespliegue(ultimo) : null,
   };
 }

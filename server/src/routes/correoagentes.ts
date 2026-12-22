@@ -27,7 +27,7 @@ export async function correoAgentesRoutes(app: FastifyInstance): Promise<void> {
     api.addHook('preHandler', async (req, reply) => {
       if (!req.agente) await requireAdminSinGestion(req, reply);
     });
-    api.addHook('onSend', async (_req, reply) => {
+    api.addHook('onRequest', async (_req, reply) => {
       reply.header('Cache-Control', 'no-store');
     });
     // Nunca el error original: podría repetir parte del mensaje, aquí o en el registro del servidor.

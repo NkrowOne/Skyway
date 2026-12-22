@@ -247,6 +247,7 @@ server/src/
                         conocer a Mailway (§6.9)
   gestionauth.ts        claves de gestión `skg_` del panel de Nubimio (el panel de la web pública): lista cerrada de
                         rutas, sesión del panel de una persona administradora en cada petición y acceso de un solo uso (§6.9.1)
+  enviosgestion.ts      un formulario del panel de Nubimio vale una sola vez (§6.9.1; esquema en `enviosgestionesquema.ts`)
   proxyconfianza.ts     de qué proxies se acepta la IP del cliente (loopback y `skyway-traefik`)
   aiusage.ts            consumo de IA por modelo y líneas de cobro por coste más margen (§7.2.3)
   anthropicprices.ts    tarifa de Anthropic: lectura de su página de precios, catálogo interno de reserva y
@@ -1155,6 +1156,7 @@ nunca aplica cambios, y se guarda en el despliegue para no pagarla dos veces.
 | `api_tokens` | `token_hash` (sha256 hex), `prefix`, `expires_at` — tokens `sky_…` |
 | `gestion_keys` | claves de gestión `skg_…` del panel de Nubimio (§6.9.1): `id`, `name`, `key_hash` (sha256 hex, único; el secreto no se guarda), `prefix` (los 12 primeros caracteres, para reconocerla), `created_at`, `created_by`, `last_used_at` (se refresca como mucho una vez por minuto) y `revoked_at` |
 | `gestion_tickets` | accesos de un solo uso al panel de Nubimio: `id`, `ticket_hash` (sha256 hex, único), `user_id` (cae en cascada con la persona), `created_at`, `expires_at` (60 s) y `used_at`. Los caducados se purgan con los del Área de clientes |
+| `gestion_envios` | formularios del panel de Nubimio ya enviados (§6.9.1): `clave` y `cuerpo` (hashes de quién, qué formulario y qué ruta, y de los datos), `estado` (`en_curso`, `hecho` o `dudoso`) y `at`. Se borran a la semana |
 | `settings` | pares clave/valor: `jwtSecret`, `githubToken`, `rootDomain`, `letsencryptEmail`, `serverIp`, `serverIpv6` (opcional: sin ella, cualquier AAAA de un dominio cuenta como ajeno), canales de alerta, `importReport:<projectId>`, `billingProfile` (perfil fiscal del emisor, JSON: razón social, NIF, domicilio, IVA por defecto, `defaultIrpfRate`, `sifMode` veri/no-veri, IBAN…), claves de Stripe (`stripeSecretKey`, `stripeWebhookSecret`, `stripePublishableKey` — las secretas nunca se devuelven), gateway de IA (`ai.geminiApiKey` — clave del operador, nunca devuelta; `ai.allowedModels`, `ai.geminiBaseUrl`), autoactualización de la tarifa de IA (`ai.prices.auto` por defecto activada, `ai.prices.url` fuente propia, `ai.prices.currency` por defecto EUR, `ai.prices.fx`/`ai.prices.fxAt` cambio USD→moneda, `ai.prices.defaultMarginPct`, `ai.prices.autoAllow`, `ai.prices.lastAt`/`ai.prices.last` resultado del último pase, `ai.prices.geminiList` lo que publicaba la fuente de Gemini en ese pase, para ofrecer los modelos nuevos con su precio), dunning (`billing.dunningGraceDays` por defecto 14, `billing.dunningCancelDays` por defecto 44, `billing.emailOnOverdue` aviso de impago al cliente por correo, apagado por defecto; `billing.emailOnRenewal` recordatorio de las renovaciones anuales, apagado por defecto), Mailway (`mailway.baseUrl`, `mailway.serviceId`, `mailway.token` — token de gestión, nunca devuelto —, `mailway.traefikToken` y `mailway.traefikCache`, última configuración de Traefik saneada; `mailway.defaultPlanId`, plan con el que se crea el cliente si no lo elige un administrador; `mailway.hosts`, hosts públicos que anuncia la instancia; `mailway.containerHosts`, hosts de las reglas `Host(…)` de las etiquetas de Traefik de los contenedores `mailway-mail`, `mailway-webmail` y `mailway-panel`; `mailway.previousHosts`, nombres que fueron de la instancia (`[{host, lastSeen}]`) y siguen reservados hasta que el administrador los libera; `mailway.whitelabelHosts`, última lista buena de nombres de marca blanca de todos los clientes en cualquier estado, reservados para los servicios; `mailway.previousClient:<projectId>`, cliente que tenía el proyecto antes de desactivar el correo)… |
 | `projects` | `id`, `name`, `slug` (único), `workspace_id` (cuenta de cliente), `client` (reflejo denormalizado del nombre del workspace para la UI), página de estado (`status_token`, `status_enabled`, `status_notice`) |
 | `services` | `id`, `project_id`, `name`, `slug`, `type` (`git`/`database`/`image`), `config` (JSON), `config_rev` (revisión de la configuración: sube con cada cambio guardado que exige redesplegar) |
@@ -3718,6 +3720,19 @@ no tenga que guardar un token `sky_` de administrador, que lo puede todo
   acceso, claves del portal ni otras claves de gestión, ni pide los saltos de
   §6.9. Tampoco abre `/api/portal/*` (exige `skp_`) ni `/gw/*` (exige una clave
   de IA).
+- **Un formulario vale una sola vez** (`enviosgestion.ts`). La web envía en cada
+  `POST` la cabecera `Idempotency-Key`: el identificador del formulario, de 16 a
+  100 letras, cifras, puntos o guiones, distinto para cada llamada de un mismo
+  envío. Repetir la petición con el mismo identificador (la respuesta se perdió,
+  un doble clic) devuelve la respuesta de la primera, con `Idempotent-Replayed:
+  true`, sin otro cargo, factura ni correo; si la primera sigue en marcha, la
+  espera. Las respuestas se guardan 15 minutos en memoria. Sin ella, o con otros
+  datos, responde `409 envio_ya_hecho`; si Skyway se apagó a mitad o hubo un error
+  no previsto, `409 envio_dudoso`; si tras 25 s sigue en marcha, `409
+  envio_en_curso`. Un rechazo (4xx) o un servicio que no responde (502, 503) no
+  cuentan: se corrige y se envía otra vez. En la base solo hay hashes, durante una
+  semana. Los cálculos (`/quotes/preview` y `/consumption/preview`) no guardan nada
+  y no lo miran. Sin la cabecera, o con otra credencial, todo funciona como antes.
 - **Lo que no cambia aunque la ruta esté en la lista** (`403
   gestion_session_required`, «se cambia en Skyway, con la sesión iniciada»):
   la cuenta bancaria, Stripe y el correo saliente del perfil fiscal
@@ -3897,6 +3912,15 @@ tenga la contraseña de un buzón (decisión de Dirección, 22-12-2026).
   así queda de baja el negocio al que se escribió. En el buzón de soporte se
   registra cuando quien escribe es de un negocio con propuesta, y el mensaje
   sigue pendiente.
+- Un «no» lo corta todo (Eduardo, 22-12-2026). El que las reglas no reconocen lo
+  lee la IA: con la categoría `baja`, la baja se registra y el mensaje se cierra
+  (`bajaLeidaPorIa`). No se registra si el texto pregunta algo o muestra interés
+  por otra cosa, si quien escribe es cliente, ni a mitad de una conversación (ya
+  se le ha contestado o tiene un presupuesto abierto): ahí un «no» puede ser la
+  respuesta a una pregunta, y lo lee una persona. Pedir que no se le escriba vale
+  siempre. A quien dice que no, no se le escribe ni para confirmarlo. El mensaje
+  queda pendiente para una persona, con la baja ya registrada, si además pide que
+  se le confirme, pregunta algo, reclama o pide algo sobre sus datos (Legal).
 - Ver la lista exige el permiso `lee_respuestas` de la clave, que se marca al
   crearla; las demás reciben `403 captacion_sin_permiso`.
 
@@ -3909,8 +3933,10 @@ sesiones de agente no pueden ver datos personales de los clientes:
   entero por una frase fija.
 - El mensaje y el borrador solo los ve una persona, en el panel de Nubimio
   (`requirePersona`: sesión del navegador o clave de gestión con su sesión).
-- La IA de uso interno (§6.9.3) clasifica y prepara el borrador. Recibe el asunto
-  y el texto, nunca la dirección. Lo que habla de salud, lo que llega de un
+- La IA de uso interno (§6.9.3) clasifica y prepara el borrador. En una propuesta,
+  solo si hay interés (`CON_INTERES`: acepta, pregunta, pide un cambio o no puede
+  verla); en la duda no se le escribe. Recibe el asunto y el texto, nunca la
+  dirección. Lo que habla de salud, lo que llega de un
   despacho y las reclamaciones no pasan por ella (`motivoAMano`): quedan
   `a_mano`. Tampoco las solicitudes sobre datos personales
   (`pideDerechosDeDatos`: acceso, rectificación, supresión, oposición,
@@ -3969,7 +3995,9 @@ panel de Nubimio.
   copiada en la cuenta del cliente. A los 30 días de presentarla sin respuesta ni
   presupuesto abierto, `rechazada` y maqueta retirada. Falla cerrado: si el buzón
   de captación no se ha leído bien en las últimas 24 horas o hay un correo
-  posterior sin identificar, no se cierra ninguna. Retirar solo borra el servicio
+  posterior sin identificar, no se cierra ninguna. De baja, en la pasada siguiente:
+  se cancela el presupuesto que siguiera abierto y se retira la maqueta, salvo que
+  ya sea cliente. Retirar solo borra el servicio
   `maqueta-<slug>` del proyecto «Maquetas».
 - Pruebas: `server/test/captacion-circuito.test.ts`.
 
@@ -4081,7 +4109,7 @@ de claves está en `clavecerrada.ts`: una clave nueva se hace con él.
 | `DELETE /api/encargos-web/:id/reserva` | La suelta |
 | `PATCH /api/encargos-web/:id` | `{ repositorio?, commit?, urlPrueba?, rasgos? }`. Los tres primeros, solo en `construccion` (`409 version_cerrada`) |
 | `POST /api/encargos-web/:id/etapa` | `{ a, motivo? }` |
-| `POST /api/encargos-web/:id/controles` | `{ control, commit, superado, nota? }`. Sin reserva; `409 otra_version` si el commit ya no es el vigente |
+| `POST /api/encargos-web/:id/controles` | `{ control, commit, superado, nota?, equipo? }`. Sin reserva; `409 otra_version` si el commit ya no es el vigente y `409 revision_propia` si anota `diseno` o `calidad` quien ha tenido la reserva. Con la clave `ska_`, `equipo` es obligatorio |
 | `POST /api/encargos-web/:id/minutos` | `{ referencia, quien, minutos }` → `{ anotado }`. Repetir la referencia no suma dos veces |
 | `POST /api/encargos-web/:id/bloqueo` | `{ motivo }` |
 | `POST /api/encargos-web` | Administración: `{ quoteId, titulo, tipo, rasgos }`. `tipo`: `web`, `reservas`, `asistente`, `listado` o `aplicacion` |
@@ -4123,8 +4151,8 @@ solicitud. Hoy solo escriben en ella los encargos.
 #### 6.9.5 Clave de los agentes (`agentesauth.ts`, `agentesvistas.ts`, `routes/agentes.ts`)
 
 La clave `ska_` de las sesiones de IA que operan la plataforma, en Ajustes → Clave de
-los agentes. Lista cerrada bajo `/api/agentes/*`, 90 días y sin rol. Las rutas, sus
-tres clases, los datos que pueden dar y el cambio del token anterior están en
+los agentes. Lista cerrada: `/api/agentes/*` y las rutas de la clave de captación y de la
+de encargos. 90 días y sin rol. Las rutas, sus clases, los datos que pueden dar y el cambio del token anterior están en
 **[AGENTES.md](AGENTES.md)**.
 
 | Ruta | Acceso |

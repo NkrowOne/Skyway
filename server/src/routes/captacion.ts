@@ -2,8 +2,8 @@
  * Captación: las oportunidades y las bajas de la herramienta de prospección
  * de Nubimio. El modelo de seguridad de su clave está en `captacionauth.ts`.
  *
- * - `/api/captacion/*`: la herramienta, con su clave `skc_`, o un
- *   administrador (sesión o token). Solo crear, cambiar y leer oportunidades,
+ * - `/api/captacion/*`: la herramienta, con su clave `skc_` o la `ska_` de su
+ *   sesión (`agentesauth.ts`), o un administrador (sesión o token). Solo crear, cambiar y leer oportunidades,
  *   registrar una baja y preguntar si algo está de baja.
  * - `/api/captacion/respuestas`: qué han contestado los negocios y los clientes,
  *   sin datos personales. Solo con una clave que tenga ese permiso.
@@ -141,9 +141,9 @@ function vistaClave(k: CaptacionKeyRow) {
   };
 }
 
-/** La clave de la herramienta o un administrador; la clave ya pasó por la lista cerrada en `app.ts`. */
+/** La clave de la herramienta, la de los agentes o un administrador; las claves ya pasaron por su lista cerrada en `app.ts`. */
 async function captacionOAdmin(req: FastifyRequest, reply: FastifyReply) {
-  if (req.captacion) return;
+  if (req.captacion || req.agente) return;
   return requireAdmin(req, reply);
 }
 

@@ -8,6 +8,7 @@ import { correosPreparadosRoutes } from './routes/correospreparados';
 import { ZodError } from 'zod';
 import { COOKIE_NAME } from './auth';
 import { claveGestionDe, resolverGestion, responderRechazoGestion } from './gestionauth';
+import { admitirEnvio, anotarEnvio } from './enviosgestion';
 import { claveCaptacionDe, resolverCaptacion, responderRechazoCaptacion } from './captacionauth';
 import { claveAgentes } from './agentesauth';
 import { anotarTokenAdministrador } from './agentesrelevo';
@@ -353,6 +354,21 @@ export function buildApp(): FastifyInstance {
     if (RUTAS_SIN_TOPE_ELEMENTOS.some((prefijo) => ruta.startsWith(prefijo))) return;
     if (superaTopeElementos(req.body)) {
       return reply.code(400).send({ error: 'La petición incluye demasiados elementos.', code: 'demasiados_elementos' });
+    }
+  });
+
+  // Un formulario del panel de Nubimio vale una sola vez (`enviosgestion.ts`):
+  // repetirlo da la misma respuesta, no otro cargo ni otro correo al cliente.
+  app.addHook('preValidation', admitirEnvio);
+  // Los ganchos `onSend` nunca son asíncronos: con dos, la respuesta de un guarda
+  // (`requireAdmin`…) sale después de que Fastify pase al siguiente paso, y el
+  // manejador se ejecuta aunque la petición se haya rechazado (`test/ganchos.test.ts`).
+  app.addHook('onSend', (req, reply, cuerpo, done) => {
+    try {
+      anotarEnvio(req, reply, cuerpo);
+      done(null, cuerpo);
+    } catch (err) {
+      done(err as Error);
     }
   });
 
