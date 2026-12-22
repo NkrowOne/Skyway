@@ -2,29 +2,10 @@
  * Cierre de la factura en PDF: el recuadro del total no tapa la cuota del IVA y
  * los datos bancarios traen titular y concepto, como el correo.
  */
-import { inflateSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { InvoicePdfData, renderInvoicePdf } from '../src/invoicepdf';
-
-/** Texto de los flujos de contenido del PDF, descomprimidos. */
-function textoPdf(pdf: Buffer): string {
-  const bruto = pdf.toString('latin1');
-  const partes: string[] = [];
-  const re = /stream\n/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(bruto))) {
-    const inicio = m.index + m[0].length;
-    const fin = bruto.indexOf('\nendstream', inicio);
-    if (fin < 0) break;
-    try {
-      partes.push(inflateSync(pdf.subarray(inicio, fin)).toString('latin1'));
-    } catch {
-      /* un flujo que no es de contenido */
-    }
-    re.lastIndex = fin;
-  }
-  return partes.join('\n');
-}
+import { LOGO_CURSOR } from '../src/marcapdf';
+import { textoPdf } from './textopdf';
 
 const base: InvoicePdfData = {
   number: 'FRA-2026-0001',
@@ -55,13 +36,13 @@ const base: InvoicePdfData = {
 describe('cierre de la factura en PDF', () => {
   it('el recuadro del total queda por debajo de la cuota del IVA', async () => {
     const t = textoPdf(await renderInvoicePdf(base));
-    // Línea base de la fila del IVA (texto de 9 puntos; sus trazos bajan unos 2).
+    // Línea base de la fila del IVA (texto de 9,5 puntos; sus trazos bajan unos 2).
     const iva = /([\d.]+) Td \(IVA 21/.exec(t);
     expect(iva).not.toBeNull();
-    // Recuadros grises de 24 puntos de alto: solo el del total.
-    const caja = /([\d.]+) ([\d.]+) ([\d.]+) 24 re f/.exec(t);
+    // Recuadros de 34 puntos de alto: solo el del total.
+    const caja = /([\d.]+) ([\d.]+) ([\d.]+) 34 re f/.exec(t);
     expect(caja).not.toBeNull();
-    expect(Number(caja![2]) + 24).toBeLessThanOrEqual(Number(iva![1]) - 3);
+    expect(Number(caja![2]) + 34).toBeLessThanOrEqual(Number(iva![1]) - 3);
   });
 
   it('los datos bancarios llevan titular, IBAN y concepto', async () => {
@@ -69,5 +50,22 @@ describe('cierre de la factura en PDF', () => {
     expect(t).toContain('(Titular de la cuenta: Ana Ejemplo)');
     expect(t).toContain('(IBAN: ES9121000418450200051332)');
     expect(t).toContain('(Concepto de la transferencia: FRA20260001)');
+  });
+
+  it('un concepto largo se parte en líneas: en la factura no se recorta', async () => {
+    const label = 'Desarrollo de una aplicación de reservas para el negocio, con calendario y avisos por correo';
+    const t = textoPdf(await renderInvoicePdf({ ...base, lines: [{ ...base.lines[0], label }] }));
+    expect(t).toContain('(Desarrollo de una aplicaci\\363n de reservas para');
+    expect(t).toContain('avisos por correo)');
+    expect(t).not.toContain('\\205'); // «…» en WinAnsi
+  });
+
+  it('el logotipo sale solo con la marca Nubimio; con otro nombre, el nombre escrito', async () => {
+    const con = textoPdf(await renderInvoicePdf({ ...base, issuer: { ...base.issuer, tradeName: 'Nubimio' } }));
+    expect(con).toContain(`${LOGO_CURSOR} re f`);
+    expect(con).toContain('(Titular: Ana Ejemplo ');
+    const sin = textoPdf(await renderInvoicePdf(base));
+    expect(sin).not.toContain(`${LOGO_CURSOR} re f`);
+    expect(sin).toContain('(Ana Ejemplo)');
   });
 });

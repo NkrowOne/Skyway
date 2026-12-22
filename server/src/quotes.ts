@@ -1586,10 +1586,10 @@ export async function quotePdf(q: QuoteRow): Promise<Buffer> {
   // de la cuota mensual (o anual). El resto va en un bloque aparte.
   const principal: { bucket: QuoteBucket; label: string } =
     t.once.subtotalCents !== 0 || (t.monthly.subtotalCents === 0 && t.yearly.subtotalCents === 0)
-      ? { bucket: t.once, label: 'TOTAL' }
+      ? { bucket: t.once, label: 'Total' }
       : t.monthly.subtotalCents !== 0
-        ? { bucket: t.monthly, label: 'TOTAL MENSUAL' }
-        : { bucket: t.yearly, label: 'TOTAL ANUAL' };
+        ? { bucket: t.monthly, label: 'Total mensual' }
+        : { bucket: t.yearly, label: 'Total anual' };
   const resumen: string[] = [];
   const resumenBucket = (nombre: string, b: QuoteBucket, sufijo: string): void => {
     if (b.subtotalCents === 0 || b === principal.bucket) return;
@@ -1614,10 +1614,10 @@ export async function quotePdf(q: QuoteRow): Promise<Buffer> {
     resumen.push(c.recurringStart === 'manual' ? 'Las cuotas empiezan cuando se inicie el servicio.' : 'Las cuotas empiezan al aceptar el presupuesto.');
   }
   const blocks: { rotulo: string; texto: string }[] = [];
-  if (c.intro.trim()) blocks.push({ rotulo: 'DESCRIPCIÓN', texto: c.intro });
-  if (resumen.length) blocks.push({ rotulo: 'RESUMEN', texto: resumen.join('\n') });
-  if (c.terms.trim()) blocks.push({ rotulo: 'CONDICIONES', texto: c.terms });
-  blocks.push({ rotulo: 'IMPORTANTE', texto: 'Este documento es un presupuesto y no tiene validez como factura. La factura se emite cuando se acepta.' });
+  if (c.intro.trim()) blocks.push({ rotulo: 'Descripción', texto: c.intro });
+  if (resumen.length) blocks.push({ rotulo: 'Resumen', texto: resumen.join('\n') });
+  if (c.terms.trim()) blocks.push({ rotulo: 'Condiciones', texto: c.terms });
+  blocks.push({ rotulo: 'Importante', texto: 'Este documento es un presupuesto y no tiene validez como factura. La factura se emite cuando se acepta.' });
   const headerLines = [
     ...(q.version > 0 ? [`Versión ${q.status === 'accepted' ? acceptanceOf(q)?.version ?? q.version : q.version}`] : []),
     ...(q.sent_at ? [`Fecha: ${fmtFecha(q.sent_at)}`] : []),
@@ -1648,10 +1648,10 @@ export async function quotePdf(q: QuoteRow): Promise<Buffer> {
     paymentMethod: null,
     bank: { iban: '', bic: '', bankName: '' },
     footer: profile.footer,
-    title: borrador ? 'BORRADOR DE PRESUPUESTO' : 'PRESUPUESTO',
+    title: borrador ? 'Borrador de presupuesto' : 'Presupuesto',
     headerLines,
-    clientHeading: 'PRESUPUESTO PARA',
-    periodHeading: c.contactName ? 'CONTACTO' : ' ',
+    clientHeading: 'Presupuesto para',
+    periodHeading: c.contactName ? 'Contacto' : ' ',
     periodText: c.contactName || '',
     totalLabel: principal.label,
     extraBlocks: blocks,

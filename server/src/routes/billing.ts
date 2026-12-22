@@ -451,7 +451,7 @@ function invoicePdfData(inv: InvoiceRow): InvoicePdfData {
     },
     footer: profile.footer,
     // «Hable con nosotros por WhatsApp…» con el código del cliente, solo con WhatsApp activo y número público.
-    ...(lineaWa ? { extraBlocks: [{ rotulo: 'ATENCIÓN AL CLIENTE', texto: lineaWa }] } : {}),
+    ...(lineaWa ? { extraBlocks: [{ rotulo: 'Atención al cliente', texto: lineaWa }] } : {}),
   };
 }
 

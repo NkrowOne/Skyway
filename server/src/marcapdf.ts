@@ -1,5 +1,5 @@
 /**
- * Marca de Nubimio para los documentos en PDF (contratos y justificantes): el
+ * Marca de Nubimio para los documentos en PDF (contratos, facturas y presupuestos): el
  * logotipo en vectores y la tipografía Figtree, la de la web.
  *
  * - El logotipo sale de `public/marca/nubimio.svg` de la web de Nubimio: sus

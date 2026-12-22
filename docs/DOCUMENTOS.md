@@ -2,7 +2,7 @@
 
 Dónde se guardan los contratos de los clientes, cómo se firman y cuánto duran. Código:
 `server/src/documentos.ts` (lógica), `documentosesquema.ts` (tablas), `plantillasdocumentos.ts`
-(textos), `contratopdf.ts` (diseño del PDF) y `routes/documentos.ts` (API). Se usa desde el panel de
+(textos), `contratopdf.ts` (diseño del PDF; lo común con facturas y presupuestos, en `pdfbase.ts`) y `routes/documentos.ts` (API). Se usa desde el panel de
 Nubimio («Documentos») y desde el Área de clientes. Las aceptaciones por casilla siguen en `legal.ts`:
 el archivo las enseña en la misma lista, sin copiarlas.
 
