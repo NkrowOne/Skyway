@@ -3978,8 +3978,9 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
     la morosidad: su impago no suspende la web ni el correo. Si lleva algo más,
     sigue las reglas de lo demás.
   - Solo esa cuota renueva el dominio: la de la web no lo cubre. A 0 € (incluido
-    en un plan), se renueva si la cuenta está al corriente y ha pagado alguna
-    factura. El vínculo entre cuota y dominio se deduce por la terminación y el
+    en un plan), se renueva si la cuenta está al corriente y ha pagado una
+    factura emitida en los 120 días anteriores a la caducidad o después: la del
+    primer año de un plan anual no cubre el segundo. El vínculo entre cuota y dominio se deduce por la terminación y el
     orden de contratación (`dominiosPorCuota`); si no cuadra, no se supone.
   - Sin pagar a 15 días de caducar: correo al cliente (con `emailOnOverdue`) y aviso
     a la administración, que dice si el cliente lo ha recibido. Pasados 30 días de la

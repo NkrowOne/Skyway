@@ -389,7 +389,9 @@ function buscarFacturaDeRenovacion(workspaceId: string, dominio: string, expiraM
   const suya = cuotaDelDominio(workspaceId, dominio);
   if (suya && estaIncluida(suya)) {
     const alCorriente = suya.status === 'active' && (getWorkspace(workspaceId)?.dunning_stage ?? 0) === 0;
-    return estado === 'paid' && alCorriente ? facturas[0]?.id ?? null : null;
+    if (estado !== 'paid' || !alCorriente) return null;
+    // En un plan de pago anual, la factura del primer año no cubre el segundo: tiene que ser de la ventana.
+    return facturas.find((f) => (f.issued_at ?? f.created_at) >= desde && (f.issued_at ?? f.created_at) <= hasta)?.id ?? null;
   }
   // Cuotas de dominio que pueden pagar este: la suya o, si no se sabe cuál es, las de su terminación.
   const deDominio = cuotasDeDominio(workspaceId).filter((c) => !estaIncluida(c));
