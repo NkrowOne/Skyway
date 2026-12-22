@@ -6218,6 +6218,8 @@ function ensureAltaWebSchema(): void {
  * - `captacion_respuestas`: qué correos de los buzones de captación y soporte
  *   se han visto y si están atendidos. Nunca su texto ni su remitente: eso se
  *   lee del buzón cada vez (`captacionrespuestas.ts`).
+ * - `captacion_envio`: lo que llega al buzón que envía las propuestas, sobre todo
+ *   correos devueltos. Tampoco guarda texto ni direcciones (`captacionrebotes.ts`).
  */
 function ensureCaptacionSchema(): void {
   db.exec(`
@@ -6262,6 +6264,15 @@ function ensureCaptacionSchema(): void {
       created_at INTEGER NOT NULL,
       UNIQUE (uso, jmap_id)
     );
+    CREATE TABLE IF NOT EXISTS captacion_envio (
+      id TEXT PRIMARY KEY,
+      jmap_id TEXT NOT NULL UNIQUE,
+      tipo TEXT NOT NULL,
+      slug TEXT,
+      recibida_at INTEGER NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_captacion_envio_recibida ON captacion_envio(recibida_at);
     CREATE INDEX IF NOT EXISTS idx_captacion_resp_recibida ON captacion_respuestas(recibida_at);
     CREATE INDEX IF NOT EXISTS idx_quotes_propuesta ON quotes(propuesta_slug) WHERE propuesta_slug IS NOT NULL;
   `);
