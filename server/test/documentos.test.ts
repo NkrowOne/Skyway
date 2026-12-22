@@ -430,4 +430,13 @@ describe('plazo de conservación', () => {
     expect(negocioAll('SELECT id FROM documento_eventos WHERE documento_id = ?', a)).toHaveLength(0);
     expect(getDocumento(b).conservar).toBe(1);
   });
+
+  it('un contrato nuevo de quien se fue y ha vuelto no se borra por el fin antiguo', async () => {
+    const vuelve = createWorkspaceRow('Cliente que vuelve');
+    updateWorkspace(vuelve.id, { billing_tax_id: 'B12345674', billing_address: 'Calle Mayor, 3' });
+    registrarFinContrato(vuelve.id, Date.now() - 6 * 366 * DIA);
+    const nuevo = (await generar({ workspaceId: vuelve.id })).json.documento.id;
+    purgarPlazos(Date.now());
+    expect(getDocumento(nuevo).id).toBe(nuevo);
+  });
 });

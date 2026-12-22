@@ -121,6 +121,13 @@ export function purgarPlazos(ahora = Date.now()): ResultadoPurga {
        AND workspace_id NOT IN (SELECT workspace_id FROM documentos WHERE workspace_id IS NOT NULL)`,
     corteAceptaciones,
   );
+  // El texto de una versión se guarda mientras lo use alguna aceptación, y el vigente siempre.
+  negocioRun(
+    `DELETE FROM textos_legales WHERE at < ?
+        AND NOT EXISTS (SELECT 1 FROM aceptaciones_legales a WHERE a.huella = textos_legales.huella)
+        AND at < (SELECT MAX(t.at) FROM textos_legales t WHERE t.documento = textos_legales.documento)`,
+    corteAceptaciones,
+  );
   const facturas_antiguas =
     negocioGet<{ n: number }>(
       "SELECT COUNT(*) AS n FROM workspace_invoices WHERE issued_at IS NOT NULL AND issued_at < ?",

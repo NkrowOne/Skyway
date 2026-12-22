@@ -24,7 +24,7 @@ import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { savePortalSettings } from '../src/brandmail';
 import { DEFAULT_PROFILE, getBillingProfile, setBillingProfile, setSmtpSettings } from '../src/company';
-import { closeDb, updateInvoice, createPlan, createUser, getInvoice, getWorkspace, initDb, insertApiToken, insertPortalKey, listSubscriptions, listWorkspaceAlerts, negocioAll, negocioRun } from '../src/db';
+import { closeDb, updateInvoice, createPlan, createUser, getInvoice, getWorkspace, initDb, insertApiToken, insertPortalKey, listAlerts, listSubscriptions, listWorkspaceAlerts, negocioAll, negocioRun, setSetting } from '../src/db';
 import { generatePortalKey } from '../src/portalauth';
 import { listProvisionJobs } from '../src/provision';
 import { pedidosImpagadosTick } from '../src/pedidosimpagados';
@@ -567,6 +567,51 @@ describe('pedidos aceptados sin pagar', () => {
     negocioRun('UPDATE quotes SET recurring_activated_at = ? WHERE id = ?', Date.now(), q.id);
     dunningTick(Date.now());
     expect(getWorkspace(wsId)!.dunning_stage).toBe(1);
+  });
+
+  it('el abono de un pedido sin empezar no tapa otra deuda vencida de la cuenta', async () => {
+    const q = await presupuesto();
+    await aceptarPorEnlace(q);
+    const inv = issueInvoice(getQuote(q.id)!.deposit_invoice_id!)!;
+    const wsId = getQuote(q.id)!.workspace_id!;
+    const abono = await call('POST', `/api/invoices/${inv.id}/rectify`, admin, { reason: 'Pedido cancelado' });
+    expect(abono.status, JSON.stringify(abono.json)).toBeLessThan(300);
+    const idAbono = abono.json.invoice.id as string;
+    issueInvoice(idAbono);
+    expect(getInvoice(idAbono)!.total_cents).toBe(-inv.total_cents);
+    const otra = await call('POST', `/api/workspaces/${wsId}/invoices`, admin, {
+      lines: [{ label: 'Servicio', qty: 1, unitCents: 1000 }],
+      taxRate: 0,
+      periodStart: Date.now() - 60 * DIA,
+      periodEnd: Date.now() - 30 * DIA,
+    });
+    expect(otra.status, JSON.stringify(otra.json)).toBe(201);
+    issueInvoice(otra.json.invoice.id);
+    updateInvoice(otra.json.invoice.id, { due_at: Date.now() - 20 * DIA });
+    dunningTick(Date.now());
+    expect(getWorkspace(wsId)!.dunning_stage).toBe(1);
+  });
+
+  it('no se cancela nada mientras no se lee el banco, y sigue solo cuando vuelve a leerse', async () => {
+    const q = await presupuesto();
+    await aceptarPorEnlace(q);
+    const ahora = getQuote(q.id)!.accepted_at! + 31 * DIA;
+    const retenidos = () => listAlerts({ limit: 200 }).filter((a) => a.type === 'quote_unpaid_held' && !a.resolved_at);
+    try {
+      setSetting('qontoLogin', 'org-1');
+      setSetting('qontoBankAccountId', 'cta-1');
+      pedidosImpagadosTick(ahora); // conectado y nunca leído
+      setSetting('qontoUltimaLectura', String(ahora - 25 * 3_600_000));
+      pedidosImpagadosTick(ahora);
+      expect(getQuote(q.id)!.status).toBe('accepted');
+      expect(retenidos()).toHaveLength(1);
+      setSetting('qontoUltimaLectura', String(ahora - 600_000));
+      pedidosImpagadosTick(ahora);
+      expect(getQuote(q.id)!.status).toBe('cancelled');
+      expect(retenidos()).toHaveLength(0);
+    } finally {
+      for (const k of ['qontoLogin', 'qontoBankAccountId', 'qontoUltimaLectura']) setSetting(k, null);
+    }
   });
 
   it('no se cancela lo cobrado, lo avisado, lo que empieza sin esperar al cobro ni lo que tiene dinero en camino', async () => {

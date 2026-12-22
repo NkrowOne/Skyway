@@ -1160,15 +1160,17 @@ export async function documentosTick(ahora = Date.now()): Promise<void> {
 /**
  * Borra, con sus ficheros, los documentos cuyo contrato terminó antes de `corte`
  * (cinco años; `plazos.ts`). Sin fin anotado y sin cuenta, cuentan desde su
- * último cambio. Los de una cuenta viva, los propios de Nubimio y los que tienen
+ * último cambio. Lo firmado después de `corte` se queda: es de un cliente que se
+ * fue y ha vuelto, y `contratos_fin` guarda su primer fin. Los de una cuenta viva, los propios de Nubimio y los que tienen
  * una reclamación abierta no se tocan.
  */
 export function purgarDocumentos(corte: number): number {
   const ids = negocioAll<{ id: string }>(
     `SELECT id FROM documentos
       WHERE workspace_id IS NOT NULL AND conservar = 0
-        AND (workspace_id IN (SELECT workspace_id FROM contratos_fin WHERE fin_at < ?)
+        AND ((COALESCE(firmado_at, created_at) < ? AND workspace_id IN (SELECT workspace_id FROM contratos_fin WHERE fin_at < ?))
           OR (updated_at < ? AND workspace_id NOT IN (SELECT id FROM workspaces) AND workspace_id NOT IN (SELECT workspace_id FROM contratos_fin)))`,
+    corte,
     corte,
     corte,
   );

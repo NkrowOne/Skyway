@@ -28,6 +28,7 @@ import {
   legalConfigurado,
   marcarAvisoEnviado,
 } from '../legal';
+import { activarLegalWeb, estadoLegalWeb, sincronizarLegalWeb, textoLegal } from '../legalweb';
 
 const DIA_MS = 86_400_000;
 /** Cláusula 8 del contrato de encargo: un cambio de subencargados se avisa con 30 días. */
@@ -54,7 +55,28 @@ export async function legalRoutes(app: FastifyInstance): Promise<void> {
   app.register(async (admin) => {
     admin.addHook('preHandler', requireAdmin);
 
-    admin.get('/api/legal/documentos', async () => ({ documentos: getDocumentosLegales(), configurado: legalConfigurado() }));
+    admin.get('/api/legal/documentos', async () => ({
+      documentos: getDocumentosLegales(),
+      configurado: legalConfigurado(),
+      web: estadoLegalWeb(),
+    }));
+
+    admin.put('/api/legal/web', { preHandler: requireSession }, async (req, reply) => {
+      const body = z.object({ activo: z.boolean() }).strict().safeParse(req.body ?? {});
+      if (!body.success) return reply.code(400).send({ error: body.error.issues[0].message, code: 'validation' });
+      activarLegalWeb(body.data.activo);
+      audit(req, 'legal_web_ajuste', { type: 'legal', id: 'web', detail: body.data.activo ? 'la versión se lee de la web' : 'la versión se pone a mano' });
+      if (body.data.activo) await sincronizarLegalWeb();
+      return { documentos: getDocumentosLegales(), configurado: legalConfigurado(), web: estadoLegalWeb() };
+    });
+
+    // El texto que aceptó un cliente. Siempre como texto: viene de una página web.
+    admin.get('/api/legal/textos/:huella', async (req, reply) => {
+      const huella = z.string().regex(/^[0-9a-f]{64}$/).safeParse((req.params as { huella: string }).huella);
+      const t = huella.success ? textoLegal(huella.data) : undefined;
+      if (!t) return reply.code(404).send({ error: 'El texto no existe.', code: 'not_found' });
+      return reply.header('Content-Type', 'text/plain; charset=utf-8').header('X-Content-Type-Options', 'nosniff').send(t.texto);
+    });
 
     admin.put('/api/legal/documentos/:id', { preHandler: requireSession }, async (req, reply) => {
       const id = z.enum(ID_DOCUMENTOS).safeParse((req.params as { id: string }).id);
@@ -145,6 +167,7 @@ export async function legalRoutes(app: FastifyInstance): Promise<void> {
           documento: a.documento,
           version: a.version,
           url: a.url,
+          huella: a.huella,
           at: a.at,
           ip: a.ip,
           ua: a.ua,

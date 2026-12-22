@@ -362,7 +362,8 @@ async function leerUnaVez(): Promise<ResumenLectura> {
       if (!atascado && m.actualizadoEn && m.actualizadoEn > ultimo) ultimo = m.actualizadoEn;
     }
     setSetting('qontoCursor', String(ultimo));
-    setSetting('qontoUltimaLectura', String(Date.now()));
+    // Con un ingreso sin procesar, la lectura no está completa y no cuenta como tal.
+    if (!atascado) setSetting('qontoUltimaLectura', String(Date.now()));
     setSetting('qontoUltimoError', null);
     return { leidos: movimientos.length, cobradas, error: null };
   } catch (err) {
@@ -381,6 +382,20 @@ async function leerUnaVez(): Promise<ResumenLectura> {
     }
     return { leidos: 0, cobradas: 0, error: msg };
   }
+}
+
+/** Sin una lectura completa en este tiempo, no se sabe si un cliente ha pagado. */
+const LECTURA_AL_DIA_MS = 86_400_000;
+
+/**
+ * ¿Se sabe qué transferencias han entrado? Sin Qonto configurado, sí: los cobros
+ * se marcan a mano. Se mira lo configurado y no `qontoConectado()`, porque una
+ * clave que no se puede descifrar también deja de leer.
+ */
+export function transferenciasAlDia(now = Date.now()): boolean {
+  if (!getSetting('qontoLogin') || !getSetting('qontoBankAccountId')) return true;
+  const ultima = Number(getSetting('qontoUltimaLectura') ?? '');
+  return ultima > 0 && now - ultima <= LECTURA_AL_DIA_MS;
 }
 
 /** El webhook de Qonto avisa de un movimiento: se lee en segundo plano (Qonto espera la respuesta solo 1 s). */

@@ -18,6 +18,7 @@ import { programarCorte } from './corteimpago';
 import { BillingError, generateCycleDraft, issueInvoice, pendingPeriods, sendInvoiceEmail } from './routes/billing';
 import {
   deleteInvoice,
+  getInvoice,
   getWorkspace,
   invoiceExistsForCycle,
   issuedInvoiceExistsForCycle,
@@ -181,7 +182,15 @@ function facturasSinServicio(): Set<string> {
 /** Facturas emitidas y sin cobrar que cuentan para la morosidad. */
 function facturasDeMora(): InvoiceRow[] {
   const sinServicio = facturasSinServicio();
-  return listUnpaidIssuedInvoices().filter((i) => !sinServicio.has(i.id));
+  // El abono de una de esas facturas sale con ella: si contase solo, su saldo a
+  // favor taparía una deuda de la cuenta que sí está vencida. Si la factura se
+  // cobró, el abono es dinero que se debe al cliente y sí cuenta.
+  const fuera = (i: InvoiceRow): boolean => {
+    if (sinServicio.has(i.id)) return true;
+    if (!i.rectifies_invoice_id || !sinServicio.has(i.rectifies_invoice_id)) return false;
+    return !getInvoice(i.rectifies_invoice_id)?.paid_at;
+  };
+  return listUnpaidIssuedInvoices().filter((i) => !fuera(i));
 }
 
 /**

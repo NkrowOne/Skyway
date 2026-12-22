@@ -534,6 +534,18 @@ acepta en el Área de clientes. Una versión nueva no para lo que ya funciona:
 queda `pendiente` y el panel avisa por correo, una vez por versión y con 30 días
 de preaviso (cláusula 8 del contrato).
 
+La versión vigente se lee de la web (`legalweb.ts`, desde la 0.50): al arrancar,
+cada 15 minutos y antes de cada aceptación (como mucho una vez por minuto).
+Skyway pide `/publicado.json` y la página de cada documento en la dirección que
+guardó un administrador, sin seguir redirecciones (salvo la diferencia con y sin
+«www», el dominio tiene que ser el de `publicUrl`). Solo adopta una versión mayor
+con formato N o N.N, sin saltar más de una versión mayor, y si la página enseña
+esa misma versión. Guarda el texto y su SHA-256 en `textos_legales`, y cada
+aceptación apunta a esa huella. Si algo no cuadra, avisa a la administración y no
+adopta nada. Tras la primera lectura buena, si la web no contesta la aceptación
+responde `503 legal_unavailable`; antes de ella, o con la lectura apagada, vale la
+versión puesta a mano. Ningún token la escribe.
+
 Conservación (RGPD 3, `plazos.ts`): las aceptaciones se guardan mientras dure el
 contrato. Al eliminar la cuenta se anota el fin en `contratos_fin` y se borran 5
 años después. Si no hay fin anotado y la cuenta ya no existe, los 5 años cuentan
@@ -548,10 +560,12 @@ desde su última aceptación.
 | `GET /api/portal-admin/keys` | `{ keys: { id, name, prefix, status, createdAt, lastUsedAt }[] }` |
 | `POST /api/portal-admin/keys` | `{ name }` → `{ key, info }` (exige sesión de navegador; el secreto, una sola vez) |
 | `DELETE /api/portal-admin/keys/:id` | Revoca (exige sesión de navegador) |
-| `GET /api/legal/documentos` | `{ documentos: [{ id, titulo, version, url, desde, avisada }], configurado }` |
+| `GET /api/legal/documentos` | `{ documentos: [{ id, titulo, version, url, desde, avisada }], configurado, web: { activo, enlazada, leidaAt, error } }` |
 | `PUT /api/legal/documentos/:id` | `{ version, url }` (https) → `{ documento, versionNueva, configurado }` (exige sesión de navegador) |
+| `PUT /api/legal/web` | `{ activo }`: leer la versión de la web o ponerla a mano (exige sesión de navegador) |
+| `GET /api/legal/textos/:huella` | El texto aceptado, como `text/plain` |
 | `POST /api/legal/documentos/:id/avisar` | `{ cambios, desde: 'AAAA-MM-DD' }` (30 días o más) → `{ enviados, fallidos }`; una vez por versión (`409 already_notified`; exige sesión de navegador) |
-| `GET /api/workspaces/:id/legal` | `{ documentos, aceptaciones: [{ documento, version, url, at, ip, ua, via, nombre, quoteId }] }` |
+| `GET /api/workspaces/:id/legal` | `{ documentos, aceptaciones: [{ documento, version, url, huella, at, ip, ua, via, nombre, quoteId }] }` |
 | `POST /api/portal-admin/test-email` | `{ to? }` → correo de prueba con la plantilla de marca |
 
 `skywayUrl` es la URL pública del panel para los saltos. Si el servidor tiene
