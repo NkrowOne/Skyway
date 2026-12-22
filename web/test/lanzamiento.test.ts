@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   agruparPorCategoria,
+  agruparPorServicio,
+  cobroDe,
+  enSuServicio,
   borradorProvision,
   provisionDeBorrador,
   avisoYaTiene,
@@ -109,7 +112,50 @@ describe('catálogo', () => {
   it('agrupa por categoría en un orden estable y alfabético dentro', () => {
     const g = agruparPorCategoria([ram, web, hosting, correo]);
     expect(g.map((x) => x.cat)).toEqual(['web', 'hosting', 'custom']);
-    expect(g[1].items.map((p) => p.name)).toEqual(['Hosting Pro', 'Memoria extra']);
+    expect(g[1].servicios.map((s) => s.nombre)).toEqual(['Hosting Pro', 'Memoria extra']);
+  });
+
+  it('junta el pago único y las cuotas de un servicio, en ese orden, y deja sueltos los demás', () => {
+    const cuota = { billing_model: 'subscription', category: 'correo', service_group: 'Solo correo Negocio' } as const;
+    const buzon = producto({ id: 'buzon', name: 'Solo correo Negocio: buzón al año', ...cuota, interval: 'yearly', unit: 'buzón' });
+    const mes = producto({ id: 'mes', name: 'Solo correo Negocio: cuota', ...cuota, interval: 'monthly' });
+    const alta = producto({ id: 'alta', name: 'Solo correo Negocio: alta', category: 'correo', service_group: 'Solo correo Negocio' });
+    const extra = producto({ id: 'extra', name: 'Buzón adicional', category: 'correo', billing_model: 'subscription', interval: 'yearly' });
+    const s = agruparPorServicio([buzon, extra, mes, alta]);
+    expect(s.map((x) => [x.nombre, x.items.map((p) => p.id)])).toEqual([
+      ['Buzón adicional', ['extra']],
+      ['Solo correo Negocio', ['alta', 'mes', 'buzon']],
+    ]);
+  });
+});
+
+describe('enSuServicio', () => {
+  const cuota = { billing_model: 'subscription', interval: 'yearly', unit: 'buzón', category: 'correo' } as const;
+  it('dentro de su servicio se dice cómo se cobra; si dos se cobran igual, cada uno con su nombre', () => {
+    const alta = producto({ id: 'a', name: 'Solo correo Negocio: alta', service_group: 'Solo correo Negocio', price_cents: 7900 });
+    const buzon = producto({ id: 'b', name: 'Solo correo Negocio: buzón al año', service_group: 'Solo correo Negocio', ...cuota, price_cents: 2500 });
+    const dos = producto({ id: 'c', name: 'Buzón adicional de 2 GB', service_group: 'Buzón adicional', ...cuota, price_cents: 600 });
+    const cinco = producto({ id: 'd', name: 'Buzón adicional de 5 GB', service_group: 'Buzón adicional', ...cuota, price_cents: 1200 });
+    const suelto = producto({ id: 'e', name: 'Página adicional', price_cents: 4900 });
+    const lineas = agruparPorServicio([cinco, buzon, suelto, alta, dos]).flatMap((s) => s.items.map((p) => Object.values(enSuServicio(p, s)).join(' · ').replace(/\u00a0/g, ' ')));
+    expect(lineas).toEqual([
+      'Buzón adicional de 2 GB · 6,00 € al año',
+      'Buzón adicional de 5 GB · 12,00 € al año',
+      'Página adicional · 49,00 € pago único',
+      'Solo correo Negocio · Pago único · 79,00 €',
+      'Solo correo Negocio · Cuota anual por buzón · 25,00 €',
+    ]);
+  });
+});
+
+describe('cobroDe', () => {
+  it('dice cómo se cobra; «mes» y «año» son la periodicidad, no una unidad', () => {
+    expect(cobroDe({ billing_model: 'flat_one_off', interval: 'one_off', unit: 'hora' })).toBe('Pago único');
+    expect(cobroDe({ billing_model: 'subscription', interval: 'yearly', unit: 'buzón' })).toBe('Cuota anual por buzón');
+    expect(cobroDe({ billing_model: 'subscription', interval: 'monthly', unit: 'mes' })).toBe('Cuota mensual');
+    expect(cobroDe({ billing_model: 'subscription', interval: 'yearly', unit: '' })).toBe('Cuota anual');
+    expect(cobroDe({ billing_model: 'metered', interval: 'metered', unit: '1M tokens' })).toBe('Por uso');
+    expect(cobroDe({ billing_model: 'tiered', interval: 'metered', unit: '' })).toBe('Por tramos');
   });
 });
 

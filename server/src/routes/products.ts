@@ -39,7 +39,7 @@ function tiersError(tiers: { upTo: number | null; unitCents: number; flatCents: 
 
 const productSchema = z.object({
   name: z.string().trim().min(1).max(120),
-  category: z.enum(['web', 'ia', 'app', 'hosting', 'bbdd', 'dominio', 'soporte', 'custom']).default('custom'),
+  category: z.enum(['web', 'correo', 'ia', 'app', 'hosting', 'bbdd', 'dominio', 'soporte', 'custom']).default('custom'),
   billingModel: z.enum(['flat_one_off', 'subscription', 'metered', 'tiered']).default('flat_one_off'),
   priceCents: z.coerce.number().int().min(0).max(MONEY).default(0),
   currency: z.string().trim().length(3).toUpperCase().default('EUR'),
@@ -61,6 +61,8 @@ const productSchema = z.object({
   portalOffer: z.boolean().optional(),
   /** Meses desde la contratación hasta la primera cuota (solo productos de cuota; 0 = desde el primer ciclo). */
   firstChargeMonths: z.coerce.number().int().min(0).max(PRIMERA_CUOTA_MESES_MAX).optional(),
+  /** Servicio al que pertenece: el nombre que comparten su pago único y sus cuotas. Vacío = ninguno. */
+  serviceGroup: z.string().trim().max(80).nullable().optional(),
 });
 
 /**
@@ -124,6 +126,7 @@ export function publicProduct(p: ProductRow, tiers: PriceTierRow[]) {
     provision: parseProvision(p.provision),
     portal_offer: p.portal_offer ? 1 : 0,
     first_charge_months: p.first_charge_months ?? 0,
+    service_group: p.service_group ?? null,
     tiers: tiers.map((t) => ({ up_to: t.up_to, unit_cents: t.unit_cents, flat_cents: t.flat_cents })),
     created_at: p.created_at,
   };
@@ -180,6 +183,7 @@ function toRowFields(body: Partial<z.infer<typeof productSchema>>): Record<strin
   if (body.provision !== undefined) f.provision = JSON.stringify(body.provision);
   if (body.portalOffer !== undefined) f.portal_offer = body.portalOffer ? 1 : 0;
   if (body.firstChargeMonths !== undefined) f.first_charge_months = body.firstChargeMonths;
+  if (body.serviceGroup !== undefined) f.service_group = body.serviceGroup || null;
   return f;
 }
 
@@ -222,10 +226,8 @@ export async function productRoutes(app: FastifyInstance): Promise<void> {
       active: body.active ? 1 : 0,
     });
     if (body.tiers) replaceTiers(p.id, body.tiers);
-    // `createProduct` solo conoce las columnas de siempre: lo del aprovisionamiento y la primera cuota van después.
-    if (body.provision !== undefined || body.portalOffer !== undefined || body.firstChargeMonths !== undefined) {
-      updateProduct(p.id, toRowFields({ provision: body.provision, portalOffer: body.portalOffer, firstChargeMonths: body.firstChargeMonths }));
-    }
+    // `createProduct` solo conoce las columnas de siempre: el aprovisionamiento, la primera cuota y el servicio van después.
+    updateProduct(p.id, toRowFields({ provision: body.provision, portalOffer: body.portalOffer, firstChargeMonths: body.firstChargeMonths, serviceGroup: body.serviceGroup }));
     audit(req, 'product_created', { type: 'product', id: p.id, detail: p.name });
     reply.code(201);
     return { product: publicProduct(getProduct(p.id)!, listTiers(p.id)) };

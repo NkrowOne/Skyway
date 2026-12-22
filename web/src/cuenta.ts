@@ -398,7 +398,7 @@ export interface ServiciosDeCuenta {
   account: { id: string; name: string; status: string; planId: string | null; planName: string | null };
   quota: { cpuCores: number; memoryMb: number; diskMb: number; maxProjects: number; maxServices: number; maxMembers: number };
   usage: { projects: number; services: number; members: number; cpuCores: number; memoryMb: number; diskMb: number };
-  subscriptions: { id: string; name: string; qty: number; unitCents: number; interval: 'monthly' | 'yearly'; status: 'active' | 'paused' | 'cancelled' }[];
+  subscriptions: { id: string; name: string; serviceGroup?: string | null; qty: number; unitCents: number; interval: 'monthly' | 'yearly'; status: 'active' | 'paused' | 'cancelled' }[];
   mrrCents: number;
   currency: string;
   mail: { configured: boolean; clientId: string | null; plan: string | null; mailboxes: number; maxMailboxes: number; domains: number; error?: string };
