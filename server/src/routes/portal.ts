@@ -52,6 +52,7 @@ import { consumoDeCuenta, effectiveQuota, workspaceAllocation, workspacePlan } f
 import { portalDocumentosRoutes } from './documentos';
 import { ID_DOCUMENTOS, LegalError, comprobarVersionesVistas, contratoPorFirmar, estadoLegalDe, registrarAceptacionesLegales } from '../legal';
 import { comprobarHuellasVistas, confirmarLegalConLaWeb } from '../legalweb';
+import { contratosAutomaticosTick } from '../firmaautomatica';
 import { portalAudit, portalAuth, portalClient, portalError, portalOwner, requirePortalOwner } from '../portalauth';
 import { portalRequestSummaries, createRequest } from '../requests';
 import {
@@ -371,6 +372,8 @@ const acceptSchema = z.object({
   acceptLegal: z.literal(true, { errorMap: () => ({ message: 'Es necesario aceptar el contrato de encargo del tratamiento y las condiciones de dominios.' }) }),
   legalVersions: z.record(z.enum(ID_DOCUMENTOS), z.string().max(40)),
   legalHashes: huellasVistasSchema,
+  // El texto de la casilla. Sin él, el contrato no se genera con la aceptación (`firmaautomatica.ts`).
+  legalText: z.string().trim().max(1000).optional(),
 });
 
 const legalAcceptSchema = z.object({
@@ -535,6 +538,8 @@ function quoteActionRoutes(
     }
     // Se ha esperado a la web: el presupuesto puede haber cambiado, y `acceptQuote` lo relee.
     const result = acceptQuote(q, body, actorFor(req, via));
+    // Su contrato en PDF, sin esperarlo: si algo falla, lo repite la tarea periódica.
+    void contratosAutomaticosTick();
     const view = portalQuoteView(result.quote);
     portalAudit(req, 'portal_quote_accepted', { type: 'quote', id: view.id, detail: `${view.number} v${body.version} · ${body.name}` });
     return { quote: view, account: result.account };

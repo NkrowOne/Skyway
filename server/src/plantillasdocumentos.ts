@@ -85,6 +85,12 @@ export interface Plantilla {
   cuerpo: string;
   /** Datos que hay que dar al generar, además de los de las partes. Todos obligatorios, salvo las casillas. */
   campos: readonly CampoPlantilla[];
+  /**
+   * Desde qué versión hace falta que el titular vuelva a autorizar la firma
+   * automática: la que aumente la responsabilidad de Nubimio, cambie precios o
+   * añada un servicio (Legal, 22-12-2026). Sin valor, vale la que ya dio.
+   */
+  autorizarDesde?: string;
   /** Lo que tiene que saber quien lo genera. */
   aviso?: string;
 }

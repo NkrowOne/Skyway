@@ -28,17 +28,45 @@ Corregir un documento es anularlo y crear otro. Uno firmado no se anula: se firm
 - **Con certificado o en papel.** El cliente dice cómo lo ha firmado, acepta la declaración de esa vía, sube el
   PDF y una persona lo revisa. Skyway solo
   comprueba que el PDF lleva una firma: su validez se mira en VALIDe (valide.redsara.es).
-- **Nubimio** firma al enviarlo, con la sesión de una persona administradora y una casilla expresa.
+- **Nubimio** firma al enviarlo, con la sesión de una persona administradora y una casilla expresa, o de forma
+  automática en el contrato que el cliente acepta al contratar (ver «Firma automática»).
 
 **Firma manuscrita del titular.** `POST /api/documentos/firma-titular` guarda su imagen (PNG transparente), cifrada
 como los contratos y a nombre de la cuenta que la sube. Ninguna ruta la devuelve. Se añade al PDF, sin
-lugar, en un solo caso: cuando esa misma persona firma por Nubimio con su sesión (`firmapdf.ts`). Un borrador nunca la
+lugar, en dos casos: cuando esa misma persona firma por Nubimio con su sesión y en la firma automática que ha
+autorizado (`firmapdf.ts`). Un borrador nunca la
 lleva, y si envía otra persona administradora, tampoco. El cliente firma la huella del PDF ya completo; la del borrador
 queda en el historial (`firma_estampada`). La imagen no aporta validez: la dan los hechos del justificante.
 La fecha de la firma de Nubimio es la del documento: sale en la cabecera y bajo su firma al generarlo. Por eso un borrador solo se firma el día en que
 se crea: al día siguiente responde `409 date_outdated` y hay que crear otro. La hora exacta está en el justificante.
 
 La administración nunca firma por el cliente. Puede archivar un papel que él firmó, y así consta.
+
+## Firma automática
+
+`firmaautomatica.ts`. El titular autoriza una vez que su firma se añada a los contratos de plantilla. Desde entonces, el
+cliente que acepta un presupuesto en línea recibe por correo su contrato de protección de datos completo, con el
+justificante, y no tiene que firmar nada más: su aceptación ya vale como contrato (Legal, 22-12-2026). El PDF dice
+«Aceptado en línea por…», nunca «Firmado por».
+
+- **Autorizar**: Skyway → Área de clientes → Firma automática de contratos. Solo el titular que guardó la imagen, con la
+  sesión del navegador y su contraseña (`POST /api/documentos/firma-automatica`; ni token ni panel de Nubimio). La
+  retira cualquier administrador (`DELETE`). Se guardan el texto de Legal y su huella, la persona, la IP, el navegador y
+  la versión y la huella de cada plantilla (`firma_autorizaciones`, sin cambios posteriores).
+- **Deja de valer** si cambian la imagen, los datos fiscales de Nubimio o el texto de la autorización. Una versión nueva
+  del contrato la hereda si sus cláusulas son las publicadas, y se avisa al titular la primera vez. Si aumenta la
+  responsabilidad de Nubimio, cambia precios o añade un servicio, Legal pone `autorizarDesde` en la plantilla y hay que
+  autorizar de nuevo.
+- **Nadie puede pedir una firma**: el proceso parte de las aceptaciones con presupuesto, posteriores a la autorización y
+  con el texto de la casilla (`legalText`, `aceptaciones_legales.casilla`). Se repite cada 10 minutos hasta generar el
+  contrato, y a las 6 horas avisa.
+- **Pasa a una persona**, con un aviso (`contratos_a_mano`): casos marcados en la ficha, actividades jurídicas o
+  sanitarias por el nombre, NIF, domicilio o correo distintos de los de la ficha, una empresa cuya casilla no declara la
+  representación, otra versión u otros subencargados, o una cuenta que ya tiene contrato.
+- **Tope**: 10 contratos en 24 horas. Después espera y avisa. Autorización, tope y datos se comprueban en la misma
+  transacción que firma.
+
+Los anexos no salen así: los envía una persona.
 
 ## Prueba
 
