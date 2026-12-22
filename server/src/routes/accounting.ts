@@ -6,7 +6,7 @@ import { currentUser, requireAdmin, requireAuth, requireSession } from '../auth'
 import { audit } from '../audit';
 import { anotarRebaja, rebajaDeAutomatizacion } from '../avisoprecios';
 import { exigirSesionDeSkyway } from '../gestionauth';
-import { getInvoice, getSetting, listAllInvoices, listStripeCobros, quoteRefsByInvoice, setSetting } from '../db';
+import { getInvoice, getSetting, getWorkspace, listAllInvoices, listStripeCobros, quoteRefsByInvoice, setSetting } from '../db';
 import { avisarCambioDeEmisor } from '../legal';
 import { finDeTrimestre, Trimestre } from '../fechamadrid';
 import { getActividad, librosRegistro, libroXlsx, nombreDelLibro, setActividad, sumasDelLibro } from '../librosregistro';
@@ -21,8 +21,10 @@ import {
   getStripePublishableKey,
   getStripeKeyMode,
   getStripeSecretKey,
+  getStripeTestAccounts,
   getStripeWebhookSecret,
   setBillingProfile,
+  setStripeTestAccounts,
   setSmtpSettings,
 } from '../company';
 import { mailReady } from '../correo';
@@ -61,6 +63,8 @@ const profileSchema = z.object({
   stripeSecretKey: z.string().trim().optional(),
   stripeWebhookSecret: z.string().trim().optional(),
   stripePublishableKey: z.string().trim().optional(),
+  // Con la clave de pruebas, las únicas cuentas que pueden pagar con tarjeta.
+  stripeTestAccounts: z.array(z.string().trim().min(1).max(60)).max(50).optional(),
   // Correo saliente para enviar la factura al cliente. La contraseña se guarda
   // pero nunca se devuelve (igual que las claves de Stripe).
   smtpHost: z.string().trim().max(200).optional(),
@@ -119,6 +123,7 @@ function cambiaCobroOCorreo(body: z.infer<typeof profileSchema>, current: Billin
   if (distinto(body.bankName, current.bankName) || distinto(body.accountHolder, current.accountHolder)) return true;
   if (secretoDistinto(body.stripeSecretKey, getStripeSecretKey()) || secretoDistinto(body.stripeWebhookSecret, getStripeWebhookSecret())) return true;
   if (distinto(body.stripePublishableKey, getStripePublishableKey())) return true;
+  if (body.stripeTestAccounts && body.stripeTestAccounts.join() !== getStripeTestAccounts().join()) return true;
   // Se compara con los ajustes tal como están guardados, no con
   // `getSmtpSettings()`, que da null en cuanto falta el servidor o el remitente.
   if (distinto(body.smtpHost, getSetting('smtpHost')) || distinto(body.smtpUser, getSetting('smtpUser'))) return true;
@@ -189,6 +194,7 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
       secretKeyMode: getStripeKeyMode(),
       hasWebhookSecret: !!getStripeWebhookSecret(),
       publishableKey: getStripePublishableKey() ?? '',
+      testAccounts: getStripeTestAccounts(),
       // La transferencia por Stripe está retirada (ver `stripe.ts`): siempre false.
       bankTransfer: false,
     },
@@ -221,6 +227,8 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     if (req.authMethod === 'gestion' && (traeSecreto || cambiaCobroOCorreo(body, current))) {
       return exigirSesionDeSkyway(reply, 'La cuenta bancaria, Stripe y el correo saliente se cambian en Skyway, con la sesión iniciada.');
     }
+    const sinCuenta = body.stripeTestAccounts?.find((id) => !getWorkspace(id));
+    if (sinCuenta) return reply.code(400).send({ error: `La cuenta de prueba «${sinCuenta}» no existe.` });
     const next: BillingProfile = {
       tradeName: body.tradeName ?? current.tradeName,
       companyName: body.companyName ?? current.companyName,
@@ -246,6 +254,10 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     if (body.stripeSecretKey !== undefined) guardarSecreto('stripeSecretKey', body.stripeSecretKey || null);
     if (body.stripeWebhookSecret !== undefined) guardarSecreto('stripeWebhookSecret', body.stripeWebhookSecret || null);
     if (body.stripePublishableKey !== undefined) setSetting('stripePublishableKey', body.stripePublishableKey || null);
+    if (body.stripeTestAccounts !== undefined) {
+      setStripeTestAccounts(body.stripeTestAccounts);
+      audit(req, 'stripe_test_accounts', { type: 'system', id: 'billing', detail: body.stripeTestAccounts.join(', ') || 'ninguna' });
+    }
     setSmtpSettings({
       host: body.smtpHost,
       port: body.smtpPort,

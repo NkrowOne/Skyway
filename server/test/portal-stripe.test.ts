@@ -4,7 +4,7 @@
  * para una factura emitida de la cuenta. Stripe es un doble de `fetch`.
  */
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { savePortalSettings } from '../src/brandmail';
@@ -12,7 +12,7 @@ import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
 import { closeDb, createInvoice, createUser, createWorkspaceRow, getInvoice, getUserByEmail, initDb, insertApiToken, insertPortalKey, listAudit, setSetting, updateInvoice } from '../src/db';
 import { generatePortalKey } from '../src/portalauth';
 import { QuoteRow, acceptQuote, createQuote, getQuote, quotePublicUrl, saveQuoteSettings, sendQuote } from '../src/quotes';
-import { issueInvoice, markInvoicePaidByStripeSession } from '../src/routes/billing';
+import { issueInvoice, markInvoicePaidByStripeSession, markIssuedInvoicePaid } from '../src/routes/billing';
 import { urlsDeVuelta } from '../src/routes/portal';
 import type { UserRow, WorkspaceRow } from '../src/types';
 import { hashPassword, hmacSha256, randomToken } from '../src/util';
@@ -39,6 +39,8 @@ interface SesionFalsa {
 
 /** Sesiones de Checkout del doble: id → estado. */
 const sesiones = new Map<string, SesionFalsa>();
+/** Stripe no responde al cerrar una sesión. */
+let stripeCaido = false;
 /** Parámetros de cada sesión creada, en orden. */
 const creadas: URLSearchParams[] = [];
 
@@ -63,6 +65,13 @@ async function fakeFetch(input: string | URL | Request, init?: RequestInit): Pro
     });
     return json(200, { id, url: `https://checkout.stripe.com/c/pay/${id}` });
   }
+  const cierre = /^https:\/\/api\.stripe\.com\/v1\/checkout\/sessions\/([A-Za-z0-9_]+)\/expire$/.exec(url);
+  if (cierre) {
+    if (stripeCaido) throw new Error('sin red');
+    if (sesiones.get(cierre[1])?.status !== 'open') return json(400, { error: { message: 'Only open sessions can be expired' } });
+    stripeDice(cierre[1], { status: 'expired' });
+    return json(200, { id: cierre[1], status: 'expired' });
+  }
   const m = /^https:\/\/api\.stripe\.com\/v1\/checkout\/sessions\/([A-Za-z0-9_]+)(\?expand%5B%5D=payment_intent)?$/.exec(url);
   if (m) {
     const s = sesiones.get(m[1]);
@@ -84,8 +93,8 @@ async function fakeFetch(input: string | URL | Request, init?: RequestInit): Pro
 }
 
 /** Evento de webhook de Stripe firmado con el secreto del endpoint. */
-async function webhook(type: string, object: Record<string, unknown>) {
-  const raw = JSON.stringify({ id: `evt_${Math.random().toString(36).slice(2)}`, type, data: { object } });
+async function webhook(type: string, object: Record<string, unknown>, livemode: boolean | undefined = true) {
+  const raw = JSON.stringify({ id: `evt_${Math.random().toString(36).slice(2)}`, type, livemode, data: { object } });
   const t = Math.floor(Date.now() / 1000);
   const r = await app.inject({
     method: 'POST',
@@ -206,7 +215,7 @@ describe('presupuesto aceptado por enlace público', () => {
   });
 
   it('una vuelta de otro origen: 400 return_url_invalid, sin llamar a Stripe', async () => {
-    setSetting('stripeSecretKey', 'sk_test_x');
+    setSetting('stripeSecretKey', 'sk_live_x');
     const r = await call(ruta(), portal(), { vuelta: 'https://atacante.test/presupuesto' });
     expect(r.status).toBe(400);
     expect(r.json.code).toBe('return_url_invalid');
@@ -487,5 +496,100 @@ describe('límite de peticiones', () => {
     const r = await call(ruta, portal());
     expect(r.status).toBe(429);
     expect(r.json.code).toBe('rate_limited');
+  });
+});
+
+describe('modo de prueba y cobro doble', () => {
+  let n = 100;
+  const factura = (ws = wsB) => {
+    n++;
+    return createInvoice({
+      period_start: 0, period_end: 0, currency: 'EUR', subtotal_cents: 3000, tax_cents: 0, tax_rate: 0, total_cents: 3000, lines: '[]',
+      workspace_id: ws.id, status: 'issued', number: `FRA-2026-0${n}`, issued_at: Date.now(),
+    });
+  };
+  const pedirEnlace = (id: string) => call(`/api/portal/accounts/${wsB.id}/invoices/${id}/stripe-link`, portal({ 'x-portal-user': ownerB.id }));
+  const pagada = (id: string, sesion: string) => ({ id: sesion, payment_status: 'paid', metadata: { invoiceId: id }, amount_total: 3000, currency: 'eur' });
+  const vista = async (id: string) =>
+    (await get(`/api/portal/accounts/${wsB.id}/overview`, portal({ 'x-portal-user': ownerB.id }))).json.invoices.find((i: Json) => i.id === id);
+  const perfil = (body: unknown) =>
+    app.inject({ method: 'PUT', url: '/api/billing/profile', headers: { ...admin, 'content-type': 'application/json' }, payload: JSON.stringify(body) });
+
+  afterEach(() => {
+    stripeCaido = false;
+    setSetting('stripeSecretKey', 'sk_live_x');
+    setSetting('stripeTestAccounts', null);
+  });
+
+  it('un aviso de otro modo, o sin modo, no cobra la factura', async () => {
+    const inv = factura();
+    setSetting('stripeSecretKey', 'sk_live_x');
+    expect(await webhook('checkout.session.completed', pagada(inv.id, 'cs_test_z'), false)).toBe(200);
+    expect(getInvoice(inv.id)!.status).toBe('issued');
+    setSetting('stripeSecretKey', 'rk_test_x');
+    setSetting('stripeTestAccounts', JSON.stringify({ ids: [wsB.id] }));
+    expect(await webhook('checkout.session.completed', pagada(inv.id, 'cs_live_z'), true)).toBe(200);
+    expect(getInvoice(inv.id)!.status).toBe('issued');
+    expect(listAudit({ limit: 50 }).filter((a) => a.action === 'stripe_aviso_otro_modo')).toHaveLength(2);
+  });
+
+  it('con la clave de pruebas, la tarjeta solo existe en las cuentas de prueba', async () => {
+    const inv = factura();
+    setSetting('stripeSecretKey', 'sk_test_x');
+    expect((await vista(inv.id)).cardPayment).toBe(false);
+    expect((await pedirEnlace(inv.id)).json.code).toBe('stripe_unavailable');
+    const deAdmin = await call(`/api/invoices/${inv.id}/stripe-link`, admin);
+    expect(deAdmin.status).toBe(409);
+    // Un enlace anterior, pagado con la tarjeta de prueba, tampoco cobra.
+    expect(await webhook('checkout.session.completed', pagada(inv.id, 'cs_test_viejo'), false)).toBe(200);
+    expect(getInvoice(inv.id)!.status).toBe('issued');
+
+    expect((await perfil({ stripeTestAccounts: ['wsp_no_existe'] })).statusCode).toBe(400);
+    expect((await perfil({ stripeTestAccounts: [wsB.id] })).statusCode).toBe(200);
+    expect((await vista(inv.id)).cardPayment).toBe(true);
+    expect((await pedirEnlace(inv.id)).status).toBe(200);
+    expect(await webhook('checkout.session.completed', pagada(inv.id, getInvoice(inv.id)!.stripe_session_id!), false)).toBe(200);
+    expect(getInvoice(inv.id)!.status).toBe('paid');
+  });
+
+  it('transferencia con el enlace abierto: guarda la forma real, cierra la sesión y avisa del segundo pago', async () => {
+    const inv = factura();
+    expect((await pedirEnlace(inv.id)).status).toBe(200);
+    expect(getInvoice(inv.id)!.payment_method).toBeNull();
+    const sesion = getInvoice(inv.id)!.stripe_session_id!;
+    markIssuedInvoicePaid(inv.id, 'bank_transfer');
+    expect(getInvoice(inv.id)).toMatchObject({ status: 'paid', payment_method: 'bank_transfer' });
+    await vi.waitFor(() => expect(sesiones.get(sesion)!.status).toBe('expired'));
+    expect(markInvoicePaidByStripeSession(pagada(inv.id, sesion)).result).toBe('cobro_duplicado');
+  });
+
+  it('si Stripe no responde al cerrar la sesión, el cobro se guarda igual y queda anotado', async () => {
+    const inv = factura();
+    await pedirEnlace(inv.id);
+    stripeCaido = true;
+    markIssuedInvoicePaid(inv.id, 'bank_transfer');
+    expect(getInvoice(inv.id)!.status).toBe('paid');
+    await vi.waitFor(() => expect(listAudit({ limit: 50 }).some((a) => a.action === 'stripe_sesion_sin_cerrar' && a.target_id === inv.id)).toBe(true));
+  });
+
+  it('anular la factura cierra su sesión; pagarla con ella, no', async () => {
+    const anulada = factura();
+    await pedirEnlace(anulada.id);
+    const r = await app.inject({ method: 'PATCH', url: `/api/invoices/${anulada.id}`, headers: { ...admin, 'content-type': 'application/json' }, payload: JSON.stringify({ status: 'void' }) });
+    expect(r.statusCode).toBe(200);
+    await vi.waitFor(() => expect(sesiones.get(getInvoice(anulada.id)!.stripe_session_id!)!.status).toBe('expired'));
+
+    const cobrada = factura();
+    await pedirEnlace(cobrada.id);
+    const sesion = getInvoice(cobrada.id)!.stripe_session_id!;
+    expect(markInvoicePaidByStripeSession(pagada(cobrada.id, sesion)).result).toBe('pagada');
+    expect(markInvoicePaidByStripeSession(pagada(cobrada.id, sesion)).result).toBe('ya_pagada');
+    await new Promise((ok) => setTimeout(ok, 20));
+    expect(sesiones.get(sesion)!.status).toBe('open');
+  });
+
+  it('sin importe no se da por cobrada', () => {
+    const inv = factura();
+    expect(markInvoicePaidByStripeSession({ ...pagada(inv.id, 'cs_test_sin'), amount_total: null }).result).toBe('importe_no_cuadra');
   });
 });

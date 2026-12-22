@@ -1158,6 +1158,7 @@ export function initDb(): void {
   // su primer tramo de historial de plan.
   backfillPlanPeriods();
   releaseDeletedProjectRefs();
+  formaDeCobroSinCobrar();
   mailwayLinksCompartidos();
   // Gateway de IA: dos proveedores y cobro por modelo (bloque propio al final).
   ensureAiGatewaySchema();
@@ -1236,6 +1237,19 @@ function marcarOrigenGitExistente(): void {
   db.transaction(() => {
     db.exec(`UPDATE services SET config = json_set(config, '$.origenAdmin', json('true')) WHERE type = 'git' AND json_valid(config)`);
     setSetting('migrations:git_origen_admin_v1', 'done');
+  })();
+}
+
+/**
+ * Crear un enlace de pago apuntaba «stripe» como forma de cobro antes de cobrar,
+ * y el valor se conservaba si se pagaba por transferencia. La forma de cobro se
+ * guarda al cobrar: se quita de las facturas pendientes. Una sola vez.
+ */
+function formaDeCobroSinCobrar(): void {
+  if (getSetting('migrations:invoice_payment_method_v1') === 'done') return;
+  db.transaction(() => {
+    db.exec("UPDATE workspace_invoices SET payment_method = NULL WHERE payment_method = 'stripe' AND status IN ('draft', 'issued')");
+    setSetting('migrations:invoice_payment_method_v1', 'done');
   })();
 }
 

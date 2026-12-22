@@ -487,7 +487,12 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
   que se creó.
 - `payment.cardPayment` del presupuesto y `cardPayment` de cada factura dicen si
   conviene enseñar el botón: factura emitida, con importe, sin cobrar, sin un
-  cobro de Stripe en curso y con Stripe configurado.
+  cobro de Stripe en curso y con Stripe configurado. Con la clave de pruebas
+  (`sk_test_`), solo en las cuentas de prueba: en las demás es `false`,
+  `stripeUrl` es `null` y la ruta responde `stripe_unavailable`.
+- Si la factura se cobra por otra vía o se anula, Skyway cierra en Stripe la
+  sesión que siga abierta. Si Stripe no responde, el cobro o la anulación se
+  guardan igual y queda en el registro (`stripe_sesion_sin_cerrar`).
 - Riesgo aceptado: la vuelta por defecto del presupuesto lleva el token público
   (`/presupuesto/<token>`) en la `success_url` y la `cancel_url`, que quedan
   guardadas en Stripe. Se acepta porque el token ya está en el correo y en el
