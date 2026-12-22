@@ -31,10 +31,12 @@ Corregir un documento es anularlo y crear otro. Uno firmado no se anula: se firm
 - **Nubimio** firma al enviarlo, con la sesión de una persona administradora y una casilla expresa.
 
 **Firma manuscrita del titular.** `POST /api/documentos/firma-titular` guarda su imagen (PNG transparente), cifrada
-como los contratos y a nombre de la cuenta que la sube. Ninguna ruta la devuelve. Se añade al PDF, con el lugar y la
-fecha, en un solo caso: cuando esa misma persona firma por Nubimio con su sesión (`firmapdf.ts`). Un borrador nunca la
+como los contratos y a nombre de la cuenta que la sube. Ninguna ruta la devuelve. Se añade al PDF, sin
+lugar ni fecha, en un solo caso: cuando esa misma persona firma por Nubimio con su sesión (`firmapdf.ts`). Un borrador nunca la
 lleva, y si envía otra persona administradora, tampoco. El cliente firma la huella del PDF ya completo; la del borrador
 queda en el historial (`firma_estampada`). La imagen no aporta validez: la dan los hechos del justificante.
+La fecha de la firma de Nubimio es la de la cabecera del documento, así que un borrador solo se firma el día en que
+se crea: al día siguiente responde `409 date_outdated` y hay que crear otro. La hora exacta está en el justificante.
 
 La administración nunca firma por el cliente. Puede archivar un papel que él firmó, y así consta.
 
@@ -86,7 +88,7 @@ Los casos de la cuenta (`cuenta_casos`) deciden qué documentos hacen falta:
 | Actividad jurídica | El mismo, firmado y con la cláusula 4 ampliada |
 | Web o aplicación a medida | Condiciones del servicio a medida |
 | Datos de salud | Anexo a medida y evaluación de impacto |
-| Asistente con IA | Anexo a medida |
+| Asistente con IA | Anexo a medida. Si usa la cuenta de Google de Nubimio y guarda las conversaciones más de 30 días, el anexo del asistente (`anexo_asistente`), que se elige a mano |
 
 Un contrato de protección de datos firmado cuenta como aceptado en `cuentaConContrato`: pone en marcha el
 correo que estuviera esperando. La web y el dominio piden además las condiciones de dominios.
