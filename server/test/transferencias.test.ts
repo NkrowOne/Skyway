@@ -12,7 +12,7 @@ import { closeDb, getInvoice, getSetting, getUserByEmail, initDb, insertApiToken
 import { fijarFetchQontoParaPruebas, getQontoWebhookSecret, guardarClaveQonto, verificarFirmaQonto } from '../src/qonto';
 import { QuoteRow, acceptQuote, createQuote, getQuote, sendQuote } from '../src/quotes';
 import { issueInvoice, markIssuedInvoicePaid } from '../src/routes/billing';
-import { patronNumero, sincronizarQonto } from '../src/transferencias';
+import { patronNumero, sincronizarQonto, ultimosIngresos } from '../src/transferencias';
 import { conceptoTransferencia } from '../src/util';
 import { hmacSha256, randomToken } from '../src/util';
 import { ACEPTA_LEGAL, configurarLegal } from './legal-helper';
@@ -251,8 +251,14 @@ describe('conciliación de los ingresos', () => {
     expect(pagada.paid_at).toBe(Date.parse('2027-01-05T10:00:00.000Z'));
     // El presupuesto también queda cobrado (lo que arranca el alta «al cobrar»).
     expect(getQuote(q.id)!.paid_at).not.toBeNull();
-    // Leer otra vez el mismo movimiento no hace nada.
-    expect((await sincronizarQonto()).cobradas).toBe(0);
+    // Leer otra vez el mismo movimiento no hace nada, tampoco en el mismo
+    // milisegundo en que se procesó.
+    const reloj = vi.spyOn(Date, 'now').mockReturnValue(ultimosIngresos(1)[0].procesado_en);
+    try {
+      expect((await sincronizarQonto()).cobradas).toBe(0);
+    } finally {
+      reloj.mockRestore();
+    }
   });
 
   it('otro ingreso para una factura ya cobrada por Qonto: aviso de posible duplicado', async () => {
