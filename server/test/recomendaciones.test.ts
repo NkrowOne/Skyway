@@ -365,7 +365,11 @@ describe('lo que ve el cliente y sus datos', () => {
     for (const secreto of [q.customer_name, q.email, q.number, q.id]) expect(JSON.stringify(v.json)).not.toContain(secreto);
     const otra = recomendador();
     expect([403, 404]).toContain((await call('GET', `/api/portal/accounts/${otra.ws.id}/recomendaciones`, h)).status);
-    expect((await call('GET', '/api/portal/ping', { authorization: h.authorization })).json.features.recomendaciones).toMatchObject({ renovacionCents: 3900, condiciones: '1.0' });
+    expect((await call('GET', '/api/portal/ping', { authorization: h.authorization })).json.features.recomendaciones).toMatchObject({ activo: true, renovacionCents: 3900, condiciones: '1.0' });
+    // Apagado después de haberse activado: la web mantiene condiciones y privacidad.
+    guardarAjustesRecomendaciones({ activo: false });
+    expect((await call('GET', '/api/portal/ping', { authorization: h.authorization })).json.features.recomendaciones).toMatchObject({ activo: false, condiciones: '1.0' });
+    guardarAjustesRecomendaciones({ activo: true });
   });
 
   it('al suprimir al recomendado se borra la relación y el premio concedido se respeta', async () => {

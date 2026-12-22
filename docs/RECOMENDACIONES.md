@@ -69,8 +69,9 @@ formulario público: la solicitud entra igual y no se dice si el código vale.
 En Ajustes → Área de clientes → Recomendaciones de clientes: elegir las webs que
 cuentan y la renovación que se descuenta, y activarlo. La fecha de las condiciones
 es la de la primera activación de cada versión. La web publica las condiciones, el
-campo del código y las frases de privacidad en cuanto Skyway dice que está activo;
-apagado, no enseña nada.
+campo del código y las frases de privacidad en cuanto Skyway dice que está activo.
+Si se apaga después, retira el campo y los enlaces, y mantiene las condiciones y la
+privacidad: quedan códigos guardados y descuentos por aplicar.
 
 Al cambiar las condiciones, se sube primero la versión nueva en la web y después
 se cambia aquí el número, con el aviso de 30 días que prometen.

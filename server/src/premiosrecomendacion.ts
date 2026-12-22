@@ -21,6 +21,8 @@ import { safeParse } from './util';
 const DAY = 86_400_000;
 /** Una recomendación cuyo presupuesto no sale adelante se borra a los 90 días. */
 const DIAS_SIN_CONTRATAR = 90;
+/** Una concedida se deja de repasar a los 14 meses: su renovación anual ya ha pasado. */
+const DIAS_REPASO = 425;
 
 export const MOTIVOS: Readonly<Record<string, string>> = {
   producto: 'El presupuesto no incluye una web de las que cuentan.',
@@ -142,7 +144,12 @@ export function recomendacionesTick(ahora = Date.now()): void {
     ahora - DIAS_SIN_CONTRATAR * DAY,
   );
   // Por orden de llegada: si dos esperan a la vez, el descuento es de la primera.
-  const vivas = negocioAll<{ id: string }>("SELECT id FROM recomendaciones WHERE estado IN ('indicada', 'concedida') AND quote_id IS NOT NULL ORDER BY created_at, id");
+  const vivas = negocioAll<{ id: string }>(
+    `SELECT id FROM recomendaciones
+      WHERE quote_id IS NOT NULL AND (estado = 'indicada' OR (estado = 'concedida' AND concedida_at > ?))
+      ORDER BY created_at, id`,
+    ahora - DIAS_REPASO * DAY,
+  );
   for (const { id } of vivas) {
     try {
       repasar(id, ahora);

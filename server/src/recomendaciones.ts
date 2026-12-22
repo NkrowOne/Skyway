@@ -253,11 +253,15 @@ export function renovacionCents(a = ajustesRecomendaciones()): number | null {
   return a.productoRenovacion ? (getProduct(a.productoRenovacion)?.price_cents ?? null) : null;
 }
 
-/** Lo que publica la web (condiciones y campo del código), o null con el programa apagado. */
-export function vistaPublica(): { condiciones: string; desde: number; renovacionCents: number } | null {
+/**
+ * Lo que publica la web, o null si el programa no se ha activado nunca. Apagado
+ * después (`activo: false`) se sigue dando: hay códigos guardados y descuentos
+ * por aplicar, y la web mantiene las condiciones y las frases de privacidad.
+ */
+export function vistaPublica(): { activo: boolean; condiciones: string; desde: number; renovacionCents: number } | null {
   const a = ajustesRecomendaciones();
   const cents = renovacionCents(a);
-  return programaActivo(a) && a.desde !== null && cents !== null ? { condiciones: a.condiciones, desde: a.desde, renovacionCents: cents } : null;
+  return a.desde !== null && cents !== null ? { activo: programaActivo(a), condiciones: a.condiciones, desde: a.desde, renovacionCents: cents } : null;
 }
 
 /** Sin nombres ni importes de los demás: quien recomienda no sabe a quién le ha servido su código. */
