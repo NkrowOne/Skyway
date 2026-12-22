@@ -236,7 +236,7 @@ export default function OrphanData() {
         typeToConfirmIgnoreCase
       >
         <p className="mt-2 text-xs text-subtle">
-          Antes de eliminar, el servidor vuelve a comprobar cada elemento y conserva lo que ya pertenezca a un servicio o
+          Antes de eliminar, el servidor vuelve a comprobar cada elemento y conserva los que ya pertenezcan a un servicio o
           esté en uso.
         </p>
       </ConfirmModal>

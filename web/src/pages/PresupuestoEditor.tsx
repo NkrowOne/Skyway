@@ -573,7 +573,7 @@ function Editor({
         <div className="mb-5 flex items-start gap-2 rounded-xl border border-line bg-surface2/60 px-4 py-3 text-xs leading-5 text-sub">
           <AlertTriangle size={14} className="mt-0.5 shrink-0 text-warn" aria-hidden />
           <span>
-            Este presupuesto ya se ha enviado. El cliente seguirá viendo la versión {quote.version} hasta que lo reenvíes desde su ficha.
+            Este presupuesto ya se ha enviado. El cliente seguirá viendo la versión {quote.version} hasta el próximo envío desde la ficha.
           </span>
         </div>
       )}
@@ -649,7 +649,7 @@ function Editor({
               <Field label="Teléfono" error={err('phone')}>
                 <input className="input" type="tel" value={b.phone} onChange={(e) => set({ phone: e.target.value })} />
               </Field>
-              <Field label="NIF / CIF" error={err('taxId')} hint="Opcional: el cliente lo indica al aceptar.">
+              <Field label="NIF / CIF" error={err('taxId')} hint="Opcional: el cliente indica el NIF al aceptar.">
                 <input className="input" value={b.taxId} onChange={(e) => set({ taxId: e.target.value })} />
               </Field>
               <Field label="País" error={err('country')}>
@@ -672,7 +672,7 @@ function Editor({
           {/* ---------- Contenido ---------- */}
           <section className="card p-5">
             <h2 className="mb-4 text-base font-semibold">Contenido</h2>
-            <Field label="Título" error={err('title')} hint="Lo primero que lee el cliente. Por ejemplo: «Web corporativa y correo profesional».">
+            <Field label="Título" error={err('title')} hint="El título que lee el cliente. Por ejemplo: «Web corporativa y correo profesional».">
               <input className="input" value={b.title} aria-invalid={!!err('title')} onChange={(e) => set({ title: e.target.value })} />
             </Field>
 

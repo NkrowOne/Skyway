@@ -42,6 +42,8 @@ SELF="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")
 DIR_COPIAS="$(cd "$(dirname "$SELF")" && pwd)"
 # shellcheck source=scripts/copias/proyectos-excluidos.sh
 source "$DIR_COPIAS/proyectos-excluidos.sh"
+# shellcheck source=scripts/copias/ensayo.sh
+source "$DIR_COPIAS/ensayo.sh"
 
 # Formato de los manifiestos y de los ficheros que lee el panel. Un cambio
 # incompatible lo sube; quien restaura usa el copias.sh que viaja en la propia
@@ -774,6 +776,7 @@ al_salir() {
   # Los temporales de las supresiones (datos personales) se van también si la
   # restauración se corta: los de TRABAJO con él y el del volumen aquí.
   limpiar_supresiones_pendientes
+  if [[ -n "$ENSAYO_DIR" ]]; then limpiar_ensayo; fi
   if [[ -n "$TRABAJO" && -d "$TRABAJO" ]]; then rm -rf "$TRABAJO"; fi
   if [[ -f "$ESTADO_DIR/estado.json" ]] && jq -e --arg pid "$$" '.enCurso.pid == ($pid | tonumber)' "$ESTADO_DIR/estado.json" >/dev/null 2>&1; then
     fin_en_curso 2>/dev/null || true
@@ -1316,6 +1319,8 @@ cmd_copia() {
   cargar_config
   tomar_cerrojo
   COPIA_EN_MARCHA=1; INICIO_COPIA="$(ahora_iso)"; ALCANCE_COPIA="$alcance"; MOTIVO_COPIA="$motivo"
+  # Restos de un ensayo que se cortó con el servidor (un reinicio): nadie más los retiraría.
+  limpiar_ensayo
   localizar_skyway
   localizar_mailway
   estado_base
@@ -3452,7 +3457,7 @@ cmd_atender() {
   localizar_skyway
   [[ -n "$DIR_PANEL" ]] || return 0
   dir_panel_seguro peticiones || die "La carpeta de peticiones del panel no es una carpeta normal dentro del volumen: no se atiende."
-  local f nombre peticion accion alcance proyecto ejecucion resultado detalle
+  local f nombre peticion accion alcance proyecto ejecucion buzon resultado detalle
   for f in "$DIR_PANEL"/peticiones/*; do
     [[ -e "$f" ]] || continue
     nombre="$(basename "$f")"
@@ -3460,7 +3465,7 @@ cmd_atender() {
     # 32 KB: la de configuración lleva varios secretos cifrados (unos 700 bytes cada uno).
     if [[ "$nombre" =~ ^[0-9]{13}-[0-9a-f]{4}\.json$ && -f "$f" && ! -L "$f" && $(stat -c %s "$f") -lt 32768 ]]; then peticion="$(cat "$f")"; fi
     rm -f "$f"
-    jq -e '.formato == 1 and (.accion | IN("copia", "comprobar", "kit", "configurar", "ajustes"))' >/dev/null 2>&1 <<< "$peticion" || {
+    jq -e '.formato == 1 and (.accion | IN("copia", "comprobar", "ensayo", "kit", "configurar", "ajustes"))' >/dev/null 2>&1 <<< "$peticion" || {
       [[ -n "$peticion" ]] && estado_set '.ultimaPeticion = {id: $id, accion: null, resultado: "fallida", detalle: "Petición no válida.", fecha: $f}' --arg id "${nombre%.json}" --arg f "$(ahora_iso)"
       continue
     }
@@ -3485,6 +3490,13 @@ cmd_atender() {
     case "$accion" in
       copia) args=(copia --motivo panel);;
       comprobar) args=(comprobar);;
+      ensayo)
+        # cmd_ensayo valida cada valor; con «--opción valor» ninguno puede pasar por otra opción.
+        args=(ensayo)
+        buzon="$(jq -r '.buzon // empty' <<< "$peticion")"
+        if [[ -n "$proyecto" ]]; then args+=(--proyecto "$proyecto"); fi
+        if [[ -n "$buzon" ]]; then args+=(--buzon "$buzon"); fi
+        if [[ -n "$ejecucion" ]]; then args+=(--ejecucion "$ejecucion"); fi;;
       kit)
         [[ "$alcance" =~ ^(todo|skyway|correo|proyecto)$ ]] || continue
         args=(kit "$alcance")
@@ -3962,6 +3974,7 @@ ${C_BOLD}skyway copias${C_RESET} — copias externas cifradas (S3) de Skyway, su
   ${C_ACC}extraer${C_RESET} <carpeta>             Saca ficheros de una copia sin tocar nada en marcha
   ${C_ACC}kit${C_RESET} [todo|skyway|correo|proyecto <x>]   ZIP para guardar en local (se descodifica con la contraseña)
   ${C_ACC}comprobar${C_RESET} [--a-fondo]         Revisa el repositorio y prueba a restaurar la base del panel
+  ${C_ACC}ensayo${C_RESET} [--proyecto prj_…] [--buzon a@b.es]   Carga esas bases y abre ese buzón desde la copia, aislados
   ${C_ACC}mantenimiento${C_RESET}                 Retención y limpieza ahora (la copia diaria lo hace automáticamente)
   ${C_ACC}proyectos-excluidos${C_RESET}           Proyectos fuera de las copias externas: excluir, incluir o retirar <prj_…>
   ${C_ACC}datos-recuperacion${C_RESET}            Lo que hay que guardar fuera para restaurar en otro servidor
@@ -4006,6 +4019,7 @@ main() {
     extraer) cmd_extraer "$@";;
     kit) cmd_kit "$@";;
     comprobar) cmd_comprobar "$@";;
+    ensayo) cmd_ensayo "$@";;
     mantenimiento) cmd_mantenimiento;;
     proyectos-excluidos) cmd_proyectos_excluidos "$@";;
     datos-recuperacion) cmd_datos_recuperacion;;

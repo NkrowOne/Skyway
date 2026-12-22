@@ -449,7 +449,7 @@ function ReemplazoDialog({
                 {p.proxied ? ', con el proxy de Cloudflare.' : ', sin proxy.'}
               </>
             )}{' '}
-            El cambio se hace en una sola operación y Skyway guarda una copia de lo que sustituye: puedes restaurarlo en Ajustes →
+            El cambio se hace en una sola operación y Skyway guarda una copia de los registros sustituidos: puedes restaurarlo en Ajustes →
             Cloudflare.
           </p>
           {p.avisos.length > 0 && (

@@ -390,7 +390,7 @@ export default function MailModal({
         {blocked && (
           <p role="alert" className="rounded-lg border border-warn/30 bg-warn/[.07] px-3 py-2 text-xs text-sub">
             {data.accountSuspended
-              ? 'La cuenta de este proyecto está suspendida: no es posible crear dominios ni buzones, ni conectar servicios. Lo ya creado sigue funcionando.'
+              ? 'La cuenta de este proyecto está suspendida: no es posible crear dominios ni buzones, ni conectar servicios. Los servicios ya creados siguen funcionando.'
               : 'El cliente de correo de este proyecto está suspendido en Mailway: no es posible crear dominios ni buzones, ni conectar servicios.'}
           </p>
         )}
@@ -1021,7 +1021,7 @@ function DomainsTab({
                 </>
               ) : (
                 <li>
-                  Según la versión del servidor de correo, lo que se envíe desde aquí a direcciones de este dominio (por ejemplo, el
+                  Según la versión del servidor de correo, el correo enviado desde aquí a direcciones de este dominio (por ejemplo, el
                   formulario de contacto de la web) puede permanecer en este servidor aunque el MX siga allí: la tarjeta del dominio
                   indicará cómo se entrega. Si el dominio ya tiene un SPF, complétalo con el valor que se indique en ella en lugar de
                   sustituirlo.
@@ -1945,7 +1945,7 @@ function CloudflareDialog({
           {porRegistro && p.summary.conflict > 0 && (
             <div className="rounded-lg border border-warn/30 bg-warn/[.07] px-3 py-2 text-xs text-sub">
               <p>
-                Marca en cada conflicto si se reemplaza. Mailway guarda una copia de lo que reemplaza para poder deshacerlo. Si el
+                Marca en cada conflicto si se reemplaza. Mailway guarda una copia de los registros reemplazados, para poder restaurarlos. Si el
                 dominio recibe actualmente correo en otro proveedor, dejará de recibirlo allí en cuanto se cambie el MX: hazlo solo al
                 trasladar el correo a este servidor, y conserva el resto (autodiscover, el <span className="font-mono">mail.</span> del
                 hosting) hasta terminar la importación y la reconfiguración de los dispositivos.
@@ -1955,7 +1955,7 @@ function CloudflareDialog({
                   <Button variant="secondary" size="sm" onClick={() => setSeleccion(cambioProveedor)} disabled={!canManage}>
                     Hacer el cambio de proveedor
                   </Button>
-                  <span>Marca solo el MX y lo que debe crearse con él; el resto se conserva.</span>
+                  <span>Marca solo el MX y los registros que deben crearse con él; el resto se conserva.</span>
                 </div>
               )}
             </div>

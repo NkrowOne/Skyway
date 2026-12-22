@@ -24,7 +24,7 @@ export function nombreDns(n: string): string {
  * al resto se le dice quién.
  */
 export function entregaMientrasMxFuera(dominio: string, recepcionExterna: boolean | null | undefined, isAdmin: boolean): string {
-  const desdeAqui = `lo que se envíe a @${dominio} desde este servidor (la web, otros buzones, la API de envío)`;
+  const desdeAqui = `el correo enviado a @${dominio} desde este servidor (la web, otros buzones, la API de envío)`;
   if (recepcionExterna === true) {
     return `Hasta que cambies el MX, ${desdeAqui} se entrega allí y los buzones de aquí no reciben nada todavía.`;
   }

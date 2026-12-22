@@ -23,7 +23,7 @@ export const DESTINO_DE_TABLAS: Readonly<Record<string, readonly [Destino, strin
   quotes: ['se_vacia', 'Con deuda, los aceptados se conservan hasta cobrar'],
   mail_log: ['se_vacia', 'Destinatario y asunto'],
   altas_web: ['se_vacia', 'Negocio, municipio, buzones y enlaces; su historial se borra'],
-  provision_jobs: ['se_vacia', 'Detalle de lo que se activó'],
+  provision_jobs: ['se_vacia', 'Detalle de los servicios activados'],
   exportaciones: ['se_vacia', 'Se borra el ZIP; queda la fecha de la entrega'],
   documentos: ['se_vacia', 'Se borran los que no prueban un contrato ni un pago; el contrato, 5 años; los pagos, 6'],
   // Prueba, contabilidad y medidas sin datos personales.
@@ -37,7 +37,7 @@ export const DESTINO_DE_TABLAS: Readonly<Record<string, readonly [Destino, strin
   pending_charges: ['se_conserva', 'Conceptos por facturar, sin datos personales'],
   workspace_subscriptions: ['se_conserva', 'Qué se contrató y cuándo, sin datos personales'],
   workspace_plan_periods: ['se_conserva', 'Historial del plan, sin datos personales'],
-  registros_dominio: ['se_conserva', 'El dominio sigue siendo del cliente: hace falta para su traslado'],
+  registros_dominio: ['se_conserva', 'El dominio sigue siendo del cliente: es necesario para su traslado'],
   renovaciones_dominio: ['se_conserva', 'Igual que el registro del dominio'],
   recordatorios_renovacion: ['se_conserva', 'Fechas de los avisos, sin destinatario'],
   avisos_impago: ['se_conserva', 'Fechas de los avisos, sin destinatario'],

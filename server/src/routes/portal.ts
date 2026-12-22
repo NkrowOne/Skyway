@@ -373,7 +373,7 @@ const acceptSchema = z.object({
 });
 
 const legalAcceptSchema = z.object({
-  name: z.string().trim().min(2, 'Indique el nombre de quien acepta.').max(120),
+  name: z.string().trim().min(2, 'Indica el nombre de quien acepta.').max(120),
   accept: z.literal(true, { errorMap: () => ({ message: 'Es necesario aceptar el contrato de encargo del tratamiento y las condiciones de dominios.' }) }),
   versions: z.record(z.enum(ID_DOCUMENTOS), z.string().max(40)),
   hashes: huellasVistasSchema,

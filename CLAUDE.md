@@ -64,6 +64,7 @@ npm run lint        # reglas de hooks de React en la web (orden de hooks, depend
 npm test            # pruebas del servidor (vitest, base SQLite temporal por fichero)
 npm start           # producción, todo en :4000
 sudo bash scripts/copias/prueba-real.sh   # copias externas con Docker, restic y un S3 local (unos minutos)
+sudo bash scripts/copias/prueba-ensayo.sh # ensayo de restauración con PostgreSQL y Stalwart (un minuto)
 ```
 
 **`npm run typecheck` y `npm test` son la verificación mínima obligatoria** tras

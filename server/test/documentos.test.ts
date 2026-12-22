@@ -33,7 +33,8 @@ import { closeDb, createUser, createWorkspaceRow, initDb, insertApiToken, insert
 import { CODIGO_INTENTOS, CODIGO_TTL_MS, MAX_PDF_BYTES, documentosTick, errorPdf, firmasDe, getDocumento, leerFichero, registroIntegro } from '../src/documentos';
 import { cuentaConContrato, estadoLegalDe, registrarFinContrato } from '../src/legal';
 import { activarLegalWeb, sincronizarLegalWeb } from '../src/legalweb';
-import { plantillaDe, rellenar } from '../src/plantillasdocumentos';
+import { plantillaDe, rellenar, mismosSubencargados } from '../src/plantillasdocumentos';
+import { textoDePagina } from '../src/legaltexto';
 import { purgarPlazos } from '../src/plazos';
 import { generatePortalKey } from '../src/portalauth';
 import type { UserRow, WorkspaceRow } from '../src/types';
@@ -130,6 +131,13 @@ describe('plantillas', () => {
     expect(() => rellenar('{{falta}}', {})).toThrow('falta');
   });
 
+  it('compara los subencargados con la página, aunque lleve enlaces', () => {
+    const pagina = textoDePagina('<main><div data-legal="texto"><p>Escriba a <a href="mailto:a@b.test">a@b.test</a>.</p><h2>Anexo II. Subencargados</h2><ul><li>Uno (Alemania).</li><li>Dos (Francia).</li></ul></div></main>');
+    expect(pagina).toContain('Enlaces: mailto:a@b.test');
+    expect(mismosSubencargados('- Uno (Alemania).\n- Dos (Francia).', pagina)).toBe(true);
+    expect(mismosSubencargados('- Uno (Alemania).', pagina)).toBe(false);
+  });
+
   it('sin datos fiscales del cliente o con un campo vacío no se genera nada', async () => {
     const sinDatos = await generar({ workspaceId: otra.id });
     expect(sinDatos.status).toBe(409);
@@ -143,7 +151,7 @@ describe('plantillas', () => {
   it('el anexo se genera con sus apartados', async () => {
     const r = await generar({
       tipo: 'anexo_medida',
-      campos: { servicio: 'reserva de citas', presupuesto: 'PRE1', personas: 'clientes', datos: 'nombre', proveedores: 'Ejemplo, Alemania, servidor, UE', citas: 'si' },
+      campos: { servicio: 'reserva de citas', presupuesto: 'PRE1', personas: 'clientes', datos: 'nombre', categorias: 'ninguna', proveedores: 'Ejemplo, Alemania, servidor, UE', citas: 'si' },
     });
     expect(r.status, JSON.stringify(r.json)).toBe(201);
     const borrado = await call('DELETE', `/api/documentos/${r.json.documento.id}`, conSesion());
@@ -164,6 +172,9 @@ describe('firma en línea', () => {
     expect(e.json).toMatchObject({ avisado: false, documento: { estado: 'pendiente' } });
     // Sin marcar el aviso no sale ningún correo.
     expect(correo.enviados).toHaveLength(0);
+    // El aviso explica cómo acceder: es la primera vez que muchos clientes abren su Área.
+    expect((await call('POST', `/api/documentos/${id}/avisar`, conSesion(), {})).json.avisado).toBe(true);
+    expect(JSON.stringify(ultimo())).toContain('accede con este correo, ana@cliente.test');
 
     const ver = await call('GET', `${base()}/${id}`, portal());
     expect(ver.status).toBe(200);
@@ -202,7 +213,7 @@ describe('firma en línea', () => {
     // Vale como el contrato aceptado, sin las condiciones de dominios.
     expect(cuentaConContrato(ws.id, ['encargo'])).toBe(true);
     expect(cuentaConContrato(ws.id)).toBe(false);
-    expect(estadoLegalDe(ws.id).find((d) => d.documento === 'encargo')?.aceptada?.version).toBe('1.1');
+    expect(estadoLegalDe(ws.id).find((d) => d.documento === 'encargo')?.aceptada?.version).toBe(plantillaDe('encargo')!.version);
 
     // Un firmado ni se anula ni se borra ni se vuelve a firmar.
     expect((await call('POST', `/api/documentos/${id}/anular`, conSesion(), { motivo: 'prueba' })).status).toBe(409);
@@ -428,6 +439,52 @@ describe('archivo', () => {
   });
 });
 
+describe('anexo de servicios a medida', () => {
+  const datos = { cliente: 'Ágata', servicio: 'Web', presupuesto: 'P-1', personas: 'clientes', datos: 'nombre', categorias: 'datos de afiliación sindical', proveedores: 'Uno' };
+  const texto = (casillas: Record<string, string>) => rellenar(plantillaDe('anexo_medida')!.cuerpo, { ...datos, ...casillas });
+
+  it('la cita se cambia con un enlace privado, y en un centro sanitario con un código', () => {
+    const corriente = texto({ citas: 'si' });
+    expect(corriente).toContain('enlace privado');
+    expect(corriente).toContain('Categorías especiales: ninguna.');
+    expect(corriente).not.toContain('código de un solo uso');
+    const sanitario = texto({ citas: 'si', salud: 'si' });
+    expect(sanitario).toContain('código de un solo uso');
+    expect(sanitario).toContain('Categorías especiales: datos de afiliación sindical.');
+    expect(sanitario).not.toContain('enlace privado');
+    for (const t of [corriente, sanitario, texto({ salud: 'si' })]) expect(t).not.toMatch(/\{\{|\}\}/);
+  });
+});
+
+describe('mensaje para el cliente', () => {
+  it('va en el correo de aviso, queda guardado y se repite con él', async () => {
+    const id = (await generar()).json.documento.id;
+    const enviar = (avisar: boolean) => call('POST', `/api/documentos/${id}/enviar`, conSesion(), { firmo: true, avisar, mensaje: 'Hay un proveedor nuevo.' });
+    expect((await enviar(false)).status).toBe(400);
+    expect(getDocumento(id).estado).toBe('borrador');
+    const r = await enviar(true);
+    expect(r.json.avisado).toBe(true);
+    expect(JSON.stringify(ultimo())).toContain('Hay un proveedor nuevo.');
+    expect(r.json.documento.eventos.find((e: Json) => e.tipo === 'mensaje_cliente').detalle).toBe('Hay un proveedor nuevo.');
+    correo.enviados.length = 0;
+    await call('POST', `/api/documentos/${id}/avisar`, conSesion(), {});
+    expect(JSON.stringify(ultimo())).toContain('Hay un proveedor nuevo.');
+  });
+});
+
+describe('autorización para mostrar la web', () => {
+  it('nombra a quien firma según su papel', async () => {
+    const texto = (papel: string) =>
+      rellenar(plantillaDe('permiso_web')!.cuerpo, { cliente: 'Ágata', firmante: 'Ana García', papel, del_negocio: 'del taller', imagenes: 'imágenes de su web' });
+    expect(texto('titular')).toContain('Ana García, titular de Ágata, autoriza a Nubimio');
+    const r = await generar({ tipo: 'permiso_web', campos: { del_negocio: 'del taller', imagenes: 'imágenes de su web' } });
+    expect(r.status, JSON.stringify(r.json)).toBe(201);
+    // Es voluntaria: nunca sale entre los documentos que le faltan a una cuenta.
+    const { necesarios } = (await call('GET', `/api/workspaces/${ws.id}/documentos`, conSesion())).json;
+    expect(necesarios.map((n: Json) => n.tipo)).not.toContain('permiso_web');
+  });
+});
+
 describe('plazo de conservación', () => {
   it('a los cinco años del fin se borra con sus ficheros, salvo una reclamación abierta', async () => {
     const fin = createWorkspaceRow('Cliente que se fue');
@@ -479,23 +536,39 @@ describe('la versión del contrato es la que publica la web', () => {
 
   it('una versión que solo cambia los subencargados sale sin tocar la plantilla', async () => {
     expect(await sincronizarLegalWeb()).toBe(true);
-    web.version = '1.2';
+    web.version = '1.9';
     const r = await generar({ workspaceId: ws.id });
     expect(r.status, JSON.stringify(r.json)).toBe(201);
-    expect(r.json.documento.version).toBe('1.2');
+    expect(r.json.documento.version).toBe('1.9');
     expect(await alDia()).toBe(true);
+  });
+
+  it('avisa si los subencargados no son los publicados, y el cliente no ve ese aviso', async () => {
+    const lista = 'Servidor: Uno (Alemania).\nCopias: Dos (Países Bajos).';
+    web.clausulas = `${publicadas.replace('Servidor de otro país', '')} ${lista}`;
+    const aviso = (d: Json) => d.eventos.filter((e: Json) => e.tipo === 'subencargados_distintos');
+    const igual = (await generar({ workspaceId: ws.id, campos: { subencargados: lista } })).json.documento;
+    expect(aviso(igual)).toHaveLength(0);
+    const falta = (await generar({ workspaceId: ws.id, campos: { subencargados: lista.split('\n')[0] } })).json.documento;
+    expect(aviso(falta)).toHaveLength(1);
+    expect(listAudit({ action: 'documento_creado' })[0].detail).toContain('subencargados distintos');
+    const enviar = (motivo?: string) => call('POST', `/api/documentos/${falta.id}/enviar`, conSesion(), { firmo: true, motivo });
+    expect((await enviar()).json.code).toBe('reason_required');
+    expect(getDocumento(falta.id).estado).toBe('borrador');
+    const enviado = await enviar('El cliente no contrata las copias.');
+    expect(enviado.json.documento.eventos.find((e: Json) => e.tipo === 'subencargados_motivo').detalle).toBe('El cliente no contrata las copias.');
   });
 
   it('un borrador de una versión anterior no se envía', async () => {
     const id = (await generar({ workspaceId: ws.id })).json.documento.id;
-    web.version = '1.3';
+    web.version = '1.10';
     const r = await call('POST', `/api/documentos/${id}/enviar`, conSesion(), { firmo: true });
     expect([r.status, r.json.code]).toEqual([409, 'version_outdated']);
     expect(getDocumento(id).estado).toBe('borrador');
   });
 
   it('con otras cláusulas publicadas, o sin poder leerlas, no se genera nada', async () => {
-    web.version = '1.4';
+    web.version = '1.11';
     web.clausulas = publicadas.replace('cuarenta y ocho (48) horas', 'veinticuatro (24) horas');
     expect((await generar({ workspaceId: ws.id })).json.code).toBe('template_outdated');
     expect(await alDia()).toBe(false);

@@ -19,6 +19,7 @@
  * versión anterior se archiva y se retira después de esa parada.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import './relojrapido';
 import { closeDb, createDeployment, createProject, createService, getDeployment, getService, initDb, listAlerts, setEnv, updateDeployment } from '../src/db';
 import { awaitDeployment, triggerDeploy } from '../src/deploy/deployer';
 import { AUTODEPLOY_ALERT_TYPE, fireAlert } from '../src/alerts';

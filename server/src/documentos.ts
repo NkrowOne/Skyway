@@ -32,7 +32,7 @@ import { getWorkspace, listWorkspaceUsers, negocioAll, negocioGet, negocioRun, t
 import { sinAcentos } from './documentosesquema';
 import { DOCUMENTOS_LEGALES, documentoLegal } from './legal';
 import { estadoLegalWeb, sincronizarLegalWeb, textoVigente } from './legalweb';
-import { CASOS, CasoId, Plantilla, coincideConPublicado, plantillaDe, rellenar, tipoDocumento, tiposDePrueba } from './plantillasdocumentos';
+import { CASOS, CasoId, Plantilla, coincideConPublicado, mismosSubencargados, plantillaDe, rellenar, tipoDocumento, tiposDePrueba } from './plantillasdocumentos';
 import { UserRow, WorkspaceRow } from './types';
 
 export type EstadoDocumento = 'borrador' | 'pendiente' | 'por_revisar' | 'firmado' | 'rechazado' | 'anulado' | 'archivado';
@@ -191,12 +191,15 @@ export const llevaFirmaDigital = (b: Buffer): boolean => b.includes('/ByteRange'
 // Registro de hechos
 // ---------------------------------------------------------------------------
 
+/** Cabe entero el mensaje al cliente: es la prueba de lo que se le dijo. */
+export const MAX_DETALLE = 1000;
+
 const huellaEvento = (anterior: string, e: Omit<EventoRow, 'id' | 'huella'>): string =>
   sha256(JSON.stringify([anterior, e.documento_id, e.tipo, e.actor, e.detalle, e.ip, e.at]));
 
 function evento(docId: string, tipo: string, actor: Pick<Actor, 'nombre' | 'ip'>, detalle = '', at = Date.now()): void {
   const anterior = negocioGet<{ huella: string }>('SELECT huella FROM documento_eventos WHERE documento_id = ? ORDER BY id DESC LIMIT 1', docId)?.huella ?? '';
-  const e = { documento_id: docId, tipo, actor: limpio(actor.nombre, 200), detalle: limpio(detalle, 500), ip: limpio(actor.ip, 64), at };
+  const e = { documento_id: docId, tipo, actor: limpio(actor.nombre, 200), detalle: limpio(detalle, MAX_DETALLE), ip: limpio(actor.ip, 64), at };
   negocioRun(
     'INSERT INTO documento_eventos (documento_id, tipo, actor, detalle, ip, at, huella) VALUES (?, ?, ?, ?, ?, ?, ?)',
     docId, tipo, e.actor, e.detalle, e.ip, at, huellaEvento(anterior, e),
@@ -498,9 +501,9 @@ export function plantillaAlDia(plantilla: Plantilla): boolean {
  * una que cambia las cláusulas no sale ningún contrato con el texto antiguo.
  * Hasta la primera lectura buena de la web vale la versión de la plantilla.
  */
-async function versionVigente(plantilla: Plantilla): Promise<string> {
+async function versionVigente(plantilla: Plantilla): Promise<{ version: string; publicado: string }> {
   const doc = documentoPublicado(plantilla);
-  if (!doc) return plantilla.version;
+  if (!doc) return { version: plantilla.version, publicado: '' };
   if (!(await sincronizarLegalWeb())) {
     throw new DocumentoError(503, 'legal_unavailable', 'No se ha podido leer en la web la versión vigente del contrato. Inténtalo de nuevo en unos minutos.');
   }
@@ -508,7 +511,7 @@ async function versionVigente(plantilla: Plantilla): Promise<string> {
   if (!plantillaAlDia(plantilla)) {
     throw new DocumentoError(409, 'template_outdated', `La web publica la versión ${version} de «${doc.titulo}» con otras cláusulas. Hay que actualizar la plantilla antes de crear o enviar este documento.`);
   }
-  return version;
+  return { version, publicado: textoVigente(doc.id, version) };
 }
 
 export async function generarDocumento(
@@ -523,9 +526,13 @@ export async function generarDocumento(
   exigirFirmante(datos.firmante);
   const cliente = parteCliente(ws, datos.firmante);
   const nosotros = parteNubimio();
-  const version = await versionVigente(plantilla);
+  const { version, publicado } = await versionVigente(plantilla);
 
-  const valores: Record<string, string> = { cliente: ws.name };
+  const valores: Record<string, string> = {
+    cliente: ws.name,
+    firmante: limpio(datos.firmante.nombre, 120),
+    papel: datos.firmante.calidad === 'Titular, en su propio nombre' ? 'titular' : datos.firmante.calidad.toLowerCase(),
+  };
   for (const c of plantilla.campos) {
     const v = (datos.campos[c.id] ?? '').trim();
     if (c.tipo === 'casilla') valores[c.id] = v === 'si' ? 'si' : '';
@@ -544,7 +551,7 @@ export async function generarDocumento(
   }
   if (valores.proveedores) valores.proveedores = valores.proveedores.split(/\r?\n/).map((l) => l.trim().replace(/[.;]$/, '')).filter(Boolean).join('; ');
 
-  return crear({ workspace: ws, tipo: tipo.id, titulo: tipo.titulo, version, notas: datos.notas ?? '' }, 'plantilla', actor, (referencia, at) =>
+  const d = await crear({ workspace: ws, tipo: tipo.id, titulo: tipo.titulo, version, notas: datos.notas ?? '' }, 'plantilla', actor, (referencia, at) =>
     renderDocumentoPdf({
       referencia,
       autor: brandName(),
@@ -565,6 +572,11 @@ export async function generarDocumento(
       creado: at,
     }),
   );
+  // Se puede cambiar a propósito, pero quitar uno que se usa deja sin autorización del cliente: queda anotado y el panel avisa.
+  if (publicado && valores.subencargados && !mismosSubencargados(valores.subencargados, publicado)) {
+    evento(d.id, 'subencargados_distintos', actor, `La lista no es la del anexo II de la versión ${version} publicada en la web.`);
+  }
+  return d;
 }
 
 export async function subirDocumento(
@@ -615,17 +627,25 @@ export function urlDocumentoCliente(docId: string): string {
  * Firma por Nubimio y lo deja listo para que firme el cliente. Avisarle por
  * correo es aparte (`avisar`): sin marcarlo, no sale ningún correo.
  */
-export async function enviarAFirmar(docId: string, o: { avisar: boolean }, actor: Actor): Promise<{ documento: DocumentoRow; avisado: boolean; motivo: string | null }> {
+export async function enviarAFirmar(docId: string, o: { avisar: boolean; motivo?: string; mensaje?: string }, actor: Actor): Promise<{ documento: DocumentoRow; avisado: boolean; motivo: string | null }> {
   const d = getDocumento(docId);
   if (!d.workspace_id || !tipoDocumento(d.tipo)?.seFirma) throw new DocumentoError(409, 'not_signable', 'Este documento no se firma: archívalo.');
   const { firmante } = parteNubimio();
   const plantilla = d.origen === 'plantilla' ? plantillaDe(d.tipo) : undefined;
   if (plantilla) {
-    const version = await versionVigente(plantilla);
+    const { version } = await versionVigente(plantilla);
     if (version !== d.version) {
       throw new DocumentoError(409, 'version_outdated', `Este borrador es de la versión ${d.version} y la vigente es la ${version}. Elimínalo y crea otro.`);
     }
   }
+  // Otra lista de subencargados puede ser correcta, pero quien la envía deja escrito por qué.
+  const distintos = eventosDe(docId).some((e) => e.tipo === 'subencargados_distintos');
+  const motivo = o.motivo?.trim() ?? '';
+  if (distintos && motivo.length < 3) {
+    throw new DocumentoError(400, 'reason_required', 'Los subencargados no son los publicados en la web. Indica el motivo antes de enviar el documento.');
+  }
+  const mensaje = o.mensaje?.trim() ?? '';
+  if (mensaje && !o.avisar) throw new DocumentoError(400, 'validation', 'El mensaje va en el correo de aviso: marca «Avisar al cliente por correo».');
   const f = fichero(docId, 'original');
   // Se comprueba que el PDF está entero antes de poner nuestra firma en él.
   await leerFichero(docId, 'original');
@@ -650,6 +670,8 @@ export async function enviarAFirmar(docId: string, o: { avisar: boolean }, actor
       user_id: actor.userId,
       at,
     });
+    if (distintos) evento(docId, 'subencargados_motivo', actor, motivo, at);
+    if (mensaje) evento(docId, 'mensaje_cliente', actor, mensaje, at);
     evento(docId, 'firmado_nubimio', actor, `Huella ${f.sha256}`, at);
   });
   const r = o.avisar ? await avisarCliente(docId, actor) : { avisado: false, motivo: null };
@@ -666,19 +688,22 @@ export async function avisarCliente(docId: string, actor: Actor): Promise<{ avis
   if (!url) return { avisado: false, motivo: 'Falta la dirección de la web en los ajustes del Área de clientes.' };
   if (!canSendMail()) return { avisado: false, motivo: 'El correo saliente no está configurado.' };
   const ws = getWorkspace(d.workspace_id);
+  // Se guarda con el documento: si el aviso se repite, el mensaje va otra vez.
+  const mensaje = eventosDe(docId).filter((e) => e.tipo === 'mensaje_cliente').at(-1)?.detalle;
   const r = await sendBrandMail({
     to: owner.email,
-    formal: true,
     kind: 'legal_sign',
     workspaceId: d.workspace_id,
     subject: `Documento para firmar: ${d.titulo}`,
-    heading: 'Tiene un documento para firmar',
+    heading: 'Tienes un documento para firmar',
     label: 'Documentos',
     preheader: `${d.titulo}, referencia ${d.referencia}.`,
     paragraphs: [
       saludoCorreo(ws?.contact_name),
-      `Hemos preparado el documento **${d.titulo}** para su firma. Puede leerlo, descargarlo y firmarlo en su Área de clientes.`,
-      'Para firmar en línea le enviaremos un código a este correo. Si lo prefiere, puede firmarlo con su certificado electrónico o en papel y subirlo en la misma página.',
+      `El documento **${d.titulo}** está listo para tu firma. Puedes leerlo y descargarlo en tu Área de clientes.`,
+      ...(mensaje ? [mensaje] : []),
+      `Abre el documento con el botón y accede con este correo, ${owner.email}. Recibirás otro mensaje con un enlace de acceso de un solo uso, válido durante 15 minutos. Después, abre «Documentos».`,
+      'Para la firma en línea, recibirás un código en este correo. También puedes firmar con tu certificado electrónico o en papel y subir el PDF en la misma página.',
     ],
     details: [
       { label: 'Documento', value: d.titulo },
@@ -775,10 +800,10 @@ export function correoTapado(correo: string): string {
 export async function pedirCodigo(docId: string, user: UserRow, actor: Actor): Promise<{ correo: string; expiraEn: number }> {
   const d = getDocumento(docId);
   if (d.estado !== 'pendiente') throw new DocumentoError(409, 'document_state', 'Este documento ya no está pendiente de firma.');
-  if (!canSendMail()) throw new DocumentoError(503, 'mail_not_configured', 'No se puede enviar el código en este momento. Inténtelo más tarde.');
+  if (!canSendMail()) throw new DocumentoError(503, 'mail_not_configured', 'No se puede enviar el código en este momento. Inténtalo más tarde.');
   const at = Date.now();
   const anterior = negocioGet<{ enviado_at: number }>('SELECT enviado_at FROM documento_codigos WHERE documento_id = ?', docId);
-  if (anterior && at - anterior.enviado_at < CODIGO_ESPERA_MS) throw new DocumentoError(429, 'rate_limited', 'Acabamos de enviarle un código. Espere un minuto antes de pedir otro.');
+  if (anterior && at - anterior.enviado_at < CODIGO_ESPERA_MS) throw new DocumentoError(429, 'rate_limited', 'Acabamos de enviarte un código. Espera un minuto antes de pedir otro.');
   const f = fichero(docId, 'original');
   const codigo = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
   negocioRun(
@@ -803,7 +828,7 @@ export async function pedirCodigo(docId: string, user: UserRow, actor: Actor): P
   });
   if (!r.ok) {
     negocioRun('DELETE FROM documento_codigos WHERE documento_id = ?', docId);
-    throw new DocumentoError(502, 'mail_failed', 'No se ha podido enviar el código. Inténtelo de nuevo en unos minutos.');
+    throw new DocumentoError(502, 'mail_failed', 'No se ha podido enviar el código. Inténtalo de nuevo en unos minutos.');
   }
   evento(docId, 'codigo_enviado', actor, `Al correo ${user.email}`, at);
   return { correo: correoTapado(user.email), expiraEn: at + CODIGO_TTL_MS };
@@ -820,7 +845,7 @@ export async function firmarEnLinea(
   if (d.estado !== 'pendiente') throw new DocumentoError(409, 'document_state', 'Este documento ya no está pendiente de firma.');
   const f = fichero(docId, 'original');
   // La huella que enseñó la página: se firma lo que se ha leído.
-  if (datos.sha256 !== f.sha256) throw new DocumentoError(409, 'document_changed', 'El documento no es el que tenía abierto. Vuelva a cargar la página.');
+  if (datos.sha256 !== f.sha256) throw new DocumentoError(409, 'document_changed', 'El documento no es el que tenías abierto. Vuelve a cargar la página.');
   await leerFichero(docId, 'original');
 
   // El intento se gasta antes de comparar: varias peticiones a la vez no suman más de los que hay.
@@ -829,7 +854,7 @@ export async function firmarEnLinea(
     docId, user.id, f.sha256, Date.now(), CODIGO_INTENTOS,
   );
   const fila = negocioGet<{ hash: string; enviado_at: number; correo: string }>('SELECT hash, enviado_at, correo FROM documento_codigos WHERE documento_id = ?', docId);
-  if (gastado !== 1 || !fila) throw new DocumentoError(400, 'code_expired', 'El código ha caducado o se han agotado los intentos. Pida otro.');
+  if (gastado !== 1 || !fila) throw new DocumentoError(400, 'code_expired', 'El código ha caducado o se han agotado los intentos. Pide otro.');
   const dado = Buffer.from(hashCodigo(docId, f.sha256, user.id, datos.codigo));
   if (!crypto.timingSafeEqual(dado, Buffer.from(fila.hash))) {
     evento(docId, 'codigo_erroneo', actor);
@@ -902,7 +927,7 @@ export async function subirFirmado(
   exigirFirmante(datos);
   exigirPdf(datos.pdf);
   if (datos.metodo === 'certificado' && !llevaFirmaDigital(datos.pdf)) {
-    throw new DocumentoError(400, 'signature_not_found', 'Este PDF no lleva ninguna firma con certificado. Fírmelo con AutoFirma y suba el PDF firmado.');
+    throw new DocumentoError(400, 'signature_not_found', 'Este PDF no lleva ninguna firma con certificado. Fírmalo con AutoFirma y sube el PDF firmado.');
   }
   const d = getDocumento(docId);
   const desde: EstadoDocumento[] = o.revisado ? ['borrador', 'pendiente'] : ['pendiente'];
@@ -996,7 +1021,10 @@ export function fechaPrueba(ms: number): string {
 
 const HECHOS: Record<string, string> = {
   creado: 'Documento creado',
+  subencargados_distintos: 'Subencargados distintos de los publicados',
+  subencargados_motivo: 'Motivo de los subencargados distintos',
   firmado_nubimio: 'Firmado por Nubimio',
+  mensaje_cliente: 'Mensaje para el cliente en el aviso',
   avisado: 'Aviso enviado al cliente',
   codigo_enviado: 'Código de firma enviado',
   codigo_erroneo: 'Código incorrecto',
@@ -1013,6 +1041,8 @@ const HECHOS: Record<string, string> = {
   reclamacion_cerrada: 'Reclamación cerrada',
   justificante: 'Justificante emitido',
 };
+/** Hechos que no salen en el justificante: están en el historial, y el cliente puede pedirlo. */
+const FUERA_DEL_JUSTIFICANTE = new Set(['descargado', 'subencargados_distintos', 'subencargados_motivo']);
 export const nombreHecho = (tipo: string): string => HECHOS[tipo] ?? tipo;
 
 async function crearJustificante(d: DocumentoRow): Promise<void> {
@@ -1053,9 +1083,10 @@ async function crearJustificante(d: DocumentoRow): Promise<void> {
         .join('\n'),
       'La huella identifica el fichero: si el PDF cambia en un solo carácter, la huella es otra. Se puede comprobar con cualquier programa que calcule SHA-256.',
       ...[...firmas].sort((a) => (a.parte === 'cliente' ? -1 : 1)).map(bloqueFirma),
-      '## Registro de hechos',
+      '## Hechos de la firma',
+      'Este apartado recoge los hechos de la firma. Si necesita el historial completo del documento, puede solicitarlo a hola@nubimio.com.',
       eventosDe(d.id)
-        .filter((e) => e.tipo !== 'descargado')
+        .filter((e) => !FUERA_DEL_JUSTIFICANTE.has(e.tipo))
         .map((e) => `- ${fechaPrueba(e.at)}: ${nombreHecho(e.tipo)}`)
         .join('\n'),
       `${brandName()} conserva este registro y los documentos mientras dure el contrato y cinco años después.`,

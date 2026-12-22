@@ -89,5 +89,11 @@ por palabra:
 - Si la versión nueva solo cambia los subencargados, el contrato sale con ella sin tocar nada.
 - Si cambia alguna cláusula, no se crea ni se envía ninguno hasta actualizar la plantilla (`template_outdated`).
 - Un borrador de una versión anterior no se envía: se elimina y se crea otro (`version_outdated`).
+- Si los subencargados no son los del anexo II publicado, se crea igual, pero queda en el historial
+  (`subencargados_distintos`) y en la actividad, y el panel avisa antes de firmar. Para enviarlo hay que
+  indicar el motivo (`subencargados_motivo`; sin él, `400 reason_required`). Ninguno de los dos sale en el
+  justificante, que lo dice y ofrece el historial completo.
+- Al enviar se puede añadir un mensaje para el cliente (`mensaje`): va en el correo de aviso y queda en el
+  historial (`mensaje_cliente`).
 
 Un tipo nuevo es una línea en `TIPOS_DOCUMENTO`; sin plantilla, solo admite subir el PDF.

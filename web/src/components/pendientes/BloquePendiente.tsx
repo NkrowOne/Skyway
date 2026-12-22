@@ -186,7 +186,7 @@ export function BloquePendiente() {
         </div>
       )}
 
-      {q.isError && <ErrorState compact title="No se ha podido cargar lo pendiente" error={q.error} onRetry={() => q.refetch()} retrying={q.isFetching} />}
+      {q.isError && <ErrorState compact title="No se han podido cargar los asuntos pendientes" error={q.error} onRetry={() => q.refetch()} retrying={q.isFetching} />}
 
       {q.data && (
         <>
@@ -215,7 +215,7 @@ export function BloquePendiente() {
               {restantes > 0 && (
                 <div className="px-4 py-2.5">
                   <button type="button" className={BOTON_ENLACE} onClick={() => setTodos((v) => !v)} aria-expanded={todos}>
-                    {todos ? 'Ver solo lo más urgente' : restantes === 1 ? 'Ver 1 asunto más' : `Ver ${restantes} asuntos más`}
+                    {todos ? 'Ver solo los más urgentes' : restantes === 1 ? 'Ver 1 asunto más' : `Ver ${restantes} asuntos más`}
                   </button>
                 </div>
               )}
@@ -263,7 +263,7 @@ export function BloquePendiente() {
                     }}
                     aria-pressed={conOmitidos}
                   >
-                    {conOmitidos ? 'Ocultar lo omitido' : q.data.omitidos === 1 ? 'Ver 1 omitido' : `Ver ${q.data.omitidos} omitidos`}
+                    {conOmitidos ? 'Ocultar los omitidos' : q.data.omitidos === 1 ? 'Ver 1 omitido' : `Ver ${q.data.omitidos} omitidos`}
                   </button>
                 )}
               </div>
