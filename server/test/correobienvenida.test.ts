@@ -15,6 +15,8 @@ describe('correo de primeros pasos', () => {
   it('con los buzones ya configurados no recuerda la configuración', () => {
     const c = correoPrimerosPasos({ ...base, buzonesPendientes: [] });
     expect(texto(c)).not.toMatch(/configurar/i);
+    expect(c.subject).toBe('Ayuda y cambios en tu web y tu correo');
+    expect(texto(c)).toContain('el correo ya está configurado');
     expect(c.details).toHaveLength(1);
   });
 
