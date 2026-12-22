@@ -375,6 +375,8 @@ describe('página del dominio (portal)', () => {
     const final = correosA(email).find((c) => c.subject.startsWith('Tu web y tu correo ya están activos'))!;
     expect(final.html).toContain('/conectar/');
     expect(final.html).toContain('copia esta dirección');
+    expect(final.html).toContain('href="https://www.nubimio.test/clientes/primeros-pasos"');
+    expect(final.text).toContain('Guía de primeros pasos: https://www.nubimio.test/clientes/primeros-pasos');
 
     // Caduca: 7 días después de cerrar el alta el enlace ya no abre nada.
     const { enlaceCaducado } = await import('../src/altaweb');

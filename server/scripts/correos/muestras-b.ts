@@ -174,6 +174,7 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
       ],
       action: { label: 'Configurar el correo', url: 'https://nubimio.com/conectar/ejemplo' },
       showUrl: true,
+      enlace: { label: 'Guía de primeros pasos', url: 'https://nubimio.com/clientes/primeros-pasos' },
     },
   },
   {

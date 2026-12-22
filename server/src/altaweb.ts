@@ -1483,6 +1483,7 @@ interface CorreoAlta {
   paragraphs: string[];
   action?: { label: string; url: string };
   choices?: { label: string; url: string }[];
+  enlace?: { label: string; url: string };
   details?: { label: string; value: string }[];
   footnote?: string;
   showUrl?: boolean;
@@ -1704,6 +1705,7 @@ async function correoTerminada(a: AltaRow): Promise<void> {
   // Con dominio propio, los enlaces ya se enviaron antes de cambiar el correo.
   const botones = a.modo === 'propio' ? [] : botonesDeBuzones(a);
   const soloUno = botones.length === 1 ? botones[0] : null;
+  const area = portalPublicUrl();
   const conWeb = a.tipo === 'web';
   const creados = buzonesCreados(a).map((b) => b.email);
   const sinCrear = a.buzones_max - creados.length;
@@ -1731,6 +1733,7 @@ async function correoTerminada(a: AltaRow): Promise<void> {
       choices: soloUno ? undefined : botones,
       action: soloUno ? { label: 'Configurar el correo', url: soloUno.url } : conWeb ? { label: 'Ver la web', url: `https://${a.dominio}` } : undefined,
       showUrl: !!soloUno,
+      enlace: area ? { label: 'Guía de primeros pasos', url: `${area}/clientes/primeros-pasos` } : undefined,
     },
     'terminada',
   );
