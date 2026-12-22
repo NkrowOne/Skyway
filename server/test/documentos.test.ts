@@ -151,7 +151,7 @@ describe('plantillas', () => {
   it('el anexo se genera con sus apartados', async () => {
     const r = await generar({
       tipo: 'anexo_medida',
-      campos: { servicio: 'reserva de citas', presupuesto: 'PRE1', personas: 'clientes', datos: 'nombre', proveedores: 'Ejemplo, Alemania, servidor, UE', citas: 'si' },
+      campos: { servicio: 'reserva de citas', presupuesto: 'PRE1', personas: 'clientes', datos: 'nombre', categorias: 'ninguna', proveedores: 'Ejemplo, Alemania, servidor, UE', citas: 'si' },
     });
     expect(r.status, JSON.stringify(r.json)).toBe(201);
     const borrado = await call('DELETE', `/api/documentos/${r.json.documento.id}`, conSesion());
@@ -440,15 +440,17 @@ describe('archivo', () => {
 });
 
 describe('anexo de servicios a medida', () => {
-  const datos = { cliente: 'Ágata', servicio: 'Web', presupuesto: 'P-1', personas: 'clientes', datos: 'nombre', proveedores: 'Uno' };
+  const datos = { cliente: 'Ágata', servicio: 'Web', presupuesto: 'P-1', personas: 'clientes', datos: 'nombre', categorias: 'datos de afiliación sindical', proveedores: 'Uno' };
   const texto = (casillas: Record<string, string>) => rellenar(plantillaDe('anexo_medida')!.cuerpo, { ...datos, ...casillas });
 
   it('la cita se cambia con un enlace privado, y en un centro sanitario con un código', () => {
     const corriente = texto({ citas: 'si' });
     expect(corriente).toContain('enlace privado');
+    expect(corriente).toContain('Categorías especiales: ninguna.');
     expect(corriente).not.toContain('código de un solo uso');
     const sanitario = texto({ citas: 'si', salud: 'si' });
     expect(sanitario).toContain('código de un solo uso');
+    expect(sanitario).toContain('Categorías especiales: datos de afiliación sindical.');
     expect(sanitario).not.toContain('enlace privado');
     for (const t of [corriente, sanitario, texto({ salud: 'si' })]) expect(t).not.toMatch(/\{\{|\}\}/);
   });

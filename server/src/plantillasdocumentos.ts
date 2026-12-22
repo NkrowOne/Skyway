@@ -255,7 +255,8 @@ Para cualquier consulta sobre este presupuesto, puede escribirnos a hola@nubimio
       { id: 'personas', rotulo: 'Personas afectadas', tipo: 'texto', valor: 'clientes', ayuda: 'Pacientes, clientes o usuarios.' },
       { id: 'datos', rotulo: 'Datos que se tratan', tipo: 'parrafo', valor: 'nombre, teléfono, correo electrónico, servicio solicitado, fecha y hora' },
       { id: 'proveedores', rotulo: 'Proveedores que intervienen', tipo: 'parrafo', ayuda: 'De cada uno: nombre, país, función y garantía de la transferencia.' },
-      { id: 'salud', rotulo: 'Trata datos de salud', tipo: 'casilla' },
+      { id: 'salud', rotulo: 'Trata datos de salud u otros datos especialmente protegidos', tipo: 'casilla', ayuda: 'Las citas se cambian con un código de un solo uso, no con un enlace.' },
+      { id: 'categorias', rotulo: 'Categorías especiales', tipo: 'texto', valor: 'datos de salud, incluido el hecho de pedir una cita en un centro sanitario', ayuda: 'Solo salen en el anexo si se marca que los trata.' },
       { id: 'citas', rotulo: 'Incluye reserva de citas', tipo: 'casilla' },
       { id: 'asistente', rotulo: 'Incluye asistente con inteligencia artificial', tipo: 'casilla' },
     ],
@@ -265,7 +266,7 @@ Para cualquier consulta sobre este presupuesto, puede escribirnos a hola@nubimio
 
 **2. Papeles.** El Cliente es el responsable del tratamiento y decide para qué se usan los datos. Nubimio los trata como encargado, solo para prestar el servicio y según las instrucciones del Cliente.
 
-**3. Personas y datos.** Personas afectadas: {{personas}} del Cliente. Datos: {{datos}}. Categorías especiales: {{#salud}}datos de salud, incluido el hecho de pedir una cita en un centro sanitario{{/salud}}{{^salud}}ninguna{{/salud}}. No se piden ni se guardan el número ni la copia del DNI.
+**3. Personas y datos.** Personas afectadas: {{personas}} del Cliente. Datos: {{datos}}. Categorías especiales: {{#salud}}{{categorias}}{{/salud}}{{^salud}}ninguna{{/salud}}. No se piden ni se guardan el número ni la copia del DNI.
 
 **4. Obligaciones del Cliente.** El Cliente informa a las personas afectadas, dispone de una base jurídica para tratar sus datos y, si son de categorías especiales, de una de las excepciones del artículo 9.2 del RGPD. Realiza la evaluación de impacto cuando sea obligatoria; Nubimio le ayuda y le facilita la información del servicio.
 
