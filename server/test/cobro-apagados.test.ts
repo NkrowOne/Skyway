@@ -38,8 +38,8 @@ vi.mock('../src/mailer', async (importOriginal) => ({
 
 const DIA = 86_400_000;
 const COMIENZO = Date.UTC(2027, 1, 10, 10);
-/** Registros, sesiones y ajustes: no dicen nada del negocio. */
-const SIN = ['audit_log', 'api_tokens', 'portal_keys', 'settings', 'migrations', 'sessions'];
+/** Registros, sesiones y ajustes: no dicen nada del negocio. El uso de los tokens se anota una vez por hora, así que no sale en todas las repeticiones. */
+const SIN = ['audit_log', 'api_tokens', 'tokens_administrador_uso', 'portal_keys', 'settings', 'migrations', 'sessions'];
 
 let app: FastifyInstance;
 let admin: Record<string, string> = {};
