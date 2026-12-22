@@ -313,7 +313,7 @@ aplazada, fallida o cancelada, con el sistema como autor).
 | `cancelUnpaidDays` | 30 | Días tras la aceptación sin cobro en que se cancela un pedido que espera al pago (0 = nunca). Debe coincidir con las condiciones del presupuesto. |
 | `notifyEmail` | correo del perfil | Dónde llegan los avisos a la administración. |
 | `autoQuoteUpgrades` | `false` | Una ampliación prudente pedida desde el Área de clientes crea y envía sola el presupuesto (ver «Ampliaciones»): cuenta activa y al corriente, `ai`, `mail` y `hosting_plan` con una unidad por tipo, el resto con 10 por producto como mucho, y no más de 3 automáticos por cuenta en 24 horas. Si no, queda la solicitud (`meta.autoQuoteSkipped` con el motivo) para la administración. |
-| `acuseSolicitudes` | `false` | Quien rellena el formulario de la web recibe un correo que confirma que su solicitud ha llegado (`acusesolicitud.ts`). No lleva nada de lo que ha escrito, tampoco el nombre. Uno al día por dirección y 20 por hora; si el correo falla, se repite durante 6 horas. |
+| `acuseSolicitudes` | `false` | Quien rellena el formulario de la web recibe un correo que confirma que su solicitud ha llegado (`acusesolicitud.ts`). No lleva nada de lo que ha escrito, tampoco el nombre. Uno al día por dirección (sin contar lo que va tras un «+»), 20 por hora y 40 al día; si el correo falla, se repite durante 6 horas. |
 
 La marca, la URL pública y el correo de soporte son los ajustes del Área de
 clientes (`portal`).

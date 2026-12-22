@@ -1,19 +1,20 @@
 /** Acuse de recibo a quien rellena el formulario de la web (`acusesolicitud.ts`). */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const correo = vi.hoisted(() => ({ enviados: [] as { to: string; subject: string; text: string; replyTo?: string }[], fallar: false }));
+const correo = vi.hoisted(() => ({ enviados: [] as { to: string; subject: string; text: string; replyTo?: string }[], fallar: false, rechazar: [] as string[], intentos: [] as string[] }));
 vi.mock('../src/mailer', async (importOriginal) => {
   const real = await importOriginal<typeof import('../src/mailer')>();
   return {
     ...real,
     sendMail: async (_cfg: unknown, msg: { to: string; subject: string; text: string }) => {
-      if (correo.fallar) throw new real.MailError('servidor caído');
+      correo.intentos.push(msg.to);
+      if (correo.fallar || correo.rechazar.includes(msg.to)) throw new real.MailError('servidor caído');
       correo.enviados.push(msg);
     },
   };
 });
 
-import { ACUSES_POR_HORA, acusesTick } from '../src/acusesolicitud';
+import { ACUSES_POR_DIA, ACUSES_POR_HORA, acusesTick } from '../src/acusesolicitud';
 import { savePortalSettings } from '../src/brandmail';
 import { setSmtpSettings } from '../src/company';
 import { closeDb, initDb, negocioRun } from '../src/db';
@@ -33,6 +34,8 @@ beforeEach(() => {
   negocioRun('DELETE FROM requests');
   correo.enviados.length = 0;
   correo.fallar = false;
+  correo.rechazar = [];
+  correo.intentos.length = 0;
   saveQuoteSettings({ acuseSolicitudes: true });
 });
 afterAll(() => {
@@ -86,6 +89,54 @@ describe('acuse de una solicitud', () => {
     expect(correo.enviados.filter((c) => c.to === 'ana@cliente.test')).toHaveLength(1);
     await acusesTick(Date.now() + HORA + 1000);
     expect(correo.enviados).toHaveLength(ACUSES_POR_HORA + 6);
+  });
+
+  it('las variantes con «+» de una dirección cuentan como una', async () => {
+    for (let i = 0; i < 6; i++) createRequest({ ...base, email: `ana+${i}@gmail.test` });
+    await respira();
+    await acusesTick();
+    expect(correo.enviados).toHaveLength(1);
+  });
+
+  it('en un día salen como mucho 40, aunque se repartan por horas', async () => {
+    const crear = (n: number, desde: number, at: number): void => {
+      for (let i = 0; i < n; i++) negocioRun('UPDATE requests SET created_at = ? WHERE id = ?', at, createRequest({ ...base, email: `d${desde + i}@cliente.test` }).id);
+    };
+    correo.fallar = true;
+    for (let h = 0; h < 4; h++) {
+      const at = Date.now() + h * (HORA + 1000);
+      crear(ACUSES_POR_HORA, h * 100, at);
+      await respira();
+      correo.fallar = false;
+      await acusesTick(at);
+      correo.fallar = true;
+    }
+    expect(correo.enviados).toHaveLength(ACUSES_POR_DIA);
+  });
+
+  it('una dirección rechazada no detiene a las demás y pasa al final', async () => {
+    correo.rechazar = ['mal@rechazada.test'];
+    createRequest({ ...base, email: 'mal@rechazada.test' });
+    createRequest({ ...base, email: 'bien@cliente.test' });
+    await respira();
+    await acusesTick();
+    expect(correo.enviados.map((c) => c.to)).toEqual(['bien@cliente.test']);
+    createRequest({ ...base, email: 'otra@cliente.test' });
+    await respira();
+    correo.intentos.length = 0;
+    correo.fallar = true;
+    createRequest({ ...base, email: 'nueva@cliente.test' });
+    await respira();
+    expect(correo.intentos).toEqual(['nueva@cliente.test', 'mal@rechazada.test']);
+  });
+
+  it('con el correo caído no lo intenta con todas', async () => {
+    correo.fallar = true;
+    for (let i = 0; i < 10; i++) createRequest({ ...base, email: `c${i}@cliente.test` });
+    await respira();
+    correo.intentos.length = 0;
+    await acusesTick(Date.now() + HORA);
+    expect(correo.intentos.filter((t) => /^c\d/.test(t))).toHaveLength(3);
   });
 
   it('si el correo falla se repite; pasadas seis horas, atendida o apagado, no', async () => {
