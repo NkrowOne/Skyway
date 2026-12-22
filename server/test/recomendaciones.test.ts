@@ -16,11 +16,11 @@ import {
 } from '../src/db';
 import { generatePortalKey } from '../src/portalauth';
 import { recomendacionesTick } from '../src/premiosrecomendacion';
-import { QuoteActor, QuoteRow, acceptQuote, createQuote, duplicateQuote, getQuote, markQuotePaid, sendQuote } from '../src/quotes';
+import { QuoteActor, QuoteRow, acceptQuote, createQuote, duplicateQuote, getQuote, markQuotePaid, portalQuoteView, quoteAdminView, rejectQuote, sendQuote } from '../src/quotes';
 import {
-  RecomendacionRow, codigoDeCuenta, guardarAjustesRecomendaciones, normalizarCodigo, premioPendiente, recomendacionDePresupuesto, suprimirRecomendaciones, vincularRecomendacion,
+  RecomendacionRow, codigoDeCuenta, guardarAjustesRecomendaciones, normalizarCodigo, premioPendiente, premiosValidos, recomendacionDePresupuesto, suprimirRecomendaciones, vincularRecomendacion,
 } from '../src/recomendaciones';
-import { proximasRenovaciones, facturaDeRenovacion } from '../src/renovaciones';
+import { proximasRenovaciones, textoRecordatorioRenovacion } from '../src/renovaciones';
 import { createRequest } from '../src/requests';
 import { cutoffAfter, generateCycleDraft, issueInvoice, markIssuedInvoicePaid } from '../src/routes/billing';
 import type { InvoiceLine, ProductRow, UserRow, WorkspaceRow } from '../src/types';
@@ -250,17 +250,16 @@ describe('cuándo se concede', () => {
 });
 
 describe('uso en la factura', () => {
-  it('descuenta la renovación entera, la salda al emitirla y no se repite', async () => {
+  it('resta 20 € de la renovación, antes del IVA, y no se repite', async () => {
     const r = recomendador();
     const q = await contratar({ codigo: codigoDeCuenta(r.ws.id) });
     const inv = ciclo(r.ws.id)!;
-    expect(lineas(inv).map((l) => [l.kind, l.amountCents])).toEqual([['subscription', 3900], ['discount', -3900]]);
+    expect(lineas(inv).map((l) => [l.kind, l.amountCents])).toEqual([['subscription', 3900], ['discount', -2000]]);
     expect(lineas(inv)[1].recomendacionId).toBe(rec(q)!.id);
-    expect(inv.total_cents).toBe(0);
-    const emitida = issueInvoice(inv.id)!;
-    expect(emitida).toMatchObject({ status: 'paid', locked: 1, stripe_url: null });
-    expect(emitida.number).toBeTruthy();
-    expect(workspaceOverdueCents(r.ws.id, Date.now() + 400 * DIA)).toBe(0);
+    expect(lineas(inv)[1].label).toBe('Descuento por recomendación');
+    expect([inv.subtotal_cents, inv.total_cents]).toEqual([1900, 2299]);
+    // Queda algo que cobrar: se emite y se cobra como cualquiera.
+    expect(issueInvoice(inv.id)!.status).toBe('issued');
     // La renovación del año siguiente se cobra normal.
     expect(ciclo(r.ws.id, dia(2027, 3, 1))!.subtotal_cents).toBe(3900);
     const panel = (await call('GET', '/api/recomendaciones', token)).json.recomendaciones.find((x: Json) => x.id === rec(q)!.id);
@@ -272,26 +271,32 @@ describe('uso en la factura', () => {
     await contratar({ codigo: codigoDeCuenta(r.ws.id) });
     const a = ciclo(r.ws.id)!;
     const b = ciclo(r.ws.id)!;
-    expect([a.total_cents, b.subtotal_cents]).toEqual([0, 3900]);
+    expect([a.subtotal_cents, b.subtotal_cents]).toEqual([1900, 3900]);
     expect(premioPendiente(r.ws.id)).toBeNull();
     const borrar = await app.inject({ method: 'DELETE', url: `/api/invoices/${a.id}`, headers: token });
     expect(borrar.statusCode).toBe(200);
     expect(premioPendiente(r.ws.id)).not.toBeNull();
     negocioRun("UPDATE workspace_invoices SET status = 'void' WHERE id = ?", b.id);
-    expect(ciclo(r.ws.id)!.total_cents).toBe(0);
+    expect(ciclo(r.ws.id)!.subtotal_cents).toBe(1900);
   });
 
-  it('no toca el dominio ni suma el descuento de la cuenta, y el total nunca es negativo', async () => {
+  it('no toca el dominio, y se suma al descuento de la cuenta', async () => {
     const r = recomendador({ descuento: 20 });
     const dominio = createProduct({ name: 'Dominio .es', billing_model: 'subscription', interval: 'yearly', price_cents: 1200, tax_rate: 21, currency: 'EUR' });
     const s = createSubscription({ workspace_id: r.ws.id, product_id: dominio.id, service_id: null, qty: 1, unit_cents: 1200, currency: 'EUR', interval: 'yearly', status: 'active', anchor_day: 1, started_at: dia(2026, 3, 15), cancelled_at: null });
     negocioRun('UPDATE workspace_subscriptions SET created_at = ? WHERE id = ?', dia(2025, 3, 15), s.id);
     await contratar({ codigo: codigoDeCuenta(r.ws.id) });
+    expect(proximasRenovaciones(dia(2026, 3, 1), r.ws.id)[0].baseCents).toBe(1120 + 1200);
     const inv = ciclo(r.ws.id)!;
-    expect(inv.subtotal_cents).toBe(1200);
-    expect(lineas(inv).filter((l) => l.kind === 'discount')).toHaveLength(1);
-    // Con algo que cobrar, se emite y se cobra como cualquiera.
-    expect(issueInvoice(inv.id)!.status).toBe('issued');
+    // 39 € − 20 % = 31,20 €; menos 20 €, 11,20 €. El dominio, entero.
+    expect(inv.subtotal_cents).toBe(1120 + 1200);
+  });
+
+  it('si lo que se cobra no supera el descuento, no se aplica y sigue pendiente', async () => {
+    const r = recomendador({ descuento: 50 });
+    await contratar({ codigo: codigoDeCuenta(r.ws.id) });
+    expect(ciclo(r.ws.id)!.subtotal_cents).toBe(1950);
+    expect(premioPendiente(r.ws.id)).not.toBeNull();
   });
 
   it('editar el borrador en el panel conserva el premio', async () => {
@@ -332,17 +337,16 @@ describe('uso en la factura', () => {
     negocioRun('UPDATE workspace_subscriptions SET created_at = started_at WHERE id = ?', r.subId);
     await contratar({ codigo: codigoDeCuenta(r.ws.id) });
     expect(ciclo(r.ws.id)!.subtotal_cents).toBe(3900);
-    expect(ciclo(r.ws.id, dia(2027, 3, 1))!.total_cents).toBe(0);
+    expect(ciclo(r.ws.id, dia(2027, 3, 1))!.subtotal_cents).toBe(1900);
   });
 
-  it('el recordatorio anuncia el importe con el descuento, y la factura a cero cubre el año del dominio', async () => {
+  it('el recordatorio anuncia el importe con el descuento', async () => {
     const r = recomendador();
     await contratar({ codigo: codigoDeCuenta(r.ws.id) });
     const [aviso] = proximasRenovaciones(dia(2026, 3, 1), r.ws.id);
-    expect(aviso).toMatchObject({ totalCents: 0, conPremio: true });
-    const inv = ciclo(r.ws.id)!;
-    issueInvoice(inv.id);
-    expect(facturaDeRenovacion(r.ws.id, 'negocio-prueba.es', dia(2026, 4, 1))).toBe(inv.id);
+    expect(aviso).toMatchObject({ baseCents: 1900, totalCents: 2299, descuentoCents: 2000 });
+    expect(textoRecordatorioRenovacion(aviso, 30, 'Nubimio', null).paragraphs.join(' ')).toMatch(/descuento de 20,00\s€ sin IVA por recomendar Nubimio/);
+    issueInvoice(ciclo(r.ws.id)!.id);
     expect(proximasRenovaciones(dia(2027, 3, 1), r.ws.id)[0]).toMatchObject({ baseCents: 3900 });
   });
 
@@ -350,7 +354,98 @@ describe('uso en la factura', () => {
     const r = recomendador();
     await contratar({ codigo: codigoDeCuenta(r.ws.id) });
     guardarAjustesRecomendaciones({ activo: false });
-    expect(ciclo(r.ws.id)!.total_cents).toBe(0);
+    expect(ciclo(r.ws.id)!.subtotal_cents).toBe(1900);
+  });
+
+  it('cambiar el importe exige una versión nueva de las condiciones, y lo ya indicado conserva el suyo', async () => {
+    const r = recomendador();
+    await contratar({ codigo: codigoDeCuenta(r.ws.id) });
+    expect(() => guardarAjustesRecomendaciones({ descuentoCents: 1000 })).toThrow(/versión nueva/);
+    guardarAjustesRecomendaciones({ descuentoCents: 1000, condiciones: '1.1' });
+    expect(ciclo(r.ws.id)!.subtotal_cents).toBe(1900);
+    guardarAjustesRecomendaciones({ descuentoCents: 2000, condiciones: '1.0' });
+  });
+});
+
+describe('uso en una contratación', () => {
+  /** Presupuesto para la propia cuenta de quien recomienda. */
+  const nuevo = (ws: WorkspaceRow, extra: Record<string, unknown> = {}, cents = 5000) =>
+    createQuote(
+      {
+        workspaceId: ws.id, customerName: ws.name, email: ws.billing_email, title: 'Ampliación', recurringStart: 'manual', depositPct: 100,
+        lines: [{ label: 'Trabajo', qty: 1, unitCents: cents, taxRate: 21, period: 'once' }], ...extra,
+      } as never,
+      'pruebas',
+    );
+  const aceptar = (id: string, ws: WorkspaceRow) =>
+    acceptQuote(getQuote(id)!, {
+      version: getQuote(id)!.version, name: 'Ana García', taxId: ws.billing_tax_id, address: 'Calle Mayor 1, 28001 Madrid', country: 'ES', acceptTerms: true, ...ACEPTA_LEGAL,
+    } as never, publico);
+  const conDescuento = async () => {
+    const r = recomendador();
+    await contratar({ codigo: codigoDeCuenta(r.ws.id) });
+    return r;
+  };
+
+  it('el cliente lo ve antes de aceptar, y va en la factura', async () => {
+    const r = await conDescuento();
+    const q = nuevo(r.ws);
+    // La administración lo ve ya en el borrador, y no como una línea que se pueda editar.
+    const borrador = (await call('GET', `/api/quotes/${q.id}`, token)).json.quote;
+    expect(borrador).toMatchObject({ descuentoRecomendacionCents: 2000, totals: { dueOnAccept: { baseCents: 3000 } } });
+    expect(borrador.lines).toHaveLength(1);
+    await sendQuote(q, { sendEmail: false }, 'pruebas');
+    const vista = portalQuoteView(getQuote(q.id)!);
+    expect(vista.lines.map((l) => [l.label, l.amountCents])).toEqual([['Trabajo', 5000], ['Descuento por recomendación', -2000]]);
+    expect(JSON.stringify(vista)).not.toContain('rec_');
+    expect(vista.totals.dueOnAccept.totalCents).toBe(3630);
+    expect(quoteAdminView(getQuote(q.id)!).dirty).toBe(false);
+    aceptar(q.id, r.ws);
+    const inv = getInvoice(getQuote(q.id)!.deposit_invoice_id!)!;
+    expect([inv.subtotal_cents, inv.total_cents]).toEqual([3000, 3630]);
+    expect(quoteAdminView(getQuote(q.id)!)).toMatchObject({ dirty: false, descuentoRecomendacionCents: 2000 });
+    expect(premioPendiente(r.ws.id)).toBeNull();
+    // El borrador de esa factura se puede editar; otra factura no puede llevarlo.
+    expect(premiosValidos(r.ws.id, lineas(inv), [inv.id])).toBe(true);
+    expect(premiosValidos(r.ws.id, lineas(inv))).toBe(false);
+    expect(ciclo(r.ws.id)!.subtotal_cents).toBe(3900);
+  });
+
+  it('enviado queda reservado: ni la renovación ni otro presupuesto lo gastan; rechazado, vuelve', async () => {
+    const r = await conDescuento();
+    const q = nuevo(r.ws);
+    await sendQuote(q, { sendEmail: false }, 'pruebas');
+    expect(ciclo(r.ws.id)!.subtotal_cents).toBe(3900);
+    expect(quoteAdminView(nuevo(r.ws)).descuentoRecomendacionCents).toBe(0);
+    // Reenviarlo sin cambios no crea otra versión.
+    expect((await sendQuote(getQuote(q.id)!, { sendEmail: false }, 'pruebas')).newVersion).toBe(false);
+    rejectQuote(getQuote(q.id)!, 'No', publico);
+    expect(premioPendiente(r.ws.id)).not.toBeNull();
+  });
+
+  it('con anticipo, el resto lo descuenta una sola vez', async () => {
+    const r = await conDescuento();
+    const q = nuevo(r.ws, { depositPct: 50 }, 10_000);
+    await sendQuote(q, { sendEmail: false }, 'pruebas');
+    aceptar(q.id, r.ws);
+    const anticipo = getInvoice(getQuote(q.id)!.deposit_invoice_id!)!;
+    expect(premioPendiente(r.ws.id)).toBeNull();
+    issueInvoice(anticipo.id);
+    markIssuedInvoicePaid(anticipo.id);
+    const resto = getInvoice((await call('POST', `/api/quotes/${q.id}/balance-invoice`, token)).json.invoiceId)!;
+    expect([anticipo.subtotal_cents, resto.subtotal_cents]).toEqual([4000, 4000]);
+    expect(premiosValidos(r.ws.id, lineas(resto), [resto.id])).toBe(true);
+  });
+
+  it('no se gasta en un dominio, en una cuota ni en 20 € justos', async () => {
+    const r = await conDescuento();
+    const dominio = createProduct({ name: 'Dominio .com', billing_model: 'flat_one_off', interval: 'one_off', price_cents: 5000, tax_rate: 21, currency: 'EUR' });
+    negocioRun('UPDATE catalog_products SET provision = ? WHERE id = ?', JSON.stringify({ kind: 'domain' }), dominio.id);
+    const linea = (extra: Record<string, unknown>) => ({ lines: [{ label: 'Línea', qty: 1, unitCents: 5000, taxRate: 21, period: 'once', ...extra }] });
+    for (const extra of [linea({ productId: dominio.id }), linea({ period: 'monthly' }), linea({ unitCents: 2000 })]) {
+      expect(quoteAdminView(nuevo(r.ws, extra)).descuentoRecomendacionCents).toBe(0);
+    }
+    expect(premioPendiente(r.ws.id)).not.toBeNull();
   });
 });
 
@@ -374,7 +469,7 @@ describe('devolución del alta recomendada', () => {
     const inv = issueInvoice(ciclo(r2.ws.id)!.id)!;
     await devolver(q2);
     expect(rec(q2)?.estado).toBe('concedida');
-    expect(getInvoice(inv.id)!.total_cents).toBe(0);
+    expect(getInvoice(inv.id)!.subtotal_cents).toBe(1900);
   });
 });
 
@@ -384,12 +479,12 @@ describe('lo que ve el cliente y sus datos', () => {
     const q = await contratar({ codigo: codigoDeCuenta(r.ws.id) });
     const h = { authorization: `Bearer ${clavePortal}`, 'x-portal-user': r.owner.id };
     const v = await call('GET', `/api/portal/accounts/${r.ws.id}/recomendaciones`, h);
-    expect(v.json).toMatchObject({ disponible: true, codigo: codigoDeCuenta(r.ws.id), renovacionCents: 3900, utilizados: [] });
+    expect(v.json).toMatchObject({ disponible: true, codigo: codigoDeCuenta(r.ws.id), descuentoCents: 2000, utilizados: [] });
     expect(v.json.pendiente.obtenidoEn).toBeGreaterThan(0);
     for (const secreto of [q.customer_name, q.email, q.number, q.id]) expect(JSON.stringify(v.json)).not.toContain(secreto);
     const otra = recomendador();
     expect([403, 404]).toContain((await call('GET', `/api/portal/accounts/${otra.ws.id}/recomendaciones`, h)).status);
-    expect((await call('GET', '/api/portal/ping', { authorization: h.authorization })).json.features.recomendaciones).toMatchObject({ activo: true, renovacionCents: 3900, condiciones: '1.0' });
+    expect((await call('GET', '/api/portal/ping', { authorization: h.authorization })).json.features.recomendaciones).toMatchObject({ activo: true, descuentoCents: 2000, condiciones: '1.0' });
     // Apagado después de haberse activado: la web mantiene condiciones y privacidad.
     guardarAjustesRecomendaciones({ activo: false });
     expect((await call('GET', '/api/portal/ping', { authorization: h.authorization })).json.features.recomendaciones).toMatchObject({ activo: false, condiciones: '1.0' });

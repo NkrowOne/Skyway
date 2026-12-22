@@ -3246,8 +3246,8 @@ Referencia completa en **[PRESUPUESTOS.md](PRESUPUESTOS.md)**. En resumen:
   aceptarse, Skyway activa lo contratado (plan, recursos, IA, correo).
 
 - **Recomendaciones de clientes** (`recomendaciones.ts`), apagadas por defecto:
-  quien trae a un cliente nuevo con su código obtiene el 100 % de descuento en su
-  próxima renovación anual. Reglas, activación y API en
+  quien trae a un cliente nuevo con su código obtiene 20 € de descuento en su
+  próxima renovación anual o contratación. Reglas, activación y API en
   **[RECOMENDACIONES.md](RECOMENDACIONES.md)**.
 
 ### 6.3 Área de clientes (API del portal)

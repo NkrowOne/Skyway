@@ -209,7 +209,7 @@ Si arreglas un fallo con una prueba que lo reproduce, mejor.
 - **Recomendaciones** (`recomendaciones.ts`, `premiosrecomendacion.ts`,
   [docs/RECOMENDACIONES.md](docs/RECOMENDACIONES.md)): apagadas por defecto, y se
   activan solo con la sesión del navegador. «Utilizado» sale de la línea de la
-  factura (`recomendacionId`), nunca de una marca. Quien recomienda no ve el
+  factura o del presupuesto (`recomendacionId`), nunca de una marca. Quien recomienda no ve el
   nombre ni el importe del recomendado. No envían correos.
 - **Gastos** (`gastos.ts`, `routes/gastos.ts`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §7.2.1): un gasto apuntado no se

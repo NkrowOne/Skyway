@@ -2,9 +2,9 @@
  * Esquema de las recomendaciones entre clientes (`recomendaciones.ts`). Va
  * aparte porque lo crea `initDb` (`db.ts`), que no puede importar la lógica.
  *
- * Si un premio está utilizado no se guarda aquí: sale de la factura que lleva la
- * línea del descuento (`recomendacionId`), como las cuotas anuales. Una segunda
- * marca podría contradecirla.
+ * Si un descuento está utilizado no se guarda aquí: sale de la factura o del
+ * presupuesto que lleva su línea (`recomendacionId`), como las cuotas anuales.
+ * Una segunda marca podría contradecirlos.
  */
 import type Database from 'better-sqlite3';
 
@@ -28,6 +28,8 @@ export function crearEsquemaRecomendaciones(db: Database.Database): void {
       motivo TEXT,
       -- Versión de las condiciones vigente al indicar el código.
       condiciones TEXT NOT NULL,
+      -- Importe del descuento, sin IVA, vigente al indicar el código.
+      descuento_cents INTEGER NOT NULL,
       created_at INTEGER NOT NULL,
       concedida_at INTEGER,
       cerrada_at INTEGER

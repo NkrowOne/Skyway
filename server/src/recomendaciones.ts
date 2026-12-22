@@ -3,13 +3,17 @@
  * recomendado y si tiene un descuento pendiente.
  *
  * Reglas (condiciones de Legal, docs/RECOMENDACIONES.md):
- * - Premio: el 100 % de la próxima renovación anual de la web, sin el dominio.
- *   Uno por año natural y uno pendiente como máximo.
+ * - Premio: un descuento de importe fijo, sin IVA, en la próxima renovación anual
+ *   de la web o en el pago único de la próxima contratación. Nunca en el dominio,
+ *   y solo si lo que se cobra supera el descuento: si no, sigue pendiente. Así no
+ *   se pierde una parte ni hay facturas a cero (Finanzas).
+ * - Uno por año natural y uno pendiente como máximo.
  * - Apagado por defecto. Lo activa un administrador con su sesión, y solo con los
  *   productos elegidos. Apagarlo no quita los premios concedidos.
  * - Quien recomienda nunca sabe a quién: solo si tiene un descuento y desde cuándo.
- * - «Utilizado» sale de las facturas: una factura no anulada con la línea del
- *   premio. Si se borra o se anula, el premio vuelve a estar pendiente.
+ * - «Utilizado» sale de los documentos: una factura no anulada, o un presupuesto
+ *   enviado o aceptado, con la línea del descuento. Si la factura se borra o se
+ *   anula, o el presupuesto se rechaza, caduca o se cancela, vuelve a estar pendiente.
  *
  * Aquí no se importa ni la facturación ni los presupuestos: los dos importan
  * este módulo. Cuándo se concede un premio está en `premiosrecomendacion.ts`.
@@ -29,6 +33,7 @@ export interface RecomendacionRow {
   estado: EstadoRecomendacion;
   motivo: string | null;
   condiciones: string;
+  descuento_cents: number;
   created_at: number;
   concedida_at: number | null;
   cerrada_at: number | null;
@@ -38,8 +43,10 @@ export interface AjustesRecomendaciones {
   activo: boolean;
   /** Productos que cuentan cuando los contrata el negocio recomendado. */
   productosWeb: string[];
-  /** Cuota anual que se descuenta a quien recomienda. */
+  /** Cuota anual de quien puede recomendar; en su renovación se aplica el descuento. */
   productoRenovacion: string | null;
+  /** Importe del descuento, sin IVA. */
+  descuentoCents: number;
   /** Versión de las condiciones publicadas en la web. */
   condiciones: string;
   /** Desde cuándo es válido el programa (la primera activación de esa versión). */
@@ -61,7 +68,7 @@ export class ErrorRecomendacion extends Error {
 // ---------------------------------------------------------------------------
 
 const AJUSTE = 'recomendaciones';
-const POR_DEFECTO: AjustesRecomendaciones = { activo: false, productosWeb: [], productoRenovacion: null, condiciones: '1.0', desde: null };
+const POR_DEFECTO: AjustesRecomendaciones = { activo: false, productosWeb: [], productoRenovacion: null, descuentoCents: 2000, condiciones: '1.0', desde: null };
 
 const esCuotaAnual = (id: string | null): boolean => {
   const p = id ? getProduct(id) : undefined;
@@ -88,7 +95,11 @@ export function guardarAjustesRecomendaciones(cambio: Partial<Omit<AjustesRecome
     throw new ErrorRecomendacion(400, 'producto', 'La renovación debe ser un producto activo con cuota anual.');
   }
   if (a.activo && !programaActivo(a)) {
-    throw new ErrorRecomendacion(409, 'incompleto', 'Antes de activar el programa, elige los productos que cuentan y la renovación que se descuenta.');
+    throw new ErrorRecomendacion(409, 'incompleto', 'Antes de activar el programa, elige los productos que cuentan y la renovación de los clientes que participan.');
+  }
+  // El importe está escrito en las condiciones publicadas: cambiarlo pide una versión nueva.
+  if (antes.desde !== null && a.descuentoCents !== antes.descuentoCents && a.condiciones === antes.condiciones) {
+    throw new ErrorRecomendacion(409, 'condiciones', 'Para cambiar el importe, publica antes una versión nueva de las condiciones e indícala aquí.');
   }
   // La fecha de las condiciones es la de su primera activación, no la de cada encendido.
   if (a.activo && (a.desde === null || a.condiciones !== antes.condiciones)) a.desde = ahora;
@@ -160,11 +171,12 @@ export function vincularRecomendacion(quoteId: string, crudo: unknown): Recomend
   const workspaceId = cuentaDelCodigo(codigo);
   if (!workspaceId || !cuotaParaParticipar(workspaceId)) return null;
   negocioRun(
-    "INSERT OR IGNORE INTO recomendaciones (id, workspace_id, quote_id, estado, condiciones, created_at) VALUES (?, ?, ?, 'indicada', ?, ?)",
+    "INSERT OR IGNORE INTO recomendaciones (id, workspace_id, quote_id, estado, condiciones, descuento_cents, created_at) VALUES (?, ?, ?, 'indicada', ?, ?, ?)",
     newId('rec'),
     workspaceId,
     quoteId,
     a.condiciones,
+    a.descuentoCents,
     Date.now(),
   );
   return recomendacionDePresupuesto(quoteId);
@@ -181,11 +193,12 @@ export function copiarRecomendacion(desdeQuoteId: string, aQuoteId: string): voi
   const r = recomendacionDePresupuesto(desdeQuoteId);
   if (!r || r.estado !== 'indicada') return;
   negocioRun(
-    "INSERT OR IGNORE INTO recomendaciones (id, workspace_id, quote_id, estado, condiciones, created_at) VALUES (?, ?, ?, 'indicada', ?, ?)",
+    "INSERT OR IGNORE INTO recomendaciones (id, workspace_id, quote_id, estado, condiciones, descuento_cents, created_at) VALUES (?, ?, ?, 'indicada', ?, ?, ?)",
     newId('rec'),
     r.workspace_id,
     aQuoteId,
     r.condiciones,
+    r.descuento_cents,
     r.created_at,
   );
 }
@@ -199,38 +212,67 @@ export function desvincularRecomendacion(quoteId: string): boolean {
 // Premio pendiente y utilizado
 // ---------------------------------------------------------------------------
 
-/** Facturas no anuladas (también borradores) que llevan ya este premio. */
-function facturasDelPremio(r: Pick<RecomendacionRow, 'id' | 'workspace_id'>): { id: string; status: string }[] {
-  return negocioAll<{ id: string; status: string }>(
-    `SELECT DISTINCT i.id, i.status FROM workspace_invoices i, json_each(i.lines) l
+type Premio = Pick<RecomendacionRow, 'id' | 'workspace_id'>;
+
+/** Facturas no anuladas (también borradores) que llevan ya este descuento. */
+function facturasDelPremio(r: Premio): string[] {
+  return negocioAll<{ id: string }>(
+    `SELECT DISTINCT i.id FROM workspace_invoices i, json_each(i.lines) l
       WHERE i.workspace_id = ? AND i.status <> 'void' AND json_extract(l.value, '$.recomendacionId') = ?`,
+    r.workspace_id,
+    r.id,
+  ).map((f) => f.id);
+}
+
+interface PresupuestoDelPremio { id: string; deposit_invoice_id: string | null; balance_invoice_id: string | null }
+
+/** Presupuestos que se lo han ofrecido al cliente: enviados o aceptados, en su versión vigente. */
+function presupuestosDelPremio(r: Premio): PresupuestoDelPremio[] {
+  return negocioAll<PresupuestoDelPremio>(
+    `SELECT DISTINCT q.id, q.deposit_invoice_id, q.balance_invoice_id
+       FROM quotes q JOIN quote_versions v ON v.quote_id = q.id AND v.version = q.version, json_each(v.content, '$.lines') l
+      WHERE q.workspace_id = ? AND q.status IN ('sent', 'changes_requested', 'accepted') AND json_extract(l.value, '$.recomendacionId') = ?`,
     r.workspace_id,
     r.id,
   );
 }
 
-export const facturaDelPremio = (r: Pick<RecomendacionRow, 'id' | 'workspace_id'>): { id: string; status: string } | null => facturasDelPremio(r)[0] ?? null;
+export const facturaDelPremio = (r: Premio): string | null => facturasDelPremio(r)[0] ?? null;
+
+/** ¿Está ya en una factura o en un presupuesto? `salvoPresupuesto`: el que se está preparando. */
+export function premioUtilizado(r: Premio, salvoPresupuesto?: string): boolean {
+  const presupuestos = presupuestosDelPremio(r);
+  const suyo = presupuestos.find((q) => q.id === salvoPresupuesto);
+  if (presupuestos.some((q) => q !== suyo)) return true;
+  return facturasDelPremio(r).some((f) => f !== suyo?.deposit_invoice_id && f !== suyo?.balance_invoice_id);
+}
 
 /**
- * ¿Los premios que llevan estas líneas son de verdad? Una factura de 0 € con uno
- * se da por pagada y vale para renovar un dominio: lo que llega de fuera solo
- * puede citar un premio concedido a esa cuenta, una vez y que no esté en otra
- * factura viva. `propias` son las facturas que ya pueden llevarlo (el borrador
+ * ¿Los descuentos que llevan estas líneas son de verdad? Lo que llega de fuera
+ * solo puede citar uno concedido a esa cuenta, una vez y que no esté en otro
+ * documento vivo. `propias` son las facturas que ya pueden llevarlo (el borrador
  * que se edita, la original que se rectifica).
  */
 export function premiosValidos(workspaceId: string, lines: readonly { recomendacionId?: string }[], propias: readonly string[] = []): boolean {
   const ids = lines.flatMap((l) => (l.recomendacionId ? [l.recomendacionId] : []));
   if (new Set(ids).size !== ids.length) return false;
+  const propia = (f: string | null): boolean => !!f && propias.includes(f);
   return ids.every((id) => {
+    const r = { id, workspace_id: workspaceId };
     if (!negocioGet("SELECT 1 FROM recomendaciones WHERE id = ? AND workspace_id = ? AND estado = 'concedida'", id, workspaceId)) return false;
-    return facturasDelPremio({ id, workspace_id: workspaceId }).every((f) => propias.includes(f.id));
+    return facturasDelPremio(r).every(propia) && presupuestosDelPremio(r).every((q) => propia(q.deposit_invoice_id) || propia(q.balance_invoice_id));
   });
 }
 
 /** El descuento concedido y sin utilizar de la cuenta, o null. */
-export function premioPendiente(workspaceId: string): RecomendacionRow | null {
+export function premioPendiente(workspaceId: string, salvoPresupuesto?: string): RecomendacionRow | null {
   const concedidas = negocioAll<RecomendacionRow>("SELECT * FROM recomendaciones WHERE workspace_id = ? AND estado = 'concedida' ORDER BY concedida_at", workspaceId);
-  return concedidas.find((r) => !facturaDelPremio(r)) ?? null;
+  return concedidas.find((r) => !premioUtilizado(r, salvoPresupuesto)) ?? null;
+}
+
+/** El descuento que se aplica a un importe sin IVA, o 0 si no lo supera: entonces sigue pendiente. */
+export function descuentoAplicable(r: RecomendacionRow | null, baseCents: number): number {
+  return r && baseCents > r.descuento_cents ? r.descuento_cents : 0;
 }
 
 /** ¿Esa anualidad es una renovación de la web a la que se aplica el premio? El alta no lo es. */
@@ -238,15 +280,7 @@ export function esRenovacionConPremio(sub: Pick<SubscriptionRow, 'product_id' | 
   return sub.product_id === ajustesRecomendaciones().productoRenovacion && venceMs >= aniversario(sub.started_at, primeraRenovacion(sub));
 }
 
-export function etiquetaPremio(workspaceId: string): string {
-  return `Descuento por recomendación (código ${codigoDeCuenta(workspaceId)})`;
-}
-
-/** ¿Lleva la factura un premio? Con total 0 queda saldada al emitirla: no hay nada que cobrar. */
-export function llevaPremio(lines: string): boolean {
-  const l = safeParse<{ recomendacionId?: string }[]>(lines, []);
-  return Array.isArray(l) && l.some((x) => !!x?.recomendacionId);
-}
+export const ETIQUETA_PREMIO = 'Descuento por recomendación';
 
 // ---------------------------------------------------------------------------
 // Lo que ve el cliente
@@ -257,16 +291,12 @@ export interface VistaRecomendacionesCliente {
   codigo: string | null;
   condiciones: string | null;
   desde: number | null;
-  renovacionCents: number | null;
+  /** Importe del descuento por recomendar, sin IVA. */
+  descuentoCents: number | null;
   /** Descuento concedido y sin utilizar. */
-  pendiente: { obtenidoEn: number } | null;
+  pendiente: { obtenidoEn: number; descuentoCents: number } | null;
   /** Descuentos ya utilizados, solo con sus fechas. */
   utilizados: { obtenidoEn: number }[];
-}
-
-/** Precio de tarifa de la renovación, sin IVA: el único sitio de donde lo lee la web. */
-export function renovacionCents(a = ajustesRecomendaciones()): number | null {
-  return a.productoRenovacion ? (getProduct(a.productoRenovacion)?.price_cents ?? null) : null;
 }
 
 /**
@@ -274,10 +304,9 @@ export function renovacionCents(a = ajustesRecomendaciones()): number | null {
  * después (`activo: false`) se sigue dando: hay códigos guardados y descuentos
  * por aplicar, y la web mantiene las condiciones y las frases de privacidad.
  */
-export function vistaPublica(): { activo: boolean; condiciones: string; desde: number; renovacionCents: number } | null {
+export function vistaPublica(): { activo: boolean; condiciones: string; desde: number; descuentoCents: number } | null {
   const a = ajustesRecomendaciones();
-  const cents = renovacionCents(a);
-  return a.desde !== null && cents !== null ? { activo: programaActivo(a), condiciones: a.condiciones, desde: a.desde, renovacionCents: cents } : null;
+  return a.desde !== null ? { activo: programaActivo(a), condiciones: a.condiciones, desde: a.desde, descuentoCents: a.descuentoCents } : null;
 }
 
 /** Sin nombres ni importes de los demás: quien recomienda no sabe a quién le ha servido su código. */
@@ -285,15 +314,15 @@ export function vistaCliente(workspaceId: string): VistaRecomendacionesCliente {
   const a = ajustesRecomendaciones();
   const participa = programaActivo(a) && !!cuotaParaParticipar(workspaceId);
   const concedidas = negocioAll<RecomendacionRow>("SELECT * FROM recomendaciones WHERE workspace_id = ? AND estado = 'concedida' ORDER BY concedida_at", workspaceId);
-  const pendiente = concedidas.find((r) => !facturaDelPremio(r)) ?? null;
+  const pendiente = concedidas.find((r) => !premioUtilizado(r)) ?? null;
   return {
     disponible: participa,
     codigo: participa ? codigoDeCuenta(workspaceId) : null,
     condiciones: participa ? a.condiciones : null,
     desde: participa ? a.desde : null,
-    renovacionCents: participa ? renovacionCents(a) : null,
-    pendiente: pendiente ? { obtenidoEn: pendiente.concedida_at! } : null,
-    utilizados: concedidas.filter((r) => r.id !== pendiente?.id && facturaDelPremio(r)).map((r) => ({ obtenidoEn: r.concedida_at! })),
+    descuentoCents: participa ? a.descuentoCents : null,
+    pendiente: pendiente ? { obtenidoEn: pendiente.concedida_at!, descuentoCents: pendiente.descuento_cents } : null,
+    utilizados: concedidas.filter((r) => r.id !== pendiente?.id && premioUtilizado(r)).map((r) => ({ obtenidoEn: r.concedida_at! })),
   };
 }
 

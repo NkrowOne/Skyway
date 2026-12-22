@@ -18,6 +18,7 @@ import {
   ajustesRecomendaciones,
   desvincularRecomendacion,
   facturaDelPremio,
+  premioUtilizado,
   guardarAjustesRecomendaciones,
   programaActivo,
   recomendacionDePresupuesto,
@@ -30,6 +31,7 @@ const ajustesSchema = z
     activo: z.boolean().optional(),
     productosWeb: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
     productoRenovacion: z.string().trim().min(1).max(60).nullable().optional(),
+    descuentoCents: z.number().int().min(100).max(100_000).optional(),
     condiciones: z
       .string()
       .trim()
@@ -43,14 +45,15 @@ function vista(r: RecomendacionRow) {
   const q = r.quote_id ? getQuote(r.quote_id) : null;
   return {
     id: r.id,
-    estado: factura ? 'utilizada' : r.estado,
+    estado: r.estado === 'concedida' && premioUtilizado(r) ? 'utilizada' : r.estado,
     motivo: r.motivo ? (MOTIVOS[r.motivo] ?? null) : null,
     recomendador: { id: r.workspace_id, nombre: getWorkspace(r.workspace_id)?.name ?? '' },
     presupuesto: q ? { id: q.id, numero: q.number, cliente: q.customer_name } : null,
     condiciones: r.condiciones,
+    descuentoCents: r.descuento_cents,
     creadaEn: r.created_at,
     concedidaEn: r.concedida_at,
-    facturaId: factura?.id ?? null,
+    facturaId: factura,
   };
 }
 

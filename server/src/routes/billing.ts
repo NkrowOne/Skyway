@@ -53,7 +53,7 @@ import { reactivateWorkspaceIfCurrent } from '../billingauto';
 import { anualidadDelCiclo } from '../cuotaanual';
 import { parseProvision } from '../provision';
 import { facturaCobrada } from '../pagos';
-import { esRenovacionConPremio, etiquetaPremio, llevaPremio, premioPendiente, premiosValidos } from '../recomendaciones';
+import { ETIQUETA_PREMIO, descuentoAplicable, esRenovacionConPremio, premioPendiente, premiosValidos } from '../recomendaciones';
 import {
   StripeCheckoutSession,
   StripeError,
@@ -87,7 +87,7 @@ const VAT_REGIMES: [VatRegime, ...VatRegime[]] = [
   'no_sujeto',
 ];
 
-const ERROR_PREMIO = 'El descuento por recomendación no existe, no es de esta cuenta o ya está en otra factura.';
+const ERROR_PREMIO = 'El descuento por recomendación no existe, no es de esta cuenta o ya está en otra factura o en un presupuesto.';
 
 const lineSchema = z.object({
   label: z.string().trim().min(1).max(120),
@@ -894,9 +894,6 @@ function prorationLabel(factor: number, nominalMs: number): string {
  * tres caminos de emisión (edición de estado, enlace de Stripe y webhook de pago).
  */
 function performEmission(inv: InvoiceRow, target: 'issued' | 'paid', extra: Record<string, unknown> = {}, opts: { requireFiscalData?: boolean } = {}): InvoiceRow {
-  // Una renovación descontada entera por una recomendación no tiene nada que
-  // cobrar: queda saldada al emitirla, sin enlace de pago ni avisos de impago.
-  if (target === 'issued' && inv.status === 'draft' && inv.total_cents === 0 && llevaPremio(inv.lines)) target = 'paid';
   const profile = getBillingProfile();
   const ws = getWorkspace(inv.workspace_id);
   if (opts.requireFiscalData && !inv.issued_at) {
@@ -1266,6 +1263,7 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
   // mismo consumo dos veces. Tarifa la suscripción más antigua, que es también la
   // que usa el guardarraíl de presupuesto del gateway (`meterUnitPrice`).
   const meteredDone = new Set<string>();
+  const discountPct = ws.discount_pct ?? plan?.discount_pct ?? 0;
   // Descuento por recomendación sin utilizar: se gasta en la primera renovación
   // que lleve este borrador. Entre leerlo y guardar la factura no hay ninguna
   // espera, y un borrador ya cuenta como utilizado: dos no pueden gastar el mismo.
@@ -1313,7 +1311,6 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
       const vence = anual ? anualidadDelCiclo(sub, product.name, cycle) : null;
       const factor = anual ? (vence !== null ? 1 : 0) : prorationFactor(desde, hasta, cycle, nominalMs);
       if (factor <= 0) continue;
-      const conPremio = premio && vence !== null && esRenovacionConPremio(sub, vence) ? premio : null;
       rawLines.push({
         label: `${product.name} (${anual ? 'anual' : 'mensual'})${factor < 1 ? prorationLabel(factor, nominalMs) : ''}`.slice(0, 120),
         kind: 'subscription',
@@ -1322,12 +1319,14 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
         taxRate: rate,
         irpfRate: irpf,
         ...(vence !== null ? { annualFee: { subscriptionId: sub.id, dueAt: vence, ...(parseProvision(product.provision).kind === 'domain' ? { domain: true } : {}) } } : {}),
-        // El premio ya descuenta la renovación entera: el descuento de la cuenta no se suma.
-        discountable: !negotiated && !conPremio,
+        discountable: !negotiated,
       });
-      const descuento = conPremio ? Math.round(unitPrice * Math.min(1, sub.qty)) : 0;
-      if (conPremio && descuento > 0) {
-        rawLines.push({ label: etiquetaPremio(ws.id), kind: 'discount', qty: 1, unitCents: -descuento, taxRate: rate, irpfRate: irpf, recomendacionId: conPremio.id });
+      // Sobre lo que queda tras el descuento de la cuenta, que se resta más abajo.
+      const importe = roundCents(sub.qty * unitPrice);
+      const neto = negotiated ? importe : importe - cuota(importe, Math.min(100, discountPct));
+      const descuento = vence !== null && esRenovacionConPremio(sub, vence) ? descuentoAplicable(premio, neto) : 0;
+      if (premio && descuento > 0) {
+        rawLines.push({ label: ETIQUETA_PREMIO, kind: 'discount', qty: 1, unitCents: -descuento, taxRate: rate, irpfRate: irpf, recomendacionId: premio.id });
         premio = null;
       }
     }
@@ -1366,7 +1365,6 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
   // VIGENTE. Es deliberado que no se trocee por tramos: el descuento es una
   // condición del acuerdo con el cliente, no una propiedad de la tarifa, y se
   // aplica a toda la factura (consumo y cargos incluidos), no solo a la cuota.
-  const discountPct = ws.discount_pct ?? plan?.discount_pct ?? 0;
   applyAccountDiscount(rawLines, discountPct, profile.defaultIrpfRate);
 
   // Nada que facturar este ciclo (sin plan, sin suscripciones con consumo, sin

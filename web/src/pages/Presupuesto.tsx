@@ -434,6 +434,9 @@ export default function PresupuestoPage() {
             )}
             <div className="border-t border-line px-4 py-4 sm:ml-auto sm:max-w-sm">
               {quote.discountPct > 0 && <p className="mb-2 text-xs text-sub">Descuento del {numero(quote.discountPct)} % aplicado a todas las líneas.</p>}
+              {!!quote.descuentoRecomendacionCents && (
+                <p className="mb-2 text-xs text-sub">Descuento por recomendación: −{dinero(quote.descuentoRecomendacionCents, quote.currency)}, ya restado.</p>
+              )}
               <TotalesPresupuesto totals={quote.totals} currency={quote.currency} depositPct={quote.depositPct} />
             </div>
             {quote.terms && (

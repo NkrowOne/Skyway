@@ -28,6 +28,7 @@ interface Ajustes {
   activo: boolean;
   productosWeb: string[];
   productoRenovacion: string | null;
+  descuentoCents: number;
   condiciones: string;
   desde: number | null;
 }
@@ -74,7 +75,7 @@ export function AjustesRecomendaciones() {
         <div className="min-w-0">
           <h2 className="text-base font-semibold">Recomendaciones de clientes</h2>
           <p className="mt-0.5 text-xs text-subtle">
-            Quien recomienda obtiene el 100 % de descuento en su próxima renovación anual, sin el dominio. Uno por año.
+            Quien recomienda obtiene un descuento en su próxima renovación anual o contratación, sin el dominio. Uno por año.
           </p>
         </div>
         {q.data && <StatusBadge pill tone={q.data.enMarcha ? 'ok' : 'neutral'} label={q.data.enMarcha ? 'Activo' : 'Desactivado'} />}
@@ -120,7 +121,7 @@ export function AjustesRecomendaciones() {
             </div>
           </fieldset>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Renovación que se descuenta">
+            <Field label="Renovación de los clientes que participan">
               <select className="input" value={form.productoRenovacion ?? ''} onChange={(e) => setForm({ ...form, productoRenovacion: e.target.value || null })}>
                 <option value="">Sin elegir</option>
                 {q.data.productos
@@ -131,6 +132,17 @@ export function AjustesRecomendaciones() {
                     </option>
                   ))}
               </select>
+            </Field>
+            <Field label="Descuento en euros, sin IVA" hint={form.desde ? 'Cambiarlo exige una versión nueva de las condiciones.' : undefined}>
+              <input
+                className="input"
+                type="number"
+                min={1}
+                max={1000}
+                step="0.01"
+                value={form.descuentoCents / 100}
+                onChange={(e) => setForm({ ...form, descuentoCents: Math.round(Number(e.target.value) * 100) })}
+              />
             </Field>
             <Field label="Versión de las condiciones" hint={form.desde ? `Vigentes desde el ${fecha(form.desde)}.` : 'La fecha es la de la primera activación.'}>
               <input className="input" value={form.condiciones} onChange={(e) => setForm({ ...form, condiciones: e.target.value })} />

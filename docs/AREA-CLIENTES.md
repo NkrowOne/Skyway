@@ -595,11 +595,11 @@ desde su última aceptación.
 
 Desde la 0.59. `features.recomendaciones` de `GET /api/portal/ping` es `null` si el
 programa no se ha activado nunca. Desde la primera activación es
-`{ activo, condiciones, desde, renovacionCents }`: con `activo: false` la web deja de
+`{ activo, condiciones, desde, descuentoCents }`: con `activo: false` la web deja de
 admitir códigos, pero mantiene las condiciones y las frases de privacidad.
 
 `GET /api/portal/accounts/:ws/recomendaciones` → `{ disponible, codigo,
-condiciones, desde, renovacionCents, pendiente: { obtenidoEn } | null,
+condiciones, desde, descuentoCents, pendiente: { obtenidoEn, descuentoCents } | null,
 utilizados: [{ obtenidoEn }] }`. `disponible` es `false` si la cuenta no puede
 recomendar; `pendiente` puede venir igualmente, porque un descuento concedido se
 conserva. Nunca lleva el nombre, el correo ni el presupuesto del recomendado.
