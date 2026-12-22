@@ -135,8 +135,8 @@ borrarla en «Application Keys» si ya no se usa.
 6,95 USD por TB al mes, con los primeros 10 GB gratis. Las descargas son
 gratuitas hasta 3 veces el promedio mensual de datos almacenados. Lo que
 descargan las copias (la comprobación mensual del 5 % de los datos, la
-restauración de prueba mensual de la base del panel, los kits y las
-restauraciones) queda lejos de ese límite, de modo que en la práctica las
+restauración de prueba mensual de la base del panel, con la lectura de los
+volcados de los proyectos, los kits y las restauraciones) queda lejos de ese límite, de modo que en la práctica las
 descargas no tienen coste. Por ejemplo, 200 GB de copias suponen unos 1,40 USD
 al mes.
 
@@ -568,7 +568,11 @@ Skyway y Mailway cambian; las copias se pensaron para eso:
   hizo: los `*.key` de la carpeta de datos de Skyway (`servers.key`,
   `ai-keys.key`, `mail-secrets.key`…) y el `.secret` del panel de Mailway. Sin
   ellas, lo cifrado en las bases (credenciales, la lista de bajas) no se
-  podría leer tras restaurar. Si algo falla, avisa. El panel muestra la última.
+  podría leer tras restaurar. Además lee enteros, desde el destino, los
+  **volcados de las bases de los proyectos** y comprueba que están completos
+  (`prueba-volcados.sh`): no los carga en una base, para no gastar la memoria
+  del servidor en producción. Una base que no tenga volcado en esa copia se
+  menciona en el resultado. Si algo falla, avisa. El panel muestra la última.
 - `sudo skyway copias comprobar` hace las dos cosas a demanda.
 - Con el bloqueo de objetos, lo que se retira no se borra al momento: queda
   como versión antigua hasta que la regla de ciclo de vida la borra (31 días).

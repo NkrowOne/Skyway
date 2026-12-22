@@ -8,7 +8,7 @@
 > repos de GitHub y bases de datos sobre Docker, en un único servidor, con panel
 > web, métricas en vivo, dominios con TLS, backups y alertas.
 >
-> Versión de este documento: 0.50.0. Si el código y este documento discrepan,
+> Versión de este documento: 0.51.0. Si el código y este documento discrepan,
 > gana el código (`server/src/`).
 
 ---
@@ -93,9 +93,11 @@ server/src/
                         del operador y refresca `ai_model_prices` conservando el margen de cada modelo; también
                         la refresca antes de emitir una clave (§7.2.3)
   billingauto.ts        automatización: corte por impago (dunning), reactivación y factura automática del ciclo
-  avisosimpago.ts       aviso de impago al cliente por correo en cada etapa (opt-in `emailOnOverdue`)
+  avisosimpago.ts       aviso de impago al cliente por correo en cada etapa (opt-in `emailOnOverdue`); sin él no hay corte
+  pedidosimpagados.ts   cancela los pedidos aceptados sin pagar a los `cancelUnpaidDays` días y avisa a la administración
   corteimpago.ts        vencimiento por impago de la web y el correo: para los servicios y suspende el cliente de
                         Mailway en la suspensión, y deshace solo eso al pagar (en segundo plano y con reintentos)
+  cuotaanual.ts         cuándo toca cobrar cada anualidad de una cuota de catálogo (también tras una pausa, y nunca dos veces)
   renovaciones.ts       renovaciones anuales: recordatorio al cliente 30 y 7 días antes (opt-in `emailOnRenewal`)
                         y renovación del dominio comprado solo tras cobrarla (§6.11.1)
   billingsettings.ts    ajustes de automatización (auto-generar/auto-emitir el ciclo, umbrales de morosidad)
@@ -200,6 +202,7 @@ server/src/
   railway/client.ts     cliente GraphQL de Railway (solo en memoria)
   railway/importer.ts   análisis y ejecución de la importación desde Railway
   quotes.ts             presupuestos: numeración, versiones, totales, enlace público, aceptación, facturas y PDF (§6.2)
+  correoaceptacion.ts   confirmación de un presupuesto aceptado en un solo correo: PDF, versiones legales, pago, factura y acceso (§6.2)
   requests.ts           solicitudes de presupuesto que llegan de la web pública (§6.2)
   brandmail.ts          correos de marca al cliente y avisos internos del negocio (`esAvisoInterno`)
   clientaccounts.ts     cuenta de cliente con su propietario y su bienvenida (alta en un paso y aceptación)
@@ -3691,7 +3694,10 @@ de gestión), `GET|PATCH /api/registrador/ajustes`, `POST
 
 El Pack Arranque deja una cuota anual (suscripción `interval = 'yearly'` creada
 al iniciar las cuotas del presupuesto). El ciclo la factura entera en el periodo
-que contiene cada aniversario de su alta (`annualDueInCycle`). A partir de ahí,
+que contiene cada aniversario de su alta (`anualidadDelCiclo`); si vence durante
+una pausa, al reanudarla. Cada línea lleva `annualFee` (suscripción y
+vencimiento), que es la constancia de lo cobrado. Con la primera cuota aplazada,
+la primera renovación es ese primer cargo. A partir de ahí,
 la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
 
 - **Recordatorio al cliente** (Contabilidad → Ajustes → «Vencimiento e impago»
@@ -4290,7 +4296,14 @@ cuenta (`avisosimpago.ts`, tipo `invoice_overdue` en `mail_log`): importe
 pendiente, vencimiento, datos de la transferencia, la fecha del paso siguiente
 y el enlace a sus facturas en el Área de clientes. Un aviso que no sale (sin
 correo de facturación o con el correo caído) deja la alerta interna
-`overdue_notice_failed`, que el cliente no ve, y nunca detiene el corte. Las
+`overdue_notice_failed`, que el cliente no ve, y se reintenta cada 6 horas.
+**Sin aviso no hay corte**: las etapas avanzan de una en una y solo con el aviso
+de la anterior enviado para la factura vencida más antigua (tabla
+`avisos_impago`) y con la fecha que ese aviso comunica ya cumplida, que nunca es
+antes de 7 días desde el envío. Si el plazo se cumple sin aviso, también con
+`emailOnOverdue` desactivado, no se suspende y queda la alerta interna
+`overdue_held`. La factura de un pedido que espera al cobro para empezar no
+entra en la morosidad: sigue su propio recorrido (`docs/PRESUPUESTOS.md`). Las
 cuentas exentas (`dunning_exempt`) no entran en ninguna etapa ni reciben avisos. Al **cobrarse** (webhook de Stripe o marca manual)
 se **reactiva** automáticamente si ya no queda ninguna factura vencida (tras
 una cancelación vuelven la web y el correo; las claves y las suscripciones

@@ -70,7 +70,7 @@ function leerAutoservicio(raw: unknown): PortalSelfService {
   };
 }
 
-const EMAIL_RE = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:"]+$/;
+export const EMAIL_RE = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:"]+$/;
 
 /** Sin caracteres de control ni saltos de línea (van a asuntos y cabeceras). */
 // eslint-disable-next-line no-control-regex
@@ -600,7 +600,7 @@ export function adminNotifyEmail(): string {
  * se los enseñan a quien no es administrador.
  */
 export function esAvisoInterno(type: string): boolean {
-  return type === 'negocio' || type === 'invoice_email_failed' || type === 'overdue_notice_failed' || /^(quote|request|portal)_/.test(type);
+  return type === 'negocio' || type === 'invoice_email_failed' || type === 'overdue_notice_failed' || type === 'overdue_held' || /^(quote|request|portal)_/.test(type);
 }
 
 /**
