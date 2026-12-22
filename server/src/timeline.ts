@@ -371,6 +371,7 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
   domain_renewal_failed: { cat: 'billing', admin: 'Renovación del dominio fallida' },
   domain_renewal_unpaid: { cat: 'billing', admin: 'Dominio sin renovar: renovación no cobrada' },
   domain_autorenew_off: { cat: 'billing', admin: 'Renovación automática del dominio desactivada en el registrador' },
+  domain_nameservers_fixed: { cat: 'billing', admin: 'Servidores de nombres del dominio corregidos en el registrador' },
   invoice_draft_replaced: { cat: 'billing', admin: 'Borrador de factura sustituido' },
   billing_cycle_error: { cat: 'billing', admin: 'Error en el ciclo de facturación' },
   // Lo que el cliente hace por su cuenta en el Área de clientes y lo mismo hecho desde el panel.

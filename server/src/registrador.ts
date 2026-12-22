@@ -44,6 +44,8 @@ import {
   estaEnCuentaDd,
   registrarDd,
   renovacionManualDd,
+  nameserversDd,
+  ponerNameserversDd,
   renovarDd,
   saldoDd,
 } from './registradores/dondominio';
@@ -740,6 +742,37 @@ export async function desactivarRenovacionAutomatica(dominio: string): Promise<'
     await renovacionManualDd(dd, f.dominio);
     return 'desactivada';
   } catch (e) {
+    throw errorDeProveedor(e);
+  }
+}
+
+/**
+ * Comprueba que un dominio comprado en Dondominio apunta a los servidores de
+ * nombres de su zona de Cloudflare y, si no, los pone. La compra ya los manda,
+ * pero si Dondominio no los aplicara la web y el correo no funcionarían y nadie
+ * se enteraría. Devuelve:
+ * - `no_aplica`: no es de Dondominio (la zona de Cloudflare Registrar ya es suya).
+ * - `bien`: ya coinciden.
+ * - `corregidos`: no coincidían y se han puesto (hay que volver a comprobar).
+ * Con los servidores de antes y de después, para la auditoría.
+ */
+export async function asegurarNameservers(dominio: string): Promise<{ estado: 'no_aplica' | 'bien' | 'corregidos'; antes: string[]; despues: string[] }> {
+  const f = fila(limpiar(dominio));
+  if (!f || f.estado !== 'hecho') throw new RegistradorError('El dominio no consta como registrado.', 'no_disponible', false);
+  if (f.registrador !== 'dondominio') return { estado: 'no_aplica', antes: [], despues: [] };
+  const dd = credDondominio();
+  const cf = credCloudflare();
+  if (!dd || !cf) throw new RegistradorError('Dondominio o Cloudflare no están configurados.', 'no_configurado', false);
+  try {
+    const zona = await buscarZonaCf(cf, f.dominio);
+    if (!zona || zona.nameServers.length < 2) throw new RegistradorError(`No se encuentra la zona de ${f.dominio} en Cloudflare.`, 'proveedor', true);
+    const esperados = zona.nameServers.map((n) => n.trim().toLowerCase().replace(/\.$/, '')).sort();
+    const actuales = (await nameserversDd(dd, f.dominio)).sort();
+    if (esperados.length === actuales.length && esperados.every((n, i) => n === actuales[i])) return { estado: 'bien', antes: actuales, despues: actuales };
+    await ponerNameserversDd(dd, f.dominio, esperados);
+    return { estado: 'corregidos', antes: actuales, despues: esperados };
+  } catch (e) {
+    if (e instanceof RegistradorError) throw e;
     throw errorDeProveedor(e);
   }
 }
