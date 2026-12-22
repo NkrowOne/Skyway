@@ -10,6 +10,7 @@
  *   esperando_dominio ─(elige un nombre)──▶ registrando ─▶ publicando ─▶ hecho
  *         │      ╲                                ▲
  *         │       ╲─(nombre más caro)─▶ esperando_pago_extra ─(paga)─┘
+ *         │ (sin pagar: vuelve a elegir, `altaextra.ts`)
  *         └─(tiene dominio)─▶ esperando_dns ─(DNS correcto)─▶ publicando
  *
  * - `modo`: `nuevo` (el presupuesto lleva «Dominio nuevo»: Nubimio lo compra),
@@ -39,6 +40,7 @@
  *   mandarlo en los recordatorios.
  */
 import { createHash, randomBytes } from 'node:crypto';
+import { avisarExtraTardio, extraPendiente, liberarPagosExtra } from './altaextra';
 import { canSendMail, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
 import { aplicarDnsDominios } from './cloudflaredns';
 import { tokenCloudflareGuardado } from './cloudflareconfig';
@@ -468,7 +470,7 @@ export async function alCobrarBuzones(quoteId: string, workspaceId: string, cant
  */
 export async function alCobrarDominio(quoteId: string, _workspaceId: string): Promise<{ result: Record<string, unknown>; summary: string }> {
   const alta = negocioGet<AltaRow>('SELECT * FROM altas_web WHERE extra_quote_id = ?', quoteId) ?? null;
-  if (!alta) return { result: { altaId: null }, summary: 'dominio incluido en el alta' };
+  if (!alta) return { result: { altaId: null }, summary: avisarExtraTardio(quoteId) ? 'el alta ya no esperaba este dominio' : 'dominio incluido en el alta' };
   if (alta.estado === 'esperando_pago_extra') {
     const siguiente: EstadoAlta = alta.dominio ? 'registrando' : 'esperando_dominio';
     actualizar(alta.id, { estado: siguiente, modo: 'nuevo', siguiente_at: Date.now(), recordatorios: 0, recordatorio_at: null, intentos: 0 });
@@ -1206,7 +1208,7 @@ export async function enviarCodigoTraslado(altaId: string): Promise<{ enviado: b
 
 export function vistaPortal(a: AltaRow) {
   const dns = estadoDnsDe(a);
-  const extra = a.extra_quote_id ? getQuote(a.extra_quote_id) : null;
+  const extra = extraPendiente(a);
   return {
     negocio: a.negocio,
     tipo: a.tipo,
@@ -1225,7 +1227,7 @@ export function vistaPortal(a: AltaRow) {
     // Las direcciones: las creadas o, antes, las que ha indicado el cliente.
     buzones: buzonesCreados(a).length > 0 ? buzonesCreados(a).map((b) => b.email) : (buzonesPedidos(a) ?? []).map((n) => `${n}@${a.dominio}`),
     buzonesMax: a.buzones_max,
-    presupuestoUrl: a.estado === 'esperando_pago_extra' && extra && extra.status !== 'accepted' ? quotePublicUrl(extra) : null,
+    presupuestoUrl: extra ? quotePublicUrl(extra) : null,
     topeCents: topeDominioCents(),
   };
 }
@@ -1494,6 +1496,7 @@ export async function altasTick(now = Date.now()): Promise<void> {
   if (tickEnCurso) return;
   tickEnCurso = true;
   try {
+    liberarPagosExtra(now);
     const listas = negocioAll<{ id: string }>(
       `SELECT id FROM altas_web WHERE estado IN ('esperando_dominio', 'registrando', 'esperando_dns', 'publicando') AND siguiente_at IS NOT NULL AND siguiente_at <= ? ORDER BY siguiente_at ASC LIMIT 50`,
       now,

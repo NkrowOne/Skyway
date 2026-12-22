@@ -111,7 +111,7 @@ describe('correo de aceptación', () => {
     expect(pdf!.content.subarray(0, 5).toString()).toBe('%PDF-');
     expect(m.details).toEqual(
       expect.arrayContaining([
-        { label: 'Contrato de encargo del tratamiento', value: 'Versión 1 · https://nubimio.test/legal/contrato-encargo' },
+        { label: 'Contrato de protección de datos', value: 'Versión 1 · https://nubimio.test/legal/contrato-encargo' },
         { label: 'Condiciones de dominios', value: 'Versión 1 · https://nubimio.test/legal/condiciones-dominios' },
       ]),
     );

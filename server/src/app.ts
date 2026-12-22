@@ -75,6 +75,7 @@ import { pendientesRoutes } from './routes/pendientes';
 import { gestionRoutes } from './routes/gestion';
 import { captacionRoutes } from './routes/captacion';
 import { whatsappRoutes } from './routes/whatsapp';
+import { documentosRoutes } from './routes/documentos';
 import { legalRoutes } from './routes/legal';
 // Páginas de error de las webs alojadas: las pide Traefik cuando una web no carga.
 import { paginaErrorRoutes } from './routes/paginaerror';
@@ -410,6 +411,8 @@ export function buildApp(): FastifyInstance {
   // WhatsApp de Nubimio: API del bot (claves skw_), bandeja y ajustes.
   app.register(whatsappRoutes);
   app.register(legalRoutes);
+  // Documentos y contratos: archivo, envío a la firma y revisión.
+  app.register(documentosRoutes);
   // Páginas de error de las webs alojadas
   app.register(paginaErrorRoutes);
   app.register(copiasExternasRoutes);

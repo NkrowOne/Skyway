@@ -3,6 +3,7 @@ import os from 'os';
 import { spawn } from 'child_process';
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { guardarSecreto, leerSecreto } from '../ajustessecretos';
 import { currentUser, requireAdmin, requireAuth, requireSession } from '../auth';
 import { audit } from '../audit';
 import { config } from '../config';
@@ -282,8 +283,8 @@ export async function systemRoutes(app: FastifyInstance): Promise<void> {
     secured.get('/api/settings', { preHandler: requireAdmin }, async () => {
       const out: Record<string, string | boolean | null> = {};
       for (const key of SETTINGS_KEYS) out[key] = getSetting(key);
-      out.hasGithubToken = !!getSetting('githubToken');
-      out.hasTelegramToken = !!getSetting('alertTelegramToken');
+      out.hasGithubToken = !!leerSecreto('githubToken');
+      out.hasTelegramToken = !!leerSecreto('alertTelegramToken');
       // La clave de las incidencias nunca sale: solo si está puesta.
       out.hasGithubIssuesToken = !!claveIncidenciasGithub();
       // El correo con el que Traefik se registra en Let's Encrypt (del .env del
@@ -342,13 +343,13 @@ export async function systemRoutes(app: FastifyInstance): Promise<void> {
       setIf('letsencryptEmail', body.letsencryptEmail);
       setIf('serverIp', body.serverIp);
       setIf('serverIpv6', body.serverIpv6);
-      setIf('githubToken', body.githubToken);
+      if (body.githubToken !== undefined) guardarSecreto('githubToken', body.githubToken);
       setIf('alertCpuPercent', body.alertCpuPercent);
       setIf('alertMemPercent', body.alertMemPercent);
       setIf('alertSustainMinutes', body.alertSustainMinutes);
       setIf('alertWebhookUrl', body.alertWebhookUrl);
       setIf('alertDiscordUrl', body.alertDiscordUrl);
-      setIf('alertTelegramToken', body.alertTelegramToken);
+      if (body.alertTelegramToken !== undefined) guardarSecreto('alertTelegramToken', body.alertTelegramToken);
       setIf('alertTelegramChat', body.alertTelegramChat);
       setIf('alertGithubRepo', body.alertGithubRepo);
       if (body.alertGithubIssuesToken !== undefined) guardarClaveIncidenciasGithub(body.alertGithubIssuesToken);
@@ -360,7 +361,7 @@ export async function systemRoutes(app: FastifyInstance): Promise<void> {
     /** Valida el token de GitHub: el guardado, o uno pasado para probar antes de guardar. */
     secured.post('/api/settings/github/test', { preHandler: requireAdmin }, async (req, reply) => {
       const body = z.object({ token: z.string().trim().optional() }).parse(req.body ?? {});
-      const token = body.token || getSetting('githubToken');
+      const token = body.token || leerSecreto('githubToken');
       if (!token) return reply.code(400).send({ error: 'No hay ningún token de GitHub configurado' });
       try {
         const identity = await verifyGithubToken(token);
@@ -372,7 +373,7 @@ export async function systemRoutes(app: FastifyInstance): Promise<void> {
 
     /** Elimina el token de GitHub guardado. */
     secured.delete('/api/settings/github', { preHandler: requireAdmin }, async (req) => {
-      setSetting('githubToken', null);
+      guardarSecreto('githubToken', null);
       audit(req, 'github_token_removed', { type: 'system', id: 'github' });
       return { ok: true };
     });

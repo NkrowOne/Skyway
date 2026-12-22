@@ -70,6 +70,7 @@ import {
   mensajeSinCodigos,
   rutaExportacion,
 } from '../src/exportaciones';
+import { archivarDocumento, subirDocumento } from '../src/documentos';
 import { carpetaContenido } from '../src/sitios';
 import type { UserRow, WorkspaceRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
@@ -207,6 +208,13 @@ beforeAll(async () => {
     wsA.id,
   );
 
+  // Un documento que el cliente ve y otro que no.
+  const actor = { nombre: 'admin@test.local', userId: null, ip: '', ua: '' };
+  const pdf = Buffer.from('%PDF-1.4\n%%EOF\n');
+  const visto = await subirDocumento({ workspaceId: wsA.id, tipo: 'otro', titulo: 'Acuerdo firmado', notas: 'NOTA-INTERNA-SECRETA', pdf }, actor);
+  archivarDocumento(visto.id, true, actor);
+  await subirDocumento({ workspaceId: wsA.id, tipo: 'otro', titulo: 'BORRADOR-SECRETO', pdf }, actor);
+
   app = buildApp();
   await app.ready();
   adminCookie = await loginCookie('admin@test.local', 'secreto123');
@@ -276,6 +284,9 @@ describe('exportación pedida por el propietario', () => {
     expect(JSON.parse(zip.get('solicitudes.json')!.toString())[0]).toMatchObject({ asunto: 'Cambiar horario', mensaje: 'Abrimos a las 8' });
     expect(JSON.parse(zip.get('whatsapp.json')!.toString()).conversaciones[0].mensajes[0].texto).toBe('Hola, ¿abrís mañana?');
     expect(JSON.parse(zip.get('aceptaciones.json')!.toString())[0]).toMatchObject({ documento: 'encargo', ip: '203.0.113.7' });
+    const documentos = JSON.parse(zip.get('documentos.json')!.toString());
+    expect(documentos.map((d: { titulo: string }) => d.titulo)).toEqual(['Acuerdo firmado']);
+    expect(zip.get(`documentos/${documentos[0].referencia}-acuerdo-firmado.pdf`)!.subarray(0, 5).toString()).toBe('%PDF-');
     expect(zip.has('servicios.json')).toBe(true);
     expect(zip.has('actividad.json')).toBe(true);
     expect(zip.get('correo/LEEME.txt')!.toString()).toContain('se te entrega aparte');
