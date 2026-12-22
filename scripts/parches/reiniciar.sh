@@ -18,9 +18,11 @@ CERROJO_ORDENES="${PARCHES_CERROJO_ORDENES:-/var/lib/skyway-ordenes/cerrojo}"
 CERROJO_ACTUALIZACION="${PARCHES_CERROJO_ACTUALIZACION:-$RAIZ/.git/skyway-update.lock}"
 INTENTOS="${PARCHES_INTENTOS:-90}"
 PAUSA="${PARCHES_PAUSA:-60}"
+APAGADO="${PARCHES_APAGADO:-600}"
 # Una copia que empiece antes de este plazo coincidiría con el arranque.
 MARGEN_COPIA_S=2700
-TAREAS=(skyway-copias.service skyway-copias-peticiones.service skyway-auto-update.service mailway-auto-update.service skyway-ordenes.service)
+TAREAS=(skyway-copias.service skyway-copias-peticiones.service skyway-auto-update.service mailway-auto-update.service skyway-ordenes.service
+  apt-daily-upgrade.service)
 
 info() { printf '%s\n' "$*" >&2; }
 avisar() {
@@ -67,6 +69,8 @@ main() {
       info "Un parche de seguridad exige reiniciar: se reinicia el servidor."
       avisar info "El servidor se reinicia para terminar de aplicar los parches de seguridad. Las webs y el correo vuelven en unos minutos."
       systemctl reboot
+      # La orden vuelve enseguida: se sigue aquí, con los cerrojos tomados, hasta que el apagado corta el script.
+      sleep "$APAGADO"
       return 0
     fi
     info "Reinicio en espera: $OCUPADO."

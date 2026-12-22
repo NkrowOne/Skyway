@@ -5444,8 +5444,8 @@ Debian y Ubuntu (también los de Ubuntu Pro/ESM, si están activos). Si un parch
 exige reiniciar (núcleo, libc), lo hace `skyway-reinicio-parches.timer` con
 `scripts/parches/reiniciar.sh`, a las 05:30 o una hora después de `--hora`, y no
 `unattended-upgrades`, que reiniciaría a hora fija aunque hubiera una copia en
-curso. El script espera a que no haya copias, órdenes ni actualizaciones en
-marcha, ni una copia externa a menos de 45 minutos, y conserva sus cerrojos
+curso. El script espera a que no haya copias, órdenes, actualizaciones ni
+instalaciones de parches en marcha, ni una copia externa a menos de 45 minutos, y conserva sus cerrojos
 hasta el apagado. Si en hora y media no es posible, avisa y lo intenta la noche
 siguiente. `sudo skyway parches on` activa solo esto, sin tocar la actualización
 de Skyway; repetirlo conserva la hora, y es lo que ejecuta la orden «activar

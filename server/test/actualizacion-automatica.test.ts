@@ -796,6 +796,7 @@ describe('reinicio por parches (scripts/parches/reiniciar.sh)', () => {
     PARCHES_CERROJO_ACTUALIZACION: cerrojo('actualizacion'),
     PARCHES_INTENTOS: '2',
     PARCHES_PAUSA: '0',
+    PARCHES_APAGADO: '0',
     ...extra,
   });
   const reiniciar = (extra: Record<string, string> = {}) => {
@@ -833,6 +834,18 @@ describe('reinicio por parches (scripts/parches/reiniciar.sh)', () => {
     expect(avisos()).toEqual([{ nivel: 'info', mensaje: expect.stringContaining('El servidor se reinicia') }]);
   });
 
+  it('conserva los cerrojos mientras el servidor se apaga', () => {
+    // Al pedir el reinicio, el doble deja una espera corta y otra orden intenta entrar.
+    fs.writeFileSync(
+      path.join(raiz, 'bin/sleep'),
+      '#!/usr/bin/env bash\nfor c in copias ordenes actualizacion; do flock -n "$CERROJOS/$c" true && echo "$c libre" >> "$FALSO_DIR/libres"; done\necho "sleep $1" >> "$FALSO_DIR/llamadas"\n',
+      { mode: 0o755 },
+    );
+    expect(reiniciar({ CERROJOS: raiz, PARCHES_APAGADO: '7' }).code).toBe(0);
+    expect(llamadas().slice(-2)).toEqual(['systemctl reboot', 'sleep 7']);
+    expect(leer(path.join(estado, 'libres'))).toBe('');
+  });
+
   it('también reinicia en un servidor sin copias ni órdenes', () => {
     for (const c of ['copias', 'ordenes', 'actualizacion']) fs.rmSync(cerrojo(c));
     expect(reiniciar({ FALSO_PROXIMA: '' }).code).toBe(0);
@@ -848,7 +861,7 @@ describe('reinicio por parches (scripts/parches/reiniciar.sh)', () => {
   });
 
   it('espera con una tarea programada en marcha o con la copia a punto de empezar', () => {
-    for (const u of ['skyway-copias', 'mailway-auto-update', 'skyway-ordenes']) reiniciar({ FALSO_ACTIVA: `${u}.service` });
+    for (const u of ['skyway-copias', 'mailway-auto-update', 'skyway-ordenes', 'apt-daily-upgrade']) reiniciar({ FALSO_ACTIVA: `${u}.service` });
     expect(reiniciar({ FALSO_PROXIMA: enTiempo(30) }).salida).toContain('la copia externa empieza');
     expect(reiniciado()).toBe(false);
     expect(reiniciar({ FALSO_PROXIMA: enTiempo(60) }).code).toBe(0);
