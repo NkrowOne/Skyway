@@ -503,6 +503,18 @@ export function listarEncargos(f: { etapa?: EtapaEncargo; limite: number }): Enc
       );
 }
 
+/** Con la conformidad del cliente en la versión vigente y sin la aprobación de la administración. */
+export function encargosPorAprobar(limite: number) {
+  return negocioAll<{ id: string; titulo: string; commit_sha: string; conformidad_at: number; ws: string | null; nombre: string | null }>(
+    `SELECT e.id, e.titulo, e.commit_sha, e.conformidad_at, w.id AS ws, w.name AS nombre
+       FROM encargos_web e JOIN quotes q ON q.id = e.quote_id LEFT JOIN workspaces w ON w.id = q.workspace_id
+      WHERE e.etapa = 'cliente' AND e.bloqueo IS NULL
+        AND e.conformidad_commit = e.commit_sha AND e.aprobacion_commit IS NOT e.commit_sha
+      ORDER BY e.conformidad_at LIMIT ?`,
+    limite,
+  ).map((e) => ({ id: e.id, titulo: e.titulo, commit: e.commit_sha, desde: e.conformidad_at, cuenta: e.ws && e.nombre ? { id: e.ws, nombre: e.nombre } : null }));
+}
+
 /** Lo que ve cualquiera con acceso a los encargos: nada del cliente ni de su dinero. */
 export function vistaEncargo(e: EncargoRow) {
   const rasgos = rasgosDe(e);

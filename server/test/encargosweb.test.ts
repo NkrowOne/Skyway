@@ -295,6 +295,18 @@ describe('recorrido', () => {
     await cancelar(id);
   });
 
+  it('sale en «Pendiente» entre la conformidad del cliente y la aprobación', async () => {
+    const id = await encargo();
+    await hastaCliente(id);
+    const pendiente = async () => (await ok('GET', '/api/pendientes', sesion)).pendientes.find((p: Json) => p.enlace === `/custom-webs?id=${id}`);
+    expect(await pendiente()).toBeUndefined();
+    await ok('POST', `/api/portal/accounts/${ws.id}/encargos/${id}/conformidad`, comoCliente(dueno), conforme(A));
+    expect(await pendiente()).toMatchObject({ tipo: 'encargo_por_aprobar', gravedad: 'atencion', cuenta: { id: ws.id, nombre: 'Cuenta A' } });
+    await ok('POST', url(id, '/aprobacion'), sesion, { commit: A });
+    expect(await pendiente()).toBeUndefined();
+    await cancelar(id);
+  });
+
   it('una versión nueva vuelve a pasar todos los controles y los dos «sí»', async () => {
     const id = await encargo();
     const con = await hastaCliente(id);

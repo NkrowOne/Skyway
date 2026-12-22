@@ -3892,6 +3892,15 @@ de claves está en `clavecerrada.ts`: una clave nueva se hace con él.
 | `PUT /api/encargos-web-admin/ajustes` | `{ maxConstruccion }` |
 | `GET`, `POST`, `DELETE /api/encargos-web-admin/keys` | Claves `ske_`; crear y revocar, solo con la sesión del navegador |
 
+**En el panel** (`/custom-webs`, «Webs a medida», `web/src/pages/Encargos.tsx`):
+los encargos por etapa y la ficha de cada uno, con los controles, los dos «sí»,
+la web de prueba y el historial. Desde ahí se crea, se cancela, se devuelve a
+construcción, se retira un bloqueo y se aprueba la publicación de la versión que
+se ve. «Ajustes» lleva el límite y las claves `ske_`. Con la conformidad del
+cliente y sin la aprobación, el encargo sale en «Pendiente»
+(`encargo_por_aprobar`). Reservar, anotar versiones y anotar controles son de
+los equipos, por la API.
+
 Al suprimir una cuenta (`supresion.ts`), el encargo se vacía cuando se vacía su
 presupuesto: con deuda, los dos esperan al cobro. Los minutos se separan de la
 cuenta y del encargo.
