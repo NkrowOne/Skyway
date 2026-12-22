@@ -49,7 +49,7 @@ export const MUESTRAS: Muestra[] = [
       paragraphs: [
         'Buenos días, Laura Martín:',
         'Le enviamos su presupuesto. Puede revisarlo y aceptarlo en línea, o solicitar cambios desde la misma página. También se lo adjuntamos en PDF.',
-        'El pago se hace con tarjeta desde un enlace de pago o por transferencia bancaria.',
+        'El pago se realiza con tarjeta desde un enlace de pago o por transferencia bancaria.',
       ],
       details: [{ label: 'Concepto', value: 'Web y correo profesional' }, ...totales, { label: 'Válido hasta', value: '20 de enero de 2027' }],
       action: { label: 'Revisar y aceptar el presupuesto', url: PRESUPUESTO },
@@ -258,7 +258,7 @@ export const MUESTRAS: Muestra[] = [
         'Su presupuesto está aceptado y **queda pendiente el pago**.',
         'Puede pagar con tarjeta desde un enlace de pago, en la página del presupuesto, o por transferencia bancaria con los datos del resumen.',
         'Activaremos sus servicios en cuanto recibamos el pago.',
-        'Si ya ha realizado la transferencia, no es necesario que haga nada más; también puede notificárnoslo desde la página del presupuesto.',
+        'Si ya ha realizado la transferencia, no es necesaria ninguna otra gestión; también puede notificárnoslo desde la página del presupuesto.',
       ],
       details: [
         { label: 'Presupuesto', value: 'PRE-2026-0001 · Web y correo profesional' },

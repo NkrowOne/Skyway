@@ -232,6 +232,11 @@ export interface BrandMail {
   /** Repite la dirección del botón en texto (solo en los correos de acceso). */
   showUrl?: boolean;
   replyTo?: string;
+  /**
+   * Sale de una dirección que no admite respuestas (no-reply@): sin Reply-To y
+   * con el aviso al pie. El texto no puede invitar a responder a este correo.
+   */
+  noReply?: boolean;
   attachments?: { filename: string; content: Buffer; contentType: string }[];
   /** Para qué es el correo (`quote`, `welcome`, `portal_access`, `admin_notice`…): queda en `mail_log`. */
   kind?: string;
@@ -428,6 +433,11 @@ function pieCliente(ctx: ContextoMarca): { html: string; text: string[] } {
   return { html: lineasHtml.join('<br>'), text: lineasTexto };
 }
 
+/** Aviso fijo de los correos que no admiten respuesta, según el trato. */
+function avisoSinRespuesta(formal: boolean | undefined): string {
+  return `Este mensaje se ha enviado desde una dirección que no admite respuestas. Por favor, no ${formal ? 'responda' : 'respondas'} a este correo.`;
+}
+
 const PIE_INTERNO = 'Aviso interno de Skyway para la administración. No se envía a clientes.';
 
 /**
@@ -437,7 +447,7 @@ const PIE_INTERNO = 'Aviso interno de Skyway para la administración. No se env�
  * para un transporte que no admite imágenes en línea.
  */
 export function renderBrandMail(
-  msg: Pick<BrandMail, 'heading' | 'paragraphs' | 'action' | 'details' | 'footnote' | 'choices' | 'formal' | 'label' | 'preheader' | 'internal' | 'showUrl'>,
+  msg: Pick<BrandMail, 'heading' | 'paragraphs' | 'action' | 'details' | 'footnote' | 'choices' | 'formal' | 'label' | 'preheader' | 'internal' | 'showUrl' | 'noReply'>,
   contexto: ContextoMarca | string = contextoMarca(),
 ): { html: string; htmlSinLogo: string; text: string } {
   const ctx: ContextoMarca =
@@ -460,6 +470,7 @@ export function renderBrandMail(
     .map((c) => ({ label: unaLinea(c.label, 120), url: safeLink(c.url) }))
     .filter((c): c is { label: string; url: string } => !!c.url && c.label.length > 0);
   const copiaEsto = msg.formal ? 'Si el botón no funciona, copie esta dirección en su navegador:' : 'Si el botón no funciona, copia esta dirección en el navegador:';
+  const nota = [msg.footnote, msg.noReply ? avisoSinRespuesta(msg.formal) : ''].filter(Boolean).join('\n\n');
   const pie = msg.internal ? { html: escapeHtml(PIE_INTERNO), text: [PIE_INTERNO] } : pieCliente({ ...ctx, brand: marca });
 
   const P = (texto: string) => `<p class="txt" style="margin:0 0 16px;font-size:16px;line-height:1.6;color:${TINTA};">${parrafoHtml(texto)}</p>`;
@@ -509,7 +520,7 @@ export function renderBrandMail(
     enlace && msg.showUrl
       ? `<p class="sub" style="margin:14px 0 0;font-size:13px;line-height:1.5;color:${GRIS};">${copiaEsto}<br><span style="word-break:break-all;">${escapeHtml(enlace)}</span></p>`
       : '',
-    msg.footnote ? `<p class="sub" style="margin:18px 0 0;font-size:14px;line-height:1.55;color:${GRIS};">${parrafoHtml(msg.footnote)}</p>` : '',
+    nota ? `<p class="sub" style="margin:18px 0 0;font-size:14px;line-height:1.55;color:${GRIS};">${parrafoHtml(nota)}</p>` : '',
     '</td></tr>',
     `<tr><td class="pad" style="padding:28px 36px 32px;"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" class="linea" style="border-top:1px solid ${LINEA};"><tr>` +
       `<td class="sub" style="padding-top:20px;font-size:12px;line-height:1.6;color:${GRIS};">${pie.html}</td></tr></table></td></tr>`,
@@ -539,7 +550,7 @@ export function renderBrandMail(
   for (const c of opciones) lineas.push(`${c.label}: ${c.url}`);
   if (opciones.length > 0) lineas.push('');
   if (enlace) lineas.push(`${etiqueta}: ${enlace}`, '');
-  if (msg.footnote) lineas.push(sinMarcas(msg.footnote), '');
+  if (nota) lineas.push(sinMarcas(nota), '');
   lineas.push('--', ...pie.text);
   return { html: montar(true), htmlSinLogo: montar(false), text: lineas.join('\n') };
 }
@@ -561,7 +572,7 @@ export async function sendBrandMail(msg: BrandMail): Promise<{ ok: true; transpo
   try {
     const to = (msg.to ?? '').trim();
     if (!EMAIL_RE.test(to) || to.length > 200) return { ok: false, error: 'La dirección de destino no es válida.' };
-    const replyTo = (msg.replyTo ?? supportEmail()).trim();
+    const replyTo = msg.noReply ? '' : (msg.replyTo ?? supportEmail()).trim();
     const conLinea = conLineaWhatsapp(msg);
     // Si la nota ya invita a escribir por WhatsApp (con su código), el número no se repite en el pie.
     const ctx = conLinea === msg ? contextoMarca() : { ...contextoMarca(), whatsapp: '' };
@@ -574,7 +585,8 @@ export async function sendBrandMail(msg: BrandMail): Promise<{ ok: true; transpo
         text,
         html: ctx.logo ? html : htmlSinLogo,
         htmlSinImagenes: htmlSinLogo,
-        replyTo: EMAIL_RE.test(replyTo) ? replyTo : undefined,
+        // Vacío (y no `undefined`): con `undefined`, el transporte pondría el de soporte.
+        replyTo: msg.noReply ? '' : EMAIL_RE.test(replyTo) ? replyTo : undefined,
         attachments: [...logo, ...(msg.attachments ?? [])],
       },
       { kind: msg.kind ?? 'brand', workspaceId: msg.workspaceId ?? null, idempotencyKey: msg.idempotencyKey },

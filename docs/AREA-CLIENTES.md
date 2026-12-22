@@ -687,4 +687,6 @@ aviso legal y privacidad) y nunca lleva la razón social ni el NIF; `brandName()
 social. Los avisos a la administración (`internal`) llevan su pie propio. El SMTP propio manda el
 logotipo en un `multipart/related`; Mailway, solo si anuncia `features.inlineImages` (1.13+); si no,
 el correo sale con la marca en texto. `npm run capturas-correos -w server -- <carpeta> --capturas`
-pinta todos los tipos con las muestras de `server/scripts/correos/`.
+pinta todos los tipos con las muestras de `server/scripts/correos/`. Un correo que sale de una
+dirección que no admite respuestas lleva `noReply`: va sin Reply-To, con el aviso al pie, y su texto
+no puede invitar a responder.

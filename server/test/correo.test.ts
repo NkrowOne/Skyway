@@ -22,7 +22,7 @@ vi.mock('../src/mailer', async (importOriginal) => {
 import fs from 'node:fs';
 import path from 'node:path';
 import { buildApp } from '../src/app';
-import { savePortalSettings } from '../src/brandmail';
+import { savePortalSettings, sendBrandMail } from '../src/brandmail';
 import { setSmtpSettings } from '../src/company';
 import { config } from '../src/config';
 import { MAIL_SETTING, ajustarEsperaReintentoMailway, deliverMail, listMailLog } from '../src/correo';
@@ -199,6 +199,14 @@ describe('envío por Mailway', () => {
     expect(envio.llamadas[1].body.attachments).toBeUndefined();
     mw.infoOverride = {};
     resetMailwayCaches();
+  });
+
+  it('un correo de marca sin respuesta sale sin Reply-To, aunque haya correo de soporte', async () => {
+    const antes = envio.llamadas.length;
+    expect((await sendBrandMail({ to: 'ana@cliente.test', subject: 'Aviso', heading: 'Aviso', paragraphs: ['Texto'], noReply: true })).ok).toBe(true);
+    expect(envio.llamadas[antes].body).not.toHaveProperty('replyTo');
+    expect((await sendBrandMail({ to: 'ana@cliente.test', subject: 'Aviso', heading: 'Aviso', paragraphs: ['Texto'] })).ok).toBe(true);
+    expect(envio.llamadas[antes + 1].body).toHaveProperty('replyTo', 'ayuda@nubimio.test');
   });
 
   it('sin clave propia, la Idempotency-Key es aleatoria y distinta en cada envío', async () => {

@@ -350,7 +350,7 @@ describe('página del dominio (portal)', () => {
     // La maqueta original no se toca.
     expect((await listarSitio(maquetaId)).files).toHaveLength(4);
     // Correo final con el enlace de configuración del buzón.
-    const final = correosA(email).find((c) => c.subject.startsWith('Su web y su correo ya funcionan'))!;
+    const final = correosA(email).find((c) => c.subject.startsWith('Su web y su correo ya están activos'))!;
     expect(final.html).toContain('/conectar/');
     expect(final.html).toContain('copie esta dirección');
 
