@@ -1285,6 +1285,27 @@ en la actividad `plazos_purgados` si borró algo.
 Las alertas resueltas tienen su propio plazo, más corto (90 días, `db.ts`).
 Los meses se cuentan por el calendario (UTC).
 
+**Registros de los contenedores: 90 días** (`registroscontenedores.ts`). Llevan
+las IP de las visitas. Docker solo acota el tamaño (`max-size` 10 MB × 3, en
+`docker/containers.ts` y en `docker-compose.yml`; vale para los contenedores que
+se crean después de ponerlo). Con el recorte activado, una vez al día Skyway
+lanza su propia imagen (`tools/recortar-registros.ts`; sin red, sin permisos
+adicionales y con `<raíz de Docker>/containers` como único montaje) y borra lo
+anterior a 90 días de los registros json-file de cada contenedor, por su id.
+- Lo vencido se sobrescribe con espacios, que el lector de Docker ignora. El
+  fichero no cambia de tamaño: si encoge, `docker logs` se bloquea hasta reiniciar
+  el contenedor. El dato desaparece, pero no libera disco, que ya limita la
+  rotación. Los ficheros rotados vencidos enteros sí se borran. Lo comprueba con
+  Docker `scripts/registros/prueba-real.sh`.
+- Los contenedores de Mailway (`mailway-*`) quedan fuera: el registro de su motor
+  es hoy la única copia del tráfico del correo (Ley 25/2007, 12 meses).
+- Una línea ilegible se conserva, y todo lo posterior. Eso, un fallo o un
+  fichero sin revisar abren un aviso en Alertas y se reintenta cada hora.
+- Apagado por defecto. Rutas, solo con la sesión del administrador:
+  `GET /api/system/registros` → `{ activo, dias, ultimo }`,
+  `PUT /api/system/registros` `{ activo }` y
+  `POST /api/system/registros/contar` → `{ cuenta }` (no cambia nada, 5/min).
+
 ### 3.2 Exportación de los datos de una cuenta (`exportaciones.ts`, RGPD 1)
 
 Tabla `exportaciones` (sin clave foránea: la fila es la prueba de la entrega y
