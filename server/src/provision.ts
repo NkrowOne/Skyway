@@ -797,9 +797,6 @@ function customerLine(pl: JobPayload): { label: string; value: string } {
   }
   if (p.kind === 'mail') return { label: pl.label, value: 'Correo profesional activo' };
   if (p.kind === 'ai') return { label: pl.label, value: 'Inteligencia artificial activa' };
-  if (p.kind === 'web') return { label: pl.label, value: 'En curso: le escribiremos para elegir el dominio' };
-  if (p.kind === 'domain') return { label: pl.label, value: `Le enviamos los nombres${p.extension ? ` terminados en .${p.extension}` : ''} disponibles para elegir` };
-  if (p.kind === 'mailboxes') return { label: pl.label, value: 'En curso: le escribiremos para indicar el dominio y las direcciones' };
   return { label: pl.label, value: 'Activo' };
 }
 
@@ -807,6 +804,11 @@ function customerLine(pl: JobPayload): { label: string; value: string } {
  * Cuando todos los trabajos de un presupuesto han terminado (hechos o
  * cancelados, y al menos uno hecho), un único correo al cliente. Se marca ANTES
  * de enviar: dos ejecuciones que se crucen no mandan dos. Nunca lanza.
+ *
+ * El trabajo de una web, un dominio o unos buzones termina al ponerse en marcha
+ * su alta, no al acabarla: esos servicios aún no están activos y el alta escribe
+ * sus propios correos (el dominio y «Su web y su correo ya están activos»). Aquí
+ * solo se anuncia lo demás y, si no hay nada más, no se envía este correo.
  */
 async function notifyIfAllDone(quoteId: string): Promise<void> {
   try {
@@ -820,13 +822,20 @@ async function notifyIfAllDone(quoteId: string): Promise<void> {
       quoteId,
     );
     if (!q) return;
+    const hechos = negocioAll<ProvisionJobRow>("SELECT * FROM provision_jobs WHERE quote_id = ? AND status = 'done' ORDER BY created_at ASC", quoteId);
+    const conAlta = hechos.some((j) => KINDS_DEL_ALTA.has(j.kind));
+    // El plan de correo que acompaña a un alta no sirve hasta que esta crea los buzones.
+    const activos = hechos.filter((j) => !KINDS_DEL_ALTA.has(j.kind) && !(conAlta && j.kind === 'mail'));
+    if (!activos.length) {
+      quoteEvent(quoteId, 'Alta en marcha. El aviso de servicios activos llegará al cliente con el último correo del alta.');
+      return;
+    }
     const ws = q.workspace_id ? getWorkspace(q.workspace_id) : undefined;
     const to = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(q.email) ? q.email : ws?.billing_email ?? '';
     if (!to || !canSendMail()) {
       quoteEvent(quoteId, 'Servicios activos. No se ha enviado el aviso al cliente: no hay correo configurado o falta su dirección.');
       return;
     }
-    const hechos = negocioAll<ProvisionJobRow>("SELECT * FROM provision_jobs WHERE quote_id = ? AND status = 'done' ORDER BY created_at ASC", quoteId);
     const base = portalPublicUrl();
     const marca = brandName();
     const res = await sendBrandMail({
@@ -834,17 +843,19 @@ async function notifyIfAllDone(quoteId: string): Promise<void> {
       formal: true,
       subject: `Sus servicios están activos · ${marca}`,
       label: 'Servicios',
-      preheader: 'Los servicios que contrató ya están activos.',
+      preheader: conAlta ? 'Ya puede utilizar estos servicios. El resto sigue en curso.' : 'Los servicios que contrató ya están activos.',
       heading: 'Sus servicios están activos',
       paragraphs: [
         saludoCorreo(q.contact_name?.trim() || ws?.contact_name?.trim() || ws?.name),
-        'Los servicios que contrató ya están activos. En el resumen figura el estado de cada uno.',
+        conAlta
+          ? 'Ya puede utilizar los servicios del resumen. El resto de su contratación sigue en curso: recibirá un correo cuando esté disponible.'
+          : 'Los servicios que contrató ya están activos. En el resumen figura el estado de cada uno.',
         ...(base ? ['Puede consultarlos en cualquier momento desde el Área de clientes.'] : []),
       ],
       details: [
         { label: 'Presupuesto', value: q.number },
         ...(ws ? [{ label: 'Cuenta', value: ws.name }] : []),
-        ...hechos.map((j) => customerLine(payloadOf(j))),
+        ...activos.map((j) => customerLine(payloadOf(j))),
       ].slice(0, 30),
       action: base ? { label: 'Acceder al Área de clientes', url: `${base}/clientes` } : undefined,
       kind: 'services_active',
