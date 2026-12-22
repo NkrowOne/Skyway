@@ -348,12 +348,12 @@ const OPCIONES_DESTINO: { clave: Proveedor; titulo: string; descripcion: string 
   {
     clave: 'drive',
     titulo: 'Google Drive',
-    descripcion: 'Para empezar: económico y con el espacio de tu cuenta. Sin bloqueo contra borrados: protégelo con el archivo de Drive (docs/COPIAS.md §1.6).',
+    descripcion: 'Opción económica, con el espacio de tu cuenta. No bloquea la eliminación de las copias: protégelas con el archivo de Drive (docs/COPIAS.md §1.6).',
   },
   {
     clave: 'backblaze',
     titulo: 'Backblaze B2',
-    descripcion: 'Recomendada a futuro: almacenamiento S3 con bloqueo contra borrados durante 30 días. Pasado ese plazo, el servidor puede borrar las copias.',
+    descripcion: 'Opción recomendada: almacenamiento S3 que impide eliminar las copias durante 30 días. Pasado ese plazo, el servidor puede eliminarlas.',
   },
   {
     clave: 'otro',
@@ -556,8 +556,8 @@ function FormDestino({ datos, onCerrar }: { datos: SituacionCopias; onCerrar?: (
           {proveedor === 'backblaze' ? (
             <p className="text-xs leading-5 text-sub">
               Indica la clave maestra de tu cuenta de Backblaze (en «Application Keys», la «Master Application Key»). Solo se utiliza
-              para preparar el bucket con bloqueo contra borrados y crear una clave limitada para este servidor; la clave maestra no
-              se guarda. Cuando termine, genera una clave maestra nueva en Backblaze para que la que escribes aquí deje de valer.
+              para preparar el bucket con bloqueo contra eliminación y crear una clave limitada para este servidor; la clave maestra no
+              se guarda. Cuando termine, genera una clave maestra nueva en Backblaze: así la que escribes aquí deja de ser válida.
             </p>
           ) : (
             <div className="grid gap-2.5 sm:grid-cols-2">
@@ -634,7 +634,7 @@ function FormDestino({ datos, onCerrar }: { datos: SituacionCopias; onCerrar?: (
 
       <div className="rounded-md border border-line p-3 text-xs leading-5 text-sub">
         <p>
-          Las claves viajan cifradas con la clave pública del servidor. Antes de enviarlas, comprueba que esta huella es la misma
+          Las claves se envían cifradas con la clave pública del servidor. Antes de enviarlas, comprueba que esta huella es la misma
           que muestra <code className="font-mono">sudo skyway copias huella</code> en el servidor. Si no coincide, no las envíes.
         </p>
         <code className="mt-2 block break-all rounded-md border border-line bg-term px-2.5 py-1 font-mono text-xs leading-5 text-txt">
@@ -763,7 +763,7 @@ function FormAjustes({ datos }: { datos: SituacionCopias }) {
           )}
         </div>
         <p className="text-xs leading-5 text-subtle">
-          Un servicio como healthchecks.io avisa por su cuenta si el servidor deja de enviar la señal de cada copia, también cuando el
+          Un servicio externo, como healthchecks.io, envía un aviso si el servidor deja de enviar la señal de cada copia, también cuando el
           propio servidor no responde. La URL se envía cifrada y no se muestra de nuevo.
         </p>
         <input
@@ -982,7 +982,7 @@ function KitActual({
         <FileArchive size={16} aria-hidden className="shrink-0 text-ok" />
         {/* Con un ancho mínimo, en el móvil los botones pasan debajo en vez de estrujar el texto. */}
         <div className="min-w-[13rem] flex-1">
-          <p className="text-sm font-semibold">Kit listo para descargar</p>
+          <p className="text-sm font-semibold">Kit preparado para descargar</p>
           <p className="mt-0.5 break-words font-mono text-xs text-sub">{kit.fichero}</p>
           <p className="tnum mt-0.5 text-xs text-subtle">
             {[

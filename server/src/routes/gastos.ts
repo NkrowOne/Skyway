@@ -11,6 +11,7 @@ import { MAX_PDF_BYTES } from '../archivocifrado';
 import { audit } from '../audit';
 import { currentUser, requireAdmin } from '../auth';
 import { getWorkspace, getWorkspaceByClientCode } from '../db';
+import { SENTIDOS } from '../ordenlista';
 import {
   CATEGORIAS_GASTO,
   CLASES_GASTO,
@@ -21,6 +22,7 @@ import {
   ID_CATEGORIAS,
   ID_CLASES,
   ID_RETENCIONES,
+  ORDENES_GASTOS,
   PERIODICIDADES,
   adjuntarPdf,
   anularGasto,
@@ -86,6 +88,13 @@ const filtroSchema = z.object({
   workspaceId: z.string().max(80).optional(),
   sinPdf: z.enum(['1']).optional().transform((v) => v === '1'),
   q: z.string().max(200).optional(),
+});
+
+const listaSchema = filtroSchema.extend({
+  orden: z.enum(ORDENES_GASTOS).optional(),
+  sentido: z.enum(SENTIDOS).optional(),
+  pagina: z.coerce.number().int().min(1).optional(),
+  porPagina: z.coerce.number().int().min(1).max(100).optional(),
 });
 
 function valida<T extends z.ZodTypeAny>(schema: T, dato: unknown): z.output<T> {
@@ -188,7 +197,7 @@ export async function gastosRoutes(app: FastifyInstance): Promise<void> {
     audit(req, accion, { type: 'gasto', id: g.id, detail: [g.proveedor, g.numero_factura, `${(g.base_cents / 100).toFixed(2)} €`, detalle].filter(Boolean).join(' · ') });
 
   app.get('/api/accounting/gastos', async (req) => {
-    const f = valida(filtroSchema.extend({ pagina: z.coerce.number().int().min(1).optional(), porPagina: z.coerce.number().int().min(1).max(100).optional() }), req.query);
+    const f = valida(listaSchema, req.query);
     const r = buscarGastos(f);
     return { ...r, gastos: r.gastos.map(ficha), categorias: CATEGORIAS_GASTO, clases: CLASES_GASTO, retenciones: CLASES_RETENCION, maxBytes: MAX_PDF_BYTES };
   });

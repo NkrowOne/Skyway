@@ -277,7 +277,7 @@ function SupresionDatos({ workspaceId, nombre, estado, onChanged }: { workspaceI
 
   const terminado = estado.finContrato !== null;
   return (
-    <Section title="Suprimir los datos" description="Borra el correo, los proyectos y los datos personales de la cuenta. No se puede deshacer.">
+    <Section title="Suprimir los datos" description="Elimina el correo, los proyectos y los datos personales de la cuenta. No se puede deshacer.">
       <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
         <p className="min-w-0 text-sm text-sub">
           {!terminado
@@ -299,7 +299,7 @@ function SupresionDatos({ workspaceId, nombre, estado, onChanged }: { workspaceI
         loading={suprimir.isPending}
         onConfirm={(confirm) => suprimir.mutate(confirm)}
       >
-        <p>Se borran los buzones con su correo, los proyectos con sus bases de datos y los datos personales. No se puede deshacer. Las copias externas caducan en 7 meses como máximo.</p>
+        <p>Se eliminan los buzones con su correo, los proyectos con sus bases de datos y los datos personales. No se puede deshacer. Las copias externas caducan en 7 meses como máximo.</p>
         {archivados && <p>{archivados}</p>}
         <Field label="Solicitante">
           <select className="input" value={via} onChange={(ev) => setElegida(ev.target.value as Via)}>

@@ -135,7 +135,7 @@ export function IntegrationPlanView({
                         checked={!!confirmMail}
                         onChange={(e) => onConfirmMail(e.target.checked)}
                       />
-                      <span>{confirm} Marca la casilla para confirmarlo; si no, el correo queda pendiente.</span>
+                      <span>{confirm} Marca la casilla para confirmarlo; en caso contrario, el correo queda pendiente.</span>
                     </label>
                   ) : (
                     <p className="ml-5 text-warn">{confirm}</p>
