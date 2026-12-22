@@ -21,7 +21,8 @@ import fs from 'fs';
 import path from 'path';
 import { auditSystem } from './audit';
 import { brandName, canSendMail, fechaCorreo, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail, supportEmail } from './brandmail';
-import { ClientAccountError, ensureClientAccount, sendPortalWelcome } from './clientaccounts';
+import { ClientAccountError, ensureClientAccount } from './clientaccounts';
+import { OpcionesConfirmacion, enviarConfirmacionAceptacion } from './correoaceptacion';
 import { getBillingProfile, getStripeSecretKey } from './company';
 import { config } from './config';
 import { countryName, normalizeCountry } from './countries';
@@ -44,14 +45,14 @@ import {
   updateWorkspace,
 } from './db';
 import { renderInvoicePdf } from './invoicepdf';
-import { LineDraft, applyAccountDiscount, computeTotals, cuota, issueInvoice, legalMention, markIssuedInvoicePaid, roundCents, sendInvoiceEmail } from './routes/billing';
+import { LineDraft, applyAccountDiscount, computeTotals, cuota, issueInvoice, legalMention, markIssuedInvoicePaid, roundCents } from './routes/billing';
 import { getBillingAutomation } from './billingsettings';
 import { alCobrarFactura } from './pagos';
 import { skywayPublicUrl } from './sso';
 import { planNoCabe, suscribirExcesoDelPlan } from './tope';
 import { Provision, condicionDelPlan, describeProvision, enqueueProvisionJobsTx, parseProvision, provisionAfterCommit, provisioningLines, runProvisionJobs } from './provision';
 import { InvoiceLine, InvoiceRow, WorkspaceRow } from './types';
-import { DocumentoLegal, DocumentoLegalId, LegalError, comprobarVersionesVistas, documentosParaAceptar, registrarAceptacionesLegales, versionesAceptadas } from './legal';
+import { DocumentoLegal, DocumentoLegalId, LegalError, comprobarVersionesVistas, documentosParaAceptar, registrarAceptacionesLegales } from './legal';
 import { conceptoTransferencia, id as newId, safeParse, sumarMeses, titularCuenta } from './util';
 
 const DAY_MS = 86_400_000;
@@ -971,7 +972,7 @@ function issuerOf() {
 }
 
 /** Contenido aceptado (la versión que firmó el cliente); si no, la última enviada. */
-function acceptedContent(q: QuoteRow): QuoteContent {
+export function acceptedContent(q: QuoteRow): QuoteContent {
   const acc = acceptanceOf(q);
   if (acc) {
     const v = getVersion(q.id, acc.version);
@@ -1301,7 +1302,7 @@ function fmtFecha(ms: number | null): string {
   return `${String(d.getUTCDate()).padStart(2, '0')}/${String(d.getUTCMonth() + 1).padStart(2, '0')}/${d.getUTCFullYear()}`;
 }
 
-function totalsDetails(t: QuoteTotals, currency: string, depositPct: number): { label: string; value: string }[] {
+export function totalsDetails(t: QuoteTotals, currency: string, depositPct: number): { label: string; value: string }[] {
   const d: { label: string; value: string }[] = [];
   if (t.once.subtotalCents !== 0) d.push({ label: 'Pago único', value: `${fmtEur(t.once.totalCents, currency)} (impuestos incluidos)` });
   if (t.monthly.subtotalCents !== 0) d.push({ label: 'Cuota mensual', value: `${fmtEur(t.monthly.totalCents, currency)} al mes (impuestos incluidos)` });
@@ -1331,7 +1332,7 @@ function quienDetails(customerName: string, workspaceId: string | null): { label
 }
 
 /** Cómo se paga, en las palabras de siempre: con tarjeta solo si hay enlace de pago. */
-function frasePago(conTarjeta: boolean): string {
+export function frasePago(conTarjeta: boolean): string {
   return conTarjeta
     ? 'Puede pagar con tarjeta desde un enlace de pago, en la página del presupuesto, o por transferencia bancaria con los datos del resumen.'
     : 'Puede pagar por transferencia bancaria con los datos del resumen.';
@@ -1342,7 +1343,7 @@ function frasePago(conTarjeta: boolean): string {
  * banco del cliente comprueba que coincide con el IBAN (decisión del
  * presidente, 21-12-2026; es la única vez que el nombre sale en un correo).
  */
-function datosTransferencia(pago: PaymentInstructions): { label: string; value: string }[] {
+export function datosTransferencia(pago: PaymentInstructions): { label: string; value: string }[] {
   return [
     { label: 'Importe', value: fmtEur(pago.amountCents, pago.currency) },
     { label: 'IBAN', value: pago.iban },
@@ -1899,12 +1900,14 @@ export function acceptQuote(q: QuoteRow, input: QuoteAcceptInput, actor: QuoteAc
   // 4 bis. Emisión, fuera de la transacción: si faltan datos fiscales, se queda
   // en borrador y se avisa. Nunca deshace la aceptación.
   let emissionWarning: string | null = null;
+  let facturaPorEnviar: string | null = null;
   if (invoiceId && settings.onAccept === 'issue') {
     try {
       const issued = issueInvoice(invoiceId);
       if (issued && issued.status !== 'draft') {
         addEvent(accepted.id, 'invoice_issued', 'sistema', issued.number ?? null, null);
-        if (getBillingAutomation().emailOnIssue) void sendInvoiceEmail(issued).catch(() => undefined);
+        // Va dentro de la confirmación al cliente (`correoaceptacion.ts`), no en un correo aparte.
+        if (getBillingAutomation().emailOnIssue) facturaPorEnviar = issued.id;
       }
     } catch (err) {
       emissionWarning = err instanceof Error ? err.message : 'No se ha podido emitir la factura.';
@@ -1912,14 +1915,13 @@ export function acceptQuote(q: QuoteRow, input: QuoteAcceptInput, actor: QuoteAc
   }
 
   const accessEmailSent = !!ownerCreatedId && canSendMail() && !!portalPublicUrl();
-  if (ownerCreatedId) void sendPortalWelcome(ownerCreatedId);
-  void afterAccept(accepted, warnings, emissionWarning).catch(() => undefined);
+  void afterAccept(accepted, warnings, emissionWarning, { facturaId: facturaPorEnviar, propietarioId: ownerCreatedId }).catch(() => undefined);
   auditSystem('quote_accepted', `${accepted.number} · ${who}`, { type: 'quote', id: accepted.id });
   return { quote: accepted, account: { created: !!ownerCreatedId, accessEmailSent } };
 }
 
 /** Correos y avisos tras aceptar (§1.2.6). Nunca lanza. */
-async function afterAccept(q: QuoteRow, warnings: string[], emissionWarning: string | null): Promise<void> {
+async function afterAccept(q: QuoteRow, warnings: string[], emissionWarning: string | null, confirmacion: OpcionesConfirmacion): Promise<void> {
   try {
     if (q.request_id) {
       negocioRun("UPDATE requests SET status = 'done', updated_at = ? WHERE id = ? AND status IN ('new','in_progress')", Date.now(), q.request_id);
@@ -1931,58 +1933,11 @@ async function afterAccept(q: QuoteRow, warnings: string[], emissionWarning: str
   const t = computeQuoteTotals(c.lines, c.discountPct, c.depositPct, q.number);
   const pago = paymentInstructions(q);
   const marca = brandName();
-  // Al cliente: resumen e instrucciones de pago.
-  if (canSendMail() && EMAIL_RE.test(c.email)) {
-    const detalles = [{ label: 'Presupuesto', value: `${q.number} · ${c.title}` }, ...totalsDetails(t, c.currency, c.depositPct)];
-    const parrafos = [saludo(c.contactName), 'Hemos registrado la aceptación de su presupuesto. Gracias por su confianza.'];
-    const conPago = !!pago && pago.amountCents > 0;
-    if (pago && conPago) {
-      if (pago.iban) {
-        parrafos.push(frasePago(pago.cardPayment));
-        detalles.push(...datosTransferencia(pago));
-      } else {
-        parrafos.push('En breve le enviaremos los datos para realizar el pago.');
-      }
-      // «Al cobrar»: el cliente sabe qué falta para que empiece su servicio.
-      if (awaitsPayment(q)) parrafos.push('Activaremos sus servicios en cuanto recibamos el pago.');
-    }
-    // Confirmación de la contratación (LSSI art. 28, docs/legal/circuito.md de
-    // Nubimio): el presupuesto aceptado en PDF y la versión de cada documento
-    // que se aceptó con él, con su enlace.
-    const versiones = q.workspace_id ? versionesAceptadas(q.workspace_id, q.id) : [];
-    for (const v of versiones) detalles.push({ label: v.titulo, value: `Versión ${v.version} · ${v.url}` });
-    let pdf: Buffer | null = null;
-    try {
-      pdf = await quotePdf(q);
-    } catch {
-      pdf = null;
-    }
-    const url = quotePublicUrl(q);
-    if (pdf) {
-      parrafos.push('Le adjuntamos el presupuesto aceptado en PDF. Le recomendamos conservarlo junto con este correo.');
-    } else {
-      auditSystem('quote_email_failed', `${q.number} (aceptado): no se ha podido generar el PDF`, { type: 'quote', id: q.id });
-      if (url) parrafos.push('Puede descargar el presupuesto aceptado en PDF desde el enlace de este correo.');
-    }
-    if (versiones.length) {
-      parrafos.push('Con el presupuesto ha aceptado las versiones de los documentos que figuran a continuación.');
-    }
-    const res = await sendBrandMail({
-      to: c.email,
-      kind: 'quote_accepted',
-      workspaceId: q.workspace_id,
-      formal: true,
-      label: 'Presupuesto',
-      preheader: conPago ? 'Gracias por su confianza. Le indicamos cómo realizar el pago.' : 'Gracias por su confianza. Hemos registrado la aceptación.',
-      subject: `Presupuesto ${q.number} aceptado · ${marca}`,
-      heading: `Presupuesto ${q.number} aceptado`,
-      paragraphs: parrafos,
-      details: detalles,
-      action: url ? { label: 'Ver el presupuesto aceptado', url } : undefined,
-      footnote: 'Si tiene cualquier duda, responda a este correo y le atenderemos personalmente.',
-      attachments: pdf ? [{ filename: pdfFilename(q), content: pdf, contentType: 'application/pdf' }] : undefined,
-    });
-    if (!res.ok) auditSystem('quote_email_failed', `${q.number} (aceptado): ${res.error}`, { type: 'quote', id: q.id });
+  // Al cliente, un solo correo. Un fallo suyo no deja sin aviso a la administración.
+  try {
+    await enviarConfirmacionAceptacion(q, confirmacion);
+  } catch (err) {
+    auditSystem('quote_email_failed', `${q.number} (aceptado): ${err instanceof Error ? err.message : 'error desconocido'}`, { type: 'quote', id: q.id });
   }
   // Al administrador: alerta y correo.
   const avisos = [...warnings];
