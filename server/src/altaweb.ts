@@ -217,6 +217,8 @@ export interface RegistroDns {
   listo: boolean;
   /** Sustituye al que ya tiene el dominio (su SPF): añadir otro anularía los dos. */
   sustituye?: boolean;
+  /** El cliente ya lo ha añadido y aun así no vale: qué tiene que corregir. */
+  aviso?: string;
 }
 
 interface BuzonCreado {
@@ -236,6 +238,8 @@ interface EstadoDns {
   correo: boolean;
   registros: RegistroDns[];
   comprobadoAt: number;
+  /** Desde cuándo sobra un registro que impide activar el correo (`RegistroDns.aviso`). */
+  corregirDesde?: number;
   /**
    * Mailway no ha contestado y lo del correo es lo último que se supo. Sirve para
    * la página del cliente, no para avanzar: puede ser de antes de crear el dominio.
@@ -270,6 +274,8 @@ class FalloPaso extends Error {
 const DIA = 86_400_000;
 /** Recordatorios al cliente: a los 3 y a los 7 días; a los 14, a una persona. */
 const RECORDATORIOS_DIAS = [3, 7];
+/** Margen para que el cliente termine de cambiar los registros antes de decirle que sobra uno. */
+const ESPERA_CORREGIR_MS = 60 * 60_000;
 const ATENCION_DIAS = 14;
 /** Comprobación del DNS mientras se espera al cliente o a la propagación. */
 const ESPERA_DNS_MS = 15 * 60_000;
@@ -961,6 +967,7 @@ async function pasoEsperandoDns(a: AltaRow): Promise<void> {
     await correoRegistros(a, dns, false);
     a = actualizar(a.id, { recordatorio_at: Date.now() });
   }
+  if (a.fase === 'cambiar' && dns.corregirDesde && Date.now() - dns.corregirDesde >= ESPERA_CORREGIR_MS) await correoCorreccion(a, dns);
   if (a.fase === 'cambiar' && dns.correo && (a.tipo === 'correo' || dns.web || faltaAviso(a))) {
     actualizar(a.id, { estado: 'publicando', siguiente_at: Date.now() });
     evento(a.id, 'dns', `El DNS de ${a.dominio} está correcto.`);
@@ -1155,7 +1162,8 @@ async function comprobarDns(a: AltaRow): Promise<EstadoDns> {
       }
     }
   }
-  const estado: EstadoDns = { web, propiedad, correo, registros, comprobadoAt: Date.now(), ...(sinRespuesta ? { sinRespuesta } : {}) };
+  const corregirDesde = registros.some((r) => r.aviso) ? (estadoDnsDe(a)?.corregirDesde ?? Date.now()) : undefined;
+  const estado: EstadoDns = { web, propiedad, correo, registros, comprobadoAt: Date.now(), ...(sinRespuesta ? { sinRespuesta } : {}), ...(corregirDesde ? { corregirDesde } : {}) };
   actualizar(a.id, { estado_dns: JSON.stringify(estado) });
   return estado;
 }
@@ -1178,9 +1186,38 @@ function registrosDelCorreo(records: MailwayDnsRecord[], checks: MailwayDnsCheck
       para: 'correo',
       listo: check ? check.status === 'ok' : todoCorrecto,
       ...(check?.suggested ? { sustituye: true } : {}),
+      ...(check ? avisoDeRegistro(tipo, mx ? mx[2] : r.content, check) : {}),
     });
   }
   return out;
+}
+
+/**
+ * El registro está puesto y no vale por otro que sobra: sin decírselo, el
+ * cliente ve «Pendiente» en lo que ya ha hecho y no sabe qué más hacer.
+ */
+function avisoDeRegistro(tipo: RegistroDns['tipo'], valor: string, check: MailwayDnsCheck): { aviso?: string } {
+  if (check.status !== 'mismatch' || !check.found) return {};
+  if (tipo === 'MX') {
+    // Mailway los da como «10 mail.ejemplo.es, 5 mx.otro.es».
+    const hosts = check.found.split(',').map((x) => x.trim().replace(/^\d+\s+/, '').replace(/\.$/, '').toLowerCase());
+    const nuestro = valor.replace(/\.$/, '').toLowerCase();
+    const otros = [...new Set(hosts.filter((h) => h && h !== nuestro))];
+    if (!hosts.includes(nuestro) || otros.length === 0) return {};
+    return {
+      aviso:
+        otros.length === 1
+          ? `Este registro ya está añadido, pero el dominio conserva el MX anterior (${otros[0]}). Elimina el anterior: mientras exista, parte de tu correo llegará a ese proveedor.`
+          : `Este registro ya está añadido, pero el dominio conserva los MX anteriores (${otros.slice(0, 5).join(', ')}). Elimina los anteriores: mientras existan, parte de tu correo llegará a ese proveedor.`,
+    };
+  }
+  // Los TXT del mismo tipo llegan unidos con « | ».
+  const clase = tipo === 'TXT' ? /^"?v=(spf1|dmarc1)\b/i.exec(valor)?.[1].toLowerCase() : undefined;
+  if (!clase || check.found.split(' | ').length < 2) return {};
+  const nombre = clase === 'spf1' ? 'SPF' : 'DMARC';
+  return {
+    aviso: `El dominio tiene más de un registro ${nombre} y solo puede tener uno. Elimina el anterior y conserva el que aparece aquí.${clase === 'spf1' ? ' Si el anterior incluye otro servicio con el que envías correo, no lo elimines todavía: responde a nuestro correo y te indicaremos cómo unir los dos.' : ''}`,
+  };
 }
 
 /** Servicio de la maqueta (`maqueta-<slug>`, web estática subida) del que sale la web del cliente. */
@@ -2231,6 +2268,7 @@ async function correoRegistros(a: AltaRow, dns: EstadoDns, recordatorio: boolean
       paragraphs: [
         `Ya hemos creado ${buzones.length === 1 ? 'tu buzón' : 'tus buzones'}: ${buzones.join(', ')}. ${buzones.length === 1 ? 'Configúralo con el botón de este correo; el enlace caduca' : 'Configúralos con los botones de este correo; los enlaces caducan'} a los 14 días.`,
         `**Al cambiar el registro MX, todo el correo de ${a.dominio} se recibirá en Nubimio** y dejará de llegar a tu proveedor actual. Comprueba que en la lista están todas las direcciones que utilizas: los mensajes a una dirección sin buzón se devolverán a quien los envía. Si falta alguna, no hagas el cambio y responde a este correo.`,
+        ...avisosDeRegistros(dns),
         'Cuando la lista sea correcta, añade los registros que aparecen abajo en el panel de tu proveedor de dominio y elimina los registros MX anteriores.',
         ...(dns.registros.some((r) => r.tipo === 'TXT' && !r.sustituye && /^"?v=spf1\b/i.test(r.valor))
           ? [
@@ -2245,6 +2283,32 @@ async function correoRegistros(a: AltaRow, dns: EstadoDns, recordatorio: boolean
     },
     `cambiar:${a.recordatorios}${clave}`,
   );
+}
+
+const avisosDeRegistros = (dns: EstadoDns): string[] => dns.registros.flatMap((r) => (r.aviso ? [`**Registro ${r.tipo} de ${r.nombre}.** ${r.aviso}`] : []));
+
+/** Ha cambiado los registros y queda uno que sobra: se le dice una vez, sin esperar al recordatorio. */
+async function correoCorreccion(a: AltaRow, dns: EstadoDns): Promise<void> {
+  if (negocioGet("SELECT 1 FROM altas_web_eventos WHERE alta_id = ? AND tipo = 'correccion' LIMIT 1", a.id)) return;
+  const enlace = enlaceAlta(a);
+  const enviado = await enviar(
+    a,
+    {
+      subject: `Falta un cambio para activar el correo de ${a.dominio}`,
+      label: 'Correo',
+      preheader: 'Hay que eliminar un registro anterior de tu dominio.',
+      heading: 'Falta un cambio en tu dominio',
+      paragraphs: [
+        `Hemos comprobado los registros de ${a.dominio}. Has añadido los nuevos, pero queda un registro anterior que impide activar el correo.`,
+        ...avisosDeRegistros(dns),
+        'Haz el cambio en el panel de la empresa en la que contrataste el dominio. Volveremos a comprobarlo automáticamente y te avisaremos cuando el correo esté activo.',
+      ],
+      details: [{ label: 'Dominio', value: a.dominio ?? '' }],
+      action: enlace ? { label: 'Ver los registros y su estado', url: enlace } : undefined,
+    },
+    'corregir',
+  );
+  if (enviado) evento(a.id, 'correccion', `Avisado el cliente de que sobra un registro en ${a.dominio}.`);
 }
 
 async function correoTerminada(a: AltaRow): Promise<void> {
