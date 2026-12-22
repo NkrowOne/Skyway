@@ -109,6 +109,7 @@ const settingsSchema = z.object({
   cancelUnpaidDays: z.coerce.number().int().min(0).max(365).optional(),
   notifyEmail: emailOVacio.optional(),
   autoQuoteUpgrades: z.boolean().optional(),
+  acuseSolicitudes: z.boolean().optional(),
 });
 
 /** Errores de zod por campo (`lines.0.label` → mensaje). */
@@ -192,7 +193,7 @@ export async function quoteRoutes(app: FastifyInstance): Promise<void> {
   app.put('/api/quotes/settings', async (req) => {
     const body = parseBody(settingsSchema, req.body);
     const s = saveQuoteSettings(body);
-    audit(req, 'quote_settings_updated', { type: 'settings', id: 'quotes', detail: `onAccept=${s.onAccept} · inicio=${s.defaultStart} · autoQuoteUpgrades=${s.autoQuoteUpgrades}` });
+    audit(req, 'quote_settings_updated', { type: 'settings', id: 'quotes', detail: `onAccept=${s.onAccept} · inicio=${s.defaultStart} · autoQuoteUpgrades=${s.autoQuoteUpgrades} · acuseSolicitudes=${s.acuseSolicitudes}` });
     return s;
   });
 
