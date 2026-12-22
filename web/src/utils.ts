@@ -328,6 +328,7 @@ const TIPO_ALERTA: Record<string, string> = {
   quote_start_failed: 'Servicios sin iniciar',
   quote_unpaid_held: 'Pedidos sin pagar',
   quote_paid_after_cancel: 'Pago de un pedido cancelado',
+  quote_confirmation_failed: 'Confirmación sin enviar',
   quote_alta_extra_tardio: 'Cobro de un dominio fuera de plazo',
   recomendacion_anulada: 'Recomendación anulada',
   legal_emisor: 'Datos del titular cambiados',
