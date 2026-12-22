@@ -4490,6 +4490,24 @@ export function assignSeriesNumber(opts: {
   })();
 }
 
+/** Lo que hace falta de una factura para sumar lo pendiente, sin sus líneas ni sus datos fiscales. */
+export type FacturaParaSaldo = Pick<InvoiceRow, 'id' | 'status' | 'currency' | 'invoice_type' | 'rectifies_invoice_id' | 'total_cents' | 'issued_at' | 'due_at'>;
+
+/**
+ * Facturas que pueden tener algo pendiente: borradores, emitidas, las
+ * rectificativas y sus originales, estén como estén (`saldosDeFacturas` los
+ * necesita). Las ya cobradas sin rectificar, que con los años son casi todas,
+ * no salen: el menú del panel de Nubimio pide estas cifras en cada página.
+ */
+export function facturasConSaldoPosible(): FacturaParaSaldo[] {
+  return stmt(
+    `SELECT id, status, currency, invoice_type, rectifies_invoice_id, total_cents, issued_at, due_at
+       FROM workspace_invoices
+      WHERE status IN ('draft', 'issued') OR invoice_type = 'rectificativa'
+         OR id IN (SELECT rectifies_invoice_id FROM workspace_invoices WHERE rectifies_invoice_id IS NOT NULL)`,
+  ).all() as FacturaParaSaldo[];
+}
+
 /** Todas las facturas de todos los workspaces, con el nombre del cliente, para la contabilidad. */
 export function listAllInvoices(filter: { status?: string; fromMs?: number; toMs?: number } = {}): (InvoiceRow & { workspace_name: string | null })[] {
   const where: string[] = [];
