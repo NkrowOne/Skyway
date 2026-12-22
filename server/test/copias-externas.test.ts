@@ -412,6 +412,15 @@ describe('peticiones al servidor', () => {
     expect(listAudit({ action: 'copias_externas_peticion' })[0].detail).toContain(`ensayo · ${proyecto.id} · soporte@acme.es`);
   });
 
+  it('pide leer un documento guardado desde la copia, y lo audita', async () => {
+    instalar();
+    const cuerpo = { accion: 'ensayo', documento: 'DOC20260004', ejecucion: '20261222-120000' };
+    const r = await call('POST', `${RUTA}/peticiones`, admin(), cuerpo);
+    expect(r.status, r.raw.toString()).toBe(202);
+    expect(r.json.peticion).toMatchObject(cuerpo);
+    expect(listAudit({ action: 'copias_externas_peticion' })[0].detail).toContain('ensayo · DOC20260004 · 20261222-120000');
+  });
+
   it('un ensayo sin nada que ensayar o con un valor que no es válido se rechaza', async () => {
     instalar();
     for (const cuerpo of [
@@ -420,6 +429,8 @@ describe('peticiones al servidor', () => {
       { buzon: 'a@b.es; rm -rf /' },
       { buzon: 'Soporte@acme.es' },
       { proyecto: 'todos' },
+      { documento: 'DOC2026' },
+      { documento: '../documentos.key' },
       { buzon: 'a@acme.es', alcance: 'todo' },
     ]) {
       const r = await call('POST', `${RUTA}/peticiones`, admin(), { accion: 'ensayo', ...cuerpo });

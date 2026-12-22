@@ -184,6 +184,22 @@ export async function leerFichero(docId: string, clase: ClaseFichero): Promise<B
   throw new DocumentoError(500, 'file_damaged', 'El fichero guardado no se puede leer o no coincide con su huella. Recupéralo de una copia de seguridad.');
 }
 
+/**
+ * Lee todos los ficheros de un documento y devuelve sus huellas ya comprobadas.
+ * Lo usa el ensayo de las copias externas (`tools/copias.ts`): nunca devuelve el contenido.
+ */
+export async function comprobarDocumento(referencia: string): Promise<{ clase: ClaseFichero; bytes: number; sha256: string }[]> {
+  const d = negocioGet<{ id: string }>('SELECT id FROM documentos WHERE referencia = ?', referencia);
+  const ficheros = d ? ficherosDe(d.id) : [];
+  if (!d || ficheros.length === 0) throw new DocumentoError(404, 'document_not_found', `El documento ${referencia} no está en esta base.`);
+  const leidos = [];
+  for (const f of ficheros) {
+    const pdf = await leerFichero(d.id, f.clase);
+    leidos.push({ clase: f.clase, bytes: pdf.length, sha256: sha256(pdf) });
+  }
+  return leidos;
+}
+
 function borrarFicheros(docId: string): void {
   for (const clase of CLASES_FICHERO) archivo.borrar(nombreEnDisco(docId, clase));
 }

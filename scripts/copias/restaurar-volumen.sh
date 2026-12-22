@@ -40,6 +40,8 @@ restaurar_volumen() {
   fi
   restic_ -v "$vol:/destino" -- restore "$snap:/volumenes/$vol" --target /destino --delete >/dev/null \
     || die "No se ha podido restaurar el volumen $vol."
-  aplicar_raiz_volumen "$vol" "$snap" "$vol" || die "El volumen $vol se ha restaurado, pero no se ha podido recuperar el propietario de su carpeta."
+  # Los datos ya están: por esto no se dejan sin restaurar los demás volúmenes.
+  aplicar_raiz_volumen "$vol" "$snap" "$vol" \
+    || warn "El volumen $vol se ha restaurado, pero no se ha podido recuperar el propietario de su carpeta raíz. Si su servicio no arranca, revisa ese propietario (docs/COPIAS.md §8.2)."
   ok "  Volumen $vol restaurado."
 }

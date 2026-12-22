@@ -3441,7 +3441,7 @@ cmd_atender() {
   localizar_skyway
   [[ -n "$DIR_PANEL" ]] || return 0
   dir_panel_seguro peticiones || die "La carpeta de peticiones del panel no es una carpeta normal dentro del volumen: no se atiende."
-  local f nombre peticion accion alcance proyecto ejecucion buzon resultado detalle
+  local f nombre peticion accion alcance proyecto ejecucion buzon documento resultado detalle
   for f in "$DIR_PANEL"/peticiones/*; do
     [[ -e "$f" ]] || continue
     nombre="$(basename "$f")"
@@ -3480,6 +3480,8 @@ cmd_atender() {
         buzon="$(jq -r '.buzon // empty' <<< "$peticion")"
         if [[ -n "$proyecto" ]]; then args+=(--proyecto "$proyecto"); fi
         if [[ -n "$buzon" ]]; then args+=(--buzon "$buzon"); fi
+        documento="$(jq -r '.documento // empty' <<< "$peticion")"
+        if [[ -n "$documento" ]]; then args+=(--documento "$documento"); fi
         if [[ -n "$ejecucion" ]]; then args+=(--ejecucion "$ejecucion"); fi;;
       kit)
         [[ "$alcance" =~ ^(todo|skyway|correo|proyecto)$ ]] || continue
@@ -3958,7 +3960,7 @@ ${C_BOLD}skyway copias${C_RESET} — copias externas cifradas (S3) de Skyway, su
   ${C_ACC}extraer${C_RESET} <carpeta>             Saca ficheros de una copia sin tocar nada en marcha
   ${C_ACC}kit${C_RESET} [todo|skyway|correo|proyecto <x>]   ZIP para guardar en local (se descodifica con la contraseña)
   ${C_ACC}comprobar${C_RESET} [--a-fondo]         Revisa el repositorio y prueba a restaurar la base del panel
-  ${C_ACC}ensayo${C_RESET} [--proyecto prj_…] [--buzon a@b.es]   Carga esas bases y abre ese buzón desde la copia, aislados
+  ${C_ACC}ensayo${C_RESET} [--proyecto prj_…] [--buzon a@b.es] [--documento DOC…]   Carga esas bases, abre ese buzón y lee ese documento desde la copia, aislados
   ${C_ACC}mantenimiento${C_RESET}                 Retención y limpieza ahora (la copia diaria lo hace automáticamente)
   ${C_ACC}proyectos-excluidos${C_RESET}           Proyectos fuera de las copias externas: excluir, incluir o retirar <prj_…>
   ${C_ACC}datos-recuperacion${C_RESET}            Lo que hay que guardar fuera para restaurar en otro servidor
