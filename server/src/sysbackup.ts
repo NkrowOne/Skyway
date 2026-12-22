@@ -18,6 +18,8 @@ import { vacuumInto } from './db';
  */
 
 export const SYSTEM_BACKUP_RETENTION = 7;
+/** Días anteriores de los que se conserva además la última copia. */
+export const SYSTEM_BACKUP_DAYS = 7;
 
 const SAFE_FILE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
@@ -79,9 +81,27 @@ export function createSystemBackup(): SystemBackupEntry {
   return { file, size: st.size, createdAt: st.mtimeMs };
 }
 
-/** Aplica la retención: conserva los `keep` más recientes y borra el resto. */
-export function pruneSystemBackups(keep = SYSTEM_BACKUP_RETENTION): void {
-  for (const old of listSystemBackups().slice(keep)) {
-    deleteSystemBackup(old.file);
+/** El día del calendario del servidor, el mismo con el que decide el planificador. */
+function diaDe(ts: number): string {
+  const d = new Date(ts);
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+}
+
+/**
+ * Aplica la retención: conserva las `keep` más recientes y, además, la última
+ * de cada uno de los `days` días anteriores. Cada actualización deja su propia
+ * copia: contando solo las más recientes, un día con varias actualizaciones
+ * se llevaba por delante las de toda la semana y no quedaba a dónde volver.
+ */
+export function pruneSystemBackups(keep = SYSTEM_BACKUP_RETENTION, days = SYSTEM_BACKUP_DAYS, now = new Date()): void {
+  const pendientes = new Set<string>();
+  // Por fecha y no restando 24 h: el día del cambio de hora no dura 24.
+  for (let i = 1; i <= days; i++) {
+    pendientes.add(diaDe(new Date(now.getFullYear(), now.getMonth(), now.getDate() - i, 12).getTime()));
   }
+  // La lista viene de la más nueva a la más antigua: la primera de cada día es la última de ese día.
+  listSystemBackups().forEach((copia, i) => {
+    const ultimaDeSuDia = pendientes.delete(diaDe(copia.createdAt));
+    if (i >= keep && !ultimaDeSuDia) deleteSystemBackup(copia.file);
+  });
 }
