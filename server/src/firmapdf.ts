@@ -7,7 +7,7 @@
  */
 import { promisify } from 'node:util';
 import { deflate, inflate } from 'node:zlib';
-import { n } from './invoicepdf';
+import { n } from './pdfbase';
 
 const deflateAsync = promisify(deflate);
 const inflateAsync = promisify(inflate) as (b: Buffer, o: { maxOutputLength: number }) => Promise<Buffer>;

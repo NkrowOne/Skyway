@@ -4,7 +4,6 @@
  * tres datos siguen siendo obligatorios: la marca solo se añade encima.
  */
 import type { FastifyInstance } from 'fastify';
-import { inflateSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
@@ -12,6 +11,7 @@ import { closeDb, createUser, getInvoice, initDb, insertApiToken } from '../src/
 import { InvoicePdfData, renderInvoicePdf } from '../src/invoicepdf';
 import { invoicePdf } from '../src/routes/billing';
 import { hashPassword, randomToken } from '../src/util';
+import { textoPdf } from './textopdf';
 
 // El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
 type Json = any;
@@ -33,26 +33,6 @@ async function call(method: 'GET' | 'POST' | 'PATCH' | 'PUT', url: string, body?
     /* sin cuerpo JSON */
   }
   return { status: r.statusCode, json };
-}
-
-/** Texto de los flujos de contenido del PDF (descomprimidos), tal como se dibuja. */
-function textoPdf(pdf: Buffer): string {
-  const bruto = pdf.toString('latin1');
-  const partes: string[] = [];
-  const re = /stream\n/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(bruto))) {
-    const inicio = m.index + m[0].length;
-    const fin = bruto.indexOf('\nendstream', inicio);
-    if (fin < 0) break;
-    try {
-      partes.push(inflateSync(pdf.subarray(inicio, fin)).toString('latin1'));
-    } catch {
-      /* un flujo que no es de contenido */
-    }
-    re.lastIndex = fin;
-  }
-  return partes.join('\n');
 }
 
 const base: InvoicePdfData = {
