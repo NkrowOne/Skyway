@@ -19,13 +19,12 @@ export function aniversario(desdeMs: number, k: number): number {
 }
 
 /**
- * ¿Son la misma anualidad? Se compara el día: el alta guarda su hora y los
- * aniversarios van a medianoche, así que la primera anualidad llega con una
- * forma desde el ciclo y con otra desde la factura del dominio. Comparar los
- * milisegundos la cobraba dos veces.
+ * ¿Son la misma anualidad? El vencimiento no siempre se guarda igual: la primera
+ * cuota lleva la hora a la que se contrató y los aniversarios, la medianoche.
+ * Dos anualidades de una suscripción distan un año, así que un margen de días basta.
  */
-export function mismoVencimiento(a: number, b: number): boolean {
-  return aniversario(a, 0) === aniversario(b, 0);
+export function mismaAnualidad(a: number, b: number): boolean {
+  return Math.abs(a - b) < 2 * DAY;
 }
 
 /**
@@ -68,7 +67,7 @@ function yaFacturada(sub: SubscriptionRow, producto: string, dueAt: number, cycl
     if (!Array.isArray(lineas)) return false;
     return lineas.some((l) =>
       l.annualFee
-        ? l.annualFee.subscriptionId === sub.id && mismoVencimiento(l.annualFee.dueAt, dueAt)
+        ? l.annualFee.subscriptionId === sub.id && mismaAnualidad(l.annualFee.dueAt, dueAt)
         : l.kind === 'subscription' && l.label.startsWith(`${producto} (anual)`) && f.period_start <= dueAt && dueAt < f.period_end,
     );
   });

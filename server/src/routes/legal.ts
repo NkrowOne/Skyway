@@ -128,7 +128,6 @@ export async function legalRoutes(app: FastifyInstance): Promise<void> {
         }
         const r = await sendBrandMail({
           to,
-          formal: true,
           kind: 'legal_change',
           workspaceId: wsId,
           idempotencyKey: `legal:${doc.id}:${doc.version}:${wsId}`,
@@ -139,9 +138,9 @@ export async function legalRoutes(app: FastifyInstance): Promise<void> {
           // Texto del aviso de cambio (Legal): solo cambia la forma (negrita y resumen), no lo que dice.
           paragraphs: [
             saludoCorreo(getWorkspace(wsId)?.contact_name || getWorkspace(wsId)?.name),
-            `Le informamos de que, **a partir del ${fechaAviso(body.data.desde)}**, se aplicará la versión ${doc.version} de «${doc.titulo}».`,
+            `Te informamos de que, **a partir del ${fechaAviso(body.data.desde)}**, se aplicará la versión ${doc.version} de «${doc.titulo}».`,
             body.data.cambios,
-            'Si no está de acuerdo, puede oponerse respondiendo a este correo antes de esa fecha y, si no se encuentra una alternativa, dar de baja el servicio sin coste.',
+            'Si no estás de acuerdo, puedes oponerte respondiendo a este correo antes de esa fecha y, si no se encuentra una alternativa, dar de baja el servicio sin coste.',
           ],
           details: [
             { label: 'Documento', value: doc.titulo },

@@ -161,15 +161,16 @@ export function marcarAvisoEnviado(id: DocumentoLegalId, version: string): void 
 /**
  * Comprueba que lo que el cliente ha visto es lo vigente. Sin configurar, 409
  * `legal_not_configured`; con una versión distinta, 409 `legal_changed` (se
- * publicó otra mientras el cliente tenía la página abierta).
+ * publicó otra mientras el cliente tenía la página abierta). Al contratar se
+ * aceptan todos (`ids`); en el Área de clientes, solo los que falten.
  */
-export function comprobarVersionesVistas(vistas: unknown): Record<DocumentoLegalId, DocumentoLegal> {
+export function comprobarVersionesVistas(vistas: unknown, ids: readonly DocumentoLegalId[] = ID_DOCUMENTOS): Partial<Record<DocumentoLegalId, DocumentoLegal>> {
   if (!legalConfigurado()) {
     throw new LegalError(409, 'legal_not_configured', 'Todavía no se puede contratar: faltan por publicar las condiciones. Inténtalo más tarde o ponte en contacto con nosotros.');
   }
   const v = vistas && typeof vistas === 'object' ? (vistas as Record<string, unknown>) : {};
-  const out = {} as Record<DocumentoLegalId, DocumentoLegal>;
-  for (const d of getDocumentosLegales()) {
+  const out: Partial<Record<DocumentoLegalId, DocumentoLegal>> = {};
+  for (const d of getDocumentosLegales().filter((x) => ids.includes(x.id))) {
     if (v[d.id] !== d.version) {
       throw new LegalError(409, 'legal_changed', `Se ha publicado una versión nueva de «${d.titulo}». Vuelve a cargar la página y revísala antes de aceptar.`);
     }
@@ -186,11 +187,11 @@ export function comprobarVersionesVistas(vistas: unknown): Record<DocumentoLegal
  */
 export function registrarAceptacionesLegales(
   workspaceId: string,
-  documentos: Record<DocumentoLegalId, DocumentoLegal>,
+  documentos: Partial<Record<DocumentoLegalId, DocumentoLegal>>,
   actor: { via: ViaAceptacion; ip: string; ua: string; nombre: string; userId: string | null; quoteId: string | null },
   at = Date.now(),
-): Record<DocumentoLegalId, string> {
-  const versiones = {} as Record<DocumentoLegalId, string>;
+): Partial<Record<DocumentoLegalId, string>> {
+  const versiones: Partial<Record<DocumentoLegalId, string>> = {};
   for (const d of Object.values(documentos)) {
     versiones[d.id] = d.version;
     negocioRun(
@@ -215,6 +216,11 @@ export function registrarAceptacionesLegales(
     );
   }
   return versiones;
+}
+
+/** El contrato de la cuenta está enviado a firmar o su firma espera revisión: aceptar en línea el general sería aceptar otro texto (Legal, 22-12-2026). */
+export function contratoPorFirmar(workspaceId: string): boolean {
+  return !!negocioGet("SELECT 1 FROM documentos WHERE workspace_id = ? AND tipo = 'encargo' AND estado IN ('pendiente', 'por_revisar') LIMIT 1", workspaceId);
 }
 
 export function aceptacionesDe(workspaceId: string): AceptacionLegalRow[] {
@@ -345,6 +351,21 @@ export interface EstadoLegalCuenta {
   aceptada: { version: string; at: number } | null;
   /** Hay una versión vigente que la cuenta no ha aceptado. */
   pendiente: boolean;
+  /** Las condiciones de dominios solo se piden si Nubimio registra o renueva un dominio de la cuenta (Legal, 22-12-2026). */
+  aplica: boolean;
+}
+
+/** Un dominio registrado por Nubimio, su cuota sin cancelar o un alta que espera estas condiciones (`CONTRATO_DE`). */
+function conDominioGestionado(workspaceId: string): boolean {
+  return !!negocioGet(
+    `SELECT 1 WHERE EXISTS (SELECT 1 FROM registros_dominio WHERE workspace_id = ? AND estado <> 'fallido')
+        OR EXISTS (SELECT 1 FROM workspace_subscriptions s JOIN catalog_products p ON p.id = s.product_id
+                    WHERE s.workspace_id = ? AND s.status <> 'cancelled' AND json_extract(p.provision, '$.kind') = 'domain')
+        OR EXISTS (SELECT 1 FROM provision_jobs WHERE workspace_id = ? AND kind IN ('web', 'domain') AND status IN ('pending', 'failed'))`,
+    workspaceId,
+    workspaceId,
+    workspaceId,
+  );
 }
 
 export function estadoLegalDe(workspaceId: string): EstadoLegalCuenta[] {
@@ -364,6 +385,7 @@ export function estadoLegalDe(workspaceId: string): EstadoLegalCuenta[] {
       url: d.url,
       aceptada: ultima ? { version: ultima.version, at: ultima.at } : null,
       pendiente: d.version !== '' && !actual,
+      aplica: d.id !== 'dominios' || conDominioGestionado(workspaceId),
     };
   });
 }

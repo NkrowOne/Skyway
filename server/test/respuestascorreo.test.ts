@@ -1,5 +1,5 @@
 /**
- * Respuestas por correo al «Elija el nombre de su web» (`respuestascorreo.ts`):
+ * Respuestas por correo al «Elige el nombre de tu web» (`respuestascorreo.ts`):
  * qué se entiende como elección y la lectura por JMAP contra un doble.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -72,7 +72,7 @@ describe('JMAP', () => {
     {
       id: 'm1',
       from: [{ email: 'Ana@Example.com' }],
-      subject: 'Re: Elija el nombre de su web [ALTA-abc]',
+      subject: 'Re: Elige el nombre de tu web [ALTA-abc]',
       receivedAt: '2026-12-21T10:00:00Z',
       textBody: [{ partId: '1' }],
       htmlBody: [{ partId: '2' }],
@@ -153,7 +153,7 @@ describe('JMAP', () => {
   it('lee los no leídos del buzón de entrada, sin la cita, y los marca', async () => {
     const r = await leerRespuestas();
     expect(r).toEqual([
-      { id: 'm1', de: 'ana@example.com', asunto: 'Re: Elija el nombre de su web [ALTA-abc]', texto: 'La 2', recibidaAt: Date.parse('2026-12-21T10:00:00Z'), autenticado: true },
+      { id: 'm1', de: 'ana@example.com', asunto: 'Re: Elige el nombre de tu web [ALTA-abc]', texto: 'La 2', recibidaAt: Date.parse('2026-12-21T10:00:00Z'), autenticado: true },
       { id: 'm2', de: 'luis@example.com', asunto: 'Re: Elija', texto: 'panaderia.es', recibidaAt: Date.parse('2026-12-21T11:00:00Z'), autenticado: false },
     ]);
     const query = llamadas.at(-1).methodCalls[0];

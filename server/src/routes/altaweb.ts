@@ -44,13 +44,25 @@ const avisoSchema = z
   .object({
     domicilio: linea(300).min(5),
     registrales: linea(300).optional(),
-    autorizacion: linea(300).optional(),
-    // Se pregunta siempre: quien no contesta no ha revisado si le hace falta.
+    sinRegistro: z.boolean().optional(),
+    // Las dos preguntas van siempre: quien no contesta no ha revisado si le hace falta.
+    autorizada: z.boolean(),
+    autorizacion: z.object({ datos: linea(300).min(2), organo: linea(160).min(2) }).strict().optional(),
     regulada: z.boolean(),
-    profesion: z.object({ titulo: linea(160).min(2), colegio: linea(160).min(2), numero: linea(60).min(1), normas: z.string().trim().max(300).url().regex(/^https?:/i) }).strict().optional(),
+    profesion: z
+      .object({
+        titulo: linea(160).min(2),
+        normas: z.string().trim().max(300).url().regex(/^https?:/i),
+        // Null: su profesión no exige colegiación.
+        colegiado: z.object({ colegio: linea(160).min(2), numero: linea(60).min(1) }).strict().nullable(),
+        homologacion: linea(300).optional(),
+      })
+      .strict()
+      .optional(),
   })
   .strict()
-  .refine((b) => b.regulada === !!b.profesion);
+  .refine((b) => !(b.sinRegistro && b.registrales))
+  .refine((b) => b.regulada === !!b.profesion && b.autorizada === !!b.autorizacion);
 const titularSchema = z
   .object({ telefono: linea(40).optional(), direccion: linea(250).optional(), codigoPostal: linea(10).optional(), ciudad: linea(100).optional() })
   .strict();
@@ -172,10 +184,10 @@ export async function altaPortalRoutes(app: FastifyInstance): Promise<void> {
     const a = cargar((req.params as { token: string }).token, reply);
     if (!a) return reply;
     const body = avisoSchema.safeParse(req.body ?? {});
-    if (!body.success) return portalError(reply, 400, 'aviso_invalido', 'Revisa el domicilio y, si tu profesión está regulada, todos tus datos profesionales.');
-    const { regulada: _regulada, ...datos } = body.data;
+    if (!body.success) return portalError(reply, 400, 'aviso_invalido', 'Revisa el domicilio, si tu actividad necesita autorización administrativa y si tu profesión está regulada, con todos sus datos.');
+    const { domicilio, registrales, sinRegistro, autorizacion = null, profesion } = body.data;
     try {
-      return { alta: vistaPortal(await confirmarAviso(a, datos)) };
+      return { alta: vistaPortal(await confirmarAviso(a, { domicilio, registrales, sinRegistro, autorizacion, profesion: profesion ? { ...profesion, homologacion: profesion.homologacion ?? '' } : null })) };
     } catch (err) {
       return enviarError(reply, err);
     }

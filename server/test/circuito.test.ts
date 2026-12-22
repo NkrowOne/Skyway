@@ -366,7 +366,7 @@ describe('del negocio encontrado a la renovación', () => {
   it('5. confirma el aviso legal y elige el dominio: se compra una vez y a su nombre', async () => {
     const token = correos().map((m) => /\/dominio\/([A-Za-z0-9_-]{43})/.exec(m.html)?.[1]).find(Boolean)!;
     await call('GET', `/api/portal/altas/${token}`, portal);
-    await call('POST', `/api/portal/altas/${token}/aviso`, portal, { domicilio: 'Calle Mayor 1, 41001 Sevilla', regulada: false });
+    await call('POST', `/api/portal/altas/${token}/aviso`, portal, { domicilio: 'Calle Mayor 1, 41001 Sevilla', regulada: false, autorizada: false });
     expect(await call('POST', `/api/portal/altas/${token}/comprobar`, portal, { nombre: DOMINIO })).toMatchObject({ libre: true, sobrecosteCents: 0 });
     await call('POST', `/api/portal/altas/${token}/elegir`, portal, { dominio: DOMINIO });
     await vi.waitFor(() => expect(alta().estado, alta().ultimo_error ?? '').toBe('hecho'));

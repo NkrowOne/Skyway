@@ -3,7 +3,8 @@
  *
  * - `/api/documentos/*`: el archivo de la administración, desde el panel de
  *   Nubimio. Lo que cambia algo exige una persona con su sesión (la de Skyway o
- *   la del panel de Nubimio): un token de API no firma ni envía contratos.
+ *   la del panel de Nubimio): un token de API no firma ni envía contratos. Solo
+ *   guarda documentación interna, que no es de ningún cliente ni sale de aquí.
  * - `/api/portal/accounts/:ws/documentos/*`: los del propio cliente. Se registran
  *   dentro del plugin del portal, que ya ha comprobado que es el propietario de
  *   la cuenta, y cada una vuelve a comprobar que el documento es suyo.
@@ -27,7 +28,9 @@ import {
   archivarDocumento,
   avisarCliente,
   borrarBorrador,
+  borrarFirmaTitular,
   buscarDocumentos,
+  cambiarDatosInternos,
   casosDe,
   declaracionCliente,
   declaracionSubida,
@@ -38,11 +41,13 @@ import {
   MAX_DETALLE,
   eventosDe,
   ficherosDe,
+  firmaTitular,
   firmarEnLinea,
   firmasDe,
   generarDocumento,
   getDocumento,
   guardarCasos,
+  guardarFirmaTitular,
   guardarNotas,
   leerFichero,
   llevaFirmaDigital,
@@ -59,6 +64,7 @@ import {
   subirDocumento,
   subirFirmado,
 } from '../documentos';
+import { destinatarioDe } from '../clientaccounts';
 import { CASOS, ID_CASOS, PLANTILLAS, TIPOS_DOCUMENTO, tipoDocumento } from '../plantillasdocumentos';
 import { portalAudit, portalClient } from '../portalauth';
 import { runProvisionJobs } from '../provision';
@@ -66,13 +72,19 @@ import { rateLimit } from '../ratelimit';
 
 /** Un PDF en base64 ocupa un tercio más, y el resto del formulario cabe de sobra en 64 KB. */
 const MAX_BASE64 = Math.ceil((MAX_PDF_BYTES * 4) / 3) + 4;
+const BODY_DOS_PDF = MAX_BASE64 * 2 + 64 * 1024;
 const BODY_PDF = MAX_BASE64 + 64 * 1024;
+
+const MAX_FIRMA_BASE64 = Math.ceil((1024 * 1024 * 4) / 3) + 4;
 
 const pdfSchema = z
   .string()
   .max(MAX_BASE64, `El PDF no puede pasar de ${MAX_PDF_BYTES / 1024 / 1024} MB.`)
   .regex(/^[A-Za-z0-9+/]+={0,2}$/, 'Elige un fichero PDF.')
   .transform((v) => Buffer.from(v, 'base64'));
+const diaSchema = z.string().date('Indica una fecha válida.');
+/** El correo que ha visto quien envía, tal como lo da la ficha del documento. */
+const correoSchema = z.string().trim().max(200).optional();
 const firmanteSchema = {
   nombre: z.string().trim().min(3, 'Indica el nombre y los apellidos de quien firma.').max(120),
   nif: z.string().trim().min(5, 'Indica el NIF de quien firma.').max(40),
@@ -120,19 +132,31 @@ const vistaFicheros = (d: DocumentoRow) => ficherosDe(d.id).map((f) => ({ clase:
 // Administración
 // ---------------------------------------------------------------------------
 
+const sinPersona = (req: FastifyRequest): boolean => !!currentUser(req) && req.authMethod === 'token';
+const soloPersona = () => new DocumentoError(403, 'session_required', 'Los documentos se gestionan con la sesión iniciada, no con un token de API.');
+
 /** Solo una persona con su sesión: la del navegador en Skyway o la del panel de Nubimio. */
-async function requirePersona(req: FastifyRequest, reply: FastifyReply): Promise<void> {
-  if (currentUser(req) && req.authMethod === 'token') {
-    reply.code(403).send({ error: 'Los documentos se gestionan con la sesión iniciada, no con un token de API.', code: 'session_required' });
-  }
+async function requirePersona(req: FastifyRequest): Promise<void> {
+  if (sinPersona(req)) throw soloPersona();
+}
+
+/** Un token de API solo puede con la documentación interna. */
+function exigirPersonaSalvoInterno(req: FastifyRequest, tipo: string, workspaceId: string | null): void {
+  if (sinPersona(req) && (workspaceId || !tipoDocumento(tipo)?.interno)) throw soloPersona();
 }
 
 function actorAdmin(req: FastifyRequest): Actor {
   const u = currentUser(req)!;
-  return { nombre: u.email, userId: u.id, ip: req.ip, ua: String(req.headers['user-agent'] ?? '').slice(0, 300) };
+  // El historial distingue lo que prepara un token de lo que hace una persona.
+  return { nombre: sinPersona(req) ? `${u.email} (token de API)` : u.email, userId: u.id, ip: req.ip, ua: String(req.headers['user-agent'] ?? '').slice(0, 300) };
 }
 
 const idDe = (req: FastifyRequest): string => (req.params as { id: string }).id;
+/** A quién se avisa y si ya tiene acceso: quien firma lo ve antes de enviar. */
+const destinatario = (d: DocumentoRow) => {
+  const ws = d.workspace_id ? getWorkspace(d.workspace_id) : undefined;
+  return ws ? destinatarioDe(ws) : null;
+};
 const fichaAdmin = (d: DocumentoRow) => ({
   ...vistaDocumento(d),
   workspaceId: d.workspace_id && getWorkspace(d.workspace_id) ? d.workspace_id : null,
@@ -141,6 +165,11 @@ const fichaAdmin = (d: DocumentoRow) => ({
   visible: d.visible === 1,
   conservar: d.conservar === 1,
   finUso: d.fin_uso_at,
+  tercero: d.tercero,
+  fechaDocumento: d.fecha_documento,
+  vence: d.vence,
+  interno: tipoDocumento(d.tipo)?.interno ?? false,
+  destinatario: destinatario(d),
   notas: d.notas,
   creadoPor: d.creado_por,
   copiaPendiente: d.copia_pendiente === 1,
@@ -171,7 +200,8 @@ const listaSchema = z.object({
   tipo: z.string().max(40).optional(),
   estado: z.enum(ESTADOS_DOCUMENTO).optional(),
   workspaceId: z.string().max(80).optional(),
-  internos: z.enum(['1']).optional(),
+  internos: z.enum(['0', '1']).optional(),
+  vencen: z.enum(['1']).optional(),
   desde: z.coerce.number().int().nonnegative().optional(),
   hasta: z.coerce.number().int().nonnegative().optional(),
   pagina: z.coerce.number().int().min(1).optional(),
@@ -193,7 +223,7 @@ export async function documentosRoutes(app: FastifyInstance): Promise<void> {
 
     admin.get('/api/documentos', async (req) => {
       const f = valida(listaSchema, req.query);
-      return buscarDocumentos({ ...f, internos: f.internos === '1' });
+      return buscarDocumentos({ ...f, internos: f.internos === undefined ? undefined : f.internos === '1', vencen: f.vencen === '1' });
     });
 
     admin.get('/api/documentos/tipos', async () => ({
@@ -205,6 +235,22 @@ export async function documentosRoutes(app: FastifyInstance): Promise<void> {
       calidades: CALIDADES,
       maxBytes: MAX_PDF_BYTES,
     }));
+
+    // La firma manuscrita del titular: se guarda y se elimina, pero ninguna ruta devuelve la imagen.
+    admin.get('/api/documentos/firma-titular', async () => ({ firma: firmaTitular() ?? null }));
+
+    admin.post('/api/documentos/firma-titular', { bodyLimit: MAX_FIRMA_BASE64 + 4096 }, async (req, reply) => {
+      const b = valida(
+        z.object({
+          lugar: z.string().trim().max(80).default(''),
+          png: z.string().max(MAX_FIRMA_BASE64, 'La imagen no puede pasar de 1 MB.').regex(/^[A-Za-z0-9+/]+={0,2}$/, 'Elige una imagen PNG.').transform((v) => Buffer.from(v, 'base64')),
+        }).strict(),
+        req.body,
+      );
+      const firma = await guardarFirmaTitular(b.png, b.lugar, actorAdmin(req));
+      audit(req, 'firma_titular_guardada', { type: 'documento', id: 'firma-titular', detail: `huella ${firma.sha256}` });
+      return reply.code(201).send({ firma });
+    });
 
     admin.get('/api/documentos/:id', async (req) => ({ documento: fichaAdmin(getDocumento(idDe(req))) }));
 
@@ -223,81 +269,107 @@ export async function documentosRoutes(app: FastifyInstance): Promise<void> {
       return { casos: casosDe(id), necesarios: documentosNecesarios(id) };
     });
 
+    // Un token de API puede guardar, archivar y eliminar documentación interna, nunca un PDF de un cliente.
+    admin.post('/api/documentos/subir', { bodyLimit: BODY_DOS_PDF }, async (req, reply) => {
+      const b = valida(
+        z.object({
+          workspaceId: z.string().max(80).nullish(),
+          tipo: z.string().max(40),
+          titulo: z.string().max(160).default(''),
+          version: z.string().max(40).default(''),
+          tercero: z.string().max(120).default(''),
+          fecha: diaSchema.nullish(),
+          vence: diaSchema.nullish(),
+          notas: z.string().max(2000).default(''),
+          pdf: pdfSchema,
+          // Un contrato aceptado en línea cuya copia se completa con la firma: el original no se toca.
+          pdfFirmado: pdfSchema.nullish(),
+        }),
+        req.body,
+      );
+      exigirPersonaSalvoInterno(req, b.tipo, b.workspaceId || null);
+      const d = await subirDocumento({ ...b, workspaceId: b.workspaceId || null }, actorAdmin(req));
+      apunta(req, 'documento_creado', d, 'subido');
+      return reply.code(201).send({ documento: fichaAdmin(d) });
+    });
+
+    admin.post('/api/documentos/:id/archivar', async (req) => {
+      const b = valida(z.object({ visible: z.boolean().default(false) }), req.body);
+      const previo = getDocumento(idDe(req));
+      exigirPersonaSalvoInterno(req, previo.tipo, previo.workspace_id);
+      const d = archivarDocumento(previo.id, b.visible, actorAdmin(req));
+      apunta(req, 'documento_archivado', d);
+      return { documento: fichaAdmin(d) };
+    });
+
+    // Un token prepara el borrador de una plantilla y lo retira: el cliente no lo ve hasta que una persona lo firma.
+    admin.put('/api/workspaces/:id/casos', async (req) => {
+      const id = idDe(req);
+      if (!getWorkspace(id)) throw new DocumentoError(404, 'not_found', 'La cuenta no existe.');
+      const { casos } = valida(z.object({ casos: z.array(z.enum(ID_CASOS)).max(ID_CASOS.length) }).strict(), req.body);
+      guardarCasos(id, casos);
+      audit(req, 'cuenta_casos', { type: 'workspace', id, detail: casos.join(', ') || 'ninguno' });
+      return { casos: casosDe(id), necesarios: documentosNecesarios(id) };
+    });
+
+    admin.post('/api/documentos/generar', async (req, reply) => {
+      const b = valida(
+        z.object({
+          workspaceId: z.string().min(1, 'Elige el cliente del documento.').max(80),
+          tipo: z.string().max(40),
+          ...firmanteSchema,
+          campos: z.record(z.string().max(40), z.string().max(4000)).default({}),
+          notas: z.string().max(2000).default(''),
+        }),
+        req.body,
+      );
+      const d = await generarDocumento(
+        { workspaceId: b.workspaceId, tipo: b.tipo, firmante: { nombre: b.nombre, nif: b.nif, calidad: b.calidad }, campos: b.campos, notas: b.notas },
+        actorAdmin(req),
+      );
+      const distintos = eventosDe(d.id).some((e) => e.tipo === 'subencargados_distintos');
+      apunta(req, 'documento_creado', d, distintos ? 'subencargados distintos de los publicados' : '');
+      return reply.code(201).send({ documento: fichaAdmin(d) });
+    });
+
+    admin.delete('/api/documentos/:id', async (req) => {
+      const previo = getDocumento(idDe(req));
+      if (previo.origen !== 'plantilla') exigirPersonaSalvoInterno(req, previo.tipo, previo.workspace_id);
+      apunta(req, 'documento_borrado', borrarBorrador(previo.id));
+      return { ok: true };
+    });
+
     admin.register(async (persona) => {
       persona.addHook('preHandler', requirePersona);
 
-      persona.put('/api/workspaces/:id/casos', async (req) => {
-        const id = idDe(req);
-        if (!getWorkspace(id)) throw new DocumentoError(404, 'not_found', 'La cuenta no existe.');
-        const { casos } = valida(z.object({ casos: z.array(z.enum(ID_CASOS)).max(ID_CASOS.length) }).strict(), req.body);
-        guardarCasos(id, casos);
-        audit(req, 'cuenta_casos', { type: 'workspace', id, detail: casos.join(', ') || 'ninguno' });
-        return { casos: casosDe(id), necesarios: documentosNecesarios(id) };
-      });
-
-      persona.post('/api/documentos/generar', async (req, reply) => {
-        const b = valida(
-          z.object({
-            workspaceId: z.string().min(1, 'Elige el cliente del documento.').max(80),
-            tipo: z.string().max(40),
-            ...firmanteSchema,
-            campos: z.record(z.string().max(40), z.string().max(4000)).default({}),
-            notas: z.string().max(2000).default(''),
-          }),
-          req.body,
-        );
-        const d = await generarDocumento(
-          { workspaceId: b.workspaceId, tipo: b.tipo, firmante: { nombre: b.nombre, nif: b.nif, calidad: b.calidad }, campos: b.campos, notas: b.notas },
-          actorAdmin(req),
-        );
-        const distintos = eventosDe(d.id).some((e) => e.tipo === 'subencargados_distintos');
-        apunta(req, 'documento_creado', d, distintos ? 'subencargados distintos de los publicados' : '');
-        return reply.code(201).send({ documento: fichaAdmin(d) });
-      });
-
-      persona.post('/api/documentos/subir', { bodyLimit: BODY_PDF }, async (req, reply) => {
-        const b = valida(
-          z.object({
-            workspaceId: z.string().max(80).nullish(),
-            tipo: z.string().max(40),
-            titulo: z.string().max(160).default(''),
-            version: z.string().max(40).default(''),
-            notas: z.string().max(2000).default(''),
-            pdf: pdfSchema,
-          }),
-          req.body,
-        );
-        const d = await subirDocumento({ ...b, workspaceId: b.workspaceId || null }, actorAdmin(req));
-        apunta(req, 'documento_creado', d, 'subido');
-        return reply.code(201).send({ documento: fichaAdmin(d) });
+      persona.delete('/api/documentos/firma-titular', async (req) => {
+        if (borrarFirmaTitular()) audit(req, 'firma_titular_eliminada', { type: 'documento', id: 'firma-titular' });
+        return { ok: true };
       });
 
       persona.patch('/api/documentos/:id', async (req) => {
-        const b = valida(z.object({ notas: z.string().max(2000).optional(), conservar: z.boolean().optional(), finUso: z.literal(true).optional() }).strict(), req.body);
+        const b = valida(z.object({ notas: z.string().max(2000).optional(), conservar: z.boolean().optional(), finUso: z.literal(true).optional(), interno: z.object({ tercero: z.string().trim().max(120), version: z.string().trim().max(40), fecha: diaSchema.nullable(), vence: diaSchema.nullable() }).strict().optional() }).strict(), req.body);
         let d = getDocumento(idDe(req));
         if (b.notas !== undefined) d = guardarNotas(d.id, b.notas);
         if (b.conservar !== undefined && b.conservar !== (d.conservar === 1)) d = marcarConservar(d.id, b.conservar, actorAdmin(req));
         if (b.finUso) d = marcarFinDeUso(d.id, actorAdmin(req));
+        if (b.interno) d = cambiarDatosInternos(d.id, b.interno, actorAdmin(req));
         apunta(req, 'documento_modificado', d, Object.keys(b).join(', '));
         return { documento: fichaAdmin(d) };
       });
 
-      persona.delete('/api/documentos/:id', async (req) => {
-        apunta(req, 'documento_borrado', borrarBorrador(idDe(req)));
-        return { ok: true };
-      });
-
       // Firma por Nubimio. `firmo` es la casilla de quien lo envía: sin ella no se firma nada.
       persona.post('/api/documentos/:id/enviar', async (req) => {
-        const b = valida(z.object({ firmo: z.literal(true, { errorMap: () => ({ message: 'Marca la casilla para firmar por Nubimio.' }) }), avisar: z.boolean().default(false), motivo: z.string().trim().max(500).default(''), mensaje: z.string().trim().max(MAX_DETALLE).default('') }), req.body);
-        const r = await enviarAFirmar(idDe(req), { avisar: b.avisar, motivo: b.motivo, mensaje: b.mensaje }, actorAdmin(req));
+        const b = valida(z.object({ firmo: z.literal(true, { errorMap: () => ({ message: 'Marca la casilla para firmar por Nubimio.' }) }), avisar: z.boolean().default(false), correo: correoSchema, motivo: z.string().trim().max(500).default(''), mensaje: z.string().trim().max(MAX_DETALLE).default('') }), req.body);
+        const r = await enviarAFirmar(idDe(req), { avisar: b.avisar, correo: b.correo, motivo: b.motivo, mensaje: b.mensaje }, actorAdmin(req));
         apunta(req, 'documento_enviado', r.documento, r.avisado ? 'con aviso por correo' : 'sin aviso por correo');
         return { documento: fichaAdmin(r.documento), avisado: r.avisado, motivo: r.motivo };
       });
 
       persona.post('/api/documentos/:id/avisar', async (req) => {
+        const { correo } = valida(z.object({ correo: correoSchema }), req.body);
         const d = getDocumento(idDe(req));
-        const r = await avisarCliente(d.id, actorAdmin(req));
+        const r = await avisarCliente(d.id, actorAdmin(req), correo);
         if (r.avisado) apunta(req, 'documento_avisado', d);
         return r;
       });
@@ -306,13 +378,6 @@ export async function documentosRoutes(app: FastifyInstance): Promise<void> {
         const b = valida(z.object({ motivo: z.string().trim().min(3, 'Indica el motivo.').max(500) }), req.body);
         const d = anularDocumento(idDe(req), b.motivo, actorAdmin(req));
         apunta(req, 'documento_anulado', d, b.motivo);
-        return { documento: fichaAdmin(d) };
-      });
-
-      persona.post('/api/documentos/:id/archivar', async (req) => {
-        const b = valida(z.object({ visible: z.boolean().default(false) }), req.body);
-        const d = archivarDocumento(idDe(req), b.visible, actorAdmin(req));
-        apunta(req, 'documento_archivado', d);
         return { documento: fichaAdmin(d) };
       });
 

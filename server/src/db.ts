@@ -538,7 +538,7 @@ export function initDb(): void {
     -- encadenado por huella SHA-256. Esquema RESERVADO ("puertas abiertas"): se
     -- crea vacío para que activar Verifactu no exija reconstruir tablas pobladas.
     -- La lógica de huella/QR/remisión a la AEAT se implementa en una fase posterior
-    -- (no obligatorio hasta 2027, RDL 15/2025).
+    -- (obligatorio desde el 6-10-2028, RDL 43/2026).
     CREATE TABLE IF NOT EXISTS invoice_ledger (
       id TEXT PRIMARY KEY,
       seq INTEGER NOT NULL,
@@ -1388,30 +1388,6 @@ function ensureColumn(table: string, column: string, ddl: string): boolean {
   if (cols.some((c) => c.name === column)) return false;
   db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
   return true;
-}
-
-/**
- * Copia consistente y compactada de la base de datos del panel en `dest`
- * (VACUUM INTO): sirve como snapshot de backup incluso con la BD en uso.
- */
-export function vacuumInto(dest: string): void {
-  stmt('VACUUM INTO ?').run(dest);
-}
-
-/**
- * Comprobación de integridad de la BD del panel. Devuelve null si está sana,
- * o el detalle del problema. Se ejecuta al arrancar: detectar corrupción
- * temprano (disco, apagón…) vale más que descubrirla con un fallo raro.
- */
-export function checkIntegrity(): string | null {
-  try {
-    const rows = db.pragma('integrity_check') as { integrity_check: string }[];
-    const results = rows.map((r) => r.integrity_check);
-    if (results.length === 1 && results[0] === 'ok') return null;
-    return results.join('; ').slice(0, 1000) || 'resultado vacío';
-  } catch (err: any) {
-    return `no se pudo comprobar: ${err?.message || err}`;
-  }
 }
 
 /**

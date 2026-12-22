@@ -51,6 +51,11 @@ describe('candidatosDominio', () => {
     expect(candidatosDominio('Café & Té, S.A.U.')[0]).toBe('cafete.es');
   });
 
+  it('de un nombre muy largo, también sus primeras palabras', () => {
+    const c = candidatosDominio('PRUEBA Panadería y Pastelería Artesanal Hermanos Fernández de Villavicencio y Sucesores', 'Jerez');
+    expect(c).toEqual(['pruebapanaderiapasteleria.es', 'pruebapanaderiapasteleria.com', 'pruebapanaderia.es', 'pruebapanaderia.com']);
+  });
+
   it('nada de dominios no válidos ni repetidos', () => {
     const c = candidatosDominio('A', 'B');
     expect(c.every((d) => /^[a-z0-9-]{3,63}\.(es|com)$/.test(d))).toBe(true);

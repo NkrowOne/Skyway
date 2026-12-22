@@ -2314,14 +2314,14 @@ function LogViewerImpl({
                     'press -mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded',
                     helpOpen ? 'text-acc-soft' : 'text-subtle hover:text-txt',
                   )}
-                  title="Cómo buscar"
-                  aria-label="Cómo buscar"
+                  title="Ayuda de búsqueda"
+                  aria-label="Ayuda de búsqueda"
                 >
                   <CircleHelp size={14} />
                 </button>
                 <Menu open={helpOpen} onClose={() => setHelpOpen(false)} align="right" className="w-[min(340px,100%)]">
                   <div className="overflow-y-auto overscroll-contain px-1.5 py-1 font-sans" style={{ maxHeight: menuMaxH }}>
-                    <p className="px-1 pb-1 eyebrow text-subtle">Cómo buscar</p>
+                    <p className="px-1 pb-1 eyebrow text-subtle">Ayuda de búsqueda</p>
                     {SEARCH_EXAMPLES.map((ex) => (
                       <button
                         key={ex.q}

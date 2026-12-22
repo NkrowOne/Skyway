@@ -1,6 +1,7 @@
 # shellcheck shell=bash
 # Ensayo de restauración («skyway copias ensayo»): carga de verdad las bases de
-# un proyecto y abre de verdad un buzón, a partir de una copia del destino. La
+# un proyecto, abre de verdad un buzón y lee un documento guardado, a partir de
+# una copia del destino. La
 # restauración de prueba mensual (copias.sh) solo comprueba que se leen.
 #
 # Nada de lo que está en marcha se toca: todo corre en contenedores propios y
@@ -124,7 +125,8 @@ bajar_volumen_ensayo() {
   [[ -n "$fila" ]] || return 1
   vol="$(jq -r '.nombre' <<< "$fila")"; snap="$(jq -r '.snapshot' <<< "$fila")"
   mkdir -p "$destino"
-  restic_ -v "$destino:/destino" -- restore "$snap:/volumenes/$vol" --target /destino >/dev/null 2>&1
+  restic_ -v "$destino:/destino" -- restore "$snap:/volumenes/$vol" --target /destino >/dev/null 2>&1 \
+    && aplicar_raiz_volumen "$destino" "$snap" "$vol"
 }
 
 arrancar_correo_ensayo() {
@@ -143,7 +145,7 @@ arrancar_correo_ensayo() {
 }
 
 ensayar_buzon() {
-  local buzon="$1" serie imagen bytes libres r dominio cuenta total carpetas id blob tamano leidos
+  local buzon="$1" serie imagen bytes libres r dominio cuenta total carpetas id blob tamano leidos inicio
   serie="$(jq -r '.mailway.motor.serie // empty' "$MANIFIESTO")"; imagen="$(jq -r '.mailway.motor.imagen // empty' "$MANIFIESTO")"
   if [[ -z "$imagen" ]]; then ENSAYO_DETALLE+=("La copia no tiene el correo."); return 1; fi
   if [[ "$serie" == 0.15 ]]; then ENSAYO_DETALLE+=("El ensayo del correo necesita Stalwart 0.16 o 1.x; la copia es de la 0.15."); return 1; fi
@@ -156,12 +158,16 @@ ensayar_buzon() {
   fi
 
   paso "Ensayo: restaurar el correo en una carpeta temporal"
+  inicio=$SECONDS
   if ! bajar_volumen_ensayo motor-config "$ENSAYO_DIR/etc" || ! bajar_volumen_ensayo motor-datos "$ENSAYO_DIR/datos"; then
     ENSAYO_DETALLE+=("No se ha podido restaurar el correo de la copia."); return 1
   fi
+  # Con el tamaño y el tiempo se calcula cuánto tardaría una restauración entera.
+  ENSAYO_DETALLE+=("Correo restaurado: $(bytes_legibles "$bytes") en $((SECONDS - inicio)) s.")
   paso "Ensayo: abrir un buzón"
   if ! arrancar_correo_ensayo "$imagen"; then
-    ENSAYO_DETALLE+=("El motor de correo no ha arrancado con los datos de la copia."); return 1
+    # El código de salida orienta sin enseñar el registro, que lleva direcciones.
+    ENSAYO_DETALLE+=("El motor de correo (${imagen##*:}) no ha arrancado con los datos de la copia: $(docker inspect -f '{{.State.Status}}, código {{.State.ExitCode}}' "$CTR_CORREO_ENSAYO" 2>/dev/null || echo 'no se ha creado el contenedor')."); return 1
   fi
 
   r="$(jmap_ensayo "$(jq -cn --arg d "${buzon#*@}" '[["x:Domain/query", {filter: {name: $d}}, "d"]]')")" || r='[]'
@@ -187,22 +193,51 @@ ensayar_buzon() {
   ENSAYO_DETALLE+=("Buzón $buzon abierto (carpetas: $carpetas; mensajes: $total). El último mensaje se lee entero: $(bytes_legibles "$tamano").")
 }
 
+# ---------- documentos ----------
+
+# El documento se lee con el código de Skyway y la clave que viaja en la copia.
+# La carpeta de datos restaurada es temporal: la del panel no se abre.
+ensayar_documento() {
+  local referencia="$1" vol snap leido ficheros
+  if [[ -z "$IMAGEN_SKYWAY" ]]; then ENSAYO_DETALLE+=("No se encuentra la imagen de Skyway con la que leer el documento."); return 1; fi
+  vol="$(jq -r '.skyway.volumenes.datos // empty' "$MANIFIESTO")"
+  snap="$(instantanea_de ".tipo == \"volumen\" and .nombre == \"$vol\"")"
+  if [[ -z "$vol" || -z "$snap" ]]; then ENSAYO_DETALLE+=("La copia no tiene los datos del panel."); return 1; fi
+  paso "Ensayo: leer un documento guardado"
+  mkdir -p "$ENSAYO_DIR/panel"
+  if ! restic_ -v "$ENSAYO_DIR/panel:/destino" -- restore "$snap:/volumenes/$vol" --target /destino \
+      --include /skyway.db --include /skyway.db-wal --include /documentos.key --include /documentos >/dev/null 2>&1; then
+    ENSAYO_DETALLE+=("No se han podido restaurar los documentos de la copia."); return 1
+  fi
+  leido="$(docker run --rm --name skyway-ensayo-documento --label "$ETIQUETA_ENSAYO" --network none --log-driver none \
+    --memory 1g --memory-swap 1g --cpus 1 --pids-limit 256 --security-opt no-new-privileges \
+    -e DATA_DIR=/datos -v "$ENSAYO_DIR/panel:/datos" --entrypoint node "$IMAGEN_SKYWAY" \
+    server/dist/tools/copias.js documento "$referencia" 2>/dev/null)" || leido=''
+  ficheros="$(jq -r '[.ficheros[] | "\(.clase), \(.bytes) bytes, huella \(.sha256)"] | join("; ")' 2>/dev/null <<< "$leido")" || ficheros=''
+  if [[ -z "$ficheros" ]]; then
+    ENSAYO_DETALLE+=("El documento $referencia no se puede leer desde la copia: no está en ella, falta su clave o su huella no coincide."); return 1
+  fi
+  ENSAYO_DETALLE+=("Documento $referencia leído entero y con la huella correcta ($ficheros).")
+}
+
 # ---------- orden ----------
 
 cmd_ensayo() {
-  local proyecto='' buzon='' ejecucion='' resultado=correcta
+  local proyecto='' buzon='' documento='' ejecucion='' alcances='["todo"]' resultado=correcta
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --proyecto) proyecto="${2:-}"; shift;;
       --buzon) buzon="${2:-}"; shift;;
+      --documento) documento="${2:-}"; shift;;
       --ejecucion) ejecucion="${2:-}"; shift;;
       *) die "Opción desconocida para «ensayo»: $1";;
     esac
     shift || true
   done
-  [[ -n "$proyecto$buzon" ]] || die "Indica qué ensayar: --proyecto prj_… (carga sus bases) y --buzon dirección@dominio (lo abre)."
+  [[ -n "$proyecto$buzon$documento" ]] || die "Indica qué ensayar: --proyecto prj_… (carga sus bases), --buzon dirección@dominio (lo abre) o --documento DOC… (lo lee)."
   [[ -z "$proyecto" || "$proyecto" =~ ^prj_[a-z0-9]{1,64}$ ]] || die "El proyecto no es válido: indica su identificador (prj_…)."
   [[ -z "$buzon" || "$buzon" =~ ^[a-z0-9][a-z0-9._+-]{0,63}@[a-z0-9][a-z0-9.-]{1,189}$ ]] || die "La dirección del buzón no es válida (en minúsculas)."
+  [[ -z "$documento" || "$documento" =~ ^DOC[0-9]{8,12}$ ]] || die "La referencia del documento no es válida (DOC…)."
   [[ -z "$ejecucion" || "$ejecucion" =~ ^[0-9]{8}-[0-9]{6}$ ]] || die "La copia no es válida (AAAAMMDD-HHMMSS)."
   exigir_root; need jq; docker_disponible
   cargar_config
@@ -211,16 +246,20 @@ cmd_ensayo() {
   localizar_skyway
   limpiar_ensayo
   leer_instantaneas
-  [[ -n "$ejecucion" ]] || ejecucion="$(jq -r "$JQ_EJECUCIONES | [.[] | select(.alcance == \"todo\" and .resultado != \"incompleta\")] | first | .id // empty" <<< "$INSTANTANEAS")"
-  [[ -n "$ejecucion" ]] || die "Todavía no hay ninguna copia completa con la que ensayar."
+  # Los documentos van con los datos del panel: también en la copia que se hace antes de actualizar.
+  if [[ -z "$proyecto$buzon" ]]; then alcances='["todo", "skyway"]'; fi
+  [[ -n "$ejecucion" ]] || ejecucion="$(jq -r --argjson a "$alcances" "$JQ_EJECUCIONES | [.[] | select((.alcance | IN(\$a[])) and .resultado != \"incompleta\")] | first | .id // empty" <<< "$INSTANTANEAS")"
+  [[ -n "$ejecucion" ]] || die "Todavía no hay ninguna copia con la que ensayar."
   cargar_manifiesto "$ejecucion"
   en_curso ensayo "Ensayo de restauración"
   ENSAYO_DIR="$(mktemp -d "$ESTADO_DIR/trabajo/ensayo.XXXXXX")"
   ENSAYO_DETALLE=()
+  SECONDS=0
   if [[ -n "$proyecto" ]]; then ensayar_proyecto "$proyecto" || resultado=fallida; fi
   if [[ -n "$buzon" ]]; then ensayar_buzon "$buzon" || resultado=fallida; fi
+  if [[ -n "$documento" ]]; then ensayar_documento "$documento" || resultado=fallida; fi
+  local detalle="Copia $ejecucion. ${ENSAYO_DETALLE[*]} Duración: $SECONDS s."
   limpiar_ensayo
-  local detalle="Copia $ejecucion. ${ENSAYO_DETALLE[*]}"
   estado_set '.ultimoEnsayo = {fecha: $f, ejecucion: $id, resultado: $r, detalle: $d}' \
     --arg f "$(ahora_iso)" --arg id "$ejecucion" --arg r "$resultado" --arg d "$detalle"
   fin_en_curso

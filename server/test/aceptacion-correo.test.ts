@@ -140,7 +140,7 @@ describe('correo de aceptación', () => {
       expect(m.attachments).toHaveLength(2);
       expect(m.attachments![1].filename).toMatch(/^factura-/);
       expect(m.details).toEqual(expect.arrayContaining([{ label: 'Factura nº', value: factura.number }]));
-      expect(m.details!.map((d) => d.label)).toEqual(expect.arrayContaining(['IBAN', 'Concepto de la transferencia']));
+      expect(m.details!.map((d) => d.label)).toEqual(expect.arrayContaining(['IBAN', 'Concepto']));
       expect(m.choices).toEqual([{ label: 'Acceder al Área de clientes', url: 'https://www.nubimio.test/clientes/entrar' }]);
       // Consta como enviada: la ficha no la da por pendiente.
       expect(factura.emailed_at).toBeTruthy();

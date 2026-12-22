@@ -566,7 +566,7 @@ export default function ServiceDrawer({
           <div className="tab-in mt-3.5 flex items-center gap-2.5 rounded-xl border border-err/35 bg-err/[.07] px-3 py-2 text-xs text-sub">
             <AlertTriangle size={13} className="shrink-0 text-err" aria-hidden />
             <span className="min-w-0 flex-1 leading-snug">
-              <span className="font-semibold text-err">Caído</span>
+              <span className="font-semibold text-err">Interrumpido</span>
               {status.detail ? `: ${status.detail}` : ''}. El error suele encontrarse al final del registro.
             </span>
             <button

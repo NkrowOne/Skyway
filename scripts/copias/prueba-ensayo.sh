@@ -27,17 +27,24 @@ restic_() {
   local destino=''
   if [[ "$1" == -v ]]; then destino="${2%%:*}"; shift 2; fi
   shift
+  [[ "${2:-}" != --json ]] || set -- "$1" "${@:3}"
   case "$1" in
     dump) cat "$TMP/$2";;
-    restore) cp -a "$TMP/${2%%:*}/." "$destino/";;
+    # Como restic: recupera lo de dentro, pero no el propietario de la carpeta.
+    restore) cp -a "$TMP/${2%%:*}/." "$destino/"; chown 0:0 "$destino"; chmod 755 "$destino";;
+    ls) jq -cn --arg p "$3" --argjson u "$(stat -c %u "$TMP/$2")" --argjson g "$(stat -c %g "$TMP/$2")" --argjson m "$((16#$(stat -c %f "$TMP/$2")))" \
+          '{type: "dir", path: $p, uid: $u, gid: $g, mode: $m}';;
   esac
 }
-# La espera de verdad, sacada de copias.sh.
-eval "$(sed -n '/^esperar_base() {/,/^}/p' "$DIR/copias.sh")"
+# Las de verdad, sacadas de copias.sh.
+eval "$(sed -n '/^esperar_base() {/,/^}/p; /^instantanea_de() {/,/^}/p' "$DIR/copias.sh")"
+export IMAGEN_AUX=alpine:3.22.2
+# shellcheck source=scripts/copias/restaurar-volumen.sh
+source "$DIR/restaurar-volumen.sh"
 # shellcheck source=scripts/copias/ensayo.sh
 source "$DIR/ensayo.sh"
 
-terminar() { docker rm -fv ensayo-origen >/dev/null 2>&1 || true; limpiar_ensayo; rm -rf "$TMP"; }
+terminar() { docker rm -fv ensayo-origen >/dev/null 2>&1 || true; docker rmi -f ensayo-skyway-falso >/dev/null 2>&1 || true; limpiar_ensayo; rm -rf "$TMP"; }
 trap terminar EXIT
 mkdir -p "$ESTADO_DIR/trabajo"
 empezar() { limpiar_ensayo; ENSAYO_DIR="$(mktemp -d "$ESTADO_DIR/trabajo/ensayo.XXXXXX")"; ENSAYO_DETALLE=(); }
@@ -56,6 +63,7 @@ docker rm -fv ensayo-origen >/dev/null
 
 mkdir -p "$TMP/etc" "$TMP/datos"
 chown 2000:2000 "$TMP/etc" "$TMP/datos"
+chmod 750 "$TMP/datos"
 docker run -d --name ensayo-origen --network none -e STALWART_RECOVERY_ADMIN=admin:clave-de-la-copia \
   -v "$TMP/etc:/etc/stalwart" -v "$TMP/datos:/var/lib/stalwart" "$IMG_CORREO" >/dev/null
 lista() { local i; for i in $(seq 1 60); do docker exec ensayo-origen curl -fsS -o /dev/null http://127.0.0.1:8080/healthz/ready 2>/dev/null && return 0; sleep 1; done; return 1; }
@@ -114,11 +122,35 @@ comprobar "El buzón se abre" ensayar_buzon soporte@prueba-copias.es
 echo "    $(ultimo)"
 comprobar "con sus carpetas y su mensaje" bash -c '[[ "$1" =~ ^Buzón\ soporte@prueba-copias.es\ abierto\ \(carpetas:\ [1-9][0-9]*\;\ mensajes:\ 1\) ]]' _ "$(ultimo)"
 comprobar "sin enseñar el contenido" bash -c '[[ "$1" != *ASUNTO* && "$1" != *persona@* ]]' _ "$(ultimo)"
+comprobar "La carpeta restaurada recupera su propietario y sus permisos" test "$(stat -c '%u:%g %a' "$ENSAYO_DIR/datos")" = '2000:2000 750'
 comprobar "El motor del ensayo no tiene red" test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' skyway-ensayo-correo)" = none
 empezar; comprobar "Un buzón vacío no vale como ensayo" falla_con "ningún mensaje" ensayar_buzon vacio@prueba-copias.es
 empezar; comprobar "Un buzón que no existe se dice" falla_con "no está en la copia" ensayar_buzon nadie@prueba-copias.es
 manifiesto "$(volcado base postgres)" 0.15; empezar
 comprobar "La serie 0.15 se rechaza" falla_con "0.16 o 1.x" ensayar_buzon soporte@prueba-copias.es
+
+echo "== Documentos =="
+# Hace de Skyway: comprueba con qué ficheros se le llama. Leer un documento de
+# verdad, con su clave y su huella, lo prueba server/test/copias-documento.test.ts.
+mkdir -p "$TMP/imagen" "$TMP/panel/documentos"
+cat > "$TMP/imagen/node" <<'EOF'
+#!/bin/sh
+[ "$1 $2" = "server/dist/tools/copias.js documento" ] && [ -z "$(ls /sys/class/net | grep -v lo)" ] || exit 1
+[ -s "$DATA_DIR/skyway.db" ] && [ -s "$DATA_DIR/documentos.key" ] && [ -s "$DATA_DIR/documentos/$3" ] || exit 1
+echo "{\"referencia\":\"$3\",\"ficheros\":[{\"clase\":\"original\",\"bytes\":7,\"sha256\":\"abc\"}]}"
+EOF
+chmod 755 "$TMP/imagen/node"
+printf 'FROM alpine:3.22.2\nCOPY node /usr/local/bin/node\n' > "$TMP/imagen/Dockerfile"
+docker build -q -t ensayo-skyway-falso "$TMP/imagen" >/dev/null
+for f in skyway.db documentos.key documentos/DOC20260004; do echo dato > "$TMP/panel/$f"; done
+IMAGEN_SKYWAY=ensayo-skyway-falso
+jq -n '{elementos: [{tipo: "volumen", nombre: "panel", snapshot: "panel", estado: "ok"}], skyway: {volumenes: {datos: "panel"}}}' > "$MANIFIESTO"
+empezar
+comprobar "El documento se lee desde la copia" ensayar_documento DOC20260004
+comprobar "con su tamaño y su huella" test "$(ultimo)" = "Documento DOC20260004 leído entero y con la huella correcta (original, 7 bytes, huella abc)."
+empezar; comprobar "Un documento que no está se dice" falla_con "no se puede leer desde la copia" ensayar_documento DOC20260099
+jq '.elementos = []' "$MANIFIESTO" > "$TMP/m" && mv "$TMP/m" "$MANIFIESTO"
+empezar; comprobar "Una copia sin los datos del panel se dice" falla_con "no tiene los datos del panel" ensayar_documento DOC20260004
 
 echo "== Limpieza =="
 empezar; : > "$ENSAYO_DIR/resto"

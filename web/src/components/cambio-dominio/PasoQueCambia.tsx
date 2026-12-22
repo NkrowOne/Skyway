@@ -202,7 +202,7 @@ export default function PasoQueCambia({
                       value={h.modo}
                       onChange={(e) => cambiarModo(i, e.target.value as ModoHost)}
                       disabled={calcular.isPending}
-                      aria-label={`Qué hacer con ${h.from}`}
+                      aria-label={`Acción para ${h.from}`}
                     >
                       {(['redirigir', 'servir', 'no_cambiar'] as ModoHost[]).map((modo) => (
                         <option key={modo} value={modo}>

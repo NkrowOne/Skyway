@@ -66,7 +66,14 @@ function propietario(user: UserRow | undefined): { user: UserRow; workspace: Wor
   return workspace ? { user, workspace } : null;
 }
 
-export function requestPortalAccess(emailRaw: string, keyId: string): AccessRequestResult {
+/**
+ * `next` es la sección de la web a la que se quería entrar («primeros-pasos»):
+ * viaja en el enlace para que sirva también al abrirlo en otro dispositivo. La
+ * web decide si la conoce; aquí solo se admite un nombre, nunca una dirección.
+ */
+export const PORTAL_NEXT = /^[a-z][a-z-]{0,39}$/;
+
+export function requestPortalAccess(emailRaw: string, keyId: string, next?: string): AccessRequestResult {
   if (!portalLoginAvailable()) {
     return { ok: false, status: 503, code: 'login_unavailable', error: 'El acceso por correo no está disponible en este momento.' };
   }
@@ -88,25 +95,24 @@ export function requestPortalAccess(emailRaw: string, keyId: string): AccessRequ
     key_id: keyId,
     expires_at: ahora + LOGIN_TOKEN_TTL_MS,
   });
-  const url = `${portalPublicUrl()}/clientes/acceso?t=${encodeURIComponent(token)}`;
+  const url = `${portalPublicUrl()}/clientes/acceso?t=${encodeURIComponent(token)}${next && PORTAL_NEXT.test(next) ? `&ir=${next}` : ''}`;
   const marca = brandName();
   // Sin esperar: sendBrandMail nunca lanza y su resultado no cambia la respuesta.
   void sendBrandMail({
     to: user.email,
-    subject: `Su enlace de acceso al Área de clientes de ${marca}`,
-    heading: 'Acceda al Área de clientes',
-    formal: true,
+    subject: `Tu enlace de acceso al Área de clientes de ${marca}`,
+    heading: 'Accede al Área de clientes',
     label: 'Acceso',
     preheader: 'Enlace de acceso de un solo uso, válido durante 15 minutos.',
     showUrl: true,
     paragraphs: [
       saludoCorreo(workspace.name),
-      'Hemos recibido una solicitud de acceso al Área de clientes con su cuenta. Pulse el botón para acceder.',
+      'Hemos recibido una solicitud de acceso al Área de clientes con tu cuenta. Pulsa el botón para acceder.',
       'El enlace es de un solo uso y **caduca en 15 minutos**.',
     ],
     details: [{ label: 'Cuenta', value: workspace.name }],
     action: { label: 'Acceder al Área de clientes', url },
-    footnote: 'Si no ha solicitado este acceso, ignore este correo: nadie podrá acceder sin el enlace.',
+    footnote: 'Si no has solicitado este acceso, ignora este correo: nadie podrá acceder sin el enlace.',
     kind: 'portal_access',
     workspaceId: workspace.id,
   }).catch(() => undefined);

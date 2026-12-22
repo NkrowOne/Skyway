@@ -13,7 +13,7 @@
  * el ciclo mensual no vuelve a cobrarla (`cuotaanual.ts`).
  */
 import { getBillingProfile } from './company';
-import { aniversario, mismoVencimiento, primeraRenovacion } from './cuotaanual';
+import { aniversario, mismaAnualidad, primeraRenovacion } from './cuotaanual';
 import { createInvoice, getPlan, getWorkspace, negocioAll } from './db';
 import { parseProvision } from './provision';
 import { LineDraft, applyAccountDiscount, computeTotals, legalMention } from './routes/billing';
@@ -144,7 +144,7 @@ export function esFacturaSoloDeDominio(inv: { lines: string }): boolean {
  * desharía.
  */
 function yaTuvoFactura(facturas: LineaConCuota[][], subId: string, dueAt: number): boolean {
-  return facturas.some((ls) => ls.some((l) => l.annualFee?.subscriptionId === subId && mismoVencimiento(l.annualFee.dueAt, dueAt)));
+  return facturas.some((ls) => ls.some((l) => l.annualFee?.subscriptionId === subId && mismaAnualidad(l.annualFee.dueAt, dueAt)));
 }
 
 /**

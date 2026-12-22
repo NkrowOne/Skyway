@@ -540,20 +540,19 @@ export async function sendInvoiceEmail(inv: InvoiceRow, opts: { manual?: boolean
       kind: 'invoice',
       workspaceId: inv.workspace_id,
       replyTo: profile.email || undefined,
-      formal: true,
       subject: `${rectificativa ? 'Factura rectificativa' : 'Factura'} ${numero} · ${brandName()}`,
       label: 'Factura',
       preheader: rectificativa ? `Factura rectificativa ${numero}.` : `Factura ${numero} por ${importe}.`,
       heading: `${rectificativa ? 'Factura rectificativa' : 'Factura'} ${numero}`,
       paragraphs: [
         saludoCorreo(ws?.contact_name || ws?.name),
-        'Le adjuntamos la factura en PDF.',
+        'Te adjuntamos la factura en PDF.',
         tarjeta && transferencia
-          ? 'Puede pagarla con tarjeta desde el enlace de pago o por transferencia bancaria con los datos del resumen.'
+          ? 'Puedes pagarla con tarjeta desde el enlace de pago o por transferencia bancaria con los datos del resumen.'
           : tarjeta
-            ? 'Puede pagarla con tarjeta desde el enlace de pago.'
+            ? 'Puedes pagarla con tarjeta desde el enlace de pago.'
             : transferencia
-              ? 'Puede pagarla por transferencia bancaria con los datos del resumen.'
+              ? 'Puedes pagarla por transferencia bancaria con los datos del resumen.'
               : '',
       ],
       details: [

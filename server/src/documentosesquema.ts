@@ -107,9 +107,44 @@ export function crearEsquemaDocumentos(db: Database.Database): void {
       caso TEXT NOT NULL,
       PRIMARY KEY (workspace_id, caso)
     );
+    -- La firma manuscrita del titular (una sola). La imagen va cifrada con los documentos.
+    CREATE TABLE IF NOT EXISTS firma_titular (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      sha256 TEXT NOT NULL,
+      -- De quién es: solo su sesión la pone en un documento.
+      user_id TEXT NOT NULL,
+      -- Donde se firma: «Madrid».
+      lugar TEXT NOT NULL,
+      creado_por TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    -- Registros que exige el RGPD (registrosproteccion.ts). No se borran.
+    CREATE TABLE IF NOT EXISTS registros_proteccion (
+      id TEXT PRIMARY KEY,
+      clase TEXT NOT NULL CHECK (clase IN ('brecha', 'derecho')),
+      fecha TEXT NOT NULL,
+      -- brecha: hechos. derecho: qué se pide.
+      hechos TEXT NOT NULL,
+      -- Solo en una brecha.
+      efectos TEXT NOT NULL DEFAULT '',
+      -- brecha: medidas. derecho: respuesta.
+      medidas TEXT NOT NULL DEFAULT '',
+      -- brecha: día del cierre. derecho: día de la respuesta.
+      cerrado TEXT,
+      creado_por TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_registros_proteccion ON registros_proteccion(clase, fecha);
     CREATE TRIGGER IF NOT EXISTS documento_firmas_fijas BEFORE UPDATE ON documento_firmas
       BEGIN SELECT RAISE(ABORT, 'Una firma no se modifica'); END;
     CREATE TRIGGER IF NOT EXISTS documento_eventos_fijos BEFORE UPDATE ON documento_eventos
       BEGIN SELECT RAISE(ABORT, 'Un hecho registrado no se modifica'); END;
   `);
+  // Documentación interna: con quién es el contrato, y su fecha y su vencimiento («2026-12-22»).
+  const columnas = new Set((db.pragma('table_info(documentos)') as { name: string }[]).map((c) => c.name));
+  if (!columnas.has('tercero')) db.exec("ALTER TABLE documentos ADD COLUMN tercero TEXT NOT NULL DEFAULT ''");
+  if (!columnas.has('fecha_documento')) db.exec('ALTER TABLE documentos ADD COLUMN fecha_documento TEXT');
+  if (!columnas.has('vence')) db.exec('ALTER TABLE documentos ADD COLUMN vence TEXT');
+  if (!columnas.has('vence_avisado')) db.exec('ALTER TABLE documentos ADD COLUMN vence_avisado TEXT');
 }

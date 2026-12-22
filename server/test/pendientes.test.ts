@@ -623,7 +623,7 @@ describe('elementos de la bandeja', () => {
     // Ni lo informativo ni lo que ya sale por sus datos se repite aquí.
     insertAlert({ severity: 'info', type: 'invoice_auto_issued', title: 'Factura emitida', message: 'FRA-1', workspace_id: ws.id });
     insertAlert({ severity: 'warning', type: 'ws_invoice_overdue', title: 'Factura vencida', message: 'FRA-2', workspace_id: ws.id });
-    insertAlert({ severity: 'critical', type: 'server_down', title: 'Servidor caído', message: 'Madrid 2' });
+    insertAlert({ severity: 'critical', type: 'server_down', title: 'Servidor sin respuesta', message: 'Madrid 2' });
     disco = { total: 1000, free: 110 };
 
     let b = await bandeja();

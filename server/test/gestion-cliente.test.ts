@@ -871,7 +871,11 @@ describe('correo de la cuenta en el panel', () => {
     ];
     const r = await call('GET', `/api/workspaces/${wsA.id}/mail/activity?limit=10`, adminS());
     expect(r.status, r.raw).toBe(200);
-    expect(r.json.entries).toEqual([{ id: '1', ts: 123, action: 'mailbox.created', actor: 'Ana', detail: 'ana@a.test' }]);
+    // Un Mailway anterior no envía el nombre de la acción.
+    expect(r.json.entries).toEqual([{ id: '1', ts: 123, action: 'mailbox.created', label: null, actor: 'Ana', detail: 'ana@a.test' }]);
+    Object.assign(extra.auditoria[0], { label: 'Buzón creado' });
+    const conNombre = await call('GET', `/api/workspaces/${wsA.id}/mail/activity?limit=10`, adminS());
+    expect(conNombre.json.entries[0].label).toBe('Buzón creado');
     mw.down = true;
     const caido = await call('GET', `/api/workspaces/${wsA.id}/mail/activity`, adminS());
     expect([caido.status, caido.json.code]).toEqual([502, 'mail_unavailable']);

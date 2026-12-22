@@ -988,7 +988,7 @@ function AceptarModal({ open, quote, onClose, onDone }: { open: boolean; quote: 
           Para cuando el cliente acepta por otra vía (correo, teléfono, firma en papel). El efecto es el mismo que al aceptar desde su enlace: cuenta, factura y
           cuotas. Después el presupuesto ya no se puede modificar.
         </p>
-        <Field label="Quién acepta" hint="Opcional. Por ejemplo, la persona que confirmó la aceptación.">
+        <Field label="Persona que acepta" hint="Opcional. Por ejemplo, la persona que confirmó la aceptación.">
           <input className="input" value={nombre} onChange={(e) => setNombre(e.target.value)} placeholder={quote.contactName || quote.customerName} />
         </Field>
         <Field label="Nota" hint="Opcional. Cómo y cuándo se aceptó.">

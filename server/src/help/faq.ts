@@ -227,7 +227,7 @@ export const FAQ: FaqEntry[] = [
       'En la cabecera del servicio dispones de **Detener**, **Iniciar** y **Reiniciar**. Detener conserva la imagen, las variables y los volúmenes: al iniciar, el servicio vuelve exactamente al estado anterior, sin compilación. Reiniciar sigue la estrategia del servicio: con **Sin corte** y varias réplicas, las reinicia una a una (siempre queda una en servicio); con **Una sola copia**, las detiene todas y después las vuelve a iniciar.\n\n' +
       'Un servicio detenido manualmente aparece en gris y no genera alertas de caída. Si necesitas que deje de consumir cuota, es suficiente con detenerlo; para liberarla por completo, elimínalo desde Ajustes.\n\n' +
       'Si Reiniciar tarda la gracia de parada completa (30 s por defecto) y avisa de que el servicio se detuvo con SIGKILL, la copia se creó sin init: **vuelve a desplegar el servicio una vez** y el reinicio será inmediato.\n\n' +
-      'Si el servicio está caído sin que nadie lo haya detenido, consulta primero **Logs**: casi siempre hay una excepción justo antes del cierre.',
+      'Si el servicio está interrumpido sin que nadie lo haya detenido, consulta primero **Logs**: casi siempre hay una excepción justo antes del cierre.',
     keywords: ['parar', 'detener', 'stop', 'iniciar', 'start', 'reiniciar', 'restart', 'apagar', 'encender', 'detenido', 'gris', 'no reinicia', 'tarda en reiniciar'],
   },
   {
@@ -471,7 +471,7 @@ export const FAQ: FaqEntry[] = [
   {
     id: 'alertas',
     category: 'logs-y-errores',
-    question: '¿Cómo recibo aviso de que un servicio se ha caído?',
+    question: '¿Cómo recibo aviso de que un servicio ha dejado de funcionar?',
     answer:
       'Skyway supervisa todos los servicios y crea una **alerta** cuando uno deja de funcionar, entra en bucle de reinicios, mantiene CPU o RAM al límite, supera su cuota de disco o falla un despliegue o una copia de seguridad. Las alertas se muestran en el **panel de notificaciones** y en la página **Alertas**, con una explicación de la causa probable.\n\n' +
       'El administrador puede conectar canales externos (Discord, Telegram o un webhook) desde Ajustes → Alertas y notificaciones. Si un servicio genera alertas de forma esperada, puedes silenciarlas en Ajustes del servicio.\n\n' +
@@ -673,7 +673,7 @@ export const FAQ: FaqEntry[] = [
     category: 'primeros-pasos',
     question: '¿Qué es la red de servidores?',
     answer:
-      'En **Red de servidores** (`/network`) registras los servidores de Skyway y de Mailway que forman parte de tu plataforma. Actualmente todo se aloja en este servidor; al añadir otros, aquí ves su estado (correcto, caído o sin comprobar), la última comprobación, la versión y cuántas cuentas aloja cada uno.\n\n' +
+      'En **Red de servidores** (`/network`) registras los servidores de Skyway y de Mailway que forman parte de tu plataforma. Actualmente todo se aloja en este servidor; al añadir otros, aquí ves su estado (correcto, sin respuesta o sin comprobar), la última comprobación, la versión y cuántas cuentas aloja cada uno.\n\n' +
       'Cada cuenta indica en qué servidor se aloja. Mover una cuenta de un servidor a otro sigue siendo un trabajo manual. El token de un servidor se guarda cifrado y no se vuelve a mostrar, y no se puede eliminar un servidor que aloja cuentas.',
     keywords: ['red', 'servidores', 'nodos', 'multiservidor', 'varios servidores', 'estado del servidor', 'caido', 'region', 'mover cuenta'],
     links: [{ label: 'Red de servidores', to: '/network' }],

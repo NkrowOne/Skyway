@@ -91,7 +91,7 @@ export function ActivacionPresupuesto({ quote }: { quote: QuoteAdmin }) {
     <section className="card">
       <div className="border-b border-line px-4 py-3">
         <h2 className="flex items-center gap-2 text-base font-semibold">
-          <Zap size={15} className="text-acc-soft" aria-hidden /> Qué se activará
+          <Zap size={15} className="text-acc-soft" aria-hidden /> Servicios por activar
         </h2>
         <p className="mt-0.5 text-xs text-subtle">{intro}</p>
       </div>

@@ -417,7 +417,7 @@ describe('verificación del número', () => {
     const r = await call('POST', '/api/whatsapp/bot/verificar', bot(), { ...mensaje('34600112233', { texto: String(wsA.client_code!.toLowerCase()) }), codigoCliente: wsA.client_code!.toLowerCase() });
     expect(r.json).toEqual({ resultado: 'vinculado' });
     const aviso = correo.enviados.find((c) => c.to === 'maria@ruiz.test');
-    expect(aviso?.paragraphs[1]).toContain('Se ha vinculado el número +34 ··· ·· 22 33 a su cuenta de Nubimio');
+    expect(aviso?.paragraphs[1]).toContain('Se ha vinculado el número +34 ··· ·· 22 33 a tu cuenta de Nubimio');
     const e = await call('POST', '/api/whatsapp/bot/entrada', bot(), { ...mensaje('34600112233', { texto: 'Hola' }, 'wamid.1'), tipo: 'texto', texto: 'Hola' });
     expect(e.json.identidad).toEqual({ estado: 'verificado', esAdmin: false, cuenta: { codigo: wsA.client_code, nombre: 'Panadería Ruiz', contacto: 'María' } });
     expect(e.json.primeraVez).toBe(true);
@@ -435,7 +435,7 @@ describe('verificación del número', () => {
     expect(r.json).toEqual({ resultado: 'pendiente' });
     expect(correo.enviados[0].to).toBe('pepe@gomez.test');
     const seis = codigoDelCorreo()!;
-    expect(correo.enviados[0].paragraphs[1]).toBe(`Su código de verificación de WhatsApp es ${seis}. Caduca en 10 minutos y solo puede usarse una vez.`);
+    expect(correo.enviados[0].paragraphs[1]).toBe(`Tu código de verificación de WhatsApp es ${seis}. Caduca en 10 minutos y solo puede usarse una vez.`);
     // Solo el hash en la base.
     expect(JSON.stringify(negocioAll('SELECT * FROM whatsapp_verifications'))).not.toContain(seis);
     const mal = seis === '000000' ? '111111' : '000000';

@@ -278,7 +278,7 @@ function Lanzador({ opciones, currencyPerfil, iva, workspaceParam }: { opciones:
           {cuenta && (
             <section className="card">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
-                <h2 className="text-base font-semibold">Qué tiene</h2>
+                <h2 className="text-base font-semibold">Servicios contratados</h2>
                 <Link to={`/workspaces/${cuenta.id}`} className="text-xs font-medium text-acc-soft hover:underline">
                   Abrir la ficha
                 </Link>
