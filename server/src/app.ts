@@ -9,6 +9,7 @@ import { ZodError } from 'zod';
 import { COOKIE_NAME } from './auth';
 import { claveGestionDe, resolverGestion, responderRechazoGestion } from './gestionauth';
 import { claveCaptacionDe, resolverCaptacion, responderRechazoCaptacion } from './captacionauth';
+import { claveEncargos } from './encargoswebauth';
 import { claveWhatsappDe, resolverWhatsapp, responderRechazoWhatsapp } from './whatsappauth';
 import { config } from './config';
 import { authRoutes } from './routes/auth';
@@ -78,6 +79,7 @@ import { pendientesRoutes } from './routes/pendientes';
 // Panel de Nubimio: claves de gestión (skg_) y las rutas propias de ese panel.
 import { gestionRoutes } from './routes/gestion';
 import { captacionRoutes } from './routes/captacion';
+import { encargosWebRoutes } from './routes/encargosweb';
 import { whatsappRoutes } from './routes/whatsapp';
 import { documentosRoutes } from './routes/documentos';
 import { registrosProteccionRoutes } from './routes/registrosproteccion';
@@ -264,6 +266,15 @@ export function buildApp(): FastifyInstance {
     return reply;
   });
 
+  // Clave de encargos (`ske_`, ver `encargoswebauth.ts`): la de los agentes que
+  // construyen webs a medida, con su lista cerrada aplicada aquí.
+  app.addHook('onRequest', async (req, reply) => {
+    if (claveEncargos.de(req) === null) return;
+    const key = claveEncargos.admitir(req, reply);
+    if (!key) return reply;
+    req.encargos = key;
+  });
+
   // Clave del WhatsApp (`skw_`, ver `whatsappauth.ts`): la del bot, con su
   // lista cerrada aplicada aquí, antes que cualquier ruta.
   app.addHook('onRequest', async (req, reply) => {
@@ -421,6 +432,7 @@ export function buildApp(): FastifyInstance {
   app.register(gestionRoutes);
   // Captación: oportunidades y bajas de la herramienta de prospección (claves skc_).
   app.register(captacionRoutes);
+  app.register(encargosWebRoutes);
   // WhatsApp de Nubimio: API del bot (claves skw_), bandeja y ajustes.
   app.register(whatsappRoutes);
   app.register(legalRoutes);

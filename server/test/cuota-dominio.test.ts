@@ -18,6 +18,7 @@ vi.mock('../src/registrador', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/registrador')>()),
   desactivarRenovacionAutomatica: async () => 'desactivada',
   asegurarNameservers: async () => ({ estado: 'correctos' }),
+  vigenciaEnRegistrador: async () => ({ expiraMs: null, renovable: true }),
   renovarEnRegistrador: async (dominio: string) => {
     registrador.renovados.push(dominio);
     return { expiraMs: null };
@@ -106,7 +107,11 @@ describe('factura de la renovación del dominio', () => {
 
     const d = new Date(c.vence);
     const inicio = new Date(d.getFullYear(), d.getMonth(), 1).getTime();
-    expect(generateCycleDraft(getWorkspace(c.ws.id)!, { start: inicio, end: cutoffAfter(inicio, 1) })).toBeNull();
+    const ciclo = { start: inicio, end: cutoffAfter(inicio, 1) };
+    expect(generateCycleDraft(getWorkspace(c.ws.id)!, ciclo)).toBeNull();
+    // El alta de verdad guarda su hora, no la medianoche del aniversario.
+    negocioRun('UPDATE workspace_subscriptions SET started_at = ? WHERE id = ?', c.vence + 10 * 3600_000, c.subId);
+    expect(generateCycleDraft(getWorkspace(c.ws.id)!, ciclo)).toBeNull();
   });
 
   it('una cuota que empieza a media mañana tampoco se cobra dos veces', () => {

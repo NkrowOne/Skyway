@@ -59,10 +59,14 @@ describe('tabla de plazos', () => {
       actividad: 12,
       correo_enviado: 12,
       captacion: 12,
+      encargos: 12,
+      minutos: 24,
       respuestas: 12,
       aceptaciones: 60,
+      declaraciones: 60,
       documentos: 60,
       facturas: 72,
+      justificantes: 72,
       gastos: 72,
       asistente: 73,
     });
@@ -141,6 +145,51 @@ describe('purga', () => {
 
     expect(idsDe('SELECT id FROM aceptaciones_legales')).toEqual(['ac_fin_reciente', 'ac_huerfana_otra', 'ac_viva']);
     expect(negocioGet("SELECT 1 AS n FROM contratos_fin WHERE workspace_id = 'ws_fin_viejo'")).toBeUndefined();
+  });
+
+  it('documentos: el contrato, 5 años desde el fin; un justificante de pago, 6 desde que se guardó; con reclamación abierta, ninguno', () => {
+    const doc = (id: string, tipo: string, creado: number, conservar = 0) =>
+      negocioRun(
+        `INSERT INTO documentos (id, referencia, workspace_id, tipo, titulo, origen, estado, conservar, created_at, updated_at) VALUES (?, ?, 'ws_docs', ?, 'x', 'subido', 'archivado', ?, ?, ?)`,
+        id,
+        id,
+        tipo,
+        conservar,
+        creado,
+        creado,
+      );
+    const T = Date.UTC(2020, 5, 1);
+    registrarFinContrato('ws_docs', T);
+    doc('doc_contrato', 'encargo', T);
+    doc('doc_pago', 'pago', T);
+    doc('doc_reclamado', 'pago', T, 1);
+    const quedan = () => idsDe("SELECT id FROM documentos WHERE workspace_id = 'ws_docs'");
+    purgarPlazos(Date.UTC(2025, 4, 31));
+    expect(quedan()).toEqual(['doc_contrato', 'doc_pago', 'doc_reclamado']);
+    purgarPlazos(Date.UTC(2025, 5, 2));
+    expect(quedan()).toEqual(['doc_pago', 'doc_reclamado']);
+    purgarPlazos(Date.UTC(2026, 5, 2));
+    expect(quedan()).toEqual(['doc_reclamado']);
+  });
+
+  it('la autorización para mostrar la web, 5 años desde que se retira o deja de usarse, no desde el fin del contrato', () => {
+    const T = Date.UTC(2020, 5, 1);
+    const ws = createWorkspaceRow('Con autorización');
+    const permiso = (id: string, workspaceId: string, finUso: number | null) =>
+      negocioRun(
+        `INSERT INTO documentos (id, referencia, workspace_id, tipo, titulo, origen, estado, created_at, updated_at, firmado_at, fin_uso_at) VALUES (?, ?, ?, 'permiso_web', 'x', 'plantilla', 'firmado', ?, ?, ?, ?)`,
+        id, id, workspaceId, T, T, T, finUso,
+      );
+    registrarFinContrato(ws.id, T);
+    registrarFinContrato('ws_sin_cuenta', T);
+    permiso('per_en_uso', ws.id, null);
+    permiso('per_retirado', ws.id, Date.UTC(2023, 0, 1));
+    permiso('per_sin_cuenta', 'ws_sin_cuenta', null);
+    const quedan = () => idsDe("SELECT id FROM documentos WHERE tipo = 'permiso_web'");
+    purgarPlazos(Date.UTC(2027, 11, 31));
+    expect(quedan()).toEqual(['per_en_uso', 'per_retirado']);
+    purgarPlazos(Date.UTC(2028, 0, 2));
+    expect(quedan()).toEqual(['per_en_uso']);
   });
 
   it('un cliente que se va y vuelve: a los 5 años de la primera baja no se borra nada', () => {

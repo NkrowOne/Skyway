@@ -21,25 +21,37 @@ export interface TipoDocumento {
   seFirma: boolean;
   /** Legal aconseja certificado electrónico (nunca es obligatorio). */
   aconsejaCertificado?: boolean;
+  /**
+   * Qué prueba si se archiva sin firmar, y por eso se conserva al suprimir los
+   * datos del cliente: el contrato (5 años) o un pago (6 años). Sin valor, se
+   * borra (Legal, 22-12-2026). Lo firmado se conserva siempre.
+   */
+  prueba?: 'contrato' | 'pago';
+  /** Sus 5 años cuentan desde que se retira o deja de usarse, no desde el fin del contrato (Legal, 22-12-2026). */
+  plazoDesdeUso?: boolean;
   /** Documentación interna: es de Nubimio y no de un cliente. Nunca sale en un Área de clientes. */
   interno?: boolean;
 }
 
 export const TIPOS_DOCUMENTO: readonly TipoDocumento[] = [
-  { id: 'encargo', titulo: 'Contrato de protección de datos', ayuda: 'Todos los clientes con web o correo alojados.', seFirma: true },
-  { id: 'medida', titulo: 'Condiciones del servicio a medida', ayuda: 'Webs y aplicaciones a medida.', seFirma: true },
-  { id: 'anexo_medida', titulo: 'Anexo de servicios a medida', ayuda: 'Datos de salud o asistente con IA.', seFirma: true, aconsejaCertificado: true },
-  { id: 'anexo_asistente', titulo: 'Anexo del asistente con inteligencia artificial', ayuda: 'Webs con un asistente que usa la cuenta de Google de Nubimio y guarda las conversaciones más de 30 días. En los demás casos, el anexo de servicios a medida.', seFirma: true },
-  { id: 'permiso_web', titulo: 'Autorización para mostrar su web', ayuda: 'El cliente permite que nubimio.com enseñe su web como ejemplo. Es voluntaria.', seFirma: true },
+  { id: 'encargo', titulo: 'Contrato de protección de datos', ayuda: 'Todos los clientes con web o correo alojados.', seFirma: true, prueba: 'contrato' },
+  { id: 'medida', titulo: 'Condiciones del servicio a medida', ayuda: 'Webs y aplicaciones a medida.', seFirma: true, prueba: 'contrato' },
+  { id: 'anexo_medida', titulo: 'Anexo de servicios a medida', ayuda: 'Datos de salud o asistente con IA.', seFirma: true, aconsejaCertificado: true, prueba: 'contrato' },
+  { id: 'anexo_asistente', titulo: 'Anexo del asistente con inteligencia artificial', ayuda: 'Webs con un asistente que usa la cuenta de Google de Nubimio y guarda las conversaciones más de 30 días. En los demás casos, el anexo de servicios a medida.', seFirma: true, prueba: 'contrato' },
+  { id: 'permiso_web', titulo: 'Autorización para mostrar su web', ayuda: 'El cliente permite que nubimio.com enseñe su web como ejemplo. Es voluntaria.', seFirma: true, prueba: 'contrato', plazoDesdeUso: true },
   { id: 'evaluacion', titulo: 'Evaluación de impacto', ayuda: 'La hace el cliente con nuestra ayuda. No se firma: se archiva.', seFirma: false },
-  { id: 'renuncia_copia', titulo: 'Renuncia a la copia de los datos', ayuda: 'El cliente se va y no quiere la copia de sus datos.', seFirma: true },
+  { id: 'renuncia_copia', titulo: 'Renuncia a la copia de los datos', ayuda: 'El cliente se va y no quiere la copia de sus datos.', seFirma: true, prueba: 'contrato' },
   { id: 'supresion', titulo: 'Certificado de supresión', ayuda: 'Se entrega al borrar los datos de un cliente.', seFirma: false },
+  { id: 'pago', titulo: 'Factura o justificante de pago', ayuda: 'Facturas y justificantes que no están en Facturación. Se conservan 6 años.', seFirma: false, prueba: 'pago' },
   { id: 'proveedor', titulo: 'Contrato con un proveedor', ayuda: 'Contratos de Nubimio con quien nos presta un servicio.', seFirma: false, interno: true },
   { id: 'proveedor_datos', titulo: 'Acuerdo de protección de datos con un proveedor', ayuda: 'El que exige el artículo 28 del RGPD a quien trata datos por encargo de Nubimio.', seFirma: false, interno: true },
   { id: 'tramite', titulo: 'Trámite con un organismo', ayuda: 'Altas, comunicaciones y sus justificantes de registro.', seFirma: false, interno: true },
   { id: 'empresa', titulo: 'Documento de la empresa', ayuda: 'Seguros, contrato de la oficina, análisis y otros documentos propios.', seFirma: false, interno: true },
   { id: 'otro', titulo: 'Otro documento', ayuda: 'Cualquier otro documento de la relación.', seFirma: true },
 ];
+
+/** Los tipos que, archivados, prueban un contrato o un pago. */
+export const tiposDePrueba = (prueba: NonNullable<TipoDocumento['prueba']>): string[] => TIPOS_DOCUMENTO.filter((t) => t.prueba === prueba).map((t) => t.id);
 
 export const tipoDocumento = (id: string): TipoDocumento | undefined => TIPOS_DOCUMENTO.find((t) => t.id === id);
 

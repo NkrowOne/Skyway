@@ -32,10 +32,10 @@ Corregir un documento es anularlo y crear otro. Uno firmado no se anula: se firm
 
 **Firma manuscrita del titular.** `POST /api/documentos/firma-titular` guarda su imagen (PNG transparente), cifrada
 como los contratos y a nombre de la cuenta que la sube. Ninguna ruta la devuelve. Se añade al PDF, sin
-lugar ni fecha, en un solo caso: cuando esa misma persona firma por Nubimio con su sesión (`firmapdf.ts`). Un borrador nunca la
+lugar, en un solo caso: cuando esa misma persona firma por Nubimio con su sesión (`firmapdf.ts`). Un borrador nunca la
 lleva, y si envía otra persona administradora, tampoco. El cliente firma la huella del PDF ya completo; la del borrador
 queda en el historial (`firma_estampada`). La imagen no aporta validez: la dan los hechos del justificante.
-La fecha de la firma de Nubimio es la de la cabecera del documento, así que un borrador solo se firma el día en que
+La fecha de la firma de Nubimio es la del documento: sale en la cabecera y bajo su firma al generarlo. Por eso un borrador solo se firma el día en que
 se crea: al día siguiente responde `409 date_outdated` y hay que crear otro. La hora exacta está en el justificante.
 
 La administración nunca firma por el cliente. Puede archivar un papel que él firmó, y así consta.
@@ -101,8 +101,17 @@ correo que estuviera esperando. La web y el dominio piden además las condicione
 ## Conservación
 
 Cinco años desde el fin del contrato (`contratos_fin`, [FUNCIONALIDAD.md](FUNCIONALIDAD.md) §3.1); después se
-borran la ficha, las firmas y los PDF. «Reclamación abierta» (`conservar`) lo impide. Los documentos propios de
+borran la ficha, las firmas y los PDF. Las facturas y justificantes archivados (tipo `pago`), seis años desde
+que se guardaron. «Reclamación abierta» (`conservar`) lo impide, también en un borrador. Los documentos propios de
 Nubimio no se borran solos.
+
+La autorización para mostrar la web (`plazoDesdeUso`), cinco años desde que el cliente la retira o deja de
+usarse, no desde el fin del contrato (Legal, 22-12-2026). Se anota con `PATCH /api/documentos/:id`
+`{ finUso: true }`, y la supresión lo anota sin intervención manual. Sin firmar no se conserva.
+
+Al suprimir los datos de un cliente se queda lo firmado, lo que tiene una reclamación abierta y, de los
+archivados, solo los tipos con `prueba` (`contrato` o `pago`) en `TIPOS_DOCUMENTO`. Un tipo nuevo que pruebe algo
+tiene que llevarla; sin ella, el documento archivado se borra (Legal, 22-12-2026).
 
 ## Cambiar un texto o añadir un tipo
 

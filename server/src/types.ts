@@ -694,6 +694,10 @@ export interface WorkspaceRow {
   client_code?: string | null;
   /** Etiquetas del operador para clasificar la cuenta (lista JSON; internas). */
   tags?: string;
+  /** Desde cuándo pide el cliente no recibir ofertas (`ofertas.ts`); null = no lo ha pedido. */
+  offers_rejected_at?: number | null;
+  /** Cuándo leyó la nota sobre recomendaciones al aceptar un presupuesto; null = no consta. */
+  offers_informed_at?: number | null;
   /** Servidor que aloja la cuenta (`servers.ts`); null = este servidor. La columna se añade con `ensureColumn`. */
   server_id?: string | null;
 }

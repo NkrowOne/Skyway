@@ -33,11 +33,13 @@ import { getBillingProfile } from './company';
 import { getFallbackSmtp, getMailTransport, mailReady, smtpConfigured } from './correo';
 import { getSetting, negocioAll, negocioGet, setSetting } from './db';
 import { hostDisk } from './disk';
+import { encargosPorAprobar } from './encargosweb';
 import { mailwayConfigured } from './mailway';
 import { channelsConfigured } from './notify';
 import { parseProvision, provisioningLines } from './provision';
 import { computeQuoteTotals, getQuoteSettings, QuoteLine } from './quotes';
 import { skywayPublicUrl } from './sso';
+import { certificadosEnEspera, envioCertificados } from './supresion';
 import { tlsBlocked } from './tls';
 import { MILLARES_SIEMPRE, safeParse } from './util';
 import { plazosFiscalesPendientes } from './plazosfiscales';
@@ -493,6 +495,27 @@ function recogerVentas(ahora: number): { items: Borrador[]; lleno: boolean } {
   return { items, lleno };
 }
 
+/** Webs a medida con la conformidad del cliente, a la espera de que la administración apruebe publicarlas. */
+function recogerEncargos(): { items: Borrador[]; lleno: boolean } {
+  const filas = encargosPorAprobar(LIMITE + 1);
+  return {
+    items: filas.slice(0, LIMITE).map((e) => ({
+      // Con la versión: una nueva es otro asunto.
+      id: `encargo:${e.id}:${e.commit}`,
+      tipo: 'encargo_por_aprobar',
+      grupo: 'ventas',
+      gravedad: 'atencion',
+      titulo: `Web a medida pendiente de aprobación: ${recorta(e.titulo, 80)}`,
+      detalle: 'El cliente ha dado su conformidad con la web de prueba. La publicación espera la aprobación de Nubimio.',
+      cuenta: e.cuenta,
+      enlace: `/custom-webs?id=${e.id}`,
+      accion: 'Revisar y aprobar',
+      desde: e.desde,
+    })),
+    lleno: filas.length > LIMITE,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Facturación
 // ---------------------------------------------------------------------------
@@ -759,6 +782,27 @@ function recogerCorreo(ahora: number): Borrador[] {
       accion: 'Ver los envíos',
       desde: resumen.ultimo,
       omitible: true,
+    },
+  ];
+}
+
+/** Con el envío sin activar, los certificados de supresión esperan a que se revisen. */
+function recogerCertificados(): Borrador[] {
+  if (envioCertificados() !== null) return [];
+  const enEspera = certificadosEnEspera();
+  if (enEspera.length === 0) return [];
+  return [
+    {
+      id: 'supresion:certificados',
+      tipo: 'certificado_supresion',
+      grupo: 'correo',
+      gravedad: 'atencion',
+      titulo: plural(enEspera.length, 'certificado de supresión en espera', 'certificados de supresión en espera'),
+      detalle: 'El envío está desactivado. El correo del cliente se conserva hasta enviar su certificado.',
+      cuenta: null,
+      enlace: '/client-area#certificados',
+      accion: 'Revisar',
+      desde: enEspera[0].hechaEn,
     },
   ];
 }
@@ -1305,8 +1349,10 @@ export async function listarPendientes(opts: { incluirOmitidos?: boolean; ahora?
   const aceptados = seguro('presupuestos aceptados', { ...vacio, facturasYaVistas: new Set<string>() }, () => recogerAceptados(ahora));
   const activaciones = seguro('activaciones', vacio, () => recogerActivaciones(ahora));
   const ventas = seguro('ventas', vacio, () => recogerVentas(ahora));
+  const encargos = seguro('webs a medida', vacio, () => recogerEncargos());
   const facturacion = seguro('facturación', vacio, () => recogerFacturacion(ahora, aceptados.facturasYaVistas));
   const correo = seguro('correo', [] as Borrador[], () => recogerCorreo(ahora));
+  const certificados = seguro('certificados de supresión', [] as Borrador[], () => recogerCertificados());
   const ia = seguro('IA', vacio, () => recogerIa());
   const plataforma = await recogerPlataforma(ahora).catch((err: unknown) => {
     fallo('plataforma', err);
@@ -1319,7 +1365,7 @@ export async function listarPendientes(opts: { incluirOmitidos?: boolean; ahora?
   // La puesta en marcha conserva su orden (lo imprescindible primero); lo demás,
   // por gravedad, por área y por antigüedad.
   const ordenPuesta = new Map(puesta.map((p, i) => [p.id, i]));
-  const todos = [...aceptados.items, ...activaciones.items, ...ventas.items, ...facturacion.items, ...correo, ...ia.items, ...plataforma.items, ...dominios.items, ...puesta]
+  const todos = [...aceptados.items, ...activaciones.items, ...ventas.items, ...encargos.items, ...facturacion.items, ...correo, ...certificados, ...ia.items, ...plataforma.items, ...dominios.items, ...puesta]
     .map((b): Pendiente => {
       const omitible = b.omitible === true;
       return { ...b, omitible, omitido: omitible && omitidos.has(b.id) };
@@ -1340,7 +1386,7 @@ export async function listarPendientes(opts: { incluirOmitidos?: boolean; ahora?
     // en el contador del menú ni en el resumen diario.
     totales: totalesDe(vivos),
     omitidos: todos.length - vivos.length,
-    hayMas: aceptados.lleno || activaciones.lleno || ventas.lleno || facturacion.lleno || ia.lleno || plataforma.lleno || dominios.lleno || todos.length > LIMITE_TOTAL,
+    hayMas: aceptados.lleno || activaciones.lleno || ventas.lleno || encargos.lleno || facturacion.lleno || ia.lleno || plataforma.lleno || dominios.lleno || todos.length > LIMITE_TOTAL,
     incompleta,
     generadoEn: ahora,
   };

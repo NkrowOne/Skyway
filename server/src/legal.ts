@@ -32,6 +32,9 @@ export const DOCUMENTOS_LEGALES: readonly { id: DocumentoLegalId; titulo: string
   { id: 'dominios', titulo: 'Condiciones de dominios' },
 ];
 
+/** La conformidad del cliente con su web a medida (`conformidadweb.ts`): no es de la contratación, y comparte tabla y plazo. */
+export const DOCUMENTO_CONFORMIDAD = 'conformidad_web';
+
 export const ID_DOCUMENTOS = DOCUMENTOS_LEGALES.map((d) => d.id) as [DocumentoLegalId, ...DocumentoLegalId[]];
 
 export type ViaAceptacion = 'client_link' | 'client_portal';
@@ -51,7 +54,8 @@ export interface DocumentoLegal {
 export interface AceptacionLegalRow {
   id: string;
   workspace_id: string;
-  documento: DocumentoLegalId;
+  /** Un documento de la contratación o la conformidad con una web a medida. */
+  documento: DocumentoLegalId | typeof DOCUMENTO_CONFORMIDAD;
   version: string;
   url: string;
   at: number;
@@ -63,6 +67,8 @@ export interface AceptacionLegalRow {
   quote_id: string | null;
   /** SHA-256 del texto aceptado (`textos_legales`). Vacía en las anteriores a guardarlo. */
   huella: string;
+  /** JSON del presupuesto aceptado, solo en la conformidad con una web (`conformidadweb.ts`). */
+  presupuesto: string | null;
 }
 
 export class LegalError extends Error {
@@ -257,6 +263,18 @@ export function versionesAceptadas(
  */
 export function cuentaConContrato(workspaceId: string, documentos: readonly DocumentoLegalId[] = ID_DOCUMENTOS): boolean {
   return documentos.every((d) => !!negocioGet(`SELECT 1 FROM ${ACEPTADO} WHERE workspace_id = ? AND documento = ? LIMIT 1`, workspaceId, d));
+}
+
+/** La cuenta ha aceptado o firmado el contrato de encargo en esa versión o en una posterior («1.2» < «1.10»). */
+export function contratoDesde(workspaceId: string, minima: string): boolean {
+  const partes = (v: string): number[] | null => (/^\d+(\.\d+)*$/.test(v) ? v.split('.').map(Number) : null);
+  const min = partes(minima)!;
+  return negocioAll<{ version: string }>(`SELECT version FROM ${ACEPTADO} WHERE workspace_id = ? AND documento = 'encargo'`, workspaceId).some(({ version }) => {
+    const v = partes(version);
+    if (!v) return false;
+    const i = Array.from({ length: Math.max(v.length, min.length) }, (_, n) => (v[n] ?? 0) - (min[n] ?? 0)).find((d) => d !== 0);
+    return (i ?? 0) >= 0;
+  });
 }
 
 /** La cuenta tiene un servicio en marcha: una suscripción sin cancelar o un proyecto alojado. */

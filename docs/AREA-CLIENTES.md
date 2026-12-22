@@ -102,7 +102,7 @@ mensaje>` en `400 validation`). Importes en céntimos; fechas en milisegundos.
 | `POST /api/portal/access/verify` | `{ token }` → `{ user: { id, email, role }, workspace: { id, name } }` o `401 invalid_token` |
 | `GET /api/portal/quotes/by-token/:token` | `{ quote }` (marca «visto») |
 | `GET /api/portal/quotes/by-token/:token/pdf` | PDF |
-| `POST /api/portal/quotes/by-token/:token/accept` | `QuoteAcceptInput` (con `acceptLegal: true` y `legalVersions: { encargo, dominios }`, las versiones de `quote.legalDocuments` que ha visto el cliente, y `legalHashes: { encargo: { texto, partes }, dominios }`, obligatorio si la web publica sus huellas) → `{ quote, account: { created, accessEmailSent } }`; `409 legal_not_configured` sin versiones en el panel, `409 legal_changed` si se publicó otra (ver «Contrato de encargo») |
+| `POST /api/portal/quotes/by-token/:token/accept` | `QuoteAcceptInput` (con `acceptLegal: true` y `legalVersions: { encargo, dominios }`, las versiones de `quote.legalDocuments` que ha visto el cliente, y `legalHashes: { encargo: { texto, partes }, dominios }`, obligatorio si la web publica sus huellas; opcional, `offersNotice`, la versión de la nota sobre recomendaciones que se ha mostrado, ver [PRESUPUESTOS.md](PRESUPUESTOS.md)) → `{ quote, account: { created, accessEmailSent } }`; `409 legal_not_configured` sin versiones en el panel, `409 legal_changed` si se publicó otra (ver «Contrato de encargo») |
 | `POST /api/portal/quotes/by-token/:token/reject` | `{ reason? }` → `{ quote }` |
 | `POST /api/portal/quotes/by-token/:token/comment` | `{ message }` (10-2000) → `{ quote }` |
 | `POST /api/portal/quotes/by-token/:token/transfer-notice` | `{ ok: true, transferNotifiedAt }` |
@@ -132,8 +132,11 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 | `POST /api/portal/accounts/:ws/documentos/:doc/firmado` | `{ nombre, nif, calidad, acepto: true, pdf }` (base64, 10 MB) → queda `por_revisar` |
 | `POST /api/portal/accounts/:ws/sso` | `{ target: 'skyway' \| 'mailway' }` → `{ url, expiresAt }` |
 | `GET /api/portal/accounts/:ws/activity?limit=&before=` | Actividad de la cuenta → `{ items, nextBefore }` (ver «Actividad») |
+| `GET /api/portal/accounts/:ws/encargos` | Webs a medida de la cuenta → `{ encargos: [{ id, titulo, tipo, estado, urlPrueba, version, texto, conformidad, entregado }] }`. `estado`: `preparacion`, `construccion`, `revision`, `para_ti` (espera su conformidad), `publicacion` o `entregado`. `urlPrueba`, `version` y `texto` (`{ contenido, nota, huella }`: la casilla y la nota de debajo, un párrafo por línea, que se enseñan tal cual. La nota cambia si queda un segundo pago), solo en `para_ti` |
+| `POST /api/portal/accounts/:ws/encargos/:id/conformidad` | `{ commit, texto, nombre }`: la `version` que ha visto, la huella del texto leído y el nombre de quien la da → `{ ok, fecha }`. Queda como prueba 5 años desde el fin del contrato. `409 otro_texto` si el texto ha cambiado. `409 otra_version` si ya hay otra; `409 paso_no_valido` si todavía no puede darla. No publica la web: falta la aprobación de Nubimio |
 | `GET /api/portal/accounts/:ws/exportaciones` | Exportaciones de los datos de la cuenta (RGPD 1) → `{ exportaciones: [{ id, estado, motivo, bytes, sha256, pedidaEn, listaEn, caduca, descargadaEn }] }`. `estado`: `preparando`, `lista`, `error` o `caducada` |
 | `POST /api/portal/accounts/:ws/exportaciones` | Pide una → `202 { exportacion }` (se prepara en segundo plano). Una cada 24 h (`429 export_too_soon`); una a la vez (`409 export_in_progress`); `413 export_too_large`, `507 export_no_space` |
+| `GET /api/portal/accounts/:ws/contenidos` · `DELETE …/contenidos/:id` | Los archivos que ha subido para su web, y eliminar uno: el enlace del alta caduca antes que ellos. `404 contenido_no_existe` |
 | `GET /api/portal/accounts/:ws/exportaciones/:exp/descarga` | El ZIP en flujo (`application/zip`, `no-store`, hasta 2 GB); `410 export_gone` si caducó. La web lo pasa en flujo, nunca entero en memoria. Anota la entrega (`descargadaEn`) |
 | `GET /api/portal/accounts/:ws/catalog` | Servicios que se pueden pedir → `{ currency, autoQuote, items }` |
 | `POST /api/portal/accounts/:ws/upgrades` | `{ externalId, items: [{ productId, qty }], message? }` → `{ requestId, created, quote }` |
@@ -553,6 +556,15 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
     web ya está publicada. La vista lleva `aviso` (datos, `maquetaUrl` para
     revisar la web antes, `confirmado` y el
     texto por `secciones`), o `null` si no se puede confirmar.
+  - `POST …/contenidos` (6/min, 30 MB): fotografías y textos para su web.
+    `{ fotos: [{ nombre, datos }], texto?, declaracion }`, con `datos` en base64
+    (JPEG, PNG o WebP, 10 MB cada una, 10 por envío) y `declaracion`, la versión
+    del texto de la casilla que ha marcado. Se guarda todo el envío o nada.
+    `DELETE …/contenidos/:id` elimina uno. La vista lleva `contenidos`
+    (`puedeSubir`, `declaracion` y `archivos`, sin huella ni dirección), o `null`
+    si la cuenta no ha aceptado el contrato de encargo 1.2 o posterior.
+    `400 contenidos_vacio`, `foto_grande` o `foto_invalida`; `409
+    contenidos_cerrado`, `declaracion_cambiada` o `contenidos_tope`.
   - Códigos: `not_found`, `alta_cerrada`, `dominio_invalido`, `dominio_ocupado`,
     `ya_elegido`, `buzones_invalidos`, `demasiados_buzones`,
     `buzones_cerrados`, `registrador_no_configurado` y `demasiadas_peticiones`.
@@ -621,7 +633,7 @@ desde su última aceptación.
 | `PUT /api/legal/web` | `{ activo }`: leer la versión de la web o ponerla a mano (exige sesión de navegador) |
 | `GET /api/legal/textos/:huella` | El texto aceptado, como `text/plain` |
 | `POST /api/legal/documentos/:id/avisar` | `{ cambios, desde: 'AAAA-MM-DD' }` (30 días o más) → `{ enviados, fallidos }`; una vez por versión (`409 already_notified`; exige sesión de navegador) |
-| `GET /api/workspaces/:id/legal` | `{ documentos, aceptaciones: [{ documento, version, url, huella, at, ip, ua, via, nombre, quoteId }] }` |
+| `GET /api/workspaces/:id/legal` | `{ documentos, aceptaciones: [{ documento, version, url, huella, at, ip, ua, via, nombre, quoteId, presupuesto }] }`. De una cuenta suprimida, solo con la sesión del navegador (`404` con `skg_` o `sky_`) |
 | `POST /api/portal-admin/test-email` | `{ to? }` → correo de prueba con la plantilla de marca |
 
 `skywayUrl` es la URL pública del panel para los saltos. Si el servidor tiene

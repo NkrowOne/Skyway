@@ -31,7 +31,7 @@ import { savePortalSettings } from '../src/brandmail';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
 import { config } from '../src/config';
 import { closeDb, createUser, createWorkspaceRow, initDb, insertApiToken, insertPortalKey, listAudit, listWorkspaceUsers, negocioAll, negocioGet, negocioRun, updateWorkspace } from '../src/db';
-import { CODIGO_INTENTOS, CODIGO_TTL_MS, MAX_PDF_BYTES, documentosTick, errorPdf, firmasDe, getDocumento, leerFichero, registroIntegro } from '../src/documentos';
+import { CODIGO_INTENTOS, CODIGO_TTL_MS, MAX_PDF_BYTES, documentosTick, errorPdf, firmasDe, getDocumento, leerFichero, registroIntegro, suprimirDocumentos } from '../src/documentos';
 import { cuentaConContrato, estadoLegalDe, registrarFinContrato } from '../src/legal';
 import { activarLegalWeb, sincronizarLegalWeb } from '../src/legalweb';
 import { plantillaDe, rellenar, mismosSubencargados } from '../src/plantillasdocumentos';
@@ -744,6 +744,31 @@ describe('plazo de conservación', () => {
     expect(fs.existsSync(path.join(config.dataDir, 'documentos', `${a}-original.enc`))).toBe(false);
     expect(negocioAll('SELECT id FROM documento_eventos WHERE documento_id = ?', a)).toHaveLength(0);
     expect(getDocumento(b).conservar).toBe(1);
+  });
+
+  it('una autorización se retira una vez, solo si está firmada; suprimir los datos la retira', async () => {
+    const con = createWorkspaceRow('Con autorización');
+    updateWorkspace(con.id, { billing_tax_id: 'B12345674', billing_address: 'Calle Mayor, 4' });
+    const retirar = (id: string) => call('PATCH', `/api/documentos/${id}`, conSesion(), { finUso: true });
+    const contrato = (await generar({ workspaceId: con.id })).json.documento.id;
+    expect((await retirar(contrato)).status).toBe(409);
+    const permiso = (id: string, estado: string) =>
+      negocioRun(
+        `INSERT INTO documentos (id, referencia, workspace_id, tipo, titulo, origen, estado, created_at, updated_at, firmado_at) VALUES (?, ?, ?, 'permiso_web', 'x', 'plantilla', ?, 1, 1, ?)`,
+        id, id, con.id, estado, estado === 'firmado' ? 1 : null,
+      );
+    permiso('doc_permiso_a', 'firmado');
+    permiso('doc_permiso_b', 'firmado');
+    permiso('doc_permiso_c', 'borrador');
+    expect((await retirar('doc_permiso_c')).status).toBe(409);
+    const r = await retirar('doc_permiso_a');
+    expect(r.json.documento.finUso).toBeGreaterThan(1);
+    expect(r.json.documento.eventos.at(-1).tipo).toBe('fin_uso');
+    expect((await retirar('doc_permiso_a')).json.documento.finUso).toBe(r.json.documento.finUso);
+    suprimirDocumentos(con.id);
+    expect(getDocumento('doc_permiso_a').fin_uso_at).toBe(r.json.documento.finUso);
+    expect(getDocumento('doc_permiso_b').fin_uso_at).toBeGreaterThan(1);
+    expect(negocioAll("SELECT id FROM documentos WHERE id = 'doc_permiso_c'")).toEqual([]);
   });
 
   it('un contrato nuevo de quien se fue y ha vuelto no se borra por el fin antiguo', async () => {
