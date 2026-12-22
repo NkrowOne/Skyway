@@ -537,27 +537,29 @@ export async function iniciarAltaDesdePresupuesto(quoteId: string, workspaceId: 
     const token = randomBytes(32).toString('base64url');
     const ahora = Date.now();
     const id = newId('alw');
-    negocioRun(
-      `INSERT OR IGNORE INTO altas_web (id, workspace_id, quote_id, propuesta_slug, negocio, modo, estado, token_hash, token_enc, created_at, updated_at, siguiente_at, tipo, buzones_max, extension)
-       VALUES (?, ?, ?, ?, ?, ?, 'esperando_dominio', ?, ?, ?, ?, ?, ?, ?, ?)`,
-      id,
-      workspaceId,
-      quoteId,
-      q.propuesta_slug ?? null,
-      recortarTexto((q.customer_name || ws.name).trim(), 160),
-      conDominio ? 'nuevo' : 'pendiente',
-      hashToken(token),
-      cifrarSecreto(token),
-      ahora,
-      ahora,
-      ahora,
-      tipo,
-      buzonesDe(q, tipo),
-      lineaDominio?.extension ?? null,
-    );
+    transaction(() => {
+      const creada = negocioRun(
+        `INSERT OR IGNORE INTO altas_web (id, workspace_id, quote_id, propuesta_slug, negocio, modo, estado, token_hash, token_enc, created_at, updated_at, siguiente_at, tipo, buzones_max, extension)
+         VALUES (?, ?, ?, ?, ?, ?, 'esperando_dominio', ?, ?, ?, ?, ?, ?, ?, ?)`,
+        id,
+        workspaceId,
+        quoteId,
+        q.propuesta_slug ?? null,
+        recortarTexto((q.customer_name || ws.name).trim(), 160),
+        conDominio ? 'nuevo' : 'pendiente',
+        hashToken(token),
+        cifrarSecreto(token),
+        ahora,
+        ahora,
+        ahora,
+        tipo,
+        buzonesDe(q, tipo),
+        lineaDominio?.extension ?? null,
+      );
+      if (creada === 1) evento(id, 'creada', conDominio ? 'Alta creada tras el cobro: Nubimio compra el dominio.' : 'Alta creada tras el cobro: falta saber si el cliente tiene dominio.');
+    });
     alta = negocioGet<AltaRow>('SELECT * FROM altas_web WHERE quote_id = ?', quoteId) ?? null;
     if (!alta) throw new Error('No se ha podido crear el alta.');
-    if (alta.id === id) evento(alta.id, 'creada', conDominio ? 'Alta creada tras el cobro: Nubimio compra el dominio.' : 'Alta creada tras el cobro: falta saber si el cliente tiene dominio.');
   }
   await avanzarAlta(alta.id);
   return { result: { altaId: alta.id }, summary: tipo === 'correo' ? 'alta del correo en marcha' : 'alta de la web en marcha' };

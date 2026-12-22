@@ -22,7 +22,7 @@
 import { fireAlert, fireWorkspaceAlert } from './alerts';
 import { auditSystem } from './audit';
 import { getBillingProfile } from './company';
-import { getInvoice, getSetting, listRectificationsOf, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, setSetting } from './db';
+import { getInvoice, getSetting, listRectificationsOf, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, setSetting, transaction } from './db';
 import { QontoError, QontoMovimiento, credencialesQonto, leerIngresos } from './qonto';
 import { getQuote, markQuotePaid, paymentInstructions, QuoteRow } from './quotes';
 import { markIssuedInvoicePaid } from './routes/billing';
@@ -208,9 +208,14 @@ function guardar(m: QontoMovimiento, resultado: ResultadoIngreso, detalle: strin
 /**
  * Concilia un ingreso. Idempotente: un movimiento ya procesado se devuelve tal
  * cual. Solo cuentan los ingresos completados; uno pendiente se procesará
- * cuando Qonto lo dé por completado.
+ * cuando Qonto lo dé por completado. El cobro y su ingreso se guardan de una vez:
+ * si el ingreso faltara, al releerlo parecería un cobro registrado a mano.
  */
 export function conciliarIngreso(m: QontoMovimiento): IngresoRow | null {
+  return transaction(() => conciliar(m));
+}
+
+function conciliar(m: QontoMovimiento): IngresoRow | null {
   if (m.lado !== 'credit' || m.estado !== 'completed' || m.importeCents <= 0) return null;
   const previo = negocioGet<IngresoRow>('SELECT * FROM qonto_ingresos WHERE qonto_id = ?', m.id);
   if (previo) return previo;

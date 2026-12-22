@@ -1,5 +1,5 @@
 import { auditSystem } from './audit';
-import { getProject, getService, insertAlert, resolveAllOpenServiceAlerts, resolveOpenServiceAlerts } from './db';
+import { getProject, getService, insertAlert, resolveAllOpenServiceAlerts, resolveOpenServiceAlerts, trasGuardar } from './db';
 import { OutgoingAlert, dispatchToChannelsDetailed } from './notify';
 import { AlertSeverity } from './types';
 
@@ -25,11 +25,14 @@ function registrarFalloEnvio(canal: string, contexto: string, motivo: string): v
  */
 function enviarACanales(alerta: OutgoingAlert): void {
   const contexto = `«${alerta.title}»${alerta.project ? ` · ${alerta.project}` : ''}`;
-  dispatchToChannelsDetailed(alerta)
-    .then((fallos) => {
-      for (const f of fallos) registrarFalloEnvio(f.channel, contexto, f.error);
-    })
-    .catch((err: unknown) => registrarFalloEnvio('canales', contexto, err instanceof Error ? err.message : String(err)));
+  // Fuera de la transacción de quien avisa: si se deshace, no ha pasado nada que contar.
+  trasGuardar(() => {
+    dispatchToChannelsDetailed(alerta)
+      .then((fallos) => {
+        for (const f of fallos) registrarFalloEnvio(f.channel, contexto, f.error);
+      })
+      .catch((err: unknown) => registrarFalloEnvio('canales', contexto, err instanceof Error ? err.message : String(err)));
+  });
 }
 
 /**
