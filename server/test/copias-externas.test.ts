@@ -1148,6 +1148,30 @@ describe('avisos de copias atrasadas o fallidas', () => {
     expect(abiertas(ALERTA_COPIAS_ATRASADAS)).toEqual([]);
   });
 
+  it('avisa una vez si la copia de cada hora deja de ejecutarse, y no si está desactivada', () => {
+    const detenidas = () => abiertas(ALERTA_COPIAS_ATRASADAS).filter((a) => a.title === 'Copia de Skyway de cada hora detenida');
+    const con = (horas: number, horaria: boolean) =>
+      conUltimaCorrecta('20261013-033000', 6, {
+        programacion: { activa: true, horaria },
+        ultimaHoraria: { id: '20261013-082000', fin: iso(t0 - horas * H), resultado: 'correcta', detalle: null },
+      });
+    escribir('estado.json', con(2, true));
+    comprobarCopiasExternas(new Date(t0));
+    expect(detenidas()).toEqual([]);
+    escribir('estado.json', con(3.5, false));
+    comprobarCopiasExternas(new Date(t0));
+    expect(detenidas()).toEqual([]);
+    escribir('estado.json', con(3.5, true));
+    comprobarCopiasExternas(new Date(t0));
+    comprobarCopiasExternas(new Date(t0));
+    expect(detenidas()).toHaveLength(1);
+    // Sin tocar el aviso de la diaria, que está al día.
+    expect(abiertas(ALERTA_COPIAS_ATRASADAS)).toHaveLength(1);
+    escribir('estado.json', con(0.5, true));
+    comprobarCopiasExternas(new Date(t0));
+    expect(detenidas()).toEqual([]);
+  });
+
   it('avisa una vez por cada copia fallida y se resuelve con una correcta', () => {
     const fallida = (id: string) =>
       estadoEjemplo(
