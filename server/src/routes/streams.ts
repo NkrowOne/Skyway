@@ -157,7 +157,7 @@ export async function streamRoutes(app: FastifyInstance): Promise<void> {
                   notice(index, 'El contenedor se ha reemplazado. Reconectando…');
                   later(() => void attach(index, null), 1500);
                 } else {
-                  notice(index, 'El contenedor está detenido: esto es lo último que escribió. Se reanudará al iniciarse.');
+                  notice(index, 'El contenedor está detenido: estas son sus últimas líneas de registro. Se reanudará al iniciarse.');
                   later(() => void waitUntilRunning(index), 4000);
                 }
               });

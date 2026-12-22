@@ -100,7 +100,7 @@ export function ActividadTab({ workspaceId, isAdmin, onOpenTab }: { workspaceId:
             compact
             icon={ICONO[filtro as CategoriaActividad]}
             title={`Sin actividad de «${CATEGORIA_LABEL[filtro as CategoriaActividad]}»`}
-            description={q.hasNextPage ? 'No hay elementos de esta categoría en lo cargado. Carga más para buscar en fechas anteriores.' : 'No hay elementos de esta categoría en la cuenta.'}
+            description={q.hasNextPage ? 'No hay elementos de esta categoría en los resultados cargados. Carga más para buscar en fechas anteriores.' : 'No hay elementos de esta categoría en la cuenta.'}
           />
         </div>
       ) : (

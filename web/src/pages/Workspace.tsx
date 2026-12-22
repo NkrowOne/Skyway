@@ -112,7 +112,7 @@ type ModoSel = 'heredar' | ConsumptionMode;
 const MODO_TXT: Record<ConsumptionMode, string> = { cerrado: 'Cerrado', ampliable: 'Ampliable', sin_tope: 'Sin tope' };
 const MODO_AYUDA: Record<ConsumptionMode, string> = {
   cerrado: 'La cuenta no consume más de su cuota: la suma de los límites de sus servicios no la supera. No se factura uso.',
-  ampliable: 'Los servicios pueden pasar de la cuota hasta el techo. Lo consumido por encima de la cuota se factura.',
+  ampliable: 'Los servicios pueden pasar de la cuota hasta el techo. El consumo por encima de la cuota se factura.',
   sin_tope: 'La cuota no limita el consumo: un servicio sin límite puede usar todos los recursos del servidor.',
 };
 /** Qué mide «núcleo·h», allí donde aparece. */
@@ -243,7 +243,7 @@ function ResumenTab({ detail, isAdmin, plans, onSaved }: { detail: Detail; isAdm
         </div>
         <p className="mb-4 text-xs text-subtle">
           {isAdmin ? 'Suma de todos los proyectos de la cuenta; los servicios en ejecución aplican el cambio al volver a desplegar.' : 'Suma de todos los proyectos de la cuenta; la define tu proveedor.'}{' '}
-          En CPU y memoria, «reservado» es la suma de los límites de los servicios; «uso ahora» es lo que consumen en este momento.
+          En CPU y memoria, «reservado» es la suma de los límites de los servicios; «uso ahora» es su consumo en este momento.
         </p>
 
         <div className="grid gap-x-8 gap-y-5 sm:grid-cols-2">
@@ -894,7 +894,7 @@ function UsoTab({ detail }: { detail: Detail }) {
         </div>
       ) : (
         <>
-          <p className="text-xs text-subtle">{AYUDA_NUCLEO_H} GB·h es lo mismo para la memoria: 1 GB ocupado durante 1 hora.</p>
+          <p className="text-xs text-subtle">{AYUDA_NUCLEO_H} GB·h es la medida equivalente para la memoria: 1 GB ocupado durante 1 hora.</p>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Insight label="CPU acumulada" value={String(round1(cpuTotal))} unit="núcleo·h" trend={cpuTrend} />
             <Insight label="Memoria acumulada" value={String(round1(ramTotal))} unit="GB·h" trend={ramTrend} />

@@ -826,7 +826,7 @@ describe('despliegues posteriores', () => {
     log.length = 0;
     expect(reconcileOnDeploy(getService(svc.id)!, cfg, (l) => log.push(l))).toBe(false);
     expect(getEnv(svc.id).CACHE_URL).toBeUndefined();
-    expect(log.join('\n')).toMatch(/solicita cambios que requieren aprobación \(Redis: CACHE_URL\)\. El despliegue continúa con lo ya aprobado/);
+    expect(log.join('\n')).toMatch(/solicita cambios que requieren aprobación \(Redis: CACHE_URL\)\. El despliegue continúa con los elementos ya aprobados/);
     expect((getService(svc.id)!.config as GitConfig).integrationsPending).toEqual(['CACHE_URL']);
 
     // Cualquiera con acceso al proyecto lo aprueba desde el panel (es una base).

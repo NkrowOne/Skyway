@@ -268,7 +268,7 @@ function Detalle({ id, fila, onVolver, mostrarVolver }: { id: string; fila: Requ
           </Link>
         ) : (
           <Button onClick={() => crearPresupuesto.mutate()} loading={crearPresupuesto.isPending}>
-            <FilePlus2 size={14} /> {pedidos.length > 0 ? 'Crear presupuesto con lo solicitado' : 'Crear presupuesto'}
+            <FilePlus2 size={14} /> {pedidos.length > 0 ? 'Crear presupuesto con la solicitud' : 'Crear presupuesto'}
           </Button>
         )}
       </div>
@@ -345,7 +345,7 @@ function Detalle({ id, fila, onVolver, mostrarVolver }: { id: string; fila: Requ
                   .
                 </>
               ) : (
-                '«Crear presupuesto con lo solicitado» lo prepara con estas líneas, al precio del catálogo.'
+                '«Crear presupuesto con la solicitud» incluye estas líneas, al precio del catálogo.'
               )}
             </p>
           </div>

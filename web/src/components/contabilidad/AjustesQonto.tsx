@@ -114,7 +114,7 @@ export function AjustesQonto() {
     <Seccion
       id="qonto"
       titulo="Transferencias con Qonto"
-      descripcion="Opcional. Con Qonto conectado, Skyway lee los ingresos de la cuenta y marca como cobrada la factura cuyo número aparece en el concepto, si el importe coincide. Lo que no cuadra queda en Avisos."
+      descripcion="Opcional. Con Qonto conectado, Skyway lee los ingresos de la cuenta y marca como cobrada la factura cuyo número aparece en el concepto, si el importe coincide. Los ingresos sin factura coincidente quedan en Avisos."
       estado={estado}
     >
       <Carga listo={!!d && !!s} consulta={q} alto="h-48">

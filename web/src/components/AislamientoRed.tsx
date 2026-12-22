@@ -157,7 +157,7 @@ export default function AislamientoRed() {
             title: 'Desactivar el aislamiento de red',
             message:
               'Los próximos despliegues publicarán los servicios en la red compartida, donde los contenedores de un proyecto alcanzan ' +
-              'los puertos de los contenedores de otros proyectos y el panel sin pasar por Traefik. Lo que ya está desplegado no cambia ' +
+              'los puertos de los contenedores de otros proyectos y el panel sin pasar por Traefik. Los servicios ya desplegados no cambian ' +
               'hasta que se vuelva a desplegar.',
             label: 'Desactivar',
             variant: 'danger',
