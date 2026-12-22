@@ -163,6 +163,13 @@ Notas del resumen (`overview`):
   Stripe configurado): el enlace se pide
   entonces con `…/invoices/:id/stripe-link`.
 - `balance.dueCents`: emitidas sin cobrar; `overdueCents`: las vencidas.
+- `altas`: la puesta en marcha de la web o del correo tras el pago
+  (`altaportal.ts`, máx. 10, sin las canceladas): `{ id, negocio, tipo, estado,
+  modo, fase, dominio, pendiente, url, createdAt, hechaAt }`. `pendiente` es lo
+  que se espera del cliente, por orden, de una lista cerrada: `titular`,
+  `elegir_dominio`, `indicar_dominio`, `pagar_dominio`, `indicar_buzones`,
+  `registros` y `aviso`. `url` es su página `/dominio/<token>`, o null si el
+  enlace ha caducado.
 - `services`: estado guardado, sin consultar Docker (`stopped` si se detuvo a
   propósito; si no, el del último despliegue; `unknown` si no lo hay).
   `kind` es `database` para bases de datos, `web` para webs estáticas o
