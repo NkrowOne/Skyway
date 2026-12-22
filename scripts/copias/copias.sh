@@ -2900,7 +2900,8 @@ comprobar_repositorio() {
 
 # Restauración de prueba de la última copia completa: la base del panel se
 # restaura en una carpeta temporal y se abre (comprobación de integridad de
-# SQLite con la propia imagen de Skyway). Una copia que nunca se ha probado a
+# SQLite con la propia imagen de Skyway), y los volcados de las bases de los
+# proyectos se leen enteros (prueba-volcados.sh). Una copia que nunca se ha probado a
 # restaurar no da ninguna garantía: la copia programada lo hace una vez al mes.
 prueba_restauracion() {
   [[ -n "$INSTANTANEAS" ]] || leer_instantaneas
@@ -2945,9 +2946,15 @@ prueba_restauracion() {
         snap_mw="$(instantanea_de ".tipo == \"volumen\" and .nombre == \"$vol_mw\"")"
         if [[ -n "$snap_mw" ]]; then comprobar_claves_copia "$vol_mw" "$snap_mw" '.secret' "Mailway" "$inicio" || claves_ok=0; fi
       fi
-      if [[ "$claves_ok" == 1 ]]; then
+      local volcados volcados_ok=1
+      # shellcheck source=scripts/copias/prueba-volcados.sh
+      source "$DIR_COPIAS/prueba-volcados.sh"
+      volcados="$(comprobar_volcados_copia "$MANIFIESTO")" || volcados_ok=0
+      if [[ "$claves_ok" == 1 && "$volcados_ok" == 1 ]]; then
         resultado=correcta
-        detalle="La base del panel de la copia $id se restaura y se abre bien (integridad: $integridad).$CLAVES_DETALLE"
+        detalle="La base del panel de la copia $id se restaura y se abre bien (integridad: $integridad).$CLAVES_DETALLE$volcados"
+      elif [[ "$claves_ok" == 1 ]]; then
+        detalle="La base del panel de la copia $id se abre, pero hay bases de proyectos con el volcado dañado.$volcados"
       else
         detalle="La base del panel de la copia $id se abre, pero faltan claves de cifrado:$CLAVES_DETALLE"
       fi
