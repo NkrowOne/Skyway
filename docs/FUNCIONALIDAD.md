@@ -3631,8 +3631,8 @@ panel de Nubimio.
 
 | Ruta | Qué hace |
 |---|---|
-| `GET /api/captacion-admin/embudo` | `{ embudo: { pasos, estados, bajas }, oportunidades }`. Los pasos cuentan cuántas llegaron a cada uno, aunque después se cerraran. Sin la ficha completa. |
-| `POST /api/captacion-admin/oportunidades/:slug/presupuesto` | `{ oferta: 'pack' \| 'correo', dominioNuevo?, buzones? }`: borrador con los datos del negocio. No envía nada. Repetirlo devuelve el que ya tiene (`creado: false`). `409 catalogo_incompleto` si falta un producto o su primera cuota no es la que toca; `409 baja`. |
+| `GET /api/captacion-admin/embudo` | `{ embudo: { pasos, estados, bajas }, oportunidades, preciosDominio }`. Los pasos cuentan cuántas llegaron a cada uno, aunque después se cerraran. Sin la ficha completa. |
+| `POST /api/captacion-admin/oportunidades/:slug/presupuesto` | `{ oferta: 'pack' \| 'correo', dominioNuevo?, extension?, buzones? }`: borrador con los datos del negocio. No envía nada. Repetirlo devuelve el que ya tiene (`creado: false`). `409 catalogo_incompleto` si falta un producto o su primera cuota no es la que toca; `409 baja`. |
 
 - El presupuesto de una oportunidad es el que lleva su `slug` en
   `quotes.propuesta_slug`: un solo dato, sin copia.

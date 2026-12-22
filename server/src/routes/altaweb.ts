@@ -11,6 +11,7 @@
  */
 import { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
+import { EXTENSIONES_DOMINIO } from '../provision';
 import {
   AltaError,
   AltaRow,
@@ -141,8 +142,10 @@ export async function altaPortalRoutes(app: FastifyInstance): Promise<void> {
   app.post(`${base}/nuevo`, { preHandler: limiteAcciones() }, async (req, reply) => {
     const a = cargar((req.params as { token: string }).token, reply);
     if (!a) return reply;
+    const body = z.object({ extension: z.enum(EXTENSIONES_DOMINIO).optional() }).safeParse(req.body ?? {});
+    if (!body.success) return portalError(reply, 400, 'falta_extension', 'Elija si el dominio termina en .es o en .com.');
     try {
-      const r = await pedirDominioNuevo(a);
+      const r = await pedirDominioNuevo(a, body.data.extension ?? null);
       return { alta: vistaPortal(r.alta), presupuestoUrl: r.presupuestoUrl };
     } catch (err) {
       return enviarError(reply, err);

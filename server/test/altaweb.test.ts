@@ -122,6 +122,7 @@ import {
   negocioAll,
   negocioRun,
   setSetting,
+  updateProduct,
 } from '../src/db';
 import { crearSesionGestion, generateGestionKey, hashGestion } from '../src/gestionauth';
 import { MAILWAY_SETTING, resetMailwayCaches } from '../src/mailway';
@@ -319,7 +320,8 @@ describe('página del dominio (portal)', () => {
     r = await call('POST', `/api/portal/altas/${token}/comprobar`, portal, { nombre: 'www.Horno Sevilla Ñ.ES' });
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     expect(r.json).toMatchObject({ libre: true, precioCents: 900, sobrecosteCents: 0 });
-    expect((await call('POST', `/api/portal/altas/${token}/comprobar`, portal, { nombre: 'sin-extension' })).json.code).toBe('dominio_invalido');
+    expect((await call('POST', `/api/portal/altas/${token}/comprobar`, portal, { nombre: 'Horno Nuevo' })).json.dominio).toBe('hornonuevo.es');
+    expect((await call('POST', `/api/portal/altas/${token}/comprobar`, portal, { nombre: 'horno.cat' })).json.code).toBe('dominio_invalido');
 
     dns.ok.add('hornosevilla.es');
     const compras = reg.compras.length;
@@ -469,6 +471,40 @@ describe('página del dominio (portal)', () => {
     expect(a.estado).toBe('esperando_dominio');
     expect(JSON.parse(a.opciones).length).toBeGreaterThan(0);
     expect(correosA(email).some((c) => c.subject.includes('Elija el nombre de su web'))).toBe(true);
+  });
+});
+
+describe('terminación del dominio pagada', () => {
+  it('con un precio por terminación se elige antes de pagar y después solo valen nombres con ella', async () => {
+    const crea = async (extension: 'es' | 'com', priceCents: number) =>
+      (await call('POST', '/api/products', admin, { name: `Dominio nuevo .${extension}`, priceCents, provision: { kind: 'domain', extension } })).json.product.id as string;
+    const ids = [await crea('es', 1200), await crea('com', 2000)];
+    try {
+      const { quoteId, email } = await contratarYCobrar({ conDominio: false, negocio: 'Zapatería Lola' });
+      const url = `/api/portal/altas/${tokenDe(email)}`;
+      expect((await call('GET', url, portal)).json.alta).toMatchObject({
+        extension: null,
+        preciosDominio: [
+          { extension: 'es', priceCents: 1200 },
+          { extension: 'com', priceCents: 2000 },
+        ],
+      });
+      const r = await call('POST', `${url}/nuevo`, portal, { extension: 'es' });
+      expect(r.json.alta).toMatchObject({ extension: 'es', estado: 'esperando_pago_extra' });
+      const extra = getQuote(altaDe(quoteId).extra_quote_id!)!;
+      expect(JSON.parse(extra.lines)[0]).toMatchObject({ label: 'Dominio nuevo .es', unitCents: 1200, provision: { kind: 'domain', extension: 'es' } });
+      await pagar(extra.id);
+      const opciones = JSON.parse(altaDe(quoteId).opciones) as Json[];
+      expect(opciones.length).toBeGreaterThan(0);
+      expect(opciones.every((o) => o.dominio.endsWith('.es'))).toBe(true);
+      for (const [accion, campo] of [['comprobar', 'nombre'], ['elegir', 'dominio']]) {
+        const mal = await call('POST', `${url}/${accion}`, portal, { [campo]: 'zapaterialola.com' });
+        expect([mal.status, mal.json.code], JSON.stringify(mal.json)).toEqual([400, 'otra_extension']);
+      }
+      expect((await call('POST', `${url}/comprobar`, portal, { nombre: 'zapaterialola' })).json.dominio).toBe('zapaterialola.es');
+    } finally {
+      for (const id of ids) updateProduct(id, { active: 0 });
+    }
   });
 });
 

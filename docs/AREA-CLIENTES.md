@@ -504,7 +504,9 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
     el presupuesto pendiente. Nunca ids internos.
   - `POST …/comprobar` (`{ nombre }`, 20/min): si está libre, precio y sobrecoste.
   - `POST …/elegir` (`{ dominio }`), `POST …/propio` (`{ dominio }`) y
-    `POST …/nuevo` (pide «Dominio nuevo»), 10/min.
+    `POST …/nuevo` (`{ extension? }`; pide «Dominio nuevo»), 10/min. Si cada
+    terminación tiene su precio, la vista trae `preciosDominio` y hay que elegirla
+    (`400 falta_extension`); después solo valen nombres con ella (`otra_extension`).
   - `POST …/buzones` (`{ buzones: ['info', 'ana@sunegocio.es'], faltan? }`,
     10/min, desde la 0.50): las direcciones que utiliza en su dominio, hasta
     `buzonesMax`. `faltan: true` si utiliza más de las contratadas: el alta se

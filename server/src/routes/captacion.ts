@@ -58,11 +58,13 @@ import {
   listCaptacionOportunidades,
   marcarCaptacionRespondio,
   revokeCaptacionKey,
+  listProducts,
 } from '../db';
 import { estadoIaInterna } from '../iainterna';
 import { rateLimit } from '../ratelimit';
 import { RespuestasError } from '../respuestascorreo';
 import { EnvioRespuestaError, MAX_TEXTO_RESPUESTA, contestarRespuesta } from '../respuestasenvio';
+import { EXTENSIONES_DOMINIO, preciosDominio } from '../provision';
 import { importesDesconocidos, respuestasIaTick, textoInicial } from '../respuestasia';
 import { ConexionRespuestasError } from '../respuestasmailway';
 import { negocioErrorHandler, parseBody } from './quotes';
@@ -297,7 +299,7 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
     admin.addHook('preHandler', requireAdmin);
     admin.setErrorHandler(negocioErrorHandler);
 
-    admin.get('/api/captacion-admin/embudo', async () => embudoCaptacion());
+    admin.get('/api/captacion-admin/embudo', async () => ({ ...embudoCaptacion(), preciosDominio: preciosDominio(listProducts(false)) }));
 
     admin.post('/api/captacion-admin/oportunidades/:slug/presupuesto', async (req, reply) => {
       const { slug } = req.params as { slug: string };
@@ -306,6 +308,7 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
           .object({
             oferta: z.enum(['pack', 'correo']).default('pack'),
             dominioNuevo: z.boolean().default(false),
+            extension: z.enum(EXTENSIONES_DOMINIO).optional(),
             buzones: z.number().int().min(1).max(MAX_BUZONES).default(1),
           })
           .strict(),

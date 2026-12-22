@@ -557,7 +557,18 @@ function AlContratarlo({
         )}
 
         {!usoOTramos && b.kind === 'domain' && (
-          <p className="text-xs leading-5 text-sub">Registra el dominio que elija el cliente, a su nombre. Va junto a «Web con dominio y buzón» o como sobrecoste de un dominio más caro.</p>
+          <div className="space-y-3">
+            <div className="sm:w-1/2">
+              <Field label="Terminación" hint="Con .es o .com, después del pago solo se le proponen nombres con esa terminación.">
+                <select className="input" value={b.extension} onChange={(e) => onProv({ extension: e.target.value as BorradorProvision['extension'] })}>
+                  <option value="">.es o .com, la que elija el cliente</option>
+                  <option value="es">Solo .es</option>
+                  <option value="com">Solo .com</option>
+                </select>
+              </Field>
+            </div>
+            <p className="text-xs leading-5 text-sub">Registra el dominio que elija el cliente, a su nombre. Va junto a «Web con dominio y buzón» o como sobrecoste de un dominio más caro.</p>
+          </div>
         )}
 
         {!usoOTramos && b.kind === 'mailboxes' && (

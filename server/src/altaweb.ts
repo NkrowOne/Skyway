@@ -78,7 +78,7 @@ import {
 } from './mailway';
 import { workspaceClientName } from './mailwaycuentas';
 import { Opcion, candidatosDominio, elegirOpciones, normalizarDominio } from './nombresdominio';
-import { parseProvision } from './provision';
+import { ExtensionDominio, parseProvision, preciosDominio, productoDominio } from './provision';
 import { QuoteRow, createQuote, getQuote, quotePublicUrl, sendQuote } from './quotes';
 import {
   RegistradorError,
@@ -147,6 +147,8 @@ export interface AltaRow {
   ultimo_error: string | null;
   estado_dns: string | null;
   tipo: TipoAlta;
+  /** Terminación pagada con el dominio nuevo; null = cualquiera. */
+  extension: ExtensionDominio | null;
   fase: FaseAlta;
   fase_at: number | null;
   buzones_max: number;
@@ -363,9 +365,12 @@ export function referenciaAlta(a: Pick<AltaRow, 'id'>): string {
 // Inicio: desde el aprovisionamiento
 // ---------------------------------------------------------------------------
 
-function lineasConProvision(q: QuoteRow): { kind: string; qty: number }[] {
+function lineasConProvision(q: QuoteRow): { kind: string; qty: number; extension?: ExtensionDominio }[] {
   const lineas = safeParse<{ provision?: unknown; qty?: unknown }[]>(q.lines, []);
-  return (Array.isArray(lineas) ? lineas : []).map((l) => ({ kind: parseProvision(l.provision).kind, qty: typeof l.qty === 'number' && l.qty > 0 ? Math.trunc(l.qty) : 1 }));
+  return (Array.isArray(lineas) ? lineas : []).map((l) => {
+    const p = parseProvision(l.provision);
+    return { kind: p.kind, qty: typeof l.qty === 'number' && l.qty > 0 ? Math.trunc(l.qty) : 1, ...(p.kind === 'domain' && p.extension ? { extension: p.extension } : {}) };
+  });
 }
 
 /** Buzones que da el presupuesto: los de sus líneas y, con web, el que ya incluye. */
@@ -386,13 +391,14 @@ export async function iniciarAltaDesdePresupuesto(quoteId: string, workspaceId: 
     if (!q) throw Object.assign(new Error('El presupuesto ya no existe.'), { definitivo: true });
     const ws = getWorkspace(workspaceId);
     if (!ws) throw Object.assign(new Error('La cuenta ya no existe.'), { definitivo: true });
-    const conDominio = lineasConProvision(q).some((l) => l.kind === 'domain');
+    const lineaDominio = lineasConProvision(q).find((l) => l.kind === 'domain');
+    const conDominio = !!lineaDominio;
     const token = randomBytes(32).toString('base64url');
     const ahora = Date.now();
     const id = newId('alw');
     negocioRun(
-      `INSERT OR IGNORE INTO altas_web (id, workspace_id, quote_id, propuesta_slug, negocio, modo, estado, token_hash, token_enc, created_at, updated_at, siguiente_at, tipo, buzones_max)
-       VALUES (?, ?, ?, ?, ?, ?, 'esperando_dominio', ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR IGNORE INTO altas_web (id, workspace_id, quote_id, propuesta_slug, negocio, modo, estado, token_hash, token_enc, created_at, updated_at, siguiente_at, tipo, buzones_max, extension)
+       VALUES (?, ?, ?, ?, ?, ?, 'esperando_dominio', ?, ?, ?, ?, ?, ?, ?, ?)`,
       id,
       workspaceId,
       quoteId,
@@ -406,6 +412,7 @@ export async function iniciarAltaDesdePresupuesto(quoteId: string, workspaceId: 
       ahora,
       tipo,
       buzonesDe(q, tipo),
+      lineaDominio?.extension ?? null,
     );
     alta = negocioGet<AltaRow>('SELECT * FROM altas_web WHERE quote_id = ?', quoteId) ?? null;
     if (!alta) throw new Error('No se ha podido crear el alta.');
@@ -588,7 +595,9 @@ async function pasoEsperandoDominio(a: AltaRow): Promise<void> {
   }
   if (a.modo === 'nuevo' && opcionesDe(a).length === 0) {
     const ws = getWorkspace(a.workspace_id);
-    const candidatos = candidatosDominio(a.negocio, a.municipio ?? ws?.billing_address ?? null).slice(0, 40);
+    const candidatos = candidatosDominio(a.negocio, a.municipio ?? ws?.billing_address ?? null)
+      .filter((d) => !a.extension || extensionDe(d) === a.extension)
+      .slice(0, 40);
     if (candidatos.length === 0) throw new FalloPaso(`No se han podido proponer nombres a partir de «${a.negocio}».`, false);
     if (!registradorConfigurado('es') && !registradorConfigurado('com')) throw new FalloPaso('No hay ningún registrador de dominios configurado (Ajustes → Dominios).', true);
     const disp = await comprobarDominios(candidatos);
@@ -946,9 +955,12 @@ const SEGUNDO_NIVEL = new Set(['com.es', 'org.es', 'nom.es', 'gob.es', 'edu.es',
 /** Precio y sobrecoste de un nombre que escribe el cliente. */
 export async function comprobarNombre(a: AltaRow, nombre: string): Promise<{ dominio: string; libre: boolean; precioCents: number | null; sobrecosteCents: number; motivo?: string }> {
   asegurarAbierta(a);
-  const dominio = normalizarDominio(nombre);
-  if (!dominio) throw new AltaError(400, 'dominio_invalido', 'Escriba un nombre terminado en .es o .com.');
+  // Un nombre suelto («panaderiaruiz») se completa con la terminación contratada.
+  const dominio = normalizarDominio(nombre) ?? (/[./]/.test(nombre) ? null : normalizarDominio(`${nombre}.${a.extension ?? 'es'}`));
+  if (!dominio) throw new AltaError(400, 'dominio_invalido', `Escriba un nombre terminado en ${a.extension ? `.${a.extension}` : '.es o .com'}.`);
   const ext = extensionDe(dominio);
+  // Se pagó el precio de esa terminación: otra costaría distinto (Legal, 22-12-2026).
+  if (a.extension && ext !== a.extension) throw new AltaError(400, 'otra_extension', `Ha contratado un dominio .${a.extension}. Escriba un nombre terminado en .${a.extension}.`);
   if (!ext || !registradorConfigurado(ext)) throw new AltaError(503, 'registrador_no_configurado', 'Ahora mismo no se pueden comprobar dominios. Inténtelo más tarde.');
   const [d] = await comprobarDominios([dominio]);
   const tope = topeDominioCents();
@@ -962,14 +974,9 @@ export async function comprobarNombre(a: AltaRow, nombre: string): Promise<{ dom
   };
 }
 
-/** Producto del catálogo que compra un dominio (`provision.kind === 'domain'`). */
-function productoDominio() {
-  return listProducts(false).find((p) => parseProvision((p as { provision?: unknown }).provision).kind === 'domain') ?? null;
-}
-
 /** Presupuesto aparte (sobrecoste o «Dominio nuevo»), enviado al cliente. Devuelve su enlace. */
 async function presupuestoExtra(a: AltaRow, linea: { label: string; unitCents: number }): Promise<{ id: string; url: string | null }> {
-  const producto = productoDominio();
+  const producto = productoDominio(listProducts(false), a.extension);
   if (!producto) throw new AltaError(503, 'registrador_no_configurado', 'Ahora mismo no se puede ofrecer este dominio. Le escribiremos en breve.');
   const ws = getWorkspace(a.workspace_id)!;
   const q = createQuote(
@@ -1083,13 +1090,19 @@ function puedePedirNuevo(a: AltaRow): boolean {
   return a.tipo === 'web' && a.modo !== 'nuevo' && !a.extra_quote_id && a.fase === 'preparar' && (a.estado === 'esperando_dominio' || a.estado === 'esperando_dns');
 }
 
-/** El cliente no tiene dominio (o prefiere uno nuevo): presupuesto «Dominio nuevo» al precio del catálogo. */
-export async function pedirDominioNuevo(a: AltaRow): Promise<{ alta: AltaRow; presupuestoUrl: string | null }> {
+/** El cliente no tiene dominio (o prefiere uno nuevo): presupuesto al precio del catálogo de la terminación elegida. */
+export async function pedirDominioNuevo(a: AltaRow, extension: ExtensionDominio | null = null): Promise<{ alta: AltaRow; presupuestoUrl: string | null }> {
   asegurarAbierta(a);
   if (a.modo === 'nuevo' || a.extra_quote_id) throw new AltaError(409, 'ya_elegido', 'El dominio nuevo ya está pedido.');
   if (!puedePedirNuevo(a)) throw new AltaError(409, 'ya_elegido', 'En este momento no se puede cambiar el dominio.');
-  const producto = productoDominio();
+  const productos = listProducts(false);
+  if (!extension && !productoDominio(productos, null) && preciosDominio(productos).length > 0) {
+    throw new AltaError(400, 'falta_extension', 'Elija si el dominio termina en .es o en .com.');
+  }
+  const producto = productoDominio(productos, extension);
   if (!producto) throw new AltaError(503, 'registrador_no_configurado', 'Ahora mismo no se puede ofrecer un dominio nuevo. Le escribiremos en breve.');
+  const pagada = (parseProvision(producto.provision) as { extension?: ExtensionDominio }).extension ?? null;
+  a = actualizar(a.id, { extension: pagada });
   const extra = await presupuestoExtra(a, { label: producto.name, unitCents: producto.price_cents });
   // El dominio propio anterior deja de contar: el correo irá en el nuevo.
   const alta = actualizar(a.id, { modo: 'nuevo', dominio: null, mail_domain_id: null, estado_dns: null, estado: 'esperando_pago_extra', extra_quote_id: extra.id, siguiente_at: null, recordatorio_at: null, recordatorios: 0 });
@@ -1207,6 +1220,8 @@ export function vistaPortal(a: AltaRow) {
     puedeIndicarPropio: a.estado === 'esperando_dominio' && a.modo === 'pendiente',
     puedeIndicarBuzones: puedeIndicarBuzones(a),
     puedePedirNuevo: puedePedirNuevo(a),
+    extension: a.extension,
+    preciosDominio: puedePedirNuevo(a) ? preciosDominio(listProducts(false)) : [],
     // Las direcciones: las creadas o, antes, las que ha indicado el cliente.
     buzones: buzonesCreados(a).length > 0 ? buzonesCreados(a).map((b) => b.email) : (buzonesPedidos(a) ?? []).map((n) => `${n}@${a.dominio}`),
     buzonesMax: a.buzones_max,
@@ -1417,7 +1432,7 @@ async function correoRegistros(a: AltaRow, dns: EstadoDns, recordatorio: boolean
         `Ya hemos creado ${buzones.length === 1 ? 'su buzón' : 'sus buzones'}: ${buzones.join(', ')}. Configúrelos con los botones de este correo; los enlaces caducan a los 14 días.`,
         `**Al cambiar el registro MX, todo el correo de ${a.dominio} se recibirá en Nubimio** y dejará de llegar a su proveedor actual. Compruebe que en la lista están todas las direcciones que utiliza: los mensajes a una dirección sin buzón se devolverán a quien los envía. Si falta alguna, no haga el cambio y responda a este correo.`,
         'Cuando la lista sea correcta, añada los registros que aparecen abajo en el panel de su proveedor de dominio y elimine los registros MX anteriores.',
-        ...(dns.registros.some((r) => r.tipo === 'TXT' && /^"?v=spf1\b/i.test(r.valor))
+        ...(dns.registros.some((r) => r.tipo === 'TXT' && !r.sustituye && /^"?v=spf1\b/i.test(r.valor))
           ? [
               'Si su dominio ya tiene un registro SPF (un TXT que empieza por "v=spf1"), no añada otro: responda a este correo y le indicaremos cómo unirlos. Dos registros SPF pueden hacer que sus mensajes no lleguen.',
             ]

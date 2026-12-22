@@ -28,7 +28,7 @@ import {
   negocioAll,
 } from './db';
 import { dockerAvailable } from './docker/client';
-import { parseProvision } from './provision';
+import { ExtensionDominio, parseProvision, preciosDominio, productoDominio } from './provision';
 import { purgeService, purgeSummary, warningsForAudit } from './purge';
 import { QuoteError, QuoteLineInput, QuoteRow, createQuote, getQuoteSettings } from './quotes';
 import { ImageConfig, ProductRow, ServiceRow } from './types';
@@ -186,14 +186,17 @@ const linea = (p: ProductRow, period: 'once' | 'yearly', qty = 1): QuoteLineInpu
 });
 
 /** Alta del Pack, el dominio nuevo si hace falta y la renovación anual. */
-function lineasDelPack(activos: ProductRow[], dominioNuevo: boolean): QuoteLineInput[] {
+function lineasDelPack(activos: ProductRow[], dominioNuevo: boolean, extension: ExtensionDominio | null): QuoteLineInput[] {
   const pack = activos.find((p) => p.name === PRODUCTO_PACK && p.interval === 'one_off');
   const renovacion = activos.find((p) => p.name === `Renovación ${PRODUCTO_PACK}` && p.interval === 'yearly');
   // Sin la primera cuota aplazada, el cliente pagaría la renovación con el alta.
   if (!pack || !renovacion || !((renovacion.first_charge_months ?? 0) > 0)) {
     throw catalogoIncompleto(`Faltan productos en el catálogo: hacen falta «${PRODUCTO_PACK}» y «Renovación ${PRODUCTO_PACK}» (anual y con la primera cuota aplazada).`);
   }
-  const dominio = dominioNuevo ? activos.find((p) => parseProvision(p.provision).kind === 'domain') : undefined;
+  const dominio = dominioNuevo ? productoDominio(activos, extension) : null;
+  if (dominioNuevo && !dominio && !extension && preciosDominio(activos).length > 0) {
+    throw new QuoteError(400, 'falta_extension', 'Elige si el dominio nuevo termina en .es o en .com: cada uno tiene su precio.');
+  }
   if (dominioNuevo && !dominio) throw catalogoIncompleto('Falta en el catálogo el producto que registra un dominio nuevo.');
   return [linea(pack, 'once'), ...(dominio ? [linea(dominio, 'once')] : []), linea(renovacion, 'yearly')];
 }
@@ -217,6 +220,8 @@ export interface OpcionesPresupuesto {
   oferta: Oferta;
   /** Solo en el Pack: Nubimio compra el dominio. */
   dominioNuevo: boolean;
+  /** Terminación del dominio nuevo, si cada una tiene su precio. */
+  extension?: ExtensionDominio;
   /** Solo en «Solo correo». */
   buzones: number;
 }
@@ -246,7 +251,7 @@ export function crearPresupuestoDeOportunidad(
       phone: c.telefono,
       address: c.direccion,
       title: soloCorreo ? 'Correo profesional' : 'Web y correo profesional',
-      lines: soloCorreo ? lineasSoloCorreo(activos, opciones.buzones) : lineasDelPack(activos, opciones.dominioNuevo),
+      lines: soloCorreo ? lineasSoloCorreo(activos, opciones.buzones) : lineasDelPack(activos, opciones.dominioNuevo, opciones.extension ?? null),
       // Las condiciones por defecto hablan de la web: aquí se sustituyen enteras.
       ...(soloCorreo ? { terms: getQuoteSettings().mailOnlyTerms } : {}),
       recurringStart: 'on_payment',

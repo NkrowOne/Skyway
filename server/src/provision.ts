@@ -40,12 +40,15 @@ import { workspaceClientName } from './mailwaycuentas';
 import { setClientPlan } from './mailwayplanes';
 import { EffectiveQuota, effectiveQuota, productosDeExceso, workspacePlan } from './quota';
 import { planNoCabe, suscribirExcesoDelPlan } from './tope';
-import { PlanRow } from './types';
+import { PlanRow, ProductRow } from './types';
 import { MILLARES_SIEMPRE, id as newId, safeParse } from './util';
 
 // ---------------------------------------------------------------------------
 // Tipos y validación
 // ---------------------------------------------------------------------------
+
+export const EXTENSIONES_DOMINIO = ['es', 'com'] as const;
+export type ExtensionDominio = (typeof EXTENSIONES_DOMINIO)[number];
 
 export type Provision =
   | { kind: 'none' }
@@ -54,9 +57,10 @@ export type Provision =
   | { kind: 'mail'; mailPlanId?: string | null }
   | { kind: 'ai'; budgetCentsMonth?: number | null }
   // Alta automática de la web (`altaweb.ts`): la maqueta pasa a ser la web del cliente,
-  // con su dominio y un buzón. `domain`: el dominio lo compra Nubimio (o un sobrecoste).
+  // con su dominio y un buzón. `domain`: el dominio lo compra Nubimio (o un sobrecoste). Con
+  // `extension`, el precio pagado es el de esa terminación y solo se ofrecen nombres con ella.
   | { kind: 'web' }
-  | { kind: 'domain' }
+  | { kind: 'domain'; extension?: ExtensionDominio }
   // Buzones contratados (la cantidad de la línea): sin web en el presupuesto, el
   // alta es de «Solo correo» en el dominio que ya tiene el cliente.
   | { kind: 'mailboxes' };
@@ -95,7 +99,7 @@ export const provisionSchema = z
     z.object({ kind: z.literal('mail'), mailPlanId: z.string().trim().min(1).max(60).nullable().optional() }).strict(),
     z.object({ kind: z.literal('ai'), budgetCentsMonth: z.number().int().min(0).max(10_000_000).nullable().optional() }).strict(),
     z.object({ kind: z.literal('web') }).strict(),
-    z.object({ kind: z.literal('domain') }).strict(),
+    z.object({ kind: z.literal('domain'), extension: z.enum(EXTENSIONES_DOMINIO).optional() }).strict(),
     z.object({ kind: z.literal('mailboxes') }).strict(),
   ])
   .superRefine((p, ctx) => {
@@ -220,10 +224,33 @@ export function describeProvision(p: Provision, qty: number): { label: string; d
     case 'web':
       return { label, detail: 'Publica la maqueta del presupuesto como web del cliente en su dominio y crea su buzón (alta automática).' };
     case 'domain':
-      return { label, detail: 'Nubimio compra el dominio que elija el cliente entre los propuestos, a su nombre.' };
+      return { label, detail: `Nubimio compra el dominio${p.extension ? ` .${p.extension}` : ''} que elija el cliente entre los propuestos, a su nombre.` };
     case 'mailboxes':
       return { label, detail: `Pide al cliente su dominio y sus direcciones y crea ${qty === 1 ? 'el buzón' : `los ${fmtNum(qty)} buzones`} (alta automática).` };
   }
+}
+
+/**
+ * El producto activo que registra un dominio con esa terminación: el suyo o, si
+ * no lo hay, el que vale para cualquiera. Sin terminación, solo este último.
+ */
+export function productoDominio(productos: readonly ProductRow[], extension: ExtensionDominio | null): ProductRow | null {
+  let general: ProductRow | null = null;
+  for (const producto of productos) {
+    const p = parseProvision(producto.provision);
+    if (p.kind !== 'domain' || !producto.active) continue;
+    if (extension && p.extension === extension) return producto;
+    if (!p.extension) general ??= producto;
+  }
+  return general;
+}
+
+/** Lo que cuesta registrar un dominio nuevo con cada terminación que se vende por separado. */
+export function preciosDominio(productos: readonly ProductRow[]): { extension: ExtensionDominio; priceCents: number }[] {
+  return EXTENSIONES_DOMINIO.flatMap((extension) => {
+    const p = productoDominio(productos, extension);
+    return p && (parseProvision(p.provision) as { extension?: string }).extension === extension ? [{ extension, priceCents: p.price_cents }] : [];
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -771,7 +798,7 @@ function customerLine(pl: JobPayload): { label: string; value: string } {
   if (p.kind === 'mail') return { label: pl.label, value: 'Correo profesional activo' };
   if (p.kind === 'ai') return { label: pl.label, value: 'Inteligencia artificial activa' };
   if (p.kind === 'web') return { label: pl.label, value: 'En marcha: le escribimos para el dominio' };
-  if (p.kind === 'domain') return { label: pl.label, value: 'Le enviamos los nombres disponibles para elegir' };
+  if (p.kind === 'domain') return { label: pl.label, value: `Le enviamos los nombres${p.extension ? ` terminados en .${p.extension}` : ''} disponibles para elegir` };
   if (p.kind === 'mailboxes') return { label: pl.label, value: 'En marcha: le escribimos para el dominio y las direcciones' };
   return { label: pl.label, value: 'Activo' };
 }

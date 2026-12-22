@@ -6011,6 +6011,8 @@ function ensureAltaWebSchema(): void {
   ensureColumn('altas_web', 'estado_dns', 'TEXT');
   // Qué se da de alta: la web con su correo (`web`) o solo el correo (`correo`).
   ensureColumn('altas_web', 'tipo', "TEXT NOT NULL DEFAULT 'web'");
+  // Terminación pagada con el dominio nuevo (`es`, `com`); null = cualquiera.
+  ensureColumn('altas_web', 'extension', 'TEXT');
   // Con dominio propio: `preparar` (propiedad y direcciones) y `cambiar` (buzones
   // creados: ya se puede cambiar el correo del dominio), y desde cuándo.
   ensureColumn('altas_web', 'fase', "TEXT NOT NULL DEFAULT 'preparar'");

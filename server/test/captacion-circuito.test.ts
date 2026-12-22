@@ -35,6 +35,7 @@ import {
   getSetting,
   guardarCaptacionOportunidad,
   initDb,
+  listProducts,
   insertCaptacionKey,
   listAlerts,
   listAudit,
@@ -238,6 +239,19 @@ describe('presupuesto de una oportunidad', () => {
     expect((await crear('gmail', { oferta: 'correo', buzones: 6 })).status).toBe(400);
   });
 
+  it('si cada terminación tiene su precio, hay que elegirla', async () => {
+    const general = listProducts(true).find((p) => JSON.parse(p.provision ?? '{}').kind === 'domain')!;
+    updateProduct(general.id, { active: 0 });
+    producto({ name: 'Dominio nuevo .es', category: 'dominio', billing_model: 'flat_one_off', price_cents: 1200, interval: 'one_off', tax_rate: 21, provision: '{"kind":"domain","extension":"es"}' } as never);
+    oportunidad('con-es', 'presentada');
+    expect((await crear('con-es', { dominioNuevo: true })).json.code).toBe('falta_extension');
+    expect((await call('GET', '/api/captacion-admin/embudo', admin())).json.preciosDominio).toEqual([{ extension: 'es', priceCents: 1200 }]);
+    const r = await crear('con-es', { dominioNuevo: true, extension: 'es' });
+    expect(r.status, r.body).toBe(201);
+    expect(JSON.parse(getQuote(r.json.quote.id)!.lines).map((l: Json) => l.unitCents)).toContain(1200);
+    updateProduct(general.id, { active: 1 });
+  });
+
   it('un negocio de baja o que no existe no tiene presupuesto', async () => {
     oportunidad('no-escribir', 'presentada');
     await call('POST', '/api/captacion/bajas', admin(), { slug: 'no-escribir' });
@@ -430,7 +444,7 @@ describe('cierre', () => {
     const r = await call('GET', '/api/captacion-admin/embudo', admin());
     const pasos = Object.fromEntries(r.json.embudo.pasos.map((p: Json) => [p.id, p.total]));
     expect(pasos.captadas).toBe(r.json.oportunidades.length);
-    expect(pasos).toMatchObject({ presupuesto: 3, aceptadas: 1, publicadas: 1 });
+    expect(pasos).toMatchObject({ presupuesto: 4, aceptadas: 1, publicadas: 1 });
     expect(r.json.embudo.bajas).toBe(2);
     const o = Object.fromEntries(r.json.oportunidades.map((x: Json) => [x.slug, x]));
     expect(o.reciente).toMatchObject({ maquetaUrl: 'https://reciente.propuestas.nubimio.test', ofertaSugerida: 'pack', quote: null });
