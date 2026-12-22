@@ -13,7 +13,7 @@
  */
 import crypto from 'crypto';
 import { hashApiToken } from './auth';
-import { brandName, canSendMail, getPortalSettings, portalPublicUrl, sendBrandMail } from './brandmail';
+import { brandName, canSendMail, getPortalSettings, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
 import { consumePortalLoginToken, countPortalLoginTokensSince, getUser, getUserByEmail, getWorkspace, insertPortalLoginToken, prunePortalTokens } from './db';
 import { UserRow, WorkspaceRow } from './types';
 
@@ -93,14 +93,20 @@ export function requestPortalAccess(emailRaw: string, keyId: string): AccessRequ
   // Sin esperar: sendBrandMail nunca lanza y su resultado no cambia la respuesta.
   void sendBrandMail({
     to: user.email,
-    subject: `Accede al Área de clientes de ${marca}`,
-    heading: 'Accede al Área de clientes',
+    subject: `Su enlace de acceso al Área de clientes de ${marca}`,
+    heading: 'Acceda al Área de clientes',
+    formal: true,
+    label: 'Acceso',
+    preheader: 'Su enlace de acceso caduca en 15 minutos y solo se puede usar una vez.',
+    showUrl: true,
     paragraphs: [
-      `Se ha solicitado un enlace para acceder al Área de clientes de ${marca} con la cuenta «${workspace.name}».`,
-      'Pulsa el botón para acceder. El enlace caduca en 15 minutos y solo se puede usar una vez.',
+      saludoCorreo(workspace.name),
+      'Se ha solicitado un enlace para acceder al Área de clientes con su cuenta. Pulse el botón para acceder.',
+      'El enlace **caduca en 15 minutos** y solo se puede usar una vez.',
     ],
-    action: { label: 'Acceder', url },
-    footnote: 'Si no has solicitado este acceso, ignora este correo: nadie podrá acceder sin el enlace.',
+    details: [{ label: 'Cuenta', value: workspace.name }],
+    action: { label: 'Acceder al Área de clientes', url },
+    footnote: 'Si no ha solicitado este acceso, ignore este correo: nadie podrá acceder sin el enlace.',
     kind: 'portal_access',
     workspaceId: workspace.id,
   }).catch(() => undefined);

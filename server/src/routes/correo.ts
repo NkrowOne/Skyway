@@ -173,8 +173,14 @@ export async function correoRoutes(app: FastifyInstance): Promise<void> {
       to,
       kind: 'test',
       subject: `Correo de prueba · ${brandName()}`,
+      label: 'Prueba',
+      preheader: 'Comprobación del envío de correo a clientes.',
       heading: 'Correo de prueba',
       paragraphs: ['Este es un correo de prueba de Skyway. Si lo recibes, el envío de correo a clientes funciona correctamente.'],
+      details: [
+        { label: 'Destinatario', value: to },
+        { label: 'Transporte', value: getMailTransport() === 'mailway' ? 'Mailway' : 'SMTP' },
+      ],
     });
     audit(req, 'mail_test', { type: 'email', id: to, detail: r.ok ? `enviado por ${r.transport ?? '?'}` : 'fallido' });
     if (!r.ok) return { ok: false, to, error: `No se ha podido enviar el correo de prueba: ${r.error}` };

@@ -535,7 +535,8 @@ desde su última aceptación.
 
 | Método y ruta | Qué hace |
 |---|---|
-| `GET /api/portal-admin/settings` · `PUT` | `PortalSettings` (incluye `selfService: { ai, mail, team }`, que el `PUT` acepta parcial) y además `skywayUrl` y `skywayUrlFromEnv` |
+| `GET /api/portal-admin/settings` · `PUT` | `PortalSettings` (incluye `selfService: { ai, mail, team }`, que el `PUT` acepta parcial, y desde la 0.48 `activity` y `whatsapp` del pie de los correos) y además `skywayUrl`, `skywayUrlFromEnv` y `customLogo` (solo lectura) |
+| `GET /api/portal-admin/logo` · `PUT` · `DELETE` | Logotipo de los correos de marca (0.48+): el `GET` devuelve el PNG que llevan (el subido o el de Nubimio); el `PUT` (`{ png: base64 }`, PNG claro de 200 KB como mucho, comprobado por su contenido) y el `DELETE` exigen la sesión del navegador y no están en `RUTAS_GESTION` |
 | `GET /api/portal-admin/keys` | `{ keys: { id, name, prefix, status, createdAt, lastUsedAt }[] }` |
 | `POST /api/portal-admin/keys` | `{ name }` → `{ key, info }` (exige sesión de navegador; el secreto, una sola vez) |
 | `DELETE /api/portal-admin/keys/:id` | Revoca (exige sesión de navegador) |
@@ -655,3 +656,15 @@ terminar el servicio (cláusula 13 del contrato de encargo). La lógica está en
   (`access_export`) con el tamaño y la fecha en que caduca, y el enlace a
   `/clientes/datos` del Área de clientes.
 
+## Correos de marca
+
+Todos los correos salen por `renderBrandMail` (`server/src/brandmail.ts`), con la plantilla de Diseño:
+cabecera en tinta con el logotipo incrustado (`cid:`, nunca una imagen remota) y el tipo de correo
+(`label`), preencabezado (`preheader`), resumen en caja (`details`), botón hecho con tabla, estilos
+para el móvil y el modo oscuro, y `**negrita**` en los párrafos. El pie de un correo a un cliente sale
+de los ajustes y del perfil fiscal (marca, actividad, dirección de la oficina, web, soporte, WhatsApp,
+aviso legal y privacidad) y nunca lleva la razón social ni el NIF; `brandName()` ya no cae en la razón
+social. Los avisos a la administración (`internal`) llevan su pie propio. El SMTP propio manda el
+logotipo en un `multipart/related`; Mailway, solo si anuncia `features.inlineImages` (1.13+); si no,
+el correo sale con la marca en texto. `npm run capturas-correos -w server -- <carpeta> --capturas`
+pinta todos los tipos con las muestras de `server/scripts/correos/`.

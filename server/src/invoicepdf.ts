@@ -33,7 +33,12 @@ export interface InvoicePdfData {
   periodEnd: number;
   dueAt: number | null;
   currency: string;             // 'EUR'
-  issuer: { companyName: string; taxId: string; address: string; email: string; phone: string };
+  /**
+   * `tradeName` (opcional): nombre comercial. Si lo hay y no es la razón social,
+   * encabeza el documento y debajo, en pequeño, va «Titular: nombre · NIF ·
+   * dirección», partido en líneas en lugar de recortado (la factura lo exige).
+   */
+  issuer: { tradeName?: string; companyName: string; taxId: string; address: string; email: string; phone: string };
   /** `country` ya viene resuelto a nombre legible («España»), no como código ISO. */
   client: { name: string; taxId: string | null; address: string | null; country?: string | null };
   /** `description` (presupuestos): texto en gris bajo el concepto, hasta 3 líneas. */
@@ -348,10 +353,15 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Buffer> {
     y = Y_INICIO;
   };
 
+  // Nombre comercial: encabeza el documento solo si dice algo distinto de la razón social.
+  const marca = (data.issuer.tradeName ?? '').trim();
+  const conMarca = marca !== '' && marca !== data.issuer.companyName.trim();
+  const cabeceraEmisor = conMarca ? marca : data.issuer.companyName;
+
   /** Cabecera reducida de las páginas de continuación. */
   const cabeceraContinuacion = (): void => {
     dibujaTexto(MARGEN, y - 10, truncar(`${titulo} ${data.number}`, 260, 10, true), 10, true);
-    dibujaTextoDer(X_DERECHA, y - 10, truncar(`${data.issuer.companyName} · ${fmtFecha(data.issuedAt)}`, 220, 8, false), 8, false, GRIS_TEXTO);
+    dibujaTextoDer(X_DERECHA, y - 10, truncar(`${cabeceraEmisor} · ${fmtFecha(data.issuedAt)}`, 220, 8, false), 8, false, GRIS_TEXTO);
     dibujaLinea(MARGEN, y - 18, X_DERECHA, y - 18);
     y -= 34;
   };
@@ -381,12 +391,28 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Buffer> {
   // --- primera página: emisor, título y datos de la factura ---
   nuevaPagina();
 
-  dibujaTexto(MARGEN, y, truncar(data.issuer.companyName || '', 245, 14, true), 14, true);
+  dibujaTexto(MARGEN, y, truncar(cabeceraEmisor || '', 245, 14, true), 14, true);
   let yIzq = y - 18;
   const datosEmisor: string[] = [];
-  if (data.issuer.taxId) datosEmisor.push(`NIF: ${data.issuer.taxId}`);
-  const dirEmisor = data.issuer.address ? envolver(data.issuer.address, 250, 8.5, false) : [];
-  for (const l of dirEmisor.slice(0, MAX_LINEAS_DIRECCION)) datosEmisor.push(l);
+  if (conMarca) {
+    // Bajo la marca, el titular en una línea pequeña (partida si no cabe): en la
+    // factura el nombre, el NIF y la dirección son obligatorios (art. 6 del RD
+    // 1619/2012) y en el presupuesto identifican a la parte del contrato.
+    const titular = [
+      data.issuer.companyName.trim() && `Titular: ${data.issuer.companyName.trim()}`,
+      data.issuer.taxId.trim() && `NIF ${data.issuer.taxId.trim()}`,
+      data.issuer.address.trim().replace(/\s*\r?\n\s*/g, ', '),
+    ].filter(Boolean).join(' · ');
+    for (const l of envolver(titular, 250, 7.5, false).slice(0, MAX_LINEAS_DIRECCION)) {
+      dibujaTexto(MARGEN, yIzq, l, 7.5, false, GRIS_TEXTO);
+      yIzq -= 10;
+    }
+    if (titular) yIzq -= 2;
+  } else {
+    if (data.issuer.taxId) datosEmisor.push(`NIF: ${data.issuer.taxId}`);
+    const dirEmisor = data.issuer.address ? envolver(data.issuer.address, 250, 8.5, false) : [];
+    for (const l of dirEmisor.slice(0, MAX_LINEAS_DIRECCION)) datosEmisor.push(l);
+  }
   if (data.issuer.email) datosEmisor.push(data.issuer.email);
   if (data.issuer.phone) datosEmisor.push(`Tel.: ${data.issuer.phone}`);
   for (const l of datosEmisor) {

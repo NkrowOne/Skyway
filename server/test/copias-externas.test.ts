@@ -891,8 +891,8 @@ describe('configuración del destino y ajustes', () => {
       backblaze({ hora: '24:00' }),
       backblaze({ hora: '3:30' }),
       backblaze({ retencion: { diarias: 0, semanales: 4, mensuales: 6 } }),
-      backblaze({ retencion: { diarias: 7, semanales: 521, mensuales: 6 } }),
-      backblaze({ retencion: { diarias: 7, semanales: 4, mensuales: 241 } }),
+      backblaze({ retencion: { diarias: 7, semanales: 27, mensuales: 6 } }),
+      backblaze({ retencion: { diarias: 7, semanales: 4, mensuales: 7 } }),
       backblaze({ retencion: { diarias: 7.5, semanales: 4, mensuales: 6 } }),
       backblaze({ retencion: { diarias: 7 } }),
       backblaze({ avisoUrl: 'http://hc-ping.com/abc' }),
@@ -908,6 +908,7 @@ describe('configuración del destino y ajustes', () => {
       { proveedor: 'drive', driveToken: JSON.stringify({ token_type: 'Bearer' }), contrasena: CONTRASENA },
       { proveedor: 'drive', driveToken: JSON.stringify({ refresh_token: 'x'.repeat(4100) }), contrasena: CONTRASENA },
       { proveedor: 'drive', driveToken: TOKEN_DRIVE, driveClienteId: 'solo-el-id', contrasena: CONTRASENA },
+      { proveedor: 'drive', driveToken: TOKEN_DRIVE, contrasena: CONTRASENA },
       { proveedor: 'drive', driveToken: TOKEN_DRIVE, bucket: 'mi-bucket', contrasena: CONTRASENA },
       { proveedor: 'drive', driveToken: TOKEN_DRIVE, carpeta: '..', contrasena: CONTRASENA },
     ];
@@ -939,7 +940,7 @@ describe('configuración del destino y ajustes', () => {
       { avisoUrl: AVISO, quitarAviso: true },
       { quitarAviso: false },
       { hora: '04:00', bucket: 'otro' },
-      { retencion: { diarias: 366, semanales: 4, mensuales: 6 } },
+      { retencion: { diarias: 181, semanales: 4, mensuales: 6 } },
       { avisoUrl: 'hc-ping.com/abc' },
     ]) {
       r = await call('POST', AJUSTES, admin(), malo);
@@ -948,7 +949,7 @@ describe('configuración del destino y ajustes', () => {
     }
     expect(peticiones()).toEqual([]);
 
-    r = await call('POST', AJUSTES, admin(), { hora: '05:45', retencion: { diarias: 14, semanales: 8, mensuales: 12 }, avisoUrl: AVISO });
+    r = await call('POST', AJUSTES, admin(), { hora: '05:45', retencion: { diarias: 14, semanales: 8, mensuales: 5 }, avisoUrl: AVISO });
     expect(r.status, r.raw.toString()).toBe(202);
     const id = peticiones()[0].replace(/\.json$/, '');
     expect(r.json).toEqual({ ok: true, peticion: { id, accion: 'ajustes' } });
@@ -959,13 +960,13 @@ describe('configuración del destino y ajustes', () => {
       formato: 1,
       accion: 'ajustes',
       hora: '05:45',
-      retencion: { diarias: 14, semanales: 8, mensuales: 12 },
+      retencion: { diarias: 14, semanales: 8, mensuales: 5 },
       solicitadoPor: 'admin@example.com',
     });
     expect(p.quitarAviso).toBeUndefined();
     expect(descifrar(p.cifrado.avisoUrl)).toBe(AVISO);
     const auditoria = listAudit({ action: 'copias_externas_ajustes' });
-    expect(auditoria[0].detail).toBe(`${id}: ajustes · hora 05:45 · retención 14/8/12 · vigilante externo configurado`);
+    expect(auditoria[0].detail).toBe(`${id}: ajustes · hora 05:45 · retención 14/8/5 · vigilante externo configurado`);
     sinSecretos(JSON.stringify(listAudit({})), [AVISO]);
 
     // Ocupada por la anterior.

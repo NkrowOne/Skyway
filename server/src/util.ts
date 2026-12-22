@@ -166,6 +166,21 @@ export function safeEqual(a: string, b: string): boolean {
  * por defecto (lista frente a objeto): un dato del tipo equivocado es igual de
  * inservible que uno ilegible. No sustituye a zod para la entrada del usuario.
  */
+/**
+ * Concepto de una transferencia: el número del documento solo con letras y
+ * cifras («FAC-2026-0012» → «FAC20260012»). Algunos bancos rechazan o cortan
+ * los guiones; la conciliación (`patronNumero` de `transferencias.ts`) lo
+ * reconoce con o sin separadores.
+ */
+export function conceptoTransferencia(numero: string): string {
+  return numero.normalize('NFD').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+}
+
+/** Titular de la cuenta bancaria que se enseña junto al IBAN: el de los ajustes o, si no hay, la razón social. */
+export function titularCuenta(profile: { accountHolder?: string; companyName: string }): string {
+  return profile.accountHolder?.trim() || profile.companyName.trim();
+}
+
 export function safeParse<T>(json: string | null | undefined, fallback: T): T {
   if (json == null || json === '') return fallback;
   let value: unknown;

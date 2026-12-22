@@ -8,6 +8,7 @@ import { BillingProfile } from './types';
 import { safeParse } from './util';
 
 export const DEFAULT_PROFILE: BillingProfile = {
+  tradeName: '',
   companyName: '',
   taxId: '',
   address: '',

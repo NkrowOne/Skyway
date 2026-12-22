@@ -226,7 +226,7 @@ describe('recordatorio de la renovación anual', () => {
     const texto = String(enviados[0].msg.text);
     expect(texto).toContain(producto);
     expect(texto).toMatch(/30,00\s€ \+ IVA/);
-    expect(texto).toMatch(/36,30\s€ con IVA/);
+    expect(texto).toMatch(/Importe con IVA: 36,30\s€/);
     expect(texto).toContain('panaderiaruiz.es');
     expect(texto).toContain('Recibirá la factura');
     expect(texto).not.toMatch(/\brecibirás\b|\bpuedes\b/i);
@@ -252,7 +252,11 @@ describe('recordatorio de la renovación anual', () => {
       'Nubimio',
       null,
     );
-    expect(t.paragraphs[0]).toBe('El 15/01/2027 se renuevan por un año los siguientes servicios: Web y Correo.');
+    expect(t.paragraphs[0]).toBe('Los servicios indicados en el resumen se renuevan por un año en la fecha de renovación.');
+    expect(t.details.slice(0, 2)).toEqual([
+      { label: 'Servicios', value: 'Web y Correo' },
+      { label: 'Fecha de renovación', value: '15 de enero de 2027' },
+    ]);
   });
 });
 

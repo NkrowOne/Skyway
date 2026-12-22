@@ -27,7 +27,7 @@ import { setSmtpSettings } from '../src/company';
 import { config } from '../src/config';
 import { MAIL_SETTING, ajustarEsperaReintentoMailway, deliverMail, listMailLog } from '../src/correo';
 import { closeDb, createWorkspaceRow, getSetting, initDb, negocioRun, setSetting } from '../src/db';
-import { MAILWAY_SETTING } from '../src/mailway';
+import { MAILWAY_SETTING, resetMailwayCaches } from '../src/mailway';
 import { canSendMail } from '../src/brandmail';
 import { createQuote, sendQuote } from '../src/quotes';
 import { MW_BASE, MW_TOKEN, fakeFetch, mw } from './mailwayfake';
@@ -177,6 +177,28 @@ describe('envío por Mailway', () => {
       attachments: [{ filename: 'f.pdf', contentType: 'application/pdf', content: pdf.toString('base64') }],
     });
     expect(ultimoLog()).toMatchObject({ kind: 'invoice', to: 'ana@cliente.test', transport: 'mailway', status: 'sent', error: null });
+  });
+
+  it('imagen en línea: con inlineImages va con su contentId; sin ella, fuera y con el HTML sin imágenes', async () => {
+    const logo = Buffer.from('png');
+    const conLogo = {
+      ...mensaje,
+      html: '<img src="cid:logo">',
+      htmlSinImagenes: '<p>Marca</p>',
+      attachments: [{ filename: 'logo.png', contentType: 'image/png', content: logo, contentId: 'logo' }],
+    };
+    mw.infoOverride = { features: { inlineImages: true } };
+    resetMailwayCaches();
+    expect((await deliverMail(conLogo, { kind: 'brand', workspaceId: null })).ok).toBe(true);
+    expect(envio.llamadas[0].body).toMatchObject({ html: '<img src="cid:logo">', attachments: [{ filename: 'logo.png', contentId: 'logo' }] });
+
+    mw.infoOverride = { features: {} };
+    resetMailwayCaches();
+    expect((await deliverMail(conLogo, { kind: 'brand', workspaceId: null })).ok).toBe(true);
+    expect(envio.llamadas[1].body.html).toBe('<p>Marca</p>');
+    expect(envio.llamadas[1].body.attachments).toBeUndefined();
+    mw.infoOverride = {};
+    resetMailwayCaches();
   });
 
   it('sin clave propia, la Idempotency-Key es aleatoria y distinta en cada envío', async () => {

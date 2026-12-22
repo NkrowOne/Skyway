@@ -884,6 +884,8 @@ export interface InvoiceSeriesRow {
 
 /** Datos fiscales del emisor congelados en la factura al emitir. */
 export interface IssuerSnapshot {
+  /** Nombre comercial al emitir. Las facturas emitidas antes del campo no lo llevan. */
+  tradeName?: string;
   companyName: string;
   taxId: string;
   address: string;
@@ -896,6 +898,13 @@ export interface IssuerSnapshot {
  * JSON en `settings`. Las claves de Stripe se almacenan aparte y enmascaradas.
  */
 export interface BillingProfile {
+  /**
+   * Nombre comercial (la marca, p. ej. «Nubimio»). Encabeza presupuestos y
+   * facturas; debajo, en pequeño, van el titular, el NIF y la dirección, que
+   * la ley exige. Vacío = el documento lo encabeza `companyName`, como antes.
+   */
+  tradeName: string;
+  /** Nombre y apellidos o razón social del titular (el que exige la factura). */
   companyName: string;
   taxId: string;
   address: string;

@@ -24,9 +24,10 @@
 import { auditSystem } from './audit';
 import { fireWorkspaceAlert } from './alerts';
 import { getBillingAutomation } from './billingsettings';
-import { brandName, notifyAdmin, portalPublicUrl, sendBrandMail } from './brandmail';
+import { brandName, fechaCorreo, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
 import { getBillingProfile } from './company';
 import { mailReady } from './correo';
+import { skywayPublicUrl } from './sso';
 import { getWorkspace, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe } from './db';
 import { RegistradorError, caducidadEnRegistrador, desactivarRenovacionAutomatica, renovarEnRegistrador } from './registrador';
 import { id as newId, safeParse } from './util';
@@ -175,23 +176,35 @@ export function textoRecordatorioRenovacion(
   dias: number,
   marca: string,
   dominio: { dominio: string; expiraMs: number | null } | null,
-): { subject: string; heading: string; paragraphs: string[]; footnote: string } {
-  const fecha = fechaLocal(r.venceMs);
-  const conceptos = r.conceptos.length === 1 ? r.conceptos[0] : `${r.conceptos.slice(0, -1).join(', ')} y ${r.conceptos[r.conceptos.length - 1]}`;
+): { subject: string; label: string; preheader: string; heading: string; paragraphs: string[]; details: { label: string; value: string }[]; footnote: string } {
+  const fecha = fechaCorreo(r.venceMs);
+  const varios = r.conceptos.length > 1;
+  const conceptos = varios ? `${r.conceptos.slice(0, -1).join(', ')} y ${r.conceptos[r.conceptos.length - 1]}` : r.conceptos[0];
   const paragraphs = [
-    `El ${fecha} se renueva${r.conceptos.length > 1 ? 'n' : ''} por un año ${r.conceptos.length > 1 ? 'los siguientes servicios' : 'el servicio'}: ${conceptos}.`,
-    `El importe previsto es de ${importe(r.baseCents, r.currency)} + IVA (${importe(r.totalCents, r.currency)} con IVA). Recibirá la factura en esta dirección y podrá pagarla desde el Área de clientes.`,
+    `${varios ? 'Los servicios indicados en el resumen se renuevan' : 'El servicio indicado en el resumen se renueva'} por un año en la fecha de renovación.`,
+    'Recibirá la factura en esta dirección y podrá pagarla desde el Área de clientes.',
   ];
   if (dominio) {
     paragraphs.push(
-      `La renovación incluye el dominio ${dominio.dominio}${dominio.expiraMs ? `, que caduca el ${fechaUtc(dominio.expiraMs)}` : ''}. El dominio se renueva una vez cobrada la factura: si no se paga, deja de funcionar al caducar, con la web y el correo que dependen de él.`,
+      'Con esta renovación se renueva también su dominio. **El dominio se renueva una vez cobrada la factura**: si no se paga, deja de funcionar al caducar, con la web y el correo que dependen de él.',
     );
   }
   paragraphs.push('Si desea modificar o dar de baja algún servicio antes de la renovación, responda a este correo.');
+  const semana = dias <= 7;
   return {
-    subject: `${dias <= 7 ? 'Su renovación anual es dentro de una semana' : 'Próxima renovación anual'} · ${marca}`,
-    heading: dias <= 7 ? 'Su renovación anual es dentro de una semana' : 'Próxima renovación anual de sus servicios',
+    subject: `${semana ? 'Su renovación anual es dentro de una semana' : 'Próxima renovación anual'} · ${marca}`,
+    label: 'Renovación',
+    preheader: `${varios ? 'Sus servicios se renuevan' : 'Su servicio se renueva'} el ${fecha}.`,
+    heading: semana ? 'Su renovación anual es dentro de una semana' : 'Próxima renovación anual de sus servicios',
     paragraphs,
+    details: [
+      { label: varios ? 'Servicios' : 'Servicio', value: conceptos },
+      { label: 'Fecha de renovación', value: fecha },
+      { label: 'Importe', value: `${importe(r.baseCents, r.currency)} + IVA` },
+      { label: 'Importe con IVA', value: importe(r.totalCents, r.currency) },
+      ...(dominio ? [{ label: 'Dominio', value: dominio.dominio }] : []),
+      ...(dominio?.expiraMs ? [{ label: 'Caducidad del dominio', value: fechaCorreo(dominio.expiraMs) }] : []),
+    ],
     footnote: 'Este recordatorio se envía 30 y 7 días antes de cada renovación anual.',
   };
 }
@@ -243,15 +256,12 @@ async function enviarRecordatorio(fila: FilaRecordatorio, r: Renovacion, dias: n
       replyTo: profile.email || undefined,
       formal: true,
       subject: texto.subject,
+      label: texto.label,
+      preheader: texto.preheader,
       heading: texto.heading,
-      paragraphs: texto.paragraphs,
-      details: [
-        { label: 'Fecha de renovación', value: fechaLocal(r.venceMs) },
-        { label: 'Importe', value: `${importe(r.baseCents, r.currency)} + IVA` },
-        { label: 'Importe con IVA', value: importe(r.totalCents, r.currency) },
-        ...(dominio ? [{ label: 'Dominio', value: dominio.dominio }] : []),
-      ],
-      action: base ? { label: 'Abrir el Área de clientes', url: `${base}/clientes/facturas` } : undefined,
+      paragraphs: [saludoCorreo(ws.contact_name || ws.name), ...texto.paragraphs],
+      details: texto.details,
+      action: base ? { label: 'Ver las facturas', url: `${base}/clientes/facturas` } : undefined,
       footnote: texto.footnote,
       idempotencyKey: `renovacion:${ws.id}:${r.venceMs}:${dias}`,
     });
@@ -393,11 +403,24 @@ function renovado(d: FilaDominio, filaId: string, nuevaMs: number, facturaId: st
   auditSystem('domain_renewed', `${d.dominio}: ${detalle}, caduca el ${fechaUtc(nuevaMs)}`, d.workspace_id ? { type: 'workspace', id: d.workspace_id } : undefined);
 }
 
-async function avisarAdministracion(d: FilaDominio, expiraMs: number, titulo: string, parrafos: string[]): Promise<void> {
+/** Aviso a la administración sobre la renovación de un dominio: los datos del dominio van en el resumen. */
+async function avisarAdministracion(d: FilaDominio, expiraMs: number, titulo: string, parrafos: string[], motivo?: string): Promise<void> {
+  const panel = skywayPublicUrl();
   await notifyAdmin({
     subject: `${titulo}: ${d.dominio}`,
-    heading: `${titulo}: ${d.dominio}`,
+    label: 'Dominio',
+    preheader: `${d.dominio} caduca el ${fechaCorreo(expiraMs)}.`,
+    heading: titulo,
+    alertTitle: `${titulo}: ${d.dominio}`,
     paragraphs: parrafos,
+    details: [
+      { label: 'Dominio', value: d.dominio },
+      { label: 'Cuenta', value: nombreCuenta(d.workspace_id) },
+      { label: 'Registrador', value: d.registrador === 'cloudflare' ? 'Cloudflare' : d.registrador === 'dondominio' ? 'Dondominio' : d.registrador },
+      { label: 'Caducidad', value: fechaCorreo(expiraMs) },
+      ...(motivo ? [{ label: 'Motivo', value: motivo.slice(0, 500) }] : []),
+    ],
+    action: panel && d.workspace_id ? { label: 'Ver la cuenta', url: `${panel}/workspaces/${d.workspace_id}?tab=facturacion` } : undefined,
     workspaceId: d.workspace_id,
     dedupeKey: `renovacion-dominio:${d.dominio}:${expiraMs}`,
   });
@@ -447,8 +470,8 @@ async function renovarDominio(d: FilaDominio, nowMs: number): Promise<void> {
       marcarPeriodo(p.id, { estado: 'fallida', ultimo_error: 'La renovación no consta en el registrador.' });
       auditSystem('domain_renewal_failed', `${d.dominio}: no consta en el registrador`, d.workspace_id ? { type: 'workspace', id: d.workspace_id } : undefined);
       await avisarAdministracion(d, expira, 'Renovación del dominio sin confirmar', [
-        `Se pidió renovar ${d.dominio} (cobrado) y el registrador no lo confirma: sigue caducando el ${fechaUtc(expira)}.`,
-        'No se vuelve a intentar sola para no pagarlo dos veces. Compruébalo en el panel del registrador y renuévalo allí si hace falta.',
+        'Se solicitó la renovación del dominio, ya cobrada, y el registrador no la confirma: la caducidad no ha cambiado.',
+        'No se vuelve a intentar automáticamente para no pagarla dos veces. Compruébalo en el panel del registrador y renuévalo allí si es necesario.',
       ]);
     }
     return;
@@ -480,13 +503,13 @@ async function renovarDominio(d: FilaDominio, nowMs: number): Promise<void> {
       'Dominio sin renovar por falta de cobro',
       d.registrador === 'cloudflare'
         ? [
-            `${d.dominio} (${nombreCuenta(d.workspace_id)}) caduca el ${fechaUtc(expira)} y su renovación anual no consta pagada.`,
+            'La renovación anual del dominio no consta pagada.',
             'Cloudflare lo renovará automáticamente a cargo de Nubimio al caducar: su API no permite renovar a demanda. Si no quieres renovarlo, desactiva la renovación automática en el panel de Cloudflare.',
-            'Si el cliente paga antes, no hay que hacer nada.',
+            'Si el cliente paga antes, no es necesario hacer nada.',
           ]
         : [
-            `${d.dominio} (${nombreCuenta(d.workspace_id)}) caduca el ${fechaUtc(expira)} y su renovación anual no consta pagada.`,
-            'No se renovará: la renovación automática del registrador está desactivada. Si el cliente paga antes de caducar (o en los 30 días siguientes), se renueva solo.',
+            'La renovación anual del dominio no consta pagada.',
+            'No se renovará: la renovación automática del registrador está desactivada. Si el cliente paga antes de caducar (o en los 30 días siguientes), se renueva automáticamente.',
             'Si prefieres renovarlo igualmente, hazlo en el panel de Dondominio.',
           ],
     );
@@ -536,10 +559,16 @@ async function renovarDominio(d: FilaDominio, nowMs: number): Promise<void> {
     }
     marcarPeriodo(filaId, { estado: 'fallida', ultimo_error: e.message });
     auditSystem('domain_renewal_failed', `${d.dominio}: ${e.message.slice(0, 200)}`, d.workspace_id ? { type: 'workspace', id: d.workspace_id } : undefined);
-    await avisarAdministracion(d, expira, 'No se ha podido renovar el dominio', [
-      `La renovación de ${d.dominio} está cobrada, pero el registrador la ha rechazado: ${e.message}`,
-      `Caduca el ${fechaUtc(expira)}. Renuévalo en el panel del registrador; no se vuelve a intentar sola para no pagarlo dos veces.`,
-    ]);
+    await avisarAdministracion(
+      d,
+      expira,
+      'No se ha podido renovar el dominio',
+      [
+        'La renovación del dominio está cobrada, pero el registrador la ha rechazado.',
+        'Renuévalo en el panel del registrador: no se vuelve a intentar automáticamente para no pagarla dos veces.',
+      ],
+      e.message,
+    );
   }
 }
 

@@ -653,6 +653,8 @@ export const TITULOS_ADMIN: Record<string, string> = {
   portal_key_created: 'Clave del Área de clientes creada',
   portal_key_revoked: 'Clave del Área de clientes revocada',
   portal_settings_updated: 'Ajustes del Área de clientes modificados',
+  brand_logo_updated: 'Logotipo de los correos cambiado',
+  brand_logo_removed: 'Logotipo de los correos quitado (vuelve el de Nubimio)',
   portal_test_email: 'Correo de prueba del Área de clientes enviado',
   product_archived: 'Producto archivado',
   product_created: 'Producto creado',

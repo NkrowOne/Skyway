@@ -21,6 +21,8 @@ import { MailError, verifySmtp } from '../mailer';
 import { BillingProfile, InvoiceRow } from '../types';
 
 const profileSchema = z.object({
+  // Nombre comercial: encabeza presupuestos y facturas; vacío = la razón social.
+  tradeName: z.string().trim().max(120).optional(),
   companyName: z.string().trim().max(120).optional(),
   taxId: z.string().trim().max(60).optional(),
   address: z.string().trim().max(400).optional(),
@@ -182,6 +184,7 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
       return exigirSesionDeSkyway(reply, 'La cuenta bancaria, Stripe y el correo saliente se cambian en Skyway, con la sesión iniciada.');
     }
     const next: BillingProfile = {
+      tradeName: body.tradeName ?? current.tradeName,
       companyName: body.companyName ?? current.companyName,
       taxId: body.taxId ?? current.taxId,
       address: body.address ?? current.address,

@@ -8,7 +8,20 @@ import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { currentUser, hashApiToken, requireAdmin, requireSession } from '../auth';
 import { audit } from '../audit';
-import { adminNotifyEmail, brandName, canSendMail, getPortalSettings, portalPublicUrl, savePortalSettings, sendBrandMail } from '../brandmail';
+import {
+  adminNotifyEmail,
+  brandLogo,
+  brandName,
+  canSendMail,
+  getPortalSettings,
+  hasCustomBrandLogo,
+  MAX_LOGO_BYTES,
+  portalPublicUrl,
+  saveBrandLogo,
+  savePortalSettings,
+  sendBrandMail,
+  validarLogo,
+} from '../brandmail';
 import { cuentaTick } from '../cuentanubimio';
 import { getPortalKey, insertPortalKey, listPortalKeys, revokePortalKey } from '../db';
 import { exigirSesionDeSkyway } from '../gestionauth';
@@ -20,6 +33,8 @@ const MAX_CLAVES_VIVAS = 20;
 function settingsView() {
   return {
     ...getPortalSettings(),
+    // Añadido al contrato: si los correos llevan un logotipo subido (si no, el de Nubimio).
+    customLogo: hasCustomBrandLogo(),
     // Añadido al contrato: URL pública del panel para los saltos al panel de
     // Skyway cuando no hay SKYWAY_DOMAIN (con él, manda el dominio y no se edita).
     skywayUrl: skywayPublicUrl(),
@@ -39,6 +54,8 @@ const settingsSchema = z
     publicUrl: urlOVacia('La dirección de la web debe empezar por https:// (o http://) y no contener parámetros.').optional(),
     brandName: z.string().trim().max(120).optional(),
     supportEmail: z.union([z.literal(''), z.string().trim().email('El correo de soporte no es válido.').max(200)]).optional(),
+    // Pie de los correos a clientes (el WhatsApp sale de Ajustes → WhatsApp).
+    activity: z.string().trim().max(120).optional(),
     loginEnabled: z.boolean().optional(),
     ssoEnabled: z.boolean().optional(),
     skywayUrl: urlOVacia('La dirección del panel debe empezar por https:// (o http://) y no contener parámetros.').optional(),
@@ -80,6 +97,33 @@ export async function portalAdminRoutes(app: FastifyInstance): Promise<void> {
     // al planificador. El resto de ajustes no le dice nada nuevo a Mailway.
     if (skywayUrl !== undefined || rest.brandName !== undefined) void cuentaTick();
     audit(req, 'portal_settings_updated', { type: 'settings', id: 'portal', detail: Object.keys(parsed.data).join(', ') });
+    return settingsView();
+  });
+
+  // Logotipo de los correos de marca. Va en la cabecera en tinta: tiene que ser
+  // claro. Solo con la sesión de Skyway: no está en la lista de la clave de
+  // gestión (lo que se pone en cada correo a los clientes se decide aquí).
+  app.get('/api/portal-admin/logo', async (_req, reply) => {
+    reply.header('Content-Type', 'image/png').header('Cache-Control', 'no-store');
+    return reply.send(brandLogo());
+  });
+
+  app.put('/api/portal-admin/logo', { preHandler: requireSession, bodyLimit: Math.ceil(MAX_LOGO_BYTES * 1.4) + 1024 }, async (req, reply) => {
+    const parsed = z.object({ png: z.string().max(Math.ceil(MAX_LOGO_BYTES * 1.4)) }).strict().safeParse(req.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ error: 'Envía el logotipo en PNG codificado en base64.', code: 'validation' });
+    const limpio = parsed.data.png.replace(/^data:image\/png;base64,/, '').replace(/\s+/g, '');
+    if (!/^[A-Za-z0-9+/]*={0,2}$/.test(limpio)) return reply.code(400).send({ error: 'El logotipo no está codificado en base64.', code: 'validation' });
+    const png = Buffer.from(limpio, 'base64');
+    const error = validarLogo(png);
+    if (error) return reply.code(400).send({ error, code: 'invalid_logo' });
+    saveBrandLogo(png);
+    audit(req, 'brand_logo_updated', { type: 'settings', id: 'portal', detail: `${png.length} bytes` });
+    return settingsView();
+  });
+
+  app.delete('/api/portal-admin/logo', { preHandler: requireSession }, async (req) => {
+    saveBrandLogo(null);
+    audit(req, 'brand_logo_removed', { type: 'settings', id: 'portal' });
     return settingsView();
   });
 
@@ -135,12 +179,18 @@ export async function portalAdminRoutes(app: FastifyInstance): Promise<void> {
       to,
       kind: 'test',
       subject: `Correo de prueba · ${brandName()}`,
+      label: 'Prueba',
+      preheader: 'Vista previa de los correos que reciben tus clientes.',
       heading: 'Correo de prueba',
       paragraphs: [
-        'Este es un correo de prueba del Área de clientes. Así verán tus clientes los correos que envía Skyway.',
-        url ? `El Área de clientes está en ${url}/clientes.` : 'El Área de clientes todavía no tiene una dirección configurada.',
+        'Este es un correo de prueba del Área de clientes. Así verán tus clientes los correos de tu marca, con el logotipo y el pie de los ajustes.',
+        ...(url ? [] : ['El Área de clientes todavía no tiene una dirección configurada.']),
       ],
-      ...(url ? { action: { label: 'Accede al Área de clientes', url: `${url}/clientes/entrar` } } : {}),
+      details: [
+        { label: 'Marca', value: brandName() },
+        { label: 'Área de clientes', value: url ? `${url}/clientes` : '' },
+      ],
+      ...(url ? { action: { label: 'Acceder al Área de clientes', url: `${url}/clientes/entrar` } } : {}),
     });
     audit(req, 'portal_test_email', { type: 'email', id: to, detail: r.ok ? 'enviado' : 'fallido' });
     if (!r.ok) return { ok: false, to, error: `No se ha podido enviar el correo de prueba: ${r.error}` };

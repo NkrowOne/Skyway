@@ -44,6 +44,12 @@ export interface MailAttachment {
   filename: string;
   contentType: string;
   content: Buffer;
+  /**
+   * Imagen en línea: el HTML la usa con `cid:<contentId>` (el logotipo de los
+   * correos de marca). Va dentro de un multipart/related junto al HTML, con
+   * disposición `inline`, y no se ofrece como adjunto.
+   */
+  contentId?: string;
 }
 
 export interface MailMessage {
@@ -51,6 +57,12 @@ export interface MailMessage {
   subject: string;
   text: string;
   html?: string;
+  /**
+   * El mismo HTML sin las imágenes en línea (p. ej. la marca en texto en vez
+   * del logotipo), para un transporte que no las admite: un `cid:` sin su
+   * imagen se vería como una imagen rota.
+   */
+  htmlSinImagenes?: string;
   attachments?: MailAttachment[];
   replyTo?: string;
 }
@@ -268,7 +280,7 @@ function valorExtendido(valor: string): string {
   return salida;
 }
 
-function parteAdjunto(adj: MailAttachment): string {
+function parteAdjunto(adj: MailAttachment, enLinea = false): string {
   // El nombre puede venir de datos del cliente: fuera rutas y caracteres de control.
   const nombre = limpiarCabecera(adj.filename).replace(/[\\/]/g, '_') || 'adjunto.bin';
   const tipo = limpiarCabecera(adj.contentType) || 'application/octet-stream';
@@ -279,16 +291,28 @@ function parteAdjunto(adj: MailAttachment): string {
     : `"${palabrasCodificadas(nombre).replace(/\r\n /g, ' ')}"`;
   // Con nombre no ASCII se emiten los dos formatos: `filename` con encoded-word para
   // los clientes viejos y `filename*` (RFC 2231) para los modernos, que lo prefieren.
+  const cid = enLinea && adj.contentId ? idEnLinea(adj.contentId) : '';
+  const modo = cid ? 'inline' : 'attachment';
   const disposicion = esAscii(nombre)
-    ? `Content-Disposition: attachment; filename=${nombreCabecera}`
-    : `Content-Disposition: attachment; filename=${nombreCabecera};${CRLF} filename*=UTF-8''${valorExtendido(nombre)}`;
+    ? `Content-Disposition: ${modo}; filename=${nombreCabecera}`
+    : `Content-Disposition: ${modo}; filename=${nombreCabecera};${CRLF} filename*=UTF-8''${valorExtendido(nombre)}`;
   return [
     `Content-Type: ${tipo}; name=${nombreCabecera}`,
     'Content-Transfer-Encoding: base64',
+    ...(cid ? [`Content-ID: <${cid}>`] : []),
     disposicion,
     '',
     base64Lineas(adj.content),
   ].join(CRLF);
+}
+
+/**
+ * Identificador de una imagen en línea: solo letras, cifras y `._@-`, sin
+ * `<>` ni saltos de línea (va en una cabecera). Si no cumple, se descarta y la
+ * imagen viaja como adjunto normal.
+ */
+function idEnLinea(id: string): string {
+  return /^[A-Za-z0-9._@-]{1,100}$/.test(id) ? id : '';
 }
 
 /** Envuelve varias partes en un multipart con su frontera y el cierre `--frontera--`. */
@@ -302,20 +326,24 @@ function envolver(partes: string[], tipo: string, limite: string): string {
  * del diálogo SMTP. La estructura depende de lo que haya: texto suelto,
  * multipart/alternative con HTML y multipart/mixed cuando hay adjuntos.
  */
-function construirMime(cfg: SmtpConfig, msg: MailMessage, ahora = new Date()): string {
-  const adjuntos = msg.attachments ?? [];
+export function construirMime(cfg: SmtpConfig, msg: MailMessage, ahora = new Date()): string {
+  // Las imágenes en línea solo tienen sentido con HTML: sin él viajan como adjuntos.
+  const enLinea = msg.html ? (msg.attachments ?? []).filter((a) => a.contentId && idEnLinea(a.contentId)) : [];
+  const adjuntos = (msg.attachments ?? []).filter((a) => !enLinea.includes(a));
   // `text` llega de una frontera HTTP: si falta, mejor un cuerpo vacío que un TypeError.
   const texto = typeof msg.text === 'string' ? msg.text : '';
   let contenido: string;
   if (msg.html) {
+    let html = parteTexto(msg.html, 'html');
+    if (enLinea.length > 0) html = envolver([html, ...enLinea.map((a) => parteAdjunto(a, true))], 'multipart/related', frontera());
     const limite = frontera();
-    contenido = envolver([parteTexto(texto, 'plain'), parteTexto(msg.html, 'html')], 'multipart/alternative', limite);
+    contenido = envolver([parteTexto(texto, 'plain'), html], 'multipart/alternative', limite);
   } else {
     contenido = parteTexto(texto, 'plain');
   }
   if (adjuntos.length > 0) {
     const limite = frontera();
-    contenido = envolver([contenido, ...adjuntos.map(parteAdjunto)], 'multipart/mixed', limite);
+    contenido = envolver([contenido, ...adjuntos.map((a) => parteAdjunto(a))], 'multipart/mixed', limite);
   }
 
   const cabeceras = [
