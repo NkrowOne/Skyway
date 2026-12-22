@@ -11,7 +11,7 @@ const ESTADO: Record<CorreoPreparado['estado'], { tone: 'ok' | 'warn' | 'err' | 
   borrador: { tone: 'warn', label: 'Pendiente de enviar' },
   enviando: { tone: 'warn', label: 'Envío sin confirmar' },
   enviado: { tone: 'ok', label: 'Enviado' },
-  fallido: { tone: 'err', label: 'Fallido' },
+  fallido: { tone: 'err', label: 'No enviado' },
   descartado: { tone: 'neutral', label: 'Descartado' },
 };
 

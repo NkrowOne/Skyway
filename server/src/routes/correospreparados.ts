@@ -36,7 +36,7 @@ const prepararSchema = z
         nombre: linea(120).pipe(z.string().regex(/^[^/\\"<>:|?*]+\.pdf$/i, 'El nombre del adjunto debe acabar en .pdf.')),
         contenido: z
           .string()
-          .max(MAX_BASE64, `El PDF no puede pasar de ${MAX_PDF_CORREO_BYTES / 1024 / 1024} MB.`)
+          .max(MAX_BASE64, `El PDF no puede superar los ${MAX_PDF_CORREO_BYTES / 1024 / 1024} MB.`)
           .regex(/^[A-Za-z0-9+/]+={0,2}$/, 'El adjunto no es un PDF válido.'),
       })
       .strict()

@@ -127,7 +127,7 @@ export async function prepararCorreo(
   const para = d.para.trim().toLowerCase();
   if (!EMAIL_RE.test(para)) throw new CorreoPreparadoError(400, 'validation', 'La dirección de destino no es válida.');
   if (d.pdf) {
-    const error = errorPdf(d.pdf.datos) ?? (d.pdf.datos.length > MAX_PDF_CORREO_BYTES ? `El PDF no puede pasar de ${MAX_PDF_CORREO_BYTES / 1024 / 1024} MB.` : null);
+    const error = errorPdf(d.pdf.datos) ?? (d.pdf.datos.length > MAX_PDF_CORREO_BYTES ? `El PDF no puede superar los ${MAX_PDF_CORREO_BYTES / 1024 / 1024} MB.` : null);
     if (error) throw new CorreoPreparadoError(400, 'invalid_pdf', error);
   }
   const contenido = JSON.stringify(d.contenido);
