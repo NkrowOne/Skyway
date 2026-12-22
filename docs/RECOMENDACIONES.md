@@ -24,8 +24,10 @@ Nubimio. Aquí está cómo se aplican.
 | Importe | `descuentoCents`. Cada recomendación guarda el vigente al indicar el código; cambiarlo exige una versión nueva de las condiciones (`409 condiciones`) |
 
 **Si el alta recomendada se devuelve** (rectificada por entero): un descuento sin
-aplicar queda `anulado`; uno que ya está en una factura o en un presupuesto enviado
-no se retira.
+aplicar queda `anulado`; uno que ya está en una factura o en un presupuesto aceptado
+no se retira. Si está en un presupuesto enviado y sin aceptar, esa versión deja de
+poder aceptarse (`409 quote_changed`) y la administración recibe un aviso para enviar
+otra, ya sin el descuento; el correo de esa versión explica el motivo al cliente.
 
 **Al apagar el programa** no se admiten códigos nuevos. Las recomendaciones ya
 indicadas siguen su curso y los descuentos concedidos se aplican.

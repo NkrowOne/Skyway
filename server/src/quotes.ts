@@ -50,7 +50,7 @@ import { renderInvoicePdf } from './invoicepdf';
 import { LineDraft, applyAccountDiscount, computeTotals, cuota, issueInvoice, legalMention, markIssuedInvoicePaid, roundCents } from './routes/billing';
 import { getBillingAutomation } from './billingsettings';
 import { alCobrarFactura } from './pagos';
-import { ETIQUETA_PREMIO, copiarRecomendacion, descuentoAplicable, desvincularRecomendacion, premioPendiente, vincularDesdeSolicitud } from './recomendaciones';
+import { ETIQUETA_PREMIO, copiarRecomendacion, descuentoAplicable, desvincularRecomendacion, premioAnulado, premioPendiente, premioVigente, vincularDesdeSolicitud } from './recomendaciones';
 import { skywayPublicUrl } from './sso';
 import { planNoCabe, suscribirExcesoDelPlan } from './tope';
 import { Provision, condicionDelPlan, describeProvision, enqueueProvisionJobsTx, parseProvision, provisionAfterCommit, provisioningLines, runProvisionJobs } from './provision';
@@ -1510,6 +1510,20 @@ export async function sendQuote(
   return res.ok ? { quote: sent, url, emailed: true, newVersion } : { quote: sent, url, emailed: false, emailError: res.error, newVersion };
 }
 
+/**
+ * El cliente recibió antes una versión con el descuento por recomendación y la de
+ * ahora no lo lleva porque se anuló: el correo le dice el motivo. Texto de Legal,
+ * que no nombra al otro negocio (`docs/RECOMENDACIONES.md`).
+ */
+export function avisoDescuentoAnulado(q: QuoteRow): string | null {
+  if (sentContent(q).lines.some((l) => l.recomendacionId)) return null;
+  const anteriores = negocioAll<{ content: string }>('SELECT content FROM quote_versions WHERE quote_id = ? AND version < ?', q.id, q.version);
+  const anulado = anteriores.some((v) =>
+    (safeParse<Partial<QuoteContent>>(v.content, {}).lines ?? []).some((l) => l.recomendacionId && premioAnulado(l.recomendacionId)),
+  );
+  return anulado ? 'El descuento por recomendación ya no está disponible, porque la contratación recomendada se ha anulado.' : null;
+}
+
 async function emailQuoteToClient(q: QuoteRow, url: string | null, message?: string): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!url) return { ok: false, error: 'Configura la URL pública del Área de clientes para enviar el enlace del presupuesto.' };
   if (!canSendMail()) return { ok: false, error: 'No hay servidor de correo configurado en Contabilidad.' };
@@ -1528,6 +1542,8 @@ async function emailQuoteToClient(q: QuoteRow, url: string | null, message?: str
     `Le enviamos su presupuesto. Puede revisarlo y aceptarlo en línea, o solicitar cambios desde la misma página.${pdf ? ' También se lo adjuntamos en PDF.' : ''}`,
   ];
   if (alAceptar) parrafos.push(getStripeSecretKey() ? 'El pago se realiza con tarjeta desde un enlace de pago o por transferencia bancaria.' : 'El pago se realiza por transferencia bancaria.');
+  const anulado = avisoDescuentoAnulado(q);
+  if (anulado) parrafos.push(anulado);
   if (message?.trim()) parrafos.push(message.trim().slice(0, 2000));
   return sendBrandMail({
     to: q.email,
@@ -1905,6 +1921,9 @@ export function acceptQuote(q: QuoteRow, input: QuoteAcceptInput, actor: QuoteAc
     if (!v) throw new QuoteError(409, 'quote_changed', 'No se encuentra la versión enviada del presupuesto.');
     const c = safeParse<QuoteContent>(v.content, quoteContent(actual));
     assertSendable(actual, c);
+    if (c.lines.some((l) => l.recomendacionId && !premioVigente(l.recomendacionId))) {
+      throw new QuoteError(409, 'quote_changed', 'El descuento por recomendación de este presupuesto se ha anulado. Recibirás una versión nueva para aceptarla.');
+    }
     const now = Date.now();
 
     // 3. Cuenta.

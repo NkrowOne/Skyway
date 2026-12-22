@@ -224,12 +224,12 @@ function facturasDelPremio(r: Premio): string[] {
   ).map((f) => f.id);
 }
 
-interface PresupuestoDelPremio { id: string; deposit_invoice_id: string | null; balance_invoice_id: string | null }
+export interface PresupuestoDelPremio { id: string; number: string; status: string; deposit_invoice_id: string | null; balance_invoice_id: string | null }
 
 /** Presupuestos que se lo han ofrecido al cliente: enviados o aceptados, en su versión vigente. */
-function presupuestosDelPremio(r: Premio): PresupuestoDelPremio[] {
+export function presupuestosDelPremio(r: Premio): PresupuestoDelPremio[] {
   return negocioAll<PresupuestoDelPremio>(
-    `SELECT DISTINCT q.id, q.deposit_invoice_id, q.balance_invoice_id
+    `SELECT DISTINCT q.id, q.number, q.status, q.deposit_invoice_id, q.balance_invoice_id
        FROM quotes q JOIN quote_versions v ON v.quote_id = q.id AND v.version = q.version, json_each(v.content, '$.lines') l
       WHERE q.workspace_id = ? AND q.status IN ('sent', 'changes_requested', 'accepted') AND json_extract(l.value, '$.recomendacionId') = ?`,
     r.workspace_id,
@@ -246,6 +246,18 @@ export function premioUtilizado(r: Premio, salvoPresupuesto?: string): boolean {
   if (presupuestos.some((q) => q !== suyo)) return true;
   return facturasDelPremio(r).some((f) => f !== suyo?.deposit_invoice_id && f !== suyo?.balance_invoice_id);
 }
+
+/**
+ * ¿Está ya aplicado? En una factura o en un presupuesto aceptado. Uno enviado solo
+ * lo reserva: si el alta recomendada se devuelve antes de aceptarlo, se anula.
+ */
+export const premioAplicado = (r: Premio): boolean => facturasDelPremio(r).length > 0 || presupuestosDelPremio(r).some((q) => q.status === 'accepted');
+
+/** ¿Se anuló el descuento, porque el alta recomendada se devolvió? */
+export const premioAnulado = (id: string): boolean => !!negocioGet("SELECT 1 FROM recomendaciones WHERE id = ? AND estado = 'anulada'", id);
+
+/** ¿Sigue vigente el descuento de una versión ya enviada? */
+export const premioVigente = (id: string): boolean => !!negocioGet("SELECT 1 FROM recomendaciones WHERE id = ? AND estado = 'concedida'", id);
 
 /**
  * ¿Los descuentos que llevan estas líneas son de verdad? Lo que llega de fuera

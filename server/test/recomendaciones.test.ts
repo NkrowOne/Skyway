@@ -16,7 +16,7 @@ import {
 } from '../src/db';
 import { generatePortalKey } from '../src/portalauth';
 import { recomendacionesTick } from '../src/premiosrecomendacion';
-import { QuoteActor, QuoteRow, acceptQuote, createQuote, duplicateQuote, getQuote, markQuotePaid, portalQuoteView, quoteAdminView, rejectQuote, sendQuote } from '../src/quotes';
+import { QuoteActor, QuoteRow, acceptQuote, avisoDescuentoAnulado, createQuote, duplicateQuote, getQuote, markQuotePaid, portalQuoteView, quoteAdminView, rejectQuote, sendQuote } from '../src/quotes';
 import {
   RecomendacionRow, codigoDeCuenta, guardarAjustesRecomendaciones, normalizarCodigo, premioPendiente, premiosValidos, recomendacionDePresupuesto, suprimirRecomendaciones, vincularRecomendacion,
 } from '../src/recomendaciones';
@@ -421,6 +421,36 @@ describe('uso en una contratación', () => {
     expect((await sendQuote(getQuote(q.id)!, { sendEmail: false }, 'pruebas')).newVersion).toBe(false);
     rejectQuote(getQuote(q.id)!, 'No', publico);
     expect(premioPendiente(r.ws.id)).not.toBeNull();
+  });
+
+  it('si el alta recomendada se devuelve antes de aceptar, pide una versión nueva; aceptado, no cambia', async () => {
+    const devolver = async (q: QuoteRow) => {
+      issueInvoice((await call('POST', `/api/invoices/${q.deposit_invoice_id}/rectify`, token, { reason: 'Devolución del alta' })).json.invoice.id);
+      recomendacionesTick();
+    };
+    const r = recomendador();
+    const alta = await contratar({ codigo: codigoDeCuenta(r.ws.id) });
+    const q = nuevo(r.ws);
+    await sendQuote(q, { sendEmail: false }, 'pruebas');
+    await devolver(alta);
+    expect(rec(alta)?.estado).toBe('anulada');
+    expect(() => aceptar(q.id, r.ws)).toThrow(/versión nueva/);
+    expect(negocioGet<{ title: string }>("SELECT title FROM alerts WHERE dedupe_key = ?", `recomendacion_anulada:${q.id}`)?.title).toContain(q.number);
+    expect(quoteAdminView(getQuote(q.id)!)).toMatchObject({ dirty: true, descuentoRecomendacionCents: 0 });
+    expect((await sendQuote(getQuote(q.id)!, { sendEmail: false }, 'pruebas')).newVersion).toBe(true);
+    expect(avisoDescuentoAnulado(getQuote(q.id)!)).toContain('ya no está disponible');
+    aceptar(q.id, r.ws);
+    expect(getInvoice(getQuote(q.id)!.deposit_invoice_id!)!.subtotal_cents).toBe(5000);
+
+    const r2 = recomendador();
+    const alta2 = await contratar({ codigo: codigoDeCuenta(r2.ws.id) });
+    const q2 = nuevo(r2.ws);
+    await sendQuote(q2, { sendEmail: false }, 'pruebas');
+    expect(avisoDescuentoAnulado(getQuote(q2.id)!)).toBeNull();
+    aceptar(q2.id, r2.ws);
+    await devolver(alta2);
+    expect(rec(alta2)?.estado).toBe('concedida');
+    expect(getInvoice(getQuote(q2.id)!.deposit_invoice_id!)!.subtotal_cents).toBe(3000);
   });
 
   it('con anticipo, el resto lo descuenta una sola vez', async () => {

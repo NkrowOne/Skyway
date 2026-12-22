@@ -7,14 +7,15 @@
  *
  * - El alta tiene que estar cobrada entera: con anticipo, también el resto.
  * - Si el alta se anula o se devuelve antes de aplicar el descuento, el premio
- *   queda sin efecto. Una vez en una factura o en un presupuesto enviado ya no se retira.
+ *   queda sin efecto, también si está en un presupuesto sin aceptar. En una factura o
+ *   en un presupuesto aceptado ya no se retira.
  */
 import { auditSystem } from './audit';
 import { workspaceOverdueCents } from './billingauto';
-import { getInvoice, getWorkspace, listRectificationsOf, listWorkspaceUsers, negocioAll, negocioGet, negocioRun, transaction } from './db';
+import { getInvoice, getWorkspace, insertAlert, listRectificationsOf, listWorkspaceUsers, negocioAll, negocioGet, negocioRun, transaction } from './db';
 import { alCobrarFactura } from './pagos';
 import { QuoteRow, acceptedContent, getQuote } from './quotes';
-import { RecomendacionRow, ajustesRecomendaciones, cuotaParaParticipar, premioPendiente, premioUtilizado } from './recomendaciones';
+import { RecomendacionRow, ajustesRecomendaciones, cuotaParaParticipar, premioAplicado, premioPendiente, presupuestosDelPremio } from './recomendaciones';
 import { InvoiceRow } from './types';
 import { safeParse } from './util';
 
@@ -112,9 +113,21 @@ function repasar(id: string, ahora: number): void {
     const q = r?.quote_id ? getQuote(r.quote_id) : null;
     if (!r || !q) return;
     if (r.estado === 'concedida') {
-      if (!premioUtilizado(r) && facturasDelAlta(q).some(devuelta)) {
+      if (!premioAplicado(r) && facturasDelAlta(q).some(devuelta)) {
+        const enviados = presupuestosDelPremio(r);
         negocioRun("UPDATE recomendaciones SET estado = 'anulada', motivo = 'devuelta', cerrada_at = ? WHERE id = ?", ahora, id);
         auditSystem('recomendacion_anulada', 'devuelta', { type: 'workspace', id: r.workspace_id });
+        // El cliente ya no puede aceptar esa versión (`acceptQuote`): hay que enviarle otra.
+        for (const e of enviados) {
+          insertAlert({
+            severity: 'warning',
+            type: 'recomendacion_anulada',
+            workspace_id: r.workspace_id,
+            title: `Reenvía el presupuesto ${e.number}`,
+            message: 'Lleva un descuento por recomendación que ha quedado anulado, porque el alta recomendada se devolvió. El cliente no puede aceptarlo hasta que reciba la versión nueva, sin el descuento.',
+            dedupe_key: `recomendacion_anulada:${e.id}`,
+          });
+        }
       }
       return;
     }
