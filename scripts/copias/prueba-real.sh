@@ -210,13 +210,18 @@ COMMIT_SKYWAY="$(git -C "$SRV/Skyway" rev-parse HEAD)"
 mkdir -p "$SRV/Mailway/deploy"
 printf '{\n  "name": "mailway",\n  "version": "8.8.8"\n}\n' > "$SRV/Mailway/package.json"
 printf 'MAIL_HOSTNAME=mail.prueba.test\nMAILWAY_SECRET=secreto-de-mailway-que-no-debe-salir\n' > "$SRV/Mailway/deploy/.env"
+# Otro fichero con estado, fuera de los volúmenes y de git, como el registro
+# antiguo del motor: Mailway lo elimina por su fecha, así que tiene que volver igual.
+REGISTRO_MW="$SRV/Mailway/deploy/.registros-motor/mailway-motor-20260101-000000.log.gz"
+( umask 077; mkdir -p "$(dirname "$REGISTRO_MW")"; printf 'registro del motor\n' | gzip -c > "$REGISTRO_MW" )
+touch -d '2026-01-01 00:00:00Z' "$REGISTRO_MW"
 cat > "$SRV/Mailway/deploy/copias.sh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 RAIZ="$(cd "$(dirname "$0")/.." && pwd)"
 case "${1:-}" in
   inventario)
-    printf '{"formato":1,"producto":"mailway","version":"8.8.8","raiz":"%s","git":{"commit":null,"rama":null,"origen":null},"instalacion":"skyway","env":"%s/deploy/.env","ficheros":["%s/deploy/.env"],"motor":{"serie":"0.16","imagen":"alpine","contenedor":"mailway-mail"},"panel":{"contenedor":"skyway-mailway-panel","volumen":null},"contenedores":["mailway-mail"],"volumenes":[{"nombre":"mailway-stalwart-data","rol":"motor-datos","descripcion":"Correo","consistencia":"parar","contenedores":["mailway-mail"]},{"nombre":"mailway-stalwart-config","rol":"motor-config","descripcion":"Arranque","consistencia":"parar","contenedores":["mailway-mail"]}],"ignorados":[{"nombre":"mailway-mail-certs","motivo":"Se regenera."}]}\n' "$RAIZ" "$RAIZ" "$RAIZ";;
+    printf '{"formato":1,"producto":"mailway","version":"8.8.8","raiz":"%s","git":{"commit":null,"rama":null,"origen":null},"instalacion":"skyway","env":"%s/deploy/.env","ficheros":["%s/deploy/.env","%s/deploy/.registros-motor/mailway-motor-20260101-000000.log.gz"],"motor":{"serie":"0.16","imagen":"alpine","contenedor":"mailway-mail"},"panel":{"contenedor":"skyway-mailway-panel","volumen":null},"contenedores":["mailway-mail"],"volumenes":[{"nombre":"mailway-stalwart-data","rol":"motor-datos","descripcion":"Correo","consistencia":"parar","contenedores":["mailway-mail"]},{"nombre":"mailway-stalwart-config","rol":"motor-config","descripcion":"Arranque","consistencia":"parar","contenedores":["mailway-mail"]}],"ignorados":[{"nombre":"mailway-mail-certs","motivo":"Se regenera."}]}\n' "$RAIZ" "$RAIZ" "$RAIZ" "$RAIZ";;
   parar) docker stop mailway-mail >/dev/null; echo parar >> /tmp/copias-prueba-mailway.log;;
   arrancar) docker start mailway-mail >/dev/null; echo arrancar >> /tmp/copias-prueba-mailway.log;;
   reaplicar)
@@ -234,10 +239,13 @@ case "${1:-}" in
 esac
 EOF
 chmod 755 "$SRV/Mailway/deploy/copias.sh"
-printf 'deploy/.env\ndeploy/.almacen-pendiente\n' > "$SRV/Mailway/.gitignore"
+printf 'deploy/.env\ndeploy/.almacen-pendiente\ndeploy/.registros-motor/\n' > "$SRV/Mailway/.gitignore"
 ( cd "$SRV/Mailway" && git init -q -b main && git add -A && git -c user.email=p@p -c user.name=p commit -qm "Mailway de prueba" \
   && git remote add origin https://origen.invalid/Mailway.git && git update-ref refs/remotes/origin/main HEAD && git branch -q --set-upstream-to=origin/main main )
 rm -f /tmp/copias-prueba-mailway.log
+estado_registro_mw() { sha256sum < "$REGISTRO_MW" && stat -c '%Y %a' "$REGISTRO_MW" "$(dirname "$REGISTRO_MW")" | sed '2s/^[0-9]* //'; }
+REGISTRO_MW_ANTES="$(estado_registro_mw)"
+registro_mw_igual() { [[ "$(estado_registro_mw)" == "$REGISTRO_MW_ANTES" ]]; }
 
 ( cd "$SRV/Skyway" && docker compose up -d >/dev/null 2>&1 )
 DATOS="$(docker volume inspect -f '{{.Mountpoint}}' skyway_skyway-data)"
@@ -415,9 +423,11 @@ comprobar "Una copia solo del correo lleva el motor y el panel de Mailway, y nad
 docker exec mailway-mail sh -c 'echo "borrado" > /datos/buzones/ana.eml'
 docker run --rm -v copias-prueba-suelto:/v "$IMG_ALPINE" sh -c 'rm /v/importante.txt'
 docker exec skyway-mailway-panel sh -c 'echo "estropeado" > /data/mailway.db'
+rm -rf "$(dirname "$REGISTRO_MW")"
 bash "$COPIAS" restaurar correo --ejecucion "$ID1" -y > "$TMP/r3.log" 2>&1 || { cat "$TMP/r3.log"; mal "restaurar correo ha fallado"; }
 comprobar "El correo de Ana vuelve" test "$(leer_vol mailway-stalwart-data buzones/ana.eml)" = "correo de ana"
 comprobar "El panel de Mailway vuelve" test "$(leer_vol skyway-mailway-panel-data mailway.db)" = "base del panel de mailway"
+comprobar "Los demás ficheros con estado de Mailway vuelven igual" registro_mw_igual
 comprobar "Mailway se ha parado y arrancado con su copias.sh" grep -q '^arrancar' /tmp/copias-prueba-mailway.log
 bash "$COPIAS" restaurar volumen copias-prueba-suelto --ejecucion "$ID1" -y > "$TMP/r4.log" 2>&1 || { cat "$TMP/r4.log"; mal "restaurar volumen ha fallado"; }
 comprobar "El volumen suelto vuelve" test "$(leer_vol copias-prueba-suelto importante.txt)" = "dato suelto"
@@ -583,6 +593,7 @@ comprobar "El código de Skyway vuelve en su commit" test "$(git -C "$SRV/Skyway
 comprobar "La rama de Skyway vuelve a seguir a GitHub" test "$(git -C "$SRV/Skyway" rev-parse --abbrev-ref '@{u}' 2>/dev/null)" = origin/main
 comprobar "El .env de Skyway vuelve" grep -q 'SKYWAY_DOMAIN=panel.prueba.test' "$SRV/Skyway/.env"
 comprobar "El .env de Mailway vuelve" grep -q 'MAILWAY_SECRET=secreto-de-mailway' "$SRV/Mailway/deploy/.env"
+comprobar "El registro antiguo del motor vuelve, con su fecha y solo para root" registro_mw_igual
 comprobar "La imagen de la web se carga desde la copia" docker image inspect skyway/demo-web:prueba01
 comprobar "La web vuelve con su rollback (sin GitHub)" grep -q '/api/deployments/dep_00000000000000eb/rollback Bearer sky_prueba' "$TMP/api.log"
 comprobar "La base se vuelve a desplegar" grep -q '/api/services/svc_00000000000000db/deploy' "$TMP/api.log"
