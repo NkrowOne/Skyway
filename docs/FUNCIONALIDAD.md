@@ -1318,7 +1318,9 @@ los 7 días (`exportacionesTick`). Contenido, rutas y límites en
 ### 3.3 Fin del contrato y supresión de los datos (`supresion.ts`, RGPD 2)
 
 Solo el administrador con la sesión del navegador (ni `sky_` ni `skg_`), y
-confirmando con el nombre de la cuenta:
+confirmando con el nombre de la cuenta. Pantalla: ficha de la cuenta, pestaña
+«Datos» (`DatosTab.tsx`), con la copia de los datos, el fin del contrato y la
+supresión, en ese orden:
 
 - `POST /api/workspaces/:id/fin-contrato` `{ confirm }` → `{ finAt, avisado }`:
   anota `contratos_fin` (idempotente), cancela sus suscripciones y avisa al cliente, de usted
