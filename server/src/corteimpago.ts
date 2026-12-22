@@ -29,9 +29,6 @@ import { getClientByRef, mailwayConfigured, mailwayProject, projectExternalRef, 
 import { pararOArrancarServicio } from './routes/services';
 import { safeParse } from './util';
 
-/** La pregunta y su respuesta viven en `cortado.ts`, que no depende del despliegue. */
-export { cortadaPorImpago } from './cortado';
-
 export type ObjetivoCorte = 'suspendido' | 'activo';
 
 interface FilaCorte {

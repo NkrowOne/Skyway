@@ -197,7 +197,7 @@ describe('GET /api/captacion/rebotes', () => {
     expect(r.status).toBe(200);
     // Con esa clave no se ve nada de lo que dice el correo.
     expect(r.json.rebotes).toEqual([{ slug: 'bar-uno', recibidaAt: expect.any(Number) }]);
-    expect(JSON.stringify(r.json)).not.toMatch(/@|550/);
+    expect(JSON.stringify(r.json)).not.toMatch(/@|\b550\b/);
     expect((await call('GET', '/api/captacion/respuestas', con(sinPermiso))).json.code).toBe('captacion_sin_permiso');
     expect((await call('GET', '/api/captacion/rebotes', con(clave))).status).toBe(400);
     expect((await call('GET', '/api/captacion/rebotes?desde=ayer', con(clave))).status).toBe(400);

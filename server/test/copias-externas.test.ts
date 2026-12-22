@@ -28,6 +28,7 @@ import {
   createUser,
   createWorkspaceRow,
   getUserByEmail,
+  createService,
   initDb,
   insertApiToken,
   listAlerts,
@@ -421,6 +422,20 @@ describe('peticiones al servidor', () => {
     expect(listAudit({ action: 'copias_externas_peticion' })[0].detail).toContain('ensayo · DOC20260004 · 20261222-120000');
   });
 
+  it('pide arrancar una web desde la copia, solo si es un servicio de repositorio del panel', async () => {
+    instalar();
+    const web = createService(proyecto.id, 'Web', 'web', 'git', { repoUrl: 'acme/web', branch: 'main', port: 3000, domains: [], webhookSecret: '' });
+    const base = createService(proyecto.id, 'Base', 'base', 'database', { template: 'postgres', version: '16' });
+    const r = await call('POST', `${RUTA}/peticiones`, admin(), { accion: 'ensayo', web: web.id });
+    expect(r.status, r.raw.toString()).toBe(202);
+    expect(r.json.peticion).toMatchObject({ accion: 'ensayo', web: web.id });
+    expect(listAudit({ action: 'copias_externas_peticion' })[0].detail).toContain(`ensayo · ${web.id}`);
+    for (const id of [base.id, 'svc_0123456789abcdef']) {
+      const otra = await call('POST', `${RUTA}/peticiones`, admin(), { accion: 'ensayo', web: id });
+      expect(otra.json.code, id).toBe('web_no_encontrada');
+    }
+  });
+
   it('un ensayo sin nada que ensayar o con un valor que no es válido se rechaza', async () => {
     instalar();
     for (const cuerpo of [
@@ -429,6 +444,7 @@ describe('peticiones al servidor', () => {
       { buzon: 'a@b.es; rm -rf /' },
       { buzon: 'Soporte@acme.es' },
       { proyecto: 'todos' },
+      { web: 'svc_x; rm -rf /' },
       { documento: 'DOC2026' },
       { documento: '../documentos.key' },
       { buzon: 'a@acme.es', alcance: 'todo' },

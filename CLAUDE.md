@@ -23,7 +23,8 @@ el proveedor HTTP de Traefik) está en
 **[docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.1**. Para configurar y
 desplegar bots, aplicaciones y webs (desde un repositorio o por la API), con la
 integración opcional de Skyway webtools, la guía para agentes es
-**[docs/DESPLIEGUE-IA.md](docs/DESPLIEGUE-IA.md)**.
+**[docs/DESPLIEGUE-IA.md](docs/DESPLIEGUE-IA.md)**; lo que puede hacer la clave
+de los agentes de Nubimio, en **[docs/AGENTES.md](docs/AGENTES.md)**.
 
 El modo de consumo de las cuentas (la cuota como tope real, el reparto de
 límites, el exceso facturable y la medida «núcleo·h»), con su contrato de API
@@ -65,6 +66,7 @@ npm test            # pruebas del servidor (vitest, base SQLite temporal por fic
 npm start           # producción, todo en :4000
 sudo bash scripts/copias/prueba-real.sh   # copias externas con Docker, restic y un S3 local (unos minutos)
 sudo bash scripts/copias/prueba-ensayo.sh # ensayo de restauración con PostgreSQL y Stalwart (un minuto)
+sudo bash scripts/copias/prueba-servidor-nuevo.sh [--mailway <carpeta>] # restauración completa con Skyway y Mailway de verdad
 ```
 
 **`npm run typecheck` y `npm test` son la verificación mínima obligatoria** tras
@@ -207,6 +209,14 @@ identificador nuevo se apunta en `SEGMENTOS`.
   al cliente ni aprueba. La conformidad del cliente y la aprobación para publicar
   son dos «sí» distintos y van con el commit. Una clave de lista cerrada nueva se
   hace con `clavecerrada.ts`. Todo tiempo dedicado va a `minutos_trabajo`.
+- **Clave de los agentes** (`agentesauth.ts`, `routes/agentes.ts`,
+  [docs/AGENTES.md](docs/AGENTES.md)): la clave `ska_` de las sesiones de IA que
+  operan la plataforma solo abre `RUTAS_AGENTES`, todas en ese fichero y cada una
+  con su clase. Lo que se dice de un cliente se monta campo a campo en
+  `agentesvistas.ts` (códigos, estados, fechas e importes): nunca una fila, un
+  nombre ni el texto de un error. En los proyectos de clientes solo despliega la
+  rama configurada, vuelve atrás y reinicia. Una ruta o un campo nuevo pasa por
+  `aislamiento-rutas.test.ts` y por Ciberseguridad.
 - **WhatsApp** (`whatsappauth.ts`, `whatsapp.ts`, `routes/whatsapp.ts`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.13): la clave `skw_` del
   bot solo abre `RUTAS_WHATSAPP`. Ningún cuerpo del bot lleva el id de la

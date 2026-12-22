@@ -27,6 +27,8 @@ export const MOTIVO_RETENIDO = 'Retenido: la cuenta está suspendida por impago.
 /** Respuesta a quien pide iniciar, reiniciar o desplegar durante el corte. */
 export const ERROR_CORTADO = 'La cuenta está suspendida por impago. Los servicios se reactivan automáticamente al registrar el pago.';
 
+export const CODIGO_CORTADO = 'suspended_for_nonpayment';
+
 /** Valor de `deployments.interrupted` de un despliegue retenido por el impago. */
 export const RETENIDO_POR_IMPAGO = 3;
 /** Valor de los que ya se han tratado (el mismo que deja el reintento tras un reinicio). */
@@ -52,7 +54,7 @@ export function cortadoPorImpago(service: Pick<ServiceRow, 'type' | 'project_id'
 /** Responde 409 y devuelve `true` si el impago tiene suspendidas las webs del proyecto. */
 export function rechazarProyectoCortado(reply: FastifyReply, projectId: string): boolean {
   if (!proyectoCortadoPorImpago(projectId)) return false;
-  reply.code(409).send({ error: ERROR_CORTADO, code: 'suspended_for_nonpayment' });
+  reply.code(409).send({ error: ERROR_CORTADO, code: CODIGO_CORTADO });
   return true;
 }
 

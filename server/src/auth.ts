@@ -3,6 +3,7 @@ import jwt from 'jsonwebtoken';
 import { FastifyReply, FastifyRequest } from 'fastify';
 import { config } from './config';
 import { getApiTokenByHash, getProject, getService, getSetting, getUser, listUserProjectIds, setSetting, touchApiToken, userHasProject } from './db';
+import { claveAgentes } from './agentesauth';
 import { actorGestion, claveGestionDe, exigirSesionDeSkyway, resolverGestion, responderRechazoGestion } from './gestionauth';
 import { claveCaptacionDe } from './captacionauth';
 import { claveEncargos } from './encargoswebauth';
@@ -160,6 +161,11 @@ export function currentUser(req: FastifyRequest): UserRow | null {
   }
   // Ni una clave de encargos (`ske_`): sus rutas la aceptan aparte (`routes/encargosweb.ts`).
   if (claveEncargos.de(req) !== null) {
+    req.authUser = null;
+    return null;
+  }
+  // Ni la clave de los agentes (`ska_`): sus rutas están todas en `routes/agentes.ts`.
+  if (claveAgentes.de(req) !== null) {
     req.authUser = null;
     return null;
   }

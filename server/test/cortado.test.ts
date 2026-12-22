@@ -40,6 +40,7 @@ import { cortesImpagoTick, programarCorte } from '../src/corteimpago';
 import { cortadoPorImpago, ERROR_CORTADO, MOTIVO_RETENIDO } from '../src/cortado';
 import {
   closeDb,
+  createDeployment,
   createProject,
   createService,
   createUser,
@@ -50,6 +51,7 @@ import {
   negocioGet,
   setServiceStopped,
   setSetting,
+  updateDeployment,
 } from '../src/db';
 import { triggerDeploy } from '../src/deploy/deployer';
 import { MAILWAY_SETTING } from '../src/mailway';
@@ -145,6 +147,12 @@ describe('web cortada por impago', () => {
     }
     expect(getService(c.web.id)?.stopped_at).toBeTruthy();
     expect(listDeployments(c.web.id)).toHaveLength(0);
+
+    const anterior = createDeployment(c.repo.id, 'manual', 'skyway/app:1', { conservarParada: true });
+    updateDeployment(anterior.id, { status: 'success' });
+    const vuelta = await pedir(`/api/deployments/${anterior.id}/rollback`, c.titular);
+    expect([vuelta.statusCode, vuelta.json().code]).toEqual([409, 'suspended_for_nonpayment']);
+    expect(getService(c.repo.id)?.stopped_at).toBeTruthy();
   });
 
   it('la administración puede iniciarla, y una base de datos nunca se bloquea', async () => {

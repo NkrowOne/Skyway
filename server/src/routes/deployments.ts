@@ -2,7 +2,7 @@ import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { assertProjectAccess, requireAuth } from '../auth';
 import { audit } from '../audit';
-import { rechazarSiCortado } from '../cortado';
+import { CODIGO_CORTADO, cortadoPorImpago, ERROR_CORTADO } from '../cortado';
 import { esWebSubida } from '../webestatica';
 import {
   deploymentSummary,
@@ -94,6 +94,40 @@ function explicacionGuardada(deploymentId: string): ExplicacionIA | null {
 
 /** Cada explicación es una llamada de pago a Gemini: tope por usuario. */
 const limiteExplicacion = rateLimit({ max: 10, windowMs: 10 * 60_000 });
+
+type VueltaAtras = { ok: true; deployment: DeploymentRow } | { ok: false; status: number; cuerpo: { error: string; code?: string; commit?: string | null } };
+
+/**
+ * Vuelve a la versión de un despliegue correcto, sin decir quién puede: lo
+ * comprueba quien llama (el panel aquí, la clave de los agentes en
+ * `routes/agentes.ts`). Los motivos de un rechazo no nombran al cliente.
+ */
+export async function volverAVersion(req: FastifyRequest, deployment: DeploymentRow): Promise<VueltaAtras> {
+  const no = (status: number, error: string, extra: { code?: string; commit?: string | null } = {}): VueltaAtras => ({ ok: false, status, cuerpo: { error, ...extra } });
+  if (deployment.status !== 'success' || !deployment.image_tag) return no(400, 'Solo se puede volver a un despliegue correcto');
+  const service = getService(deployment.service_id);
+  if (!service) return no(404, 'Servicio no encontrado');
+  if (service.type !== 'git' && !esWebSubida(service)) {
+    return no(400, 'Solo los servicios de repositorio y las webs estáticas admiten volver a una versión anterior (los de imagen fija se vuelven a desplegar directamente)');
+  }
+  if (cortadoPorImpago(service)) return no(409, ERROR_CORTADO, { code: CODIGO_CORTADO });
+  // Sin la imagen el despliegue fallaría (y lanzaría una alerta de despliegue
+  // fallido en pleno incidente): se rechaza antes de crear nada. Si Docker no
+  // responde no se puede saber y se deja seguir, como antes.
+  if ((await dockerAvailable()) && !(await imageExists(deployment.image_tag))) {
+    return no(
+      409,
+      `La imagen de esta versión ya no está en el servidor (solo se conservan las de las últimas versiones correctas). ` +
+        (deployment.commit_sha
+          ? `Para volver a ella, reconstruye el commit ${deployment.commit_sha.slice(0, 7)}.`
+          : 'Realiza un despliegue normal.'),
+      { code: 'image_purged', commit: deployment.commit_sha },
+    );
+  }
+  markManualAction(service.id);
+  audit(req, 'service_rollback', { type: 'service', id: service.id, detail: `${service.name} → ${deployment.image_tag}` });
+  return { ok: true, deployment: triggerDeploy(service.id, 'rollback', { imageTag: deployment.image_tag }) };
+}
 
 export async function deploymentRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('preHandler', requireAuth);
@@ -248,34 +282,10 @@ export async function deploymentRoutes(app: FastifyInstance): Promise<void> {
     const deployment = deploymentSummary(id);
     if (!deployment) return reply.code(404).send({ error: 'Despliegue no encontrado' });
     if (!serviceAccess(req, reply, deployment.service_id)) return reply;
-    if (deployment.status !== 'success' || !deployment.image_tag) {
-      return reply.code(400).send({ error: 'Solo se puede volver a un despliegue correcto' });
-    }
-    const service = getService(deployment.service_id);
-    if (!service) return reply.code(404).send({ error: 'Servicio no encontrado' });
-    if (service.type !== 'git' && !esWebSubida(service)) {
-      return reply.code(400).send({ error: 'Solo los servicios de repositorio y las webs estáticas admiten volver a una versión anterior (los de imagen fija se vuelven a desplegar directamente)' });
-    }
-    if (rechazarSiCortado(reply, service)) return reply;
-    // Sin la imagen el despliegue fallaría (y lanzaría una alerta de despliegue
-    // fallido en pleno incidente): se rechaza antes de crear nada. Si Docker no
-    // responde no se puede saber y se deja seguir, como antes.
-    if ((await dockerAvailable()) && !(await imageExists(deployment.image_tag))) {
-      return reply.code(409).send({
-        error:
-          `La imagen de esta versión ya no está en el servidor (solo se conservan las de las últimas versiones correctas). ` +
-          (deployment.commit_sha
-            ? `Para volver a ella, reconstruye el commit ${deployment.commit_sha.slice(0, 7)}.`
-            : 'Realiza un despliegue normal.'),
-        code: 'image_purged',
-        commit: deployment.commit_sha,
-      });
-    }
-    markManualAction(service.id);
-    audit(req, 'service_rollback', { type: 'service', id: service.id, detail: `${service.name} → ${deployment.image_tag}` });
-    const rollback = triggerDeploy(service.id, 'rollback', { imageTag: deployment.image_tag });
+    const r = await volverAVersion(req, deployment);
+    if (!r.ok) return reply.code(r.status).send(r.cuerpo);
     reply.code(202);
-    return { deployment: rollback };
+    return { deployment: r.deployment };
   });
 
   /** Logs de build/deploy en vivo (SSE). Reproduce el histórico y sigue en directo. */
