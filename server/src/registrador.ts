@@ -369,6 +369,21 @@ export function esPersonaJuridica(nif: string): boolean {
   return /^[ABCDEFGHJNPQRSUVW]\d{7}[0-9A-J]$/i.test(nif.trim());
 }
 
+/**
+ * Qué se exige del registro público en el que consta el titular (Legal,
+ * 22-12-2026; LSSI, artículo 10.1.b), por la letra de su NIF:
+ * - `obligatorio`: sociedades mercantiles, cooperativas y entidades religiosas.
+ * - `declarado`: asociaciones, fundaciones y otras (G y V), que pueden no estar
+ *   inscritas: o dan los datos o dicen que no lo están.
+ * - `opcional`: los demás.
+ */
+export type ExigeRegistro = 'obligatorio' | 'declarado' | 'opcional';
+export function exigeRegistro(nif: string): ExigeRegistro {
+  if (!esPersonaJuridica(nif)) return 'opcional';
+  const letra = nif.trim()[0].toUpperCase();
+  return 'ABCDFR'.includes(letra) ? 'obligatorio' : 'GV'.includes(letra) ? 'declarado' : 'opcional';
+}
+
 /** Prefijos telefónicos de los países con los que trabaja Nubimio (el resto no se adivina). */
 const PREFIJOS: Record<string, string> = { ES: '34', PT: '351', FR: '33', AD: '376', DE: '49', IT: '39', GB: '44', IE: '353', NL: '31', BE: '32', US: '1' };
 

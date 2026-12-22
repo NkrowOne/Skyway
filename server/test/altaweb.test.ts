@@ -202,7 +202,7 @@ function tokenDe(email: string): string {
   return m!;
 }
 
-const AVISO = { domicilio: 'Calle del Obrador 3, 28001 Madrid', regulada: false };
+const AVISO = { domicilio: 'Calle del Obrador 3, 28001 Madrid', registrales: 'Registro Mercantil de Madrid, tomo 1, folio 2, hoja M-3', autorizada: false, regulada: false };
 const confirmarAviso = (token: string, body: unknown = AVISO) => call('POST', `/api/portal/altas/${token}/aviso`, portal, body);
 
 beforeAll(async () => {
@@ -239,7 +239,7 @@ beforeAll(async () => {
 
   // La maqueta publicada en el proyecto de maquetas, como la deja el generador.
   const proyecto = createProject('Maquetas', 'maquetas');
-  const cfg: ImageConfig = { image: 'nginx:stable-alpine', port: 80, staticSite: {}, healthcheckPath: '/.skyway/health', domains: [] };
+  const cfg: ImageConfig = { image: 'nginx:stable-alpine', port: 80, staticSite: {}, healthcheckPath: '/.skyway/health', domains: ['panaderia-ruiz.propuestas.example.com'] };
   maquetaId = createService(proyecto.id, 'maqueta-panaderia-ruiz', 'maqueta-panaderia-ruiz', 'image', cfg).id;
   const subir = (ruta: string, texto: string) => escribirArchivo(maquetaId, ruta, Buffer.from(texto, 'utf8'), { bytesSitio: MAX_BYTES_SITIO });
   await subir(
@@ -560,12 +560,16 @@ describe('aviso legal de la web', () => {
     const token = tokenDe(email);
     dns.ok.add('opticavega.es');
     const r = await call('POST', `/api/portal/altas/${token}/elegir`, portal, { dominio: 'opticavega.es' });
-    expect(r.json.alta).toMatchObject({ estado: 'publicando', aviso: { confirmado: false, titular: 'Óptica Vega', nif: 'B12345674', domicilio: 'Calle Mayor 1, 28001 Madrid', sociedad: true } });
+    expect(r.json.alta).toMatchObject({ estado: 'publicando', aviso: { confirmado: false, titular: 'Óptica Vega', nif: 'B12345674', domicilio: 'Calle Mayor 1, 28001 Madrid', sociedad: true, registro: 'obligatorio', autorizacion: null } });
     let a = altaDe(quoteId);
     expect(a).toMatchObject({ servicio_id: null, buzon: 'info@opticavega.es' });
-    const pedidos = () => correosA(email).filter((c) => c.subject.includes('Revisa el aviso legal de tu web'));
+    const pedidos = () => correosA(email).filter((c) => c.subject.includes('Revisa tu web antes de la publicación'));
     expect(pedidos()).toHaveLength(1);
     expect(pedidos()[0].html).toContain(`/dominio/${token}#aviso`);
+    // Confirmar publica la web: antes se le enseña y se le ofrece la ronda de ajustes que ha pagado.
+    expect(pedidos()[0].html).toContain('una ronda de ajustes');
+    expect(pedidos()[0].html).toContain(r.json.alta.aviso.maquetaUrl);
+    expect(r.json.alta.aviso.maquetaUrl).toMatch(/^https:/);
     await altasTick(Date.now() + 20 * 60_000);
     expect(pedidos()).toHaveLength(1);
     await altasTick(Date.now() + 4 * DIA);
@@ -576,7 +580,7 @@ describe('aviso legal de la web', () => {
     expect(a).toMatchObject({ estado: 'atencion', servicio_id: null });
     expect(a.ultimo_error).toContain('aviso legal');
 
-    for (const mal of [{ domicilio: 'Calle Uno 1' }, { ...AVISO, domicilio: ' ' }, { ...AVISO, regulada: true }, { ...AVISO, regulada: true, profesion: { titulo: 'Óptica', colegio: 'Colegio', numero: '1', normas: 'javascript:alert(1)' } }]) {
+    for (const mal of [{ domicilio: 'Calle Uno 1' }, { ...AVISO, domicilio: ' ' }, { ...AVISO, regulada: true }, { ...AVISO, regulada: true, profesion: { titulo: 'Óptica', colegiado: null, normas: 'javascript:alert(1)' } }, { ...AVISO, regulada: true, profesion: { titulo: 'Óptica', normas: 'https://colegio.test' } }]) {
       expect((await confirmarAviso(token, mal)).json.code, JSON.stringify(mal)).toBe('aviso_invalido');
     }
     // Detenida por otra causa: confirmar guarda los datos, pero la reanuda una persona.
@@ -585,8 +589,8 @@ describe('aviso legal de la web', () => {
     expect((await confirmarAviso(token)).json.alta.estado).toBe('atencion');
     negocioRun('UPDATE altas_web SET ultimo_error = ?, aviso_legal = NULL WHERE id = ?', motivo, a.id);
 
-    const profesion = { titulo: 'Grado en Óptica <b>España</b>', colegio: 'Colegio de Ópticos', numero: '123', normas: 'https://colegio.test/normas' };
-    expect((await confirmarAviso(token, { ...AVISO, regulada: true, profesion, registrales: 'Registro Mercantil de Madrid, tomo 1' })).status).toBe(200);
+    const profesion = { titulo: 'Grado en Óptica <b>España</b>', colegiado: { colegio: 'Colegio de Ópticos', numero: '123' }, normas: 'https://colegio.test/normas' };
+    expect((await confirmarAviso(token, { ...AVISO, regulada: true, profesion, autorizada: true, autorizacion: { datos: 'Centro sanitario n.º CS 123.', organo: 'Consejería de Sanidad' } })).status).toBe(200);
     a = altaDe(quoteId);
     expect(a.estado, a.ultimo_error ?? '').toBe('hecho');
     const eventos = negocioAll<{ mensaje: string }>('SELECT mensaje FROM altas_web_eventos WHERE alta_id = ?', a.id).map((e) => e.mensaje);
@@ -595,9 +599,59 @@ describe('aviso legal de la web', () => {
     const pagina = (await leerArchivo(a.servicio_id!, 'aviso-legal.html', MAX_BYTES_SITIO)).toString('utf8');
     expect(pagina).toContain('Grado en Óptica &lt;b&gt;España&lt;/b&gt;');
     expect(pagina).toContain('Registro Mercantil de Madrid');
+    expect(pagina).toContain('Colegio profesional: Colegio de Ópticos y número de colegiado: 123.');
+    expect(pagina).toContain('Centro sanitario n.º CS 123. Órgano supervisor: Consejería de Sanidad.');
     // Mientras las webs del alta no cuenten visitas, no lo dice.
     expect(pagina).not.toContain('Estadísticas de visitas');
     expect((await confirmarAviso(token)).status).toBe(409);
+  });
+
+  it('una asociación puede declarar que no está inscrita, y su página no lleva esa línea', async () => {
+    const { workspaceId, email, quoteId } = await contratarYCobrar({ conDominio: true, negocio: 'Coro Alba' });
+    negocioRun("UPDATE workspaces SET billing_tax_id = 'G28029643' WHERE id = ?", workspaceId);
+    const token = tokenDe(email);
+    expect((await call('GET', `/api/portal/altas/${token}`, portal)).json.alta.aviso).toMatchObject({ registro: 'declarado', sinRegistro: false });
+    expect((await confirmarAviso(token, { ...AVISO, registrales: undefined })).json.code).toBe('faltan_registrales');
+    const r = await confirmarAviso(token, { ...AVISO, registrales: undefined, sinRegistro: true });
+    expect(r.json.alta.aviso).toMatchObject({ confirmado: true, registrales: '', sinRegistro: true });
+    await call('POST', `/api/portal/altas/${token}/elegir`, portal, { dominio: 'coroalba.es' });
+    dns.ok.add('coroalba.es');
+    await altasTick(Date.now() + 20 * 60_000);
+    const pagina = (await leerArchivo(altaDe(quoteId).servicio_id!, 'aviso-legal.html', MAX_BYTES_SITIO)).toString('utf8');
+    expect(pagina).toContain('G28029643');
+    expect(pagina).not.toContain('Datos registrales');
+  });
+
+  it('a un autónomo no se le exige el registro, y una profesión puede no tener colegio', async () => {
+    const { exigeRegistro } = await import('../src/registrador');
+    for (const nif of ['B12345674', 'A58818501', 'F12345678', 'R1234567A']) expect(exigeRegistro(nif), nif).toBe('obligatorio');
+    for (const nif of ['G28029643', 'v12345678']) expect(exigeRegistro(nif), nif).toBe('declarado');
+    for (const nif of ['12345678Z', 'X1234567L', 'E12345678', 'J12345678', 'P2807900B', '']) expect(exigeRegistro(nif), nif).toBe('opcional');
+
+    const { workspaceId, email, quoteId } = await contratarYCobrar({ conDominio: true, negocio: 'Clases Ana' });
+    const token = tokenDe(email);
+    await call('POST', `/api/portal/altas/${token}/elegir`, portal, { dominio: 'clasesana.es' });
+    // La autorización se pregunta siempre, y sus datos van solo con un sí.
+    for (const mal of [{ ...AVISO, autorizada: undefined }, { ...AVISO, autorizada: true }, { ...AVISO, autorizacion: { datos: 'N.º 1', organo: 'Consejería' } }]) expect((await confirmarAviso(token, mal)).json.code).toBe('aviso_invalido');
+    // Una sociedad, sin sus datos registrales, no puede seguir.
+    for (const registrales of [undefined, ' ', 'no lo sé']) expect((await confirmarAviso(token, { ...AVISO, registrales })).json.code).toBe('faltan_registrales');
+    // Tampoco diciendo que no está inscrita: eso solo vale para una asociación o una fundación.
+    const sinRegistro = { ...AVISO, registrales: undefined, sinRegistro: true };
+    expect((await confirmarAviso(token, sinRegistro)).json.code).toBe('faltan_registrales');
+    expect((await confirmarAviso(token, { ...AVISO, sinRegistro: true })).json.code).toBe('aviso_invalido');
+    negocioRun("UPDATE workspaces SET billing_tax_id = '12345678Z' WHERE id = ?", workspaceId);
+    // Lo que se confirmó antes de preguntar por la autorización se pide otra vez.
+    const id = altaDe(quoteId).id;
+    negocioRun('UPDATE altas_web SET aviso_legal = ? WHERE id = ?', JSON.stringify({ domicilio: 'x', registrales: '', autorizacion: '', profesion: null, confirmadoAt: 1 }), id);
+    expect((await call('GET', `/api/portal/altas/${token}`, portal)).json.alta.aviso).toMatchObject({ confirmado: false, registro: 'opcional' });
+    const profesion = { titulo: 'Licence en Lettres, Francia', colegiado: null, normas: 'https://normas.test', homologacion: 'Homologado en 2020' };
+    const r = await confirmarAviso(token, { domicilio: AVISO.domicilio, autorizada: false, regulada: true, profesion });
+    expect(r.status).toBe(200);
+    dns.ok.add('clasesana.es');
+    await altasTick(Date.now() + 20 * 60_000);
+    const textos = (await leerArchivo(altaDe(quoteId).servicio_id!, 'aviso-legal.html', MAX_BYTES_SITIO)).toString('utf8');
+    expect(textos).toContain('Título: Licence en Lettres, Francia. Homologación o reconocimiento del título: Homologado en 2020. Las normas');
+    expect(textos).not.toMatch(/colegiado|Datos registrales|Autorización administrativa/);
   });
 
   it('dominio propio con el correo ya cambiado: al revisarlo recibe los registros de la web', async () => {

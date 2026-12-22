@@ -3924,7 +3924,11 @@ seguir: repetir no duplica nada.
   demás. Titular, NIF, correo y teléfono salen del presupuesto aceptado, nunca
   de la maqueta; el domicilio público, los datos registrales, la autorización y
   la profesión regulada los confirma el cliente en `/dominio/<token>#aviso`
-  (`altas_web.aviso_legal`; `aviso_pedido_at`, cuándo se le ha pedido). Hasta
+  (`altas_web.aviso_legal`; `aviso_pedido_at`, cuándo se le ha pedido). Los
+  registrales son obligatorios según la letra del NIF (`exigeRegistro`), y la
+  autorización se pregunta siempre. Confirmar publica la web, así que la página y
+  el correo le enseñan antes la maqueta y le ofrecen la ronda de ajustes que
+  incluyen las condiciones: se aplican en la maqueta, de la que se copia. Hasta
   entonces tampoco recibe los registros A y CNAME. Una maqueta con formularios,
   marcos, cookies o cualquier recurso de otra web (programas, imágenes, letras o
   estilos, también desde una hoja CSS) no encaja en el modelo: el alta pasa a
