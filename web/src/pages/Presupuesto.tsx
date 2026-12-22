@@ -25,6 +25,7 @@ import { countryName } from '../countries';
 import { Button, Chip, ConfirmModal, CopyButton, ErrorState, Field, Modal, Skeleton, StatusBadge, Toggle, useToast } from '../components/ui';
 import { TotalesPresupuesto } from '../components/negocio/TotalesPresupuesto';
 import { ActivacionPresupuesto, jobsQueryKey } from '../components/negocio/ActivacionPresupuesto';
+import { RecomendacionPresupuesto } from '../components/negocio/Recomendaciones';
 import type { LanzamientoNavState } from './Lanzar';
 import {
   ACCEPT_VIA_LABEL,
@@ -433,6 +434,9 @@ export default function PresupuestoPage() {
             )}
             <div className="border-t border-line px-4 py-4 sm:ml-auto sm:max-w-sm">
               {quote.discountPct > 0 && <p className="mb-2 text-xs text-sub">Descuento del {numero(quote.discountPct)} % aplicado a todas las líneas.</p>}
+              {!!quote.descuentoRecomendacionCents && (
+                <p className="mb-2 text-xs text-sub">Descuento por recomendación: −{dinero(quote.descuentoRecomendacionCents, quote.currency)}, ya restado.</p>
+              )}
               <TotalesPresupuesto totals={quote.totals} currency={quote.currency} depositPct={quote.depositPct} />
             </div>
             {quote.terms && (
@@ -507,6 +511,8 @@ export default function PresupuestoPage() {
               </p>
             )}
           </section>
+
+          <RecomendacionPresupuesto quoteId={quote.id} aceptado={s === 'accepted'} />
 
           <section className="card p-4">
             <h2 className="mb-3 text-base font-semibold">Más acciones</h2>

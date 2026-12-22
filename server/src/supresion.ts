@@ -90,6 +90,7 @@ import { separarMinutosDeCuenta } from './minutostrabajo';
 import { exportacionEnCurso, suprimirExportaciones } from './exportaciones';
 import { haceMeses } from './plazos';
 import { PurgeBlockedError, purgeProject } from './purge';
+import { suprimirRecomendaciones } from './recomendaciones';
 import { hayDeclaraciones, suprimirContenidos } from './contenidos';
 import { archivadosSinPrueba, documentosConservados, suprimirDocumentos } from './documentos';
 import { DOCUMENTO_CONFORMIDAD, finDeContrato, reanudarContratos, registrarFinContrato } from './legal';
@@ -513,6 +514,7 @@ function vaciarDatosPersonales(s: SupresionRow, conservarCobro: boolean): void {
   negocioRun('DELETE FROM whatsapp_conversations WHERE workspace_id = ?', ws);
   negocioRun('DELETE FROM workspace_api_keys WHERE workspace_id = ?', ws);
   negocioRun('DELETE FROM alerts WHERE workspace_id = ?', ws);
+  suprimirRecomendaciones(ws);
   negocioRun("UPDATE provision_jobs SET payload = '{}', result = NULL, last_error = NULL WHERE workspace_id = ?", ws);
   negocioRun(
     "UPDATE requests SET name = 'Cliente suprimido', company = '', email = '', phone = '', subject = '', message = '', meta = '{}', notes = '', user_email = NULL WHERE workspace_id = ?",

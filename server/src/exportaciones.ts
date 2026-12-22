@@ -41,6 +41,7 @@ import {
 import { encargosParaExportar } from './encargosweb';
 import { QuoteRow, getQuote, portalQuoteSummaries, quotePdf } from './quotes';
 import { invoiceFilename, invoicePdf } from './routes/billing';
+import { vistaCliente } from './recomendaciones';
 import { portalAccount, portalInvoiceView, serviciosDeProyectos, visibleInvoice } from './routes/portal';
 import { MAX_BYTES_ARCHIVO, leerArchivo, listarSitio } from './sitios';
 import { itemParaPortal, workspaceTimeline, TIMELINE_MAX_LIMIT } from './timeline';
@@ -366,6 +367,8 @@ async function* piezas(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): A
   // los de configuración de los buzones, ni los motivos internos de una parada.
   yield json('altas.json', altasDeLaCuenta(ws.id));
 
+  // Recomendaciones: su código y sus descuentos, sin nada del negocio recomendado.
+  yield json('recomendaciones.json', vistaCliente(ws.id));
   // Fotografías y textos que subió para su web, mientras se guardan.
   for (const c of contenidosDeCuenta(ws.id)) {
     try {
@@ -535,6 +538,7 @@ function leeme(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): string[] 
     '- altas.json: las altas de web y correo, con las direcciones y los datos del aviso legal que se indicaron.',
     '- contenidos/: las fotografías y los textos subidos para la web que todavía se guardan.',
     '- documentos.json y documentos/: los contratos y documentos de la cuenta, con su PDF.',
+    '- recomendaciones.json: el código para recomendar y los descuentos obtenidos.',
     '- solicitudes.json: las solicitudes enviadas.',
     '- actividad.json: la actividad de la cuenta, como en el Área de clientes.',
     '- whatsapp.json: los números vinculados y las conversaciones por WhatsApp.',

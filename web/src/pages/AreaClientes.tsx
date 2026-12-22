@@ -7,6 +7,7 @@ import { CertificadosSupresion } from '../components/cuenta/CertificadosSupresio
 import { FirmaAutomatica } from '../components/cuenta/FirmaAutomatica';
 import { Button, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, Modal, PageHeader, Segmented, Skeleton, StatusBadge, Toggle, useFlash, useToast } from '../components/ui';
 import { INICIO_SERVICIOS, PortalKey, PortalSelfService, PortalSettings, QuoteSettings, RecurringStart, fecha, inicioServicios } from '../negocio';
+import { AjustesRecomendaciones } from '../components/negocio/Recomendaciones';
 import { BillingProfileResponse, MailwayConfigView } from '../types';
 import { cx, timeAgo } from '../utils';
 
@@ -51,6 +52,7 @@ export default function AreaClientesPage() {
         <FirmaAutomatica />
         <CertificadosSupresion />
         <AjustesPresupuestos />
+        <AjustesRecomendaciones />
         <CorreoPrueba smtp={perfil.data?.smtp.configured ?? null} />
       </div>
     </div>
