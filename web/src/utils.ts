@@ -318,6 +318,7 @@ const TIPO_ALERTA: Record<string, string> = {
   alta_contenidos: 'Contenidos recibidos para una web',
   encargo_web_bloqueado: 'Encargo web bloqueado',
   captacion_respuesta: 'Respuestas de los negocios',
+  captacion_rebote: 'Propuesta devuelta',
   dondominio_saldo: 'Saldo de Dondominio',
   overdue_held: 'Impago sin aviso enviado',
   overdue_notice_failed: 'Aviso de impago sin enviar',

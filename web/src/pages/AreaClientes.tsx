@@ -883,7 +883,7 @@ function ClavesCaptacion() {
 // ---------- Buzones de captación y soporte ----------
 
 interface BuzonCaptacion {
-  uso: 'captacion' | 'soporte';
+  uso: 'captacion' | 'soporte' | 'envio';
   buzon: string | null;
   leidoAt: number | null;
   error: string | null;
@@ -893,10 +893,11 @@ interface BuzonCaptacion {
 const TEXTO_BUZON: Record<BuzonCaptacion['uso'], { titulo: string; texto: string }> = {
   captacion: { titulo: 'Respuestas a las propuestas', texto: 'Une cada respuesta a su oportunidad y registra las bajas.' },
   soporte: { titulo: 'Soporte', texto: 'Los correos de los clientes, para Atención al cliente.' },
+  envio: { titulo: 'Envío de propuestas', texto: 'Detecta los correos devueltos: con uno, no sale ninguna propuesta más ese día.' },
 };
 
 /**
- * Los dos buzones que Skyway lee en solo lectura. Basta la dirección: la
+ * Los tres buzones que Skyway lee en solo lectura. Basta la dirección: la
  * contraseña de aplicación la crea Skyway en Mailway y no la ve nadie.
  */
 function BuzonesCaptacion() {
@@ -973,7 +974,7 @@ function FilaBuzon({ b }: { b: BuzonCaptacion }) {
       <p className="text-xs text-subtle">
         {texto} {b.buzon && (b.leidoAt ? `Última lectura ${timeAgo(b.leidoAt)}.` : 'Todavía no se ha leído.')}
       </p>
-      {b.buzon && !b.puedeEnviar && <p className="text-xs text-warn">Se puede leer, pero no contestar. Pulsa «Volver a conectar».</p>}
+      {b.buzon && !b.puedeEnviar && b.uso !== 'envio' && <p className="text-xs text-warn">Se puede leer, pero no contestar. Pulsa «Volver a conectar».</p>}
       {b.error && (
         <p role="alert" className="break-words text-xs text-err">
           {b.error}
@@ -1006,7 +1007,9 @@ function FilaBuzon({ b }: { b: BuzonCaptacion }) {
         message={
           b.uso === 'captacion'
             ? 'Las respuestas a las propuestas dejarán de leerse y ninguna propuesta se cerrará por falta de respuesta.'
-            : 'Los correos de soporte dejarán de verse en Skyway. Seguirán en el buzón.'
+            : b.uso === 'envio'
+              ? 'Skyway dejará de detectar los correos devueltos. Antes de cada envío habrá que revisar el buzón manualmente.'
+              : 'Los correos de soporte dejarán de verse en Skyway. Seguirán en el buzón.'
         }
         confirmLabel="Desconectar"
         loading={quitar.isPending}

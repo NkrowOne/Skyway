@@ -44,6 +44,8 @@ import { id as newId, safeParse } from './util';
 
 export type UsoBuzon = 'captacion' | 'soporte';
 export const USOS_BUZON: readonly UsoBuzon[] = ['captacion', 'soporte'];
+/** `envio`: el buzón que envía las propuestas (`captacionrebotes.ts`). Se conecta igual, pero no se contesta desde él. */
+export type UsoLeido = UsoBuzon | 'envio';
 export type TipoRespuesta = 'respuesta' | 'baja' | 'automatica' | 'sin_identificar' | 'soporte';
 
 const DIA_MS = 86_400_000;
@@ -65,7 +67,7 @@ const ENVIOS_AL_DIA = 100;
 
 // ---------- ajustes de cada buzón ----------
 
-interface AjusteBuzon {
+export interface AjusteBuzon {
   sessionUrl: string;
   usuario: string;
   buzon: string;
@@ -80,21 +82,21 @@ interface AjusteBuzon {
   error?: string | null;
 }
 
-const claveAjuste = (uso: UsoBuzon) => `captacion.buzon.${uso}`;
+const claveAjuste = (uso: UsoLeido) => `captacion.buzon.${uso}`;
 
-function ajuste(uso: UsoBuzon): AjusteBuzon | null {
+export function ajuste(uso: UsoLeido): AjusteBuzon | null {
   const a = safeParse<AjusteBuzon | null>(getSetting(claveAjuste(uso)), null);
   return a && typeof a.buzon === 'string' && typeof a.clave === 'string' ? a : null;
 }
 
 /** Cambia solo la marca de lectura; si mientras tanto se cambió o quitó el buzón, no escribe. */
-function anotarLectura(uso: UsoBuzon, appPasswordId: string, cambios: Pick<AjusteBuzon, 'hasta' | 'leidoAt' | 'error'>): void {
+export function anotarLectura(uso: UsoLeido, appPasswordId: string, cambios: Pick<AjusteBuzon, 'hasta' | 'leidoAt' | 'error'>): void {
   const a = ajuste(uso);
   if (a?.appPasswordId === appPasswordId) setSetting(claveAjuste(uso), JSON.stringify({ ...a, ...cambios }));
 }
 
-export interface VistaBuzon {
-  uso: UsoBuzon;
+export interface VistaBuzon<U extends UsoLeido = UsoBuzon> {
+  uso: U;
   buzon: string | null;
   leidoAt: number | null;
   error: string | null;
@@ -103,12 +105,14 @@ export interface VistaBuzon {
 }
 
 /** Sin la contraseña ni rastro de ella. */
-export function vistaBuzones(): VistaBuzon[] {
-  return USOS_BUZON.map((uso) => {
-    const a = ajuste(uso);
-    return { uso, buzon: a?.buzon ?? null, leidoAt: a?.leidoAt ?? null, error: a?.error ?? null, puedeEnviar: !!a?.envio };
-  });
+function vistaBuzon<U extends UsoLeido>(uso: U): VistaBuzon<U> {
+  const a = ajuste(uso);
+  return { uso, buzon: a?.buzon ?? null, leidoAt: a?.leidoAt ?? null, error: a?.error ?? null, puedeEnviar: !!a?.envio };
 }
+export const vistaBuzones = (): VistaBuzon[] => USOS_BUZON.map((uso) => vistaBuzon(uso));
+
+/** Para el panel de Skyway, también el de envío. El de Nubimio solo conoce los otros dos. */
+export const vistaBuzonesConEnvio = (): VistaBuzon<UsoLeido>[] => [...vistaBuzones(), vistaBuzon('envio')];
 
 /** Credencial que ya no usa Skyway y sigue activa en Mailway: hay que revocarla allí. */
 export type SinRevocar = 'contrasena' | 'clave';
@@ -125,7 +129,7 @@ async function revocar(a: AjusteBuzon | null, cuales: SinRevocar[]): Promise<Sin
   return cuales.filter((_, i) => hechas[i].status === 'rejected');
 }
 
-export async function conectarBuzon(uso: UsoBuzon, direccion: string): Promise<{ anteriorRevocada: boolean; sinRevocar: SinRevocar[] }> {
+export async function conectarBuzon(uso: UsoLeido, direccion: string): Promise<{ anteriorRevocada: boolean; sinRevocar: SinRevocar[] }> {
   const antes = ajuste(uso);
   let destino = null as { clientId: string; mailboxId: string; appPasswordId: string } | null;
   const r = await conectarBuzonDeMailway(direccion, NOMBRE_CONTRASENA, antes, (b) => {
@@ -136,7 +140,7 @@ export async function conectarBuzon(uso: UsoBuzon, direccion: string): Promise<{
     setSetting(claveAjuste(uso), JSON.stringify({ ...buzon, clave: cifrarSecreto(b.clave), envio: null, ...marca } satisfies AjusteBuzon));
   });
   const sinRevocar: SinRevocar[] = [...(antes && !r.anteriorRevocada ? (['contrasena'] as const) : []), ...(await revocar(antes, ['clave']))];
-  if (destino) await crearClaveDeEnvio(uso, destino);
+  if (destino && uso !== 'envio') await crearClaveDeEnvio(uso, destino);
   return { ...r, sinRevocar };
 }
 
@@ -160,7 +164,7 @@ export function envioDeBuzon(uso: UsoBuzon): { clave: string; buzon: string } | 
 }
 
 /** Deja de leer el buzón y revoca su contraseña y su clave en Mailway. Devuelve las que no se han podido revocar. */
-export async function quitarBuzon(uso: UsoBuzon): Promise<SinRevocar[]> {
+export async function quitarBuzon(uso: UsoLeido): Promise<SinRevocar[]> {
   const a = ajuste(uso);
   setSetting(claveAjuste(uso), null);
   return revocar(a, ['contrasena', 'clave']);
@@ -257,7 +261,7 @@ function credencialesDe(a: AjusteBuzon): CredencialesJmap {
 }
 
 /** Correos de la bandeja de entrada recibidos desde `desde`, del más antiguo al más reciente. */
-async function correosDesde(a: AjusteBuzon, desde: number): Promise<Correo[]> {
+export async function correosDesde(a: AjusteBuzon, desde: number): Promise<Correo[]> {
   const c = credencialesDe(a);
   const inbox = (await leer(c, [['Mailbox/query', { filter: { role: 'inbox' } }, 'b']])).find((m) => m[0] === 'Mailbox/query')?.[1]?.ids?.[0];
   if (typeof inbox !== 'string') throw new Error('No se encuentra la bandeja de entrada del buzón.');
@@ -290,7 +294,7 @@ async function correosDesde(a: AjusteBuzon, desde: number): Promise<Correo[]> {
  * La oportunidad de un remitente: su correo exacto o, si contesta otra persona
  * del negocio, su mismo dominio propio. Si encajan varias, ninguna.
  */
-function oportunidadDe(remitente: string): string | null {
+export function oportunidadDe(remitente: string): string | null {
   const todas = listCaptacionOportunidades().map((o) => ({ slug: o.slug, ...contactoDe(o) }));
   const exactas = todas.filter((o) => o.correos.includes(remitente));
   const encajan = exactas.length > 0 ? exactas : todas.filter((o) => dominioPropio(o) === dominioDe(remitente));
