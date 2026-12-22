@@ -115,8 +115,9 @@ export async function subirContenidos(alta: AltaRow, e: EnvioContenidos): Promis
   });
   if (texto) nuevos.push({ nombre: 'textos.txt', tipo: 'text/plain', datos: Buffer.from(texto, 'utf8') });
 
-  const suma = nuevos.reduce((n, f) => n + f.datos.length, 0);
   const guardados: string[] = [];
+  const repetidos: string[] = [];
+  let anotados = 0;
   try {
     const filas: ContenidoRow[] = [];
     for (const f of nuevos) {
@@ -126,13 +127,23 @@ export async function subirContenidos(alta: AltaRow, e: EnvioContenidos): Promis
     }
     transaction(() => {
       // Aquí, y no antes de escribir: dos envíos a la vez no pasan juntos del tope.
+      // Reenviar lo mismo (doble pulsación, recarga de la página) no lo duplica.
+      const ya = new Set(contenidosDeAlta(alta.id).map((c) => c.sha256));
+      const distintas: ContenidoRow[] = [];
+      for (const f of filas) {
+        if (ya.has(f.sha256)) repetidos.push(f.id);
+        else distintas.push(f);
+        ya.add(f.sha256);
+      }
+      if (distintas.length === 0) return;
+      const suma = distintas.reduce((n, f) => n + f.bytes, 0);
       const hay = negocioGet<{ n: number; b: number }>('SELECT COUNT(*) AS n, COALESCE(SUM(bytes), 0) AS b FROM alta_contenidos WHERE alta_id = ?', alta.id)!;
-      if (hay.n + filas.length > MAX_FICHEROS || hay.b + suma > MAX_ALTA_BYTES) {
+      if (hay.n + distintas.length > MAX_FICHEROS || hay.b + suma > MAX_ALTA_BYTES) {
         throw new ContenidoError(409, 'contenidos_tope', `Se admiten ${MAX_FICHEROS} archivos y ${MAX_ALTA_BYTES / 1024 / 1024} MB en total. Elimina alguno antes de subir más.`);
       }
       const actual = getAlta(alta.id);
       if (!actual || !admiteSubida(actual)) throw new ContenidoError(409, 'contenidos_cerrado', 'En este momento no se pueden subir archivos.');
-      for (const f of filas) {
+      for (const f of distintas) {
         negocioRun(
           'INSERT INTO alta_contenidos (id, alta_id, workspace_id, nombre, tipo, bytes, sha256, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
           f.id, f.alta_id, f.workspace_id, f.nombre, f.tipo, f.bytes, f.sha256, f.created_at,
@@ -140,14 +151,17 @@ export async function subirContenidos(alta: AltaRow, e: EnvioContenidos): Promis
       }
       negocioRun(
         'INSERT INTO declaraciones_contenidos (id, workspace_id, alta_id, version, texto, ficheros, ip, ua, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        newId('dco'), alta.workspace_id, alta.id, DECLARACION.version, DECLARACION.texto, filas.length, e.ip, e.ua, Date.now(),
+        newId('dco'), alta.workspace_id, alta.id, DECLARACION.version, DECLARACION.texto, distintas.length, e.ip, e.ua, Date.now(),
       );
+      anotados = distintas.length;
     });
   } catch (err) {
     for (const id of guardados) archivo.borrar(id);
     throw err;
   }
-  registrarEventoAlta(alta.id, 'contenidos', `El cliente ha subido ${nuevos.length === 1 ? 'un archivo' : `${nuevos.length} archivos`} para su web.`);
+  for (const id of repetidos) archivo.borrar(id);
+  if (anotados === 0) return;
+  registrarEventoAlta(alta.id, 'contenidos', `El cliente ha subido ${anotados === 1 ? 'un archivo' : `${anotados} archivos`} para su web.`);
   fireAlert({
     severity: 'info',
     type: 'alta_contenidos',

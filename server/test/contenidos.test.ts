@@ -141,6 +141,21 @@ describe('subir', () => {
     expect(negocioGet('SELECT 1 FROM declaraciones_contenidos WHERE alta_id = ?', a.id)).toBeUndefined();
   });
 
+  it('reenviar lo mismo no duplica ni vuelve a avisar', async () => {
+    const a = alta();
+    const veces = () => negocioAll('SELECT 1 FROM declaraciones_contenidos WHERE alta_id = ?', a.id).length;
+    expect((await subir(a)).status).toBe(201);
+    expect((await subir(a)).status).toBe(201);
+    expect(enDisco()).toHaveLength(2);
+    expect(veces()).toBe(1);
+    // Con algo nuevo entre lo repetido, solo entra lo nuevo.
+    const otra = { nombre: 'interior.jpg', datos: Buffer.from('ffd8ffdb0004bbbbffda0004cccc0304ffd9', 'hex').toString('base64') };
+    const r = await subir(a, { fotos: [envio().fotos[0], otra, otra] });
+    expect(r.json.contenidos.archivos).toHaveLength(3);
+    expect(enDisco()).toHaveLength(3);
+    expect(veces()).toBe(2);
+  });
+
   it('por encima del tope del alta no se queda ningún fichero', async () => {
     const a = alta();
     for (let i = 0; i < 59; i++) negocioRun("INSERT INTO alta_contenidos VALUES (?, ?, ?, 'x', 'text/plain', 1, '', 0)", `con_t${i}`, a.id, a.ws);
