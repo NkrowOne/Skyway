@@ -1,4 +1,4 @@
-import { FastifyInstance } from 'fastify';
+import { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
   clearAuthCookie,
@@ -50,6 +50,19 @@ function publicUser(user: UserRow) {
     role: user.role,
     workspaceId: user.workspace_id,
     workspaceName: workspace?.name ?? null,
+  };
+}
+
+/** Quién hace la petición: `GET /api/auth/me` y la página del panel (`sesioninicial.ts`). */
+export function estadoDeSesion(req: FastifyRequest) {
+  const needsSetup = countUsers() === 0;
+  const user = currentUser(req);
+  return {
+    needsSetup,
+    user: user ? publicUser(user) : null,
+    // Solo si la pantalla de acceso puede ofrecer «recibir un enlace»: no
+    // dice nada de ninguna cuenta, solo si hay correo y URL pública.
+    recuperacion: { enlacePorCorreo: canSendMail() && Boolean(skywayPublicUrl()) },
   };
 }
 
@@ -142,17 +155,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     return { ok: true };
   });
 
-  app.get('/api/auth/me', async (req) => {
-    const needsSetup = countUsers() === 0;
-    const user = currentUser(req);
-    return {
-      needsSetup,
-      user: user ? publicUser(user) : null,
-      // Solo si la pantalla de acceso puede ofrecer «recibir un enlace»: no
-      // dice nada de ninguna cuenta, solo si hay correo y URL pública.
-      recuperacion: { enlacePorCorreo: canSendMail() && Boolean(skywayPublicUrl()) },
-    };
-  });
+  app.get('/api/auth/me', async (req) => estadoDeSesion(req));
 
   // Recuperar el acceso con un código de recuperación (cualquier cuenta, también administración).
   app.post('/api/auth/recover', async (req, reply) => {

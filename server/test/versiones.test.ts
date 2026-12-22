@@ -37,8 +37,11 @@ vi.mock('../src/docker/client', async (importOriginal) => ({
 vi.mock('../src/docker/containers', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/docker/containers')>()),
   imageExists: vi.fn(async (tag: string) => m.presentes.has(tag)),
-  imageTagsOf: vi.fn(async () => new Set(m.presentes)),
   findContainer: vi.fn(async () => null),
+}));
+vi.mock('../src/docker/etiquetas', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/docker/etiquetas')>()),
+  imageTagsOf: vi.fn(async () => new Set(m.presentes)),
 }));
 vi.mock('../src/docker/sampler', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/docker/sampler')>()),

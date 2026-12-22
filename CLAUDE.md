@@ -134,6 +134,12 @@ identificador nuevo se apunta en `SEGMENTOS`.
   nada en el host, deja una petición. La lista de órdenes está en los dos
   ficheros y coincide; ninguna lleva parámetros. Una actualización nunca las
   activa, y la ruta nunca entra en `RUTAS_GESTION`.
+- **Listas del panel** (`web/src/components/listas.tsx`, `orden.ts`,
+  `busqueda.ts`): toda lista usa `BarraLista` con `FilaFiltros`, `Buscador` y
+  `SelectorOrden`, y `ColumnaOrden` donde hay columnas. El filtro, la búsqueda
+  y el orden van en la dirección (`?orden=-fecha`, como en el panel de
+  Nubimio). En el móvil, una fila son dos líneas y sus acciones van en el menú
+  «…». Sin párrafos que expliquen la pantalla.
 - **Docker/BBDD/archivos**: nunca interpoles entrada del usuario en un shell;
   pásala como variable de entorno del `exec` (patrón en `dbconsole.ts` y
   `files.ts`).

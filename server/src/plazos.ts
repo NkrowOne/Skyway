@@ -16,7 +16,8 @@
  *   «aceptada»): 12 meses desde el último cambio. Las bajas
  *   (`captacion_bajas`) nunca se borran: son la lista de no contactar.
  * - Correos vistos en los buzones de captación y soporte
- *   (`captacion_respuestas`): 12 meses. Sin texto ni remitente, que no se guardan.
+ *   (`captacion_respuestas`) y en el de envío (`captacion_envio`): 12 meses. Sin
+ *   texto ni remitente, que no se guardan.
  * - Aceptaciones del contrato (`aceptaciones_legales`): mientras dure el
  *   contrato. Al terminar (la cuenta se elimina) se anota el fin en
  *   `contratos_fin` y se borran 5 años después. Si no hay fin anotado y la
@@ -142,6 +143,7 @@ export function purgarPlazos(ahora = Date.now()): ResultadoPurga {
   );
   const minutos = negocioRun('DELETE FROM minutos_trabajo WHERE created_at < ?', haceMeses(ahora, meses('minutos')));
   const respuestas = negocioRun('DELETE FROM captacion_respuestas WHERE recibida_at < ?', haceMeses(ahora, meses('respuestas')));
+  negocioRun('DELETE FROM captacion_envio WHERE recibida_at < ?', haceMeses(ahora, meses('respuestas')));
   const corteAceptaciones = haceMeses(ahora, meses('aceptaciones'));
   // Antes de borrar: el fin de quien ha vuelto, o tiene un servicio en marcha, no cuenta.
   reanudarContratos(null, corteAceptaciones);

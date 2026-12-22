@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Building2, FilePlus2, FileText, Inbox, Mail, Package, Phone, Trash2 } from 'lucide-react';
 import { api } from '../api';
+import { coincide } from '../busqueda';
+import { BarraLista, Buscador, FilaFiltros, SelectorFiltro, useBusqueda } from '../components/listas';
 import { Button, Chip, ConfirmModal, EmptyState, ErrorState, Field, PageHeader, Segmented, Skeleton, StatusBadge, useToast } from '../components/ui';
 import {
   QuoteAdmin,
@@ -48,47 +50,56 @@ export default function SolicitudesPage() {
     setParams(p, { replace: k !== 'id' });
   };
 
-  const requests = lista.data?.requests ?? [];
+  const [texto, setTexto] = useBusqueda();
+  const requests = useMemo(
+    () => (lista.data?.requests ?? []).filter((r) => coincide([r.company, r.name, r.email, r.phone, r.subject, r.message], texto)),
+    [lista.data, texto],
+  );
+  const filtrada = !!(estado || tipo || texto.trim());
   const nuevas = lista.data?.counts.new ?? 0;
+  const restablecer = () => {
+    setTexto('');
+    const p = new URLSearchParams(params);
+    for (const k of ['estado', 'tipo', 'q']) p.delete(k);
+    setParams(p, { replace: true });
+  };
 
   const listaVisible = ancho || !seleccion;
   const detalleVisible = !!seleccion;
 
   return (
     <div className="mx-auto max-w-[1120px] px-4 py-7 sm:px-6 sm:py-10">
-      <PageHeader
-        eyebrow="Negocio"
-        title="Solicitudes"
-        description="Solicitudes de presupuesto recibidas desde la web y solicitudes de cambio o ayuda del Área de clientes."
-        className="mb-6"
-      />
+      <PageHeader eyebrow="Negocio" title="Solicitudes" className="mb-6" />
 
       <div className={cx('grid grid-cols-[minmax(0,1fr)] gap-5', seleccion && ancho && 'lg:grid-cols-[minmax(0,400px)_minmax(0,1fr)]')}>
         {listaVisible && (
           <section className="card min-w-0 self-start overflow-hidden">
-            <div className="flex flex-col gap-2 border-b border-line px-4 py-3">
-              <div className="-mx-1 flex min-w-0 gap-1 overflow-x-auto px-1 [scrollbar-width:none]" role="group" aria-label="Filtrar por estado">
-                <Chip active={estado === ''} onClick={() => setParam('estado', '')}>
-                  Todas
-                </Chip>
-                {ESTADOS.map((s) => (
-                  <Chip key={s} active={estado === s} onClick={() => setParam('estado', s)}>
-                    {REQUEST_STATUS_LABEL[s]}
-                    {s === 'new' && nuevas > 0 && <span className="tnum text-acc-soft">{nuevas}</span>}
+            <BarraLista
+              // Con una solicitud abierta la lista se estrecha: la barra vuelve a sus dos líneas.
+              className={cx('border-b border-line px-4 py-3', seleccion && 'lg:!flex-col lg:!items-stretch lg:!gap-2.5')}
+              filtros={
+                <FilaFiltros etiqueta="Filtrar por estado">
+                  <Chip active={estado === ''} onClick={() => setParam('estado', '')}>
+                    Todas
                   </Chip>
-                ))}
-              </div>
-              <div className="-mx-1 flex min-w-0 gap-1 overflow-x-auto px-1 [scrollbar-width:none]" role="group" aria-label="Filtrar por tipo">
-                <Chip active={tipo === ''} onClick={() => setParam('tipo', '')}>
-                  Todos los tipos
-                </Chip>
-                {TIPOS.map((k) => (
-                  <Chip key={k} active={tipo === k} onClick={() => setParam('tipo', k)}>
-                    {REQUEST_KIND_LABEL[k]}
-                  </Chip>
-                ))}
-              </div>
-            </div>
+                  {ESTADOS.map((s) => (
+                    <Chip key={s} active={estado === s} onClick={() => setParam('estado', s)}>
+                      {REQUEST_STATUS_LABEL[s]}
+                      {s === 'new' && nuevas > 0 && <span className="tnum text-acc-soft">{nuevas}</span>}
+                    </Chip>
+                  ))}
+                </FilaFiltros>
+              }
+            >
+              <Buscador valor={texto} onChange={setTexto} etiqueta="Buscar solicitudes" marcador="Negocio, correo o asunto" />
+              <SelectorFiltro
+                nombre="Tipo"
+                todos="Todos los tipos"
+                valor={tipo}
+                opciones={TIPOS.map((k) => ({ valor: k, texto: REQUEST_KIND_LABEL[k] }))}
+                onChange={(v) => setParam('tipo', v)}
+              />
+            </BarraLista>
             {lista.isError ? (
               <ErrorState compact title="No se han podido cargar las solicitudes" error={lista.error} onRetry={() => lista.refetch()} retrying={lista.isFetching} />
             ) : lista.isLoading ? (
@@ -101,8 +112,15 @@ export default function SolicitudesPage() {
               <EmptyState
                 compact
                 icon={<Inbox />}
-                title={estado || tipo ? 'Ninguna solicitud con esos filtros' : 'No hay solicitudes'}
-                description={estado || tipo ? undefined : 'Las solicitudes del formulario de la web y del Área de clientes aparecerán aquí.'}
+                title={filtrada ? 'Ninguna solicitud coincide' : 'No hay solicitudes'}
+                description={filtrada ? undefined : 'Las solicitudes del formulario de la web y del Área de clientes aparecerán aquí.'}
+                action={
+                  filtrada && (
+                    <Button variant="secondary" size="sm" onClick={restablecer}>
+                      Restablecer filtros
+                    </Button>
+                  )
+                }
               />
             ) : (
               <ul className={cx('divide-y divide-line', lista.isFetching && 'opacity-70')}>
@@ -145,7 +163,7 @@ export default function SolicitudesPage() {
           <Detalle
             key={seleccion}
             id={seleccion}
-            fila={requests.find((r) => r.id === seleccion) ?? null}
+            fila={lista.data?.requests.find((r) => r.id === seleccion) ?? null}
             onVolver={() => setParam('id', '')}
             mostrarVolver={!ancho}
           />

@@ -16,6 +16,7 @@ import { CID_LOGO, CID_LOGO_PIE, type ImagenCorreo, piezasCorreo } from './banda
 import { getBillingProfile } from './company';
 import { getSetting, getWorkspace, resolveAlertsByDedupe, setSetting } from './db';
 import { leerAjustesWhatsapp, lineaWhatsapp, telefonoLegible } from './whatsappavisos';
+import { PIE_INTERNO, cabeceraDeAviso } from './avisospropios';
 import { deliverMail, mailReady } from './correo';
 import { LOGO_POR_DEFECTO_PNG } from './logomarca';
 import { safeParse } from './util';
@@ -230,6 +231,11 @@ export interface BrandMail {
   preheader?: string;
   /** Aviso para la administración: pie propio, de tú, nunca a un cliente. */
   internal?: boolean;
+  /**
+   * Aviso interno sin una sola palabra escrita por otra persona (ni su nombre): si
+   * llega a un buzón que lee Skyway, no cuenta como mensaje (`avisospropios.ts`).
+   */
+  soloSkyway?: boolean;
   /** Repite la dirección del botón en texto (solo en los correos de acceso). */
   showUrl?: boolean;
   replyTo?: string;
@@ -441,8 +447,6 @@ function pieCliente(ctx: ContextoMarca, logoPie: string | null): { html: string;
 
 /** Aviso fijo de los correos que no admiten respuesta. */
 const AVISO_SIN_RESPUESTA = 'Este mensaje se ha enviado desde una dirección que no admite respuestas. Por favor, no respondas a este correo.';
-
-const PIE_INTERNO = 'Aviso interno de Skyway para la administración. No se envía a clientes.';
 
 /**
  * Monta las versiones HTML y de texto de un correo de marca. Pura: la usan las
@@ -695,6 +699,10 @@ async function enviarBrandMail(msg: BrandMail): Promise<ResultadoBrandMail> {
     if (!EMAIL_RE.test(to) || to.length > 200) return { ok: false, error: 'La dirección de destino no es válida.' };
     const replyTo = msg.noReply ? '' : (msg.replyTo ?? supportEmail()).trim();
     const m = montarBrandMail(msg);
+    const headers =
+      msg.internal && msg.soloSkyway
+        ? cabeceraDeAviso({ asunto: m.asunto, texto: m.text, html: m.html, htmlSinImagenes: m.htmlSinImagenes, idempotencyKey: msg.idempotencyKey })
+        : undefined;
     const r = await deliverMail(
       {
         to,
@@ -702,6 +710,7 @@ async function enviarBrandMail(msg: BrandMail): Promise<ResultadoBrandMail> {
         text: m.text,
         html: m.html,
         htmlSinImagenes: m.htmlSinImagenes,
+        headers,
         // Vacío (y no `undefined`): con `undefined`, el transporte pondría el de soporte.
         replyTo: msg.noReply ? '' : EMAIL_RE.test(replyTo) ? replyTo : undefined,
         attachments: [
@@ -727,12 +736,12 @@ export function adminNotifyEmail(): string {
 
 /**
  * Avisos para el administrador que se guardan como alertas de la cuenta
- * (presupuestos, solicitudes, transferencias, fallos de envío). No son para el
+ * (presupuestos, solicitudes, transferencias, cobros que no cuadran, fallos de envío). No son para el
  * cliente y pueden llevar datos internos: ni el Área de clientes ni el panel
  * se los enseñan a quien no es administrador.
  */
 export function esAvisoInterno(type: string): boolean {
-  return type === 'negocio' || type === 'invoice_email_failed' || type === 'overdue_notice_failed' || type === 'overdue_held' || /^(quote|request|portal)_/.test(type);
+  return type === 'negocio' || type === 'invoice_email_failed' || type === 'overdue_notice_failed' || type === 'overdue_held' || type === 'overdue_unconfirmed' || /^(quote|request|portal|qonto|stripe)_/.test(type);
 }
 
 /**
@@ -750,7 +759,8 @@ export function esAvisoParaCliente(type: string): boolean {
 
 /**
  * Aviso al administrador: alerta en el panel siempre y, si hay SMTP y destino,
- * también por correo. Nunca lanza.
+ * también por correo. Nunca lanza. Devuelve `false` solo si el correo tenía que
+ * salir y no ha salido, para que quien lo necesite lo repita.
  */
 export async function notifyAdmin(n: {
   subject: string;
@@ -770,9 +780,11 @@ export async function notifyAdmin(n: {
   type?: string;
   /** Clave de deduplicación de la alerta (por defecto, ninguna: una alerta por aviso). */
   dedupeKey?: string;
+  /** Sin nada escrito por otra persona: ver `BrandMail.soloSkyway`. */
+  soloSkyway?: boolean;
   /** Solo la alerta, sin correo (p. ej. cuando el correo ya se ha agrupado aparte). */
   skipEmail?: boolean;
-}): Promise<void> {
+}): Promise<boolean> {
   try {
     const title = unaLinea(n.alertTitle ?? n.heading, 200);
     // En la alerta del panel van también los datos del resumen: sin ellos el aviso no dice de quién es.
@@ -803,9 +815,9 @@ export async function notifyAdmin(n: {
   } catch {
     /* la alerta nunca debe romper la acción que la produce */
   }
-  if (n.skipEmail) return;
+  if (n.skipEmail) return true;
   const to = adminNotifyEmail();
-  if (!to || !canSendMail()) return;
+  if (!to || !canSendMail()) return true;
   const res = await sendBrandMail({
     to,
     subject: n.subject,
@@ -815,9 +827,11 @@ export async function notifyAdmin(n: {
     preheader: n.preheader,
     label: n.label,
     internal: true,
+    soloSkyway: n.soloSkyway,
     action: n.action,
     kind: 'admin_notice',
     workspaceId: n.workspaceId ?? null,
   });
   if (!res.ok) auditSystem('brand_mail_failed', `aviso al administrador: ${res.error}`);
+  return res.ok;
 }

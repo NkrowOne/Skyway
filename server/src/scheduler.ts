@@ -22,8 +22,10 @@ import { cuentaTick } from './cuentanubimio';
 import { pedidosImpagadosTick } from './pedidosimpagados';
 import { recomendacionesTick } from './premiosrecomendacion';
 import { quotesTick } from './quotes';
+import { solicitudesTick } from './requests';
 import { altasTick } from './altaweb';
 import { cierreCaptacionTick } from './captacioncircuito';
+import { rebotesTick } from './captacionrebotes';
 import { respuestasCaptacionTick } from './captacionrespuestas';
 import { respuestasIaTick } from './respuestasia';
 import { whatsappTick } from './whatsapp';
@@ -127,6 +129,8 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   } catch {
     /* aislado: un fallo con los presupuestos no debe tumbar el resto del tick */
   }
+  // Solicitudes cuyo aviso no salió: correo caído o un reinicio a mitad. Sin esperarla y nunca lanza.
+  void solicitudesTick(nowDate.getTime());
   // Paquete anual de facturas (una comprobación al día): el del año anterior,
   // para que el host lo suba a las copias externas con bloqueo de 6 años. Sin
   // esperarlo (pinta un PDF por factura) y nunca lanza ni se solapa.
@@ -140,6 +144,8 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   // Captación: primero las respuestas de los negocios; después, su lectura con IA y el cierre de las
   // propuestas terminadas o sin respuesta. Sin esperarlas y nunca lanzan.
   void respuestasCaptacionTick(nowDate.getTime()).then(() => Promise.all([respuestasIaTick(), cierreCaptacionTick()]));
+  // Correos de propuesta devueltos. Sin esperarlo y nunca lanza.
+  void rebotesTick(nowDate.getTime());
   // Asistente con IA: conversaciones terminadas y avisos de uso. Sin esperarla y nunca lanza.
   void asistenteTick(nowDate.getTime());
   // WhatsApp: purga a los 12 meses y altas atascadas. Nunca lanza.

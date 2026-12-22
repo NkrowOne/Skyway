@@ -60,8 +60,9 @@ interface Sobre {
 
 /**
  * Errores de acceso (credenciales, IP no autorizada). SIN CONFIRMAR: el rango
- * 1000-1099 se toma por los de sesión y acceso; solo cambia el texto del aviso,
- * nunca si se compra o no.
+ * 1000-1099 se toma por los de sesión y acceso. No decide si se compra, pero un
+ * rechazo de acceso con otro código parecería un dominio que ya no está en la
+ * cuenta: quien concluya eso comprueba antes el acceso (`caducidadEnRegistrador`).
  */
 function esDeAcceso(code: number): boolean {
   return code >= 1000 && code < 1100;
@@ -259,6 +260,18 @@ export async function estaEnCuentaDd(cred: DdCredenciales, dominio: string): Pro
   } catch (e) {
     // «No es tuyo» es una respuesta de proveedor; la red o el acceso no lo son.
     if (e instanceof DdError && e.tipo === 'proveedor') return { si: false, referencia: null };
+    throw e;
+  }
+}
+
+/** Estado, caducidad y referencia de un dominio de la cuenta; null si no está en ella. */
+export async function dominioEnCuentaDd(cred: DdCredenciales, dominio: string): Promise<{ estado: string; expiraMs: number | null; referencia: string | null } | null> {
+  try {
+    const data = await llamar(cred, 'domain/getinfo', { domain: dominio, infoType: 'status' });
+    if (String(data.name ?? '').toLowerCase() !== dominio) return null;
+    return { estado: String(data.status ?? ''), expiraMs: caducidadDe(data), referencia: data.domainID == null ? null : String(data.domainID) };
+  } catch (e) {
+    if (e instanceof DdError && e.tipo === 'proveedor') return null;
     throw e;
   }
 }

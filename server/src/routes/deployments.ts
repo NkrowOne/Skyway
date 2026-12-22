@@ -22,7 +22,8 @@ import { ErrorExplicacion, ExplicacionIA, explicacionDisponible, explicarDesplie
 import { rateLimit } from '../ratelimit';
 import { DeploymentRow, Diagnosis, ProjectRow, ServiceRow } from '../types';
 import { dockerAvailable } from '../docker/client';
-import { containerName, fetchLogsText, findContainer, imageExists, imageTagsOf } from '../docker/containers';
+import { containerName, fetchLogsText, findContainer, imageExists } from '../docker/containers';
+import { imageTagsOf } from '../docker/etiquetas';
 import { onDeploy } from '../events';
 import { markManualAction } from '../monitor';
 import { sseInit } from '../sse';
@@ -236,8 +237,9 @@ export async function deploymentRoutes(app: FastifyInstance): Promise<void> {
     if (!service || !project || (service.type !== 'git' && !esWebSubida(service)) || !(await dockerAvailable())) return { deployments };
     let tags: Set<string>;
     try {
-      // Una sola consulta al daemon por el repositorio de imágenes del servicio.
-      tags = await imageTagsOf(`skyway/${project.slug}-${service.slug}`);
+      // La última lista conocida de imágenes del servicio (docker/etiquetas.ts): una versión nueva obliga a pedir otra.
+      const ultima = deployments.find((d) => d.status === 'success')?.id ?? '';
+      tags = await imageTagsOf(`skyway/${project.slug}-${service.slug}`, ultima);
     } catch {
       return { deployments };
     }

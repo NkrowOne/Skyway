@@ -15,6 +15,7 @@
  * - Aceptar es una única transacción local; correos y avisos van después, sin
  *   esperar y sin deshacer nada si fallan.
  */
+import { fireAlert } from './alerts';
 import { CONDICIONES_CORREO_CON_DOMINIO, CONDICIONES_DOMINIO, CONDICIONES_SOLO_CORREO } from './condicionescorreo';
 import { nifEspanolValido } from './nif';
 import crypto from 'crypto';
@@ -61,7 +62,8 @@ import { renderInvoicePdf } from './invoicepdf';
 import { diaMadrid } from './fechamadrid';
 import { LineDraft, applyAccountDiscount, computeTotals, cuota, issueInvoice, legalMention, markIssuedInvoicePaid, roundCents } from './routes/billing';
 import { getBillingAutomation } from './billingsettings';
-import { alCobrarFactura } from './pagos';
+import { alCobrarFactura, alEmitirFactura } from './pagos';
+import { pendienteDeFactura } from './saldofacturas';
 import { ETIQUETA_PREMIO, copiarRecomendacion, descuentoAplicable, desvincularRecomendacion, premioAnulado, premioPendiente, premioVigente, vincularDesdeSolicitud } from './recomendaciones';
 import { skywayPublicUrl } from './sso';
 import { planNoCabe, suscribirExcesoDelPlan } from './tope';
@@ -1120,7 +1122,15 @@ export function paymentInstructions(q: QuoteRow): PaymentInstructions | null {
   const inv = q.deposit_invoice_id ? getInvoice(q.deposit_invoice_id) : undefined;
   const viva = inv && inv.status !== 'void' ? inv : undefined;
   const emitida = viva && viva.status !== 'draft' ? viva : undefined;
-  const amount = viva ? viva.total_cents : computeQuoteTotals(c.lines, c.discountPct, c.depositPct, q.number).dueOnAccept.totalCents;
+  // Con la factura anulada o rectificada por completo no queda nada que pedir.
+  // La que aún es un borrador, o ya está cobrada, enseña su total.
+  const amount = !inv
+    ? computeQuoteTotals(c.lines, c.discountPct, c.depositPct, q.number).dueOnAccept.totalCents
+    : inv.status === 'void'
+      ? 0
+      : inv.status === 'issued'
+        ? pendienteDeFactura(inv)
+        : inv.total_cents;
   return {
     method: 'bank_transfer',
     amountCents: amount,
@@ -1135,7 +1145,7 @@ export function paymentInstructions(q: QuoteRow): PaymentInstructions | null {
     // Solo con la factura ya emitida (el cliente no emite borradores) y sin un
     // cobro de Stripe en curso sin conciliar (sería un segundo cobro).
     cardPayment:
-      !!emitida && emitida.status === 'issued' && !emitida.stripe_pending_session && !q.paid_at && emitida.total_cents > 0 && stripeDisponible(emitida.workspace_id),
+      !!emitida && emitida.status === 'issued' && !emitida.stripe_pending_session && !q.paid_at && amount > 0 && stripeDisponible(emitida.workspace_id),
     paidAt: q.paid_at ?? emitida?.paid_at ?? null,
     transferNotifiedAt: q.transfer_notified_at,
   };
@@ -2256,6 +2266,8 @@ export function notifyQuoteTransfer(q: QuoteRow, actor: QuoteActor): { transferN
   if (!actual) throw new QuoteError(404, 'quote_not_found', 'El presupuesto no existe.');
   if (actual.status !== 'accepted') throw new QuoteError(409, 'quote_not_open', 'Solo se puede notificar el pago de un presupuesto aceptado.');
   if (actual.transfer_notified_at) return { transferNotifiedAt: actual.transfer_notified_at };
+  const debido = paymentInstructions(actual);
+  if (!debido || debido.paidAt || debido.amountCents <= 0) throw new QuoteError(409, 'quote_not_open', 'Este presupuesto no tiene ningún pago pendiente.');
   const t = Date.now();
   if (negocioRun('UPDATE quotes SET transfer_notified_at = ?, updated_at = ? WHERE id = ? AND transfer_notified_at IS NULL', t, t, actual.id) !== 1) {
     return { transferNotifiedAt: getQuote(q.id)!.transfer_notified_at ?? t };
@@ -2431,6 +2443,34 @@ function onInvoicePaid(invoiceId: string): void {
 }
 
 alCobrarFactura(onInvoicePaid);
+
+/**
+ * La factura del pago al aceptar se emite cuando el presupuesto ya está cobrado
+ * (el cliente pagó con el número del presupuesto): nace cobrada. Si quedara
+ * pendiente, se le volvería a pedir y acabaría en impago.
+ */
+function onInvoiceIssued(invoiceId: string): void {
+  const q = negocioGet<QuoteRow>("SELECT * FROM quotes WHERE deposit_invoice_id = ? AND status = 'accepted' AND paid_at IS NOT NULL LIMIT 1", invoiceId);
+  const inv = getInvoice(invoiceId);
+  if (!q || !inv || inv.status !== 'issued') return;
+  const c = acceptedContent(q);
+  const cobrado = computeQuoteTotals(c.lines, c.discountPct, c.depositPct, q.number).dueOnAccept.totalCents;
+  if (cobrado === inv.total_cents) {
+    markIssuedInvoicePaid(inv.id, 'bank_transfer', q.paid_at!);
+    return;
+  }
+  // El borrador se cambió después de cobrar: alguien tiene que ver la diferencia.
+  fireAlert({
+    severity: 'critical',
+    type: 'quote_paid_invoice_mismatch',
+    title: `Factura distinta de lo cobrado: ${inv.number ?? inv.id}`,
+    message: `El presupuesto ${q.number} consta cobrado por ${fmtEur(cobrado, q.currency)} y su factura se ha emitido por ${fmtEur(inv.total_cents, inv.currency)}.`,
+    explanation: 'La factura no se ha marcado como cobrada. Comprueba el ingreso y rectifica la factura o registra el cobro manualmente.',
+    dedupeKey: `quote:${q.id}:invoice_mismatch`,
+  });
+}
+
+alEmitirFactura(onInvoiceIssued);
 
 /**
  * Registra el cobro del pago al aceptar (y marca la factura como pagada si está

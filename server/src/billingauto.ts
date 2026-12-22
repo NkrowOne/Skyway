@@ -14,6 +14,7 @@ import { fireWorkspaceAlert } from './alerts';
 import { claveFalloRecordatorio, EtapaImpago, estadoAviso, olvidarAvisos, pedirAviso, pedirRecordatorio } from './avisosimpago';
 import { getBillingAutomation } from './billingsettings';
 import { getBillingProfile } from './company';
+import { pagoPorConfirmar } from './cobroporconfirmar';
 import { programarCorte } from './corteimpago';
 import { borradorRenovacionDominio, cuentasConDominio, esFacturaSoloDeDominio } from './cuotadominio';
 import { BillingError, generateCycleDraft, issueInvoice, pendingPeriods, sendInvoiceEmail } from './routes/billing';
@@ -136,6 +137,7 @@ export function reactivateWorkspaceIfCurrent(workspaceId: string): void {
   // nada, solo se pararon. Solo se arranca lo que paró el impago.
   programarCorte(workspaceId, 'activo');
   resolveAlertsByDedupe(`ws:${workspaceId}:overdue`);
+  resolveAlertsByDedupe(`ws:${workspaceId}:overdue_unconfirmed`);
   resolveAlertsByDedupe(`ws:${workspaceId}:overdue_held`);
   resolveAlertsByDedupe(`ws:${workspaceId}:overdue_notice_failed`);
   resolveAlertsByDedupe(claveFalloRecordatorio(workspaceId));
@@ -235,6 +237,12 @@ function dunningForWorkspace(workspaceId: string, overdue: InvoiceRow[], saldoCe
     }
   }
   const target = (stage + 1) as EtapaImpago;
+  // Avisar de una factura vencida no quita nada; suspender o cancelar, sí.
+  const porConfirmar = target >= 2 ? pagoPorConfirmar(overdue, nowMs) : null;
+  if (porConfirmar) {
+    alertarPagoPorConfirmar(workspaceId, ws.name, target, porConfirmar);
+    return;
+  }
 
   const fields: Record<string, unknown> = { dunning_stage: target, last_dunning_action_at: nowMs };
   if (!ws.dunning_since) fields.dunning_since = nowMs;
@@ -293,9 +301,23 @@ function dunningForWorkspace(workspaceId: string, overdue: InvoiceRow[], saldoCe
   }
   updateWorkspace(workspaceId, fields);
   resolveAlertsByDedupe(`ws:${workspaceId}:overdue_held`);
+  resolveAlertsByDedupe(`ws:${workspaceId}:overdue_unconfirmed`);
   resolveAlertsByDedupe(claveFalloRecordatorio(workspaceId)); // con la cuenta ya suspendida no hay nada que recordar
   // El aviso de la etapa nueva sale DESPUÉS de guardarla.
   avisar(target);
+}
+
+/** El plazo se ha cumplido, pero puede haber un pago hecho: no se corta hasta comprobarlo. */
+function alertarPagoPorConfirmar(workspaceId: string, nombre: string, target: EtapaImpago, motivo: string): void {
+  fireWorkspaceAlert({
+    severity: 'critical',
+    workspaceId,
+    type: 'overdue_unconfirmed',
+    title: `Pago por confirmar — ${nombre}`,
+    message: `Se ha cumplido el plazo de impago, pero el servicio no se ha ${target === 2 ? 'suspendido' : 'cancelado'}: ${motivo}.`,
+    explanation: 'Comprueba el pago en Qonto o en Stripe y registra el cobro. Si no hay ningún pago, el plazo de impago continuará al resolverse esta situación.',
+    dedupeKey: `ws:${workspaceId}:overdue_unconfirmed`,
+  });
 }
 
 /** El plazo se ha cumplido, pero el cliente no ha recibido el aviso: no se corta y se dice por qué. */

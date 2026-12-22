@@ -54,17 +54,47 @@ const HostingEntrar = lazy(() => import('./hosting/Entrar'));
  * encadena tres viajes en serie antes de pedir un solo dato: el marco, luego
  * /auth/me y solo entonces el chunk de la página, que a su vez lanza sus
  * consultas. Pedirlo ya, en paralelo con /auth/me, ahorra un viaje entero;
- * Vite reutiliza este mismo import para el `lazy` de la ruta.
+ * Vite reutiliza este mismo import para el `lazy` de la ruta. Una página nueva
+ * se añade también a PRECARGAS (server/test/precargas.test.ts lo comprueba).
  */
 /** ¿La ruta es del panel sencillo «Skyway Web»? */
 function esRutaDeWebs(pathname: string): boolean {
   return pathname === '/web' || pathname.startsWith('/web/');
 }
 
+const PRECARGAS: [RegExp, () => Promise<unknown>][] = [
+  [/^\/$/, () => import('./pages/Dashboard')],
+  [/^\/projects\//, () => import('./pages/Project')],
+  [/^\/web(\/|$)/, () => import('./hosting/HostingApp')],
+  [/^\/monitor$/, () => import('./pages/Monitor')],
+  [/^\/sites$/, () => import('./pages/Sites')],
+  [/^\/account$/, () => import('./pages/Account')],
+  [/^\/alerts$/, () => import('./pages/Alerts')],
+  [/^\/help$/, () => import('./pages/Help')],
+  [/^\/workspaces$/, () => import('./pages/Workspaces')],
+  [/^\/workspaces\//, () => import('./pages/Workspace')],
+  [/^\/plans$/, () => import('./pages/Plans')],
+  [/^\/catalog$/, () => import('./pages/Catalog')],
+  [/^\/accounting$/, () => import('./pages/Accounting')],
+  [/^\/ai-usage$/, () => import('./pages/AiUsage')],
+  [/^\/settings$/, () => import('./pages/Settings')],
+  [/^\/security$/, () => import('./pages/Security')],
+  [/^\/users$/, () => import('./pages/Users')],
+  [/^\/quotes$/, () => import('./pages/Presupuestos')],
+  [/^\/quotes\/(new|[^/]+\/edit)$/, () => import('./pages/PresupuestoEditor')],
+  [/^\/quotes\/(?!new$)[^/]+$/, () => import('./pages/Presupuesto')],
+  [/^\/requests$/, () => import('./pages/Solicitudes')],
+  [/^\/whatsapp$/, () => import('./pages/WhatsApp')],
+  [/^\/custom-webs$/, () => import('./pages/Encargos')],
+  [/^\/client-area$/, () => import('./pages/AreaClientes')],
+  [/^\/launch$/, () => import('./pages/Lanzar')],
+  [/^\/network$/, () => import('./pages/Red')],
+];
+
+/** Solo adelanta la descarga: si falla, el `lazy` de la ruta la repite y muestra su error. */
 function precargarRuta(pathname: string) {
-  if (pathname === '/') void import('./pages/Dashboard');
-  else if (/^\/projects\//.test(pathname)) void import('./pages/Project');
-  else if (esRutaDeWebs(pathname)) void import('./hosting/HostingApp');
+  const ruta = pathname.replace(/(.)\/+$/, '$1');
+  PRECARGAS.find(([patron]) => patron.test(ruta))?.[1]().catch(() => undefined);
 }
 precargarRuta(window.location.pathname);
 

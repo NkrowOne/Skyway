@@ -1,0 +1,115 @@
+/**
+ * Dominio que el cliente ya tenía y ha trasladado a Nubimio (Eduardo,
+ * 22-12-2026: paga la misma cuota anual que uno nuevo).
+ *
+ * El traslado se hace a mano en el registrador. Aquí empieza lo que viene
+ * después: el dominio pasa a `registros_dominio` con la caducidad REAL y nace su
+ * cuota en esa fecha. Desde ahí sigue el camino de los demás: factura 30 días
+ * antes y renovación solo tras cobrar (`cuotadominio.ts`, `renovaciones.ts`).
+ *
+ * No se añade con el producto en un presupuesto porque su cobro compra un
+ * dominio nuevo. Aquí no se compra, traslada ni renueva nada: solo se lee. El
+ * año que paga Nubimio al trasladar un .com se cobra antes, aparte.
+ */
+import { cuotaDelDominio } from './cuotadominio';
+import { createSubscription, listProducts, negocioGet, negocioRun, transaction } from './db';
+import { cuentaConContrato } from './legal';
+import { MOTIVO_SIN_CONTRATO, productoDominio } from './provision';
+import { NombreRegistrador, RegistradorError, buscarEnRegistradores, extensionDe } from './registrador';
+import type { ProductRow, SubscriptionRow, WorkspaceRow } from './types';
+import { id as newId } from './util';
+
+const DAY = 86_400_000;
+/**
+ * Con menos margen, la cuota se tomaría por una contratada hoy (`primeraRenovacion`)
+ * y la factura no saldría a tiempo.
+ */
+export const MARGEN_CADUCIDAD_DIAS = 31;
+
+export class DominioTrasladadoError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export interface DominioIncorporado {
+  dominio: string;
+  registrador: NombreRegistrador;
+  expiraMs: number;
+  subscription: SubscriptionRow;
+  product: ProductRow;
+}
+
+export async function incorporarDominio(ws: WorkspaceRow, texto: string, o: { unitCents?: number; moneda: string }): Promise<DominioIncorporado> {
+  const dominio = texto.trim().toLowerCase().replace(/\.$/, '');
+  const ext = extensionDe(dominio);
+  if (!ext) throw new DominioTrasladadoError(400, 'dominio_no_valido', 'Solo se admiten dominios .es y .com.');
+  if (!cuentaConContrato(ws.id)) throw new DominioTrasladadoError(409, 'sin_contrato', MOTIVO_SIN_CONTRATO);
+  const product = productoDominio(listProducts(), ext);
+  if (!product || product.interval !== 'yearly' || product.billing_model !== 'subscription') {
+    throw new DominioTrasladadoError(409, 'sin_producto', `No hay un producto anual activo para los dominios .${ext} en el catálogo.`);
+  }
+  if (product.currency.toUpperCase() !== o.moneda) {
+    throw new DominioTrasladadoError(409, 'moneda', `El producto está en ${product.currency.toUpperCase()} y esta cuenta factura en ${o.moneda}.`);
+  }
+  const yaConsta = () => negocioGet<{ id: string; estado: string }>('SELECT id, estado FROM registros_dominio WHERE dominio = ?', dominio);
+  const existente = () => {
+    const f = yaConsta();
+    if (f && f.estado !== 'fallido') throw new DominioTrasladadoError(409, 'dominio_existente', `${dominio} ya consta en Skyway.`);
+    return f;
+  };
+  existente();
+
+  let r: Awaited<ReturnType<typeof buscarEnRegistradores>>;
+  try {
+    r = await buscarEnRegistradores(dominio);
+  } catch (e) {
+    if (e instanceof RegistradorError) throw new DominioTrasladadoError(e.code === 'no_disponible' ? 400 : 502, `registrador_${e.code}`, e.message);
+    throw e;
+  }
+  if (!r) throw new DominioTrasladadoError(409, 'no_trasladado', `${dominio} no está en las cuentas de Nubimio en los registradores. Completa antes el traslado.`);
+  if (!r.activo || !r.expiraMs) {
+    throw new DominioTrasladadoError(409, 'traslado_en_curso', `El traslado de ${dominio} no ha terminado (estado: ${r.estado.slice(0, 40) || 'desconocido'}).`);
+  }
+  const expiraMs = r.expiraMs;
+  const ahora = Date.now();
+  if (expiraMs < ahora + MARGEN_CADUCIDAD_DIAS * DAY) {
+    throw new DominioTrasladadoError(409, 'caducidad_proxima', `${dominio} caduca en ${MARGEN_CADUCIDAD_DIAS} días o menos. Cobra y renueva este año antes de añadirlo.`);
+  }
+
+  const { registrador, referencia } = r;
+  const subscription = transaction(() => {
+    // Otra petición puede haberlo añadido mientras contestaba el registrador.
+    const previa = existente();
+    if (previa) negocioRun('DELETE FROM registros_dominio WHERE id = ?', previa.id);
+    // `ns_comprobado_at` puesto: sus servidores de nombres los eligió el cliente y no se tocan.
+    negocioRun(
+      `INSERT INTO registros_dominio (id, dominio, workspace_id, registrador, estado, moneda, referencia, expira_at, ns_comprobado_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'hecho', 'EUR', ?, ?, ?, ?, ?)`,
+      newId('dom'), dominio, ws.id, registrador, referencia, expiraMs, ahora, ahora, ahora,
+    );
+    const sub = createSubscription({
+      workspace_id: ws.id,
+      product_id: product.id,
+      service_id: null,
+      qty: 1,
+      unit_cents: o.unitCents ?? product.price_cents,
+      currency: product.currency,
+      interval: 'yearly',
+      status: 'active',
+      anchor_day: ws.billing_day,
+      started_at: expiraMs,
+      cancelled_at: null,
+    });
+    // El vínculo se deduce contando: si no cuadra, el dominio no se renovaría al cobrar.
+    if (cuotaDelDominio(ws.id, dominio)?.id !== sub.id) {
+      throw new DominioTrasladadoError(409, 'cuotas_sin_cuadrar', `La cuenta tiene cuotas de dominio .${ext} sin su dominio, o al revés. Revísalas antes de añadir ${dominio}.`);
+    }
+    return sub;
+  });
+  return { dominio, registrador, expiraMs, subscription, product };
+}

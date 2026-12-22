@@ -409,7 +409,7 @@ describe('propiedad del dominio en Mailway', () => {
       expect(r.status, r.raw).toBe(201);
       const id = r.json.domain.id;
       expect(r.json.domain.ownershipPending).toBe(true);
-      expect(r.json.domain.ownershipRecord).toEqual({ type: 'TXT', name: '_mailway.migracion.example', content: `mailway-verificacion=${id}` });
+      expect(r.json.domain.ownershipRecord).toEqual({ type: 'TXT', name: '_mailway.migracion.example', content: `mailway-verificacion=migracion.example` });
 
       r = await call('POST', `/api/projects/${projA.id}/mail/mailboxes`, ownerA, { domainId: id, localPart: 'info' });
       expect(r.status).toBe(409);

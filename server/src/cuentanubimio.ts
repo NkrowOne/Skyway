@@ -35,6 +35,7 @@ import {
   safeHttpUrl,
 } from './mailway';
 import { skywayPublicUrl } from './sso';
+import { recortarTexto } from './util';
 
 /** Plazo de las llamadas a Mailway: el navegador espera la respuesta. */
 const PLAZO_MS = 6_000;
@@ -155,7 +156,7 @@ export async function saltoDeAdministracion(email: string): Promise<SaltoCorreo>
 /** Acceso de un solo uso al panel de correo del cliente de una cuenta, para su propietario. */
 export async function saltoDeCliente(clientId: string, email: string, nombre: string): Promise<SaltoCorreo> {
   try {
-    const r = await createClientSso(clientId, { email, name: nombre.slice(0, 80) });
+    const r = await createClientSso(clientId, { email, name: recortarTexto(nombre, 80) });
     return { url: r.url, expiresAt: r.expiresAt };
   } catch (err) {
     if (err instanceof MailwayError && err.status === 409) {

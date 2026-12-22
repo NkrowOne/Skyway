@@ -45,6 +45,7 @@ export interface FakeMailbox {
   displayName: string;
   quotaMb: number;
   status: 'active';
+  createdAt?: number;
   usedBytes: number | null;
   configuredAt?: number | null;
   /**
@@ -173,6 +174,8 @@ export const mw = {
   fallarSuspension: false,
   traefikToken: TRAEFIK_TOKEN,
   down: false,
+  /** Rechaza los dominios y buzones que no caben en el plan, como Mailway. */
+  exigirPlan: false,
   plans: PLANES,
   clients: [] as FakeClient[],
   domains: [] as FakeDomain[],
@@ -359,8 +362,20 @@ function domainRecord(fake: FakeDomain) {
     createdAt: 1,
     cloudflare: cloudflareAccountId ? { accountId: cloudflareAccountId, zoneId: 'z1' } : null,
     ownershipVerifiedAt: d.ownershipVerifiedAt,
-    ownershipRecord: { type: 'TXT', name: `_mailway.${d.domain}`, content: `mailway-verificacion=${d.id}` },
+    ownershipRecord: registroPropiedad(d.domain),
   };
+}
+
+function superaPlan(clientId: string, limite: 'maxDomains' | 'maxMailboxes'): boolean {
+  const plan = mw.plans.find((p) => p.id === mw.clients.find((c) => c.id === clientId)?.planId);
+  if (!mw.exigirPlan || !plan) return false;
+  const suyos = mw.domains.filter((d) => d.clientId === clientId);
+  return (limite === 'maxDomains' ? suyos.length : mw.mailboxes.filter((m) => suyos.some((d) => d.id === m.domainId)).length) >= plan[limite];
+}
+
+/** Como en Mailway, depende solo del dominio: es el mismo antes y después del alta. */
+function registroPropiedad(domain: string): { type: string; name: string; content: string } {
+  return { type: 'TXT', name: `_mailway.${domain}`, content: `mailway-verificacion=${domain}` };
 }
 
 /** Mismo patrón que `mailboxes.ts` de Mailway. */
@@ -432,7 +447,7 @@ function ficheroDeZona(d: FakeDomain, nivel: string): string {
       : [
           `autoconfig.${d.domain}.\t3600\tIN\tCNAME\tmail.example.com.`,
           `_imaps._tcp.${d.domain}.\t3600\tIN\tSRV\t0 1 993 mail.example.com.`,
-          `_mailway.${d.domain}.\t3600\tIN\tTXT\t"mailway-verificacion=${d.id}"`,
+          `_mailway.${d.domain}.\t3600\tIN\tTXT\t"mailway-verificacion=${d.domain}"`,
         ]),
     ...mw.zoneExtra,
     '',
@@ -491,6 +506,7 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
         autoconfig: true,
         portal: true,
         cloudflareSoloCrear: true,
+        propiedadPrevia: true,
         ...(mw.webmailAutoSoportado ? { webmailAutomatico: mw.webmailAutoGlobal } : {}),
         ...(mw.invitesSoportado ? { invites: true } : {}),
         ...(mw.cuentaNubimioObligatoria ? { cuentaNubimioObligatoria: true } : {}),
@@ -780,7 +796,17 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
     const accounts = mw.cloudflareAccounts.filter((a) => (admin ? !clientId || a.clientId === clientId : false));
     return json(200, { accounts: accounts.map((a) => ({ ...a, tokenHint: 'abcd', createdAt: 1, lastVerifiedAt: null, lastError: null })) });
   }
+  if (path === '/api/integrations/propiedad') {
+    const domain = url.searchParams.get('domain')!;
+    const dns = mw.dnsDelDominio.get(domain);
+    return json(200, { domain, record: registroPropiedad(domain), verified: dns ? !!(dns.txt || dns.mx) : !mw.requireOwnership });
+  }
   if (path === '/api/domains' && method === 'POST') {
+    // Como Mailway: el plan se mira antes que el nombre, y el dominio que ya está también cuenta.
+    if (superaPlan(String(b.clientId), 'maxDomains')) return json(400, { error: 'Se ha alcanzado el máximo de dominios del plan.', code: 'plan_limit_reached' });
+    if (mw.domains.some((x) => x.domain === b.domain)) {
+      return json(409, { error: 'Ese dominio ya está dado de alta en esta instancia.', code: 'domain_exists' });
+    }
     const d: FakeDomain = {
       id: nextId('dom'),
       clientId: String(b.clientId),
@@ -973,6 +999,14 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
     if (typeof b.displayName === 'string' && b.displayName.length > 80) {
       return badRequest('El nombre visible no puede superar los 80 caracteres.');
     }
+    // Medio emoji: el motor (Stalwart 1.3.1) rechaza la petición entera.
+    if (typeof b.displayName === 'string' && !(b.displayName as string & { isWellFormed(): boolean }).isWellFormed()) {
+      return json(502, { error: 'El motor de correo ha rechazado la operación: unexpected end of hex escape.', code: 'engine_error' });
+    }
+    if (superaPlan(d.clientId, 'maxMailboxes')) return json(400, { error: 'Se ha alcanzado el máximo de buzones del plan.', code: 'plan_limit_reached' });
+    if (mw.mailboxes.some((x) => x.domainId === d.id && x.localPart === localPart)) {
+      return json(409, { error: `El buzón ${localPart}@${d.domain} ya existe.`, code: 'mailbox_exists' });
+    }
     const box: FakeMailbox = {
       id: nextId('mbx'),
       domainId: d.id,
@@ -982,6 +1016,7 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
       displayName: typeof b.displayName === 'string' ? b.displayName : '',
       quotaMb: 1024,
       status: 'active',
+      createdAt: Date.now(),
       usedBytes: 2048,
     };
     mw.mailboxes.push(box);
