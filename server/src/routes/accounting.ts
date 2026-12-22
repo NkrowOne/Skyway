@@ -167,7 +167,7 @@ const DAY = 86_400_000;
  * la misma regla que aplica el corte por impago (`billingauto.ts`). Un borrador
  * no vence: todavía no se ha expedido.
  */
-function effectiveDueAt(inv: Pick<InvoiceRow, 'status' | 'issued_at' | 'due_at'>, termsDays: number): number | null {
+export function effectiveDueAt(inv: Pick<InvoiceRow, 'status' | 'issued_at' | 'due_at'>, termsDays: number): number | null {
   if (inv.status === 'draft' || inv.issued_at == null) return null;
   return inv.due_at ?? inv.issued_at + termsDays * DAY;
 }

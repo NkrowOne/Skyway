@@ -49,6 +49,25 @@ export function esWebSubida(service: Pick<ServiceRow, 'type' | 'config'>): boole
   return service.type === 'image' && !!(service.config as ImageConfig).staticSite;
 }
 
+/**
+ * La configuración con la que nace una web subida. Es un servicio de imagen:
+ * todo lo que sabe hacer Skyway con uno (dominios, TLS, réplicas, recursos) vale
+ * tal cual. La imagen que figura es la del servidor web; la que se despliega la
+ * construye cada publicación.
+ */
+export function configDeWebSubida(web: StaticSiteOptions, domains: string[], sinPareja: string[] = []): ImageConfig {
+  return {
+    image: imagenServidorWeb(),
+    port: 80,
+    staticSite: web,
+    // La sonda propia de la web: responde aunque esté vacía o protegida, y
+    // con ella el relevo es sin corte aunque aún no tenga dominio.
+    healthcheckPath: '/.skyway/health',
+    domains,
+    dominiosSinPareja: sinPareja.length > 0 ? sinPareja : undefined,
+  };
+}
+
 /** ¿Es un servicio de repositorio que se publica como web estática? */
 export function esWebDeRepositorio(service: Pick<ServiceRow, 'type' | 'config'>): boolean {
   return service.type === 'git' && (service.config as GitConfig).builder === 'static';
