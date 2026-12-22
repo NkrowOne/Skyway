@@ -55,12 +55,13 @@ import {
   getService,
   getWorkspace,
   listProducts,
+  listSubscriptions,
   listWorkspaceUsers,
-  transaction,
   negocioAll,
   negocioGet,
   negocioRun,
   projectSlugExists,
+  transaction,
   uniqueServiceSlug,
 } from './db';
 import { triggerDeploy } from './deploy/deployer';
@@ -84,7 +85,7 @@ import {
 } from './mailway';
 import { workspaceClientName } from './mailwaycuentas';
 import { Opcion, candidatosDominio, elegirOpciones, normalizarDominio } from './nombresdominio';
-import { ExtensionDominio, parseProvision, preciosDominio, productoDominio } from './provision';
+import { ExtensionDominio, parseProvision, periodoDominio, preciosDominio, productoDominio } from './provision';
 import { QuoteRow, createQuote, getQuote, quotePublicUrl, sendQuote } from './quotes';
 import {
   RegistradorError,
@@ -103,7 +104,7 @@ import {
 import { buzonRespuestas, interpretarEleccion, leerRespuestas, marcarProcesada, respuestasConfiguradas } from './respuestascorreo';
 import { escribirArchivo, leerArchivo, listarSitio, MAX_BYTES_SITIO } from './sitios';
 import { ImageConfig, ServiceRow } from './types';
-import { id as newId, safeParse, slugify } from './util';
+import { id as newId, safeParse, slugify, sumarMeses } from './util';
 import { imagenServidorWeb } from './webestatica';
 
 // ---------------------------------------------------------------------------
@@ -509,6 +510,27 @@ export async function alCobrarBuzones(quoteId: string, workspaceId: string, cant
   return iniciarAltaDesdePresupuesto(quoteId, workspaceId, 'correo');
 }
 
+/** Hasta cuántos días se adelanta la renovación del dominio para cobrarla con la del alta. */
+const IGUALAR_RENOVACION_DIAS = 60;
+
+/**
+ * El dominio pedido después de contratar se renueva el mismo día que lo demás:
+ * así el cliente recibe una sola factura al año, y siempre antes de que caduque.
+ */
+function igualarRenovacion(a: AltaRow, extraQuoteId: string): void {
+  const inicio = getQuote(a.quote_id)?.recurring_activated_at;
+  const extra = getQuote(extraQuoteId);
+  if (!inicio || !extra?.recurring_activated_at) return;
+  const renueva = sumarMeses(inicio, 12);
+  const propia = sumarMeses(extra.recurring_activated_at, 12);
+  if (propia <= renueva || propia - renueva > IGUALAR_RENOVACION_DIAS * DIA) return;
+  const productos = new Set(safeParse<{ productId?: string; period?: string }[]>(extra.lines, []).filter((l) => l.period === 'yearly').map((l) => l.productId));
+  for (const s of listSubscriptions(a.workspace_id)) {
+    // Directo y solo aquí: `updateSubscription` no deja mover la fecha de inicio de una cuota.
+    if (productos.has(s.product_id)) negocioRun("UPDATE workspace_subscriptions SET started_at = ? WHERE id = ? AND status = 'active' AND started_at = ?", renueva, s.id, propia);
+  }
+}
+
 /**
  * Cobro de una línea `domain`. Si es el presupuesto del sobrecoste o el de
  * «Dominio nuevo» que pidió un alta, la reanuda. Si es la línea del propio
@@ -518,6 +540,7 @@ export async function alCobrarBuzones(quoteId: string, workspaceId: string, cant
 export async function alCobrarDominio(quoteId: string, _workspaceId: string): Promise<{ result: Record<string, unknown>; summary: string }> {
   const alta = negocioGet<AltaRow>('SELECT * FROM altas_web WHERE extra_quote_id = ?', quoteId) ?? null;
   if (!alta) return { result: { altaId: null }, summary: avisarExtraTardio(quoteId) ? 'el alta ya no esperaba este dominio' : 'dominio incluido en el alta' };
+  igualarRenovacion(alta, quoteId);
   if (alta.estado === 'esperando_pago_extra') {
     const siguiente: EstadoAlta = alta.dominio ? 'registrando' : 'esperando_dominio';
     actualizar(alta.id, { estado: siguiente, modo: 'nuevo', siguiente_at: Date.now(), recordatorios: 0, recordatorio_at: null, intentos: 0 });
@@ -1055,7 +1078,7 @@ export async function comprobarNombre(a: AltaRow, nombre: string): Promise<{ dom
 }
 
 /** Presupuesto aparte (sobrecoste o «Dominio nuevo»), enviado al cliente. Devuelve su enlace. */
-async function presupuestoExtra(a: AltaRow, linea: { label: string; unitCents: number }): Promise<{ id: string; url: string | null }> {
+async function presupuestoExtra(a: AltaRow, linea: { label: string; unitCents: number; period: 'once' | 'yearly' }): Promise<{ id: string; url: string | null }> {
   const producto = productoDominio(listProducts(false), a.extension);
   if (!producto) throw new AltaError(503, 'registrador_no_configurado', 'Ahora mismo no se puede ofrecer este dominio. Le escribiremos en breve.');
   const ws = getWorkspace(a.workspace_id)!;
@@ -1065,7 +1088,7 @@ async function presupuestoExtra(a: AltaRow, linea: { label: string; unitCents: n
       customerName: a.negocio,
       email: correoCliente(a) ?? undefined,
       title: linea.label,
-      lines: [{ productId: producto.id, label: linea.label, qty: 1, unitCents: linea.unitCents, period: 'once' }],
+      lines: [{ productId: producto.id, label: linea.label, qty: 1, unitCents: linea.unitCents, period: linea.period }],
       recurringStart: 'on_payment',
     },
     'sistema',
@@ -1096,7 +1119,7 @@ export async function elegirDominio(a: AltaRow, texto: string, via: 'web' | 'cor
       a.id,
     );
     if (reservada !== 1) throw new AltaError(409, 'ya_elegido', 'Ya ha elegido un dominio.');
-    const extra = await presupuestoExtra(a, { label: `Sobrecoste del dominio ${dominio}`, unitCents: comprobado.sobrecosteCents });
+    const extra = await presupuestoExtra(a, { label: `Sobrecoste del dominio ${dominio}`, unitCents: comprobado.sobrecosteCents, period: 'once' });
     const alta = actualizar(a.id, { extra_quote_id: extra.id });
     evento(a.id, 'pago_extra', `Enviado el presupuesto del sobrecoste de ${dominio}.`);
     return { alta, presupuestoUrl: extra.url };
@@ -1211,9 +1234,9 @@ function puedeIndicarBuzones(a: AltaRow): boolean {
   return a.estado === 'esperando_dns' && a.modo === 'propio' && a.fase === 'preparar' && !!a.dominio;
 }
 
-/** Pedir un dominio nuevo: solo con web, y nunca con los buzones ya creados en el suyo. */
+/** Pedir un dominio nuevo: nunca con los buzones ya creados en el suyo. */
 function puedePedirNuevo(a: AltaRow): boolean {
-  return a.tipo === 'web' && a.modo !== 'nuevo' && !a.extra_quote_id && a.fase === 'preparar' && (a.estado === 'esperando_dominio' || a.estado === 'esperando_dns');
+  return a.modo !== 'nuevo' && !a.extra_quote_id && a.fase === 'preparar' && (a.estado === 'esperando_dominio' || a.estado === 'esperando_dns');
 }
 
 /** El cliente no tiene dominio (o prefiere uno nuevo): presupuesto al precio del catálogo de la terminación elegida. */
@@ -1229,7 +1252,7 @@ export async function pedirDominioNuevo(a: AltaRow, extension: ExtensionDominio 
   if (!producto) throw new AltaError(503, 'registrador_no_configurado', 'Ahora mismo no se puede ofrecer un dominio nuevo. Le escribiremos en breve.');
   const pagada = (parseProvision(producto.provision) as { extension?: ExtensionDominio }).extension ?? null;
   a = actualizar(a.id, { extension: pagada });
-  const extra = await presupuestoExtra(a, { label: producto.name, unitCents: producto.price_cents });
+  const extra = await presupuestoExtra(a, { label: producto.name, unitCents: producto.price_cents, period: periodoDominio(producto) });
   // El dominio propio anterior deja de contar: el correo irá en el nuevo.
   const alta = actualizar(a.id, { modo: 'nuevo', dominio: null, mail_domain_id: null, estado_dns: null, estado: 'esperando_pago_extra', extra_quote_id: extra.id, siguiente_at: null, recordatorio_at: null, recordatorios: 0 });
   evento(a.id, 'pago_extra', 'El cliente pide un dominio nuevo: enviado su presupuesto.');
@@ -1481,17 +1504,18 @@ async function correoEleccion(a: AltaRow, recordatorio: boolean): Promise<void> 
   const enlace = enlaceAlta(a);
   const pre = recordatorio ? 'Recordatorio: ' : '';
   if (a.modo === 'nuevo') {
+    const conWeb = a.tipo === 'web';
     const opciones = opcionesDe(a);
     const respuestas = buzonRespuestas();
     await enviar(
       a,
       {
-        subject: `${pre}Elija el nombre de su web`,
+        subject: `${pre}Elija el nombre de su ${conWeb ? 'web' : 'dominio'}`,
         label: 'Dominio',
-        preheader: 'Elija la dirección de su web entre los nombres disponibles.',
-        heading: 'Elija el nombre de su web',
+        preheader: `Elija la dirección de su ${conWeb ? 'web' : 'correo'} entre los nombres disponibles.`,
+        heading: `Elija el nombre de su ${conWeb ? 'web' : 'dominio'}`,
         paragraphs: [
-          'Hemos recibido su pago. Para publicar su web y crear su correo profesional, elija la dirección que prefiera entre estos nombres, cuya disponibilidad hemos comprobado.',
+          `Hemos recibido su pago. Para ${conWeb ? 'publicar su web y ' : ''}crear su correo profesional, elija la dirección que prefiera entre estos nombres, cuya disponibilidad hemos comprobado.`,
           respuestas ? 'Pulse el botón del nombre que prefiera o responda a este correo con su número.' : 'Pulse el botón del nombre que prefiera.',
           'Si prefiere otro nombre, puede comprobar su disponibilidad en la página de su alta.',
         ],
@@ -1517,7 +1541,7 @@ async function correoEleccion(a: AltaRow, recordatorio: boolean): Promise<void> 
         heading: 'Indique el dominio de su correo',
         paragraphs: [
           'Hemos recibido su pago. Para activar su correo profesional, necesitamos saber en qué dominio lo utilizará (por ejemplo, sunegocio.es).',
-          'Este paso no cambia nada en su dominio ni en el correo que ya tenga. Después le indicaremos los siguientes, en orden.',
+          'Este paso no cambia nada en su dominio ni en el correo que ya tenga. Después le indicaremos los siguientes, en orden. Si no tiene dominio, en la misma página puede solicitar uno nuevo.',
         ],
         details: [{ label: 'Negocio', value: a.negocio }],
         action: enlace ? { label: 'Indicar el dominio', url: enlace } : undefined,

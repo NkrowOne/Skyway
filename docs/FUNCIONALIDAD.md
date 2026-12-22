@@ -3646,8 +3646,10 @@ panel de Nubimio.
 
 - El presupuesto de una oportunidad es el que lleva su `slug` en
   `quotes.propuesta_slug`: un solo dato, sin copia.
-- «Pack»: `Pack Arranque`, `Renovación Pack Arranque` (con la primera cuota
-  aplazada) y, si hace falta, el dominio nuevo. «Solo correo»: `Solo correo:
+- «Pack»: `Web de una página`, `Renovación de la web de una página` (con la
+  primera cuota aplazada; valen también los nombres anteriores, `Pack Arranque` y
+  `Renovación Pack Arranque`) y, si hace falta, el dominio nuevo, también con
+  «Solo correo». «Solo correo»: `Solo correo:
   alta` y `Solo correo: buzón al año` (sin aplazar y con la activación
   `mailboxes`), con `mailOnlyTerms`.
 - Cierre (`cierreCaptacionTick`, cada 10 minutos): con el presupuesto aceptado,
@@ -3742,6 +3744,12 @@ seguir: repetir no duplica nada.
 - **Modo**: `nuevo` (con la línea «Dominio nuevo», tipo `domain`), `propio` (el
   cliente ya tiene dominio) o `pendiente` (aún no lo ha dicho). El cliente
   elige en `/dominio/<token>` de la web o respondiendo al correo.
+- **Precio del dominio**: un producto anual por terminación (`provision`
+  `{ kind: 'domain', extension }`, cuota sin aplazar). El primer año se paga al
+  aceptar y la misma línea lo renueva a los 12 meses. Pedido después de
+  contratar, su renovación se adelanta a la del alta para que vaya en la misma
+  factura (`igualarRenovacion`, hasta 60 días). Si va incluido en un plan, se
+  pone la misma línea a 0 €. Un producto de pago único se cobra una sola vez.
 - **Dominio nuevo**: se proponen nombres `.com` y `.es` libres (`nombresdominio.ts`)
   con un botón por nombre. Solo se compra tras el cobro y solo el que elige el
   cliente, con un tope (Ajustes → Dominios, 15 € por defecto). Uno más caro se
@@ -3767,7 +3775,7 @@ seguir: repetir no duplica nada.
   configuración de cada buzón. Si utiliza más direcciones de las contratadas, el
   alta pasa a `atencion` y sigue sola al cobrar las que faltan.
 - **«Solo correo»** (`tipo = 'correo'`): lo inicia la línea `mailboxes`. Igual,
-  sin web, sin registros A ni CNAME y sin la opción de un dominio nuevo.
+  sin web y sin registros A ni CNAME.
 - **Enlaces de configuración**: llevan la contraseña, valen 14 días, se guardan
   cifrados solo hasta terminar o cancelar el alta y solo salen en el correo al
   cliente, nunca por la API.

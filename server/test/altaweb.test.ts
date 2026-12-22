@@ -121,6 +121,7 @@ import {
   listWorkspaceAlerts,
   negocioAll,
   negocioRun,
+  listSubscriptions,
   setSetting,
   updateProduct,
 } from '../src/db';
@@ -131,7 +132,7 @@ import { listProvisionJobs, runProvisionJobs } from '../src/provision';
 import { getQuote, quotePublicUrl } from '../src/quotes';
 import { escribirArchivo, leerArchivo, listarSitio, MAX_BYTES_SITIO } from '../src/sitios';
 import type { ImageConfig, UserRow } from '../src/types';
-import { hashPassword, randomToken } from '../src/util';
+import { hashPassword, randomToken, sumarMeses } from '../src/util';
 import { MW_BASE, MW_TOKEN, fakeFetch, mw } from './mailwayfake';
 import { ACEPTA_LEGAL, configurarLegal } from './legal-helper';
 
@@ -562,23 +563,28 @@ describe('aviso legal de la web', () => {
 describe('terminación del dominio pagada', () => {
   it('con un precio por terminación se elige antes de pagar y después solo valen nombres con ella', async () => {
     const crea = async (extension: 'es' | 'com', priceCents: number) =>
-      (await call('POST', '/api/products', admin, { name: `Dominio nuevo .${extension}`, priceCents, provision: { kind: 'domain', extension } })).json.product.id as string;
+      (await call('POST', '/api/products', admin, { name: `Dominio nuevo .${extension}`, billingModel: 'subscription', interval: 'yearly', priceCents, provision: { kind: 'domain', extension } })).json.product.id as string;
     const ids = [await crea('es', 1200), await crea('com', 2000)];
     try {
-      const { quoteId, email } = await contratarYCobrar({ conDominio: false, negocio: 'Zapatería Lola' });
+      const { quoteId, email, workspaceId } = await contratarYCobrar({ conDominio: false, negocio: 'Zapatería Lola' });
+      // El alta empezó hace diez días: la renovación del dominio se adelanta a la suya.
+      const inicio = Date.now() - 10 * 86_400_000;
+      negocioRun('UPDATE quotes SET recurring_activated_at = ? WHERE id = ?', inicio, quoteId);
       const url = `/api/portal/altas/${tokenDe(email)}`;
       expect((await call('GET', url, portal)).json.alta).toMatchObject({
         extension: null,
         preciosDominio: [
-          { extension: 'es', priceCents: 1200 },
-          { extension: 'com', priceCents: 2000 },
+          { extension: 'es', priceCents: 1200, anual: true },
+          { extension: 'com', priceCents: 2000, anual: true },
         ],
       });
       const r = await call('POST', `${url}/nuevo`, portal, { extension: 'es' });
       expect(r.json.alta).toMatchObject({ extension: 'es', estado: 'esperando_pago_extra' });
       const extra = getQuote(altaDe(quoteId).extra_quote_id!)!;
-      expect(JSON.parse(extra.lines)[0]).toMatchObject({ label: 'Dominio nuevo .es', unitCents: 1200, provision: { kind: 'domain', extension: 'es' } });
+      expect(JSON.parse(extra.lines)[0]).toMatchObject({ label: 'Dominio nuevo .es', unitCents: 1200, period: 'yearly', firstYearOnAccept: true, provision: { kind: 'domain', extension: 'es' } });
       await pagar(extra.id);
+      const cuotas = listSubscriptions(workspaceId).filter((s) => s.product_id === ids[0]);
+      expect(cuotas.map((s) => [s.unit_cents, s.interval, s.started_at])).toEqual([[1200, 'yearly', sumarMeses(inicio, 12)]]);
       const opciones = JSON.parse(altaDe(quoteId).opciones) as Json[];
       expect(opciones.length).toBeGreaterThan(0);
       expect(opciones.every((o) => o.dominio.endsWith('.es'))).toBe(true);
@@ -627,12 +633,11 @@ describe('«Solo correo»', () => {
     expect(a).toMatchObject({ tipo: 'correo', estado: 'esperando_dominio', modo: 'pendiente', buzones_max: 2 });
     expect(correosA(email).some((c) => c.subject.includes('Indique el dominio de su correo'))).toBe(true);
     const token = tokenDe(email);
-    // No se vende un dominio nuevo con «Solo correo».
-    expect((await call('POST', `/api/portal/altas/${token}/nuevo`, portal)).status).toBe(409);
+
 
     const d = 'gestoriasol.es';
     const vista = await conDominio(token, d);
-    expect(vista).toMatchObject({ tipo: 'correo', puedePedirNuevo: false, puedeIndicarBuzones: true, buzonesMax: 2 });
+    expect(vista).toMatchObject({ tipo: 'correo', puedePedirNuevo: true, puedeIndicarBuzones: true, buzonesMax: 2 });
     expect(vista.registros.map((x: Json) => x.tipo)).toEqual(['TXT']);
     const r = await call('POST', `/api/portal/altas/${token}/buzones`, portal, { buzones: ['info', 'ana', 'INFO'] });
     expect(r.json.alta).toMatchObject({ fase: 'cambiar', buzones: [`info@${d}`, `ana@${d}`] });
@@ -647,6 +652,22 @@ describe('«Solo correo»', () => {
     // Nunca se pide a Mailway que escriba en el DNS del cliente.
     expect(mw.calls.filter((c) => c.path === '/api/domains' && (c.body as Json)?.domain === d).every((c) => (c.body as Json).autoDns === false)).toBe(true);
     expect(mw.calls.some((c) => c.path.includes('/cloudflare/apply'))).toBe(false);
+  });
+
+  it('sin dominio propio pide uno nuevo: se compra tras el cobro y el correo queda activo, sin web', async () => {
+    const { quoteId, email } = await contratarCorreo(1);
+    const token = tokenDe(email);
+    const r = await call('POST', `/api/portal/altas/${token}/nuevo`, portal);
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    await pagar(altaDe(quoteId).extra_quote_id!);
+    expect(correosA(email).some((c) => c.subject.includes('Elija el nombre de su dominio'))).toBe(true);
+    const d = JSON.parse(altaDe(quoteId).opciones)[0].dominio as string;
+    mw.dnsDelDominio.set(d, { txt: true, mx: true });
+    expect((await call('POST', `/api/portal/altas/${token}/elegir`, portal, { dominio: d })).status).toBe(200);
+    await altasTick(Date.now() + 20 * 60_000);
+    const a = altaDe(quoteId);
+    expect(a.estado, a.ultimo_error ?? '').toBe('hecho');
+    expect(a).toMatchObject({ dominio: d, servicio_id: null, buzon: `info@${d}` });
   });
 
   it('utiliza más direcciones de las contratadas: se para, avisa y sigue sola al cobrar las que faltan', async () => {

@@ -514,7 +514,7 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
   - `POST …/comprobar` (`{ nombre }`, 20/min): si está libre, precio y sobrecoste.
   - `POST …/elegir` (`{ dominio }`), `POST …/propio` (`{ dominio }`) y
     `POST …/nuevo` (`{ extension? }`; pide «Dominio nuevo»), 10/min. Si cada
-    terminación tiene su precio, la vista trae `preciosDominio` y hay que elegirla
+    terminación tiene su precio, la vista trae `preciosDominio` (`anual`: se paga cada año) y hay que elegirla
     (`400 falta_extension`); después solo valen nombres con ella (`otra_extension`).
   - `POST …/buzones` (`{ buzones: ['info', 'ana@sunegocio.es'], faltan? }`,
     10/min, desde la 0.51): las direcciones que utiliza en su dominio, hasta
