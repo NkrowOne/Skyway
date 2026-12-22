@@ -861,6 +861,21 @@ details[open] > .details-body {
     outline: 2px solid color-mix(in oklab, var(--color-cursor) 35%, transparent);
     outline-offset: 0;
   }
+  /*
+   * Con la apariencia del sistema, Safari en iPhone y iPad ignora el ancho de la
+   * página en los campos de fecha y hora (impone `box-sizing: content-box` y un
+   * ancho mínimo) y el campo se monta sobre el de al lado. Sin ella, el selector
+   * se abre igual. Además centra el valor y, vacío, deja su línea sin alto.
+   */
+  .input:is([type='date'], [type='time'], [type='datetime-local'], [type='month'], [type='week']) {
+    min-width: 0;
+    -webkit-appearance: none;
+    appearance: none;
+  }
+  .input::-webkit-date-and-time-value {
+    min-height: 1.4em;
+    text-align: left;
+  }
   /* Estado de error del campo: el borde ya lo dice, sin necesidad de icono. */
   .input[aria-invalid='true'] {
     border-color: color-mix(in oklab, var(--color-err) 70%, var(--color-line));

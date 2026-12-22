@@ -6,6 +6,7 @@
 import { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { ZodError, z } from 'zod';
 import { currentUser, requireAdmin, requireAuth } from '../auth';
+import { evidenciaDelPanel } from '../evidencia';
 import { audit } from '../audit';
 import { anotarRebaja, cobroAMano } from '../avisoprecios';
 import { ClientAccountError } from '../clientaccounts';
@@ -249,7 +250,7 @@ export async function quoteRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/quotes/:id/accept', async (req) => {
     const q = load((req.params as { id: string }).id);
     const body = parseBody(z.object({ name: unaLinea(120).optional(), note: textoLibre(2000).optional() }), req.body);
-    const r = adminAcceptQuote(q, body, currentUser(req)?.id ?? null, req.ip);
+    const r = adminAcceptQuote(q, body, currentUser(req)?.id ?? null, evidenciaDelPanel(req).ip);
     audit(req, 'quote_accepted_admin', { type: 'quote', id: q.id, detail: q.number });
     return { quote: quoteAdminView(r.quote), account: r.account };
   });

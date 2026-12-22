@@ -275,6 +275,7 @@ export const ALERT_TYPE_LABEL: Record<string, string> = {
   copias_externas_fallidas: 'Copia externa fallida',
   db_integrity: 'Base de datos del panel dañada',
   secret_unreadable: 'Claves de Ajustes ilegibles',
+  portal_mail_failed: 'Correo a un cliente sin enviar',
   disk_quota: 'Espacio asignado superado',
   disk_quota_soon: 'Espacio asignado al 90 %',
   host_disk: 'Disco del servidor casi lleno',

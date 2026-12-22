@@ -10,6 +10,7 @@ import {
   BellRing,
   Boxes,
   Building2,
+  ChevronDown,
   ChevronRight,
   CreditCard,
   FileText,
@@ -668,6 +669,8 @@ function MainMenu({
   onLogout: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  // El grupo plegado: null = según la página actual; al pulsarlo manda lo que se elija.
+  const [desplegado, setDesplegado] = useState<boolean | null>(null);
   const menu = usePresence(open, 160);
   const ref = useRef<HTMLDivElement>(null);
   const location = useLocation();
@@ -703,7 +706,10 @@ function MainMenu({
         : null;
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setDesplegado(null);
+      return;
+    }
     const onClick = (e: PointerEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
     };
@@ -718,7 +724,8 @@ function MainMenu({
     };
   }, [open]);
 
-  const groups: { label: string; items: MenuItem[] }[] = [];
+  // `plegado`: el grupo empieza cerrado y se abre al pulsarlo.
+  const groups: { label: string; items: MenuItem[]; plegado?: boolean }[] = [];
   if (isAdmin)
     groups.push({
       label: 'Inicio',
@@ -761,28 +768,40 @@ function MainMenu({
   const panelNubimio = isAdmin ? urlDePanel(cuenta.data?.panel) : null;
   if (panelNubimio) negocio.push({ to: panelNubimio, icon: <LayoutDashboard size={16} />, label: 'Panel de Nubimio', externo: true });
   if (isManager) negocio.push({ to: '/workspaces', icon: <Building2 size={16} />, label: 'Cuentas y clientes' });
-  if (isAdmin)
-    negocio.push(
-      { to: '/launch', icon: <Rocket size={16} />, label: 'Lanzar cliente' },
-      {
-        to: '/requests',
-        icon: <Inbox size={16} />,
-        label: 'Solicitudes',
-        meta:
-          nuevas > 0 ? (
-            <Chip size="sm" tone="info">{nuevas > 9 ? '9+' : nuevas}</Chip>
-          ) : undefined,
-      },
-      { to: '/whatsapp', icon: <MessageCircle size={16} />, label: 'WhatsApp' },
-      { to: '/quotes', icon: <FileText size={16} />, label: 'Presupuestos' },
-      { to: '/custom-webs', icon: <Hammer size={16} />, label: 'Webs a medida' },
-      { to: '/client-area', icon: <Store size={16} />, label: 'Área de clientes' },
-      { to: '/catalog', icon: <Boxes size={16} />, label: 'Catálogo' },
-      { to: '/plans', icon: <CreditCard size={16} />, label: 'Planes' },
-      { to: '/accounting', icon: <Landmark size={16} />, label: 'Contabilidad' },
-      { to: '/ai-usage', icon: <Sparkles size={16} />, label: 'Consumo de IA' },
-    );
+  // Las secciones que también están en el panel de Nubimio.
+  const compartidas: MenuItem[] = isAdmin
+    ? [
+        { to: '/launch', icon: <Rocket size={16} />, label: 'Lanzar cliente' },
+        {
+          to: '/requests',
+          icon: <Inbox size={16} />,
+          label: 'Solicitudes',
+          meta:
+            nuevas > 0 ? (
+              <Chip size="sm" tone="info">{nuevas > 9 ? '9+' : nuevas}</Chip>
+            ) : undefined,
+        },
+        { to: '/whatsapp', icon: <MessageCircle size={16} />, label: 'WhatsApp' },
+        { to: '/quotes', icon: <FileText size={16} />, label: 'Presupuestos' },
+        { to: '/catalog', icon: <Boxes size={16} />, label: 'Catálogo' },
+        { to: '/plans', icon: <CreditCard size={16} />, label: 'Planes' },
+        { to: '/accounting', icon: <Landmark size={16} />, label: 'Contabilidad' },
+        { to: '/ai-usage', icon: <Sparkles size={16} />, label: 'Consumo de IA' },
+      ]
+    : [];
+  const propias: MenuItem[] = isAdmin
+    ? [
+        { to: '/custom-webs', icon: <Hammer size={16} />, label: 'Webs a medida' },
+        { to: '/client-area', icon: <Store size={16} />, label: 'Área de clientes' },
+      ]
+    : [];
+  // Con el panel conectado, esas secciones salían dos veces, aquí y allí, y con
+  // otros nombres («Contabilidad» y «Facturación»). Se quedan plegadas aparte,
+  // por si el panel no responde. Sin panel conectado, el menú de siempre.
+  if (!panelNubimio) negocio.push(...compartidas);
+  negocio.push(...propias);
   if (negocio.length) groups.push({ label: 'Negocio', items: negocio });
+  if (panelNubimio) groups.push({ label: 'También en el panel de Nubimio', items: compartidas, plegado: true });
 
   if (isAdmin)
     groups.push({
@@ -839,14 +858,30 @@ function MainMenu({
             </div>
           )}
           <div className="max-h-[min(70dvh,520px)] overflow-y-auto overscroll-contain p-2">
-            {groups.map((g) => (
-              <div key={g.label} className="mb-1 last:mb-0">
-                <p className="mx-2 mb-1 mt-1.5 eyebrow text-subtle">{g.label}</p>
-                {g.items.map((it) => (
-                  <MenuRow key={it.to} item={it} active={activa(it.to)} onNavigate={close} />
-                ))}
-              </div>
-            ))}
+            {groups.map((g) => {
+              // Un grupo plegado se abre solo si la página actual es una de las suyas.
+              const abierto = !g.plegado || (desplegado ?? g.items.some((it) => activa(it.to)));
+              return (
+                <div key={g.label} className="mb-1 last:mb-0">
+                  {g.plegado ? (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => setDesplegado(!abierto)}
+                      aria-expanded={abierto}
+                      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left eyebrow text-subtle hover:bg-surface2 hover:text-txt max-sm:min-h-11"
+                    >
+                      <span className="flex-1">{g.label}</span>
+                      {!abierto && g.items.find((it) => it.meta)?.meta}
+                      <ChevronDown size={14} aria-hidden className={cx('transition-transform motion-reduce:transition-none', abierto && 'rotate-180')} />
+                    </button>
+                  ) : (
+                    <p className="mx-2 mb-1 mt-1.5 eyebrow text-subtle">{g.label}</p>
+                  )}
+                  {abierto && g.items.map((it) => <MenuRow key={it.to} item={it} active={activa(it.to)} onNavigate={close} />)}
+                </div>
+              );
+            })}
           </div>
           <div className="border-t border-line p-2">
             <MenuRow

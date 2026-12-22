@@ -33,6 +33,7 @@ import { motivosDeBaja, normalizarCorreo, normalizarDominio, registrarBaja } fro
 import { MAX_BUZONES, crearPresupuestoDeOportunidad, embudoCaptacion } from '../captacioncircuito';
 import {
   USOS_BUZON,
+  asignarNegocio,
   atenderRespuesta,
   conectarBuzon,
   correosDe,
@@ -366,7 +367,28 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
         borrador: texto,
         importesPorRevisar: importesDesconocidos(texto),
         puedeEnviar: vistaBuzones().some((b) => b.uso === f.uso && b.puedeEnviar),
+        // Sin negocio: entre cuáles elegir. Solo los que ya han recibido su propuesta.
+        negocios:
+          f.uso === 'captacion' && !f.slug
+            ? listCaptacionOportunidades()
+                .filter((o) => o.presentada_at)
+                .map((o) => ({ slug: o.slug, nombre: o.nombre }))
+                .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'))
+            : [],
       };
+    });
+
+    persona.post('/api/captacion-admin/respuestas/:id/negocio', async (req, reply) => {
+      const f = filaRespuesta((req.params as { id: string }).id);
+      if (!f) return reply.code(404).send({ error: 'No existe esa respuesta.', code: 'not_found' });
+      const body = z.object({ slug: z.string().regex(SLUG_RE) }).strict().safeParse(req.body ?? {});
+      if (!body.success) return reply.code(400).send({ error: 'Elige el negocio.', code: 'validation' });
+      if (!getCaptacionOportunidad(body.data.slug)) return reply.code(404).send({ error: 'No existe esa oportunidad.', code: 'not_found' });
+      if (!asignarNegocio(f.id, body.data.slug)) {
+        return reply.code(409).send({ error: 'Esta respuesta ya tiene negocio o no es de una propuesta.', code: 'ya_asignada' });
+      }
+      anotar(req, 'captacion_respuesta_asignada', { type: 'captacion_respuesta', id: f.id, detail: body.data.slug });
+      return { ok: true };
     });
 
     persona.post('/api/captacion-admin/respuestas/:id/enviar', { preHandler: rateLimit({ max: 30, windowMs: 60 * 60_000 }) }, async (req, reply) => {
@@ -396,7 +418,6 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
     persona.post('/api/captacion-admin/respuestas/:id/baja', async (req, reply) => {
       const f = filaRespuesta((req.params as { id: string }).id);
       if (!f) return reply.code(404).send({ error: 'No existe esa respuesta.', code: 'not_found' });
-      if (f.uso !== 'captacion') return reply.code(409).send({ error: 'Solo se da de baja a quien recibió una propuesta.', code: 'solo_captacion' });
       let c;
       try {
         c = (await correosDe(f.uso, [f])).get(f.id);
@@ -406,8 +427,14 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
       }
       const de = c ? normalizarCorreo(c.de) : null;
       if (!f.slug && !de) return reply.code(409).send({ error: 'El mensaje ya no está en el buzón y no se sabe de qué negocio es.', code: 'sin_correo' });
-      registrarBajaDe(f.slug, de);
-      marcarRespuestaBaja(f.id);
+      if (f.uso !== 'captacion') {
+        // Pidió la baja escribiendo a soporte: se registra, y el mensaje sigue ahí por si pide algo más.
+        if (!de) return reply.code(409).send({ error: 'El mensaje ya no está en el buzón.', code: 'sin_correo' });
+        registrarBajaDe(f.slug, de);
+      } else {
+        registrarBajaDe(f.slug, de);
+        marcarRespuestaBaja(f.id);
+      }
       anotar(req, 'captacion_baja', { type: 'captacion_baja', id: f.slug ?? '-', detail: 'pedida en una respuesta' });
       return { ok: true };
     });

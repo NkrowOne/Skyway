@@ -36,6 +36,7 @@ import { createSystemBackup, listSystemBackups, pruneSystemBackups } from './sys
 import { DatabaseConfig } from './types';
 import { withDeadline } from './util';
 import { vigilarDominiosTick } from './vigiladominios';
+import { vigilarWebsTick } from './vigilaweb';
 
 const TICK_MS = 10 * 60_000;
 /** Hora local a partir de la cual se ejecutan los backups programados. */
@@ -175,6 +176,8 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   // Dominios: DNS y certificado de cada nombre, por lotes. Sin esperarla (una
   // resolución lenta no debe retrasar las copias) y nunca lanza ni se solapa.
   void vigilarDominiosTick(nowDate.getTime());
+  // Webs: que la portada de cada dominio responda. Sin esperarla; nunca lanza ni se solapa.
+  void vigilarWebsTick(nowDate.getTime());
   // «Pendiente»: alertas de lo que nadie avisaba y resumen diario al propietario (no dependen de Docker; nunca lanza).
   await pendientesTick(nowDate);
   // Precios rebajados desde el panel de Nubimio que un reinicio dejó sin avisar.

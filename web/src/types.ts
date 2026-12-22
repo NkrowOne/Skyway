@@ -655,7 +655,7 @@ export interface BillingAutomation {
 
 // ---------- catálogo multimodular ----------
 
-export type ProductCategory = 'web' | 'ia' | 'app' | 'hosting' | 'bbdd' | 'dominio' | 'soporte' | 'custom';
+export type ProductCategory = 'web' | 'correo' | 'ia' | 'app' | 'hosting' | 'bbdd' | 'dominio' | 'soporte' | 'custom';
 export type BillingModel = 'flat_one_off' | 'subscription' | 'metered' | 'tiered';
 export type UsageMeter = 'cpu_core_hour' | 'mem_gb_hour' | 'cpu_core_hour_overage' | 'mem_gb_hour_overage' | 'ai_tokens_in' | 'ai_tokens_cache_in' | 'ai_tokens_out' | 'ai_requests' | 'ai_bytes' | 'unit';
 
@@ -694,6 +694,8 @@ export interface Product {
   portal_offer?: number;
   /** Meses desde la contratación hasta la primera cuota (0 = desde el primer ciclo). */
   first_charge_months?: number;
+  /** Servicio al que pertenece: une su pago único y sus cuotas. Null = el producto es el servicio. */
+  service_group?: string | null;
 }
 
 export interface Subscription {
@@ -702,6 +704,7 @@ export interface Subscription {
   product_id: string;
   product_name: string;
   category: ProductCategory;
+  service_group?: string | null;
   billing_model: BillingModel;
   meter: UsageMeter | null;
   unit: string;

@@ -1,6 +1,6 @@
 {
   "name": "skyway",
-  "version": "0.73.0",
+  "version": "0.72.0",
   "private": true,
   "description": "Plataforma de despliegue auto-alojada estilo Railway: despliega repos de GitHub y bases de datos en tu propio servidor con Docker.",
   "workspaces": [
@@ -16,6 +16,7 @@
     "start": "node server/dist/index.js",
     "typecheck": "npm run typecheck -w server && npm run typecheck -w web",
     "lint": "npm run lint -w web",
+    "version:poner": "node scripts/version.mjs poner",
     "test": "npm run test -w server && npm run test -w web"
   },
   "devDependencies": {

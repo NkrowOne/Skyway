@@ -140,8 +140,14 @@ const REGIMEN: Record<VatRegime, { calificacion: string; exencion: string }> = {
 /** Tipos de IVA que admite el libro en una operación sujeta y no exenta (val. 39). */
 const TIPOS_IVA = new Set([4, 10, 21]);
 
-/** Día al que se imputa: el de la operación o, si falta, el de expedición (val. 11). */
 const diaDeOperacion = (f: InvoiceRow): string => diaMadrid(f.operation_date ?? f.issued_at!);
+/**
+ * Día que decide el ejercicio y el periodo: el de la operación o, si falta, el de
+ * expedición (val. 11). Una rectificativa va al periodo en que se rectifica (art.
+ * 89.cinco de la Ley del IVA), nunca al de la factura que corrige: ese trimestre
+ * puede estar ya declarado.
+ */
+export const diaDeImputacion = (f: InvoiceRow): string => (f.invoice_type === 'rectificativa' ? diaMadrid(f.issued_at!) : diaDeOperacion(f));
 
 export function tipoDeRectificativa(f: InvoiceRow): RectifyCause | 'R5' {
   const original = f.rectifies_invoice_id ? getInvoice(f.rectifies_invoice_id) : undefined;
@@ -170,8 +176,9 @@ function serieYNumero(numero: string): [string, string] {
 
 function filasDeFactura(f: FacturaDelLibro, actividad: Actividad): Fila[] {
   const operacion = diaDeOperacion(f);
+  const imputacion = diaDeImputacion(f);
   const expedicion = diaMadrid(f.issued_at!);
-  const trimestre = trimestreDe(operacion);
+  const trimestre = trimestreDe(imputacion);
   const tipo = tipoDeFactura(f);
   const { calificacion, exencion } = REGIMEN[f.vat_regime] ?? REGIMEN.general;
   const [tipoId, pais, id] = identificacion(f.client_tax_id, f.client_country, exencion === 'E5');
@@ -184,7 +191,7 @@ function filasDeFactura(f: FacturaDelLibro, actividad: Actividad): Fila[] {
       trimestre,
       sumas: { baseCents: d.base_cents, ivaCents: d.quota_cents + recargo, retencionCents: retencion, totalCents: total },
       celdas: [
-        { n: Number(operacion.slice(0, 4)) },
+        { n: Number(imputacion.slice(0, 4)) },
         `${trimestre}T`,
         ...celdasActividad(actividad),
         tipo,
@@ -362,7 +369,7 @@ function comprobarGasto(g: GastoVista): Comprobacion[] {
   const r: Comprobacion[] = [];
   const nombre = nombreGasto(g);
   const iva = ivaDelGasto(g);
-  if (!g.nif && iva.cuotaCents !== 0 && g.deducible_pct > 0) r.push(deGasto('nif_proveedor', g, `Falta el NIF del proveedor (${nombre}) y su IVA se deduce.`));
+  if (!g.nif && iva.cuotaCents !== 0 && g.deducible_pct > 0) r.push(deGasto('nif_proveedor', g, `Falta el NIF del proveedor (${nombre}) y el gasto tiene IVA deducible.`));
   if (Math.abs(iva.cuotaCents - cuotaDe(g.base_cents, iva.tipo)) > 1) {
     r.push(deGasto('cuota', g, `En ${nombre}, el ${iva.tipo} % de ${eur(g.base_cents)} no da ${eur(iva.cuotaCents)}.`));
   }
@@ -404,7 +411,7 @@ export function librosRegistro(anio: number, trimestre: Trimestre): LibrosRegist
   const actividad = getActividad();
   const expedidas = facturasDelLibro();
   const delPeriodo = expedidas.filter((f) => {
-    const dia = diaDeOperacion(f);
+    const dia = diaDeImputacion(f);
     return f.status !== 'void' && dia.startsWith(`${anio}-`) && dia <= fin;
   });
   const facturas = delPeriodo.filter(enEuros);
@@ -414,7 +421,7 @@ export function librosRegistro(anio: number, trimestre: Trimestre): LibrosRegist
   const recibidas = gastos.map((g) => filaDeGasto(g, numeros.get(g.id)!, actividad));
 
   const comprobaciones: Comprobacion[] = [];
-  if (!actividad.codigo) comprobaciones.push({ clave: 'actividad', detalle: 'Falta la actividad (código, tipo y epígrafe). Se indica en Skyway, en Contabilidad → Ajustes.', factura: null, gasto: null });
+  if (!actividad.codigo) comprobaciones.push({ clave: 'actividad', detalle: 'Falta la actividad (código, tipo y epígrafe). Indícala en Skyway, en Contabilidad → Ajustes.', factura: null, gasto: null });
   comprobaciones.push(
     ...comprobarNumeracion(expedidas, anio, fin),
     ...delPeriodo.filter((f) => !enEuros(f)).map((f) => deFactura('moneda', f, `La factura ${f.number ?? f.id} está en ${f.currency.toUpperCase()} y no entra en el libro.`)),

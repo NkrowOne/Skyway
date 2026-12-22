@@ -974,6 +974,7 @@ const ETIQUETA_EVENTO_PRESUPUESTO: Record<string, (n: string) => string> = {
   reminder: (n) => `Recordatorio del presupuesto ${n}`,
   payment_reminder: (n) => `Recordatorio de pago del presupuesto ${n}`,
   start_failed: (n) => `Servicios del presupuesto ${n} sin iniciar`,
+  confirmation_failed: (n) => `Confirmación del presupuesto ${n} sin enviar`,
   duplicated: (n) => `Presupuesto ${n} duplicado`,
   deposit_invoice: (n) => `Borrador de factura del presupuesto ${n}`,
   balance_invoice: (n) => `Borrador de factura del resto del presupuesto ${n}`,

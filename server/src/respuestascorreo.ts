@@ -217,9 +217,11 @@ export function quitarCita(texto: string): string {
  */
 export function respuestaDeJmap(e: any, sessionUrl: string): Respuesta {
   const valores = e.bodyValues && typeof e.bodyValues === 'object' ? e.bodyValues : {};
-  const partes = (ps: any) => (Array.isArray(ps) ? ps.map((p: any) => valores[p?.partId]?.value).filter((v: any) => typeof v === 'string') : []);
-  const plano = partes(e.textBody).join('\n');
-  const html = plano.trim() ? '' : partes(e.htmlBody).join('\n');
+  const valoresDe = (ps: unknown[]) => ps.map((p: any) => valores[p?.partId]?.value).filter((v: any) => typeof v === 'string');
+  const lista = (ps: unknown) => (Array.isArray(ps) ? ps : []);
+  // En un correo que solo es HTML, `textBody` trae esa misma parte (RFC 8621): no es texto plano.
+  const plano = valoresDe(lista(e.textBody).filter((p: any) => p?.type !== 'text/html')).join('\n');
+  const html = plano.trim() ? '' : valoresDe(lista(e.htmlBody)).join('\n');
   const texto = quitarCita(plano.trim() ? plano : textoDeHtml(html));
   const de = Array.isArray(e.from) && typeof e.from[0]?.email === 'string' ? e.from[0].email.trim().toLowerCase() : '';
   const t = Date.parse(e.receivedAt);

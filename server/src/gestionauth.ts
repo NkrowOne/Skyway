@@ -231,6 +231,7 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   'POST /api/captacion-admin/respuestas/:id/enviar',
   'POST /api/captacion-admin/respuestas/:id/atendida',
   'POST /api/captacion-admin/respuestas/:id/baja',
+  'POST /api/captacion-admin/respuestas/:id/negocio',
 
   // Solicitudes que llegan por la web.
   'GET /api/requests',
