@@ -167,10 +167,11 @@ const nuevoCorreo = () => `cliente${++n}@negocio.test`;
 const aceptar = (version: number) => ({ version, name: 'Ana García', taxId: 'B12345674', address: 'Calle Mayor 1, 28001 Madrid', country: 'ES', acceptTerms: true as const, ...ACEPTA_LEGAL });
 
 /** Presupuesto enviado, aceptado por el enlace del cliente y cobrado. Devuelve su id y el correo del cliente. */
-async function contratarYCobrar(opts: { conDominio: boolean; maqueta?: string | null; negocio?: string }): Promise<{ quoteId: string; email: string; workspaceId: string }> {
+async function contratarYCobrar(opts: { conDominio: boolean; maqueta?: string | null; negocio?: string; extra?: Json }): Promise<{ quoteId: string; email: string; workspaceId: string }> {
   const email = nuevoCorreo();
   const lineas = [{ label: 'Pack Arranque', qty: 1, unitCents: 12000, period: 'once', productId: prod.web }];
   if (opts.conDominio) lineas.push({ label: 'Dominio nuevo', qty: 1, unitCents: 2000, period: 'once', productId: prod.dominio });
+  if (opts.extra) lineas.push(opts.extra);
   let r = await call('POST', '/api/quotes', admin, {
     customerName: opts.negocio ?? 'Panadería Ruiz',
     title: 'Pack Arranque',
@@ -238,6 +239,8 @@ beforeAll(async () => {
   prod.buzon = await alta({ name: 'Solo correo: buzón al año', billingModel: 'subscription', interval: 'yearly', priceCents: 1500, provision: { kind: 'mailboxes' } });
   prod.dominio = await alta({ name: 'Dominio nuevo', priceCents: 2000, provision: { kind: 'domain' } });
 
+  prod.espacio = await alta({ name: 'Espacio adicional', priceCents: 500, provision: { kind: 'resources', diskMb: 1024 } });
+
   // La maqueta publicada en el proyecto de maquetas, como la deja el generador.
   const proyecto = createProject('Maquetas', 'maquetas');
   const cfg: ImageConfig = { image: 'nginx:stable-alpine', port: 80, staticSite: {}, healthcheckPath: '/.skyway/health', domains: [] };
@@ -296,6 +299,21 @@ describe('inicio tras el cobro', () => {
     expect(a.modo).toBe('pendiente');
     expect(a.estado).toBe('esperando_dominio');
     expect(correosA(email).some((c) => c.subject.includes('¿Tiene ya un dominio'))).toBe(true);
+  });
+
+  it('con el alta en marcha no se dice que los servicios ya están activos', async () => {
+    const { quoteId, email } = await contratarYCobrar({ conDominio: true });
+    expect(listProvisionJobs({ quoteId }).every((j) => j.status === 'done')).toBe(true);
+    expect(correosA(email).some((c) => c.subject.includes('Sus servicios están activos'))).toBe(false);
+  });
+
+  it('con otro servicio ya activo, el correo solo anuncia ese y dice que el resto sigue en curso', async () => {
+    const { email } = await contratarYCobrar({ conDominio: false, extra: { label: 'Espacio adicional', qty: 1, unitCents: 500, period: 'once', productId: prod.espacio } });
+    const avisos = correosA(email).filter((c) => c.subject.includes('Sus servicios están activos'));
+    expect(avisos).toHaveLength(1);
+    expect(avisos[0].html).toContain('Espacio adicional');
+    expect(avisos[0].html).toContain('sigue en curso');
+    expect(avisos[0].html).not.toContain('Pack Arranque');
   });
 });
 
