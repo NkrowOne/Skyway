@@ -14,6 +14,7 @@ import {
   CreditCard,
   FileText,
   Globe,
+  Hammer,
   Inbox,
   HardDrive,
   Landmark,
@@ -36,7 +37,7 @@ import {
   Users2,
 } from 'lucide-react';
 import { createPortal } from 'react-dom';
-import { api } from '../api';
+import { api, listarProyectos } from '../api';
 import { RUTA_SALTO_CORREO, urlDePanel } from '../cuentanubimio';
 import { isEditableTarget, useMediaQuery, usePresence } from '../hooks';
 import { Alert, Me, Project, Service, SystemInfo } from '../types';
@@ -63,6 +64,7 @@ const PAGE_LABEL: Record<string, string> = {
   '/quotes': 'Presupuestos',
   '/requests': 'Solicitudes',
   '/whatsapp': 'WhatsApp',
+  '/custom-webs': 'Webs a medida',
   '/client-area': 'Área de clientes',
   '/launch': 'Lanzar cliente',
   '/network': 'Red de servidores',
@@ -89,7 +91,7 @@ function CommandPalette({ open, onClose, unread, isAdmin, isManager }: { open: b
 
   const projects = useQuery({
     queryKey: ['projects'],
-    queryFn: () => api.get<{ projects: Project[] }>('/projects'),
+    queryFn: listarProyectos,
     enabled: open,
     staleTime: 30_000,
   });
@@ -773,6 +775,7 @@ function MainMenu({
       },
       { to: '/whatsapp', icon: <MessageCircle size={16} />, label: 'WhatsApp' },
       { to: '/quotes', icon: <FileText size={16} />, label: 'Presupuestos' },
+      { to: '/custom-webs', icon: <Hammer size={16} />, label: 'Webs a medida' },
       { to: '/client-area', icon: <Store size={16} />, label: 'Área de clientes' },
       { to: '/catalog', icon: <Boxes size={16} />, label: 'Catálogo' },
       { to: '/plans', icon: <CreditCard size={16} />, label: 'Planes' },

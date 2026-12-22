@@ -4,10 +4,12 @@ import Fastify, { FastifyError, FastifyInstance, FastifyRequest } from 'fastify'
 import cookie from '@fastify/cookie';
 import fastifyStatic from '@fastify/static';
 import { correoRoutes } from './routes/correo';
+import { correosPreparadosRoutes } from './routes/correospreparados';
 import { ZodError } from 'zod';
 import { COOKIE_NAME } from './auth';
 import { claveGestionDe, resolverGestion, responderRechazoGestion } from './gestionauth';
 import { claveCaptacionDe, resolverCaptacion, responderRechazoCaptacion } from './captacionauth';
+import { claveEncargos } from './encargoswebauth';
 import { claveWhatsappDe, resolverWhatsapp, responderRechazoWhatsapp } from './whatsappauth';
 import { config } from './config';
 import { authRoutes } from './routes/auth';
@@ -22,6 +24,7 @@ import { productRoutes } from './routes/products';
 import { subscriptionRoutes } from './routes/subscriptions';
 import { usageRoutes } from './routes/usage';
 import { aiGatewayRoutes } from './routes/aigateway';
+import { asistenteRoutes } from './routes/asistente';
 import { projectRoutes } from './routes/projects';
 import { projectAiRoutes } from './routes/projectai';
 import { serviceRoutes } from './routes/services';
@@ -61,6 +64,7 @@ import { cuentaCorreoRoutes } from './routes/cuentacorreo';
 import { skywaySsoRoutes } from './sso';
 // Presupuestos y solicitudes: presupuestos, solicitudes y alta de cliente en un paso.
 import { quoteRoutes } from './routes/quotes';
+import { recomendacionesRoutes } from './routes/recomendaciones';
 import { altaWebRoutes } from './routes/altaweb';
 import { registerRegistradorRoutes } from './routes/registrador';
 import { requestRoutes } from './routes/requests';
@@ -77,6 +81,7 @@ import { pendientesRoutes } from './routes/pendientes';
 // Panel de Nubimio: claves de gestión (skg_) y las rutas propias de ese panel.
 import { gestionRoutes } from './routes/gestion';
 import { captacionRoutes } from './routes/captacion';
+import { encargosWebRoutes } from './routes/encargosweb';
 import { whatsappRoutes } from './routes/whatsapp';
 import { documentosRoutes } from './routes/documentos';
 import { registrosProteccionRoutes } from './routes/registrosproteccion';
@@ -263,6 +268,15 @@ export function buildApp(): FastifyInstance {
     return reply;
   });
 
+  // Clave de encargos (`ske_`, ver `encargoswebauth.ts`): la de los agentes que
+  // construyen webs a medida, con su lista cerrada aplicada aquí.
+  app.addHook('onRequest', async (req, reply) => {
+    if (claveEncargos.de(req) === null) return;
+    const key = claveEncargos.admitir(req, reply);
+    if (!key) return reply;
+    req.encargos = key;
+  });
+
   // Clave del WhatsApp (`skw_`, ver `whatsappauth.ts`): la del bot, con su
   // lista cerrada aplicada aquí, antes que cualquier ruta.
   app.addHook('onRequest', async (req, reply) => {
@@ -358,6 +372,8 @@ export function buildApp(): FastifyInstance {
   app.register(aiGatewayRoutes);
   app.register(projectRoutes);
   app.register(projectAiRoutes);
+  // Conversaciones del asistente con IA de las webs de los clientes.
+  app.register(asistenteRoutes);
   app.register(serviceRoutes);
   app.register(stackRoutes);
   app.register(deploymentRoutes);
@@ -403,6 +419,7 @@ export function buildApp(): FastifyInstance {
   app.register(requestRoutes);
   app.register(onboardingRoutes);
   app.register(correoRoutes);
+  app.register(correosPreparadosRoutes);
   app.register(timelineRoutes);
   app.register(serverRoutes);
   app.register(portalActividadRoutes);
@@ -419,9 +436,12 @@ export function buildApp(): FastifyInstance {
   app.register(gestionRoutes);
   // Captación: oportunidades y bajas de la herramienta de prospección (claves skc_).
   app.register(captacionRoutes);
+  app.register(encargosWebRoutes);
   // WhatsApp de Nubimio: API del bot (claves skw_), bandeja y ajustes.
   app.register(whatsappRoutes);
   app.register(legalRoutes);
+  // Recomendaciones entre clientes: ajustes y premios.
+  app.register(recomendacionesRoutes);
   // Documentos y contratos: archivo, envío a la firma y revisión.
   app.register(documentosRoutes);
   app.register(registrosProteccionRoutes);

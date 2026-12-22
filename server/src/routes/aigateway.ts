@@ -76,6 +76,7 @@ import { ANTHROPIC_LIST_DATE, ANTHROPIC_LIST_USD } from '../anthropicprices';
 import { SIN_PRESUPUESTO, disableProjectAi } from '../projectai';
 import { rateLimit } from '../ratelimit';
 import { aiUsageBreakdown, aiUsageSummary } from '../aiusage';
+import { estadoTopeIa, guardarTopeTotal, topeTotalAlcanzado } from '../topeia';
 import { getPortalSettings } from '../brandmail';
 import { getBillingProfile } from '../company';
 import {
@@ -165,7 +166,7 @@ function gwError(req: FastifyRequest, reply: FastifyReply, status: number, messa
  * contra `workspace_api_keys` en cada petición (sin caché → suspender surte efecto
  * al instante). Una clave que no empiece por `skai_` se rechaza (jamás toca el panel).
  */
-function resolveProxyKey(req: FastifyRequest, reply: FastifyReply): { key: WorkspaceApiKeyRow; workspace: WorkspaceRow } | null {
+export function resolveProxyKey(req: FastifyRequest, reply: FastifyReply): { key: WorkspaceApiKeyRow; workspace: WorkspaceRow } | null {
   const raw = readProxyKey(req);
   if (!raw || !raw.startsWith(PROXY_KEY_PREFIX)) {
     gwError(req, reply, 401, 'Clave de API no válida.');
@@ -271,6 +272,11 @@ function preflight(
       gwError(req, reply, 402, 'Presupuesto mensual de IA de la cuenta agotado.');
       return null;
     }
+  }
+  // Tope total del operador: también para lo incluido, que se paga igual.
+  if (opts.billable && topeTotalAlcanzado()) {
+    gwError(req, reply, 402, 'La IA no está disponible: se ha alcanzado el límite de uso mensual del servicio.');
+    return null;
   }
   const apiKey = getProviderApiKey(provider);
   if (!apiKey) {
@@ -1133,6 +1139,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       anthropicBetas: getAnthropicBetas(),
       billingMode: getGlobalBillingMode(),
       accountDefaults: getAiAccountDefaults(),
+      topeTotal: estadoTopeIa(),
     });
 
     mgmt.get('/api/ai/gateway/config', { preHandler: requireAdmin }, async () => configActual());
@@ -1156,6 +1163,8 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
             .optional(),
           anthropicBetas: z.array(z.string().trim().min(1).max(80).regex(/^[a-z0-9-]+$/)).max(20).nullable().optional(),
           billingMode: z.enum(['catalog', 'cost_plus']).optional(),
+          // Tope de gasto de todas las cuentas al mes; no se puede quitar, solo cambiar.
+          topeTotalCents: z.coerce.number().int().min(0).max(100_000_00).optional(),
           accountDefaults: z
             .object({
               maxKeys: z.coerce.number().int().min(1).max(1000).optional(),
@@ -1172,6 +1181,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       if (body.anthropicBetas !== undefined) setAnthropicBetas(body.anthropicBetas);
       if (body.billingMode !== undefined) setGlobalBillingMode(body.billingMode);
       if (body.accountDefaults !== undefined) setAiAccountDefaults(body.accountDefaults);
+      if (body.topeTotalCents !== undefined) guardarTopeTotal(body.topeTotalCents);
       if (body.baseUrl !== undefined) setGeminiBaseUrl(body.baseUrl || null);
       if (body.allowedModels !== undefined) setAllowedModels(body.allowedModels);
       if (body.explainEnabled !== undefined) setExplicacionActivada(body.explainEnabled);

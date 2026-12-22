@@ -167,7 +167,7 @@ describe('envío por Mailway', () => {
       { ...mensaje, attachments: [{ filename: 'f.pdf', contentType: 'application/pdf', content: pdf }] },
       { kind: 'invoice', workspaceId: null, idempotencyKey: 'invoice:1' },
     );
-    expect(r).toEqual({ ok: true, transport: 'mailway' });
+    expect(r).toEqual({ ok: true, transport: 'mailway', messageId: '<abc@mail>' });
     expect(envio.llamadas).toHaveLength(1);
     const { headers, body } = envio.llamadas[0];
     expect(headers.get('authorization')).toMatch(/^Bearer mw_ClaveApiSecreta_/);

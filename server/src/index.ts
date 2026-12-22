@@ -9,7 +9,7 @@ import { avisarSecretosIlegibles } from './avisosecretos';
 import { fireAlert } from './alerts';
 import { auditSystem } from './audit';
 import { config, ensureDataDirs } from './config';
-import { checkIntegrity, closeDb, initDb, markStaleDeploymentsFailed } from './db';
+import { closeDb, initDb, markStaleDeploymentsFailed } from './db';
 import { abortActiveDeployments, limpiarIntercambiosAlArrancar, resumeInterruptedDeployments } from './deploy/deployer';
 import { avisarServiciosQuePasanAUnaSolaCopia } from './deploy/avisoestrategia';
 import { marcarCambiosInterrumpidos } from './domainmigration';
@@ -17,6 +17,9 @@ import { panelDomainWarning } from './paneldomain';
 import { refreshTraefikAcme } from './tls';
 import { iniciarVigilanciaProxy } from './proxyconfianza';
 import { dockerAvailable } from './docker/client';
+import { comprobarIntegridad } from './hilobase';
+import { limpiarCopiasAMedias } from './sysbackup';
+import { detenerTraslado, trasladarRegistros } from './trasladoregistros';
 import { ensureNetwork, EDGE_NETWORK } from './docker/networks';
 import { conciliarYAnotar, detenerVigilanciaRedes, iniciarVigilanciaRedes } from './redesborde';
 import { revisarAislamiento } from './aislamientored';
@@ -28,16 +31,21 @@ import { startAutoDeploy, stopAutoDeploy } from './autodeploy';
 import { startServerWatch, stopServerWatch } from './servers';
 import { migrarVinculosACuentas } from './mailwaycuentas';
 import { limpiarTemporales } from './sitios';
+import { compactarBaseUnaVez } from './borradoreal';
 import { importarSupresionesTrasRestaurar, revisarSupresiones } from './supresion';
 
 async function main(): Promise<void> {
   ensureDataDirs();
   initDb();
+  // Antes de escuchar: bloquea la base mientras dura. Una sola vez.
+  if (compactarBaseUnaVez() === 'fallo') console.warn('No se ha podido compactar la base de datos: se repite en el próximo arranque.');
   // RGPD 2: tras restaurar una copia, las supresiones posteriores se vuelven a aplicar (Legal).
   importarSupresionesTrasRestaurar(config.dataDir);
   revisarSupresiones();
   // Subidas de webs estáticas que cortó el apagado anterior.
   limpiarTemporales();
+  // Copias del panel que cortó el apagado anterior.
+  limpiarCopiasAMedias();
 
   const stale = markStaleDeploymentsFailed();
   const app = buildApp();
@@ -49,27 +57,6 @@ async function main(): Promise<void> {
   if (ilegibles.length > 0) {
     app.log.warn(`Ajustes que no se pueden descifrar: ${ilegibles.join(', ')}. Falta su clave en la carpeta de datos.`);
     avisarSecretosIlegibles(ilegibles);
-  }
-
-  // Integridad de la BD del panel: detectar corrupción (disco, apagón) al
-  // arrancar, cuando aún hay backups recientes, y no semanas después.
-  const integrity = checkIntegrity();
-  if (integrity) {
-    app.log.error(`Integridad de skyway.db comprometida: ${integrity}`);
-    auditSystem('db_integrity_failed', integrity.slice(0, 300));
-    try {
-      fireAlert({
-        severity: 'critical',
-        type: 'db_integrity',
-        title: 'Base de datos del panel dañada',
-        message: `La comprobación de integridad de skyway.db falló al iniciar: ${integrity.slice(0, 300)}`,
-        explanation:
-          'Restaura la copia más reciente (Ajustes → Copia de seguridad del panel, o /data/backups/skyway/) deteniendo Skyway y reemplazando /data/skyway.db. Comprueba también el estado del disco.',
-        dedupeKey: 'system:db-integrity',
-      });
-    } catch {
-      /* con la BD dañada, la alerta puede fallar: el log queda como rastro */
-    }
   }
 
   const conDocker = await dockerAvailable(true);
@@ -162,12 +149,45 @@ async function main(): Promise<void> {
   await app.listen({ port: config.port, host: config.host });
   app.log.info(`Skyway listo en http://localhost:${config.port}`);
 
+  void revisarIntegridad(app);
+  // Registros de despliegues de versiones anteriores, a su tabla y sin prisa.
+  void trasladarRegistros().catch((err: unknown) => {
+    app.log.warn({ err }, 'Traslado de los registros de despliegues: sigue en el próximo arranque');
+  });
+
   // Vínculos de correo de antes de compartir un cliente por cuenta: se pasan
   // al de su cuenta en segundo plano, sin retrasar el arranque. Lo que falle
   // se registra y se reintenta al abrir el correo del proyecto.
   void migrarVinculosACuentas((msg) => app.log.warn(msg)).catch((err: unknown) => {
     app.log.warn({ err }, 'Migración de los clientes de correo por cuenta');
   });
+}
+
+/**
+ * Integridad de la BD del panel: detectar corrupción (disco, apagón) al
+ * arrancar, cuando aún hay backups recientes, y no semanas después. Va en otro
+ * hilo y con el panel ya atendiendo, así que no retrasa el arranque.
+ */
+async function revisarIntegridad(app: FastifyInstance): Promise<void> {
+  try {
+    const integrity = await comprobarIntegridad();
+    if (!integrity) return;
+    app.log.error(`Integridad de skyway.db comprometida: ${integrity}`);
+    // La alerta va antes que la auditoría: con la base dañada puede fallar cualquiera de las dos.
+    fireAlert({
+      severity: 'critical',
+      type: 'db_integrity',
+      title: 'Base de datos del panel dañada',
+      message: `La comprobación de integridad de skyway.db falló al iniciar: ${integrity.slice(0, 300)}`,
+      explanation:
+        'Restaura la copia más reciente (Ajustes → Copia de seguridad del panel, o /data/backups/skyway/) deteniendo Skyway y reemplazando /data/skyway.db. Comprueba también el estado del disco.',
+      dedupeKey: 'system:db-integrity',
+    });
+    auditSystem('db_integrity_failed', integrity.slice(0, 300));
+  } catch (err) {
+    // Sin resultado no se sabe nada de la base: queda en el registro, sin alerta crítica.
+    app.log.warn({ err }, 'No se pudo completar la comprobación de integridad de skyway.db');
+  }
 }
 
 /** Margen para terminar lo que esté en curso antes de matar el proceso. */
@@ -223,6 +243,7 @@ async function shutdown(app: FastifyInstance, code: number): Promise<void> {
   // (un backup, un sondeo de repos) a mitad del cierre.
   stopMonitor();
   stopScheduler();
+  detenerTraslado();
   stopAutoDeploy();
   stopServerWatch();
   detenerVigilanciaRedes();

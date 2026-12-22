@@ -7,7 +7,8 @@
  *   hechos solo se añaden (`documentosesquema.ts`), y cada hecho lleva la huella
  *   del anterior.
  * - Firman las dos partes. Nubimio, una persona administradora con su sesión al
- *   enviarlo. El cliente, de una de estas formas:
+ *   enviarlo, o el sistema con la autorización del titular (`firmaautomatica.ts`),
+ *   solo en el contrato que el cliente ya ha aceptado en línea. El cliente, de una de estas formas:
  *   · en línea: sesión del Área de clientes, código de un solo uso a su correo
  *     y declaración expresa. Es una firma electrónica simple (eIDAS art. 25.1).
  *   · con certificado o en papel: sube el PDF firmado y una persona lo revisa
@@ -26,14 +27,16 @@
 import crypto from 'crypto';
 import { MAX_PDF_BYTES, archivoCifrado, errorPdf, sha256 } from './archivocifrado';
 import { brandName, canSendMail, contextoMarca, fechaCorreo, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
+import { darAcceso, destinatarioDe } from './clientaccounts';
 import { getBillingProfile } from './company';
 import { ParteDocumento, renderDocumentoPdf } from './contratopdf';
 import { admiteFirma, estamparFirma, leerFirmaPng } from './firmapdf';
-import { getWorkspace, listWorkspaceUsers, negocioAll, negocioGet, negocioRun, transaction } from './db';
+import { getWorkspace, listWorkspaceUsers, negocioAll, negocioGet, negocioRun, transaction, yaAvisado } from './db';
 import { sinAcentos } from './documentosesquema';
-import { DOCUMENTOS_LEGALES, documentoLegal } from './legal';
-import { estadoLegalWeb, sincronizarLegalWeb, textoVigente } from './legalweb';
-import { CASOS, CasoId, Plantilla, coincideConPublicado, mismosSubencargados, plantillaDe, rellenar, tipoDocumento } from './plantillasdocumentos';
+import { AceptacionLegalRow, DOCUMENTO_CONFORMIDAD, DOCUMENTOS_LEGALES, documentoLegal } from './legal';
+import { estadoLegalWeb, sincronizarLegalWeb, subencargadosPublicados, textoVigente } from './legalweb';
+import { CASOS, CasoId, Plantilla, TipoDocumento, coincideConPublicado, mismosSubencargados, plantillaDe, rellenar, TIPOS_DOCUMENTO, tipoDocumento, tiposDePrueba } from './plantillasdocumentos';
+import { normalizarNif } from './nif';
 import { UserRow, WorkspaceRow } from './types';
 
 export type EstadoDocumento = 'borrador' | 'pendiente' | 'por_revisar' | 'firmado' | 'rechazado' | 'anulado' | 'archivado';
@@ -61,6 +64,8 @@ export interface DocumentoRow {
   updated_at: number;
   enviado_at: number | null;
   firmado_at: number | null;
+  /** Una autorización que el cliente ha retirado o que ha dejado de usarse: desde aquí cuentan sus 5 años. */
+  fin_uso_at: number | null;
   copia_pendiente: number;
   /** Documentación interna: la otra parte, y su fecha y su vencimiento («2026-12-22»). */
   tercero: string;
@@ -81,7 +86,7 @@ export interface FirmaRow {
   id: string;
   documento_id: string;
   parte: 'cliente' | 'nubimio';
-  metodo: 'codigo' | 'sesion' | 'certificado' | 'papel';
+  metodo: 'codigo' | 'sesion' | 'certificado' | 'papel' | 'autorizacion' | 'aceptacion';
   nombre: string;
   nif: string;
   cargo: string;
@@ -94,6 +99,8 @@ export interface FirmaRow {
   codigo_validado_at: number | null;
   user_id: string | null;
   at: number;
+  /** La autorización o la aceptación en línea en que se apoya. */
+  prueba_id: string | null;
 }
 export interface EventoRow {
   id: number;
@@ -137,6 +144,8 @@ export type Calidad = (typeof CALIDADES)[number];
 const nuevoId = (prefijo: string): string => `${prefijo}_${crypto.randomBytes(10).toString('hex')}`;
 // eslint-disable-next-line no-control-regex
 const limpio = (t: string, max: number): string => t.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, max);
+/** Un texto de varios párrafos: conserva los saltos de línea. */
+const limpioConParrafos = (t: string, max: number): string => t.split(/\r?\n/).map((l) => limpio(l, max)).join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, max);
 
 // ---------------------------------------------------------------------------
 // Ficheros cifrados
@@ -182,6 +191,22 @@ export async function leerFichero(docId: string, clase: ClaseFichero): Promise<B
   throw new DocumentoError(500, 'file_damaged', 'El fichero guardado no se puede leer o no coincide con su huella. Recupéralo de una copia de seguridad.');
 }
 
+/**
+ * Lee todos los ficheros de un documento y devuelve sus huellas ya comprobadas.
+ * Lo usa el ensayo de las copias externas (`tools/copias.ts`): nunca devuelve el contenido.
+ */
+export async function comprobarDocumento(referencia: string): Promise<{ clase: ClaseFichero; bytes: number; sha256: string }[]> {
+  const d = negocioGet<{ id: string }>('SELECT id FROM documentos WHERE referencia = ?', referencia);
+  const ficheros = d ? ficherosDe(d.id) : [];
+  if (!d || ficheros.length === 0) throw new DocumentoError(404, 'document_not_found', `El documento ${referencia} no está en esta base.`);
+  const leidos = [];
+  for (const f of ficheros) {
+    const pdf = await leerFichero(d.id, f.clase);
+    leidos.push({ clase: f.clase, bytes: pdf.length, sha256: sha256(pdf) });
+  }
+  return leidos;
+}
+
 function borrarFicheros(docId: string): void {
   for (const clase of CLASES_FICHERO) archivo.borrar(nombreEnDisco(docId, clase));
 }
@@ -192,7 +217,8 @@ function borrarFicheros(docId: string): void {
 
 /**
  * Se guarda cifrada y ninguna ruta la devuelve: solo sale dentro de un contrato,
- * cuando el propio titular lo firma por Nubimio con su sesión. Nunca en un
+ * cuando el propio titular lo firma por Nubimio con su sesión o lo ha autorizado
+ * (`firmaautomatica.ts`). Nunca en un
  * borrador, ni con la sesión de otra persona administradora (Legal, 22-12-2026).
  */
 export interface FirmaTitular {
@@ -219,14 +245,19 @@ export function borrarFirmaTitular(): boolean {
   return habia;
 }
 
-/** El PDF con la firma, el lugar y la fecha. Null si no la hay, si es de otra persona o si el PDF no tiene su recuadro. */
-async function conFirmaTitular(pdf: Buffer, actor: Actor, at: number): Promise<Buffer | null> {
+/** El PDF con la firma. Null si no la hay, si es de otra persona o si el PDF no tiene su recuadro. */
+async function conFirmaTitular(pdf: Buffer, actor: Actor): Promise<Buffer | null> {
+  if (firmaTitular()?.user_id !== actor.userId) return null;
+  return estamparTitular(pdf);
+}
+
+async function estamparTitular(pdf: Buffer): Promise<Buffer | null> {
   const f = firmaTitular();
-  if (!f || f.user_id !== actor.userId || !admiteFirma(pdf)) return null;
+  if (!f || !admiteFirma(pdf)) return null;
   const png = await archivo.leer(FIRMA_TITULAR, FIRMA_TITULAR, f.sha256);
   const imagen = png && (await leerFirmaPng(png));
   if (!imagen) throw new DocumentoError(500, 'file_damaged', 'La firma guardada no se puede leer. Elimínala y guárdala de nuevo.');
-  return estamparFirma(pdf, imagen, [`${f.lugar},`, fechaCorreo(at)]);
+  return estamparFirma(pdf, imagen);
 }
 
 function exigirPdf(b: Buffer): void {
@@ -242,14 +273,14 @@ export const llevaFirmaDigital = (b: Buffer): boolean => b.includes('/ByteRange'
 // ---------------------------------------------------------------------------
 
 /** Cabe entero el mensaje al cliente: es la prueba de lo que se le dijo. */
-export const MAX_DETALLE = 1000;
+export const MAX_DETALLE = 2000;
 
 const huellaEvento = (anterior: string, e: Omit<EventoRow, 'id' | 'huella'>): string =>
   sha256(JSON.stringify([anterior, e.documento_id, e.tipo, e.actor, e.detalle, e.ip, e.at]));
 
 function evento(docId: string, tipo: string, actor: Pick<Actor, 'nombre' | 'ip'>, detalle = '', at = Date.now()): void {
   const anterior = negocioGet<{ huella: string }>('SELECT huella FROM documento_eventos WHERE documento_id = ? ORDER BY id DESC LIMIT 1', docId)?.huella ?? '';
-  const e = { documento_id: docId, tipo, actor: limpio(actor.nombre, 200), detalle: limpio(detalle, MAX_DETALLE), ip: limpio(actor.ip, 64), at };
+  const e = { documento_id: docId, tipo, actor: limpio(actor.nombre, 200), detalle: limpioConParrafos(detalle, MAX_DETALLE), ip: limpio(actor.ip, 64), at };
   negocioRun(
     'INSERT INTO documento_eventos (documento_id, tipo, actor, detalle, ip, at, huella) VALUES (?, ?, ?, ?, ?, ?, ?)',
     docId, tipo, e.actor, e.detalle, e.ip, at, huellaEvento(anterior, e),
@@ -270,12 +301,12 @@ export function registroIntegro(docId: string): boolean {
 
 export const firmasDe = (docId: string): FirmaRow[] => negocioAll<FirmaRow>('SELECT * FROM documento_firmas WHERE documento_id = ? ORDER BY at', docId);
 
-function insertarFirma(f: Omit<FirmaRow, 'id'>): void {
+function insertarFirma(f: Omit<FirmaRow, 'id' | 'prueba_id'> & { prueba_id?: string }): void {
   negocioRun(
-    `INSERT INTO documento_firmas (id, documento_id, parte, metodo, nombre, nif, cargo, correo, ip, ua, declaracion, sha256, codigo_enviado_at, codigo_validado_at, user_id, at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO documento_firmas (id, documento_id, parte, metodo, nombre, nif, cargo, correo, ip, ua, declaracion, sha256, codigo_enviado_at, codigo_validado_at, user_id, at, prueba_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     nuevoId('dfr'), f.documento_id, f.parte, f.metodo, limpio(f.nombre, 120), limpio(f.nif, 40), limpio(f.cargo, 60), f.correo, limpio(f.ip, 64), limpio(f.ua, 300),
-    f.declaracion, f.sha256, f.codigo_enviado_at, f.codigo_validado_at, f.user_id, f.at,
+    f.declaracion, f.sha256, f.codigo_enviado_at, f.codigo_validado_at, f.user_id, f.at, f.prueba_id ?? null,
   );
 }
 
@@ -350,7 +381,7 @@ const FILAS = `
     FROM documentos d LEFT JOIN workspaces w ON w.id = d.workspace_id
   UNION ALL
   SELECT 'aceptacion', a.id, '', a.workspace_id, COALESCE(w.name, a.workspace_id), '', NULL, a.documento,
-         CASE a.documento ${DOCUMENTOS_LEGALES.map((d) => `WHEN '${d.id}' THEN '${d.titulo}'`).join(' ')} ELSE a.documento END,
+         CASE a.documento ${DOCUMENTOS_LEGALES.map((d) => `WHEN '${d.id}' THEN '${d.titulo}'`).join(' ')} WHEN '${DOCUMENTO_CONFORMIDAD}' THEN 'Conformidad con la web' ELSE a.documento END,
          a.version, 'firmado', a.nombre, a.at, a.url, COALESCE(w.billing_tax_id, '')
     FROM aceptaciones_legales a LEFT JOIN workspaces w ON w.id = a.workspace_id`;
 
@@ -499,17 +530,20 @@ async function crear(a: Alta, origen: DocumentoRow['origen'], actor: Actor, pdfD
 export interface Firmante {
   nombre: string;
   nif: string;
-  calidad: Calidad;
+  /** «Representante»: quien acepta en línea por una empresa, que solo declara que puede representarla (Legal, 22-12-2026). */
+  calidad: Calidad | 'Representante';
 }
 
+/** El NIF de una persona jurídica empieza por una de estas letras. */
+export const esSociedad = (nif: string): boolean => /^[ABCDEFGHJNPQRSUVW]\d/.test(normalizarNif(nif));
+
 /** Los datos de Nubimio salen del perfil fiscal. Sin ellos no hay contrato. */
-function parteNubimio(): { parte: ParteDocumento; firmante: Firmante } {
+export function parteNubimio(): { parte: ParteDocumento; firmante: Firmante } {
   const p = getBillingProfile();
   const faltan = [!p.companyName.trim() && 'el titular', !p.taxId.trim() && 'el NIF', !p.address.trim() && 'el domicilio'].filter(Boolean);
   if (faltan.length) throw new DocumentoError(409, 'issuer_incomplete', `Faltan datos de Nubimio en Facturación → Datos fiscales: ${faltan.join(', ')}.`);
-  // Hoy el titular es una persona física. Una sociedad (NIF con letra inicial de
-  // persona jurídica) firma por medio de su representante.
-  const sociedad = /^[ABCDEFGHJNPQRSUVW]\d/i.test(p.taxId.trim());
+  // Hoy el titular es una persona física. Una sociedad firma por medio de su representante.
+  const sociedad = esSociedad(p.taxId);
   const calidad: Calidad = sociedad ? 'Representante legal' : 'Titular, en su propio nombre';
   return {
     parte: {
@@ -526,7 +560,8 @@ function parteNubimio(): { parte: ParteDocumento; firmante: Firmante } {
   };
 }
 
-function parteCliente(ws: WorkspaceRow, f: Firmante): ParteDocumento {
+/** Quien acepta en línea no da su NIF, sino el de la empresa: consta por su nombre. */
+function parteCliente(ws: WorkspaceRow, f: Firmante, enLinea = false): ParteDocumento {
   const faltan = [!ws.billing_tax_id?.trim() && 'el NIF', !ws.billing_address?.trim() && 'el domicilio'].filter(Boolean);
   if (faltan.length) throw new DocumentoError(409, 'client_incomplete', `Faltan datos fiscales del cliente en su ficha: ${faltan.join(' y ')}.`);
   const propio = f.calidad === 'Titular, en su propio nombre';
@@ -538,7 +573,7 @@ function parteCliente(ws: WorkspaceRow, f: Firmante): ParteDocumento {
       { rotulo: 'NIF', valor: ws.billing_tax_id ?? '' },
       { rotulo: 'Domicilio', valor: (ws.billing_address ?? '').replace(/\s*\r?\n\s*/g, ', ') },
       { rotulo: 'Correo electrónico', valor: ws.billing_email ?? '' },
-      ...(propio ? [] : [{ rotulo: f.calidad, valor: `${f.nombre}, NIF ${f.nif}` }]),
+      ...(propio ? [] : [enLinea ? { rotulo: 'Aceptado por', valor: f.nombre } : { rotulo: f.calidad, valor: `${f.nombre}, NIF ${f.nif}` }]),
     ],
   };
 }
@@ -581,27 +616,15 @@ async function versionVigente(plantilla: Plantilla): Promise<{ version: string; 
   return { version, publicado: textoVigente(doc.id, version) };
 }
 
-export async function generarDocumento(
-  datos: { workspaceId: string; tipo: string; firmante: Firmante; campos: Record<string, string>; notas?: string },
-  actor: Actor,
-): Promise<DocumentoRow> {
-  const tipo = tipoDocumento(datos.tipo);
-  const plantilla = plantillaDe(datos.tipo);
-  if (!tipo || !plantilla) throw new DocumentoError(400, 'no_template', 'Este tipo de documento no tiene plantilla: sube el PDF.');
-  const ws = getWorkspace(datos.workspaceId);
-  if (!ws) throw new DocumentoError(404, 'not_found', 'La cuenta no existe.');
-  exigirFirmante(datos.firmante);
-  const cliente = parteCliente(ws, datos.firmante);
-  const nosotros = parteNubimio();
-  const { version, publicado } = await versionVigente(plantilla);
-
+/** Los datos de la plantilla, comprobados y con la forma que espera su texto. */
+function valoresDe(plantilla: Plantilla, ws: WorkspaceRow, firmante: Firmante, campos: Record<string, string>): Record<string, string> {
   const valores: Record<string, string> = {
     cliente: ws.name,
-    firmante: limpio(datos.firmante.nombre, 120),
-    papel: datos.firmante.calidad === 'Titular, en su propio nombre' ? 'titular' : datos.firmante.calidad.toLowerCase(),
+    firmante: limpio(firmante.nombre, 120),
+    papel: firmante.calidad === 'Titular, en su propio nombre' ? 'titular' : firmante.calidad.toLowerCase(),
   };
   for (const c of plantilla.campos) {
-    const v = (datos.campos[c.id] ?? '').trim();
+    const v = (campos[c.id] ?? '').trim();
     if (c.tipo === 'casilla') valores[c.id] = v === 'si' ? 'si' : '';
     else if (!v) throw new DocumentoError(400, 'field_missing', `Falta «${c.rotulo}».`);
     // Las llaves de un valor no se vuelven a interpretar como parte de la plantilla.
@@ -617,27 +640,52 @@ export async function generarDocumento(
       .join('\n');
   }
   if (valores.proveedores) valores.proveedores = valores.proveedores.split(/\r?\n/).map((l) => l.trim().replace(/[.;]$/, '')).filter(Boolean).join('; ');
+  return valores;
+}
 
+function pdfDePlantilla(
+  c: { tipo: TipoDocumento; plantilla: Plantilla; version: string; valores: Record<string, string>; partes: ParteDocumento[]; firmante: Firmante; nosotros: Firmante; aceptado?: string },
+  referencia: string,
+  at: number,
+): Promise<Buffer> {
+  return renderDocumentoPdf({
+    referencia,
+    autor: brandName(),
+    titulo: c.tipo.titulo,
+    subtitulo: c.plantilla.subtitulo,
+    datos: [`Versión ${c.version}`, fechaCorreo(at)],
+    entrada: rellenar(c.plantilla.entrada, c.valores),
+    partes: c.partes,
+    cuerpo: rellenar(c.plantilla.cuerpo, c.valores),
+    firmas: c.tipo.seFirma
+      ? [
+          { rotulo: 'El Cliente', nombre: c.firmante.nombre, detalle: c.firmante.calidad, aceptado: c.aceptado },
+          { rotulo: brandName(), nombre: c.nosotros.nombre, detalle: c.nosotros.calidad, fecha: fechaCorreo(at) },
+        ]
+      : undefined,
+    cierre: c.tipo.seFirma && !c.aceptado ? `Las partes firman ${c.plantilla.clase}, en dos ejemplares o con firma electrónica.` : undefined,
+    pie: pieDocumento(referencia),
+    creado: at,
+  });
+}
+
+export async function generarDocumento(
+  datos: { workspaceId: string; tipo: string; firmante: Firmante; campos: Record<string, string>; notas?: string },
+  actor: Actor,
+): Promise<DocumentoRow> {
+  const tipo = tipoDocumento(datos.tipo);
+  const plantilla = plantillaDe(datos.tipo);
+  if (!tipo || !plantilla) throw new DocumentoError(400, 'no_template', 'Este tipo de documento no tiene plantilla: sube el PDF.');
+  const ws = getWorkspace(datos.workspaceId);
+  if (!ws) throw new DocumentoError(404, 'not_found', 'La cuenta no existe.');
+  exigirFirmante(datos.firmante);
+  const cliente = parteCliente(ws, datos.firmante);
+  const nosotros = parteNubimio();
+  const { version, publicado } = await versionVigente(plantilla);
+
+  const valores = valoresDe(plantilla, ws, datos.firmante, datos.campos);
   const d = await crear({ workspace: ws, tipo: tipo.id, titulo: tipo.titulo, version, notas: datos.notas ?? '' }, 'plantilla', actor, (referencia, at) =>
-    renderDocumentoPdf({
-      referencia,
-      autor: brandName(),
-      titulo: tipo.titulo,
-      subtitulo: plantilla.subtitulo,
-      datos: [`Versión ${version}`, fechaCorreo(at)],
-      entrada: rellenar(plantilla.entrada, valores),
-      partes: [cliente, nosotros.parte],
-      cuerpo: rellenar(plantilla.cuerpo, valores),
-      firmas: tipo.seFirma
-        ? [
-            { rotulo: 'El Cliente', nombre: datos.firmante.nombre, detalle: datos.firmante.calidad },
-            { rotulo: brandName(), nombre: nosotros.firmante.nombre, detalle: nosotros.firmante.calidad, nuestra: true },
-          ]
-        : undefined,
-      cierre: tipo.seFirma ? `Las partes firman ${plantilla.clase}, en dos ejemplares o con firma electrónica.` : undefined,
-      pie: pieDocumento(referencia),
-      creado: at,
-    }),
+    pdfDePlantilla({ tipo, plantilla, version, valores, partes: [cliente, nosotros.parte], firmante: datos.firmante, nosotros: nosotros.firmante }, referencia, at),
   );
   // Se puede cambiar a propósito, pero quitar uno que se usa deja sin autorización del cliente: queda anotado y el panel avisa.
   if (publicado && valores.subencargados && !mismosSubencargados(valores.subencargados, publicado)) {
@@ -703,7 +751,8 @@ export function urlDocumentoCliente(docId: string): string {
 /** Mientras se estampa la firma, un segundo envío del mismo documento espera su turno fuera: escribirían los dos el mismo fichero. */
 const enviando = new Set<string>();
 
-export async function enviarAFirmar(docId: string, o: { avisar: boolean; motivo?: string; mensaje?: string }, actor: Actor): Promise<{ documento: DocumentoRow; avisado: boolean; motivo: string | null }> {
+export async function enviarAFirmar(docId: string, o: { avisar: boolean; correo?: string; motivo?: string; mensaje?: string }, actor: Actor): Promise<{ documento: DocumentoRow; avisado: boolean; motivo: string | null }> {
+  if (o.avisar) exigirDestinatario(getDocumento(docId), o.correo);
   if (enviando.has(docId)) throw new DocumentoError(409, 'document_state', 'El documento ya se está enviando.');
   enviando.add(docId);
   try {
@@ -711,7 +760,7 @@ export async function enviarAFirmar(docId: string, o: { avisar: boolean; motivo?
   } finally {
     enviando.delete(docId);
   }
-  const r = o.avisar ? await avisarCliente(docId, actor) : { avisado: false, motivo: null };
+  const r = o.avisar ? await avisarCliente(docId, actor, o.correo) : { avisado: false, motivo: null };
   return { documento: getDocumento(docId), ...r };
 }
 
@@ -724,6 +773,10 @@ async function firmarPorNubimio(docId: string, o: { avisar: boolean; motivo?: st
     const { version } = await versionVigente(plantilla);
     if (version !== d.version) {
       throw new DocumentoError(409, 'version_outdated', `Este borrador es de la versión ${d.version} y la vigente es la ${version}. Elimínalo y crea otro.`);
+    }
+    // La cabecera lleva la fecha del borrador y es la de nuestra firma: tiene que ser la de hoy.
+    if (fechaCorreo(d.created_at) !== fechaCorreo(Date.now())) {
+      throw new DocumentoError(409, 'date_outdated', `Este borrador lleva la fecha del ${fechaCorreo(d.created_at)} y la firma tiene que ser del mismo día. Elimínalo y crea otro.`);
     }
   }
   // Otra lista de subencargados puede ser correcta, pero quien la envía deja escrito por qué.
@@ -739,7 +792,7 @@ async function firmarPorNubimio(docId: string, o: { avisar: boolean; motivo?: st
   const borrador = await leerFichero(docId, 'original');
   const at = Date.now();
   // Lo que firma el cliente es el PDF ya firmado por Nubimio: su huella es la de los dos.
-  const firmado = await conFirmaTitular(borrador, actor, at);
+  const firmado = await conFirmaTitular(borrador, actor);
   const f = firmado ? await guardarFichero(docId, 'original', firmado) : fichero(docId, 'original');
   const apuntar = () => transaction(() => {
     pasarA(docId, ['borrador'], 'pendiente', at);
@@ -780,16 +833,30 @@ async function firmarPorNubimio(docId: string, o: { avisar: boolean; motivo?: st
   }
 }
 
+/**
+ * La persona que envía ha visto a qué correo se avisa. La ficha puede haber cambiado desde entonces, también
+ * con un token: si ya no es el mismo, no se firma ni se envía nada.
+ */
+function exigirDestinatario(d: DocumentoRow, visto: string | undefined): void {
+  const ws = d.workspace_id ? getWorkspace(d.workspace_id) : undefined;
+  if (visto && ws && destinatarioDe(ws)?.correo !== visto) {
+    throw new DocumentoError(409, 'recipient_changed', 'El correo que recibe el aviso ha cambiado. Vuelve a cargar la página y revísalo.');
+  }
+}
+
 /** Correo al cliente con el enlace para leer y firmar. El PDF no va adjunto: se lee con la sesión iniciada. */
-export async function avisarCliente(docId: string, actor: Actor): Promise<{ avisado: boolean; motivo: string | null }> {
+export async function avisarCliente(docId: string, actor: Actor, correo?: string): Promise<{ avisado: boolean; motivo: string | null }> {
   const d = getDocumento(docId);
   if (d.estado !== 'pendiente' || !d.workspace_id) throw new DocumentoError(409, 'document_state', 'Solo se avisa de un documento pendiente de firma.');
-  const owner = ownerDe(d.workspace_id);
+  exigirDestinatario(d, correo);
   const url = urlDocumentoCliente(docId);
-  if (!owner) return { avisado: false, motivo: 'La cuenta no tiene ninguna persona con acceso al Área de clientes.' };
   if (!url) return { avisado: false, motivo: 'Falta la dirección de la web en los ajustes del Área de clientes.' };
   if (!canSendMail()) return { avisado: false, motivo: 'El correo saliente no está configurado.' };
   const ws = getWorkspace(d.workspace_id);
+  // El acceso solo se da al correo que la persona ha visto y confirmado (`correo`).
+  if (ws && correo && darAcceso(ws, correo)) evento(docId, 'acceso_creado', actor, `Acceso al Área de clientes para ${correo}`);
+  const owner = ownerDe(d.workspace_id);
+  if (!owner) return { avisado: false, motivo: 'La cuenta no tiene ninguna persona con acceso al Área de clientes. Revisa el correo de su ficha: falta o ya lo usa otra persona.' };
   // Se guarda con el documento: si el aviso se repite, el mensaje va otra vez.
   const mensaje = eventosDe(docId).filter((e) => e.tipo === 'mensaje_cliente').at(-1)?.detalle;
   const r = await sendBrandMail({
@@ -803,7 +870,7 @@ export async function avisarCliente(docId: string, actor: Actor): Promise<{ avis
     paragraphs: [
       saludoCorreo(ws?.contact_name),
       `El documento **${d.titulo}** está listo para tu firma. Puedes leerlo y descargarlo en tu Área de clientes.`,
-      ...(mensaje ? [mensaje] : []),
+      ...(mensaje?.split(/\n\s*\n/) ?? []),
       `Abre el documento con el botón y accede con este correo, ${owner.email}. Recibirás otro mensaje con un enlace de acceso de un solo uso, válido durante 15 minutos. Después, abre «Documentos».`,
       'Para la firma en línea, recibirás un código en este correo. También puedes firmar con tu certificado electrónico o en papel y subir el PDF en la misma página.',
     ],
@@ -844,6 +911,7 @@ export function archivarDocumento(docId: string, visible: boolean, actor: Actor)
 /** Solo un borrador, que nadie ha visto ni firmado, se borra. */
 export function borrarBorrador(docId: string): DocumentoRow {
   const d = getDocumento(docId);
+  if (d.conservar) throw new DocumentoError(409, 'document_claim_open', 'El documento tiene una reclamación abierta: no se puede eliminar.');
   if (negocioRun("DELETE FROM documentos WHERE id = ? AND estado = 'borrador'", docId) !== 1) {
     throw new DocumentoError(409, 'document_state', 'Solo se puede eliminar un borrador. Un documento enviado se anula y se conserva.');
   }
@@ -877,6 +945,24 @@ export function marcarConservar(docId: string, conservar: boolean, actor: Actor)
   transaction(() => {
     negocioRun('UPDATE documentos SET conservar = ? WHERE id = ?', conservar ? 1 : 0, docId);
     evento(docId, conservar ? 'reclamacion_abierta' : 'reclamacion_cerrada', actor);
+  });
+  return getDocumento(docId);
+}
+
+/** Los tipos cuyo plazo cuenta desde que se retiran o dejan de usarse, no desde el fin del contrato (Legal, 22-12-2026). */
+const TIPOS_CON_USO = TIPOS_DOCUMENTO.filter((t) => t.plazoDesdeUso).map((t) => t.id);
+
+/** El cliente retira su autorización, o ya no se usa. Se anota una vez: la primera fecha es la que cuenta. */
+export function marcarFinDeUso(docId: string, actor: Actor): DocumentoRow {
+  const d = getDocumento(docId);
+  if (!TIPOS_CON_USO.includes(d.tipo) || !['firmado', 'archivado'].includes(d.estado)) {
+    throw new DocumentoError(409, 'document_state', 'Solo se puede retirar una autorización firmada.');
+  }
+  if (d.fin_uso_at) return d;
+  const at = Date.now();
+  transaction(() => {
+    negocioRun('UPDATE documentos SET fin_uso_at = ?, updated_at = ? WHERE id = ?', at, at, docId);
+    evento(docId, 'fin_uso', actor, '', at);
   });
   return getDocumento(docId);
 }
@@ -1119,6 +1205,128 @@ export async function revisarFirmado(docId: string, o: { valido: boolean; motivo
 }
 
 // ---------------------------------------------------------------------------
+// Contrato aceptado en línea
+// ---------------------------------------------------------------------------
+
+export interface ContratoAceptado {
+  workspace: WorkspaceRow;
+  aceptacion: AceptacionLegalRow;
+  presupuesto: string;
+  nif: string;
+  correo: string;
+  autorizacion: { id: string; at: number };
+  huellaPlantilla: string;
+  /** Se repite dentro de la transacción que firma: lanza si algo ha cambiado. */
+  comprobar: () => void;
+}
+
+/**
+ * El contrato de protección de datos que el cliente aceptó con la casilla del
+ * presupuesto, en PDF, con los datos de las dos partes y la firma del titular
+ * añadida con su autorización. Nace firmado: la aceptación ya obliga al cliente
+ * (Legal, 22-12-2026) y no se le pide otra firma. Solo lo llama
+ * `firmaautomatica.ts`; ninguna ruta llega aquí.
+ */
+export async function guardarContratoAceptado(c: ContratoAceptado): Promise<DocumentoRow> {
+  const { workspace: ws, aceptacion: a } = c;
+  const plantilla = plantillaDe('encargo')!;
+  const tipo = tipoDocumento('encargo')!;
+  const { version, publicado } = await versionVigente(plantilla);
+  const campos = { subencargados: subencargadosPublicados().join('\n') };
+  if (version !== a.version || !campos.subencargados || !mismosSubencargados(campos.subencargados, publicado)) {
+    throw new DocumentoError(409, 'version_outdated', 'La versión o los subencargados publicados no son los que aceptó el cliente.');
+  }
+  const sociedad = esSociedad(c.nif);
+  const firmante: Firmante = { nombre: a.nombre, nif: c.nif, calidad: sociedad ? 'Representante' : 'Titular, en su propio nombre' };
+  const nosotros = parteNubimio();
+  const sistema = { nombre: 'Firma automática', userId: null, ip: '', ua: '' };
+  const d = await crear({ workspace: ws, tipo: tipo.id, titulo: tipo.titulo, version, notas: '' }, 'plantilla', sistema, (referencia, at) =>
+    pdfDePlantilla(
+      {
+        tipo,
+        plantilla,
+        version,
+        valores: valoresDe(plantilla, ws, firmante, campos),
+        partes: [parteCliente(ws, firmante, true), nosotros.parte],
+        firmante,
+        nosotros: nosotros.firmante,
+        aceptado: `Aceptado en línea por ${a.nombre} el ${fechaPrueba(a.at)}`,
+      },
+      referencia,
+      at,
+    ),
+  );
+  try {
+    const firmado = await estamparTitular(await leerFichero(d.id, 'original'));
+    if (!firmado) throw new DocumentoError(409, 'signature_missing', 'No hay ninguna firma del titular guardada.');
+    const antes = fichero(d.id, 'original').sha256;
+    const f = await guardarFichero(d.id, 'original', firmado);
+    const at = Date.now();
+    transaction(() => {
+      c.comprobar();
+      pasarA(d.id, ['borrador'], 'firmado', at);
+      negocioRun("UPDATE documento_ficheros SET sha256 = ?, bytes = ? WHERE documento_id = ? AND clase = 'original'", f.sha256, f.bytes, d.id);
+      negocioRun('UPDATE documentos SET visible = 1, firmado_at = ?, copia_pendiente = 1 WHERE id = ?', at, d.id);
+      insertarFirma({
+        documento_id: d.id,
+        parte: 'cliente',
+        metodo: 'aceptacion',
+        nombre: a.nombre,
+        nif: c.nif,
+        cargo: sociedad ? `En nombre de ${ws.name}` : firmante.calidad,
+        correo: c.correo,
+        ip: a.ip,
+        ua: a.ua,
+        declaracion: declaracionAceptacion(ws.name, sociedad, c),
+        sha256: a.huella,
+        codigo_enviado_at: null,
+        codigo_validado_at: null,
+        user_id: a.user_id,
+        at: a.at,
+        prueba_id: a.id,
+      });
+      insertarFirma({
+        documento_id: d.id,
+        parte: 'nubimio',
+        metodo: 'autorizacion',
+        nombre: nosotros.firmante.nombre,
+        nif: nosotros.firmante.nif,
+        cargo: nosotros.firmante.calidad,
+        correo: '',
+        ip: '',
+        ua: '',
+        declaracion: `Firma por ${brandName()}: ${nosotros.firmante.nombre}, ${nosotros.firmante.calidad.toLowerCase()}. La firma se ha añadido automáticamente el ${fechaPrueba(at)}, con la autorización que dio el ${fechaPrueba(c.autorizacion.at)} (referencia ${c.autorizacion.id}) para esta plantilla. El documento incluye una imagen de su firma manuscrita. La validez de la firma se basa en los hechos recogidos en este justificante.`,
+        sha256: f.sha256,
+        codigo_enviado_at: null,
+        codigo_validado_at: null,
+        user_id: null,
+        at,
+        prueba_id: c.autorizacion.id,
+      });
+      evento(d.id, 'aceptado_cliente', { nombre: c.correo, ip: a.ip }, `Al aceptar el presupuesto ${c.presupuesto}. Huella del texto ${a.huella}`, a.at);
+      evento(d.id, 'firma_estampada', sistema, `Huella del borrador ${antes}`, at);
+      evento(d.id, 'firmado_nubimio', sistema, `Huella ${f.sha256}. Autorización ${c.autorizacion.id}. Plantilla ${c.huellaPlantilla}`, at);
+    });
+  } catch (err) {
+    borrarBorrador(d.id);
+    throw err;
+  }
+  await cerrarFirma(d.id);
+  return getDocumento(d.id);
+}
+
+/** Texto de Legal del 22-12-2026. Nunca dice que el cliente firmara. */
+const declaracionAceptacion = (cliente: string, sociedad: boolean, { aceptacion: a, presupuesto, nif }: ContratoAceptado): string =>
+  `Aceptación por el cliente: ${a.nombre}, ${sociedad ? `en nombre de ${cliente}, ` : ''}con NIF ${nif}, aceptó este contrato en línea el ${fechaPrueba(a.at)}, al aceptar el presupuesto ${presupuesto}. Para ello marcó la casilla «${a.casilla}», con el contrato disponible para su lectura. Se conservan la dirección IP ${a.ip}, el navegador y la huella del texto aceptado: ${a.huella}. Este documento reproduce ese texto con los datos de las partes. No incluye una firma del cliente con código ni una firma manuscrita.`;
+
+/** El número del presupuesto con el que aceptó el contrato. */
+const presupuestoDe = (f: FirmaRow): string =>
+  negocioGet<{ number: string }>('SELECT q.number FROM quotes q JOIN aceptaciones_legales a ON a.quote_id = q.id WHERE a.id = ?', f.prueba_id)?.number ?? '';
+
+/** El contrato lo aceptó el cliente en línea, sin firmar el PDF. */
+const aceptadoEnLinea = (firmas: readonly FirmaRow[]): FirmaRow | undefined => firmas.find((f) => f.metodo === 'aceptacion');
+
+// ---------------------------------------------------------------------------
 // Justificante y copia al cliente
 // ---------------------------------------------------------------------------
 
@@ -1127,6 +1335,8 @@ const NOMBRE_METODO: Record<FirmaRow['metodo'], string> = {
   sesion: 'Firma electrónica simple: sesión iniciada en el panel de administración',
   certificado: 'PDF firmado con certificado electrónico, subido por el cliente y revisado por una persona',
   papel: 'Firma en papel. Se conserva el documento escaneado',
+  autorizacion: 'Firma electrónica simple: añadida automáticamente con la autorización del titular',
+  aceptacion: 'Aceptación en línea al aceptar el presupuesto',
 };
 
 /** Fecha y hora de Madrid, con los segundos y la zona: es una prueba. */
@@ -1141,10 +1351,12 @@ const HECHOS: Record<string, string> = {
   firma_estampada: 'Firma manuscrita del titular añadida al documento',
   firmado_nubimio: 'Firmado por Nubimio',
   mensaje_cliente: 'Mensaje para el cliente en el aviso',
+  acceso_creado: 'Acceso al Área de clientes creado',
   avisado: 'Aviso enviado al cliente',
   codigo_enviado: 'Código de firma enviado',
   codigo_erroneo: 'Código incorrecto',
   firmado_cliente: 'Firmado por el cliente',
+  aceptado_cliente: 'Aceptado en línea por el cliente',
   firmado_subido: 'Documento firmado recibido',
   firma_revisada: 'Firma revisada',
   firma_descartada: 'Firma descartada',
@@ -1156,6 +1368,7 @@ const HECHOS: Record<string, string> = {
   datos_internos: 'Datos del documento cambiados',
   reclamacion_abierta: 'Reclamación abierta: no se borra',
   reclamacion_cerrada: 'Reclamación cerrada',
+  fin_uso: 'Autorización retirada o sin uso',
   justificante: 'Justificante emitido',
 };
 /** Hechos que no salen en el justificante: están en el historial, y el cliente puede pedirlo. */
@@ -1168,10 +1381,10 @@ async function crearJustificante(d: DocumentoRow): Promise<void> {
   const firmas = firmasDe(d.id);
   const bloqueFirma = (f: FirmaRow): string =>
     [
-      `## ${f.parte === 'cliente' ? 'Firma del cliente' : `Firma de ${brandName()}`}`,
+      `## ${f.metodo === 'aceptacion' ? 'Aceptación del cliente' : f.parte === 'cliente' ? 'Firma del cliente' : `Firma de ${brandName()}`}`,
       '',
       [
-        `- **Firma:** ${f.nombre}, NIF ${f.nif}`,
+        `- **${f.metodo === 'aceptacion' ? 'Aceptado por' : 'Firma'}:** ${f.nombre}, NIF ${f.nif}`,
         `- **En calidad de:** ${f.cargo}`,
         `- **Forma:** ${NOMBRE_METODO[f.metodo]}`,
         // De lo firmado fuera sabemos cuándo llegó; la fecha de la firma la lleva el documento.
@@ -1192,7 +1405,7 @@ async function crearJustificante(d: DocumentoRow): Promise<void> {
     titulo: 'Justificante de firma',
     subtitulo: d.titulo,
     datos: [d.version && `Versión ${d.version}`, fechaCorreo(at)],
-    entrada: `Este justificante acompaña al documento **${d.titulo}** de **${d.cliente}** y recoge cómo y cuándo lo han firmado las partes.`,
+    entrada: `Este justificante acompaña al documento **${d.titulo}** de **${d.cliente}** y recoge cómo y cuándo lo han ${aceptadoEnLinea(firmas) ? 'aceptado' : 'firmado'} las partes.`,
     cuerpo: [
       '## Documento',
       ficheros
@@ -1204,6 +1417,8 @@ async function crearJustificante(d: DocumentoRow): Promise<void> {
       'Este apartado recoge los hechos de la firma. Si necesita el historial completo del documento, puede solicitarlo a hola@nubimio.com.',
       eventosDe(d.id)
         .filter((e) => !FUERA_DEL_JUSTIFICANTE.has(e.tipo))
+        // Una aceptación en línea es anterior a su documento.
+        .sort((a, b) => a.at - b.at)
         .map((e) => `- ${fechaPrueba(e.at)}: ${nombreHecho(e.tipo)}`)
         .join('\n'),
       `${brandName()} conserva este registro y los documentos mientras dure el contrato y cinco años después.`,
@@ -1238,23 +1453,26 @@ async function enviarCopia(docId: string): Promise<void> {
   const clase: ClaseFichero = ficherosDe(docId).some((f) => f.clase === 'firmado') ? 'firmado' : 'original';
   const [pdf, justificante] = await Promise.all([leerFichero(docId, clase), leerFichero(docId, 'justificante')]);
   const url = urlDocumentoCliente(docId);
+  const enLinea = aceptadoEnLinea(firmasDe(docId));
   const r = await sendBrandMail({
     to: para,
     kind: 'legal_copy',
     workspaceId: d.workspace_id,
     idempotencyKey: `documento:${docId}:copia`,
-    subject: `Documento firmado: ${d.titulo}`,
-    heading: 'Documento firmado',
+    subject: enLinea ? `Tu contrato con ${brandName()}` : `Documento firmado: ${d.titulo}`,
+    heading: enLinea ? `Tu contrato con ${brandName()}` : 'Documento firmado',
     label: 'Documentos',
     preheader: `Te enviamos tu copia de «${d.titulo}».`,
     paragraphs: [
       saludoCorreo(firma?.nombre),
-      `Te enviamos tu copia de **${d.titulo}**, firmado por las dos partes, y el justificante de la firma. También los tienes en tu Área de clientes.`,
+      enLinea
+        ? `Te enviamos una copia del contrato que has aceptado con el presupuesto ${presupuestoDe(enLinea)}. No tienes que firmar nada más.`
+        : `Te enviamos tu copia de **${d.titulo}**, firmado por las dos partes, y el justificante de la firma. También los tienes en tu Área de clientes.`,
     ],
     details: [
       { label: 'Documento', value: d.titulo },
       { label: 'Referencia', value: d.referencia },
-      { label: 'Firmado el', value: fechaCorreo(d.firmado_at ?? Date.now()) },
+      { label: enLinea ? 'Aceptado el' : 'Firmado el', value: fechaCorreo(enLinea?.at ?? d.firmado_at ?? Date.now()) },
     ],
     action: url ? { label: 'Ver el documento', url } : undefined,
     attachments: [
@@ -1280,7 +1498,7 @@ export async function documentosTick(ahora = Date.now()): Promise<void> {
   try {
     for (const d of negocioAll<DocumentoRow>("SELECT * FROM documentos WHERE estado = 'firmado' AND copia_pendiente = 1 ORDER BY firmado_at LIMIT 20")) {
       await cerrarFirma(d.id);
-      if (getDocumento(d.id).copia_pendiente && ahora - (d.firmado_at ?? ahora) > SIN_COPIA_AVISO_MS) {
+      if (getDocumento(d.id).copia_pendiente && ahora - (d.firmado_at ?? ahora) > SIN_COPIA_AVISO_MS && !yaAvisado(`documento:${d.id}:copia`)) {
         await notifyAdmin({
           subject: `Sin enviar: copia firmada de ${d.referencia}`,
           heading: 'Falta enviar una copia firmada',
@@ -1315,24 +1533,9 @@ export async function documentosTick(ahora = Date.now()): Promise<void> {
 // Plazo de conservación
 // ---------------------------------------------------------------------------
 
-/**
- * Borra, con sus ficheros, los documentos cuyo contrato terminó antes de `corte`
- * (cinco años; `plazos.ts`). Sin fin anotado y sin cuenta, cuentan desde su
- * último cambio. Si el cliente vuelve, `reanudarContratos` (`legal.ts`) quita
- * antes el fin anterior; lo firmado después de `corte` se queda en todo caso.
- * Los de una cuenta viva, los propios de Nubimio y los que tienen una
- * reclamación abierta no se tocan.
- */
-export function purgarDocumentos(corte: number): number {
-  const ids = negocioAll<{ id: string }>(
-    `SELECT id FROM documentos
-      WHERE workspace_id IS NOT NULL AND conservar = 0
-        AND ((COALESCE(firmado_at, created_at) < ? AND workspace_id IN (SELECT workspace_id FROM contratos_fin WHERE fin_at < ?))
-          OR (updated_at < ? AND workspace_id NOT IN (SELECT id FROM workspaces) AND workspace_id NOT IN (SELECT workspace_id FROM contratos_fin)))`,
-    corte,
-    corte,
-    corte,
-  );
+const lista = (valores: readonly string[]): string => valores.map(() => '?').join(', ');
+
+function borrarDocumentos(ids: readonly { id: string }[]): number {
   for (const { id } of ids) {
     borrarFicheros(id);
     negocioRun('DELETE FROM documentos WHERE id = ?', id);
@@ -1341,23 +1544,95 @@ export function purgarDocumentos(corte: number): number {
 }
 
 /**
- * Al suprimir los datos de un cliente (`supresion.ts`) solo se queda lo que
- * prueba un contrato: lo que firmó él, lo archivado y lo que tiene una
- * reclamación abierta, hasta su plazo y sin notas ni acceso. Lo demás
- * (borradores, sin firmar, rechazados y anulados) se borra con sus ficheros.
+ * Borra, con sus ficheros, los documentos cuyo contrato terminó antes de `corte`
+ * (cinco años; `plazos.ts`). Sin fin anotado y sin cuenta, cuentan desde su
+ * último cambio. Si el cliente vuelve, `reanudarContratos` (`legal.ts`) quita
+ * antes el fin anterior; lo firmado después de `corte` se queda en todo caso.
+ * Una autorización (`plazoDesdeUso`) cuenta desde que se retira o deja de
+ * usarse (`fin_uso_at`), aunque el contrato terminara antes: mientras la cuenta
+ * exista y nadie lo anote, se queda.
+ * Las facturas y justificantes de pago archivados cuentan desde que se
+ * guardaron, con su propio plazo (`cortePagos`, seis años).
+ * Los de una cuenta viva, los propios de Nubimio y los que tienen una
+ * reclamación abierta no se tocan.
+ */
+export function purgarDocumentos(corte: number, cortePagos: number): number {
+  const pagos = tiposDePrueba('pago');
+  const esPago = `(estado = 'archivado' AND tipo IN (${lista(pagos)}))`;
+  // Con el fin de uso anotado manda esa fecha; sin él, solo espera si la cuenta sigue existiendo.
+  const porUso = `(tipo IN (${lista(TIPOS_CON_USO)}) AND estado IN ('firmado', 'archivado') AND (fin_uso_at IS NOT NULL OR workspace_id IN (SELECT id FROM workspaces)))`;
+  return borrarDocumentos(
+    negocioAll<{ id: string }>(
+      `SELECT id FROM documentos
+        WHERE workspace_id IS NOT NULL AND conservar = 0 AND NOT ${esPago} AND NOT ${porUso}
+          AND ((COALESCE(firmado_at, created_at) < ? AND workspace_id IN (SELECT workspace_id FROM contratos_fin WHERE fin_at < ?))
+            OR (updated_at < ? AND workspace_id NOT IN (SELECT id FROM workspaces) AND workspace_id NOT IN (SELECT workspace_id FROM contratos_fin)))
+       UNION ALL
+       SELECT id FROM documentos WHERE workspace_id IS NOT NULL AND conservar = 0 AND ${porUso} AND fin_uso_at < ?
+       UNION ALL
+       SELECT id FROM documentos
+        WHERE workspace_id IS NOT NULL AND conservar = 0 AND ${esPago} AND created_at < ?
+          AND (workspace_id IN (SELECT workspace_id FROM contratos_fin) OR workspace_id NOT IN (SELECT id FROM workspaces))`,
+      ...pagos,
+      ...TIPOS_CON_USO,
+      corte,
+      corte,
+      corte,
+      ...TIPOS_CON_USO,
+      corte,
+      ...pagos,
+      cortePagos,
+    ),
+  );
+}
+
+/** Lo firmó el cliente, o las dos partes. */
+const FIRMADO = "(d.estado = 'firmado' OR EXISTS (SELECT 1 FROM documento_firmas f WHERE f.documento_id = d.id AND f.parte = 'cliente'))";
+
+/** Los archivados que no prueban nada y se borrarían al suprimir: el panel lo avisa antes. */
+export function archivadosSinPrueba(workspaceId: string): number {
+  const prueba = [...tiposDePrueba('contrato'), ...tiposDePrueba('pago')];
+  return negocioGet<{ n: number }>(
+    `SELECT COUNT(*) AS n FROM documentos d WHERE workspace_id = ? AND conservar = 0 AND estado = 'archivado' AND tipo NOT IN (${lista(prueba)}) AND NOT ${FIRMADO}`,
+    workspaceId,
+    ...prueba,
+  )!.n;
+}
+
+/**
+ * Al suprimir los datos de un cliente (`supresion.ts`) solo se queda, hasta su
+ * plazo y sin notas ni acceso (Legal, 22-12-2026): lo que firmó él, los
+ * archivados que prueban un contrato, un encargo o un pago (`prueba` en
+ * `TIPOS_DOCUMENTO`) y lo que tiene una reclamación abierta, esté como esté. Lo
+ * demás (borradores, sin firmar, rechazados, anulados y otros archivados) se
+ * borra con sus ficheros.
  */
 export function suprimirDocumentos(workspaceId: string): number {
-  const ids = negocioAll<{ id: string }>(
-    `SELECT id FROM documentos d
-      WHERE workspace_id = ? AND conservar = 0 AND estado NOT IN ('firmado', 'archivado')
-        AND NOT EXISTS (SELECT 1 FROM documento_firmas f WHERE f.documento_id = d.id AND f.parte = 'cliente')`,
-    workspaceId,
+  const prueba = [...tiposDePrueba('contrato'), ...tiposDePrueba('pago')];
+  const n = borrarDocumentos(
+    negocioAll<{ id: string }>(
+      `SELECT id FROM documentos d
+        WHERE workspace_id = ? AND conservar = 0 AND NOT ${FIRMADO}
+          AND NOT (estado = 'archivado' AND tipo IN (${lista(prueba)}))`,
+      workspaceId,
+      ...prueba,
+    ),
   );
-  for (const { id } of ids) {
-    borrarFicheros(id);
-    negocioRun('DELETE FROM documentos WHERE id = ?', id);
-  }
   negocioRun('DELETE FROM documento_codigos WHERE documento_id IN (SELECT id FROM documentos WHERE workspace_id = ?)', workspaceId);
   negocioRun("UPDATE documentos SET notas = '', visible = 0 WHERE workspace_id = ?", workspaceId);
-  return ids.length;
+  // Sin web que enseñar, sus autorizaciones dejan de usarse hoy.
+  negocioRun(`UPDATE documentos SET fin_uso_at = COALESCE(fin_uso_at, ?) WHERE workspace_id = ? AND tipo IN (${lista(TIPOS_CON_USO)})`, Date.now(), workspaceId, ...TIPOS_CON_USO);
+  return n;
+}
+
+/** Qué documentos se quedan tras la supresión, para decirlo en el certificado. */
+export function documentosConservados(workspaceId: string): { contratos: boolean; pagos: boolean; reclamaciones: boolean } {
+  const pagos = tiposDePrueba('pago');
+  const r = negocioGet<{ contratos: number | null; pagos: number | null; reclamaciones: number | null }>(
+    `SELECT MAX(conservar = 0 AND NOT pago) AS contratos, MAX(conservar = 0 AND pago) AS pagos, MAX(conservar = 1) AS reclamaciones
+       FROM (SELECT conservar, (estado = 'archivado' AND tipo IN (${lista(pagos)})) AS pago FROM documentos WHERE workspace_id = ?)`,
+    ...pagos,
+    workspaceId,
+  );
+  return { contratos: !!r?.contratos, pagos: !!r?.pagos, reclamaciones: !!r?.reclamaciones };
 }

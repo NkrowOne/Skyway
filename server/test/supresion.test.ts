@@ -30,8 +30,11 @@ vi.mock('../src/correo', async (importOriginal) => {
 });
 
 import { buildApp } from '../src/app';
+import { compactarBaseUnaVez, faltaEnMailway } from '../src/borradoreal';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { config } from '../src/config';
+import { getAlta } from '../src/altaweb';
+import { DECLARACION, subirContenidos } from '../src/contenidos';
 import {
   closeDb,
   createInvoice,
@@ -40,21 +43,31 @@ import {
   createSubscription,
   createUser,
   createWorkspaceRow,
+  getActiveGestionKeyByHash,
   getSubscription,
   getUserByEmail,
   getWorkspace,
   initDb,
   insertApiToken,
+  insertGestionKey,
   insertMailwayLink,
   listWorkspaceUsers,
   negocioAll,
   negocioGet,
   negocioRun,
+  setSetting,
   updateWorkspace,
 } from '../src/db';
-import { RUTAS_GESTION } from '../src/gestionauth';
+import { RUTAS_GESTION, crearSesionGestion, hashGestion } from '../src/gestionauth';
+import { textoConformidad } from '../src/conformidadweb';
+import { getQuote } from '../src/quotes';
+import { bloquearEncargo, conformidadDelCliente } from '../src/encargosweb';
+import { aceptacionesDe } from '../src/legal';
+import { registrarMinutos } from '../src/minutostrabajo';
+import { haceMeses, purgarPlazos } from '../src/plazos';
 import { archivarDocumento, getDocumento, leerFichero, subirDocumento } from '../src/documentos';
 import { carpetaExportaciones, esperarExportaciones, pedirExportacion, rutaExportacion } from '../src/exportaciones';
+import { listarPendientes } from '../src/pendientes';
 import { importarSupresionesTrasRestaurar, revisarSupresiones, supresionesTick } from '../src/supresion';
 import type { WorkspaceRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
@@ -139,9 +152,26 @@ async function terminarYSuprimir(ws: WorkspaceRow, extra: Record<string, unknown
   return post(`/api/workspaces/${ws.id}/supresion`, admin(), { confirm: ws.name, via: 'correo_cuenta', renuncia: 'Correo del cliente del 21-12: no quiere copia.', ...extra });
 }
 
+const DIA = 86_400_000;
+/** Mailway con todo lo eliminado hasta `at` fuera de sus ficheros. */
+function mailwayLimpio(at: number, cambios: { motoresAnteriores?: number; pendiente?: boolean } = {}) {
+  const pendiente = cambios.pendiente ?? true;
+  mw.infoOverride = {
+    features: { cloudflare: true, borradoReal: true },
+    borradoReal: {
+      correo: { pendiente, inicioAt: at, terminadoAt: at + 1000, motoresAnteriores: cambios.motoresAnteriores ?? 0 },
+      webmail: { pendiente, limpioAt: at },
+      bases: { limpiasAt: at },
+    },
+  };
+}
+const filaDe = (ws: WorkspaceRow) => negocioGet<Record<string, any>>('SELECT * FROM supresiones WHERE workspace_id = ?', ws.id)!;
+
 beforeAll(async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   initDb();
+  expect(compactarBaseUnaVez()).toBe('hecha');
+  expect(compactarBaseUnaVez()).toBe('ya');
   vi.stubGlobal('fetch', vi.fn(fakeFetch));
   app = buildApp();
   await app.ready();
@@ -165,6 +195,8 @@ beforeEach(() => {
   correo.enviados.length = 0;
   correo.falla = false;
   mw.down = false;
+  mailwayLimpio(Date.now() + DIA); // el borrado real ya está hecho, salvo en sus pruebas
+  setSetting('supresionEnvioCertificados', '1'); // activado hace tiempo
 });
 
 afterAll(async () => {
@@ -195,7 +227,7 @@ describe('quién y cuándo', () => {
     expect(r.json.code).toBe('contract_active');
   });
 
-  it('terminar el contrato avisa de usted una vez, con la descarga y el código de traslado', async () => {
+  it('terminar el contrato avisa una vez, con la descarga y el código de traslado', async () => {
     const ws = cuenta('Aviso');
     expect((await post(`/api/workspaces/${ws.id}/fin-contrato`, admin(), { confirm: ws.name })).json.avisado).toBe(true);
     expect((await post(`/api/workspaces/${ws.id}/fin-contrato`, admin(), { confirm: ws.name })).json.avisado).toBe(false);
@@ -293,14 +325,20 @@ describe('los 30 días de descarga (Reglamento de Datos)', () => {
 });
 
 describe('condiciones de Ciberseguridad', () => {
-  it('tras el certificado no quedan ni el contacto ni el nombre, tampoco en la auditoría ni en el registro de correo', async () => {
+  it('tras el certificado no queda el nombre y, 30 días después, tampoco el contacto, ni en la fila ni en el registro de correo', async () => {
     const ws = cuenta('Nombre Reservado', { factura: 'paid', correo: true });
     negocioRun(
       "INSERT INTO mail_log (id, ts, workspace_id, kind, to_addr, subject, transport, status) VALUES ('ml_cert', 1, NULL, 'legal_supresion', ?, 'x', 'smtp', 'sent')",
       `facturas@${ws.slug}.test`,
     );
     expect((await terminarYSuprimir(ws, { renuncia: 'Correo de Marta Gil: no quiere copia.' })).status).toBe(200);
-    const fila = negocioGet<{ entrega: string; contacto: string | null; nombre: string; codigo: string }>('SELECT * FROM supresiones WHERE workspace_id = ?', ws.id)!;
+    // Legal: 30 días desde el envío.
+    const enviado = filaDe(ws).certificado_at;
+    await supresionesTick(enviado + 30 * DIA - 1);
+    expect(filaDe(ws).contacto).toBe(`facturas@${ws.slug}.test`);
+    expect(JSON.stringify(filaDe(ws))).not.toContain('Nombre Reservado');
+    await supresionesTick(enviado + 30 * DIA);
+    const fila = filaDe(ws);
     expect(fila.contacto).toBeNull();
     expect(JSON.stringify(fila)).not.toContain('Nombre Reservado');
     expect(fila.entrega).toMatch(/^renuncia por escrito, anotada el \d/);
@@ -319,7 +357,37 @@ describe('condiciones de Ciberseguridad', () => {
     expect([otra.status, otra.json.supresion.estado]).toEqual([200, 'hecha']);
   });
 
-  it('si el certificado no sale, el contacto espera al reintento y como mucho 30 días', async () => {
+  it('de fábrica el certificado espera, visible en el panel y con el contacto; al activar el envío, sale', async () => {
+    const leer = () => app.inject({ method: 'GET', url: '/api/supresiones/certificados', headers: admin() });
+    const poner = (headers: Record<string, string>, envio: unknown) =>
+      app.inject({ method: 'PUT', url: '/api/supresiones/certificados', headers: { ...headers, 'content-type': 'application/json' }, payload: JSON.stringify({ envio }) });
+    setSetting('supresionEnvioCertificados', null);
+    const ws = cuenta('En espera');
+    expect((await terminarYSuprimir(ws)).json.supresion).toMatchObject({ estado: 'hecha', certificadoEn: null, certificadoEnEspera: true });
+    // Ni a los 30 días se envía ni se pierde a quién enviarlo.
+    negocioRun('UPDATE supresiones SET hecha_at = hecha_at - ? WHERE workspace_id = ?', 40 * 86_400_000, ws.id);
+    await supresionesTick();
+    expect(certificados(ws)).toBe(0);
+    expect(negocioGet<{ contacto: string }>('SELECT contacto FROM supresiones WHERE workspace_id = ?', ws.id)!.contacto).toBe(`facturas@${ws.slug}.test`);
+    const r = await leer();
+    expect(r.json()).toMatchObject({ envio: false, enEspera: [{ codigo: ws.client_code, falta: null }], fueraDePlazo: [] });
+    expect(r.body).not.toContain('@');
+    expect((await listarPendientes()).pendientes.find((p) => p.tipo === 'certificado_supresion')?.titulo).toBe('1 certificado de supresión en espera');
+
+    expect((await poner({ authorization: `Bearer ${skyToken}` }, true)).statusCode).toBe(403);
+    expect((await poner(admin(), 'si')).statusCode).toBe(400);
+    correo.falla = true;
+    expect((await poner(admin(), true)).json().envio).toBe(true);
+    await supresionesTick();
+    // Un primer fallo no lo da por vencido, aunque llevara 40 días esperando.
+    expect((await leer()).json().enEspera).toHaveLength(1);
+    correo.falla = false;
+    await supresionesTick();
+    expect(certificados(ws)).toBe(1);
+    expect((await leer()).json()).toEqual({ envio: true, enEspera: [], fueraDePlazo: [] });
+  });
+
+  it('si el certificado no sale, a los 20 días se avisa y el contacto dura como mucho 90 desde la petición', async () => {
     const [a, b] = [cuenta('Reintento'), cuenta('Nunca sale')];
     const contacto = (ws: WorkspaceRow) => negocioGet<{ contacto: string | null }>('SELECT contacto FROM supresiones WHERE workspace_id = ?', ws.id)!.contacto;
     for (const ws of [a, b]) await post(`/api/workspaces/${ws.id}/fin-contrato`, admin(), { confirm: ws.name });
@@ -328,13 +396,28 @@ describe('condiciones de Ciberseguridad', () => {
       await post(`/api/workspaces/${ws.id}/supresion`, admin(), { confirm: ws.name, via: 'correo_cuenta', renuncia: 'No quiere copia de sus datos.' });
       expect(contacto(ws)).toBe(`facturas@${ws.slug}.test`);
     }
-    negocioRun('UPDATE supresiones SET hecha_at = hecha_at - ? WHERE workspace_id = ?', 30 * 86_400_000, b.id);
+    const pedir = (ws: WorkspaceRow, dias: number) => negocioRun('UPDATE supresiones SET created_at = ? WHERE workspace_id = ?', Date.now() - dias * DIA, ws.id);
+    const plazo = async () => (await listarPendientes()).pendientes.filter((p) => p.tipo === 'supresion_sin_certificado').map((p) => p.titulo);
+    pedir(b, 19);
+    expect(await plazo()).toEqual([]);
+    pedir(b, 20);
+    expect(await plazo()).toEqual([`Supresión sin certificado: ${b.client_code}`]);
     await supresionesTick();
+    expect(filaDe(b).aviso_plazo_at).not.toBeNull();
+    // El correo, bloqueado, solo se enseña para contestar a quien ya toca.
+    const lista = await app.inject({ method: 'GET', url: '/api/supresiones/certificados', headers: admin() });
+    expect(lista.json().fueraDePlazo).toEqual([{ id: filaDe(b).id, codigo: b.client_code, pedidaEn: filaDe(b).created_at, contacto: contacto(b) }]);
+    // A los 90 días se borra siempre, también con el envío apagado.
+    setSetting('supresionEnvioCertificados', null);
+    pedir(b, 90);
+    await supresionesTick();
+    setSetting('supresionEnvioCertificados', '1');
     expect(contacto(a)).not.toBeNull();
     expect(contacto(b)).toBeNull();
     correo.falla = false;
     await supresionesTick();
-    expect(contacto(a)).toBeNull();
+    expect(filaDe(a)).toMatchObject({ nombre: 'Cuenta suprimida' });
+    expect(filaDe(a).certificado_at).not.toBeNull();
     expect(correo.enviados.filter((m) => m.kind === 'legal_supresion').map((m) => m.to)).toEqual([`facturas@${a.slug}.test`]);
   });
 
@@ -382,9 +465,13 @@ describe('suprimir', () => {
     // Se conservan la factura (con su copia de los datos) y la aceptación del contrato.
     expect(negocioGet('SELECT id FROM workspace_invoices WHERE workspace_id = ?', ws.id)).toBeDefined();
     expect(negocioGet('SELECT id FROM aceptaciones_legales WHERE workspace_id = ?', ws.id)).toBeDefined();
-    // Certificado de usted al contacto guardado antes de borrar, con el plazo de las copias.
+    // Certificado al contacto guardado antes de borrar, con el plazo de las copias.
     const cert = correo.enviados.find((m) => m.kind === 'legal_supresion')!;
     expect(cert.to).toBe(`facturas@${ws.slug}.test`);
+    // Todo de tú y con el texto de Legal (22-12-2026).
+    expect(cert.paragraphs.join(' ')).not.toMatch(/\b(usted|le confirmamos|su cuenta|su correo:|sus webs|sus conversaciones|no tenía|a su nombre)\b/i);
+    expect(cert.paragraphs.join(' ')).toContain('Se conserva solo lo siguiente, bloqueado cuando la ley lo exige:');
+    expect(cert.paragraphs.join(' ')).toContain('no quedará en ellas ninguno de los datos suprimidos. Si antes se restaura una copia, la supresión se vuelve a aplicar.');
     expect(cert.paragraphs.join(' ')).toContain('copias de seguridad');
     expect(cert.paragraphs.join(' ')).toContain('Ley 25/2007');
   });
@@ -392,9 +479,15 @@ describe('suprimir', () => {
   it('contratos: se queda bloqueado lo que prueba el contrato y se borra el resto, con sus PDF; el alta y las respuestas se vacían', async () => {
     const ws = cuenta('Con contratos');
     const actor = { nombre: 'admin', userId: null, ip: '', ua: '' };
-    const subir = (titulo: string) => subirDocumento({ workspaceId: ws.id, tipo: 'otro', titulo, notas: 'NOTA INTERNA', pdf: Buffer.from('%PDF-1.4\n%%EOF\n') }, actor);
-    const archivado = await subir('Contrato en papel');
-    archivarDocumento(archivado.id, true, actor);
+    const subir = (titulo: string, tipo = 'otro') => subirDocumento({ workspaceId: ws.id, tipo, titulo, notas: 'NOTA INTERNA', pdf: Buffer.from('%PDF-1.4\n%%EOF\n') }, actor);
+    const archivar = async (titulo: string, tipo: string) => {
+      const d = await subir(titulo, tipo);
+      archivarDocumento(d.id, true, actor);
+      return d;
+    };
+    const archivado = await archivar('Contrato en papel', 'encargo');
+    const recibo = await archivar('Justificante', 'pago');
+    const suelto = await archivar('Folleto', 'otro');
     const borrador = await subir('Sin enviar');
     const reclamado = await subir('Con reclamación');
     negocioRun("UPDATE documentos SET estado = 'anulado', conservar = 1 WHERE id = ?", reclamado.id);
@@ -408,8 +501,13 @@ describe('suprimir', () => {
       ws.id,
     );
 
-    expect((await terminarYSuprimir(ws)).json.supresion).toMatchObject({ estado: 'hecha' });
+    const estado = await app.inject({ method: 'GET', url: `/api/workspaces/${ws.id}/supresion`, headers: admin() });
+    expect(estado.json().archivadosQueSeBorran).toBe(1);
 
+    expect((await terminarYSuprimir(ws)).json.supresion).toMatchObject({ estado: 'hecha', stripe: null });
+
+    expect(getDocumento(recibo.id).estado).toBe('archivado');
+    expect(() => getDocumento(suelto.id)).toThrow();
     expect(getDocumento(archivado.id)).toMatchObject({ estado: 'archivado', notas: '', visible: 0 });
     expect((await leerFichero(archivado.id, 'original')).subarray(0, 5).toString()).toBe('%PDF-');
     expect(getDocumento(reclamado.id).conservar).toBe(1);
@@ -419,7 +517,36 @@ describe('suprimir', () => {
     expect(negocioGet("SELECT resumen, borrador FROM captacion_respuestas WHERE id = 'cre_doc'")).toEqual({ resumen: null, borrador: null });
     expect(negocioGet("SELECT negocio, buzones, buzones_creados, aviso_legal FROM altas_web WHERE id = 'alt_doc'")).toEqual({ negocio: '', buzones: null, buzones_creados: '[]', aviso_legal: null });
     const cert = correo.enviados.find((m) => m.kind === 'legal_supresion')!;
-    expect(cert.paragraphs.join(' ')).toContain('contratos y documentos firmados');
+    const texto = cert.paragraphs.join(' ');
+    expect(texto).toContain('Los contratos y documentos firmados, y los archivados que los justifican');
+    expect(texto).toContain('Las facturas y sus justificantes');
+    expect(texto).toContain('reclamación abierta, bloqueados hasta que se resuelva');
+    expect(texto).not.toContain('Stripe');
+  });
+
+  it('fotografías y textos de su web: se borran las filas y los ficheros, y queda la declaración como prueba', async () => {
+    const ws = cuenta('Con fotografias');
+    const otra = cuenta('Otra con fotografias');
+    const foto = Buffer.from('ffd8ffdb0004aaaaffda0004bbbb0102ffd9', 'hex');
+    for (const w of [ws, otra]) {
+      negocioRun("INSERT INTO aceptaciones_legales (id, workspace_id, documento, version, url, at, via) VALUES (?, ?, 'encargo', '1.2', 'https://nubimio.test/c', ?, 'client_link')", `ac_${w.id}`, w.id, Date.now());
+      negocioRun(
+        "INSERT INTO altas_web (id, workspace_id, quote_id, negocio, modo, estado, token_hash, tipo, created_at, updated_at) VALUES (?, ?, ?, 'Horno', 'nuevo', 'esperando_dominio', ?, 'web', 1, 1)",
+        `alt_${w.id}`, w.id, `quo_${w.id}`, `h_${w.id}`,
+      );
+      await subirContenidos(getAlta(`alt_${w.id}`)!, { fotos: [{ nombre: 'a.jpg', datos: foto }], texto: 'Abrimos a las 9.', declaracion: DECLARACION.version, ip: '203.0.113.9', ua: 'x' });
+    }
+    const carpeta = path.join(config.dataDir, 'contenidos');
+    expect(fs.readdirSync(carpeta)).toHaveLength(4);
+
+    expect((await terminarYSuprimir(ws)).json.supresion).toMatchObject({ estado: 'hecha' });
+
+    expect(negocioAll<{ workspace_id: string }>('SELECT DISTINCT workspace_id FROM alta_contenidos')).toEqual([{ workspace_id: otra.id }]);
+    expect(fs.readdirSync(carpeta)).toHaveLength(2);
+    expect(negocioGet('SELECT version FROM declaraciones_contenidos WHERE workspace_id = ?', ws.id)).toEqual({ version: DECLARACION.version });
+    const texto = correo.enviados.find((m) => m.kind === 'legal_supresion')!.paragraphs.join(' ');
+    expect(texto).toContain('Las fotografías y los textos que enviaste');
+    expect(texto).toContain('Tu declaración sobre los derechos');
   });
 
   it('con deuda: conserva bloqueados los datos para cobrar', async () => {
@@ -577,15 +704,78 @@ describe('la deuda y las exportaciones', () => {
       ws.id,
     );
 
+  it('la conformidad con una web a medida se conserva con su presupuesto; los minutos y el aviso no dicen de quién eran', async () => {
+    const ws = cuenta('Con web a medida', { factura: 'paid' });
+    presupuesto(ws);
+    const [enc, quo, commit] = [`enc_${ws.slug}`, `quo_${ws.slug}`, 'a'.repeat(40)];
+    negocioRun(
+      "INSERT INTO encargos_web (id, quote_id, titulo, tipo, etapa, commit_sha, url_prueba, created_at, updated_at) VALUES (?, ?, 'Web de Ana', 'web', 'cliente', ?, 'https://prueba.test', 1, 1)",
+      enc,
+      quo,
+      commit,
+    );
+    const duena = listWorkspaceUsers(ws.id)[0];
+    const { huella } = textoConformidad(getQuote(quo)!);
+    conformidadDelCliente(enc, ws.id, { commit, texto: huella, nombre: 'Ana Ruiz' }, duena);
+    registrarMinutos({ workspaceId: ws.id, encargoId: enc, concepto: 'construccion', quien: 'agente', minutos: 45, referencia: `panel-${ws.slug}`, actor: 'x' });
+    bloquearEncargo(enc, 'Ana no contesta', { nombre: 'administración', admin: true });
+    const avisos = () => negocioAll('SELECT id FROM alerts WHERE dedupe_key GLOB ?', `encargo_web:${enc}:*`);
+    expect(avisos()).toHaveLength(1);
+
+    // Activa, la administración la consulta también desde el panel de Nubimio; suprimida, solo con su sesión.
+    const legal = async (headers: Record<string, string>, id = ws.id) => (await app.inject({ url: `/api/workspaces/${id}/legal`, headers })).statusCode;
+    const token = { authorization: `Bearer ${skyToken}` };
+    const usuario = getUserByEmail('admin@example.com')!;
+    const secreto = `skg_${'a'.repeat(48)}`;
+    insertGestionKey({ name: 'Panel', key_hash: hashGestion(secreto), prefix: secreto.slice(0, 12), created_by: usuario.id });
+    const clave = () => ({
+      authorization: `Bearer ${secreto}`,
+      'x-gestion-user': usuario.id,
+      'x-gestion-session': crearSesionGestion(getActiveGestionKeyByHash(hashGestion(secreto))!, usuario).session,
+    });
+    expect([await legal(admin()), await legal(token), await legal(clave())]).toEqual([200, 200, 200]);
+
+    await terminarYSuprimir(ws);
+
+    expect(getWorkspace(ws.id)).toBeDefined();
+    expect([await legal(admin()), await legal(token), await legal(clave())]).toEqual([200, 404, 404]);
+    expect(await legal(admin(), 'wsp_no_existe')).toBe(404);
+    expect(avisos()).toHaveLength(0);
+    expect(negocioGet<{ customer_name: string }>('SELECT customer_name FROM quotes WHERE id = ?', quo)!.customer_name).toBe('Cliente suprimido');
+    const prueba = () => aceptacionesDe(ws.id).find((a) => a.documento === 'conformidad_web');
+    expect(prueba()).toMatchObject({ nombre: `Ana Ruiz <${duena.email}>`, huella });
+    expect(JSON.parse(prueba()!.presupuesto!)).toMatchObject({ numero: `P-${ws.slug}`, cliente: 'Ana Ruiz', titulo: 'Web' });
+    expect(correo.enviados.find((m) => m.kind === 'legal_supresion')!.paragraphs.join(' ')).toContain('La conformidad con la web entregada');
+    expect(negocioAll('SELECT minutos FROM minutos_trabajo WHERE workspace_id = ? OR encargo_id = ? OR referencia = ?', ws.id, enc, `panel-${ws.slug}`)).toHaveLength(0);
+    expect(negocioAll('SELECT minutos FROM minutos_trabajo WHERE minutos = 45')).toHaveLength(1);
+
+    // A los 5 años del fin del contrato se borra.
+    purgarPlazos(haceMeses(Date.now(), -59));
+    expect(prueba()).toBeDefined();
+    purgarPlazos(haceMeses(Date.now(), -61));
+    expect(prueba()).toBeUndefined();
+  });
+
   it('al cobrarse se borran los datos que se guardaban para cobrar, sin repetir el certificado', async () => {
     const ws = cuenta('Paga después', { factura: 'issued' });
     presupuesto(ws);
+    negocioRun(
+      "INSERT INTO encargos_web (id, quote_id, titulo, tipo, etapa, repositorio, url_prueba, conformidad_por, created_at, updated_at) VALUES (?, ?, 'Web de Paga', 'web', 'cliente', 'casa/paga', 'https://paga.test', 'ana@x.test', 1, 1)",
+      `enc_${ws.slug}`,
+      `quo_${ws.slug}`,
+    );
+    negocioRun("INSERT INTO encargos_web_eventos (encargo_id, tipo, etapa, actor, detalle, created_at) VALUES (?, 'nota', 'cliente', 'x', 'Ana pide otro color', 1)", `enc_${ws.slug}`);
+    const encargo = () => negocioGet<Record<string, unknown>>('SELECT titulo, etapa, repositorio, url_prueba, conformidad_por FROM encargos_web WHERE quote_id = ?', `quo_${ws.slug}`);
     await terminarYSuprimir(ws);
     await supresionesTick();
     expect(getWorkspace(ws.id)!.billing_tax_id).toBe('12345678Z');
+    // El encargo sigue a su presupuesto: con deuda, los dos esperan al cobro.
+    expect(encargo()).toMatchObject({ titulo: 'Web de Paga', conformidad_por: 'ana@x.test' });
     expect(certificados(ws)).toBe(1);
     pagar(ws);
     await supresionesTick();
+    expect(encargo()).toEqual({ titulo: 'Suprimido', etapa: 'cancelado', repositorio: null, url_prueba: null, conformidad_por: null });
+    expect(negocioGet('SELECT id FROM encargos_web_eventos WHERE encargo_id = ?', `enc_${ws.slug}`)).toBeUndefined();
     const w = getWorkspace(ws.id)!;
     expect([w.billing_tax_id, w.billing_email, w.billing_address]).toEqual([null, null, null]);
     expect(w.name).toMatch(/^Cliente suprimido /);
@@ -647,6 +837,108 @@ describe('la deuda y las exportaciones', () => {
   });
 });
 
+describe('borrado real', () => {
+  it('el certificado espera a que lo eliminado no esté en los ficheros, y su fecha y la de las copias son las de ese día', async () => {
+    const ws = cuenta('Con ficheros', { correo: true });
+    mailwayLimpio(Date.now() - 1000); // la última limpieza, anterior
+    expect((await terminarYSuprimir(ws)).json.supresion).toMatchObject({ estado: 'hecha', certificadoEnEspera: true, borradoRealEn: null });
+    expect(certificados(ws)).toBe(0);
+    expect(filaDe(ws).borrado_real_falta).toContain('ficheros del motor');
+    const at = JSON.parse(filaDe(ws).pasos).correo.at as number;
+
+    // Antes de 15 minutos no se vuelve a preguntar.
+    mailwayLimpio(at + 5 * DIA);
+    await supresionesTick(Date.now() + 60_000);
+    expect(certificados(ws)).toBe(0);
+    vi.setSystemTime(at + 6 * DIA);
+    await supresionesTick();
+    const texto = correo.enviados.find((m) => m.kind === 'legal_supresion')!.paragraphs.join(' ');
+    const dia = (ms: number) => new Intl.DateTimeFormat('es-ES', { dateStyle: 'long', timeZone: 'Europe/Madrid' }).format(new Date(ms));
+    expect(texto).toContain(`el ${dia(at + 6 * DIA)} se suprimieron`);
+    expect(texto).toContain(`como tarde el ${dia(at + 6 * DIA + 210 * DIA)}`);
+  });
+
+  it('falla cerrado: sin saberlo todo, no está hecho', async () => {
+    const t = 1_000_000;
+    const falta = (o: Record<string, unknown> = {}) => faltaEnMailway({ ...mw.infoOverride, ...o } as any, t);
+    mailwayLimpio(t + 1);
+    expect(falta()).toBeNull();
+    expect(falta({ features: {} })).toContain('versión de Mailway');
+    expect(falta({ borradoReal: null })).toContain('versión de Mailway');
+    for (const parte of ['correo', 'webmail', 'bases']) {
+      expect(falta({ borradoReal: { ...(mw.infoOverride.borradoReal as object), [parte]: undefined } }), parte).not.toBeNull();
+    }
+    mailwayLimpio(t + 1, { motoresAnteriores: 1 });
+    expect(falta()).toContain('motor de correo anterior');
+    mailwayLimpio(t - 1);
+    expect(falta()).toContain('ficheros del motor');
+    // Nada eliminado desde la última limpieza: aquel borrado ya entró en ella.
+    mailwayLimpio(t - 1, { pendiente: false });
+    expect(falta()).toContain('base de datos de Mailway');
+
+    const ws = cuenta('Sin respuesta', { correo: true });
+    expect((await terminarYSuprimir(ws)).status).toBe(200);
+    negocioRun('UPDATE supresiones SET borrado_real_at = NULL, borrado_real_intento_at = NULL, certificado_at = NULL WHERE workspace_id = ?', ws.id);
+    correo.enviados.length = 0;
+    mw.down = true;
+    await supresionesTick();
+    expect([certificados(ws), filaDe(ws).borrado_real_falta]).toEqual([0, 'Mailway no responde: no se puede comprobar el borrado del correo.']);
+  });
+
+  it('si el correo vuelve al restaurar Mailway, no hay certificado', async () => {
+    // Por la referencia de la cuenta y, con otra (la de un proyecto ya borrado), por el id que tenía.
+    for (const [nombre, otraReferencia] of [['Vuelve una', null], ['Vuelve dos', 'skyway:project:prj_borrado']] as const) {
+      const ws = cuenta(nombre, { correo: true });
+      const cliente = { ...mw.clients.find((c) => c.id === `cli_${ws.slug}`)! };
+      mailwayLimpio(Date.now() - 1000);
+      await terminarYSuprimir(ws);
+      mw.clients.push({ ...cliente, externalRef: otraReferencia ?? cliente.externalRef });
+      mailwayLimpio(Date.now() + DIA);
+      vi.setSystemTime(Date.now() + 16 * 60_000);
+      await supresionesTick();
+      expect([certificados(ws), filaDe(ws).borrado_real_at], nombre).toEqual([0, null]);
+      expect(filaDe(ws).borrado_real_falta, nombre).toContain('ha vuelto a Mailway');
+
+      mw.clients = mw.clients.filter((c) => c.id !== cliente.id);
+      vi.setSystemTime(Date.now() + 16 * 60_000);
+      await supresionesTick();
+      expect(certificados(ws), nombre).toBe(1);
+      correo.enviados.length = 0;
+    }
+  });
+
+  it('sin la base de Skyway compactada tampoco sale', async () => {
+    const compactada = negocioGet<{ value: string }>("SELECT value FROM settings WHERE key = 'baseCompactadaAt'")!.value;
+    setSetting('baseCompactadaAt', null);
+    const ws = cuenta('Sin compactar');
+    await terminarYSuprimir(ws);
+    expect([certificados(ws), filaDe(ws).borrado_real_at]).toEqual([0, null]);
+    setSetting('baseCompactadaAt', compactada);
+  });
+
+  it('si el correo se eliminó en un intento anterior, no pasa por «no tenía correo»', async () => {
+    const ws = cuenta('A medias', { correo: true });
+    mailwayLimpio(Date.now() - 1000);
+    await terminarYSuprimir(ws);
+    // Mailway lo eliminó, pero el paso no llegó a anotarse como hecho.
+    negocioRun("UPDATE supresiones SET estado = 'pendiente', intento_at = NULL, pasos = ? WHERE workspace_id = ?", JSON.stringify({ correo: { hecho: false, clientes: 1, dominios: 1 } }), ws.id);
+    await supresionesTick();
+    expect(JSON.parse(filaDe(ws).pasos).correo).toMatchObject({ hecho: true, sinCorreo: false, clientes: 1, dominios: 1 });
+    expect(certificados(ws)).toBe(0);
+  });
+
+  it('lo suprimido desaparece de los ficheros de la base', async () => {
+    const marca = 'marca-que-no-debe-quedar';
+    const ws = cuenta('Con marca');
+    negocioRun('UPDATE requests SET message = ? WHERE id = ?', `${marca} `.repeat(500), `req_${ws.slug}`);
+    const enFicheros = () => ['skyway.db', 'skyway.db-wal'].map((f) => path.join(config.dataDir, f)).some((f) => fs.existsSync(f) && fs.readFileSync(f).includes(marca));
+    expect(enFicheros()).toBe(true);
+    await terminarYSuprimir(ws);
+    expect(filaDe(ws).borrado_real_at).not.toBeNull();
+    expect(enFicheros()).toBe(false);
+  });
+});
+
 describe('restaurar una copia', () => {
   it('si reaparecen datos de una cuenta suprimida, la supresión se reabre y se vuelve a aplicar sin repetir el certificado', async () => {
     const ws = cuenta('Restaurada', { factura: 'paid' });
@@ -659,7 +951,7 @@ describe('restaurar una copia', () => {
     await supresionesTick(Date.now() + 16 * 60_000);
     expect(getWorkspace(ws.id)!.billing_tax_id).toBeNull();
     expect(listWorkspaceUsers(ws.id)).toHaveLength(0);
-    expect(correo.enviados.some((m) => m.kind === 'legal_supresion')).toBe(false);
+    expect(certificados(ws)).toBe(0);
   });
 
   it('importa las supresiones que la copia restaurada no tenía y las aplica', async () => {
@@ -673,7 +965,7 @@ describe('restaurar una copia', () => {
     expect(fs.existsSync(ruta)).toBe(false);
     await supresionesTick(Date.now() + 16 * 60_000);
     expect(getWorkspace(ws.id)!.name).toMatch(/^Cliente suprimido /);
-    expect(correo.enviados.some((m) => m.kind === 'legal_supresion')).toBe(false);
+    expect(certificados(ws)).toBe(0);
   });
 
   it('borra el fichero de supresiones aunque no se pueda leer, sin importar nada', () => {

@@ -65,6 +65,7 @@ import {
   WorkspaceProject,
   WorkspaceUsage,
 } from '../types';
+import { SIN_INFORMAR } from '../datosCliente';
 import { cx, fmtAxisTime, fmtDate, fmtMb, fmtMoney, timeAgo } from '../utils';
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -1264,12 +1265,13 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
 function RectifyModal({ invoice, onClose, onSaved }: { invoice: Invoice; onClose: () => void; onSaved: () => void }) {
   const toast = useToast();
   const [reason, setReason] = useState('');
+  const [cause, setCause] = useState<'R1' | 'R3' | 'R4'>('R1');
   const [correct, setCorrect] = useState(false);
   const [lines, setLines] = useState(invoice.lines.map((l) => ({ uid: lineUid(), label: l.label, qty: l.qty, unit: l.unitCents / 100, taxRate: l.taxRate ?? invoice.tax_rate, irpfRate: l.irpfRate ?? 0 })));
 
   const rectify = useMutation({
     mutationFn: () => {
-      const payload: Record<string, unknown> = { reason: reason.trim() };
+      const payload: Record<string, unknown> = { reason: reason.trim(), cause };
       if (correct) {
         payload.lines = lines
           .filter((l) => l.label.trim())
@@ -1292,6 +1294,15 @@ function RectifyModal({ invoice, onClose, onSaved }: { invoice: Invoice; onClose
         <Field label="Motivo de la rectificación" hint="Obligatorio; se muestra en la factura">
           <input className="input" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Por ejemplo: error en el importe, descuento acordado, pedido cancelado" />
         </Field>
+        {invoice.invoice_type !== 'simplificada' && (
+          <Field label="Causa" hint="Se anota en el libro registro de facturas.">
+            <select className="input sm:max-w-sm" value={cause} onChange={(e) => setCause(e.target.value as typeof cause)}>
+              <option value="R1">Devolución, baja o descuento</option>
+              <option value="R4">Error en los datos</option>
+              <option value="R3">Factura impagada (art. 80.cuatro)</option>
+            </select>
+          </Field>
+        )}
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" className="h-4 w-4 shrink-0 accent-acc" checked={correct} onChange={(e) => setCorrect(e.target.checked)} />
           Corregir importes (en caso contrario, se anula la factura por completo)
@@ -1470,7 +1481,7 @@ function Stat({ label, value, unit }: { label: string; value: string; unit: stri
 function EMPTY_INVOICE(workspaceId: string, currency: string): Invoice {
   return {
     id: '', workspace_id: workspaceId, series_id: null, number: null, invoice_type: 'normal',
-    rectifies_invoice_id: null, rectify_reason: null, period_start: Date.now(), period_end: Date.now(),
+    rectifies_invoice_id: null, rectify_reason: null, rectify_cause: null, period_start: Date.now(), period_end: Date.now(),
     operation_date: null, status: 'draft', currency, subtotal_cents: 0, tax_cents: 0, tax_rate: 0,
     tax_breakdown: [], vat_regime: 'general', legal_mentions: null, irpf_rate: 0, irpf_cents: 0, total_cents: 0,
     lines: [{ label: '', kind: 'custom', qty: 1, unitCents: 0, amountCents: 0 }], plan_name: null,
@@ -1495,7 +1506,7 @@ function InvoiceEditor({ invoice, workspaceId, onClose, onSaved }: { invoice: In
     // incluidas donde no las había.
     invoice.lines.map((l) => ({
       uid: lineUid(), label: l.label, kind: l.kind ?? 'custom', qty: l.qty, unit: l.unitCents / 100,
-      taxRate: l.taxRate ?? invoice.tax_rate, irpfRate: l.irpfRate ?? 0, chargeId: l.chargeId, annualFee: l.annualFee,
+      taxRate: l.taxRate ?? invoice.tax_rate, irpfRate: l.irpfRate ?? 0, chargeId: l.chargeId, annualFee: l.annualFee, recomendacionId: l.recomendacionId,
     })),
   );
   const base = lines.reduce((s, l) => s + Math.round(l.qty * l.unit * 100), 0);
@@ -1508,8 +1519,9 @@ function InvoiceEditor({ invoice, workspaceId, onClose, onSaved }: { invoice: In
           .filter((l) => l.label.trim())
           // `chargeId` viaja de vuelta: es lo que dice al servidor qué cargos
           // puntuales siguen en la factura y cuáles vuelven a estar pendientes.
-          // `annualFee`, igual: sin él la anualidad podría cobrarse otra vez.
-          .map((l) => ({ label: l.label.trim(), kind: l.kind, qty: l.qty, unitCents: Math.round(l.unit * 100), taxRate: l.taxRate, irpfRate: l.irpfRate, chargeId: l.chargeId, annualFee: l.annualFee })),
+          // `annualFee` y `recomendacionId`, igual: sin ellos la anualidad se
+          // cobraría otra vez y el descuento volvería a estar pendiente.
+          .map((l) => ({ label: l.label.trim(), kind: l.kind, qty: l.qty, unitCents: Math.round(l.unit * 100), taxRate: l.taxRate, irpfRate: l.irpfRate, chargeId: l.chargeId, annualFee: l.annualFee, recomendacionId: l.recomendacionId })),
       };
       return isNew ? api.post(`/workspaces/${workspaceId}/invoices`, payload) : api.patch(`/invoices/${invoice.id}`, payload);
     },
@@ -1545,7 +1557,7 @@ function InvoiceEditor({ invoice, workspaceId, onClose, onSaved }: { invoice: In
           </div>
         ))}
         </div>
-        <button onClick={() => setLines((ls) => [...ls, { uid: lineUid(), label: '', kind: 'custom', qty: 1, unit: 0, taxRate: invoice.tax_rate, irpfRate: 0, annualFee: undefined, chargeId: undefined }])} className="mt-1 self-start text-xs font-semibold text-acc-soft hover:underline">
+        <button onClick={() => setLines((ls) => [...ls, { uid: lineUid(), label: '', kind: 'custom', qty: 1, unit: 0, taxRate: invoice.tax_rate, irpfRate: 0, annualFee: undefined, chargeId: undefined, recomendacionId: undefined }])} className="mt-1 self-start text-xs font-semibold text-acc-soft hover:underline">
           + Añadir línea
         </button>
         {/* La suma de las líneas es la BASE IMPONIBLE, no el total: rotularla
@@ -2342,7 +2354,7 @@ export default function WorkspacePage() {
           {tab === 'usuarios' && <UsuariosTab detail={d} isAdmin={!!isAdmin} onSaved={refresh} />}
           {tab === 'facturacion' && <FacturacionTab detail={d} isAdmin={!!isAdmin} onSaved={refresh} />}
           {tab === 'presupuestos' && isAdmin && <PresupuestosCuenta workspaceId={ws.id} />}
-          {tab === 'datos' && isAdmin && <DatosTab workspaceId={ws.id} nombre={ws.name} onChanged={refresh} />}
+          {tab === 'datos' && isAdmin && <DatosTab workspaceId={ws.id} nombre={ws.name} ofertas={ws.offers ?? SIN_INFORMAR} onChanged={refresh} />}
         </Suspense>
       </div>
 

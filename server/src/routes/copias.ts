@@ -6,6 +6,7 @@ import { audit } from '../audit';
 import {
   RE_EJECUCION,
   RE_BUZON,
+  RE_DOCUMENTO,
   RE_PROYECTO,
   abrirZipKit,
   cifrarParaHost,
@@ -24,6 +25,7 @@ import { getProject, listProjects } from '../db';
 
 const MENSAJE_PROYECTO = 'El identificador del proyecto no es válido.';
 const MENSAJE_BUZON = 'Indica la dirección completa del buzón, en minúsculas.';
+const MENSAJE_DOCUMENTO = 'Indica la referencia del documento (DOC…).';
 const MENSAJE_EJECUCION = 'La ejecución debe tener el formato AAAAMMDD-HHMMSS.';
 
 /**
@@ -47,12 +49,16 @@ const peticionSchema = z.discriminatedUnion(
           .string({ invalid_type_error: MENSAJE_BUZON })
           .regex(RE_BUZON, MENSAJE_BUZON)
           .optional(),
+        documento: z
+          .string({ invalid_type_error: MENSAJE_DOCUMENTO })
+          .regex(RE_DOCUMENTO, MENSAJE_DOCUMENTO)
+          .optional(),
         ejecucion: z
           .string({ invalid_type_error: MENSAJE_EJECUCION })
           .regex(RE_EJECUCION, MENSAJE_EJECUCION)
           .optional(),
       })
-      .strict('El ensayo solo admite el proyecto, el buzón y la ejecución.'),
+      .strict('El ensayo solo admite el proyecto, el buzón, el documento y la ejecución.'),
     z
       .object({
         accion: z.literal('kit'),
@@ -221,11 +227,12 @@ const ajustesSchema = z
     retencion: retencionSchema.optional(),
     avisoUrl: avisoUrlSchema.optional(),
     quitarAviso: z.literal(true, { errorMap: () => ({ message: '«quitarAviso» solo admite el valor true.' }) }).optional(),
+    borradoCorreo: z.boolean({ invalid_type_error: '«borradoCorreo» solo admite true o false.' }).optional(),
   })
-  .strict('Los ajustes solo admiten la hora, la retención y el vigilante externo.')
+  .strict('Los ajustes solo admiten la hora, la retención, el vigilante externo y el borrado del correo eliminado.')
   .refine((d) => !(d.avisoUrl !== undefined && d.quitarAviso), 'Indica una URL del vigilante externo o retíralo, no las dos cosas.')
   .refine(
-    (d) => d.hora !== undefined || d.retencion !== undefined || d.avisoUrl !== undefined || d.quitarAviso,
+    (d) => d.hora !== undefined || d.retencion !== undefined || d.avisoUrl !== undefined || d.quitarAviso || d.borradoCorreo !== undefined,
     'Indica al menos un ajuste que cambiar.',
   );
 
@@ -311,15 +318,15 @@ export async function copiasExternasRoutes(app: FastifyInstance): Promise<void> 
         }
         peticion = { accion: 'kit', alcance: body.alcance, proyecto: body.proyecto, ejecucion: body.ejecucion };
       } else if (body.accion === 'ensayo') {
-        if (!body.proyecto && !body.buzon) {
+        if (!body.proyecto && !body.buzon && !body.documento) {
           return reply
             .code(400)
-            .send({ error: 'Indica el proyecto, el buzón o los dos para el ensayo.', code: 'peticion_no_valida' });
+            .send({ error: 'Indica el proyecto, el buzón o el documento del ensayo.', code: 'peticion_no_valida' });
         }
         if (body.proyecto && !getProject(body.proyecto)) {
           return reply.code(404).send({ error: 'El proyecto no existe en el panel.', code: 'proyecto_no_encontrado' });
         }
-        peticion = { accion: 'ensayo', proyecto: body.proyecto, buzon: body.buzon, ejecucion: body.ejecucion };
+        peticion = { accion: 'ensayo', proyecto: body.proyecto, buzon: body.buzon, documento: body.documento, ejecucion: body.ejecucion };
       } else {
         peticion = { accion: body.accion };
       }
@@ -362,7 +369,7 @@ export async function copiasExternasRoutes(app: FastifyInstance): Promise<void> 
         peticion.accion === 'kit' ? peticion.alcance : null,
         peticion.accion === 'kit' && peticion.proyecto ? peticion.proyecto : null,
         peticion.accion === 'kit' && peticion.ejecucion ? `ejecución ${peticion.ejecucion}` : null,
-        ...(peticion.accion === 'ensayo' ? [peticion.proyecto, peticion.buzon, peticion.ejecucion] : []),
+        ...(peticion.accion === 'ensayo' ? [peticion.proyecto, peticion.buzon, peticion.documento, peticion.ejecucion] : []),
       ]
         .filter(Boolean)
         .join(' · ');
@@ -508,6 +515,7 @@ export async function copiasExternasRoutes(app: FastifyInstance): Promise<void> 
         hora: body.hora,
         retencion: body.retencion,
         quitarAviso: body.quitarAviso,
+        borradoCorreo: body.borradoCorreo,
         cifrado: body.avisoUrl !== undefined ? { avisoUrl: cifrarParaHost(clave, body.avisoUrl) } : {},
       };
       const user = currentUser(req);
@@ -527,6 +535,7 @@ export async function copiasExternasRoutes(app: FastifyInstance): Promise<void> 
         body.retencion ? `retención ${body.retencion.diarias}/${body.retencion.semanales}/${body.retencion.mensuales}` : null,
         body.avisoUrl !== undefined ? 'vigilante externo configurado' : null,
         body.quitarAviso ? 'vigilante externo retirado' : null,
+        body.borradoCorreo === undefined ? null : `borrado completo del correo eliminado ${body.borradoCorreo ? 'activado' : 'desactivado'}`,
       ]
         .filter(Boolean)
         .join(' · ');

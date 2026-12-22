@@ -24,6 +24,19 @@ y trabajos) y `routes/portalservicios.ts` (ampliaciones del Área de clientes).
 | `requests` | Solicitudes (presupuesto, cambio, soporte, otra) de la web, del Área de clientes o del panel. |
 | `provision_jobs` | Un trabajo por línea que activa algo en la cuenta, con su estado, intentos y próximo intento (ver «Aprovisionamiento»). |
 
+**Recomendaciones de otros servicios** (LSSI, art. 21; `ofertas.ts`): la web
+muestra una nota al aceptar («Si prefieres no recibirlas, escríbenos…») y envía
+su versión en `offersNotice`, que queda en la prueba de la aceptación. La cuenta
+tiene tres estados (`offers.state`): `informado` (vio la nota: se le puede
+recomendar), `sin_ofertas` (se ha opuesto: se mantiene en todos sus
+presupuestos) y `sin_informar` (cuenta anterior, o aceptó la administración:
+solo si pregunta). Si un cliente pide no recibir propuestas de otros
+servicios, basta con añadir la etiqueta «sin ofertas». La cuenta guarda la fecha
+(`offers_rejected_at`) y la etiqueta sale de ella: no ocupa una de las diez y no
+se quita al editarlas. Volver a admitirlas se anota en la cuenta, pestaña
+«Datos», con la sesión del navegador (`PUT /api/workspaces/:id/offers`). No
+afecta a los correos del servicio.
+
 `workspaces` tiene además `contact_name` y `contact_phone` (`contactName` y
 `contactPhone` en `PATCH /api/workspaces/:id`), y el perfil fiscal,
 `accountHolder`: titular de la cuenta bancaria que se muestra en el pago por
@@ -249,7 +262,7 @@ presupuesto para obtener uno nuevo.
 | `POST /api/quotes/:id/balance-invoice` | `{ quote, invoiceId, created }`. |
 | `POST /api/quotes/:id/activate-recurring` | `{ quote, activated }`. |
 | `POST /api/quotes/:id/paid` | Marcar pagado. Con `{ paidAt }` (ms), con la fecha real del cobro: ni futura ni anterior a la aceptación (400). Sin cuerpo, hoy. |
-| `GET /api/quotes/:id/pdf` | PDF rotulado «PRESUPUESTO», con la advertencia de que no es una factura. |
+| `GET /api/quotes/:id/pdf` | PDF rotulado «Presupuesto», con el diseño de los documentos de Nubimio (`invoicepdf.ts` y `pdfbase.ts`: logotipo solo si el nombre comercial es «Nubimio») y con la advertencia de que no es una factura. |
 | `GET /api/requests?status=&kind=` | Solicitudes y `counts.new`. |
 | `GET/PATCH/DELETE /api/requests/:id` | Ver, cambiar estado o notas, borrar. |
 | `POST /api/requests/:id/quote` | Presupuesto en borrador con sus datos; si ya tiene uno vivo, lo devuelve (`created: false`). |
@@ -312,6 +325,10 @@ fijo o en otra moneda) se omite y queda anotado en las notas internas. Cada soli
 crea una alerta en el panel; el correo a la administración sale como mucho uno
 cada 2 minutos y agrupa las que lleguen mientras tanto. Un cliente puede dejar
 10 comentarios por presupuesto y hora (`429 rate_limited`).
+
+`meta.recomendacion` lleva el código de quien recomienda, si el visitante lo ha
+indicado. Al crear el presupuesto se une a él; un código que no existe se ignora
+sin error ([RECOMENDACIONES.md](RECOMENDACIONES.md)).
 
 ## Lanzar cliente
 

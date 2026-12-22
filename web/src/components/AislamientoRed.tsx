@@ -1,8 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, CheckCircle2, Network, X } from 'lucide-react';
-import { api } from '../api';
-import { Project } from '../types';
+import { api, listarProyectos } from '../api';
 import { Button, Chip, ConfirmModal, ErrorState, Skeleton, Toggle, useToast } from './ui';
 
 interface ServicioPublicado {
@@ -79,7 +78,7 @@ export default function AislamientoRed() {
   });
   const proyectos = useQuery({
     queryKey: ['projects'],
-    queryFn: () => api.get<{ projects: Project[] }>('/projects'),
+    queryFn: listarProyectos,
     staleTime: 30_000,
   });
 

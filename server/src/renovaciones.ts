@@ -29,9 +29,10 @@ import { getBillingProfile } from './company';
 import { aniversario, primeraRenovacion } from './cuotaanual';
 import { cuotaDelDominio, cuotasDeDominio, dominiosPorCuota, estaIncluida, facturaDeAnualidad, nombraDominio, terminacion } from './cuotadominio';
 import { mailReady } from './correo';
+import { RecomendacionRow, descuentoAplicable, esRenovacionConPremio, premioPendiente } from './recomendaciones';
 import { skywayPublicUrl } from './sso';
 import { getInvoice, getWorkspace, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, updateSubscription } from './db';
-import { RegistradorError, asegurarNameservers, caducidadEnRegistrador, desactivarRenovacionAutomatica, renovarEnRegistrador } from './registrador';
+import { RegistradorError, asegurarNameservers, caducidadEnRegistrador, desactivarRenovacionAutomatica, renovarEnRegistrador, vigenciaEnRegistrador } from './registrador';
 import { id as newId, safeParse } from './util';
 
 const DAY = 86_400_000;
@@ -82,6 +83,7 @@ function errorTexto(err: unknown): string {
 interface CuotaAnual {
   id: string;
   workspace_id: string;
+  product_id: string;
   qty: number;
   unit_cents: number | null;
   currency: string;
@@ -106,13 +108,15 @@ export interface Renovacion {
   facturaDominio?: 'pendiente' | 'emitida';
   /** Dominio que se renueva, si se sabe cuál es. */
   dominio?: { dominio: string; expiraMs: number | null } | null;
+  /** Descuento por recomendación, sin IVA (ya restado de los importes). */
+  descuentoCents?: number;
   /** Lleva algo más que dominios. */
   otrosServicios?: boolean;
 }
 
 function cuotasAnuales(workspaceId?: string): CuotaAnual[] {
   return negocioAll<CuotaAnual>(
-    `SELECT s.id, s.workspace_id, s.qty, s.unit_cents, s.currency, s.started_at, s.created_at,
+    `SELECT s.id, s.workspace_id, s.product_id, s.qty, s.unit_cents, s.currency, s.started_at, s.created_at,
             p.name AS producto, p.price_cents, p.tax_rate, p.tax_exempt,
             json_extract(p.provision, '$.kind') = 'domain' AS es_dominio
      FROM workspace_subscriptions s JOIN catalog_products p ON p.id = s.product_id
@@ -132,6 +136,7 @@ function cuotasAnuales(workspaceId?: string): CuotaAnual[] {
 export function proximasRenovaciones(nowMs: number, workspaceId?: string): Renovacion[] {
   const grupos = new Map<string, Renovacion>();
   const descuentos = new Map<string, number>();
+  const premios = new Map<string, RecomendacionRow | null>();
   for (const c of cuotasAnuales(workspaceId)) {
     let vence = 0;
     for (let k: number = primeraRenovacion(c); k < 200; k++) {
@@ -145,7 +150,12 @@ export function proximasRenovaciones(nowMs: number, workspaceId?: string): Renov
     }
     // Un precio pactado ya lleva su descuento; el de tarifa recibe el de la cuenta (como en la factura).
     const unidad = c.unit_cents ?? Math.round(c.price_cents * (1 - (descuentos.get(c.workspace_id) ?? 0) / 100));
-    const base = Math.round(unidad * c.qty);
+    // El descuento por recomendación se gasta en la primera renovación, como en la factura.
+    if (!premios.has(c.workspace_id)) premios.set(c.workspace_id, premioPendiente(c.workspace_id));
+    const bruto = Math.round(unidad * c.qty);
+    const descuento = esRenovacionConPremio(c, vence) ? descuentoAplicable(premios.get(c.workspace_id) ?? null, bruto) : 0;
+    if (descuento) premios.set(c.workspace_id, null);
+    const base = bruto - descuento;
     const iva = c.tax_exempt ? 0 : Math.round((base * c.tax_rate) / 100);
     const clave = `${c.workspace_id}:${vence}`;
     const factura = c.es_dominio ? facturaDeAnualidad(c.workspace_id, c.id, vence) : null;
@@ -160,6 +170,7 @@ export function proximasRenovaciones(nowMs: number, workspaceId?: string): Renov
     } else {
       g.otrosServicios = true;
     }
+    if (descuento) g.descuentoCents = descuento;
     g.baseCents += base;
     g.totalCents += base + iva;
     grupos.set(clave, g);
@@ -199,6 +210,9 @@ export function textoRecordatorioRenovacion(
         ? 'La factura del dominio ya está emitida; la de los demás servicios la recibirás en esta dirección. Puedes pagarlas desde el Área de clientes.'
         : 'La factura ya está emitida. Puedes pagarla desde el Área de clientes.',
   ];
+  if (r.descuentoCents) {
+    paragraphs.push(`Esta renovación incluye un descuento de ${importe(r.descuentoCents, r.currency)} sin IVA por recomendar ${marca}.`);
+  }
   if (r.facturaDominio) {
     paragraphs.push('**El dominio se renueva una vez cobrada su factura**: si no se paga, al caducar dejan de funcionar la web y el correo que lo utilicen.');
   } else if (dominio) {
@@ -692,7 +706,21 @@ async function renovarDominio(d: FilaDominio, nowMs: number): Promise<void> {
     return;
   }
 
-  // 6. Dondominio: reserva del periodo ANTES de pedir la renovación. La clave
+  // 6. Dondominio: la caducidad guardada puede ser calculada (la compra no la
+  //    devuelve) y la orden se rechaza si no coincide con la real, así que se
+  //    pregunta. Fuera de plazo o sin respuesta se espera al ciclo siguiente;
+  //    cerca de caducar se pide igualmente, para que un rechazo avise.
+  const hayMargen = nowMs < expira - AVISO_SIN_COBRO_DIAS * DAY;
+  let vigente = expira;
+  try {
+    const v = await vigenciaEnRegistrador(d.dominio);
+    if (v.expiraMs) vigente = v.expiraMs;
+    if (!v.renovable && vigente <= expira + 30 * DAY && hayMargen) return;
+  } catch {
+    if (hayMargen) return;
+  }
+
+  // 7. Reserva del periodo ANTES de pedir la renovación. La clave
   //    única (dominio, caducidad) y el UPDATE condicionado hacen que solo una
   //    pasada la pague.
   const ahora = Date.now();
@@ -708,9 +736,14 @@ async function renovarDominio(d: FilaDominio, nowMs: number): Promise<void> {
     );
     if (n !== 1) return;
   }
+  if (vigente > expira + 30 * DAY) {
+    // Ya renovado, por ejemplo a mano en el panel del registrador: no se paga otro año.
+    renovado(d, filaId, vigente, factura, 'ya constaba renovado en el registrador');
+    return;
+  }
   try {
-    const r = await renovarEnRegistrador(d.dominio, expira);
-    renovado(d, filaId, r.expiraMs && r.expiraMs > expira ? r.expiraMs : unAnoDespues(expira), factura, 'renovado un año tras cobrar la renovación');
+    const r = await renovarEnRegistrador(d.dominio, vigente);
+    renovado(d, filaId, r.expiraMs && r.expiraMs > vigente ? r.expiraMs : unAnoDespues(vigente), factura, 'renovado un año tras cobrar la renovación');
   } catch (err) {
     const e = err instanceof RegistradorError ? err : null;
     if (!e || e.code === 'red') {

@@ -20,6 +20,8 @@ export interface FacturaContable extends AccountingInvoice {
   effective_due_at?: number | null;
   /** Emitida, sin cobrar, con importe a cobrar y fuera de plazo. */
   overdue?: boolean;
+  /** Lo que queda por cobrar tras sus rectificativas. */
+  pending_cents?: number;
   created_at?: number;
 }
 
@@ -28,6 +30,9 @@ export interface TotalesContables extends AccountingTotals {
   pendingCount?: number;
   overdue?: number;
   overdueCount?: number;
+  /** Abonos emitidos de facturas ya pagadas: por devolver al cliente. */
+  refund?: number;
+  refundCount?: number;
   /** Expedido y cobrado en el mes natural en curso. */
   monthInvoiced?: number;
   monthPaid?: number;
@@ -70,6 +75,8 @@ const ES_PESTANA = new Set<string>(PESTANAS.map((p) => p.key));
 export const SECCIONES_AJUSTES = [
   { id: 'empresa', label: 'Datos de la empresa' },
   { id: 'impuestos', label: 'Numeración e impuestos' },
+  { id: 'actividad', label: 'Actividad' },
+  { id: 'calendario', label: 'Calendario fiscal' },
   { id: 'banco', label: 'Cobro por transferencia' },
   { id: 'qonto', label: 'Transferencias con Qonto' },
   { id: 'stripe', label: 'Cobro con tarjeta' },
@@ -97,6 +104,8 @@ const ANCLAS: Record<string, { tab: Pestana; id: string }> = {
   'datos-empresa': { tab: 'ajustes', id: 'empresa' },
   'datos-de-la-empresa': { tab: 'ajustes', id: 'empresa' },
   impuestos: { tab: 'ajustes', id: 'impuestos' },
+  actividad: { tab: 'ajustes', id: 'actividad' },
+  calendario: { tab: 'ajustes', id: 'calendario' },
   serie: { tab: 'ajustes', id: 'impuestos' },
   iva: { tab: 'ajustes', id: 'impuestos' },
   banco: { tab: 'ajustes', id: 'banco' },
@@ -263,7 +272,7 @@ export function totalDe(facturas: FacturaContable[]): { cents: number; currency:
 export function ordenarCobros<T extends FacturaContable>(facturas: T[]): T[] {
   const lejos = Number.MAX_SAFE_INTEGER;
   return facturas
-    .filter((inv) => inv.status === 'issued')
+    .filter((inv) => inv.status === 'issued' && (inv.pending_cents ?? inv.total_cents) > 0)
     .sort((a, b) => (a.effective_due_at ?? lejos) - (b.effective_due_at ?? lejos) || (a.number ?? '').localeCompare(b.number ?? ''));
 }
 

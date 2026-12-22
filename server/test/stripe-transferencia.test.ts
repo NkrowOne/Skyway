@@ -103,7 +103,7 @@ async function fakeFetch(input: string | URL | Request, init?: RequestInit): Pro
 
 /** Evento de webhook de Stripe firmado con el secreto del endpoint. */
 async function webhook(type: string, object: Record<string, unknown>) {
-  const raw = JSON.stringify({ id: `evt_${Math.random().toString(36).slice(2)}`, type, data: { object } });
+  const raw = JSON.stringify({ id: `evt_${Math.random().toString(36).slice(2)}`, type, livemode: true, data: { object } });
   const t = Math.floor(Date.now() / 1000);
   const r = await app.inject({
     method: 'POST',
@@ -172,7 +172,7 @@ beforeAll(async () => {
   setBillingProfile({ ...DEFAULT_PROFILE, companyName: 'Nubimio SL', taxId: 'B00000000', email: 'hola@nubimio.test', iban: 'ES0000000000000000000000' });
   savePortalSettings({ publicUrl: 'https://www.nubimio.test', brandName: 'Nubimio' });
   setSetting('stripeWebhookSecret', WHSEC);
-  setSetting('stripeSecretKey', 'sk_test_x');
+  setSetting('stripeSecretKey', 'sk_live_x');
   portalKey = generatePortalKey();
   insertPortalKey({ name: 'Nubimio', key_hash: hashApiToken(portalKey), prefix: portalKey.slice(0, 12), created_by: null });
   vi.stubGlobal('fetch', vi.fn(fakeFetch));

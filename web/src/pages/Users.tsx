@@ -3,9 +3,9 @@ import { useNavigate } from 'react-router-dom';
 import { useLatched } from '../hooks';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Boxes, Fingerprint, KeyRound, Mail, Pencil, Plus, Shield, Trash2 } from 'lucide-react';
-import { api } from '../api';
+import { api, listarProyectos } from '../api';
 import { Button, Chip, ConfirmModal, EmptyState, ErrorState, Field, Modal, Skeleton, useToast } from '../components/ui';
-import { Me, Project, UserRole, UserSummary, Workspace } from '../types';
+import { Me, UserRole, UserSummary, Workspace } from '../types';
 import { cx, timeAgo } from '../utils';
 
 interface Draft {
@@ -38,7 +38,7 @@ export default function UsersPage() {
 
   const me = useQuery({ queryKey: ['me'], queryFn: () => api.get<Me>('/auth/me'), staleTime: 60_000 });
   const users = useQuery({ queryKey: ['users'], queryFn: () => api.get<{ users: UserSummary[] }>('/users') });
-  const projects = useQuery({ queryKey: ['projects'], queryFn: () => api.get<{ projects: Project[] }>('/projects') });
+  const projects = useQuery({ queryKey: ['projects'], queryFn: listarProyectos });
   const workspaces = useQuery({ queryKey: ['workspaces'], queryFn: () => api.get<{ workspaces: Workspace[] }>('/workspaces') });
 
   const [draft, setDraft] = useState<Draft | null>(null);

@@ -163,6 +163,13 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   'GET /api/accounting/summary',
   'GET /api/accounting/invoices',
   'GET /api/accounting/export.csv',
+  // Libros registro para la Agencia Tributaria: sumas, comprobaciones y Excel (solo lectura).
+  'GET /api/accounting/libros',
+  'GET /api/accounting/libros.xlsx',
+  // Calendario fiscal: verlo y marcar un plazo como presentado. Las fechas y el
+  // régimen de IVA se cambian con la sesión de Skyway.
+  'GET /api/accounting/plazos',
+  'POST /api/accounting/plazos/:id/presentado',
   // Cuadre de los cobros de Stripe: comisión, neto e ingreso al banco (solo lectura).
   'GET /api/accounting/stripe',
   // Gastos: apuntar, adjuntar el justificante y anular con otra fila. Ninguna
@@ -200,6 +207,8 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   'POST /api/altas-web/:id/reintentar',
   'POST /api/altas-web/:id/cancelar',
   'POST /api/altas-web/:id/codigo-traslado',
+  'POST /api/altas-web/:id/primeros-pasos',
+  'GET /api/altas-web/:id/contenidos/:contenido',
   // Compra de dominios: ver el estado (nunca los secretos) y el tope. Las claves
   // del registrador solo se cambian en Skyway con sesión de navegador.
   'GET /api/registrador/ajustes',

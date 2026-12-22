@@ -17,7 +17,7 @@ import { metodosDeCobro } from '../cobro';
 import { errorNifCliente } from '../nif';
 import { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { ZodError, z } from 'zod';
-import { getBillingProfile } from '../company';
+import { getBillingProfile, stripeAdmiteCuenta, stripeDisponible } from '../company';
 import {
   getInvoice,
   getPlan,
@@ -43,15 +43,17 @@ import {
   workspaceExternalRef,
 } from '../mailway';
 import { productInterval, quotableProduct } from './launch';
-import { portalLoginAvailable, requestPortalAccess, verifyPortalAccess } from '../portalaccess';
+import { PORTAL_NEXT, portalLoginAvailable, requestPortalAccess, verifyPortalAccess } from '../portalaccess';
 import { anyProviderConfigured } from '../aigateway';
 import { CuentaCorreoError, clienteLocalComprobado, olvidarCorreoCuenta, vistaCorreoCuenta } from '../cuentacorreo';
+import { asistentesDeCuenta } from '../asistente';
 import { portalAiSummary } from '../portalai';
 import { countPendingProvisionJobs, runProvisionJobs } from '../provision';
 import { consumoDeCuenta, effectiveQuota, workspaceAllocation, workspacePlan } from '../quota';
 import { portalDocumentosRoutes } from './documentos';
-import { ID_DOCUMENTOS, LegalError, comprobarVersionesVistas, estadoLegalDe, registrarAceptacionesLegales } from '../legal';
+import { ID_DOCUMENTOS, LegalError, comprobarVersionesVistas, contratoPorFirmar, estadoLegalDe, registrarAceptacionesLegales } from '../legal';
 import { comprobarHuellasVistas, confirmarLegalConLaWeb } from '../legalweb';
+import { contratosAutomaticosTick } from '../firmaautomatica';
 import { portalAudit, portalAuth, portalClient, portalError, portalOwner, requirePortalOwner } from '../portalauth';
 import { portalRequestSummaries, createRequest } from '../requests';
 import {
@@ -70,13 +72,13 @@ import {
   quotePublicUrl,
   rejectQuote,
 } from '../quotes';
+import { vistaCliente, vistaPublica } from '../recomendaciones';
 import { createSkywaySsoTicket, skywayPublicUrl } from '../sso';
 import {
   ResultadoEnlaceStripe,
   enlaceStripeFactura,
   invoiceFilename,
   invoicePdf,
-  stripeDisponible,
   transferenciaStripeDisponible,
   urlsDeVuelta,
   vueltaFacturasAreaClientes,
@@ -215,10 +217,10 @@ function portalInvoice(inv: InvoiceRow, termsDays: number, ahora: number) {
     totalCents: inv.total_cents,
     currency: inv.currency,
     concept: invoiceConcept(inv),
-    stripeUrl: inv.status === 'issued' ? inv.stripe_url : null,
+    stripeUrl: inv.status === 'issued' && stripeAdmiteCuenta(inv.workspace_id) ? inv.stripe_url : null,
     // Se puede pedir el enlace de pago con tarjeta (`…/invoices/:id/stripe-link`).
     // Nunca con un cobro de Stripe en curso sin conciliar: sería un segundo cobro.
-    cardPayment: inv.status === 'issued' && !inv.stripe_pending_session && inv.total_cents > 0 && stripeDisponible(),
+    cardPayment: inv.status === 'issued' && !inv.stripe_pending_session && inv.total_cents > 0 && stripeDisponible(inv.workspace_id),
     transferNotifiedAt: inv.transfer_notified_at ?? null,
   };
 }
@@ -371,12 +373,17 @@ const acceptSchema = z.object({
   acceptLegal: z.literal(true, { errorMap: () => ({ message: 'Es necesario aceptar el contrato de encargo del tratamiento y las condiciones de dominios.' }) }),
   legalVersions: z.record(z.enum(ID_DOCUMENTOS), z.string().max(40)),
   legalHashes: huellasVistasSchema,
+  // El texto de la casilla. Sin él, el contrato no se genera con la aceptación (`firmaautomatica.ts`).
+  legalText: z.string().trim().max(1000).optional(),
+  // Versión de la nota sobre recomendaciones que muestra la página (`ofertas.ts`).
+  offersNotice: z.string().trim().regex(/^[\w.-]{1,40}$/).optional(),
 });
 
 const legalAcceptSchema = z.object({
   name: z.string().trim().min(2, 'Indica el nombre de quien acepta.').max(120),
   accept: z.literal(true, { errorMap: () => ({ message: 'Es necesario aceptar el contrato de encargo del tratamiento y las condiciones de dominios.' }) }),
-  versions: z.record(z.enum(ID_DOCUMENTOS), z.string().max(40)),
+  // Solo los documentos que acepta: los que faltan en la cuenta.
+  versions: z.record(z.enum(ID_DOCUMENTOS), z.string().max(40)).refine((v) => Object.keys(v).length > 0, 'Indica qué documentos se aceptan.'),
   hashes: huellasVistasSchema,
 });
 
@@ -384,7 +391,11 @@ const rejectSchema = z.object({ reason: z.string().trim().max(2000).optional() }
 const commentSchema = z.object({
   message: z.string().trim().min(10, 'El mensaje debe tener al menos 10 caracteres.').max(2000, 'El mensaje no puede superar los 2000 caracteres.'),
 });
-const accessRequestSchema = z.object({ email: z.string().trim().email('El correo electrónico no es válido.').max(200) });
+const accessRequestSchema = z.object({
+  email: z.string().trim().email('El correo electrónico no es válido.').max(200),
+  // Un destino que no es un nombre de sección se ignora: nunca impide entrar.
+  next: z.string().regex(PORTAL_NEXT).optional().catch(undefined),
+});
 const accessVerifySchema = z.object({ token: z.string().min(1).max(200) });
 const ssoSchema = z.object({ target: z.enum(['skyway', 'mailway']) });
 const stripeLinkSchema = z.object({ vuelta: z.string().trim().max(2000).optional() });
@@ -422,6 +433,7 @@ function responderEnlace(req: FastifyRequest, reply: FastifyReply, r: ResultadoE
     case 'sin_importe':
       return portalError(reply, 409, 'nothing_to_pay', 'No hay ningún importe pendiente de pago.');
     case 'sin_stripe':
+    case 'modo_prueba':
       return portalError(reply, 409, 'stripe_unavailable', NO_DISPONIBLE);
     case 'en_curso':
       return portalError(reply, 409, 'payment_link_in_progress', 'Se está preparando el pago. Vuelve a intentarlo en unos segundos.');
@@ -530,6 +542,8 @@ function quoteActionRoutes(
     }
     // Se ha esperado a la web: el presupuesto puede haber cambiado, y `acceptQuote` lo relee.
     const result = acceptQuote(q, body, actorFor(req, via));
+    // Su contrato en PDF, sin esperarlo: si algo falla, lo repite la tarea periódica.
+    void contratosAutomaticosTick();
     const view = portalQuoteView(result.quote);
     portalAudit(req, 'portal_quote_accepted', { type: 'quote', id: view.id, detail: `${view.number} v${body.version} · ${body.name}` });
     return { quote: view, account: result.account };
@@ -614,6 +628,8 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
         mail: mailwayConfigured(),
         ai: anyProviderConfigured(),
         selfService: settings.selfService,
+        // Programa de recomendaciones: null si no se ha activado nunca, y la web no enseña nada.
+        recomendaciones: vistaPublica(),
         // Cómo se puede pagar (la web lo dice junto al botón). `bankTransfer`
         // era la transferencia por Stripe (IBAN extranjero): ya no se ofrece y
         // queda siempre en false por compatibilidad. `transfer`: la
@@ -688,7 +704,7 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/portal/access/request', async (req, reply) => {
     const body = parseBody(accessRequestSchema, req.body, reply);
     if (!body) return reply;
-    const r = requestPortalAccess(body.email, req.portalKey!.id);
+    const r = requestPortalAccess(body.email, req.portalKey!.id, body.next);
     if (!r.ok) return portalError(reply, r.status, r.code, r.error);
     // Misma respuesta exista o no el correo (sin enumeración).
     return reply.code(202).send({ ok: true });
@@ -792,6 +808,8 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
         // Contrato de encargo y condiciones de dominios: lo aceptado y lo que falta.
         legal: estadoLegalDe(ws.id),
         ai: portalAiSummary(ws.id),
+        // Webs con asistente con IA: el detalle, en `/asistentes`.
+        assistants: asistentesDeCuenta(ws.id).length,
         requests: portalRequestSummaries(ws.id).slice(0, 20),
         alerts,
         links: {
@@ -801,6 +819,9 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
       };
     });
 
+    // Recomendaciones: su código y si tiene un descuento. Nunca a quién ha recomendado.
+    cuenta.get('/api/portal/accounts/:ws/recomendaciones', async (req) => vistaCliente(req.portalWorkspace!.id));
+
     // Contrato de encargo y condiciones de dominios (`legal.ts`). Una cuenta que
     // dio de alta el administrador, o una versión nueva, se acepta aquí.
     cuenta.get('/api/portal/accounts/:ws/legal', async (req) => ({ documentos: estadoLegalDe(req.portalWorkspace!.id) }));
@@ -809,11 +830,15 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
       const body = parseBody(legalAcceptSchema, req.body, reply);
       if (!body) return reply;
       const ws = req.portalWorkspace!;
+      const ids = ID_DOCUMENTOS.filter((d) => d in body.versions);
+      if (ids.includes('encargo') && contratoPorFirmar(ws.id)) {
+        return portalError(reply, 409, 'contract_pending_signature', 'El contrato de esta cuenta está enviado a firmar. Fírmalo en «Documentos».');
+      }
       let docs;
       try {
         await confirmarLegalConLaWeb();
-        comprobarHuellasVistas(body.hashes);
-        docs = comprobarVersionesVistas(body.versions);
+        comprobarHuellasVistas(body.hashes, ids);
+        docs = comprobarVersionesVistas(body.versions, ids);
       } catch (err) {
         if (err instanceof LegalError) return portalError(reply, err.status, err.code, err.message);
         throw err;

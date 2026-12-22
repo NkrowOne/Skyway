@@ -19,6 +19,9 @@ export const NOMBRE_SECRETO = {
   'mailway.token': 'el token de gestión de Mailway',
   'mailway.traefikToken': 'el token de Traefik de Mailway',
   'cloudflare.token': 'el token de Cloudflare',
+  'ai.geminiApiKey': 'la clave de Gemini',
+  'ai.anthropicApiKey': 'la clave de Anthropic',
+  'ai.openaiApiKey': 'la clave de OpenAI',
 } as const;
 export type AjusteSecreto = keyof typeof NOMBRE_SECRETO;
 export const AJUSTES_SECRETOS = Object.keys(NOMBRE_SECRETO) as AjusteSecreto[];

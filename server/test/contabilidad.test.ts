@@ -182,6 +182,20 @@ describe('contabilidad: lo que hay que hacer hoy', () => {
     expect(r.json.totals.pending).toBe(60000);
     expect(r.json.totals.overdue).toBe(60000);
     expect(r.json.totals.overdueCount).toBe(2);
+    // La factura anulada entera ya no se debe: ni cuenta ni puede vencer.
+    expect(r.json.totals.pendingCount).toBe(2);
+    updateInvoice(enPlazoId, { due_at: Date.now() - DAY });
+    r = await call('GET', '/api/accounting/invoices?status=issued');
+    expect(r.json.invoices.find((i: Json) => i.id === enPlazoId)).toMatchObject({ pending_cents: 0, overdue: false });
+  });
+
+  it('el abono de una factura pagada es dinero por devolver y no resta de lo que deben otros', async () => {
+    const pagada = await factura(beta, 15000, 'paid');
+    const antes = (await call('GET', '/api/accounting/summary')).json.totals;
+    const abono = await call('POST', `/api/invoices/${pagada}/rectify`, { reason: 'Servicio no prestado' });
+    await call('PATCH', `/api/invoices/${abono.json.invoice.id}`, { status: 'issued' });
+    const t = (await call('GET', '/api/accounting/summary')).json.totals;
+    expect(t).toMatchObject({ pending: antes.pending, pendingCount: antes.pendingCount, overdue: antes.overdue, refund: 15000, refundCount: 1 });
   });
 
   it('al pagar la vencida deja de contar como vencida', async () => {
@@ -190,7 +204,7 @@ describe('contabilidad: lo que hay que hacer hoy', () => {
     r = await call('GET', '/api/accounting/summary');
     expect(r.json.totals.overdueCount).toBe(1);
     expect(r.json.totals.overdue).toBe(40000);
-    expect(r.json.totals.monthPaid).toBe(50000);
+    expect(r.json.totals.monthPaid).toBe(65000);
   });
 
   it('las otras monedas llevan sus propios contadores y no se suman a la principal', async () => {

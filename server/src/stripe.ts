@@ -9,7 +9,7 @@
 import { getSetting } from './db';
 import { hmacSha256, randomToken, safeEqual } from './util';
 
-const STRIPE_API = 'https://api.stripe.com/v1';
+export const STRIPE_API = 'https://api.stripe.com/v1';
 
 /**
  * Versión de la API de Stripe fijada en cada petición (cabecera
@@ -22,7 +22,7 @@ const STRIPE_API = 'https://api.stripe.com/v1';
 export const STRIPE_API_VERSION = '2026-12-16.endive';
 
 /** Cabeceras comunes: la clave y la versión fijada. */
-function cabeceras(secretKey: string, extra: Record<string, string> = {}): Record<string, string> {
+export function cabeceras(secretKey: string, extra: Record<string, string> = {}): Record<string, string> {
   return { Authorization: `Bearer ${secretKey}`, 'Stripe-Version': STRIPE_API_VERSION, ...extra };
 }
 
@@ -234,6 +234,19 @@ export async function retrieveStripeCheckout(secretKey: string, sessionId: strin
     metadata: body?.metadata && typeof body.metadata === 'object' ? { invoiceId: typeof body.metadata.invoiceId === 'string' ? body.metadata.invoiceId : undefined } : null,
     paymentIntentStatus: pi && typeof pi === 'object' && typeof pi.status === 'string' ? pi.status : null,
   };
+}
+
+/**
+ * Cierra una Checkout Session abierta para que ya no se pueda pagar. Devuelve
+ * `false` si no estaba abierta (cobrada, caducada o desconocida para esta clave).
+ */
+export async function expireStripeCheckout(secretKey: string, sessionId: string): Promise<boolean> {
+  if (!/^[A-Za-z0-9_]+$/.test(sessionId)) throw new StripeError('Identificador de sesión de Stripe no válido.');
+  const res = await postIdempotente(secretKey, `/checkout/sessions/${encodeURIComponent(sessionId)}/expire`, new URLSearchParams());
+  if (res.ok) return true;
+  // 400: ya no está abierta; 404: no es de esta cuenta o de este modo.
+  if (res.status === 400 || res.status === 404) return false;
+  throw new StripeError(`Stripe respondió HTTP ${res.status}`);
 }
 
 /**

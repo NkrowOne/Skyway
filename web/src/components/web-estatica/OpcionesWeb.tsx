@@ -4,9 +4,10 @@ import { Lock, LockOpen } from 'lucide-react';
 import { api } from '../../api';
 import { Service, StaticSiteOptions } from '../../types';
 import { Button, Field, Toggle, useToast } from '../ui';
+import { RedireccionesWeb } from './RedireccionesWeb';
 
 /**
- * Opciones de una web estática: cómo resuelve las rutas y si pide contraseña.
+ * Opciones de una web estática: cómo resuelve las rutas, sus redirecciones y si pide contraseña.
  * Valen igual para una web subida a Skyway y para una publicada desde un
  * repositorio. Van dentro de la imagen de la web (son la configuración de su
  * servidor), así que se aplican en la siguiente publicación.
@@ -72,6 +73,13 @@ export default function OpcionesWeb({
           onChange={(v) => guardar.mutate({ spa: v })}
         />
       </div>
+
+      <RedireccionesWeb
+        nombre={service.name}
+        lista={opciones.redirecciones ?? []}
+        guardando={guardar.isPending}
+        onGuardar={(redirecciones, alTerminar) => guardar.mutate({ redirecciones }, { onSuccess: alTerminar })}
+      />
 
       <div className="rounded-xl border border-line bg-bg px-3.5 py-3">
         <div className="flex items-start gap-3">

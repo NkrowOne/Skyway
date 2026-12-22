@@ -37,6 +37,8 @@ export interface StaticSiteOptions {
   spa?: boolean;
   /** `/contacto` sirve `contacto.html`. Ausente = activado. */
   cleanUrls?: boolean;
+  /** Direcciones de la web anterior y su página en esta, con código 301 (`redireccionesweb.ts`). */
+  redirecciones?: { desde: string; hacia: string }[];
   /**
    * Protección por contraseña (autenticación básica de nginx). Se guarda el
    * hash `$6$` de crypt, nunca la contraseña; la API tampoco devuelve el hash.
@@ -716,6 +718,10 @@ export interface WorkspaceRow {
   client_code?: string | null;
   /** Etiquetas del operador para clasificar la cuenta (lista JSON; internas). */
   tags?: string;
+  /** Desde cuándo pide el cliente no recibir ofertas (`ofertas.ts`); null = no lo ha pedido. */
+  offers_rejected_at?: number | null;
+  /** Cuándo leyó la nota sobre recomendaciones al aceptar un presupuesto; null = no consta. */
+  offers_informed_at?: number | null;
   /** Servidor que aloja la cuenta (`servers.ts`); null = este servidor. La columna se añade con `ensureColumn`. */
   server_id?: string | null;
 }
@@ -752,6 +758,13 @@ export type InvoiceType = 'normal' | 'simplificada' | 'rectificativa';
  * Régimen de IVA de la operación. Determina si se repercute IVA o va exento/con
  * inversión del sujeto pasivo, y qué mención legal debe constar en la factura.
  */
+/**
+ * Causa de una rectificativa, con el código del libro registro: devolución, baja
+ * o descuento (R1), factura impagada (R3, art. 80.cuatro LIVA) o error en los
+ * datos (R4). R5 no se elige: es la que rectifica una simplificada.
+ */
+export type RectifyCause = 'R1' | 'R3' | 'R4';
+
 export type VatRegime =
   | 'general'
   | 'exento_intracom_art25'
@@ -791,6 +804,8 @@ export interface InvoiceLine {
   chargeId?: string;
   /** Anualidad que cobra la línea (suscripción y vencimiento): constancia de que ya está facturada. `domain`: es de un dominio, y su impago no suspende la cuenta. */
   annualFee?: { subscriptionId: string; dueAt: number; domain?: boolean };
+  /** Premio de una recomendación que descuenta la línea: constancia de que ya está utilizado. */
+  recomendacionId?: string;
 }
 
 /** Desglose de bases y cuotas por tipo impositivo (obligatorio si concurren varios tipos). */
@@ -820,6 +835,8 @@ export interface InvoiceRow {
   rectifies_invoice_id: string | null;
   /** Motivo de la rectificación. */
   rectify_reason: string | null;
+  /** Causa para el libro registro. Null en las anteriores a la columna: cuentan como R1. */
+  rectify_cause: RectifyCause | null;
   period_start: number;
   period_end: number;
   /** Fecha de la operación si difiere de la de expedición (issued_at). */

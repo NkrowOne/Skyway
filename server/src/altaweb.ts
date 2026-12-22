@@ -47,6 +47,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { avisarExtraTardio, extraPendiente, liberarPagosExtra } from './altaextra';
 import { canSendMail, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
 import { ConfirmacionAviso, DatosAviso, RUTA_AVISO, conEnlaceAlAviso, faltanEnAviso, fueraDelModelo, paginaAviso, seccionesAviso } from './avisoweb';
+import { correoPrimerosPasos, DIAS_PRIMEROS_PASOS } from './correobienvenida';
 import { aplicarDnsDominios } from './cloudflaredns';
 import { tokenCloudflareGuardado } from './cloudflareconfig';
 import {
@@ -79,12 +80,14 @@ import {
   getClientByRef,
   getDomainDns,
   getSummary,
+  listClientMailboxes,
   mailwayConfigured,
   resetMailboxPassword,
   verifyDomain,
   workspaceExternalRef,
 } from './mailway';
 import { workspaceClientName } from './mailwaycuentas';
+import { finDeContrato } from './legal';
 import { Opcion, candidatosDominio, elegirOpciones, normalizarDominio } from './nombresdominio';
 import { ExtensionDominio, parseProvision, periodoDominio, preciosDominio, productoDominio } from './provision';
 import { QuoteRow, createQuote, getQuote, getQuoteSettings, quotePublicUrl, sendQuote } from './quotes';
@@ -110,6 +113,7 @@ import {
   topeDominioCents,
 } from './registrador';
 import { buzonRespuestas, interpretarEleccion, leerRespuestas, marcarProcesada, respuestasConfiguradas } from './respuestascorreo';
+import { redireccionesGuardadas } from './redireccionesweb';
 import { escribirArchivo, leerArchivo, listarSitio, MAX_BYTES_SITIO } from './sitios';
 import { ImageConfig, ServiceRow } from './types';
 import { id as newId, safeParse, slugify } from './util';
@@ -174,6 +178,10 @@ export interface AltaRow {
   aviso_legal: string | null;
   /** Cuándo se le pidió por correo, si la web ya solo esperaba eso. */
   aviso_pedido_at: number | null;
+  /** Correo de primeros pasos; null = pendiente. */
+  primeros_pasos: 'enviado' | 'omitido' | 'no_enviar' | null;
+  /** Último intento de enviarlo. */
+  primeros_pasos_at: number | null;
   created_at: number;
   updated_at: number;
   hecha_at: number | null;
@@ -325,6 +333,9 @@ function actualizar(altaId: string, campos: Partial<Record<keyof AltaRow, unknow
 function evento(altaId: string, tipo: string, mensaje: string): void {
   negocioRun('INSERT INTO altas_web_eventos (id, alta_id, tipo, mensaje, created_at) VALUES (?, ?, ?, ?, ?)', newId('ave'), altaId, tipo, mensaje.slice(0, 1000), Date.now());
 }
+
+/** Para los módulos que trabajan sobre un alta (`contenidos.ts`). */
+export const registrarEventoAlta = evento;
 
 export function eventosDeAlta(altaId: string): { tipo: string; mensaje: string; at: number }[] {
   return negocioAll<{ tipo: string; mensaje: string; created_at: number }>(
@@ -663,13 +674,18 @@ async function pasoEsperandoDominio(a: AltaRow): Promise<void> {
     const candidatos = candidatosDominio(a.negocio, a.municipio ?? partirDomicilio(ws?.billing_address ?? '')?.ciudad ?? null)
       .filter((d) => !a.extension || extensionDe(d) === a.extension)
       .slice(0, 40);
-    if (candidatos.length === 0) throw new FalloPaso(`No se han podido proponer nombres a partir de «${a.negocio}».`, false);
-    if (!registradorConfigurado('es') && !registradorConfigurado('com')) throw new FalloPaso('No hay ningún registrador de dominios configurado (Ajustes → Dominios).', true);
+    if (a.extension ? !registradorConfigurado(a.extension) : !registradorConfigurado('es') && !registradorConfigurado('com')) throw new FalloPaso('No hay ningún registrador de dominios configurado (Ajustes → Dominios).', true);
     const disp = await comprobarDominios(candidatos);
     const opciones = elegirOpciones(disp, topeDominioCents());
-    if (opciones.length === 0) throw new FalloPaso('Ninguno de los nombres propuestos está libre por debajo del tope.', false);
-    a = actualizar(a.id, { opciones: JSON.stringify(opciones) });
-    evento(a.id, 'opciones', `Nombres propuestos: ${opciones.map((o) => o.dominio).join(', ')}.`);
+    if (opciones.length > 0) {
+      a = actualizar(a.id, { opciones: JSON.stringify(opciones) });
+      evento(a.id, 'opciones', `Nombres propuestos: ${opciones.map((o) => o.dominio).join(', ')}.`);
+    } else if (disp.some((d) => d.motivo === 'error' || d.motivo === 'no_configurado')) {
+      throw new FalloPaso('No se ha podido comprobar la disponibilidad de los nombres.', true);
+    } else if (a.recordatorio_at == null) {
+      // Ya ha pagado: sin nombres que proponerle, escribe el suyo en la página. El alta no se detiene.
+      evento(a.id, 'opciones', 'Ningún nombre propuesto está libre por debajo del tope: el cliente escribe el suyo en su página.');
+    }
   }
   if (a.recordatorio_at == null) {
     await correoEleccion(a, false);
@@ -882,6 +898,29 @@ function esSoloPropuesta(html: string): boolean {
   return /<meta\s+name=["']nubimio-solo-propuesta["']/i.test(html);
 }
 
+/** Lo que delata que una página sigue siendo la propuesta después de limpiarla (una maqueta sin las marcas del generador). */
+function sigueSiendoPropuesta(ruta: string, html: string): boolean {
+  return /No es la web oficial/i.test(html) || (ruta === 'index.html' && NOINDEX.test(html));
+}
+
+const NOINDEX = /<meta\s[^>]*name=["']robots["'][^>]*noindex/i;
+
+/** La dirección pública de un fichero de la web: `index.html` es su carpeta. */
+export function urlDePagina(dominio: string, ruta: string): string {
+  // Todo codificado: la dirección va tal cual en el XML y en un atributo.
+  return `https://${dominio}/${ruta.replace(/(^|\/)index\.html?$/i, '$1').split('/').map(encodeURIComponent).join('/')}`;
+}
+
+/** La dirección canónica de la página, en el dominio del cliente y no en el de la propuesta. */
+export function conCanonica(html: string, url: string): string {
+  const limpio = html.replace(/<link\s[^>]*rel=["']canonical["'][^>]*>\s*/gi, '');
+  return limpio.replace(/<\/head>/i, () => `<link rel="canonical" href="${url}">\n</head>`);
+}
+
+export function mapaDelSitio(urls: string[]): string {
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map((u) => `  <url><loc>${u}</loc></url>\n`).join('')}</urlset>\n`;
+}
+
 function maquetaDe(a: AltaRow): ServiceRow {
   if (!a.propuesta_slug) throw new FalloPaso('El presupuesto no indica la maqueta (campo «Maqueta»).', false);
   const maqueta = servicioMaqueta(a.propuesta_slug);
@@ -910,6 +949,9 @@ async function asegurarWeb(a: AltaRow): Promise<AltaRow> {
     const texto = sinPropuesta((await leerArchivo(maqueta.id, f.path, MAX_BYTES_SITIO)).toString('utf8'));
     if (esSoloPropuesta(texto)) continue;
     if (f.path === 'index.html') portada = texto;
+    if (/\.html?$/i.test(f.path) && sigueSiendoPropuesta(f.path, texto)) {
+      throw new FalloPaso(`La maqueta conserva el aviso de propuesta o el «noindex» (${f.path}). Vuelve a generarla, publícala y pulsa «Reintentar».`, false);
+    }
     const extra = fueraDelModelo(texto);
     if (extra) throw new FalloPaso(`La web lleva ${extra} (${f.path}) y el aviso legal estándar no lo cubre: pide su texto a Legal antes de publicarla.`, false);
   }
@@ -929,11 +971,13 @@ async function asegurarWeb(a: AltaRow): Promise<AltaRow> {
   if (conflicto) throw new FalloPaso(conflicto, false);
   const { domains, sinPareja } = dominiosConPareja([dominio], { claim });
 
+  // Las direcciones de su web anterior: se preparan en la propuesta y siguen con la web definitiva.
+  const redirecciones = redireccionesGuardadas((maqueta.config as ImageConfig).staticSite?.redirecciones);
   const cfg: ImageConfig = {
     image: imagenServidorWeb(),
     port: 80,
-    staticSite: {},
-    visitas: CUENTA_VISITAS ? 'auto' : false,
+    staticSite: redirecciones.length > 0 ? { redirecciones } : {},
+      visitas: CUENTA_VISITAS ? 'auto' : false,
     healthcheckPath: '/.skyway/health',
     domains,
     dominiosSinPareja: sinPareja.length > 0 ? sinPareja : undefined,
@@ -948,22 +992,32 @@ async function asegurarWeb(a: AltaRow): Promise<AltaRow> {
   a = actualizar(a.id, { servicio_id: servicio.id });
 
   let copiados = 0;
+  const paginas: string[] = [];
   for (const f of files) {
+    // Los de la maqueta hablan de la dirección de la propuesta: se escriben al final, con el dominio.
+    if (f.path === 'robots.txt' || f.path === 'sitemap.xml') continue;
     let contenido = await leerArchivo(maqueta.id, f.path, MAX_BYTES_SITIO);
     if (/\.html?$/i.test(f.path)) {
       const html = contenido.toString('utf8');
       if (esSoloPropuesta(html) || f.path === RUTA_AVISO) continue;
-      contenido = Buffer.from(conEnlaceAlAviso(sinPropuesta(html)), 'utf8');
-    } else if (f.path === 'robots.txt' && contenido.toString('utf8').startsWith('# nubimio:solo-propuesta')) {
-      contenido = Buffer.from(`User-agent: *\nAllow: /\n\nSitemap: https://${dominio}/sitemap.xml\n`, 'utf8');
+      let pagina = conEnlaceAlAviso(sinPropuesta(html));
+      // La página de error no tiene dirección propia, y la que pide no salir en buscadores no se anuncia.
+      if (f.path !== '404.html' && !NOINDEX.test(pagina)) {
+        const url = urlDePagina(dominio, f.path);
+        pagina = conCanonica(pagina, url);
+        paginas.push(url);
+      }
+      contenido = Buffer.from(pagina, 'utf8');
     }
     await escribirArchivo(servicio.id, f.path, contenido, { bytesSitio: MAX_BYTES_SITIO });
     copiados++;
   }
   if (copiados === 0) throw new FalloPaso('La maqueta no tiene archivos que publicar.', false);
   await escribirArchivo(servicio.id, RUTA_AVISO, Buffer.from(paginaAviso(seccionesAviso(aviso, { visitas: CUENTA_VISITAS }), a.negocio, portada), 'utf8'), { bytesSitio: MAX_BYTES_SITIO });
+  await escribirArchivo(servicio.id, 'sitemap.xml', Buffer.from(mapaDelSitio(paginas), 'utf8'), { bytesSitio: MAX_BYTES_SITIO });
+  await escribirArchivo(servicio.id, 'robots.txt', Buffer.from(`User-agent: *\nAllow: /\n\nSitemap: https://${dominio}/sitemap.xml\n`, 'utf8'), { bytesSitio: MAX_BYTES_SITIO });
   triggerDeploy(servicio.id, 'initial');
-  evento(a.id, 'web', `Web creada en el proyecto «Web de ${a.negocio}» con ${copiados} archivos de la maqueta y publicada para ${domains.join(' y ')}.`);
+  evento(a.id, 'web', `Web creada en el proyecto «Web de ${a.negocio}» con ${copiados} archivos de la maqueta y publicada para ${domains.join(' y ')}.${redirecciones.length > 0 ? ` Con ${redirecciones.length} redirecciones de su web anterior.` : ''}`);
 
   // Dominio comprado por Nubimio: la zona es nuestra y el DNS de la web se pone solo.
   if (a.modo === 'nuevo') {
@@ -1343,6 +1397,15 @@ export function cancelarAlta(altaId: string): AltaRow {
   return actualizar(a.id, { estado: 'cancelada', siguiente_at: null, buzones_creados: JSON.stringify(sinEnlaces(a)) });
 }
 
+/** El cliente no quiere el correo de primeros pasos, o cambia de idea antes de que toque. */
+export function elegirPrimerosPasos(altaId: string, enviarlo: boolean): AltaRow {
+  const a = getAlta(altaId);
+  if (!a) throw new AltaError(404, 'not_found', 'El alta no existe.');
+  if (a.primeros_pasos === 'enviado' || a.primeros_pasos === 'omitido') throw new AltaError(409, 'primeros_pasos_cerrado', 'El plazo de este correo ya ha terminado.');
+  evento(a.id, 'primeros_pasos', enviarlo ? 'Se enviará el correo de primeros pasos.' : 'No se enviará el correo de primeros pasos.');
+  return actualizar(a.id, { primeros_pasos: enviarlo ? null : 'no_enviar' });
+}
+
 /**
  * Código de traslado: va por correo al cliente (el titular), nunca por la API.
  * El .es no lo usa; el de Cloudflare se saca a mano en su panel.
@@ -1390,7 +1453,7 @@ export async function enviarCodigoTraslado(altaId: string): Promise<{ enviado: b
     paragraphs: [
       saludoCliente(a),
       'Este es el código para trasladar tu dominio a otro proveedor. Introdúcelo en el proveedor nuevo cuando te lo solicite.',
-      '**No lo comparta con nadie más**: permite trasladar el dominio.',
+      '**No lo compartas con nadie más**: permite trasladar el dominio.',
     ],
     details: [
       { label: 'Dominio', value: a.dominio },
@@ -1487,6 +1550,7 @@ export function vistaAdmin(a: AltaRow, conDetalle = false) {
     buzonesMax: a.buzones_max,
     /** La web espera a que el cliente revise su aviso legal. */
     faltaAviso: faltaAviso(a),
+    primerosPasos: a.primeros_pasos ?? 'pendiente',
     eventos: eventosDeAlta(a.id),
   };
 }
@@ -1507,6 +1571,7 @@ interface CorreoAlta {
   paragraphs: string[];
   action?: { label: string; url: string };
   choices?: { label: string; url: string }[];
+  enlace?: { label: string; url: string };
   details?: { label: string; value: string }[];
   footnote?: string;
   showUrl?: boolean;
@@ -1577,22 +1642,29 @@ async function correoEleccion(a: AltaRow, recordatorio: boolean): Promise<void> 
       {
         subject: `${pre}Elige el nombre de tu ${conWeb ? 'web' : 'dominio'}`,
         label: 'Dominio',
-        preheader: `Elige la dirección de tu ${conWeb ? 'web' : 'correo'} entre los nombres disponibles.`,
+        preheader: opciones.length > 0 ? `Elige la dirección de tu ${conWeb ? 'web' : 'correo'} entre los nombres disponibles.` : `Escribe la dirección que quieres para tu ${conWeb ? 'web' : 'correo'}.`,
         heading: `Elige el nombre de tu ${conWeb ? 'web' : 'dominio'}`,
         paragraphs: [
-          `Hemos recibido tu pago. Para ${conWeb ? 'publicar tu web y ' : ''}crear tu correo profesional, elige la dirección que prefieras entre estos nombres, cuya disponibilidad hemos comprobado.`,
-          respuestas ? 'Pulsa el botón del nombre que prefieras o responde a este correo con su número.' : 'Pulsa el botón del nombre que prefieras.',
+          ...(opciones.length === 0
+            ? [
+                `Hemos recibido tu pago. Para ${conWeb ? 'publicar tu web y ' : ''}crear tu correo profesional, necesitamos que elijas un nombre de dominio.`,
+                'Los nombres más parecidos al de tu negocio no están disponibles. Escribe el que prefieras en la página de tu alta y comprueba si está disponible.',
+              ]
+            : [
+                `Hemos recibido tu pago. Para ${conWeb ? 'publicar tu web y ' : ''}crear tu correo profesional, elige la dirección que prefieras entre estos nombres, cuya disponibilidad hemos comprobado.`,
+                respuestas ? 'Pulsa el botón del nombre que prefieras o responde a este correo con su número.' : 'Pulsa el botón del nombre que prefieras.',
+              ]),
           ...(faltan.length > 0
             ? [`Antes de elegir, la página te solicitará ${faltan.map((f) => (f === 'telefono' ? 'un teléfono' : 'tu domicilio completo')).join(' y ')}: es obligatorio para registrar el dominio a tu nombre.`]
             : []),
-          'Si prefieres otro nombre, puedes comprobar su disponibilidad en la página de tu alta.',
+          ...(opciones.length > 0 ? ['Si prefieres otro nombre, puedes comprobar su disponibilidad en la página de tu alta.'] : []),
         ],
         details: [
           { label: 'Negocio', value: a.negocio },
           ...opciones.map((o, i) => ({ label: `Opción ${i + 1}`, value: o.sobrecosteCents > 0 ? `${o.dominio} (+${fmtEur(o.sobrecosteCents)} + IVA)` : o.dominio })),
         ],
         choices: opciones.map((o, i) => ({ label: `${i + 1}. ${o.dominio}`, url: enlaceAlta(a, o.dominio) ?? '' })).filter((c) => c.url),
-        action: enlace ? { label: 'Ver todas las opciones', url: enlace } : undefined,
+        action: enlace ? { label: opciones.length > 0 ? 'Ver todas las opciones' : 'Escribir el nombre', url: enlace } : undefined,
         footnote: a.tipo === 'web' && faltaAviso(a) ? `El dominio se registra a tu nombre en cuanto lo elijas. ${FRASE_AVISO}` : 'El dominio se registra a tu nombre en cuanto lo elijas.',
       },
       `eleccion:${a.recordatorios}`,
@@ -1732,6 +1804,7 @@ async function correoTerminada(a: AltaRow): Promise<void> {
   // Con dominio propio, los enlaces ya se enviaron antes de cambiar el correo.
   const botones = a.modo === 'propio' ? [] : botonesDeBuzones(a);
   const soloUno = botones.length === 1 ? botones[0] : null;
+  const area = portalPublicUrl();
   const conWeb = a.tipo === 'web';
   const creados = buzonesCreados(a).map((b) => b.email);
   const sinCrear = a.buzones_max - creados.length;
@@ -1753,12 +1826,13 @@ async function correoTerminada(a: AltaRow): Promise<void> {
       ],
       details: [
         { label: 'Negocio', value: a.negocio },
-        ...(conWeb ? [{ label: 'Web', value: `https://${a.dominio}` }] : []),
+        ...(conWeb ? [{ label: 'Web', value: a.dominio ?? '' }] : []),
         { label: creados.length === 1 ? 'Buzón' : 'Buzones', value: creados.join(', ') },
       ],
       choices: soloUno ? undefined : botones,
       action: soloUno ? { label: 'Configurar el correo', url: soloUno.url } : conWeb ? { label: 'Ver la web', url: `https://${a.dominio}` } : undefined,
       showUrl: !!soloUno,
+      enlace: area ? { label: 'Guía de primeros pasos', url: `${area}/clientes/primeros-pasos` } : undefined,
     },
     'terminada',
   );
@@ -1782,6 +1856,7 @@ export async function altasTick(now = Date.now()): Promise<void> {
     );
     for (const { id } of listas) await avanzarAlta(id);
     await recordatorios(now);
+    await primerosPasos(now);
     if (respuestasConfiguradas()) await procesarRespuestas();
   } catch {
     /* aislado: el resto del tick sigue */
@@ -1823,14 +1898,53 @@ async function recordatorios(now: number): Promise<void> {
   }
 }
 
-/** Respuestas al correo de los nombres: un número o un dominio. Lo que no se entiende va a una persona. */
+/** El correo dice «una semana»: pasado este margen ya no sería cierto y no se envía. */
+const MARGEN_PRIMEROS_PASOS_DIAS = 3;
+const REINTENTO_PRIMEROS_PASOS_MS = 6 * 60 * 60_000;
+
+/**
+ * Un único correo de servicio a la semana de publicar (condiciones de Legal en
+ * `correobienvenida.ts`). Con la cuenta suspendida espera; con el contrato
+ * terminado, fuera de plazo o si la cuenta ya lo ha recibido por otra alta, no sale.
+ */
+async function primerosPasos(now: number): Promise<void> {
+  const desde = now - DIAS_PRIMEROS_PASOS * DIA;
+  const tocan = negocioAll<AltaRow>(
+    `SELECT * FROM altas_web WHERE estado = 'hecho' AND primeros_pasos IS NULL AND hecha_at <= ? AND COALESCE(primeros_pasos_at, 0) <= ? ORDER BY hecha_at LIMIT 50`,
+    desde,
+    now - REINTENTO_PRIMEROS_PASOS_MS,
+  );
+  for (const a of tocan) {
+    const ws = getWorkspace(a.workspace_id);
+    const repetido = negocioGet("SELECT 1 FROM altas_web WHERE workspace_id = ? AND primeros_pasos = 'enviado' LIMIT 1", a.workspace_id);
+    if (!ws || !a.dominio || a.hecha_at! < desde - MARGEN_PRIMEROS_PASOS_DIAS * DIA || finDeContrato(a.workspace_id) !== null || repetido) {
+      actualizar(a.id, { primeros_pasos: 'omitido' });
+      continue;
+    }
+    // Se anota el intento antes de nada: un fallo se repite a las 6 horas, no en cada ciclo.
+    actualizar(a.id, { primeros_pasos_at: now });
+    if (ws.status !== 'active' || (ws.dunning_stage ?? 0) > 0) continue;
+    try {
+      const cliente = await getClientByRef(workspaceExternalRef(ws.id));
+      if (!cliente || cliente.suspended) continue;
+      const suyos = new Set(buzonesCreados(a).map((b) => b.id));
+      const pendientes = (await listClientMailboxes(cliente.id)).filter((b) => suyos.has(b.id) && b.status === 'active' && !b.configuredAt).map((b) => b.email);
+      const correo = correoPrimerosPasos({ conWeb: a.tipo === 'web', dominio: a.dominio, buzonesPendientes: pendientes, areaUrl: portalPublicUrl() });
+      if (await enviar(a, correo, 'primeros-pasos')) actualizar(a.id, { primeros_pasos: 'enviado' });
+    } catch {
+      /* Mailway no responde: se repite dentro del margen */
+    }
+  }
+}
+
+/** Respuestas al correo de los nombres: un número o un dominio. Lo que no se entiende, y lo que llega en otra fase (ajustes, dudas), va a una persona. */
 async function procesarRespuestas(): Promise<void> {
   const respuestas = await leerRespuestas();
   for (const r of respuestas) {
     try {
       const ref = /\[ALTA-([A-Z0-9]{4,8})\]/.exec(r.asunto)?.[1];
       const a = ref
-        ? negocioAll<AltaRow>("SELECT * FROM altas_web WHERE estado IN ('esperando_dominio', 'esperando_dns', 'esperando_pago_extra', 'atencion')").find((x) => referenciaAlta(x) === `ALTA-${ref}`) ?? null
+        ? negocioAll<AltaRow>('SELECT * FROM altas_web').find((x) => referenciaAlta(x) === `ALTA-${ref}`) ?? null
         : null;
       if (!a) {
         await marcarProcesada(r.id);
@@ -1840,7 +1954,8 @@ async function procesarRespuestas(): Promise<void> {
       const remite = r.de.toLowerCase();
       const cliente = correoCliente(a);
       if (!cliente || remite !== cliente) {
-        evento(a.id, 'respuesta', `Respuesta de ${remite}, que no es el correo del cliente: no se tiene en cuenta.`);
+        evento(a.id, 'respuesta', `Respuesta de ${remite}, que no es el correo del cliente: no se aplica y se ha enviado a la administración.`);
+        await avisarRespuesta(a, r.texto, remite);
         await marcarProcesada(r.id);
         continue;
       }
@@ -1862,7 +1977,7 @@ async function procesarRespuestas(): Promise<void> {
           await avisarRespuesta(a, r.texto);
         }
       } else {
-        evento(a.id, 'respuesta', 'El cliente ha respondido y no se ha podido entender la respuesta.');
+        evento(a.id, 'respuesta', a.estado === 'esperando_dominio' ? 'El cliente ha respondido y no se ha podido entender la respuesta.' : 'El cliente ha respondido: su mensaje se ha enviado a la administración.');
         await avisarRespuesta(a, r.texto);
       }
       await marcarProcesada(r.id);
@@ -1872,20 +1987,27 @@ async function procesarRespuestas(): Promise<void> {
   }
 }
 
-async function avisarRespuesta(a: AltaRow, texto: string): Promise<void> {
+async function avisarRespuesta(a: AltaRow, texto: string, otroRemitente = ''): Promise<void> {
+  const dominio = a.estado === 'esperando_dominio';
   await notifyAdmin({
     subject: `Alta de ${a.negocio}: respuesta del cliente`,
     label: 'Alta web',
-    preheader: 'La respuesta del cliente sobre su dominio necesita revisión.',
-    heading: 'El cliente ha respondido sobre su dominio',
+    preheader: dominio ? 'La respuesta del cliente sobre su dominio necesita revisión.' : 'El cliente ha respondido a un correo de su alta.',
+    heading: dominio ? 'El cliente ha respondido sobre su dominio' : 'El cliente ha respondido a un correo de su alta',
     paragraphs: [
-      'No se ha podido interpretar automáticamente la respuesta del cliente. Contéstale y, si es necesario, elige el dominio desde la página de su alta.',
-      `**Respuesta del cliente:**\n${texto.slice(0, 1500)}`,
+      dominio
+        ? 'No se ha podido interpretar automáticamente la respuesta del cliente. Contéstale y, si es necesario, elige el dominio desde la página de su alta.'
+        : a.estado === 'publicando'
+          ? 'Contéstale y, si pide ajustes, aplícalos antes de que confirme el aviso legal: al confirmarlo se publica la web.'
+          : 'Contéstale desde el buzón de respuestas.',
+      ...(otroRemitente ? ['La respuesta llega desde una dirección que no es la del cliente. Comprueba quién escribe antes de hacer ningún cambio.'] : []),
+      `**Respuesta${otroRemitente ? '' : ' del cliente'}:**\n${texto.slice(0, 1500)}`,
     ],
     details: [
       { label: 'Negocio', value: a.negocio },
       { label: 'Cuenta', value: getWorkspace(a.workspace_id)?.name ?? '' },
       { label: 'Dominio', value: a.dominio ?? '' },
+      ...(otroRemitente ? [{ label: 'Remitente', value: otroRemitente }] : []),
     ],
     workspaceId: a.workspace_id,
     type: 'alta_web',

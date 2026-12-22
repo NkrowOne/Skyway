@@ -13,10 +13,15 @@ import { finDeContrato } from '../legal';
 import { rateLimit } from '../ratelimit';
 import {
   ErrorSupresion,
+  activarEnvioCertificados,
   aplicarSupresion,
+  archivadosQueSeBorran,
+  certificadosEnEspera,
+  envioCertificados,
   finDeDescarga,
   getSupresion,
   pedirSupresion,
+  peticionesFueraDePlazo,
   terminarContrato,
   tieneDeuda,
   vistaSupresion,
@@ -42,12 +47,23 @@ export async function supresionRoutes(app: FastifyInstance): Promise<void> {
   app.register(async (admin) => {
     admin.addHook('preHandler', requireAuth);
     const guardas = [requireAdmin, requireSession];
+    const certificados = () => ({ envio: envioCertificados() !== null, enEspera: certificadosEnEspera(), fueraDePlazo: peticionesFueraDePlazo() });
+
+    admin.get('/api/supresiones/certificados', { preHandler: guardas }, async () => certificados());
+
+    admin.put('/api/supresiones/certificados', { preHandler: guardas }, async (req, reply) => {
+      const body = z.object({ envio: z.boolean() }).strict().safeParse(req.body);
+      if (!body.success) return reply.code(400).send({ error: 'Indica si se envían los certificados.', code: 'validation' });
+      activarEnvioCertificados(body.data.envio);
+      audit(req, 'supresion_envio_certificados', { type: 'settings', id: 'supresion', detail: body.data.envio ? 'activado' : 'detenido' });
+      return certificados();
+    });
 
     admin.get('/api/workspaces/:id/supresion', { preHandler: guardas }, async (req, reply) => {
       const { id } = req.params as { id: string };
       const s = getSupresion(id);
       if (!s && !getWorkspace(id)) return reply.code(404).send({ error: 'La cuenta no existe.', code: 'workspace_not_found' });
-      return { finContrato: finDeContrato(id), descargaHasta: finDeDescarga(id), deuda: tieneDeuda(id), supresion: s ? vistaSupresion(s) : null };
+      return { finContrato: finDeContrato(id), descargaHasta: finDeDescarga(id), deuda: tieneDeuda(id), archivadosQueSeBorran: archivadosQueSeBorran(id), supresion: s ? vistaSupresion(s) : null };
     });
 
     admin.post('/api/workspaces/:id/fin-contrato', { preHandler: [...guardas, rateLimit({ max: 5, windowMs: 60_000 })] }, async (req, reply) => {

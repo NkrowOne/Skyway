@@ -216,7 +216,8 @@ export interface ProjectServiceSummary {
   id: string;
   name: string;
   type: 'git' | 'database' | 'image';
-  config: any;
+  /** Solo su origen (`?resumen=1`): la configuración completa se lee en el servicio. */
+  config: { repoUrl?: string; image?: string; template?: string; icon?: string; staticSite?: boolean };
 }
 
 export interface Project {
@@ -321,6 +322,12 @@ export interface WorkspacePlanRef {
   interval: BillingInterval;
 }
 
+/** Recomendación de otros servicios: si el cliente está informado, se ha opuesto o no consta. */
+export interface EstadoOfertas {
+  state: 'informado' | 'sin_ofertas' | 'sin_informar';
+  at: number | null;
+}
+
 export interface Workspace {
   id: string;
   name: string;
@@ -335,6 +342,8 @@ export interface Workspace {
   /** Persona de contacto y teléfono de la cuenta (alta de cliente y presupuestos). */
   contact_name?: string | null;
   contact_phone?: string | null;
+  /** Si se le pueden recomendar otros servicios (solo para la administración). */
+  offers?: EstadoOfertas;
   billing_day: number;
   /** Descuento comercial (%) de la cuenta; null = hereda el del plan. */
   discount_pct: number | null;
@@ -459,6 +468,8 @@ export interface InvoiceLine {
   chargeId?: string;
   /** Anualidad que cobra la línea (suscripción y vencimiento): constancia de que ya está facturada. */
   annualFee?: { subscriptionId: string; dueAt: number; domain?: boolean };
+  /** Premio de una recomendación que descuenta la línea: constancia de que ya está utilizado. */
+  recomendacionId?: string;
 }
 
 export interface TaxBreakdownEntry {
@@ -487,6 +498,8 @@ export interface Invoice {
   invoice_type: InvoiceType;
   rectifies_invoice_id: string | null;
   rectify_reason: string | null;
+  /** Causa para el libro registro: devolución o descuento, impagada o error en los datos. */
+  rectify_cause: 'R1' | 'R3' | 'R4' | null;
   period_start: number;
   period_end: number;
   operation_date: number | null;
@@ -620,7 +633,7 @@ export interface AccountingInvoice {
 
 export interface BillingProfileResponse {
   profile: BillingProfile;
-  stripe: { hasSecretKey: boolean; secretKeyMode?: 'test' | 'live' | 'unknown' | null; hasWebhookSecret: boolean; publishableKey: string; bankTransfer?: boolean };
+  stripe: { hasSecretKey: boolean; secretKeyMode?: 'test' | 'live' | 'unknown' | null; hasWebhookSecret: boolean; publishableKey: string; testAccounts?: string[]; bankTransfer?: boolean };
   /** Servidor de correo saliente. La contraseña nunca viaja: solo si la hay. */
   smtp: { configured: boolean; host: string; port: number; secure: boolean; user: string; from: string; fromName: string; hasPassword: boolean };
   invoiceSeq: number;
@@ -637,6 +650,7 @@ export interface BillingAutomation {
   emailOnOverdue: boolean;
   /** Recordar al cliente por correo, 30 y 7 días antes, cada renovación anual. Requiere correo saliente. */
   emailOnRenewal: boolean;
+  emailOnMailboxFull: boolean;
 }
 
 // ---------- catálogo multimodular ----------
@@ -864,6 +878,8 @@ export interface StaticSiteOptions {
   spa?: boolean;
   /** `/contacto` sirve `contacto.html`. Ausente = activado. */
   cleanUrls?: boolean;
+  /** Direcciones de la web anterior que llevan a su página en esta (301). */
+  redirecciones?: { desde: string; hacia: string }[];
   /** Protección por contraseña: solo se informa del usuario. */
   auth?: { user: string } | null;
 }
@@ -2048,7 +2064,7 @@ export interface RegistradorAjustesView {
   topeCents: number;
   usdEurCents: number;
   cloudflare: { configurado: boolean; accountId: string | null };
-  dondominio: { configurado: boolean; usuario: string | null };
+  dondominio: { configurado: boolean; usuario: string | null; saldo: { cents: number; leidoAt: number } | null; saldoError: string | null };
   respuestas: { configurado: boolean; sessionUrl: string | null; usuario: string | null; buzon: string | null };
 }
 

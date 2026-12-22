@@ -91,8 +91,9 @@ vi.mock('../src/respuestascorreo', async (importOriginal) => {
   };
 });
 
-import { alCobrarDominio, altasTick, getAlta, listAltas, sinPropuesta } from '../src/altaweb';
+import { alCobrarDominio, altasTick, conCanonica, getAlta, listAltas, sinPropuesta, urlDePagina } from '../src/altaweb';
 import { buildApp } from '../src/app';
+import { registrarFinContrato } from '../src/legal';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { savePortalSettings } from '../src/brandmail';
 import { DEFAULT_PROFILE, setBillingProfile, setSmtpSettings } from '../src/company';
@@ -114,9 +115,10 @@ import {
   listSubscriptions,
   setSetting,
   updateProduct,
+  updateWorkspace,
 } from '../src/db';
 import { crearSesionGestion, generateGestionKey, hashGestion } from '../src/gestionauth';
-import { MAILWAY_SETTING, resetMailwayCaches } from '../src/mailway';
+import { MAILWAY_SETTING, ensureClient, resetMailwayCaches, workspaceExternalRef } from '../src/mailway';
 import { generatePortalKey } from '../src/portalauth';
 import { listProvisionJobs, runProvisionJobs } from '../src/provision';
 import { getQuote, quotePublicUrl } from '../src/quotes';
@@ -239,7 +241,7 @@ beforeAll(async () => {
 
   // La maqueta publicada en el proyecto de maquetas, como la deja el generador.
   const proyecto = createProject('Maquetas', 'maquetas');
-  const cfg: ImageConfig = { image: 'nginx:stable-alpine', port: 80, staticSite: {}, healthcheckPath: '/.skyway/health', domains: ['panaderia-ruiz.propuestas.example.com'] };
+  const cfg: ImageConfig = { image: 'nginx:stable-alpine', port: 80, staticSite: { redirecciones: [{ desde: '/productos/*', hacia: '/' }] }, healthcheckPath: '/.skyway/health', domains: ['panaderia-ruiz.propuestas.example.com'] };
   maquetaId = createService(proyecto.id, 'maqueta-panaderia-ruiz', 'maqueta-panaderia-ruiz', 'image', cfg).id;
   const subir = (ruta: string, texto: string) => escribirArchivo(maquetaId, ruta, Buffer.from(texto, 'utf8'), { bytesSitio: MAX_BYTES_SITIO });
   await subir(
@@ -248,6 +250,7 @@ beforeAll(async () => {
   );
   await subir('propuesta.html', '<!DOCTYPE html><html><head><meta name="nubimio-solo-propuesta"></head><body>Propuesta</body></html>');
   await subir('robots.txt', '# nubimio:solo-propuesta\nUser-agent: *\nDisallow: /\n');
+  await subir('404.html', '<!DOCTYPE html><html><head><title>No existe</title></head><body>Esta página no existe</body></html>');
   await subir('css/estilo.css', 'body{color:#131928}');
 });
 
@@ -321,6 +324,53 @@ describe('página del dominio (portal)', () => {
     expect((await call('GET', `/api/portal/altas/${'x'.repeat(43)}`, {})).status).toBe(401);
   });
 
+  it('una maqueta que conserva el aviso de propuesta no se publica', async () => {
+    const ruta = 'index.html';
+    const original = await leerArchivo(maquetaId, ruta, MAX_BYTES_SITIO);
+    await escribirArchivo(maquetaId, ruta, Buffer.from('<!DOCTYPE html><html><head><meta name="robots" content="noindex, nofollow"></head><body>No es la web oficial.</body></html>'), { bytesSitio: MAX_BYTES_SITIO });
+    try {
+      const { quoteId, email } = await contratarYCobrar({ conDominio: true, negocio: 'Sin Marcas' });
+      const token = tokenDe(email);
+      dns.ok.add('sinmarcas.es');
+      await call('POST', `/api/portal/altas/${token}/elegir`, portal, { dominio: 'sinmarcas.es' });
+      await confirmarAviso(token);
+      await altasTick(Date.now() + DIA);
+      const a = altaDe(quoteId);
+      expect(a).toMatchObject({ estado: 'atencion', servicio_id: null });
+      expect(a.ultimo_error).toContain('conserva el aviso de propuesta');
+    } finally {
+      await escribirArchivo(maquetaId, ruta, original, { bytesSitio: MAX_BYTES_SITIO });
+    }
+  });
+
+  it('dirección de cada página y su canónica, en el dominio del cliente', () => {
+    expect(urlDePagina('a.es', 'index.html')).toBe('https://a.es/');
+    expect(urlDePagina('a.es', 'carta/index.html')).toBe('https://a.es/carta/');
+    expect(urlDePagina('a.es', 'menú & vinos.html')).toBe('https://a.es/men%C3%BA%20%26%20vinos.html');
+    expect(conCanonica('<head><link rel="canonical" href="https://x.propuestas.test/"></head>', 'https://a.es/')).toBe('<head><link rel="canonical" href="https://a.es/">\n</head>');
+  });
+
+  it('sin ningún nombre libre que proponer: el alta sigue y el cliente escribe el suyo', async () => {
+    for (const b of ['tallerlopez', 'taller-lopez', 'tallerlopezmadrid', 'tallerlopez-madrid']) for (const e of ['es', 'com']) reg.ocupados.add(`${b}.${e}`);
+    const { quoteId, email } = await contratarYCobrar({ conDominio: true, negocio: 'Taller López' });
+    const token = tokenDe(email);
+    const r = await call('GET', `/api/portal/altas/${token}`, portal);
+    expect(r.json.alta).toMatchObject({ estado: 'esperando_dominio', puedeElegir: true, opciones: [] });
+    const correos = correosA(email).filter((c) => c.subject.includes('Elige el nombre de tu web'));
+    expect(correos).toHaveLength(1);
+    expect(correos[0].html).toContain('Escribe el que prefieras');
+    expect(correos[0].html).not.toContain('entre estos nombres');
+    const e = await call('POST', `/api/portal/altas/${token}/elegir`, portal, { dominio: 'motoreslopez.es' });
+    expect(e.status, JSON.stringify(e.json)).toBe(200);
+    expect(altaDe(quoteId)).toMatchObject({ dominio: 'motoreslopez.es', registrador: 'dondominio' });
+  });
+
+  it('una razón social larga llega entera a la cuenta', async () => {
+    const largo = 'Panadería y Pastelería Artesanal Hermanos Fernández de Villavicencio y Sucesores de Jerez SL';
+    const { workspaceId } = await contratarYCobrar({ conDominio: true, negocio: largo });
+    expect(getWorkspace(workspaceId)!.name).toBe(largo);
+  });
+
   it('elegir por debajo del tope: compra una sola vez, publica la maqueta limpia, crea el buzón y termina', async () => {
     const { quoteId, email, workspaceId } = await contratarYCobrar({ conDominio: true, negocio: 'Horno Sevilla' });
     const token = tokenDe(email);
@@ -359,9 +409,11 @@ describe('página del dominio (portal)', () => {
     expect((servicio.config as ImageConfig).domains).toContain('hornosevilla.es');
     // Cuenta visitas, y su aviso legal lo dice.
     expect(servicio.config).toMatchObject({ visitas: 'auto' });
+    // Las direcciones de su web anterior siguen con la web definitiva.
+    expect((servicio.config as ImageConfig).staticSite).toEqual({ redirecciones: [{ desde: '/productos/*', hacia: '/' }] });
     expect(despliegues.servicios).toContain(servicio.id);
     const archivos = (await listarSitio(servicio.id)).files.map((f) => f.path).sort();
-    expect(archivos).toEqual(['aviso-legal.html', 'css/estilo.css', 'index.html', 'robots.txt']);
+    expect(archivos).toEqual(['404.html', 'aviso-legal.html', 'css/estilo.css', 'index.html', 'robots.txt', 'sitemap.xml']);
     const index = (await leerArchivo(servicio.id, 'index.html', MAX_BYTES_SITIO)).toString('utf8');
     expect(index).not.toContain('nubimio:propuesta');
     expect(index).not.toContain('noindex');
@@ -370,13 +422,22 @@ describe('página del dominio (portal)', () => {
     expect(index).toContain('<a href="/aviso-legal.html">Aviso legal y privacidad</a>');
     const aviso = (await leerArchivo(servicio.id, 'aviso-legal.html', MAX_BYTES_SITIO)).toString('utf8');
     for (const dato of ['Horno Sevilla', 'B12345674', AVISO.domicilio, 'info@hornosevilla.es']) expect(aviso).toContain(dato);
-    expect((await leerArchivo(servicio.id, 'robots.txt', MAX_BYTES_SITIO)).toString('utf8')).toContain('Allow: /');
+    const robots = (await leerArchivo(servicio.id, 'robots.txt', MAX_BYTES_SITIO)).toString('utf8');
+    expect(robots).toContain('Allow: /');
+    expect(robots).not.toContain('Disallow');
+    // El mapa que anuncia robots.txt existe, con el dominio del cliente y sin la página de error.
+    expect(robots).toContain('Sitemap: https://hornosevilla.es/sitemap.xml');
+    const mapa = (await leerArchivo(servicio.id, 'sitemap.xml', MAX_BYTES_SITIO)).toString('utf8');
+    expect([...mapa.matchAll(/<loc>(.*?)<\/loc>/g)].map((m) => m[1])).toEqual(['https://hornosevilla.es/']);
+    expect(index).toContain('<link rel="canonical" href="https://hornosevilla.es/">');
     // La maqueta original no se toca.
-    expect((await listarSitio(maquetaId)).files).toHaveLength(4);
+    expect((await listarSitio(maquetaId)).files).toHaveLength(5);
     // Correo final con el enlace de configuración del buzón.
     const final = correosA(email).find((c) => c.subject.startsWith('Tu web y tu correo ya están activos'))!;
     expect(final.html).toContain('/conectar/');
     expect(final.html).toContain('copia esta dirección');
+    expect(final.html).toContain('href="https://www.nubimio.test/clientes/primeros-pasos"');
+    expect(final.text).toContain('Guía de primeros pasos: https://www.nubimio.test/clientes/primeros-pasos');
 
     // Caduca: 7 días después de cerrar el alta el enlace ya no abre nada.
     const { enlaceCaducado } = await import('../src/altaweb');
@@ -985,6 +1046,78 @@ describe('recordatorios y respuestas por correo', () => {
       resp.activas = false;
     }
   });
+
+  it('la respuesta con los ajustes, o después de terminar, llega a la administración y no cambia nada', async () => {
+    const { quoteId, email } = await contratarYCobrar({ conDominio: true, negocio: 'Carnicería Ajustes' });
+    const a = altaDe(quoteId);
+    const asunto = correosA(email).find((c) => c.subject.includes('Elige el nombre'))!.subject;
+    resp.activas = true;
+    try {
+      for (const estado of ['publicando', 'hecho', 'cancelada']) {
+        negocioRun('UPDATE altas_web SET estado = ?, siguiente_at = NULL, recordatorio_at = NULL WHERE id = ?', estado, a.id);
+        resp.cola.push({ id: `m-${estado}`, de: email, asunto: `Re: ${asunto}`, texto: `Cambiad el horario (${estado})`, recibidaAt: Date.now(), autenticado: true });
+        await altasTick(Date.now());
+        expect(resp.procesadas).toContain(`m-${estado}`);
+        expect(smtp.enviados.some((c) => c.to !== email && c.text.includes(`Cambiad el horario (${estado})`))).toBe(true);
+        expect(getAlta(a.id)).toMatchObject({ estado, dominio: null });
+      }
+    } finally {
+      resp.activas = false;
+    }
+  });
+
+  it('primeros pasos: uno a los 7 días, solo con los buzones sin configurar', async () => {
+    const terminada = async (negocio: string) => {
+      const { quoteId, email } = await contratarYCobrar({ conDominio: true, negocio });
+      const a = altaDe(quoteId);
+      const d = `${negocio.toLowerCase().replace(/[^a-z]/g, '')}.es`;
+      const cliente = await ensureClient({ externalRef: workspaceExternalRef(a.workspace_id), name: negocio });
+      const dom = { ...mw.domains[0], id: `dom_${a.id}`, clientId: cliente.client.id, domain: d } as (typeof mw.domains)[number];
+      mw.domains.push(dom);
+      const buzones = ['info', 'ana'].map((l) => ({ id: `mbx_${l}_${a.id}`, domainId: dom.id, domain: d, localPart: l, email: `${l}@${d}`, displayName: l, quotaMb: 1, status: 'active' as const, usedBytes: 0, configuredAt: null as number | null }));
+      mw.mailboxes.push(...buzones);
+      const t0 = Date.now();
+      negocioRun("UPDATE altas_web SET estado = 'hecho', dominio = ?, hecha_at = ?, siguiente_at = NULL, recordatorio_at = NULL, buzones_creados = ? WHERE id = ?", d, t0, JSON.stringify(buzones.map((b) => ({ id: b.id, email: b.email }))), a.id);
+      const recibidos = () => correosA(email).filter((c) => /Primeros pasos|Ayuda y cambios/.test(c.subject));
+      return { id: a.id, ws: a.workspace_id, d, t0, email, buzones, recibidos };
+    };
+
+    const uno = await terminada('Primeros Uno');
+    uno.buzones[0].configuredAt = 1;
+    await altasTick(uno.t0 + 7 * DIA - 1000);
+    expect(uno.recibidos()).toHaveLength(0);
+    await altasTick(uno.t0 + 7 * DIA + 1000);
+    await altasTick(uno.t0 + 8 * DIA);
+    expect(uno.recibidos()).toHaveLength(1);
+    expect(uno.recibidos()[0].text).toContain(`ana@${uno.d}`);
+    expect(uno.recibidos()[0].text).not.toContain(`info@${uno.d}`);
+    expect(getAlta(uno.id)!.primeros_pasos).toBe('enviado');
+    expect((await call('POST', `/api/altas-web/${uno.id}/primeros-pasos`, admin, { enviar: false })).json.code).toBe('primeros_pasos_cerrado');
+
+    // El cliente no lo quiere.
+    const no = await terminada('Primeros No');
+    expect((await call('POST', `/api/altas-web/${no.id}/primeros-pasos`, admin, { enviar: false })).json.alta.primerosPasos).toBe('no_enviar');
+    // Contrato terminado: no sale nunca.
+    const baja = await terminada('Primeros Baja');
+    registrarFinContrato(baja.ws, Date.now() + 1);
+    // Suspendida: espera, y pasado el margen ya no sale.
+    const suspendida = await terminada('Primeros Suspendida');
+    updateWorkspace(suspendida.ws, { dunning_stage: 2 });
+    const caido = await terminada('Primeros Caido');
+    mw.down = true;
+    await altasTick(caido.t0 + 7 * DIA + 1000);
+    mw.down = false;
+    expect(caido.recibidos()).toHaveLength(0);
+    await altasTick(caido.t0 + 7 * DIA + 2000);
+    expect(caido.recibidos(), 'no se repite en cada ciclo').toHaveLength(0);
+    await altasTick(caido.t0 + 7 * DIA + 7 * 3_600_000);
+    expect(caido.recibidos()).toHaveLength(1);
+    expect(getAlta(suspendida.id)!.primeros_pasos).toBeNull();
+    await altasTick(caido.t0 + 11 * DIA);
+    expect(getAlta(suspendida.id)!.primeros_pasos).toBe('omitido');
+    expect(getAlta(baja.id)!.primeros_pasos).toBe('omitido');
+    for (const x of [no, baja, suspendida]) expect(x.recibidos()).toHaveLength(0);
+  });
 });
 
 describe('administración y panel de Nubimio', () => {
@@ -1007,6 +1140,7 @@ describe('administración y panel de Nubimio', () => {
     expect((await call('GET', `/api/altas-web/${id}`, gestion)).status).toBe(200);
     const re = await call('POST', `/api/altas-web/${id}/reintentar`, gestion, {});
     expect(re.status, JSON.stringify(re.json)).toBe(200);
+    expect((await call('POST', `/api/altas-web/${id}/primeros-pasos`, gestion, { enviar: false })).json.alta.primerosPasos).toBe('no_enviar');
     const can = await call('POST', `/api/altas-web/${id}/cancelar`, gestion, {});
     expect(can.status).toBe(200);
     expect(can.json.alta.estado).toBe('cancelada');

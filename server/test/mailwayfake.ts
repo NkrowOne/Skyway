@@ -46,6 +46,7 @@ export interface FakeMailbox {
   quotaMb: number;
   status: 'active';
   usedBytes: number | null;
+  configuredAt?: number | null;
   /**
    * Usuario del motor cuando NO coincide con la dirección (`usuario_motor` de
    * Mailway 1.3): tras pasar a un dominio nuevo, la dirección anterior hasta
@@ -951,6 +952,10 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
       w.isPrimary = true;
       return json(200, { domain: w });
     }
+  }
+  if (path === '/api/mailboxes' && method === 'GET') {
+    const ids = new Set(mw.domains.filter((d) => d.clientId === url.searchParams.get('clientId')).map((d) => d.id));
+    return json(200, { mailboxes: mw.mailboxes.filter((x) => ids.has(x.domainId)).map(mailboxRecord) });
   }
   if (path === '/api/mailboxes' && method === 'POST') {
     const d = mw.domains.find((x) => x.id === b.domainId);

@@ -412,6 +412,15 @@ describe('peticiones al servidor', () => {
     expect(listAudit({ action: 'copias_externas_peticion' })[0].detail).toContain(`ensayo · ${proyecto.id} · soporte@acme.es`);
   });
 
+  it('pide leer un documento guardado desde la copia, y lo audita', async () => {
+    instalar();
+    const cuerpo = { accion: 'ensayo', documento: 'DOC20260004', ejecucion: '20261222-120000' };
+    const r = await call('POST', `${RUTA}/peticiones`, admin(), cuerpo);
+    expect(r.status, r.raw.toString()).toBe(202);
+    expect(r.json.peticion).toMatchObject(cuerpo);
+    expect(listAudit({ action: 'copias_externas_peticion' })[0].detail).toContain('ensayo · DOC20260004 · 20261222-120000');
+  });
+
   it('un ensayo sin nada que ensayar o con un valor que no es válido se rechaza', async () => {
     instalar();
     for (const cuerpo of [
@@ -420,6 +429,8 @@ describe('peticiones al servidor', () => {
       { buzon: 'a@b.es; rm -rf /' },
       { buzon: 'Soporte@acme.es' },
       { proyecto: 'todos' },
+      { documento: 'DOC2026' },
+      { documento: '../documentos.key' },
       { buzon: 'a@acme.es', alcance: 'todo' },
     ]) {
       const r = await call('POST', `${RUTA}/peticiones`, admin(), { accion: 'ensayo', ...cuerpo });
@@ -1015,6 +1026,13 @@ describe('configuración del destino y ajustes', () => {
     r = await call('POST', AJUSTES, admin(), { quitarAviso: true });
     expect(r.status, r.raw.toString()).toBe(202);
     expect(unicaPeticion()).toMatchObject({ accion: 'ajustes', quitarAviso: true, cifrado: {} });
+
+    fs.rmSync(carpeta('peticiones'), { recursive: true });
+    expect((await call('POST', AJUSTES, admin(), { borradoCorreo: 'true' })).status).toBe(400);
+    r = await call('POST', AJUSTES, admin(), { borradoCorreo: false });
+    expect(r.status, r.raw.toString()).toBe(202);
+    expect(unicaPeticion()).toMatchObject({ accion: 'ajustes', borradoCorreo: false, cifrado: {} });
+    expect(listAudit({ action: 'copias_externas_ajustes' })[0].detail).toContain('borrado completo del correo eliminado desactivado');
   });
 
   it('el estado nuevo del host se lee: proveedor, región, retención, vigilante y contraseña', async () => {
@@ -1135,6 +1153,30 @@ describe('avisos de copias atrasadas o fallidas', () => {
     escribir('estado.json', conUltimaCorrecta('20261014-033000', -26));
     comprobarCopiasExternas(new Date(t0 + 28 * H));
     expect(abiertas(ALERTA_COPIAS_ATRASADAS)).toEqual([]);
+  });
+
+  it('avisa una vez si la copia de cada hora deja de ejecutarse, y no si está desactivada', () => {
+    const detenidas = () => abiertas(ALERTA_COPIAS_ATRASADAS).filter((a) => a.title === 'Copia de Skyway de cada hora detenida');
+    const con = (horas: number, horaria: boolean) =>
+      conUltimaCorrecta('20261013-033000', 6, {
+        programacion: { activa: true, horaria },
+        ultimaHoraria: { id: '20261013-082000', fin: iso(t0 - horas * H), resultado: 'correcta', detalle: null },
+      });
+    escribir('estado.json', con(2, true));
+    comprobarCopiasExternas(new Date(t0));
+    expect(detenidas()).toEqual([]);
+    escribir('estado.json', con(3.5, false));
+    comprobarCopiasExternas(new Date(t0));
+    expect(detenidas()).toEqual([]);
+    escribir('estado.json', con(3.5, true));
+    comprobarCopiasExternas(new Date(t0));
+    comprobarCopiasExternas(new Date(t0));
+    expect(detenidas()).toHaveLength(1);
+    // Sin tocar el aviso de la diaria, que está al día.
+    expect(abiertas(ALERTA_COPIAS_ATRASADAS)).toHaveLength(1);
+    escribir('estado.json', con(0.5, true));
+    comprobarCopiasExternas(new Date(t0));
+    expect(detenidas()).toEqual([]);
   });
 
   it('avisa una vez por cada copia fallida y se resuelve con una correcta', () => {

@@ -21,24 +21,37 @@ export interface TipoDocumento {
   seFirma: boolean;
   /** Legal aconseja certificado electrónico (nunca es obligatorio). */
   aconsejaCertificado?: boolean;
+  /**
+   * Qué prueba si se archiva sin firmar, y por eso se conserva al suprimir los
+   * datos del cliente: el contrato (5 años) o un pago (6 años). Sin valor, se
+   * borra (Legal, 22-12-2026). Lo firmado se conserva siempre.
+   */
+  prueba?: 'contrato' | 'pago';
+  /** Sus 5 años cuentan desde que se retira o deja de usarse, no desde el fin del contrato (Legal, 22-12-2026). */
+  plazoDesdeUso?: boolean;
   /** Documentación interna: es de Nubimio y no de un cliente. Nunca sale en un Área de clientes. */
   interno?: boolean;
 }
 
 export const TIPOS_DOCUMENTO: readonly TipoDocumento[] = [
-  { id: 'encargo', titulo: 'Contrato de protección de datos', ayuda: 'Todos los clientes con web o correo alojados.', seFirma: true },
-  { id: 'medida', titulo: 'Condiciones del servicio a medida', ayuda: 'Webs y aplicaciones a medida.', seFirma: true },
-  { id: 'anexo_medida', titulo: 'Anexo de servicios a medida', ayuda: 'Datos de salud o asistente con IA.', seFirma: true, aconsejaCertificado: true },
-  { id: 'permiso_web', titulo: 'Autorización para mostrar su web', ayuda: 'El cliente permite que nubimio.com enseñe su web como ejemplo. Es voluntaria.', seFirma: true },
+  { id: 'encargo', titulo: 'Contrato de protección de datos', ayuda: 'Todos los clientes con web o correo alojados.', seFirma: true, prueba: 'contrato' },
+  { id: 'medida', titulo: 'Condiciones del servicio a medida', ayuda: 'Webs y aplicaciones a medida.', seFirma: true, prueba: 'contrato' },
+  { id: 'anexo_medida', titulo: 'Anexo de servicios a medida', ayuda: 'Datos de salud o asistente con IA.', seFirma: true, aconsejaCertificado: true, prueba: 'contrato' },
+  { id: 'anexo_asistente', titulo: 'Anexo del asistente con inteligencia artificial', ayuda: 'Webs con un asistente que usa la cuenta de Google de Nubimio y guarda las conversaciones más de 30 días. En los demás casos, el anexo de servicios a medida.', seFirma: true, prueba: 'contrato' },
+  { id: 'permiso_web', titulo: 'Autorización para mostrar su web', ayuda: 'El cliente permite que nubimio.com enseñe su web como ejemplo. Es voluntaria.', seFirma: true, prueba: 'contrato', plazoDesdeUso: true },
   { id: 'evaluacion', titulo: 'Evaluación de impacto', ayuda: 'La hace el cliente con nuestra ayuda. No se firma: se archiva.', seFirma: false },
-  { id: 'renuncia_copia', titulo: 'Renuncia a la copia de los datos', ayuda: 'El cliente se va y no quiere la copia de sus datos.', seFirma: true },
+  { id: 'renuncia_copia', titulo: 'Renuncia a la copia de los datos', ayuda: 'El cliente se va y no quiere la copia de sus datos.', seFirma: true, prueba: 'contrato' },
   { id: 'supresion', titulo: 'Certificado de supresión', ayuda: 'Se entrega al borrar los datos de un cliente.', seFirma: false },
+  { id: 'pago', titulo: 'Factura o justificante de pago', ayuda: 'Facturas y justificantes que no están en Facturación. Se conservan 6 años.', seFirma: false, prueba: 'pago' },
   { id: 'proveedor', titulo: 'Contrato con un proveedor', ayuda: 'Contratos de Nubimio con quien nos presta un servicio.', seFirma: false, interno: true },
   { id: 'proveedor_datos', titulo: 'Acuerdo de protección de datos con un proveedor', ayuda: 'El que exige el artículo 28 del RGPD a quien trata datos por encargo de Nubimio.', seFirma: false, interno: true },
   { id: 'tramite', titulo: 'Trámite con un organismo', ayuda: 'Altas, comunicaciones y sus justificantes de registro.', seFirma: false, interno: true },
   { id: 'empresa', titulo: 'Documento de la empresa', ayuda: 'Seguros, contrato de la oficina, análisis y otros documentos propios.', seFirma: false, interno: true },
   { id: 'otro', titulo: 'Otro documento', ayuda: 'Cualquier otro documento de la relación.', seFirma: true },
 ];
+
+/** Los tipos que, archivados, prueban un contrato o un pago. */
+export const tiposDePrueba = (prueba: NonNullable<TipoDocumento['prueba']>): string[] => TIPOS_DOCUMENTO.filter((t) => t.prueba === prueba).map((t) => t.id);
 
 export const tipoDocumento = (id: string): TipoDocumento | undefined => TIPOS_DOCUMENTO.find((t) => t.id === id);
 
@@ -72,6 +85,12 @@ export interface Plantilla {
   cuerpo: string;
   /** Datos que hay que dar al generar, además de los de las partes. Todos obligatorios, salvo las casillas. */
   campos: readonly CampoPlantilla[];
+  /**
+   * Desde qué versión hace falta que el titular vuelva a autorizar la firma
+   * automática: la que aumente la responsabilidad de Nubimio, cambie precios o
+   * añada un servicio (Legal, 22-12-2026). Sin valor, vale la que ya dio.
+   */
+  autorizarDesde?: string;
   /** Lo que tiene que saber quien lo genera. */
   aviso?: string;
 }
@@ -83,7 +102,7 @@ export const CLAUSULA_JURIDICA =
 export const PLANTILLAS: readonly Plantilla[] = [
   {
     tipo: 'encargo',
-    version: '1.1',
+    version: '1.2',
     clase: 'este contrato',
     subtitulo: 'Encargo del tratamiento, artículo 28 del RGPD',
     entrada: `Este contrato regula el tratamiento de datos personales que Nubimio realiza por cuenta del Cliente al prestarle el alojamiento de su sitio web y de su correo profesional, conforme al artículo 28 del Reglamento (UE) 2016/679 (en adelante, «RGPD») y a la Ley Orgánica 3/2018 (en adelante, «LOPDGDD»). Cualquier cambio se comunica por correo electrónico con treinta (30) días de antelación.{{#retroactivo}} Se aplica también a los datos tratados desde el inicio de los servicios, aunque sea anterior a la firma.{{/retroactivo}}
@@ -96,7 +115,7 @@ De una parte, como responsable del tratamiento, el «Cliente». De otra parte, N
     ],
     cuerpo: `## 1. Objeto
 
-Nubimio presta al Cliente el alojamiento de su sitio web y de su correo profesional. Para ello trata, por cuenta del Cliente, los datos personales contenidos en sus buzones y en los formularios y bases de datos de su sitio web.
+Nubimio presta al Cliente el alojamiento de su sitio web y de su correo profesional. Para ello trata, por cuenta del Cliente, los datos personales contenidos en sus buzones, en los formularios y bases de datos de su sitio web y en los textos e imágenes que entregue para publicarlos en él.
 
 ## 2. Duración
 
@@ -106,9 +125,13 @@ La de los servicios contratados.
 
 Almacenamiento, transmisión, copia de seguridad y, cuando el Cliente lo solicite, exportación y supresión de los datos, con la única finalidad de prestar los servicios contratados.
 
+Estadísticas de visitas. Por encargo del Cliente, Nubimio elabora totales diarios de las visitas a su sitio web y se los muestra en su Área de clientes. No utiliza cookies ni identificadores y no guarda la dirección IP para ese fin.
+
+Estadísticas detalladas. Solo si el Cliente las activa, y solo de los visitantes que lo acepten en el aviso de cookies, Nubimio trata por cuenta del Cliente un identificador al azar, las páginas recorridas y los datos técnicos de la visita, y conserva la prueba de ese consentimiento. No utiliza estos datos para fines propios ni los combina con los de otros sitios web.
+
 ## 4. Datos y personas afectadas
 
-Datos identificativos y de contacto, contenido de los correos electrónicos y de sus adjuntos y mensajes enviados a través de los formularios del sitio web. Personas afectadas: empleados, clientes, proveedores y contactos del Cliente. El Cliente no alojará categorías especiales de datos (artículo 9 del RGPD) sin comunicarlo antes a Nubimio.{{#juridico}}
+Datos identificativos y de contacto, contenido de los correos electrónicos y de sus adjuntos, mensajes enviados a través de los formularios del sitio web, textos e imágenes entregados para publicarlos y datos técnicos de conexión de quienes lo visitan. Personas afectadas: empleados, clientes, proveedores y contactos del Cliente y visitantes de su sitio web. El Cliente no alojará categorías especiales de datos (artículo 9 del RGPD) sin comunicarlo antes a Nubimio.{{#juridico}}
 
 ${CLAUSULA_JURIDICA}{{/juridico}}
 
@@ -166,7 +189,7 @@ Si Nubimio trata los datos para fines propios o infringe este contrato, será co
 - Acceso de administración con autenticación fuerte (llaves de acceso).
 - Contraseñas guardadas únicamente con una función de resumen (hash).
 - Aislamiento de cada servicio.
-- Copias de seguridad externas, cifradas antes de salir del servidor con una clave que el proveedor de almacenamiento no tiene, y pruebas periódicas de restauración.
+- Copias de seguridad externas, cifradas antes de salir del servidor con una clave que el proveedor de almacenamiento no tiene, y comprobación mensual de que las copias pueden leerse enteras.
 - Registro de los accesos de administración.
 - Actualizaciones de seguridad aplicadas de forma periódica.
 - Procedimiento de gestión y notificación de violaciones de la seguridad.
@@ -297,17 +320,50 @@ Para cualquier consulta sobre este presupuesto, puede escribirnos a hola@nubimio
 **13.** El Cliente revisa y aprueba la información que usa el asistente antes de publicarlo, y comunica a Nubimio cualquier error. El asistente puede equivocarse, por lo que sus respuestas no sustituyen la atención del Cliente.{{/asistente}}`,
   },
   {
-    tipo: 'permiso_web',
+    // Texto de Legal del 22-12-2026. El proveedor es fijo: con otro cambian las garantías, y el texto lo revisa Legal.
+    tipo: 'anexo_asistente',
     version: '1.0',
+    clase: 'este anexo',
+    subtitulo: 'Anexo al contrato de protección de datos',
+    entrada: '',
+    aviso:
+      'Antes de enviarlo, lo revisa Legal. Comprueba también que el contrato de protección de datos de esta cuenta incluye a Google en sus subencargados, que la cuenta de Google tiene el pago activado y que la web muestra el aviso del asistente.',
+    campos: [
+      { id: 'del_negocio', rotulo: 'Forma de nombrar el negocio', tipo: 'texto', valor: 'del negocio', ayuda: 'Por ejemplo: del despacho, de la clínica o del taller.' },
+      { id: 'asesoramiento', rotulo: 'Asesoramiento que no ofrece', tipo: 'texto', valor: 'asesoramiento profesional', ayuda: 'Por ejemplo: asesoramiento jurídico.' },
+      { id: 'excluido', rotulo: 'Información que no debe recibir', tipo: 'texto', valor: 'otra información confidencial', ayuda: 'Se añade a las categorías especiales de datos. En un despacho: información de un caso.' },
+      { id: 'plazo', rotulo: 'Plazo de las conversaciones', tipo: 'texto', valor: 'doce (12) meses', ayuda: 'El que aplica de verdad la web, contado desde el último mensaje.' },
+    ],
+    cuerpo: `**1. Objeto.** Este anexo completa el contrato de protección de datos firmado entre el Cliente y Nubimio, y añade a su objeto el asistente con inteligencia artificial del sitio web del Cliente. En lo que no diga este anexo se aplica el contrato.
+
+**2. Tratamiento.** Para preparar cada respuesta, Nubimio envía a Google los mensajes del visitante y la información pública del sitio web relacionada con su pregunta. Las conversaciones se guardan en la base de datos del sitio web para que el Cliente pueda consultarlas.
+
+**3. Personas y datos.** Personas afectadas: visitantes que escriben al asistente. Datos: el contenido de sus mensajes y, si los facilitan, su nombre y sus datos de contacto. El asistente no está destinado a recibir datos de categorías especiales ni {{excluido}}. Si un visitante los escribe, se aplica la cláusula 4 del contrato.
+
+**4. Proveedor.** Interviene Google Cloud EMEA Limited (Irlanda), que puede tratar los datos en EE. UU. y en otros países con las garantías del anexo II del contrato. El Cliente lo autoriza con la firma de este anexo.
+
+**5. Uso de los datos.** Ni Nubimio ni Google utilizan las conversaciones para entrenar modelos de inteligencia artificial. Google puede conservarlas durante un tiempo limitado para detectar usos indebidos y cumplir obligaciones legales.
+
+**6. Plazo.** Las conversaciones se suprimen {{plazo}} después del último mensaje, o antes si el Cliente lo pide.
+
+**7. Funcionamiento.** El asistente informa al visitante de que es un sistema de inteligencia artificial y le ofrece los datos de contacto {{del_negocio}}. Ofrece información general, que no constituye {{asesoramiento}}, y no toma decisiones sobre las personas. Puede equivocarse.
+
+**8. Obligaciones del Cliente.** El Cliente informa del asistente en su política de privacidad, revisa la información que utiliza y comunica a Nubimio cualquier error. Puede pedir en cualquier momento que se desactive.`,
+  },
+  {
+    tipo: 'permiso_web',
+    version: '1.1',
     clase: 'esta autorización',
     entrada: '',
     campos: [
       { id: 'del_negocio', rotulo: 'Forma de nombrar el negocio', tipo: 'texto', valor: 'del negocio', ayuda: 'Por ejemplo: del despacho, de la clínica o del taller.' },
-      { id: 'imagenes', rotulo: 'Imágenes que se muestran', tipo: 'texto', valor: 'imágenes de su web', ayuda: 'Siempre con datos de ejemplo.' },
+      { id: 'imagenes', rotulo: 'Imágenes que se muestran', tipo: 'texto', valor: 'imágenes y vídeos de su web', ayuda: 'Siempre con datos de ejemplo.' },
     ],
-    cuerpo: `{{firmante}}, {{papel}} de {{cliente}}, autoriza a Nubimio a mostrar en nubimio.com el nombre y el logotipo {{del_negocio}}, {{imagenes}} con datos de ejemplo, un enlace a su web y una descripción del trabajo realizado, como ejemplo de cliente real.
+    cuerpo: `{{firmante}}, {{papel}} de {{cliente}}, autoriza a Nubimio a mostrar en nubimio.com y en los perfiles de Nubimio en redes sociales (Instagram, TikTok y YouTube) el nombre y el logotipo {{del_negocio}}, {{imagenes}} con datos de ejemplo, un enlace a su web y una descripción del trabajo realizado, como ejemplo de cliente real.
 
 La autorización es gratuita y voluntaria, y no afecta a los servicios contratados ni a su precio. No incluye fotografías de personas, datos de clientes {{del_negocio}}, opiniones ni recomendaciones. Cualquier otro uso requiere un permiso nuevo.
+
+Si prefiere limitarla a nubimio.com, puede indicarlo antes de firmar y le enviaremos otra versión.
 
 Puede retirarla en cualquier momento escribiendo a hola@nubimio.com. Nubimio dejará de mostrar estos contenidos en un plazo máximo de 5 días laborables.`,
   },
@@ -354,4 +410,15 @@ export function rellenar(texto: string, valores: Record<string, string>): string
       if (!v) throw new Error(`Falta el campo «${campo}» de la plantilla.`);
       return v;
     });
+}
+
+/** El texto completo para leerlo sin un cliente delante: cada dato que falta y el principio y el fin de cada parte opcional, entre corchetes. */
+export function textoParaLeer(p: Plantilla): string {
+  const rotulo = (id: string): string => p.campos.find((c) => c.id === id)?.rotulo ?? id.replace(/_/g, ' ');
+  const abrir = (t: string): string =>
+    t.replace(/\{\{([#^])([a-z_]+)\}\}([\s\S]*?)\{\{\/\2\}\}/g, (_, modo: string, id: string, dentro: string) => {
+      const [, antes, resto] = /^(\s*(?:(?:## |- ))?)([\s\S]*)$/.exec(abrir(dentro))!;
+      return `${antes}[${modo === '#' ? 'Solo si' : 'Salvo si'}: ${rotulo(id)}] ${resto.trimEnd()} [Fin]${/\s*$/.exec(resto)![0]}`;
+    });
+  return abrir(`${p.entrada}\n\n${p.cuerpo}`).replace(/\{\{([a-z_]+)\}\}/g, (_, id: string) => `[${rotulo(id)}]`);
 }

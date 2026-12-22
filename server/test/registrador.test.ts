@@ -57,6 +57,7 @@ const dd = {
   authcodes: new Map<string, string>(),
   cuerpos: [] as string[],
   saldo: '100.00' as string | null,
+  rechazo: null as string | null,
 };
 let llamadas: string[] = [];
 
@@ -126,6 +127,7 @@ async function fetchDoble(input: string | URL | Request, init: RequestInit = {})
       return ok({ domains: [{ name: params.domain, available: !!x?.available, premium: !!x?.premium, price: x?.price ?? 0, currency: x?.currency ?? 'EUR' }] });
     }
     if (orden === 'account/info') {
+      if (dd.rechazo) return new Response(JSON.stringify({ success: false, errorCode: 1014, errorCodeMsg: dd.rechazo, responseData: {} }), { status: 200 });
       if (dd.saldo === null) throw new TypeError('fetch failed');
       return ok({ clientName: 'Nubimio', balance: dd.saldo, threshold: '0', currency: 'EUR' });
     }
@@ -235,6 +237,27 @@ describe('saldo de Dondominio', () => {
   });
 });
 
+describe('saldo de Dondominio rechazado', () => {
+  it('guarda el motivo, avisa enseguida, insiste en una hora y nunca enseña la clave', async () => {
+    const abiertos = () => listAlerts({ openOnly: true }).filter((a) => a.type === 'dondominio_saldo');
+    dd.rechazo = `IP no autorizada ${DD_CLAVE}`;
+    const t = Date.now();
+    await saldoDondominioTick(t);
+    const v = vistaAjustesRegistrador().dondominio;
+    expect(v.saldo).toBeNull();
+    expect(v.saldoError).toContain('IP no autorizada');
+    expect(JSON.stringify(v) + abiertos()[0].message).not.toContain(DD_CLAVE);
+    expect(abiertos()).toHaveLength(1);
+
+    dd.rechazo = null;
+    dd.saldo = '100.00';
+    await saldoDondominioTick(t + 61 * 60_000);
+    expect(vistaAjustesRegistrador().dondominio).toMatchObject({ saldo: { cents: 10_000 }, saldoError: null });
+    expect(abiertos()).toHaveLength(0);
+    setSetting('registrador.saldo', null);
+  });
+});
+
 describe('ajustes y secretos', () => {
   it('guarda las claves cifradas y nunca las enseña', () => {
     const v = vistaAjustesRegistrador();
@@ -242,7 +265,7 @@ describe('ajustes y secretos', () => {
       topeCents: 1500,
       usdEurCents: 95,
       cloudflare: { configurado: true, accountId: CUENTA },
-      dondominio: { configurado: true, usuario: 'nubimio', saldo: null },
+      dondominio: { configurado: true, usuario: 'nubimio', saldo: null, saldoError: null },
     });
     expect(JSON.stringify(v)).not.toContain(CF_TOKEN);
     expect(getSetting(SECRETO.cloudflare)).toMatch(/^v1\./);

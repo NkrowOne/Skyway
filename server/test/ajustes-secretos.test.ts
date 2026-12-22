@@ -114,6 +114,9 @@ describe('claves de cobro, correo, Mailway y Cloudflare', () => {
     'mailway.token': 'mwt_0123abcd_secretoDePrueba',
     'mailway.traefikToken': 'traefik-secreto-de-prueba',
     'cloudflare.token': 'TokenDeCloudflareDePrueba0123456789',
+    'ai.geminiApiKey': 'clave-de-gemini-de-prueba',
+    'ai.anthropicApiKey': 'sk-ant-secretoDePrueba',
+    'ai.openaiApiKey': 'sk-secretoDePruebaDeOpenAI',
   };
   const conCorreo = () => {
     setSetting('smtpHost', 'smtp.ejemplo.com');

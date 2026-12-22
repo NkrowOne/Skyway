@@ -1,4 +1,6 @@
+import { avisosBuzonTick } from './avisosbuzon';
 import { aiPricesTick } from './aiprices';
+import { asistenteTick, cerrarMeses } from './asistente';
 import { auditSystem } from './audit';
 import { fireAlert, resolveServiceAlerts } from './alerts';
 import { billingAutomationTick } from './billingauto';
@@ -11,12 +13,14 @@ import { renovarContrasenasInvalidadas } from './mailwayrenovacion';
 // Presupuestos y solicitudes: caducidad y recordatorio de los presupuestos enviados.
 import { paqueteFacturasTick } from './paquetefacturas';
 import { documentosTick } from './documentos';
+import { contratosAutomaticosTick } from './firmaautomatica';
 import { plazosTick } from './plazos';
 import { registrosContenedoresTick } from './registroscontenedores';
 import { exportacionesTick } from './exportaciones';
 import { supresionesTick } from './supresion';
 import { cuentaTick } from './cuentanubimio';
 import { pedidosImpagadosTick } from './pedidosimpagados';
+import { recomendacionesTick } from './premiosrecomendacion';
 import { quotesTick } from './quotes';
 import { altasTick } from './altaweb';
 import { cierreCaptacionTick } from './captacioncircuito';
@@ -57,11 +61,11 @@ function isDue(schedule: 'daily' | 'weekly', newestTs: number, now: Date): boole
  * Backup diario del propio skyway.db (usuarios, servicios, variables…).
  * No depende de Docker: aunque el daemon esté caído, el panel se protege.
  */
-function systemBackupTick(now: Date): void {
+async function systemBackupTick(now: Date): Promise<void> {
   const newestTs = listSystemBackups()[0]?.createdAt ?? 0;
   if (!isDue('daily', newestTs, now)) return;
   try {
-    const entry = createSystemBackup();
+    const entry = await createSystemBackup();
     pruneSystemBackups();
     auditSystem('system_backup_created', `${entry.file} (programado diario)`);
     resolveAlertsByDedupe(SYSTEM_BACKUP_DEDUPE);
@@ -81,9 +85,15 @@ function systemBackupTick(now: Date): void {
 async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   const nowDate = new Date();
   try {
-    systemBackupTick(nowDate);
+    await systemBackupTick(nowDate);
   } catch {
     /* nunca debe tumbar el tick de los backups de servicios */
+  }
+  try {
+    // Antes de facturar: las conversaciones adicionales del mes acabado entran en esa factura.
+    cerrarMeses(nowDate.getTime());
+  } catch (err: any) {
+    log.warn(`Asistente con IA, cierre del mes: ${err?.message || err}`);
   }
   try {
     // Facturación automática del ciclo + corte por impago (no dependen de Docker).
@@ -112,6 +122,7 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
     await quotesTick(nowDate.getTime());
     // Después de los cobros: un pedido que acaba de constar cobrado no se cancela.
     pedidosImpagadosTick(nowDate.getTime());
+    recomendacionesTick(nowDate.getTime());
   } catch {
     /* aislado: un fallo con los presupuestos no debe tumbar el resto del tick */
   }
@@ -128,6 +139,8 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   // Captación: primero las respuestas de los negocios; después, su lectura con IA y el cierre de las
   // propuestas terminadas o sin respuesta. Sin esperarlas y nunca lanzan.
   void respuestasCaptacionTick(nowDate.getTime()).then(() => Promise.all([respuestasIaTick(), cierreCaptacionTick()]));
+  // Asistente con IA: conversaciones terminadas y avisos de uso. Sin esperarla y nunca lanza.
+  void asistenteTick(nowDate.getTime());
   // WhatsApp: purga a los 12 meses y altas atascadas. Nunca lanza.
   void whatsappTick(nowDate.getTime());
   // Saldo de Dondominio cada 6 h: sin saldo no se compran ni se renuevan los .es. Nunca lanza.
@@ -139,9 +152,13 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   // Renovaciones anuales: recordatorio al cliente y renovación del dominio solo
   // tras cobrar. Sin esperarla (habla con los registradores) y nunca se solapa.
   void renovacionesTick(nowDate.getTime());
+  // Buzones casi llenos: aviso al cliente, cada 6 horas. Sin esperarla (habla con Mailway) y nunca lanza ni se solapa.
+  void avisosBuzonTick(nowDate.getTime());
   // Documentos firmados: justificante y copia al cliente que no salieron a la
   // primera. Sin esperarla y nunca lanza ni se solapa.
   void documentosTick(nowDate.getTime());
+  // Contratos aceptados al contratar que no se generaron a la primera. Nunca lanza ni se solapa.
+  void contratosAutomaticosTick(nowDate.getTime());
   // Plazos de conservación (RGPD 3): actividad, correo enviado, captación y
   // aceptaciones del contrato; una vez al día como mucho y nunca lanza.
   plazosTick(nowDate.getTime());

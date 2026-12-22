@@ -99,6 +99,7 @@ import { availableReferences, internalPortOf, resolveServiceEnv } from '../varia
 import { DatabaseConfig, GitConfig, ImageConfig, ProjectRow, ServiceConfig, ServiceRow, StaticSiteOptions } from '../types';
 import { randomAlnum, randomToken, slugify, VISIBLE_NAME_ERROR, VISIBLE_NAME_RE } from '../util';
 import { cryptSha512 } from '../cryptsha512';
+import { MAX_REDIRECCIONES, RedireccionError, normalizarRedirecciones } from '../redireccionesweb';
 import { esWebSubida, imagenServidorWeb, USUARIO_WEB_RE } from '../webestatica';
 import { confirmsDeletion, purgeService, PurgeBlockedError, purgeSummary, warningsForAudit } from '../purge';
 
@@ -217,6 +218,20 @@ const rootDirSchema = z
   .trim()
   .refine((v) => normalizeRootDir(v) !== null, ROOT_DIR_FUERA);
 
+/** Redirecciones de una web estática, ya normalizadas (`redireccionesweb.ts`). */
+const redireccionesSchema = z
+  .array(z.object({ desde: z.string().max(500), hacia: z.string().max(500) }).strict())
+  .max(MAX_REDIRECCIONES)
+  .transform((lista, ctx) => {
+    try {
+      return normalizarRedirecciones(lista);
+    } catch (err) {
+      if (!(err instanceof RedireccionError)) throw err;
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: err.message });
+      return z.NEVER;
+    }
+  });
+
 const createGitSchema = z.object({
   type: z.literal('git'),
   name: z.string().trim().min(1).max(60).regex(VISIBLE_NAME_RE, VISIBLE_NAME_ERROR),
@@ -228,7 +243,7 @@ const createGitSchema = z.object({
   dockerfilePath: z.string().trim().optional(),
   builder: z.enum(['auto', 'dockerfile', 'nixpacks', 'static']).optional(),
   // Opciones de la web cuando el repositorio se publica como web estática.
-  staticSite: z.object({ spa: z.boolean().optional(), cleanUrls: z.boolean().optional() }).strict().optional(),
+  staticSite: z.object({ spa: z.boolean().optional(), cleanUrls: z.boolean().optional(), redirecciones: redireccionesSchema.optional() }).strict().optional(),
   startCmd: z.string().trim().optional(),
   buildCmd: z.string().trim().optional(),
   // Sin `.default`: que no venga puerto es un dato —nadie lo ha elegido— y el
@@ -284,6 +299,7 @@ const createStaticSchema = z.object({
   dominiosSinPareja: sinParejaSchema.optional(),
   spa: z.boolean().optional(),
   cleanUrls: z.boolean().optional(),
+  redirecciones: redireccionesSchema.optional(),
   deploy: z.boolean().default(true),
   // Sin dominios: se le da `<nombre>.<dominio raíz>` (si hay dominio raíz).
   autoDomain: z.boolean().optional(),
@@ -315,6 +331,8 @@ const staticSitePatchSchema = z
   .object({
     spa: z.boolean().optional(),
     cleanUrls: z.boolean().optional(),
+    /** La lista entera: sustituye a la que hubiera. Vacía, las retira. */
+    redirecciones: redireccionesSchema.optional(),
     auth: z
       .object({
         user: z.string().trim().regex(USUARIO_WEB_RE, 'El usuario admite letras, números y . _ @ - (hasta 64 caracteres).'),
@@ -547,6 +565,7 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
       const web: StaticSiteOptions = {};
       if (body.spa) web.spa = true;
       if (body.cleanUrls === false) web.cleanUrls = false;
+      if (body.redirecciones?.length) web.redirecciones = body.redirecciones;
       // Un servicio de imagen: todo lo que sabe hacer Skyway con uno (dominios,
       // TLS, réplicas, recursos) vale tal cual. La imagen que figura es la del
       // servidor web; la que se despliega la construye cada publicación.
@@ -879,6 +898,7 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
           const nueva: StaticSiteOptions = { ...previa };
           if (pedida.spa !== undefined) nueva.spa = pedida.spa || undefined;
           if (pedida.cleanUrls !== undefined) nueva.cleanUrls = pedida.cleanUrls ? undefined : false;
+          if (pedida.redirecciones !== undefined) nueva.redirecciones = pedida.redirecciones.length > 0 ? pedida.redirecciones : undefined;
           if (pedida.auth === null) delete nueva.auth;
           else if (pedida.auth) {
             if (pedida.auth.password) {

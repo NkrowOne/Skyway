@@ -2,7 +2,7 @@
 
 Dónde se guardan los contratos de los clientes, cómo se firman y cuánto duran. Código:
 `server/src/documentos.ts` (lógica), `documentosesquema.ts` (tablas), `plantillasdocumentos.ts`
-(textos), `contratopdf.ts` (diseño del PDF) y `routes/documentos.ts` (API). Se usa desde el panel de
+(textos), `contratopdf.ts` (diseño del PDF; lo común con facturas y presupuestos, en `pdfbase.ts`) y `routes/documentos.ts` (API). Se usa desde el panel de
 Nubimio («Documentos») y desde el Área de clientes. Las aceptaciones por casilla siguen en `legal.ts`:
 el archivo las enseña en la misma lista, sin copiarlas.
 
@@ -28,15 +28,46 @@ Corregir un documento es anularlo y crear otro. Uno firmado no se anula: se firm
 - **Con certificado o en papel.** El cliente dice cómo lo ha firmado, acepta la declaración de esa vía, sube el
   PDF y una persona lo revisa. Skyway solo
   comprueba que el PDF lleva una firma: su validez se mira en VALIDe (valide.redsara.es).
-- **Nubimio** firma al enviarlo, con la sesión de una persona administradora y una casilla expresa.
+- **Nubimio** firma al enviarlo, con la sesión de una persona administradora y una casilla expresa, o de forma
+  automática en el contrato que el cliente acepta al contratar (ver «Firma automática»).
 
 **Firma manuscrita del titular.** `POST /api/documentos/firma-titular` guarda su imagen (PNG transparente), cifrada
-como los contratos y a nombre de la cuenta que la sube. Ninguna ruta la devuelve. Se añade al PDF, con el lugar y la
-fecha, en un solo caso: cuando esa misma persona firma por Nubimio con su sesión (`firmapdf.ts`). Un borrador nunca la
+como los contratos y a nombre de la cuenta que la sube. Ninguna ruta la devuelve. Se añade al PDF, sin
+lugar, en dos casos: cuando esa misma persona firma por Nubimio con su sesión y en la firma automática que ha
+autorizado (`firmapdf.ts`). Un borrador nunca la
 lleva, y si envía otra persona administradora, tampoco. El cliente firma la huella del PDF ya completo; la del borrador
 queda en el historial (`firma_estampada`). La imagen no aporta validez: la dan los hechos del justificante.
+La fecha de la firma de Nubimio es la del documento: sale en la cabecera y bajo su firma al generarlo. Por eso un borrador solo se firma el día en que
+se crea: al día siguiente responde `409 date_outdated` y hay que crear otro. La hora exacta está en el justificante.
 
 La administración nunca firma por el cliente. Puede archivar un papel que él firmó, y así consta.
+
+## Firma automática
+
+`firmaautomatica.ts`. El titular autoriza una vez que su firma se añada a los contratos de plantilla. Desde entonces, el
+cliente que acepta un presupuesto en línea recibe por correo su contrato de protección de datos completo, con el
+justificante, y no tiene que firmar nada más: su aceptación ya vale como contrato (Legal, 22-12-2026). El PDF dice
+«Aceptado en línea por…», nunca «Firmado por».
+
+- **Autorizar**: Skyway → Área de clientes → Firma automática de contratos. Solo el titular que guardó la imagen, con la
+  sesión del navegador y su contraseña (`POST /api/documentos/firma-automatica`; ni token ni panel de Nubimio). La
+  retira cualquier administrador (`DELETE`). Se guardan el texto de Legal y su huella, la persona, la IP, el navegador y
+  la versión y la huella de cada plantilla (`firma_autorizaciones`, sin cambios posteriores).
+- **Deja de valer** si cambian la imagen, los datos fiscales de Nubimio o el texto de la autorización. Una versión nueva
+  del contrato la hereda si sus cláusulas son las publicadas, y se avisa al titular la primera vez. Si aumenta la
+  responsabilidad de Nubimio, cambia precios o añade un servicio, Legal pone `autorizarDesde` en la plantilla y hay que
+  autorizar de nuevo.
+- **Nadie puede pedir una firma**: el proceso parte de las aceptaciones con presupuesto, posteriores a la autorización y
+  con el texto de la casilla (`legalText`, `aceptaciones_legales.casilla`). Se repite cada 10 minutos hasta generar el
+  contrato, y a las 6 horas avisa.
+- **Pasa a una persona**, con un aviso (`contratos_a_mano`): casos marcados en la ficha, actividades jurídicas o
+  sanitarias por el nombre, un asistente con IA o un trabajo a medida en el título o las líneas del presupuesto (llevan
+  otro documento), una persona física con una razón social que no es su nombre, NIF, domicilio o correo distintos de los de la ficha, una empresa cuya casilla no declara la
+  representación, otra versión u otros subencargados, o una cuenta que ya tiene contrato.
+- **Tope**: 10 contratos en 24 horas. Después espera y avisa. Autorización, tope y datos se comprueban en la misma
+  transacción que firma.
+
+Los anexos no salen así: los envía una persona.
 
 ## Prueba
 
@@ -69,7 +100,12 @@ guarda) y `vence`. Esos datos se corrigen con `PATCH /api/documentos/:id` (`inte
   o ya han vencido. La administración recibe un aviso 30 días antes de cada vencimiento (`documentosTick`).
 - Qué documentos tiene que haber lo decide Legal y lo enseña el panel de Nubimio. La lista no está aquí.
 - Un token de API de administración puede guardarlos, archivarlos y eliminar un borrador. Con los de un
-  cliente no puede hacer nada: `403 session_required`.
+  cliente solo puede preparar el borrador de una plantilla, retirarlo y marcar los casos de la cuenta: el
+  historial lo apunta como «(token de API)». Subir un PDF, firmar, enviar, avisar, anular o dar por buena una
+  firma exige la sesión de una persona: `403 session_required`.
+- Al avisar a una cuenta sin nadie con acceso, se le da con el correo de su ficha (`acceso_creado` en el historial).
+  La ficha del documento lo dice en `destinatario`, quien envía lo devuelve en `correo` y, si ya no es el mismo,
+  no se firma ni se envía: `409 recipient_changed`. Sin `correo` no se da acceso.
 - `pdfFirmado` guarda, junto al original sin cambios, una copia completada con la firma.
 - El fichero puede llevar datos personales de quien firma: nunca va a un repositorio.
 
@@ -86,7 +122,7 @@ Los casos de la cuenta (`cuenta_casos`) deciden qué documentos hacen falta:
 | Actividad jurídica | El mismo, firmado y con la cláusula 4 ampliada |
 | Web o aplicación a medida | Condiciones del servicio a medida |
 | Datos de salud | Anexo a medida y evaluación de impacto |
-| Asistente con IA | Anexo a medida |
+| Asistente con IA | Anexo a medida. Si usa la cuenta de Google de Nubimio y guarda las conversaciones más de 30 días, el anexo del asistente (`anexo_asistente`), que se elige a mano |
 
 Un contrato de protección de datos firmado cuenta como aceptado en `cuentaConContrato`: pone en marcha el
 correo que estuviera esperando. La web y el dominio piden además las condiciones de dominios.
@@ -94,8 +130,17 @@ correo que estuviera esperando. La web y el dominio piden además las condicione
 ## Conservación
 
 Cinco años desde el fin del contrato (`contratos_fin`, [FUNCIONALIDAD.md](FUNCIONALIDAD.md) §3.1); después se
-borran la ficha, las firmas y los PDF. «Reclamación abierta» (`conservar`) lo impide. Los documentos propios de
+borran la ficha, las firmas y los PDF. Las facturas y justificantes archivados (tipo `pago`), seis años desde
+que se guardaron. «Reclamación abierta» (`conservar`) lo impide, también en un borrador. Los documentos propios de
 Nubimio no se borran solos.
+
+La autorización para mostrar la web (`plazoDesdeUso`), cinco años desde que el cliente la retira o deja de
+usarse, no desde el fin del contrato (Legal, 22-12-2026). Se anota con `PATCH /api/documentos/:id`
+`{ finUso: true }`, y la supresión lo anota sin intervención manual. Sin firmar no se conserva.
+
+Al suprimir los datos de un cliente se queda lo firmado, lo que tiene una reclamación abierta y, de los
+archivados, solo los tipos con `prueba` (`contrato` o `pago`) en `TIPOS_DOCUMENTO`. Un tipo nuevo que pruebe algo
+tiene que llevarla; sin ella, el documento archivado se borra (Legal, 22-12-2026).
 
 ## Cambiar un texto o añadir un tipo
 

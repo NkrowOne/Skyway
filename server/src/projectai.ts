@@ -24,6 +24,7 @@ import {
 import type { AiBillingMode, AiProvider } from './aigateway';
 import { ensureFreshPrices, getSyncState } from './aiprices';
 import { repartirCentimos } from './aiusage';
+import { tieneAsistenteActivo } from './asistente';
 import { auditSystem } from './audit';
 import { canManageProject, hashApiToken } from './auth';
 import { getPortalSettings } from './brandmail';
@@ -317,6 +318,8 @@ function tarifasDeLaCuenta(ws: WorkspaceRow, mode?: AiBillingMode): { providers:
 /** Lo incluido no lo paga el cliente: sin un tope, un fallo de su web lo pagaría entero el operador. */
 export const SIN_PRESUPUESTO = 'Una IA incluida en el servicio necesita un presupuesto mensual: ese consumo no se factura al cliente.';
 
+const ASISTENTE_ACTIVO = 'El proyecto tiene un asistente con IA que ya se cobra por conversaciones: su uso no se puede facturar aparte. Desactiva antes el asistente.';
+
 export interface ProjectAiLimits {
   /** Su consumo va incluido en el servicio contratado: no se factura. */
   included?: boolean;
@@ -380,6 +383,7 @@ export async function enableProjectAi(
   const anterior = getLastProjectAiKey(project.id, ws.id);
   const heredada = anterior?.incluida ? anterior : undefined;
   const incluida = isAdmin && limits.included !== undefined ? limits.included : !!heredada;
+  if (!incluida && tieneAsistenteActivo(project.id)) throw new ProjectAiError(409, 'assistant_active', ASISTENTE_ACTIVO);
   const presupuesto =
     isAdmin && limits.budgetCentsMonth !== undefined ? limits.budgetCentsMonth : incluida && heredada ? heredada.budget_cents_month : defaults.keyBudgetCents;
   if (incluida && presupuesto == null) throw new ProjectAiError(409, 'included_needs_budget', SIN_PRESUPUESTO);
@@ -452,6 +456,7 @@ export function setProjectAiIncluded(project: ProjectRow, included: boolean, bud
   if (!key || !ws) throw new ProjectAiError(409, 'not_enabled_in_project', 'La IA no está activada en este proyecto.');
   const presupuesto = budgetCentsMonth !== undefined ? budgetCentsMonth : key.budget_cents_month;
   if (included && presupuesto == null) throw new ProjectAiError(409, 'included_needs_budget', SIN_PRESUPUESTO);
+  if (!included && tieneAsistenteActivo(project.id)) throw new ProjectAiError(409, 'assistant_active', ASISTENTE_ACTIVO);
   // Sin precio no se puede medir el coste, y el gateway rechazaría todas las peticiones.
   if (included && !tarifasDeLaCuenta(ws, 'cost_plus').providers.some((p) => p.billable)) throw new ProjectAiError(409, 'not_billable', REASON_TEXT.not_billable);
   updateWorkspaceApiKey(key.id, { incluida: included ? 1 : 0, budget_cents_month: presupuesto });
