@@ -6,7 +6,7 @@ import { api } from '../api';
 import { ResumenDiarioAjuste } from '../components/pendientes/ResumenDiarioAjuste';
 import { Button, Chip, ErrorState, Segmented, Skeleton, useToast } from '../components/ui';
 import { Alert, Me } from '../types';
-import { ALERT_TYPE_LABEL, cx, fmtDateTime, SEVERITY_LABEL } from '../utils';
+import { cx, fmtDateTime, SEVERITY_LABEL, tipoAlerta } from '../utils';
 
 /** Lo justo de `/settings` para saber si alguna alerta sale del panel. */
 interface AlertChannels {
@@ -36,36 +36,6 @@ const TYPE_ICON: Record<string, typeof Rocket> = {
   backup_failed: Archive,
   copias_externas_atrasadas: Archive,
   copias_externas_fallidas: Archive,
-};
-
-/**
- * Las alertas de negocio (presupuestos, solicitudes, facturas, cuentas) y las
- * que abre «Pendiente» salían con el tipo en crudo (`quote_accepted`) y con el
- * cohete de los despliegues. Solo las ve la administración.
- */
-const ETIQUETA_NEGOCIO: Record<string, string> = {
-  negocio: 'Aviso de negocio',
-  quote_accepted: 'Presupuesto aceptado',
-  quote_rejected: 'Presupuesto rechazado',
-  quote_changes_requested: 'Cambios solicitados en un presupuesto',
-  quote_transfer_notified: 'Transferencia avisada',
-  quote_provision_failed: 'Activación fallida',
-  request_new: 'Solicitud nueva',
-  portal_invoice_transfer_notified: 'Transferencia avisada',
-  invoice_auto_issued: 'Factura emitida',
-  invoice_email_failed: 'Factura sin enviar',
-  ws_invoice_overdue: 'Factura vencida',
-  ws_ai_suspended: 'Servicio suspendido por impago',
-  ws_cancelled: 'Cuenta cancelada por impago',
-  ws_cancelled_paid: 'Cuenta cancelada y pagada',
-  ws_reactivated: 'Cuenta reactivada',
-  server_down: 'Servidor sin respuesta',
-  pendiente_disco: 'Disco del servidor',
-  pendiente_correo_fallido: 'Correo sin entregar',
-  pendiente_ia_tope: 'Tope de IA',
-  pendiente_ia_modelo_sin_precio: 'Modelo de IA sin precio',
-  pendiente_ciclo_error: 'Ciclo de facturación',
-  pendiente_activacion_pendiente: 'Activación en espera',
 };
 
 function iconoDe(type: string): typeof Rocket {
@@ -153,7 +123,7 @@ const AlertCard = memo(function AlertCard({
           <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-subtle">
             {!resolved && <span className={cx('font-semibold', SEVERITY_TEXT[alert.severity])}>{SEVERITY_LABEL[alert.severity]}</span>}
             {!resolved && <span className="text-line">·</span>}
-            <span>{ALERT_TYPE_LABEL[alert.type] ?? ETIQUETA_NEGOCIO[alert.type] ?? alert.type}</span>
+            <span>{tipoAlerta(alert.type)}</span>
             <span className="text-line">·</span>
             <span className="tnum">{fmtDateTime(alert.ts)}</span>
           </p>
