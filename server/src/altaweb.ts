@@ -1342,7 +1342,7 @@ export async function enviarCodigoTraslado(altaId: string): Promise<{ enviado: b
         subject: `Traslado del dominio ${a.dominio}`,
         label: 'Dominio',
         preheader: 'Instrucciones para trasladar su dominio .es a otro proveedor.',
-        heading: 'Cómo trasladar su dominio',
+        heading: 'Traslado de su dominio',
         paragraphs: [
           saludoCliente(a),
           'Los dominios .es no utilizan código de traslado. Para llevar su dominio a otro proveedor, solicite el traslado en el proveedor nuevo.',

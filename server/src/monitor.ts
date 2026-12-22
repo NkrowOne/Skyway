@@ -161,7 +161,7 @@ async function tick(): Promise<void> {
             severity: 'critical',
             type: 'service_down',
             serviceId: service.id,
-            title: `Servicio caído: ${service.name}${replicaTag}`,
+            title: `Servicio interrumpido: ${service.name}${replicaTag}`,
             message: `El contenedor de "${service.name}"${replicaTag} (proyecto ${project.name}) se detuvo inesperadamente.`,
             explanation: explainExitCode(runtime.exitCode),
             dedupe: true,

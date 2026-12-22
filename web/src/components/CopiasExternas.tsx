@@ -458,7 +458,7 @@ function FormDestino({ datos, onCerrar }: { datos: SituacionCopias; onCerrar?: (
   return (
     <form className="flex flex-col gap-3.5 rounded-lg border border-line bg-bg px-3.5 py-3.5" onSubmit={enviarFormulario} autoComplete="off">
       <fieldset className="min-w-0">
-        <legend className="mb-1.5 text-xs font-medium text-sub">Dónde se guardan las copias</legend>
+        <legend className="mb-1.5 text-xs font-medium text-sub">Destino de las copias</legend>
         <div className="grid gap-2 sm:grid-cols-3">
           {OPCIONES_DESTINO.map((o) => (
             <label
