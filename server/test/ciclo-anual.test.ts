@@ -428,9 +428,18 @@ describe('baja', () => {
     pedirSupresion(c.ws.id, { via: 'correo_cuenta', renuncia: 'Renuncia por escrito de prueba', pedidaPor: 'prueba' });
     await supresionesTick(Date.now());
     expect(fila(c)?.titular_correo).toBe(c.correo);
+    // Otra cuenta, con un dominio que contiene el nombre del primero.
+    const otra = createWorkspaceRow('Otra cuenta', { billing_day: 1 });
+    const anotar = (ws: string, asunto: string) =>
+      negocioRun("INSERT INTO mail_log (id, ts, workspace_id, kind, to_addr, subject, transport, status) VALUES (?, ?, ?, 'admin_notice', 'a@b.test', ?, 'smtp', 'sent')", asunto, Date.now(), ws, asunto);
+    anotar(otra.id, `Tu dominio su${c.dominio} está pendiente de pago`);
+    anotar(c.ws.id, `Dominio trasladado: ${c.dominio}`);
     await vivirHasta(traslado + 32 * DAY, () => supresionesTick(Date.now()));
     expect(fila(c)).toBeUndefined();
     expect(avisosDominio(c)).toHaveLength(0);
+    expect(negocioAll<{ subject: string }>('SELECT subject FROM mail_log WHERE instr(subject, ?) > 0', c.dominio).map((m) => m.subject)).toEqual([
+      `Tu dominio su${c.dominio} está pendiente de pago`,
+    ]);
   });
 
   it('si contrata otra vez la renovación con los servicios terminados, se renueva y no hay más avisos', async () => {
