@@ -591,7 +591,10 @@ sudo skyway copias proyectos-excluidos incluir prj_…   # vuelve a entrar
 Quedan fuera sus volúmenes, los volcados de sus bases, las imágenes de sus webs
 y las copias locales de sus bases, que viven en la carpeta de datos del panel.
 Con el bloqueo del bucket, lo retirado desaparece del todo unos 31 días después.
-La exclusión se conserva al restaurar en otro servidor. Desde entonces, ese
+La exclusión se conserva al restaurar en otro servidor, y también si el
+proyecto se borra de Skyway y queda algún volumen suyo: sus servicios y
+volúmenes se anotan al excluirlo y se ponen al día en cada copia. Un volumen
+que comparta con otro proyecto se sigue copiando y no se retira. Desde entonces, ese
 proyecto depende solo de las copias locales, en el mismo disco.
 
 **Lo que no alcanza:**
@@ -751,7 +754,7 @@ comillas). La escriben el panel (§1.0) o `configurar`; se puede editar a mano.
 | `AVISO_URL` | — | Vigilante externo (§1.4) |
 | `IMAGENES` | `si` | `no` para no copiar las imágenes de las webs |
 | `EXCLUIR` | — | Volúmenes que no se copian, separados por espacios |
-| `EXCLUIR_PROYECTOS` | — | Proyectos (`prj_…`) que no salen del servidor, separados por un espacio (§8.1) |
+| `EXCLUIR_PROYECTOS` | — | Proyectos que no salen del servidor, con sus servicios y volúmenes. Lo escribe `proyectos-excluidos` (§8.1): no lo edites a mano |
 | `PAUSA_MAXIMA` | `900` | Segundos máximos de pausa en la segunda pasada |
 | `FACTURAS_BORRADO` | `no` | `si` borra los paquetes de facturas que han cumplido los seis años (§9.1) |
 | `SKYWAY_DIR` / `MAILWAY_DIR` | detectados | Carpetas de los repositorios (`MAILWAY_DIR=no`: sin Mailway) |

@@ -268,7 +268,8 @@ validar_ajustes() {
   # ninguna copia pasa de unos 6 meses (docs/COPIAS.md §8).
   (( CFG_RETENCION_DIARIAS <= 180 && CFG_RETENCION_SEMANALES <= 26 && CFG_RETENCION_MENSUALES <= 6 )) \
     || die "La retención máxima es de 180 diarias, 26 semanales y 6 mensuales (plazo de conservación de 7 meses, docs/COPIAS.md §8)."
-  [[ "$CFG_EXCLUIR_PROYECTOS" =~ ^(prj_[0-9a-f]{16}( prj_[0-9a-f]{16})*)?$ ]] || die "EXCLUIR_PROYECTOS debe ser una lista de identificadores de proyecto (prj_…) separados por un espacio."
+  local uno='prj_[0-9a-f]{16}:[A-Za-z0-9_,-]*:[A-Za-z0-9_.,-]*'
+  [[ "$CFG_EXCLUIR_PROYECTOS" =~ ^($uno( $uno)*)?$ ]] || die "EXCLUIR_PROYECTOS no es válido: se cambia con «skyway copias proyectos-excluidos»."
   [[ -z "$CFG_AVISO_URL" || "$CFG_AVISO_URL" =~ ^https://[^[:space:]]+$ ]] || die "AVISO_URL debe empezar por https://."
 }
 
@@ -1332,9 +1333,8 @@ cmd_copia() {
   fi
   if [[ -n "$CFG_EXCLUIR_PROYECTOS" ]]; then
     if [[ "$alcance" == proyecto:* ]] && proyecto_excluido "${alcance#proyecto:}"; then die "El proyecto ${alcance#proyecto:} está excluido de las copias externas."; fi
-    EXCLUSION="$(separar_excluidos "$CFG_EXCLUIR_PROYECTOS" <<< "$INV_SKYWAY")"
-    INV_SKYWAY="$(jq -c '.inventario' <<< "$EXCLUSION")"
-    info "Proyectos fuera de las copias externas: $CFG_EXCLUIR_PROYECTOS."
+    aplicar_exclusion
+    info "Proyectos fuera de las copias externas: $(tr ' ' '\n' <<< "$CFG_EXCLUIR_PROYECTOS" | cut -d: -f1 | paste -sd ' ' -)."
   fi
 
   local plan

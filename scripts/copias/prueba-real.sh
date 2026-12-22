@@ -841,6 +841,17 @@ printf 'no\n' | excluido proyectos-excluidos retirar "$DEMO" > /dev/null 2>&1 ||
 comprobar "Sin escribir RETIRAR, la copia anterior lo conserva" jq -e --arg p "$DEMO" 'any(.elementos[]; .proyecto == $p)' "$EXC/var/ejecuciones/$EID1.json"
 printf 'RETIRAR\n' | excluido proyectos-excluidos retirar "$DEMO" > "$TMP/exc5.log" 2>&1 || { cat "$TMP/exc5.log"; mal "retirar ha fallado"; }
 comprobar "Retirado: la copia anterior ya no lo tiene" jq -e --arg p "$DEMO" '.retirados == [$p] and all(.elementos[]; .proyecto != $p) and all(.skyway.inventario.proyectos[]; .id != $p)' "$EXC/var/ejecuciones/$EID1.json"
+# Aunque el proyecto se borre de Skyway y se queden sus datos, no vuelven a salir.
+cp "$DATOS/inventario.json" "$TMP/inventario-guardado.json"
+jq --arg p "$DEMO" '.proyectos |= map(select(.id != $p))' "$TMP/inventario-guardado.json" > "$DATOS/inventario.json"
+excluido copia > "$TMP/exc9.log" 2>&1 || { cat "$TMP/exc9.log"; mal "La copia con el proyecto borrado ha fallado"; }
+cp "$TMP/inventario-guardado.json" "$DATOS/inventario.json"
+EID3="$(excluido lista --json 2>/dev/null | jq -r '.[0].id')"
+comprobar "Excluido y borrado: sus volúmenes no se copian como sin regla" \
+  jq -e 'all(.elementos[]; (.nombre // "") | startswith("skyway-demo-") | not)' "$EXC/var/ejecuciones/$EID3.json"
+excluido extraer "$TMP/exc-datos3" --ejecucion "$EID3" --elemento /volumenes/skyway_skyway-data > "$TMP/exc10.log" 2>&1 || { cat "$TMP/exc10.log"; mal "extraer ha fallado"; }
+comprobar "Excluido y borrado: ni las copias locales de su base" \
+  test ! -e "$TMP/exc-datos3/volumenes/skyway_skyway-data/backups/svc_00000000000000db" -a -s "$TMP/exc-datos3/volumenes/skyway_skyway-data/backups/svc_otro/copia.sql.gz"
 excluido restaurar proyecto demo --ejecucion "$EID1" -y > "$TMP/exc6.log" 2>&1 && mal "Se ha podido restaurar un proyecto retirado" || bien "Retirado: no se puede restaurar"
 excluido restaurar volumen copias-prueba-suelto --ejecucion "$EID1" -y > "$TMP/exc7.log" 2>&1 && bien "Lo demás de esa copia se sigue pudiendo restaurar" || { cat "$TMP/exc7.log"; mal "Lo demás de esa copia no se restaura"; }
 excluido comprobar > "$TMP/exc8.log" 2>&1 && bien "Retirado: el repositorio pasa la comprobación" || { cat "$TMP/exc8.log"; mal "comprobar ha fallado tras retirar"; }
