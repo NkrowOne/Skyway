@@ -149,8 +149,10 @@ function pendienteDe(o: Objetivo): number | null {
 /** Lo que se cobró de un documento ya cerrado: su total, con las rectificativas saldadas a la vez. */
 function cobradoDe(o: Objetivo): number {
   if (!o.factura) return paymentInstructions(o.presupuesto!)?.amountCents ?? 0;
-  const abonos = listRectificationsOf(o.factura.id).filter((r) => r.status === 'paid' && r.total_cents < 0);
-  return o.factura.total_cents + abonos.reduce((s, r) => s + r.total_cents, 0);
+  const cobro = o.factura.paid_at ?? 0;
+  // Un abono anterior ya rebajaba la deuda; uno posterior es una devolución. Un aumento anterior se cobró aparte.
+  const saldadas = listRectificationsOf(o.factura.id).filter((r) => r.status === 'paid' && r.paid_at != null && (r.paid_at === cobro || (r.total_cents < 0 && r.paid_at < cobro)));
+  return o.factura.total_cents + saldadas.reduce((s, r) => s + r.total_cents, 0);
 }
 
 /**

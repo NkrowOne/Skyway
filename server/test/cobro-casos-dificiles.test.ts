@@ -18,6 +18,7 @@ import { listarPendientes } from '../src/pendientes';
 import { fijarFetchQontoParaPruebas, guardarClaveQonto } from '../src/qonto';
 import { QuoteRow, acceptQuote, createQuote, getQuote, paymentInstructions, sendQuote } from '../src/quotes';
 import { invoicePdf, issueInvoice, markIssuedInvoicePaid, repasarPagosStripe } from '../src/routes/billing';
+import { saldosDeFacturas } from '../src/saldofacturas';
 import { sincronizarQonto } from '../src/transferencias';
 import { hashPassword, hmacSha256, randomToken } from '../src/util';
 import { ACEPTA_LEGAL, configurarLegal } from './legal-helper';
@@ -462,6 +463,85 @@ describe('lo que ve el cliente', () => {
     const r = (await (await cliente(a.workspace_id)).get('overview')).json;
     expect(r.balance.dueCents).toBe(18150);
     expect(r.invoices.find((i: Json) => i.id === a.id)).toMatchObject({ totalCents: 24200, pendingCents: 18150 });
+  });
+});
+
+describe('cobro registrado a mano de una factura rectificada', () => {
+  const DIA = 86_400_000;
+  /** Emitidas hace `dias` días, para poder cobrarlas con una fecha anterior o posterior a la corrección. */
+  async function rectificada(queda: number) {
+    const a = factura(24200);
+    updateInvoice(a.id, { issued_at: Date.now() - 20 * DIA });
+    const rec = await abonar(a.id, queda);
+    updateInvoice(rec.id, { issued_at: Date.now() - 10 * DIA });
+    return { a, rec };
+  }
+  const cobrar = (id: string, body: Json = {}) => api('PATCH', `/api/invoices/${id}`, { status: 'paid', paymentMethod: 'bank_transfer', ...body });
+  /** [por cobrar, por devolver] de la factura y su rectificativa. */
+  const saldo = (...ids: string[]) => {
+    const s = saldosDeFacturas(ids.map((i) => getInvoice(i)!));
+    const suma = (m: Map<string, number>) => [...m.values()].reduce((x, y) => x + y, 0);
+    return [suma(s.porCobrar), suma(s.porDevolver)];
+  };
+
+  it.each([
+    ['abono parcial', 18150],
+    ['aumento', 30000],
+  ])('%s: se cobra lo pendiente y no queda nada por cobrar ni por devolver', async (_caso, queda) => {
+    const { a, rec } = await rectificada(queda);
+    const r = await cobrar(a.id);
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(r.json.invoice.pending_cents).toBe(0);
+    expect(getInvoice(rec.id)).toMatchObject({ status: 'paid', payment_method: 'bank_transfer', paid_at: getInvoice(a.id)!.paid_at });
+    expect(saldo(a.id, rec.id)).toEqual([0, 0]);
+    // La transferencia, leída después del banco, es ese mismo cobro: ni avisa ni se duplica.
+    await llega(ingreso(queda, a.number!));
+    expect(alertas('qonto_importe_distinto').filter((x) => x.message.includes(a.number!))).toEqual([]);
+    expect(alertas('qonto_cobro_duplicado').filter((x) => x.message.includes(a.number!))).toEqual([]);
+  });
+
+  it.each([
+    ['abono parcial', 18150, [0, 6050]],
+    ['aumento', 30000, [5800, 0]],
+  ])('%s, pagada por su total antes de corregirla: la rectificativa sigue pendiente', async (_caso, queda, esperado) => {
+    for (const body of [{ paidAt: Date.now() - 15 * DIA }, { paidCents: 24200 }]) {
+      const { a, rec } = await rectificada(queda as number);
+      expect((await cobrar(a.id, body)).status).toBe(200);
+      expect(getInvoice(rec.id)!.status).toBe('issued');
+      expect(saldo(a.id, rec.id)).toEqual(esperado);
+    }
+  });
+
+  it('el importe indicado tiene que ser el pendiente o el total', async () => {
+    const { a, rec } = await rectificada(18150);
+    const mal = await cobrar(a.id, { paidCents: 20000 });
+    expect(mal.status).toBe(409);
+    expect(mal.json.code).toBe('amount_mismatch');
+    expect(getInvoice(a.id)!.status).toBe('issued');
+    expect((await cobrar(a.id, { paidCents: 18150 })).status).toBe(200);
+    expect(getInvoice(rec.id)!.status).toBe('paid');
+    const sinCorregir = factura(24200);
+    expect((await cobrar(sinCorregir.id, { paidCents: 100 })).json.code).toBe('amount_mismatch');
+    expect((await cobrar(sinCorregir.id, { paidCents: 24200 })).status).toBe(200);
+  });
+
+  it('abono total: no se marca como cobrada sin decir que se pagó', async () => {
+    const { a, rec } = await rectificada(0);
+    const mal = await cobrar(a.id);
+    expect(mal.status).toBe(409);
+    expect(mal.json.code).toBe('nothing_due');
+    expect((await cobrar(a.id, { paidCents: 24200 })).status).toBe(200);
+    expect(saldo(a.id, rec.id)).toEqual([0, 24200]);
+  });
+
+  it('desde el presupuesto: el cobro salda la factura y su rectificativa', async () => {
+    const q = await presupuestoAceptado();
+    const inv = issueInvoice(q.deposit_invoice_id!)!;
+    const rec = await abonar(inv.id, 10000);
+    expect((await api('POST', `/api/quotes/${q.id}/paid`)).status).toBe(200);
+    expect(getInvoice(inv.id)!.status).toBe('paid');
+    expect(getInvoice(rec.id)!.status).toBe('paid');
+    expect(saldo(inv.id, rec.id)).toEqual([0, 0]);
   });
 });
 

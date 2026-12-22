@@ -1,7 +1,7 @@
 import { coincide } from '../../busqueda';
 import { Columna } from '../../orden';
 import { CorreoAjustes } from '../../plataforma';
-import { AccountingInvoice, AccountingSummary, AccountingTotals, BillingProfileResponse, InvoiceStatus } from '../../types';
+import { AccountingInvoice, AccountingSummary, AccountingTotals, BillingProfileResponse, InvoiceStatus, InvoiceType } from '../../types';
 import { Tone } from '../../utils';
 
 /*
@@ -25,6 +25,17 @@ export interface FacturaContable extends AccountingInvoice {
   /** Lo que queda por cobrar tras sus rectificativas. */
   pending_cents?: number;
   created_at?: number;
+}
+
+/**
+ * Lo que puede haber pagado el cliente de una factura emitida. Rectificada, hay dos
+ * importes: lo pendiente, que es lo que se le pide y se propone, y el total, si pagó
+ * antes de la corrección. Sin nada pendiente, solo cabe el total.
+ */
+export function importesDeCobro(inv: { invoice_type: InvoiceType; total_cents: number; pending_cents?: number }): number[] {
+  const { total_cents: total, pending_cents: pendiente } = inv;
+  if (pendiente === undefined || pendiente === total || inv.invoice_type === 'rectificativa') return [total];
+  return pendiente > 0 ? [pendiente, total] : [total];
 }
 
 export interface TotalesContables extends AccountingTotals {
