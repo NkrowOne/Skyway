@@ -20,6 +20,8 @@ export interface FacturaContable extends AccountingInvoice {
   effective_due_at?: number | null;
   /** Emitida, sin cobrar, con importe a cobrar y fuera de plazo. */
   overdue?: boolean;
+  /** Lo que queda por cobrar tras sus rectificativas. */
+  pending_cents?: number;
   created_at?: number;
 }
 
@@ -28,6 +30,9 @@ export interface TotalesContables extends AccountingTotals {
   pendingCount?: number;
   overdue?: number;
   overdueCount?: number;
+  /** Abonos emitidos de facturas ya pagadas: por devolver al cliente. */
+  refund?: number;
+  refundCount?: number;
   /** Expedido y cobrado en el mes natural en curso. */
   monthInvoiced?: number;
   monthPaid?: number;
@@ -267,7 +272,7 @@ export function totalDe(facturas: FacturaContable[]): { cents: number; currency:
 export function ordenarCobros<T extends FacturaContable>(facturas: T[]): T[] {
   const lejos = Number.MAX_SAFE_INTEGER;
   return facturas
-    .filter((inv) => inv.status === 'issued')
+    .filter((inv) => inv.status === 'issued' && (inv.pending_cents ?? inv.total_cents) > 0)
     .sort((a, b) => (a.effective_due_at ?? lejos) - (b.effective_due_at ?? lejos) || (a.number ?? '').localeCompare(b.number ?? ''));
 }
 

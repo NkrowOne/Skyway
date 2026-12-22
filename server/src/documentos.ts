@@ -26,6 +26,7 @@
 import crypto from 'crypto';
 import { MAX_PDF_BYTES, archivoCifrado, errorPdf, sha256 } from './archivocifrado';
 import { brandName, canSendMail, contextoMarca, fechaCorreo, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
+import { darAcceso, destinatarioDe } from './clientaccounts';
 import { getBillingProfile } from './company';
 import { ParteDocumento, renderDocumentoPdf } from './contratopdf';
 import { admiteFirma, estamparFirma, leerFirmaPng } from './firmapdf';
@@ -182,6 +183,22 @@ export async function leerFichero(docId: string, clase: ClaseFichero): Promise<B
   const pdf = await archivo.leer(nombreEnDisco(docId, clase), contexto(docId, clase), f.sha256);
   if (pdf) return pdf;
   throw new DocumentoError(500, 'file_damaged', 'El fichero guardado no se puede leer o no coincide con su huella. Recupéralo de una copia de seguridad.');
+}
+
+/**
+ * Lee todos los ficheros de un documento y devuelve sus huellas ya comprobadas.
+ * Lo usa el ensayo de las copias externas (`tools/copias.ts`): nunca devuelve el contenido.
+ */
+export async function comprobarDocumento(referencia: string): Promise<{ clase: ClaseFichero; bytes: number; sha256: string }[]> {
+  const d = negocioGet<{ id: string }>('SELECT id FROM documentos WHERE referencia = ?', referencia);
+  const ficheros = d ? ficherosDe(d.id) : [];
+  if (!d || ficheros.length === 0) throw new DocumentoError(404, 'document_not_found', `El documento ${referencia} no está en esta base.`);
+  const leidos = [];
+  for (const f of ficheros) {
+    const pdf = await leerFichero(d.id, f.clase);
+    leidos.push({ clase: f.clase, bytes: pdf.length, sha256: sha256(pdf) });
+  }
+  return leidos;
 }
 
 function borrarFicheros(docId: string): void {
@@ -705,7 +722,8 @@ export function urlDocumentoCliente(docId: string): string {
 /** Mientras se estampa la firma, un segundo envío del mismo documento espera su turno fuera: escribirían los dos el mismo fichero. */
 const enviando = new Set<string>();
 
-export async function enviarAFirmar(docId: string, o: { avisar: boolean; motivo?: string; mensaje?: string }, actor: Actor): Promise<{ documento: DocumentoRow; avisado: boolean; motivo: string | null }> {
+export async function enviarAFirmar(docId: string, o: { avisar: boolean; correo?: string; motivo?: string; mensaje?: string }, actor: Actor): Promise<{ documento: DocumentoRow; avisado: boolean; motivo: string | null }> {
+  if (o.avisar) exigirDestinatario(getDocumento(docId), o.correo);
   if (enviando.has(docId)) throw new DocumentoError(409, 'document_state', 'El documento ya se está enviando.');
   enviando.add(docId);
   try {
@@ -713,7 +731,7 @@ export async function enviarAFirmar(docId: string, o: { avisar: boolean; motivo?
   } finally {
     enviando.delete(docId);
   }
-  const r = o.avisar ? await avisarCliente(docId, actor) : { avisado: false, motivo: null };
+  const r = o.avisar ? await avisarCliente(docId, actor, o.correo) : { avisado: false, motivo: null };
   return { documento: getDocumento(docId), ...r };
 }
 
@@ -786,16 +804,30 @@ async function firmarPorNubimio(docId: string, o: { avisar: boolean; motivo?: st
   }
 }
 
+/**
+ * La persona que envía ha visto a qué correo se avisa. La ficha puede haber cambiado desde entonces, también
+ * con un token: si ya no es el mismo, no se firma ni se envía nada.
+ */
+function exigirDestinatario(d: DocumentoRow, visto: string | undefined): void {
+  const ws = d.workspace_id ? getWorkspace(d.workspace_id) : undefined;
+  if (visto && ws && destinatarioDe(ws)?.correo !== visto) {
+    throw new DocumentoError(409, 'recipient_changed', 'El correo que recibe el aviso ha cambiado. Vuelve a cargar la página y revísalo.');
+  }
+}
+
 /** Correo al cliente con el enlace para leer y firmar. El PDF no va adjunto: se lee con la sesión iniciada. */
-export async function avisarCliente(docId: string, actor: Actor): Promise<{ avisado: boolean; motivo: string | null }> {
+export async function avisarCliente(docId: string, actor: Actor, correo?: string): Promise<{ avisado: boolean; motivo: string | null }> {
   const d = getDocumento(docId);
   if (d.estado !== 'pendiente' || !d.workspace_id) throw new DocumentoError(409, 'document_state', 'Solo se avisa de un documento pendiente de firma.');
-  const owner = ownerDe(d.workspace_id);
+  exigirDestinatario(d, correo);
   const url = urlDocumentoCliente(docId);
-  if (!owner) return { avisado: false, motivo: 'La cuenta no tiene ninguna persona con acceso al Área de clientes.' };
   if (!url) return { avisado: false, motivo: 'Falta la dirección de la web en los ajustes del Área de clientes.' };
   if (!canSendMail()) return { avisado: false, motivo: 'El correo saliente no está configurado.' };
   const ws = getWorkspace(d.workspace_id);
+  // El acceso solo se da al correo que la persona ha visto y confirmado (`correo`).
+  if (ws && correo && darAcceso(ws, correo)) evento(docId, 'acceso_creado', actor, `Acceso al Área de clientes para ${correo}`);
+  const owner = ownerDe(d.workspace_id);
+  if (!owner) return { avisado: false, motivo: 'La cuenta no tiene ninguna persona con acceso al Área de clientes. Revisa el correo de su ficha: falta o ya lo usa otra persona.' };
   // Se guarda con el documento: si el aviso se repite, el mensaje va otra vez.
   const mensaje = eventosDe(docId).filter((e) => e.tipo === 'mensaje_cliente').at(-1)?.detalle;
   const r = await sendBrandMail({
@@ -1147,6 +1179,7 @@ const HECHOS: Record<string, string> = {
   firma_estampada: 'Firma manuscrita del titular añadida al documento',
   firmado_nubimio: 'Firmado por Nubimio',
   mensaje_cliente: 'Mensaje para el cliente en el aviso',
+  acceso_creado: 'Acceso al Área de clientes creado',
   avisado: 'Aviso enviado al cliente',
   codigo_enviado: 'Código de firma enviado',
   codigo_erroneo: 'Código incorrecto',

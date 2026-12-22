@@ -247,6 +247,12 @@ function Dondominio({ ajustes }: { ajustes: RegistradorAjustesView }) {
       <p className="text-xs leading-5 text-sub">
         Para el .es también es necesario Cloudflare: allí se crea su zona DNS antes de comprarlo. La cuenta necesita saldo.
       </p>
+      {dd.configurado && dd.saldo && (
+        <p className="text-xs leading-5 text-sub">
+          Saldo: {(dd.saldo.cents / 100).toLocaleString('es-ES', { style: 'currency', currency: 'EUR' })} ({new Date(dd.saldo.leidoAt).toLocaleString('es-ES')}).
+        </p>
+      )}
+      {dd.configurado && dd.saldoError && <p className="text-xs leading-5 text-err">Última consulta del saldo sin éxito. {dd.saldoError}</p>}
       <Field label="Usuario de la API">
         <input className="input font-mono text-xs" autoComplete="off" spellCheck={false} value={usuario} onChange={(e) => setUsuario(e.target.value)} />
       </Field>

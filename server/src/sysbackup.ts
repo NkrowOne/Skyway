@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { config } from './config';
-import { vacuumInto } from './db';
+import { copiarBase } from './hilobase';
 
 /**
  * Backups del propio panel (skyway.db): usuarios, proyectos, servicios,
@@ -10,7 +10,8 @@ import { vacuumInto } from './db';
  *
  * El snapshot se hace con VACUUM INTO (copia consistente y compactada aunque
  * la BD esté en uso) sobre un fichero temporal que se renombra al final: nunca
- * queda un backup a medias con nombre definitivo.
+ * queda un backup a medias con nombre definitivo. Se ejecuta en otro hilo
+ * (`hilobase.ts`) para que el panel siga respondiendo mientras tanto.
  *
  * Restaurar es deliberadamente manual (parar Skyway y reemplazar
  * /data/skyway.db): un endpoint que sustituyera la BD en caliente podría
@@ -59,26 +60,56 @@ export function deleteSystemBackup(file: string): boolean {
   return true;
 }
 
-export function createSystemBackup(): SystemBackupEntry {
+let enCurso: Promise<SystemBackupEntry> | null = null;
+
+/**
+ * Crea una copia ahora. Solo se hace una a la vez: quien la pide mientras otra
+ * está en marcha recibe el resultado de esa.
+ */
+export function createSystemBackup(): Promise<SystemBackupEntry> {
+  if (enCurso) return enCurso;
   const dir = systemBackupDir();
   fs.mkdirSync(dir, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
   const file = `skyway-${stamp}.db`;
   const full = path.join(dir, file);
   const tmp = `${full}.tmp`;
-
   fs.rmSync(tmp, { force: true });
-  try {
-    vacuumInto(tmp);
+
+  const { resultado, terminado } = copiarBase(tmp);
+  const copia = resultado.then(() => {
     const st = fs.statSync(tmp);
     if (st.size < 4096) throw new Error('la copia generada tiene un tamaño anormalmente reducido');
     fs.renameSync(tmp, full);
-  } catch (err) {
-    fs.rmSync(tmp, { force: true });
-    throw err;
-  }
-  const st = fs.statSync(full);
-  return { file, size: st.size, createdAt: st.mtimeMs };
+    return { file, size: st.size, createdAt: st.mtimeMs };
+  });
+  enCurso = copia;
+  copia.then(
+    () => {
+      enCurso = null;
+    },
+    async () => {
+      // Cortar el hilo no interrumpe a SQLite a media escritura: el resto se
+      // borra, y se admite otra copia, cuando el hilo ha terminado de verdad.
+      await terminado;
+      enCurso = null;
+      try {
+        fs.rmSync(tmp, { force: true });
+      } catch {
+        /* lo retira el siguiente arranque */
+      }
+    }
+  );
+  return copia;
+}
+
+/** Al arrancar no hay ninguna copia en marcha: todo `.tmp` es de una que se cortó. */
+export function limpiarCopiasAMedias(): number {
+  const dir = systemBackupDir();
+  if (!fs.existsSync(dir)) return 0;
+  const restos = fs.readdirSync(dir).filter((f) => SAFE_FILE.test(f) && f.endsWith('.db.tmp'));
+  for (const f of restos) fs.rmSync(path.join(dir, f), { force: true });
+  return restos.length;
 }
 
 /** El día del calendario del servidor, el mismo con el que decide el planificador. */

@@ -12,6 +12,8 @@
  *     → stdout: {"ok":true,"aplicado":false,"serverIp":{…},"cloudflare":{…}}
  *   docker run … node server/dist/tools/copias.js supresiones <ruta de un skyway.db>
  *     → stdout: [{…fila de la tabla supresiones…}, …]
+ *   docker run … -e DATA_DIR=<carpeta restaurada> … node server/dist/tools/copias.js documento <DOC…>
+ *     → stdout: {"referencia":"DOC…","ficheros":[{"clase":"original","bytes":…,"sha256":"…"}]}
  *
  * `inventario` solo lee la base: cada servicio con sus contenedores (réplicas
  * incluidas), sus volúmenes (`serviceVolumeNames`, la misma lista que mide el
@@ -38,6 +40,11 @@
  * aplicar al arrancar las supresiones hechas después de la copia restaurada
  * (RGPD 2, criterio de Legal). Una base sin la tabla da `[]`.
  *
+ * `documento` lee un documento guardado (`documentos.ts`) de una carpeta de datos
+ * restaurada en un sitio temporal: lo descifra con la clave de la copia y
+ * comprueba su huella. Solo da tamaños y huellas, nunca el título ni el
+ * contenido. Lo usa el ensayo de restauración (`scripts/copias/ensayo.sh`).
+ *
  * La salida nunca lleva secretos: ni variables, ni tokens, ni la configuración
  * de los servicios (secretos de webhook, argumentos de compilación). Código 1 y
  * el motivo en stderr si algo falla; los avisos van a stderr con el prefijo
@@ -61,6 +68,7 @@ import {
   setSetting,
 } from '../db';
 import { configuredReplicas, replicaName, serviceVolumeNames } from '../docker/containers';
+import { comprobarDocumento } from '../documentos';
 import { DatabaseConfig, ImageConfig, ProjectRow, ServiceRow, ServiceType } from '../types';
 import { ENTRADA_SALIDA_PROCESO, EntradaSalida, ErrorHerramienta, leerOpciones, mensajeDeError } from './argumentos';
 
@@ -69,6 +77,7 @@ const USO = [
   '  copias inventario',
   '  copias repuntar --ip-anterior <IPv4> --ip-nueva <IPv4> [--aplicar si]',
   '  copias supresiones <ruta de skyway.db>',
+  '  copias documento <referencia>',
 ].join('\n');
 
 /* ------------------------------- Inventario ------------------------------- */
@@ -346,6 +355,18 @@ function supresiones(argv: readonly string[], io: EntradaSalida): number {
   return 0;
 }
 
+/* -------------------------------- Documento ------------------------------- */
+
+/** La misma regla que `scripts/copias/ensayo.sh`. */
+const RE_REFERENCIA = /^DOC[0-9]{8,12}$/;
+
+async function documento(argv: readonly string[], io: EntradaSalida): Promise<number> {
+  const [referencia] = argv;
+  if (argv.length !== 1 || !RE_REFERENCIA.test(referencia)) throw new ErrorHerramienta(USO);
+  io.out(JSON.stringify({ referencia, ficheros: await comprobarDocumento(referencia) }));
+  return 0;
+}
+
 /* --------------------------------- Entrada -------------------------------- */
 
 /** Ejecuta la herramienta y devuelve el código de salida. La base de datos ya debe estar abierta. */
@@ -355,6 +376,7 @@ export async function ejecutarCopias(argv: readonly string[], io: EntradaSalida)
     if (orden === 'inventario') return inventario(resto, io);
     if (orden === 'repuntar') return await repuntar(resto, io);
     if (orden === 'supresiones') return supresiones(resto, io);
+    if (orden === 'documento') return await documento(resto, io);
     throw new ErrorHerramienta(USO);
   } catch (err) {
     io.err(mensajeDeError(err));
