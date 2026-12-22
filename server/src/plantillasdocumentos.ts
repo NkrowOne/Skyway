@@ -309,14 +309,14 @@ Para cualquier consulta sobre este presupuesto, puede escribirnos a hola@nubimio
     subtitulo: 'Anexo al contrato de protección de datos',
     entrada: '',
     aviso:
-      'Antes de enviarlo: el contrato de protección de datos de esta cuenta incluye a Google en sus subencargados, la cuenta de Google tiene el pago activado y la web muestra el aviso del asistente.',
+      'Antes de enviarlo, lo revisa Legal. Comprueba también que el contrato de protección de datos de esta cuenta incluye a Google en sus subencargados, que la cuenta de Google tiene el pago activado y que la web muestra el aviso del asistente.',
     campos: [
       { id: 'del_negocio', rotulo: 'Forma de nombrar el negocio', tipo: 'texto', valor: 'del negocio', ayuda: 'Por ejemplo: del despacho, de la clínica o del taller.' },
       { id: 'asesoramiento', rotulo: 'Asesoramiento que no ofrece', tipo: 'texto', valor: 'asesoramiento profesional', ayuda: 'Por ejemplo: asesoramiento jurídico.' },
       { id: 'excluido', rotulo: 'Información que no debe recibir', tipo: 'texto', valor: 'otra información confidencial', ayuda: 'Se añade a las categorías especiales de datos. En un despacho: información de un caso.' },
-      { id: 'plazo', rotulo: 'Plazo de las conversaciones', tipo: 'texto', valor: 'doce (12) meses', ayuda: 'El que aplica la web, contado desde el último mensaje.' },
+      { id: 'plazo', rotulo: 'Plazo de las conversaciones', tipo: 'texto', valor: 'doce (12) meses', ayuda: 'El que aplica de verdad la web, contado desde el último mensaje.' },
     ],
-    cuerpo: `**1. Objeto.** Este anexo completa el contrato de protección de datos firmado entre {{cliente}} (el «Cliente») y Nubimio, y añade a su objeto el asistente con inteligencia artificial del sitio web del Cliente. En lo que no diga este anexo se aplica el contrato.
+    cuerpo: `**1. Objeto.** Este anexo completa el contrato de protección de datos firmado entre el Cliente y Nubimio, y añade a su objeto el asistente con inteligencia artificial del sitio web del Cliente. En lo que no diga este anexo se aplica el contrato.
 
 **2. Tratamiento.** Para preparar cada respuesta, Nubimio envía a Google los mensajes del visitante y la información pública del sitio web relacionada con su pregunta. Las conversaciones se guardan en la base de datos del sitio web para que el Cliente pueda consultarlas.
 

@@ -137,6 +137,8 @@ export type Calidad = (typeof CALIDADES)[number];
 const nuevoId = (prefijo: string): string => `${prefijo}_${crypto.randomBytes(10).toString('hex')}`;
 // eslint-disable-next-line no-control-regex
 const limpio = (t: string, max: number): string => t.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, max);
+/** Un texto de varios párrafos: conserva los saltos de línea. */
+const limpioConParrafos = (t: string, max: number): string => t.split(/\r?\n/).map((l) => limpio(l, max)).join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, max);
 
 // ---------------------------------------------------------------------------
 // Ficheros cifrados
@@ -242,14 +244,14 @@ export const llevaFirmaDigital = (b: Buffer): boolean => b.includes('/ByteRange'
 // ---------------------------------------------------------------------------
 
 /** Cabe entero el mensaje al cliente: es la prueba de lo que se le dijo. */
-export const MAX_DETALLE = 1000;
+export const MAX_DETALLE = 2000;
 
 const huellaEvento = (anterior: string, e: Omit<EventoRow, 'id' | 'huella'>): string =>
   sha256(JSON.stringify([anterior, e.documento_id, e.tipo, e.actor, e.detalle, e.ip, e.at]));
 
 function evento(docId: string, tipo: string, actor: Pick<Actor, 'nombre' | 'ip'>, detalle = '', at = Date.now()): void {
   const anterior = negocioGet<{ huella: string }>('SELECT huella FROM documento_eventos WHERE documento_id = ? ORDER BY id DESC LIMIT 1', docId)?.huella ?? '';
-  const e = { documento_id: docId, tipo, actor: limpio(actor.nombre, 200), detalle: limpio(detalle, MAX_DETALLE), ip: limpio(actor.ip, 64), at };
+  const e = { documento_id: docId, tipo, actor: limpio(actor.nombre, 200), detalle: limpioConParrafos(detalle, MAX_DETALLE), ip: limpio(actor.ip, 64), at };
   negocioRun(
     'INSERT INTO documento_eventos (documento_id, tipo, actor, detalle, ip, at, huella) VALUES (?, ?, ?, ?, ?, ?, ?)',
     docId, tipo, e.actor, e.detalle, e.ip, at, huellaEvento(anterior, e),
@@ -803,7 +805,7 @@ export async function avisarCliente(docId: string, actor: Actor): Promise<{ avis
     paragraphs: [
       saludoCorreo(ws?.contact_name),
       `El documento **${d.titulo}** está listo para tu firma. Puedes leerlo y descargarlo en tu Área de clientes.`,
-      ...(mensaje ? [mensaje] : []),
+      ...(mensaje?.split(/\n\s*\n/) ?? []),
       `Abre el documento con el botón y accede con este correo, ${owner.email}. Recibirás otro mensaje con un enlace de acceso de un solo uso, válido durante 15 minutos. Después, abre «Documentos».`,
       'Para la firma en línea, recibirás un código en este correo. También puedes firmar con tu certificado electrónico o en papel y subir el PDF en la misma página.',
     ],

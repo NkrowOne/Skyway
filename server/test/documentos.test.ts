@@ -596,7 +596,7 @@ describe('anexo de servicios a medida', () => {
 describe('anexo del asistente con inteligencia artificial', () => {
   it('se genera con los datos del negocio, sin huecos', async () => {
     const campos = { del_negocio: 'del despacho', asesoramiento: 'asesoramiento jurídico', excluido: 'información de un caso', plazo: 'doce (12) meses' };
-    const texto = rellenar(plantillaDe('anexo_asistente')!.cuerpo, { cliente: 'Ágata', ...campos });
+    const texto = rellenar(plantillaDe('anexo_asistente')!.cuerpo, campos);
     expect(texto).toContain('datos de contacto del despacho');
     expect(texto).toContain('no constituye asesoramiento jurídico');
     expect(texto).not.toMatch(/\{\{|\}\}/);
@@ -608,13 +608,14 @@ describe('anexo del asistente con inteligencia artificial', () => {
 describe('mensaje para el cliente', () => {
   it('va en el correo de aviso, queda guardado y se repite con él', async () => {
     const id = (await generar()).json.documento.id;
-    const enviar = (avisar: boolean) => call('POST', `/api/documentos/${id}/enviar`, conSesion(), { firmo: true, avisar, mensaje: 'Hay un proveedor nuevo.' });
+    const mensaje = `Hay un proveedor nuevo.\n\n${'x'.repeat(1500)}`;
+    const enviar = (avisar: boolean) => call('POST', `/api/documentos/${id}/enviar`, conSesion(), { firmo: true, avisar, mensaje });
     expect((await enviar(false)).status).toBe(400);
     expect(getDocumento(id).estado).toBe('borrador');
     const r = await enviar(true);
     expect(r.json.avisado).toBe(true);
     expect(JSON.stringify(ultimo())).toContain('Hay un proveedor nuevo.');
-    expect(r.json.documento.eventos.find((e: Json) => e.tipo === 'mensaje_cliente').detalle).toBe('Hay un proveedor nuevo.');
+    expect(r.json.documento.eventos.find((e: Json) => e.tipo === 'mensaje_cliente').detalle).toBe(mensaje);
     correo.enviados.length = 0;
     await call('POST', `/api/documentos/${id}/avisar`, conSesion(), {});
     expect(JSON.stringify(ultimo())).toContain('Hay un proveedor nuevo.');
