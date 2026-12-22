@@ -17,7 +17,9 @@
  *   clientes la enseña para aceptarla y el panel envía el aviso por correo.
  */
 import crypto from 'crypto';
+import { fireAlert } from './alerts';
 import { getSetting, negocioAll, negocioGet, negocioRun, setSetting } from './db';
+import type { BillingProfile } from './types';
 import { safeParse } from './util';
 
 export type DocumentoLegalId = 'encargo' | 'dominios';
@@ -247,6 +249,25 @@ export function cuentaConContrato(workspaceId: string): boolean {
  */
 export function registrarFinContrato(workspaceId: string, at = Date.now()): void {
   negocioRun('INSERT INTO contratos_fin (workspace_id, fin_at) VALUES (?, ?) ON CONFLICT (workspace_id) DO NOTHING', workspaceId, at);
+}
+
+/**
+ * El contrato de encargo y las condiciones de dominios llevan los datos del
+ * emisor (la web los lee de `/api/portal/emisor`): cambiarlos cambia un texto ya
+ * aceptado sin que cambie su versión. Se avisa para que Legal decida si hay que
+ * publicar una nueva.
+ */
+export function avisarCambioDeEmisor(antes: BillingProfile, ahora: BillingProfile): void {
+  const cambia = (['companyName', 'taxId', 'address'] as const).some((k) => antes[k].trim() !== '' && antes[k].trim() !== ahora[k].trim());
+  if (!cambia || !legalConfigurado()) return;
+  fireAlert({
+    severity: 'warning',
+    type: 'legal_emisor',
+    title: 'Han cambiado los datos del titular en los documentos legales',
+    message: 'El contrato de encargo y las condiciones de dominios muestran el nombre, el NIF y la dirección del perfil de facturación, que acaban de cambiar.',
+    explanation: 'Revisa si hace falta publicar una versión nueva de los dos documentos (Área de clientes → Contrato de encargo y condiciones de dominios) y avisar a los clientes que ya los aceptaron.',
+    dedupeKey: 'legal:emisor',
+  });
 }
 
 export interface EstadoLegalCuenta {

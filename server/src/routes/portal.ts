@@ -608,6 +608,14 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
     };
   });
 
+  // 3.1 bis Quién es Nubimio en los textos legales de la web (LSSI, art. 10). Lista
+  // cerrada: datos que la ley obliga a publicar y nada más del perfil de
+  // facturación (ni el IBAN, ni su titular, ni el correo de las facturas).
+  app.get('/api/portal/emisor', async () => {
+    const { companyName, taxId, address } = getBillingProfile();
+    return { titular: companyName.trim(), nif: taxId.trim(), domicilio: address.trim() };
+  });
+
   // 3.2 Solicitudes (formulario de la web y Área de clientes)
   app.post('/api/portal/requests', async (req, reply) => {
     const body = parseBody(requestSchema, req.body, reply);
