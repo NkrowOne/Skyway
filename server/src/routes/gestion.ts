@@ -19,6 +19,7 @@ import { currentUser, requireAdmin, requireSession } from '../auth';
 import { brandName, canSendMail } from '../brandmail';
 import { getBillingProfile } from '../company';
 import { config } from '../config';
+import { cuadroDeMando } from '../cuadro';
 import { getGestionKey, insertGestionKey, listAllInvoices, listGestionKeys, listProjects, listWorkspaces, revokeGestionKey } from '../db';
 import { actorGestion, canjearTicketGestion, cerrarSesionGestion, crearSesionGestion, generateGestionKey, gestionAuth, hashGestion } from '../gestionauth';
 import { MailwayPlan, mailwayConfigured, publicPanelUrl, workspaceExternalRef } from '../mailway';
@@ -206,7 +207,9 @@ export async function gestionRoutes(app: FastifyInstance): Promise<void> {
 
     // Cifras de la portada del panel. Cada una sale de la misma función que
     // usa su pantalla en Skyway, para que los dos paneles digan lo mismo.
-    api.get('/api/gestion/resumen', async () => {
+    // Con `?cuadro=1` añade el cuadro de mando (`cuadro.ts`): el menú del panel
+    // pide este resumen en cada página y no lo necesita.
+    api.get('/api/gestion/resumen', async (req) => {
       const profile = getBillingProfile();
       const currency = profile.currency.toUpperCase();
       const termsDays = Number.isFinite(profile.paymentTermsDays) ? profile.paymentTermsDays : 30;
@@ -246,6 +249,7 @@ export async function gestionRoutes(app: FastifyInstance): Promise<void> {
         invoices,
         requests: { new: countNewRequests() },
         currency,
+        ...((req.query as { cuadro?: string }).cuadro === '1' ? { cuadro: cuadroDeMando(currency, ahora.getTime()) } : {}),
       };
     });
 

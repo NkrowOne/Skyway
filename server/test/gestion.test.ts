@@ -748,6 +748,11 @@ describe('rutas propias del panel', () => {
       requests: { new: 0 },
       currency: 'EUR',
     });
+    // El cuadro de mando solo va si se pide: el menú pide el resumen en cada página.
+    const { cuadro, ...igual } = (await call('GET', '/api/gestion/resumen?cuadro=1', gestion())).json;
+    expect(igual).toEqual(r.json);
+    expect(Object.keys(cuadro).sort()).toEqual(['altas', 'captacion', 'copias', 'dinero', 'renovaciones', 'servicios']);
+    expect(cuadro.dinero.cobradoAnioCents).toBe(30_000);
     const conta = await call('GET', '/api/accounting/summary', gestion());
     expect(conta.status).toBe(200);
     expect(r.json.invoices.issuedUnpaid.cents).toBe(conta.json.totals.pending);
@@ -848,7 +853,7 @@ describe('rutas propias del panel', () => {
 
   it('ninguna de las cuatro trae secretos: variables, tokens, claves ni cadenas de conexión', async () => {
     const secretos = [VARIABLE, 'CLAVE_SECRETA', 'DATABASE_URL', 'postgres://', WEBHOOK, 'webhookSecret', 'tienda-privada', 'repoUrl', STRIPE, SMTP_PASS, MAILWAY_TOKEN, clave, hashGestion(clave), skyToken, process.env.JWT_SECRET!];
-    for (const url of ['/api/gestion/ping', '/api/gestion/resumen', '/api/gestion/correo', '/api/gestion/alojamiento']) {
+    for (const url of ['/api/gestion/ping', '/api/gestion/resumen?cuadro=1', '/api/gestion/correo', '/api/gestion/alojamiento']) {
       const r = await call('GET', url, gestion());
       expect(r.status, url).toBe(200);
       for (const secreto of secretos) expect(r.raw.includes(secreto), `${url} trae ${secreto}`).toBe(false);
