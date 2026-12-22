@@ -6,6 +6,7 @@
  * Todos los datos son ficticios.
  */
 import type { BrandMail } from '../../src/brandmail';
+import { correoPrimerosPasos } from '../../src/correobienvenida';
 
 type Antes = {
   heading: string;
@@ -14,6 +15,12 @@ type Antes = {
   action?: { label: string; url: string };
   footnote?: string;
 };
+
+/** El correo real con el saludo y la referencia que añade el alta al enviarlo. */
+function primerosPasos(conWeb: boolean, buzonesPendientes: string[]) {
+  const c = correoPrimerosPasos({ conWeb, dominio: 'clinica-ejemplo.es', buzonesPendientes, areaUrl: 'https://nubimio.com' });
+  return { ...c, kind: 'alta_web', subject: `${c.subject} [ALTA-7KQ2]`, paragraphs: ['Hola, Laura Martín:', ...c.paragraphs] };
+}
 
 export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<BrandMail, 'to' | 'subject'> & { subject: string } }[] = [
   // ---------------------------------------------------------------- altaweb.ts
@@ -168,6 +175,16 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
       action: { label: 'Configurar el correo', url: 'https://nubimio.com/conectar/ejemplo' },
       showUrl: true,
     },
+  },
+  {
+    id: 'alta-web-primeros-pasos',
+    titulo: 'Primeros pasos, a los 7 días de publicar (cliente)',
+    msg: primerosPasos(true, ['info@clinica-ejemplo.es']),
+  },
+  {
+    id: 'alta-correo-primeros-pasos',
+    titulo: 'Primeros pasos, solo correo y buzones configurados (cliente)',
+    msg: primerosPasos(false, []),
   },
   {
     id: 'alta-web-respuesta-aviso',
