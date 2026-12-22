@@ -6022,6 +6022,10 @@ function ensureAltaWebSchema(): void {
   ensureColumn('altas_web', 'buzones_max', 'INTEGER NOT NULL DEFAULT 1');
   ensureColumn('altas_web', 'buzones', 'TEXT');
   ensureColumn('altas_web', 'buzones_creados', "TEXT NOT NULL DEFAULT '[]'");
+  // Lo que ha confirmado el cliente para el aviso legal de su web (JSON; null =
+  // todavía no) y cuándo se le pidió por correo.
+  ensureColumn('altas_web', 'aviso_legal', 'TEXT');
+  ensureColumn('altas_web', 'aviso_pedido_at', 'INTEGER');
 }
 
 
