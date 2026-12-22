@@ -1026,6 +1026,13 @@ describe('configuración del destino y ajustes', () => {
     r = await call('POST', AJUSTES, admin(), { quitarAviso: true });
     expect(r.status, r.raw.toString()).toBe(202);
     expect(unicaPeticion()).toMatchObject({ accion: 'ajustes', quitarAviso: true, cifrado: {} });
+
+    fs.rmSync(carpeta('peticiones'), { recursive: true });
+    expect((await call('POST', AJUSTES, admin(), { borradoCorreo: 'true' })).status).toBe(400);
+    r = await call('POST', AJUSTES, admin(), { borradoCorreo: false });
+    expect(r.status, r.raw.toString()).toBe(202);
+    expect(unicaPeticion()).toMatchObject({ accion: 'ajustes', borradoCorreo: false, cifrado: {} });
+    expect(listAudit({ action: 'copias_externas_ajustes' })[0].detail).toContain('borrado completo del correo eliminado desactivado');
   });
 
   it('el estado nuevo del host se lee: proveedor, región, retención, vigilante y contraseña', async () => {

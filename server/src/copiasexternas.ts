@@ -118,6 +118,8 @@ const estadoSchema = z.object({
   ),
   /** Hay un vigilante externo configurado (su URL es secreta y no sale del host). */
   avisoExterno: campo(z.boolean()),
+  /** Tras la copia diaria, Mailway borra los buzones eliminados también de los ficheros del motor. */
+  borradoCorreo: campo(z.boolean()),
   /** El host ya guarda la contraseña de las copias: cambiarla dejaría ilegibles las existentes. */
   contrasenaGuardada: campo(z.boolean()),
   programacion: campo(
@@ -554,7 +556,7 @@ export type PeticionCopias =
       retencion?: RetencionCopias;
       cifrado: CifradoCopias;
     }
-  | { accion: 'ajustes'; hora?: string; retencion?: RetencionCopias; quitarAviso?: true; cifrado: Pick<CifradoCopias, 'avisoUrl'> };
+  | { accion: 'ajustes'; hora?: string; retencion?: RetencionCopias; quitarAviso?: true; borradoCorreo?: boolean; cifrado: Pick<CifradoCopias, 'avisoUrl'> };
 
 /** Lo que se escribe en `peticiones/<id>.json` (formato del host). */
 export type PeticionEscrita = PeticionDejada<PeticionCopias>;

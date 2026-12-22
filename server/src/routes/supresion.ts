@@ -21,6 +21,7 @@ import {
   finDeDescarga,
   getSupresion,
   pedirSupresion,
+  peticionesFueraDePlazo,
   terminarContrato,
   tieneDeuda,
   vistaSupresion,
@@ -46,7 +47,7 @@ export async function supresionRoutes(app: FastifyInstance): Promise<void> {
   app.register(async (admin) => {
     admin.addHook('preHandler', requireAuth);
     const guardas = [requireAdmin, requireSession];
-    const certificados = () => ({ envio: envioCertificados() !== null, enEspera: certificadosEnEspera() });
+    const certificados = () => ({ envio: envioCertificados() !== null, enEspera: certificadosEnEspera(), fueraDePlazo: peticionesFueraDePlazo() });
 
     admin.get('/api/supresiones/certificados', { preHandler: guardas }, async () => certificados());
 
