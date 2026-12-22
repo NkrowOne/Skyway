@@ -13,7 +13,7 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
 import { closeDb, getService, initDb } from '../src/db';
-import { MAX_REDIRECCIONES, Redireccion, mapaRedirecciones, normalizarRedirecciones, redireccionesCsv, redireccionesGuardadas } from '../src/redireccionesweb';
+import { MAX_REDIRECCIONES, Redireccion, mapaRedirecciones, normalizarRedirecciones, redireccionesCsv, redireccionesGuardadas, reglasPublicables } from '../src/redireccionesweb';
 import type { ImageConfig, StaticSiteOptions } from '../src/types';
 import { huellaOpciones, prepararContexto } from '../src/webestatica';
 
@@ -72,6 +72,16 @@ describe('reglas', () => {
     expect(() => normalizarRedirecciones(muchas(MAX_REDIRECCIONES + 1))).toThrow('hasta');
   });
 
+  it('rechaza las que, codificadas, no caben en un parámetro de nginx', () => {
+    for (const desde of [`/a.asp?x=${'-'.repeat(480)}`, `/${'ñ'.repeat(400)}`]) {
+      expect(() => una(desde)).toThrow('Regla 1: la dirección antigua');
+      expect(() => una(desde)).toThrow('es demasiado larga para el servidor web');
+    }
+    expect(() => una('/a.php', `/${'語'.repeat(490)}`)).toThrow('la dirección nueva');
+    // Una larga corriente sí cabe.
+    una(`/${'a-b-c/'.repeat(60)}x.html?${'id=12345&nombre=casa-en-la-sierra'}`);
+  });
+
   it('una lista guardada que no vale se queda sin efecto', () => {
     expect(redireccionesGuardadas([{ desde: '/a', hacia: '//mal' }])).toEqual([]);
     expect(redireccionesGuardadas('x')).toEqual([]);
@@ -98,6 +108,16 @@ describe('publicación', () => {
     expect(r.avisos.join('\n')).toMatch(/a-carpeta\.php.*no existe/);
     expect(r.avisos.join('\n')).toMatch(/«\/productos» existe/);
     expect(r.conf.match(/"~\*/g)).toHaveLength(1);
+  });
+
+  it('deja fuera, con su aviso, la que nginx no podría leer y publica las demás', () => {
+    const largas = [`/a.asp?x=${'-'.repeat(480)}`, `/${'ñ'.repeat(400)}`].map((desde) => ({ desde, hacia: '/' }));
+    const sitio = temporal();
+    fs.writeFileSync(path.join(sitio, 'index.html'), 'x');
+    const r = reglasPublicables([...largas, { desde: '/vieja.php', hacia: '/' }], sitio, { cleanUrls: true, indicePropio: null });
+    expect(r.reglas).toHaveLength(1);
+    expect(r.avisos).toHaveLength(2);
+    expect(r.avisos[0]).toContain('es demasiado larga para el servidor web');
   });
 
   it('nada de lo escrito llega tal cual a nginx', async () => {

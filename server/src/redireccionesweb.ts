@@ -34,6 +34,11 @@ export interface Redireccion {
 export const MAX_REDIRECCIONES = 200;
 const MAX_LARGO = 500;
 const MAX_PARAMETROS = 5;
+/**
+ * nginx no arranca con un parámetro de más de 4.096 caracteres, y lo escrito
+ * crece al codificarlo: un guion ocupa 19 en el patrón. Se mide lo codificado.
+ */
+const MAX_CODIFICADO = 4000;
 
 export class RedireccionError extends Error {}
 
@@ -118,6 +123,12 @@ function leerDestino(texto: string): { ruta: string; ancla: string } {
   return { ruta, ancla };
 }
 
+const DEMASIADO_LARGA = 'es demasiado larga para el servidor web';
+
+/** Valor de `Location`: la ruta codificada por ciento, con su ancla. */
+const destinoCodificado = (ruta: string, ancla: string): string =>
+  ruta.split('/').map((s) => encodeURIComponent(s).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)).join('/') + (ancla ? `#${ancla}` : '');
+
 /** Compara direcciones como nginx: sin distinguir mayúsculas de la «A» a la «Z». */
 const plana = (s: string): string => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
 
@@ -136,13 +147,16 @@ export function normalizarRedirecciones(lista: readonly Redireccion[]): Redirecc
     let desde = '';
     let hacia = '';
     try {
-      desde = escribirOrigen(leerOrigen(r.desde.trim()));
+      const origen = leerOrigen(r.desde.trim());
+      desde = escribirOrigen(origen);
+      if (patronDe(origen).length > MAX_CODIFICADO) throw new RedireccionError(DEMASIADO_LARGA);
     } catch (err) {
       donde('antigua', r.desde, err);
     }
     try {
       const d = leerDestino(r.hacia.trim());
       hacia = rutaLegible(d.ruta) + (d.ancla ? `#${d.ancla}` : '');
+      if (destinoCodificado(d.ruta, d.ancla).length > MAX_CODIFICADO) throw new RedireccionError(DEMASIADO_LARGA);
     } catch (err) {
       donde('nueva', r.hacia, err);
     }
@@ -216,8 +230,13 @@ export function reglasPublicables(lista: readonly Redireccion[], sitio: string, 
       avisos.push(`Redirección sin efecto: «${r.desde}» existe en la web y se muestra su página.`);
       continue;
     }
-    const codificada = servida.split('/').map((s) => encodeURIComponent(s).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)).join('/');
-    validas.push({ origen, destino: codificada + (ancla ? `#${ancla}` : '') });
+    const destino = destinoCodificado(servida, ancla);
+    // Una regla que nginx no pudiera leer dejaría la web entera sin arrancar.
+    if (Math.max(patronDe(origen).length, destino.length) > MAX_CODIFICADO) {
+      avisos.push(`Redirección sin publicar: «${r.desde.slice(0, 80)}» ${DEMASIADO_LARGA}.`);
+      continue;
+    }
+    validas.push({ origen, destino });
   }
   const peso = (o: Origen): number => (o.parametros.length > 0 ? 0 : o.carpeta ? 2 : 1);
   validas.sort(
