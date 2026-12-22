@@ -775,5 +775,34 @@ comprobar "rclone: y se lista" bash -c "COPIAS_CONFIG_DIR='$DRV/etc' COPIAS_ESTA
 comprobar "rclone: datos de recuperación con DESTINO=drive" \
   bash -c "printf 's\n' | COPIAS_CONFIG_DIR='$DRV/etc' COPIAS_ESTADO_DIR='$DRV/var' bash '$COPIAS' datos-recuperacion -y 2>&1 | grep -qx 'DESTINO=drive'"
 
+seccion "Un proyecto fuera de las copias externas"
+EXC="$TMP/excluido"
+mkdir -p "$EXC/etc" "$DATOS/backups/svc_00000000000000db" "$DATOS/backups/svc_otro"
+cp -p "$COPIAS_CONFIG_DIR/s3.env" "$COPIAS_CONFIG_DIR/contrasena" "$EXC/etc/"
+sed 's#^S3_PREFIJO=.*#S3_PREFIJO=servidor-excluido#; /^RETENCION_/d' "$COPIAS_CONFIG_DIR/config" > "$EXC/etc/config"
+echo volcado-local > "$DATOS/backups/svc_00000000000000db/copia.sql.gz"
+echo de-otro > "$DATOS/backups/svc_otro/copia.sql.gz"
+DEMO=prj_0000000000000001
+excluido() { COPIAS_CONFIG_DIR="$EXC/etc" COPIAS_ESTADO_DIR="$EXC/var" COPIAS_SIN_SYSTEMD=1 bash "$COPIAS" "$@"; }
+excluido copia > "$TMP/exc1.log" 2>&1 || { cat "$TMP/exc1.log"; mal "La copia previa a excluir ha fallado"; }
+EID1="$(excluido lista --json 2>/dev/null | jq -r '.[0].id')"
+printf 'RETIRAR\n' | excluido proyectos-excluidos retirar "$DEMO" > /dev/null 2>&1 && mal "Se ha retirado un proyecto sin excluirlo" || bien "Sin excluirlo antes, no se retira"
+excluido proyectos-excluidos excluir prj_0000000000000002 > /dev/null 2>&1 && mal "Se ha excluido el proyecto de Mailway" || bien "El proyecto de Mailway no se puede excluir"
+excluido proyectos-excluidos excluir "$DEMO" > "$TMP/exc2.log" 2>&1 || { cat "$TMP/exc2.log"; mal "excluir ha fallado"; }
+excluido copia > "$TMP/exc3.log" 2>&1 || { cat "$TMP/exc3.log"; mal "La copia con un proyecto excluido ha fallado"; }
+EID2="$(excluido lista --json 2>/dev/null | jq -r '.[0].id')"
+comprobar "Excluido: ni volúmenes, ni volcado, ni imagen, ni aviso en la copia nueva" \
+  jq -e --arg p "$DEMO" 'all(.elementos[]; .proyecto != $p and ((.nombre // "") | startswith("skyway-demo-") | not)) and all(.skyway.inventario.proyectos[]; .id != $p) and all(.avisos[]; contains("skyway-demo-") | not)' "$EXC/var/ejecuciones/$EID2.json"
+excluido extraer "$TMP/exc-datos" --ejecucion "$EID2" --elemento /volumenes/skyway_skyway-data > "$TMP/exc4.log" 2>&1 || { cat "$TMP/exc4.log"; mal "extraer ha fallado"; }
+comprobar "Excluido: tampoco las copias locales de su base" test ! -e "$TMP/exc-datos/volumenes/skyway_skyway-data/backups/svc_00000000000000db"
+comprobar "Excluido: las de los demás, sí" test -s "$TMP/exc-datos/volumenes/skyway_skyway-data/backups/svc_otro/copia.sql.gz"
+printf 'no\n' | excluido proyectos-excluidos retirar "$DEMO" > /dev/null 2>&1 || true
+comprobar "Sin escribir RETIRAR, la copia anterior lo conserva" jq -e --arg p "$DEMO" 'any(.elementos[]; .proyecto == $p)' "$EXC/var/ejecuciones/$EID1.json"
+printf 'RETIRAR\n' | excluido proyectos-excluidos retirar "$DEMO" > "$TMP/exc5.log" 2>&1 || { cat "$TMP/exc5.log"; mal "retirar ha fallado"; }
+comprobar "Retirado: la copia anterior ya no lo tiene" jq -e --arg p "$DEMO" '.retirados == [$p] and all(.elementos[]; .proyecto != $p) and all(.skyway.inventario.proyectos[]; .id != $p)' "$EXC/var/ejecuciones/$EID1.json"
+excluido restaurar proyecto demo --ejecucion "$EID1" -y > "$TMP/exc6.log" 2>&1 && mal "Se ha podido restaurar un proyecto retirado" || bien "Retirado: no se puede restaurar"
+excluido restaurar volumen copias-prueba-suelto --ejecucion "$EID1" -y > "$TMP/exc7.log" 2>&1 && bien "Lo demás de esa copia se sigue pudiendo restaurar" || { cat "$TMP/exc7.log"; mal "Lo demás de esa copia no se restaura"; }
+excluido comprobar > "$TMP/exc8.log" 2>&1 && bien "Retirado: el repositorio pasa la comprobación" || { cat "$TMP/exc8.log"; mal "comprobar ha fallado tras retirar"; }
+
 printf '\n%d comprobaciones correctas, %d fallos.\n' "$PASOS" "$FALLOS"
 (( FALLOS == 0 ))

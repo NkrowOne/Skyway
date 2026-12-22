@@ -578,6 +578,30 @@ Skyway y Mailway cambian; las copias se pensaron para eso:
 - Orientación: la primera copia ocupa algo menos que los datos (restic
   comprime); cada noche se suma solo lo nuevo.
 
+### 8.1 Dejar un proyecto fuera de las copias externas
+
+Cuando el dueño de los datos no autoriza el destino:
+
+```bash
+sudo skyway copias proyectos-excluidos excluir prj_…   # desde la próxima copia
+sudo skyway copias proyectos-excluidos retirar prj_…   # borra lo ya copiado (pide escribir RETIRAR)
+sudo skyway copias proyectos-excluidos incluir prj_…   # vuelve a entrar
+```
+
+Quedan fuera sus volúmenes, los volcados de sus bases, las imágenes de sus webs
+y las copias locales de sus bases, que viven en la carpeta de datos del panel.
+Con el bloqueo del bucket, lo retirado desaparece del todo unos 31 días después.
+La exclusión se conserva al restaurar en otro servidor. Desde entonces, ese
+proyecto depende solo de las copias locales, en el mismo disco.
+
+**Lo que no alcanza:**
+
+- La base del panel (nombre del proyecto, variables, datos de contacto y de
+  facturación) sigue en las copias.
+- Las copias locales de sus bases que ya iban dentro de los datos del panel en
+  copias anteriores: caducan con ellas, en 7 meses como máximo.
+- El correo: los buzones de todos los clientes comparten almacén.
+
 ## 9. Seguridad y bloqueo de objetos
 
 - **Cifrado:** restic cifra todo (AES-256) con la contraseña de las copias
@@ -696,6 +720,7 @@ comillas). La escriben el panel (§1.0) o `configurar`; se puede editar a mano.
 | `AVISO_URL` | — | Vigilante externo (§1.4) |
 | `IMAGENES` | `si` | `no` para no copiar las imágenes de las webs |
 | `EXCLUIR` | — | Volúmenes que no se copian, separados por espacios |
+| `EXCLUIR_PROYECTOS` | — | Proyectos (`prj_…`) que no salen del servidor, separados por un espacio (§8.1) |
 | `PAUSA_MAXIMA` | `900` | Segundos máximos de pausa en la segunda pasada |
 | `SKYWAY_DIR` / `MAILWAY_DIR` | detectados | Carpetas de los repositorios (`MAILWAY_DIR=no`: sin Mailway) |
 
