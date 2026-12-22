@@ -2339,8 +2339,7 @@ function LogViewerImpl({
                       </button>
                     ))}
                     <p className="mt-1.5 border-t border-line px-1 pt-2 text-xs leading-5 text-sub">
-                      Toca una línea para ver su fecha completa, copiarla o verla en contexto. Al subir a leer, la vista se
-                      pausa; «Reanudar» vuelve a las últimas líneas.
+                      Pulsa una línea para ver su fecha completa, copiarla o verla en contexto. Al desplazarte hacia arriba, la vista se pausa; «Reanudar» vuelve a las últimas líneas.
                     </p>
                     <p className="mt-1 px-1 pb-1 text-xs text-subtle max-sm:hidden">
                       Atajos: «/» o Ctrl+F para buscar; Esc para cerrar.

@@ -481,7 +481,7 @@ export function validarLanzamiento(e: EstadoLanzamiento, productos: Product[], h
   });
   if (catalogo.length + e.libres.length === 0) err.items = 'Elige al menos un producto o añade una línea libre.';
   const c = e.condiciones;
-  if (c.title.trim().length > 160) err.title = 'Como mucho 160 caracteres.';
+  if (c.title.trim().length > 160) err.title = 'Máximo 160 caracteres.';
   const disc = parseDecimal(c.discountPct || '0');
   if (disc == null || disc > 100) err.discountPct = 'Entre 0 y 100.';
   const dep = parseDecimal(c.depositPct || '100');

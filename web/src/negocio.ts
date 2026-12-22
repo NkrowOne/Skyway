@@ -351,9 +351,9 @@ const META_LABEL: Record<string, string> = {
   plan: 'Plan',
   extras: 'Extras',
   web: 'Web actual',
-  respuesta: 'Cómo prefiere la respuesta',
+  respuesta: 'Respuesta preferida',
   sector: 'Sector',
-  origen: 'Cómo nos conoció',
+  origen: 'Origen del contacto',
   empleados: 'Tamaño de la empresa',
 };
 

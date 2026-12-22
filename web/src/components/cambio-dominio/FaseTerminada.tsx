@@ -88,7 +88,7 @@ export default function FaseTerminada({
           </Button>
         )}
         <Button variant="secondary" onClick={onNuevo} className="max-sm:h-11">
-          Empezar otro cambio
+          Iniciar otro cambio
         </Button>
       </div>
 

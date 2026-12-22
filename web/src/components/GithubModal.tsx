@@ -230,7 +230,7 @@ export default function GithubModal({
                           es donde la gente se rendía y se quedaba con los tokens. */}
                       <p className="mt-3 text-sm font-medium">Conectar GitHub sin tokens</p>
                       <p className="mx-auto mt-1 max-w-md text-xs text-sub">
-                        La App se crea una sola vez por servidor. Después, cada cuenta se conecta con un clic.
+                        La App se crea una sola vez por servidor. Después, cada cuenta se conecta desde GitHub sin crear tokens.
                       </p>
                       {appStatus.data?.panelReachable === false && (
                         <p className="mx-auto mt-2 max-w-md text-xs text-warn">
