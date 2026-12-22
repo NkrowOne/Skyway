@@ -33,8 +33,6 @@ export const MAX_BYTES_ZIP = 300 * 1024 * 1024;
 export const MAX_BYTES_SITIO = 1024 * 1024 * 1024;
 /** Archivos por web: más allá, el listado y cada publicación dejan de ser ágiles. */
 export const MAX_ARCHIVOS_SITIO = 20_000;
-/** Lo que el editor del panel abre como texto. */
-export const MAX_BYTES_EDITOR = 1024 * 1024;
 
 const ID_SERVICIO = /^svc_[0-9a-f]{16}$/;
 
@@ -389,13 +387,6 @@ export async function borrarRuta(serviceId: string, rel: string): Promise<boolea
   if (previo.type === 'file') ajustarResumen(serviceId, -previo.size, -1);
   else invalidarResumen(serviceId);
   return true;
-}
-
-/** Vacía la web (la carpeta queda, sin nada dentro). */
-export async function vaciarSitio(serviceId: string): Promise<void> {
-  await fs.promises.rm(carpetaContenido(serviceId), { recursive: true, force: true });
-  await fs.promises.mkdir(carpetaContenido(serviceId), { recursive: true });
-  resumenes.set(serviceId, { bytes: 0, files: 0 });
 }
 
 /**

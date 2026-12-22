@@ -412,11 +412,6 @@ export function runtimeIn(snap: Snapshot, serviceId: string): ServiceRuntime {
   return sample.perReplica[0]?.runtime ?? { ...EMPTY_RUNTIME, state: sample.state };
 }
 
-/** Runtime de la primera réplica: lo que enseñan las fichas de servicio. */
-export async function sampledRuntime(serviceId: string, maxAgeMs: number): Promise<ServiceRuntime> {
-  return runtimeIn(await dockerSnapshot(maxAgeMs), serviceId);
-}
-
 /**
  * Descarta la foto. La llaman las acciones que cambian contenedores (desplegar,
  * arrancar, parar) para que el panel refleje el cambio en la lectura siguiente
