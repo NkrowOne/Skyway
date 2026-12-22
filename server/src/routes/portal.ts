@@ -49,6 +49,7 @@ import { CuentaCorreoError, clienteLocalComprobado, olvidarCorreoCuenta, vistaCo
 import { portalAiSummary } from '../portalai';
 import { countPendingProvisionJobs, runProvisionJobs } from '../provision';
 import { consumoDeCuenta, effectiveQuota, workspaceAllocation, workspacePlan } from '../quota';
+import { portalDocumentosRoutes } from './documentos';
 import { ID_DOCUMENTOS, LegalError, comprobarVersionesVistas, estadoLegalDe, registrarAceptacionesLegales } from '../legal';
 import { comprobarHuellasVistas, confirmarLegalConLaWeb } from '../legalweb';
 import { portalAudit, portalAuth, portalClient, portalError, portalOwner, requirePortalOwner } from '../portalauth';
@@ -827,6 +828,8 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
       void runProvisionJobs({ workspaceId: ws.id, force: true }).catch(() => undefined);
       return { documentos: estadoLegalDe(ws.id) };
     });
+
+    await portalDocumentosRoutes(cuenta);
 
     cuenta.get('/api/portal/accounts/:ws/mail', async (req, reply) => {
       try {

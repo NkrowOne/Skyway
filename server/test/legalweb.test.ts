@@ -186,7 +186,7 @@ describe('la huella de las cláusulas', () => {
       partes: sha256('Ana\nNIF Ana'),
     });
     // La copia guardada también dice a dónde lleva cada enlace; la de una web sin marcas no cambia.
-    expect(textoDePagina(html)).toContain('con https://a.test/?a=1&b=2 estas condiciones');
+    expect(textoDePagina(html)).toBe('Versión Lo presta Ana al cliente. NIF Ana Plazo: 30 días & “más”, con estas condiciones Otra cosa\n\nEnlaces: https://a.test/?a=1&b=2');
     expect(textoDePagina('<main><a href="/x">Uno</a></main>')).toBe('Uno');
     expect(huellasDePagina('<main>sin marca</main>')).toBeNull();
   });

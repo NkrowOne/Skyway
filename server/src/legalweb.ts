@@ -220,6 +220,11 @@ export function huellaVigente(documento: DocumentoLegalId, version: string): str
   );
 }
 
+/** El último texto leído de una versión; vacío si no se ha leído ninguno. */
+export function textoVigente(documento: DocumentoLegalId, version: string): string {
+  return textoLegal(huellaVigente(documento, version))?.texto ?? '';
+}
+
 export function textoLegal(huella: string): { documento: DocumentoLegalId; version: string; texto: string; at: number } | undefined {
   return negocioGet('SELECT documento, version, texto, at FROM textos_legales WHERE huella = ? ORDER BY at DESC LIMIT 1', huella);
 }

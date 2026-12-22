@@ -33,22 +33,25 @@ function soloTexto(html: string): string {
 }
 
 /** A dónde lleva un enlace también se acepta (las condiciones del registrador): forma parte del texto. */
-const conEnlaces = (html: string): string => html.replace(/<a\b[^>]*?\shref="([^"]*)"[^>]*>/gi, ' $1 ');
+const RE_ENLACE = /<a\b[^>]*?\shref="([^"]*)"[^>]*>/gi;
+const conEnlaces = (html: string): string => html.replace(RE_ENLACE, ' $1 ');
 
 const RE_DOCUMENTO = /<div\b[^>]*\bdata-legal="texto"[^>]*>([\s\S]*?)<\/div>/;
 const RE_PARTES = /<([a-z][a-z0-9]*)\b[^>]*\bdata-legal="partes"[^>]*>([\s\S]*?)<\/\1>/g;
 
 /**
  * El texto del contenido principal de la página, sin menús: la copia que se
- * guarda. Si la página marca el documento, con la dirección de cada enlace; si
- * no, sin ella, para que las copias de una web anterior sigan siendo iguales.
+ * guarda. Si la página marca el documento, termina con las direcciones de sus
+ * enlaces; van al final porque los contratos comparan sus cláusulas con esta
+ * copia palabra por palabra (`documentos.ts`).
  */
 export function textoDePagina(html: string): string {
   const desde = html.search(/<main[\s>]/i);
   const hasta = html.lastIndexOf('</main>');
   if (desde < 0 || hasta < desde) return '';
-  const contenido = html.slice(desde, hasta).replace(/<(script|style|nav)\b[\s\S]*?<\/\1>/gi, ' ');
-  return soloTexto(RE_DOCUMENTO.test(contenido) ? conEnlaces(contenido) : contenido);
+  const texto = soloTexto(html.slice(desde, hasta).replace(/<(script|style|nav)\b[\s\S]*?<\/\1>/gi, ' '));
+  const enlaces = [...(RE_DOCUMENTO.exec(html)?.[1] ?? '').matchAll(RE_ENLACE)].map((m) => soloTexto(m[1]));
+  return enlaces.length ? `${texto}\n\nEnlaces: ${enlaces.join(' ')}` : texto;
 }
 
 export const sha256 = (texto: string): string => crypto.createHash('sha256').update(texto, 'utf8').digest('hex');
