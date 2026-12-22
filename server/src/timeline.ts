@@ -15,6 +15,7 @@
  * se copia el detalle interno. Quien actúa se pinta «Tú» o con el nombre de la
  * marca; nunca el correo de un administrador. No hay IP ni costes.
  */
+import { KINDS_DEL_ALTA } from './provision';
 import { brandName } from './brandmail';
 import { emailDelActor, getProject, getService, getUser, listWorkspaceUsers, negocioAll, negocioGet } from './db';
 import type { UserRow } from './types';
@@ -936,7 +937,8 @@ const CLIENTE_EVENTO_PRESUPUESTO: Record<string, (n: string) => string> = {
   rejected: (n) => `Presupuesto ${n} rechazado`,
   comment: (n) => `Comentario en el presupuesto ${n}`,
   transfer_notified: (n) => `Transferencia del presupuesto ${n} comunicada`,
-  recurring_activated: (n) => `Servicios del presupuesto ${n} iniciados`,
+  // Se registra al cobrar: la web o el correo aún pueden tardar en estar activos.
+  recurring_activated: (n) => `Hemos empezado a preparar los servicios del presupuesto ${n}`,
   paid: (n) => `Presupuesto ${n} pagado`,
   expired: (n) => `Presupuesto ${n} caducado`,
 };
@@ -1082,11 +1084,16 @@ function etiquetaTrabajo(payload: unknown): string {
 
 function mapTrabajoHecho(f: Fila): Mapeado {
   const label = etiquetaTrabajo(f.payload);
+  // Una web, un dominio o unos buzones terminan su trabajo al abrir el alta, no al
+  // estar activos; y el correo que los acompaña no sirve hasta que esta acaba.
+  const kind = texto(f.kind);
+  const enCurso = KINDS_DEL_ALTA.has(kind) || (kind === 'mail' && !!f.con_alta);
+  const title = enCurso ? 'Servicio en preparación' : 'Servicio activado';
   return {
     category: 'service',
     ...(f.quote_id ? { link: { type: 'quote' as const, id: texto(f.quote_id) } } : {}),
-    admin: { title: 'Servicio activado', detail: label, actor: 'sistema' },
-    cliente: { title: 'Servicio activado', ...(label ? { detail: label } : {}) },
+    admin: { title, detail: label, actor: 'sistema' },
+    cliente: { title, ...(label ? { detail: label } : {}) },
   };
 }
 
@@ -1206,7 +1213,7 @@ function fuentes(workspaceId: string, c: Contexto): Fuente[] {
   if (existeTabla('provision_jobs')) {
     lista.push({
       prefix: 'job-ok:',
-      select: 'j.id, j.quote_id, j.payload',
+      select: `j.id, j.quote_id, j.payload, j.kind, EXISTS (SELECT 1 FROM provision_jobs a WHERE a.workspace_id = j.workspace_id AND a.quote_id = j.quote_id AND a.kind IN (${[...KINDS_DEL_ALTA].map((k) => `'${k}'`).join(', ')})) AS con_alta`,
       from: 'provision_jobs j',
       where: "j.workspace_id = ? AND j.status = 'done' AND j.done_at IS NOT NULL",
       params: [workspaceId],
