@@ -185,8 +185,9 @@ export default function UsersPage() {
                 )}
               </div>
               <div className="flex flex-wrap items-center gap-3 text-xs text-subtle">
-                <span className="flex items-center gap-1">
-                  <Boxes size={11} />
+                <span className="flex min-w-0 items-center gap-1">
+                  <Boxes size={11} className="shrink-0" />
+                  <span className="min-w-0">
                   {u.role === 'admin'
                     ? 'todas las cuentas'
                     : u.role === 'owner'
@@ -196,6 +197,7 @@ export default function UsersPage() {
                           ? `${u.workspaceName}: sin proyectos`
                           : 'sin proyectos asignados'
                         : u.projectIds.map(projectName).join(', ')}
+                  </span>
                 </span>
                 <span className="flex items-center gap-1">
                   <Fingerprint size={11} /> {u.passkeys} passkey{u.passkeys === 1 ? '' : 's'}

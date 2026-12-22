@@ -33,6 +33,19 @@ const TIPO_CORREO: Record<string, string> = {
   admin_notice: 'Aviso interno',
   test: 'Prueba',
   preparado: 'Correo preparado',
+  renewal_reminder: 'Recordatorio de renovación',
+  mailbox_full: 'Buzón próximo a su límite',
+  assistant_usage: 'Uso del asistente',
+  alta_web: 'Aviso del alta web',
+  legal_sign: 'Documento para firmar',
+  legal_code: 'Código para firmar',
+  legal_copy: 'Copia de un documento firmado',
+  legal_change: 'Cambio en un texto legal',
+  legal_fin_contrato: 'Fin de los servicios',
+  legal_supresion: 'Certificado de supresión',
+  access_export: 'Descarga de datos',
+  whatsapp_codigo: 'Código de WhatsApp',
+  whatsapp_vinculado: 'Número de WhatsApp vinculado',
 };
 
 export function tipoCorreo(kind: string): string {

@@ -117,7 +117,7 @@ function Comprobacion({
     {
       ok: (gestion ?? []).some((k) => k.status === 'active'),
       texto: 'Clave de gestión creada',
-      detalle: 'Opcional. Para llevar el negocio desde el panel de la web pública.',
+      detalle: 'Opcional. Para gestionar el negocio desde el panel de la web pública.',
       to: '#panel-nubimio',
       accion: 'Crear una clave',
       opcional: true,
@@ -128,7 +128,7 @@ function Comprobacion({
     <section className="card">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
         <h2 className="text-base font-semibold">Lista de comprobación</h2>
-        {!cargando && <StatusBadge pill tone={pendientes === 0 ? 'ok' : 'warn'} label={pendientes === 0 ? 'Todo listo' : `${pendientes} pendiente${pendientes === 1 ? '' : 's'}`} />}
+        {!cargando && <StatusBadge pill tone={pendientes === 0 ? 'ok' : 'warn'} label={pendientes === 0 ? 'Configuración completa' : `${pendientes} pendiente${pendientes === 1 ? '' : 's'}`} />}
       </div>
       {cargando ? (
         <div className="flex flex-col gap-3 p-4" aria-busy>
@@ -213,7 +213,7 @@ function LogoCorreos({ custom }: { custom: boolean }) {
       <div>
         <span className="block text-sm font-medium">Logotipo de los correos</span>
         <span className="block text-xs text-subtle">
-          PNG claro sobre fondo transparente, a doble tamaño (por ejemplo, 264 × 56 px), de 200 KB como máximo. Va incrustado en cada correo. {custom ? 'Ahora lleva el subido.' : 'Ahora lleva el de Nubimio.'}
+          PNG claro sobre fondo transparente, a doble tamaño (por ejemplo, 264 × 56 px), de 200 KB como máximo. Va incrustado en cada correo. {custom ? 'Logotipo actual: el que has subido.' : 'Logotipo actual: el de Nubimio.'}
         </span>
       </div>
       <div className="flex flex-wrap items-center gap-3">
@@ -311,7 +311,7 @@ function AjustesPortal({ q }: { q: UseQueryResult<PortalSettings> }) {
               <input className="input" type="email" autoCapitalize="none" value={d.supportEmail} onChange={(e) => set({ supportEmail: e.target.value })} />
             </Field>
           </div>
-          <Field label="Actividad" hint="Sale junto a la marca en el pie de los correos, por ejemplo «Webs, correo profesional y agentes de IA». El WhatsApp del pie es el número público de Ajustes → WhatsApp.">
+          <Field label="Actividad" hint="Aparece junto a la marca en el pie de los correos, por ejemplo «Webs, correo profesional y agentes de IA». El WhatsApp del pie es el número público de Ajustes → WhatsApp.">
               <input className="input" maxLength={120} value={d.activity ?? ''} onChange={(e) => set({ activity: e.target.value })} />
             </Field>
           <LogoCorreos custom={!!d.customLogo} />
@@ -392,7 +392,7 @@ function Autoservicio({ q }: { q: UseQueryResult<PortalSettings> }) {
     <section id="autoservicio" className="card scroll-mt-20">
       <div className="border-b border-line px-4 py-3">
         <h2 className="text-base font-semibold">Gestiones disponibles para el cliente</h2>
-        <p className="mt-0.5 text-xs text-subtle">Cada cambio se guarda al momento y se aplica en el Área de clientes y en el panel. Con una gestión desactivada, el cliente solo puede consultar y tú haces los cambios.</p>
+        <p className="mt-0.5 text-xs text-subtle">Cada cambio se guarda automáticamente y se aplica en el Área de clientes y en el panel. Con una gestión desactivada, el cliente solo puede consultar y tú haces los cambios.</p>
       </div>
       {q.isError ? (
         <ErrorState compact title="No se han podido cargar los ajustes" error={q.error} onRetry={() => q.refetch()} retrying={q.isFetching} />
@@ -440,7 +440,7 @@ function Claves({ q }: { q: UseQueryResult<{ keys: PortalKey[] }> }) {
     mutationFn: (id: string) => api.del(`/portal-admin/keys/${id}`),
     onSuccess: () => {
       setRevocando(null);
-      toast('Clave revocada: deja de funcionar al instante', 'ok');
+      toast('La clave se ha revocado y ya no funciona', 'ok');
       queryClient.invalidateQueries({ queryKey: ['portal-keys'] });
     },
     onError: (err: Error) => toast(err.message, 'err'),
@@ -534,7 +534,7 @@ function Claves({ q }: { q: UseQueryResult<{ keys: PortalKey[] }> }) {
               <CopyButton value={nueva} title="Copiar clave" />
             </div>
             <div className="flex justify-end">
-              <Button onClick={() => setNueva(null)}>Ya la he copiado</Button>
+              <Button onClick={() => setNueva(null)}>Cerrar</Button>
             </div>
           </div>
         )}
@@ -545,7 +545,7 @@ function Claves({ q }: { q: UseQueryResult<{ keys: PortalKey[] }> }) {
         onClose={() => setRevocando(null)}
         onConfirm={() => revocando && revocar.mutate(revocando.id)}
         title="Revocar clave"
-        message={`La clave «${revocando?.name ?? ''}» dejará de funcionar al instante. Si la web pública la está usando, el Área de clientes dejará de estar disponible hasta que configures otra.`}
+        message={`La clave «${revocando?.name ?? ''}» dejará de funcionar de inmediato. Si la web pública la está usando, el Área de clientes dejará de estar disponible hasta que configures otra.`}
         confirmLabel="Revocar"
         loading={revocar.isPending}
       />
@@ -581,7 +581,7 @@ function PanelNubimio({ q }: { q: UseQueryResult<{ keys: PortalKey[] }> }) {
     mutationFn: (id: string) => api.del(`/gestion-admin/keys/${id}`),
     onSuccess: () => {
       setRevocando(null);
-      toast('Clave revocada: deja de funcionar al instante', 'ok');
+      toast('La clave se ha revocado y ya no funciona', 'ok');
       refrescar();
     },
     onError: (err: Error) => toast(err.message, 'err'),
@@ -594,7 +594,7 @@ function PanelNubimio({ q }: { q: UseQueryResult<{ keys: PortalKey[] }> }) {
         <div className="min-w-0 flex-1 basis-64">
           <h2 className="text-base font-semibold">Panel de Nubimio</h2>
           <p className="mt-0.5 text-xs leading-5 text-subtle">
-            Con una clave de gestión, el panel de la web pública lleva el negocio: cuentas, presupuestos, facturas, catálogo, correo y consumo. La web la guarda en{' '}
+            Con una clave de gestión, el panel de la web pública administra el negocio: cuentas, presupuestos, facturas, catálogo, correo y consumo. La web la guarda en{' '}
             <span className="font-mono">SKYWAY_GESTION_KEY</span>, junto a <span className="font-mono">SKYWAY_URL</span>.
           </p>
           <p className="text-xs leading-5 text-subtle">
@@ -681,7 +681,7 @@ function PanelNubimio({ q }: { q: UseQueryResult<{ keys: PortalKey[] }> }) {
               <CopyButton value={nueva} title="Copiar clave" />
             </div>
             <div className="flex justify-end">
-              <Button onClick={() => setNueva(null)}>Ya la he copiado</Button>
+              <Button onClick={() => setNueva(null)}>Cerrar</Button>
             </div>
           </div>
         )}
@@ -692,7 +692,7 @@ function PanelNubimio({ q }: { q: UseQueryResult<{ keys: PortalKey[] }> }) {
         onClose={() => setRevocando(null)}
         onConfirm={() => revocando && revocar.mutate(revocando.id)}
         title="Revocar clave de gestión"
-        message={`La clave «${revocando?.name ?? ''}» dejará de funcionar al instante. Si la web pública la está usando, su panel dejará de estar disponible hasta que configures otra.`}
+        message={`La clave «${revocando?.name ?? ''}» dejará de funcionar de inmediato. Si la web pública la está usando, su panel dejará de estar disponible hasta que configures otra.`}
         confirmLabel="Revocar"
         loading={revocar.isPending}
       />
@@ -749,7 +749,7 @@ function ClavesCaptacion() {
     mutationFn: (id: string) => api.del(`/captacion-admin/keys/${id}`),
     onSuccess: () => {
       setRevocando(null);
-      toast('Clave revocada: deja de funcionar al instante', 'ok');
+      toast('La clave se ha revocado y ya no funciona', 'ok');
       refrescar();
     },
     onError: (err: Error) => toast(err.message, 'err'),
@@ -767,7 +767,7 @@ function ClavesCaptacion() {
             <span className="font-mono">SKYWAY_CAPTACION_KEY</span>, junto a <span className="font-mono">SKYWAY_URL</span>, en los ajustes del entorno donde se ejecuta.
           </p>
           <p className="text-xs leading-5 text-subtle">
-            Solo abre las oportunidades y las bajas y, si se marca al crearla, las respuestas de los buzones: no lee cuentas ni facturas, no borra ni lista bajas y caduca siempre.
+            Solo abre las oportunidades y las bajas y, si se marca al crearla, las respuestas de los buzones: no lee cuentas ni facturas, no elimina ni lista bajas y caduca siempre.
           </p>
         </div>
         <Button size="sm" onClick={() => setCreando(true)}>
@@ -861,7 +861,7 @@ function ClavesCaptacion() {
               <CopyButton value={nueva} title="Copiar clave" />
             </div>
             <div className="flex justify-end">
-              <Button onClick={() => setNueva(null)}>Ya la he copiado</Button>
+              <Button onClick={() => setNueva(null)}>Cerrar</Button>
             </div>
           </div>
         )}
@@ -872,7 +872,7 @@ function ClavesCaptacion() {
         onClose={() => setRevocando(null)}
         onConfirm={() => revocando && revocar.mutate(revocando.id)}
         title="Revocar clave de captación"
-        message={`La clave «${revocando?.name ?? ''}» dejará de funcionar al instante. La herramienta de prospección no podrá guardar oportunidades ni preparar correos hasta que configures otra.`}
+        message={`La clave «${revocando?.name ?? ''}» dejará de funcionar de inmediato. La herramienta de prospección no podrá guardar oportunidades ni preparar correos hasta que configures otra.`}
         confirmLabel="Revocar"
         loading={revocar.isPending}
       />
@@ -907,7 +907,7 @@ function BuzonesCaptacion() {
       <div className="border-b border-line px-4 py-3">
         <h2 className="text-base font-semibold">Buzones de respuestas</h2>
         <p className="mt-0.5 text-xs leading-5 text-subtle">
-          Skyway los lee cada 10 minutos y no borra ni marca nada. Cada respuesta la revisa y la envía una persona desde el panel de Nubimio. Escribe la dirección del buzón: las claves para leer y contestar las crea Skyway en Mailway y no se muestran.
+          Skyway los lee cada 10 minutos, sin eliminar ni marcar ningún mensaje. Cada respuesta la revisa y la envía una persona desde el panel de Nubimio. Escribe la dirección del buzón: las claves para leer y contestar las crea Skyway en Mailway y no se muestran.
         </p>
       </div>
       {q.isError ? (
@@ -1154,7 +1154,7 @@ function AjustesPresupuestos() {
           <Field
             label="Cancelar el pedido sin pagar (días)"
             error={errs.cancelUnpaidDays}
-            hint="Días tras aceptar sin que conste el pago. Solo afecta a los pedidos que esperan al cobro para empezar y se avisa a la administración. Debe coincidir con las condiciones del presupuesto. 0 = no cancelar"
+            hint="Días tras aceptar sin que conste el pago. Solo afecta a los pedidos que esperan al cobro para empezar. La administración recibe un aviso. Debe coincidir con las condiciones del presupuesto. 0 = no cancelar."
           >
             <input
               className="input tnum"

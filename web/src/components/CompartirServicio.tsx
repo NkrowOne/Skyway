@@ -77,8 +77,8 @@ export default function CompartirServicio({ serviceId }: { serviceId: string }) 
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-subtle">
             <span>Sus variables, como referencia desde esos proyectos:</span>
-            <span className="inline-flex items-center gap-1 rounded-md border border-dashed border-acc/40 px-1.5 py-0.5 font-mono text-acc-soft">
-              {referencia}
+            <span className="inline-flex max-w-full items-center gap-1 rounded-md border border-dashed border-acc/40 px-1.5 py-0.5 font-mono text-acc-soft">
+              <span className="min-w-0 break-all">{referencia}</span>
             </span>
           </div>
         </>
