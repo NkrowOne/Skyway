@@ -79,14 +79,13 @@ import {
   acceptedClientRefs,
 } from './mailway';
 import { countPendingProvisionJobs } from './provision';
-import { DOCUMENTO_CONFORMIDAD } from './conformidadweb';
 import { vaciarEncargo } from './encargosweb';
 import { separarMinutosDeCuenta } from './minutostrabajo';
 import { exportacionEnCurso, suprimirExportaciones } from './exportaciones';
 import { haceMeses } from './plazos';
 import { PurgeBlockedError, purgeProject } from './purge';
 import { suprimirDocumentos } from './documentos';
-import { finDeContrato, reanudarContratos, registrarFinContrato } from './legal';
+import { DOCUMENTO_CONFORMIDAD, finDeContrato, reanudarContratos, registrarFinContrato } from './legal';
 import { WorkspaceRow } from './types';
 import { id as newId } from './util';
 
@@ -589,7 +588,7 @@ async function enviarCertificado(s: SupresionRow): Promise<void> {
     'Las facturas, bloqueadas durante 6 años (Código de Comercio, art. 30).',
     'La aceptación del contrato de encargo y de las condiciones de dominios, bloqueada durante 5 años (Código Civil, art. 1964.2).',
     ...(negocioGet('SELECT 1 FROM aceptaciones_legales WHERE workspace_id = ? AND documento = ? LIMIT 1', s.workspace_id, DOCUMENTO_CONFORMIDAD)
-      ? ['La conformidad con la web entregada y el presupuesto aceptado al que se refiere, bloqueados durante 5 años por el mismo motivo.']
+      ? ['La conformidad con la web entregada y el presupuesto aceptado al que se refiere, bloqueados durante 5 años desde el fin del contrato para atender posibles reclamaciones.']
       : []),
     ...(tieneDocumentos(s.workspace_id) ? ['Los contratos y documentos firmados, bloqueados durante 5 años por el mismo motivo.'] : []),
     ...(s.deuda

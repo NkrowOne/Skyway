@@ -20,7 +20,6 @@
  */
 import crypto from 'crypto';
 import { fireAlert } from './alerts';
-import type { DOCUMENTO_CONFORMIDAD } from './conformidadweb';
 import { auditSystem } from './audit';
 import { getSetting, negocioAll, negocioGet, negocioRun, setSetting } from './db';
 import type { BillingProfile } from './types';
@@ -32,6 +31,9 @@ export const DOCUMENTOS_LEGALES: readonly { id: DocumentoLegalId; titulo: string
   { id: 'encargo', titulo: 'Contrato de protección de datos' },
   { id: 'dominios', titulo: 'Condiciones de dominios' },
 ];
+
+/** La conformidad del cliente con su web a medida (`conformidadweb.ts`): no es de la contratación, y comparte tabla y plazo. */
+export const DOCUMENTO_CONFORMIDAD = 'conformidad_web';
 
 export const ID_DOCUMENTOS = DOCUMENTOS_LEGALES.map((d) => d.id) as [DocumentoLegalId, ...DocumentoLegalId[]];
 

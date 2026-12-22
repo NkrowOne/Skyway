@@ -53,7 +53,8 @@ import {
   updateWorkspace,
 } from '../src/db';
 import { RUTAS_GESTION } from '../src/gestionauth';
-import { HUELLA_CONFORMIDAD } from '../src/conformidadweb';
+import { textoConformidad } from '../src/conformidadweb';
+import { getQuote } from '../src/quotes';
 import { bloquearEncargo, conformidadDelCliente } from '../src/encargosweb';
 import { aceptacionesDe } from '../src/legal';
 import { registrarMinutos } from '../src/minutostrabajo';
@@ -595,7 +596,8 @@ describe('la deuda y las exportaciones', () => {
       commit,
     );
     const duena = listWorkspaceUsers(ws.id)[0];
-    conformidadDelCliente(enc, ws.id, { commit, texto: HUELLA_CONFORMIDAD, nombre: 'Ana Ruiz' }, duena);
+    const { huella } = textoConformidad(getQuote(quo)!);
+    conformidadDelCliente(enc, ws.id, { commit, texto: huella, nombre: 'Ana Ruiz' }, duena);
     registrarMinutos({ workspaceId: ws.id, encargoId: enc, concepto: 'construccion', quien: 'agente', minutos: 45, referencia: `panel-${ws.slug}`, actor: 'x' });
     bloquearEncargo(enc, 'Ana no contesta', { nombre: 'administración', admin: true });
     const avisos = () => negocioAll('SELECT id FROM alerts WHERE dedupe_key GLOB ?', `encargo_web:${enc}:*`);
@@ -606,7 +608,7 @@ describe('la deuda y las exportaciones', () => {
     expect(avisos()).toHaveLength(0);
     expect(negocioGet<{ customer_name: string }>('SELECT customer_name FROM quotes WHERE id = ?', quo)!.customer_name).toBe('Cliente suprimido');
     const prueba = () => aceptacionesDe(ws.id).find((a) => a.documento === 'conformidad_web');
-    expect(prueba()).toMatchObject({ nombre: `Ana Ruiz <${duena.email}>`, huella: HUELLA_CONFORMIDAD });
+    expect(prueba()).toMatchObject({ nombre: `Ana Ruiz <${duena.email}>`, huella });
     expect(JSON.parse(prueba()!.presupuesto!)).toMatchObject({ numero: `P-${ws.slug}`, cliente: 'Ana Ruiz', titulo: 'Web' });
     expect(correo.enviados.find((m) => m.kind === 'legal_supresion')!.paragraphs.join(' ')).toContain('La conformidad con la web entregada');
     expect(negocioAll('SELECT minutos FROM minutos_trabajo WHERE workspace_id = ? OR encargo_id = ? OR referencia = ?', ws.id, enc, `panel-${ws.slug}`)).toHaveLength(0);

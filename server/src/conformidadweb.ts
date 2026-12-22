@@ -11,32 +11,54 @@
  */
 import { createHash } from 'node:crypto';
 import { negocioRun } from './db';
-import type { QuoteRow } from './quotes';
+import { DOCUMENTO_CONFORMIDAD } from './legal';
+import { QuoteRow, acceptedContent, segundoPagoPendiente } from './quotes';
 import { id as newId, safeParse } from './util';
 
-export const DOCUMENTO_CONFORMIDAD = 'conformidad_web';
+// Textos de Legal (22-12-2026): no se cambian sin su visto bueno.
+const CASILLA =
+  'He revisado mi web en la dirección de prueba y doy mi conformidad con esta versión, para que Nubimio la publique en mi dominio.';
+const NOTA =
+  'Antes de publicarla haremos una última comprobación. Si después quieres otros cambios, te diremos el precio antes de empezar. Los fallos de funcionamiento se corrigen sin coste mientras tengas el servicio contratado.';
+const NOTA_SEGUNDO_PAGO = 'Al publicar la web se emitirá la factura del segundo pago, según tu presupuesto.';
+
+export interface TextoConformidad {
+  /** La casilla que marca. */
+  contenido: string;
+  /** Lo que lee debajo; un párrafo por línea. */
+  nota: string;
+  /** SHA-256 de las dos. */
+  huella: string;
+}
+
+const completo = (t: Pick<TextoConformidad, 'contenido' | 'nota'>): string => `${t.contenido}\n${t.nota}`;
 
 /**
- * Lo que lee el cliente junto al botón. La web lo enseña tal cual y devuelve su
- * huella: si se cambia aquí, quien tuviera la página abierta lo vuelve a leer.
+ * Lo que lee el cliente antes de dar su conformidad. La web lo enseña tal cual y
+ * devuelve la huella: si entretanto cambia, tiene que volver a leerlo.
  */
-export const TEXTO_CONFORMIDAD =
-  'He revisado mi web en la dirección de prueba y doy mi conformidad con esta versión, para que Nubimio la publique en mi dominio.';
-export const HUELLA_CONFORMIDAD = createHash('sha256').update(TEXTO_CONFORMIDAD).digest('hex');
+export function textoConformidad(q: QuoteRow): TextoConformidad {
+  const t = { contenido: CASILLA, nota: segundoPagoPendiente(q) ? `${NOTA}\n${NOTA_SEGUNDO_PAGO}` : NOTA };
+  return { ...t, huella: createHash('sha256').update(completo(t)).digest('hex') };
+}
 
-/** Lo mínimo del presupuesto para saber qué se contrató: sin dirección, contacto ni notas. */
+/**
+ * Lo mínimo para saber qué se contrató: la versión que aceptó el cliente, sin
+ * dirección, contacto ni notas.
+ */
 function presupuestoAceptado(q: QuoteRow): string {
+  const c = acceptedContent(q);
   return JSON.stringify({
     numero: q.number,
-    cliente: q.customer_name,
-    nif: q.tax_id,
-    titulo: q.title,
-    introduccion: q.intro,
-    condiciones: q.terms,
-    lineas: safeParse<unknown[]>(q.lines, []),
-    descuentoPct: q.discount_pct,
-    anticipoPct: q.deposit_pct,
-    moneda: q.currency,
+    cliente: c.customerName,
+    nif: c.taxId,
+    titulo: c.title,
+    introduccion: c.intro,
+    condiciones: c.terms,
+    lineas: c.lines,
+    descuentoPct: c.discountPct,
+    anticipoPct: c.depositPct,
+    moneda: c.currency,
     aceptado: q.accepted_at,
     aceptacion: q.acceptance ? safeParse<unknown>(q.acceptance, null) : null,
   });
@@ -45,6 +67,8 @@ function presupuestoAceptado(q: QuoteRow): string {
 export interface DatosConformidad {
   workspaceId: string;
   presupuesto: QuoteRow;
+  /** El que ha leído el cliente. */
+  texto: TextoConformidad;
   commit: string;
   urlPrueba: string;
   nombre: string;
@@ -59,9 +83,9 @@ export function guardarPruebaDeConformidad(c: DatosConformidad): void {
   negocioRun(
     'INSERT INTO textos_legales (documento, version, huella, texto, url, at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING',
     DOCUMENTO_CONFORMIDAD,
-    HUELLA_CONFORMIDAD.slice(0, 12),
-    HUELLA_CONFORMIDAD,
-    TEXTO_CONFORMIDAD,
+    c.texto.huella.slice(0, 12),
+    c.texto.huella,
+    completo(c.texto),
     '',
     c.at,
   );
@@ -78,7 +102,7 @@ export function guardarPruebaDeConformidad(c: DatosConformidad): void {
     `${c.nombre} <${c.email}>`,
     c.userId,
     c.presupuesto.id,
-    HUELLA_CONFORMIDAD,
+    c.texto.huella,
     presupuestoAceptado(c.presupuesto),
   );
 }

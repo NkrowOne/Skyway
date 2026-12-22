@@ -7,7 +7,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { closeDb, createUser, createWorkspaceRow, initDb, insertApiToken, insertPortalKey, negocioAll, negocioGet, negocioRun } from '../src/db';
-import { HUELLA_CONFORMIDAD, TEXTO_CONFORMIDAD } from '../src/conformidadweb';
+import { textoConformidad } from '../src/conformidadweb';
+import { getQuote } from '../src/quotes';
 import { RESERVA_MS, encargosParaExportar } from '../src/encargosweb';
 import { RUTAS_ENCARGOS } from '../src/encargoswebauth';
 import { registrarMinutos } from '../src/minutostrabajo';
@@ -107,7 +108,9 @@ async function hastaCliente(id: string): Promise<Record<string, string>> {
   return con;
 }
 
-const conforme = (commit: string) => ({ commit, texto: HUELLA_CONFORMIDAD, nombre: 'Ana Dueña' });
+/** El de un presupuesto sin segundo pago, como los de estas pruebas. */
+const TEXTO = () => textoConformidad(getQuote(presupuesto())!);
+const conforme = (commit: string) => ({ commit, texto: TEXTO().huella, nombre: 'Ana Dueña' });
 const cancelar = (id: string) => ok('POST', url(id, '/cancelar'), sesion, { motivo: 'Fin de la prueba' });
 
 beforeAll(async () => {
@@ -382,7 +385,7 @@ describe('área de clientes', () => {
     await falla('not_found', 'POST', `/api/portal/accounts/${otraWs.id}/encargos/${id}/conformidad`, comoCliente(otroDueno), conforme(A));
     expect((await call('POST', `/api/portal/accounts/${ws.id}/encargos/${id}/conformidad`, comoCliente(otroDueno), conforme(A))).status).toBe(403);
 
-    expect(visto.texto).toEqual({ contenido: TEXTO_CONFORMIDAD, huella: HUELLA_CONFORMIDAD });
+    expect(visto.texto).toEqual(TEXTO());
     await falla('otro_texto', 'POST', `/api/portal/accounts/${ws.id}/encargos/${id}/conformidad`, comoCliente(dueno), { ...conforme(A), texto: 'f'.repeat(64) });
     await falla('otra_version', 'POST', `/api/portal/accounts/${ws.id}/encargos/${id}/conformidad`, comoCliente(dueno), conforme(B));
     await ok('POST', `/api/portal/accounts/${ws.id}/encargos/${id}/conformidad`, comoCliente(dueno), conforme(A));
@@ -398,12 +401,29 @@ describe('área de clientes', () => {
       version: `${q.number} · ${A}`,
       url: 'https://prueba.nubimio.test',
       nombre: `Ana Dueña <${dueno.email}>`,
-      huella: HUELLA_CONFORMIDAD,
+      huella: TEXTO().huella,
       presupuesto: { numero: q.number, cliente: 'Clínica Secreta SL', titulo: 'Web' },
     });
-    expect(negocioGet<{ texto: string }>('SELECT texto FROM textos_legales WHERE huella = ?', HUELLA_CONFORMIDAD)!.texto).toBe(TEXTO_CONFORMIDAD);
+    expect(negocioGet<{ texto: string }>('SELECT texto FROM textos_legales WHERE huella = ?', TEXTO().huella)!.texto).toBe(`${TEXTO().contenido}\n${TEXTO().nota}`);
     await cancelar(id);
     expect((await lista(dueno, ws)).find((e) => e.id === id)).toBeUndefined();
+  });
+});
+
+describe('texto de la conformidad', () => {
+  it('con un segundo pago pendiente lo avisa en otra línea, y es otra huella', () => {
+    const q = presupuesto();
+    const sin = textoConformidad(getQuote(q)!);
+    expect(sin.nota.split('\n')).toHaveLength(1);
+    const linea = { id: 'l1', label: 'Web', qty: 1, unitCents: 50000, taxable: true, period: 'once' };
+    negocioRun('UPDATE quotes SET deposit_pct = 50, lines = ? WHERE id = ?', JSON.stringify([linea]), q);
+    const con = textoConformidad(getQuote(q)!);
+    expect(con.nota).toBe(`${sin.nota}\nAl publicar la web se emitirá la factura del segundo pago, según tu presupuesto.`);
+    expect(con.contenido).toBe(sin.contenido);
+    expect(con.huella).not.toBe(sin.huella);
+    // Con pago único no hay segundo pago, aunque el presupuesto tenga líneas.
+    negocioRun('UPDATE quotes SET deposit_pct = 100 WHERE id = ?', q);
+    expect(textoConformidad(getQuote(q)!)).toEqual(sin);
   });
 });
 

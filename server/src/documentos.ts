@@ -29,9 +29,8 @@ import { brandName, canSendMail, contextoMarca, fechaCorreo, notifyAdmin, portal
 import { getBillingProfile } from './company';
 import { ParteDocumento, renderDocumentoPdf } from './contratopdf';
 import { getWorkspace, listWorkspaceUsers, negocioAll, negocioGet, negocioRun, transaction } from './db';
-import { DOCUMENTO_CONFORMIDAD } from './conformidadweb';
 import { sinAcentos } from './documentosesquema';
-import { DOCUMENTOS_LEGALES, documentoLegal } from './legal';
+import { DOCUMENTO_CONFORMIDAD, DOCUMENTOS_LEGALES, documentoLegal } from './legal';
 import { estadoLegalWeb, sincronizarLegalWeb, textoVigente } from './legalweb';
 import { CASOS, CasoId, Plantilla, coincideConPublicado, mismosSubencargados, plantillaDe, rellenar, tipoDocumento } from './plantillasdocumentos';
 import { UserRow, WorkspaceRow } from './types';
