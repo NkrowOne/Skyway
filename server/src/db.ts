@@ -6100,6 +6100,15 @@ function ensureCaptacionSchema(): void {
   }
   ensureColumn('captacion_oportunidades', 'respondio_at', 'INTEGER');
   ensureColumn('captacion_oportunidades', 'cierre_auto_at', 'INTEGER');
+  // Lectura con IA (`respuestasia.ts`): el resumen no lleva datos personales; el
+  // borrador sí puede, va cifrado y se borra al atender la respuesta.
+  ensureColumn('captacion_respuestas', 'categoria', 'TEXT');
+  ensureColumn('captacion_respuestas', 'resumen', 'TEXT');
+  ensureColumn('captacion_respuestas', 'borrador', 'TEXT');
+  ensureColumn('captacion_respuestas', 'ia_estado', 'TEXT');
+  ensureColumn('captacion_respuestas', 'ia_motivo', 'TEXT');
+  ensureColumn('captacion_respuestas', 'ia_intentos', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('captacion_respuestas', 'enviada_at', 'INTEGER');
   // Leer los buzones es un permiso aparte: ninguna clave anterior lo gana sola.
   ensureColumn('captacion_keys', 'lee_respuestas', 'INTEGER NOT NULL DEFAULT 0');
 }

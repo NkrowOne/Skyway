@@ -1275,7 +1275,7 @@ en la actividad `plazos_purgados` si borró algo.
 | `actividad` | `audit_log` | 12 meses. Con una alerta crítica abierta, desde 30 días antes de que empezara |
 | `correo_enviado` | `mail_log` | 12 meses; el asunto se vacía a los 30 días |
 | `captacion` | `captacion_oportunidades` | 12 meses desde el último cambio, salvo las `aceptada`. `captacion_bajas` nunca se borra |
-| `respuestas` | `captacion_respuestas` | 12 meses desde que se recibió el correo. Sin su texto ni su remitente, que no se guardan |
+| `respuestas` | `captacion_respuestas` | 12 meses desde que se recibió el correo. Sin su texto ni su remitente, que no se guardan. El borrador, cifrado, se borra al atenderla |
 | `aceptaciones` | `aceptaciones_legales` | 5 años desde el fin del contrato (`contratos_fin`, al eliminar la cuenta) |
 | `facturas` | `workspace_invoices` | Nunca se borran solas: a los 6 años de su emisión se abre un aviso |
 
@@ -3582,8 +3582,8 @@ tenga la contraseña de un buzón (decisión de Dirección, 22-12-2026).
   navegador: basta la dirección, y Skyway crea la contraseña de aplicación en
   Mailway y la guarda cifrada (`captacion.buzon.<uso>`). Desconectar la revoca.
 - Solo lectura: las peticiones pasan por la lista cerrada `METODOS_LECTURA`
-  (`Mailbox/query`, `Email/query`, `Email/get`). No se envía, borra, mueve ni
-  marca nada; los adjuntos no se descargan y los enlaces no se abren.
+  (`Mailbox/query`, `Email/query`, `Email/get`). No se borra, mueve ni marca
+  nada; los adjuntos no se descargan y los enlaces no se abren.
 - El texto y el remitente no se guardan: se leen del buzón en cada consulta.
   `captacion_respuestas` solo dice qué correo es, de qué oportunidad y si está
   atendido.
@@ -3593,12 +3593,33 @@ tenga la contraseña de un buzón (decisión de Dirección, 22-12-2026).
 - Una baja inequívoca (el asunto «baja» o una primera frase que lo pide) se
   registra sola, aunque no se pueda comprobar el remitente: ante la duda no se
   le vuelve a escribir. En el buzón de soporte, nunca.
-- Leerlas exige el permiso `lee_respuestas` de la clave, que se marca al crearla;
-  las demás reciben `403 captacion_sin_permiso`.
+- Ver la lista exige el permiso `lee_respuestas` de la clave, que se marca al
+  crearla; las demás reciben `403 captacion_sin_permiso`.
+
+**Qué ve cada uno** (`respuestasia.ts`; Dirección y Legal, 22-12-2026). Las
+sesiones de agente no pueden ver datos personales de los clientes:
+
+- Una sesión con la clave `skc_` (o con un token `sky_`) solo recibe el `slug`,
+  el tipo, la categoría y un resumen. `resumenSeguro` comprueba en el servidor
+  que el resumen no lleve nombres, correos ni teléfonos; si hay duda, lo cambia
+  entero por una frase fija.
+- El mensaje y el borrador solo los ve una persona, en el panel de Nubimio
+  (`requirePersona`: sesión del navegador o clave de gestión con su sesión).
+- La IA de uso interno (§6.9.3) clasifica y prepara el borrador. Recibe el asunto
+  y el texto, nunca la dirección. Lo que habla de salud, lo que llega de un
+  despacho y las reclamaciones no pasan por ella (`motivoAMano`): quedan
+  `a_mano`. También sin clave, con el tope alcanzado o tras tres fallos.
+- Enviar lo hace siempre una persona, mensaje a mensaje (`respuestasenvio.ts`),
+  con una clave de Mailway que solo envía desde ese buzón. No sale con un dato
+  entre corchetes sin completar, sin la firma, dos veces, a quien está de baja ni,
+  sin confirmarlo, a un remitente que no se ha podido comprobar.
 
 | Ruta | Qué hace |
 |---|---|
-| `GET /api/captacion/respuestas?todas=1&slug=` | Las pendientes o, con `todas=1`, las de los últimos 30 días: `{ respuestas, buzones }`. `502 buzon` si el servidor de correo no responde. |
+| `GET /api/captacion/respuestas?todas=1&slug=` | Las pendientes o, con `todas=1`, las de los últimos 30 días: `{ respuestas, buzones }`, sin datos personales. |
+| `GET /api/captacion-admin/respuestas`, `GET …/:id` | Una persona: la lista con el negocio y el estado de la IA, y una respuesta con su mensaje, su borrador, los importes que no están en el catálogo y si se puede enviar. |
+| `POST /api/captacion-admin/respuestas/:id/enviar` | Una persona: `{ texto, remitenteComprobado? }`. La contesta en su hilo y la da por atendida. |
+| `POST /api/captacion-admin/respuestas/:id/atendida`, `…/baja` | Una persona: la cierra sin contestar o registra la baja de quien escribió. |
 | `POST /api/captacion/respuestas/:id/atendida` | La da por atendida. Con `{ slug }` dice de quién era una sin identificar. |
 | `POST /api/captacion/oportunidades/:slug/respondio` | Apunta a mano que respondió (por teléfono o WhatsApp). |
 | `GET /api/captacion-admin/buzones` | Administrador: estado de los dos buzones. |
@@ -3627,6 +3648,21 @@ panel de Nubimio.
   posterior sin identificar, no se cierra ninguna. Retirar solo borra el servicio
   `maqueta-<slug>` del proyecto «Maquetas».
 - Pruebas: `server/test/captacion-circuito.test.ts`.
+
+#### 6.9.3 IA de uso interno (`iainterna.ts`)
+
+La que usa la propia empresa (hoy, para leer respuestas), aparte del gateway que
+se revende. En Contabilidad → IA → «IA de uso interno».
+
+- **Clave propia**, «Clave de Anthropic para uso interno». Si falta, no se usa la
+  del gateway: no hay IA y se abre un aviso. Cifrada, solo se cambia con la sesión
+  del navegador (`PUT /api/ai/interna`, se comprueba antes de guardarla) y nunca
+  se devuelve (`GET` solo dice si está).
+- **Tope al mes** (15 € si no se cambia). Al alcanzarlo no se hace ninguna
+  petición más hasta el mes siguiente.
+- **Gasto** medido con las tarifas de §7.2.3 y apuntado en el registro de consumo
+  con la cuenta `interno`, que nunca se factura.
+- Los errores de la API no se registran con su mensaje: podría repetir el texto.
 
 ### 6.10 «Pendiente»: la bandeja del propietario (`pendientes.ts`, `resumendiario.ts`)
 

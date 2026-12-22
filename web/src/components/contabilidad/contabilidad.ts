@@ -81,6 +81,7 @@ export const SECCIONES_AJUSTES = [
 /** Secciones de «IA». */
 export const SECCIONES_IA = [
   { id: 'gateway', label: 'Gateway de IA' },
+  { id: 'ia-interna', label: 'IA de uso interno' },
   { id: 'margen', label: 'Beneficio por modelo' },
   { id: 'proveedores', label: 'Proveedores y cobro' },
 ] as const;

@@ -1417,6 +1417,11 @@ async function correoRegistros(a: AltaRow, dns: EstadoDns, recordatorio: boolean
         `Ya hemos creado ${buzones.length === 1 ? 'su buzón' : 'sus buzones'}: ${buzones.join(', ')}. Configúrelos con los botones de este correo; los enlaces caducan a los 14 días.`,
         `**Al cambiar el registro MX, todo el correo de ${a.dominio} se recibirá en Nubimio** y dejará de llegar a su proveedor actual. Compruebe que en la lista están todas las direcciones que utiliza: los mensajes a una dirección sin buzón se devolverán a quien los envía. Si falta alguna, no haga el cambio y responda a este correo.`,
         'Cuando la lista sea correcta, añada los registros que aparecen abajo en el panel de su proveedor de dominio y elimine los registros MX anteriores.',
+        ...(dns.registros.some((r) => r.tipo === 'TXT' && /^"?v=spf1\b/i.test(r.valor))
+          ? [
+              'Si su dominio ya tiene un registro SPF (un TXT que empieza por "v=spf1"), no añada otro: responda a este correo y le indicaremos cómo unirlos. Dos registros SPF pueden hacer que sus mensajes no lleguen.',
+            ]
+          : []),
         'Los mensajes que ya tiene no se trasladan de forma automática. No dé de baja su correo actual hasta haberlos guardado. Durante las primeras 48 horas, revise también el buzón anterior: el cambio puede tardar en llegar a todos los servidores.',
       ],
       details: [{ label: 'Dominio', value: a.dominio ?? '' }, ...filasDeRegistros(dns)],

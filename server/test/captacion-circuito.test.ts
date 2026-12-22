@@ -250,7 +250,8 @@ describe('presupuesto de una oportunidad', () => {
     expect((await call('GET', '/api/captacion-admin/embudo', con(claveLee))).status).toBe(403);
     expect(RUTAS_GESTION.has('GET /api/captacion-admin/embudo')).toBe(true);
     expect(RUTAS_GESTION.has('GET /api/captacion/respuestas')).toBe(false);
-    expect([...RUTAS_GESTION].some((r) => r.includes('captacion-admin/buzones') || r.includes('captacion-admin/keys'))).toBe(false);
+    expect((await call('GET', '/api/captacion-admin/respuestas', con(claveLee))).status).toBe(403);
+    expect([...RUTAS_GESTION].some((r) => r.includes('ai/interna') || r.includes('captacion-admin/buzones') || r.includes('captacion-admin/keys'))).toBe(false);
   });
 });
 
@@ -281,12 +282,11 @@ describe('buzones de captación y soporte', () => {
     oportunidad('ruiz', 'presentada', {}, DIA);
     llega({ de: 'Hola@Ruiz.es', texto: 'Me interesa.\n\nEl lun, 21 dic 2026, Nubimio escribió:\n> Su web' });
     const [r] = await pendientes();
-    expect(r).toMatchObject({ slug: 'ruiz', negocio: 'Negocio ruiz', tipo: 'respuesta', de: 'hola@ruiz.es', texto: 'Me interesa.', autenticado: true, buzon: RESPUESTAS });
-    expect(r.messageId).toMatch(/@cliente\.es$/);
-    expect(r.references).toEqual(['propuesta@web.nubimio.test']);
+    expect(r).toMatchObject({ slug: 'ruiz', tipo: 'respuesta', lectura: 'pendiente', resumen: null });
+    expect(JSON.stringify(r)).not.toMatch(/hola@ruiz\.es|Me interesa|Negocio/);
     expect(getCaptacionOportunidad('ruiz')!.respondio_at).not.toBeNull();
     await respuestasCaptacionTick();
-    const avisos = () => listAlerts({ openOnly: true }).filter((a) => a.type === 'captacion_respuesta');
+    const avisos = () => listAlerts({ openOnly: true }).filter((a) => a.type === 'captacion_respuesta' && a.dedupe_key !== 'captacion:respuestas-ia');
     expect(avisos()).toHaveLength(1);
     expect(JSON.stringify(avisos())).not.toContain('Me interesa');
     expect((await call('POST', `/api/captacion/respuestas/${r.id}/atendida`, con(claveLee), {})).status).toBe(200);
@@ -301,9 +301,9 @@ describe('buzones de captación y soporte', () => {
     llega({ de: 'juan@taller.es' });
     llega({ de: 'gemelos@gmail.com' });
     const r = await pendientes();
-    expect(r.map((x) => [x.de, x.slug, x.tipo])).toEqual([
-      ['juan@taller.es', 'taller', 'respuesta'],
-      ['gemelos@gmail.com', null, 'sin_identificar'],
+    expect(r.map((x) => [x.slug, x.tipo])).toEqual([
+      ['taller', 'respuesta'],
+      [null, 'sin_identificar'],
     ]);
     await call('POST', `/api/captacion/respuestas/${r[0].id}/atendida`, con(claveLee), {});
     await call('POST', `/api/captacion/respuestas/${r[1].id}/atendida`, con(claveLee), { slug: 'gemelo-b' });
@@ -343,13 +343,13 @@ describe('buzones de captación y soporte', () => {
     expect([...METODOS_LECTURA].some((m) => /set|import|copy|submission/i.test(m))).toBe(false);
   });
 
-  it('con el buzón caído responde 502 y guarda el motivo', async () => {
+  it('con el buzón caído la lista lo dice y guarda el motivo', async () => {
     llega({ de: 'nadie@desconocido.es' });
     await respuestasCaptacionTick();
     jmap.caido = true;
     const r = await call('GET', '/api/captacion/respuestas', con(claveLee));
-    expect(r.status).toBe(502);
-    expect(r.json.code).toBe('buzon');
+    expect(r.status).toBe(200);
+    expect(r.json.buzones[0].error).toMatch(/503/);
     expect((await call('GET', '/api/captacion-admin/buzones', admin())).json.buzones[0].error).toMatch(/503/);
   });
 

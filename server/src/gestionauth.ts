@@ -174,9 +174,15 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   'PUT /api/remitente',
 
   // Captación: el embudo (solo lectura) y el borrador de presupuesto de una
-  // oportunidad. Sin sus claves ni los buzones.
+  // oportunidad. Lo que contestan negocios y clientes: leerlo y contestarlo es de
+  // una persona, mensaje a mensaje. Sin las claves, los buzones ni la IA interna.
   'GET /api/captacion-admin/embudo',
   'POST /api/captacion-admin/oportunidades/:slug/presupuesto',
+  'GET /api/captacion-admin/respuestas',
+  'GET /api/captacion-admin/respuestas/:id',
+  'POST /api/captacion-admin/respuestas/:id/enviar',
+  'POST /api/captacion-admin/respuestas/:id/atendida',
+  'POST /api/captacion-admin/respuestas/:id/baja',
 
   // Solicitudes que llegan por la web.
   'GET /api/requests',

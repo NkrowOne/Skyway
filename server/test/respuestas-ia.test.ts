@@ -1,0 +1,321 @@
+/**
+ * Lo que contestan negocios y clientes: qué pasa por la IA, qué ve un hilo y qué
+ * solo ve una persona, y cómo se contesta. Mailway, JMAP y Anthropic son dobles.
+ */
+import type { FastifyInstance } from 'fastify';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { buildApp } from '../src/app';
+import { hashCaptacion } from '../src/captacionauth';
+import { filaRespuesta, respuestasCaptacionTick, vistaSegura } from '../src/captacionrespuestas';
+import {
+  closeDb,
+  createProduct,
+  getCaptacionOportunidad,
+  getSetting,
+  guardarCaptacionOportunidad,
+  initDb,
+  insertCaptacionKey,
+  listAlerts,
+  listAudit,
+  negocioAll,
+  setSetting,
+} from '../src/db';
+import { estadoIaInterna, gastoInternoCents } from '../src/iainterna';
+import { importesDesconocidos, motivoAMano, respuestasIaTick, resumenSeguro } from '../src/respuestasia';
+import { referencias } from '../src/respuestasenvio';
+import { randomToken } from '../src/util';
+import { MW_BASE, MW_TOKEN, fakeFetch, mw } from './mailwayfake';
+
+type Json = any;
+const SAME_ORIGIN = { 'sec-fetch-site': 'same-origin' };
+const CLAVE_IA = 'sk-ant-secreta-interna';
+const PENDIENTES = '/api/captacion/respuestas';
+const ADMIN = '/api/captacion-admin/respuestas';
+let app: FastifyInstance;
+let cookie = '';
+let tokenApi = '';
+let claveLee = '';
+const persona = () => ({ cookie, ...SAME_ORIGIN });
+const con = (clave: string) => ({ authorization: `Bearer ${clave}` });
+
+async function call(method: 'GET' | 'POST' | 'PUT', url: string, headers: Record<string, string>, body?: unknown) {
+  const r = await app.inject({
+    method,
+    url,
+    headers: body === undefined ? headers : { ...headers, 'content-type': 'application/json' },
+    payload: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return { status: r.statusCode, body: r.body, json: r.json() as Json };
+}
+
+const correos: { id: string; de: string; asunto: string; texto: string; at: number; dmarc: boolean }[] = [];
+const ia = {
+  peticiones: [] as { clave: string; cuerpo: Json }[],
+  estado: 200,
+  stop: 'end_turn',
+  salida: { categoria: 'interesado', resumen: 'Quiere seguir adelante.', borrador: 'Buenos días:\n\nGracias por su respuesta.' } as Json,
+  uso: { input_tokens: 1_000_000, output_tokens: 100_000 },
+};
+const envios: { clave: string; cuerpo: Json; idempotencia: string }[] = [];
+let envioFalla = false;
+
+function jmap(url: string, init?: RequestInit): Response {
+  if (url.endsWith('/.well-known/jmap')) return Response.json({ apiUrl: 'https://mail.example.com/jmap/', primaryAccounts: { 'urn:ietf:params:jmap:mail': 'c' } });
+  const methodResponses = (JSON.parse(String(init?.body)).methodCalls as [string, Json, string][]).map(([m, args, tag]) => {
+    if (m === 'Mailbox/query') return [m, { ids: ['inbox'] }, tag];
+    if (m === 'Email/query') return [m, { ids: [] }, tag];
+    const list = correos
+      .filter((c) => (args.ids ? args.ids.includes(c.id) : true))
+      .map((c) => ({
+        id: c.id,
+        from: [{ email: c.de }],
+        subject: c.asunto,
+        receivedAt: new Date(c.at).toISOString(),
+        messageId: [`${c.id}@cliente.es`],
+        references: ['propuesta@web.nubimio.test'],
+        textBody: [{ partId: '1' }],
+        bodyValues: { 1: { value: c.texto } },
+        'header:Authentication-Results:asText:all': [c.dmarc ? 'dmarc=pass' : 'dmarc=fail'],
+      }));
+    return [m, { list }, tag];
+  });
+  return Response.json({ methodResponses });
+}
+
+function anthropic(url: string, init?: RequestInit): Response {
+  const clave = (new Headers(init?.headers).get('authorization') ?? '').slice(7);
+  if (url.includes('/v1/models/')) {
+    return clave === CLAVE_IA ? Response.json({ id: 'claude-sonnet-5-6', type: 'model' }) : Response.json({ type: 'error', error: { type: 'authentication_error', message: 'x' } }, { status: 401 });
+  }
+  ia.peticiones.push({ clave, cuerpo: JSON.parse(String(init?.body)) });
+  if (ia.estado !== 200) return Response.json({ type: 'error', error: { type: 'invalid_request_error', message: 'el texto privado' } }, { status: ia.estado });
+  return Response.json({
+    id: `msg_${ia.peticiones.length}`,
+    type: 'message',
+    role: 'assistant',
+    model: 'claude-sonnet-5-6',
+    stop_reason: ia.stop,
+    content: [{ type: 'text', text: JSON.stringify(ia.salida) }],
+    usage: ia.uso,
+  });
+}
+
+let n = 0;
+/** Llega un correo, Skyway lo lee y, después, la IA. Devuelve el id de la respuesta. */
+async function llega(c: { slug?: string; de?: string; asunto?: string; texto: string; dmarc?: boolean; sector?: string }): Promise<string> {
+  const id = `m${++n}`;
+  const slug = c.slug ?? `negocio-${n}`;
+  if (!c.de) {
+    guardarCaptacionOportunidad({ slug, id_fuente: `osm:${slug}`, nombre: `Negocio ${slug}`, estado: 'presentada', datos: JSON.stringify({ correo: `ana.lopez@${slug}.es`, sector: c.sector ?? 'taller' }) });
+  }
+  correos.push({ id, de: c.de ?? `ana.lopez@${slug}.es`, asunto: c.asunto ?? 'Re: Su web', texto: c.texto, at: Date.now() - 1000, dmarc: c.dmarc !== false });
+  await respuestasCaptacionTick();
+  await respuestasIaTick();
+  return negocioAll<{ id: string }>('SELECT id FROM captacion_respuestas WHERE jmap_id = ?', id)[0].id;
+}
+/** Sin pasar por la ruta, que pone en marcha otra lectura con la IA en segundo plano. */
+const segura = async (id: string) => vistaSegura(filaRespuesta(id)!);
+const TEXTO = 'Buenos días:\n\nGracias por su respuesta.\n\nUn cordial saludo,\nNubimio';
+
+beforeAll(async () => {
+  initDb();
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (entrada: string | URL | Request, init?: RequestInit) => {
+      const url = String(entrada instanceof Request ? entrada.url : entrada);
+      if (url.startsWith('https://mail.example.com/')) return jmap(url, init);
+      if (url.startsWith('https://api.anthropic.com/')) return anthropic(url, init);
+      if (url === `${MW_BASE}/v1/send`) {
+        const h = new Headers(init?.headers);
+        envios.push({ clave: (h.get('authorization') ?? '').slice(7), cuerpo: JSON.parse(String(init?.body)), idempotencia: h.get('idempotency-key') ?? '' });
+        return envioFalla ? Response.json({ error: 'No disponible' }, { status: 503 }) : Response.json({ id: 's1', status: 'sent' });
+      }
+      return fakeFetch(url, init as never);
+    }),
+  );
+  app = buildApp();
+  await app.ready();
+  const setup = await app.inject({ method: 'POST', url: '/api/auth/setup', payload: { email: 'admin@example.com', password: 'contraseña1' }, headers: SAME_ORIGIN });
+  cookie = String(setup.headers['set-cookie']).split(';')[0];
+  tokenApi = (await call('POST', '/api/tokens', persona(), { name: 'Agente' })).json.token;
+  expect(tokenApi).toMatch(/^sky_/);
+  expect((await call('PUT', '/api/mailway/config', persona(), { baseUrl: MW_BASE, token: MW_TOKEN })).status).toBe(200);
+  mw.clients.push({ id: 'cli_n', name: 'Nubimio', slug: 'nubimio', externalRef: null, suspended: false, planId: 'pln_1' });
+  mw.domains.push({ id: 'dom_n', clientId: 'cli_n', domain: 'nubimio.test', status: 'active', ownershipVerifiedAt: 1 });
+  mw.mailboxes.push({ id: 'mbx_r', domainId: 'dom_n', domain: 'nubimio.test', localPart: 'respuestas', email: 'respuestas@nubimio.test', displayName: '', quotaMb: 1024, status: 'active', usedBytes: 0 });
+  claveLee = `skc_${randomToken(24)}`;
+  insertCaptacionKey({ name: 'Atención', key_hash: hashCaptacion(claveLee), prefix: claveLee.slice(0, 12), created_by: null, expires_at: Date.now() + 86_400_000, lee_respuestas: 1 });
+  createProduct({ name: 'Pack Arranque', category: 'web', billing_model: 'flat_one_off', price_cents: 12000, interval: 'one_off', tax_rate: 21 } as never);
+  expect((await call('POST', '/api/captacion-admin/buzones/captacion/conectar', persona(), { buzon: 'respuestas@nubimio.test' })).status).toBe(200);
+});
+beforeEach(() => {
+  Object.assign(ia, { estado: 200, stop: 'end_turn', salida: { categoria: 'interesado', resumen: 'Quiere seguir adelante.', borrador: 'Buenos días:\n\nGracias por su respuesta.' }, uso: { input_tokens: 1000, output_tokens: 100 } });
+  envioFalla = false;
+});
+afterAll(async () => {
+  await app.close();
+  closeDb();
+  vi.unstubAllGlobals();
+});
+
+describe('la clave de uso interno', () => {
+  it('sin ella no se usa la del gateway: queda pendiente y avisa', async () => {
+    setSetting('ai.anthropicApiKey', 'sk-ant-del-gateway');
+    const id = await llega({ texto: 'Me interesa' });
+    expect(ia.peticiones).toHaveLength(0);
+    expect(await segura(id)).toMatchObject({ lectura: 'pendiente', resumen: null });
+    expect(listAlerts({ openOnly: true }).some((a) => a.message.includes('Clave de Anthropic para uso interno'))).toBe(true);
+  });
+
+  it('solo se cambia con la sesión del navegador, se comprueba, va cifrada y no se devuelve', async () => {
+    expect((await call('PUT', '/api/ai/interna', con(tokenApi), { clave: CLAVE_IA })).status).toBe(403);
+    expect((await call('PUT', '/api/ai/interna', persona(), { clave: 'sk-ant-mala' })).json.code).toBe('clave_no_valida');
+    const r = await call('PUT', '/api/ai/interna', persona(), { clave: CLAVE_IA });
+    expect(r.json).toMatchObject({ configurada: true, disponible: true });
+    expect(r.body + (await call('GET', '/api/ai/interna', persona())).body + JSON.stringify(listAudit({ limit: 20 }))).not.toContain(CLAVE_IA);
+    expect(getSetting('ai.interna.clave')).not.toContain(CLAVE_IA);
+    await respuestasIaTick();
+    expect(ia.peticiones.at(-1)!.clave).toBe(CLAVE_IA);
+    expect(listAlerts({ openOnly: true }).some((a) => a.dedupe_key === 'captacion:respuestas-ia')).toBe(false);
+  });
+
+  it('mide el gasto, no lo factura a nadie y se para al llegar al tope', async () => {
+    const antes = gastoInternoCents();
+    ia.uso = { input_tokens: 1_000_000, output_tokens: 100_000 };
+    await llega({ texto: 'Me interesa' });
+    // 2 $ de entrada y 1 $ de salida; sin cambio guardado, un dólar cuenta como un euro.
+    expect(gastoInternoCents() - antes).toBeCloseTo(300, 5);
+    expect(negocioAll<Json>("SELECT SUM(sale_micros) AS v FROM ai_usage_hourly WHERE workspace_id = 'interno'")[0].v).toBe(0);
+    await call('PUT', '/api/ai/interna', persona(), { topeCents: 100 });
+    const hechas = ia.peticiones.length;
+    const id = await llega({ texto: 'Me interesa' });
+    expect(ia.peticiones).toHaveLength(hechas);
+    expect(estadoIaInterna().disponible).toBe(false);
+    expect((await segura(id)).lectura).toBe('pendiente');
+    await call('PUT', '/api/ai/interna', persona(), { topeCents: 100_000 });
+    await respuestasIaTick();
+    expect((await segura(id)).lectura).toBe('hecha');
+  });
+});
+
+describe('qué ve cada uno', () => {
+  it('la IA recibe el mensaje sin la dirección; el hilo, solo el tipo y el resumen', async () => {
+    const id = await llega({ slug: 'taller-sur', texto: 'Soy Ana López, 600 123 123. Me interesa.' });
+    const cuerpo = JSON.stringify(ia.peticiones.at(-1)!.cuerpo);
+    expect(cuerpo).toContain('Me interesa.');
+    expect(cuerpo).not.toContain('ana.lopez@');
+    expect(cuerpo).toContain('Pack Arranque: 120,00 € + IVA (145,20 € con IVA)');
+    const r = await call('GET', PENDIENTES, con(claveLee));
+    expect(r.json.respuestas.find((x: Json) => x.id === id)).toMatchObject({ slug: 'taller-sur', categoria: 'interesado', resumen: 'Quiere seguir adelante.', lectura: 'hecha' });
+    expect(r.body).not.toMatch(/Ana|600 123|ana\.lopez|Gracias por su respuesta|Negocio /);
+    // El borrador, cifrado en la base.
+    expect(negocioAll<Json>('SELECT borrador FROM captacion_respuestas WHERE id = ?', id)[0].borrador).toMatch(/^v1\./);
+  });
+
+  it('el mensaje y el borrador exigen una persona: ni la clave ni un token de API', async () => {
+    const id = await llega({ texto: 'Me interesa' });
+    for (const h of [con(claveLee), con(tokenApi)]) {
+      for (const url of [ADMIN, `${ADMIN}/${id}`]) expect((await call('GET', url, h)).status, url).toBe(403);
+      expect((await call('POST', `${ADMIN}/${id}/enviar`, h, { texto: TEXTO })).status).toBe(403);
+    }
+    expect((await call('GET', `${PENDIENTES}?todas=1`, con(tokenApi))).body).not.toContain('Me interesa');
+    const r = await call('GET', `${ADMIN}/${id}`, persona());
+    expect(r.json).toMatchObject({ correo: { texto: 'Me interesa', autenticado: true }, puedeEnviar: true, importesPorRevisar: [] });
+    expect(r.json.borrador).toMatch(/^Buenos días:\n\nGracias por su respuesta\.\n\nUn cordial saludo,\nNubimio\n/);
+  });
+
+  it('salud, despachos y reclamaciones no pasan por la IA', async () => {
+    const hechas = ia.peticiones.length;
+    const casos: [Parameters<typeof llega>[0], string][] = [
+      [{ texto: 'No puedo: me operan, estoy de baja médica.' }, 'delicada'],
+      [{ texto: 'Me interesa', sector: 'Abogados' }, 'delicada'],
+      [{ texto: 'Voy a denunciarles ante la AEPD.' }, 'legal'],
+    ];
+    for (const [c, motivo] of casos) expect(await segura(await llega(c))).toMatchObject({ lectura: 'a_mano', motivo, resumen: null });
+    expect(ia.peticiones).toHaveLength(hechas);
+    const c = (texto: string, de = 'a@b.es') => motivoAMano({ asunto: '', texto, de }, []);
+    expect(c('Me interesa', 'info@ruizabogados.es')).toBe('delicada');
+    expect(c('Un saludo y muchas gracias')).toBeNull();
+    expect(c('¿Cuánto cuesta el dominio?')).toBeNull();
+  });
+
+  it('un resumen que podría identificar a alguien se sustituye', () => {
+    const generico = 'Le interesa la propuesta.';
+    for (const t of ['Juan quiere la web.', 'Quiere que llamemos a María.', 'Escriba a ana@x.es', 'Pide que le llamen al 600 123 123.', 'Tiene la web en miweb.es.', 'Tiene el NIF 12345678Z.', '']) {
+      expect(resumenSeguro(t, 'interesado'), t).toBe(generico);
+    }
+    for (const t of ['Pregunta si los 120 € llevan IVA.', 'Quiere empezar en enero. Pide cambiar el horario.', 'No tiene claro el precio.']) expect(resumenSeguro(t, 'interesado')).toBe(t);
+  });
+
+  it('si la IA falla tres veces, queda para leer a mano y sin rastro del error', async () => {
+    ia.estado = 400;
+    const id = await llega({ texto: 'Hola' });
+    expect((await segura(id)).lectura).toBe('pendiente');
+    await respuestasIaTick();
+    await respuestasIaTick();
+    expect(await segura(id)).toMatchObject({ lectura: 'a_mano', motivo: 'ia' });
+    ia.estado = 200;
+    ia.stop = 'refusal';
+    const otra = await llega({ texto: 'Hola' });
+    expect((await segura(otra)).lectura).toBe('pendiente');
+    expect(JSON.stringify(listAlerts({}))).not.toContain('texto privado');
+  });
+
+  it('señala los importes que no están en el catálogo', () => {
+    expect(importesDesconocidos('Son 120 € + IVA (145,20 € con IVA).')).toEqual([]);
+    expect(importesDesconocidos('Se lo dejamos en 99 € o 1.250,50 euros.')).toEqual(['99 €', '1.250,50 euros']);
+  });
+});
+
+describe('contestar', () => {
+  it('sale en su hilo, desde el buzón, una sola vez, y borra el borrador', async () => {
+    const id = await llega({ slug: 'taller-uno', asunto: 'Su web\r\nBcc: x@y.es', texto: 'Me interesa' });
+    const mal = async (texto: string) => (await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto })).json.code;
+    expect(await mal(' ')).toBe('texto_vacio');
+    expect(await mal(TEXTO.replace('Gracias', 'El [fecha]'))).toBe('falta_dato');
+    expect(await mal('Buenos días')).toBe('falta_firma');
+    envioFalla = true;
+    expect((await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto: TEXTO })).status).toBe(502);
+    expect((await segura(id)).atendidaAt).toBeNull();
+    envioFalla = false;
+    envios.length = 0;
+    expect((await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto: TEXTO })).status).toBe(200);
+    expect(envios).toHaveLength(1);
+    expect(envios[0].clave).toMatch(/^mw_ClaveApiSecreta_/);
+    expect(envios[0].cuerpo).toMatchObject({
+      to: 'ana.lopez@taller-uno.es',
+      subject: 'Re: Su web Bcc: x@y.es',
+      fromName: 'Nubimio',
+      replyTo: 'respuestas@nubimio.test',
+      headers: { References: expect.stringMatching(/^<propuesta@web\.nubimio\.test> <m\d+@cliente\.es>$/) },
+    });
+    expect((await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto: TEXTO })).json.code).toBe('atendida');
+    expect(negocioAll<Json>('SELECT borrador, enviada_at FROM captacion_respuestas WHERE id = ?', id)[0]).toMatchObject({ borrador: null, enviada_at: expect.any(Number) });
+    const rastro = JSON.stringify([negocioAll('SELECT * FROM mail_log'), listAudit({ limit: 100 })]);
+    expect(rastro).toContain(id);
+    expect(rastro).not.toMatch(/ana\.lopez@taller-uno/);
+  });
+
+  it('un remitente sin comprobar exige confirmarlo', async () => {
+    const id = await llega({ texto: 'Me interesa', dmarc: false });
+    expect((await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto: TEXTO })).json.code).toBe('sin_comprobar');
+    expect((await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto: TEXTO, remitenteComprobado: true })).status).toBe(200);
+  });
+
+  it('una baja que ve una persona se registra y se confirma una vez; después no se le escribe', async () => {
+    const id = await llega({ slug: 'no-quiere', texto: 'No nos encaja, dejen de escribir' });
+    expect((await call('POST', `${ADMIN}/${id}/baja`, persona(), {})).status).toBe(200);
+    expect(getCaptacionOportunidad('no-quiere')).toMatchObject({ no_contactar: 1 });
+    expect((await call('GET', `${ADMIN}/${id}`, persona())).json.borrador).toContain('No volveremos a escribirle');
+    expect((await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto: TEXTO })).status).toBe(200);
+    expect((await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto: TEXTO })).json.code).toBe('atendida');
+    const otro = await llega({ de: 'ana.lopez@no-quiere.es', texto: 'Una pregunta más' });
+    expect((await call('POST', `${ADMIN}/${otro}/enviar`, persona(), { texto: TEXTO })).json.code).toBe('baja');
+  });
+
+  it('las referencias caben en la cabecera y acaban en el mensaje', () => {
+    const r = referencias(Array.from({ length: 40 }, (_, i) => `mensaje-${i}@ejemplo.es`), 'ultimo@ejemplo.es');
+    expect(r.length).toBeLessThanOrEqual(500);
+    expect(r.startsWith('<mensaje-0@ejemplo.es>') && r.endsWith('<ultimo@ejemplo.es>')).toBe(true);
+  });
+});

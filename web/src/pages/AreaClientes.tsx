@@ -881,6 +881,7 @@ interface BuzonCaptacion {
   buzon: string | null;
   leidoAt: number | null;
   error: string | null;
+  puedeEnviar: boolean;
 }
 
 const TEXTO_BUZON: Record<BuzonCaptacion['uso'], { titulo: string; texto: string }> = {
@@ -899,7 +900,7 @@ function BuzonesCaptacion() {
       <div className="border-b border-line px-4 py-3">
         <h2 className="text-base font-semibold">Buzones de respuestas</h2>
         <p className="mt-0.5 text-xs leading-5 text-subtle">
-          Skyway los lee cada 10 minutos y no envía, borra ni marca nada. Escribe la dirección del buzón: la contraseña la crea Skyway en Mailway y no se muestra.
+          Skyway los lee cada 10 minutos y no borra ni marca nada. Cada respuesta la revisa y la envía una persona desde el panel de Nubimio. Escribe la dirección del buzón: las claves para leer y contestar las crea Skyway en Mailway y no se muestran.
         </p>
       </div>
       {q.isError ? (
@@ -955,6 +956,7 @@ function FilaBuzon({ b }: { b: BuzonCaptacion }) {
       <p className="text-xs text-subtle">
         {texto} {b.buzon && (b.leidoAt ? `Última lectura ${timeAgo(b.leidoAt)}.` : 'Todavía no se ha leído.')}
       </p>
+      {b.buzon && !b.puedeEnviar && <p className="text-xs text-warn">Se puede leer, pero no contestar. Pulsa «Volver a conectar».</p>}
       {b.error && (
         <p role="alert" className="break-words text-xs text-err">
           {b.error}

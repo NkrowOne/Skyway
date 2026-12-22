@@ -21,12 +21,12 @@ export class ConexionRespuestasError extends Error {
 /** Nombre con el que se ve la contraseña en Mailway («Contraseñas de aplicación» del buzón). */
 export const NOMBRE_CONTRASENA = 'Skyway: lectura de respuestas';
 
-async function buscarBuzon(direccion: string): Promise<MailwayMailbox | null> {
+async function buscarBuzon(direccion: string): Promise<{ buzon: MailwayMailbox; clientId: string } | null> {
   const buscada = direccion.trim().toLowerCase();
   for (const cliente of await listClients()) {
     const resumen = await getSummary(cliente.id);
     const buzon = resumen.mailboxes.find((m) => m.email.toLowerCase() === buscada);
-    if (buzon) return buzon;
+    if (buzon) return { buzon, clientId: cliente.id };
   }
   return null;
 }
@@ -39,6 +39,8 @@ export interface BuzonConectado {
   clave: string;
   mailboxId: string;
   appPasswordId: string;
+  /** Cliente de Mailway al que pertenece. */
+  clientId: string;
 }
 
 /**
@@ -55,8 +57,9 @@ export async function conectarBuzonDeMailway(
   if (!mailwayConfigured()) {
     throw new ConexionRespuestasError('Mailway no está conectado: conéctalo en Ajustes → Correo.', 'mailway_not_configured', 409);
   }
-  const buzon = await buscarBuzon(direccion);
-  if (!buzon) throw new ConexionRespuestasError('Ese buzón no existe en Mailway.', 'mailbox_not_found', 404);
+  const encontrado = await buscarBuzon(direccion);
+  if (!encontrado) throw new ConexionRespuestasError('Ese buzón no existe en Mailway.', 'mailbox_not_found', 404);
+  const { buzon, clientId } = encontrado;
   if (buzon.status !== 'active') throw new ConexionRespuestasError('Ese buzón está suspendido en Mailway.', 'mailbox_suspended', 409);
   const info = await getInfo({ fresh: true });
   const { appPassword, password } = await createAppPassword(buzon.id, nombre);
@@ -67,6 +70,7 @@ export async function conectarBuzonDeMailway(
     clave: password,
     mailboxId: buzon.id,
     appPasswordId: appPassword.id,
+    clientId,
   });
   // La nueva ya está guardada: la anterior se revoca después, y un fallo aquí
   // solo deja una contraseña de más en Mailway (se ve y se revoca allí).

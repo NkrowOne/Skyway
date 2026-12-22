@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { assertWorkspaceAccess, currentUser, hashApiToken, requireAdmin, requireAuth, requireSession } from '../auth';
 import { audit } from '../audit';
 import { exigirSesionDeSkyway } from '../gestionauth';
+import { claveValida, estadoIaInterna, guardarIaInterna } from '../iainterna';
 import {
   countLiveWorkspaceApiKeys,
   createWorkspaceApiKey,
@@ -1162,6 +1163,22 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       // todavía: se busca ya, sin esperar al pase diario (y sin retrasar la respuesta).
       if (body.allowedModels !== undefined || AI_PROVIDERS.some((p) => !!claves[p])) syncPricesInBackground();
       return configActual();
+    });
+
+    // IA de uso interno: su clave es otra y solo se cambia con la sesión del
+    // navegador. Se comprueba al guardarla y nunca se devuelve.
+    mgmt.get('/api/ai/interna', { preHandler: requireAdmin }, async () => estadoIaInterna());
+    mgmt.put('/api/ai/interna', { preHandler: [requireAdmin, requireSession] }, async (req, reply) => {
+      const body = z
+        .object({ clave: z.string().trim().max(500).optional(), topeCents: z.number().int().min(0).max(100_000).optional() })
+        .strict()
+        .parse(req.body ?? {});
+      if (body.clave && (await claveValida(body.clave)) === false) {
+        return reply.code(400).send({ error: 'Anthropic no reconoce esa clave. Comprueba que esté completa y activa.', code: 'clave_no_valida' });
+      }
+      const estado = guardarIaInterna(body);
+      audit(req, 'ai_interna_actualizada', { type: 'system', id: 'ai-interna', detail: [body.clave !== undefined ? (body.clave ? 'clave nueva' : 'clave eliminada') : '', body.topeCents !== undefined ? 'tope' : ''].filter(Boolean).join(', ') });
+      return estado;
     });
 
     // Coste del operador por modelo y margen frente al PVP del catálogo (informativo).

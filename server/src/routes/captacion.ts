@@ -5,8 +5,11 @@
  * - `/api/captacion/*`: la herramienta, con su clave `skc_`, o un
  *   administrador (sesión o token). Solo crear, cambiar y leer oportunidades,
  *   registrar una baja y preguntar si algo está de baja.
- * - `/api/captacion/respuestas`: lo que contestan los negocios y los clientes,
- *   leído del buzón. Solo con una clave que tenga ese permiso.
+ * - `/api/captacion/respuestas`: qué han contestado los negocios y los clientes,
+ *   sin datos personales. Solo con una clave que tenga ese permiso.
+ * - `/api/captacion-admin/respuestas`: el mensaje, el borrador y contestar. Solo
+ *   una persona con su sesión (del panel de Nubimio o de Skyway): un token de
+ *   API lo usan los agentes, que no pueden ver datos personales.
  * - `/api/captacion-admin/*`: el embudo y el presupuesto de una oportunidad
  *   (también desde el panel de Nubimio, con su clave `skg_`), y las claves y los
  *   buzones desde el panel de Skyway, que se cambian solo con la sesión del
@@ -28,7 +31,21 @@ import {
 } from '../captacionauth';
 import { motivosDeBaja, normalizarCorreo, normalizarDominio, registrarBaja } from '../captacionbajas';
 import { MAX_BUZONES, crearPresupuestoDeOportunidad, embudoCaptacion } from '../captacioncircuito';
-import { USOS_BUZON, atenderRespuesta, conectarBuzon, listarRespuestas, quitarBuzon, vistaBuzones, type UsoBuzon } from '../captacionrespuestas';
+import {
+  USOS_BUZON,
+  atenderRespuesta,
+  conectarBuzon,
+  correosDe,
+  filaRespuesta,
+  filasRespuestas,
+  marcarRespuestaBaja,
+  quitarBuzon,
+  registrarBajaDe,
+  respuestasCaptacionTick,
+  vistaBuzones,
+  vistaSegura,
+  type UsoBuzon,
+} from '../captacionrespuestas';
 import {
   CaptacionKeyRow,
   CaptacionOportunidadRow,
@@ -42,8 +59,11 @@ import {
   marcarCaptacionRespondio,
   revokeCaptacionKey,
 } from '../db';
+import { estadoIaInterna } from '../iainterna';
 import { rateLimit } from '../ratelimit';
 import { RespuestasError } from '../respuestascorreo';
+import { EnvioRespuestaError, MAX_TEXTO_RESPUESTA, contestarRespuesta } from '../respuestasenvio';
+import { importesDesconocidos, respuestasIaTick, textoInicial } from '../respuestasia';
 import { ConexionRespuestasError } from '../respuestasmailway';
 import { negocioErrorHandler, parseBody } from './quotes';
 
@@ -103,6 +123,15 @@ async function captacionOAdmin(req: FastifyRequest, reply: FastifyReply) {
 async function puedeLeerRespuestas(req: FastifyRequest, reply: FastifyReply) {
   if (req.captacion && req.captacion.lee_respuestas !== 1) {
     return reply.code(403).send({ error: 'Esta clave de captación no puede leer las respuestas.', code: 'captacion_sin_permiso' });
+  }
+}
+
+/** Una persona con su sesión: del navegador o del panel de Nubimio. Un token de API no vale. */
+async function requirePersona(req: FastifyRequest, reply: FastifyReply) {
+  await requireAdmin(req, reply);
+  if (reply.sent) return;
+  if (req.authMethod !== 'cookie' && req.authMethod !== 'gestion') {
+    return reply.code(403).send({ error: 'Los mensajes solo se leen con la sesión iniciada, no con un token de API.', code: 'requiere_persona' });
   }
 }
 
@@ -235,12 +264,10 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
         .safeParse(req.query ?? {});
       if (!q.success) return reply.code(400).send({ error: 'Los filtros no son válidos.', code: 'validation' });
       reply.header('Cache-Control', 'no-store');
-      try {
-        return await listarRespuestas({ pendientes: q.data.todas !== '1', slug: q.data.slug });
-      } catch (err) {
-        if (!(err instanceof RespuestasError)) throw err;
-        return reply.code(502).send({ error: err.message, code: 'buzon' });
-      }
+      await respuestasCaptacionTick();
+      // Sin esperarla: lo que falte por leer sale como «pendiente».
+      void respuestasIaTick();
+      return { respuestas: filasRespuestas({ pendientes: q.data.todas !== '1', slug: q.data.slug }).map(vistaSegura), buzones: vistaBuzones() };
     });
 
     api.post('/api/captacion/respuestas/:id/atendida', async (req, reply) => {
@@ -288,6 +315,91 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
       const r = crearPresupuestoDeOportunidad(slug, body, u ? `admin:${u.email}` : 'admin', u?.id ?? null);
       if (r.creado) audit(req, 'quote_created', { type: 'quote', id: r.quote.id, detail: `${r.quote.number} · ${r.quote.customer_name} · oportunidad ${slug}` });
       return reply.code(r.creado ? 201 : 200).send({ quote: { id: r.quote.id, number: r.quote.number, status: r.quote.status }, creado: r.creado });
+    });
+  });
+
+  // ---- Mensajes recibidos: solo una persona, con su sesión ----
+  app.register(async (persona) => {
+    persona.addHook('preHandler', requirePersona);
+
+    persona.get('/api/captacion-admin/respuestas', async (req, reply) => {
+      const q = z.object({ todas: z.enum(['0', '1']).optional() }).safeParse(req.query ?? {});
+      if (!q.success) return reply.code(400).send({ error: 'Los filtros no son válidos.', code: 'validation' });
+      await respuestasCaptacionTick();
+      void respuestasIaTick();
+      return {
+        respuestas: filasRespuestas({ pendientes: q.data.todas !== '1' }).map((f) => ({
+          ...vistaSegura(f),
+          negocio: f.slug ? (getCaptacionOportunidad(f.slug)?.nombre ?? null) : null,
+        })),
+        buzones: vistaBuzones(),
+        ia: estadoIaInterna(),
+      };
+    });
+
+    persona.get('/api/captacion-admin/respuestas/:id', async (req, reply) => {
+      const f = filaRespuesta((req.params as { id: string }).id);
+      if (!f) return reply.code(404).send({ error: 'No existe esa respuesta.', code: 'not_found' });
+      reply.header('Cache-Control', 'no-store');
+      let c;
+      try {
+        c = (await correosDe(f.uso, [f])).get(f.id);
+      } catch (err) {
+        if (!(err instanceof RespuestasError)) throw err;
+        return reply.code(502).send({ error: err.message, code: 'buzon' });
+      }
+      const texto = textoInicial(f);
+      return {
+        respuesta: { ...vistaSegura(f), negocio: f.slug ? (getCaptacionOportunidad(f.slug)?.nombre ?? null) : null },
+        // Null si alguien lo ha borrado del buzón.
+        correo: c ? { de: c.de, asunto: c.asunto, texto: c.texto, autenticado: c.autenticado, adjuntos: c.adjuntos } : null,
+        borrador: texto,
+        importesPorRevisar: importesDesconocidos(texto),
+        puedeEnviar: vistaBuzones().some((b) => b.uso === f.uso && b.puedeEnviar),
+      };
+    });
+
+    persona.post('/api/captacion-admin/respuestas/:id/enviar', { preHandler: rateLimit({ max: 30, windowMs: 60 * 60_000 }) }, async (req, reply) => {
+      const f = filaRespuesta((req.params as { id: string }).id);
+      if (!f) return reply.code(404).send({ error: 'No existe esa respuesta.', code: 'not_found' });
+      const body = z.object({ texto: z.string().max(MAX_TEXTO_RESPUESTA * 2), remitenteComprobado: z.boolean().default(false) }).strict().safeParse(req.body ?? {});
+      if (!body.success) return reply.code(400).send({ error: 'La respuesta no es válida.', code: 'validation' });
+      try {
+        await contestarRespuesta(f, body.data.texto, body.data.remitenteComprobado);
+      } catch (err) {
+        if (err instanceof EnvioRespuestaError) return reply.code(err.status).send({ error: err.message, code: err.code });
+        if (err instanceof RespuestasError) return reply.code(502).send({ error: err.message, code: 'buzon' });
+        throw err;
+      }
+      anotar(req, 'captacion_respuesta_enviada', { type: 'captacion_respuesta', id: f.id, detail: f.slug ?? f.uso });
+      return { ok: true };
+    });
+
+    persona.post('/api/captacion-admin/respuestas/:id/atendida', async (req, reply) => {
+      const f = atenderRespuesta((req.params as { id: string }).id);
+      if (!f) return reply.code(404).send({ error: 'No existe esa respuesta.', code: 'not_found' });
+      anotar(req, 'captacion_respuesta_atendida', { type: 'captacion_respuesta', id: f.id, detail: f.slug ?? f.uso });
+      return { ok: true };
+    });
+
+    // Quien escribe no quiere más mensajes y no lo dijo de forma que se registre solo.
+    persona.post('/api/captacion-admin/respuestas/:id/baja', async (req, reply) => {
+      const f = filaRespuesta((req.params as { id: string }).id);
+      if (!f) return reply.code(404).send({ error: 'No existe esa respuesta.', code: 'not_found' });
+      if (f.uso !== 'captacion') return reply.code(409).send({ error: 'Solo se da de baja a quien recibió una propuesta.', code: 'solo_captacion' });
+      let c;
+      try {
+        c = (await correosDe(f.uso, [f])).get(f.id);
+      } catch (err) {
+        if (!(err instanceof RespuestasError)) throw err;
+        return reply.code(502).send({ error: err.message, code: 'buzon' });
+      }
+      const de = c ? normalizarCorreo(c.de) : null;
+      if (!f.slug && !de) return reply.code(409).send({ error: 'El mensaje ya no está en el buzón y no se sabe de qué negocio es.', code: 'sin_correo' });
+      registrarBajaDe(f.slug, de);
+      marcarRespuestaBaja(f.id);
+      anotar(req, 'captacion_baja', { type: 'captacion_baja', id: f.slug ?? '-', detail: 'pedida en una respuesta' });
+      return { ok: true };
     });
   });
 
