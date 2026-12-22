@@ -378,6 +378,7 @@ una lista cerrada de órdenes, que el panel deja en un fichero y ejecuta el host
 | `reiniciar` | `skyway` | Reinicia el contenedor del panel y lo comprueba (las webs no se tocan) |
 | `reiniciar` | `traefik` | Reinicia Traefik (unos segundos sin webs) y lo comprueba |
 | `reiniciar` | `mailway` | Para y arranca la pila de correo (alrededor de un minuto) y la comprueba |
+| `activar` | `parches` | `skyway parches on`: parches de seguridad de Debian o Ubuntu cada día. No toca las actualizaciones de Skyway ni de Mailway, y repetirla conserva la hora. Desactivarlos solo es posible en el servidor (`sudo skyway parches off`) |
 
 Se instalan **desactivadas**. Se activan una vez en el servidor con `sudo skyway
 ordenes on` (`off` las retira y `estado` muestra las últimas).

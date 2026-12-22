@@ -27,10 +27,14 @@ import { startAutoDeploy, stopAutoDeploy } from './autodeploy';
 import { startServerWatch, stopServerWatch } from './servers';
 import { migrarVinculosACuentas } from './mailwaycuentas';
 import { limpiarTemporales } from './sitios';
+import { importarSupresionesTrasRestaurar, revisarSupresiones } from './supresion';
 
 async function main(): Promise<void> {
   ensureDataDirs();
   initDb();
+  // RGPD 2: tras restaurar una copia, las supresiones posteriores se vuelven a aplicar (Legal).
+  importarSupresionesTrasRestaurar(config.dataDir);
+  revisarSupresiones();
   // Subidas de webs estáticas que cortó el apagado anterior.
   limpiarTemporales();
 

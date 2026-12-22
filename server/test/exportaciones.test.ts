@@ -168,6 +168,8 @@ beforeAll(async () => {
   for (const [ruta, texto] of [
     ['.env', 'SECRETO-ENV'],
     ['config/.env.production', 'SECRETO-ENV-PROD'],
+    ['.envrc', 'SECRETO-ENVRC'],
+    ['.env-prod', 'SECRETO-ENV-GUION'],
     ['claves/servidor.pem', 'SECRETO-PEM'],
     ['claves/tls.KEY', 'SECRETO-KEY'],
     ['.git/config', 'SECRETO-GIT'],
@@ -338,7 +340,7 @@ describe('exportación pedida por el propietario', () => {
     expect(nombres.filter((n) => n.startsWith('web/') && esFicheroSensible(n))).toEqual([]);
     const todo = [...zip.values()].map((b) => b.toString('latin1')).join('\n');
     expect(todo).not.toMatch(/SECRETO-(ENV|PEM|KEY|GIT)/);
-    expect(zip.get('LEEME.txt')!.toString()).toContain('no van 5 ficheros de claves');
+    expect(zip.get('LEEME.txt')!.toString()).toContain('no van 7 ficheros de claves');
   });
 
   it('la copia temporal de cada base va en el ZIP y se borra del servidor', () => {

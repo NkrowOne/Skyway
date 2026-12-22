@@ -528,6 +528,18 @@ function pieDocumento(referencia: string): string {
   return [m.brand, referencia, m.supportEmail].filter(Boolean).join('  ·  ');
 }
 
+/** El documento de la web que tiene las mismas cláusulas que la plantilla; ninguno si la web no se lee. */
+function documentoPublicado(plantilla: Plantilla) {
+  const { activo, enlazada } = estadoLegalWeb();
+  return activo && enlazada ? DOCUMENTOS_LEGALES.find((d) => d.id === plantilla.tipo) : undefined;
+}
+
+/** ¿Sus cláusulas son las de la última lectura de la web? No la consulta: lo mira cada día `npm run sincronia` de Nubimio. */
+export function plantillaAlDia(plantilla: Plantilla): boolean {
+  const doc = documentoPublicado(plantilla);
+  return !doc || coincideConPublicado(plantilla, textoVigente(doc.id, documentoLegal(doc.id).version));
+}
+
 /**
  * La versión con la que sale un documento de plantilla. Si la web publica ese
  * texto, manda la web: se le pregunta en el momento y las cláusulas de la
@@ -537,14 +549,13 @@ function pieDocumento(referencia: string): string {
  * Hasta la primera lectura buena de la web vale la versión de la plantilla.
  */
 async function versionVigente(plantilla: Plantilla): Promise<string> {
-  const doc = DOCUMENTOS_LEGALES.find((d) => d.id === plantilla.tipo);
-  const { activo, enlazada } = estadoLegalWeb();
-  if (!doc || !activo || !enlazada) return plantilla.version;
+  const doc = documentoPublicado(plantilla);
+  if (!doc) return plantilla.version;
   if (!(await sincronizarLegalWeb())) {
     throw new DocumentoError(503, 'legal_unavailable', 'No se ha podido leer en la web la versión vigente del contrato. Inténtalo de nuevo en unos minutos.');
   }
   const { version } = documentoLegal(doc.id);
-  if (!coincideConPublicado(plantilla, textoVigente(doc.id, version))) {
+  if (!plantillaAlDia(plantilla)) {
     throw new DocumentoError(409, 'template_outdated', `La web publica la versión ${version} de «${doc.titulo}» con otras cláusulas. Hay que actualizar la plantilla antes de crear o enviar este documento.`);
   }
   return version;
@@ -1197,9 +1208,10 @@ export async function documentosTick(ahora = Date.now()): Promise<void> {
 /**
  * Borra, con sus ficheros, los documentos cuyo contrato terminó antes de `corte`
  * (cinco años; `plazos.ts`). Sin fin anotado y sin cuenta, cuentan desde su
- * último cambio. Lo firmado después de `corte` se queda: es de un cliente que se
- * fue y ha vuelto, y `contratos_fin` guarda su primer fin. Los de una cuenta viva, los propios de Nubimio y los que tienen
- * una reclamación abierta no se tocan.
+ * último cambio. Si el cliente vuelve, `reanudarContratos` (`legal.ts`) quita
+ * antes el fin anterior; lo firmado después de `corte` se queda en todo caso.
+ * Los de una cuenta viva, los propios de Nubimio y los que tienen una
+ * reclamación abierta no se tocan.
  */
 export function purgarDocumentos(corte: number): number {
   const ids = negocioAll<{ id: string }>(
@@ -1215,5 +1227,27 @@ export function purgarDocumentos(corte: number): number {
     borrarFicheros(id);
     negocioRun('DELETE FROM documentos WHERE id = ?', id);
   }
+  return ids.length;
+}
+
+/**
+ * Al suprimir los datos de un cliente (`supresion.ts`) solo se queda lo que
+ * prueba un contrato: lo que firmó él, lo archivado y lo que tiene una
+ * reclamación abierta, hasta su plazo y sin notas ni acceso. Lo demás
+ * (borradores, sin firmar, rechazados y anulados) se borra con sus ficheros.
+ */
+export function suprimirDocumentos(workspaceId: string): number {
+  const ids = negocioAll<{ id: string }>(
+    `SELECT id FROM documentos d
+      WHERE workspace_id = ? AND conservar = 0 AND estado NOT IN ('firmado', 'archivado')
+        AND NOT EXISTS (SELECT 1 FROM documento_firmas f WHERE f.documento_id = d.id AND f.parte = 'cliente')`,
+    workspaceId,
+  );
+  for (const { id } of ids) {
+    borrarFicheros(id);
+    negocioRun('DELETE FROM documentos WHERE id = ?', id);
+  }
+  negocioRun('DELETE FROM documento_codigos WHERE documento_id IN (SELECT id FROM documentos WHERE workspace_id = ?)', workspaceId);
+  negocioRun("UPDATE documentos SET notas = '', visible = 0 WHERE workspace_id = ?", workspaceId);
   return ids.length;
 }

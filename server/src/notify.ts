@@ -108,11 +108,11 @@ export function cuerpoIncidencia(alert: OutgoingAlert, repo: string): string {
     alert.project ? `**Proyecto:** ${alert.project}` : null,
     alert.service ? `**Servicio:** ${alert.service}` : null,
     '',
-    `**Qué pasa:** ${alert.message}`,
+    `**Problema:** ${alert.message}`,
     '',
     `**Arreglo propuesto:** ${alert.explanation || 'el aviso no trae uno; sigue el plan ante incidentes.'}`,
     '',
-    `Plan ante incidentes: https://github.com/${repo}/blob/HEAD/docs/INCIDENTES.md. Abierto por Skyway al saltar el aviso; se cierra al arreglarlo.`,
+    `Plan ante incidentes: https://github.com/${repo}/blob/HEAD/docs/INCIDENTES.md. Incidencia creada automáticamente por Skyway con el aviso; ciérrala al resolver el problema.`,
   ]
     .filter((l) => l !== null)
     .join('\n');

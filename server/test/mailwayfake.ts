@@ -751,6 +751,28 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
       return json(200, { ok: true });
     }
   }
+  // Borrado de un dominio (con sus buzones, confirmado con su nombre) y de un cliente sin dominios.
+  if ((m = path.match(/^\/api\/domains\/([^/]+)$/)) && method === 'DELETE') {
+    const d = mw.domains.find((x) => x.id === m![1]);
+    if (!d) return json(404, { error: 'Dominio no encontrado.', code: 'not_found' });
+    const buzones = mw.mailboxes.filter((x) => x.domainId === d.id);
+    if (buzones.length > 0 && url.searchParams.get('confirm') !== d.domain) {
+      return json(409, { error: 'Confirma con el nombre del dominio.', code: 'confirm_required' });
+    }
+    mw.mailboxes = mw.mailboxes.filter((x) => x.domainId !== d.id);
+    mw.domains = mw.domains.filter((x) => x.id !== d.id);
+    return json(200, { ok: true });
+  }
+  if ((m = path.match(/^\/api\/clients\/([^/]+)$/)) && method === 'DELETE') {
+    if (!admin) return json(403, { error: 'Solo la administración.', code: 'forbidden' });
+    const c = mw.clients.find((x) => x.id === m![1]);
+    if (!c) return json(404, { error: 'Cliente no encontrado.', code: 'not_found' });
+    if (mw.domains.some((x) => x.clientId === c.id)) {
+      return json(409, { error: 'No es posible eliminar un cliente con dominios.', code: 'client_has_domains' });
+    }
+    mw.clients = mw.clients.filter((x) => x.id !== c.id);
+    return json(200, { ok: true });
+  }
   if (path === '/api/cloudflare/accounts' && method === 'GET') {
     // Como Mailway: el administrador filtra por cliente con ?clientId.
     const clientId = url.searchParams.get('clientId');

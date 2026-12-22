@@ -429,6 +429,10 @@ lee `copias.js supresiones` con la imagen del panel, sin red y en solo
 lectura. Si no se pueden reunir, la restauración sigue, lo avisa por los
 canales del panel y hay que volver a aplicarlas a mano.
 
+Si se restaura **solo Mailway** desde una copia anterior a una supresión, el
+correo suprimido reaparece y Skyway no lo detecta: hay que borrar allí el
+cliente a mano, con las supresiones hechas (tabla `supresiones`) delante.
+
 ## 4. Servidor nuevo: restaurar.sh
 
 Con el servidor perdido, en uno nuevo (Ubuntu o Debian, con el DNS aún

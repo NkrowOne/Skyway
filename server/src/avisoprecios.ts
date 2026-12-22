@@ -1,7 +1,8 @@
 /**
  * Aviso de los cambios que reducen lo que se cobra, hechos con la clave de
- * gestión (el panel de Nubimio): un precio más bajo, a 0, un producto archivado
- * o un cargo eliminado. La clave puede hacerlos; quien se haya hecho con una
+ * gestión (el panel de Nubimio): un precio más bajo, un cargo eliminado, una
+ * factura anulada, un cobro marcado a mano, más cuota por el mismo precio o la
+ * facturación automática apagada. La clave puede hacerlos; quien se haya hecho con una
  * sesión de ese panel no puede evitar que la administración se entere.
  *
  * - Cada cambio queda en la auditoría (`price_lowered`) con el antes y el
@@ -14,13 +15,16 @@
 import { FastifyRequest } from 'fastify';
 import { fireAlert } from './alerts';
 import { audit } from './audit';
+import type { BillingAutomation } from './billingsettings';
 import { canSendMail, sendBrandMail } from './brandmail';
-import { getSetting, listUsers, negocioAll, setSetting } from './db';
+import { getSetting, getWorkspace, listUsers, negocioAll, setSetting } from './db';
 import { channelsConfigured } from './notify';
+import { effectiveQuota, EffectiveQuota } from './quota';
 import { skywayPublicUrl } from './sso';
-import { AiModelPriceRow, AuditRow, PlanRow, PriceTierRow, ProductRow, SubscriptionRow } from './types';
+import { AiModelPriceRow, AuditRow, InvoiceRow, PlanRow, PriceTierRow, ProductRow, SubscriptionRow, WorkspaceRow } from './types';
 
 export const ACCION_REBAJA = 'price_lowered';
+const ASUNTO = 'Cambios que reducen un cobro desde el panel de Nubimio';
 const CLAVE_HASTA = 'avisoPrecios.hasta';
 const ESPERA_MS = 60_000;
 const ESPERA_MAXIMA_MS = 10 * 60_000;
@@ -57,11 +61,41 @@ export function rebajaDeProducto(antes: ProductRow, despues: ProductRow, tramosA
   if ((despues.first_charge_months ?? 0) > (antes.first_charge_months ?? 0)) {
     partes.push(`primera cuota ${antes.first_charge_months ?? 0} → ${despues.first_charge_months} meses`);
   }
+  // Con otro medidor, o sin ninguno, el consumo de antes deja de cobrarse.
+  if ((antes.meter ?? null) !== (despues.meter ?? null)) partes.push(`medidor ${antes.meter ?? 'ninguno'} → ${despues.meter ?? 'ninguno'}`);
   if (antes.active && !despues.active) partes.push('activo → retirado de la venta');
   return partes;
 }
 
+const CUOTAS: [keyof EffectiveQuota, string][] = [
+  ['cpuCores', 'núcleos'],
+  ['memoryMb', 'MB de RAM'],
+  ['diskMb', 'MB de disco'],
+];
+
+/** Más cuota por el mismo precio: lo que antes era exceso, o no cabía, deja de cobrarse. */
+function masCuota(antes: EffectiveQuota, despues: EffectiveQuota): string[] {
+  return CUOTAS.filter(([k]) => despues[k] > antes[k]).map(([k, unidad]) => `cuota ${antes[k]} → ${despues[k]} ${unidad}`);
+}
+
+const cuotaDePlan = (p: PlanRow): EffectiveQuota => ({
+  cpuCores: p.cpu_cores,
+  memoryMb: p.memory_mb,
+  diskMb: p.disk_mb,
+  maxProjects: p.max_projects,
+  maxServices: p.max_services,
+  maxMembers: p.max_members,
+});
+
+/** Cambios en un plan, para todas sus cuentas. */
 export function rebajaDePlan(antes: PlanRow, despues: PlanRow): string[] {
+  const partes = [...rebajaDeCambioDePlan(antes, despues), ...masCuota(cuotaDePlan(antes), cuotaDePlan(despues))];
+  if (antes.consumption_mode !== despues.consumption_mode) partes.push(`modo de consumo ${antes.consumption_mode} → ${despues.consumption_mode}`);
+  return partes;
+}
+
+/** Una cuenta que pasa de un plan a otro: la cuota va con el precio del plan nuevo y no se cuenta. */
+export function rebajaDeCambioDePlan(antes: PlanRow, despues: PlanRow): string[] {
   const partes: string[] = [];
   const precio = rebajaDePrecio(
     { cents: antes.price_cents, moneda: antes.currency, interval: antes.interval },
@@ -71,6 +105,55 @@ export function rebajaDePlan(antes: PlanRow, despues: PlanRow): string[] {
   if (despues.discount_pct > antes.discount_pct) partes.push(`descuento ${antes.discount_pct} % → ${despues.discount_pct} %`);
   if (despues.archived && !antes.archived) partes.push('activo → archivado');
   if (antes.overage_products !== despues.overage_products) partes.push('productos que cobran el exceso');
+  return partes;
+}
+
+/**
+ * Lo que la cuenta tiene propio (descuento, cuota, modo de consumo y exención de
+ * impago). Las dos versiones se comparan con el mismo plan, el vigente: el
+ * cambio de plan se cuenta aparte.
+ */
+export function rebajaDeCuenta(antes: WorkspaceRow, despues: WorkspaceRow, plan: PlanRow | undefined): string[] {
+  const descuento = (w: WorkspaceRow) => w.discount_pct ?? plan?.discount_pct ?? 0;
+  const modo = (w: WorkspaceRow) => w.consumption_mode ?? plan?.consumption_mode ?? 'cerrado';
+  const partes: string[] = [];
+  if (descuento(despues) > descuento(antes)) partes.push(`descuento ${descuento(antes)} % → ${descuento(despues)} %`);
+  partes.push(...masCuota(effectiveQuota(antes, plan), effectiveQuota(despues, plan)));
+  if (modo(antes) !== modo(despues)) partes.push(`modo de consumo ${modo(antes)} → ${modo(despues)}`);
+  if (despues.dunning_exempt && !antes.dunning_exempt) partes.push('exenta de la suspensión por impago');
+  return partes;
+}
+
+/** Con el cliente: un borrador aún no tiene número. */
+export function nombreFactura(f: InvoiceRow): string {
+  const cuenta = getWorkspace(f.workspace_id)?.name ?? f.workspace_id;
+  return `Factura ${f.number ?? 'sin emitir'} de «${cuenta}»`;
+}
+
+type Factura = Pick<InvoiceRow, 'status' | 'total_cents' | 'currency'>;
+
+/** Factura editada, cobrada a mano, anulada o eliminada (`despues` sin valor). */
+export function rebajaDeFactura(antes: Factura, despues: Factura | null): string[] {
+  const total = importe(antes.total_cents, antes.currency);
+  if (!despues) return [`borrador de ${total} → eliminado`];
+  const partes: string[] = [];
+  if (despues.total_cents < antes.total_cents || despues.currency !== antes.currency) partes.push(`total ${total} → ${importe(despues.total_cents, despues.currency)}`);
+  if (despues.status !== antes.status && despues.status === 'void') partes.push(`${importe(despues.total_cents, despues.currency)} → anulada`);
+  if (despues.status !== antes.status && despues.status === 'paid') partes.push(`${importe(despues.total_cents, despues.currency)} → marcada como cobrada manualmente`);
+  return partes;
+}
+
+/** Una rectificativa que resta: devuelve o deja de cobrar parte de la original. */
+export const rebajaDeRectificativa = (f: Factura): string[] => (f.total_cents < 0 ? [`rectificativa de ${importe(f.total_cents, f.currency)}`] : []);
+
+export const cobroAMano = (cents: number, moneda: string): string[] => [`${importe(cents, moneda)} → marcado como pagado manualmente`];
+
+export function rebajaDeAutomatizacion(antes: BillingAutomation, despues: BillingAutomation): string[] {
+  const partes: string[] = [];
+  if (antes.autoGenerate && !despues.autoGenerate) partes.push('creación de facturas activada → apagada');
+  if (antes.autoIssue && !despues.autoIssue) partes.push('emisión de facturas activada → apagada');
+  if (despues.dunningGraceDays > antes.dunningGraceDays) partes.push(`suspensión por impago ${antes.dunningGraceDays} → ${despues.dunningGraceDays} días`);
+  if (despues.dunningCancelDays > antes.dunningCancelDays) partes.push(`cancelación por impago ${antes.dunningCancelDays} → ${despues.dunningCancelDays} días`);
   return partes;
 }
 
@@ -173,9 +256,9 @@ export async function avisoPreciosTick(ahora = Date.now()): Promise<boolean> {
     fireAlert({
       severity: 'warning',
       type: 'negocio',
-      title: 'Cambios de precio a la baja desde el panel de Nubimio',
+      title: ASUNTO,
       message: [...lineas.map((l) => `${l.que} (${l.quien})`), sobran].filter(Boolean).join('\n'),
-      explanation: 'Si no reconoces algún cambio, revoca la clave de gestión en Skyway, cambia tu contraseña y restablece el precio.',
+      explanation: 'Si no reconoces algún cambio, revoca la clave de gestión en Skyway, cambia tu contraseña y deshaz el cambio.',
       dedupeKey: `precios:${filas[0].id}`,
     });
 
@@ -187,13 +270,13 @@ export async function avisoPreciosTick(ahora = Date.now()): Promise<boolean> {
           to: admin.email,
           kind: 'admin_notice',
           internal: true,
-          label: 'Precios',
-          subject: 'Cambios de precio a la baja desde el panel de Nubimio',
-          heading: 'Cambios de precio a la baja',
+          label: 'Cobros',
+          subject: ASUNTO,
+          heading: 'Cambios que reducen un cobro',
           paragraphs: [`${cuantos} lo que se cobra. Se han hecho desde el panel de Nubimio.`, sobran].filter(Boolean),
           details: lineas.map((l) => ({ label: l.quien, value: l.que })),
           action: panel ? { label: 'Abrir Skyway', url: panel } : undefined,
-          footnote: 'Si no reconoces algún cambio, revoca la clave de gestión en Skyway, cambia tu contraseña y restablece el precio.',
+          footnote: 'Si no reconoces algún cambio, revoca la clave de gestión en Skyway, cambia tu contraseña y deshaz el cambio.',
           idempotencyKey: `precios:${ultimo.id}:${admin.id}`,
         });
         if (r.ok) enviado = true;
