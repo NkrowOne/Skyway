@@ -57,16 +57,20 @@ export function textoBuzonCasiLleno(
   buzones: BuzonCasiLleno[],
 ): Pick<BrandMail, 'subject' | 'label' | 'preheader' | 'heading' | 'paragraphs' | 'details'> {
   const varios = buzones.length > 1;
-  const lleno = buzones.some((b) => porcentaje(b) >= 100);
-  const estado = lleno ? 'sin espacio' : varios ? 'casi llenos' : 'casi lleno';
-  const titulo = varios ? `${buzones.length} buzones ${estado}` : `Buzón ${estado}`;
+  // «Sin espacio» solo si lo están todos: el resumen ya da el porcentaje de cada uno.
+  const lleno = buzones.every((b) => porcentaje(b) >= 100);
+  const nivel = Math.min(...buzones.map((b) => b.nivel));
+  const titulo = varios ? `Tienes ${buzones.length} buzones ${lleno ? 'sin espacio' : 'casi llenos'}` : `Buzón ${lleno ? 'sin espacio' : 'casi lleno'}`;
+  const [sujeto, consecuencia] = varios
+    ? ['Estos buzones', lleno ? 'están llenos y **no pueden recibir mensajes nuevos**.' : `han superado el ${nivel}\u00a0% de su espacio. **Cuando se llenen, no podrán recibir mensajes nuevos.**`]
+    : [`El buzón ${buzones[0].email}`, lleno ? 'está lleno y **no puede recibir mensajes nuevos**.' : `ha alcanzado el ${nivel}\u00a0% de su espacio. **Cuando se llene, no podrá recibir mensajes nuevos.**`];
   return {
     subject: varios ? titulo : `${titulo}: ${buzones[0].email}`,
     label: 'Correo',
     preheader: 'Cómo liberar espacio para seguir recibiendo correo.',
     heading: titulo,
     paragraphs: [
-      `${varios ? 'Estos buzones han alcanzado' : 'Este buzón ha alcanzado'} el ${Math.min(...buzones.map((b) => b.nivel))}\u00a0% de su espacio${varios ? ' o más' : ''}. **Un buzón lleno no puede recibir mensajes nuevos.**`,
+      `${sujeto} ${consecuencia}`,
       '**Liberar espacio**\nGuarda antes una copia de los mensajes que debas conservar, como facturas o contratos. Elimina los mensajes con archivos adjuntos grandes que ya no necesites. Después, vacía la papelera y la carpeta de correo no deseado.',
       'Si necesitas más espacio, responde a este correo y te indicaremos las opciones disponibles.',
     ],
@@ -136,7 +140,7 @@ async function revisarCuenta(ws: WorkspaceRow, nowMs: number): Promise<void> {
     workspaceId: ws.id,
     paragraphs: [saludoCorreo(ws.contact_name || ws.name), ...texto.paragraphs],
     action: base ? { label: 'Ver los buzones', url: `${base}/clientes/correo` } : undefined,
-    footnote: 'Este aviso se envía cuando un buzón alcanza el 80\u00a0% y el 95\u00a0% de su espacio.',
+    footnote: 'Te enviamos este aviso cuando un buzón alcanza el 80\u00a0% y el 95\u00a0% de su espacio.',
     // Se anota después de enviar: si un reinicio cae entre medias, esta clave evita el segundo correo.
     idempotencyKey: `buzon-lleno:${ws.id}:${huella}`,
   });

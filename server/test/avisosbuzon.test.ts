@@ -114,7 +114,7 @@ describe('aviso de buzón casi lleno', () => {
     await revisar();
     const [m, ...resto] = correosDe('Varios');
     expect(resto).toHaveLength(0);
-    expect(m.subject).toBe('2 buzones casi llenos');
+    expect(m.subject).toBe('Tienes 2 buzones casi llenos');
     expect(String(m.text)).toContain('dos@cliente.test');
     expect(String(m.text)).toContain('uno@cliente.test');
     expect(String(m.text)).not.toMatch(/tres@|cuatro@|cinco@/);
@@ -169,6 +169,9 @@ describe('texto', () => {
   });
 
   it('lleno, dice que no queda espacio', () => {
-    expect(textoBuzonCasiLleno([b('info', 100)]).heading).toBe('Buzón sin espacio');
+    const t = textoBuzonCasiLleno([b('info', 100)]);
+    expect(t.heading).toBe('Buzón sin espacio');
+    expect(t.paragraphs[0]).toBe('El buzón info@cliente.test está lleno y **no puede recibir mensajes nuevos**.');
+    expect(textoBuzonCasiLleno([b('info', 100), b('dos', 82)]).heading).toBe('Tienes 2 buzones casi llenos');
   });
 });
