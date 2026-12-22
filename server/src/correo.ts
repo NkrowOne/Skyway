@@ -607,7 +607,7 @@ export async function deliverMail(msg: MailMessage, meta: MailMeta): Promise<Del
     if (transporte === 'mailway') {
       let intento: ResultadoMailway;
       if (!adjuntosAptos(msg.attachments)) {
-        intento = { ok: false, reintentable: true, error: 'Los adjuntos superan lo que admite la API de envío de Mailway (5 ficheros, 10 MB, tipos admitidos).' };
+        intento = { ok: false, reintentable: true, error: 'Los adjuntos superan el límite de la API de envío de Mailway (5 ficheros, 10 MB, tipos admitidos).' };
       } else {
         intento = await enviarPorMailway(msg, meta, marca);
       }

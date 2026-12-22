@@ -621,7 +621,7 @@ export default function SettingsPage() {
             description={
               <>
                 Alternativa a la App: un token de acceso personal (permiso <span className="font-mono">repo</span>) que se
-                utiliza cuando el servicio no tiene ninguna conexión propia. Caduca y accede a todo lo que ve esa cuenta.
+                utiliza cuando el servicio no tiene ninguna conexión propia. Caduca y tiene los mismos accesos que esa cuenta.
               </>
             }
             aside={settings.data?.settings.hasGithubToken ? <OkPill label="Conectado" /> : undefined}

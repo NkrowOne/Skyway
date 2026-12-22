@@ -794,7 +794,7 @@ async function applyPlanLocked(opts: ApplyOptions): Promise<{ result: ApplyResul
   if (opts.expect !== undefined && !matches) {
     if (opts.onMismatch !== 'pending') throw new PlanChangedError(plan);
     if (plan.pendingApproval.length > 0) {
-      result.errors.push('El plan ha cambiado desde que lo revisaste: lo que requiere aprobación ha quedado pendiente. Revísalo en Variables → Integraciones.');
+      result.errors.push('El plan ha cambiado desde que lo revisaste: los elementos que requieren aprobación han quedado pendientes. Revísalo en Variables → Integraciones.');
     }
   }
   const approved = (key: string) => matches && !skip.has(key) && !!plan.resources.find((r) => r.key === key)?.canApprove;
@@ -949,7 +949,7 @@ export function reconcileOnDeploy(service: ServiceRow, cfg: GitConfig, log: (lin
     const recursos = plan.resources.filter((r) => r.status === 'apply').map((r) => r.label);
     log(
       `⚠ ${needs.manifestFile} solicita cambios que requieren aprobación (${recursos.join(', ')}: ${pending.join(', ')}). ` +
-        'El despliegue continúa con lo ya aprobado. Apruébalos en Variables → Integraciones: las bases de datos, cualquiera con ' +
+        'El despliegue continúa con los elementos ya aprobados. Apruébalos en Variables → Integraciones: las bases de datos, cualquiera con ' +
         'acceso al proyecto; el correo, quien gestiona el proyecto.',
     );
   }

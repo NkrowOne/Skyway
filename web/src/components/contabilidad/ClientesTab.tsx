@@ -32,7 +32,7 @@ function FilaCliente({ c, principal }: { c: ClienteContable; principal: string }
         </p>
         <div className="mt-1.5 flex items-center gap-2">
           {/* Cuánto de lo facturado está ya cobrado: la barra entera es lo facturado. */}
-          <div className="h-1 w-24 shrink-0 overflow-hidden rounded-full bg-surface3" role="img" aria-label={`Cobrado el ${pct} % de lo facturado`}>
+          <div className="h-1 w-24 shrink-0 overflow-hidden rounded-full bg-surface3" role="img" aria-label={`Cobrado el ${pct} % del importe facturado`}>
             <div className="h-full rounded-full bg-ok" style={{ width: `${pct}%` }} />
           </div>
           <span className="truncate text-xs text-subtle tnum">
@@ -126,7 +126,7 @@ export function ClientesTab() {
         <EmptyState
           icon={<Building2 />}
           title="Todavía no hay facturación por cliente"
-          description="Cuando se emita la primera factura, cada cliente aparecerá aquí con lo facturado, lo cobrado y lo que debe."
+          description="Cuando se emita la primera factura, cada cliente aparecerá aquí con sus importes facturado, cobrado y pendiente."
           action={
             <Link to="/workspaces" className={ENLACE_BOTON}>
               Ir a «Cuentas y clientes»
