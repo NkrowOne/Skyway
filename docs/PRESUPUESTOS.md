@@ -262,7 +262,7 @@ presupuesto para obtener uno nuevo.
 | `POST /api/quotes/:id/balance-invoice` | `{ quote, invoiceId, created }`. |
 | `POST /api/quotes/:id/activate-recurring` | `{ quote, activated }`. |
 | `POST /api/quotes/:id/paid` | Marcar pagado. Con `{ paidAt }` (ms), con la fecha real del cobro: ni futura ni anterior a la aceptación (400). Sin cuerpo, hoy. |
-| `GET /api/quotes/:id/pdf` | PDF rotulado «PRESUPUESTO», con la advertencia de que no es una factura. |
+| `GET /api/quotes/:id/pdf` | PDF rotulado «Presupuesto», con el diseño de los documentos de Nubimio (`invoicepdf.ts` y `pdfbase.ts`: logotipo solo si el nombre comercial es «Nubimio») y con la advertencia de que no es una factura. |
 | `GET /api/requests?status=&kind=` | Solicitudes y `counts.new`. |
 | `GET/PATCH/DELETE /api/requests/:id` | Ver, cambiar estado o notas, borrar. |
 | `POST /api/requests/:id/quote` | Presupuesto en borrador con sus datos; si ya tiene uno vivo, lo devuelve (`created: false`). |
