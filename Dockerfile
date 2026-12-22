@@ -7,23 +7,28 @@
 
 # ---------- build: compila la web y el servidor ----------
 FROM node:22.24.0-alpine AS build
-RUN apk add --no-cache python3 make g++
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY server/package.json server/
 COPY web/package.json web/
-RUN npm ci --no-audit --no-fund
+# --ignore-scripts: ningún paquete ejecuta código suyo al instalarse, así que uno
+# manipulado no puede tocar la imagen en ese momento. No hace falta compilar nada:
+# better-sqlite3 trae dentro su binario para Alpine (amd64 y arm64), comprobado por
+# package-lock.json, y esbuild (vite) llega como paquete opcional.
+# ssh2 (de dockerode) se queda sin su acelerador nativo: aquí Docker va por el socket.
+RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY server server
 COPY web web
 RUN npm run build
 
 # ---------- prod-deps: solo dependencias de producción del servidor ----------
 FROM node:22.24.0-alpine AS prod-deps
-RUN apk add --no-cache python3 make g++
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY server/package.json server/
-RUN npm ci -w server --omit=dev --no-audit --no-fund
+RUN npm ci -w server --omit=dev --ignore-scripts --no-audit --no-fund
+# Falla aquí, y no al arrancar, si una versión futura vuelve a necesitar compilarse.
+RUN node -e "new (require('better-sqlite3'))(':memory:').exec('select 1')"
 
 # ---------- runtime ----------
 FROM node:22.24.0-alpine
@@ -32,28 +37,32 @@ FROM node:22.24.0-alpine
 # seco); git para clonar repos.
 RUN apk add --no-cache docker-cli docker-cli-buildx git curl bash ca-certificates
 
-# Nixpacks (builds sin Dockerfile, como Railway). Best-effort: si falla,
-# Skyway sigue funcionando y lo indica en Ajustes → Sistema. Se descarga el
-# binario musl directamente de las releases: el install.sh oficial invoca
-# `tar "" -xzf` (argumento vacío) y el tar de busybox lo rechaza, así que en
-# Alpine ese script no funciona nunca. La versión sale del Cargo.toml del
-# repo (mismo mecanismo que usa el instalador oficial), salvo que se fije con
-# `--build-arg NIXPACKS_VERSION=1.x.y` para builds reproducibles. Si falla,
-# `skyway update` lo avisa al terminar.
-ARG NIXPACKS_VERSION=
-RUN set -x; \
-    case "$(uname -m)" in x86_64) t=x86_64-unknown-linux-musl ;; aarch64) t=aarch64-unknown-linux-musl ;; *) t= ;; esac; \
-    ver="${NIXPACKS_VERSION:-$(curl -fsSL --retry 3 https://raw.githubusercontent.com/railwayapp/nixpacks/master/Cargo.toml | sed -n 's/^version = "\(.*\)"/\1/p' | head -1)}"; \
-    if [ -n "$t" ] && [ -n "$ver" ]; then \
-      for i in 1 2 3; do \
-        curl -fL --retry 3 --retry-delay 2 -o /tmp/nixpacks.tgz "https://github.com/railwayapp/nixpacks/releases/download/v${ver}/nixpacks-v${ver}-${t}.tar.gz" \
-        && tar -xzf /tmp/nixpacks.tgz -C /usr/local/bin && break; \
-        echo "intento $i de instalar nixpacks falló"; sleep 2; \
-      done; \
-      rm -f /tmp/nixpacks.tgz; \
+# Nixpacks (builds sin Dockerfile, como Railway): acaba en el contenedor que
+# controla Docker, así que va con versión fija y con la huella de cada binario.
+# Si la huella no coincide, la imagen no se construye. Si no se puede descargar
+# (sin red), Skyway sigue funcionando y lo indica en Ajustes → Sistema y al
+# terminar `skyway update`. Para subirla: cambia los tres valores a la vez; la
+# huella sale en la página de la versión en GitHub (Dependabot no la propone).
+# Se descarga el binario musl de las releases: el install.sh oficial invoca
+# `tar "" -xzf` y el tar de busybox lo rechaza.
+ARG NIXPACKS_VERSION=1.41.0
+ARG NIXPACKS_SHA256_AMD64=0f55de7874507b9cf7502113120bd96f2ab6979f78d10eaf2eb2ade9207b3af6
+ARG NIXPACKS_SHA256_ARM64=912bd02dd2bb6f9c3a9ed965fe8a68b4aa318dc7a2546e2eca6f2806a894ba39
+RUN set -eu; \
+    case "$(uname -m)" in \
+      x86_64) t=x86_64-unknown-linux-musl; huella="$NIXPACKS_SHA256_AMD64" ;; \
+      aarch64) t=aarch64-unknown-linux-musl; huella="$NIXPACKS_SHA256_ARM64" ;; \
+      *) echo "AVISO: no hay nixpacks para $(uname -m)"; exit 0 ;; \
+    esac; \
+    if curl -fsSL --retry 3 --retry-delay 2 -o /tmp/nixpacks.tgz "https://github.com/railwayapp/nixpacks/releases/download/v${NIXPACKS_VERSION}/nixpacks-v${NIXPACKS_VERSION}-${t}.tar.gz"; then \
+      echo "$huella  /tmp/nixpacks.tgz" | sha256sum -c - \
+        || { echo "ERROR: la huella de nixpacks ${NIXPACKS_VERSION} no coincide: no se instala" >&2; exit 1; }; \
+      tar -xzf /tmp/nixpacks.tgz -C /usr/local/bin nixpacks; \
+      nixpacks --version; \
+    else \
+      echo "AVISO: nixpacks no se ha podido descargar: los repos sin Dockerfile no se podrán construir (se ve en Ajustes → Sistema)"; \
     fi; \
-    nixpacks --version \
-    || echo "AVISO: nixpacks no instalado: los repos sin Dockerfile no se podrán construir (se ve en Ajustes → Sistema)"
+    rm -f /tmp/nixpacks.tgz
 
 WORKDIR /app
 ENV NODE_ENV=production \
