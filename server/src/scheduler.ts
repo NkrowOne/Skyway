@@ -11,6 +11,7 @@ import { renovarContrasenasInvalidadas } from './mailwayrenovacion';
 // Presupuestos y solicitudes: caducidad y recordatorio de los presupuestos enviados.
 import { paqueteFacturasTick } from './paquetefacturas';
 import { plazosTick } from './plazos';
+import { registrosContenedoresTick } from './registroscontenedores';
 import { exportacionesTick } from './exportaciones';
 import { cuentaTick } from './cuentanubimio';
 import { pedidosImpagadosTick } from './pedidosimpagados';
@@ -129,6 +130,9 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   // Plazos de conservación (RGPD 3): actividad, correo enviado, captación y
   // aceptaciones del contrato; una vez al día como mucho y nunca lanza.
   plazosTick(nowDate.getTime());
+  // Registros de todos los contenedores del servidor: 90 días como máximo. Una
+  // vez al día, sin esperarla; nunca lanza ni se solapa.
+  void registrosContenedoresTick(nowDate.getTime());
   // ZIP de exportaciones caducados (7 días) y preparaciones interrumpidas.
   void exportacionesTick(nowDate.getTime());
   // Cuenta Nubimio: Mailway sabe adónde lleva «Accede con tu cuenta…». Solo

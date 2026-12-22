@@ -1283,6 +1283,17 @@ en la actividad `plazos_purgados` si borró algo.
 Las alertas resueltas tienen su propio plazo, más corto (90 días, `db.ts`).
 Los meses se cuentan por el calendario (UTC).
 
+**Registros de los contenedores: 90 días** (`registroscontenedores.ts`). Llevan
+las IP de las visitas y la política de privacidad da ese plazo. Docker solo
+acota el tamaño (`max-size` 10 MB × 3, en `docker/containers.ts` y en
+`docker-compose.yml`), así que una vez al día Skyway lanza su propia imagen
+(`tools/recortar-registros.ts`; sin red, sin permisos adicionales y con
+`<raíz de Docker>/containers` como único montaje) y quita las líneas más
+antiguas de los registros json-file de todos los contenedores del servidor,
+también los de Mailway y Traefik. Se recortan en el sitio: Docker sigue
+escribiendo en el mismo fichero. Si falla, aviso en Alertas y otro intento en
+una hora. Un contenedor con otro driver de registros no se recorta.
+
 ### 3.2 Exportación de los datos de una cuenta (`exportaciones.ts`, RGPD 1)
 
 Tabla `exportaciones` (sin clave foránea: la fila es la prueba de la entrega y
