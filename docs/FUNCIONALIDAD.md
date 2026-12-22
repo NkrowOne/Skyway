@@ -94,6 +94,8 @@ server/src/
                         la refresca antes de emitir una clave (§7.2.3)
   billingauto.ts        automatización: corte por impago (dunning), reactivación y factura automática del ciclo
   avisosimpago.ts       aviso de impago al cliente por correo en cada etapa (opt-in `emailOnOverdue`); sin él no hay corte
+  correobienvenida.ts   texto del correo único de primeros pasos, 7 días después de publicar; todavía no lo envía
+                        nadie: lo hará el alta automática (`altaweb.ts`)
   pedidosimpagados.ts   cancela los pedidos aceptados sin pagar a los `cancelUnpaidDays` días y avisa a la administración
   corteimpago.ts        vencimiento por impago de la web y el correo: para los servicios y suspende el cliente de
                         Mailway en la suspensión, y deshace solo eso al pagar (en segundo plano y con reintentos)

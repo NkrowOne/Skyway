@@ -930,6 +930,7 @@ export async function pedirCodigo(docId: string, user: UserRow, actor: Actor): P
   const r = await sendBrandMail({
     to: user.email,
     kind: 'legal_code',
+    sinFirma: true,
     workspaceId: d.workspace_id,
     // El código no va en el asunto: se vería en la pantalla bloqueada y queda en el registro de correo.
     subject: 'Tu código para firmar',

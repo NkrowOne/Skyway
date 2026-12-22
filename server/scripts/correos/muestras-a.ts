@@ -389,8 +389,8 @@ export const MUESTRAS: Muestra[] = [
       kind: 'password',
       label: 'Seguridad',
       preheader: 'Aviso de seguridad: se ha cambiado tu contraseña con un código de recuperación.',
-      subject: 'Se ha recuperado el acceso a tu cuenta · Nubimio',
-      heading: 'Se ha recuperado el acceso a tu cuenta',
+      subject: 'Acceso a tu cuenta recuperado · Nubimio',
+      heading: 'Acceso a tu cuenta recuperado',
       paragraphs: [
         'Hola, Clínica Dental Ejemplo:',
         'Se ha cambiado la contraseña de tu cuenta con un código de recuperación y se han cerrado las demás sesiones.',
