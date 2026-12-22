@@ -661,7 +661,7 @@ export async function registrarDominio(i: {
       avisarAdminWhatsapp({
         clave: `dondominio:compra:${dominio}`,
         urgente: true,
-        texto: `No se ha podido comprar ${dominio}: el saldo de Dondominio (${euros(saldo)}) no llega al precio (${euros(precio)}). Recargue el saldo; la compra se reintentará sola.`,
+        texto: `No se ha podido comprar ${dominio}: el saldo de Dondominio (${euros(saldo)}) no llega al precio (${euros(precio)}). Recargue el saldo; la compra se reintentará automáticamente.`,
       });
       fallar(`Saldo insuficiente en Dondominio para comprar ${dominio}.`, 'proveedor', true);
     }
