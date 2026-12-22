@@ -136,6 +136,7 @@ import {
   stableStringify,
 } from '../mailwaytraefik';
 import { configuracionDeErrores } from '../paginaerrortraefik';
+import { configuracionDeMedicion } from '../medicion/webs';
 import { panelExtraTraefikConfig } from '../paneldomain';
 import { configuracionTraefikSkyway, mezclarConfiguracion } from '../redirecciones';
 import { anotarLecturaDeTraefik, configuracionDeRelevos } from '../relevotraefik';
@@ -1341,6 +1342,7 @@ export async function mailwayRoutes(app: FastifyInstance): Promise<void> {
       panelExtraTraefikConfig(),
       relevos.config,
       errores,
+      configuracionDeMedicion(),
     );
     const cuerpo = stableStringify(mezclada);
     // Solo cuenta como lectura de Traefik la que llega desde una de sus

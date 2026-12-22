@@ -17,6 +17,7 @@ import { cambiarProxyCloudflare, dnsAutomaticoAdmin, dnsSinBase, planReemplazo, 
 import { dbConsoleEngine } from '../dbconsole';
 import { domainClaimError, dominiosConPareja } from '../domainguard';
 import { limpiarSinPareja, ordenarDominios } from '../dominioprincipal';
+import { esCuentaDeCliente } from '../legal';
 import { markManualAction } from '../monitor';
 import {
   bumpConfigRev,
@@ -97,6 +98,7 @@ import { projectNetworkName } from '../docker/networks';
 import { aliasCompartido } from '../shares';
 import { availableReferences, internalPortOf, resolveServiceEnv } from '../variables';
 import { DatabaseConfig, GitConfig, ImageConfig, ProjectRow, ServiceConfig, ServiceRow, StaticSiteOptions } from '../types';
+import { medicionTick } from '../medicion/webs';
 import { randomAlnum, randomToken, slugify, VISIBLE_NAME_ERROR, VISIBLE_NAME_RE } from '../util';
 import { cryptSha512 } from '../cryptsha512';
 import { MAX_REDIRECCIONES, RedireccionError, normalizarRedirecciones } from '../redireccionesweb';
@@ -402,6 +404,8 @@ const patchSchema = z.object({
         .array(z.string().trim().regex(RUTA_MEDIDA_RE, 'Cada ruta empieza por «/» y solo lleva letras, números, guiones, puntos y barras.'))
         .max(20, 'Se pueden indicar 20 rutas como máximo.')
         .optional(),
+      // Analítica completa (docs/ANALITICA.md): solo un administrador y solo en webs propias.
+      analitica: z.enum(['propia']).nullable().optional(),
       stopCommand: z.string().trim().max(1000, 'El comando al parar admite hasta 1000 caracteres.').nullable().optional(),
     })
     .optional(),
@@ -863,6 +867,13 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
         // Traefik ni por el cortafuegos (podría ser el 25): solo lo decide un
         // administrador. Ajustes lo reenvía al guardar cualquier cosa, así que
         // el mismo valor que ya había no es un intento de cambiarlo.
+        if (key === 'analitica' && !isAdmin && (value ?? undefined) !== oldCfg.analitica) {
+          return reply.code(403).send({ error: 'La analítica completa la activa un administrador.' });
+        }
+        // Solo para webs propias: una cuenta con un contrato aceptado o firmado es la de un cliente.
+        if (key === 'analitica' && value && !oldCfg.analitica && found.project.workspace_id && esCuentaDeCliente(found.project.workspace_id)) {
+          return reply.code(409).send({ error: 'Esta web es de la cuenta de un cliente. La analítica completa solo se activa en webs propias.' });
+        }
         if (key === 'hostPort' && !isAdmin) {
           if ((value ?? null) !== (oldCfg.hostPort ?? null)) {
             return reply.code(403).send({ error: 'Solo un administrador puede publicar un puerto del servidor.' });
@@ -906,7 +917,7 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
         // Campos que no aplican a bases de datos: se ignoran sin efecto.
         // Ni la estrategia ni el comando al parar: una base de datos se despliega
         // siempre con una sola copia y su parada la gobierna el motor.
-        if (found.service.type === 'database' && ['replicas', 'healthcheckPath', 'deployStrategy', 'stopCommand', 'visitas', 'visitasSolo'].includes(key)) continue;
+        if (found.service.type === 'database' && ['replicas', 'healthcheckPath', 'deployStrategy', 'stopCommand', 'visitas', 'visitasSolo', 'analitica'].includes(key)) continue;
         if (found.service.type !== 'database' && ['backupSchedule', 'backupRetention'].includes(key)) continue;
         // Un servicio git siempre escucha en un puerto: null no lo borra.
         if (key === 'port' && value === null && found.service.type === 'git') continue;
@@ -1185,6 +1196,11 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
     if (needsRedeploy) bumpConfigRev([id]);
     const updated = getService(id)!;
     audit(req, 'service_updated', { type: 'service', id, detail: updated.name });
+    if (newCfg.analitica !== oldCfg.analitica) {
+      audit(req, 'service_analitica', { type: 'service', id, detail: `${updated.name}: ${newCfg.analitica ? 'activada' : 'desactivada'}` });
+      // Sin esperar al minuto siguiente. Si falla, lo repite la próxima vuelta.
+      void medicionTick().catch(() => undefined);
+    }
     if (cambiaOrigenGit) {
       audit(req, 'service_git_origin', {
         type: 'service',

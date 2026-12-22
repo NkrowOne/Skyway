@@ -148,13 +148,13 @@ const SEGMENTOS: Record<string, string> = {
   alerts: 'alerts', jobs: 'provision_jobs', conversaciones: 'whatsapp_conversations', exportaciones: 'exportaciones',
   'domain-migrations': 'domain_migrations', products: 'catalog_products', oportunidades: 'captacion_oportunidades',
   preparados: 'correos_preparados', acciones: 'whatsapp_acciones', salida: 'whatsapp_salida', asistentes: 'projects', visits: 'services',
-  github: 'services', webs: 'services', servicios: 'services', despliegues: 'deployments', catalogo: 'catalog_products',
+  github: 'services', analytics: 'services', webs: 'services', servicios: 'services', despliegues: 'deployments', catalogo: 'catalog_products',
   mailboxes: '@m', aliases: '@a', domains: '@d', invites: '@i', 'api-keys': '@k', 'app-passwords': '@w',
 };
 /** No nombran nada de un cliente, o su enlace secreto no se conoce (los prueba cada módulo). */
 const SIN_DUENO = new Set([
   'plans', 'plazos', 'prices', 'previous-hosts', 'records', 'servers', 'respuestas', 'buzones', 'textos', 'registros-proteccion', 'error',
-  'password-link', 'status', 'altas', 'by-token', 'passkeys', 'backups', 'ficheros',
+  'password-link', 'status', 'altas', 'by-token', 'passkeys', 'backups', 'ficheros', 'visitors',
 ]);
 
 function identificador(p: string, antes: string, nombre: string): string {
@@ -437,8 +437,10 @@ const claseDe = (r: Ruta): ClaseRuta | undefined => (RUTAS_AGENTES as Record<str
 /** Los códigos (`beta7_quotes`) sí salen; cualquier otro texto de una cuenta, no. */
 const conDatos = (texto: string): boolean => /(alfa7|beta7)(?!_[a-z_]+)/.test(texto);
 
-/** Los únicos textos libres: el catálogo, que es el mismo para todos, el registro de construcción y arranque y la salida de una orden. */
+/** Los únicos textos libres: el catálogo y las condiciones, que son los mismos para todos, el registro de construcción y arranque y la salida de una orden. */
 const TEXTOS_DE_AGENTES: Record<string, RegExp> = {
+  // La marca, su contacto y las condiciones del presupuesto. Los datos del titular van marcados de otra forma.
+  'GET /api/agentes/configuracion': /beta7-publico/g,
   'GET /api/agentes/catalogo': /(alfa7|beta7)-(catalog_products|price_tiers)-[a-z_]+/g,
   'PATCH /api/agentes/catalogo/:id': /(alfa7|beta7)-(catalog_products|price_tiers)-[a-z_]+/g,
   // Las últimas líneas de la orden `skyway` o `mailway` en el host.
@@ -483,8 +485,12 @@ it('la clave de los agentes no abre nada fuera de su lista, tampoco con la sesi�
 it('la clave de los agentes no ve un nombre, un correo, un teléfono, un NIF, una dirección, una IP ni un secreto', async () => {
   // Los ajustes y los ficheros del host también llevan datos: el emisor, los textos y los detalles de las copias.
   const m = `${AJENO}-ajuste`;
-  setSetting('billingProfile', JSON.stringify({ tradeName: m, companyName: m, taxId: m, address: m, email: m, phone: m, iban: m, bic: m, bankName: m, accountHolder: m, footer: m, invoicePrefix: m }));
-  setSetting('quotes', JSON.stringify({ defaultIntro: m, defaultTerms: m, notifyEmail: m, mailOnlyTerms: m, domainTerms: m }));
+  // Lo que ya enseña la web o recibe todo cliente con su presupuesto.
+  const publico = `${AJENO}-publico`;
+  setSetting('billingProfile', JSON.stringify({ tradeName: publico, email: publico, companyName: m, taxId: m, address: m, phone: m, iban: m, bic: m, bankName: m, accountHolder: m, footer: m, invoicePrefix: m }));
+  setSetting('remitente', JSON.stringify({ titular: m, nif: m, direccion: m, correo: publico, whatsapp: publico }));
+  setSetting('quotes', JSON.stringify({ defaultIntro: m, notifyEmail: m, defaultTerms: publico, mailOnlyTerms: publico, mailDomainTerms: publico, domainTerms: publico }));
+  setSetting('portal', JSON.stringify({ brandName: publico, supportEmail: `${publico}@prueba.test`, activity: m }));
   setSetting('legal_web', JSON.stringify({ activo: true, error: m }));
   const estado = { formato: 1, configuradas: true, destino: { proveedor: 'otro', endpoint: m, bucket: m, prefijo: m }, ultima: { resultado: 'fallida', detalle: m, alcance: m, avisos: [m] }, ultimaHoraria: { resultado: 'correcta', detalle: m }, ultimoEnsayo: { resultado: 'correcta', detalle: m }, enCurso: { accion: 'copia', paso: m } };
   const orden = { id: '1', accion: 'reiniciar', pieza: 'skyway', motivo: m, solicitadoPor: m, detalle: `${AJENO}-salida`, resultado: 'correcta' };

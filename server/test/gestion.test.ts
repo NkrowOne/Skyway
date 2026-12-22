@@ -450,6 +450,8 @@ describe('lista cerrada', () => {
       // Crear claves de IA es crear una credencial.
       expect(ruta).not.toBe('POST /api/workspaces/:id/keys');
     }
+    // Los datos de un número de visitante, solo con la sesión de un administrador.
+    expect([...RUTAS_GESTION].filter((r) => r.includes('/visitors/'))).toEqual([]);
     expect(RUTAS_GESTION.has('DELETE /api/workspaces/:id')).toBe(false);
     expect(RUTAS_GESTION.has('PUT /api/ai/gateway/config')).toBe(false);
   });

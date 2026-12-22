@@ -4,8 +4,9 @@ import { api } from '../../api';
 import { PaymentMethod } from '../../types';
 import { fmtMoney } from '../../utils';
 import { ConfirmModal, Segmented, useToast } from '../ui';
-import { FacturaContable, clienteDe } from './contabilidad';
+import { FacturaContable, clienteDe, importesDeCobro } from './contabilidad';
 import { useAutomatizacion, useRefrescarFacturas } from './datos';
+import { ImporteCobrado } from './ImporteCobrado';
 
 /*
  * Acciones sobre una factura desde las listas de «Contabilidad». Son las
@@ -39,10 +40,11 @@ export function useAccionesFactura(): AccionesFactura {
   // Emitir y marcar como pagada no tienen vuelta atrás: se confirman siempre.
   const [confirmando, setConfirmando] = useState<{ inv: FacturaContable; estado: 'issued' | 'paid' } | null>(null);
   const [forma, setForma] = useState<PaymentMethod>('bank_transfer');
+  const [cobrado, setCobrado] = useState(0);
 
   const cambiar = useMutation({
     mutationFn: ({ inv, estado }: { inv: FacturaContable; estado: 'issued' | 'paid' }) =>
-      api.patch(`/invoices/${inv.id}`, estado === 'paid' ? { status: 'paid', paymentMethod: forma } : { status: 'issued' }),
+      api.patch(`/invoices/${inv.id}`, estado === 'paid' ? { status: 'paid', paymentMethod: forma, ...(cobrado > 0 ? { paidCents: cobrado } : {}) } : { status: 'issued' }),
     onSuccess: (_r, { inv, estado }) => {
       toast(estado === 'paid' ? 'Factura marcada como pagada' : 'Factura emitida', 'ok');
       void refrescar(inv.workspace_id);
@@ -71,8 +73,8 @@ export function useAccionesFactura(): AccionesFactura {
   });
 
   const inv = confirmando?.inv;
-  const importe = inv ? fmtMoney(inv.total_cents, inv.currency) : '';
   const pagada = confirmando?.estado === 'paid';
+  const importe = inv ? fmtMoney(pagada ? cobrado : inv.total_cents, inv.currency) : '';
   const dialogo = (
     <ConfirmModal
       open={!!confirmando}
@@ -92,6 +94,7 @@ export function useAccionesFactura(): AccionesFactura {
       confirmVariant="primary"
       loading={cambiar.isPending}
     >
+      {pagada && inv && <ImporteCobrado inv={inv} value={cobrado} onChange={setCobrado} />}
       {pagada && (
         <div className="mt-4">
           <p className="mb-1.5 text-xs font-medium text-sub">Forma de cobro</p>
@@ -106,6 +109,7 @@ export function useAccionesFactura(): AccionesFactura {
     marcarPagada: (f) => {
       // Se propone la forma de cobro que ya constaba; si no, la habitual.
       setForma(FORMAS_DE_COBRO.some((o) => o.key === f.payment_method) ? (f.payment_method as PaymentMethod) : 'bank_transfer');
+      setCobrado(importesDeCobro(f)[0]);
       setConfirmando({ inv: f, estado: 'paid' });
     },
     enviar: (f) => enviar.mutate(f),

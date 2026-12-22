@@ -340,6 +340,7 @@ y qué instantánea es cada elemento.
 | Configuración | `/elementos/config` | `.env` y `docker-compose.override.yml` de Skyway, `deploy/.env` de Mailway, estado de git y parche con los cambios locales de cada repositorio, configuración de las copias (sin secretos) y datos del servidor |
 | Código | `/elementos/codigo` | `git bundle` de Skyway y de Mailway en su commit, y `scripts/copias/` suelto (es lo que restaura esa copia, §7) |
 | Volúmenes | `/volumenes/<nombre>` | **Todos** los volúmenes de Docker: los datos del panel (`skyway.db`, sin `builds/`, `copias/` ni `exportaciones/`, que caducan a los 7 días y no deben sobrevivir a una supresión), los certificados de Traefik (`acme.json`), los de cada servicio (bases, subidas, rutas persistentes, pilas como WordPress o n8n), los de Mailway y cualquier otro |
+| Volumen `medicion` | `/volumenes/<nombre>` | Analítica completa de las webs: solo `medicion.db`. `recorridos.db` queda **fuera**: al restaurar volverían los recorridos de quien retiró su permiso ([ANALITICA.md](ANALITICA.md)). Por lo mismo, al arrancar con una copia restaurada se dan por retirados todos los permisos. `zonas.bin` y `estado.json` se rehacen |
 | Volcados | `/volcados/<svc_id>/volcado.sql.gz` | Volcado SQL de cada base PostgreSQL, MySQL o MongoDB en marcha (las mismas órdenes que la copia de su pestaña Backups) |
 | Imágenes | `/imagenes/<svc_id>/imagen.tar` | La imagen que corre en cada servicio de repositorio: al restaurar se vuelve a ella **sin GitHub** y sin compilar |
 | Manifiesto | `/elementos/manifiesto/manifiesto.json` | Versiones, inventario de Skyway y de Mailway, y cada elemento con su instantánea |
@@ -384,7 +385,7 @@ La copia diaria deja hasta un día sin cubrir. Con ella activada, el servidor
 hace además una copia de Skyway a los 20 minutos de cada hora
 (`skyway-copias-horaria.timer`, código en `horaria.sh`): clientes, facturas,
 documentos, claves de cifrado, certificados y configuración. El correo, las
-webs y sus bases siguen en la diaria.
+webs, sus bases y la analítica completa (`medicion`) siguen en la diaria.
 
 - **Sin pausas.** SQLite hace una copia coherente de la base con el panel en
   marcha (`copias.js base`); el resto se lee en caliente.

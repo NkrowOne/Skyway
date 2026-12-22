@@ -268,6 +268,21 @@ export function cuentaConContrato(workspaceId: string, documentos: readonly Docu
   return documentos.every((d) => !!negocioGet(`SELECT 1 FROM ${ACEPTADO} WHERE workspace_id = ? AND documento = ? LIMIT 1`, workspaceId, d));
 }
 
+/**
+ * Es la cuenta de un cliente: ha aceptado algún documento por casilla o tiene
+ * alguno firmado, también si después se anuló o si se archivó ya firmado en
+ * papel. No vale `cuentaConContrato`, que los exige todos.
+ */
+export function esCuentaDeCliente(workspaceId: string): boolean {
+  return !!negocioGet(
+    `SELECT 1 FROM aceptaciones_legales WHERE workspace_id = ?
+     UNION ALL
+     SELECT 1 FROM documentos WHERE workspace_id = ? AND (firmado_at IS NOT NULL OR estado IN ('firmado', 'archivado')) LIMIT 1`,
+    workspaceId,
+    workspaceId,
+  );
+}
+
 /** La cuenta ha aceptado o firmado el contrato de encargo en esa versión o en una posterior («1.2» < «1.10»). */
 export function contratoDesde(workspaceId: string, minima: string): boolean {
   const partes = (v: string): number[] | null => (/^\d+(\.\d+)*$/.test(v) ? v.split('.').map(Number) : null);
