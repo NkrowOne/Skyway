@@ -3,6 +3,7 @@ import Docker from 'dockerode';
 import { PassThrough } from 'stream';
 import { StringDecoder } from 'string_decoder';
 import { docker, dockerQuery } from './client';
+import { olvidarEtiquetas } from './etiquetas';
 import { baselineFrom, CpuBaseline, cpuPercentFromBaseline, cpuPercentFromDocker, DockerStatsSample } from './cpu';
 import { countStrictlyBefore } from './logcursor';
 import { EDGE_NETWORK, ensureNetwork, projectNetworkName } from './networks';
@@ -394,6 +395,7 @@ export async function removeVolume(name: string): Promise<void> {
 export async function removeImage(tag: string, log?: (line: string) => void): Promise<void> {
   try {
     await dockerQuery.getImage(tag).remove();
+    olvidarEtiquetas();
   } catch (err: any) {
     if (err?.statusCode === 409) {
       log?.(`⚠ La imagen ${tag} está en uso por un contenedor: no se purga.`);
@@ -567,17 +569,6 @@ export async function containerHealth(
     exitCode: info.State.Running ? null : info.State.ExitCode,
     health: health === 'starting' || health === 'healthy' || health === 'unhealthy' ? health : null,
   };
-}
-
-/**
- * Etiquetas de imagen presentes en el servidor para un repositorio
- * (`skyway/<proyecto>-<servicio>`), en una sola consulta al daemon.
- */
-export async function imageTagsOf(repository: string): Promise<Set<string>> {
-  const list = await dockerQuery.listImages({ filters: { reference: [repository] } as any });
-  const tags = new Set<string>();
-  for (const img of list) for (const tag of img.RepoTags ?? []) tags.add(tag);
-  return tags;
 }
 
 export async function imageExists(tag: string): Promise<boolean> {

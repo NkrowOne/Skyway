@@ -1,9 +1,9 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, usePrefetchQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeftRight, BellRing, Database, FileText, KeyRound, Layers, Mail, MoreHorizontal, Pencil, Plus, RefreshCw, Search, Signal, Sparkles, Trash2, X } from 'lucide-react';
 import { ApiError, api, openStream } from '../api';
-import { useLatch, usePresence } from '../hooks';
+import { consultaDominios, useLatch, usePresence } from '../hooks';
 import { Button, Chip, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, Menu, MenuItem, Modal, Skeleton, useToast } from '../components/ui';
 import { ModuleLogo } from '../components/ModuleIcon';
 import ServiceCard from '../components/ServiceCard';
@@ -345,6 +345,8 @@ export default function ProjectPage() {
 
   const me = useQuery({ queryKey: ['me'], queryFn: () => api.get<Me>('/auth/me'), staleTime: 60_000 });
   const isAdmin = me.data?.user?.role === 'admin';
+  // La usan las tarjetas para ordenar los dominios: se pide a la vez que el proyecto, sin esperarlo.
+  usePrefetchQuery(consultaDominios);
   // El botón «Correo» solo aparece con Mailway conectado; el administrador lo
   // ve siempre, porque desde él llega a la configuración.
   const mailStatus = useQuery({
