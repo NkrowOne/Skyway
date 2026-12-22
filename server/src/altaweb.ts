@@ -1997,9 +1997,9 @@ async function avisarRespuesta(a: AltaRow, texto: string, otroRemitente = ''): P
       dominio
         ? 'No se ha podido interpretar automáticamente la respuesta del cliente. Contéstale y, si es necesario, elige el dominio desde la página de su alta.'
         : a.estado === 'publicando'
-          ? 'Contéstale y, si pide ajustes, aplícalos antes de que confirme el aviso legal: al confirmarlo se publica la web.'
-          : 'Contéstale desde el buzón de respuestas.',
-      ...(otroRemitente ? ['La respuesta llega desde una dirección que no es la del cliente. Comprueba quién escribe antes de hacer ningún cambio.'] : []),
+          ? 'Responde al cliente. Si pide ajustes, aplícalos antes de que confirme el aviso legal, porque la web se publica con esa confirmación.'
+          : 'Responde desde el buzón de respuestas.',
+      ...(otroRemitente ? ['La respuesta llega desde una dirección distinta de la del cliente. Comprueba la identidad del remitente antes de hacer cambios.'] : []),
       `**Respuesta${otroRemitente ? '' : ' del cliente'}:**\n${texto.slice(0, 1500)}`,
     ],
     details: [
