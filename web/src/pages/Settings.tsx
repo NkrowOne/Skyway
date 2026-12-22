@@ -254,7 +254,8 @@ export default function SettingsPage() {
   const dockerUsage = useQuery({
     queryKey: ['dockerUsage'],
     queryFn: () => api.get<DockerUsage>('/system/docker-usage'),
-    enabled: !!system.data?.docker,
+    // Sin esperar a `system`: solo se deja de pedir si dice que no hay Docker.
+    enabled: system.data?.docker !== false,
     staleTime: 60_000,
     retry: false,
   });

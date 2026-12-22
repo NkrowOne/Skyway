@@ -40,7 +40,8 @@ export default function MailwaySettings() {
   const plans = useQuery({
     queryKey: ['mailwayPlans'],
     queryFn: () => api.get<{ plans: MailPlan[]; defaultPlanId: string | null }>('/mailway/plans'),
-    enabled: !!config.data?.configured,
+    // A la vez que la configuración: solo se deja de pedir si no hay conexión.
+    enabled: config.data?.configured !== false,
     staleTime: 60_000,
     retry: false,
   });

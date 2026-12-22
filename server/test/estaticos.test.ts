@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
 import { config } from '../src/config';
 import { closeDb, initDb } from '../src/db';
+import { paginaConSesion } from '../src/sesioninicial';
 
 /**
  * La web compilada (`web/dist`) servida por @fastify/static con la vuelta a
@@ -133,6 +134,41 @@ describe('web compilada', () => {
       expect(r.body, url).toBe(INDEX);
       expect(r.headers['cache-control'], url).toBe('no-cache, no-store, must-revalidate');
     }
+  });
+
+  it('con sesión, la página lleva quién la pide: lo mismo que /api/auth/me, y nada en las públicas', async () => {
+    const alta = await app.inject({
+      method: 'POST',
+      url: '/api/auth/setup',
+      payload: { email: 'admin@example.com', password: 'contraseña1' },
+      headers: { 'sec-fetch-site': 'same-origin' },
+    });
+    const cookie = String(alta.headers['set-cookie']).split(';')[0];
+    const me = (await app.inject({ method: 'GET', url: '/api/auth/me', headers: { cookie } })).json();
+    expect(me.user.email).toBe('admin@example.com');
+    for (const url of ['/', '/?x=1', '/settings', '/web/abc']) {
+      const r = await app.inject({ method: 'GET', url, headers: { cookie } });
+      expect(r.headers['cache-control'], url).toBe('no-cache, no-store, must-revalidate');
+      const dentro = /<script type="application\/json" id="sesion-inicial">(.*?)<\/script><\/head>/.exec(r.body)?.[1];
+      expect(JSON.parse(dentro ?? 'null'), url).toEqual(me);
+      // Ni la cookie ni su contenido.
+      expect(r.body, url).not.toContain(cookie.split('=')[1]);
+      expect(r.body.replace(/<script type="application\/json".*?<\/script>/, ''), url).toBe(INDEX);
+    }
+    for (const url of ['/status/abc', '/acceso?t=abc', '/crear-contrasena?t=abc']) {
+      expect((await app.inject({ method: 'GET', url, headers: { cookie } })).body, url).toBe(INDEX);
+    }
+    // Una sesión que no vale: la página de siempre, y la web pregunta.
+    expect((await app.inject({ method: 'GET', url: '/', headers: { cookie: `${cookie.split('=')[0]}=otra` } })).body).toBe(INDEX);
+  });
+
+  it('un nombre de cuenta no puede cerrar el bloque de la sesión ni alterar la página', () => {
+    const sesion = { user: { id: 'u', workspaceName: '</script><script>alert(1)</script> $& $\'' } };
+    const pagina = paginaConSesion(INDEX, sesion);
+    expect(pagina).not.toContain('<script>alert');
+    const dentro = /id="sesion-inicial">(.*?)<\/script>/.exec(pagina)![1];
+    expect(JSON.parse(dentro)).toEqual(sesion);
+    expect(paginaConSesion('sin cabecera', sesion)).toBe('sin cabecera');
   });
 
   it('lo que no existe bajo /api o con otro método es un 404 en JSON', async () => {
