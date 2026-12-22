@@ -1995,7 +1995,7 @@ async function correoEleccion(a: AltaRow, recordatorio: boolean): Promise<void> 
     const respuestas = faltan.length === 0 && buzonRespuestas();
     const perdido = nombrePerdido(a);
     const pago = perdido
-      ? `${perdido.nombre}, el nombre que elegiste, ${perdido.motivo}. No se ha registrado ni se te ha cobrado nada por él.${a.sobrecoste_pagado_cents > 0 ? ' El sobrecoste que pagaste se descuenta del nombre nuevo.' : ''}`
+      ? `${perdido.nombre}, el nombre que elegiste, ${perdido.motivo}. No se ha comprado, y lo que ya has pagado se aplica al nombre nuevo.`
       : 'Hemos recibido tu pago.';
     const vuelta = vueltasDeEleccion(a);
     await enviarImprescindible(

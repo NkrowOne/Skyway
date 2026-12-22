@@ -347,7 +347,7 @@ describe('el dominio elegido se pierde antes de comprarlo', () => {
     expect(await vista(c)).toMatchObject({ puedeElegir: true, nombrePerdido: c.dominio });
     const correo = correosA(c.email, 'Elige otro nombre para tu web');
     expect(correo).toHaveLength(1);
-    expect(correo[0].text).toContain(`${c.dominio}, el nombre que elegiste, ya no está disponible. No se ha registrado ni se te ha cobrado nada por él.`);
+    expect(correo[0].text).toContain(`${c.dominio}, el nombre que elegiste, ya no está disponible. No se ha comprado, y lo que ya has pagado se aplica al nombre nuevo.`);
 
     reg.error = null;
     expect((await elegir(c, `otro-${c.dominio}`)).status).toBe(200);
@@ -371,7 +371,7 @@ describe('el dominio elegido se pierde antes de comprarlo', () => {
     reg.error = null;
     expect(getAlta(c.altaId)).toMatchObject({ estado: 'esperando_dominio', sobrecoste_pagado_cents: 2500 });
     expect(avisosA('sobrecoste', negocio(c.altaId))).toHaveLength(1);
-    expect(correosA(c.email, 'Elige otro nombre')[0].text).toContain('El sobrecoste que pagaste se descuenta del nombre nuevo.');
+    expect(correosA(c.email, 'Elige otro nombre')[0].text).toContain('lo que ya has pagado se aplica al nombre nuevo');
 
     // Otro nombre caro, dentro de lo ya pagado: no se le cobra otra vez.
     const otro = `bien-${c.dominio}`;
