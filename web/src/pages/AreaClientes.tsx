@@ -821,7 +821,7 @@ function ClavesCaptacion() {
           <label className="flex items-start justify-between gap-3 rounded-lg border border-line px-3 py-2.5">
             <span className="min-w-0">
               <span className="block text-sm">Puede leer las respuestas</span>
-              <span className="block text-xs text-subtle">Solo para Atención al cliente: abre los correos recibidos en los buzones de captación y de soporte.</span>
+              <span className="block text-xs text-subtle">Solo para Atención al cliente: muestra de qué negocio es cada respuesta, de qué tipo y un resumen, sin el mensaje ni datos personales.</span>
             </span>
             <Toggle checked={leeRespuestas} onChange={setLeeRespuestas} label="Puede leer las respuestas" />
           </label>
