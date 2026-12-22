@@ -156,8 +156,8 @@ export class ErrorExplicacion extends Error {
 }
 
 function mensajeDeEstado(status: number, modelo: string): string {
-  if (status === 401 || status === 403) return `La clave de Gemini no es válida o no tiene acceso al modelo ${modelo}. Revísala en Contabilidad → Gateway de IA.`;
-  if (status === 404) return `El modelo ${modelo} no existe en la API de Gemini. Cámbialo en Contabilidad → Gateway de IA.`;
+  if (status === 401 || status === 403) return `La clave de Gemini no es válida o no tiene acceso al modelo ${modelo}. Revísala en Contabilidad → IA de los clientes.`;
+  if (status === 404) return `El modelo ${modelo} no existe en la API de Gemini. Cámbialo en Contabilidad → IA de los clientes.`;
   if (status === 429) return 'Gemini ha limitado las peticiones de esta clave. Inténtalo de nuevo en unos minutos.';
   return `Gemini no ha respondido correctamente (código ${status}). Inténtalo de nuevo más tarde.`;
 }
@@ -245,7 +245,7 @@ function apuntarGasto(modelo: string, respuesta: any): void {
 export async function explicarDespliegue(deployment: DeploymentRow, service: ServiceRow, diag: Diagnosis | null): Promise<ExplicacionIA> {
   const clave = getGeminiApiKey();
   if (!clave || !explicacionActivada()) {
-    throw new ErrorExplicacion('La explicación con IA no está disponible: requiere la clave de Gemini en Contabilidad → Gateway de IA.', 409);
+    throw new ErrorExplicacion('La explicación con IA no está disponible: requiere la clave de Gemini en Contabilidad → IA de los clientes.', 409);
   }
   if (topeTotalAlcanzado()) {
     throw new ErrorExplicacion('La explicación con IA no está disponible: se ha alcanzado el tope total de IA de este mes.', 409);

@@ -100,8 +100,8 @@ export const SECCIONES_AJUSTES = [
 
 /** Secciones de «IA». */
 export const SECCIONES_IA = [
-  { id: 'gateway', label: 'Gateway de IA' },
-  { id: 'ia-interna', label: 'IA de uso interno' },
+  { id: 'gateway', label: 'IA de los clientes' },
+  { id: 'ia-interna', label: 'IA interna' },
   { id: 'margen', label: 'Beneficio por modelo' },
   { id: 'proveedores', label: 'Proveedores y cobro' },
 ] as const;
@@ -109,8 +109,8 @@ export const SECCIONES_IA = [
 /**
  * Ancla → pestaña y sección. Además de los ids reales se aceptan los nombres
  * con los que el resto del panel cita estas secciones («Contabilidad → Correo
- * saliente», «Contabilidad → Gateway de IA»), para que un enlace escrito a mano
- * o desde otra pantalla llegue a su sitio aunque no lleve `?tab=`.
+ * saliente») y los anteriores («Gateway de IA»), para que un enlace escrito a
+ * mano o desde otra pantalla llegue a su sitio aunque no lleve `?tab=`.
  */
 const ANCLAS: Record<string, { tab: Pestana; id: string }> = {
   empresa: { tab: 'ajustes', id: 'empresa' },
@@ -134,6 +134,7 @@ const ANCLAS: Record<string, { tab: Pestana; id: string }> = {
   gateway: { tab: 'ia', id: 'gateway' },
   'gateway-ia': { tab: 'ia', id: 'gateway' },
   'gateway-de-ia': { tab: 'ia', id: 'gateway' },
+  'ia-interna': { tab: 'ia', id: 'ia-interna' },
   margen: { tab: 'ia', id: 'margen' },
   modelos: { tab: 'ia', id: 'margen' },
   proveedores: { tab: 'ia', id: 'proveedores' },

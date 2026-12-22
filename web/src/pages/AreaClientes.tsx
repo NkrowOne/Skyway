@@ -8,6 +8,7 @@ import { FirmaAutomatica } from '../components/cuenta/FirmaAutomatica';
 import { Button, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, Modal, PageHeader, Segmented, Skeleton, StatusBadge, Toggle, useFlash, useToast } from '../components/ui';
 import { INICIO_SERVICIOS, PortalKey, PortalSelfService, PortalSettings, QuoteSettings, RecurringStart, fecha, inicioServicios } from '../negocio';
 import { AjustesRecomendaciones } from '../components/negocio/Recomendaciones';
+import { useAncla } from '../components/useAncla';
 import { BillingProfileResponse, MailwayConfigView } from '../types';
 import { cx, timeAgo } from '../utils';
 
@@ -24,6 +25,7 @@ export default function AreaClientesPage() {
   const claves = useQuery({ queryKey: ['portal-keys'], queryFn: () => api.get<{ keys: PortalKey[] }>('/portal-admin/keys') });
   const gestion = useQuery({ queryKey: ['gestion-keys'], queryFn: () => api.get<{ keys: PortalKey[] }>('/gestion-admin/keys') });
   const mailway = useQuery({ queryKey: ['mailwayConfig'], queryFn: () => api.get<MailwayConfigView>('/mailway/config'), staleTime: 60_000 });
+  useAncla();
 
   return (
     <div className="mx-auto max-w-[960px] px-4 py-7 sm:px-6 sm:py-10">
@@ -110,7 +112,7 @@ function Comprobacion({
       ok: !!mailway?.configured,
       texto: 'Mailway conectado',
       detalle: 'Opcional. Para que el cliente acceda al panel de su correo desde el Área de clientes.',
-      to: '/settings',
+      to: '/settings#mailway',
       accion: 'Conectar en Ajustes',
       opcional: true,
     },
@@ -1104,7 +1106,7 @@ function AjustesPresupuestos() {
   const set = (patch: Partial<PresDraft>) => setD((prev) => (prev ? { ...prev, ...patch } : prev));
 
   return (
-    <section className="card">
+    <section id="presupuestos" className="card scroll-mt-20">
       <div className="border-b border-line px-4 py-3">
         <h2 className="flex items-center gap-2 text-base font-semibold">
           <FileText size={15} className="text-acc-soft" aria-hidden /> Presupuestos

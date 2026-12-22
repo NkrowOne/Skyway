@@ -197,7 +197,7 @@ export function BeneficioModelos({ allowedModels }: { allowedModels: string[] })
 
       {grupos.length === 0 && (
         <p className="rounded-xl border border-line px-4 py-6 text-center text-xs leading-5 text-subtle">
-          No hay modelos permitidos. Permite uno de los «Modelos disponibles» o añádelo en «Modelos permitidos», en la sección «Gateway de IA».
+          No hay modelos permitidos. Permite uno de los «Modelos disponibles» o añádelo en «Modelos permitidos», en la sección «IA de los clientes».
         </p>
       )}
       {grupos.map(({ provider, rows }) => (
@@ -207,7 +207,7 @@ export function BeneficioModelos({ allowedModels }: { allowedModels: string[] })
           {PROVIDER_LABEL[provider]} <span className="text-subtle">({rows.length})</span>
         </h3>
         {conClave.get(provider) === false && (
-          <p className="text-xs text-warn">Falta la clave de {PROVIDER_LABEL[provider]} en «Gateway de IA»: estos modelos no se sirven.</p>
+          <p className="text-xs text-warn">Falta la clave de {PROVIDER_LABEL[provider]} en «IA de los clientes»: estos modelos no se sirven.</p>
         )}
       </div>
       <div className="grid gap-3 lg:grid-cols-2">
@@ -564,7 +564,7 @@ function ModelosDisponibles({
       })}
       {sinClave.map((g) => (
         <p key={g.id} className="mt-3 border-t border-line/60 pt-3 text-xs leading-5 text-subtle">
-          <span className="font-medium text-sub">{g.label}:</span> {g.modelos.length} {g.modelos.length === 1 ? 'modelo' : 'modelos'} con tarifa conocida. Añade la clave de {g.label} en «Gateway de IA» para
+          <span className="font-medium text-sub">{g.label}:</span> {g.modelos.length} {g.modelos.length === 1 ? 'modelo' : 'modelos'} con tarifa conocida. Añade la clave de {g.label} en «IA de los clientes» para
           ofrecerlos.
         </p>
       ))}

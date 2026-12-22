@@ -1193,19 +1193,36 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       return configActual();
     });
 
-    // IA de uso interno: su clave es otra y solo se cambia con la sesión del
-    // navegador. Se comprueba al guardarla y nunca se devuelve.
+    // IA de uso interno: su clave, o la de los clientes si un administrador lo
+    // elige, y su tope. Solo con la sesión del navegador, y la clave nunca se devuelve.
     mgmt.get('/api/ai/interna', { preHandler: requireAdmin }, async () => estadoIaInterna());
     mgmt.put('/api/ai/interna', { preHandler: [requireAdmin, requireSession] }, async (req, reply) => {
       const body = z
-        .object({ clave: z.string().trim().max(500).optional(), topeCents: z.number().int().min(0).max(100_000).optional() })
+        .object({ clave: z.string().trim().max(500).optional(), compartida: z.boolean().optional(), topeCents: z.number().int().min(0).max(100_000).optional() })
         .strict()
+        .refine((b) => !(b.clave && b.compartida), 'Indica una clave propia o elige la de los clientes, no las dos.')
         .parse(req.body ?? {});
       if (body.clave && (await claveValida(body.clave)) === false) {
         return reply.code(400).send({ error: 'Anthropic no reconoce esa clave. Comprueba que esté completa y activa.', code: 'clave_no_valida' });
       }
+      if (body.compartida) {
+        const antes = estadoIaInterna();
+        if (antes.origen === 'propia' && body.clave === undefined) {
+          return reply.code(409).send({ error: 'La IA interna tiene su propia clave. Elimínala antes de elegir la de los clientes.', code: 'clave_propia' });
+        }
+        const deClientes = getProviderApiKey('anthropic');
+        if (!deClientes) return reply.code(409).send({ error: 'La IA de los clientes no tiene clave de Anthropic.', code: 'sin_clave_clientes' });
+        if ((await claveValida(deClientes)) === false) {
+          return reply.code(400).send({ error: 'Anthropic no reconoce la clave de la IA de los clientes.', code: 'clave_no_valida' });
+        }
+      }
       const estado = guardarIaInterna(body);
-      audit(req, 'ai_interna_actualizada', { type: 'system', id: 'ai-interna', detail: [body.clave !== undefined ? (body.clave ? 'clave nueva' : 'clave eliminada') : '', body.topeCents !== undefined ? 'tope' : ''].filter(Boolean).join(', ') });
+      const cambios = [
+        body.clave !== undefined && (body.clave ? 'clave propia' : 'clave propia eliminada'),
+        body.compartida !== undefined && (body.compartida ? 'usa la clave de los clientes' : 'deja de usar la clave de los clientes'),
+        body.topeCents !== undefined && 'tope',
+      ];
+      audit(req, 'ai_interna_actualizada', { type: 'system', id: 'ai-interna', detail: cambios.filter(Boolean).join(', ') });
       return estado;
     });
 

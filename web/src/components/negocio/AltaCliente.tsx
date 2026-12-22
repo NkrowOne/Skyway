@@ -314,7 +314,7 @@ function Asistente({ onClose, defaultPlanId }: { onClose: () => void; defaultPla
             <Interruptor
               icon={<Bot size={16} />}
               titulo="Clave de IA"
-              texto="Crea una clave para el gateway de IA de la cuenta. El secreto se muestra una sola vez al terminar."
+              texto="Crea una clave de IA para la cuenta. El secreto se muestra una sola vez al terminar."
               checked={d.aiOn}
               onChange={(v) => set({ aiOn: v })}
             />

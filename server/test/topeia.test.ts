@@ -1,12 +1,13 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PROXY_KEY_PREFIX, setAnthropicApiKey } from '../src/aigateway';
-import { CUENTA_USO_INTERNO } from '../src/aiusage';
+import { CLAVE_DE_CLIENTES, CUENTA_USO_INTERNO } from '../src/aiusage';
 import { buildApp } from '../src/app';
 import { hashApiToken, signToken } from '../src/auth';
 import {
   closeDb, createUser, createWorkspaceApiKey, createWorkspaceRow, getSetting, initDb, negocioAll, negocioRun, recordAiUsageEvent, updateWorkspaceAi, updateWorkspaceApiKey,
 } from '../src/db';
+import { TOPE_DEFECTO_CENTS, guardarIaInterna, paradaIaInterna } from '../src/iainterna';
 import { TOPE_TOTAL_DEFECTO_CENTS, estadoTopeIa, guardarTopeTotal } from '../src/topeia';
 import { hashPassword, randomToken } from '../src/util';
 
@@ -31,9 +32,9 @@ const pedir = (secret: string, ruta = '/gw/anthropic/v1/messages') =>
   });
 
 let n = 0;
-function gasto(workspaceId: string, cents: number, extra: { provider?: 'gemini' | 'anthropic'; incluida?: boolean; ts?: number } = {}): void {
+function gasto(workspaceId: string, cents: number, extra: { provider?: 'gemini' | 'anthropic'; incluida?: boolean; ts?: number; keyId?: string } = {}): void {
   recordAiUsageEvent({
-    idempotencyKey: `prueba:${n++}`, workspaceId, keyId: null, provider: extra.provider ?? 'anthropic', model: 'claude-sonnet-5-5', billing: 'cost_plus', currency: 'EUR',
+    idempotencyKey: `prueba:${n++}`, workspaceId, keyId: extra.keyId ?? null, provider: extra.provider ?? 'anthropic', model: 'claude-sonnet-5-5', billing: 'cost_plus', currency: 'EUR',
     tokensIn: 1, tokensCacheRead: 0, tokensCacheWrite5m: 0, tokensCacheWrite1h: 0, tokensOut: 1, costMicros: cents * 1e6, saleMicros: 0,
     incluida: extra.incluida ?? false, estimated: false, ts: extra.ts ?? Date.now(),
   });
@@ -129,6 +130,45 @@ describe('tope total de IA', () => {
     expect(avisos()).toHaveLength(0);
     expect((await config(undefined, propietario)).statusCode).toBe(403);
     expect((await config({ topeTotalCents: 9_000 }, propietario)).statusCode).toBe(403);
+  });
+});
+
+describe('la IA interna y la de los clientes', () => {
+  afterEach(() => {
+    guardarIaInterna({ clave: '', compartida: false });
+    setAnthropicApiKey('sk-ant-operador');
+  });
+
+  it('ningún cliente usa la clave interna, tampoco si falta la suya', async () => {
+    guardarIaInterna({ clave: 'sk-ant-interna' });
+    expect((await pedir(claves[0].secret)).statusCode).toBe(200);
+    expect(JSON.stringify(proveedor.mock.calls)).toContain('sk-ant-operador');
+    expect(JSON.stringify(proveedor.mock.calls)).not.toContain('sk-ant-interna');
+    proveedor.mockClear();
+    setAnthropicApiKey(null);
+    expect((await pedir(claves[0].secret)).statusCode).toBeGreaterThanOrEqual(400);
+    expect(proveedor).not.toHaveBeenCalled();
+  });
+
+  it('con la misma clave, el gasto de las dos suma en el tope total y corta a las dos', async () => {
+    guardarIaInterna({ compartida: true });
+    gasto(CUENTA_USO_INTERNO, 1_000, { keyId: CLAVE_DE_CLIENTES });
+    gasto(cuentas[0], 3_999);
+    expect(estadoTopeIa()).toMatchObject({ gastoCents: 4_999, alcanzado: false });
+    expect(paradaIaInterna()).toBeNull();
+    gasto(cuentas[1], 1);
+    expect(paradaIaInterna()?.code).toBe('tope_total');
+    expect((await pedir(claves[0].secret)).statusCode).toBe(402);
+    // Con su propia clave, el tope total no la detiene.
+    guardarIaInterna({ clave: 'sk-ant-interna' });
+    expect(paradaIaInterna()).toBeNull();
+  });
+
+  it('al alcanzar su propio tope se detiene ella, no la de los clientes', async () => {
+    guardarIaInterna({ compartida: true });
+    gasto(CUENTA_USO_INTERNO, TOPE_DEFECTO_CENTS, { keyId: CLAVE_DE_CLIENTES });
+    expect(paradaIaInterna()?.code).toBe('tope');
+    expect((await pedir(claves[0].secret)).statusCode).toBe(200);
   });
 });
 

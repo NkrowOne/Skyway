@@ -4,6 +4,7 @@ import { asistenteTick, cerrarMeses } from './asistente';
 import { auditSystem } from './audit';
 import { fireAlert, resolveServiceAlerts } from './alerts';
 import { billingAutomationTick } from './billingauto';
+import { conexionesTick } from './conexiones';
 import { comprobarCopiasExternas } from './copiasexternas';
 import { cacheCompilacionTick } from './cachecompilacion';
 import { backupSupported, createBackup, deleteBackup, listBackups } from './backups';
@@ -150,6 +151,8 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   void asistenteTick(nowDate.getTime());
   // WhatsApp: purga a los 12 meses y altas atascadas. Nunca lanza.
   void whatsappTick(nowDate.getTime());
+  // Conexiones: que cada clave guardada siga valiendo, cada 6 h. Sin esperarla (habla con cada servicio) y nunca lanza.
+  void conexionesTick(nowDate.getTime());
   // Saldo de Dondominio cada 6 h: sin saldo no se compran ni se renuevan los .es. Nunca lanza.
   void saldoDondominioTick(nowDate.getTime());
   // Impago: parar o volver a arrancar la web y suspender o reactivar el correo

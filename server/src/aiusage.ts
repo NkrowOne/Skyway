@@ -36,6 +36,8 @@ export interface AiUsageSummary {
 
 /** «Cuenta» con la que se mide la IA que usa la propia empresa (`iainterna.ts`): no es un workspace y nunca se factura. */
 export const CUENTA_USO_INTERNO = 'interno';
+/** Con qué clave se apunta el uso interno hecho con la clave de los clientes: ese gasto cuenta también en el tope total (`topeia.ts`). */
+export const CLAVE_DE_CLIENTES = 'clientes';
 const HOUR_MS = 3_600_000;
 const cents = (micros: number) => Math.round(micros / 1e6);
 

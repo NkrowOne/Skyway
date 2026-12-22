@@ -1,5 +1,6 @@
 import { leerSecreto } from './ajustessecretos';
 import { getSetting, setSetting } from './db';
+import { probarClave } from './probarclave';
 import { cifrarSecreto, descifrarSecreto } from './registrador';
 import { AlertSeverity } from './types';
 
@@ -223,6 +224,20 @@ export async function dispatchToChannelsDetailed(alert: OutgoingAlert): Promise<
  */
 export async function dispatchToChannels(alert: OutgoingAlert): Promise<string[]> {
   return (await dispatchToChannelsDetailed(alert)).map((f) => f.channel);
+}
+
+/** Comprueba cada canal sin enviar nada. Un webhook propio no tiene cómo comprobarse. */
+export async function probarCanales(): Promise<void> {
+  const tgToken = leerSecreto('alertTelegramToken');
+  const tgChat = getSetting('alertTelegramChat');
+  const discord = getSetting('alertDiscordUrl');
+  const ghRepo = getSetting('alertGithubRepo');
+  const ghToken = claveIncidenciasGithub();
+  await Promise.all([
+    tgToken && tgChat ? probarClave('Telegram', `https://api.telegram.org/bot${tgToken}/getChat?chat_id=${encodeURIComponent(tgChat)}`, { rechazo: [400, 401, 403, 404] }) : null,
+    discord ? probarClave('Discord', discord, { rechazo: [401, 403, 404] }) : null,
+    ghRepo && ghToken ? probarClave('GitHub', `https://api.github.com/repos/${ghRepo}`, { headers: { authorization: `Bearer ${ghToken}`, 'user-agent': 'skyway' }, rechazo: [401, 403, 404] }) : null,
+  ]);
 }
 
 export function channelsConfigured(): string[] {

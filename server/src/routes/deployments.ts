@@ -173,7 +173,7 @@ export async function deploymentRoutes(app: FastifyInstance): Promise<void> {
     }
     if (!explicacionDisponible()) {
       return reply.code(409).send({
-        error: 'La explicación con IA no está disponible: requiere la clave de Gemini en Contabilidad → Gateway de IA.',
+        error: 'La explicación con IA no está disponible: requiere la clave de Gemini en Contabilidad → IA de los clientes.',
         code: 'ai_unavailable',
       });
     }

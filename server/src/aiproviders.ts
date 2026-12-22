@@ -10,6 +10,7 @@
  */
 import { AjusteSecreto, guardarSecreto, leerSecreto } from './ajustessecretos';
 import { getSetting, setSetting } from './db';
+import { probarClave } from './probarclave';
 
 export type AiProvider = 'gemini' | 'anthropic' | 'openai';
 
@@ -30,6 +31,8 @@ interface ProviderDef {
    * el recargo que publica cada proveedor para sus modelos actuales.
    */
   cacheWrite: readonly [corta: number, larga: number];
+  /** Una petición que solo lista modelos: dice si la clave vale, sin gastar. */
+  modelos: { ruta: string; cabeceras: (key: string) => Record<string, string>; rechazo: readonly number[] };
 }
 
 const DEFS: Record<AiProvider, ProviderDef> = {
@@ -40,6 +43,8 @@ const DEFS: Record<AiProvider, ProviderDef> = {
     keySetting: 'ai.geminiApiKey',
     baseUrlSetting: 'ai.geminiBaseUrl',
     cacheWrite: [1.25, 2],
+    // Google contesta 400 a una clave que no existe.
+    modelos: { ruta: '/v1beta/models?pageSize=1', cabeceras: (key) => ({ 'x-goog-api-key': key }), rechazo: [400, 401, 403] },
   },
   anthropic: {
     label: 'Anthropic',
@@ -49,6 +54,7 @@ const DEFS: Record<AiProvider, ProviderDef> = {
     baseUrlSetting: 'ai.anthropicBaseUrl',
     owns: (model) => model.startsWith('claude-'),
     cacheWrite: [1.25, 2],
+    modelos: { ruta: '/v1/models?limit=1', cabeceras: (key) => ({ 'x-api-key': key, 'anthropic-version': '2023-06-01' }), rechazo: [401, 403] },
   },
   openai: {
     label: 'OpenAI',
@@ -59,6 +65,7 @@ const DEFS: Record<AiProvider, ProviderDef> = {
     // `gpt-…`, las series `o3`, `o4-mini`…, `chatgpt-…`, `codex-…` y el alias `chat-latest`.
     owns: (model) => /^(?:gpt-|chatgpt-|codex-|o[0-9])/.test(model) || model === 'chat-latest',
     cacheWrite: [1.25, 2.5],
+    modelos: { ruta: '/v1/models', cabeceras: (key) => ({ authorization: `Bearer ${key}` }), rechazo: [401, 403] },
   },
 };
 
@@ -95,6 +102,16 @@ export function getProviderBaseUrl(p: AiProvider): string {
 }
 export function setProviderBaseUrl(p: AiProvider, v: string | null): void {
   setSetting(DEFS[p].baseUrlSetting, v);
+}
+
+/** Dónde se guardan su clave y su dirección. */
+export const ajustesDeProveedor = (p: AiProvider): readonly string[] => [DEFS[p].keySetting, DEFS[p].baseUrlSetting];
+
+/** Pregunta al proveedor si la clave del operador vale. No gasta. */
+export async function probarProveedor(p: AiProvider): Promise<void> {
+  const key = getProviderApiKey(p);
+  const { ruta, cabeceras, rechazo } = DEFS[p].modelos;
+  if (key) await probarClave(DEFS[p].label, `${getProviderBaseUrl(p)}${ruta}`, { headers: cabeceras(key), rechazo });
 }
 
 /** Proveedores con clave del operador. */

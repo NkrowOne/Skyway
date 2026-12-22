@@ -1,0 +1,35 @@
+/**
+ * Saber si una clave sigue valiendo pidiendo algo que solo se lee: no gasta, no
+ * envía y no cambia nada. Lo usan las filas de `conexiones.ts`.
+ */
+
+/** El servicio ha contestado que no: la clave no vale o no tiene permiso. Esperar no lo arregla. */
+export class ClaveRechazada extends Error {}
+
+const TIMEOUT_MS = 10_000;
+
+interface Opciones {
+  headers?: Record<string, string>;
+  /** Con qué códigos dice ese servicio que la clave no vale. */
+  rechazo?: readonly number[];
+  /** Códigos de error que aun así demuestran que la clave vale. */
+  admite?: readonly number[];
+}
+
+/**
+ * GET a `url`. Lanza `ClaveRechazada` si el servicio rechaza la clave y otro
+ * error si no contesta bien. El mensaje nunca lleva la dirección ni la
+ * respuesta: la de Telegram lleva el token.
+ */
+export async function probarClave(servicio: string, url: string, { headers = {}, rechazo = [401, 403], admite = [] }: Opciones = {}): Promise<void> {
+  let res: Response;
+  try {
+    res = await fetch(url, { headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
+  } catch {
+    throw new Error(`${servicio} no ha contestado.`);
+  }
+  await res.body?.cancel().catch(() => undefined);
+  if (res.ok || admite.includes(res.status)) return;
+  if (rechazo.includes(res.status)) throw new ClaveRechazada(`${servicio} ha rechazado la clave.`);
+  throw new Error(`${servicio} ha contestado con un error (${res.status}).`);
+}

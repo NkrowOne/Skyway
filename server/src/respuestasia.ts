@@ -12,13 +12,14 @@
  * - El resumen lo ve un hilo: además de pedírselo a la IA, se comprueba aquí que
  *   no lleve nombres, correos ni teléfonos. Si hay duda, se sustituye entero.
  * - Los precios del borrador salen del catálogo.
- * - Sin clave, con el tope alcanzado o si la IA falla, todo sigue a mano.
+ * - Sin clave, con el tope alcanzado o si la IA falla, todo sigue a mano. Que no
+ *   tenga clave es una elección y no avisa; que deje de funcionar, sí.
  */
 import { z } from 'zod';
 import { FilaRespuesta, USOS_BUZON, correosDe, pideDerechosDeDatos, preguntaOrigen, type Correo } from './captacionrespuestas';
 import { contactoDe, dominioDe } from './captacionficha';
 import { getCaptacionOportunidad, getSetting, insertAlert, listProducts, listWorkspaces, negocioAll, negocioRun, resolveAlertsByDedupe } from './db';
-import { IaInternaError, estadoIaInterna, preguntarJson } from './iainterna';
+import { AVISO_IA_INTERNA, IaInternaError, paradaIaInterna, preguntarJson } from './iainterna';
 import { cifrarSecreto, descifrarSecreto } from './registrador';
 import type { ProductRow } from './types';
 import { safeParse } from './util';
@@ -30,7 +31,6 @@ export type MotivoAMano = 'datos' | 'delicada' | 'legal' | 'ia';
 const POR_PASADA = 10;
 const MAX_INTENTOS = 3;
 const MAX_TEXTO_IA = 8_000;
-const AVISO = 'captacion:respuestas-ia';
 
 const sinTildes = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
@@ -235,13 +235,14 @@ async function leerConIa(f: FilaRespuesta, c: Correo): Promise<void> {
   apuntar(f.id, { estado: 'hecha', categoria, resumen: resumenSeguro(resumen, categoria), borrador: borrador.trim() });
 }
 
-function avisar(texto: string): void {
+/** La IA que leía las respuestas se ha detenido y alguien tiene que decidir. */
+function avisar(e: IaInternaError): void {
   insertAlert({
     severity: 'warning',
-    type: 'captacion_respuesta',
-    title: 'Las respuestas de los clientes se leen manualmente',
-    message: `${texto} Mientras tanto, cada mensaje se lee y se contesta en el panel de Nubimio, en Captación → Respuestas.`,
-    dedupe_key: AVISO,
+    type: 'ia_interna',
+    title: 'La IA interna está detenida',
+    message: `${e.message} Las respuestas siguen en el panel de Nubimio, sin resumen ni borrador.`,
+    dedupe_key: AVISO_IA_INTERNA,
   });
 }
 
@@ -252,15 +253,14 @@ export async function respuestasIaTick(): Promise<void> {
   if (enCurso) return;
   enCurso = true;
   try {
+    const parada = paradaIaInterna();
+    if (parada?.code === 'sin_clave') return void resolveAlertsByDedupe(AVISO_IA_INTERNA);
     const filas = negocioAll<FilaRespuesta>(
       "SELECT * FROM captacion_respuestas WHERE atendida_at IS NULL AND (ia_estado IS NULL OR ia_estado = 'error') ORDER BY recibida_at ASC LIMIT ?",
       POR_PASADA,
     );
     if (filas.length === 0) return;
-    const estado = estadoIaInterna();
-    if (!estado.disponible) {
-      return avisar(estado.configurada ? 'Se ha alcanzado el tope mensual de la IA de uso interno.' : 'Falta la «Clave de Anthropic para uso interno» (Contabilidad → IA).');
-    }
+    if (parada) return avisar(parada);
     for (const uso of USOS_BUZON) {
       const correos = await correosDe(uso, filas).catch(() => null);
       for (const f of correos ? filas : []) {
@@ -269,12 +269,11 @@ export async function respuestasIaTick(): Promise<void> {
         try {
           await leerConIa(f, c);
         } catch (err) {
-          const code = err instanceof IaInternaError ? err.code : null;
-          if (code === 'sin_clave' || code === 'tope' || code === 'clave_rechazada') return avisar((err as Error).message);
+          if (err instanceof IaInternaError && err.detiene) return avisar(err);
           apuntar(f.id, f.ia_intentos + 1 >= MAX_INTENTOS ? { estado: 'a_mano', motivo: 'ia' } : { estado: 'error' });
           continue;
         }
-        resolveAlertsByDedupe(AVISO);
+        resolveAlertsByDedupe(AVISO_IA_INTERNA);
       }
     }
   } catch {
