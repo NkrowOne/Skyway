@@ -1601,7 +1601,9 @@ administrador, sin su contenido, de que hay que generarlo de nuevo.
   64 B de salida), formato `s2:salt:hash`, comparación en tiempo constante
   (`timingSafeEqual`). Nunca se guardan ni registran en claro. (`util.ts`)
 - **Sesiones**: JWT **HS256** (algoritmo fijado en firma y verificación) en cookie
-  `httpOnly`, `SameSite=Lax`, `Secure` sobre HTTPS, TTL 30 días. El `session_epoch`
+  `httpOnly`, `SameSite=Lax`, `Secure` sobre HTTPS, TTL 30 días. Por HTTPS se
+  llama `__Host-skyway_token`, que una aplicación de un subdominio no puede
+  escribir, y no se acepta el nombre sin prefijo; por HTTP, `skyway_token`. El `session_epoch`
   del usuario invalida todas las cookies previas al cambiar/restablecer contraseña.
   Rotar `jwtSecret` (Panel de seguridad) invalida **todas** las sesiones.
 - **Claves de Ajustes** (token global de GitHub, bot de Telegram, claves de

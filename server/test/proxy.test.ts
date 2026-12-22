@@ -23,7 +23,9 @@ let cookie = '';
 beforeAll(async () => {
   initDb();
   const admin = createUser('admin@example.com', hashPassword('contraseña1'), 'admin');
-  cookie = `skyway_token=${signToken(admin.id)}`;
+  // Las dos: por HTTP cuenta la primera y por HTTPS, la que lleva prefijo.
+  const token = signToken(admin.id);
+  cookie = `skyway_token=${token}; __Host-skyway_token=${token}`;
   // Lo que en producción se lee de Docker: la IP de Traefik en `skyway-edge`.
   establecerIpsTraefik(['172.18.0.3']);
   app = buildApp();
@@ -103,11 +105,29 @@ describe('IP del cliente con TRUST_PROXY por defecto (loopback y Traefik)', () =
 });
 
 describe('protocolo y host detrás de un proxy', () => {
-  it('con HTTPS en un proxy de confianza, la cookie es Secure y se envía HSTS', async () => {
+  it('con HTTPS en un proxy de confianza, la cookie es Secure, lleva el prefijo __Host- y se envía HSTS', async () => {
     const r = await app.inject({ method: 'POST', url: '/api/auth/login', payload: BIEN, headers: { 'x-forwarded-proto': 'https' } });
     expect(r.statusCode, r.body).toBe(200);
-    expect(String(r.headers['set-cookie'])).toMatch(/^skyway_token=[^;]+; Max-Age=2592000; Path=\/; HttpOnly; Secure; SameSite=Lax$/);
+    expect(String(r.headers['set-cookie'])).toMatch(/^__Host-skyway_token=[^;]+; Max-Age=2592000; Path=\/; HttpOnly; Secure; SameSite=Lax$/);
     expect(r.headers['strict-transport-security']).toBe('max-age=15552000; includeSubDomains');
+  });
+
+  it('por HTTPS solo abre sesión la cookie con prefijo, y cerrarla la borra', async () => {
+    const https = { 'x-forwarded-proto': 'https', 'sec-fetch-site': 'same-origin' };
+    const r = await app.inject({ method: 'POST', url: '/api/auth/login', payload: BIEN, headers: https });
+    const buena = String(r.headers['set-cookie']).split(';')[0];
+    const quien = async (c: string, headers: Record<string, string> = https) =>
+      (await app.inject({ method: 'GET', url: '/api/auth/me', headers: { ...headers, cookie: c } })).json().user?.email ?? null;
+    expect(await quien(buena)).toBe(BIEN.email);
+    // La que podría escribir una aplicación desde un subdominio.
+    const sinPrefijo = buena.replace('__Host-', '');
+    expect(await quien(sinPrefijo)).toBeNull();
+    expect(await quien(`${sinPrefijo.slice(0, -4)}xxxx; ${buena}`)).toBe(BIEN.email);
+    // Y desde otro sitio, la guarda la reconoce igual.
+    const ajena = await app.inject({ method: 'POST', url: '/api/auth/logout', headers: { ...https, 'sec-fetch-site': 'same-site', cookie: buena } });
+    expect(ajena.statusCode).toBe(403);
+    const salida = await app.inject({ method: 'POST', url: '/api/auth/logout', headers: { ...https, cookie: buena } });
+    expect(String(salida.headers['set-cookie'])).toMatch(/^__Host-skyway_token=;.*Path=\/;.*Secure/);
   });
 
   it('sin proxy por HTTP (túnel SSH), ni Secure ni HSTS', async () => {
