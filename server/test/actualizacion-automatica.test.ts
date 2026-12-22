@@ -277,6 +277,18 @@ describe('skyway update --auto', () => {
     expect(avisos()).toHaveLength(1);
   });
 
+  it('pedida desde el panel, solo aplica el commit comprobado', () => {
+    const comprobado = publicar('0.2.0');
+    const despues = publicar('0.3.0');
+    const antes = cabeza();
+    const r = skyway(['update', '--auto'], { ACTUALIZAR_SOLO: comprobado });
+    expect(r.code, r.salida).toBe(1);
+    expect(r.salida).toContain('ha cambiado mientras se comprobaba');
+    expect([cabeza(), ups()]).toEqual([antes, 0]);
+    expect(skyway(['update', '--auto'], { ACTUALIZAR_SOLO: despues }).code).toBe(0);
+    expect(cabeza()).toBe(despues);
+  });
+
   it('si la versión nueva no responde, vuelve a la anterior (código 1) y no la reintenta cada noche', () => {
     const antes = cabeza();
     const nuevo = publicar('0.2.0');
@@ -722,5 +734,38 @@ describe('skyway auto-update', () => {
     expect(r.salida).toMatch(/solo está disponible en Debian y Ubuntu/);
     expect(fs.existsSync(unidad('timer'))).toBe(false);
     expect(llamadas()).toEqual([]);
+  });
+});
+
+describe('skyway reiniciar', () => {
+  const reinicios = () => llamadas().filter((l) => l.startsWith('docker restart'));
+
+  it('reinicia el panel sin recrearlo, después de los despliegues en curso, y comprueba y avisa', () => {
+    const r = skyway(['reiniciar', 'panel', '--auto'], { FALSO_DESPLIEGUES: '2', SKYWAY_UPDATE_PAUSA_DESPLIEGUES: '0' });
+    expect(r.code, r.salida).toBe(0);
+    expect(r.salida).toMatch(/No quedan despliegues en curso/);
+    expect(reinicios()).toEqual(['docker restart -t 30 skyway']);
+    expect(ups()).toBe(0);
+    expect(avisos()).toEqual([{ nivel: 'info', mensaje: 'Se ha reiniciado el panel de Skyway y responde.' }]);
+  });
+
+  it('exige que Traefik quede en marcha aunque antes no lo estuviera', () => {
+    const r = skyway(['reiniciar', 'traefik', '--auto'], { FALSO_TRAEFIK: 'parado' });
+    expect(r.code, r.salida).toBe(1);
+    expect(reinicios()).toEqual(['docker restart -t 30 skyway-traefik']);
+    expect(avisos()[0]).toMatchObject({ nivel: 'error', mensaje: expect.stringContaining('no está en marcha') });
+    expect(skyway(['reiniciar', 'traefik', '--auto']).code).toBe(0);
+  });
+
+  it('no reinicia nada con una actualización en curso ni una pieza desconocida', () => {
+    const cerrojo = marcador('skyway-update.lock');
+    const r = spawnSync('flock', [cerrojo, 'bash', path.join(servidor, 'scripts/skyway'), 'reiniciar', 'panel', '--auto'], {
+      env: { PATH: `${path.join(raiz, 'bin')}:${process.env.PATH}`, HOME: raiz, FALSO_DIR: estado, GIT_CONFIG_NOSYSTEM: '1' },
+      encoding: 'utf8',
+    });
+    expect(r.status, r.stderr).toBe(1);
+    expect(r.stderr).toMatch(/actualización de Skyway en curso/);
+    expect(skyway(['reiniciar', 'otra', '--auto']).code).toBe(1);
+    expect(reinicios()).toEqual([]);
   });
 });

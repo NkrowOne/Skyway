@@ -3458,6 +3458,13 @@ publicar_clave_panel() {
 # actualización (con --auto, sin ruido si falta algo).
 cmd_preparar() {
   exigir_root
+  # Y para las órdenes del panel (actualizar y reiniciar). Va aquí porque es el
+  # paso que «skyway update» ejecuta ya con el código nuevo: así quedan listas
+  # en la misma actualización que las trae.
+  local ordenes="$DIR_COPIAS/../ordenes/ordenes.sh"
+  if [[ -f "$ordenes" ]] && hay_systemd; then
+    bash "$ordenes" preparar || warn "No se han podido preparar las órdenes del panel («sudo skyway ordenes on» lo explica)."
+  fi
   if ! command -v openssl >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
     [[ "$AUTO" == 1 ]] && return 0
     need openssl; need jq; docker_disponible

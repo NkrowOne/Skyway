@@ -123,6 +123,11 @@ Si arreglas un fallo con una prueba que lo reproduce, mejor.
   tope de visitas por IP y CrowdSec, en `escudo/` y `docker-compose.yml`. Se
   aplica a todo el 443 y falla abierto: un nombre mal puesto deja sin servicio
   todas las webs. Si lo tocas, pasa `bash scripts/escudo/prueba-real.sh`.
+- **Órdenes del servidor** (`ordenes.ts`, `scripts/ordenes/ordenes.sh`,
+  [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §9.2): el panel nunca ejecuta
+  nada en el host, deja una petición. La lista de órdenes está en los dos
+  ficheros y coincide; ninguna lleva parámetros. Una actualización nunca las
+  activa, y la ruta nunca entra en `RUTAS_GESTION`.
 - **Docker/BBDD/archivos**: nunca interpoles entrada del usuario en un shell;
   pásala como variable de entorno del `exec` (patrón en `dbconsole.ts` y
   `files.ts`).

@@ -87,6 +87,7 @@ Cloudflare». Mientras esté activado, a esa web le afectan los bloqueos de LaLi
   Traefik se recrea), borra la versión anterior y rehaz la lista dentro de la carpeta:
   `find . -type f ! -name SHA256SUMS | LC_ALL=C sort | xargs sha256sum > SHA256SUMS`.
   `bash scripts/escudo/verificar-complemento.sh` dice si es el original. Licencias: Apache 2.0; su
-  dependencia `golang-ttl-map`, GPL 3 (se usa en el servidor, no se distribuye).
+  dependencia `golang-ttl-map`, GPL 3 (va sin cambios, con su
+  código y su licencia en la misma carpeta).
 
 Tras cualquier cambio: `bash scripts/escudo/prueba-real.sh` (menos de un minuto).

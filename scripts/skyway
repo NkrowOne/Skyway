@@ -15,6 +15,8 @@
 #   skyway update   --auto            Lo mismo sin preguntas: lo que ejecuta el temporizador nocturno
 #   skyway auto-update on [--hora HH:MM] [--sistema] | off [--sistema] | status
 #   skyway copias   [orden]           Copias externas en S3: copiar, restaurar, kit (docs/COPIAS.md)
+#   skyway reiniciar panel | traefik  Reinicia el panel o Traefik y comprueba que responden
+#   skyway ordenes  on | off | estado Órdenes desde el panel: actualizar y reiniciar (docs/CONTROL-REMOTO.md)
 #
 # «servicio» puede ser un id (svc_…), un slug, o parte del nombre. Sin él, se
 # elige de una lista. Todo pasa por la API REST con un token `sky_…`.
@@ -487,9 +489,10 @@ esperar_salud() {
 # extra: si no se puede enviar (el contenedor no está en marcha, no hay
 # canales…), el resultado de la actualización no cambia. El texto va como
 # argumento de `docker exec`, sin pasar por un shell.
+TITULO_AVISO='Actualización automática'
 avisar() {
   [[ "$AUTO" == 1 ]] || return 0
-  local -a orden=(docker exec skyway node server/dist/tools/aviso.js --nivel "$1" --titulo 'Actualización automática' --mensaje "$2")
+  local -a orden=(docker exec skyway node server/dist/tools/aviso.js --nivel "$1" --titulo "$TITULO_AVISO" --mensaje "$2")
   if command -v timeout >/dev/null 2>&1; then orden=(timeout 60 "${orden[@]}"); fi
   local salida codigo=0
   salida="$("${orden[@]}" 2>&1)" || codigo=$?
@@ -680,6 +683,55 @@ ofrecer_limpieza() {
   fi
 }
 
+# Cerrojo de la actualización (descriptor 9, hasta que termina el proceso): lo
+# comparten «update» y «reiniciar». Devuelve 1 si lo tiene otra ejecución.
+tomar_cerrojo() {
+  command -v flock >/dev/null 2>&1 || return 0
+  { exec 9>>"$1/skyway-update.lock"; } 2>/dev/null \
+    || no_aplicada "No se ha podido crear el cerrojo $1/skyway-update.lock. Comprueba los permisos o ejecuta la orden con sudo."
+  flock -n 9
+}
+
+# Reinicia el contenedor del panel o el de Traefik, sin recrearlo ni cambiar de
+# versión, y comprueba que responde como después de actualizar. El del panel
+# espera antes a los despliegues en curso, que el reinicio cortaría.
+cmd_reiniciar() {
+  local pieza="$1" contenedor nombre h repo gitdir
+  case "$pieza" in
+    panel) contenedor=skyway; nombre='el panel de Skyway';;
+    traefik) contenedor=skyway-traefik; nombre='Traefik';;
+    *) die "Uso: skyway reiniciar panel | traefik";;
+  esac
+  for h in git docker curl; do need "$h"; done
+  repo="$(cd "$(dirname "$SELF")/.." && pwd)"
+  gitdir="$(git -C "$repo" rev-parse --absolute-git-dir 2>/dev/null)" || die "git no puede leer el repositorio $repo."
+  docker inspect "$contenedor" >/dev/null 2>&1 || die "No existe el contenedor «$contenedor» en este servidor."
+  confirm "¿Reiniciar $nombre? Dejará de responder unos segundos." || { info "Cancelado."; return 0; }
+  TITULO_AVISO='Reinicio del servidor'
+  tomar_cerrojo "$gitdir" || die "Hay una actualización de Skyway en curso: no se reinicia nada. Vuelve a intentarlo cuando termine."
+
+  URL_SALUD="${SKYWAY_HEALTH_URL:-http://localhost:4000}"
+  DOMINIO="$(dominio_panel "$repo")"
+  info "Estado antes de reiniciar:"
+  comprobar_antes
+  # Lo que se reinicia tiene que quedar en marcha aunque antes no lo estuviera.
+  if [[ "$pieza" == traefik ]]; then BASE_TRAEFIK=en_marcha; fi
+  if [[ "$pieza" == panel ]] && ! wait_for_deploys; then info "Cancelado: no se ha reiniciado nada."; return 0; fi
+  info "Reiniciando $nombre…"
+  if docker restart -t 30 "$contenedor" >/dev/null; then
+    reconectar_traefik
+    if esperar_salud ''; then
+      ok "Reiniciado y comprobado: $nombre."
+      avisar info "Se ha reiniciado $nombre y responde."
+      return 0
+    fi
+  else
+    FALLO="Docker no ha podido reiniciar el contenedor «$contenedor»"
+  fi
+  avisar error "Se ha reiniciado $nombre y no supera la comprobación: $FALLO. Es necesario revisar el servidor."
+  die "No se supera la comprobación tras reiniciar $nombre: $FALLO."
+}
+
 # Actualiza el PROPIO Skyway en el servidor. Se ejecuta desde una copia para
 # que actualizar el código no reescriba este mismo fichero a mitad de ejecución.
 cmd_update() {
@@ -709,16 +761,12 @@ cmd_update() {
 
   # Una sola actualización a la vez: el temporizador y una ejecución a mano no
   # deben coincidir (una podría deshacer lo que la otra está comprobando).
-  if command -v flock >/dev/null 2>&1; then
-    exec 9>>"$gitdir/skyway-update.lock" \
-      || no_aplicada "No se ha podido crear el cerrojo $gitdir/skyway-update.lock. Comprueba los permisos o ejecuta «sudo skyway update»."
-    if ! flock -n 9; then
-      if [[ "$AUTO" == 1 ]]; then
-        info "Ya hay otra actualización de Skyway en curso: esta ejecución no hace nada."
-        exit 0
-      fi
-      die "Ya hay otra actualización de Skyway en curso (puede ser la automática). Espera a que termine y vuelve a intentarlo."
+  if ! tomar_cerrojo "$gitdir"; then
+    if [[ "$AUTO" == 1 ]]; then
+      info "Ya hay otra actualización de Skyway en curso: esta ejecución no hace nada."
+      exit 0
     fi
+    die "Ya hay otra actualización de Skyway en curso (puede ser la automática). Espera a que termine y vuelve a intentarlo."
   fi
 
   URL_SALUD="${SKYWAY_HEALTH_URL:-http://localhost:4000}"
@@ -740,6 +788,10 @@ cmd_update() {
   local actual nuevo previo reanudar=0
   actual="$(git -C "$repo" rev-parse HEAD)"
   nuevo="$(git -C "$repo" rev-parse '@{u}')"
+  # «skyway ordenes» solo ha comprobado la CI de ese commit.
+  if [[ -n "${ACTUALIZAR_SOLO:-}" && "$nuevo" != "$ACTUALIZAR_SOLO" ]]; then
+    no_aplicada "$rama ha cambiado mientras se comprobaba: se había comprobado $(corto "$ACTUALIZAR_SOLO") y ahora está en $(corto "$nuevo"). Repite la orden."
+  fi
   previo="$actual"
   if [[ -f "$en_curso" ]]; then
     # Una actualización anterior se cortó (se apagó el servidor, Ctrl-C…) o su
@@ -1134,6 +1186,9 @@ ${C_BOLD}skyway${C_RESET} — control de Skyway desde la terminal
   ${C_ACC}skyway ls${C_RESET}                        Lista los servicios accesibles
 
 En el servidor donde corre Skyway:
+  ${C_ACC}skyway reiniciar${C_RESET} panel | traefik  Reinicia el panel o Traefik y comprueba que responden
+  ${C_ACC}skyway ordenes${C_RESET} on | off | estado Órdenes desde el panel para actualizar y reiniciar Skyway y
+                                   Mailway (con sudo)
   ${C_ACC}skyway update${C_RESET}  [-y] [--forzar]   Actualiza el propio Skyway y, si algo falla, vuelve a la versión anterior.
                                    Espera a los despliegues en curso antes de reiniciar el panel
   ${C_ACC}skyway update --auto${C_RESET}             Lo mismo sin preguntas, con aviso por los canales de alertas
@@ -1170,6 +1225,11 @@ main() {
     shift
     exec bash "$(dirname "$SELF")/copias/copias.sh" "$@"
   fi
+  # Igual con las órdenes que llegan desde el panel (scripts/ordenes/ordenes.sh).
+  if [[ "${1:-}" == ordenes ]]; then
+    shift
+    exec bash "$(dirname "$SELF")/ordenes/ordenes.sh" "$@"
+  fi
   load_config
   local cmd="" positional=""
   FOLLOW=0; ASSUME_YES=0; REBUILD=0; AUTO=0; FORZAR=0; SISTEMA=0; HORA=''
@@ -1201,6 +1261,11 @@ main() {
   fi
   if [[ "$cmd" == "auto-update" ]]; then
     cmd_auto_update "$positional"
+    return
+  fi
+
+  if [[ "$cmd" == "reiniciar" ]]; then
+    cmd_reiniciar "$positional"
     return
   fi
 

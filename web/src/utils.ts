@@ -332,6 +332,7 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   system_backup_downloaded: 'Copia de seguridad del panel descargada',
   system_backup_deleted: 'Copia de seguridad del panel eliminada',
   copias_externas_peticion: 'Petición de copias externas enviada al servidor',
+  orden_servidor: 'Orden de actualizar o reiniciar enviada al servidor',
   copias_externas_configuracion: 'Destino de las copias externas configurado',
   copias_externas_ajustes: 'Ajustes de las copias externas cambiados',
   copias_externas_kit_descargado: 'Kit de copias externas descargado',
