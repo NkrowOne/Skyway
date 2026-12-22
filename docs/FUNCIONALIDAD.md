@@ -3478,6 +3478,14 @@ no tenga que guardar un token `sky_` de administrador, que lo puede todo
   guardado: responder distinto al acertar dejaría adivinarlos. El alta de
   cliente con clave de IA (`POST /api/clients/onboard` con `ai`) sigue
   exigiendo sesión del navegador.
+- **Aviso de precios a la baja** (`avisoprecios.ts`): lo que reduce un cobro y
+  llega con la clave de gestión (bajar un precio, ponerlo a 0, archivar o
+  eliminar en productos, planes, suscripciones, cargos y tarifas de IA, y el
+  descuento o el plan de una cuenta) queda en la auditoría como `price_lowered`,
+  con el valor anterior y el nuevo. La administración recibe un aviso agrupado,
+  un minuto después del último cambio, por los canales de Alertas y en el correo
+  de cada administrador, que la clave no puede cambiar. La auditoría es la cola:
+  un reinicio no pierde avisos.
 - **Límite por clave**: 1200 peticiones por minuto (`429 rate_limited` con
   `Retry-After`). Se cuenta en cuanto la clave es buena, también para lo que
   después se rechaza.

@@ -2,6 +2,7 @@ import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { assertWorkspaceAccess, requireAdmin, requireAuth } from '../auth';
 import { audit } from '../audit';
+import { anotarRebaja, bajoCatalogo, rebajaDeSuscripcion } from '../avisoprecios';
 import { bajaDeExcesoBloqueada } from '../tope';
 import {
   PRIMERA_CUOTA_MESES_MAX,
@@ -24,6 +25,11 @@ import { PendingChargeRow, ProductRow, SubscriptionRow, WorkspaceRow } from '../
 import { sumarMeses } from '../util';
 
 const MONEY = 100_000_00;
+
+/** Cómo se nombra una suscripción en el aviso de precios. */
+function deQuien(sub: SubscriptionRow, product: ProductRow | undefined): string {
+  return `Suscripción de «${getWorkspace(sub.workspace_id)?.name ?? sub.workspace_id}» a «${product?.name ?? sub.product_id}»`;
+}
 
 /**
  * Moneda de facturación de la cuenta: la de su plan CONTRATADO o, sin plan, la del
@@ -137,6 +143,9 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
       cancelled_at: null,
     });
     audit(req, 'subscription_created', { type: 'workspace', id, detail: aplazada > 0 ? `${product.name} · primera cuota a los ${aplazada} meses` : product.name });
+    if (body.unitCents != null) {
+      anotarRebaja(req, `Suscripción de «${ws.name}» a «${product.name}»`, bajoCatalogo(body.unitCents, product.price_cents, product.currency), { type: 'workspace', id });
+    }
     reply.code(201);
     return { subscription: publicSubscription(sub, product) };
   });
@@ -170,7 +179,9 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
     updateSubscription(subId, fields);
     audit(req, 'subscription_updated', { type: 'workspace', id: sub.workspace_id, detail: body.status ?? 'edición' });
     const product = getProduct(sub.product_id);
-    return { subscription: publicSubscription(getSubscription(subId)!, product) };
+    const despues = getSubscription(subId)!;
+    anotarRebaja(req, deQuien(sub, product), rebajaDeSuscripcion(sub, despues, product?.price_cents ?? 0), { type: 'workspace', id: sub.workspace_id });
+    return { subscription: publicSubscription(despues, product) };
   });
 
   app.delete('/api/subscriptions/:subId', { preHandler: requireAdmin }, async (req, reply) => {
@@ -181,6 +192,7 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
     if (bloqueo) return reply.code(409).send({ error: bloqueo, code: 'overage_product_required' });
     deleteSubscription(subId);
     audit(req, 'subscription_deleted', { type: 'workspace', id: sub.workspace_id });
+    anotarRebaja(req, deQuien(sub, getProduct(sub.product_id)), ['eliminada'], { type: 'workspace', id: sub.workspace_id });
     return { ok: true };
   });
 
@@ -225,6 +237,7 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
       irpf_rate: body.irpfRate ?? product?.irpf_rate ?? 0,
     });
     audit(req, 'charge_added', { type: 'workspace', id, detail: label });
+    anotarRebaja(req, `Cargo «${label}» de «${ws.name}»`, bajoCatalogo(charge.unit_cents, product?.price_cents ?? null, currency), { type: 'workspace', id });
     reply.code(201);
     return { charge: publicCharge(charge) };
   });
@@ -235,6 +248,9 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
     if (!charge) return reply.code(404).send({ error: 'Cargo no encontrado' });
     cancelPendingCharge(chargeId);
     audit(req, 'charge_cancelled', { type: 'workspace', id: charge.workspace_id });
+    const cuenta = getWorkspace(charge.workspace_id);
+    const total = `${((charge.qty * charge.unit_cents) / 100).toFixed(2).replace('.', ',')} ${cuenta ? workspaceCurrency(cuenta) : ''}`.trim();
+    anotarRebaja(req, `Cargo «${charge.label}» de «${cuenta?.name ?? charge.workspace_id}»`, [`${total} → eliminado`], { type: 'workspace', id: charge.workspace_id });
     return { ok: true };
   });
 }
