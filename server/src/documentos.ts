@@ -668,17 +668,16 @@ export async function avisarCliente(docId: string, actor: Actor): Promise<{ avis
   const ws = getWorkspace(d.workspace_id);
   const r = await sendBrandMail({
     to: owner.email,
-    formal: true,
     kind: 'legal_sign',
     workspaceId: d.workspace_id,
     subject: `Documento para firmar: ${d.titulo}`,
-    heading: 'Tiene un documento para firmar',
+    heading: 'Tienes un documento para firmar',
     label: 'Documentos',
     preheader: `${d.titulo}, referencia ${d.referencia}.`,
     paragraphs: [
       saludoCorreo(ws?.contact_name),
-      `Hemos preparado el documento **${d.titulo}** para su firma. Puede leerlo, descargarlo y firmarlo en su Área de clientes.`,
-      'Para firmar en línea le enviaremos un código a este correo. Si lo prefiere, puede firmarlo con su certificado electrónico o en papel y subirlo en la misma página.',
+      `Hemos preparado el documento **${d.titulo}** para que lo firmes. Puedes leerlo, descargarlo y firmarlo en tu Área de clientes.`,
+      'Para firmar en línea te enviaremos un código a este correo. Si lo prefieres, puedes firmarlo con tu certificado electrónico o en papel y subirlo en la misma página.',
     ],
     details: [
       { label: 'Documento', value: d.titulo },
@@ -788,17 +787,16 @@ export async function pedirCodigo(docId: string, user: UserRow, actor: Actor): P
   );
   const r = await sendBrandMail({
     to: user.email,
-    formal: true,
     kind: 'legal_code',
     workspaceId: d.workspace_id,
     // El código no va en el asunto: se vería en la pantalla bloqueada y queda en el registro de correo.
-    subject: 'Su código para firmar',
+    subject: 'Tu código para firmar',
     heading: 'Código para firmar',
     label: 'Documentos',
     preheader: 'Vale 10 minutos y se usa una sola vez.',
-    paragraphs: [`Ha pedido firmar **${d.titulo}**, referencia ${d.referencia}. Escriba este código en la página de la firma:`],
+    paragraphs: [`Has pedido firmar **${d.titulo}**, referencia ${d.referencia}. Escribe este código en la página de la firma:`],
     details: [{ label: 'Código', value: codigo }],
-    footnote: 'Vale 10 minutos y se usa una sola vez. Si no lo ha pedido usted, no lo comparta y avísenos respondiendo a este correo.',
+    footnote: 'Vale 10 minutos y se usa una sola vez. Si no lo has pedido tú, no lo compartas y avísanos respondiendo a este correo.',
   });
   if (!r.ok) {
     negocioRun('DELETE FROM documento_codigos WHERE documento_id = ?', docId);
@@ -1091,17 +1089,16 @@ async function enviarCopia(docId: string): Promise<void> {
   const url = urlDocumentoCliente(docId);
   const r = await sendBrandMail({
     to: para,
-    formal: true,
     kind: 'legal_copy',
     workspaceId: d.workspace_id,
     idempotencyKey: `documento:${docId}:copia`,
     subject: `Documento firmado: ${d.titulo}`,
     heading: 'Documento firmado',
     label: 'Documentos',
-    preheader: `Le enviamos su copia de «${d.titulo}».`,
+    preheader: `Te enviamos tu copia de «${d.titulo}».`,
     paragraphs: [
       saludoCorreo(firma?.nombre),
-      `Le enviamos su copia de **${d.titulo}**, firmado por las dos partes, y el justificante de la firma. También los tiene en su Área de clientes.`,
+      `Te enviamos tu copia de **${d.titulo}**, firmado por las dos partes, y el justificante de la firma. También los tienes en tu Área de clientes.`,
     ],
     details: [
       { label: 'Documento', value: d.titulo },

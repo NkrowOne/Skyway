@@ -139,8 +139,8 @@ Categorías:
 Resumen: una o dos frases en tercera persona, de 200 caracteres como máximo, que digan qué quiere. No identifica a nadie: sin nombres de personas, negocios, calles ni ciudades, y sin correos, teléfonos, webs ni números de documento. Cada frase empieza por un verbo o por un artículo («Pregunta si…», «Quiere…»).
 
 Borrador:
-- En español de España, de usted, profesional y cercano, sin coloquialismos ni frases hechas. Entre dos y seis frases.
-- Empieza por «Buenos días:» y no lleva despedida ni firma: se añaden después.
+- En español de España, de tú, profesional y cercano, sin coloquialismos ni frases hechas. Entre dos y seis frases.
+- Empieza por «Hola:» y no lleva despedida ni firma: se añaden después.
 - Contesta solo a lo que se ha preguntado. Usa únicamente los datos y los precios que se dan aquí. Si falta un dato, escribe entre corchetes lo que hay que completar, por ejemplo [fecha].
 - No promete descuentos, devoluciones, plazos ni resultados. Si se piden, dice que se consultará y se le responderá.
 - No pide contraseñas ni datos bancarios.
@@ -192,11 +192,11 @@ function firma(): string {
 }
 
 const CONFIRMAR_BAJA =
-  'Buenos días:\n\nNo volveremos a escribirle y retiraremos la propuesta de web que preparamos. Guardamos solo lo imprescindible para recordar que no debemos contactarle. Disculpe las molestias.';
+  'Hola:\n\nNo volveremos a escribirte y retiraremos la propuesta de web que preparamos. Guardamos solo lo imprescindible para recordar que no debemos contactarte. Disculpa las molestias.';
 
 /** El texto con el que se abre la respuesta: el borrador, si lo hay, con la firma. */
 export function textoInicial(f: Pick<FilaRespuesta, 'borrador' | 'tipo'>): string {
-  const borrador = descifrarSecreto(f.borrador) ?? (f.tipo === 'baja' ? CONFIRMAR_BAJA : 'Buenos días:\n');
+  const borrador = descifrarSecreto(f.borrador) ?? (f.tipo === 'baja' ? CONFIRMAR_BAJA : 'Hola:\n');
   return `${borrador}\n\n${firma()}`;
 }
 

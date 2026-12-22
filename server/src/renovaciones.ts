@@ -180,7 +180,7 @@ function dominioDeCuenta(workspaceId: string): { dominio: string; expiraMs: numb
 
 /**
  * Texto del recordatorio. Pura, para probarla sin correo. De usted (decisión
- * del 21-12-2026: con los clientes, trato formal en los correos) y solo con lo
+ * del 22-12-2026: a los clientes, de tú) y solo con lo
  * que de verdad ocurre: la factura llega por correo, se paga desde el Área de
  * clientes y el dominio solo se renueva una vez cobrado.
  */
@@ -196,25 +196,25 @@ export function textoRecordatorioRenovacion(
   const paragraphs = [
     `${varios ? 'Los servicios indicados en el resumen se renuevan' : 'El servicio indicado en el resumen se renueva'} por un año en la fecha de renovación.`,
     r.facturaDominio !== 'emitida'
-      ? 'Recibirá la factura en esta dirección y podrá pagarla desde el Área de clientes.'
+      ? 'Recibirás la factura en esta dirección y podrás pagarla desde el Área de clientes.'
       : r.otrosServicios
-        ? 'La factura del dominio ya está emitida; la de los demás servicios la recibirá en esta dirección. Puede pagarlas desde el Área de clientes.'
-        : 'La factura ya está emitida. Puede pagarla desde el Área de clientes.',
+        ? 'La factura del dominio ya está emitida; la de los demás servicios la recibirás en esta dirección. Puedes pagarlas desde el Área de clientes.'
+        : 'La factura ya está emitida. Puedes pagarla desde el Área de clientes.',
   ];
   if (r.facturaDominio) {
     paragraphs.push('**El dominio se renueva una vez cobrada su factura**: si no se paga, al caducar dejan de funcionar la web y el correo que lo utilicen.');
   } else if (dominio) {
     paragraphs.push(
-      'Con esta renovación se renueva también su dominio. **El dominio se renueva una vez cobrada la factura**: si no se paga, deja de funcionar al caducar, con la web y el correo que dependen de él.',
+      'Con esta renovación se renueva también tu dominio. **El dominio se renueva una vez cobrada la factura**: si no se paga, deja de funcionar al caducar, con la web y el correo que dependen de él.',
     );
   }
-  paragraphs.push('Si desea modificar o dar de baja algún servicio antes de la renovación, responda a este correo.');
+  paragraphs.push('Si quieres modificar o dar de baja algún servicio antes de la renovación, responde a este correo.');
   const semana = dias <= 7;
   return {
-    subject: `${semana ? 'Su renovación anual es dentro de una semana' : 'Próxima renovación anual'} · ${marca}`,
+    subject: `${semana ? 'Tu renovación anual es dentro de una semana' : 'Próxima renovación anual'} · ${marca}`,
     label: 'Renovación',
-    preheader: `${varios ? 'Sus servicios se renuevan' : 'Su servicio se renueva'} el ${fecha}.`,
-    heading: semana ? 'Su renovación anual es dentro de una semana' : 'Próxima renovación anual de sus servicios',
+    preheader: `${varios ? 'Tus servicios se renuevan' : 'Tu servicio se renueva'} el ${fecha}.`,
+    heading: semana ? 'Tu renovación anual es dentro de una semana' : 'Próxima renovación anual de tus servicios',
     paragraphs,
     details: [
       { label: varios ? 'Servicios' : 'Servicio', value: conceptos },
@@ -274,7 +274,6 @@ async function enviarRecordatorio(fila: FilaRecordatorio, r: Renovacion, dias: n
       kind: 'renewal_reminder',
       workspaceId: ws.id,
       replyTo: profile.email || undefined,
-      formal: true,
       subject: texto.subject,
       label: texto.label,
       preheader: texto.preheader,
@@ -491,16 +490,15 @@ async function avisarClienteSinPagar(d: FilaDominio, expiraMs: number): Promise<
     kind: 'renewal_reminder',
     workspaceId: ws.id,
     replyTo: getBillingProfile().email || undefined,
-    formal: true,
-    subject: `Su dominio ${d.dominio} está pendiente de pago · ${brandName()}`,
+    subject: `Tu dominio ${d.dominio} está pendiente de pago · ${brandName()}`,
     label: 'Dominio',
     preheader: `El dominio caduca el ${fechaCorreo(expiraMs)}.`,
-    heading: 'La renovación de su dominio está pendiente de pago',
+    heading: 'La renovación de tu dominio está pendiente de pago',
     paragraphs: [
       saludoCorreo(ws.contact_name || ws.name),
-      'No nos consta el pago de la factura de renovación de su dominio. **Sin ese pago, el dominio no se renovará.**',
-      'Al caducar dejarán de funcionar la web y el correo que lo utilicen, y otra persona podrá registrarlo. Sus demás servicios no cambian.',
-      'Si ya ha realizado el pago, no es necesario que haga nada.',
+      'No nos consta el pago de la factura de renovación de tu dominio. **Sin ese pago, el dominio no se renovará.**',
+      'Al caducar dejarán de funcionar la web y el correo que lo utilicen, y otra persona podrá registrarlo. Tus demás servicios no cambian.',
+      'Si ya ha realizado el pago, no es necesario que hagas nada.',
     ],
     details: [
       { label: 'Dominio', value: d.dominio },

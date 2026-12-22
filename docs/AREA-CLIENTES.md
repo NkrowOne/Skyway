@@ -719,7 +719,7 @@ terminar el servicio (cláusula 13 del contrato de encargo). La lógica está en
   debe seguir en una copia). Caduca a los 7 días: el tick borra el ZIP y la fila
   (fecha, tamaño y huella sha256) queda como prueba de la entrega. Antes de
   preparar se comprueba el espacio libre; el tope es 2 GB.
-- **Aviso**: cuando está lista, un correo de usted a los propietarios
+- **Aviso**: cuando está lista, un correo de tú a los propietarios
   (`access_export`) con el tamaño y la fecha en que caduca, y el enlace a
   `/clientes/datos` del Área de clientes.
 

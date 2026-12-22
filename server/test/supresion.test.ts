@@ -10,7 +10,7 @@ import path from 'path';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const correo = vi.hoisted(() => ({ falla: false, enviados: [] as { to: string; subject: string; kind?: string; paragraphs: string[]; formal?: boolean }[] }));
+const correo = vi.hoisted(() => ({ falla: false, enviados: [] as { to: string; subject: string; kind?: string; paragraphs: string[] }[] }));
 vi.mock('../src/brandmail', async (importOriginal) => {
   const real = await importOriginal<typeof import('../src/brandmail')>();
   return {
@@ -201,7 +201,6 @@ describe('quién y cuándo', () => {
     expect((await post(`/api/workspaces/${ws.id}/fin-contrato`, admin(), { confirm: ws.name })).json.avisado).toBe(false);
     const avisos = correo.enviados.filter((m) => m.kind === 'legal_fin_contrato');
     expect(avisos).toHaveLength(1);
-    expect(avisos[0].formal).toBe(true);
     expect(avisos[0].paragraphs.join(' ')).toContain('código de traslado');
   });
 
@@ -386,7 +385,6 @@ describe('suprimir', () => {
     // Certificado de usted al contacto guardado antes de borrar, con el plazo de las copias.
     const cert = correo.enviados.find((m) => m.kind === 'legal_supresion')!;
     expect(cert.to).toBe(`facturas@${ws.slug}.test`);
-    expect(cert.formal).toBe(true);
     expect(cert.paragraphs.join(' ')).toContain('copias de seguridad');
     expect(cert.paragraphs.join(' ')).toContain('Ley 25/2007');
   });

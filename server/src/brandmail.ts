@@ -219,8 +219,6 @@ export interface BrandMail {
    * correo nunca hace nada por sí solo (los antivirus los abren).
    */
   choices?: { label: string; url: string }[];
-  /** Trato de usted en las frases fijas del correo (clientes del negocio). */
-  formal?: boolean;
   /** Resumen: etiqueta a la izquierda y valor a la derecha, en una caja. */
   details?: { label: string; value: string }[];
   footnote?: string;
@@ -293,10 +291,10 @@ export function fechaCorreo(valor: number | string | Date): string {
   return new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Madrid' }).format(d);
 }
 
-/** Saludo de los correos a un cliente: «Buenos días, Laura:» o, sin nombre, «Buenos días:». */
+/** Saludo de los correos a un cliente: «Hola, Laura:» o, sin nombre, «Hola:». */
 export function saludoCorreo(nombre: string | null | undefined): string {
   const n = unaLinea(nombre ?? '', 80);
-  return n ? `Buenos días, ${n}:` : 'Buenos días:';
+  return n ? `Hola, ${n}:` : 'Hola:';
 }
 
 /** Identificador del logotipo en el mensaje (`cid:`). */
@@ -445,10 +443,8 @@ function pieCliente(ctx: ContextoMarca): { html: string; text: string[] } {
   return { html: lineasHtml.join('<br>'), text: lineasTexto };
 }
 
-/** Aviso fijo de los correos que no admiten respuesta, según el trato. */
-function avisoSinRespuesta(formal: boolean | undefined): string {
-  return `Este mensaje se ha enviado desde una dirección que no admite respuestas. Por favor, no ${formal ? 'responda' : 'respondas'} a este correo.`;
-}
+/** Aviso fijo de los correos que no admiten respuesta. */
+const AVISO_SIN_RESPUESTA = 'Este mensaje se ha enviado desde una dirección que no admite respuestas. Por favor, no respondas a este correo.';
 
 const PIE_INTERNO = 'Aviso interno de Skyway para la administración. No se envía a clientes.';
 
@@ -459,7 +455,7 @@ const PIE_INTERNO = 'Aviso interno de Skyway para la administración. No se env�
  * para un transporte que no admite imágenes en línea.
  */
 export function renderBrandMail(
-  msg: Pick<BrandMail, 'heading' | 'paragraphs' | 'action' | 'details' | 'footnote' | 'choices' | 'formal' | 'label' | 'preheader' | 'internal' | 'showUrl' | 'noReply'>,
+  msg: Pick<BrandMail, 'heading' | 'paragraphs' | 'action' | 'details' | 'footnote' | 'choices' | 'label' | 'preheader' | 'internal' | 'showUrl' | 'noReply'>,
   contexto: ContextoMarca | string = contextoMarca(),
 ): { html: string; htmlSinLogo: string; text: string } {
   const ctx: ContextoMarca =
@@ -481,8 +477,8 @@ export function renderBrandMail(
     .slice(0, 12)
     .map((c) => ({ label: unaLinea(c.label, 120), url: safeLink(c.url) }))
     .filter((c): c is { label: string; url: string } => !!c.url && c.label.length > 0);
-  const copiaEsto = msg.formal ? 'Si el botón no funciona, copie esta dirección en su navegador:' : 'Si el botón no funciona, copia esta dirección en el navegador:';
-  const nota = [msg.footnote, msg.noReply ? avisoSinRespuesta(msg.formal) : ''].filter(Boolean).join('\n\n');
+  const copiaEsto = 'Si el botón no funciona, copia esta dirección en el navegador:';
+  const nota = [msg.footnote, msg.noReply ? AVISO_SIN_RESPUESTA : ''].filter(Boolean).join('\n\n');
   const pie = msg.internal ? { html: escapeHtml(PIE_INTERNO), text: [PIE_INTERNO] } : pieCliente({ ...ctx, brand: marca });
 
   const P = (texto: string) => `<p class="txt" style="margin:0 0 16px;font-size:16px;line-height:1.6;color:${TINTA};">${parrafoHtml(texto)}</p>`;
@@ -572,7 +568,7 @@ export function renderBrandMail(
 }
 
 /**
- * Los correos a un cliente llevan al pie «Hable con nosotros por WhatsApp…»
+ * Los correos a un cliente llevan al pie «Habla con nosotros por WhatsApp…»
  * con su código, solo con WhatsApp activo y número público. Los avisos al
  * administrador, no.
  */

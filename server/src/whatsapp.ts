@@ -239,13 +239,12 @@ function vincular(ws: WorkspaceRow, waId: string, metodo: 'telefono' | 'correo',
   if (correo) {
     void sendBrandMail({
       to: correo,
-      subject: 'Número vinculado a su cuenta para WhatsApp',
+      subject: 'Número vinculado a tu cuenta para WhatsApp',
       heading: 'Número vinculado para WhatsApp',
       paragraphs: [
         saludoCorreo(ws.contact_name || ws.name),
-        `Se ha vinculado el número ${telefonoEnmascarado(waId)} a su cuenta de Nubimio para atenderle por WhatsApp. Si no ha sido usted, responda a este correo y lo desvincularemos.`,
+        `Se ha vinculado el número ${telefonoEnmascarado(waId)} a tu cuenta de Nubimio para atenderte por WhatsApp. Si no has sido tú, responde a este correo y lo desvincularemos.`,
       ],
-      formal: true,
       kind: 'whatsapp_vinculado',
       workspaceId: ws.id,
     });
@@ -298,8 +297,7 @@ export async function verificarNumero(waId: string, codigoCliente: string, ahora
     to: correo,
     subject: 'Código de verificación de WhatsApp',
     heading: 'Código de verificación de WhatsApp',
-    paragraphs: [saludoCorreo(ws.contact_name || ws.name), `Su código de verificación de WhatsApp es ${seis}. Caduca en 10 minutos y solo puede usarse una vez.`, 'Si no lo ha pedido usted, ignore este correo.'],
-    formal: true,
+    paragraphs: [saludoCorreo(ws.contact_name || ws.name), `Tu código de verificación de WhatsApp es ${seis}. Caduca en 10 minutos y solo puede usarse una vez.`, 'Si no lo has pedido tú, ignora este correo.'],
     kind: 'whatsapp_codigo',
     workspaceId: ws.id,
   });

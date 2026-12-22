@@ -54,7 +54,7 @@ const ia = {
   peticiones: [] as { clave: string; cuerpo: Json }[],
   estado: 200,
   stop: 'end_turn',
-  salida: { categoria: 'interesado', resumen: 'Quiere seguir adelante.', borrador: 'Buenos días:\n\nGracias por su respuesta.' } as Json,
+  salida: { categoria: 'interesado', resumen: 'Quiere seguir adelante.', borrador: 'Hola:\n\nGracias por tu respuesta.' } as Json,
   uso: { input_tokens: 1_000_000, output_tokens: 100_000 },
 };
 const envios: { clave: string; cuerpo: Json; idempotencia: string }[] = [];
@@ -116,7 +116,7 @@ async function llega(c: { slug?: string; de?: string; asunto?: string; texto: st
 }
 /** Sin pasar por la ruta, que pone en marcha otra lectura con la IA en segundo plano. */
 const segura = async (id: string) => vistaSegura(filaRespuesta(id)!);
-const TEXTO = 'Buenos días:\n\nGracias por su respuesta.\n\nUn cordial saludo,\nNubimio';
+const TEXTO = 'Hola:\n\nGracias por tu respuesta.\n\nUn cordial saludo,\nNubimio';
 
 beforeAll(async () => {
   initDb();
@@ -151,7 +151,7 @@ beforeAll(async () => {
   expect((await call('POST', '/api/captacion-admin/buzones/captacion/conectar', persona(), { buzon: 'respuestas@nubimio.test' })).status).toBe(200);
 });
 beforeEach(() => {
-  Object.assign(ia, { estado: 200, stop: 'end_turn', salida: { categoria: 'interesado', resumen: 'Quiere seguir adelante.', borrador: 'Buenos días:\n\nGracias por su respuesta.' }, uso: { input_tokens: 1000, output_tokens: 100 } });
+  Object.assign(ia, { estado: 200, stop: 'end_turn', salida: { categoria: 'interesado', resumen: 'Quiere seguir adelante.', borrador: 'Hola:\n\nGracias por tu respuesta.' }, uso: { input_tokens: 1000, output_tokens: 100 } });
   envioFalla = false;
 });
 afterAll(async () => {
@@ -209,7 +209,7 @@ describe('qué ve cada uno', () => {
     expect(cuerpo).toContain('Pack Arranque: 120,00 € + IVA (145,20 € con IVA)');
     const r = await call('GET', PENDIENTES, con(claveLee));
     expect(r.json.respuestas.find((x: Json) => x.id === id)).toMatchObject({ slug: 'taller-sur', categoria: 'interesado', resumen: 'Quiere seguir adelante.', lectura: 'hecha' });
-    expect(r.body).not.toMatch(/Ana|600 123|ana\.lopez|Gracias por su respuesta|Negocio /);
+    expect(r.body).not.toMatch(/Ana|600 123|ana\.lopez|Gracias por tu respuesta|Negocio /);
     // El borrador, cifrado en la base.
     expect(negocioAll<Json>('SELECT borrador FROM captacion_respuestas WHERE id = ?', id)[0].borrador).toMatch(/^v1\./);
   });
@@ -223,7 +223,7 @@ describe('qué ve cada uno', () => {
     expect((await call('GET', `${PENDIENTES}?todas=1`, con(tokenApi))).body).not.toContain('Me interesa');
     const r = await call('GET', `${ADMIN}/${id}`, persona());
     expect(r.json).toMatchObject({ correo: { texto: 'Me interesa', autenticado: true }, puedeEnviar: true, importesPorRevisar: [] });
-    expect(r.json.borrador).toMatch(/^Buenos días:\n\nGracias por su respuesta\.\n\nUn cordial saludo,\nNubimio\n/);
+    expect(r.json.borrador).toMatch(/^Hola:\n\nGracias por tu respuesta\.\n\nUn cordial saludo,\nNubimio\n/);
   });
 
   it('salud, despachos y reclamaciones no pasan por la IA', async () => {
@@ -275,7 +275,7 @@ describe('contestar', () => {
     const mal = async (texto: string) => (await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto })).json.code;
     expect(await mal(' ')).toBe('texto_vacio');
     expect(await mal(TEXTO.replace('Gracias', 'El [fecha]'))).toBe('falta_dato');
-    expect(await mal('Buenos días')).toBe('falta_firma');
+    expect(await mal('Hola')).toBe('falta_firma');
     envioFalla = true;
     expect((await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto: TEXTO })).status).toBe(502);
     expect((await segura(id)).atendidaAt).toBeNull();
@@ -308,7 +308,7 @@ describe('contestar', () => {
     const id = await llega({ slug: 'no-quiere', texto: 'No nos encaja, dejen de escribir' });
     expect((await call('POST', `${ADMIN}/${id}/baja`, persona(), {})).status).toBe(200);
     expect(getCaptacionOportunidad('no-quiere')).toMatchObject({ no_contactar: 1 });
-    expect((await call('GET', `${ADMIN}/${id}`, persona())).json.borrador).toContain('No volveremos a escribirle');
+    expect((await call('GET', `${ADMIN}/${id}`, persona())).json.borrador).toContain('No volveremos a escribirte');
     expect((await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto: TEXTO })).status).toBe(200);
     expect((await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto: TEXTO })).json.code).toBe('atendida');
     const otro = await llega({ de: 'ana.lopez@no-quiere.es', texto: 'Una pregunta más' });

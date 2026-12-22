@@ -58,13 +58,12 @@ afterAll(async () => {
 });
 
 const msg = {
-  heading: 'Su presupuesto PRE-2026-0001',
+  heading: 'Tu presupuesto PRE-2026-0001',
   paragraphs: ['Le enviamos el presupuesto de **web y correo profesional**.'],
   details: [{ label: 'Total', value: '145,20 €' }],
   action: { label: 'Revisar y aceptar el presupuesto', url: 'https://marca.test/presupuesto/abc' },
   label: 'Presupuesto',
-  preheader: 'Su presupuesto de web y correo profesional',
-  formal: true,
+  preheader: 'Tu presupuesto de web y correo profesional',
 };
 
 describe('marca', () => {
@@ -78,12 +77,11 @@ describe('marca', () => {
 });
 
 describe('renderBrandMail', () => {
-  it('un correo que no admite respuestas lo avisa al pie, según el trato, sin perder su nota', () => {
-    const usted = renderBrandMail({ ...msg, footnote: 'Nota propia.', noReply: true }, contextoMarca());
-    expect(usted.text).toContain('Nota propia.');
-    expect(usted.text).toContain('no admite respuestas. Por favor, no responda a este correo.');
-    expect(usted.html).toContain('no admite respuestas');
-    expect(renderBrandMail({ ...msg, formal: false, noReply: true }, contextoMarca()).text).toContain('no respondas a este correo');
+  it('un correo que no admite respuestas lo avisa al pie, sin perder su nota', () => {
+    const correo = renderBrandMail({ ...msg, footnote: 'Nota propia.', noReply: true }, contextoMarca());
+    expect(correo.text).toContain('Nota propia.');
+    expect(correo.text).toContain('no admite respuestas. Por favor, no respondas a este correo.');
+    expect(correo.html).toContain('no admite respuestas');
     expect(renderBrandMail(msg, contextoMarca()).text).not.toContain('no admite respuestas');
   });
 
@@ -97,7 +95,7 @@ describe('renderBrandMail', () => {
     expect(htmlSinLogo).toContain('Nubimio</span>');
     expect(html).toContain('>Presupuesto</p>');
     expect(html).toContain('display:none');
-    expect(html).toContain('Su presupuesto de web y correo profesional');
+    expect(html).toContain('Tu presupuesto de web y correo profesional');
     expect(html).toContain('<strong>web y correo profesional</strong>');
     expect(html).toContain('<span style="white-space:nowrap;">PRE-2026-0001</span>');
     expect(html).toContain('145,20&nbsp;€');
@@ -153,7 +151,7 @@ describe('renderBrandMail', () => {
 
   it('la dirección del botón en texto solo con showUrl', () => {
     expect(renderBrandMail(msg, 'Marca').html).not.toContain('Si el botón no funciona');
-    expect(renderBrandMail({ ...msg, showUrl: true }, 'Marca').html).toContain('Si el botón no funciona, copie esta dirección');
+    expect(renderBrandMail({ ...msg, showUrl: true }, 'Marca').html).toContain('Si el botón no funciona, copia esta dirección');
   });
 
   it('un dato vacío del resumen no sale', () => {
@@ -167,8 +165,8 @@ describe('fecha y saludo', () => {
     expect(fechaCorreo(Date.UTC(2026, 11, 31, 12))).toBe('31 de diciembre de 2026');
     expect(fechaCorreo('2026-12-31T23:30:00Z')).toBe('1 de enero de 2027');
     expect(fechaCorreo('no')).toBe('');
-    expect(saludoCorreo('Laura')).toBe('Buenos días, Laura:');
-    expect(saludoCorreo('  ')).toBe('Buenos días:');
+    expect(saludoCorreo('Laura')).toBe('Hola, Laura:');
+    expect(saludoCorreo('  ')).toBe('Hola:');
   });
 });
 
