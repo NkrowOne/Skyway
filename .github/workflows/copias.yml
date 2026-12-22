@@ -29,13 +29,18 @@ on:
     - cron: '17 5 * * 1'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   copias:
     name: shellcheck y prueba real
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: shellcheck
         run: shellcheck -S warning scripts/skyway scripts/copias/*.sh scripts/copias/kit/descodificar.sh scripts/ordenes/ordenes.sh scripts/parches/reiniciar.sh
       - name: Prueba real
