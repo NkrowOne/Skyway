@@ -1,0 +1,77 @@
+# Documentos y contratos
+
+Dónde se guardan los contratos de los clientes, cómo se firman y cuánto duran. Código:
+`server/src/documentos.ts` (lógica), `documentosesquema.ts` (tablas), `plantillasdocumentos.ts`
+(textos), `contratopdf.ts` (diseño del PDF) y `routes/documentos.ts` (API). Se usa desde el panel de
+Nubimio («Documentos») y desde el Área de clientes. Las aceptaciones por casilla siguen en `legal.ts`:
+el archivo las enseña en la misma lista, sin copiarlas.
+
+## Estados
+
+| Estado | Qué es | Pasa a |
+|---|---|---|
+| `borrador` | Creado. El cliente no lo ve y se puede eliminar | `pendiente`, `archivado`, `firmado` (papel) |
+| `pendiente` | Firmado por Nubimio, falta el cliente | `firmado`, `por_revisar`, `rechazado`, `anulado` |
+| `por_revisar` | El cliente ha subido el PDF firmado fuera | `firmado`, `anulado` |
+| `firmado` | Firmado por las dos partes. Ya no cambia | |
+| `rechazado`, `anulado` | Sin efecto. Se conserva | |
+| `archivado` | No se firma (evaluación de impacto, contrato con un proveedor) | `anulado` |
+
+Corregir un documento es anularlo y crear otro. Uno firmado no se anula: se firma otro que lo sustituya.
+
+## Formas de firmar
+
+- **En línea.** Sesión del Área de clientes, código de 6 cifras a su correo y casilla en la que declara
+  que puede firmar. Es una **firma electrónica simple** (Reglamento eIDAS, art. 25.1), suficiente para el
+  contrato del art. 28.9 del RGPD. El código vale 10 minutos y 5 intentos, para ese documento, esa huella
+  y esa persona. Se guarda su HMAC, nunca el código.
+- **Con certificado o en papel.** El cliente sube el PDF firmado y una persona lo revisa. Skyway solo
+  comprueba que el PDF lleva una firma: su validez se mira en VALIDe (valide.redsara.es).
+- **Nubimio** firma al enviarlo, con la sesión de una persona administradora y una casilla expresa.
+
+La administración nunca firma por el cliente. Puede archivar un papel que él firmó, y así consta.
+
+## Prueba
+
+De cada firma se guardan nombre, NIF, calidad, correo, IP, navegador, declaración, huella SHA-256 del PDF
+y las horas de envío y validación del código. Las tablas `documento_firmas` y `documento_eventos` rechazan
+los cambios, y cada hecho lleva la huella del anterior: borrar o cambiar uno deja el registro sin cuadrar
+(`registroIntegro`). Es una detección, no un candado: quien controla el servidor podría rehacerlo entero. Por
+eso el cliente recibe su copia y el justificante por correo en cuanto firma (LSSI, art. 28: 24 horas). Si
+el correo falla, se reintenta y a las 12 horas se avisa a la administración.
+
+## Ficheros
+
+`DATA_DIR/documentos/<id>-<clase>.enc`, con AES-256-GCM y la clave `DATA_DIR/documentos.key`. Protege una
+carpeta que se copie sin la clave; no protege de quien ya ha entrado en el servidor. La clave y la carpeta
+están en `/data` y van en las copias externas ([COPIAS.md](COPIAS.md)). **Sin la clave, los documentos no se
+pueden leer**: si falta y hay documentos, Skyway no crea otra.
+
+Solo se admite un PDF de hasta 10 MB, comprobado por su contenido, sin contraseña, programas ni ficheros
+incrustados. No se guardan copias del DNI: basta el NIF (criterio de Legal).
+
+## Qué necesita cada cuenta
+
+Los casos de la cuenta (`cuenta_casos`) deciden qué documentos hacen falta:
+
+| Caso | Documentos |
+|---|---|
+| Todas | Contrato de protección de datos (vale la casilla) |
+| Actividad jurídica | El mismo, firmado y con la cláusula 4 ampliada |
+| Web o aplicación a medida | Condiciones del servicio a medida |
+| Datos de salud | Anexo a medida y evaluación de impacto |
+| Asistente con IA | Anexo a medida |
+
+Un contrato de protección de datos firmado cuenta como aceptado en `cuentaConContrato`: pone en marcha el
+correo que estuviera esperando. La web y el dominio piden además las condiciones de dominios.
+
+## Conservación
+
+Cinco años desde el fin del contrato (`contratos_fin`, [FUNCIONALIDAD.md](FUNCIONALIDAD.md) §3.1); después se
+borran la ficha, las firmas y los PDF. «Reclamación abierta» (`conservar`) lo impide. Los documentos propios de
+Nubimio no se borran solos.
+
+## Cambiar un texto o añadir un tipo
+
+Los textos los escribe Legal. Se cambian en `plantillasdocumentos.ts` subiendo `version`; lo ya generado no
+cambia. Un tipo nuevo es una línea en `TIPOS_DOCUMENTO`; sin plantilla, solo admite subir el PDF.

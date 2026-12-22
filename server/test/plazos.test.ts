@@ -59,6 +59,7 @@ describe('tabla de plazos', () => {
       correo_enviado: 12,
       captacion: 12,
       aceptaciones: 60,
+      documentos: 60,
       facturas: 72,
     });
   });

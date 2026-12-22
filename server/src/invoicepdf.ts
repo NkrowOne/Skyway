@@ -136,7 +136,7 @@ const ANCHOS_HELVETICA_BOLD: readonly number[] = [
  * y acabaría como «o?». Lo que sigue sin equivalente se sustituye por '?': es
  * preferible una interrogación a un PDF con bytes que el visor no sabe pintar.
  */
-function aWinAnsi(texto: string): number[] {
+export function aWinAnsi(texto: string): number[] {
   const bytes: number[] = [];
   for (const ch of texto.normalize('NFC')) {
     const cp = ch.codePointAt(0) ?? 0x3f;
@@ -153,7 +153,7 @@ function aWinAnsi(texto: string): number[] {
  * octal en lugar de en crudo para que el flujo de contenido siga siendo texto
  * plano y ningún byte suelto (un 0x0D, por ejemplo) se cuele como salto de línea.
  */
-function cadena(texto: string): string {
+export function cadena(texto: string): string {
   let salida = '(';
   for (const b of aWinAnsi(texto)) {
     if (b === 0x28 || b === 0x29 || b === 0x5c) salida += `\\${String.fromCharCode(b)}`;
@@ -265,14 +265,14 @@ function fmtFecha(ms: number | null | undefined): string {
 }
 
 /** Fecha en el formato de metadatos PDF: D:AAAAMMDDHHmmSSZ. */
-function fmtFechaPdf(ms: number): string {
+export function fmtFechaPdf(ms: number): string {
   const d = new Date(ms);
   const p = (v: number): string => String(v).padStart(2, '0');
   return `D:${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}Z`;
 }
 
 /** Números para el flujo de contenido: dos decimales, sin notación exponencial ni «-0». */
-function n(valor: number): string {
+export function n(valor: number): string {
   const v = Math.round((Number.isFinite(valor) ? valor : 0) * 100) / 100;
   return Object.is(v, -0) ? '0' : String(v);
 }

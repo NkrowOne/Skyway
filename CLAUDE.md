@@ -195,6 +195,13 @@ Si arreglas un fallo con una prueba que lo reproduce, mejor.
   presupuesto, y los trabajos `mail`, `web` y `domain` esperan a que la cuenta
   los acepte. La aceptación del administrador nunca cuenta como la del
   cliente. `aceptaciones_legales` es la prueba: no se edita ni se borra.
+- **Documentos y contratos** (`documentos.ts`, `routes/documentos.ts`,
+  [docs/DOCUMENTOS.md](docs/DOCUMENTOS.md)): lo firmado no cambia; firmas y
+  hechos solo se añaden (lo impide un disparador). La administración nunca firma
+  por el cliente y un token de API no firma ni envía nada. Los PDF van cifrados
+  con `documentos.key` y toda lectura pasa por `leerFichero`, que comprueba la
+  huella. Nunca llames «avanzada» ni «cualificada» a la firma con código. Los
+  textos de `plantillasdocumentos.ts` son de Legal: no se redactan aquí.
 - **Recuperación de la cuenta** (`recoverycodes.ts`, `routes/auth.ts`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §4): códigos de recuperación
   para cualquier cuenta (se generan con la sesión del navegador y la

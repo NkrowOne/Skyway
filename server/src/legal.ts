@@ -9,6 +9,8 @@
  * - Cada aceptación queda en `aceptaciones_legales` con la versión, la URL, la
  *   fecha, la IP, el navegador y por dónde llegó. No se borra ni se edita: es
  *   la prueba de la aceptación.
+ * - Un contrato firmado (`documentos.ts`) vale igual que la casilla: es el mismo
+ *   texto con otra prueba.
  * - Falla cerrado: sin versión configurada no se acepta ningún presupuesto, y
  *   sin una aceptación de cada documento no se activa el correo, la web ni el
  *   dominio de la cuenta (`provision.ts`).
@@ -23,7 +25,7 @@ import { safeParse } from './util';
 export type DocumentoLegalId = 'encargo' | 'dominios';
 
 export const DOCUMENTOS_LEGALES: readonly { id: DocumentoLegalId; titulo: string }[] = [
-  { id: 'encargo', titulo: 'Contrato de encargo del tratamiento' },
+  { id: 'encargo', titulo: 'Contrato de protección de datos' },
   { id: 'dominios', titulo: 'Condiciones de dominios' },
 ];
 
@@ -205,15 +207,18 @@ export function aceptacionesDe(workspaceId: string): AceptacionLegalRow[] {
   return negocioAll<AceptacionLegalRow>('SELECT * FROM aceptaciones_legales WHERE workspace_id = ? ORDER BY at DESC LIMIT 200', workspaceId);
 }
 
+/** Lo aceptado por casilla y lo firmado, con las mismas columnas. */
+const ACEPTADO = `(
+  SELECT workspace_id, documento, version, at FROM aceptaciones_legales
+  UNION ALL
+  SELECT workspace_id, tipo, version, firmado_at FROM documentos WHERE estado = 'firmado' AND workspace_id IS NOT NULL)`;
+
 /**
- * La cuenta ha aceptado alguna versión de cada documento: puede darse de alta
- * (correo, web y dominio). Una versión posterior sin aceptar no lo impide.
+ * La cuenta ha aceptado o firmado alguna versión de cada documento que se le
+ * pide: por defecto, todos. Una versión posterior sin aceptar no lo impide.
  */
-export function cuentaConContrato(workspaceId: string): boolean {
-  for (const d of DOCUMENTOS_LEGALES) {
-    if (!negocioGet('SELECT 1 FROM aceptaciones_legales WHERE workspace_id = ? AND documento = ? LIMIT 1', workspaceId, d.id)) return false;
-  }
-  return true;
+export function cuentaConContrato(workspaceId: string, documentos: readonly DocumentoLegalId[] = ID_DOCUMENTOS): boolean {
+  return documentos.every((d) => !!negocioGet(`SELECT 1 FROM ${ACEPTADO} WHERE workspace_id = ? AND documento = ? LIMIT 1`, workspaceId, d));
 }
 
 /**
@@ -239,12 +244,12 @@ export interface EstadoLegalCuenta {
 export function estadoLegalDe(workspaceId: string): EstadoLegalCuenta[] {
   return getDocumentosLegales().map((d) => {
     const ultima = negocioGet<{ version: string; at: number }>(
-      'SELECT version, at FROM aceptaciones_legales WHERE workspace_id = ? AND documento = ? ORDER BY at DESC LIMIT 1',
+      `SELECT version, at FROM ${ACEPTADO} WHERE workspace_id = ? AND documento = ? ORDER BY at DESC LIMIT 1`,
       workspaceId,
       d.id,
     );
     const actual = d.version
-      ? negocioGet('SELECT 1 FROM aceptaciones_legales WHERE workspace_id = ? AND documento = ? AND version = ?', workspaceId, d.id, d.version)
+      ? negocioGet(`SELECT 1 FROM ${ACEPTADO} WHERE workspace_id = ? AND documento = ? AND version = ?`, workspaceId, d.id, d.version)
       : undefined;
     return {
       documento: d.id,
@@ -259,7 +264,7 @@ export function estadoLegalDe(workspaceId: string): EstadoLegalCuenta[] {
 
 /** Cuentas que aceptaron alguna versión de un documento: a quién avisar de un cambio. */
 export function cuentasConAceptacion(documento: DocumentoLegalId): string[] {
-  return negocioAll<{ workspace_id: string }>('SELECT DISTINCT workspace_id FROM aceptaciones_legales WHERE documento = ?', documento).map((r) => r.workspace_id);
+  return negocioAll<{ workspace_id: string }>(`SELECT DISTINCT workspace_id FROM ${ACEPTADO} WHERE documento = ?`, documento).map((r) => r.workspace_id);
 }
 
 /** Vista pública de los documentos para quien va a aceptar (presupuesto o Área de clientes). */
