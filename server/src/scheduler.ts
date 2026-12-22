@@ -76,13 +76,6 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
     /* nunca debe tumbar el tick de los backups de servicios */
   }
   try {
-    // Caché de compilación de Docker: se poda al pasar el 80 % del disco.
-    const liberado = await cacheCompilacionTick();
-    if (liberado) auditSystem('cache_compilacion_podada', `liberado: ${liberado}`);
-  } catch {
-    /* nunca debe tumbar el resto del tick */
-  }
-  try {
     // Facturación automática del ciclo + corte por impago (no dependen de Docker).
     billingAutomationTick(nowDate);
   } catch {
@@ -114,6 +107,8 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   // para que el host lo suba a las copias externas con bloqueo de 6 años. Sin
   // esperarlo (pinta un PDF por factura) y nunca lanza ni se solapa.
   void paqueteFacturasTick(nowDate);
+  // Caché de compilación de Docker: repaso diario. Sin esperarlo y nunca lanza.
+  void cacheCompilacionTick(nowDate.getTime(), (msg) => log.warn(msg));
   // Alta automática de la web: dominio, DNS, publicación, buzón, recordatorios y
   // respuestas por correo. Sin esperarla (habla con registradores y Mailway) y
   // nunca lanza ni se solapa.

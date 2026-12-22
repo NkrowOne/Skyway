@@ -1,62 +1,84 @@
 /**
  * Limpieza automática de la caché de compilación de Docker.
  *
- * Los builds acumulan capas de caché sin límite: en producción llegó a 381 GB
- * de los 540 del disco. Solo se poda la caché de compilación, nunca imágenes
- * ni volúmenes, y con `--keep-storage` se deja un colchón para que los próximos
- * builds sigan siendo rápidos. Se ejecuta sin shell (argumentos separados) y
- * con tope de tiempo, para que un daemon atascado no bloquee el ciclo.
+ * Sin límite crece hasta llenar el disco (llegó a 381 GB). Docker apunta cuándo
+ * se usó por última vez cada pieza, y compilar un servicio renueva la fecha de
+ * las que reutiliza: la que lleva días sin usarse es de una versión o de un
+ * servicio que ya no está, y es la que sobra.
+ *
+ * Son dos podas y no una con los dos filtros: juntos, Docker solo aplica el
+ * tope a la caché antigua, y con mucha caché reciente no libera nada.
+ *
+ * Solo toca caché de compilación, que se regenera: nunca imágenes ni volúmenes.
  */
 import { execFile } from 'child_process';
-import { hostDisk } from './disk';
+import { auditSystem } from './audit';
 
-/** Por encima de este uso del disco se poda la caché. */
-export const UMBRAL_PODA_PCT = 80;
-/** Espacio de caché que se conserva tras la poda, para no romper la caché de builds. */
-export const CACHE_CONSERVADA = '20GB';
-/**
- * Caché que no se ha usado en esta ventana se borra siempre, tenga o no el disco
- * presión: Docker guarda la fecha de último uso de cada capa.
- */
-export const ANTIGUEDAD_PODA = '168h';
+/** Sin usarse durante este tiempo, la caché sobra. */
+export const CACHE_SIN_USO = '168h';
+/** Tope de la que queda; al pasarlo, Docker quita primero la menos usada. */
+export const CACHE_TOPE = '20GB';
+/** Repaso para los servidores en los que no se despliega. */
+const REPASO_MS = 24 * 3600_000;
 const TIMEOUT_MS = 5 * 60_000;
 
-/** Decide si toca podar, dado el uso del disco en porcentaje. Función pura. */
-export function debePodarCache(usadoPct: number, umbralPct = UMBRAL_PODA_PCT): boolean {
-  return Number.isFinite(usadoPct) && usadoPct >= umbralPct;
-}
+export type EjecutarDocker = (args: string[]) => Promise<string>;
 
-/** Argumentos del comando de poda. Fijos: nada de la petición ni del entorno entra aquí. */
-export function argumentosPoda(keepStorage = CACHE_CONSERVADA, antiguedad = ANTIGUEDAD_PODA): string[] {
-  return ['builder', 'prune', '-f', '--filter', `until=${antiguedad}`, '--keep-storage', keepStorage];
-}
-
-/** Poda la caché de compilación. Devuelve el texto de Docker con lo liberado. */
-export function podarCacheCompilacion(): Promise<string> {
-  return new Promise((resolve, reject) => {
-    execFile('docker', argumentosPoda(), { timeout: TIMEOUT_MS, maxBuffer: 1024 * 1024 }, (err, stdout) => {
-      if (err) return reject(new Error(`docker builder prune: ${err.message}`));
-      resolve(String(stdout).match(/Total:\s*(.+)/i)?.[1]?.trim() ?? '');
-    });
+const ejecutarDocker: EjecutarDocker = (args) =>
+  new Promise((resolve, reject) => {
+    execFile('docker', args, { timeout: TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 }, (err, stdout) =>
+      err ? reject(err) : resolve(String(stdout)),
+    );
   });
+
+const PODA = ['builder', 'prune', '-f'];
+
+/** Lo liberado según la salida de Docker, o null si no ha liberado nada. */
+export function liberado(salida: string): string | null {
+  const total = salida.match(/^Total(?: reclaimed space)?:\s*(\S+)/im)?.[1];
+  return !total || /^0(\.0+)?\s*B$/i.test(total) ? null : total;
 }
 
-/**
- * Poda por antigüedad: sin mirar el disco, quita la caché sin uso en 7 días.
- * Se llama tras cada despliegue correcto y en cada ciclo, es barato.
- */
-export function podarCacheAntigua(): Promise<string> {
-  return podarCacheCompilacion();
+/** Quita la caché sin uso y después aplica el tope. Devuelve lo liberado en cada paso. */
+export async function podarCache(docker: EjecutarDocker = ejecutarDocker): Promise<string[]> {
+  const salidas = [await docker([...PODA, '--filter', `until=${CACHE_SIN_USO}`])];
+  salidas.push(
+    await docker([...PODA, '--max-used-space', CACHE_TOPE]).catch(() =>
+      // Docker anterior a la 28: el mismo tope se llama de otra forma.
+      docker([...PODA, '--keep-storage', CACHE_TOPE]),
+    ),
+  );
+  return salidas.map(liberado).filter((l): l is string => l !== null);
 }
 
+let enCurso: Promise<void> | null = null;
+let ultima = 0;
+
 /**
- * Una vuelta del ciclo: lee el uso del disco y, si pasa del umbral, poda.
- * Devuelve lo liberado, o null si no hacía falta. Nunca lanza.
+ * Poda en segundo plano, tras un despliegue correcto. Nunca lanza, y varias
+ * peticiones a la vez (un despliegue de varios servicios) comparten una sola.
  */
-export async function cacheCompilacionTick(): Promise<string | null> {
-  const disco = await hostDisk().catch(() => null);
-  if (!disco || disco.total <= 0) return null;
-  const usadoPct = ((disco.total - disco.free) / disco.total) * 100;
-  if (!debePodarCache(usadoPct)) return null;
-  return await podarCacheCompilacion().catch(() => null);
+export function limpiarCacheCompilacion(
+  log: (msg: string) => void = () => {},
+  docker: EjecutarDocker = ejecutarDocker,
+): Promise<void> {
+  enCurso ??= podarCache(docker)
+    .then((pasos) => {
+      if (pasos.length) auditSystem('cache_compilacion_podada', `liberado: ${pasos.join(' + ')}`);
+    })
+    .catch((err: any) => log(`Caché de compilación: ${err?.message || err}`))
+    .finally(() => {
+      ultima = Date.now();
+      enCurso = null;
+    });
+  return enCurso;
+}
+
+/** Repaso diario desde el planificador: la caché envejece aunque no se despliegue. */
+export function cacheCompilacionTick(
+  ahora: number,
+  log?: (msg: string) => void,
+  docker: EjecutarDocker = ejecutarDocker,
+): Promise<void> | null {
+  return ahora - ultima < REPASO_MS ? null : limpiarCacheCompilacion(log, docker);
 }
