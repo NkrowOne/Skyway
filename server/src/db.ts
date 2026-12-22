@@ -3739,6 +3739,9 @@ export function insertAlert(alert: {
   return db.transaction(() => insertAlertTx(alert))();
 }
 
+/** ¿Se ha avisado ya de esto, aunque la alerta esté resuelta? Para las tareas periódicas: `dedupe_key` solo evita la alerta, no el correo. */
+export const yaAvisado = (clave: string): boolean => !!stmt('SELECT 1 FROM alerts WHERE dedupe_key = ? LIMIT 1').get(clave);
+
 function insertAlertTx(alert: Parameters<typeof insertAlert>[0]): AlertRow | null {
   if (alert.dedupe_key) {
     const open = stmt('SELECT id FROM alerts WHERE dedupe_key = ? AND resolved_at IS NULL')
@@ -6795,6 +6798,8 @@ function ensureAceptacionesLegalesSchema(): void {
   ensureColumn('aceptaciones_legales', 'huella', "huella TEXT NOT NULL DEFAULT ''");
   // Solo en la conformidad con una web a medida (`conformidadweb.ts`): el presupuesto aceptado, en JSON.
   ensureColumn('aceptaciones_legales', 'presupuesto', 'presupuesto TEXT');
+  // El texto de la casilla que marcó, para el justificante de su contrato (`firmaautomatica.ts`).
+  ensureColumn('aceptaciones_legales', 'casilla', "casilla TEXT NOT NULL DEFAULT ''");
   // Solo las cláusulas, sin los datos de Nubimio: no cambia dentro de una versión.
   ensureColumn('textos_legales', 'huella_texto', "huella_texto TEXT NOT NULL DEFAULT ''");
 }

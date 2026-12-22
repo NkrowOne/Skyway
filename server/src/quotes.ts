@@ -324,6 +324,8 @@ export interface QuoteAcceptInput {
    */
   acceptLegal?: boolean;
   legalVersions?: Partial<Record<DocumentoLegalId, string>>;
+  /** El texto de la casilla con la que los acepta, tal como lo enseña la web. */
+  legalText?: string;
   /** Versión de la nota sobre recomendaciones (`ofertas.ts`), si la página la ha mostrado. */
   offersNotice?: string;
 }
@@ -865,7 +867,7 @@ function isDirty(q: QuoteRow): boolean {
   return !v || v.hash !== contentHash(quoteContent(q));
 }
 
-function acceptanceOf(q: QuoteRow): QuoteAcceptance | null {
+export function acceptanceOf(q: QuoteRow): QuoteAcceptance | null {
   return q.acceptance ? safeParse<QuoteAcceptance | null>(q.acceptance, null) : null;
 }
 
@@ -1913,7 +1915,7 @@ export function acceptQuote(q: QuoteRow, input: QuoteAcceptInput, actor: QuoteAc
       acceptance.legal = registrarAceptacionesLegales(
         workspaceId,
         legal,
-        { via: actor.via, ip: acceptance.ip, ua: acceptance.ua, nombre: datos.name, userId: actor.userId ?? null, quoteId: actual.id },
+        { via: actor.via, ip: acceptance.ip, ua: acceptance.ua, nombre: datos.name, userId: actor.userId ?? null, quoteId: actual.id, casilla: input.legalText },
         now,
       );
       // Solo si acepta el propio cliente: la administración no puede darse por informada en su nombre.

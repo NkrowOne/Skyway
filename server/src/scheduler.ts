@@ -12,6 +12,7 @@ import { renovarContrasenasInvalidadas } from './mailwayrenovacion';
 // Presupuestos y solicitudes: caducidad y recordatorio de los presupuestos enviados.
 import { paqueteFacturasTick } from './paquetefacturas';
 import { documentosTick } from './documentos';
+import { contratosAutomaticosTick } from './firmaautomatica';
 import { plazosTick } from './plazos';
 import { registrosContenedoresTick } from './registroscontenedores';
 import { exportacionesTick } from './exportaciones';
@@ -151,6 +152,8 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   // Documentos firmados: justificante y copia al cliente que no salieron a la
   // primera. Sin esperarla y nunca lanza ni se solapa.
   void documentosTick(nowDate.getTime());
+  // Contratos aceptados al contratar que no se generaron a la primera. Nunca lanza ni se solapa.
+  void contratosAutomaticosTick(nowDate.getTime());
   // Plazos de conservación (RGPD 3): actividad, correo enviado, captación y
   // aceptaciones del contrato; una vez al día como mucho y nunca lanza.
   plazosTick(nowDate.getTime());

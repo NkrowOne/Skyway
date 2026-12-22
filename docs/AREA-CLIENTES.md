@@ -102,7 +102,7 @@ mensaje>` en `400 validation`). Importes en céntimos; fechas en milisegundos.
 | `POST /api/portal/access/verify` | `{ token }` → `{ user: { id, email, role }, workspace: { id, name } }` o `401 invalid_token` |
 | `GET /api/portal/quotes/by-token/:token` | `{ quote }` (marca «visto») |
 | `GET /api/portal/quotes/by-token/:token/pdf` | PDF |
-| `POST /api/portal/quotes/by-token/:token/accept` | `QuoteAcceptInput` (con `acceptLegal: true` y `legalVersions: { encargo, dominios }`, las versiones de `quote.legalDocuments` que ha visto el cliente, y `legalHashes: { encargo: { texto, partes }, dominios }`, obligatorio si la web publica sus huellas; opcional, `offersNotice`, la versión de la nota sobre recomendaciones que se ha mostrado, ver [PRESUPUESTOS.md](PRESUPUESTOS.md)) → `{ quote, account: { created, accessEmailSent } }`; `409 legal_not_configured` sin versiones en el panel, `409 legal_changed` si se publicó otra (ver «Contrato de encargo») |
+| `POST /api/portal/quotes/by-token/:token/accept` | `QuoteAcceptInput` (con `acceptLegal: true` y `legalVersions: { encargo, dominios }`, las versiones de `quote.legalDocuments` que ha visto el cliente, y `legalHashes: { encargo: { texto, partes }, dominios }`, obligatorio si la web publica sus huellas; y `legalText`, opcional, el texto de la casilla tal como se enseña: sin él, el contrato no se genera al aceptar; opcional, `offersNotice`, la versión de la nota sobre recomendaciones que se ha mostrado, ver [PRESUPUESTOS.md](PRESUPUESTOS.md)) → `{ quote, account: { created, accessEmailSent } }`; `409 legal_not_configured` sin versiones en el panel, `409 legal_changed` si se publicó otra (ver «Contrato de encargo») |
 | `POST /api/portal/quotes/by-token/:token/reject` | `{ reason? }` → `{ quote }` |
 | `POST /api/portal/quotes/by-token/:token/comment` | `{ message }` (10-2000) → `{ quote }` |
 | `POST /api/portal/quotes/by-token/:token/transfer-notice` | `{ ok: true, transferNotifiedAt }` |
@@ -594,7 +594,9 @@ guardó un administrador, sin seguir redirecciones (salvo la diferencia con y si
 «www», el dominio tiene que ser el de `publicUrl`). Solo adopta una versión mayor
 con formato N o N.N, sin saltar más de una versión mayor, y si la página enseña
 esa misma versión. Guarda el texto y su SHA-256 en `textos_legales`, y cada
-aceptación apunta a esa huella. Si algo no cuadra, avisa a la administración y no
+aceptación apunta a esa huella. De `/publicado.json` guarda también los `subencargados`
+del contrato de encargo, uno por elemento: van en el contrato que genera la firma
+automática (`docs/DOCUMENTOS.md`). Si algo no cuadra, avisa a la administración y no
 adopta nada. Tras la primera lectura buena, si la web no contesta la aceptación
 responde `503 legal_unavailable`; antes de ella, o con la lectura apagada, vale la
 versión puesta a mano. Ningún token la escribe. Con la web más de una hora sin
