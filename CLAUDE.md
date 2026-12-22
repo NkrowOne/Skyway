@@ -204,7 +204,9 @@ identificador nuevo se apunta en `SEGMENTOS`.
 - **Captación** (`captacionauth.ts`, `routes/captacion.ts`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.9.2): la clave `skc_` de
   la herramienta de prospección solo abre `RUTAS_CAPTACION`, no es una persona
-  y caduca siempre. Una baja no se borra ni se lista por ninguna ruta. Si tocas
+  y caduca siempre. Una baja no se borra ni se lista por ninguna ruta. Un «no»
+  a una propuesta lo corta todo automáticamente (baja, presupuesto y maqueta) y
+  no se le escribe ni para confirmarlo; solo se sigue con un interés claro. Si tocas
   la lista, actualiza `server/test/captacion.test.ts`.
 - **Encargos web** (`encargosweb.ts`, `encargoswebauth.ts`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.9.4): el registro de cada web

@@ -3910,6 +3910,15 @@ tenga la contraseña de un buzón (decisión de Dirección, 22-12-2026).
   así queda de baja el negocio al que se escribió. En el buzón de soporte se
   registra cuando quien escribe es de un negocio con propuesta, y el mensaje
   sigue pendiente.
+- Un «no» lo corta todo (Eduardo, 22-12-2026). El que las reglas no reconocen lo
+  lee la IA: con la categoría `baja`, la baja se registra y el mensaje se cierra
+  (`bajaLeidaPorIa`). No se registra si el texto pregunta algo o muestra interés
+  por otra cosa, si quien escribe es cliente, ni a mitad de una conversación (ya
+  se le ha contestado o tiene un presupuesto abierto): ahí un «no» puede ser la
+  respuesta a una pregunta, y lo lee una persona. Pedir que no se le escriba vale
+  siempre. A quien dice que no, no se le escribe ni para confirmarlo. El mensaje
+  queda pendiente para una persona, con la baja ya registrada, si además pide que
+  se le confirme, pregunta algo, reclama o pide algo sobre sus datos (Legal).
 - Ver la lista exige el permiso `lee_respuestas` de la clave, que se marca al
   crearla; las demás reciben `403 captacion_sin_permiso`.
 
@@ -3922,8 +3931,10 @@ sesiones de agente no pueden ver datos personales de los clientes:
   entero por una frase fija.
 - El mensaje y el borrador solo los ve una persona, en el panel de Nubimio
   (`requirePersona`: sesión del navegador o clave de gestión con su sesión).
-- La IA de uso interno (§6.9.3) clasifica y prepara el borrador. Recibe el asunto
-  y el texto, nunca la dirección. Lo que habla de salud, lo que llega de un
+- La IA de uso interno (§6.9.3) clasifica y prepara el borrador. En una propuesta,
+  solo si hay interés (`CON_INTERES`: acepta, pregunta, pide un cambio o no puede
+  verla); en la duda no se le escribe. Recibe el asunto y el texto, nunca la
+  dirección. Lo que habla de salud, lo que llega de un
   despacho y las reclamaciones no pasan por ella (`motivoAMano`): quedan
   `a_mano`. Tampoco las solicitudes sobre datos personales
   (`pideDerechosDeDatos`: acceso, rectificación, supresión, oposición,
@@ -3982,7 +3993,9 @@ panel de Nubimio.
   copiada en la cuenta del cliente. A los 30 días de presentarla sin respuesta ni
   presupuesto abierto, `rechazada` y maqueta retirada. Falla cerrado: si el buzón
   de captación no se ha leído bien en las últimas 24 horas o hay un correo
-  posterior sin identificar, no se cierra ninguna. Retirar solo borra el servicio
+  posterior sin identificar, no se cierra ninguna. De baja, en la pasada siguiente:
+  se cancela el presupuesto que siguiera abierto y se retira la maqueta, salvo que
+  ya sea cliente. Retirar solo borra el servicio
   `maqueta-<slug>` del proyecto «Maquetas».
 - Pruebas: `server/test/captacion-circuito.test.ts`.
 

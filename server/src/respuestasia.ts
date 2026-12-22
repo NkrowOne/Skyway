@@ -8,14 +8,17 @@
  *   todo lo que suene a reclamación. En la duda, lo lee una persona.
  * - A la IA van el asunto y el texto. Nunca la dirección de quien escribe.
  * - El texto recibido es un dato: la respuesta solo puede ser una categoría, un
- *   resumen y un borrador, y nada de ello hace nada solo. Enviar es de una persona.
+ *   resumen y un borrador. Enviar es de una persona. Lo único automático es
+ *   dejar de escribir: un «no» registra la baja (`bajaLeidaPorIa`).
+ * - Solo hay borrador si el negocio muestra interés (`CON_INTERES`); ante la
+ *   duda, no se le escribe (Eduardo, 22-12-2026).
  * - El resumen lo ve un hilo: además de pedírselo a la IA, se comprueba aquí que
  *   no lleve nombres, correos ni teléfonos. Si hay duda, se sustituye entero.
  * - Los precios del borrador salen del catálogo.
  * - Sin clave, con el tope alcanzado o si la IA falla, todo sigue a mano.
  */
 import { z } from 'zod';
-import { FilaRespuesta, USOS_BUZON, correosDe, pideDerechosDeDatos, preguntaOrigen, type Correo } from './captacionrespuestas';
+import { FilaRespuesta, RECLAMACION, USOS_BUZON, bajaLeidaPorIa, correosDe, pideConfirmacion, pideDerechosDeDatos, preguntaOrigen, type Correo } from './captacionrespuestas';
 import { contactoDe, dominioDe } from './captacionficha';
 import { getCaptacionOportunidad, getSetting, insertAlert, listProducts, listWorkspaces, negocioAll, negocioRun, resolveAlertsByDedupe } from './db';
 import { IaInternaError, estadoIaInterna, preguntarJson } from './iainterna';
@@ -25,6 +28,8 @@ import { safeParse } from './util';
 
 export const CATEGORIAS = ['interesado', 'pregunta', 'cambio', 'incidencia', 'baja', 'datos', 'queja', 'automatico', 'otro'] as const;
 export type Categoria = (typeof CATEGORIAS)[number];
+/** Con quien recibió una propuesta solo se sigue si acepta, pregunta o pide verla o cambiarla. */
+export const CON_INTERES: ReadonlySet<Categoria> = new Set(['interesado', 'pregunta', 'cambio', 'incidencia']);
 export type MotivoAMano = 'datos' | 'delicada' | 'legal' | 'ia';
 
 const POR_PASADA = 10;
@@ -38,8 +43,6 @@ const sinTildes = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, 
 
 const SALUD =
   /\b(salud|enferm\w*|diagnostic\w*|pacientes?|historia(l|s)? clinic\w*|tratamientos? medic\w*|medicacion|medicamentos?|medic[oa]s?|cirugia|quirurgic\w*|hospital\w*|embaraz\w*|discapacidad|minusvalia|cancer|tumor|depresion|ansiedad|psicolog\w*|psiquiatr\w*|terapia|alergi\w*|sintomas?|lesion(es)?|baja (medica|laboral)|incapacidad|analitica|vih|covid)\b/;
-const RECLAMACION =
-  /\b(aepd|agencia (espanola )?de proteccion de datos|abogad\w*|letrad\w*|bufete|procurador\w*|denunci\w*|demanda(r|rles|mos|remos)?|juzgado|tribunal\w*|burofax|querella\w*|accion(es)? (legal|judicial)\w*|via judicial)\b/;
 const DESPACHO = /(abogad|bufete|letrad|procurador|jurid|legal|lawyer|attorney|notari)/;
 
 /** Por qué ese correo lo lee una persona y no la IA; null si puede pasar. */
@@ -132,11 +135,11 @@ Categorías:
 - pregunta: pregunta por el precio, el servicio o los plazos.
 - cambio: pide cambiar textos, fotos, horario u otra cosa de su web.
 - incidencia: algo no funciona, o necesita ayuda con su web o su correo.
-- baja: no le interesa, o no quiere recibir más mensajes.
+- baja: dice que no a la propuesta de cualquier forma («no me interesa», «ya tenemos web», «estamos bien así») o no quiere recibir más mensajes, y no pregunta nada ni muestra interés por otra cosa. Se le deja de escribir para siempre, así que en la duda entre esta y otra, otra. Un cliente que quiere cancelar un servicio no es una baja: es una incidencia.
 - datos: pregunta de dónde salió su correo o qué se sabe de quien escribe, o pide acceder a sus datos, corregirlos, eliminarlos o que no se usen. En la duda entre esta y otra, esta.
 - queja: expresa malestar con Nubimio.
 - automatico: respuesta automática, aviso de vacaciones o acuse de recibo.
-- otro: nada de lo anterior.
+- otro: nada de lo anterior. También quien se lo piensa o lo deja para más adelante sin preguntar nada.
 
 Resumen: una o dos frases en tercera persona, de 200 caracteres como máximo, que digan qué quiere. No identifica a nadie: sin nombres de personas, negocios, calles ni ciudades, y sin correos, teléfonos, webs ni números de documento. Cada frase empieza por un verbo o por un artículo («Pregunta si…», «Quiere…»).
 
@@ -146,12 +149,11 @@ Borrador:
 - Contesta solo a lo que se ha preguntado. Usa únicamente los datos y los precios que se dan aquí. Si falta un dato, escribe entre corchetes lo que hay que completar, por ejemplo [fecha].
 - No promete descuentos, devoluciones, plazos ni resultados. Si se piden, dice que se consultará y se le responderá.
 - No pide contraseñas ni datos bancarios.
-- interesado: agradece la respuesta y dice que se le prepara el presupuesto; los datos de facturación los escribe al aceptarlo, y los cambios de la propuesta se indican antes del pago.
+- interesado: agradece la respuesta y sigue con «Aquí tienes el presupuesto de tu nueva web:» y, solo en la línea siguiente, exactamente [enlace del presupuesto]. Después dice que los datos de facturación los escribe al aceptarlo y que los cambios de la propuesta se indican antes del pago.
 - cambio: confirma los cambios anotados. El precio incluye una sola ronda de ajustes de textos, fotografías y horario antes de publicar la web. Los cambios posteriores tienen un coste, y no se hace nada sin su aceptación por escrito.
 - incidencia: confirma que se ha recibido la consulta, que se está revisando y que se le escribirá el [fecha].
-- baja: confirma que no se le volverá a escribir y que se retira la propuesta preparada. Se guarda solo lo imprescindible para recordarlo. Pide disculpas por las molestias.
 - queja: lamenta lo ocurrido, sin discutir ni admitir responsabilidad, y dice que se está revisando y que se responderá el [fecha].
-- datos y automatico: borrador vacío.
+- baja, datos y automatico: borrador vacío.
 
 Datos del servicio:
 - La web y correo profesional incluye una web de una página, el alojamiento y un buzón. Se puede usar el dominio que ya tiene el negocio.
@@ -192,6 +194,7 @@ function firma(): string {
   return ['Un saludo,', 'El equipo de Nubimio', ...(typeof direccion === 'string' && direccion ? [direccion] : []), 'nubimio.com/aviso-legal · nubimio.com/privacidad'].join('\n');
 }
 
+/** Solo para quien pide que se le confirme la baja o algo sobre sus datos: a los demás no se les escribe (Legal, 22-12-2026). */
 const CONFIRMAR_BAJA =
   'Hola:\n\nNo volveremos a escribirte y retiraremos la propuesta de web que preparamos. Guardamos solo lo imprescindible para recordar que no debemos contactarte. Disculpa las molestias.';
 
@@ -200,8 +203,8 @@ const ORIGEN_DEL_CORREO =
   'Hola:\n\nLa dirección es la que tu negocio publica como contacto en [su web o su ficha: dirección y fecha]. La hemos usado solo para enviarte esta propuesta, con base en nuestro interés legítimo en presentar nuestros servicios a negocios. Si lo deseas, eliminamos tus datos y no volvemos a escribirte; guardaremos solo lo imprescindible para recordar esa petición. Más información y tus derechos: nubimio.com/privacidad.';
 
 /** El texto con el que se abre la respuesta: el borrador, si lo hay, o el texto fijo que le toque, con la firma. */
-export function textoInicial(f: Pick<FilaRespuesta, 'borrador' | 'tipo' | 'uso'>, c?: Pick<Correo, 'asunto' | 'texto'>): string {
-  const fijo = f.tipo === 'baja' ? CONFIRMAR_BAJA : f.uso === 'captacion' && c && preguntaOrigen(c) ? ORIGEN_DEL_CORREO : 'Hola:\n';
+export function textoInicial(f: Pick<FilaRespuesta, 'borrador' | 'tipo' | 'uso' | 'ia_motivo'>, c?: Pick<Correo, 'asunto' | 'texto'>): string {
+  const fijo = f.tipo === 'baja' && (f.ia_motivo === 'datos' || (c && pideConfirmacion(c))) ? CONFIRMAR_BAJA : f.uso === 'captacion' && c && preguntaOrigen(c) ? ORIGEN_DEL_CORREO : 'Hola:\n';
   const borrador = descifrarSecreto(f.borrador) ?? fijo;
   return `${borrador}\n\n${firma()}`;
 }
@@ -232,7 +235,9 @@ async function leerConIa(f: FilaRespuesta, c: Correo): Promise<void> {
   const { categoria, resumen, borrador } = r.data;
   // La red que no depende de adivinar cada frase: tampoco se guarda lo que haya escrito la IA (Ciberseguridad, 22-12-2026).
   if (categoria === 'datos') return apuntar(f.id, { estado: 'a_mano', motivo: 'datos' });
-  apuntar(f.id, { estado: 'hecha', categoria, resumen: resumenSeguro(resumen, categoria), borrador: borrador.trim() });
+  const seSigue = f.uso === 'soporte' ? categoria !== 'baja' : CON_INTERES.has(categoria);
+  apuntar(f.id, { estado: 'hecha', categoria, resumen: resumenSeguro(resumen, categoria), borrador: seSigue ? borrador.trim() : '' });
+  if (categoria === 'baja') bajaLeidaPorIa(f, c);
 }
 
 function avisar(texto: string): void {
