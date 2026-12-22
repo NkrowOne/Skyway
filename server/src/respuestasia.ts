@@ -18,7 +18,7 @@
  * - Sin clave, con el tope alcanzado o si la IA falla, todo sigue a mano.
  */
 import { z } from 'zod';
-import { FilaRespuesta, RECLAMACION, USOS_BUZON, bajaLeidaPorIa, correosDe, pideConfirmacion, pideDerechosDeDatos, preguntaOrigen, type Correo } from './captacionrespuestas';
+import { FilaRespuesta, RECLAMACION, USOS_BUZON, avisarNuevas, bajaLeidaPorIa, correosDe, pideConfirmacion, pideDerechosDeDatos, preguntaOrigen, type Correo } from './captacionrespuestas';
 import { contactoDe, dominioDe } from './captacionficha';
 import { getCaptacionOportunidad, getSetting, insertAlert, listProducts, listWorkspaces, negocioAll, negocioRun, resolveAlertsByDedupe } from './db';
 import { IaInternaError, estadoIaInterna, preguntarJson } from './iainterna';
@@ -252,10 +252,22 @@ function avisar(texto: string): void {
 
 let enCurso = false;
 
-/** Lee con IA lo que falta. Nunca lanza ni se solapa. */
+/** Lee con IA lo que falta y avisa a la administración de lo nuevo. Nunca lanza ni se solapa. */
 export async function respuestasIaTick(): Promise<void> {
   if (enCurso) return;
   enCurso = true;
+  try {
+    await leerLoQueFalta();
+    // Después de leerlo: el aviso dice qué quiere cada uno, y un «no» ya se ha cerrado sin avisar.
+    await avisarNuevas(Date.now());
+  } catch (err) {
+    console.warn(`[captación] no se han podido leer o avisar las respuestas: ${err instanceof Error ? err.message : String(err)}`);
+  } finally {
+    enCurso = false;
+  }
+}
+
+async function leerLoQueFalta(): Promise<void> {
   try {
     const filas = negocioAll<FilaRespuesta>(
       "SELECT * FROM captacion_respuestas WHERE atendida_at IS NULL AND (ia_estado IS NULL OR ia_estado = 'error') ORDER BY recibida_at ASC LIMIT ?",
@@ -284,7 +296,5 @@ export async function respuestasIaTick(): Promise<void> {
     }
   } catch {
     /* aislado: se repite en la próxima pasada */
-  } finally {
-    enCurso = false;
   }
 }

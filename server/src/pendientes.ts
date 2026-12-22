@@ -33,10 +33,12 @@ import { getFallbackSmtp, getMailTransport, mailReady, smtpConfigured } from './
 import { getInvoice, getSetting, negocioAll, negocioGet, setSetting } from './db';
 import { hostDisk } from './disk';
 import { encargosPorAprobar } from './encargosweb';
+import { FilaRespuesta, textoAviso } from './captacionrespuestas';
 import { mailwayConfigured } from './mailway';
 import { channelsConfigured } from './notify';
 import { parseProvision, provisioningLines } from './provision';
 import { computeQuoteTotals, getQuoteSettings, QuoteLine } from './quotes';
+import { muestraInteres } from './respuestaspanel';
 import { pendienteDeFactura } from './saldofacturas';
 import { skywayPublicUrl } from './sso';
 import { DIAS_CONTACTO_SIN_CERTIFICADO, DIAS_PARA_SUPRIMIR, certificadosEnEspera, contratosPorCerrar, envioCertificados, peticionesFueraDePlazo } from './supresion';
@@ -500,22 +502,49 @@ function recogerVentas(ahora: number): { items: Borrador[]; lleno: boolean } {
   return { items, lleno };
 }
 
-/** Lo que han escrito negocios y clientes a los buzones que lee Skyway. Un solo asunto: se atienden en la misma lista. */
+/** Negocios interesados que se enseñan uno a uno; con más, van todos en el asunto común. */
+const RESPUESTAS_SUELTAS = 5;
+
+/**
+ * Lo que han escrito negocios y clientes a los buzones que lee Skyway. Un negocio
+ * que muestra interés tiene su propio asunto: no se le contesta hasta que se
+ * aprueba la respuesta. Lo demás se atiende en la misma lista, en un solo asunto.
+ */
 function recogerRespuestas(ahora: number): Borrador[] {
-  const r = negocioGet<{ n: number; desde: number | null }>('SELECT COUNT(*) AS n, MIN(recibida_at) AS desde FROM captacion_respuestas WHERE atendida_at IS NULL')!;
-  if (r.n === 0 || r.desde === null) return [];
+  const filas = negocioAll<FilaRespuesta>('SELECT * FROM captacion_respuestas WHERE atendida_at IS NULL ORDER BY recibida_at ASC');
+  const interesados = filas.filter((f) => f.slug && muestraInteres(f));
+  const sueltas = interesados.length <= RESPUESTAS_SUELTAS ? interesados : [];
+  const resto = filas.filter((f) => !sueltas.includes(f));
+  const gravedad = (desde: number): Gravedad => ((ahora - desde) / HORA >= HORAS_SOLICITUD_URGENTE ? 'urgente' : 'atencion');
+  const items = sueltas.map(
+    (f): Borrador => ({
+      id: `respuesta:${f.id}`,
+      tipo: 'respuesta_por_aprobar',
+      grupo: 'ventas',
+      gravedad: gravedad(f.recibida_at),
+      titulo: recorta(textoAviso(f).titulo, 120),
+      detalle: `Recibida ${hace(f.recibida_at, ahora)}. La respuesta sugerida no se envía hasta que se aprueba.`,
+      cuenta: null,
+      enlace: `/client-area?respuesta=${f.id}#buzones`,
+      accion: 'Revisar la respuesta',
+      desde: f.recibida_at,
+    }),
+  );
+  if (resto.length === 0) return items;
+  const desde = resto[0].recibida_at;
   return [
+    ...items,
     {
       id: 'respuestas:sin_atender',
       tipo: 'respuestas_sin_atender',
       grupo: 'ventas',
-      gravedad: (ahora - r.desde) / HORA >= HORAS_SOLICITUD_URGENTE ? 'urgente' : 'atencion',
-      titulo: r.n === 1 ? '1 mensaje de correo sin atender' : `${r.n} mensajes de correo sin atender`,
-      detalle: `De negocios o clientes. ${r.n === 1 ? 'Recibido' : 'El más antiguo, recibido'} ${hace(r.desde, ahora)}. Se responde en el panel de Nubimio, en Captación → Respuestas.`,
+      gravedad: gravedad(desde),
+      titulo: resto.length === 1 ? '1 mensaje de correo sin atender' : `${resto.length} mensajes de correo sin atender`,
+      detalle: `De negocios o clientes. ${resto.length === 1 ? 'Recibido' : 'El más antiguo, recibido'} ${hace(desde, ahora)}. Se responde en el panel de Nubimio, en Captación → Respuestas.`,
       cuenta: null,
       enlace: '/client-area#buzones',
       accion: 'Ver los mensajes',
-      desde: r.desde,
+      desde,
     },
   ];
 }
