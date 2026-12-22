@@ -60,7 +60,7 @@ function avisar(tipo: 'rebote' | 'persona', slug: string | null): void {
   // Sin el texto ni la dirección: el aviso sale por canales de fuera.
   insertAlert({
     severity: tipo === 'rebote' ? 'warning' : 'info',
-    type: 'captacion_rebote',
+    type: tipo === 'rebote' ? 'captacion_rebote' : 'captacion_respuesta',
     title: tipo === 'rebote' ? `Correo de propuesta devuelto${de}` : `Mensaje en el buzón de envío de propuestas${de}`,
     message:
       tipo === 'rebote'
