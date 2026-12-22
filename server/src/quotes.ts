@@ -2069,19 +2069,22 @@ export function acceptQuote(q: QuoteRow, input: QuoteAcceptInput, actor: QuoteAc
 function emitirAlAceptar(q: QuoteRow): void {
   const pendiente = porConfirmar(q.id);
   if (!pendiente?.emitir || !q.deposit_invoice_id) return;
+  const factura = q.deposit_invoice_id;
   const avisos = safeParse<string[]>(pendiente.avisos, []);
   let porEnviar: string | null = null;
-  try {
-    const issued = issueInvoice(q.deposit_invoice_id);
-    if (issued && issued.status !== 'draft') {
-      addEvent(q.id, 'invoice_issued', 'sistema', issued.number ?? null, null);
-      // Va dentro de la confirmación al cliente (`correoaceptacion.ts`), no en un correo aparte.
-      if (getBillingAutomation().emailOnIssue) porEnviar = issued.id;
+  transaction(() => {
+    try {
+      const issued = issueInvoice(factura);
+      if (issued && issued.status !== 'draft') {
+        addEvent(q.id, 'invoice_issued', 'sistema', issued.number ?? null, null);
+        // Va dentro de la confirmación al cliente (`correoaceptacion.ts`), no en un correo aparte.
+        if (getBillingAutomation().emailOnIssue) porEnviar = issued.id;
+      }
+    } catch (err) {
+      avisos.push(`La factura ha quedado en borrador: ${err instanceof Error ? err.message : 'No se ha podido emitir la factura.'}`);
     }
-  } catch (err) {
-    avisos.push(`La factura ha quedado en borrador: ${err instanceof Error ? err.message : 'No se ha podido emitir la factura.'}`);
-  }
-  anotarEmision(q.id, porEnviar, avisos);
+    anotarEmision(q.id, porEnviar, avisos);
+  });
 }
 
 /**
@@ -2437,6 +2440,7 @@ function startOnPayment(quoteId: string, actor: string): boolean {
  * presupuesto queda cobrado y, con «al cobrar», empiezan sus servicios.
  */
 function onInvoicePaid(invoiceId: string): void {
+  // Va dentro de la transacción del cobro (`performEmission`): se guardan juntos.
   const q = negocioGet<QuoteRow>("SELECT * FROM quotes WHERE deposit_invoice_id = ? AND status = 'accepted' LIMIT 1", invoiceId);
   if (!q) return;
   const t = Date.now();
@@ -2485,18 +2489,22 @@ export function markQuotePaid(q: QuoteRow, actor: string, paidAt?: number): Quot
   const actual = getQuote(q.id);
   if (!actual) throw new QuoteError(404, 'quote_not_found', 'El presupuesto no existe.');
   if (actual.status !== 'accepted') throw new QuoteError(409, 'quote_not_accepted', 'El presupuesto todavía no está aceptado.');
-  if (!actual.paid_at) {
-    // El presupuesto se marca ANTES que la factura: el aviso de «factura
-    // cobrada» ya lo encuentra cobrado y no lo anota como cobro del sistema.
-    const t = Date.now();
-    // `paidAt`: la fecha real del cobro, cuando se registra otro día (una transferencia que llegó ayer).
-    if (negocioRun('UPDATE quotes SET paid_at = ?, updated_at = ? WHERE id = ? AND paid_at IS NULL', paidAt ?? t, t, actual.id) === 1) {
-      addEvent(actual.id, 'paid', actor, null, null);
+  // De una vez: con el presupuesto cobrado y su factura pendiente, repetirlo no la
+  // cobraría y el cliente recibiría avisos de impago de algo que ha pagado.
+  transaction(() => {
+    if (!actual.paid_at) {
+      // El presupuesto se marca ANTES que la factura: el aviso de «factura
+      // cobrada» ya lo encuentra cobrado y no lo anota como cobro del sistema.
+      const t = Date.now();
+      // `paidAt`: la fecha real del cobro, cuando se registra otro día (una transferencia que llegó ayer).
+      if (negocioRun('UPDATE quotes SET paid_at = ?, updated_at = ? WHERE id = ? AND paid_at IS NULL', paidAt ?? t, t, actual.id) === 1) {
+        addEvent(actual.id, 'paid', actor, null, null);
+      }
+      if (actual.deposit_invoice_id) markIssuedInvoicePaid(actual.deposit_invoice_id, 'bank_transfer', paidAt);
     }
-    if (actual.deposit_invoice_id) markIssuedInvoicePaid(actual.deposit_invoice_id, 'bank_transfer', paidAt);
-  }
-  // También si ya estaba cobrado: repetir la llamada reintenta un inicio que no llegó a hacerse.
-  startOnPayment(actual.id, actor);
+    // También si ya estaba cobrado: repetir la llamada reintenta un inicio que no llegó a hacerse.
+    startOnPayment(actual.id, actor);
+  });
   return getQuote(q.id)!;
 }
 

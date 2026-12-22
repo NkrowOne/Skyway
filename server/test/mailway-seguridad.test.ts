@@ -31,7 +31,7 @@ import { resetMailwayCaches } from '../src/mailway';
 import { bridgeOptions, resetMailwayTraefikState, sanitizeTraefikConfig } from '../src/mailwaytraefik';
 import type { GitConfig, ProjectRow, ServiceRow, UserRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
-import { MW_BASE, MW_TOKEN, fakeFetch, mw } from './mailwayfake';
+import { MW_BASE, MW_TOKEN, fakeFetch, mw, registroPropiedad } from './mailwayfake';
 
 // El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
 type Json = any;
@@ -409,7 +409,7 @@ describe('propiedad del dominio en Mailway', () => {
       expect(r.status, r.raw).toBe(201);
       const id = r.json.domain.id;
       expect(r.json.domain.ownershipPending).toBe(true);
-      expect(r.json.domain.ownershipRecord).toEqual({ type: 'TXT', name: '_mailway.migracion.example', content: `mailway-verificacion=migracion.example` });
+      expect(r.json.domain.ownershipRecord).toEqual({ type: 'TXT', name: '_mailway.migracion.example', content: registroPropiedad('migracion.example', mw.domains.find((d) => d.id === id)!.clientId).content });
 
       r = await call('POST', `/api/projects/${projA.id}/mail/mailboxes`, ownerA, { domainId: id, localPart: 'info' });
       expect(r.status).toBe(409);
@@ -422,6 +422,27 @@ describe('propiedad del dominio en Mailway', () => {
       expect(r.status, r.raw).toBe(201);
     } finally {
       mw.requireOwnership = false;
+    }
+  });
+
+  it('quien no es administrador recibe el TXT que tiene que publicar antes de que exista el dominio', async () => {
+    const d = 'previa.example';
+    mw.propiedadAntesDelAlta = true;
+    try {
+      let r = await call('POST', `/api/projects/${projA.id}/mail/domains`, ownerA, { domain: d });
+      expect(r.status, r.raw).toBe(409);
+      expect(r.json.code).toBe('domain_ownership_required');
+      expect(r.json.propiedad).toMatchObject({ domain: d, record: { type: 'TXT', name: `_mailway.${d}` } });
+      expect(mw.domains.some((x) => x.domain === d)).toBe(false);
+
+      mw.dnsDelDominio.set(d, { txt: r.json.propiedad.record.content });
+      const { content } = r.json.propiedad.record;
+      r = await call('POST', `/api/projects/${projA.id}/mail/domains`, ownerA, { domain: d });
+      expect(r.status, r.raw).toBe(201);
+      expect(r.json.domain).toMatchObject({ ownershipPending: false, ownershipRecord: { content } });
+    } finally {
+      mw.propiedadAntesDelAlta = false;
+      mw.dnsDelDominio.delete(d);
     }
   });
 });

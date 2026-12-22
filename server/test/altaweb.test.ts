@@ -128,7 +128,7 @@ import { getQuote, quotePublicUrl } from '../src/quotes';
 import { escribirArchivo, leerArchivo, listarSitio, MAX_BYTES_SITIO } from '../src/sitios';
 import type { ImageConfig, UserRow } from '../src/types';
 import { hashPassword, randomToken, sumarMeses } from '../src/util';
-import { MW_BASE, MW_TOKEN, fakeFetch, mw } from './mailwayfake';
+import { MW_BASE, MW_TOKEN, fakeFetch, mw, registroPropiedad } from './mailwayfake';
 import { ACEPTA_LEGAL, configurarLegal } from './legal-helper';
 
 // El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
@@ -553,6 +553,30 @@ describe('página del dominio (portal)', () => {
     expect(a).toMatchObject({ registrador: null, buzon: `pedidos@${d}` });
     expect(a.buzones_creados).not.toContain('enlace_enc');
     expect(mw.mailboxes.filter((m) => m.domain === d).map((m) => m.email)).toEqual([`pedidos@${d}`]);
+  });
+
+  it('dominio propio: el TXT y el MX que dejó publicados otro cliente no demuestran que sea de este', async () => {
+    const d = 'cambiodemanos.net';
+    // Quien lo tuvo antes en Nubimio se fue sin tocar su DNS.
+    mw.dnsDelDominio.set(d, { txt: registroPropiedad(d, 'cli_anterior').content, mx: true });
+    const { quoteId, email, workspaceId } = await contratarYCobrar({ conDominio: false, negocio: 'Relevo' });
+    const token = tokenDe(email);
+    let r = await call('POST', `/api/portal/altas/${token}/propio`, portal, { dominio: d });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    const suyo = mw.clients.find((c) => c.externalRef === workspaceExternalRef(workspaceId))!;
+    const registro = registroPropiedad(d, suyo.id);
+    expect(r.json.alta.registros).toEqual([expect.objectContaining({ tipo: 'TXT', nombre: registro.name, valor: registro.content, listo: false })]);
+    await altasTick(Date.now() + 20 * 60_000);
+    expect(mw.domains.some((x) => x.domain === d)).toBe(false);
+    expect(altaDe(quoteId)).toMatchObject({ fase: 'preparar', mail_domain_id: null });
+
+    mw.dnsDelDominio.set(d, { txt: registro.content, mx: true });
+    await altasTick(Date.now() + 40 * 60_000);
+    const creado = mw.domains.find((x) => x.domain === d)!;
+    // El dominio nace con el mismo TXT que ha publicado el cliente: no se le pide otro.
+    expect(creado).toMatchObject({ clientId: suyo.id, propiedadRef: suyo.id });
+    r = await call('GET', `/api/portal/altas/${token}`, portal);
+    expect(r.json.alta.registros[0]).toMatchObject({ valor: registro.content, listo: true });
   });
 
   it('dominio propio: nunca un subdominio, y sin la propiedad comprobada no publica', async () => {

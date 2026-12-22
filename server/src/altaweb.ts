@@ -537,27 +537,29 @@ export async function iniciarAltaDesdePresupuesto(quoteId: string, workspaceId: 
     const token = randomBytes(32).toString('base64url');
     const ahora = Date.now();
     const id = newId('alw');
-    negocioRun(
-      `INSERT OR IGNORE INTO altas_web (id, workspace_id, quote_id, propuesta_slug, negocio, modo, estado, token_hash, token_enc, created_at, updated_at, siguiente_at, tipo, buzones_max, extension)
-       VALUES (?, ?, ?, ?, ?, ?, 'esperando_dominio', ?, ?, ?, ?, ?, ?, ?, ?)`,
-      id,
-      workspaceId,
-      quoteId,
-      q.propuesta_slug ?? null,
-      recortarTexto((q.customer_name || ws.name).trim(), 160),
-      conDominio ? 'nuevo' : 'pendiente',
-      hashToken(token),
-      cifrarSecreto(token),
-      ahora,
-      ahora,
-      ahora,
-      tipo,
-      buzonesDe(q, tipo),
-      lineaDominio?.extension ?? null,
-    );
+    transaction(() => {
+      const creada = negocioRun(
+        `INSERT OR IGNORE INTO altas_web (id, workspace_id, quote_id, propuesta_slug, negocio, modo, estado, token_hash, token_enc, created_at, updated_at, siguiente_at, tipo, buzones_max, extension)
+         VALUES (?, ?, ?, ?, ?, ?, 'esperando_dominio', ?, ?, ?, ?, ?, ?, ?, ?)`,
+        id,
+        workspaceId,
+        quoteId,
+        q.propuesta_slug ?? null,
+        recortarTexto((q.customer_name || ws.name).trim(), 160),
+        conDominio ? 'nuevo' : 'pendiente',
+        hashToken(token),
+        cifrarSecreto(token),
+        ahora,
+        ahora,
+        ahora,
+        tipo,
+        buzonesDe(q, tipo),
+        lineaDominio?.extension ?? null,
+      );
+      if (creada === 1) evento(id, 'creada', conDominio ? 'Alta creada tras el cobro: Nubimio compra el dominio.' : 'Alta creada tras el cobro: falta saber si el cliente tiene dominio.');
+    });
     alta = negocioGet<AltaRow>('SELECT * FROM altas_web WHERE quote_id = ?', quoteId) ?? null;
     if (!alta) throw new Error('No se ha podido crear el alta.');
-    if (alta.id === id) evento(alta.id, 'creada', conDominio ? 'Alta creada tras el cobro: Nubimio compra el dominio.' : 'Alta creada tras el cobro: falta saber si el cliente tiene dominio.');
   }
   await avanzarAlta(alta.id);
   return { result: { altaId: alta.id }, summary: tipo === 'correo' ? 'alta del correo en marcha' : 'alta de la web en marcha' };
@@ -1046,6 +1048,12 @@ async function clienteCorreo(a: AltaRow): Promise<string> {
   return r.client.id;
 }
 
+/** Como `clienteCorreo`, sin volver a escribirlo si ya existe: se pide en cada comprobación del DNS. */
+async function clienteCorreoExistente(a: AltaRow): Promise<string> {
+  const client = mailwayConfigured() ? await getClientByRef(workspaceExternalRef(a.workspace_id)) : null;
+  return client?.id ?? clienteCorreo(a);
+}
+
 /** El correo que ya tiene la cuenta en Mailway (sin crear nada). */
 async function correoDeLaCuenta(workspaceId: string): Promise<{ client: { id: string } | null; summary: { domains: unknown[] } }> {
   if (!mailwayConfigured()) throw new FalloPaso('Mailway no está configurado.', true);
@@ -1132,7 +1140,7 @@ async function comprobarDns(a: AltaRow): Promise<EstadoDns> {
   let sinRespuesta = false;
   if (!a.mail_domain_id && a.modo === 'propio') {
     // Si Mailway no contesta, el paso se repite y la página conserva lo último que se supo.
-    const previa = await propiedadPrevia(dominio).catch((err: unknown) => {
+    const previa = await propiedadPrevia(dominio, await clienteCorreoExistente(a)).catch((err: unknown) => {
       // Un Mailway anterior no la da: se espera a que se actualice en lugar de crear el dominio sin comprobarlo.
       if (err instanceof MailwayError && err.status === 404) throw new FalloPaso('Mailway no puede comprobar todavía la propiedad del dominio: actualízalo.', true);
       throw err;
