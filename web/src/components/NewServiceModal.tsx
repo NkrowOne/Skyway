@@ -234,7 +234,7 @@ export default function NewServiceModal({
           outcome.result.pending.length > 0 ? `${outcome.result.pending.length} cambio(s) quedan pendientes de aprobar` : '',
           ...outcome.result.errors,
         ].filter(Boolean);
-        toast(`Servicio creado. Desplegando con lo aplicado: ${partes.join('. ')}.`, 'ok');
+        toast(`Servicio creado. Desplegando con estos cambios: ${partes.join('. ')}.`, 'ok');
       } else {
         toast('Servicio creado. Desplegando…', 'ok');
       }

@@ -195,7 +195,7 @@ function lineasDelPack(activos: ProductRow[], dominioNuevo: boolean, extension: 
   const renovacion = activos.find((p) => NOMBRES_RENOVACION.includes(p.name) && p.interval === 'yearly');
   // Sin la primera cuota aplazada, el cliente pagaría la renovación con el alta.
   if (!pack || !renovacion || !((renovacion.first_charge_months ?? 0) > 0)) {
-    throw catalogoIncompleto(`Faltan productos en el catálogo: hacen falta «${PRODUCTO_WEB}» y «${PRODUCTO_WEB_RENOVACION}» (anual y con la primera cuota aplazada).`);
+    throw catalogoIncompleto(`Faltan productos en el catálogo: son necesarios «${PRODUCTO_WEB}» y «${PRODUCTO_WEB_RENOVACION}» (anual y con la primera cuota aplazada).`);
   }
   return [linea(pack, 'once'), ...lineaDominio(activos, dominioNuevo, extension), linea(renovacion, 'yearly')];
 }
@@ -215,7 +215,7 @@ function lineaDominio(activos: ProductRow[], dominioNuevo: boolean, extension: E
 function lineasSoloCorreo(activos: ProductRow[], buzones: number, dominioNuevo: boolean, extension: ExtensionDominio | null): QuoteLineInput[] {
   const alta = activos.find((p) => p.name === PRODUCTO_CORREO_ALTA && p.interval === 'one_off');
   const buzon = activos.find((p) => p.name === PRODUCTO_CORREO_BUZON && p.interval === 'yearly');
-  if (!alta || !buzon) throw catalogoIncompleto(`Faltan productos en el catálogo: hacen falta «${PRODUCTO_CORREO_ALTA}» y «${PRODUCTO_CORREO_BUZON}» (anual).`);
+  if (!alta || !buzon) throw catalogoIncompleto(`Faltan productos en el catálogo: son necesarios «${PRODUCTO_CORREO_ALTA}» y «${PRODUCTO_CORREO_BUZON}» (anual).`);
   if ((buzon.first_charge_months ?? 0) > 0) {
     throw catalogoIncompleto(`«${PRODUCTO_CORREO_BUZON}» tiene la primera cuota aplazada y el primer año no se cobraría: ponla a 0 en el catálogo.`);
   }

@@ -471,7 +471,7 @@ function recogerVentas(ahora: number): { items: Borrador[]; lleno: boolean } {
         grupo: 'ventas',
         gravedad: 'atencion',
         titulo: `Caduca ${dias <= 1 ? 'mañana' : `en ${dias} días`}: ${quien}`,
-        detalle: `${q.viewed_at ? 'El cliente lo ha visto y no ha contestado.' : 'El cliente todavía no lo ha abierto.'} Si sigue interesado, amplía la validez o ponte en contacto con él.`,
+        detalle: `${q.viewed_at ? 'Visto por el cliente, sin respuesta.' : 'El cliente todavía no ha abierto el presupuesto.'} Si sigue interesado, amplía la validez o ponte en contacto con él.`,
         accion: 'Abrir el presupuesto',
         desde: q.sent_at ?? q.updated_at,
       });
@@ -635,7 +635,7 @@ function recogerFacturacion(ahora: number, facturasYaVistas: Set<string>): { ite
     } else {
       // Pagar no devuelve lo que la cancelación dio de baja: hay que darlo de alta otra vez.
       detalle = cancelada
-        ? 'Ya no tiene saldo vencido, pero lo que se dio de baja con la cancelación no se reactiva automáticamente: revisa la cuenta y da de alta lo que proceda.'
+        ? 'Ya no tiene saldo vencido, pero los servicios dados de baja con la cancelación no se reactivan automáticamente: revisa la cuenta y da de alta los que correspondan.'
         : 'Ya no tiene saldo vencido: revisa que el servicio se haya reactivado.';
     }
     items.push({

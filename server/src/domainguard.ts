@@ -106,7 +106,7 @@ export function domainClaimError(domains: Iterable<string>, claim: DomainClaim):
       if (proyecto) {
         return `El dominio ${domain} lo utiliza un cambio de dominio del proyecto «${proyecto.name}» (nombre en preparación) y no se puede asignar a este servicio hasta que ese cambio termine o se cancele.`;
       }
-      return `El dominio ${domain} lo utiliza otro proyecto (redirección o cambio de dominio en curso) y no se puede asignar a este servicio.`;
+      return `Otro proyecto utiliza el dominio ${domain} (redirección o cambio de dominio en curso) y no se puede asignar a este servicio.`;
     }
     if (claim.isAdmin) continue;
     // Un nombre cuyo registro A creó el DNS automático del administrador en

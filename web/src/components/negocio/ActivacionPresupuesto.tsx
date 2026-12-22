@@ -69,7 +69,7 @@ export function ActivacionPresupuesto({ quote }: { quote: QuoteAdmin }) {
   if (plan.length === 0 && !iniciado) return null;
 
   let intro: string;
-  if (iniciado) intro = 'Estado de lo que se activa con este presupuesto.';
+  if (iniciado) intro = 'Estado de los servicios de este presupuesto.';
   else if (quote.status === 'accepted')
     intro =
       quote.recurringStart === 'on_payment' && !quote.paidAt
@@ -156,7 +156,7 @@ export function ActivacionPresupuesto({ quote }: { quote: QuoteAdmin }) {
         onClose={() => setCancelar(null)}
         onConfirm={() => cancelar && cancelarJob.mutate(cancelar.id)}
         title="Cancelar la activación"
-        message={`«${cancelarVisible?.label ?? ''}» no se activará y no se volverá a intentar. Lo ya facturado no cambia: si es necesario un reembolso, gestiónalo desde la facturación de la cuenta.`}
+        message={`«${cancelarVisible?.label ?? ''}» no se activará y no se volverá a intentar. Las facturas emitidas no cambian: si es necesario un reembolso, gestiónalo desde la facturación de la cuenta.`}
         confirmLabel="Cancelar la activación"
         loading={cancelarJob.isPending}
       />

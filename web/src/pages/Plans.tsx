@@ -235,7 +235,7 @@ export default function PlansPage() {
               hint={
                 draft.consumption_mode === 'cerrado'
                   ? 'Cerrado: la cuenta no consume más de su cuota y no se factura uso.'
-                  : 'Ampliable: la cuenta puede pasar de la cuota hasta el techo, y lo consumido por encima se factura.'
+                  : 'Ampliable: la cuenta puede pasar de la cuota hasta el techo, y el consumo por encima se factura.'
               }
             >
               <select className="input" value={draft.consumption_mode} onChange={(e) => setDraft({ ...draft, consumption_mode: e.target.value as 'cerrado' | 'ampliable' })}>
