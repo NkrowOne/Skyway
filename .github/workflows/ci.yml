@@ -23,10 +23,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # En un PR, el commit de prueba y su base: lo que cambia.
+          fetch-depth: 2
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
+      # El número se pone al publicar, en un PR aparte (CLAUDE.md, «Versión»).
+      - name: Número de versión
+        if: github.event_name == 'pull_request'
+        run: node scripts/version.mjs comprobar --base HEAD^1
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run typecheck
       - run: npm run lint
