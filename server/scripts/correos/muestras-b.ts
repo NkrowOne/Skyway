@@ -52,7 +52,7 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
       subject: 'Traslado del dominio clinica-ejemplo.es',
       label: 'Dominio',
       preheader: 'Instrucciones para trasladar tu dominio .es a otro proveedor.',
-      heading: 'Cómo trasladar tu dominio',
+      heading: 'Traslado de tu dominio',
       paragraphs: [
         'Hola, Laura Martín:',
         'Los dominios .es no utilizan código de traslado. Para llevar tu dominio a otro proveedor, solicita el traslado en el proveedor nuevo.',

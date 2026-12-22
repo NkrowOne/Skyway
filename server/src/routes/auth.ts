@@ -94,8 +94,8 @@ function avisarRecuperacion(user: UserRow, remaining: number): void {
     to: user.email,
     kind: 'password',
     workspaceId: user.workspace_id ?? null,
-    subject: `Se ha recuperado el acceso a tu cuenta · ${marca}`,
-    heading: 'Se ha recuperado el acceso a tu cuenta',
+    subject: `Acceso a tu cuenta recuperado · ${marca}`,
+    heading: 'Acceso a tu cuenta recuperado',
     label: 'Seguridad',
     preheader: 'Aviso de seguridad: se ha cambiado tu contraseña con un código de recuperación.',
     paragraphs: [

@@ -200,7 +200,7 @@ describe('recuperar con un código', () => {
 
     // Aviso por correo a la persona, sin enlaces.
     const aviso = correo.enviados.find((m) => m.to === u.email);
-    expect(aviso?.subject).toMatch(/^Se ha recuperado el acceso a tu cuenta · /);
+    expect(aviso?.subject).toMatch(/^Acceso a tu cuenta recuperado · /);
     expect(aviso?.paragraphs.join(' ')).toContain('Te quedan 7 códigos');
     expect(aviso?.action).toBeUndefined();
 
