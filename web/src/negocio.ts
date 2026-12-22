@@ -183,6 +183,7 @@ export interface QuoteSettings {
   defaultStart?: RecurringStart;
   /** Días tras aceptar para recordar el pago pendiente (0 = no recordar). */
   paymentReminderDays?: number;
+  cancelUnpaidDays?: number;
   notifyEmail: string;
   /** Prepara al momento el presupuesto de las ampliaciones que pide el cliente. */
   autoQuoteUpgrades?: boolean;
