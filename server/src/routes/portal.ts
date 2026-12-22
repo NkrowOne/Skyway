@@ -374,6 +374,8 @@ const acceptSchema = z.object({
   legalHashes: huellasVistasSchema,
   // El texto de la casilla. Sin él, el contrato no se genera con la aceptación (`firmaautomatica.ts`).
   legalText: z.string().trim().max(1000).optional(),
+  // Versión de la nota sobre recomendaciones que muestra la página (`ofertas.ts`).
+  offersNotice: z.string().trim().regex(/^[\w.-]{1,40}$/).optional(),
 });
 
 const legalAcceptSchema = z.object({

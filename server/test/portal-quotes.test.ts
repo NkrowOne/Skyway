@@ -141,7 +141,7 @@ describe('presupuesto por enlace público', () => {
     expect(sinCasilla.json.code).toBe('validation');
     expect(sinCasilla.json.errors.acceptTerms).toBeTruthy();
 
-    const ok = await call('POST', `/api/portal/quotes/by-token/${token}/accept`, portal({ 'x-portal-client-ip': '203.0.113.9', 'x-portal-client-ua': 'Navegador\u0000de prueba' }), aceptar(2));
+    const ok = await call('POST', `/api/portal/quotes/by-token/${token}/accept`, portal({ 'x-portal-client-ip': '203.0.113.9', 'x-portal-client-ua': 'Navegador\u0000de prueba' }), { ...aceptar(2), offersNotice: '2026-12-22' });
     expect(ok.status, JSON.stringify(ok.json)).toBe(200);
     expect(ok.json.quote).toMatchObject({ status: 'accepted', version: 2, acceptance: { name: 'Ana García', version: 2 } });
     expect(ok.json.quote.payment).toMatchObject({ method: 'bank_transfer', iban: 'ES0000000000000000000000' });
@@ -152,6 +152,9 @@ describe('presupuesto por enlace público', () => {
     expect(prueba.ip).toBe('203.0.113.9');
     expect(prueba.ua).toMatch(/^Navegador.?de prueba$/);
     expect(prueba.ua).not.toContain('\u0000');
+    // La versión de la nota sobre recomendaciones; al cliente no se le devuelve.
+    expect(prueba.offersNotice).toBe('2026-12-22');
+    expect(ok.json.quote.acceptance.offersNotice).toBeUndefined();
 
     const otra = await call('POST', `/api/portal/quotes/by-token/${token}/accept`, portal(), aceptar(2));
     expect(otra.status).toBe(409);

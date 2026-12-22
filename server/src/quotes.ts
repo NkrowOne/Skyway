@@ -55,6 +55,7 @@ import { planNoCabe, suscribirExcesoDelPlan } from './tope';
 import { Provision, condicionDelPlan, describeProvision, enqueueProvisionJobsTx, parseProvision, provisionAfterCommit, provisioningLines, runProvisionJobs } from './provision';
 import { InvoiceLine, InvoiceRow, WorkspaceRow } from './types';
 import { DocumentoLegalId, LegalError, comprobarVersionesVistas, documentosParaAceptar, registrarAceptacionesLegales } from './legal';
+import { anotarInformado } from './ofertas';
 import { conceptoTransferencia, id as newId, safeParse, sumarMeses, titularCuenta } from './util';
 
 const DAY_MS = 86_400_000;
@@ -266,6 +267,8 @@ export interface QuoteAcceptance {
   note?: string;
   /** Versiones aceptadas del contrato de encargo y las condiciones de dominios. */
   legal?: Partial<Record<DocumentoLegalId, string>>;
+  /** Versión de la nota sobre recomendaciones que vio el cliente (`ofertas.ts`); ausente si no la vio. */
+  offersNotice?: string;
 }
 
 export interface QuoteSettings {
@@ -323,6 +326,8 @@ export interface QuoteAcceptInput {
   legalVersions?: Partial<Record<DocumentoLegalId, string>>;
   /** El texto de la casilla con la que los acepta, tal como lo enseña la web. */
   legalText?: string;
+  /** Versión de la nota sobre recomendaciones (`ofertas.ts`), si la página la ha mostrado. */
+  offersNotice?: string;
 }
 
 export interface PaymentInstructions {
@@ -951,7 +956,7 @@ export function quoteAdminView(q: QuoteRow) {
     recurringStart: q.recurring_start,
     planId: q.plan_id,
     totals: computeQuoteTotals(c.lines, c.discountPct, c.depositPct, q.number),
-    acceptance: acc ? { name: acc.name, taxId: acc.taxId, ip: acc.ip, ua: acc.ua ?? '', via: acc.via, version: acc.version, hash: acc.hash, at: acc.at } : null,
+    acceptance: acc ? { name: acc.name, taxId: acc.taxId, ip: acc.ip, ua: acc.ua ?? '', via: acc.via, version: acc.version, hash: acc.hash, at: acc.at, offersNotice: acc.offersNotice ?? null } : null,
     rejectReason: q.reject_reason,
     depositInvoiceId: q.deposit_invoice_id,
     balanceInvoiceId: q.balance_invoice_id,
@@ -1913,6 +1918,11 @@ export function acceptQuote(q: QuoteRow, input: QuoteAcceptInput, actor: QuoteAc
         { via: actor.via, ip: acceptance.ip, ua: acceptance.ua, nombre: datos.name, userId: actor.userId ?? null, quoteId: actual.id, casilla: input.legalText },
         now,
       );
+      // Solo si acepta el propio cliente: la administración no puede darse por informada en su nombre.
+      if (input.offersNotice) {
+        acceptance.offersNotice = input.offersNotice;
+        anotarInformado(workspaceId, now);
+      }
     }
 
     // 4. Cobro del pago único y de las primeras anualidades, en una factura.

@@ -280,7 +280,7 @@ describe('exportación pedida por el propietario', () => {
 
   it('lleva los datos de la cuenta, la factura emitida con su PDF, la web y el resto', () => {
     const cuenta = JSON.parse(zip.get('cuenta.json')!.toString());
-    expect(cuenta).toMatchObject({ name: 'Panadería Ñandú', taxId: '12345678Z', address: 'Calle Mayor 1' });
+    expect(cuenta).toMatchObject({ name: 'Panadería Ñandú', taxId: '12345678Z', address: 'Calle Mayor 1', ofertas: { estado: 'sin_informar', fecha: null } });
     expect(cuenta.equipo.map((p: { email: string }) => p.email).sort()).toEqual(['duena@a.test', 'miembro@a.test']);
     const facturas = JSON.parse(zip.get('facturas.json')!.toString());
     expect(facturas).toHaveLength(1);
