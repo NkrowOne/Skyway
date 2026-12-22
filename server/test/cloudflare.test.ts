@@ -813,9 +813,9 @@ describe('correo: el DNS automático de Mailway solo lo pide el administrador', 
     const clientId = getMailwayLink(projA.id)!.client_id;
     const altas = mw.calls.filter((c) => c.method === 'POST' && c.path.startsWith('/api/domains'));
     expect(altas.map((c) => [c.path, c.body])).toEqual([
-      ['/api/domains', { domain: 'correo-admin.com', clientId, autoDns: true }],
-      ['/api/domains?soloCliente=1', { domain: 'correo-owner.com', clientId, autoDns: false }],
-      ['/api/domains?soloCliente=1', { domain: 'correo-member.com', clientId, autoDns: false }],
+      ['/api/domains', { domain: 'correo-admin.com', clientId, autoDns: true, propiedadPorCliente: true }],
+      ['/api/domains?soloCliente=1', { domain: 'correo-owner.com', clientId, autoDns: false, propiedadPorCliente: true }],
+      ['/api/domains?soloCliente=1', { domain: 'correo-member.com', clientId, autoDns: false, propiedadPorCliente: true }],
     ]);
     // Skyway no llama a Cloudflare por su cuenta para el correo: lo hace Mailway.
     expect(cf.calls).toEqual([]);
