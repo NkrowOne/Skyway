@@ -44,7 +44,7 @@ export type MotivoParada = 'sin_clave' | 'clave_cambiada' | 'tope' | 'tope_total
 
 const TEXTO_PARADA: Record<MotivoParada, string> = {
   sin_clave: 'Falta la clave de la IA interna.',
-  clave_cambiada: 'La clave de la IA de los clientes ha cambiado: hay que volver a elegirla.',
+  clave_cambiada: 'La clave de la IA de los clientes ha cambiado: es necesario volver a elegirla.',
   tope: 'Se ha alcanzado el tope mensual de la IA interna.',
   tope_total: 'Se ha alcanzado el tope total de IA de este mes.',
 };
@@ -167,7 +167,7 @@ export async function probarIaInterna(): Promise<void> {
   const enUso = claveEnUso();
   const vale = enUso ? await claveValida(enUso.apiKey) : true;
   if (vale === false) throw new ClaveRechazada('Anthropic ha rechazado la clave.');
-  if (vale === null) throw new Error('Anthropic no ha contestado.');
+  if (vale === null) throw new Error('Anthropic no ha respondido.');
 }
 
 function apuntarGasto(r: Anthropic.Message, origen: ClaveEnUso['origen']): void {

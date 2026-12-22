@@ -116,7 +116,7 @@ describe('comprobar', () => {
     responde.set('api.anthropic.com', 401);
     await comprobarConexiones();
     await comprobarConexiones();
-    expect(conexion('ia_anthropic')).toMatchObject({ estado: 'error', detalle: 'La clave no vale o no tiene permiso.' });
+    expect(conexion('ia_anthropic')).toMatchObject({ estado: 'error', detalle: 'La clave no es válida o no tiene permiso.' });
     expect(alertas()).toHaveLength(1);
     const pendiente = (await listarPendientes()).pendientes.find((p) => p.tipo === 'alertas_abiertas');
     expect(pendiente).toMatchObject({ titulo: 'Clave rechazada: Anthropic', enlace: '/accounting?tab=ia#gateway' });
@@ -144,7 +144,7 @@ describe('comprobar', () => {
     setAnthropicApiKey(CLAVES.anthropic);
     responde.set('api.anthropic.com', 'corte');
     await conexionesTick(ahora);
-    expect(conexion('ia_anthropic')).toMatchObject({ estado: 'error', detalle: 'Anthropic no ha contestado.' });
+    expect(conexion('ia_anthropic')).toMatchObject({ estado: 'error', detalle: 'Anthropic no ha respondido.' });
     expect(alertas()).toHaveLength(0);
     responde.clear();
     peticiones.length = 0;

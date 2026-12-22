@@ -1328,7 +1328,7 @@ function recogerPuestaEnMarcha(): Borrador[] {
     paso('correo_respaldo', 'automatizacion', 'Añadir un correo de respaldo', 'Se usa si Mailway deja de responder.', '/settings#correo', 'Configurar');
   }
   if (!adminNotifyEmail()) {
-    paso('aviso_correo', 'configuracion', 'Falta tu correo para los avisos', 'Es donde llegan los avisos y el resumen diario.', '/accounting?tab=ajustes#empresa', 'Añadir');
+    paso('aviso_correo', 'configuracion', 'Falta tu correo para los avisos', 'Recibe los avisos y el resumen diario.', '/accounting?tab=ajustes#empresa', 'Añadir');
   }
 
   const portal = getPortalSettings();

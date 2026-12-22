@@ -3,7 +3,7 @@
  * envía y no cambia nada. Lo usan las filas de `conexiones.ts`.
  */
 
-/** El servicio ha contestado que no: la clave no vale o no tiene permiso. Esperar no lo arregla. */
+/** El servicio ha respondido que no: la clave no es válida o no tiene permiso. Esperar no lo arregla. */
 export class ClaveRechazada extends Error {}
 
 const TIMEOUT_MS = 10_000;
@@ -28,11 +28,11 @@ export async function probarClave(servicio: string, url: string, { headers = {},
   try {
     res = await fetch(url, { headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
   } catch {
-    throw new Error(`${servicio} no ha contestado.`);
+    throw new Error(`${servicio} no ha respondido.`);
   }
   const valida = res.ok || admite.includes(res.status) || !!limitada?.test(await res.text().catch(() => ''));
   if (!res.bodyUsed) await res.body?.cancel().catch(() => undefined);
   if (valida) return;
   if (rechazo.includes(res.status)) throw new ClaveRechazada(`${servicio} ha rechazado la clave.`);
-  throw new Error(`${servicio} ha contestado con un error (${res.status}).`);
+  throw new Error(`${servicio} ha respondido con un error (${res.status}).`);
 }

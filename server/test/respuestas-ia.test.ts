@@ -267,7 +267,7 @@ describe('la clave de los clientes, si un administrador la elige', () => {
       setAnthropicApiKey(nueva);
       await llega({ texto: 'Me interesa' });
       expect(estadoIaInterna()).toMatchObject({ configurada: false, origen: null, motivo: 'clave_cambiada' });
-      expect(alertaIa()!.message).toContain('hay que volver a elegirla');
+      expect(alertaIa()!.message).toContain('es necesario volver a elegirla');
     }
     expect(ia.peticiones).toHaveLength(hechas);
     expect((await call('PUT', INTERNA, persona(), { compartida: true })).json.code).toBe('sin_clave_clientes');

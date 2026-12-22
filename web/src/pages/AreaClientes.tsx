@@ -888,7 +888,7 @@ interface BuzonCaptacion {
 const TEXTO_BUZON: Record<BuzonCaptacion['uso'], { titulo: string; texto: string }> = {
   captacion: { titulo: 'Buzón de captación', texto: 'Une cada respuesta a su oportunidad y registra las bajas.' },
   soporte: { titulo: 'Buzón de soporte', texto: 'Los correos de los clientes, para Atención al cliente.' },
-  envio: { titulo: 'Buzón de envío', texto: 'Detecta los correos devueltos: con uno, no sale ninguna propuesta más ese día.' },
+  envio: { titulo: 'Buzón de envío', texto: 'Detecta los correos devueltos. Si llega alguno, el envío de propuestas se detiene ese día.' },
 };
 
 /**

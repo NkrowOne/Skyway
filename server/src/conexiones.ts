@@ -403,13 +403,13 @@ async function comprobar(f: Ficha, prueba: Prueba, ahora: number): Promise<void>
     await prueba.hacer();
   } catch (e) {
     rechazada = esRechazo(e);
-    error = (rechazada ? 'La clave no vale o no tiene permiso.' : (e instanceof Error && e.message) || 'No ha contestado.').slice(0, MAX_TEXTO);
+    error = (rechazada ? 'La clave no es válida o no tiene permiso.' : (e instanceof Error && e.message) || 'El servicio no ha respondido.').slice(0, MAX_TEXTO);
   }
   // Leer y escribir va seguido, sin esperas en medio: las que acaban a la vez no se pisan.
   setSetting(AJUSTE, JSON.stringify({ ...comprobaciones(), [f.id]: { huella: antes, at: ahora, error } satisfies Comprobacion }));
   if (!error) resolveAlertsByDedupe(claveAviso(f.id));
   else if (rechazada && !prueba.avisaAparte) {
-    fireAlert({ severity: 'warning', type: 'conexion', title: `Clave rechazada: ${f.nombre}`, message: `${f.para}: la clave no vale o no tiene permiso.`, dedupeKey: claveAviso(f.id) });
+    fireAlert({ severity: 'warning', type: 'conexion', title: `Clave rechazada: ${f.nombre}`, message: `${f.para}: la clave no es válida o no tiene permiso.`, dedupeKey: claveAviso(f.id) });
   }
 }
 

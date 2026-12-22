@@ -658,7 +658,7 @@ describe('elementos de la bandeja', () => {
     insertAlert({ severity: 'critical', type: 'service_down', project_id: proyecto.id, service_id: servicio.id, title: 'web se ha detenido', message: 'Código de salida 1' });
     insertAlert({ severity: 'warning', type: 'dondominio_saldo', title: 'Queda poco saldo en Dondominio', message: 'Quedan 4 €.' });
     insertAlert({ severity: 'warning', type: 'ia_interna', title: 'La IA interna está detenida', message: 'Anthropic ha rechazado la clave.' });
-    insertAlert({ severity: 'warning', type: 'conexion', dedupe_key: 'conexion:stripe', title: 'Stripe ha dejado de funcionar', message: 'La clave no vale o no tiene permiso.' });
+    insertAlert({ severity: 'warning', type: 'conexion', dedupe_key: 'conexion:stripe', title: 'Stripe ha dejado de funcionar', message: 'La clave no es válida o no tiene permiso.' });
     insertAlert({ severity: 'warning', type: 'algo_nuevo', title: 'Aviso sin sitio propio', message: 'Detalle.' });
 
     const b = await bandeja();
