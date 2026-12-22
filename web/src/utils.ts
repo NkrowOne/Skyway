@@ -287,6 +287,7 @@ const TIPO_ALERTA: Record<string, string> = {
   mail_login_deploy_failed: 'Servicio sin poder enviar correo',
   negocio: 'Aviso de negocio',
   quote_accepted: 'Presupuesto aceptado',
+  quote_confirmation_failed: 'Confirmación de un presupuesto sin enviar',
   quote_rejected: 'Presupuesto rechazado',
   quote_changes_requested: 'Cambios solicitados en un presupuesto',
   quote_transfer_notified: 'Transferencia comunicada por el cliente',
