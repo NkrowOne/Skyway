@@ -36,7 +36,7 @@ import {
   Users2,
 } from 'lucide-react';
 import { createPortal } from 'react-dom';
-import { api } from '../api';
+import { api, listarProyectos } from '../api';
 import { RUTA_SALTO_CORREO, urlDePanel } from '../cuentanubimio';
 import { isEditableTarget, useMediaQuery, usePresence } from '../hooks';
 import { Alert, Me, Project, Service, SystemInfo } from '../types';
@@ -89,7 +89,7 @@ function CommandPalette({ open, onClose, unread, isAdmin, isManager }: { open: b
 
   const projects = useQuery({
     queryKey: ['projects'],
-    queryFn: () => api.get<{ projects: Project[] }>('/projects'),
+    queryFn: listarProyectos,
     enabled: open,
     staleTime: 30_000,
   });

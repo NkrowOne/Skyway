@@ -216,7 +216,8 @@ export interface ProjectServiceSummary {
   id: string;
   name: string;
   type: 'git' | 'database' | 'image';
-  config: any;
+  /** Solo su origen (`?resumen=1`): la configuración completa se lee en el servicio. */
+  config: { repoUrl?: string; image?: string; template?: string; icon?: string; staticSite?: boolean };
 }
 
 export interface Project {

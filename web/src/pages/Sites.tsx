@@ -2,11 +2,11 @@ import { lazy, memo, Suspense, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowUpRight, BellRing, ExternalLink, Folder, Globe, Lock, Plus, RefreshCw, Rocket, Search, Unlock } from 'lucide-react';
-import { api } from '../api';
+import { api, listarProyectos } from '../api';
 import { ModuleChip, moduleKind } from '../components/ModuleIcon';
 import { Button, Chip, ConfirmModal, Field, Modal, Skeleton, StatusBadge, useToast } from '../components/ui';
 import { useLatch } from '../hooks';
-import { Project, WebsiteEntry } from '../types';
+import { WebsiteEntry } from '../types';
 import {
   avisoReinicio,
   cx,
@@ -178,7 +178,7 @@ export default function SitesPage() {
   const [nuevaWebConDatos, setNuevaWebConDatos] = useState(false);
   const proyectos = useQuery({
     queryKey: ['projects'],
-    queryFn: () => api.get<{ projects: Project[] }>('/projects'),
+    queryFn: listarProyectos,
     staleTime: 30_000,
     enabled: nuevaWeb,
   });
