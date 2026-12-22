@@ -514,6 +514,8 @@ export interface Invoice {
   irpf_rate: number;
   irpf_cents: number;
   total_cents: number;
+  /** Lo que queda por cobrar tras sus rectificativas. */
+  pending_cents?: number;
   lines: InvoiceLine[];
   plan_name: string | null;
   issuer_snapshot: IssuerSnapshot | null;

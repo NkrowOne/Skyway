@@ -36,6 +36,8 @@ import { WorkspaceAiSection } from '../components/ai/WorkspaceAiSection';
 import { EnlaceContrasenaBoton } from '../components/cuenta/EnlaceContrasena';
 import { ServiciosCuenta } from '../components/cuenta/ServiciosCuenta';
 import { ServidorCuenta } from '../components/cuenta/ServidorCuenta';
+import { ImporteCobrado } from '../components/contabilidad/ImporteCobrado';
+import { importesDeCobro } from '../components/contabilidad/contabilidad';
 // La ficha abre en «Resumen»: las demás pestañas se descargan al abrirlas.
 const PresupuestosCuenta = lazy(() => import('../components/negocio/PresupuestosCuenta').then((m) => ({ default: m.PresupuestosCuenta })));
 const ActividadTab = lazy(() => import('../components/cuenta/ActividadTab').then((m) => ({ default: m.ActividadTab })));
@@ -994,6 +996,7 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
   // Emitir y marcar pagada son irreversibles: se confirman en un modal propio en
   // vez de con `window.confirm`, que en móvil sale como diálogo del sistema.
   const [confirming, setConfirming] = useState<{ inv: Invoice; status: 'issued' | 'paid' } | null>(null);
+  const [cobrado, setCobrado] = useState(0);
   // Borrar un borrador también se confirma: la papelera está pegada a «Emitir» y
   // un toque de más en móvil se llevaba el trabajo de revisar las líneas.
   const [deleting, setDeleting] = useState<Invoice | null>(null);
@@ -1022,7 +1025,7 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
     onError: (err: Error) => toast(err.message, 'err'),
   });
   const setStatus = useMutation({
-    mutationFn: ({ id, status }: { id: string; status: string }) => api.patch(`/invoices/${id}`, { status }),
+    mutationFn: ({ id, status }: { id: string; status: string }) => api.patch(`/invoices/${id}`, { status, ...(status === 'paid' && cobrado > 0 ? { paidCents: cobrado } : {}) }),
     onSuccess: () => { toast('Factura actualizada', 'ok'); invalidate(); },
     onError: (err: Error) => toast(err.message, 'err'),
   });
@@ -1192,7 +1195,7 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
                   )}
                   {inv.status === 'issued' && (
                     // «Pagada» es un estado terminal: no admite vuelta atrás.
-                    <Button size="sm" variant="ghost" onClick={() => setConfirming({ inv, status: 'paid' })}>
+                    <Button size="sm" variant="ghost" onClick={() => { setCobrado(importesDeCobro(inv)[0]); setConfirming({ inv, status: 'paid' }); }}>
                       Marcar como pagada
                     </Button>
                   )}
@@ -1229,7 +1232,7 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
         title={confirming?.status === 'paid' ? 'Marcar como pagada' : 'Emitir la factura'}
         message={
           confirming?.status === 'paid'
-            ? `La factura ${confirming.inv.number ?? ''} por ${fmtMoney(confirming.inv.total_cents, confirming.inv.currency)} pasará a pagada. Es un estado definitivo que no se puede deshacer.`
+            ? `La factura ${confirming.inv.number ?? ''} por ${fmtMoney(cobrado, confirming.inv.currency)} pasará a pagada. Es un estado definitivo que no se puede deshacer.`
             : confirming
               ? `Se emitirá esta factura por ${fmtMoney(confirming.inv.total_cents, confirming.inv.currency)}. Al emitirla recibe número de serie y queda bloqueada: ya no podrá editarse ni eliminarse, solo corregirse mediante una factura rectificativa.`
               : ''
@@ -1237,7 +1240,9 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
         confirmLabel={confirming?.status === 'paid' ? 'Marcar como pagada' : 'Emitir'}
         confirmVariant="primary"
         loading={setStatus.isPending}
-      />
+      >
+        {confirming?.status === 'paid' && <ImporteCobrado inv={confirming.inv} value={cobrado} onChange={setCobrado} />}
+      </ConfirmModal>
 
       <ConfirmModal
         open={!!deleting}

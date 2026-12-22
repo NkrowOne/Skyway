@@ -57,7 +57,7 @@ import { reactivateWorkspaceIfCurrent } from '../billingauto';
 import { anualidadDelCiclo } from '../cuotaanual';
 import { parseProvision } from '../provision';
 import { facturaCobrada, facturaEmitida } from '../pagos';
-import { pendienteDeFactura } from '../saldofacturas';
+import { pendienteDeFactura, saldosDeFacturas } from '../saldofacturas';
 import { ETIQUETA_PREMIO, descuentoAplicable, esRenovacionConPremio, premioPendiente, premiosValidos } from '../recomendaciones';
 import {
   StripeCheckoutSession,
@@ -81,6 +81,10 @@ export class BillingError extends Error {
     super(message);
     this.name = 'BillingError';
   }
+}
+
+function enMoneda(cents: number, currency: string): string {
+  return new Intl.NumberFormat('es-ES', { style: 'currency', currency: (currency || 'EUR').toUpperCase(), ...MILLARES_SIEMPRE }).format(cents / 100);
 }
 
 const VAT_REGIMES: [VatRegime, ...VatRegime[]] = [
@@ -600,8 +604,7 @@ export async function sendInvoiceEmail(inv: InvoiceRow, opts: { manual?: boolean
   if (!mailReady()) return fallo('No hay servidor de correo configurado en Contabilidad.');
   if (!destino) return fallo(`La cuenta «${ws?.name ?? inv.workspace_id}» no tiene email de facturación.`);
   const profile = getBillingProfile();
-  const formato = new Intl.NumberFormat('es-ES', { style: 'currency', currency: (inv.currency || 'EUR').toUpperCase(), ...MILLARES_SIEMPRE });
-  const dinero = (cents: number) => formato.format(cents / 100);
+  const dinero = (cents: number) => enMoneda(cents, inv.currency);
   const importe = dinero(inv.total_cents);
   const vencimiento = inv.due_at ? fechaCorreo(inv.due_at) : profile.paymentTermsDays > 0 ? `${profile.paymentTermsDays} días desde la fecha de expedición` : '';
   // Una rectificativa, o una factura ya cobrada o saldada, no se paga: sin formas de pago ni botón.
@@ -671,7 +674,7 @@ function issuerSnapshot(profile: BillingProfile): IssuerSnapshot {
   };
 }
 
-function publicInvoice(inv: InvoiceRow, refs?: Map<string, InvoiceQuoteRef>) {
+function publicInvoice(inv: InvoiceRow, refs?: Map<string, InvoiceQuoteRef>, pendiente = pendienteDeFactura(inv)) {
   return {
     id: inv.id,
     workspace_id: inv.workspace_id,
@@ -695,6 +698,8 @@ function publicInvoice(inv: InvoiceRow, refs?: Map<string, InvoiceQuoteRef>) {
     irpf_rate: inv.irpf_rate,
     irpf_cents: inv.irpf_cents,
     total_cents: inv.total_cents,
+    // Lo que queda por cobrar, con sus rectificativas (0 = nada).
+    pending_cents: pendiente,
     lines: parseLines(inv.lines),
     plan_name: inv.plan_name,
     issuer_snapshot: safeParse<IssuerSnapshot | null>(inv.issuer_snapshot, null),
@@ -1305,13 +1310,31 @@ export function paidAtError(paidAt: number, desde: number | null): string | null
 }
 
 /**
+ * Cuánto se da por cobrado al registrar un cobro a mano. Una factura rectificada
+ * admite dos importes: lo que se le pide al cliente, que salda la factura y sus
+ * rectificativas a la vez, y el total de la factura, si lo pagó antes de
+ * corregirla. Con el total, la rectificativa sigue su curso: el abono queda por
+ * devolver y el aumento, por cobrar. `null`: el importe indicado no es ninguno.
+ */
+function cobroManual(inv: InvoiceRow, paidAt?: number, paidCents?: number): { cents: number; saldarAbonos: boolean } | null {
+  const pendiente = pendienteDeFactura(inv);
+  const rects = inv.status === 'issued' && inv.invoice_type !== 'rectificativa' ? listRectificationsOf(inv.id).filter((r) => r.status === 'issued' || r.status === 'paid') : [];
+  if (rects.length === 0) return paidCents === undefined || paidCents === inv.total_cents ? { cents: inv.total_cents, saldarAbonos: false } : null;
+  const corregida = Math.min(...rects.map((r) => r.issued_at ?? Infinity));
+  const antes = paidAt !== undefined && diaMadrid(paidAt) < diaMadrid(corregida);
+  const cents = paidCents ?? (antes || pendiente === 0 ? inv.total_cents : pendiente);
+  if (cents === pendiente) return { cents, saldarAbonos: true };
+  return cents === inv.total_cents ? { cents, saldarAbonos: false } : null;
+}
+
+/**
  * Presupuestos y solicitudes: registra el cobro de una factura YA EMITIDA (por
  * transferencia u otra vía), como el «Marcar como pagada» del panel. Un borrador
  * no se toca (cobrarlo lo emitiría, y emitir es una decisión aparte); una
  * pagada o anulada se devuelve tal cual. Idempotente.
  *
  * `saldarAbonos`: quien llama ha comprobado que lo cobrado es la diferencia con
- * sus rectificativas, que quedan saldadas a la vez.
+ * sus rectificativas, que quedan saldadas a la vez. Sin él, decide `cobroManual`.
  */
 export function markIssuedInvoicePaid(
   invoiceId: string,
@@ -1322,7 +1345,8 @@ export function markIssuedInvoicePaid(
   const inv = getInvoice(invoiceId);
   if (!inv) return null;
   if (inv.status !== 'issued') return inv;
-  const paid = performEmission(inv, 'paid', { payment_method: paymentMethod, ...(paidAt ? { paid_at: paidAt } : {}) }, opts);
+  const saldarAbonos = opts.saldarAbonos ?? cobroManual(inv, paidAt)?.saldarAbonos ?? false;
+  const paid = performEmission(inv, 'paid', { payment_method: paymentMethod, ...(paidAt ? { paid_at: paidAt } : {}) }, { saldarAbonos });
   reactivateWorkspaceIfCurrent(inv.workspace_id);
   return paid;
 }
@@ -1907,10 +1931,12 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
     // se emiten: el propietario ve solo las facturas emitidas.
     const esAdmin = currentUser(req)!.role === 'admin';
     const refs = quoteRefsByInvoice();
+    const todas = listInvoices(id);
+    const { porCobrar } = saldosDeFacturas(todas);
     return {
-      invoices: listInvoices(id)
+      invoices: todas
         .filter((inv) => esAdmin || inv.status !== 'draft')
-        .map((inv) => publicInvoice(inv, refs)),
+        .map((inv) => publicInvoice(inv, refs, porCobrar.get(inv.id) ?? 0)),
       issuer: getBillingProfile(),
       client: {
         name: ws.name,
@@ -2040,6 +2066,8 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
         currency: z.string().trim().length(3).toUpperCase().optional(),
         // Fecha real del cobro (ms), para registrar hoy una transferencia que llegó otro día.
         paidAt: z.coerce.number().int().positive().optional(),
+        // Importe cobrado, si la factura está rectificada: lo pendiente (por defecto) o el total, pagado antes de corregirla.
+        paidCents: z.coerce.number().int().positive().optional(),
       })
       .parse(req.body);
 
@@ -2081,6 +2109,22 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
       const mal = paidAtError(body.paidAt, inv.issued_at);
       if (mal) return reply.code(400).send({ error: mal, code: 'validation' });
     }
+    // Un borrador no tiene rectificativas y su total puede cambiar en esta misma petición.
+    let cobro: ReturnType<typeof cobroManual> = null;
+    if (target === 'paid' && inv.status === 'issued') {
+      cobro = cobroManual(inv, body.paidAt, body.paidCents);
+      const pendiente = pendienteDeFactura(inv);
+      const dinero = (cents: number) => enMoneda(cents, inv.currency);
+      if (!cobro) {
+        const total = pendiente === inv.total_cents ? '' : `, y su total antes de corregirla es de ${dinero(inv.total_cents)}`;
+        return reply.code(409).send({ error: `El importe cobrado no coincide con la factura: quedan por cobrar ${dinero(pendiente)}${total}.`, code: 'amount_mismatch' });
+      }
+      if (body.paidCents === undefined && pendiente === 0 && inv.total_cents > 0 && inv.invoice_type !== 'rectificativa') {
+        return reply.code(409).send({ error: `La factura no tiene nada por cobrar: su rectificativa la compensa. Si el cliente pagó los ${dinero(inv.total_cents)} antes de corregirla, indica ese importe.`, code: 'nothing_due' });
+      }
+    } else if (body.paidCents !== undefined) {
+      return reply.code(409).send({ error: 'El importe cobrado solo se indica al marcar como cobrada una factura emitida.' });
+    }
 
     const fields: Record<string, unknown> = {};
     if (body.paidAt !== undefined) fields.paid_at = body.paidAt;
@@ -2117,7 +2161,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
     // Aplicar la transición de estado.
     if ((target === 'issued' || target === 'paid') && (inv.status === 'draft' || inv.status === 'issued')) {
       try {
-        performEmission(inv, target, fields, { requireFiscalData: true });
+        performEmission(inv, target, fields, { requireFiscalData: true, saldarAbonos: cobro?.saldarAbonos });
       } catch (err) {
         if (err instanceof BillingError) return reply.code(409).send({ error: err.message });
         throw err;
@@ -2155,9 +2199,9 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
         );
       }
     }
-    audit(req, 'invoice_updated', { type: 'invoice', id, detail: body.status ?? 'edición' });
+    audit(req, 'invoice_updated', { type: 'invoice', id, detail: `${body.status ?? 'edición'}${cobro ? ` · ${enMoneda(cobro.cents, inv.currency)}` : ''}` });
     const actual = getInvoice(id)!;
-    anotarRebaja(req, nombreFactura(actual), rebajaDeFactura(inv, actual), { type: 'invoice', id });
+    anotarRebaja(req, nombreFactura(actual), rebajaDeFactura(inv, actual, cobro?.cents), { type: 'invoice', id });
     return { invoice: publicInvoice(actual) };
   });
 
