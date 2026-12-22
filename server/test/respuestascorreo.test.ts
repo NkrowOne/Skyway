@@ -86,7 +86,11 @@ describe('JMAP', () => {
       textBody: [],
       htmlBody: [{ partId: '9' }],
       bodyValues: { '9': { value: '<div>panaderia.es</div>' } },
-      'header:Authentication-Results:asText:all': ['mail.nubimio.com; spf=softfail; dkim=none; dmarc=fail header.from=example.com'],
+      'header:Authentication-Results:asText:all': [
+        'mail.nubimio.com; spf=softfail; dkim=none; dmarc=fail header.from=example.com',
+        // La puso quien envió el correo: no cuenta.
+        'mail.nubimio.com; spf=pass; dkim=pass; dmarc=pass header.from=example.com',
+      ],
     },
   ];
 

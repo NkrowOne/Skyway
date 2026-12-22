@@ -137,6 +137,39 @@ describe('catálogo', () => {
 });
 
 describe('presupuesto con el primer año incluido', () => {
+  it('web, renovación y dominio anual: el dominio se paga al aceptar y, a los 12 meses, todo va en la misma factura', async () => {
+    const web = await crearProducto({ name: 'Web', billingModel: 'flat_one_off', interval: 'one_off', priceCents: 12000 });
+    const renovacion = await crearProducto({ name: 'Renovación de la web', billingModel: 'subscription', interval: 'yearly', priceCents: 3900, firstChargeMonths: 12 });
+    const dominio = await crearProducto({ name: 'Dominio nuevo .es', billingModel: 'subscription', interval: 'yearly', priceCents: 1200, provision: { kind: 'domain', extension: 'es' } });
+    // Incluido en un plan: la misma línea a 0 € lo registra y no se cobra nunca.
+    const crear = (unitCents: number) =>
+      call('POST', '/api/quotes', {
+        customerName: 'Cliente SL',
+        title: 'Web',
+        email: nuevoEmail(),
+        recurringStart: 'on_accept',
+        lines: [
+          { label: 'Web', qty: 1, unitCents: 12000, taxRate: 21, productId: web.id },
+          { label: 'Dominio nuevo .es', qty: 1, unitCents, taxRate: 21, period: 'yearly', productId: dominio.id },
+          { label: 'Renovación de la web', qty: 1, unitCents: 3900, taxRate: 21, period: 'yearly', productId: renovacion.id },
+        ],
+      });
+    for (const [precio, alAceptar, alAno] of [[1200, 13200, 5100], [0, 12000, 3900]]) {
+      const r = await crear(precio);
+      expect(r.status, JSON.stringify(r.json)).toBe(201);
+      expect(r.json.quote.totals.dueOnAccept.totalCents).toBe(Math.round(alAceptar * 1.21));
+      expect(r.json.quote.lines[1].provision).toEqual({ kind: 'domain', extension: 'es' });
+      await call('POST', `/api/quotes/${r.json.quote.id}/send`, { sendEmail: false });
+      const ws = getWorkspace(acceptQuote(getQuote(r.json.quote.id)!, datosAceptacion(1), cliente).quote.workspace_id!)!;
+      const subs = listSubscriptions(ws.id);
+      expect(new Set(subs.map((s) => s.started_at)).size).toBe(1);
+      const factura = generateCycleDraft(ws, cicloDe(subs[0].started_at, ws.billing_day))!;
+      const lineas = JSON.parse(factura.lines) as { label: string; qty: number; unitCents: number }[];
+      expect(lineas.filter((l) => l.unitCents > 0).reduce((t, l) => t + l.qty * l.unitCents, 0)).toBe(alAno);
+      expect(etiquetas(generateCycleDraft(ws, cicloDe(sumarMeses(Date.now(), 1), ws.billing_day))).some((l) => l.includes('Dominio'))).toBe(false);
+    }
+  });
+
   it('la línea lo lleva del catálogo, el cliente lo lee y la renovación no se factura hasta el segundo año', async () => {
     const alta = await crearProducto({ name: 'Pack de alta', billingModel: 'flat_one_off', interval: 'one_off', priceCents: 12000 });
     const renovacion = await crearProducto({ name: 'Renovación del pack', billingModel: 'subscription', interval: 'yearly', priceCents: 3000, firstChargeMonths: 12 });

@@ -28,13 +28,17 @@ import {
   negocioAll,
 } from './db';
 import { dockerAvailable } from './docker/client';
-import { ExtensionDominio, parseProvision, preciosDominio, productoDominio } from './provision';
+import { ExtensionDominio, parseProvision, periodoDominio, preciosDominio, productoDominio } from './provision';
 import { purgeService, purgeSummary, warningsForAudit } from './purge';
 import { QuoteError, QuoteLineInput, QuoteRow, createQuote, getQuoteSettings } from './quotes';
 import { ImageConfig, ProductRow, ServiceRow } from './types';
 
 /** Productos del catálogo que forman cada presupuesto, por su nombre. */
-export const PRODUCTO_PACK = 'Pack Arranque';
+/** La web de una página y su renovación. «Pack Arranque» es su nombre anterior: vale hasta que el catálogo cambie. */
+export const PRODUCTO_WEB = 'Web de una página';
+export const PRODUCTO_WEB_RENOVACION = 'Renovación de la web de una página';
+const NOMBRES_WEB = [PRODUCTO_WEB, 'Pack Arranque'];
+const NOMBRES_RENOVACION = [PRODUCTO_WEB_RENOVACION, 'Renovación Pack Arranque'];
 export const PRODUCTO_CORREO_ALTA = 'Solo correo: alta';
 export const PRODUCTO_CORREO_BUZON = 'Solo correo: buzón al año';
 /** Buzones que admite el plan básico de correo. */
@@ -187,22 +191,28 @@ const linea = (p: ProductRow, period: 'once' | 'yearly', qty = 1): QuoteLineInpu
 
 /** Alta del Pack, el dominio nuevo si hace falta y la renovación anual. */
 function lineasDelPack(activos: ProductRow[], dominioNuevo: boolean, extension: ExtensionDominio | null): QuoteLineInput[] {
-  const pack = activos.find((p) => p.name === PRODUCTO_PACK && p.interval === 'one_off');
-  const renovacion = activos.find((p) => p.name === `Renovación ${PRODUCTO_PACK}` && p.interval === 'yearly');
+  const pack = activos.find((p) => NOMBRES_WEB.includes(p.name) && p.interval === 'one_off');
+  const renovacion = activos.find((p) => NOMBRES_RENOVACION.includes(p.name) && p.interval === 'yearly');
   // Sin la primera cuota aplazada, el cliente pagaría la renovación con el alta.
   if (!pack || !renovacion || !((renovacion.first_charge_months ?? 0) > 0)) {
-    throw catalogoIncompleto(`Faltan productos en el catálogo: hacen falta «${PRODUCTO_PACK}» y «Renovación ${PRODUCTO_PACK}» (anual y con la primera cuota aplazada).`);
+    throw catalogoIncompleto(`Faltan productos en el catálogo: hacen falta «${PRODUCTO_WEB}» y «${PRODUCTO_WEB_RENOVACION}» (anual y con la primera cuota aplazada).`);
   }
-  const dominio = dominioNuevo ? productoDominio(activos, extension) : null;
-  if (dominioNuevo && !dominio && !extension && preciosDominio(activos).length > 0) {
+  return [linea(pack, 'once'), ...lineaDominio(activos, dominioNuevo, extension), linea(renovacion, 'yearly')];
+}
+
+/** El dominio que compra Nubimio, si hace falta: con el producto anual, su renovación va en la misma línea. */
+function lineaDominio(activos: ProductRow[], dominioNuevo: boolean, extension: ExtensionDominio | null): QuoteLineInput[] {
+  if (!dominioNuevo) return [];
+  const dominio = productoDominio(activos, extension);
+  if (!dominio && !extension && preciosDominio(activos).length > 0) {
     throw new QuoteError(400, 'falta_extension', 'Elige si el dominio nuevo termina en .es o en .com: cada uno tiene su precio.');
   }
-  if (dominioNuevo && !dominio) throw catalogoIncompleto('Falta en el catálogo el producto que registra un dominio nuevo.');
-  return [linea(pack, 'once'), ...(dominio ? [linea(dominio, 'once')] : []), linea(renovacion, 'yearly')];
+  if (!dominio) throw catalogoIncompleto('Falta en el catálogo el producto que registra un dominio nuevo.');
+  return [linea(dominio, periodoDominio(dominio))];
 }
 
 /** Alta del correo y sus buzones, que se pagan también el primer año. */
-function lineasSoloCorreo(activos: ProductRow[], buzones: number): QuoteLineInput[] {
+function lineasSoloCorreo(activos: ProductRow[], buzones: number, dominioNuevo: boolean, extension: ExtensionDominio | null): QuoteLineInput[] {
   const alta = activos.find((p) => p.name === PRODUCTO_CORREO_ALTA && p.interval === 'one_off');
   const buzon = activos.find((p) => p.name === PRODUCTO_CORREO_BUZON && p.interval === 'yearly');
   if (!alta || !buzon) throw catalogoIncompleto(`Faltan productos en el catálogo: hacen falta «${PRODUCTO_CORREO_ALTA}» y «${PRODUCTO_CORREO_BUZON}» (anual).`);
@@ -213,12 +223,12 @@ function lineasSoloCorreo(activos: ProductRow[], buzones: number): QuoteLineInpu
   if (parseProvision(buzon.provision).kind !== 'mailboxes') {
     throw catalogoIncompleto(`«${PRODUCTO_CORREO_BUZON}» no crea los buzones al cobrarse: elige «Buzones de correo» en «Qué activa» del catálogo.`);
   }
-  return [linea(alta, 'once'), linea(buzon, 'yearly', buzones)];
+  return [linea(alta, 'once'), linea(buzon, 'yearly', buzones), ...lineaDominio(activos, dominioNuevo, extension)];
 }
 
 export interface OpcionesPresupuesto {
   oferta: Oferta;
-  /** Solo en el Pack: Nubimio compra el dominio. */
+  /** Nubimio compra el dominio. */
   dominioNuevo: boolean;
   /** Terminación del dominio nuevo, si cada una tiene su precio. */
   extension?: ExtensionDominio;
@@ -251,7 +261,7 @@ export function crearPresupuestoDeOportunidad(
       phone: c.telefono,
       address: c.direccion,
       title: soloCorreo ? 'Correo profesional' : 'Web y correo profesional',
-      lines: soloCorreo ? lineasSoloCorreo(activos, opciones.buzones) : lineasDelPack(activos, opciones.dominioNuevo, opciones.extension ?? null),
+      lines: soloCorreo ? lineasSoloCorreo(activos, opciones.buzones, opciones.dominioNuevo, opciones.extension ?? null) : lineasDelPack(activos, opciones.dominioNuevo, opciones.extension ?? null),
       // Las condiciones por defecto hablan de la web: aquí se sustituyen enteras.
       ...(soloCorreo ? { terms: getQuoteSettings().mailOnlyTerms } : {}),
       recurringStart: 'on_payment',

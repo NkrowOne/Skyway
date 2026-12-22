@@ -514,7 +514,7 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
   - `POST …/comprobar` (`{ nombre }`, 20/min): si está libre, precio y sobrecoste.
   - `POST …/elegir` (`{ dominio }`), `POST …/propio` (`{ dominio }`) y
     `POST …/nuevo` (`{ extension? }`; pide «Dominio nuevo»), 10/min. Si cada
-    terminación tiene su precio, la vista trae `preciosDominio` y hay que elegirla
+    terminación tiene su precio, la vista trae `preciosDominio` (`anual`: se paga cada año) y hay que elegirla
     (`400 falta_extension`); después solo valen nombres con ella (`otra_extension`).
   - `POST …/buzones` (`{ buzones: ['info', 'ana@sunegocio.es'], faltan? }`,
     10/min, desde la 0.51): las direcciones que utiliza en su dominio, hasta
@@ -525,6 +525,12 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
     `buzonesMax`. Los registros MX y los demás del correo solo aparecen en
     `cambiar`, con los buzones ya creados. `registros[].sustituye` marca el que
     reemplaza al que ya existe (el SPF).
+  - `POST …/aviso` (10/min): el cliente confirma el aviso legal de su web.
+    `{ domicilio, registrales?, autorizacion?, regulada, profesion? }`;
+    `profesion` (`{ titulo, colegio, numero, normas }`, `normas` una URL) solo y
+    siempre con `regulada: true`. `400 aviso_invalido`; `409 aviso_cerrado` si la
+    web ya está publicada. La vista lleva `aviso` (datos, `confirmado` y el
+    texto por `secciones`), o `null` si no se puede confirmar.
   - Códigos: `not_found`, `alta_cerrada`, `dominio_invalido`, `dominio_ocupado`,
     `ya_elegido`, `buzones_invalidos`, `demasiados_buzones`,
     `buzones_cerrados`, `registrador_no_configurado` y `demasiadas_peticiones`.
