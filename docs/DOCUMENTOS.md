@@ -88,5 +88,7 @@ por palabra:
   (`subencargados_distintos`) y en la actividad, y el panel avisa antes de firmar. Para enviarlo hay que
   indicar el motivo (`subencargados_motivo`; sin él, `400 reason_required`). Ninguno de los dos sale en el
   justificante, que lo dice y ofrece el historial completo.
+- Al enviar se puede añadir un mensaje para el cliente (`mensaje`): va en el correo de aviso y queda en el
+  historial (`mensaje_cliente`).
 
 Un tipo nuevo es una línea en `TIPOS_DOCUMENTO`; sin plantilla, solo admite subir el PDF.

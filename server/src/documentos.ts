@@ -191,12 +191,15 @@ export const llevaFirmaDigital = (b: Buffer): boolean => b.includes('/ByteRange'
 // Registro de hechos
 // ---------------------------------------------------------------------------
 
+/** Cabe entero el mensaje al cliente: es la prueba de lo que se le dijo. */
+export const MAX_DETALLE = 1000;
+
 const huellaEvento = (anterior: string, e: Omit<EventoRow, 'id' | 'huella'>): string =>
   sha256(JSON.stringify([anterior, e.documento_id, e.tipo, e.actor, e.detalle, e.ip, e.at]));
 
 function evento(docId: string, tipo: string, actor: Pick<Actor, 'nombre' | 'ip'>, detalle = '', at = Date.now()): void {
   const anterior = negocioGet<{ huella: string }>('SELECT huella FROM documento_eventos WHERE documento_id = ? ORDER BY id DESC LIMIT 1', docId)?.huella ?? '';
-  const e = { documento_id: docId, tipo, actor: limpio(actor.nombre, 200), detalle: limpio(detalle, 500), ip: limpio(actor.ip, 64), at };
+  const e = { documento_id: docId, tipo, actor: limpio(actor.nombre, 200), detalle: limpio(detalle, MAX_DETALLE), ip: limpio(actor.ip, 64), at };
   negocioRun(
     'INSERT INTO documento_eventos (documento_id, tipo, actor, detalle, ip, at, huella) VALUES (?, ?, ?, ?, ?, ?, ?)',
     docId, tipo, e.actor, e.detalle, e.ip, at, huellaEvento(anterior, e),
@@ -525,7 +528,11 @@ export async function generarDocumento(
   const nosotros = parteNubimio();
   const { version, publicado } = await versionVigente(plantilla);
 
-  const valores: Record<string, string> = { cliente: ws.name };
+  const valores: Record<string, string> = {
+    cliente: ws.name,
+    firmante: limpio(datos.firmante.nombre, 120),
+    papel: datos.firmante.calidad === 'Titular, en su propio nombre' ? 'titular' : datos.firmante.calidad.toLowerCase(),
+  };
   for (const c of plantilla.campos) {
     const v = (datos.campos[c.id] ?? '').trim();
     if (c.tipo === 'casilla') valores[c.id] = v === 'si' ? 'si' : '';
@@ -620,7 +627,7 @@ export function urlDocumentoCliente(docId: string): string {
  * Firma por Nubimio y lo deja listo para que firme el cliente. Avisarle por
  * correo es aparte (`avisar`): sin marcarlo, no sale ningún correo.
  */
-export async function enviarAFirmar(docId: string, o: { avisar: boolean; motivo?: string }, actor: Actor): Promise<{ documento: DocumentoRow; avisado: boolean; motivo: string | null }> {
+export async function enviarAFirmar(docId: string, o: { avisar: boolean; motivo?: string; mensaje?: string }, actor: Actor): Promise<{ documento: DocumentoRow; avisado: boolean; motivo: string | null }> {
   const d = getDocumento(docId);
   if (!d.workspace_id || !tipoDocumento(d.tipo)?.seFirma) throw new DocumentoError(409, 'not_signable', 'Este documento no se firma: archívalo.');
   const { firmante } = parteNubimio();
@@ -637,6 +644,8 @@ export async function enviarAFirmar(docId: string, o: { avisar: boolean; motivo?
   if (distintos && motivo.length < 3) {
     throw new DocumentoError(400, 'reason_required', 'Los subencargados no son los publicados en la web. Indica el motivo antes de enviar el documento.');
   }
+  const mensaje = o.mensaje?.trim() ?? '';
+  if (mensaje && !o.avisar) throw new DocumentoError(400, 'validation', 'El mensaje va en el correo de aviso: marca «Avisar al cliente por correo».');
   const f = fichero(docId, 'original');
   // Se comprueba que el PDF está entero antes de poner nuestra firma en él.
   await leerFichero(docId, 'original');
@@ -662,6 +671,7 @@ export async function enviarAFirmar(docId: string, o: { avisar: boolean; motivo?
       at,
     });
     if (distintos) evento(docId, 'subencargados_motivo', actor, motivo, at);
+    if (mensaje) evento(docId, 'mensaje_cliente', actor, mensaje, at);
     evento(docId, 'firmado_nubimio', actor, `Huella ${f.sha256}`, at);
   });
   const r = o.avisar ? await avisarCliente(docId, actor) : { avisado: false, motivo: null };
@@ -678,20 +688,22 @@ export async function avisarCliente(docId: string, actor: Actor): Promise<{ avis
   if (!url) return { avisado: false, motivo: 'Falta la dirección de la web en los ajustes del Área de clientes.' };
   if (!canSendMail()) return { avisado: false, motivo: 'El correo saliente no está configurado.' };
   const ws = getWorkspace(d.workspace_id);
+  // Se guarda con el documento: si el aviso se repite, el mensaje va otra vez.
+  const mensaje = eventosDe(docId).filter((e) => e.tipo === 'mensaje_cliente').at(-1)?.detalle;
   const r = await sendBrandMail({
     to: owner.email,
-    formal: true,
     kind: 'legal_sign',
     workspaceId: d.workspace_id,
     subject: `Documento para firmar: ${d.titulo}`,
-    heading: 'Tiene un documento para firmar',
+    heading: 'Tienes un documento para firmar',
     label: 'Documentos',
     preheader: `${d.titulo}, referencia ${d.referencia}.`,
     paragraphs: [
       saludoCorreo(ws?.contact_name),
-      `Hemos preparado el documento **${d.titulo}** para su firma. Puede leerlo, descargarlo y firmarlo en su Área de clientes.`,
-      `Para acceder, abra el documento con el botón y escriba este correo, ${owner.email}. Recibirá otro mensaje con un enlace de acceso de un solo uso, válido durante 15 minutos. Después, abra «Documentos».`,
-      'Para firmar en línea le enviaremos un código a este correo. Si lo prefiere, puede firmarlo con su certificado electrónico o en papel y subirlo en la misma página.',
+      `El documento **${d.titulo}** está listo para tu firma. Puedes leerlo y descargarlo en tu Área de clientes.`,
+      ...(mensaje ? [mensaje] : []),
+      `Abre el documento con el botón y accede con este correo, ${owner.email}. Recibirás otro mensaje con un enlace de acceso de un solo uso, válido durante 15 minutos. Después, abre «Documentos».`,
+      'Para la firma en línea, recibirás un código en este correo. También puedes firmar con tu certificado electrónico o en papel y subir el PDF en la misma página.',
     ],
     details: [
       { label: 'Documento', value: d.titulo },
@@ -1011,6 +1023,7 @@ const HECHOS: Record<string, string> = {
   subencargados_distintos: 'Subencargados distintos de los publicados',
   subencargados_motivo: 'Motivo de los subencargados distintos',
   firmado_nubimio: 'Firmado por Nubimio',
+  mensaje_cliente: 'Mensaje para el cliente en el aviso',
   avisado: 'Aviso enviado al cliente',
   codigo_enviado: 'Código de firma enviado',
   codigo_erroneo: 'Código incorrecto',

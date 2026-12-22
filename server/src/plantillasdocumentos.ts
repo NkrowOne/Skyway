@@ -29,6 +29,7 @@ export const TIPOS_DOCUMENTO: readonly TipoDocumento[] = [
   { id: 'encargo', titulo: 'Contrato de protección de datos', ayuda: 'Todos los clientes con web o correo alojados.', seFirma: true },
   { id: 'medida', titulo: 'Condiciones del servicio a medida', ayuda: 'Webs y aplicaciones a medida.', seFirma: true },
   { id: 'anexo_medida', titulo: 'Anexo de servicios a medida', ayuda: 'Datos de salud o asistente con IA.', seFirma: true, aconsejaCertificado: true },
+  { id: 'permiso_web', titulo: 'Autorización para mostrar su web', ayuda: 'El cliente permite que nubimio.com enseñe su web como ejemplo. Es voluntaria.', seFirma: true },
   { id: 'evaluacion', titulo: 'Evaluación de impacto', ayuda: 'La hace el cliente con nuestra ayuda. No se firma: se archiva.', seFirma: false },
   { id: 'renuncia_copia', titulo: 'Renuncia a la copia de los datos', ayuda: 'El cliente se va y no quiere la copia de sus datos.', seFirma: true },
   { id: 'supresion', titulo: 'Certificado de supresión', ayuda: 'Se entrega al borrar los datos de un cliente.', seFirma: false },
@@ -291,6 +292,21 @@ Para cualquier consulta sobre este presupuesto, puede escribirnos a hola@nubimio
 **12.** El asistente pide que no se escriban datos de salud ni otros datos sensibles que no hagan falta para la cita. Las conversaciones se conservan treinta (30) días y después se suprimen. Ni Nubimio ni el proveedor de inteligencia artificial las utilizan para entrenar modelos.
 
 **13.** El Cliente revisa y aprueba la información que usa el asistente antes de publicarlo, y comunica a Nubimio cualquier error. El asistente puede equivocarse, por lo que sus respuestas no sustituyen la atención del Cliente.{{/asistente}}`,
+  },
+  {
+    tipo: 'permiso_web',
+    version: '1.0',
+    clase: 'esta autorización',
+    entrada: '',
+    campos: [
+      { id: 'del_negocio', rotulo: 'Forma de nombrar el negocio', tipo: 'texto', valor: 'del negocio', ayuda: 'Por ejemplo: del despacho, de la clínica o del taller.' },
+      { id: 'imagenes', rotulo: 'Imágenes que se muestran', tipo: 'texto', valor: 'imágenes de su web', ayuda: 'Siempre con datos de ejemplo.' },
+    ],
+    cuerpo: `{{firmante}}, {{papel}} de {{cliente}}, autoriza a Nubimio a mostrar en nubimio.com el nombre y el logotipo {{del_negocio}}, {{imagenes}} con datos de ejemplo, un enlace a su web y una descripción del trabajo realizado, como ejemplo de cliente real.
+
+La autorización es gratuita y voluntaria, y no afecta a los servicios contratados ni a su precio. No incluye fotografías de personas, datos de clientes {{del_negocio}}, opiniones ni recomendaciones. Cualquier otro uso requiere un permiso nuevo.
+
+Puede retirarla en cualquier momento escribiendo a hola@nubimio.com. Nubimio dejará de mostrar estos contenidos en un plazo máximo de 5 días laborables.`,
   },
 ];
 

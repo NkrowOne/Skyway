@@ -174,7 +174,7 @@ describe('firma en línea', () => {
     expect(correo.enviados).toHaveLength(0);
     // El aviso explica cómo acceder: es la primera vez que muchos clientes abren su Área.
     expect((await call('POST', `/api/documentos/${id}/avisar`, conSesion(), {})).json.avisado).toBe(true);
-    expect(JSON.stringify(ultimo())).toContain('escriba este correo, ana@cliente.test');
+    expect(JSON.stringify(ultimo())).toContain('accede con este correo, ana@cliente.test');
 
     const ver = await call('GET', `${base()}/${id}`, portal());
     expect(ver.status).toBe(200);
@@ -453,6 +453,35 @@ describe('anexo de servicios a medida', () => {
     expect(sanitario).toContain('Categorías especiales: datos de afiliación sindical.');
     expect(sanitario).not.toContain('enlace privado');
     for (const t of [corriente, sanitario, texto({ salud: 'si' })]) expect(t).not.toMatch(/\{\{|\}\}/);
+  });
+});
+
+describe('mensaje para el cliente', () => {
+  it('va en el correo de aviso, queda guardado y se repite con él', async () => {
+    const id = (await generar()).json.documento.id;
+    const enviar = (avisar: boolean) => call('POST', `/api/documentos/${id}/enviar`, conSesion(), { firmo: true, avisar, mensaje: 'Hay un proveedor nuevo.' });
+    expect((await enviar(false)).status).toBe(400);
+    expect(getDocumento(id).estado).toBe('borrador');
+    const r = await enviar(true);
+    expect(r.json.avisado).toBe(true);
+    expect(JSON.stringify(ultimo())).toContain('Hay un proveedor nuevo.');
+    expect(r.json.documento.eventos.find((e: Json) => e.tipo === 'mensaje_cliente').detalle).toBe('Hay un proveedor nuevo.');
+    correo.enviados.length = 0;
+    await call('POST', `/api/documentos/${id}/avisar`, conSesion(), {});
+    expect(JSON.stringify(ultimo())).toContain('Hay un proveedor nuevo.');
+  });
+});
+
+describe('autorización para mostrar la web', () => {
+  it('nombra a quien firma según su papel', async () => {
+    const texto = (papel: string) =>
+      rellenar(plantillaDe('permiso_web')!.cuerpo, { cliente: 'Ágata', firmante: 'Ana García', papel, del_negocio: 'del taller', imagenes: 'imágenes de su web' });
+    expect(texto('titular')).toContain('Ana García, titular de Ágata, autoriza a Nubimio');
+    const r = await generar({ tipo: 'permiso_web', campos: { del_negocio: 'del taller', imagenes: 'imágenes de su web' } });
+    expect(r.status, JSON.stringify(r.json)).toBe(201);
+    // Es voluntaria: nunca sale entre los documentos que le faltan a una cuenta.
+    const { necesarios } = (await call('GET', `/api/workspaces/${ws.id}/documentos`, conSesion())).json;
+    expect(necesarios.map((n: Json) => n.tipo)).not.toContain('permiso_web');
   });
 });
 
