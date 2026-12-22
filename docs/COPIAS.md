@@ -385,7 +385,7 @@ La copia diaria deja hasta un día sin cubrir. Con ella activada, el servidor
 hace además una copia de Skyway a los 20 minutos de cada hora
 (`skyway-copias-horaria.timer`, código en `horaria.sh`): clientes, facturas,
 documentos, claves de cifrado, certificados y configuración. El correo, las
-webs y sus bases siguen en la diaria.
+webs, sus bases y la analítica completa (`medicion`) siguen en la diaria.
 
 - **Sin pausas.** SQLite hace una copia coherente de la base con el panel en
   marcha (`copias.js base`); el resto se lee en caliente.

@@ -62,7 +62,7 @@ comprobar() { local d="$1"; shift; if "$@" >/dev/null; then bien "$d"; else mal 
 seccion() { printf '\n== %s ==\n' "$*"; }
 
 CONTENEDORES=(skyway skyway-traefik skyway-demo-db skyway-demo-web skyway-mailway-panel mailway-mail copias-prueba-s3)
-VOLUMENES=(skyway_skyway-data skyway_traefik-letsencrypt skyway-demo-db-data skyway-demo-web-data skyway-mailway-panel-data mailway-stalwart-data mailway-stalwart-config mailway-mail-certs copias-prueba-suelto copias-prueba-cache)
+VOLUMENES=(skyway_skyway-data skyway_medicion skyway_traefik-letsencrypt skyway-demo-db-data skyway-demo-web-data skyway-mailway-panel-data mailway-stalwart-data mailway-stalwart-config mailway-mail-certs copias-prueba-suelto copias-prueba-cache)
 
 limpiar() {
   local c v
@@ -150,6 +150,7 @@ services:
     networks: [skyway-edge]
     volumes:
       - skyway-data:/data
+      - medicion:/medicion
   traefik:
     image: $IMG_ALPINE
     container_name: skyway-traefik
@@ -163,6 +164,7 @@ networks:
     name: skyway-edge
 volumes:
   skyway-data:
+  medicion:
   traefik-letsencrypt:
 EOF
 printf '.env\n' > "$SRV/Skyway/.gitignore"
@@ -265,6 +267,8 @@ cat > "$DATOS/inventario.json" <<'EOF'
 EOF
 docker run --rm -v skyway_traefik-letsencrypt:/l "$IMG_ALPINE" sh -c 'echo "{\"le\":\"certificados\"}" > /l/acme.json; chmod 600 /l/acme.json'
 
+docker run --rm -v skyway_medicion:/m "$IMG_ALPINE" sh -c 'echo permisos > /m/medicion.db; echo recorridos > /m/recorridos.db; echo wal > /m/recorridos.db-wal'
+
 # Proyecto «Demo»: la base y la web, como las crearía Skyway.
 crear_bd() {
   docker run -d --name skyway-demo-db --label "$ETIQUETA" --label skyway.managed=true --label skyway.project=prj_0000000000000001 \
@@ -366,7 +370,7 @@ ID1="$(jq -r '.[0].id' <<< "$LISTA")"
 MAN="$COPIAS_ESTADO_DIR/ejecuciones/$ID1.json"
 comprobar "El manifiesto tiene configuración, código, volúmenes, volcado e imagen" \
   jq -e '[.elementos[] | select(.estado == "ok") | .tipo] | (index("config") and index("codigo") and index("volumen") and index("volcado") and index("imagen"))' "$MAN"
-for v in skyway_skyway-data skyway_traefik-letsencrypt skyway-demo-db-data skyway-demo-web-data mailway-stalwart-data copias-prueba-suelto; do
+for v in skyway_skyway-data skyway_medicion skyway_traefik-letsencrypt skyway-demo-db-data skyway-demo-web-data mailway-stalwart-data copias-prueba-suelto; do
   comprobar "Volumen $v copiado" jq -e --arg v "$v" 'any(.elementos[]; .tipo == "volumen" and .nombre == $v and .estado == "ok")' "$MAN"
 done
 comprobar "El volumen del panel de Mailway va con el correo" jq -e 'any(.elementos[]; .tipo == "volumen" and .nombre == "skyway-mailway-panel-data" and .origen == "mailway")' "$MAN"
@@ -382,6 +386,8 @@ comprobar "Ningún secreto en el manifiesto" bash -c "! grep -q 'secreto-de-mail
 bash "$COPIAS" extraer "$TMP/extraido" --ejecucion "$ID1" --elemento /volumenes/skyway_skyway-data > "$TMP/extraer1.log" 2>&1 || { cat "$TMP/extraer1.log"; mal "extraer ha fallado"; }
 comprobar "Las carpetas temporales del panel (builds) no se copian" test ! -e "$TMP/extraido/volumenes/skyway_skyway-data/builds"
 comprobar "La base del panel sí" test -s "$TMP/extraido/volumenes/skyway_skyway-data/skyway.db"
+bash "$COPIAS" extraer "$TMP/extraido" --ejecucion "$ID1" --elemento /volumenes/skyway_medicion > "$TMP/extraer-med.log" 2>&1 || { cat "$TMP/extraer-med.log"; mal "extraer ha fallado"; }
+comprobar "De la analítica van los permisos y los totales, nunca los recorridos" test "$(ls "$TMP/extraido/volumenes/skyway_medicion")" = medicion.db
 bash "$COPIAS" extraer "$TMP/extraido" --ejecucion "$ID1" --elemento /elementos/config > "$TMP/extraer2.log" 2>&1 || { cat "$TMP/extraer2.log"; mal "extraer ha fallado"; }
 comprobar "La configuración lleva el .env de Mailway" grep -q 'MAILWAY_SECRET=secreto-de-mailway' "$TMP/extraido/elementos/config/mailway/.env"
 
@@ -456,7 +462,7 @@ ID_H="$(jq -r '.ultimaHoraria.id' "$DATOS/copias/estado.json")"
 MAN_H="$COPIAS_ESTADO_DIR/ejecuciones/$ID_H.json"
 comprobar "La copia de cada hora termina bien y el panel la ve" jq -e '.ultimaHoraria.resultado == "correcta" and .enCurso == null' "$DATOS/copias/estado.json"
 comprobar "sin cambiar cuál es la última copia completa" test "$(jq -c '[.ultima.id, .ultimaCorrecta.id]' "$DATOS/copias/estado.json")" = "$ULTIMA_ANTES"
-comprobar "Lleva solo la configuración, los datos del panel y los certificados" \
+comprobar "Lleva solo la configuración, los datos del panel y los certificados (sin la analítica de las webs)" \
   jq -e '.motivo == "horaria" and ([.elementos[] | .tipo + ":" + (.rol // "")] | sort) == ["config:", "volumen:certificados", "volumen:datos-skyway"]' "$MAN_H"
 comprobar "No pausa ni reinicia nada" test "$(docker inspect -f '{{.State.StartedAt}} {{.State.Paused}}' skyway skyway-traefik)" = "$inicio_web"
 python3 -c 'import sqlite3, sys; db = sqlite3.connect(sys.argv[1]); db.execute("delete from proyectos"); db.commit()' "$DATOS/skyway.db"
@@ -562,7 +568,7 @@ CLIENTES_ANTES="$(cuenta_clientes)"
 limpiar_servidor() {
   local c v
   for c in skyway skyway-traefik skyway-demo-db skyway-demo-web skyway-mailway-panel mailway-mail; do docker rm -f "$c" >/dev/null 2>&1 || true; done
-  for v in skyway_skyway-data skyway_traefik-letsencrypt skyway-demo-db-data skyway-demo-web-data skyway-mailway-panel-data mailway-stalwart-data mailway-stalwart-config mailway-mail-certs copias-prueba-suelto copias-prueba-cache; do
+  for v in skyway_skyway-data skyway_medicion skyway_traefik-letsencrypt skyway-demo-db-data skyway-demo-web-data skyway-mailway-panel-data mailway-stalwart-data mailway-stalwart-config mailway-mail-certs copias-prueba-suelto copias-prueba-cache; do
     docker volume rm -f "$v" >/dev/null 2>&1 || true
   done
   docker image rm -f skyway/demo-web:prueba01 >/dev/null 2>&1 || true
