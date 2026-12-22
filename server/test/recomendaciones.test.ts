@@ -16,7 +16,7 @@ import {
 } from '../src/db';
 import { generatePortalKey } from '../src/portalauth';
 import { recomendacionesTick } from '../src/premiosrecomendacion';
-import { QuoteActor, QuoteRow, acceptQuote, avisoDescuentoAnulado, createQuote, duplicateQuote, getQuote, markQuotePaid, portalQuoteView, quoteAdminView, rejectQuote, sendQuote } from '../src/quotes';
+import { QuoteActor, QuoteRow, acceptQuote, avisoDescuentoAnulado, createQuote, duplicateQuote, getQuote, markQuotePaid, portalQuoteView, quoteAdminView, rejectQuote, sendQuote, updateQuote } from '../src/quotes';
 import {
   RecomendacionRow, codigoDeCuenta, guardarAjustesRecomendaciones, normalizarCodigo, premioPendiente, premiosValidos, recomendacionDePresupuesto, suprimirRecomendaciones, vincularRecomendacion,
 } from '../src/recomendaciones';
@@ -451,6 +451,28 @@ describe('uso en una contratación', () => {
     await devolver(alta2);
     expect(rec(alta2)?.estado).toBe('concedida');
     expect(getInvoice(getQuote(q2.id)!.deposit_invoice_id!)!.subtotal_cents).toBe(3000);
+  });
+
+  it('si cambia la cuenta del presupuesto enviado, el descuento no se utiliza dos veces', async () => {
+    const r = recomendador();
+    const alta = await contratar({ codigo: codigoDeCuenta(r.ws.id) });
+    const otra = recomendador();
+    const q = nuevo(r.ws);
+    await sendQuote(q, { sendEmail: false }, 'pruebas');
+    updateQuote(getQuote(q.id)!, { workspaceId: otra.ws.id }, 'pruebas');
+    expect(() => aceptar(q.id, otra.ws)).toThrow(/versión nueva/);
+    expect(getQuote(q.id)!.deposit_invoice_id).toBeNull();
+
+    // El descuento, libre de nuevo, va a otro presupuesto de su cuenta: el primero no lo recupera.
+    const segundo = nuevo(r.ws);
+    await sendQuote(segundo, { sendEmail: false }, 'pruebas');
+    aceptar(segundo.id, r.ws);
+    expect(getInvoice(getQuote(segundo.id)!.deposit_invoice_id!)!.lines).toContain(rec(alta)!.id);
+    updateQuote(getQuote(q.id)!, { workspaceId: r.ws.id }, 'pruebas');
+    expect(() => aceptar(q.id, r.ws)).toThrow(/versión nueva/);
+    await sendQuote(getQuote(q.id)!, { sendEmail: false }, 'pruebas');
+    aceptar(q.id, r.ws);
+    expect(getInvoice(getQuote(q.id)!.deposit_invoice_id!)!.subtotal_cents).toBe(5000);
   });
 
   it('con anticipo, el resto lo descuenta una sola vez', async () => {

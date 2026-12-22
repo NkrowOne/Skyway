@@ -1921,8 +1921,8 @@ export function acceptQuote(q: QuoteRow, input: QuoteAcceptInput, actor: QuoteAc
     if (!v) throw new QuoteError(409, 'quote_changed', 'No se encuentra la versión enviada del presupuesto.');
     const c = safeParse<QuoteContent>(v.content, quoteContent(actual));
     assertSendable(actual, c);
-    if (c.lines.some((l) => l.recomendacionId && !premioVigente(l.recomendacionId))) {
-      throw new QuoteError(409, 'quote_changed', 'El descuento por recomendación de este presupuesto se ha anulado. Recibirás una versión nueva para aceptarla.');
+    if (c.lines.some((l) => l.recomendacionId && !premioVigente(l.recomendacionId, actual.workspace_id, actual.id))) {
+      throw new QuoteError(409, 'quote_changed', 'El descuento por recomendación de este presupuesto ya no está disponible. Recibirás una versión nueva para aceptarla.');
     }
     const now = Date.now();
 

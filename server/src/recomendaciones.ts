@@ -256,8 +256,15 @@ export const premioAplicado = (r: Premio): boolean => facturasDelPremio(r).lengt
 /** ¿Se anuló el descuento, porque el alta recomendada se devolvió? */
 export const premioAnulado = (id: string): boolean => !!negocioGet("SELECT 1 FROM recomendaciones WHERE id = ? AND estado = 'anulada'", id);
 
-/** ¿Sigue vigente el descuento de una versión ya enviada? */
-export const premioVigente = (id: string): boolean => !!negocioGet("SELECT 1 FROM recomendaciones WHERE id = ? AND estado = 'concedida'", id);
+/**
+ * ¿Puede aceptarse una versión enviada que lleva este descuento? Tiene que seguir
+ * concedido, ser de la cuenta del presupuesto y no estar en otro documento: tras el
+ * envío, la administración puede cambiar la cuenta, y eso libera la reserva.
+ */
+export function premioVigente(id: string, workspaceId: string | null, presupuesto: string): boolean {
+  const r = negocioGet<Premio>("SELECT id, workspace_id FROM recomendaciones WHERE id = ? AND workspace_id = ? AND estado = 'concedida'", id, workspaceId);
+  return !!r && !premioUtilizado(r, presupuesto);
+}
 
 /**
  * ¿Los descuentos que llevan estas líneas son de verdad? Lo que llega de fuera

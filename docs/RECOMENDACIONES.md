@@ -28,6 +28,8 @@ aplicar queda `anulado`; uno que ya está en una factura o en un presupuesto ace
 no se retira. Si está en un presupuesto enviado y sin aceptar, esa versión deja de
 poder aceptarse (`409 quote_changed`) y la administración recibe un aviso para enviar
 otra, ya sin el descuento; el correo de esa versión explica el motivo al cliente.
+Tampoco se puede aceptar una versión enviada si después cambia la cuenta del presupuesto
+o el descuento está ya en otro documento.
 
 **Al apagar el programa** no se admiten códigos nuevos. Las recomendaciones ya
 indicadas siguen su curso y los descuentos concedidos se aplican.
