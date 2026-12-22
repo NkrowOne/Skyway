@@ -174,6 +174,8 @@ export const mw = {
   fallarSuspension: false,
   traefikToken: TRAEFIK_TOKEN,
   down: false,
+  /** Rechaza los dominios y buzones que no caben en el plan, como Mailway. */
+  exigirPlan: false,
   plans: PLANES,
   clients: [] as FakeClient[],
   domains: [] as FakeDomain[],
@@ -362,6 +364,13 @@ function domainRecord(fake: FakeDomain) {
     ownershipVerifiedAt: d.ownershipVerifiedAt,
     ownershipRecord: registroPropiedad(d.domain),
   };
+}
+
+function superaPlan(clientId: string, limite: 'maxDomains' | 'maxMailboxes'): boolean {
+  const plan = mw.plans.find((p) => p.id === mw.clients.find((c) => c.id === clientId)?.planId);
+  if (!mw.exigirPlan || !plan) return false;
+  const suyos = mw.domains.filter((d) => d.clientId === clientId);
+  return (limite === 'maxDomains' ? suyos.length : mw.mailboxes.filter((m) => suyos.some((d) => d.id === m.domainId)).length) >= plan[limite];
 }
 
 /** Como en Mailway, depende solo del dominio: es el mismo antes y después del alta. */
@@ -793,6 +802,8 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
     return json(200, { domain, record: registroPropiedad(domain), verified: dns ? !!(dns.txt || dns.mx) : !mw.requireOwnership });
   }
   if (path === '/api/domains' && method === 'POST') {
+    // Como Mailway: el plan se mira antes que el nombre, y el dominio que ya está también cuenta.
+    if (superaPlan(String(b.clientId), 'maxDomains')) return json(400, { error: 'Se ha alcanzado el máximo de dominios del plan.', code: 'plan_limit_reached' });
     if (mw.domains.some((x) => x.domain === b.domain)) {
       return json(409, { error: 'Ese dominio ya está dado de alta en esta instancia.', code: 'domain_exists' });
     }
@@ -988,6 +999,7 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
     if (typeof b.displayName === 'string' && b.displayName.length > 80) {
       return badRequest('El nombre visible no puede superar los 80 caracteres.');
     }
+    if (superaPlan(d.clientId, 'maxMailboxes')) return json(400, { error: 'Se ha alcanzado el máximo de buzones del plan.', code: 'plan_limit_reached' });
     if (mw.mailboxes.some((x) => x.domainId === d.id && x.localPart === localPart)) {
       return json(409, { error: `El buzón ${localPart}@${d.domain} ya existe.`, code: 'mailbox_exists' });
     }

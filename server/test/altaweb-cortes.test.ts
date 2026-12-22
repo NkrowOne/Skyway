@@ -6,19 +6,20 @@
  * buzón y el cliente con su enlace. Todo simulado: ninguna prueba sale a la red.
  */
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /** Cuenta las operaciones y corta la número `en`. */
 const corte = vi.hoisted(() => {
   const c = {
     n: 0,
     en: 0,
-    despues: false,
+    /** `sin mailway`: no llega y contesta Traefik (solo en sus peticiones; en las demás, como `antes`). */
+    modo: 'antes' as 'antes' | 'después' | 'sin mailway',
     hechas: [] as string[],
     async op<T>(nombre: string, hacer: () => T | Promise<T>): Promise<T> {
       const toca = ++c.n === c.en;
       c.hechas.push(nombre);
-      if (toca && !c.despues) throw new TypeError(`corte antes de ${nombre}`);
+      if (toca && c.modo !== 'después') throw new TypeError(`corte antes de ${nombre}`);
       const r = await hacer();
       if (toca) throw new TypeError(`corte después de ${nombre}`);
       return r;
@@ -94,7 +95,7 @@ vi.mock('../src/deploy/deployer', async (importOriginal) => {
     triggerDeploy: (serviceId: string) => {
       const toca = ++corte.n === corte.en;
       corte.hechas.push('despliegue');
-      if (toca && !corte.despues) throw new Error('corte antes de despliegue');
+      if (toca && corte.modo !== 'después') throw new Error('corte antes de despliegue');
       despliegues.set(serviceId, (despliegues.get(serviceId) ?? 0) + 1);
       if (toca) throw new Error('corte después de despliegue');
       return { id: 'dep_1', service_id: serviceId } as never;
@@ -123,6 +124,8 @@ type Json = any;
 const MINUTO = 60_000;
 const ARCHIVOS = ['aviso-legal.html', 'css/estilo.css', 'index.html', 'robots.txt', 'sitemap.xml'];
 let app: FastifyInstance;
+/** Mailway detenido, visto desde su dirección pública. */
+let sinMailway = false;
 let admin: Record<string, string>;
 let portal: Record<string, string>;
 const prod: Record<string, string> = {};
@@ -192,12 +195,13 @@ async function cortarTodo(recorrer: () => Promise<{ altaId: string; email: strin
   expect(operaciones.length).toBeGreaterThan(8);
   const fallos: Record<string, string[]> = {};
   for (let en = 1; en <= operaciones.length; en++) {
-    for (const despues of [false, true]) {
-      corte.despues = despues;
+    for (const modo of ['antes', 'después', 'sin mailway'] as const) {
+      if (modo === 'sin mailway' && !operaciones[en - 1].includes('/api/')) continue;
+      corte.modo = modo;
       corte.en = en;
       const c = await recorrer();
       const mal = await defectos(c);
-      if (mal.length > 0) fallos[`${en}. ${despues ? 'después' : 'antes'} de ${operaciones[en - 1]}`] = mal;
+      if (mal.length > 0) fallos[`${en}. ${modo}: ${operaciones[en - 1]}`] = mal;
     }
   }
   return fallos;
@@ -215,7 +219,13 @@ beforeAll(async () => {
   configurarLegal();
   vi.stubGlobal(
     'fetch',
-    vi.fn((url: string | URL | Request, init?: RequestInit) => corte.op(`${init?.method ?? 'GET'} ${new URL(String(url)).pathname.replace(/_\d+/g, '_n')}`, () => fakeFetch(url as never, init))),
+    vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (sinMailway || (corte.modo === 'sin mailway' && corte.n + 1 === corte.en)) {
+        corte.n++;
+        return new Response('404 page not found\n', { status: 404, headers: { 'content-type': 'text/plain' } });
+      }
+      return corte.op(`${init?.method ?? 'GET'} ${new URL(String(url)).pathname.replace(/_\d+/g, '_n')}`, () => fakeFetch(url as never, init));
+    }),
   );
   const user = createUser('admin@test.local', hashPassword('secreto123'), 'admin');
   const secret = `${API_TOKEN_PREFIX}${randomToken(24)}`;
@@ -252,6 +262,9 @@ afterAll(async () => {
 
 beforeEach(() => {
   corte.en = 0;
+  corte.modo = 'antes';
+  sinMailway = false;
+  mw.exigirPlan = false;
   smtp.caido = false;
   sonda.responde = true;
   reg.error = null;
@@ -263,6 +276,14 @@ beforeEach(() => {
 });
 
 describe('un corte en cada paso', () => {
+  // Un plan con lo justo: al repetir, Mailway dice que está completo antes que el nombre existe.
+  const planes = mw.plans;
+  beforeEach(() => {
+    mw.plans = planes.map((p) => ({ ...p, maxDomains: 1, maxMailboxes: 1 }));
+    mw.exigirPlan = true;
+  });
+  afterEach(() => void (mw.plans = planes));
+
   it('dominio nuevo: siempre termina entero', { timeout: 240_000 }, async () => {
     const fallos = await cortarTodo(async () => {
       const en = corte.en;
@@ -414,14 +435,16 @@ describe('lo que tarda o falla durante días', () => {
     expect(alertas(c.ws)).toHaveLength(0);
   });
 
-  it('Mailway detenido: la web se publica igual y el correo continúa cuando vuelve', async () => {
+  it.each(['sin conexión', '404 de Traefik'])('Mailway detenido (%s): la web se publica igual y el correo continúa cuando vuelve', async (como) => {
     const c = await cliente(true);
-    mw.down = true;
+    if (como === 'sin conexión') mw.down = true;
+    else sinMailway = true;
     await elegir(c, c.dominio);
     await pasadas(c.altaId, 5);
     expect(getAlta(c.altaId)).toMatchObject({ estado: 'publicando', mail_domain_id: null });
     expect(getAlta(c.altaId)!.web_at).toBeTruthy();
     expect(avisosA('se está retrasando', negocio(c.altaId))).toHaveLength(1);
+    sinMailway = false;
     mw.down = false;
     await pasadas(c.altaId);
     expect(await defectos(c)).toEqual([]);

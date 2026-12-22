@@ -649,7 +649,7 @@ function fallo(a: AltaRow, err: unknown): void {
       : err instanceof RegistradorError
         ? err.reintentable
         : err instanceof MailwayError
-          ? err.kind !== 'http' || err.status == null || err.status >= 500 || err.status === 408 || err.status === 429
+          ? err.kind !== 'http' || err.status == null || err.status >= 500 || err.status === 408 || err.status === 429 || noContestaMailway(err)
           : true;
   const mensaje = ((err as Error)?.message || 'Error desconocido.').slice(0, 1000);
   const sinSaldo = err instanceof RegistradorError && err.code === 'saldo';
@@ -981,13 +981,31 @@ async function asegurarDominioCorreo(a: AltaRow, autoDns: boolean): Promise<Alta
     if (creado.cloudflare?.errors?.length) evento(a.id, 'correo_dns', `Mailway no ha podido crear todos los registros del correo en Cloudflare (${creado.cloudflare.errors.length}).`);
   } catch (err) {
     // Repetido tras un corte: el dominio ya está en Mailway y se recupera su id.
-    if (!(err instanceof MailwayError && err.status === 409)) throw err;
+    if (!yaExisteEnMailway(err)) throw err;
     const resumen = await getSummary(clientId);
     domainId = resumen.domains.find((d) => d.domain === a.dominio)?.id ?? null;
+    // El plan está completo con otro dominio: el motivo es suyo.
+    if (!domainId && err.status !== 409) throw err;
     if (!domainId) throw new FalloPaso(`El dominio ${a.dominio} ya existe en Mailway en otro cliente.`, false);
   }
   evento(a.id, 'correo', `Dominio ${a.dominio} dado de alta en el correo.`);
   return actualizar(a.id, { mail_domain_id: domainId });
+}
+
+/**
+ * Con Mailway detenido se prueba su dirección pública, y allí contesta Traefik: un
+ * 404 sin `code`, que Mailway siempre envía. No ha dicho nada: se repite.
+ */
+function noContestaMailway(err: MailwayError): boolean {
+  return err.status === 404 && err.code === null;
+}
+
+/**
+ * Lo que responde Mailway cuando lo pedido ya existe: 409 o, si con ello se ha
+ * completado el plan, que no admite más (mira el plan antes que el nombre).
+ */
+function yaExisteEnMailway(err: unknown): err is MailwayError {
+  return err instanceof MailwayError && (err.status === 409 || err.code === 'plan_limit_reached');
 }
 
 /** Vuelve a pedir a Mailway los registros que falten en Cloudflare. Nunca sustituye los que ya hay. */
@@ -1298,9 +1316,8 @@ async function asegurarBuzones(a: AltaRow): Promise<AltaRow> {
       a = guardar();
       evento(a.id, 'buzon', `Buzón ${email} creado.`);
     } catch (err) {
-      if (!(err instanceof MailwayError && err.status === 409)) throw err;
+      if (!yaExisteEnMailway(err)) throw err;
       const existente = await buzonExistente(a, domainId, email);
-      // Mailway responde 409 si ya existe y si el plan no admite más: el motivo es suyo.
       if (!existente) throw new FalloPaso(`No se ha podido crear el buzón ${email}: ${err.message}`, false);
       // Uno que el cliente ya utilizaba conserva su contraseña.
       const nuestro = pedidoAntes !== null && !existente.configuredAt && (existente.createdAt ?? 0) >= pedidoAntes - MARGEN_RELOJ_MS;
