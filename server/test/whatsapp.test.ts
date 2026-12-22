@@ -695,7 +695,7 @@ describe('panel, Área de clientes y gestión', () => {
     const r = await call('GET', `/api/portal/accounts/${wsB.id}/whatsapp`, portal(ownerB));
     expect(r.status, r.raw).toBe(200);
     expect(r.json).toMatchObject({ activo: true, codigo: wsB.client_code, numeroPublico: '+34 600 99 88 77' });
-    expect(r.json.linea).toBe(`Hable con nosotros por WhatsApp: +34 600 99 88 77. Su código de cliente es ${wsB.client_code}.`);
+    expect(r.json.linea).toBe(`Habla con nosotros por WhatsApp: +34 600 99 88 77. Tu código de cliente es ${wsB.client_code}.`);
     const deA = (await call('GET', `/api/workspaces/${wsA.id}/whatsapp`, sesion())).json.numeros[0].id;
     expect((await call('DELETE', `/api/portal/accounts/${wsB.id}/whatsapp/numeros/${deA}`, portal(ownerB))).status).toBe(404);
     expect((await call('GET', `/api/portal/accounts/${wsA.id}/whatsapp`, portal(ownerB))).status).toBe(403);
@@ -706,7 +706,7 @@ describe('panel, Área de clientes y gestión', () => {
   });
 
   it('la línea de los correos y facturas solo con WhatsApp activo y número', async () => {
-    expect(lineaWhatsapp('NB-7K4Q')).toBe('Hable con nosotros por WhatsApp: +34 600 99 88 77. Su código de cliente es NB-7K4Q.');
+    expect(lineaWhatsapp('NB-7K4Q')).toBe('Habla con nosotros por WhatsApp: +34 600 99 88 77. Tu código de cliente es NB-7K4Q.');
     await call('PUT', '/api/whatsapp/ajustes', sesion(), { numeroPublico: '' });
     expect(lineaWhatsapp('NB-7K4Q')).toBeNull();
     await call('PUT', '/api/whatsapp/ajustes', sesion(), { numeroPublico: '600998877' });

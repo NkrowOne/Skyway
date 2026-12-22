@@ -188,8 +188,8 @@ export function lineaWhatsapp(codigoCliente: string | null | undefined): string 
   if (!a.activo || !a.numeroPublico) return null;
   const numero = telefonoLegible(a.numeroPublico);
   return codigoCliente
-    ? `Hable con nosotros por WhatsApp: ${numero}. Su código de cliente es ${codigoCliente}.`
-    : `Hable con nosotros por WhatsApp: ${numero}.`;
+    ? `Habla con nosotros por WhatsApp: ${numero}. Tu código de cliente es ${codigoCliente}.`
+    : `Habla con nosotros por WhatsApp: ${numero}.`;
 }
 
 // ---------- horario de silencio ----------
