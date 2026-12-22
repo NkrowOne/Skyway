@@ -28,19 +28,21 @@ import {
   negocioAll,
 } from './db';
 import { dockerAvailable } from './docker/client';
+import {
+  NOMBRES_CORREO_ALTA,
+  NOMBRES_CORREO_BUZON,
+  NOMBRES_RENOVACION,
+  NOMBRES_WEB,
+  PRODUCTO_CORREO_ALTA,
+  PRODUCTO_CORREO_BUZON,
+  PRODUCTO_WEB,
+  PRODUCTO_WEB_RENOVACION,
+} from './nombrescatalogo';
 import { ExtensionDominio, parseProvision, periodoDominio, preciosDominio, productoDominio } from './provision';
 import { purgeService, purgeSummary, warningsForAudit } from './purge';
 import { QuoteError, QuoteLineInput, QuoteRow, createQuote, getQuoteSettings } from './quotes';
 import { ImageConfig, ProductRow, ServiceRow } from './types';
 
-/** Productos del catálogo que forman cada presupuesto, por su nombre. */
-/** La web de una página y su renovación. «Pack Arranque» es su nombre anterior: vale hasta que el catálogo cambie. */
-export const PRODUCTO_WEB = 'Web de una página';
-export const PRODUCTO_WEB_RENOVACION = 'Renovación de la web de una página';
-const NOMBRES_WEB = [PRODUCTO_WEB, 'Pack Arranque'];
-const NOMBRES_RENOVACION = [PRODUCTO_WEB_RENOVACION, 'Renovación Pack Arranque'];
-export const PRODUCTO_CORREO_ALTA = 'Solo correo: alta';
-export const PRODUCTO_CORREO_BUZON = 'Solo correo: buzón al año';
 /** Buzones que admite el plan básico de correo. */
 export const MAX_BUZONES = 5;
 /** Días sin respuesta tras presentar la propuesta. */
@@ -213,8 +215,8 @@ function lineaDominio(activos: ProductRow[], dominioNuevo: boolean, extension: E
 
 /** Alta del correo y sus buzones, que se pagan también el primer año. */
 function lineasSoloCorreo(activos: ProductRow[], buzones: number, dominioNuevo: boolean, extension: ExtensionDominio | null): QuoteLineInput[] {
-  const alta = activos.find((p) => p.name === PRODUCTO_CORREO_ALTA && p.interval === 'one_off');
-  const buzon = activos.find((p) => p.name === PRODUCTO_CORREO_BUZON && p.interval === 'yearly');
+  const alta = activos.find((p) => NOMBRES_CORREO_ALTA.includes(p.name) && p.interval === 'one_off');
+  const buzon = activos.find((p) => NOMBRES_CORREO_BUZON.includes(p.name) && p.interval === 'yearly');
   if (!alta || !buzon) throw catalogoIncompleto(`Faltan productos en el catálogo: son necesarios «${PRODUCTO_CORREO_ALTA}» y «${PRODUCTO_CORREO_BUZON}» (anual).`);
   if ((buzon.first_charge_months ?? 0) > 0) {
     throw catalogoIncompleto(`«${PRODUCTO_CORREO_BUZON}» tiene la primera cuota aplazada y el primer año no se cobraría: ponla a 0 en el catálogo.`);

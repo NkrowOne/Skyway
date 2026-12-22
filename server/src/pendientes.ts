@@ -26,7 +26,6 @@ import {
   providerOf,
 } from './aigateway';
 import { getBillingAutomation } from './billingsettings';
-import { PRODUCTO_CORREO_ALTA, PRODUCTO_CORREO_BUZON } from './captacioncircuito';
 import { preciosFueraDeCondiciones } from './condicionescorreo';
 import { adminNotifyEmail, getPortalSettings } from './brandmail';
 import { getBillingProfile } from './company';
@@ -1265,7 +1264,7 @@ function recogerPuestaEnMarcha(): Borrador[] {
       productos.map((p) => {
         const activa = parseProvision(p.provision);
         // Solo los dominios con terminación: los demás no tienen su precio en estas condiciones.
-        return { name: p.name, price_cents: p.price_cents, dominio: activa.kind === 'domain' && !!activa.extension, soloCorreo: p.name === PRODUCTO_CORREO_ALTA || p.name === PRODUCTO_CORREO_BUZON };
+        return { name: p.name, price_cents: p.price_cents, dominio: activa.kind === 'domain' && !!activa.extension };
       }),
       getQuoteSettings(),
     );
