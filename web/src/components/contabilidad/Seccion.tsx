@@ -10,14 +10,9 @@ import { destinoAncla } from './contabilidad';
  * índice que salta entre secciones.
  */
 
-const BASE_ENLACE_BOTON =
-  'inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-line bg-surface2 font-semibold text-txt transition-colors duration-[--dur-1] hover:border-line2 hover:bg-surface3';
-
 /** Enlace con aspecto de botón secundario pequeño: para las acciones que llevan a otra pantalla. */
-export const ENLACE_BOTON = `${BASE_ENLACE_BOTON} h-8 px-3 text-xs`;
-
-/** El mismo, a la altura de un botón normal: para la cabecera de la página. */
-export const ENLACE_BOTON_MD = `${BASE_ENLACE_BOTON} h-9 px-3.5 text-sm`;
+export const ENLACE_BOTON =
+  'inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-line bg-surface2 font-semibold text-txt transition-colors duration-[--dur-1] hover:border-line2 hover:bg-surface3 h-8 px-3 text-xs';
 
 /** Enlace de texto dentro de una frase. */
 export const ENLACE_TEXTO = 'tap font-medium text-acc-soft underline-offset-2 hover:underline';

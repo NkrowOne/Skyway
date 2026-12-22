@@ -7,7 +7,7 @@ import { PESTANAS, Pestana, pestanaDe, rutaContabilidad } from '../components/co
 import { FacturasTab } from '../components/contabilidad/FacturasTab';
 import { IaTab } from '../components/contabilidad/IaTab';
 import { ResumenTab } from '../components/contabilidad/ResumenTab';
-import { ENLACE_BOTON_MD } from '../components/contabilidad/Seccion';
+import { AccionesSecundarias, descargar } from '../components/listas';
 import { PageHeader, Tabs } from '../components/ui';
 
 /*
@@ -27,11 +27,8 @@ export default function AccountingPage() {
       <PageHeader
         eyebrow="Negocio"
         title="Contabilidad"
-        description="Facturas, cobros y ajustes de facturación de todas las cuentas."
         actions={
-          <a href="/api/accounting/export.csv" download className={ENLACE_BOTON_MD} title="Descargar el libro de facturas emitidas en CSV">
-            <Download size={15} aria-hidden /> Exportar CSV
-          </a>
+          <AccionesSecundarias acciones={[{ texto: 'Exportar CSV', icono: <Download size={15} aria-hidden />, onClick: () => descargar('/api/accounting/export.csv') }]} />
         }
         className="mb-5"
       />

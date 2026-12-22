@@ -16,6 +16,7 @@ import { guardarSecreto, leerSecreto } from './ajustessecretos';
 import { findServiceIdByDomain, getProject, getService, getSetting, setSetting } from './db';
 import { containerName } from './docker/containers';
 import { ProjectRow, ServiceRow } from './types';
+import { recortarTexto } from './util';
 
 /** Claves de Ajustes. El token y el de Traefik son secretos: solo se leen aquí. */
 export const MAILWAY_SETTING = {
@@ -84,7 +85,7 @@ export function acceptedClientRefs(project: Pick<ProjectRow, 'id' | 'workspace_i
  */
 export function mailwayClientName(name: string, prefijo: 'Cuenta' | 'Proyecto'): string {
   const n = name.trim();
-  return (n.length >= 2 ? n : `${prefijo} ${n}`.trim()).slice(0, 80).trim();
+  return recortarTexto(n.length >= 2 ? n : `${prefijo} ${n}`.trim(), 80).trim();
 }
 
 /**
@@ -172,6 +173,8 @@ export interface MailwayInfo {
     webmailAutomatico?: boolean;
     /** Admite los enlaces de bienvenida del cliente (`/api/clients/:id/invites`). */
     invites?: boolean;
+    /** Da la prueba de propiedad de un dominio antes de crearlo (`propiedadPrevia`). */
+    propiedadPrevia?: boolean;
     appPasswordInvalidation?: boolean;
     /** Cambio de dominio de un cliente (`/api/domain-migrations`) y usuario del motor en los buzones. */
     domainMigrations?: boolean;
@@ -1137,6 +1140,18 @@ export interface MailwayCreatedDomain {
  * con `soloCliente`: el alta nunca escribe en las zonas de Cloudflare del
  * operador, ni aunque Mailway decidiera aplicar el DNS por su cuenta.
  */
+/**
+ * El TXT que demuestra la propiedad de un dominio que no está dado de alta, y si
+ * ya está publicado. No crea nada: un dominio creado es local para el motor de
+ * correo aunque nadie haya demostrado que es suyo, y el correo dirigido a él
+ * dejaría de salir.
+ */
+export async function propiedadPrevia(domain: string): Promise<{ record: { type: string; name: string; content: string }; verified: boolean }> {
+  const r = await mailwayFetch<{ record?: { type: string; name: string; content: string }; verified?: boolean | null }>(`/api/integrations/propiedad?domain=${encodeURIComponent(domain)}`);
+  if (!r?.record?.name || !r.record.content) throw new MailwayError('http', 'La respuesta de Mailway no es válida: falta la prueba de propiedad del dominio.', 502);
+  return { record: r.record, verified: r.verified === true };
+}
+
 export async function createDomain(
   clientId: string,
   domain: string,

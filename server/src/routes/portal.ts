@@ -88,7 +88,7 @@ import { rateLimit } from '../ratelimit';
 import { altaPortalRoutes } from './altaweb';
 import { altasDeCuenta } from '../altaportal';
 import { InvoiceLine, InvoiceRow, ProjectRow, ServiceRow, WorkspaceRow } from '../types';
-import { safeParse } from '../util';
+import { recortarTexto, safeParse } from '../util';
 
 const DAY_MS = 86_400_000;
 const CACHE_MS = 60_000;
@@ -1002,7 +1002,7 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
       const clientId = await mailClientFor(ws.id);
       if (!clientId) return portalError(reply, 409, 'sso_unavailable', 'La cuenta no tiene correo contratado.');
       try {
-        const r = await createClientSso(clientId, { email: user.email, name: ws.name.slice(0, 80) });
+        const r = await createClientSso(clientId, { email: user.email, name: recortarTexto(ws.name, 80) });
         portalAudit(req, 'portal_sso', { type: 'user', id: user.id, detail: 'mailway' });
         return { url: r.url, expiresAt: r.expiresAt };
       } catch (err) {

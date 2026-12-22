@@ -296,3 +296,20 @@ export async function pooled<T>(tasks: (() => Promise<T>)[], limit: number): Pro
  * `useGrouping: 'always'` es de ES2023 y los tipos de ES2022 solo admiten un booleano.
  */
 export const MILLARES_SIEMPRE = { useGrouping: 'always' } as unknown as Intl.NumberFormatOptions;
+
+const GRAFEMAS = new Intl.Segmenter('es', { granularity: 'grapheme' });
+
+/**
+ * Los primeros `max` caracteres sin partir ninguno. `slice` cuenta mitades de
+ * emoji: medio carácter no es JSON válido para el motor de correo, que rechaza
+ * la petición entera.
+ */
+export function recortarTexto(texto: string, max: number): string {
+  if (texto.length <= max) return texto;
+  let n = 0;
+  for (const { segment } of GRAFEMAS.segment(texto)) {
+    if (n + segment.length > max) break;
+    n += segment.length;
+  }
+  return texto.slice(0, n);
+}

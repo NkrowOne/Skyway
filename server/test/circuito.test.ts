@@ -17,6 +17,9 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 const smtp = vi.hoisted(() => ({ enviados: [] as { to: string; subject: string; html: string; text: string }[] }));
+// El DNS simulado ya apunta aquí: la web contesta.
+vi.mock('../src/sondaweb', () => ({ webResponde: async () => true }));
+
 vi.mock('../src/mailer', async (original) => ({
   ...(await original<typeof import('../src/mailer')>()),
   sendMail: async (_cfg: unknown, msg: never) => {

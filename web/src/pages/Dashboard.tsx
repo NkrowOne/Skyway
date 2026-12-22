@@ -4,6 +4,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { BellRing, Boxes, Building2, ChevronRight, FolderKanban, MoreHorizontal, Plus, Search, TrainFront, X } from 'lucide-react';
 import { api, listarProyectos } from '../api';
 import { useLatch } from '../hooks';
+import { FilaFiltros } from '../components/listas';
 import { Button, Chip, CopyButton, ErrorState, Field, Menu, MenuItem, Modal, PageHeader, Skeleton, Toggle, useToast } from '../components/ui';
 import { DeploySweep } from '../components/DeployBadge';
 import { BloquePendiente } from '../components/pendientes/BloquePendiente';
@@ -350,7 +351,7 @@ export default function Dashboard() {
           </div>
 
           {clients.length > 0 && (
-            <div className="-mx-4 flex items-center gap-1.5 overflow-x-auto px-4 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:px-0">
+            <FilaFiltros etiqueta="Filtrar por cliente" className="gap-1.5 sm:flex-wrap">
               <Chip tone="info" active={filter === null} onClick={() => setFilter(null)}>
                 Todas <span className="tnum opacity-70">{all.length}</span>
               </Chip>
@@ -368,7 +369,7 @@ export default function Dashboard() {
                   </Chip>
                 );
               })}
-            </div>
+            </FilaFiltros>
           )}
         </div>
       )}

@@ -232,6 +232,8 @@ server/src/
   confirmaciones.ts     lo que falta tras aceptar un presupuesto (factura, confirmación y aviso): se repite hasta terminar (§6.2)
   correoaceptacion.ts   confirmación de un presupuesto aceptado en un solo correo: PDF, versiones legales, pago, factura y acceso (§6.2)
   requests.ts           solicitudes de presupuesto que llegan de la web pública (§6.2)
+  avisospropios.ts      reconoce los avisos internos de Skyway que llegan a un buzón que él mismo lee
+  avisoseguro.ts        avisos a la administración que se repiten hasta que salen: solicitudes y respuestas por correo
   brandmail.ts          correos de marca al cliente y avisos internos del negocio (`esAvisoInterno`)
   clientaccounts.ts     cuenta de cliente con su propietario y su bienvenida (alta en un paso y aceptación)
   portalauth.ts         claves `skp_` de la web pública: solo abren `/api/portal/*` (§6.3)
@@ -3855,6 +3857,22 @@ tenga la contraseña de un buzón (decisión de Dirección, 22-12-2026).
 - El texto y el remitente no se guardan: se leen del buzón en cada consulta.
   `captacion_respuestas` solo dice qué correo es, de qué oportunidad y si está
   atendido.
+- Cada mensaje que espera respuesta avisa por correo a la administración, sin el
+  texto ni la dirección; los de una misma pasada van juntos. `aviso_at` dice
+  cuándo salió, y el que falla se repite (`avisoseguro.ts`). Además, los que
+  siguen sin atender figuran en «Pendiente»; a las 48 horas, como urgentes.
+- Los avisos internos de Skyway que llegan a uno de esos buzones no son la
+  petición de nadie (`avisospropios.ts`; regla de Legal, 22-12-2026): nacen
+  atendidos. Para eso, todo a la vez: vienen de la dirección con la que envía
+  Skyway, sin una comprobación fallida del remitente; la cabecera
+  `X-Skyway-Aviso` lleva un identificador guardado al enviar y sin usar; y el
+  asunto, el texto y el HTML son los mismos. Si algo falla, quedan pendientes.
+  Solo se marcan los que envían `soloSkyway: true`, que **nunca** se pone en un
+  aviso con texto o nombre de otra persona («Solicitud nueva», un motivo de rechazo…).
+- Lo demás que venga de una dirección nuestra queda pendiente y con su alerta,
+  pero sin correo: si el aviso llega al mismo buzón, no acabaría nunca.
+- Si un buzón lleva más de una hora sin poder leerse, se abre la alerta
+  `captacion_buzon_sin_leer`, que se cierra con la primera lectura correcta.
 - Cada respuesta se une a su oportunidad por el correo del negocio o, si
   contesta otra persona, por su dominio propio. Si encajan varias o ninguna,
   queda `sin_identificar` y una persona indica en el panel de qué negocio es.
@@ -4065,8 +4083,8 @@ cubre y lo que queda fuera, está en [PANEL-PENDIENTES.md](PANEL-PENDIENTES.md).
 
 - **Qué entra**, por áreas y en este orden: cobros (presupuesto aceptado sin
   cobrar, transferencia avisada por el cliente), servicios por activar
-  (activaciones fallidas o atascadas, cuotas sin iniciar), solicitudes y
-  presupuestos, facturación (borradores por emitir, facturas vencidas, cuentas
+  (activaciones fallidas o atascadas, cuotas sin iniciar), solicitudes, mensajes
+  de correo sin atender y presupuestos, facturación (borradores por emitir, facturas vencidas, cuentas
   cortadas por impago, ciclos que no se pueden facturar, contratos terminados sin
   su fecha anotada o con los datos sin suprimir en plazo), correo que no sale, IA
   (topes, modelos sin precio) y plataforma (servidores caídos, disco, Let's
@@ -4109,8 +4127,9 @@ cubre y lo que queda fuera, está en [PANEL-PENDIENTES.md](PANEL-PENDIENTES.md).
   propietario. Cierra los avisos de negocio ya atendidos (solicitud contestada,
   cobro registrado, activación reintentada). Y envía el **resumen diario**: una
   vez al día a partir de la hora elegida (8:00 por defecto, hora del servidor),
-  solo si hay algo urgente o que requiera atención, con el recuento y los diez
-  asuntos más urgentes. El día se marca antes de enviar: nunca sale dos veces.
+  solo si hay algo urgente o que requiera atención, con el recuento por áreas,
+  cuántas solicitudes de privacidad hay y la fecha límite de la más antigua. No
+  lleva títulos ni nombres: los hay que copian lo que escribió un cliente. El día se marca antes de enviar: nunca sale dos veces.
   Se apaga y se cambia de hora en Alertas.
 
 ### 6.11 Alta automática de la web y del correo (`altaweb.ts`, `registrador.ts`, `routes/altaweb.ts`)
@@ -4128,6 +4147,28 @@ seguir: repetir no duplica nada.
   aparte del dominio se cancela, se rechaza o caduca sin pagar, el alta vuelve a
   `esperando_dominio` y el cliente recibe otra vez el correo para elegir
   (`altaextra.ts`).
+- **Cortes y reanudación**: cualquier paso se puede cortar y repetir. La web
+  cuenta como hecha solo con `web_at` (archivos enteros y despliegue pedido) y su
+  DNS con `dns_web_at`; un despliegue fallido se repite. La intención de crear un
+  buzón se anota antes de pedirlo: si Mailway responde que ya existe, se recupera
+  el de esta alta, y uno que el cliente ya utilizaba conserva su contraseña. Con
+  Mailway detenido, la web se publica igual. `altaweb-cortes.test.ts` corta cada
+  operación externa antes y después de hacerla: una operación nueva se añade ahí.
+- **`hecho` es lo comprobado**: la web contesta en su dominio (`sondaweb.ts`), el
+  DNS del correo está completo y el cliente ha recibido el correo final. Un correo
+  imprescindible que no sale se reintenta; el alta no avanza sin él.
+- **Avisos de retraso** (`alta_web_retraso:<alta>`): uno por paso, al cuarto
+  intento fallido o a las 6 horas publicando, con lo que falta. No cuenta la
+  espera al cliente. Se cierra al resolverse. El cliente lo ve en su página
+  desde ese momento (`retrasada`) y, si pasa de un día, recibe un único correo
+  por alta (`retraso_cliente_at`); no, si lo pendiente es suyo.
+- **El nombre se pierde antes de comprarlo** (ocupado o más caro que el tope): el
+  alta vuelve a la elección y el cliente recibe otros nombres. Un sobrecoste ya
+  cobrado (`sobrecoste_pagado_cents`) se descuenta del siguiente y la
+  administración recibe un aviso para revisar la diferencia.
+- **Sin saldo en Dondominio**: la compra se repite cada media hora sin límite de
+  intentos, con una alerta crítica hasta la recarga.
+- **Dominio cobrado que ningún alta espera**: avisa siempre (`avisarExtraTardio`).
 - **Modo**: `nuevo` (con la línea «Dominio nuevo», tipo `domain`), `propio` (el
   cliente ya tiene dominio) o `pendiente` (aún no lo ha dicho). El cliente
   elige en `/dominio/<token>` de la web o respondiendo al correo.
@@ -4149,11 +4190,19 @@ seguir: repetir no duplica nada.
 - **Registradores**: `.com` y similares por Cloudflare Registrar (API beta) y
   `.es` por Dondominio, con el cliente como titular y en la cuenta de Nubimio. El
   DNS va siempre en Cloudflare. Código de traslado: Dondominio por la API;
-  Cloudflare, a mano en su panel (la API no lo da); `.es` no usa código.
+  Cloudflare, a mano en su panel (la API no lo da). Un `.es` también lo necesita
+  desde el 19-11-2024 y caduca a los 10 días: si la API de Dondominio no lo da
+  (`es_sin_codigo`), se pide en su panel y no se escribe al cliente.
 - **Dominio propio**: solo el dominio registrable (nunca un subdominio). La web
   no se publica hasta que el DNS apunta aquí **y** Mailway ha comprobado la
   propiedad del dominio. El dominio se reclama con la regla de un cliente
   (`isAdmin: false`). Skyway nunca escribe en su DNS: le manda los datos.
+  Un servicio de correo público (gmail.com) o un nombre de la plataforma se
+  rechaza al escribirlo. El dominio no se crea en Mailway hasta que el cliente
+  demuestra que es suyo (`GET /api/integrations/propiedad`, Mailway con
+  `propiedadPrevia`): uno creado es local para el motor y dejaría de salir el
+  correo dirigido a él. Hasta entonces el cliente lo puede corregir
+  (`puedeCorregirDominio`, la misma ruta `/propio`).
 - **El correo del dominio propio va en dos fases**, porque cambiar el MX trae
   aquí todo el correo del dominio y una dirección sin buzón devolvería los
   mensajes. `preparar`: el cliente recibe los registros de la web y el TXT de
@@ -4342,7 +4391,18 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
   - El año entero se prueba día a día, con la fecha simulada, en
     `server/test/ciclo-anual.test.ts`.
 
-Auditoría: `renewal_reminder_sent|failed`, `domain_autorenew_off|on`, `domain_transferred_out`, `domain_transfer_undone`,
+- **Dominio trasladado a Nubimio** (`dominiotrasladado.ts`): el que ya tenía el
+  cliente paga la misma cuota anual. El traslado se hace a mano en el registrador
+  y después `POST /workspaces/:id/dominios-trasladados` lo añade: lee la caducidad
+  real (Dondominio, `domain/getinfo`; Cloudflare, `GET …/registrations/:dominio`),
+  lo guarda en `registros_dominio` y crea la cuota del producto `.es` o `.com` con
+  inicio en esa fecha. No compra, traslada ni renueva. Exige el contrato y las
+  condiciones de dominios aceptados, el traslado terminado y más de 31 días hasta
+  la caducidad. Sus servidores de nombres no se tocan. El año que paga Nubimio al
+  trasladar un `.com` se cobra antes, con un presupuesto de pago único y sin el
+  producto de dominio, que compraría uno nuevo.
+
+Auditoría: `renewal_reminder_sent|failed`, `domain_autorenew_off|on`, `domain_transferred_in`, `domain_transferred_out`, `domain_transfer_undone`,
 `domain_renewed`, `domain_fee_ended`, `domain_renewal_unpaid`, `domain_renewal_failed`,
 `dunning_mail_suspended|resumed`, `dunning_service_stopped|started`,
 `dunning_cut_failed`.
@@ -4771,6 +4831,7 @@ y el servicio del original.
 | DELETE | `/products/:id` | admin | borra el producto; si está contratado se **archiva** (conserva el histórico) |
 | GET | `/workspaces/:id/subscriptions` | manage | suscripciones y cargos pendientes de la cuenta, con el tipo (`category`) y el servicio (`service_group`) de su producto |
 | POST | `/workspaces/:id/subscriptions` | admin | suscribe la cuenta a un producto recurrente/por uso (`{productId, qty?, unitCents?, firstChargeMonths?}`; sin `firstChargeMonths` se aplican los meses del producto, y la suscripción nace con `started_at` en la fecha de la primera cuota); **rechaza los de pago único** (`flat_one_off`), que se añaden como cargo |
+| POST | `/workspaces/:id/dominios-trasladados` | admin | añade un dominio ya trasladado a Nubimio y su cuota anual (`{dominio, unitCents?}`; 0 = incluido en un plan). Solo lee el registrador. 409 con `sin_contrato`, `sin_producto`, `moneda`, `dominio_existente`, `no_trasladado`, `traslado_en_curso`, `caducidad_proxima` o `cuotas_sin_cuadrar`; 502 `registrador_*` si no contesta |
 | PATCH | `/subscriptions/:subId` | admin | cambia cantidad/precio/estado (pausar, cancelar). La que cobra el exceso de una cuenta `ampliable` con el techo sobre la cuota no se pausa, cancela ni elimina (409 `overage_product_required`) |
 | DELETE | `/subscriptions/:subId` | admin | elimina la suscripción |
 | POST | `/workspaces/:id/charges` | admin | añade un pago único al próximo ciclo (`{label?, qty?, unitCents?, taxRate?, productId?}`); con `productId` de catálogo autocompleta concepto, precio e IVA (una sola vez, no recurrente) |
