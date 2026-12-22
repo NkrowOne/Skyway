@@ -1,5 +1,6 @@
 import Database from 'better-sqlite3';
 import { crearEsquemaDocumentos } from './documentosesquema';
+import { crearEsquemaCorreosPreparados } from './correospreparadosesquema';
 import { crearEsquemaGastos } from './gastosesquema';
 import { exigirCambioPermitido, exigirCuentaViva } from './cuentasuprimida';
 import crypto from 'crypto';
@@ -1183,6 +1184,8 @@ export function initDb(): void {
   ensureColumn('documentos', 'fin_uso_at', 'INTEGER');
   // Gastos y facturas recibidas (esquema en `gastosesquema.ts`).
   crearEsquemaGastos(db);
+  // Correos sueltos que se revisan antes de enviarlos (esquema en `correospreparadosesquema.ts`).
+  crearEsquemaCorreosPreparados(db);
 
   // Exportaciones de los datos de una cuenta (RGPD 1, bloque propio al final).
   ensureExportacionesSchema();
