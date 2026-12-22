@@ -95,6 +95,7 @@ mensaje>` en `400 validation`). Importes en céntimos; fechas en milisegundos.
 | Método y ruta | Qué hace |
 |---|---|
 | `GET /api/portal/ping` | `{ ok, brand, features: { login, sso, mail, ai, selfService: { ai, mail, team } } }` |
+| `GET /api/portal/tarifa` | Precios del catálogo que enseña la web → `{ items: [{ slug, name, priceCents, currency, interval }] }`: productos activos a precio fijo, sin IVA. `slug` no cambia al renombrar el producto; `interval`, `one_off`, `monthly` o `yearly`. El catálogo es el único sitio donde se cambia un precio |
 | `GET /api/portal/emisor` | `{ titular, nif, domicilio }` del perfil de facturación, para el aviso legal, la privacidad y los contratos de la web. Lista cerrada; vacíos si faltan. Si cambian con los documentos legales ya configurados, aviso `legal_emisor` |
 | `POST /api/portal/requests` | Solicitud (idempotente por `externalId`) → `{ id, created }` |
 | `POST /api/portal/access/request` | `{ email }` → `202 { ok: true }` |
@@ -122,6 +123,13 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 | `POST /api/portal/accounts/:ws/quotes/:id/accept` · `reject` · `comment` · `transfer-notice` · `stripe-link` | Igual que por enlace |
 | `GET /api/portal/accounts/:ws/legal` | `{ documentos: [{ documento, titulo, version, url, aceptada: { version, at } \| null, pendiente }] }` (también en `overview.legal`) |
 | `POST /api/portal/accounts/:ws/legal/accept` | `{ name, accept: true, versions: { encargo, dominios } }` → `{ documentos }`; pone en marcha lo que esperaba al contrato |
+| `GET /api/portal/accounts/:ws/documentos` | `{ documentos: [{ id, referencia, tipo, tipoTitulo, titulo, version, estado, creado, enviado, firmado }] }`; nunca los borradores |
+| `GET /api/portal/accounts/:ws/documentos/:doc` | `{ documento: { …, aconsejaCertificado, declaracion, ficheros: [{ clase, sha256, bytes, creado }], firmas: [{ parte, metodo, nombre, calidad, at }] }, calidades, maxBytes }` |
+| `GET /api/portal/accounts/:ws/documentos/:doc/ficheros/:clase` | el PDF (`original`, `firmado` o `justificante`), como adjunto; cada descarga queda registrada |
+| `POST /api/portal/accounts/:ws/documentos/:doc/codigo` | envía el código al correo de la persona → `{ correo, expiraEn }` (correo tapado) |
+| `POST /api/portal/accounts/:ws/documentos/:doc/firmar` | `{ nombre, nif, calidad, codigo, sha256, acepto: true }` → `{ documento }` |
+| `POST /api/portal/accounts/:ws/documentos/:doc/rechazar` | `{ motivo? }` → `{ documento }` |
+| `POST /api/portal/accounts/:ws/documentos/:doc/firmado` | `{ nombre, nif, calidad, acepto: true, pdf }` (base64, 10 MB) → queda `por_revisar` |
 | `POST /api/portal/accounts/:ws/sso` | `{ target: 'skyway' \| 'mailway' }` → `{ url, expiresAt }` |
 | `GET /api/portal/accounts/:ws/activity?limit=&before=` | Actividad de la cuenta → `{ items, nextBefore }` (ver «Actividad») |
 | `GET /api/portal/accounts/:ws/encargos` | Webs a medida de la cuenta → `{ encargos: [{ id, titulo, tipo, estado, urlPrueba, version, conformidad, entregado }] }`. `estado`: `preparacion`, `construccion`, `revision`, `para_ti` (espera su conformidad), `publicacion` o `entregado`. `urlPrueba` y `version`, solo en `para_ti` |
@@ -655,7 +663,7 @@ terminar el servicio (cláusula 13 del contrato de encargo). La lógica está en
 - **Qué lleva el ZIP**: `LEEME.txt` (contenido, qué no va y por qué, y el enlace
   a `/privacidad`, art. 15.1), `cuenta.json` (cuenta, facturación y equipo),
   `presupuestos.json` y sus PDF, `facturas.json` y sus PDF (sin borradores),
-  `aceptaciones.json`, `solicitudes.json` (sin notas internas), `actividad.json`
+  `aceptaciones.json`, `documentos.json` con sus PDF, `solicitudes.json` (sin notas internas), `actividad.json`
   (la lista blanca del cliente), `whatsapp.json`, `servicios.json` (sin
   configuración), `web/…` (los ficheros de cada web subida, o el repositorio del
   que sale) y `bases/…` (una copia nueva de cada base de datos, hecha al

@@ -61,6 +61,7 @@ describe('tabla de plazos', () => {
       encargos: 12,
       minutos: 24,
       aceptaciones: 60,
+      documentos: 60,
       facturas: 72,
     });
   });
