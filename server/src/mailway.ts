@@ -114,6 +114,15 @@ export class MailwayError extends Error {
   }
 }
 
+/**
+ * «No existe», dicho por Mailway. Con Mailway parado se prueba la dirección
+ * pública y Traefik también contesta 404, pero en texto y sin `code`: eso no
+ * dice nada del cliente ni del dominio y nunca puede darse por borrado.
+ */
+export function noExisteEnMailway(err: unknown): boolean {
+  return err instanceof MailwayError && err.status === 404 && err.code !== null;
+}
+
 // ---------- tipos del contrato (solo lo que Skyway usa; todo tolerante) ----------
 
 export interface MailwayEndpoint {
@@ -959,7 +968,7 @@ export async function getClientByRef(externalRef: string): Promise<MailwayClient
     );
     return res.client ?? null;
   } catch (err) {
-    if (err instanceof MailwayError && err.status === 404) return null;
+    if (noExisteEnMailway(err)) return null;
     throw err;
   }
 }
@@ -2038,7 +2047,7 @@ export async function getClientByRefWithin(externalRef: string, timeoutMs: numbe
     });
     return res.client ?? null;
   } catch (err) {
-    if (err instanceof MailwayError && err.status === 404) return null;
+    if (noExisteEnMailway(err)) return null;
     throw err;
   }
 }

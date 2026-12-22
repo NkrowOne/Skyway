@@ -1348,13 +1348,15 @@ Pasos, en este orden e idempotentes (`pasos` en la fila):
 1. **Correo**: en Mailway, los clientes con la referencia de la cuenta o de
    uno de sus proyectos (`acceptedClientRefs`): primero sus dominios (con sus
    buzones, `DELETE /api/domains/:id?confirm=`), después el cliente
-   (`DELETE /api/clients/:id`). Un 404 cuenta como hecho; un 503, un 409 o
-   Mailway sin responder dejan la supresión `pendiente` con el motivo, y
+   (`DELETE /api/clients/:id`). Un 404 de Mailway (con su `code`) cuenta como
+   hecho; el de un proxy, no. Un 503, un 409, Mailway sin responder o sin
+   configurar cuando la cuenta tuvo correo dejan la supresión `pendiente` con el motivo, y
    `supresionesTick` la reintenta cada 15 minutos. Antes de seguir se comprueba
    que no queda ningún cliente de la cuenta.
 2. **Proyectos**: `purgeProject` de cada uno (sin Docker, pendiente).
 3. **Datos**: se borran las personas (y con ellas sesiones, llaves, códigos y
-   enlaces), WhatsApp, las claves de IA y los avisos; se vacían los datos
+   enlaces), WhatsApp, las claves de IA, los avisos y los ZIP de sus
+   exportaciones (con una en preparación, `409 export_in_progress` al pedirla); se vacían los datos
    personales de solicitudes, presupuestos (salvo los aceptados si hay deuda,
    con sus versiones y eventos), `mail_log`, `altas_web` (también las
    direcciones y los enlaces de sus buzones) y la oportunidad de captación de la
@@ -1363,7 +1365,9 @@ Pasos, en este orden e idempotentes (`pasos` en la fila):
    reclamación abierta, sin notas ni acceso; el resto se borra con sus PDF. Con facturas emitidas, la cuenta se anonimiza
    («Cliente suprimido ‹código›») y queda suspendida; con deuda conserva,
    bloqueados, nombre, NIF, dirección y correo hasta el cobro o 5 años (CC
-   art. 1964.2). Sin facturas ni deuda, la cuenta se elimina.
+   art. 1964.2): `supresionesTick` los borra entonces, sin repetir el
+   certificado (`cobro_cerrado_at`). Qué ocurre con cada tabla, en
+   `supresiontablas.ts`: la prueba exige que estén todas. Sin facturas ni deuda, la cuenta se elimina.
 4. **Certificado**: correo de usted (`legal_supresion`) al contacto guardado
    antes de borrar, con lo suprimido, lo conservado y por qué, la caducidad de
    las copias (210 días, `DIAS_COPIAS`) y el código de traslado de los dominios.
@@ -1376,12 +1380,18 @@ Se conservan `aceptaciones_legales`, los documentos firmados, `audit_log`, las f
 `captacion_bajas`. La tabla `supresiones` (sin clave foránea) es el registro de
 lo hecho (art. 5.2).
 
+**Una cuenta suprimida no vuelve** (`cuentasuprimida.ts`): reactivarla,
+rellenar sus datos o darle personas, proyectos o suscripciones responde `409`.
+Si el cliente vuelve, estrena cuenta.
+
 **Restaurar una copia.** Al arrancar, `revisarSupresiones` reabre toda
 supresión hecha cuya cuenta vuelve a tener personas, proyectos o datos sin
 anonimizar, y `importarSupresionesTrasRestaurar` importa las filas de
 `DATA_DIR/supresiones-tras-restaurar.json` (las de la copia más reciente, que
 deja ahí la restauración; solo ids, cuenta, deuda, vía y fechas): las dos
-vuelven a aplicarse sin repetir el certificado. El fichero se borra siempre
+vuelven a aplicarse sin repetir el certificado. Si la cuenta tiene personas o
+proyectos creados después de suprimirla, no vienen de la copia: no se borra
+nada y se avisa a la administración. El fichero se borra siempre
 tras leerlo; si no se puede leer, también se borra y se avisa al
 administrador, sin su contenido, de que hay que generarlo de nuevo.
 

@@ -54,6 +54,7 @@ import {
 } from '../src/db';
 import { RUTAS_GESTION } from '../src/gestionauth';
 import { archivarDocumento, getDocumento, leerFichero, subirDocumento } from '../src/documentos';
+import { carpetaExportaciones, esperarExportaciones, pedirExportacion, rutaExportacion } from '../src/exportaciones';
 import { importarSupresionesTrasRestaurar, revisarSupresiones, supresionesTick } from '../src/supresion';
 import type { WorkspaceRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
@@ -464,14 +465,198 @@ describe('suprimir', () => {
   });
 });
 
+/** Una persona que está en la base sin pasar por `createUser`: la trajo una copia o se coló por otra vía. */
+function reaparece(ws: WorkspaceRow, creada: number): void {
+  negocioRun("INSERT INTO users (id, email, password_hash, role, workspace_id, created_at) VALUES (?, ?, 'x', 'owner', ?, ?)", `usr_${ws.slug}_r`, `vuelve@${ws.slug}.test`, ws.id, creada);
+}
+const fila = (ws: WorkspaceRow) =>
+  negocioGet<{ estado: string; motivo: string | null; deuda: number; cobro_cerrado_at: number | null }>('SELECT * FROM supresiones WHERE workspace_id = ?', ws.id)!;
+const certificados = (ws: WorkspaceRow) => correo.enviados.filter((m) => m.kind === 'legal_supresion' && m.to === `facturas@${ws.slug}.test`).length;
+
+describe('una cuenta suprimida no vuelve', () => {
+  it('no se reactiva ni recibe datos, personas, proyectos o suscripciones', async () => {
+    const ws = cuenta('No vuelve', { factura: 'issued' });
+    await terminarYSuprimir(ws);
+    const producto = createProduct({ name: 'Otra web' });
+    const intentos = [
+      () => updateWorkspace(ws.id, { status: 'active' }),
+      () => updateWorkspace(ws.id, { billing_tax_id: '87654321X' }),
+      () => createUser('nueva@vuelve.test', 'x', 'owner', ws.id),
+      () => createProject('Web nueva', 'web-nueva-vuelve', null, ws.id),
+      () =>
+        createSubscription({
+          workspace_id: ws.id, product_id: producto.id, service_id: null, qty: 1, unit_cents: 100, currency: 'EUR',
+          interval: 'monthly', status: 'active', anchor_day: 1, started_at: Date.now(), cancelled_at: null,
+        }),
+    ];
+    for (const intento of intentos) expect(intento).toThrow(/se han suprimido/);
+    const r = await app.inject({ method: 'PATCH', url: `/api/workspaces/${ws.id}`, headers: admin(), payload: { status: 'active' } });
+    expect(r.statusCode).toBe(409);
+    expect(getWorkspace(ws.id)!.status).toBe('suspended');
+  });
+
+  it('con datos posteriores a la supresión no se borra nada, ni al arrancar ni tras importar', async () => {
+    const [a, b] = [cuenta('Cliente activo', { factura: 'paid' }), cuenta('Importada activa', { factura: 'paid', correo: true })];
+    await terminarYSuprimir(a);
+    vi.setSystemTime(Date.now() + 1000);
+    reaparece(a, Date.now());
+    revisarSupresiones();
+    await supresionesTick(Date.now() + 16 * 60_000);
+    expect(listWorkspaceUsers(a.id)).toHaveLength(1);
+    expect(fila(a).estado).toBe('hecha');
+
+    fs.writeFileSync(
+      path.join(config.dataDir, 'supresiones-tras-restaurar.json'),
+      JSON.stringify([{ id: 'sup_importada02', workspace_id: b.id, via: 'correo_cuenta', created_at: 1, hecha_at: b.created_at - 1, certificado_at: 3 }]),
+    );
+    expect(importarSupresionesTrasRestaurar(config.dataDir)).toBe(1);
+    await supresionesTick(Date.now() + 32 * 60_000);
+    expect(getWorkspace(b.id)!.name).toBe('Importada activa');
+    expect(listWorkspaceUsers(b.id)).toHaveLength(1);
+    expect(mw.domains.some((d) => d.domain === `${b.slug}.test`)).toBe(true);
+    expect(fila(b)).toMatchObject({ estado: 'pendiente', motivo: expect.stringContaining('posteriores') });
+  });
+});
+
+describe('Mailway: solo él puede decir que no hay correo', () => {
+  it('un 404 en texto de otro (Traefik) no cuenta como borrado', async () => {
+    const ws = cuenta('Proxy', { factura: 'paid', correo: true });
+    const real = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('404 page not found\n', { status: 404, headers: { 'content-type': 'text/plain' } })));
+    let r;
+    try {
+      r = await terminarYSuprimir(ws);
+    } finally {
+      vi.stubGlobal('fetch', real);
+    }
+    expect(r.status).toBe(202);
+    expect(r.json.supresion.pasos).toEqual({});
+    expect(getWorkspace(ws.id)!.name).toBe('Proxy');
+    expect(listWorkspaceUsers(ws.id)).toHaveLength(1);
+    expect(certificados(ws)).toBe(0);
+  });
+
+  it('si el 404 llega a mitad, tampoco: ni en la búsqueda ni al borrar', async () => {
+    const ws = cuenta('Proxy a mitad', { factura: 'paid', correo: true });
+    const real = globalThis.fetch;
+    for (const corte of ['/by-ref', '/summary', '/api/domains/']) {
+      vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => (String(url).includes(corte) ? new Response('404 page not found', { status: 404 }) : real(url, init))));
+      try {
+        if (corte === '/by-ref') await terminarYSuprimir(ws);
+        else await supresionesTick(Date.now() + 16 * 60_000);
+      } finally {
+        vi.stubGlobal('fetch', real);
+      }
+      expect([corte, fila(ws).estado]).toEqual([corte, 'pendiente']);
+      negocioRun('UPDATE supresiones SET intento_at = NULL WHERE workspace_id = ?', ws.id);
+    }
+    expect(listWorkspaceUsers(ws.id)).toHaveLength(1);
+  });
+
+  it('sin la conexión configurada, una cuenta con un proyecto vinculado espera', async () => {
+    const ws = cuenta('Sin conexión', { factura: 'paid' });
+    const p = createProject('Web con correo', 'web-con-correo', null, ws.id);
+    insertMailwayLink({ project_id: p.id, client_id: 'cli_x', client_name: 'x', created_by: null });
+    const antes = negocioAll<{ key: string; value: string }>("SELECT key, value FROM settings WHERE key LIKE 'mailway.%'");
+    negocioRun("DELETE FROM settings WHERE key LIKE 'mailway.%'");
+    try {
+      const r = await terminarYSuprimir(ws);
+      expect(r.json.supresion).toMatchObject({ estado: 'pendiente', motivo: expect.stringContaining('no está configurada') });
+    } finally {
+      for (const f of antes) negocioRun('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', f.key, f.value);
+    }
+    expect(listWorkspaceUsers(ws.id)).toHaveLength(1);
+  });
+});
+
+describe('la deuda y las exportaciones', () => {
+  const pagar = (ws: WorkspaceRow) => negocioRun("UPDATE workspace_invoices SET status = 'paid', paid_at = ? WHERE workspace_id = ?", Date.now(), ws.id);
+  const presupuesto = (ws: WorkspaceRow) =>
+    negocioRun(
+      `INSERT INTO quotes (id, number, status, workspace_id, customer_name, email, title, lines, currency, created_at, updated_at) VALUES (?, ?, 'accepted', ?, 'Ana Ruiz', 'ana@x.test', 'Web', '[]', 'EUR', 1, 1)`,
+      `quo_${ws.slug}`,
+      `P-${ws.slug}`,
+      ws.id,
+    );
+
+  it('al cobrarse se borran los datos que se guardaban para cobrar, sin repetir el certificado', async () => {
+    const ws = cuenta('Paga después', { factura: 'issued' });
+    presupuesto(ws);
+    await terminarYSuprimir(ws);
+    await supresionesTick();
+    expect(getWorkspace(ws.id)!.billing_tax_id).toBe('12345678Z');
+    expect(certificados(ws)).toBe(1);
+    pagar(ws);
+    await supresionesTick();
+    const w = getWorkspace(ws.id)!;
+    expect([w.billing_tax_id, w.billing_email, w.billing_address]).toEqual([null, null, null]);
+    expect(w.name).toMatch(/^Cliente suprimido /);
+    expect(negocioGet<{ customer_name: string }>('SELECT customer_name FROM quotes WHERE id = ?', `quo_${ws.slug}`)!.customer_name).toBe('Cliente suprimido');
+    expect(fila(ws).cobro_cerrado_at).not.toBeNull();
+    expect(certificados(ws)).toBe(1);
+    expect(revisarSupresiones()).toBe(0);
+  });
+
+  it('sin cobrar, se borran a los 5 años', async () => {
+    const ws = cuenta('No paga', { factura: 'issued' });
+    await terminarYSuprimir(ws);
+    const dentroDe = (anios: number) => {
+      const d = new Date();
+      return d.setUTCFullYear(d.getUTCFullYear() + anios);
+    };
+    await supresionesTick(dentroDe(5) - 2 * 86_400_000);
+    expect(getWorkspace(ws.id)!.name).toBe('No paga');
+    await supresionesTick(dentroDe(5) + 2 * 86_400_000);
+    expect(getWorkspace(ws.id)!.name).toMatch(/^Cliente suprimido /);
+  });
+
+  it('cuenta la deuda que hay al aplicarla, no la que había al pedirla', async () => {
+    const [paga, debe] = [cuenta('Paga entre medias', { factura: 'issued', correo: true }), cuenta('Debe entre medias', { factura: 'paid', correo: true })];
+    mw.down = true;
+    for (const ws of [paga, debe]) expect((await terminarYSuprimir(ws)).status).toBe(202);
+    pagar(paga);
+    negocioRun("UPDATE workspace_invoices SET status = 'issued' WHERE workspace_id = ?", debe.id);
+    mw.down = false;
+    await supresionesTick(Date.now() + 16 * 60_000);
+    expect([fila(paga).deuda, fila(debe).deuda]).toEqual([0, 1]);
+    const [certPaga, certDebe] = [paga, debe].map((ws) => correo.enviados.find((m) => m.to === `facturas@${ws.slug}.test` && m.kind === 'legal_supresion')!.paragraphs.join(' '));
+    expect(certPaga).not.toContain('importes pendientes');
+    expect(certDebe).toContain('importes pendientes');
+    expect(revisarSupresiones()).toBe(0);
+  });
+
+  it('el ZIP de la exportación se borra al suprimir, también el que quedó a medias', async () => {
+    const ws = cuenta('Con ZIP', { factura: 'paid' });
+    fs.mkdirSync(carpetaExportaciones(), { recursive: true });
+    const [entero, parcial] = [rutaExportacion('exp_conzip0001')!, `${rutaExportacion('exp_conzip0002')!}.parcial`];
+    for (const f of [entero, parcial]) fs.writeFileSync(f, 'datos');
+    negocioRun("INSERT INTO exportaciones (id, workspace_id, estado, pedida_por, via, created_at, expires_at) VALUES ('exp_conzip0001', ?, 'lista', 'ana@x.test', 'portal', 1, ?), ('exp_conzip0002', ?, 'preparando', 'ana@x.test', 'portal', 1, NULL)", ws.id, Date.now() + 1e9, ws.id);
+    expect((await terminarYSuprimir(ws)).status).toBe(200);
+    expect([fs.existsSync(entero), fs.existsSync(parcial)]).toEqual([false, false]);
+    expect(negocioAll('SELECT DISTINCT estado, pedida_por FROM exportaciones WHERE workspace_id = ?', ws.id)).toEqual([{ estado: 'caducada', pedida_por: '' }]);
+  });
+
+  it('con una exportación preparándose no se suprime, y suprimida no se puede pedir otra', async () => {
+    const ws = cuenta('Preparando', { factura: 'paid' });
+    await post(`/api/workspaces/${ws.id}/fin-contrato`, admin(), { confirm: ws.name });
+    await pedirExportacion(ws.id, 'admin', 'admin');
+    const pedir = () => post(`/api/workspaces/${ws.id}/supresion`, admin(), { confirm: ws.name, via: 'correo_cuenta', renuncia: 'No quiere copia de sus datos.' });
+    expect((await pedir()).json.code).toBe('export_in_progress');
+    await esperarExportaciones();
+    await new Promise((r) => setImmediate(r));
+    expect((await pedir()).status).toBe(200);
+    await expect(pedirExportacion(ws.id, 'admin', 'admin')).rejects.toThrow(/se han suprimido/);
+  });
+});
+
 describe('restaurar una copia', () => {
   it('si reaparecen datos de una cuenta suprimida, la supresión se reabre y se vuelve a aplicar sin repetir el certificado', async () => {
     const ws = cuenta('Restaurada', { factura: 'paid' });
     await terminarYSuprimir(ws);
     correo.enviados.length = 0;
     // La copia trae otra vez a la dueña y los datos de facturación.
-    createUser(`duena2@${ws.slug}.test`, hashPassword('secreto123'), 'owner', ws.id);
-    updateWorkspace(ws.id, { name: 'Restaurada', billing_tax_id: '12345678Z' });
+    reaparece(ws, ws.created_at);
+    negocioRun("UPDATE workspaces SET name = 'Restaurada', billing_tax_id = '12345678Z' WHERE id = ?", ws.id);
     expect(revisarSupresiones()).toBe(1);
     await supresionesTick(Date.now() + 16 * 60_000);
     expect(getWorkspace(ws.id)!.billing_tax_id).toBeNull();
@@ -484,7 +669,7 @@ describe('restaurar una copia', () => {
     const ruta = path.join(config.dataDir, 'supresiones-tras-restaurar.json');
     fs.writeFileSync(
       ruta,
-      JSON.stringify([{ id: 'sup_importada01', workspace_id: ws.id, nombre: ws.name, via: 'correo_cuenta', entrega: 'renuncia', created_at: 1, hecha_at: 2, certificado_at: 3 }]),
+      JSON.stringify([{ id: 'sup_importada01', workspace_id: ws.id, nombre: ws.name, via: 'correo_cuenta', entrega: 'renuncia', created_at: 1, hecha_at: Date.now(), certificado_at: 3 }]),
     );
     expect(importarSupresionesTrasRestaurar(config.dataDir)).toBe(1);
     expect(fs.existsSync(ruta)).toBe(false);

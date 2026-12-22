@@ -23,6 +23,7 @@ import { auditSystem } from './audit';
 import { backupSupported, createBackup, deleteBackup, resolveBackupFile } from './backups';
 import { brandName, portalPublicUrl, sendBrandMail } from './brandmail';
 import { config } from './config';
+import { exigirCuentaViva } from './cuentasuprimida';
 import { mailReady } from './correo';
 import { DocumentoError, documentosDeCliente, ficherosDe, leerFichero, nombreFichero } from './documentos';
 import {
@@ -163,6 +164,7 @@ export async function pedirExportacion(
   const estimado = await estimarBytes(ws);
   await comprobarEspacio(estimado);
 
+  exigirCuentaViva(workspaceId); // aquí, sin esperas hasta marcarla en curso: la supresión pudo empezar entre medias
   const id = newId('exp');
   negocioRun(
     "INSERT INTO exportaciones (id, workspace_id, estado, pedida_por, via, created_at) VALUES (?, ?, 'preparando', ?, ?, ?)",
@@ -184,6 +186,27 @@ export async function pedirExportacion(
 let promesaActual: Promise<void> = Promise.resolve();
 export function esperarExportaciones(): Promise<void> {
   return promesaActual;
+}
+
+export function exportacionEnCurso(workspaceId: string): boolean {
+  return enCurso.has(workspaceId);
+}
+
+/**
+ * Al suprimir los datos de la cuenta (`supresion.ts`): sus ZIP se borran ya,
+ * también el que se quedó a medias, sin esperar a que caduquen. La fila queda,
+ * sin quién lo pidió, como prueba de la entrega. False si se está preparando uno.
+ */
+export async function suprimirExportaciones(workspaceId: string): Promise<boolean> {
+  if (enCurso.has(workspaceId)) return false;
+  for (const { id } of negocioAll<{ id: string }>('SELECT id FROM exportaciones WHERE workspace_id = ?', workspaceId)) {
+    const ruta = rutaExportacion(id);
+    if (!ruta) continue;
+    await fs.promises.rm(ruta, { force: true });
+    await fs.promises.rm(`${ruta}.parcial`, { force: true });
+  }
+  negocioRun("UPDATE exportaciones SET estado = CASE estado WHEN 'error' THEN 'error' ELSE 'caducada' END, pedida_por = '' WHERE workspace_id = ?", workspaceId);
+  return true;
 }
 
 /** Suma de lo que más pesa: webs subidas y copias de bases (la última, como estimación). */
