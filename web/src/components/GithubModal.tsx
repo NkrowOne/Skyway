@@ -156,8 +156,8 @@ export default function GithubModal({
                               <ModuleLogo kind="github" size={18} />
                             </span>
                             <div className="min-w-0">
-                              <p className="flex flex-wrap items-center gap-1.5 truncate text-sm font-medium">
-                                @{inst.accountLogin}
+                              <p className="flex flex-wrap items-center gap-1.5 text-sm font-medium">
+                                <span className="min-w-0">@{inst.accountLogin}</span>
                                 {inst.suspended ? (
                                   <span className="inline-flex items-center gap-1 rounded-md border border-err/25 bg-err/10 px-1.5 py-px text-micro font-medium text-err">
                                     <ShieldAlert size={9} /> suspendida

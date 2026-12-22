@@ -36,15 +36,18 @@ describe('textos largos en pantallas estrechas', () => {
     expect(malos).toEqual([]);
   });
 
-  it('nada pide a la vez encoger y no encoger: gana lo segundo y el texto se sale', () => {
-    const malos = lineas
-      .filter(({ texto }) =>
-        [...texto.matchAll(/["'`]([^"'`]*)["'`]/g)].some(([, clases]) => {
-          const c = clases.split(/\s+/);
-          return c.includes('shrink-0') && (c.includes('min-w-0') || c.includes('break-words')) && !c.includes('max-w-full');
-        }),
-      )
+  const conClases = (malas: (c: string[]) => boolean) =>
+    lineas
+      .filter(({ texto }) => [...texto.matchAll(/["'`]([^"'`]*)["'`]/g)].some(([, clases]) => malas(clases.split(/\s+/))))
       .map(({ donde }) => donde);
-    expect(malos).toEqual([]);
+
+  it('nada pide a la vez encoger y no encoger: gana lo segundo y el texto se sale', () => {
+    expect(
+      conClases((c) => c.includes('shrink-0') && (c.includes('min-w-0') || c.includes('break-words')) && !c.includes('max-w-full')),
+    ).toEqual([]);
+  });
+
+  it('los puntos suspensivos van en el texto y no en la fila: en una fila flexible no salen y ocultan la insignia', () => {
+    expect(conClases((c) => c.includes('truncate') && (c.includes('flex') || c.includes('inline-flex')))).toEqual([]);
   });
 });

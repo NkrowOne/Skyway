@@ -229,8 +229,8 @@ const ServiceRow = memo(function ServiceRow({
         className={cx(status.kind === 'stopped' && 'opacity-55 saturate-50')}
       />
       <div className="min-w-0">
-        <p className="flex items-center gap-1.5 truncate text-sm font-medium">
-          {s.name}
+        <p className="flex items-center gap-1.5 text-sm font-medium">
+          <span className="min-w-0 truncate" title={s.name}>{s.name}</span>
           {s.alerts > 0 && (
             <Chip size="sm" tone="err" icon={<BellRing size={9} aria-hidden />}>{s.alerts}</Chip>
           )}
