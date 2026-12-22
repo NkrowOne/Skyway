@@ -102,7 +102,7 @@ vi.mock('../src/respuestascorreo', async (importOriginal) => {
   };
 });
 
-import { altasTick, getAlta, listAltas, sinPropuesta } from '../src/altaweb';
+import { alCobrarDominio, altasTick, getAlta, listAltas, sinPropuesta } from '../src/altaweb';
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { savePortalSettings } from '../src/brandmail';
@@ -675,6 +675,60 @@ describe('«Solo correo»', () => {
     const trabajo = listProvisionJobs({ quoteId: otra.quoteId }).find((j) => j.kind === 'mailboxes')!;
     expect(trabajo.status).toBe('failed');
     expect(trabajo.last_error ?? '').toContain('ya tiene correo');
+  });
+});
+
+describe('presupuesto aparte del dominio que no se paga', () => {
+  const cerrar = (id: string, estado: string) => negocioRun('UPDATE quotes SET status = ? WHERE id = ?', estado, id);
+  const verAlta = async (token: string) => (await call('GET', `/api/portal/altas/${token}`, portal)).json.alta;
+
+  it('«Dominio nuevo» caducado: el cliente vuelve a poder indicar el suyo o pedir otro', async () => {
+    const { quoteId, email } = await contratarYCobrar({ conDominio: false, negocio: 'Librería Sol' });
+    const token = tokenDe(email);
+    await call('POST', `/api/portal/altas/${token}/nuevo`, portal);
+    const extra = altaDe(quoteId).extra_quote_id!;
+    await altasTick();
+    expect(altaDe(quoteId).estado).toBe('esperando_pago_extra');
+    const correos = correosA(email).length;
+    cerrar(extra, 'expired');
+    await altasTick();
+    await altasTick();
+    expect(altaDe(quoteId)).toMatchObject({ estado: 'esperando_dominio', modo: 'pendiente', extra_quote_id: null });
+    expect(correosA(email).slice(correos).map((c) => c.subject)).toEqual([expect.stringContaining('¿Tiene ya un dominio')]);
+    expect(await verAlta(token)).toMatchObject({ puedeIndicarPropio: true, presupuestoUrl: null });
+    const r = await call('POST', `/api/portal/altas/${token}/nuevo`, portal);
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(altaDe(quoteId).extra_quote_id).not.toBe(extra);
+  });
+
+  it('sobrecoste rechazado: puede elegir otro nombre y no se compra nada', async () => {
+    const { quoteId, email } = await contratarYCobrar({ conDominio: true, negocio: 'Taller Luna' });
+    const token = tokenDe(email);
+    reg.precios.set('lunacara.com', 3000);
+    const compras = reg.compras.length;
+    await call('POST', `/api/portal/altas/${token}/elegir`, portal, { dominio: 'lunacara.com' });
+    cerrar(altaDe(quoteId).extra_quote_id!, 'rejected');
+    await altasTick();
+    expect(altaDe(quoteId)).toMatchObject({ estado: 'esperando_dominio', modo: 'nuevo', dominio: null });
+    expect(await verAlta(token)).toMatchObject({ puedeElegir: true });
+    expect(reg.compras.length).toBe(compras);
+  });
+
+  it('aceptado y sin pagar: la página sigue llevando a pagarlo; cobrado tarde, se avisa y no se compra', async () => {
+    const { quoteId, email, workspaceId } = await contratarYCobrar({ conDominio: false, negocio: 'Bar Tarde' });
+    const token = tokenDe(email);
+    await call('POST', `/api/portal/altas/${token}/nuevo`, portal);
+    const extra = altaDe(quoteId).extra_quote_id!;
+    cerrar(extra, 'accepted');
+    await altasTick();
+    expect((await verAlta(token)).presupuestoUrl).toMatch(/\/presupuesto\//);
+    cerrar(extra, 'cancelled');
+    await altasTick();
+    expect(altaDe(quoteId).estado).toBe('esperando_dominio');
+    const compras = reg.compras.length;
+    await alCobrarDominio(extra, workspaceId);
+    expect(listWorkspaceAlerts(workspaceId).filter((x) => x.type === 'quote_alta_extra_tardio')).toHaveLength(1);
+    expect(reg.compras.length).toBe(compras);
   });
 });
 
