@@ -38,7 +38,7 @@ import {
   workspaceOverageRange,
   workspaceUsageRange,
 } from '../db';
-import { getBillingProfile, getStripeSecretKey } from '../company';
+import { getBillingProfile, getStripeSecretKey, stripeAdmiteCuenta, stripeDisponible } from '../company';
 import { brandName, fechaCorreo, portalPublicUrl, saludoCorreo, sendBrandMail } from '../brandmail';
 import { mailReady } from '../correo';
 import { aiCostPlusLines } from '../aiusage';
@@ -61,6 +61,7 @@ import {
   TransferCountry,
   createStripeCheckout,
   ensureStripeCustomer,
+  expireStripeCheckout,
   getStripeBankTransfer,
   retrieveStripeCheckout,
   stripeAmount,
@@ -537,7 +538,7 @@ export async function sendInvoiceEmail(inv: InvoiceRow, opts: { manual?: boolean
   const vencimiento = inv.due_at ? fechaCorreo(inv.due_at) : profile.paymentTermsDays > 0 ? `${profile.paymentTermsDays} días desde la fecha de expedición` : '';
   // Una rectificativa (o una factura a cero) no se paga: sin formas de pago ni botón.
   const aPagar = inv.total_cents > 0 && inv.invoice_type !== 'rectificativa';
-  const tarjeta = aPagar && !!inv.stripe_url;
+  const tarjeta = aPagar && !!inv.stripe_url && stripeAdmiteCuenta(inv.workspace_id);
   const transferencia = aPagar && !!profile.iban;
   const rectificativa = inv.invoice_type === 'rectificativa';
   try {
@@ -951,8 +952,30 @@ function performEmission(inv: InvoiceRow, target: 'issued' | 'paid', extra: Reco
   });
   // Cobro nuevo, ya guardado: se avisa a quien dependa de él (los presupuestos
   // que inician los servicios «al cobrar»). Los tres caminos de cobro pasan por aquí.
-  if (target === 'paid' && inv.status !== 'paid') facturaCobrada(emitida.id);
+  if (target === 'paid' && inv.status !== 'paid') {
+    // Cobrada por otra vía, o con otra sesión: el enlace que siga abierto permitiría pagar dos veces.
+    if (inv.stripe_session_id !== extra.stripe_session_id) cerrarSesionStripe(inv);
+    facturaCobrada(emitida.id);
+  }
   return emitida;
+}
+
+/**
+ * Cierra en Stripe la sesión de pago de una factura que ya no se debe pagar con
+ * ella. En segundo plano: el cobro o la anulación no dependen de que Stripe
+ * responda. Si no se puede cerrar y el cliente paga, la conciliación avisa.
+ */
+function cerrarSesionStripe(inv: Pick<InvoiceRow, 'id' | 'number' | 'stripe_session_id'>): void {
+  const secret = getStripeSecretKey();
+  const sesion = inv.stripe_session_id;
+  if (!secret || !sesion) return;
+  const objetivo = { type: 'invoice', id: inv.id };
+  void expireStripeCheckout(secret, sesion).then(
+    (cerrada) => {
+      if (cerrada) auditSystem('stripe_sesion_cerrada', `${inv.number ?? inv.id} · ${sesion}`, objetivo);
+    },
+    (err: unknown) => auditSystem('stripe_sesion_sin_cerrar', `${inv.number ?? inv.id} · ${sesion} · ${err instanceof Error ? err.message.slice(0, 200) : 'error'}`, objetivo),
+  );
 }
 
 /** Datos del `checkout.session` de Stripe que necesita la conciliación del cobro. */
@@ -970,6 +993,7 @@ export type StripePaymentOutcome =
   | { result: 'cobro_duplicado'; invoice: InvoiceRow; detail: string }
   | { result: 'sin_factura' }
   | { result: 'anulada'; invoice: InvoiceRow }
+  | { result: 'modo_prueba'; invoice: InvoiceRow }
   | { result: 'importe_no_cuadra'; invoice: InvoiceRow; detail: string };
 
 /**
@@ -987,6 +1011,8 @@ export type StripePaymentOutcome =
 export function markInvoicePaidByStripeSession(session: StripeSessionRef): StripePaymentOutcome {
   const inv = facturaDeSesionStripe(session);
   if (!inv) return { result: 'sin_factura' };
+  // Un pago de prueba no es dinero: no cobra la factura de un cliente ni activa sus servicios.
+  if (!stripeAdmiteCuenta(inv.workspace_id)) return { result: 'modo_prueba', invoice: inv };
   if (inv.status === 'paid') {
     // Cortar por estado a secas escondía un cobro REAL: si la factura ya se saldó
     // por otra vía (transferencia marcada a mano) o con OTRA sesión de Stripe, este
@@ -1000,16 +1026,15 @@ export function markInvoicePaidByStripeSession(session: StripeSessionRef): Strip
     };
   }
   if (inv.status === 'void') return { result: 'anulada', invoice: inv };
-  if (session.amount_total != null) {
-    const esperado = stripeAmount(inv.total_cents, inv.currency);
-    const monedaOk = !session.currency || session.currency.toLowerCase() === inv.currency.toLowerCase();
-    if (session.amount_total !== esperado || !monedaOk) {
-      return {
-        result: 'importe_no_cuadra',
-        invoice: inv,
-        detail: `cobrado ${session.amount_total} ${session.currency ?? '?'} · facturado ${esperado} ${inv.currency}`,
-      };
-    }
+  // Sin importe tampoco cuadra: Stripe lo envía siempre.
+  const esperado = stripeAmount(inv.total_cents, inv.currency);
+  const monedaOk = !session.currency || session.currency.toLowerCase() === inv.currency.toLowerCase();
+  if (session.amount_total !== esperado || !monedaOk) {
+    return {
+      result: 'importe_no_cuadra',
+      invoice: inv,
+      detail: `cobrado ${session.amount_total ?? '?'} ${session.currency ?? '?'} · facturado ${esperado} ${inv.currency}`,
+    };
   }
   const paid = performEmission(inv, 'paid', { payment_method: 'stripe', stripe_session_id: session.id });
   reactivateWorkspaceIfCurrent(inv.workspace_id); // levanta el corte por impago si ya no debe nada
@@ -1048,6 +1073,18 @@ export function conciliarCobroStripe(session: StripeSessionRef): StripePaymentOu
         explanation:
           'Una factura anulada es un estado terminal y no se marca como pagada. Revisa el cobro en Stripe: normalmente procede devolverlo, o imputarlo a la factura que sustituyó a la anulada.',
         dedupeKey: `stripe:anulada:${sessionId}`,
+      });
+      break;
+    case 'modo_prueba':
+      auditSystem('invoice_paid_prueba', `${outcome.invoice.number ?? outcome.invoice.id} · ${sessionId}`);
+      fireWorkspaceAlert({
+        severity: 'warning',
+        workspaceId: outcome.invoice.workspace_id,
+        type: 'stripe_pago_de_prueba',
+        title: 'Pago de prueba en una factura real',
+        message: `La sesión ${sessionId} de la factura ${outcome.invoice.number ?? outcome.invoice.id} se ha pagado con Stripe en modo de prueba.`,
+        explanation: 'No se ha cobrado dinero y la factura sigue pendiente. Para hacer pruebas, añade la cuenta a «Cuentas de prueba» en Contabilidad → Ajustes.',
+        dedupeKey: `stripe:prueba:${sessionId}`,
       });
       break;
     case 'importe_no_cuadra':
@@ -1169,7 +1206,7 @@ export function markIssuedInvoicePaid(invoiceId: string, paymentMethod: InvoiceR
   const inv = getInvoice(invoiceId);
   if (!inv) return null;
   if (inv.status !== 'issued') return inv;
-  const paid = performEmission(inv, 'paid', { payment_method: inv.payment_method ?? paymentMethod, ...(paidAt ? { paid_at: paidAt } : {}) });
+  const paid = performEmission(inv, 'paid', { payment_method: paymentMethod, ...(paidAt ? { paid_at: paidAt } : {}) });
   reactivateWorkspaceIfCurrent(inv.workspace_id);
   return paid;
 }
@@ -1418,6 +1455,7 @@ export type MotivoEnlaceStripe =
   | 'anulada'
   | 'sin_importe'
   | 'sin_stripe'
+  | 'modo_prueba'
   | 'en_curso'
   | 'borrador'
   | 'cobro_en_curso'
@@ -1435,6 +1473,7 @@ const ESTADO_ADMIN_ENLACE: Record<MotivoEnlaceStripe, number> = {
   anulada: 400,
   sin_importe: 400,
   sin_stripe: 400,
+  modo_prueba: 409,
   en_curso: 409,
   borrador: 409,
   cobro_en_curso: 409,
@@ -1442,11 +1481,6 @@ const ESTADO_ADMIN_ENLACE: Record<MotivoEnlaceStripe, number> = {
   cambio_estado: 409,
   stripe: 502,
 };
-
-/** ¿Hay clave de Stripe? El Área de clientes solo ofrece pagar con tarjeta si la hay. */
-export function stripeDisponible(): boolean {
-  return !!getStripeSecretKey();
-}
 
 function esLocal(host: string): boolean {
   return host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
@@ -1567,6 +1601,9 @@ export async function enlaceStripeFactura(
   }
   const secret = getStripeSecretKey();
   if (!secret) return { ok: false, motivo: 'sin_stripe', error: 'Configura primero la clave de Stripe en Contabilidad.' };
+  if (!stripeAdmiteCuenta(inv.workspace_id)) {
+    return { ok: false, motivo: 'modo_prueba', error: 'Stripe está en modo de prueba y esta cuenta no figura en «Cuentas de prueba» (Contabilidad → Ajustes).' };
+  }
   // Dos clics seguidos entraban a la vez: mientras el primero esperaba a Stripe,
   // el segundo creaba otra sesión y la última escritura pisaba a la primera.
   if (stripeLinkEnCurso.has(id)) return { ok: false, motivo: 'en_curso', error: 'Ya se está generando el enlace de pago de esta factura.' };
@@ -1608,6 +1645,7 @@ export async function enlaceStripeFactura(
               return { ok: false, motivo: 'pagada', error: 'La factura ya está pagada.' };
             case 'anulada':
               return { ok: false, motivo: 'anulada', error: 'La factura está anulada.' };
+            case 'modo_prueba':
             case 'importe_no_cuadra':
             case 'sin_factura':
               return { ok: false, motivo: 'cobro_en_curso', error: ERROR_COBRO_EN_CURSO };
@@ -1656,9 +1694,10 @@ export async function enlaceStripeFactura(
       // cobro real con un enlace que ya no sirve.
       const actual = getInvoice(id);
       if (!actual || actual.status === 'paid' || actual.status === 'void') {
+        cerrarSesionStripe({ id, number, stripe_session_id: session.id });
         return { ok: false, motivo: 'cambio_estado', error: 'La factura ha cambiado de estado mientras se creaba el enlace; recarga la página.' };
       }
-      updateInvoice(id, { stripe_session_id: session.id, stripe_url: session.url, payment_method: 'stripe' });
+      updateInvoice(id, { stripe_session_id: session.id, stripe_url: session.url });
       opts.alRegistrar('creado', number);
       return { ok: true, url: session.url, invoice: getInvoice(id)!, reused: false };
     } catch (err) {
@@ -1695,7 +1734,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
         billing_address: ws.billing_address,
         billing_country: ws.billing_country ?? DEFAULT_COUNTRY,
       },
-      stripeEnabled: !!getStripeSecretKey(),
+      stripeEnabled: stripeDisponible(id),
     };
   });
 
@@ -1900,6 +1939,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
       if (target === 'void' && inv.status !== 'void') {
         reopenChargesForInvoice(id);
         rewindAnchorIfLast(inv);
+        cerrarSesionStripe(inv);
       }
     }
     // Cobro manual: levanta el corte por impago si la cuenta ya no debe nada.

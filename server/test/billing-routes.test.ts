@@ -153,7 +153,7 @@ describe('rutas de facturación', () => {
     let r = await call('POST', `/api/workspaces/${wsId}/invoices`, { lines: [{ label: 'gratis', unitCents: 0 }] });
     expect(r.status).toBe(201);
     const ceroId: string = r.json.invoice.id;
-    setSetting('stripeSecretKey', 'sk_test_x');
+    setSetting('stripeSecretKey', 'sk_live_x');
     r = await call('POST', `/api/invoices/${ceroId}/stripe-link`);
     expect(r.status, 'total cero').toBe(400);
     expect(r.json.error).toMatch(/total positivo/);

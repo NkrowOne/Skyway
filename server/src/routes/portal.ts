@@ -17,7 +17,7 @@ import { metodosDeCobro } from '../cobro';
 import { errorNifCliente } from '../nif';
 import { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { ZodError, z } from 'zod';
-import { getBillingProfile } from '../company';
+import { getBillingProfile, stripeAdmiteCuenta, stripeDisponible } from '../company';
 import {
   getInvoice,
   getPlan,
@@ -79,7 +79,6 @@ import {
   enlaceStripeFactura,
   invoiceFilename,
   invoicePdf,
-  stripeDisponible,
   transferenciaStripeDisponible,
   urlsDeVuelta,
   vueltaFacturasAreaClientes,
@@ -218,10 +217,10 @@ function portalInvoice(inv: InvoiceRow, termsDays: number, ahora: number) {
     totalCents: inv.total_cents,
     currency: inv.currency,
     concept: invoiceConcept(inv),
-    stripeUrl: inv.status === 'issued' ? inv.stripe_url : null,
+    stripeUrl: inv.status === 'issued' && stripeAdmiteCuenta(inv.workspace_id) ? inv.stripe_url : null,
     // Se puede pedir el enlace de pago con tarjeta (`…/invoices/:id/stripe-link`).
     // Nunca con un cobro de Stripe en curso sin conciliar: sería un segundo cobro.
-    cardPayment: inv.status === 'issued' && !inv.stripe_pending_session && inv.total_cents > 0 && stripeDisponible(),
+    cardPayment: inv.status === 'issued' && !inv.stripe_pending_session && inv.total_cents > 0 && stripeDisponible(inv.workspace_id),
     transferNotifiedAt: inv.transfer_notified_at ?? null,
   };
 }
@@ -434,6 +433,7 @@ function responderEnlace(req: FastifyRequest, reply: FastifyReply, r: ResultadoE
     case 'sin_importe':
       return portalError(reply, 409, 'nothing_to_pay', 'No hay ningún importe pendiente de pago.');
     case 'sin_stripe':
+    case 'modo_prueba':
       return portalError(reply, 409, 'stripe_unavailable', NO_DISPONIBLE);
     case 'en_curso':
       return portalError(reply, 409, 'payment_link_in_progress', 'Se está preparando el pago. Vuelve a intentarlo en unos segundos.');

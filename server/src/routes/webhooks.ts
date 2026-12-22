@@ -11,11 +11,11 @@ import {
   listServicesForProjects,
   setGithubInstallationSuspended,
 } from '../db';
-import { getStripeWebhookSecret } from '../company';
+import { esDelModoDeStripe, getStripeWebhookSecret } from '../company';
 import { getQontoWebhookSecret, verificarFirmaQonto } from '../qonto';
 import { programarLecturaQonto } from '../transferencias';
 import { verifyStripeSignature } from '../stripe';
-import { avisoDeStripe, esEventoAvisoStripe } from '../stripeavisos';
+import { avisoDeOtroModo, avisoDeStripe, esEventoAvisoStripe } from '../stripeavisos';
 import { esEventoIngresoStripe, ingresoStripe } from '../stripecuadre';
 import { cobroStripeEnCurso, cobroStripeFallido, conciliarCobroStripe } from './billing';
 import { triggerDeploy } from '../deploy/deployer';
@@ -271,6 +271,12 @@ export async function webhookRoutes(app: FastifyInstance): Promise<void> {
         return reply.code(401).send({ error: 'Firma inválida' });
       }
       const event = req.body as any;
+      if (!esDelModoDeStripe(event?.livemode)) {
+        // Un aviso de prueba con la clave real (o al revés) no cobra ninguna
+        // factura. 200: repetirlo no cambiaría nada.
+        avisoDeOtroModo(event);
+        return { received: true };
+      }
       const session = event?.data?.object;
       const sessionId = typeof session?.id === 'string' ? (session.id as string) : undefined;
       const ref = sessionId

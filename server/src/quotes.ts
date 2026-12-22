@@ -24,7 +24,7 @@ import { auditSystem } from './audit';
 import { brandName, canSendMail, fechaCorreo, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail, supportEmail } from './brandmail';
 import { ClientAccountError, ensureClientAccount } from './clientaccounts';
 import { OpcionesConfirmacion, enviarConfirmacionAceptacion } from './correoaceptacion';
-import { getBillingProfile, getStripeSecretKey } from './company';
+import { getBillingProfile, stripeAdmiteCuenta, stripeDisponible } from './company';
 import { config } from './config';
 import { countryName, normalizeCountry } from './countries';
 import {
@@ -1119,11 +1119,11 @@ export function paymentInstructions(q: QuoteRow): PaymentInstructions | null {
     holder: titularCuenta(profile),
     concept: conceptoTransferencia(emitida?.number ?? q.number),
     invoiceNumber: emitida?.number ?? null,
-    stripeUrl: viva?.stripe_url ?? null,
+    stripeUrl: viva && stripeAdmiteCuenta(viva.workspace_id) ? viva.stripe_url : null,
     // Solo con la factura ya emitida (el cliente no emite borradores) y sin un
     // cobro de Stripe en curso sin conciliar (sería un segundo cobro).
     cardPayment:
-      !!emitida && emitida.status === 'issued' && !emitida.stripe_pending_session && !q.paid_at && emitida.total_cents > 0 && !!getStripeSecretKey(),
+      !!emitida && emitida.status === 'issued' && !emitida.stripe_pending_session && !q.paid_at && emitida.total_cents > 0 && stripeDisponible(emitida.workspace_id),
     paidAt: q.paid_at ?? emitida?.paid_at ?? null,
     transferNotifiedAt: q.transfer_notified_at,
   };
@@ -1548,7 +1548,7 @@ async function emailQuoteToClient(q: QuoteRow, url: string | null, message?: str
     saludo(c.contactName || c.customerName),
     `Te enviamos tu presupuesto. Puedes revisarlo y aceptarlo en línea, o solicitar cambios desde la misma página.${pdf ? ' También te lo adjuntamos en PDF.' : ''}`,
   ];
-  if (alAceptar) parrafos.push(getStripeSecretKey() ? 'Puedes pagar con tarjeta, desde un enlace de pago, o por transferencia bancaria.' : 'Puedes pagar por transferencia bancaria.');
+  if (alAceptar) parrafos.push(stripeDisponible(q.workspace_id) ? 'Puedes pagar con tarjeta, desde un enlace de pago, o por transferencia bancaria.' : 'Puedes pagar por transferencia bancaria.');
   const anulado = avisoDescuentoAnulado(q);
   if (anulado) parrafos.push(anulado);
   if (message?.trim()) parrafos.push(message.trim().slice(0, 2000));

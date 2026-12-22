@@ -102,7 +102,7 @@ describe('peticiones a Stripe', () => {
 
 /** Evento de webhook firmado. */
 async function webhook(id: string, type: string, object: Record<string, unknown>): Promise<number> {
-  const raw = JSON.stringify({ id, type, data: { object } });
+  const raw = JSON.stringify({ id, type, livemode: true, data: { object } });
   const t = Math.floor(Date.now() / 1000);
   const r = await app.inject({
     method: 'POST',

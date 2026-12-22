@@ -237,6 +237,19 @@ export async function retrieveStripeCheckout(secretKey: string, sessionId: strin
 }
 
 /**
+ * Cierra una Checkout Session abierta para que ya no se pueda pagar. Devuelve
+ * `false` si no estaba abierta (cobrada, caducada o desconocida para esta clave).
+ */
+export async function expireStripeCheckout(secretKey: string, sessionId: string): Promise<boolean> {
+  if (!/^[A-Za-z0-9_]+$/.test(sessionId)) throw new StripeError('Identificador de sesión de Stripe no válido.');
+  const res = await postIdempotente(secretKey, `/checkout/sessions/${encodeURIComponent(sessionId)}/expire`, new URLSearchParams());
+  if (res.ok) return true;
+  // 400: ya no está abierta; 404: no es de esta cuenta o de este modo.
+  if (res.status === 400 || res.status === 404) return false;
+  throw new StripeError(`Stripe respondió HTTP ${res.status}`);
+}
+
+/**
  * Verifica la firma de un webhook de Stripe (cabecera `Stripe-Signature`, formato
  * `t=<ts>,v1=<hmac>`): HMAC-SHA256 de `${t}.${rawBody}` con el secreto del
  * endpoint, comparado en tiempo constante, y con tolerancia de tiempo (anti-replay).
