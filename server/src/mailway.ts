@@ -114,6 +114,15 @@ export class MailwayError extends Error {
   }
 }
 
+/**
+ * «No existe», dicho por Mailway. Con Mailway parado se prueba la dirección
+ * pública y Traefik también contesta 404, pero en texto y sin `code`: eso no
+ * dice nada del cliente ni del dominio y nunca puede darse por borrado.
+ */
+export function noExisteEnMailway(err: unknown): boolean {
+  return err instanceof MailwayError && err.status === 404 && err.code !== null;
+}
+
 // ---------- tipos del contrato (solo lo que Skyway usa; todo tolerante) ----------
 
 export interface MailwayEndpoint {
@@ -959,7 +968,7 @@ export async function getClientByRef(externalRef: string): Promise<MailwayClient
     );
     return res.client ?? null;
   } catch (err) {
-    if (err instanceof MailwayError && err.status === 404) return null;
+    if (noExisteEnMailway(err)) return null;
     throw err;
   }
 }
@@ -1494,6 +1503,20 @@ export function resetMailboxPassword(mailboxId: string): Promise<{ ok: boolean; 
   return mailwayFetch(`/api/mailboxes/${enc(mailboxId)}/password`, { method: 'POST', body: {} });
 }
 
+/**
+ * Elimina un dominio de correo con sus buzones (RGPD 2, `supresion.ts`). La
+ * confirmación es el propio dominio, como en el panel de Mailway. Mailway
+ * conserva el tráfico 12 meses (Ley 25/2007) aunque el buzón ya no exista.
+ */
+export async function deleteMailwayDomain(domainId: string, domain: string): Promise<void> {
+  await mailwayFetch(`/api/domains/${enc(domainId)}?confirm=${encodeURIComponent(domain)}`, { method: 'DELETE' });
+}
+
+/** Elimina un cliente de Mailway ya sin dominios (si le queda alguno, 409 `client_has_domains`). */
+export async function deleteMailwayClient(clientId: string): Promise<void> {
+  await mailwayFetch(`/api/clients/${enc(clientId)}`, { method: 'DELETE' });
+}
+
 export async function deleteMailbox(mailboxId: string): Promise<void> {
   await mailwayFetch(`/api/mailboxes/${enc(mailboxId)}`, { method: 'DELETE' });
 }
@@ -1526,6 +1549,8 @@ export function createApiKey(input: {
   clientId: string;
   name: string;
   senderMailboxId: string;
+  /** Envíos al día de esta clave; sin él, solo cuenta el límite del plan. */
+  dailyLimit?: number;
 }): Promise<{ key: string; info: MailwayApiKeyInfo }> {
   return mailwayFetch('/api/apikeys', { method: 'POST', body: input });
 }
@@ -2024,7 +2049,7 @@ export async function getClientByRefWithin(externalRef: string, timeoutMs: numbe
     });
     return res.client ?? null;
   } catch (err) {
-    if (err instanceof MailwayError && err.status === 404) return null;
+    if (noExisteEnMailway(err)) return null;
     throw err;
   }
 }

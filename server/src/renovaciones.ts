@@ -27,9 +27,10 @@ import { getBillingAutomation } from './billingsettings';
 import { brandName, fechaCorreo, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
 import { getBillingProfile } from './company';
 import { aniversario, primeraRenovacion } from './cuotaanual';
+import { cuotaDelDominio, cuotasDeDominio, dominiosPorCuota, estaIncluida, facturaDeAnualidad, nombraDominio, terminacion } from './cuotadominio';
 import { mailReady } from './correo';
 import { skywayPublicUrl } from './sso';
-import { getWorkspace, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe } from './db';
+import { getInvoice, getWorkspace, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, updateSubscription } from './db';
 import { RegistradorError, asegurarNameservers, caducidadEnRegistrador, desactivarRenovacionAutomatica, renovarEnRegistrador } from './registrador';
 import { id as newId, safeParse } from './util';
 
@@ -92,6 +93,7 @@ interface CuotaAnual {
   price_cents: number;
   tax_rate: number;
   tax_exempt: number;
+  es_dominio: number;
 }
 
 export interface Renovacion {
@@ -102,12 +104,19 @@ export interface Renovacion {
   baseCents: number;
   totalCents: number;
   currency: string;
+  /** Lleva la cuota de un dominio, con su propia factura: si ya está emitida o aún no. */
+  facturaDominio?: 'pendiente' | 'emitida';
+  /** Dominio que se renueva, si se sabe cuál es. */
+  dominio?: { dominio: string; expiraMs: number | null } | null;
+  /** Lleva algo más que dominios. */
+  otrosServicios?: boolean;
 }
 
 function cuotasAnuales(workspaceId?: string): CuotaAnual[] {
   return negocioAll<CuotaAnual>(
     `SELECT s.id, s.workspace_id, s.qty, s.unit_cents, s.currency, s.started_at, s.created_at,
-            p.name AS producto, p.price_cents, p.tax_rate, p.tax_exempt
+            p.name AS producto, p.price_cents, p.tax_rate, p.tax_exempt,
+            json_extract(p.provision, '$.kind') = 'domain' AS es_dominio
      FROM workspace_subscriptions s JOIN catalog_products p ON p.id = s.product_id
      WHERE s.interval = 'yearly' AND s.status = 'active'${workspaceId ? ' AND s.workspace_id = ?' : ''}
      ORDER BY s.workspace_id, s.started_at`,
@@ -119,7 +128,8 @@ function cuotasAnuales(workspaceId?: string): CuotaAnual[] {
  * Próxima renovación de cada cuenta con cuotas anuales activas, agrupando las
  * que caen el mismo día (un correo por fecha, no uno por línea). El importe es
  * el previsto: el precio pactado (o el de tarifa con el descuento de la cuenta)
- * más su IVA; la factura del ciclo es la que manda.
+ * más su IVA; la factura del ciclo es la que manda. Un dominio ya pagado, o
+ * incluido en un plan, no se recuerda.
  */
 export function proximasRenovaciones(nowMs: number, workspaceId?: string): Renovacion[] {
   const grupos = new Map<string, Renovacion>();
@@ -140,8 +150,18 @@ export function proximasRenovaciones(nowMs: number, workspaceId?: string): Renov
     const base = Math.round(unidad * c.qty);
     const iva = c.tax_exempt ? 0 : Math.round((base * c.tax_rate) / 100);
     const clave = `${c.workspace_id}:${vence}`;
-    const g = grupos.get(clave) ?? { workspaceId: c.workspace_id, venceMs: vence, conceptos: [], baseCents: 0, totalCents: 0, currency: c.currency.toUpperCase() };
+    const factura = c.es_dominio ? facturaDeAnualidad(c.workspace_id, c.id, vence) : null;
+    if (c.es_dominio && (base === 0 || factura?.status === 'paid')) continue;
+    const g: Renovacion = grupos.get(clave) ?? { workspaceId: c.workspace_id, venceMs: vence, conceptos: [], baseCents: 0, totalCents: 0, currency: c.currency.toUpperCase() };
     g.conceptos.push(c.producto);
+    if (c.es_dominio) {
+      // Con dos dominios el mismo día, la factura se da por emitida solo si lo están las dos.
+      g.facturaDominio = factura?.status === 'issued' && g.facturaDominio !== 'pendiente' ? 'emitida' : 'pendiente';
+      const d = dominiosPorCuota(c.workspace_id).get(c.id);
+      g.dominio ??= d ? { dominio: d.dominio, expiraMs: d.expira_at } : null;
+    } else {
+      g.otrosServicios = true;
+    }
     g.baseCents += base;
     g.totalCents += base + iva;
     grupos.set(clave, g);
@@ -175,9 +195,15 @@ export function textoRecordatorioRenovacion(
   const conceptos = varios ? `${r.conceptos.slice(0, -1).join(', ')} y ${r.conceptos[r.conceptos.length - 1]}` : r.conceptos[0];
   const paragraphs = [
     `${varios ? 'Los servicios indicados en el resumen se renuevan' : 'El servicio indicado en el resumen se renueva'} por un año en la fecha de renovación.`,
-    'Recibirá la factura en esta dirección y podrá pagarla desde el Área de clientes.',
+    r.facturaDominio !== 'emitida'
+      ? 'Recibirá la factura en esta dirección y podrá pagarla desde el Área de clientes.'
+      : r.otrosServicios
+        ? 'La factura del dominio ya está emitida; la de los demás servicios la recibirá en esta dirección. Puede pagarlas desde el Área de clientes.'
+        : 'La factura ya está emitida. Puede pagarla desde el Área de clientes.',
   ];
-  if (dominio) {
+  if (r.facturaDominio) {
+    paragraphs.push('**El dominio se renueva una vez cobrada su factura**: si no se paga, al caducar dejan de funcionar la web y el correo que lo utilicen.');
+  } else if (dominio) {
     paragraphs.push(
       'Con esta renovación se renueva también su dominio. **El dominio se renueva una vez cobrada la factura**: si no se paga, deja de funcionar al caducar, con la web y el correo que dependen de él.',
     );
@@ -239,7 +265,8 @@ async function enviarRecordatorio(fila: FilaRecordatorio, r: Renovacion, dias: n
     if (!mailReady()) return fallo('No hay correo saliente configurado.');
     if (!destino) return fallo('La cuenta no tiene correo de facturación.');
     const profile = getBillingProfile();
-    const dominio = dominioDeCuenta(ws.id);
+    // Con cuota propia, el dominio solo figura en el recordatorio de su cuota; sin ella, va con la renovación de la web.
+    const dominio = r.facturaDominio ? r.dominio ?? null : cuotasDeDominio(ws.id).length > 0 ? null : dominioDeCuenta(ws.id);
     const texto = textoRecordatorioRenovacion(r, dias, brandName(), dominio);
     const base = portalPublicUrl();
     const res = await sendBrandMail({
@@ -332,16 +359,21 @@ interface FilaRenovacion {
 }
 
 /**
- * Factura PAGADA que cubre la renovación del dominio que caduca en `expiraMs`,
- * o null. Vale una de estas dos, dentro de la ventana de la renovación (de
- * `VENTANA_RENOVAR_DIAS + 30` días antes de caducar a un mes después):
- * - la factura del ciclo cuyo periodo contiene el aniversario de una cuota
- *   anual de la cuenta y que la cobra («<producto> (anual)», la línea que
- *   escribe el ciclo); o
- * - una factura cuyo concepto nombra el dominio (la renovación facturada a mano).
- * Una factura emitida y sin pagar no cuenta nunca: no se renueva sin cobrar.
+ * Factura PAGADA que cubre la renovación del dominio que caduca en `expiraMs`, o
+ * null. Una factura emitida y sin pagar no cuenta nunca: no se renueva sin cobrar.
+ *
+ * - Con cuota propia del dominio, la que cobra esa cuota. La renovación de la web
+ *   o de los buzones no lo cubre.
+ * - Con la cuota a 0 € (incluido en un plan), la última factura pagada de la
+ *   cuenta, siempre que esté al corriente.
+ * - Sin cuota de dominio (cuentas anteriores), la de cualquier cuota anual.
+ * - En todos los casos, una factura cuyo concepto nombra el dominio.
  */
 export function facturaDeRenovacion(workspaceId: string, dominio: string, expiraMs: number): string | null {
+  return buscarFacturaDeRenovacion(workspaceId, dominio, expiraMs, 'paid');
+}
+
+function buscarFacturaDeRenovacion(workspaceId: string, dominio: string, expiraMs: number, estado: 'paid' | 'issued'): string | null {
   const desde = expiraMs - (VENTANA_RENOVAR_DIAS + 30) * DAY;
   const hasta = expiraMs + 31 * DAY;
   const cuotas = negocioAll<{ id: string; started_at: number; created_at: number; producto: string }>(
@@ -350,24 +382,37 @@ export function facturaDeRenovacion(workspaceId: string, dominio: string, expira
     workspaceId,
   );
   const facturas = negocioAll<{ id: string; lines: string; period_start: number; period_end: number; issued_at: number | null; created_at: number }>(
-    "SELECT id, lines, period_start, period_end, issued_at, created_at FROM workspace_invoices WHERE workspace_id = ? AND status = 'paid' AND total_cents > 0 ORDER BY created_at DESC",
+    'SELECT id, lines, period_start, period_end, issued_at, created_at FROM workspace_invoices WHERE workspace_id = ? AND status = ? AND total_cents > 0 ORDER BY created_at DESC',
     workspaceId,
+    estado,
   );
-  const nombre = dominio.toLowerCase();
+  const suya = cuotaDelDominio(workspaceId, dominio);
+  if (suya && estaIncluida(suya)) {
+    const alCorriente = suya.status === 'active' && (getWorkspace(workspaceId)?.dunning_stage ?? 0) === 0;
+    if (estado !== 'paid' || !alCorriente) return null;
+    // En un plan de pago anual, la factura del primer año no cubre el segundo: tiene que ser de la ventana.
+    return facturas.find((f) => (f.issued_at ?? f.created_at) >= desde && (f.issued_at ?? f.created_at) <= hasta)?.id ?? null;
+  }
+  // Cuotas de dominio que pueden pagar este: la suya o, si no se sabe cuál es, las de su terminación.
+  const deDominio = cuotasDeDominio(workspaceId).filter((c) => !estaIncluida(c));
+  const validas = new Set((suya ? [suya] : deDominio.filter((c) => c.extension === null || c.extension === terminacion(dominio))).map((c) => c.id));
+  const otros = negocioAll<{ dominio: string }>('SELECT dominio FROM registros_dominio WHERE workspace_id = ? AND dominio <> ?', workspaceId, dominio);
+
   for (const f of facturas) {
-    const lineas = safeParse<{ label?: unknown; annualFee?: { subscriptionId: string; dueAt: number } }[]>(f.lines, []);
-    const etiquetas = (Array.isArray(lineas) ? lineas : []).map((l) => (typeof l?.label === 'string' ? l.label : ''));
+    const crudas = safeParse<{ label?: unknown; annualFee?: { subscriptionId: string; dueAt: number } }[]>(f.lines, []);
+    const lineas = (Array.isArray(crudas) ? crudas : []).map((l) => ({ label: typeof l?.label === 'string' ? l.label : '', annualFee: l?.annualFee }));
     const emitida = f.issued_at ?? f.created_at;
-    if (emitida >= desde && emitida <= hasta && etiquetas.some((e) => e.toLowerCase().includes(nombre))) return f.id;
+    if (emitida >= desde && emitida <= hasta && lineas.some((l) => nombraDominio(l.label, dominio))) return f.id;
     // La anualidad de una pausa se cobra en un periodo posterior: manda el vencimiento de su línea.
-    const cobra = (Array.isArray(lineas) ? lineas : []).some((l) => {
-      const c = l?.annualFee && cuotas.find((x) => x.id === l.annualFee!.subscriptionId);
-      return !!c && l.annualFee!.dueAt >= desde && l.annualFee!.dueAt <= hasta && (primeraRenovacion(c) === 0 || l.annualFee!.dueAt !== c.started_at);
+    const cobra = lineas.some((l) => {
+      const c = l.annualFee && cuotas.find((x) => x.id === l.annualFee!.subscriptionId);
+      if (!c || (deDominio.length > 0 && (!validas.has(c.id) || otros.some((o) => nombraDominio(l.label, o.dominio))))) return false;
+      return l.annualFee!.dueAt >= desde && l.annualFee!.dueAt <= hasta && (primeraRenovacion(c) === 0 || l.annualFee!.dueAt !== c.started_at);
     });
     if (cobra) return f.id;
+    if (deDominio.length > 0) continue;
     for (const c of cuotas) {
-      const linea = `${c.producto} (anual)`;
-      if (!etiquetas.some((e) => e.startsWith(linea))) continue;
+      if (!lineas.some((l) => l.label.startsWith(`${c.producto} (anual)`))) continue;
       for (let k: number = primeraRenovacion(c); k < 200; k++) {
         const a = aniversario(c.started_at, k);
         if (a > hasta) break;
@@ -405,7 +450,7 @@ function renovado(d: FilaDominio, filaId: string, nuevaMs: number, facturaId: st
 }
 
 /** Aviso a la administración sobre la renovación de un dominio: los datos del dominio van en el resumen. */
-async function avisarAdministracion(d: FilaDominio, expiraMs: number, titulo: string, parrafos: string[], motivo?: string): Promise<void> {
+async function avisarAdministracion(d: FilaDominio, expiraMs: number, titulo: string, parrafos: string[], motivo?: string, clave = `renovacion-dominio:${d.dominio}:${expiraMs}`): Promise<void> {
   const panel = skywayPublicUrl();
   await notifyAdmin({
     subject: `${titulo}: ${d.dominio}`,
@@ -423,8 +468,67 @@ async function avisarAdministracion(d: FilaDominio, expiraMs: number, titulo: st
     ],
     action: panel && d.workspace_id ? { label: 'Ver la cuenta', url: `${panel}/workspaces/${d.workspace_id}?tab=facturacion` } : undefined,
     workspaceId: d.workspace_id,
-    dedupeKey: `renovacion-dominio:${d.dominio}:${expiraMs}`,
+    dedupeKey: clave,
   });
+}
+
+/**
+ * Aviso al cliente de que su dominio no se renovará si no paga (punto 6 de las
+ * condiciones de dominios). Solo con la factura emitida y el aviso de impago
+ * activado. Devuelve qué ha ocurrido, para contárselo a la administración.
+ */
+async function avisarClienteSinPagar(d: FilaDominio, expiraMs: number): Promise<string> {
+  const ws = d.workspace_id ? getWorkspace(d.workspace_id) : undefined;
+  const facturaId = ws && buscarFacturaDeRenovacion(ws.id, d.dominio, expiraMs, 'issued');
+  const factura = facturaId ? getInvoice(facturaId) : undefined;
+  if (!ws || !factura) return 'El cliente no ha recibido ningún aviso: no hay una factura emitida de esta renovación. Revisa sus borradores.';
+  if (!getBillingAutomation().emailOnOverdue) return 'El cliente no ha recibido ningún aviso: el aviso de impago por correo está desactivado.';
+  const destino = ws.billing_email?.trim() ?? '';
+  if (!destino || !mailReady()) return 'No se ha podido avisar al cliente por correo: falta su correo de facturación o el correo saliente.';
+  const base = portalPublicUrl();
+  const r = await sendBrandMail({
+    to: destino,
+    kind: 'renewal_reminder',
+    workspaceId: ws.id,
+    replyTo: getBillingProfile().email || undefined,
+    formal: true,
+    subject: `Su dominio ${d.dominio} está pendiente de pago · ${brandName()}`,
+    label: 'Dominio',
+    preheader: `El dominio caduca el ${fechaCorreo(expiraMs)}.`,
+    heading: 'La renovación de su dominio está pendiente de pago',
+    paragraphs: [
+      saludoCorreo(ws.contact_name || ws.name),
+      'No nos consta el pago de la factura de renovación de su dominio. **Sin ese pago, el dominio no se renovará.**',
+      'Al caducar dejarán de funcionar la web y el correo que lo utilicen, y otra persona podrá registrarlo. Sus demás servicios no cambian.',
+      'Si ya ha realizado el pago, no es necesario que haga nada.',
+    ],
+    details: [
+      { label: 'Dominio', value: d.dominio },
+      { label: 'Fecha de caducidad', value: fechaCorreo(expiraMs) },
+      { label: 'Factura', value: factura.number ?? factura.id },
+      { label: 'Importe con IVA', value: importe(factura.total_cents, factura.currency) },
+    ],
+    action: base ? { label: 'Ver las facturas', url: `${base}/clientes/facturas` } : undefined,
+    idempotencyKey: `dominio-sin-pagar:${d.dominio}:${expiraMs}`,
+  });
+  auditSystem(r.ok ? 'renewal_reminder_sent' : 'renewal_reminder_failed', `${ws.name}: dominio ${d.dominio} pendiente de pago${r.ok ? '' : `: ${r.error.slice(0, 200)}`}`, { type: 'workspace', id: ws.id });
+  return r.ok ? 'El cliente ha recibido un aviso por correo.' : 'No se ha podido avisar al cliente por correo.';
+}
+
+/**
+ * Un dominio perdido no se vuelve a facturar: termina su cuota. La factura
+ * emitida y sin pagar la decide una persona (anularla es un acto fiscal).
+ */
+async function terminarCuota(d: FilaDominio, cuotaId: string, expiraMs: number): Promise<void> {
+  updateSubscription(cuotaId, { status: 'cancelled', cancelled_at: Date.now() });
+  auditSystem('domain_fee_ended', `${d.dominio}: caducado sin pagar`, d.workspace_id ? { type: 'workspace', id: d.workspace_id } : undefined);
+  const facturaId = d.workspace_id && buscarFacturaDeRenovacion(d.workspace_id, d.dominio, expiraMs, 'issued');
+  const numero = facturaId ? getInvoice(facturaId)?.number ?? facturaId : null;
+  await avisarAdministracion(d, expiraMs, 'Dominio caducado sin pagar', [
+    'La renovación no se ha pagado y ha terminado el plazo para recuperarlo. Su cuota anual queda cancelada y no se volverá a facturar.',
+    ...(numero ? [`La factura ${numero} sigue emitida y sin cobrar. Si no se va a reclamar, emite su rectificativa.`] : []),
+  ], undefined, `dominio-caducado:${d.dominio}:${expiraMs}`);
+  resolveAlertsByDedupe(`renovacion-dominio:${d.dominio}:${expiraMs}`);
 }
 
 /** Correcciones de los servidores de nombres tras las que se deja de insistir y se avisa a una persona. */
@@ -541,11 +645,15 @@ async function renovarDominio(d: FilaDominio, nowMs: number): Promise<void> {
   //    pasada la gracia, se da por caducado.
   if (!factura) {
     if (nowMs > expira + GRACIA_TRAS_CADUCAR_DIAS * DAY) {
+      // Antes de marcarlo: un dominio caducado ya no se empareja con su cuota.
+      const cuota = d.workspace_id ? cuotaDelDominio(d.workspace_id, d.dominio) : null;
       if (p) marcarPeriodo(p.id, { estado: 'caducado' });
       else negocioRun(
         `INSERT OR IGNORE INTO renovaciones_dominio (id, dominio, workspace_id, expira_at, estado, created_at, updated_at) VALUES (?, ?, ?, ?, 'caducado', ?, ?)`,
         newId('rdom'), d.dominio, d.workspace_id, expira, nowMs, nowMs,
       );
+      // En Cloudflare el dominio puede seguir vivo (se renueva a cargo de Nubimio): lo decide una persona.
+      if (cuota && !estaIncluida(cuota) && d.registrador !== 'cloudflare') await terminarCuota(d, cuota.id, expira);
       return;
     }
     if (p || nowMs < expira - AVISO_SIN_COBRO_DIAS * DAY) return;
@@ -555,11 +663,9 @@ async function renovarDominio(d: FilaDominio, nowMs: number): Promise<void> {
     );
     if (n !== 1) return;
     auditSystem('domain_renewal_unpaid', `${d.dominio} (${nombreCuenta(d.workspace_id)}), caduca el ${fechaUtc(expira)}`, d.workspace_id ? { type: 'workspace', id: d.workspace_id } : undefined);
-    await avisarAdministracion(
-      d,
-      expira,
-      'Dominio sin renovar por falta de cobro',
-      d.registrador === 'cloudflare'
+    const avisoCliente = await avisarClienteSinPagar(d, expira);
+    await avisarAdministracion(d, expira, 'Dominio sin renovar por falta de cobro', [
+      ...(d.registrador === 'cloudflare'
         ? [
             'La renovación anual del dominio no consta pagada.',
             'Cloudflare lo renovará automáticamente a cargo de Nubimio al caducar: su API no permite renovar a demanda. Si no quieres renovarlo, desactiva la renovación automática en el panel de Cloudflare.',
@@ -569,8 +675,9 @@ async function renovarDominio(d: FilaDominio, nowMs: number): Promise<void> {
             'La renovación anual del dominio no consta pagada.',
             'No se renovará: la renovación automática del registrador está desactivada. Si el cliente paga antes de caducar (o en los 30 días siguientes), se renueva automáticamente.',
             'Si prefieres renovarlo igualmente, hazlo en el panel de Dondominio.',
-          ],
-    );
+          ]),
+      avisoCliente,
+    ]);
     return;
   }
 

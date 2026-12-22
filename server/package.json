@@ -1,6 +1,6 @@
 {
   "name": "@skyway/server",
-  "version": "0.51.0",
+  "version": "0.56.0",
   "private": true,
   "main": "dist/index.js",
   "scripts": {

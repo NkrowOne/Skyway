@@ -65,7 +65,7 @@ export function IaInterna() {
             <Cuerpo>
               <Field
                 label="Clave de Anthropic para uso interno"
-                hint={e.configurada ? 'Ya configurada. Si se deja vacío, no cambia.' : 'Sin ella, las respuestas se leen y se contestan a mano.'}
+                hint={e.configurada ? 'Ya configurada. Si se deja vacío, no cambia.' : 'Sin ella, las respuestas se leen y se contestan manualmente.'}
               >
                 <input
                   className="input font-mono"

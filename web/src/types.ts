@@ -458,7 +458,7 @@ export interface InvoiceLine {
    */
   chargeId?: string;
   /** Anualidad que cobra la línea (suscripción y vencimiento): constancia de que ya está facturada. */
-  annualFee?: { subscriptionId: string; dueAt: number };
+  annualFee?: { subscriptionId: string; dueAt: number; domain?: boolean };
 }
 
 export interface TaxBreakdownEntry {

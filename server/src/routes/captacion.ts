@@ -44,6 +44,7 @@ import {
   respuestasCaptacionTick,
   vistaBuzones,
   vistaSegura,
+  type SinRevocar,
   type UsoBuzon,
 } from '../captacionrespuestas';
 import {
@@ -79,6 +80,12 @@ const DIA_MS = 86_400_000;
 
 /** Como el `crearSlug` de la herramienta: a-z, 0-9 y guiones, hasta 40. */
 const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
+
+/** Para la actividad: qué credenciales siguen activas en Mailway. */
+function avisoSinRevocar(cuales: SinRevocar[]): string {
+  const nombres = cuales.map((c) => (c === 'contrasena' ? 'la contraseña de aplicación' : 'la clave de envío'));
+  return nombres.length ? ` · sin revocar en Mailway: ${nombres.join(' y ')}` : '';
+}
 
 const usoSchema = z.enum(USOS_BUZON as [UsoBuzon, ...UsoBuzon[]]);
 const correo = z.string().trim().min(3).max(254);
@@ -289,7 +296,7 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
       const { slug } = req.params as { slug: string };
       if (!getCaptacionOportunidad(slug)) return reply.code(404).send({ error: 'No existe esa oportunidad.', code: 'not_found' });
       const nueva = marcarCaptacionRespondio(slug, Date.now());
-      if (nueva) anotar(req, 'captacion_respondio', { type: 'captacion_oportunidad', id: slug, detail: 'apuntado a mano' });
+      if (nueva) anotar(req, 'captacion_respondio', { type: 'captacion_oportunidad', id: slug, detail: 'apuntado manualmente' });
       return { ok: true, nueva };
     });
   });
@@ -426,9 +433,9 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
           audit(req, 'respuestas_conectadas', {
             type: 'settings',
             id: `captacion.${uso.data}`,
-            detail: `${body.data.buzon}${r.anteriorRevocada ? ' (contraseña anterior revocada)' : ''}`,
+            detail: `${body.data.buzon}${r.anteriorRevocada ? ' (contraseña anterior revocada)' : ''}${avisoSinRevocar(r.sinRevocar)}`,
           });
-          return { ok: true, buzones: vistaBuzones() };
+          return { ok: true, sinRevocar: r.sinRevocar, buzones: vistaBuzones() };
         } catch (err) {
           if (err instanceof ConexionRespuestasError) return reply.code(err.status).send({ error: err.message, code: err.code });
           throw err;
@@ -439,13 +446,13 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
     admin.delete('/api/captacion-admin/buzones/:uso', { preHandler: requireSession }, async (req, reply) => {
       const uso = usoSchema.safeParse((req.params as { uso: string }).uso);
       if (!uso.success) return reply.code(404).send({ error: 'No existe ese buzón.', code: 'not_found' });
-      const revocada = await quitarBuzon(uso.data);
+      const sinRevocar = await quitarBuzon(uso.data);
       audit(req, 'respuestas_desconectadas', {
         type: 'settings',
         id: `captacion.${uso.data}`,
-        ...(revocada ? {} : { detail: 'la contraseña de aplicación sigue en Mailway: hay que revocarla allí' }),
+        ...(sinRevocar.length ? { detail: avisoSinRevocar(sinRevocar).trim() } : {}),
       });
-      return { ok: true, revocada, buzones: vistaBuzones() };
+      return { ok: true, sinRevocar, buzones: vistaBuzones() };
     });
 
     admin.get('/api/captacion-admin/keys', async () => ({ keys: listCaptacionKeys().map(vistaClave) }));

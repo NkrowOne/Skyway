@@ -397,6 +397,8 @@ export interface MeasuredAiRequest {
   estimated: boolean;
   /** Vía congelada al empezar la petición. */
   via: AiBillingMode;
+  /** Clave incluida en el servicio, también congelado: se mide y gasta presupuesto, pero no se factura. */
+  incluida: boolean;
 }
 
 /**
@@ -427,6 +429,7 @@ export function recordAiRequest(m: MeasuredAiRequest): { recorded: boolean; cost
     provider: m.provider,
     model: m.model,
     billing: m.via,
+    incluida: m.incluida,
     currency: currency.toUpperCase(),
     tokensIn: t.in,
     tokensCacheRead: t.cacheRead,

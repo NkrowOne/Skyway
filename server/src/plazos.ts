@@ -20,12 +20,15 @@
  *   `contratos_fin` y se borran 5 años después. Si no hay fin anotado y la
  *   cuenta ya no existe, cuentan desde la última aceptación. Criterio de
  *   Legal: el fin es el día en que termina el último servicio (baja o corte
- *   definitivo por impago), no el borrado de la cuenta; RGPD 2 lo anotará ahí.
+ *   definitivo por impago), no el borrado de la cuenta; lo anota RGPD 2
+ *   (`supresion.ts`). Si el cliente vuelve, ese fin deja de contar
+ *   (`reanudarContratos`): los 5 años son desde el fin del último servicio.
  * - Documentos y contratos (`documentos`, con sus PDF): igual que las
  *   aceptaciones, 5 años desde el fin. Con una reclamación abierta no se borran,
  *   y los propios de Nubimio (contratos con proveedores), tampoco.
  * - Facturas (`workspace_invoices`): nunca se borran solas. Pasados 6 años
  *   desde su emisión se abre un aviso para revisarlas con el asesor.
+ * - Gastos (`gastos`, con sus justificantes): igual que las facturas.
  *
  * Las alertas resueltas tienen su propio plazo, más corto (`db.ts`, 90 días).
  * Las conversaciones de WhatsApp entrarán aquí cuando exista el bot.
@@ -33,6 +36,7 @@
 import { insertAlert, negocioGet, negocioRun, getSetting, setSetting } from './db';
 import { auditSystem } from './audit';
 import { purgarDocumentos } from './documentos';
+import { reanudarContratos } from './legal';
 
 export interface Plazo {
   id: string;
@@ -52,6 +56,7 @@ export const PLAZOS: readonly Plazo[] = [
   { id: 'aceptaciones', tabla: 'aceptaciones_legales', columna: 'at', meses: 60, motivo: 'Prueba de la aceptación del contrato: 5 años desde su fin (art. 1964 CC)' },
   { id: 'documentos', tabla: 'documentos', columna: 'updated_at', meses: 60, motivo: 'Contratos y documentos del cliente: 5 años desde el fin del contrato (art. 1964 CC)' },
   { id: 'facturas', tabla: 'workspace_invoices', columna: 'issued_at', meses: 72, motivo: 'Facturas: 6 años (art. 30 Código de Comercio). Solo avisa, no borra' },
+  { id: 'gastos', tabla: 'gastos', columna: 'fecha', meses: 72, motivo: 'Facturas recibidas: 6 años (art. 30 Código de Comercio). Solo avisa, no borra' },
 ];
 
 /** El asunto de un correo enviado se vacía a los 30 días. */
@@ -91,6 +96,8 @@ export interface ResultadoPurga {
   documentos: number;
   /** Facturas con más de 6 años: no se borran, se avisa. */
   facturas_antiguas: number;
+  /** Gastos con más de 6 años: igual. */
+  gastos_antiguos: number;
 }
 
 /** Borra lo que ha pasado su plazo. Las facturas nunca: solo se cuentan y se avisa. */
@@ -104,6 +111,8 @@ export function purgarPlazos(ahora = Date.now()): ResultadoPurga {
   );
   const respuestas = negocioRun('DELETE FROM captacion_respuestas WHERE recibida_at < ?', haceMeses(ahora, meses('respuestas')));
   const corteAceptaciones = haceMeses(ahora, meses('aceptaciones'));
+  // Antes de borrar: el fin de quien ha vuelto, o tiene un servicio en marcha, no cuenta.
+  reanudarContratos(null, corteAceptaciones);
   // Con el fin anotado, 5 años desde el fin. Sin él y sin cuenta (un borrado
   // anterior a este cambio), 5 años desde la última aceptación de esa cuenta.
   // Con la cuenta viva el contrato sigue: no se toca.
@@ -147,7 +156,17 @@ export function purgarPlazos(ahora = Date.now()): ResultadoPurga {
       dedupe_key: 'plazos:facturas_antiguas',
     });
   }
-  return { actividad, correo_enviado, asunto_correo, captacion, respuestas, aceptaciones, documentos, facturas_antiguas };
+  const gastos_antiguos = negocioGet<{ n: number }>('SELECT COUNT(*) AS n FROM gastos WHERE fecha < ?', new Date(haceMeses(ahora, meses('gastos'))).toISOString().slice(0, 10))?.n ?? 0;
+  if (gastos_antiguos > 0) {
+    insertAlert({
+      severity: 'info',
+      type: 'plazos_gastos',
+      title: 'Gastos con más de 6 años',
+      message: `Hay ${gastos_antiguos} gastos con más de 6 años. No se borran automáticamente: revísalos con el asesor fiscal antes de decidir.`,
+      dedupe_key: 'plazos:gastos_antiguos',
+    });
+  }
+  return { actividad, correo_enviado, asunto_correo, captacion, respuestas, aceptaciones, documentos, facturas_antiguas, gastos_antiguos };
 }
 
 const CLAVE_ULTIMA = 'plazos:ultima_purga';

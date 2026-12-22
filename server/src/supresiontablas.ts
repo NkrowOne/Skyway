@@ -1,0 +1,63 @@
+/**
+ * Qué hace la supresión (`supresion.ts`) con cada tabla que lleva
+ * `workspace_id`. `server/test/supresion-tablas.test.ts` exige que estén todas:
+ * una tabla nueva con datos de una cuenta no se puede añadir sin decidir aquí
+ * qué pasa con ella cuando el cliente pide que se supriman (Arquitecto).
+ */
+export type Destino = 'se_borra' | 'se_vacia' | 'se_conserva';
+
+export const DESTINO_DE_TABLAS: Readonly<Record<string, readonly [Destino, string]>> = {
+  // Personas, accesos y conversaciones.
+  users: ['se_borra', 'Con sus sesiones, llaves y códigos'],
+  portal_login_tokens: ['se_borra', 'Enlaces de acceso'],
+  sso_tickets: ['se_borra', 'Saltos de un solo uso'],
+  whatsapp_numbers: ['se_borra', 'Números verificados'],
+  whatsapp_verifications: ['se_borra', 'Códigos y números por verificar'],
+  whatsapp_acciones: ['se_borra', 'Acciones pendientes del bot'],
+  whatsapp_conversations: ['se_borra', 'Con sus mensajes'],
+  workspace_api_keys: ['se_borra', 'Claves de IA'],
+  alerts: ['se_borra', 'Avisos con el nombre de la cuenta'],
+  projects: ['se_borra', 'Con sus servicios, volúmenes, bases y copias'],
+  // Filas que se quedan sin los datos personales.
+  requests: ['se_vacia', 'Quién y qué pidió'],
+  quotes: ['se_vacia', 'Con deuda, los aceptados se conservan hasta cobrar'],
+  mail_log: ['se_vacia', 'Destinatario y asunto'],
+  altas_web: ['se_vacia', 'Negocio, municipio, buzones y enlaces; su historial se borra'],
+  provision_jobs: ['se_vacia', 'Detalle de lo que se activó'],
+  exportaciones: ['se_vacia', 'Se borra el ZIP; queda la fecha de la entrega'],
+  documentos: ['se_vacia', 'Se borran los que no prueban un contrato; los firmados, 5 años'],
+  // Prueba, contabilidad y medidas sin datos personales.
+  supresiones: ['se_conserva', 'El propio registro de la supresión (art. 5.2 del RGPD)'],
+  aceptaciones_legales: ['se_conserva', '5 años desde el fin del contrato (art. 1964.2 CC)'],
+  contratos_fin: ['se_conserva', 'Desde cuándo cuentan esos 5 años'],
+  audit_log: ['se_conserva', '12 meses, por seguridad'],
+  workspace_invoices: ['se_conserva', '6 años (art. 30 del Código de Comercio)'],
+  gastos: ['se_conserva', '6 años (art. 30 del Código de Comercio); la cuenta, solo por su código'],
+  stripe_cobros: ['se_conserva', 'Contabilidad del cobro, sin datos personales'],
+  pending_charges: ['se_conserva', 'Conceptos por facturar, sin datos personales'],
+  workspace_subscriptions: ['se_conserva', 'Qué se contrató y cuándo, sin datos personales'],
+  workspace_plan_periods: ['se_conserva', 'Historial del plan, sin datos personales'],
+  registros_dominio: ['se_conserva', 'El dominio sigue siendo del cliente: hace falta para su traslado'],
+  renovaciones_dominio: ['se_conserva', 'Igual que el registro del dominio'],
+  recordatorios_renovacion: ['se_conserva', 'Fechas de los avisos, sin destinatario'],
+  avisos_impago: ['se_conserva', 'Fechas de los avisos, sin destinatario'],
+  cortes_impago: ['se_conserva', 'Estado del corte, sin datos personales'],
+  cortes_impago_servicios: ['se_conserva', 'Estado del corte, sin datos personales'],
+  cuenta_casos: ['se_conserva', 'Qué contratos le corresponden, sin datos personales'],
+  ai_usage_events: ['se_conserva', 'Consumo facturado: cantidades, sin el contenido'],
+  ai_usage_hourly: ['se_conserva', 'Consumo facturado: cantidades, sin el contenido'],
+  service_metrics_hourly: ['se_conserva', 'Medidas de consumo'],
+  usage_meter_hourly: ['se_conserva', 'Medidas de consumo'],
+  workspace_quota_hourly: ['se_conserva', 'Medidas de consumo'],
+};
+
+/**
+ * `altas_web` guarda lo que el cliente escribe en su enlace y crece con cada
+ * mejora del alta: aquí va cada columna que NO se vacía. La prueba falla con
+ * una nueva hasta que se vacíe en `vaciarDatosPersonales` o se apunte aquí.
+ */
+export const ALTAS_WEB_SE_CONSERVA: readonly string[] = [
+  'id', 'workspace_id', 'quote_id', 'propuesta_slug', 'modo', 'estado', 'dominio', 'token_hash', 'extra_quote_id', 'registrador',
+  'proyecto_id', 'servicio_id', 'mail_domain_id', 'buzon_id', 'recordatorios', 'recordatorio_at', 'intentos', 'siguiente_at',
+  'created_at', 'updated_at', 'hecha_at', 'estado_dns', 'tipo', 'extension', 'fase', 'fase_at', 'buzones_max', 'aviso_pedido_at',
+];

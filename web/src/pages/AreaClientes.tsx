@@ -921,29 +921,40 @@ function BuzonesCaptacion() {
   );
 }
 
+/** `sinRevocar`: credenciales anteriores que siguen activas en Mailway. */
+interface RespuestaBuzones {
+  buzones: BuzonCaptacion[];
+  sinRevocar: ('contrasena' | 'clave')[];
+}
+
 function FilaBuzon({ b }: { b: BuzonCaptacion }) {
   const toast = useToast();
   const queryClient = useQueryClient();
   const [buzon, setBuzon] = useState(b.buzon ?? '');
   const [quitando, setQuitando] = useState(false);
   const { titulo, texto } = TEXTO_BUZON[b.uso];
+  // Una credencial que sigue activa en Mailway no se puede callar: hay que revocarla allí.
+  const avisar = (hecho: string, sinRevocar: RespuestaBuzones['sinRevocar']) => {
+    const nombres = sinRevocar.map((c) => (c === 'contrasena' ? 'la contraseña de aplicación anterior' : 'la clave de envío anterior'));
+    if (nombres.length === 0) toast(hecho, 'ok');
+    else toast(`${hecho}, pero no se ha podido revocar ${nombres.join(' ni ')}. Hay que revocarla en Mailway.`, 'err');
+  };
   const poner = (r: { buzones: BuzonCaptacion[] }) => queryClient.setQueryData(['captacion-buzones'], { buzones: r.buzones });
   const conectar = useMutation({
-    mutationFn: () => api.post<{ buzones: BuzonCaptacion[] }>(`/captacion-admin/buzones/${b.uso}/conectar`, { buzon: buzon.trim() }),
+    mutationFn: () => api.post<RespuestaBuzones>(`/captacion-admin/buzones/${b.uso}/conectar`, { buzon: buzon.trim() }),
     onSuccess: (r) => {
       poner(r);
-      toast('Buzón conectado', 'ok');
+      avisar('Buzón conectado', r.sinRevocar);
     },
     onError: (err: Error) => toast(err.message, 'err'),
   });
   const quitar = useMutation({
-    mutationFn: () => api.del<{ buzones: BuzonCaptacion[]; revocada: boolean }>(`/captacion-admin/buzones/${b.uso}`),
+    mutationFn: () => api.del<RespuestaBuzones>(`/captacion-admin/buzones/${b.uso}`),
     onSuccess: (r) => {
       setQuitando(false);
       setBuzon('');
       poner(r);
-      if (r.revocada) toast('Buzón desconectado', 'ok');
-      else toast('Buzón desconectado, pero su contraseña de aplicación sigue en Mailway: revócala allí.', 'err');
+      avisar('Buzón desconectado', r.sinRevocar);
     },
     onError: (err: Error) => toast(err.message, 'err'),
   });
@@ -1011,6 +1022,8 @@ interface PresDraft {
   defaultIntro: string;
   defaultTerms: string;
   mailOnlyTerms: string;
+  mailDomainTerms: string;
+  domainTerms: string;
   onAccept: QuoteSettings['onAccept'];
   reminderDays: string;
   defaultStart: RecurringStart;
@@ -1062,6 +1075,8 @@ function AjustesPresupuestos() {
         defaultIntro: d!.defaultIntro,
         defaultTerms: d!.defaultTerms,
         mailOnlyTerms: d!.mailOnlyTerms,
+        mailDomainTerms: d!.mailDomainTerms,
+        domainTerms: d!.domainTerms,
         onAccept: d!.onAccept,
         defaultStart: d!.defaultStart,
         paymentReminderDays,
@@ -1168,6 +1183,12 @@ function AjustesPresupuestos() {
           <Field label="Condiciones de «Solo correo»" hint="Sustituyen a las anteriores en los presupuestos de correo sin web. Vacías, vuelve el texto de Legal.">
             <textarea className="input min-h-28" value={d.mailOnlyTerms} onChange={(e) => set({ mailOnlyTerms: e.target.value })} />
           </Field>
+          <Field label="Condiciones de «Solo correo» con dominio nuevo" hint="Vacías, vuelve el texto de Legal.">
+            <textarea className="input min-h-28" value={d.mailDomainTerms} onChange={(e) => set({ mailDomainTerms: e.target.value })} />
+          </Field>
+          <Field label="Condiciones de un dominio nuevo" hint="Para clientes que ya tienen la web o el correo y piden otro dominio. Vacías, vuelve el texto de Legal.">
+            <textarea className="input min-h-28" value={d.domainTerms} onChange={(e) => set({ domainTerms: e.target.value })} />
+          </Field>
           <div className="flex justify-end gap-2">
             {dirty && (
               <Button variant="ghost" onClick={() => setD(aDraft(q.data!))}>
@@ -1246,10 +1267,10 @@ function DocumentosLegales() {
               <Toggle checked={web.activo} disabled={automatico.isPending} onChange={(v) => automatico.mutate(v)} label="Leer la versión de la web" />
               <p className="text-xs leading-5 text-subtle">
                 {!web.activo
-                  ? 'La versión se pone a mano, y tiene que ser la misma que enseña la web.'
+                  ? 'Indica manualmente la versión. Debe coincidir con la publicada en la web.'
                   : web.leidaAt
-                    ? `Última lectura: ${fecha(web.leidaAt)}. Una versión nueva se aplica sola a quien acepte desde entonces.`
-                    : 'Todavía no se ha podido leer. Hasta entonces vale la versión puesta a mano.'}
+                    ? `Última lectura: ${fecha(web.leidaAt)}. Las versiones nuevas se aplican automáticamente a las aceptaciones posteriores.`
+                    : 'Lectura pendiente. Mientras tanto, es válida la versión indicada manualmente.'}
               </p>
               {web.activo && web.error && (
                 <p className="flex items-start gap-2 text-xs leading-5">

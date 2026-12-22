@@ -243,7 +243,7 @@ Para cualquier consulta sobre este presupuesto, puede escribirnos a hola@nubimio
   },
   {
     tipo: 'anexo_medida',
-    version: '1.0',
+    version: '1.1',
     clase: 'este anexo',
     subtitulo: 'Anexo al contrato de protección de datos',
     entrada: '',
@@ -279,7 +279,7 @@ Para cualquier consulta sobre este presupuesto, puede escribirnos a hola@nubimio
 
 **8.** Las citas se conservan doce (12) meses desde su fecha y después se suprimen. El sistema de citas no es una historia clínica: el Cliente conserva la suya en sus propios sistemas durante el plazo que le exija la ley.
 
-**9.** Para consultar, cambiar o anular una cita se envía un código de un solo uso al teléfono o al correo con el que se reservó.{{/citas}}
+**9.** Para consultar, cambiar o anular una cita se envía {{#salud}}un código de un solo uso al teléfono o al correo con el que se reservó.{{/salud}}{{^salud}}un enlace privado al correo con el que se reservó. El enlace abre solo esa cita y deja de funcionar cuando pasa su fecha.{{/salud}}{{/citas}}
 
 {{#asistente}}## C. Asistente con inteligencia artificial
 
@@ -321,10 +321,12 @@ export const plantillaDe = (tipo: string): Plantilla | undefined => PLANTILLAS.f
  * valor es un error: un contrato no sale con huecos.
  */
 export function rellenar(texto: string, valores: Record<string, string>): string {
-  return texto
-    .replace(/\{\{([#^])([a-z_]+)\}\}([\s\S]*?)\{\{\/\2\}\}/g, (_, modo: string, casilla: string, dentro: string) =>
-      (modo === '#') === (valores[casilla] === 'si') ? dentro : '',
-    )
+  // Una casilla puede llevar otra dentro.
+  const casillas = (t: string): string =>
+    t.replace(/\{\{([#^])([a-z_]+)\}\}([\s\S]*?)\{\{\/\2\}\}/g, (_, modo: string, casilla: string, dentro: string) =>
+      (modo === '#') === (valores[casilla] === 'si') ? casillas(dentro) : '',
+    );
+  return casillas(texto)
     .replace(/\{\{([a-z_]+)\}\}/g, (_, campo: string) => {
       const v = valores[campo]?.trim();
       if (!v) throw new Error(`Falta el campo «${campo}» de la plantilla.`);

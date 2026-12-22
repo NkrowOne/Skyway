@@ -1,5 +1,7 @@
 import Database from 'better-sqlite3';
 import { crearEsquemaDocumentos } from './documentosesquema';
+import { crearEsquemaGastos } from './gastosesquema';
+import { exigirCambioPermitido, exigirCuentaViva } from './cuentasuprimida';
 import crypto from 'crypto';
 import path from 'path';
 import { config } from './config';
@@ -1173,9 +1175,14 @@ export function initDb(): void {
   ensureAceptacionesLegalesSchema();
   // Documentos y contratos de los clientes, con sus firmas (esquema en `documentosesquema.ts`).
   crearEsquemaDocumentos(db);
+  // Gastos y facturas recibidas (esquema en `gastosesquema.ts`).
+  crearEsquemaGastos(db);
 
   // Exportaciones de los datos de una cuenta (RGPD 1, bloque propio al final).
   ensureExportacionesSchema();
+
+  // Supresiones de los datos de una cuenta (RGPD 2, bloque propio al final).
+  ensureSupresionesSchema();
 
   // Transferencias recibidas en Qonto y su conciliación (bloque propio al final).
   ensureQontoSchema();
@@ -1465,6 +1472,7 @@ export function createUser(
   role: UserRole = 'admin',
   workspaceId: string | null = null,
 ): UserRow {
+  exigirCuentaViva(workspaceId);
   const row: UserRow = {
     id: id('usr'), email, password_hash: passwordHash, role, session_epoch: 0,
     created_at: now(), workspace_id: workspaceId,
@@ -1477,6 +1485,7 @@ export function createUser(
 
 /** Cambia el workspace al que pertenece un usuario (owner/member). null en admins. */
 export function updateUserWorkspace(userId: string, workspaceId: string | null): void {
+  exigirCuentaViva(workspaceId);
   stmt('UPDATE users SET workspace_id = ? WHERE id = ?').run(workspaceId, userId);
 }
 
@@ -1667,6 +1676,7 @@ export function createProject(
   client: string | null = null,
   workspaceId: string | null = null,
 ): ProjectRow {
+  exigirCuentaViva(workspaceId);
   const row: ProjectRow = {
     id: id('prj'), name, slug, client, workspace_id: workspaceId, created_at: now(),
     status_token: null, status_enabled: 0, status_notice: null,
@@ -1692,6 +1702,7 @@ export function countWorkspaceProjects(workspaceId: string): number {
  * denormalizado `client` que usa la agrupación por empresa de la UI.
  */
 export function setProjectWorkspace(projectId: string, workspaceId: string | null, clientName: string | null): void {
+  exigirCuentaViva(workspaceId);
   db.transaction(() => {
     stmt('UPDATE projects SET workspace_id = ?, client = ? WHERE id = ?').run(workspaceId, clientName, projectId);
     if (!workspaceId) return;
@@ -4120,6 +4131,7 @@ const WORKSPACE_COLUMNS = new Set([
 export function updateWorkspace(workspaceId: string, fields: Record<string, unknown>): void {
   const keys = Object.keys(fields).filter((k) => WORKSPACE_COLUMNS.has(k));
   if (keys.length === 0) return;
+  exigirCambioPermitido(workspaceId, fields);
   const sets = keys.map((k) => `${k} = ?`).join(', ');
   stmt(`UPDATE workspaces SET ${sets} WHERE id = ?`).run(...keys.map((k) => fields[k]), workspaceId);
   // Al renombrar, refresca el reflejo denormalizado en sus proyectos (agrupación de la UI).
@@ -4688,6 +4700,7 @@ export function getSubscription(subId: string): SubscriptionRow | undefined {
 }
 
 export function createSubscription(row: Omit<SubscriptionRow, 'id' | 'created_at' | 'status_changed_at' | 'paused_by'>): SubscriptionRow {
+  exigirCuentaViva(row.workspace_id);
   const full: SubscriptionRow = { ...row, id: id('sub'), status_changed_at: row.started_at, paused_by: null, created_at: now() };
   stmt(
     `INSERT INTO workspace_subscriptions (id, workspace_id, product_id, service_id, qty, unit_cents, currency, interval, status, anchor_day, started_at, cancelled_at, status_changed_at, paused_by, created_at)
@@ -4887,12 +4900,12 @@ export function createWorkspaceApiKey(
   const full: WorkspaceApiKeyRow = {
     provider: 'gemini', allowed_models: '[]', status: 'active', budget_cents_month: null, spend_cents_cycle: 0,
     cycle_anchor: null, rate_limit_rpm: null, last_used_at: null, expires_at: null, created_by: null, revoked_at: null,
-    project_id: null, secret_enc: null,
+    project_id: null, secret_enc: null, incluida: 0,
     ...row, id: id('wak'), created_at: now(),
   };
   stmt(
-    `INSERT INTO workspace_api_keys (id, workspace_id, name, key_hash, prefix, provider, allowed_models, status, budget_cents_month, spend_cents_cycle, cycle_anchor, rate_limit_rpm, last_used_at, expires_at, created_by, created_at, revoked_at, project_id, secret_enc)
-     VALUES (@id, @workspace_id, @name, @key_hash, @prefix, @provider, @allowed_models, @status, @budget_cents_month, @spend_cents_cycle, @cycle_anchor, @rate_limit_rpm, @last_used_at, @expires_at, @created_by, @created_at, @revoked_at, @project_id, @secret_enc)`,
+    `INSERT INTO workspace_api_keys (id, workspace_id, name, key_hash, prefix, provider, allowed_models, status, budget_cents_month, spend_cents_cycle, cycle_anchor, rate_limit_rpm, last_used_at, expires_at, created_by, created_at, revoked_at, project_id, secret_enc, incluida)
+     VALUES (@id, @workspace_id, @name, @key_hash, @prefix, @provider, @allowed_models, @status, @budget_cents_month, @spend_cents_cycle, @cycle_anchor, @rate_limit_rpm, @last_used_at, @expires_at, @created_by, @created_at, @revoked_at, @project_id, @secret_enc, @incluida)`,
   ).run(full);
   return full;
 }
@@ -4901,6 +4914,12 @@ export function createWorkspaceApiKey(
 export function getProjectAiKey(projectId: string): WorkspaceApiKeyRow | undefined {
   return stmt("SELECT * FROM workspace_api_keys WHERE project_id = ? AND status <> 'revoked' ORDER BY created_at DESC LIMIT 1")
     .get(projectId) as WorkspaceApiKeyRow | undefined;
+}
+
+/** La última clave que ha tenido el proyecto en una cuenta, viva o revocada: al volver a activar la IA se conserva si estaba incluida. */
+export function getLastProjectAiKey(projectId: string, workspaceId: string): WorkspaceApiKeyRow | undefined {
+  return stmt('SELECT * FROM workspace_api_keys WHERE project_id = ? AND workspace_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1')
+    .get(projectId, workspaceId) as WorkspaceApiKeyRow | undefined;
 }
 
 /**
@@ -4936,7 +4955,7 @@ export function getWorkspaceApiKeyByHash(hash: string): WorkspaceApiKeyRow | und
 // `suspended_by` entra en la lista blanca: sin él, desbloquear una clave a mano
 // dejaba la marca 'dunning' pegada, y al pagar una factura la clave revivía sola
 // deshaciendo la decisión del operador.
-const WS_API_KEY_COLUMNS = new Set(['name', 'allowed_models', 'status', 'suspended_by', 'budget_cents_month', 'spend_cents_cycle', 'cycle_anchor', 'rate_limit_rpm', 'expires_at', 'revoked_at']);
+const WS_API_KEY_COLUMNS = new Set(['name', 'allowed_models', 'status', 'suspended_by', 'budget_cents_month', 'spend_cents_cycle', 'cycle_anchor', 'rate_limit_rpm', 'expires_at', 'revoked_at', 'incluida']);
 
 export function updateWorkspaceApiKey(keyId: string, fields: Record<string, unknown>): void {
   const keys = Object.keys(fields).filter((k) => WS_API_KEY_COLUMNS.has(k));
@@ -5361,6 +5380,7 @@ function ensureAiGatewaySchema(): void {
   // en cada despliegue. Las claves que crea una persona no llevan ninguno de los dos.
   ensureColumn('workspace_api_keys', 'project_id', 'TEXT');
   ensureColumn('workspace_api_keys', 'secret_enc', 'TEXT');
+  ensureColumn('workspace_api_keys', 'incluida', 'INTEGER NOT NULL DEFAULT 0');
   db.exec('CREATE INDEX IF NOT EXISTS idx_ws_api_keys_project ON workspace_api_keys(project_id)');
   // La IA pasa a activarse por cuenta. Para no cortar a nadie al actualizar, se
   // activa (una sola vez) en las cuentas que ya tenían claves emitidas; las demás
@@ -5384,6 +5404,8 @@ export interface AiUsageEventInput {
   provider: string;
   model: string;
   billing: 'catalog' | 'cost_plus';
+  /** Incluida en el servicio: va a su propio cubo horario (`included`), que ninguna factura lee. */
+  incluida: boolean;
   currency: string;
   tokensIn: number;
   tokensCacheRead: number;
@@ -5427,7 +5449,7 @@ export function recordAiUsageEvent(e: AiUsageEventInput): boolean {
          cost_micros = cost_micros + excluded.cost_micros,
          sale_micros = sale_micros + excluded.sale_micros`,
     ).run(
-      e.workspaceId, Math.floor(e.ts / 3_600_000), e.provider, e.model, e.keyId ?? '', e.billing, e.currency, e.estimated ? 1 : 0,
+      e.workspaceId, Math.floor(e.ts / 3_600_000), e.provider, e.model, e.keyId ?? '', e.incluida ? 'included' : e.billing, e.currency, e.estimated ? 1 : 0,
       ints(e.tokensIn), ints(e.tokensCacheRead), ints(e.tokensCacheWrite5m) + ints(e.tokensCacheWrite1h), ints(e.tokensOut),
       ints(e.costMicros), ints(e.saleMicros),
     );
@@ -5435,12 +5457,20 @@ export function recordAiUsageEvent(e: AiUsageEventInput): boolean {
   });
 }
 
+/** Cómo se cobra un cubo de `ai_usage_hourly`: por una de las dos vías, o nada si va incluido en el servicio. */
+export type CobroIa = 'catalog' | 'cost_plus' | 'included';
+/**
+ * Lo que se cobra de un cubo. Uno incluido guarda su precio de venta porque gasta
+ * presupuesto, pero en un informe o en el Área de clientes no es una venta.
+ */
+const VENTA_COBRADA_SQL = "SUM(CASE WHEN billing = 'included' THEN 0 ELSE sale_micros END)";
+
 /** Fila agregada de consumo de IA (por modelo, vía y moneda). */
 export interface AiUsageAggRow {
   workspace_id: string;
   provider: string;
   model: string;
-  billing: 'catalog' | 'cost_plus';
+  billing: CobroIa;
   currency: string;
   requests: number;
   estimated_requests: number;
@@ -5464,7 +5494,7 @@ export function aiUsageAggregate(workspaceId: string | null, fromHour: number, t
             SUM(requests) AS requests, SUM(estimated_requests) AS estimated_requests,
             SUM(tokens_in) AS tokens_in, SUM(tokens_cache_read) AS tokens_cache_read,
             SUM(tokens_cache_write) AS tokens_cache_write, SUM(tokens_out) AS tokens_out,
-            SUM(cost_micros) AS cost_micros, SUM(sale_micros) AS sale_micros
+            SUM(cost_micros) AS cost_micros, ${VENTA_COBRADA_SQL} AS sale_micros
      FROM ai_usage_hourly
      WHERE hour >= ? AND hour < ? ${where}
      GROUP BY workspace_id, provider, model, billing, currency
@@ -5472,9 +5502,9 @@ export function aiUsageAggregate(workspaceId: string | null, fromHour: number, t
   ).all(...args) as AiUsageAggRow[];
 }
 
-/** Venta de IA acumulada por la cuenta desde una hora (micro-céntimos, todas las vías). Presupuesto de cuenta. */
+/** Venta de IA acumulada por la cuenta desde una hora (micro-céntimos, las dos vías de cobro). Presupuesto de cuenta: lo incluido en un servicio tiene el suyo y no gasta este. */
 export function workspaceAiSaleMicrosSince(workspaceId: string, fromHour: number): number {
-  const row = stmt('SELECT COALESCE(SUM(sale_micros), 0) AS total FROM ai_usage_hourly WHERE workspace_id = ? AND hour >= ?')
+  const row = stmt("SELECT COALESCE(SUM(sale_micros), 0) AS total FROM ai_usage_hourly WHERE workspace_id = ? AND hour >= ? AND billing <> 'included'")
     .get(workspaceId, fromHour) as { total: number };
   return row.total;
 }
@@ -5499,7 +5529,7 @@ export function aiUsageByKeysAndModel(
   if (keyIds.length === 0) return [];
   return stmt(
     `SELECT provider, model, currency, SUM(requests) AS requests, SUM(tokens_in) AS tokens_in, SUM(tokens_cache_read) AS tokens_cache_read,
-            SUM(tokens_cache_write) AS tokens_cache_write, SUM(tokens_out) AS tokens_out, SUM(cost_micros) AS cost_micros, SUM(sale_micros) AS sale_micros
+            SUM(tokens_cache_write) AS tokens_cache_write, SUM(tokens_out) AS tokens_out, SUM(cost_micros) AS cost_micros, ${VENTA_COBRADA_SQL} AS sale_micros
      FROM ai_usage_hourly
      WHERE workspace_id = ? AND hour >= ? AND hour < ? AND key_id IN (${keyIds.map(() => '?').join(',')})
      GROUP BY provider, model, currency
@@ -5516,7 +5546,7 @@ export function aiUsageByKeysAndHour(
 ): { hour: number; requests: number; cost_micros: number; sale_micros: number }[] {
   if (keyIds.length === 0) return [];
   return stmt(
-    `SELECT hour, SUM(requests) AS requests, SUM(cost_micros) AS cost_micros, SUM(sale_micros) AS sale_micros
+    `SELECT hour, SUM(requests) AS requests, SUM(cost_micros) AS cost_micros, ${VENTA_COBRADA_SQL} AS sale_micros
      FROM ai_usage_hourly
      WHERE workspace_id = ? AND hour >= ? AND hour < ? AND key_id IN (${keyIds.map(() => '?').join(',')})
      GROUP BY hour
@@ -5794,7 +5824,7 @@ export function aiUsageByHourAndKey(
   toHour: number,
 ): { hour: number; key_id: string; requests: number; cost_micros: number; sale_micros: number }[] {
   return stmt(
-    `SELECT hour, key_id, SUM(requests) AS requests, SUM(cost_micros) AS cost_micros, SUM(sale_micros) AS sale_micros
+    `SELECT hour, key_id, SUM(requests) AS requests, SUM(cost_micros) AS cost_micros, ${VENTA_COBRADA_SQL} AS sale_micros
      FROM ai_usage_hourly
      WHERE workspace_id = ? AND hour >= ? AND hour < ?
      GROUP BY hour, key_id
@@ -6025,6 +6055,10 @@ function ensureAltaWebSchema(): void {
   ensureColumn('altas_web', 'buzones_max', 'INTEGER NOT NULL DEFAULT 1');
   ensureColumn('altas_web', 'buzones', 'TEXT');
   ensureColumn('altas_web', 'buzones_creados', "TEXT NOT NULL DEFAULT '[]'");
+  // Lo que ha confirmado el cliente para el aviso legal de su web (JSON; null =
+  // todavía no) y cuándo se le pidió por correo.
+  ensureColumn('altas_web', 'aviso_legal', 'TEXT');
+  ensureColumn('altas_web', 'aviso_pedido_at', 'INTEGER');
 }
 
 
@@ -6761,6 +6795,42 @@ function ensureExportacionesSchema(): void {
   `);
 }
 // ---------- fin de Exportaciones ----------
+// ---------- Supresiones de los datos de una cuenta ----------
+// RGPD 2. La lógica, en `supresion.ts`. Función propia para que, al partir
+// `db.ts` por áreas, se mueva entera.
+function ensureSupresionesSchema(): void {
+  db.exec(`
+    -- Supresiones de los datos de una cuenta (RGPD 2, supresion.ts). Sin clave
+    -- foránea: es el registro de lo hecho (art. 5.2) y sobrevive a la cuenta.
+    -- El contacto (al que va el certificado) y el nombre se vacían al enviarlo.
+    CREATE TABLE IF NOT EXISTS supresiones (
+      id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL,
+      estado TEXT NOT NULL CHECK (estado IN ('pendiente', 'hecha')),
+      motivo TEXT,
+      pasos TEXT NOT NULL DEFAULT '{}',
+      deuda INTEGER NOT NULL DEFAULT 0,
+      anonimizada INTEGER NOT NULL DEFAULT 0,
+      contacto TEXT,
+      nombre TEXT NOT NULL,
+      codigo TEXT,
+      via TEXT NOT NULL CHECK (via IN ('correo_cuenta', 'sesion_cliente', 'fin_contrato')),
+      entrega TEXT NOT NULL,
+      pedida_por TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      intento_at INTEGER,
+      hecha_at INTEGER,
+      certificado_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_supresiones_ws ON supresiones(workspace_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_supresiones_estado ON supresiones(estado, intento_at);
+  `);
+  // Cuándo se avisó al cliente: desde ahí cuentan sus 30 días para descargar.
+  ensureColumn('contratos_fin', 'aviso_at', 'INTEGER');
+  // Con deuda: cuándo se borraron los datos que se guardaban para cobrar.
+  ensureColumn('supresiones', 'cobro_cerrado_at', 'INTEGER');
+}
+// ---------- fin de Supresiones ----------
 // ---------- Transferencias recibidas en Qonto ----------
 // Un ingreso por movimiento de Qonto (`qonto_id` único): es lo que impide
 // imputar dos veces la misma transferencia. La lógica, en `transferencias.ts`.

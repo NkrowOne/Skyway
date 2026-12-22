@@ -15,6 +15,7 @@ import { EtapaImpago, estadoAviso, olvidarAvisos, pedirAviso } from './avisosimp
 import { getBillingAutomation } from './billingsettings';
 import { getBillingProfile } from './company';
 import { programarCorte } from './corteimpago';
+import { borradorRenovacionDominio, cuentasConDominio, esFacturaSoloDeDominio } from './cuotadominio';
 import { BillingError, generateCycleDraft, issueInvoice, pendingPeriods, sendInvoiceEmail } from './routes/billing';
 import {
   deleteInvoice,
@@ -33,7 +34,7 @@ import {
   setWorkspaceSubscriptionsStatus,
   updateWorkspace,
 } from './db';
-import { InvoiceRow } from './types';
+import { InvoiceRow, WorkspaceRow } from './types';
 import { MILLARES_SIEMPRE } from './util';
 
 const DAY = 86_400_000;
@@ -182,13 +183,15 @@ function facturasSinServicio(): Set<string> {
 /** Facturas emitidas y sin cobrar que cuentan para la morosidad. */
 function facturasDeMora(): InvoiceRow[] {
   const sinServicio = facturasSinServicio();
+  // Un dominio sin pagar no se renueva (`renovaciones.ts`), pero no suspende la web ni el correo.
+  const noSuspende = (i: InvoiceRow): boolean => sinServicio.has(i.id) || esFacturaSoloDeDominio(i);
   // El abono de una de esas facturas sale con ella: si contase solo, su saldo a
   // favor taparía una deuda de la cuenta que sí está vencida. Si la factura se
   // cobró, el abono es dinero que se debe al cliente y sí cuenta.
   const fuera = (i: InvoiceRow): boolean => {
-    if (sinServicio.has(i.id)) return true;
-    if (!i.rectifies_invoice_id || !sinServicio.has(i.rectifies_invoice_id)) return false;
-    return !getInvoice(i.rectifies_invoice_id)?.paid_at;
+    const original = i.rectifies_invoice_id ? getInvoice(i.rectifies_invoice_id) : undefined;
+    if (!original) return noSuspende(i);
+    return noSuspende(original) && !original.paid_at;
   };
   return listUnpaidIssuedInvoices().filter((i) => !fuera(i));
 }
@@ -345,6 +348,58 @@ function cerrarAncla(workspaceId: string, cycle: { start: number; end: number },
 }
 
 /**
+ * Emite un borrador recién generado si la emisión automática está activada, y lo
+ * envía si también lo está el envío; si no, queda en borrador y se anota.
+ */
+function emitirSiProcede(ws: WorkspaceRow, inv: InvoiceRow, auto: ReturnType<typeof getBillingAutomation>, borrador: string): void {
+  const money = importeLegible(inv.total_cents, inv.currency);
+  if (auto.autoIssue) {
+    const issued = issueInvoice(inv.id) ?? inv;
+    auditSystem('invoice_auto_issued', `${ws.name} · ${issued.number ?? issued.id} · ${money} (emitida automáticamente)`, { type: 'workspace', id: ws.id });
+    // Envío al cliente, si está activado. Best-effort: el fallo se audita y
+    // alerta dentro de sendInvoiceEmail, y nunca deshace la emisión. El
+    // `.catch` cubre un rechazo inesperado (fuera de su try): sin él sería
+    // una promesa rechazada sin capturar, y aquí no hay nadie mirando.
+    if (auto.emailOnIssue) {
+      void sendInvoiceEmail(issued).catch((err: unknown) => {
+        const motivo = (err instanceof Error ? err.message : String(err)).slice(0, 200);
+        console.warn(`[facturación] fallo inesperado enviando la factura ${issued.number ?? issued.id}: ${motivo}`);
+        auditSystem('invoice_email_failed', `${issued.number ?? issued.id}: ${motivo}`, { type: 'workspace', id: ws.id });
+      });
+    }
+    fireWorkspaceAlert({
+      severity: 'info',
+      workspaceId: ws.id,
+      type: 'invoice_auto_issued',
+      title: `Factura emitida automáticamente — ${ws.name}`,
+      message: `Factura ${issued.number ?? issued.id} por ${money}.`,
+      explanation: 'Emisión automática activada: revísala en la cuenta y envía el enlace de pago si procede.',
+      dedupeKey: `ws:${ws.id}:auto_issued:${issued.id}`,
+    });
+  } else {
+    auditSystem('invoice_auto_generated', `${ws.name} · ${money} (${borrador})`, { type: 'workspace', id: ws.id });
+  }
+}
+
+/**
+ * Factura de la renovación de cada dominio, 30 días antes y aparte del ciclo:
+ * tiene que vencer antes de que el dominio caduque (`cuotadominio.ts`).
+ */
+export function renovacionDominioTick(nowMs: number): void {
+  const auto = getBillingAutomation();
+  if (!auto.autoGenerate) return;
+  for (const { ws, cuotas } of cuentasConDominio()) {
+    try {
+      const inv = borradorRenovacionDominio(ws, cuotas, nowMs);
+      if (inv) emitirSiProcede(ws, inv, auto, 'borrador de la renovación del dominio');
+    } catch (err) {
+      const prefijo = err instanceof BillingError ? 'revisar' : 'error';
+      auditSystem('billing_cycle_error', `${ws.name}: [${prefijo}] ${(err instanceof Error ? err.message : String(err)).slice(0, 200)}`, { type: 'workspace', id: ws.id });
+    }
+  }
+}
+
+/**
  * Genera el borrador del periodo CERRADO que quede pendiente en cada cuenta (plan
  * + suscripciones + uso medido + cargos). Se crea en DRAFT y, SOLO si el operador
  * ha activado la auto-emisión, se emite (numera y bloquea): la emisión es un acto
@@ -391,33 +446,7 @@ export function billingCycleTick(now: Date): void {
           cerrarAncla(ws.id, cycle);
           continue;
         }
-        const money = importeLegible(inv.total_cents, inv.currency);
-        if (auto.autoIssue) {
-          const issued = issueInvoice(inv.id) ?? inv;
-          auditSystem('invoice_auto_issued', `${ws.name} · ${issued.number ?? issued.id} · ${money} (emitida automáticamente)`, { type: 'workspace', id: ws.id });
-          // Envío al cliente, si está activado. Best-effort: el fallo se audita y
-          // alerta dentro de sendInvoiceEmail, y nunca deshace la emisión. El
-          // `.catch` cubre un rechazo inesperado (fuera de su try): sin él sería
-          // una promesa rechazada sin capturar, y aquí no hay nadie mirando.
-          if (auto.emailOnIssue) {
-            void sendInvoiceEmail(issued).catch((err: unknown) => {
-              const motivo = (err instanceof Error ? err.message : String(err)).slice(0, 200);
-              console.warn(`[facturación] fallo inesperado enviando la factura ${issued.number ?? issued.id}: ${motivo}`);
-              auditSystem('invoice_email_failed', `${issued.number ?? issued.id}: ${motivo}`, { type: 'workspace', id: ws.id });
-            });
-          }
-          fireWorkspaceAlert({
-            severity: 'info',
-            workspaceId: ws.id,
-            type: 'invoice_auto_issued',
-            title: `Factura emitida automáticamente — ${ws.name}`,
-            message: `Factura ${issued.number ?? issued.id} por ${money}.`,
-            explanation: 'Emisión automática activada: revísala en la cuenta y envía el enlace de pago si procede.',
-            dedupeKey: `ws:${ws.id}:auto_issued:${issued.id}`,
-          });
-        } else {
-          auditSystem('invoice_auto_generated', `${ws.name} · ${money} (borrador del ciclo)`, { type: 'workspace', id: ws.id });
-        }
+        emitirSiProcede(ws, inv, auto, 'borrador del ciclo');
       }
     } catch (err: any) {
       // Un error de negocio (moneda mezclada, dato fiscal ausente) es accionable
@@ -429,8 +458,9 @@ export function billingCycleTick(now: Date): void {
   }
 }
 
-/** Tarea de facturación del scheduler: primero genera el ciclo, luego evalúa el impago. */
+/** Tarea de facturación del scheduler: genera el ciclo y las renovaciones de dominio y después evalúa el impago. */
 export function billingAutomationTick(now: Date): void {
   billingCycleTick(now);
+  renovacionDominioTick(now.getTime());
   dunningTick(now.getTime());
 }

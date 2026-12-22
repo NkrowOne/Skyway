@@ -163,7 +163,8 @@ beforeAll(() => {
   initDb();
   vi.stubGlobal('fetch', vi.fn(fetchDoble));
   sondeo.intervaloMs = 1;
-  sondeo.maximoMs = 30;
+  // Holgado para dos consultas aunque la máquina vaya cargada (con 30 ms fallaba a veces).
+  sondeo.maximoMs = 300;
 });
 
 afterAll(() => {

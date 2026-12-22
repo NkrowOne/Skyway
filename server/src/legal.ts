@@ -20,6 +20,7 @@
  */
 import crypto from 'crypto';
 import { fireAlert } from './alerts';
+import { auditSystem } from './audit';
 import { getSetting, negocioAll, negocioGet, negocioRun, setSetting } from './db';
 import type { BillingProfile } from './types';
 import { safeParse } from './util';
@@ -252,13 +253,62 @@ export function cuentaConContrato(workspaceId: string, documentos: readonly Docu
   return documentos.every((d) => !!negocioGet(`SELECT 1 FROM ${ACEPTADO} WHERE workspace_id = ? AND documento = ? LIMIT 1`, workspaceId, d));
 }
 
+/** La cuenta tiene un servicio en marcha: una suscripción sin cancelar o un proyecto alojado. */
+const CON_SERVICIO = `(EXISTS (SELECT 1 FROM workspace_subscriptions s WHERE s.workspace_id = f.workspace_id AND s.status <> 'cancelled')
+  OR EXISTS (SELECT 1 FROM projects p WHERE p.workspace_id = f.workspace_id))`;
 /**
- * El contrato de la cuenta ha terminado (se elimina la cuenta): sus
- * aceptaciones quedan como prueba y se borran a los 5 años (`plazos.ts`).
- * Si ya estaba anotado, se queda la primera fecha.
+ * Desde el fin anotado ha contratado otra cosa. Aceptar otra vez la misma
+ * versión de un documento no añade una fila: por eso se mira también el
+ * presupuesto aceptado y la suscripción.
+ */
+const HA_VUELTO = `(EXISTS (SELECT 1 FROM aceptaciones_legales a WHERE a.workspace_id = f.workspace_id AND a.at > f.fin_at)
+  OR EXISTS (SELECT 1 FROM quotes q WHERE q.workspace_id = f.workspace_id AND q.accepted_at > f.fin_at)
+  OR EXISTS (SELECT 1 FROM workspace_subscriptions s WHERE s.workspace_id = f.workspace_id AND s.created_at > f.fin_at AND s.status <> 'cancelled'))`;
+
+/**
+ * El contrato de la cuenta ha terminado: sus aceptaciones quedan como prueba y
+ * se borran a los 5 años (`plazos.ts`). Si ya estaba anotado, se queda la
+ * primera fecha, salvo que el cliente haya vuelto después: entonces la anterior
+ * deja de contar y vale la nueva.
  */
 export function registrarFinContrato(workspaceId: string, at = Date.now()): void {
+  reanudarContratos(workspaceId);
   negocioRun('INSERT INTO contratos_fin (workspace_id, fin_at) VALUES (?, ?) ON CONFLICT (workspace_id) DO NOTHING', workspaceId, at);
+}
+
+/** El fin del contrato en vigor, o null si no ha terminado o el cliente ha vuelto. */
+export function finDeContrato(workspaceId: string): number | null {
+  return (
+    negocioGet<{ fin_at: number }>(`SELECT f.fin_at FROM contratos_fin f WHERE f.workspace_id = ? AND NOT ${HA_VUELTO}`, workspaceId)?.fin_at ?? null
+  );
+}
+
+/**
+ * Un cliente que se va y vuelve (Legal, 22-12-2026): los 5 años cuentan desde
+ * el fin del último servicio, así que el fin anterior deja de contar y sus
+ * documentos se conservan con los nuevos. Con algún servicio en marcha tampoco
+ * vence ninguno: `corte` es la fecha desde la que los plazos borrarían. El fin
+ * anterior queda en la actividad, y el siguiente se anota cuando llegue.
+ * Las cuentas ya eliminadas no se tocan.
+ */
+export function reanudarContratos(workspaceId: string | null = null, corte = 0): number {
+  const filas = negocioAll<{ workspace_id: string; fin_at: number }>(
+    `SELECT f.workspace_id, f.fin_at FROM contratos_fin f
+      WHERE (? IS NULL OR f.workspace_id = ?)
+        AND f.workspace_id IN (SELECT id FROM workspaces)
+        AND (${HA_VUELTO} OR (f.fin_at < ? AND ${CON_SERVICIO}))`,
+    workspaceId,
+    workspaceId,
+    corte,
+  );
+  for (const f of filas) {
+    negocioRun('DELETE FROM contratos_fin WHERE workspace_id = ?', f.workspace_id);
+    auditSystem('contrato_reanudado', `el fin del ${new Date(f.fin_at).toISOString().slice(0, 10)} deja de contar`, {
+      type: 'workspace',
+      id: f.workspace_id,
+    });
+  }
+  return filas.length;
 }
 
 /**

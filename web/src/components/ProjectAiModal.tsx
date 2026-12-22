@@ -4,6 +4,7 @@ import { Sparkles } from 'lucide-react';
 import { api } from '../api';
 import { Button, Chip, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, Modal, Skeleton, useToast } from './ui';
 import { PROVIDER_LABEL, ProjectAiView } from '../aitypes';
+import { parseEuros } from '../negocio';
 import { cx, fmtDate, fmtMoney, timeAgo } from '../utils';
 
 const NUM = new Intl.NumberFormat('es-ES');
@@ -126,6 +127,8 @@ export default function ProjectAiModal({
           ) : (
             <Activada
               d={d}
+              projectId={projectId}
+              onCambio={refrescar}
               onRotar={() => setConfirmar('rotar')}
               onDesactivar={() => setConfirmar('desactivar')}
             />
@@ -251,7 +254,58 @@ function Desactivada({
   );
 }
 
-function Activada({ d, onRotar, onDesactivar }: { d: ProjectAiView; onRotar: () => void; onDesactivar: () => void }) {
+/**
+ * Cómo se cobra el consumo del proyecto: facturado aparte o incluido en el servicio
+ * contratado. Lo incluido lo paga la casa, así que exige un presupuesto mensual.
+ */
+function Cobro({ projectId, clave, onCambio }: { projectId: string; clave: NonNullable<ProjectAiView['key']>; onCambio: (ai: ProjectAiView) => void }) {
+  const toast = useToast();
+  const [presupuesto, setPresupuesto] = useState(clave.budgetCentsMonth == null ? '' : (clave.budgetCentsMonth / 100).toFixed(2).replace('.', ','));
+  const cents = parseEuros(presupuesto);
+  const cambiar = useMutation({
+    mutationFn: () =>
+      api.patch<{ ai: ProjectAiView }>(`/projects/${projectId}/ai`, clave.included ? { included: false } : { included: true, budgetCentsMonth: cents }),
+    onSuccess: (r) => {
+      onCambio(r.ai);
+      toast(r.ai.key?.included ? 'El consumo de este proyecto ya no se factura aparte.' : 'El consumo de este proyecto se factura a partir de ahora.', 'ok');
+    },
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
+  return (
+    <section>
+      <h3 className="text-sm font-semibold">Cobro del consumo</h3>
+      <p className="mt-0.5 text-xs text-subtle">
+        {clave.included
+          ? 'Incluido en el servicio contratado: se mide y gasta el presupuesto, pero no se factura.'
+          : 'Se factura a la cuenta con las tarifas vigentes. Si el servicio contratado ya incluye la IA, márcalo para no cobrarla dos veces: al alcanzar el presupuesto, se detiene hasta el ciclo siguiente.'}
+      </p>
+      <div className="mt-2 flex flex-wrap items-end gap-3">
+        {!clave.included && (
+          <Field label="Presupuesto mensual (€)">
+            <input className="input tnum" inputMode="decimal" value={presupuesto} onChange={(e) => setPresupuesto(e.target.value)} placeholder="20,00" />
+          </Field>
+        )}
+        <Button size="sm" variant="outline" onClick={() => cambiar.mutate()} loading={cambiar.isPending} disabled={!clave.included && cents == null}>
+          {clave.included ? 'Facturar el consumo' : 'Incluir en el servicio'}
+        </Button>
+      </div>
+    </section>
+  );
+}
+
+function Activada({
+  d,
+  projectId,
+  onCambio,
+  onRotar,
+  onDesactivar,
+}: {
+  d: ProjectAiView;
+  projectId: string;
+  onCambio: (ai: ProjectAiView) => void;
+  onRotar: () => void;
+  onDesactivar: () => void;
+}) {
   const k = d.key;
   const u = d.usage;
   const money = (c: number) => fmtMoney(c, u.currency);
@@ -264,17 +318,20 @@ function Activada({ d, onRotar, onDesactivar }: { d: ProjectAiView; onRotar: () 
             <span className="font-mono text-sm">{k.prefix}…</span>
             <Chip size="sm" tone={k.status === 'active' ? 'ok' : 'warn'} dot>{k.status === 'active' ? 'Activa' : 'Suspendida'}</Chip>
             {d.account && <Chip size="sm">{d.account.name}</Chip>}
+            {k.included && <Chip size="sm" tone="info">Incluida en el servicio</Chip>}
           </div>
           {k.status === 'suspended' && (
             <p className="mt-2 text-xs text-warn">La clave está cortada por impago de la cuenta o por una suspensión manual. Mientras tanto, las peticiones de IA se rechazan.</p>
           )}
           <dl className="mt-3 grid gap-x-6 gap-y-2 text-sm sm:grid-cols-3">
-            <div>
-              <dt className="text-micro uppercase tracking-wide text-subtle">Presupuesto del ciclo</dt>
-              <dd className="tnum">
-                {k.budgetCentsMonth == null ? `${money(k.spendCentsCycle)} · Sin límite` : `${money(k.spendCentsCycle)} / ${money(k.budgetCentsMonth)}`}
-              </dd>
-            </div>
+            {(d.isAdmin || !k.included) && (
+              <div>
+                <dt className="text-micro uppercase tracking-wide text-subtle">Presupuesto del ciclo</dt>
+                <dd className="tnum">
+                  {k.budgetCentsMonth == null ? `${money(k.spendCentsCycle)} · Sin límite` : `${money(k.spendCentsCycle)} / ${money(k.budgetCentsMonth)}`}
+                </dd>
+              </div>
+            )}
             <div>
               <dt className="text-micro uppercase tracking-wide text-subtle">Límite de ritmo</dt>
               <dd className="tnum">{k.rateLimitRpm ? `${NUM.format(k.rateLimitRpm)}/min` : 'Sin límite'}</dd>
@@ -286,6 +343,8 @@ function Activada({ d, onRotar, onDesactivar }: { d: ProjectAiView; onRotar: () 
           </dl>
         </section>
       )}
+
+      {k && d.isAdmin && <Cobro key={`${k.id}:${k.included}`} projectId={projectId} clave={k} onCambio={onCambio} />}
 
       <section>
         <h3 className="text-sm font-semibold">Variables inyectadas</h3>

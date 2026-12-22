@@ -24,11 +24,9 @@
  * enseña junto a los documentos.
  */
 import crypto from 'crypto';
-import fs from 'fs';
-import path from 'path';
+import { MAX_PDF_BYTES, archivoCifrado, errorPdf, sha256 } from './archivocifrado';
 import { brandName, canSendMail, contextoMarca, fechaCorreo, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
 import { getBillingProfile } from './company';
-import { config } from './config';
 import { ParteDocumento, renderDocumentoPdf } from './contratopdf';
 import { getWorkspace, listWorkspaceUsers, negocioAll, negocioGet, negocioRun, transaction } from './db';
 import { sinAcentos } from './documentosesquema';
@@ -119,8 +117,7 @@ export class DocumentoError extends Error {
   }
 }
 
-/** Tope de un PDF. Un contrato escaneado a buena calidad cabe de sobra. */
-export const MAX_PDF_BYTES = 10 * 1024 * 1024;
+export { MAX_PDF_BYTES, errorPdf };
 export const CODIGO_TTL_MS = 10 * 60_000;
 export const CODIGO_INTENTOS = 5;
 /** Entre un código y el siguiente, para no llenar el buzón del cliente. */
@@ -131,7 +128,6 @@ export const CALIDADES = ['Representante legal', 'Titular, en su propio nombre',
 export type Calidad = (typeof CALIDADES)[number];
 
 const nuevoId = (prefijo: string): string => `${prefijo}_${crypto.randomBytes(10).toString('hex')}`;
-const sha256 = (b: Buffer | string): string => crypto.createHash('sha256').update(b).digest('hex');
 // eslint-disable-next-line no-control-regex
 const limpio = (t: string, max: number): string => t.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, max);
 
@@ -139,52 +135,24 @@ const limpio = (t: string, max: number): string => t.replace(/[\u0000-\u001f\u00
 // Ficheros cifrados
 // ---------------------------------------------------------------------------
 
-const KEY_FILE = 'documentos.key';
-const carpeta = (): string => path.join(config.dataDir, 'documentos');
-const rutaDe = (docId: string, clase: ClaseFichero): string => path.join(carpeta(), `${docId}-${clase}.enc`);
-
-function clave(crear: boolean): Buffer {
-  const fichero = path.join(config.dataDir, KEY_FILE);
-  const leer = (): Buffer | null => {
-    try {
-      const hex = fs.readFileSync(fichero, 'utf8').trim();
-      return /^[0-9a-f]{64}$/.test(hex) ? Buffer.from(hex, 'hex') : null;
-    } catch {
-      return null;
-    }
-  };
-  const hay = leer();
-  if (hay) return hay;
-  // Con documentos guardados, una clave nueva los dejaría ilegibles sin avisar.
-  if (!crear || negocioGet('SELECT 1 FROM documento_ficheros LIMIT 1')) {
-    throw new DocumentoError(500, 'documents_key_missing', 'Falta la clave de los documentos (documentos.key). Recupérala de una copia de seguridad.');
-  }
-  try {
-    fs.writeFileSync(fichero, crypto.randomBytes(32).toString('hex'), { mode: 0o600, flag: 'wx' });
-  } catch {
-    /* la ha creado otra llamada: se lee la suya */
-  }
-  const creada = leer();
-  if (!creada) throw new DocumentoError(500, 'documents_key_missing', 'No se ha podido crear la clave de los documentos.');
-  return creada;
-}
-
-/** El fichero va atado a su documento y a su clase: cambiar uno por otro en el disco no cuela. */
-const contexto = (docId: string, clase: ClaseFichero): Buffer => Buffer.from(`${docId}:${clase}`);
-
-async function guardarFichero(docId: string, clase: ClaseFichero, pdf: Buffer): Promise<{ sha256: string; bytes: number }> {
-  const iv = crypto.randomBytes(12);
-  const c = crypto.createCipheriv('aes-256-gcm', clave(true), iv);
-  c.setAAD(contexto(docId, clase));
-  const cifrado = Buffer.concat([c.update(pdf), c.final()]);
-  await fs.promises.mkdir(carpeta(), { recursive: true, mode: 0o700 });
-  const destino = rutaDe(docId, clase);
-  // Con otro nombre y luego renombrado: un corte a medias no deja un contrato roto.
-  const temporal = `${destino}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-  await fs.promises.writeFile(temporal, Buffer.concat([iv, c.getAuthTag(), cifrado]), { mode: 0o600 });
-  await fs.promises.rename(temporal, destino);
-  return { sha256: sha256(pdf), bytes: pdf.length };
-}
+const archivo = archivoCifrado({
+  carpeta: 'documentos',
+  clave: 'documentos.key',
+  hayFicheros: () => !!negocioGet('SELECT 1 FROM documento_ficheros LIMIT 1'),
+  errorClave: (motivo) =>
+    new DocumentoError(
+      500,
+      'documents_key_missing',
+      motivo === 'falta'
+        ? 'Falta la clave de los documentos (documentos.key). Recupérala de una copia de seguridad.'
+        : 'No se ha podido crear la clave de los documentos.',
+    ),
+});
+const nombreEnDisco = (docId: string, clase: ClaseFichero): string => `${docId}-${clase}`;
+/** El fichero va atado a su documento y a su clase. */
+const contexto = (docId: string, clase: ClaseFichero): string => `${docId}:${clase}`;
+const guardarFichero = (docId: string, clase: ClaseFichero, pdf: Buffer): Promise<{ sha256: string; bytes: number }> =>
+  archivo.guardar(nombreEnDisco(docId, clase), contexto(docId, clase), pdf);
 
 function apuntarFichero(docId: string, clase: ClaseFichero, f: { sha256: string; bytes: number }, at: number): void {
   negocioRun('INSERT INTO documento_ficheros (id, documento_id, clase, sha256, bytes, created_at) VALUES (?, ?, ?, ?, ?, ?)', nuevoId('dfi'), docId, clase, f.sha256, f.bytes, at);
@@ -202,31 +170,13 @@ function fichero(docId: string, clase: ClaseFichero): FicheroRow {
 /** Lee un PDF y comprueba que es el que se guardó: su huella tiene que coincidir. */
 export async function leerFichero(docId: string, clase: ClaseFichero): Promise<Buffer> {
   const f = fichero(docId, clase);
-  try {
-    const crudo = await fs.promises.readFile(rutaDe(docId, clase));
-    const d = crypto.createDecipheriv('aes-256-gcm', clave(false), crudo.subarray(0, 12));
-    d.setAAD(contexto(docId, clase));
-    d.setAuthTag(crudo.subarray(12, 28));
-    const pdf = Buffer.concat([d.update(crudo.subarray(28)), d.final()]);
-    if (sha256(pdf) === f.sha256) return pdf;
-  } catch (err) {
-    if (err instanceof DocumentoError) throw err;
-  }
+  const pdf = await archivo.leer(nombreEnDisco(docId, clase), contexto(docId, clase), f.sha256);
+  if (pdf) return pdf;
   throw new DocumentoError(500, 'file_damaged', 'El fichero guardado no se puede leer o no coincide con su huella. Recupéralo de una copia de seguridad.');
 }
 
 function borrarFicheros(docId: string): void {
-  for (const clase of CLASES_FICHERO) fs.rmSync(rutaDe(docId, clase), { force: true });
-}
-
-/** Un PDF de verdad por su contenido, sin contraseña ni nada que se ejecute. Devuelve el error o null. */
-export function errorPdf(b: Buffer): string | null {
-  if (b.length === 0) return 'El fichero está vacío.';
-  if (b.length > MAX_PDF_BYTES) return `El PDF no puede pasar de ${MAX_PDF_BYTES / 1024 / 1024} MB.`;
-  if (b.subarray(0, 5).toString('latin1') !== '%PDF-' || !b.subarray(-2048).includes('%%EOF')) return 'El fichero no es un PDF válido.';
-  if (b.includes('/Encrypt')) return 'El PDF está protegido con contraseña. Guárdalo sin protección y vuelve a subirlo.';
-  if (b.includes('/JavaScript') || b.includes('/Launch') || b.includes('/EmbeddedFile')) return 'El PDF lleva programas o ficheros incrustados. Guárdalo como PDF simple y vuelve a subirlo.';
-  return null;
+  for (const clase of CLASES_FICHERO) archivo.borrar(nombreEnDisco(docId, clase));
 }
 
 function exigirPdf(b: Buffer): void {
@@ -528,6 +478,18 @@ function pieDocumento(referencia: string): string {
   return [m.brand, referencia, m.supportEmail].filter(Boolean).join('  ·  ');
 }
 
+/** El documento de la web que tiene las mismas cláusulas que la plantilla; ninguno si la web no se lee. */
+function documentoPublicado(plantilla: Plantilla) {
+  const { activo, enlazada } = estadoLegalWeb();
+  return activo && enlazada ? DOCUMENTOS_LEGALES.find((d) => d.id === plantilla.tipo) : undefined;
+}
+
+/** ¿Sus cláusulas son las de la última lectura de la web? No la consulta: lo mira cada día `npm run sincronia` de Nubimio. */
+export function plantillaAlDia(plantilla: Plantilla): boolean {
+  const doc = documentoPublicado(plantilla);
+  return !doc || coincideConPublicado(plantilla, textoVigente(doc.id, documentoLegal(doc.id).version));
+}
+
 /**
  * La versión con la que sale un documento de plantilla. Si la web publica ese
  * texto, manda la web: se le pregunta en el momento y las cláusulas de la
@@ -537,18 +499,16 @@ function pieDocumento(referencia: string): string {
  * Hasta la primera lectura buena de la web vale la versión de la plantilla.
  */
 async function versionVigente(plantilla: Plantilla): Promise<{ version: string; publicado: string }> {
-  const doc = DOCUMENTOS_LEGALES.find((d) => d.id === plantilla.tipo);
-  const { activo, enlazada } = estadoLegalWeb();
-  if (!doc || !activo || !enlazada) return { version: plantilla.version, publicado: '' };
+  const doc = documentoPublicado(plantilla);
+  if (!doc) return { version: plantilla.version, publicado: '' };
   if (!(await sincronizarLegalWeb())) {
     throw new DocumentoError(503, 'legal_unavailable', 'No se ha podido leer en la web la versión vigente del contrato. Inténtalo de nuevo en unos minutos.');
   }
   const { version } = documentoLegal(doc.id);
-  const publicado = textoVigente(doc.id, version);
-  if (!coincideConPublicado(plantilla, publicado)) {
+  if (!plantillaAlDia(plantilla)) {
     throw new DocumentoError(409, 'template_outdated', `La web publica la versión ${version} de «${doc.titulo}» con otras cláusulas. Hay que actualizar la plantilla antes de crear o enviar este documento.`);
   }
-  return { version, publicado };
+  return { version, publicado: textoVigente(doc.id, version) };
 }
 
 export async function generarDocumento(
@@ -660,7 +620,7 @@ export function urlDocumentoCliente(docId: string): string {
  * Firma por Nubimio y lo deja listo para que firme el cliente. Avisarle por
  * correo es aparte (`avisar`): sin marcarlo, no sale ningún correo.
  */
-export async function enviarAFirmar(docId: string, o: { avisar: boolean }, actor: Actor): Promise<{ documento: DocumentoRow; avisado: boolean; motivo: string | null }> {
+export async function enviarAFirmar(docId: string, o: { avisar: boolean; motivo?: string }, actor: Actor): Promise<{ documento: DocumentoRow; avisado: boolean; motivo: string | null }> {
   const d = getDocumento(docId);
   if (!d.workspace_id || !tipoDocumento(d.tipo)?.seFirma) throw new DocumentoError(409, 'not_signable', 'Este documento no se firma: archívalo.');
   const { firmante } = parteNubimio();
@@ -670,6 +630,12 @@ export async function enviarAFirmar(docId: string, o: { avisar: boolean }, actor
     if (version !== d.version) {
       throw new DocumentoError(409, 'version_outdated', `Este borrador es de la versión ${d.version} y la vigente es la ${version}. Elimínalo y crea otro.`);
     }
+  }
+  // Otra lista de subencargados puede ser correcta, pero quien la envía deja escrito por qué.
+  const distintos = eventosDe(docId).some((e) => e.tipo === 'subencargados_distintos');
+  const motivo = o.motivo?.trim() ?? '';
+  if (distintos && motivo.length < 3) {
+    throw new DocumentoError(400, 'reason_required', 'Los subencargados no son los publicados en la web. Indica el motivo antes de enviar el documento.');
   }
   const f = fichero(docId, 'original');
   // Se comprueba que el PDF está entero antes de poner nuestra firma en él.
@@ -695,6 +661,7 @@ export async function enviarAFirmar(docId: string, o: { avisar: boolean }, actor
       user_id: actor.userId,
       at,
     });
+    if (distintos) evento(docId, 'subencargados_motivo', actor, motivo, at);
     evento(docId, 'firmado_nubimio', actor, `Huella ${f.sha256}`, at);
   });
   const r = o.avisar ? await avisarCliente(docId, actor) : { avisado: false, motivo: null };
@@ -804,7 +771,7 @@ export const declaracionSubida = (cliente: string, metodo: 'certificado' | 'pape
   }.`;
 
 const hashCodigo = (docId: string, huella: string, userId: string, codigo: string): string =>
-  crypto.createHmac('sha256', clave(false)).update([docId, huella, userId, codigo].join(':')).digest('hex');
+  crypto.createHmac('sha256', archivo.clave()).update([docId, huella, userId, codigo].join(':')).digest('hex');
 
 /** Correo con el código a medias: en el Área de clientes basta reconocerlo. */
 export function correoTapado(correo: string): string {
@@ -982,7 +949,7 @@ export async function subirFirmado(
       evento(docId, 'firmado_subido', actor, `${datos.metodo === 'papel' ? 'En papel' : 'Con certificado'}. Huella ${f.sha256}`, at);
     });
   } catch (err) {
-    fs.rmSync(rutaDe(docId, 'firmado'), { force: true });
+    archivo.borrar(nombreEnDisco(docId, 'firmado'));
     negocioRun("UPDATE documentos SET estado = ? WHERE id = ? AND estado = 'por_revisar'", d.estado, docId);
     throw err;
   }
@@ -1041,6 +1008,7 @@ export function fechaPrueba(ms: number): string {
 const HECHOS: Record<string, string> = {
   creado: 'Documento creado',
   subencargados_distintos: 'Subencargados distintos de los publicados',
+  subencargados_motivo: 'Motivo de los subencargados distintos',
   firmado_nubimio: 'Firmado por Nubimio',
   avisado: 'Aviso enviado al cliente',
   codigo_enviado: 'Código de firma enviado',
@@ -1058,6 +1026,8 @@ const HECHOS: Record<string, string> = {
   reclamacion_cerrada: 'Reclamación cerrada',
   justificante: 'Justificante emitido',
 };
+/** Hechos que no salen en el justificante: están en el historial, y el cliente puede pedirlo. */
+const FUERA_DEL_JUSTIFICANTE = new Set(['descargado', 'subencargados_distintos', 'subencargados_motivo']);
 export const nombreHecho = (tipo: string): string => HECHOS[tipo] ?? tipo;
 
 async function crearJustificante(d: DocumentoRow): Promise<void> {
@@ -1098,9 +1068,10 @@ async function crearJustificante(d: DocumentoRow): Promise<void> {
         .join('\n'),
       'La huella identifica el fichero: si el PDF cambia en un solo carácter, la huella es otra. Se puede comprobar con cualquier programa que calcule SHA-256.',
       ...[...firmas].sort((a) => (a.parte === 'cliente' ? -1 : 1)).map(bloqueFirma),
-      '## Registro de hechos',
+      '## Hechos de la firma',
+      'Este apartado recoge los hechos de la firma. Si necesita el historial completo del documento, puede solicitarlo a hola@nubimio.com.',
       eventosDe(d.id)
-        .filter((e) => e.tipo !== 'descargado' && e.tipo !== 'subencargados_distintos')
+        .filter((e) => !FUERA_DEL_JUSTIFICANTE.has(e.tipo))
         .map((e) => `- ${fechaPrueba(e.at)}: ${nombreHecho(e.tipo)}`)
         .join('\n'),
       `${brandName()} conserva este registro y los documentos mientras dure el contrato y cinco años después.`,
@@ -1204,9 +1175,10 @@ export async function documentosTick(ahora = Date.now()): Promise<void> {
 /**
  * Borra, con sus ficheros, los documentos cuyo contrato terminó antes de `corte`
  * (cinco años; `plazos.ts`). Sin fin anotado y sin cuenta, cuentan desde su
- * último cambio. Lo firmado después de `corte` se queda: es de un cliente que se
- * fue y ha vuelto, y `contratos_fin` guarda su primer fin. Los de una cuenta viva, los propios de Nubimio y los que tienen
- * una reclamación abierta no se tocan.
+ * último cambio. Si el cliente vuelve, `reanudarContratos` (`legal.ts`) quita
+ * antes el fin anterior; lo firmado después de `corte` se queda en todo caso.
+ * Los de una cuenta viva, los propios de Nubimio y los que tienen una
+ * reclamación abierta no se tocan.
  */
 export function purgarDocumentos(corte: number): number {
   const ids = negocioAll<{ id: string }>(
@@ -1222,5 +1194,27 @@ export function purgarDocumentos(corte: number): number {
     borrarFicheros(id);
     negocioRun('DELETE FROM documentos WHERE id = ?', id);
   }
+  return ids.length;
+}
+
+/**
+ * Al suprimir los datos de un cliente (`supresion.ts`) solo se queda lo que
+ * prueba un contrato: lo que firmó él, lo archivado y lo que tiene una
+ * reclamación abierta, hasta su plazo y sin notas ni acceso. Lo demás
+ * (borradores, sin firmar, rechazados y anulados) se borra con sus ficheros.
+ */
+export function suprimirDocumentos(workspaceId: string): number {
+  const ids = negocioAll<{ id: string }>(
+    `SELECT id FROM documentos d
+      WHERE workspace_id = ? AND conservar = 0 AND estado NOT IN ('firmado', 'archivado')
+        AND NOT EXISTS (SELECT 1 FROM documento_firmas f WHERE f.documento_id = d.id AND f.parte = 'cliente')`,
+    workspaceId,
+  );
+  for (const { id } of ids) {
+    borrarFicheros(id);
+    negocioRun('DELETE FROM documentos WHERE id = ?', id);
+  }
+  negocioRun('DELETE FROM documento_codigos WHERE documento_id IN (SELECT id FROM documentos WHERE workspace_id = ?)', workspaceId);
+  negocioRun("UPDATE documentos SET notas = '', visible = 0 WHERE workspace_id = ?", workspaceId);
   return ids.length;
 }

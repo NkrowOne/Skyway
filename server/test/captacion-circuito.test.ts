@@ -115,7 +115,7 @@ async function jmapFalso(url: string, init?: RequestInit): Promise<Response> {
         textBody: [{ partId: '1' }],
         htmlBody: [],
         bodyValues: { 1: { value: c.texto } },
-        'header:Authentication-Results:asText:all': [c.dmarc === false ? 'dmarc=fail' : 'dmarc=pass'],
+        'header:Authentication-Results:asText:all': [c.dmarc === false ? 'mail.example.com; dmarc=fail' : 'mail.example.com; dmarc=pass'],
         'header:Auto-Submitted:asText': c.auto ?? null,
       }));
     return [metodo, { list }, tag];
@@ -244,13 +244,24 @@ describe('presupuesto de una oportunidad', () => {
   it('si cada terminación tiene su precio, hay que elegirla', async () => {
     const general = listProducts(true).find((p) => JSON.parse(p.provision ?? '{}').kind === 'domain')!;
     updateProduct(general.id, { active: 0 });
-    producto({ name: 'Dominio nuevo .es', category: 'dominio', billing_model: 'flat_one_off', price_cents: 1200, interval: 'one_off', tax_rate: 21, provision: '{"kind":"domain","extension":"es"}' } as never);
+    producto({ name: 'Dominio nuevo .es', category: 'dominio', billing_model: 'subscription', price_cents: 1200, interval: 'yearly', tax_rate: 21, provision: '{"kind":"domain","extension":"es"}' } as never);
     oportunidad('con-es', 'presentada');
     expect((await crear('con-es', { dominioNuevo: true })).json.code).toBe('falta_extension');
-    expect((await call('GET', '/api/captacion-admin/embudo', admin())).json.preciosDominio).toEqual([{ extension: 'es', priceCents: 1200 }]);
+    expect((await call('GET', '/api/captacion-admin/embudo', admin())).json.preciosDominio).toEqual([{ extension: 'es', priceCents: 1200, anual: true }]);
     const r = await crear('con-es', { dominioNuevo: true, extension: 'es' });
     expect(r.status, r.body).toBe(201);
-    expect(JSON.parse(getQuote(r.json.quote.id)!.lines).map((l: Json) => l.unitCents)).toContain(1200);
+    const lineas = (id: string) => JSON.parse(getQuote(id)!.lines).map((l: Json) => [l.unitCents, l.period, !!l.firstYearOnAccept]);
+    expect(lineas(r.json.quote.id)).toContainEqual([1200, 'yearly', true]);
+    oportunidad('correo-es', 'presentada');
+    const c = await crear('correo-es', { oferta: 'correo', buzones: 1, dominioNuevo: true, extension: 'es' });
+    expect(c.status, c.body).toBe(201);
+    // Las condiciones de Legal con dominio: cambian los puntos 2, 4 y 5 y siguen los once.
+    const terms = getQuote(c.json.quote.id)!.terms!;
+    expect(terms).toContain('Nubimio registra el dominio que usted elija');
+    expect(terms).not.toMatch(/un dominio que ya es suyo|ni el registro o la renovación/);
+    expect(terms.split('\n\n').map((x) => x.split('.')[0])).toEqual(Array.from({ length: 11 }, (_, i) => String(i + 1)));
+    expect(terms.length).toBeLessThan(8000);
+    expect(lineas(c.json.quote.id)).toEqual([[4900, 'once', false], [1500, 'yearly', true], [1200, 'yearly', true]]);
     updateProduct(general.id, { active: 1 });
   });
 
@@ -446,7 +457,7 @@ describe('cierre', () => {
     const r = await call('GET', '/api/captacion-admin/embudo', admin());
     const pasos = Object.fromEntries(r.json.embudo.pasos.map((p: Json) => [p.id, p.total]));
     expect(pasos.captadas).toBe(r.json.oportunidades.length);
-    expect(pasos).toMatchObject({ presupuesto: 4, aceptadas: 1, publicadas: 1 });
+    expect(pasos).toMatchObject({ presupuesto: 5, aceptadas: 1, publicadas: 1 });
     expect(r.json.embudo.bajas).toBe(2);
     const o = Object.fromEntries(r.json.oportunidades.map((x: Json) => [x.slug, x]));
     expect(o.reciente).toMatchObject({ maquetaUrl: 'https://reciente.propuestas.nubimio.test', ofertaSugerida: 'pack', quote: null });
@@ -457,7 +468,7 @@ describe('cierre', () => {
 
   it('quitar un buzón revoca su contraseña', async () => {
     const r = await call('DELETE', '/api/captacion-admin/buzones/soporte', admin());
-    expect(r.json.revocada).toBe(true);
+    expect(r.json.sinRevocar).toEqual([]);
     expect(mw.appPasswords.filter((a) => a.mailboxId === 'mbx_soporte' && !a.revokedAt)).toHaveLength(0);
   });
 });

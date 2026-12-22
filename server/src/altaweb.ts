@@ -26,6 +26,9 @@
  *   tiene el cliente. Lo inicia la línea `mailboxes`, cuya cantidad son los
  *   buzones contratados; con una línea `web` en el mismo presupuesto, se suman
  *   al buzón que ya incluye.
+ * - Ninguna web se publica sin su «Aviso legal y privacidad» (`avisoweb.ts`):
+ *   el cliente revisa sus datos en su página del alta y, hasta entonces, el
+ *   correo sigue su curso pero la web espera y no se dan sus registros DNS.
  * - Comprar un dominio es gastar dinero: solo tras el cobro, el nombre que
  *   eligió el cliente y por debajo del tope (`topeDominioCents`, 15 €). Uno más
  *   caro se ofrece con su sobrecoste y se compra cuando el cliente lo ha pagado
@@ -42,6 +45,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { avisarExtraTardio, extraPendiente, liberarPagosExtra } from './altaextra';
 import { canSendMail, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
+import { ConfirmacionAviso, DatosAviso, RUTA_AVISO, conEnlaceAlAviso, faltanEnAviso, fueraDelModelo, paginaAviso, seccionesAviso } from './avisoweb';
 import { aplicarDnsDominios } from './cloudflaredns';
 import { tokenCloudflareGuardado } from './cloudflareconfig';
 import {
@@ -52,12 +56,13 @@ import {
   getWorkspace,
   listProducts,
   listWorkspaceUsers,
-  transaction,
   negocioAll,
   negocioGet,
   negocioRun,
   projectSlugExists,
+  transaction,
   uniqueServiceSlug,
+  updateWorkspace,
 } from './db';
 import { triggerDeploy } from './deploy/deployer';
 import { domainClaimError, dominiosConPareja } from './domainguard';
@@ -80,18 +85,25 @@ import {
 } from './mailway';
 import { workspaceClientName } from './mailwaycuentas';
 import { Opcion, candidatosDominio, elegirOpciones, normalizarDominio } from './nombresdominio';
-import { ExtensionDominio, parseProvision, preciosDominio, productoDominio } from './provision';
-import { QuoteRow, createQuote, getQuote, quotePublicUrl, sendQuote } from './quotes';
+import { ExtensionDominio, parseProvision, periodoDominio, preciosDominio, productoDominio } from './provision';
+import { QuoteRow, createQuote, getQuote, getQuoteSettings, quotePublicUrl, sendQuote } from './quotes';
 import {
+  DatoTitular,
+  MOTIVO_SIN_DOMICILIO,
+  MOTIVO_SIN_TELEFONO,
   RegistradorError,
   cifrarSecreto,
   comprobarDominios,
+  datosQueFaltan,
   descifrarSecreto,
+  esPersonaJuridica,
   extensionDe,
   obtenerCodigoTraslado,
   panelRegistradorUrl,
+  partirDomicilio,
   registradorConfigurado,
   registrarDominio,
+  telefonoRegistrador,
   titularDeCuenta,
   topeDominioCents,
 } from './registrador';
@@ -156,6 +168,10 @@ export interface AltaRow {
   buzones_max: number;
   buzones: string | null;
   buzones_creados: string;
+  /** Lo que ha confirmado el cliente para el aviso legal de su web (`ConfirmacionAviso`, JSON). */
+  aviso_legal: string | null;
+  /** Cuándo se le pidió por correo, si la web ya solo esperaba eso. */
+  aviso_pedido_at: number | null;
   created_at: number;
   updated_at: number;
   hecha_at: number | null;
@@ -231,6 +247,8 @@ const ENLACE_BUZON_HORAS = ATENCION_DIAS * 24;
 /** El formato que admite Mailway para un buzón; `configuration@` se lo reserva. */
 const BUZON_RE = /^(?!.*\.\.)[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$/;
 const BUZON_RESERVADO = 'configuration';
+/** Las webs del alta cuentan visitas: el aviso legal lo dice solo si es así. */
+const CUENTA_VISITAS = false;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 /** Un dominio propio cualquiera (no solo .es/.com: el cliente puede tener un .net o un .cat). */
 const DOMINIO_PROPIO_RE = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$/;
@@ -328,6 +346,42 @@ function buzonesPedidos(a: AltaRow): string[] | null {
 function buzonesCreados(a: AltaRow): BuzonCreado[] {
   const raw = safeParse<unknown>(a.buzones_creados, []);
   return Array.isArray(raw) ? (raw as BuzonCreado[]).filter((b) => b && typeof b.id === 'string' && typeof b.email === 'string') : [];
+}
+
+function avisoConfirmado(a: AltaRow): ConfirmacionAviso | null {
+  return a.aviso_legal ? safeParse<ConfirmacionAviso | null>(a.aviso_legal, null) : null;
+}
+
+/** La web espera a que el cliente revise su aviso legal. */
+function faltaAviso(a: AltaRow): boolean {
+  return a.tipo === 'web' && !a.servicio_id && !avisoConfirmado(a);
+}
+
+/**
+ * Los datos del aviso legal: los fiscales de la cuenta y lo que confirmó el
+ * cliente. El correo es el primer buzón del alta; con dominio propio no se sabe
+ * cuál es hasta que el cliente indica sus direcciones.
+ */
+function datosAviso(a: AltaRow): DatosAviso {
+  const ws = getWorkspace(a.workspace_id);
+  const c = avisoConfirmado(a);
+  const nombre = buzonesPedidos(a)?.[0] ?? (a.modo === 'nuevo' ? BUZON_POR_DEFECTO : null);
+  return {
+    titular: (ws?.name ?? '').trim(),
+    nombreComercial: a.negocio,
+    nif: (ws?.billing_tax_id ?? '').trim(),
+    domicilio: c?.domicilio ?? (ws?.billing_address ?? '').trim(),
+    correo: buzonesCreados(a)[0]?.email ?? (a.dominio && nombre ? `${nombre}@${a.dominio}` : ''),
+    telefono: (ws?.contact_phone ?? '').trim(),
+    registrales: c?.registrales ?? '',
+    autorizacion: c?.autorizacion ?? '',
+    profesion: c?.profesion ?? null,
+  };
+}
+
+/** Se sabe todo lo que exige su aviso legal: ya se puede publicar la web y dar sus registros DNS. */
+function webLista(a: AltaRow): boolean {
+  return a.tipo === 'web' && (!!a.servicio_id || (!!avisoConfirmado(a) && !!datosAviso(a).correo));
 }
 
 function estadoDnsDe(a: AltaRow): EstadoDns | null {
@@ -451,7 +505,7 @@ export async function alCobrarBuzones(quoteId: string, workspaceId: string, cant
         actualizar(abierta.id, { buzones_max: max, buzones: null, recordatorio_at: null, recordatorios: 0, fase_at: Date.now() });
       });
     }
-    if (getAlta(abierta.id)?.estado === 'atencion') await reintentarAlta(abierta.id);
+    if (getAlta(abierta.id)?.estado === 'atencion') await reintentarAlta(abierta.id, 'El alta continúa: se han contratado más buzones.');
     else await avanzarAlta(abierta.id);
     return { result: { altaId: abierta.id }, summary: 'buzones añadidos al alta en curso' };
   }
@@ -546,6 +600,9 @@ const ESTADO_LEGIBLE: Record<EstadoAlta, string> = {
   cancelada: 'Cancelada',
 };
 
+/** Lo único que hace que confirmar el aviso reanude un alta detenida: se compara con `ultimo_error`. */
+const MOTIVO_SIN_AVISO = 'El cliente no ha revisado el aviso legal de su web en 14 días: la web no está publicada.';
+
 function pasarAAtencion(a: AltaRow, motivo: string): void {
   if (a.estado === 'atencion') return;
   actualizar(a.id, { estado: 'atencion', ultimo_error: motivo.slice(0, 1000), siguiente_at: null });
@@ -597,7 +654,7 @@ async function pasoEsperandoDominio(a: AltaRow): Promise<void> {
   }
   if (a.modo === 'nuevo' && opcionesDe(a).length === 0) {
     const ws = getWorkspace(a.workspace_id);
-    const candidatos = candidatosDominio(a.negocio, a.municipio ?? ws?.billing_address ?? null)
+    const candidatos = candidatosDominio(a.negocio, a.municipio ?? partirDomicilio(ws?.billing_address ?? '')?.ciudad ?? null)
       .filter((d) => !a.extension || extensionDe(d) === a.extension)
       .slice(0, 40);
     if (candidatos.length === 0) throw new FalloPaso(`No se han podido proponer nombres a partir de «${a.negocio}».`, false);
@@ -652,12 +709,12 @@ async function pasoEsperandoDns(a: AltaRow): Promise<void> {
   }
   // Que apunte aquí no prueba que sea suyo: hace falta además la comprobación de
   // propiedad de Mailway, que solo puede superar quien controla el dominio.
-  if (a.tipo === 'web' && dns.web && dns.propiedad) a = await asegurarWeb(a);
+  if (a.tipo === 'web' && dns.web && dns.propiedad && webLista(a)) a = await asegurarWeb(a);
   if (a.recordatorio_at == null) {
     await correoRegistros(a, dns, false);
     a = actualizar(a.id, { recordatorio_at: Date.now() });
   }
-  if (a.fase === 'cambiar' && dns.correo && (a.tipo === 'correo' || dns.web)) {
+  if (a.fase === 'cambiar' && dns.correo && (a.tipo === 'correo' || dns.web || faltaAviso(a))) {
     actualizar(a.id, { estado: 'publicando', siguiente_at: Date.now() });
     evento(a.id, 'dns', `El DNS de ${a.dominio} está correcto.`);
     return;
@@ -669,10 +726,18 @@ async function pasoEsperandoDns(a: AltaRow): Promise<void> {
 async function pasoPublicando(a: AltaRow): Promise<void> {
   if (!a.dominio) throw new FalloPaso('El alta no tiene dominio.', false);
   a = await asegurarDominioCorreo(a, a.modo === 'nuevo');
-  if (a.tipo === 'web') a = await asegurarWeb(a);
+  if (a.tipo === 'web' && !faltaAviso(a)) a = await asegurarWeb(a);
   const dns = await comprobarDns(a);
   if (dns.propiedad) a = await asegurarBuzones(a);
-  if ((a.tipo === 'correo' || dns.web) && a.buzon_id) {
+  if (faltaAviso(a) && a.aviso_pedido_at == null) {
+    // Decirle que su web está preparada solo si lo está.
+    maquetaDe(a);
+    // Los plazos de los recordatorios empiezan ahora: hasta aquí no le faltaba nada.
+    const ahora = Date.now();
+    await correoAviso(a, false);
+    a = actualizar(a.id, { aviso_pedido_at: ahora, fase_at: ahora, recordatorios: 0, recordatorio_at: ahora });
+  }
+  if ((a.tipo === 'correo' || (dns.web && a.servicio_id)) && a.buzon_id) {
     await correoTerminada(a);
     // El enlace con la contraseña ya está en el correo: no se guarda más tiempo.
     const creados = sinEnlaces(a);
@@ -709,7 +774,7 @@ async function asegurarDominioCorreo(a: AltaRow, autoDns: boolean): Promise<Alta
   try {
     const creado = await createDomain(clientId, a.dominio, { autoDns });
     domainId = creado.domain.id;
-    if (creado.cloudflare?.errors?.length) evento(a.id, 'correo_dns', `Mailway no ha podido poner todos los registros del correo en Cloudflare (${creado.cloudflare.errors.length}).`);
+    if (creado.cloudflare?.errors?.length) evento(a.id, 'correo_dns', `Mailway no ha podido crear todos los registros del correo en Cloudflare (${creado.cloudflare.errors.length}).`);
   } catch (err) {
     // Repetido tras un corte: el dominio ya está en Mailway y se recupera su id.
     if (!(err instanceof MailwayError && err.status === 409)) throw err;
@@ -734,13 +799,15 @@ async function comprobarDns(a: AltaRow): Promise<EstadoDns> {
   const registros: RegistroDns[] = [];
   if (a.tipo === 'web') {
     const { ip } = await getServerIp();
+    // Sin web que enseñar, apuntar aquí el dominio dejaría sin la suya a quien ya tiene una.
+    const darlos = webLista(a);
     try {
       web = (await checkDomain(dominio, { sinCache: true })).status === 'ok';
     } catch {
       web = false;
     }
-    if (ip) registros.push({ tipo: 'A', nombre: dominio, valor: ip, para: 'web', listo: web });
-    registros.push({ tipo: 'CNAME', nombre: `www.${dominio}`, valor: dominio, para: 'web', listo: web });
+    if (ip && darlos) registros.push({ tipo: 'A', nombre: dominio, valor: ip, para: 'web', listo: web });
+    if (darlos) registros.push({ tipo: 'CNAME', nombre: `www.${dominio}`, valor: dominio, para: 'web', listo: web });
   }
   let correo = false;
   let propiedad = false;
@@ -804,15 +871,37 @@ function esSoloPropuesta(html: string): boolean {
   return /<meta\s+name=["']nubimio-solo-propuesta["']/i.test(html);
 }
 
+function maquetaDe(a: AltaRow): ServiceRow {
+  if (!a.propuesta_slug) throw new FalloPaso('El presupuesto no indica la maqueta (campo «Maqueta»).', false);
+  const maqueta = servicioMaqueta(a.propuesta_slug);
+  if (!maqueta) throw new FalloPaso(`No se encuentra la maqueta «${a.propuesta_slug}» publicada en Skyway.`, false);
+  return maqueta;
+}
+
 /** Proyecto y web estática en la cuenta del cliente, con la maqueta limpia y su dominio. */
 async function asegurarWeb(a: AltaRow): Promise<AltaRow> {
   if (a.servicio_id && getService(a.servicio_id)) return a;
   const ws = getWorkspace(a.workspace_id);
   if (!ws) throw new FalloPaso('La cuenta ya no existe.', false);
-  if (!a.propuesta_slug) throw new FalloPaso('El presupuesto no indica la maqueta (campo «Maqueta»).', false);
-  const maqueta = servicioMaqueta(a.propuesta_slug);
-  if (!maqueta) throw new FalloPaso(`No se encuentra la maqueta «${a.propuesta_slug}» publicada en Skyway.`, false);
+  const maqueta = maquetaDe(a);
   const dominio = a.dominio!;
+  const aviso = datosAviso(a);
+  const faltan = faltanEnAviso(aviso);
+  if (!avisoConfirmado(a) || faltan.length > 0) {
+    throw new FalloPaso(`La web no se puede publicar sin su aviso legal. Falta ${faltan.join(', ') || 'que el cliente lo revise'}. Completa los datos fiscales de la cuenta y pulsa «Reintentar».`, false);
+  }
+
+  // Antes de crear nada: el aviso legal dice que no hay formularios ni cookies.
+  const { files } = await listarSitio(maqueta.id);
+  let portada = '';
+  for (const f of files) {
+    if (!/\.(html?|m?js|css)$/i.test(f.path)) continue;
+    const texto = sinPropuesta((await leerArchivo(maqueta.id, f.path, MAX_BYTES_SITIO)).toString('utf8'));
+    if (esSoloPropuesta(texto)) continue;
+    if (f.path === 'index.html') portada = texto;
+    const extra = fueraDelModelo(texto);
+    if (extra) throw new FalloPaso(`La web lleva ${extra} (${f.path}) y el aviso legal estándar no lo cubre: pide su texto a Legal antes de publicarla.`, false);
+  }
 
   let proyectoId = a.proyecto_id && getProject(a.proyecto_id) ? a.proyecto_id : null;
   if (!proyectoId) {
@@ -846,15 +935,13 @@ async function asegurarWeb(a: AltaRow): Promise<AltaRow> {
   }
   a = actualizar(a.id, { servicio_id: servicio.id });
 
-  // Copia de la maqueta, sin lo que solo es de la propuesta.
-  const { files } = await listarSitio(maqueta.id);
   let copiados = 0;
   for (const f of files) {
     let contenido = await leerArchivo(maqueta.id, f.path, MAX_BYTES_SITIO);
     if (/\.html?$/i.test(f.path)) {
       const html = contenido.toString('utf8');
-      if (esSoloPropuesta(html)) continue;
-      contenido = Buffer.from(sinPropuesta(html), 'utf8');
+      if (esSoloPropuesta(html) || f.path === RUTA_AVISO) continue;
+      contenido = Buffer.from(conEnlaceAlAviso(sinPropuesta(html)), 'utf8');
     } else if (f.path === 'robots.txt' && contenido.toString('utf8').startsWith('# nubimio:solo-propuesta')) {
       contenido = Buffer.from(`User-agent: *\nAllow: /\n\nSitemap: https://${dominio}/sitemap.xml\n`, 'utf8');
     }
@@ -862,6 +949,7 @@ async function asegurarWeb(a: AltaRow): Promise<AltaRow> {
     copiados++;
   }
   if (copiados === 0) throw new FalloPaso('La maqueta no tiene archivos que publicar.', false);
+  await escribirArchivo(servicio.id, RUTA_AVISO, Buffer.from(paginaAviso(seccionesAviso(aviso, { visitas: CUENTA_VISITAS }), a.negocio, portada), 'utf8'), { bytesSitio: MAX_BYTES_SITIO });
   triggerDeploy(servicio.id, 'initial');
   evento(a.id, 'web', `Web creada en el proyecto «Web de ${a.negocio}» con ${copiados} archivos de la maqueta y publicada para ${domains.join(' y ')}.`);
 
@@ -873,7 +961,7 @@ async function asegurarWeb(a: AltaRow): Promise<AltaRow> {
       const malos = r.filter((x) => x.action === 'error');
       evento(a.id, 'dns_web', malos.length ? `DNS de la web con errores: ${malos.map((m) => m.message).join(' ')}` : 'DNS de la web creado en Cloudflare.');
     } else {
-      evento(a.id, 'dns_web', 'No hay token de Cloudflare en Skyway (Ajustes → Cloudflare): el registro de la web hay que ponerlo a mano.');
+      evento(a.id, 'dns_web', 'No hay token de Cloudflare en Skyway (Ajustes → Cloudflare): es necesario crear manualmente el registro de la web.');
     }
   }
   return a;
@@ -976,7 +1064,7 @@ export async function comprobarNombre(a: AltaRow, nombre: string): Promise<{ dom
   };
 }
 
-/** Presupuesto aparte (sobrecoste o «Dominio nuevo»), enviado al cliente. Devuelve su enlace. */
+/** Presupuesto aparte (sobrecoste o «Dominio nuevo»), enviado al cliente. Los dos se pagan cada año si el producto es anual: renovar un dominio caro también cuesta más. Devuelve su enlace. */
 async function presupuestoExtra(a: AltaRow, linea: { label: string; unitCents: number }): Promise<{ id: string; url: string | null }> {
   const producto = productoDominio(listProducts(false), a.extension);
   if (!producto) throw new AltaError(503, 'registrador_no_configurado', 'Ahora mismo no se puede ofrecer este dominio. Le escribiremos en breve.');
@@ -985,9 +1073,11 @@ async function presupuestoExtra(a: AltaRow, linea: { label: string; unitCents: n
     {
       workspaceId: ws.id,
       customerName: a.negocio,
+      contactName: getQuote(a.quote_id)?.contact_name?.trim() || ws.contact_name?.trim() || undefined,
       email: correoCliente(a) ?? undefined,
       title: linea.label,
-      lines: [{ productId: producto.id, label: linea.label, qty: 1, unitCents: linea.unitCents, period: 'once' }],
+      lines: [{ productId: producto.id, label: linea.label, qty: 1, unitCents: linea.unitCents, period: periodoDominio(producto) }],
+      terms: getQuoteSettings().domainTerms,
       recurringStart: 'on_payment',
     },
     'sistema',
@@ -1001,6 +1091,8 @@ export async function elegirDominio(a: AltaRow, texto: string, via: 'web' | 'cor
   asegurarAbierta(a);
   if (a.dominio && a.estado !== 'esperando_dominio') throw new AltaError(409, 'ya_elegido', 'Ya ha elegido un dominio.');
   if (a.modo !== 'nuevo' || a.estado !== 'esperando_dominio') throw new AltaError(409, 'ya_elegido', 'En este momento no se puede elegir un dominio.');
+  // Antes de reservar nada: con la compra en marcha, el alta se detendría.
+  if (faltaTitular(a).length > 0) throw new AltaError(409, 'faltan_datos_titular', 'Antes de elegir el nombre, complete los datos del titular del dominio.');
   const dominio = normalizarDominio(texto);
   if (!dominio) throw new AltaError(400, 'dominio_invalido', 'Escriba un nombre terminado en .es o .com.');
   const comprobado = await comprobarNombre(a, dominio);
@@ -1038,6 +1130,51 @@ export async function elegirDominio(a: AltaRow, texto: string, via: 'web' | 'cor
   return { alta: getAlta(a.id)!, presupuestoUrl: null };
 }
 
+/** Datos del titular que faltan para registrar el dominio, mientras el cliente los pueda dar. */
+function faltaTitular(a: AltaRow): DatoTitular[] {
+  if (a.modo !== 'nuevo' || a.registrador || !['esperando_dominio', 'esperando_pago_extra', 'registrando', 'atencion'].includes(a.estado)) return [];
+  const ws = getWorkspace(a.workspace_id);
+  return ws ? datosQueFaltan(ws) : [];
+}
+
+export interface EntradaTitular {
+  telefono?: string;
+  direccion?: string;
+  codigoPostal?: string;
+  ciudad?: string;
+}
+
+/**
+ * El cliente completa los datos con los que se registra su dominio. Solo los que
+ * faltan: con el enlace del alta no se cambia un dato que ya sirve.
+ */
+export async function completarTitular(a: AltaRow, e: EntradaTitular): Promise<AltaRow> {
+  asegurarAbierta(a);
+  const faltan = faltaTitular(a);
+  if (faltan.length === 0) throw new AltaError(409, 'titular_completo', 'Los datos del titular ya están completos.');
+  const ws = getWorkspace(a.workspace_id)!;
+  const campos: { contact_phone?: string; billing_address?: string } = {};
+  if (faltan.includes('telefono')) {
+    const telefono = e.telefono?.trim() ?? '';
+    if (!telefonoRegistrador(telefono, (ws.billing_country || 'ES').toUpperCase())) throw new AltaError(400, 'telefono_invalido', 'Escriba un teléfono válido, por ejemplo 600 123 456. Si no es español, con su prefijo.');
+    campos.contact_phone = telefono;
+  }
+  if (faltan.includes('domicilio')) {
+    const domicilio = `${e.direccion?.trim() ?? ''}, ${e.codigoPostal?.trim() ?? ''} ${e.ciudad?.trim() ?? ''}`;
+    const leido = partirDomicilio(domicilio);
+    if (!leido || leido.codigoPostal !== e.codigoPostal?.trim() || leido.ciudad !== e.ciudad?.trim()) throw new AltaError(400, 'domicilio_invalido', 'Revise la dirección, el código postal y la ciudad.');
+    campos.billing_address = domicilio;
+  }
+  updateWorkspace(ws.id, campos);
+  // Los datos no van en el evento: están en la cuenta.
+  evento(a.id, 'titular', `El cliente ha completado los datos del titular (${faltan.map((f) => (f === 'telefono' ? 'teléfono' : 'domicilio')).join(' y ')}).`);
+  // Si se paró por otra cosa, la decide una persona.
+  if (a.estado === 'atencion' && (a.ultimo_error === MOTIVO_SIN_TELEFONO || a.ultimo_error === MOTIVO_SIN_DOMICILIO)) {
+    return reintentarAlta(a.id, 'El alta continúa: el cliente ha completado los datos del titular.');
+  }
+  return getAlta(a.id)!;
+}
+
 /** El cliente ya tiene dominio. */
 export async function indicarDominioPropio(a: AltaRow, texto: string): Promise<AltaRow> {
   asegurarAbierta(a);
@@ -1073,23 +1210,69 @@ export async function indicarBuzones(a: AltaRow, textos: string[], faltan: boole
   }
   if (nombres.length === 0) throw new AltaError(400, 'buzones_invalidos', 'Escriba al menos una dirección, por ejemplo «info».');
   if (nombres.length > a.buzones_max) throw new AltaError(400, 'demasiados_buzones', `Ha contratado ${a.buzones_max} ${a.buzones_max === 1 ? 'buzón' : 'buzones'}.`);
-  actualizar(a.id, { buzones: JSON.stringify(nombres), siguiente_at: Date.now() });
+  const antes = webLista(a);
+  a = actualizar(a.id, { buzones: JSON.stringify(nombres), siguiente_at: Date.now() });
+  if (!antes) a = pedirRegistrosWeb(a);
   evento(a.id, 'buzones', `Direcciones indicadas por el cliente: ${nombres.join(', ')}.`);
   if (faltan) {
-    pasarAAtencion(getAlta(a.id)!, `El cliente utiliza más direcciones en ${a.dominio} que los buzones contratados (${a.buzones_max}). Acuerda con el cliente los que faltan antes de seguir: al cobrarlos, el alta continúa sola.`);
+    pasarAAtencion(getAlta(a.id)!, `El cliente utiliza más direcciones en ${a.dominio} que los buzones contratados (${a.buzones_max}). Acuerda con el cliente los que faltan antes de seguir: al cobrarlos, el alta continúa automáticamente.`);
   } else {
     await avanzarAlta(a.id);
   }
   return getAlta(a.id)!;
 }
 
+export interface EntradaAviso {
+  domicilio: string;
+  registrales?: string;
+  autorizacion?: string;
+  profesion?: ConfirmacionAviso['profesion'];
+}
+
+/** El cliente ha revisado su «Aviso legal y privacidad»: con eso se puede publicar su web. */
+export async function confirmarAviso(a: AltaRow, e: EntradaAviso): Promise<AltaRow> {
+  asegurarAbierta(a);
+  if (!puedeConfirmarAviso(a)) throw new AltaError(409, 'aviso_cerrado', 'La web ya está publicada: escríbanos para cambiar su aviso legal.');
+  const c: ConfirmacionAviso = {
+    domicilio: e.domicilio.trim(),
+    registrales: e.registrales?.trim() ?? '',
+    autorizacion: e.autorizacion?.trim() ?? '',
+    profesion: e.profesion ?? null,
+    confirmadoAt: Date.now(),
+  };
+  if (!c.domicilio) throw new AltaError(400, 'aviso_invalido', 'Escriba el domicilio de su actividad.');
+  const antes = webLista(a);
+  a = actualizar(a.id, { aviso_legal: JSON.stringify(c) });
+  // Los datos no van en el evento: están en la fila.
+  evento(a.id, 'aviso', 'El cliente ha revisado el aviso legal de su web.');
+  if (a.estado === 'atencion') {
+    // Si se paró por otra cosa, la decide una persona.
+    return a.ultimo_error === MOTIVO_SIN_AVISO ? reintentarAlta(a.id, 'El alta continúa: el cliente ha revisado el aviso legal.') : a;
+  }
+  // Con dominio propio, la web todavía necesita sus registros: se le escribe con ellos.
+  if (a.modo === 'propio' && a.estado === 'publicando') a = actualizar(a.id, { estado: 'esperando_dns' });
+  if (!antes) a = pedirRegistrosWeb(a);
+  actualizar(a.id, { siguiente_at: Date.now() });
+  await avanzarAlta(a.id);
+  return getAlta(a.id)!;
+}
+
+/** Ya se le pueden dar los registros de la web: el siguiente paso le escribe otra vez. */
+function pedirRegistrosWeb(a: AltaRow): AltaRow {
+  return a.estado === 'esperando_dns' && webLista(a) ? actualizar(a.id, { recordatorio_at: null }) : a;
+}
+
+function puedeConfirmarAviso(a: AltaRow): boolean {
+  return a.tipo === 'web' && !a.servicio_id && a.estado !== 'hecho' && a.estado !== 'cancelada';
+}
+
 function puedeIndicarBuzones(a: AltaRow): boolean {
   return a.estado === 'esperando_dns' && a.modo === 'propio' && a.fase === 'preparar' && !!a.dominio;
 }
 
-/** Pedir un dominio nuevo: solo con web, y nunca con los buzones ya creados en el suyo. */
+/** Pedir un dominio nuevo: nunca con los buzones ya creados en el suyo. */
 function puedePedirNuevo(a: AltaRow): boolean {
-  return a.tipo === 'web' && a.modo !== 'nuevo' && !a.extra_quote_id && a.fase === 'preparar' && (a.estado === 'esperando_dominio' || a.estado === 'esperando_dns');
+  return a.modo !== 'nuevo' && !a.extra_quote_id && a.fase === 'preparar' && (a.estado === 'esperando_dominio' || a.estado === 'esperando_dns');
 }
 
 /** El cliente no tiene dominio (o prefiere uno nuevo): presupuesto al precio del catálogo de la terminación elegida. */
@@ -1116,7 +1299,7 @@ export async function pedirDominioNuevo(a: AltaRow, extension: ExtensionDominio 
 // Administración
 // ---------------------------------------------------------------------------
 
-export async function reintentarAlta(altaId: string): Promise<AltaRow> {
+export async function reintentarAlta(altaId: string, motivo = 'Reintento pedido desde el panel.'): Promise<AltaRow> {
   const a = getAlta(altaId);
   if (!a) throw new AltaError(404, 'not_found', 'El alta no existe.');
   if (a.estado === 'hecho' || a.estado === 'cancelada') throw new AltaError(409, 'alta_cerrada', 'Esta alta ya está cerrada.');
@@ -1127,7 +1310,7 @@ export async function reintentarAlta(altaId: string): Promise<AltaRow> {
   } else {
     actualizar(a.id, { intentos: 0, siguiente_at: Date.now() });
   }
-  evento(a.id, 'reintento_manual', 'Reintento pedido desde el panel.');
+  evento(a.id, 'reintento_manual', motivo);
   await avanzarAlta(a.id);
   return getAlta(a.id)!;
 }
@@ -1219,6 +1402,8 @@ export function vistaPortal(a: AltaRow) {
     opciones: a.modo === 'nuevo' ? opcionesDe(a).map((o) => ({ dominio: o.dominio, precioCents: o.precioCents, sobrecosteCents: o.sobrecosteCents, extension: o.extension })) : [],
     registros: a.modo === 'propio' ? (dns?.registros ?? []) : [],
     puedeElegir: a.estado === 'esperando_dominio' && a.modo === 'nuevo' && !a.dominio,
+    // Lo que hay que pedirle antes de elegir (o para seguir, si se detuvo por eso).
+    faltaTitular: faltaTitular(a),
     puedeIndicarPropio: a.estado === 'esperando_dominio' && a.modo === 'pendiente',
     puedeIndicarBuzones: puedeIndicarBuzones(a),
     puedePedirNuevo: puedePedirNuevo(a),
@@ -1229,6 +1414,23 @@ export function vistaPortal(a: AltaRow) {
     buzonesMax: a.buzones_max,
     presupuestoUrl: extra ? quotePublicUrl(extra) : null,
     topeCents: topeDominioCents(),
+    aviso: puedeConfirmarAviso(a) ? vistaAviso(a) : null,
+  };
+}
+
+/** Lo que revisa el cliente antes de publicar: sus datos, si es una sociedad y el texto completo. */
+function vistaAviso(a: AltaRow) {
+  const d = datosAviso(a);
+  return {
+    confirmado: !!avisoConfirmado(a),
+    titular: d.titular,
+    nif: d.nif,
+    domicilio: d.domicilio,
+    sociedad: esPersonaJuridica(d.nif),
+    registrales: d.registrales,
+    autorizacion: d.autorizacion,
+    profesion: d.profesion,
+    secciones: seccionesAviso(d, { visitas: CUENTA_VISITAS }),
   };
 }
 
@@ -1261,6 +1463,8 @@ export function vistaAdmin(a: AltaRow, conDetalle = false) {
     buzones: buzonesCreados(a).map((b) => b.email),
     buzonesPedidos: buzonesPedidos(a) ?? [],
     buzonesMax: a.buzones_max,
+    /** La web espera a que el cliente revise su aviso legal. */
+    faltaAviso: faltaAviso(a),
     eventos: eventosDeAlta(a.id),
   };
 }
@@ -1311,22 +1515,51 @@ async function enviar(a: AltaRow, correo: CorreoAlta, clave: string): Promise<bo
   return true;
 }
 
+const FRASE_AVISO = 'En la misma página, revise el «Aviso legal y privacidad»: contiene sus datos como titular de la web y se publica en su nombre.';
+
+/** La web solo espera a que el cliente revise su aviso legal. */
+async function correoAviso(a: AltaRow, recordatorio: boolean): Promise<void> {
+  const enlace = enlaceAlta(a);
+  await enviar(
+    a,
+    {
+      subject: `${recordatorio ? 'Recordatorio: ' : ''}Revise el aviso legal de su web`,
+      label: 'Web',
+      preheader: 'El último paso antes de publicar su web.',
+      heading: 'Revise el aviso legal de su web',
+      paragraphs: [
+        'Su web está preparada. Revise la página «Aviso legal y privacidad»: contiene sus datos como titular de la web y se publica en su nombre.',
+        'La ley exige que estos datos aparezcan en la web. Cuando los confirme, la publicaremos.',
+      ],
+      details: [{ label: 'Negocio', value: a.negocio }, ...(a.dominio ? [{ label: 'Web', value: a.dominio }] : [])],
+      action: enlace ? { label: 'Revisar el aviso legal', url: `${enlace}#aviso` } : undefined,
+    },
+    `aviso:${a.recordatorios}`,
+  );
+}
+
 async function correoEleccion(a: AltaRow, recordatorio: boolean): Promise<void> {
   const enlace = enlaceAlta(a);
   const pre = recordatorio ? 'Recordatorio: ' : '';
   if (a.modo === 'nuevo') {
+    const conWeb = a.tipo === 'web';
     const opciones = opcionesDe(a);
-    const respuestas = buzonRespuestas();
+    const faltan = faltaTitular(a);
+    // Una respuesta por correo no basta si antes hay que completar datos en la página.
+    const respuestas = faltan.length === 0 && buzonRespuestas();
     await enviar(
       a,
       {
-        subject: `${pre}Elija el nombre de su web`,
+        subject: `${pre}Elija el nombre de su ${conWeb ? 'web' : 'dominio'}`,
         label: 'Dominio',
-        preheader: 'Elija la dirección de su web entre los nombres disponibles.',
-        heading: 'Elija el nombre de su web',
+        preheader: `Elija la dirección de su ${conWeb ? 'web' : 'correo'} entre los nombres disponibles.`,
+        heading: `Elija el nombre de su ${conWeb ? 'web' : 'dominio'}`,
         paragraphs: [
-          'Hemos recibido su pago. Para publicar su web y crear su correo profesional, elija la dirección que prefiera entre estos nombres, cuya disponibilidad hemos comprobado.',
+          `Hemos recibido su pago. Para ${conWeb ? 'publicar su web y ' : ''}crear su correo profesional, elija la dirección que prefiera entre estos nombres, cuya disponibilidad hemos comprobado.`,
           respuestas ? 'Pulse el botón del nombre que prefiera o responda a este correo con su número.' : 'Pulse el botón del nombre que prefiera.',
+          ...(faltan.length > 0
+            ? [`Antes de elegir, la página le solicitará ${faltan.map((f) => (f === 'telefono' ? 'un teléfono' : 'su domicilio completo')).join(' y ')}: es obligatorio para registrar el dominio a su nombre.`]
+            : []),
           'Si prefiere otro nombre, puede comprobar su disponibilidad en la página de su alta.',
         ],
         details: [
@@ -1335,7 +1568,7 @@ async function correoEleccion(a: AltaRow, recordatorio: boolean): Promise<void> 
         ],
         choices: opciones.map((o, i) => ({ label: `${i + 1}. ${o.dominio}`, url: enlaceAlta(a, o.dominio) ?? '' })).filter((c) => c.url),
         action: enlace ? { label: 'Ver todas las opciones', url: enlace } : undefined,
-        footnote: 'El dominio se registra a su nombre en cuanto lo elija.',
+        footnote: a.tipo === 'web' && faltaAviso(a) ? `El dominio se registra a su nombre en cuanto lo elija. ${FRASE_AVISO}` : 'El dominio se registra a su nombre en cuanto lo elija.',
       },
       `eleccion:${a.recordatorios}`,
     );
@@ -1351,7 +1584,7 @@ async function correoEleccion(a: AltaRow, recordatorio: boolean): Promise<void> 
         heading: 'Indique el dominio de su correo',
         paragraphs: [
           'Hemos recibido su pago. Para activar su correo profesional, necesitamos saber en qué dominio lo utilizará (por ejemplo, sunegocio.es).',
-          'Este paso no cambia nada en su dominio ni en el correo que ya tenga. Después le indicaremos los siguientes, en orden.',
+          'Este paso no cambia nada en su dominio ni en el correo que ya tenga. Después le indicaremos los siguientes, en orden. Si no tiene dominio, en la misma página puede solicitar uno nuevo.',
         ],
         details: [{ label: 'Negocio', value: a.negocio }],
         action: enlace ? { label: 'Indicar el dominio', url: enlace } : undefined,
@@ -1410,15 +1643,36 @@ async function correoRegistros(a: AltaRow, dns: EstadoDns, recordatorio: boolean
           faltanDirecciones
             ? `**1. Indique sus direcciones.** Pulse el botón y escriba las direcciones que ya utiliza con ${a.dominio} o, si no tiene ninguna, las que desea.`
             : '**1. Sus direcciones.** Ya las hemos recibido.',
-          conWeb
+          conWeb && !webLista(a)
+            ? '**2. Revise el aviso legal de su web y añada el registro que aparece abajo** en el panel de la empresa en la que contrató el dominio. El registro demuestra que el dominio es suyo y no afecta a su web ni a su correo. El aviso contiene sus datos como titular y se publica en su nombre; cuando tengamos sus direcciones y su confirmación, le daremos los registros para publicar la web nueva.'
+            : conWeb
             ? '**2. Añada los registros que aparecen abajo** en el panel de la empresa en la que contrató el dominio. El TXT demuestra que el dominio es suyo; los demás publican la web nueva en lugar de la que tenga ahora. Ninguno afecta a su correo.'
             : '**2. Añada el registro que aparece abajo** en el panel de la empresa en la que contrató el dominio. Demuestra que el dominio es suyo y no afecta a su web ni a su correo.',
-          'Si lo prefiere, reenvíe este correo a la persona que gestiona su dominio. Cuando sus buzones estén creados, le enviaremos los datos para cambiar el correo.',
+          'Si otra persona gestiona su dominio, envíele únicamente los registros, sin reenviar este correo: el botón es personal y da acceso a los datos de su alta. Cuando sus buzones estén creados, le enviaremos los datos para cambiar el correo.',
         ],
         details: [{ label: 'Dominio', value: a.dominio ?? '' }, ...filasDeRegistros(dns)],
         action: enlace ? { label: faltanDirecciones ? 'Indicar mis direcciones' : 'Ver los pasos y su estado', url: enlace } : undefined,
       },
-      `preparar:${a.fase_at ?? 0}:${a.recordatorios}`,
+      `preparar:${a.fase_at ?? 0}:${a.recordatorios}${webLista(a) ? ':web' : ''}`,
+    );
+    return;
+  }
+  const clave = conWeb && webLista(a) ? ':web' : '';
+  if (dns.correo && conWeb) {
+    await enviar(
+      a,
+      {
+        subject: `${pre}Publique su web en ${a.dominio}`,
+        label: 'Web',
+        preheader: 'Los registros que faltan para publicar su web.',
+        heading: 'Publique su web',
+        paragraphs: [
+          `Su correo ya está activo. Para publicar la web nueva en ${a.dominio}, añada los registros que aparecen abajo en el panel de su proveedor de dominio. Sustituyen a la web que tenga ahora y no afectan a su correo.`,
+        ],
+        details: [{ label: 'Dominio', value: a.dominio ?? '' }, ...filasDeRegistros(dns)],
+        action: enlace ? { label: 'Ver los registros y su estado', url: enlace } : undefined,
+      },
+      `publicar:${a.recordatorios}`,
     );
     return;
   }
@@ -1445,7 +1699,7 @@ async function correoRegistros(a: AltaRow, dns: EstadoDns, recordatorio: boolean
       choices: botonesDeBuzones(a),
       action: enlace ? { label: 'Ver los registros y su estado', url: enlace } : undefined,
     },
-    `cambiar:${a.recordatorios}`,
+    `cambiar:${a.recordatorios}${clave}`,
   );
 }
 
@@ -1513,14 +1767,15 @@ export async function altasTick(now = Date.now()): Promise<void> {
 
 async function recordatorios(now: number): Promise<void> {
   const esperando = negocioAll<AltaRow>(
-    "SELECT * FROM altas_web WHERE estado IN ('esperando_dominio', 'esperando_dns') AND recordatorio_at IS NOT NULL",
+    `SELECT * FROM altas_web WHERE recordatorio_at IS NOT NULL
+      AND (estado IN ('esperando_dominio', 'esperando_dns') OR (estado = 'publicando' AND aviso_pedido_at IS NOT NULL AND aviso_legal IS NULL))`,
   );
   for (const a of esperando) {
     const desde = a.recordatorio_at!;
     // Cada fase cuenta sus propios plazos: no se reclama hoy lo que se ha pedido hoy.
     const primero = a.fase_at ?? a.created_at;
     if (now - primero >= ATENCION_DIAS * DIA && a.recordatorios >= RECORDATORIOS_DIAS.length) {
-      pasarAAtencion(a, a.estado === 'esperando_dns' ? (a.fase === 'cambiar' ? 'El cliente no ha cambiado el correo de su dominio en 14 días.' : 'El cliente no ha indicado sus direcciones o no ha añadido los registros en 14 días.') : 'El cliente no ha elegido dominio en 14 días.');
+      pasarAAtencion(a, a.estado === 'publicando' ? MOTIVO_SIN_AVISO : a.estado === 'esperando_dns' ? (a.fase === 'cambiar' ? 'El cliente no ha añadido los registros del correo o de la web en 14 días.' : 'El cliente no ha indicado sus direcciones o no ha añadido los registros en 14 días.') : 'El cliente no ha elegido dominio en 14 días.');
       continue;
     }
     const toca = RECORDATORIOS_DIAS[a.recordatorios];
@@ -1529,7 +1784,9 @@ async function recordatorios(now: number): Promise<void> {
     if (negocioRun('UPDATE altas_web SET recordatorios = recordatorios + 1, recordatorio_at = ? WHERE id = ? AND recordatorios = ?', now, a.id, a.recordatorios) !== 1) continue;
     const fila = getAlta(a.id)!;
     try {
-      if (fila.estado === 'esperando_dns') {
+      if (fila.estado === 'publicando') {
+        await correoAviso(fila, true);
+      } else if (fila.estado === 'esperando_dns') {
         const dns = estadoDnsDe(fila) ?? (await comprobarDns(fila));
         await correoRegistros(fila, dns, true);
       } else {

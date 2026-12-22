@@ -514,7 +514,7 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
   - `POST …/comprobar` (`{ nombre }`, 20/min): si está libre, precio y sobrecoste.
   - `POST …/elegir` (`{ dominio }`), `POST …/propio` (`{ dominio }`) y
     `POST …/nuevo` (`{ extension? }`; pide «Dominio nuevo»), 10/min. Si cada
-    terminación tiene su precio, la vista trae `preciosDominio` y hay que elegirla
+    terminación tiene su precio, la vista trae `preciosDominio` (`anual`: se paga cada año) y hay que elegirla
     (`400 falta_extension`); después solo valen nombres con ella (`otra_extension`).
   - `POST …/buzones` (`{ buzones: ['info', 'ana@sunegocio.es'], faltan? }`,
     10/min, desde la 0.51): las direcciones que utiliza en su dominio, hasta
@@ -525,6 +525,18 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
     `buzonesMax`. Los registros MX y los demás del correo solo aparecen en
     `cambiar`, con los buzones ya creados. `registros[].sustituye` marca el que
     reemplaza al que ya existe (el SPF).
+  - `POST …/titular` (`{ telefono?, direccion?, codigoPostal?, ciudad? }`,
+    10/min): completa los datos con los que se registra el dominio. La vista los
+    pide en `faltaTitular` (`telefono`, `domicilio`), y mientras falte alguno
+    `elegir` responde `409 faltan_datos_titular`. Solo se guardan los que faltan:
+    un dato que ya sirve no cambia (`409 titular_completo`). Si el alta se había
+    detenido por eso, continúa. `400 telefono_invalido` o `domicilio_invalido`.
+  - `POST …/aviso` (10/min): el cliente confirma el aviso legal de su web.
+    `{ domicilio, registrales?, autorizacion?, regulada, profesion? }`;
+    `profesion` (`{ titulo, colegio, numero, normas }`, `normas` una URL) solo y
+    siempre con `regulada: true`. `400 aviso_invalido`; `409 aviso_cerrado` si la
+    web ya está publicada. La vista lleva `aviso` (datos, `confirmado` y el
+    texto por `secciones`), o `null` si no se puede confirmar.
   - Códigos: `not_found`, `alta_cerrada`, `dominio_invalido`, `dominio_ocupado`,
     `ya_elegido`, `buzones_invalidos`, `demasiados_buzones`,
     `buzones_cerrados`, `registrador_no_configurado` y `demasiadas_peticiones`.
@@ -688,7 +700,8 @@ terminar el servicio (cláusula 13 del contrato de encargo). La lógica está en
 - **Qué lleva el ZIP**: `LEEME.txt` (contenido, qué no va y por qué, y el enlace
   a `/privacidad`, art. 15.1), `cuenta.json` (cuenta, facturación y equipo),
   `presupuestos.json` y sus PDF, `facturas.json` y sus PDF (sin borradores),
-  `aceptaciones.json`, `documentos.json` con sus PDF, `solicitudes.json` (sin notas internas), `actividad.json`
+  `aceptaciones.json`, `altas.json` (altas de web y correo, con lo que el cliente
+  confirmó para el aviso legal), `documentos.json` con sus PDF, `solicitudes.json` (sin notas internas), `actividad.json`
   (la lista blanca del cliente), `whatsapp.json`, `servicios.json` (sin
   configuración), `web/…` (los ficheros de cada web subida, o el repositorio del
   que sale) y `bases/…` (una copia nueva de cada base de datos, hecha al

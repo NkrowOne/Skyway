@@ -8,6 +8,7 @@
 import { aiUsageAggregate, aiUsageByHourAndKey, getPlan, getWorkspace, listWorkspaceApiKeys, listWorkspaces } from './db';
 import { asAiProvider } from './aiproviders';
 import type { AiProvider } from './aiproviders';
+import type { CobroIa } from './db';
 import { getBillingProfile } from './company';
 
 export interface AiUsageByModel {
@@ -20,7 +21,8 @@ export interface AiUsageByModel {
   tokensOut: number;
   costCents: number;
   saleCents: number;
-  billing: 'catalog' | 'cost_plus';
+  /** `included`: medido y con coste, pero sin venta (va en el servicio contratado). */
+  billing: CobroIa;
 }
 
 export interface AiUsageSummary {
@@ -66,7 +68,7 @@ export function aiUsageSummary(workspaceId: string | null, fromMs: number, toMs:
         tokensOut: 0,
         costCents: 0,
         saleCents: 0,
-        billing: r.billing === 'cost_plus' ? 'cost_plus' : 'catalog',
+        billing: r.billing,
         costMicros: 0,
         saleMicros: 0,
       };

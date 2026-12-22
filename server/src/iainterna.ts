@@ -108,6 +108,7 @@ function apuntarGasto(r: Anthropic.Message): void {
     tokensOut: t.out,
     costMicros: Math.round(dolares * cambio * 100 * 1e6),
     saleMicros: 0,
+    incluida: false,
     estimated: false,
     ts: Date.now(),
   });

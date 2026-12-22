@@ -5,6 +5,7 @@ import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { assertWorkspaceAccess, currentUser, requireAdmin, requireAuth } from '../auth';
 import { audit, auditSystem } from '../audit';
+import { anotarRebaja, nombreFactura, rebajaDeFactura, rebajaDeRectificativa } from '../avisoprecios';
 import {
   assignSeriesNumber,
   createInvoice,
@@ -50,6 +51,7 @@ import { getBillingAutomation } from '../billingsettings';
 import { priceTiers } from '../pricing';
 import { reactivateWorkspaceIfCurrent } from '../billingauto';
 import { anualidadDelCiclo } from '../cuotaanual';
+import { parseProvision } from '../provision';
 import { facturaCobrada } from '../pagos';
 import {
   StripeCheckoutSession,
@@ -98,7 +100,7 @@ const lineSchema = z.object({
   // para poder reabrir el cargo si se elimina su línea.
   chargeId: z.string().trim().max(60).optional(),
   // Anualidad que cobra la línea: es la constancia de que ya está facturada.
-  annualFee: z.object({ subscriptionId: z.string().trim().max(60), dueAt: z.number().int() }).optional(),
+  annualFee: z.object({ subscriptionId: z.string().trim().max(60), dueAt: z.number().int(), domain: z.boolean().optional() }).optional(),
 });
 
 /** Acota a entero seguro: por encima de 2^53 se perdería precisión al almacenar. */
@@ -1305,7 +1307,7 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
         unitCents: Math.round(unitPrice * factor),
         taxRate: rate,
         irpfRate: irpf,
-        ...(vence !== null ? { annualFee: { subscriptionId: sub.id, dueAt: vence } } : {}),
+        ...(vence !== null ? { annualFee: { subscriptionId: sub.id, dueAt: vence, ...(parseProvision(product.provision).kind === 'domain' ? { domain: true } : {}) } } : {}),
         discountable: !negotiated,
       });
     }
@@ -1898,7 +1900,9 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
       }
     }
     audit(req, 'invoice_updated', { type: 'invoice', id, detail: body.status ?? 'edición' });
-    return { invoice: publicInvoice(getInvoice(id)!) };
+    const actual = getInvoice(id)!;
+    anotarRebaja(req, nombreFactura(actual), rebajaDeFactura(inv, actual), { type: 'invoice', id });
+    return { invoice: publicInvoice(actual) };
   });
 
   // Solo se pueden borrar borradores; una factura emitida se conserva (se anula).
@@ -1912,6 +1916,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
     deleteInvoice(id); // devuelve además sus cargos puntuales a 'pending'
     rewindAnchorIfLast(inv);
     audit(req, 'invoice_deleted', { type: 'invoice', id });
+    anotarRebaja(req, nombreFactura(inv), rebajaDeFactura(inv, null), { type: 'invoice', id });
     return { ok: true };
   });
 
@@ -2019,6 +2024,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
       plan_name: original.plan_name,
     });
     audit(req, 'invoice_rectified', { type: 'invoice', id: inv.id, detail: `rectifica ${original.number ?? original.id}` });
+    anotarRebaja(req, nombreFactura(original), rebajaDeRectificativa(inv), { type: 'invoice', id: inv.id });
     reply.code(201);
     return { invoice: publicInvoice(inv) };
   });

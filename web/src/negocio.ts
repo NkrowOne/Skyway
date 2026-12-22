@@ -178,6 +178,8 @@ export interface QuoteSettings {
   defaultIntro: string;
   defaultTerms: string;
   mailOnlyTerms: string;
+  mailDomainTerms: string;
+  domainTerms: string;
   onAccept: 'draft' | 'issue' | 'none';
   reminderDays: number;
   /** Inicio de cuotas y servicios de los presupuestos nuevos. */

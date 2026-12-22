@@ -15,7 +15,7 @@
  * - Aceptar es una única transacción local; correos y avisos van después, sin
  *   esperar y sin deshacer nada si fallan.
  */
-import { CONDICIONES_SOLO_CORREO } from './condicionescorreo';
+import { CONDICIONES_CORREO_CON_DOMINIO, CONDICIONES_DOMINIO, CONDICIONES_SOLO_CORREO } from './condicionescorreo';
 import { nifEspanolValido } from './nif';
 import crypto from 'crypto';
 import fs from 'fs';
@@ -30,6 +30,7 @@ import { countryName, normalizeCountry } from './countries';
 import {
   createInvoice,
   createProduct,
+  updateProduct,
   createSubscription,
   getInvoice,
   getPlan,
@@ -273,6 +274,10 @@ export interface QuoteSettings {
   defaultTerms: string;
   /** Condiciones de «Solo correo»: sustituyen enteras a las generales. */
   mailOnlyTerms: string;
+  /** Las de «Solo correo» con un dominio nuevo. */
+  mailDomainTerms: string;
+  /** Las de un dominio (o su sobrecoste) para quien ya es cliente. */
+  domainTerms: string;
   onAccept: 'draft' | 'issue' | 'none';
   reminderDays: number;
   /**
@@ -428,6 +433,8 @@ export const DEFAULT_QUOTE_SETTINGS: QuoteSettings = {
   defaultIntro: '',
   defaultTerms: '',
   mailOnlyTerms: CONDICIONES_SOLO_CORREO,
+  mailDomainTerms: CONDICIONES_CORREO_CON_DOMINIO,
+  domainTerms: CONDICIONES_DOMINIO,
   onAccept: 'draft',
   reminderDays: 3,
   defaultStart: 'on_payment',
@@ -437,6 +444,11 @@ export const DEFAULT_QUOTE_SETTINGS: QuoteSettings = {
   autoQuoteUpgrades: false,
 };
 
+/** Vacías no valen: el presupuesto saldría sin condiciones. */
+function condiciones(v: unknown, porDefecto: string): string {
+  return typeof v === 'string' && v.trim() ? v.slice(0, 8000) : porDefecto;
+}
+
 export function getQuoteSettings(): QuoteSettings {
   const raw = safeParse<Partial<QuoteSettings>>(getSetting(SETTINGS_KEY), {});
   const int = (v: unknown, min: number, max: number, def: number): number =>
@@ -445,8 +457,9 @@ export function getQuoteSettings(): QuoteSettings {
     validDays: int(raw.validDays, 1, 365, DEFAULT_QUOTE_SETTINGS.validDays),
     defaultIntro: typeof raw.defaultIntro === 'string' ? raw.defaultIntro.slice(0, 4000) : '',
     defaultTerms: typeof raw.defaultTerms === 'string' ? raw.defaultTerms.slice(0, 8000) : '',
-    // Vacías no valen: el presupuesto saldría sin condiciones.
-    mailOnlyTerms: typeof raw.mailOnlyTerms === 'string' && raw.mailOnlyTerms.trim() ? raw.mailOnlyTerms.slice(0, 8000) : DEFAULT_QUOTE_SETTINGS.mailOnlyTerms,
+    mailOnlyTerms: condiciones(raw.mailOnlyTerms, DEFAULT_QUOTE_SETTINGS.mailOnlyTerms),
+    mailDomainTerms: condiciones(raw.mailDomainTerms, DEFAULT_QUOTE_SETTINGS.mailDomainTerms),
+    domainTerms: condiciones(raw.domainTerms, DEFAULT_QUOTE_SETTINGS.domainTerms),
     onAccept: raw.onAccept === 'issue' || raw.onAccept === 'none' ? raw.onAccept : 'draft',
     reminderDays: int(raw.reminderDays, 0, 60, DEFAULT_QUOTE_SETTINGS.reminderDays),
     defaultStart: RECURRING_STARTS.includes(raw.defaultStart as RecurringStart) ? (raw.defaultStart as RecurringStart) : DEFAULT_QUOTE_SETTINGS.defaultStart,
@@ -1471,7 +1484,7 @@ async function emailQuoteToClient(q: QuoteRow, url: string | null, message?: str
   }
   const alAceptar = t.dueOnAccept.totalCents > 0;
   const parrafos = [
-    saludo(c.contactName),
+    saludo(c.contactName || c.customerName),
     `Le enviamos su presupuesto. Puede revisarlo y aceptarlo en línea, o solicitar cambios desde la misma página.${pdf ? ' También se lo adjuntamos en PDF.' : ''}`,
   ];
   if (alAceptar) parrafos.push(getStripeSecretKey() ? 'El pago se realiza con tarjeta desde un enlace de pago o por transferencia bancaria.' : 'El pago se realiza por transferencia bancaria.');
@@ -1762,6 +1775,8 @@ function activateRecurringTx(q: QuoteRow, c: QuoteContent, workspaceId: string, 
           // Archivado: es de este cliente y no se ofrece para contrataciones nuevas.
           archived: 1,
         });
+    // Un dominio conserva sus reglas de renovación e impago aunque su línea sea a medida (`cuotadominio.ts`).
+    if (product !== prod && l.provision?.kind === 'domain') updateProduct(product.id, { provision: JSON.stringify(l.provision) });
     createSubscription({
       workspace_id: ws.id,
       product_id: product.id,
@@ -2328,7 +2343,7 @@ async function paymentRemindersTick(now: number): Promise<void> {
         subject: `Pago pendiente del presupuesto ${q.number} · ${brandName()}`,
         heading: `Pago pendiente del presupuesto ${q.number}`,
         paragraphs: [
-          saludo(c.contactName),
+          saludo(c.contactName || c.customerName),
           'Su presupuesto está aceptado y **queda pendiente el pago**.',
           frasePago(pago.cardPayment),
           ...(awaitsPayment(q) ? ['Activaremos sus servicios en cuanto recibamos el pago.'] : []),
@@ -2419,7 +2434,7 @@ export async function quotesTick(now = Date.now()): Promise<void> {
         subject: `El presupuesto ${q.number} caduca pronto · ${brandName()}`,
         heading: `El presupuesto ${q.number} caduca pronto`,
         paragraphs: [
-          saludo(c.contactName),
+          saludo(c.contactName || c.customerName),
           'Le recordamos que su presupuesto caduca pronto. Si desea seguir adelante, puede aceptarlo o solicitar cambios en línea antes de esa fecha.',
         ],
         details: [

@@ -428,6 +428,21 @@ describe('archivo', () => {
   });
 });
 
+describe('anexo de servicios a medida', () => {
+  const datos = { cliente: 'Ágata', servicio: 'Web', presupuesto: 'P-1', personas: 'clientes', datos: 'nombre', proveedores: 'Uno' };
+  const texto = (casillas: Record<string, string>) => rellenar(plantillaDe('anexo_medida')!.cuerpo, { ...datos, ...casillas });
+
+  it('la cita se cambia con un enlace privado, y en un centro sanitario con un código', () => {
+    const corriente = texto({ citas: 'si' });
+    expect(corriente).toContain('enlace privado');
+    expect(corriente).not.toContain('código de un solo uso');
+    const sanitario = texto({ citas: 'si', salud: 'si' });
+    expect(sanitario).toContain('código de un solo uso');
+    expect(sanitario).not.toContain('enlace privado');
+    for (const t of [corriente, sanitario, texto({ salud: 'si' })]) expect(t).not.toMatch(/\{\{|\}\}/);
+  });
+});
+
 describe('plazo de conservación', () => {
   it('a los cinco años del fin se borra con sus ficheros, salvo una reclamación abierta', async () => {
     const fin = createWorkspaceRow('Cliente que se fue');
@@ -474,12 +489,16 @@ describe('la versión del contrato es la que publica la web', () => {
     });
   });
 
+  const alDia = async () =>
+    (await call('GET', '/api/documentos/tipos', conSesion())).json.tipos.find((t: { id: string }) => t.id === 'encargo').plantilla.alDia;
+
   it('una versión que solo cambia los subencargados sale sin tocar la plantilla', async () => {
     expect(await sincronizarLegalWeb()).toBe(true);
     web.version = '1.9';
     const r = await generar({ workspaceId: ws.id });
     expect(r.status, JSON.stringify(r.json)).toBe(201);
     expect(r.json.documento.version).toBe('1.9');
+    expect(await alDia()).toBe(true);
   });
 
   it('avisa si los subencargados no son los publicados, y el cliente no ve ese aviso', async () => {
@@ -491,6 +510,11 @@ describe('la versión del contrato es la que publica la web', () => {
     const falta = (await generar({ workspaceId: ws.id, campos: { subencargados: lista.split('\n')[0] } })).json.documento;
     expect(aviso(falta)).toHaveLength(1);
     expect(listAudit({ action: 'documento_creado' })[0].detail).toContain('subencargados distintos');
+    const enviar = (motivo?: string) => call('POST', `/api/documentos/${falta.id}/enviar`, conSesion(), { firmo: true, motivo });
+    expect((await enviar()).json.code).toBe('reason_required');
+    expect(getDocumento(falta.id).estado).toBe('borrador');
+    const enviado = await enviar('El cliente no contrata las copias.');
+    expect(enviado.json.documento.eventos.find((e: Json) => e.tipo === 'subencargados_motivo').detalle).toBe('El cliente no contrata las copias.');
   });
 
   it('un borrador de una versión anterior no se envía', async () => {
@@ -505,6 +529,7 @@ describe('la versión del contrato es la que publica la web', () => {
     web.version = '1.11';
     web.clausulas = publicadas.replace('cuarenta y ocho (48) horas', 'veinticuatro (24) horas');
     expect((await generar({ workspaceId: ws.id })).json.code).toBe('template_outdated');
+    expect(await alDia()).toBe(false);
     web.caida = true;
     const r = await generar({ workspaceId: ws.id });
     expect([r.status, r.json.code]).toEqual([503, 'legal_unavailable']);

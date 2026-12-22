@@ -5,18 +5,19 @@
  * Niveles de acceso: leer, quien ve el proyecto; activar y renovar, la
  * administración o el propietario de la cuenta y solo desde una sesión de
  * navegador (emiten una credencial que sobrevive a la revocación de un token
- * de API); desactivar, quien gestiona el proyecto, también con un token (es lo
+ * de API); marcarla como incluida en el servicio, solo la administración con su
+ * sesión; desactivar, quien gestiona el proyecto, también con un token (es lo
  * que corta una clave filtrada).
  */
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { audit } from '../audit';
-import { assertProjectAccess, assertProjectManage, currentUser, requireAuth, requireSession } from '../auth';
+import { assertProjectAccess, assertProjectManage, currentUser, requireAdmin, requireAuth, requireSession } from '../auth';
 import { activeDeploymentIdsForServices, appliedConfigRevs, getProject, lastSuccessfulImage, listServices } from '../db';
 import { triggerDeploy } from '../deploy/deployer';
 import { imageExists } from '../docker/containers';
 import { markManualAction } from '../monitor';
-import { aiAvailability, disableProjectAi, enableProjectAi, pendingServiceIds, ProjectAiError, projectAiView, rotateProjectAi } from '../projectai';
+import { aiAvailability, disableProjectAi, enableProjectAi, pendingServiceIds, ProjectAiError, projectAiView, rotateProjectAi, setProjectAiIncluded } from '../projectai';
 import { ServiceRow } from '../types';
 
 /** Imagen en marcha de un servicio de repositorio, si se puede reutilizar (misma regla que al conectar el correo). */
@@ -58,6 +59,8 @@ const limitsSchema = z.object({
   // Solo la administración: presupuesto mensual (céntimos) y peticiones por minuto de la clave.
   budgetCentsMonth: z.coerce.number().int().min(0).max(100_000_00).nullable().optional(),
   rateLimitRpm: z.coerce.number().int().min(1).max(100_000).nullable().optional(),
+  // Solo la administración: su consumo va incluido en el servicio y no se factura.
+  included: z.boolean().optional(),
   // Volver a desplegar los servicios ya desplegados para que reciban la clave.
   redeploy: z.boolean().optional(),
 });
@@ -86,12 +89,12 @@ export async function projectAiRoutes(app: FastifyInstance): Promise<void> {
     if (!assertProjectManage(req, reply, id)) return reply;
     const user = currentUser(req)!;
     const body = limitsSchema.parse(req.body ?? {});
-    if (user.role !== 'admin' && (body.budgetCentsMonth != null || body.rateLimitRpm != null)) {
-      return reply.code(403).send({ error: 'Solo la administración puede fijar el presupuesto o el ritmo de la clave.', code: 'ai_key_limits_admin_only' });
+    if (user.role !== 'admin' && (body.budgetCentsMonth != null || body.rateLimitRpm != null || body.included !== undefined)) {
+      return reply.code(403).send({ error: 'Solo la administración puede fijar el presupuesto, el ritmo o el cobro de la clave.', code: 'ai_key_limits_admin_only' });
     }
     const pendientes = pendingServiceIds(id);
     try {
-      const { secret, notices } = await enableProjectAi(id, user, { budgetCentsMonth: body.budgetCentsMonth, rateLimitRpm: body.rateLimitRpm });
+      const { secret, notices } = await enableProjectAi(id, user, { budgetCentsMonth: body.budgetCentsMonth, rateLimitRpm: body.rateLimitRpm, included: body.included });
       const redeployed = body.redeploy ? await redeployForAi(id, pendientes) : 0;
       audit(req, 'project_ai_enabled', { type: 'project', id, detail: `${project.name}${redeployed ? ` · ${redeployed} servicio(s) desplegado(s)` : ''}` });
       reply.code(201);
@@ -101,6 +104,22 @@ export async function projectAiRoutes(app: FastifyInstance): Promise<void> {
       if (err instanceof ProjectAiError) return reply.code(err.status).send({ error: err.message, code: err.code });
       throw err;
     }
+  });
+
+  // Incluida en el servicio o facturada aparte. Decide lo que paga el cliente: sesión de la administración.
+  app.patch('/api/projects/:id/ai', { preHandler: [requireSession, requireAdmin] }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const project = getProject(id);
+    if (!project) return reply.code(404).send({ error: 'Proyecto no encontrado' });
+    const body = limitsSchema.pick({ budgetCentsMonth: true }).extend({ included: z.boolean() }).strict().parse(req.body ?? {});
+    try {
+      setProjectAiIncluded(project, body.included, body.budgetCentsMonth);
+    } catch (err) {
+      if (err instanceof ProjectAiError) return reply.code(err.status).send({ error: err.message, code: err.code });
+      throw err;
+    }
+    audit(req, body.included ? 'project_ai_included' : 'project_ai_charged', { type: 'project', id, detail: project.name });
+    return { ai: projectAiView(project, currentUser(req)!) };
   });
 
   app.post('/api/projects/:id/ai/rotate', { preHandler: requireSession }, async (req, reply) => {

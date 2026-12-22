@@ -85,6 +85,8 @@ por palabra:
 - Si cambia alguna cláusula, no se crea ni se envía ninguno hasta actualizar la plantilla (`template_outdated`).
 - Un borrador de una versión anterior no se envía: se elimina y se crea otro (`version_outdated`).
 - Si los subencargados no son los del anexo II publicado, se crea igual, pero queda en el historial
-  (`subencargados_distintos`) y en la actividad, y el panel avisa antes de firmar.
+  (`subencargados_distintos`) y en la actividad, y el panel avisa antes de firmar. Para enviarlo hay que
+  indicar el motivo (`subencargados_motivo`; sin él, `400 reason_required`). Ninguno de los dos sale en el
+  justificante, que lo dice y ofrece el historial completo.
 
 Un tipo nuevo es una línea en `TIPOS_DOCUMENTO`; sin plantilla, solo admite subir el PDF.

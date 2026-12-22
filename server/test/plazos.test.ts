@@ -7,8 +7,8 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
-import { closeDb, createUser, createWorkspaceRow, getSetting, initDb, insertAlert, negocioAll, negocioGet, negocioRun } from '../src/db';
-import { registrarFinContrato } from '../src/legal';
+import { closeDb, createProject, createUser, createWorkspaceRow, getSetting, initDb, insertAlert, negocioAll, negocioGet, negocioRun } from '../src/db';
+import { finDeContrato, registrarFinContrato } from '../src/legal';
 import { PLAZOS, haceMeses, plazosTick, purgarPlazos } from '../src/plazos';
 import { hashPassword } from '../src/util';
 
@@ -37,11 +37,12 @@ afterAll(async () => {
   closeDb();
 });
 
-function aceptacion(id: string, workspaceId: string, at: number): void {
+function aceptacion(id: string, workspaceId: string, at: number, version = '1'): void {
   negocioRun(
-    `INSERT INTO aceptaciones_legales (id, workspace_id, documento, version, url, at, via) VALUES (?, ?, 'encargo', '1', 'https://nubimio.test/contrato', ?, 'client_link')`,
+    `INSERT INTO aceptaciones_legales (id, workspace_id, documento, version, url, at, via) VALUES (?, ?, 'encargo', ?, 'https://nubimio.test/contrato', ?, 'client_link')`,
     id,
     workspaceId,
+    version,
     at,
   );
 }
@@ -62,6 +63,7 @@ describe('tabla de plazos', () => {
       aceptaciones: 60,
       documentos: 60,
       facturas: 72,
+      gastos: 72,
     });
   });
 
@@ -138,6 +140,42 @@ describe('purga', () => {
 
     expect(idsDe('SELECT id FROM aceptaciones_legales')).toEqual(['ac_fin_reciente', 'ac_huerfana_otra', 'ac_viva']);
     expect(negocioGet("SELECT 1 AS n FROM contratos_fin WHERE workspace_id = 'ws_fin_viejo'")).toBeUndefined();
+  });
+
+  it('un cliente que se va y vuelve: a los 5 años de la primera baja no se borra nada', () => {
+    const ws = createWorkspaceRow('Vuelve');
+    const baja = Date.UTC(2021, 0, 10);
+    aceptacion('ac_vuelve_1', ws.id, Date.UTC(2020, 0, 1));
+    registrarFinContrato(ws.id, baja);
+    expect(finDeContrato(ws.id)).toBe(baja);
+    aceptacion('ac_vuelve_2', ws.id, Date.UTC(2023, 0, 1), '2');
+    expect(finDeContrato(ws.id)).toBeNull();
+    const suyas = () => idsDe(`SELECT id FROM aceptaciones_legales WHERE workspace_id = '${ws.id}'`);
+
+    purgarPlazos(ahora);
+    expect(suyas()).toEqual(['ac_vuelve_1', 'ac_vuelve_2']);
+    // El fin anterior deja de contar, pero queda en la actividad.
+    expect(negocioGet('SELECT 1 AS n FROM contratos_fin WHERE workspace_id = ?', ws.id)).toBeUndefined();
+    expect(negocioGet<{ detail: string }>("SELECT detail FROM audit_log WHERE action = 'contrato_reanudado' AND target_id = ?", ws.id)?.detail).toContain('2021-01-10');
+
+    // Se vuelve a ir: los 5 años de todos sus documentos cuentan desde la segunda baja.
+    const segunda = Date.UTC(2026, 11, 20);
+    registrarFinContrato(ws.id, segunda);
+    expect(finDeContrato(ws.id)).toBe(segunda);
+    purgarPlazos(Date.UTC(2031, 11, 19));
+    expect(suyas()).toHaveLength(2);
+    purgarPlazos(Date.UTC(2031, 11, 21));
+    expect(suyas()).toEqual([]);
+  });
+
+  it('con un servicio en marcha no vence ninguna aceptación, aunque haya un fin anotado', () => {
+    const ws = createWorkspaceRow('Con servicio');
+    aceptacion('ac_servicio', ws.id, Date.UTC(2019, 0, 1));
+    registrarFinContrato(ws.id, Date.UTC(2020, 0, 1));
+    const p = createProject('Web viva', 'web-viva');
+    negocioRun('UPDATE projects SET workspace_id = ? WHERE id = ?', ws.id, p.id);
+    purgarPlazos(ahora);
+    expect(idsDe('SELECT id FROM aceptaciones_legales')).toContain('ac_servicio');
   });
 
   it('facturas de más de 6 años: no se borran, se abre un aviso', () => {
