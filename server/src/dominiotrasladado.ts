@@ -42,8 +42,6 @@ export interface DominioIncorporado {
   expiraMs: number;
   subscription: SubscriptionRow;
   product: ProductRow;
-  /** Lo que tiene que revisar una persona en el registrador. */
-  avisos: string[];
 }
 
 export async function incorporarDominio(ws: WorkspaceRow, texto: string, o: { unitCents?: number; moneda: string }): Promise<DominioIncorporado> {
@@ -113,6 +111,5 @@ export async function incorporarDominio(ws: WorkspaceRow, texto: string, o: { un
     }
     return sub;
   });
-  const avisos = r.renovacionAuto === false ? ['La renovación automática está desactivada en Cloudflare. Actívala: su API no permite renovarlo al cobrar.'] : [];
-  return { dominio, registrador, expiraMs, subscription, product, avisos };
+  return { dominio, registrador, expiraMs, subscription, product };
 }

@@ -24,10 +24,15 @@
  * registración y cómo se marca un dominio premium (solo se ve `tier:
  * "standard"`): todo lo que no es `standard` se trata como premium.
  *
- * Renovación: la API no tiene una orden para renovar a demanda; Cloudflare
- * renueva sola, al caducar, cada dominio con la renovación automática activa.
- * Por eso los dominios de Cloudflare la conservan (`renovaciones.ts` avisa a la
- * administración si la renovación no se ha cobrado, para que decida en su panel).
+ * Renovación (developers.cloudflare.com/api/registrar/registrations/, consultada
+ * el 22-12-2026): no hay una orden para renovar a demanda. Lo que hay es la
+ * renovación automática de cada dominio, que nace APAGADA (`auto_renew` es
+ * `false` al registrar) y con ella encendida Cloudflare cobra y renueva en los 30
+ * días anteriores a la caducidad:
+ * - `PATCH /accounts/{id}/registrar/registrations/{dominio}` `{auto_renew}`.
+ * - `GET /accounts/{id}/registrar/registrations/{dominio}` → `expires_at`,
+ *   `auto_renew` y `status`.
+ * `renovaciones.ts` la enciende al cobrar y la vuelve a apagar al renovarse.
  *
  * El token solo viaja en la cabecera Authorization: nunca en un mensaje.
  */
@@ -174,15 +179,34 @@ export async function estadoRegistroCf(cred: CfCredenciales, dominio: string): P
   return { estado, error: e ? String(e.message ?? e.code ?? '').slice(0, 300) : undefined };
 }
 
-/** Estado, caducidad y renovación automática de un dominio de la cuenta; null si no está en ella. */
-export async function dominioEnCuentaCf(cred: CfCredenciales, dominio: string): Promise<{ estado: string; expiraMs: number | null; renovacionAuto: boolean } | null> {
-  const { status, sobre } = await llamar<Record<string, any>>(cred, 'GET', `${cuenta(cred)}/registrar/registrations/${encodeURIComponent(dominio)}`);
+const rutaRegistro = (cred: CfCredenciales, dominio: string): string => `${cuenta(cred)}/registrar/registrations/${encodeURIComponent(dominio)}`;
+
+/** Estado y caducidad de un dominio de la cuenta; null si no está en ella. */
+export async function dominioEnCuentaCf(cred: CfCredenciales, dominio: string): Promise<{ estado: string; expiraMs: number | null } | null> {
+  const { status, sobre } = await llamar<Record<string, any>>(cred, 'GET', rutaRegistro(cred, dominio));
   if (status === 404) return null;
   if (status >= 400 || sobre.success === false) throw new CfRegistrarError(mensajeDe(sobre, status), 'proveedor', status);
   const r = sobre.result;
   if (String(r?.domain_name ?? '').toLowerCase() !== dominio) return null;
   const expira = Date.parse(String(r?.expires_at ?? ''));
-  return { estado: String(r?.status ?? ''), expiraMs: Number.isFinite(expira) ? expira : null, renovacionAuto: r?.auto_renew === true };
+  return { estado: String(r?.status ?? ''), expiraMs: Number.isFinite(expira) ? expira : null };
+}
+
+/** Enciende o apaga la renovación automática. Un 202 es una orden admitida que Cloudflare termina después. */
+export async function renovacionAutomaticaCf(cred: CfCredenciales, dominio: string, activa: boolean): Promise<void> {
+  const { status, sobre } = await llamar<Record<string, any>>(cred, 'PATCH', rutaRegistro(cred, dominio), { auto_renew: activa });
+  const estado = estadoDe(sobre.result);
+  if (status >= 400 || sobre.success === false || estado === 'failed' || estado === 'blocked' || estado === 'action_required') {
+    throw new CfRegistrarError(mensajeDe(sobre, status), 'proveedor', status);
+  }
+}
+
+/** Caducidad actual del dominio, o null si Cloudflare no la da. */
+export async function caducidadCf(cred: CfCredenciales, dominio: string): Promise<number | null> {
+  const { status, sobre } = await llamar<Record<string, any>>(cred, 'GET', rutaRegistro(cred, dominio));
+  if (status >= 400 || sobre.success === false) throw new CfRegistrarError(mensajeDe(sobre, status), 'proveedor', status);
+  const ms = Date.parse(String(sobre.result?.expires_at ?? ''));
+  return Number.isFinite(ms) ? ms : null;
 }
 
 /** Zona de un dominio en la cuenta, o null. */

@@ -398,6 +398,12 @@ en verde:
 | Abono que salda la deuda | levanta el corte |
 | Reversa de la rectificativa | netea exactamente la base original |
 | Cobro con importe distinto al facturado | no marca pagada |
+| Factura con abono total | no se pide, no se cobra y el dinero que llegue avisa |
+| Factura con abono parcial | se pide y se cobra la diferencia; las dos quedan pagadas |
+| Aviso de Stripe que no llega | lo cobra el repaso; el aviso tardío o repetido no cambia nada |
+| Transferencia en dos partes | se cobra al completarse, una sola vez |
+| Factura emitida después de cobrar el presupuesto | nace cobrada |
+| Plazo de impago cumplido con un pago por confirmar | no suspende; avisa |
 | Cobro con un enlace antiguo | concilia por el id de factura |
 | Cobro sobre factura anulada | no resucita; se audita y alerta |
 | Alta el día 16 de un mes de 31 | cuota prorrateada 16/31, no completa |

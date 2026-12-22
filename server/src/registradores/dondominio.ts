@@ -60,8 +60,9 @@ interface Sobre {
 
 /**
  * Errores de acceso (credenciales, IP no autorizada). SIN CONFIRMAR: el rango
- * 1000-1099 se toma por los de sesión y acceso; solo cambia el texto del aviso,
- * nunca si se compra o no.
+ * 1000-1099 se toma por los de sesión y acceso. No decide si se compra, pero un
+ * rechazo de acceso con otro código parecería un dominio que ya no está en la
+ * cuenta: quien concluya eso comprueba antes el acceso (`caducidadEnRegistrador`).
  */
 function esDeAcceso(code: number): boolean {
   return code >= 1000 && code < 1100;

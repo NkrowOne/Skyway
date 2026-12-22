@@ -116,7 +116,7 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 | `GET /api/portal/accounts/:ws/mail` | Correo de la cuenta (Mailway con plazo de 6 s y caché de 15 s; ver «Correo») |
 | `PATCH /api/portal/accounts/:ws/profile` | `{ billingEmail?, taxId?, address?, country?, contactName?, contactPhone? }` → `{ account }` |
 | `GET /api/portal/accounts/:ws/invoices/:id/pdf` | PDF (404 si es borrador o de otra cuenta) |
-| `POST /api/portal/accounts/:ws/invoices/:id/transfer-notice` | `{ ok: true, transferNotifiedAt }` (idempotente; avisa al administrador la primera vez) |
+| `POST /api/portal/accounts/:ws/invoices/:id/transfer-notice` | `{ ok: true, transferNotifiedAt }` (idempotente; avisa al administrador la primera vez). 409 `invoice_not_open` si no queda nada pendiente |
 | `POST /api/portal/accounts/:ws/invoices/:id/stripe-link` | `{ vuelta? }` → `{ url }`: enlace de pago con tarjeta de una factura emitida de la cuenta (404 si es borrador o de otra cuenta) |
 | `GET /api/portal/accounts/:ws/quotes/:id` | `{ quote }` |
 | `GET /api/portal/accounts/:ws/quotes/:id/pdf` | PDF |
@@ -162,13 +162,17 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 Notas del resumen (`overview`):
 
 - `invoices`: solo emitidas, cobradas o anuladas, de la más reciente a la más
-  antigua (máx. 100). `overdue` = emitida, con importe y vencimiento pasado.
+  antigua (máx. 100). `pendingCents` es lo que falta por pagar, con sus
+  rectificativas descontadas: 0 si está cobrada, anulada, rectificada por
+  completo o es un abono. Es el importe que se pide y se cobra; `totalCents`, el
+  del documento. `overdue` = con importe pendiente y vencimiento pasado.
   `stripeUrl` solo mientras está pendiente de cobro (el último enlace creado,
   que puede haber caducado). `cardPayment` dice si la web puede ofrecer «Pagar
   con tarjeta» (emitida, con importe, sin un cobro de Stripe en curso y con
   Stripe configurado): el enlace se pide
   entonces con `…/invoices/:id/stripe-link`.
-- `balance.dueCents`: emitidas sin cobrar; `overdueCents`: las vencidas.
+- `balance.dueCents`: la suma de lo pendiente (`pendingCents`); `overdueCents`,
+  la de las vencidas.
 - `subscriptions`: las cuotas sin cancelar: `{ id, name, serviceGroup, category,
   unit, qty, unitCents, interval, status, firstChargeAt }`. `serviceGroup` es el
   servicio al que pertenece (null = el propio producto) y `unit`, qué se cuenta
@@ -481,6 +485,15 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
   (`checkout.session.async_payment_failed`). Mientras está puesta,
   `cardPayment` es `false`: las lecturas no consultan a Stripe.
 - El webhook de Stripe da la factura por cobrada y, con ella, el presupuesto.
+  Si el aviso no llega, un repaso cada 15 minutos (`repasarPagosStripe`)
+  pregunta por las sesiones de las facturas sin cobrar y concilia las pagadas.
+- El importe es siempre lo pendiente. Al emitir una rectificativa se cierra la
+  sesión abierta de la original, y una sesión abierta con otro importe se
+  cierra y se sustituye al pedir el enlace. Si aun así se paga el importe
+  anterior, la factura no se marca y queda la alerta
+  `stripe_importe_descuadrado`.
+- Con la factura del pago al aceptar anulada o rectificada por completo, el
+  presupuesto deja de pedir el pago (`payment.amountCents` es 0).
 - La sesión que crea la administración (`POST /api/invoices/:id/stripe-link`)
   también vuelve a `/clientes/facturas` de la URL pública del Área de clientes
   cuando está configurada, porque la reutiliza el cliente; solo sin URL

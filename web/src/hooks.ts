@@ -114,19 +114,21 @@ export function isEditableTarget(e: KeyboardEvent): boolean {
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
 }
 
+/** `GET /domains/config`: la comparten las tarjetas, la ficha del servicio y la página del proyecto. */
+export const consultaDominios = {
+  queryKey: ['domainsConfig'],
+  queryFn: () => api.get<DomainsConfig>('/domains/config'),
+  staleTime: 60_000,
+};
+
 /**
- * Dominio raíz de la plataforma (`GET /domains/config`), para aplicar la regla
+ * Dominio raíz de la plataforma, para aplicar la regla
  * del dominio principal (`dominioPrincipal` en dominios.ts), que deja el
  * subdominio generado al final. Es la misma consulta que la del editor de
  * dominios: todas las tarjetas comparten una sola petición. `enabled` evita
  * pedirla cuando no hay nada que ordenar (menos de dos dominios).
  */
 export function useRootDomain(enabled = true): string | null {
-  const config = useQuery({
-    queryKey: ['domainsConfig'],
-    queryFn: () => api.get<DomainsConfig>('/domains/config'),
-    staleTime: 60_000,
-    enabled,
-  });
+  const config = useQuery({ ...consultaDominios, enabled });
   return config.data?.rootDomain ?? null;
 }

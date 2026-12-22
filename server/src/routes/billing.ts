@@ -28,6 +28,7 @@ import {
   listRectificationsOf,
   listTiers,
   markChargesInvoiced,
+  negocioAll,
   negocioRun,
   planContractedSince,
   reopenChargesForInvoice,
@@ -55,7 +56,8 @@ import { priceTiers } from '../pricing';
 import { reactivateWorkspaceIfCurrent } from '../billingauto';
 import { anualidadDelCiclo } from '../cuotaanual';
 import { parseProvision } from '../provision';
-import { facturaCobrada } from '../pagos';
+import { facturaCobrada, facturaEmitida } from '../pagos';
+import { pendienteDeFactura } from '../saldofacturas';
 import { ETIQUETA_PREMIO, descuentoAplicable, esRenovacionConPremio, premioPendiente, premiosValidos } from '../recomendaciones';
 import {
   StripeCheckoutSession,
@@ -68,7 +70,7 @@ import {
   retrieveStripeCheckout,
   stripeAmount,
 } from '../stripe';
-import { BillingProfile, InvoiceLine, InvoiceRow, InvoiceStatus, IssuerSnapshot, PlanRow, TaxBreakdownEntry, VatRegime, WorkspaceRow } from '../types';
+import { BillingProfile, InvoiceLine, InvoiceRow, InvoiceStatus, IssuerSnapshot, PaymentMethod, PlanRow, TaxBreakdownEntry, VatRegime, WorkspaceRow } from '../types';
 import { MILLARES_SIEMPRE, conceptoTransferencia, safeParse, titularCuenta } from '../util';
 
 const HOUR_MS = 3_600_000;
@@ -446,6 +448,21 @@ function rewindAnchorIfLast(inv: InvoiceRow): void {
   updateWorkspace(ws.id, { last_billed_period_end: inv.period_start });
 }
 
+/** Cómo se pagó, dicho para el cliente. «Otro» no le dice nada: solo sale la fecha. */
+const FORMA_PAGO_PDF: Record<PaymentMethod, string> = {
+  bank_transfer: 'Transferencia bancaria',
+  stripe: 'Pago en línea',
+  card: 'Tarjeta',
+  cash: 'Efectivo',
+  other: '',
+};
+
+function formaPagoPdf(inv: InvoiceRow): string | null {
+  const forma = inv.payment_method ? FORMA_PAGO_PDF[inv.payment_method] : '';
+  const fecha = inv.status === 'paid' && inv.paid_at ? `Pagada el ${fechaCorreo(inv.paid_at)}` : '';
+  return [forma, fecha].filter(Boolean).join('. ') || null;
+}
+
 /** Reúne la factura y sus datos congelados en el modelo que pinta el PDF. */
 function invoicePdfData(inv: InvoiceRow): InvoicePdfData {
   const profile = getBillingProfile();
@@ -492,17 +509,20 @@ function invoicePdfData(inv: InvoiceRow): InvoicePdfData {
     totalCents: inv.total_cents,
     legalMentions: inv.legal_mentions,
     notes: inv.notes,
-    paymentMethod: inv.payment_method,
-    bank: {
-      iban: profile.iban,
-      bic: profile.bic,
-      bankName: profile.bankName,
-      // Solo donde se puede pagar por transferencia: ni borradores (sin número)
-      // ni rectificativas ni importes a devolver.
-      ...(profile.iban && inv.number && inv.invoice_type !== 'rectificativa' && inv.total_cents > 0
-        ? { holder: titularCuenta(profile), concept: conceptoTransferencia(inv.number) }
-        : {}),
-    },
+    paymentMethod: formaPagoPdf(inv),
+    // Una factura cobrada o saldada no lleva a dónde pagarla: con los datos de
+    // la cuenta a la vista, se paga dos veces. El borrador es una previsión.
+    bank:
+      inv.status !== 'draft' && pendienteDeFactura(inv) <= 0
+        ? { iban: '', bic: '', bankName: '' }
+        : {
+            iban: profile.iban,
+            bic: profile.bic,
+            bankName: profile.bankName,
+            // Solo donde se puede pagar por transferencia: ni borradores (sin
+            // número) ni rectificativas.
+            ...(profile.iban && inv.number && inv.invoice_type !== 'rectificativa' ? { holder: titularCuenta(profile), concept: conceptoTransferencia(inv.number) } : {}),
+          },
     footer: profile.footer,
     // «Habla con nosotros por WhatsApp…» con el código del cliente, solo con WhatsApp activo y número público.
     ...(lineaWa ? { extraBlocks: [{ rotulo: 'Atención al cliente', texto: lineaWa }] } : {}),
@@ -580,10 +600,13 @@ export async function sendInvoiceEmail(inv: InvoiceRow, opts: { manual?: boolean
   if (!mailReady()) return fallo('No hay servidor de correo configurado en Contabilidad.');
   if (!destino) return fallo(`La cuenta «${ws?.name ?? inv.workspace_id}» no tiene email de facturación.`);
   const profile = getBillingProfile();
-  const importe = new Intl.NumberFormat('es-ES', { style: 'currency', currency: (inv.currency || 'EUR').toUpperCase(), ...MILLARES_SIEMPRE }).format(inv.total_cents / 100);
+  const formato = new Intl.NumberFormat('es-ES', { style: 'currency', currency: (inv.currency || 'EUR').toUpperCase(), ...MILLARES_SIEMPRE });
+  const dinero = (cents: number) => formato.format(cents / 100);
+  const importe = dinero(inv.total_cents);
   const vencimiento = inv.due_at ? fechaCorreo(inv.due_at) : profile.paymentTermsDays > 0 ? `${profile.paymentTermsDays} días desde la fecha de expedición` : '';
-  // Una rectificativa (o una factura a cero) no se paga: sin formas de pago ni botón.
-  const aPagar = inv.total_cents > 0 && inv.invoice_type !== 'rectificativa';
+  // Una rectificativa, o una factura ya cobrada o saldada, no se paga: sin formas de pago ni botón.
+  const pendiente = pendienteDeFactura(getInvoice(inv.id) ?? inv);
+  const aPagar = pendiente > 0 && inv.invoice_type !== 'rectificativa';
   const tarjeta = aPagar && !!inv.stripe_url && stripeAdmiteCuenta(inv.workspace_id);
   const transferencia = aPagar && !!profile.iban;
   const rectificativa = inv.invoice_type === 'rectificativa';
@@ -612,6 +635,7 @@ export async function sendInvoiceEmail(inv: InvoiceRow, opts: { manual?: boolean
       details: [
         { label: 'Factura nº', value: numero },
         { label: 'Importe', value: importe },
+        ...(aPagar && pendiente !== inv.total_cents ? [{ label: 'Pendiente de pago', value: dinero(pendiente) }] : []),
         ...(aPagar && vencimiento ? [{ label: 'Vencimiento', value: vencimiento }] : []),
         ...(transferencia ? [{ label: 'IBAN', value: profile.iban }] : []),
         // El titular de la cuenta junto al IBAN: el banco del cliente lo comprueba.
@@ -959,7 +983,7 @@ function cobroAnterior(inv: InvoiceRow, issuedAt: number, extra: Record<string, 
  * bloquea (inmutable). Idempotente sobre lo ya congelado/numerado; sirve para los
  * tres caminos de emisión (edición de estado, enlace de Stripe y webhook de pago).
  */
-function performEmission(inv: InvoiceRow, target: 'issued' | 'paid', extra: Record<string, unknown> = {}, opts: { requireFiscalData?: boolean } = {}): InvoiceRow {
+function performEmission(inv: InvoiceRow, target: 'issued' | 'paid', extra: Record<string, unknown> = {}, opts: { requireFiscalData?: boolean; saldarAbonos?: boolean } = {}): InvoiceRow {
   const profile = getBillingProfile();
   const ws = getWorkspace(inv.workspace_id);
   if (opts.requireFiscalData && !inv.issued_at) {
@@ -1003,6 +1027,14 @@ function performEmission(inv: InvoiceRow, target: 'issued' | 'paid', extra: Reco
     fields.locked = 1;
     if (target === 'paid' && !inv.paid_at) fields.paid_at = (extra.paid_at as number | undefined) ?? Date.now();
     updateInvoice(inv.id, fields);
+    // Se ha cobrado justo la diferencia: sus rectificativas quedan saldadas el
+    // mismo día. Si siguieran pendientes, constarían como dinero por devolver.
+    if (target === 'paid' && opts.saldarAbonos) {
+      const cobro = getInvoice(inv.id)!;
+      for (const r of listRectificationsOf(inv.id)) {
+        if (r.status === 'issued') updateInvoice(r.id, { status: 'paid', paid_at: cobro.paid_at, payment_method: cobro.payment_method });
+      }
+    }
     // Emitir es un hecho legal: el cliente queda facturado hasta `period_end`, así
     // que el ancla avanza aunque el periodo aún no hubiera cerrado (el operador ha
     // decidido conscientemente facturar por adelantado). Sin esto, emitir la
@@ -1022,6 +1054,16 @@ function performEmission(inv: InvoiceRow, target: 'issued' | 'paid', extra: Reco
     // Cobrada por otra vía, o con otra sesión: el enlace que siga abierto permitiría pagar dos veces.
     if (inv.stripe_session_id !== extra.stripe_session_id) cerrarSesionStripe(inv);
     facturaCobrada(emitida.id);
+  }
+  if (inv.status === 'draft' && inv.rectifies_invoice_id) {
+    // El enlace de la original cobraría el importe anterior a la corrección.
+    const original = getInvoice(inv.rectifies_invoice_id);
+    if (original?.status === 'issued') cerrarSesionStripe(original);
+  }
+  if (target === 'issued' && inv.status === 'draft') {
+    facturaEmitida(emitida.id);
+    // Quien escucha puede haberla marcado como cobrada (el pago llegó antes que la factura).
+    return getInvoice(emitida.id)!;
   }
   return emitida;
 }
@@ -1093,16 +1135,16 @@ export function markInvoicePaidByStripeSession(session: StripeSessionRef): Strip
   }
   if (inv.status === 'void') return { result: 'anulada', invoice: inv };
   // Sin importe tampoco cuadra: Stripe lo envía siempre.
-  const esperado = stripeAmount(inv.total_cents, inv.currency);
+  const esperado = stripeAmount(pendienteDeFactura(inv) || (inv.status === 'draft' ? inv.total_cents : 0), inv.currency);
   const monedaOk = !session.currency || session.currency.toLowerCase() === inv.currency.toLowerCase();
   if (session.amount_total !== esperado || !monedaOk) {
     return {
       result: 'importe_no_cuadra',
       invoice: inv,
-      detail: `cobrado ${session.amount_total ?? '?'} ${session.currency ?? '?'} · facturado ${esperado} ${inv.currency}`,
+      detail: `cobrado ${session.amount_total ?? '?'} ${session.currency ?? '?'} · pendiente ${esperado} ${inv.currency}`,
     };
   }
-  const paid = performEmission(inv, 'paid', { payment_method: 'stripe', stripe_session_id: session.id });
+  const paid = performEmission(inv, 'paid', { payment_method: 'stripe', stripe_session_id: session.id }, { saldarAbonos: true });
   reactivateWorkspaceIfCurrent(inv.workspace_id); // levanta el corte por impago si ya no debe nada
   return { result: 'pagada', invoice: paid };
 }
@@ -1267,12 +1309,20 @@ export function paidAtError(paidAt: number, desde: number | null): string | null
  * transferencia u otra vía), como el «Marcar como pagada» del panel. Un borrador
  * no se toca (cobrarlo lo emitiría, y emitir es una decisión aparte); una
  * pagada o anulada se devuelve tal cual. Idempotente.
+ *
+ * `saldarAbonos`: quien llama ha comprobado que lo cobrado es la diferencia con
+ * sus rectificativas, que quedan saldadas a la vez.
  */
-export function markIssuedInvoicePaid(invoiceId: string, paymentMethod: InvoiceRow['payment_method'] = 'bank_transfer', paidAt?: number): InvoiceRow | null {
+export function markIssuedInvoicePaid(
+  invoiceId: string,
+  paymentMethod: InvoiceRow['payment_method'] = 'bank_transfer',
+  paidAt?: number,
+  opts: { saldarAbonos?: boolean } = {},
+): InvoiceRow | null {
   const inv = getInvoice(invoiceId);
   if (!inv) return null;
   if (inv.status !== 'issued') return inv;
-  const paid = performEmission(inv, 'paid', { payment_method: paymentMethod, ...(paidAt ? { paid_at: paidAt } : {}) });
+  const paid = performEmission(inv, 'paid', { payment_method: paymentMethod, ...(paidAt ? { paid_at: paidAt } : {}) }, opts);
   reactivateWorkspaceIfCurrent(inv.workspace_id);
   return paid;
 }
@@ -1659,7 +1709,8 @@ export async function enlaceStripeFactura(
   // Se comprueba ANTES de emitir: Stripe rechaza un importe no positivo, y
   // emitir primero dejaba una factura numerada y bloqueada como efecto
   // secundario de un enlace que nunca llegó a crearse.
-  if (inv.total_cents <= 0) {
+  const importe = inv.status === 'issued' ? pendienteDeFactura(inv) : inv.total_cents;
+  if (importe <= 0) {
     return { ok: false, motivo: 'sin_importe', error: 'La factura no tiene importe a cobrar: un enlace de pago exige un total positivo.' };
   }
   if (inv.status === 'draft' && !opts.emitirBorrador) {
@@ -1691,7 +1742,10 @@ export async function enlaceStripeFactura(
       } catch (err) {
         if (!(err instanceof StripeError)) throw err;
       }
-      if (!sesion || sesion.status === 'open') return { ok: true, url: inv.stripe_url, invoice: inv, reused: true };
+      // Abierta con otro importe: la factura se ha rectificado después (o se ha
+      // anulado su rectificativa) y ese enlace cobraría lo que no es.
+      const otroImporte = sesion?.status === 'open' && sesion.amountTotal !== null && sesion.amountTotal !== stripeAmount(importe, inv.currency);
+      if (!sesion || (sesion.status === 'open' && !otroImporte)) return { ok: true, url: inv.stripe_url, invoice: inv, reused: true };
 
       if (sesion.status === 'complete') {
         // Cerrada no es caducada: crear otra permitía cobrar dos veces. La
@@ -1726,6 +1780,16 @@ export async function enlaceStripeFactura(
         limpiarCobroEnCurso(id, sesion.id);
         opts.alRegistrar('caducado', `${inv.stripe_session_id} · cobro rechazado`);
       } else {
+        if (otroImporte) {
+          // Sin cerrarla no se crea otra: quedarían dos enlaces que cobran.
+          let cerrada = false;
+          try {
+            cerrada = await expireStripeCheckout(secret, sesion.id);
+          } catch (err) {
+            if (!(err instanceof StripeError)) throw err;
+          }
+          if (!cerrada) return { ok: false, motivo: 'cobro_en_curso', error: ERROR_COBRO_EN_CURSO };
+        }
         limpiarCobroEnCurso(id, sesion.id);
         opts.alRegistrar('caducado', inv.stripe_session_id);
       }
@@ -1741,13 +1805,15 @@ export async function enlaceStripeFactura(
       if (err instanceof BillingError) return { ok: false, motivo: 'emision', error: err.message };
       throw err;
     }
+    // El pago había llegado antes que la factura: al emitirla queda cobrada.
+    if (issued.status === 'paid') return { ok: false, motivo: 'pagada', error: 'La factura ya está pagada.' };
     const number = issued.number ?? issued.id;
 
     const transferencia = ws ? await transferenciaDeLaCuenta(secret, ws, issued.currency) : null;
     try {
       const session = await createStripeCheckout(secret, {
         transferencia,
-        amountCents: issued.total_cents,
+        amountCents: importe,
         currency: issued.currency,
         invoiceNumber: number,
         invoiceId: issued.id,
@@ -1759,7 +1825,7 @@ export async function enlaceStripeFactura(
       // Si el webhook la ha cobrado mientras se creaba la sesión, no se pisa el
       // cobro real con un enlace que ya no sirve.
       const actual = getInvoice(id);
-      if (!actual || actual.status === 'paid' || actual.status === 'void') {
+      if (!actual || actual.status === 'paid' || actual.status === 'void' || pendienteDeFactura(actual) !== importe) {
         cerrarSesionStripe({ id, number, stripe_session_id: session.id });
         return { ok: false, motivo: 'cambio_estado', error: 'La factura ha cambiado de estado mientras se creaba el enlace; recarga la página.' };
       }
@@ -1773,6 +1839,59 @@ export async function enlaceStripeFactura(
   } finally {
     stripeLinkEnCurso.delete(id);
   }
+}
+
+/** Cada cuánto se pregunta a Stripe por las sesiones de facturas sin cobrar. */
+const REPASO_PAGOS_MS = 15 * 60_000;
+/** Sesiones que ya no pueden cobrar una factura (caducadas o con aviso dado): no se vuelve a preguntar. */
+const sesionesCerradas = new Set<string>();
+
+/**
+ * Pregunta a Stripe por la sesión de cada factura emitida sin cobrar y concilia
+ * la que ya está pagada. El webhook puede no llegar (servidor parado, secreto
+ * cambiado): sin este repaso, a quien ya ha pagado se le seguiría reclamando y
+ * se le podría suspender el servicio. Devuelve cuántas ha cobrado.
+ */
+export async function repasarPagosStripe(): Promise<number> {
+  const secret = getStripeSecretKey();
+  if (!secret) return 0;
+  const facturas = negocioAll<InvoiceRow>("SELECT * FROM workspace_invoices WHERE status = 'issued' AND stripe_session_id IS NOT NULL ORDER BY issued_at DESC LIMIT 500").filter(
+    (f) => !sesionesCerradas.has(f.stripe_session_id!) && stripeAdmiteCuenta(f.workspace_id),
+  );
+  let cobradas = 0;
+  for (const f of facturas.slice(0, 50)) {
+    let sesion: StripeCheckoutSession;
+    try {
+      sesion = await retrieveStripeCheckout(secret, f.stripe_session_id!);
+    } catch {
+      return cobradas; // Stripe no responde: se repite en el próximo repaso
+    }
+    if (sesion.status === 'open') continue;
+    if (sesion.status === 'expired') {
+      limpiarCobroEnCurso(f.id, sesion.id);
+      sesionesCerradas.add(sesion.id);
+    } else if (sesion.paymentStatus === 'paid') {
+      const r = conciliarCobroStripe({
+        id: sesion.id,
+        client_reference_id: sesion.clientReferenceId,
+        metadata: sesion.metadata,
+        amount_total: sesion.amountTotal,
+        currency: sesion.currency,
+      });
+      if (r.result === 'pagada') cobradas++;
+      else sesionesCerradas.add(sesion.id); // ya hay un aviso para la administración
+    } else if (cobroDiferidoFallido(sesion)) {
+      limpiarCobroEnCurso(f.id, sesion.id);
+      sesionesCerradas.add(sesion.id);
+    } else {
+      marcarCobroEnCurso(f.id, sesion.id);
+    }
+  }
+  return cobradas;
+}
+
+export function iniciarRepasoPagosStripe(): void {
+  setInterval(() => void repasarPagosStripe().catch(() => undefined), REPASO_PAGOS_MS).unref();
 }
 
 export async function billingRoutes(app: FastifyInstance): Promise<void> {
@@ -2012,6 +2131,9 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
         reopenChargesForInvoice(id);
         rewindAnchorIfLast(inv);
         cerrarSesionStripe(inv);
+        // Sin su rectificativa, la original vuelve a deber su total: el enlace con el importe rebajado ya no vale.
+        const original = inv.rectifies_invoice_id ? getInvoice(inv.rectifies_invoice_id) : undefined;
+        if (original?.status === 'issued') cerrarSesionStripe(original);
       }
     }
     // Cobro manual: levanta el corte por impago si la cuenta ya no debe nada.

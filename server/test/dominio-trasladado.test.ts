@@ -64,6 +64,7 @@ async function fetchDoble(input: string | URL | Request, init: RequestInit = {})
   if (url.host === 'api.cloudflare.com' && m) {
     cfMetodos.push(init.method ?? 'GET');
     const d = cf.get(m[1]);
+    if (d && init.method === 'PATCH') d.auto_renew = JSON.parse(String(init.body)).auto_renew;
     return d ? responder({ success: true, result: { domain_name: m[1], ...d } }) : responder({ success: false, errors: [{ message: 'not found' }] }, 404);
   }
   throw new Error(`Petición inesperada: ${url.href}`);
@@ -131,7 +132,7 @@ describe('dominio trasladado a Nubimio', () => {
     dd.dominios.set('horno.es', { status: 'active', tsExpir: fecha(expira) });
     const r = await incorporar(ws, { dominio: 'Horno.es' });
     expect(r.status, JSON.stringify(r.json)).toBe(201);
-    expect(r.json).toMatchObject({ dominio: 'horno.es', registrador: 'dondominio', expiraAt: expira, avisos: [], subscription: { unit_cents: 1200, started_at: expira, interval: 'yearly' } });
+    expect(r.json).toMatchObject({ dominio: 'horno.es', registrador: 'dondominio', expiraAt: expira, subscription: { unit_cents: 1200, started_at: expira, interval: 'yearly' } });
     // Solo se ha leído: nada comprado, trasladado ni renovado, y ningún trabajo que compre.
     expect(dd.ordenes.map((o) => o.orden)).toEqual(['domain/getinfo']);
     expect(negocioAll('SELECT id FROM provision_jobs WHERE workspace_id = ?', ws.id)).toHaveLength(0);
@@ -157,17 +158,27 @@ describe('dominio trasladado a Nubimio', () => {
     expect(renovadas()[0].params.curExpDate).toBe(fecha(expira).replace(/-/g, ''));
   });
 
-  it('.com en Cloudflare: el año del traslado no se vuelve a cobrar y avisa si no se renueva automáticamente', async () => {
+  it('.com en Cloudflare: el año del traslado no se vuelve a cobrar y Cloudflare solo renueva lo cobrado', async () => {
     const ws = cuenta('Taller');
     const expira = enDias(600);
-    cf.set('taller.com', { status: 'active', expires_at: new Date(expira).toISOString(), auto_renew: false });
+    cf.set('taller.com', { status: 'active', expires_at: new Date(expira).toISOString(), auto_renew: true });
     const r = await incorporar(ws, { dominio: 'taller.com' });
     expect(r.status, JSON.stringify(r.json)).toBe(201);
     expect(r.json).toMatchObject({ registrador: 'cloudflare', subscription: { unit_cents: 2000, started_at: expira } });
-    expect(r.json.avisos[0]).toContain('renovación automática');
     expect(cfMetodos).toEqual(['GET']);
     renovacionDominioTick(Date.now() + 365 * DAY);
-    expect(negocioAll('SELECT id FROM workspace_invoices WHERE workspace_id = ?', ws.id)).toHaveLength(0);
+    const facturas = () => negocioAll<{ id: string }>('SELECT id FROM workspace_invoices WHERE workspace_id = ?', ws.id);
+    expect(facturas()).toHaveLength(0);
+    // Llega con la renovación automática que tenía el cliente: se apaga hasta que pague.
+    await renovacionesDominioTick(Date.now());
+    expect(cf.get('taller.com')!.auto_renew).toBe(false);
+    renovacionDominioTick(expira - 30 * DAY);
+    expect(facturas()).toHaveLength(1);
+    await renovacionesDominioTick(expira - 25 * DAY);
+    expect(cf.get('taller.com')!.auto_renew).toBe(false);
+    updateInvoice(facturas()[0].id, { status: 'paid', paid_at: expira - 24 * DAY });
+    await renovacionesDominioTick(expira - 24 * DAY);
+    expect(cf.get('taller.com')!.auto_renew).toBe(true);
   });
 
   it('incluido en un plan: cuota a 0 €', async () => {

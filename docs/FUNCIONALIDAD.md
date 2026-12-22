@@ -93,6 +93,7 @@ server/src/
                         del operador y refresca `ai_model_prices` conservando el margen de cada modelo; también
                         la refresca antes de emitir una clave (§7.2.3)
   billingauto.ts        automatización: corte por impago (dunning), reactivación y factura automática del ciclo
+  cobroporconfirmar.ts  pagos que quizá ya se han hecho y no constan: con uno no se suspende ni se cancela
   avisosimpago.ts       aviso de impago al cliente por correo en cada etapa (opt-in `emailOnOverdue`); sin él no hay corte
   correobienvenida.ts   texto del correo único de primeros pasos, 7 días después de publicar; todavía no lo envía
                         nadie: lo hará el alta automática (`altaweb.ts`)
@@ -106,6 +107,7 @@ server/src/
   avisosbuzon.ts        aviso al cliente con un buzón al 80 % y al 95 % (opt-in `emailOnMailboxFull`)
   renovaciones.ts       renovaciones anuales: recordatorio al cliente 30 y 7 días antes (opt-in `emailOnRenewal`)
                         y renovación del dominio comprado solo tras cobrarla (§6.11.1)
+  titulardominio.ts     dominios de cuentas suprimidas: a quién avisar antes de caducar y cuándo se borra (§3.3)
   billingsettings.ts    ajustes de automatización (auto-generar/auto-emitir el ciclo, umbrales de morosidad)
   security.ts           escáner de seguridad (hallazgos + nota)
   variables.ts          resolución de ${{Servicio.VAR}} y ${{shared.VAR}}; variables de sistema (INTERNAL_URL, PUBLIC_URL…)
@@ -1316,7 +1318,7 @@ en la actividad `plazos_purgados` si borró algo.
 | `captacion` | `captacion_oportunidades` | 12 meses desde el último cambio, salvo las `aceptada`. `captacion_bajas` nunca se borra |
 | `encargos` | `encargos_web_eventos` | 12 meses, solo de los encargos cerrados. El resto del encargo dura lo que su presupuesto |
 | `minutos` | `minutos_trabajo` | 24 meses. Sin datos del cliente |
-| `respuestas` | `captacion_respuestas` | 12 meses desde que se recibió el correo. Sin su texto ni su remitente, que no se guardan. El borrador, cifrado, se borra al atenderla |
+| `respuestas` | `captacion_respuestas` y `captacion_envio` | 12 meses desde que se recibió el correo. Sin su texto ni su remitente, que no se guardan. El borrador, cifrado, se borra al atenderla |
 | `aceptaciones` | `aceptaciones_legales` | 5 años desde el fin del contrato (`contratos_fin`, al eliminar la cuenta) |
 | `declaraciones` | `declaraciones_contenidos` | Los permisos de las fotografías del cliente: 5 años desde el fin del contrato, como las aceptaciones |
 | (90 días) | `alta_contenidos` y sus ficheros | Fotografías y textos del cliente: 90 días desde que se publica la web o se cancela el alta (`contenidos.ts`) |
@@ -1371,7 +1373,7 @@ supresión, en ese orden:
   anota `contratos_fin` (idempotente), cancela sus suscripciones y avisa al cliente, de tú
   (`legal_fin_contrato`): puede descargar sus datos y pedir el código de
   traslado de sus dominios durante 30 días, y después se suprime en 30 días
-  como máximo, o antes si lo pide por escrito. Si el aviso no salió, repetir
+  como máximo, o antes si lo pide por escrito. Lleva la caducidad de cada dominio. Si el aviso no salió, repetir
   la llamada lo reintenta (`contratos_fin.aviso_at`).
   Si el cliente vuelve (otra aceptación, presupuesto aceptado o suscripción
   posterior), ese fin deja de contar y queda en la actividad
@@ -1417,6 +1419,10 @@ Pasos, en este orden e idempotentes (`pasos` en la fila):
    art. 1964.2): `supresionesTick` los borra entonces, sin repetir el
    certificado (`cobro_cerrado_at`). Qué ocurre con cada tabla, en
    `supresiontablas.ts`: la prueba exige que estén todas. Sin facturas ni deuda, la cuenta se elimina.
+   De cada dominio comprado para la cuenta se guardan el nombre, la caducidad y el
+   nombre y el correo de su titular, solo para avisarle antes de que caduque
+   (`titulardominio.ts`); `supresionesTick` borra todo 30 días después de caducar o de
+   trasladarse, y el certificado lo dice.
 4. **Stripe** (`stripeficha.ts`): si la cuenta tiene ficha de cliente, se
    elimina (`DELETE /v1/customers/:id`, sin vuelta atrás). Los cobros ya hechos
    se quedan en Stripe 6 años y nunca se ocultan. No se elimina con deuda, saldo
@@ -3898,8 +3904,17 @@ sesiones de agente no pueden ver datos personales de los clientes:
 | `POST /api/captacion-admin/respuestas/:id/negocio` | Una persona: `{ slug }` dice de quién es una sin identificar. Si era una baja, queda de baja el negocio; si no, cuenta como que respondió. |
 | `POST /api/captacion/respuestas/:id/atendida` | La da por atendida. Con `{ slug }` dice de quién era una sin identificar. |
 | `POST /api/captacion/oportunidades/:slug/respondio` | Apunta a mano que respondió (por teléfono o WhatsApp). |
-| `GET /api/captacion-admin/buzones` | Administrador: estado de los dos buzones. |
+| `GET /api/captacion/rebotes?desde=ms` | Lee el buzón de envío y devuelve `{ buzon: { leidoAt, error }, rebotes, retrasos }`, cada uno con `slug` y `recibidaAt`, sin direcciones ni textos. No exige `lee_respuestas`: la orden de envío la usa y no necesita leer respuestas. |
+| `GET /api/captacion-admin/buzones` | Administrador: estado de los tres buzones. |
 | `POST /api/captacion-admin/buzones/:uso/conectar`, `DELETE …/:uso` | Administrador y sesión del navegador. Solo buzones de la empresa: el dominio del correo de contacto o del remitente, o un subdominio suyo; con el de un cliente, `403 mailbox_not_ours`. |
+
+**Correos devueltos** (`captacionrebotes.ts`). El tercer buzón, `envio`, es el que
+envía las propuestas. Se conecta igual que los otros dos y no tiene clave para
+contestar. La orden de envío de Nubimio pregunta antes de cada correo: un rebote
+definitivo detiene el día. Un aviso de retraso no lo detiene; en la duda, cuenta
+como definitivo. Si alguien escribe a ese buzón, sale un aviso, y
+si pide la baja, se registra. `captacion_envio` guarda el tipo, el negocio y la
+fecha, nunca el texto ni la dirección.
 
 **De la oportunidad al cliente** (`captacioncircuito.ts`). Las dos rutas son de
 administrador y están en `RUTAS_GESTION`: las usa la sección «Captación» del
@@ -4051,7 +4066,8 @@ cubre y lo que queda fuera, está en [PANEL-PENDIENTES.md](PANEL-PENDIENTES.md).
   cobrar, transferencia avisada por el cliente), servicios por activar
   (activaciones fallidas o atascadas, cuotas sin iniciar), solicitudes y
   presupuestos, facturación (borradores por emitir, facturas vencidas, cuentas
-  cortadas por impago, ciclos que no se pueden facturar), correo que no sale, IA
+  cortadas por impago, ciclos que no se pueden facturar, contratos terminados sin
+  su fecha anotada o con los datos sin suprimir en plazo), correo que no sale, IA
   (topes, modelos sin precio) y plataforma (servidores caídos, disco, Let's
   Encrypt bloqueado, dominios que dejan de apuntar aquí, certificados que no se
   renuevan y alertas abiertas por familias).
@@ -4292,9 +4308,9 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
     primer año de un plan anual no cubre el segundo. El vínculo entre cuota y dominio se deduce por la terminación y el
     orden de contratación (`dominiosPorCuota`); si no cuadra, no se supone.
   - Sin pagar a 15 días de caducar: correo al cliente (con `emailOnOverdue`) y aviso
-    a la administración, que dice si el cliente lo ha recibido. Pasados 30 días de la
-    caducidad, la cuota se cancela (en Cloudflare no: lo decide una persona) y se
-    avisa de la factura que sigue sin cobrar.
+    a la administración, que dice si el cliente lo ha recibido. El que no sale se
+    repite cada 6 horas. Pasados 30 días de la caducidad, la cuota se cancela y se avisa de la factura que
+    sigue sin cobrar; si se cobra después, se avisa para recuperarlo o devolverlo.
 - **Dominio comprado solo tras cobrar** (`registros_dominio.expira_at`,
   `renovacion_auto`, `renovaciones_dominio`):
   - La caducidad sale del registrador (`tsExpir` de Dondominio) o, si no la da,
@@ -4305,8 +4321,8 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
     espera, y a 15 días de caducar se pide igualmente para que un rechazo avise.
   - Dondominio: la renovación automática se apaga (`domain/update`,
     `renewalMode=manual`) en el primer ciclo tras la compra; un fallo se
-    reintenta. Cloudflare: su API no permite renovar a demanda, así que sus
-    dominios conservan la renovación automática (`renovacion_auto = 'activa'`).
+    reintenta. Cloudflare: también apagada (`auto_renew: false`, que es como nace
+    cada registro). Su API no renueva a demanda.
   - Servidores de nombres: un dominio de Dondominio se compra ya con los de su
     zona de Cloudflare, y el mismo ciclo lo comprueba (`domain/getinfo` con
     `infoType: nameservers`). Si no coinciden, los pone (`domain/update` con
@@ -4327,14 +4343,29 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
     la fila en curso y el ciclo siguiente pregunta la caducidad al registrador
     antes de nada; si no consta a los 15 minutos, o el registrador la rechaza,
     queda `fallida` y se avisa a la administración (no se repite sola). En
-    Cloudflare, cobrada, el año queda anotado (`automatica`) y lo renueva él.
+    Cloudflare, al cobrar se enciende su renovación automática (`automatica`), que
+    renueva en los 30 días anteriores a caducar. La caducidad guardada avanza
+    cuando Cloudflare la confirma, y entonces se vuelve a apagar.
   - Sin cobro, nada se renueva. A 15 días de caducar se avisa una vez a la
-    administración (`notifyAdmin`: alerta y correo); en Cloudflare el aviso dice
-    que se renovará sola a cargo de Nubimio salvo que se apague en su panel. Si
+    administración (`notifyAdmin`: alerta y correo). Si
     el pago llega antes de caducar o en los 30 días siguientes, se renueva;
     después, el periodo queda `caducado`.
-  - Una renovación `fallida` se resuelve a mano en el panel del registrador; la
-    caducidad guardada no se actualiza sola en ese caso.
+  - Con los servicios terminados (baja o impago), dos avisos al titular, a 45 y a
+    15 días de caducar (Legal: con 15 no da tiempo a trasladarlo), sin precios ni
+    otros servicios; con facturas sin cobrar, dicen que puede trasladarlo igual.
+    Salen también con la cuenta ya suprimida: `titulardominio.ts` guarda el
+    nombre y el correo del titular hasta 30 días después de caducar (§3.3). Cada
+    día se pregunta al registrador: tras 3 días seguidos sin estar en la cuenta, el
+    dominio consta como trasladado (`trasladado_at`), no hay más avisos y la
+    administración lo sabe, por si no fuera un traslado. Se sigue preguntando 30
+    días: si vuelve a aparecer, el traslado se anula y continúan los avisos.
+  - Una renovación `fallida` se resuelve a mano en el panel del registrador. Con el
+    periodo abierto se pregunta la caducidad cada 6 horas, hasta 60 días después
+    de caducar: si ya ha avanzado, se guarda y el año siguiente sigue vigilado.
+  - A 7 días de caducar, otro aviso a la administración de lo que sigue sin
+    resolver: cobrado y sin renovar, o sin cobrar y sin que el cliente lo sepa.
+  - El año entero se prueba día a día, con la fecha simulada, en
+    `server/test/ciclo-anual.test.ts`.
 
 - **Dominio trasladado a Nubimio** (`dominiotrasladado.ts`): el que ya tenía el
   cliente paga la misma cuota anual. El traslado se hace a mano en el registrador
@@ -4347,7 +4378,7 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
   trasladar un `.com` se cobra antes, con un presupuesto de pago único y sin el
   producto de dominio, que compraría uno nuevo.
 
-Auditoría: `renewal_reminder_sent|failed`, `domain_transferred_in`, `domain_autorenew_off`,
+Auditoría: `renewal_reminder_sent|failed`, `domain_autorenew_off|on`, `domain_transferred_in`, `domain_transferred_out`, `domain_transfer_undone`,
 `domain_renewed`, `domain_fee_ended`, `domain_renewal_unpaid`, `domain_renewal_failed`,
 `dunning_mail_suspended|resumed`, `dunning_service_stopped|started`,
 `dunning_cut_failed`.
@@ -4393,7 +4424,9 @@ Si esa cuenta es de Qonto y está conectada, los ingresos se cuadran solos.
   como dato.
 - **Cuadre** (`conciliarIngreso`): el concepto debe nombrar el número de la
   factura (o del presupuesto mientras su factura es un borrador), con
-  cualquier separador y sin ceros a la izquierda. Si el importe es igual a lo
+  cualquier separador y sin ceros a la izquierda. Lo pendiente es el total
+  menos sus rectificativas (`pendienteDeFactura`): al cobrar justo la
+  diferencia, factura y rectificativas quedan pagadas el mismo día. Si el importe es igual a lo
   pendiente (o a la suma de varias facturas nombradas), se cobra con
   `markIssuedInvoicePaid(…, 'bank_transfer', fecha de Qonto)` o
   `markQuotePaid`, lo que arranca el alta «al cobrar». Nunca se marca nada con
@@ -4402,6 +4435,17 @@ Si esa cuenta es de Qonto y está conectada, los ingresos se cuadran solos.
   `qonto_cobro_duplicado`…) y se resuelven a mano. Un ingreso sin número solo
   avisa si su importe coincide con una factura pendiente
   (`qonto_sin_referencia`).
+- **Pagos en partes y repetidos**: un ingreso que no cuadra queda apuntado con
+  sus documentos; cuando otro para los mismos completa justo lo pendiente, se
+  cobra. Si se devuelve, se marca su alerta como resuelta y deja de contar. Un pago único para varias facturas con alguna ya registrada a mano
+  cobra las demás. Una segunda transferencia para algo que ya tiene la suya
+  avisa siempre (`qonto_cobro_duplicado`), también si se registró a mano o si
+  nombra el presupuesto; la que llega a una factura rectificada por completo,
+  con `qonto_factura_saldada`.
+- **Pago antes que la factura**: si el presupuesto consta cobrado cuando se
+  emite la factura del pago al aceptar, la factura nace cobrada con la fecha
+  del pago. Si su importe ya no es el cobrado, queda pendiente y avisa
+  (`quote_paid_invoice_mismatch`).
 - **Idempotencia**: cada movimiento se apunta una vez en `qonto_ingresos`
   (`qonto_id` único) con su resultado. Si un ingreso falla, la posición de
   lectura no avanza y se reintenta en la siguiente vuelta.
@@ -4973,7 +5017,13 @@ pendiente, vencimiento, datos de la transferencia, la fecha del paso siguiente
 y el enlace a sus facturas en el Área de clientes. Un aviso que no sale (sin
 correo de facturación o con el correo caído) deja la alerta interna
 `overdue_notice_failed`, que el cliente no ve, y se reintenta cada 6 horas.
-**Sin aviso no hay corte**: las etapas avanzan de una en una y solo con el aviso
+**Con un pago por confirmar no hay corte** (`cobroporconfirmar.ts`): antes de
+suspender o cancelar se comprueba si hace más de un día que no se leen los
+ingresos de Qonto, si Stripe tiene un pago de esas facturas en curso, si ha
+llegado una transferencia que no cuadra pero cubre lo pendiente, o si el
+cliente ha notificado la suya hace menos de siete días. En esos casos espera y
+lanza la alerta interna `overdue_unconfirmed`. Un pago de menos no detiene el
+corte. **Sin aviso no hay corte**: las etapas avanzan de una en una y solo con el aviso
 de la anterior enviado para la factura vencida más antigua (tabla
 `avisos_impago`) y con la fecha que ese aviso comunica ya cumplida, que nunca es
 antes de 7 días desde el envío. Si el plazo se cumple sin aviso, también con

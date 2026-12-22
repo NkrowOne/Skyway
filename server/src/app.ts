@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import Fastify, { FastifyError, FastifyInstance, FastifyRequest } from 'fastify';
+import Fastify, { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import cookie from '@fastify/cookie';
 import fastifyStatic from '@fastify/static';
 import { correoRoutes } from './routes/correo';
@@ -12,7 +12,8 @@ import { claveCaptacionDe, resolverCaptacion, responderRechazoCaptacion } from '
 import { claveEncargos } from './encargoswebauth';
 import { claveWhatsappDe, resolverWhatsapp, responderRechazoWhatsapp } from './whatsappauth';
 import { config } from './config';
-import { authRoutes } from './routes/auth';
+import { authRoutes, estadoDeSesion } from './routes/auth';
+import { admiteSesionInicial, paginaConSesion } from './sesioninicial';
 import { connectorRoutes } from './routes/connectors';
 import { githubRoutes } from './routes/github';
 import { workspaceRoutes } from './routes/workspaces';
@@ -484,14 +485,26 @@ export function buildApp(): FastifyInstance {
       },
     });
 
+    // La página del panel, con la sesión de quien la pide (sesioninicial.ts).
+    const paginaDelPanel = (req: FastifyRequest, reply: FastifyReply) => {
+      let html = cachedIndexHtml;
+      try {
+        const sesion = admiteSesionInicial(req.url) ? estadoDeSesion(req) : null;
+        if (sesion?.user) html = paginaConSesion(html, sesion);
+      } catch (err) {
+        // Sin ella la web pregunta a `/api/auth/me`, que dirá qué ocurre.
+        req.log.warn({ err }, 'No se ha podido incluir la sesión en la página');
+      }
+      return reply.type('text/html').header('Cache-Control', 'no-cache, no-store, must-revalidate').send(html);
+    };
+    // La portada, antes que el fichero: el resto de pantallas llegan por el manejador de abajo.
+    app.get('/', paginaDelPanel);
+
     app.setNotFoundHandler((req, reply) => {
       // `/dav/` es WebDAV, no una pantalla del panel: una ruta suya que no
       // exista no puede devolver la SPA.
       if (req.method === 'GET' && !req.url.startsWith('/api/') && !req.url.startsWith('/dav')) {
-        return reply
-          .type('text/html')
-          .header('Cache-Control', 'no-cache, no-store, must-revalidate')
-          .send(cachedIndexHtml);
+        return paginaDelPanel(req, reply);
       }
       return reply.code(404).send({ error: 'No encontrado' });
     });

@@ -30,10 +30,12 @@ import {
   CfRegistrarError,
   asegurarZonaCf,
   buscarZonaCf,
+  caducidadCf,
   comprobarCf,
   dominioEnCuentaCf,
   estadoRegistroCf,
   registrarCf,
+  renovacionAutomaticaCf,
 } from './registradores/cloudflare';
 import {
   DdCredenciales,
@@ -87,7 +89,7 @@ export interface Titular {
   pais: string;
 }
 
-export type CodigoRegistrador = 'no_configurado' | 'no_disponible' | 'precio' | 'en_curso' | 'titular' | 'red' | 'proveedor' | 'saldo';
+export type CodigoRegistrador = 'no_configurado' | 'no_disponible' | 'precio' | 'en_curso' | 'titular' | 'red' | 'proveedor' | 'no_en_cuenta' | 'saldo';
 
 export class RegistradorError extends Error {
   constructor(
@@ -202,6 +204,18 @@ function credDondominio(): DdCredenciales | null {
   const usuario = ajustes().dondominioUsuario;
   const clave = descifrarSecreto(getSetting(SECRETO.dondominio));
   return usuario && clave ? { usuario, clave } : null;
+}
+
+function cfConfigurado(): CfCredenciales {
+  const cf = credCloudflare();
+  if (!cf) throw new RegistradorError('Cloudflare no está configurado.', 'no_configurado', false);
+  return cf;
+}
+
+function ddConfigurado(): DdCredenciales {
+  const dd = credDondominio();
+  if (!dd) throw new RegistradorError('Dondominio no está configurado.', 'no_configurado', false);
+  return dd;
 }
 
 export function vistaAjustesRegistrador(): VistaAjustesRegistrador {
@@ -791,8 +805,6 @@ export interface DominioEnCuenta {
   estado: string;
   expiraMs: number | null;
   referencia: string | null;
-  /** Solo Cloudflare: si se renueva automáticamente. null = no aplica. */
-  renovacionAuto: boolean | null;
 }
 
 /**
@@ -810,9 +822,9 @@ export async function buscarEnRegistradores(dominio: string): Promise<DominioEnC
   if (!dd && !cf) throw new RegistradorError(`No hay ningún registrador configurado para .${ext}.`, 'no_configurado', false);
   try {
     const enCf = cf ? await dominioEnCuentaCf(cf, d) : null;
-    if (enCf) return { registrador: 'cloudflare', activo: enCf.estado === 'active', estado: enCf.estado, expiraMs: enCf.expiraMs, referencia: null, renovacionAuto: enCf.renovacionAuto };
+    if (enCf) return { registrador: 'cloudflare', activo: enCf.estado === 'active', estado: enCf.estado, expiraMs: enCf.expiraMs, referencia: null };
     const enDd = dd ? await dominioEnCuentaDd(dd, d) : null;
-    return enDd ? { registrador: 'dondominio', activo: enDd.estado === 'active', estado: enDd.estado, expiraMs: enDd.expiraMs, referencia: enDd.referencia, renovacionAuto: null } : null;
+    return enDd ? { registrador: 'dondominio', activo: enDd.estado === 'active', estado: enDd.estado, expiraMs: enDd.expiraMs, referencia: enDd.referencia } : null;
   } catch (e) {
     throw errorDeProveedor(e);
   }
@@ -836,22 +848,29 @@ export function panelRegistradorUrl(dominio: string): string | null {
 
 /**
  * Apaga la renovación automática del dominio en su registrador, para que no se
- * renueve a cargo de Nubimio si el cliente no paga. Devuelve cómo queda:
- * - `desactivada`: Dondominio lo deja en renovación manual.
- * - `activa`: Cloudflare. Su API no permite renovar a demanda (solo renueva sola
- *   al caducar), así que apagarla dejaría caducar también los dominios pagados.
- *   Se queda encendida y, si la renovación no se cobra, se avisa a la
- *   administración para que la apague en el panel de Cloudflare.
+ * renueve a cargo de Nubimio si el cliente no paga.
  */
-export async function desactivarRenovacionAutomatica(dominio: string): Promise<'desactivada' | 'activa'> {
+export async function desactivarRenovacionAutomatica(dominio: string): Promise<void> {
   const f = fila(limpiar(dominio));
   if (!f || f.estado !== 'hecho') throw new RegistradorError('El dominio no consta como registrado.', 'no_disponible', false);
-  if (f.registrador === 'cloudflare') return 'activa';
-  const dd = credDondominio();
-  if (!dd) throw new RegistradorError('Dondominio no está configurado.', 'no_configurado', false);
   try {
-    await renovacionManualDd(dd, f.dominio);
-    return 'desactivada';
+    if (f.registrador === 'cloudflare') await renovacionAutomaticaCf(cfConfigurado(), f.dominio, false);
+    else await renovacionManualDd(ddConfigurado(), f.dominio);
+  } catch (e) {
+    throw errorDeProveedor(e);
+  }
+}
+
+/**
+ * Renueva un dominio de Cloudflare ya cobrado: enciende su renovación automática
+ * y Cloudflare lo renueva en los 30 días anteriores a la caducidad. Repetirla no
+ * paga dos veces.
+ */
+export async function activarRenovacionAutomatica(dominio: string): Promise<void> {
+  const f = fila(limpiar(dominio));
+  if (!f || f.estado !== 'hecho' || f.registrador !== 'cloudflare') throw new RegistradorError('El dominio no consta como registrado en Cloudflare.', 'no_disponible', false);
+  try {
+    await renovacionAutomaticaCf(cfConfigurado(), f.dominio, true);
   } catch (e) {
     throw errorDeProveedor(e);
   }
@@ -888,16 +907,25 @@ export async function asegurarNameservers(dominio: string): Promise<{ estado: 'n
   }
 }
 
-/** Caducidad que tiene ahora el dominio en el registrador (null si no la da o no se puede preguntar). */
+/**
+ * Caducidad que da hoy el registrador, o null si no la da. `no_en_cuenta` si el
+ * dominio ya no está allí: se ha trasladado a otro proveedor.
+ */
 export async function caducidadEnRegistrador(dominio: string): Promise<number | null> {
   const f = fila(limpiar(dominio));
-  if (!f || f.estado !== 'hecho' || f.registrador !== 'dondominio') return null;
-  const dd = credDondominio();
-  if (!dd) throw new RegistradorError('Dondominio no está configurado.', 'no_configurado', false);
+  if (!f || f.estado !== 'hecho') return null;
   try {
-    return await caducidadDd(dd, f.dominio);
+    return f.registrador === 'cloudflare' ? await caducidadCf(cfConfigurado(), f.dominio) : await caducidadDd(ddConfigurado(), f.dominio);
   } catch (e) {
-    throw errorDeProveedor(e);
+    if (e instanceof CfRegistrarError && e.status === 404) throw new RegistradorError(e.message, 'no_en_cuenta', false);
+    if (!(e instanceof DdError && e.tipo === 'proveedor')) throw errorDeProveedor(e);
+    // Dondominio no distingue «no es tuyo» de otro rechazo (igual que `estaEnCuentaDd`): si tampoco da el saldo, lo que falla es el acceso.
+    try {
+      await saldoDd(ddConfigurado());
+    } catch (acceso) {
+      throw errorDeProveedor(acceso);
+    }
+    throw new RegistradorError(e.message, 'no_en_cuenta', false);
   }
 }
 

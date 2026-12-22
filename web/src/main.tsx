@@ -7,6 +7,7 @@ import { setUnauthorizedHandler } from './api';
 import { instalarAutocentrado } from './autocentrar';
 import ErrorBoundary from './components/ErrorBoundary';
 import { ToastProvider } from './components/ui';
+import { leerSesionInicial } from './sesioninicial';
 // Figtree Variable, la letra de Nubimio, servida por la propia app (OFL 1.1).
 import '@fontsource-variable/figtree';
 import './index.css';
@@ -26,6 +27,9 @@ const queryClient = new QueryClient({
     },
   },
 });
+
+const sesionInicial = leerSesionInicial();
+if (sesionInicial) queryClient.setQueryData(['me'], sesionInicial);
 
 /**
  * Sesión caducada: se vacía el usuario en la caché y App se encarga de mandar

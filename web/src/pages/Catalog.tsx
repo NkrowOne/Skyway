@@ -128,9 +128,10 @@ export default function CatalogPage() {
   const isEdit = !!draft?.id;
   const [provErrores, setProvErrores] = useState<Errores>({});
   const plans = useQuery({ queryKey: ['plans'], queryFn: () => api.get<{ plans: Plan[] }>('/plans'), staleTime: 60_000 });
-  // Los planes de correo salen de Mailway: solo se piden si hacen falta (formulario o etiquetas de la lista).
+  // Los planes de correo salen de Mailway: se piden a la vez que los productos y, después, solo si
+  // hacen falta (formulario o etiquetas de la lista).
   const usaCorreo = draft?.prov.kind === 'mail' || (q.data?.products ?? []).some((p) => provisionDe(p).kind === 'mail');
-  const opciones = useQuery({ queryKey: ['launch-options'], queryFn: () => api.get<LaunchOptions>('/launch/options'), staleTime: 60_000, enabled: usaCorreo });
+  const opciones = useQuery({ queryKey: ['launch-options'], queryFn: () => api.get<LaunchOptions>('/launch/options'), staleTime: 60_000, enabled: usaCorreo || q.isPending });
   const ctxActiva = { plans: plans.data?.plans ?? [], mailPlans: opciones.data?.mail.plans };
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ['products'] });
 

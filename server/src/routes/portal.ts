@@ -18,6 +18,7 @@ import { errorNifCliente } from '../nif';
 import { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { ZodError, z } from 'zod';
 import { getBillingProfile, stripeAdmiteCuenta, stripeDisponible } from '../company';
+import { pendienteDeFactura } from '../saldofacturas';
 import {
   getInvoice,
   getPlan,
@@ -203,7 +204,7 @@ function invoiceConcept(inv: InvoiceRow): string {
   return texto.length > 160 ? `${texto.slice(0, 159)}…` : texto;
 }
 
-function portalInvoice(inv: InvoiceRow, termsDays: number, ahora: number) {
+function portalInvoice(inv: InvoiceRow, termsDays: number, ahora: number, pendiente = pendienteDeFactura(inv)) {
   const dueAt = invoiceDueAt(inv, termsDays);
   return {
     id: inv.id,
@@ -213,14 +214,16 @@ function portalInvoice(inv: InvoiceRow, termsDays: number, ahora: number) {
     issuedAt: inv.issued_at ?? inv.created_at,
     dueAt,
     paidAt: inv.paid_at,
-    overdue: inv.status === 'issued' && inv.total_cents > 0 && dueAt != null && dueAt < ahora,
+    overdue: pendiente > 0 && dueAt != null && dueAt < ahora,
     totalCents: inv.total_cents,
+    // Lo que falta por pagar, con sus rectificativas descontadas (0: nada que pedir).
+    pendingCents: pendiente,
     currency: inv.currency,
     concept: invoiceConcept(inv),
-    stripeUrl: inv.status === 'issued' && stripeAdmiteCuenta(inv.workspace_id) ? inv.stripe_url : null,
+    stripeUrl: pendiente > 0 && stripeAdmiteCuenta(inv.workspace_id) ? inv.stripe_url : null,
     // Se puede pedir el enlace de pago con tarjeta (`…/invoices/:id/stripe-link`).
     // Nunca con un cobro de Stripe en curso sin conciliar: sería un segundo cobro.
-    cardPayment: inv.status === 'issued' && !inv.stripe_pending_session && inv.total_cents > 0 && stripeDisponible(inv.workspace_id),
+    cardPayment: pendiente > 0 && !inv.stripe_pending_session && stripeDisponible(inv.workspace_id),
     transferNotifiedAt: inv.transfer_notified_at ?? null,
   };
 }
@@ -748,7 +751,7 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
         .sort((a, b) => (b.issued_at ?? b.created_at) - (a.issued_at ?? a.created_at))
         .slice(0, 100)
         .map((i) => portalInvoice(i, termsDays, ahora));
-      const pendientes = invoices.filter((i) => i.status === 'issued');
+      const pendientes = invoices.filter((i) => i.pendingCents > 0);
       const subscriptions = listSubscriptions(ws.id)
         .filter((s) => s.status !== 'cancelled')
         .map((s) => {
@@ -787,8 +790,8 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
         user: { id: user.id, email: user.email },
         brand: { name: brandName(), supportEmail: supportEmail() },
         balance: {
-          dueCents: pendientes.reduce((s, i) => s + Math.max(0, i.totalCents), 0),
-          overdueCents: pendientes.filter((i) => i.overdue).reduce((s, i) => s + i.totalCents, 0),
+          dueCents: pendientes.reduce((s, i) => s + i.pendingCents, 0),
+          overdueCents: pendientes.filter((i) => i.overdue).reduce((s, i) => s + i.pendingCents, 0),
           currency: profile.currency || 'EUR',
         },
         payment: {
@@ -936,10 +939,12 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
       if (inv.status !== 'issued') {
         return portalError(reply, 409, 'invoice_not_open', 'La factura ya está cobrada o anulada.');
       }
+      const pendiente = pendienteDeFactura(inv);
+      if (pendiente <= 0) return portalError(reply, 409, 'invoice_not_open', 'La factura no tiene ningún importe pendiente.');
       const mark = markInvoiceTransferNotified(inv.id);
       if (mark.first) {
         const numero = inv.number ?? inv.id;
-        const importe = fmtEur(inv.total_cents, inv.currency);
+        const importe = fmtEur(pendiente, inv.currency);
         const panel = skywayPublicUrl();
         portalAudit(req, 'portal_invoice_transfer_notice', { type: 'invoice', id: inv.id, detail: numero });
         void notifyAdmin({

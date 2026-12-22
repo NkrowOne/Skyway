@@ -174,7 +174,7 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
       audit(req, 'domain_transferred_in', { type: 'workspace', id, detail: `${r.dominio} · ${r.registrador} · caduca el ${new Date(r.expiraMs).toISOString().slice(0, 10)}` });
       anotarRebaja(req, `Dominio ${r.dominio} de «${ws.name}»`, bajoCatalogo(r.subscription.unit_cents ?? 0, r.product.price_cents, r.product.currency), { type: 'workspace', id });
       reply.code(201);
-      return { dominio: r.dominio, registrador: r.registrador, expiraAt: r.expiraMs, avisos: r.avisos, subscription: publicSubscription(r.subscription, r.product) };
+      return { dominio: r.dominio, registrador: r.registrador, expiraAt: r.expiraMs, subscription: publicSubscription(r.subscription, r.product) };
     } catch (err) {
       if (err instanceof DominioTrasladadoError) return reply.code(err.status).send({ error: err.message, code: err.code });
       throw err;
