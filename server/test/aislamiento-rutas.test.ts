@@ -447,7 +447,7 @@ const TEXTOS_DE_AGENTES: Record<string, RegExp> = {
   'GET /api/agentes/ordenes': /beta7-salida/g,
   'GET /api/agentes/despliegues/:id/registro': /(alfa7|beta7)-deployment(s|_logs)-logs/g,
   // El resumen, que `resumenSeguro` comprueba antes de guardarlo (`correoagentes.ts`).
-  'GET /api/agentes/correo': /beta7-captacion_respuestas-resumen/g,
+  'GET /api/agentes/correo': /(alfa7|beta7)-captacion_respuestas-resumen/g,
 };
 
 /**
