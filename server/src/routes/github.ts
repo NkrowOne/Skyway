@@ -1,6 +1,7 @@
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
+import { leerSecreto } from '../ajustessecretos';
 import { assertProjectAccess, currentUser, jwtSecret, requireAdmin, requireAuth, requireSession } from '../auth';
 import { audit } from '../audit';
 import {
@@ -9,7 +10,6 @@ import {
   getGithubInstallation,
   getProject,
   getProjectVars,
-  getSetting,
   listAllGithubInstallations,
   listGithubInstallationsByNumber,
   listGithubInstallationsForProject,
@@ -212,7 +212,7 @@ function installationUseAccess(
  */
 function tokenGlobalPara(req: FastifyRequest, projectId: string): string | null {
   if (currentUser(req)!.role !== 'admin' && getProject(projectId)?.workspace_id) return null;
-  return getSetting('githubToken') || null;
+  return leerSecreto('githubToken') || null;
 }
 
 const useQuerySchema = z.object({ projectId: z.string().trim().min(1).optional() });

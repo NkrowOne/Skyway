@@ -1,3 +1,4 @@
+import { leerSecreto } from './ajustessecretos';
 import { getSetting } from './db';
 import { AlertSeverity } from './types';
 
@@ -94,7 +95,7 @@ export async function dispatchToChannelsDetailed(alert: OutgoingAlert): Promise<
     envios.push({ channel: 'discord', run: () => post(discord, { content: text.slice(0, 1900) }) });
   }
 
-  const tgToken = getSetting('alertTelegramToken');
+  const tgToken = leerSecreto('alertTelegramToken');
   const tgChat = getSetting('alertTelegramChat');
   if (tgToken && tgChat) {
     envios.push({
@@ -123,6 +124,6 @@ export function channelsConfigured(): string[] {
   const list: string[] = [];
   if (getSetting('alertWebhookUrl')) list.push('webhook');
   if (getSetting('alertDiscordUrl')) list.push('discord');
-  if (getSetting('alertTelegramToken') && getSetting('alertTelegramChat')) list.push('telegram');
+  if (leerSecreto('alertTelegramToken') && getSetting('alertTelegramChat')) list.push('telegram');
   return list;
 }
