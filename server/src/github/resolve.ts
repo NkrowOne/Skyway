@@ -12,12 +12,12 @@
 import {
   getGithubConnector,
   getGithubInstallation,
-  getSetting,
   listGithubInstallationsForProject,
   touchGithubConnector,
   touchGithubInstallation,
 } from '../db';
 import { GitConfig, GithubInstallationRow, ProjectRow } from '../types';
+import { leerSecreto } from '../ajustessecretos';
 import { installationToken } from './app';
 import { parseGithubSlug } from './client';
 
@@ -101,7 +101,7 @@ export async function resolveGitAuth(
   cfg: GitConfig,
   opts: { touch?: boolean } = {},
 ): Promise<GitAuth> {
-  const globalToken = credencialesGlobalesPermitidas(project, cfg) ? getSetting('githubToken') : null;
+  const globalToken = credencialesGlobalesPermitidas(project, cfg) ? leerSecreto('githubToken') : null;
   const touch = opts.touch !== false;
 
   // 1. Instalación de la GitHub App elegida explícitamente en el servicio.

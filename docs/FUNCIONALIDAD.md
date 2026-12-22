@@ -1304,6 +1304,11 @@ los 7 días (`exportacionesTick`). Contenido, rutas y límites en
   `httpOnly`, `SameSite=Lax`, `Secure` sobre HTTPS, TTL 30 días. El `session_epoch`
   del usuario invalida todas las cookies previas al cambiar/restablecer contraseña.
   Rotar `jwtSecret` (Panel de seguridad) invalida **todas** las sesiones.
+- **Claves de Ajustes** (token global de GitHub y bot de Telegram): se guardan
+  cifradas (`ajustessecretos.ts`, AES-256-GCM con `registrador-secrets.key`, que
+  está en la carpeta de datos y no en la base). Al arrancar se cifran las que
+  guardó una versión anterior; si falta la clave, el registro avisa de cuáles
+  hay que volver a guardar.
 - **Tokens de API** (`sky_…`): se guardan **hasheados** (sha256); el valor en
   claro solo se muestra al crearlos. Heredan los permisos del usuario, son
   revocables y caducables, y quedan auditados. Crear tokens/passkeys exige

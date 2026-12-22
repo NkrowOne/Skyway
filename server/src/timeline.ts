@@ -714,6 +714,7 @@ export const TITULOS_ADMIN: Record<string, string> = {
   service_updated: 'Servicio modificado',
   sessions_rotated: 'Sesiones cerradas',
   settings_updated: 'Ajustes modificados',
+  setting_encrypted: 'Clave de Ajustes cifrada',
   setup: 'Instalación inicial',
   site_access_created: 'Acceso a la web creado',
   site_access_revoked: 'Acceso a la web revocado',
