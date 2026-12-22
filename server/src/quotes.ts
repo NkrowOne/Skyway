@@ -2149,6 +2149,14 @@ export function adminAcceptQuote(q: QuoteRow, body: { name?: string; note?: stri
   return r;
 }
 
+/** Queda por facturar la segunda parte de un pago dividido (`createBalanceInvoice`). */
+export function segundoPagoPendiente(q: QuoteRow): boolean {
+  const c = acceptedContent(q);
+  if (c.depositPct >= 100 || onceInvoiceLines(c.lines, c.discountPct).length === 0) return false;
+  const factura = q.balance_invoice_id ? getInvoice(q.balance_invoice_id) : undefined;
+  return !factura || factura.status === 'void';
+}
+
 /** Borrador de la factura del resto: líneas completas menos el anticipo facturado. Idempotente. */
 export function createBalanceInvoice(q: QuoteRow, actor: string): { quote: QuoteRow; invoice: InvoiceRow; created: boolean } {
   let created = false;

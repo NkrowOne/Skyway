@@ -40,11 +40,13 @@ import {
   createSubscription,
   createUser,
   createWorkspaceRow,
+  getActiveGestionKeyByHash,
   getSubscription,
   getUserByEmail,
   getWorkspace,
   initDb,
   insertApiToken,
+  insertGestionKey,
   insertMailwayLink,
   listWorkspaceUsers,
   negocioAll,
@@ -53,7 +55,13 @@ import {
   setSetting,
   updateWorkspace,
 } from '../src/db';
-import { RUTAS_GESTION } from '../src/gestionauth';
+import { RUTAS_GESTION, crearSesionGestion, hashGestion } from '../src/gestionauth';
+import { textoConformidad } from '../src/conformidadweb';
+import { getQuote } from '../src/quotes';
+import { bloquearEncargo, conformidadDelCliente } from '../src/encargosweb';
+import { aceptacionesDe } from '../src/legal';
+import { registrarMinutos } from '../src/minutostrabajo';
+import { haceMeses, purgarPlazos } from '../src/plazos';
 import { archivarDocumento, getDocumento, leerFichero, subirDocumento } from '../src/documentos';
 import { carpetaExportaciones, esperarExportaciones, pedirExportacion, rutaExportacion } from '../src/exportaciones';
 import { listarPendientes } from '../src/pendientes';
@@ -629,15 +637,78 @@ describe('la deuda y las exportaciones', () => {
       ws.id,
     );
 
+  it('la conformidad con una web a medida se conserva con su presupuesto; los minutos y el aviso no dicen de quién eran', async () => {
+    const ws = cuenta('Con web a medida', { factura: 'paid' });
+    presupuesto(ws);
+    const [enc, quo, commit] = [`enc_${ws.slug}`, `quo_${ws.slug}`, 'a'.repeat(40)];
+    negocioRun(
+      "INSERT INTO encargos_web (id, quote_id, titulo, tipo, etapa, commit_sha, url_prueba, created_at, updated_at) VALUES (?, ?, 'Web de Ana', 'web', 'cliente', ?, 'https://prueba.test', 1, 1)",
+      enc,
+      quo,
+      commit,
+    );
+    const duena = listWorkspaceUsers(ws.id)[0];
+    const { huella } = textoConformidad(getQuote(quo)!);
+    conformidadDelCliente(enc, ws.id, { commit, texto: huella, nombre: 'Ana Ruiz' }, duena);
+    registrarMinutos({ workspaceId: ws.id, encargoId: enc, concepto: 'construccion', quien: 'agente', minutos: 45, referencia: `panel-${ws.slug}`, actor: 'x' });
+    bloquearEncargo(enc, 'Ana no contesta', { nombre: 'administración', admin: true });
+    const avisos = () => negocioAll('SELECT id FROM alerts WHERE dedupe_key GLOB ?', `encargo_web:${enc}:*`);
+    expect(avisos()).toHaveLength(1);
+
+    // Activa, la administración la consulta también desde el panel de Nubimio; suprimida, solo con su sesión.
+    const legal = async (headers: Record<string, string>, id = ws.id) => (await app.inject({ url: `/api/workspaces/${id}/legal`, headers })).statusCode;
+    const token = { authorization: `Bearer ${skyToken}` };
+    const usuario = getUserByEmail('admin@example.com')!;
+    const secreto = `skg_${'a'.repeat(48)}`;
+    insertGestionKey({ name: 'Panel', key_hash: hashGestion(secreto), prefix: secreto.slice(0, 12), created_by: usuario.id });
+    const clave = () => ({
+      authorization: `Bearer ${secreto}`,
+      'x-gestion-user': usuario.id,
+      'x-gestion-session': crearSesionGestion(getActiveGestionKeyByHash(hashGestion(secreto))!, usuario).session,
+    });
+    expect([await legal(admin()), await legal(token), await legal(clave())]).toEqual([200, 200, 200]);
+
+    await terminarYSuprimir(ws);
+
+    expect(getWorkspace(ws.id)).toBeDefined();
+    expect([await legal(admin()), await legal(token), await legal(clave())]).toEqual([200, 404, 404]);
+    expect(await legal(admin(), 'wsp_no_existe')).toBe(404);
+    expect(avisos()).toHaveLength(0);
+    expect(negocioGet<{ customer_name: string }>('SELECT customer_name FROM quotes WHERE id = ?', quo)!.customer_name).toBe('Cliente suprimido');
+    const prueba = () => aceptacionesDe(ws.id).find((a) => a.documento === 'conformidad_web');
+    expect(prueba()).toMatchObject({ nombre: `Ana Ruiz <${duena.email}>`, huella });
+    expect(JSON.parse(prueba()!.presupuesto!)).toMatchObject({ numero: `P-${ws.slug}`, cliente: 'Ana Ruiz', titulo: 'Web' });
+    expect(correo.enviados.find((m) => m.kind === 'legal_supresion')!.paragraphs.join(' ')).toContain('La conformidad con la web entregada');
+    expect(negocioAll('SELECT minutos FROM minutos_trabajo WHERE workspace_id = ? OR encargo_id = ? OR referencia = ?', ws.id, enc, `panel-${ws.slug}`)).toHaveLength(0);
+    expect(negocioAll('SELECT minutos FROM minutos_trabajo WHERE minutos = 45')).toHaveLength(1);
+
+    // A los 5 años del fin del contrato se borra.
+    purgarPlazos(haceMeses(Date.now(), -59));
+    expect(prueba()).toBeDefined();
+    purgarPlazos(haceMeses(Date.now(), -61));
+    expect(prueba()).toBeUndefined();
+  });
+
   it('al cobrarse se borran los datos que se guardaban para cobrar, sin repetir el certificado', async () => {
     const ws = cuenta('Paga después', { factura: 'issued' });
     presupuesto(ws);
+    negocioRun(
+      "INSERT INTO encargos_web (id, quote_id, titulo, tipo, etapa, repositorio, url_prueba, conformidad_por, created_at, updated_at) VALUES (?, ?, 'Web de Paga', 'web', 'cliente', 'casa/paga', 'https://paga.test', 'ana@x.test', 1, 1)",
+      `enc_${ws.slug}`,
+      `quo_${ws.slug}`,
+    );
+    negocioRun("INSERT INTO encargos_web_eventos (encargo_id, tipo, etapa, actor, detalle, created_at) VALUES (?, 'nota', 'cliente', 'x', 'Ana pide otro color', 1)", `enc_${ws.slug}`);
+    const encargo = () => negocioGet<Record<string, unknown>>('SELECT titulo, etapa, repositorio, url_prueba, conformidad_por FROM encargos_web WHERE quote_id = ?', `quo_${ws.slug}`);
     await terminarYSuprimir(ws);
     await supresionesTick();
     expect(getWorkspace(ws.id)!.billing_tax_id).toBe('12345678Z');
+    // El encargo sigue a su presupuesto: con deuda, los dos esperan al cobro.
+    expect(encargo()).toMatchObject({ titulo: 'Web de Paga', conformidad_por: 'ana@x.test' });
     expect(certificados(ws)).toBe(1);
     pagar(ws);
     await supresionesTick();
+    expect(encargo()).toEqual({ titulo: 'Suprimido', etapa: 'cancelado', repositorio: null, url_prueba: null, conformidad_por: null });
+    expect(negocioGet('SELECT id FROM encargos_web_eventos WHERE encargo_id = ?', `enc_${ws.slug}`)).toBeUndefined();
     const w = getWorkspace(ws.id)!;
     expect([w.billing_tax_id, w.billing_email, w.billing_address]).toEqual([null, null, null]);
     expect(w.name).toMatch(/^Cliente suprimido /);

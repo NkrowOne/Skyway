@@ -57,8 +57,10 @@ export const PLAZOS: readonly Plazo[] = [
   { id: 'actividad', tabla: 'audit_log', columna: 'ts', meses: 12, motivo: 'Registro de actividad y de seguridad (RGPD art. 6.1.f)' },
   { id: 'correo_enviado', tabla: 'mail_log', columna: 'ts', meses: 12, motivo: 'Registro de los correos que envía Skyway' },
   { id: 'captacion', tabla: 'captacion_oportunidades', columna: 'updated_at', meses: 12, motivo: 'Negocios contactados que no han respondido' },
+  { id: 'encargos', tabla: 'encargos_web_eventos', columna: 'created_at', meses: 12, motivo: 'Historial de los encargos web ya cerrados' },
+  { id: 'minutos', tabla: 'minutos_trabajo', columna: 'created_at', meses: 24, motivo: 'Tiempo dedicado, para comparar costes y precios de dos años' },
   { id: 'respuestas', tabla: 'captacion_respuestas', columna: 'recibida_at', meses: 12, motivo: 'Qué respuestas se han atendido (sin su contenido)' },
-  { id: 'aceptaciones', tabla: 'aceptaciones_legales', columna: 'at', meses: 60, motivo: 'Prueba de la aceptación del contrato: 5 años desde su fin (art. 1964 CC)' },
+  { id: 'aceptaciones', tabla: 'aceptaciones_legales', columna: 'at', meses: 60, motivo: 'Prueba de la aceptación del contrato y de la conformidad con cada web a medida: 5 años desde su fin (art. 1964 CC)' },
   { id: 'documentos', tabla: 'documentos', columna: 'updated_at', meses: 60, motivo: 'Contratos y documentos del cliente: 5 años desde el fin del contrato (art. 1964 CC)' },
   { id: 'justificantes', tabla: 'documentos', columna: 'created_at', meses: 72, motivo: 'Facturas y justificantes de pago archivados en Documentos: 6 años (art. 30 Código de Comercio)' },
   { id: 'facturas', tabla: 'workspace_invoices', columna: 'issued_at', meses: 72, motivo: 'Facturas: 6 años (art. 30 Código de Comercio). Solo avisa, no borra' },
@@ -98,6 +100,8 @@ export interface ResultadoPurga {
   asunto_correo: number;
   correos_preparados: number;
   captacion: number;
+  encargos: number;
+  minutos: number;
   respuestas: number;
   aceptaciones: number;
   documentos: number;
@@ -117,6 +121,11 @@ export function purgarPlazos(ahora = Date.now()): ResultadoPurga {
     "DELETE FROM captacion_oportunidades WHERE estado <> 'aceptada' AND updated_at < ?",
     haceMeses(ahora, meses('captacion')),
   );
+  const encargos = negocioRun(
+    "DELETE FROM encargos_web_eventos WHERE created_at < ? AND encargo_id IN (SELECT id FROM encargos_web WHERE etapa IN ('entregado', 'cancelado'))",
+    haceMeses(ahora, meses('encargos')),
+  );
+  const minutos = negocioRun('DELETE FROM minutos_trabajo WHERE created_at < ?', haceMeses(ahora, meses('minutos')));
   const respuestas = negocioRun('DELETE FROM captacion_respuestas WHERE recibida_at < ?', haceMeses(ahora, meses('respuestas')));
   const corteAceptaciones = haceMeses(ahora, meses('aceptaciones'));
   // Antes de borrar: el fin de quien ha vuelto, o tiene un servicio en marcha, no cuenta.
@@ -174,7 +183,7 @@ export function purgarPlazos(ahora = Date.now()): ResultadoPurga {
       dedupe_key: 'plazos:gastos_antiguos',
     });
   }
-  return { actividad, correo_enviado, asunto_correo, correos_preparados, captacion, respuestas, aceptaciones, documentos, facturas_antiguas, gastos_antiguos };
+  return { actividad, correo_enviado, asunto_correo, correos_preparados, captacion, encargos, minutos, respuestas, aceptaciones, documentos, facturas_antiguas, gastos_antiguos };
 }
 
 const CLAVE_ULTIMA = 'plazos:ultima_purga';
@@ -186,11 +195,11 @@ export function plazosTick(ahora = Date.now()): ResultadoPurga | null {
     if (Number.isFinite(ultima) && ahora - ultima < DIA_MS) return null;
     setSetting(CLAVE_ULTIMA, String(ahora));
     const r = purgarPlazos(ahora);
-    const borradas = r.actividad + r.correo_enviado + r.captacion + r.respuestas + r.aceptaciones + r.documentos;
+    const borradas = r.actividad + r.correo_enviado + r.captacion + r.encargos + r.minutos + r.respuestas + r.aceptaciones + r.documentos;
     if (borradas > 0) {
       auditSystem(
         'plazos_purgados',
-        `actividad ${r.actividad}, correo ${r.correo_enviado}, captación ${r.captacion}, respuestas ${r.respuestas}, aceptaciones ${r.aceptaciones}, documentos ${r.documentos}`,
+        `actividad ${r.actividad}, correo ${r.correo_enviado}, captación ${r.captacion}, encargos ${r.encargos}, minutos ${r.minutos}, respuestas ${r.respuestas}, aceptaciones ${r.aceptaciones}, documentos ${r.documentos}`,
       );
     }
     return r;

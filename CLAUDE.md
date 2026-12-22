@@ -186,6 +186,12 @@ la renovación: si cambias cómo se une un paso con el siguiente, amplíala.
   la herramienta de prospección solo abre `RUTAS_CAPTACION`, no es una persona
   y caduca siempre. Una baja no se borra ni se lista por ninguna ruta. Si tocas
   la lista, actualiza `server/test/captacion.test.ts`.
+- **Encargos web** (`encargosweb.ts`, `encargoswebauth.ts`,
+  [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.9.4): el registro de cada web
+  a medida. La clave `ske_` de los agentes solo abre `RUTAS_ENCARGOS` y nunca ve
+  al cliente ni aprueba. La conformidad del cliente y la aprobación para publicar
+  son dos «sí» distintos y van con el commit. Una clave de lista cerrada nueva se
+  hace con `clavecerrada.ts`. Todo tiempo dedicado va a `minutos_trabajo`.
 - **WhatsApp** (`whatsappauth.ts`, `whatsapp.ts`, `routes/whatsapp.ts`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.13): la clave `skw_` del
   bot solo abre `RUTAS_WHATSAPP`. Ningún cuerpo del bot lleva el id de la
