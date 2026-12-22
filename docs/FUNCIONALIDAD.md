@@ -4260,6 +4260,8 @@ seguir: repetir no duplica nada.
   administración los descarga desde el alta (`GET
   /api/altas-web/:id/contenidos/:contenido`, auditado) y el cliente puede
   eliminarlos en el enlace o en su cuenta. Un aviso interno dice que han llegado.
+  Si Skyway se detiene durante una subida, la limpieza diaria borra, pasado un
+  día, los ficheros que quedaron sin apuntar.
 - **Aviso legal** (`avisoweb.ts`, texto según el modelo de Legal): ninguna web se
   publica sin su página `aviso-legal.html`, enlazada en el pie de todas las
   demás. Titular, NIF, correo y teléfono salen del presupuesto aceptado, nunca
