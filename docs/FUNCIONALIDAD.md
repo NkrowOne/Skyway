@@ -3768,6 +3768,16 @@ seguir: repetir no duplica nada.
   `nubimio-solo-propuesta` y el `robots.txt` de la maqueta), despliegue y buzón
   del plan básico de Mailway (`info@` si el dominio es nuevo) con su enlace de
   configuración.
+- **Aviso legal** (`avisoweb.ts`, texto según el modelo de Legal): ninguna web se
+  publica sin su página `aviso-legal.html`, enlazada en el pie de todas las
+  demás. Titular, NIF, correo y teléfono salen del presupuesto aceptado, nunca
+  de la maqueta; el domicilio público, los datos registrales, la autorización y
+  la profesión regulada los confirma el cliente en `/dominio/<token>#aviso`
+  (`altas_web.aviso_legal`; `aviso_pedido_at`, cuándo se le ha pedido). Hasta
+  entonces tampoco recibe los registros A y CNAME. Una maqueta con formularios,
+  marcos, scripts de terceros o cookies no encaja en el modelo: el alta pasa a
+  `atencion`. `CUENTA_VISITAS` añade el párrafo de estadísticas y va siempre a la
+  par de `visitas` en `asegurarWeb`.
 - **Respuestas por correo** (`respuestascorreo.ts`, JMAP): solo cuentan las del
   correo del cliente, con DMARC (o DKIM y SPF) aprobado en
   `Authentication-Results`, y solo si eligen una de las opciones propuestas.
