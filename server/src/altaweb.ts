@@ -1430,7 +1430,7 @@ export async function enviarCodigoTraslado(altaId: string): Promise<{ enviado: b
     paragraphs: [
       saludoCliente(a),
       'Este es el código para trasladar tu dominio a otro proveedor. Introdúcelo en el proveedor nuevo cuando te lo solicite.',
-      '**No lo comparta con nadie más**: permite trasladar el dominio.',
+      '**No lo compartas con nadie más**: permite trasladar el dominio.',
     ],
     details: [
       { label: 'Dominio', value: a.dominio },

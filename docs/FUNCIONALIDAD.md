@@ -4188,7 +4188,9 @@ saldo de Dondominio. El saldo (`account/info`) se consulta cada 6 h y antes de
 cada registro, también con WhatsApp apagado (`saldoDondominioTick`): por debajo de
 `dondominioUmbralCents` se abre además una alerta de Skyway, con sus canales, que
 se cierra al recargar. Un día sin poder leerlo también avisa. La última lectura
-sale en `GET /api/registrador/ajustes` (`dondominio.saldo`). Si no llega para la
+sale en `GET /api/registrador/ajustes` (`dondominio.saldo`).
+Si Dondominio rechaza la consulta (clave, IP sin autorizar), avisa enseguida, guarda el
+motivo en `dondominio.saldoError` y repite cada hora. Si no llega para la
 compra, el registro falla con aviso urgente.
 
 **Variables del servicio del bot** (escritas al guardar Ajustes o emitir la
