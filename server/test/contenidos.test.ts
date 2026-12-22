@@ -202,6 +202,17 @@ describe('eliminar', () => {
     expect(getAlta(enMarcha.id)).toBeTruthy();
   });
 
+  it('lo que un corte dejó sin apuntar se borra pasado un día, sin tocar lo apuntado ni un envío en marcha', async () => {
+    await subir(alta(), { texto: '' });
+    const carpeta = path.join(config.dataDir, 'contenidos');
+    const anteayer = new Date(Date.now() - 2 * DIA);
+    for (const f of ['con_suelto.enc', 'con_suelto.enc.0a0b0c0d.tmp']) fs.writeFileSync(path.join(carpeta, f), 'x');
+    for (const f of enDisco()) fs.utimesSync(path.join(carpeta, f), anteayer, anteayer);
+    fs.writeFileSync(path.join(carpeta, 'con_ahora.enc'), 'x');
+    expect(purgarContenidos()).toBe(2);
+    expect(enDisco().sort()).toEqual([`${negocioGet<Json>('SELECT id FROM alta_contenidos')!.id}.enc`, 'con_ahora.enc'].sort());
+  });
+
   it('al suprimir la cuenta se borran sus ficheros y solo los suyos', async () => {
     const a = alta();
     const otra = alta();

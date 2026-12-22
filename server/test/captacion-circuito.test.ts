@@ -394,6 +394,8 @@ describe('buzones de captación y soporte', () => {
       'No deseo recibir más correos suyos.', 'No quiero publicidad', 'No vuelvan a escribir a este correo.', 'BAJA BAJA BAJA', 'Dejen de molestar.',
       'Not interested, please remove me.', 'No quiero saber nada de esto, no me escribáis.', 'Ya tenemos web, no nos interesa.', 'No nos interesa la web, gracias por escribir.',
       'Paso, gracias.', 'No.\n\nEnviado desde mi iPhone',
+      'No quiero más correos.', 'Basta ya de correos.', 'No me interesa en absoluto.', 'No necesitamos nada, gracias.', 'Quite mi dirección de su lista, por favor.',
+      'Le agradecería que no me escribiera más.', 'No nos interesa ninguna web.', 'Déjenme en paz.', 'No me manden propaganda.', 'Estoy harto de estos correos, no quiero recibir ninguno.',
     ]) expect(pideBaja('Re: Su web', t), t).toBe(true);
     for (const t of [
       'No me escriban a este correo, escriban a ventas.', 'No me interesa el blog, pero sí la web.', 'No me interesa el alojamiento. ¿Cuánto cuesta solo el diseño?',
@@ -402,6 +404,9 @@ describe('buzones de captación y soporte', () => {
       'No vuelvan a escribir a este correo. Escriban a info@bar.es', 'No quiero publicidad en mi web.', 'No quiero saber nada de diseño, hacedlo como veáis.',
       'Ya tenemos web, ¿cuánto cuesta renovarla?', 'Paso mañana por la oficina.',
       'No. Escribidme en marzo.',
+      'No quiero más de una página, ¿qué precio tiene?', 'No necesitamos correo, pero la web sí.', 'No necesitamos nada más, publicadla.', 'Basta con una página para mí.',
+      'Quitad mi dirección de la web.', 'Dejadme en paz hasta septiembre, que es temporada alta.', 'No quiero publicidad en la web, ¿la vuestra lleva?', 'No me interesa en absoluto la tienda, solo la web.',
+      'No nos interesa la web de ejemplo así, cambiad las fotos y hablamos.', 'Les agradecería que no me llamaran antes de las diez.',
       'Me interesa.\n\nUn saludo\n\nAviso legal: si no es el destinatario, elimine este mensaje. Puede solicitar la baja de sus datos.',
     ]) expect(pideBaja('Re: Su web', t), t).toBe(false);
   });

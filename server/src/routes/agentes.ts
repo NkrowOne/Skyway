@@ -34,7 +34,7 @@ import { estadoClave } from '../clavecerrada';
 import { getBillingProfile } from '../company';
 import { config } from '../config';
 import { situacionCopias } from '../copiasexternas';
-import { cortadaPorImpago } from '../corteimpago';
+import { cortadaPorImpago } from '../cortado';
 import {
   createService,
   deploymentSummary,
