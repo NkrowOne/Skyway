@@ -2,7 +2,7 @@
  * Muestras de los correos del lote B (altas web, impago, activaciones,
  * renovaciones, resumen diario, correos de prueba y factura) para el script de
  * capturas que revisa Diseño. `msg` es el correo tal como lo monta hoy el
- * código; `antes`, como estaba en origin/main, con los mismos datos de ejemplo.
+ * código; `antes`, opcional, como estaba en origin/main, con los mismos datos de ejemplo.
  * Todos los datos son ficticios.
  */
 import type { BrandMail } from '../../src/brandmail';
@@ -20,14 +20,6 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
   {
     id: 'alta-web-atencion-aviso',
     titulo: 'Alta web detenida (aviso a la administración)',
-    antes: {
-      heading: 'Un alta automática necesita a una persona',
-      paragraphs: [
-        'El alta de la web de Clínica Dental Ejemplo se ha parado (estado anterior: registrando).',
-        'Motivo: El registrador ha rechazado la compra del dominio.',
-        'Revísala en el panel, en «Altas web», y pulsa «Reintentar» cuando esté resuelta.',
-      ],
-    },
     msg: {
       internal: true,
       kind: 'admin_notice',
@@ -48,13 +40,6 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
   {
     id: 'alta-web-traslado-es',
     titulo: 'Instrucciones de traslado de un .es (cliente)',
-    antes: {
-      heading: 'Cómo trasladar clinica-ejemplo.es',
-      paragraphs: [
-        'Los dominios .es no utilizan código de traslado. Para llevar clinica-ejemplo.es a otro proveedor, solicite el traslado en el proveedor nuevo.',
-        'Recibirás un correo en esta dirección, que es la del titular del dominio, para confirmarlo. El traslado se completa en unos días.',
-      ],
-    },
     msg: {
       kind: 'alta_web',
       subject: 'Traslado del dominio clinica-ejemplo.es',
@@ -72,14 +57,6 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
   {
     id: 'alta-web-codigo-traslado',
     titulo: 'Código de traslado del dominio (cliente)',
-    antes: {
-      heading: 'Código de traslado de clinica-ejemplo.com',
-      paragraphs: [
-        'Este es el código para trasladar clinica-ejemplo.com a otro proveedor. Introdúzcalo en el proveedor nuevo cuando se lo pida.',
-        'No lo compartas con nadie más: con él se puede trasladar el dominio.',
-      ],
-      details: [{ label: 'Código', value: 'Xy7#kP2q-Lm9' }],
-    },
     msg: {
       kind: 'alta_web',
       subject: 'Código de traslado de clinica-ejemplo.com',
@@ -100,21 +77,6 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
   {
     id: 'alta-web-elegir-dominio',
     titulo: 'Elegir el nombre de la web (cliente)',
-    antes: {
-      heading: 'Elige el nombre de tu web',
-      paragraphs: [
-        'Hemos recibido tu pago. Para publicar la web de Clínica Dental Ejemplo y crear su correo profesional, elija el nombre que prefiera entre estos, que hemos comprobado que están libres.',
-        'Puede pulsar el botón del nombre que prefiera o responder a este correo con su número.',
-        'Si prefiere otro nombre, puede comprobarlo en la página de su alta.',
-      ],
-      details: [
-        { label: '1', value: 'clinica-ejemplo.es' },
-        { label: '2', value: 'clinicadentalejemplo.es' },
-        { label: '3', value: 'clinica-ejemplo.com (5,00 € + IVA más)' },
-      ],
-      action: { label: 'Ver todas las opciones', url: 'https://nubimio.com/dominio/ejemplo' },
-      footnote: 'El dominio se registra a su nombre. Lo compramos en cuanto lo elija.',
-    },
     msg: {
       kind: 'alta_web',
       subject: 'Elige el nombre de tu web [ALTA-7KQ2]',
@@ -145,14 +107,6 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
   {
     id: 'alta-web-tiene-dominio',
     titulo: 'Pregunta por el dominio (cliente)',
-    antes: {
-      heading: '¿Tienes ya un dominio?',
-      paragraphs: [
-        'Hemos recibido tu pago. Para publicar la web de Clínica Dental Ejemplo necesitamos saber en qué dirección irá.',
-        'Si ya tiene un dominio (por ejemplo, tunegocio.es), indíquelo y le diremos qué registros debe añadir. Si no lo tiene, podemos registrar uno a su nombre.',
-      ],
-      action: { label: 'Indicar el dominio', url: 'https://nubimio.com/dominio/ejemplo' },
-    },
     msg: {
       kind: 'alta_web',
       subject: '¿Tienes ya un dominio para tu web? [ALTA-7KQ2]',
@@ -171,19 +125,6 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
   {
     id: 'alta-web-configurar-dns',
     titulo: 'Registros DNS del dominio propio (cliente)',
-    antes: {
-      heading: 'Configura el dominio clinica-ejemplo.es',
-      paragraphs: [
-        'Para publicar la web y activar el correo en clinica-ejemplo.es, añada estos registros en el panel de su proveedor de dominio (donde lo compró). Si no sabe hacerlo, reenvíe este correo a quien le gestiona el dominio.',
-        'Comprobamos el dominio cada 15 minutos. Cuando esté correcto, publicaremos la web y te enviaremos los datos de tu correo.',
-      ],
-      details: [
-        { label: 'A clinica-ejemplo.es', value: '203.0.113.10' },
-        { label: 'MX clinica-ejemplo.es', value: '10 mail.nubimio.com' },
-        { label: 'TXT clinica-ejemplo.es', value: 'v=spf1 mx -all' },
-      ],
-      action: { label: 'Ver los registros y su estado', url: 'https://nubimio.com/dominio/ejemplo' },
-    },
     msg: {
       kind: 'alta_web',
       subject: 'Configura el dominio clinica-ejemplo.es [ALTA-7KQ2]',
@@ -207,15 +148,6 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
   {
     id: 'alta-web-terminada',
     titulo: 'Web publicada y correo activo (cliente)',
-    antes: {
-      heading: 'Su web y su correo ya funcionan',
-      paragraphs: [
-        'La web de Clínica Dental Ejemplo ya está publicada en https://clinica-ejemplo.es.',
-        'Tu buzón es info@clinica-ejemplo.es. Pulse el botón para configurarlo en su móvil o en su ordenador; el enlace caduca, así que úselo pronto.',
-        'Si necesitas cambiar algo de la web, responde a este correo.',
-      ],
-      action: { label: 'Configurar su correo', url: 'https://nubimio.com/conectar/ejemplo' },
-    },
     msg: {
       kind: 'alta_web',
       subject: 'Tu web y tu correo ya están activos [ALTA-7KQ2]',
@@ -240,14 +172,6 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
   {
     id: 'alta-web-respuesta-aviso',
     titulo: 'Respuesta del cliente sin interpretar (aviso a la administración)',
-    antes: {
-      heading: 'El cliente ha respondido sobre su dominio',
-      paragraphs: [
-        'No se ha podido entender automáticamente la respuesta del cliente de Clínica Dental Ejemplo.',
-        'Texto: Hola, preferimos un nombre con «dental». Gracias. Laura Martín',
-        'Contéstale y, si hace falta, elige el dominio desde su página.',
-      ],
-    },
     msg: {
       internal: true,
       kind: 'admin_notice',
@@ -270,23 +194,6 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
   {
     id: 'impago-factura-vencida',
     titulo: 'Factura vencida (cliente, etapa 1)',
-    antes: {
-      heading: 'Tienes una factura pendiente de pago',
-      paragraphs: [
-        'Hola:',
-        'La factura FAC-2026-0012 venció el 01/12/2026 y sigue pendiente de pago. El importe pendiente es de 145,20 €.',
-        'Si no se recibe el pago antes del 15/12/2026, se suspenderán la web, el acceso al correo, las claves de IA y las suscripciones de la cuenta hasta regularizarlo. El correo que llegue a los buzones se seguirá recibiendo.',
-      ],
-      details: [
-        { label: 'Importe pendiente', value: '145,20 €' },
-        { label: 'Vencimiento', value: '01/12/2026' },
-        { label: 'IBAN', value: 'ES91 2100 0418 4502 0005 1332' },
-        { label: 'Titular', value: '[Nombre del titular de la cuenta bancaria]' },
-        { label: 'Concepto', value: 'FAC-2026-0012' },
-      ],
-      action: { label: 'Ver mis facturas', url: 'https://nubimio.com/clientes/facturas' },
-      footnote: 'Si ya has realizado el pago, no es necesario que hagas nada: lo registraremos en cuanto lo recibamos.',
-    },
     msg: {
       kind: 'invoice_overdue',
       subject: 'Factura pendiente de pago · Nubimio',
@@ -315,24 +222,6 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
   {
     id: 'impago-servicio-suspendido',
     titulo: 'Servicio suspendido por impago (cliente, etapa 2)',
-    antes: {
-      heading: 'Servicio suspendido por falta de pago',
-      paragraphs: [
-        'Hola:',
-        'La factura FAC-2026-0012 venció el 01/12/2026 y sigue pendiente de pago (145,20 €). Se han suspendido la web, el acceso al correo, las claves de IA y las suscripciones de la cuenta. El correo que llegue a los buzones se sigue recibiendo.',
-        'La reactivación es automática al recibir el pago.',
-        'Si no se recibe el pago antes del 14/01/2027, se cancelarán las claves de IA y las suscripciones.',
-      ],
-      details: [
-        { label: 'Importe pendiente', value: '145,20 €' },
-        { label: 'Vencimiento', value: '01/12/2026' },
-        { label: 'IBAN', value: 'ES91 2100 0418 4502 0005 1332' },
-        { label: 'Titular', value: '[Nombre del titular de la cuenta bancaria]' },
-        { label: 'Concepto', value: 'FAC-2026-0012' },
-      ],
-      action: { label: 'Ver mis facturas', url: 'https://nubimio.com/clientes/facturas' },
-      footnote: 'Si ya has realizado el pago, no es necesario que hagas nada: lo registraremos en cuanto lo recibamos.',
-    },
     msg: {
       kind: 'invoice_overdue',
       subject: 'Servicio suspendido por falta de pago · Nubimio',
@@ -362,23 +251,6 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
   {
     id: 'impago-servicios-cancelados',
     titulo: 'Servicios cancelados por impago (cliente, etapa 3)',
-    antes: {
-      heading: 'Servicios cancelados por falta de pago',
-      paragraphs: [
-        'Hola:',
-        'La factura FAC-2026-0012 venció el 01/12/2026 y sigue pendiente de pago (145,20 €). Se han cancelado las suscripciones y las claves de IA de la cuenta, y la web y el acceso al correo siguen suspendidos.',
-        'Las facturas emitidas siguen pendientes. Al recibir el pago se reactivan la web y el correo; para recuperar el resto del servicio, responde a este correo.',
-      ],
-      details: [
-        { label: 'Importe pendiente', value: '145,20 €' },
-        { label: 'Vencimiento', value: '01/12/2026' },
-        { label: 'IBAN', value: 'ES91 2100 0418 4502 0005 1332' },
-        { label: 'Titular', value: '[Nombre del titular de la cuenta bancaria]' },
-        { label: 'Concepto', value: 'FAC-2026-0012' },
-      ],
-      action: { label: 'Ver mis facturas', url: 'https://nubimio.com/clientes/facturas' },
-      footnote: 'Si ya has realizado el pago, no es necesario que hagas nada: lo registraremos en cuanto lo recibamos.',
-    },
     msg: {
       kind: 'invoice_overdue',
       subject: 'Servicios cancelados por falta de pago · Nubimio',
@@ -408,13 +280,6 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
   {
     id: 'activacion-fallida-aviso',
     titulo: 'Activación de un servicio fallida (aviso a la administración)',
-    antes: {
-      heading: 'No se ha podido activar un servicio',
-      paragraphs: [
-        '«Correo profesional» de la cuenta «Clínica Dental Ejemplo» no se ha activado: Mailway ha rechazado el plan.',
-        'Revísalo en el panel y reinténtalo desde la lista de activaciones de la cuenta.',
-      ],
-    },
     msg: {
       internal: true,
       kind: 'admin_notice',
@@ -435,19 +300,6 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
   {
     id: 'servicios-activos',
     titulo: 'Servicios activos tras el pago (cliente)',
-    antes: {
-      heading: 'Tus servicios están activos',
-      paragraphs: [
-        'Hola, Laura Martín:',
-        'Los servicios que contrataste con el presupuesto PRE-2026-0001 para la cuenta «Clínica Dental Ejemplo» ya están activos.',
-        'Puedes consultar tus servicios desde el Área de clientes.',
-      ],
-      details: [
-        { label: 'Web', value: 'En curso: te escribiremos para elegir el dominio' },
-        { label: 'Correo profesional', value: 'Correo profesional activo' },
-      ],
-      action: { label: 'Accede al Área de clientes', url: 'https://nubimio.com/clientes' },
-    },
     msg: {
       kind: 'services_active',
       subject: 'Tus servicios están activos · Nubimio',
@@ -473,23 +325,6 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
   {
     id: 'renovacion-recordatorio',
     titulo: 'Recordatorio de la renovación anual (cliente)',
-    antes: {
-      heading: 'Próxima renovación anual de tus servicios',
-      paragraphs: [
-        'El 20/01/2027 se renueva por un año el servicio: Web y correo profesional.',
-        'El importe previsto es de 30,00 € + IVA (36,30 € con IVA). Recibirás la factura en esta dirección y podrás pagarla desde el Área de clientes.',
-        'La renovación incluye el dominio clinica-ejemplo.es, que caduca el 20/01/2027. El dominio se renueva una vez cobrada la factura: si no se paga, deja de funcionar al caducar, con la web y el correo que dependen de él.',
-        'Si quieres modificar o dar de baja algún servicio antes de la renovación, responde a este correo.',
-      ],
-      details: [
-        { label: 'Fecha de renovación', value: '20/01/2027' },
-        { label: 'Importe', value: '30,00 € + IVA' },
-        { label: 'Importe con IVA', value: '36,30 €' },
-        { label: 'Dominio', value: 'clinica-ejemplo.es' },
-      ],
-      action: { label: 'Abrir el Área de clientes', url: 'https://nubimio.com/clientes/facturas' },
-      footnote: 'Este recordatorio se envía 30 y 7 días antes de cada renovación anual.',
-    },
     msg: {
       kind: 'renewal_reminder',
       subject: 'Próxima renovación anual · Nubimio',
@@ -506,8 +341,8 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
       details: [
         { label: 'Servicio', value: 'Web y correo profesional' },
         { label: 'Fecha de renovación', value: '20 de enero de 2027' },
-        { label: 'Importe', value: '30,00 € + IVA' },
-        { label: 'Importe con IVA', value: '36,30 €' },
+        { label: 'Importe', value: '39,00 € + IVA' },
+        { label: 'Importe con IVA', value: '47,19 €' },
         { label: 'Dominio', value: 'clinica-ejemplo.es' },
         { label: 'Caducidad del dominio', value: '20 de enero de 2027' },
       ],
@@ -518,13 +353,6 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
   {
     id: 'dominio-renovacion-sin-confirmar-aviso',
     titulo: 'Renovación del dominio sin confirmar (aviso a la administración)',
-    antes: {
-      heading: 'Renovación del dominio sin confirmar: clinica-ejemplo.es',
-      paragraphs: [
-        'Se pidió renovar clinica-ejemplo.es (cobrado) y el registrador no lo confirma: sigue caducando el 20/01/2027.',
-        'No se vuelve a intentar sola para no pagarlo dos veces. Compruébalo en el panel del registrador y renuévalo allí si hace falta.',
-      ],
-    },
     msg: {
       internal: true,
       kind: 'admin_notice',
@@ -548,14 +376,6 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
   {
     id: 'dominio-sin-cobro-aviso',
     titulo: 'Dominio sin renovar por falta de cobro (aviso a la administración)',
-    antes: {
-      heading: 'Dominio sin renovar por falta de cobro: clinica-ejemplo.es',
-      paragraphs: [
-        'clinica-ejemplo.es (Clínica Dental Ejemplo) caduca el 20/01/2027 y su renovación anual no consta pagada.',
-        'No se renovará: la renovación automática del registrador está desactivada. Si el cliente paga antes de caducar (o en los 30 días siguientes), se renueva solo.',
-        'Si prefieres renovarlo igualmente, hazlo en el panel de Dondominio.',
-      ],
-    },
     msg: {
       internal: true,
       kind: 'admin_notice',
@@ -580,13 +400,6 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
   {
     id: 'dominio-renovacion-rechazada-aviso',
     titulo: 'Renovación del dominio rechazada (aviso a la administración)',
-    antes: {
-      heading: 'No se ha podido renovar el dominio: clinica-ejemplo.es',
-      paragraphs: [
-        'La renovación de clinica-ejemplo.es está cobrada, pero el registrador la ha rechazado: Saldo insuficiente en la cuenta del registrador.',
-        'Caduca el 20/01/2027. Renuévalo en el panel del registrador; no se vuelve a intentar sola para no pagarlo dos veces.',
-      ],
-    },
     msg: {
       internal: true,
       kind: 'admin_notice',
@@ -613,16 +426,6 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
   {
     id: 'resumen-diario',
     titulo: 'Resumen diario de pendientes (administración)',
-    antes: {
-      heading: 'Resumen de pendientes',
-      paragraphs: ['Hay 2 asuntos pendientes en el panel: 1 urgente y 1 que requiere atención.'],
-      details: [
-        { label: 'Urgente', value: 'Activación fallida: Correo profesional · Clínica Dental Ejemplo\nMailway ha rechazado el plan.' },
-        { label: 'Atención', value: 'Solicitud sin contestar: Clínica Dental Ejemplo\nRecibida hace 2 días.' },
-      ],
-      action: { label: 'Abrir el panel', url: 'https://panel.nubimio.com' },
-      footnote: 'Este resumen se envía una vez al día y solo si hay asuntos pendientes. La hora se cambia, y el resumen se desactiva, en la página Alertas del panel.',
-    },
     msg: {
       internal: true,
       kind: 'admin_notice',
@@ -642,11 +445,6 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
   {
     id: 'pendiente-urgente-aviso',
     titulo: 'Asunto urgente de «Pendiente» (aviso a la administración)',
-    antes: {
-      heading: 'Activación fallida: Correo profesional · Clínica Dental Ejemplo',
-      paragraphs: ['Mailway ha rechazado el plan.'],
-      action: { label: 'Revisar la activación', url: 'https://panel.nubimio.com/quotes/q_ejemplo' },
-    },
     msg: {
       internal: true,
       kind: 'admin_notice',
@@ -664,10 +462,6 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
   {
     id: 'correo-prueba',
     titulo: 'Correo de prueba del envío (administración)',
-    antes: {
-      heading: 'Correo de prueba',
-      paragraphs: ['Este es un correo de prueba de Skyway. Si lo recibes, el envío de correo a clientes funciona correctamente.'],
-    },
     msg: {
       kind: 'test',
       subject: 'Correo de prueba · Nubimio',
@@ -684,14 +478,6 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
   {
     id: 'correo-prueba-area-clientes',
     titulo: 'Correo de prueba del Área de clientes (administración)',
-    antes: {
-      heading: 'Correo de prueba',
-      paragraphs: [
-        'Este es un correo de prueba del Área de clientes. Así verán tus clientes los correos que envía Skyway.',
-        'El Área de clientes está en https://nubimio.com/clientes.',
-      ],
-      action: { label: 'Accede al Área de clientes', url: 'https://nubimio.com/clientes/entrar' },
-    },
     msg: {
       kind: 'test',
       subject: 'Correo de prueba · Nubimio',
@@ -711,17 +497,6 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
   {
     id: 'factura',
     titulo: 'Factura emitida con el PDF adjunto (cliente)',
-    antes: {
-      // Antes era un correo en texto plano, sin plantilla, firmado con la razón social.
-      heading: 'Factura FAC-2026-0012 · [Razón social del titular]',
-      paragraphs: [
-        'Hola:',
-        'Adjuntamos la factura FAC-2026-0012 por 145.20 EUR.\nVencimiento: 10 días desde la fecha de expedición.',
-        'Puedes pagarla por transferencia a ES91 2100 0418 4502 0005 1332 (Banco Ejemplo).',
-        'También puedes pagarla con tarjeta en este enlace: https://checkout.stripe.com/c/pay/cs_ejemplo',
-        'Un saludo,\n[Razón social del titular]',
-      ],
-    },
     msg: {
       kind: 'invoice',
       subject: 'Factura FAC-2026-0012 · Nubimio',

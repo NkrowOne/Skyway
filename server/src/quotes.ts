@@ -1487,7 +1487,7 @@ async function emailQuoteToClient(q: QuoteRow, url: string | null, message?: str
     saludo(c.contactName || c.customerName),
     `Te enviamos tu presupuesto. Puedes revisarlo y aceptarlo en línea, o solicitar cambios desde la misma página.${pdf ? ' También te lo adjuntamos en PDF.' : ''}`,
   ];
-  if (alAceptar) parrafos.push(getStripeSecretKey() ? 'El pago se realiza con tarjeta desde un enlace de pago o por transferencia bancaria.' : 'El pago se realiza por transferencia bancaria.');
+  if (alAceptar) parrafos.push(getStripeSecretKey() ? 'Puedes pagar con tarjeta, desde un enlace de pago, o por transferencia bancaria.' : 'Puedes pagar por transferencia bancaria.');
   if (message?.trim()) parrafos.push(message.trim().slice(0, 2000));
   return sendBrandMail({
     to: q.email,

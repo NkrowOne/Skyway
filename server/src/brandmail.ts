@@ -374,6 +374,8 @@ const FUENTE = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Ari
 const TINTA = '#131928';
 const GRIS = '#4b5264';
 const LINEA = '#e3e6ec';
+/** Hasta esta longitud, la etiqueta del resumen no se parte («Válido hasta»); una más larga dejaría sin sitio al valor en un móvil. */
+const ETIQUETA_CORTA = 14;
 
 /**
  * Estilos que no caben en línea: el móvil (menos de 620 px) y el modo oscuro
@@ -521,7 +523,7 @@ export function renderBrandMail(
         detalles
           .map(
             (d, i) =>
-              `<tr><td class="lbl" style="padding:10px 16px 10px 0;${i < detalles.length - 1 ? `border-bottom:1px solid ${LINEA};` : ''}font-size:14px;line-height:1.45;color:${GRIS};vertical-align:top;">${espaciosDuros(escapeHtml(d.label))}</td>` +
+              `<tr><td class="lbl" style="padding:10px 16px 10px 0;${i < detalles.length - 1 ? `border-bottom:1px solid ${LINEA};` : ''}font-size:14px;line-height:1.45;color:${GRIS};vertical-align:top;${d.label.length <= ETIQUETA_CORTA ? 'white-space:nowrap;' : ''}">${espaciosDuros(escapeHtml(d.label))}</td>` +
               `<td align="right" class="val" style="padding:10px 0;${i < detalles.length - 1 ? `border-bottom:1px solid ${LINEA};` : ''}font-size:14px;line-height:1.45;font-weight:600;color:${TINTA};font-variant-numeric:tabular-nums;vertical-align:top;word-break:break-word;">${ibanSinCortes(parrafoHtml(d.value))}</td></tr>`,
           )
           .join('') +
