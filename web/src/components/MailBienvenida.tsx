@@ -260,7 +260,7 @@ export default function BienvenidaDialog({
           <section className="border-t border-line pt-3.5">
             <h3 className="text-sm font-semibold text-txt">Enlaces enviados</h3>
             <p className="mt-0.5 text-xs text-subtle">
-              Los más recientes del cliente de correo. Revoca los pendientes que ya no deban utilizarse: dejan de funcionar al instante.
+              Los más recientes del cliente de correo. Revoca los pendientes que ya no deban utilizarse: dejan de funcionar de inmediato.
             </p>
             <div className="mt-2">
               {list.isLoading ? (

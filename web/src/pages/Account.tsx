@@ -313,7 +313,7 @@ export default function AccountPage() {
             }}
           >
             <div className="flex flex-col gap-3">
-              <Field label="Nombre" hint="Quién lo utiliza: «Agente», «CI de GitHub»">
+              <Field label="Nombre" hint="Persona o herramienta que lo utiliza: «Agente», «CI de GitHub»">
                 <input className="input" value={tokName} onChange={(e) => setTokName(e.target.value)} maxLength={60} autoFocus />
               </Field>
               <Field label="Caducidad en días" hint="Si se deja vacío, el token no caduca">

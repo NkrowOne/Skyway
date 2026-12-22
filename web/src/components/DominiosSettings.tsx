@@ -107,7 +107,7 @@ function Limites({ ajustes }: { ajustes: RegistradorAjustesView }) {
       <div className="grid gap-3 sm:grid-cols-2">
         <Field
           label="Tope por dominio (€, sin IVA)"
-          hint="Se compra solo un dominio que cueste esto o menos. Uno más caro se ofrece al cliente con el sobrecoste."
+          hint="Precio máximo de un dominio incluido. Un dominio más caro se ofrece al cliente con el sobrecoste."
           error={tope && !topeCents ? 'Escribe un importe mayor que cero.' : null}
         >
           <input className="input tabular-nums" inputMode="decimal" value={tope} onChange={(e) => setTope(e.target.value)} />
@@ -155,9 +155,9 @@ function Cloudflare({ ajustes }: { ajustes: RegistradorAjustesView }) {
         onClose={() => setQuitar(false)}
         onConfirm={() => guardar.mutate({ cloudflare: null })}
         loading={guardar.isPending}
-        title="Quitar Cloudflare"
+        title="Desconectar Cloudflare"
         message="Dejarán de comprarse dominios .com y de crearse las zonas de los .es. Los dominios ya comprados no cambian."
-        confirmLabel="Quitar"
+        confirmLabel="Desconectar"
       />
       <ol className="list-decimal space-y-1 rounded-lg border border-line bg-bg py-3 pl-8 pr-3.5 text-xs leading-5 text-sub">
         <li>
@@ -208,7 +208,7 @@ function Cloudflare({ ajustes }: { ajustes: RegistradorAjustesView }) {
         </Button>
         {cf.configurado && (
           <Button variant="ghost" size="sm" onClick={() => setQuitar(true)} className="text-err hover:bg-err/[.1]">
-            <Trash2 size={13} /> Quitar
+            <Trash2 size={13} /> Desconectar
           </Button>
         )}
       </div>
@@ -236,9 +236,9 @@ function Dondominio({ ajustes }: { ajustes: RegistradorAjustesView }) {
         onClose={() => setQuitar(false)}
         onConfirm={() => guardar.mutate({ dondominio: null })}
         loading={guardar.isPending}
-        title="Quitar Dondominio"
+        title="Desconectar Dondominio"
         message="Dejarán de comprarse dominios .es. Los dominios ya comprados no cambian."
-        confirmLabel="Quitar"
+        confirmLabel="Desconectar"
       />
       <p className="flex items-start gap-1.5 rounded-lg border border-warn/30 bg-warn/[.06] px-3 py-2 text-xs leading-5 text-warn">
         <AlertTriangle size={12} className="mt-0.5 shrink-0" />
@@ -285,7 +285,7 @@ function Dondominio({ ajustes }: { ajustes: RegistradorAjustesView }) {
         </Button>
         {dd.configurado && (
           <Button variant="ghost" size="sm" onClick={() => setQuitar(true)} className="text-err hover:bg-err/[.1]">
-            <Trash2 size={13} /> Quitar
+            <Trash2 size={13} /> Desconectar
           </Button>
         )}
       </div>
@@ -349,9 +349,9 @@ function Respuestas({ ajustes }: { ajustes: RegistradorAjustesView }) {
         onClose={() => setQuitar(false)}
         onConfirm={() => guardar.mutate({ respuestas: null })}
         loading={guardar.isPending}
-        title="Quitar el buzón de respuestas"
+        title="Desconectar el buzón de respuestas"
         message="Las respuestas de los clientes por correo dejarán de leerse. Podrán elegir su dominio desde el enlace."
-        confirmLabel="Quitar"
+        confirmLabel="Desconectar"
       />
       <p className="text-xs leading-5 text-sub">
         Los correos de elección de dominio piden responder a este buzón. Se lee por JMAP con una contraseña de aplicación de Mailway.
@@ -401,7 +401,7 @@ function Respuestas({ ajustes }: { ajustes: RegistradorAjustesView }) {
         </Button>
         {r.configurado && (
           <Button variant="ghost" size="sm" onClick={() => setQuitar(true)} className="text-err hover:bg-err/[.1]">
-            <Trash2 size={13} /> Quitar
+            <Trash2 size={13} /> Desconectar
           </Button>
         )}
       </div>

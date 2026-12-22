@@ -80,6 +80,9 @@ Si arreglas un fallo con una prueba que lo reproduce, mejor.
 `circuito-contable.test.ts` recorre el dinero (presupuesto, factura, PDF, cobro, abono
 y libro) y `circuito.test.ts` recorre el camino entero de un cliente, de la oportunidad a
 la renovación: si cambias cómo se une un paso con el siguiente, amplíala.
+`aislamiento-rutas.test.ts` pide cada ruta con la sesión de un cliente y los
+identificadores de otro: una ruta nueva se prueba sin añadirla, pero un tipo de
+identificador nuevo se apunta en `SEGMENTOS`.
 
 ## Convenciones
 

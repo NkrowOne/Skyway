@@ -266,9 +266,9 @@ export default function SitesPage() {
           </h1>
           <p className="mt-1.5 text-sm text-sub">Sitios web y servicios accesibles desde fuera del servidor.</p>
         </div>
-        {/* A 360px el buscador y el botón no caben en una fila: el campo ocupa todo el ancho y el botón baja. */}
+        {/* A 360px el buscador y el botón no caben en una fila: el campo ocupa todo el ancho y los botones bajan. */}
         <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-          <div className="relative min-w-0 flex-1 sm:flex-none">
+          <div className="relative w-full sm:w-auto">
             <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-subtle" />
             <input
               className="input h-9 w-full pl-8 sm:w-56 sm:text-xs"

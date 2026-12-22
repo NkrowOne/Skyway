@@ -17,6 +17,7 @@ import { audit } from '../audit';
 import { currentUser, requireAdmin, requireSession } from '../auth';
 import { getWorkspace } from '../db';
 import {
+  ORDENES_DOCUMENTOS,
   Actor,
   CALIDADES,
   CLASES_FICHERO,
@@ -73,6 +74,7 @@ import { CASOS, ID_CASOS, PLANTILLAS, TIPOS_DOCUMENTO, tipoDocumento } from '../
 import { portalAudit, portalClient } from '../portalauth';
 import { runProvisionJobs } from '../provision';
 import { rateLimit } from '../ratelimit';
+import { SENTIDOS } from '../ordenlista';
 import { PASSWORD_MAX } from '../passwordlinks';
 import { verifyPasswordAsync } from '../util';
 
@@ -217,6 +219,8 @@ const listaSchema = z.object({
   vencen: z.enum(['1']).optional(),
   desde: z.coerce.number().int().nonnegative().optional(),
   hasta: z.coerce.number().int().nonnegative().optional(),
+  orden: z.enum(ORDENES_DOCUMENTOS).optional(),
+  sentido: z.enum(SENTIDOS).optional(),
   pagina: z.coerce.number().int().min(1).optional(),
   porPagina: z.coerce.number().int().min(1).max(100).optional(),
 });
