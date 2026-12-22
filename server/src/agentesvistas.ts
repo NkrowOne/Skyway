@@ -12,8 +12,9 @@
  * para identificarse por WhatsApp no sale: allí hace de contraseña.
  */
 import type { AltaRow } from './altaweb';
+import type { TipoEncargo } from './encargosweb';
 import type { ProvisionJobRow } from './provision';
-import type { QuoteSummary } from './quotes';
+import type { QuoteRow, QuoteSummary } from './quotes';
 import type { RequestRow } from './requests';
 import type { AlertRow, DeploymentRow, InvoiceRow, ServiceRow, ServiceRuntime, WorkspaceRow } from './types';
 import { esWebSubida } from './webestatica';
@@ -92,6 +93,10 @@ export function vistaPresupuesto(q: QuoteSummary) {
     anualCents: cifra(q.yearlyTotalCents),
     moneda: moneda(q.currency),
   };
+}
+
+export function vistaPresupuestoSinEncargo(q: QuoteRow, tipos: TipoEncargo[]) {
+  return { id: q.id, aceptado: cifra(q.accepted_at), tipos };
 }
 
 export function vistaFactura(f: InvoiceRow, pendienteCents: number, vence: number | null, vencida: boolean) {

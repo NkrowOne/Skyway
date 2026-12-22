@@ -4072,10 +4072,11 @@ de claves está en `clavecerrada.ts`: una clave nueva se hace con él.
 | `DELETE /api/encargos-web/:id/reserva` | La suelta |
 | `PATCH /api/encargos-web/:id` | `{ repositorio?, commit?, urlPrueba?, rasgos? }`. Los tres primeros, solo en `construccion` (`409 version_cerrada`) |
 | `POST /api/encargos-web/:id/etapa` | `{ a, motivo? }` |
-| `POST /api/encargos-web/:id/controles` | `{ control, commit, superado, nota?, equipo? }`. Sin reserva; `409 otra_version` si el commit ya no es el vigente y `409 revision_propia` si anota `diseno` o `calidad` quien ha tenido la reserva. Con la clave `ska_`, `equipo` es obligatorio |
+| `POST /api/encargos-web/:id/controles` | `{ control, commit, superado, nota?, equipo? }`. Sin reserva; `409 otra_version` si el commit ya no es el vigente y `409 revision_propia` si anota `diseno`, `calidad`, `ciberseguridad` o `legal` quien ha tenido la reserva. Con la clave `ska_`, `equipo` es obligatorio y, en `ciberseguridad` y `legal`, también `nota` |
 | `POST /api/encargos-web/:id/minutos` | `{ referencia, quien, minutos }` → `{ anotado }`. Repetir la referencia no suma dos veces |
 | `POST /api/encargos-web/:id/bloqueo` | `{ motivo }` |
 | `POST /api/encargos-web` | Administración: `{ quoteId, titulo, tipo, rasgos }`. `tipo`: `web`, `reservas`, `asistente`, `listado` o `aplicacion` |
+| `GET`, `POST /api/agentes/encargos` | Solo la clave `ska_`: qué presupuestos esperan su encargo y abrirlo, sin título ni cliente (`encargosagentes.ts`, [AGENTES.md](AGENTES.md)) |
 | `POST /api/encargos-web/:id/cancelar`, `DELETE …/:id/bloqueo` | Administración |
 | `POST /api/encargos-web/:id/aprobacion` | `{ commit }`. Administración, solo con la sesión del navegador |
 | `GET /api/encargos-web-admin/resumen` | Cuántos hay en cada etapa y, por tipo, días desde el cobro, minutos y cuántos salieron sin ninguna devolución |
