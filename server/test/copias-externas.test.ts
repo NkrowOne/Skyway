@@ -125,6 +125,13 @@ function estadoEjemplo(cambios: Record<string, unknown> = {}, ahora = Date.now()
       resultado: 'correcta',
       detalle: 'La base del panel de la copia 20261013-033000 se restaura y se abre bien (integridad: ok).',
     },
+    ultimoEnsayo: {
+      fecha: iso(ahora - 5 * H),
+      ejecucion: '20261013-033000',
+      resultado: 'correcta',
+      detalle: 'Copia 20261013-033000. Base svc_a cargada sin errores (tablas: 2; filas: 251).',
+      interno: 'no sale',
+    },
     ultimaPeticion: null,
     actualizado: iso(ahora - 5.8 * H),
     ...cambios,
@@ -386,6 +393,8 @@ describe('ficheros rotos o manipulados', () => {
     expect(d).toMatchObject({ instalada: true, ejecuciones: null, kit: null, kitDisponible: false });
     expect(d.estado.ultima.id).toBe('20261013-033000');
     expect(d.estado.ultimaPruebaRestauracion).toMatchObject({ ejecucion: '20261013-033000', resultado: 'correcta' });
+    expect(d.estado.ultimoEnsayo).toMatchObject({ ejecucion: '20261013-033000', resultado: 'correcta' });
+    expect(d.estado.ultimoEnsayo).not.toHaveProperty('interno');
     expect((await call('GET', `${RUTA}/kit`, admin())).status).toBe(404);
   });
 });
@@ -393,6 +402,34 @@ describe('ficheros rotos o manipulados', () => {
 // ======================= peticiones =======================
 
 describe('peticiones al servidor', () => {
+  it('pide un ensayo de restauración de un proyecto y un buzón, y lo audita', async () => {
+    instalar();
+    const cuerpo = { accion: 'ensayo', proyecto: proyecto.id, buzon: 'soporte@acme.es' };
+    const r = await call('POST', `${RUTA}/peticiones`, admin(), cuerpo);
+    expect(r.status, r.raw.toString()).toBe(202);
+    expect(r.json.peticion).toMatchObject(cuerpo);
+    expect(peticiones()).toHaveLength(1);
+    expect(listAudit({ action: 'copias_externas_peticion' })[0].detail).toContain(`ensayo · ${proyecto.id} · soporte@acme.es`);
+  });
+
+  it('un ensayo sin nada que ensayar o con un valor que no es válido se rechaza', async () => {
+    instalar();
+    for (const cuerpo of [
+      {},
+      { buzon: '--proyecto' },
+      { buzon: 'a@b.es; rm -rf /' },
+      { buzon: 'Soporte@acme.es' },
+      { proyecto: 'todos' },
+      { buzon: 'a@acme.es', alcance: 'todo' },
+    ]) {
+      const r = await call('POST', `${RUTA}/peticiones`, admin(), { accion: 'ensayo', ...cuerpo });
+      expect(r.status, JSON.stringify(cuerpo)).toBe(400);
+    }
+    const ajeno = await call('POST', `${RUTA}/peticiones`, admin(), { accion: 'ensayo', proyecto: PROYECTO_AJENO });
+    expect(ajeno.json.code).toBe('proyecto_no_encontrado');
+    expect(peticiones()).toEqual([]);
+  });
+
   it('escribe la petición con el nombre y el contenido que espera el host, y la audita', async () => {
     instalar();
     const antes = Date.now();

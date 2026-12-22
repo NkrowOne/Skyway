@@ -799,7 +799,7 @@ export default function MonitorPage() {
             />
             <StatTile
               icon={<TriangleAlert size={12} />}
-              label="Caídos"
+              label="Interrumpidos"
               value={down}
               detail={down === 0 ? 'ninguno' : 'requieren atención'}
               tone={down > 0 ? 'err' : 'ok'}
@@ -880,7 +880,7 @@ export default function MonitorPage() {
                   <div className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none]">
                     {chip('all', 'Todos', services.length)}
                     {chip('running', 'Activos', running)}
-                    {chip('down', 'Caídos', down)}
+                    {chip('down', 'Interrumpidos', down)}
                     {chip('stopped', 'Detenidos', services.length - running - down)}
                   </div>
                   {/* En móvil no hay cabecera de columnas donde pulsar para ordenar:

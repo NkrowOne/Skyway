@@ -22,7 +22,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { getSmtpSettings } from './company';
 import { config } from './config';
-import { getSetting, getWorkspace, negocioAll, negocioGet, negocioRun, setSetting } from './db';
+import { getSetting, getWorkspace, negocioAll, negocioRun, setSetting } from './db';
 import { MailAttachment, MailError, MailMessage, sendMail } from './mailer';
 import { cachedInfo, getInfo, internalPanelUrl, mailwayConfigured, publicBaseConflict, readMailwayConfig } from './mailway';
 
@@ -607,7 +607,7 @@ export async function deliverMail(msg: MailMessage, meta: MailMeta): Promise<Del
     if (transporte === 'mailway') {
       let intento: ResultadoMailway;
       if (!adjuntosAptos(msg.attachments)) {
-        intento = { ok: false, reintentable: true, error: 'Los adjuntos superan lo que admite la API de envío de Mailway (5 ficheros, 10 MB, tipos admitidos).' };
+        intento = { ok: false, reintentable: true, error: 'Los adjuntos superan el límite de la API de envío de Mailway (5 ficheros, 10 MB, tipos admitidos).' };
       } else {
         intento = await enviarPorMailway(msg, meta, marca);
       }
@@ -632,9 +632,4 @@ export async function deliverMail(msg: MailMessage, meta: MailMeta): Promise<Del
 /** Nombre de la cuenta para mostrarlo junto al registro (o null). */
 export function nombreDeCuenta(workspaceId: string | null): string | null {
   return workspaceId ? (getWorkspace(workspaceId)?.name ?? null) : null;
-}
-
-/** ¿Hay algún mensaje registrado? Lo usan las pruebas. */
-export function totalMailLog(): number {
-  return negocioGet<{ n: number }>('SELECT COUNT(*) AS n FROM mail_log')?.n ?? 0;
 }

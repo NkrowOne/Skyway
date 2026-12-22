@@ -259,7 +259,7 @@ export async function detectServiceIssues(service: ServiceRow, opts: { deep: boo
             issue(ctx, {
               id: 'container:exited',
               severity: 'critical',
-              title: 'El servicio está caído',
+              title: 'El servicio está interrumpido',
               cause: `El contenedor finalizó y no se ha vuelto a iniciar. ${explainExitCode(runtime.exitCode)}`,
               fix: 'Consulta la pestaña «Logs» para ver con qué error finalizó; corrige la causa (variables, conexiones, memoria) y pulsa «Iniciar» o «Desplegar».',
               links: [drawerLink(ctx, 'logs', 'Ver registro'), drawerLink(ctx, null, 'Abrir servicio')],
@@ -299,7 +299,7 @@ export async function detectServiceIssues(service: ServiceRow, opts: { deep: boo
               severity: 'warning',
               title: `Solo ${sample.replicas.running} de ${sample.replicas.total} réplicas están en marcha`,
               cause: 'Alguna réplica ha finalizado y no se ha recuperado. El servicio sigue en funcionamiento con menos capacidad.',
-              fix: 'En la pestaña «Logs», filtra por la réplica caída ([r2], [r3]…) para ver con qué error finalizó, y pulsa «Reiniciar» para iniciarlas todas.',
+              fix: 'En la pestaña «Logs», filtra por la réplica interrumpida ([r2], [r3]…) para ver con qué error finalizó, y pulsa «Reiniciar» para iniciarlas todas.',
               links: [drawerLink(ctx, 'logs', 'Ver registro')],
             }),
           );
@@ -558,7 +558,7 @@ export async function ask(input: { question: string; serviceId?: string; req: Fa
       }
       if (withIssues.length === 0) {
         paragraphs.push(
-          `Se ${scan.length === 1 ? 'ha revisado tu único servicio' : `han revisado tus ${scan.length} servicios`} y no se han detectado despliegues fallidos, contenedores caídos ni variables sin resolver.`,
+          `Se ${scan.length === 1 ? 'ha revisado tu único servicio' : `han revisado tus ${scan.length} servicios`} y no se han detectado despliegues fallidos, contenedores interrumpidos ni variables sin resolver.`,
           'Si el problema está en el registro de una aplicación concreta, selecciona el servicio en el selector (o indícalo en la consulta) para revisarlo en detalle.',
         );
       } else if (withIssues.length === 1) {

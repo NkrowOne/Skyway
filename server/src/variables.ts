@@ -22,9 +22,6 @@ export function internalPortOf(service: ServiceRow): number | null {
   return (service.config as ImageConfig).port ?? null;
 }
 
-/** Nombres de las variables que Skyway calcula por cada servicio. */
-export const SYSTEM_VAR_KEYS = ['INTERNAL_HOST', 'INTERNAL_PORT', 'INTERNAL_URL', 'PUBLIC_DOMAIN', 'PUBLIC_URL'] as const;
-
 /**
  * Variables que Skyway sabe de un servicio sin que nadie las escriba: por dónde
  * se le llama dentro del proyecto y por qué dominio se le llega desde fuera.

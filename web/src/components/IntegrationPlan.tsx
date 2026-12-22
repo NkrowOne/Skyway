@@ -175,8 +175,8 @@ export function IntegrationPlanView({
 
       {noApprovable.length > 0 && (
         <p className="text-subtle">
-          El correo lo aprueba quien gestiona el proyecto (propietario de la cuenta o administrador): hasta entonces, el servicio
-          se despliega con lo demás.
+          La aprobación del correo corresponde a quien gestiona el proyecto (propietario de la cuenta o administrador): hasta entonces, el servicio
+          se despliega con el resto.
         </p>
       )}
     </div>

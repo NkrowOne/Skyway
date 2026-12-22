@@ -54,7 +54,7 @@ export function ParaQuien({
   return (
     <section className="card">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
-        <h2 className="text-base font-semibold">Para quién</h2>
+        <h2 className="text-base font-semibold">Cliente</h2>
         <Segmented
           size="sm"
           label="Tipo de cliente"

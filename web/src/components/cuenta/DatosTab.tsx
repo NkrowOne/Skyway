@@ -216,7 +216,7 @@ function SupresionDatos({ workspaceId, nombre, estado, onChanged }: { workspaceI
           {!terminado
             ? 'Primero hay que terminar el contrato.'
             : estado.deuda
-              ? 'La cuenta tiene un importe pendiente: se conserva lo necesario para cobrarlo.'
+              ? 'La cuenta tiene un importe pendiente: se conservan los datos necesarios para el cobro.'
               : 'Las facturas se conservan durante el plazo legal.'}
         </p>
         <Button size="sm" variant="danger" onClick={() => setAbierto(true)} disabled={!terminado}>
@@ -233,7 +233,7 @@ function SupresionDatos({ workspaceId, nombre, estado, onChanged }: { workspaceI
         onConfirm={(confirm) => suprimir.mutate(confirm)}
       >
         <p>Se borran los buzones con su correo, los proyectos con sus bases de datos y los datos personales. No se puede deshacer. Las copias externas caducan en 7 meses como máximo.</p>
-        <Field label="Quién lo pide">
+        <Field label="Solicitante">
           <select className="input" value={via} onChange={(ev) => setElegida(ev.target.value as Via)}>
             {vias.map((v) => (
               <option key={v.key} value={v.key}>

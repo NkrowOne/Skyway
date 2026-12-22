@@ -613,6 +613,45 @@ proyecto depende solo de las copias locales, en el mismo disco.
   copias anteriores: caducan con ellas, en 7 meses como máximo.
 - El correo: los buzones de todos los clientes comparten almacén.
 
+### 8.2 Ensayo de restauración
+
+La prueba mensual lee los volcados y el correo no lo abre. El ensayo va más
+allá: **carga de verdad** las bases de un proyecto y **abre de verdad** un buzón
+a partir de la última copia completa (o de la que diga `--ejecucion`).
+
+```bash
+sudo skyway copias ensayo --proyecto prj_… --buzon soporte@midominio.es
+```
+
+También se pide al panel, con un administrador: `POST
+/api/system/copias-externas/peticiones` con `{"accion": "ensayo", "proyecto":
+"prj_…", "buzon": "soporte@midominio.es"}`. El resultado queda en Ajustes →
+Copias externas.
+
+- No toca nada de lo que está en marcha: usa contenedores temporales con
+  memoria limitada y **sin red** (la copia del correo lleva su cola de envío, y
+  con red el motor volvería a mandar esos mensajes). Al terminar se borra
+  todo; si el servidor se apaga a medias, lo borra la copia siguiente.
+- El correo se restaura entero en una carpeta temporal (solo root), porque el
+  almacén es uno para todos los clientes, pero solo se abre el buzón indicado.
+  Del contenido solo salen recuentos y tamaños.
+- Usa siempre un proyecto y un buzón **propios**, nunca los de un cliente.
+- Carga bases PostgreSQL y abre buzones de Stalwart 0.16 o 1.x. Un buzón sin
+  mensajes no vale: no demostraría nada.
+- Conviene repetirlo tras cambiar de versión el motor de correo o PostgreSQL.
+
+El primer ensayo real (22-12-2026) encontró un fallo de la restauración: la
+carpeta raíz de un volumen nuevo se quedaba de root y el motor de correo no
+arrancaba. Lo corrige `restaurar-volumen.sh`. **Las copias hechas antes de esa
+corrección llevan dentro el `copias.sh` antiguo**, que es el que usa
+`restaurar.sh` en un servidor nuevo. Si al restaurar una de ellas el motor no
+arranca:
+
+```bash
+docker run --rm -v <volumen del motor>:/v alpine chown 2000:2000 /v   # los dos: datos y configuración
+docker start mailway-mail
+```
+
 ## 9. Seguridad y bloqueo de objetos
 
 - **Cifrado:** restic cifra todo (AES-256) con la contraseña de las copias

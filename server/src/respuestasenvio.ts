@@ -50,7 +50,7 @@ function comprobarTexto(texto: string): string {
   if (t.length > MAX_TEXTO_RESPUESTA) throw new EnvioRespuestaError('texto_largo', 'La respuesta es demasiado larga.', 400);
   const hueco = /\[[^\]\n]*\]/.exec(t);
   if (hueco) throw new EnvioRespuestaError('falta_dato', `Completa el dato entre corchetes: ${hueco[0].slice(0, 80)}`, 400);
-  if (!/^\s*Nubimio\s*$/m.test(t)) throw new EnvioRespuestaError('falta_firma', 'Falta la firma «Nubimio», en una línea propia al final.', 400);
+  if (!/^\s*(El equipo de )?Nubimio\s*$/m.test(t)) throw new EnvioRespuestaError('falta_firma', 'Falta la firma «El equipo de Nubimio», en una línea propia al final.', 400);
   return t;
 }
 

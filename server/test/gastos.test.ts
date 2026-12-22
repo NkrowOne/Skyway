@@ -272,7 +272,7 @@ describe('hoja de Finanzas', () => {
     expect((await call('POST', `${RUTA}/importar`, { csv: `\uFEFF${CABECERA}\r\n${buena}\r\n` })).json).toEqual({ importados: 1 });
     const [g] = (await call('GET', `${RUTA}?q=CSV-1`)).json.gastos;
     expect(getGasto(g.id)).toMatchObject({ proveedor: 'Dominios, S.L.', base_cents: 695, cuota_iva_cents: 146, workspace_id: wsId });
-    expect((await call('POST', `${RUTA}/importar`, { csv: `${CABECERA}\n${buena}` })).json.error).toMatch(/^Gasto 1: .*ya está apuntada/);
+    expect((await call('POST', `${RUTA}/importar`, { csv: `${CABECERA}\n${buena}` })).json.error).toMatch(/^Gasto 1: .*ya está registrada/);
     expect((await call('POST', `${RUTA}/importar`, { csv: 'fecha,base\n2027-01-01,3' })).json.error).toContain('Faltan columnas');
   });
 

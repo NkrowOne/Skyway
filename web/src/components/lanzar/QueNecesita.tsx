@@ -219,7 +219,7 @@ export function QueNecesita({
     <section className="card">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
         <div className="min-w-0">
-          <h2 className="text-base font-semibold">Qué necesita</h2>
+          <h2 className="text-base font-semibold">Productos y servicios</h2>
           <p className="mt-0.5 text-xs text-subtle">{elegidos === 0 ? 'Añade los productos que contrata. Cada producto se activa automáticamente al aceptarse.' : `${elegidos} ${elegidos === 1 ? 'producto elegido' : 'productos elegidos'}`}</p>
         </div>
         {productos.length >= BUSCADOR_DESDE && (
@@ -243,7 +243,7 @@ export function QueNecesita({
             compact
             icon={<PackageOpen />}
             title="El catálogo no tiene productos de precio fijo"
-            description="Crea en el catálogo lo que vendes (webs, hosting, correo, IA) y qué activa cada uno al contratarse. Mientras tanto puedes usar líneas libres."
+            description="Crea en el catálogo tus servicios (webs, hosting, correo, IA) y qué activa cada uno al contratarse. Mientras tanto puedes usar líneas libres."
             action={
               <Link to="/catalog" className="text-xs font-medium text-acc-soft hover:underline">
                 Ir al catálogo

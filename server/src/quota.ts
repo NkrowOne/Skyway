@@ -181,14 +181,6 @@ export function consumoDeCuenta(
   return { mode, inherited: ws.consumption_mode == null, cpuCeiling, memoryCeilingMb, overage, cap };
 }
 
-/** Tope vigente de la cuenta de un proyecto; null si no tiene cuenta o está «sin tope». */
-export function topeDeProyecto(projectId: string): { ws: WorkspaceRow; cap: Tope } | null {
-  const ws = workspaceOfProject(projectId);
-  if (!ws) return null;
-  const cap = consumoDeCuenta(ws, workspacePlan(ws)).cap;
-  return cap ? { ws, cap } : null;
-}
-
 /** Módulos concedidos por el admin (override del workspace ?? del plan ?? todos). */
 export function grantedModules(ws: WorkspaceRow, plan: PlanRow | undefined): ModuleKey[] {
   if (ws.modules_override != null) return sanitizeModules(parseJsonArray(ws.modules_override));
@@ -260,37 +252,10 @@ const FIELD_LABEL: Record<QuotaField, string> = {
   members: 'usuarios',
 };
 
-const FIELD_UNIT: Record<QuotaField, string> = {
-  cpu: 'núcleos',
-  memory: 'MB',
-  disk: 'MB',
-  projects: '',
-  services: '',
-  members: '',
-};
-
 /** Mensaje en español para una violación de cuota (para el 409). */
 export function quotaMessage(v: QuotaViolation): string {
   const unit = v.unit ? ` ${v.unit}` : '';
   return `Supera la cuota del workspace para ${FIELD_LABEL[v.field]}: ${v.requested}${unit} solicitados de ${v.limit}${unit} disponibles. Un administrador puede ampliar la cuota.`;
-}
-
-/**
- * Comprueba una asignación de recursos prospectiva contra la cuota. Devuelve la
- * primera dimensión superada, o null si cabe. Tolerancia pequeña para redondeos.
- */
-export function checkResourceQuota(quota: EffectiveQuota, prospective: Reservation): QuotaViolation | null {
-  const EPS = 0.001;
-  if (prospective.cpuCores > quota.cpuCores + EPS) {
-    return { field: 'cpu', limit: quota.cpuCores, requested: Math.round(prospective.cpuCores * 100) / 100, unit: FIELD_UNIT.cpu };
-  }
-  if (prospective.memoryMb > quota.memoryMb) {
-    return { field: 'memory', limit: quota.memoryMb, requested: prospective.memoryMb, unit: FIELD_UNIT.memory };
-  }
-  if (prospective.diskMb > quota.diskMb) {
-    return { field: 'disk', limit: quota.diskMb, requested: prospective.diskMb, unit: FIELD_UNIT.disk };
-  }
-  return null;
 }
 
 export function isWorkspaceActive(ws: WorkspaceRow): boolean {
