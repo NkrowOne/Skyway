@@ -3606,7 +3606,7 @@ cliente: registra.
   `legal` si el encargo tiene algún rasgo (`datos_personales`, `cuentas`,
   `reservas`, `ia`, `salud`, `pagos`). Un agente añade rasgos y solo la
   administración los quita. Cada resultado vale para un commit y se conserva; el
-  commit solo cambia en `construccion`, así que lo revisado, lo que prueba el
+  commit y la dirección de prueba solo cambian en `construccion`, así que lo revisado, lo que prueba el
   cliente y lo que se publica es lo mismo.
 - **Dos «sí»**: el del cliente a su web, que da su propietario en el Área de
   clientes, y el de publicarla, que da un administrador con la sesión del
@@ -3634,7 +3634,7 @@ de claves está en `clavecerrada.ts`: una clave nueva se hace con él.
 | `GET /api/encargos-web/:id` | La ficha: controles pendientes, minutos, si es `publicable` e historial. La administración ve además el presupuesto y quién dio cada «sí» |
 | `POST /api/encargos-web/:id/reserva` | `{ equipo }` → `{ encargo, reserva }`. Con `X-Reserva`, la renueva |
 | `DELETE /api/encargos-web/:id/reserva` | La suelta |
-| `PATCH /api/encargos-web/:id` | `{ repositorio?, commit?, urlPrueba?, rasgos? }` |
+| `PATCH /api/encargos-web/:id` | `{ repositorio?, commit?, urlPrueba?, rasgos? }`. Los tres primeros, solo en `construccion` (`409 version_cerrada`) |
 | `POST /api/encargos-web/:id/etapa` | `{ a, motivo? }` |
 | `POST /api/encargos-web/:id/controles` | `{ control, commit, superado, nota? }`. Sin reserva; `409 otra_version` si el commit ya no es el vigente |
 | `POST /api/encargos-web/:id/minutos` | `{ referencia, quien, minutos }` → `{ anotado }`. Repetir la referencia no suma dos veces |

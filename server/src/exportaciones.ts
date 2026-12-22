@@ -34,7 +34,7 @@ import {
   negocioGet,
   negocioRun,
 } from './db';
-import { encargosDeCuenta } from './encargosweb';
+import { encargosParaExportar } from './encargosweb';
 import { QuoteRow, getQuote, portalQuoteSummaries, quotePdf } from './quotes';
 import { invoiceFilename, invoicePdf } from './routes/billing';
 import { portalAccount, portalInvoiceView, serviciosDeProyectos, visibleInvoice } from './routes/portal';
@@ -333,8 +333,8 @@ async function* piezas(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): A
     ),
   );
 
-  // Webs a medida: lo que ve en su área y cuándo dio su conformidad.
-  yield json('encargos.json', encargosDeCuenta(ws.id));
+  // Webs a medida: todas, también las canceladas, y cuándo dio su conformidad.
+  yield json('encargos.json', encargosParaExportar(ws.id));
 
   // Solicitudes: lo que escribió el cliente, sin las notas internas.
   yield json(

@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { closeDb, createUser, createWorkspaceRow, initDb, insertApiToken, insertPortalKey, negocioAll, negocioGet, negocioRun } from '../src/db';
-import { RESERVA_MS } from '../src/encargosweb';
+import { RESERVA_MS, encargosParaExportar } from '../src/encargosweb';
 import { RUTAS_ENCARGOS } from '../src/encargoswebauth';
 import { registrarMinutos } from '../src/minutostrabajo';
 import { purgarPlazos } from '../src/plazos';
@@ -244,8 +244,13 @@ describe('recorrido', () => {
     await falla('faltan_controles', 'POST', url(id, '/etapa'), con, { a: 'cliente' });
     await falla('otra_version', 'POST', url(id, '/controles'), agente, { control: 'pruebas', commit: B, superado: true });
     await falla('version_cerrada', 'PATCH', url(id), con, { commit: B });
+    await falla('version_cerrada', 'PATCH', url(id), con, { urlPrueba: 'https://otra.nubimio.test' });
     for (const c of ['pruebas', 'diseno', 'calidad']) await control(id, c);
     await ok('POST', url(id, '/etapa'), con, { a: 'cliente' });
+
+    // Lo que abre el cliente es lo revisado: la dirección tampoco cambia, ni desde la administración.
+    await falla('version_cerrada', 'PATCH', url(id), con, { urlPrueba: 'https://otra.nubimio.test' });
+    await falla('version_cerrada', 'PATCH', url(id), sesion, { urlPrueba: 'https://otra.nubimio.test' });
 
     // Los dos «sí» son distintos: con uno solo no se publica.
     await ok('POST', url(id, '/aprobacion'), sesion, { commit: A });
@@ -380,6 +385,21 @@ describe('área de clientes', () => {
     expect((await lista(dueno, ws)).find((e) => e.id === id).conformidad).toBeGreaterThan(0);
     await cancelar(id);
     expect((await lista(dueno, ws)).find((e) => e.id === id)).toBeUndefined();
+  });
+});
+
+describe('copia de los datos de la cuenta', () => {
+  it('lleva todos los encargos: los cancelados y más de los que caben en una lista', async () => {
+    const antes = encargosParaExportar(otraWs.id).length;
+    for (let i = 0; i < 52; i++) {
+      const q = presupuesto();
+      negocioRun('UPDATE quotes SET workspace_id = ? WHERE id = ?', otraWs.id, q);
+      const id = await encargo([], q);
+      if (i === 0) await cancelar(id);
+    }
+    const todos = encargosParaExportar(otraWs.id) as { etapa: string }[];
+    expect(todos.length).toBe(antes + 52);
+    expect(todos.some((e) => e.etapa === 'cancelado')).toBe(true);
   });
 });
 

@@ -282,7 +282,10 @@ export function cambiarEncargo(id: string, cambios: CambiosEncargo, actor: Actor
     exigirReserva(e, actor);
     const cambiaVersion =
       (cambios.repositorio !== undefined && cambios.repositorio !== e.repositorio) ||
-      (cambios.commit !== undefined && cambios.commit !== e.commit_sha);
+      (cambios.commit !== undefined && cambios.commit !== e.commit_sha) ||
+      // La dirección es lo que abre el cliente: con otra, su conformidad quedaría
+      // atada a un commit que no ha visto.
+      (cambios.urlPrueba !== undefined && cambios.urlPrueba !== e.url_prueba);
     // Fuera de construcción cambiaría lo que ya se ha revisado o enseñado.
     if (cambiaVersion && e.etapa !== 'construccion') {
       throw new EncargoError(409, 'version_cerrada', 'La versión solo se cambia en construcción. Devuelve antes el encargo a esa etapa.');
@@ -298,7 +301,7 @@ export function cambiarEncargo(id: string, cambios: CambiosEncargo, actor: Actor
       Date.now(),
       id,
     );
-    if (cambiaVersion) anotar(e, 'version', actor.nombre, cambios.commit ?? cambios.repositorio ?? null);
+    if (cambiaVersion) anotar(e, 'version', actor.nombre, cambios.commit ?? cambios.repositorio ?? cambios.urlPrueba ?? null);
     if (rasgos.length !== antes.length || rasgos.some((r) => !antes.includes(r))) anotar(e, 'rasgos', actor.nombre, rasgos.join(', '));
     return getEncargo(id);
   });
@@ -603,6 +606,19 @@ export function encargosDeCuenta(workspaceId: string) {
       entregado: e.entregado_at,
     };
   });
+}
+
+/**
+ * Los de la copia de los datos de la cuenta (RGPD): todos, también los
+ * cancelados, y con la fecha de cada conformidad aunque la versión cambiara después.
+ */
+export function encargosParaExportar(workspaceId: string) {
+  return negocioAll(
+    `SELECT e.id, e.titulo, e.tipo, e.etapa, e.created_at AS creado, e.conformidad_commit AS versionConforme,
+            e.conformidad_at AS conformidad, e.conformidad_por AS conformidadDe, e.entregado_at AS entregado
+       FROM quotes q JOIN encargos_web e ON e.quote_id = q.id WHERE q.workspace_id = ? ORDER BY e.created_at`,
+    workspaceId,
+  );
 }
 
 /** El cliente da su conformidad con la versión que ha visto, siempre de un encargo de su cuenta. */
