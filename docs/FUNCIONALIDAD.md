@@ -4059,7 +4059,7 @@ de claves está en `clavecerrada.ts`: una clave nueva se hace con él.
 | `DELETE /api/encargos-web/:id/reserva` | La suelta |
 | `PATCH /api/encargos-web/:id` | `{ repositorio?, commit?, urlPrueba?, rasgos? }`. Los tres primeros, solo en `construccion` (`409 version_cerrada`) |
 | `POST /api/encargos-web/:id/etapa` | `{ a, motivo? }` |
-| `POST /api/encargos-web/:id/controles` | `{ control, commit, superado, nota? }`. Sin reserva; `409 otra_version` si el commit ya no es el vigente |
+| `POST /api/encargos-web/:id/controles` | `{ control, commit, superado, nota?, equipo? }`. Sin reserva; `409 otra_version` si el commit ya no es el vigente y `409 revision_propia` si anota `diseno` o `calidad` quien ha tenido la reserva. Con la clave `ska_`, `equipo` es obligatorio |
 | `POST /api/encargos-web/:id/minutos` | `{ referencia, quien, minutos }` → `{ anotado }`. Repetir la referencia no suma dos veces |
 | `POST /api/encargos-web/:id/bloqueo` | `{ motivo }` |
 | `POST /api/encargos-web` | Administración: `{ quoteId, titulo, tipo, rasgos }`. `tipo`: `web`, `reservas`, `asistente`, `listado` o `aplicacion` |
@@ -4101,8 +4101,8 @@ solicitud. Hoy solo escriben en ella los encargos.
 #### 6.9.5 Clave de los agentes (`agentesauth.ts`, `agentesvistas.ts`, `routes/agentes.ts`)
 
 La clave `ska_` de las sesiones de IA que operan la plataforma, en Ajustes → Clave de
-los agentes. Lista cerrada bajo `/api/agentes/*`, 90 días y sin rol. Las rutas, sus
-tres clases, los datos que pueden dar y el cambio del token anterior están en
+los agentes. Lista cerrada: `/api/agentes/*` y las rutas de la clave de captación y de la
+de encargos. 90 días y sin rol. Las rutas, sus clases, los datos que pueden dar y el cambio del token anterior están en
 **[AGENTES.md](AGENTES.md)**.
 
 | Ruta | Acceso |

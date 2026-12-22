@@ -164,7 +164,7 @@ export function currentUser(req: FastifyRequest): UserRow | null {
     req.authUser = null;
     return null;
   }
-  // Ni la clave de los agentes (`ska_`): sus rutas están todas en `routes/agentes.ts`.
+  // Ni la clave de los agentes (`ska_`): sus rutas están en `routes/agentes.ts` y, las que comparte, en `routes/captacion.ts` y `routes/encargosweb.ts`.
   if (claveAgentes.de(req) !== null) {
     req.authUser = null;
     return null;
