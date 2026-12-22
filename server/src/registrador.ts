@@ -841,10 +841,15 @@ export async function caducidadEnRegistrador(dominio: string): Promise<number | 
   try {
     return f.registrador === 'cloudflare' ? await caducidadCf(cfConfigurado(), f.dominio) : await caducidadDd(ddConfigurado(), f.dominio);
   } catch (e) {
-    // Dondominio no distingue «no es tuyo» de otro rechazo a la consulta (igual que `estaEnCuentaDd`).
-    const falta = (e instanceof DdError && e.tipo === 'proveedor') || (e instanceof CfRegistrarError && e.status === 404);
-    if (falta) throw new RegistradorError(e.message, 'no_en_cuenta', false);
-    throw errorDeProveedor(e);
+    if (e instanceof CfRegistrarError && e.status === 404) throw new RegistradorError(e.message, 'no_en_cuenta', false);
+    if (!(e instanceof DdError && e.tipo === 'proveedor')) throw errorDeProveedor(e);
+    // Dondominio no distingue «no es tuyo» de otro rechazo (igual que `estaEnCuentaDd`): si tampoco da el saldo, lo que falla es el acceso.
+    try {
+      await saldoDd(ddConfigurado());
+    } catch (acceso) {
+      throw errorDeProveedor(acceso);
+    }
+    throw new RegistradorError(e.message, 'no_en_cuenta', false);
   }
 }
 

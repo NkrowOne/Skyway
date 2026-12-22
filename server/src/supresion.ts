@@ -101,7 +101,7 @@ import { archivadosSinPrueba, documentosConservados, suprimirDocumentos } from '
 import { DOCUMENTO_CONFORMIDAD, finDeContrato, reanudarContratos, registrarFinContrato } from './legal';
 import { getStripeSecretKey } from './company';
 import { ID_CLIENTE_STRIPE, ResultadoFicha, eliminarFichaStripe } from './stripeficha';
-import { DIAS_TITULAR_TRAS_CADUCAR, borrarDominiosDeSuprimidas, conservaTitular, dominiosDeCuenta, guardarTitular } from './titulardominio';
+import { DIAS_TITULAR, borrarDominiosDeSuprimidas, conservaTitular, dominiosDeCuenta, guardarTitular } from './titulardominio';
 import { WorkspaceRow } from './types';
 import { id as newId } from './util';
 
@@ -310,7 +310,7 @@ export async function terminarContrato(workspaceId: string, at = Date.now()): Pr
         `Los servicios de tu cuenta han terminado el ${fechaEs(finAt)}.`,
         `Hasta el ${fechaEs(Date.now() + DIAS_DESCARGA * DAY_MS)} puedes descargar una copia de tus datos desde el Área de clientes, sin coste y tantas veces como necesites. Después los suprimiremos en un plazo máximo de ${DIAS_PARA_SUPRIMIR} días, o antes si nos lo pides por escrito.`,
         'Si tienes dominios registrados a través de nosotros, tú eres su titular: puedes pedirnos el código de traslado para llevarlos a otro proveedor. Basta con responder a este correo.',
-        ...dominiosDeCuenta(workspaceId).map((d) => `Tu dominio ${d.dominio} caduca el ${fechaEs(d.expira_at)} y no se renovará si no lo contratas.`),
+        ...dominiosDeCuenta(workspaceId).map((d) => `Tu dominio ${d.dominio} caduca el ${fechaEs(d.expira_at)} y no se renovará si no contratas su renovación.`),
       ],
       action: base ? { label: 'Descargar mis datos', url: `${base}/clientes/datos` } : undefined,
       footnote: 'Conservaremos bloqueados las facturas y los datos que exige la ley durante los plazos legales.',
@@ -839,7 +839,9 @@ async function enviarCertificado(s: SupresionRow): Promise<void> {
       ? ['Mientras haya importes pendientes, los datos necesarios para reclamarlos (nombre, NIF, dirección, correo y presupuestos aceptados), bloqueados hasta el cobro o como máximo 5 años.']
       : []),
     ...(conservaTitular(s.workspace_id)
-      ? [`El nombre de tu dominio, su fecha de caducidad y tu nombre y correo, para avisarte antes de que caduque. Se borran ${DIAS_TITULAR_TRAS_CADUCAR} días después de esa fecha o cuando traslades el dominio.`]
+      ? [
+          `Los dominios que siguen a tu nombre, su fecha de caducidad y tu nombre y correo, para avisarte antes de que caduquen. Se borran ${DIAS_TITULAR} días después de la caducidad o del traslado. La empresa en la que está registrado el dominio (Dondominio o Cloudflare) conserva además los datos del titular mientras esté registrado y durante el tiempo que le exijan sus normas.`,
+        ]
       : []),
     'El registro de seguridad de la plataforma, que se borra a los 12 meses.',
     ...(pasos.correo?.sinCorreo ? [] : ['Los datos de tráfico del correo (no su contenido), 12 meses, por obligación legal (Ley 25/2007).']),

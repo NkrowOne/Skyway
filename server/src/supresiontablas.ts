@@ -43,7 +43,7 @@ export const DESTINO_DE_TABLAS: Readonly<Record<string, readonly [Destino, strin
   pending_charges: ['se_conserva', 'Conceptos por facturar, sin datos personales'],
   workspace_subscriptions: ['se_conserva', 'Qué se contrató y cuándo, sin datos personales'],
   workspace_plan_periods: ['se_conserva', 'Historial del plan, sin datos personales'],
-  registros_dominio: ['se_conserva', 'El dominio, su caducidad y el nombre y el correo de su titular, para avisarle; se borra 30 días después de caducar o al trasladarlo'],
+  registros_dominio: ['se_conserva', 'El dominio, su caducidad y el nombre y el correo de su titular, para avisarle; se borra 30 días después de caducar o de trasladarse'],
   renovaciones_dominio: ['se_conserva', 'Igual que el registro del dominio'],
   recordatorios_renovacion: ['se_conserva', 'Fechas de los avisos, sin destinatario'],
   avisos_impago: ['se_conserva', 'Fechas de los avisos, sin destinatario'],

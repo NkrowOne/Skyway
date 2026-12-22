@@ -52,7 +52,7 @@ const DAY = 86_400_000;
 const ADMIN = 'avisos@nubimio.test';
 
 /** El registrador de verdad: lo que hay allí, que puede no coincidir con lo que Skyway tiene guardado. */
-const registro = { caducidad: new Map<string, string>(), renovaciones: [] as string[], /** Dominios de Cloudflare con la renovación automática encendida. Nace apagada. */ automatica: new Set<string>(), responde: 'ok' as 'ok' | 'sin_saldo' | 'red' | 'red_tras_renovar' };
+const registro = { caducidad: new Map<string, string>(), renovaciones: [] as string[], /** Dominios de Cloudflare con la renovación automática encendida. Nace apagada. */ automatica: new Set<string>(), responde: 'ok' as 'ok' | 'sin_saldo' | 'red' | 'red_tras_renovar' | 'acceso' };
 const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 const masUnAno = (d: string) => `${Number(d.slice(0, 4)) + 1}${d.slice(4)}`;
 
@@ -72,6 +72,7 @@ async function fetchDoble(input: string | URL | Request, init: RequestInit = {})
   const ok = (responseData: unknown) => new Response(JSON.stringify({ success: true, errorCode: 0, responseData }), { status: 200 });
   const mal = (errorCodeMsg: string) => new Response(JSON.stringify({ success: false, errorCode: 2100, errorCodeMsg }), { status: 200 });
   if (registro.responde === 'red') throw new TypeError('fetch failed');
+  if (registro.responde === 'acceso') return mal('Rechazo con un código que no se conoce');
   const actual = registro.caducidad.get(p.domain);
   if (orden === 'domain/renew') {
     if (registro.responde === 'sin_saldo') return mal('Saldo insuficiente');
@@ -311,7 +312,7 @@ describe('baja', () => {
     await vivirHasta(c.expira - DAY);
     expect(facturas(c)).toHaveLength(0);
     expect(correos(c, 'Fin de los servicios')).toHaveLength(1);
-    expect(correos(c, 'Fin de los servicios')[0].text).toContain(`Tu dominio ${c.dominio} caduca el ${fechaCorreo(c.expira)} y no se renovará si no lo contratas.`);
+    expect(correos(c, 'Fin de los servicios')[0].text).toContain(`Tu dominio ${c.dominio} caduca el ${fechaCorreo(c.expira)} y no se renovará si no contratas su renovación.`);
     expect(diasAntes(c, avisosDominio(c))).toEqual([45, 15]);
     expect(avisosDominio(c)[0].text).not.toContain('facturas pendientes');
   });
@@ -346,6 +347,50 @@ describe('baja', () => {
     expect(fila(c)?.trasladado_at).toBeLessThan(c.expira - 34 * DAY);
     expect(correos(c)).toHaveLength(0);
     expect(alAdmin(c).map((e) => e.subject)).toEqual([`Dominio trasladado a otro proveedor: ${c.dominio}`]);
+  });
+
+  it.each([
+    ['solo de ese dominio', 5, true],
+    ['de toda la cuenta de Dondominio', 12, false],
+  ])('un rechazo %s con un código desconocido no borra al titular ni le quita sus avisos', async (_caso, dias, consta) => {
+    const c = cliente();
+    await vivirHasta(c.alta + 200 * DAY);
+    await terminarContrato(c.ws.id);
+    vi.setSystemTime(Date.now() + 31 * DAY);
+    pedirSupresion(c.ws.id, { via: 'fin_contrato', pedidaPor: 'prueba' });
+    await supresionesTick(Date.now());
+    await vivirHasta(c.expira - 50 * DAY, () => supresionesTick(Date.now()));
+    expect(fila(c)).toMatchObject({ titular_correo: c.correo, trasladado_at: null });
+    smtp.enviados.length = 0;
+    const suyo = registro.caducidad.get(c.dominio)!;
+    if (consta) registro.caducidad.delete(c.dominio);
+    else registro.responde = 'acceso';
+    await vivirHasta(Date.now() + dias * DAY, () => supresionesTick(Date.now()));
+    expect(fila(c)?.titular_correo).toBe(c.correo);
+    expect(fila(c)?.trasladado_at !== null).toBe(consta);
+    registro.caducidad.set(c.dominio, suyo);
+    registro.responde = 'ok';
+    await vivirHasta(c.expira - DAY, () => supresionesTick(Date.now()));
+    expect(fila(c)?.trasladado_at).toBeNull();
+    expect(diasAntes(c, avisosDominio(c))).toEqual([45, 15]);
+    expect(alAdmin(c).some((e) => e.subject.startsWith('Dominio trasladado'))).toBe(consta);
+  });
+
+  it('suprimida la cuenta y trasladado el dominio, sus datos se borran a los 30 días del traslado', async () => {
+    const c = cliente();
+    await vivirHasta(c.alta + 200 * DAY);
+    await terminarContrato(c.ws.id);
+    registro.caducidad.delete(c.dominio);
+    await vivirHasta(Date.now() + 6 * DAY);
+    const traslado = fila(c)!.trasladado_at!;
+    await vivirHasta(traslado + 25 * DAY);
+    vi.setSystemTime(traslado + 26 * DAY);
+    pedirSupresion(c.ws.id, { via: 'correo_cuenta', renuncia: 'Renuncia por escrito de prueba', pedidaPor: 'prueba' });
+    await supresionesTick(Date.now());
+    expect(fila(c)?.titular_correo).toBe(c.correo);
+    await vivirHasta(traslado + 32 * DAY, () => supresionesTick(Date.now()));
+    expect(fila(c)).toBeUndefined();
+    expect(avisosDominio(c)).toHaveLength(0);
   });
 
   it('si contrata otra vez la renovación con los servicios terminados, se renueva y no hay más avisos', async () => {

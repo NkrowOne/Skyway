@@ -1420,7 +1420,7 @@ Pasos, en este orden e idempotentes (`pasos` en la fila):
    `supresiontablas.ts`: la prueba exige que estén todas. Sin facturas ni deuda, la cuenta se elimina.
    De cada dominio comprado para la cuenta se guardan el nombre, la caducidad y el
    nombre y el correo de su titular, solo para avisarle antes de que caduque
-   (`titulardominio.ts`); `supresionesTick` borra todo 30 días después de caducar o al
+   (`titulardominio.ts`); `supresionesTick` borra todo 30 días después de caducar o de
    trasladarse, y el certificado lo dice.
 4. **Stripe** (`stripeficha.ts`): si la cuenta tiene ficha de cliente, se
    elimina (`DELETE /v1/customers/:id`, sin vuelta atrás). Los cobros ya hechos
@@ -4317,7 +4317,8 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
     nombre y el correo del titular hasta 30 días después de caducar (§3.3). Cada
     día se pregunta al registrador: tras 3 días seguidos sin estar en la cuenta, el
     dominio consta como trasladado (`trasladado_at`), no hay más avisos y la
-    administración lo sabe, por si no fuera un traslado.
+    administración lo sabe, por si no fuera un traslado. Se sigue preguntando 30
+    días: si vuelve a aparecer, el traslado se anula y continúan los avisos.
   - Una renovación `fallida` se resuelve a mano en el panel del registrador. Con el
     periodo abierto se pregunta la caducidad cada 6 horas, hasta 60 días después
     de caducar: si ya ha avanzado, se guarda y el año siguiente sigue vigilado.
@@ -4326,7 +4327,7 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
   - El año entero se prueba día a día, con la fecha simulada, en
     `server/test/ciclo-anual.test.ts`.
 
-Auditoría: `renewal_reminder_sent|failed`, `domain_autorenew_off|on`, `domain_transferred_out`,
+Auditoría: `renewal_reminder_sent|failed`, `domain_autorenew_off|on`, `domain_transferred_out`, `domain_transfer_undone`,
 `domain_renewed`, `domain_fee_ended`, `domain_renewal_unpaid`, `domain_renewal_failed`,
 `dunning_mail_suspended|resumed`, `dunning_service_stopped|started`,
 `dunning_cut_failed`.

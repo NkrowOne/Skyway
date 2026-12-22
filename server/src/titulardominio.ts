@@ -4,14 +4,15 @@
  * El dominio es del cliente y puede caducar meses después de suprimir su
  * cuenta. Para poder avisarle, la supresión guarda en `registros_dominio` el
  * nombre y el correo del titular, junto al dominio y su caducidad, y nada más.
- * Todo ello se borra 30 días después de caducar o al trasladarse el dominio.
+ * Todo ello se borra 30 días después de caducar o de trasladarse el dominio: en
+ * esos días, si el registrador vuelve a responder por él, no era un traslado.
  */
 import { auditSystem } from './audit';
 import { negocioAll, negocioRun, transaction } from './db';
 
 const DAY = 86_400_000;
-/** Tras caducar, días que se guardan los datos del titular de una cuenta suprimida. */
-export const DIAS_TITULAR_TRAS_CADUCAR = 30;
+/** Tras caducar o trasladarse el dominio, días que se guardan los datos del titular de una cuenta suprimida. */
+export const DIAS_TITULAR = 30;
 
 export interface DominioDeCuenta {
   dominio: string;
@@ -28,25 +29,21 @@ export function dominiosDeCuenta(workspaceId: string): DominioDeCuenta[] {
 
 /** Al suprimir la cuenta: lo imprescindible para avisar al titular antes de que caduque su dominio. */
 export function guardarTitular(workspaceId: string, nombre: string, correo: string): void {
-  negocioRun(
-    "UPDATE registros_dominio SET titular_nombre = ?, titular_correo = ? WHERE workspace_id = ? AND estado = 'hecho' AND trasladado_at IS NULL",
-    nombre,
-    correo,
-    workspaceId,
-  );
+  negocioRun("UPDATE registros_dominio SET titular_nombre = ?, titular_correo = ? WHERE workspace_id = ? AND estado = 'hecho'", nombre, correo, workspaceId);
 }
 
 /** ¿Se guarda todavía algún dominio de esa cuenta suprimida? */
 export const conservaTitular = (workspaceId: string): boolean =>
   negocioAll('SELECT 1 FROM registros_dominio WHERE workspace_id = ? AND titular_correo IS NOT NULL LIMIT 1', workspaceId).length > 0;
 
-/** Borra los dominios de cuentas suprimidas que ya se han trasladado o que caducaron hace 30 días. */
+/** Borra los dominios de cuentas suprimidas que caducaron o se trasladaron hace 30 días. */
 export function borrarDominiosDeSuprimidas(ahora: number): void {
   const vencidos = negocioAll<{ id: string; dominio: string; workspace_id: string; titular_correo: string | null }>(
     `SELECT id, dominio, workspace_id, titular_correo FROM registros_dominio
-      WHERE (trasladado_at IS NOT NULL OR expira_at <= ?)
+      WHERE (trasladado_at <= ? OR expira_at <= ?)
         AND workspace_id IN (SELECT workspace_id FROM supresiones WHERE estado = 'hecha')`,
-    ahora - DIAS_TITULAR_TRAS_CADUCAR * DAY,
+    ahora - DIAS_TITULAR * DAY,
+    ahora - DIAS_TITULAR * DAY,
   );
   for (const d of vencidos) {
     transaction(() => {

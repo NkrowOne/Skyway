@@ -37,6 +37,7 @@ import { skywayPublicUrl } from './sso';
 import { getInvoice, getWorkspace, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, transaction, updateSubscription } from './db';
 import { finDeContrato } from './legal';
 import { contactoDe, tieneDeuda } from './supresion';
+import { DIAS_TITULAR } from './titulardominio';
 import { RegistradorError, activarRenovacionAutomatica, asegurarNameservers, caducidadEnRegistrador, desactivarRenovacionAutomatica, renovarEnRegistrador, vigenciaEnRegistrador } from './registrador';
 import type { WorkspaceRow } from './types';
 import { id as newId, safeParse } from './util';
@@ -384,6 +385,7 @@ interface FilaDominio {
   titular_nombre: string | null;
   titular_correo: string | null;
   fuera_desde: number | null;
+  trasladado_at: number | null;
 }
 
 interface FilaRenovacion {
@@ -759,8 +761,27 @@ async function anotarFuera(d: FilaDominio, expiraMs: number, nowMs: number): Pro
   auditSystem('domain_transferred_out', d.dominio, d.workspace_id ? { type: 'workspace', id: d.workspace_id } : undefined);
   await avisarAdministracion(d, expiraMs, 'Dominio trasladado a otro proveedor', [
     'El dominio ya no está en la cuenta del registrador y los servicios de su cuenta han terminado. No se enviarán más avisos sobre él.',
-    'Si no lo ha trasladado el cliente, compruébalo en el panel del registrador.',
-  ], undefined, `dominio-trasladado:${d.dominio}:${expiraMs}`);
+    `Si no lo ha trasladado el cliente, compruébalo en el panel del registrador. Durante ${DIAS_TITULAR} días se sigue consultando: si vuelve a aparecer, continúan los avisos.`,
+  ], undefined, avisoDeTraslado(d.dominio, expiraMs));
+}
+
+const avisoDeTraslado = (dominio: string, expiraMs: number): string => `dominio-trasladado:${dominio}:${expiraMs}`;
+
+/** Dominio dado por trasladado hace poco: si el registrador vuelve a responder por él, no lo era y siguen los avisos. */
+async function vuelveAEstar(d: FilaDominio, nowMs: number): Promise<boolean> {
+  if (!tocaPreguntar(d, DAY, nowMs)) return false;
+  try {
+    await caducidadEnRegistrador(d.dominio);
+  } catch (err) {
+    if (err instanceof RegistradorError) return false;
+    throw err;
+  }
+  d.trasladado_at = null;
+  d.fuera_desde = null;
+  negocioRun('UPDATE registros_dominio SET trasladado_at = NULL, fuera_desde = NULL, updated_at = ? WHERE id = ?', nowMs, d.id);
+  if (d.expira_at) resolveAlertsByDedupe(avisoDeTraslado(d.dominio, d.expira_at));
+  auditSystem('domain_transfer_undone', d.dominio, d.workspace_id ? { type: 'workspace', id: d.workspace_id } : undefined);
+  return true;
 }
 
 /**
@@ -1052,13 +1073,15 @@ export async function renovacionesDominioTick(nowMs: number): Promise<void> {
   let dominios: FilaDominio[] = [];
   try {
     dominios = negocioAll<FilaDominio>(
-      "SELECT id, dominio, workspace_id, registrador, expira_at, renovacion_auto, ns_comprobado_at, ns_correcciones, created_at, titular_nombre, titular_correo, fuera_desde FROM registros_dominio WHERE estado = 'hecho' AND trasladado_at IS NULL ORDER BY dominio",
+      "SELECT id, dominio, workspace_id, registrador, expira_at, renovacion_auto, ns_comprobado_at, ns_correcciones, created_at, titular_nombre, titular_correo, fuera_desde, trasladado_at FROM registros_dominio WHERE estado = 'hecho' AND (trasladado_at IS NULL OR trasladado_at > ?) ORDER BY dominio",
+      nowMs - DIAS_TITULAR * DAY,
     );
   } catch {
     return;
   }
   for (const d of dominios) {
     try {
+      if (d.trasladado_at && !(await vuelveAEstar(d, nowMs))) continue;
       await renovarDominio(d, nowMs);
     } catch (err) {
       auditSystem('domain_renewal_failed', `${d.dominio}: ${errorTexto(err).slice(0, 200)}`, d.workspace_id ? { type: 'workspace', id: d.workspace_id } : undefined);
