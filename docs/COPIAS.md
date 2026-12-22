@@ -616,16 +616,19 @@ proyecto depende solo de las copias locales, en el mismo disco.
 ### 8.2 Ensayo de restauración
 
 La prueba mensual lee los volcados y el correo no lo abre. El ensayo va más
-allá: **carga de verdad** las bases de un proyecto y **abre de verdad** un buzón
-a partir de la última copia completa (o de la que diga `--ejecucion`).
+allá: **carga de verdad** las bases de un proyecto, **abre de verdad** un buzón y
+**lee** un documento guardado en Skyway (Contratos y documentos), a partir de la
+última copia completa o de la que diga `--ejecucion`. Las tres opciones se
+pueden pedir juntas o por separado. Solo con el documento vale también la copia
+que se hace antes de actualizar, que lleva los datos del panel.
 
 ```bash
-sudo skyway copias ensayo --proyecto prj_… --buzon soporte@midominio.es
+sudo skyway copias ensayo --proyecto prj_… --buzon soporte@midominio.es --documento DOC20260004
 ```
 
 También se pide al panel, con un administrador: `POST
 /api/system/copias-externas/peticiones` con `{"accion": "ensayo", "proyecto":
-"prj_…", "buzon": "soporte@midominio.es"}`. El resultado queda en Ajustes →
+"prj_…", "buzon": "soporte@midominio.es", "documento": "DOC20260004"}`. El resultado queda en Ajustes →
 Copias externas.
 
 - No toca nada de lo que está en marcha: usa contenedores temporales con
@@ -635,7 +638,13 @@ Copias externas.
 - El correo se restaura entero en una carpeta temporal (solo root), porque el
   almacén es uno para todos los clientes, pero solo se abre el buzón indicado.
   Del contenido solo salen recuentos y tamaños.
-- Usa siempre un proyecto y un buzón **propios**, nunca los de un cliente.
+- El documento se descifra con la clave que viaja en la copia
+  (`documentos.key`) y se compara con la huella guardada al archivarlo. El
+  resultado da el tamaño y la huella, nunca el título ni el contenido.
+- Usa siempre un proyecto, un buzón y un documento **propios**, nunca los de un
+  cliente.
+- El resultado incluye la duración y lo que ha tardado en bajar el correo: sirve
+  para calcular una restauración entera.
 - Carga bases PostgreSQL y abre buzones de Stalwart 0.16 o 1.x. Un buzón sin
   mensajes no vale: no demostraría nada.
 - Conviene repetirlo tras cambiar de versión el motor de correo o PostgreSQL.
