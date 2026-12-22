@@ -95,13 +95,14 @@ mensaje>` en `400 validation`). Importes en céntimos; fechas en milisegundos.
 | Método y ruta | Qué hace |
 |---|---|
 | `GET /api/portal/ping` | `{ ok, brand, features: { login, sso, mail, ai, selfService: { ai, mail, team } } }` |
+| `GET /api/portal/tarifa` | Precios del catálogo que enseña la web → `{ items: [{ slug, name, priceCents, currency, interval }] }`: productos activos a precio fijo, sin IVA. `slug` no cambia al renombrar el producto; `interval`, `one_off`, `monthly` o `yearly`. El catálogo es el único sitio donde se cambia un precio |
 | `GET /api/portal/emisor` | `{ titular, nif, domicilio }` del perfil de facturación, para el aviso legal, la privacidad y los contratos de la web. Lista cerrada; vacíos si faltan. Si cambian con los documentos legales ya configurados, aviso `legal_emisor` |
 | `POST /api/portal/requests` | Solicitud (idempotente por `externalId`) → `{ id, created }` |
 | `POST /api/portal/access/request` | `{ email }` → `202 { ok: true }` |
 | `POST /api/portal/access/verify` | `{ token }` → `{ user: { id, email, role }, workspace: { id, name } }` o `401 invalid_token` |
 | `GET /api/portal/quotes/by-token/:token` | `{ quote }` (marca «visto») |
 | `GET /api/portal/quotes/by-token/:token/pdf` | PDF |
-| `POST /api/portal/quotes/by-token/:token/accept` | `QuoteAcceptInput` (con `acceptLegal: true` y `legalVersions: { encargo, dominios }`, las versiones de `quote.legalDocuments` que ha visto el cliente) → `{ quote, account: { created, accessEmailSent } }`; `409 legal_not_configured` sin versiones en el panel, `409 legal_changed` si se publicó otra (ver «Contrato de encargo») |
+| `POST /api/portal/quotes/by-token/:token/accept` | `QuoteAcceptInput` (con `acceptLegal: true` y `legalVersions: { encargo, dominios }`, las versiones de `quote.legalDocuments` que ha visto el cliente, y `legalHashes: { encargo: { texto, partes }, dominios }`, obligatorio si la web publica sus huellas) → `{ quote, account: { created, accessEmailSent } }`; `409 legal_not_configured` sin versiones en el panel, `409 legal_changed` si se publicó otra (ver «Contrato de encargo») |
 | `POST /api/portal/quotes/by-token/:token/reject` | `{ reason? }` → `{ quote }` |
 | `POST /api/portal/quotes/by-token/:token/comment` | `{ message }` (10-2000) → `{ quote }` |
 | `POST /api/portal/quotes/by-token/:token/transfer-notice` | `{ ok: true, transferNotifiedAt }` |
@@ -121,7 +122,14 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 | `GET /api/portal/accounts/:ws/quotes/:id/pdf` | PDF |
 | `POST /api/portal/accounts/:ws/quotes/:id/accept` · `reject` · `comment` · `transfer-notice` · `stripe-link` | Igual que por enlace |
 | `GET /api/portal/accounts/:ws/legal` | `{ documentos: [{ documento, titulo, version, url, aceptada: { version, at } \| null, pendiente }] }` (también en `overview.legal`) |
-| `POST /api/portal/accounts/:ws/legal/accept` | `{ name, accept: true, versions: { encargo, dominios } }` → `{ documentos }`; pone en marcha lo que esperaba al contrato |
+| `POST /api/portal/accounts/:ws/legal/accept` | `{ name, accept: true, versions: { encargo, dominios }, hashes }` (`hashes`, como `legalHashes`) → `{ documentos }`; pone en marcha lo que esperaba al contrato |
+| `GET /api/portal/accounts/:ws/documentos` | `{ documentos: [{ id, referencia, tipo, tipoTitulo, titulo, version, estado, creado, enviado, firmado }] }`; nunca los borradores |
+| `GET /api/portal/accounts/:ws/documentos/:doc` | `{ documento: { …, aconsejaCertificado, declaracion, ficheros: [{ clase, sha256, bytes, creado }], firmas: [{ parte, metodo, nombre, calidad, at }] }, calidades, maxBytes }` |
+| `GET /api/portal/accounts/:ws/documentos/:doc/ficheros/:clase` | el PDF (`original`, `firmado` o `justificante`), como adjunto; cada descarga queda registrada |
+| `POST /api/portal/accounts/:ws/documentos/:doc/codigo` | envía el código al correo de la persona → `{ correo, expiraEn }` (correo tapado) |
+| `POST /api/portal/accounts/:ws/documentos/:doc/firmar` | `{ nombre, nif, calidad, codigo, sha256, acepto: true }` → `{ documento }` |
+| `POST /api/portal/accounts/:ws/documentos/:doc/rechazar` | `{ motivo? }` → `{ documento }` |
+| `POST /api/portal/accounts/:ws/documentos/:doc/firmado` | `{ nombre, nif, calidad, acepto: true, pdf }` (base64, 10 MB) → queda `por_revisar` |
 | `POST /api/portal/accounts/:ws/sso` | `{ target: 'skyway' \| 'mailway' }` → `{ url, expiresAt }` |
 | `GET /api/portal/accounts/:ws/activity?limit=&before=` | Actividad de la cuenta → `{ items, nextBefore }` (ver «Actividad») |
 | `GET /api/portal/accounts/:ws/exportaciones` | Exportaciones de los datos de la cuenta (RGPD 1) → `{ exportaciones: [{ id, estado, motivo, bytes, sha256, pedidaEn, listaEn, caduca, descargadaEn }] }`. `estado`: `preparando`, `lista`, `error` o `caducada` |
@@ -505,9 +513,21 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
     el presupuesto pendiente. Nunca ids internos.
   - `POST …/comprobar` (`{ nombre }`, 20/min): si está libre, precio y sobrecoste.
   - `POST …/elegir` (`{ dominio }`), `POST …/propio` (`{ dominio }`) y
-    `POST …/nuevo` (pide «Dominio nuevo»), 10/min.
+    `POST …/nuevo` (`{ extension? }`; pide «Dominio nuevo»), 10/min. Si cada
+    terminación tiene su precio, la vista trae `preciosDominio` y hay que elegirla
+    (`400 falta_extension`); después solo valen nombres con ella (`otra_extension`).
+  - `POST …/buzones` (`{ buzones: ['info', 'ana@sunegocio.es'], faltan? }`,
+    10/min, desde la 0.51): las direcciones que utiliza en su dominio, hasta
+    `buzonesMax`. `faltan: true` si utiliza más de las contratadas: el alta se
+    para y avisa a la administración.
+  - La vista lleva, desde la 0.51, `tipo` (`web` o `correo`), `fase` (`preparar`
+    o `cambiar`), `puedeIndicarBuzones`, `puedePedirNuevo`, `buzones` y
+    `buzonesMax`. Los registros MX y los demás del correo solo aparecen en
+    `cambiar`, con los buzones ya creados. `registros[].sustituye` marca el que
+    reemplaza al que ya existe (el SPF).
   - Códigos: `not_found`, `alta_cerrada`, `dominio_invalido`, `dominio_ocupado`,
-    `ya_elegido`, `registrador_no_configurado` y `demasiadas_peticiones`.
+    `ya_elegido`, `buzones_invalidos`, `demasiados_buzones`,
+    `buzones_cerrados`, `registrador_no_configurado` y `demasiadas_peticiones`.
 
 ### Contrato de encargo
 
@@ -521,7 +541,7 @@ y condiciones de dominios») no se acepta ningún presupuesto.
 
 La aceptación manual del administrador no los da por aceptados. Mientras la
 cuenta no haya aceptado alguna versión de cada documento, los trabajos que
-tratan datos del cliente o registran a su nombre (`mail`, `web` y `domain`)
+tratan datos del cliente o registran a su nombre (`mail`, `web`, `domain` y `mailboxes`)
 esperan sin gastar intentos, con el motivo en el presupuesto; el cliente los
 acepta en el Área de clientes. Una versión nueva no para lo que ya funciona:
 queda `pendiente` y el panel avisa por correo, una vez por versión y con 30 días
@@ -537,7 +557,22 @@ esa misma versión. Guarda el texto y su SHA-256 en `textos_legales`, y cada
 aceptación apunta a esa huella. Si algo no cuadra, avisa a la administración y no
 adopta nada. Tras la primera lectura buena, si la web no contesta la aceptación
 responde `503 legal_unavailable`; antes de ella, o con la lectura apagada, vale la
-versión puesta a mano. Ningún token la escribe.
+versión puesta a mano. Ningún token la escribe. Con la web más de una hora sin
+leer, se avisa a la administración una vez al día.
+
+Si la web publica la huella de cada texto (`huella` y `huellaPartes`; formato en
+`docs/PLATAFORMA.md` de Nubimio, «Huella de los textos legales»), Skyway la
+calcula otra vez desde la página (`legaltexto.ts`; la dirección de cada enlace
+cuenta como texto) y además:
+
+- La aceptación tiene que traer la huella de lo que vio el cliente
+  (`legalHashes`, o `hashes` en `legal/accept`). Si falta o no es la vigente,
+  `409 legal_changed`.
+- Las cláusulas y los subencargados no cambian dentro de una versión: si ocurre,
+  no se acepta nada (`503 legal_unavailable`) y se avisa, hasta que se publique
+  una versión nueva o vuelva el texto anterior.
+- Si solo cambian los datos de Nubimio (titular, NIF, domicilio), se guarda otra
+  copia y la versión sigue.
 
 Conservación (RGPD 3, `plazos.ts`): las aceptaciones se guardan mientras dure el
 contrato. Al eliminar la cuenta se anota el fin en `contratos_fin` y se borran 5
@@ -549,7 +584,7 @@ desde su última aceptación.
 | Método y ruta | Qué hace |
 |---|---|
 | `GET /api/portal-admin/settings` · `PUT` | `PortalSettings` (incluye `selfService: { ai, mail, team }`, que el `PUT` acepta parcial, y desde la 0.48 `activity` y `whatsapp` del pie de los correos) y además `skywayUrl`, `skywayUrlFromEnv` y `customLogo` (solo lectura) |
-| `GET /api/portal-admin/logo` · `PUT` · `DELETE` | Logotipo de los correos de marca (0.48+): el `GET` devuelve el PNG que llevan (el subido o el de Nubimio); el `PUT` (`{ png: base64 }`, PNG claro de 200 KB como mucho, comprobado por su contenido) y el `DELETE` exigen la sesión del navegador y no están en `RUTAS_GESTION` |
+| `GET /api/portal-admin/logo` · `PUT` · `DELETE` | Logotipo de los correos de marca (0.48+): el `GET` devuelve el PNG que llevan (el subido o el de Nubimio); el `PUT` (`{ png: base64 }`, PNG claro de 200 KB como mucho, comprobado por su contenido) y el `DELETE` admiten la sesión o el token `sky_` de un administrador, nunca la clave `skg_` |
 | `GET /api/portal-admin/keys` | `{ keys: { id, name, prefix, status, createdAt, lastUsedAt }[] }` |
 | `POST /api/portal-admin/keys` | `{ name }` → `{ key, info }` (exige sesión de navegador; el secreto, una sola vez) |
 | `DELETE /api/portal-admin/keys/:id` | Revoca (exige sesión de navegador) |
@@ -653,7 +688,7 @@ terminar el servicio (cláusula 13 del contrato de encargo). La lógica está en
 - **Qué lleva el ZIP**: `LEEME.txt` (contenido, qué no va y por qué, y el enlace
   a `/privacidad`, art. 15.1), `cuenta.json` (cuenta, facturación y equipo),
   `presupuestos.json` y sus PDF, `facturas.json` y sus PDF (sin borradores),
-  `aceptaciones.json`, `solicitudes.json` (sin notas internas), `actividad.json`
+  `aceptaciones.json`, `documentos.json` con sus PDF, `solicitudes.json` (sin notas internas), `actividad.json`
   (la lista blanca del cliente), `whatsapp.json`, `servicios.json` (sin
   configuración), `web/…` (los ficheros de cada web subida, o el repositorio del
   que sale) y `bases/…` (una copia nueva de cada base de datos, hecha al

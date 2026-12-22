@@ -257,6 +257,17 @@ export async function requireAdmin(req: FastifyRequest, reply: FastifyReply): Pr
 }
 
 /**
+ * Administrador con su sesión del navegador o con su token `sky_`: acciones sin
+ * secretos ni cambios de destino del dinero, que un agente puede hacer sin una
+ * persona delante. La clave de gestión `skg_` no: además de no estar en
+ * `RUTAS_GESTION`, se rechaza aquí por si alguien añade la ruta a la lista.
+ */
+export async function requireAdminSinGestion(req: FastifyRequest, reply: FastifyReply): Promise<void> {
+  await requireAdmin(req, reply);
+  if (!reply.sent && req.authMethod === 'gestion') exigirSesionDeSkyway(reply, 'Esta acción se hace en Skyway.');
+}
+
+/**
  * preHandler que exige poder gestionar algún workspace: administrador de
  * plataforma o propietario de un workspace. Corta a los miembros de entrada;
  * el acceso al workspace concreto se comprueba después con assertWorkspaceAccess.

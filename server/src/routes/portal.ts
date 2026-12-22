@@ -24,6 +24,7 @@ import {
   getProduct,
   latestDeploymentsByService,
   listInvoices,
+  listProducts,
   listServicesForProjects,
   listSubscriptions,
   listWorkspaceAlerts,
@@ -41,14 +42,16 @@ import {
   mailwayConfigured,
   workspaceExternalRef,
 } from '../mailway';
+import { productInterval, quotableProduct } from './launch';
 import { portalLoginAvailable, requestPortalAccess, verifyPortalAccess } from '../portalaccess';
 import { anyProviderConfigured } from '../aigateway';
 import { CuentaCorreoError, clienteLocalComprobado, olvidarCorreoCuenta, vistaCorreoCuenta } from '../cuentacorreo';
 import { portalAiSummary } from '../portalai';
 import { countPendingProvisionJobs, runProvisionJobs } from '../provision';
 import { consumoDeCuenta, effectiveQuota, workspaceAllocation, workspacePlan } from '../quota';
+import { portalDocumentosRoutes } from './documentos';
 import { ID_DOCUMENTOS, LegalError, comprobarVersionesVistas, estadoLegalDe, registrarAceptacionesLegales } from '../legal';
-import { confirmarLegalConLaWeb } from '../legalweb';
+import { comprobarHuellasVistas, confirmarLegalConLaWeb } from '../legalweb';
 import { portalAudit, portalAuth, portalClient, portalError, portalOwner, requirePortalOwner } from '../portalauth';
 import { portalRequestSummaries, createRequest } from '../requests';
 import {
@@ -346,6 +349,10 @@ const profileSchema = z
   })
   .strict();
 
+const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/);
+/** El texto que ha visto el cliente (`legaltexto.ts`). Lo exige `comprobarHuellasVistas` si la web lo publica. */
+const huellasVistasSchema = z.record(z.enum(ID_DOCUMENTOS), z.object({ texto: sha256Schema, partes: sha256Schema })).optional();
+
 const acceptSchema = z.object({
   version: z.number().int().min(1),
   name: z.string().trim().min(2, 'Indica el nombre de quien acepta.').max(120),
@@ -362,12 +369,14 @@ const acceptSchema = z.object({
   // Contrato de encargo y condiciones de dominios, con las versiones que se han visto (`legal.ts`).
   acceptLegal: z.literal(true, { errorMap: () => ({ message: 'Es necesario aceptar el contrato de encargo del tratamiento y las condiciones de dominios.' }) }),
   legalVersions: z.record(z.enum(ID_DOCUMENTOS), z.string().max(40)),
+  legalHashes: huellasVistasSchema,
 });
 
 const legalAcceptSchema = z.object({
   name: z.string().trim().min(2, 'Indique el nombre de quien acepta.').max(120),
   accept: z.literal(true, { errorMap: () => ({ message: 'Es necesario aceptar el contrato de encargo del tratamiento y las condiciones de dominios.' }) }),
   versions: z.record(z.enum(ID_DOCUMENTOS), z.string().max(40)),
+  hashes: huellasVistasSchema,
 });
 
 const rejectSchema = z.object({ reason: z.string().trim().max(2000).optional() });
@@ -513,6 +522,7 @@ function quoteActionRoutes(
     if (!body) return reply;
     try {
       await confirmarLegalConLaWeb();
+      comprobarHuellasVistas(body.legalHashes);
     } catch (err) {
       if (err instanceof LegalError) return portalError(reply, err.status, err.code, err.message);
       throw err;
@@ -615,6 +625,21 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
       },
     };
   });
+
+  // 3.1.1 Tarifa: el catálogo es el único sitio donde se cambia un precio, y la web lo lee de aquí.
+  // Solo lo que se puede contratar a precio fijo, sin nada interno: ni descripciones ni lo que activa.
+  app.get('/api/portal/tarifa', async () => ({
+    items: listProducts(false)
+      .filter(quotableProduct)
+      .map((p) => ({
+        // El identificador no cambia aunque se cambie el nombre del producto.
+        slug: p.slug,
+        name: p.name,
+        priceCents: p.price_cents,
+        currency: p.currency.toUpperCase(),
+        interval: productInterval(p),
+      })),
+  }));
 
   // 3.1 bis Quién es Nubimio en los textos legales de la web (LSSI, art. 10). Lista
   // cerrada: datos que la ley obliga a publicar y nada más del perfil de
@@ -784,6 +809,7 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
       let docs;
       try {
         await confirmarLegalConLaWeb();
+        comprobarHuellasVistas(body.hashes);
         docs = comprobarVersionesVistas(body.versions);
       } catch (err) {
         if (err instanceof LegalError) return portalError(reply, err.status, err.code, err.message);
@@ -802,6 +828,8 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
       void runProvisionJobs({ workspaceId: ws.id, force: true }).catch(() => undefined);
       return { documentos: estadoLegalDe(ws.id) };
     });
+
+    await portalDocumentosRoutes(cuenta);
 
     cuenta.get('/api/portal/accounts/:ws/mail', async (req, reply) => {
       try {

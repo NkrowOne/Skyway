@@ -3,6 +3,8 @@ import { iniciarRepasoQonto } from './transferencias';
 import { iniciarLegalWeb } from './legalweb';
 import { FastifyInstance } from 'fastify';
 import { buildApp } from './app';
+import { prepararSecretos } from './ajustessecretos';
+import { avisarSecretosIlegibles } from './avisosecretos';
 import { fireAlert } from './alerts';
 import { auditSystem } from './audit';
 import { config, ensureDataDirs } from './config';
@@ -38,6 +40,11 @@ async function main(): Promise<void> {
   if (stale > 0) app.log.warn(`${stale} despliegues interrumpidos marcados como fallidos`);
   const avisoDominio = panelDomainWarning();
   if (avisoDominio) app.log.warn(avisoDominio);
+  const ilegibles = prepararSecretos();
+  if (ilegibles.length > 0) {
+    app.log.warn(`Ajustes que no se pueden descifrar: ${ilegibles.join(', ')}. Falta su clave en la carpeta de datos.`);
+    avisarSecretosIlegibles(ilegibles);
+  }
 
   // Integridad de la BD del panel: detectar corrupción (disco, apagón) al
   // arrancar, cuando aún hay backups recientes, y no semanas después.

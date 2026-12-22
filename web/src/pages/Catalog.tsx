@@ -341,7 +341,7 @@ export default function CatalogPage() {
                 </Field>
               )}
               {draft.billingModel === 'subscription' && (
-                <Field label="Primera cuota" hint="Meses desde la contratación. 0: desde el primer ciclo">
+                <Field label="Primera cuota" hint="Meses desde la contratación. 0: la anual se paga al aceptar el presupuesto; la mensual, desde el primer ciclo">
                   <input className="input tnum" type="number" inputMode="numeric" min={0} max={60} step={1} value={draft.firstChargeMonths} onChange={(e) => set({ firstChargeMonths: e.target.value })} />
                 </Field>
               )}
@@ -437,7 +437,7 @@ export default function CatalogPage() {
 
 // ---------- «Al contratarlo» ----------
 
-const KINDS: ProvisionKind[] = ['none', 'hosting_plan', 'resources', 'mail', 'ai', 'web', 'domain'];
+const KINDS: ProvisionKind[] = ['none', 'hosting_plan', 'resources', 'mail', 'ai', 'web', 'domain', 'mailboxes'];
 
 function AlContratarlo({
   draft,
@@ -552,12 +552,29 @@ function AlContratarlo({
 
         {!usoOTramos && b.kind === 'web' && (
           <p className="text-xs leading-5 text-sub">
-            Al cobrarse, publica en la cuenta del cliente la maqueta del presupuesto, le pide el dominio (o le propone nombres si el presupuesto incluye «Dominio nuevo») y crea el buzón info@.
+            Al cobrarse, publica en la cuenta del cliente la maqueta del presupuesto, le pide el dominio (o le propone nombres si el presupuesto incluye «Dominio nuevo») y crea el buzón.
           </p>
         )}
 
         {!usoOTramos && b.kind === 'domain' && (
-          <p className="text-xs leading-5 text-sub">Registra el dominio que elija el cliente, a su nombre. Va junto a «Web con dominio y buzón» o como sobrecoste de un dominio más caro.</p>
+          <div className="space-y-3">
+            <div className="sm:w-1/2">
+              <Field label="Terminación" hint="Con .es o .com, después del pago solo se le proponen nombres con esa terminación.">
+                <select className="input" value={b.extension} onChange={(e) => onProv({ extension: e.target.value as BorradorProvision['extension'] })}>
+                  <option value="">.es o .com, la que elija el cliente</option>
+                  <option value="es">Solo .es</option>
+                  <option value="com">Solo .com</option>
+                </select>
+              </Field>
+            </div>
+            <p className="text-xs leading-5 text-sub">Registra el dominio que elija el cliente, a su nombre. Va junto a «Web con dominio y buzón» o como sobrecoste de un dominio más caro.</p>
+          </div>
+        )}
+
+        {!usoOTramos && b.kind === 'mailboxes' && (
+          <p className="text-xs leading-5 text-sub">
+            Al cobrarse, pide al cliente su dominio y las direcciones que utiliza, crea tantos buzones como unidades contratadas y le envía los registros DNS. El correo no se cambia hasta que los buzones existen.
+          </p>
         )}
 
         <div className="flex items-start justify-between gap-3 border-t border-line pt-3">

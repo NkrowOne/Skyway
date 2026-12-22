@@ -452,7 +452,7 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
         'Puedes consultar tus servicios desde el Área de clientes.',
       ],
       details: [
-        { label: 'Web', value: 'En marcha: le escribimos para el dominio' },
+        { label: 'Web', value: 'En curso: le escribiremos para elegir el dominio' },
         { label: 'Correo profesional', value: 'Correo profesional activo' },
       ],
       action: { label: 'Accede al Área de clientes', url: 'https://nubimio.com/clientes' },

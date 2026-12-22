@@ -2,6 +2,7 @@ import fs from 'fs';
 import net from 'net';
 import os from 'os';
 import path from 'path';
+import zlib from 'zlib';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
@@ -16,6 +17,7 @@ import { closeDb, initDb } from '../src/db';
 
 const MARCA = 'MARCA-SECRETA-FUERA-DE-LA-WEB';
 const INDEX = '<!doctype html><html><head><script type="module" src="/assets/app-abc123.js"></script></head><body><div id="root"></div></body></html>';
+const GRANDE = 'console.log("panel");'.repeat(200);
 
 let base = '';
 let app: FastifyInstance;
@@ -29,6 +31,10 @@ beforeAll(async () => {
   fs.writeFileSync(path.join(dist, 'index.html'), INDEX);
   fs.writeFileSync(path.join(dist, 'assets', 'app-abc123.js'), 'console.log("app");');
   fs.writeFileSync(path.join(dist, 'assets', 'estilo-abc123.css'), 'body{margin:0}');
+  // Como la compilación: con copias en brotli y gzip. `estilo` se queda sin ellas.
+  fs.writeFileSync(path.join(dist, 'assets', 'grande-abc123.js'), GRANDE);
+  fs.writeFileSync(path.join(dist, 'assets', 'grande-abc123.js.br'), zlib.brotliCompressSync(GRANDE));
+  fs.writeFileSync(path.join(dist, 'assets', 'grande-abc123.js.gz'), zlib.gzipSync(GRANDE));
   fs.writeFileSync(path.join(base, 'secreto.txt'), MARCA);
   config.webDist = dist;
   initDb();
@@ -80,6 +86,31 @@ describe('web compilada', () => {
     const css = await app.inject({ method: 'GET', url: '/assets/estilo-abc123.css' });
     expect(css.headers['content-type']).toMatch(/^text\/css/);
     expect(css.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+  });
+
+  it.each([
+    ['gzip, deflate, br', 'br', (b: Buffer) => zlib.brotliDecompressSync(b)],
+    ['gzip', 'gzip', (b: Buffer) => zlib.gunzipSync(b)],
+  ] as const)('con «%s» sirve la copia en %s, con su tipo y su caché', async (acepta, codificacion, abrir) => {
+    const r = await app.inject({ method: 'GET', url: '/assets/grande-abc123.js', headers: { 'accept-encoding': acepta } });
+    expect(r.statusCode).toBe(200);
+    expect(r.headers['content-encoding']).toBe(codificacion);
+    expect(r.headers['content-type']).toMatch(/^(application|text)\/javascript/);
+    expect(r.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+    expect(String(r.headers.vary)).toContain('accept-encoding');
+    expect(abrir(r.rawPayload).toString()).toBe(GRANDE);
+  });
+
+  it('sin compresión en el navegador, o sin copia, sale el fichero normal', async () => {
+    const normal = await app.inject({ method: 'GET', url: '/assets/grande-abc123.js' });
+    expect(normal.headers['content-encoding']).toBeUndefined();
+    expect(normal.body).toBe(GRANDE);
+    const sinCopia = await app.inject({ method: 'GET', url: '/assets/estilo-abc123.css', headers: { 'accept-encoding': 'br, gzip' } });
+    expect(sinCopia.statusCode).toBe(200);
+    expect(sinCopia.headers['content-encoding']).toBeUndefined();
+    expect(sinCopia.body).toBe('body{margin:0}');
+    const raiz = await app.inject({ method: 'GET', url: '/', headers: { 'accept-encoding': 'br, gzip' } });
+    expect(raiz.body).toBe(INDEX);
   });
 
   it('un asset sin cambios responde 304 con su ETag', async () => {

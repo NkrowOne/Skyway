@@ -6,6 +6,7 @@ import { AiProvidersSettings } from '../ai/AiProvidersSettings';
 import { BeneficioModelos } from './BeneficioModelos';
 import { SECCIONES_IA } from './contabilidad';
 import { GatewayIa } from './GatewayIa';
+import { IaInterna } from './IaInterna';
 import { ConIndice, ENLACE_TEXTO, Indice, useAncla } from './Seccion';
 
 /**
@@ -27,6 +28,7 @@ export function IaTab() {
         .
       </p>
       <GatewayIa q={config} />
+      <IaInterna />
       <BeneficioModelos allowedModels={config.data?.allowedModels ?? []} />
       <div id="proveedores" className="scroll-mt-6">
         <AiProvidersSettings />

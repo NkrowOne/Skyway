@@ -29,6 +29,7 @@ import { stackRoutes } from './routes/stacks';
 import { deploymentRoutes } from './routes/deployments';
 import { streamRoutes } from './routes/streams';
 import { systemRoutes } from './routes/system';
+import { registrosRoutes } from './routes/registros';
 import { webhookRoutes } from './routes/webhooks';
 import { securityRoutes } from './routes/security';
 import { alertRoutes } from './routes/alerts';
@@ -75,6 +76,7 @@ import { pendientesRoutes } from './routes/pendientes';
 import { gestionRoutes } from './routes/gestion';
 import { captacionRoutes } from './routes/captacion';
 import { whatsappRoutes } from './routes/whatsapp';
+import { documentosRoutes } from './routes/documentos';
 import { legalRoutes } from './routes/legal';
 // Páginas de error de las webs alojadas: las pide Traefik cuando una web no carga.
 import { paginaErrorRoutes } from './routes/paginaerror';
@@ -355,6 +357,7 @@ export function buildApp(): FastifyInstance {
   app.register(deploymentRoutes);
   app.register(streamRoutes);
   app.register(systemRoutes);
+  app.register(registrosRoutes);
   app.register(webhookRoutes);
   app.register(securityRoutes);
   app.register(alertRoutes);
@@ -410,6 +413,8 @@ export function buildApp(): FastifyInstance {
   // WhatsApp de Nubimio: API del bot (claves skw_), bandeja y ajustes.
   app.register(whatsappRoutes);
   app.register(legalRoutes);
+  // Documentos y contratos: archivo, envío a la firma y revisión.
+  app.register(documentosRoutes);
   // Páginas de error de las webs alojadas
   app.register(paginaErrorRoutes);
   app.register(copiasExternasRoutes);
@@ -432,6 +437,9 @@ export function buildApp(): FastifyInstance {
     app.register(fastifyStatic, {
       root: config.webDist,
       index: ['index.html'],
+      // Copias en brotli y gzip que deja la compilación (`web/scripts/comprimir.mjs`).
+      // Sin ellas, o si el navegador no las admite, sale el fichero normal.
+      preCompressed: true,
       // Desde @fastify/static 10 recibe el `reply` de Fastify (antes, el flujo
       // de `send`) y se llama después de copiar las cabeceras de `send`: la
       // Cache-Control de aquí sustituye a la suya, como antes.

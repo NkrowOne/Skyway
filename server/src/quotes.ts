@@ -15,6 +15,7 @@
  * - Aceptar es una única transacción local; correos y avisos van después, sin
  *   esperar y sin deshacer nada si fallan.
  */
+import { CONDICIONES_SOLO_CORREO } from './condicionescorreo';
 import { nifEspanolValido } from './nif';
 import crypto from 'crypto';
 import fs from 'fs';
@@ -109,6 +110,14 @@ export interface QuoteLine {
    * renovación anual con el primer año incluido en el alta.
    */
   firstChargeMonths?: number;
+  /**
+   * La primera anualidad se paga al aceptar, en la misma factura que el pago
+   * único, y la siguiente llega a los 12 meses del inicio del servicio (que es
+   * cuando nace su suscripción). La llevan las líneas `yearly` sin la primera
+   * cuota aplazada; las guardadas antes de existir no la tienen y siguen
+   * cobrándose en el ciclo, como se aceptaron.
+   */
+  firstYearOnAccept?: true;
 }
 
 /** Línea tal como llega de la API (sin `id` o con él; `taxRate` y `period` opcionales). */
@@ -138,7 +147,8 @@ export interface QuoteTotals {
   once: QuoteBucket;
   monthly: QuoteBucket;
   yearly: QuoteBucket;
-  dueOnAccept: { baseCents: number; taxCents: number; irpfCents: number; totalCents: number };
+  /** `firstYearCents`: lo que es de primeras anualidades, impuestos incluidos (parte de `totalCents`). */
+  dueOnAccept: { baseCents: number; taxCents: number; irpfCents: number; totalCents: number; firstYearCents: number };
 }
 
 export interface QuoteRow {
@@ -261,6 +271,8 @@ export interface QuoteSettings {
   validDays: number;
   defaultIntro: string;
   defaultTerms: string;
+  /** Condiciones de «Solo correo»: sustituyen enteras a las generales. */
+  mailOnlyTerms: string;
   onAccept: 'draft' | 'issue' | 'none';
   reminderDays: number;
   /**
@@ -415,6 +427,7 @@ export const DEFAULT_QUOTE_SETTINGS: QuoteSettings = {
   validDays: 30,
   defaultIntro: '',
   defaultTerms: '',
+  mailOnlyTerms: CONDICIONES_SOLO_CORREO,
   onAccept: 'draft',
   reminderDays: 3,
   defaultStart: 'on_payment',
@@ -432,6 +445,8 @@ export function getQuoteSettings(): QuoteSettings {
     validDays: int(raw.validDays, 1, 365, DEFAULT_QUOTE_SETTINGS.validDays),
     defaultIntro: typeof raw.defaultIntro === 'string' ? raw.defaultIntro.slice(0, 4000) : '',
     defaultTerms: typeof raw.defaultTerms === 'string' ? raw.defaultTerms.slice(0, 8000) : '',
+    // Vacías no valen: el presupuesto saldría sin condiciones.
+    mailOnlyTerms: typeof raw.mailOnlyTerms === 'string' && raw.mailOnlyTerms.trim() ? raw.mailOnlyTerms.slice(0, 8000) : DEFAULT_QUOTE_SETTINGS.mailOnlyTerms,
     onAccept: raw.onAccept === 'issue' || raw.onAccept === 'none' ? raw.onAccept : 'draft',
     reminderDays: int(raw.reminderDays, 0, 60, DEFAULT_QUOTE_SETTINGS.reminderDays),
     defaultStart: RECURRING_STARTS.includes(raw.defaultStart as RecurringStart) ? (raw.defaultStart as RecurringStart) : DEFAULT_QUOTE_SETTINGS.defaultStart,
@@ -534,6 +549,9 @@ export function condicionPrimeraCuota(meses: number): string {
     : `La primera cuota se factura a los ${meses} meses del inicio del servicio.`;
 }
 
+/** Lo mismo junto a una cuota anual que se paga por adelantado. */
+export const CONDICION_PRIMERA_ANUALIDAD = 'La primera anualidad se paga al aceptar el presupuesto. La siguiente, a los 12 meses del inicio del servicio.';
+
 /** Descripción de la línea para el cliente: la suya y, debajo, la condición de consumo del plan. */
 function conCondicion(l: Pick<QuoteLine, 'description' | 'condition'>): string | undefined {
   return [l.description, l.condition].filter(Boolean).join('\n') || undefined;
@@ -587,6 +605,9 @@ export function normalizeLines(input: QuoteLineInput[]): QuoteLine[] {
     if (aplazada > 0) {
       line.firstChargeMonths = aplazada;
       line.condition = [line.condition, condicionPrimeraCuota(aplazada)].filter(Boolean).join('\n');
+    } else if (line.period === 'yearly') {
+      line.firstYearOnAccept = true;
+      line.condition = [line.condition, CONDICION_PRIMERA_ANUALIDAD].filter(Boolean).join('\n');
     }
     return line;
   });
@@ -663,6 +684,19 @@ function depositInvoiceLines(onceLines: LineDraft[], depositPct: number, number:
   return out;
 }
 
+/** Las primeras anualidades que se pagan al aceptar, enteras aunque el pago único lleve anticipo. */
+function firstYearInvoiceLines(lines: QuoteLine[], discountPct: number): LineDraft[] {
+  return recurringDraftLines(lines.filter((l) => l.firstYearOnAccept), 'yearly', discountPct).map((l) => ({
+    ...l,
+    label: `${invoiceLabel(l.label).slice(0, 106)} (primer año)`,
+  }));
+}
+
+/** Todo lo que se factura al aceptar: el pago único (o su anticipo) y las primeras anualidades. */
+function acceptInvoiceLines(lines: QuoteLine[], discountPct: number, depositPct: number, number: string): LineDraft[] {
+  return [...depositInvoiceLines(onceInvoiceLines(lines, discountPct), depositPct, number), ...firstYearInvoiceLines(lines, discountPct)];
+}
+
 function recurringDraftLines(lines: QuoteLine[], period: 'monthly' | 'yearly', discountPct: number): LineDraft[] {
   return lines
     .filter((l) => l.period === period)
@@ -697,17 +731,13 @@ const lineAmount = (l: Pick<QuoteLine, 'qty' | 'unitCents'>): number => roundCen
  */
 export function computeQuoteTotals(lines: QuoteLine[], discountPct: number, depositPct: number, number = ''): QuoteTotals {
   const sumBefore = (period: QuotePeriod): number => lines.filter((l) => l.period === period).reduce((s, l) => s + lineAmount(l), 0);
-  const onceLines = onceInvoiceLines(lines, discountPct);
-  const once = bucketFrom(onceLines, sumBefore('once'));
+  const once = bucketFrom(onceInvoiceLines(lines, discountPct), sumBefore('once'));
   const monthly = bucketFrom(recurringDraftLines(lines, 'monthly', discountPct), sumBefore('monthly'));
   const yearly = bucketFrom(recurringDraftLines(lines, 'yearly', discountPct), sumBefore('yearly'));
-  let dueOnAccept: QuoteTotals['dueOnAccept'];
-  if (depositPct >= 100) {
-    dueOnAccept = { baseCents: once.baseCents, taxCents: once.taxCents, irpfCents: once.irpfCents, totalCents: once.totalCents };
-  } else {
-    const t = computeTotals(depositInvoiceLines(onceLines, depositPct, number), totalsOpts());
-    dueOnAccept = { baseCents: t.subtotal, taxCents: t.tax, irpfCents: t.irpf, totalCents: t.total };
-  }
+  // Con las mismas líneas que la factura: lo anunciado es, al céntimo, lo que se factura.
+  const t = computeTotals(acceptInvoiceLines(lines, discountPct, depositPct, number), totalsOpts());
+  const firstYearCents = computeTotals(firstYearInvoiceLines(lines, discountPct), totalsOpts()).total;
+  const dueOnAccept = { baseCents: t.subtotal, taxCents: t.tax, irpfCents: t.irpf, totalCents: t.total, firstYearCents };
   return { once, monthly, yearly, dueOnAccept };
 }
 
@@ -1311,7 +1341,10 @@ export function totalsDetails(t: QuoteTotals, currency: string, depositPct: numb
   if (t.once.subtotalCents !== 0) d.push({ label: 'Pago único', value: `${fmtEur(t.once.totalCents, currency)} (impuestos incluidos)` });
   if (t.monthly.subtotalCents !== 0) d.push({ label: 'Cuota mensual', value: `${fmtEur(t.monthly.totalCents, currency)} al mes (impuestos incluidos)` });
   if (t.yearly.subtotalCents !== 0) d.push({ label: 'Cuota anual', value: `${fmtEur(t.yearly.totalCents, currency)} al año (impuestos incluidos)` });
-  if (depositPct < 100 && t.once.subtotalCents !== 0) d.push({ label: 'Al aceptar', value: `${fmtEur(t.dueOnAccept.totalCents, currency)} (${fmtPct(depositPct)} % del pago único)` });
+  const partes = [t.once.subtotalCents === 0 ? '' : depositPct < 100 ? `${fmtPct(depositPct)} % del pago único` : 'pago único', t.dueOnAccept.firstYearCents > 0 ? 'primera anualidad' : ''].filter(Boolean);
+  if (t.dueOnAccept.firstYearCents > 0 || (depositPct < 100 && t.once.subtotalCents !== 0)) {
+    d.push({ label: 'Al aceptar', value: `${fmtEur(t.dueOnAccept.totalCents, currency)} (${partes.join(' y ')})` });
+  }
   return d;
 }
 
@@ -1555,12 +1588,11 @@ export async function quotePdf(q: QuoteRow): Promise<Buffer> {
   resumenBucket('Cuota mensual', t.monthly, ' al mes');
   resumenBucket('Cuota anual', t.yearly, ' al año');
   if (c.discountPct > 0) resumen.push(`Descuento del ${fmtPct(c.discountPct)} % aplicado a todas las líneas${t.monthly.subtotalCents || t.yearly.subtotalCents ? ' (en las cuotas, sobre el precio unitario)' : ''}.`);
-  if (t.once.subtotalCents !== 0) {
-    resumen.push(
-      c.depositPct >= 100
-        ? `Al aceptar se factura el pago único: ${fmtEur(t.dueOnAccept.totalCents, c.currency)}.`
-        : `Al aceptar se factura un anticipo del ${fmtPct(c.depositPct)} % del pago único: ${fmtEur(t.dueOnAccept.totalCents, c.currency)}. El resto se factura al terminar.`,
-    );
+  const conAnualidad = t.dueOnAccept.firstYearCents > 0;
+  if (t.once.subtotalCents !== 0 || conAnualidad) {
+    const anticipo = t.once.subtotalCents !== 0 && c.depositPct < 100;
+    const partes = [t.once.subtotalCents === 0 ? '' : anticipo ? `un anticipo del ${fmtPct(c.depositPct)} % del pago único` : 'el pago único', conAnualidad ? 'la primera anualidad' : ''].filter(Boolean);
+    resumen.push(`Al aceptar se ${partes.length > 1 ? 'facturan' : 'factura'} ${partes.join(' y ')}: ${fmtEur(t.dueOnAccept.totalCents, c.currency)}.${anticipo ? ' El resto se factura al terminar.' : ''}`);
   }
   const hayCuotas = !!(t.monthly.subtotalCents || t.yearly.subtotalCents);
   if (c.recurringStart === 'on_payment' && !startsOnAccept(c, q.number) && hasSomethingToStart(c)) {
@@ -1741,8 +1773,9 @@ function activateRecurringTx(q: QuoteRow, c: QuoteContent, workspaceId: string, 
       status: 'active',
       anchor_day: ws.billing_day,
       // Con la primera cuota aplazada, la suscripción empieza en esa fecha: el
-      // ciclo no la cobra antes y la anualidad vence cada año ese día.
-      started_at: sumarMeses(ahora, l.firstChargeMonths ?? 0),
+      // ciclo no la cobra antes y la anualidad vence cada año ese día. Igual con
+      // el primer año ya pagado al aceptar.
+      started_at: sumarMeses(ahora, l.firstYearOnAccept ? 12 : l.firstChargeMonths ?? 0),
       cancelled_at: null,
     });
   }
@@ -1866,10 +1899,9 @@ export function acceptQuote(q: QuoteRow, input: QuoteAcceptInput, actor: QuoteAc
       );
     }
 
-    // 4. Cobro del pago único.
-    const onceLines = onceInvoiceLines(c.lines, c.discountPct);
-    if (settings.onAccept !== 'none' && onceLines.length > 0) {
-      const raw = depositInvoiceLines(onceLines, c.depositPct, actual.number);
+    // 4. Cobro del pago único y de las primeras anualidades, en una factura.
+    if (settings.onAccept !== 'none') {
+      const raw = acceptInvoiceLines(c.lines, c.discountPct, c.depositPct, actual.number);
       if (raw.length > 0) {
         const inv = createQuoteInvoice(
           actual,
@@ -2131,13 +2163,14 @@ export function createBalanceInvoice(q: QuoteRow, actor: string): { quote: Quote
           kind: 'custom',
           qty: 1,
           // Se resta el IMPORTE ya calculado de cada línea (como la reversa de una rectificativa).
+          // Lleva también las primeras anualidades, que van arriba enteras y se anulan.
           unitCents: -(l.amountCents ?? roundCents(l.qty * l.unitCents)),
           taxRate: l.taxRate,
           irpfRate: l.irpfRate,
         }))
       : [];
     const ws = getWorkspace(actual.workspace_id!)!;
-    const inv = createQuoteInvoice(actual, ws, [...onceLines, ...restar], `Resto del presupuesto ${actual.number} (versión ${acceptanceOf(actual)?.version ?? actual.version}).`);
+    const inv = createQuoteInvoice(actual, ws, [...onceLines, ...firstYearInvoiceLines(c.lines, c.discountPct), ...restar], `Resto del presupuesto ${actual.number} (versión ${acceptanceOf(actual)?.version ?? actual.version}).`);
     negocioRun('UPDATE quotes SET balance_invoice_id = ?, updated_at = ? WHERE id = ?', inv.id, Date.now(), actual.id);
     addEvent(actual.id, 'balance_invoice', actor, 'Borrador de la factura del resto', null);
     invoiceId = inv.id;

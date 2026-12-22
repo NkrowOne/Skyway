@@ -15,7 +15,7 @@ import type { AiModelPriceRow } from './types';
 export const ANTHROPIC_PRICING_URL = 'https://platform.claude.com/docs/en/about-claude/pricing.md';
 
 /** Fecha de la tarifa recogida aquí (USD por millón de tokens). */
-export const ANTHROPIC_LIST_DATE = '2026-11-03';
+export const ANTHROPIC_LIST_DATE = '2026-12-22';
 
 /** Tarifa de lista de un modelo de Anthropic (USD/Mtok). */
 export interface AnthropicListPrice {
@@ -49,11 +49,13 @@ export const ANTHROPIC_LIST_USD: Record<string, AnthropicListPrice> = {
   'claude-fable-5-2': tarifa(8, 40, 0.2),
   'claude-fable-5-1': tarifa(10, 50, 0.25),
   'claude-fable-5': tarifa(10, 50),
+  'claude-opus-5-6': tarifa(4, 20, 0.2),
   'claude-opus-5-5': tarifa(4, 20, 0.2),
   'claude-opus-5': tarifa(5, 25),
   'claude-opus-4-8': tarifa(5, 25),
   'claude-opus-4-7': tarifa(5, 25),
   'claude-opus-4-6': tarifa(5, 25),
+  'claude-sonnet-5-6': tarifa(2, 10, 0.1),
   'claude-sonnet-5-5': tarifa(2, 10, 0.1),
   'claude-sonnet-5': tarifa(2, 10),
   'claude-sonnet-4-6': tarifa(3, 15),

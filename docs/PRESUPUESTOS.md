@@ -79,7 +79,9 @@ redondea una vez por tipo y el total es base + IVA − IRPF.
   (`unit_cents`), así que la factura del ciclo cuadra al céntimo y no se
   vuelve a descontar.
 - **Al aceptar** (`dueOnAccept`): el pago único entero o, con anticipo, el
-  porcentaje de la base descontada de cada grupo.
+  porcentaje de la base descontada de cada grupo, más las primeras anualidades
+  que se pagan por adelantado (`firstYearCents`; ver «Cuota con la primera
+  aplazada»).
 
 `POST /api/quotes/preview` devuelve los totales y las líneas (con su `id` y en
 el mismo orden) mientras se edita.
@@ -185,7 +187,7 @@ Sirve para vender un alta que incluye el primer periodo: por ejemplo, un pago
 
 - En el catálogo, el producto de cuota lleva «Primera cuota»: los meses que pasan
   desde que se contrata hasta que se factura por primera vez
-  (`first_charge_months`, de 0 a 60; 0 = desde el primer ciclo).
+  (`first_charge_months`, de 0 a 60; 0 = sin aplazar).
 - Al guardar el presupuesto, la línea `monthly` o `yearly` de ese producto copia
   el dato en `firstChargeMonths` y el cliente lo lee junto a la línea («La
   primera cuota se factura a los 12 meses del inicio del servicio.»). Una línea
@@ -194,8 +196,15 @@ Sirve para vender un alta que incluye el primer periodo: por ejemplo, un pago
   (el mismo día del mes, o el último si el mes es más corto). El ciclo no la
   cobra antes: la anual vence entera en el ciclo de esa fecha y en cada
   aniversario; la mensual, prorrateada desde ese día.
-- Sin el aplazamiento, una cuota anual vence en el ciclo en que se contrata: el
-  cliente recibiría la factura del alta y, en el primer cierre, la de la cuota.
+- Sin el aplazamiento, **la primera anualidad se paga al aceptar**, en la misma
+  factura que el pago único: la línea `yearly` lleva `firstYearOnAccept`, el
+  cliente lo lee junto a ella y la suscripción nace a los 12 meses, que es
+  cuando llega la siguiente. Va entera aunque el pago único lleve anticipo, y
+  `dueOnAccept.firstYearCents` dice cuánto es (impuestos incluidos). Una cuota
+  mensual sin aplazar se cobra desde el primer ciclo.
+- Los presupuestos guardados antes de la 0.51 no llevan `firstYearOnAccept`: su
+  anualidad sigue venciendo en el ciclo en que se contrata, como se aceptaron.
+  Igual una suscripción anual dada de alta a mano en la cuenta.
 - En la ficha de la cuenta, la suscripción indica «primera cuota el…» y no suma
   al ingreso mensual recurrente hasta esa fecha. El Área de clientes recibe
   `firstChargeAt` en cada suscripción (`null` si ya se cobra).
@@ -274,6 +283,7 @@ aplazada, fallida o cancelada, con el sistema como autor).
 |---|---|---|
 | `validDays` | 30 | Validez al enviar. |
 | `defaultIntro`, `defaultTerms` | vacío | Textos de un presupuesto nuevo. |
+| `mailOnlyTerms` | el texto de Legal (`condicionescorreo.ts`) | Condiciones de «Solo correo»: sustituyen enteras a `defaultTerms` en el presupuesto que nace de una oportunidad con esa oferta. Vacío vuelve al texto de Legal. |
 | `onAccept` | `draft` | Factura al aceptar: `draft` (borrador), `issue` (emitida) o `none`. |
 | `reminderDays` | 3 | Días antes de caducar en que se manda un único recordatorio (0 = nunca). |
 | `defaultStart` | `on_payment` | Inicio de las cuotas y los servicios de un presupuesto nuevo: `on_payment` (al cobrar), `on_accept` (al aceptar) o `manual`. |
@@ -340,6 +350,7 @@ Qué activa cada tipo de producto lo fija el catálogo (`provision` del producto
 | `mail` | Crea el cliente de correo de la cuenta en Mailway y le pone el plan indicado (o el predeterminado). |
 | `web` | Empieza el alta automática de la web (FUNCIONALIDAD §6.11): dominio, publicación de la maqueta del presupuesto (`propuestaSlug`) y buzón. |
 | `domain` | Añade la compra de un dominio nuevo al alta de la cuenta (la línea «Dominio nuevo», 20 €) o la compra con el sobrecoste cobrado. |
+| `mailboxes` | Buzones contratados: la cantidad de la línea. Con una línea `web`, se suman al buzón que ya incluye. Sin ella, empieza el alta de «Solo correo» (FUNCIONALIDAD §6.11) en el dominio que ya tiene el cliente. Si la cuenta tiene un alta abierta, se añaden a ella; si ya tiene correo, falla con el motivo y los buzones se crean en su ficha. |
 
 El presupuesto lleva `propuestaSlug` (minúsculas, cifras y guiones, hasta 63):
 la maqueta de `maqueta-<slug>` que se publica como web del cliente.

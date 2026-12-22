@@ -44,6 +44,7 @@ export default function AreaClientesPage() {
         <Claves q={claves} />
         <PanelNubimio q={gestion} />
         <ClavesCaptacion />
+        <BuzonesCaptacion />
         <DocumentosLegales />
         <AjustesPresupuestos />
         <CorreoPrueba smtp={perfil.data?.smtp.configured ?? null} />
@@ -703,6 +704,7 @@ interface CaptacionKey {
   createdAt: number;
   expiresAt: number;
   lastUsedAt: number | null;
+  readsReplies: boolean;
 }
 
 const ESTADO_CLAVE_CAPTACION: Record<CaptacionKey['status'], { tone: 'ok' | 'neutral' | 'warn'; label: string }> = {
@@ -722,15 +724,17 @@ function ClavesCaptacion() {
   const [creando, setCreando] = useState(false);
   const [nombre, setNombre] = useState('');
   const [dias, setDias] = useState('90');
+  const [leeRespuestas, setLeeRespuestas] = useState(false);
   const [nueva, setNueva] = useState<string | null>(null);
   const [revocando, setRevocando] = useState<CaptacionKey | null>(null);
 
   const refrescar = () => queryClient.invalidateQueries({ queryKey: ['captacion-keys'] });
   const crear = useMutation({
-    mutationFn: () => api.post<{ key: CaptacionKey; secret: string }>('/captacion-admin/keys', { name: nombre.trim(), dias: Number(dias) }),
+    mutationFn: () => api.post<{ key: CaptacionKey; secret: string }>('/captacion-admin/keys', { name: nombre.trim(), dias: Number(dias), leeRespuestas }),
     onSuccess: (r) => {
       setCreando(false);
       setNombre('');
+      setLeeRespuestas(false);
       setNueva(r.secret);
       refrescar();
     },
@@ -757,7 +761,7 @@ function ClavesCaptacion() {
             <span className="font-mono">SKYWAY_CAPTACION_KEY</span>, junto a <span className="font-mono">SKYWAY_URL</span>, en los ajustes del entorno donde se ejecuta.
           </p>
           <p className="text-xs leading-5 text-subtle">
-            Solo abre las oportunidades y las bajas: no lee cuentas ni facturas, no borra ni lista bajas y caduca siempre.
+            Solo abre las oportunidades y las bajas y, si se marca al crearla, las respuestas de los buzones: no lee cuentas ni facturas, no borra ni lista bajas y caduca siempre.
           </p>
         </div>
         <Button size="sm" onClick={() => setCreando(true)}>
@@ -783,6 +787,7 @@ function ClavesCaptacion() {
                     <span className="min-w-0 break-words font-medium">{k.name}</span>
                     <span className="font-mono text-xs text-subtle">{k.prefix}…</span>
                     <StatusBadge tone={estado.tone} label={estado.label} />
+                    {k.readsReplies && <StatusBadge tone="neutral" label="Lee las respuestas" />}
                   </p>
                   <p className="text-xs text-subtle">
                     Creada el {fecha(k.createdAt)} · caduca el {fecha(k.expiresAt)} · {k.lastUsedAt ? `último uso ${timeAgo(k.lastUsedAt)}` : 'sin usar todavía'}
@@ -813,6 +818,13 @@ function ClavesCaptacion() {
           <Field label="Días de validez" hint="Entre 1 y 365. Al caducar, crea otra y cámbiala en el entorno.">
             <input className="input" inputMode="numeric" value={dias} onChange={(e) => setDias(e.target.value)} maxLength={3} />
           </Field>
+          <label className="flex items-start justify-between gap-3 rounded-lg border border-line px-3 py-2.5">
+            <span className="min-w-0">
+              <span className="block text-sm">Puede leer las respuestas</span>
+              <span className="block text-xs text-subtle">Solo para Atención al cliente: muestra de qué negocio es cada respuesta, de qué tipo y un resumen, sin el mensaje ni datos personales.</span>
+            </span>
+            <Toggle checked={leeRespuestas} onChange={setLeeRespuestas} label="Puede leer las respuestas" />
+          </label>
           {crear.isError && (
             <p role="alert" className="text-sm text-err">
               {(crear.error as Error).message}
@@ -862,6 +874,130 @@ function ClavesCaptacion() {
   );
 }
 
+// ---------- Buzones de captación y soporte ----------
+
+interface BuzonCaptacion {
+  uso: 'captacion' | 'soporte';
+  buzon: string | null;
+  leidoAt: number | null;
+  error: string | null;
+  puedeEnviar: boolean;
+}
+
+const TEXTO_BUZON: Record<BuzonCaptacion['uso'], { titulo: string; texto: string }> = {
+  captacion: { titulo: 'Respuestas a las propuestas', texto: 'Une cada respuesta a su oportunidad y registra las bajas.' },
+  soporte: { titulo: 'Soporte', texto: 'Los correos de los clientes, para Atención al cliente.' },
+};
+
+/**
+ * Los dos buzones que Skyway lee en solo lectura. Basta la dirección: la
+ * contraseña de aplicación la crea Skyway en Mailway y no la ve nadie.
+ */
+function BuzonesCaptacion() {
+  const q = useQuery({ queryKey: ['captacion-buzones'], queryFn: () => api.get<{ buzones: BuzonCaptacion[] }>('/captacion-admin/buzones') });
+  return (
+    <section id="buzones" className="card scroll-mt-20">
+      <div className="border-b border-line px-4 py-3">
+        <h2 className="text-base font-semibold">Buzones de respuestas</h2>
+        <p className="mt-0.5 text-xs leading-5 text-subtle">
+          Skyway los lee cada 10 minutos y no borra ni marca nada. Cada respuesta la revisa y la envía una persona desde el panel de Nubimio. Escribe la dirección del buzón: las claves para leer y contestar las crea Skyway en Mailway y no se muestran.
+        </p>
+      </div>
+      {q.isError ? (
+        <ErrorState compact title="No se han podido cargar los buzones" error={q.error} onRetry={() => q.refetch()} retrying={q.isFetching} />
+      ) : q.isLoading ? (
+        <div className="flex flex-col gap-3 p-4" aria-busy>
+          <Skeleton className="h-10 w-full" />
+          <Skeleton className="h-10 w-full" />
+        </div>
+      ) : (
+        <ul className="divide-y divide-line">
+          {(q.data?.buzones ?? []).map((b) => (
+            <FilaBuzon key={b.uso} b={b} />
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function FilaBuzon({ b }: { b: BuzonCaptacion }) {
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const [buzon, setBuzon] = useState(b.buzon ?? '');
+  const [quitando, setQuitando] = useState(false);
+  const { titulo, texto } = TEXTO_BUZON[b.uso];
+  const poner = (r: { buzones: BuzonCaptacion[] }) => queryClient.setQueryData(['captacion-buzones'], { buzones: r.buzones });
+  const conectar = useMutation({
+    mutationFn: () => api.post<{ buzones: BuzonCaptacion[] }>(`/captacion-admin/buzones/${b.uso}/conectar`, { buzon: buzon.trim() }),
+    onSuccess: (r) => {
+      poner(r);
+      toast('Buzón conectado', 'ok');
+    },
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
+  const quitar = useMutation({
+    mutationFn: () => api.del<{ buzones: BuzonCaptacion[]; revocada: boolean }>(`/captacion-admin/buzones/${b.uso}`),
+    onSuccess: (r) => {
+      setQuitando(false);
+      setBuzon('');
+      poner(r);
+      if (r.revocada) toast('Buzón desconectado', 'ok');
+      else toast('Buzón desconectado, pero su contraseña de aplicación sigue en Mailway: revócala allí.', 'err');
+    },
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
+  return (
+    <li className="flex flex-col gap-2 px-4 py-3">
+      <p className="flex flex-wrap items-center gap-2 text-sm">
+        <span className="font-medium">{titulo}</span>
+        <StatusBadge tone={b.error ? 'warn' : b.buzon ? 'ok' : 'neutral'} label={b.error ? 'Con error' : b.buzon ? 'Conectado' : 'Sin conectar'} />
+      </p>
+      <p className="text-xs text-subtle">
+        {texto} {b.buzon && (b.leidoAt ? `Última lectura ${timeAgo(b.leidoAt)}.` : 'Todavía no se ha leído.')}
+      </p>
+      {b.buzon && !b.puedeEnviar && <p className="text-xs text-warn">Se puede leer, pero no contestar. Pulsa «Volver a conectar».</p>}
+      {b.error && (
+        <p role="alert" className="break-words text-xs text-err">
+          {b.error}
+        </p>
+      )}
+      <form
+        className="flex flex-wrap items-end gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (buzon.trim()) conectar.mutate();
+        }}
+      >
+        <Field label="Buzón en Mailway">
+          <input className="input" type="email" autoComplete="off" maxLength={200} value={buzon} onChange={(e) => setBuzon(e.target.value)} />
+        </Field>
+        <Button type="submit" size="sm" loading={conectar.isPending} disabled={!buzon.trim()}>
+          {b.buzon ? 'Volver a conectar' : 'Conectar'}
+        </Button>
+        {b.buzon && (
+          <Button type="button" size="sm" variant="danger" onClick={() => setQuitando(true)}>
+            Desconectar
+          </Button>
+        )}
+      </form>
+      <ConfirmModal
+        open={quitando}
+        onClose={() => setQuitando(false)}
+        onConfirm={() => quitar.mutate()}
+        title="Desconectar el buzón"
+        message={
+          b.uso === 'captacion'
+            ? 'Las respuestas a las propuestas dejarán de leerse y ninguna propuesta se cerrará por falta de respuesta.'
+            : 'Los correos de soporte dejarán de verse en Skyway. Seguirán en el buzón.'
+        }
+        confirmLabel="Desconectar"
+        loading={quitar.isPending}
+      />
+    </li>
+  );
+}
+
 // ---------- Ajustes de presupuestos ----------
 
 const AL_ACEPTAR: { key: QuoteSettings['onAccept']; label: string; texto: string }[] = [
@@ -874,6 +1010,7 @@ interface PresDraft {
   validDays: string;
   defaultIntro: string;
   defaultTerms: string;
+  mailOnlyTerms: string;
   onAccept: QuoteSettings['onAccept'];
   reminderDays: string;
   defaultStart: RecurringStart;
@@ -924,6 +1061,7 @@ function AjustesPresupuestos() {
         reminderDays,
         defaultIntro: d!.defaultIntro,
         defaultTerms: d!.defaultTerms,
+        mailOnlyTerms: d!.mailOnlyTerms,
         onAccept: d!.onAccept,
         defaultStart: d!.defaultStart,
         paymentReminderDays,
@@ -1026,6 +1164,9 @@ function AjustesPresupuestos() {
           </Field>
           <Field label="Condiciones por defecto">
             <textarea className="input min-h-28" value={d.defaultTerms} onChange={(e) => set({ defaultTerms: e.target.value })} />
+          </Field>
+          <Field label="Condiciones de «Solo correo»" hint="Sustituyen a las anteriores en los presupuestos de correo sin web. Vacías, vuelve el texto de Legal.">
+            <textarea className="input min-h-28" value={d.mailOnlyTerms} onChange={(e) => set({ mailOnlyTerms: e.target.value })} />
           </Field>
           <div className="flex justify-end gap-2">
             {dirty && (
