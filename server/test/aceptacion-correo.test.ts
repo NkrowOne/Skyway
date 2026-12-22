@@ -17,6 +17,7 @@ const correo = vi.hoisted(() => ({
     choices?: { label: string; url: string }[];
   }[],
   falla: false,
+  avisos: [] as string[],
 }));
 vi.mock('../src/brandmail', async (importOriginal) => {
   const real = await importOriginal<typeof import('../src/brandmail')>();
@@ -28,7 +29,7 @@ vi.mock('../src/brandmail', async (importOriginal) => {
       if (correo.falla && m.kind === 'quote_accepted') return { ok: false as const, error: 'sin servicio' };
       return { ok: true as const };
     },
-    notifyAdmin: async () => undefined,
+    notifyAdmin: async (n: { type?: string; workspaceId?: string | null }) => void correo.avisos.push(`${n.type}:${n.workspaceId}`),
   };
 });
 
@@ -39,9 +40,9 @@ import { hashApiToken } from '../src/auth';
 import { savePortalSettings } from '../src/brandmail';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
 import { setBillingAutomation } from '../src/billingsettings';
-import { closeDb, getInvoice, initDb, insertPortalKey, updateWorkspace } from '../src/db';
+import { closeDb, getInvoice, initDb, insertPortalKey, negocioGet, negocioRun, updateWorkspace } from '../src/db';
 import { generatePortalKey } from '../src/portalauth';
-import { QuoteRow, createQuote, getQuote, quotePublicUrl, saveQuoteSettings, sendQuote } from '../src/quotes';
+import { QuoteRow, createQuote, getQuote, quotePublicUrl, quotesTick, saveQuoteSettings, sendQuote } from '../src/quotes';
 import { ACEPTA_LEGAL, configurarLegal } from './legal-helper';
 
 let app: FastifyInstance;
@@ -174,6 +175,81 @@ describe('correo de aceptación', () => {
         await esperarCorreo('tres@cliente.test');
         await reposo();
         expect(para('tres@cliente.test').map((e) => e.kind).sort()).toEqual(['invoice', 'quote_accepted', 'welcome']);
+      } finally {
+        correo.falla = false;
+      }
+    });
+  });
+
+  describe('lo que queda a medias se repite', () => {
+    const MIN = 60_000;
+    const para = (to: string, kind: string) => correo.enviados.filter((e) => e.to === to && e.kind === kind);
+    const fila = (id: string) => negocioGet<{ intentos: number; proximo_at: number }>('SELECT * FROM aceptaciones_por_confirmar WHERE quote_id = ?', id);
+    const vacia = async (id: string) => {
+      for (let i = 0; i < 100 && fila(id); i += 1) await new Promise((r) => setTimeout(r, 20));
+      return !fila(id);
+    };
+
+    it('al terminar no queda nada apuntado y no se repite ningún correo', async () => {
+      const q = await presupuestoEnviado('limpio@cliente.test');
+      await aceptar(q);
+      expect(await vacia(q.id)).toBe(true);
+      await quotesTick(Date.now() + 30 * MIN);
+      expect(para('limpio@cliente.test', 'quote_accepted')).toHaveLength(1);
+    });
+
+    it('con el correo caído, el cliente recibe su confirmación cuando vuelve, sin repetir la factura ni el acceso', async () => {
+      correo.falla = true;
+      const q = await presupuestoEnviado('caido@cliente.test');
+      try {
+        await aceptar(q);
+        await esperarCorreo('caido@cliente.test');
+        for (let i = 0; i < 100 && !correo.avisos.includes(`quote_accepted:${getQuote(q.id)!.workspace_id}`); i += 1) await new Promise((r) => setTimeout(r, 20));
+        // Antes de su hora no se repite.
+        await quotesTick(Date.now() + 5 * MIN);
+        expect(para('caido@cliente.test', 'quote_accepted')).toHaveLength(1);
+      } finally {
+        correo.falla = false;
+      }
+      await quotesTick(Date.now() + 11 * MIN);
+      expect(para('caido@cliente.test', 'quote_accepted')).toHaveLength(2);
+      expect(para('caido@cliente.test', 'invoice')).toHaveLength(1);
+      expect(para('caido@cliente.test', 'welcome')).toHaveLength(1);
+      expect(fila(q.id)).toBeUndefined();
+      expect(correo.avisos.filter((a) => a === `quote_accepted:${getQuote(q.id)!.workspace_id}`)).toHaveLength(1);
+    });
+
+    it('un corte justo después de aceptar no deja la factura sin emitir ni al cliente sin confirmación', async () => {
+      const q = await presupuestoEnviado('corte@cliente.test');
+      await aceptar(q);
+      expect(await vacia(q.id)).toBe(true);
+      // Como queda la base si el proceso muere al confirmar la transacción: factura en borrador y todo por hacer.
+      const { deposit_invoice_id: factura, workspace_id: ws } = getQuote(q.id)!;
+      const otro = await presupuestoEnviado('corte2@cliente.test');
+      negocioRun("UPDATE workspace_invoices SET emailed_at = NULL WHERE id = ?", factura);
+      negocioRun("UPDATE quotes SET status = 'accepted', accepted_at = ?, acceptance = ?, workspace_id = ?, deposit_invoice_id = ? WHERE id = ?", Date.now(), getQuote(q.id)!.acceptance, ws, factura, otro.id);
+      negocioRun("INSERT INTO aceptaciones_por_confirmar (quote_id, emitir, avisos, proximo_at, created_at) VALUES (?, 1, '[]', ?, ?)", otro.id, Date.now(), Date.now());
+      await quotesTick(Date.now() + MIN);
+      expect(getInvoice(factura!)!.status).toBe('issued');
+      expect(para('corte2@cliente.test', 'quote_accepted')).toHaveLength(1);
+      expect(fila(otro.id)).toBeUndefined();
+    });
+
+    it('a las 6 horas avisa a una persona, una vez, y a los tres días deja de intentarlo', async () => {
+      correo.falla = true;
+      try {
+        const q = await presupuestoEnviado('nunca@cliente.test');
+        await aceptar(q);
+        await esperarCorreo('nunca@cliente.test');
+        const inicio = Date.now();
+        const clave = () => correo.avisos.filter((a) => a === `quote_confirmation_failed:${getQuote(q.id)!.workspace_id}`).length;
+        await quotesTick(inicio + 60 * MIN);
+        expect(clave()).toBe(0);
+        for (let h = 7; h <= 71; h += 4) await quotesTick(inicio + h * 60 * MIN);
+        expect(clave()).toBe(1);
+        expect(fila(q.id)).toBeTruthy();
+        await quotesTick(inicio + 75 * 60 * MIN);
+        expect(fila(q.id)).toBeUndefined();
       } finally {
         correo.falla = false;
       }

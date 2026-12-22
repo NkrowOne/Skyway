@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3';
+import { crearEsquemaConfirmaciones } from './confirmacionesesquema';
 import { crearEsquemaDocumentos } from './documentosesquema';
 import { crearEsquemaAsistente } from './asistenteesquema';
 import { crearEsquemaContenidos } from './contenidosesquema';
@@ -1196,6 +1197,8 @@ export function initDb(): void {
 
   // Documentos aceptados al contratar: contrato de encargo y condiciones de dominios (bloque propio al final).
   ensureAceptacionesLegalesSchema();
+  // Lo que falta tras aceptar un presupuesto: factura, confirmación y aviso (esquema en `confirmacionesesquema.ts`).
+  crearEsquemaConfirmaciones(db);
   // Documentos y contratos de los clientes, con sus firmas (esquema en `documentosesquema.ts`).
   crearEsquemaDocumentos(db);
   ensureColumn('documentos', 'fin_uso_at', 'INTEGER');

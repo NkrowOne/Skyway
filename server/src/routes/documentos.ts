@@ -67,6 +67,7 @@ import {
   subirFirmado,
 } from '../documentos';
 import { destinatarioDe } from '../clientaccounts';
+import { evidenciaDelPanel } from '../evidencia';
 import { autorizarFirma, estadoFirmaAutomatica, retirarFirma } from '../firmaautomatica';
 import { CASOS, ID_CASOS, PLANTILLAS, TIPOS_DOCUMENTO, tipoDocumento } from '../plantillasdocumentos';
 import { portalAudit, portalClient } from '../portalauth';
@@ -156,7 +157,7 @@ function exigirPersonaSalvoInterno(req: FastifyRequest, tipo: string, workspaceI
 function actorAdmin(req: FastifyRequest): Actor {
   const u = currentUser(req)!;
   // El historial distingue lo que prepara un token de lo que hace una persona.
-  return { nombre: sinPersona(req) ? `${u.email} (token de API)` : u.email, userId: u.id, ip: req.ip, ua: String(req.headers['user-agent'] ?? '').slice(0, 300) };
+  return { nombre: sinPersona(req) ? `${u.email} (token de API)` : u.email, userId: u.id, ...evidenciaDelPanel(req) };
 }
 
 const idDe = (req: FastifyRequest): string => (req.params as { id: string }).id;

@@ -57,19 +57,29 @@ async function adjuntoFactura(inv: InvoiceRow): Promise<Adjunto | null> {
   }
 }
 
-/** Envía la confirmación. Nunca lanza por un fallo del correo: lo deja en el registro. */
-export async function enviarConfirmacionAceptacion(q: QuoteRow, opts: OpcionesConfirmacion): Promise<void> {
+/** Cómo ha ido. Sin enviar, `opciones` es lo que sigue faltando para el intento siguiente. */
+export type ResultadoConfirmacion = { enviada: true } | { enviada: false; error: string; opciones: OpcionesConfirmacion };
+
+/**
+ * Envía la confirmación. Un fallo del correo no lanza: queda en el registro y lo
+ * dice el resultado. Con `repetido`, la factura y el acceso ya se intentaron por
+ * separado la primera vez y esperan a este correo.
+ */
+export async function enviarConfirmacionAceptacion(q: QuoteRow, opts: OpcionesConfirmacion, repetido = false): Promise<ResultadoConfirmacion> {
   const c = acceptedContent(q);
   const factura = opts.facturaId ? getInvoice(opts.facturaId) : undefined;
   const propietario = opts.propietarioId ? getUser(opts.propietarioId) : undefined;
-  const porSeparado = async (conFactura: boolean, conAcceso: boolean): Promise<void> => {
-    if (conFactura && factura) await sendInvoiceEmail(factura);
-    if (conAcceso && propietario) await sendPortalWelcome(propietario.id);
+  /** Devuelve lo que no ha salido. */
+  const porSeparado = async (conFactura: boolean, conAcceso: boolean): Promise<OpcionesConfirmacion> => {
+    const conLaFactura = !!(conFactura && factura) && (await sendInvoiceEmail(factura)).ok;
+    const conElAcceso = !!(conAcceso && propietario) && (await sendPortalWelcome(propietario.id));
+    return { facturaId: conLaFactura ? null : opts.facturaId, propietarioId: conElAcceso ? null : opts.propietarioId };
   };
 
   if (!canSendMail() || !EMAIL_RE.test(c.email)) {
+    // Sin correo configurado o sin dirección, repetirlo no lo arregla.
     await porSeparado(true, true);
-    return;
+    return { enviada: true };
   }
 
   const t = computeQuoteTotals(c.lines, c.discountPct, c.depositPct, q.number);
@@ -147,8 +157,7 @@ export async function enviarConfirmacionAceptacion(q: QuoteRow, opts: OpcionesCo
 
   if (!res.ok) {
     auditSystem('quote_email_failed', `${q.number} (aceptado): ${res.error}`, { type: 'quote', id: q.id });
-    await porSeparado(true, true);
-    return;
+    return { enviada: false, error: res.error, opciones: repetido ? opts : await porSeparado(true, true) };
   }
   if (factura && pdfFactura) {
     markInvoiceEmailed(factura.id);
@@ -158,4 +167,5 @@ export async function enviarConfirmacionAceptacion(q: QuoteRow, opts: OpcionesCo
     auditSystem('portal_welcome_sent', `${propietario.email} (con la confirmación de ${q.number})`, { type: 'user', id: propietario.id });
   }
   await porSeparado(!pdfFactura, !conAcceso);
+  return { enviada: true };
 }

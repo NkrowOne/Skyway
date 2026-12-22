@@ -225,6 +225,7 @@ server/src/
   railway/client.ts     cliente GraphQL de Railway (solo en memoria)
   railway/importer.ts   análisis y ejecución de la importación desde Railway
   quotes.ts             presupuestos: numeración, versiones, totales, enlace público, aceptación, facturas y PDF (§6.2)
+  confirmaciones.ts     lo que falta tras aceptar un presupuesto (factura, confirmación y aviso): se repite hasta terminar (§6.2)
   correoaceptacion.ts   confirmación de un presupuesto aceptado en un solo correo: PDF, versiones legales, pago, factura y acceso (§6.2)
   requests.ts           solicitudes de presupuesto que llegan de la web pública (§6.2)
   brandmail.ts          correos de marca al cliente y avisos internos del negocio (`esAvisoInterno`)
@@ -3674,6 +3675,9 @@ no tenga que guardar un token `sky_` de administrador, que lo puede todo
   contraseña, quitarle el rol o eliminarla corta su sesión del panel de
   Nubimio en la siguiente petición (`401 gestion_session_expired`). Si la web
   envía también `X-Gestion-User`, tiene que ser la persona de la sesión.
+  `X-Gestion-Client-Ip` y `X-Gestion-Client-Ua` dicen desde dónde actúa esa
+  persona: solo son evidencia (la firma de un documento, `evidencia.ts`) y nunca
+  deciden un acceso.
   Salir del panel la cierra aquí (`POST /api/gestion/salir`), y revocar la
   clave borra todas las suyas. «Rotar sesiones» (§7.9) y cerrar sesión en
   Skyway no cambian el `session_epoch`: para cortar el panel de inmediato
