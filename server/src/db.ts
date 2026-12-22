@@ -38,6 +38,7 @@ import {
 } from './types';
 import { DEFAULT_COUNTRY } from './countries';
 import { ALL_MODULE_KEYS } from './modules';
+import { crearIndicesDeClaves } from './indicesclaves';
 import { id, now, PROJECT_SLUGS_RESERVADOS, slugify } from './util';
 
 /**
@@ -1175,6 +1176,8 @@ export function initDb(): void {
 
   // Transferencias recibidas en Qonto y su conciliación (bloque propio al final).
   ensureQontoSchema();
+  // Siempre lo último: recorre tablas de todos los bloques de arriba.
+  crearIndicesDeClaves(db);
 }
 
 /**
