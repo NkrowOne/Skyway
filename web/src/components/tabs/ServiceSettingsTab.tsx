@@ -938,8 +938,8 @@ export default function ServiceSettingsTab({
           title="Despliegue y parada"
           description={
             isDb
-              ? 'Cómo se detiene la base de datos al desplegar, detener o reiniciar'
-              : 'Cómo se sustituye la versión en marcha y cómo se detiene cada copia'
+              ? 'Detención de la base de datos al desplegar, detener o reiniciar'
+              : 'Sustitución de la versión en marcha y detención de cada copia'
           }
         >
           <div className="flex flex-col gap-3">

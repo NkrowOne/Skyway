@@ -53,13 +53,13 @@ export default function RegistrosContenedores() {
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0 text-xs text-sub">
-          <p className="font-medium text-txt">Borrar las líneas de más de {dias} días</p>
+          <p className="font-medium text-txt">Eliminar las líneas de más de {dias} días</p>
           <p className="mt-0.5">
             {activo ? (ultimo ? `Última revisión: ${new Date(ultimo).toLocaleString('es-ES')}` : 'Se aplica en unos minutos.') : 'Desactivado: los registros solo tienen límite de tamaño.'}
           </p>
         </div>
         <Toggle
-          label={`Borrar las líneas de más de ${dias} días`}
+          label={`Eliminar las líneas de más de ${dias} días`}
           checked={activo}
           disabled={guardar.isPending}
           onChange={(v) => (v ? setConfirmar(true) : guardar.mutate(false))}
@@ -67,11 +67,11 @@ export default function RegistrosContenedores() {
       </div>
       <div className="flex flex-wrap items-center gap-3">
         <Button size="sm" variant="secondary" onClick={() => contar.mutate()} loading={contar.isPending}>
-          Comprobar cuánto se borraría
+          Calcular el espacio que se liberaría
         </Button>
         {cuenta && (
           <p className="tnum text-xs text-sub" role="status">
-            {cuenta.recortados === 0 ? 'Nada que borrar' : `${fmtBytes(cuenta.bytes)} en ${cuenta.recortados} de ${cuenta.revisados} ficheros`}
+            {cuenta.recortados === 0 ? 'No hay líneas que eliminar' : `${fmtBytes(cuenta.bytes)} en ${cuenta.recortados} de ${cuenta.revisados} ficheros`}
             {cuenta.excluidos > 0 && ` · ${cuenta.excluidos} contenedores de Mailway sin tocar`}
             {cuenta.errores + cuenta.ilegibles > 0 && ` · ${cuenta.errores + cuenta.ilegibles} ficheros por revisar`}
           </p>
@@ -82,8 +82,8 @@ export default function RegistrosContenedores() {
         onClose={() => setConfirmar(false)}
         onConfirm={() => guardar.mutate(true)}
         loading={guardar.isPending}
-        title="Activar el borrado de registros antiguos"
-        message={`Cada día se borrarán las líneas de más de ${dias} días de los registros de los contenedores, salvo los de Mailway. No se pueden recuperar.`}
+        title="Activar la eliminación de registros antiguos"
+        message={`Cada día se eliminarán las líneas de más de ${dias} días de los registros de los contenedores, salvo los de Mailway. No se pueden recuperar.`}
         confirmLabel="Activar"
       />
     </div>

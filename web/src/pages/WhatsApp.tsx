@@ -410,7 +410,7 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
   const borrarSecreto = useMutation({
     mutationFn: (campo: 'token' | 'appSecret') => api.put('/whatsapp/ajustes', { [campo]: '' }),
     onSuccess: () => {
-      toast('Se ha borrado', 'ok');
+      toast('Se ha eliminado', 'ok');
       refrescar();
     },
     onError: (err: Error) => toast(err.message, 'err'),
@@ -511,7 +511,7 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
               <input className="input min-w-0" type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} />
               {ajustes.hasToken && (
                 <Button size="sm" variant="secondary" onClick={() => borrarSecreto.mutate('token')} loading={borrarSecreto.isPending}>
-                  Borrar
+                  Eliminar
                 </Button>
               )}
             </div>
@@ -521,7 +521,7 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
               <input className="input min-w-0" type="password" autoComplete="off" value={appSecret} onChange={(e) => setAppSecret(e.target.value)} />
               {ajustes.hasAppSecret && (
                 <Button size="sm" variant="secondary" onClick={() => borrarSecreto.mutate('appSecret')} loading={borrarSecreto.isPending}>
-                  Borrar
+                  Eliminar
                 </Button>
               )}
             </div>
@@ -603,7 +603,7 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
             guardarPin.mutate();
           }}
         >
-          <Field label="PIN de la administración" hint={ajustes.hasPin ? 'Configurado. Se pide en WhatsApp para consultar y responder; vale 12 horas.' : 'Sin configurar. Entre 6 y 12 cifras.'}>
+          <Field label="PIN de la administración" hint={ajustes.hasPin ? 'Configurado. Se pide en WhatsApp para consultar y responder; es válido durante 12 horas.' : 'Sin configurar. Entre 6 y 12 cifras.'}>
             <input className="input w-48" type="password" inputMode="numeric" autoComplete="new-password" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} maxLength={12} />
           </Field>
           <Button type="submit" size="sm" variant="secondary" loading={guardarPin.isPending} disabled={pin.length < 6}>
