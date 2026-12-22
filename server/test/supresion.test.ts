@@ -257,10 +257,12 @@ describe('condiciones de Ciberseguridad', () => {
       "INSERT INTO mail_log (id, ts, workspace_id, kind, to_addr, subject, transport, status) VALUES ('ml_cert', 1, NULL, 'legal_supresion', ?, 'x', 'smtp', 'sent')",
       `facturas@${ws.slug}.test`,
     );
-    expect((await terminarYSuprimir(ws)).status).toBe(200);
-    const fila = negocioGet<{ contacto: string | null; nombre: string; codigo: string }>('SELECT * FROM supresiones WHERE workspace_id = ?', ws.id)!;
+    expect((await terminarYSuprimir(ws, { renuncia: 'Correo de Marta Gil: no quiere copia.' })).status).toBe(200);
+    const fila = negocioGet<{ entrega: string; contacto: string | null; nombre: string; codigo: string }>('SELECT * FROM supresiones WHERE workspace_id = ?', ws.id)!;
     expect(fila.contacto).toBeNull();
     expect(JSON.stringify(fila)).not.toContain('Nombre Reservado');
+    expect(fila.entrega).toMatch(/^renuncia por escrito, anotada el \d/);
+    expect(JSON.stringify(fila)).not.toContain('Marta');
     expect(fila.codigo).toBe(ws.client_code);
     expect(negocioGet<{ to_addr: string }>("SELECT to_addr FROM mail_log WHERE id = 'ml_cert'")!.to_addr).toBe('');
     const apuntes = negocioAll<{ action: string; detail: string | null }>(

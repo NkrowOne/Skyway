@@ -497,7 +497,7 @@ function pasoDatos(s: SupresionRow): boolean {
 
 /**
  * Envía el certificado si falta y, en cuanto ya no hace falta, vacía el
- * contacto y el nombre (también en el registro de correo): la fila queda como
+ * contacto, el nombre y el texto de la renuncia (también en el registro de correo): la fila queda como
  * prueba solo con el código de cliente. Si el certificado no puede salir, se
  * vacían igualmente a los `DIAS_ESPERA_CERTIFICADO` días.
  */
@@ -507,7 +507,9 @@ async function cerrarSupresion(s: SupresionRow, ahora = Date.now()): Promise<voi
   const caducado = ahora - (f.hecha_at ?? ahora) >= DIAS_ESPERA_CERTIFICADO * DAY_MS;
   if (f.contacto && !f.certificado_at && !caducado) return;
   if (f.contacto) negocioRun("UPDATE mail_log SET to_addr = '' WHERE kind = 'legal_supresion' AND to_addr = ?", f.contacto);
-  negocioRun('UPDATE supresiones SET contacto = NULL, nombre = ? WHERE id = ?', NOMBRE_SUPRIMIDO, f.id);
+  // La renuncia es texto libre y puede nombrar a alguien: queda que la hubo y su fecha.
+  const entrega = f.entrega.startsWith('renuncia: ') ? `renuncia por escrito, anotada el ${fechaEs(f.created_at)}` : f.entrega;
+  negocioRun('UPDATE supresiones SET contacto = NULL, nombre = ?, entrega = ? WHERE id = ?', NOMBRE_SUPRIMIDO, entrega, f.id);
 }
 
 /** Certificado de supresión: correo de usted al contacto guardado antes de borrar. */

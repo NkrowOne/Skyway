@@ -1359,8 +1359,9 @@ Pasos, en este orden e idempotentes (`pasos` en la fila):
 4. **Certificado**: correo de usted (`legal_supresion`) al contacto guardado
    antes de borrar, con lo suprimido, lo conservado y por qué, la caducidad de
    las copias (210 días, `DIAS_COPIAS`) y el código de traslado de los dominios.
-   Al enviarlo (o a los 30 días si no puede salir) se vacían el contacto y el
-   nombre de la fila y del registro de correo: queda el código de cliente. La
+   Al enviarlo (o a los 30 días si no puede salir) se vacían el contacto, el
+   nombre y el texto de la renuncia (queda su fecha), también en el registro de
+   correo: queda el código de cliente. La
    auditoría lleva siempre el código, nunca el nombre.
 
 Se conservan `aceptaciones_legales`, `audit_log`, las facturas y
