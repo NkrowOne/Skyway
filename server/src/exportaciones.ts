@@ -3,7 +3,7 @@
  * de Nubimio; cláusula 13 del contrato de encargo).
  *
  * Un ZIP con lo que la cuenta tiene en Skyway, contado como lo ve el cliente
- * en el Área de clientes, más los ficheros de tus webs subidas y una copia
+ * en el Área de clientes, más los ficheros de sus webs subidas y una copia
  * nueva de sus bases de datos. Nunca va lo interno: costes, notas internas,
  * avisos de operación, el registro de auditoría, contraseñas, tokens, claves
  * ni valores de variables. El contenido de los buzones no pasa por Skyway:

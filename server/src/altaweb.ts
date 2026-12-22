@@ -17,7 +17,7 @@
  *   `propio` (el cliente ya tiene dominio y pone los registros) o `pendiente`
  *   (todavía no lo ha dicho).
  * - Con dominio propio, el correo no se corta nunca. `esperando_dns` tiene dos
- *   fases. En `preparar`, el cliente demuestra que el dominio es tuyo con un TXT
+ *   fases. En `preparar`, el cliente demuestra que el dominio es suyo con un TXT
  *   (que no afecta a su correo) e indica las direcciones que utiliza. Con los
  *   buzones ya creados se pasa a `cambiar`, y solo entonces se le dan el MX y los
  *   demás registros del correo: cambiar el MX trae aquí TODO el correo del

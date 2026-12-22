@@ -17,7 +17,7 @@
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { CID_LOGO, ContextoMarca, imagenCabecera, renderBrandMail } from '../src/brandmail';
+import { ContextoMarca, renderBrandMail } from '../src/brandmail';
 import { LOGO_POR_DEFECTO_PNG } from '../src/logomarca';
 import { MUESTRAS as A } from './correos/muestras-a';
 import { MUESTRAS as B } from './correos/muestras-b';
@@ -42,12 +42,11 @@ async function main(): Promise<void> {
     process.exit(1);
   }
   fs.mkdirSync(carpeta, { recursive: true });
-  const logo = `data:image/png;base64,${imagenCabecera(LOGO_POR_DEFECTO_PNG).toString('base64')}`;
   const ficheros: { id: string; html: string }[] = [];
   for (const m of [...A, ...B]) {
     const { subject, ...msg } = m.msg;
-    const { html, text } = renderBrandMail(msg, CONTEXTO);
-    const visible = html.split(`cid:${CID_LOGO}`).join(logo);
+    const { html, text, imagenes } = renderBrandMail(msg, CONTEXTO);
+    const visible = imagenes.reduce((h, i) => h.replaceAll(`cid:${i.cid}`, `data:image/png;base64,${i.content.toString('base64')}`), html);
     const ruta = path.join(carpeta, `${m.id}.html`);
     fs.writeFileSync(ruta, visible);
     fs.writeFileSync(path.join(carpeta, `${m.id}.txt`), `Asunto: ${subject}\n\n${text}\n`);

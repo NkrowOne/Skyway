@@ -498,7 +498,7 @@ async function avisarClienteSinPagar(d: FilaDominio, expiraMs: number): Promise<
       saludoCorreo(ws.contact_name || ws.name),
       'No nos consta el pago de la factura de renovación de tu dominio. **Sin ese pago, el dominio no se renovará.**',
       'Al caducar dejarán de funcionar la web y el correo que lo utilicen, y otra persona podrá registrarlo. Tus demás servicios no cambian.',
-      'Si ya ha realizado el pago, no es necesario que hagas nada.',
+      'Si ya has realizado el pago, no es necesario que hagas nada.',
     ],
     details: [
       { label: 'Dominio', value: d.dominio },

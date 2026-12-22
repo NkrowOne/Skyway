@@ -727,7 +727,7 @@ terminar el servicio (cláusula 13 del contrato de encargo). La lógica está en
 
 Todos los correos salen por `renderBrandMail` (`server/src/brandmail.ts`), con la plantilla de Diseño:
 cabecera en tinta con el logotipo incrustado (`cid:`, nunca una imagen remota), el tipo de correo
-(`label`) sobre el título, preencabezado (`preheader`), resumen en caja (`details`), botón hecho con tabla, estilos
+(`label`) a la derecha, preencabezado (`preheader`), resumen en caja (`details`), botón hecho con tabla, estilos
 para el móvil y el modo oscuro, y `**negrita**` en los párrafos. El pie de un correo a un cliente sale
 de los ajustes y del perfil fiscal (marca, actividad, dirección de la oficina, web, soporte, WhatsApp,
 aviso legal y privacidad) y nunca lleva la razón social ni el NIF; `brandName()` ya no cae en la razón
@@ -738,8 +738,13 @@ pinta todos los tipos con las muestras de `server/scripts/correos/`. Un correo q
 dirección que no admite respuestas lleva `noReply`: va sin Reply-To, con el aviso al pie, y su texto
 no puede invitar a responder.
 
-La cabecera es una sola imagen opaca, con el logotipo ya pintado sobre la tinta (`bandacorreo.ts`,
-el mismo fichero que en Mailway). Gmail en el móvil, en modo oscuro, invierte los fondos pero no las
-imágenes: un logotipo blanco transparente quedaba sobre lavanda y no se leía. Ningún texto va encima
-de una imagen, ni una imagen transparente sobre un fondo de color. `capturas-correos` simula ese modo
-en las capturas `-gmail`.
+La cabecera mide 80 px de alto en cualquier pantalla y está hecha solo con imágenes opacas, con la
+tinta dentro (`bandacorreo.ts`, el mismo fichero que en Mailway): el logotipo, el tipo de correo y un
+relleno liso que se estira entre los dos. Gmail en el móvil, en modo oscuro, invierte los fondos y los
+textos pero no las imágenes: un logotipo blanco transparente quedaba sobre lavanda y no se leía. El
+tipo de correo se pinta con las letras de `letrascorreo.ts` (las genera `scripts/letras-correo.ts`) y va
+también como texto alternativo; si no cabe en un móvil de 320 px o tiene un carácter sin letra, sale en
+texto sobre el título. En el pie, el nombre es el logotipo, transparente y en un tono medio que se lee
+en claro y en oscuro. Son cuatro imágenes y Mailway admite cinco adjuntos por mensaje: con dos o más
+adjuntos propios, el pie lleva el nombre en texto. `capturas-correos` simula el modo oscuro de Gmail en
+las capturas `-gmail`.

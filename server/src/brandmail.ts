@@ -12,7 +12,7 @@
  */
 import { fireAlert, fireWorkspaceAlert } from './alerts';
 import { auditSystem } from './audit';
-import { bandaCorreo } from './bandacorreo';
+import { CID_LOGO, CID_LOGO_PIE, type ImagenCorreo, piezasCorreo } from './bandacorreo';
 import { getBillingProfile } from './company';
 import { getSetting, getWorkspace, setSetting } from './db';
 import { leerAjustesWhatsapp, lineaWhatsapp, telefonoLegible } from './whatsappavisos';
@@ -297,8 +297,6 @@ export function saludoCorreo(nombre: string | null | undefined): string {
   return n ? `Hola, ${n}:` : 'Hola:';
 }
 
-/** Identificador del logotipo en el mensaje (`cid:`). */
-export const CID_LOGO = 'logo-marca@correo';
 /** Ancho al que se pinta el logotipo; el alto sale de su proporción (máximo 40). */
 const ANCHO_LOGO = 132;
 const ALTO_MAX_LOGO = 40;
@@ -330,9 +328,9 @@ function espaciosDuros(html: string): string {
 }
 
 /** Párrafos con sus saltos de línea y su negrita (`**…**`), escapados. */
-/** Un IBAN (ES00 0000 …) no se parte entre líneas. */
+/** Un IBAN (ES00 0000 …) no se parte entre líneas, salvo en las pantallas más estrechas (`.iban`). */
 function ibanSinCortes(html: string): string {
-  return html.replace(/\b([A-Z]{2}\d{2}(?: ?[0-9A-Z]{4}){3,7}(?: ?[0-9A-Z]{1,4})?)\b/g, '<span style="white-space:nowrap;">$1</span>');
+  return html.replace(/\b([A-Z]{2}\d{2}(?: ?[0-9A-Z]{4}){3,7}(?: ?[0-9A-Z]{1,4})?)\b/g, '<span class="iban" style="white-space:nowrap;">$1</span>');
 }
 
 function parrafoHtml(texto: string): string {
@@ -348,14 +346,6 @@ function sinMarcas(texto: string): string {
 /** Los códigos (PRE-2026-0001, FAC-…) no se parten al final de una línea. */
 function tituloHtml(titulo: string): string {
   return escapeHtml(titulo).replace(/\b([A-Z]{2,6}-[0-9A-Z-]{3,})\b/g, '<span style="white-space:nowrap;">$1</span>');
-}
-
-/**
- * La imagen que se adjunta con `CID_LOGO`: la cabecera compuesta o, si el PNG
- * no se puede leer, el logotipo tal cual.
- */
-export function imagenCabecera(logo: Buffer): Buffer {
-  return bandaCorreo(logo) ?? logo;
 }
 
 /** Alto del logotipo pintado a 132 px de ancho, sin pasar de 40. */
@@ -381,18 +371,20 @@ const ETIQUETA_CORTA = 14;
  * Estilos que no caben en línea: el móvil (menos de 620 px) y el modo oscuro
  * de Apple Mail y otros. Gmail y Outlook los ignoran, se quedan con los de en
  * línea y en modo oscuro invierten los colores, pero no las imágenes: por eso
- * la cabecera es una imagen con su fondo dentro (`bandacorreo.ts`).
+ * la cabecera son imágenes con su fondo dentro (`bandacorreo.ts`).
  */
 const ESTILOS = [
   '@media (max-width:620px){',
   '.caja{border-radius:0!important;border-left:0!important;border-right:0!important}',
   '.exterior-td{padding:0!important}',
   '.pad{padding-left:22px!important;padding-right:22px!important}',
+  '.mar{width:22px!important}',
   '.btn{width:100%!important}',
   '.btn a{display:block!important;text-align:center}',
   'h1{font-size:22px!important}',
   '.res-td{padding-left:16px!important;padding-right:16px!important}',
   '}',
+  '@media (max-width:374px){.iban{white-space:normal!important}}',
   '@media (prefers-color-scheme:dark){',
   'body,.exterior{background:#0b0f19!important}',
   '.caja{background:#161b28!important;border-color:#262c3b!important}',
@@ -423,11 +415,11 @@ function hostDe(url: string): string {
 }
 
 /** Pie del correo a un cliente: solo los datos que estén en los ajustes. */
-function pieCliente(ctx: ContextoMarca): { html: string; text: string[] } {
+function pieCliente(ctx: ContextoMarca, logoPie: string | null): { html: string; text: string[] } {
   const web = ctx.publicUrl ? safeLink(ctx.publicUrl) : null;
   const enlace = (href: string, texto: string) => `<a href="${escapeHtml(href)}" class="val" style="color:${TINTA};">${escapeHtml(texto)}</a>`;
   const lineasHtml = [
-    lineaPie([`<strong class="val" style="color:${TINTA};">${escapeHtml(ctx.brand)}</strong>`, ctx.activity ? escapeHtml(ctx.activity) : '']),
+    lineaPie([logoPie ?? `<strong class="val" style="color:${TINTA};">${escapeHtml(ctx.brand)}</strong>`, ctx.activity ? escapeHtml(ctx.activity) : '']),
     ctx.address ? escapeHtml(ctx.address) : '',
     lineaPie([
       web ? enlace(web, hostDe(web)) : '',
@@ -452,14 +444,15 @@ const PIE_INTERNO = 'Aviso interno de Skyway para la administración. No se env�
 
 /**
  * Monta las versiones HTML y de texto de un correo de marca. Pura: la usan las
- * pruebas y el script de capturas. `html` lleva el logotipo por `cid:` (hay
- * que adjuntarlo en línea con `CID_LOGO`); `htmlSinLogo`, la marca en texto,
- * para un transporte que no admite imágenes en línea.
+ * pruebas y el script de capturas. `html` lleva la cabecera y el logotipo por
+ * `cid:` (hay que adjuntar `imagenes` en línea); `htmlSinLogo`, la marca en
+ * texto, para un transporte que no admite imágenes en línea.
  */
 export function renderBrandMail(
   msg: Pick<BrandMail, 'heading' | 'paragraphs' | 'action' | 'details' | 'footnote' | 'choices' | 'label' | 'preheader' | 'internal' | 'showUrl' | 'noReply'>,
   contexto: ContextoMarca | string = contextoMarca(),
-): { html: string; htmlSinLogo: string; text: string } {
+  ajustes: { logoEnPie?: boolean } = {},
+): { html: string; htmlSinLogo: string; text: string; imagenes: ImagenCorreo[] } {
   const ctx: ContextoMarca =
     typeof contexto === 'string'
       ? { brand: contexto, logo: null, activity: '', address: '', publicUrl: '', supportEmail: '', whatsapp: '' }
@@ -481,7 +474,16 @@ export function renderBrandMail(
     .filter((c): c is { label: string; url: string } => !!c.url && c.label.length > 0);
   const copiaEsto = 'Si el botón no funciona, copia esta dirección en el navegador:';
   const nota = [msg.footnote, msg.noReply ? AVISO_SIN_RESPUESTA : ''].filter(Boolean).join('\n\n');
-  const pie = msg.internal ? { html: escapeHtml(PIE_INTERNO), text: [PIE_INTERNO] } : pieCliente({ ...ctx, brand: marca });
+  const logo = ctx.logo ? medidasLogo(ctx.logo) : null;
+  const piezas = ctx.logo && logo ? piezasCorreo(ctx.logo, logo.width, marca, etiquetaTipo) : null;
+  const logoPie = msg.internal || ajustes.logoEnPie === false ? null : (piezas?.logoPie ?? null);
+  const pie = (conLogo: boolean) =>
+    msg.internal ? { html: escapeHtml(PIE_INTERNO), text: [PIE_INTERNO] } : pieCliente({ ...ctx, brand: marca }, conLogo ? logoPie : null);
+  const imagenes = piezas
+    ? piezas.imagenes.filter((i) => i.cid !== CID_LOGO_PIE || logoPie)
+    : ctx.logo
+      ? [{ cid: CID_LOGO, filename: 'logo.png', content: ctx.logo }]
+      : [];
 
   const P = (texto: string) => `<p class="txt" style="margin:0 0 16px;font-size:16px;line-height:1.6;color:${TINTA};">${parrafoHtml(texto)}</p>`;
   const boton = (url: string, texto: string, secundario: boolean) =>
@@ -491,28 +493,24 @@ export function renderBrandMail(
     '</td></tr></table>';
 
   const cabecera = (conLogo: boolean) => {
-    if (conLogo && ctx.logo && bandaCorreo(ctx.logo)) {
-      // El color y la letra de la imagen son para su texto alternativo, si el programa no la muestra.
-      return (
-        `<tr><td style="background:${TINTA};padding:0;">` +
-        `<img src="cid:${CID_LOGO}" width="${ANCHO_CAJA}" alt="${escapeHtml(marca)}" style="display:block;width:100%;height:auto;border:0;outline:none;text-decoration:none;font-size:20px;font-weight:700;color:#ffffff;">` +
-        '</td></tr>'
-      );
-    }
-    const logo = conLogo && ctx.logo ? medidasLogo(ctx.logo) : null;
-    const marcaHtml = logo
+    if (conLogo && piezas) return piezas.cabecera;
+    const marcaHtml = conLogo && logo
       ? `<img src="cid:${CID_LOGO}" width="${logo.width}" height="${logo.height}" alt="${escapeHtml(marca)}" style="display:block;border:0;outline:none;text-decoration:none;">`
       : // Sin logotipo: la marca en blanco con el guion cian, el motivo del logotipo.
         // El cursor cian es de Nubimio: con otra marca no se pone.
         `<span style="font-size:20px;font-weight:700;letter-spacing:-.01em;color:#ffffff;">${escapeHtml(marca)}</span>` +
         (marca.toLowerCase() === 'nubimio' ? '<span style="font-size:20px;font-weight:700;color:#0bb5d8;">_</span>' : '');
-    return `<tr><td class="pad cab" style="background:${TINTA};padding:26px 36px;">${marcaHtml}</td></tr>`;
+    return `<tr><td class="pad cab" style="background:${TINTA};padding:26px 36px;"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td style="vertical-align:middle;">${marcaHtml}</td>${
+      etiquetaTipo
+        ? `<td align="right" style="vertical-align:middle;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:#a3aab8;">${escapeHtml(etiquetaTipo)}</td>`
+        : ''
+    }</tr></table></td></tr>`;
   };
 
-  const cuerpo = [
+  const cuerpo = (conLogo: boolean) => [
     `<tr><td class="pad" style="padding:36px 36px 8px;">`,
-    // Fuera de la cabecera: su texto cambia de color con el fondo; la imagen, no.
-    etiquetaTipo
+    // Solo si no cabe en la imagen de la cabecera.
+    conLogo && piezas && !piezas.tipoEnCabecera && etiquetaTipo
       ? `<p class="sub" style="margin:0 0 10px;font-size:12px;line-height:1.4;letter-spacing:.06em;text-transform:uppercase;color:${GRIS};">${escapeHtml(etiquetaTipo)}</p>`
       : '',
     `<h1 style="margin:0 0 18px;font-size:26px;line-height:1.25;font-weight:700;letter-spacing:-.01em;color:${TINTA};">${tituloHtml(heading)}</h1>`,
@@ -537,7 +535,7 @@ export function renderBrandMail(
     nota ? `<p class="sub" style="margin:18px 0 0;font-size:14px;line-height:1.55;color:${GRIS};">${parrafoHtml(nota)}</p>` : '',
     '</td></tr>',
     `<tr><td class="pad" style="padding:28px 36px 32px;"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" class="linea" style="border-top:1px solid ${LINEA};"><tr>` +
-      `<td class="sub" style="padding-top:20px;font-size:12px;line-height:1.6;color:${GRIS};">${pie.html}</td></tr></table></td></tr>`,
+      `<td class="sub" style="padding-top:20px;font-size:12px;line-height:1.6;color:${GRIS};">${pie(conLogo).html}</td></tr></table></td></tr>`,
   ].join('');
 
   const montar = (conLogo: boolean) =>
@@ -553,7 +551,7 @@ export function renderBrandMail(
       '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" class="exterior" style="background:#eef1f5;"><tr><td align="center" class="exterior-td" style="padding:32px 12px;">',
       `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" class="caja" style="max-width:${ANCHO_CAJA}px;background:#ffffff;border-radius:20px;overflow:hidden;border:1px solid ${LINEA};font-family:${FUENTE};">`,
       cabecera(conLogo),
-      cuerpo,
+      cuerpo(conLogo),
       '</table></td></tr></table></body></html>',
     ].join('');
 
@@ -565,8 +563,8 @@ export function renderBrandMail(
   if (opciones.length > 0) lineas.push('');
   if (enlace) lineas.push(`${etiqueta}: ${enlace}`, '');
   if (nota) lineas.push(sinMarcas(nota), '');
-  lineas.push('--', ...pie.text);
-  return { html: montar(true), htmlSinLogo: montar(false), text: lineas.join('\n') };
+  lineas.push('--', ...pie(false).text);
+  return { html: montar(true), htmlSinLogo: montar(false), text: lineas.join('\n'), imagenes };
 }
 
 /**
@@ -581,6 +579,9 @@ function conLineaWhatsapp(msg: BrandMail): BrandMail {
   return { ...msg, footnote: msg.footnote ? `${msg.footnote}\n\n${linea}` : linea };
 }
 
+/** Adjuntos que admite Mailway por mensaje (`MAX_ADJUNTOS`), contando las imágenes en línea. */
+const MAX_ADJUNTOS_MAILWAY = 5;
+
 /** Envía un correo de marca por el transporte elegido. Nunca lanza: devuelve el motivo si no se ha podido. */
 export async function sendBrandMail(msg: BrandMail): Promise<{ ok: true; transport?: 'smtp' | 'mailway' } | { ok: false; error: string }> {
   try {
@@ -590,8 +591,9 @@ export async function sendBrandMail(msg: BrandMail): Promise<{ ok: true; transpo
     const conLinea = conLineaWhatsapp(msg);
     // Si la nota ya invita a escribir por WhatsApp (con su código), el número no se repite en el pie.
     const ctx = conLinea === msg ? contextoMarca() : { ...contextoMarca(), whatsapp: '' };
-    const { html, htmlSinLogo, text } = renderBrandMail(conLinea, ctx);
-    const logo = ctx.logo ? [{ filename: 'logo.png', content: imagenCabecera(ctx.logo), contentType: 'image/png', contentId: CID_LOGO }] : [];
+    // Con las cuatro imágenes de la marca solo cabe un adjunto propio: con más, el pie lleva el nombre en texto.
+    const propios = msg.attachments ?? [];
+    const { html, htmlSinLogo, text, imagenes } = renderBrandMail(conLinea, ctx, { logoEnPie: propios.length + 4 <= MAX_ADJUNTOS_MAILWAY });
     const r = await deliverMail(
       {
         to,
@@ -601,7 +603,7 @@ export async function sendBrandMail(msg: BrandMail): Promise<{ ok: true; transpo
         htmlSinImagenes: htmlSinLogo,
         // Vacío (y no `undefined`): con `undefined`, el transporte pondría el de soporte.
         replyTo: msg.noReply ? '' : EMAIL_RE.test(replyTo) ? replyTo : undefined,
-        attachments: [...logo, ...(msg.attachments ?? [])],
+        attachments: [...imagenes.map((i) => ({ filename: i.filename, content: i.content, contentType: 'image/png', contentId: i.cid })), ...propios],
       },
       { kind: msg.kind ?? 'brand', workspaceId: msg.workspaceId ?? null, idempotencyKey: msg.idempotencyKey },
     );
