@@ -4,13 +4,14 @@
  * Área de clientes, la web de Nubimio) pregunta aquí en vez de mirar las
  * claves de cada proveedor.
  *
- * - Tarjeta: Stripe (Checkout), si hay clave.
+ * - Tarjeta: Stripe (Checkout), si hay clave. Con la de pruebas, solo en las
+ *   cuentas de prueba (`stripeDisponible`).
  * - Transferencia: a la cuenta propia del perfil fiscal (IBAN español). Con
  *   Qonto conectado, el cobro se concilia solo (`transferencias.ts`); sin él,
  *   lo registra una persona. La transferencia por Stripe (IBAN virtual
  *   extranjero) ya no se ofrece.
  */
-import { getBillingProfile, getStripeSecretKey } from './company';
+import { getBillingProfile, stripeDisponible } from './company';
 import { qontoConectado } from './qonto';
 
 export interface MetodosDeCobro {
@@ -19,7 +20,7 @@ export interface MetodosDeCobro {
 }
 
 export function metodosDeCobro(): MetodosDeCobro {
-  const tarjeta = !!getStripeSecretKey();
+  const tarjeta = stripeDisponible();
   const iban = !!getBillingProfile().iban.trim();
   const qonto = qontoConectado();
   return {

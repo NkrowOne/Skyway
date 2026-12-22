@@ -12,6 +12,7 @@
  */
 import { fireAlert, fireWorkspaceAlert } from './alerts';
 import { auditSystem } from './audit';
+import { getStripeKeyMode } from './company';
 import { getInvoice, negocioGet } from './db';
 
 /** Eventos de Stripe que solo avisan. */
@@ -151,4 +152,24 @@ export function avisoDeStripe(event: { id?: unknown; type: string; data?: { obje
       return;
     }
   }
+}
+
+/**
+ * Aviso firmado de un modo distinto al de la clave guardada: no se concilia. Con
+ * la clave de pruebas y un cobro real hay dinero sin imputar; al revés, sobra un
+ * secreto de webhook de pruebas.
+ */
+export function avisoDeOtroModo(event: { id?: unknown; type?: unknown; livemode?: unknown }): void {
+  const aviso = event?.livemode === true ? 'real' : event?.livemode === false ? 'de prueba' : 'sin modo';
+  const clave = getStripeKeyMode() === 'test' ? 'de pruebas' : 'real';
+  const tipo = texto(event?.type) ?? 'sin tipo';
+  auditSystem('stripe_aviso_otro_modo', `${texto(event?.id) ?? 'sin id'} · ${tipo} · aviso ${aviso}, clave ${clave}`);
+  fireAlert({
+    severity: aviso === 'real' ? 'critical' : 'warning',
+    type: 'stripe_modo_distinto',
+    title: 'Aviso de Stripe de otro modo',
+    message: `Stripe ha enviado un aviso ${aviso} (${tipo}) y la clave guardada es ${clave}. No se ha registrado ningún cobro.`,
+    explanation: 'La clave secreta y el secreto del webhook tienen que ser del mismo modo. Revísalos en Contabilidad → Ajustes y comprueba en Stripe si hay un pago por registrar.',
+    dedupeKey: `stripe:modo:${aviso}`,
+  });
 }

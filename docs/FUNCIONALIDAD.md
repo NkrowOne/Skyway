@@ -3345,6 +3345,19 @@ sus sesiones solo admiten tarjeta. La vuelta solo puede ser del origen de la
 URL pública del Área de clientes. Detalle en AREA-CLIENTES.md, «Pago con
 tarjeta».
 
+**Modo de prueba de Stripe** (`company.ts`: `stripeAdmiteCuenta`,
+`stripeDisponible`, `esDelModoDeStripe`). Una clave `sk_test_` o `rk_test_` es de
+pruebas; cualquier otra, real. Con la de pruebas, la tarjeta solo se ofrece y
+solo se concilia en las cuentas de prueba (`stripeTestAccounts` de
+`PUT /api/billing/profile`, vacío de fábrica; Contabilidad → Ajustes): sin eso,
+la tarjeta pública 4242… activaría servicios sin pagar. Un aviso del webhook
+cuyo `livemode` no coincide con el modo de la clave responde 200, no cobra nada
+y crea una alerta (`stripe_modo_distinto`).
+
+La forma de cobro (`payment_method`) se guarda al cobrar, nunca al crear el
+enlace: así un segundo pago por otra vía sale como `cobro_duplicado`, con su
+alerta.
+
 ### 6.4 Lanzar cliente y aprovisionamiento (`provision.ts`, `routes/launch.ts`)
 
 Regla de partida: **todo cambio de servicio pasa por un presupuesto**, que es el

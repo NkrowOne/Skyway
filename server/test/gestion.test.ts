@@ -507,6 +507,7 @@ describe('lo que la clave no puede cambiar dentro de una ruta permitida', () => 
       { stripeSecretKey: '' },
       { stripeWebhookSecret: 'whsec_intruso' },
       { stripePublishableKey: 'pk_live_intruso' },
+      { stripeTestAccounts: ['wsp_intruso'] },
       { smtpHost: 'smtp.malo.test' },
       { smtpHost: '' },
       { smtpPort: 2525 },
