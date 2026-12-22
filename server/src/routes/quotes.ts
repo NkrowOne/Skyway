@@ -7,6 +7,7 @@ import { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fas
 import { ZodError, z } from 'zod';
 import { currentUser, requireAdmin, requireAuth } from '../auth';
 import { audit } from '../audit';
+import { anotarRebaja, cobroAMano } from '../avisoprecios';
 import { ClientAccountError } from '../clientaccounts';
 import {
   QuoteError,
@@ -274,7 +275,11 @@ export async function quoteRoutes(app: FastifyInstance): Promise<void> {
       if (mal) return reply.code(400).send({ error: mal, code: 'validation' });
     }
     const r = markQuotePaid(q, actorOf(req), paidAt);
-    if (!q.paid_at) audit(req, 'quote_paid', { type: 'quote', id: q.id, detail: q.number });
+    if (!q.paid_at) {
+      audit(req, 'quote_paid', { type: 'quote', id: q.id, detail: q.number });
+      const { currency, totals } = quoteAdminView(q);
+      anotarRebaja(req, `Presupuesto ${q.number}`, cobroAMano(totals.dueOnAccept.totalCents, currency), { type: 'quote', id: q.id });
+    }
     return { quote: quoteAdminView(r) };
   });
 

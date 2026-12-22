@@ -4,6 +4,7 @@ import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { requireAdmin, requireAuth } from '../auth';
 import { audit } from '../audit';
+import { anotarRebaja, rebajaDeAutomatizacion } from '../avisoprecios';
 import { exigirSesionDeSkyway } from '../gestionauth';
 import { getInvoice, getSetting, listAllInvoices, listStripeCobros, quoteRefsByInvoice, setSetting } from '../db';
 import { avisarCambioDeEmisor } from '../legal';
@@ -270,8 +271,10 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     if (body.emailOnRenewal === true && !mailReady()) {
       return reply.code(400).send({ error: 'Configura primero el correo saliente para poder recordar las renovaciones a los clientes.' });
     }
+    const antes = getBillingAutomation();
     const automation = setBillingAutomation(body);
     audit(req, 'billing_automation_updated', { type: 'system', id: 'billing', detail: `auto-emisión ${automation.autoIssue ? 'on' : 'off'}` });
+    anotarRebaja(req, 'Facturación automática', rebajaDeAutomatizacion(antes, automation), { type: 'system', id: 'billing' });
     return { ok: true, automation };
   });
 

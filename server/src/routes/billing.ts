@@ -5,6 +5,7 @@ import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { assertWorkspaceAccess, currentUser, requireAdmin, requireAuth } from '../auth';
 import { audit, auditSystem } from '../audit';
+import { anotarRebaja, nombreFactura, rebajaDeFactura, rebajaDeRectificativa } from '../avisoprecios';
 import {
   assignSeriesNumber,
   createInvoice,
@@ -1898,7 +1899,9 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
       }
     }
     audit(req, 'invoice_updated', { type: 'invoice', id, detail: body.status ?? 'edición' });
-    return { invoice: publicInvoice(getInvoice(id)!) };
+    const actual = getInvoice(id)!;
+    anotarRebaja(req, nombreFactura(actual), rebajaDeFactura(inv, actual), { type: 'invoice', id });
+    return { invoice: publicInvoice(actual) };
   });
 
   // Solo se pueden borrar borradores; una factura emitida se conserva (se anula).
@@ -1912,6 +1915,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
     deleteInvoice(id); // devuelve además sus cargos puntuales a 'pending'
     rewindAnchorIfLast(inv);
     audit(req, 'invoice_deleted', { type: 'invoice', id });
+    anotarRebaja(req, nombreFactura(inv), rebajaDeFactura(inv, null), { type: 'invoice', id });
     return { ok: true };
   });
 
@@ -2019,6 +2023,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
       plan_name: original.plan_name,
     });
     audit(req, 'invoice_rectified', { type: 'invoice', id: inv.id, detail: `rectifica ${original.number ?? original.id}` });
+    anotarRebaja(req, nombreFactura(original), rebajaDeRectificativa(inv), { type: 'invoice', id: inv.id });
     reply.code(201);
     return { invoice: publicInvoice(inv) };
   });
