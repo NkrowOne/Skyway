@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { requireAdmin, requireAuth, requireManager } from '../auth';
 import { audit } from '../audit';
 import { PRIMERA_CUOTA_MESES_MAX, createProduct, deleteProduct, getProduct, listProducts, listTiers, productInUse, replaceTiers, updateProduct } from '../db';
+import { anotarRebaja, rebajaDeProducto } from '../avisoprecios';
 import { sanitizeModules } from '../modules';
 import { Provision, parseProvision, provisionRefError, provisionSchema } from '../provision';
 import { PriceTierRow, ProductRow } from '../types';
@@ -265,6 +266,7 @@ export async function productRoutes(app: FastifyInstance): Promise<void> {
       fields.archived = 0;
       if (body.active === undefined) fields.active = 1;
     }
+    const tramosAntes = listTiers(id);
     updateProduct(id, fields);
     if (body.tiers !== undefined) replaceTiers(id, body.tiers);
     const updated = getProduct(id)!;
@@ -274,6 +276,7 @@ export async function productRoutes(app: FastifyInstance): Promise<void> {
       id,
       ...(restored || cambios ? { detail: [p.name, cambios].filter(Boolean).join(' · ').slice(0, 300) } : {}),
     });
+    anotarRebaja(req, `Producto «${p.name}»`, rebajaDeProducto(p, updated, tramosAntes, listTiers(id)), { type: 'product', id });
     return { product: publicProduct(updated, listTiers(id)) };
   });
 
@@ -285,10 +288,12 @@ export async function productRoutes(app: FastifyInstance): Promise<void> {
     if (productInUse(id)) {
       updateProduct(id, { archived: 1, active: 0 });
       audit(req, 'product_archived', { type: 'product', id, detail: p.name });
+      anotarRebaja(req, `Producto «${p.name}»`, ['activo → archivado'], { type: 'product', id });
       return { ok: true, archived: true };
     }
     deleteProduct(id);
     audit(req, 'product_deleted', { type: 'product', id, detail: p.name });
+    anotarRebaja(req, `Producto «${p.name}»`, ['eliminado'], { type: 'product', id });
     return { ok: true, archived: false };
   });
 }

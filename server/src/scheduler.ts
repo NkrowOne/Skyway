@@ -12,6 +12,7 @@ import { renovarContrasenasInvalidadas } from './mailwayrenovacion';
 import { paqueteFacturasTick } from './paquetefacturas';
 import { documentosTick } from './documentos';
 import { plazosTick } from './plazos';
+import { registrosContenedoresTick } from './registroscontenedores';
 import { exportacionesTick } from './exportaciones';
 import { cuentaTick } from './cuentanubimio';
 import { pedidosImpagadosTick } from './pedidosimpagados';
@@ -23,6 +24,7 @@ import { respuestasIaTick } from './respuestasia';
 import { whatsappTick } from './whatsapp';
 import { cortesImpagoTick } from './corteimpago';
 import { renovacionesTick } from './renovaciones';
+import { avisoPreciosTick } from './avisoprecios';
 import { pendientesTick } from './resumendiario';
 import { createSystemBackup, listSystemBackups, pruneSystemBackups } from './sysbackup';
 import { DatabaseConfig } from './types';
@@ -139,6 +141,9 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   // Plazos de conservación (RGPD 3): actividad, correo enviado, captación y
   // aceptaciones del contrato; una vez al día como mucho y nunca lanza.
   plazosTick(nowDate.getTime());
+  // Registros de todos los contenedores del servidor: 90 días como máximo. Una
+  // vez al día, sin esperarla; nunca lanza ni se solapa.
+  void registrosContenedoresTick(nowDate.getTime());
   // ZIP de exportaciones caducados (7 días) y preparaciones interrumpidas.
   void exportacionesTick(nowDate.getTime());
   // Cuenta Nubimio: Mailway sabe adónde lleva «Accede con tu cuenta…». Solo
@@ -149,6 +154,8 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   void vigilarDominiosTick(nowDate.getTime());
   // «Pendiente»: alertas de lo que nadie avisaba y resumen diario al propietario (no dependen de Docker; nunca lanza).
   await pendientesTick(nowDate);
+  // Precios rebajados desde el panel de Nubimio que un reinicio dejó sin avisar.
+  await avisoPreciosTick();
   if (!(await dockerAvailable())) return;
   try {
     // Contraseñas de aplicación que Mailway ha invalidado al cambiar de motor:

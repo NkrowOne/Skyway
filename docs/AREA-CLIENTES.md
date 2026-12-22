@@ -102,7 +102,7 @@ mensaje>` en `400 validation`). Importes en céntimos; fechas en milisegundos.
 | `POST /api/portal/access/verify` | `{ token }` → `{ user: { id, email, role }, workspace: { id, name } }` o `401 invalid_token` |
 | `GET /api/portal/quotes/by-token/:token` | `{ quote }` (marca «visto») |
 | `GET /api/portal/quotes/by-token/:token/pdf` | PDF |
-| `POST /api/portal/quotes/by-token/:token/accept` | `QuoteAcceptInput` (con `acceptLegal: true` y `legalVersions: { encargo, dominios }`, las versiones de `quote.legalDocuments` que ha visto el cliente) → `{ quote, account: { created, accessEmailSent } }`; `409 legal_not_configured` sin versiones en el panel, `409 legal_changed` si se publicó otra (ver «Contrato de encargo») |
+| `POST /api/portal/quotes/by-token/:token/accept` | `QuoteAcceptInput` (con `acceptLegal: true` y `legalVersions: { encargo, dominios }`, las versiones de `quote.legalDocuments` que ha visto el cliente, y `legalHashes: { encargo: { texto, partes }, dominios }`, obligatorio si la web publica sus huellas) → `{ quote, account: { created, accessEmailSent } }`; `409 legal_not_configured` sin versiones en el panel, `409 legal_changed` si se publicó otra (ver «Contrato de encargo») |
 | `POST /api/portal/quotes/by-token/:token/reject` | `{ reason? }` → `{ quote }` |
 | `POST /api/portal/quotes/by-token/:token/comment` | `{ message }` (10-2000) → `{ quote }` |
 | `POST /api/portal/quotes/by-token/:token/transfer-notice` | `{ ok: true, transferNotifiedAt }` |
@@ -122,7 +122,7 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 | `GET /api/portal/accounts/:ws/quotes/:id/pdf` | PDF |
 | `POST /api/portal/accounts/:ws/quotes/:id/accept` · `reject` · `comment` · `transfer-notice` · `stripe-link` | Igual que por enlace |
 | `GET /api/portal/accounts/:ws/legal` | `{ documentos: [{ documento, titulo, version, url, aceptada: { version, at } \| null, pendiente }] }` (también en `overview.legal`) |
-| `POST /api/portal/accounts/:ws/legal/accept` | `{ name, accept: true, versions: { encargo, dominios } }` → `{ documentos }`; pone en marcha lo que esperaba al contrato |
+| `POST /api/portal/accounts/:ws/legal/accept` | `{ name, accept: true, versions: { encargo, dominios }, hashes }` (`hashes`, como `legalHashes`) → `{ documentos }`; pone en marcha lo que esperaba al contrato |
 | `GET /api/portal/accounts/:ws/documentos` | `{ documentos: [{ id, referencia, tipo, tipoTitulo, titulo, version, estado, creado, enviado, firmado }] }`; nunca los borradores |
 | `GET /api/portal/accounts/:ws/documentos/:doc` | `{ documento: { …, aconsejaCertificado, declaracion, ficheros: [{ clase, sha256, bytes, creado }], firmas: [{ parte, metodo, nombre, calidad, at }] }, calidades, maxBytes }` |
 | `GET /api/portal/accounts/:ws/documentos/:doc/ficheros/:clase` | el PDF (`original`, `firmado` o `justificante`), como adjunto; cada descarga queda registrada |
@@ -563,7 +563,22 @@ esa misma versión. Guarda el texto y su SHA-256 en `textos_legales`, y cada
 aceptación apunta a esa huella. Si algo no cuadra, avisa a la administración y no
 adopta nada. Tras la primera lectura buena, si la web no contesta la aceptación
 responde `503 legal_unavailable`; antes de ella, o con la lectura apagada, vale la
-versión puesta a mano. Ningún token la escribe.
+versión puesta a mano. Ningún token la escribe. Con la web más de una hora sin
+leer, se avisa a la administración una vez al día.
+
+Si la web publica la huella de cada texto (`huella` y `huellaPartes`; formato en
+`docs/PLATAFORMA.md` de Nubimio, «Huella de los textos legales»), Skyway la
+calcula otra vez desde la página (`legaltexto.ts`; la dirección de cada enlace
+cuenta como texto) y además:
+
+- La aceptación tiene que traer la huella de lo que vio el cliente
+  (`legalHashes`, o `hashes` en `legal/accept`). Si falta o no es la vigente,
+  `409 legal_changed`.
+- Las cláusulas y los subencargados no cambian dentro de una versión: si ocurre,
+  no se acepta nada (`503 legal_unavailable`) y se avisa, hasta que se publique
+  una versión nueva o vuelva el texto anterior.
+- Si solo cambian los datos de Nubimio (titular, NIF, domicilio), se guarda otra
+  copia y la versión sigue.
 
 Conservación (RGPD 3, `plazos.ts`): las aceptaciones se guardan mientras dure el
 contrato. Al eliminar la cuenta se anota el fin en `contratos_fin` y se borran 5
@@ -575,7 +590,7 @@ desde su última aceptación.
 | Método y ruta | Qué hace |
 |---|---|
 | `GET /api/portal-admin/settings` · `PUT` | `PortalSettings` (incluye `selfService: { ai, mail, team }`, que el `PUT` acepta parcial, y desde la 0.48 `activity` y `whatsapp` del pie de los correos) y además `skywayUrl`, `skywayUrlFromEnv` y `customLogo` (solo lectura) |
-| `GET /api/portal-admin/logo` · `PUT` · `DELETE` | Logotipo de los correos de marca (0.48+): el `GET` devuelve el PNG que llevan (el subido o el de Nubimio); el `PUT` (`{ png: base64 }`, PNG claro de 200 KB como mucho, comprobado por su contenido) y el `DELETE` exigen la sesión del navegador y no están en `RUTAS_GESTION` |
+| `GET /api/portal-admin/logo` · `PUT` · `DELETE` | Logotipo de los correos de marca (0.48+): el `GET` devuelve el PNG que llevan (el subido o el de Nubimio); el `PUT` (`{ png: base64 }`, PNG claro de 200 KB como mucho, comprobado por su contenido) y el `DELETE` admiten la sesión o el token `sky_` de un administrador, nunca la clave `skg_` |
 | `GET /api/portal-admin/keys` | `{ keys: { id, name, prefix, status, createdAt, lastUsedAt }[] }` |
 | `POST /api/portal-admin/keys` | `{ name }` → `{ key, info }` (exige sesión de navegador; el secreto, una sola vez) |
 | `DELETE /api/portal-admin/keys/:id` | Revoca (exige sesión de navegador) |

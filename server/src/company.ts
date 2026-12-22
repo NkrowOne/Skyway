@@ -3,6 +3,7 @@
  * en `settings`; las claves secretas nunca se devuelven por la API (se exponen
  * como booleanos, igual que el token de GitHub).
  */
+import { guardarSecreto, leerSecreto, secretoIlegible } from './ajustessecretos';
 import { getSetting, setSetting } from './db';
 import { BillingProfile } from './types';
 import { safeParse } from './util';
@@ -38,11 +39,19 @@ export function setBillingProfile(profile: BillingProfile): void {
 }
 
 export function getStripeSecretKey(): string | null {
-  return getSetting('stripeSecretKey');
+  return leerSecreto('stripeSecretKey');
+}
+
+/** Si la clave secreta es de pruebas o real, solo por su prefijo: nunca sale nada de ella. `null` si no hay. */
+export function getStripeKeyMode(): 'test' | 'live' | 'unknown' | null {
+  const clave = getStripeSecretKey();
+  if (!clave) return null;
+  if (/^(sk|rk)_test_/.test(clave)) return 'test';
+  return /^(sk|rk)_live_/.test(clave) ? 'live' : 'unknown';
 }
 
 export function getStripeWebhookSecret(): string | null {
-  return getSetting('stripeWebhookSecret');
+  return leerSecreto('stripeWebhookSecret');
 }
 
 export function getStripePublishableKey(): string | null {
@@ -66,7 +75,16 @@ export interface SmtpSettings {
   fromName: string;
 }
 
+/**
+ * El servidor con el que se envía. Si la contraseña está guardada pero no se
+ * puede descifrar, no hay servidor: no se intenta enviar sin ella.
+ */
 export function getSmtpSettings(): SmtpSettings | null {
+  return secretoIlegible('smtpPass') ? null : getSmtpGuardado();
+}
+
+/** Lo guardado, para el formulario de Contabilidad: conserva el servidor aunque la contraseña no se pueda leer. */
+export function getSmtpGuardado(): SmtpSettings | null {
   const host = getSetting('smtpHost');
   const from = getSetting('smtpFrom');
   if (!host || !from) return null;
@@ -76,7 +94,7 @@ export function getSmtpSettings(): SmtpSettings | null {
     port: Number.isFinite(port) && port > 0 ? port : 587,
     secure: getSetting('smtpSecure') === '1',
     user: getSetting('smtpUser') ?? '',
-    pass: getSetting('smtpPass') ?? '',
+    pass: leerSecreto('smtpPass') ?? '',
     from,
     fromName: getSetting('smtpFromName') ?? '',
   };
@@ -87,7 +105,7 @@ export function setSmtpSettings(patch: Partial<SmtpSettings>): void {
   if (patch.port !== undefined) setSetting('smtpPort', String(patch.port));
   if (patch.secure !== undefined) setSetting('smtpSecure', patch.secure ? '1' : '0');
   if (patch.user !== undefined) setSetting('smtpUser', patch.user || null);
-  if (patch.pass !== undefined) setSetting('smtpPass', patch.pass || null);
+  if (patch.pass !== undefined) guardarSecreto('smtpPass', patch.pass || null);
   if (patch.from !== undefined) setSetting('smtpFrom', patch.from || null);
   if (patch.fromName !== undefined) setSetting('smtpFromName', patch.fromName || null);
 }

@@ -219,6 +219,8 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   'POST /api/provision/jobs/:id/cancel',
 
   // Catálogo y precios: productos, planes, suscripciones y cargos puntuales.
+  // Lo que reduce un cobro se anota y se avisa a la administración (`avisoprecios.ts`):
+  // una ruta nueva que cambie un precio llama también a `anotarRebaja`.
   'GET /api/products',
   'POST /api/products',
   'PATCH /api/products/:id',

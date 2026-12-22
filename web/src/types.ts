@@ -620,7 +620,7 @@ export interface AccountingInvoice {
 
 export interface BillingProfileResponse {
   profile: BillingProfile;
-  stripe: { hasSecretKey: boolean; hasWebhookSecret: boolean; publishableKey: string; bankTransfer?: boolean };
+  stripe: { hasSecretKey: boolean; secretKeyMode?: 'test' | 'live' | 'unknown' | null; hasWebhookSecret: boolean; publishableKey: string; bankTransfer?: boolean };
   /** Servidor de correo saliente. La contraseña nunca viaja: solo si la hay. */
   smtp: { configured: boolean; host: string; port: number; secure: boolean; user: string; from: string; fromName: string; hasPassword: boolean };
   invoiceSeq: number;

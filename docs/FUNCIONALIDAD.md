@@ -1285,6 +1285,27 @@ en la actividad `plazos_purgados` si borró algo.
 Las alertas resueltas tienen su propio plazo, más corto (90 días, `db.ts`).
 Los meses se cuentan por el calendario (UTC).
 
+**Registros de los contenedores: 90 días** (`registroscontenedores.ts`). Llevan
+las IP de las visitas. Docker solo acota el tamaño (`max-size` 10 MB × 3, en
+`docker/containers.ts` y en `docker-compose.yml`; vale para los contenedores que
+se crean después de ponerlo). Con el recorte activado, una vez al día Skyway
+lanza su propia imagen (`tools/recortar-registros.ts`; sin red, sin permisos
+adicionales y con `<raíz de Docker>/containers` como único montaje) y borra lo
+anterior a 90 días de los registros json-file de cada contenedor, por su id.
+- Lo vencido se sobrescribe con espacios, que el lector de Docker ignora. El
+  fichero no cambia de tamaño: si encoge, `docker logs` se bloquea hasta reiniciar
+  el contenedor. El dato desaparece, pero no libera disco, que ya limita la
+  rotación. Los ficheros rotados vencidos enteros sí se borran. Lo comprueba con
+  Docker `scripts/registros/prueba-real.sh`.
+- Los contenedores de Mailway (`mailway-*`) quedan fuera: el registro de su motor
+  es hoy la única copia del tráfico del correo (Ley 25/2007, 12 meses).
+- Una línea ilegible se conserva, y todo lo posterior. Eso, un fallo o un
+  fichero sin revisar abren un aviso en Alertas y se reintenta cada hora.
+- Apagado por defecto. Rutas, solo con la sesión del administrador:
+  `GET /api/system/registros` → `{ activo, dias, ultimo }`,
+  `PUT /api/system/registros` `{ activo }` y
+  `POST /api/system/registros/contar` → `{ cuenta }` (no cambia nada, 5/min).
+
 ### 3.2 Exportación de los datos de una cuenta (`exportaciones.ts`, RGPD 1)
 
 Tabla `exportaciones` (sin clave foránea: la fila es la prueba de la entrega y
@@ -1305,11 +1326,14 @@ los 7 días (`exportacionesTick`). Contenido, rutas y límites en
   `httpOnly`, `SameSite=Lax`, `Secure` sobre HTTPS, TTL 30 días. El `session_epoch`
   del usuario invalida todas las cookies previas al cambiar/restablecer contraseña.
   Rotar `jwtSecret` (Panel de seguridad) invalida **todas** las sesiones.
-- **Claves de Ajustes** (token global de GitHub y bot de Telegram): se guardan
-  cifradas (`ajustessecretos.ts`, AES-256-GCM con `registrador-secrets.key`, que
+- **Claves de Ajustes** (token global de GitHub, bot de Telegram, claves de
+  Stripe, contraseña del correo saliente, tokens de Mailway y token de
+  Cloudflare): se guardan cifradas (`ajustessecretos.ts`, AES-256-GCM con `registrador-secrets.key`, que
   está en la carpeta de datos y no en la base). Al arrancar se cifran las que
-  guardó una versión anterior; si falta la clave, el registro avisa de cuáles
-  hay que volver a guardar.
+  guardó una versión anterior. Si no se pueden descifrar, no se cobra ni se
+  envía con ellas ni se sustituyen: se genera una alerta crítica con las que hay
+  que volver a guardar (`avisosecretos.ts`). Volver a una versión anterior al
+  cifrado obliga a guardarlas otra vez.
 - **Tokens de API** (`sky_…`): se guardan **hasheados** (sha256); el valor en
   claro solo se muestra al crearlos. Heredan los permisos del usuario, son
   revocables y caducables, y quedan auditados. Crear tokens/passkeys exige
@@ -3475,6 +3499,14 @@ no tenga que guardar un token `sky_` de administrador, que lo puede todo
   guardado: responder distinto al acertar dejaría adivinarlos. El alta de
   cliente con clave de IA (`POST /api/clients/onboard` con `ai`) sigue
   exigiendo sesión del navegador.
+- **Aviso de precios a la baja** (`avisoprecios.ts`): lo que reduce un cobro y
+  llega con la clave de gestión (bajar un precio, ponerlo a 0, archivar o
+  eliminar en productos, planes, suscripciones, cargos y tarifas de IA, y el
+  descuento o el plan de una cuenta) queda en la auditoría como `price_lowered`,
+  con el valor anterior y el nuevo. La administración recibe un aviso agrupado,
+  un minuto después del último cambio, por los canales de Alertas y en el correo
+  de cada administrador, que la clave no puede cambiar. La auditoría es la cola:
+  un reinicio no pierde avisos.
 - **Límite por clave**: 1200 peticiones por minuto (`429 rate_limited` con
   `Retry-After`). Se cuenta en cuanto la clave es buena, también para lo que
   después se rechaza.
@@ -4188,7 +4220,7 @@ booleanos, igual que el token de GitHub).
 
 | Método | Ruta | Nivel | Descripción |
 | --- | --- | --- | --- |
-| GET | `/billing/profile` | admin | perfil fiscal del emisor (IVA/IRPF por defecto, modo Verifactu) + estado de Stripe (claves como booleanos) |
+| GET | `/billing/profile` | admin | perfil fiscal del emisor (IVA/IRPF por defecto, modo Verifactu) + estado de Stripe (claves como booleanos y `secretKeyMode`: `test`, `live`, `unknown` o null, según el prefijo) |
 | PUT | `/billing/profile` | admin | actualiza el perfil fiscal (incl. `defaultIrpfRate`, `sifMode`, `paymentTermsDays`); es parcial: solo cambia lo que se envía. Las claves de Stripe se guardan solo si se envían (`''` las borra). Vaciar `smtpHost` desactiva `emailOnIssue` y `emailOnOverdue` únicamente si no queda otro correo saliente (`mailReady()`) |
 | GET·PUT | `/billing/automation` | admin | automatización: `autoGenerate` (generar el borrador del ciclo), `autoIssue` (emitirlo automáticamente; opt-in, off por defecto), `emailOnIssue` (enviar la factura al cliente al emitirla), `emailOnOverdue` (avisar al cliente por correo en cada etapa de impago; opt-in, off por defecto), `emailOnRenewal` (recordar al cliente por correo, 30 y 7 días antes, cada renovación anual; opt-in, off por defecto) y umbrales de morosidad (`dunningGraceDays` ≤ `dunningCancelDays`). El `PUT` es parcial. Activar `emailOnIssue`, `emailOnOverdue` o `emailOnRenewal` sin correo saliente (`mailReady()`: Mailway o SMTP) da 400; la comprobación solo se hace al activarlos, así que el resto de ajustes se guarda aunque no haya correo |
 | GET | `/accounting/summary?months=` | admin | `totals` en la moneda principal (facturado/cobrado/pendiente/borrador/anulado, más `draftCount`, `pendingCount`, `overdue`, `overdueCount` y lo facturado y cobrado en el mes en curso: `monthInvoiced`, `monthPaid`), `monthStart`, serie mensual de ingresos y `byClient` completo, sin recorte (`invoiced`, `paid`, `pending`, `overdue`, `count` por cliente y moneda) |
@@ -4199,7 +4231,7 @@ booleanos, igual que el token de GitHub).
 | PUT | `/billing/qonto` | admin + sesión del navegador | `{ login, secretKey? }`: prueba la conexión, elige la cuenta del IBAN de las facturas y la guarda (sin `secretKey` conserva la anterior). 502 `code: qonto` si Qonto no la acepta |
 | DELETE | `/billing/qonto` | admin + sesión del navegador | quita la conexión y, si puede, el aviso en Qonto |
 | POST | `/billing/qonto/aviso` | admin + sesión del navegador | da de alta (o renueva) el aviso `v1/transactions` en Qonto hacia `/api/webhooks/qonto`, con un secreto nuevo; exige la URL pública https de Skyway |
-| POST | `/billing/qonto/leer` | admin + sesión del navegador | lee los ingresos ahora, sin esperar a la vuelta de 10 minutos |
+| POST | `/billing/qonto/leer` | admin (sesión o token, nunca `skg_`), 6 cada 10 min | lee los ingresos ahora, sin esperar a la vuelta de 10 minutos |
 
 **Pantalla (`/accounting`, `web/src/pages/Accounting.tsx` y
 `web/src/components/contabilidad/`).** Seis pestañas con URL propia
@@ -4397,7 +4429,7 @@ se respeta.
 | GET | `/ai/gateway/prices` | admin | precios por modelo (`ai_model_prices`) con proveedor, escritura de caché, tramo largo y tarifa de origen; PVP sugerido, PVP de referencia del catálogo, estado de la autoactualización (`sync`, con `catalogDates` por proveedor), tarifa de lista de cada modelo (`list_usd`: los catálogos internos corregidos con la última lectura; `anthropic_list_usd` y `anthropic_list_date` se conservan), `providers` (qué proveedores tienen clave) y `available`: los modelos de cualquier proveedor con tarifa conocida que aún no están permitidos (`provider`, `model`, `usd`, `source`, `date`, `listed`) |
 | PUT·DELETE | `/ai/gateway/prices/:model` | admin | fija/borra coste (€/M: entrada, caché leída, salida; opcionales: escritura de caché corta/larga y tramo largo) y `marginPct`. Tocar el coste marca la fila `manual`; cambiar solo el margen la deja en `auto`; borrarla la devuelve al automático (desde el panel la tarifa se repone en segundo plano; con un token o una clave de gestión, en el siguiente tic) |
 | POST | `/ai/gateway/prices/anthropic/load` | admin | carga ahora la tarifa de Anthropic (se conserva por compatibilidad; en el panel se usa «Permitir»): `fxRate` opcional (vacío = BCE; 400 si no hay cambio fiable), `currency`, `marginPct` (modelos nuevos), `allow` (añadir a los permitidos, sí por defecto), `models`; responde también `source` (`propia`/`anthropic`/`catálogo`) |
-| POST | `/ai/gateway/prices/sync` | admin+sesión | refresca ahora la tarifa de todos los proveedores; `sources` (`gemini`, `anthropic`, `openai`) dice de dónde salió la de cada uno |
+| POST | `/ai/gateway/prices/sync` | admin (sesión o token, nunca `skg_`), 6 cada 10 min | refresca ahora la tarifa de todos los proveedores; `sources` (`gemini`, `anthropic`, `openai`) dice de dónde salió la de cada uno |
 | POST | `/ai/gateway/prices/allow` | admin | «Permitir» modelos de `available` (`models`): guarda su coste con la tarifa conocida y el margen para modelos nuevos, y los añade a los permitidos. 400 si alguno no tiene tarifa o no hay cambio de divisa (no se permite ninguno); un coste fijado a mano se respeta |
 | PUT | `/ai/gateway/prices/config` | admin | ajustes de la autoactualización: `auto`, `url` (fuente propia), `currency`, `fxRate`, `defaultMarginPct`, `autoAllow` |
 | GET | `/workspaces/:id/alerts` | manage | avisos de la cuenta (facturación, uso, morosidad) |
@@ -4646,7 +4678,7 @@ como línea negativa; una factura emitida es inmutable y conserva su descuento.
 | Método | Ruta | Nivel | Descripción |
 | --- | --- | --- | --- |
 | GET | `/github/app` | auth | estado de la App (`configured`, slug, `webhookUrl` con el dominio del panel, `panelReachable`); nombre y slug refrescados desde GitHub (≤ 1 vez/5 min). Para el admin, `webhookUrlActual`: la URL que tiene la App en GitHub (`GET /app/hook/config`, ≤ 1 vez/min) o `webhookUrlError` |
-| POST | `/github/app/webhook-url` | admin+sesión | apunta el webhook de la App en GitHub al dominio del panel (`PATCH /app/hook/config`); la URL la decide el servidor. 400 `panel_not_public` si el panel no tiene dominio público. Audita `github_app_webhook_updated` |
+| POST | `/github/app/webhook-url` | admin (sesión o token, nunca `skg_`) | apunta el webhook de la App en GitHub al dominio del panel (`PATCH /app/hook/config`); la URL la decide el servidor. 400 `panel_not_public` si el panel no tiene dominio público; con un token, siempre que falte `SKYWAY_DOMAIN`. Audita `github_app_webhook_updated` |
 | POST | `/github/app/manifest` | admin+sesión | manifiesto y URL de acción para crear la App desde el navegador (`{org?}`) |
 | GET | `/github/app/setup?code&state` | admin+sesión | retorno de GitHub: canjea el código y guarda las credenciales |
 | POST | `/github/app/disconnect` | admin+sesión | olvida las credenciales (la App sigue existiendo en GitHub) |
@@ -4929,7 +4961,7 @@ es la suya).
 ### 7.13 Cloudflare (DNS automático del administrador)
 El operador conecta **una vez** su token de API de Cloudflare (permisos «Zone ·
 Zone · Read» y «Zone · DNS · Edit»; la clave global se rechaza). Se guarda en
-`settings` (`cloudflare.token`) y **nunca se devuelve**: solo su pista (últimos
+`settings` (`cloudflare.token`), cifrado (§4), y **nunca se devuelve**: solo su pista (últimos
 4 caracteres) y las zonas que ve. El instalador de Mailway lo deja puesto con
 `tools/cloudflare.js conectar` (§9).
 

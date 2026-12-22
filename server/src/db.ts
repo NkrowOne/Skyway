@@ -6734,6 +6734,8 @@ function ensureAceptacionesLegalesSchema(): void {
     );
   `);
   ensureColumn('aceptaciones_legales', 'huella', "huella TEXT NOT NULL DEFAULT ''");
+  // Solo las cláusulas, sin los datos de Nubimio: no cambia dentro de una versión.
+  ensureColumn('textos_legales', 'huella_texto', "huella_texto TEXT NOT NULL DEFAULT ''");
 }
 // ---------- fin de Documentos legales ----------
 // ---------- Exportaciones de los datos de una cuenta ----------
