@@ -535,6 +535,8 @@ export async function activarCorreoCuenta(
 interface EntradaAuditMailway {
   id?: unknown;
   action?: unknown;
+  /** Nombre legible de la acción; falta en un Mailway anterior y es null si no la conoce. */
+  label?: unknown;
   detail?: unknown;
   createdAt?: unknown;
   actor?: { name?: unknown; email?: unknown } | null;
@@ -590,7 +592,7 @@ export function detalleEnLinea(detail: unknown): string {
 export async function actividadCorreoCuenta(
   ws: WorkspaceRow,
   limit: number,
-): Promise<{ id: string; ts: number; action: string; actor: string | null; detail: string }[]> {
+): Promise<{ id: string; ts: number; action: string; label: string | null; actor: string | null; detail: string }[]> {
   const clientId = await clienteDeCuenta(ws.id);
   if (!clientId) throw noHabilitado();
   const res = await llamar(
@@ -604,6 +606,7 @@ export async function actividadCorreoCuenta(
     id: String(e.id ?? ''),
     ts: typeof e.createdAt === 'number' ? e.createdAt : 0,
     action: typeof e.action === 'string' ? e.action : '',
+    label: typeof e.label === 'string' && e.label.trim() ? e.label.trim().slice(0, 200) : null,
     actor:
       e.actor && typeof e.actor === 'object'
         ? typeof e.actor.email === 'string' && e.actor.email
