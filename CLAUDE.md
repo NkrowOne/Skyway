@@ -245,6 +245,12 @@ identificador nuevo se apunta en `SEGMENTOS`.
   siempre con `archivocifrado.ts`, nunca con código propio, y su clave es un
   `*.key`. El año se cierra el 1 de febrero (`cierreDelAnio`), el mismo día en
   que sale su paquete de seis años: no muevas una fecha sin la otra.
+- **Cobros y cortes** (`routes/billing.ts`, `quotes.ts`, `transferencias.ts`,
+  `billingauto.ts`): un cobro y todo lo que depende de él van en una sola
+  `transaction`, y lo que sale de la base (Docker, Mailway, Stripe), en
+  `trasGuardar`. Lo que siga en segundo plano se anota antes en la base y lo
+  retoma una tarea periódica. Si añades un paso, añade su caso a
+  `server/test/cobro-apagados.test.ts`, que apaga Skyway tras cada escritura.
 - **Recuperación de la cuenta** (`recoverycodes.ts`, `routes/auth.ts`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §4): códigos de recuperación
   para cualquier cuenta (se generan con la sesión del navegador y la

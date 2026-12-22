@@ -19,7 +19,7 @@
  */
 import { auditSystem } from './audit';
 import { fireWorkspaceAlert } from './alerts';
-import { getProject, getService, getWorkspace, listServices, listWorkspaceProjects, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe } from './db';
+import { getProject, getService, getWorkspace, listServices, listWorkspaceProjects, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, trasGuardar } from './db';
 import { dockerAvailable } from './docker/client';
 import { getClientByRef, mailwayConfigured, mailwayProject, projectExternalRef, setClientSuspended, workspaceExternalRef } from './mailway';
 import { pararOArrancarServicio } from './routes/services';
@@ -84,7 +84,8 @@ export function programarCorte(workspaceId: string, objetivo: ObjetivoCorte): vo
       ahora,
     );
   }
-  void aplicarCorte(workspaceId).catch(() => undefined);
+  // La reactivación se anota en la misma transacción que el cobro: el trabajo empieza al quedar guardada.
+  trasGuardar(() => void aplicarCorte(workspaceId).catch(() => undefined));
 }
 
 function errorTexto(err: unknown): string {
