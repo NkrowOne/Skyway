@@ -725,7 +725,7 @@ export async function registrarDominio(i: {
         severity: 'critical',
         type: 'dondominio_saldo',
         title: `Compra de ${dominio} detenida por falta de saldo`,
-        message: `El saldo de Dondominio es de ${euros(saldo)} y el dominio cuesta ${euros(precio)}. El cliente ya ha pagado. Recarga el saldo en el panel de Dondominio: la compra se vuelve a intentar cada media hora.`,
+        message: `El saldo de Dondominio es de ${euros(saldo)} y el dominio cuesta ${euros(precio)}. El cliente ya ha pagado. Recarga el saldo en el panel de Dondominio: la compra se intenta de nuevo cada media hora.`,
         dedupeKey: avisoCompra,
       });
       avisarAdminWhatsapp({

@@ -686,7 +686,7 @@ function avisarRetraso(a: AltaRow, motivo: string): void {
     label: 'Alta web',
     preheader: 'El alta continúa y se vuelve a intentar automáticamente.',
     heading: 'Un alta se está retrasando',
-    paragraphs: ['El paso actual tarda más de lo normal. Se volverá a intentar automáticamente. Revisa el motivo: si depende de Nubimio, corrígelo para que el alta continúe.'],
+    paragraphs: ['El paso actual tarda más de lo normal. Se volverá a intentar automáticamente. Si el motivo depende de Nubimio, corrígelo: el alta continuará después.'],
     details: detallesAviso(a, motivo),
     workspaceId: a.workspace_id,
     type: 'alta_web',
@@ -748,11 +748,11 @@ async function avisarRetrasoAlCliente(now: number): Promise<void> {
       {
         subject: `${que} tardará más de lo previsto`,
         label: 'Alta',
-        preheader: 'El equipo ya lo está revisando. No necesitas hacer nada.',
+        preheader: 'Nuestro equipo ya está revisando el motivo.',
         heading: `${que} tardará más de lo previsto`,
         paragraphs: [
-          `La puesta en marcha de ${a.tipo === 'web' ? 'tu web y tu correo' : 'tu correo'}${a.dominio ? ` en ${a.dominio}` : ''} está tardando más de lo habitual. El equipo ya lo está revisando.`,
-          'No necesitas hacer nada. Tu pago está registrado y te escribiremos en cuanto puedas continuar o todo esté activo.',
+          `La puesta en marcha de ${a.tipo === 'web' ? 'tu web y tu correo' : 'tu correo'}${a.dominio ? ` en ${a.dominio}` : ''} está tardando más de lo habitual. Nuestro equipo ya está revisando el motivo.`,
+          'No es necesaria ninguna gestión por tu parte. Tu pago está registrado y te escribiremos cuando puedas continuar o cuando todo esté activo.',
         ],
         details: [{ label: 'Negocio', value: a.negocio }],
         action: enlace ? { label: 'Ver el estado', url: enlace } : undefined,
@@ -1547,7 +1547,7 @@ export async function elegirDominio(a: AltaRow, texto: string, via: 'web' | 'cor
   if (!comprobado.libre || comprobado.precioCents == null) {
     // Fuera de la lista: no se le vuelve a ofrecer.
     actualizar(a.id, { opciones: JSON.stringify(opcionesDe(a).filter((o) => o.dominio !== dominio)) });
-    throw new AltaError(409, 'dominio_ocupado', `${dominio} ya no está libre. Elige otro nombre.`);
+    throw new AltaError(409, 'dominio_ocupado', `${dominio} ya no está disponible. Elige otro nombre.`);
   }
   const opciones = opcionesDe(a).filter((o) => o.dominio !== dominio);
   const ext = extensionDe(dominio) ?? 'es';
@@ -1632,7 +1632,7 @@ export async function completarTitular(a: AltaRow, e: EntradaTitular): Promise<A
  * negocio es cliente.
  */
 function dominioPropioRechazado(a: AltaRow, dominio: string): AltaError | null {
-  if (esProveedorDeCorreo(dominio)) return new AltaError(400, 'dominio_publico', `${dominio} es un servicio de correo, no un dominio propio. Escribe el dominio de tu negocio, por ejemplo «tunegocio.es». Si todavía no tienes uno, pide un dominio nuevo.`);
+  if (esProveedorDeCorreo(dominio)) return new AltaError(400, 'dominio_publico', `${dominio} es un servicio de correo, no un dominio propio. Escribe el dominio de tu negocio, por ejemplo «tunegocio.es». Si todavía no tienes uno, solicita un dominio nuevo.`);
   // Los nombres de la plataforma y, si va a llevar la web, los que ya sirven otra. Con «Solo
   // correo», su web puede estar aquí: que el dominio es suyo lo comprueba la prueba de propiedad.
   if (dominioDeLaPlataforma(dominio) || (a.tipo === 'web' && domainClaimError([dominio], { projectId: '', serviceId: null, isAdmin: false }))) {
