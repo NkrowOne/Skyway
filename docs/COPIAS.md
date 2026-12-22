@@ -674,6 +674,19 @@ Copias externas.
   mensajes no vale: no demostraría nada.
 - Conviene repetirlo tras cambiar de versión el motor de correo o PostgreSQL.
 
+Medido en el servidor el 22-12-2026, con Backblaze:
+
+| Qué | Tiempo |
+|---|---|
+| Base de un proyecto y correo entero, hasta abrir un buzón | 25 s |
+| Solo bajar el correo (688,8 MB) | 14 s, unos 49 MB por segundo |
+| Un documento, con los datos del panel que lo acompañan | 6 s |
+
+A ese ritmo, bajar una copia completa (8,4 GB) lleva unos 3 minutos. Es un
+cálculo, y no incluye preparar el servidor, el DNS ni los certificados: **la
+restauración completa en un servidor nuevo con los datos reales no se ha
+medido**; en la CI se prueba con datos de ejemplo.
+
 El primer ensayo real (22-12-2026) encontró un fallo de la restauración: la
 carpeta raíz de un volumen nuevo se quedaba de root y el motor de correo no
 arrancaba. Lo corrige `restaurar-volumen.sh`. **Las copias hechas antes de esa
