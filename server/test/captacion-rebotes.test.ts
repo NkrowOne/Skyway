@@ -1,14 +1,17 @@
 /**
- * Los correos de propuesta devueltos (`captacionrebotes.ts`), con un buzón JMAP
- * de mentira: qué es un rebote, de qué negocio es y qué se guarda.
+ * Los correos devueltos, con un buzón JMAP de mentira: qué es un rebote, de qué
+ * negocio es una propuesta devuelta (`captacionrebotes.ts`) y a qué cliente no le
+ * ha llegado un aviso (`correosdevueltos.ts`).
  */
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app';
 import { savePortalSettings } from '../src/brandmail';
 import { hashCaptacion } from '../src/captacionauth';
-import { rebotesTick, tipoDeEntrega } from '../src/captacionrebotes';
-import { closeDb, existeCaptacionBaja, getCaptacionOportunidad, getSetting, guardarCaptacionOportunidad, initDb, insertCaptacionKey, listAlerts, negocioAll, negocioRun } from '../src/db';
+import { rebotesTick } from '../src/captacionrebotes';
+import { respuestasCaptacionTick } from '../src/captacionrespuestas';
+import { tipoDeEntrega } from '../src/correosdevueltos';
+import { closeDb, createWorkspaceRow, existeCaptacionBaja, getCaptacionOportunidad, getSetting, guardarCaptacionOportunidad, initDb, insertCaptacionKey, listAlerts, negocioAll, negocioRun } from '../src/db';
 import { huellaBaja } from '../src/captacionbajas';
 import { randomToken } from '../src/util';
 import { MW_BASE, MW_TOKEN, fakeFetch, mw } from './mailwayfake';
@@ -232,5 +235,91 @@ describe('quien escribe a ese buzón', () => {
     expect((await call('DELETE', '/api/captacion-admin/buzones/envio', admin())).json.sinRevocar).toEqual([]);
     expect(getSetting('captacion.buzon.envio')).toBeNull();
     expect((await rebotes()).buzon.leidoAt).toBeNull();
+  });
+});
+
+describe('un correo a un cliente que vuelve sin entregar', () => {
+  const DIA = 86_400_000;
+  const DIRECCION = 'panaderia@cliente.example';
+  let cuenta = '';
+  const sale = (id: string, asunto: string, hace: number, extra: { kind?: string; a?: string; cuenta?: string | null } = {}) =>
+    negocioRun(
+      "INSERT INTO mail_log (id, ts, workspace_id, kind, to_addr, subject, transport, status) VALUES (?, ?, ?, ?, ?, ?, 'mailway', 'sent')",
+      id,
+      Date.now() - hace,
+      extra.cuenta === undefined ? cuenta : extra.cuenta,
+      extra.kind ?? 'renewal_reminder',
+      extra.a ?? DIRECCION,
+      asunto,
+    );
+  const vuelve = (c: Partial<Falso> = {}) => llega({ texto: `Your message could not be delivered to <${DIRECCION}> (550 5.1.1 User unknown)`, ...c });
+  const devueltos = () => negocioAll<{ id: string }>("SELECT id FROM mail_log WHERE devuelto_at IS NOT NULL AND status = 'failed' ORDER BY id").map((f) => f.id);
+  const pendientes = async () => (await call('GET', '/api/pendientes', admin())).json.pendientes.filter((p: Json) => p.grupo === 'correo');
+  const mensajes = () => negocioAll<{ tipo: string; atendida_at: number | null }>("SELECT tipo, atendida_at FROM captacion_respuestas WHERE uso = 'soporte' ORDER BY recibida_at");
+
+  beforeAll(async () => {
+    cuenta = createWorkspaceRow('Panadería de prueba').id;
+    expect((await call('POST', '/api/captacion-admin/buzones/soporte/conectar', admin(), { buzon: ENVIO })).status).toBe(200);
+  });
+  beforeEach(() => {
+    negocioRun('DELETE FROM mail_log');
+    negocioRun('DELETE FROM captacion_respuestas');
+  });
+
+  it('el aviso de un dominio queda en «Pendiente», con su cuenta, sin otro mensaje de soporte y una sola vez', async () => {
+    sale('ml_antiguo', 'Tu factura', 2 * DIA, { kind: 'invoice' });
+    sale('ml_dominio', 'Tu dominio caduca el 3 de enero', 3 * DIA);
+    // Mayúsculas en el registro y el asunto dentro del aviso: es el del dominio aunque no sea el último.
+    negocioRun('UPDATE mail_log SET to_addr = upper(to_addr)');
+    vuelve({ texto: `<${DIRECCION}> 550 5.1.1\nSubject: Tu dominio caduca el 3 de enero` });
+    await respuestasCaptacionTick();
+    await respuestasCaptacionTick();
+    expect(devueltos()).toEqual(['ml_dominio']);
+    expect(mensajes()).toEqual([{ tipo: 'automatica', atendida_at: expect.any(Number) }]);
+    const [p, ...mas] = await pendientes();
+    expect(mas).toEqual([]);
+    expect(p).toMatchObject({ tipo: 'correo_devuelto', gravedad: 'urgente', titulo: 'Correo devuelto: Panadería de prueba', cuenta: { id: cuenta }, enlace: `/workspaces/${cuenta}`, omitible: true });
+    expect(p.detalle).toContain('«Tu dominio caduca el 3 de enero»');
+    expect(JSON.stringify(p)).not.toContain('@');
+    // El correo sí sale: uno devuelto no dice que el envío esté parado.
+    expect(p.titulo).not.toContain('no se está enviando');
+  });
+
+  it('se quita al revisarlo y vuelve con otra devolución; también, cuando el aviso sale a la dirección corregida', async () => {
+    sale('ml_a', 'Primer aviso', 2 * DIA, { kind: 'invoice_overdue' });
+    vuelve({ at: Date.now() - 300_000 });
+    await respuestasCaptacionTick();
+    const [p] = await pendientes();
+    expect((await call('POST', '/api/pendientes/omitir', admin(), { id: p.id, omitido: true })).status).toBe(200);
+    expect(await pendientes()).toEqual([]);
+    sale('ml_b', 'Segundo aviso', 3_600_000, { kind: 'invoice_overdue' });
+    vuelve();
+    await respuestasCaptacionTick();
+    const [q] = await pendientes();
+    expect(q.detalle).toMatch(/«Segundo aviso».*ni 1 otro anterior/);
+    sale('ml_c', 'Segundo aviso', 0, { kind: 'invoice_overdue', a: 'nuevo@cliente.example' });
+    expect(await pendientes()).toEqual([]);
+  });
+
+  it('no se fía de cualquiera: un retraso, una persona, un envío antiguo, un aviso interno o una dirección desconocida no anotan nada', async () => {
+    sale('ml_viejo', 'Tu dominio', 30 * DIA);
+    sale('ml_interno', 'Aviso', DIA, { kind: 'admin_notice', cuenta: null, a: 'yo@nubimio.example' });
+    sale('ml_otro', 'Tu factura', DIA, { a: 'otra@cliente.example' });
+    vuelve();
+    vuelve({ asunto: 'Warning: Delay in message delivery', texto: '<otra@cliente.example> 4.7.0' });
+    vuelve({ de: 'otra@cliente.example', asunto: 'Mensaje no entregado', texto: 'otra@cliente.example no recibe nada', auto: null });
+    vuelve({ texto: '<yo@nubimio.example> 550 5.1.1' });
+    await respuestasCaptacionTick();
+    expect(devueltos()).toEqual([]);
+    // Siguen siendo mensajes que lee una persona.
+    expect(mensajes().map((m) => [m.tipo, m.atendida_at])).toEqual(Array(4).fill(['soporte', null]));
+  });
+
+  it('sin cuenta (un presupuesto a quien aún no es cliente) lleva a los envíos y no repite la dirección', async () => {
+    sale('ml_p', 'Tu presupuesto', DIA, { kind: 'quote', cuenta: null });
+    vuelve();
+    await respuestasCaptacionTick();
+    expect(await pendientes()).toMatchObject([{ titulo: 'Correo devuelto', gravedad: 'atencion', cuenta: null, enlace: '/settings#correo' }]);
+    expect(JSON.stringify(await pendientes())).not.toContain('@');
   });
 });

@@ -5782,6 +5782,8 @@ function ensureMailSchema(): void {
       usado_at INTEGER
     );
   `);
+  // Cuándo volvió sin entregar un correo que había salido bien (correosdevueltos.ts).
+  ensureColumn('mail_log', 'devuelto_at', 'INTEGER');
 }
 
 // ---------- Registro de actividad por cuenta y servidores ----------

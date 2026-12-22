@@ -263,6 +263,7 @@ server/src/
   correo.ts             punto único de envío de correo (§6.5): `deliverMail` elige SMTP o Mailway (`/v1/send`), guarda
                         la clave de envío cifrada con `mail-secrets.key`, reintenta por SMTP si Mailway falla y
                         escribe `mail_log`
+  correosdevueltos.ts   correos a clientes que vuelven sin entregar: qué envío era, y a «Pendiente» (§6.10)
   cuentacorreo.ts       correo de una cuenta de cliente (§6.6): vista, buzones, alias, contraseñas, suspensión y
                         enlace de configuración, con la pertenencia comprobada en cada operación; la comparten el
                         Área de clientes y la pestaña «Correo» del panel
@@ -3944,6 +3945,14 @@ como definitivo. Si alguien escribe a ese buzón, sale un aviso, y
 si pide la baja, se registra. `captacion_envio` guarda el tipo, el negocio y la
 fecha, nunca el texto ni la dirección.
 
+Los correos a clientes vuelven al buzón de soporte, su remitente
+(`correosdevueltos.ts`). Se busca el envío en `mail_log` (misma dirección, 10
+días como máximo; entre varios, el que nombre el aviso) y se anota en
+`devuelto_at`, con el estado `failed`. El mensaje nace atendido y el envío sale
+en «Pendiente» (§6.10). Si no consta ningún envío, sigue siendo un mensaje que
+lee una persona. Una devolución nunca cambia la cuenta ni su etapa de impago:
+cualquiera puede escribir una.
+
 **De la oportunidad al cliente** (`captacioncircuito.ts`). Las dos rutas son de
 administrador y están en `RUTAS_GESTION`: las usa la sección «Captación» del
 panel de Nubimio.
@@ -4109,7 +4118,7 @@ cubre y lo que queda fuera, está en [PANEL-PENDIENTES.md](PANEL-PENDIENTES.md).
   (activaciones fallidas o atascadas, cuotas sin iniciar), solicitudes, mensajes
   de correo sin atender y presupuestos, facturación (borradores por emitir, facturas vencidas, cuentas
   cortadas por impago, ciclos que no se pueden facturar, contratos terminados sin
-  su fecha anotada o con los datos sin suprimir en plazo), correo que no sale, IA
+  su fecha anotada o con los datos sin suprimir en plazo), correo que no sale o que vuelve sin entregar, IA
   (topes, modelos sin precio) y plataforma (servidores caídos, disco, Let's
   Encrypt bloqueado, dominios que dejan de apuntar aquí, certificados que no se
   renuevan y alertas abiertas por familias).
@@ -4138,12 +4147,16 @@ cubre y lo que queda fuera, está en [PANEL-PENDIENTES.md](PANEL-PENDIENTES.md).
   seguidas un 404, un error 5xx o más de 10 segundos sin respuesta. La petición
   va siempre al contenedor de Traefik, nunca a donde diga el DNS del cliente. Que
   el servidor entero no responda lo ve el vigía externo de Nubimio.
+- **Correos devueltos**: uno por destinatario, durante 30 días. Urgente si era un
+  aviso de renovación o de impago, el fin del contrato, el certificado de
+  supresión o el alta. Se quita al revisarlo o cuando el mismo tipo de aviso sale
+  a otra dirección de la cuenta.
 - **Reglas**: solo lectura, sin red, una consulta por recolector con su límite
   (`hayMas` si no cabe todo; `incompleta` si una revisión ha fallado). Los
   importes son siempre lo que se cobra al cliente, nunca costes, y de las claves
   solo se sabe si existen.
 - **Sin abrir el panel** (`pendientesTick`, cada 10 minutos): abre una alerta, que
-  sale por los canales, para el disco, el correo que no sale, los topes de IA, los
+  sale por los canales, para el disco, el correo que no sale o que vuelve, los topes de IA, los
   modelos sin precio, los ciclos sin facturar, las activaciones atascadas, los
   dominios que dejan de apuntar aquí y los certificados que no se renuevan, y la
   cierra cuando el asunto desaparece; lo urgente manda además un correo al

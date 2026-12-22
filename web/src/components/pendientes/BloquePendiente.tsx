@@ -44,7 +44,7 @@ function Fila({ p, onOmitir, ocupado }: { p: Pendiente; onOmitir: (p: Pendiente)
       <div className="flex shrink-0 items-center gap-4 pl-5 sm:pl-0">
         {p.omitible && (
           <button type="button" className={BOTON_TEXTO} onClick={() => onOmitir(p)} disabled={ocupado}>
-            {p.omitido ? 'Recuperar' : p.tipo === 'correo_fallido' ? 'Dar por revisado' : 'Omitir'}
+            {p.omitido ? 'Recuperar' : p.tipo === 'correo_fallido' || p.tipo === 'correo_devuelto' ? 'Dar por revisado' : 'Omitir'}
           </button>
         )}
         <Link to={p.enlace} className={ENLACE}>

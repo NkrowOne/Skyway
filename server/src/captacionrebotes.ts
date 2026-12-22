@@ -15,6 +15,7 @@
 import { auditSystem } from './audit';
 import { normalizarCorreo } from './captacionbajas';
 import { Correo, ajuste, anotarLectura, correosDesde, oportunidadDe, pideBaja, registrarBajaDe } from './captacionrespuestas';
+import { direccionesDe, tipoDeEntrega } from './correosdevueltos';
 import { getCaptacionOportunidad, insertAlert, marcarCaptacionRespondio, negocioAll, negocioGet, negocioRun } from './db';
 import { id as newId } from './util';
 
@@ -27,28 +28,9 @@ const MARGEN_MS = 5 * 60_000;
 
 export type TipoCorreoEnvio = 'rebote' | 'retraso' | 'baja' | 'persona' | 'automatica';
 
-// Los asuntos de Stalwart, Google, Microsoft, Postfix, Exim y qmail, y los de los servidores en español.
-const ASUNTO_REBOTE =
-  /undeliver|failed to deliver|failure notice|returned (mail|to sender)|(delivery|message).{0,30}(status notification|fail|delay|report)|delay in message delivery|failures during message delivery|mail delivery|no se (ha podido|pudo|puede) entregar|(correo|mensaje) (devuelto|no entregado)|error (de|en la) entrega/i;
-const ASUNTO_DEFINITIVO = /undeliver|fail|returned|devuelto|no entregado|no se (ha podido|pudo|puede)/i;
-const ASUNTO_RETRASO = /delay|temporary problem|retras/i;
-const ASUNTO_ENTREGADO = /success|entregado correctamente/i;
-
-/** Si el correo habla de una entrega y cómo ha acabado. `null`, si es otra cosa. */
-export function tipoDeEntrega(c: Pick<Correo, 'de' | 'asunto' | 'texto' | 'automatico'>): 'rebote' | 'retraso' | null {
-  const delServidor = c.automatico && /^(mailer-daemon|postmaster)@/i.test(c.de);
-  if ((!ASUNTO_REBOTE.test(c.asunto) && !delServidor) || ASUNTO_ENTREGADO.test(c.asunto)) return null;
-  // Un fallo definitivo puede llevar un código temporal: el del último intento.
-  if (ASUNTO_DEFINITIVO.test(c.asunto)) return 'rebote';
-  if (ASUNTO_RETRASO.test(c.asunto)) return 'retraso';
-  // Los códigos son «5.1.1» o «550»; una dirección IP no es un código.
-  const codigo = (clase: 4 | 5) => new RegExp(`(?<![\\d.])(?:${clase}\\.\\d{1,3}\\.\\d{1,3}|${clase}\\d\\d)(?![\\d.])`).test(c.texto);
-  return !codigo(5) && codigo(4) ? 'retraso' : 'rebote';
-}
-
 /** El negocio al que iba: el único cuya dirección aparece en el aviso. */
 function negocioDelAviso(c: Pick<Correo, 'asunto' | 'texto'>, buzon: string): string | null {
-  const direcciones = new Set(`${c.asunto} ${c.texto}`.toLowerCase().match(/[a-z0-9._%+-]{1,64}@[a-z0-9.-]{1,253}\.[a-z]{2,24}/g) ?? []);
+  const direcciones = direccionesDe(c);
   direcciones.delete(buzon);
   const slugs = new Set([...direcciones].map(oportunidadDe).filter((s) => s !== null));
   return slugs.size === 1 ? [...slugs][0] : null;

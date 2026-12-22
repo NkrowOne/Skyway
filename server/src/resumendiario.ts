@@ -172,6 +172,7 @@ export async function enviarResumenDiario(ahora: Date, opts: { forzar?: boolean;
 const TIPOS_CON_ALERTA = new Set([
   'disco',
   'correo_fallido',
+  'correo_devuelto',
   'ia_tope',
   'ia_modelo_sin_precio',
   'ciclo_error',
