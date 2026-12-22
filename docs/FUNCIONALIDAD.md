@@ -8,7 +8,7 @@
 > repos de GitHub y bases de datos sobre Docker, en un único servidor, con panel
 > web, métricas en vivo, dominios con TLS, backups y alertas.
 >
-> Versión de este documento: 0.48.0. Si el código y este documento discrepan,
+> Versión de este documento: 0.49.0. Si el código y este documento discrepan,
 > gana el código (`server/src/`).
 
 ---
@@ -4621,6 +4621,8 @@ distroless), el explorador lo indica y no está disponible.
 | POST | `/system/backups` | admin | crea un snapshot ahora (VACUUM INTO) |
 | GET | `/system/backups/:file/download` | admin + session | descarga un snapshot (.db restaurable). Exige sesión de navegador: lleva en claro los secretos que la API nunca devuelve (token de Cloudflare, de Mailway, de GitHub…) |
 | DELETE | `/system/backups/:file` | admin | borra un snapshot |
+| GET | `/system/ordenes` | admin | órdenes del servidor (§9.2): `{activas, instaladas, enCurso, pendientes, historial, versiones, actualizado}`. Lee lo que deja el host en `DATA_DIR/ordenes/estado.json` con tolerancia: un fichero roto no rompe la respuesta y una orden en curso con más de 3 h no cuenta |
+| POST | `/system/ordenes` | admin | `{accion: 'actualizar', pieza: 'skyway'\|'mailway', motivo}` o `{accion: 'reiniciar', pieza: 'skyway'\|'traefik'\|'mailway', motivo}` → 202 `{ok, orden}`. Sin más campos: ni rama, ni commit, ni opciones. 400 `orden_no_valida`; 409 `ordenes_no_instaladas`, `ordenes_desactivadas` u `ordenes_ocupadas`; 429 `ordenes_demasiadas` (6 por hora) u `ordenes_en_pausa` (2 minutos, con `Retry-After`); 500 `orden_no_registrada`. Audita `orden_servidor` con el motivo. Fuera de `RUTAS_GESTION` |
 | GET | `/system/copias-externas` | admin | copias externas (docs/COPIAS.md): `{instalada, estado, estadoIlegible, ejecuciones, kit, kitDisponible, kitPreparando, kitInterrumpido, peticiones, peticionesPendientes, enCurso, enCursoInterrumpido, ocupada, receptor, huellaClave}` (`huellaClave`: SHA-256 de la clave pública del host, la misma que da `sudo skyway copias huella`). Lee lo que deja el host en `DATA_DIR/copias` (estado.json, ejecuciones.json, kit.json) con tolerancia: un fichero roto o ausente no rompe la respuesta; una operación en curso con más de 12 h cuenta como interrumpida. Cada proyecto de una copia lleva `enPanel` |
 | POST | `/system/copias-externas/peticiones` | admin | `{accion: 'copia'\|'comprobar'}` o `{accion: 'kit', alcance: 'todo'\|'skyway'\|'correo'\|'proyecto', proyecto?, ejecucion?}` → 202 `{ok, peticion}`: escribe la petición (temporal en `copias/` y renombrado a `copias/peticiones/`), que atiende la unidad `skyway-copias-peticiones` del host; el panel nunca ejecuta nada en el host. 400 `peticion_no_valida`; 404 `proyecto_no_encontrado`; 409 `copias_no_instaladas`, `copias_desactivadas` (sin la copia diaria activa no hay quien atienda) o `copias_ocupadas` (una petición pendiente o una operación en curso); 500 `peticion_no_registrada`. Audita `copias_externas_peticion` |
 | GET | `/system/copias-externas/kit` | admin + session | descarga el kit (ZIP con los datos cifrados de la copia: exige sesión de navegador, como `/system/backups/:file/download`). Solo el nombre de `kit.json` con su patrón, sin enlaces simbólicos. 404 `kit_no_disponible`. Audita `copias_externas_kit_descargado` |
@@ -5441,3 +5443,37 @@ del PR. En GitHub hay que activar las alertas y las actualizaciones de seguridad
 de Dependabot (Settings → Code security), y la protección de la rama principal,
 si la hay, no debe exigir revisiones: con ellas, la fusión falla y el PR espera
 a una persona.
+
+### 9.2 Órdenes del panel: actualizar y reiniciar sin entrar en el servidor
+
+`POST /api/system/ordenes` (guía de uso en
+[CONTROL-REMOTO.md](CONTROL-REMOTO.md)) deja una petición en
+`DATA_DIR/ordenes/peticiones/`. La unidad `skyway-ordenes.path` del host la
+detecta y `scripts/ordenes/ordenes.sh` la ejecuta como root con su propia lista
+cerrada: el panel no ejecuta nada en el host y nada de la petición llega a una
+línea de órdenes.
+
+```bash
+sudo skyway ordenes on        # se instalan desactivadas: activarlas es una decisión en el servidor
+sudo skyway ordenes estado    # si están activas y las últimas órdenes
+sudo skyway ordenes off
+```
+
+- **Actualizar** lanza `skyway update --auto` o `mailway update --auto`, con sus
+  comprobaciones y su vuelta atrás. Antes, el host exige que la copia siga
+  `main` del repositorio de NkrowOne y que todas las comprobaciones de la CI de
+  ese commit hayan terminado bien; si no lo puede saber, no actualiza. El commit
+  queda fijado (`ACTUALIZAR_SOLO`): si `main` avanza entre medias, no se aplica.
+- **Reiniciar** lanza `skyway reiniciar panel|traefik --auto` (espera a los
+  despliegues en curso, reinicia el contenedor sin recrearlo y lo comprueba) o
+  `mailway reiniciar --auto`. También se pueden usar a mano. No depende de GitHub.
+- **Una cosa a la vez.** Una orden se rechaza si hay una copia, una restauración
+  o una tarea programada en marcha; al revés, las tareas programadas esperan a
+  que termine la orden (`Before=` en la unidad).
+- **Estado.** El de verdad está en `/var/lib/skyway-ordenes` (root, 700) y el
+  volumen del panel solo tiene una copia, así que el resultado sobrevive a un
+  reinicio del propio panel. La activación no entra en las copias externas: un
+  servidor nuevo empieza con las órdenes desactivadas.
+
+Una orden nueva se añade en `ORDENES` (`server/src/ordenes.ts`) y en `orden_de`
+(`ordenes.sh`); `server/test/ordenes.test.ts` falla si no coinciden.

@@ -11,6 +11,7 @@ on:
     paths:
       - 'scripts/copias/**'
       - 'scripts/skyway'
+      - 'scripts/ordenes/**'
       - 'server/src/tools/copias.ts'
       - 'docker-compose.yml'
       - '.github/workflows/copias.yml'
@@ -18,6 +19,7 @@ on:
     paths:
       - 'scripts/copias/**'
       - 'scripts/skyway'
+      - 'scripts/ordenes/**'
       - 'server/src/tools/copias.ts'
       - 'docker-compose.yml'
       - '.github/workflows/copias.yml'
@@ -33,7 +35,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: shellcheck
-        run: shellcheck -S warning scripts/skyway scripts/copias/*.sh scripts/copias/kit/descodificar.sh
+        run: shellcheck -S warning scripts/skyway scripts/copias/*.sh scripts/copias/kit/descodificar.sh scripts/ordenes/ordenes.sh
       - name: Prueba real
         # Como root, igual que las copias en un servidor (las órdenes lo exigen).
         run: sudo bash scripts/copias/prueba-real.sh

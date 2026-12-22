@@ -118,6 +118,11 @@ Si arreglas un fallo con una prueba que lo reproduce, mejor.
   pública del host (`copias/clave-publica.pem`): nunca las guardes en claro
   en el panel ni las pidas por chat. Un fichero de claves nuevo en `/data`
   se llama `*.key`: así la restauración de prueba comprueba que va en la copia.
+- **Órdenes del servidor** (`ordenes.ts`, `scripts/ordenes/ordenes.sh`,
+  [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §9.2): el panel nunca ejecuta
+  nada en el host, deja una petición. La lista de órdenes está en los dos
+  ficheros y coincide; ninguna lleva parámetros. Una actualización nunca las
+  activa, y la ruta nunca entra en `RUTAS_GESTION`.
 - **Docker/BBDD/archivos**: nunca interpoles entrada del usuario en un shell;
   pásala como variable de entorno del `exec` (patrón en `dbconsole.ts` y
   `files.ts`).
