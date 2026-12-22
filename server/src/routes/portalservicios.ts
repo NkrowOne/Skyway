@@ -126,6 +126,7 @@ export async function portalServiciosRoutes(app: FastifyInstance): Promise<void>
           name: p.name,
           description: p.description ?? '',
           category: p.category,
+          serviceGroup: p.service_group ?? null,
           kind: parseProvision(p.provision).kind,
           priceCents: p.price_cents,
           interval: productInterval(p),

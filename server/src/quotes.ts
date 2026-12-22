@@ -23,7 +23,18 @@ import path from 'path';
 import { auditSystem } from './audit';
 import { brandName, canSendMail, fechaCorreo, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail, supportEmail } from './brandmail';
 import { ClientAccountError, ensureClientAccount } from './clientaccounts';
-import { OpcionesConfirmacion, enviarConfirmacionAceptacion } from './correoaceptacion';
+import {
+  AVISO_SIN_CONFIRMAR_MS,
+  PLAZO_CONFIRMAR_MS,
+  anotarAdminAvisado,
+  anotarEmision,
+  aplazarConfirmacion,
+  apuntarPorConfirmar,
+  porConfirmar,
+  quitarPorConfirmar,
+  reservarPorConfirmar,
+} from './confirmaciones';
+import { ResultadoConfirmacion, enviarConfirmacionAceptacion } from './correoaceptacion';
 import { getBillingProfile, stripeAdmiteCuenta, stripeDisponible } from './company';
 import { config } from './config';
 import { countryName, normalizeCountry } from './countries';
@@ -47,6 +58,7 @@ import {
   updateWorkspace,
 } from './db';
 import { renderInvoicePdf } from './invoicepdf';
+import { diaMadrid } from './fechamadrid';
 import { LineDraft, applyAccountDiscount, computeTotals, cuota, issueInvoice, legalMention, markIssuedInvoicePaid, roundCents } from './routes/billing';
 import { getBillingAutomation } from './billingsettings';
 import { alCobrarFactura } from './pagos';
@@ -1391,9 +1403,7 @@ export function fmtEur(cents: number, currency: string): string {
 }
 
 function fmtFecha(ms: number | null): string {
-  if (ms == null) return '';
-  const d = new Date(ms);
-  return `${String(d.getUTCDate()).padStart(2, '0')}/${String(d.getUTCMonth() + 1).padStart(2, '0')}/${d.getUTCFullYear()}`;
+  return ms == null ? '' : diaMadrid(ms).split('-').reverse().join('/');
 }
 
 export function totalsDetails(t: QuoteTotals, currency: string, depositPct: number): { label: string; value: string }[] {
@@ -1760,8 +1770,12 @@ function validateAcceptInput(input: QuoteAcceptInput, via: QuoteActor['via']): {
   return { name, taxId: taxId.slice(0, 40), companyName, address: address.slice(0, 400), country };
 }
 
-/** Crea el borrador de una factura ligada al presupuesto (pago único, anticipo o resto). */
-function createQuoteInvoice(q: QuoteRow, ws: WorkspaceRow, raw: LineDraft[], notes: string): InvoiceRow {
+/**
+ * Crea el borrador de una factura ligada al presupuesto (pago único, anticipo o resto).
+ * `operacion`: día en que se hizo el trabajo. Al aceptar aún no se ha hecho nada (null):
+ * cuenta el día en que se emite, no el del borrador, que puede ser de otro año.
+ */
+function createQuoteInvoice(q: QuoteRow, ws: WorkspaceRow, raw: LineDraft[], notes: string, operacion: number | null): InvoiceRow {
   const profile = getBillingProfile();
   const t = computeTotals(raw, totalsOpts());
   const at = Date.now();
@@ -1772,7 +1786,7 @@ function createQuoteInvoice(q: QuoteRow, ws: WorkspaceRow, raw: LineDraft[], not
     workspace_id: ws.id,
     period_start: inicio,
     period_end: inicio,
-    operation_date: at,
+    operation_date: operacion,
     status: 'draft',
     currency: q.currency,
     subtotal_cents: t.subtotal,
@@ -1826,7 +1840,8 @@ function activateRecurringTx(q: QuoteRow, c: QuoteContent, workspaceId: string, 
       ? prod
       : createProduct({
           name: l.label.slice(0, 120),
-          category: 'custom',
+          // Se cobra distinto, pero sigue siendo el mismo servicio del catálogo.
+          category: prod?.category ?? 'custom',
           billing_model: 'subscription',
           price_cents: l.unitCents,
           currency: moneda,
@@ -1841,6 +1856,7 @@ function activateRecurringTx(q: QuoteRow, c: QuoteContent, workspaceId: string, 
         });
     // Un dominio conserva sus reglas de renovación e impago aunque su línea sea a medida (`cuotadominio.ts`).
     if (product !== prod && l.provision?.kind === 'domain') updateProduct(product.id, { provision: JSON.stringify(l.provision) });
+    if (product !== prod && prod?.service_group) updateProduct(product.id, { service_group: prod.service_group });
     createSubscription({
       workspace_id: ws.id,
       product_id: product.id,
@@ -1995,6 +2011,7 @@ export function acceptQuote(q: QuoteRow, input: QuoteAcceptInput, actor: QuoteAc
           getWorkspace(workspaceId)!,
           raw,
           c.depositPct >= 100 ? `Presupuesto ${actual.number} (versión ${actual.version}).` : `Anticipo del ${fmtPct(c.depositPct)} % del presupuesto ${actual.number} (versión ${actual.version}).`,
+          null,
         );
         invoiceId = inv.id;
         addEvent(actual.id, 'deposit_invoice', 'sistema', c.depositPct >= 100 ? 'Borrador de la factura del pago único' : 'Borrador de la factura de anticipo', actual.version);
@@ -2011,6 +2028,8 @@ export function acceptQuote(q: QuoteRow, input: QuoteAcceptInput, actor: QuoteAc
       actual.id,
     );
     addEvent(actual.id, 'accepted', who, `Aceptado por ${datos.name}`, actual.version);
+    // La factura, la confirmación y el aviso van después: apuntados aquí, un corte no los pierde.
+    apuntarPorConfirmar({ quoteId: actual.id, emitir: !!invoiceId && settings.onAccept === 'issue', propietarioId: ownerCreatedId, avisos: warnings }, now);
 
     // 5. Cuotas y servicios. «Al cobrar» espera al cobro (`startOnPayment`),
     // salvo que no haya nada que cobrar al aceptar.
@@ -2020,51 +2039,106 @@ export function acceptQuote(q: QuoteRow, input: QuoteAcceptInput, actor: QuoteAc
   // Servicios: lo local se activa ya; el correo sigue en segundo plano.
   provisionAfterCommit(q.id);
   const accepted = getQuote(q.id)!;
-  // 4 bis. Emisión, fuera de la transacción: si faltan datos fiscales, se queda
-  // en borrador y se avisa. Nunca deshace la aceptación.
-  let emissionWarning: string | null = null;
-  let facturaPorEnviar: string | null = null;
-  if (invoiceId && settings.onAccept === 'issue') {
-    try {
-      const issued = issueInvoice(invoiceId);
-      if (issued && issued.status !== 'draft') {
-        addEvent(accepted.id, 'invoice_issued', 'sistema', issued.number ?? null, null);
-        // Va dentro de la confirmación al cliente (`correoaceptacion.ts`), no en un correo aparte.
-        if (getBillingAutomation().emailOnIssue) facturaPorEnviar = issued.id;
-      }
-    } catch (err) {
-      emissionWarning = err instanceof Error ? err.message : 'No se ha podido emitir la factura.';
-    }
-  }
+  // 4 bis. Emisión, fuera de la transacción: nunca deshace la aceptación.
+  emitirAlAceptar(accepted);
 
   const accessEmailSent = !!ownerCreatedId && canSendMail() && !!portalPublicUrl();
-  void afterAccept(accepted, warnings, emissionWarning, { facturaId: facturaPorEnviar, propietarioId: ownerCreatedId }).catch(() => undefined);
+  void terminarAceptacion(accepted.id).catch(() => undefined);
   auditSystem('quote_accepted', `${accepted.number} · ${who}`, { type: 'quote', id: accepted.id });
   return { quote: accepted, account: { created: !!ownerCreatedId, accessEmailSent } };
 }
 
-/** Correos y avisos tras aceptar (§1.2.6). Nunca lanza. */
-async function afterAccept(q: QuoteRow, warnings: string[], emissionWarning: string | null, confirmacion: OpcionesConfirmacion): Promise<void> {
+/**
+ * Emite la factura del pago al aceptar, si toca y sigue pendiente. Si faltan
+ * datos fiscales se queda en borrador y se avisa: repetirlo no lo arregla.
+ */
+function emitirAlAceptar(q: QuoteRow): void {
+  const pendiente = porConfirmar(q.id);
+  if (!pendiente?.emitir || !q.deposit_invoice_id) return;
+  const avisos = safeParse<string[]>(pendiente.avisos, []);
+  let porEnviar: string | null = null;
   try {
-    if (q.request_id) {
-      negocioRun("UPDATE requests SET status = 'done', updated_at = ? WHERE id = ? AND status IN ('new','in_progress')", Date.now(), q.request_id);
+    const issued = issueInvoice(q.deposit_invoice_id);
+    if (issued && issued.status !== 'draft') {
+      addEvent(q.id, 'invoice_issued', 'sistema', issued.number ?? null, null);
+      // Va dentro de la confirmación al cliente (`correoaceptacion.ts`), no en un correo aparte.
+      if (getBillingAutomation().emailOnIssue) porEnviar = issued.id;
     }
-  } catch {
-    /* noop */
+  } catch (err) {
+    avisos.push(`La factura ha quedado en borrador: ${err instanceof Error ? err.message : 'No se ha podido emitir la factura.'}`);
   }
+  anotarEmision(q.id, porEnviar, avisos);
+}
+
+/**
+ * Lo que sigue a la aceptación: factura, confirmación al cliente y aviso a la
+ * administración (§1.2.6). La llama quien acepta, sin esperarla, y la repite la
+ * tarea periódica si algo ha quedado a medias (`confirmaciones.ts`).
+ */
+async function terminarAceptacion(quoteId: string, ahora = Date.now()): Promise<void> {
+  const q = getQuote(quoteId);
+  if (!q || q.status !== 'accepted') return quitarPorConfirmar(quoteId);
+  emitirAlAceptar(q);
+  const pendiente = porConfirmar(quoteId);
+  if (!pendiente) return;
+  if (q.request_id) {
+    negocioRun("UPDATE requests SET status = 'done', updated_at = ? WHERE id = ? AND status IN ('new','in_progress')", ahora, q.request_id);
+  }
+  // Al cliente, un solo correo. Un fallo suyo no deja sin aviso a la administración.
+  // La factura solo si sigue haciendo falta: una persona ha podido enviarla o anularla entre dos intentos.
+  const factura = pendiente.factura_id ? getInvoice(pendiente.factura_id) : undefined;
+  const facturaId = factura && factura.status !== 'void' && !factura.emailed_at ? factura.id : null;
+  const opciones = { facturaId, propietarioId: pendiente.propietario_id };
+  let r: ResultadoConfirmacion;
+  try {
+    r = await enviarConfirmacionAceptacion(q, opciones, pendiente.intentos > 1);
+  } catch (err) {
+    r = { enviada: false, error: err instanceof Error ? err.message : 'error desconocido', opciones };
+    auditSystem('quote_email_failed', `${q.number} (aceptado): ${r.error}`, { type: 'quote', id: q.id });
+  }
+  if (!r.enviada) aplazarConfirmacion(quoteId, r.opciones, ahora);
+  if (!pendiente.admin_avisado) {
+    await avisarAceptacion(q, safeParse<string[]>(pendiente.avisos, []));
+    anotarAdminAvisado(quoteId);
+  }
+  if (r.enviada) return quitarPorConfirmar(quoteId);
+  const espera = ahora - pendiente.created_at;
+  if (espera >= AVISO_SIN_CONFIRMAR_MS) await avisarSinConfirmar(q, r.error);
+  if (espera >= PLAZO_CONFIRMAR_MS) quitarPorConfirmar(quoteId);
+}
+
+/** El cliente tiene que recibir su confirmación en 24 horas: a las 6 sin conseguirlo, una persona se entera. Una vez. */
+async function avisarSinConfirmar(q: QuoteRow, error: string): Promise<void> {
+  const yaAvisado = !!negocioGet("SELECT 1 FROM quote_events WHERE quote_id = ? AND type = 'confirmation_failed' LIMIT 1", q.id);
+  if (yaAvisado) return;
+  addEvent(q.id, 'confirmation_failed', 'sistema', `No se ha podido enviar la confirmación al cliente: ${error}`.slice(0, 2000), null);
+  await notifyAdmin({
+    subject: `Presupuesto ${q.number}: confirmación sin enviar`,
+    heading: `Presupuesto ${q.number}: confirmación sin enviar`,
+    preheader: 'El cliente ha aceptado y no ha recibido la confirmación.',
+    paragraphs: ['El cliente ha aceptado el presupuesto y **no se le ha podido enviar la confirmación**, que tiene que recibir en las 24 horas siguientes.', 'Comprueba su dirección de correo y el servidor de correo. Skyway sigue intentándolo.'],
+    details: [...quienDetails(q.customer_name, q.workspace_id), { label: 'Presupuesto', value: q.number }, { label: 'Motivo', value: error }],
+    action: enlacePanel('Abrir el presupuesto', `/quotes/${q.id}`),
+    workspaceId: q.workspace_id,
+    type: 'quote_confirmation_failed',
+    dedupeKey: `quote:${q.id}:confirmation_failed`,
+  });
+}
+
+/** Repite lo que quedó a medias tras una aceptación. Nunca lanza. */
+async function confirmacionesTick(ahora: number): Promise<void> {
+  try {
+    for (const id of reservarPorConfirmar(ahora)) await terminarAceptacion(id, ahora).catch(() => undefined);
+  } catch {
+    /* aislado */
+  }
+}
+
+/** Alerta y correo a la administración. Nunca lanza. */
+async function avisarAceptacion(q: QuoteRow, avisos: string[]): Promise<void> {
   const c = acceptedContent(q);
   const t = computeQuoteTotals(c.lines, c.discountPct, c.depositPct, q.number);
   const pago = paymentInstructions(q);
-  const marca = brandName();
-  // Al cliente, un solo correo. Un fallo suyo no deja sin aviso a la administración.
-  try {
-    await enviarConfirmacionAceptacion(q, confirmacion);
-  } catch (err) {
-    auditSystem('quote_email_failed', `${q.number} (aceptado): ${err instanceof Error ? err.message : 'error desconocido'}`, { type: 'quote', id: q.id });
-  }
-  // Al administrador: alerta y correo.
-  const avisos = [...warnings];
-  if (emissionWarning) avisos.push(`La factura ha quedado en borrador: ${emissionWarning}`);
   if (pago && !pago.iban && pago.amountCents > 0) avisos.push('El perfil fiscal no tiene IBAN: envía al cliente los datos de pago.');
   if (awaitsPayment(q)) avisos.push('Los servicios y las cuotas empezarán cuando registres el cobro.');
   const acc = acceptanceOf(q);
@@ -2102,13 +2176,17 @@ async function afterAccept(q: QuoteRow, warnings: string[], emissionWarning: str
   });
 }
 
-export function rejectQuote(q: QuoteRow, reason: string | undefined, actor: QuoteActor): QuoteRow {
+/** `version`: la que tenía delante quien rechaza. Con otra ya enviada, primero tiene que verla. */
+export function rejectQuote(q: QuoteRow, reason: string | undefined, actor: QuoteActor, version?: number): QuoteRow {
   const motivo = (reason ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim().slice(0, 1000);
   transaction(() => {
     const actual = getQuote(q.id);
     if (!actual) throw new QuoteError(404, 'quote_not_found', 'El presupuesto no existe.');
     if (actual.status !== 'sent' && actual.status !== 'changes_requested') {
       throw new QuoteError(409, 'quote_not_open', 'El presupuesto ya no admite cambios de estado.');
+    }
+    if (version !== undefined && version !== actual.version) {
+      throw new QuoteError(409, 'quote_changed', 'El presupuesto ha cambiado. Revisa la versión nueva antes de rechazarlo.');
     }
     const t = Date.now();
     negocioRun("UPDATE quotes SET status = 'rejected', rejected_at = ?, reject_reason = ?, updated_at = ? WHERE id = ?", t, motivo || null, t, actual.id);
@@ -2265,7 +2343,7 @@ export function createBalanceInvoice(q: QuoteRow, actor: string): { quote: Quote
         }))
       : [];
     const ws = getWorkspace(actual.workspace_id!)!;
-    const inv = createQuoteInvoice(actual, ws, [...onceLines, ...firstYearInvoiceLines(c.lines, c.discountPct), ...restar], `Resto del presupuesto ${actual.number} (versión ${acceptanceOf(actual)?.version ?? actual.version}).`);
+    const inv = createQuoteInvoice(actual, ws, [...onceLines, ...firstYearInvoiceLines(c.lines, c.discountPct), ...restar], `Resto del presupuesto ${actual.number} (versión ${acceptanceOf(actual)?.version ?? actual.version}).`, Date.now());
     negocioRun('UPDATE quotes SET balance_invoice_id = ?, updated_at = ? WHERE id = ?', inv.id, Date.now(), actual.id);
     addEvent(actual.id, 'balance_invoice', actor, 'Borrador de la factura del resto', null);
     invoiceId = inv.id;
@@ -2485,6 +2563,8 @@ export async function quotesTick(now = Date.now()): Promise<void> {
   startPaidQuotesTick();
   // Activaciones pendientes (el correo que esperaba su reintento). Nunca lanza.
   await runProvisionJobs({ now });
+  // Antes que los recordatorios: nadie recibe el del pago sin su confirmación.
+  await confirmacionesTick(now);
   await paymentRemindersTick(now);
   try {
     const settings = getQuoteSettings();

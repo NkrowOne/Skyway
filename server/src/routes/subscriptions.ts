@@ -51,6 +51,8 @@ function publicSubscription(s: SubscriptionRow, product: ProductRow | undefined)
     product_id: s.product_id,
     product_name: product?.name ?? 'Producto eliminado',
     category: product?.category ?? 'custom',
+    // Servicio al que pertenece: con él, las cuotas y los pagos únicos de una misma venta se leen juntos.
+    service_group: product?.service_group ?? null,
     billing_model: product?.billing_model ?? 'subscription',
     meter: product?.meter ?? null,
     unit: product?.unit ?? '',
@@ -68,9 +70,12 @@ function publicSubscription(s: SubscriptionRow, product: ProductRow | undefined)
   };
 }
 
-function publicCharge(c: PendingChargeRow) {
+function publicCharge(c: PendingChargeRow, product: ProductRow | undefined) {
   return {
     id: c.id,
+    product_id: c.product_id ?? null,
+    category: product?.category ?? 'custom',
+    service_group: product?.service_group ?? null,
     label: c.label,
     kind: c.kind,
     qty: c.qty,
@@ -94,7 +99,7 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
     const products = new Map(listProducts(true).map((p) => [p.id, p]));
     return {
       subscriptions: listSubscriptions(id).map((s) => publicSubscription(s, products.get(s.product_id))),
-      charges: listPendingCharges(id, 'pending').map(publicCharge),
+      charges: listPendingCharges(id, 'pending').map((c) => publicCharge(c, c.product_id ? products.get(c.product_id) : undefined)),
     };
   });
 
@@ -239,7 +244,7 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
     audit(req, 'charge_added', { type: 'workspace', id, detail: label });
     anotarRebaja(req, `Cargo «${label}» de «${ws.name}»`, bajoCatalogo(charge.unit_cents, product?.price_cents ?? null, currency), { type: 'workspace', id });
     reply.code(201);
-    return { charge: publicCharge(charge) };
+    return { charge: publicCharge(charge, product) };
   });
 
   app.delete('/api/charges/:chargeId', { preHandler: requireAdmin }, async (req, reply) => {

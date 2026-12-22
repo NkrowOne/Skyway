@@ -167,6 +167,20 @@ describe('siembra y cambios', () => {
     db.close();
   });
 
+  it('corrige el texto sembrado por una versión anterior, pero no uno cambiado a mano', () => {
+    const db = new Database(':memory:');
+    crearEsquemaPlazos(db);
+    const concepto = () => db.prepare("SELECT concepto FROM plazos_fiscales WHERE id = '036-2028'").pluck().get();
+    const poner = (texto: string) => db.prepare("UPDATE plazos_fiscales SET concepto = ? WHERE id = '036-2028'").run(texto);
+    poner('Elegir o dejar la declaración anual del IVA para 2028');
+    crearEsquemaPlazos(db);
+    expect(concepto()).toBe('Elegir la declaración anual del IVA para 2028 o renunciar a ella');
+    poner('Otro texto');
+    crearEsquemaPlazos(db);
+    expect(concepto()).toBe('Otro texto');
+    db.close();
+  });
+
   it('las fechas tienen que cuadrar entre sí', () => {
     expect(cambiarPlazo('130-2027-2t', { hasta: '2027-06-01' })).toBe('El plazo no puede terminar antes de empezar.');
     expect(cambiarPlazo('130-2027-2t', { domiciliarHasta: '2027-07-21' })).toBe('La fecha para domiciliar tiene que estar dentro del plazo.');

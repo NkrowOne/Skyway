@@ -245,6 +245,12 @@ temporal (`scratchpad/r2/`).
 | 72 | **«Generar ciclo» con el ancla atrasada varios meses** facturaba el hueco entero como un ciclo (factor 2,9 sobre el mes nominal, consumo sumado). | Toma el primer periodo pendiente, de uno en uno, igual que el tick. |
 | 73 | Validaciones que solo vivían en el panel: plan **archivado** contratable por API; **moneda** de un plan contratado editable (el ciclo abortaba por divisas mezcladas); producto `metered`/`tiered` **sin medidor** (nunca se facturaba, en silencio); periodo de factura a medida invertido; `workspaceCurrency` calculada con el plan por defecto mientras el ciclo usaba el contratado. | 400/409 en el servidor; misma regla de moneda que el ciclo. |
 | 74 | `due_at` (el vencimiento congelado que imprime el PDF y usa la morosidad) no llegaba al panel. | Expuesto en las facturas de la cuenta y de contabilidad. |
+| 75 | **Abonos en un año cerrado**: la rectificativa heredaba la fecha de operación de la original y el libro la imputaba a ese trimestre, quizá ya declarado. | Va al periodo en que se emite. |
+| 76 | **Pedido de un año facturado al cobrar en el siguiente**: el borrador guardaba como fecha de operación el día en que se creó. | Al aceptar un presupuesto o renovar un dominio no se guarda: cuenta la emisión. |
+| 77 | **Fechas del PDF en UTC**: emitida el 1 de enero a las 00:30, llevaba número del año nuevo y fecha del 31 de diciembre. «Facturado este mes» y el cuadre de Stripe tenían el mismo desfase. | Todo en `Europe/Madrid`. |
+| 78 | Anular una factura de un trimestre terminado la quitaba de su libro sin dejar rastro. | 409 `closed_quarter`: se rectifica. |
+| 79 | Una factura rectificada en parte no se podía volver a corregir. | Cada rectificativa parte de lo que dejó la anterior. |
+| 80 | **Cobro de un año con la factura emitida en el siguiente**: si el cliente pagaba con el número del presupuesto y la factura seguía en borrador, el libro la contaba en el año de la emisión. | La fecha de operación es la del cobro (art. 75.Dos LIVA; art. 6.1.i RD 1619/2012). |
 
 Resuelto (18-12-2026): la factura **a medida** tomaba por defecto el periodo
 del ciclo en curso y, al emitirse con `period_start` igual al ancla, la

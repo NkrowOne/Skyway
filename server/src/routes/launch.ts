@@ -201,6 +201,9 @@ export async function workspaceServices(ws: WorkspaceRow, isAdmin: boolean) {
       return {
         id: s.id,
         name: p?.name ?? 'Suscripción',
+        serviceGroup: p?.service_group ?? null,
+        category: p?.category ?? 'custom',
+        unit: p?.unit ?? '',
         qty: s.qty,
         unitCents: s.unit_cents ?? p?.price_cents ?? 0,
         interval: s.interval,

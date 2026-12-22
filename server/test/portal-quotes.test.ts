@@ -196,6 +196,18 @@ describe('presupuesto por enlace público', () => {
     expect(ajenoPdf.status).toBe(404);
   });
 
+  it('rechazar desde una pestaña con la versión anterior: 409 quote_changed y sigue abierto', async () => {
+    const otro = await presupuestoEnviado('pestana@nuevo.test');
+    updateQuote(getQuote(otro.id)!, { title: 'Web corporativa y blog' }, 'admin@test.local');
+    await sendQuote(getQuote(otro.id)!, { sendEmail: false }, 'admin@test.local');
+    const url = `/api/portal/quotes/by-token/${tokenDe(otro)}/reject`;
+    const vieja = await call('POST', url, portal(), { version: 1 });
+    expect(vieja.status, JSON.stringify(vieja.json)).toBe(409);
+    expect(vieja.json.code).toBe('quote_changed');
+    expect(getQuote(otro.id)!.status).toBe('sent');
+    expect((await call('POST', url, portal(), { version: 2 })).status).toBe(200);
+  });
+
   it('rechazar otro presupuesto con motivo', async () => {
     const otro = await presupuestoEnviado('pepe@nuevo.test', 'Tienda');
     const r = await call('POST', `/api/portal/quotes/by-token/${tokenDe(otro)}/reject`, portal(), { reason: 'Ya tenemos proveedor.' });
