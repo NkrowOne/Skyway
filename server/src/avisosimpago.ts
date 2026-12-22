@@ -12,7 +12,7 @@
  */
 import { auditSystem } from './audit';
 import { fireWorkspaceAlert } from './alerts';
-import { brandName, fechaCorreo, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
+import { brandName, fechaCorreo, portalPublicUrl, saludoCorreo, sendBrandMail, supportEmail } from './brandmail';
 import { getBillingProfile } from './company';
 import { mailReady } from './correo';
 import { getWorkspace, negocioGet, negocioRun, resolveAlertsByDedupe } from './db';
@@ -37,10 +37,16 @@ export interface AvisoImpago {
   limiteMs: number | null;
   /** Distingue un reintento del envío original: Mailway no manda dos veces la misma clave. */
   intentoMs: number;
+  /** Segundo aviso de la etapa 1: recuerda la fecha del primero, sin cambiarla. */
+  recordatorio?: boolean;
 }
 
 /** Margen mínimo entre el aviso enviado y el corte, aunque el plazo ya hubiera pasado. */
 export const MARGEN_AVISO_MS = 7 * DAY;
+/** El segundo aviso sale 7 días antes del corte, con 3 días de separación del primero y más de uno por delante. */
+const RECORDATORIO_ANTES_MS = 7 * DAY;
+const RECORDATORIO_SEPARACION_MS = 3 * DAY;
+const RECORDATORIO_MINIMO_MS = DAY;
 /** Plazo mínimo para pedir los datos desde el aviso de fin de contrato (`empresa/finanzas/regla-impago.md`). */
 const PLAZO_DATOS_MS = 30 * DAY;
 /** Espera entre dos intentos de un aviso que no sale. */
@@ -69,7 +75,67 @@ export function estadoAviso(workspaceId: string, etapa: EtapaImpago, invoiceId: 
 /** Olvida los avisos de una cuenta que se ha puesto al corriente: otro impago exige otro aviso. */
 export function olvidarAvisos(workspaceId: string): void {
   negocioRun('DELETE FROM avisos_impago WHERE workspace_id = ?', workspaceId);
+  negocioRun('DELETE FROM recordatorios_impago WHERE workspace_id = ?', workspaceId);
 }
+
+/**
+ * Al quitar la exención de una cuenta (su reclamación ya está contestada), el
+ * corte queda como mínimo a 7 días (condición de Legal, 22-12-2026). Si eso
+ * retrasa la fecha comunicada, se olvida el segundo aviso para que salga otro
+ * con la fecha nueva.
+ */
+export function aplazarCorte(workspaceId: string, nowMs: number): void {
+  const minimo = nowMs + MARGEN_AVISO_MS;
+  const aplazados = negocioRun(
+    'UPDATE avisos_impago SET limite_en = ? WHERE workspace_id = ? AND enviado_en IS NOT NULL AND limite_en IS NOT NULL AND limite_en < ?',
+    minimo,
+    workspaceId,
+    minimo,
+  );
+  if (aplazados > 0) negocioRun('DELETE FROM recordatorios_impago WHERE workspace_id = ?', workspaceId);
+}
+
+/**
+ * Segundo aviso: 7 días antes de la suspensión, una vez por factura y con la
+ * fecha que ya dio el primero. No es condición del corte: si no sale, se
+ * reintenta cada 6 horas mientras quede más de un día, y el corte sigue en su
+ * fecha.
+ */
+export function pedirRecordatorio(a: Omit<AvisoImpago, 'etapa' | 'limiteMs' | 'intentoMs' | 'recordatorio'>, nowMs: number): void {
+  const factura = a.vencidas[0]?.id;
+  if (!factura) return;
+  const primero = filaAviso(a.workspaceId, 1, factura);
+  if (!primero?.enviado_en || primero.limite_en === null) return;
+  const falta = primero.limite_en - nowMs;
+  if (falta > RECORDATORIO_ANTES_MS || falta <= RECORDATORIO_MINIMO_MS) return;
+  if (nowMs - primero.enviado_en < RECORDATORIO_SEPARACION_MS) return;
+  // Reservado antes de enviar, como el primero: un reinicio no lo repite.
+  const reservado = negocioRun(
+    `INSERT INTO recordatorios_impago (workspace_id, invoice_id, intento_en) VALUES (?, ?, ?)
+     ON CONFLICT (workspace_id, invoice_id) DO UPDATE SET intento_en = excluded.intento_en
+       WHERE enviado_en IS NULL AND intento_en <= ?`,
+    a.workspaceId,
+    factura,
+    nowMs,
+    nowMs - REINTENTO_MS,
+  );
+  if (reservado === 0) return;
+  void enviarAvisoDeImpago({ ...a, etapa: 1, limiteMs: primero.limite_en, intentoMs: nowMs, recordatorio: true })
+    .then((enviado) => {
+      if (!enviado) return;
+      negocioRun(
+        'UPDATE recordatorios_impago SET enviado_en = ? WHERE workspace_id = ? AND invoice_id = ? AND intento_en = ?',
+        nowMs,
+        a.workspaceId,
+        factura,
+        nowMs,
+      );
+      resolveAlertsByDedupe(claveFalloRecordatorio(a.workspaceId));
+    })
+    .catch(() => undefined);
+}
+
+export const claveFalloRecordatorio = (workspaceId: string): string => `ws:${workspaceId}:overdue_reminder_failed`;
 
 /**
  * Envía el aviso de la etapa si aún no ha salido para la factura más antigua, y
@@ -171,6 +237,23 @@ export function textoAvisoImpago(
   ];
   const yaPagada = 'Si ya has realizado el pago, no necesitas hacer nada más: el sistema registrará el pago al recibirlo.';
   const pendiente = varias ? 'Las facturas indicadas en el resumen han vencido y siguen pendientes de pago.' : 'La factura indicada en el resumen ha vencido y sigue pendiente de pago.';
+  if (a.etapa === 1 && a.recordatorio) {
+    const soporte = supportEmail();
+    return {
+      subject: `Recordatorio: ${varias ? 'facturas pendientes' : 'factura pendiente'} de pago · ${marca}`,
+      label: 'Pago',
+      preheader: varias ? 'Tus facturas siguen pendientes de pago.' : 'Tu factura sigue pendiente de pago.',
+      heading: varias ? 'Tus facturas siguen pendientes de pago' : 'Tu factura sigue pendiente de pago',
+      paragraphs: [
+        `${varias ? 'Las facturas indicadas en el resumen siguen pendientes' : 'La factura indicada en el resumen sigue pendiente'} de pago. Si no recibimos el pago antes del **${fecha(a.limiteMs ?? a.vencioMs)}**, suspenderemos la web, el acceso al correo y los demás servicios de la cuenta hasta recibirlo. Los buzones seguirán recibiendo correo.`,
+        // Legal: la dirección va escrita, porque el correo puede no admitir respuestas.
+        `Si no estás de acuerdo con ${varias ? 'alguna de las facturas' : 'la factura'}, ${soporte ? `escríbenos a ${soporte}` : 'escríbenos desde tu Área de clientes'} antes de esa fecha y la revisaremos.`,
+      ],
+      details: [...details, ...(a.limiteMs !== null ? [{ label: 'Suspensión prevista', value: fecha(a.limiteMs) }] : [])],
+      footnote: yaPagada,
+      pago: true,
+    };
+  }
   if (a.etapa === 1) {
     return {
       subject: `${varias ? 'Facturas pendientes' : 'Factura pendiente'} de pago · ${marca}`,
@@ -244,10 +327,12 @@ export async function enviarAvisoDeImpago(a: AvisoImpago): Promise<boolean> {
       severity: 'warning',
       workspaceId: ws.id,
       type: 'overdue_notice_failed',
-      title: `No se pudo avisar del impago a ${ws.name}`,
+      title: a.recordatorio ? `No se pudo enviar el segundo aviso de impago a ${ws.name}` : `No se pudo avisar del impago a ${ws.name}`,
       message: detalle.slice(0, 300),
-      explanation: 'No se ha podido enviar el aviso al cliente. Mientras no salga, la cuenta no pasa a la etapa siguiente de impago. Se reintenta cada 6 horas: revisa el correo de facturación de la cuenta y el correo saliente.',
-      dedupeKey: `ws:${ws.id}:overdue_notice_failed`,
+      explanation: a.recordatorio
+        ? 'El cliente ya tiene el primer aviso, así que la fecha de la suspensión no cambia. Se reintenta cada 6 horas: revisa el correo de facturación de la cuenta y el correo saliente.'
+        : 'No se ha podido enviar el aviso al cliente. Mientras no salga, la cuenta no pasa a la etapa siguiente de impago. Se reintenta cada 6 horas: revisa el correo de facturación de la cuenta y el correo saliente.',
+      dedupeKey: a.recordatorio ? claveFalloRecordatorio(ws.id) : `ws:${ws.id}:overdue_notice_failed`,
       quiet: true,
     });
     return false;
@@ -288,10 +373,10 @@ export async function enviarAvisoDeImpago(a: AvisoImpago): Promise<boolean> {
       ],
       action: base ? { label: 'Ver las facturas', url: `${base}/clientes/facturas` } : undefined,
       footnote: texto.footnote,
-      idempotencyKey: `impago:${ws.id}:${a.etapa}:${a.vencidas[0].id}:${a.intentoMs}`,
+      idempotencyKey: `impago:${ws.id}:${a.recordatorio ? 'recordatorio' : a.etapa}:${a.vencidas[0].id}:${a.intentoMs}`,
     });
     if (!res.ok) return fallo(res.error);
-    auditSystem('overdue_notice_sent', `${ws.name} (etapa ${a.etapa}) → ${destino}`, { type: 'workspace', id: ws.id });
+    auditSystem('overdue_notice_sent', `${ws.name} (${a.recordatorio ? 'segundo aviso' : `etapa ${a.etapa}`}) → ${destino}`, { type: 'workspace', id: ws.id });
     return true;
   } catch (err) {
     return fallo(err instanceof Error ? err.message : 'error desconocido');

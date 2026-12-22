@@ -4,6 +4,7 @@ import { esAvisoInterno, getPortalSettings } from '../brandmail';
 import { z } from 'zod';
 import { assertWorkspaceAccess, currentUser, requireAdmin, requireAuth, requireManager, requireSession } from '../auth';
 import { audit, auditSystem } from '../audit';
+import { aplazarCorte } from '../avisosimpago';
 import { anotarRebaja, rebajaDeCambioDePlan, rebajaDeCuenta } from '../avisoprecios';
 import { resolverGestion } from '../gestionauth';
 import {
@@ -334,6 +335,7 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     if (body.billingDay !== undefined) fields.billing_day = body.billingDay;
     if (body.discountPct !== undefined) fields.discount_pct = body.discountPct;
     if (body.dunningExempt !== undefined) fields.dunning_exempt = body.dunningExempt ? 1 : 0;
+    const finExencion = body.dunningExempt === false && !!ws.dunning_exempt;
     if (body.notes !== undefined) fields.notes = body.notes;
     // Presupuestos y solicitudes
     if (body.contactName !== undefined) fields.contact_name = body.contactName || null;
@@ -377,6 +379,7 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     let conLimiteNuevo: string[] = [];
     transaction(() => {
       updateWorkspace(id, fields);
+      if (finExencion) aplazarCorte(id, ahora);
       if (cambiaPlan) recordPlanChange(id, (body.planId || null) as string | null, ahora);
       if (consumo.suscribir) suscribirExcesoDelPlan(getWorkspace(id)!, consumo.plan, ahora);
       if (reparto) conLimiteNuevo = escribirReparto(reparto);

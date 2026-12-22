@@ -11,7 +11,7 @@
  */
 import { auditSystem } from './audit';
 import { fireWorkspaceAlert } from './alerts';
-import { EtapaImpago, estadoAviso, olvidarAvisos, pedirAviso } from './avisosimpago';
+import { claveFalloRecordatorio, EtapaImpago, estadoAviso, olvidarAvisos, pedirAviso, pedirRecordatorio } from './avisosimpago';
 import { getBillingAutomation } from './billingsettings';
 import { getBillingProfile } from './company';
 import { programarCorte } from './corteimpago';
@@ -138,6 +138,7 @@ export function reactivateWorkspaceIfCurrent(workspaceId: string): void {
   resolveAlertsByDedupe(`ws:${workspaceId}:overdue`);
   resolveAlertsByDedupe(`ws:${workspaceId}:overdue_held`);
   resolveAlertsByDedupe(`ws:${workspaceId}:overdue_notice_failed`);
+  resolveAlertsByDedupe(claveFalloRecordatorio(workspaceId));
   resolveAlertsByDedupe(`ws:${workspaceId}:suspended`);
   resolveAlertsByDedupe(`ws:${workspaceId}:cancelled`);
   if (wasCancelled) {
@@ -164,10 +165,12 @@ export function reactivateWorkspaceIfCurrent(workspaceId: string): void {
 }
 
 /**
- * Facturas del pago al aceptar de un pedido que espera al cobro para empezar y
- * no ha empezado (o que se canceló por eso). No hay servicio que suspender: su
- * recorrido es el del pedido (recordatorios y cancelación,
- * `pedidosimpagados.ts`), no el de la morosidad.
+ * Facturas del pago al aceptar de un pedido que no ha empezado (o que se canceló
+ * por eso): el que espera al cobro y el de inicio manual sin entregar, como una
+ * web a medida. No hay servicio que suspender: el primero sigue su recorrido
+ * (`pedidosimpagados.ts`) y el segundo se revisa a mano en cada cierre. Un
+ * pedido manual está entregado cuando se inician sus cuotas o servicios o se
+ * emite la factura del resto.
  */
 function facturasSinServicio(): Set<string> {
   return new Set(
@@ -175,7 +178,9 @@ function facturasSinServicio(): Set<string> {
       `SELECT q.deposit_invoice_id AS id FROM quotes q
          JOIN quote_versions v ON v.quote_id = q.id AND v.version = COALESCE(json_extract(q.acceptance, '$.version'), q.version)
         WHERE q.deposit_invoice_id IS NOT NULL AND q.recurring_activated_at IS NULL AND q.status IN ('accepted','cancelled')
-          AND json_extract(v.content, '$.recurringStart') = 'on_payment'`,
+          AND (json_extract(v.content, '$.recurringStart') = 'on_payment'
+            OR (json_extract(v.content, '$.recurringStart') = 'manual'
+              AND NOT EXISTS (SELECT 1 FROM workspace_invoices b WHERE b.id = q.balance_invoice_id AND b.status <> 'draft')))`,
     ).map((f) => f.id),
   );
 }
@@ -224,6 +229,7 @@ function dunningForWorkspace(workspaceId: string, overdue: InvoiceRow[], saldoCe
     const aviso = estadoAviso(workspaceId, stage, masAntigua.id, nowMs);
     if (porPlazo <= stage || aviso !== 'cumplido') {
       avisar(stage); // reintenta el que no salió, o avisa de una factura nueva
+      if (stage === 1 && avisarCliente) pedirRecordatorio({ workspaceId, vencidas: overdue, saldoCents, vencioMs: oldestDue }, nowMs);
       if (porPlazo > stage && aviso === 'sin_enviar') alertarCorteRetenido(workspaceId, ws.name, stage, avisarCliente);
       return;
     }
@@ -287,6 +293,7 @@ function dunningForWorkspace(workspaceId: string, overdue: InvoiceRow[], saldoCe
   }
   updateWorkspace(workspaceId, fields);
   resolveAlertsByDedupe(`ws:${workspaceId}:overdue_held`);
+  resolveAlertsByDedupe(claveFalloRecordatorio(workspaceId)); // con la cuenta ya suspendida no hay nada que recordar
   // El aviso de la etapa nueva sale DESPUÉS de guardarla.
   avisar(target);
 }

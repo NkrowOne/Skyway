@@ -41,6 +41,7 @@ export const DESTINO_DE_TABLAS: Readonly<Record<string, readonly [Destino, strin
   renovaciones_dominio: ['se_conserva', 'Igual que el registro del dominio'],
   recordatorios_renovacion: ['se_conserva', 'Fechas de los avisos, sin destinatario'],
   avisos_impago: ['se_conserva', 'Fechas de los avisos, sin destinatario'],
+  recordatorios_impago: ['se_conserva', 'Fechas de los avisos, sin destinatario'],
   cortes_impago: ['se_conserva', 'Estado del corte, sin datos personales'],
   cortes_impago_servicios: ['se_conserva', 'Estado del corte, sin datos personales'],
   cuenta_casos: ['se_conserva', 'Qué contratos le corresponden, sin datos personales'],

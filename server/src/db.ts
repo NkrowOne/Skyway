@@ -6367,6 +6367,15 @@ function ensureRenovacionesSchema(): void {
       limite_en INTEGER,
       PRIMARY KEY (workspace_id, etapa, invoice_id)
     );
+    -- Segundo aviso, 7 días antes de suspender. Aparte de "avisos_impago" porque
+    -- no autoriza el corte: solo recuerda la fecha que ya dio el primero.
+    CREATE TABLE IF NOT EXISTS recordatorios_impago (
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      invoice_id TEXT NOT NULL,
+      intento_en INTEGER NOT NULL,
+      enviado_en INTEGER,
+      PRIMARY KEY (workspace_id, invoice_id)
+    );
     CREATE TABLE IF NOT EXISTS cortes_impago (
       workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
       objetivo TEXT NOT NULL CHECK (objetivo IN ('suspendido', 'activo')),

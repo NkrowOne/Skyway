@@ -4612,8 +4612,16 @@ de la anterior enviado para la factura vencida más antigua (tabla
 `avisos_impago`) y con la fecha que ese aviso comunica ya cumplida, que nunca es
 antes de 7 días desde el envío. Si el plazo se cumple sin aviso, también con
 `emailOnOverdue` desactivado, no se suspende y queda la alerta interna
-`overdue_held`. La factura de un pedido que espera al cobro para empezar no
-entra en la morosidad: sigue su propio recorrido (`docs/PRESUPUESTOS.md`). Su
+`overdue_held`. Siete días antes de la suspensión sale un **segundo aviso** con
+la misma fecha (tabla `recordatorios_impago`): una vez por factura, al menos 3
+días después del primero y con más de uno por delante. No es condición del
+corte: si falla, se reintenta cada 6 horas, queda la alerta interna y la fecha no
+cambia. Al quitar la exención (`dunning_exempt`), el corte queda como mínimo a 7
+días y sale otro aviso con la fecha nueva. La factura de un pedido que espera al
+cobro para empezar no entra en la morosidad: sigue su propio recorrido
+(`docs/PRESUPUESTOS.md`). La del pago al aceptar de un pedido de **inicio manual**
+tampoco hasta que se entrega, es decir, hasta que se inician sus cuotas o
+servicios o se emite la factura del resto: antes se revisa a mano en cada cierre. Su
 abono tampoco, para que no tape otra deuda vencida, salvo que la factura se
 hubiera cobrado. Las
 cuentas exentas (`dunning_exempt`) no entran en ninguna etapa ni reciben avisos. Al **cobrarse** (webhook de Stripe o marca manual)
