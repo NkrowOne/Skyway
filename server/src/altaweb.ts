@@ -1587,7 +1587,7 @@ async function correoEleccion(a: AltaRow, recordatorio: boolean): Promise<void> 
           ...(opciones.length === 0
             ? [
                 `Hemos recibido tu pago. Para ${conWeb ? 'publicar tu web y ' : ''}crear tu correo profesional, necesitamos que elijas un nombre de dominio.`,
-                'Los nombres más parecidos al de tu negocio no están disponibles. Escribe el que prefieras en la página de tu alta y comprueba si está libre.',
+                'Los nombres más parecidos al de tu negocio no están disponibles. Escribe el que prefieras en la página de tu alta y comprueba si está disponible.',
               ]
             : [
                 `Hemos recibido tu pago. Para ${conWeb ? 'publicar tu web y ' : ''}crear tu correo profesional, elige la dirección que prefieras entre estos nombres, cuya disponibilidad hemos comprobado.`,
