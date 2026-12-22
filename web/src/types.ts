@@ -935,6 +935,10 @@ export interface GitConfig {
   /** Orden que se ejecuta dentro del contenedor antes del SIGTERM (hasta 1000 caracteres). */
   stopCommand?: string;
   autoDeploy?: boolean;
+  /** Contar las visitas de la web; 'auto' (los servicios nuevos) = cuando la cuenta tiene contrato; ausente = no. */
+  visitas?: boolean | 'auto';
+  /** Medir solo las rutas que empiezan así («/» es la portada); ausente = toda la web. */
+  visitasSolo?: string[];
   /** Importar el .env del repositorio al desplegar; ausente = activado. */
   autoImportEnv?: boolean;
   /** Última importación del .env del repositorio (sin valores). */

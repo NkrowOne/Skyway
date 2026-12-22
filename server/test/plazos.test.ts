@@ -60,6 +60,8 @@ describe('tabla de plazos', () => {
       captacion: 12,
       aceptaciones: 60,
       facturas: 72,
+      visitas: 25,
+      visitas_detalle: 13,
     });
   });
 

@@ -957,7 +957,7 @@ plan_copia() {
   excluidos="$(volumenes_excluidos | sort -u)"
   jq -nc \
     --arg alcance "$alcance" \
-    --arg datos "$VOL_DATOS" --arg certs "$VOL_CERTS" \
+    --arg datos "$VOL_DATOS" --arg certs "$VOL_CERTS" --arg visitas "${PROYECTO_COMPOSE}_registro-visitas" \
     --argjson sky "${INV_SKYWAY:-null}" --argjson mw "${INV_MAILWAY:-null}" \
     --arg todos "$todos" --arg excluidos "$excluidos" --argjson carpetas "$(jq -c '.carpetas' <<< "$EXCLUSION")" \
     --arg imagenes "$CFG_IMAGENES" '
@@ -991,7 +991,9 @@ plan_copia() {
         else empty end )
     ] as $plan
     | ($plan | map(select(.tipo == "volumen") | .nombre)) as $reclamados
-    | ([ $proyectos[] | .servicios[] | .volumenes[]? ] + [ ($mw.volumenes // [])[] | .nombre ] + [ ($mw.ignorados // [])[] | .nombre ] + [$datos, $certs]) as $conocidos
+    # registro-visitas nunca se copia: es el registro de accesos de las webs, en
+    # memoria, y Skyway lo borra cada minuto. Los totales van en skyway.db.
+    | ([ $proyectos[] | .servicios[] | .volumenes[]? ] + [ ($mw.volumenes // [])[] | .nombre ] + [ ($mw.ignorados // [])[] | .nombre ] + [$datos, $certs, $visitas]) as $conocidos
     | $plan + (
         if $alcance == "todo" then
           [ $existen[] | . as $n | select((($conocidos + $fuera) | index($n)) | not)

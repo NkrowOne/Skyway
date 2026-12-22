@@ -124,6 +124,7 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 | `POST /api/portal/accounts/:ws/legal/accept` | `{ name, accept: true, versions: { encargo, dominios } }` → `{ documentos }`; pone en marcha lo que esperaba al contrato |
 | `POST /api/portal/accounts/:ws/sso` | `{ target: 'skyway' \| 'mailway' }` → `{ url, expiresAt }` |
 | `GET /api/portal/accounts/:ws/activity?limit=&before=` | Actividad de la cuenta → `{ items, nextBefore }` (ver «Actividad») |
+| `GET /api/portal/accounts/:ws/visits?days=` | Visitas de las webs de la cuenta que las miden (20 como máximo) → `{ period, recording, sites }`. Formato en [VISITAS.md](VISITAS.md) |
 | `GET /api/portal/accounts/:ws/exportaciones` | Exportaciones de los datos de la cuenta (RGPD 1) → `{ exportaciones: [{ id, estado, motivo, bytes, sha256, pedidaEn, listaEn, caduca, descargadaEn }] }`. `estado`: `preparando`, `lista`, `error` o `caducada` |
 | `POST /api/portal/accounts/:ws/exportaciones` | Pide una → `202 { exportacion }` (se prepara en segundo plano). Una cada 24 h (`429 export_too_soon`); una a la vez (`409 export_in_progress`); `413 export_too_large`, `507 export_no_space` |
 | `GET /api/portal/accounts/:ws/exportaciones/:exp/descarga` | El ZIP en flujo (`application/zip`, `no-store`, hasta 2 GB); `410 export_gone` si caducó. La web lo pasa en flujo, nunca entero en memoria. Anota la entrega (`descargadaEn`) |

@@ -139,6 +139,17 @@ export interface GitConfig {
    * pareja (`limpiarSinPareja`); ausente = ninguno.
    */
   dominiosSinPareja?: string[];
+  /**
+   * Contar las visitas de la web (`visitasregla.ts`). `createService` pone
+   * 'auto' en los servicios nuevos; ausente (los anteriores) = no se cuentan.
+   */
+  visitas?: boolean | 'auto';
+  /**
+   * Medir solo estas rutas («/» es la portada; las demás, lo que empieza así).
+   * Para webs con enlaces secretos en la dirección: lo que no esté en la lista
+   * no llega al registro de accesos. Ausente = toda la web.
+   */
+  visitasSolo?: string[];
   hostPort?: number | null;
   cpus?: number | null;
   memoryMb?: number | null;
@@ -259,6 +270,17 @@ export interface ImageConfig {
    * pareja (`limpiarSinPareja`); ausente = ninguno.
    */
   dominiosSinPareja?: string[];
+  /**
+   * Contar las visitas de la web (`visitasregla.ts`). `createService` pone
+   * 'auto' en los servicios nuevos; ausente (los anteriores) = no se cuentan.
+   */
+  visitas?: boolean | 'auto';
+  /**
+   * Medir solo estas rutas («/» es la portada; las demás, lo que empieza así).
+   * Para webs con enlaces secretos en la dirección: lo que no esté en la lista
+   * no llega al registro de accesos. Ausente = toda la web.
+   */
+  visitasSolo?: string[];
   hostPort?: number | null;
   cpus?: number | null;
   memoryMb?: number | null;

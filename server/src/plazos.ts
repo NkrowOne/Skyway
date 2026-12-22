@@ -21,6 +21,9 @@
  *   definitivo por impago), no el borrado de la cuenta; RGPD 2 lo anotará ahí.
  * - Facturas (`workspace_invoices`): nunca se borran solas. Pasados 6 años
  *   desde su emisión se abre un aviso para revisarlas con el asesor.
+ * - Visitas de las webs (`visitas.ts`): 25 meses los totales de cada día, para
+ *   comparar con el año anterior, y 13 el detalle de páginas y procedencias. No
+ *   son datos personales; se borran antes si se elimina la web.
  *
  * Las alertas resueltas tienen su propio plazo, más corto (`db.ts`, 90 días).
  * Las conversaciones de WhatsApp entrarán aquí cuando exista el bot.
@@ -44,6 +47,8 @@ export const PLAZOS: readonly Plazo[] = [
   { id: 'captacion', tabla: 'captacion_oportunidades', columna: 'updated_at', meses: 12, motivo: 'Negocios contactados que no han respondido' },
   { id: 'aceptaciones', tabla: 'aceptaciones_legales', columna: 'at', meses: 60, motivo: 'Prueba de la aceptación del contrato: 5 años desde su fin (art. 1964 CC)' },
   { id: 'facturas', tabla: 'workspace_invoices', columna: 'issued_at', meses: 72, motivo: 'Facturas: 6 años (art. 30 Código de Comercio). Solo avisa, no borra' },
+  { id: 'visitas', tabla: 'visitas_dia', columna: 'dia', meses: 25, motivo: 'Totales diarios de visitas de las webs, sin datos personales' },
+  { id: 'visitas_detalle', tabla: 'visitas_detalle', columna: 'dia', meses: 13, motivo: 'Páginas y procedencias de cada día, sin datos personales' },
 ];
 
 /** El asunto de un correo enviado se vacía a los 30 días. */
@@ -117,6 +122,10 @@ export function purgarPlazos(ahora = Date.now()): ResultadoPurga {
         AND at < (SELECT MAX(t.at) FROM textos_legales t WHERE t.documento = textos_legales.documento)`,
     corteAceptaciones,
   );
+  // `dia` es texto (AAAA-MM-DD): se compara con la fecha del corte.
+  for (const p of PLAZOS.filter((x) => x.columna === 'dia')) {
+    negocioRun(`DELETE FROM ${p.tabla} WHERE dia < ?`, new Date(haceMeses(ahora, p.meses)).toISOString().slice(0, 10));
+  }
   const facturas_antiguas =
     negocioGet<{ n: number }>(
       "SELECT COUNT(*) AS n FROM workspace_invoices WHERE issued_at IS NOT NULL AND issued_at < ?",
