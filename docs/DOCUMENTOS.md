@@ -98,6 +98,8 @@ guarda) y `vence`. Esos datos se corrigen con `PATCH /api/documentos/:id` (`inte
 
 - `GET /api/documentos?internos=1` los lista; `internos=0`, todo menos ellos; `vencen=1`, los que vencen en 30 días
   o ya han vencido. La administración recibe un aviso 30 días antes de cada vencimiento (`documentosTick`).
+- La lista se ordena en el servidor con `orden` (`fecha`, `documento`, `cliente`, `proveedor` o `vence`) y `sentido`
+  (`asc` o `desc`); la respuesta dice con cuál sale. Lo vacío va siempre al final.
 - Qué documentos tiene que haber lo decide Legal y lo enseña el panel de Nubimio. La lista no está aquí.
 - Un token de API de administración puede guardarlos, archivarlos y eliminar un borrador. Con los de un
   cliente solo puede preparar el borrador de una plantilla, retirarlo y marcar los casos de la cuenta: el
