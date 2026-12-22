@@ -51,7 +51,7 @@ export const RUTAS_CAPTACION: ReadonlySet<string> = new Set([
   'GET /api/captacion/respuestas',
   'POST /api/captacion/respuestas/:id/atendida',
   'POST /api/captacion/oportunidades/:slug/respondio',
-  // Los correos de propuesta devueltos: qué negocio y cuándo. Mismo permiso.
+  // Los correos de propuesta devueltos: solo qué negocio y cuándo, sin ese permiso.
   'GET /api/captacion/rebotes',
 ]);
 

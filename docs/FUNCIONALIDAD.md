@@ -3873,7 +3873,7 @@ sesiones de agente no pueden ver datos personales de los clientes:
 | `POST /api/captacion-admin/respuestas/:id/atendida`, `…/baja` | Una persona: la cierra sin contestar o registra la baja de quien escribió. |
 | `POST /api/captacion/respuestas/:id/atendida` | La da por atendida. Con `{ slug }` dice de quién era una sin identificar. |
 | `POST /api/captacion/oportunidades/:slug/respondio` | Apunta a mano que respondió (por teléfono o WhatsApp). |
-| `GET /api/captacion/rebotes?desde=ms` | Lee el buzón de envío y devuelve `{ buzon: { leidoAt, error }, rebotes, retrasos }`, cada uno con `slug` y `recibidaAt`, sin direcciones. Exige `lee_respuestas`. |
+| `GET /api/captacion/rebotes?desde=ms` | Lee el buzón de envío y devuelve `{ buzon: { leidoAt, error }, rebotes, retrasos }`, cada uno con `slug` y `recibidaAt`, sin direcciones ni textos. No exige `lee_respuestas`: la orden de envío la usa y no necesita leer respuestas. |
 | `GET /api/captacion-admin/buzones` | Administrador: estado de los tres buzones. |
 | `POST /api/captacion-admin/buzones/:uso/conectar`, `DELETE …/:uso` | Administrador y sesión del navegador. Solo buzones de la empresa: el dominio del correo de contacto o del remitente, o un subdominio suyo; con el de un cliente, `403 mailbox_not_ours`. |
 

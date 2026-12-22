@@ -260,6 +260,16 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
       for (const m of motivosDeBaja(parsed.data.correos ?? [], parsed.data.dominios ?? [])) motivos.add(m);
       return { deBaja: motivos.size > 0, motivos: [...motivos] };
     });
+
+    // Lo pregunta la orden de envío antes de cada correo: lee el buzón en ese momento. Sin el permiso de leer
+    // respuestas: solo dice de qué negocio y cuándo, y quien envía no necesita leer lo que contesta la gente.
+    api.get('/api/captacion/rebotes', async (req, reply) => {
+      const q = z.object({ desde: z.coerce.number().int().min(0) }).safeParse(req.query ?? {});
+      if (!q.success) return reply.code(400).send({ error: 'Indica desde cuándo, en milisegundos.', code: 'validation' });
+      reply.header('Cache-Control', 'no-store');
+      await rebotesTick();
+      return rebotesDesde(q.data.desde);
+    });
   });
 
   // ---- Respuestas de los buzones de captación y soporte ----
@@ -289,15 +299,6 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
       if (!f) return reply.code(404).send({ error: 'No existe esa respuesta.', code: 'not_found' });
       anotar(req, 'captacion_respuesta_atendida', { type: 'captacion_respuesta', id: f.id, detail: f.slug ?? f.uso });
       return { ok: true };
-    });
-
-    // Lo pregunta la orden de envío antes de cada correo: lee el buzón en ese momento.
-    api.get('/api/captacion/rebotes', async (req, reply) => {
-      const q = z.object({ desde: z.coerce.number().int().min(0) }).safeParse(req.query ?? {});
-      if (!q.success) return reply.code(400).send({ error: 'Indica desde cuándo, en milisegundos.', code: 'validation' });
-      reply.header('Cache-Control', 'no-store');
-      await rebotesTick();
-      return rebotesDesde(q.data.desde);
     });
 
     // Respondió por teléfono o por WhatsApp: se apunta a mano.

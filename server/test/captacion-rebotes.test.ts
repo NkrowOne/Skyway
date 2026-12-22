@@ -118,6 +118,8 @@ describe('qué es un correo devuelto', () => {
     expect(de('Warning: Temporary and permanent failures during message delivery')).toBe('rebote');
     // Agotados los intentos, el código es el del último, temporal.
     expect(de('Failed to deliver message', 'with code 451 (4.7.1)')).toBe('rebote');
+    // Copiado de un Stalwart 1.3.1 real, con un dominio que no existe: no lleva ningún código.
+    expect(de('Failed to deliver message', "<info@dominio-que-no-existe.invalid> (failed to lookup 'dominio-que-no-existe.invalid': no MX record found.)")).toBe('rebote');
   });
 
   it('un retraso no lo es, y en la duda sí', () => {
@@ -188,9 +190,15 @@ describe('GET /api/captacion/rebotes', () => {
     expect(buzon.lecturas).toBe(2);
   });
 
-  it('exige el permiso de leer respuestas y una fecha', async () => {
+  it('vale la clave que envía, sin permiso para leer respuestas; exige una fecha', async () => {
     const con = (s: string) => ({ authorization: `Bearer ${s}` });
-    expect((await call('GET', '/api/captacion/rebotes?desde=1', con(sinPermiso))).json.code).toBe('captacion_sin_permiso');
+    llega({ texto: '<info@bar-uno.es> (550 5.1.1 User unknown)' });
+    const r = await call('GET', '/api/captacion/rebotes?desde=1', con(sinPermiso));
+    expect(r.status).toBe(200);
+    // Con esa clave no se ve nada de lo que dice el correo.
+    expect(r.json.rebotes).toEqual([{ slug: 'bar-uno', recibidaAt: expect.any(Number) }]);
+    expect(JSON.stringify(r.json)).not.toMatch(/@|550/);
+    expect((await call('GET', '/api/captacion/respuestas', con(sinPermiso))).json.code).toBe('captacion_sin_permiso');
     expect((await call('GET', '/api/captacion/rebotes', con(clave))).status).toBe(400);
     expect((await call('GET', '/api/captacion/rebotes?desde=ayer', con(clave))).status).toBe(400);
   });
