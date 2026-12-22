@@ -42,6 +42,8 @@ SELF="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")
 DIR_COPIAS="$(cd "$(dirname "$SELF")" && pwd)"
 # shellcheck source=scripts/copias/proyectos-excluidos.sh
 source "$DIR_COPIAS/proyectos-excluidos.sh"
+# shellcheck source=scripts/copias/restaurar-volumen.sh
+source "$DIR_COPIAS/restaurar-volumen.sh"
 # shellcheck source=scripts/copias/ensayo.sh
 source "$DIR_COPIAS/ensayo.sh"
 
@@ -1679,24 +1681,6 @@ arrancar_parados() {
     docker start "$id" >/dev/null 2>&1 || warn "No se ha podido arrancar de nuevo el contenedor $id: revísalo con «docker ps -a»."
   done
   PARADOS_RESTAURACION=()
-}
-
-# restaurar_volumen <nombre> <instantánea> [etiquetas JSON]: deja el volumen
-# exactamente como estaba en la copia (lo que sobra se borra). Quien llama ya
-# ha parado los contenedores que lo usan.
-restaurar_volumen() {
-  local vol="$1" snap="$2" etiquetas_json="${3:-null}"
-  if ! docker volume inspect "$vol" >/dev/null 2>&1; then
-    local -a labels=()
-    local k v
-    while IFS=$'\t' read -r k v; do
-      [[ -n "$k" ]] && labels+=(--label "$k=$v")
-    done < <(jq -r 'to_entries[]? | "\(.key)\t\(.value)"' <<< "$etiquetas_json" 2>/dev/null || true)
-    docker volume create ${labels[@]+"${labels[@]}"} "$vol" >/dev/null || die "No se ha podido crear el volumen $vol."
-  fi
-  restic_ -v "$vol:/destino" -- restore "$snap:/volumenes/$vol" --target /destino --delete >/dev/null \
-    || die "No se ha podido restaurar el volumen $vol."
-  ok "  Volumen $vol restaurado."
 }
 
 restaurar_volumen_de_manifiesto() {

@@ -124,7 +124,8 @@ bajar_volumen_ensayo() {
   [[ -n "$fila" ]] || return 1
   vol="$(jq -r '.nombre' <<< "$fila")"; snap="$(jq -r '.snapshot' <<< "$fila")"
   mkdir -p "$destino"
-  restic_ -v "$destino:/destino" -- restore "$snap:/volumenes/$vol" --target /destino >/dev/null 2>&1
+  restic_ -v "$destino:/destino" -- restore "$snap:/volumenes/$vol" --target /destino >/dev/null 2>&1 \
+    && aplicar_raiz_volumen "$destino" "$snap" "$vol"
 }
 
 arrancar_correo_ensayo() {
@@ -161,7 +162,8 @@ ensayar_buzon() {
   fi
   paso "Ensayo: abrir un buzón"
   if ! arrancar_correo_ensayo "$imagen"; then
-    ENSAYO_DETALLE+=("El motor de correo no ha arrancado con los datos de la copia."); return 1
+    # El código de salida orienta sin enseñar el registro, que lleva direcciones.
+    ENSAYO_DETALLE+=("El motor de correo (${imagen##*:}) no ha arrancado con los datos de la copia: $(docker inspect -f '{{.State.Status}}, código {{.State.ExitCode}}' "$CTR_CORREO_ENSAYO" 2>/dev/null || echo 'no se ha creado el contenedor')."); return 1
   fi
 
   r="$(jmap_ensayo "$(jq -cn --arg d "${buzon#*@}" '[["x:Domain/query", {filter: {name: $d}}, "d"]]')")" || r='[]'

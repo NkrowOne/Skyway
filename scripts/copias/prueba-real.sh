@@ -285,7 +285,7 @@ docker run -d --init --name mailway-mail --label "$ETIQUETA" -v mailway-stalwart
 docker run -d --init --name skyway-mailway-panel --label "$ETIQUETA" --label skyway.managed=true --label skyway.project=prj_0000000000000002 \
   --label skyway.service=svc_0000000000000a11 -v skyway-mailway-panel-data:/data "$IMG_ALPINE" sleep infinity >/dev/null
 docker exec skyway-mailway-panel sh -c 'echo "base del panel de mailway" > /data/mailway.db; echo clave > /data/.secret'
-docker exec mailway-mail sh -c 'mkdir -p /datos/buzones && echo "correo de ana" > /datos/buzones/ana.eml; echo cert > /certs/mail.pem'
+docker exec mailway-mail sh -c 'mkdir -p /datos/buzones && echo "correo de ana" > /datos/buzones/ana.eml; echo cert > /certs/mail.pem; chown 2000:2000 /datos; chmod 750 /datos'
 docker volume create copias-prueba-suelto >/dev/null
 docker run --rm -v copias-prueba-suelto:/v "$IMG_ALPINE" sh -c 'echo "dato suelto" > /v/importante.txt'
 
@@ -526,6 +526,8 @@ DATOS="$(docker volume inspect -f '{{.Mountpoint}}' skyway_skyway-data 2>/dev/nu
 comprobar "La IP nueva se aplica en Skyway (y en su DNS)" grep -q -- '--ip-anterior 203.0.113.10 --ip-nueva 198.51.100.7 --aplicar si' "$DATOS/repuntar.log"
 comprobar "Mailway se reaplica con la IP nueva" grep -q 'reaplicar --ip 198.51.100.7' /tmp/copias-prueba-mailway.log
 comprobar "Todo en marcha en el servidor nuevo" todos_en_marcha
+comprobar "El volumen del correo recupera su propietario y sus permisos" \
+  test "$(docker run --rm -v mailway-stalwart-data:/v:ro "$IMG_ALPINE" stat -c '%u:%g %a' /v)" = '2000:2000 750'
 comprobar "Las copias siguen configuradas en el servidor nuevo" test -s "$COPIAS_CONFIG_DIR/config" -a -s "$COPIAS_CONFIG_DIR/contrasena"
 grep -q "$ID_ULTIMA" "$TMP/nuevo.log" && bien "Restaurada la última copia ($ID_ULTIMA)" || mal "No se ha restaurado la última copia"
 rm -f /tmp/copias-prueba-mailway.log
