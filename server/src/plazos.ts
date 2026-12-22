@@ -10,6 +10,8 @@
  *   conserva desde 30 días antes de que empezara.
  * - Registro de correo enviado (`mail_log`): 12 meses. El asunto es contenido:
  *   se vacía a los 30 días y la fila sigue (criterio de Legal).
+ * - Correos preparados (`correos_preparados`): el texto y el PDF, 30 días; la
+ *   fila, 12 meses, como el registro de correo.
  * - Captación sin respuesta (`captacion_oportunidades` que no acabaron en
  *   «aceptada»): 12 meses desde el último cambio. Las bajas
  *   (`captacion_bajas`) nunca se borran: son la lista de no contactar.
@@ -25,7 +27,9 @@
  *   (`reanudarContratos`): los 5 años son desde el fin del último servicio.
  * - Documentos y contratos (`documentos`, con sus PDF): igual que las
  *   aceptaciones, 5 años desde el fin. Con una reclamación abierta no se borran,
- *   y los propios de Nubimio (contratos con proveedores), tampoco.
+ *   y los propios de Nubimio (contratos con proveedores), tampoco. Las facturas
+ *   y justificantes archivados, 6 años desde que se guardaron. La autorización
+ *   para mostrar la web, 5 años desde que se retira o deja de usarse.
  * - Facturas (`workspace_invoices`): nunca se borran solas. Pasados 6 años
  *   desde su emisión se abre un aviso para revisarlas con el asesor.
  * - Gastos (`gastos`, con sus justificantes): igual que las facturas.
@@ -36,6 +40,7 @@
 import { insertAlert, negocioGet, negocioRun, getSetting, setSetting } from './db';
 import { auditSystem } from './audit';
 import { purgarContenidos } from './contenidos';
+import { purgarCorreosPreparados } from './correospreparados';
 import { purgarDocumentos } from './documentos';
 import { reanudarContratos } from './legal';
 
@@ -57,6 +62,7 @@ export const PLAZOS: readonly Plazo[] = [
   { id: 'aceptaciones', tabla: 'aceptaciones_legales', columna: 'at', meses: 60, motivo: 'Prueba de la aceptación del contrato: 5 años desde su fin (art. 1964 CC)' },
   { id: 'declaraciones', tabla: 'declaraciones_contenidos', columna: 'at', meses: 60, motivo: 'Permisos de las fotografías del cliente: 5 años desde el fin del contrato (art. 1964 CC)' },
   { id: 'documentos', tabla: 'documentos', columna: 'updated_at', meses: 60, motivo: 'Contratos y documentos del cliente: 5 años desde el fin del contrato (art. 1964 CC)' },
+  { id: 'justificantes', tabla: 'documentos', columna: 'created_at', meses: 72, motivo: 'Facturas y justificantes de pago archivados en Documentos: 6 años (art. 30 Código de Comercio)' },
   { id: 'facturas', tabla: 'workspace_invoices', columna: 'issued_at', meses: 72, motivo: 'Facturas: 6 años (art. 30 Código de Comercio). Solo avisa, no borra' },
   { id: 'gastos', tabla: 'gastos', columna: 'fecha', meses: 72, motivo: 'Facturas recibidas: 6 años (art. 30 Código de Comercio). Solo avisa, no borra' },
 ];
@@ -92,6 +98,7 @@ export interface ResultadoPurga {
   actividad: number;
   correo_enviado: number;
   asunto_correo: number;
+  correos_preparados: number;
   captacion: number;
   respuestas: number;
   aceptaciones: number;
@@ -110,6 +117,7 @@ export function purgarPlazos(ahora = Date.now()): ResultadoPurga {
   const actividad = negocioRun('DELETE FROM audit_log WHERE ts < ?', corteDeActividad(haceMeses(ahora, meses('actividad'))));
   const correo_enviado = negocioRun('DELETE FROM mail_log WHERE ts < ?', haceMeses(ahora, meses('correo_enviado')));
   const asunto_correo = negocioRun("UPDATE mail_log SET subject = '' WHERE ts < ? AND subject <> ''", ahora - DIAS_ASUNTO * DIA_MS);
+  const correos_preparados = purgarCorreosPreparados(haceMeses(ahora, meses('correo_enviado')), ahora);
   const captacion = negocioRun(
     "DELETE FROM captacion_oportunidades WHERE estado <> 'aceptada' AND updated_at < ?",
     haceMeses(ahora, meses('captacion')),
@@ -134,7 +142,7 @@ export function purgarPlazos(ahora = Date.now()): ResultadoPurga {
   const aceptaciones = purgarPruebas('aceptaciones_legales');
   const declaraciones = purgarPruebas('declaraciones_contenidos');
   const contenidos = purgarContenidos(ahora);
-  const documentos = purgarDocumentos(haceMeses(ahora, meses('documentos')));
+  const documentos = purgarDocumentos(haceMeses(ahora, meses('documentos')), haceMeses(ahora, meses('justificantes')));
   negocioRun(
     `DELETE FROM contratos_fin WHERE fin_at < ? AND workspace_id NOT IN (SELECT workspace_id FROM aceptaciones_legales)
        AND workspace_id NOT IN (SELECT workspace_id FROM documentos WHERE workspace_id IS NOT NULL)`,
@@ -171,7 +179,7 @@ export function purgarPlazos(ahora = Date.now()): ResultadoPurga {
       dedupe_key: 'plazos:gastos_antiguos',
     });
   }
-  return { actividad, correo_enviado, asunto_correo, captacion, respuestas, aceptaciones, declaraciones, contenidos, documentos, facturas_antiguas, gastos_antiguos };
+  return { actividad, correo_enviado, asunto_correo, correos_preparados, captacion, respuestas, aceptaciones, declaraciones, contenidos, documentos, facturas_antiguas, gastos_antiguos };
 }
 
 const CLAVE_ULTIMA = 'plazos:ultima_purga';

@@ -34,6 +34,6 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci --no-audit --no-fund
+      - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: shellcheck -S warning scripts/registros/*.sh
       - run: bash scripts/registros/prueba-real.sh

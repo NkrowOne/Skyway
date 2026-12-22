@@ -77,6 +77,8 @@ Las pruebas viven en `server/test/*.test.ts`. Cada fichero arranca con una
 carpeta de datos temporal propia (`test/setup.ts`), llama a `initDb()` en
 `beforeAll` y prueba las rutas con `buildApp()` + `app.inject()` sin Docker.
 Si arreglas un fallo con una prueba que lo reproduce, mejor.
+`circuito.test.ts` recorre el camino entero de un cliente, de la oportunidad a
+la renovación: si cambias cómo se une un paso con el siguiente, amplíala.
 
 ## Convenciones
 
@@ -206,6 +208,10 @@ Si arreglas un fallo con una prueba que lo reproduce, mejor.
   con `documentos.key` y toda lectura pasa por `leerFichero`, que comprueba la
   huella. Nunca llames «avanzada» ni «cualificada» a la firma con código. Los
   textos de `plantillasdocumentos.ts` son de Legal: no se redactan aquí.
+- **Correos preparados** (`correospreparados.ts`, [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md)
+  §6.5): un correo suelto se envía solo con la sesión del navegador, con la huella de
+  lo revisado y una sola vez. No abras el envío a un token ni a `RUTAS_GESTION`, y no
+  repitas uno fallido o sin confirmar.
 - **Gastos** (`gastos.ts`, `routes/gastos.ts`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §7.2.1): un gasto apuntado no se
   edita ni se borra (lo impiden dos disparadores): se anula con otra fila en

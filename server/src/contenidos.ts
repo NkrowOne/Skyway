@@ -193,6 +193,9 @@ export async function descargarContenido(altaId: string, contenidoId: string): P
   return { fila, datos };
 }
 
+/** ¿Ha enviado archivos alguna vez? Las declaraciones se conservan aunque los archivos ya no estén. */
+export const hayDeclaraciones = (workspaceId: string): boolean => !!negocioGet('SELECT 1 FROM declaraciones_contenidos WHERE workspace_id = ? LIMIT 1', workspaceId);
+
 /** Todos los de una cuenta, cuando pide que se supriman sus datos. */
 export function suprimirContenidos(workspaceId: string): number {
   const lista = contenidosDeCuenta(workspaceId);

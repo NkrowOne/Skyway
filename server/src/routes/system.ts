@@ -386,10 +386,10 @@ export async function systemRoutes(app: FastifyInstance): Promise<void> {
       dataDir: config.dataDir,
     }));
 
-    /** Crea un snapshot ahora (VACUUM INTO, consistente con la BD en uso). */
+    /** Crea un snapshot ahora (en otro hilo, consistente con la BD en uso). */
     secured.post('/api/system/backups', { preHandler: requireAdmin }, async (req, reply) => {
       try {
-        const backup = createSystemBackup();
+        const backup = await createSystemBackup();
         pruneSystemBackups();
         audit(req, 'system_backup_created', { type: 'system', id: 'skyway-db', detail: backup.file });
         reply.code(201);

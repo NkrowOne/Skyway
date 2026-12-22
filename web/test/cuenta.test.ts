@@ -129,8 +129,10 @@ describe('actividad', () => {
   });
 
   it('rotula las acciones de Mailway y deja las desconocidas', () => {
-    expect(etiquetaAccionMailway('mailbox.created')).toBe('Buzón creado');
-    expect(etiquetaAccionMailway('cosa.rara')).toBe('cosa.rara');
+    expect(etiquetaAccionMailway({ action: 'mailbox.created', label: null })).toBe('Buzón creado');
+    expect(etiquetaAccionMailway({ action: 'cosa.rara', label: null })).toBe('cosa.rara');
+    // El nombre que envía Mailway gana siempre a la tabla de reserva.
+    expect(etiquetaAccionMailway({ action: 'mailbox.created', label: 'Alta de buzón' })).toBe('Alta de buzón');
   });
 });
 
