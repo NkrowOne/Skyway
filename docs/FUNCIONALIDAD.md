@@ -3638,7 +3638,10 @@ seguir: repetir no duplica nada.
 - **Estados**: `esperando_dominio` → (`esperando_pago_extra`) → `registrando` →
   `esperando_dns` → `publicando` → `hecho`. Lo que falla 10 veces, o lo que no
   puede seguir (sin maqueta), pasa a `atencion` y avisa a la administración
-  (`alta_web`). `cancelada` la pone solo la administración.
+  (`alta_web`). `cancelada` la pone solo la administración. Si el presupuesto
+  aparte del dominio se cancela, se rechaza o caduca sin pagar, el alta vuelve a
+  `esperando_dominio` y el cliente recibe otra vez el correo para elegir
+  (`altaextra.ts`).
 - **Modo**: `nuevo` (con la línea «Dominio nuevo», tipo `domain`), `propio` (el
   cliente ya tiene dominio) o `pendiente` (aún no lo ha dicho). El cliente
   elige en `/dominio/<token>` de la web o respondiendo al correo.
