@@ -54,3 +54,31 @@ export const CONDICIONES_DOMINIO = `1. Precio. El dominio cuesta 12 € + IVA al
 8. Destinatarios. Esta propuesta se dirige a empresas y profesionales. Al aceptarla, usted declara que contrata para su actividad empresarial o profesional.
 
 9. Contacto y facturas. Para cualquier consulta puede escribirnos a hola@nubimio.com. Usted acepta recibir las facturas en formato electrónico, por correo y en su Área de clientes.`;
+
+/** Un importe como lo escriben las condiciones: «12 €» o «12,50 €». */
+function comoEnElTexto(cents: number): string {
+  return `${Math.floor(cents / 100)}${cents % 100 ? `,${String(cents % 100).padStart(2, '0')}` : ''} €`;
+}
+
+/**
+ * Productos cuyo precio del catálogo no aparece en las condiciones que acepta el
+ * cliente. Las condiciones llevan los precios escritos: si se cambia uno y no el
+ * otro, el presupuesto cobraría un importe y prometería otro.
+ */
+export function preciosFueraDeCondiciones(
+  productos: { name: string; price_cents: number; dominio: boolean; soloCorreo: boolean }[],
+  textos: { mailOnlyTerms: string; mailDomainTerms: string; domainTerms: string },
+): string[] {
+  const dice = (texto: string, cents: number): boolean => {
+    const t = texto.replace(/\u00a0/g, ' ');
+    const importe = comoEnElTexto(cents);
+    for (let i = t.indexOf(importe); i >= 0; i = t.indexOf(importe, i + 1)) if (!/[\d.,]/.test(t[i - 1] ?? '')) return true;
+    return false;
+  };
+  return productos
+    .filter((p) => {
+      const suyos = p.dominio ? [textos.domainTerms, textos.mailDomainTerms] : p.soloCorreo ? [textos.mailOnlyTerms, textos.mailDomainTerms] : [];
+      return suyos.some((t) => !dice(t, p.price_cents));
+    })
+    .map((p) => p.name);
+}

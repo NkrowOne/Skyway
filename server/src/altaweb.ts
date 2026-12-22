@@ -55,7 +55,6 @@ import {
   getService,
   getWorkspace,
   listProducts,
-  listSubscriptions,
   listWorkspaceUsers,
   negocioAll,
   negocioGet,
@@ -104,7 +103,7 @@ import {
 import { buzonRespuestas, interpretarEleccion, leerRespuestas, marcarProcesada, respuestasConfiguradas } from './respuestascorreo';
 import { escribirArchivo, leerArchivo, listarSitio, MAX_BYTES_SITIO } from './sitios';
 import { ImageConfig, ServiceRow } from './types';
-import { id as newId, safeParse, slugify, sumarMeses } from './util';
+import { id as newId, safeParse, slugify } from './util';
 import { imagenServidorWeb } from './webestatica';
 
 // ---------------------------------------------------------------------------
@@ -510,27 +509,6 @@ export async function alCobrarBuzones(quoteId: string, workspaceId: string, cant
   return iniciarAltaDesdePresupuesto(quoteId, workspaceId, 'correo');
 }
 
-/** Hasta cuántos días se adelanta la renovación del dominio para cobrarla con la del alta. */
-const IGUALAR_RENOVACION_DIAS = 60;
-
-/**
- * El dominio pedido después de contratar se renueva el mismo día que lo demás:
- * así el cliente recibe una sola factura al año, y siempre antes de que caduque.
- */
-function igualarRenovacion(a: AltaRow, extraQuoteId: string): void {
-  const inicio = getQuote(a.quote_id)?.recurring_activated_at;
-  const extra = getQuote(extraQuoteId);
-  if (!inicio || !extra?.recurring_activated_at) return;
-  const renueva = sumarMeses(inicio, 12);
-  const propia = sumarMeses(extra.recurring_activated_at, 12);
-  if (propia <= renueva || propia - renueva > IGUALAR_RENOVACION_DIAS * DIA) return;
-  const productos = new Set(safeParse<{ productId?: string; period?: string }[]>(extra.lines, []).filter((l) => l.period === 'yearly').map((l) => l.productId));
-  for (const s of listSubscriptions(a.workspace_id)) {
-    // Directo y solo aquí: `updateSubscription` no deja mover la fecha de inicio de una cuota.
-    if (productos.has(s.product_id)) negocioRun("UPDATE workspace_subscriptions SET started_at = ? WHERE id = ? AND status = 'active' AND started_at = ?", renueva, s.id, propia);
-  }
-}
-
 /**
  * Cobro de una línea `domain`. Si es el presupuesto del sobrecoste o el de
  * «Dominio nuevo» que pidió un alta, la reanuda. Si es la línea del propio
@@ -540,7 +518,6 @@ function igualarRenovacion(a: AltaRow, extraQuoteId: string): void {
 export async function alCobrarDominio(quoteId: string, _workspaceId: string): Promise<{ result: Record<string, unknown>; summary: string }> {
   const alta = negocioGet<AltaRow>('SELECT * FROM altas_web WHERE extra_quote_id = ?', quoteId) ?? null;
   if (!alta) return { result: { altaId: null }, summary: avisarExtraTardio(quoteId) ? 'el alta ya no esperaba este dominio' : 'dominio incluido en el alta' };
-  igualarRenovacion(alta, quoteId);
   if (alta.estado === 'esperando_pago_extra') {
     const siguiente: EstadoAlta = alta.dominio ? 'registrando' : 'esperando_dominio';
     actualizar(alta.id, { estado: siguiente, modo: 'nuevo', siguiente_at: Date.now(), recordatorios: 0, recordatorio_at: null, intentos: 0 });
