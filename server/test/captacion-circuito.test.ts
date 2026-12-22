@@ -223,7 +223,7 @@ describe('presupuesto de una oportunidad', () => {
 
   it('«Solo correo»: alta y buzones desde el primer año, con sus condiciones y no las de la web', async () => {
     oportunidad('gmail', 'nueva', { correo: 'negocio@gmail.com', web: 'https://gmail-negocio.es', segmento: 'A' });
-    producto({ name: 'Solo correo: alta', price_cents: 4900, interval: 'one_off' });
+    producto({ name: 'Solo correo Básico: alta', price_cents: 4900, interval: 'one_off' });
     const buzon = producto({ name: 'Solo correo: buzón al año', price_cents: 1500, interval: 'yearly', first_charge_months: 12, provision: '{"kind":"mailboxes"}' });
     const mal = await crear('gmail', { oferta: 'correo', buzones: 3 });
     expect(mal.json.code).toBe('catalogo_incompleto');
@@ -236,7 +236,7 @@ describe('presupuesto de una oportunidad', () => {
       [1, 4900, 'once'],
       [3, 1500, 'yearly'],
     ]);
-    expect(q.terms).toContain('15 € + IVA cada uno al año, también el primer año');
+    expect(q.terms).toContain('buzones de 2 GB, por 15 € + IVA cada uno al año');
     expect(q.terms).not.toContain('120 €');
     expect((await crear('gmail', { oferta: 'correo', buzones: 6 })).status).toBe(400);
   });
@@ -257,8 +257,8 @@ describe('presupuesto de una oportunidad', () => {
     expect(c.status, c.body).toBe(201);
     // Las condiciones de Legal con dominio: cambian los puntos 2, 4 y 5 y siguen los once.
     const terms = getQuote(c.json.quote.id)!.terms!;
-    expect(terms).toContain('Nubimio registra el dominio que usted elija');
-    expect(terms).not.toMatch(/un dominio que ya es suyo|ni el registro o la renovación/);
+    expect(terms).toContain('Nubimio registra cada dominio que usted elija');
+    expect(terms).not.toMatch(/que ya son suyos|ni el registro o la renovación/);
     expect(terms.split('\n\n').map((x) => x.split('.')[0])).toEqual(Array.from({ length: 11 }, (_, i) => String(i + 1)));
     expect(terms.length).toBeLessThan(8000);
     expect(lineas(c.json.quote.id)).toEqual([[4900, 'once', false], [1500, 'yearly', true], [1200, 'yearly', true]]);
