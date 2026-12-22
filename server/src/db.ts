@@ -6323,6 +6323,8 @@ function ensureCaptacionSchema(): void {
   // Cuándo salió el correo que avisa a la administración; vacío, falta por avisar.
   if (ensureColumn('captacion_respuestas', 'aviso_at', 'INTEGER')) db.exec('UPDATE captacion_respuestas SET aviso_at = created_at');
   db.exec('CREATE INDEX IF NOT EXISTS idx_captacion_resp_aviso ON captacion_respuestas(recibida_at) WHERE aviso_at IS NULL');
+  // Cada vez que un agente abre un mensaje (`correoagentes.ts`): solo cuándo, para el tope por hora y por día.
+  db.exec('CREATE TABLE IF NOT EXISTS correo_aperturas (at INTEGER NOT NULL)');
   // Leer los buzones es un permiso aparte: ninguna clave anterior lo gana sola.
   ensureColumn('captacion_keys', 'lee_respuestas', 'INTEGER NOT NULL DEFAULT 0');
 }

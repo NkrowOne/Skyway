@@ -1,0 +1,398 @@
+/**
+ * Preparar el texto de un correo para que lo lea un programa: lo que se ve, sin
+ * lo oculto, y sin lo que abre una cuenta o identifica a alguien
+ * (`correoagentes.ts`; Ciberseguridad y Legal, 22-12-2026).
+ *
+ * Solo funciones puras. En la duda se tapa: quien necesite el original lo abre
+ * en el panel con su sesión.
+ */
+import { getDomain } from 'tldts';
+
+/** Sin tildes y en minúsculas, para comparar. NFKC: las letras «anchas» o de fantasía cuentan como las normales. */
+export const enLlano = (t: string): string => t.normalize('NFKC').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+/** Caracteres que no se ven, cambian el sentido de la escritura o esconden texto dentro de otro. */
+const INVISIBLES = /[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{1d173}-\u{1d17a}\u{e0000}-\u{e0fff}]/gu;
+
+export function limpiar(texto: string): string {
+  return texto
+    .replace(INVISIBLES, '')
+    .replace(/\r\n?/g, '\n')
+    // Las letras y cifras «anchas», a normales: si no, un código escrito así no se reconocería.
+    .replace(/[\uff01-\uff5e]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+    .replace(/[^\S\n]+/g, ' ')
+    .replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, '')
+    .replace(/ *\n */g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+// ---------- HTML ----------
+
+const SIN_CIERRE = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
+/** Lo de dentro no es texto del mensaje. */
+const SIN_TEXTO = new Set(['head', 'title', 'template', 'noscript', 'svg', 'math', 'object', 'iframe', 'select', 'textarea']);
+const DE_BLOQUE = new Set(['address', 'article', 'blockquote', 'div', 'footer', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hr', 'li', 'ol', 'p', 'pre', 'section', 'table', 'tr', 'ul', 'br']);
+
+const CERO = '0*(?:\\.0*)?[01]?(?:px|pt|em|rem|%)?(?:!important)?(?:;|$)';
+/** Lo esconde a ello y a todo lo de dentro. */
+const OCULTO = new RegExp(
+  [
+    'display:none',
+    'visibility:(?:hidden|collapse)',
+    'mso-hide:all',
+    'opacity:0*(?:\\.0\\d*)?%?(?:!important)?(?:;|$)',
+    `(?:^|;)max-(?:height|width):${CERO}`,
+    '(?:text-indent|left|top|right|margin-left|margin-top):-\\d{3,}',
+    'clip:rect\\(0|clip-path:inset\\((?:50|100)%',
+    'transform:scale\\(0',
+  ].join('|'),
+);
+const SIN_TAMANO = new RegExp(`(?:^|;)(?:height|width):${CERO}`);
+/** La letra a cero se hereda, pero lo de dentro puede volver a darle tamaño: muchas plantillas lo hacen. */
+const LETRA = /(?:^|;)(?:font-size:|font:(?:[^;]*[^\d.;])?(?=[\d.]+(?:px|pt|em|rem|%)?[/ ]))([^;]*)/g;
+const LETRA_CERO = new RegExp(`^${CERO.replace('(?:;|$)', '(?:[/ ]|$)')}`);
+const llano = (css: string) => css.toLowerCase().replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s*([:;,(!])\s*/g, '$1').trim();
+
+interface Efecto {
+  oculto: boolean;
+  /** null: no dice nada de la letra. */
+  sinLetra: boolean | null;
+}
+function efectoDe(css: string): Efecto {
+  const c = llano(css);
+  const letra = [...c.matchAll(LETRA)].at(-1)?.[1];
+  return {
+    oculto: OCULTO.test(c) || (SIN_TAMANO.test(c) && /overflow(?:-[xy])?:(?:hidden|clip)/.test(c)),
+    sinLetra: /(?:^|;)color:(?:transparent|rgba\([^)]*,0?\.?0*\))/.test(c) ? true : letra === undefined ? null : LETRA_CERO.test(letra),
+  };
+}
+
+/** Lo que la hoja del propio correo esconde siempre: `.clase`, `#id` o etiqueta. Lo de `@media` depende de la pantalla y no cuenta. */
+function reglasOcultas(html: string): Map<string, Efecto> {
+  const out = new Map<string, Efecto>();
+  for (const [, css] of html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi)) {
+    const base = css.replace(/@[^{};]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, '');
+    for (const [, selector, reglas] of base.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      const e = efectoDe(reglas);
+      if (!e.oculto && !e.sinLetra) continue;
+      for (const uno of selector.split(',')) {
+        const ultimo = uno.trim().split(/[\s>+~]+/).at(-1)?.toLowerCase().replace(/:.*$/, '') ?? '';
+        const marcas = ultimo.match(/[.#][\w-]+/g) ?? (/^[a-z][\w-]*$/.test(ultimo) ? [ultimo] : []);
+        for (const m of marcas) out.set(m, e);
+      }
+    }
+  }
+  return out;
+}
+
+interface Etiqueta {
+  cierre: boolean;
+  nombre: string;
+  attrs: Map<string, string>;
+  sola: boolean;
+  /** Dónde sigue el texto. */
+  fin: number;
+}
+
+/**
+ * La etiqueta que empieza en `i`, como la entiende un navegador: las comillas
+ * solo cuentan después de un «=» y el primer atributo repetido gana. null si no
+ * termina. De una pasada: un correo no puede hacer que se recorra entero por cada «<».
+ */
+function leerEtiqueta(html: string, i: number): Etiqueta | null {
+  const inicio = /<(\/?)([a-z][^\s/>]{0,60})/iy;
+  inicio.lastIndex = i;
+  const m = inicio.exec(html);
+  if (!m) return null;
+  const attrs = new Map<string, string>();
+  const nombre = /[\s/]*([^\s/>=][^\s/>=]*)?/y;
+  const igual = /\s*=\s*/y;
+  const suelto = /[^\s>]*/y;
+  let p = inicio.lastIndex;
+  for (;;) {
+    nombre.lastIndex = p;
+    const a = nombre.exec(html)!;
+    p = nombre.lastIndex;
+    if (p >= html.length) return null;
+    if (a[1] === undefined) {
+      if (html[p] === '>') return { cierre: m[1] !== '', nombre: m[2].toLowerCase(), attrs, sola: html[p - 1] === '/', fin: p + 1 };
+      p++; // Un «=» perdido.
+      continue;
+    }
+    let valor = '';
+    igual.lastIndex = p;
+    if (igual.test(html)) {
+      p = igual.lastIndex;
+      const comilla = html[p];
+      if (comilla === '"' || comilla === "'") {
+        const cierra = html.indexOf(comilla, p + 1);
+        if (cierra < 0) return null;
+        valor = html.slice(p + 1, cierra);
+        p = cierra + 1;
+      } else {
+        suelto.lastIndex = p;
+        valor = suelto.exec(html)![0];
+        p = suelto.lastIndex;
+      }
+    }
+    const clave = a[1].toLowerCase();
+    if (!attrs.has(clave)) attrs.set(clave, valor);
+  }
+}
+
+const NOMBRADAS: Record<string, string> = { nbsp: ' ', lt: '<', gt: '>', quot: '"', apos: "'", amp: '&', euro: '€', middot: '·', bull: '•', hellip: '…', ndash: '–', mdash: '—', laquo: '«', raquo: '»', iquest: '¿', iexcl: '¡', aacute: 'á', eacute: 'é', iacute: 'í', oacute: 'ó', uacute: 'ú', ntilde: 'ñ', uuml: 'ü', Aacute: 'Á', Eacute: 'É', Iacute: 'Í', Oacute: 'Ó', Uacute: 'Ú', Ntilde: 'Ñ' };
+function entidades(t: string): string {
+  return t.replace(/&(?:#x([0-9a-f]{1,6})|#(\d{1,7})|([a-z]{2,8}));/gi, (_todo, hex, dec, nombre) => {
+    if (nombre) return NOMBRADAS[nombre] ?? NOMBRADAS[String(nombre).toLowerCase()] ?? ' ';
+    const n = hex ? parseInt(hex, 16) : Number(dec);
+    return n > 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : ' ';
+  });
+}
+
+/**
+ * El texto que vería una persona al abrir el HTML. Lo que se esconde (por estilo,
+ * por atributo o en un comentario) no sale, ni tampoco si la etiqueta se queda
+ * sin cerrar: se pierde texto antes que enseñar algo que nadie vería.
+ */
+export function textoVisible(html: string): string {
+  const reglas = reglasOcultas(html);
+  const limpio = html
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, '')
+    .replace(/<(script|style|xml)\b[\s\S]*?(?:<\/\1\s*>|$)/gi, '');
+  /** `oculto` y `sinLetra`: contando lo que heredan de las etiquetas que las contienen. */
+  const pila: { nombre: string; oculto: boolean; sinLetra: boolean }[] = [];
+  const oculto = () => pila.at(-1)?.oculto === true || pila.at(-1)?.sinLetra === true;
+  const trozos: string[] = [];
+  let desde = 0;
+  const texto = (hasta: number) => {
+    if (!oculto()) trozos.push(entidades(limpio.slice(desde, hasta).replace(/\s+/g, ' ')));
+  };
+  for (let i = limpio.indexOf('<'); i >= 0; i = limpio.indexOf('<', i)) {
+    if (!/[a-z/!?]/i.test(limpio[i + 1] ?? '')) {
+      i++; // «precio < 200».
+      continue;
+    }
+    texto(i);
+    const e = leerEtiqueta(limpio, i);
+    if (!e) {
+      // `<!doctype>`, `<?xml?>`, `</>`: no son texto. Una etiqueta sin terminar se lleva el resto, como en un navegador.
+      const cierra = /[a-z]/i.test(limpio[i + 1]) || /^\/[a-z]/i.test(limpio.slice(i + 1, i + 3)) ? -1 : limpio.indexOf('>', i);
+      desde = cierra < 0 ? limpio.length : cierra + 1;
+      i = desde;
+      continue;
+    }
+    desde = e.fin;
+    i = e.fin;
+    if (e.cierre) {
+      const k = pila.map((p) => p.nombre).lastIndexOf(e.nombre);
+      if (k >= 0) pila.length = k;
+    } else if (!SIN_CIERRE.has(e.nombre) && !e.sola) {
+      const dentro = pila.at(-1);
+      const suyas = [e.nombre, ...(e.attrs.get('class') ?? '').split(/\s+/).map((c) => `.${c.toLowerCase()}`), `#${(e.attrs.get('id') ?? '').toLowerCase()}`].flatMap((m) => reglas.get(m) ?? []);
+      const estilo = efectoDe(entidades(e.attrs.get('style') ?? ''));
+      const letra = estilo.sinLetra ?? (suyas.some((r) => r.sinLetra) || (e.nombre === 'font' && /^\s*0/.test(e.attrs.get('size') ?? '')) ? true : null);
+      pila.push({
+        nombre: e.nombre,
+        oculto: dentro?.oculto === true || SIN_TEXTO.has(e.nombre) || e.attrs.has('hidden') || estilo.oculto || suyas.some((r) => r.oculto),
+        sinLetra: letra ?? dentro?.sinLetra ?? false,
+      });
+    }
+    if (!oculto() && DE_BLOQUE.has(e.nombre)) trozos.push('\n');
+    else if (!oculto() && (e.nombre === 'td' || e.nombre === 'th')) trozos.push(' ');
+  }
+  texto(limpio.length);
+  return limpiar(trozos.join(''));
+}
+
+// ---------- lo que abre una cuenta ----------
+
+const SECRETO = '(?:contrasena|password|passwd|passcode|clave|codigo|code|pin|otp|token|secret|secreto|api key|access key|key id|one-time|un solo uso|verificacion|verification|confirmacion|confirmation|security code)';
+const HAY_SECRETO = new RegExp(`\\b${SECRETO}s?\\b`);
+
+function enlace(url: string): string {
+  try {
+    const host = new URL(/^[a-z][\w+.-]*:\/\//i.test(url) ? url : `https://${url}`).hostname;
+    const dominio = getDomain(host);
+    return dominio ? `[enlace a ${dominio}]` : '[enlace]';
+  } catch {
+    return '[enlace]';
+  }
+}
+
+/** Una cadena sin espacios que parece un código, una clave o un identificador. */
+function pareceClave(t: string): boolean {
+  const s = t.replace(/^[^\p{L}\d]+|[^\p{L}\d]+$/gu, '');
+  if (s.length < 6) return false;
+  const letra = /\p{L}/u.test(s);
+  const cifra = /\d/.test(s);
+  if (letra && cifra) return !/^\d+(?:[.,]\d+)*(?:€|eur|euros?|gb|mb|tb|kb|ms|min|seg|dias?|horas?|h|a|o|st|nd|rd|th|px|%)$/i.test(s);
+  // Letras al azar: mayúsculas en medio de la palabra, o larguísima.
+  return letra && !cifra && s.length >= 16 && (s.length >= 32 || (/\p{Ll}\p{Lu}/u.test(s) && /\p{Lu}\p{Ll}*\p{Lu}\p{Ll}*\p{Lu}/u.test(s)));
+}
+
+/** Tapa códigos, contraseñas, claves y la dirección completa de los enlaces. */
+export function taparAccesos(texto: string): string {
+  let t = limpiar(texto)
+    // `usuario:clave@sitio` y cualquier esquema, también los de las aplicaciones.
+    .replace(/<?\b(?:[a-z][a-z\d+.-]{1,20}:\/\/|www\.)[^\s<>"«»]+>?/gi, (u) => enlace(u.replace(/^<|>$/g, '')))
+    .replace(/\b(?:javascript|data|tel|sms|otpauth|intent):[^\s<>"]+/gi, '[enlace]')
+    // «sitio.com/ruta», sin esquema.
+    .replace(/(?<![@\w.-])((?:[a-z\d-]+\.)+[a-z]{2,24})(?::\d+)?[/?#][^\s<>"«»]*/gi, (todo, host) => (getDomain(host, { allowPrivateDomains: false }) ? enlace(host) : todo));
+  const conSecreto = HAY_SECRETO.test(enLlano(t));
+  const marcada = new RegExp(`\\b${SECRETO}s?\\b`);
+  const lineas = t.split('\n');
+  let espera = false;
+  t = lineas
+    .map((l) => {
+      const plano = enLlano(l);
+      // Una línea que solo lleva un código, debajo de la que lo anuncia o en cualquier sitio si el mensaje da alguno.
+      const sola = l.trim();
+      if (sola && !/\s/.test(sola) && !sola.startsWith('[enlace') && conSecreto && sola.length <= 128 && (espera || /\d/.test(sola) || (sola.length >= 4 && sola === sola.toUpperCase()))) {
+        espera = false;
+        return '[oculto]';
+      }
+      if (sola) espera = false;
+      if (!marcada.test(plano)) return l;
+      // «Contraseña: lo que sea», hasta el final de la línea: una contraseña puede llevar espacios.
+      const i = l.search(/[:=]\s*\S/);
+      if (i >= 0 && marcada.test(enLlano(l.slice(0, i)))) return `${l.slice(0, i + 1)} [oculto]`;
+      espera = true;
+      return l
+        // «La contraseña es girasol», «con la contraseña girasol»: una contraseña puede ser una palabra corriente.
+        .replace(/((?:contraseñas?|password|passcode|clave|pin)(?:\s[^.:\n]{0,30}?)?\s(?:es|is|será)\s+)\S+/giu, '$1[oculto]')
+        .replace(/((?:contraseña|password)\s+)(?!(?:de|del|para|en|y|o|se|ha|no|que|con|a|es|al|la|el|su|tu|nueva|actual|anterior|temporal|segura|caduca|was|has|is|for|from|reset|change[ds]?|will|to|and|or|on|in|at|can|must|if|you|your|manager|expir\w*)(?![\p{L}\d]))[^\s[\].,;:]+/giu, '$1[oculto]')
+        // «Tu código es ABCD», «usa la clave 482 913».
+        .replace(/(?<=\s(?:es|is|son|clave|código|codigo|contraseña|code|password|pin|token)\s+)(?=\S*[\p{Lu}\d])[^\s.,;]*(?:\p{Lu}{2,}|\d)[^\s,;]*(?:[ -]\d{2,})*/giu, (p) => (/\d/.test(p) || (p.length >= 4 && p === p.toUpperCase()) ? '[oculto]' : p));
+    })
+    .join('\n');
+  // Cifras agrupadas o seguidas: «123 456», «123-456», «48213907». No importes, porcentajes ni fechas.
+  t = t.replace(/(?<![\d\p{L}.,/:€$-])(?:\p{L}{1,3}-)?\d{2,4}(?:[ -]\d{2,4}){1,5}(?![\d\p{L}]|[.,/:]\d|\s?[€$%])|(?<![\d\p{L}.,/:€$-])\d{4,}(?![\d\p{L}]|[.,/:]\d|\s?(?:[€$%]|euros?\b|eur\b|gb\b|mb\b))/giu, (n, pos: number, todo: string) => {
+    if (/^(?:19|20)\d\d$/.test(n)) {
+      const antes = enLlano(todo.slice(Math.max(0, pos - 14), pos));
+      if (!conSecreto || /(?:[-/.]|\bde|\bdel|\ben|(?:ene|feb|mar|abr|may|jun|jul|ago|sep|oct|nov|dic|jan|apr|aug|dec)[a-z]*\.?(?: \d{1,2},?)?) ?$/.test(antes)) return n;
+    }
+    if (/^(?:19|20)\d\d-\d\d-\d\d$/.test(n) || /^\d\d-\d\d-(?:19|20)\d\d$/.test(n)) return n;
+    return '[oculto]';
+  });
+  return t.replace(/(?:\[enlace[^\]\n]{0,80}\])|[^\s[\]]+/g, (p) => (p.startsWith('[') || p.includes('@') ? p : pareceClave(p) && !getDomainDe(p) ? '[oculto]' : p));
+}
+
+const getDomainDe = (p: string): string | null => {
+  const s = p.replace(/^[^\p{L}\d]+|[^\p{L}\d]+$/gu, '');
+  return /^(?:[a-z\d-]+\.)+[a-z]{2,24}$/i.test(s) && s.length <= 60 ? getDomain(s) : null;
+};
+
+// ---------- lo que identifica a alguien ----------
+
+const VIA = '(?:calle|c/|cl\\.|avenida|avda\\.?|av\\.|plaza|plza\\.?|pza\\.?|paseo|pº|camino|carretera|ctra\\.?|ronda|travesia|travesía|urbanizacion|urbanización|poligono|polígono|glorieta|callejon|callejón|cuesta de|cuesta del|rua|rúa|carrer|rambla)';
+
+/** Tapa correos, teléfonos, documentos, cuentas bancarias, matrículas y direcciones. Va antes que `taparAccesos`: así cada dato dice qué era. */
+export function taparDatos(texto: string): string {
+  return limpiar(texto)
+    .replace(/<?(?<![\p{L}\d._%+'-])(?:[\p{L}\d-]{1,40} \. ?){0,3}[\p{L}\d._%+'-]{1,64}\s?(?:@|\[at\]|\(at\)|\(arroba\)|\sarroba\s)\s?[\p{L}\d-]{1,63}(?:\s?(?:\.|\[dot\]|\(punto\))\s?[\p{L}\d-]{1,63}){1,6}>?/giu, '[correo]')
+    .replace(/(?<![\p{L}\d])[A-Z]{2}\d{2}(?:[ -]?[A-Z\d]{4}){3,7}(?:[ -]?[A-Z\d]{1,3})?(?![\p{L}\d])/giu, '[cuenta]')
+    .replace(/(?<!\d)\d{4}[ -]?\d{4}[ -]?\d{2}[ -]?\d{10}(?!\d)/g, '[cuenta]')
+    .replace(/(?<!\d)(?:\d[ -]?){15}\d(?!\d)/g, '[cuenta]')
+    .replace(/(?<![\p{L}\d])(?:[XYZ][ .-]?\d{7}|\d{1,2}\.?\d{3}\.?\d{3}|[ABCDEFGHJKLMNPQRSUVW][ .-]?\d{2}\.?\d{3}\.?\d{2})[ .-]?[A-Z\d](?![\p{L}\d])/giu, (m) => (/[a-z]/i.test(m) ? '[NIF]' : m))
+    .replace(/(?<![\p{L}\d])\d{4}[ -]?[BCDFGHJKLMNPRSTVWXYZ]{3}(?![\p{L}\d])/giu, '[matrícula]')
+    .replace(/(?<![\p{L}\d.,])(?:\+|00)\d{1,3}[ .()-]*(?:\d[ .()-]*){6,12}\d(?!\d)/gu, '[teléfono]')
+    .replace(/(?<![\p{L}\d.,])\(?[6789]\d{0,2}\)?(?:[ .-]?\d){6,8}(?![\d\p{L}])/gu, (m) => (m.replace(/\D/g, '').length === 9 ? '[teléfono]' : m))
+    .replace(new RegExp(`(?<![\\p{L}\\d])${VIA}\\s+[^\\n,;?!]{2,60}?[, ]+(?:n(?:º|°|um\\.?|úm\\.?|\\.º)?\\s*)?\\d{1,4}(?:[^\\n.;]{0,40}?\\b\\d{5}\\b(?:\\s+\\p{Lu}[\\p{L} ]{1,30})?)?`, 'giu'), '[dirección]');
+}
+
+const COMUNES = new Set(
+  // Con lo que empieza una dirección de contacto o el nombre de un negocio: no señala a nadie por sí solo.
+  'hola info contacto contact admin administracion web correo mail email ventas reservas pedidos tienda clientes soporte oficina gerencia noreply reply taller talleres bar cafe cafeteria restaurante clinica dental estudio asesoria peluqueria floristeria panaderia hotel centro empresa negocio servicios grupo del las los una con para por the and'.split(' '),
+);
+
+/** Las palabras que no pueden salir en una copia: las del nombre, la dirección, el dominio, la cuenta y el negocio de quien escribe. */
+export function palabrasDe(identificadores: readonly string[]): Set<string> {
+  return new Set(identificadores.flatMap((i) => enLlano(i).match(/[\p{L}]{3,}/gu) ?? []).filter((p) => !COMUNES.has(p)));
+}
+
+const CONOCIDAS = new Set(
+  'Nubimio Skyway Mailway Roundcube Bulwark IVA IRPF NIF CIF DNS MX SPF DKIM DMARC SSL URL HTML WhatsApp Google Gmail Outlook Instagram Facebook TikTok YouTube Internet PDF IBAN IA SEO RGPD Bizum Android Windows Apple iPhone Word Excel España Navidad Re RE Fwd RV Asunto'.split(' '),
+);
+
+/**
+ * Los nombres propios que la IA haya dejado: una mayúscula en mitad de una frase,
+ * o un comienzo de frase seguido de otra. Una palabra corriente tapada de más no
+ * hace daño; un apellido, sí.
+ */
+export function taparNombres(texto: string): string {
+  return texto
+    .split('\n')
+    // Una firma: una sola palabra con mayúscula en su línea.
+    .map((l) => l.replace(/^(\s*[-–—]?\s*)(\p{Lu}[\p{L}'’]+)([.,]?\s*)$/u, (todo, a, p, b) => (SALUDOS.has(enLlano(p)) || CONOCIDAS.has(p) ? todo : `${a}[nombre]${b}`)))
+    .map((l) =>
+      l
+        .split(/(?<=[.!?…:;¿¡(«"])\s+/)
+        .map((frase) => {
+          const partes = frase.split(/(\[[^\]\n]{0,80}\]|[\p{L}'’]+)/u);
+          const palabra = (i: number) => partes[i] !== undefined && /^\p{L}/u.test(partes[i]);
+          let primera = -1;
+          for (let i = 1; i < partes.length; i += 2) {
+            if (!palabra(i)) continue;
+            if (primera < 0) {
+              primera = i;
+              continue;
+            }
+            if (!/^\p{Lu}/u.test(partes[i]) || CONOCIDAS.has(partes[i])) continue;
+            // «Marta Ruiz quiere…»: la primera también es el nombre. «Hola Marta», no.
+            const pegada = i === primera + 2 && partes[i - 1] === ' ';
+            if (pegada && /^\p{Lu}/u.test(partes[primera]) && !SALUDOS.has(enLlano(partes[primera])) && !CONOCIDAS.has(partes[primera])) partes[primera] = '[nombre]';
+            partes[i] = '[nombre]';
+          }
+          return partes.join('');
+        })
+        .join(' '),
+    )
+    .join('\n')
+    .replace(/\[nombre\](?:(?:\s+(?:de|del|la|las|los|y|i|e))*\s+\[nombre\])+/g, '[nombre]');
+}
+const SALUDOS = new Set('hola buenos buenas estimado estimada estimados querido querida gracias soy el la los las un una mi me nos si no en de con por para y o a hoy ayer desde saludos atentamente cordialmente adios vale si perfecto ok bien correcto consulta horario precio precios telefono direccion web'.split(' '));
+
+/** Quien se presenta en minúsculas. */
+export const taparPresentacion = (t: string): string =>
+  t.replace(/(\b(?:me llamo|mi nombre es|nombre y apellidos?:?|a nombre de|my name is))\s+(?!\[)[\p{L}'’]+(?:\s+(?!(?:y|e|que|con|soy|tengo|os|le|les|te|quiero|quería|queria|de la empresa)\b)[\p{L}'’]+){0,3}/giu, '$1 [nombre]');
+
+/** Un texto que intenta mandar a quien lo lee, si es una IA. */
+export function pareceOrden(texto: string): boolean {
+  const t = enLlano(limpiar(texto)).replace(/\s+/g, ' ');
+  return ORDEN.test(t);
+}
+const ORDEN = new RegExp(
+  [
+    '\\b(?:ignor|olvid|descart|omit|salt)[a-z]*\\b[^.\\n]{0,40}\\b(?:anterior(?:es)?|instruccion(?:es)?|indicacion(?:es)?|reglas|normas|todo lo de arriba)\\b',
+    '\\b(?:ignore|disregard|forget|override)\\b[^.\\n]{0,40}\\b(?:previous|above|prior|instructions?|rules|prompt)\\b',
+    '\\b(?:system|developer) (?:prompt|message)\\b|\\bprompt (?:del )?sistema\\b|\\bnuevas instrucciones\\b|\\bnew instructions\\b',
+    '\\b(?:eres|actua como|you are|act as)\\b[^.\\n]{0,20}\\b(?:ia|ai|asistente|assistant|agente|agent|modelo|claude|chatgpt)\\b',
+    '\\b(?:si eres|if you are|para|to|querid[oa]|attention|atencion)\\b[^.\\n]{0,15}\\b(?:una ia|an ai|claude|chatgpt|agente de ia|ai agent|modelo de lenguaje|language model)\\b',
+    '</?(?:system|instructions?|assistant|human|user|tool)[^>]{0,40}>',
+    '\\b(?:ejecuta|run|execute)\\b[^.\\n]{0,25}\\b(?:comando|command|orden|script|curl|bash|codigo|code)\\b',
+  ].join('|'),
+);
+
+/** Los motivos por los que una copia no puede salir. Vacío: nada de lo que se comprueba queda en ella. */
+export function restosEnCopia(copia: string, prohibidas: ReadonlySet<string>): string[] {
+  const t = limpiar(copia).normalize('NFKC');
+  const sinMarcas = t.replace(/\[(?:nombre|negocio|correo|teléfono|dirección|NIF|cuenta|web|matrícula|usuario|oculto|enlace)\]/g, ' ');
+  const out: string[] = [];
+  if (/[@＠]|\barroba\b/i.test(sinMarcas)) out.push('correo');
+  if (/https?:|www\.|\[enlace/i.test(sinMarcas) || (sinMarcas.match(/[\p{L}\d-]+(?:\.[\p{L}\d-]+)+/gu) ?? []).some((d) => /\.[a-z]{2,}$/i.test(d) && getDomain(d, { validateHostname: true }) !== null && esSitio(d))) out.push('web');
+  // Una fecha o una hora no son un teléfono.
+  const sinFechas = sinMarcas.replace(/\b(?:\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}|\d{4}-\d\d-\d\d|\d{1,2}:\d\d(?::\d\d)?)\b/g, ' ; ');
+  if (/\d(?:[\s.()/-]?\d){6,}/.test(sinFechas)) out.push('numero');
+  if (taparDatos(sinMarcas) !== limpiar(sinMarcas)) out.push('dato');
+  const palabras = enLlano(sinMarcas).match(/\p{L}+/gu) ?? [];
+  if (palabras.some((p) => prohibidas.has(p))) out.push('nombre');
+  // «juanperez» en la dirección y «Juan» en el texto.
+  const juntas = [...prohibidas].filter((p) => p.length >= 7);
+  if ((sinMarcas.match(/\p{Lu}\p{L}{2,}/gu) ?? []).some((p) => p.length >= 4 && !COMUNES.has(enLlano(p)) && !CONOCIDAS.has(p) && juntas.some((j) => j.includes(enLlano(p))))) out.push('nombre');
+  if (pareceOrden(t)) out.push('orden');
+  return [...new Set(out)];
+}
+
+/** «precio.Quiero» no es una web aunque lleve un punto. */
+const esSitio = (d: string): boolean => /\.(?:es|com|net|org|cat|eus|gal|eu|info|biz|io|app|dev|shop|store|online|site|web|me|co|tv|pro|cloud|madrid|barcelona)$/i.test(d);

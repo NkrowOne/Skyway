@@ -53,7 +53,7 @@ export function motivoAMano(c: Pick<Correo, 'asunto' | 'texto' | 'de' | 'para'>,
 }
 
 /** Lo que se sabe de quien escribe, para reconocer un despacho aunque use un correo gratuito. */
-function contextoDe(f: FilaRespuesta, c: Correo): string[] {
+export function contextoDe(f: FilaRespuesta, c: Pick<Correo, 'de'>): string[] {
   const o = f.slug ? getCaptacionOportunidad(f.slug) : undefined;
   const ficha = o ? [o.nombre, contactoDe(o).sector, contactoDe(o).web] : [];
   const cuentas = listWorkspaces().filter((w) => (w.billing_email ?? '').trim().toLowerCase() === c.de).map((w) => w.name);

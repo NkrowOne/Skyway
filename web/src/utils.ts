@@ -265,6 +265,7 @@ export const SEVERITY_TONE: Record<Severity, Tone> = {
 
 /** Los tipos de alerta que crea el servidor. El panel de Nubimio lleva los mismos (`alojamiento.ts`). */
 const TIPO_ALERTA: Record<string, string> = {
+  security: 'Seguridad',
   service_down: 'Servicio interrumpido',
   crash_loop: 'Bucle de reinicios',
   cpu_high: 'CPU alta',
@@ -366,6 +367,11 @@ const TIPO_ALERTA: Record<string, string> = {
 export const tipoAlerta = (type: string): string => TIPO_ALERTA[type] ?? 'Aviso';
 
 export const AUDIT_ACTION_LABEL: Record<string, string> = {
+  correo_agentes_abierto: 'Mensaje de un buzón de Nubimio abierto por un agente',
+  correo_agentes_rechazado: 'Lectura o cambio de un mensaje rechazado a un agente',
+  correo_agentes_cambiado: 'Mensaje clasificado o atendido por un agente',
+  correo_agentes_activado: 'Lectura del correo por los agentes activada',
+  correo_agentes_desactivado: 'Lectura del correo por los agentes desactivada',
   setup: 'Cuenta creada',
   login: 'Inicio de sesión',
   login_failed: 'Inicio de sesión fallido',

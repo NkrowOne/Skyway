@@ -43,7 +43,7 @@ import {
 } from './db';
 import { createApiKey, revokeApiKey, revokeAppPassword } from './mailway';
 import { cifrarSecreto, descifrarSecreto } from './registrador';
-import { CredencialesJmap, Respuesta, llamarJmap, respuestaDeJmap } from './respuestascorreo';
+import { CredencialesJmap, Respuesta, dmarcCorrecto, llamarJmap, respuestaDeJmap } from './respuestascorreo';
 import { conectarBuzonDeMailway } from './respuestasmailway';
 import { id as newId, safeParse, sumarMeses } from './util';
 
@@ -202,6 +202,12 @@ export interface Correo {
   remitente: Respuesta['remitente'];
   automatico: boolean;
   adjuntos: boolean;
+  /** Cuántos archivos lleva, sin contar las imágenes que van dentro del texto. */
+  numAdjuntos: number;
+  /** El nombre que lleva el remitente. */
+  nombreDe: string;
+  /** El servidor comprobó que lo envió el dominio que dice (DMARC). Más estricto que `autenticado`. */
+  dominioComprobado: boolean;
   messageId: string | null;
   references: string[];
   /** A quién va dirigido («Para» y «Cc»). */
@@ -243,6 +249,7 @@ function crudoDeJmap(e: any): CorreoCrudo {
     asunto: typeof e.subject === 'string' ? e.subject : '',
     texto: texto(e.textBody, 'text/plain'),
     html: texto(e.htmlBody, 'text/html'),
+    cortado: [...partes(e.textBody), ...partes(e.htmlBody)].some((p) => valor(p)?.isTruncated === true),
     integro:
       cuerpo.every((p) => typeof valor(p)?.value === 'string' && !valor(p).isTruncated && !valor(p).isEncodingProblem) &&
       Array.isArray(e.attachments) &&
@@ -276,6 +283,9 @@ function correoDeJmap(e: any, sessionUrl: string): Correo {
     // «Fuera de la oficina» y devoluciones: no es el negocio contestando.
     automatico: esAutomatico(e, base.de, base.asunto),
     adjuntos: e.hasAttachment === true,
+    numAdjuntos: Array.isArray(e.attachments) ? e.attachments.filter((p: any) => !(typeof p?.cid === 'string' && /^image\//.test(p?.type ?? ''))).length : e.hasAttachment === true ? 1 : 0,
+    nombreDe: Array.isArray(e.from) && typeof e.from[0]?.name === 'string' ? e.from[0].name.slice(0, 200) : '',
+    dominioComprobado: Array.isArray(e.from) && e.from.length === 1 && dmarcCorrecto(e['header:Authentication-Results:asText:all'], sessionUrl, dominioDe(base.de)),
     messageId: ids(e.messageId)[0] ?? null,
     references: ids(e.references).slice(-20),
     crudo: crudoDeJmap(e),
