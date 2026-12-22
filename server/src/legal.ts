@@ -206,6 +206,30 @@ export function aceptacionesDe(workspaceId: string): AceptacionLegalRow[] {
 }
 
 /**
+ * Versión aceptada de cada documento para la confirmación por correo de la
+ * contratación (LSSI art. 28): la registrada con ese presupuesto y, si se
+ * aceptó antes (en el Área de clientes o con otro presupuesto), la última de
+ * la cuenta. Un documento que la cuenta no ha aceptado no aparece.
+ */
+export function versionesAceptadas(
+  workspaceId: string,
+  quoteId: string | null,
+): { documento: DocumentoLegalId; titulo: string; version: string; url: string; at: number }[] {
+  const filas = negocioAll<Pick<AceptacionLegalRow, 'documento' | 'version' | 'url' | 'at' | 'quote_id'>>(
+    `SELECT documento, version, url, at, quote_id FROM aceptaciones_legales
+      WHERE workspace_id = ? ORDER BY (quote_id IS NOT NULL AND quote_id = ?) DESC, at DESC LIMIT 50`,
+    workspaceId,
+    quoteId ?? '',
+  );
+  const out: { documento: DocumentoLegalId; titulo: string; version: string; url: string; at: number }[] = [];
+  for (const d of DOCUMENTOS_LEGALES) {
+    const f = filas.find((r) => r.documento === d.id);
+    if (f) out.push({ documento: d.id, titulo: d.titulo, version: f.version, url: f.url, at: f.at });
+  }
+  return out;
+}
+
+/**
  * La cuenta ha aceptado alguna versión de cada documento: puede darse de alta
  * (correo, web y dominio). Una versión posterior sin aceptar no lo impide.
  */

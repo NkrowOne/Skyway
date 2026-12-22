@@ -51,7 +51,7 @@ import { skywayPublicUrl } from './sso';
 import { planNoCabe, suscribirExcesoDelPlan } from './tope';
 import { Provision, condicionDelPlan, describeProvision, enqueueProvisionJobsTx, parseProvision, provisionAfterCommit, provisioningLines, runProvisionJobs } from './provision';
 import { InvoiceLine, InvoiceRow, WorkspaceRow } from './types';
-import { DocumentoLegal, DocumentoLegalId, LegalError, comprobarVersionesVistas, documentosParaAceptar, registrarAceptacionesLegales } from './legal';
+import { DocumentoLegal, DocumentoLegalId, LegalError, comprobarVersionesVistas, documentosParaAceptar, registrarAceptacionesLegales, versionesAceptadas } from './legal';
 import { conceptoTransferencia, id as newId, safeParse, sumarMeses, titularCuenta } from './util';
 
 const DAY_MS = 86_400_000;
@@ -1946,6 +1946,11 @@ async function afterAccept(q: QuoteRow, warnings: string[], emissionWarning: str
       // «Al cobrar»: el cliente sabe qué falta para que empiece su servicio.
       if (awaitsPayment(q)) parrafos.push('Activaremos sus servicios en cuanto recibamos el pago.');
     }
+    // Confirmación de la contratación (LSSI art. 28, docs/legal/circuito.md de
+    // Nubimio): el presupuesto aceptado en PDF y la versión de cada documento
+    // que se aceptó con él, con su enlace.
+    const versiones = q.workspace_id ? versionesAceptadas(q.workspace_id, q.id) : [];
+    for (const v of versiones) detalles.push({ label: v.titulo, value: `Versión ${v.version} · ${v.url}` });
     let pdf: Buffer | null = null;
     try {
       pdf = await quotePdf(q);
@@ -1953,6 +1958,15 @@ async function afterAccept(q: QuoteRow, warnings: string[], emissionWarning: str
       pdf = null;
     }
     const url = quotePublicUrl(q);
+    if (pdf) {
+      parrafos.push('Le adjuntamos el presupuesto aceptado en PDF. Le recomendamos conservarlo junto con este correo.');
+    } else {
+      auditSystem('quote_email_failed', `${q.number} (aceptado): no se ha podido generar el PDF`, { type: 'quote', id: q.id });
+      if (url) parrafos.push('Puede descargar el presupuesto aceptado en PDF desde el enlace de este correo.');
+    }
+    if (versiones.length) {
+      parrafos.push('Con el presupuesto ha aceptado las versiones de los documentos que figuran a continuación.');
+    }
     const res = await sendBrandMail({
       to: c.email,
       kind: 'quote_accepted',
