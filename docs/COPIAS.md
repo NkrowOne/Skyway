@@ -657,19 +657,35 @@ ni acortar el plazo, tampoco con la clave maestra. A mano:
 `sudo skyway copias facturas-anuales`.
 
 Va **cifrado con la contraseña de las copias** (lleva nombres y NIF), aparte
-del cifrado del proveedor. Para abrirlo en cualquier equipo con OpenSSL (pide
-la contraseña):
+del cifrado del proveedor, y **autenticado**: AES-256-CBC y HMAC-SHA256 de todo
+el fichero, con dos claves independientes. Si alguien cambia un solo byte en el
+bucket, la recuperación falla y no escribe nada. En el servidor:
 
 ```bash
-openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -in facturas-2027.zip.enc -out facturas-2027.zip
-sha256sum facturas-2027.zip   # el mismo que el metadato sha256 del objeto
+sudo skyway copias facturas-anuales recuperar 2027 /root/facturas-2027.zip
 ```
 
-Cumplido el plazo, la siguiente subida **borra el paquete del bucket** (todas
-sus versiones) y lo apunta con la fecha en el registro (`borrado`), como pide
-Legal: las facturas no se guardan más de lo que obliga la ley. Solo entran las
-facturas expedidas y el libro registro; las recibidas (gastos) y los cierres
-entrarán cuando estén en Skyway.
+Sin el servidor, baja el objeto de la web de Backblaze y usa
+`scripts/copias/facturas-cifrado.sh`, que solo necesita bash y OpenSSL (en
+Windows, Git Bash) y pide la contraseña. El formato está en su cabecera:
+
+```bash
+bash facturas-cifrado.sh descifrar facturas-2027.zip.enc facturas-2027.zip
+```
+
+Cumplido el plazo, Legal pide borrar el paquete, pero **no se borra solo**: hasta
+que el presidente lo autorice, se queda y el panel avisa cada 30 días. Con el
+borrado autorizado, la siguiente copia programada quita todas sus versiones del
+bucket y lo apunta con la fecha en el registro (`borrado`). La autorización
+(`FACTURAS_BORRADO` en la configuración) no viaja a un servidor restaurado.
+
+```bash
+sudo skyway copias facturas-anuales autorizar-borrado   # pide escribir BORRAR
+sudo skyway copias facturas-anuales retirar-borrado
+```
+
+Solo entran las facturas expedidas y el libro registro; las recibidas (gastos)
+y los cierres entrarán cuando estén en Skyway.
 
 Necesita un bucket con bloqueo de objetos (Backblaze B2 u otro S3). Con Google
 Drive el paquete queda pendiente (el panel lo dice) y se sube solo al pasar a
@@ -712,6 +728,7 @@ comillas). La escriben el panel (§1.0) o `configurar`; se puede editar a mano.
 | `IMAGENES` | `si` | `no` para no copiar las imágenes de las webs |
 | `EXCLUIR` | — | Volúmenes que no se copian, separados por espacios |
 | `PAUSA_MAXIMA` | `900` | Segundos máximos de pausa en la segunda pasada |
+| `FACTURAS_BORRADO` | `no` | `si` borra los paquetes de facturas que han cumplido los seis años (§9.1) |
 | `SKYWAY_DIR` / `MAILWAY_DIR` | detectados | Carpetas de los repositorios (`MAILWAY_DIR=no`: sin Mailway) |
 
 Estado y temporales en `/var/lib/skyway-copias/` (manifiestos de las copias

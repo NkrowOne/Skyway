@@ -183,8 +183,11 @@ CFG_DESTINO='s3'
 CFG_RETENCION_DIARIAS=7; CFG_RETENCION_SEMANALES=4; CFG_RETENCION_MENSUALES=6
 CFG_HORA='03:30'; CFG_AVISO_URL=''; CFG_IMAGENES='si'; CFG_EXCLUIR=''
 CFG_SKYWAY_DIR=''; CFG_MAILWAY_DIR='auto'; CFG_PAUSA_MAXIMA=900
+# «si» solo tras «facturas-anuales autorizar-borrado». No viaja a un servidor
+# restaurado (fusionar_config_copias): allí hay que autorizarlo otra vez.
+CFG_FACTURAS_BORRADO='no'
 
-CLAVES_CONFIG=(DESTINO S3_ENDPOINT S3_REGION S3_BUCKET S3_PREFIJO S3_ESTILO S3_PROVEEDOR RETENCION_DIARIAS RETENCION_SEMANALES RETENCION_MENSUALES HORA AVISO_URL IMAGENES EXCLUIR SKYWAY_DIR MAILWAY_DIR PAUSA_MAXIMA)
+CLAVES_CONFIG=(DESTINO S3_ENDPOINT S3_REGION S3_BUCKET S3_PREFIJO S3_ESTILO S3_PROVEEDOR RETENCION_DIARIAS RETENCION_SEMANALES RETENCION_MENSUALES HORA AVISO_URL IMAGENES EXCLUIR SKYWAY_DIR MAILWAY_DIR PAUSA_MAXIMA FACTURAS_BORRADO)
 
 leer_config() {
   local f="$CONFIG_DIR/config" linea clave valor k
@@ -2808,19 +2811,44 @@ mantenimiento_programado() {
 REGISTRO_FACTURAS=''
 clave_facturas() { local p="${CFG_S3_PREFIJO%/}"; printf 'facturas-anuales/%sfacturas-%s.zip.enc' "${p:+$p/}" "$1"; }
 # El paquete lleva nombres y NIF: sube cifrado con la contraseña de las copias
-# (la que guarda el presidente), y no solo con el cifrado del proveedor. Se
-# descifra con OpenSSL en cualquier equipo (docs/COPIAS.md §9.1):
-#   openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -in facturas-AAAA.zip.enc -out facturas-AAAA.zip
-# CBC no autentica: la integridad la da el SHA-256 del paquete en claro, que
-# va en los metadatos del objeto y en el descriptor del panel.
-OPCIONES_CIFRADO_FACTURAS=(-aes-256-cbc -pbkdf2 -iter 600000 -md sha256)
+# (la que guarda el presidente) y autenticado, y no solo con el cifrado del
+# proveedor. El formato y cómo abrirlo en cualquier equipo, en
+# facturas-cifrado.sh y docs/COPIAS.md §9.1.
+facturas_cifrado() { bash "$DIR_COPIAS/facturas-cifrado.sh" "$@" "$CONFIG_DIR/contrasena"; }
+
+# Baja un paquete del bucket y lo descifra. Falla si está alterado o si no es
+# el de ese año (alguien lo ha cambiado por otro).
+#   bajar_paquete_facturas <año> <clave del objeto> <carpeta temporal> → <carpeta>/recuperado.zip
+bajar_paquete_facturas() {
+  local anio="$1" clave="$2" carpeta="$3" dentro
+  aws_ s3 cp "s3://$CFG_S3_BUCKET/$clave" - > "$carpeta/bajado.enc" 2>/dev/null || { warn "No se ha podido bajar el paquete de facturas de $anio."; return 1; }
+  dentro="$(facturas_cifrado descifrar "$carpeta/bajado.enc" "$carpeta/recuperado.zip")" || return 1
+  [[ "$dentro" == "$anio" ]] || { rm -f "$carpeta/recuperado.zip"; warn "El paquete guardado como $anio es de $dentro."; return 1; }
+}
 
 # Cumplidos los seis años, el paquete se borra del bucket (todas sus
 # versiones) y queda apuntado en el registro con la fecha (criterio de Legal).
 # Con COMPLIANCE no se puede antes; después, la clave del servidor sí puede.
+# Solo si el presidente lo ha autorizado (FACTURAS_BORRADO=si, condición de
+# Ciberseguridad): mientras tanto no se borra nada y se avisa cada 30 días.
 borrar_facturas_caducadas() {
-  local registro="$1" anio clave hasta versiones v fallo
+  local registro="$1" anio clave hasta versiones v fallo caducados
   local ahora; ahora="$(ahora_iso)"
+  if [[ "$CFG_FACTURAS_BORRADO" != si ]]; then
+    caducados="$(jq -r --arg ahora "$ahora" --arg antes "$(date -u -d '-30 days' +%Y-%m-%dT%H:%M:%SZ)" \
+      '[to_entries[] | select(.value.borrado == null and .value.bloqueadoHasta != null and .value.bloqueadoHasta <= $ahora and (.value.avisado // "") < $antes) | .key] | join(", ")' <<< "$registro")"
+    if [[ -n "$caducados" ]]; then
+      local mensaje="Los paquetes de facturas de $caducados ya han cumplido los seis años y siguen guardados. Para borrarlos hay que autorizarlo en el servidor: sudo skyway copias facturas-anuales autorizar-borrado."
+      warn "$mensaje"
+      # Sin ping de fallo al vigilante externo: la copia ha salido bien.
+      CFG_AVISO_URL='' notificar error "$mensaje"
+      if [[ "$AUTO" == 1 ]]; then
+        registro="$(jq --arg ahora "$ahora" 'with_entries(if .value.borrado == null and .value.bloqueadoHasta != null and .value.bloqueadoHasta <= $ahora then .value.avisado = $ahora else . end)' <<< "$registro")"
+      fi
+    fi
+    printf '%s\n' "$registro"
+    return 0
+  fi
   while IFS=$'\t' read -r anio clave hasta; do
     [[ -n "$anio" ]] || continue
     fallo=0
@@ -2872,8 +2900,7 @@ subir_facturas_anuales() {
     if [[ ! -f "$zip" || -L "$zip" ]] || ! cp -- "$zip" "$copia/paquete.zip" || [[ "$(sha256sum "$copia/paquete.zip" | cut -c1-64)" != "$sha" ]]; then
       rm -rf "$copia"; fallidos+=("$anio"); warn "El paquete de facturas de $anio no coincide con su descriptor: no se sube."; continue
     fi
-    if ! openssl enc "${OPCIONES_CIFRADO_FACTURAS[@]}" -salt -pass "file:$CONFIG_DIR/contrasena" \
-        -in "$copia/paquete.zip" -out "$copia/paquete.zip.enc" 2>/dev/null; then
+    if ! facturas_cifrado cifrar "$anio" "$copia/paquete.zip" "$copia/paquete.zip.enc"; then
       rm -rf "$copia"; fallidos+=("$anio"); warn "No se ha podido cifrar el paquete de facturas de $anio: no se sube."; continue
     fi
     rm -f "$copia/paquete.zip"
@@ -2882,11 +2909,16 @@ subir_facturas_anuales() {
     md5="$(openssl md5 -binary "$copia/paquete.zip.enc" | base64)"
     err="$(mktemp)"; codigo=0
     if aws_ s3api head-object --bucket "$CFG_S3_BUCKET" --key "$clave" >/dev/null 2>&1; then
+      # Subido antes sin que quedara apuntado (un servidor restaurado, un
+      # corte). Solo cuenta si se abre con la contraseña y es el mismo.
+      if ! bajar_paquete_facturas "$anio" "$clave" "$copia" || [[ "$(sha256sum "$copia/recuperado.zip" | cut -c1-64)" != "$sha" ]]; then
+        rm -rf "$copia" "$err"; fallidos+=("$anio"); warn "El paquete de facturas de $anio que hay en el bucket no es el de este panel: revísalo."; continue
+      fi
       info "El paquete de facturas de $anio ya está en el bucket."
     else
       AWS_MONTAJE="$copia" aws_ s3api put-object --bucket "$CFG_S3_BUCKET" --key "$clave" --body /datos/paquete.zip.enc \
         --content-md5 "$md5" --object-lock-mode COMPLIANCE --object-lock-retain-until-date "$hasta" \
-        --metadata "sha256=$sha,cifrado=aes-256-cbc-pbkdf2-600000" >/dev/null 2>"$err" || codigo=$?
+        --metadata "formato=skyway-facturas-1" >/dev/null 2>"$err" || codigo=$?
     fi
     rm -rf "$copia"
     if (( codigo != 0 )); then
@@ -2912,8 +2944,40 @@ subir_facturas_anuales() {
 }
 
 cmd_facturas_anuales() {
-  exigir_root; need jq; need openssl; docker_disponible
+  local orden="${1:-subir}"
+  exigir_root; need jq; need openssl
   cargar_config
+  case "$orden" in
+    subir) ;;
+    autorizar-borrado)
+      tomar_cerrojo
+      local respuesta=''
+      printf '%s ' "Los paquetes de facturas que hayan cumplido los seis años se borrarán del bucket sin preguntar más. No se puede deshacer. Escribe BORRAR para autorizarlo:" >&2
+      IFS= read -r respuesta || true
+      [[ "$respuesta" == BORRAR ]] || { info "Cancelado."; return 0; }
+      CFG_FACTURAS_BORRADO=si; escribir_config
+      ok "Borrado autorizado. Se retira con «sudo skyway copias facturas-anuales retirar-borrado»."
+      return 0;;
+    retirar-borrado)
+      tomar_cerrojo
+      CFG_FACTURAS_BORRADO=no; escribir_config
+      ok "Los paquetes de facturas ya no se borran: al cumplir los seis años, solo se avisa."
+      return 0;;
+    recuperar)
+      local anio="${2:-}" destino="${3:-}" carpeta clave
+      [[ "$anio" =~ ^[0-9]{4}$ && -n "$destino" ]] || die "Uso: skyway copias facturas-anuales recuperar <año> <fichero.zip>"
+      [[ ! -e "$destino" ]] || die "Ya existe $destino."
+      es_drive && die "Con Google Drive no hay paquetes de facturas en el destino."
+      docker_disponible; mkdir_estado; nuevo_trabajo
+      carpeta="$TRABAJO"
+      clave="$(jq -r --arg a "$anio" '.[$a].clave // empty' "$ESTADO_DIR/facturas-anuales.json" 2>/dev/null || true)"
+      bajar_paquete_facturas "$anio" "${clave:-$(clave_facturas "$anio")}" "$carpeta" || die "No se ha podido recuperar el paquete de facturas de $anio."
+      mv -T -- "$carpeta/recuperado.zip" "$destino"
+      ok "Paquete de facturas de $anio recuperado en $destino."
+      return 0;;
+    *) die "Orden desconocida: «facturas-anuales $orden» (subir, recuperar, autorizar-borrado o retirar-borrado).";;
+  esac
+  docker_disponible
   tomar_cerrojo
   localizar_skyway
   mkdir_estado
@@ -3857,6 +3921,8 @@ ${C_BOLD}skyway copias${C_RESET} — copias externas cifradas (S3) de Skyway, su
   ${C_ACC}preparar${C_RESET}                      Deja que el panel envíe el destino y las claves (Ajustes → Copias externas)
   ${C_ACC}huella${C_RESET}                        Huella de la clave del panel, para compararla con la que enseña el panel
   ${C_ACC}facturas-anuales${C_RESET}              Sube los paquetes anuales de facturas con bloqueo COMPLIANCE de 6 años
+                                Con «recuperar <año> <fichero.zip>» baja y descifra uno; «autorizar-borrado» y
+                                «retirar-borrado» deciden si se borran al cumplir los seis años (por defecto, no)
   ${C_ACC}configurar${C_RESET}                    En la terminal: destino S3 (Backblaze B2…), contraseña y prueba del bucket
   ${C_ACC}activar${C_RESET} [--hora HH:MM]        Copia diaria (por defecto 03:30) y peticiones del panel
   ${C_ACC}desactivar${C_RESET} | ${C_ACC}estado${C_RESET}
@@ -3918,7 +3984,7 @@ main() {
     atender) cmd_atender;;
     preparar) cmd_preparar;;
     huella) cmd_huella;;
-    facturas-anuales) cmd_facturas_anuales;;
+    facturas-anuales) cmd_facturas_anuales "$@";;
     configurar-panel) cmd_configurar_panel;;
     ajustes-panel) cmd_ajustes_panel;;
     -h|--help|help|ayuda) ayuda;;
