@@ -705,7 +705,7 @@ function ActivateForm({
           } catch (err) {
             failed.push(
               faltaPropiedad(err)
-                ? `${domain}: antes es necesario comprobar que es tuyo. Añádelo en «Dominios» para ver el registro.`
+                ? `${domain}: es necesario comprobar que el dominio es tuyo. Añádelo en «Dominios» para ver el registro.`
                 : `${domain}: ${(err as Error).message}`,
             );
           }
@@ -928,6 +928,11 @@ function faltaPropiedad(err: unknown): { domain: string; record: RegistroPropied
   return (err.cuerpo as { propiedad?: { domain: string; record: RegistroPropiedad } }).propiedad ?? null;
 }
 
+/** Lo que se escribe si el proveedor añade el dominio: con más niveles depende de dónde corte, y se dice sin concretar. */
+function parteDelNombre(registro: RegistroPropiedad): string {
+  return registro.name.split('.').length === 3 ? '«_mailway»' : 'la primera parte';
+}
+
 function DomainsTab({
   projectId,
   blocked,
@@ -1041,7 +1046,8 @@ function DomainsTab({
               <CopyButton value={prueba.record.content} title="Copiar valor" className="-my-0.5" />
             </dl>
             <p className="text-xs leading-5">
-              Los registros se añaden en el panel del proveedor donde gestionas el dominio, en «DNS» o «Zona DNS». Puedes cerrar esta
+              Los registros se añaden en el panel del proveedor donde gestionas el dominio, en «DNS» o «Zona DNS». Si el
+              proveedor añade el dominio al nombre automáticamente, escribe solo {parteDelNombre(prueba.record)}. Puedes cerrar esta
               página: cuando vuelvas a introducir el dominio, aparecerá el mismo registro.
             </p>
             {prueba.aviso && (
