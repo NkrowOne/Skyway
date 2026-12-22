@@ -1414,8 +1414,9 @@ Pasos, en este orden e idempotentes (`pasos` en la fila):
    enlaces), WhatsApp, las claves de IA, los avisos y los ZIP de sus
    exportaciones (con una en preparación, `409 export_in_progress` al pedirla); se vacían los datos
    personales de solicitudes, presupuestos (salvo los aceptados si hay deuda,
-   con sus versiones y eventos), `mail_log`, `altas_web` (también las
-   direcciones y los enlaces de sus buzones) y la oportunidad de captación de la
+   con sus versiones y eventos), `mail_log` (también los correos anteriores a la
+   cuenta, que constan sin ella), `altas_web` (también las
+   direcciones y los enlaces de sus buzones y el dominio que trajo el cliente) y la oportunidad de captación de la
    que nació, con sus respuestas. De los documentos (`suprimirDocumentos`) solo
    se quedan los que firmó el cliente, los archivados que prueban un contrato o
    un pago (`prueba` en `TIPOS_DOCUMENTO`) y los que tienen una
@@ -4371,10 +4372,14 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
     Cloudflare, al cobrar se enciende su renovación automática (`automatica`), que
     renueva en los 30 días anteriores a caducar. La caducidad guardada avanza
     cuando Cloudflare la confirma, y entonces se vuelve a apagar.
+    Cloudflare hace su último intento la víspera de caducar: lo cobrado desde ese día
+    queda `fallida` y la administración recibe ese mismo día el aviso para renovarlo a
+    mano en su panel (hasta 40 días después de caducar).
   - Sin cobro, nada se renueva. A 15 días de caducar se avisa una vez a la
     administración (`notifyAdmin`: alerta y correo). Si
-    el pago llega antes de caducar o en los 30 días siguientes, se renueva;
-    después, el periodo queda `caducado`.
+    el pago llega antes de caducar o en los 30 días siguientes, se renueva (en
+    Cloudflare, a mano desde la víspera);
+    después, el periodo queda `caducado` y la alerta se cierra.
   - Con los servicios terminados (baja o impago), dos avisos al titular, a 45 y a
     15 días de caducar (Legal: con 15 no da tiempo a trasladarlo), sin precios ni
     otros servicios; con facturas sin cobrar, dicen que puede trasladarlo igual.

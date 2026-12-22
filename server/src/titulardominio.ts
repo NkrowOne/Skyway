@@ -48,6 +48,10 @@ export function borrarDominiosDeSuprimidas(ahora: number): void {
   for (const d of vencidos) {
     transaction(() => {
       negocioRun("UPDATE mail_log SET to_addr = '', subject = '' WHERE kind = 'renewal_reminder' AND to_addr = ?", d.titular_correo ?? '');
+      // Los avisos a la administración sobre él llevan su nombre en el asunto y en la clave.
+      // Solo los de su cuenta: «ana.es» también está dentro de «susana.es».
+      negocioRun("UPDATE mail_log SET subject = '' WHERE workspace_id = ? AND instr(subject, ?) > 0", d.workspace_id, d.dominio);
+      negocioRun('DELETE FROM alerts WHERE instr(dedupe_key, ?) > 0', `:${d.dominio}:`);
       negocioRun('UPDATE altas_web SET dominio = NULL WHERE workspace_id = ? AND dominio = ?', d.workspace_id, d.dominio);
       negocioRun('DELETE FROM renovaciones_dominio WHERE dominio = ?', d.dominio);
       negocioRun('DELETE FROM registros_dominio WHERE id = ?', d.id);
