@@ -78,7 +78,9 @@ abortar() { printf '\n%s\n' "$*" >&2; exit 1; }
 borrar_servidor() {
   local v
   docker ps -aq --filter label=skyway.managed=true | xargs -r docker rm -fv >/dev/null 2>&1 || true
-  docker ps -aq --filter name='^/(skyway|skyway-traefik|mailway-.*)$' | xargs -r docker rm -fv >/dev/null 2>&1 || true
+  # Por la etiqueta de Compose: un servicio nuevo de Skyway no hay que añadirlo aquí.
+  docker ps -aq --filter label=com.docker.compose.project=skyway | xargs -r docker rm -fv >/dev/null 2>&1 || true
+  docker ps -aq --filter name='^/mailway-.*$' | xargs -r docker rm -fv >/dev/null 2>&1 || true
   docker network ls -q --filter name='^(skyway|mailway|deploy)' | xargs -r docker network rm >/dev/null 2>&1 || true
   while IFS= read -r v; do docker volume rm -f "$v" >/dev/null 2>&1 || true; done \
     < <(docker volume ls -q | grep -E '^(skyway[_-]|mailway[_-]|deploy_|copias-prueba-cache$)' || true)
@@ -98,9 +100,8 @@ al_salir() {
 }
 
 if [[ ! -e "$MARCA" ]]; then
-  for c in skyway skyway-traefik mailway-mail; do
-    if docker inspect "$c" >/dev/null 2>&1; then abortar "Ya hay un contenedor «$c» que no es de esta prueba: no se ejecuta aquí."; fi
-  done
+  c="$({ docker ps -a --filter label=com.docker.compose.project=skyway --format '{{.Names}}'; docker ps -a --filter name='^/(skyway.*|mailway-.*)$' --format '{{.Names}}'; } | sort -u | paste -sd ' ')"
+  if [[ -n "$c" ]]; then abortar "Ya hay contenedores que no son de esta prueba ($c): no se ejecuta aquí."; fi
 fi
 touch "$MARCA"
 borrar_servidor
@@ -121,6 +122,12 @@ esperar() {
   return 1
 }
 panel_en_marcha() { curl -fsS --noproxy '*' -m 3 "$PANEL/api/health"; }
+# Todos los servicios del docker-compose.yml, y ninguno con su comprobación en rojo.
+skyway_completo() {
+  local compose=(docker compose --project-directory "$SRV/Skyway")
+  [[ "$("${compose[@]}" config --services | sort)" == "$("${compose[@]}" ps --status running --format '{{.Service}}' | sort)" ]] || return 1
+  ! grep -qE 'unhealthy|starting' <<< "$("${compose[@]}" ps --format '{{.Health}}')"
+}
 # esperar_despliegue <id> <segundos>: si falla, enseña el final de su registro.
 esperar_despliegue() {
   local i d
@@ -246,7 +253,7 @@ COMMIT_SKYWAY="$(git -C "$SRV/Skyway" rev-parse HEAD)"
 esperar 120 panel_en_marcha || abortar "El panel de Skyway no responde."
 GIT_LOCAL="git://$(docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' skyway-edge):$PUERTO_GIT"
 api POST /auth/setup "{\"email\":\"admin@$DOMINIO\",\"password\":\"prueba-Larga-123\"}" | jq -e '.user.id' >/dev/null || abortar "No se ha creado la cuenta de administración."
-bien "Skyway y Traefik en marcha"
+comprobar "Skyway, con todos sus servicios en marcha" esperar 90 skyway_completo
 
 PRJ="$(api POST /projects '{"name":"PRUEBA Peluquería Ñandú & Hijos"}' | jq -r '.project.id')"
 R="$(api POST "/projects/$PRJ/services" '{"type":"database","template":"postgres","version":"16.10-alpine3.22","name":"Base de datos"}')"
@@ -388,6 +395,7 @@ restaurar_entero() {
 
 comprobar_servidor() {
   comprobar "El panel de Skyway responde" esperar 60 panel_en_marcha
+  comprobar "Todos los servicios de Skyway están en marcha" esperar 90 skyway_completo
   igual "Se entra en el panel con la misma sesión" "admin@$DOMINIO" "$(api GET /auth/me | jq -r '.user.email')"
   comprobar "Los ajustes locales de Compose vuelven" test -s "$SRV/Skyway/docker-compose.override.yml"
   igual "El código queda en su commit y sin cambios" "$COMMIT_SKYWAY" "$(git -C "$SRV/Skyway" rev-parse HEAD)$(git -C "$SRV/Skyway" status --porcelain --untracked-files=no)"
