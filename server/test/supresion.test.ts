@@ -35,9 +35,12 @@ import { config } from '../src/config';
 import {
   closeDb,
   createInvoice,
+  createProduct,
   createProject,
+  createSubscription,
   createUser,
   createWorkspaceRow,
+  getSubscription,
   getUserByEmail,
   getWorkspace,
   initDb,
@@ -200,6 +203,41 @@ describe('quién y cuándo', () => {
     expect(avisos[0].paragraphs.join(' ')).toContain('código de traslado');
   });
 
+  it('un cliente que vuelve: el fin anterior no vale para suprimir y al terminar otra vez se le avisa de nuevo', async () => {
+    const ws = cuenta('Vuelve');
+    const producto = createProduct({ name: 'Web' });
+    const alta = () =>
+      createSubscription({
+        workspace_id: ws.id,
+        product_id: producto.id,
+        service_id: null,
+        qty: 1,
+        unit_cents: 2900,
+        currency: 'EUR',
+        interval: 'monthly',
+        status: 'active',
+        anchor_day: 1,
+        started_at: Date.now(),
+        cancelled_at: null,
+      });
+    const primera = alta();
+    vi.setSystemTime(Date.now() + 1000);
+    const terminar = () => post(`/api/workspaces/${ws.id}/fin-contrato`, admin(), { confirm: ws.name });
+    expect((await terminar()).json.avisado).toBe(true);
+    expect(getSubscription(primera.id)).toMatchObject({ status: 'cancelled', paused_by: null });
+
+    vi.setSystemTime(Date.now() + 3_600_000);
+    alta();
+    const r = await post(`/api/workspaces/${ws.id}/supresion`, admin(), { confirm: ws.name, via: 'correo_cuenta', renuncia: 'No quiere copia de sus datos.' });
+    expect(r.status).toBe(409);
+    expect(r.json.code).toBe('contract_active');
+
+    vi.setSystemTime(Date.now() + 1000);
+    const otra = await terminar();
+    expect(otra.json).toEqual({ finAt: Date.now(), avisado: true });
+    expect(correo.enviados.filter((m) => m.kind === 'legal_fin_contrato')).toHaveLength(2);
+  });
+
   it('sin entrega de los datos ni renuncia por escrito, 409 (cláusula 13)', async () => {
     const ws = cuenta('Sin entrega');
     const r = await terminarYSuprimir(ws, { renuncia: undefined });
@@ -213,6 +251,9 @@ describe('quién y cuándo', () => {
       "INSERT INTO exportaciones (id, workspace_id, estado, pedida_por, via, created_at, descargada_at) VALUES ('exp_entregada1', ?, 'caducada', 'x', 'portal', 1, 2)",
       ws.id,
     );
+    // De hace años (se fue y volvió): no lleva lo de después, así que no vale.
+    expect((await terminarYSuprimir(ws, { renuncia: undefined })).json.code).toBe('delivery_missing');
+    negocioRun("UPDATE exportaciones SET descargada_at = ? WHERE id = 'exp_entregada1'", Date.now());
     const r = await terminarYSuprimir(ws, { renuncia: undefined });
     expect(r.status).toBe(200);
     expect(r.json.supresion.entrega).toBe('exportacion_descargada');

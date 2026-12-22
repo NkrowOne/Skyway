@@ -481,10 +481,11 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     // Los proyectos quedan sin asignar; sus sub-usuarios se eliminan (perderían su ámbito).
     const members = listWorkspaceUsers(id);
     transaction(() => {
+      // Fin del contrato: desde hoy cuentan los 5 años de sus aceptaciones. Antes
+      // de borrarla: si es un cliente que volvió, el fin anterior no cuenta.
+      registrarFinContrato(id);
       for (const m of members) deleteUser(m.id);
       deleteWorkspace(id); // desasigna proyectos y borra el workspace
-      // Fin del contrato: desde hoy cuentan los 5 años de sus aceptaciones.
-      registrarFinContrato(id);
     });
     audit(req, 'workspace_deleted', { type: 'workspace', id, detail: `${ws.name} (${members.length} usuarios)` });
     // Su cliente de correo en Mailway deja de ser el de una cuenta que ya no

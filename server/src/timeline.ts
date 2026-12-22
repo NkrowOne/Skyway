@@ -220,6 +220,7 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
   // Fin del contrato y supresión de los datos (RGPD 2, `supresion.ts`): solo administración.
   contrato_terminado: { cat: 'account', admin: 'Contrato terminado' },
   contrato_terminado_admin: { cat: 'account', admin: 'Fin del contrato anotado' },
+  contrato_reanudado: { cat: 'account', admin: 'El cliente ha vuelto: el fin de contrato anterior deja de contar' },
   supresion_pedida: { cat: 'account', admin: 'Supresión de datos pedida' },
   supresion_hecha: { cat: 'account', admin: 'Datos suprimidos' },
   supresion_pendiente: { cat: 'account', admin: 'Supresión de datos pendiente' },

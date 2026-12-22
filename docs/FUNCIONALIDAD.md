@@ -1321,11 +1321,16 @@ Solo el administrador con la sesión del navegador (ni `sky_` ni `skg_`), y
 confirmando con el nombre de la cuenta:
 
 - `POST /api/workspaces/:id/fin-contrato` `{ confirm }` → `{ finAt, avisado }`:
-  anota `contratos_fin` (idempotente) y avisa al cliente, de usted
+  anota `contratos_fin` (idempotente), cancela sus suscripciones y avisa al cliente, de usted
   (`legal_fin_contrato`): puede descargar sus datos y pedir el código de
   traslado de sus dominios durante 30 días, y después se suprime en 30 días
   como máximo, o antes si lo pide por escrito. Si el aviso no salió, repetir
   la llamada lo reintenta (`contratos_fin.aviso_at`).
+  Si el cliente vuelve (otra aceptación, presupuesto aceptado o suscripción
+  posterior), ese fin deja de contar y queda en la actividad
+  (`contrato_reanudado`): hay que terminar otra vez para suprimir, y los 5 años
+  de sus documentos cuentan desde el último fin. Con una suscripción o un
+  proyecto en marcha no vence ninguno (`reanudarContratos`, en `legal.ts`).
 - `POST /api/workspaces/:id/supresion` `{ confirm, via, renuncia? }` →
   `200 { supresion }` (hecha) o `202` (pendiente). `via`: `correo_cuenta`,
   `sesion_cliente` o `fin_contrato` (cómo se comprobó que es el cliente).

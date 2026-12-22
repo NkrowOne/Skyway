@@ -71,7 +71,7 @@ import {
 } from './mailway';
 import { countPendingProvisionJobs } from './provision';
 import { PurgeBlockedError, purgeProject } from './purge';
-import { registrarFinContrato } from './legal';
+import { finDeContrato, reanudarContratos, registrarFinContrato } from './legal';
 import { WorkspaceRow } from './types';
 import { id as newId } from './util';
 
@@ -148,15 +148,12 @@ export function vistaSupresion(s: SupresionRow) {
   };
 }
 
-export function finDeContrato(workspaceId: string): number | null {
-  return negocioGet<{ fin_at: number }>('SELECT fin_at FROM contratos_fin WHERE workspace_id = ?', workspaceId)?.fin_at ?? null;
-}
-
 /**
  * Hasta cuándo puede descargar sus datos el cliente: 30 días desde el fin del
  * contrato o desde el aviso, lo último, para que sean 30 días de verdad.
  */
 export function finDeDescarga(workspaceId: string): number | null {
+  if (finDeContrato(workspaceId) === null) return null;
   const c = negocioGet<{ fin_at: number; aviso_at: number | null }>('SELECT fin_at, aviso_at FROM contratos_fin WHERE workspace_id = ?', workspaceId);
   return c ? Math.max(c.fin_at, c.aviso_at ?? 0) + DIAS_DESCARGA * DAY_MS : null;
 }
@@ -189,15 +186,22 @@ function fechaEs(ms: number): string {
 // ---------------------------------------------------------------------------
 
 /**
- * Anota el fin del contrato y avisa al cliente (una vez): puede descargar sus
+ * Anota el fin del contrato, cancela sus suscripciones y avisa al cliente (una vez): puede descargar sus
  * datos y pedir el código de traslado de sus dominios, que son suyos. Si el
  * aviso no salió, repetir la acción lo vuelve a intentar.
  */
 export async function terminarContrato(workspaceId: string, at = Date.now()): Promise<{ finAt: number; avisado: boolean }> {
   const ws = getWorkspace(workspaceId);
   if (!ws) throw new ErrorSupresion('La cuenta no existe.', 404, 'workspace_not_found');
-  registrarFinContrato(workspaceId, at); // si ya estaba, se queda la primera fecha
+  registrarFinContrato(workspaceId, at); // si ya estaba y no ha vuelto, se queda la primera fecha
   const finAt = finDeContrato(workspaceId) ?? at;
+  // Terminar es terminar: nada sigue facturándose ni cuenta como servicio en marcha.
+  negocioRun(
+    "UPDATE workspace_subscriptions SET status = 'cancelled', cancelled_at = ?, status_changed_at = ?, paused_by = NULL WHERE workspace_id = ? AND status <> 'cancelled'",
+    at,
+    at,
+    workspaceId,
+  );
   if (avisoDeFin(workspaceId)) return { finAt, avisado: false };
   const contacto = contactoDe(ws);
   let avisado = false;
@@ -217,7 +221,7 @@ export async function terminarContrato(workspaceId: string, at = Date.now()): Pr
       ],
       action: base ? { label: 'Descargar mis datos', url: `${base}/clientes/datos` } : undefined,
       footnote: 'Conservaremos bloqueados las facturas y los datos que exige la ley durante los plazos legales.',
-      idempotencyKey: `fin-contrato:${workspaceId}`,
+      idempotencyKey: `fin-contrato:${workspaceId}:${finAt}`,
     });
     avisado = r.ok;
     if (r.ok) negocioRun('UPDATE contratos_fin SET aviso_at = ? WHERE workspace_id = ?', Date.now(), workspaceId);
@@ -244,6 +248,7 @@ export function pedirSupresion(workspaceId: string, p: PeticionSupresion, ahora 
   const previa = getSupresion(workspaceId);
   if (previa) return previa; // idempotente: una por cuenta
   if (!ws) throw new ErrorSupresion('La cuenta no existe.', 404, 'workspace_not_found');
+  reanudarContratos(workspaceId); // si el cliente ha vuelto, el fin anterior no vale para suprimir
   const finDescarga = finDeDescarga(workspaceId);
   if (!finDescarga) {
     throw new ErrorSupresion('Antes de suprimir, termina el contrato de la cuenta.', 409, 'contract_active');
@@ -264,9 +269,11 @@ export function pedirSupresion(workspaceId: string, p: PeticionSupresion, ahora 
   if (countPendingProvisionJobs(workspaceId) > 0) {
     throw new ErrorSupresion('La cuenta tiene un alta en marcha. Espera a que termine o cancélala.', 409, 'provision_running');
   }
+  // De este fin: la que descargó al irse la primera vez no lleva lo de después.
   const descargada = negocioGet<{ n: number }>(
-    "SELECT COUNT(*) AS n FROM exportaciones WHERE workspace_id = ? AND via = 'portal' AND descargada_at IS NOT NULL",
+    "SELECT COUNT(*) AS n FROM exportaciones WHERE workspace_id = ? AND via = 'portal' AND descargada_at >= ?",
     workspaceId,
+    finDeContrato(workspaceId)! - DIAS_DESCARGA * DAY_MS,
   )?.n;
   const renuncia = (p.renuncia ?? '').trim();
   if (enPlazo && !descargada && renuncia.length < 10) {

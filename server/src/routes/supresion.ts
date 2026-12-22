@@ -9,11 +9,11 @@ import { z } from 'zod';
 import { audit } from '../audit';
 import { requireAdmin, requireAuth, requireSession, userIdFromRequest } from '../auth';
 import { getUser, getWorkspace } from '../db';
+import { finDeContrato } from '../legal';
 import { rateLimit } from '../ratelimit';
 import {
   ErrorSupresion,
   aplicarSupresion,
-  finDeContrato,
   finDeDescarga,
   getSupresion,
   pedirSupresion,
