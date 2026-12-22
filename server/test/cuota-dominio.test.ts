@@ -18,6 +18,7 @@ vi.mock('../src/registrador', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/registrador')>()),
   desactivarRenovacionAutomatica: async () => 'desactivada',
   asegurarNameservers: async () => ({ estado: 'correctos' }),
+  vigenciaEnRegistrador: async () => ({ expiraMs: null, renovable: true }),
   renovarEnRegistrador: async (dominio: string) => {
     registrador.renovados.push(dominio);
     return { expiraMs: null };
