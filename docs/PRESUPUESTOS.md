@@ -160,7 +160,9 @@ Con «al cobrar» (`pagos.ts`, `quotes.ts`):
   de la aceptación (30 por defecto; 0 = nunca) un pedido que espera al cobro y no
   ha empezado se cancela y se avisa a la administración. No se cancela si el
   cliente avisó de la transferencia, si hay un pago con tarjeta en curso o si ha
-  entrado una transferencia que nombra el pedido y no cuadra. Una factura ya
+  entrado una transferencia que nombra el pedido y no cuadra. Con Qonto
+  configurado y sin una lectura completa en las últimas 24 horas no se cancela
+  nada (alerta `quote_unpaid_held`): el pago puede haber llegado. Una factura ya
   emitida no se toca: la alerta pide rectificarla. Si el dinero llega después,
   salta la alerta `quote_paid_after_cancel` y no se activa nada.
 - **Si el inicio falla tras el cobro** (por ejemplo, la cuenta factura ya en otra
