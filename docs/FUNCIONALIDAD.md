@@ -1303,11 +1303,14 @@ los 7 días (`exportacionesTick`). Contenido, rutas y límites en
   `httpOnly`, `SameSite=Lax`, `Secure` sobre HTTPS, TTL 30 días. El `session_epoch`
   del usuario invalida todas las cookies previas al cambiar/restablecer contraseña.
   Rotar `jwtSecret` (Panel de seguridad) invalida **todas** las sesiones.
-- **Claves de Ajustes** (token global de GitHub y bot de Telegram): se guardan
-  cifradas (`ajustessecretos.ts`, AES-256-GCM con `registrador-secrets.key`, que
+- **Claves de Ajustes** (token global de GitHub, bot de Telegram, claves de
+  Stripe, contraseña del correo saliente, tokens de Mailway y token de
+  Cloudflare): se guardan cifradas (`ajustessecretos.ts`, AES-256-GCM con `registrador-secrets.key`, que
   está en la carpeta de datos y no en la base). Al arrancar se cifran las que
-  guardó una versión anterior; si falta la clave, el registro avisa de cuáles
-  hay que volver a guardar.
+  guardó una versión anterior. Si no se pueden descifrar, no se cobra ni se
+  envía con ellas ni se sustituyen: se genera una alerta crítica con las que hay
+  que volver a guardar (`avisosecretos.ts`). Volver a una versión anterior al
+  cifrado obliga a guardarlas otra vez.
 - **Tokens de API** (`sky_…`): se guardan **hasheados** (sha256); el valor en
   claro solo se muestra al crearlos. Heredan los permisos del usuario, son
   revocables y caducables, y quedan auditados. Crear tokens/passkeys exige
@@ -4051,7 +4054,7 @@ booleanos, igual que el token de GitHub).
 
 | Método | Ruta | Nivel | Descripción |
 | --- | --- | --- | --- |
-| GET | `/billing/profile` | admin | perfil fiscal del emisor (IVA/IRPF por defecto, modo Verifactu) + estado de Stripe (claves como booleanos) |
+| GET | `/billing/profile` | admin | perfil fiscal del emisor (IVA/IRPF por defecto, modo Verifactu) + estado de Stripe (claves como booleanos y `secretKeyMode`: `test`, `live`, `unknown` o null, según el prefijo) |
 | PUT | `/billing/profile` | admin | actualiza el perfil fiscal (incl. `defaultIrpfRate`, `sifMode`, `paymentTermsDays`); es parcial: solo cambia lo que se envía. Las claves de Stripe se guardan solo si se envían (`''` las borra). Vaciar `smtpHost` desactiva `emailOnIssue` y `emailOnOverdue` únicamente si no queda otro correo saliente (`mailReady()`) |
 | GET·PUT | `/billing/automation` | admin | automatización: `autoGenerate` (generar el borrador del ciclo), `autoIssue` (emitirlo automáticamente; opt-in, off por defecto), `emailOnIssue` (enviar la factura al cliente al emitirla), `emailOnOverdue` (avisar al cliente por correo en cada etapa de impago; opt-in, off por defecto), `emailOnRenewal` (recordar al cliente por correo, 30 y 7 días antes, cada renovación anual; opt-in, off por defecto) y umbrales de morosidad (`dunningGraceDays` ≤ `dunningCancelDays`). El `PUT` es parcial. Activar `emailOnIssue`, `emailOnOverdue` o `emailOnRenewal` sin correo saliente (`mailReady()`: Mailway o SMTP) da 400; la comprobación solo se hace al activarlos, así que el resto de ajustes se guarda aunque no haya correo |
 | GET | `/accounting/summary?months=` | admin | `totals` en la moneda principal (facturado/cobrado/pendiente/borrador/anulado, más `draftCount`, `pendingCount`, `overdue`, `overdueCount` y lo facturado y cobrado en el mes en curso: `monthInvoiced`, `monthPaid`), `monthStart`, serie mensual de ingresos y `byClient` completo, sin recorte (`invoiced`, `paid`, `pending`, `overdue`, `count` por cliente y moneda) |
@@ -4792,7 +4795,7 @@ es la suya).
 ### 7.13 Cloudflare (DNS automático del administrador)
 El operador conecta **una vez** su token de API de Cloudflare (permisos «Zone ·
 Zone · Read» y «Zone · DNS · Edit»; la clave global se rechaza). Se guarda en
-`settings` (`cloudflare.token`) y **nunca se devuelve**: solo su pista (últimos
+`settings` (`cloudflare.token`), cifrado (§4), y **nunca se devuelve**: solo su pista (últimos
 4 caracteres) y las zonas que ve. El instalador de Mailway lo deja puesto con
 `tools/cloudflare.js conectar` (§9).
 

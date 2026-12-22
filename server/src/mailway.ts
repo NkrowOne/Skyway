@@ -12,6 +12,7 @@
  * (`routes/mailway.ts`), que comprueban cada dominio y buzón contra el cliente
  * vinculado al proyecto antes de actuar.
  */
+import { guardarSecreto, leerSecreto } from './ajustessecretos';
 import { findServiceIdByDomain, getProject, getService, getSetting, setSetting } from './db';
 import { containerName } from './docker/containers';
 import { ProjectRow, ServiceRow } from './types';
@@ -452,7 +453,7 @@ export interface MailwayConfig {
 export function readMailwayConfig(): MailwayConfig {
   return {
     baseUrl: normalizeBaseUrl(getSetting(MAILWAY_SETTING.baseUrl)),
-    token: getSetting(MAILWAY_SETTING.token) || null,
+    token: leerSecreto('mailway.token') || null,
     serviceId: getSetting(MAILWAY_SETTING.serviceId) || null,
   };
 }
@@ -905,8 +906,8 @@ export async function getInfo(opts: { config?: MailwayConfig; fresh?: boolean } 
     infoCache = { info, at: Date.now() };
     rememberInstanceHosts(info);
     const traefikToken = info.traefik?.token;
-    if (typeof traefikToken === 'string' && traefikToken && getSetting(MAILWAY_SETTING.traefikToken) !== traefikToken) {
-      setSetting(MAILWAY_SETTING.traefikToken, traefikToken);
+    if (typeof traefikToken === 'string' && traefikToken && leerSecreto('mailway.traefikToken') !== traefikToken) {
+      guardarSecreto('mailway.traefikToken', traefikToken);
     }
   }
   return info;

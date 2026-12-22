@@ -6,6 +6,7 @@
  * nunca puede ser la de otro servicio, el token iría hasta él) y la misma
  * auditoría, se configure desde el navegador o desde el servidor.
  */
+import { guardarSecreto, secretoIlegible } from './ajustessecretos';
 import { z } from 'zod';
 import { getProject, getService, getSetting, setSetting } from './db';
 import { httpError } from './mailconnect';
@@ -208,8 +209,9 @@ export function guardarConfigMailway(body: MailwayConfigInput, auditar: AuditarC
     const anterior = hostOf(before.baseUrl);
     if (anterior) rememberPreviousHosts([anterior]);
   }
-  if (next.token !== before.token) {
-    setSetting(MAILWAY_SETTING.token, next.token);
+  // Uno que no se puede descifrar se lee como si no hubiera: quitarlo también es un cambio.
+  if (next.token !== before.token || (body.token !== undefined && secretoIlegible('mailway.token'))) {
+    guardarSecreto('mailway.token', next.token);
     cambios.push(next.token ? 'token de gestión' : 'token de gestión (eliminado)');
   }
   if (next.serviceId !== before.serviceId) {
