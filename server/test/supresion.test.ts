@@ -405,8 +405,8 @@ describe('suprimir', () => {
       "INSERT INTO captacion_respuestas (id, uso, jmap_id, slug, tipo, recibida_at, created_at, resumen, borrador) VALUES ('cre_doc', 'captacion', 'j1', 'con-contratos', 'respuesta', 1, 1, 'Quiere la web', 'cifrado')",
     );
     negocioRun(
-      `INSERT INTO altas_web (id, workspace_id, quote_id, propuesta_slug, negocio, token_hash, buzones, buzones_creados, created_at, updated_at)
-       VALUES ('alt_doc', ?, 'quo_doc', 'con-contratos', 'Con contratos', 'h_doc', '["ana"]', '[{"email":"ana@x.test"}]', 1, 1)`,
+      `INSERT INTO altas_web (id, workspace_id, quote_id, propuesta_slug, negocio, token_hash, buzones, buzones_creados, aviso_legal, created_at, updated_at)
+       VALUES ('alt_doc', ?, 'quo_doc', 'con-contratos', 'Con contratos', 'h_doc', '["ana"]', '[{"email":"ana@x.test"}]', '{"nif":"1"}', 1, 1)`,
       ws.id,
     );
 
@@ -419,7 +419,7 @@ describe('suprimir', () => {
     await expect(leerFichero(borrador.id, 'original')).rejects.toThrow();
     expect(negocioGet("SELECT nombre, datos FROM captacion_oportunidades WHERE id = 'cop_doc'")).toEqual({ nombre: 'Suprimida', datos: '{}' });
     expect(negocioGet("SELECT resumen, borrador FROM captacion_respuestas WHERE id = 'cre_doc'")).toEqual({ resumen: null, borrador: null });
-    expect(negocioGet("SELECT negocio, buzones, buzones_creados FROM altas_web WHERE id = 'alt_doc'")).toEqual({ negocio: '', buzones: null, buzones_creados: '[]' });
+    expect(negocioGet("SELECT negocio, buzones, buzones_creados, aviso_legal FROM altas_web WHERE id = 'alt_doc'")).toEqual({ negocio: '', buzones: null, buzones_creados: '[]', aviso_legal: null });
     const cert = correo.enviados.find((m) => m.kind === 'legal_supresion')!;
     expect(cert.paragraphs.join(' ')).toContain('contratos y documentos firmados');
   });

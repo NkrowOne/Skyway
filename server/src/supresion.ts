@@ -508,7 +508,7 @@ function vaciarDatosPersonales(s: SupresionRow, conservarCobro: boolean): void {
     ws,
   );
   negocioRun(`UPDATE captacion_respuestas SET resumen = NULL, borrador = NULL WHERE slug IN (${SLUGS_DE_LA_CUENTA})`, ws, ws);
-  negocioRun("UPDATE altas_web SET negocio = '', municipio = NULL, buzon = NULL, buzones = NULL, buzones_creados = '[]', opciones = '[]', ultimo_error = NULL, token_enc = NULL WHERE workspace_id = ?", ws);
+  negocioRun("UPDATE altas_web SET negocio = '', municipio = NULL, buzon = NULL, buzones = NULL, buzones_creados = '[]', opciones = '[]', ultimo_error = NULL, token_enc = NULL, aviso_legal = NULL WHERE workspace_id = ?", ws);
   // Su historial nombra el negocio, las direcciones de correo y lo que contestó el cliente.
   negocioRun('DELETE FROM altas_web_eventos WHERE alta_id IN (SELECT id FROM altas_web WHERE workspace_id = ?)', ws);
 }
