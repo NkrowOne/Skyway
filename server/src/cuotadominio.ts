@@ -188,7 +188,8 @@ export function borradorRenovacionDominio(ws: WorkspaceRow, cuotas: CuotaDominio
     workspace_id: ws.id,
     period_start: inicio,
     period_end: inicio,
-    operation_date: nowMs,
+    // Se cobra por adelantado: cuenta el día en que se emite, no el del borrador.
+    operation_date: null,
     status: 'draft',
     currency: moneda,
     subtotal_cents: t.subtotal,

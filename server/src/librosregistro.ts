@@ -140,8 +140,14 @@ const REGIMEN: Record<VatRegime, { calificacion: string; exencion: string }> = {
 /** Tipos de IVA que admite el libro en una operación sujeta y no exenta (val. 39). */
 const TIPOS_IVA = new Set([4, 10, 21]);
 
-/** Día al que se imputa: el de la operación o, si falta, el de expedición (val. 11). */
 const diaDeOperacion = (f: InvoiceRow): string => diaMadrid(f.operation_date ?? f.issued_at!);
+/**
+ * Día que decide el ejercicio y el periodo: el de la operación o, si falta, el de
+ * expedición (val. 11). Una rectificativa va al periodo en que se rectifica (art.
+ * 89.cinco de la Ley del IVA), nunca al de la factura que corrige: ese trimestre
+ * puede estar ya declarado.
+ */
+export const diaDeImputacion = (f: InvoiceRow): string => (f.invoice_type === 'rectificativa' ? diaMadrid(f.issued_at!) : diaDeOperacion(f));
 
 export function tipoDeRectificativa(f: InvoiceRow): RectifyCause | 'R5' {
   const original = f.rectifies_invoice_id ? getInvoice(f.rectifies_invoice_id) : undefined;
@@ -170,8 +176,9 @@ function serieYNumero(numero: string): [string, string] {
 
 function filasDeFactura(f: FacturaDelLibro, actividad: Actividad): Fila[] {
   const operacion = diaDeOperacion(f);
+  const imputacion = diaDeImputacion(f);
   const expedicion = diaMadrid(f.issued_at!);
-  const trimestre = trimestreDe(operacion);
+  const trimestre = trimestreDe(imputacion);
   const tipo = tipoDeFactura(f);
   const { calificacion, exencion } = REGIMEN[f.vat_regime] ?? REGIMEN.general;
   const [tipoId, pais, id] = identificacion(f.client_tax_id, f.client_country, exencion === 'E5');
@@ -184,7 +191,7 @@ function filasDeFactura(f: FacturaDelLibro, actividad: Actividad): Fila[] {
       trimestre,
       sumas: { baseCents: d.base_cents, ivaCents: d.quota_cents + recargo, retencionCents: retencion, totalCents: total },
       celdas: [
-        { n: Number(operacion.slice(0, 4)) },
+        { n: Number(imputacion.slice(0, 4)) },
         `${trimestre}T`,
         ...celdasActividad(actividad),
         tipo,
@@ -404,7 +411,7 @@ export function librosRegistro(anio: number, trimestre: Trimestre): LibrosRegist
   const actividad = getActividad();
   const expedidas = facturasDelLibro();
   const delPeriodo = expedidas.filter((f) => {
-    const dia = diaDeOperacion(f);
+    const dia = diaDeImputacion(f);
     return f.status !== 'void' && dia.startsWith(`${anio}-`) && dia <= fin;
   });
   const facturas = delPeriodo.filter(enEuros);

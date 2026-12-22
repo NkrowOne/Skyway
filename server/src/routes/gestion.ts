@@ -11,6 +11,7 @@
  *   abren. Responden solo metadatos: nunca variables, tokens, cadenas de
  *   conexión ni rutas de ficheros.
  */
+import { inicioMesMadrid } from '../fechamadrid';
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { anyProviderConfigured } from '../aigateway';
@@ -215,7 +216,7 @@ export async function gestionRoutes(app: FastifyInstance): Promise<void> {
       const currency = profile.currency.toUpperCase();
       const termsDays = Number.isFinite(profile.paymentTermsDays) ? profile.paymentTermsDays : 30;
       const ahora = new Date();
-      const inicioMes = new Date(ahora.getFullYear(), ahora.getMonth(), 1).getTime();
+      const inicioMes = inicioMesMadrid(ahora.getTime());
 
       const cuentas = listWorkspaces();
       const estados = quoteStatusCounts();
