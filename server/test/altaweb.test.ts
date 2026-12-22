@@ -43,17 +43,6 @@ vi.mock('../src/registrador', async (importOriginal) => {
         registrador: d.endsWith('.com') ? 'cloudflare' : 'dondominio',
         premium: false,
       })),
-    titularDeCuenta: (_ws: unknown, email: string) => ({
-      nombre: 'Ana García',
-      nif: 'B12345678',
-      email,
-      telefono: '+34.600000000',
-      direccion: 'Calle Mayor 1',
-      codigoPostal: '28001',
-      ciudad: 'Madrid',
-      provincia: 'Madrid',
-      pais: 'ES',
-    }),
     registrarDominio: async (i: { dominio: string; maxCents: number }) => {
       // Un poco de espera: dos llamadas cruzadas tienen ocasión de pisarse.
       await new Promise((r) => setTimeout(r, 20));
@@ -114,6 +103,7 @@ import {
   createUser,
   getProject,
   getService,
+  getWorkspace,
   initDb,
   insertApiToken,
   insertGestionKey,
@@ -168,7 +158,7 @@ const nuevoCorreo = () => `cliente${++n}@negocio.test`;
 const aceptar = (version: number) => ({ version, name: 'Ana García', taxId: 'B12345674', address: 'Calle Mayor 1, 28001 Madrid', country: 'ES', acceptTerms: true as const, ...ACEPTA_LEGAL });
 
 /** Presupuesto enviado, aceptado por el enlace del cliente y cobrado. Devuelve su id y el correo del cliente. */
-async function contratarYCobrar(opts: { conDominio: boolean; maqueta?: string | null; negocio?: string; extra?: Json }): Promise<{ quoteId: string; email: string; workspaceId: string }> {
+async function contratarYCobrar(opts: { conDominio: boolean; maqueta?: string | null; negocio?: string; extra?: Json; cliente?: Json }): Promise<{ quoteId: string; email: string; workspaceId: string }> {
   const email = nuevoCorreo();
   const lineas = [{ label: 'Pack Arranque', qty: 1, unitCents: 12000, period: 'once', productId: prod.web }];
   if (opts.conDominio) lineas.push({ label: 'Dominio nuevo', qty: 1, unitCents: 2000, period: 'once', productId: prod.dominio });
@@ -177,6 +167,8 @@ async function contratarYCobrar(opts: { conDominio: boolean; maqueta?: string | 
     customerName: opts.negocio ?? 'Panadería Ruiz',
     title: 'Pack Arranque',
     email,
+    phone: '600 123 456',
+    ...opts.cliente,
     lines: lineas,
     ...(opts.maqueta === null ? {} : { propuestaSlug: opts.maqueta ?? 'panaderia-ruiz' }),
   });
@@ -494,6 +486,8 @@ describe('página del dominio (portal)', () => {
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     expect(r.json.alta).toMatchObject({ estado: 'esperando_pago_extra', modo: 'nuevo' });
     expect(r.json.presupuestoUrl).toMatch(/\/presupuesto\//);
+    // Sin persona de contacto, el saludo lleva el nombre del negocio.
+    expect(correosA(email).at(-1)!.text).toMatch(/Buenos días, (Ana García|Floristería Luz):/);
     const extra = getQuote(altaDe(quoteId).extra_quote_id!)!;
     expect(extra.terms).toContain('Condiciones aplicables. Se aplican las condiciones de dominios');
     expect(JSON.parse(extra.lines)[0]).toMatchObject({ unitCents: 2000, provision: { kind: 'domain' } });
@@ -502,6 +496,61 @@ describe('página del dominio (portal)', () => {
     expect(a.estado).toBe('esperando_dominio');
     expect(JSON.parse(a.opciones).length).toBeGreaterThan(0);
     expect(correosA(email).some((c) => c.subject.includes('Elija el nombre de su web'))).toBe(true);
+  });
+});
+
+describe('datos del titular del dominio', () => {
+  it('sin teléfono se le pide antes de elegir: no se compra ni se detiene nada', async () => {
+    const { quoteId, email, workspaceId } = await contratarYCobrar({ conDominio: true, negocio: 'Horno San Blas', cliente: { phone: '' } });
+    const token = tokenDe(email);
+    const compras = reg.compras.length;
+    // Los nombres llevan el municipio, no la calle.
+    const opciones = JSON.parse(altaDe(quoteId).opciones).map((o: Json) => o.dominio) as string[];
+    expect(opciones.join(' ')).not.toMatch(/calle|28001/);
+    const correo = correosA(email).find((c) => c.subject.includes('Elija el nombre'))!;
+    expect(correo.text).toContain('la página le solicitará un teléfono');
+    expect(correo.text).not.toContain('responda a este correo');
+
+    expect((await call('GET', `/api/portal/altas/${token}`, portal)).json.alta).toMatchObject({ puedeElegir: true, faltaTitular: ['telefono'] });
+    let r = await call('POST', `/api/portal/altas/${token}/elegir`, portal, { dominio: opciones[0] });
+    expect([r.status, r.json.code]).toEqual([409, 'faltan_datos_titular']);
+    expect(altaDe(quoteId)).toMatchObject({ estado: 'esperando_dominio', dominio: null });
+
+    for (const telefono of ['', '12345', 'no tengo']) {
+      r = await call('POST', `/api/portal/altas/${token}/titular`, portal, { telefono });
+      expect([r.status, r.json.code], telefono).toEqual([400, 'telefono_invalido']);
+    }
+    r = await call('POST', `/api/portal/altas/${token}/titular`, portal, { telefono: '600 11 22 33', direccion: 'Otra calle 9', codigoPostal: '08001', ciudad: 'Barcelona' });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(r.json.alta.faltaTitular).toEqual([]);
+    // El domicilio ya servía: no se cambia con el enlace del alta.
+    expect(getWorkspace(workspaceId)).toMatchObject({ contact_phone: '600 11 22 33', billing_address: 'Calle Mayor 1, 28001 Madrid' });
+    r = await call('POST', `/api/portal/altas/${token}/titular`, portal, { telefono: '611 11 11 11' });
+    expect([r.status, r.json.code]).toEqual([409, 'titular_completo']);
+
+    r = await call('POST', `/api/portal/altas/${token}/elegir`, portal, { dominio: opciones[0] });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(reg.compras.length).toBe(compras + 1);
+    expect(JSON.stringify(negocioAll('SELECT mensaje FROM altas_web_eventos'))).not.toContain('600 11 22 33');
+  });
+
+  it('un alta que ya se había detenido por eso continúa al completar los datos', async () => {
+    const { quoteId, email, workspaceId } = await contratarYCobrar({ conDominio: true, negocio: 'Taller Norte' });
+    const token = tokenDe(email);
+    const a = altaDe(quoteId);
+    const elegido = JSON.parse(a.opciones)[0].dominio as string;
+    negocioRun("UPDATE workspaces SET contact_phone = NULL, billing_address = 'Calle Mayor 1, Madrid' WHERE id = ?", workspaceId);
+    negocioRun("UPDATE altas_web SET dominio = ?, estado = 'registrando', siguiente_at = 1 WHERE id = ?", elegido, a.id);
+    await altasTick(Date.now());
+    expect(altaDe(quoteId).estado).toBe('atencion');
+    expect((await call('GET', `/api/portal/altas/${token}`, portal)).json.alta).toMatchObject({ estado: 'atencion', faltaTitular: ['telefono', 'domicilio'] });
+
+    let r = await call('POST', `/api/portal/altas/${token}/titular`, portal, { telefono: '600112233', direccion: 'Calle Mayor 1', codigoPostal: '2800', ciudad: 'Madrid' });
+    expect([r.status, r.json.code]).toEqual([400, 'domicilio_invalido']);
+    r = await call('POST', `/api/portal/altas/${token}/titular`, portal, { telefono: '600112233', direccion: 'Calle Mayor 1', codigoPostal: '28001', ciudad: 'Madrid' });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(getWorkspace(workspaceId)!.billing_address).toBe('Calle Mayor 1, 28001 Madrid');
+    expect(altaDe(quoteId)).toMatchObject({ dominio: elegido, registrador: expect.any(String) });
   });
 });
 
@@ -608,7 +657,10 @@ describe('aviso legal de la web', () => {
     const token = tokenDe(email);
     await confirmarAviso(token);
     negocioRun('UPDATE workspaces SET billing_tax_id = NULL WHERE id = ?', workspaceId);
-    await call('POST', `/api/portal/altas/${token}/elegir`, portal, { dominio: 'sindatos.es' });
+    // Con el dominio ya registrado: sin NIF, tampoco se llega a registrar.
+    negocioRun("UPDATE altas_web SET dominio = 'sindatos.es', registrador = 'dondominio', estado = 'publicando', siguiente_at = 1 WHERE quote_id = ?", quoteId);
+    mw.dnsDelDominio.set('sindatos.es', { txt: true, mx: true });
+    await altasTick(Date.now());
     const a = altaDe(quoteId);
     expect(a).toMatchObject({ estado: 'atencion', servicio_id: null, proyecto_id: null });
     expect(a.ultimo_error).toContain('Falta el NIF');
@@ -660,6 +712,7 @@ describe('«Solo correo»', () => {
       customerName: 'Gestoría Sol',
       title: 'Correo profesional',
       email,
+      phone: '600 123 456',
       lines: [
         { label: 'Solo correo: alta', qty: 1, unitCents: 4900, period: 'once', productId: prod.correoAlta },
         { label: 'Solo correo: buzón al año', qty: buzones, unitCents: 1500, period: 'yearly', productId: prod.buzon },

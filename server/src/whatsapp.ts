@@ -867,7 +867,14 @@ async function ejecutar(ws: WorkspaceRow, tipo: TipoAccion, p: Record<string, un
     case 'elegir_dominio': {
       const a = altaDeCuenta(ws, String(p.altaId));
       if (!opcionesDe(a).some((o) => o.dominio === p.dominio)) throw noEncontrado();
-      const r = await elegirDominio(a, String(p.dominio), 'whatsapp');
+      let r;
+      try {
+        r = await elegirDominio(a, String(p.dominio), 'whatsapp');
+      } catch (err) {
+        const url = enlaceAlta(a, String(p.dominio));
+        if (!(err instanceof AltaError) || err.code !== 'faltan_datos_titular' || !url) throw err;
+        return { resultado: 'no_disponible', texto: 'Para registrar el dominio a su nombre nos falta algún dato. Puede completarlo y confirmar su elección en esta página:', url };
+      }
       return r.presupuestoUrl
         ? { resultado: 'hecho', texto: `Ha elegido ${String(p.dominio)}. Para continuar, acepte y pague el presupuesto del coste adicional:`, url: r.presupuestoUrl }
         : { resultado: 'hecho', texto: `Ha elegido ${String(p.dominio)}. Lo registramos a su nombre y le avisaremos cuando su web y su correo estén listos.` };

@@ -62,6 +62,7 @@ import {
   projectSlugExists,
   transaction,
   uniqueServiceSlug,
+  updateWorkspace,
 } from './db';
 import { triggerDeploy } from './deploy/deployer';
 import { domainClaimError, dominiosConPareja } from './domainguard';
@@ -87,16 +88,22 @@ import { Opcion, candidatosDominio, elegirOpciones, normalizarDominio } from './
 import { ExtensionDominio, parseProvision, periodoDominio, preciosDominio, productoDominio } from './provision';
 import { QuoteRow, createQuote, getQuote, getQuoteSettings, quotePublicUrl, sendQuote } from './quotes';
 import {
+  DatoTitular,
+  MOTIVO_SIN_DOMICILIO,
+  MOTIVO_SIN_TELEFONO,
   RegistradorError,
   cifrarSecreto,
   comprobarDominios,
+  datosQueFaltan,
   descifrarSecreto,
   esPersonaJuridica,
   extensionDe,
   obtenerCodigoTraslado,
   panelRegistradorUrl,
+  partirDomicilio,
   registradorConfigurado,
   registrarDominio,
+  telefonoRegistrador,
   titularDeCuenta,
   topeDominioCents,
 } from './registrador';
@@ -647,7 +654,7 @@ async function pasoEsperandoDominio(a: AltaRow): Promise<void> {
   }
   if (a.modo === 'nuevo' && opcionesDe(a).length === 0) {
     const ws = getWorkspace(a.workspace_id);
-    const candidatos = candidatosDominio(a.negocio, a.municipio ?? ws?.billing_address ?? null)
+    const candidatos = candidatosDominio(a.negocio, a.municipio ?? partirDomicilio(ws?.billing_address ?? '')?.ciudad ?? null)
       .filter((d) => !a.extension || extensionDe(d) === a.extension)
       .slice(0, 40);
     if (candidatos.length === 0) throw new FalloPaso(`No se han podido proponer nombres a partir de «${a.negocio}».`, false);
@@ -1066,6 +1073,7 @@ async function presupuestoExtra(a: AltaRow, linea: { label: string; unitCents: n
     {
       workspaceId: ws.id,
       customerName: a.negocio,
+      contactName: getQuote(a.quote_id)?.contact_name?.trim() || ws.contact_name?.trim() || undefined,
       email: correoCliente(a) ?? undefined,
       title: linea.label,
       lines: [{ productId: producto.id, label: linea.label, qty: 1, unitCents: linea.unitCents, period: periodoDominio(producto) }],
@@ -1083,6 +1091,8 @@ export async function elegirDominio(a: AltaRow, texto: string, via: 'web' | 'cor
   asegurarAbierta(a);
   if (a.dominio && a.estado !== 'esperando_dominio') throw new AltaError(409, 'ya_elegido', 'Ya ha elegido un dominio.');
   if (a.modo !== 'nuevo' || a.estado !== 'esperando_dominio') throw new AltaError(409, 'ya_elegido', 'En este momento no se puede elegir un dominio.');
+  // Antes de reservar nada: con la compra en marcha, el alta se detendría.
+  if (faltaTitular(a).length > 0) throw new AltaError(409, 'faltan_datos_titular', 'Antes de elegir el nombre, complete los datos del titular del dominio.');
   const dominio = normalizarDominio(texto);
   if (!dominio) throw new AltaError(400, 'dominio_invalido', 'Escriba un nombre terminado en .es o .com.');
   const comprobado = await comprobarNombre(a, dominio);
@@ -1118,6 +1128,51 @@ export async function elegirDominio(a: AltaRow, texto: string, via: 'web' | 'cor
   if (reservada !== 1) throw new AltaError(409, 'ya_elegido', 'Ya ha elegido un dominio.');
   await avanzarAlta(a.id);
   return { alta: getAlta(a.id)!, presupuestoUrl: null };
+}
+
+/** Datos del titular que faltan para registrar el dominio, mientras el cliente los pueda dar. */
+function faltaTitular(a: AltaRow): DatoTitular[] {
+  if (a.modo !== 'nuevo' || a.registrador || !['esperando_dominio', 'esperando_pago_extra', 'registrando', 'atencion'].includes(a.estado)) return [];
+  const ws = getWorkspace(a.workspace_id);
+  return ws ? datosQueFaltan(ws) : [];
+}
+
+export interface EntradaTitular {
+  telefono?: string;
+  direccion?: string;
+  codigoPostal?: string;
+  ciudad?: string;
+}
+
+/**
+ * El cliente completa los datos con los que se registra su dominio. Solo los que
+ * faltan: con el enlace del alta no se cambia un dato que ya sirve.
+ */
+export async function completarTitular(a: AltaRow, e: EntradaTitular): Promise<AltaRow> {
+  asegurarAbierta(a);
+  const faltan = faltaTitular(a);
+  if (faltan.length === 0) throw new AltaError(409, 'titular_completo', 'Los datos del titular ya están completos.');
+  const ws = getWorkspace(a.workspace_id)!;
+  const campos: { contact_phone?: string; billing_address?: string } = {};
+  if (faltan.includes('telefono')) {
+    const telefono = e.telefono?.trim() ?? '';
+    if (!telefonoRegistrador(telefono, (ws.billing_country || 'ES').toUpperCase())) throw new AltaError(400, 'telefono_invalido', 'Escriba un teléfono válido, por ejemplo 600 123 456. Si no es español, con su prefijo.');
+    campos.contact_phone = telefono;
+  }
+  if (faltan.includes('domicilio')) {
+    const domicilio = `${e.direccion?.trim() ?? ''}, ${e.codigoPostal?.trim() ?? ''} ${e.ciudad?.trim() ?? ''}`;
+    const leido = partirDomicilio(domicilio);
+    if (!leido || leido.codigoPostal !== e.codigoPostal?.trim() || leido.ciudad !== e.ciudad?.trim()) throw new AltaError(400, 'domicilio_invalido', 'Revise la dirección, el código postal y la ciudad.');
+    campos.billing_address = domicilio;
+  }
+  updateWorkspace(ws.id, campos);
+  // Los datos no van en el evento: están en la cuenta.
+  evento(a.id, 'titular', `El cliente ha completado los datos del titular (${faltan.map((f) => (f === 'telefono' ? 'teléfono' : 'domicilio')).join(' y ')}).`);
+  // Si se paró por otra cosa, la decide una persona.
+  if (a.estado === 'atencion' && (a.ultimo_error === MOTIVO_SIN_TELEFONO || a.ultimo_error === MOTIVO_SIN_DOMICILIO)) {
+    return reintentarAlta(a.id, 'El alta continúa: el cliente ha completado los datos del titular.');
+  }
+  return getAlta(a.id)!;
 }
 
 /** El cliente ya tiene dominio. */
@@ -1347,6 +1402,8 @@ export function vistaPortal(a: AltaRow) {
     opciones: a.modo === 'nuevo' ? opcionesDe(a).map((o) => ({ dominio: o.dominio, precioCents: o.precioCents, sobrecosteCents: o.sobrecosteCents, extension: o.extension })) : [],
     registros: a.modo === 'propio' ? (dns?.registros ?? []) : [],
     puedeElegir: a.estado === 'esperando_dominio' && a.modo === 'nuevo' && !a.dominio,
+    // Lo que hay que pedirle antes de elegir (o para seguir, si se detuvo por eso).
+    faltaTitular: faltaTitular(a),
     puedeIndicarPropio: a.estado === 'esperando_dominio' && a.modo === 'pendiente',
     puedeIndicarBuzones: puedeIndicarBuzones(a),
     puedePedirNuevo: puedePedirNuevo(a),
@@ -1487,7 +1544,9 @@ async function correoEleccion(a: AltaRow, recordatorio: boolean): Promise<void> 
   if (a.modo === 'nuevo') {
     const conWeb = a.tipo === 'web';
     const opciones = opcionesDe(a);
-    const respuestas = buzonRespuestas();
+    const faltan = faltaTitular(a);
+    // Una respuesta por correo no basta si antes hay que completar datos en la página.
+    const respuestas = faltan.length === 0 && buzonRespuestas();
     await enviar(
       a,
       {
@@ -1498,6 +1557,9 @@ async function correoEleccion(a: AltaRow, recordatorio: boolean): Promise<void> 
         paragraphs: [
           `Hemos recibido su pago. Para ${conWeb ? 'publicar su web y ' : ''}crear su correo profesional, elija la dirección que prefiera entre estos nombres, cuya disponibilidad hemos comprobado.`,
           respuestas ? 'Pulse el botón del nombre que prefiera o responda a este correo con su número.' : 'Pulse el botón del nombre que prefiera.',
+          ...(faltan.length > 0
+            ? [`Antes de elegir, la página le solicitará ${faltan.map((f) => (f === 'telefono' ? 'un teléfono' : 'su domicilio completo')).join(' y ')}: es obligatorio para registrar el dominio a su nombre.`]
+            : []),
           'Si prefiere otro nombre, puede comprobar su disponibilidad en la página de su alta.',
         ],
         details: [

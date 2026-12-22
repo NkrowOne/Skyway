@@ -525,6 +525,12 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
     `buzonesMax`. Los registros MX y los demás del correo solo aparecen en
     `cambiar`, con los buzones ya creados. `registros[].sustituye` marca el que
     reemplaza al que ya existe (el SPF).
+  - `POST …/titular` (`{ telefono?, direccion?, codigoPostal?, ciudad? }`,
+    10/min): completa los datos con los que se registra el dominio. La vista los
+    pide en `faltaTitular` (`telefono`, `domicilio`), y mientras falte alguno
+    `elegir` responde `409 faltan_datos_titular`. Solo se guardan los que faltan:
+    un dato que ya sirve no cambia (`409 titular_completo`). Si el alta se había
+    detenido por eso, continúa. `400 telefono_invalido` o `domicilio_invalido`.
   - `POST …/aviso` (10/min): el cliente confirma el aviso legal de su web.
     `{ domicilio, registrales?, autorizacion?, regulada, profesion? }`;
     `profesion` (`{ titulo, colegio, numero, normas }`, `normas` una URL) solo y
