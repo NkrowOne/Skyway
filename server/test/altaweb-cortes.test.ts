@@ -491,6 +491,45 @@ describe('lo que tarda o falla durante días', () => {
   });
 });
 
+describe('el cliente sabe que se retrasa', () => {
+  const TARDA = 'tardará más de lo previsto';
+
+  it('sin saldo: su página lo dice en cuanto lo sabe la administración, y a las 24 horas recibe un solo correo', async () => {
+    const c = await cliente(true);
+    reg.error = { mensaje: 'Saldo insuficiente en Dondominio.', code: 'saldo', reintentable: true };
+    await elegir(c, c.dominio);
+    expect((await vista(c)).retrasada).toBe(false);
+    await pasadas(c.altaId, 20);
+    expect((await vista(c)).retrasada).toBe(true);
+    expect(correosA(c.email, TARDA)).toHaveLength(0);
+    await pasadas(c.altaId, 72);
+    const correos = correosA(c.email, `Tu web ${TARDA}`);
+    expect(correos).toHaveLength(1);
+    expect(correos[0].text).toContain(`en ${c.dominio} está tardando más de lo habitual`);
+    expect(correos[0].html).toContain(`/dominio/${c.token}`);
+    reg.error = null;
+    await pasadas(c.altaId);
+    expect(await defectos(c)).toEqual([]);
+    expect(correosA(c.email, TARDA)).toHaveLength(1);
+  });
+
+  it('detenida por un fallo nuestro: también se le escribe; si espera algo de él, no', async () => {
+    const [nuestra, suya] = [await cliente(true), await cliente(true)];
+    const detener = (altaId: string, motivo: string) => {
+      negocioRun("UPDATE altas_web SET estado = 'atencion', ultimo_error = ?, siguiente_at = NULL WHERE id = ?", motivo, altaId);
+      negocioRun("INSERT INTO altas_web_eventos (id, alta_id, tipo, mensaje, created_at) VALUES (?, ?, 'atencion', ?, ?)", `ev_${altaId}`, altaId, motivo, Date.now());
+    };
+    detener(nuestra.altaId, 'El despliegue de la web ha fallado.');
+    detener(suya.altaId, 'El cliente no ha elegido dominio en 14 días.');
+    await altasTick(Date.now() + 23 * 60 * MINUTO);
+    expect(correosA(nuestra.email, TARDA)).toHaveLength(0);
+    await altasTick(Date.now() + 25 * 60 * MINUTO);
+    await altasTick(Date.now() + 26 * 60 * MINUTO);
+    expect(correosA(nuestra.email, TARDA)).toHaveLength(1);
+    expect(correosA(suya.email, TARDA)).toHaveLength(0);
+  });
+});
+
 describe('un nombre de negocio extremo', () => {
   it('un emoji en el límite de 80 caracteres no se parte: el buzón se crea', async () => {
     const c = await cliente(true, `${'P'.repeat(79)}💇‍♀️`);

@@ -6191,6 +6191,8 @@ function ensureAltaWebSchema(): void {
   // Desde cuándo se está publicando y cuándo se avisó a la administración del retraso.
   ensureColumn('altas_web', 'publicando_at', 'INTEGER');
   ensureColumn('altas_web', 'retraso_avisado_at', 'INTEGER');
+  // Cuándo se le ha dicho al cliente que su alta tarda más de lo previsto (una sola vez).
+  ensureColumn('altas_web', 'retraso_cliente_at', 'INTEGER');
   // Sobrecostes ya cobrados: si el nombre se pierde antes de comprarlo, valen para el siguiente.
   ensureColumn('altas_web', 'sobrecoste_pagado_cents', 'INTEGER NOT NULL DEFAULT 0');
   // Las altas anteriores a estas columnas: su historial dice hasta dónde llegaron.

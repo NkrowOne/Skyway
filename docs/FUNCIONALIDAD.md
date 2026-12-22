@@ -4123,7 +4123,9 @@ seguir: repetir no duplica nada.
   imprescindible que no sale se reintenta; el alta no avanza sin él.
 - **Avisos de retraso** (`alta_web_retraso:<alta>`): uno por paso, al cuarto
   intento fallido o a las 6 horas publicando, con lo que falta. No cuenta la
-  espera al cliente. Se cierra al resolverse.
+  espera al cliente. Se cierra al resolverse. El cliente lo ve en su página
+  desde ese momento (`retrasada`) y, si pasa de un día, recibe un único correo
+  por alta (`retraso_cliente_at`); no, si lo pendiente es suyo.
 - **El nombre se pierde antes de comprarlo** (ocupado o más caro que el tope): el
   alta vuelve a la elección y el cliente recibe otros nombres. Un sobrecoste ya
   cobrado (`sobrecoste_pagado_cents`) se descuenta del siguiente y la

@@ -200,6 +200,7 @@ export interface AltaRow {
   publicando_at: number | null;
   /** La administración ya sabe que este paso se retrasa. */
   retraso_avisado_at: number | null;
+  retraso_cliente_at: number | null;
   /** Sobrecostes cobrados: si el nombre se pierde antes de comprarlo, valen para el siguiente. */
   sobrecoste_pagado_cents: number;
   created_at: number;
@@ -273,6 +274,8 @@ const ESPERA_PUBLICAR_MS = 2 * 60_000;
 const RETRASO_PUBLICAR_MS = 6 * 3_600_000;
 /** Al cuarto intento (unos 20 minutos) la administración sabe que un paso está fallando. */
 const INTENTOS_AVISO = 4;
+/** Lo que dura un retraso nuestro antes de escribir al cliente. Su página lo dice desde el primer momento. */
+const RETRASO_CLIENTE_MS = 24 * 3_600_000;
 /** Reintentos de un paso que falla por algo pasajero (1, 5, 15 y 60 min; después cada 6 h). */
 const ESPERAS_MS = [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000, 6 * 3_600_000];
 const MAX_INTENTOS = 10;
@@ -689,6 +692,69 @@ function avisarRetraso(a: AltaRow, motivo: string): void {
 function cerrarRetraso(altaId: string): void {
   actualizar(altaId, { retraso_avisado_at: null });
   resolveAlertsByDedupe(claveRetraso(altaId));
+}
+
+/**
+ * El alta está parada por algo que no depende del cliente. Si él tiene algo
+ * pendiente (sus datos, el aviso legal, los registros) ya se le pide, y «no
+ * necesitas hacer nada» sería falso.
+ */
+function retrasoNuestro(a: AltaRow): boolean {
+  if (faltaTitular(a).length > 0 || (a.aviso_pedido_at != null && faltaAviso(a))) return false;
+  switch (a.estado) {
+    case 'registrando':
+    case 'publicando':
+      return a.retraso_avisado_at != null;
+    case 'esperando_dominio':
+      return a.retraso_avisado_at != null && a.modo === 'nuevo' && !a.dominio && opcionesDe(a).length === 0;
+    case 'esperando_dns':
+      return a.retraso_avisado_at != null && (estadoDnsDe(a)?.registros ?? []).length === 0;
+    case 'atencion':
+      return !(a.ultimo_error ?? '').startsWith('El cliente no ha ');
+    default:
+      return false;
+  }
+}
+
+/** Cuándo empezó: con el alta detenida, desde que necesita a una persona. */
+function retrasadaDesde(a: AltaRow): number | null {
+  if (a.estado !== 'atencion') return a.retraso_avisado_at;
+  return negocioGet<{ t: number | null }>("SELECT MAX(created_at) AS t FROM altas_web_eventos WHERE alta_id = ? AND tipo = 'atencion'", a.id)?.t ?? null;
+}
+
+/**
+ * Un único correo por alta si un retraso nuestro pasa de un día: ha pagado y,
+ * sin él, solo lo sabría abriendo su página.
+ */
+async function avisarRetrasoAlCliente(now: number): Promise<void> {
+  const abiertas = negocioAll<AltaRow>(
+    "SELECT * FROM altas_web WHERE retraso_cliente_at IS NULL AND (retraso_avisado_at <= ? OR estado = 'atencion') LIMIT 50",
+    now - RETRASO_CLIENTE_MS,
+  );
+  for (const a of abiertas) {
+    const desde = retrasadaDesde(a);
+    if (!retrasoNuestro(a) || desde == null || now - desde < RETRASO_CLIENTE_MS || finDeContrato(a.workspace_id) !== null) continue;
+    // Se marca antes de enviar: dos pasadas no mandan dos.
+    if (negocioRun('UPDATE altas_web SET retraso_cliente_at = ? WHERE id = ? AND retraso_cliente_at IS NULL', now, a.id) !== 1) continue;
+    const que = a.tipo === 'web' ? 'Tu web' : 'Tu correo';
+    const enlace = enlaceAlta(a);
+    await enviar(
+      a,
+      {
+        subject: `${que} tardará más de lo previsto`,
+        label: 'Alta',
+        preheader: 'El equipo ya lo está revisando. No necesitas hacer nada.',
+        heading: `${que} tardará más de lo previsto`,
+        paragraphs: [
+          `La puesta en marcha de ${a.tipo === 'web' ? 'tu web y tu correo' : 'tu correo'}${a.dominio ? ` en ${a.dominio}` : ''} está tardando más de lo habitual. El equipo ya lo está revisando.`,
+          'No necesitas hacer nada. Tu pago está registrado y te escribiremos en cuanto puedas continuar o todo esté activo.',
+        ],
+        details: [{ label: 'Negocio', value: a.negocio }],
+        action: enlace ? { label: 'Ver el estado', url: enlace } : undefined,
+      },
+      'retraso',
+    );
+  }
 }
 
 function detallesAviso(a: AltaRow, motivo: string): { label: string; value: string }[] {
@@ -1835,6 +1901,8 @@ export function vistaPortal(a: AltaRow) {
     puedePedirNuevo: puedePedirNuevo(a),
     /** El nombre que eligió y se ha perdido antes de comprarlo: se le explica por qué vuelve a elegir. */
     nombrePerdido: nombrePerdido(a)?.nombre ?? null,
+    /** Parada por algo que no depende de él: la administración ya está avisada. */
+    retrasada: a.estado !== 'atencion' && retrasoNuestro(a),
     extension: a.extension,
     preciosDominio: puedePedirNuevo(a) ? preciosDominio(listProducts(false)) : [],
     // Las direcciones: las creadas o, antes, las que ha indicado el cliente.
@@ -2223,6 +2291,7 @@ export async function altasTick(now = Date.now()): Promise<void> {
     );
     for (const { id } of listas) await avanzarAlta(id);
     await recordatorios(now);
+    await avisarRetrasoAlCliente(now);
     await primerosPasos(now);
     if (respuestasConfiguradas()) await procesarRespuestas();
   } catch {
