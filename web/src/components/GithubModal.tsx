@@ -298,8 +298,7 @@ export default function GithubModal({
 
               <p className="mt-2 text-xs text-subtle">
                 Para cuentas en las que no se puede instalar la App y para repositorios ajenos en los que solo seas colaborador:
-                un token clásico con permiso «repo» accede a todo lo que ve tu usuario (los de tipo fine-grained, solo a lo
-                que se les concede). Los tokens caducan, por lo que se recomienda la App en cuanto esté disponible.
+                un token clásico con permiso «repo» tiene los mismos accesos que tu usuario (los de tipo fine-grained, solo los permisos concedidos). Los tokens caducan: se recomienda la App en cuanto esté disponible.
               </p>
 
               {pats.length > 0 && (

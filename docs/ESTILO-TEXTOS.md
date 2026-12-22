@@ -64,6 +64,11 @@ impersonal «No se ha podido…»).
 | «La factura se envía automáticamente al emitirla» | «Envío automático de facturas» o «El sistema envía la factura» |
 | «Al aceptar el presupuesto, se abona el 50 % del alta» | «Al aceptar el presupuesto, abonas el 50 % del alta» |
 | «¿Cómo se realiza el pago?» | «¿Cuáles son las formas de pago?» |
+| «Lo que pidió», «Lo que incluye el plan», «Lo que ve el cliente» (títulos) | «Petición del cliente», «Servicios incluidos», «Contenido visible para el cliente» |
+| «Quién acepta», «Qué hace cada botón», «Cuándo y dónde», «De dónde venían» (títulos) | «Persona que acepta», «Función de cada botón», «Fechas y lugares», «Origen de las visitas» |
+| «Lo pendiente», «lo facturado y lo cobrado» | «Asuntos pendientes», «Importes facturado y cobrado» |
+| «El dominio lo utiliza otro proyecto» | «Otro proyecto utiliza el dominio» |
+| «Las cuentas que lo tienen lo conservan» | «Las cuentas con este producto lo conservan» |
 | «El enlace solo se puede usar una vez» | «El enlace es de un solo uso» |
 | «Se lo envía Acme» (pie de un correo) | «Enviado por Acme» |
 | «Le escribimos para que pueda confirmarlo» | «Confirme los datos en este enlace» |

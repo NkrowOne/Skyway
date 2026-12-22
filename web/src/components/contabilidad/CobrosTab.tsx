@@ -112,7 +112,7 @@ export function CobrosTab() {
           </div>
           <Segmented<Vista>
             size="sm"
-            label="Qué facturas ver"
+            label="Filtro de facturas"
             value={vista}
             onChange={setVista}
             options={[
@@ -137,10 +137,10 @@ export function CobrosTab() {
           <EmptyState
             icon={<CheckCircle2 />}
             title="Ninguna factura vencida"
-            description="Todo lo pendiente de cobro está dentro de plazo."
+            description="Todos los cobros pendientes están dentro de plazo."
             action={
               <Button variant="secondary" size="sm" onClick={() => setVista('todo')}>
-                Ver todo lo pendiente
+                Ver todos los pendientes
               </Button>
             }
           />

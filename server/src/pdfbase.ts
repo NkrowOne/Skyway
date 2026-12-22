@@ -129,7 +129,12 @@ function fuentePdf(f: FuentePdf, descriptor: number, fichero: number): [string, 
 }
 
 /** Monta el fichero: objetos, tabla xref con los offsets reales y trailer. */
-export async function serializarPdf(paginas: string[][], d: { titulo: string; autor: string; creado: number | null }): Promise<Buffer> {
+export async function serializarPdf(
+  paginas: string[][],
+  d: { titulo: string; autor: string; creado: number | null },
+  /** Página y recuadro donde `firmapdf.ts` estampa después la firma del titular. */
+  recuadro: { pagina: number; caja: string } | null = null,
+): Promise<Buffer> {
   const objetos: (string | Buffer)[] = [];
   // 1 catálogo, 2 páginas, 3-5 fuente normal, 6-8 negrita, 9 información y,
   // desde el 10, pares (contenido, página).
@@ -144,7 +149,7 @@ export async function serializarPdf(paginas: string[][], d: { titulo: string; au
   contenidos.forEach((c, i) => {
     objetos.push(c);
     objetos.push(
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${n(ANCHO_PAGINA)} ${n(ALTO_PAGINA)}] /Resources << /Font << /F1 3 0 R /F2 6 0 R >> >> /Contents ${numPagina(i) - 1} 0 R >>`,
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${n(ANCHO_PAGINA)} ${n(ALTO_PAGINA)}] /Resources << /Font << /F1 3 0 R /F2 6 0 R >> >>${recuadro?.pagina === i ? ` /NubimioFirma [${recuadro.caja}]` : ''} /Contents ${numPagina(i) - 1} 0 R >>`,
     );
   });
 

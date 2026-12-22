@@ -23,7 +23,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config';
-import { getSetting, negocioGet, negocioRun, setSetting } from './db';
+import { getSetting, negocioGet, negocioRun, resolveAlertsByDedupe, setSetting } from './db';
 import {
   CfContacto,
   CfCredenciales,
@@ -49,6 +49,7 @@ import {
   renovarDd,
   saldoDd,
 } from './registradores/dondominio';
+import { fireAlert } from './alerts';
 import { avisarAdminWhatsapp, leerAjustesWhatsapp, olvidarAviso } from './whatsappavisos';
 import { WorkspaceRow } from './types';
 import { id as newId, safeParse } from './util';
@@ -119,7 +120,8 @@ export interface VistaAjustesRegistrador {
   topeCents: number;
   usdEurCents: number;
   cloudflare: { configurado: boolean; accountId: string | null };
-  dondominio: { configurado: boolean; usuario: string | null };
+  /** `saldo`: la última lectura que salió bien; null si no ha habido ninguna. */
+  dondominio: { configurado: boolean; usuario: string | null; saldo: { cents: number; leidoAt: number } | null };
 }
 
 function ajustes(): AjustesGuardados {
@@ -205,7 +207,7 @@ export function vistaAjustesRegistrador(): VistaAjustesRegistrador {
     topeCents: topeDominioCents(),
     usdEurCents: usdEur(),
     cloudflare: { configurado: !!credCloudflare(), accountId: a.cloudflareAccountId ?? null },
-    dondominio: { configurado: !!credDondominio(), usuario: a.dondominioUsuario ?? null },
+    dondominio: { configurado: !!credDondominio(), usuario: a.dondominioUsuario ?? null, saldo: ultimoSaldo() },
   };
 }
 
@@ -823,39 +825,90 @@ export async function renovarEnRegistrador(dominio: string, expiraMs: number): P
 }
 
 // ---------------------------------------------------------------------------
-// Saldo de Dondominio (aviso a Eduardo por WhatsApp)
+// Saldo de Dondominio (alerta en Skyway y en sus canales y, si está activo, WhatsApp)
 // ---------------------------------------------------------------------------
+
+const AJUSTE_SALDO = 'registrador.saldo';
+const AVISO_SALDO = 'dondominio:saldo_bajo';
+const AVISO_SIN_SALDO = 'dondominio:saldo_ilegible';
+const SALDO_CADA_MS = 6 * 60 * 60_000;
+
+interface LecturaSaldo {
+  /** Sin él, no se ha podido leer nunca. */
+  cents?: number;
+  leidoAt?: number;
+  /** Cuándo se intentó, saliera o no. */
+  intentoAt: number;
+}
+
+const lecturaSaldo = (): LecturaSaldo => safeParse<LecturaSaldo>(getSetting(AJUSTE_SALDO), { intentoAt: 0 });
+
+function ultimoSaldo(): { cents: number; leidoAt: number } | null {
+  const { cents, leidoAt } = lecturaSaldo();
+  return credDondominio() && typeof cents === 'number' && typeof leidoAt === 'number' ? { cents, leidoAt } : null;
+}
+
+/** Consulta el saldo cada 6 h, también con WhatsApp apagado. Nunca lanza. */
+export async function saldoDondominioTick(ahora = Date.now()): Promise<void> {
+  if (!credDondominio() || ahora - lecturaSaldo().intentoAt < SALDO_CADA_MS) return;
+  await saldoDondominio();
+}
 
 function euros(cents: number): string {
   return `${new Intl.NumberFormat('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(cents / 100)} €`;
 }
 
 /**
- * Consulta el saldo de Dondominio y avisa a Eduardo por WhatsApp si está por
+ * Consulta el saldo de Dondominio y avisa a la administración si está por
  * debajo del umbral de Ajustes → WhatsApp (una vez, hasta que vuelva a
- * subir). Devuelve el saldo en céntimos, o null si no hay Dondominio o no
+ * subir). También avisa si lleva un día sin poder leerse. Devuelve el saldo en céntimos, o null si no hay Dondominio o no
  * responde. Nunca lanza.
  */
 export async function saldoDondominio(opts: { antesDeComprarCents?: number } = {}): Promise<number | null> {
   const dd = credDondominio();
   if (!dd) return null;
-  let saldo: number | null;
+  const ahora = Date.now();
+  let saldo: number | null = null;
   try {
     const r = await saldoDd(dd);
     saldo = r.moneda && r.moneda !== 'EUR' ? null : r.saldoCents;
   } catch {
+    /* sin respuesta: cuenta como no leído */
+  }
+  if (saldo === null) {
+    const antes = lecturaSaldo();
+    // La primera vez, el día empieza a contar ahora.
+    setSetting(AJUSTE_SALDO, JSON.stringify({ ...antes, leidoAt: antes.leidoAt ?? ahora, intentoAt: ahora } satisfies LecturaSaldo));
+    if (antes.leidoAt && ahora - antes.leidoAt >= 24 * 60 * 60_000) {
+      fireAlert({
+        severity: 'warning',
+        type: 'dondominio_saldo',
+        title: 'No se puede consultar el saldo de Dondominio',
+        message: 'Hace más de un día que Dondominio no da el saldo. Comprueba en su panel que hay saldo y que la API admite la IP del servidor.',
+        dedupeKey: AVISO_SIN_SALDO,
+      });
+    }
     return null;
   }
-  if (saldo === null) return null;
+  setSetting(AJUSTE_SALDO, JSON.stringify({ cents: saldo, leidoAt: ahora, intentoAt: ahora } satisfies LecturaSaldo));
+  resolveAlertsByDedupe(AVISO_SIN_SALDO);
   const umbral = leerAjustesWhatsapp().dondominioUmbralCents;
   if (saldo < umbral) {
+    fireAlert({
+      severity: 'warning',
+      type: 'dondominio_saldo',
+      title: 'Saldo bajo en Dondominio',
+      message: `El saldo es de ${euros(saldo)}, por debajo del aviso de ${euros(umbral)}. Recarga el saldo en el panel de Dondominio: sin él no se pueden comprar ni renovar dominios .es.`,
+      dedupeKey: AVISO_SALDO,
+    });
     avisarAdminWhatsapp({
-      clave: 'dondominio:saldo_bajo',
+      clave: AVISO_SALDO,
       urgente: opts.antesDeComprarCents !== undefined,
       texto: `El saldo de Dondominio es de ${euros(saldo)}, por debajo del aviso de ${euros(umbral)}. Recárguelo para que las compras de dominios no se detengan.`,
     });
   } else {
-    olvidarAviso('dondominio:saldo_bajo');
+    resolveAlertsByDedupe(AVISO_SALDO);
+    olvidarAviso(AVISO_SALDO);
   }
   return saldo;
 }

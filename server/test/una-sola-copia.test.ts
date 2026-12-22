@@ -16,6 +16,7 @@
  * desplegador no la esperara, el arranque de la nueva quedaría delante.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import './relojrapido';
 import {
   closeDb,
   createDeployment,

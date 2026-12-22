@@ -32,6 +32,12 @@ on:
 permissions:
   contents: read
 
+# Una subida nueva al PR cancela la prueba de la anterior. En `main` no: la
+# orden de actualizar el servidor mira la CI de cada commit.
+concurrency:
+  group: copias-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   copias:
     name: shellcheck y prueba real
@@ -43,6 +49,8 @@ jobs:
           persist-credentials: false
       - name: shellcheck
         run: shellcheck -S warning scripts/skyway scripts/copias/*.sh scripts/copias/kit/descodificar.sh scripts/ordenes/ordenes.sh scripts/parches/reiniciar.sh
+      - name: Ensayo de restauración (PostgreSQL y Stalwart de verdad)
+        run: sudo bash scripts/copias/prueba-ensayo.sh
       - name: Prueba real
         # Como root, igual que las copias en un servidor (las órdenes lo exigen).
         run: sudo bash scripts/copias/prueba-real.sh

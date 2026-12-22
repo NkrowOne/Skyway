@@ -225,7 +225,7 @@ export function AjustesImpago({ perfil, q, correo }: { perfil: UseQueryResult<Bi
                 onChange={(v) => set({ renovacion: v })}
                 desactivada={sinCorreo && !d.renovacion}
               >
-                Envía un correo a la dirección de facturación 30 y 7 días antes de cada cuota anual (web, dominio y correo), con lo que se renueva, el importe previsto
+                Envía un correo a la dirección de facturación 30 y 7 días antes de cada cuota anual (web, dominio y correo), con los servicios que se renuevan, el importe previsto
                 y el enlace al Área de clientes. El dominio comprado por Nubimio solo se renueva en el registrador cuando la renovación está cobrada.
               </Opcion>
             </div>

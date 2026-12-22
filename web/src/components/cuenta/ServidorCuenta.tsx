@@ -43,7 +43,7 @@ export function ServidorCuenta({ workspaceId, serverId }: { workspaceId: string;
   const seleccionado = servidores.find((s) => s.id === elegido);
 
   return (
-    <Section title="Servidor" description="Dónde se despliegan los proyectos nuevos de la cuenta.">
+    <Section title="Servidor" description="Destino de los proyectos nuevos de la cuenta.">
       {q.isLoading ? (
         <Skeleton className="m-4 h-10" />
       ) : q.isError ? (

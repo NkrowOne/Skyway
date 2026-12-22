@@ -26,7 +26,6 @@ import {
   listActiveSubscriptions,
   listWorkspaceServices,
   setGuardaServicios,
-  transaction,
   updateService,
 } from './db';
 import { dockerAvailable } from './docker/client';
@@ -504,7 +503,7 @@ export function faltaProductoDeExceso(
   if (techo.cpuCores > quota.cpuCores + 0.001 && !overage.cpu) faltan.push('CPU');
   if (techo.memoryMb > quota.memoryMb && !overage.memory) faltan.push('RAM');
   if (faltan.length === 0) return null;
-  return `Para dejar el techo de ${faltan.join(' y de ')} por encima de la cuota hace falta un producto del catálogo que cobre ese exceso (medidor «exceso de ${faltan.join('» y «exceso de ')}»): suscribe la cuenta a uno o indícalo en el plan.`;
+  return `Para dejar el techo de ${faltan.join(' y de ')} por encima de la cuota es necesario un producto del catálogo que cobre ese exceso (medidor «exceso de ${faltan.join('» y «exceso de ')}»): suscribe la cuenta a uno o indícalo en el plan.`;
 }
 
 /**
@@ -635,6 +634,3 @@ export function bajaDeExcesoBloqueada(sub: SubscriptionRow): string | null {
     ? 'Esta suscripción cobra el exceso de una cuenta ampliable con el techo por encima de la cuota. Pasa antes la cuenta a consumo cerrado, o iguala el techo a la cuota.'
     : null;
 }
-
-/** Ejecuta `fn` en una transacción (re-exportado para las rutas que escriben cuenta y reparto juntos). */
-export const enTransaccion = transaction;

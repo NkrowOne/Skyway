@@ -621,7 +621,7 @@ export default function SettingsPage() {
             description={
               <>
                 Alternativa a la App: un token de acceso personal (permiso <span className="font-mono">repo</span>) que se
-                utiliza cuando el servicio no tiene ninguna conexión propia. Caduca y accede a todo lo que ve esa cuenta.
+                utiliza cuando el servicio no tiene ninguna conexión propia. Caduca y tiene los mismos accesos que esa cuenta.
               </>
             }
             aside={settings.data?.settings.hasGithubToken ? <OkPill label="Conectado" /> : undefined}
@@ -1012,9 +1012,9 @@ export default function SettingsPage() {
         title="Copias de seguridad del panel"
         description={
           <>
-            Copia diaria (~04:00) de la base de datos del panel: usuarios, proyectos, servicios y variables. Se conservan{' '}
-            {sysBackups.data?.retention ?? 7}. Las copias de las bases de datos de cada proyecto se gestionan por separado, en la
-            pestaña «Backups» del servicio.
+            Copia diaria (~04:00) de la base de datos del panel: usuarios, proyectos, servicios y variables. Se conservan
+            las {sysBackups.data?.retention ?? 7} últimas y la última de cada uno de los 7 días anteriores. Las copias de
+            las bases de datos de cada proyecto se gestionan por separado, en la pestaña «Backups» del servicio.
           </>
         }
         aside={
@@ -1074,7 +1074,7 @@ export default function SettingsPage() {
         <details className="group animate-details mt-2">
           <summary className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-sub hover:text-txt">
             <ChevronDown size={12} className="shrink-0 transition-transform duration-200 ease-out group-open:rotate-180" />
-            Cómo restaurar
+            Restauración de una copia
           </summary>
           <p className="details-body mt-1.5 text-xs leading-relaxed text-subtle">
             Para restaurar el panel, sustituye <span className="font-mono">/data/skyway.db</span> por la copia y reinicia el servicio.

@@ -221,7 +221,7 @@ describe('recordatorio de la renovación anual', () => {
     expect(negocioAll('SELECT * FROM recordatorios_renovacion WHERE workspace_id = ?', ws.id)).toHaveLength(0);
   });
 
-  it('activado, avisa a los 30 y a los 7 días, una vez cada uno, de usted y con el importe', async () => {
+  it('activado, avisa a los 30 y a los 7 días, una vez cada uno, de tú y con el importe', async () => {
     const r = await call('PUT', '/api/billing/automation', { emailOnRenewal: true });
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     const ahora = Date.now();
@@ -245,8 +245,8 @@ describe('recordatorio de la renovación anual', () => {
     expect(texto).toMatch(/30,00\s€ \+ IVA/);
     expect(texto).toMatch(/Importe con IVA: 36,30\s€/);
     expect(texto).toContain('panaderiaruiz.es');
-    expect(texto).toContain('Recibirá la factura');
-    expect(texto).not.toMatch(/\brecibirás\b|\bpuedes\b/i);
+    expect(texto).toContain('Recibirás la factura');
+    expect(texto).not.toMatch(/\bpuede pagarl?a?\b|\busted\b|\bsus\b/i);
 
     // En la última semana, el de 7 días; y tampoco se repite.
     await recordatoriosRenovacionTick(vence - 5 * DAY);

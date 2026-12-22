@@ -345,8 +345,3 @@ async function pasarServicio(acc: Acumulado): Promise<ResultadoMigracion> {
     return { ...base, estado: 'fallo', detalle: err instanceof Error ? err.message : String(err), deploymentId: null };
   }
 }
-
-/** Solo para las pruebas: olvida la última migración. */
-export function reiniciarMigracion(): void {
-  migracion = { enCurso: false, total: 0, hechos: 0, actual: null, resultados: [], iniciada: null, terminada: null };
-}
