@@ -2,7 +2,6 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -10,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 // (scripts/copias/prueba-volcados.sh), con un restic de mentira que entrega
 // ficheros locales. El circuito con restic de verdad está en prueba-real.sh.
 
-const MODULO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../scripts/copias/prueba-volcados.sh');
+const MODULO = path.join(__dirname, '../../scripts/copias/prueba-volcados.sh');
 const FIN_PG = '--\n-- PostgreSQL database dump complete\n--\n\n\\unrestrict abc\n';
 const RELLENO = 'insert into clientes values (1);\n'.repeat(5000);
 
