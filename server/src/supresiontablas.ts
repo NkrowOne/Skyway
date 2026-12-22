@@ -18,6 +18,7 @@ export const DESTINO_DE_TABLAS: Readonly<Record<string, readonly [Destino, strin
   workspace_api_keys: ['se_borra', 'Claves de IA'],
   recomendaciones: ['se_borra', 'También si es el recomendado; un premio ya concedido queda sin decir de quién vino'],
   recomendaciones_codigos: ['se_borra', 'Código para recomendar'],
+  avisos_buzon: ['se_borra', 'Avisos de buzón casi lleno'],
   alerts: ['se_borra', 'Avisos con el nombre de la cuenta'],
   projects: ['se_borra', 'Con sus servicios, volúmenes, bases y copias'],
   alta_contenidos: ['se_borra', 'Fotografías y textos de su web, con sus ficheros'],

@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import { crearEsquemaDocumentos } from './documentosesquema';
 import { crearEsquemaAsistente } from './asistenteesquema';
 import { crearEsquemaContenidos } from './contenidosesquema';
+import { crearEsquemaAvisosBuzon } from './avisosbuzonesquema';
 import { crearEsquemaCorreosPreparados } from './correospreparadosesquema';
 import { crearEsquemaGastos } from './gastosesquema';
 import { crearEsquemaRecomendaciones } from './recomendacionesesquema';
@@ -1200,6 +1201,7 @@ export function initDb(): void {
   crearEsquemaGastos(db);
   // Recomendaciones entre clientes (esquema en `recomendacionesesquema.ts`).
   crearEsquemaRecomendaciones(db);
+  crearEsquemaAvisosBuzon(db);
   crearEsquemaPlazos(db);
   // Conversaciones del asistente con IA (esquema en `asistenteesquema.ts`).
   crearEsquemaAsistente(db);
