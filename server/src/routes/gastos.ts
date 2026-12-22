@@ -14,11 +14,13 @@ import { getWorkspace, getWorkspaceByClientCode } from '../db';
 import {
   CATEGORIAS_GASTO,
   CLASES_GASTO,
+  CLASES_RETENCION,
   DatosGasto,
   GastoError,
   GastoVista,
   ID_CATEGORIAS,
   ID_CLASES,
+  ID_RETENCIONES,
   PERIODICIDADES,
   adjuntarPdf,
   anularGasto,
@@ -31,6 +33,7 @@ import {
   getGasto,
   importarGastos,
   leerPdfGasto,
+  totalAPagar,
 } from '../gastos';
 
 /** Un PDF en base64 ocupa un tercio más, y el resto del formulario cabe de sobra en 64 KB. */
@@ -67,6 +70,10 @@ const gastoSchema = z
     cuotaIvaCents: centimos('la cuota de IVA'),
     clase: z.enum(ID_CLASES, { errorMap: () => ({ message: 'Elige la clase del gasto.' }) }),
     deduciblePct: z.number().min(0, 'El porcentaje deducible va de 0 a 100.').max(100, 'El porcentaje deducible va de 0 a 100.'),
+    // Sin lista de tipos: los de retención cambian.
+    retencionPct: z.number().min(0, 'El porcentaje de retención va de 0 a 100.').max(100, 'El porcentaje de retención va de 0 a 100.').default(0),
+    retencionCents: centimos('la retención').default(0),
+    retencionClase: z.enum(ID_RETENCIONES, { errorMap: () => ({ message: 'Elige la clase de retención.' }) }).nullish().transform((v) => v ?? null),
     workspaceId: z.string().max(80).nullish().transform((v) => v || null),
     periodicidad: z.enum(PERIODICIDADES, { errorMap: () => ({ message: 'Elige cada cuánto se paga.' }) }).default('unico'),
   })
@@ -121,6 +128,9 @@ function filaDeHoja(f: Record<string, string>): DatosGasto {
     cuotaIvaCents: importe('cuota_iva'),
     clase: f.clase,
     deduciblePct: porcentaje('deducible_pct'),
+    retencionPct: f.retencion_pct ? porcentaje('retencion_pct') : 0,
+    retencionCents: f.retencion ? importe('retencion') : 0,
+    retencionClase: f.retencion_clase || null,
     workspaceId: ws?.id ?? null,
     periodicidad: f.periodicidad || 'unico',
   });
@@ -138,7 +148,10 @@ const ficha = (g: GastoVista) => ({
   baseCents: g.base_cents,
   tipoIva: g.tipo_iva,
   cuotaIvaCents: g.cuota_iva_cents,
-  totalCents: g.base_cents + g.cuota_iva_cents,
+  retencionPct: g.retencion_pct,
+  retencionCents: g.retencion_cents,
+  retencionClase: g.retencion_clase,
+  totalCents: totalAPagar(g),
   clase: g.clase,
   deduciblePct: g.deducible_pct,
   workspaceId: g.workspace_id && getWorkspace(g.workspace_id) ? g.workspace_id : null,
@@ -177,7 +190,7 @@ export async function gastosRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/accounting/gastos', async (req) => {
     const f = valida(filtroSchema.extend({ pagina: z.coerce.number().int().min(1).optional(), porPagina: z.coerce.number().int().min(1).max(100).optional() }), req.query);
     const r = buscarGastos(f);
-    return { ...r, gastos: r.gastos.map(ficha), categorias: CATEGORIAS_GASTO, clases: CLASES_GASTO, maxBytes: MAX_PDF_BYTES };
+    return { ...r, gastos: r.gastos.map(ficha), categorias: CATEGORIAS_GASTO, clases: CLASES_GASTO, retenciones: CLASES_RETENCION, maxBytes: MAX_PDF_BYTES };
   });
 
   app.post('/api/accounting/gastos', { bodyLimit: BODY_PDF }, async (req, reply) => {

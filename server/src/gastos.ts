@@ -47,6 +47,14 @@ export const CLASES_GASTO = [
 export type ClaseGasto = (typeof CLASES_GASTO)[number]['id'];
 export const ID_CLASES = CLASES_GASTO.map((c) => c.id) as [ClaseGasto, ...ClaseGasto[]];
 
+/** Por qué se retiene IRPF a un proveedor, y con ello el modelo en el que se ingresa. */
+export const CLASES_RETENCION = [
+  { id: 'profesional', titulo: 'Profesional (modelo 111)' },
+  { id: 'alquiler', titulo: 'Alquiler de un local (modelo 115)' },
+] as const;
+export type ClaseRetencion = (typeof CLASES_RETENCION)[number]['id'];
+export const ID_RETENCIONES = CLASES_RETENCION.map((c) => c.id) as [ClaseRetencion, ...ClaseRetencion[]];
+
 export const PERIODICIDADES = ['unico', 'mensual', 'anual'] as const;
 export type Periodicidad = (typeof PERIODICIDADES)[number];
 
@@ -64,6 +72,9 @@ export interface GastoRow {
   cuota_iva_cents: number;
   clase: ClaseGasto;
   deducible_pct: number;
+  retencion_pct: number;
+  retencion_cents: number;
+  retencion_clase: ClaseRetencion | null;
   workspace_id: string | null;
   cliente: string;
   periodicidad: Periodicidad;
@@ -75,6 +86,8 @@ export interface GastoRow {
   apuntado_por: string;
   apuntado_at: number;
 }
+/** Lo que se paga al proveedor. La retención no reduce el gasto: se ingresa en Hacienda en su nombre. */
+export const totalAPagar = (g: GastoRow): number => g.base_cents + g.cuota_iva_cents - g.retencion_cents;
 /** Con la fila que lo anula, si la hay. */
 export type GastoVista = GastoRow & { anulado_por: string | null };
 
@@ -91,6 +104,9 @@ export interface DatosGasto {
   cuotaIvaCents: number;
   clase: ClaseGasto;
   deduciblePct: number;
+  retencionPct: number;
+  retencionCents: number;
+  retencionClase: ClaseRetencion | null;
   workspaceId: string | null;
   periodicidad: Periodicidad;
 }
@@ -154,7 +170,7 @@ function exigirFecha(fecha: string, ahora: number): void {
 // Alta
 // ---------------------------------------------------------------------------
 
-/** Lo que se admite de diferencia entre la cuota y la base por el tipo: el redondeo de cada línea de la factura. */
+/** Lo que se admite de diferencia entre la cuota (o la retención) y la base por el tipo: el redondeo de cada línea de la factura. */
 const MARGEN_CUOTA_CENTS = 50;
 
 /** Las reglas entre campos. Los formatos sueltos los comprueba la ruta. */
@@ -172,6 +188,14 @@ function exigirCoherente(d: DatosGasto): void {
   if (d.clase === 'no_deducible' && d.deduciblePct !== 0) mal('Un gasto no deducible lleva el 0 % deducible.');
   if (d.clase !== 'inversion_sujeto_pasivo' && Math.abs(d.cuotaIvaCents - (d.baseCents * d.tipoIva) / 100) > MARGEN_CUOTA_CENTS) {
     mal('La cuota de IVA no coincide con la base y el tipo. Revisa los importes.');
+  }
+  // La retención se calcula sobre la base, no sobre el total con IVA.
+  const conRetencion = d.retencionPct !== 0;
+  if (conRetencion !== (d.retencionCents !== 0) || conRetencion !== (d.retencionClase !== null)) {
+    mal('Una retención lleva su porcentaje, su importe y su clase.');
+  }
+  if (conRetencion && (Math.sign(d.retencionCents) !== Math.sign(d.baseCents) || Math.abs(d.retencionCents - (d.baseCents * d.retencionPct) / 100) > MARGEN_CUOTA_CENTS)) {
+    mal('La retención no coincide con la base y su porcentaje. Revisa los importes.');
   }
   const nif = errorNifCliente(d.nif, d.pais);
   if (nif) mal(nif);
@@ -226,10 +250,10 @@ function exigirPdf(pdf: PdfGasto): void {
 function insertar(g: GastoRow): void {
   negocioRun(
     `INSERT INTO gastos (id, fecha, proveedor, nif, pais, numero_factura, concepto, categoria, base_cents, tipo_iva, cuota_iva_cents, clase, deducible_pct,
-       workspace_id, cliente, periodicidad, anula_id, motivo, pdf_nombre, pdf_sha256, pdf_bytes, apuntado_por, apuntado_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       retencion_pct, retencion_cents, retencion_clase, workspace_id, cliente, periodicidad, anula_id, motivo, pdf_nombre, pdf_sha256, pdf_bytes, apuntado_por, apuntado_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     g.id, g.fecha, g.proveedor, g.nif, g.pais, g.numero_factura, g.concepto, g.categoria, g.base_cents, g.tipo_iva, g.cuota_iva_cents, g.clase, g.deducible_pct,
-    g.workspace_id, g.cliente, g.periodicidad, g.anula_id, g.motivo, g.pdf_nombre, g.pdf_sha256, g.pdf_bytes, g.apuntado_por, g.apuntado_at,
+    g.retencion_pct, g.retencion_cents, g.retencion_clase, g.workspace_id, g.cliente, g.periodicidad, g.anula_id, g.motivo, g.pdf_nombre, g.pdf_sha256, g.pdf_bytes, g.apuntado_por, g.apuntado_at,
   );
 }
 
@@ -254,6 +278,9 @@ function preparar(d: DatosGasto, quien: string, ahora: number): GastoRow {
     cuota_iva_cents: d.cuotaIvaCents,
     clase: d.clase,
     deducible_pct: d.deduciblePct,
+    retencion_pct: d.retencionPct,
+    retencion_cents: d.retencionCents,
+    retencion_clase: d.retencionClase,
     workspace_id: ws?.id ?? null,
     cliente: ws?.client_code ?? '',
     periodicidad: d.periodicidad,
@@ -326,8 +353,9 @@ export function anularGasto(id: string, motivo: string, quien: string, ahora = D
       id: nuevoId(),
       fecha: g.fecha.slice(0, 7) === hoy.slice(0, 7) ? g.fecha : hoy,
       base_cents: -g.base_cents,
-      // Sin el «menos cero» de JavaScript cuando no hay cuota.
-      cuota_iva_cents: g.cuota_iva_cents === 0 ? 0 : -g.cuota_iva_cents,
+      // Sin el «menos cero» de JavaScript cuando no hay cuota o retención.
+      cuota_iva_cents: -g.cuota_iva_cents || 0,
+      retencion_cents: -g.retencion_cents || 0,
       anula_id: g.id,
       motivo,
       pdf_nombre: '',
@@ -403,6 +431,8 @@ export interface TotalesGastos {
   filas: number;
   baseCents: number;
   cuotaIvaCents: number;
+  retencionCents: number;
+  /** Lo que se paga: base más IVA menos retención. */
   totalCents: number;
   sinPdf: number;
 }
@@ -411,12 +441,15 @@ export function buscarGastos(f: FiltroGastos & { pagina?: number; porPagina?: nu
   gastos: GastoVista[];
   totales: TotalesGastos;
   porCategoria: { categoria: CategoriaGasto; baseCents: number; cuotaIvaCents: number }[];
+  /** Lo retenido, por clase: con el filtro de un trimestre, lo que se ingresa en cada modelo. */
+  porRetencion: { clase: ClaseRetencion; baseCents: number; retencionCents: number }[];
   pagina: number;
   paginas: number;
 } {
   const { sql, valores } = condicion(f);
-  const t = negocioGet<{ filas: number; base: number; cuota: number; sin_pdf: number }>(
+  const t = negocioGet<{ filas: number; base: number; cuota: number; retencion: number; sin_pdf: number }>(
     `SELECT COUNT(*) AS filas, COALESCE(SUM(g.base_cents), 0) AS base, COALESCE(SUM(g.cuota_iva_cents), 0) AS cuota,
+            COALESCE(SUM(g.retencion_cents), 0) AS retencion,
             COALESCE(SUM(${SIN_PDF}), 0) AS sin_pdf FROM gastos g${sql}`,
     ...valores,
   )!;
@@ -425,11 +458,16 @@ export function buscarGastos(f: FiltroGastos & { pagina?: number; porPagina?: nu
   const pagina = Math.min(paginas, Math.max(1, f.pagina ?? 1));
   return {
     gastos: negocioAll<GastoVista>(`${VISTA}${sql} ORDER BY g.fecha DESC, g.apuntado_at DESC, g.id LIMIT ? OFFSET ?`, ...valores, porPagina, (pagina - 1) * porPagina),
-    totales: { filas: t.filas, baseCents: t.base, cuotaIvaCents: t.cuota, totalCents: t.base + t.cuota, sinPdf: t.sin_pdf },
+    totales: { filas: t.filas, baseCents: t.base, cuotaIvaCents: t.cuota, retencionCents: t.retencion, totalCents: t.base + t.cuota - t.retencion, sinPdf: t.sin_pdf },
     porCategoria: negocioAll<{ categoria: CategoriaGasto; base: number; cuota: number }>(
       `SELECT g.categoria, SUM(g.base_cents) AS base, SUM(g.cuota_iva_cents) AS cuota FROM gastos g${sql} GROUP BY g.categoria ORDER BY base DESC`,
       ...valores,
     ).map((c) => ({ categoria: c.categoria, baseCents: c.base, cuotaIvaCents: c.cuota })),
+    porRetencion: negocioAll<{ clase: ClaseRetencion; base: number; retencion: number }>(
+      `SELECT g.retencion_clase AS clase, SUM(g.base_cents) AS base, SUM(g.retencion_cents) AS retencion FROM gastos g${sql}${sql ? ' AND' : ' WHERE'} g.retencion_clase IS NOT NULL
+        GROUP BY g.retencion_clase ORDER BY g.retencion_clase DESC`,
+      ...valores,
+    ).map((r) => ({ clase: r.clase, baseCents: r.base, retencionCents: r.retencion })),
     pagina,
     paginas,
   };
@@ -445,9 +483,11 @@ export function gastosDelLibro(f: FiltroGastos = {}): GastoVista[] {
 // CSV
 // ---------------------------------------------------------------------------
 
+/** Las que Finanzas añadió después: una hoja sin ellas es una hoja sin retenciones. */
+const COLUMNAS_RETENCION = ['retencion_pct', 'retencion', 'retencion_clase'] as const;
 /** Las columnas de la hoja de Finanzas (`gastos-2027.csv`), que también se importa. */
 const COLUMNAS_HOJA = [
-  'fecha', 'proveedor', 'pais', 'numero_factura', 'concepto', 'categoria', 'base', 'tipo_iva', 'cuota_iva', 'clase', 'deducible_pct', 'cliente', 'periodicidad', 'justificante', 'apuntado_por', 'apuntado_el',
+  'fecha', 'proveedor', 'pais', 'numero_factura', 'concepto', 'categoria', 'base', 'tipo_iva', 'cuota_iva', 'clase', 'deducible_pct', 'cliente', 'periodicidad', 'justificante', 'apuntado_por', 'apuntado_el', ...COLUMNAS_RETENCION,
 ] as const;
 const euros = (cents: number): string => (cents / 100).toFixed(2);
 
@@ -459,7 +499,8 @@ export function gastosCsv(filas: readonly GastoVista[]): string {
     ...filas.map((g) =>
       [
         g.fecha, g.proveedor, g.pais, g.numero_factura, g.concepto, g.categoria, euros(g.base_cents), g.tipo_iva, euros(g.cuota_iva_cents), g.clase, g.deducible_pct, g.cliente,
-        g.periodicidad, g.pdf_sha256 ? ficheroGasto(g) : '', g.apuntado_por, diaDe(g.apuntado_at), g.nif, euros(g.base_cents + g.cuota_iva_cents), g.id, g.anula_id ?? '', g.motivo, g.pdf_sha256 ?? '',
+        g.periodicidad, g.pdf_sha256 ? ficheroGasto(g) : '', g.apuntado_por, diaDe(g.apuntado_at),
+        g.retencion_pct, euros(g.retencion_cents), g.retencion_clase ?? '', g.nif, euros(totalAPagar(g)), g.id, g.anula_id ?? '', g.motivo, g.pdf_sha256 ?? '',
       ]
         .map(csvEscape)
         .join(','),
@@ -478,7 +519,8 @@ const MAX_FILAS_IMPORTAR = 1000;
 export function importarGastos(csv: string, leer: (fila: Record<string, string>) => DatosGasto, quien: string, ahora = Date.now()): GastoVista[] {
   const filas = parseCsv(csv.replace(/^\uFEFF/, '')).filter((f) => f.some((v) => v.trim() !== ''));
   const cabecera = (filas.shift() ?? []).map((c) => c.trim());
-  const faltan = COLUMNAS_HOJA.filter((c) => !['justificante', 'apuntado_por', 'apuntado_el'].includes(c) && !cabecera.includes(c));
+  const opcionales: readonly string[] = ['justificante', 'apuntado_por', 'apuntado_el', ...COLUMNAS_RETENCION];
+  const faltan = COLUMNAS_HOJA.filter((c) => !opcionales.includes(c) && !cabecera.includes(c));
   if (faltan.length) throw new GastoError(400, 'validation', `Faltan columnas en el fichero: ${faltan.join(', ')}.`);
   if (filas.length === 0) throw new GastoError(400, 'validation', 'El fichero no tiene ningún gasto.');
   if (filas.length > MAX_FILAS_IMPORTAR) throw new GastoError(400, 'validation', `El fichero no puede pasar de ${MAX_FILAS_IMPORTAR} gastos.`);

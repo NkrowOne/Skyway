@@ -115,6 +115,10 @@ describe('apuntar un gasto', () => {
     ['cuota con inversión del sujeto pasivo', { cuotaIvaCents: 549 }, 'no lleva cuota'],
     ['signos distintos', { clase: 'interior', baseCents: -2615, cuotaIvaCents: 549 }, 'mismo signo'],
     ['deducible en uno no deducible', { clase: 'no_deducible', tipoIva: 0 }, '0 % deducible'],
+    ['una retención sin su clase', { retencionPct: 15, retencionCents: 392 }, 'su importe y su clase'],
+    ['una clase de retención sin importe', { retencionClase: 'alquiler' }, 'su importe y su clase'],
+    ['una retención sobre el total con IVA', { clase: 'interior', baseCents: 30000, cuotaIvaCents: 6300, retencionPct: 15, retencionCents: 5445, retencionClase: 'profesional' }, 'retención no coincide'],
+    ['una retención con otro signo', { retencionPct: 15, retencionCents: -392, retencionClase: 'profesional' }, 'retención no coincide'],
     ['una categoría inventada', { categoria: 'comida' }, 'categoría'],
     ['un cliente que no existe', { workspaceId: 'no-existe' }, 'cliente no existe'],
     ['un fichero que no es PDF', { pdf: pdf(Buffer.from('<html>')) }, 'no es un PDF'],
@@ -189,11 +193,27 @@ describe('corregir', () => {
     expect((await call('POST', `${RUTA}/${r.json.anulacion.id}/anular`, { motivo: 'La anulación' })).json.code).toBe('is_reversal');
   });
 
+  it('la retención baja lo que se paga, no el gasto, y se anula con él', async () => {
+    const asesor = { concepto: 'Con retención', clase: 'interior', pais: 'ES', baseCents: 10000, cuotaIvaCents: 2100, retencionPct: 15, retencionCents: 1500, retencionClase: 'profesional' };
+    const g = await apuntar(asesor);
+    expect(g).toMatchObject({ baseCents: 10000, retencionPct: 15, retencionCents: 1500, retencionClase: 'profesional', totalCents: 10600 });
+    await apuntar({ ...asesor, baseCents: 50000, cuotaIvaCents: 10500, retencionPct: 19, retencionCents: 9500, retencionClase: 'alquiler' });
+    const lista = async (): Promise<Json> => (await call('GET', `${RUTA}?q=${encodeURIComponent('con retención')}`)).json;
+    expect(await lista()).toMatchObject({
+      totales: { baseCents: 60000, retencionCents: 11000, totalCents: 61600 },
+      porRetencion: [{ clase: 'profesional', baseCents: 10000, retencionCents: 1500 }, { clase: 'alquiler', baseCents: 50000, retencionCents: 9500 }],
+    });
+    const r = await call('POST', `${RUTA}/${g.id}/anular`, { motivo: 'Importe equivocado' });
+    expect(r.json.anulacion).toMatchObject({ retencionPct: 15, retencionCents: -1500, retencionClase: 'profesional', totalCents: -10600 });
+    expect((await lista()).porRetencion[0]).toEqual({ clase: 'profesional', baseCents: 0, retencionCents: 0 });
+  });
+
   it('la base de datos no deja cambiar ni borrar un gasto', async () => {
     const g = await apuntar();
     const base = new Database(path.join(config.dataDir, 'skyway.db'));
     try {
       expect(() => base.prepare('UPDATE gastos SET base_cents = 1 WHERE id = ?').run(g.id)).toThrow(/no cambia/);
+      expect(() => base.prepare('UPDATE gastos SET retencion_cents = 1 WHERE id = ?').run(g.id)).toThrow(/no cambia/);
       expect(() => base.prepare('DELETE FROM gastos WHERE id = ?').run(g.id)).toThrow(/no se borra/);
     } finally {
       base.close();
@@ -202,7 +222,7 @@ describe('corregir', () => {
 });
 
 describe('año cerrado', () => {
-  const datos = (cambios: Partial<DatosGasto> = {}): DatosGasto => ({ ...gasto(), nif: '', workspaceId: null, ...cambios });
+  const datos = (cambios: Partial<DatosGasto> = {}): DatosGasto => ({ ...gasto(), nif: '', workspaceId: null, retencionPct: 0, retencionCents: 0, retencionClase: null, ...cambios });
 
   it('enero admite gastos del año anterior; desde febrero, no', async () => {
     const dic = datos({ fecha: '2030-12-20' });
@@ -254,6 +274,17 @@ describe('hoja de Finanzas', () => {
     expect(getGasto(g.id)).toMatchObject({ proveedor: 'Dominios, S.L.', base_cents: 695, cuota_iva_cents: 146, workspace_id: wsId });
     expect((await call('POST', `${RUTA}/importar`, { csv: `${CABECERA}\n${buena}` })).json.error).toMatch(/^Gasto 1: .*ya está apuntada/);
     expect((await call('POST', `${RUTA}/importar`, { csv: 'fecha,base\n2027-01-01,3' })).json.error).toContain('Faltan columnas');
+  });
+
+  it('la hoja puede llevar las columnas de retención, y el CSV exportado las devuelve igual', async () => {
+    const cabecera = `${CABECERA},retencion_pct,retencion,retencion_clase`;
+    const fila = `${HOY},Asesor,ES,RET-1,Asesoría,otros,100.00,21,21.00,interior,100,,mensual,,finanzas,${HOY}`;
+    const csv = `${cabecera}\n${fila},15,15.00,profesional\n${fila.replace('RET-1', 'RET-2')},,,`;
+    expect((await call('POST', `${RUTA}/importar`, { csv })).json).toEqual({ importados: 2 });
+    const [exportada, ...filas] = (await call('GET', `${RUTA}.csv?q=RET-`)).raw.toString('utf8').split('\n');
+    expect(exportada.startsWith(cabecera)).toBe(true);
+    expect(filas.find((f) => f.includes('RET-1'))).toContain(',15,15.00,profesional,,106.00,');
+    expect(filas.find((f) => f.includes('RET-2'))).toContain(',0,0.00,,,121.00,');
   });
 
   it('el CSV exportado lleva las mismas columnas y sin fórmulas', async () => {

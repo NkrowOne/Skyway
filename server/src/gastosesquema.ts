@@ -29,6 +29,10 @@ export function crearEsquemaGastos(db: Database.Database): void {
       cuota_iva_cents INTEGER NOT NULL,
       clase TEXT NOT NULL CHECK (clase IN ('interior', 'inversion_sujeto_pasivo', 'exenta', 'no_deducible')),
       deducible_pct REAL NOT NULL CHECK (deducible_pct BETWEEN 0 AND 100),
+      -- IRPF que se retiene al proveedor y se ingresa por él: en negativo si el gasto va en negativo, 0 si no hay.
+      retencion_pct REAL NOT NULL DEFAULT 0 CHECK (retencion_pct BETWEEN 0 AND 100),
+      retencion_cents INTEGER NOT NULL DEFAULT 0,
+      retencion_clase TEXT CHECK (retencion_clase IN ('profesional', 'alquiler')),
       -- Solo si el gasto es de un cliente (su dominio, su comisión).
       workspace_id TEXT,
       cliente TEXT NOT NULL DEFAULT '',
@@ -52,6 +56,7 @@ export function crearEsquemaGastos(db: Database.Database): void {
         OR NEW.pais IS NOT OLD.pais OR NEW.numero_factura IS NOT OLD.numero_factura OR NEW.concepto IS NOT OLD.concepto
         OR NEW.categoria IS NOT OLD.categoria OR NEW.base_cents IS NOT OLD.base_cents OR NEW.tipo_iva IS NOT OLD.tipo_iva
         OR NEW.cuota_iva_cents IS NOT OLD.cuota_iva_cents OR NEW.clase IS NOT OLD.clase OR NEW.deducible_pct IS NOT OLD.deducible_pct
+        OR NEW.retencion_pct IS NOT OLD.retencion_pct OR NEW.retencion_cents IS NOT OLD.retencion_cents OR NEW.retencion_clase IS NOT OLD.retencion_clase
         OR NEW.workspace_id IS NOT OLD.workspace_id OR NEW.cliente IS NOT OLD.cliente OR NEW.periodicidad IS NOT OLD.periodicidad
         OR NEW.anula_id IS NOT OLD.anula_id OR NEW.motivo IS NOT OLD.motivo
         OR NEW.apuntado_por IS NOT OLD.apuntado_por OR NEW.apuntado_at IS NOT OLD.apuntado_at
