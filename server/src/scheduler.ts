@@ -19,6 +19,7 @@ import { exportacionesTick } from './exportaciones';
 import { supresionesTick } from './supresion';
 import { cuentaTick } from './cuentanubimio';
 import { pedidosImpagadosTick } from './pedidosimpagados';
+import { recomendacionesTick } from './premiosrecomendacion';
 import { quotesTick } from './quotes';
 import { altasTick } from './altaweb';
 import { cierreCaptacionTick } from './captacioncircuito';
@@ -120,6 +121,7 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
     await quotesTick(nowDate.getTime());
     // Después de los cobros: un pedido que acaba de constar cobrado no se cancela.
     pedidosImpagadosTick(nowDate.getTime());
+    recomendacionesTick(nowDate.getTime());
   } catch {
     /* aislado: un fallo con los presupuestos no debe tumbar el resto del tick */
   }

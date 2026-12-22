@@ -8,7 +8,7 @@
 > repos de GitHub y bases de datos sobre Docker, en un único servidor, con panel
 > web, métricas en vivo, dominios con TLS, backups y alertas.
 >
-> Versión de este documento: 0.63.0. Si el código y este documento discrepan,
+> Versión de este documento: 0.65.0. Si el código y este documento discrepan,
 > gana el código (`server/src/`).
 
 ---
@@ -142,6 +142,9 @@ server/src/
                         sube a las copias externas con bloqueo (docs/COPIAS.md)
   libroregistro.ts      libro registro de facturas emitidas en CSV (`facturasDelLibro`, `libroRegistroCsv`),
                         común a `GET /accounting/export.csv` y al paquete anual de facturas
+  recomendaciones.ts    recomendaciones entre clientes: ajustes, código de cada cuenta, unión con el presupuesto y
+                        descuento pendiente o utilizado (`docs/RECOMENDACIONES.md`); esquema en `recomendacionesesquema.ts`
+  premiosrecomendacion.ts cuándo se concede, se descarta o se anula el descuento: al cobrar y en cada pasada del planificador
   librosregistro.ts     libros registro de emitidas y recibidas en el Excel oficial de la Agencia Tributaria,
                         con sus sumas y comprobaciones (§7.2.1). El fichero lo escribe `xlsx.ts`, sobre `zip.ts`
   plazosfiscales.ts     calendario fiscal con avisos en «Pendiente» (§7.2.1); fechas y tabla en
@@ -3290,6 +3293,11 @@ Referencia completa en **[PRESUPUESTOS.md](PRESUPUESTOS.md)**. En resumen:
 - **Lanzar cliente y aprovisionamiento** (§6.4): desde un único sitio se elige
   qué productos del catálogo lleva el cliente, se crea el presupuesto y, al
   aceptarse, Skyway activa lo contratado (plan, recursos, IA, correo).
+
+- **Recomendaciones de clientes** (`recomendaciones.ts`), apagadas por defecto:
+  quien trae a un cliente nuevo con su código obtiene 20 € de descuento en su
+  próxima renovación anual o contratación. Reglas, activación y API en
+  **[RECOMENDACIONES.md](RECOMENDACIONES.md)**.
 
 ### 6.3 Área de clientes (API del portal)
 

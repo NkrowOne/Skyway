@@ -64,6 +64,7 @@ import { cuentaCorreoRoutes } from './routes/cuentacorreo';
 import { skywaySsoRoutes } from './sso';
 // Presupuestos y solicitudes: presupuestos, solicitudes y alta de cliente en un paso.
 import { quoteRoutes } from './routes/quotes';
+import { recomendacionesRoutes } from './routes/recomendaciones';
 import { altaWebRoutes } from './routes/altaweb';
 import { registerRegistradorRoutes } from './routes/registrador';
 import { requestRoutes } from './routes/requests';
@@ -436,6 +437,8 @@ export function buildApp(): FastifyInstance {
   // WhatsApp de Nubimio: API del bot (claves skw_), bandeja y ajustes.
   app.register(whatsappRoutes);
   app.register(legalRoutes);
+  // Recomendaciones entre clientes: ajustes y premios.
+  app.register(recomendacionesRoutes);
   // Documentos y contratos: archivo, envío a la firma y revisión.
   app.register(documentosRoutes);
   app.register(registrosProteccionRoutes);
