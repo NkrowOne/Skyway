@@ -1433,7 +1433,7 @@ async function runPreDeploy(
  *    guarda en los ajustes: a partir de ahí ya es una decisión, no una
  *    suposición, y no se vuelve a tomar sola.
  */
-async function resolveGitPort(
+export async function resolveGitPort(
   service: ServiceRow,
   cfg: GitConfig,
   image: string,
@@ -1450,13 +1450,23 @@ async function resolveGitPort(
   const nadieLoEligio = cfg.portAuto === true;
   if (nadieLoEligio && nuncaDesplegoBien && expuestos.length === 1) {
     const detectado = expuestos[0];
+    // Releyendo la fila: `cfg` es de antes del build, que dura minutos, y
+    // guardarla entera borraría el dominio o el ajuste añadido mientras tanto.
+    const fresh = getService(service.id);
+    if (!fresh || fresh.type !== 'git') return configurado;
+    const actual = fresh.config as GitConfig;
+    if (actual.portAuto !== true) {
+      // Alguien lo ha elegido durante el build: manda su elección.
+      log(`Puerto interno ${actual.port || 3000}: se ha cambiado en Ajustes durante la compilación y se respeta.`);
+      return actual.port || 3000;
+    }
     log(
       `Puerto interno detectado a partir del EXPOSE de la imagen: ${detectado} (el valor por defecto era ${configurado}, ` +
         'sin selección explícita). Se guarda en Ajustes del servicio; modifícalo si la aplicación escucha en otro puerto.',
     );
     // Se persiste para que el panel, las etiquetas de Traefik y los despliegues
     // siguientes cuenten todos lo mismo, y para que esto deje de decidirse solo.
-    updateService(service.id, service.name, { ...cfg, port: detectado, portAuto: undefined });
+    updateService(fresh.id, fresh.name, { ...actual, port: detectado, portAuto: undefined });
     return detectado;
   }
 

@@ -179,7 +179,8 @@ export async function remoteHeadSha(
     }, timeoutMs);
     p.stdout.on('data', (d) => (buf += d.toString()));
     p.on('error', () => { clearTimeout(timer); resolve(null); });
-    p.on('exit', (code) => {
+    // 'close' y no 'exit': 'exit' puede saltar antes de leer toda la salida, y se perdería el commit.
+    p.on('close', (code) => {
       clearTimeout(timer);
       if (code !== 0) return resolve(null);
       // Líneas: "<sha>\trefs/heads/<branch>".
@@ -258,7 +259,7 @@ export async function cloneRepo(
     let buf = '';
     p.stdout.on('data', (d) => (buf += d.toString()));
     p.on('error', () => resolve({ commitSha: null, commitMsg: null }));
-    p.on('exit', () => {
+    p.on('close', () => {
       const [sha, ...msg] = buf.trim().split('\n');
       resolve({ commitSha: sha || null, commitMsg: msg.join('\n') || null });
     });

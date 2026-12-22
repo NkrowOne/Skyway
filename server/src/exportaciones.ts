@@ -616,19 +616,18 @@ async function avisarLista(ws: WorkspaceRow, ex: ExportacionRow): Promise<void> 
       to,
       kind: 'access_export',
       workspaceId: ws.id,
-      formal: true,
-      subject: 'Sus datos están listos para descargar',
-      heading: 'Sus datos están listos para descargar',
+      subject: 'Tus datos están listos para descargar',
+      heading: 'Tus datos están listos para descargar',
       paragraphs: [
-        'Hemos preparado una copia de los datos de su cuenta: datos de facturación, presupuestos, facturas, contratos aceptados, solicitudes, actividad, conversaciones de WhatsApp y los ficheros de sus webs.',
-        'La descarga está en el Área de clientes y exige iniciar sesión con su cuenta.',
+        'Hemos preparado una copia de los datos de tu cuenta: datos de facturación, presupuestos, facturas, contratos aceptados, solicitudes, actividad, conversaciones de WhatsApp y los ficheros de tus webs.',
+        'La descarga está en el Área de clientes y exige iniciar sesión con tu cuenta.',
       ],
       details: [
         { label: 'Tamaño', value: fmtMb(ex.bytes ?? 0) },
         { label: 'Disponible hasta', value: fechaEs(ex.expires_at ?? Date.now()) },
       ],
       action: base ? { label: 'Descargar mis datos', url: `${base}/clientes/datos` } : undefined,
-      footnote: 'Después de esa fecha el archivo se borra. Puede volver a pedirlo desde el Área de clientes.',
+      footnote: 'Después de esa fecha el archivo se borra. Puedes volver a pedirlo desde el Área de clientes.',
       idempotencyKey: `exportacion:${ex.id}:${to}`,
     });
   }

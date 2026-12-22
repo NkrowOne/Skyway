@@ -159,13 +159,13 @@ export function marcarAvisoEnviado(id: DocumentoLegalId, version: string): void 
  */
 export function comprobarVersionesVistas(vistas: unknown): Record<DocumentoLegalId, DocumentoLegal> {
   if (!legalConfigurado()) {
-    throw new LegalError(409, 'legal_not_configured', 'Todavía no se puede contratar: faltan por publicar las condiciones. Inténtelo más tarde o póngase en contacto con nosotros.');
+    throw new LegalError(409, 'legal_not_configured', 'Todavía no se puede contratar: faltan por publicar las condiciones. Inténtalo más tarde o ponte en contacto con nosotros.');
   }
   const v = vistas && typeof vistas === 'object' ? (vistas as Record<string, unknown>) : {};
   const out = {} as Record<DocumentoLegalId, DocumentoLegal>;
   for (const d of getDocumentosLegales()) {
     if (v[d.id] !== d.version) {
-      throw new LegalError(409, 'legal_changed', `Se ha publicado una versión nueva de «${d.titulo}». Vuelva a cargar la página y revísela antes de aceptar.`);
+      throw new LegalError(409, 'legal_changed', `Se ha publicado una versión nueva de «${d.titulo}». Vuelve a cargar la página y revísala antes de aceptar.`);
     }
     out[d.id] = d;
   }

@@ -19,6 +19,7 @@ import {
   listAlerts,
   listAudit,
   negocioAll,
+  negocioRun,
   setSetting,
 } from '../src/db';
 import { estadoIaInterna, gastoInternoCents } from '../src/iainterna';
@@ -49,12 +50,12 @@ async function call(method: 'GET' | 'POST' | 'PUT', url: string, headers: Record
   return { status: r.statusCode, body: r.body, json: r.json() as Json };
 }
 
-const correos: { id: string; de: string; asunto: string; texto: string; at: number; dmarc: boolean }[] = [];
+const correos: { id: string; de: string; asunto: string; texto: string; at: number; dmarc: boolean; para?: string }[] = [];
 const ia = {
   peticiones: [] as { clave: string; cuerpo: Json }[],
   estado: 200,
   stop: 'end_turn',
-  salida: { categoria: 'interesado', resumen: 'Quiere seguir adelante.', borrador: 'Buenos días:\n\nGracias por su respuesta.' } as Json,
+  salida: { categoria: 'interesado', resumen: 'Quiere seguir adelante.', borrador: 'Hola:\n\nGracias por tu respuesta.' } as Json,
   uso: { input_tokens: 1_000_000, output_tokens: 100_000 },
 };
 const envios: { clave: string; cuerpo: Json; idempotencia: string }[] = [];
@@ -70,6 +71,7 @@ function jmap(url: string, init?: RequestInit): Response {
       .map((c) => ({
         id: c.id,
         from: [{ email: c.de }],
+        to: [{ email: c.para ?? 'respuestas@nubimio.test' }],
         subject: c.asunto,
         receivedAt: new Date(c.at).toISOString(),
         messageId: [`${c.id}@cliente.es`],
@@ -103,20 +105,20 @@ function anthropic(url: string, init?: RequestInit): Response {
 
 let n = 0;
 /** Llega un correo, Skyway lo lee y, después, la IA. Devuelve el id de la respuesta. */
-async function llega(c: { slug?: string; de?: string; asunto?: string; texto: string; dmarc?: boolean; sector?: string }): Promise<string> {
+async function llega(c: { slug?: string; de?: string; asunto?: string; texto: string; dmarc?: boolean; sector?: string; para?: string }): Promise<string> {
   const id = `m${++n}`;
   const slug = c.slug ?? `negocio-${n}`;
   if (!c.de) {
     guardarCaptacionOportunidad({ slug, id_fuente: `osm:${slug}`, nombre: `Negocio ${slug}`, estado: 'presentada', datos: JSON.stringify({ correo: `ana.lopez@${slug}.es`, sector: c.sector ?? 'taller' }) });
   }
-  correos.push({ id, de: c.de ?? `ana.lopez@${slug}.es`, asunto: c.asunto ?? 'Re: Su web', texto: c.texto, at: Date.now() - 1000, dmarc: c.dmarc !== false });
+  correos.push({ id, de: c.de ?? `ana.lopez@${slug}.es`, asunto: c.asunto ?? 'Re: Su web', texto: c.texto, at: Date.now() - 1000, dmarc: c.dmarc !== false, para: c.para });
   await respuestasCaptacionTick();
   await respuestasIaTick();
   return negocioAll<{ id: string }>('SELECT id FROM captacion_respuestas WHERE jmap_id = ?', id)[0].id;
 }
 /** Sin pasar por la ruta, que pone en marcha otra lectura con la IA en segundo plano. */
 const segura = async (id: string) => vistaSegura(filaRespuesta(id)!);
-const TEXTO = 'Buenos días:\n\nGracias por su respuesta.\n\nUn cordial saludo,\nNubimio';
+const TEXTO = 'Hola:\n\nGracias por tu respuesta.\n\nUn cordial saludo,\nNubimio';
 
 beforeAll(async () => {
   initDb();
@@ -147,11 +149,14 @@ beforeAll(async () => {
   mw.mailboxes.push({ id: 'mbx_r', domainId: 'dom_n', domain: 'nubimio.test', localPart: 'respuestas', email: 'respuestas@nubimio.test', displayName: '', quotaMb: 1024, status: 'active', usedBytes: 0 });
   claveLee = `skc_${randomToken(24)}`;
   insertCaptacionKey({ name: 'Atención', key_hash: hashCaptacion(claveLee), prefix: claveLee.slice(0, 12), created_by: null, expires_at: Date.now() + 86_400_000, lee_respuestas: 1 });
+  for (const [name, price_cents] of [['Dominio nuevo .es', 1200], ['Dominio nuevo .com', 2000]] as const) {
+    createProduct({ name, category: 'dominio', billing_model: 'subscription', price_cents, interval: 'yearly', tax_rate: 21 } as never);
+  }
   createProduct({ name: 'Pack Arranque', category: 'web', billing_model: 'flat_one_off', price_cents: 12000, interval: 'one_off', tax_rate: 21 } as never);
   expect((await call('POST', '/api/captacion-admin/buzones/captacion/conectar', persona(), { buzon: 'respuestas@nubimio.test' })).status).toBe(200);
 });
 beforeEach(() => {
-  Object.assign(ia, { estado: 200, stop: 'end_turn', salida: { categoria: 'interesado', resumen: 'Quiere seguir adelante.', borrador: 'Buenos días:\n\nGracias por su respuesta.' }, uso: { input_tokens: 1000, output_tokens: 100 } });
+  Object.assign(ia, { estado: 200, stop: 'end_turn', salida: { categoria: 'interesado', resumen: 'Quiere seguir adelante.', borrador: 'Hola:\n\nGracias por tu respuesta.' }, uso: { input_tokens: 1000, output_tokens: 100 } });
   envioFalla = false;
 });
 afterAll(async () => {
@@ -207,9 +212,13 @@ describe('qué ve cada uno', () => {
     expect(cuerpo).toContain('Me interesa.');
     expect(cuerpo).not.toContain('ana.lopez@');
     expect(cuerpo).toContain('Pack Arranque: 120,00 € + IVA (145,20 € con IVA)');
+    // El dominio se paga aparte cada año, y sus precios salen del catálogo.
+    expect(cuerpo).toContain('El dominio que registra Nubimio se paga aparte cada año, al precio de «Precios vigentes».');
+    expect(cuerpo).toContain('Dominio nuevo .es: 12,00 € + IVA (14,52 € con IVA), al año');
+    expect(cuerpo).toContain('Dominio nuevo .com: 20,00 € + IVA (24,20 € con IVA), al año');
     const r = await call('GET', PENDIENTES, con(claveLee));
     expect(r.json.respuestas.find((x: Json) => x.id === id)).toMatchObject({ slug: 'taller-sur', categoria: 'interesado', resumen: 'Quiere seguir adelante.', lectura: 'hecha' });
-    expect(r.body).not.toMatch(/Ana|600 123|ana\.lopez|Gracias por su respuesta|Negocio /);
+    expect(r.body).not.toMatch(/Ana|600 123|ana\.lopez|Gracias por tu respuesta|Negocio /);
     // El borrador, cifrado en la base.
     expect(negocioAll<Json>('SELECT borrador FROM captacion_respuestas WHERE id = ?', id)[0].borrador).toMatch(/^v1\./);
   });
@@ -223,7 +232,7 @@ describe('qué ve cada uno', () => {
     expect((await call('GET', `${PENDIENTES}?todas=1`, con(tokenApi))).body).not.toContain('Me interesa');
     const r = await call('GET', `${ADMIN}/${id}`, persona());
     expect(r.json).toMatchObject({ correo: { texto: 'Me interesa', autenticado: true }, puedeEnviar: true, importesPorRevisar: [] });
-    expect(r.json.borrador).toMatch(/^Buenos días:\n\nGracias por su respuesta\.\n\nUn cordial saludo,\nNubimio\n/);
+    expect(r.json.borrador).toMatch(/^Hola:\n\nGracias por tu respuesta\.\n\nUn cordial saludo,\nNubimio\n/);
   });
 
   it('salud, despachos y reclamaciones no pasan por la IA', async () => {
@@ -235,10 +244,83 @@ describe('qué ve cada uno', () => {
     ];
     for (const [c, motivo] of casos) expect(await segura(await llega(c))).toMatchObject({ lectura: 'a_mano', motivo, resumen: null });
     expect(ia.peticiones).toHaveLength(hechas);
-    const c = (texto: string, de = 'a@b.es') => motivoAMano({ asunto: '', texto, de }, []);
+    const c = (texto: string, de = 'a@b.es') => motivoAMano({ asunto: '', texto, de, para: [] }, []);
     expect(c('Me interesa', 'info@ruizabogados.es')).toBe('delicada');
     expect(c('Un saludo y muchas gracias')).toBeNull();
     expect(c('¿Cuánto cuesta el dominio?')).toBeNull();
+  });
+
+  it('una solicitud sobre datos personales la lleva una persona, también sin clave de IA', async () => {
+    const hechas = ia.peticiones.length;
+    const antes = getSetting('ai.interna.clave');
+    setSetting('ai.interna.clave', null);
+    const id = await llega({ texto: 'Quiero saber qué datos tienen de mí.' });
+    const r = await call('GET', PENDIENTES, con(claveLee));
+    expect(r.json.respuestas.find((x: Json) => x.id === id)).toMatchObject({ lectura: 'a_mano', motivo: 'datos', categoria: null, resumen: null });
+    expect(r.body).not.toContain('qué datos tienen');
+    setSetting('ai.interna.clave', antes);
+    expect(await segura(await llega({ para: 'Privacidad@nubimio.test', texto: 'Buenos días, tengo una consulta.' }))).toMatchObject({ motivo: 'datos' });
+    // El origen de su correo tiene texto fijo, y no sale sin completar la fuente.
+    const origen = await llega({ texto: '¿De dónde han sacado mi correo?' });
+    const { borrador } = (await call('GET', `${ADMIN}/${origen}`, persona())).json;
+    expect(borrador).toContain('La dirección es la que tu negocio publica como contacto en [');
+    expect((await call('POST', `${ADMIN}/${origen}/enviar`, persona(), { texto: borrador })).json.code).toBe('falta_dato');
+    // La baja se registra, pero la supresión la contesta una persona.
+    const baja = await llega({ slug: 'borra-datos', texto: 'Borren mis datos.' });
+    expect(await segura(baja)).toMatchObject({ tipo: 'baja', motivo: 'datos', atendidaAt: null });
+    expect(getCaptacionOportunidad('borra-datos')).toMatchObject({ no_contactar: 1 });
+    // Una fila anterior a esta regla tampoco llega a la IA.
+    negocioRun('UPDATE captacion_respuestas SET ia_estado = NULL, ia_motivo = NULL WHERE id = ?', id);
+    await respuestasIaTick();
+    expect(await segura(id)).toMatchObject({ lectura: 'a_mano', motivo: 'datos' });
+    expect(ia.peticiones).toHaveLength(hechas);
+  });
+
+  it('reconoce cada derecho y no aparta las preguntas normales', () => {
+    const c = (texto: string) => motivoAMano({ asunto: '', texto, de: 'a@b.es', para: [] }, []);
+    for (const t of [
+      'Solicito una copia de los datos que conservan sobre mi negocio.',
+      '¿Qué información tenéis guardada sobre mí?',
+      'Ejerzo mi derecho de acceso.',
+      'Quiero acceder a mis datos.',
+      'Pido la rectificación de mis datos: el teléfono está mal.',
+      'Corrijan mis datos, por favor.',
+      'Solicito la supresión de toda la información.',
+      'Eliminad todos los datos\nque tengáis de mi empresa.',
+      'Que mis datos sean eliminados cuanto antes.',
+      'Quiero ejercer el derecho al olvido.',
+      'Me opongo a que usen mi correo para publicidad.',
+      'Solicito la portabilidad.',
+      'Pido la limitación del tratamiento.',
+      '¿Cumplís el RGPD?',
+      'Es una consulta de protección de datos.',
+      '¿De dónde han sacado mis datos?',
+      'Borren mis datos o les denuncio ante la AEPD.',
+      'No quiero que tengáis mis datos',
+      'Quiero que me borren',
+      'Bórrenme de su lista',
+      'Retiren mis datos',
+      '¿Quién os ha dado mi email?',
+      '¿De dónde han sacado mi correo?',
+      '¿De dónde nos habéis sacado?',
+      'Please delete my data',
+    ]) expect(c(t), t).toBe('datos');
+    for (const t of [
+      '¿Qué datos necesitáis para la web?',
+      'Os paso los datos de facturación.',
+      'No encuentro los datos de acceso al correo.',
+      '¿Podéis cambiar el teléfono y quitar una foto?',
+      'Eliminad la sección de precios, por favor.',
+      '¿Cuánto cuesta el dominio?',
+      '¿Hay límite de buzones?',
+      'Borrad la foto de la portada',
+      '¿Me borráis la foto de la portada?',
+      '¿Quién me va a llamar?',
+      '¿Dónde puedo ver mi correo?',
+      '¿Cómo configuro mi correo en el móvil?',
+      '¿Quién tiene que cambiar el dominio?',
+    ]) expect(c(t), t).toBeNull();
+    expect(c('Les denunciaré ante la Agencia Española de Protección de Datos.')).toBe('legal');
   });
 
   it('un resumen que podría identificar a alguien se sustituye', () => {
@@ -275,7 +357,7 @@ describe('contestar', () => {
     const mal = async (texto: string) => (await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto })).json.code;
     expect(await mal(' ')).toBe('texto_vacio');
     expect(await mal(TEXTO.replace('Gracias', 'El [fecha]'))).toBe('falta_dato');
-    expect(await mal('Buenos días')).toBe('falta_firma');
+    expect(await mal('Hola')).toBe('falta_firma');
     envioFalla = true;
     expect((await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto: TEXTO })).status).toBe(502);
     expect((await segura(id)).atendidaAt).toBeNull();
@@ -308,7 +390,7 @@ describe('contestar', () => {
     const id = await llega({ slug: 'no-quiere', texto: 'No nos encaja, dejen de escribir' });
     expect((await call('POST', `${ADMIN}/${id}/baja`, persona(), {})).status).toBe(200);
     expect(getCaptacionOportunidad('no-quiere')).toMatchObject({ no_contactar: 1 });
-    expect((await call('GET', `${ADMIN}/${id}`, persona())).json.borrador).toContain('No volveremos a escribirle');
+    expect((await call('GET', `${ADMIN}/${id}`, persona())).json.borrador).toContain('No volveremos a escribirte');
     expect((await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto: TEXTO })).status).toBe(200);
     expect((await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto: TEXTO })).json.code).toBe('atendida');
     const otro = await llega({ de: 'ana.lopez@no-quiere.es', texto: 'Una pregunta más' });

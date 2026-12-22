@@ -87,14 +87,6 @@ export function programarCorte(workspaceId: string, objetivo: ObjetivoCorte): vo
   void aplicarCorte(workspaceId).catch(() => undefined);
 }
 
-/** ¿Tiene la cuenta la web y el correo suspendidos (o por suspender) por impago? */
-export function corteDeCuenta(workspaceId: string): { objetivo: ObjetivoCorte; web: boolean; correo: boolean; servicios: number } | null {
-  const f = negocioGet<FilaCorte>('SELECT * FROM cortes_impago WHERE workspace_id = ?', workspaceId);
-  if (!f) return null;
-  const servicios = negocioGet<{ n: number }>('SELECT COUNT(*) AS n FROM cortes_impago_servicios WHERE workspace_id = ? AND parado = 1', workspaceId)?.n ?? 0;
-  return { objetivo: f.objetivo, web: !!f.web_hecho, correo: !!f.correo_hecho, servicios };
-}
-
 function errorTexto(err: unknown): string {
   return (err instanceof Error ? err.message : String(err)).slice(0, 300);
 }

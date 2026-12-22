@@ -384,8 +384,3 @@ export async function apiHeadSha(
     return null;
   }
 }
-
-/** Olvida los ETags cacheados de un repo (tras cambiar de rama o de credencial). */
-export function forgetHeadCache(): void {
-  headEtags.clear();
-}

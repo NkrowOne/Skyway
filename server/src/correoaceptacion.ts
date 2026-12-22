@@ -74,7 +74,7 @@ export async function enviarConfirmacionAceptacion(q: QuoteRow, opts: OpcionesCo
 
   const t = computeQuoteTotals(c.lines, c.discountPct, c.depositPct, q.number);
   const detalles: Detalle[] = [{ label: 'Presupuesto', value: `${q.number} · ${c.title}` }, ...totalsDetails(t, c.currency, c.depositPct)];
-  const parrafos = [saludoCorreo(c.contactName), 'Hemos registrado la aceptación de su presupuesto. Gracias por su confianza.'];
+  const parrafos = [saludoCorreo(c.contactName), 'Hemos registrado la aceptación de tu presupuesto. Gracias por tu confianza.'];
   const adjuntos: Adjunto[] = [];
   const url = quotePublicUrl(q);
 
@@ -94,12 +94,12 @@ export async function enviarConfirmacionAceptacion(q: QuoteRow, opts: OpcionesCo
   }
 
   if (conPresupuesto && pdfFactura) {
-    parrafos.push('Le adjuntamos en PDF el presupuesto aceptado y la factura. Le recomendamos conservarlos junto con este correo.');
+    parrafos.push('Te adjuntamos en PDF el presupuesto aceptado y la factura. Te recomendamos conservarlos junto con este correo.');
   } else if (conPresupuesto) {
-    parrafos.push('Le adjuntamos el presupuesto aceptado en PDF. Le recomendamos conservarlo junto con este correo.');
+    parrafos.push('Te adjuntamos el presupuesto aceptado en PDF. Te recomendamos conservarlo junto con este correo.');
   } else {
-    if (url) parrafos.push('Puede descargar el presupuesto aceptado en PDF desde el enlace de este correo.');
-    if (pdfFactura) parrafos.push('Le adjuntamos la factura en PDF.');
+    if (url) parrafos.push('Puedes descargar el presupuesto aceptado en PDF desde el enlace de este correo.');
+    if (pdfFactura) parrafos.push('Te adjuntamos la factura en PDF.');
   }
 
   const pago = paymentInstructions(q);
@@ -109,10 +109,10 @@ export async function enviarConfirmacionAceptacion(q: QuoteRow, opts: OpcionesCo
       parrafos.push(frasePago(pago.cardPayment));
       detalles.push(...datosTransferencia(pago));
     } else {
-      parrafos.push('En breve le enviaremos los datos para realizar el pago.');
+      parrafos.push('En breve te enviaremos los datos para realizar el pago.');
     }
     // «Al cobrar»: el cliente sabe qué falta para que empiece su servicio.
-    if (awaitsPayment(q)) parrafos.push('Activaremos sus servicios en cuanto recibamos el pago.');
+    if (awaitsPayment(q)) parrafos.push('Activaremos tus servicios en cuanto recibamos el pago.');
   }
 
   const versiones = q.workspace_id ? versionesAceptadas(q.workspace_id, q.id) : [];
@@ -125,7 +125,7 @@ export async function enviarConfirmacionAceptacion(q: QuoteRow, opts: OpcionesCo
   const conAcceso = !!propietario && !!area && mismoCorreo(propietario.email, c.email);
   if (conAcceso) {
     parrafos.push(
-      'Hemos creado su cuenta en el Área de clientes, donde puede consultar sus presupuestos, facturas y servicios. Para acceder, introduzca este mismo correo electrónico y recibirá un enlace de acceso: **no necesita contraseña**.',
+      'Hemos creado tu cuenta en el Área de clientes, donde puedes consultar tus presupuestos, facturas y servicios. Para acceder, introduce este mismo correo electrónico y recibirás un enlace de acceso: **no necesitas contraseña**.',
     );
   }
 
@@ -133,16 +133,15 @@ export async function enviarConfirmacionAceptacion(q: QuoteRow, opts: OpcionesCo
     to: c.email,
     kind: 'quote_accepted',
     workspaceId: q.workspace_id,
-    formal: true,
     label: 'Presupuesto',
-    preheader: conPago ? 'Gracias por su confianza. Le indicamos cómo realizar el pago.' : 'Gracias por su confianza. Hemos registrado la aceptación.',
+    preheader: conPago ? 'Gracias por tu confianza. Te indicamos cómo realizar el pago.' : 'Gracias por tu confianza. Hemos registrado la aceptación.',
     subject: `Presupuesto ${q.number} aceptado · ${brandName()}`,
     heading: `Presupuesto ${q.number} aceptado`,
     paragraphs: parrafos,
     details: detalles,
     choices: conAcceso ? [{ label: 'Acceder al Área de clientes', url: `${area}/clientes/entrar` }] : undefined,
     action: url ? { label: 'Ver el presupuesto aceptado', url } : undefined,
-    footnote: 'Si tiene cualquier duda, responda a este correo y le atenderemos personalmente.',
+    footnote: 'Si tienes cualquier duda, responde a este correo y te atenderemos personalmente.',
     attachments: adjuntos.length ? adjuntos : undefined,
   });
 
