@@ -21,6 +21,7 @@ import {
   updateSubscription,
 } from '../db';
 import { getBillingProfile } from '../company';
+import { DominioTrasladadoError, incorporarDominio } from '../dominiotrasladado';
 import { PendingChargeRow, ProductRow, SubscriptionRow, WorkspaceRow } from '../types';
 import { sumarMeses } from '../util';
 
@@ -153,6 +154,31 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
     }
     reply.code(201);
     return { subscription: publicSubscription(sub, product) };
+  });
+
+  // Dominio que el cliente ya tenía y ha trasladado a Nubimio: su cuota anual, desde la caducidad que da el registrador.
+  app.post('/api/workspaces/:id/dominios-trasladados', { preHandler: requireAdmin }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const ws = getWorkspace(id);
+    if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+    const body = z
+      .object({
+        dominio: z.string().trim().toLowerCase().min(4).max(80),
+        // Precio pactado; omitir para el del catálogo. 0 = incluido en un plan.
+        unitCents: z.coerce.number().int().min(0).max(MONEY).optional(),
+      })
+      .strict()
+      .parse(req.body);
+    try {
+      const r = await incorporarDominio(ws, body.dominio, { unitCents: body.unitCents, moneda: workspaceCurrency(ws) });
+      audit(req, 'domain_transferred_in', { type: 'workspace', id, detail: `${r.dominio} · ${r.registrador} · caduca el ${new Date(r.expiraMs).toISOString().slice(0, 10)}` });
+      anotarRebaja(req, `Dominio ${r.dominio} de «${ws.name}»`, bajoCatalogo(r.subscription.unit_cents ?? 0, r.product.price_cents, r.product.currency), { type: 'workspace', id });
+      reply.code(201);
+      return { dominio: r.dominio, registrador: r.registrador, expiraAt: r.expiraMs, avisos: r.avisos, subscription: publicSubscription(r.subscription, r.product) };
+    } catch (err) {
+      if (err instanceof DominioTrasladadoError) return reply.code(err.status).send({ error: err.message, code: err.code });
+      throw err;
+    }
   });
 
   app.patch('/api/subscriptions/:subId', { preHandler: requireAdmin }, async (req, reply) => {

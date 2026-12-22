@@ -31,6 +31,7 @@ import {
   asegurarZonaCf,
   buscarZonaCf,
   comprobarCf,
+  dominioEnCuentaCf,
   estadoRegistroCf,
   registrarCf,
 } from './registradores/cloudflare';
@@ -42,6 +43,7 @@ import {
   vigenciaDd,
   codigoTrasladoDd,
   comprobarDd,
+  dominioEnCuentaDd,
   estaEnCuentaDd,
   registrarDd,
   renovacionManualDd,
@@ -719,8 +721,9 @@ export async function registrarDominio(i: {
 // ---------------------------------------------------------------------------
 
 /**
- * Código de traslado (EPP). El .es no lo usa: el titular confirma el traslado
- * desde su correo. La API de Cloudflare todavía no lo da: se saca en su panel.
+ * Código de traslado (EPP). El .es también lo necesita desde el 19-11-2024: si
+ * Dondominio no lo da por la API, se pide en su panel (`es_sin_codigo`). La API
+ * de Cloudflare todavía no lo da: se obtiene en su panel.
  */
 export async function obtenerCodigoTraslado(
   dominio: string,
@@ -728,13 +731,52 @@ export async function obtenerCodigoTraslado(
   const d = limpiar(dominio);
   const f = fila(d);
   if (!f || f.estado !== 'hecho') return { codigo: null, motivo: 'no_registrado' };
-  if (extensionDe(d) === 'es') return { codigo: null, motivo: 'es_sin_codigo' };
+  const esEs = extensionDe(d) === 'es';
   if (f.registrador === 'cloudflare') return { codigo: null, motivo: 'manual_cloudflare' };
   const dd = credDondominio();
   if (!dd) throw new RegistradorError('Dondominio no está configurado.', 'no_configurado', false);
   try {
     const codigo = await codigoTrasladoDd(dd, d);
-    return codigo ? { codigo, motivo: 'ok' } : { codigo: null, motivo: 'no_registrado' };
+    return codigo ? { codigo, motivo: 'ok' } : { codigo: null, motivo: esEs ? 'es_sin_codigo' : 'no_registrado' };
+  } catch (e) {
+    if (esEs && e instanceof DdError && e.tipo === 'proveedor') return { codigo: null, motivo: 'es_sin_codigo' };
+    throw errorDeProveedor(e);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Traslado a Nubimio: el dominio que ya tenía el cliente
+// ---------------------------------------------------------------------------
+
+export interface DominioEnCuenta {
+  registrador: NombreRegistrador;
+  /** El traslado ha terminado y el dominio está activo. */
+  activo: boolean;
+  estado: string;
+  expiraMs: number | null;
+  referencia: string | null;
+  /** Solo Cloudflare: si se renueva automáticamente. null = no aplica. */
+  renovacionAuto: boolean | null;
+}
+
+/**
+ * Busca en las cuentas de Nubimio un dominio trasladado a mano. Solo lee: ni
+ * traslada, ni renueva, ni gasta. null = no está en ninguna. Si un registrador
+ * no contesta, lanza: «no está» y «no se sabe» no son lo mismo.
+ */
+export async function buscarEnRegistradores(dominio: string): Promise<DominioEnCuenta | null> {
+  const d = limpiar(dominio);
+  const ext = DOMINIO_RE.test(d) ? extensionDe(d) : null;
+  if (!ext) throw new RegistradorError('El dominio no es válido (.es o .com).', 'no_disponible', false);
+  const dd = credDondominio();
+  // Cloudflare no admite los .es.
+  const cf = ext === 'com' ? credCloudflare() : null;
+  if (!dd && !cf) throw new RegistradorError(`No hay ningún registrador configurado para .${ext}.`, 'no_configurado', false);
+  try {
+    const enCf = cf ? await dominioEnCuentaCf(cf, d) : null;
+    if (enCf) return { registrador: 'cloudflare', activo: enCf.estado === 'active', estado: enCf.estado, expiraMs: enCf.expiraMs, referencia: null, renovacionAuto: enCf.renovacionAuto };
+    const enDd = dd ? await dominioEnCuentaDd(dd, d) : null;
+    return enDd ? { registrador: 'dondominio', activo: enDd.estado === 'active', estado: enDd.estado, expiraMs: enDd.expiraMs, referencia: enDd.referencia, renovacionAuto: null } : null;
   } catch (e) {
     throw errorDeProveedor(e);
   }

@@ -4132,7 +4132,9 @@ seguir: repetir no duplica nada.
 - **Registradores**: `.com` y similares por Cloudflare Registrar (API beta) y
   `.es` por Dondominio, con el cliente como titular y en la cuenta de Nubimio. El
   DNS va siempre en Cloudflare. Código de traslado: Dondominio por la API;
-  Cloudflare, a mano en su panel (la API no lo da); `.es` no usa código.
+  Cloudflare, a mano en su panel (la API no lo da). Un `.es` también lo necesita
+  desde el 19-11-2024 y caduca a los 10 días: si la API de Dondominio no lo da
+  (`es_sin_codigo`), se pide en su panel y no se escribe al cliente.
 - **Dominio propio**: solo el dominio registrable (nunca un subdominio). La web
   no se publica hasta que el DNS apunta aquí **y** Mailway ha comprobado la
   propiedad del dominio. El dominio se reclama con la regla de un cliente
@@ -4306,7 +4308,18 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
   - Una renovación `fallida` se resuelve a mano en el panel del registrador; la
     caducidad guardada no se actualiza sola en ese caso.
 
-Auditoría: `renewal_reminder_sent|failed`, `domain_autorenew_off`,
+- **Dominio trasladado a Nubimio** (`dominiotrasladado.ts`): el que ya tenía el
+  cliente paga la misma cuota anual. El traslado se hace a mano en el registrador
+  y después `POST /workspaces/:id/dominios-trasladados` lo añade: lee la caducidad
+  real (Dondominio, `domain/getinfo`; Cloudflare, `GET …/registrations/:dominio`),
+  lo guarda en `registros_dominio` y crea la cuota del producto `.es` o `.com` con
+  inicio en esa fecha. No compra, traslada ni renueva. Exige el contrato y las
+  condiciones de dominios aceptados, el traslado terminado y más de 31 días hasta
+  la caducidad. Sus servidores de nombres no se tocan. El año que paga Nubimio al
+  trasladar un `.com` se cobra antes, con un presupuesto de pago único y sin el
+  producto de dominio, que compraría uno nuevo.
+
+Auditoría: `renewal_reminder_sent|failed`, `domain_transferred_in`, `domain_autorenew_off`,
 `domain_renewed`, `domain_fee_ended`, `domain_renewal_unpaid`, `domain_renewal_failed`,
 `dunning_mail_suspended|resumed`, `dunning_service_stopped|started`,
 `dunning_cut_failed`.
@@ -4722,6 +4735,7 @@ y el servicio del original.
 | DELETE | `/products/:id` | admin | borra el producto; si está contratado se **archiva** (conserva el histórico) |
 | GET | `/workspaces/:id/subscriptions` | manage | suscripciones y cargos pendientes de la cuenta, con el tipo (`category`) y el servicio (`service_group`) de su producto |
 | POST | `/workspaces/:id/subscriptions` | admin | suscribe la cuenta a un producto recurrente/por uso (`{productId, qty?, unitCents?, firstChargeMonths?}`; sin `firstChargeMonths` se aplican los meses del producto, y la suscripción nace con `started_at` en la fecha de la primera cuota); **rechaza los de pago único** (`flat_one_off`), que se añaden como cargo |
+| POST | `/workspaces/:id/dominios-trasladados` | admin | añade un dominio ya trasladado a Nubimio y su cuota anual (`{dominio, unitCents?}`; 0 = incluido en un plan). Solo lee el registrador. 409 con `sin_contrato`, `sin_producto`, `moneda`, `dominio_existente`, `no_trasladado`, `traslado_en_curso`, `caducidad_proxima` o `cuotas_sin_cuadrar`; 502 `registrador_*` si no contesta |
 | PATCH | `/subscriptions/:subId` | admin | cambia cantidad/precio/estado (pausar, cancelar). La que cobra el exceso de una cuenta `ampliable` con el techo sobre la cuota no se pausa, cancela ni elimina (409 `overage_product_required`) |
 | DELETE | `/subscriptions/:subId` | admin | elimina la suscripción |
 | POST | `/workspaces/:id/charges` | admin | añade un pago único al próximo ciclo (`{label?, qty?, unitCents?, taxRate?, productId?}`); con `productId` de catálogo autocompleta concepto, precio e IVA (una sola vez, no recurrente) |

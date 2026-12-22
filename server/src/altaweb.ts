@@ -1419,7 +1419,8 @@ export function elegirPrimerosPasos(altaId: string, enviarlo: boolean): AltaRow 
 
 /**
  * Código de traslado: va por correo al cliente (el titular), nunca por la API.
- * El .es no lo usa; el de Cloudflare se saca a mano en su panel.
+ * El de Cloudflare se obtiene a mano en su panel, y el de un .es, en el de
+ * Dondominio si su API no lo da.
  */
 export async function enviarCodigoTraslado(altaId: string): Promise<{ enviado: boolean; motivo: 'enviado' | 'es_sin_codigo' | 'manual_cloudflare' | 'sin_dominio'; panelUrl?: string }> {
   const a = getAlta(altaId);
@@ -1427,28 +1428,8 @@ export async function enviarCodigoTraslado(altaId: string): Promise<{ enviado: b
   if (!a.dominio || !a.registrador) return { enviado: false, motivo: 'sin_dominio' };
   const r = await obtenerCodigoTraslado(a.dominio);
   if (r.motivo === 'no_registrado') return { enviado: false, motivo: 'sin_dominio' };
-  if (r.motivo === 'es_sin_codigo') {
-    const to = correoCliente(a);
-    if (to && canSendMail()) {
-      await sendBrandMail({
-        to,
-        subject: `Traslado del dominio ${a.dominio}`,
-        label: 'Dominio',
-        preheader: 'Instrucciones para trasladar tu dominio .es a otro proveedor.',
-        heading: 'Traslado de tu dominio',
-        paragraphs: [
-          saludoCliente(a),
-          'Los dominios .es no utilizan código de traslado. Para llevar tu dominio a otro proveedor, solicita el traslado en el proveedor nuevo.',
-          'Recibirás un correo en esta dirección, que es la del titular del dominio, para confirmarlo. El traslado se completa en unos días.',
-        ],
-        details: [{ label: 'Dominio', value: a.dominio }],
-        kind: 'alta_web',
-        workspaceId: a.workspace_id,
-      });
-      evento(a.id, 'traslado', 'Enviadas al titular las instrucciones de traslado del .es.');
-    }
-    return { enviado: !!to, motivo: 'es_sin_codigo' };
-  }
+  // Sin código no se escribe al titular: la administración lo pide en el panel de Dondominio.
+  if (r.motivo === 'es_sin_codigo') return { enviado: false, motivo: 'es_sin_codigo' };
   if (!r.codigo) {
     const panelUrl = panelRegistradorUrl(a.dominio);
     return { enviado: false, motivo: 'manual_cloudflare', ...(panelUrl ? { panelUrl } : {}) };
@@ -1465,6 +1446,9 @@ export async function enviarCodigoTraslado(altaId: string): Promise<{ enviado: b
       saludoCliente(a),
       'Este es el código para trasladar tu dominio a otro proveedor. Introdúcelo en el proveedor nuevo cuando te lo solicite.',
       '**No lo compartas con nadie más**: permite trasladar el dominio.',
+      ...(a.dominio.endsWith('.es')
+        ? ['El código caduca a los 10 días. Después de solicitar el traslado, recibirás un correo de Dominios.es: acéptalo para completarlo.']
+        : []),
     ],
     details: [
       { label: 'Dominio', value: a.dominio },

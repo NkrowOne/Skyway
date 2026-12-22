@@ -15,6 +15,8 @@
  *   201 si ha terminado; 202 con `state: in_progress` si sigue en marcha.
  * - `GET /accounts/{id}/registrar/registrations/{dominio}/registration-status`
  *   → `state`: in_progress | succeeded | failed | action_required | blocked.
+ * - `GET /accounts/{id}/registrar/registrations/{dominio}` → `status` (`active`,
+ *   `transfer_pending`…), `expires_at` y `auto_renew` (consultada el 22-12-2026).
  * SIN CONFIRMAR en la documentación (beta): el nombre exacto de los campos del
  * contacto del titular (se usa la forma del ejemplo: `email`, `phone`,
  * `postal_info.{name, organization, address.{street, city, state,
@@ -170,6 +172,17 @@ export async function estadoRegistroCf(cred: CfCredenciales, dominio: string): P
   const estado = estadoDe(sobre.result);
   const e = sobre.result?.error;
   return { estado, error: e ? String(e.message ?? e.code ?? '').slice(0, 300) : undefined };
+}
+
+/** Estado, caducidad y renovación automática de un dominio de la cuenta; null si no está en ella. */
+export async function dominioEnCuentaCf(cred: CfCredenciales, dominio: string): Promise<{ estado: string; expiraMs: number | null; renovacionAuto: boolean } | null> {
+  const { status, sobre } = await llamar<Record<string, any>>(cred, 'GET', `${cuenta(cred)}/registrar/registrations/${encodeURIComponent(dominio)}`);
+  if (status === 404) return null;
+  if (status >= 400 || sobre.success === false) throw new CfRegistrarError(mensajeDe(sobre, status), 'proveedor', status);
+  const r = sobre.result;
+  if (String(r?.domain_name ?? '').toLowerCase() !== dominio) return null;
+  const expira = Date.parse(String(r?.expires_at ?? ''));
+  return { estado: String(r?.status ?? ''), expiraMs: Number.isFinite(expira) ? expira : null, renovacionAuto: r?.auto_renew === true };
 }
 
 /** Zona de un dominio en la cuenta, o null. */
