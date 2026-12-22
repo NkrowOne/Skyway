@@ -44,6 +44,8 @@ export interface AiProvidersConfig {
   anthropicBetas: string[];
   billingMode: AiBillingMode;
   accountDefaults: AiAccountDefaults;
+  /** Lo máximo que se gasta al mes con las claves del operador, sumando todas las cuentas. */
+  topeTotal: { topeCents: number; gastoCents: number; alcanzado: boolean };
 }
 
 /** Tarifa de lista de Anthropic (USD por millón de tokens). */

@@ -44,6 +44,7 @@ import { tlsBlocked } from './tls';
 import { MILLARES_SIEMPRE, safeParse } from './util';
 import { plazosFiscalesPendientes } from './plazosfiscales';
 import { DIAS_AVISO_CERTIFICADO, DIAS_URGENTE_CERTIFICADO, FALLOS_PARA_AVISAR } from './vigiladominios';
+import { estadoTopeIa } from './topeia';
 
 export type Gravedad = 'urgente' | 'atencion' | 'info';
 
@@ -811,8 +812,32 @@ function recogerCertificados(): Borrador[] {
 // IA
 // ---------------------------------------------------------------------------
 
+/** El tope total es del operador. Se enseña el porcentaje, no el importe: es coste y la bandeja también sale por correo. */
+function avisoTopeTotal(): Borrador[] {
+  const { topeCents, gastoCents, alcanzado } = estadoTopeIa();
+  if (topeCents === 0) return []; // un tope a cero es un corte deliberado, no un aviso
+  const pct = Math.floor((gastoCents / topeCents) * 100);
+  if (!alcanzado && pct < IA_ATENCION) return [];
+  return [
+    {
+      id: 'ia:tope_total',
+      tipo: 'ia_tope_total',
+      grupo: 'ia',
+      gravedad: alcanzado ? 'urgente' : 'atencion',
+      titulo: alcanzado ? 'Tope total de IA alcanzado' : `IA al ${Math.min(pct, 99)} % del tope total`,
+      detalle: alcanzado
+        ? 'Las peticiones de IA de todas las cuentas se rechazan hasta que se amplíe el tope o empiece el mes siguiente.'
+        : 'Al llegar al tope, las peticiones de IA de todas las cuentas se rechazan.',
+      cuenta: null,
+      enlace: '/accounting?tab=ia#proveedores',
+      accion: 'Revisar el tope',
+      desde: null,
+    },
+  ];
+}
+
 function recogerIa(): { items: Borrador[]; lleno: boolean } {
-  const items: Borrador[] = [];
+  const items: Borrador[] = avisoTopeTotal();
   const cuentas = negocioAll<{ id: string; name: string; billing_day: number; ai_budget_cents_month: number | null; ai_billing_mode: string | null }>(
     "SELECT id, name, billing_day, ai_budget_cents_month, ai_billing_mode FROM workspaces WHERE ai_enabled = 1 AND status = 'active' ORDER BY name ASC LIMIT 500",
   );
