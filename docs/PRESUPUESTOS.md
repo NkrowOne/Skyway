@@ -156,6 +156,13 @@ Con «al cobrar» (`pagos.ts`, `quotes.ts`):
   importe y los datos de la transferencia, y otro a los 7 días (dos como mucho).
   No se envía si ya avisó de la transferencia, si no hay IBAN o si no hay nada
   que cobrar.
+- **Cancelación sin pago** (`pedidosimpagados.ts`): a los `cancelUnpaidDays` días
+  de la aceptación (30 por defecto; 0 = nunca) un pedido que espera al cobro y no
+  ha empezado se cancela y se avisa a la administración. No se cancela si el
+  cliente avisó de la transferencia, si hay un pago con tarjeta en curso o si ha
+  entrado una transferencia que nombra el pedido y no cuadra. Una factura ya
+  emitida no se toca: la alerta pide rectificarla. Si el dinero llega después,
+  salta la alerta `quote_paid_after_cancel` y no se activa nada.
 - **Si el inicio falla tras el cobro** (por ejemplo, la cuenta factura ya en otra
   moneda), el cobro queda registrado, el historial lo anota («Cobro registrado,
   servicios sin iniciar») y la administración recibe un aviso, una sola vez. Se
@@ -263,6 +270,7 @@ aplazada, fallida o cancelada, con el sistema como autor).
 | `reminderDays` | 3 | Días antes de caducar en que se manda un único recordatorio (0 = nunca). |
 | `defaultStart` | `on_payment` | Inicio de las cuotas y los servicios de un presupuesto nuevo: `on_payment` (al cobrar), `on_accept` (al aceptar) o `manual`. |
 | `paymentReminderDays` | 3 | Días tras la aceptación sin cobro en que se recuerda el pago al cliente; se repite una vez a los 7 días (0 = nunca). |
+| `cancelUnpaidDays` | 30 | Días tras la aceptación sin cobro en que se cancela un pedido que espera al pago (0 = nunca). Debe coincidir con las condiciones del presupuesto. |
 | `notifyEmail` | correo del perfil | Dónde llegan los avisos a la administración. |
 | `autoQuoteUpgrades` | `false` | Una ampliación prudente pedida desde el Área de clientes crea y envía sola el presupuesto (ver «Ampliaciones»): cuenta activa y al corriente, `ai`, `mail` y `hosting_plan` con una unidad por tipo, el resto con 10 por producto como mucho, y no más de 3 automáticos por cuenta en 24 horas. Si no, queda la solicitud (`meta.autoQuoteSkipped` con el motivo) para la administración. |
 

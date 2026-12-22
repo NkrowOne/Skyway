@@ -1,8 +1,8 @@
 /**
  * Aviso de impago al cliente: apagado por defecto; con el interruptor activo,
  * cada etapa (vencida, suspendida, cancelada) escribe una sola vez al correo
- * de facturación de la cuenta, y un aviso que no sale deja una alerta interna
- * sin detener el corte.
+ * de facturación de la cuenta. Sin el aviso enviado, y sin que se cumpla la
+ * fecha que da, no se suspende ni se cancela nada.
  */
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -159,24 +159,69 @@ describe('aviso de impago al cliente', () => {
     expect(avisosA('pagos@vencida.test')).toHaveLength(1);
   });
 
-  it('avisa también de la suspensión y de la cancelación, una vez cada una', async () => {
+  it('avisa también de la suspensión y de la cancelación, una vez cada una y nunca antes de la fecha comunicada', async () => {
+    const t0 = Date.now();
     const ws = await cuenta('Etapas', 'pagos@etapas.test');
-    const id = await facturaVencida(ws, 5000, 2);
-    dunningTick(Date.now());
-    await asentar();
-    updateInvoice(id, { due_at: Date.now() - 20 * DAY });
-    dunningTick(Date.now());
-    await asentar();
-    updateInvoice(id, { due_at: Date.now() - 50 * DAY });
-    dunningTick(Date.now());
-    dunningTick(Date.now());
-    await asentar();
+    await facturaVencida(ws, 5000, 0.5);
+    const pasar = async (dias: number) => {
+      dunningTick(t0 + dias * DAY);
+      dunningTick(t0 + dias * DAY);
+      await asentar();
+      return getWorkspace(ws)?.dunning_stage;
+    };
+    expect(await pasar(0)).toBe(1);
+    expect(await pasar(13)).toBe(1);
+    expect(await pasar(14)).toBe(2);
+    expect(await pasar(43)).toBe(2);
+    expect(await pasar(44)).toBe(3);
+    expect(await pasar(60)).toBe(3);
     const asuntos = avisosA('pagos@etapas.test').map((e) => String(e.msg.subject));
     expect(asuntos).toHaveLength(3);
     expect(asuntos[0]).toContain('Factura pendiente de pago');
     expect(asuntos[1]).toContain('Servicio suspendido');
     expect(asuntos[2]).toContain('Servicios cancelados');
+  });
+
+  it('una factura que ya llega muy vencida no corta: primero avisa y da 7 días', async () => {
+    const t0 = Date.now();
+    const ws = await cuenta('Salto', 'pagos@salto.test');
+    // El servidor ha estado parado: el plazo de cancelación ya ha pasado.
+    await facturaVencida(ws, 5000, 60);
+    dunningTick(t0);
+    dunningTick(t0);
+    await asentar();
+    expect(getWorkspace(ws)?.dunning_stage).toBe(1);
+    const limite = new Date(t0 + 7 * DAY).toLocaleDateString('es-ES', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Madrid' });
+    expect(String(avisosA('pagos@salto.test')[0].msg.text)).toContain(`Suspensión prevista: ${limite}`);
+    dunningTick(t0 + 6 * DAY);
+    expect(getWorkspace(ws)?.dunning_stage).toBe(1);
+    // Se suspende, pero la cancelación espera a su propio aviso y a otros 7 días.
+    dunningTick(t0 + 7 * DAY);
+    dunningTick(t0 + 7 * DAY);
+    await asentar();
+    expect(getWorkspace(ws)?.dunning_stage).toBe(2);
+    dunningTick(t0 + 13 * DAY);
+    expect(getWorkspace(ws)?.dunning_stage).toBe(2);
+    dunningTick(t0 + 14 * DAY);
+    await asentar();
     expect(getWorkspace(ws)?.dunning_stage).toBe(3);
+    expect(avisosA('pagos@salto.test')).toHaveLength(3);
+  });
+
+  it('el aviso de una factura ya pagada no vale para cortar por otra', async () => {
+    const t0 = Date.now();
+    const ws = await cuenta('Dos facturas', 'pagos@dos.test');
+    const primera = await facturaVencida(ws, 5000, 13);
+    await facturaVencida(ws, 7000, 2);
+    dunningTick(t0);
+    await asentar();
+    updateInvoice(primera, { status: 'paid', paid_at: t0 });
+    dunningTick(t0 + 13 * DAY);
+    await asentar();
+    expect(getWorkspace(ws)?.dunning_stage).toBe(1);
+    expect(avisosA('pagos@dos.test')).toHaveLength(2);
+    dunningTick(t0 + 20 * DAY);
+    expect(getWorkspace(ws)?.dunning_stage).toBe(2);
   });
 
   it('una cuenta exenta de impago no recibe nada', async () => {
@@ -189,23 +234,55 @@ describe('aviso de impago al cliente', () => {
     expect(avisosA('pagos@exenta.test')).toHaveLength(0);
   });
 
-  it('sin correo de facturación o con el correo caído, el corte sigue y queda una alerta interna', async () => {
+  it('sin correo de facturación o con el correo caído no se corta: se alerta y se reintenta', async () => {
+    const t0 = Date.now();
+    const abierta = (ws: string, tipo: string) => listWorkspaceAlerts(ws, true).some((a) => a.type === tipo);
     const sin = await cuenta('Sin correo', null);
-    await facturaVencida(sin, 5000, 2);
-    dunningTick(Date.now());
+    await facturaVencida(sin, 5000, 50);
+    dunningTick(t0);
+    await asentar();
+    dunningTick(t0 + 30 * DAY);
     await asentar();
     expect(getWorkspace(sin)?.dunning_stage).toBe(1);
-    expect(listWorkspaceAlerts(sin).some((a) => a.type === 'overdue_notice_failed')).toBe(true);
+    expect(abierta(sin, 'overdue_notice_failed')).toBe(true);
+    expect(abierta(sin, 'overdue_held')).toBe(true);
 
     smtp.fallar = true;
     const caido = await cuenta('Correo caído', 'pagos@caido.test');
     await facturaVencida(caido, 5000, 20);
-    dunningTick(Date.now());
+    dunningTick(t0);
     await asentar();
+    expect(abierta(caido, 'overdue_notice_failed')).toBe(true);
+    smtp.fallar = false;
+    // Antes de 6 horas no insiste; después, sale y empieza a contar el margen.
+    dunningTick(t0 + DAY / 24);
+    await asentar();
+    expect(avisosA('pagos@caido.test')).toHaveLength(0);
+    dunningTick(t0 + DAY);
+    await asentar();
+    expect(avisosA('pagos@caido.test')).toHaveLength(1);
+    expect(abierta(caido, 'overdue_notice_failed')).toBe(false);
+    dunningTick(t0 + 7 * DAY);
+    expect(getWorkspace(caido)?.dunning_stage).toBe(1);
+    dunningTick(t0 + 8 * DAY);
     expect(getWorkspace(caido)?.dunning_stage).toBe(2);
-    expect(listWorkspaceAlerts(caido).some((a) => a.type === 'overdue_notice_failed')).toBe(true);
-    // El cliente nunca ve esa alerta: es un fallo nuestro.
+    expect(abierta(caido, 'overdue_held')).toBe(false);
+    // El cliente nunca ve esas alertas: son un fallo nuestro.
     expect(esAvisoInterno('overdue_notice_failed')).toBe(true);
+    expect(esAvisoInterno('overdue_held')).toBe(true);
+  });
+
+  it('con el aviso apagado no se suspende solo, y se avisa a la administración', async () => {
+    await call('PUT', '/api/billing/automation', { emailOnOverdue: false });
+    const ws = await cuenta('Sin avisos', 'pagos@sinavisos.test');
+    await facturaVencida(ws, 5000, 60);
+    dunningTick(Date.now());
+    dunningTick(Date.now() + 30 * DAY);
+    await asentar();
+    expect(getWorkspace(ws)?.dunning_stage).toBe(1);
+    expect(listWorkspaceAlerts(ws, true).some((a) => a.type === 'overdue_held')).toBe(true);
+    expect(avisosA('pagos@sinavisos.test')).toHaveLength(0);
+    await call('PUT', '/api/billing/automation', { emailOnOverdue: true });
   });
 
   it('no se puede activar sin correo saliente, y quitar el correo lo apaga', async () => {
@@ -222,10 +299,10 @@ describe('aviso de impago al cliente', () => {
 describe('texto del aviso', () => {
   const factura = (number: string): InvoiceRow => ({ id: number, number, currency: 'EUR', total_cents: 10000 }) as InvoiceRow;
   const vencio = Date.UTC(2026, 11, 1);
-  const base = { workspaceId: 'w', vencioMs: vencio, graceDays: 14, cancelDays: 44 };
+  const base = { workspaceId: 'w', vencioMs: vencio, intentoMs: vencio };
 
   it('dice cuándo se suspende y solo promete lo que ocurre', () => {
-    const t = textoAvisoImpago({ ...base, etapa: 1, vencidas: [factura('F-1')], saldoCents: 10000 }, 'Nubimio');
+    const t = textoAvisoImpago({ ...base, limiteMs: Date.UTC(2026, 11, 15), etapa: 1, vencidas: [factura('F-1')], saldoCents: 10000 }, 'Nubimio');
     expect(t.details).toEqual(
       expect.arrayContaining([
         { label: 'Factura', value: 'F-1' },
@@ -238,14 +315,14 @@ describe('texto del aviso', () => {
   });
 
   it('con varias facturas habla en plural y con el saldo neto', () => {
-    const t = textoAvisoImpago({ ...base, etapa: 2, vencidas: [factura('F-1'), factura('F-2')], saldoCents: 15000 }, 'Nubimio');
+    const t = textoAvisoImpago({ ...base, limiteMs: Date.UTC(2027, 0, 14), etapa: 2, vencidas: [factura('F-1'), factura('F-2')], saldoCents: 15000 }, 'Nubimio');
     expect(t.paragraphs.join(' ')).toContain('Las facturas indicadas en el resumen han vencido');
     expect(t.details).toEqual(expect.arrayContaining([{ label: 'Facturas', value: 'F-1, F-2' }, { label: 'Importe pendiente', value: '150,00 €' }]));
     expect(t.paragraphs.join(' ')).toContain('antes del **14 de enero de 2027**');
   });
 
-  it('sin días de gracia no anuncia una fecha de suspensión', () => {
-    const t = textoAvisoImpago({ ...base, graceDays: 0, etapa: 1, vencidas: [factura('F-1')], saldoCents: 10000 }, 'Nubimio');
+  it('la cancelación es la última etapa: no anuncia otra fecha', () => {
+    const t = textoAvisoImpago({ ...base, limiteMs: null, etapa: 3, vencidas: [factura('F-1')], saldoCents: 10000 }, 'Nubimio');
     expect(t.paragraphs.join(' ')).not.toContain('antes del');
   });
 });
