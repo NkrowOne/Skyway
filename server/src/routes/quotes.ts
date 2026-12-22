@@ -7,6 +7,7 @@ import { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fas
 import { ZodError, z } from 'zod';
 import { currentUser, requireAdmin, requireAuth } from '../auth';
 import { audit } from '../audit';
+import { anotarRebaja, cobroAMano } from '../avisoprecios';
 import { ClientAccountError } from '../clientaccounts';
 import {
   QuoteError,
@@ -97,6 +98,9 @@ const settingsSchema = z.object({
   validDays: z.coerce.number().int().min(1).max(365).optional(),
   defaultIntro: textoLibre(4000).optional(),
   defaultTerms: textoLibre(8000).optional(),
+  mailOnlyTerms: textoLibre(8000).optional(),
+  mailDomainTerms: textoLibre(8000).optional(),
+  domainTerms: textoLibre(8000).optional(),
   onAccept: z.enum(['draft', 'issue', 'none']).optional(),
   reminderDays: z.coerce.number().int().min(0).max(60).optional(),
   defaultStart: z.enum(['on_payment', 'on_accept', 'manual']).optional(),
@@ -273,7 +277,11 @@ export async function quoteRoutes(app: FastifyInstance): Promise<void> {
       if (mal) return reply.code(400).send({ error: mal, code: 'validation' });
     }
     const r = markQuotePaid(q, actorOf(req), paidAt);
-    if (!q.paid_at) audit(req, 'quote_paid', { type: 'quote', id: q.id, detail: q.number });
+    if (!q.paid_at) {
+      audit(req, 'quote_paid', { type: 'quote', id: q.id, detail: q.number });
+      const { currency, totals } = quoteAdminView(q);
+      anotarRebaja(req, `Presupuesto ${q.number}`, cobroAMano(totals.dueOnAccept.totalCents, currency), { type: 'quote', id: q.id });
+    }
     return { quote: quoteAdminView(r) };
   });
 

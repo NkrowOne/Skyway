@@ -72,6 +72,8 @@ orden_de() {
     reiniciar:skyway) ORDEN=(bash "$SKYWAY" reiniciar panel --auto);;
     reiniciar:traefik) ORDEN=(bash "$SKYWAY" reiniciar traefik --auto);;
     reiniciar:mailway) ORDEN=("$MAILWAY" reiniciar --auto);;
+    # Solo activar: desactivar los parches se hace en el servidor.
+    activar:parches) ORDEN=(bash "$SKYWAY" parches on);;
     *) return 1;;
   esac
 }

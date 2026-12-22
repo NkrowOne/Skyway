@@ -114,7 +114,7 @@ export async function repasarCuadreStripe(): Promise<number> {
         type: 'stripe_cuadre_pendiente',
         title: 'Cobro de Stripe sin comisión conocida',
         message: `No se ha podido saber la comisión ni el neto del cobro de la sesión ${c.session_id}.`,
-        explanation: 'Consulta el cobro en el panel de Stripe y anota la comisión como gasto a mano.',
+        explanation: 'Consulta el cobro en el panel de Stripe y registra manualmente la comisión como gasto.',
         dedupeKey: `stripe:cuadre:${c.id}`,
       });
     }

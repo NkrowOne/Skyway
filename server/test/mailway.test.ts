@@ -8,6 +8,7 @@
  */
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { leerSecreto } from '../src/ajustessecretos';
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import {
@@ -175,7 +176,7 @@ describe('configuración de Mailway', () => {
     expect(r.json.info).toMatchObject({ version: '1.1.0', brandName: 'Correo Demo', mailHostname: 'mail.example.com', role: 'admin' });
     expect(r.json.warnings).toEqual([]);
     expect(r.raw).not.toContain(TRAEFIK_TOKEN);
-    expect(getSetting('mailway.traefikToken')).toBe(TRAEFIK_TOKEN);
+    expect(leerSecreto('mailway.traefikToken')).toBe(TRAEFIK_TOKEN);
     // El token de gestión viaja como Bearer.
     expect(mw.calls.every((c) => c.auth === `Bearer ${MW_TOKEN}`)).toBe(true);
   });
@@ -647,7 +648,7 @@ describe('puente de Traefik', () => {
     mw.calls = [];
     const r = await app.inject({ method: 'GET', url: '/api/traefik/mailway' });
     expect(r.statusCode).toBe(200);
-    expect(getSetting('mailway.traefikToken')).toBe('traefik-token-rotado-2');
+    expect(leerSecreto('mailway.traefikToken')).toBe('traefik-token-rotado-2');
     expect(mw.calls.filter((c) => c.path === '/api/traefik/config').map((c) => c.traefik)).toEqual([
       TRAEFIK_TOKEN,
       'traefik-token-rotado-2',

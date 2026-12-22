@@ -1,18 +1,19 @@
 {
   "name": "@skyway/web",
-  "version": "0.53.0",
+  "version": "0.56.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -p tsconfig.json --noEmit && vite build && npm run check:classes && npm run check:contrast",
+    "build": "tsc -p tsconfig.json --noEmit && vite build && npm run check:classes && npm run check:contrast && npm run comprimir",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
     "lint": "eslint --ext .ts,.tsx src",
     "test": "vitest run",
     "preview": "vite preview",
     "logos": "node scripts/fetch-logos.mjs",
     "check:classes": "node scripts/check-classes.mjs \"$(ls dist/assets/*.css | head -1)\"",
-    "check:contrast": "node scripts/check-contrast.mjs"
+    "check:contrast": "node scripts/check-contrast.mjs",
+    "comprimir": "node scripts/comprimir.mjs"
   },
   "dependencies": {
     "@fontsource-variable/figtree": "5.3.1",

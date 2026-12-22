@@ -168,6 +168,8 @@ beforeAll(async () => {
   for (const [ruta, texto] of [
     ['.env', 'SECRETO-ENV'],
     ['config/.env.production', 'SECRETO-ENV-PROD'],
+    ['.envrc', 'SECRETO-ENVRC'],
+    ['.env-prod', 'SECRETO-ENV-GUION'],
     ['claves/servidor.pem', 'SECRETO-PEM'],
     ['claves/tls.KEY', 'SECRETO-KEY'],
     ['.git/config', 'SECRETO-GIT'],
@@ -205,6 +207,12 @@ beforeAll(async () => {
   }
   negocioRun(
     "INSERT INTO aceptaciones_legales (id, workspace_id, documento, version, url, at, ip, ua, via, nombre) VALUES ('acl_1', ?, 'encargo', '1', 'https://nubimio.test/contrato-encargo', 3, '203.0.113.7', 'Firefox', 'portal', 'Ana')",
+    wsA.id,
+  );
+
+  negocioRun(
+    `INSERT INTO altas_web (id, workspace_id, quote_id, negocio, dominio, token_hash, token_enc, estado, ultimo_error, buzones, buzones_creados, aviso_legal, created_at, updated_at)
+     VALUES ('alt_1', ?, 'quo_alta', 'Horno Ana', 'horno.test', 'HASH-SECRETO', 'ENLACE-SECRETO', 'atencion', 'MOTIVO-INTERNO', '["info"]', '[{"id":"mbx_1","email":"info@horno.test","enlace":"CONFIG-SECRETA"}]', '{"domicilio":"Calle Mayor 1"}', 3, 3)`,
     wsA.id,
   );
 
@@ -284,6 +292,9 @@ describe('exportación pedida por el propietario', () => {
     expect(JSON.parse(zip.get('solicitudes.json')!.toString())[0]).toMatchObject({ asunto: 'Cambiar horario', mensaje: 'Abrimos a las 8' });
     expect(JSON.parse(zip.get('whatsapp.json')!.toString()).conversaciones[0].mensajes[0].texto).toBe('Hola, ¿abrís mañana?');
     expect(JSON.parse(zip.get('aceptaciones.json')!.toString())[0]).toMatchObject({ documento: 'encargo', ip: '203.0.113.7' });
+    const altas = zip.get('altas.json')!.toString();
+    expect(JSON.parse(altas)).toMatchObject([{ negocio: 'Horno Ana', dominio: 'horno.test', direccionesIndicadas: ['info'], buzonesCreados: ['info@horno.test'], avisoLegal: { domicilio: 'Calle Mayor 1' } }]);
+    expect(altas).not.toMatch(/SECRET|INTERNO/);
     const documentos = JSON.parse(zip.get('documentos.json')!.toString());
     expect(documentos.map((d: { titulo: string }) => d.titulo)).toEqual(['Acuerdo firmado']);
     expect(zip.get(`documentos/${documentos[0].referencia}-acuerdo-firmado.pdf`)!.subarray(0, 5).toString()).toBe('%PDF-');
@@ -329,7 +340,7 @@ describe('exportación pedida por el propietario', () => {
     expect(nombres.filter((n) => n.startsWith('web/') && esFicheroSensible(n))).toEqual([]);
     const todo = [...zip.values()].map((b) => b.toString('latin1')).join('\n');
     expect(todo).not.toMatch(/SECRETO-(ENV|PEM|KEY|GIT)/);
-    expect(zip.get('LEEME.txt')!.toString()).toContain('no van 5 ficheros de claves');
+    expect(zip.get('LEEME.txt')!.toString()).toContain('no van 7 ficheros de claves');
   });
 
   it('la copia temporal de cada base va en el ZIP y se borra del servidor', () => {

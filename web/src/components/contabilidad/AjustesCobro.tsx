@@ -6,6 +6,9 @@ import { useGuardarPerfil } from './datos';
 import { Carga, Cuerpo, PieGuardar, Seccion } from './Seccion';
 import { useBorrador } from './useBorrador';
 
+/** Cómo se dice si la clave guardada es de pruebas o real. */
+const MODO_CLAVE = { test: ', de pruebas: no cobra dinero real', live: ', en modo real', unknown: '' } as const;
+
 type Consulta = UseQueryResult<BillingProfileResponse>;
 
 /** La cuenta bancaria que el cliente ve para pagar por transferencia. */
@@ -97,7 +100,9 @@ export function AjustesStripe({ q }: { q: Consulta }) {
       estado={
         s
           ? s.hasSecretKey && s.hasWebhookSecret
-            ? { tone: 'ok', label: 'Conectado' }
+            ? s.secretKeyMode === 'test'
+              ? { tone: 'warn', label: 'Conectado en modo de pruebas' }
+              : { tone: 'ok', label: 'Conectado' }
             : s.hasSecretKey
               ? { tone: 'warn', label: 'Falta el secreto del webhook' }
               : { tone: 'neutral', label: 'Sin conectar' }
@@ -116,7 +121,7 @@ export function AjustesStripe({ q }: { q: Consulta }) {
                 </div>
               </div>
               <div className="grid gap-3.5 sm:grid-cols-2">
-                <Field label="Clave secreta (sk_…)" hint={s.hasSecretKey ? 'Ya configurada. Si se deja vacío, no cambia.' : 'Necesaria para crear enlaces de pago.'}>
+                <Field label="Clave secreta (sk_…)" hint={s.hasSecretKey ? `Ya configurada${MODO_CLAVE[s.secretKeyMode ?? 'unknown']}. Si se deja vacío, no cambia.` : 'Necesaria para crear enlaces de pago.'}>
                   <input
                     className="input font-mono"
                     type="password"

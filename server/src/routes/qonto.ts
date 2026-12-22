@@ -1,6 +1,6 @@
 import { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
-import { requireAdmin, requireAuth, requireSession } from '../auth';
+import { requireAdmin, requireAdminSinGestion, requireAuth, requireSession } from '../auth';
 import { audit } from '../audit';
 import { getBillingProfile } from '../company';
 import { getSetting, setSetting } from '../db';
@@ -17,6 +17,7 @@ import {
   guardarClaveQonto,
   guardarSecretoAvisoQonto,
 } from '../qonto';
+import { rateLimit } from '../ratelimit';
 import { skywayPublicUrl } from '../sso';
 import { ibanDistintoDeQonto, sincronizarQonto, ultimosIngresos } from '../transferencias';
 import { randomToken } from '../util';
@@ -25,6 +26,7 @@ import { randomToken } from '../util';
  * Transferencias con Qonto (Contabilidad → Ajustes). Todo es de la
  * administración y nada está en `RUTAS_GESTION`: cambiar la cuenta de la que
  * se leen los cobros, o sus claves, se hace solo con la sesión del navegador.
+ * Leer los ingresos ahora admite también el token de un administrador.
  * La clave secreta y el secreto del aviso nunca se devuelven.
  */
 const conexionSchema = z.object({
@@ -142,10 +144,12 @@ export async function qontoRoutes(app: FastifyInstance): Promise<void> {
     return estado();
   });
 
-  /** Lee los ingresos ahora, sin esperar al repaso. */
-  app.post('/api/billing/qonto/leer', { preHandler: requireSession }, async (req, reply) => {
+  /** Lee los ingresos ahora, sin esperar al repaso. Con límite: cada lectura consulta a Qonto. */
+  const limiteLectura = rateLimit({ max: 6, windowMs: 10 * 60_000, code: 'rate_limited' });
+  app.post('/api/billing/qonto/leer', { preHandler: [requireAdminSinGestion, limiteLectura] }, async (req, reply) => {
     if (!credencialesQonto()) return reply.code(409).send({ error: 'Conecta antes Qonto.', code: 'qonto_sin_conectar' });
     const r = await sincronizarQonto();
+    audit(req, 'billing_qonto_read', { type: 'system', id: 'qonto', detail: r.error ?? `${r.leidos} leídos, ${r.cobradas} cobradas` });
     if (r.error) return reply.code(502).send({ error: r.error, code: 'qonto' });
     return { ...estado(), leidos: r.leidos, cobradas: r.cobradas };
   });

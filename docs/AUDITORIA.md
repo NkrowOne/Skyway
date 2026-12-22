@@ -537,9 +537,10 @@ Estos no son defectos, sino consecuencias del propósito de la herramienta
   son dominios públicos y nombres de contenedor, sin secretos. Desde la
   corrección 27 en esa red solo quedan la plataforma y los servicios que aún no
   se han pasado a la red de su proyecto.
-- **Token de Cloudflare del operador en claro**: se guarda en `settings`
-  (`cloudflare.token`) como el token de Mailway, porque se envía tal cual a
-  Cloudflare; por tanto viaja también en las copias de `skyway.db`, cuya
+- **Token de Cloudflare del operador** (corregido): se guarda en `settings`
+  (`cloudflare.token`) cifrado con `registrador-secrets.key`, como el token de
+  Mailway, las claves de Stripe y la contraseña del correo saliente
+  (`ajustessecretos.ts`). Viaja cifrado en las copias de `skyway.db`, cuya
   descarga exige sesión de navegador de un admin (un token de API de admin
   puede crear la copia, pero no llevársela). Solo lo escribe un admin con
   sesión de navegador (o la terminal del servidor), se verifica antes de

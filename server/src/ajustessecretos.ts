@@ -9,8 +9,19 @@ import { auditSystem } from './audit';
 import { getSetting, setSetting } from './db';
 import { cifrarSecreto, descifrarSecreto } from './registrador';
 
-export const AJUSTES_SECRETOS = ['githubToken', 'alertTelegramToken'] as const;
-export type AjusteSecreto = (typeof AJUSTES_SECRETOS)[number];
+/** Cada ajuste secreto y cómo se llama de cara a la administración. */
+export const NOMBRE_SECRETO = {
+  githubToken: 'el token global de GitHub',
+  alertTelegramToken: 'el token del bot de Telegram',
+  stripeSecretKey: 'la clave secreta de Stripe',
+  stripeWebhookSecret: 'el secreto del webhook de Stripe',
+  smtpPass: 'la contraseña del correo saliente',
+  'mailway.token': 'el token de gestión de Mailway',
+  'mailway.traefikToken': 'el token de Traefik de Mailway',
+  'cloudflare.token': 'el token de Cloudflare',
+} as const;
+export type AjusteSecreto = keyof typeof NOMBRE_SECRETO;
+export const AJUSTES_SECRETOS = Object.keys(NOMBRE_SECRETO) as AjusteSecreto[];
 
 const CIFRADO = /^v1\./;
 
@@ -20,6 +31,14 @@ export function leerSecreto(ajuste: AjusteSecreto): string | null {
   if (!guardado) return null;
   // Uno anterior al cifrado, si el arranque no pudo convertirlo: sigue valiendo.
   return CIFRADO.test(guardado) ? descifrarSecreto(guardado) : guardado;
+}
+
+/**
+ * Hay un secreto guardado, pero no se puede descifrar (falta el fichero de la
+ * clave o es otro). No se usa ni se sustituye: hay que volver a guardarlo.
+ */
+export function secretoIlegible(ajuste: AjusteSecreto): boolean {
+  return !!getSetting(ajuste) && leerSecreto(ajuste) === null;
 }
 
 /** Guarda el secreto cifrado; vacío o `null`, lo borra. */

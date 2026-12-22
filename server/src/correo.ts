@@ -488,6 +488,34 @@ async function enviarPorMailway(msg: MailMessage, meta: MailMeta, marca: { fromN
   return ultimo;
 }
 
+/**
+ * Envía por la API de Mailway con otra clave que la general: el remitente lo
+ * fija la clave. Es para contestar desde el buzón al que escribieron, en su
+ * mismo hilo. En `mail_log` queda `referencia`, nunca la dirección ni el asunto.
+ */
+export async function enviarConClaveDeBuzon(
+  clave: string,
+  cuerpo: { to: string; subject: string; text: string; html: string; fromName: string; replyTo: string; headers: Record<string, string> },
+  meta: { kind: string; idempotencyKey: string; referencia: string },
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const bases = basesMailway();
+  const r: ResultadoMailway =
+    bases.length === 0
+      ? { ok: false, reintentable: false, error: 'No se ha configurado la dirección del panel de Mailway.' }
+      : await intentarEnBases(bases, clave, JSON.stringify(cuerpo), claveIdempotencia(meta.idempotencyKey));
+  registrar({
+    workspaceId: null,
+    kind: meta.kind,
+    to: meta.referencia,
+    subject: '',
+    transport: 'mailway',
+    status: r.ok ? 'sent' : 'failed',
+    error: r.ok ? null : r.error,
+    messageId: r.ok ? r.messageId : null,
+  });
+  return r.ok ? { ok: true } : { ok: false, error: sinSecretos(r.error) };
+}
+
 async function intentarEnBases(bases: string[], clave: string, cuerpo: string, idempotencia: string): Promise<ResultadoMailway> {
   for (let i = 0; i < bases.length; i++) {
     try {

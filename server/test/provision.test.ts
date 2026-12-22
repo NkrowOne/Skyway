@@ -272,7 +272,7 @@ describe('presupuesto: instantánea y activación', () => {
 
   it('el correo con Mailway caído se reintenta y acaba en failed con aviso; el reintento manual lo arregla', async () => {
     mw.down = true;
-    const qq = await presupuesto({ workspaceId: wsB.id, email: 'b@cuenta-b.test', lines: [{ label: 'Correo', qty: 1, unitCents: 6000, period: 'yearly', productId: prod.correo }] });
+    const qq = await presupuesto({ workspaceId: wsB.id, email: 'b@cuenta-b.test', recurringStart: 'on_accept', lines: [{ label: 'Correo', qty: 1, unitCents: 6000, period: 'yearly', productId: prod.correo }] });
     acceptQuote(getQuote(qq.id)!, aceptar(qq.version), { via: 'client_link', ip: '', ua: '' });
     await runProvisionJobs();
     let job = jobsDe(qq.id)[0];
@@ -331,7 +331,7 @@ describe('presupuesto: instantánea y activación', () => {
 
   it('cancelar un trabajo pendiente', async () => {
     mw.down = true;
-    const qq = await presupuesto({ workspaceId: wsA.id, email: 'a@cuenta-a.test', lines: [{ label: 'Correo', qty: 1, unitCents: 6000, period: 'yearly', productId: prod.correo }] });
+    const qq = await presupuesto({ workspaceId: wsA.id, email: 'a@cuenta-a.test', recurringStart: 'on_accept', lines: [{ label: 'Correo', qty: 1, unitCents: 6000, period: 'yearly', productId: prod.correo }] });
     acceptQuote(getQuote(qq.id)!, aceptar(qq.version), { via: 'client_link', ip: '', ua: '' });
     await runProvisionJobs();
     const job = jobsDe(qq.id)[0];
