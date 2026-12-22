@@ -116,7 +116,7 @@ function Lista() {
                     aria-current={seleccion === e.id ? 'true' : undefined}
                   >
                     <span className="flex min-w-0 items-center justify-between gap-2">
-                      <span className="min-w-0 truncate text-sm font-medium">{e.titulo}</span>
+                      <span className="line-clamp-2 min-w-0 break-words text-sm font-medium">{e.titulo}</span>
                       <StatusBadge tone={e.bloqueo ? 'err' : ETAPA[e.etapa].tone} label={e.bloqueo ? 'Bloqueado' : ETAPA[e.etapa].label} />
                     </span>
                     <span className="flex min-w-0 items-center justify-between gap-2 text-xs text-sub">
