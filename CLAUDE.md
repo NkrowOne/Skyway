@@ -79,6 +79,9 @@ carpeta de datos temporal propia (`test/setup.ts`), llama a `initDb()` en
 Si arreglas un fallo con una prueba que lo reproduce, mejor.
 `circuito.test.ts` recorre el camino entero de un cliente, de la oportunidad a
 la renovación: si cambias cómo se une un paso con el siguiente, amplíala.
+`aislamiento-rutas.test.ts` pide cada ruta con la sesión de un cliente y los
+identificadores de otro: una ruta nueva se prueba sin añadirla, pero un tipo de
+identificador nuevo se apunta en `SEGMENTOS`.
 
 ## Convenciones
 
