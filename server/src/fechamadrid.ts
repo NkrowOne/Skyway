@@ -1,0 +1,28 @@
+/**
+ * Días del calendario en `Europe/Madrid`, sea cual sea la zona del servidor.
+ *
+ * Una factura emitida el 1 de abril a las 00:30 es de abril: en UTC saldría con
+ * fecha del 31 de marzo y cambiaría de trimestre. Todo lo que decide un día, un
+ * trimestre o un año fiscal pasa por aquí.
+ */
+const DIA_MADRID = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Madrid', year: 'numeric', month: '2-digit', day: '2-digit' });
+const HORA_MS = 3_600_000;
+
+/** El día en Madrid, AAAA-MM-DD. */
+export const diaMadrid = (ms: number): string => DIA_MADRID.format(ms);
+
+export const anioMadrid = (ms: number): number => Number(diaMadrid(ms).slice(0, 4));
+
+/** El instante en que empieza ese día en Madrid. `mes`, de 1 a 12. */
+export function inicioDiaMadrid(anio: number, mes: number, dia: number): number {
+  const utc = Date.UTC(anio, mes - 1, dia);
+  // En verano Madrid va dos horas por delante; en invierno, una. El cambio de hora nunca es a medianoche.
+  const verano = utc - 2 * HORA_MS;
+  return diaMadrid(verano) === diaMadrid(utc) ? verano : utc - HORA_MS;
+}
+
+export type Trimestre = 1 | 2 | 3 | 4;
+/** Trimestre natural de un día AAAA-MM-DD. */
+export const trimestreDe = (dia: string): Trimestre => (Math.floor((Number(dia.slice(5, 7)) - 1) / 3) + 1) as Trimestre;
+/** Último día de un trimestre, AAAA-MM-DD. */
+export const finDeTrimestre = (anio: number, t: Trimestre): string => `${anio}-${['03-31', '06-30', '09-30', '12-31'][t - 1]}`;

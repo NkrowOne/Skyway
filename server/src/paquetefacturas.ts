@@ -5,8 +5,10 @@ import { fireAlert } from './alerts';
 import { auditSystem } from './audit';
 import { carpetaCopias } from './copiasexternas';
 import { resolveAlertsByDedupe } from './db';
+import { anioMadrid, diaMadrid, inicioDiaMadrid } from './fechamadrid';
 import { cierreDelAnio, ficheroGasto, gastosCsv, gastosDelLibro, leerPdfGasto } from './gastos';
 import { facturasDelLibro, libroRegistroCsv } from './libroregistro';
+import { librosRegistro, libroXlsx } from './librosregistro';
 import { invoiceFilename, invoicePdf } from './routes/billing';
 import { escribirZip } from './zip';
 
@@ -14,8 +16,8 @@ import { escribirZip } from './zip';
  * Paquete anual de facturas para la conservación obligatoria (6 años).
  *
  * Cada año, desde el 1 de febrero, el servidor deja en `<DATA_DIR>/copias/facturas/`
- * el paquete del año anterior: `facturas-AAAA.zip` (libro registro en CSV y el
- * PDF de cada factura expedida, libro de gastos en CSV con sus justificantes, y
+ * el paquete del año anterior: `facturas-AAAA.zip` (libro registro en CSV y en el
+ * Excel oficial, el PDF de cada factura expedida, libro de gastos en CSV con sus justificantes, y
  * un LEEME) y su descriptor `facturas-AAAA.json`. No antes de febrero: las
  * facturas de los proveedores de diciembre llegan en enero, y el paquete no se
  * puede cambiar una vez subido. Mientras, todo va en las copias diarias. El host
@@ -26,11 +28,10 @@ import { escribirZip } from './zip';
  * los `.json`, así que nunca ve un paquete a medias. Un `.zip` sin su `.json`
  * es un resto de un intento interrumpido y se vuelve a generar.
  *
- * Año de una factura: el de su `issued_at` en la hora local del proceso, la
- * misma con la que se numera la serie (`new Date(issuedAt).getFullYear()` en
- * `routes/billing.ts`). Así la factura «2025-0042» va siempre en el paquete de
- * 2025, también la expedida el 31 de diciembre por la noche. En producción el
- * contenedor corre en Europe/Madrid si así se configura `TZ`; sin ella, UTC.
+ * Año de una factura: el de su `issued_at` en Madrid, el mismo con el que se
+ * numera la serie (`anioMadrid`, en `routes/billing.ts`). Así la factura
+ * «2027-0042» va siempre en el paquete de 2027, también la expedida el 31 de
+ * diciembre por la noche, sea cual sea la zona del servidor.
  */
 
 export const FORMATO_PAQUETE_FACTURAS = 1;
@@ -56,9 +57,9 @@ function nombres(anio: number): { zip: string; json: string } {
   return { zip: `facturas-${anio}.zip`, json: `facturas-${anio}.json` };
 }
 
-/** Inicio y fin (excluido) del año en la hora local, la de la numeración de las series. */
+/** Inicio y fin (excluido) del año en Madrid, el de la numeración de las series. */
 function rangoDelAnio(anio: number): { desdeMs: number; hastaMs: number } {
-  return { desdeMs: new Date(anio, 0, 1).getTime(), hastaMs: new Date(anio + 1, 0, 1).getTime() };
+  return { desdeMs: inicioDiaMadrid(anio, 1, 1), hastaMs: inicioDiaMadrid(anio + 1, 1, 1) };
 }
 
 function leeme(anio: number, n: number, gastos: number, sinJustificante: number): string {
@@ -70,6 +71,8 @@ function leeme(anio: number, n: number, gastos: number, sinJustificante: number)
     `- libro-registro-${anio}.csv: libro registro de facturas emitidas del año, el mismo`,
     '  formato que la exportación de Contabilidad. Incluye las anuladas, que conservan',
     '  su número.',
+    `- libros/: los libros registro de emitidas y recibidas de ${anio}, en el Excel oficial`,
+    '  de la Agencia Tributaria.',
     '- facturas/: el PDF de cada factura del libro.',
     `- libro-gastos-${anio}.csv: facturas recibidas y cuotas del año. Una corrección es`,
     '  otra fila en negativo; «anula_a» dice cuál corrige.',
@@ -140,10 +143,14 @@ export async function generarPaqueteFacturas(anio: number): Promise<DescriptorPa
           paso++;
           return { nombre: `libro-gastos-${anio}.csv`, contenido: Buffer.from(gastosCsv(gastos), 'utf8') };
         }
-        const inv = facturas[paso - 3];
+        if (paso === 3) {
+          paso++;
+          return { nombre: `libros/libros-registro-${anio}.xlsx`, contenido: await libroXlsx(librosRegistro(anio, 4)) };
+        }
+        const inv = facturas[paso - 4];
         if (!inv) {
           // Un justificante ilegible detiene el paquete y avisa: es inmutable y no puede salir incompleto.
-          const g = conPdf[paso - 3 - facturas.length];
+          const g = conPdf[paso - 4 - facturas.length];
           if (!g) return null;
           paso++;
           return { nombre: `gastos/${ficheroGasto(g)}`, contenido: await leerPdfGasto(g), mtimeMs: g.apuntado_at };
@@ -200,11 +207,11 @@ let enCurso = false;
  * avisa y se reintenta al día siguiente. Nunca lanza.
  */
 export async function paqueteFacturasTick(ahora: Date): Promise<void> {
-  const dia = `${ahora.getFullYear()}-${ahora.getMonth()}-${ahora.getDate()}`;
-  if (enCurso || ultimoDia === dia || ahora.getTime() < cierreDelAnio(ahora.getFullYear() - 1)) return;
+  const dia = diaMadrid(ahora.getTime());
+  const anio = anioMadrid(ahora.getTime()) - 1;
+  if (enCurso || ultimoDia === dia || ahora.getTime() < cierreDelAnio(anio)) return;
   ultimoDia = dia;
   enCurso = true;
-  const anio = ahora.getFullYear() - 1;
   try {
     await generarPaqueteFacturas(anio);
     resolveAlertsByDedupe(DEDUPE_FALLO);

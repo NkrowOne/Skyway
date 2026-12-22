@@ -8,7 +8,7 @@
 > repos de GitHub y bases de datos sobre Docker, en un único servidor, con panel
 > web, métricas en vivo, dominios con TLS, backups y alertas.
 >
-> Versión de este documento: 0.59.0. Si el código y este documento discrepan,
+> Versión de este documento: 0.60.0. Si el código y este documento discrepan,
 > gana el código (`server/src/`).
 
 ---
@@ -133,15 +133,20 @@ server/src/
   paquetefacturas.ts    paquete anual de facturas para su conservación (6 años): una vez al día, desde el
                         scheduler y desde el 1 de febrero, deja en `DATA_DIR/copias/facturas/` el del año
                         anterior si no existe y hubo facturas o gastos: `facturas-AAAA.zip` (LEEME, libro
-                        registro en CSV y el PDF de cada factura expedida, también las anuladas, y libro de
-                        gastos en CSV con sus justificantes) y, el último, su descriptor `facturas-AAAA.json`
+                        registro en CSV y el PDF de cada factura expedida, también las anuladas, libro de
+                        gastos en CSV con sus justificantes y los dos libros en el Excel oficial) y, el último, su descriptor `facturas-AAAA.json`
                         (`formato`, `anio`, `fichero`, `sha256`, `tamano`, `facturas`, `gastos`, `creado`). El año es el de
-                        `issued_at` en la hora local del proceso, el mismo que numera la serie. Inmutable: con
+                        `issued_at` en Madrid, el mismo que numera la serie. Inmutable: con
                         el descriptor ya escrito no se vuelve a generar. Audita `invoice_archive_created`; un
                         fallo abre la alerta `invoice_archive_failed` y se reintenta al día siguiente. El host lo
                         sube a las copias externas con bloqueo (docs/COPIAS.md)
   libroregistro.ts      libro registro de facturas emitidas en CSV (`facturasDelLibro`, `libroRegistroCsv`),
                         común a `GET /accounting/export.csv` y al paquete anual de facturas
+  librosregistro.ts     libros registro de emitidas y recibidas en el Excel oficial de la Agencia Tributaria,
+                        con sus sumas y comprobaciones (§7.2.1). El fichero lo escribe `xlsx.ts`, sobre `zip.ts`
+  plazosfiscales.ts     calendario fiscal con avisos en «Pendiente» (§7.2.1); fechas y tabla en
+                        `plazosfiscalesesquema.ts`
+  fechamadrid.ts        días, trimestres y años en `Europe/Madrid`, sea cual sea la zona del servidor
   saldofacturas.ts      lo que queda por cobrar y por devolver de cada factura, con sus rectificativas
   cuadro.ts             cuadro de mando de la portada del panel de Nubimio: reúne lo que ya calculan otros módulos
   gastos.ts             gastos y facturas recibidas con su justificante en PDF: apuntar, adjuntar, anular con
@@ -233,6 +238,8 @@ server/src/
                         escritura de cada fila con su tarifa de origen (§7.2.3)
   projectai.ts          IA del proyecto: la clave `skai_` del proyecto, su secreto cifrado con `ai-keys.key`,
                         las variables que reciben sus servicios y su consumo (§7.2.3, rutas en `routes/projectai.ts`)
+  asistente.ts          asistente con IA de una web: conversaciones, máximo del mes, avisos y adicionales
+                        (docs/ASISTENTE.md; apagado de fábrica, esquema en `asistenteesquema.ts`)
   provision.ts          aprovisionamiento (§6.4): qué activa cada producto del catálogo al iniciarse el servicio de un
                         presupuesto aceptado, tabla de trabajos `provision_jobs`, ejecución en fila, reintentos del
                         correo y aviso «Tus servicios están activos»
@@ -1107,7 +1114,7 @@ nunca aplica cambios, y se guarda en el despliegue para no pagarla dos veces.
 | `plans` | `id`, `name`, `slug`, `price_cents`, `currency`, `interval`, cuotas incluidas (`cpu_cores`, `memory_mb`, `disk_mb`, `max_projects`, `max_services`, `max_members`), `modules` (JSON), `is_default`, `archived`, `discount_pct` (descuento comercial % de las cuentas del plan), y el consumo de sus cuentas: `consumption_mode` (`cerrado`/`ampliable`), `cpu_ceiling`, `memory_ceiling_mb` (techos en `ampliable`; null = la cuota) y `overage_products` (JSON: productos del catálogo que cobran el exceso) |
 | `workspaces` | `id`, `name`, `slug`, `plan_id`, overrides de cuota (mismos campos, null = hereda del plan), `modules_override` (concesión del admin), `owner_disabled_modules` (acotado del propietario), `status` (`active`/`suspended`), `billing_email`, `billing_tax_id` (NIF/CIF del cliente), `billing_address` (domicilio fiscal del cliente), `billing_country` (ISO 3166-1 alfa-2, `ES` por defecto), `billing_day`, `discount_pct` (descuento % de la cuenta; null = hereda del plan), `plan_since` (contratación del plan vigente: ancla del aniversario de las cuotas anuales), `last_billed_period_end` (ancla de facturación: fin de lo último facturado), `notes`, y estado de morosidad (`ai_suspended`, `dunning_stage` 0→3, `dunning_since`, `last_dunning_action_at`, `dunning_exempt`) y `server_id` (servidor donde vive la cuenta; null = «Este servidor», §6.8), y el modo de consumo propio: `consumption_mode` (`cerrado`/`ampliable`/`sin_tope`; null = hereda del plan; las cuentas anteriores a 0.46.0 quedan en `sin_tope`), `cpu_ceiling`, `memory_ceiling_mb` |
 | `workspace_plan_periods` | historial de plan **por tramos**: `id`, `workspace_id`, `plan_id` (null = sin plan en ese intervalo), `from_ms`, `to_ms` (null = tramo vigente), y una copia congelada de la tarifa (`plan_name`, `price_cents`, `currency`, `interval`) que solo se usa si el plan se borró del catálogo. Se abre en el alta y se parte en cada cambio de plan, en la misma transacción que `workspaces.plan_id`: el ciclo factura **cada tramo a su precio**, prorrateado por los días servidos |
-| `workspace_invoices` | `id`, `workspace_id`, `series_id` (FK `invoice_series`), `number` (nº correlativo por serie/ejercicio, p. ej. `FRA-2026-0001`), `invoice_type` (`normal`/`simplificada`/`rectificativa`), `rectifies_invoice_id`+`rectify_reason` (si rectificativa), `period_start/end`, `operation_date` (fecha de operación si difiere de la expedición), `status` (`draft`/`issued`/`paid`/`void`), `currency`, `subtotal_cents` (base imponible), `tax_cents`, `tax_rate` (tipo por defecto), `tax_breakdown` (JSON: bases y cuotas **por tipo de IVA**), `vat_regime` (general/exento/inversión SP…), `legal_mentions`, `irpf_rate`+`irpf_cents` (retención), `total_cents`, `lines` (JSON, con `taxRate` por línea), `plan_name`, `issuer_snapshot` (datos fiscales del emisor congelados al emitir), `client_name`+`client_tax_id`+`client_address` (destinatario congelado al emitir), `payment_method` (`bank_transfer`/`stripe`/`card`/`cash`/`other`), `stripe_session_id`, `stripe_url`, `issued_at`, `paid_at`, `locked` (1 = emitida, inmutable), `notes` |
+| `workspace_invoices` | `id`, `workspace_id`, `series_id` (FK `invoice_series`), `number` (nº correlativo por serie/ejercicio, p. ej. `FRA-2026-0001`), `invoice_type` (`normal`/`simplificada`/`rectificativa`), `rectifies_invoice_id`+`rectify_reason`+`rectify_cause` (si rectificativa; la causa del libro registro: `R1`, `R3` o `R4`), `period_start/end`, `operation_date` (fecha de operación si difiere de la expedición), `status` (`draft`/`issued`/`paid`/`void`), `currency`, `subtotal_cents` (base imponible), `tax_cents`, `tax_rate` (tipo por defecto), `tax_breakdown` (JSON: bases y cuotas **por tipo de IVA**), `vat_regime` (general/exento/inversión SP…), `legal_mentions`, `irpf_rate`+`irpf_cents` (retención), `total_cents`, `lines` (JSON, con `taxRate` por línea), `plan_name`, `issuer_snapshot` (datos fiscales del emisor congelados al emitir), `client_name`+`client_tax_id`+`client_address` (destinatario congelado al emitir), `payment_method` (`bank_transfer`/`stripe`/`card`/`cash`/`other`), `stripe_session_id`, `stripe_url`, `issued_at`, `paid_at`, `locked` (1 = emitida, inmutable), `notes` |
 | `qonto_ingresos` | un apunte por ingreso de Qonto ya procesado (§6.13): `qonto_id` (único: idempotencia), `importe_cents`, `moneda`, `referencia`, `ordenante`, `liquidado_en`, `resultado` (`cobrada`/`sin_referencia`/`importe_distinto`/`duplicado`/`ya_cobrada`/`anulada`/`otra_moneda`), `detalle`, `facturas` (ids separados por comas) y `procesado_en` |
 | `invoice_series` | `id`, `code`, `year` (ejercicio; reinicio anual), `prefix`, `padding`, `next_seq` (incremento atómico al emitir), `kind` (`ordinaria`/`rectificativa`/`simplificada`), `UNIQUE(code, year)`. Sustituye al contador global; las rectificativas usan serie propia |
 | `catalog_products` | catálogo multimodular: `id`, `name`, `slug`, `category` (`web`/`ia`/`app`/`hosting`/`bbdd`/`dominio`/`soporte`/`custom`), `billing_model` (`flat_one_off`/`subscription`/`metered`/`tiered`), `price_cents`, `currency`, `interval`, `unit`, `unit_size` (nº de unidades del medidor por unidad de precio; p. ej. 1000000 → precio por 1M tokens con céntimos enteros), `meter` (medidor de uso), `tier_mode` (`graduated`/`volume`), `tax_rate`, `irpf_rate`, `tax_exempt`, `modules` (JSON), `description`, `active`, `archived`, `provision` (JSON: qué activa al contratarse, `{"kind":"none"}` por defecto; §6.4), `portal_offer` (1 = se ofrece en el Área de clientes para ampliar) y `first_charge_months` (meses desde la contratación hasta la primera cuota, 0–60; 0 = desde el primer ciclo; solo productos de cuota) |
@@ -1303,6 +1310,7 @@ en la actividad `plazos_purgados` si borró algo.
 | `documentos` | `documentos` y sus PDF | 5 años desde el fin del contrato, como las aceptaciones. Con una reclamación abierta (`conservar`) no se borran; los propios de Nubimio, tampoco |
 | `facturas` | `workspace_invoices` | Nunca se borran solas: a los 6 años de su emisión se abre un aviso |
 | `gastos` | `gastos` y sus justificantes | Igual que las facturas, desde la fecha del gasto |
+| `asistente` | `asistente_dias` y sus avisos, cierres y cambios de máximo | 6 años desde la factura, que es del mes siguiente. Las conversaciones, 30 días |
 
 Las alertas resueltas tienen su propio plazo, más corto (90 días, `db.ts`).
 Los meses se cuentan por el calendario (UTC).
@@ -4475,7 +4483,7 @@ con el contrato `{error, code}` de §6.6.
 | POST | `/workspaces/:id/invoices` | admin | crea un borrador a medida (`{lines[], periodStart?, periodEnd?, taxRate?, irpfRate?, vatRegime?, operationDate?, notes?}`); cada línea admite su propio `taxRate`. Sin periodo es una factura **puntual** (fecha de hoy; no mueve el ancla ni cuenta como la factura del ciclo); con periodo, 400 si `periodEnd ≤ periodStart` |
 | PATCH | `/invoices/:id` | admin | edita el borrador o transiciona el estado. **El contenido fiscal solo es editable en borrador**; una factura emitida es inmutable (409). Al emitir (`issued`/`paid`) congela emisor y destinatario, asigna nº de serie del ejercicio y bloquea (`locked`). Transiciones válidas: `draft→issued→paid`, `→void`; nunca vuelve a borrador. Anular una factura con rectificativa viva → 409 (sería un doble abono) Al pasar a `paid` admite `paidAt` (ms): la fecha real del cobro, para registrar hoy una transferencia que llegó otro día; ni futura ni anterior a la emisión (400), y 409 si no es un paso a cobrada. Sin ella, hoy. |
 | DELETE | `/invoices/:id` | admin | **solo borradores**; una factura emitida se conserva (409): debe anularse o rectificarse, nunca borrarse |
-| POST | `/invoices/:id/rectify` | admin | crea una **factura rectificativa** (borrador, serie REC) que corrige una emitida (`{reason, lines?, operationDate?}`); sin `lines` es anulación total, con `lines` correctas factura la diferencia; enlaza por `rectifies_invoice_id` |
+| POST | `/invoices/:id/rectify` | admin | crea una **factura rectificativa** (borrador, serie REC) que corrige una emitida (`{reason, cause?, lines?, operationDate?}`; `cause` es la del libro registro: `R1` devolución, baja o descuento, por defecto; `R3` impagada; `R4` error en los datos); sin `lines` es anulación total, con `lines` correctas factura la diferencia; enlaza por `rectifies_invoice_id` |
 | POST | `/invoices/:id/stripe-link` | admin | emite la factura (alta antes del cobro) y crea/reutiliza el enlace de pago Stripe; 400 si el total es ≤ 0 (antes de emitir), 409 si ya se está generando; el enlace guardado se renueva solo si Stripe lo da por caducado (`reused: true` solo si sigue abierto); si Stripe la da por cerrada y cobrada, concilia el cobro como el webhook y responde 400 «ya está pagada»; cerrada con el cobro en curso, 409 sin crear otra. Con URL pública del Área de clientes, la vuelta es su `/clientes/facturas` (nunca el panel). La misma lógica (`enlaceStripeFactura`) la usa el Área de clientes (§6.3), que no emite borradores y crea sesiones solo con tarjeta |
 
 **Motor de factura conforme (RD 1619/2012).** El total se recomputa siempre en
@@ -4514,6 +4522,13 @@ booleanos, igual que el token de GitHub).
 | GET | `/accounting/summary?months=` | admin | `totals` en la moneda principal (facturado/cobrado/pendiente/borrador/anulado, más `draftCount`, `pendingCount`, `overdue`, `overdueCount`, `refund`, `refundCount` y lo facturado y cobrado en el mes en curso: `monthInvoiced`, `monthPaid`), `monthStart`, serie mensual de ingresos y `byClient` completo, sin recorte (`invoiced`, `paid`, `pending`, `overdue`, `count` por cliente y moneda) |
 | GET | `/accounting/invoices?status=` | admin | todas las facturas de todos los clientes (nº, tipo, NIF, base, IVA, IRPF), cada una con `client_name` (el nombre del cliente guardado en la factura: lo que queda si la cuenta ya no existe), `created_at`, `effective_due_at` (el vencimiento guardado al emitir o, si falta, emisión + plazo de pago), `pending_cents` (lo que queda por cobrar tras sus rectificativas), `overdue` (emitida, con saldo por cobrar y fuera de plazo), `emailed_at` (último envío al cliente, o `null`) y `quote_id` y `quote_number` (el presupuesto del que nace, o `null`) |
 | GET | `/accounting/export.csv` | admin | libro registro de facturas emitidas en CSV (nº, tipo, NIF receptor, base, IVA, IRPF, total; guardas anti-inyección de fórmulas) |
+| GET | `/accounting/libros?year=&q=` | admin (y clave de gestión) | libros registro desde el 1 de enero hasta el final del trimestre `q`: `emitidas` y `recibidas` (`filas`, `total` y `trimestres`, con `baseCents`, `ivaCents`, `retencionCents` y `totalCents`), `actividad` y `comprobaciones` (`clave`, `detalle`, `factura` o `gasto`) |
+| GET | `/accounting/libros.xlsx?year=&q=` | admin (y clave de gestión) | los mismos libros en el Excel oficial. Audita `accounting_books_exported` sin datos personales |
+| GET·PUT | `/accounting/actividad` | admin (cambiarla, solo con la sesión del navegador) | actividad de cada asiento: `codigo` (`A` a `D`), `tipo` y `epigrafe` |
+| GET | `/accounting/plazos?year=` | admin (y clave de gestión) | calendario fiscal: los plazos que terminan ese año y se aplican, y `regimenIva` |
+| POST | `/accounting/plazos/:id/presentado` | admin (y clave de gestión) | `{ presentado }`: quita el aviso y guarda fecha y persona; con `false` se deshace |
+| PUT | `/accounting/plazos/:id` | admin + sesión del navegador | `{ desde?, hasta?, domiciliarHasta?, estadoFecha?, nota? }` |
+| PUT | `/accounting/regimen-iva` | admin + sesión del navegador | `{ regimen }`: `trimestral` (por defecto) o `anual` |
 | GET | `/accounting/stripe?year=&month=` | admin (y clave de gestión) | cuadre de los cobros de Stripe del mes o del año: por cobro, bruto, comisión, neto, disponible e ingreso al banco (`payout`), y totales por moneda. Se rellena solo: al cobrar se pide a Stripe la balance transaction del cargo (en segundo plano, con repaso cada 15 min hasta 20 intentos) y `payout.paid` asigna el ingreso; `payout.failed` lanza una alerta crítica. Solo lee de Stripe (`stripecuadre.ts`, tabla `stripe_cobros`). En el endpoint de Stripe hay que añadir `payout.paid` y `payout.failed` |
 | GET | `/accounting/gastos` | admin (y clave de gestión) | gastos y facturas recibidas: `desde`, `hasta` (AAAA-MM-DD, incluidos), `categoria`, `workspaceId`, `sinPdf=1`, `q`, `pagina`, `porPagina`. Devuelve `gastos`, `totales` del filtro entero (`baseCents`, `cuotaIvaCents`, `retencionCents`, `totalCents`, `sinPdf`), `porCategoria`, `porRetencion` (lo retenido por clase: con las fechas de un trimestre, lo que se ingresa en los modelos 111 y 115) y las listas `categorias`, `clases` y `retenciones`. `totalCents` es lo que se paga: base más IVA menos retención |
 | POST | `/accounting/gastos` | admin (y clave de gestión) | apunta un gasto, siempre en euros: `fecha`, `proveedor`, `nif`, `pais`, `numeroFactura`, `concepto`, `categoria`, `baseCents`, `tipoIva`, `cuotaIvaCents`, `clase` (`interior`, `inversion_sujeto_pasivo`, `exenta`, `no_deducible`), `deduciblePct`, `retencionPct`, `retencionCents` y `retencionClase` (`profesional` o `alquiler`; las tres o ninguna, sobre la base y sin reducir el gasto), `workspaceId`, `periodicidad` y `pdf` (`{ nombre, contenido }` en base64, 10 MB, opcional). Comprueba el NIF español, que la cuota y la retención cuadren con la base y su tipo (margen de 0,50 €) y que la factura no esté ya apuntada (409 `duplicate`). Una fecha de un año cerrado da 409 `year_closed`: el año se cierra el 1 de febrero siguiente |
@@ -4549,6 +4564,30 @@ con el resto de la lógica sin React (estado visible de cada factura, filtros,
 orden de los cobros, «Para hacer» y validación del IBAN), que cubre
 `web/test/contabilidad.test.ts`. Ver, editar, rectificar y anular una factura
 siguen en la ficha de su cuenta (Facturación).
+
+**Libros registro** (`librosregistro.ts`). Un Excel con las hojas
+`EXPEDIDAS_INGRESOS` y `RECIBIDAS_GASTOS` de la plantilla oficial de 2026, para
+importarlo en los modelos 303 y 130. Siempre va desde el 1 de enero: la Agencia no
+admite un trimestre suelto. Los días son los de Madrid; el trimestre de una factura
+emitida sale de la operación (o de la expedición) y el de una recibida, del día en
+que se apunta. Una fila por tipo de IVA; la retención, solo en la primera. No
+entran borradores, anuladas ni facturas en otra moneda. Un gasto y su anulación en
+el mismo trimestre se quitan los dos. En la inversión del sujeto pasivo, el 21 % se
+calcula al escribir el libro. La cuota de autónomos va como justificante contable
+(`F6`): el servicio de validación de la Agencia reserva `SF` para el ajuste de la
+prorrata. Las comprobaciones no impiden descargar. Si cambias una columna, comprueba
+un libro con datos inventados en el
+[servicio de validación](https://www2.agenciatributaria.gob.es/wlpl/PACM-SERV/validarLLRs.html);
+nunca con datos reales ni desde el servidor.
+
+**Calendario fiscal** (`plazosfiscales.ts`). Skyway avisa; no presenta ni paga nada.
+Cada plazo tiene una condición que se comprueba al leer (régimen de IVA, gastos con
+retención, operaciones con otro país de la Unión, más de 3.005,06 € con un tercero).
+Los avisos entran en «Pendiente» a 15, 7 y 2 días del límite (el de domiciliar, si
+existe) y siguen hasta marcar el plazo como presentado. Cada escalón es un aviso
+nuevo. Las fechas de `PLAZOS_SEMBRADOS` se añaden en cada arranque sin pisar las
+cambiadas a mano; las de un año nuevo se añaden ahí. En diciembre se avisa si las del
+año siguiente faltan o son provisionales.
 
 ### 7.2.2 Catálogo multimodular, suscripciones y uso
 Facturación de servicios (web, IA, hosting, BBDD, dominios, soporte, a medida)
@@ -4765,8 +4804,16 @@ de la anterior enviado para la factura vencida más antigua (tabla
 `avisos_impago`) y con la fecha que ese aviso comunica ya cumplida, que nunca es
 antes de 7 días desde el envío. Si el plazo se cumple sin aviso, también con
 `emailOnOverdue` desactivado, no se suspende y queda la alerta interna
-`overdue_held`. La factura de un pedido que espera al cobro para empezar no
-entra en la morosidad: sigue su propio recorrido (`docs/PRESUPUESTOS.md`). Su
+`overdue_held`. Siete días antes de la suspensión sale un **segundo aviso** con
+la misma fecha (tabla `recordatorios_impago`): una vez por factura, al menos 3
+días después del primero y con más de uno por delante. No es condición del
+corte: si falla, se reintenta cada 6 horas, queda la alerta interna y la fecha no
+cambia. Al quitar la exención (`dunning_exempt`), el corte queda como mínimo a 7
+días y sale otro aviso con la fecha nueva. La factura de un pedido que espera al
+cobro para empezar no entra en la morosidad: sigue su propio recorrido
+(`docs/PRESUPUESTOS.md`). La del pago al aceptar de un pedido de **inicio manual**
+tampoco hasta que se entrega, es decir, hasta que se inician sus cuotas o
+servicios o se emite la factura del resto: antes se revisa a mano en cada cierre. Su
 abono tampoco, para que no tape otra deuda vencida, salvo que la factura se
 hubiera cobrado. Las
 cuentas exentas (`dunning_exempt`) no entran en ninguna etapa ni reciben avisos. Al **cobrarse** (webhook de Stripe o marca manual)

@@ -33,11 +33,14 @@
  * - Facturas (`workspace_invoices`): nunca se borran solas. Pasados 6 años
  *   desde su emisión se abre un aviso para revisarlas con el asesor.
  * - Gastos (`gastos`, con sus justificantes): igual que las facturas.
+ * - Conversaciones del asistente con IA (`asistente_dias` y lo que las acompaña):
+ *   6 años desde la factura que justifican, que sale el mes siguiente. Sin datos de visitantes.
  *
  * Las alertas resueltas tienen su propio plazo, más corto (`db.ts`, 90 días).
  * Las conversaciones de WhatsApp entrarán aquí cuando exista el bot.
  */
 import { insertAlert, negocioGet, negocioRun, getSetting, setSetting } from './db';
+import { diaDe, purgarRecuento } from './asistente';
 import { auditSystem } from './audit';
 import { purgarContenidos } from './contenidos';
 import { purgarCorreosPreparados } from './correospreparados';
@@ -67,6 +70,7 @@ export const PLAZOS: readonly Plazo[] = [
   { id: 'justificantes', tabla: 'documentos', columna: 'created_at', meses: 72, motivo: 'Facturas y justificantes de pago archivados en Documentos: 6 años (art. 30 Código de Comercio)' },
   { id: 'facturas', tabla: 'workspace_invoices', columna: 'issued_at', meses: 72, motivo: 'Facturas: 6 años (art. 30 Código de Comercio). Solo avisa, no borra' },
   { id: 'gastos', tabla: 'gastos', columna: 'fecha', meses: 72, motivo: 'Facturas recibidas: 6 años (art. 30 Código de Comercio). Solo avisa, no borra' },
+  { id: 'asistente', tabla: 'asistente_dias', columna: 'dia', meses: 73, motivo: 'Recuento del asistente con IA: 6 años desde su factura, que es del mes siguiente' },
 ];
 
 /** El asunto de un correo enviado se vacía a los 30 días. */
@@ -110,6 +114,7 @@ export interface ResultadoPurga {
   /** Fotografías y textos del cliente: 90 días desde que se publica su web. */
   contenidos: number;
   documentos: number;
+  asistente: number;
   /** Facturas con más de 6 años: no se borran, se avisa. */
   facturas_antiguas: number;
   /** Gastos con más de 6 años: igual. */
@@ -164,6 +169,7 @@ export function purgarPlazos(ahora = Date.now()): ResultadoPurga {
         AND at < (SELECT MAX(t.at) FROM textos_legales t WHERE t.documento = textos_legales.documento)`,
     corteAceptaciones,
   );
+  const asistente = purgarRecuento(diaDe(haceMeses(ahora, meses('asistente'))));
   const facturas_antiguas =
     negocioGet<{ n: number }>(
       "SELECT COUNT(*) AS n FROM workspace_invoices WHERE issued_at IS NOT NULL AND issued_at < ?",
@@ -188,7 +194,7 @@ export function purgarPlazos(ahora = Date.now()): ResultadoPurga {
       dedupe_key: 'plazos:gastos_antiguos',
     });
   }
-  return { actividad, correo_enviado, asunto_correo, correos_preparados, captacion, encargos, minutos, respuestas, aceptaciones, declaraciones, contenidos, documentos, facturas_antiguas, gastos_antiguos };
+  return { actividad, correo_enviado, asunto_correo, correos_preparados, captacion, encargos, minutos, respuestas, aceptaciones, declaraciones, contenidos, documentos, asistente, facturas_antiguas, gastos_antiguos };
 }
 
 const CLAVE_ULTIMA = 'plazos:ultima_purga';
@@ -200,11 +206,11 @@ export function plazosTick(ahora = Date.now()): ResultadoPurga | null {
     if (Number.isFinite(ultima) && ahora - ultima < DIA_MS) return null;
     setSetting(CLAVE_ULTIMA, String(ahora));
     const r = purgarPlazos(ahora);
-    const borradas = r.actividad + r.correo_enviado + r.captacion + r.encargos + r.minutos + r.respuestas + r.aceptaciones + r.declaraciones + r.contenidos + r.documentos;
+    const borradas = r.actividad + r.correo_enviado + r.captacion + r.encargos + r.minutos + r.respuestas + r.aceptaciones + r.declaraciones + r.contenidos + r.documentos + r.asistente;
     if (borradas > 0) {
       auditSystem(
         'plazos_purgados',
-        `actividad ${r.actividad}, correo ${r.correo_enviado}, captación ${r.captacion}, encargos ${r.encargos}, minutos ${r.minutos}, respuestas ${r.respuestas}, aceptaciones ${r.aceptaciones}, declaraciones ${r.declaraciones}, contenidos ${r.contenidos}, documentos ${r.documentos}`,
+        `actividad ${r.actividad}, correo ${r.correo_enviado}, captación ${r.captacion}, encargos ${r.encargos}, minutos ${r.minutos}, respuestas ${r.respuestas}, aceptaciones ${r.aceptaciones}, declaraciones ${r.declaraciones}, contenidos ${r.contenidos}, documentos ${r.documentos}, asistente ${r.asistente}`,
       );
     }
     return r;

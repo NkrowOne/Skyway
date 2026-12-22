@@ -141,6 +141,8 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 | `GET /api/portal/accounts/:ws/catalog` | Servicios que se pueden pedir → `{ currency, autoQuote, items }` |
 | `POST /api/portal/accounts/:ws/upgrades` | `{ externalId, items: [{ productId, qty }], message? }` → `{ requestId, created, quote }` |
 | `GET /api/portal/accounts/:ws/ai` | Estado de la IA, claves y consumo del ciclo |
+| `GET /api/portal/accounts/:ws/asistentes` | Conversaciones del asistente con IA de cada web ([ASISTENTE.md](ASISTENTE.md)). `assistants` del resumen dice cuántas hay |
+| `PUT /api/portal/accounts/:ws/asistentes/:id/tope` | Máximo de conversaciones al mes que elige el cliente |
 | `POST /api/portal/accounts/:ws/ai/keys` | `{ name }` → `201 { key, apiKey }` (el secreto, una sola vez) |
 | `DELETE /api/portal/accounts/:ws/ai/keys/:keyId` | Revoca una clave → `{ ok: true }` |
 | `POST /api/portal/accounts/:ws/mail/mailboxes` | `{ domainId, localPart, displayName?, quotaMb? }` → `201 { mailbox, password }` |

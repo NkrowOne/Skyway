@@ -235,7 +235,7 @@ describe('año cerrado', () => {
   it('el paquete anual lleva el libro y los justificantes, y no se hace antes de febrero', async () => {
     const descriptor = path.join(carpetaPaquetesFacturas(), 'facturas-2030.json');
     reiniciarPaqueteFacturasTick();
-    await paqueteFacturasTick(new Date(2031, 0, 31, 23));
+    await paqueteFacturasTick(new Date(2031, 0, 31, 22));
     expect(fs.existsSync(descriptor)).toBe(false);
     await paqueteFacturasTick(new Date(2031, 1, 1, 5));
     expect(JSON.parse(fs.readFileSync(descriptor, 'utf8'))).toMatchObject({ formato: 1, facturas: 0, gastos: 1 });

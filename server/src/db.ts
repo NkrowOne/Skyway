@@ -1,8 +1,10 @@
 import Database from 'better-sqlite3';
 import { crearEsquemaDocumentos } from './documentosesquema';
+import { crearEsquemaAsistente } from './asistenteesquema';
 import { crearEsquemaContenidos } from './contenidosesquema';
 import { crearEsquemaCorreosPreparados } from './correospreparadosesquema';
 import { crearEsquemaGastos } from './gastosesquema';
+import { crearEsquemaPlazos } from './plazosfiscalesesquema';
 import { crearEsquemaRegistrosDespliegue } from './registrosdespliegueesquema';
 import { exigirCambioPermitido, exigirCuentaViva } from './cuentasuprimida';
 import crypto from 'crypto';
@@ -707,6 +709,7 @@ export function initDb(): void {
   ensureColumn('workspace_invoices', 'invoice_type', "TEXT NOT NULL DEFAULT 'normal'");
   ensureColumn('workspace_invoices', 'rectifies_invoice_id', 'TEXT');
   ensureColumn('workspace_invoices', 'rectify_reason', 'TEXT');
+  ensureColumn('workspace_invoices', 'rectify_cause', "TEXT CHECK (rectify_cause IN ('R1', 'R3', 'R4'))");
   ensureColumn('workspace_invoices', 'operation_date', 'INTEGER');
   ensureColumn('workspace_invoices', 'tax_breakdown', "TEXT NOT NULL DEFAULT '[]'");
   ensureColumn('workspace_invoices', 'vat_regime', "TEXT NOT NULL DEFAULT 'general'");
@@ -1192,6 +1195,9 @@ export function initDb(): void {
   ensureColumn('documentos', 'fin_uso_at', 'INTEGER');
   // Gastos y facturas recibidas (esquema en `gastosesquema.ts`).
   crearEsquemaGastos(db);
+  crearEsquemaPlazos(db);
+  // Conversaciones del asistente con IA (esquema en `asistenteesquema.ts`).
+  crearEsquemaAsistente(db);
   // Fotografías y textos que sube el cliente para su web (esquema en `contenidosesquema.ts`).
   crearEsquemaContenidos(db);
   // Registros de los despliegues, en su tabla (esquema en `registrosdespliegueesquema.ts`).
@@ -4378,7 +4384,7 @@ export function getInvoice(invoiceId: string): InvoiceRow | undefined {
 
 /** Valores por defecto de las columnas fiscales/opcionales de una factura nueva. */
 const INVOICE_DEFAULTS = {
-  series_id: null, number: null, invoice_type: 'normal', rectifies_invoice_id: null, rectify_reason: null,
+  series_id: null, number: null, invoice_type: 'normal', rectifies_invoice_id: null, rectify_reason: null, rectify_cause: null,
   operation_date: null, tax_breakdown: '[]', vat_regime: 'general', legal_mentions: null,
   irpf_rate: 0, irpf_cents: 0, issuer_snapshot: null, client_name: null, client_tax_id: null,
   client_address: null, client_country: null, origin: 'manual', plan_name: null, payment_method: null, stripe_session_id: null,
@@ -4394,13 +4400,13 @@ export function createInvoice(row: InvoiceCore & Partial<InvoiceRow>): InvoiceRo
   const full: InvoiceRow = { ...INVOICE_DEFAULTS, ...row, id: id('inv'), created_at: now() };
   stmt(
     `INSERT INTO workspace_invoices (
-       id, workspace_id, series_id, number, invoice_type, rectifies_invoice_id, rectify_reason,
+       id, workspace_id, series_id, number, invoice_type, rectifies_invoice_id, rectify_reason, rectify_cause,
        period_start, period_end, operation_date, status, currency, subtotal_cents, tax_cents, tax_rate,
        tax_breakdown, vat_regime, legal_mentions, irpf_rate, irpf_cents, total_cents, lines, plan_name,
        issuer_snapshot, client_name, client_tax_id, client_address, client_country, origin, payment_method, stripe_session_id,
        stripe_url, issued_at, due_at, paid_at, locked, notes, created_at)
      VALUES (
-       @id, @workspace_id, @series_id, @number, @invoice_type, @rectifies_invoice_id, @rectify_reason,
+       @id, @workspace_id, @series_id, @number, @invoice_type, @rectifies_invoice_id, @rectify_reason, @rectify_cause,
        @period_start, @period_end, @operation_date, @status, @currency, @subtotal_cents, @tax_cents, @tax_rate,
        @tax_breakdown, @vat_regime, @legal_mentions, @irpf_rate, @irpf_cents, @total_cents, @lines, @plan_name,
        @issuer_snapshot, @client_name, @client_tax_id, @client_address, @client_country, @origin, @payment_method, @stripe_session_id,
@@ -6391,6 +6397,15 @@ function ensureRenovacionesSchema(): void {
       enviado_en INTEGER,
       limite_en INTEGER,
       PRIMARY KEY (workspace_id, etapa, invoice_id)
+    );
+    -- Segundo aviso, 7 días antes de suspender. Aparte de "avisos_impago" porque
+    -- no autoriza el corte: solo recuerda la fecha que ya dio el primero.
+    CREATE TABLE IF NOT EXISTS recordatorios_impago (
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      invoice_id TEXT NOT NULL,
+      intento_en INTEGER NOT NULL,
+      enviado_en INTEGER,
+      PRIMARY KEY (workspace_id, invoice_id)
     );
     CREATE TABLE IF NOT EXISTS cortes_impago (
       workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
