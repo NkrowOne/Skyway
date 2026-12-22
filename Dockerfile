@@ -7,23 +7,28 @@
 
 # ---------- build: compila la web y el servidor ----------
 FROM node:22.24.0-alpine AS build
-RUN apk add --no-cache python3 make g++
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY server/package.json server/
 COPY web/package.json web/
-RUN npm ci --no-audit --no-fund
+# --ignore-scripts: ningún paquete ejecuta código suyo al instalarse, así que uno
+# manipulado no puede tocar la imagen en ese momento. No hace falta compilar nada:
+# better-sqlite3 trae dentro su binario para Alpine (amd64 y arm64), comprobado por
+# package-lock.json, y esbuild (vite) llega como paquete opcional.
+# ssh2 (de dockerode) se queda sin su acelerador nativo: aquí Docker va por el socket.
+RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY server server
 COPY web web
 RUN npm run build
 
 # ---------- prod-deps: solo dependencias de producción del servidor ----------
 FROM node:22.24.0-alpine AS prod-deps
-RUN apk add --no-cache python3 make g++
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY server/package.json server/
-RUN npm ci -w server --omit=dev --no-audit --no-fund
+RUN npm ci -w server --omit=dev --ignore-scripts --no-audit --no-fund
+# Falla aquí, y no al arrancar, si una versión futura vuelve a necesitar compilarse.
+RUN node -e "new (require('better-sqlite3'))(':memory:').exec('select 1')"
 
 # ---------- runtime ----------
 FROM node:22.24.0-alpine
