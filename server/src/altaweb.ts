@@ -668,10 +668,14 @@ async function asegurarWeb(a: AltaRow): Promise<AltaRow> {
   if (conflicto) throw new FalloPaso(conflicto, false);
   const { domains, sinPareja } = dominiosConPareja([dominio], { claim });
 
+  const { files } = await listarSitio(maqueta.id);
   const cfg: ImageConfig = {
     image: imagenServidorWeb(),
     port: 80,
     staticSite: {},
+    // La web informa del recuento en su página de privacidad. Una maqueta
+    // anterior a esa página no lo hace: no se cuenta hasta añadirla.
+    visitas: files.some((f) => f.path === 'privacidad.html') ? 'auto' : false,
     healthcheckPath: '/.skyway/health',
     domains,
     dominiosSinPareja: sinPareja.length > 0 ? sinPareja : undefined,
@@ -686,7 +690,6 @@ async function asegurarWeb(a: AltaRow): Promise<AltaRow> {
   a = actualizar(a.id, { servicio_id: servicio.id });
 
   // Copia de la maqueta, sin lo que solo es de la propuesta.
-  const { files } = await listarSitio(maqueta.id);
   let copiados = 0;
   for (const f of files) {
     let contenido = await leerArchivo(maqueta.id, f.path, MAX_BYTES_SITIO);

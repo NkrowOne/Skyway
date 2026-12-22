@@ -33,7 +33,7 @@ siguen igual.
 
 | `config.visitas` | Significado |
 |---|---|
-| `'auto'` | Como nace todo servicio nuevo. Mide si el proyecto no tiene cuenta o si su cuenta ha aceptado el contrato de encargo y las condiciones de dominios. |
+| `'auto'` | Como nace todo servicio nuevo. Mide si el proyecto no tiene cuenta o si su cuenta ha aceptado el contrato de encargo y las condiciones de dominios. Las maquetas (`maqueta-<slug>`) no miden: diría si un negocio ha abierto su propuesta. |
 | `true` | Mide. Lo activa una persona en Ajustes del servicio → Visitas. |
 | `false` o ausente | No mide. Así siguen los servicios anteriores a la 0.52.0. |
 
@@ -57,7 +57,9 @@ lo que no está en la lista nunca llega al registro. Lo hace un segundo router,
 - Topes por web y día: 200 páginas y 60 procedencias. El resto suma en «otras».
 - Conservación (`plazos.ts`): totales, 25 meses; páginas y procedencias, 13 meses.
 - Sin cookies ni identificadores no hace falta aviso de consentimiento, pero la
-  política de privacidad de la web debe informar del recuento.
+  política de privacidad de la web debe informar del recuento. El alta automática
+  (`altaweb.ts`) solo lo activa si la web trae `privacidad.html`, que genera
+  `herramientas/maquetas` de Nubimio.
 
 ## API
 

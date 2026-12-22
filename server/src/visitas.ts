@@ -109,6 +109,8 @@ export function origenDe(referer: string): string {
  */
 function reservado(tramo: string): boolean {
   if (tramo.includes('@') || /\d{6,}/.test(tramo)) return true;
+  // Un código corto: mayúsculas, minúsculas y números mezclados («aB3dE5gH»).
+  if (tramo.length >= 6 && /\p{Lu}/u.test(tramo) && /\p{Ll}/u.test(tramo) && /\d/.test(tramo)) return true;
   if (tramo.length < 16) return false;
   if (/^[0-9a-f-]+$/i.test(tramo) && /\d/.test(tramo)) return true;
   // Palabras en minúsculas separadas por guiones, con o sin extensión: un título.

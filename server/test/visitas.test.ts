@@ -152,7 +152,7 @@ describe('qué se guarda de la dirección y de la procedencia', () => {
       '/ni%C3%B1os': '/niños',
       '/presupuesto/3q2-7wAbCdEfGhIjKlMnOpQrStUvWxYz0123456789_': '/presupuesto/…',
       '/r/550e8400-e29b-41d4-a716-446655440000': '/r/…', '/baja/ana@correo.es': '/baja/…', '/baja/ana%40correo.es': '/baja/…',
-      '/tel/600123456': '/tel/…', '/t/abcdefabcdefabcdefabcdefabcdefabcdef': '/t/…',
+      '/tel/600123456': '/tel/…', '/v/aB3dE5gH': '/v/…', '/Carta2027': '/…', '/t/abcdefabcdefabcdefabcdefabcdefabcdef': '/t/…',
     };
     for (const [entra, sale] of Object.entries(casos)) expect(rutaPublica(entra), entra).toBe(sale);
     expect(rutaPublica(`/${'ab/'.repeat(200)}`).length).toBeLessThanOrEqual(120);
@@ -258,6 +258,8 @@ describe('qué webs miden', () => {
     const { visitas: _, ...antes } = s.config as unknown as Record<string, unknown>;
     expect(mideVisitas({ ...s, config: antes as never })).toBe(false);
     expect(mideVisitas(crear(p, 'no', 'no.test', { visitas: false }))).toBe(false);
+    // Una maqueta es para un solo negocio.
+    expect(mideVisitas(crear(p, 'maqueta-luna', 'luna.test'))).toBe(false);
   });
 
   it('sin medir, las etiquetas y el nombre del router son los de siempre; midiendo, otro router con registro', () => {
