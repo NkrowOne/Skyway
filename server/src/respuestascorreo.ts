@@ -220,8 +220,11 @@ export function respuestaDeJmap(e: any): Respuesta {
   const de = Array.isArray(e.from) && typeof e.from[0]?.email === 'string' ? e.from[0].email.trim().toLowerCase() : '';
   const t = Date.parse(e.receivedAt);
   // La cabecera `From` se puede falsificar: solo cuenta si el servidor que lo
-  // recibió comprobó DMARC (o DKIM y SPF) del remitente.
-  const resultados = Array.isArray(e['header:Authentication-Results:asText:all']) ? e['header:Authentication-Results:asText:all'].join('\n') : '';
+  // recibió comprobó DMARC (o DKIM y SPF) del remitente. Ese servidor pone la
+  // suya encima de todas; las de debajo venían en el correo y las puede haber
+  // escrito quien lo envió.
+  const cabeceras = e['header:Authentication-Results:asText:all'];
+  const resultados = Array.isArray(cabeceras) && typeof cabeceras[0] === 'string' ? cabeceras[0] : '';
   const autenticado = /\bdmarc=pass\b/i.test(resultados) || (/\bdkim=pass\b/i.test(resultados) && /\bspf=pass\b/i.test(resultados));
   return { id: String(e.id), de, asunto: typeof e.subject === 'string' ? e.subject : '', texto, recibidaAt: Number.isFinite(t) ? t : Date.now(), autenticado };
 }

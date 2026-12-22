@@ -321,3 +321,25 @@ describe('contestar', () => {
     expect(r.startsWith('<mensaje-0@ejemplo.es>') && r.endsWith('<ultimo@ejemplo.es>')).toBe(true);
   });
 });
+
+describe('las credenciales de los buzones', () => {
+  const RUTA = '/api/captacion-admin/buzones/captacion';
+  const vivas = () => ({ claves: mw.apiKeys.filter((k) => !k.revokedAt).length, contrasenas: mw.appPasswords.filter((a) => !a.revokedAt).length });
+
+  it('la clave de envío lleva un límite diario, y volver a conectar deja solo las nuevas', async () => {
+    const r = await call('POST', `${RUTA}/conectar`, persona(), { buzon: 'respuestas@nubimio.test' });
+    expect(r.json.sinRevocar).toEqual([]);
+    expect(vivas()).toEqual({ claves: 1, contrasenas: 1 });
+    const alta = mw.calls.filter((p) => p.path === '/api/apikeys' && p.method === 'POST').at(-1)!;
+    expect(alta.body).toMatchObject({ dailyLimit: 100 });
+  });
+
+  it('si falla una revocación, la otra se hace igual y se dice cuál queda', async () => {
+    mw.fallarRevocacionContrasena = true;
+    const r = await app.inject({ method: 'DELETE', url: RUTA, headers: persona() });
+    mw.fallarRevocacionContrasena = false;
+    expect(r.json().sinRevocar).toEqual(['contrasena']);
+    expect(vivas()).toEqual({ claves: 0, contrasenas: 1 });
+    expect(JSON.stringify(listAudit({ limit: 5 }))).toContain('sin revocar en Mailway: la contraseña de aplicación');
+  });
+});

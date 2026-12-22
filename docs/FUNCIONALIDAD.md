@@ -3723,7 +3723,7 @@ cubre y lo que queda fuera, está en [PANEL-PENDIENTES.md](PANEL-PENDIENTES.md).
 Tras cobrar un presupuesto con una línea de tipo `web` (el Pack Arranque) o `mailboxes` («Solo correo»), el
 cliente queda con su web publicada, su dominio y sus buzones sin que nadie
 intervenga. Cada paso es una tarea (`altas_web`, una por presupuesto) que
-avanza sola desde la tarea programada (`altasTick`) y guarda su estado antes de
+avanza automáticamente desde la tarea programada (`altasTick`) y guarda su estado antes de
 seguir: repetir no duplica nada.
 
 - **Estados**: `esperando_dominio` → (`esperando_pago_extra`) → `registrando` →

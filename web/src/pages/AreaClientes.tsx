@@ -921,29 +921,40 @@ function BuzonesCaptacion() {
   );
 }
 
+/** `sinRevocar`: credenciales anteriores que siguen activas en Mailway. */
+interface RespuestaBuzones {
+  buzones: BuzonCaptacion[];
+  sinRevocar: ('contrasena' | 'clave')[];
+}
+
 function FilaBuzon({ b }: { b: BuzonCaptacion }) {
   const toast = useToast();
   const queryClient = useQueryClient();
   const [buzon, setBuzon] = useState(b.buzon ?? '');
   const [quitando, setQuitando] = useState(false);
   const { titulo, texto } = TEXTO_BUZON[b.uso];
+  // Una credencial que sigue activa en Mailway no se puede callar: hay que revocarla allí.
+  const avisar = (hecho: string, sinRevocar: RespuestaBuzones['sinRevocar']) => {
+    const nombres = sinRevocar.map((c) => (c === 'contrasena' ? 'la contraseña de aplicación anterior' : 'la clave de envío anterior'));
+    if (nombres.length === 0) toast(hecho, 'ok');
+    else toast(`${hecho}, pero no se ha podido revocar ${nombres.join(' ni ')}. Hay que revocarla en Mailway.`, 'err');
+  };
   const poner = (r: { buzones: BuzonCaptacion[] }) => queryClient.setQueryData(['captacion-buzones'], { buzones: r.buzones });
   const conectar = useMutation({
-    mutationFn: () => api.post<{ buzones: BuzonCaptacion[] }>(`/captacion-admin/buzones/${b.uso}/conectar`, { buzon: buzon.trim() }),
+    mutationFn: () => api.post<RespuestaBuzones>(`/captacion-admin/buzones/${b.uso}/conectar`, { buzon: buzon.trim() }),
     onSuccess: (r) => {
       poner(r);
-      toast('Buzón conectado', 'ok');
+      avisar('Buzón conectado', r.sinRevocar);
     },
     onError: (err: Error) => toast(err.message, 'err'),
   });
   const quitar = useMutation({
-    mutationFn: () => api.del<{ buzones: BuzonCaptacion[]; revocada: boolean }>(`/captacion-admin/buzones/${b.uso}`),
+    mutationFn: () => api.del<RespuestaBuzones>(`/captacion-admin/buzones/${b.uso}`),
     onSuccess: (r) => {
       setQuitando(false);
       setBuzon('');
       poner(r);
-      if (r.revocada) toast('Buzón desconectado', 'ok');
-      else toast('Buzón desconectado, pero su contraseña de aplicación sigue en Mailway: revócala allí.', 'err');
+      avisar('Buzón desconectado', r.sinRevocar);
     },
     onError: (err: Error) => toast(err.message, 'err'),
   });

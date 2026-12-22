@@ -457,7 +457,7 @@ describe('cierre', () => {
 
   it('quitar un buzón revoca su contraseña', async () => {
     const r = await call('DELETE', '/api/captacion-admin/buzones/soporte', admin());
-    expect(r.json.revocada).toBe(true);
+    expect(r.json.sinRevocar).toEqual([]);
     expect(mw.appPasswords.filter((a) => a.mailboxId === 'mbx_soporte' && !a.revokedAt)).toHaveLength(0);
   });
 });
