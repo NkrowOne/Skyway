@@ -86,16 +86,16 @@ beforeAll(async () => {
   r = await call('PATCH', `/api/workspaces/${ws}`, { billingTaxId: 'A11111119', billingAddress: 'Calle Mayor 1, 28001 Madrid' });
   expect(r.status).toBe(200);
 
-  // Dos expedidas en 2025 (una el 31 de diciembre por la noche, hora local),
+  // Dos expedidas en 2025 (una el 31 de diciembre por la noche, hora de Madrid),
   // un borrador y una expedida en 2026: solo las dos primeras van al paquete.
   const a = await factura(ws, 10000, true);
   const b = await factura(ws, 20000, true);
   const borrador = await factura(ws, 5000, false);
   const otroAnio = await factura(ws, 7000, true);
   updateInvoice(a, { issued_at: new Date(ANIO, 5, 15, 12).getTime() });
-  updateInvoice(b, { issued_at: new Date(ANIO, 11, 31, 23, 30).getTime() });
+  updateInvoice(b, { issued_at: Date.parse(`${ANIO}-12-31T23:30:00+01:00`) });
   updateInvoice(borrador, { period_start: new Date(ANIO, 3, 1).getTime() });
-  updateInvoice(otroAnio, { issued_at: new Date(ANIO + 1, 0, 1, 0, 30).getTime() });
+  updateInvoice(otroAnio, { issued_at: Date.parse(`${ANIO + 1}-01-01T00:30:00+01:00`) });
 });
 
 afterAll(async () => {
@@ -142,6 +142,7 @@ describe('paquete anual de facturas', () => {
       const pdfs = nombres.filter((n) => n.startsWith('facturas/'));
       expect(nombres).toContain('LEEME.txt');
       expect(nombres).toContain(`libro-registro-${ANIO}.csv`);
+      expect(nombres).toContain(`libros/libros-registro-${ANIO}.xlsx`);
       expect(pdfs).toHaveLength(2);
       expect(pdfs.every((n) => /^facturas\/factura-[A-Za-z0-9._-]+\.pdf$/.test(n))).toBe(true);
       const pdf = await leerEntradaZip(fh, bytes.length, entradas.find((e) => e.nombre === pdfs[0])!, 10 * 1024 * 1024);
@@ -149,7 +150,7 @@ describe('paquete anual de facturas', () => {
       const csv = (await leerEntradaZip(fh, bytes.length, entradas.find((e) => e.nombre === `libro-registro-${ANIO}.csv`)!, 1024 * 1024)).toString('utf8');
       const filas = csv.split('\n');
       expect(filas).toHaveLength(3);
-      expect(csv).toBe(libroRegistroCsv(facturasDelLibro({ desdeMs: new Date(ANIO, 0, 1).getTime(), hastaMs: new Date(ANIO + 1, 0, 1).getTime() })));
+      expect(csv).toBe(libroRegistroCsv(facturasDelLibro({ desdeMs: Date.parse(`${ANIO}-01-01T00:00:00+01:00`), hastaMs: Date.parse(`${ANIO + 1}-01-01T00:00:00+01:00`) })));
       expect(filas.slice(1).every((f) => f.includes(',issued,'))).toBe(true);
     } finally {
       await fh.close();

@@ -22,9 +22,9 @@ vi.mock('../src/mailer', async (importOriginal) => {
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { exigibleAlTerminar, textoAvisoImpago } from '../src/avisosimpago';
-import { dunningTick } from '../src/billingauto';
+import { dunningTick, reactivateWorkspaceIfCurrent } from '../src/billingauto';
 import { esAvisoInterno, savePortalSettings } from '../src/brandmail';
-import { closeDb, createUser, getWorkspace, initDb, insertApiToken, listWorkspaceAlerts, updateInvoice } from '../src/db';
+import { closeDb, createUser, getInvoice, getWorkspace, initDb, insertApiToken, listWorkspaceAlerts, negocioRun, updateInvoice } from '../src/db';
 import type { InvoiceLine, InvoiceRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
 
@@ -106,7 +106,7 @@ beforeAll(async () => {
   expect(r.status, JSON.stringify(r.json)).toBe(200);
   r = await call('PUT', '/api/billing/automation', { dunningGraceDays: 14, dunningCancelDays: 44 });
   expect(r.status, JSON.stringify(r.json)).toBe(200);
-  savePortalSettings({ publicUrl: 'https://nubimio.test' });
+  savePortalSettings({ publicUrl: 'https://nubimio.test', supportEmail: 'hola@nubimio.test' });
 });
 
 afterAll(async () => {
@@ -175,7 +175,7 @@ describe('aviso de impago al cliente', () => {
     expect(await pasar(43)).toBe(2);
     expect(await pasar(44)).toBe(3);
     expect(await pasar(60)).toBe(3);
-    const asuntos = avisosA('pagos@etapas.test').map((e) => String(e.msg.subject));
+    const asuntos = avisosA('pagos@etapas.test').map((e) => String(e.msg.subject)).filter((a) => !a.startsWith('Recordatorio'));
     expect(asuntos).toHaveLength(3);
     expect(asuntos[0]).toContain('Factura pendiente de pago');
     expect(asuntos[1]).toContain('Servicio suspendido');
@@ -232,6 +232,122 @@ describe('aviso de impago al cliente', () => {
     dunningTick(Date.now());
     await asentar();
     expect(avisosA('pagos@exenta.test')).toHaveLength(0);
+  });
+
+  describe('segundo aviso, 7 días antes de la suspensión', () => {
+    const recordatorios = (email: string) => avisosA(email).filter((e) => String(e.msg.subject).startsWith('Recordatorio'));
+    const ciclo = async (ms: number) => {
+      dunningTick(ms);
+      dunningTick(ms);
+      await asentar();
+    };
+    const dia = (ms: number) => new Date(ms).toLocaleDateString('es-ES', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Madrid' });
+
+    it('sale el día 7, una vez y con la fecha del primero', async () => {
+      const t0 = Date.now();
+      const ws = await cuenta('Segundo', 'pagos@segundo.test');
+      const id = await facturaVencida(ws, 5000, 0);
+      const vence = getInvoice(id)!.due_at!;
+      await ciclo(t0 + 1000);
+      await ciclo(vence + 7 * DAY - 1);
+      expect(recordatorios('pagos@segundo.test')).toHaveLength(0);
+      await ciclo(vence + 7 * DAY);
+      await ciclo(vence + 8 * DAY);
+      const [uno, ...resto] = recordatorios('pagos@segundo.test');
+      expect(resto).toHaveLength(0);
+      expect(uno.msg.subject).toBe('Recordatorio: factura pendiente de pago · Nubimio');
+      const texto = String(uno.msg.text);
+      expect(texto).toContain(`Suspensión prevista: ${dia(vence + 14 * DAY)}`);
+      expect(texto).toContain('ES9121000418450200051332');
+      expect(texto).toMatch(/escríbenos a \S+@\S+ antes de esa fecha/);
+      await ciclo(vence + 14 * DAY);
+      expect(getWorkspace(ws)?.dunning_stage).toBe(2);
+      expect(recordatorios('pagos@segundo.test')).toHaveLength(1);
+    });
+
+    it('si el primero salió tarde y el corte queda a 7 días, el segundo espera 3', async () => {
+      const t0 = Date.now();
+      const ws = await cuenta('Tarde', 'pagos@tarde.test');
+      await facturaVencida(ws, 5000, 30);
+      await ciclo(t0);
+      await ciclo(t0 + 2 * DAY);
+      expect(recordatorios('pagos@tarde.test')).toHaveLength(0);
+      await ciclo(t0 + 3 * DAY);
+      expect(recordatorios('pagos@tarde.test')).toHaveLength(1);
+      expect(String(recordatorios('pagos@tarde.test')[0].msg.text)).toContain(`Suspensión prevista: ${dia(t0 + 7 * DAY)}`);
+    });
+
+    it('sin el primero enviado no sale el segundo', async () => {
+      const t0 = Date.now();
+      const ws = await cuenta('Sin primero', 'pagos@sinprimero.test');
+      await facturaVencida(ws, 5000, 0);
+      smtp.fallar = true;
+      await ciclo(t0 + 1000);
+      await ciclo(t0 + 8 * DAY);
+      smtp.fallar = false;
+      await ciclo(t0 + 9 * DAY);
+      expect(avisosA('pagos@sinprimero.test').map((e) => String(e.msg.subject))).toEqual(['Factura pendiente de pago · Nubimio']);
+    });
+
+    it('si paga antes no sale, y otro impago empieza de cero', async () => {
+      const t0 = Date.now();
+      const ws = await cuenta('Paga', 'pagos@paga.test');
+      const id = await facturaVencida(ws, 5000, 0);
+      await ciclo(t0 + 1000);
+      updateInvoice(id, { status: 'paid', paid_at: t0 + 6 * DAY });
+      reactivateWorkspaceIfCurrent(ws);
+      await ciclo(t0 + 8 * DAY);
+      expect(recordatorios('pagos@paga.test')).toHaveLength(0);
+      const otra = await facturaVencida(ws, 5000, 0);
+      updateInvoice(otra, { due_at: t0 + 10 * DAY });
+      await ciclo(t0 + 10 * DAY + 1000);
+      await ciclo(t0 + 17 * DAY);
+      expect(avisosA('pagos@paga.test')).toHaveLength(3);
+      expect(recordatorios('pagos@paga.test')).toHaveLength(1);
+    });
+
+    it('si falla, alerta y reintenta, y el corte sigue en su fecha', async () => {
+      const t0 = Date.now();
+      const ws = await cuenta('Falla', 'pagos@falla.test');
+      await facturaVencida(ws, 5000, 0);
+      const fallos = () => listWorkspaceAlerts(ws, false).filter((a) => a.type === 'overdue_notice_failed' && !a.resolved_at);
+      await ciclo(t0 + 1000);
+      smtp.fallar = true;
+      await ciclo(t0 + 8 * DAY);
+      expect(fallos()).toHaveLength(1);
+      expect(fallos()[0].title).toContain('segundo aviso');
+      await ciclo(t0 + 13.5 * DAY);
+      smtp.fallar = false;
+      await ciclo(t0 + 14 * DAY + 1000);
+      expect(getWorkspace(ws)?.dunning_stage).toBe(2);
+      expect(recordatorios('pagos@falla.test')).toHaveLength(0);
+      expect(fallos()).toHaveLength(0);
+    });
+
+    it('mientras está exenta no recibe nada, y al quitar la exención tiene 7 días más', async () => {
+      const ws = await cuenta('Discute', 'pagos@discute.test');
+      const id = await facturaVencida(ws, 5000, 0);
+      const t0 = Date.now();
+      await ciclo(t0);
+      expect((await call('PATCH', `/api/workspaces/${ws}`, { dunningExempt: true })).status).toBe(200);
+      await ciclo(t0 + 40 * DAY);
+      expect(getWorkspace(ws)?.dunning_stage).toBe(1);
+      expect(avisosA('pagos@discute.test')).toHaveLength(1);
+      // Han pasado 20 días: la fecha comunicada ya se cumplió y, sin el aplazamiento, el corte sería inmediato.
+      updateInvoice(id, { due_at: t0 - 20 * DAY });
+      negocioRun('UPDATE avisos_impago SET enviado_en = ?, limite_en = ? WHERE workspace_id = ?', t0 - 20 * DAY, t0 - 6 * DAY, ws);
+      negocioRun('INSERT INTO recordatorios_impago (workspace_id, invoice_id, intento_en, enviado_en) VALUES (?, ?, ?, ?)', ws, id, t0 - 13 * DAY, t0 - 13 * DAY);
+      expect((await call('PATCH', `/api/workspaces/${ws}`, { dunningExempt: false })).status).toBe(200);
+      const quitada = Date.now();
+      await ciclo(quitada);
+      expect(getWorkspace(ws)?.dunning_stage).toBe(1);
+      expect(String(recordatorios('pagos@discute.test')[0].msg.text)).toContain(`Suspensión prevista: ${dia(quitada + 7 * DAY)}`);
+      await ciclo(t0 + 7 * DAY - 1);
+      expect(getWorkspace(ws)?.dunning_stage).toBe(1);
+      await ciclo(quitada + 7 * DAY);
+      expect(getWorkspace(ws)?.dunning_stage).toBe(2);
+      expect(recordatorios('pagos@discute.test')).toHaveLength(1);
+    });
   });
 
   it('sin correo de facturación o con el correo caído no se corta: se alerta y se reintenta', async () => {

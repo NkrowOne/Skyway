@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Sparkles } from 'lucide-react';
 import { api } from '../api';
+import AsistenteProyecto from './AsistenteProyecto';
 import { Button, Chip, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, Modal, Skeleton, useToast } from './ui';
 import { PROVIDER_LABEL, ProjectAiView } from '../aitypes';
 import { parseEuros } from '../negocio';
@@ -345,6 +346,8 @@ function Activada({
       )}
 
       {k && d.isAdmin && <Cobro key={`${k.id}:${k.included}`} projectId={projectId} clave={k} onCambio={onCambio} />}
+
+      <AsistenteProyecto projectId={projectId} isAdmin={d.isAdmin} />
 
       <section>
         <h3 className="text-sm font-semibold">Variables inyectadas</h3>

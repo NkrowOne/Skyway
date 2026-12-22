@@ -67,6 +67,8 @@ export interface AceptacionLegalRow {
   quote_id: string | null;
   /** SHA-256 del texto aceptado (`textos_legales`). Vacía en las anteriores a guardarlo. */
   huella: string;
+  /** El texto de la casilla tal como lo vio el cliente. Vacío si la web no lo envía. */
+  casilla: string;
   /** JSON del presupuesto aceptado, solo en la conformidad con una web (`conformidadweb.ts`). */
   presupuesto: string | null;
 }
@@ -188,15 +190,15 @@ export function comprobarVersionesVistas(vistas: unknown, ids: readonly Document
 export function registrarAceptacionesLegales(
   workspaceId: string,
   documentos: Partial<Record<DocumentoLegalId, DocumentoLegal>>,
-  actor: { via: ViaAceptacion; ip: string; ua: string; nombre: string; userId: string | null; quoteId: string | null },
+  actor: { via: ViaAceptacion; ip: string; ua: string; nombre: string; userId: string | null; quoteId: string | null; casilla?: string },
   at = Date.now(),
 ): Partial<Record<DocumentoLegalId, string>> {
   const versiones: Partial<Record<DocumentoLegalId, string>> = {};
   for (const d of Object.values(documentos)) {
     versiones[d.id] = d.version;
     negocioRun(
-      `INSERT INTO aceptaciones_legales (id, workspace_id, documento, version, url, at, ip, ua, via, nombre, user_id, quote_id, huella)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+      `INSERT INTO aceptaciones_legales (id, workspace_id, documento, version, url, at, ip, ua, via, nombre, user_id, quote_id, casilla, huella)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
          COALESCE((SELECT huella FROM textos_legales WHERE documento = ? AND version = ? ORDER BY at DESC, rowid DESC LIMIT 1), ''))
        ON CONFLICT (workspace_id, documento, version) DO NOTHING`,
       `acl_${crypto.randomBytes(10).toString('hex')}`,
@@ -211,6 +213,7 @@ export function registrarAceptacionesLegales(
       actor.nombre.slice(0, 120),
       actor.userId,
       actor.quoteId,
+      actor.casilla ?? '',
       d.id,
       d.version,
     );

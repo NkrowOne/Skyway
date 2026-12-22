@@ -734,6 +734,13 @@ export type InvoiceType = 'normal' | 'simplificada' | 'rectificativa';
  * Régimen de IVA de la operación. Determina si se repercute IVA o va exento/con
  * inversión del sujeto pasivo, y qué mención legal debe constar en la factura.
  */
+/**
+ * Causa de una rectificativa, con el código del libro registro: devolución, baja
+ * o descuento (R1), factura impagada (R3, art. 80.cuatro LIVA) o error en los
+ * datos (R4). R5 no se elige: es la que rectifica una simplificada.
+ */
+export type RectifyCause = 'R1' | 'R3' | 'R4';
+
 export type VatRegime =
   | 'general'
   | 'exento_intracom_art25'
@@ -804,6 +811,8 @@ export interface InvoiceRow {
   rectifies_invoice_id: string | null;
   /** Motivo de la rectificación. */
   rectify_reason: string | null;
+  /** Causa para el libro registro. Null en las anteriores a la columna: cuentan como R1. */
+  rectify_cause: RectifyCause | null;
   period_start: number;
   period_end: number;
   /** Fecha de la operación si difiere de la de expedición (issued_at). */

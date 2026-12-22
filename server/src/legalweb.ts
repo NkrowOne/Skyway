@@ -51,6 +51,8 @@ interface Guardado {
   error?: string;
   /** Las huellas de la última lectura buena. Vacío si la web todavía no las publica. */
   huellas?: Partial<Record<DocumentoLegalId, HuellasLegales>>;
+  /** Los subencargados del contrato en la última lectura buena. */
+  subencargados?: string[];
 }
 
 export interface EstadoLegalWeb {
@@ -92,6 +94,8 @@ const publicadoSchema = z.object({
         ruta: z.string().max(200),
         huella: huellaSchema.optional(),
         huellaPartes: huellaSchema.optional(),
+        // Los del anexo II, uno a uno: el texto guardado no conserva los saltos de línea.
+        subencargados: z.array(z.string().trim().min(3).max(500)).max(30).optional(),
       }),
     )
     .max(20),
@@ -220,6 +224,9 @@ export function huellaVigente(documento: DocumentoLegalId, version: string): str
   );
 }
 
+/** Los subencargados que publica la web, uno por elemento. Vacío si no los publica: quien los use los compara con el texto (`mismosSubencargados`). */
+export const subencargadosPublicados = (): string[] => leerAjuste().subencargados ?? [];
+
 /** El último texto leído de una versión; vacío si no se ha leído ninguno. */
 export function textoVigente(documento: DocumentoLegalId, version: string): string {
   return textoLegal(huellaVigente(documento, version))?.texto ?? '';
@@ -344,7 +351,7 @@ async function leerYGuardar(): Promise<boolean> {
     avisar(guardarLeido(leidos));
     const huellas: Guardado['huellas'] = {};
     for (const l of leidos) if (l.huellas) huellas[l.doc.id] = l.huellas;
-    guardarAjuste({ enlazada: true, leidaAt: Date.now(), error: '', huellas });
+    guardarAjuste({ enlazada: true, leidaAt: Date.now(), error: '', huellas, subencargados: documentos.find((d) => d.id === 'encargo')?.subencargados ?? [] });
     return true;
   } catch (err) {
     const error = err instanceof z.ZodError || err instanceof SyntaxError ? '/publicado.json no tiene el formato esperado' : err instanceof Error ? err.message : String(err);

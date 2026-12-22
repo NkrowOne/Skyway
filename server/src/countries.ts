@@ -24,6 +24,11 @@ export const COUNTRY_NAMES: Record<string, string> = {
   BR: 'Brasil', MA: 'Marruecos',
 };
 
+/** Países de la Unión sin España, con el prefijo de su NIF-IVA. Solo cambia el de Grecia. */
+export const PREFIJO_NIF_IVA: Readonly<Record<string, string>> = Object.fromEntries(
+  ['DE', 'AT', 'BE', 'BG', 'CY', 'HR', 'DK', 'SK', 'SI', 'EE', 'FI', 'FR', 'GR', 'HU', 'IE', 'IT', 'LV', 'LT', 'LU', 'MT', 'NL', 'PL', 'PT', 'CZ', 'RO', 'SE'].map((p) => [p, p === 'GR' ? 'EL' : p]),
+);
+
 /** Nombre del país para mostrar; si el código no está en la lista, el propio código. */
 export function countryName(code: string | null | undefined): string {
   if (!code) return COUNTRY_NAMES[DEFAULT_COUNTRY];
