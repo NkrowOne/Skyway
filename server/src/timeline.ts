@@ -629,6 +629,7 @@ export const TITULOS_ADMIN: Record<string, string> = {
   encargos_key_created: 'Clave de encargos creada',
   encargos_key_revoked: 'Clave de encargos revocada',
   captacion_respondio: 'Un negocio ha respondido a la propuesta',
+  captacion_aviso_fallido: 'Aviso de una respuesta por correo fallido',
   captacion_respuesta_atendida: 'Respuesta de captación o soporte atendida',
   captacion_respuesta_enviada: 'Respuesta enviada a un negocio o un cliente',
   captacion_maqueta_retirada: 'Maqueta de una propuesta cerrada retirada',

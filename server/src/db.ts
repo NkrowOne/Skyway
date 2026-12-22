@@ -1144,6 +1144,10 @@ export function initDb(): void {
     CREATE INDEX IF NOT EXISTS idx_requests_ws ON requests(workspace_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_requests_status ON requests(status, created_at);
   `);
+  // Cuándo salió el correo que avisa a la administración; vacío, falta por
+  // avisar. Las anteriores ya se avisaron: sin esto saldrían todas otra vez.
+  if (ensureColumn('requests', 'aviso_at', 'INTEGER')) db.exec('UPDATE requests SET aviso_at = created_at');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_requests_aviso ON requests(created_at) WHERE aviso_at IS NULL');
   // --- fin de Presupuestos y solicitudes ---
 
   seedDefaultPlans();
@@ -6234,6 +6238,9 @@ function ensureCaptacionSchema(): void {
   ensureColumn('captacion_respuestas', 'ia_motivo', 'TEXT');
   ensureColumn('captacion_respuestas', 'ia_intentos', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('captacion_respuestas', 'enviada_at', 'INTEGER');
+  // Cuándo salió el correo que avisa a la administración; vacío, falta por avisar.
+  if (ensureColumn('captacion_respuestas', 'aviso_at', 'INTEGER')) db.exec('UPDATE captacion_respuestas SET aviso_at = created_at');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_captacion_resp_aviso ON captacion_respuestas(recibida_at) WHERE aviso_at IS NULL');
   // Leer los buzones es un permiso aparte: ninguna clave anterior lo gana sola.
   ensureColumn('captacion_keys', 'lee_respuestas', 'INTEGER NOT NULL DEFAULT 0');
 }

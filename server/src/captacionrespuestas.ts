@@ -20,7 +20,10 @@
  *   (`conectarBuzonDeMailway`): no la ve nadie. Para contestar se crea aparte una
  *   clave que solo envía, desde ese buzón (`respuestasenvio.ts`).
  */
+import { fireAlert } from './alerts';
 import { auditSystem } from './audit';
+import { avisarSeguro, avisoResuelto, tocaAvisar } from './avisoseguro';
+import { portalPublicUrl } from './brandmail';
 import { normalizarCorreo, registrarBaja } from './captacionbajas';
 import { contactoDe, dominioDe, dominioPropio } from './captacionficha';
 import {
@@ -52,6 +55,10 @@ const PRIMERA_LECTURA_MS = 60 * DIA_MS;
 const SOLAPE_MS = 10 * 60_000;
 /** Sin una lectura buena en este tiempo no se cierra ninguna oportunidad. */
 const LECTURA_FRESCA_MS = DIA_MS;
+/** Un corte breve no se avisa; pasado este tiempo sin poder leer un buzón, sí. */
+const SIN_LEER_MS = 60 * 60_000;
+/** Respuestas por correo de aviso: con más, el resto sale en la pasada siguiente. */
+const POR_AVISO = 200;
 const POR_PAGINA = 100;
 const MAX_PAGINAS = 20;
 /** Lo que enseña la API: los últimos días o lo que siga sin atender. */
@@ -77,6 +84,8 @@ interface AjusteBuzon {
   hasta?: number;
   leidoAt?: number;
   error?: string | null;
+  /** Desde cuándo falla la lectura; null si va bien. */
+  errorDesde?: number | null;
 }
 
 const claveAjuste = (uso: UsoBuzon) => `captacion.buzon.${uso}`;
@@ -87,7 +96,7 @@ function ajuste(uso: UsoBuzon): AjusteBuzon | null {
 }
 
 /** Cambia solo la marca de lectura; si mientras tanto se cambió o quitó el buzón, no escribe. */
-function anotarLectura(uso: UsoBuzon, appPasswordId: string, cambios: Pick<AjusteBuzon, 'hasta' | 'leidoAt' | 'error'>): void {
+function anotarLectura(uso: UsoBuzon, appPasswordId: string, cambios: Pick<AjusteBuzon, 'hasta' | 'leidoAt' | 'error' | 'errorDesde'>): void {
   const a = ajuste(uso);
   if (a?.appPasswordId === appPasswordId) setSetting(claveAjuste(uso), JSON.stringify({ ...a, ...cambios }));
 }
@@ -162,6 +171,7 @@ export function envioDeBuzon(uso: UsoBuzon): { clave: string; buzon: string } | 
 export async function quitarBuzon(uso: UsoBuzon): Promise<SinRevocar[]> {
   const a = ajuste(uso);
   setSetting(claveAjuste(uso), null);
+  resolveAlertsByDedupe(claveSinLeer(uso));
   return revocar(a, ['contrasena', 'clave']);
 }
 
@@ -373,18 +383,67 @@ export interface FilaRespuesta {
 
 const claveAviso = (f: Pick<FilaRespuesta, 'uso' | 'slug'>) => `captacion:respuesta:${f.uso}:${f.slug ?? '-'}`;
 
-function avisar(f: Pick<FilaRespuesta, 'uso' | 'slug' | 'tipo'>): void {
+/** Lo que se dice de una respuesta. Sin el texto ni la dirección: sale por canales de fuera. */
+function textoAviso(f: Pick<FilaRespuesta, 'uso' | 'slug'>): { titulo: string; mensaje: string } {
   const nombre = f.slug ? getCaptacionOportunidad(f.slug)?.nombre : null;
-  // Sin el texto ni la dirección: el aviso sale por canales de fuera.
-  insertAlert({
-    severity: 'info',
-    type: 'captacion_respuesta',
-    title: f.uso === 'soporte' ? 'Correo nuevo en el buzón de soporte' : nombre ? `${nombre} ha respondido a la propuesta` : 'Respuesta sin identificar en el buzón de captación',
-    message:
+  return {
+    titulo: f.uso === 'soporte' ? 'Correo nuevo en el buzón de soporte' : nombre ? `${nombre} ha respondido a la propuesta` : 'Respuesta sin identificar en el buzón de captación',
+    mensaje:
       f.uso === 'captacion' && !nombre
         ? 'No se sabe de qué negocio es. Mientras siga sin atender no se cierra ninguna propuesta por falta de respuesta.'
         : 'Está pendiente de respuesta. El mensaje y el borrador están en el panel de Nubimio, en Captación → Respuestas.',
-    dedupe_key: claveAviso(f),
+  };
+}
+
+/** La alerta del panel: una por negocio mientras siga sin atender. El correo va aparte (`avisarNuevas`). */
+function avisar(f: Pick<FilaRespuesta, 'uso' | 'slug'>): void {
+  const { titulo, mensaje } = textoAviso(f);
+  insertAlert({ severity: 'info', type: 'captacion_respuesta', title: titulo, message: mensaje, dedupe_key: claveAviso(f) });
+}
+
+/** Un correo con todo lo que ha llegado y no se ha avisado. El que no sale se repite en otra pasada. */
+async function avisarNuevas(ahora: number): Promise<void> {
+  const filas = negocioAll<FilaRespuesta>('SELECT * FROM captacion_respuestas WHERE aviso_at IS NULL AND atendida_at IS NULL ORDER BY recibida_at ASC LIMIT ?', POR_AVISO);
+  if (filas.length === 0) return avisoResuelto('respuestas');
+  if (!tocaAvisar('respuestas', ahora)) return;
+  const una = filas.length === 1 ? filas[0] : null;
+  const { titulo, mensaje } = una ? textoAviso(una) : { titulo: `${filas.length} mensajes nuevos de negocios y clientes`, mensaje: 'Están pendientes de respuesta. Los mensajes y los borradores están en el panel de Nubimio, en Captación → Respuestas.' };
+  const titulos = una ? [] : [...new Set(filas.map((f) => textoAviso(f).titulo))];
+  const web = portalPublicUrl();
+  const ok = await avisarSeguro({
+    familia: 'respuestas',
+    ids: filas.map((f) => f.id),
+    correo: {
+      subject: titulo,
+      heading: titulo,
+      label: 'Respuesta',
+      preheader: mensaje,
+      paragraphs: [mensaje, ...titulos.slice(0, 10).map((t) => `· ${t}`), ...(titulos.length > 10 ? [`Y ${titulos.length - 10} más.`] : [])],
+      action: web ? { label: una ? 'Abrir la respuesta' : 'Ver las respuestas', url: `${web}/panel/captacion/respuestas${una ? `/${una.id}` : ''}` } : undefined,
+    },
+    // El nombre del negocio se queda en el correo y en el panel.
+    sinCorreo: {
+      titulo: una ? 'Hay un mensaje nuevo de un negocio o un cliente' : `Hay ${filas.length} mensajes nuevos de negocios y clientes`,
+      mensaje: `${una ? 'Está pendiente' : 'Están pendientes'} de respuesta en el panel de Nubimio, en Captación → Respuestas.`,
+    },
+    accionFallo: 'captacion_aviso_fallido',
+    ahora,
+  });
+  if (ok) negocioRun(`UPDATE captacion_respuestas SET aviso_at = ? WHERE id IN (${filas.map(() => '?').join(',')})`, Date.now(), ...filas.map((f) => f.id));
+}
+
+const claveSinLeer = (uso: UsoBuzon) => `captacion:buzon_sin_leer:${uso}`;
+
+/** Sin leer el buzón, lo que llega no avisa a nadie: es la avería que hay que contar. */
+function avisarSinLeer(uso: UsoBuzon): void {
+  const cual = uso === 'soporte' ? 'soporte' : 'captación';
+  fireAlert({
+    severity: 'warning',
+    type: 'captacion_buzon_sin_leer',
+    title: `No se puede leer el buzón de ${cual}`,
+    message: 'Skyway lleva más de una hora sin poder leerlo. Los mensajes que lleguen no generan ningún aviso hasta que se recupere.',
+    explanation: 'Consulta el buzón directamente. El motivo figura en «Área de clientes» → «Buzones de respuestas», donde se puede volver a conectar. El aviso se cierra automáticamente con la primera lectura correcta.',
+    dedupeKey: claveSinLeer(uso),
   });
 }
 
@@ -436,7 +495,7 @@ function tratar(uso: UsoBuzon, c: Correo): void {
     deDatos ? 'a_mano' : null,
     deDatos ? 'datos' : null,
   );
-  if (!cerrada) avisar({ uso, slug, tipo });
+  if (!cerrada) avisar({ uso, slug });
 }
 
 let lecturaEnCurso = false;
@@ -452,11 +511,17 @@ export async function respuestasCaptacionTick(now = Date.now()): Promise<void> {
       try {
         const correos = await correosDesde(a, a.hasta ? a.hasta - SOLAPE_MS : now - PRIMERA_LECTURA_MS);
         for (const c of correos) tratar(uso, c);
-        anotarLectura(uso, a.appPasswordId, { hasta: correos.at(-1)?.recibidaAt ?? a.hasta, leidoAt: now, error: null });
+        anotarLectura(uso, a.appPasswordId, { hasta: correos.at(-1)?.recibidaAt ?? a.hasta, leidoAt: now, error: null, errorDesde: null });
+        resolveAlertsByDedupe(claveSinLeer(uso));
       } catch (err) {
-        anotarLectura(uso, a.appPasswordId, { error: ((err as Error)?.message || 'Error desconocido.').slice(0, 300) });
+        const errorDesde = a.errorDesde ?? now;
+        anotarLectura(uso, a.appPasswordId, { error: ((err as Error)?.message || 'Error desconocido.').slice(0, 300), errorDesde });
+        if (now - errorDesde >= SIN_LEER_MS) avisarSinLeer(uso);
       }
     }
+    await avisarNuevas(now);
+  } catch (err) {
+    console.warn(`[captación] no se ha podido avisar de las respuestas: ${err instanceof Error ? err.message : String(err)}`);
   } finally {
     lecturaEnCurso = false;
   }

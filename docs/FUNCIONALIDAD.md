@@ -227,6 +227,7 @@ server/src/
   quotes.ts             presupuestos: numeración, versiones, totales, enlace público, aceptación, facturas y PDF (§6.2)
   correoaceptacion.ts   confirmación de un presupuesto aceptado en un solo correo: PDF, versiones legales, pago, factura y acceso (§6.2)
   requests.ts           solicitudes de presupuesto que llegan de la web pública (§6.2)
+  avisoseguro.ts        avisos a la administración que se repiten hasta que salen: solicitudes y respuestas por correo
   brandmail.ts          correos de marca al cliente y avisos internos del negocio (`esAvisoInterno`)
   clientaccounts.ts     cuenta de cliente con su propietario y su bienvenida (alta en un paso y aceptación)
   portalauth.ts         claves `skp_` de la web pública: solo abren `/api/portal/*` (§6.3)
@@ -3831,6 +3832,12 @@ tenga la contraseña de un buzón (decisión de Dirección, 22-12-2026).
 - El texto y el remitente no se guardan: se leen del buzón en cada consulta.
   `captacion_respuestas` solo dice qué correo es, de qué oportunidad y si está
   atendido.
+- Cada mensaje que espera respuesta avisa por correo a la administración, sin el
+  texto ni la dirección; los de una misma pasada van juntos. `aviso_at` dice
+  cuándo salió, y el que falla se repite (`avisoseguro.ts`). Además, los que
+  siguen sin atender figuran en «Pendiente»; a las 48 horas, como urgentes.
+- Si un buzón lleva más de una hora sin poder leerse, se abre la alerta
+  `captacion_buzon_sin_leer`, que se cierra con la primera lectura correcta.
 - Cada respuesta se une a su oportunidad por el correo del negocio o, si
   contesta otra persona, por su dominio propio. Si encajan varias o ninguna,
   queda `sin_identificar`. Un aviso automático no cuenta como respuesta.
@@ -4023,8 +4030,8 @@ cubre y lo que queda fuera, está en [PANEL-PENDIENTES.md](PANEL-PENDIENTES.md).
 
 - **Qué entra**, por áreas y en este orden: cobros (presupuesto aceptado sin
   cobrar, transferencia avisada por el cliente), servicios por activar
-  (activaciones fallidas o atascadas, cuotas sin iniciar), solicitudes y
-  presupuestos, facturación (borradores por emitir, facturas vencidas, cuentas
+  (activaciones fallidas o atascadas, cuotas sin iniciar), solicitudes, mensajes
+  de correo sin atender y presupuestos, facturación (borradores por emitir, facturas vencidas, cuentas
   cortadas por impago, ciclos que no se pueden facturar), correo que no sale, IA
   (topes, modelos sin precio) y plataforma (servidores caídos, disco, Let's
   Encrypt bloqueado, dominios que dejan de apuntar aquí, certificados que no se
