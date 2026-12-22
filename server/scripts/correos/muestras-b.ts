@@ -6,6 +6,7 @@
  * Todos los datos son ficticios.
  */
 import type { BrandMail } from '../../src/brandmail';
+import { correoPrimerosPasos } from '../../src/correobienvenida';
 
 type Antes = {
   heading: string;
@@ -14,6 +15,12 @@ type Antes = {
   action?: { label: string; url: string };
   footnote?: string;
 };
+
+/** El correo real con el saludo y la referencia que añade el alta al enviarlo. */
+function primerosPasos(conWeb: boolean, buzonesPendientes: string[]) {
+  const c = correoPrimerosPasos({ conWeb, dominio: 'clinica-ejemplo.es', buzonesPendientes, areaUrl: 'https://nubimio.com' });
+  return { ...c, kind: 'alta_web', subject: `${c.subject} [ALTA-7KQ2]`, paragraphs: ['Hola, Laura Martín:', ...c.paragraphs] };
+}
 
 export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<BrandMail, 'to' | 'subject'> & { subject: string } }[] = [
   // ---------------------------------------------------------------- altaweb.ts
@@ -170,6 +177,16 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
     },
   },
   {
+    id: 'alta-web-primeros-pasos',
+    titulo: 'Primeros pasos, a los 7 días de publicar (cliente)',
+    msg: primerosPasos(true, ['info@clinica-ejemplo.es']),
+  },
+  {
+    id: 'alta-correo-primeros-pasos',
+    titulo: 'Primeros pasos, solo correo y buzones configurados (cliente)',
+    msg: primerosPasos(false, []),
+  },
+  {
     id: 'alta-web-respuesta-aviso',
     titulo: 'Respuesta del cliente sin interpretar (aviso a la administración)',
     msg: {
@@ -203,7 +220,7 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
       paragraphs: [
         'Hola, Laura Martín:',
         'La factura indicada en el resumen ha vencido y sigue pendiente de pago.',
-        'Si no se recibe el pago antes del **15 de diciembre de 2026**, se suspenderán la web, el acceso al correo, las claves de IA y las suscripciones de la cuenta hasta regularizarlo. El correo que llegue a los buzones se seguirá recibiendo.',
+        'Si no recibimos el pago antes del **15 de diciembre de 2026**, suspenderemos la web, el acceso al correo y los demás servicios de la cuenta hasta recibirlo. Los buzones seguirán recibiendo correo.',
         'Puedes pagar por transferencia bancaria con los datos del resumen.',
       ],
       details: [
@@ -216,7 +233,7 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
         { label: 'Concepto', value: 'FAC20260012' },
       ],
       action: { label: 'Ver las facturas', url: 'https://nubimio.com/clientes/facturas' },
-      footnote: 'Si ya has realizado el pago, no es necesaria ninguna gestión: lo registraremos en cuanto lo recibamos.',
+      footnote: 'Si ya has realizado el pago, no necesitas hacer nada más: el sistema registrará el pago al recibirlo.',
     },
   },
   {
@@ -230,37 +247,39 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
       heading: 'Servicio suspendido por falta de pago',
       paragraphs: [
         'Hola, Laura Martín:',
-        'La factura indicada en el resumen ha vencido y sigue pendiente de pago. Se han suspendido la web, el acceso al correo, las claves de IA y las suscripciones de la cuenta. El correo que llegue a los buzones se sigue recibiendo.',
+        'La factura indicada en el resumen ha vencido y sigue pendiente de pago. Hemos suspendido la web, el acceso al correo y los demás servicios de la cuenta. Los buzones siguen recibiendo correo.',
         'La reactivación es automática al recibir el pago.',
-        'Si no se recibe el pago antes del **14 de enero de 2027**, se cancelarán las claves de IA y las suscripciones.',
+        'Si no recibimos el pago antes del **14 de enero de 2027**, el contrato terminará. Después tendrás al menos 30 días para pedir y descargar una copia de tu web, tus correos y tus datos, sin coste.',
         'Puedes pagar por transferencia bancaria con los datos del resumen.',
       ],
       details: [
         { label: 'Factura', value: 'FAC-2026-0012' },
         { label: 'Vencimiento', value: '1 de diciembre de 2026' },
         { label: 'Importe pendiente', value: '145,20 €' },
-        { label: 'Cancelación prevista', value: '14 de enero de 2027' },
+        { label: 'Fin del contrato previsto', value: '14 de enero de 2027' },
         { label: 'IBAN', value: 'ES91 2100 0418 4502 0005 1332' },
         { label: 'Titular de la cuenta', value: '[Titular de la cuenta bancaria]' },
         { label: 'Concepto', value: 'FAC20260012' },
       ],
       action: { label: 'Ver las facturas', url: 'https://nubimio.com/clientes/facturas' },
-      footnote: 'Si ya has realizado el pago, no es necesaria ninguna gestión: lo registraremos en cuanto lo recibamos.',
+      footnote: 'Si ya has realizado el pago, no necesitas hacer nada más: el sistema registrará el pago al recibirlo.',
     },
   },
   {
-    id: 'impago-servicios-cancelados',
-    titulo: 'Servicios cancelados por impago (cliente, etapa 3)',
+    id: 'impago-contrato-terminado',
+    titulo: 'Contrato terminado por impago, con cuotas mensuales pendientes (cliente, etapa 3)',
     msg: {
       kind: 'invoice_overdue',
-      subject: 'Servicios cancelados por falta de pago · Nubimio',
+      subject: 'Contrato terminado por falta de pago · Nubimio',
       label: 'Pago',
-      preheader: 'Se han cancelado las suscripciones y las claves de IA de tu cuenta.',
-      heading: 'Servicios cancelados por falta de pago',
+      preheader: 'Puedes pedir una copia de tu web, tus correos y tus datos, sin coste.',
+      heading: 'Contrato terminado por falta de pago',
       paragraphs: [
         'Hola, Laura Martín:',
-        'La factura indicada en el resumen ha vencido y sigue pendiente de pago. Se han cancelado las suscripciones y las claves de IA de la cuenta, y la web y el acceso al correo siguen suspendidos.',
-        'Las facturas emitidas siguen pendientes. Al recibir el pago se reactivan la web y el correo; para recuperar el resto del servicio, responde a este correo.',
+        'El contrato ha terminado porque la factura indicada sigue pendiente de pago. La web y el acceso al correo continúan suspendidos.',
+        'Puedes pedir y descargar una copia de tu web, tus correos y tus datos, sin coste, al menos hasta el **14 de febrero de 2027**, respondiendo a este correo. Después eliminaremos esos datos y te enviaremos un certificado.',
+        'Si quieres seguir con el servicio, responde antes de esa fecha.',
+        'Las cuotas anteriores a la suspensión y los trabajos entregados siguen pendientes de pago: **145,20 €**.',
         'Puedes pagar por transferencia bancaria con los datos del resumen.',
       ],
       details: [
@@ -272,7 +291,30 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
         { label: 'Concepto', value: 'FAC20260012' },
       ],
       action: { label: 'Ver las facturas', url: 'https://nubimio.com/clientes/facturas' },
-      footnote: 'Si ya has realizado el pago, no es necesaria ninguna gestión: lo registraremos en cuanto lo recibamos.',
+      footnote: 'Si ya has realizado el pago, no necesitas hacer nada más: el sistema registrará el pago al recibirlo.',
+    },
+  },
+  {
+    id: 'impago-contrato-terminado-renovacion',
+    titulo: 'Contrato terminado por impago, solo por una renovación anual (cliente, etapa 3)',
+    msg: {
+      kind: 'invoice_overdue',
+      subject: 'Contrato terminado por falta de pago · Nubimio',
+      label: 'Pago',
+      preheader: 'Puedes pedir una copia de tu web, tus correos y tus datos, sin coste.',
+      heading: 'Contrato terminado por falta de pago',
+      paragraphs: [
+        'Hola, Laura Martín:',
+        'El contrato ha terminado porque la factura indicada sigue pendiente de pago. La web y el acceso al correo continúan suspendidos.',
+        'Puedes pedir y descargar una copia de tu web, tus correos y tus datos, sin coste, al menos hasta el **14 de febrero de 2027**, respondiendo a este correo. Después eliminaremos esos datos y te enviaremos un certificado.',
+        'Si quieres seguir con el servicio, responde antes de esa fecha.',
+      ],
+      details: [
+        { label: 'Factura', value: 'FAC-2026-0012' },
+        { label: 'Vencimiento', value: '1 de diciembre de 2026' },
+      ],
+      action: { label: 'Ver las facturas', url: 'https://nubimio.com/clientes/facturas' },
+      footnote: 'Si pagaste la renovación antes de recibir este correo, responde a este mensaje y revisaremos tu caso.',
     },
   },
 

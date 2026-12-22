@@ -236,6 +236,8 @@ export interface BrandMail {
    * con el aviso al pie. El texto no puede invitar a responder a este correo.
    */
   noReply?: boolean;
+  /** Sin la despedida «Un saludo, El equipo de…»: los códigos de un solo uso, que son una línea. */
+  sinFirma?: boolean;
   attachments?: { filename: string; content: Buffer; contentType: string }[];
   /** Para qué es el correo (`quote`, `welcome`, `portal_access`, `admin_notice`…): queda en `mail_log`. */
   kind?: string;
@@ -443,7 +445,7 @@ const PIE_INTERNO = 'Aviso interno de Skyway para la administración. No se env�
  * texto, para un transporte que no admite imágenes en línea.
  */
 export function renderBrandMail(
-  msg: Pick<BrandMail, 'heading' | 'paragraphs' | 'action' | 'details' | 'footnote' | 'choices' | 'label' | 'preheader' | 'internal' | 'showUrl' | 'noReply'>,
+  msg: Pick<BrandMail, 'heading' | 'paragraphs' | 'action' | 'details' | 'footnote' | 'choices' | 'label' | 'preheader' | 'internal' | 'showUrl' | 'noReply' | 'sinFirma'>,
   contexto: ContextoMarca | string = contextoMarca(),
   ajustes: { logoEnPie?: boolean } = {},
 ): { html: string; htmlSinLogo: string; text: string; imagenes: ImagenCorreo[] } {
@@ -467,7 +469,9 @@ export function renderBrandMail(
     .map((c) => ({ label: unaLinea(c.label, 120), url: safeLink(c.url) }))
     .filter((c): c is { label: string; url: string } => !!c.url && c.label.length > 0);
   const copiaEsto = 'Si el botón no funciona, copia esta dirección en el navegador:';
-  const nota = [msg.footnote, msg.noReply ? AVISO_SIN_RESPUESTA : ''].filter(Boolean).join('\n\n');
+  const nota = msg.footnote ?? '';
+  // Firma el equipo, nunca una persona (decisión del presidente, 22-12-2026). Una sola vez, aquí.
+  const firma = !msg.internal && !msg.sinFirma && marca ? ['Un saludo,', `El equipo de ${marca}`] : [];
   const logo = ctx.logo ? medidasLogo(ctx.logo) : null;
   const piezas = ctx.logo && logo ? piezasCorreo(ctx.logo, logo.width, marca, etiquetaTipo) : null;
   const logoPie = msg.internal || ajustes.logoEnPie === false ? null : (piezas?.logoPie ?? null);
@@ -527,6 +531,8 @@ export function renderBrandMail(
       ? `<p class="sub" style="margin:14px 0 0;font-size:13px;line-height:1.5;color:${GRIS};">${copiaEsto}<br><span style="word-break:break-all;">${escapeHtml(enlace)}</span></p>`
       : '',
     nota ? `<p class="sub" style="margin:18px 0 0;font-size:14px;line-height:1.55;color:${GRIS};">${parrafoHtml(nota)}</p>` : '',
+    firma.length > 0 ? `<p class="txt" style="margin:24px 0 0;font-size:16px;line-height:1.6;color:${TINTA};">${firma.map(escapeHtml).join('<br>')}</p>` : '',
+    msg.noReply ? `<p class="sub" style="margin:18px 0 0;font-size:14px;line-height:1.55;color:${GRIS};">${AVISO_SIN_RESPUESTA}</p>` : '',
     '</td></tr>',
     `<tr><td class="pad" style="padding:28px 36px 32px;"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" class="linea" style="border-top:1px solid ${LINEA};"><tr>` +
       `<td class="sub" style="padding-top:20px;font-size:12px;line-height:1.6;color:${GRIS};">${pie(conLogo).html}</td></tr></table></td></tr>`,
@@ -557,6 +563,8 @@ export function renderBrandMail(
   if (opciones.length > 0) lineas.push('');
   if (enlace) lineas.push(`${etiqueta}: ${enlace}`, '');
   if (nota) lineas.push(sinMarcas(nota), '');
+  if (firma.length > 0) lineas.push(...firma, '');
+  if (msg.noReply) lineas.push(AVISO_SIN_RESPUESTA, '');
   lineas.push('--', ...pie(false).text);
   return { html: montar(true), htmlSinLogo: montar(false), text: lineas.join('\n'), imagenes };
 }

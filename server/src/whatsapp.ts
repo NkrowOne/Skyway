@@ -29,7 +29,6 @@ import { CuentaCorreoError, crearAlias, crearBuzon, enviarConfiguracionBuzon, vi
 import {
   CODIGO_CLIENTE_RE,
   getInvoice,
-  getSetting,
   getWorkspace,
   getWorkspaceByClientCode,
   listInvoices,
@@ -37,7 +36,6 @@ import {
   negocioAll,
   negocioGet,
   negocioRun,
-  setSetting,
 } from './db';
 import { alCobrarFactura } from './pagos';
 import { saldoDondominio } from './registrador';
@@ -298,6 +296,7 @@ export async function verificarNumero(waId: string, codigoCliente: string, ahora
     heading: 'Código de verificación de WhatsApp',
     paragraphs: [saludoCorreo(ws.contact_name || ws.name), `Tu código de verificación de WhatsApp es ${seis}. Caduca en 10 minutos y solo puede usarse una vez.`, 'Si no lo has pedido tú, ignora este correo.'],
     kind: 'whatsapp_codigo',
+    sinFirma: true,
     workspaceId: ws.id,
   });
   return 'pendiente';
@@ -1191,8 +1190,6 @@ export function usarIa(waId: string, ahora = Date.now()): UsoIa {
 
 // ---------- tareas periódicas ----------
 
-const SALDO_CADA_MS = 6 * HORA;
-const AJUSTE_ULTIMO_SALDO = 'whatsapp_ultimo_saldo';
 
 /** Purga lo caducado: mensajes de más de 12 meses, códigos, intentos, acciones y salida vieja. */
 export function purgarWhatsapp(ahora = Date.now()): void {
@@ -1212,7 +1209,7 @@ export function purgarWhatsapp(ahora = Date.now()): void {
 
 let tickEnCurso = false;
 
-/** Purga, saldo de Dondominio cada 6 h y altas atascadas. Nunca lanza ni se solapa. */
+/** Purga y altas atascadas. Nunca lanza ni se solapa. */
 export async function whatsappTick(ahora = Date.now()): Promise<void> {
   if (tickEnCurso) return;
   tickEnCurso = true;
@@ -1220,11 +1217,6 @@ export async function whatsappTick(ahora = Date.now()): Promise<void> {
     purgarWhatsapp(ahora);
     const ajustes = leerAjustesWhatsapp();
     if (!ajustes.activo) return;
-    const ultimo = Number(getSetting(AJUSTE_ULTIMO_SALDO) ?? 0);
-    if (!Number.isFinite(ultimo) || ahora - ultimo >= SALDO_CADA_MS) {
-      setSetting(AJUSTE_ULTIMO_SALDO, String(ahora));
-      await saldoDondominio();
-    }
     // Alta atascada: pasó a «atención» (14 días sin elegir dominio o sin DNS). Una vez por alta.
     for (const a of listAltas({ estado: 'atencion' })) {
       avisarAdminWhatsapp({

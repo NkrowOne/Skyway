@@ -94,6 +94,8 @@ server/src/
                         la refresca antes de emitir una clave (§7.2.3)
   billingauto.ts        automatización: corte por impago (dunning), reactivación y factura automática del ciclo
   avisosimpago.ts       aviso de impago al cliente por correo en cada etapa (opt-in `emailOnOverdue`); sin él no hay corte
+  correobienvenida.ts   texto del correo único de primeros pasos, 7 días después de publicar; todavía no lo envía
+                        nadie: lo hará el alta automática (`altaweb.ts`)
   pedidosimpagados.ts   cancela los pedidos aceptados sin pagar a los `cancelUnpaidDays` días y avisa a la administración
   corteimpago.ts        vencimiento por impago de la web y el correo: para los servicios y suspende el cliente de
                         Mailway en la suspensión, y deshace solo eso al pagar (en segundo plano y con reintentos)
@@ -4173,9 +4175,12 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
 
 **Avisos a la administración** (`avisarAdminWhatsapp`, sin repetir por
 clave): derivaciones, bloqueos, pagos recibidos, altas que piden atención y
-saldo de Dondominio (`account/info`, cada 6 h y antes de cada registro; por
-debajo de `dondominioUmbralCents`, y si no llega para la compra, el registro
-falla con aviso urgente).
+saldo de Dondominio. El saldo (`account/info`) se consulta cada 6 h y antes de
+cada registro, también con WhatsApp apagado (`saldoDondominioTick`): por debajo de
+`dondominioUmbralCents` se abre además una alerta de Skyway, con sus canales, que
+se cierra al recargar. Un día sin poder leerlo también avisa. La última lectura
+sale en `GET /api/registrador/ajustes` (`dondominio.saldo`). Si no llega para la
+compra, el registro falla con aviso urgente.
 
 **Variables del servicio del bot** (escritas al guardar Ajustes o emitir la
 clave, con las reglas de `managedenv`: una variable puesta a mano gana):

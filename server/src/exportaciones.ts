@@ -602,7 +602,7 @@ function fmtMb(bytes: number): string {
 }
 
 /**
- * Aviso al titular (de usted: es un cliente) con la fecha en que caduca. El
+ * Aviso al titular (de tú, como todo correo a un cliente) con la fecha en que caduca. El
  * enlace lleva al Área de clientes: la descarga exige su sesión.
  */
 async function avisarLista(ws: WorkspaceRow, ex: ExportacionRow): Promise<void> {
