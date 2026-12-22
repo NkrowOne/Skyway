@@ -63,6 +63,7 @@ npm run build       # compila web y server
 npm run typecheck   # SIEMPRE antes de dar por terminado un cambio
 npm run lint        # reglas de hooks de React en la web (orden de hooks, dependencias)
 npm test            # pruebas del servidor (vitest, base SQLite temporal por fichero)
+npm run pantallas   # cada pantalla en el móvil y la tableta, con datos largos (antes, build -w web; Chromium o CHROMIUM_PATH)
 npm start           # producción, todo en :4000
 sudo bash scripts/copias/prueba-real.sh   # copias externas con Docker, restic y un S3 local (unos minutos)
 sudo bash scripts/copias/prueba-ensayo.sh # ensayo de restauración con PostgreSQL y Stalwart (un minuto)

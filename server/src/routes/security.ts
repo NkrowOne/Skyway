@@ -4,6 +4,7 @@ import { currentUser, requireAdmin, rotateJwtSecret, setAuthCookie, signToken } 
 import { audit } from '../audit';
 import { config } from '../config';
 import { countFailedLogins, listAudit } from '../db';
+import { tituloAccion } from '../timeline';
 import { securityFindings } from '../security';
 
 export async function securityRoutes(app: FastifyInstance): Promise<void> {
@@ -29,7 +30,7 @@ export async function securityRoutes(app: FastifyInstance): Promise<void> {
         action: z.string().trim().max(80).optional(),
       })
       .parse(req.query);
-    return { entries: listAudit({ limit: query.limit, action: query.action || undefined }) };
+    return { entries: listAudit({ limit: query.limit, action: query.action || undefined }).map((e) => ({ ...e, title: tituloAccion(e.action) })) };
   });
 
   /** Invalida todas las sesiones (rota el secreto JWT) y renueva la del solicitante. */

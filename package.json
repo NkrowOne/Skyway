@@ -17,9 +17,11 @@
     "typecheck": "npm run typecheck -w server && npm run typecheck -w web",
     "lint": "npm run lint -w web",
     "version:poner": "node scripts/version.mjs poner",
+    "pantallas": "node scripts/pantallas/index.mjs",
     "test": "npm run test -w server && npm run test -w web"
   },
   "devDependencies": {
-    "concurrently": "^10.1.0"
+    "concurrently": "^10.1.0",
+    "playwright-core": "1.65.1"
   }
 }

@@ -757,8 +757,9 @@ function Editor({
                           onChange={(e) => setLinea(i, { taxRate: e.target.value })}
                         />
                       </Field>
-                      <div className="flex items-end justify-between gap-2 sm:justify-end">
-                        <span className="min-w-0 pb-2 text-right">
+                      {/* En el móvil, en su propia línea: con los tres botones al lado, el importe no cabe en media. */}
+                      <div className="flex items-end justify-between gap-2 max-sm:col-span-2 sm:justify-end">
+                        <span className="min-w-0 pb-2 sm:text-right">
                           <span className="block text-micro text-subtle">Importe sin IVA</span>
                           <span className={cx('tnum text-sm font-semibold', calculando && 'opacity-60')}>
                             {importe != null ? dinero(importe, b.currency) : '—'}
@@ -862,7 +863,6 @@ function Editor({
                   value={b.recurringStart}
                   onChange={(k) => set({ recurringStart: k })}
                   options={INICIO_SERVICIOS.map((o) => ({ key: o.key, label: o.label }))}
-                  className="max-w-full overflow-x-auto"
                 />
               </Field>
               <Field label="Plan de alojamiento" hint="Opcional. Se asigna a la cuenta al iniciar las cuotas.">
