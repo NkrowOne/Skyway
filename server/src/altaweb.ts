@@ -47,6 +47,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { avisarExtraTardio, extraPendiente, liberarPagosExtra } from './altaextra';
 import { canSendMail, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
 import { ConfirmacionAviso, DatosAviso, RUTA_AVISO, conEnlaceAlAviso, faltanEnAviso, fueraDelModelo, paginaAviso, seccionesAviso } from './avisoweb';
+import { correoPrimerosPasos, DIAS_PRIMEROS_PASOS } from './correobienvenida';
 import { aplicarDnsDominios } from './cloudflaredns';
 import { tokenCloudflareGuardado } from './cloudflareconfig';
 import {
@@ -79,12 +80,14 @@ import {
   getClientByRef,
   getDomainDns,
   getSummary,
+  listClientMailboxes,
   mailwayConfigured,
   resetMailboxPassword,
   verifyDomain,
   workspaceExternalRef,
 } from './mailway';
 import { workspaceClientName } from './mailwaycuentas';
+import { finDeContrato } from './legal';
 import { Opcion, candidatosDominio, elegirOpciones, normalizarDominio } from './nombresdominio';
 import { ExtensionDominio, parseProvision, periodoDominio, preciosDominio, productoDominio } from './provision';
 import { QuoteRow, createQuote, getQuote, getQuoteSettings, quotePublicUrl, sendQuote } from './quotes';
@@ -174,6 +177,10 @@ export interface AltaRow {
   aviso_legal: string | null;
   /** Cuándo se le pidió por correo, si la web ya solo esperaba eso. */
   aviso_pedido_at: number | null;
+  /** Correo de primeros pasos; null = pendiente. */
+  primeros_pasos: 'enviado' | 'omitido' | 'no_enviar' | null;
+  /** Último intento de enviarlo. */
+  primeros_pasos_at: number | null;
   created_at: number;
   updated_at: number;
   hecha_at: number | null;
@@ -1386,6 +1393,15 @@ export function cancelarAlta(altaId: string): AltaRow {
   return actualizar(a.id, { estado: 'cancelada', siguiente_at: null, buzones_creados: JSON.stringify(sinEnlaces(a)) });
 }
 
+/** El cliente no quiere el correo de primeros pasos, o cambia de idea antes de que toque. */
+export function elegirPrimerosPasos(altaId: string, enviarlo: boolean): AltaRow {
+  const a = getAlta(altaId);
+  if (!a) throw new AltaError(404, 'not_found', 'El alta no existe.');
+  if (a.primeros_pasos === 'enviado' || a.primeros_pasos === 'omitido') throw new AltaError(409, 'primeros_pasos_cerrado', 'El plazo de este correo ya ha terminado.');
+  evento(a.id, 'primeros_pasos', enviarlo ? 'Se enviará el correo de primeros pasos.' : 'No se enviará el correo de primeros pasos.');
+  return actualizar(a.id, { primeros_pasos: enviarlo ? null : 'no_enviar' });
+}
+
 /**
  * Código de traslado: va por correo al cliente (el titular), nunca por la API.
  * El .es no lo usa; el de Cloudflare se saca a mano en su panel.
@@ -1530,6 +1546,7 @@ export function vistaAdmin(a: AltaRow, conDetalle = false) {
     buzonesMax: a.buzones_max,
     /** La web espera a que el cliente revise su aviso legal. */
     faltaAviso: faltaAviso(a),
+    primerosPasos: a.primeros_pasos ?? 'pendiente',
     eventos: eventosDeAlta(a.id),
   };
 }
@@ -1835,6 +1852,7 @@ export async function altasTick(now = Date.now()): Promise<void> {
     );
     for (const { id } of listas) await avanzarAlta(id);
     await recordatorios(now);
+    await primerosPasos(now);
     if (respuestasConfiguradas()) await procesarRespuestas();
   } catch {
     /* aislado: el resto del tick sigue */
@@ -1876,14 +1894,53 @@ async function recordatorios(now: number): Promise<void> {
   }
 }
 
-/** Respuestas al correo de los nombres: un número o un dominio. Lo que no se entiende va a una persona. */
+/** El correo dice «una semana»: pasado este margen ya no sería cierto y no se envía. */
+const MARGEN_PRIMEROS_PASOS_DIAS = 3;
+const REINTENTO_PRIMEROS_PASOS_MS = 6 * 60 * 60_000;
+
+/**
+ * Un único correo de servicio a la semana de publicar (condiciones de Legal en
+ * `correobienvenida.ts`). Con la cuenta suspendida espera; con el contrato
+ * terminado, fuera de plazo o si la cuenta ya lo ha recibido por otra alta, no sale.
+ */
+async function primerosPasos(now: number): Promise<void> {
+  const desde = now - DIAS_PRIMEROS_PASOS * DIA;
+  const tocan = negocioAll<AltaRow>(
+    `SELECT * FROM altas_web WHERE estado = 'hecho' AND primeros_pasos IS NULL AND hecha_at <= ? AND COALESCE(primeros_pasos_at, 0) <= ? ORDER BY hecha_at LIMIT 50`,
+    desde,
+    now - REINTENTO_PRIMEROS_PASOS_MS,
+  );
+  for (const a of tocan) {
+    const ws = getWorkspace(a.workspace_id);
+    const repetido = negocioGet("SELECT 1 FROM altas_web WHERE workspace_id = ? AND primeros_pasos = 'enviado' LIMIT 1", a.workspace_id);
+    if (!ws || !a.dominio || a.hecha_at! < desde - MARGEN_PRIMEROS_PASOS_DIAS * DIA || finDeContrato(a.workspace_id) !== null || repetido) {
+      actualizar(a.id, { primeros_pasos: 'omitido' });
+      continue;
+    }
+    // Se anota el intento antes de nada: un fallo se repite a las 6 horas, no en cada ciclo.
+    actualizar(a.id, { primeros_pasos_at: now });
+    if (ws.status !== 'active' || (ws.dunning_stage ?? 0) > 0) continue;
+    try {
+      const cliente = await getClientByRef(workspaceExternalRef(ws.id));
+      if (!cliente || cliente.suspended) continue;
+      const suyos = new Set(buzonesCreados(a).map((b) => b.id));
+      const pendientes = (await listClientMailboxes(cliente.id)).filter((b) => suyos.has(b.id) && b.status === 'active' && !b.configuredAt).map((b) => b.email);
+      const correo = correoPrimerosPasos({ conWeb: a.tipo === 'web', dominio: a.dominio, buzonesPendientes: pendientes, areaUrl: portalPublicUrl() });
+      if (await enviar(a, correo, 'primeros-pasos')) actualizar(a.id, { primeros_pasos: 'enviado' });
+    } catch {
+      /* Mailway no responde: se repite dentro del margen */
+    }
+  }
+}
+
+/** Respuestas al correo de los nombres: un número o un dominio. Lo que no se entiende, y lo que llega en otra fase (ajustes, dudas), va a una persona. */
 async function procesarRespuestas(): Promise<void> {
   const respuestas = await leerRespuestas();
   for (const r of respuestas) {
     try {
       const ref = /\[ALTA-([A-Z0-9]{4,8})\]/.exec(r.asunto)?.[1];
       const a = ref
-        ? negocioAll<AltaRow>("SELECT * FROM altas_web WHERE estado IN ('esperando_dominio', 'esperando_dns', 'esperando_pago_extra', 'atencion')").find((x) => referenciaAlta(x) === `ALTA-${ref}`) ?? null
+        ? negocioAll<AltaRow>('SELECT * FROM altas_web').find((x) => referenciaAlta(x) === `ALTA-${ref}`) ?? null
         : null;
       if (!a) {
         await marcarProcesada(r.id);
@@ -1893,7 +1950,8 @@ async function procesarRespuestas(): Promise<void> {
       const remite = r.de.toLowerCase();
       const cliente = correoCliente(a);
       if (!cliente || remite !== cliente) {
-        evento(a.id, 'respuesta', `Respuesta de ${remite}, que no es el correo del cliente: no se tiene en cuenta.`);
+        evento(a.id, 'respuesta', `Respuesta de ${remite}, que no es el correo del cliente: no se aplica y se ha enviado a la administración.`);
+        await avisarRespuesta(a, r.texto, remite);
         await marcarProcesada(r.id);
         continue;
       }
@@ -1915,7 +1973,7 @@ async function procesarRespuestas(): Promise<void> {
           await avisarRespuesta(a, r.texto);
         }
       } else {
-        evento(a.id, 'respuesta', 'El cliente ha respondido y no se ha podido entender la respuesta.');
+        evento(a.id, 'respuesta', a.estado === 'esperando_dominio' ? 'El cliente ha respondido y no se ha podido entender la respuesta.' : 'El cliente ha respondido: su mensaje se ha enviado a la administración.');
         await avisarRespuesta(a, r.texto);
       }
       await marcarProcesada(r.id);
@@ -1925,20 +1983,27 @@ async function procesarRespuestas(): Promise<void> {
   }
 }
 
-async function avisarRespuesta(a: AltaRow, texto: string): Promise<void> {
+async function avisarRespuesta(a: AltaRow, texto: string, otroRemitente = ''): Promise<void> {
+  const dominio = a.estado === 'esperando_dominio';
   await notifyAdmin({
     subject: `Alta de ${a.negocio}: respuesta del cliente`,
     label: 'Alta web',
-    preheader: 'La respuesta del cliente sobre su dominio necesita revisión.',
-    heading: 'El cliente ha respondido sobre su dominio',
+    preheader: dominio ? 'La respuesta del cliente sobre su dominio necesita revisión.' : 'El cliente ha respondido a un correo de su alta.',
+    heading: dominio ? 'El cliente ha respondido sobre su dominio' : 'El cliente ha respondido a un correo de su alta',
     paragraphs: [
-      'No se ha podido interpretar automáticamente la respuesta del cliente. Contéstale y, si es necesario, elige el dominio desde la página de su alta.',
-      `**Respuesta del cliente:**\n${texto.slice(0, 1500)}`,
+      dominio
+        ? 'No se ha podido interpretar automáticamente la respuesta del cliente. Contéstale y, si es necesario, elige el dominio desde la página de su alta.'
+        : a.estado === 'publicando'
+          ? 'Contéstale y, si pide ajustes, aplícalos antes de que confirme el aviso legal: al confirmarlo se publica la web.'
+          : 'Contéstale desde el buzón de respuestas.',
+      ...(otroRemitente ? ['La respuesta llega desde una dirección que no es la del cliente. Comprueba quién escribe antes de hacer ningún cambio.'] : []),
+      `**Respuesta${otroRemitente ? '' : ' del cliente'}:**\n${texto.slice(0, 1500)}`,
     ],
     details: [
       { label: 'Negocio', value: a.negocio },
       { label: 'Cuenta', value: getWorkspace(a.workspace_id)?.name ?? '' },
       { label: 'Dominio', value: a.dominio ?? '' },
+      ...(otroRemitente ? [{ label: 'Remitente', value: otroRemitente }] : []),
     ],
     workspaceId: a.workspace_id,
     type: 'alta_web',

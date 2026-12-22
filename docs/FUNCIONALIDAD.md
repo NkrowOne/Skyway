@@ -4100,6 +4100,14 @@ seguir: repetir no duplica nada.
   Lo demás pasa a una persona.
 - **Recordatorios**: a los 3 y 7 días; a los 14, `atencion`. Cada fase
   del dominio propio empieza su propia cuenta.
+- **Respuestas en otras fases** (ajustes de la web, dudas, o después de terminar):
+  no cambian nada; llegan enteras a la administración, también las que envía otra
+  dirección, con ese aviso.
+- **Correo de primeros pasos** (`correobienvenida.ts`): uno por cuenta, a los 7 días de
+  terminar el alta. Solo nombra los buzones sin configurar (`configuredAt` de Mailway).
+  Con la cuenta suspendida o Mailway sin responder se repite cada 6 horas durante 3
+  días; después, o con el contrato terminado, no se envía. Si el cliente no lo quiere:
+  `POST /api/altas-web/:id/primeros-pasos` `{ enviar: false }` (`primeros_pasos`).
 - **Enlace del cliente**: cada acción vale una vez (después el alta cambia de estado) y el enlace caduca a los 7 días de cerrar el alta y, en cualquier caso, a los 90 días de crearla (`enlaceCaducado`).
 - **Ajustes** (Ajustes → Dominios): token y cuenta de Cloudflare, usuario y clave
   de Dondominio, buzón de respuestas, tope y cambio USD/EUR. Los secretos se
@@ -4119,7 +4127,7 @@ seguir: repetir no duplica nada.
   no se escriben en el registro de peticiones (`ocultarTokensDeRuta`).
 
 Rutas: `GET /api/altas-web`, `GET /api/altas-web/:id`, `POST
-/api/altas-web/:id/reintentar|cancelar|codigo-traslado` (administración y clave
+/api/altas-web/:id/reintentar|cancelar|codigo-traslado|primeros-pasos` (administración y clave
 de gestión), `GET|PATCH /api/registrador/ajustes`, `POST
 /api/registrador/respuestas/conectar`, `POST /api/registrador/comprobar` y las del portal (`docs/AREA-CLIENTES.md`).
 
