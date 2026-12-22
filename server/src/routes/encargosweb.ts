@@ -1,8 +1,8 @@
 /**
  * Rutas de los encargos web (`encargosweb.ts`).
  *
- * - `/api/encargos-web/*`: los agentes, con su clave `ske_` (`encargoswebauth.ts`),
- *   o un administrador. Un agente cambia el encargo con el secreto de su reserva
+ * - `/api/encargos-web/*`: los agentes, con su clave `ske_` (`encargoswebauth.ts`)
+ *   o la `ska_` de su sesión (`agentesauth.ts`), o un administrador. Un agente cambia el encargo con el secreto de su reserva
  *   en la cabecera `X-Reserva`.
  * - `/api/portal/accounts/:ws/encargos*`: el Área de clientes. El propietario ve
  *   sus encargos y da la conformidad con su web. Nadie la da por él.
@@ -14,6 +14,7 @@
  */
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import { claveAgentes } from '../agentesauth';
 import { audit } from '../audit';
 import { currentUser, requireAdmin, requireSession } from '../auth';
 import { estadoClave } from '../clavecerrada';
@@ -104,19 +105,25 @@ function leer<S extends z.ZodTypeAny>(esquema: S, valor: unknown): z.output<S> {
 
 const idDe = (req: FastifyRequest): string => (req.params as { id: string }).id;
 
-function actorDe(req: FastifyRequest): Actor {
-  const key = req.encargos;
-  if (!key) return { nombre: 'administración', persona: currentUser(req)?.email, admin: true };
-  const reserva = req.headers['x-reserva'];
-  return { nombre: claveEncargos.actor(key), admin: false, reserva: typeof reserva === 'string' ? reserva : undefined };
+/** Quién es el agente: la clave de encargos (`ske_`) o la de los agentes (`ska_`), que ya pasaron por su lista cerrada en `app.ts`. */
+function agenteDe(req: FastifyRequest): string | null {
+  if (req.encargos) return claveEncargos.actor(req.encargos);
+  return req.agente ? claveAgentes.actor(req.agente) : null;
 }
 
-/** La clave de los agentes (ya pasó por su lista cerrada en `app.ts`) o un administrador. */
+function actorDe(req: FastifyRequest): Actor {
+  const agente = agenteDe(req);
+  if (!agente) return { nombre: 'administración', persona: currentUser(req)?.email, admin: true };
+  const reserva = req.headers['x-reserva'];
+  return { nombre: agente, admin: false, reserva: typeof reserva === 'string' ? reserva : undefined };
+}
+
 async function agenteOAdmin(req: FastifyRequest, reply: FastifyReply) {
-  if (req.encargos) return;
+  if (agenteDe(req)) return;
   return requireAdmin(req, reply);
 }
 
+/** Los permisos son de la clave de encargos: la de los agentes los tiene todos. Aprobar para publicar no es ninguno de ellos. */
 function exigirPermiso(req: FastifyRequest, permiso: PermisoEncargos): void {
   if (req.encargos && !permisosDe(req.encargos).includes(permiso)) {
     throw new EncargoError(403, 'sin_permiso', `La clave no tiene el permiso «${permiso}».`);
@@ -124,7 +131,7 @@ function exigirPermiso(req: FastifyRequest, permiso: PermisoEncargos): void {
 }
 
 function auditar(req: FastifyRequest, accion: string, id: string, detail?: string): void {
-  audit(req, accion, { type: 'encargo_web', id, detail }, req.encargos ? actorDe(req).nombre : undefined);
+  audit(req, accion, { type: 'encargo_web', id, detail }, agenteDe(req) ?? undefined);
 }
 
 function vistaClave(k: EncargosKeyRow) {
@@ -152,7 +159,7 @@ export async function encargosWebRoutes(raiz: FastifyInstance): Promise<void> {
 
       api.get('/api/encargos-web', async (req) => ({ encargos: listarEncargos(leer(esquemas.lista, req.query)).map(vistaEncargo) }));
 
-      api.get('/api/encargos-web/:id', async (req) => ({ encargo: fichaEncargo(getEncargo(idDe(req)), !req.encargos) }));
+      api.get('/api/encargos-web/:id', async (req) => ({ encargo: fichaEncargo(getEncargo(idDe(req)), !agenteDe(req)) }));
 
       api.post('/api/encargos-web/:id/reserva', async (req, reply) => {
         exigirPermiso(req, 'construir');

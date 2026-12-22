@@ -4085,8 +4085,8 @@ solicitud. Hoy solo escriben en ella los encargos.
 #### 6.9.5 Clave de los agentes (`agentesauth.ts`, `agentesvistas.ts`, `routes/agentes.ts`)
 
 La clave `ska_` de las sesiones de IA que operan la plataforma, en Ajustes → Clave de
-los agentes. Lista cerrada bajo `/api/agentes/*`, 90 días y sin rol. Las rutas, sus
-tres clases, los datos que pueden dar y el cambio del token anterior están en
+los agentes. Lista cerrada: `/api/agentes/*` y las rutas de la clave de captación y de la
+de encargos. 90 días y sin rol. Las rutas, sus clases, los datos que pueden dar y el cambio del token anterior están en
 **[AGENTES.md](AGENTES.md)**.
 
 | Ruta | Acceso |

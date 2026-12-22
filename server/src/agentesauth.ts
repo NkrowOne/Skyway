@@ -6,8 +6,8 @@
  *
  * - No es una persona ni tiene rol: `currentUser` devuelve null, así que ningún
  *   `role === 'admin'` del código le abre nada.
- * - Solo abre `RUTAS_AGENTES`, que viven todas en `routes/agentes.ts`. Las rutas
- *   del panel no saben que existe.
+ * - Solo abre `RUTAS_AGENTES`, que viven todas en `routes/agentes.ts`, y las dos
+ *   listas de `RUTAS_PRESTADAS`. Las rutas del panel no saben que existe.
  * - Cada ruta es de una sola clase (`ClaseRuta`), y la clase dice qué puede
  *   contestar. `test/aislamiento-rutas.test.ts` lo comprueba con datos marcados.
  * - Lleva el único proyecto cuyas webs puede publicar y el dominio del que
@@ -16,8 +16,10 @@
  *
  * Este módulo no importa `auth.ts` (que lo usa en `currentUser`).
  */
+import { RUTAS_CAPTACION } from './captacionauth';
 import { claveCerrada, ClaveGuardada, nuevoSecreto } from './clavecerrada';
 import { negocioAll, negocioGet, negocioRun } from './db';
+import { RUTAS_ENCARGOS } from './encargoswebauth';
 import { id as newId } from './util';
 
 const PREFIJO = 'ska_';
@@ -30,8 +32,9 @@ export const AGENTES_DIAS = 90;
  * - `propias`: solo las webs subidas del proyecto que lleva la clave.
  * - `clientes`: puede hablar de un cliente, con los campos de `agentesvistas.ts`
  *   (códigos, estados, fechas e importes) y nada más.
+ * - `prestadas`: las de otra clave de agentes, con lo mismo que ve esa clave.
  */
-export type ClaseRuta = 'nadie' | 'propias' | 'clientes';
+export type ClaseRuta = 'nadie' | 'propias' | 'clientes' | 'prestadas';
 
 /**
  * Lo único que abre una clave `ska_`. Fuera, siempre: consola de bases, `exec`,
@@ -52,6 +55,8 @@ export const RUTAS_AGENTES = {
   'PATCH /api/agentes/catalogo/:id': 'nadie',
   'GET /api/agentes/ordenes': 'nadie',
   'POST /api/agentes/ordenes': 'nadie',
+  'PUT /api/agentes/redes/:lote/:archivo': 'nadie',
+  'GET /api/agentes/redes/:lote': 'nadie',
 
   'GET /api/agentes/webs': 'propias',
   'POST /api/agentes/webs': 'propias',
@@ -79,6 +84,21 @@ export const RUTAS_AGENTES = {
   'GET /api/agentes/altas': 'clientes',
   'GET /api/agentes/trabajos': 'clientes',
 } as const satisfies Record<string, ClaseRuta>;
+
+/**
+ * Las listas de la captación (`skc_`) y de los encargos de webs a medida
+ * (`ske_`). En una sesión de agentes la credencial la pone la red, y solo hay
+ * una por dirección: sin esto, esas herramientas necesitarían volver al token de
+ * administrador. Sus rutas responden a la `ska_` lo mismo que a su propia clave,
+ * con todos sus permisos; `test/aislamiento-rutas.test.ts` compara las dos.
+ */
+export const RUTAS_PRESTADAS: ReadonlySet<string> = new Set([...RUTAS_CAPTACION, ...RUTAS_ENCARGOS]);
+
+/** Todo lo que abre la clave, con su clase. */
+export const TODAS_LAS_RUTAS: Readonly<Record<string, ClaseRuta>> = {
+  ...RUTAS_AGENTES,
+  ...Object.fromEntries([...RUTAS_PRESTADAS].map((r) => [r, 'prestadas' as const])),
+};
 
 /**
  * Las órdenes del servidor que puede pedir la clave, aparte de `ORDENES`
@@ -117,7 +137,7 @@ export const claveAgentes = claveCerrada<AgentesKeyRow>({
   prefijo: PREFIJO,
   codigo: 'agentes',
   nombre: 'de los agentes',
-  rutas: new Set(Object.keys(RUTAS_AGENTES)),
+  rutas: new Set(Object.keys(TODAS_LAS_RUTAS)),
   // Publicar una web sube sus archivos uno a uno: unos cien en ráfaga.
   porMinuto: 1200,
   buscar: (hash, ahora) =>

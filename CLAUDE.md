@@ -212,7 +212,8 @@ identificador nuevo se apunta en `SEGMENTOS`.
 - **Clave de los agentes** (`agentesauth.ts`, `routes/agentes.ts`,
   [docs/AGENTES.md](docs/AGENTES.md)): la clave `ska_` de las sesiones de IA que
   operan la plataforma solo abre `RUTAS_AGENTES`, todas en ese fichero y cada una
-  con su clase. Lo que se dice de un cliente se monta campo a campo en
+  con su clase, y las listas de captación y de encargos (`RUTAS_PRESTADAS`), donde ve
+  lo mismo que la clave de cada una. Lo que se dice de un cliente se monta campo a campo en
   `agentesvistas.ts` (códigos, estados, fechas e importes): nunca una fila, un
   nombre ni el texto de un error. En los proyectos de clientes solo despliega la
   rama configurada, vuelve atrás y reinicia. Una ruta o un campo nuevo pasa por

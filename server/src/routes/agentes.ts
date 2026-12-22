@@ -11,9 +11,10 @@ import {
   listarClavesAgentes,
   ordenDeAgentes,
   revocarClaveAgentes,
-  RUTAS_AGENTES,
+  TODAS_LAS_RUTAS,
 } from '../agentesauth';
 import { ajustesParaAgentes, planesDeCorreo } from '../agentesajustes';
+import { ARCHIVO_REDES, dejarEnLote, LOTE_REDES, MAX_ORDEN_BYTES, resultadoDeLote, webDeNubimio } from '../agentesredes';
 import { CONVIVENCIA_DIAS, caducarTokenAnterior, tokensVigentes, usoDeTokensAdministrador } from '../agentesrelevo';
 import {
   vistaAlerta,
@@ -61,6 +62,7 @@ import {
 import { claveWebSubida, triggerDeploy } from '../deploy/deployer';
 import { limpiarParaIA, secretosDelServicio } from '../deploy/explicacionia';
 import { hostDisk } from '../disk';
+import { MAX_UPLOAD_BYTES } from '../files';
 import { dockerAvailable } from '../docker/client';
 import { dockerSnapshot, runtimeIn } from '../docker/sampler';
 import { markManualAction } from '../monitor';
@@ -188,7 +190,7 @@ export async function agentesRoutes(app: FastifyInstance): Promise<void> {
     scope.get('/api/agentes', async (req) => ({
       clave: { nombre: req.agente!.name, caduca: req.agente!.expires_at },
       webs: { proyecto: proyectoDeWebs(req.agente!.project_id)?.id ?? null, dominio: req.agente!.dominio },
-      rutas: RUTAS_AGENTES,
+      rutas: TODAS_LAS_RUTAS,
     }));
 
     scope.get('/api/agentes/estado', async () => {
@@ -268,6 +270,39 @@ export async function agentesRoutes(app: FastifyInstance): Promise<void> {
     scope.post('/api/agentes/ordenes', async (req, reply) => {
       if (!ordenDeAgentes(req.body)) return reply.code(403).send({ error: 'Esta clave no puede pedir esa orden.', code: 'orden_no_permitida' });
       return pedirOrden(req, reply, claveAgentes.actor(req.agente!));
+    });
+
+    // Los vídeos del panel de Nubimio: el servicio y la carpeta los pone Skyway (`agentesredes.ts`).
+    const LOTE = z.object({ lote: z.string().regex(LOTE_REDES, 'El lote no es válido.') });
+    const enLaWeb = async <T>(req: FastifyRequest, reply: FastifyReply, hacer: (web: { project: ProjectRow; service: ServiceRow }) => Promise<T>) => {
+      const web = webDeNubimio();
+      if (!web) return reply.code(404).send({ error: 'Ningún servicio propio sirve la dirección pública de la web.', code: 'web_no_encontrada' });
+      try {
+        return await hacer(web);
+      } catch (err) {
+        req.log.warn({ err }, 'La entrada de redes no responde');
+        return reply.code(503).send({ error: 'La web no admite archivos en este momento. Si se está publicando una versión, repite la orden cuando termine.', code: 'web_no_disponible' });
+      }
+    };
+    scope.register(async (subidas) => {
+      subidas.removeAllContentTypeParsers();
+      subidas.addContentTypeParser('*', { parseAs: 'buffer', bodyLimit: MAX_UPLOAD_BYTES }, (_req, cuerpo, done) => done(null, cuerpo));
+      subidas.put('/api/agentes/redes/:lote/:archivo', { bodyLimit: MAX_UPLOAD_BYTES }, async (req, reply) => {
+        const { lote, archivo } = LOTE.extend({ archivo: z.string().regex(ARCHIVO_REDES, 'Solo se admiten vídeos mp4, imágenes jpg o png y orden.json.') }).parse(req.params);
+        const contenido = req.body;
+        if (!Buffer.isBuffer(contenido) || contenido.length === 0) return reply.code(400).send({ error: 'El archivo está vacío.', code: 'validation' });
+        if (archivo === 'orden.json' && contenido.length > MAX_ORDEN_BYTES) return reply.code(413).send({ error: 'La orden es demasiado grande.', code: 'too_large' });
+        return enLaWeb(req, reply, async (web) => {
+          await dejarEnLote(web, lote, archivo, contenido);
+          audit(req, 'redes_archivo', { type: 'service', id: web.service.id, detail: `${lote}/${archivo} (${fmtBytesEs(contenido.length)})` });
+          return reply.code(201).send({ ok: true, bytes: contenido.length });
+        });
+      });
+    });
+    // Sin contestar todavía, null: la herramienta vuelve a preguntar.
+    scope.get('/api/agentes/redes/:lote', async (req, reply) => {
+      const { lote } = LOTE.parse(req.params);
+      return enLaWeb(req, reply, async (web) => ({ resultado: await resultadoDeLote(web, lote) }));
     });
 
     // ===== Solo las webs del proyecto de la clave =====
@@ -527,7 +562,7 @@ export async function agentesRoutes(app: FastifyInstance): Promise<void> {
       proyectos: listProjects()
         .filter((p) => proyectoDeWebs(p.id))
         .map((p) => ({ id: p.id, nombre: p.name, webs: listServices(p.id).length, dominio: dominioComun(listServices(p.id)) })),
-      rutas: Object.entries(RUTAS_AGENTES).map(([ruta, clase]) => ({ ruta, clase })),
+      rutas: Object.entries(TODAS_LAS_RUTAS).map(([ruta, clase]) => ({ ruta, clase })),
       // Lo que se sustituye: los tokens de quien crea la clave y lo que aún se usa con uno de administrador.
       convivenciaDias: CONVIVENCIA_DIAS,
       tokens: tokensVigentes(currentUser(req)!.id).map((t) => ({ id: t.id, nombre: t.name, prefijo: t.prefix, caduca: t.expires_at, ultimoUso: t.last_used_at })),

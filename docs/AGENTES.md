@@ -7,7 +7,8 @@ datos de todos los clientes. Nace de una condición de Legal y Ciberseguridad:
 no una norma escrita.**
 
 - Lista de rutas: `RUTAS_AGENTES` (`server/src/agentesauth.ts`). Todo está bajo
-  `/api/agentes/*` y en un solo fichero, `server/src/routes/agentes.ts`.
+  `/api/agentes/*` y en un solo fichero, `server/src/routes/agentes.ts`. Además abre
+  las listas de la captación y de los encargos web (`RUTAS_PRESTADAS`).
 - Lo que se ve de un cliente: `server/src/agentesvistas.ts`.
 - La prueba: `server/test/aislamiento-rutas.test.ts` pide cada ruta de la API con
   esta clave y todas las tablas llenas de datos marcados.
@@ -25,13 +26,30 @@ no una norma escrita.**
   activas. 1.200 peticiones por minuto.
 - En la actividad figura como `agentes:<nombre>`.
 
-## Las tres clases de ruta
+## Las clases de ruta
 
 | Clase | Qué abre | Qué contesta |
 |---|---|---|
-| `nadie` | Estado, métricas del servidor, resultado de las copias, ajustes del negocio, planes, catálogo (también cambiarlo) y órdenes del servidor (§9.2 de FUNCIONALIDAD) | Nada de ninguna persona ni de ningún cliente |
+| `nadie` | Estado, métricas del servidor, resultado de las copias, ajustes del negocio, planes, catálogo (también cambiarlo), órdenes del servidor (§9.2 de FUNCIONALIDAD) y vídeos para redes sociales | Nada de ninguna persona ni de ningún cliente |
 | `propias` | Crear, subir, publicar, detener y eliminar webs del proyecto que lleva la clave | Solo esas webs. Cualquier otro servicio, `404` |
 | `clientes` | Servicios, despliegues, alertas, cuentas, presupuestos, facturas, solicitudes, altas y trabajos. Desplegar, volver atrás y reiniciar | Códigos, estados, fechas e importes |
+| `prestadas` | `RUTAS_CAPTACION` (clave `skc_`) y `RUTAS_ENCARGOS` (clave `ske_`) | Lo mismo que a cada una de esas claves |
+
+**Captación y encargos web.** En una sesión de agentes la credencial la pone la red, y
+solo hay una por dirección: sin esto, esas dos herramientas tendrían que volver al token
+de administrador. La clave de los agentes tiene todos sus permisos: en la captación, los
+negocios a los que se escribe y el resumen de lo que contestan, sin datos personales; en
+los encargos, avanzar las etapas y anotar los controles, sin ver al cliente. Un encargo
+se cambia con el secreto de su reserva (`X-Reserva`), como con `ske_`. Leer un mensaje
+recibido y aprobar una publicación siguen siendo de una persona. Fuera de esas sesiones,
+cada herramienta usa su propia clave, que abre menos.
+
+**Vídeos para redes** (`agentesredes.ts`). `PUT /api/agentes/redes/<lote>/<archivo>` deja
+un vídeo, una imagen o `orden.json` en la carpeta de paso de la web de Nubimio, y
+`GET /api/agentes/redes/<lote>` devuelve lo que ha contestado la web, o `null` si aún no lo
+ha hecho. El servicio es el que sirve la dirección pública de Ajustes, nunca el de un
+cliente, y la carpeta es fija: no lee ni escribe ningún otro fichero. Máximo, 100 MB por
+archivo y 64 KB la orden. La web comprueba cada archivo antes de guardarlo.
 
 **Proyecto de webs.** Se comprueba en cada petición: sin cuenta de cliente y con
 solo webs subidas dentro. Si recibe otro tipo de servicio o pasa a un cliente, la
@@ -40,7 +58,8 @@ Una web nueva es siempre `<palabra>.<dominio de la clave>`, nunca `www`, que se
 quedaría también con el propio dominio.
 
 **Clientes.** La respuesta se monta campo a campo y cada texto tiene que tener la
-forma de su campo: un nombre escrito en el número de un documento no sale. El
+forma de su campo: un nombre escrito en el número de un documento no sale. De un
+servicio se dice si está publicado con un dominio, no con cuál. El
 código de un cliente es el id de su cuenta (`wsp_…`), nunca el código con el que se
 identifica por WhatsApp. No salen el nombre del servicio, su dominio ni su
 repositorio; para encontrar un servicio, `GET /api/agentes/servicios?repo=propietario/nombre`.
@@ -52,7 +71,7 @@ Nubimio que comprueban que la web, Skyway y Mailway dicen lo mismo
 (`npm run sincronia`). Sale lo que la web ya publica o recibe todo cliente: marca,
 contacto, plazos, versión de los textos legales y condiciones del presupuesto. Del
 titular (nombre, NIF y dirección) sale si está puesto y si coincide en los dos sitios
-donde se guarda, nunca el dato. De Stripe, Cloudflare, Dondominio y el correo, si
+donde se guarda, nunca el dato. Se comparan sin tildes, signos ni saltos de línea. De Stripe, Cloudflare, Dondominio y el correo, si
 están configurados.
 
 **Textos libres.** Solo hay cuatro, y cada uno con su motivo: el catálogo y las

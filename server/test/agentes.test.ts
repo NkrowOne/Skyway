@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 vi.mock('../src/ratelimit', async (o) => ({ ...(await o<object>()), rateLimit: () => async () => undefined }));
 
 import { guardarSecreto } from '../src/ajustessecretos';
-import { AGENTES_DIAS, RUTAS_AGENTES } from '../src/agentesauth';
+import { AGENTES_DIAS, RUTAS_AGENTES, TODAS_LAS_RUTAS } from '../src/agentesauth';
 import { vistaAlerta, vistaDespliegue, vistaFactura } from '../src/agentesvistas';
 import { buildApp } from '../src/app';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
@@ -136,7 +136,7 @@ describe('crear y revocar', () => {
 
 describe('la lista', () => {
   it('cada ruta de la lista existe, y cada ruta de los agentes está en la lista', () => {
-    for (const r of Object.keys(RUTAS_AGENTES)) expect(registradas, r).toContain(r);
+    for (const r of Object.keys(TODAS_LAS_RUTAS)) expect(registradas, r).toContain(r);
     const delFichero = [...registradas].filter((r) => /\/api\/agentes(\/|$)/.test(r));
     expect(delFichero.filter((r) => !(r in RUTAS_AGENTES))).toEqual([]);
   });

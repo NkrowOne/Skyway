@@ -39,6 +39,9 @@ export interface DirListing {
   entries: FileEntry[];
 }
 
+/** Lo que se pide no está en el contenedor: quien espera a que aparezca lo distingue de un fallo. */
+export class ArchivoInexistente extends Error {}
+
 /** Normaliza una ruta a absoluta y sin `..` (se resuelven contra la raíz). */
 export function normalizePath(input: string | undefined): string {
   const raw = (input ?? '/').trim() || '/';
@@ -210,7 +213,7 @@ export async function downloadFile(
   try {
     stream = (await container.getArchive({ path: norm })) as unknown as NodeJS.ReadableStream;
   } catch (err: any) {
-    if (err?.statusCode === 404) throw new Error('El archivo no existe en el contenedor.');
+    if (err?.statusCode === 404) throw new ArchivoInexistente('El archivo no existe en el contenedor.');
     throw new Error(err?.message || 'No se pudo leer el archivo.');
   }
 
