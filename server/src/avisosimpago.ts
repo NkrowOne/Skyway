@@ -169,7 +169,7 @@ export function textoAvisoImpago(
     { label: 'Vencimiento', value: fecha(a.vencioMs) },
     ...(deudaCents > 0 ? [{ label: 'Importe pendiente', value: importe(deudaCents, moneda) }] : []),
   ];
-  const yaPagada = 'Si ya has realizado el pago, no es necesaria ninguna gestión: lo registraremos en cuanto lo recibamos.';
+  const yaPagada = 'Si ya has realizado el pago, no necesitas hacer nada más: el sistema registrará el pago al recibirlo.';
   const pendiente = varias ? 'Las facturas indicadas en el resumen han vencido y siguen pendientes de pago.' : 'La factura indicada en el resumen ha vencido y sigue pendiente de pago.';
   if (a.etapa === 1) {
     return {
@@ -181,7 +181,7 @@ export function textoAvisoImpago(
         pendiente,
         ...(a.limiteMs !== null
           ? [
-              `Si no se recibe el pago antes del **${fecha(a.limiteMs)}**, se suspenderán la web, el acceso al correo y los demás servicios de la cuenta hasta regularizarlo. El correo que llegue a los buzones se seguirá recibiendo.`,
+              `Si no recibimos el pago antes del **${fecha(a.limiteMs)}**, suspenderemos la web, el acceso al correo y los demás servicios de la cuenta hasta recibirlo. Los buzones seguirán recibiendo correo.`,
             ]
           : []),
       ],
@@ -197,11 +197,11 @@ export function textoAvisoImpago(
       preheader: 'Se han suspendido los servicios de tu cuenta hasta recibir el pago.',
       heading: 'Servicio suspendido por falta de pago',
       paragraphs: [
-        `${pendiente} Se han suspendido la web, el acceso al correo y los demás servicios de la cuenta. El correo que llegue a los buzones se sigue recibiendo.`,
+        `${pendiente} Hemos suspendido la web, el acceso al correo y los demás servicios de la cuenta. Los buzones siguen recibiendo correo.`,
         'La reactivación es automática al recibir el pago.',
         ...(a.limiteMs !== null
           ? [
-              `Si no se recibe el pago antes del **${fecha(a.limiteMs)}**, terminará el contrato. Después tendrás al menos 30 días para pedir y descargar una copia de tu web, tus correos y tus datos, sin coste.`,
+              `Si no recibimos el pago antes del **${fecha(a.limiteMs)}**, el contrato terminará. Después tendrás al menos 30 días para pedir y descargar una copia de tu web, tus correos y tus datos, sin coste.`,
             ]
           : []),
       ],
@@ -216,15 +216,16 @@ export function textoAvisoImpago(
     preheader: 'Puedes pedir una copia de tu web, tus correos y tus datos, sin coste.',
     heading: 'Contrato terminado por falta de pago',
     paragraphs: [
-      `El contrato ha terminado porque ${varias ? 'las facturas indicadas siguen' : 'la factura indicada sigue'} sin pagar. La web y el acceso al correo continúan suspendidos.`,
-      `Puedes pedir y descargar una copia de tu web, tus correos y tus datos, sin coste, al menos hasta el **${fecha(a.intentoMs + PLAZO_DATOS_MS)}**, respondiendo a este correo. Después se eliminarán y te enviaremos un certificado.`,
+      `El contrato ha terminado porque ${varias ? 'las facturas indicadas siguen pendientes' : 'la factura indicada sigue pendiente'} de pago. La web y el acceso al correo continúan suspendidos.`,
+      `Puedes pedir y descargar una copia de tu web, tus correos y tus datos, sin coste, al menos hasta el **${fecha(a.intentoMs + PLAZO_DATOS_MS)}**, respondiendo a este correo. Después eliminaremos esos datos y te enviaremos un certificado.`,
       'Si quieres seguir con el servicio, responde antes de esa fecha.',
       ...(deudaCents > 0
         ? [`Las cuotas anteriores a la suspensión y los trabajos entregados siguen pendientes de pago: **${importe(deudaCents, moneda)}**.`]
         : []),
     ],
     details,
-    footnote: yaPagada,
+    // Sin deuda no se pide ningún pago, pero una transferencia puede haberse cruzado con el aviso (Legal).
+    footnote: deudaCents > 0 ? yaPagada : 'Si pagaste la renovación antes de recibir este correo, responde a este mensaje y revisaremos tu caso.',
     pago: deudaCents > 0,
   };
 }

@@ -318,7 +318,7 @@ describe('texto del aviso', () => {
     const t = textoAvisoImpago({ ...base, limiteMs: Date.UTC(2027, 0, 14), etapa: 2, vencidas: [factura('F-1'), factura('F-2')], saldoCents: 15000 }, 'Nubimio');
     expect(t.paragraphs.join(' ')).toContain('Las facturas indicadas en el resumen han vencido');
     expect(t.details).toEqual(expect.arrayContaining([{ label: 'Facturas', value: 'F-1, F-2' }, { label: 'Importe pendiente', value: '150,00 €' }]));
-    expect(t.paragraphs.join(' ')).toContain('antes del **14 de enero de 2027**, terminará el contrato. Después tendrás al menos 30 días');
+    expect(t.paragraphs.join(' ')).toContain('antes del **14 de enero de 2027**, el contrato terminará. Después tendrás al menos 30 días');
     expect(t.details).toContainEqual({ label: 'Fin del contrato previsto', value: '14 de enero de 2027' });
   });
 
@@ -331,12 +331,14 @@ describe('texto del aviso', () => {
     const t = textoAvisoImpago({ ...base, limiteMs: null, etapa: 3, vencidas: [conLineas(4719, [anual])], saldoCents: 4719 }, 'Nubimio');
     const texto = t.paragraphs.join(' ');
     expect(t.subject).toContain('Contrato terminado por falta de pago');
-    expect(texto).toContain('la factura indicada sigue sin pagar');
+    expect(texto).toContain('la factura indicada sigue pendiente de pago');
     // 30 días desde el aviso, no desde el vencimiento de la factura.
     expect(texto).toContain('al menos hasta el **31 de diciembre de 2026**');
     expect(texto).not.toMatch(/pendientes de pago|claves de IA/);
     expect(t.details.map((d) => d.label)).not.toContain('Importe pendiente');
     expect(t.pago).toBe(false);
+    // No se pide ningún pago, pero una transferencia puede haberse cruzado con el aviso.
+    expect(t.footnote).toContain('Si pagaste la renovación antes de recibir este correo');
   });
 
   it('fin del contrato con cuotas mensuales o trabajos: pide solo ese importe', () => {

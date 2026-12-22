@@ -203,7 +203,7 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
       paragraphs: [
         'Hola, Laura Martín:',
         'La factura indicada en el resumen ha vencido y sigue pendiente de pago.',
-        'Si no se recibe el pago antes del **15 de diciembre de 2026**, se suspenderán la web, el acceso al correo y los demás servicios de la cuenta hasta regularizarlo. El correo que llegue a los buzones se seguirá recibiendo.',
+        'Si no recibimos el pago antes del **15 de diciembre de 2026**, suspenderemos la web, el acceso al correo y los demás servicios de la cuenta hasta recibirlo. Los buzones seguirán recibiendo correo.',
         'Puedes pagar por transferencia bancaria con los datos del resumen.',
       ],
       details: [
@@ -216,7 +216,7 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
         { label: 'Concepto', value: 'FAC20260012' },
       ],
       action: { label: 'Ver las facturas', url: 'https://nubimio.com/clientes/facturas' },
-      footnote: 'Si ya has realizado el pago, no es necesaria ninguna gestión: lo registraremos en cuanto lo recibamos.',
+      footnote: 'Si ya has realizado el pago, no necesitas hacer nada más: el sistema registrará el pago al recibirlo.',
     },
   },
   {
@@ -230,9 +230,9 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
       heading: 'Servicio suspendido por falta de pago',
       paragraphs: [
         'Hola, Laura Martín:',
-        'La factura indicada en el resumen ha vencido y sigue pendiente de pago. Se han suspendido la web, el acceso al correo y los demás servicios de la cuenta. El correo que llegue a los buzones se sigue recibiendo.',
+        'La factura indicada en el resumen ha vencido y sigue pendiente de pago. Hemos suspendido la web, el acceso al correo y los demás servicios de la cuenta. Los buzones siguen recibiendo correo.',
         'La reactivación es automática al recibir el pago.',
-        'Si no se recibe el pago antes del **14 de enero de 2027**, terminará el contrato. Después tendrás al menos 30 días para pedir y descargar una copia de tu web, tus correos y tus datos, sin coste.',
+        'Si no recibimos el pago antes del **14 de enero de 2027**, el contrato terminará. Después tendrás al menos 30 días para pedir y descargar una copia de tu web, tus correos y tus datos, sin coste.',
         'Puedes pagar por transferencia bancaria con los datos del resumen.',
       ],
       details: [
@@ -245,7 +245,7 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
         { label: 'Concepto', value: 'FAC20260012' },
       ],
       action: { label: 'Ver las facturas', url: 'https://nubimio.com/clientes/facturas' },
-      footnote: 'Si ya has realizado el pago, no es necesaria ninguna gestión: lo registraremos en cuanto lo recibamos.',
+      footnote: 'Si ya has realizado el pago, no necesitas hacer nada más: el sistema registrará el pago al recibirlo.',
     },
   },
   {
@@ -259,8 +259,8 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
       heading: 'Contrato terminado por falta de pago',
       paragraphs: [
         'Hola, Laura Martín:',
-        'El contrato ha terminado porque la factura indicada sigue sin pagar. La web y el acceso al correo continúan suspendidos.',
-        'Puedes pedir y descargar una copia de tu web, tus correos y tus datos, sin coste, al menos hasta el **14 de febrero de 2027**, respondiendo a este correo. Después se eliminarán y te enviaremos un certificado.',
+        'El contrato ha terminado porque la factura indicada sigue pendiente de pago. La web y el acceso al correo continúan suspendidos.',
+        'Puedes pedir y descargar una copia de tu web, tus correos y tus datos, sin coste, al menos hasta el **14 de febrero de 2027**, respondiendo a este correo. Después eliminaremos esos datos y te enviaremos un certificado.',
         'Si quieres seguir con el servicio, responde antes de esa fecha.',
         'Las cuotas anteriores a la suspensión y los trabajos entregados siguen pendientes de pago: **145,20 €**.',
         'Puedes pagar por transferencia bancaria con los datos del resumen.',
@@ -274,7 +274,7 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
         { label: 'Concepto', value: 'FAC20260012' },
       ],
       action: { label: 'Ver las facturas', url: 'https://nubimio.com/clientes/facturas' },
-      footnote: 'Si ya has realizado el pago, no es necesaria ninguna gestión: lo registraremos en cuanto lo recibamos.',
+      footnote: 'Si ya has realizado el pago, no necesitas hacer nada más: el sistema registrará el pago al recibirlo.',
     },
   },
   {
@@ -288,8 +288,8 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
       heading: 'Contrato terminado por falta de pago',
       paragraphs: [
         'Hola, Laura Martín:',
-        'El contrato ha terminado porque la factura indicada sigue sin pagar. La web y el acceso al correo continúan suspendidos.',
-        'Puedes pedir y descargar una copia de tu web, tus correos y tus datos, sin coste, al menos hasta el **14 de febrero de 2027**, respondiendo a este correo. Después se eliminarán y te enviaremos un certificado.',
+        'El contrato ha terminado porque la factura indicada sigue pendiente de pago. La web y el acceso al correo continúan suspendidos.',
+        'Puedes pedir y descargar una copia de tu web, tus correos y tus datos, sin coste, al menos hasta el **14 de febrero de 2027**, respondiendo a este correo. Después eliminaremos esos datos y te enviaremos un certificado.',
         'Si quieres seguir con el servicio, responde antes de esa fecha.',
       ],
       details: [
@@ -297,7 +297,7 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
         { label: 'Vencimiento', value: '1 de diciembre de 2026' },
       ],
       action: { label: 'Ver las facturas', url: 'https://nubimio.com/clientes/facturas' },
-      footnote: 'Si ya has realizado el pago, no es necesaria ninguna gestión: lo registraremos en cuanto lo recibamos.',
+      footnote: 'Si pagaste la renovación antes de recibir este correo, responde a este mensaje y revisaremos tu caso.',
     },
   },
 
