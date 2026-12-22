@@ -690,6 +690,7 @@ export async function avisarCliente(docId: string, actor: Actor): Promise<{ avis
     paragraphs: [
       saludoCorreo(ws?.contact_name),
       `Hemos preparado el documento **${d.titulo}** para su firma. Puede leerlo, descargarlo y firmarlo en su Área de clientes.`,
+      `Para acceder, abra el documento con el botón y escriba este correo, ${owner.email}. Recibirá otro mensaje con un enlace de acceso de un solo uso, válido durante 15 minutos. Después, abra «Documentos».`,
       'Para firmar en línea le enviaremos un código a este correo. Si lo prefiere, puede firmarlo con su certificado electrónico o en papel y subirlo en la misma página.',
     ],
     details: [

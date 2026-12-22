@@ -172,6 +172,9 @@ describe('firma en línea', () => {
     expect(e.json).toMatchObject({ avisado: false, documento: { estado: 'pendiente' } });
     // Sin marcar el aviso no sale ningún correo.
     expect(correo.enviados).toHaveLength(0);
+    // El aviso explica cómo acceder: es la primera vez que muchos clientes abren su Área.
+    expect((await call('POST', `/api/documentos/${id}/avisar`, conSesion(), {})).json.avisado).toBe(true);
+    expect(JSON.stringify(ultimo())).toContain('escriba este correo, ana@cliente.test');
 
     const ver = await call('GET', `${base()}/${id}`, portal());
     expect(ver.status).toBe(200);
