@@ -39,3 +39,19 @@ describe('enlaces del panel con ancla', () => {
     if (pestana) expect(pestana).toBe(tab);
   });
 });
+
+describe('nombre de cada conexión', () => {
+  const fuente = readFileSync(join(RAIZ, 'server/src/conexiones.ts'), 'utf8');
+  const fichas = [...fuente.matchAll(/nombre: '([^']+)',[^{}]*?enlace: '(\/(?:settings|client-area)#[^']+)'/g)].map((x) => ({ nombre: x[1], enlace: x[2] }));
+  const buzones = [...fuente.matchAll(/(?:captacion|soporte): \['([^']+)'/g)].map((x) => ({ nombre: x[1], enlace: '/client-area#buzones' }));
+
+  it('los encuentra', () => {
+    expect(fichas.length).toBeGreaterThan(8);
+    expect(buzones).toHaveLength(2);
+  });
+
+  // Quien pulsa «Cloudflare (compra de dominios)» tiene que leer ese mismo nombre donde aterriza.
+  it.each([...fichas, ...buzones])('«$nombre» es también el título de su ajuste', ({ nombre }) => {
+    expect([`title="${nombre}"`, `titulo="${nombre}"`, `titulo: '${nombre}'`, `>${nombre}</h2>`].some((t) => pantallas.includes(t)), nombre).toBe(true);
+  });
+});

@@ -184,7 +184,7 @@ const FICHAS: readonly Ficha[] = [
   {
     id: 'mailway',
     grupo: 'correo',
-    nombre: 'Mailway',
+    nombre: 'Correo (Mailway)',
     para: 'Buzones de los clientes',
     enlace: '/settings#mailway',
     necesaria: siempre,
@@ -220,8 +220,8 @@ const FICHAS: readonly Ficha[] = [
   {
     id: 'cloudflare_dns',
     grupo: 'dominios',
-    nombre: 'Cloudflare, DNS',
-    para: 'DNS automático de los dominios',
+    nombre: 'Cloudflare (DNS automático)',
+    para: 'DNS de los dominios de los servicios',
     enlace: '/settings#cloudflare',
     necesaria: nunca,
     leer: () => {
@@ -233,17 +233,17 @@ const FICHAS: readonly Ficha[] = [
   {
     id: 'cloudflare_registro',
     grupo: 'dominios',
-    nombre: 'Cloudflare, registro',
-    para: 'Compra y renovación de los .com',
+    nombre: 'Cloudflare (compra de dominios)',
+    para: 'Compra de los .com y zona DNS de los .es',
     enlace: '/settings#dominios',
-    necesaria: () => vendeDominio('com'),
+    necesaria: () => vendeDominio('com') || vendeDominio('es'),
     leer: () => (vistaAjustesRegistrador().cloudflare.configurado ? {} : null),
     prueba: { hacer: probarRegistroCloudflare, ajustes: ['registrador.ajustes', SECRETO.cloudflare] },
   },
   {
     id: 'dondominio',
     grupo: 'dominios',
-    nombre: 'Dondominio',
+    nombre: 'Dondominio (dominios .es)',
     para: 'Compra y renovación de los .es',
     enlace: '/settings#dominios',
     necesaria: () => vendeDominio('es'),

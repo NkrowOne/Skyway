@@ -303,9 +303,9 @@ export default function AlertsPage() {
 
       {sinCanal && (
         <p className="text-xs text-subtle">
-          Todavía no se envían alertas fuera del panel.{' '}
+          Falta un canal para las alertas ·{' '}
           <Link to="/settings#avisos" className="font-medium text-acc-soft hover:underline">
-            Configurar Discord o Telegram
+            Añadir
           </Link>
         </p>
       )}

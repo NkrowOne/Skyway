@@ -452,7 +452,7 @@ function Claves({ q }: { q: UseQueryResult<{ keys: PortalKey[] }> }) {
     <section id="claves" className="card scroll-mt-20">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
         <div className="min-w-0">
-          <h2 className="text-base font-semibold">Claves de conexión</h2>
+          <h2 className="text-base font-semibold">Web de Nubimio</h2>
           <p className="mt-0.5 text-xs text-subtle">
             La web pública guarda una en <span className="font-mono">SKYWAY_PORTAL_KEY</span>. Solo dan acceso a la API del Área de clientes.
           </p>
@@ -886,9 +886,9 @@ interface BuzonCaptacion {
 }
 
 const TEXTO_BUZON: Record<BuzonCaptacion['uso'], { titulo: string; texto: string }> = {
-  captacion: { titulo: 'Respuestas a las propuestas', texto: 'Une cada respuesta a su oportunidad y registra las bajas.' },
-  soporte: { titulo: 'Soporte', texto: 'Los correos de los clientes, para Atención al cliente.' },
-  envio: { titulo: 'Envío de propuestas', texto: 'Detecta los correos devueltos: con uno, no sale ninguna propuesta más ese día.' },
+  captacion: { titulo: 'Buzón de captación', texto: 'Une cada respuesta a su oportunidad y registra las bajas.' },
+  soporte: { titulo: 'Buzón de soporte', texto: 'Los correos de los clientes, para Atención al cliente.' },
+  envio: { titulo: 'Buzón de envío', texto: 'Detecta los correos devueltos: con uno, no sale ninguna propuesta más ese día.' },
 };
 
 /**
@@ -1280,14 +1280,19 @@ function DocumentosLegales() {
           )}
           {web && (
             <div className="flex flex-col gap-1.5">
-              <Toggle checked={web.activo} disabled={automatico.isPending} onChange={(v) => automatico.mutate(v)} label="Leer la versión de la web" />
-              <p className="text-xs leading-5 text-subtle">
-                {!web.activo
-                  ? 'Indica manualmente la versión. Debe coincidir con la publicada en la web.'
-                  : web.leidaAt
-                    ? `Última lectura: ${fecha(web.leidaAt)}. Las versiones nuevas se aplican automáticamente a las aceptaciones posteriores.`
-                    : 'Lectura pendiente. Mientras tanto, es válida la versión indicada manualmente.'}
-              </p>
+              <div className="flex items-start justify-between gap-4">
+                <div className="min-w-0">
+                  <p className="text-sm">Leer la versión de la web</p>
+                  <p className="mt-0.5 text-xs leading-5 text-subtle">
+                    {!web.activo
+                      ? 'La versión escrita aquí debe coincidir con la publicada.'
+                      : web.leidaAt
+                        ? `Última lectura: ${fecha(web.leidaAt)}.`
+                        : 'Lectura pendiente: es válida la versión escrita aquí.'}
+                  </p>
+                </div>
+                <Toggle checked={web.activo} disabled={automatico.isPending} onChange={(v) => automatico.mutate(v)} label="Leer la versión de la web" />
+              </div>
               {web.activo && web.error && (
                 <p className="flex items-start gap-2 text-xs leading-5">
                   <AlertTriangle size={14} className="mt-0.5 shrink-0 text-warn" aria-hidden />

@@ -474,7 +474,7 @@ export const FAQ: FaqEntry[] = [
     question: '¿Cómo recibo aviso de que un servicio ha dejado de funcionar?',
     answer:
       'Skyway supervisa todos los servicios y crea una **alerta** cuando uno deja de funcionar, entra en bucle de reinicios, mantiene CPU o RAM al límite, supera su cuota de disco o falla un despliegue o una copia de seguridad. Las alertas se muestran en el **panel de notificaciones** y en la página **Alertas**, con una explicación de la causa probable.\n\n' +
-      'El administrador puede conectar canales externos (Discord, Telegram o un webhook) desde Ajustes → Alertas y notificaciones. Si un servicio genera alertas de forma esperada, puedes silenciarlas en Ajustes del servicio.\n\n' +
+      'El administrador puede conectar canales externos (Discord, Telegram o un webhook) desde Ajustes → Canal de avisos. Si un servicio genera alertas de forma esperada, puedes silenciarlas en Ajustes del servicio.\n\n' +
       'Para compartir el estado con tus usuarios, activa la **Página de estado** pública del proyecto: disponibilidad de 90 días e incidencias, sin necesidad de iniciar sesión.',
     keywords: ['alertas', 'alerta', 'notificacion', 'aviso', 'discord', 'telegram', 'caida', 'monitorizar', 'uptime', 'disponibilidad', 'pagina de estado', 'status page', 'campana'],
   },

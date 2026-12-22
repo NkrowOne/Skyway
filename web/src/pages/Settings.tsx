@@ -739,7 +739,7 @@ export default function SettingsPage() {
             id="avisos"
             icon={<BellRing size={15} />}
             iconClass="text-warn"
-            title="Alertas y notificaciones"
+            title="Canal de avisos"
             description="Avisos fuera del panel: caídas, reinicios y consumo alto."
             pending={pending.alerts}
           >

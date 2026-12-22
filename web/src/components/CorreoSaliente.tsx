@@ -209,29 +209,31 @@ export default function CorreoSaliente() {
             </p>
           )}
 
-          <div className="flex items-start justify-between gap-4">
-            <div className="min-w-0">
-              <p className="text-sm font-medium text-txt">Si Mailway falla, enviar por SMTP</p>
-              <p className="mt-0.5 text-xs leading-5 text-subtle">
-                {a.smtpConfigured
-                  ? 'Se usa si Mailway no responde.'
-                  : (
-                    <>
-                      Falta el servidor SMTP.{' '}
-                      <Link to="/accounting?tab=ajustes#correo" className="font-medium text-acc-soft underline-offset-2 hover:underline">
-                        Configurar
-                      </Link>
-                    </>
-                  )}
-              </p>
+          {a.transport === 'mailway' && (
+            <div className="flex items-start justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-txt">Si Mailway falla, enviar por SMTP</p>
+                <p className="mt-0.5 text-xs leading-5 text-subtle">
+                  {a.smtpConfigured
+                    ? 'Se usa si Mailway no responde.'
+                    : (
+                      <>
+                        Falta el servidor SMTP.{' '}
+                        <Link to="/accounting?tab=ajustes#correo" className="font-medium text-acc-soft underline-offset-2 hover:underline">
+                          Configurar
+                        </Link>
+                      </>
+                    )}
+                </p>
+              </div>
+              <Toggle
+                label="Si Mailway falla, enviar por SMTP"
+                checked={a.fallbackSmtp && a.smtpConfigured}
+                disabled={!a.smtpConfigured || guardar.isPending}
+                onChange={(fallbackSmtp) => guardar.mutate({ fallbackSmtp })}
+              />
             </div>
-            <Toggle
-              label="Si Mailway falla, enviar por SMTP"
-              checked={a.fallbackSmtp && a.smtpConfigured}
-              disabled={!a.smtpConfigured || guardar.isPending}
-              onChange={(fallbackSmtp) => guardar.mutate({ fallbackSmtp })}
-            />
-          </div>
+          )}
 
           <form
             className="space-y-2"

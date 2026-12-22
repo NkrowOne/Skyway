@@ -706,8 +706,9 @@ puede llegar a Skyway por la red interna.
    pública del panel, con https y sin barra final: el panel de Nubimio manda
    allí al navegador para acceder) y `SKYWAY_PORTAL_KEY` con la clave.
    Comprueba con `GET /api/portal/ping`.
-6. **Prueba de correo.** `POST /api/portal-admin/test-email` envía un correo de
-   prueba con la plantilla de marca a tu correo.
+6. **Prueba de correo.** Ajustes → Correo saliente → «Enviar correo de prueba»
+   (`POST /api/portal-admin/test-email`) manda uno con la plantilla de marca a
+   tu correo.
 7. **Correo (opcional).** Para el salto al panel de Mailway, Skyway tiene que
    estar conectado a Mailway (Ajustes → Correo (Mailway)) con un token de administración,
    y la cuenta del cliente debe tener su cliente de correo.

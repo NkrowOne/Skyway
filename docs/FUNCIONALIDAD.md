@@ -4196,7 +4196,8 @@ lleva una clave, ni entera ni en parte.
   tiempo. Lo que ya avisa por su cuenta (copias, saldo de Dondominio, buzones, IA
   interna) no avisa dos veces.
 - Una conexión nueva es una entrada en `FICHAS`: la lista, la comprobación y la alerta
-  salen de ahí.
+  salen de ahí. Se llama igual que su ajuste y su enlace lleva a él
+  (`web/test/enlaces-internos.test.ts`).
 
 ### 6.11 Alta automática de la web y del correo (`altaweb.ts`, `registrador.ts`, `routes/altaweb.ts`)
 
