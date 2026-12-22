@@ -4,7 +4,7 @@
  * (`docker/containers.ts`) y el recuento, que tienen que decir lo mismo.
  */
 import { getProject } from './db';
-import { cuentaConContrato } from './legal';
+import { cuentaConContrato, esCuentaDeCliente } from './legal';
 import { ServiceRow } from './types';
 
 /** Comienzo de ruta que se puede medir: va dentro de una regla de Traefik. */
@@ -37,8 +37,12 @@ export function rutasMedidas(service: Pick<ServiceRow, 'config'>): string[] {
 /**
  * ¿Tiene esta web la analítica completa, con aviso de cookies
  * (docs/ANALITICA.md)? Solo las que un administrador marca como propias. Las de
- * clientes necesitan que lo elija el cliente y el contrato 1.2.
+ * clientes necesitan que lo elija el cliente y el contrato 1.2. Se comprueba
+ * siempre, y no solo al activarla: el contrato puede llegar después, o la web
+ * pasar a la cuenta de un cliente.
  */
 export function mideRecorridos(service: Pick<ServiceRow, 'type' | 'slug' | 'config' | 'project_id'>): boolean {
-  return (service.config as { analitica?: 'propia' }).analitica === 'propia' && mideVisitas(service);
+  if ((service.config as { analitica?: 'propia' }).analitica !== 'propia' || !mideVisitas(service)) return false;
+  const cuenta = getProject(service.project_id)?.workspace_id;
+  return !cuenta || !esCuentaDeCliente(cuenta);
 }

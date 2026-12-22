@@ -96,7 +96,9 @@ pantalla que muestre países o provincias **debe enlazar a db-ip.com**.
   parecidos, se sabría la hora de una visita.
 - En la carpeta común con el medidor solo se lee y se escribe con `medicion/fichero.ts`: un
   enlace, una tubería o un fichero enorme no llegan a Skyway.
-- Solo webs propias: no se puede activar si la cuenta ha aceptado un contrato (409).
+- Solo webs propias: no se puede activar si la cuenta ha aceptado o firmado algún documento
+  (409). Si eso ocurre después, o la web pasa a la cuenta de un cliente, deja de medir y sus
+  datos dejan de verse (`mideRecorridos`).
 - El rótulo es «Visitantes únicos», con «Con cookies aceptadas» justo debajo de la cifra y el
   porcentaje de aceptación al lado. Sobre las cifras, «Cifras de las visitas con cookies
   aceptadas»; en el CSV, la aclaración va en la columna. Nunca se presenta como el total ni se estima el resto.

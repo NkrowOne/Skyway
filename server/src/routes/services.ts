@@ -17,7 +17,7 @@ import { cambiarProxyCloudflare, dnsAutomaticoAdmin, dnsSinBase, planReemplazo, 
 import { dbConsoleEngine } from '../dbconsole';
 import { domainClaimError, dominiosConPareja } from '../domainguard';
 import { limpiarSinPareja, ordenarDominios } from '../dominioprincipal';
-import { aceptacionesDe } from '../legal';
+import { esCuentaDeCliente } from '../legal';
 import { markManualAction } from '../monitor';
 import {
   bumpConfigRev,
@@ -883,8 +883,8 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
         if (key === 'analitica' && !isAdmin && (value ?? undefined) !== oldCfg.analitica) {
           return reply.code(403).send({ error: 'La analítica completa la activa un administrador.' });
         }
-        // Solo para webs propias: una cuenta que ha aceptado un contrato es la de un cliente.
-        if (key === 'analitica' && value && !oldCfg.analitica && found.project.workspace_id && aceptacionesDe(found.project.workspace_id).length > 0) {
+        // Solo para webs propias: una cuenta con un contrato aceptado o firmado es la de un cliente.
+        if (key === 'analitica' && value && !oldCfg.analitica && found.project.workspace_id && esCuentaDeCliente(found.project.workspace_id)) {
           return reply.code(409).send({ error: 'Esta web es de la cuenta de un cliente. La analítica completa solo se activa en webs propias.' });
         }
         if (key === 'hostPort' && !isAdmin) {

@@ -97,15 +97,64 @@ describe('qué webs miden', () => {
     expect(getService(web.id)!.config).toMatchObject({ analitica: 'propia' });
   });
 
-  it('en la cuenta de un cliente, la que ha aceptado un contrato, no se puede activar', async () => {
-    const ws = createWorkspaceRow('Cliente');
-    const p = createProject('Cliente', 'cliente', ws.id);
-    negocioRun('UPDATE projects SET workspace_id = ? WHERE id = ?', ws.id, p.id);
-    const suya = crear(p, 'web', 'cliente.test');
-    const activar = () => llamar('PATCH', `/api/services/${suya.id}`, admin, { config: { analitica: 'propia' } });
-    registrarAceptacionesLegales(ws.id, { encargo: { id: 'encargo', titulo: 'Contrato', version: '1.2', url: 'https://nubimio.test/c' } as never }, { via: 'client_portal', ip: '', ua: '', nombre: '', userId: null, quoteId: null });
-    expect((await activar()).status).toBe(409);
-    deleteService(suya.id);
+  describe('la cuenta de un cliente queda fuera', () => {
+    const conWeb = (slug: string) => {
+      const ws = createWorkspaceRow(slug);
+      const p = createProject(slug, slug, ws.id);
+      negocioRun('UPDATE projects SET workspace_id = ? WHERE id = ?', ws.id, p.id);
+      return { ws: ws.id, proyecto: p.id, web: crear(p, 'web', `${slug}.test`).id };
+    };
+    const activar = async (id: string) => (await llamar('PATCH', `/api/services/${id}`, admin, { config: { analitica: 'propia' } })).status;
+    const casilla = (ws: string) =>
+      registrarAceptacionesLegales(ws, { encargo: { id: 'encargo', titulo: 'Contrato', version: '1.2', url: 'https://nubimio.test/c' } as never }, { via: 'client_portal', ip: '', ua: '', nombre: '', userId: null, quoteId: null });
+    const documento = (ws: string, estado: string, firmado: number | null) =>
+      negocioRun(
+        "INSERT INTO documentos (id, referencia, workspace_id, tipo, titulo, origen, estado, created_at, updated_at, firmado_at) VALUES (?, ?, ?, 'permiso_web', 'x', 'plantilla', ?, 1, 1, ?)",
+        `doc_${ws}`, `DOC_${ws}`, ws, estado, firmado,
+      );
+    const publicadas = async () => {
+      await medicionTick();
+      return (JSON.parse(fs.readFileSync(path.join(carpeta, 'webs.json'), 'utf8')) as { webs: { id: string }[] }).webs.map((w) => w.id);
+    };
+    const visibles = async () => (await llamar('GET', '/api/analytics?days=7', admin)).json.sites.map((s: { id: string }) => s.id);
+
+    it('no se puede activar si ha aceptado o firmado cualquier documento; un borrador no cuenta', async () => {
+      const casos: [string, (ws: string) => void, number][] = [
+        ['casilla', casilla, 409],
+        ['firmado', (ws) => documento(ws, 'firmado', 1), 409],
+        ['anulado', (ws) => documento(ws, 'anulado', 1), 409],
+        ['archivado', (ws) => documento(ws, 'archivado', null), 409],
+        ['borrador', (ws) => documento(ws, 'borrador', null), 200],
+      ];
+      for (const [slug, prepara, estado] of casos) {
+        const c = conWeb(slug);
+        prepara(c.ws);
+        expect(await activar(c.web), slug).toBe(estado);
+        deleteService(c.web);
+      }
+    });
+
+    it('un contrato posterior, o pasar a la cuenta de un cliente, detiene la medición y oculta los datos', async () => {
+      for (const [slug, cambia] of [
+        ['luego-casilla', (c) => casilla(c.ws)],
+        ['luego-firma', (c) => documento(c.ws, 'firmado', 1)],
+        ['luego-cuenta', (c) => {
+          const cliente = createWorkspaceRow('Con contrato').id;
+          casilla(cliente);
+          negocioRun('UPDATE projects SET workspace_id = ? WHERE id = ?', cliente, c.proyecto);
+        }],
+      ] as [string, (c: ReturnType<typeof conWeb>) => void][]) {
+        const c = conWeb(slug);
+        expect(await activar(c.web), slug).toBe(200);
+        expect(await publicadas(), slug).toContain(c.web);
+        expect(await visibles(), slug).toContain(c.web);
+        cambia(c);
+        expect(await publicadas(), slug).not.toContain(c.web);
+        expect(await visibles(), slug).not.toContain(c.web);
+        for (const cola of ['', '/visits', '/visits.csv']) expect((await llamar('GET', `/api/analytics/${c.web}${cola}`, admin)).status, slug + cola).toBe(404);
+        deleteService(c.web);
+      }
+    });
   });
 
   it('un estado del medidor que no es un fichero normal no detiene a Skyway: cuenta como sin noticias', async () => {
