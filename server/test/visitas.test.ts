@@ -310,6 +310,14 @@ describe('quién ve cada web', () => {
     const bearer = (t: string) => ({ authorization: `Bearer ${t}` });
     const todas = await get('/api/visits', bearer(tokenAdmin));
     expect(todas.json.sites.map((s: { id: string }) => s.id)).toEqual(expect.arrayContaining([web.id, ajena.id]));
+    // La forma que espera el panel de Nubimio (`src/lib/visitas.ts`).
+    const dueno = { project: { id: pA.id, name: 'Dental' }, client: { id: wsA.id, name: 'Dental' } };
+    expect(todas.json.sites.find((s: { id: string }) => s.id === web.id)).toMatchObject(dueno);
+    expect((await get(`/api/visits/${web.id}`, bearer(tokenAdmin))).json.site).toMatchObject(dueno);
+    negocioRun('UPDATE projects SET workspace_id = NULL WHERE id = ?', pA.id);
+    const sinCuenta = (await get(`/api/visits/${web.id}`, bearer(tokenAdmin))).json.site;
+    negocioRun('UPDATE projects SET workspace_id = ? WHERE id = ?', wsA.id, pA.id);
+    expect(sinCuenta).toMatchObject({ project: dueno.project, client: null });
     const mias = await get('/api/visits', bearer(tokenA));
     expect(mias.json.sites.map((s: { id: string }) => s.id)).toEqual([web.id]);
     expect((await get(`/api/visits/${web.id}?days=30`, bearer(tokenA))).json.site.days).toHaveLength(30);

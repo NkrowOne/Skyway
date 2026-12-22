@@ -246,7 +246,6 @@ beforeAll(async () => {
   );
   await subir('propuesta.html', '<!DOCTYPE html><html><head><meta name="nubimio-solo-propuesta"></head><body>Propuesta</body></html>');
   await subir('robots.txt', '# nubimio:solo-propuesta\nUser-agent: *\nDisallow: /\n');
-  await subir('privacidad.html', '<!DOCTYPE html><html><body>Esta web cuenta las visitas</body></html>');
   await subir('css/estilo.css', 'body{color:#131928}');
 });
 
@@ -339,11 +338,11 @@ describe('página del dominio (portal)', () => {
     const servicio = getService(a.servicio_id!)!;
     expect(getProject(servicio.project_id)!.workspace_id).toBe(workspaceId);
     expect((servicio.config as ImageConfig).domains).toContain('hornosevilla.es');
-    // Informa del recuento de visitas (privacidad.html): se cuentan de forma automática.
-    expect(servicio.config).toMatchObject({ visitas: 'auto' });
+    // Sin la página que informa del recuento, no se cuentan visitas.
+    expect(servicio.config).toMatchObject({ visitas: false });
     expect(despliegues.servicios).toContain(servicio.id);
     const archivos = (await listarSitio(servicio.id)).files.map((f) => f.path).sort();
-    expect(archivos).toEqual(['css/estilo.css', 'index.html', 'privacidad.html', 'robots.txt']);
+    expect(archivos).toEqual(['css/estilo.css', 'index.html', 'robots.txt']);
     const index = (await leerArchivo(servicio.id, 'index.html', MAX_BYTES_SITIO)).toString('utf8');
     expect(index).not.toContain('nubimio:propuesta');
     expect(index).not.toContain('noindex');
@@ -351,7 +350,7 @@ describe('página del dominio (portal)', () => {
     expect(index).toContain('<h1>Panadería Ruiz</h1>');
     expect((await leerArchivo(servicio.id, 'robots.txt', MAX_BYTES_SITIO)).toString('utf8')).toContain('Allow: /');
     // La maqueta original no se toca.
-    expect((await listarSitio(maquetaId)).files).toHaveLength(5);
+    expect((await listarSitio(maquetaId)).files).toHaveLength(4);
     // Correo final con el enlace de configuración del buzón.
     const final = correosA(email).find((c) => c.subject.startsWith('Su web y su correo ya están activos'))!;
     expect(final.html).toContain('/conectar/');

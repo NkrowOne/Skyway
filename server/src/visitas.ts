@@ -24,7 +24,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
-import { getProject, getService, getSetting, listProjects, listServicesForProjects, negocioAll, negocioGet, negocioRun, setSetting, transaction } from './db';
+import { getProject, getService, getSetting, getWorkspace, listProjects, listServicesForProjects, negocioAll, negocioGet, negocioRun, setSetting, transaction } from './db';
 import { dockerQuery } from './docker/client';
 import { dominioPrincipal } from './dominioprincipal';
 import { TRAEFIK_CONTAINER } from './redesborde';
@@ -203,18 +203,27 @@ interface Suma {
 }
 
 function guardarDetalle(s: Suma, tipo: 'pagina' | 'origen', tope: number): void {
-  let hay = negocioGet<{ n: number }>('SELECT COUNT(*) AS n FROM visitas_detalle WHERE service_id = ? AND dia = ? AND tipo = ?', s.serviceId, s.dia, tipo)?.n ?? 0;
-  for (const [clave, n] of s.detalle[tipo]) {
-    const suma = 'UPDATE visitas_detalle SET n = n + ? WHERE service_id = ? AND dia = ? AND tipo = ? AND clave = ?';
-    if (negocioRun(suma, n, s.serviceId, s.dia, tipo, clave) > 0) continue;
-    const destino = hay < tope ? clave : OTRAS;
-    if (destino !== OTRAS) hay += 1;
+  const guardar = (clave: string, n: number): void => {
     negocioRun(
       `INSERT INTO visitas_detalle (service_id, dia, tipo, clave, n) VALUES (?, ?, ?, ?, ?)
        ON CONFLICT (service_id, dia, tipo, clave) DO UPDATE SET n = n + excluded.n`,
-      s.serviceId, s.dia, tipo, destino, n,
+      s.serviceId, s.dia, tipo, clave, n,
     );
+  };
+  const guardadas = new Set(
+    negocioAll<{ clave: string }>('SELECT clave FROM visitas_detalle WHERE service_id = ? AND dia = ? AND tipo = ?', s.serviceId, s.dia, tipo).map((f) => f.clave),
+  );
+  guardadas.delete(OTRAS);
+  // Lo que pasa del tope se suma aquí y se escribe una vez: miles de rutas
+  // inventadas no pueden ser miles de escrituras con el panel parado.
+  let otras = 0;
+  for (const [clave, n] of s.detalle[tipo]) {
+    if (clave !== OTRAS && (guardadas.has(clave) || guardadas.size < tope)) {
+      guardadas.add(clave);
+      guardar(clave, n);
+    } else otras += n;
   }
+  if (otras > 0) guardar(OTRAS, otras);
 }
 
 /**
@@ -413,8 +422,17 @@ export function websQueMiden(projects: readonly ProjectRow[]): ServiceRow[] {
     .filter((s) => mideVisitas(s) && ((s.config as { domains?: string[] }).domains ?? []).length > 0);
 }
 
-/** El nombre del proyecto y del cliente de una web, para las listas de la administración. */
-export function duenoDeWeb(service: ServiceRow): { project: string; client: string | null } {
+interface Dueno {
+  id: string;
+  name: string;
+}
+
+/**
+ * El proyecto y el cliente de una web, para las listas de la administración. El
+ * cliente es la cuenta del proyecto: `projects.client` es un texto antiguo.
+ */
+export function duenoDeWeb(service: ServiceRow): { project: Dueno | null; client: Dueno | null } {
   const p = getProject(service.project_id);
-  return { project: p?.name ?? '', client: p?.client ?? null };
+  const ws = p?.workspace_id ? getWorkspace(p.workspace_id) : undefined;
+  return { project: p ? { id: p.id, name: p.name } : null, client: ws ? { id: ws.id, name: ws.name } : null };
 }

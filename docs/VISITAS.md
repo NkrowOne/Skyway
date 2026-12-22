@@ -58,8 +58,9 @@ lo que no está en la lista nunca llega al registro. Lo hace un segundo router,
 - Conservación (`plazos.ts`): totales, 25 meses; páginas y procedencias, 13 meses.
 - Sin cookies ni identificadores no hace falta aviso de consentimiento, pero la
   política de privacidad de la web debe informar del recuento. El alta automática
-  (`altaweb.ts`) solo lo activa si la web trae `privacidad.html`, que genera
-  `herramientas/maquetas` de Nubimio.
+  (`altaweb.ts`) crea la web con `visitas: false`: la maqueta no lleva la página
+  «Aviso legal y privacidad», que se escribe con los datos del cliente. Al
+  publicarla, el recuento se activa con `'auto'`.
 
 ## API
 
@@ -90,6 +91,12 @@ no significan nada.
 
 `GET /api/visits` y `GET /api/visits/:id` dan lo mismo para el panel, con el
 proyecto y el cliente de cada web. La lista no lleva el detalle por día.
+
+```json
+{ "project": { "id": "prj_1", "name": "Web de Ejemplo" }, "client": { "id": "wsp_1", "name": "Ejemplo" } }
+```
+
+`client` es la cuenta del proyecto y es `null` si no tiene.
 
 ## Al actualizar a la 0.52.0
 

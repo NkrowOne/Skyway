@@ -673,9 +673,10 @@ async function asegurarWeb(a: AltaRow): Promise<AltaRow> {
     image: imagenServidorWeb(),
     port: 80,
     staticSite: {},
-    // La web informa del recuento en su página de privacidad. Una maqueta
-    // anterior a esa página no lo hace: no se cuenta hasta añadirla.
-    visitas: files.some((f) => f.path === 'privacidad.html') ? 'auto' : false,
+    // La maqueta no lleva «Aviso legal y privacidad», y sin esa página no se
+    // cuentan visitas (docs/VISITAS.md): se activa al publicarla con los datos
+    // del cliente.
+    visitas: false,
     healthcheckPath: '/.skyway/health',
     domains,
     dominiosSinPareja: sinPareja.length > 0 ? sinPareja : undefined,
