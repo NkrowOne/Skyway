@@ -35,7 +35,7 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
       label: 'Alta web',
       preheader: 'Un alta automática de web se ha detenido y necesita revisión.',
       heading: 'Un alta web necesita revisión',
-      paragraphs: ['El alta automática de la web se ha detenido y no continuará sola. Revisa el motivo, corrígelo y pulsa «Reintentar» en «Altas web» del panel.'],
+      paragraphs: ['El alta automática de la web se ha detenido y no continuará automáticamente. Revisa el motivo, corrígelo y pulsa «Reintentar» en «Altas web» del panel.'],
       details: [
         { label: 'Negocio', value: 'Clínica Dental Ejemplo' },
         { label: 'Cuenta', value: 'Clínica Dental Ejemplo' },
@@ -91,7 +91,7 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
       paragraphs: [
         'Buenos días, Laura Martín:',
         'Este es el código para trasladar su dominio a otro proveedor. Introdúzcalo en el proveedor nuevo cuando se lo solicite.',
-        '**No lo comparta con nadie más**: con él se puede trasladar el dominio.',
+        '**No lo comparta con nadie más**: permite trasladar el dominio.',
       ],
       details: [
         { label: 'Dominio', value: 'clinica-ejemplo.com' },
@@ -126,7 +126,7 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
       heading: 'Elija el nombre de su web',
       paragraphs: [
         'Buenos días, Laura Martín:',
-        'Hemos recibido su pago. Para publicar su web y crear su correo profesional, elija la dirección que prefiera entre estos nombres, que hemos comprobado que están libres.',
+        'Hemos recibido su pago. Para publicar su web y crear su correo profesional, elija la dirección que prefiera entre estos nombres, cuya disponibilidad hemos comprobado.',
         'Pulse el botón del nombre que prefiera o responda a este correo con su número.',
         'Si prefiere otro nombre, puede comprobar su disponibilidad en la página de su alta.',
       ],
@@ -197,7 +197,7 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
       heading: 'Configure su dominio',
       paragraphs: [
         'Buenos días, Laura Martín:',
-        'Para publicar su web y activar su correo profesional, añada estos registros en el panel de su proveedor de dominio (donde lo compró). Si no sabe hacerlo, reenvíe este correo a la persona que le gestiona el dominio.',
+        'Para publicar su web y activar su correo profesional, añada estos registros en el panel de su proveedor de dominio (la empresa en la que lo contrató). Si lo prefiere, reenvíe este correo a la persona que gestiona su dominio.',
         'Comprobamos el dominio cada 15 minutos. Cuando esté correcto, publicaremos la web y le enviaremos los datos de su correo.',
       ],
       details: [
@@ -224,10 +224,10 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
     msg: {
       formal: true,
       kind: 'alta_web',
-      subject: 'Su web y su correo ya funcionan [ALTA-7KQ2]',
+      subject: 'Su web y su correo ya están activos [ALTA-7KQ2]',
       label: 'Bienvenida',
       preheader: 'Su web está publicada y su correo profesional está activo.',
-      heading: 'Su web y su correo ya funcionan',
+      heading: 'Su web y su correo ya están activos',
       paragraphs: [
         'Buenos días, Laura Martín:',
         'Su web ya está publicada y su correo profesional está activo.',
@@ -316,7 +316,7 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
         { label: 'Concepto', value: 'FAC20260012' },
       ],
       action: { label: 'Ver las facturas', url: 'https://nubimio.com/clientes/facturas' },
-      footnote: 'Si ya ha realizado el pago, no es necesario que haga nada: lo registraremos en cuanto lo recibamos.',
+      footnote: 'Si ya ha realizado el pago, no es necesaria ninguna gestión: lo registraremos en cuanto lo recibamos.',
     },
   },
   {
@@ -364,7 +364,7 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
         { label: 'Concepto', value: 'FAC20260012' },
       ],
       action: { label: 'Ver las facturas', url: 'https://nubimio.com/clientes/facturas' },
-      footnote: 'Si ya ha realizado el pago, no es necesario que haga nada: lo registraremos en cuanto lo recibamos.',
+      footnote: 'Si ya ha realizado el pago, no es necesaria ninguna gestión: lo registraremos en cuanto lo recibamos.',
     },
   },
   {
@@ -409,7 +409,7 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
         { label: 'Concepto', value: 'FAC20260012' },
       ],
       action: { label: 'Ver las facturas', url: 'https://nubimio.com/clientes/facturas' },
-      footnote: 'Si ya ha realizado el pago, no es necesario que haga nada: lo registraremos en cuanto lo recibamos.',
+      footnote: 'Si ya ha realizado el pago, no es necesaria ninguna gestión: lo registraremos en cuanto lo recibamos.',
     },
   },
 
@@ -472,7 +472,7 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
       details: [
         { label: 'Presupuesto', value: 'PRE-2026-0001' },
         { label: 'Cuenta', value: 'Clínica Dental Ejemplo' },
-        { label: 'Web', value: 'En marcha: le escribimos para el dominio' },
+        { label: 'Web', value: 'En curso: le escribiremos para elegir el dominio' },
         { label: 'Correo profesional', value: 'Correo profesional activo' },
       ],
       action: { label: 'Acceder al Área de clientes', url: 'https://nubimio.com/clientes' },

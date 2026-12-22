@@ -160,7 +160,7 @@ server/src/
   cloudflaredns.ts      DNS automático de los dominios nuevos de servicios, SOLO en peticiones de un
                         administrador: registro A hacia la IP del servidor sin pisar nada, reserva de
                         los nombres creados y su limpieza (§7.13)
-  notify.ts             envío a Discord/Telegram/webhook
+  notify.ts             envío a Discord/Telegram/webhook y encargos en incidencias de GitHub
   alerts.ts             creación/resolución de alertas (con dedupe) + notificación
   metrics.ts            deltas de red por réplica + agrupado del histórico de consumo
   monitor.ts            bucle 30 s: caídas, bucles de reinicio, CPU/RAM, uptime, disco, histórico
@@ -1311,6 +1311,11 @@ los 7 días (`exportacionesTick`). Contenido, rutas y límites en
   `httpOnly`, `SameSite=Lax`, `Secure` sobre HTTPS, TTL 30 días. El `session_epoch`
   del usuario invalida todas las cookies previas al cambiar/restablecer contraseña.
   Rotar `jwtSecret` (Panel de seguridad) invalida **todas** las sesiones.
+- **Claves de Ajustes** (token global de GitHub y bot de Telegram): se guardan
+  cifradas (`ajustessecretos.ts`, AES-256-GCM con `registrador-secrets.key`, que
+  está en la carpeta de datos y no en la base). Al arrancar se cifran las que
+  guardó una versión anterior; si falta la clave, el registro avisa de cuáles
+  hay que volver a guardar.
 - **Tokens de API** (`sky_…`): se guardan **hasheados** (sha256); el valor en
   claro solo se muestra al crearlos. Heredan los permisos del usuario, son
   revocables y caducables, y quedan auditados. Crear tokens/passkeys exige
@@ -2492,7 +2497,9 @@ publicar hasta pulsar «Publicar».
   cuota de disco, deploy y backup fallidos, copias externas atrasadas
   (`copias_externas_atrasadas`: la última correcta tiene más de 26 h con la
   copia diaria activa) o fallidas (`copias_externas_fallidas`, una vez por
-  copia); por Discord/Telegram/webhook y campana.
+  copia); por Discord/Telegram/webhook, incidencias de GitHub y campana. La
+  clave de las incidencias se guarda cifrada con `registrador-secrets.key` y
+  nunca se devuelve.
 - **Backups**: volcado comprimido de postgres/mysql/mongo en un clic o programado
   con retención; descarga, restauración y borrado. Además, **snapshot diario del
   propio `skyway.db`** (usuarios, proyectos, variables) con retención de 7,
@@ -3644,7 +3651,10 @@ seguir: repetir no duplica nada.
 - **Estados**: `esperando_dominio` → (`esperando_pago_extra`) → `registrando` →
   `esperando_dns` → `publicando` → `hecho`. Lo que falla 10 veces, o lo que no
   puede seguir (sin maqueta), pasa a `atencion` y avisa a la administración
-  (`alta_web`). `cancelada` la pone solo la administración.
+  (`alta_web`). `cancelada` la pone solo la administración. Si el presupuesto
+  aparte del dominio se cancela, se rechaza o caduca sin pagar, el alta vuelve a
+  `esperando_dominio` y el cliente recibe otra vez el correo para elegir
+  (`altaextra.ts`).
 - **Modo**: `nuevo` (con la línea «Dominio nuevo», tipo `domain`), `propio` (el
   cliente ya tiene dominio) o `pendiente` (aún no lo ha dicho). El cliente
   elige en `/dominio/<token>` de la web o respondiendo al correo.
@@ -5052,6 +5062,7 @@ cuenta `:ws` en cada petición; errores `{error, code}` y `errors` por campo en
 | DELETE | `/portal/accounts/:ws/team/:userId` | → `{ok}`; mismas guardas que el PATCH |
 | POST | `/portal/accounts/:ws/team/:userId/password-link` | enlace de restablecimiento por correo → `{ok, sent}`; para uno mismo, siempre; para otro, con `team` activo; 5 por persona y hora |
 | GET | `/portal/accounts/:ws/activity?limit=&before=` | `{items: [{id, ts, category, title, detail}], nextBefore}`, solo la lista blanca |
+| GET | `/portal/tarifa` | precios del catálogo que enseña la web pública (sin `X-Portal-User`): `{items: [{slug, name, priceCents, currency, interval}]}`, solo productos activos a precio fijo; `slug` no cambia al renombrar el producto. No devuelve descripción, impuestos ni qué activa cada producto |
 | GET | `/portal/accounts/:ws/catalog` | productos ofrecidos: `{currency, autoQuote, items: [{id, name, description, category, kind, priceCents, interval, unit, taxRate}]}` |
 | POST | `/portal/accounts/:ws/upgrades` | `{externalId, items: [{productId, qty}], message?}` → `{requestId, created, quote}` |
 

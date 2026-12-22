@@ -95,6 +95,7 @@ mensaje>` en `400 validation`). Importes en céntimos; fechas en milisegundos.
 | Método y ruta | Qué hace |
 |---|---|
 | `GET /api/portal/ping` | `{ ok, brand, features: { login, sso, mail, ai, selfService: { ai, mail, team } } }` |
+| `GET /api/portal/tarifa` | Precios del catálogo que enseña la web → `{ items: [{ slug, name, priceCents, currency, interval }] }`: productos activos a precio fijo, sin IVA. `slug` no cambia al renombrar el producto; `interval`, `one_off`, `monthly` o `yearly`. El catálogo es el único sitio donde se cambia un precio |
 | `GET /api/portal/emisor` | `{ titular, nif, domicilio }` del perfil de facturación, para el aviso legal, la privacidad y los contratos de la web. Lista cerrada; vacíos si faltan. Si cambian con los documentos legales ya configurados, aviso `legal_emisor` |
 | `POST /api/portal/requests` | Solicitud (idempotente por `externalId`) → `{ id, created }` |
 | `POST /api/portal/access/request` | `{ email }` → `202 { ok: true }` |
@@ -693,4 +694,6 @@ aviso legal y privacidad) y nunca lleva la razón social ni el NIF; `brandName()
 social. Los avisos a la administración (`internal`) llevan su pie propio. El SMTP propio manda el
 logotipo en un `multipart/related`; Mailway, solo si anuncia `features.inlineImages` (1.13+); si no,
 el correo sale con la marca en texto. `npm run capturas-correos -w server -- <carpeta> --capturas`
-pinta todos los tipos con las muestras de `server/scripts/correos/`.
+pinta todos los tipos con las muestras de `server/scripts/correos/`. Un correo que sale de una
+dirección que no admite respuestas lleva `noReply`: va sin Reply-To, con el aviso al pie, y su texto
+no puede invitar a responder.

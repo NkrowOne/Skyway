@@ -78,6 +78,16 @@ describe('facturas-cifrado.sh', () => {
     expect(r.salida).toBeNull();
   });
 
+  it('recupera un paquete de varios megas, más grande que el búfer de una tubería', () => {
+    const grande = crypto.randomBytes(3_000_000);
+    fs.writeFileSync(en('grande.zip'), grande);
+    const c = ejecutar('cifrar', '2027', en('grande.zip'), en('grande.enc'), en('contrasena'));
+    expect(c.status, c.stderr).toBe(0);
+    const r = descifrar(fs.readFileSync(en('grande.enc')));
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.salida?.equals(grande)).toBe(true);
+  });
+
   it('un paquete cortado o una contraseña mala tampoco se recuperan', () => {
     for (const r of [descifrar(cifrado.subarray(0, -16)), descifrar(cifrado.subarray(0, 40)), descifrar(cifrado, 'otra')]) {
       expect(r.status).toBe(1);

@@ -9,6 +9,7 @@
  *   esperando_dominio ─(elige un nombre)──▶ registrando ─▶ publicando ─▶ hecho
  *         │      ╲                                ▲
  *         │       ╲─(nombre más caro)─▶ esperando_pago_extra ─(paga)─┘
+ *         │ (sin pagar: vuelve a elegir, `altaextra.ts`)
  *         └─(tiene dominio)─▶ esperando_dns ─(DNS correcto)─▶ publicando
  *
  * - `modo`: `nuevo` (el presupuesto lleva «Dominio nuevo»: Nubimio lo compra),
@@ -28,6 +29,7 @@
  *   mandarlo en los recordatorios.
  */
 import { createHash, randomBytes } from 'node:crypto';
+import { avisarExtraTardio, extraPendiente, liberarPagosExtra } from './altaextra';
 import { canSendMail, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
 import { aplicarDnsDominios } from './cloudflaredns';
 import { tokenCloudflareGuardado } from './cloudflareconfig';
@@ -356,7 +358,7 @@ export async function iniciarAltaDesdePresupuesto(quoteId: string, workspaceId: 
  */
 export async function alCobrarDominio(quoteId: string, _workspaceId: string): Promise<{ result: Record<string, unknown>; summary: string }> {
   const alta = negocioGet<AltaRow>('SELECT * FROM altas_web WHERE extra_quote_id = ?', quoteId) ?? null;
-  if (!alta) return { result: { altaId: null }, summary: 'dominio incluido en el alta' };
+  if (!alta) return { result: { altaId: null }, summary: avisarExtraTardio(quoteId) ? 'el alta ya no esperaba este dominio' : 'dominio incluido en el alta' };
   if (alta.estado === 'esperando_pago_extra') {
     const siguiente: EstadoAlta = alta.dominio ? 'registrando' : 'esperando_dominio';
     actualizar(alta.id, { estado: siguiente, modo: 'nuevo', siguiente_at: Date.now(), recordatorios: 0, recordatorio_at: null, intentos: 0 });
@@ -441,7 +443,7 @@ function pasarAAtencion(a: AltaRow, motivo: string): void {
     label: 'Alta web',
     preheader: 'Un alta automática de web se ha detenido y necesita revisión.',
     heading: 'Un alta web necesita revisión',
-    paragraphs: ['El alta automática de la web se ha detenido y no continuará sola. Revisa el motivo, corrígelo y pulsa «Reintentar» en «Altas web» del panel.'],
+    paragraphs: ['El alta automática de la web se ha detenido y no continuará automáticamente. Revisa el motivo, corrígelo y pulsa «Reintentar» en «Altas web» del panel.'],
     details: [
       { label: 'Negocio', value: a.negocio },
       { label: 'Cuenta', value: getWorkspace(a.workspace_id)?.name ?? '' },
@@ -949,7 +951,7 @@ export async function enviarCodigoTraslado(altaId: string): Promise<{ enviado: b
     paragraphs: [
       saludoCliente(a),
       'Este es el código para trasladar su dominio a otro proveedor. Introdúzcalo en el proveedor nuevo cuando se lo solicite.',
-      '**No lo comparta con nadie más**: con él se puede trasladar el dominio.',
+      '**No lo comparta con nadie más**: permite trasladar el dominio.',
     ],
     details: [
       { label: 'Dominio', value: a.dominio },
@@ -968,7 +970,7 @@ export async function enviarCodigoTraslado(altaId: string): Promise<{ enviado: b
 
 export function vistaPortal(a: AltaRow) {
   const dns = estadoDnsDe(a);
-  const extra = a.extra_quote_id ? getQuote(a.extra_quote_id) : null;
+  const extra = extraPendiente(a);
   return {
     negocio: a.negocio,
     estado: a.estado,
@@ -978,7 +980,7 @@ export function vistaPortal(a: AltaRow) {
     registros: a.modo === 'propio' ? (dns?.registros ?? []) : [],
     puedeElegir: a.estado === 'esperando_dominio' && a.modo === 'nuevo' && !a.dominio,
     puedeIndicarPropio: a.estado === 'esperando_dominio' && a.modo === 'pendiente',
-    presupuestoUrl: a.estado === 'esperando_pago_extra' && extra && extra.status !== 'accepted' ? quotePublicUrl(extra) : null,
+    presupuestoUrl: extra ? quotePublicUrl(extra) : null,
     topeCents: topeDominioCents(),
   };
 }
@@ -1071,7 +1073,7 @@ async function correoEleccion(a: AltaRow, recordatorio: boolean): Promise<void> 
         preheader: 'Elija la dirección de su web entre los nombres disponibles.',
         heading: 'Elija el nombre de su web',
         paragraphs: [
-          'Hemos recibido su pago. Para publicar su web y crear su correo profesional, elija la dirección que prefiera entre estos nombres, que hemos comprobado que están libres.',
+          'Hemos recibido su pago. Para publicar su web y crear su correo profesional, elija la dirección que prefiera entre estos nombres, cuya disponibilidad hemos comprobado.',
           respuestas ? 'Pulse el botón del nombre que prefiera o responda a este correo con su número.' : 'Pulse el botón del nombre que prefiera.',
           'Si prefiere otro nombre, puede comprobar su disponibilidad en la página de su alta.',
         ],
@@ -1116,7 +1118,7 @@ async function correoRegistros(a: AltaRow, dns: EstadoDns, recordatorio: boolean
       preheader: 'Los registros que debe añadir para publicar su web y activar su correo.',
       heading: 'Configure su dominio',
       paragraphs: [
-        'Para publicar su web y activar su correo profesional, añada estos registros en el panel de su proveedor de dominio (donde lo compró). Si no sabe hacerlo, reenvíe este correo a la persona que le gestiona el dominio.',
+        'Para publicar su web y activar su correo profesional, añada estos registros en el panel de su proveedor de dominio (la empresa en la que lo contrató). Si lo prefiere, reenvíe este correo a la persona que gestiona su dominio.',
         'Comprobamos el dominio cada 15 minutos. Cuando esté correcto, publicaremos la web y le enviaremos los datos de su correo.',
       ],
       details: [
@@ -1144,10 +1146,10 @@ async function correoTerminada(a: AltaRow): Promise<void> {
   await enviar(
     a,
     {
-      subject: 'Su web y su correo ya funcionan',
+      subject: 'Su web y su correo ya están activos',
       label: 'Bienvenida',
       preheader: 'Su web está publicada y su correo profesional está activo.',
-      heading: 'Su web y su correo ya funcionan',
+      heading: 'Su web y su correo ya están activos',
       paragraphs: [
         'Su web ya está publicada y su correo profesional está activo.',
         enlaceCorreo
@@ -1178,6 +1180,7 @@ export async function altasTick(now = Date.now()): Promise<void> {
   if (tickEnCurso) return;
   tickEnCurso = true;
   try {
+    liberarPagosExtra(now);
     const listas = negocioAll<{ id: string }>(
       `SELECT id FROM altas_web WHERE estado IN ('esperando_dominio', 'registrando', 'esperando_dns', 'publicando') AND siguiente_at IS NOT NULL AND siguiente_at <= ? ORDER BY siguiente_at ASC LIMIT 50`,
       now,

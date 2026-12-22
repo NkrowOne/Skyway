@@ -14,6 +14,8 @@ interface AlertChannels {
   alertWebhookUrl: string | null;
   alertDiscordUrl: string | null;
   alertTelegramChat: string | null;
+  alertGithubRepo: string | null;
+  hasGithubIssuesToken: boolean;
 }
 
 /** Color del nivel en la línea de contexto (el riel y el icono ya lo llevan). */
@@ -298,7 +300,8 @@ export default function AlertsPage() {
     !!channels &&
     !channels.alertDiscordUrl &&
     !channels.alertWebhookUrl &&
-    !(channels.hasTelegramToken && channels.alertTelegramChat);
+    !(channels.hasTelegramToken && channels.alertTelegramChat) &&
+    !(channels.hasGithubIssuesToken && channels.alertGithubRepo);
 
   const current = openOnly ? active : history;
   const list = current.data?.alerts ?? [];

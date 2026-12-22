@@ -89,7 +89,9 @@ descifrar() {
   leer_contrasena "${3:-}"
   head -c $((tamano - MAC)) "$TMP_FACTURAS/entrada" > "$TMP_FACTURAS/cuerpo"
   tail -c "$MAC" "$TMP_FACTURAS/entrada" > "$TMP_FACTURAS/mac"
-  sal="$(tail -c +$((CABECERA + 1)) "$TMP_FACTURAS/cuerpo" | head -c "$SAL" | hexadecimal)"
+  # Primero head: al revés, head cierra la tubería antes de que tail acabe y,
+  # con pipefail, el SIGPIPE de tail corta el script sin decir nada.
+  sal="$(head -c $((CABECERA + SAL)) "$TMP_FACTURAS/cuerpo" | tail -c "$SAL" | hexadecimal)"
   clave="$(clave_mac "$sal")"
   [[ "$clave" =~ ^[0-9A-Fa-f]{64}$ ]] || fallo "OpenSSL no ha podido derivar la clave."
   [[ "$(hmac "$clave" "$TMP_FACTURAS/cuerpo" | hexadecimal)" == "$(hexadecimal < "$TMP_FACTURAS/mac")" ]] \

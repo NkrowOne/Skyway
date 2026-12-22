@@ -1,4 +1,6 @@
-import { getSetting } from './db';
+import { leerSecreto } from './ajustessecretos';
+import { getSetting, setSetting } from './db';
+import { cifrarSecreto, descifrarSecreto } from './registrador';
 import { AlertSeverity } from './types';
 
 export interface OutgoingAlert {
@@ -8,6 +10,11 @@ export interface OutgoingAlert {
   explanation?: string | null;
   project?: string | null;
   service?: string | null;
+  /**
+   * Notificación de prueba de Ajustes. El canal de GitHub no abre una incidencia
+   * por ella: solo comprueba que la clave puede leer las incidencias del repo.
+   */
+  prueba?: boolean;
 }
 
 /** Canal que falló y el motivo (sin URLs ni tokens: solo estado HTTP o código de red). */
@@ -45,6 +52,99 @@ async function post(url: string, body: unknown): Promise<void> {
     const resumen = detalle.replace(/\s+/g, ' ').trim().slice(0, 160);
     throw new Error(`HTTP ${res.status}${resumen ? `: ${resumen}` : ''}`);
   }
+}
+
+/** Repositorio «propietario/nombre» al que van los encargos. */
+export const REPO_GITHUB_RE = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
+
+/**
+ * Clave de las incidencias. Se guarda cifrada (AES-256-GCM, con la clave fuera
+ * de la base de datos): una copia de `skyway.db` no basta para usarla. Un valor
+ * que no se puede descifrar cuenta como ausente.
+ */
+export function claveIncidenciasGithub(): string | null {
+  return descifrarSecreto(getSetting('alertGithubIssuesToken'));
+}
+
+/** Guarda la clave cifrada; vacía la quita. */
+export function guardarClaveIncidenciasGithub(clave: string): void {
+  setSetting('alertGithubIssuesToken', clave ? cifrarSecreto(clave) : null);
+}
+
+/** Etiquetas de las incidencias: Programación las busca por `incidencia`. */
+const ETIQUETAS_GITHUB = ['skyway', 'incidencia'];
+
+async function github(token: string, metodo: string, ruta: string, cuerpo?: unknown): Promise<unknown> {
+  const res = await fetch(`https://api.github.com${ruta}`, {
+    method: metodo,
+    headers: {
+      authorization: `Bearer ${token}`,
+      accept: 'application/vnd.github+json',
+      'x-github-api-version': '2022-11-28',
+      'user-agent': 'skyway',
+      ...(cuerpo ? { 'content-type': 'application/json' } : {}),
+    },
+    body: cuerpo ? JSON.stringify(cuerpo) : undefined,
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  const detalle = await res.text().catch(() => '');
+  if (!res.ok) {
+    const resumen = detalle.replace(/\s+/g, ' ').trim().slice(0, 160);
+    throw new Error(`HTTP ${res.status}${resumen ? `: ${resumen}` : ''}`);
+  }
+  return detalle ? JSON.parse(detalle) : null;
+}
+
+/** Título de la incidencia: el mismo aviso del mismo servicio da el mismo título. */
+export function tituloIncidencia(alert: OutgoingAlert): string {
+  const contexto = [alert.project, alert.service].filter(Boolean).join(' / ');
+  return `[Skyway] ${alert.title}${contexto ? ` (${contexto})` : ''}`.slice(0, 250);
+}
+
+/** El plan ante incidentes vive en el mismo repositorio que recibe los encargos. */
+export function cuerpoIncidencia(alert: OutgoingAlert, repo: string): string {
+  return [
+    `**Gravedad:** ${alert.severity === 'critical' ? 'crítica' : 'aviso'}`,
+    alert.project ? `**Proyecto:** ${alert.project}` : null,
+    alert.service ? `**Servicio:** ${alert.service}` : null,
+    '',
+    `**Qué pasa:** ${alert.message}`,
+    '',
+    `**Arreglo propuesto:** ${alert.explanation || 'el aviso no trae uno; sigue el plan ante incidentes.'}`,
+    '',
+    `Plan ante incidentes: https://github.com/${repo}/blob/HEAD/docs/INCIDENTES.md. Abierto por Skyway al saltar el aviso; se cierra al arreglarlo.`,
+  ]
+    .filter((l) => l !== null)
+    .join('\n');
+}
+
+/**
+ * Encargo a Programación: una incidencia de GitHub por aviso. Los avisos ya
+ * llegan sin repetir mientras siguen abiertos (`insertAlert`), pero un servicio
+ * que cae y vuelve varias veces abriría una incidencia cada vez: si ya hay una
+ * abierta con el mismo título, se comenta en ella. Los de información (una
+ * recuperación) no abren nada.
+ */
+async function enviarAGithub(token: string, repo: string, alert: OutgoingAlert): Promise<void> {
+  if (alert.prueba) {
+    await github(token, 'GET', `/repos/${repo}/issues?per_page=1`);
+    return;
+  }
+  if (alert.severity === 'info') return;
+  const titulo = tituloIncidencia(alert);
+  const abiertas = (await github(token, 'GET', `/repos/${repo}/issues?state=open&labels=${ETIQUETAS_GITHUB[0]}&per_page=100`)) as {
+    number: number;
+    title: string;
+    pull_request?: unknown;
+  }[];
+  const previa = abiertas.find((i) => i.title === titulo && !i.pull_request);
+  if (previa) {
+    await github(token, 'POST', `/repos/${repo}/issues/${previa.number}/comments`, {
+      body: `Ha vuelto a saltar: ${alert.message}`,
+    });
+    return;
+  }
+  await github(token, 'POST', `/repos/${repo}/issues`, { title: titulo, body: cuerpoIncidencia(alert, repo), labels: ETIQUETAS_GITHUB });
 }
 
 /**
@@ -94,13 +194,19 @@ export async function dispatchToChannelsDetailed(alert: OutgoingAlert): Promise<
     envios.push({ channel: 'discord', run: () => post(discord, { content: text.slice(0, 1900) }) });
   }
 
-  const tgToken = getSetting('alertTelegramToken');
+  const tgToken = leerSecreto('alertTelegramToken');
   const tgChat = getSetting('alertTelegramChat');
   if (tgToken && tgChat) {
     envios.push({
       channel: 'telegram',
       run: () => post(`https://api.telegram.org/bot${tgToken}/sendMessage`, { chat_id: tgChat, text: text.slice(0, 4000) }),
     });
+  }
+
+  const ghRepo = getSetting('alertGithubRepo');
+  const ghToken = claveIncidenciasGithub();
+  if (ghRepo && ghToken) {
+    envios.push({ channel: 'github', run: () => enviarAGithub(ghToken, ghRepo, alert) });
   }
 
   const resultados = await Promise.allSettled(envios.map((e) => e.run()));
@@ -123,6 +229,7 @@ export function channelsConfigured(): string[] {
   const list: string[] = [];
   if (getSetting('alertWebhookUrl')) list.push('webhook');
   if (getSetting('alertDiscordUrl')) list.push('discord');
-  if (getSetting('alertTelegramToken') && getSetting('alertTelegramChat')) list.push('telegram');
+  if (leerSecreto('alertTelegramToken') && getSetting('alertTelegramChat')) list.push('telegram');
+  if (getSetting('alertGithubRepo') && claveIncidenciasGithub()) list.push('github');
   return list;
 }
