@@ -3,8 +3,9 @@
  * al 95 % de su espacio, a la dirección de facturación de la cuenta. Solo con
  * `billing.emailOnMailboxFull` (apagado por defecto: es un correo a un tercero).
  *
- * Vive en Skyway y no en Mailway porque aquí están el contacto del cliente y
- * los precios publicados (el catálogo); de Mailway solo se lee la ocupación.
+ * Vive en Skyway y no en Mailway porque aquí está el contacto del cliente; de
+ * Mailway solo se lee la ocupación. No cita precios ni ofrece un buzón más:
+ * sería una comunicación comercial (Legal, 22-12-2026) y no resuelve el problema.
  *
  * Cada nivel sale una vez por buzón (`avisos_buzon`). Se vuelve a avisar solo si
  * el buzón baja antes del 70 %: con el límite justo en el 80 %, un buzón que
@@ -18,7 +19,7 @@ import { getBillingAutomation } from './billingsettings';
 import { BrandMail, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
 import { CuentaCorreoBuzon, vistaCorreoCuenta } from './cuentacorreo';
 import { mailReady } from './correo';
-import { listWorkspaces, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe } from './db';
+import { listWorkspaces, negocioAll, negocioRun, resolveAlertsByDedupe } from './db';
 import { mailwayConfigured } from './mailway';
 import { WorkspaceRow } from './types';
 
@@ -38,13 +39,6 @@ export interface BuzonCasiLleno {
   nivel: NivelBuzon;
 }
 
-export interface PrecioBuzon {
-  /** Espacio del buzón que se ofrece, en GB. */
-  gb: number;
-  /** Precio publicado al año, sin IVA. */
-  cents: number;
-}
-
 // ---------------------------------------------------------------------------
 // Texto
 // ---------------------------------------------------------------------------
@@ -58,14 +52,9 @@ function tamano(bytes: number): string {
 
 const porcentaje = (b: Pick<BuzonCasiLleno, 'usedBytes' | 'quotaMb'>): number => Math.floor((b.usedBytes / (b.quotaMb * MB)) * 100);
 
-function euros(cents: number): string {
-  return `${new Intl.NumberFormat('es-ES', { minimumFractionDigits: cents % 100 ? 2 : 0, maximumFractionDigits: 2 }).format(cents / 100)}\u00a0€`;
-}
-
 /** Texto del aviso. Pura, para probarla sin correo. */
 export function textoBuzonCasiLleno(
   buzones: BuzonCasiLleno[],
-  precio: PrecioBuzon | null,
 ): Pick<BrandMail, 'subject' | 'label' | 'preheader' | 'heading' | 'paragraphs' | 'details'> {
   const varios = buzones.length > 1;
   const lleno = buzones.some((b) => porcentaje(b) >= 100);
@@ -78,48 +67,11 @@ export function textoBuzonCasiLleno(
     heading: titulo,
     paragraphs: [
       `${varios ? 'Estos buzones han alcanzado' : 'Este buzón ha alcanzado'} el ${Math.min(...buzones.map((b) => b.nivel))}\u00a0% de su espacio${varios ? ' o más' : ''}. **Un buzón lleno no puede recibir mensajes nuevos.**`,
-      '**Liberar espacio**\nElimina los mensajes con archivos adjuntos grandes que ya no necesites. Después, vacía la papelera y la carpeta de correo no deseado.',
-      precio
-        ? `**Añadir un buzón**\nUn buzón adicional de ${precio.gb}\u00a0GB cuesta ${euros(precio.cents)} + IVA al año. Permite repartir el correo entre dos direcciones, sin ampliar el espacio del buzón actual. Para solicitarlo, responde a este correo.`
-        : 'Si necesitas más espacio, responde a este correo y te indicaremos las opciones disponibles.',
+      '**Liberar espacio**\nGuarda antes una copia de los mensajes que debas conservar, como facturas o contratos. Elimina los mensajes con archivos adjuntos grandes que ya no necesites. Después, vacía la papelera y la carpeta de correo no deseado.',
+      'Si necesitas más espacio, responde a este correo y te indicaremos las opciones disponibles.',
     ],
     details: buzones.map((b) => ({ label: b.email, value: `${porcentaje(b)}\u00a0% (${tamano(b.usedBytes)} de ${tamano(b.quotaMb * MB)})` })),
   };
-}
-
-// ---------------------------------------------------------------------------
-// Precio publicado
-// ---------------------------------------------------------------------------
-
-/**
- * Precio de un buzón más para la cuenta, sacado siempre del catálogo:
- * - con «Solo correo», el del buzón que ya tiene contratado;
- * - con una web, el producto «Buzón adicional de N GB, año» del tamaño de sus buzones.
- * Null si no hay un producto que encaje: el correo no inventa un importe.
- */
-export function precioBuzonAdicional(workspaceId: string, quotaMb: number): PrecioBuzon | null {
-  const gb = quotaMb / 1024;
-  if (!Number.isInteger(gb) || gb < 1) return null;
-  const soloCorreo = negocioGet<{ price_cents: number }>(
-    `SELECT p.price_cents FROM workspace_subscriptions s JOIN catalog_products p ON p.id = s.product_id
-     WHERE s.workspace_id = ? AND s.status = 'active' AND s.interval = 'yearly' AND p.currency = 'EUR' AND p.price_cents > 0
-       AND p.archived = 0 AND json_extract(p.provision, '$.kind') = 'mailboxes'
-     ORDER BY s.started_at DESC LIMIT 1`,
-    workspaceId,
-  );
-  if (soloCorreo) return { gb, cents: soloCorreo.price_cents };
-  const conWeb = negocioGet(
-    `SELECT 1 FROM workspace_subscriptions s JOIN catalog_products p ON p.id = s.product_id
-     WHERE s.workspace_id = ? AND s.status = 'active' AND p.category = 'web' LIMIT 1`,
-    workspaceId,
-  );
-  if (!conWeb) return null;
-  const adicional = negocioGet<{ price_cents: number }>(
-    `SELECT price_cents FROM catalog_products
-     WHERE name = ? AND interval = 'yearly' AND currency = 'EUR' AND price_cents > 0 AND active = 1 AND archived = 0 LIMIT 1`,
-    `Buzón adicional de ${gb} GB, año`,
-  );
-  return adicional ? { gb, cents: adicional.price_cents } : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -174,9 +126,7 @@ async function revisarCuenta(ws: WorkspaceRow, nowMs: number): Promise<void> {
   if (buzones.length === 0) return;
   const destino = ws.billing_email?.trim() ?? '';
   if (!destino) return anotarFallo(ws, 'La cuenta no tiene correo de facturación.');
-  const cuotas = new Set(buzones.map((b) => b.quotaMb));
-  // Con buzones de tamaños distintos no hay un único precio que citar.
-  const texto = textoBuzonCasiLleno(buzones, cuotas.size === 1 ? precioBuzonAdicional(ws.id, buzones[0].quotaMb) : null);
+  const texto = textoBuzonCasiLleno(buzones);
   const base = portalPublicUrl();
   const huella = createHash('sha256').update(buzones.map((b) => `${b.id}:${b.nivel}`).sort().join(',')).digest('hex').slice(0, 24);
   const res = await sendBrandMail({

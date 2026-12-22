@@ -4237,10 +4237,8 @@ por defecto; Contabilidad → Ajustes → «Avisar de los buzones casi llenos»)
 6 horas se lee de Mailway la ocupación de los buzones de cada cuenta activa y se
 envía un correo a la dirección de facturación cuando uno alcanza el 80 % y otro
 cuando alcanza el 95 %. Cada nivel sale una vez (`avisos_buzon`, sin guardar la
-dirección); vuelve a contar si el buzón baja del 70 %. El precio del buzón
-adicional sale del catálogo (el buzón de «Solo correo» de la cuenta o, con web, el
-producto «Buzón adicional de N GB, año»): si no hay uno que encaje, el correo no
-cita ningún importe.
+dirección); vuelve a contar si el buzón baja del 70 %. El correo no
+cita precios ni ofrece otro buzón: sería una comunicación comercial (Legal).
 
 ### 6.12 Transferencia por Stripe (`stripe.ts`): retirada
 

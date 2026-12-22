@@ -235,8 +235,7 @@ export function AjustesImpago({ perfil, q, correo }: { perfil: UseQueryResult<Bi
                 onChange={(v) => set({ buzones: v })}
                 desactivada={sinCorreo && !d.buzones}
               >
-                Envía un correo a la dirección de facturación cuando un buzón alcanza el 80 % y el 95 % de su espacio, con los pasos para liberarlo y el precio publicado de un
-                buzón adicional.
+                Envía un correo a la dirección de facturación cuando un buzón alcanza el 80 % y el 95 % de su espacio, con los pasos para liberarlo.
               </Opcion>
             </div>
             {sinCorreo && (
