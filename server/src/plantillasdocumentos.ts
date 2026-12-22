@@ -293,13 +293,19 @@ Para cualquier consulta sobre este presupuesto, puede escribirnos a hola@nubimio
   },
 ];
 
+const seguido = (t: string): string => t.replace(/\s+/g, '');
+
+/** El anexo II de la web, el último del contrato, dice los mismos subencargados que la lista (uno por línea). */
+export function mismosSubencargados(lista: string, publicado: string): boolean {
+  return seguido(publicado).endsWith(seguido(`Anexo II. Subencargados ${lista.replace(/^- /gm, '')}`));
+}
+
 /**
  * Las cláusulas de la plantilla, hasta el primer dato que se rellena y sin lo
  * que añade una casilla, son las que publica la web. Se comparan sin espacios:
  * las etiquetas de la página dejan los suyos.
  */
 export function coincideConPublicado(p: Plantilla, publicado: string): boolean {
-  const seguido = (t: string): string => t.replace(/\s+/g, '');
   const clausulas = p.cuerpo
     .replace(/\{\{#([a-z_]+)\}\}[\s\S]*?\{\{\/\1\}\}/g, '')
     .split('{{')[0]

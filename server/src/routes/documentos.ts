@@ -246,7 +246,8 @@ export async function documentosRoutes(app: FastifyInstance): Promise<void> {
           { workspaceId: b.workspaceId, tipo: b.tipo, firmante: { nombre: b.nombre, nif: b.nif, calidad: b.calidad }, campos: b.campos, notas: b.notas },
           actorAdmin(req),
         );
-        apunta(req, 'documento_creado', d);
+        const distintos = eventosDe(d.id).some((e) => e.tipo === 'subencargados_distintos');
+        apunta(req, 'documento_creado', d, distintos ? 'subencargados distintos de los publicados' : '');
         return reply.code(201).send({ documento: fichaAdmin(d) });
       });
 

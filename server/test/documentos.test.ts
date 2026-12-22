@@ -202,7 +202,7 @@ describe('firma en línea', () => {
     // Vale como el contrato aceptado, sin las condiciones de dominios.
     expect(cuentaConContrato(ws.id, ['encargo'])).toBe(true);
     expect(cuentaConContrato(ws.id)).toBe(false);
-    expect(estadoLegalDe(ws.id).find((d) => d.documento === 'encargo')?.aceptada?.version).toBe('1.1');
+    expect(estadoLegalDe(ws.id).find((d) => d.documento === 'encargo')?.aceptada?.version).toBe(plantillaDe('encargo')!.version);
 
     // Un firmado ni se anula ni se borra ni se vuelve a firmar.
     expect((await call('POST', `/api/documentos/${id}/anular`, conSesion(), { motivo: 'prueba' })).status).toBe(409);
@@ -476,22 +476,33 @@ describe('la versión del contrato es la que publica la web', () => {
 
   it('una versión que solo cambia los subencargados sale sin tocar la plantilla', async () => {
     expect(await sincronizarLegalWeb()).toBe(true);
-    web.version = '1.2';
+    web.version = '1.9';
     const r = await generar({ workspaceId: ws.id });
     expect(r.status, JSON.stringify(r.json)).toBe(201);
-    expect(r.json.documento.version).toBe('1.2');
+    expect(r.json.documento.version).toBe('1.9');
+  });
+
+  it('avisa si los subencargados no son los publicados, y el cliente no ve ese aviso', async () => {
+    const lista = 'Servidor: Uno (Alemania).\nCopias: Dos (Países Bajos).';
+    web.clausulas = `${publicadas.replace('Servidor de otro país', '')} ${lista}`;
+    const aviso = (d: Json) => d.eventos.filter((e: Json) => e.tipo === 'subencargados_distintos');
+    const igual = (await generar({ workspaceId: ws.id, campos: { subencargados: lista } })).json.documento;
+    expect(aviso(igual)).toHaveLength(0);
+    const falta = (await generar({ workspaceId: ws.id, campos: { subencargados: lista.split('\n')[0] } })).json.documento;
+    expect(aviso(falta)).toHaveLength(1);
+    expect(listAudit({ action: 'documento_creado' })[0].detail).toContain('subencargados distintos');
   });
 
   it('un borrador de una versión anterior no se envía', async () => {
     const id = (await generar({ workspaceId: ws.id })).json.documento.id;
-    web.version = '1.3';
+    web.version = '1.10';
     const r = await call('POST', `/api/documentos/${id}/enviar`, conSesion(), { firmo: true });
     expect([r.status, r.json.code]).toEqual([409, 'version_outdated']);
     expect(getDocumento(id).estado).toBe('borrador');
   });
 
   it('con otras cláusulas publicadas, o sin poder leerlas, no se genera nada', async () => {
-    web.version = '1.4';
+    web.version = '1.11';
     web.clausulas = publicadas.replace('cuarenta y ocho (48) horas', 'veinticuatro (24) horas');
     expect((await generar({ workspaceId: ws.id })).json.code).toBe('template_outdated');
     web.caida = true;

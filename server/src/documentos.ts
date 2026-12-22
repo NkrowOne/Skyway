@@ -34,7 +34,7 @@ import { getWorkspace, listWorkspaceUsers, negocioAll, negocioGet, negocioRun, t
 import { sinAcentos } from './documentosesquema';
 import { DOCUMENTOS_LEGALES, documentoLegal } from './legal';
 import { estadoLegalWeb, sincronizarLegalWeb, textoVigente } from './legalweb';
-import { CASOS, CasoId, Plantilla, coincideConPublicado, plantillaDe, rellenar, tipoDocumento } from './plantillasdocumentos';
+import { CASOS, CasoId, Plantilla, coincideConPublicado, mismosSubencargados, plantillaDe, rellenar, tipoDocumento } from './plantillasdocumentos';
 import { UserRow, WorkspaceRow } from './types';
 
 export type EstadoDocumento = 'borrador' | 'pendiente' | 'por_revisar' | 'firmado' | 'rechazado' | 'anulado' | 'archivado';
@@ -536,18 +536,19 @@ function pieDocumento(referencia: string): string {
  * una que cambia las cláusulas no sale ningún contrato con el texto antiguo.
  * Hasta la primera lectura buena de la web vale la versión de la plantilla.
  */
-async function versionVigente(plantilla: Plantilla): Promise<string> {
+async function versionVigente(plantilla: Plantilla): Promise<{ version: string; publicado: string }> {
   const doc = DOCUMENTOS_LEGALES.find((d) => d.id === plantilla.tipo);
   const { activo, enlazada } = estadoLegalWeb();
-  if (!doc || !activo || !enlazada) return plantilla.version;
+  if (!doc || !activo || !enlazada) return { version: plantilla.version, publicado: '' };
   if (!(await sincronizarLegalWeb())) {
     throw new DocumentoError(503, 'legal_unavailable', 'No se ha podido leer en la web la versión vigente del contrato. Inténtalo de nuevo en unos minutos.');
   }
   const { version } = documentoLegal(doc.id);
-  if (!coincideConPublicado(plantilla, textoVigente(doc.id, version))) {
+  const publicado = textoVigente(doc.id, version);
+  if (!coincideConPublicado(plantilla, publicado)) {
     throw new DocumentoError(409, 'template_outdated', `La web publica la versión ${version} de «${doc.titulo}» con otras cláusulas. Hay que actualizar la plantilla antes de crear o enviar este documento.`);
   }
-  return version;
+  return { version, publicado };
 }
 
 export async function generarDocumento(
@@ -562,7 +563,7 @@ export async function generarDocumento(
   exigirFirmante(datos.firmante);
   const cliente = parteCliente(ws, datos.firmante);
   const nosotros = parteNubimio();
-  const version = await versionVigente(plantilla);
+  const { version, publicado } = await versionVigente(plantilla);
 
   const valores: Record<string, string> = { cliente: ws.name };
   for (const c of plantilla.campos) {
@@ -583,7 +584,7 @@ export async function generarDocumento(
   }
   if (valores.proveedores) valores.proveedores = valores.proveedores.split(/\r?\n/).map((l) => l.trim().replace(/[.;]$/, '')).filter(Boolean).join('; ');
 
-  return crear({ workspace: ws, tipo: tipo.id, titulo: tipo.titulo, version, notas: datos.notas ?? '' }, 'plantilla', actor, (referencia, at) =>
+  const d = await crear({ workspace: ws, tipo: tipo.id, titulo: tipo.titulo, version, notas: datos.notas ?? '' }, 'plantilla', actor, (referencia, at) =>
     renderDocumentoPdf({
       referencia,
       autor: brandName(),
@@ -604,6 +605,11 @@ export async function generarDocumento(
       creado: at,
     }),
   );
+  // Se puede cambiar a propósito, pero quitar uno que se usa deja sin autorización del cliente: queda anotado y el panel avisa.
+  if (publicado && valores.subencargados && !mismosSubencargados(valores.subencargados, publicado)) {
+    evento(d.id, 'subencargados_distintos', actor, `La lista no es la del anexo II de la versión ${version} publicada en la web.`);
+  }
+  return d;
 }
 
 export async function subirDocumento(
@@ -660,7 +666,7 @@ export async function enviarAFirmar(docId: string, o: { avisar: boolean }, actor
   const { firmante } = parteNubimio();
   const plantilla = d.origen === 'plantilla' ? plantillaDe(d.tipo) : undefined;
   if (plantilla) {
-    const version = await versionVigente(plantilla);
+    const { version } = await versionVigente(plantilla);
     if (version !== d.version) {
       throw new DocumentoError(409, 'version_outdated', `Este borrador es de la versión ${d.version} y la vigente es la ${version}. Elimínalo y crea otro.`);
     }
@@ -1034,6 +1040,7 @@ export function fechaPrueba(ms: number): string {
 
 const HECHOS: Record<string, string> = {
   creado: 'Documento creado',
+  subencargados_distintos: 'Subencargados distintos de los publicados',
   firmado_nubimio: 'Firmado por Nubimio',
   avisado: 'Aviso enviado al cliente',
   codigo_enviado: 'Código de firma enviado',
@@ -1093,7 +1100,7 @@ async function crearJustificante(d: DocumentoRow): Promise<void> {
       ...[...firmas].sort((a) => (a.parte === 'cliente' ? -1 : 1)).map(bloqueFirma),
       '## Registro de hechos',
       eventosDe(d.id)
-        .filter((e) => e.tipo !== 'descargado')
+        .filter((e) => e.tipo !== 'descargado' && e.tipo !== 'subencargados_distintos')
         .map((e) => `- ${fechaPrueba(e.at)}: ${nombreHecho(e.tipo)}`)
         .join('\n'),
       `${brandName()} conserva este registro y los documentos mientras dure el contrato y cinco años después.`,
