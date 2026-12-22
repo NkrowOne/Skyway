@@ -43,7 +43,7 @@ import {
   workspaceExternalRef,
 } from '../mailway';
 import { productInterval, quotableProduct } from './launch';
-import { portalLoginAvailable, requestPortalAccess, verifyPortalAccess } from '../portalaccess';
+import { PORTAL_NEXT, portalLoginAvailable, requestPortalAccess, verifyPortalAccess } from '../portalaccess';
 import { anyProviderConfigured } from '../aigateway';
 import { CuentaCorreoError, clienteLocalComprobado, olvidarCorreoCuenta, vistaCorreoCuenta } from '../cuentacorreo';
 import { portalAiSummary } from '../portalai';
@@ -385,7 +385,11 @@ const rejectSchema = z.object({ reason: z.string().trim().max(2000).optional() }
 const commentSchema = z.object({
   message: z.string().trim().min(10, 'El mensaje debe tener al menos 10 caracteres.').max(2000, 'El mensaje no puede superar los 2000 caracteres.'),
 });
-const accessRequestSchema = z.object({ email: z.string().trim().email('El correo electrónico no es válido.').max(200) });
+const accessRequestSchema = z.object({
+  email: z.string().trim().email('El correo electrónico no es válido.').max(200),
+  // Un destino que no es un nombre de sección se ignora: nunca impide entrar.
+  next: z.string().regex(PORTAL_NEXT).optional().catch(undefined),
+});
 const accessVerifySchema = z.object({ token: z.string().min(1).max(200) });
 const ssoSchema = z.object({ target: z.enum(['skyway', 'mailway']) });
 const stripeLinkSchema = z.object({ vuelta: z.string().trim().max(2000).optional() });
@@ -689,7 +693,7 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/portal/access/request', async (req, reply) => {
     const body = parseBody(accessRequestSchema, req.body, reply);
     if (!body) return reply;
-    const r = requestPortalAccess(body.email, req.portalKey!.id);
+    const r = requestPortalAccess(body.email, req.portalKey!.id, body.next);
     if (!r.ok) return portalError(reply, r.status, r.code, r.error);
     // Misma respuesta exista o no el correo (sin enumeración).
     return reply.code(202).send({ ok: true });
