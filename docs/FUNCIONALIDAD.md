@@ -3743,7 +3743,12 @@ sesiones de agente no pueden ver datos personales de los clientes:
 - La IA de uso interno (§6.9.3) clasifica y prepara el borrador. Recibe el asunto
   y el texto, nunca la dirección. Lo que habla de salud, lo que llega de un
   despacho y las reclamaciones no pasan por ella (`motivoAMano`): quedan
-  `a_mano`. También sin clave, con el tope alcanzado o tras tres fallos.
+  `a_mano`. Tampoco las solicitudes sobre datos personales
+  (`pideDerechosDeDatos`: acceso, rectificación, supresión, oposición,
+  portabilidad, limitación o cualquier correo dirigido a `privacidad@`): se
+  reconocen al llegar, aunque no haya clave de IA, y llevan el motivo `datos`,
+  visible también sin datos personales. Una baja que además lo pide se registra
+  igual, pero queda pendiente para una persona. También sin clave, con el tope alcanzado o tras tres fallos.
 - Enviar lo hace siempre una persona, mensaje a mensaje (`respuestasenvio.ts`),
   con una clave de Mailway que solo envía desde ese buzón. No sale con un dato
   entre corchetes sin completar, sin la firma, dos veces, a quien está de baja ni,

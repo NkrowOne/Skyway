@@ -4,8 +4,8 @@
  * 22-12-2026).
  *
  * - Lo que no pasa por la IA se decide antes de llamarla y con reglas fijas:
- *   datos de salud, despachos de abogados y todo lo que suene a reclamación. En
- *   la duda, lo lee una persona.
+ *   solicitudes sobre datos personales, datos de salud, despachos de abogados y
+ *   todo lo que suene a reclamación. En la duda, lo lee una persona.
  * - A la IA van el asunto y el texto. Nunca la dirección de quien escribe.
  * - El texto recibido es un dato: la respuesta solo puede ser una categoría, un
  *   resumen y un borrador, y nada de ello hace nada solo. Enviar es de una persona.
@@ -15,7 +15,7 @@
  * - Sin clave, con el tope alcanzado o si la IA falla, todo sigue a mano.
  */
 import { z } from 'zod';
-import { FilaRespuesta, USOS_BUZON, correosDe, type Correo } from './captacionrespuestas';
+import { FilaRespuesta, USOS_BUZON, correosDe, pideDerechosDeDatos, type Correo } from './captacionrespuestas';
 import { contactoDe, dominioDe } from './captacionficha';
 import { getCaptacionOportunidad, getSetting, insertAlert, listProducts, listWorkspaces, negocioAll, negocioRun, resolveAlertsByDedupe } from './db';
 import { IaInternaError, estadoIaInterna, preguntarJson } from './iainterna';
@@ -25,7 +25,7 @@ import { safeParse } from './util';
 
 export const CATEGORIAS = ['interesado', 'pregunta', 'cambio', 'incidencia', 'baja', 'datos', 'queja', 'automatico', 'otro'] as const;
 export type Categoria = (typeof CATEGORIAS)[number];
-export type MotivoAMano = 'delicada' | 'legal' | 'ia';
+export type MotivoAMano = 'datos' | 'delicada' | 'legal' | 'ia';
 
 const POR_PASADA = 10;
 const MAX_INTENTOS = 3;
@@ -43,7 +43,9 @@ const RECLAMACION =
 const DESPACHO = /(abogad|bufete|letrad|procurador|jurid|legal|lawyer|attorney|notari)/;
 
 /** Por qué ese correo lo lee una persona y no la IA; null si puede pasar. */
-export function motivoAMano(c: Pick<Correo, 'asunto' | 'texto' | 'de'>, contexto: readonly string[]): MotivoAMano | null {
+export function motivoAMano(c: Pick<Correo, 'asunto' | 'texto' | 'de' | 'para'>, contexto: readonly string[]): MotivoAMano | null {
+  // Lo primero: tiene plazo legal, también si además reclama.
+  if (pideDerechosDeDatos(c)) return 'datos';
   const texto = sinTildes(`${c.asunto}\n${c.texto}`);
   if (RECLAMACION.test(texto)) return 'legal';
   if (SALUD.test(texto) || DESPACHO.test(sinTildes([dominioDe(c.de), ...contexto].join('\n')))) return 'delicada';
