@@ -144,7 +144,7 @@ export default function WorkspacesPage() {
     <div className="mx-auto max-w-[1120px] px-4 py-7 sm:px-6 sm:py-10">
       <PageHeader
         title="Cuentas y clientes"
-        className="mb-5 sm:mb-6"
+        className="mb-6"
         actions={
           isAdmin && (
             <>
@@ -214,58 +214,59 @@ export default function WorkspacesPage() {
       )}
 
       {!!todas?.length && (
-        <BarraLista
-          className="mb-4"
-          filtros={
-            <FilaFiltros etiqueta="Filtrar por estado">
-              {FILTROS_CUENTA.map((f) => (
-                <Chip key={f.key || 'todas'} active={filtro === f.key} onClick={() => setFiltro(f.key)}>
-                  {f.label} <span className="tnum text-subtle">{cuantas[f.key]}</span>
-                </Chip>
-              ))}
-            </FilaFiltros>
-          }
-        >
-          <Buscador valor={texto} onChange={setTexto} etiqueta="Buscar cuentas" marcador="Nombre, NIF o plan" />
-          <SelectorOrden orden={orden} onChange={setOrden} />
-        </BarraLista>
+        // En el móvil, las filas siguen dentro de la misma tarjeta; en el escritorio, cada cuenta es una tarjeta.
+        <section className={cx('card overflow-hidden', !movil && list.length > 0 && 'mb-4')}>
+          <BarraLista
+            className={cx('px-4 py-3', (movil || list.length === 0) && 'border-b border-line')}
+            filtros={
+              <FilaFiltros etiqueta="Filtrar por estado">
+                {FILTROS_CUENTA.map((f) => (
+                  <Chip key={f.key || 'todas'} active={filtro === f.key} onClick={() => setFiltro(f.key)}>
+                    {f.label} <span className="tnum text-subtle">{cuantas[f.key]}</span>
+                  </Chip>
+                ))}
+              </FilaFiltros>
+            }
+          >
+            <Buscador valor={texto} onChange={setTexto} etiqueta="Buscar cuentas" marcador="Nombre, NIF o plan" />
+            <SelectorOrden orden={orden} onChange={setOrden} />
+          </BarraLista>
+          {list.length === 0 ? (
+            <EmptyState
+              icon={<Building2 />}
+              title="Ninguna cuenta coincide"
+              action={
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    setTexto('');
+                    setFiltro('');
+                  }}
+                >
+                  Restablecer filtros
+                </Button>
+              }
+            />
+          ) : (
+            movil && (
+              <div className="divide-y divide-line">
+                {list.map((w) => (
+                  <FilaCuenta key={w.id} workspace={w} />
+                ))}
+              </div>
+            )
+          )}
+        </section>
       )}
 
-      {!!todas?.length && list.length === 0 && (
-        <div className="card">
-          <EmptyState
-            icon={<Building2 />}
-            title="Ninguna cuenta coincide"
-            action={
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => {
-                  setTexto('');
-                  setFiltro('');
-                }}
-              >
-                Restablecer filtros
-              </Button>
-            }
-          />
+      {list.length > 0 && !movil && (
+        <div className="stagger grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-4">
+          {list.map((w) => (
+            <WorkspaceCard key={w.id} workspace={w} />
+          ))}
         </div>
       )}
-
-      {list.length > 0 &&
-        (movil ? (
-          <div className="card divide-y divide-line overflow-hidden">
-            {list.map((w) => (
-              <FilaCuenta key={w.id} workspace={w} />
-            ))}
-          </div>
-        ) : (
-          <div className="stagger grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-4">
-            {list.map((w) => (
-              <WorkspaceCard key={w.id} workspace={w} />
-            ))}
-          </div>
-        ))}
 
       <AltaClienteModal open={alta} onClose={() => setAlta(false)} defaultPlanId={planPorDefecto} />
     </div>
