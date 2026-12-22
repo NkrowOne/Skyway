@@ -97,6 +97,7 @@ server/src/
   pedidosimpagados.ts   cancela los pedidos aceptados sin pagar a los `cancelUnpaidDays` días y avisa a la administración
   corteimpago.ts        vencimiento por impago de la web y el correo: para los servicios y suspende el cliente de
                         Mailway en la suspensión, y deshace solo eso al pagar (en segundo plano y con reintentos)
+  cuotaanual.ts         cuándo toca cobrar cada anualidad de una cuota de catálogo (también tras una pausa, y nunca dos veces)
   renovaciones.ts       renovaciones anuales: recordatorio al cliente 30 y 7 días antes (opt-in `emailOnRenewal`)
                         y renovación del dominio comprado solo tras cobrarla (§6.11.1)
   billingsettings.ts    ajustes de automatización (auto-generar/auto-emitir el ciclo, umbrales de morosidad)
@@ -3691,7 +3692,10 @@ de gestión), `GET|PATCH /api/registrador/ajustes`, `POST
 
 El Pack Arranque deja una cuota anual (suscripción `interval = 'yearly'` creada
 al iniciar las cuotas del presupuesto). El ciclo la factura entera en el periodo
-que contiene cada aniversario de su alta (`annualDueInCycle`). A partir de ahí,
+que contiene cada aniversario de su alta (`anualidadDelCiclo`); si vence durante
+una pausa, al reanudarla. Cada línea lleva `annualFee` (suscripción y
+vencimiento), que es la constancia de lo cobrado. Con la primera cuota aplazada,
+la primera renovación es ese primer cargo. A partir de ahí,
 la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
 
 - **Recordatorio al cliente** (Contabilidad → Ajustes → «Vencimiento e impago»
