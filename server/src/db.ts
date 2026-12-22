@@ -1150,6 +1150,10 @@ export function initDb(): void {
   // Cuándo salió el correo que avisa a la administración; vacío, falta por
   // avisar. Las anteriores ya se avisaron: sin esto saldrían todas otra vez.
   if (ensureColumn('requests', 'aviso_at', 'INTEGER')) db.exec('UPDATE requests SET aviso_at = created_at');
+  // Acuse de recibo a quien rellena el formulario: 'pendiente', 'enviado' u 'omitido'; vacío, no se pidió.
+  ensureColumn('requests', 'acuse', 'TEXT');
+  ensureColumn('requests', 'acuse_at', 'INTEGER');
+  db.exec("CREATE INDEX IF NOT EXISTS idx_requests_acuse ON requests(acuse, acuse_at) WHERE acuse IS NOT NULL");
   db.exec('CREATE INDEX IF NOT EXISTS idx_requests_aviso ON requests(created_at) WHERE aviso_at IS NULL');
   // --- fin de Presupuestos y solicitudes ---
 

@@ -318,6 +318,8 @@ export interface QuoteSettings {
    * envían el presupuesto solas (si todo lo pedido se ofrece allí).
    */
   autoQuoteUpgrades: boolean;
+  /** Confirmar por correo a quien rellena el formulario de la web que su solicitud ha llegado (`acusesolicitud.ts`). */
+  acuseSolicitudes: boolean;
 }
 
 export interface QuoteActor {
@@ -466,6 +468,7 @@ export const DEFAULT_QUOTE_SETTINGS: QuoteSettings = {
   cancelUnpaidDays: 30,
   notifyEmail: '',
   autoQuoteUpgrades: false,
+  acuseSolicitudes: false,
 };
 
 /** Vacías no valen: el presupuesto saldría sin condiciones. */
@@ -491,6 +494,7 @@ export function getQuoteSettings(): QuoteSettings {
     cancelUnpaidDays: int(raw.cancelUnpaidDays, 0, 365, DEFAULT_QUOTE_SETTINGS.cancelUnpaidDays),
     notifyEmail: typeof raw.notifyEmail === 'string' ? raw.notifyEmail.trim().slice(0, 200) : '',
     autoQuoteUpgrades: raw.autoQuoteUpgrades === true,
+    acuseSolicitudes: raw.acuseSolicitudes === true,
   };
 }
 

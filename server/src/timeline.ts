@@ -1111,6 +1111,7 @@ export const TIPO_CORREO: Record<string, string> = {
   password: 'restablecer la contraseña',
   portal_access: 'acceso al Área de clientes',
   admin_notice: 'aviso a la administración',
+  request_ack: 'acuse de una solicitud',
   test: 'correo de prueba',
   alta_web: 'alta de la web',
   whatsapp_codigo: 'código de verificación de WhatsApp',
