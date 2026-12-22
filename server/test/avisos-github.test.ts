@@ -6,8 +6,8 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app';
-import { closeDb, initDb, setSetting } from '../src/db';
-import { channelsConfigured, dispatchToChannelsDetailed, tituloIncidencia } from '../src/notify';
+import { closeDb, getSetting, initDb, setSetting } from '../src/db';
+import { channelsConfigured, claveIncidenciasGithub, dispatchToChannelsDetailed, guardarClaveIncidenciasGithub, tituloIncidencia } from '../src/notify';
 
 // El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
 type Json = any;
@@ -75,6 +75,25 @@ describe('ajustes del canal', () => {
     expect(channelsConfigured()).toContain('github');
   });
 
+  it('guarda la clave cifrada, y una vacía la quita', async () => {
+    guardarClaveIncidenciasGithub(CLAVE);
+    const guardada = getSetting('alertGithubIssuesToken');
+    expect(guardada).toMatch(/^v1\./);
+    expect(guardada).not.toContain(CLAVE);
+    expect(claveIncidenciasGithub()).toBe(CLAVE);
+
+    const put = await app.inject({ method: 'PUT', url: '/api/settings', headers: admin(), payload: { alertGithubIssuesToken: '' } });
+    expect(put.statusCode, put.body).toBe(200);
+    expect(getSetting('alertGithubIssuesToken')).toBeNull();
+    expect(channelsConfigured()).not.toContain('github');
+  });
+
+  it('un valor sin cifrar no se usa nunca', () => {
+    setSetting('alertGithubIssuesToken', CLAVE);
+    expect(claveIncidenciasGithub()).toBeNull();
+    expect(channelsConfigured()).not.toContain('github');
+  });
+
   it('rechaza un repositorio que no es «propietario/nombre»', async () => {
     const put = await app.inject({
       method: 'PUT',
@@ -89,7 +108,7 @@ describe('ajustes del canal', () => {
 describe('envío', () => {
   beforeAll(() => {
     setSetting('alertGithubRepo', 'NkrowOne/Nubimio');
-    setSetting('alertGithubIssuesToken', CLAVE);
+    guardarClaveIncidenciasGithub(CLAVE);
   });
 
   const aviso = {

@@ -12,7 +12,7 @@ import { dockerAvailable } from '../docker/client';
 import { dockerErrorText } from '../docker/resources';
 import { findOrphanBackups, findOrphanVolumes, OrphanVolume, purgeOrphans } from '../purge';
 import { nixpacksAvailable } from '../deploy/builder';
-import { channelsConfigured, dispatchToChannels, REPO_GITHUB_RE } from '../notify';
+import { channelsConfigured, claveIncidenciasGithub, dispatchToChannels, guardarClaveIncidenciasGithub, REPO_GITHUB_RE } from '../notify';
 import { verifyGithubToken } from '../github/client';
 import { DEFAULT_KEEP_IMAGES } from '../deploy/deployer';
 import { refreshTraefikAcme } from '../tls';
@@ -285,7 +285,7 @@ export async function systemRoutes(app: FastifyInstance): Promise<void> {
       out.hasGithubToken = !!getSetting('githubToken');
       out.hasTelegramToken = !!getSetting('alertTelegramToken');
       // La clave de las incidencias nunca sale: solo si está puesta.
-      out.hasGithubIssuesToken = !!getSetting('alertGithubIssuesToken');
+      out.hasGithubIssuesToken = !!claveIncidenciasGithub();
       // El correo con el que Traefik se registra en Let's Encrypt (del .env del
       // servidor), que es el que decide si se emiten certificados (ver tls.ts).
       const acme = await refreshTraefikAcme();
@@ -351,7 +351,7 @@ export async function systemRoutes(app: FastifyInstance): Promise<void> {
       setIf('alertTelegramToken', body.alertTelegramToken);
       setIf('alertTelegramChat', body.alertTelegramChat);
       setIf('alertGithubRepo', body.alertGithubRepo);
-      setIf('alertGithubIssuesToken', body.alertGithubIssuesToken);
+      if (body.alertGithubIssuesToken !== undefined) guardarClaveIncidenciasGithub(body.alertGithubIssuesToken);
       setIf('keepImages', keepImages);
       audit(req, 'settings_updated');
       return { ok: true };

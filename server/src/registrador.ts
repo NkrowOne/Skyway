@@ -163,7 +163,7 @@ function claveDeCifrado(crear: boolean): Buffer | null {
   }
 }
 
-/** Cifra un secreto de este módulo, de `respuestascorreo.ts` o de Qonto (`qonto.ts`) con AES-256-GCM. */
+/** Cifra un secreto de este módulo, de `respuestascorreo.ts`, de Qonto (`qonto.ts`) o de los avisos por GitHub (`notify.ts`) con AES-256-GCM. */
 export function cifrarSecreto(texto: string): string {
   const clave = claveDeCifrado(true);
   if (!clave) throw new Error('No se ha podido crear la clave de cifrado de los registradores.');

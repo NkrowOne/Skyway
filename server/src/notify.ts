@@ -1,4 +1,5 @@
-import { getSetting } from './db';
+import { getSetting, setSetting } from './db';
+import { cifrarSecreto, descifrarSecreto } from './registrador';
 import { AlertSeverity } from './types';
 
 export interface OutgoingAlert {
@@ -54,6 +55,20 @@ async function post(url: string, body: unknown): Promise<void> {
 
 /** Repositorio «propietario/nombre» al que van los encargos. */
 export const REPO_GITHUB_RE = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
+
+/**
+ * Clave de las incidencias. Se guarda cifrada (AES-256-GCM, con la clave fuera
+ * de la base de datos): una copia de `skyway.db` no basta para usarla. Un valor
+ * que no se puede descifrar cuenta como ausente.
+ */
+export function claveIncidenciasGithub(): string | null {
+  return descifrarSecreto(getSetting('alertGithubIssuesToken'));
+}
+
+/** Guarda la clave cifrada; vacía la quita. */
+export function guardarClaveIncidenciasGithub(clave: string): void {
+  setSetting('alertGithubIssuesToken', clave ? cifrarSecreto(clave) : null);
+}
 
 /** Etiquetas de las incidencias: Programación las busca por `incidencia`. */
 const ETIQUETAS_GITHUB = ['skyway', 'incidencia'];
@@ -188,7 +203,7 @@ export async function dispatchToChannelsDetailed(alert: OutgoingAlert): Promise<
   }
 
   const ghRepo = getSetting('alertGithubRepo');
-  const ghToken = getSetting('alertGithubIssuesToken');
+  const ghToken = claveIncidenciasGithub();
   if (ghRepo && ghToken) {
     envios.push({ channel: 'github', run: () => enviarAGithub(ghToken, ghRepo, alert) });
   }
@@ -214,6 +229,6 @@ export function channelsConfigured(): string[] {
   if (getSetting('alertWebhookUrl')) list.push('webhook');
   if (getSetting('alertDiscordUrl')) list.push('discord');
   if (getSetting('alertTelegramToken') && getSetting('alertTelegramChat')) list.push('telegram');
-  if (getSetting('alertGithubRepo') && getSetting('alertGithubIssuesToken')) list.push('github');
+  if (getSetting('alertGithubRepo') && claveIncidenciasGithub()) list.push('github');
   return list;
 }
