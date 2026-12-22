@@ -430,28 +430,34 @@ async function avisarAdministracion(d: FilaDominio, expiraMs: number, titulo: st
 
 /** Correcciones de los servidores de nombres tras las que se deja de insistir y se avisa a una persona. */
 const NS_MAX_CORRECCIONES = 3;
+/**
+ * Días tras la compra en los que se comprueban. Después no se tocan nunca: el
+ * dominio es del cliente y puede haber cambiado sus servidores a propósito.
+ */
+const NS_VENTANA_DIAS = 3;
 
 /**
- * Un dominio de Dondominio debe apuntar a su zona de Cloudflare. Se comprueba
- * hasta verlo bien; si no coincide se corrige y se vuelve a mirar en el ciclo
+ * Un dominio recién comprado por Skyway en Dondominio debe apuntar a su zona de
+ * Cloudflare. Se comprueba hasta verlo bien una vez, y solo los primeros días; si no coincide se corrige y se vuelve a mirar en el ciclo
  * siguiente. Tras varias correcciones sin éxito se avisa a la administración y
  * se para. Un fallo de red o de Dondominio se reintenta sin contar.
  */
 async function comprobarNameservers(d: FilaDominio, nowMs: number): Promise<void> {
   if (d.registrador !== 'dondominio' || d.ns_comprobado_at) return;
+  if (nowMs - d.created_at > NS_VENTANA_DIAS * DAY) return;
   const correcciones = d.ns_correcciones ?? 0;
   if (correcciones >= NS_MAX_CORRECCIONES) return;
-  let r: 'no_aplica' | 'bien' | 'corregidos';
+  let r: Awaited<ReturnType<typeof asegurarNameservers>>;
   try {
     r = await asegurarNameservers(d.dominio);
   } catch (err) {
     if (err instanceof RegistradorError) return;
     throw err;
   }
-  if (r === 'corregidos') {
+  if (r.estado === 'corregidos') {
     const n = correcciones + 1;
     negocioRun('UPDATE registros_dominio SET ns_correcciones = ? WHERE id = ?', n, d.id);
-    auditSystem('domain_nameservers_fixed', d.dominio, d.workspace_id ? { type: 'workspace', id: d.workspace_id } : undefined);
+    auditSystem('domain_nameservers_fixed', `${d.dominio}: ${r.antes.join(', ') || 'ninguno'} → ${r.despues.join(', ')}`.slice(0, 500), d.workspace_id ? { type: 'workspace', id: d.workspace_id } : undefined);
     if (n >= NS_MAX_CORRECCIONES) {
       await notifyAdmin({
         subject: `Servidores de nombres sin aplicar: ${d.dominio}`,

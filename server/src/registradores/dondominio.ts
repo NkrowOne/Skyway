@@ -206,8 +206,19 @@ export async function nameserversDd(cred: DdCredenciales, dominio: string): Prom
     .filter(Boolean);
 }
 
+const HOST_NS_RE = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])$/;
+
+/** ¿Es un nombre de host completo? Sin comas ni espacios: la lista viaja separada por comas. */
+export function nameserverValido(ns: string): boolean {
+  return HOST_NS_RE.test(ns);
+}
+
 /** Pone los servidores de nombres (`domain/update`, `updateType: nameservers`, de 2 a 7 separados por comas). */
 export async function ponerNameserversDd(cred: DdCredenciales, dominio: string, nameServers: string[]): Promise<void> {
+  // Cada uno se valida antes de unirlos: una coma colada añadiría un servidor ajeno.
+  if (nameServers.length < 2 || nameServers.length > 7 || !nameServers.every(nameserverValido)) {
+    throw new DdError('Los servidores de nombres no son válidos.', 'proveedor');
+  }
   await llamar(cred, 'domain/update', { domain: dominio, updateType: 'nameservers', nameservers: nameServers.join(',') });
 }
 

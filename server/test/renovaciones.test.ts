@@ -489,9 +489,14 @@ describe('renovación del dominio solo tras cobrar', () => {
 
   it('servidores de nombres: corrige los de Dondominio si no son los de la zona de Cloudflare, y avisa si no se aplican', async () => {
     const ahora = Date.now();
+    // Recién comprado: la comprobación solo vale los primeros días.
+    const comprado = (dominio: string, haceDias = 0) => {
+      dominioConCuota(dominio, 'dondominio', ahora + 200 * DAY);
+      negocioRun('UPDATE registros_dominio SET created_at = ? WHERE dominio = ?', ahora - haceDias * DAY, dominio);
+    };
     const cf = ['ana.ns.cloudflare.com', 'bob.ns.cloudflare.com'];
     // Bien desde la compra: solo se comprueba una vez.
-    dominioConCuota('bien-ns.es', 'dondominio', ahora + 200 * DAY);
+    comprado('bien-ns.es');
     zonasCf.set('bien-ns.es', cf);
     dd.ns.set('bien-ns.es', ['BOB.ns.cloudflare.com.', 'ana.ns.cloudflare.com']);
     await renovacionesDominioTick(ahora);
@@ -499,7 +504,7 @@ describe('renovación del dominio solo tras cobrar', () => {
     expect(dd.ordenes.some((o) => o.orden === 'domain/update' && o.params.domain === 'bien-ns.es' && o.params.updateType === 'nameservers')).toBe(false);
 
     // Con los de Dondominio: se ponen los de Cloudflare y se confirma en el ciclo siguiente.
-    dominioConCuota('mal-ns.es', 'dondominio', ahora + 200 * DAY);
+    comprado('mal-ns.es');
     zonasCf.set('mal-ns.es', cf);
     dd.ns.set('mal-ns.es', ['dns1.dondominio.com', 'dns2.dondominio.com']);
     await renovacionesDominioTick(ahora);
@@ -509,7 +514,7 @@ describe('renovación del dominio solo tras cobrar', () => {
     expect(negocioGet<{ ns_comprobado_at: number }>("SELECT ns_comprobado_at FROM registros_dominio WHERE dominio = 'mal-ns.es'")?.ns_comprobado_at).toBe(ahora + 1);
 
     // Dondominio no los aplica: tres intentos, un aviso y se para.
-    dominioConCuota('terco-ns.es', 'dondominio', ahora + 200 * DAY);
+    comprado('terco-ns.es');
     zonasCf.set('terco-ns.es', cf);
     dd.ignorarNs = true;
     try {
@@ -519,7 +524,30 @@ describe('renovación del dominio solo tras cobrar', () => {
     }
     const puestas = dd.ordenes.filter((o) => o.orden === 'domain/update' && o.params.domain === 'terco-ns.es' && o.params.updateType === 'nameservers');
     expect(puestas).toHaveLength(3);
-    expect(listAudit({ limit: 50, action: 'domain_nameservers_fixed' }).filter((a) => a.detail === 'terco-ns.es')).toHaveLength(3);
+    expect(listAudit({ limit: 50, action: 'domain_nameservers_fixed' }).filter((a) => a.detail?.startsWith('terco-ns.es: '))).toHaveLength(3);
+    // La auditoría dice los de antes y los de después.
+    expect(listAudit({ limit: 50, action: 'domain_nameservers_fixed' }).map((a) => a.detail)).toContain(
+      'mal-ns.es: dns1.dondominio.com, dns2.dondominio.com → ana.ns.cloudflare.com, bob.ns.cloudflare.com',
+    );
+
+    // El cliente los cambia después a propósito: ni el ya comprobado ni uno antiguo se pisan.
+    const propios = ['ns1.otro.example', 'ns2.otro.example'];
+    dd.ns.set('bien-ns.es', propios);
+    comprado('antiguo-ns.es', 10);
+    zonasCf.set('antiguo-ns.es', cf);
+    dd.ns.set('antiguo-ns.es', propios);
+    await renovacionesDominioTick(ahora + 2);
+    expect(dd.ns.get('bien-ns.es')).toEqual(propios);
+    expect(dd.ns.get('antiguo-ns.es')).toEqual(propios);
+
+    // Un nombre que no es un host (con una coma colada) no se envía.
+    comprado('raro-ns.es');
+    zonasCf.set('raro-ns.es', ['ana.ns.cloudflare.com,ns.malo.example', 'bob.ns.cloudflare.com']);
+    dd.ns.set('raro-ns.es', ['dns1.dondominio.com']);
+    await renovacionesDominioTick(ahora + 3);
+    expect(dd.ns.get('raro-ns.es')).toEqual(['dns1.dondominio.com']);
+    // Sigue pendiente (se reintenta dentro del plazo): se quita para no ensuciar las demás pruebas.
+    negocioRun("DELETE FROM registros_dominio WHERE dominio = 'raro-ns.es'");
   });
 
   it('Cloudflare: no se apaga ni se renueva por la API; cobrado, el año queda cubierto', async () => {
