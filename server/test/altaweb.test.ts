@@ -378,6 +378,12 @@ describe('página del dominio (portal)', () => {
     expect(recortarNombre('Talleres García, Pérez y Asociados', 24)).toBe('Talleres García, Pérez');
     expect(recortarNombre('Taller Pérez', 12)).toBe('Taller Pérez');
     expect(recortarNombre('x'.repeat(90), 80)).toHaveLength(80);
+    // Muchos signos seguidos no bloquean el proceso.
+    const inicio = Date.now();
+    recortarNombre('-'.repeat(60) + 'x '.repeat(20), 80);
+    recortarNombre(`Taller ${'- '.repeat(70)}`, 80);
+    recortarNombre(`Taller ${'-'.repeat(60)} ${'x'.repeat(40)}`, 80);
+    expect(Date.now() - inicio).toBeLessThan(200);
   });
 
   it('elegir por debajo del tope: compra una sola vez, publica la maqueta limpia, crea el buzón y termina', async () => {

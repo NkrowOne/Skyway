@@ -279,7 +279,8 @@ export function recortarNombre(nombre: string, max: number): string {
   if (limpio.length <= max) return limpio;
   const corte = limpio.lastIndexOf(' ', max);
   if (corte <= 0) return limpio.slice(0, max);
-  const entero = limpio.slice(0, corte).replace(/(?:[\s,;:·&-]+|\s(?:y|e|o|u|de|del|la|las|el|los|en|para|con))+$/i, '');
+  // Sin «+» dentro del grupo: con muchos signos seguidos, la expresión tardaría horas.
+  const entero = limpio.slice(0, corte).replace(/(?:[\s,;:·&-]|\s(?:y|e|o|u|de|del|la|las|el|los|en|para|con))+$/i, '');
   return entero || limpio.slice(0, corte);
 }
 
