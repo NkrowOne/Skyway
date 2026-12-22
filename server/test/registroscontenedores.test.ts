@@ -73,11 +73,13 @@ function fichero(nombre: string, contenido: string): string {
 const leido = (ruta: string) => fs.readFileSync(ruta, 'utf8').trimStart();
 
 describe('recortar un fichero', () => {
-  it('quita solo lo anterior a 90 días y quien lo tiene abierto sigue escribiendo en él', () => {
+  it('borra solo lo anterior a 90 días y quien lo tiene abierto sigue escribiendo en él', () => {
     const ruta = fichero('uno.log', linea(200, 'vieja 203.0.113.7') + linea(91, 'caducada') + linea(89, 'vigente') + linea(0, 'hoy ñ'));
     const daemon = fs.openSync(ruta, 'a'); // como Docker: O_APPEND
-    const inodo = fs.statSync(ruta).ino;
+    const { ino: inodo, size: tamano } = fs.statSync(ruta);
     expect(recortarFichero(ruta, CORTE).bytes).toBeGreaterThan(0);
+    // El daemon guarda por dónde va: si el fichero encoge, «docker logs» se bloquea.
+    expect(fs.statSync(ruta).size).toBe(tamano);
     fs.writeSync(daemon, linea(0, 'después'));
     fs.closeSync(daemon);
     expect(leido(ruta)).toBe(linea(89, 'vigente') + linea(0, 'hoy ñ') + linea(0, 'después'));
@@ -122,15 +124,17 @@ describe('recortar un fichero', () => {
     expect(fs.existsSync(rotado)).toBe(false);
   });
 
-  it('ficheros de varios MB, con las líneas partidas entre lecturas: el relleno no llega a un bloque', () => {
+  it('ficheros de varios MB, con las líneas partidas entre lecturas: otro día solo cuenta lo nuevo', () => {
     const relleno = 'x'.repeat(700);
     const viejas = Array.from({ length: 4000 }, (_, i) => linea(120, `${i} ${relleno}`)).join('');
     const nuevas = Array.from({ length: 4000 }, (_, i) => linea(5, `${i} ${relleno}`)).join('');
     const ruta = fichero('grande.log', viejas + nuevas);
     recortarFichero(ruta, CORTE);
     expect(leido(ruta) === nuevas).toBe(true);
-    expect(fs.statSync(ruta).size - Buffer.byteLength(nuevas)).toBeLessThanOrEqual(fs.statfsSync(ruta).bsize);
-    expect(recortarFichero(ruta, CORTE).bytes).toBe(0);
+    expect(fs.statSync(ruta).size).toBe(Buffer.byteLength(viejas + nuevas));
+    expect(recortarFichero(ruta, CORTE)).toEqual({ bytes: 0, ilegible: false });
+    expect(recortarFichero(ruta, CORTE + 90 * DIA).bytes).toBe(Buffer.byteLength(nuevas));
+    expect(leido(ruta)).toBe('');
   });
 
   it('una línea ilegible se conserva, con todo lo posterior, y se avisa', () => {

@@ -1288,11 +1288,13 @@ las IP de las visitas. Docker solo acota el tamaño (`max-size` 10 MB × 3, en
 `docker/containers.ts` y en `docker-compose.yml`; vale para los contenedores que
 se crean después de ponerlo). Con el recorte activado, una vez al día Skyway
 lanza su propia imagen (`tools/recortar-registros.ts`; sin red, sin permisos
-adicionales y con `<raíz de Docker>/containers` como único montaje) y quita lo
+adicionales y con `<raíz de Docker>/containers` como único montaje) y borra lo
 anterior a 90 días de los registros json-file de cada contenedor, por su id.
-- Se quita el principio con `fallocate --collapse-range`, sin reescribir el
-  fichero: Docker añade al final a la vez y no se pierde ninguna línea. Solo
-  ext4 y xfs lo admiten; en otro disco no se toca nada.
+- Lo vencido se sobrescribe con espacios, que el lector de Docker ignora. El
+  fichero no cambia de tamaño: si encoge, `docker logs` se bloquea hasta reiniciar
+  el contenedor. El dato desaparece, pero no libera disco, que ya limita la
+  rotación. Los ficheros rotados vencidos enteros sí se borran. Lo comprueba con
+  Docker `scripts/registros/prueba-real.sh`.
 - Los contenedores de Mailway (`mailway-*`) quedan fuera: el registro de su motor
   es hoy la única copia del tráfico del correo (Ley 25/2007, 12 meses).
 - Una línea ilegible se conserva, y todo lo posterior. Eso, un fallo o un

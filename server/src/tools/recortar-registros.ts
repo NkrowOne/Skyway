@@ -10,12 +10,12 @@
  * guardar años de líneas, con las IP de quien lo visita, sin llegar al tope.
  *
  * El fichero en uso lo tiene abierto el daemon, que añade al final mientras se
- * recorta. Por eso no se reescribe ni se vacía: se le quita el principio con
- * `fallocate --collapse-range`, que retira bloques enteros sin tocar lo que se
- * escribe a la vez, y lo que queda del bloque partido se rellena con espacios,
- * que en JSON no significan nada. Solo ext4 y xfs lo admiten: en otro sistema de
- * ficheros no se toca nada y cuenta como error (el panel avisa). Un fichero
+ * recorta y guarda en memoria por dónde va: si el fichero encoge, `docker logs`
+ * se queda bloqueado hasta reiniciar el contenedor. Por eso no cambia de tamaño:
+ * las líneas vencidas se sobrescriben con espacios, que en JSON no significan
+ * nada. El dato desaparece; el disco lo limita la rotación por tamaño. Un fichero
  * rotado, que ya no se escribe, se borra cuando ha caducado entero.
+ * `scripts/registros/prueba-real.sh` lo comprueba con Docker.
  *
  * En esa carpeta están también los `config.v2.json`, con las variables de cada
  * servicio: solo se abren los registros de los contenedores que se piden por su
@@ -25,12 +25,12 @@
  *
  * Imprime una línea JSON (`ResultadoRecorte`).
  */
-import { execFileSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 
 const TROZO = 1024 * 1024;
 const SALTO = 0x0a;
+const ESPACIO = 0x20;
 const ID = /^[0-9a-f]{64}$/;
 /** Tras `<id>-json.log`: nada (en uso), `.1`, `.2`… (rotados) y `.gz` (rotados con `compress`). */
 const SUFIJO = /^(\.\d+)?(\.gz)?$/;
@@ -40,7 +40,7 @@ export type Modo = 'contar' | 'recortar';
 export interface ResultadoRecorte {
   revisados: number;
   recortados: number;
-  /** Bytes liberados. */
+  /** Bytes borrados (sobrescritos o de ficheros eliminados). */
   bytes: number;
   /** Ficheros con una línea ilegible antes de lo vigente: desde ella no se quita nada. */
   ilegibles: number;
@@ -58,53 +58,68 @@ function fechaDe(linea: Buffer): number | null {
   }
 }
 
+/** Dónde acaba lo que ya se borró otro día: los espacios del principio. */
+function finDelBlanco(fd: number, trozo: Buffer): number {
+  for (let leido = 0; ; ) {
+    const n = fs.readSync(fd, trozo, 0, TROZO, leido);
+    let i = 0;
+    while (i < n && trozo[i] === ESPACIO) i += 1;
+    leido += i;
+    if (n === 0 || i < n) return leido;
+  }
+}
+
 /**
- * Posición de la primera línea que se conserva: la primera con fecha igual o
- * posterior al corte (Docker las escribe en orden) o la primera ilegible. Sin
- * ninguna, el final de la última línea completa.
+ * Tramos de líneas caducadas, seguidos y desde `inicio`: hasta la primera con
+ * fecha igual o posterior al corte (Docker las escribe en orden) o la primera
+ * ilegible. Cada tramo acaba en un final de línea.
  */
-function primeraQueSeConserva(fd: number, corte: number): { posicion: number; ilegible: boolean } {
+function caducadas(fd: number, corte: number): { inicio: number; finales: number[]; ilegible: boolean } {
   const trozo = Buffer.allocUnsafe(TROZO);
+  const blanco = finDelBlanco(fd, trozo);
+  const finales: number[] = [];
   let resto: Buffer = Buffer.alloc(0);
-  let inicio = 0; // posición en el fichero del primer byte de `resto`
-  let leido = 0;
+  let inicio = blanco; // posición en el fichero del primer byte de `resto`
+  let leido = blanco;
   for (;;) {
     const n = fs.readSync(fd, trozo, 0, TROZO, leido);
-    if (n === 0) return { posicion: inicio, ilegible: false };
+    if (n === 0) return { inicio: blanco, finales, ilegible: false };
     leido += n;
     const datos = Buffer.concat([resto, trozo.subarray(0, n)]);
     let desde = 0;
     for (let fin = datos.indexOf(SALTO, desde); fin !== -1; fin = datos.indexOf(SALTO, desde)) {
       const fecha = fechaDe(datos.subarray(desde, fin));
-      if (fecha === null || fecha >= corte) return { posicion: inicio + desde, ilegible: fecha === null };
+      if (fecha === null || fecha >= corte) {
+        if (desde > 0) finales.push(inicio + desde);
+        return { inicio: blanco, finales, ilegible: fecha === null };
+      }
       desde = fin + 1;
     }
     resto = Buffer.from(datos.subarray(desde));
     inicio += desde;
+    if (desde > 0) finales.push(inicio);
   }
 }
 
-/** Quita los primeros `bytes` de un fichero (múltiplo del bloque) sin reescribirlo. */
-function quitarPrincipio(ruta: string, bytes: number): void {
-  execFileSync('fallocate', ['--collapse-range', '--offset', '0', '--length', String(bytes), ruta], { stdio: 'pipe' });
-}
-
-/** Quita de un fichero lo anterior al corte; al contar, solo dice cuánto sería. */
+/** Borra de un fichero lo anterior al corte, sin cambiar su tamaño; al contar, solo dice cuánto sería. */
 export function recortarFichero(ruta: string, corte: number, modo: Modo = 'recortar', rotado = false): { bytes: number; ilegible: boolean } {
   const acceso = modo === 'contar' ? fs.constants.O_RDONLY : fs.constants.O_RDWR;
   const fd = fs.openSync(ruta, acceso | fs.constants.O_NOFOLLOW);
   try {
-    const { posicion: bytes, ilegible } = primeraQueSeConserva(fd, corte);
-    if (bytes === 0 || modo === 'contar') return { bytes, ilegible };
-    if (rotado && bytes === fs.fstatSync(fd).size) {
-      fs.rmSync(ruta);
+    const { inicio, finales, ilegible } = caducadas(fd, corte);
+    const hasta = finales.at(-1) ?? inicio;
+    const bytes = hasta - inicio;
+    if (rotado && hasta > 0 && hasta === fs.fstatSync(fd).size) {
+      if (modo === 'recortar') fs.rmSync(ruta);
       return { bytes, ilegible };
     }
-    // No se puede quitar el fichero entero: al menos un byte se queda para el relleno.
-    const bloque = fs.statfsSync(ruta).bsize;
-    const enteros = Math.floor((bytes - 1) / bloque) * bloque;
-    if (enteros > 0) quitarPrincipio(ruta, enteros);
-    fs.writeSync(fd, Buffer.alloc(bytes - enteros, ' '), 0, bytes - enteros, 0);
+    if (modo === 'contar') return { bytes, ilegible };
+    // Tramo a tramo y por líneas enteras: si se corta a medias, lo que queda se entiende.
+    let desde = inicio;
+    for (const fin of finales) {
+      fs.writeSync(fd, Buffer.alloc(fin - desde, ESPACIO), 0, fin - desde, desde);
+      desde = fin;
+    }
     return { bytes, ilegible };
   } finally {
     fs.closeSync(fd);

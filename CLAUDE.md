@@ -118,6 +118,9 @@ Si arreglas un fallo con una prueba que lo reproduce, mejor.
   pública del host (`copias/clave-publica.pem`): nunca las guardes en claro
   en el panel ni las pidas por chat. Un fichero de claves nuevo en `/data`
   se llama `*.key`: así la restauración de prueba comprueba que va en la copia.
+- **Registros de los contenedores** (`tools/recortar-registros.ts`): lo vencido
+  se sobrescribe, el fichero nunca encoge (Docker se quedaría bloqueado). Si lo
+  tocas, pasa `bash scripts/registros/prueba-real.sh` (la CI, `registros.yml`).
 - **Órdenes del servidor** (`ordenes.ts`, `scripts/ordenes/ordenes.sh`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §9.2): el panel nunca ejecuta
   nada en el host, deja una petición. La lista de órdenes está en los dos
