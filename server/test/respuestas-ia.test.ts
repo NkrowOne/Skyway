@@ -321,6 +321,9 @@ describe('qué ve cada uno', () => {
       'No autorizo el uso de mi correo',
       'Quiero saber qué sabéis de mí',
       'I want my data deleted',
+      'Quiero que borréis todo lo que tengáis mío.',
+      'Borrad todo sobre nosotros.',
+      'Mi correo no es público, ¿por qué me escribís?',
     ]) expect(c(t), t).toBe('datos');
     for (const t of [
       '¿Qué datos necesitáis para la web?',
@@ -339,6 +342,11 @@ describe('qué ve cada uno', () => {
       '¿Por qué no sale mi correo en la web?',
       '¿Qué sabéis hacer además de webs?',
       'No autorizo ningún cambio de precio.',
+      'Borrad todo lo que pone en la portada.',
+      'Borrad todo lo de mi portada y poned otra cosa.',
+      'Eliminad todo nuestro texto y os paso otro.',
+      '¿Por qué no me escribís mañana?',
+      'Mi correo no está en la web.',
     ]) expect(c(t), t).toBeNull();
     expect(c('Les denunciaré ante la Agencia Española de Protección de Datos.')).toBe('legal');
   });

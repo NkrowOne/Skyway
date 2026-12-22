@@ -338,7 +338,7 @@ export function oportunidadDe(remitente: string): string | null {
 }
 
 /** Lo que puede seguir a «no me escriban» sin cambiar lo que pide: nada que lo limite («… al correo antiguo»). */
-const COLA = '(?: mas)?(?: (?:correos?|mensajes?|publicidad|e-?mails?|propuestas|cosas|nada))?(?: (?:mas|de este tipo))?(?: (?:por favor|gracias|un saludo))*$';
+const COLA = '(?: mas)?(?: (?:correos?|mensajes?|publicidad|e-?mails?|propuestas|cosas|nada))?(?: (?:mas|de este tipo))?(?: (?:suyos?|vuestros?|tuyos?|de ustedes|de vosotros))?(?: (?:por favor|gracias|un saludo))*$';
 const RUEGO = '(?:(?:rogamos|ruego|pido|pedimos|solicito|les? ruego|les? pido)(?: que)? )?';
 const VERBO_CONTACTO = '(?:escrib(?:a|an|as|ais|ir)|envi(?:e|en|es|eis|ar)|mand(?:e|en|es|eis|ar)|contact(?:e|en|es|eis|ar)|llam(?:e|en|es|eis|ar))';
 
@@ -349,7 +349,8 @@ const BAJA_DE_UN_SERVICIO = /\bbaja (?:de |del )(?:(?:un|una|el|la|mi|nuestro|nu
 
 /** Frases que piden que no se le escriba, sobre el texto en minúsculas, sin tildes ni comas. */
 const PIDE_BAJA: readonly RegExp[] = [
-  '^(?:baja|stop|unsubscribe)(?: (?:por favor|gracias))*$',
+  '^(?:(?:baja|stop|unsubscribe) ?)+(?: (?:por favor|gracias))*$',
+  '^(?:not interested )?(?:please )?(?:remove|unsubscribe) me(?: please)?$',
   '^(?:me |nos )?(?:quiero|quisiera|queremos|solicito|solicitamos|deseo|deseamos|ruego|rogamos|pido|pedimos)(?: que)?(?: me| nos)?(?: den| de| dar| darme| darnos)?(?: de)?(?: la)? baja\\b' + DE_UN_SERVICIO,
   '^(?:dar|dad|den|de)(?:me|nos) de baja\\b' + DE_UN_SERVICIO,
   `^${RUEGO}no (?:me |nos )?(?:vuelvan?|vuelvas|volvais|volver) a (?:escribir|enviar|mandar|contactar|llamar)(?:me|nos)?${COLA}`,
@@ -357,13 +358,22 @@ const PIDE_BAJA: readonly RegExp[] = [
   `^${RUEGO}no ${VERBO_CONTACTO} mas(?: (?:correos?|mensajes?|publicidad))?(?: (?:por favor|gracias))*$`,
   `^(?:deja|dejad|deje|dejen) de (?:escribir|enviar|mandar|contactar|llamar)(?:me|nos)?${COLA}`,
   `^no (?:quiero|queremos|deseo|deseamos) (?:recibir|que (?:me|nos) ${VERBO_CONTACTO})${COLA}`,
+  `^${RUEGO}no (?:quiero|queremos|deseo|deseamos)(?: mas)? (?:publicidad|correos comerciales)${COLA}`,
+  `^(?:deja|dejad|deje|dejen) de molestar(?:me|nos)?${COLA}`,
+  `^no (?:quiero|queremos) saber nada(?: mas)?(?: de (?:esto|vosotros|ustedes))?(?: no (?:me|nos) ${VERBO_CONTACTO}(?: mas)?)?$`,
   '^(?:quit|sac|borr|elimin|suprim)(?:a|e|ad|en)?(?:me|nos) de (?:vuestr[ao]s?|su|sus|la|las|tu) (?:listas?|base de datos|envios)\\b',
   '^(?:borr|elimin|suprim)\\w* (?:todos )?(?:mis|nuestros|los) datos\\b',
 ].map((x) => new RegExp(x));
 
+/** «No volváis a escribir a este correo»: baja, salvo que a continuación dé otra vía. */
+const NO_A_ESTE_CORREO = new RegExp(
+  `^${RUEGO}no (?:me |nos )?(?:vuelvan?|vuelvas|volvais|volver) a (?:escribir|enviar|mandar|contactar)(?:me|nos)?(?: nada)? a (?:este|esta) (?:correo|direccion)(?: (?:por favor|gracias))*$`,
+);
+const DA_OTRA_VIA = /\b(?:escrib(?:e|a|an|id|eme|idme|anme)|usa|usad|usen|mejor|otr[oa] (?:correo|direccion))\b|@/;
+
 /** «No me interesa» también es una baja: la respuesta que le toca promete no volver a escribir. */
 const RECHAZO =
-  /^(?:(?:no )?gracias )?(?:no (?:me|nos) interesa(?: (?:la|su|vuestra|tu) (?:propuesta|oferta|web))?|no (?:estoy|estamos) interesad[oa]s?|no gracias)(?: gracias)?$/;
+  /^(?:(?:no )?gracias |ya (?:tengo|tenemos)(?: una?)? (?:web|pagina(?: web)?) )?(?:no (?:me|nos) interesa(?: (?:la|su|vuestra|tu) (?:propuesta|oferta|web))?|no (?:estoy|estamos) interesad[oa]s?|no gracias|paso gracias|not interested)(?: gracias(?: por (?:escribir(?:me|nos)?|(?:el|tu|su|vuestro) (?:correo|mensaje|interes)))?| thanks| thank you)?$/;
 /** Con algo de esto detrás, el «no» no es rotundo: lo lee una persona. */
 const CON_MATIZ = /\?|\b(?:pero|aunque|sin embargo|precio|presupuesto|cuanto|me interesa|nos interesa|mas adelante)\b/;
 
@@ -398,6 +408,9 @@ export function pideBaja(asunto: string, texto: string): boolean {
   // Con el asunto «baja» y el texto pidiendo la de un buzón o un servicio, manda el texto.
   if (/^\s*(re:\s*|rv:\s*|fwd?:\s*)*(baja|unsubscribe|stop)\s*[.!]*\s*$/i.test(asunto)) return !frases.some((f) => BAJA_DE_UN_SERVICIO.test(f));
   if (frases.some((f) => PIDE_BAJA.some((r) => r.test(f)))) return true;
+  if (frases.some((f, i) => NO_A_ESTE_CORREO.test(f) && !DA_OTRA_VIA.test(frases.slice(i + 1).join(' . ')))) return true;
+  // Un «no» a secas, sin nada más escrito.
+  if (frases.filter((f) => !/^enviado (?:desde|con) /.test(f)).join(' ') === 'no') return true;
   return frases.some((f, i) => RECHAZO.test(f) && !CON_MATIZ.test(frases.slice(i + 1).join(' . ')));
 }
 
@@ -413,6 +426,9 @@ const ORIGEN = [
   // «¿Por qué tenéis mi correo?»; no «¿por qué no sale mi correo?».
   `por que (?:me |nos )?(?:tiene[ns]?|teneis|usa[ns]?|usais|utiliza[ns]?|utilizais|guarda[ns]?|guardais)\\b[^.;:!?]{0,20}\\b${MI_CONTACTO}`,
   'where did you (?:get|find) (?:my|our)',
+  // «Mi correo no es público, ¿por qué me escribís?».
+  '(?:mi|este|nuestro) (?:correo|e-?mail|mail|direccion|telefono|numero) no (?:es|esta) public[oa]',
+  'por que (?:me|nos) (?:escribis|contactais)',
 ].join('|');
 const DERECHOS = new RegExp(
   [
@@ -432,6 +448,9 @@ const DERECHOS = new RegExp(
     // «Que me borren», «bórrenme de su lista»; no «bórrame la foto».
     `(?:(?:me|nos) (?:borr|elimin|suprim)[a-z]*|(?:borr|elimin|suprim)[a-z]*(?:me|nos))\\b(?! (?:el|la|los|las|un|una|unos|unas|es[aeo]s?|est[aeo]s?) )`,
     `(?:mis|nuestros) datos\\b[^.;:!?]{0,40}\\b(?:borr|elimin|suprim|rectific)[a-z]*`,
+    // «Borrad todo lo que tengáis mío»: sin decir «datos».
+    // Sin «que tengáis», detrás no puede venir nada: «todo lo de mi portada» es un cambio de la web.
+    '(?:borr|elimin|suprim)[a-z]* todo (?:lo )?(?:que (?:teneis|tengais|tienen?|tengan?|guardais|guardeis|guarden?) (?:mio|mia|nuestro|nuestra|(?:de|sobre) (?:mi|nosotros))\\b|(?:mio|nuestro|(?:de|sobre) (?:mi|nosotros))\\b(?! [a-z]))',
     '(?:que|cuales|cuantos) (?:son los )?(?:datos|informacion)\\b[^.;:!?]{0,30}\\b(?:tiene[ns]?|teneis|tengan|tengais|guarda[ns]?|guardais|conserva[ns]?|conservais|almacena[ns]?)',
     ORIGEN,
     '(?:delete|remove|erase|access|correct|copy of)\\b[^.;:!?]{0,30}\\b(?:my|our) (?:data|information|details)|(?:my|our) personal data|data protection|remove me|(?:meves|nostres) dades|proteccio de dades',

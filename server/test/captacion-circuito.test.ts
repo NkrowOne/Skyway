@@ -391,11 +391,17 @@ describe('buzones de captación y soporte', () => {
       'Baja por favor\n\nEnviado desde mi iPhone', 'Hola\nQuiero darme de baja, gracias.', 'Buenos días:\n\nNo me escriban más.', 'Rogamos no nos envíen más publicidad.',
       'No volváis a escribirme.', 'Quitadme de vuestra lista, por favor.', 'Bórrenme de su lista.', 'Dejen de enviarme correos.', 'STOP', 'No me interesa, gracias.',
       'Soy del Bar López. No me escribáis más.', 'No estamos interesados. Un saludo.', 'No, gracias.', 'Les ruego que no me contacten.', 'Borren mis datos.',
+      'No deseo recibir más correos suyos.', 'No quiero publicidad', 'No vuelvan a escribir a este correo.', 'BAJA BAJA BAJA', 'Dejen de molestar.',
+      'Not interested, please remove me.', 'No quiero saber nada de esto, no me escribáis.', 'Ya tenemos web, no nos interesa.', 'No nos interesa la web, gracias por escribir.',
+      'Paso, gracias.', 'No.\n\nEnviado desde mi iPhone',
     ]) expect(pideBaja('Re: Su web', t), t).toBe(true);
     for (const t of [
       'No me escriban a este correo, escriban a ventas.', 'No me interesa el blog, pero sí la web.', 'No me interesa el alojamiento. ¿Cuánto cuesta solo el diseño?',
       'No me interesa de momento, quizá más adelante.', 'No, gracias, pero quiero preguntar el precio.', '¿Qué pasa si no me interesa?', 'Quiero la baja de un buzón.',
       'Quiero una web para mi bar. No quiero recibir pedidos por ella.',
+      'No vuelvan a escribir a este correo. Escriban a info@bar.es', 'No quiero publicidad en mi web.', 'No quiero saber nada de diseño, hacedlo como veáis.',
+      'Ya tenemos web, ¿cuánto cuesta renovarla?', 'Paso mañana por la oficina.',
+      'No. Escribidme en marzo.',
       'Me interesa.\n\nUn saludo\n\nAviso legal: si no es el destinatario, elimine este mensaje. Puede solicitar la baja de sus datos.',
     ]) expect(pideBaja('Re: Su web', t), t).toBe(false);
   });
