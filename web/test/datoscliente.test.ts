@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { EstadoDatos, Supresion, avisoArchivados, pasosDe, pideRenuncia, queQueda, textoFin, textoOfertas, textoStripe, viasPosibles } from '../src/datosCliente';
+import { EstadoDatos, Supresion, avisoArchivados, pasosDe, pideRenuncia, queQueda, textoBorradoReal, textoFin, textoOfertas, textoStripe, viasPosibles } from '../src/datosCliente';
 
 const DIA = 86_400_000;
 const AHORA = Date.UTC(2027, 0, 20, 12);
 const estado = (e: Partial<EstadoDatos> = {}): EstadoDatos => ({ finContrato: AHORA - DIA, descargaHasta: AHORA + 29 * DIA, deuda: false, archivadosQueSeBorran: 0, supresion: null, ...e });
 const supresion = (s: Partial<Supresion> = {}): Supresion => ({
-  estado: 'hecha', motivo: null, pasos: {}, deuda: false, anonimizada: true, pedidaEn: 1, hechaEn: 2, certificadoEn: 3, certificadoEnEspera: false, cobroCerradoEn: null, stripe: null, ...s,
+  estado: 'hecha', motivo: null, pasos: {}, deuda: false, anonimizada: true, pedidaEn: 1, hechaEn: 2, certificadoEn: 3, certificadoEnEspera: false, borradoRealEn: null, borradoRealFalta: null, cobroCerradoEn: null, stripe: null, ...s,
 });
 
 describe('pestaña «Datos» de la cuenta', () => {
@@ -24,6 +24,13 @@ describe('pestaña «Datos» de la cuenta', () => {
     expect(queQueda(supresion({ deuda: true }))).toContain('importe pendiente');
     expect(queQueda(supresion({ deuda: true, cobroCerradoEn: 5 }))).not.toContain('importe pendiente');
     expect(queQueda(supresion({ anonimizada: false }))).toBe('La cuenta se ha eliminado.');
+  });
+
+  it('el certificado en espera dice qué falta por borrar o desde cuándo no queda nada', () => {
+    const espera = { certificadoEn: null, certificadoEnEspera: true };
+    expect(textoBorradoReal(supresion())).toBeNull();
+    expect(textoBorradoReal(supresion({ ...espera, borradoRealFalta: 'Mailway no responde.' }))).toBe('El certificado espera al borrado completo. Mailway no responde.');
+    expect(textoBorradoReal(supresion({ ...espera, borradoRealEn: AHORA }))).toContain('ya no están en ningún fichero');
   });
 
   it('la ficha de Stripe: nada si no tenía, y el motivo si está pendiente', () => {

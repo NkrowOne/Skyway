@@ -48,6 +48,8 @@ source "$DIR_COPIAS/restaurar-volumen.sh"
 source "$DIR_COPIAS/ensayo.sh"
 # shellcheck source=scripts/copias/horaria.sh
 source "$DIR_COPIAS/horaria.sh"
+# shellcheck source=scripts/copias/borrado-correo.sh
+source "$DIR_COPIAS/borrado-correo.sh"
 
 # Formato de los manifiestos y de los ficheros que lee el panel. Un cambio
 # incompatible lo sube; quien restaura usa el copias.sh que viaja en la propia
@@ -196,8 +198,11 @@ CFG_SKYWAY_DIR=''; CFG_MAILWAY_DIR='auto'; CFG_PAUSA_MAXIMA=900
 CFG_FACTURAS_BORRADO='no'
 # La copia de Skyway de cada hora (horaria.sh): si o no.
 CFG_HORARIA='si'
+# Pedir a Mailway que rehaga el almacén del motor sin el correo eliminado
+# (borrado-correo.sh). Apagado de fábrica y no viaja a un servidor restaurado.
+CFG_BORRADO_CORREO='no'
 
-CLAVES_CONFIG=(DESTINO S3_ENDPOINT S3_REGION S3_BUCKET S3_PREFIJO S3_ESTILO S3_PROVEEDOR RETENCION_DIARIAS RETENCION_SEMANALES RETENCION_MENSUALES HORA AVISO_URL IMAGENES EXCLUIR EXCLUIR_PROYECTOS SKYWAY_DIR MAILWAY_DIR PAUSA_MAXIMA FACTURAS_BORRADO HORARIA)
+CLAVES_CONFIG=(DESTINO S3_ENDPOINT S3_REGION S3_BUCKET S3_PREFIJO S3_ESTILO S3_PROVEEDOR RETENCION_DIARIAS RETENCION_SEMANALES RETENCION_MENSUALES HORA AVISO_URL IMAGENES EXCLUIR EXCLUIR_PROYECTOS SKYWAY_DIR MAILWAY_DIR PAUSA_MAXIMA FACTURAS_BORRADO HORARIA BORRADO_CORREO)
 
 leer_config() {
   local f="$CONFIG_DIR/config" linea clave valor k
@@ -279,6 +284,7 @@ validar_ajustes() {
   local uno='prj_[0-9a-f]{16}:[A-Za-z0-9_,-]*:[A-Za-z0-9_.,-]*'
   [[ "$CFG_EXCLUIR_PROYECTOS" =~ ^($uno( $uno)*)?$ ]] || die "EXCLUIR_PROYECTOS no es válido: se cambia con «skyway copias proyectos-excluidos»."
   [[ "$CFG_HORARIA" =~ ^(si|no)$ ]] || die "HORARIA debe ser si o no."
+  [[ "$CFG_BORRADO_CORREO" =~ ^(si|no)$ ]] || die "BORRADO_CORREO debe ser si o no."
   [[ -z "$CFG_AVISO_URL" || "$CFG_AVISO_URL" =~ ^https://[^[:space:]]+$ ]] || die "AVISO_URL debe empezar por https://."
 }
 
@@ -718,11 +724,12 @@ estado_base() {
     | .programacion = {activa: $activa, horaria: ($activa and $horaria == "si"), hora: $hora, proxima: (if $proxima == "" then null else $proxima end)}
     | .retencion = {diarias: ($rd | tonumber), semanales: ($rs | tonumber), mensuales: ($rm | tonumber)}
     | .avisoExterno = $aviso
+    | .borradoCorreo = ($borrado == "si")
     | .contrasenaGuardada = $contrasena' \
     --arg e "$CFG_S3_ENDPOINT" --arg b "$CFG_S3_BUCKET" --arg p "$CFG_S3_PREFIJO" --arg r "$CFG_S3_REGION" --arg pv "$pv" \
     --argjson activa "$activa" --arg horaria "$CFG_HORARIA" --arg hora "$CFG_HORA" --arg proxima "$proxima" \
     --arg rd "$CFG_RETENCION_DIARIAS" --arg rs "$CFG_RETENCION_SEMANALES" --arg rm "$CFG_RETENCION_MENSUALES" \
-    --argjson aviso "$aviso" --argjson contrasena "$contrasena"
+    --argjson aviso "$aviso" --argjson contrasena "$contrasena" --arg borrado "$CFG_BORRADO_CORREO"
 }
 
 en_curso() {
@@ -764,6 +771,7 @@ MOTIVO_COPIA=''
 al_salir() {
   local codigo=$?
   if [[ -n "$CONTENEDOR_PASADA" ]]; then docker kill "$CONTENEDOR_PASADA" >/dev/null 2>&1 || true; fi
+  detener_reconstruccion
   # Lo primero: ningún servicio se queda en pausa ni parado por una copia
   # cortada (Ctrl-C, un fallo, systemd que la detiene).
   reanudar_contenedores
@@ -1429,6 +1437,7 @@ cmd_copia() {
     notificar error "La copia externa $ID_EJECUCION ha quedado incompleta: $FALLOS elementos no se han podido copiar. Detalle: journalctl -u $UNIDAD."
     return 1
   fi
+  if [[ "$motivo" == programada ]]; then borrar_correo_eliminado; fi
   ok "Copia $ID_EJECUCION terminada: $elementos elementos, $(bytes_legibles "$BYTES_NUEVOS") nuevos, en $(duracion_legible "$dur")."
   notificar ok ""
   return 0
@@ -3690,6 +3699,8 @@ panel_ajustes_comunes() {
   v="$(jq -r '.retencion.diarias // empty' <<< "$peticion")"; [[ -z "$v" ]] || CFG_RETENCION_DIARIAS="$v"
   v="$(jq -r '.retencion.semanales // empty' <<< "$peticion")"; [[ -z "$v" ]] || CFG_RETENCION_SEMANALES="$v"
   v="$(jq -r '.retencion.mensuales // empty' <<< "$peticion")"; [[ -z "$v" ]] || CFG_RETENCION_MENSUALES="$v"
+  # Un booleano de verdad: ni la cadena «true» ni su ausencia cambian nada.
+  case "$(jq -c '.borradoCorreo' <<< "$peticion")" in true) CFG_BORRADO_CORREO=si;; false) CFG_BORRADO_CORREO=no;; esac
   if jq -e '.quitarAviso == true' >/dev/null <<< "$peticion"; then CFG_AVISO_URL=''; fi
   local aviso; panel_secreto "$peticion" avisoUrl aviso
   [[ -z "$aviso" ]] || CFG_AVISO_URL="$aviso"
@@ -3976,6 +3987,7 @@ ${C_BOLD}skyway copias${C_RESET} — copias externas cifradas (S3) de Skyway, su
   ${C_ACC}desactivar${C_RESET} | ${C_ACC}estado${C_RESET}
   ${C_ACC}copia${C_RESET} [--alcance A]           Copia ahora (todo, skyway, correo o proyecto:<id>)
   ${C_ACC}horaria${C_RESET} [on|off]              Copia de Skyway ahora, sin pausas; «on» y «off» activan o desactivan la de cada hora
+  ${C_ACC}borrado-correo${C_RESET} on|off         Borrar los buzones eliminados también de los ficheros del motor, tras la copia diaria
   ${C_ACC}lista${C_RESET} | ${C_ACC}ver${C_RESET} <copia>            Copias disponibles y su contenido
   ${C_ACC}restaurar${C_RESET} <qué> [opciones]   todo | skyway | correo | proyecto <x> | servicio <x> | volumen <x>
       --ejecucion ID | --fecha AAAA-MM-DD   de qué copia (por defecto, la última válida)
@@ -4030,6 +4042,7 @@ main() {
     kit) cmd_kit "$@";;
     comprobar) cmd_comprobar "$@";;
     horaria) cmd_horaria "$@";;
+    borrado-correo) cmd_borrado_correo "$@";;
     ensayo) cmd_ensayo "$@";;
     mantenimiento) cmd_mantenimiento;;
     proyectos-excluidos) cmd_proyectos_excluidos "$@";;

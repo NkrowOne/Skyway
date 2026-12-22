@@ -191,7 +191,15 @@ export interface MailwayInfo {
      * los rechaza con `nubimio_account_required`.
      */
     cuentaNubimioObligatoria?: boolean;
+    /** Informa de cuándo deja de estar en sus ficheros lo eliminado (Mailway 1.17+): ver `borradoreal.ts`. */
+    borradoReal?: boolean;
   };
+  /** Solo para la administración y desde Mailway 1.17; fechas en milisegundos. */
+  borradoReal?: {
+    correo?: { pendiente: boolean; inicioAt: number | null; terminadoAt: number | null; motoresAnteriores: number | null };
+    webmail?: { pendiente: boolean; limpioAt: number | null };
+    bases?: { limpiasAt: number | null };
+  } | null;
   /** API del motor de correo con la que trabaja Mailway; ausente en versiones anteriores. */
   engine?: { api?: 'rest015' | 'jmap016' | 'demo' | null } | null;
   traefik?: { configPath: string; token: string } | null;

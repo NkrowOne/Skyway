@@ -467,6 +467,8 @@ export interface InvoiceLine {
   chargeId?: string;
   /** Anualidad que cobra la línea (suscripción y vencimiento): constancia de que ya está facturada. */
   annualFee?: { subscriptionId: string; dueAt: number; domain?: boolean };
+  /** Premio de una recomendación que descuenta la línea: constancia de que ya está utilizado. */
+  recomendacionId?: string;
 }
 
 export interface TaxBreakdownEntry {
@@ -647,6 +649,7 @@ export interface BillingAutomation {
   emailOnOverdue: boolean;
   /** Recordar al cliente por correo, 30 y 7 días antes, cada renovación anual. Requiere correo saliente. */
   emailOnRenewal: boolean;
+  emailOnMailboxFull: boolean;
 }
 
 // ---------- catálogo multimodular ----------

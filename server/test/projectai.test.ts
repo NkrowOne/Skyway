@@ -14,6 +14,7 @@ import { applyProjectAiEnv } from '../src/projectai';
 import { saveSkywayUrlSetting } from '../src/sso';
 import type { ProjectRow, WorkspaceRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
+import { guardarTopeTotal } from '../src/topeia';
 
 /**
  * «IA del proyecto»: la opción que emite la clave del gateway al crear un
@@ -103,6 +104,8 @@ afterAll(async () => {
 beforeEach(() => {
   setAnthropicApiKey('sk-ant-operador');
   setGeminiApiKey(null);
+  // Las peticiones de estas pruebas son grandes y se acumulan: el tope total tiene las suyas (`topeia.test.ts`).
+  guardarTopeTotal(1_000_000);
   setOpenAIApiKey(null);
   saveSkywayUrlSetting(PANEL);
   setAllowedModels(['claude-sonnet-5-5']);

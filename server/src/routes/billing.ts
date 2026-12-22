@@ -54,6 +54,7 @@ import { reactivateWorkspaceIfCurrent } from '../billingauto';
 import { anualidadDelCiclo } from '../cuotaanual';
 import { parseProvision } from '../provision';
 import { facturaCobrada } from '../pagos';
+import { ETIQUETA_PREMIO, descuentoAplicable, esRenovacionConPremio, premioPendiente, premiosValidos } from '../recomendaciones';
 import {
   StripeCheckoutSession,
   StripeError,
@@ -87,6 +88,8 @@ const VAT_REGIMES: [VatRegime, ...VatRegime[]] = [
   'no_sujeto',
 ];
 
+const ERROR_PREMIO = 'El descuento por recomendación no existe, no es de esta cuenta o ya está en otra factura o en un presupuesto.';
+
 const lineSchema = z.object({
   label: z.string().trim().min(1).max(120),
   kind: z.enum(['plan', 'usage', 'custom', 'product', 'subscription', 'discount']).default('custom'),
@@ -102,6 +105,8 @@ const lineSchema = z.object({
   chargeId: z.string().trim().max(60).optional(),
   // Anualidad que cobra la línea: es la constancia de que ya está facturada.
   annualFee: z.object({ subscriptionId: z.string().trim().max(60), dueAt: z.number().int(), domain: z.boolean().optional() }).optional(),
+  // Premio de una recomendación que descuenta la línea: es la constancia de que ya está utilizado.
+  recomendacionId: z.string().trim().max(60).optional(),
 });
 
 /** Acota a entero seguro: por encima de 2^53 se perdería precisión al almacenar. */
@@ -258,6 +263,7 @@ export function computeTotals(
     irpfRate: l.irpfRate ?? opts.irpfRate,
     ...(l.chargeId ? { chargeId: l.chargeId } : {}),
     ...(l.annualFee ? { annualFee: l.annualFee } : {}),
+    ...(l.recomendacionId ? { recomendacionId: l.recomendacionId } : {}),
   }));
   /** Tipo que se REPERCUTE: cero en los regímenes exentos, el de la línea si no. */
   const tipoEfectivo = (l: InvoiceLine): number => (zeroVat ? 0 : l.taxRate ?? 0);
@@ -1259,6 +1265,11 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
   // mismo consumo dos veces. Tarifa la suscripción más antigua, que es también la
   // que usa el guardarraíl de presupuesto del gateway (`meterUnitPrice`).
   const meteredDone = new Set<string>();
+  const discountPct = ws.discount_pct ?? plan?.discount_pct ?? 0;
+  // Descuento por recomendación sin utilizar: se gasta en la primera renovación
+  // que lleve este borrador. Entre leerlo y guardar la factura no hay ninguna
+  // espera, y un borrador ya cuenta como utilizado: dos no pueden gastar el mismo.
+  let premio = premioPendiente(ws.id);
   // Incluye las bajas y pausas ocurridas DENTRO del ciclo: el servicio se prestó
   // hasta ese momento y se cobra prorrateado.
   for (const sub of listBillableSubscriptions(ws.id, cycle.start)) {
@@ -1312,6 +1323,14 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
         ...(vence !== null ? { annualFee: { subscriptionId: sub.id, dueAt: vence, ...(parseProvision(product.provision).kind === 'domain' ? { domain: true } : {}) } } : {}),
         discountable: !negotiated,
       });
+      // Sobre lo que queda tras el descuento de la cuenta, que se resta más abajo.
+      const importe = roundCents(sub.qty * unitPrice);
+      const neto = negotiated ? importe : importe - cuota(importe, Math.min(100, discountPct));
+      const descuento = vence !== null && esRenovacionConPremio(sub, vence) ? descuentoAplicable(premio, neto) : 0;
+      if (premio && descuento > 0) {
+        rawLines.push({ label: ETIQUETA_PREMIO, kind: 'discount', qty: 1, unitCents: -descuento, taxRate: rate, irpfRate: irpf, recomendacionId: premio.id });
+        premio = null;
+      }
     }
   }
   // IA cobrada por modelo (`cost_plus`): una línea por modelo y moneda con la
@@ -1348,7 +1367,6 @@ export function generateCycleDraft(ws: WorkspaceRow, cycle = currentCycle(ws)): 
   // VIGENTE. Es deliberado que no se trocee por tramos: el descuento es una
   // condición del acuerdo con el cliente, no una propiedad de la tarifa, y se
   // aplica a toda la factura (consumo y cargos incluidos), no solo a la cuota.
-  const discountPct = ws.discount_pct ?? plan?.discount_pct ?? 0;
   applyAccountDiscount(rawLines, discountPct, profile.defaultIrpfRate);
 
   // Nada que facturar este ciclo (sin plan, sin suscripciones con consumo, sin
@@ -1733,6 +1751,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
         notes: z.string().trim().max(2000).nullable().optional(),
       })
       .parse(req.body);
+    if (!premiosValidos(id, body.lines)) return reply.code(400).send({ error: ERROR_PREMIO });
     const defaultTaxRate = body.taxRate ?? profile.vatRate;
     const irpfRate = body.irpfRate ?? profile.defaultIrpfRate;
     const regime = body.vatRegime ?? 'general';
@@ -1810,6 +1829,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
     if (inv.status !== 'draft' && editsContent) {
       return reply.code(409).send({ error: 'Una factura emitida es inmutable; corrígela emitiendo una factura rectificativa.' });
     }
+    if (body.lines && !premiosValidos(inv.workspace_id, body.lines, [inv.id])) return reply.code(400).send({ error: ERROR_PREMIO });
     const target = body.status ?? inv.status;
     if (target !== inv.status && !ALLOWED_TRANSITIONS[inv.status].includes(target)) {
       return reply.code(409).send({ error: `Transición de estado no permitida (${inv.status} → ${target}).` });
@@ -1988,6 +2008,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
       })
       .parse(req.body);
 
+    if (!premiosValidos(original.workspace_id, body.lines, [original.id])) return reply.code(400).send({ error: ERROR_PREMIO });
     // Reversa de la original: se niega el IMPORTE ya calculado de cada línea, no
     // el precio unitario. Negar `unitCents` y volver a multiplicar por `qty`
     // reintroduce el redondeo con signo contrario y deja céntimos residuales que

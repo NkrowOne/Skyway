@@ -34,9 +34,12 @@
  *       historial de cobros, 6 años. Con deuda o algo abierto en Stripe espera
  *       sin detener lo demás, y el certificado lo dice.
  *    e. Certificado: fila en `supresiones` y correo al contacto que se guardó
- *       antes de borrar nada. Espera hasta que la administración active el
- *       envío (`envioCertificados`, apagado de fábrica). Una vez enviado, la fila se queda sin
- *       el contacto ni el nombre: solo el código de cliente (Ciberseguridad).
+ *       antes de borrar nada. Espera a que lo suprimido ya no esté en ningún
+ *       fichero (`borradoreal.ts`) y a que la administración active el envío
+ *       (`envioCertificados`, apagado de fábrica). Una vez enviado, la fila se
+ *       queda sin el nombre y, 30 días después, sin el contacto: solo el código
+ *       de cliente (Ciberseguridad). Sin enviar, el contacto dura 90 días como
+ *       mucho desde la petición (Legal).
  * Se conservan `aceptaciones_legales` y los documentos firmados (5 años), `audit_log` (12 meses, solo
  * administración), las facturas (6 años) y `captacion_bajas` (huella).
  *
@@ -71,6 +74,7 @@ import {
   getSetting,
   setSetting,
 } from './db';
+import { faltaPorBorrar } from './borradoreal';
 import { dockerAvailable } from './docker/client';
 import {
   MailwayError,
@@ -90,6 +94,7 @@ import { separarMinutosDeCuenta } from './minutostrabajo';
 import { exportacionEnCurso, suprimirExportaciones } from './exportaciones';
 import { haceMeses } from './plazos';
 import { PurgeBlockedError, purgeProject } from './purge';
+import { suprimirRecomendaciones } from './recomendaciones';
 import { hayDeclaraciones, suprimirContenidos } from './contenidos';
 import { archivadosSinPrueba, documentosConservados, suprimirDocumentos } from './documentos';
 import { DOCUMENTO_CONFORMIDAD, finDeContrato, reanudarContratos, registrarFinContrato } from './legal';
@@ -105,10 +110,16 @@ export const DIAS_COPIAS = 210;
 export const DIAS_DESCARGA = 30;
 /** Pasada la descarga, días que tiene Nubimio para suprimir (cláusula 13): se dice en el aviso. */
 export const DIAS_PARA_SUPRIMIR = 30;
-/** Si el certificado no se puede enviar, el contacto y el nombre no esperan más que esto. */
-export const DIAS_ESPERA_CERTIFICADO = 30;
+/** Plazos del contacto (Legal, 22-12-2026; RGPD, arts. 12.3 y 5.1.e): tras enviar el certificado… */
+export const DIAS_CONTACTO_TRAS_CERTIFICADO = 30;
+/** …y sin enviarlo, desde la petición: se borra siempre, también con el envío apagado o la supresión a medias. */
+export const DIAS_CONTACTO_SIN_CERTIFICADO = 90;
+/** Desde la petición: si no hay certificado, hay que contestar al cliente antes de que acabe el mes. */
+export const DIAS_AVISO_PLAZO = 20;
 /** Ajuste con la fecha en que la administración activó el envío de los certificados; sin él, esperan. */
 const AJUSTE_ENVIO = 'supresionEnvioCertificados';
+/** Entre dos comprobaciones del borrado real. */
+const ESPERA_BORRADO_REAL_MS = 15 * 60_000;
 /** Con deuda, lo máximo que se guardan los datos para cobrar (art. 1964.2 CC). */
 export const MESES_PARA_COBRAR = 60;
 /** Lo que queda en `nombre` cuando la supresión se cierra. */
@@ -148,10 +159,16 @@ export interface SupresionRow {
   stripe_estado: ResultadoFicha['estado'] | null;
   stripe_motivo: string | null;
   stripe_at: number | null;
+  /** Cuándo se comprobó que lo suprimido ya no está en ningún fichero: es la fecha del certificado. */
+  borrado_real_at: number | null;
+  borrado_real_intento_at: number | null;
+  borrado_real_falta: string | null;
+  aviso_plazo_at: number | null;
 }
 
 interface Pasos {
-  correo?: { hecho: boolean; clientes: number; dominios: number; sinCorreo?: boolean };
+  /** `at`: cuándo quedó eliminado en Mailway; el borrado real tiene que ser posterior. */
+  correo?: { hecho: boolean; clientes: number; dominios: number; sinCorreo?: boolean; at?: number; ids?: string[] };
   proyectos?: { hecho: boolean; proyectos: number };
   datos?: { hecho: boolean };
 }
@@ -185,6 +202,9 @@ export function vistaSupresion(s: SupresionRow) {
     certificadoEn: s.certificado_at,
     // Hecha, con a quién enviarlo y sin salir todavía.
     certificadoEnEspera: s.estado === 'hecha' && !s.certificado_at && !!s.contacto,
+    borradoRealEn: s.borrado_real_at,
+    // Por qué sigue esperando el certificado; null si solo falta activar el envío.
+    borradoRealFalta: s.estado === 'hecha' && !s.borrado_real_at ? s.borrado_real_falta : null,
     cobroCerradoEn: s.cobro_cerrado_at,
     // null: no tenía ficha en Stripe.
     stripe: fichaStripe(s) ? { eliminada: false, motivo: s.stripe_motivo } : s.stripe_estado === 'eliminada' ? { eliminada: true, motivo: null } : null,
@@ -374,7 +394,7 @@ export async function aplicarSupresion(s: SupresionRow, ahora = Date.now()): Pro
       throw new Pendiente(MOTIVO_DATOS_POSTERIORES);
     }
     if (!pasos.correo?.hecho) {
-      pasos.correo = await pasoCorreo(s.workspace_id);
+      pasos.correo = await pasoCorreo(s, pasos);
       guardarPasos(s, pasos);
     }
     if (!pasos.proyectos?.hecho) {
@@ -438,7 +458,10 @@ function fallaCorreo(err: unknown): never {
   throw new Pendiente('No se ha podido hablar con Mailway.');
 }
 
-async function pasoCorreo(workspaceId: string): Promise<NonNullable<Pasos['correo']>> {
+async function pasoCorreo(s: SupresionRow, pasos: Pasos): Promise<NonNullable<Pasos['correo']>> {
+  const workspaceId = s.workspace_id;
+  // Lo eliminado en un intento anterior ya no se encuentra en Mailway, pero tuvo correo.
+  const previo = pasos.correo;
   if (!mailwayConfigured()) {
     // Sin la conexión no se puede saber qué queda allí: si se le activó el correo o un proyecto está vinculado, se espera a tenerla.
     const activado = negocioGet("SELECT 1 AS n FROM provision_jobs WHERE workspace_id = ? AND kind = 'mail' AND status = 'done' LIMIT 1", workspaceId);
@@ -446,15 +469,23 @@ async function pasoCorreo(workspaceId: string): Promise<NonNullable<Pasos['corre
       throw new Pendiente('La cuenta tiene correo en Mailway y la conexión no está configurada (Ajustes → Correo).');
     }
     // Sin Mailway ni vínculos no hay correo de la cuenta: se dice en el certificado.
-    return { hecho: true, clientes: 0, dominios: 0, sinCorreo: true };
+    return { hecho: true, clientes: 0, dominios: 0, sinCorreo: !previo?.clientes };
   }
   let dominios = 0;
   let clientes: string[];
+  let ids: string[] = previo?.ids ?? [];
   try {
     await getInfo({ fresh: true }); // que quien contesta es Mailway, y ahora
     clientes = await clientesDeCorreo(workspaceId);
   } catch (err) {
     return fallaCorreo(err);
+  }
+  const total = Math.max(clientes.length, previo?.clientes ?? 0);
+  if (total > 0) {
+    dominios = previo?.dominios ?? 0;
+    // Sus proyectos se borran después, y con ellos el vínculo: sin los ids no se sabría si reaparecen.
+    ids = [...new Set([...ids, ...clientes])];
+    guardarPasos(s, { ...pasos, correo: { hecho: false, clientes: total, dominios, ids } });
   }
   for (const clientId of clientes) {
     try {
@@ -463,6 +494,7 @@ async function pasoCorreo(workspaceId: string): Promise<NonNullable<Pasos['corre
         try {
           await deleteMailwayDomain(d.id, d.domain);
           dominios += 1;
+          guardarPasos(s, { ...pasos, correo: { hecho: false, clientes: total, dominios, ids } });
         } catch (err) {
           if (!noExisteEnMailway(err)) throw err;
         }
@@ -481,7 +513,7 @@ async function pasoCorreo(workspaceId: string): Promise<NonNullable<Pasos['corre
     if (err instanceof Pendiente) throw err;
     fallaCorreo(err);
   }
-  return { hecho: true, clientes: clientes.length, dominios, sinCorreo: clientes.length === 0 };
+  return { hecho: true, clientes: total, dominios, sinCorreo: total === 0, at: Date.now(), ids };
 }
 
 async function pasoProyectos(workspaceId: string): Promise<NonNullable<Pasos['proyectos']>> {
@@ -513,6 +545,8 @@ function vaciarDatosPersonales(s: SupresionRow, conservarCobro: boolean): void {
   negocioRun('DELETE FROM whatsapp_conversations WHERE workspace_id = ?', ws);
   negocioRun('DELETE FROM workspace_api_keys WHERE workspace_id = ?', ws);
   negocioRun('DELETE FROM alerts WHERE workspace_id = ?', ws);
+  negocioRun('DELETE FROM avisos_buzon WHERE workspace_id = ?', ws);
+  suprimirRecomendaciones(ws);
   negocioRun("UPDATE provision_jobs SET payload = '{}', result = NULL, last_error = NULL WHERE workspace_id = ?", ws);
   negocioRun(
     "UPDATE requests SET name = 'Cliente suprimido', company = '', email = '', phone = '', subject = '', message = '', meta = '{}', notes = '', user_email = NULL WHERE workspace_id = ?",
@@ -627,42 +661,125 @@ export function activarEnvioCertificados(activo: boolean, ahora = Date.now()): v
 }
 
 /** Supresiones hechas cuyo certificado no ha salido. Solo el código: el contacto no se enseña. */
-export function certificadosEnEspera(): { id: string; codigo: string | null; hechaEn: number }[] {
+export function certificadosEnEspera(): { id: string; codigo: string | null; hechaEn: number; falta: string | null }[] {
   return negocioAll(
-    "SELECT id, codigo, hecha_at AS hechaEn FROM supresiones WHERE estado = 'hecha' AND certificado_at IS NULL AND contacto IS NOT NULL ORDER BY hecha_at",
+    "SELECT id, codigo, hecha_at AS hechaEn, CASE WHEN borrado_real_at IS NULL THEN borrado_real_falta END AS falta FROM supresiones WHERE estado = 'hecha' AND certificado_at IS NULL AND contacto IS NOT NULL ORDER BY hecha_at",
   );
 }
 
 /**
- * Envía el certificado si falta y, en cuanto ya no hace falta, vacía el
- * contacto, el nombre y el texto de la renuncia (también en el registro de correo): la fila queda como
- * prueba solo con el código de cliente. Si el certificado no puede salir, se
- * vacían igualmente a los `DIAS_ESPERA_CERTIFICADO` días. Con el envío sin
- * activar, el certificado queda en espera y el contacto se conserva: sin él no
- * habría a quién enviarlo.
+ * Peticiones con más de `DIAS_AVISO_PLAZO` días y sin certificado: hay que
+ * contestar al cliente. Con su correo, bloqueado para todo lo demás (Legal).
+ */
+export function peticionesFueraDePlazo(ahora = Date.now()): { id: string; codigo: string | null; pedidaEn: number; contacto: string }[] {
+  return negocioAll(
+    'SELECT id, codigo, created_at AS pedidaEn, contacto FROM supresiones WHERE certificado_at IS NULL AND contacto IS NOT NULL AND created_at <= ? ORDER BY created_at',
+    ahora - DIAS_AVISO_PLAZO * DAY_MS,
+  );
+}
+
+/** Quita el nombre y el texto de la renuncia, que puede nombrar a alguien: queda que la hubo y su fecha. */
+function vaciarNombre(s: SupresionRow): void {
+  const entrega = s.entrega.startsWith('renuncia: ') ? `renuncia por escrito, anotada el ${fechaEs(s.created_at)}` : s.entrega;
+  negocioRun('UPDATE supresiones SET nombre = ?, entrega = ? WHERE id = ?', NOMBRE_SUPRIMIDO, entrega, s.id);
+}
+
+/** Vacía el contacto cuando acaba su plazo, también en el registro de correo. true si ya no queda. */
+function vencerContacto(s: SupresionRow, ahora: number): boolean {
+  if (!s.contacto) return true;
+  const vence = s.certificado_at
+    ? s.certificado_at + DIAS_CONTACTO_TRAS_CERTIFICADO * DAY_MS
+    : s.created_at + DIAS_CONTACTO_SIN_CERTIFICADO * DAY_MS;
+  if (ahora < vence) return false;
+  transaction(() => {
+    negocioRun("UPDATE mail_log SET to_addr = '' WHERE kind = 'legal_supresion' AND to_addr = ?", s.contacto);
+    negocioRun('UPDATE supresiones SET contacto = NULL WHERE id = ?', s.id);
+    // Con la supresión a medias el nombre aún hace falta para confirmarla.
+    if (s.estado === 'hecha') vaciarNombre(s);
+  });
+  if (!s.certificado_at) auditSystem('supresion_sin_certificado', `contacto borrado a los ${DIAS_CONTACTO_SIN_CERTIFICADO} días`, { type: 'workspace', id: s.workspace_id });
+  return true;
+}
+
+/**
+ * ¿Ha vuelto su correo? Restaurar solo Mailway desde una copia antigua lo
+ * recupera, y Mailway no sabe que se había eliminado.
+ */
+async function correoReaparecido(s: SupresionRow, ids: readonly string[]): Promise<string | null> {
+  try {
+    let vuelve = (await clientesDeCorreo(s.workspace_id)).length > 0;
+    for (const clientId of ids) {
+      if (vuelve) break;
+      try {
+        await getSummary(clientId);
+        vuelve = true;
+      } catch (err) {
+        if (!noExisteEnMailway(err)) throw err;
+      }
+    }
+    return vuelve ? 'El correo de esta cuenta ha vuelto a Mailway, probablemente al restaurar una copia. Hay que eliminarlo otra vez.' : null;
+  } catch {
+    return 'Mailway no responde: no se puede comprobar el borrado del correo.';
+  }
+}
+
+/** ¿Ya no está lo suprimido en ningún fichero? Se anota la primera vez que se comprueba. */
+async function comprobarBorradoReal(s: SupresionRow, ahora: number): Promise<boolean> {
+  if (s.borrado_real_at) return true;
+  if (s.borrado_real_intento_at && ahora - s.borrado_real_intento_at < ESPERA_BORRADO_REAL_MS) return false;
+  const correo = (JSON.parse(s.pasos) as Pasos).correo;
+  const falta =
+    (await faltaPorBorrar(correo?.sinCorreo ? null : (correo?.at ?? s.hecha_at ?? ahora))) ??
+    (correo?.sinCorreo ? null : await correoReaparecido(s, correo?.ids ?? []));
+  negocioRun('UPDATE supresiones SET borrado_real_at = ?, borrado_real_intento_at = ?, borrado_real_falta = ? WHERE id = ?', falta ? null : ahora, ahora, falta, s.id);
+  if (!falta) auditSystem('supresion_borrado_real', 'comprobado', { type: 'workspace', id: s.workspace_id });
+  return !falta;
+}
+
+/**
+ * Envía el certificado si falta. Sale solo con el borrado real comprobado y el
+ * envío activado; al salir, la fila pierde el nombre. El contacto tiene sus
+ * propios plazos (`vencerContacto`).
  */
 async function cerrarSupresion(s: SupresionRow, ahora = Date.now()): Promise<void> {
+  if (vencerContacto(s, ahora)) {
+    if (s.nombre !== NOMBRE_SUPRIMIDO) vaciarNombre(s);
+    return;
+  }
+  if (s.certificado_at) return;
+  if (!(await comprobarBorradoReal(s, ahora))) return;
   // Un fallo pasajero de Stripe no es un pago pendiente: se espera un día antes de decirlo.
-  const esperaStripe = !s.certificado_at && s.stripe_estado === 'fallo' && ahora - (s.hecha_at ?? ahora) < MARGEN_CERTIFICADO_STRIPE_MS;
-  if (esperaStripe) return;
-  const envio = envioCertificados();
-  if (!s.certificado_at && s.contacto && envio === null) return;
-  if (!s.certificado_at) await enviarCertificado(s);
+  if (s.stripe_estado === 'fallo' && ahora - (s.hecha_at ?? ahora) < MARGEN_CERTIFICADO_STRIPE_MS) return;
+  if (envioCertificados() === null) return;
+  await enviarCertificado(negocioGet<SupresionRow>('SELECT * FROM supresiones WHERE id = ?', s.id)!);
   const f = negocioGet<SupresionRow>('SELECT * FROM supresiones WHERE id = ?', s.id)!;
-  // Al activar el envío, los que esperaban tienen su plazo entero para salir.
-  const caducado = ahora - Math.max(f.hecha_at ?? ahora, envio ?? 0) >= DIAS_ESPERA_CERTIFICADO * DAY_MS;
-  if (f.contacto && !f.certificado_at && !caducado) return;
-  if (f.contacto) negocioRun("UPDATE mail_log SET to_addr = '' WHERE kind = 'legal_supresion' AND to_addr = ?", f.contacto);
-  // La renuncia es texto libre y puede nombrar a alguien: queda que la hubo y su fecha.
-  const entrega = f.entrega.startsWith('renuncia: ') ? `renuncia por escrito, anotada el ${fechaEs(f.created_at)}` : f.entrega;
-  negocioRun('UPDATE supresiones SET contacto = NULL, nombre = ?, entrega = ? WHERE id = ?', NOMBRE_SUPRIMIDO, entrega, f.id);
+  if (f.certificado_at) vaciarNombre(f);
+}
+
+/** A los 20 días sin certificado, aviso a la administración, una vez: Legal prepara la respuesta al cliente. */
+function avisarPlazos(ahora: number): void {
+  for (const p of peticionesFueraDePlazo(ahora)) {
+    if (!negocioRun('UPDATE supresiones SET aviso_plazo_at = ? WHERE id = ? AND aviso_plazo_at IS NULL', ahora, p.id)) continue;
+    void notifyAdmin({
+      subject: `Supresión sin certificado: hay que contestar al cliente ${p.codigo ?? ''}`.trim(),
+      heading: 'Una supresión lleva 20 días sin certificado',
+      paragraphs: [
+        `El cliente pidió la supresión el ${fechaEs(p.pedidaEn)} y su certificado no ha salido. Hay que contestarle antes de que se cumpla un mes: Legal prepara la respuesta y Atención la envía.`,
+        'El correo del cliente está en Área de clientes → «Certificados de supresión». Solo se puede usar para esta respuesta.',
+      ],
+      details: [{ label: 'Cliente', value: p.codigo ?? p.id }],
+      type: 'sistema',
+      dedupeKey: `supresion-plazo:${p.id}`,
+    });
+  }
 }
 
 /** Certificado de supresión: correo al contacto guardado antes de borrar. */
 async function enviarCertificado(s: SupresionRow): Promise<void> {
   if (!s.contacto || !mailReady()) return;
   const pasos: Pasos = JSON.parse(s.pasos);
-  const hecha = s.hecha_at ?? Date.now();
+  // La del borrado real: desde ella cuentan también las copias, que hasta entonces llevaban los ficheros sin limpiar.
+  const hecha = s.borrado_real_at ?? Date.now();
   const borrado = [
     'Los datos de tu cuenta y de las personas con acceso, sus accesos y sus claves.',
     pasos.correo?.sinCorreo
@@ -740,10 +857,12 @@ export async function supresionesTick(ahora = Date.now()): Promise<void> {
     ahora - ESPERA_STRIPE_MS,
   );
   for (const f of fichas) await pasoStripe(f.id, ahora);
-  // Certificados que no salieron (sin correo configurado o un fallo de envío).
-  for (const s of negocioAll<SupresionRow>("SELECT * FROM supresiones WHERE estado = 'hecha' AND contacto IS NOT NULL")) {
-    await cerrarSupresion(s, ahora);
+  // Certificados que esperan y plazos del contacto.
+  for (const s of negocioAll<SupresionRow>('SELECT * FROM supresiones WHERE contacto IS NOT NULL')) {
+    if (s.estado === 'hecha') await cerrarSupresion(s, ahora);
+    else vencerContacto(s, ahora);
   }
+  avisarPlazos(ahora);
 }
 
 /**
@@ -795,6 +914,18 @@ function avisarDatosPosteriores(s: SupresionRow): void {
   });
 }
 
+/** Para repetir la supresión desde el principio sin olvidar que tuvo correo: en Mailway puede no quedar ya nada suyo. */
+function pasosParaRepetir(pasos: unknown): string {
+  let correo: Pasos['correo'];
+  try {
+    correo = (JSON.parse(String(pasos)) as Pasos | null)?.correo;
+  } catch {
+    /* Una fila importada sin pasos legibles. */
+  }
+  const clientes = Number(correo?.clientes) || 0;
+  return clientes > 0 ? JSON.stringify({ correo: { hecho: false, clientes, dominios: Number(correo?.dominios) || 0 } }) : '{}';
+}
+
 /**
  * Tras restaurar una copia anterior a una supresión, sus datos reaparecen.
  * Al arrancar, toda supresión hecha cuya cuenta vuelve a tener personas,
@@ -816,7 +947,8 @@ export function revisarSupresiones(): number {
       continue;
     }
     negocioRun(
-      "UPDATE supresiones SET estado = 'pendiente', pasos = '{}', intento_at = NULL, motivo = 'Se restauró una copia anterior: la supresión se vuelve a aplicar.' WHERE id = ?",
+      "UPDATE supresiones SET estado = 'pendiente', pasos = ?, intento_at = NULL, borrado_real_at = NULL, borrado_real_intento_at = NULL, borrado_real_falta = NULL, motivo = 'Se restauró una copia anterior: la supresión se vuelve a aplicar.' WHERE id = ?",
+      pasosParaRepetir(s.pasos),
       s.id,
     );
     auditSystem('supresion_reabierta', 'restauración de una copia', { type: 'workspace', id: s.workspace_id });
@@ -863,9 +995,10 @@ export function importarSupresionesTrasRestaurar(dataDir: string): number {
     const via = r.via === 'correo_cuenta' || r.via === 'sesion_cliente' || r.via === 'fin_contrato' ? r.via : 'fin_contrato';
     nuevas += negocioRun(
       `INSERT OR IGNORE INTO supresiones (id, workspace_id, estado, motivo, pasos, deuda, anonimizada, contacto, nombre, codigo, via, entrega, pedida_por, created_at, hecha_at, certificado_at, stripe_cliente)
-       VALUES (?, ?, 'pendiente', 'Se restauró una copia anterior: la supresión se vuelve a aplicar.', '{}', ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, 'pendiente', 'Se restauró una copia anterior: la supresión se vuelve a aplicar.', ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       r.id,
       r.workspace_id.slice(0, 80),
+      pasosParaRepetir(r.pasos),
       r.deuda ? 1 : 0,
       typeof r.contacto === 'string' ? r.contacto.slice(0, 200) : null,
       typeof r.nombre === 'string' ? r.nombre.slice(0, 200) : NOMBRE_SUPRIMIDO,

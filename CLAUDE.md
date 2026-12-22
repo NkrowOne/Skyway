@@ -219,6 +219,11 @@ la renovación: si cambias cómo se une un paso con el siguiente, amplíala.
   con `documentos.key` y toda lectura pasa por `leerFichero`, que comprueba la
   huella. Nunca llames «avanzada» ni «cualificada» a la firma con código. Los
   textos de `plantillasdocumentos.ts` son de Legal: no se redactan aquí.
+- **Recomendaciones** (`recomendaciones.ts`, `premiosrecomendacion.ts`,
+  [docs/RECOMENDACIONES.md](docs/RECOMENDACIONES.md)): apagadas por defecto, y se
+  activan solo con la sesión del navegador. «Utilizado» sale de la línea de la
+  factura o del presupuesto (`recomendacionId`), nunca de una marca. Quien recomienda no ve el
+  nombre ni el importe del recomendado. No envían correos.
 - **Correos preparados** (`correospreparados.ts`, [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md)
   §6.5): un correo suelto se envía solo con la sesión del navegador, con la huella de
   lo revisado y una sola vez. No abras el envío a un token ni a `RUTAS_GESTION`, y no

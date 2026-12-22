@@ -815,7 +815,24 @@ Drive el paquete queda pendiente (el panel lo dice) y se sube solo al pasar a
 B2; mientras, va en las copias diarias como el resto de los datos. Lo subido
 queda apuntado en `/var/lib/skyway-copias/facturas-anuales.json`.
 
-### 9.2 Lo que todavía no cubren
+### 9.2 Borrado completo del correo eliminado
+
+Un buzón eliminado sigue en los ficheros del motor de correo hasta que su almacén
+se rehace. Con `BORRADO_CORREO=si`, la copia programada, una vez terminada, lo pide
+a Mailway (`borrado-correo.sh`): `almacen preparar`, `rehacer` con el motor parado y
+`terminar` al arrancarlo. Mailway decide si toca (como mucho, una vez por semana) y
+cómo se hace: `docs/SEGURIDAD.md` de su repositorio, «Borrado real».
+
+- Solo si los dos volúmenes del motor (`motor-datos` y `motor-config`) se han copiado
+  esa noche con él parado.
+- Un fallo no convierte en fallida la copia: el correo sigue igual, se avisa y se
+  repite en la siguiente.
+- Si la copia se corta, la reconstrucción se detiene antes de arrancar el motor.
+- Apagado de fábrica y sin copiar a un servidor restaurado. Se activa en Ajustes →
+  Copias externas o con `sudo skyway copias borrado-correo on`, y solo con el visto
+  bueno de Legal.
+
+### 9.3 Lo que todavía no cubren
 
 - **Acuerdo de tratamiento de Google Drive:** una cuenta personal de Google
   (Google One) no da acuerdo de tratamiento (RGPD art. 28). Legal lo admite de
@@ -854,6 +871,7 @@ comillas). La escriben el panel (§1.0) o `configurar`; se puede editar a mano.
 | `PAUSA_MAXIMA` | `900` | Segundos máximos de pausa en la segunda pasada |
 | `HORARIA` | `si` | Copia de Skyway cada hora (§2.3). Se cambia con `skyway copias horaria on\|off` |
 | `FACTURAS_BORRADO` | `no` | `si` borra los paquetes de facturas que han cumplido los seis años (§9.1) |
+| `BORRADO_CORREO` | `no` | `si` borra los buzones eliminados también de los ficheros del motor de correo (§9.2) |
 | `SKYWAY_DIR` / `MAILWAY_DIR` | detectados | Carpetas de los repositorios (`MAILWAY_DIR=no`: sin Mailway) |
 
 Estado y temporales en `/var/lib/skyway-copias/` (manifiestos de las copias

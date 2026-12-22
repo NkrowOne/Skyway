@@ -50,6 +50,7 @@ import { renderInvoicePdf } from './invoicepdf';
 import { LineDraft, applyAccountDiscount, computeTotals, cuota, issueInvoice, legalMention, markIssuedInvoicePaid, roundCents } from './routes/billing';
 import { getBillingAutomation } from './billingsettings';
 import { alCobrarFactura } from './pagos';
+import { ETIQUETA_PREMIO, copiarRecomendacion, descuentoAplicable, desvincularRecomendacion, premioAnulado, premioPendiente, premioVigente, vincularDesdeSolicitud } from './recomendaciones';
 import { skywayPublicUrl } from './sso';
 import { planNoCabe, suscribirExcesoDelPlan } from './tope';
 import { Provision, condicionDelPlan, describeProvision, enqueueProvisionJobsTx, parseProvision, provisionAfterCommit, provisioningLines, runProvisionJobs } from './provision';
@@ -120,6 +121,8 @@ export interface QuoteLine {
    * cobrándose en el ciclo, como se aceptaron.
    */
   firstYearOnAccept?: true;
+  /** Descuento por recomendación que resta la línea. La añade `conDescuentoRecomendacion`, nunca quien edita. */
+  recomendacionId?: string;
 }
 
 /** Línea tal como llega de la API (sin `id` o con él; `taxRate` y `period` opcionales). */
@@ -652,11 +655,12 @@ function onceInvoiceLines(lines: QuoteLine[], discountPct: number): LineDraft[] 
     .filter((l) => l.period === 'once')
     .map((l) => ({
       label: invoiceLabel(l.label),
-      kind: l.productId ? 'product' : 'custom',
+      kind: l.recomendacionId ? 'discount' : l.productId ? 'product' : 'custom',
       qty: l.qty,
       unitCents: l.unitCents,
       taxRate: l.taxRate,
       irpfRate: l.irpfRate ?? 0,
+      ...(l.recomendacionId ? { recomendacionId: l.recomendacionId } : {}),
       discountable: true,
     }));
   applyAccountDiscount(raw, discountPct, getBillingProfile().defaultIrpfRate);
@@ -800,6 +804,38 @@ export function quoteContent(q: QuoteRow): QuoteContent {
   };
 }
 
+/**
+ * El contenido con el descuento por recomendación de la cuenta, si tiene uno sin
+ * utilizar. Resta del pago único, sin contar dominios, y solo si lo supera; con
+ * varios tipos de IVA o de IRPF, del grupo de mayor importe. Se calcula al ver y
+ * al enviar: el editor no lo recibe como una línea más, y el cliente lo lee en la
+ * versión enviada antes de aceptar.
+ */
+function conDescuentoRecomendacion(q: Pick<QuoteRow, 'id' | 'workspace_id'>, c: QuoteContent): QuoteContent {
+  const premio = q.workspace_id ? premioPendiente(q.workspace_id, q.id) : null;
+  if (!premio) return c;
+  const grupos = new Map<string, { taxRate: number; irpfRate: number; base: number }>();
+  for (const l of c.lines) {
+    if (l.period !== 'once' || parseProvision(l.provision).kind === 'domain') continue;
+    const irpfRate = l.irpfRate ?? 0;
+    const g = grupos.get(`${l.taxRate}|${irpfRate}`) ?? { taxRate: l.taxRate, irpfRate, base: 0 };
+    g.base += lineAmount(l);
+    grupos.set(`${l.taxRate}|${irpfRate}`, g);
+  }
+  const g = [...grupos.values()].sort((a, b) => b.base - a.base)[0];
+  const descuento = g ? descuentoAplicable(premio, discountedUnit(g.base, c.discountPct)) : 0;
+  if (!g || !descuento) return c;
+  const linea: QuoteLine = { id: 'descuento-recomendacion', label: ETIQUETA_PREMIO, qty: 1, unitCents: -descuento, taxRate: g.taxRate, irpfRate: g.irpfRate, period: 'once', productId: null, recomendacionId: premio.id };
+  return { ...c, lines: [...c.lines, linea] };
+}
+
+/** El contenido vivo con el descuento que le toca: el que se enviaría ahora o, cerrado, el que llevó. */
+function contenidoConDescuento(q: QuoteRow): QuoteContent {
+  const c = quoteContent(q);
+  if (q.status === 'draft' || q.status === 'sent' || q.status === 'changes_requested') return conDescuentoRecomendacion(q, c);
+  return { ...c, lines: [...c.lines, ...acceptedContent(q).lines.filter((l) => l.recomendacionId)] };
+}
+
 /** JSON canónico (claves ordenadas): la huella no puede depender del orden de inserción. */
 function canonical(v: unknown): string {
   if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`;
@@ -864,7 +900,7 @@ function addEvent(quoteId: string, type: string, actor: string, message: string 
 function isDirty(q: QuoteRow): boolean {
   if (q.version === 0) return q.status === 'draft';
   const v = getVersion(q.id, q.version);
-  return !v || v.hash !== contentHash(quoteContent(q));
+  return !v || v.hash !== contentHash(contenidoConDescuento(q));
 }
 
 export function acceptanceOf(q: QuoteRow): QuoteAcceptance | null {
@@ -898,7 +934,7 @@ export interface QuoteSummary {
 }
 
 export function quoteSummary(q: QuoteRow): QuoteSummary {
-  const c = quoteContent(q);
+  const c = contenidoConDescuento(q);
   const t = computeQuoteTotals(c.lines, c.discountPct, c.depositPct, q.number);
   return {
     id: q.id,
@@ -937,6 +973,7 @@ export function provisionPlanOf(lines: QuoteLine[]): { lineId: string; kind: Pro
 
 export function quoteAdminView(q: QuoteRow) {
   const c = quoteContent(q);
+  const conDescuento = contenidoConDescuento(q);
   const acc = acceptanceOf(q);
   return {
     ...quoteSummary(q),
@@ -955,7 +992,9 @@ export function quoteAdminView(q: QuoteRow) {
     depositPct: q.deposit_pct,
     recurringStart: q.recurring_start,
     planId: q.plan_id,
-    totals: computeQuoteTotals(c.lines, c.discountPct, c.depositPct, q.number),
+    totals: computeQuoteTotals(conDescuento.lines, c.discountPct, c.depositPct, q.number),
+    // Aparte de `lines`, que son las que se editan y vuelven. Ya está restado en `totals`.
+    descuentoRecomendacionCents: Math.abs(conDescuento.lines.find((l) => l.recomendacionId)?.unitCents ?? 0),
     acceptance: acc ? { name: acc.name, taxId: acc.taxId, ip: acc.ip, ua: acc.ua ?? '', via: acc.via, version: acc.version, hash: acc.hash, at: acc.at, offersNotice: acc.offersNotice ?? null } : null,
     rejectReason: q.reject_reason,
     depositInvoiceId: q.deposit_invoice_id,
@@ -1108,7 +1147,7 @@ export function portalQuoteView(q: QuoteRow): PortalQuote {
     issuer: issuerOf(),
     // La condición de consumo va también dentro de la descripción: quien pinta
     // el presupuesto sin conocer `condition` la enseña igual.
-    lines: linesWithAmounts(c.lines).map(({ productId: _p, provision: _v, condition: _c, ...l }) => ({ ...l, description: conCondicion({ description: l.description, condition: _c }) })),
+    lines: linesWithAmounts(c.lines).map(({ productId: _p, provision: _v, condition: _c, recomendacionId: _r, ...l }) => ({ ...l, description: conCondicion({ description: l.description, condition: _c }) })),
     discountPct: c.discountPct,
     depositPct: c.depositPct,
     recurringStart: c.recurringStart,
@@ -1259,6 +1298,7 @@ export function createQuote(input: QuoteInput, actor: string, createdBy: string 
     if (input.propuestaSlug) negocioRun('UPDATE quotes SET propuesta_slug = ? WHERE id = ?', input.propuestaSlug, id);
     addEvent(id, 'created', actor);
     if (input.requestId) {
+      vincularDesdeSolicitud(id, input.requestId);
       negocioRun("UPDATE requests SET quote_id = COALESCE(quote_id, ?), status = CASE WHEN status = 'new' THEN 'in_progress' ELSE status END, updated_at = ? WHERE id = ?", id, t, input.requestId);
     }
   });
@@ -1430,7 +1470,7 @@ export async function sendQuote(
     const actual = getQuote(q.id);
     if (!actual) throw new QuoteError(404, 'quote_not_found', 'El presupuesto no existe.');
     assertEditable(actual);
-    const c = quoteContent(actual);
+    const c = conDescuentoRecomendacion(actual, quoteContent(actual));
     assertSendable(actual, c);
     const now = Date.now();
     const settings = getQuoteSettings();
@@ -1477,6 +1517,20 @@ export async function sendQuote(
   return res.ok ? { quote: sent, url, emailed: true, newVersion } : { quote: sent, url, emailed: false, emailError: res.error, newVersion };
 }
 
+/**
+ * El cliente recibió antes una versión con el descuento por recomendación y la de
+ * ahora no lo lleva porque se anuló: el correo le dice el motivo. Texto de Legal,
+ * que no nombra al otro negocio (`docs/RECOMENDACIONES.md`).
+ */
+export function avisoDescuentoAnulado(q: QuoteRow): string | null {
+  if (sentContent(q).lines.some((l) => l.recomendacionId)) return null;
+  const anteriores = negocioAll<{ content: string }>('SELECT content FROM quote_versions WHERE quote_id = ? AND version < ?', q.id, q.version);
+  const anulado = anteriores.some((v) =>
+    (safeParse<Partial<QuoteContent>>(v.content, {}).lines ?? []).some((l) => l.recomendacionId && premioAnulado(l.recomendacionId)),
+  );
+  return anulado ? 'El descuento por recomendación ya no está disponible, porque la contratación recomendada se ha anulado.' : null;
+}
+
 async function emailQuoteToClient(q: QuoteRow, url: string | null, message?: string): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!url) return { ok: false, error: 'Configura la URL pública del Área de clientes para enviar el enlace del presupuesto.' };
   if (!canSendMail()) return { ok: false, error: 'No hay servidor de correo configurado en Contabilidad.' };
@@ -1495,6 +1549,8 @@ async function emailQuoteToClient(q: QuoteRow, url: string | null, message?: str
     `Te enviamos tu presupuesto. Puedes revisarlo y aceptarlo en línea, o solicitar cambios desde la misma página.${pdf ? ' También te lo adjuntamos en PDF.' : ''}`,
   ];
   if (alAceptar) parrafos.push(getStripeSecretKey() ? 'Puedes pagar con tarjeta, desde un enlace de pago, o por transferencia bancaria.' : 'Puedes pagar por transferencia bancaria.');
+  const anulado = avisoDescuentoAnulado(q);
+  if (anulado) parrafos.push(anulado);
   if (message?.trim()) parrafos.push(message.trim().slice(0, 2000));
   return sendBrandMail({
     to: q.email,
@@ -1540,6 +1596,7 @@ export function duplicateQuote(q: QuoteRow, actor: string, createdBy: string | n
     actor,
     createdBy,
   );
+  copiarRecomendacion(q.id, copia.id);
   addEvent(copia.id, 'duplicated', actor, `Copia de ${q.number}`);
   return copia;
 }
@@ -1563,6 +1620,7 @@ export function deleteQuote(q: QuoteRow): void {
     throw new QuoteError(409, 'quote_not_deletable', 'Solo se pueden eliminar los borradores que nunca se han enviado. Cancela el presupuesto en su lugar.');
   }
   transaction(() => {
+    desvincularRecomendacion(q.id);
     negocioRun("DELETE FROM quotes WHERE id = ? AND status = 'draft' AND version = 0", q.id);
     negocioRun('UPDATE requests SET quote_id = NULL WHERE quote_id = ?', q.id);
   });
@@ -1869,6 +1927,9 @@ export function acceptQuote(q: QuoteRow, input: QuoteAcceptInput, actor: QuoteAc
     if (!v) throw new QuoteError(409, 'quote_changed', 'No se encuentra la versión enviada del presupuesto.');
     const c = safeParse<QuoteContent>(v.content, quoteContent(actual));
     assertSendable(actual, c);
+    if (c.lines.some((l) => l.recomendacionId && !premioVigente(l.recomendacionId, actual.workspace_id, actual.id))) {
+      throw new QuoteError(409, 'quote_changed', 'El descuento por recomendación de este presupuesto ya no está disponible. Recibirás una versión nueva para aceptarla.');
+    }
     const now = Date.now();
 
     // 3. Cuenta.

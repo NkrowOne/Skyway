@@ -2,8 +2,10 @@ import Database from 'better-sqlite3';
 import { crearEsquemaDocumentos } from './documentosesquema';
 import { crearEsquemaAsistente } from './asistenteesquema';
 import { crearEsquemaContenidos } from './contenidosesquema';
+import { crearEsquemaAvisosBuzon } from './avisosbuzonesquema';
 import { crearEsquemaCorreosPreparados } from './correospreparadosesquema';
 import { crearEsquemaGastos } from './gastosesquema';
+import { crearEsquemaRecomendaciones } from './recomendacionesesquema';
 import { crearEsquemaPlazos } from './plazosfiscalesesquema';
 import { crearEsquemaRegistrosDespliegue } from './registrosdespliegueesquema';
 import { exigirCambioPermitido, exigirCuentaViva } from './cuentasuprimida';
@@ -102,6 +104,8 @@ export function initDb(): void {
   db.pragma('temp_store = MEMORY');
   db.pragma('mmap_size = 268435456');
   db.pragma('foreign_keys = ON');
+  // Lo borrado se sobrescribe: no queda en páginas libres del fichero (`borradoreal.ts`).
+  db.pragma('secure_delete = ON');
   db.exec(`
     CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY,
@@ -1195,6 +1199,9 @@ export function initDb(): void {
   ensureColumn('documentos', 'fin_uso_at', 'INTEGER');
   // Gastos y facturas recibidas (esquema en `gastosesquema.ts`).
   crearEsquemaGastos(db);
+  // Recomendaciones entre clientes (esquema en `recomendacionesesquema.ts`).
+  crearEsquemaRecomendaciones(db);
+  crearEsquemaAvisosBuzon(db);
   crearEsquemaPlazos(db);
   // Conversaciones del asistente con IA (esquema en `asistenteesquema.ts`).
   crearEsquemaAsistente(db);
@@ -1424,6 +1431,17 @@ export function closeDb(): void {
   } catch {
     /* ya cerrada o nunca abierta */
   }
+}
+
+/** Reescribe la base sin sus páginas libres. Bloquea mientras dura: solo al arrancar (`borradoreal.ts`). */
+export function compactarBase(): void {
+  db.exec('VACUUM');
+}
+
+/** Pasa el registro de escritura (WAL) al fichero y lo vacía. false si alguien lo estaba leyendo. */
+export function vaciarRegistroDeEscritura(): boolean {
+  const [r] = db.pragma('wal_checkpoint(TRUNCATE)') as { busy: number }[];
+  return r?.busy === 0;
 }
 
 /** Ejecuta varias escrituras de forma atómica (todo o nada). */
@@ -6838,7 +6856,7 @@ function ensureSupresionesSchema(): void {
   db.exec(`
     -- Supresiones de los datos de una cuenta (RGPD 2, supresion.ts). Sin clave
     -- foránea: es el registro de lo hecho (art. 5.2) y sobrevive a la cuenta.
-    -- El contacto (al que va el certificado) y el nombre se vacían al enviarlo.
+    -- El nombre se vacía al enviar el certificado; el contacto, 30 días después.
     CREATE TABLE IF NOT EXISTS supresiones (
       id TEXT PRIMARY KEY,
       workspace_id TEXT NOT NULL,
@@ -6871,6 +6889,13 @@ function ensureSupresionesSchema(): void {
   ensureColumn('supresiones', 'stripe_estado', 'TEXT');
   ensureColumn('supresiones', 'stripe_motivo', 'TEXT');
   ensureColumn('supresiones', 'stripe_at', 'INTEGER');
+  // Borrado real (`borradoreal.ts`): cuándo se comprobó que lo suprimido ya no
+  // está en ningún fichero, la última comprobación y qué faltaba en ella.
+  ensureColumn('supresiones', 'borrado_real_at', 'INTEGER');
+  ensureColumn('supresiones', 'borrado_real_intento_at', 'INTEGER');
+  ensureColumn('supresiones', 'borrado_real_falta', 'TEXT');
+  // Cuándo se avisó de que pasaban los días sin poder enviar el certificado.
+  ensureColumn('supresiones', 'aviso_plazo_at', 'INTEGER');
 }
 // ---------- fin de Supresiones ----------
 // ---------- Transferencias recibidas en Qonto ----------

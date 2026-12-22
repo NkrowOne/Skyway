@@ -35,6 +35,8 @@ interface EstadoCopias {
   retencion: { diarias: number | null; semanales: number | null; mensuales: number | null } | null;
   /** Hay un vigilante externo configurado; su URL no sale del servidor. */
   avisoExterno: boolean | null;
+  /** Los buzones eliminados se borran también de los ficheros del motor. Ausente con un servidor anterior. */
+  borradoCorreo?: boolean | null;
   /** El servidor ya guarda la contraseña de las copias: no se puede cambiar desde el panel. */
   contrasenaGuardada: boolean | null;
   programacion: { activa: boolean | null; hora: string | null; proxima: string | null } | null;
@@ -681,7 +683,7 @@ function FormAjustes({ datos }: { datos: SituacionCopias }) {
   const [avisoUrl, setAvisoUrl] = useState('');
 
   const enviar = useMutation({
-    mutationFn: (cuerpo: { hora?: string; retencion?: Retencion; avisoUrl?: string; quitarAviso?: true }) =>
+    mutationFn: (cuerpo: { hora?: string; retencion?: Retencion; avisoUrl?: string; quitarAviso?: true; borradoCorreo?: boolean }) =>
       api.post<{ ok: boolean }>('/system/copias-externas/ajustes', cuerpo),
     onSuccess: () => {
       setAvisoUrl('');
@@ -703,6 +705,7 @@ function FormAjustes({ datos }: { datos: SituacionCopias }) {
   const sinCambios = !cambiaHora && !cambiaRetencion && !url;
   const ocupada = datos.ocupada ? 'Hay una operación o una petición en curso. Espera a que termine.' : null;
   const quitando = enviar.isPending && enviar.variables?.quitarAviso === true;
+  const cambiandoBorrado = enviar.isPending && enviar.variables?.borradoCorreo !== undefined;
 
   const guardar = (e: React.FormEvent) => {
     e.preventDefault();
@@ -774,12 +777,40 @@ function FormAjustes({ datos }: { datos: SituacionCopias }) {
         />
       </div>
 
+      {typeof estado?.borradoCorreo === 'boolean' && (
+        <div className="flex flex-col gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-medium text-sub">Borrado completo del correo eliminado</span>
+            <Chip size="sm" tone={estado.borradoCorreo ? 'ok' : 'neutral'} dot>
+              {estado.borradoCorreo ? 'Activado' : 'Desactivado'}
+            </Chip>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => enviar.mutate({ borradoCorreo: !estado.borradoCorreo })}
+              loading={cambiandoBorrado}
+              disabled={ocupada !== null || enviar.isPending}
+              title={ocupada ?? undefined}
+              aria-label={`${estado.borradoCorreo ? 'Desactivar' : 'Activar'} el borrado completo del correo eliminado`}
+            >
+              {estado.borradoCorreo ? 'Desactivar' : 'Activar'}
+            </Button>
+          </div>
+          <p className="text-xs leading-5 text-subtle">
+            Los buzones eliminados se borran también de los ficheros del servicio de correo. El borrado se hace después de la copia
+            diaria, como máximo una vez por semana, y detiene el correo unos minutos. Los certificados de supresión esperan a que
+            termine este borrado.
+          </p>
+        </div>
+      )}
+
       <div className="flex flex-wrap items-center gap-2">
         <Button
           type="submit"
           size="sm"
           variant="secondary"
-          loading={enviar.isPending && !quitando}
+          loading={enviar.isPending && !quitando && !cambiandoBorrado}
           disabled={sinCambios || ocupada !== null || enviar.isPending}
           title={ocupada ?? (sinCambios ? 'No hay cambios que guardar' : undefined)}
         >

@@ -224,6 +224,8 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
   contrato_reanudado: { cat: 'account', admin: 'El cliente ha vuelto: el fin de contrato anterior deja de contar' },
   supresion_pedida: { cat: 'account', admin: 'Supresión de datos pedida' },
   supresion_hecha: { cat: 'account', admin: 'Datos suprimidos' },
+  supresion_borrado_real: { cat: 'account', admin: 'Borrado completo de los datos suprimidos comprobado' },
+  supresion_sin_certificado: { cat: 'account', admin: 'Plazo del certificado de supresión vencido sin enviarlo' },
   supresion_pendiente: { cat: 'account', admin: 'Supresión de datos pendiente' },
   supresion_reabierta: { cat: 'account', admin: 'Supresión de datos reabierta tras restaurar una copia' },
   supresion_cobro_cerrado: { cat: 'account', admin: 'Borrados los datos que se guardaban para cobrar' },
@@ -395,6 +397,7 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
   dunning_mail_resumed: { cat: 'billing', admin: 'Correo reactivado tras el pago', cliente: fijo('Correo reactivado') },
   dunning_cut_failed: { cat: 'billing', admin: 'Suspensión o reactivación por impago pendiente de reintento' },
   renewal_reminder_sent: { cat: 'email', admin: 'Recordatorio de renovación enviado al cliente', cliente: fijo('Recordatorio de renovación enviado por correo') },
+  mailbox_full_notice_sent: { cat: 'email', admin: 'Aviso de buzón casi lleno enviado al cliente', cliente: fijo('Aviso de buzón casi lleno enviado por correo') },
   renewal_reminder_failed: { cat: 'email', admin: 'Recordatorio de renovación al cliente fallido' },
   domain_renewed: { cat: 'billing', admin: 'Dominio renovado tras el cobro', cliente: fijo('Dominio renovado') },
   domain_renewal_failed: { cat: 'billing', admin: 'Renovación del dominio fallida' },
@@ -648,6 +651,12 @@ export const TITULOS_ADMIN: Record<string, string> = {
   documento_modificado: 'Notas o conservación de un documento cambiadas',
   documento_borrado: 'Borrador de un documento eliminado',
   documento_descargado: 'Documento descargado',
+  recomendaciones_ajustes: 'Ajustes de las recomendaciones modificados',
+  recomendacion_codigo: 'Código de recomendación de un presupuesto cambiado',
+  recomendacion_concedida: 'Descuento por recomendación concedido',
+  recomendacion_descartada: 'Recomendación sin descuento',
+  recomendacion_anulada: 'Descuento por recomendación anulado',
+  recomendacion_error: 'Error al revisar una recomendación',
   gasto_apuntado: 'Gasto registrado',
   gasto_anulado: 'Gasto anulado',
   gasto_justificante: 'Justificante de un gasto adjuntado',
@@ -1075,6 +1084,7 @@ export const TIPO_CORREO: Record<string, string> = {
   legal_fin_contrato: 'aviso de fin de los servicios',
   legal_supresion: 'certificado de supresión',
   renewal_reminder: 'recordatorio de renovación',
+  mailbox_full: 'aviso de buzón casi lleno',
   welcome: 'bienvenida',
   services_active: 'servicios activos',
   ai_key: 'clave de IA',
@@ -1177,7 +1187,7 @@ function fuentes(workspaceId: string, c: Contexto): Fuente[] {
   const cliente = c.audience === 'client';
   const lista: Fuente[] = [];
 
-  const excluidas = [...ACCIONES_CUBIERTAS, ...(c.hayMailLog ? ['invoice_emailed', 'invoice_email_failed', 'overdue_notice_sent', 'overdue_notice_failed', 'renewal_reminder_sent', 'renewal_reminder_failed'] : [])];
+  const excluidas = [...ACCIONES_CUBIERTAS, ...(c.hayMailLog ? ['invoice_emailed', 'invoice_email_failed', 'overdue_notice_sent', 'overdue_notice_failed', 'renewal_reminder_sent', 'renewal_reminder_failed', 'mailbox_full_notice_sent'] : [])];
   lista.push({
     prefix: '',
     select: 'a.id, a.ts, a.actor, a.action, a.target_type, a.target_id, a.detail',

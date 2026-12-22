@@ -46,7 +46,8 @@ function topeCents(): number {
 export function gastoInternoCents(now = Date.now()): number {
   const d = new Date(now);
   const desde = Math.floor(new Date(d.getFullYear(), d.getMonth(), 1).getTime() / HORA_MS);
-  const micros = aiUsageAggregate(CUENTA_USO_INTERNO, desde, Math.floor(now / HORA_MS) + 1).reduce((t, r) => t + r.cost_micros, 0);
+  // La explicación de despliegues también es uso interno, pero va con la clave del gateway y gasta el tope total.
+  const micros = aiUsageAggregate(CUENTA_USO_INTERNO, desde, Math.floor(now / HORA_MS) + 1).filter((r) => r.provider === 'anthropic').reduce((t, r) => t + r.cost_micros, 0);
   return micros / 1e6;
 }
 

@@ -1,3 +1,4 @@
+import { avisosBuzonTick } from './avisosbuzon';
 import { aiPricesTick } from './aiprices';
 import { asistenteTick, cerrarMeses } from './asistente';
 import { auditSystem } from './audit';
@@ -19,6 +20,7 @@ import { exportacionesTick } from './exportaciones';
 import { supresionesTick } from './supresion';
 import { cuentaTick } from './cuentanubimio';
 import { pedidosImpagadosTick } from './pedidosimpagados';
+import { recomendacionesTick } from './premiosrecomendacion';
 import { quotesTick } from './quotes';
 import { altasTick } from './altaweb';
 import { cierreCaptacionTick } from './captacioncircuito';
@@ -120,6 +122,7 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
     await quotesTick(nowDate.getTime());
     // Después de los cobros: un pedido que acaba de constar cobrado no se cancela.
     pedidosImpagadosTick(nowDate.getTime());
+    recomendacionesTick(nowDate.getTime());
   } catch {
     /* aislado: un fallo con los presupuestos no debe tumbar el resto del tick */
   }
@@ -149,6 +152,8 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   // Renovaciones anuales: recordatorio al cliente y renovación del dominio solo
   // tras cobrar. Sin esperarla (habla con los registradores) y nunca se solapa.
   void renovacionesTick(nowDate.getTime());
+  // Buzones casi llenos: aviso al cliente, cada 6 horas. Sin esperarla (habla con Mailway) y nunca lanza ni se solapa.
+  void avisosBuzonTick(nowDate.getTime());
   // Documentos firmados: justificante y copia al cliente que no salieron a la
   // primera. Sin esperarla y nunca lanza ni se solapa.
   void documentosTick(nowDate.getTime());
