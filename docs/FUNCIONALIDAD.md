@@ -4173,9 +4173,12 @@ directamente en `SKYWAY_WHATSAPP_KEY` del servicio del bot (nunca se devuelve).
 
 **Avisos a la administración** (`avisarAdminWhatsapp`, sin repetir por
 clave): derivaciones, bloqueos, pagos recibidos, altas que piden atención y
-saldo de Dondominio (`account/info`, cada 6 h y antes de cada registro; por
-debajo de `dondominioUmbralCents`, y si no llega para la compra, el registro
-falla con aviso urgente).
+saldo de Dondominio. El saldo (`account/info`) se consulta cada 6 h y antes de
+cada registro, también con WhatsApp apagado (`saldoDondominioTick`): por debajo de
+`dondominioUmbralCents` se abre además una alerta de Skyway, con sus canales, que
+se cierra al recargar. Un día sin poder leerlo también avisa. La última lectura
+sale en `GET /api/registrador/ajustes` (`dondominio.saldo`). Si no llega para la
+compra, el registro falla con aviso urgente.
 
 **Variables del servicio del bot** (escritas al guardar Ajustes o emitir la
 clave, con las reglas de `managedenv`: una variable puesta a mano gana):
