@@ -18,6 +18,7 @@ import { iniciarVigilanciaProxy } from './proxyconfianza';
 import { dockerAvailable } from './docker/client';
 import { comprobarIntegridad } from './hilobase';
 import { limpiarCopiasAMedias } from './sysbackup';
+import { detenerTraslado, trasladarRegistros } from './trasladoregistros';
 import { ensureNetwork, EDGE_NETWORK } from './docker/networks';
 import { conciliarYAnotar, detenerVigilanciaRedes, iniciarVigilanciaRedes } from './redesborde';
 import { revisarAislamiento } from './aislamientored';
@@ -143,6 +144,10 @@ async function main(): Promise<void> {
   app.log.info(`Skyway listo en http://localhost:${config.port}`);
 
   void revisarIntegridad(app);
+  // Registros de despliegues de versiones anteriores, a su tabla y sin prisa.
+  void trasladarRegistros().catch((err: unknown) => {
+    app.log.warn({ err }, 'Traslado de los registros de despliegues: sigue en el próximo arranque');
+  });
 
   // Vínculos de correo de antes de compartir un cliente por cuenta: se pasan
   // al de su cuenta en segundo plano, sin retrasar el arranque. Lo que falle
@@ -232,6 +237,7 @@ async function shutdown(app: FastifyInstance, code: number): Promise<void> {
   // (un backup, un sondeo de repos) a mitad del cierre.
   stopMonitor();
   stopScheduler();
+  detenerTraslado();
   stopAutoDeploy();
   stopServerWatch();
   detenerVigilanciaRedes();

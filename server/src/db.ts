@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import { crearEsquemaDocumentos } from './documentosesquema';
 import { crearEsquemaCorreosPreparados } from './correospreparadosesquema';
 import { crearEsquemaGastos } from './gastosesquema';
+import { crearEsquemaRegistrosDespliegue } from './registrosdespliegueesquema';
 import { exigirCambioPermitido, exigirCuentaViva } from './cuentasuprimida';
 import crypto from 'crypto';
 import path from 'path';
@@ -1179,6 +1180,8 @@ export function initDb(): void {
   ensureColumn('documentos', 'fin_uso_at', 'INTEGER');
   // Gastos y facturas recibidas (esquema en `gastosesquema.ts`).
   crearEsquemaGastos(db);
+  // Registros de los despliegues, en su tabla (esquema en `registrosdespliegueesquema.ts`).
+  crearEsquemaRegistrosDespliegue(db);
   // Correos sueltos que se revisan antes de enviarlos (esquema en `correospreparadosesquema.ts`).
   crearEsquemaCorreosPreparados(db);
 
@@ -2319,6 +2322,7 @@ export function createDeployment(
       `INSERT INTO deployments (id, service_id, status, trigger, commit_sha, commit_msg, image_tag, logs, error, force_build, target_commit, created_at, finished_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(row.id, row.service_id, row.status, row.trigger, row.commit_sha, row.commit_msg, row.image_tag, row.logs, row.error, row.force_build, row.target_commit, row.created_at, row.finished_at);
+    stmt('INSERT INTO deployment_logs (deployment_id, logs) VALUES (?, ?)').run(row.id, row.logs);
     // Desplegar arranca el contenedor: la parada manual anterior deja de contar.
     setServiceStopped(serviceId, false);
   })();
@@ -2330,6 +2334,9 @@ const DEPLOYMENT_COLUMNS = new Set([
   'status', 'commit_sha', 'commit_msg', 'image_tag', 'logs', 'runtime_logs', 'error', 'finished_at',
   'build_key', 'repo_config', 'build_vars', 'interrupted', 'config_rev',
 ]);
+
+/** Las que se guardan en `deployment_logs` y no en la fila del despliegue. */
+const LOG_COLUMNS = new Set(['logs', 'runtime_logs']);
 
 export function updateDeployment(
   deploymentId: string,
@@ -2356,17 +2363,44 @@ export function updateDeployment(
   // pero el SQL se monta con los nombres en tiempo de ejecución.
   const keys = Object.keys(fields).filter((k) => DEPLOYMENT_COLUMNS.has(k));
   if (keys.length === 0) return;
-  const sets = keys.map((k) => `${k} = ?`).join(', ');
-  stmt(`UPDATE deployments SET ${sets} WHERE id = ?`).run(...keys.map((k) => (fields as any)[k]), deploymentId);
+  const enSuTabla = keys.filter((k) => LOG_COLUMNS.has(k));
+  const enLaFila = keys.filter((k) => !LOG_COLUMNS.has(k));
+  const escribir = (tabla: string, clave: string, cols: string[]) =>
+    stmt(`UPDATE ${tabla} SET ${cols.map((k) => `${k} = ?`).join(', ')} WHERE ${clave} = ?`).run(...cols.map((k) => (fields as any)[k]), deploymentId);
+  db.transaction(() => {
+    if (enSuTabla.length > 0) {
+      asegurarFilaDeRegistros(deploymentId);
+      escribir('deployment_logs', 'deployment_id', enSuTabla);
+    }
+    if (enLaFila.length > 0) escribir('deployments', 'id', enLaFila);
+  })();
+}
+
+/**
+ * Un despliegue anterior a `deployment_logs` puede no tener fila todavía: antes
+ * de escribir una de sus dos columnas se trasladan ambas, para no perder la otra.
+ */
+function asegurarFilaDeRegistros(deploymentId: string): void {
+  stmt(
+    `INSERT INTO deployment_logs (deployment_id, logs, runtime_logs)
+     SELECT d.id, d.logs, d.runtime_logs FROM deployments d
+      WHERE d.id = ? AND NOT EXISTS (SELECT 1 FROM deployment_logs l WHERE l.deployment_id = d.id)`,
+  ).run(deploymentId);
 }
 
 /** Guarda o archiva los logs de ejecución de un contenedor para un despliegue. */
 export function saveDeploymentRuntimeLogs(deploymentId: string, runtimeLogs: string): void {
-  stmt('UPDATE deployments SET runtime_logs = ? WHERE id = ?').run(runtimeLogs, deploymentId);
+  updateDeployment(deploymentId, { runtime_logs: runtimeLogs });
 }
 
 export function getDeployment(deploymentId: string): DeploymentRow | undefined {
-  return stmt('SELECT * FROM deployments WHERE id = ?').get(deploymentId) as DeploymentRow | undefined;
+  const row = stmt('SELECT * FROM deployments WHERE id = ?').get(deploymentId) as DeploymentRow | undefined;
+  if (!row) return undefined;
+  // Sin fila en su tabla, el registro aún no se ha trasladado: vale el de la columna antigua.
+  const registros = stmt('SELECT logs, runtime_logs FROM deployment_logs WHERE deployment_id = ?').get(deploymentId) as
+    | Pick<DeploymentRow, 'logs' | 'runtime_logs'>
+    | undefined;
+  return registros ? { ...row, ...registros } : row;
 }
 
 /**
