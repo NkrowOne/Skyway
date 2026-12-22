@@ -33,7 +33,8 @@ import { closeDb, createUser, createWorkspaceRow, initDb, insertApiToken, insert
 import { CODIGO_INTENTOS, CODIGO_TTL_MS, MAX_PDF_BYTES, documentosTick, errorPdf, firmasDe, getDocumento, leerFichero, registroIntegro } from '../src/documentos';
 import { cuentaConContrato, estadoLegalDe, registrarFinContrato } from '../src/legal';
 import { activarLegalWeb, sincronizarLegalWeb } from '../src/legalweb';
-import { plantillaDe, rellenar } from '../src/plantillasdocumentos';
+import { plantillaDe, rellenar, mismosSubencargados } from '../src/plantillasdocumentos';
+import { textoDePagina } from '../src/legaltexto';
 import { purgarPlazos } from '../src/plazos';
 import { generatePortalKey } from '../src/portalauth';
 import type { UserRow, WorkspaceRow } from '../src/types';
@@ -128,6 +129,13 @@ describe('plantillas', () => {
     expect(rellenar('Hola {{a}}{{#b}}, sí{{/b}}{{^b}}, no{{/b}}.', { a: 'X', b: 'si' })).toBe('Hola X, sí.');
     expect(rellenar('Hola {{a}}{{#b}}, sí{{/b}}{{^b}}, no{{/b}}.', { a: 'X' })).toBe('Hola X, no.');
     expect(() => rellenar('{{falta}}', {})).toThrow('falta');
+  });
+
+  it('compara los subencargados con la página, aunque lleve enlaces', () => {
+    const pagina = textoDePagina('<main><div data-legal="texto"><p>Escriba a <a href="mailto:a@b.test">a@b.test</a>.</p><h2>Anexo II. Subencargados</h2><ul><li>Uno (Alemania).</li><li>Dos (Francia).</li></ul></div></main>');
+    expect(pagina).toContain('Enlaces: mailto:a@b.test');
+    expect(mismosSubencargados('- Uno (Alemania).\n- Dos (Francia).', pagina)).toBe(true);
+    expect(mismosSubencargados('- Uno (Alemania).', pagina)).toBe(false);
   });
 
   it('sin datos fiscales del cliente o con un campo vacío no se genera nada', async () => {

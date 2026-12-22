@@ -297,7 +297,9 @@ const seguido = (t: string): string => t.replace(/\s+/g, '');
 
 /** El anexo II de la web, el último del contrato, dice los mismos subencargados que la lista (uno por línea). */
 export function mismosSubencargados(lista: string, publicado: string): boolean {
-  return seguido(publicado).endsWith(seguido(`Anexo II. Subencargados ${lista.replace(/^- /gm, '')}`));
+  // La copia guardada termina con las direcciones de los enlaces (`textoDePagina`).
+  const texto = publicado.split('\n\nEnlaces: ')[0];
+  return seguido(texto).endsWith(seguido(`Anexo II. Subencargados ${lista.replace(/^- /gm, '')}`));
 }
 
 /**
