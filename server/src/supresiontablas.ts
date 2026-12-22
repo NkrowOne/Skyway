@@ -25,7 +25,7 @@ export const DESTINO_DE_TABLAS: Readonly<Record<string, readonly [Destino, strin
   // Filas que se quedan sin los datos personales.
   requests: ['se_vacia', 'Quién y qué pidió'],
   quotes: ['se_vacia', 'Con deuda, los aceptados se conservan hasta cobrar'],
-  mail_log: ['se_vacia', 'Destinatario y asunto'],
+  mail_log: ['se_vacia', 'Destinatario y asunto, también de los correos anteriores a la cuenta'],
   altas_web: ['se_vacia', 'Negocio, municipio, buzones y enlaces; su historial se borra'],
   provision_jobs: ['se_vacia', 'Detalle de los servicios activados'],
   exportaciones: ['se_vacia', 'Se borra el ZIP; queda la fecha de la entrega'],
@@ -68,10 +68,11 @@ export const DESTINO_DE_TABLAS: Readonly<Record<string, readonly [Destino, strin
  * `altas_web` guarda lo que el cliente escribe en su enlace y crece con cada
  * mejora del alta: aquí va cada columna que NO se vacía. La prueba falla con
  * una nueva hasta que se vacíe en `vaciarDatosPersonales` o se apunte aquí.
+ * `dominio` solo se conserva si lo registró Nubimio, con el plazo de `registros_dominio`.
  */
 export const ALTAS_WEB_SE_CONSERVA: readonly string[] = [
   'id', 'workspace_id', 'quote_id', 'propuesta_slug', 'modo', 'estado', 'dominio', 'token_hash', 'extra_quote_id', 'registrador',
   'proyecto_id', 'servicio_id', 'mail_domain_id', 'buzon_id', 'recordatorios', 'recordatorio_at', 'intentos', 'siguiente_at',
-  'created_at', 'updated_at', 'hecha_at', 'estado_dns', 'tipo', 'extension', 'fase', 'fase_at', 'buzones_max', 'aviso_pedido_at',
+  'created_at', 'updated_at', 'hecha_at', 'tipo', 'extension', 'fase', 'fase_at', 'buzones_max', 'aviso_pedido_at',
   'primeros_pasos', 'primeros_pasos_at',
 ];

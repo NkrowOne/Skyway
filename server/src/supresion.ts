@@ -566,6 +566,17 @@ const SLUGS_DE_LA_CUENTA = `SELECT propuesta_slug FROM altas_web WHERE workspace
 /** Lo que se borra o se vacía siempre, haya facturas o no. */
 function vaciarDatosPersonales(s: SupresionRow, conservarCobro: boolean): void {
   const ws = s.workspace_id;
+  // Los correos de antes de tener cuenta (su primer presupuesto) constan sin ella: se buscan por sus direcciones, que se vacían después.
+  negocioRun(
+    `UPDATE mail_log SET to_addr = '', subject = '' WHERE workspace_id IS NULL AND kind <> 'legal_supresion' AND lower(to_addr) IN (
+      SELECT lower(email) FROM users WHERE workspace_id = ? UNION SELECT lower(email) FROM quotes WHERE workspace_id = ?
+      UNION SELECT lower(email) FROM requests WHERE workspace_id = ? UNION SELECT lower(billing_email) FROM workspaces WHERE id = ? UNION SELECT lower(?))`,
+    ws,
+    ws,
+    ws,
+    ws,
+    s.contacto ?? '',
+  );
   for (const u of listWorkspaceUsers(ws)) deleteUser(u.id);
   negocioRun('DELETE FROM whatsapp_numbers WHERE workspace_id = ?', ws);
   negocioRun('DELETE FROM whatsapp_verifications WHERE workspace_id = ?', ws);
@@ -602,7 +613,9 @@ function vaciarDatosPersonales(s: SupresionRow, conservarCobro: boolean): void {
     ws,
   );
   negocioRun(`UPDATE captacion_respuestas SET resumen = NULL, borrador = NULL WHERE slug IN (${SLUGS_DE_LA_CUENTA})`, ws, ws);
-  negocioRun("UPDATE altas_web SET negocio = '', municipio = NULL, buzon = NULL, buzones = NULL, buzones_creados = '[]', opciones = '[]', ultimo_error = NULL, token_enc = NULL, aviso_legal = NULL WHERE workspace_id = ?", ws);
+  negocioRun("UPDATE altas_web SET negocio = '', municipio = NULL, buzon = NULL, buzones = NULL, buzones_creados = '[]', opciones = '[]', ultimo_error = NULL, token_enc = NULL, aviso_legal = NULL, estado_dns = NULL WHERE workspace_id = ?", ws);
+  // El dominio que registró Nubimio se borra más tarde, con su aviso (`titulardominio.ts`); el que trajo el cliente, ahora.
+  negocioRun('UPDATE altas_web SET dominio = NULL WHERE workspace_id = ? AND dominio NOT IN (SELECT dominio FROM registros_dominio WHERE workspace_id = ?)', ws, ws);
   // Su historial nombra el negocio, las direcciones de correo y lo que contestó el cliente.
   negocioRun('DELETE FROM altas_web_eventos WHERE alta_id IN (SELECT id FROM altas_web WHERE workspace_id = ?)', ws);
 }
