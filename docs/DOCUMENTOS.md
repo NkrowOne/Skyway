@@ -86,7 +86,7 @@ Los casos de la cuenta (`cuenta_casos`) deciden qué documentos hacen falta:
 | Actividad jurídica | El mismo, firmado y con la cláusula 4 ampliada |
 | Web o aplicación a medida | Condiciones del servicio a medida |
 | Datos de salud | Anexo a medida y evaluación de impacto |
-| Asistente con IA | Anexo a medida |
+| Asistente con IA | Anexo a medida. Si usa la cuenta de Google de Nubimio y guarda las conversaciones más de 30 días, el anexo del asistente (`anexo_asistente`), que se elige a mano |
 
 Un contrato de protección de datos firmado cuenta como aceptado en `cuentaConContrato`: pone en marcha el
 correo que estuviera esperando. La web y el dominio piden además las condiciones de dominios.

@@ -593,6 +593,18 @@ describe('anexo de servicios a medida', () => {
   });
 });
 
+describe('anexo del asistente con inteligencia artificial', () => {
+  it('se genera con los datos del negocio, sin huecos', async () => {
+    const campos = { del_negocio: 'del despacho', asesoramiento: 'asesoramiento jurídico', excluido: 'información de un caso', plazo: 'doce (12) meses' };
+    const texto = rellenar(plantillaDe('anexo_asistente')!.cuerpo, { cliente: 'Ágata', ...campos });
+    expect(texto).toContain('datos de contacto del despacho');
+    expect(texto).toContain('no constituye asesoramiento jurídico');
+    expect(texto).not.toMatch(/\{\{|\}\}/);
+    const r = await generar({ tipo: 'anexo_asistente', campos });
+    expect(r.status, JSON.stringify(r.json)).toBe(201);
+  });
+});
+
 describe('mensaje para el cliente', () => {
   it('va en el correo de aviso, queda guardado y se repite con él', async () => {
     const id = (await generar()).json.documento.id;

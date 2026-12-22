@@ -29,6 +29,7 @@ export const TIPOS_DOCUMENTO: readonly TipoDocumento[] = [
   { id: 'encargo', titulo: 'Contrato de protección de datos', ayuda: 'Todos los clientes con web o correo alojados.', seFirma: true },
   { id: 'medida', titulo: 'Condiciones del servicio a medida', ayuda: 'Webs y aplicaciones a medida.', seFirma: true },
   { id: 'anexo_medida', titulo: 'Anexo de servicios a medida', ayuda: 'Datos de salud o asistente con IA.', seFirma: true, aconsejaCertificado: true },
+  { id: 'anexo_asistente', titulo: 'Anexo del asistente con inteligencia artificial', ayuda: 'Webs con un asistente que usa la cuenta de Google de Nubimio y guarda las conversaciones más de 30 días. En los demás casos, el anexo de servicios a medida.', seFirma: true },
   { id: 'permiso_web', titulo: 'Autorización para mostrar su web', ayuda: 'El cliente permite que nubimio.com enseñe su web como ejemplo. Es voluntaria.', seFirma: true },
   { id: 'evaluacion', titulo: 'Evaluación de impacto', ayuda: 'La hace el cliente con nuestra ayuda. No se firma: se archiva.', seFirma: false },
   { id: 'renuncia_copia', titulo: 'Renuncia a la copia de los datos', ayuda: 'El cliente se va y no quiere la copia de sus datos.', seFirma: true },
@@ -299,6 +300,37 @@ Para cualquier consulta sobre este presupuesto, puede escribirnos a hola@nubimio
 **12.** El asistente pide que no se escriban datos de salud ni otros datos sensibles que no hagan falta para la cita. Las conversaciones se conservan treinta (30) días y después se suprimen. Ni Nubimio ni el proveedor de inteligencia artificial las utilizan para entrenar modelos.
 
 **13.** El Cliente revisa y aprueba la información que usa el asistente antes de publicarlo, y comunica a Nubimio cualquier error. El asistente puede equivocarse, por lo que sus respuestas no sustituyen la atención del Cliente.{{/asistente}}`,
+  },
+  {
+    // Texto de Legal del 22-12-2026. El proveedor es fijo: con otro cambian las garantías, y el texto lo revisa Legal.
+    tipo: 'anexo_asistente',
+    version: '1.0',
+    clase: 'este anexo',
+    subtitulo: 'Anexo al contrato de protección de datos',
+    entrada: '',
+    aviso:
+      'Antes de enviarlo: el contrato de protección de datos de esta cuenta incluye a Google en sus subencargados, la cuenta de Google tiene el pago activado y la web muestra el aviso del asistente.',
+    campos: [
+      { id: 'del_negocio', rotulo: 'Forma de nombrar el negocio', tipo: 'texto', valor: 'del negocio', ayuda: 'Por ejemplo: del despacho, de la clínica o del taller.' },
+      { id: 'asesoramiento', rotulo: 'Asesoramiento que no ofrece', tipo: 'texto', valor: 'asesoramiento profesional', ayuda: 'Por ejemplo: asesoramiento jurídico.' },
+      { id: 'excluido', rotulo: 'Información que no debe recibir', tipo: 'texto', valor: 'otra información confidencial', ayuda: 'Se añade a las categorías especiales de datos. En un despacho: información de un caso.' },
+      { id: 'plazo', rotulo: 'Plazo de las conversaciones', tipo: 'texto', valor: 'doce (12) meses', ayuda: 'El que aplica la web, contado desde el último mensaje.' },
+    ],
+    cuerpo: `**1. Objeto.** Este anexo completa el contrato de protección de datos firmado entre {{cliente}} (el «Cliente») y Nubimio, y añade a su objeto el asistente con inteligencia artificial del sitio web del Cliente. En lo que no diga este anexo se aplica el contrato.
+
+**2. Tratamiento.** Para preparar cada respuesta, Nubimio envía a Google los mensajes del visitante y la información pública del sitio web relacionada con su pregunta. Las conversaciones se guardan en la base de datos del sitio web para que el Cliente pueda consultarlas.
+
+**3. Personas y datos.** Personas afectadas: visitantes que escriben al asistente. Datos: el contenido de sus mensajes y, si los facilitan, su nombre y sus datos de contacto. El asistente no está destinado a recibir datos de categorías especiales ni {{excluido}}. Si un visitante los escribe, se aplica la cláusula 4 del contrato.
+
+**4. Proveedor.** Interviene Google Cloud EMEA Limited (Irlanda), que puede tratar los datos en EE. UU. y en otros países con las garantías del anexo II del contrato. El Cliente lo autoriza con la firma de este anexo.
+
+**5. Uso de los datos.** Ni Nubimio ni Google utilizan las conversaciones para entrenar modelos de inteligencia artificial. Google puede conservarlas durante un tiempo limitado para detectar usos indebidos y cumplir obligaciones legales.
+
+**6. Plazo.** Las conversaciones se suprimen {{plazo}} después del último mensaje, o antes si el Cliente lo pide.
+
+**7. Funcionamiento.** El asistente informa al visitante de que es un sistema de inteligencia artificial y le ofrece los datos de contacto {{del_negocio}}. Ofrece información general, que no constituye {{asesoramiento}}, y no toma decisiones sobre las personas. Puede equivocarse.
+
+**8. Obligaciones del Cliente.** El Cliente informa del asistente en su política de privacidad, revisa la información que utiliza y comunica a Nubimio cualquier error. Puede pedir en cualquier momento que se desactive.`,
   },
   {
     tipo: 'permiso_web',
