@@ -30,7 +30,7 @@ import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { savePortalSettings } from '../src/brandmail';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
 import { config } from '../src/config';
-import { closeDb, createUser, createWorkspaceRow, initDb, insertApiToken, insertPortalKey, listAudit, negocioAll, negocioGet, negocioRun, updateWorkspace } from '../src/db';
+import { closeDb, createUser, createWorkspaceRow, initDb, insertApiToken, insertPortalKey, listAudit, listWorkspaceUsers, negocioAll, negocioGet, negocioRun, updateWorkspace } from '../src/db';
 import { CODIGO_INTENTOS, CODIGO_TTL_MS, MAX_PDF_BYTES, documentosTick, errorPdf, firmasDe, getDocumento, leerFichero, registroIntegro } from '../src/documentos';
 import { cuentaConContrato, estadoLegalDe, registrarFinContrato } from '../src/legal';
 import { activarLegalWeb, sincronizarLegalWeb } from '../src/legalweb';
@@ -550,6 +550,72 @@ describe('archivo', () => {
     const r = await call('POST', `/api/documentos/${d.id}/enviar`, conSesion(), { firmo: true });
     expect([r.status, r.json.code]).toEqual([409, 'date_outdated']);
     expect(getDocumento(d.id).estado).toBe('borrador');
+  });
+
+  it('un token de API prepara y retira el borrador de una plantilla, y nada más', async () => {
+    const token = { authorization: `Bearer ${skyToken}` };
+    const datos = { workspaceId: ws.id, tipo: 'permiso_web', ...FIRMANTE, campos: { del_negocio: 'del negocio', imagenes: 'imágenes de su web' } };
+    const r = await call('POST', '/api/documentos/generar', token, datos);
+    expect(r.status).toBe(201);
+    const d = r.json.documento;
+    expect(d).toMatchObject({ estado: 'borrador', visible: false, firmas: [] });
+    // El historial dice que lo ha preparado un token, y el cliente no lo ve.
+    expect(d.eventos[0].actor).toContain('(token de API)');
+    expect((await call('GET', `${base()}/${d.id}`, portal())).status).toBe(404);
+    for (const [ruta, cuerpo] of [
+      ['enviar', { firmo: true, avisar: true }],
+      ['avisar', {}],
+      ['anular', { motivo: 'Prueba' }],
+      ['archivar', {}],
+      ['firmado', { ...FIRMANTE, metodo: 'papel', comprobado: true, pdf: PDF.toString('base64') }],
+      ['revisar', { valido: true }],
+    ] as const) {
+      expect((await call('POST', `/api/documentos/${d.id}/${ruta}`, token, cuerpo)).json.code, ruta).toBe('session_required');
+    }
+    expect((await call('PATCH', `/api/documentos/${d.id}`, token, { notas: 'x' })).json.code).toBe('session_required');
+    expect(getDocumento(d.id).estado).toBe('borrador');
+    expect((await call('DELETE', `/api/documentos/${d.id}`, token)).status).toBe(200);
+    // Lo enviado ya no se borra, tampoco con un token.
+    const enviado = await pendiente();
+    expect((await call('DELETE', `/api/documentos/${enviado.id}`, token)).status).toBe(409);
+  });
+
+  it('a una cuenta sin acceso se le da al avisar, solo con el correo que ha visto quien envía', async () => {
+    const permiso = async (cuenta: WorkspaceRow) =>
+      (await call('POST', '/api/documentos/generar', conSesion(), { workspaceId: cuenta.id, tipo: 'permiso_web', ...FIRMANTE, campos: { del_negocio: 'del negocio', imagenes: 'imágenes de su web' } })).json.documento;
+    const enviar = (id: string, cuerpo: Json) => call('POST', `/api/documentos/${id}/enviar`, conSesion(), { firmo: true, ...cuerpo });
+    const conCorreo = (nombre: string, billing_email: string) => {
+      const w = createWorkspaceRow(nombre, { billing_email });
+      updateWorkspace(w.id, { billing_tax_id: '12345678Z', billing_address: 'Calle Mayor 1, 28001 Madrid' });
+      return w;
+    };
+    const sola = conCorreo('Cuenta sin acceso', 'Sola@Ejemplo.es');
+    const d = await permiso(sola);
+    expect(d.destinatario).toEqual({ correo: 'sola@ejemplo.es', acceso: false });
+    // El correo de la ficha cambia con un token entre que se lee y se envía: no se firma ni se da acceso.
+    const token = { authorization: `Bearer ${skyToken}` };
+    expect((await call('PATCH', `/api/workspaces/${sola.id}`, token, { billingEmail: 'otro@ejemplo.es' })).status).toBe(200);
+    const r = await enviar(d.id, { avisar: true, correo: 'sola@ejemplo.es' });
+    expect([r.status, r.json.code]).toEqual([409, 'recipient_changed']);
+    expect(getDocumento(d.id).estado).toBe('borrador');
+    expect(listWorkspaceUsers(sola.id)).toEqual([]);
+
+    // Sin confirmar el correo, o sin avisar, no se da acceso a nadie.
+    expect((await enviar((await permiso(sola)).id, { avisar: true })).json.avisado).toBe(false);
+    expect((await enviar((await permiso(sola)).id, { avisar: false, correo: 'otro@ejemplo.es' })).status).toBe(200);
+    expect(listWorkspaceUsers(sola.id)).toEqual([]);
+
+    const bien = await enviar(d.id, { avisar: true, correo: 'otro@ejemplo.es' });
+    expect(bien.json.avisado).toBe(true);
+    expect(bien.json.documento.eventos.some((e: Json) => e.tipo === 'acceso_creado')).toBe(true);
+    expect(listWorkspaceUsers(sola.id)).toMatchObject([{ email: 'otro@ejemplo.es', role: 'owner' }]);
+
+    // El correo de otra persona no abre una cuenta ajena.
+    const ajena = conCorreo('Correo de otra persona', ana.email);
+    const otro = await permiso(ajena);
+    expect(otro.destinatario).toBeNull();
+    expect((await enviar(otro.id, { avisar: true })).json.avisado).toBe(false);
+    expect(listWorkspaceUsers(ajena.id)).toEqual([]);
   });
 
   it('un token de API solo guarda documentación interna', async () => {
