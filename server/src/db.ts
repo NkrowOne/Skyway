@@ -6484,6 +6484,7 @@ export function revokeCaptacionKey(keyId: string): boolean {
  *   tras cobrar).
  * - `renovaciones_dominio`: UNA fila por dominio y caducidad. Se escribe antes
  *   de pedir la renovación: la clave única impide pagar dos veces el mismo año.
+ *   Lleva también cuándo salió cada aviso de ese periodo.
  */
 function ensureRenovacionesSchema(): void {
   ensureColumn('registros_dominio', 'expira_at', 'INTEGER');
@@ -6491,6 +6492,12 @@ function ensureRenovacionesSchema(): void {
   // Servidores de nombres comprobados en Dondominio (null: falta comprobarlo) y correcciones hechas.
   ensureColumn('registros_dominio', 'ns_comprobado_at', 'INTEGER');
   ensureColumn('registros_dominio', 'ns_correcciones', 'INTEGER NOT NULL DEFAULT 0');
+  // Titular de una cuenta ya suprimida, para avisarle antes de caducar (`titulardominio.ts`).
+  ensureColumn('registros_dominio', 'titular_nombre', 'TEXT');
+  ensureColumn('registros_dominio', 'titular_correo', 'TEXT');
+  // Desde cuándo dice el registrador que el dominio no está en la cuenta y cuándo se dio por trasladado.
+  ensureColumn('registros_dominio', 'fuera_desde', 'INTEGER');
+  ensureColumn('registros_dominio', 'trasladado_at', 'INTEGER');
   db.exec(`
     CREATE TABLE IF NOT EXISTS recordatorios_renovacion (
       id TEXT PRIMARY KEY,
@@ -6556,6 +6563,11 @@ function ensureRenovacionesSchema(): void {
       UNIQUE (dominio, expira_at)
     );
   `);
+  // Avisos de cada periodo: cuándo salió cada uno y el último intento, para
+  // repetir solo el que no llegó a salir.
+  for (const c of ['primer_aviso_at', 'cliente_avisado_at', 'aviso_admin_at', 'ultimo_aviso_at', 'aviso_tarde_at', 'aviso_intento_at']) {
+    ensureColumn('renovaciones_dominio', c, 'INTEGER');
+  }
 }
 
 

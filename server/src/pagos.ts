@@ -10,10 +10,27 @@
 type Escucha = (invoiceId: string) => void;
 
 const escuchas: Escucha[] = [];
+const escuchasEmision: Escucha[] = [];
 
 /** Apunta una función que se llamará cada vez que una factura pase a cobrada. */
 export function alCobrarFactura(fn: Escucha): void {
   if (!escuchas.includes(fn)) escuchas.push(fn);
+}
+
+/** Apunta una función que se llamará cada vez que un borrador pase a emitido sin cobrar. */
+export function alEmitirFactura(fn: Escucha): void {
+  if (!escuchasEmision.includes(fn)) escuchasEmision.push(fn);
+}
+
+/** Avisa de una emisión ya guardada. Un fallo de quien escucha nunca deshace la emisión. */
+export function facturaEmitida(invoiceId: string): void {
+  for (const fn of escuchasEmision) {
+    try {
+      fn(invoiceId);
+    } catch {
+      /* aislado: la factura ya está emitida */
+    }
+  }
 }
 
 /** Avisa de un cobro ya guardado. Un fallo de quien escucha nunca rompe el cobro. */

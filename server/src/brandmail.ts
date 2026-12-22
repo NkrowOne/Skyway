@@ -736,12 +736,12 @@ export function adminNotifyEmail(): string {
 
 /**
  * Avisos para el administrador que se guardan como alertas de la cuenta
- * (presupuestos, solicitudes, transferencias, fallos de envío). No son para el
+ * (presupuestos, solicitudes, transferencias, cobros que no cuadran, fallos de envío). No son para el
  * cliente y pueden llevar datos internos: ni el Área de clientes ni el panel
  * se los enseñan a quien no es administrador.
  */
 export function esAvisoInterno(type: string): boolean {
-  return type === 'negocio' || type === 'invoice_email_failed' || type === 'overdue_notice_failed' || type === 'overdue_held' || /^(quote|request|portal)_/.test(type);
+  return type === 'negocio' || type === 'invoice_email_failed' || type === 'overdue_notice_failed' || type === 'overdue_held' || type === 'overdue_unconfirmed' || /^(quote|request|portal|qonto|stripe)_/.test(type);
 }
 
 /**
@@ -759,7 +759,8 @@ export function esAvisoParaCliente(type: string): boolean {
 
 /**
  * Aviso al administrador: alerta en el panel siempre y, si hay SMTP y destino,
- * también por correo. Nunca lanza.
+ * también por correo. Nunca lanza. Devuelve `false` solo si el correo tenía que
+ * salir y no ha salido, para que quien lo necesite lo repita.
  */
 export async function notifyAdmin(n: {
   subject: string;
@@ -783,7 +784,7 @@ export async function notifyAdmin(n: {
   soloSkyway?: boolean;
   /** Solo la alerta, sin correo (p. ej. cuando el correo ya se ha agrupado aparte). */
   skipEmail?: boolean;
-}): Promise<void> {
+}): Promise<boolean> {
   try {
     const title = unaLinea(n.alertTitle ?? n.heading, 200);
     // En la alerta del panel van también los datos del resumen: sin ellos el aviso no dice de quién es.
@@ -814,9 +815,9 @@ export async function notifyAdmin(n: {
   } catch {
     /* la alerta nunca debe romper la acción que la produce */
   }
-  if (n.skipEmail) return;
+  if (n.skipEmail) return true;
   const to = adminNotifyEmail();
-  if (!to || !canSendMail()) return;
+  if (!to || !canSendMail()) return true;
   const res = await sendBrandMail({
     to,
     subject: n.subject,
@@ -832,4 +833,5 @@ export async function notifyAdmin(n: {
     workspaceId: n.workspaceId ?? null,
   });
   if (!res.ok) auditSystem('brand_mail_failed', `aviso al administrador: ${res.error}`);
+  return res.ok;
 }

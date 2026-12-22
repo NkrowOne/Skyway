@@ -1,4 +1,5 @@
 import { docker, dockerQuery } from './client';
+import { olvidarEtiquetas } from './etiquetas';
 
 /**
  * Operaciones sobre volúmenes, redes e imágenes para el borrado de proyectos y
@@ -78,6 +79,7 @@ export async function deleteNetwork(name: string): Promise<'removed' | 'missing'
 export async function deleteImage(tag: string): Promise<'removed' | 'missing'> {
   try {
     await docker.getImage(tag).remove();
+    olvidarEtiquetas();
     return 'removed';
   } catch (err: any) {
     if (esNoEncontrado(err)) return 'missing';
