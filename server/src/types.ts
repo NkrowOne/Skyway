@@ -37,6 +37,8 @@ export interface StaticSiteOptions {
   spa?: boolean;
   /** `/contacto` sirve `contacto.html`. Ausente = activado. */
   cleanUrls?: boolean;
+  /** Direcciones de la web anterior y su página en esta, con código 301 (`redireccionesweb.ts`). */
+  redirecciones?: { desde: string; hacia: string }[];
   /**
    * Protección por contraseña (autenticación básica de nginx). Se guarda el
    * hash `$6$` de crypt, nunca la contraseña; la API tampoco devuelve el hash.

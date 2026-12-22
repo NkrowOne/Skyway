@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { fichaDe, paginaDeError } from './paginaerror';
 import { insideDir } from './paths';
+import { Redireccion, ReglaNginx, mapaRedirecciones, redireccionesGuardadas, reglasPublicables } from './redireccionesweb';
 import { esBasura } from './sitios';
 import { GitConfig, ImageConfig, ServiceRow, StaticSiteOptions } from './types';
 
@@ -57,6 +58,7 @@ export interface OpcionesWeb {
   spa: boolean;
   cleanUrls: boolean;
   auth: { user: string; hash: string } | null;
+  redirecciones: Redireccion[];
 }
 
 /** Opciones efectivas: lo guardado, con sus valores por defecto. */
@@ -64,13 +66,22 @@ export function opcionesWeb(raw: StaticSiteOptions | null | undefined): Opciones
   const auth = raw?.auth && USUARIO_WEB_RE.test(raw.auth.user) && /^\$6\$[./0-9A-Za-z]{1,16}\$[./0-9A-Za-z]{86}$/.test(raw.auth.hash)
     ? { user: raw.auth.user, hash: raw.auth.hash }
     : null;
-  return { spa: raw?.spa === true, cleanUrls: raw?.cleanUrls !== false, auth };
+  return { spa: raw?.spa === true, cleanUrls: raw?.cleanUrls !== false, auth, redirecciones: redireccionesGuardadas(raw?.redirecciones) };
 }
 
 /** Opciones tal y como entran en la huella de una publicación (orden fijo). */
 export function huellaOpciones(raw: StaticSiteOptions | null | undefined): string {
   const o = opcionesWeb(raw);
-  return JSON.stringify([VERSION_GENERADOR, imagenServidorWeb(), o.spa, o.cleanUrls, o.auth?.user ?? null, o.auth?.hash ?? null]);
+  return JSON.stringify([
+    VERSION_GENERADOR,
+    imagenServidorWeb(),
+    o.spa,
+    o.cleanUrls,
+    o.auth?.user ?? null,
+    o.auth?.hash ?? null,
+    // Solo si hay: la huella de una web sin redirecciones no cambia y no se vuelve a construir.
+    ...(o.redirecciones.length > 0 ? [o.redirecciones.map((r) => [r.desde, r.hacia])] : []),
+  ]);
 }
 
 // ---------- configuración de nginx ----------
@@ -207,6 +218,8 @@ export interface DatosConf {
   indice: string | null;
   /** La web trae su propia `404.html` en la raíz. */
   pagina404: boolean;
+  /** Redirecciones que se pueden publicar (`reglasPublicables`), en su orden. */
+  reglas?: ReglaNginx[];
 }
 
 /**
@@ -219,13 +232,18 @@ export function confServidor(datos: DatosConf): string {
   const indice = datos.indice ? nombreParaNginx(datos.indice) : null;
   const inicio = indice ? `/${indice}` : '/index.html';
   const no404 = datos.pagina404 ? '/404.html' : '/.skyway/404.html';
+  const reglas = datos.reglas ?? [];
+  // Con redirecciones, lo que no es un archivo pasa por ellas antes de darse por no encontrado.
+  const siNoExiste = reglas.length > 0 ? '@redirecciones' : '=404';
+  const portada = inicio.includes(' ') ? `"${inicio}"` : inicio;
   const rutas = opciones.spa
-    ? `$uri $uri/ ${inicio.includes(' ') ? `"${inicio}"` : inicio}`
+    ? `$uri $uri/ ${reglas.length > 0 ? siNoExiste : portada}`
     : opciones.cleanUrls
-      ? '$uri $uri/ $uri.html =404'
-      : '$uri $uri/ =404';
+      ? `$uri $uri/ $uri.html ${siNoExiste}`
+      : `$uri $uri/ ${siNoExiste}`;
   const lineas = [
     '# Generado por Skyway para una web estática.',
+    ...(reglas.length > 0 ? mapaRedirecciones(reglas) : []),
     'server {',
     '    listen ${PORT};',
     '    server_name _;',
@@ -282,7 +300,8 @@ export function confServidor(datos: DatosConf): string {
   lineas.push(
     `    error_page 404 ${no404};`,
     // Una carpeta sin página de inicio responde 403 en nginx: para quien visita es un «no encontrado».
-    `    error_page 403 =404 ${no404};`,
+    // Con redirecciones pasa antes por ellas; `recursive_error_pages` hace que el 404 que venga después conserve su página.
+    ...(reglas.length > 0 ? ['    recursive_error_pages on;', '    error_page 403 = @redirecciones;'] : [`    error_page 403 =404 ${no404};`]),
     ...propias.filter((codigo) => codigo !== 404).map((codigo) => `    error_page ${codigo} /.skyway/${codigo}.html;`),
     '',
     // Ficheros y carpetas ocultos (.git, .env, .htpasswd…): nunca se sirven.
@@ -294,7 +313,7 @@ export function confServidor(datos: DatosConf): string {
     `    location ~* "[.-][0-9a-f]{8,}\\.(?:${CON_HUELLA})$" {`,
     '        add_header Cache-Control "public, max-age=31536000, immutable";',
     '        add_header X-Content-Type-Options nosniff always;',
-    '        try_files $uri =404;',
+    `        try_files $uri ${siNoExiste};`,
     '    }',
     '',
     // Lo demás se revalida siempre: lo que se publica se ve al momento.
@@ -303,6 +322,19 @@ export function confServidor(datos: DatosConf): string {
     '        add_header X-Content-Type-Options nosniff always;',
     `        try_files ${rutas};`,
     '    }',
+    ...(reglas.length > 0
+      ? [
+          '',
+          '    location @redirecciones {',
+          // Un navegador guarda un 301 sin plazo: con una hora, corregir una regla se nota.
+          '        add_header Cache-Control "public, max-age=3600";',
+          '        if ($skyway_redireccion) {',
+          '            return 301 $skyway_redireccion;',
+          '        }',
+          opciones.spa ? `        rewrite ^ ${portada} last;` : '        return 404;',
+          '    }',
+        ]
+      : []),
     '}',
     '',
   );
@@ -498,6 +530,9 @@ export async function prepararContexto(opts: {
     ctx.avisos.push('El modo de aplicación de una sola página necesita una página de inicio (index.html): sin ella no tiene efecto.');
   }
   const pagina404 = await existeFichero(path.join(sitio, '404.html'));
+  const { reglas, avisos } = reglasPublicables(opciones.redirecciones, sitio, { cleanUrls: opciones.cleanUrls, indicePropio });
+  // El registro no necesita la lista entera para que se entienda el problema.
+  ctx.avisos.push(...avisos.slice(0, 20), ...(avisos.length > 20 ? [`Hay otras ${avisos.length - 20} redirecciones sin publicar.`] : []));
 
   await fs.promises.mkdir(path.join(opts.destino, 'skyway'), { recursive: true });
   await fs.promises.chmod(path.join(opts.destino, 'skyway'), 0o755);
@@ -505,7 +540,7 @@ export async function prepararContexto(opts: {
   await escribir(path.join(opts.destino, 'nginx.conf'), NGINX_CONF);
   await escribir(
     path.join(opts.destino, 'default.conf.template'),
-    confServidor({ opciones: { ...opciones, spa: opciones.spa && !!indice }, indice: indicePropio, pagina404 }),
+    confServidor({ opciones: { ...opciones, spa: opciones.spa && !!indice }, indice: indicePropio, pagina404, reglas }),
   );
   const dockerfile = [
     `FROM ${imagenServidorWeb()}`,

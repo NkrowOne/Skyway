@@ -161,7 +161,7 @@ beforeAll(async () => {
 
   // Una web subida con dos ficheros y un servicio de repositorio.
   const proyecto = createProject('Web de la panadería', 'web-panaderia', null, wsA.id);
-  const web = createService(proyecto.id, 'Portada', 'portada', 'image', { image: 'nginx:1.27.0', port: 80, domains: ['panaderia.test'], staticSite: {} } as never);
+  const web = createService(proyecto.id, 'Portada', 'portada', 'image', { image: 'nginx:1.27.0', port: 80, domains: ['panaderia.test'], staticSite: { redirecciones: [{ desde: '/pan.php', hacia: '/' }] } } as never);
   fs.mkdirSync(path.join(carpetaContenido(web.id), 'css'), { recursive: true });
   fs.writeFileSync(path.join(carpetaContenido(web.id), 'index.html'), '<h1>Pan</h1>');
   fs.writeFileSync(path.join(carpetaContenido(web.id), 'css', 'estilo.css'), 'h1{color:red}');
@@ -287,6 +287,7 @@ describe('exportación pedida por el propietario', () => {
     expect(facturas[0].number).toBe('F-0001');
     expect(zip.get('facturas/factura-F-0001.pdf')!.subarray(0, 5).toString()).toBe('%PDF-');
     expect(zip.get('web/Web-de-la-panaderia/Portada/index.html')!.toString()).toBe('<h1>Pan</h1>');
+    expect(zip.get('web/Web-de-la-panaderia/Portada.redirecciones.csv')!.toString()).toContain('"/pan.php";"/";"301"');
     expect(zip.get('web/Web-de-la-panaderia/Portada/css/estilo.css')!.toString()).toBe('h1{color:red}');
     expect(zip.get('web/Web-de-la-panaderia/Tienda/REPOSITORIO.txt')!.toString()).toContain('https://github.com/ejemplo/tienda');
     expect(JSON.parse(zip.get('solicitudes.json')!.toString())[0]).toMatchObject({ asunto: 'Cambiar horario', mensaje: 'Abrimos a las 8' });

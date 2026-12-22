@@ -43,9 +43,10 @@ import { QuoteRow, getQuote, portalQuoteSummaries, quotePdf } from './quotes';
 import { invoiceFilename, invoicePdf } from './routes/billing';
 import { vistaCliente } from './recomendaciones';
 import { portalAccount, portalInvoiceView, serviciosDeProyectos, visibleInvoice } from './routes/portal';
+import { redireccionesCsv, redireccionesGuardadas } from './redireccionesweb';
 import { MAX_BYTES_ARCHIVO, leerArchivo, listarSitio } from './sitios';
 import { itemParaPortal, workspaceTimeline, TIMELINE_MAX_LIMIT } from './timeline';
-import { GitConfig, ProjectRow, ServiceRow, WorkspaceRow } from './types';
+import { GitConfig, ImageConfig, ProjectRow, ServiceRow, WorkspaceRow } from './types';
 import { esWebDeRepositorio, esWebSubida } from './webestatica';
 import { ArchivoParaZip, escribirZip } from './zip';
 import { id as newId, safeParse } from './util';
@@ -465,6 +466,9 @@ async function* piezas(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): A
         }
         yield { nombre: `web/${base}/${f.path}`, contenido, mtimeMs: f.mtime };
       }
+      // Las direcciones de su web anterior: su nuevo proveedor las necesita para no perderlas.
+      const redirecciones = redireccionesGuardadas((s.config as ImageConfig).staticSite?.redirecciones);
+      if (redirecciones.length > 0) yield { nombre: `web/${base}.redirecciones.csv`, contenido: Buffer.from(redireccionesCsv(redirecciones), 'utf8') };
     } else if (s.type === 'git') {
       const cfg = s.config as GitConfig;
       yield texto(`web/${base}/REPOSITORIO.txt`, [

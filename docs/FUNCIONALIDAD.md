@@ -8,7 +8,7 @@
 > repos de GitHub y bases de datos sobre Docker, en un único servidor, con panel
 > web, métricas en vivo, dominios con TLS, backups y alertas.
 >
-> Versión de este documento: 0.69.0. Si el código y este documento discrepan,
+> Versión de este documento: 0.70.0. Si el código y este documento discrepan,
 > gana el código (`server/src/`).
 
 ---
@@ -115,6 +115,7 @@ server/src/
   stacks.ts             pilas de aplicaciones multi-servicio (Supabase, WordPress, Ghost, n8n, Metabase)
   dbconsole.ts          consola de consultas (psql/mysql/mongosh/redis-cli vía exec)
   files.ts              explorador de archivos por contenedor (tar sobre socket)
+  redireccionesweb.ts   redirecciones permanentes de una web estática (§5.8)
   webestatica.ts        webs estáticas (§5.8): qué servicio lo es, configuración de nginx que se genera, contexto de
                         compilación (copia de los archivos, Dockerfile, páginas propias) y detección en repositorios
   sitios.ts             almacén en disco del contenido de las webs subidas (`<datos>/sites/<servicio>/www`): rutas
@@ -1185,7 +1186,7 @@ comparten `domains`, `hostPort`, `cpus`, `memoryMb`, `diskMb`, `healthcheckPath`
 `portAuto`, `buildArgs`, `webhookSecret`, `autoDeploy`, `needs` (detección del último
 despliegue) e `integrationsPending` (variables que el `skyway.json` pide y esperan
 aprobación); database añade `template`, `version`, `backupSchedule`, `backupRetention`.
-`staticSite` (`{spa?, cleanUrls?, auth?}`) son las opciones de una web estática
+`staticSite` (`{spa?, cleanUrls?, redirecciones?, auth?}`) son las opciones de una web estática
 (§5.8): en un servicio `image` su presencia lo marca como web subida a Skyway, y
 en uno `git` valen con `builder: 'static'`.
 
@@ -1771,7 +1772,7 @@ aplican **en caliente**.
 | `repoUrl`, `branch`, `rootDir`, `dockerfilePath`, `startCmd` | ✓ | — | — | build del repo |
 | `buildCmd` | ✓ | — | — | comando de compilación con Nixpacks (equivale al «Build Command» de Railway) |
 | `builder` | ✓ | — | — | `auto` (def.), `dockerfile`, `nixpacks` o `static` (web estática: la carpeta se publica sin compilar, §5.8). Elegirlo manda sobre `railway.json` (§5.3) |
-| `staticSite` | ✓ (con `builder: static`) | ✓ (web subida) | — | opciones de una web estática: `spa`, `cleanUrls` y `auth` (§5.8). En `image`, su presencia marca el servicio como web subida a Skyway: `image`, `port`, `startCmd` y `volumes` dejan de poder editarse |
+| `staticSite` | ✓ (con `builder: static`) | ✓ (web subida) | — | opciones de una web estática: `spa`, `cleanUrls`, `redirecciones` y `auth` (§5.8). En `image`, su presencia marca el servicio como web subida a Skyway: `image`, `port`, `startCmd` y `volumes` dejan de poder editarse |
 | `portAuto` | ✓ | — | — | interno: marca que el puerto lo puso Skyway y nadie lo eligió. Ver «Puerto interno» abajo |
 | `githubInstallationId` | ✓ | — | — | instalación de la GitHub App con la que clonar (§5.4) |
 | `connectorId` | ✓ | — | — | conector con token personal para clonar (null = token global) |
@@ -2452,6 +2453,24 @@ aplica el `EXPOSE` a un servicio con `builder: 'static'`). Al copiar:
   imagen de la web. En el PATCH: `auth: null` la quita, `{user, password}` la
   activa o cambia (contraseña de 8 a 200 caracteres) y `{user}` conserva la que
   hubiera.
+- `redirecciones: [{desde, hacia}]` (`redireccionesweb.ts`, hasta 200): las
+  direcciones de la web anterior del cliente, con código 301.
+  - `desde` es una dirección exacta (`/contacto.php`), con parámetros
+    (`/inmuebles.asp?categoria=1`, en cualquier orden y con otros añadidos) o
+    una carpeta entera (`/productos/*`). Gana la más concreta. No distingue
+    mayúsculas y entiende tildes y espacios codificados en UTF-8 y en Latin-1.
+  - `hacia` es siempre una ruta de la misma web, con ancla opcional.
+  - Nunca tapan un archivo: nginx mira antes los archivos. Sin cadenas ni
+    ciclos: al publicar, la regla cuyo destino no existe se queda fuera y el
+    registro del despliegue lo dice.
+  - Nada llega tal cual a nginx: el origen sale como una expresión regular en
+    hexadecimal y el destino, codificado por ciento.
+  - En el PATCH la lista sustituye a la anterior; vacía, las retira. El alta de
+    un cliente (`asegurarWeb`) copia las de su propuesta. Se ven, se editan y se
+    descargan en «Opciones de la web», y van en CSV con la exportación de los
+    datos de la cuenta (`web/<proyecto>/<web>.redirecciones.csv`).
+  - Pruebas: `server/test/redirecciones-web.test.ts` (con un nginx real, si
+    está instalado).
 - `/.skyway/health` responde 200 siempre (también con la web protegida o vacía):
   es la sonda con la que se valida cada publicación.
 

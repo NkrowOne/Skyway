@@ -239,7 +239,7 @@ beforeAll(async () => {
 
   // La maqueta publicada en el proyecto de maquetas, como la deja el generador.
   const proyecto = createProject('Maquetas', 'maquetas');
-  const cfg: ImageConfig = { image: 'nginx:stable-alpine', port: 80, staticSite: {}, healthcheckPath: '/.skyway/health', domains: ['panaderia-ruiz.propuestas.example.com'] };
+  const cfg: ImageConfig = { image: 'nginx:stable-alpine', port: 80, staticSite: { redirecciones: [{ desde: '/productos/*', hacia: '/' }] }, healthcheckPath: '/.skyway/health', domains: ['panaderia-ruiz.propuestas.example.com'] };
   maquetaId = createService(proyecto.id, 'maqueta-panaderia-ruiz', 'maqueta-panaderia-ruiz', 'image', cfg).id;
   const subir = (ruta: string, texto: string) => escribirArchivo(maquetaId, ruta, Buffer.from(texto, 'utf8'), { bytesSitio: MAX_BYTES_SITIO });
   await subir(
@@ -405,6 +405,8 @@ describe('página del dominio (portal)', () => {
     const servicio = getService(a.servicio_id!)!;
     expect(getProject(servicio.project_id)!.workspace_id).toBe(workspaceId);
     expect((servicio.config as ImageConfig).domains).toContain('hornosevilla.es');
+    // Las direcciones de su web anterior siguen con la web definitiva.
+    expect((servicio.config as ImageConfig).staticSite).toEqual({ redirecciones: [{ desde: '/productos/*', hacia: '/' }] });
     expect(despliegues.servicios).toContain(servicio.id);
     const archivos = (await listarSitio(servicio.id)).files.map((f) => f.path).sort();
     expect(archivos).toEqual(['404.html', 'aviso-legal.html', 'css/estilo.css', 'index.html', 'robots.txt', 'sitemap.xml']);

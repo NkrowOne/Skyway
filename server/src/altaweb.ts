@@ -110,6 +110,7 @@ import {
   topeDominioCents,
 } from './registrador';
 import { buzonRespuestas, interpretarEleccion, leerRespuestas, marcarProcesada, respuestasConfiguradas } from './respuestascorreo';
+import { redireccionesGuardadas } from './redireccionesweb';
 import { escribirArchivo, leerArchivo, listarSitio, MAX_BYTES_SITIO } from './sitios';
 import { ImageConfig, ServiceRow } from './types';
 import { id as newId, safeParse, slugify } from './util';
@@ -963,10 +964,12 @@ async function asegurarWeb(a: AltaRow): Promise<AltaRow> {
   if (conflicto) throw new FalloPaso(conflicto, false);
   const { domains, sinPareja } = dominiosConPareja([dominio], { claim });
 
+  // Las direcciones de su web anterior: se preparan en la propuesta y siguen con la web definitiva.
+  const redirecciones = redireccionesGuardadas((maqueta.config as ImageConfig).staticSite?.redirecciones);
   const cfg: ImageConfig = {
     image: imagenServidorWeb(),
     port: 80,
-    staticSite: {},
+    staticSite: redirecciones.length > 0 ? { redirecciones } : {},
     healthcheckPath: '/.skyway/health',
     domains,
     dominiosSinPareja: sinPareja.length > 0 ? sinPareja : undefined,
@@ -1006,7 +1009,7 @@ async function asegurarWeb(a: AltaRow): Promise<AltaRow> {
   await escribirArchivo(servicio.id, 'sitemap.xml', Buffer.from(mapaDelSitio(paginas), 'utf8'), { bytesSitio: MAX_BYTES_SITIO });
   await escribirArchivo(servicio.id, 'robots.txt', Buffer.from(`User-agent: *\nAllow: /\n\nSitemap: https://${dominio}/sitemap.xml\n`, 'utf8'), { bytesSitio: MAX_BYTES_SITIO });
   triggerDeploy(servicio.id, 'initial');
-  evento(a.id, 'web', `Web creada en el proyecto «Web de ${a.negocio}» con ${copiados} archivos de la maqueta y publicada para ${domains.join(' y ')}.`);
+  evento(a.id, 'web', `Web creada en el proyecto «Web de ${a.negocio}» con ${copiados} archivos de la maqueta y publicada para ${domains.join(' y ')}.${redirecciones.length > 0 ? ` Con ${redirecciones.length} redirecciones de su web anterior.` : ''}`);
 
   // Dominio comprado por Nubimio: la zona es nuestra y el DNS de la web se pone solo.
   if (a.modo === 'nuevo') {

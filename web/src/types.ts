@@ -877,6 +877,8 @@ export interface StaticSiteOptions {
   spa?: boolean;
   /** `/contacto` sirve `contacto.html`. Ausente = activado. */
   cleanUrls?: boolean;
+  /** Direcciones de la web anterior que llevan a su página en esta (301). */
+  redirecciones?: { desde: string; hacia: string }[];
   /** Protección por contraseña: solo se informa del usuario. */
   auth?: { user: string } | null;
 }
