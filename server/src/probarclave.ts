@@ -26,7 +26,8 @@ interface Opciones {
 export async function probarClave(servicio: string, url: string, { headers = {}, rechazo = [401, 403], admite = [], limitada }: Opciones = {}): Promise<void> {
   let res: Response;
   try {
-    res = await fetch(url, { headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
+    // Una redirección no se sigue: llevaría la clave a otra dirección.
+    res = await fetch(url, { headers, redirect: 'manual', signal: AbortSignal.timeout(TIMEOUT_MS) });
   } catch {
     throw new Error(`${servicio} no ha respondido.`);
   }

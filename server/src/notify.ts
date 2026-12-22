@@ -236,7 +236,8 @@ export async function probarCanales(): Promise<void> {
   await Promise.all([
     tgToken && tgChat ? probarClave('Telegram', `https://api.telegram.org/bot${tgToken}/getChat?chat_id=${encodeURIComponent(tgChat)}`, { rechazo: [400, 401, 403, 404] }) : null,
     discord ? probarClave('Discord', discord, { rechazo: [401, 403, 404] }) : null,
-    ghRepo && ghToken ? probarClave('GitHub', `https://api.github.com/repos/${ghRepo}`, { headers: { authorization: `Bearer ${ghToken}`, 'user-agent': 'skyway' }, rechazo: [401, 403, 404] }) : null,
+    // 301: el repositorio ha cambiado de nombre y sigue recibiendo los avisos.
+    ghRepo && ghToken ? probarClave('GitHub', `https://api.github.com/repos/${ghRepo}`, { headers: { authorization: `Bearer ${ghToken}`, 'user-agent': 'skyway' }, rechazo: [401, 403, 404], admite: [301] }) : null,
   ]);
 }
 

@@ -27,7 +27,7 @@ let cookie = '';
 let propietario = '';
 /** Lo que contesta cada servicio: por defecto, que la clave vale. */
 const responde = new Map<string, number | 'corte' | 'limitada'>();
-const peticiones: { url: string; metodo: string }[] = [];
+const peticiones: { url: string; metodo: string; redireccion?: string }[] = [];
 
 const pedir = (method: 'GET' | 'POST', url: string, quien = cookie) => app.inject({ method, url, headers: { cookie: quien, ...SO } });
 const conexion = (id: string): Conexion => listarConexiones().find((c) => c.id === id)!;
@@ -41,7 +41,7 @@ beforeAll(async () => {
     'fetch',
     vi.fn(async (entrada: string | URL | Request, init: RequestInit = {}) => {
       const url = String(entrada instanceof Request ? entrada.url : entrada);
-      peticiones.push({ url, metodo: init.method ?? 'GET' });
+      peticiones.push({ url, metodo: init.method ?? 'GET', redireccion: init.redirect });
       if (url.startsWith(MW_BASE)) return fakeFetch(url, init as never);
       const estado = [...responde].find(([host]) => url.includes(host))?.[1] ?? 200;
       if (estado === 'corte') throw new TypeError('fetch failed');
@@ -137,6 +137,14 @@ describe('comprobar', () => {
     responde.set('api.openai.com', 401);
     await comprobarConexiones();
     expect(conexion('ia_openai').estado).toBe('error');
+  });
+
+  it('no sigue una redirección, que llevaría la clave a otra dirección', async () => {
+    setAnthropicApiKey(CLAVES.anthropic);
+    responde.set('api.anthropic.com', 302);
+    await comprobarConexiones();
+    expect(peticiones.filter((p) => p.url.includes('api.anthropic.com')).map((p) => p.redireccion)).toEqual(['manual']);
+    expect(conexion('ia_anthropic')).toMatchObject({ estado: 'error', detalle: 'Anthropic ha respondido con un error (302).' });
   });
 
   it('un corte del servicio se enseña, pero no avisa, y se repite a la hora', async () => {
