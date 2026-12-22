@@ -70,6 +70,8 @@ const ES_PESTANA = new Set<string>(PESTANAS.map((p) => p.key));
 export const SECCIONES_AJUSTES = [
   { id: 'empresa', label: 'Datos de la empresa' },
   { id: 'impuestos', label: 'Numeración e impuestos' },
+  { id: 'actividad', label: 'Actividad' },
+  { id: 'calendario', label: 'Calendario fiscal' },
   { id: 'banco', label: 'Cobro por transferencia' },
   { id: 'qonto', label: 'Transferencias con Qonto' },
   { id: 'stripe', label: 'Cobro con tarjeta' },
@@ -97,6 +99,8 @@ const ANCLAS: Record<string, { tab: Pestana; id: string }> = {
   'datos-empresa': { tab: 'ajustes', id: 'empresa' },
   'datos-de-la-empresa': { tab: 'ajustes', id: 'empresa' },
   impuestos: { tab: 'ajustes', id: 'impuestos' },
+  actividad: { tab: 'ajustes', id: 'actividad' },
+  calendario: { tab: 'ajustes', id: 'calendario' },
   serie: { tab: 'ajustes', id: 'impuestos' },
   iva: { tab: 'ajustes', id: 'impuestos' },
   banco: { tab: 'ajustes', id: 'banco' },

@@ -1264,12 +1264,13 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
 function RectifyModal({ invoice, onClose, onSaved }: { invoice: Invoice; onClose: () => void; onSaved: () => void }) {
   const toast = useToast();
   const [reason, setReason] = useState('');
+  const [cause, setCause] = useState<'R1' | 'R3' | 'R4'>('R1');
   const [correct, setCorrect] = useState(false);
   const [lines, setLines] = useState(invoice.lines.map((l) => ({ uid: lineUid(), label: l.label, qty: l.qty, unit: l.unitCents / 100, taxRate: l.taxRate ?? invoice.tax_rate, irpfRate: l.irpfRate ?? 0 })));
 
   const rectify = useMutation({
     mutationFn: () => {
-      const payload: Record<string, unknown> = { reason: reason.trim() };
+      const payload: Record<string, unknown> = { reason: reason.trim(), cause };
       if (correct) {
         payload.lines = lines
           .filter((l) => l.label.trim())
@@ -1292,6 +1293,15 @@ function RectifyModal({ invoice, onClose, onSaved }: { invoice: Invoice; onClose
         <Field label="Motivo de la rectificación" hint="Obligatorio; se muestra en la factura">
           <input className="input" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Por ejemplo: error en el importe, descuento acordado, pedido cancelado" />
         </Field>
+        {invoice.invoice_type !== 'simplificada' && (
+          <Field label="Causa" hint="Se anota en el libro registro de facturas.">
+            <select className="input sm:max-w-sm" value={cause} onChange={(e) => setCause(e.target.value as typeof cause)}>
+              <option value="R1">Devolución, baja o descuento</option>
+              <option value="R4">Error en los datos</option>
+              <option value="R3">Factura impagada (art. 80.cuatro)</option>
+            </select>
+          </Field>
+        )}
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" className="h-4 w-4 shrink-0 accent-acc" checked={correct} onChange={(e) => setCorrect(e.target.checked)} />
           Corregir importes (en caso contrario, se anula la factura por completo)
@@ -1470,7 +1480,7 @@ function Stat({ label, value, unit }: { label: string; value: string; unit: stri
 function EMPTY_INVOICE(workspaceId: string, currency: string): Invoice {
   return {
     id: '', workspace_id: workspaceId, series_id: null, number: null, invoice_type: 'normal',
-    rectifies_invoice_id: null, rectify_reason: null, period_start: Date.now(), period_end: Date.now(),
+    rectifies_invoice_id: null, rectify_reason: null, rectify_cause: null, period_start: Date.now(), period_end: Date.now(),
     operation_date: null, status: 'draft', currency, subtotal_cents: 0, tax_cents: 0, tax_rate: 0,
     tax_breakdown: [], vat_regime: 'general', legal_mentions: null, irpf_rate: 0, irpf_cents: 0, total_cents: 0,
     lines: [{ label: '', kind: 'custom', qty: 1, unitCents: 0, amountCents: 0 }], plan_name: null,

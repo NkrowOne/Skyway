@@ -1,4 +1,6 @@
+import { AjustesActividad } from './AjustesActividad';
 import { AjustesAutomatizacion, AjustesImpago } from './AjustesAutomatizacion';
+import { AjustesCalendario } from './AjustesCalendario';
 import { AjustesBanco, AjustesStripe } from './AjustesCobro';
 import { AjustesCorreo } from './AjustesCorreo';
 import { AjustesQonto } from './AjustesQonto';
@@ -30,6 +32,8 @@ export function AjustesTab() {
     <ConIndice indice={<Indice secciones={SECCIONES_AJUSTES} pendientes={pendientes} etiqueta="Secciones de los ajustes" />}>
       <AjustesEmpresa q={perfil} />
       <AjustesImpuestos q={perfil} />
+      <AjustesActividad />
+      <AjustesCalendario />
       <AjustesBanco q={perfil} />
       <AjustesQonto />
       <AjustesStripe q={perfil} />

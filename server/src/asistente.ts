@@ -29,6 +29,7 @@ import { getBillingProfile } from './company';
 import { mailReady } from './correo';
 import { createPendingCharge, getProject, getProjectAiKey, getSetting, getWorkspace, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, setSetting, transaction } from './db';
 import type { ProjectRow } from './types';
+import { diaMadrid } from './fechamadrid';
 
 /** Lo que incluye la cuota y lo que cuesta cada adicional, sin IVA (tarifa de Nubimio, `docs/PRECIOS.md`). */
 export const INCLUIDAS = 1000;
@@ -115,9 +116,7 @@ export function encenderAsistente(activo: boolean): void {
 
 // ---------- fechas: día y mes naturales de Madrid, sea cual sea la zona del servidor ----------
 
-const DIA_MADRID = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Madrid', year: 'numeric', month: '2-digit', day: '2-digit' });
-
-export const diaDe = (ms: number): string => DIA_MADRID.format(ms);
+export const diaDe = diaMadrid;
 export const mesDe = (ms: number): string => diaDe(ms).slice(0, 7);
 
 function mesSiguiente(mes: string): string {
