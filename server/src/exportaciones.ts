@@ -24,6 +24,7 @@ import { backupSupported, createBackup, deleteBackup, resolveBackupFile } from '
 import { brandName, portalPublicUrl, sendBrandMail } from './brandmail';
 import { config } from './config';
 import { mailReady } from './correo';
+import { DocumentoError, documentosDeCliente, ficherosDe, leerFichero, nombreFichero } from './documentos';
 import {
   getWorkspace,
   listInvoices,
@@ -332,6 +333,24 @@ async function* piezas(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): A
     ),
   );
 
+  // Contratos y documentos que ve el cliente, con sus PDF.
+  const documentos = documentosDeCliente(ws.id);
+  yield json(
+    'documentos.json',
+    documentos.map((d) => ({ referencia: d.referencia, titulo: d.titulo, version: d.version, estado: d.estado, enviado: d.enviado_at, firmado: d.firmado_at })),
+  );
+  for (const d of documentos) {
+    for (const f of ficherosDe(d.id)) {
+      try {
+        yield { nombre: `documentos/${nombreFichero(d, f.clase)}`, contenido: await leerFichero(d.id, f.clase) };
+      } catch (err) {
+        // Un fichero ilegible no deja al cliente sin el resto de sus datos.
+        if (!(err instanceof DocumentoError)) throw err;
+        notas.push(`No se ha podido incluir un fichero de «${d.titulo}» (${d.referencia}). Se entrega aparte.`);
+      }
+    }
+  }
+
   // Solicitudes: lo que escribió el cliente, sin las notas internas.
   yield json(
     'solicitudes.json',
@@ -440,6 +459,7 @@ function leeme(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): string[] 
     '- presupuestos.json y presupuestos/: los presupuestos enviados, con su PDF.',
     '- facturas.json y facturas/: las facturas expedidas, con su PDF.',
     '- aceptaciones.json: el contrato de encargo y las condiciones de dominios aceptados (fecha, IP y navegador).',
+    '- documentos.json y documentos/: los contratos y documentos de la cuenta, con su PDF.',
     '- solicitudes.json: las solicitudes enviadas.',
     '- actividad.json: la actividad de la cuenta, como en el Área de clientes.',
     '- whatsapp.json: los números vinculados y las conversaciones por WhatsApp.',
