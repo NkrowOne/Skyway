@@ -162,7 +162,7 @@ const esAdmin = (req: FastifyRequest) => currentUser(req)?.role === 'admin';
 
 export async function domainMigrationRoutes(app: FastifyInstance): Promise<void> {
   app.register(async (r) => {
-    r.addHook('onSend', (_req, reply, payload, done) => done(null, conCodigo(reply.statusCode, payload)));
+    r.addHook('onSend', async (_req, reply, payload) => conCodigo(reply.statusCode, payload));
     r.addHook('preHandler', requireAuth);
 
     /** Vista previa: mapa de nombres, correo de Mailway y variables, con su huella. Sin efectos. */

@@ -142,7 +142,7 @@ function recordar(clave: string, r: Respuesta): void {
 }
 
 /** Gancho `onSend` de `app.ts`: anota cómo ha terminado y suelta a quien esperaba. */
-export function anotarEnvio(req: FastifyRequest, reply: FastifyReply, cuerpo: unknown): void {
+export async function anotarEnvio(req: FastifyRequest, reply: FastifyReply, cuerpo: unknown): Promise<void> {
   const envio = porPeticion.get(req);
   if (!envio) return;
   porPeticion.delete(req);

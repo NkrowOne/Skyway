@@ -360,17 +360,7 @@ export function buildApp(): FastifyInstance {
   // Un formulario del panel de Nubimio vale una sola vez (`enviosgestion.ts`):
   // repetirlo da la misma respuesta, no otro cargo ni otro correo al cliente.
   app.addHook('preValidation', admitirEnvio);
-  // Los ganchos `onSend` nunca son asíncronos: con dos, la respuesta de un guarda
-  // (`requireAdmin`…) sale después de que Fastify pase al siguiente paso, y el
-  // manejador se ejecuta aunque la petición se haya rechazado (`test/ganchos.test.ts`).
-  app.addHook('onSend', (req, reply, cuerpo, done) => {
-    try {
-      anotarEnvio(req, reply, cuerpo);
-      done(null, cuerpo);
-    } catch (err) {
-      done(err as Error);
-    }
-  });
+  app.addHook('onSend', anotarEnvio);
 
   // Fastify 5 tipa el error como `unknown`; lo que llega aquí es lo que lanzan
   // las rutas y el propio Fastify, y se trata igual que antes.
