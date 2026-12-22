@@ -14,6 +14,7 @@ import { generatePortalKey } from '../src/portalauth';
 import { QuoteRow, createQuote, getQuote, quoteAdminView, quotePublicUrl, sendQuote, updateQuote } from '../src/quotes';
 import type { UserRow, WorkspaceRow } from '../src/types';
 import { hashPassword } from '../src/util';
+import { ACEPTA_LEGAL, configurarLegal } from './legal-helper';
 
 // El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
 type Json = any;
@@ -65,14 +66,16 @@ async function presupuestoEnviado(email: string, titulo = 'Web corporativa'): Pr
 const aceptar = (version: number) => ({
   version,
   name: 'Ana García',
-  taxId: 'B12345678',
+  taxId: 'B12345674',
   address: 'Calle Mayor 1, 28001 Madrid',
   country: 'ES',
   acceptTerms: true,
+  ...ACEPTA_LEGAL,
 });
 
 beforeAll(async () => {
   initDb();
+  configurarLegal();
   createUser('admin@test.local', hashPassword('secreto123'), 'admin');
   wsB = createWorkspaceRow('Otra cuenta');
   ownerB = createUser('dueno@b.test', hashPassword('secreto123'), 'owner', wsB.id);

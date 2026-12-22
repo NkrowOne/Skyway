@@ -56,7 +56,7 @@ async function cuenta(nombre: string, billingEmail: string | null): Promise<stri
   expect(r.status, JSON.stringify(r.json)).toBe(201);
   const id = r.json.workspace.id as string;
   // Una factura completa exige el NIF del cliente.
-  const p = await call('PATCH', `/api/workspaces/${id}`, { billingTaxId: 'A11111111' });
+  const p = await call('PATCH', `/api/workspaces/${id}`, { billingTaxId: 'A11111119', billingAddress: 'Calle Mayor 1, 28001 Madrid' });
   expect(p.status, JSON.stringify(p.json)).toBe(200);
   return id;
 }
@@ -147,7 +147,10 @@ describe('aviso de impago al cliente', () => {
     const texto = String(msg.text);
     expect(texto).toContain('121,00 €');
     expect(texto).toContain('ES9121000418450200051332');
-    expect(texto).toContain('Nubimio Pruebas SL');
+    expect(texto).toContain('Importe pendiente: 121,00 €');
+    // El titular de la cuenta sale solo junto al IBAN; el NIF, nunca.
+    expect(texto).toContain('Titular de la cuenta: Nubimio Pruebas');
+    expect(`${String(msg.subject)}\n${texto}\n${String(msg.html)}`).not.toMatch(/B12345674/);
     expect(texto).toContain('https://nubimio.test/clientes/facturas');
 
     // El ciclo vuelve a pasar: la etapa no avanza y no se repite el aviso.
@@ -223,16 +226,22 @@ describe('texto del aviso', () => {
 
   it('dice cuándo se suspende y solo promete lo que ocurre', () => {
     const t = textoAvisoImpago({ ...base, etapa: 1, vencidas: [factura('F-1')], saldoCents: 10000 }, 'Nubimio');
-    expect(t.paragraphs.join(' ')).toContain('La factura F-1 venció el 01/12/2026');
-    expect(t.paragraphs.join(' ')).toContain('antes del 15/12/2026');
-    expect(t.paragraphs.join(' ')).toContain('claves de IA y las suscripciones');
+    expect(t.details).toEqual(
+      expect.arrayContaining([
+        { label: 'Factura', value: 'F-1' },
+        { label: 'Vencimiento', value: '1 de diciembre de 2026' },
+        { label: 'Importe pendiente', value: '100,00 €' },
+      ]),
+    );
+    expect(t.paragraphs.join(' ')).toContain('antes del **15 de diciembre de 2026**');
+    expect(t.paragraphs.join(' ')).toContain('la web, el acceso al correo, las claves de IA y las suscripciones');
   });
 
   it('con varias facturas habla en plural y con el saldo neto', () => {
     const t = textoAvisoImpago({ ...base, etapa: 2, vencidas: [factura('F-1'), factura('F-2')], saldoCents: 15000 }, 'Nubimio');
-    expect(t.paragraphs.join(' ')).toContain('Las facturas F-1, F-2 vencieron');
-    expect(t.paragraphs.join(' ')).toContain('150,00 €');
-    expect(t.paragraphs.join(' ')).toContain('antes del 14/01/2027');
+    expect(t.paragraphs.join(' ')).toContain('Las facturas indicadas en el resumen han vencido');
+    expect(t.details).toEqual(expect.arrayContaining([{ label: 'Facturas', value: 'F-1, F-2' }, { label: 'Importe pendiente', value: '150,00 €' }]));
+    expect(t.paragraphs.join(' ')).toContain('antes del **14 de enero de 2027**');
   });
 
   it('sin días de gracia no anuncia una fecha de suspensión', () => {

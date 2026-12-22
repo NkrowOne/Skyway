@@ -1041,7 +1041,7 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
   const alertsQ = useQuery({ queryKey: ['ws-alerts', ws.id], queryFn: () => api.get<{ alerts: WorkspaceAlert[] }>(`/workspaces/${ws.id}/alerts`) });
   const u = usage.data;
   const alerts = alertsQ.data?.alerts ?? [];
-  const dunLabel = ws.dunning_stage >= 3 ? 'Cuenta cancelada por impago' : ws.dunning_stage === 2 ? 'Servicio de IA suspendido por impago' : ws.dunning_stage === 1 ? 'Factura vencida' : null;
+  const dunLabel = ws.dunning_stage >= 3 ? 'Cuenta cancelada por impago' : ws.dunning_stage === 2 ? 'Servicio suspendido por impago' : ws.dunning_stage === 1 ? 'Factura vencida' : null;
   return (
     <div className="flex flex-col gap-5">
       {dunLabel && (
@@ -1332,7 +1332,13 @@ function RectifyModal({ invoice, onClose, onSaved }: { invoice: Invoice; onClose
 /** Vista de factura completa: emisor, cliente, líneas, impuestos y método de pago. */
 function InvoiceView({ invoice, issuer, client, onClose }: { invoice: Invoice; issuer: BillingProfile; client: InvoicesResponse['client']; onClose: () => void }) {
   // Datos congelados al emitir (si existen); en borrador, los vivos del perfil/cliente.
-  const em = invoice.issuer_snapshot ?? { companyName: issuer.companyName, taxId: issuer.taxId, address: issuer.address, email: issuer.email };
+  const em = invoice.issuer_snapshot ?? { tradeName: issuer.tradeName, companyName: issuer.companyName, taxId: issuer.taxId, address: issuer.address, email: issuer.email };
+  // Con nombre comercial, la marca encabeza y debajo va el titular con su NIF y su dirección.
+  const marca = em.tradeName?.trim() ?? '';
+  const conMarca = marca !== '' && marca !== em.companyName.trim();
+  const titular = [em.companyName.trim() && `Titular: ${em.companyName.trim()}`, em.taxId && `NIF ${em.taxId}`, em.address?.trim().replace(/\s*\n\s*/g, ', ')]
+    .filter(Boolean)
+    .join(' · ');
   const clientName = invoice.client_name ?? client.name;
   const clientTaxId = invoice.client_tax_id ?? client.billing_tax_id;
   const clientAddress = invoice.client_address ?? client.billing_address;
@@ -1350,9 +1356,18 @@ function InvoiceView({ invoice, issuer, client, onClose }: { invoice: Invoice; i
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
             <p className="mb-1 eyebrow text-subtle">Emisor</p>
-            <p className="font-semibold">{em.companyName || 'Empresa emisora'}</p>
-            {em.taxId && <p className="text-subtle">NIF {em.taxId}</p>}
-            {em.address && <p className="whitespace-pre-line text-subtle">{em.address}</p>}
+            {conMarca ? (
+              <>
+                <p className="font-semibold">{marca}</p>
+                {titular && <p className="text-xs text-subtle">{titular}</p>}
+              </>
+            ) : (
+              <>
+                <p className="font-semibold">{em.companyName || 'Empresa emisora'}</p>
+                {em.taxId && <p className="text-subtle">NIF {em.taxId}</p>}
+                {em.address && <p className="whitespace-pre-line text-subtle">{em.address}</p>}
+              </>
+            )}
             {em.email && <p className="text-subtle">{em.email}</p>}
           </div>
           <div className="sm:text-right">
@@ -1622,6 +1637,8 @@ function SubscriptionsSection({ workspaceId, currency, onChanged }: { workspaceI
                     ? `${fmtMoney(s.unit_cents, s.currency)}/${s.unit || 'ud'} · por uso`
                     : `${fmtMoney(s.unit_cents, s.currency)} × ${s.qty}/${s.interval === 'yearly' ? 'año' : 'mes'}`}
                   {s.frozen ? ' · precio fijo' : ' · precio de catálogo'}
+                  {/* Cuota con la primera aplazada: hasta esa fecha el ciclo no la cobra. */}
+                  {s.status === 'active' && s.started_at > Date.now() && ` · primera cuota el ${fmtDate(s.started_at)}`}
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-1">
@@ -2112,6 +2129,77 @@ function BillingSettings({ detail, onSaved }: { detail: Detail; onSaved: () => v
 
 // ---------------- Página ----------------
 
+/** Código de cliente y números de WhatsApp vinculados a la cuenta. */
+function WhatsappCuenta({ workspaceId }: { workspaceId: string }) {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const [quitar, setQuitar] = useState<{ id: string; numero: string } | null>(null);
+  const datos = useQuery({
+    queryKey: ['workspace-whatsapp', workspaceId],
+    queryFn: () =>
+      api.get<{ codigo: string; numeros: { id: string; numero: string; metodo: 'telefono' | 'correo'; verificadoEl: number }[] }>(
+        `/workspaces/${encodeURIComponent(workspaceId)}/whatsapp`,
+      ),
+  });
+  const quitarNumero = useMutation({
+    mutationFn: (numeroId: string) => api.del(`/workspaces/${encodeURIComponent(workspaceId)}/whatsapp/numeros/${encodeURIComponent(numeroId)}`),
+    onSuccess: () => {
+      setQuitar(null);
+      toast('Número desvinculado', 'ok');
+      void qc.invalidateQueries({ queryKey: ['workspace-whatsapp', workspaceId] });
+    },
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
+
+  return (
+    <section className="card p-5">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-base font-semibold">WhatsApp</h2>
+        {datos.data?.codigo && (
+          <span className="inline-flex items-center gap-1.5 text-sm">
+            <span className="text-sub">Código de cliente</span>
+            <span className="font-mono font-medium">{datos.data.codigo}</span>
+            <CopyButton value={datos.data.codigo} />
+          </span>
+        )}
+      </div>
+      {datos.isLoading ? (
+        <Skeleton className="h-10" />
+      ) : datos.isError ? (
+        <ErrorState compact error={datos.error} onRetry={() => datos.refetch()} retrying={datos.isFetching} />
+      ) : !datos.data || datos.data.numeros.length === 0 ? (
+        <p className="text-sm text-sub">Ningún número vinculado. El cliente lo vincula escribiendo su código de cliente por WhatsApp.</p>
+      ) : (
+        <ul className="divide-y divide-line">
+          {datos.data.numeros.map((n) => (
+            <li key={n.id} className="flex min-w-0 items-center justify-between gap-3 py-2">
+              <span className="min-w-0 text-sm">
+                <span className="tnum">{n.numero}</span>
+                <span className="text-sub">
+                  {' · '}
+                  {n.metodo === 'telefono' ? 'verificado por el teléfono de la ficha' : 'verificado por correo'} · {new Date(n.verificadoEl).toLocaleDateString('es-ES')}
+                </span>
+              </span>
+              <Button size="sm" variant="secondary" onClick={() => setQuitar({ id: n.id, numero: n.numero })}>
+                Quitar
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <ConfirmModal
+        open={!!quitar}
+        title="Quitar el número"
+        message={`${quitar?.numero ?? ''} dejará de poder consultar esta cuenta por WhatsApp hasta que se vuelva a verificar.`}
+        confirmLabel="Quitar"
+        onConfirm={() => quitar && quitarNumero.mutate(quitar.id)}
+        onClose={() => setQuitar(null)}
+        loading={quitarNumero.isPending}
+      />
+    </section>
+  );
+}
+
 export default function WorkspacePage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -2238,6 +2326,7 @@ export default function WorkspacePage() {
           <div className="flex flex-col gap-5">
             <ServiciosCuenta workspaceId={ws.id} isAdmin={!!isAdmin} sinRecursos onOpenTab={setTab} />
             <ResumenTab detail={d} isAdmin={!!isAdmin} plans={plans.data?.plans ?? []} onSaved={refresh} />
+            {isAdmin && <WhatsappCuenta workspaceId={ws.id} />}
             {isAdmin && <ServidorCuenta workspaceId={ws.id} serverId={ws.server_id} />}
           </div>
         )}

@@ -1,0 +1,182 @@
+/**
+ * Cobro con Stripe: la versión de la API va fijada en cada petición, las
+ * altas llevan clave de idempotencia (y un corte de red se reintenta con la
+ * misma) y la sesión «solo tarjeta» usa `allowed_payment_method_types`, que es
+ * lo que admite Endive. Y el webhook avisa, sin tocar la factura, de las
+ * devoluciones, las reclamaciones y las transferencias por otro importe.
+ * Stripe es un doble de `fetch`.
+ */
+import type { FastifyInstance } from 'fastify';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { buildApp } from '../src/app';
+import { closeDb, createInvoice, createWorkspaceRow, getInvoice, initDb, listAlerts, negocioRun, setSetting } from '../src/db';
+import { STRIPE_API_VERSION, createStripeCheckout, ensureStripeCustomer } from '../src/stripe';
+import { hmacSha256 } from '../src/util';
+
+const WHSEC = 'whsec_avisos';
+let app: FastifyInstance;
+
+beforeAll(async () => {
+  initDb();
+  setSetting('stripeWebhookSecret', WHSEC);
+  app = await buildApp();
+});
+
+afterAll(async () => {
+  await app.close();
+  closeDb();
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+interface Peticion {
+  url: string;
+  headers: Record<string, string>;
+  body: URLSearchParams;
+}
+
+/** Sustituye `fetch`: las `fallos` primeras peticiones se cortan (error de red) y el resto responden `respuesta`. */
+function stripeFalso(respuesta: unknown, fallos = 0): Peticion[] {
+  const vistas: Peticion[] = [];
+  let n = 0;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      vistas.push({ url, headers: { ...(init?.headers as Record<string, string>) }, body: new URLSearchParams(String(init?.body ?? '')) });
+      if (n++ < fallos) throw new TypeError('fetch failed');
+      return new Response(JSON.stringify(respuesta), { status: 200, headers: { 'content-type': 'application/json' } });
+    }),
+  );
+  return vistas;
+}
+
+const opcionesCobro = {
+  amountCents: 14520,
+  currency: 'EUR',
+  invoiceNumber: 'F-2027-1',
+  invoiceId: 'inv_x',
+  successUrl: 'https://ejemplo.test/ok',
+  cancelUrl: 'https://ejemplo.test/no',
+};
+
+describe('peticiones a Stripe', () => {
+  it('fija la versión de la API, lleva clave de idempotencia y el id de factura en el PaymentIntent', async () => {
+    const vistas = stripeFalso({ id: 'cs_1', url: 'https://checkout.stripe.test/cs_1' });
+    await createStripeCheckout('sk_test_x', opcionesCobro);
+    expect(vistas).toHaveLength(1);
+    expect(vistas[0].headers['Stripe-Version']).toBe(STRIPE_API_VERSION);
+    expect(vistas[0].headers['Idempotency-Key']).toMatch(/^skyway-/);
+    expect(vistas[0].body.get('payment_intent_data[metadata][invoiceId]')).toBe('inv_x');
+  });
+
+  it('«solo tarjeta» usa allowed_payment_method_types y nunca payment_method_types', async () => {
+    const vistas = stripeFalso({ id: 'cs_2', url: 'https://checkout.stripe.test/cs_2' });
+    await createStripeCheckout('sk_test_x', { ...opcionesCobro, soloTarjeta: true });
+    await createStripeCheckout('sk_test_x', {
+      ...opcionesCobro,
+      soloTarjeta: true,
+      transferencia: { customer: 'cus_1', country: 'NL' },
+    });
+    expect(vistas[0].body.getAll('allowed_payment_method_types[0]')).toEqual(['card']);
+    expect(vistas[1].body.get('allowed_payment_method_types[1]')).toBe('customer_balance');
+    for (const v of vistas) expect([...v.body.keys()].some((k) => k.startsWith('payment_method_types'))).toBe(false);
+  });
+
+  it('un corte de red se reintenta una vez con la misma clave y los mismos parámetros', async () => {
+    const vistas = stripeFalso({ id: 'cus_nuevo' }, 1);
+    const r = await ensureStripeCustomer('sk_test_x', { existingId: null, name: 'Cliente', email: null, workspaceId: 'wsp_1' });
+    expect(r).toEqual({ id: 'cus_nuevo', created: true });
+    expect(vistas).toHaveLength(2);
+    expect(vistas[1].headers['Idempotency-Key']).toBe(vistas[0].headers['Idempotency-Key']);
+    expect(vistas[1].body.toString()).toBe(vistas[0].body.toString());
+  });
+
+  it('si la red falla dos veces, da un error de Stripe', async () => {
+    stripeFalso({}, 2);
+    await expect(createStripeCheckout('sk_test_x', opcionesCobro)).rejects.toThrow('No se pudo conectar con Stripe');
+  });
+});
+
+/** Evento de webhook firmado. */
+async function webhook(id: string, type: string, object: Record<string, unknown>): Promise<number> {
+  const raw = JSON.stringify({ id, type, data: { object } });
+  const t = Math.floor(Date.now() / 1000);
+  const r = await app.inject({
+    method: 'POST',
+    url: '/api/webhooks/stripe',
+    headers: { 'content-type': 'application/json', 'stripe-signature': `t=${t},v1=${hmacSha256(WHSEC, `${t}.${raw}`)}` },
+    payload: raw,
+  });
+  return r.statusCode;
+}
+
+const avisos = (tipo: string) => listAlerts({ limit: 500 }).filter((a) => a.type === tipo);
+
+describe('avisos del webhook de Stripe', () => {
+  it('una devolución avisa en la cuenta de la factura y no toca la factura', async () => {
+    const ws = createWorkspaceRow('Cuenta Devolución');
+    const inv = createInvoice({
+      workspace_id: ws.id, period_start: 0, period_end: 1, status: 'paid', currency: 'EUR',
+      subtotal_cents: 12000, tax_cents: 2520, tax_rate: 21, total_cents: 14520, lines: '[]', number: 'F-DEV-1',
+    });
+    const cargo = { id: 'ch_1', amount: 14520, amount_refunded: 14520, currency: 'eur', metadata: { invoiceId: inv.id } };
+    expect(await webhook('evt_dev_1', 'charge.refunded', cargo)).toBe(200);
+    // El mismo evento reenviado no duplica el aviso.
+    expect(await webhook('evt_dev_1', 'charge.refunded', cargo)).toBe(200);
+    const a = avisos('stripe_devolucion');
+    expect(a).toHaveLength(1);
+    expect(a[0].message).toContain('F-DEV-1');
+    expect(a[0].message).toContain('145,20 EUR');
+    expect(getInvoice(inv.id)!.status).toBe('paid');
+  });
+
+  it('una reclamación avisa con el cargo y el motivo', async () => {
+    expect(await webhook('evt_dis_1', 'charge.dispute.created', { id: 'dp_1', charge: 'ch_9', amount: 3630, currency: 'eur', reason: 'fraudulent' })).toBe(200);
+    const a = avisos('stripe_disputa');
+    expect(a).toHaveLength(1);
+    expect(a[0].message).toContain('ch_9');
+    expect(a[0].message).toContain('fraudulent');
+  });
+
+  it('una transferencia por menos importe dice cuánto falta', async () => {
+    const ws = createWorkspaceRow('Cuenta Transferencia');
+    const inv = createInvoice({
+      workspace_id: ws.id, period_start: 0, period_end: 1, status: 'issued', currency: 'EUR',
+      subtotal_cents: 3000, tax_cents: 630, tax_rate: 21, total_cents: 3630, lines: '[]', number: 'F-TR-1',
+    });
+    const pi = {
+      id: 'pi_1', amount: 3630, currency: 'eur', metadata: { invoiceId: inv.id },
+      next_action: { display_bank_transfer_instructions: { amount_remaining: 630 } },
+    };
+    expect(await webhook('evt_pf_1', 'payment_intent.partially_funded', pi)).toBe(200);
+    const a = avisos('stripe_transferencia_incompleta');
+    expect(a).toHaveLength(1);
+    expect(a[0].message).toContain('F-TR-1');
+    expect(a[0].message).toContain('6,30 EUR');
+    expect(getInvoice(inv.id)!.status).toBe('issued');
+  });
+
+  it('el dinero sin aplicar avisa en la cuenta del cliente de Stripe', async () => {
+    const ws = createWorkspaceRow('Cuenta Saldo');
+    negocioRun('UPDATE workspaces SET stripe_customer_id = ? WHERE id = ?', 'cus_saldo', ws.id);
+    expect(await webhook('evt_cb_1', 'cash_balance.funds_available', { object: 'cash_balance', customer: 'cus_saldo', available: { eur: 1000 } })).toBe(200);
+    const a = avisos('stripe_saldo_sin_aplicar');
+    expect(a).toHaveLength(1);
+    expect(a[0].message).toContain('10,00 EUR');
+  });
+
+  it('un evento sin firma válida no avisa', async () => {
+    const raw = JSON.stringify({ id: 'evt_x', type: 'charge.dispute.created', data: { object: { charge: 'ch_falso' } } });
+    const r = await app.inject({
+      method: 'POST',
+      url: '/api/webhooks/stripe',
+      headers: { 'content-type': 'application/json', 'stripe-signature': 't=1,v1=00' },
+      payload: raw,
+    });
+    expect(r.statusCode).toBe(401);
+    expect(avisos('stripe_disputa').some((a) => a.message.includes('ch_falso'))).toBe(false);
+  });
+});

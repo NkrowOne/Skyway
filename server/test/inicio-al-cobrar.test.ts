@@ -30,6 +30,7 @@ import { listProvisionJobs } from '../src/provision';
 import { getQuote, quotePublicUrl, quotesTick } from '../src/quotes';
 import type { PlanRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
+import { ACEPTA_LEGAL, configurarLegal } from './legal-helper';
 
 // El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
 type Json = any;
@@ -59,7 +60,7 @@ async function call(method: 'GET' | 'POST' | 'PATCH' | 'PUT', url: string, heade
 
 let n = 0;
 const correo = () => `cliente${++n}@cobro.test`;
-const aceptar = (version: number) => ({ version, name: 'Ana García', taxId: 'B12345678', address: 'Calle Mayor 1, Madrid', country: 'ES', acceptTerms: true as const });
+const aceptar = (version: number) => ({ version, name: 'Ana García', taxId: 'B12345674', address: 'Calle Mayor 1, Madrid', country: 'ES', acceptTerms: true as const, ...ACEPTA_LEGAL });
 
 /** Líneas con un pago único (hay algo que cobrar al aceptar), una cuota y un plan que se activa. */
 const lineasConPago = () => [
@@ -95,6 +96,7 @@ function iniciado(id: string): { subs: number; jobs: number; planId: string | nu
 
 beforeAll(async () => {
   initDb();
+  configurarLegal();
   const adminUser = createUser('admin@test.local', hashPassword('secreto123'), 'admin');
   const secret = `${API_TOKEN_PREFIX}${randomToken(24)}`;
   insertApiToken({ user_id: adminUser.id, name: 'pruebas', token_hash: hashApiToken(secret), prefix: secret.slice(0, 12), expires_at: null });
@@ -269,6 +271,18 @@ describe('la factura cobrada en Contabilidad también inicia', () => {
         const tras = (await enLista()).emailed_at as number;
         expect(tras).toBeGreaterThanOrEqual(t0);
         expect((await enFicha()).emailed_at).toBe(tras);
+        // La factura va con la plantilla de marca, de usted y sin la razón social ni el NIF del titular.
+        const factura = smtp.enviados.filter((e) => String(e.msg.subject).startsWith('Factura ')).at(-1)!.msg;
+        const cuerpo = `${String(factura.subject)}\n${String(factura.text)}\n${String(factura.html)}`;
+        expect(String(factura.subject)).toMatch(/^Factura \S+ · /);
+        expect(String(factura.text)).toContain('Le adjuntamos la factura en PDF.');
+        expect(String(factura.text)).toContain('IBAN: ES0000000000000000000000');
+        // La razón social solo sale como titular de la cuenta, junto al IBAN; el NIF, nunca.
+        expect(String(factura.text)).toContain('Titular de la cuenta: Nubimio SL');
+        expect(String(factura.text).split('Nubimio SL').length - 1).toBe(1);
+        expect(String(factura.text)).toContain('Concepto: ' + String(factura.subject).split(' ')[1].replace(/[^A-Za-z0-9]/g, ''));
+        expect(cuerpo).not.toContain('B00000000');
+        expect((factura.attachments as { filename: string }[]).some((a) => a.filename.endsWith('.pdf'))).toBe(true);
       } finally {
         setSmtpSettings({ host: '', from: '' });
       }
@@ -381,7 +395,7 @@ describe('«Lanzar cliente»', () => {
 
   it('«Activar ya» inicia en el momento, sin esperar al cobro', async () => {
     const r = await call('POST', '/api/launch', admin, {
-      customer: { name: 'Ya SL', email: correo(), taxId: 'B12345678', address: 'Calle Mayor 1, Madrid' },
+      customer: { name: 'Ya SL', email: correo(), taxId: 'B12345674', address: 'Calle Mayor 1, Madrid' },
       items: [{ productId: prod.web, qty: 1 }, { productId: prod.plan, qty: 1 }],
       mode: 'activate',
       acceptedBy: 'Ana García',
@@ -396,7 +410,7 @@ describe('«Lanzar cliente»', () => {
 
   it('«Activar ya» con inicio manual respeta el manual', async () => {
     const r = await call('POST', '/api/launch', admin, {
-      customer: { name: 'Manual SL', email: correo(), taxId: 'B12345678', address: 'Calle Mayor 1, Madrid' },
+      customer: { name: 'Manual SL', email: correo(), taxId: 'B12345674', address: 'Calle Mayor 1, Madrid' },
       items: [{ productId: prod.web, qty: 1 }, { productId: prod.plan, qty: 1 }],
       mode: 'activate',
       recurringStart: 'manual',
@@ -449,7 +463,7 @@ describe('recordatorio de pago al cliente', () => {
     await quotesTick(t0 + 3 * DIA + 1000);
     expect(recordatorios(q.id)).toBe(1);
     const [m] = enviadosA(email);
-    expect(String(m.msg.text)).toContain('Activaremos tus servicios en cuanto lo recibamos.');
+    expect(String(m.msg.text)).toContain('Activaremos sus servicios en cuanto recibamos el pago.');
     expect(String(m.msg.text)).toContain('ES0000000000000000000000');
     expect(String(m.msg.text)).toContain(q.number);
     await quotesTick(t0 + 4 * DIA);

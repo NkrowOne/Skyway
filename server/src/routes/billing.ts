@@ -1,3 +1,5 @@
+import { errorNifCliente } from '../nif';
+import { apuntarCobroStripe } from '../stripecuadre';
 import { createHash } from 'crypto';
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -36,12 +38,13 @@ import {
   workspaceUsageRange,
 } from '../db';
 import { getBillingProfile, getStripeSecretKey } from '../company';
-import { portalPublicUrl } from '../brandmail';
-import { deliverMail, mailReady } from '../correo';
+import { brandName, fechaCorreo, portalPublicUrl, saludoCorreo, sendBrandMail } from '../brandmail';
+import { mailReady } from '../correo';
 import { aiCostPlusLines } from '../aiusage';
 import { DEFAULT_COUNTRY, countryName } from '../countries';
 import { fireAlert, fireWorkspaceAlert } from '../alerts';
 import { InvoicePdfData, renderInvoicePdf } from '../invoicepdf';
+import { lineaWhatsapp } from '../whatsappavisos';
 import { MailError } from '../mailer';
 import { getBillingAutomation } from '../billingsettings';
 import { priceTiers } from '../pricing';
@@ -58,7 +61,7 @@ import {
   stripeAmount,
 } from '../stripe';
 import { BillingProfile, InvoiceLine, InvoiceRow, InvoiceStatus, IssuerSnapshot, PlanRow, TaxBreakdownEntry, VatRegime, WorkspaceRow } from '../types';
-import { safeParse } from '../util';
+import { MILLARES_SIEMPRE, conceptoTransferencia, safeParse, titularCuenta } from '../util';
 
 const HOUR_MS = 3_600_000;
 
@@ -340,6 +343,14 @@ function fiscalBlocker(inv: InvoiceRow, profile: BillingProfile, ws: WorkspaceRo
     if (!taxId.trim()) {
       return 'Falta el NIF/CIF del cliente, obligatorio en una factura completa. Rellénalo en la ficha de la cuenta o emítela como simplificada.';
     }
+    // Una factura completa lleva también el domicilio del destinatario
+    // (art. 6 del Reglamento de facturación), y en España un NIF con su control.
+    const address = inv.client_address ?? ws?.billing_address ?? '';
+    if (!address.trim()) {
+      return 'Falta el domicilio fiscal del cliente, obligatorio en una factura completa. Rellénalo en la ficha de la cuenta o emítela como simplificada.';
+    }
+    const errorNif = errorNifCliente(taxId, inv.client_country ?? ws?.billing_country ?? null);
+    if (errorNif) return `${errorNif} Corrígelo en la ficha de la cuenta antes de emitir.`;
   }
   return null;
 }
@@ -382,6 +393,7 @@ function invoicePdfData(inv: InvoiceRow): InvoicePdfData {
   // Emisor y destinatario: los CONGELADOS al emitir mandan sobre los vivos. Un
   // borrador aún no los tiene, así que se cae a los actuales (es una previsión).
   const snap = safeParse<IssuerSnapshot | null>(inv.issuer_snapshot, null);
+  const lineaWa = lineaWhatsapp(ws?.client_code);
   return {
     number: inv.number ?? 'BORRADOR',
     status: inv.status,
@@ -394,6 +406,9 @@ function invoicePdfData(inv: InvoiceRow): InvoicePdfData {
     dueAt: inv.due_at ?? (inv.issued_at ? inv.issued_at + profile.paymentTermsDays * 86_400_000 : null),
     currency: inv.currency,
     issuer: {
+      // Una factura emitida conserva la cabecera con la que salió: si se emitió
+      // antes del nombre comercial, sigue encabezada por la razón social.
+      tradeName: snap ? (snap.tradeName ?? '') : profile.tradeName,
       companyName: snap?.companyName ?? profile.companyName,
       taxId: snap?.taxId ?? profile.taxId,
       address: snap?.address ?? profile.address,
@@ -418,8 +433,19 @@ function invoicePdfData(inv: InvoiceRow): InvoicePdfData {
     legalMentions: inv.legal_mentions,
     notes: inv.notes,
     paymentMethod: inv.payment_method,
-    bank: { iban: profile.iban, bic: profile.bic, bankName: profile.bankName },
+    bank: {
+      iban: profile.iban,
+      bic: profile.bic,
+      bankName: profile.bankName,
+      // Solo donde se puede pagar por transferencia: ni borradores (sin número)
+      // ni rectificativas ni importes a devolver.
+      ...(profile.iban && inv.number && inv.invoice_type !== 'rectificativa' && inv.total_cents > 0
+        ? { holder: titularCuenta(profile), concept: conceptoTransferencia(inv.number) }
+        : {}),
+    },
     footer: profile.footer,
+    // «Hable con nosotros por WhatsApp…» con el código del cliente, solo con WhatsApp activo y número público.
+    ...(lineaWa ? { extraBlocks: [{ rotulo: 'ATENCIÓN AL CLIENTE', texto: lineaWa }] } : {}),
   };
 }
 
@@ -494,22 +520,48 @@ export async function sendInvoiceEmail(inv: InvoiceRow, opts: { manual?: boolean
   if (!mailReady()) return fallo('No hay servidor de correo configurado en Contabilidad.');
   if (!destino) return fallo(`La cuenta «${ws?.name ?? inv.workspace_id}» no tiene email de facturación.`);
   const profile = getBillingProfile();
-  const importe = `${(inv.total_cents / 100).toFixed(2)} ${inv.currency}`;
+  const importe = new Intl.NumberFormat('es-ES', { style: 'currency', currency: (inv.currency || 'EUR').toUpperCase(), ...MILLARES_SIEMPRE }).format(inv.total_cents / 100);
+  const vencimiento = inv.due_at ? fechaCorreo(inv.due_at) : profile.paymentTermsDays > 0 ? `${profile.paymentTermsDays} días desde la fecha de expedición` : '';
+  // Una rectificativa (o una factura a cero) no se paga: sin formas de pago ni botón.
+  const aPagar = inv.total_cents > 0 && inv.invoice_type !== 'rectificativa';
+  const tarjeta = aPagar && !!inv.stripe_url;
+  const transferencia = aPagar && !!profile.iban;
+  const rectificativa = inv.invoice_type === 'rectificativa';
   try {
-    const r = await deliverMail({
+    // Sin el NIF ni la razón social en el cuerpo (van en el PDF adjunto); el titular de la cuenta, solo junto al IBAN.
+    const r = await sendBrandMail({
       to: destino,
-      replyTo: profile.email || undefined,
-      subject: `Factura ${numero} · ${profile.companyName || 'Skyway'}`,
-      text:
-        `Hola:\n\nAdjuntamos la factura ${numero} por ${importe}.\n` +
-        (profile.paymentTermsDays > 0 ? `Vencimiento: ${profile.paymentTermsDays} días desde la fecha de expedición.\n` : '') +
-        (profile.iban ? `\nPuedes pagarla por transferencia a ${profile.iban}${profile.bankName ? ` (${profile.bankName})` : ''}.\n` : '') +
-        (inv.stripe_url ? `\nTambién puedes pagarla con tarjeta en este enlace: ${inv.stripe_url}\n` : '') +
-        `\nUn saludo,\n${profile.companyName || 'Skyway'}\n`,
-      attachments: [{ filename: invoiceFilename(inv), contentType: 'application/pdf', content: await invoicePdf(inv) }],
-    }, {
       kind: 'invoice',
       workspaceId: inv.workspace_id,
+      replyTo: profile.email || undefined,
+      formal: true,
+      subject: `${rectificativa ? 'Factura rectificativa' : 'Factura'} ${numero} · ${brandName()}`,
+      label: 'Factura',
+      preheader: rectificativa ? `Factura rectificativa ${numero}.` : `Factura ${numero} por ${importe}.`,
+      heading: `${rectificativa ? 'Factura rectificativa' : 'Factura'} ${numero}`,
+      paragraphs: [
+        saludoCorreo(ws?.contact_name || ws?.name),
+        'Le adjuntamos la factura en PDF.',
+        tarjeta && transferencia
+          ? 'Puede pagarla con tarjeta desde el enlace de pago o por transferencia bancaria con los datos del resumen.'
+          : tarjeta
+            ? 'Puede pagarla con tarjeta desde el enlace de pago.'
+            : transferencia
+              ? 'Puede pagarla por transferencia bancaria con los datos del resumen.'
+              : '',
+      ],
+      details: [
+        { label: 'Factura nº', value: numero },
+        { label: 'Importe', value: importe },
+        ...(aPagar && vencimiento ? [{ label: 'Vencimiento', value: vencimiento }] : []),
+        ...(transferencia ? [{ label: 'IBAN', value: profile.iban }] : []),
+        // El titular de la cuenta junto al IBAN: el banco del cliente lo comprueba.
+        ...(transferencia && titularCuenta(profile) ? [{ label: 'Titular de la cuenta', value: titularCuenta(profile) }] : []),
+        ...(transferencia && profile.bankName ? [{ label: 'Banco', value: profile.bankName }] : []),
+        ...(transferencia ? [{ label: 'Concepto', value: conceptoTransferencia(numero) }] : []),
+      ],
+      action: tarjeta ? { label: 'Pagar con tarjeta', url: inv.stripe_url! } : undefined,
+      attachments: [{ filename: invoiceFilename(inv), contentType: 'application/pdf', content: await invoicePdf(inv) }],
       // Determinista: reenviar la misma factura no la duplica en Mailway durante 24 h.
       // Un reenvío manual necesita otra clave, o Mailway devolvería el envío anterior.
       idempotencyKey: opts.manual ? undefined : `invoice:${inv.id}:${inv.number ?? ''}`,
@@ -527,6 +579,7 @@ export async function sendInvoiceEmail(inv: InvoiceRow, opts: { manual?: boolean
 
 function issuerSnapshot(profile: BillingProfile): IssuerSnapshot {
   return {
+    tradeName: profile.tradeName,
     companyName: profile.companyName,
     taxId: profile.taxId,
     address: profile.address,
@@ -964,6 +1017,8 @@ export function conciliarCobroStripe(session: StripeSessionRef): StripePaymentOu
   switch (outcome.result) {
     case 'pagada':
       auditSystem('invoice_paid_stripe', `${outcome.invoice.number ?? outcome.invoice.id} · ${sessionId}`);
+      // Comisión, neto e ingreso al banco: se piden a Stripe en segundo plano.
+      apuntarCobroStripe(outcome.invoice.id, sessionId);
       break;
     case 'ya_pagada':
       break; // reenvío del mismo evento: idempotente

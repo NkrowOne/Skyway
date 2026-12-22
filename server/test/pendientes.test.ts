@@ -374,7 +374,7 @@ describe('elementos de la bandeja', () => {
       customerName: 'Cliente Nuevo SL',
       title: 'Web y alojamiento',
       email: 'nuevo@cliente.test',
-      taxId: 'B12345678',
+      taxId: 'B12345674',
       address: 'Calle Mayor 1, Madrid',
       recurringStart: 'manual',
       lines: [
@@ -431,7 +431,7 @@ describe('elementos de la bandeja', () => {
       customerName: 'Al Cobrar SL',
       title: 'Web y alojamiento',
       email: 'alcobrar@cliente.test',
-      taxId: 'B87654321',
+      taxId: 'B87654323',
       address: 'Calle Mayor 2, Madrid',
       lines: [
         { label: 'Diseño web', qty: 1, unitCents: 50_000 },
@@ -895,7 +895,7 @@ describe('avisos de negocio que se cierran al atenderlos', () => {
   });
 
   it('presupuesto aceptado: abierto mientras falte el cobro, cerrado al registrarlo', async () => {
-    let r = await call('POST', '/api/quotes', admin, { customerName: 'Cliente Nuevo SL', title: 'Web', email: 'nuevo@cliente.test', taxId: 'B12345678', address: 'Calle Mayor 1, Madrid', lines: [{ label: 'Diseño web', qty: 1, unitCents: 100_000 }] });
+    let r = await call('POST', '/api/quotes', admin, { customerName: 'Cliente Nuevo SL', title: 'Web', email: 'nuevo@cliente.test', taxId: 'B12345674', address: 'Calle Mayor 1, Madrid', lines: [{ label: 'Diseño web', qty: 1, unitCents: 100_000 }] });
     const id = r.json.quote.id as string;
     await call('POST', `/api/quotes/${id}/send`, admin, { sendEmail: false });
     r = await call('POST', `/api/quotes/${id}/accept`, admin, {});

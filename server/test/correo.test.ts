@@ -25,9 +25,9 @@ import { buildApp } from '../src/app';
 import { savePortalSettings } from '../src/brandmail';
 import { setSmtpSettings } from '../src/company';
 import { config } from '../src/config';
-import { MAIL_SETTING, ajustarEsperaReintentoMailway, deliverMail, listMailLog, purgeMailLog } from '../src/correo';
+import { MAIL_SETTING, ajustarEsperaReintentoMailway, deliverMail, listMailLog } from '../src/correo';
 import { closeDb, createWorkspaceRow, getSetting, initDb, negocioRun, setSetting } from '../src/db';
-import { MAILWAY_SETTING } from '../src/mailway';
+import { MAILWAY_SETTING, resetMailwayCaches } from '../src/mailway';
 import { canSendMail } from '../src/brandmail';
 import { createQuote, sendQuote } from '../src/quotes';
 import { MW_BASE, MW_TOKEN, fakeFetch, mw } from './mailwayfake';
@@ -179,6 +179,28 @@ describe('envío por Mailway', () => {
     expect(ultimoLog()).toMatchObject({ kind: 'invoice', to: 'ana@cliente.test', transport: 'mailway', status: 'sent', error: null });
   });
 
+  it('imagen en línea: con inlineImages va con su contentId; sin ella, fuera y con el HTML sin imágenes', async () => {
+    const logo = Buffer.from('png');
+    const conLogo = {
+      ...mensaje,
+      html: '<img src="cid:logo">',
+      htmlSinImagenes: '<p>Marca</p>',
+      attachments: [{ filename: 'logo.png', contentType: 'image/png', content: logo, contentId: 'logo' }],
+    };
+    mw.infoOverride = { features: { inlineImages: true } };
+    resetMailwayCaches();
+    expect((await deliverMail(conLogo, { kind: 'brand', workspaceId: null })).ok).toBe(true);
+    expect(envio.llamadas[0].body).toMatchObject({ html: '<img src="cid:logo">', attachments: [{ filename: 'logo.png', contentId: 'logo' }] });
+
+    mw.infoOverride = { features: {} };
+    resetMailwayCaches();
+    expect((await deliverMail(conLogo, { kind: 'brand', workspaceId: null })).ok).toBe(true);
+    expect(envio.llamadas[1].body.html).toBe('<p>Marca</p>');
+    expect(envio.llamadas[1].body.attachments).toBeUndefined();
+    mw.infoOverride = {};
+    resetMailwayCaches();
+  });
+
   it('sin clave propia, la Idempotency-Key es aleatoria y distinta en cada envío', async () => {
     await deliverMail(mensaje, { kind: 'test' });
     await deliverMail(mensaje, { kind: 'test' });
@@ -271,14 +293,6 @@ describe('envío por SMTP y registro', () => {
     expect(r).toEqual({ ok: false, error: 'Contraseña rechazada' });
     expect(ultimoLog()).toMatchObject({ transport: 'smtp', status: 'failed', error: 'Contraseña rechazada' });
     await call('PUT', '/api/mail/settings', admin(), { transport: 'mailway' });
-  });
-
-  it('purga lo anterior a 365 días', () => {
-    negocioRun(
-      "INSERT INTO mail_log (id, ts, kind, to_addr, subject, transport, status) VALUES ('ml_viejo', ?, 'test', 'a@b.c', 's', 'smtp', 'sent')",
-      Date.now() - 366 * 24 * 3600 * 1000,
-    );
-    expect(purgeMailLog()).toBe(1);
   });
 
   it('GET /api/mail/log filtra por estado y por cuenta', async () => {

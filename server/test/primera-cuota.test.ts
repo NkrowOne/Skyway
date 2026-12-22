@@ -1,0 +1,324 @@
+/**
+ * Cuota con la primera aplazada: una renovación anual que se vende con el
+ * primer año incluido en el alta no se factura hasta que pasa ese año.
+ *
+ * Sin el aplazamiento, la primera anualidad vence en el ciclo en que se
+ * contrata (`annualDueInCycle`): el cliente pagaría el alta y, a las pocas
+ * semanas, la renovación. Aquí se comprueba el camino completo: el catálogo, la
+ * línea del presupuesto (y lo que lee el cliente), la suscripción y el ciclo.
+ */
+import type { FastifyInstance } from 'fastify';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app';
+import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
+import { savePortalSettings } from '../src/brandmail';
+import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
+import { closeDb, createUser, getWorkspace, initDb, insertApiToken, listAudit, listSubscriptions, negocioRun } from '../src/db';
+import { QuoteActor, acceptQuote, condicionPrimeraCuota, getQuote, portalQuoteView } from '../src/quotes';
+import { generateCycleDraft } from '../src/routes/billing';
+import { hashPassword, randomToken, sumarMeses } from '../src/util';
+import { ACEPTA_LEGAL, configurarLegal } from './legal-helper';
+
+// El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
+type Json = any;
+
+let app: FastifyInstance;
+let headers: Record<string, string>;
+
+async function call(method: 'GET' | 'POST' | 'PATCH', url: string, body?: unknown): Promise<{ status: number; json: Json }> {
+  const r = await app.inject({
+    method,
+    url,
+    headers: body === undefined ? headers : { ...headers, 'content-type': 'application/json' },
+    payload: body === undefined ? undefined : JSON.stringify(body),
+  });
+  let json: Json = null;
+  try {
+    json = r.json();
+  } catch {
+    /* sin JSON */
+  }
+  return { status: r.statusCode, json };
+}
+
+const cliente: QuoteActor = { via: 'client_link', ip: '203.0.113.5', ua: 'pruebas' };
+const datosAceptacion = (version: number) => ({
+  version,
+  name: 'Ana García',
+  taxId: 'B12345674',
+  companyName: 'Cliente SL',
+  address: 'Calle Mayor 1, 28001 Madrid',
+  country: 'ES',
+  acceptTerms: true as const, ...ACEPTA_LEGAL,
+});
+
+let emailN = 0;
+const nuevoEmail = () => `cliente${++emailN}@cliente.test`;
+
+async function crearProducto(body: Record<string, unknown>): Promise<Json> {
+  const r = await call('POST', '/api/products', body);
+  expect(r.status, JSON.stringify(r.json)).toBe(201);
+  return r.json.product;
+}
+
+/** Ciclo mensual de la cuenta que contiene `ms`, anclado a su día de facturación. */
+function cicloDe(ms: number, billingDay: number): { start: number; end: number } {
+  const d = new Date(ms);
+  let inicio = new Date(d.getFullYear(), d.getMonth(), billingDay).getTime();
+  if (inicio > ms) inicio = new Date(d.getFullYear(), d.getMonth() - 1, billingDay).getTime();
+  const i = new Date(inicio);
+  return { start: inicio, end: new Date(i.getFullYear(), i.getMonth() + 1, billingDay).getTime() };
+}
+
+const etiquetas = (draft: { lines: string } | null): string[] => (draft ? (JSON.parse(draft.lines) as { label: string }[]).map((l) => l.label) : []);
+
+beforeAll(async () => {
+  initDb();
+  configurarLegal();
+  const admin = createUser('admin@test.local', hashPassword('secreto123'), 'admin');
+  const secret = `${API_TOKEN_PREFIX}${randomToken(24)}`;
+  insertApiToken({ user_id: admin.id, name: 'pruebas', token_hash: hashApiToken(secret), prefix: secret.slice(0, 12), expires_at: null });
+  headers = { authorization: `Bearer ${secret}` };
+  setBillingProfile({ ...DEFAULT_PROFILE, companyName: 'Nubimio SL', taxId: 'B00000000', email: 'hola@nubimio.test', iban: 'ES0000000000000000000000', currency: 'EUR', vatRate: 21 });
+  savePortalSettings({ publicUrl: 'https://www.nubimio.test', brandName: 'Nubimio' });
+  app = buildApp();
+  await app.ready();
+});
+
+afterAll(async () => {
+  await app.close();
+  closeDb();
+});
+
+describe('sumarMeses', () => {
+  it('conserva el día y recorta al último del mes cuando no existe', () => {
+    const f = (a: number, m: number, d: number) => new Date(a, m, d, 10, 30).getTime();
+    expect(sumarMeses(f(2026, 11, 21), 12)).toBe(f(2027, 11, 21));
+    expect(sumarMeses(f(2027, 0, 31), 1)).toBe(f(2027, 1, 28));
+    expect(sumarMeses(f(2028, 1, 29), 12)).toBe(f(2029, 1, 28));
+    expect(sumarMeses(f(2026, 9, 31), 4)).toBe(f(2027, 1, 28));
+    expect(sumarMeses(f(2026, 5, 15), 0)).toBe(f(2026, 5, 15));
+  });
+});
+
+describe('catálogo', () => {
+  it('guarda y devuelve los meses de la primera cuota de un producto de cuota', async () => {
+    const p = await crearProducto({ name: 'Renovación anual', billingModel: 'subscription', interval: 'yearly', priceCents: 3000, firstChargeMonths: 12 });
+    expect(p.first_charge_months).toBe(12);
+    const lista = await call('GET', '/api/products');
+    expect(lista.json.products.find((x: Json) => x.id === p.id).first_charge_months).toBe(12);
+    const r = await call('PATCH', `/api/products/${p.id}`, { firstChargeMonths: 0 });
+    expect(r.status).toBe(200);
+    expect(r.json.product.first_charge_months).toBe(0);
+  });
+
+  it('un producto sin el dato nace sin aplazamiento', async () => {
+    const p = await crearProducto({ name: 'Mantenimiento', billingModel: 'subscription', interval: 'monthly', priceCents: 1500 });
+    expect(p.first_charge_months).toBe(0);
+  });
+
+  it('rechaza aplazar lo que no es una cuota, y más de cinco años', async () => {
+    let r = await call('POST', '/api/products', { name: 'Alta', billingModel: 'flat_one_off', interval: 'one_off', priceCents: 12000, firstChargeMonths: 12 });
+    expect(r.status).toBe(400);
+    expect(r.json.code).toBe('validation');
+    r = await call('POST', '/api/products', { name: 'Cuota', billingModel: 'subscription', interval: 'yearly', priceCents: 3000, firstChargeMonths: 61 });
+    expect(r.status).toBe(400);
+    r = await call('POST', '/api/products', { name: 'Cuota', billingModel: 'subscription', interval: 'yearly', priceCents: 3000, firstChargeMonths: 1.5 });
+    expect(r.status).toBe(400);
+  });
+
+  it('un producto que deja de ser de cuota pierde el aplazamiento', async () => {
+    const p = await crearProducto({ name: 'Cuota que cambia', billingModel: 'subscription', interval: 'yearly', priceCents: 3000, firstChargeMonths: 6 });
+    const r = await call('PATCH', `/api/products/${p.id}`, { billingModel: 'flat_one_off', interval: 'one_off' });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(r.json.product.first_charge_months).toBe(0);
+  });
+});
+
+describe('presupuesto con el primer año incluido', () => {
+  it('la línea lo lleva del catálogo, el cliente lo lee y la renovación no se factura hasta el segundo año', async () => {
+    const alta = await crearProducto({ name: 'Pack de alta', billingModel: 'flat_one_off', interval: 'one_off', priceCents: 12000 });
+    const renovacion = await crearProducto({ name: 'Renovación del pack', billingModel: 'subscription', interval: 'yearly', priceCents: 3000, firstChargeMonths: 12 });
+
+    let r = await call('POST', '/api/quotes', {
+      customerName: 'Cliente SL',
+      title: 'Web y correo profesional',
+      email: nuevoEmail(),
+      recurringStart: 'on_accept',
+      lines: [
+        { label: 'Pack de alta', qty: 1, unitCents: 12000, taxRate: 21, productId: alta.id },
+        // Lo que diga la petición se ignora: el aplazamiento sale del catálogo.
+        { label: 'Renovación del pack', qty: 1, unitCents: 3000, taxRate: 21, period: 'yearly', productId: renovacion.id, firstChargeMonths: 0 },
+        { label: 'Cuota a medida', qty: 1, unitCents: 500, taxRate: 21, period: 'monthly', firstChargeMonths: 12 },
+      ],
+    });
+    expect(r.status, JSON.stringify(r.json)).toBe(201);
+    const id = r.json.quote.id;
+    const lineas = r.json.quote.lines as Json[];
+    expect(lineas[0].firstChargeMonths).toBeUndefined();
+    expect(lineas[1].firstChargeMonths).toBe(12);
+    expect(lineas[1].condition).toBe(condicionPrimeraCuota(12));
+    expect(lineas[2].firstChargeMonths).toBeUndefined();
+    // El pago al aceptar no cambia: solo el alta.
+    expect(r.json.quote.totals.dueOnAccept.totalCents).toBe(14520);
+
+    r = await call('POST', `/api/quotes/${id}/send`, { sendEmail: false });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+
+    // El cliente lo lee junto a la línea, sin conocer el campo.
+    const vista = portalQuoteView(getQuote(id)!);
+    expect(vista.lines[1].description).toContain('La primera cuota se factura a los 12 meses del inicio del servicio.');
+    expect(vista.lines[0].description ?? '').not.toContain('primera cuota');
+
+    const antes = Date.now();
+    const aceptado = acceptQuote(getQuote(id)!, datosAceptacion(1), cliente);
+    const despues = Date.now();
+    const wsId = aceptado.quote.workspace_id!;
+    const subs = listSubscriptions(wsId);
+    expect(subs).toHaveLength(2);
+    const anual = subs.find((s) => s.interval === 'yearly')!;
+    const mensual = subs.find((s) => s.interval === 'monthly')!;
+    expect(anual.status).toBe('active');
+    expect(anual.started_at).toBeGreaterThanOrEqual(sumarMeses(antes, 12));
+    expect(anual.started_at).toBeLessThanOrEqual(sumarMeses(despues, 12));
+    // La cuota a medida, sin producto, empieza ya.
+    expect(mensual.started_at).toBeLessThanOrEqual(despues);
+
+    const ws = getWorkspace(wsId)!;
+    // Primer ciclo: la renovación no aparece (la mensual sí).
+    const primero = etiquetas(generateCycleDraft(ws, cicloDe(Date.now(), ws.billing_day)));
+    expect(primero.some((l) => l.includes('Renovación del pack'))).toBe(false);
+    expect(primero.some((l) => l.includes('Cuota a medida'))).toBe(true);
+    // A mitad del primer año tampoco.
+    const medio = etiquetas(generateCycleDraft(ws, cicloDe(sumarMeses(Date.now(), 6), ws.billing_day)));
+    expect(medio.some((l) => l.includes('Renovación del pack'))).toBe(false);
+    // En el ciclo del primer aniversario se factura entera, una vez.
+    const aniversario = generateCycleDraft(ws, cicloDe(anual.started_at, ws.billing_day));
+    const lineasAniversario = (JSON.parse(aniversario!.lines) as { label: string; unitCents?: number; unit_cents?: number; qty: number }[]).filter((l) => l.label.includes('Renovación del pack'));
+    expect(lineasAniversario).toHaveLength(1);
+    expect(lineasAniversario[0].label).toContain('(anual)');
+    // El mes siguiente no se repite, y al año siguiente vuelve a tocar.
+    const siguiente = etiquetas(generateCycleDraft(ws, cicloDe(sumarMeses(anual.started_at, 1), ws.billing_day)));
+    expect(siguiente.some((l) => l.includes('Renovación del pack'))).toBe(false);
+    const segundo = etiquetas(generateCycleDraft(ws, cicloDe(sumarMeses(anual.started_at, 12), ws.billing_day)));
+    expect(segundo.filter((l) => l.includes('Renovación del pack'))).toHaveLength(1);
+  });
+
+  it('sin aplazamiento, la anualidad sigue venciendo en el ciclo en que se contrata', async () => {
+    const cuota = await crearProducto({ name: 'Dominio anual', billingModel: 'subscription', interval: 'yearly', priceCents: 1500 });
+    let r = await call('POST', '/api/quotes', {
+      customerName: 'Cliente SL',
+      title: 'Dominio',
+      email: nuevoEmail(),
+      recurringStart: 'on_accept',
+      lines: [{ label: 'Dominio anual', qty: 1, unitCents: 1500, taxRate: 21, period: 'yearly', productId: cuota.id }],
+    });
+    expect(r.status, JSON.stringify(r.json)).toBe(201);
+    const id = r.json.quote.id;
+    expect(r.json.quote.lines[0].firstChargeMonths).toBeUndefined();
+    expect(r.json.quote.lines[0].condition).toBeUndefined();
+    r = await call('POST', `/api/quotes/${id}/send`, { sendEmail: false });
+    expect(r.status).toBe(200);
+    const aceptado = acceptQuote(getQuote(id)!, datosAceptacion(1), cliente);
+    const ws = getWorkspace(aceptado.quote.workspace_id!)!;
+    const primero = etiquetas(generateCycleDraft(ws, cicloDe(Date.now(), ws.billing_day)));
+    expect(primero.filter((l) => l.includes('Dominio anual'))).toHaveLength(1);
+  });
+
+  it('una línea de pago único de un producto de cuota aplazada no arrastra el aplazamiento', async () => {
+    const cuota = await crearProducto({ name: 'Soporte anual', billingModel: 'subscription', interval: 'yearly', priceCents: 9000, firstChargeMonths: 12 });
+    const r = await call('POST', '/api/quotes/preview', { lines: [{ label: 'Soporte, primer año', qty: 1, unitCents: 9000, taxRate: 21, period: 'once', productId: cuota.id }] });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(r.json.lines[0].firstChargeMonths).toBeUndefined();
+  });
+});
+
+describe('pausa, baja y días que no existen dentro del plazo', () => {
+  /** Cuenta con una renovación anual aplazada 12 meses, contratada por la vía directa. */
+  async function cuentaConRenovacion(nombre: string): Promise<{ wsId: string; subId: string; primera: number }> {
+    const cuota = await crearProducto({ name: `Renovación ${nombre}`, billingModel: 'subscription', interval: 'yearly', priceCents: 3000, firstChargeMonths: 12 });
+    const ws = await call('POST', '/api/workspaces', { name: `Cuenta ${nombre}` });
+    const wsId = ws.json.workspace?.id ?? ws.json.id;
+    const r = await call('POST', `/api/workspaces/${wsId}/subscriptions`, { productId: cuota.id });
+    expect(r.status, JSON.stringify(r.json)).toBe(201);
+    return { wsId, subId: r.json.subscription.id, primera: r.json.subscription.started_at };
+  }
+  const lineasDe = (wsId: string, ms: number, texto: string): string[] => {
+    const ws = getWorkspace(wsId)!;
+    return etiquetas(generateCycleDraft(ws, cicloDe(ms, ws.billing_day))).filter((l) => l.includes(texto));
+  };
+
+  it('pausada y reanudada antes de la primera cuota: se factura en su fecha, una vez', async () => {
+    const { wsId, subId, primera } = await cuentaConRenovacion('pausa');
+    let r = await call('PATCH', `/api/subscriptions/${subId}`, { status: 'paused' });
+    expect(r.status).toBe(200);
+    expect(lineasDe(wsId, Date.now(), 'Renovación pausa')).toHaveLength(0);
+    r = await call('PATCH', `/api/subscriptions/${subId}`, { status: 'active' });
+    expect(r.status).toBe(200);
+    // Reanudar no mueve la fecha de la primera cuota.
+    expect(listSubscriptions(wsId)[0].started_at).toBe(primera);
+    expect(lineasDe(wsId, Date.now(), 'Renovación pausa')).toHaveLength(0);
+    expect(lineasDe(wsId, primera, 'Renovación pausa')).toHaveLength(1);
+    expect(lineasDe(wsId, sumarMeses(primera, 1), 'Renovación pausa')).toHaveLength(0);
+  });
+
+  it('cancelada antes de la primera cuota: no se factura ni ahora ni en su fecha', async () => {
+    const { wsId, subId, primera } = await cuentaConRenovacion('baja');
+    const r = await call('PATCH', `/api/subscriptions/${subId}`, { status: 'cancelled' });
+    expect(r.status).toBe(200);
+    expect(lineasDe(wsId, Date.now(), 'Renovación baja')).toHaveLength(0);
+    expect(lineasDe(wsId, primera, 'Renovación baja')).toHaveLength(0);
+    expect(lineasDe(wsId, sumarMeses(primera, 12), 'Renovación baja')).toHaveLength(0);
+  });
+
+  it('una primera cuota a fin de febrero vence una vez cada año, también en bisiesto', async () => {
+    const { wsId } = await cuentaConRenovacion('febrero');
+    // Contratada un 31 de enero con un mes de plazo: la primera cuota es el 28 de febrero.
+    const primera = sumarMeses(new Date(2027, 0, 31, 12).getTime(), 1);
+    expect(new Date(primera).getDate()).toBe(28);
+    negocioRun('UPDATE workspace_subscriptions SET started_at = ?, status_changed_at = ? WHERE workspace_id = ?', primera, primera, wsId);
+    for (const anio of [2027, 2028, 2029]) {
+      const aniversario = new Date(anio, 1, 28, 12).getTime();
+      expect(lineasDe(wsId, aniversario, 'Renovación febrero'), String(anio)).toHaveLength(1);
+      // Ni el mes anterior ni el siguiente.
+      expect(lineasDe(wsId, sumarMeses(aniversario, -1), 'Renovación febrero'), `${anio} antes`).toHaveLength(0);
+      expect(lineasDe(wsId, sumarMeses(aniversario, 1), 'Renovación febrero'), `${anio} después`).toHaveLength(0);
+    }
+  });
+});
+
+describe('auditoría', () => {
+  it('editar el precio o la primera cuota deja el antes y el después', async () => {
+    const p = await crearProducto({ name: 'Renovación auditada', billingModel: 'subscription', interval: 'yearly', priceCents: 3000, firstChargeMonths: 12 });
+    const r = await call('PATCH', `/api/products/${p.id}`, { priceCents: 0, firstChargeMonths: 0 });
+    expect(r.status).toBe(200);
+    const fila = listAudit({ action: 'product_updated', limit: 5 }).find((a) => a.target_id === p.id)!;
+    expect(fila.detail).toContain('Renovación auditada');
+    expect(fila.detail).toContain('precio 30,00 EUR → 0,00 EUR');
+    expect(fila.detail).toContain('primera cuota 12 → 0 meses');
+    // Una edición que no toca el cobro no añade detalle.
+    await call('PATCH', `/api/products/${p.id}`, { description: 'Texto nuevo' });
+    const filas = listAudit({ action: 'product_updated', limit: 10 }).filter((a) => a.target_id === p.id);
+    expect(filas).toHaveLength(2);
+    expect(filas.filter((a) => (a.detail ?? '').includes('precio'))).toHaveLength(1);
+  });
+});
+
+describe('suscripción directa', () => {
+  it('aplica los meses del producto y admite indicar otros', async () => {
+    const cuota = await crearProducto({ name: 'Renovación directa', billingModel: 'subscription', interval: 'yearly', priceCents: 3000, firstChargeMonths: 12 });
+    const ws = await call('POST', '/api/workspaces', { name: 'Cuenta directa' });
+    expect(ws.status, JSON.stringify(ws.json)).toBeLessThan(300);
+    const wsId = ws.json.workspace?.id ?? ws.json.id;
+
+    const antes = Date.now();
+    let r = await call('POST', `/api/workspaces/${wsId}/subscriptions`, { productId: cuota.id });
+    expect(r.status, JSON.stringify(r.json)).toBe(201);
+    expect(r.json.subscription.started_at).toBeGreaterThanOrEqual(sumarMeses(antes, 12));
+
+    r = await call('POST', `/api/workspaces/${wsId}/subscriptions`, { productId: cuota.id, firstChargeMonths: 0 });
+    expect(r.status, JSON.stringify(r.json)).toBe(201);
+    expect(r.json.subscription.started_at).toBeLessThanOrEqual(Date.now());
+    expect(r.json.subscription.started_at).toBeGreaterThanOrEqual(antes);
+  });
+});

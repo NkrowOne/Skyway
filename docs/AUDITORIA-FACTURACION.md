@@ -71,7 +71,7 @@ dos están corregidos.
 | 18 | Pagos | En monedas **sin decimales** (JPY, KRW…) se enviaba a Stripe el importe en céntimos: cobro de 100 veces la factura. | `stripeAmount` convierte a la unidad mínima real de cada divisa, y la misma función se usa al conciliar el cobro. |
 | 19 | Fiscal | La rectificativa de anulación total no neteaba exactamente cero: negaba el **precio unitario** y volvía a multiplicar por la cantidad, reintroduciendo el redondeo con signo contrario. | Se niega el **importe ya calculado** de cada línea. Verificado que la reversa iguala exactamente la base original; desde la sexta tanda (nº 68) también la cuota de IVA y la de IRPF. |
 | 20 | Fiscal | El libro registro exportado incluía **borradores** (sin número ni fecha de expedición) y no seguía ningún orden. | El CSV recoge solo facturas expedidas —las anuladas sí, con su número, para justificar el hueco en la serie— y va ordenado por fecha de expedición y número. |
-| 21 | Fiscal | Se emitían facturas completas **sin NIF** del emisor ni del destinatario. | La emisión se bloquea con un mensaje accionable si falta la identificación fiscal del emisor o, salvo en la simplificada, la del cliente. El webhook de cobro queda **exento** a propósito: un pago ya realizado nunca debe quedarse sin registrar por un dato de configuración. |
+| 21 | Fiscal | Se emitían facturas completas **sin NIF** del emisor ni del destinatario. | La emisión se bloquea con un mensaje accionable si falta la identificación fiscal del emisor o, salvo en la simplificada, la del cliente. El webhook de cobro queda **exento** a propósito: un pago ya realizado nunca debe quedarse sin registrar por un dato de configuración. Desde el 21-12-2026 (encargo de Finanzas n.º 1): el NIF del cliente se comprueba con su control al guardarlo (ficha, alta en un paso, Área de clientes y aceptación), la factura completa exige también el domicilio del cliente, y una factura cobrada sin NIF o sin domicilio aparece en «Pendiente» como urgente para emitir la rectificativa. |
 | 22 | Contabilidad | Los totales y la gráfica sumaban facturas de divisas distintas y las etiquetaban con la moneda de la empresa. | Los totales se agrupan **por moneda**; los KPI y la serie son los de la moneda del emisor y el resto se desglosa aparte, sin sumarse. |
 | 23 | Panel | Tras «Generar ciclo», la lista de cargos pendientes quedaba obsoleta y dejaba «eliminar» un cargo ya facturado con un falso mensaje de éxito. | Las mutaciones de factura refrescan también la lista de suscripciones y cargos. |
 | 24 | Datos | Borrar un producto con suscripciones **canceladas** reventaba con un 500: `productInUse` las excluía, pero la clave foránea es `ON DELETE RESTRICT`. | `productInUse` cuenta cualquier suscripción que lo referencie, de modo que el producto se archiva en vez de intentar borrarse. |
@@ -116,7 +116,9 @@ descartar un hallazgo que no se sostenía:
   esquema, así que no existe el desbordamiento de fin de mes (un `billing_day`
   31 en febrero) que sí afectaría a `new Date(año, mes, día)`.
 - **Conservación fiscal**: borrar una cuenta con facturas emitidas se rechaza con
-  409 (la clave foránea las arrastraría en cascada); hay que suspenderla.
+  409 (la clave foránea las arrastraría en cascada); hay que suspenderla. Las
+  facturas nunca se borran solas: pasados 6 años desde su emisión, los plazos de
+  conservación (`plazos.ts`) abren un aviso para revisarlas con el asesor.
 - **Ventanas de consumo**: los rangos horarios son semiabiertos `[from, to)` en
   ambas consultas (`workspaceUsageRange`, `workspaceMeterUsage`), así que la hora
   frontera no se cuenta dos veces ni se pierde.
@@ -271,6 +273,19 @@ facturar un ciclo a mano o desatascarlo. El PDF de una factura puntual imprime
 
 Los puntos 2 y 3 se dejan conscientemente fuera: el negocio factura hoy solo en
 régimen general español.
+
+Cerrado en la tanda de renovaciones anuales (21-12-2026): la suspensión por
+impago para también la web y el correo de la cuenta y el pago los reactiva
+(solo lo que paró el impago); las cuotas anuales se recuerdan al cliente 30 y 7
+días antes (`billing.emailOnRenewal`, opt-in); y el dominio comprado por
+Nubimio ya no se renueva solo en Dondominio: se renueva por la API cuando la
+renovación consta cobrada, una vez por año (FUNCIONALIDAD §6.11.1). Queda
+abierto:
+
+5. **Cloudflare renueva sus dominios aunque no se cobre.** Su API de registro no
+   permite renovar a demanda, así que la renovación automática se queda
+   encendida y, si la renovación no se ha cobrado a 15 días de caducar, se avisa
+   a la administración para que la apague en su panel.
 
 ---
 

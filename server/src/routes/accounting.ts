@@ -4,7 +4,8 @@ import { z } from 'zod';
 import { requireAdmin, requireAuth } from '../auth';
 import { audit } from '../audit';
 import { exigirSesionDeSkyway } from '../gestionauth';
-import { getSetting, listAllInvoices, quoteRefsByInvoice, setSetting } from '../db';
+import { getInvoice, getSetting, listAllInvoices, listStripeCobros, quoteRefsByInvoice, setSetting } from '../db';
+import { facturasDelLibro, libroRegistroCsv } from '../libroregistro';
 import { getBillingAutomation, setBillingAutomation } from '../billingsettings';
 import {
   getBillingProfile,
@@ -18,9 +19,10 @@ import {
 import { mailReady } from '../correo';
 import { MailError, verifySmtp } from '../mailer';
 import { BillingProfile, InvoiceRow } from '../types';
-import { TRANSFER_COUNTRIES, getStripeBankTransfer, setStripeBankTransfer } from '../stripe';
 
 const profileSchema = z.object({
+  // Nombre comercial: encabeza presupuestos y facturas; vacío = la razón social.
+  tradeName: z.string().trim().max(120).optional(),
   companyName: z.string().trim().max(120).optional(),
   taxId: z.string().trim().max(60).optional(),
   address: z.string().trim().max(400).optional(),
@@ -49,9 +51,6 @@ const profileSchema = z.object({
   stripeSecretKey: z.string().trim().optional(),
   stripeWebhookSecret: z.string().trim().optional(),
   stripePublishableKey: z.string().trim().optional(),
-  // Transferencia por Stripe (IBAN virtual europeo de Stripe). España no: Stripe la retira.
-  stripeBankTransfer: z.boolean().optional(),
-  stripeBankTransferCountry: z.enum(TRANSFER_COUNTRIES).optional(),
   // Correo saliente para enviar la factura al cliente. La contraseña se guarda
   // pero nunca se devuelve (igual que las claves de Stripe).
   smtpHost: z.string().trim().max(200).optional(),
@@ -83,9 +82,6 @@ function cambiaCobroOCorreo(body: z.infer<typeof profileSchema>, current: Billin
   if (distinto(body.bankName, current.bankName) || distinto(body.accountHolder, current.accountHolder)) return true;
   if (secretoDistinto(body.stripeSecretKey, getStripeSecretKey()) || secretoDistinto(body.stripeWebhookSecret, getStripeWebhookSecret())) return true;
   if (distinto(body.stripePublishableKey, getStripePublishableKey())) return true;
-  const transferencia = getStripeBankTransfer();
-  if (body.stripeBankTransfer !== undefined && body.stripeBankTransfer !== transferencia.enabled) return true;
-  if (body.stripeBankTransferCountry !== undefined && body.stripeBankTransferCountry !== transferencia.country) return true;
   // Se compara con los ajustes tal como están guardados, no con
   // `getSmtpSettings()`, que da null en cuanto falta el servidor o el remitente.
   if (distinto(body.smtpHost, getSetting('smtpHost')) || distinto(body.smtpUser, getSetting('smtpUser'))) return true;
@@ -144,15 +140,6 @@ export function isOverdue(inv: InvoiceRow, termsDays: number, nowMs: number): bo
   return due != null && due < nowMs;
 }
 
-function csvEscape(v: unknown): string {
-  let s = v == null ? '' : String(v);
-  // Anti-inyección de fórmulas: Excel/Sheets ejecutan como fórmula una celda que
-  // empiece por = + @ (o tab/CR) —o por - cuando no es un número—. Se antepone un
-  // apóstrofo para neutralizarla, respetando los importes negativos legítimos.
-  if (/^[=+@\t\r]/.test(s) || (s[0] === '-' && !/^-\d/.test(s))) s = `'${s}`;
-  return /[",\n;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-}
-
 export async function accountingRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('preHandler', requireAuth);
   app.addHook('preHandler', requireAdmin);
@@ -164,8 +151,8 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
       hasSecretKey: !!getStripeSecretKey(),
       hasWebhookSecret: !!getStripeWebhookSecret(),
       publishableKey: getStripePublishableKey() ?? '',
-      bankTransfer: getStripeBankTransfer().enabled,
-      bankTransferCountry: getStripeBankTransfer().country,
+      // La transferencia por Stripe está retirada (ver `stripe.ts`): siempre false.
+      bankTransfer: false,
     },
     invoiceSeq: parseInt(getSetting('billing.invoiceSeq') || '0', 10) || 0,
     smtp: (() => {
@@ -197,6 +184,7 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
       return exigirSesionDeSkyway(reply, 'La cuenta bancaria, Stripe y el correo saliente se cambian en Skyway, con la sesión iniciada.');
     }
     const next: BillingProfile = {
+      tradeName: body.tradeName ?? current.tradeName,
       companyName: body.companyName ?? current.companyName,
       taxId: body.taxId ?? current.taxId,
       address: body.address ?? current.address,
@@ -219,7 +207,6 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     if (body.stripeSecretKey !== undefined) setSetting('stripeSecretKey', body.stripeSecretKey || null);
     if (body.stripeWebhookSecret !== undefined) setSetting('stripeWebhookSecret', body.stripeWebhookSecret || null);
     if (body.stripePublishableKey !== undefined) setSetting('stripePublishableKey', body.stripePublishableKey || null);
-    setStripeBankTransfer({ enabled: body.stripeBankTransfer, country: body.stripeBankTransferCountry });
     setSmtpSettings({
       host: body.smtpHost,
       port: body.smtpPort,
@@ -234,8 +221,8 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     // Con Mailway como transporte el correo sigue saliendo y no se toca.
     if (body.smtpHost !== undefined && !body.smtpHost.trim() && !mailReady()) {
       const auto = getBillingAutomation();
-      if (auto.emailOnIssue || auto.emailOnOverdue) {
-        setBillingAutomation({ emailOnIssue: false, emailOnOverdue: false });
+      if (auto.emailOnIssue || auto.emailOnOverdue || auto.emailOnRenewal) {
+        setBillingAutomation({ emailOnIssue: false, emailOnOverdue: false, emailOnRenewal: false });
         audit(req, 'billing_email_on_issue_off', { type: 'system', id: 'billing', detail: 'sin correo saliente' });
       }
     }
@@ -256,6 +243,7 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
         dunningCancelDays: z.coerce.number().int().min(0).max(365).optional(),
         emailOnIssue: z.boolean().optional(),
         emailOnOverdue: z.boolean().optional(),
+        emailOnRenewal: z.boolean().optional(),
       })
       .parse(req.body ?? {});
     // La cancelación nunca puede preceder a la suspensión: se validan los valores ya fusionados.
@@ -272,6 +260,9 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     }
     if (body.emailOnOverdue === true && !mailReady()) {
       return reply.code(400).send({ error: 'Configura primero el correo saliente para poder avisar a los clientes.' });
+    }
+    if (body.emailOnRenewal === true && !mailReady()) {
+      return reply.code(400).send({ error: 'Configura primero el correo saliente para poder recordar las renovaciones a los clientes.' });
     }
     const automation = setBillingAutomation(body);
     audit(req, 'billing_automation_updated', { type: 'system', id: 'billing', detail: `auto-emisión ${automation.autoIssue ? 'on' : 'off'}` });
@@ -445,48 +436,66 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     };
   });
 
+  // Cuadre de los cobros de Stripe de un mes (o de un año sin `month`): por
+  // cada cobro, bruto, comisión, neto e ingreso al banco, y los totales por
+  // moneda. La comisión del mes es un gasto (encargo de Finanzas n.º 2).
+  app.get('/api/accounting/stripe', async (req, reply) => {
+    const q = z
+      .object({ year: z.coerce.number().int().min(2020).max(2100), month: z.coerce.number().int().min(1).max(12).optional() })
+      .safeParse(req.query ?? {});
+    if (!q.success) return reply.code(400).send({ error: 'Indica el año y, si quieres, el mes.', code: 'validation' });
+    const { year, month } = q.data;
+    // Mes natural en la hora del servidor, como el resto de la contabilidad.
+    const desde = new Date(year, (month ?? 1) - 1, 1).getTime();
+    const hasta = month ? new Date(year, month, 1).getTime() : new Date(year + 1, 0, 1).getTime();
+    const cobros = listStripeCobros(desde, hasta);
+    const facturas = new Map(cobros.map((c) => [c.invoice_id, getInvoice(c.invoice_id)]));
+    const totales = new Map<string, { currency: string; bruto: number; comision: number; neto: number; ingresado: number; sinCuadrar: number }>();
+    for (const c of cobros) {
+      const moneda = (c.currency ?? facturas.get(c.invoice_id)?.currency ?? 'EUR').toUpperCase();
+      const t = totales.get(moneda) ?? { currency: moneda, bruto: 0, comision: 0, neto: 0, ingresado: 0, sinCuadrar: 0 };
+      totales.set(moneda, t);
+      if (c.fee_cents === null) {
+        t.sinCuadrar += 1;
+        continue;
+      }
+      t.bruto += c.amount_cents ?? 0;
+      t.comision += c.fee_cents;
+      t.neto += c.net_cents ?? 0;
+      if (c.payout_status === 'paid') t.ingresado += c.net_cents ?? 0;
+    }
+    return {
+      year,
+      month: month ?? null,
+      cobros: cobros.map((c) => {
+        const f = facturas.get(c.invoice_id);
+        return {
+          id: c.id,
+          invoiceId: c.invoice_id,
+          invoiceNumber: f?.number ?? null,
+          workspaceId: c.workspace_id,
+          paidAt: c.paid_at,
+          currency: c.currency ?? f?.currency ?? null,
+          amountCents: c.amount_cents,
+          feeCents: c.fee_cents,
+          netCents: c.net_cents,
+          availableAt: c.available_at,
+          payoutId: c.payout_id,
+          payoutArrivalAt: c.payout_arrival_at,
+          payoutStatus: c.payout_status,
+          cuadrado: c.fee_cents !== null,
+        };
+      }),
+      totales: [...totales.values()],
+    };
+  });
+
   // Exportación CSV para la contabilidad de la empresa.
   app.get('/api/accounting/export.csv', async (req, reply) => {
-    // El libro registro recoge las facturas EXPEDIDAS: los borradores no lo son
-    // (no tienen número ni fecha de expedición) y colarlos descuadra el libro.
-    // Las anuladas sí constan, con su número, para justificar el hueco en la serie.
-    const rows = listAllInvoices()
-      // Expedida = tiene fecha de expedición. Filtrar solo por estado colaba los
-      // borradores ANULADOS, que entran sin número ni fecha pero con base e IVA.
-      .filter((i) => i.status !== 'draft' && i.issued_at != null)
-      .sort((a, b) => (a.issued_at ?? a.created_at) - (b.issued_at ?? b.created_at) || (a.number ?? '').localeCompare(b.number ?? ''));
-    // Libro registro de facturas emitidas: nº, tipo, NIF del receptor, base, IVA,
-    // IRPF y total, según lo que la AEAT espera para la contabilidad.
-    const header = ['numero', 'tipo', 'cliente', 'nif_cliente', 'estado', 'fecha_expedicion', 'periodo_inicio', 'periodo_fin', 'base_imponible', 'iva', 'irpf', 'total', 'moneda', 'metodo_pago', 'pagada'];
-    const iso = (ms: number | null) => (ms ? new Date(ms).toISOString().slice(0, 10) : '');
-    const money = (c: number) => (c / 100).toFixed(2);
-    const lines = [header.join(',')];
-    for (const i of rows) {
-      lines.push(
-        [
-          i.number ?? '',
-          i.invoice_type,
-          (i as any).workspace_name ?? '',
-          i.client_tax_id ?? '',
-          i.status,
-          iso(i.issued_at),
-          iso(i.period_start),
-          iso(i.period_end),
-          money(i.subtotal_cents),
-          money(i.tax_cents),
-          money(i.irpf_cents),
-          money(i.total_cents),
-          i.currency,
-          i.payment_method ?? '',
-          iso(i.paid_at),
-        ]
-          .map(csvEscape)
-          .join(','),
-      );
-    }
+    const rows = facturasDelLibro();
     audit(req, 'accounting_exported', { type: 'system', id: 'accounting', detail: `${rows.length} facturas` });
     reply.header('Content-Disposition', 'attachment; filename="contabilidad-skyway.csv"');
     reply.type('text/csv; charset=utf-8');
-    return lines.join('\n');
+    return libroRegistroCsv(rows);
   });
 }

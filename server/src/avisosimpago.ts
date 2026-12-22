@@ -10,11 +10,12 @@
  */
 import { auditSystem } from './audit';
 import { fireWorkspaceAlert } from './alerts';
-import { brandName, portalPublicUrl, sendBrandMail } from './brandmail';
+import { brandName, fechaCorreo, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
 import { getBillingProfile } from './company';
 import { mailReady } from './correo';
 import { getWorkspace } from './db';
 import { InvoiceRow } from './types';
+import { conceptoTransferencia, titularCuenta } from './util';
 
 const DAY = 86_400_000;
 
@@ -42,34 +43,50 @@ function importe(cents: number, currency: string): string {
 }
 
 function fecha(ms: number): string {
-  const d = new Date(ms);
-  return `${String(d.getUTCDate()).padStart(2, '0')}/${String(d.getUTCMonth() + 1).padStart(2, '0')}/${d.getUTCFullYear()}`;
+  return fechaCorreo(ms);
 }
 
 /**
- * Texto del aviso de cada etapa. Pura, para probarla sin correo: solo dice lo
- * que de verdad ocurre (se suspenden las claves de IA y las suscripciones; el
- * resto del servicio no se toca desde aquí).
+ * Texto del aviso de cada etapa. Pura, para probarla sin correo. De usted
+ * (decisión del 21-12-2026: con los clientes, trato formal en los correos) y
+ * solo con lo que de verdad ocurre: se paran la web y el acceso al correo (el
+ * correo que llega se sigue recibiendo) y se suspenden las claves de IA y las
+ * suscripciones (`billingauto.ts` y `corteimpago.ts`). Los datos (facturas,
+ * vencimiento, importe) van en el resumen, no en las frases.
  */
-export function textoAvisoImpago(a: AvisoImpago, marca: string): { subject: string; heading: string; paragraphs: string[]; footnote: string } {
+export function textoAvisoImpago(
+  a: AvisoImpago,
+  marca: string,
+): { subject: string; label: string; preheader: string; heading: string; paragraphs: string[]; details: { label: string; value: string }[]; footnote: string } {
   const moneda = a.vencidas[0]?.currency ?? 'EUR';
   const total = importe(a.saldoCents, moneda);
   const numeros = a.vencidas.map((i) => i.number ?? '').filter(Boolean);
-  const cuales =
-    numeros.length === 1 ? `La factura ${numeros[0]}` : numeros.length > 1 ? `Las facturas ${numeros.slice(0, 6).join(', ')}${numeros.length > 6 ? '…' : ''}` : 'Una factura';
-  const verbo = numeros.length > 1 ? 'vencieron' : 'venció';
-  const sigue = numeros.length > 1 ? 'siguen pendientes' : 'sigue pendiente';
-  const yaPagada = 'Si ya has realizado el pago, no es necesario que hagas nada: lo registraremos en cuanto lo recibamos.';
+  const varias = numeros.length > 1;
+  const details = [
+    ...(numeros.length > 0
+      ? [{ label: varias ? 'Facturas' : 'Factura', value: `${numeros.slice(0, 6).join(', ')}${numeros.length > 6 ? '…' : ''}` }]
+      : []),
+    { label: 'Vencimiento', value: fecha(a.vencioMs) },
+    { label: 'Importe pendiente', value: total },
+  ];
+  const yaPagada = 'Si ya ha realizado el pago, no es necesario que haga nada: lo registraremos en cuanto lo recibamos.';
+  const pendiente = varias ? 'Las facturas indicadas en el resumen han vencido y siguen pendientes de pago.' : 'La factura indicada en el resumen ha vencido y sigue pendiente de pago.';
   if (a.etapa === 1) {
     const corte = a.vencioMs + a.graceDays * DAY;
     return {
-      subject: `Factura pendiente de pago · ${marca}`,
-      heading: 'Tienes una factura pendiente de pago',
+      subject: `${varias ? 'Facturas pendientes' : 'Factura pendiente'} de pago · ${marca}`,
+      label: 'Pago',
+      preheader: varias ? 'Tiene facturas vencidas pendientes de pago.' : 'Tiene una factura vencida pendiente de pago.',
+      heading: varias ? 'Tiene facturas pendientes de pago' : 'Tiene una factura pendiente de pago',
       paragraphs: [
-        'Hola:',
-        `${cuales} ${verbo} el ${fecha(a.vencioMs)} y ${sigue} de pago. El importe pendiente es de ${total}.`,
-        ...(a.graceDays > 0 ? [`Si no se recibe el pago antes del ${fecha(corte)}, se suspenderán las claves de IA y las suscripciones de la cuenta hasta regularizarlo.`] : []),
+        pendiente,
+        ...(a.graceDays > 0
+          ? [
+              `Si no se recibe el pago antes del **${fecha(corte)}**, se suspenderán la web, el acceso al correo, las claves de IA y las suscripciones de la cuenta hasta regularizarlo. El correo que llegue a los buzones se seguirá recibiendo.`,
+            ]
+          : []),
       ],
+      details: [...details, ...(a.graceDays > 0 ? [{ label: 'Suspensión prevista', value: fecha(corte) }] : [])],
       footnote: yaPagada,
     };
   }
@@ -77,24 +94,28 @@ export function textoAvisoImpago(a: AvisoImpago, marca: string): { subject: stri
     const corte = a.vencioMs + a.cancelDays * DAY;
     return {
       subject: `Servicio suspendido por falta de pago · ${marca}`,
+      label: 'Pago',
+      preheader: 'Se han suspendido los servicios de su cuenta hasta recibir el pago.',
       heading: 'Servicio suspendido por falta de pago',
       paragraphs: [
-        'Hola:',
-        `${cuales} ${verbo} el ${fecha(a.vencioMs)} y ${sigue} de pago (${total}). Se han suspendido las claves de IA y las suscripciones de la cuenta.`,
-        'Se reactivan automáticamente en cuanto se reciba el pago.',
-        ...(a.cancelDays > a.graceDays ? [`Si no se recibe el pago antes del ${fecha(corte)}, se cancelarán.`] : []),
+        `${pendiente} Se han suspendido la web, el acceso al correo, las claves de IA y las suscripciones de la cuenta. El correo que llegue a los buzones se sigue recibiendo.`,
+        'Todo se reactiva automáticamente en cuanto se reciba el pago.',
+        ...(a.cancelDays > a.graceDays ? [`Si no se recibe el pago antes del **${fecha(corte)}**, se cancelarán las claves de IA y las suscripciones.`] : []),
       ],
+      details: [...details, ...(a.cancelDays > a.graceDays ? [{ label: 'Cancelación prevista', value: fecha(corte) }] : [])],
       footnote: yaPagada,
     };
   }
   return {
     subject: `Servicios cancelados por falta de pago · ${marca}`,
+    label: 'Pago',
+    preheader: 'Se han cancelado las suscripciones y las claves de IA de su cuenta.',
     heading: 'Servicios cancelados por falta de pago',
     paragraphs: [
-      'Hola:',
-      `${cuales} ${verbo} el ${fecha(a.vencioMs)} y ${sigue} de pago (${total}). Se han cancelado las suscripciones y las claves de IA de la cuenta.`,
-      'Las facturas emitidas siguen pendientes. Para recuperar el servicio, responde a este correo.',
+      `${pendiente} Se han cancelado las suscripciones y las claves de IA de la cuenta, y la web y el acceso al correo siguen suspendidos.`,
+      'Las facturas emitidas siguen pendientes. Al recibir el pago se reactivan la web y el correo; para recuperar el resto del servicio, responda a este correo.',
     ],
+    details,
     footnote: yaPagada,
   };
 }
@@ -129,9 +150,7 @@ export async function enviarAvisoDeImpago(a: AvisoImpago): Promise<boolean> {
     const profile = getBillingProfile();
     const marca = brandName();
     const texto = textoAvisoImpago(a, marca);
-    const moneda = a.vencidas[0].currency;
-    const titular = profile.accountHolder?.trim() || profile.companyName;
-    const concepto = a.vencidas.map((i) => i.number ?? '').filter(Boolean).slice(0, 3).join(' ');
+    const concepto = a.vencidas.map((i) => conceptoTransferencia(i.number ?? '')).filter(Boolean).slice(0, 3).join(' ');
     const base = portalPublicUrl();
     const res = await sendBrandMail({
       to: destino,
@@ -139,18 +158,26 @@ export async function enviarAvisoDeImpago(a: AvisoImpago): Promise<boolean> {
       kind: 'invoice_overdue',
       workspaceId: ws.id,
       replyTo: profile.email || undefined,
+      formal: true,
       subject: texto.subject,
+      label: texto.label,
+      preheader: texto.preheader,
       heading: texto.heading,
-      paragraphs: texto.paragraphs,
+      paragraphs: [
+        saludoCorreo(ws.contact_name || ws.name),
+        ...texto.paragraphs,
+        ...(profile.iban ? ['Puede pagar por transferencia bancaria con los datos del resumen.'] : []),
+      ],
+      // Con el titular de la cuenta junto al IBAN: el banco del cliente lo comprueba
+      // (decisión del presidente, 21-12-2026).
       details: [
-        { label: 'Importe pendiente', value: importe(a.saldoCents, moneda) },
-        { label: 'Vencimiento', value: fecha(a.vencioMs) },
+        ...texto.details,
         ...(profile.iban ? [{ label: 'IBAN', value: profile.iban }] : []),
+        ...(profile.iban && titularCuenta(profile) ? [{ label: 'Titular de la cuenta', value: titularCuenta(profile) }] : []),
         ...(profile.iban && profile.bic ? [{ label: 'BIC', value: profile.bic }] : []),
-        ...(profile.iban && titular ? [{ label: 'Titular', value: titular }] : []),
         ...(profile.iban && concepto ? [{ label: 'Concepto', value: concepto }] : []),
       ],
-      action: base ? { label: 'Ver mis facturas', url: `${base}/clientes/facturas` } : undefined,
+      action: base ? { label: 'Ver las facturas', url: `${base}/clientes/facturas` } : undefined,
       footnote: texto.footnote,
       idempotencyKey: `impago:${ws.id}:${a.etapa}:${a.vencidas[0].id}`,
     });

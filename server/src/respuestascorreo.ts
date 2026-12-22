@@ -25,6 +25,11 @@ interface AjustesGuardados {
   sessionUrl?: string;
   usuario?: string;
   buzon?: string;
+  /**
+   * La contraseña la creó Skyway en Mailway (`respuestasmailway.ts`): buzón y
+   * contraseña de aplicación de Mailway, para revocarla al cambiarla.
+   */
+  mailway?: { mailboxId: string; appPasswordId: string };
 }
 
 export interface VistaAjustesRespuestas {
@@ -66,9 +71,34 @@ export function guardarAjustesRespuestas(c: { sessionUrl: string; usuario: strin
     setSetting(SECRETO, null);
     return vistaAjustesRespuestas();
   }
-  setSetting(AJUSTES, JSON.stringify({ sessionUrl: c.sessionUrl, usuario: c.usuario, buzon: c.buzon }));
+  const antes = ajustes();
+  // Una contraseña creada por Skyway sigue siéndolo mientras no se ponga otra a mano.
+  const mailway = c.clave === undefined ? antes.mailway : undefined;
+  setSetting(AJUSTES, JSON.stringify({ sessionUrl: c.sessionUrl, usuario: c.usuario, buzon: c.buzon, ...(mailway ? { mailway } : {}) }));
   if (c.clave === null) setSetting(SECRETO, null);
   else if (c.clave) setSetting(SECRETO, cifrarSecreto(c.clave));
+  return vistaAjustesRespuestas();
+}
+
+/** La contraseña de aplicación que creó Skyway en Mailway para el buzón de respuestas, si la hay. */
+export function contrasenaMailwayDeRespuestas(): { mailboxId: string; appPasswordId: string } | null {
+  return ajustes().mailway ?? null;
+}
+
+/** Guarda lo que creó Skyway en Mailway: la clave cifrada y de dónde salió. Nunca se devuelve. */
+export function guardarRespuestasDeMailway(c: {
+  sessionUrl: string;
+  usuario: string;
+  buzon: string;
+  clave: string;
+  mailboxId: string;
+  appPasswordId: string;
+}): VistaAjustesRespuestas {
+  setSetting(
+    AJUSTES,
+    JSON.stringify({ sessionUrl: c.sessionUrl, usuario: c.usuario, buzon: c.buzon, mailway: { mailboxId: c.mailboxId, appPasswordId: c.appPasswordId } }),
+  );
+  setSetting(SECRETO, cifrarSecreto(c.clave));
   return vistaAjustesRespuestas();
 }
 

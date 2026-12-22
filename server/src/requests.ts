@@ -7,6 +7,7 @@
  */
 import { auditSystem } from './audit';
 import { adminNotifyEmail, canSendMail, notifyAdmin, sendBrandMail } from './brandmail';
+import { skywayPublicUrl } from './sso';
 import { getWorkspace, negocioAll, negocioGet, negocioRun } from './db';
 import { QuoteError } from './quotes';
 import { id as newId, safeParse } from './util';
@@ -363,16 +364,23 @@ async function enviarResumen(): Promise<void> {
   const to = adminNotifyEmail();
   if (!to) return;
   const una = filas.length === 1 ? filas[0] : null;
+  const panel = skywayPublicUrl();
   const res = await sendBrandMail({
     to,
     kind: 'admin_notice',
     workspaceId: una?.workspaceId ?? null,
+    internal: true,
+    label: 'Solicitud',
+    preheader: una
+      ? `${una.company || una.name} ha enviado una solicitud. Puedes contestar respondiendo a este correo.`
+      : `Han llegado ${filas.length} solicitudes nuevas.`,
+    action: panel ? { label: una ? 'Abrir la solicitud' : 'Ver las solicitudes', url: una ? `${panel}/requests?id=${una.id}` : `${panel}/requests` } : undefined,
     subject: una ? `Solicitud nueva de ${KIND_LABEL[una.kind]}: ${una.company || una.name}` : `${filas.length} solicitudes nuevas`,
     heading: una ? `Solicitud nueva de ${KIND_LABEL[una.kind]}` : `${filas.length} solicitudes nuevas`,
     paragraphs: una
       ? [una.message]
       : [
-          'Se han recibido estas solicitudes:',
+          'Han llegado estas solicitudes:',
           ...filas.slice(0, 10).map((r) => `· ${r.company || r.name} (${KIND_LABEL[r.kind]})${r.subject ? `: ${r.subject}` : ''}`),
           ...(filas.length > 10 ? [`Y ${filas.length - 10} más. Consúltalas en el panel, en «Solicitudes».`] : []),
         ],
@@ -388,6 +396,7 @@ async function enviarResumen(): Promise<void> {
             .map(([k, v]) => ({ label: k, value: Array.isArray(v) ? v.join(', ') : v })),
         ]
       : undefined,
+    footnote: una ? 'Para contestar, responde a este correo: la respuesta le llega al cliente.' : undefined,
     replyTo: una?.email,
   });
   if (!res.ok) auditSystem('request_email_failed', res.error);

@@ -132,6 +132,7 @@ import { escribirArchivo, leerArchivo, listarSitio, MAX_BYTES_SITIO } from '../s
 import type { ImageConfig, UserRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
 import { MW_BASE, MW_TOKEN, fakeFetch, mw } from './mailwayfake';
+import { ACEPTA_LEGAL, configurarLegal } from './legal-helper';
 
 // El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
 type Json = any;
@@ -162,7 +163,7 @@ async function call(method: 'GET' | 'POST', url: string, headers: Record<string,
 
 let n = 0;
 const nuevoCorreo = () => `cliente${++n}@negocio.test`;
-const aceptar = (version: number) => ({ version, name: 'Ana García', taxId: 'B12345678', address: 'Calle Mayor 1, 28001 Madrid', country: 'ES', acceptTerms: true as const });
+const aceptar = (version: number) => ({ version, name: 'Ana García', taxId: 'B12345674', address: 'Calle Mayor 1, 28001 Madrid', country: 'ES', acceptTerms: true as const, ...ACEPTA_LEGAL });
 
 /** Presupuesto enviado, aceptado por el enlace del cliente y cobrado. Devuelve su id y el correo del cliente. */
 async function contratarYCobrar(opts: { conDominio: boolean; maqueta?: string | null; negocio?: string }): Promise<{ quoteId: string; email: string; workspaceId: string }> {
@@ -208,6 +209,7 @@ function tokenDe(email: string): string {
 
 beforeAll(async () => {
   initDb();
+  configurarLegal();
   vi.stubGlobal('fetch', vi.fn(fakeFetch));
   adminUser = createUser('admin@test.local', hashPassword('secreto123'), 'admin');
   const secret = `${API_TOKEN_PREFIX}${randomToken(24)}`;
@@ -272,7 +274,8 @@ describe('inicio tras el cobro', () => {
     expect(correo.replyTo).toBe('respuestas@nubimio.test');
     // Un botón por opción, que solo abre la confirmación (?elegir=).
     expect((correo.html.match(/\?elegir=/g) ?? []).length).toBe(opciones.length);
-    expect(correo.html).toContain('copie esta dirección');
+    // La dirección en texto solo se repite en los correos de acceso (el del buzón, al final).
+    expect(correo.html).not.toContain('copie esta dirección');
     expect(listProvisionJobs({ quoteId }).every((j) => j.status === 'done')).toBe(true);
 
     // Repetir el trabajo no duplica el alta ni el correo.
@@ -349,6 +352,14 @@ describe('página del dominio (portal)', () => {
     // Correo final con el enlace de configuración del buzón.
     const final = correosA(email).find((c) => c.subject.startsWith('Su web y su correo ya funcionan'))!;
     expect(final.html).toContain('/conectar/');
+    expect(final.html).toContain('copie esta dirección');
+
+    // Caduca: 7 días después de cerrar el alta el enlace ya no abre nada.
+    const { enlaceCaducado } = await import('../src/altaweb');
+    const cerrada = altaDe(quoteId);
+    expect(enlaceCaducado(cerrada, Date.now())).toBe(false);
+    expect(enlaceCaducado(cerrada, (cerrada.hecha_at ?? Date.now()) + 8 * 86_400_000)).toBe(true);
+    expect(enlaceCaducado({ ...cerrada, estado: 'esperando_dominio' }, cerrada.created_at + 91 * 86_400_000)).toBe(true);
 
     // Cerrada: ya no se puede elegir otra vez.
     r = await call('POST', `/api/portal/altas/${token}/elegir`, portal, { dominio: 'otro.es' });

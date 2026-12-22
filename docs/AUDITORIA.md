@@ -346,6 +346,41 @@ a la copia antes de que se pare (la ruta temporal de `relevotraefik.ts`).
   actualización (05:30 por defecto). Lo prueban
   `server/test/actualizacion-automatica.test.ts` (el script real con dobles de
   docker, curl y systemctl) y `server/test/herramientas.test.ts`.
+- **Órdenes del panel al servidor** (0.49.0, FUNCIONALIDAD §9.2): un token de
+  administrador puede actualizar y reiniciar Skyway y Mailway. Se instalan
+  desactivadas y solo se activan con `sudo skyway ordenes on`. La petición solo
+  lleva acción, pieza y motivo; el host tiene su propia lista cerrada, descarta
+  (y avisa) cualquier fichero con otra cosa, no sigue enlaces y solo actualiza a
+  la punta de `main` con la CI en verde. Tope de 6 por hora y 2 minutos entre
+  órdenes, aplicados también en el host. **Límite conocido**: el contenedor del
+  panel corre como root y monta `docker.sock`, así que los permisos de la
+  carpeta de peticiones no lo frenan; por eso el host trata su contenido como no
+  fiable y guarda el estado y la activación fuera del volumen. Lo prueba
+  `server/test/ordenes.test.ts`.
+- **Copias externas** (0.41.0, `docs/COPIAS.md`): todo sale del servidor
+  cifrado por restic (AES-256) con una contraseña que solo está en
+  `/etc/skyway-copias/contrasena` (root, 600) y en los datos de recuperación
+  que el operador guarda fuera; las credenciales del S3 viven en `s3.env`
+  (root, 600) y llegan a los contenedores de restic y de la CLI de AWS por
+  fichero, nunca como argumento. Ni los registros, ni el estado que lee el
+  panel, ni los manifiestos llevan secretos (los inventarios de Skyway y de
+  Mailway los excluyen y sus pruebas lo comprueban). El panel no ejecuta nada
+  en el host: solo lee `DATA_DIR/copias` y deja peticiones que el host valida
+  con una lista blanca (copia, comprobación y kit; nunca restaurar); la
+  descarga del kit exige sesión de administrador en el navegador y el kit se
+  borra a las 24 horas. Con el bloqueo de objetos del bucket, quien entrara en
+  el servidor con su clave no podría borrar las copias (solo añadir marcas),
+  y `skyway copias recuperar-bucket` lo deshace con la clave de
+  administración, que no se guarda. Con Backblaze B2, `configurar` crea la
+  clave del servidor con su API nativo, limitada al bucket y sin
+  `bypassGovernance` (las que se crean en su web pueden llevarlo), y
+  `recuperar-bucket` usa una clave temporal de una hora, creada con la clave
+  maestra y borrada al terminar; la clave maestra nunca se guarda. La copia pausa los contenedores unos
+  segundos y siempre los reanuda (también si falla o se interrumpe), con un
+  tope (`PAUSA_MAXIMA`). Lo prueban `scripts/copias/prueba-real.sh` (Docker,
+  restic y un S3 local con bloqueo, en `.github/workflows/copias.yml`),
+  `server/test/copias-herramienta.test.ts`, `copias-externas.test.ts` y
+  `copias-cobertura.test.ts`.
 
 - **Gestión del cliente, enlaces de contraseña, claves de fichero y servidores
   remotos** (revisión del código de `cuentacorreo.ts`, `routes/portalgestion.ts`,

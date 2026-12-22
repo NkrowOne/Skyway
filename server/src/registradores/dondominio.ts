@@ -11,9 +11,23 @@
  * - `domain/create` `{domain, period, premium, nameservers, ownerContact*}`.
  * - `domain/getinfo` `{domain, infoType: status}` y `domain/getauthcode`
  *   `{domain}` → `responseData.authcode`.
+ * - `domain/update` `{domain, updateType: renewalMode, renewalMode}` con
+ *   `autorenew`, `manual` o `letexpire`: Nubimio deja cada dominio en `manual`
+ *   y lo renueva solo tras cobrar la renovación al cliente.
+ * - `domain/renew` `{domain, curExpDate (AAAAMMDD), period}`: renueva; pide la
+ *   caducidad actual precisamente para que una orden repetida no renueve dos
+ *   veces el mismo año.
+ * Comprobado (21-12-2026) contra el SDK oficial (github.com/dondominio/sdk-php,
+ * `src/Wrappers/Domain.php`): `domain/update` admite `updateType: renewalMode`
+ * con `autorenew`, `manual` o `letexpire`; `domain/renew` pide `curExpDate`
+ * (AAAAMMDD o AAAA-MM-DD) y admite `period`; `tsExpir` es el campo de la
+ * caducidad de cada dominio (lo usan sus ejemplos).
  * SIN CONFIRMAR en la documentación: los campos de la respuesta de
  * `domain/create` (se lee `responseData.domains[0].domainID` si viene) y si
- * `domain/check` admite varios dominios a la vez (se pregunta de uno en uno).
+ * `domain/check` admite varios dominios a la vez (se pregunta de uno en uno);
+ * el formato de la caducidad `tsExpir` (se acepta «AAAA-MM-DD» con o sin hora,
+ * en `responseData` o en `responseData.domains[0]`; si no se entiende, quien
+ * llama la calcula).
  *
  * La contraseña solo viaja en el cuerpo de la petición: nunca en un mensaje.
  */
@@ -128,7 +142,7 @@ export interface DdTitular {
 export async function registrarDd(
   cred: DdCredenciales,
   i: { dominio: string; titular: DdTitular; nameServers: string[]; premium: boolean },
-): Promise<{ referencia: string | null }> {
+): Promise<{ referencia: string | null; expiraMs: number | null }> {
   const t = i.titular;
   const params: Record<string, string> = {
     domain: i.dominio,
@@ -151,7 +165,76 @@ export async function registrarDd(
   const data = await llamar(cred, 'domain/create', params);
   const d = Array.isArray(data.domains) ? data.domains[0] : undefined;
   const ref = d?.domainID ?? d?.domainId ?? null;
-  return { referencia: ref == null ? null : String(ref) };
+  return { referencia: ref == null ? null : String(ref), expiraMs: caducidadDe(d) };
+}
+
+/** Caducidad `tsExpir` de Dondominio («AAAA-MM-DD», con o sin hora) en milisegundos UTC, o null. */
+export function caducidadDe(d: Record<string, any> | undefined | null): number | null {
+  const t = d?.tsExpir;
+  if (typeof t !== 'string') return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(t.trim());
+  if (!m) return null;
+  const ms = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function aaaammdd(ms: number): string {
+  const d = new Date(ms);
+  return `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, '0')}${String(d.getUTCDate()).padStart(2, '0')}`;
+}
+
+/**
+ * Deja el dominio en renovación manual: Dondominio ya no lo renueva solo (ni
+ * lo cobra) al caducar. Es la condición para renovar solo lo que el cliente ha
+ * pagado.
+ */
+export async function renovacionManualDd(cred: DdCredenciales, dominio: string): Promise<void> {
+  await llamar(cred, 'domain/update', { domain: dominio, updateType: 'renewalMode', renewalMode: 'manual' });
+}
+
+/**
+ * Servidores de nombres que tiene el dominio en Dondominio (`domain/getinfo`
+ * con `infoType: nameservers`), en minúsculas. Se aceptan las dos formas en que
+ * puede venir la lista: textos o filas con `name`.
+ */
+export async function nameserversDd(cred: DdCredenciales, dominio: string): Promise<string[]> {
+  const data = await llamar(cred, 'domain/getinfo', { domain: dominio, infoType: 'nameservers' });
+  const lista = Array.isArray(data.nameservers) ? data.nameservers : Array.isArray(data.domains?.[0]?.nameservers) ? data.domains[0].nameservers : [];
+  return lista
+    .map((n: unknown) => (typeof n === 'string' ? n : typeof (n as { name?: unknown })?.name === 'string' ? (n as { name: string }).name : ''))
+    .map((n: string) => n.trim().toLowerCase().replace(/\.$/, ''))
+    .filter(Boolean);
+}
+
+const HOST_NS_RE = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])$/;
+
+/** ¿Es un nombre de host completo? Sin comas ni espacios: la lista viaja separada por comas. */
+export function nameserverValido(ns: string): boolean {
+  return HOST_NS_RE.test(ns);
+}
+
+/** Pone los servidores de nombres (`domain/update`, `updateType: nameservers`, de 2 a 7 separados por comas). */
+export async function ponerNameserversDd(cred: DdCredenciales, dominio: string, nameServers: string[]): Promise<void> {
+  // Cada uno se valida antes de unirlos: una coma colada añadiría un servidor ajeno.
+  if (nameServers.length < 2 || nameServers.length > 7 || !nameServers.every(nameserverValido)) {
+    throw new DdError('Los servidores de nombres no son válidos.', 'proveedor');
+  }
+  await llamar(cred, 'domain/update', { domain: dominio, updateType: 'nameservers', nameservers: nameServers.join(',') });
+}
+
+/** Caducidad actual del dominio en Dondominio (null si no la da). */
+export async function caducidadDd(cred: DdCredenciales, dominio: string): Promise<number | null> {
+  const data = await llamar(cred, 'domain/getinfo', { domain: dominio, infoType: 'status' });
+  return caducidadDe(data) ?? caducidadDe(Array.isArray(data.domains) ? data.domains[0] : undefined);
+}
+
+/**
+ * Renueva un año. `expiraMs` es la caducidad que se cree vigente: Dondominio
+ * rechaza la orden si no coincide, así que repetirla tras renovar no paga otro año.
+ */
+export async function renovarDd(cred: DdCredenciales, dominio: string, expiraMs: number): Promise<{ expiraMs: number | null }> {
+  const data = await llamar(cred, 'domain/renew', { domain: dominio, curExpDate: aaaammdd(expiraMs), period: '1' });
+  return { expiraMs: caducidadDe(Array.isArray(data.domains) ? data.domains[0] : undefined) ?? caducidadDe(data) };
 }
 
 /** ¿El dominio ya está en la cuenta de Dondominio? (para reconciliar una compra a medias). */
@@ -170,4 +253,31 @@ export async function estaEnCuentaDd(cred: DdCredenciales, dominio: string): Pro
 export async function codigoTrasladoDd(cred: DdCredenciales, dominio: string): Promise<string | null> {
   const data = await llamar(cred, 'domain/getauthcode', { domain: dominio });
   return typeof data.authcode === 'string' && data.authcode ? data.authcode : null;
+}
+
+export interface DdSaldo {
+  /** Saldo disponible en céntimos (hacia abajo); null si no se entiende. */
+  saldoCents: number | null;
+  /** Umbral de aviso que tiene puesto la cuenta en Dondominio, en céntimos. */
+  umbralCents: number | null;
+  moneda: string | null;
+}
+
+/**
+ * Saldo de la cuenta de Dondominio (`account/info`). Campos según su
+ * documentación (consultada el 21-12-2026, https://dondominio.dev/es/api/docs/api/):
+ * `balance` (saldo disponible), `threshold` (umbral de aviso) y `currency`.
+ * Tolerante: acepta número o texto, y si no lo entiende devuelve null.
+ */
+export async function saldoDd(cred: DdCredenciales): Promise<DdSaldo> {
+  const data = await llamar(cred, 'account/info', {});
+  const cents = (v: unknown): number | null => {
+    const n = typeof v === 'number' ? v : typeof v === 'string' ? Number(v.replace(',', '.')) : NaN;
+    return Number.isFinite(n) ? Math.floor(Math.round(n * 1000) / 10) : null;
+  };
+  return {
+    saldoCents: cents(data.balance),
+    umbralCents: cents(data.threshold),
+    moneda: typeof data.currency === 'string' ? data.currency.toUpperCase() : null,
+  };
 }

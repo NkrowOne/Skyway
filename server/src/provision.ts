@@ -18,8 +18,10 @@
  */
 import { z } from 'zod';
 import { auditSystem } from './audit';
-import { brandName, canSendMail, notifyAdmin, portalPublicUrl, sendBrandMail } from './brandmail';
+import { brandName, canSendMail, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
 import { getBillingProfile } from './company';
+import { cuentaConContrato } from './legal';
+import { skywayPublicUrl } from './sso';
 import {
   getPlan,
   getProduct,
@@ -449,13 +451,21 @@ function markFailed(job: ProvisionJobRow, pl: JobPayload, message: string): void
   quoteEvent(job.quote_id, `${pl.label}: no se ha podido activar (${motivoEnFrase(message)}).`);
   auditSystem('provision_failed', `${pl.label} · ${message}`.slice(0, 1000), { type: 'workspace', id: job.workspace_id });
   const ws = getWorkspace(job.workspace_id);
+  const presupuesto = job.quote_id ? negocioGet<{ number: string }>('SELECT number FROM quotes WHERE id = ?', job.quote_id)?.number : undefined;
+  const panel = skywayPublicUrl();
   void notifyAdmin({
     subject: `No se ha podido activar un servicio · ${ws?.name ?? 'cuenta'}`,
+    label: 'Activación',
+    preheader: `«${pl.label}» no se ha activado y necesita revisión.`,
     heading: 'No se ha podido activar un servicio',
-    paragraphs: [
-      `«${pl.label}» de la cuenta «${ws?.name ?? job.workspace_id}» no se ha activado: ${message}`,
-      'Revísalo en el panel y reinténtalo desde la lista de activaciones de la cuenta.',
+    paragraphs: ['La activación ha fallado y no se reintentará automáticamente. Revisa el motivo y reinténtala desde la lista de activaciones.'],
+    details: [
+      { label: 'Servicio', value: pl.label },
+      { label: 'Cuenta', value: ws?.name ?? job.workspace_id },
+      { label: 'Presupuesto', value: presupuesto ?? '' },
+      { label: 'Motivo', value: message.slice(0, 500) },
     ],
+    action: panel ? { label: 'Revisar la activación', url: `${panel}${job.quote_id ? `/quotes/${job.quote_id}` : `/workspaces/${job.workspace_id}?tab=actividad`}` } : undefined,
     alertTitle: `No se ha podido activar «${pl.label}»`,
     alertMessage: `${ws?.name ?? job.workspace_id}: ${message}`,
     workspaceId: job.workspace_id,
@@ -595,6 +605,31 @@ async function runAltaJob(jobId: string, now: number): Promise<void> {
   }
 }
 
+// ---------- contrato de encargo ----------
+
+/**
+ * Lo que trata datos por cuenta del cliente (buzones, web) o le registra un
+ * dominio a su nombre no se activa sin que la cuenta haya aceptado el contrato
+ * de encargo y las condiciones de dominios (`legal.ts`). Pasa en las cuentas
+ * que da de alta el administrador: el cliente lo acepta en el Área de clientes.
+ */
+const CON_DATOS_DEL_CLIENTE = new Set(['mail', 'web', 'domain']);
+const ESPERA_CONTRATO_MS = 15 * 60_000;
+export const MOTIVO_SIN_CONTRATO = 'Falta que el cliente acepte el contrato de encargo y las condiciones de dominios en el Área de clientes.';
+
+/** El trabajo espera sin gastar intentos; el aviso en el presupuesto, una sola vez. */
+function esperarContrato(job: ProvisionJobRow, now: number): void {
+  const primera = job.last_error !== MOTIVO_SIN_CONTRATO;
+  negocioRun(
+    "UPDATE provision_jobs SET last_error = ?, next_attempt_at = ?, updated_at = ? WHERE id = ? AND status = 'pending'",
+    MOTIVO_SIN_CONTRATO,
+    now + ESPERA_CONTRATO_MS,
+    Date.now(),
+    job.id,
+  );
+  if (primera) quoteEvent(job.quote_id, `${payloadOf(job).label}: en espera. ${MOTIVO_SIN_CONTRATO}`);
+}
+
 // ---------- fila de ejecución ----------
 
 let cadena: Promise<unknown> = Promise.resolve();
@@ -604,13 +639,13 @@ let cadena: Promise<unknown> = Promise.resolve();
  * concreto, con `force` sin mirar la espera). Nunca lanza. Va en fila con las
  * demás ejecuciones.
  */
-export function runProvisionJobs(opts: { now?: number; quoteId?: string; jobId?: string; force?: boolean } = {}): Promise<void> {
+export function runProvisionJobs(opts: { now?: number; quoteId?: string; jobId?: string; workspaceId?: string; force?: boolean } = {}): Promise<void> {
   const run = cadena.then(() => runNow(opts)).catch(() => undefined);
   cadena = run;
   return run;
 }
 
-async function runNow(opts: { now?: number; quoteId?: string; jobId?: string; force?: boolean }): Promise<void> {
+async function runNow(opts: { now?: number; quoteId?: string; jobId?: string; workspaceId?: string; force?: boolean }): Promise<void> {
   const now = opts.now ?? Date.now();
   const where = ["status = 'pending'"];
   const params: unknown[] = [];
@@ -626,12 +661,20 @@ async function runNow(opts: { now?: number; quoteId?: string; jobId?: string; fo
     where.push('id = ?');
     params.push(opts.jobId);
   }
+  if (opts.workspaceId) {
+    where.push('workspace_id = ?');
+    params.push(opts.workspaceId);
+  }
   const jobs = negocioAll<ProvisionJobRow>(`SELECT * FROM provision_jobs WHERE ${where.join(' AND ')} ORDER BY created_at ASC LIMIT 200`, ...params).sort(
     (a, b) => (a.quote_id ?? '').localeCompare(b.quote_id ?? '') || (KIND_ORDER[a.kind] ?? 9) - (KIND_ORDER[b.kind] ?? 9),
   );
   const quotes = new Set<string>();
   for (const j of jobs) {
     try {
+      if (CON_DATOS_DEL_CLIENTE.has(j.kind) && !cuentaConContrato(j.workspace_id)) {
+        esperarContrato(j, now);
+        continue;
+      }
       if (LOCAL_KINDS.has(j.kind)) runLocalJob(j.id);
       else if (j.kind === 'mail') await runMailJob(j.id, now);
       else if (j.kind === 'web' || j.kind === 'domain') await runAltaJob(j.id, now);
@@ -749,15 +792,22 @@ async function notifyIfAllDone(quoteId: string): Promise<void> {
     const marca = brandName();
     const res = await sendBrandMail({
       to,
-      subject: `Tus servicios están activos · ${marca}`,
-      heading: 'Tus servicios están activos',
+      formal: true,
+      subject: `Sus servicios están activos · ${marca}`,
+      label: 'Servicios',
+      preheader: 'Los servicios que contrató ya están activos.',
+      heading: 'Sus servicios están activos',
       paragraphs: [
-        q.contact_name ? `Hola, ${q.contact_name}:` : 'Hola:',
-        `Los servicios que contrataste con el presupuesto ${q.number}${ws ? ` para la cuenta «${ws.name}»` : ''} ya están activos.`,
-        ...(base ? ['Puedes consultar tus servicios desde el Área de clientes.'] : []),
+        saludoCorreo(q.contact_name?.trim() || ws?.contact_name?.trim() || ws?.name),
+        'Los servicios que contrató ya están activos. En el resumen figura el estado de cada uno.',
+        ...(base ? ['Puede consultarlos en cualquier momento desde el Área de clientes.'] : []),
       ],
-      details: hechos.map((j) => customerLine(payloadOf(j))).slice(0, 30),
-      action: base ? { label: 'Accede al Área de clientes', url: `${base}/clientes` } : undefined,
+      details: [
+        { label: 'Presupuesto', value: q.number },
+        ...(ws ? [{ label: 'Cuenta', value: ws.name }] : []),
+        ...hechos.map((j) => customerLine(payloadOf(j))),
+      ].slice(0, 30),
+      action: base ? { label: 'Acceder al Área de clientes', url: `${base}/clientes` } : undefined,
       kind: 'services_active',
       workspaceId: ws?.id ?? null,
     });

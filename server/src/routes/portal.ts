@@ -11,6 +11,10 @@
  *   con plazo de 6 s y caché de 60 s, y si falla el resumen sigue respondiendo.
  * - Errores siempre `{ error, code }` (y `errors` en las validaciones).
  */
+import { numerosDeCuenta, quitarNumero, vistaNumero } from '../whatsapp';
+import { leerAjustesWhatsapp, lineaWhatsapp, telefonoLegible } from '../whatsappavisos';
+import { metodosDeCobro } from '../cobro';
+import { errorNifCliente } from '../nif';
 import { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { ZodError, z } from 'zod';
 import { getBillingProfile } from '../company';
@@ -41,8 +45,9 @@ import { portalLoginAvailable, requestPortalAccess, verifyPortalAccess } from '.
 import { anyProviderConfigured } from '../aigateway';
 import { CuentaCorreoError, clienteLocalComprobado, olvidarCorreoCuenta, vistaCorreoCuenta } from '../cuentacorreo';
 import { portalAiSummary } from '../portalai';
-import { countPendingProvisionJobs } from '../provision';
+import { countPendingProvisionJobs, runProvisionJobs } from '../provision';
 import { consumoDeCuenta, effectiveQuota, workspaceAllocation, workspacePlan } from '../quota';
+import { ID_DOCUMENTOS, LegalError, comprobarVersionesVistas, estadoLegalDe, registrarAceptacionesLegales } from '../legal';
 import { portalAudit, portalAuth, portalClient, portalError, portalOwner, requirePortalOwner } from '../portalauth';
 import { portalRequestSummaries, createRequest } from '../requests';
 import {
@@ -50,6 +55,7 @@ import {
   QuoteError,
   acceptQuote,
   commentQuote,
+  fmtEur,
   getPortalQuoteForWorkspace,
   getQuoteByPublicToken,
   markQuoteViewed,
@@ -114,7 +120,7 @@ function sendPdf(reply: FastifyReply, filename: string, pdf: Buffer): FastifyRep
 
 type ConContacto = WorkspaceRow & { contact_name?: string | null; contact_phone?: string | null };
 
-function portalAccount(ws: WorkspaceRow) {
+export function portalAccount(ws: WorkspaceRow) {
   const w = ws as ConContacto;
   return {
     id: ws.id,
@@ -172,7 +178,7 @@ function portalPlan(ws: WorkspaceRow) {
 // ---------- facturas ----------
 
 /** Solo lo expedido: emitidas, cobradas o anuladas. Un borrador no existe para el cliente. */
-function visibleInvoice(inv: InvoiceRow | undefined, workspaceId: string): inv is InvoiceRow {
+export function visibleInvoice(inv: InvoiceRow | undefined, workspaceId: string): inv is InvoiceRow {
   return !!inv && inv.workspace_id === workspaceId && inv.status !== 'draft';
 }
 
@@ -210,6 +216,13 @@ function portalInvoice(inv: InvoiceRow, termsDays: number, ahora: number) {
     cardPayment: inv.status === 'issued' && !inv.stripe_pending_session && inv.total_cents > 0 && stripeDisponible(),
     transferNotifiedAt: inv.transfer_notified_at ?? null,
   };
+}
+
+/** La factura como la ve el cliente, con el plazo de pago del perfil vivo (exportación de datos). */
+export function portalInvoiceView(inv: InvoiceRow, ahora = Date.now()) {
+  const days = getBillingProfile().paymentTermsDays;
+  const { stripeUrl: _url, cardPayment: _pago, ...vista } = portalInvoice(inv, Number.isFinite(days) ? days : 30, ahora);
+  return vista;
 }
 
 // ---------- servicios (sin Docker: estado guardado) ----------
@@ -345,6 +358,15 @@ const acceptSchema = z.object({
     .transform((c) => c.toUpperCase())
     .optional(),
   acceptTerms: z.literal(true, { errorMap: () => ({ message: 'Es necesario aceptar las condiciones.' }) }),
+  // Contrato de encargo y condiciones de dominios, con las versiones que se han visto (`legal.ts`).
+  acceptLegal: z.literal(true, { errorMap: () => ({ message: 'Es necesario aceptar el contrato de encargo del tratamiento y las condiciones de dominios.' }) }),
+  legalVersions: z.record(z.enum(ID_DOCUMENTOS), z.string().max(40)),
+});
+
+const legalAcceptSchema = z.object({
+  name: z.string().trim().min(2, 'Indique el nombre de quien acepta.').max(120),
+  accept: z.literal(true, { errorMap: () => ({ message: 'Es necesario aceptar el contrato de encargo del tratamiento y las condiciones de dominios.' }) }),
+  versions: z.record(z.enum(ID_DOCUMENTOS), z.string().max(40)),
 });
 
 const rejectSchema = z.object({ reason: z.string().trim().max(2000).optional() });
@@ -563,6 +585,7 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
   // 3.1 Estado
   app.get('/api/portal/ping', async () => {
     const settings = getPortalSettings();
+    const metodos = metodosDeCobro();
     return {
       ok: true,
       brand: brandName(),
@@ -572,9 +595,15 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
         mail: mailwayConfigured(),
         ai: anyProviderConfigured(),
         selfService: settings.selfService,
-        // Cómo se puede pagar con Stripe (la web lo dice junto al botón).
-        // `bankTransfer`: transferencia por Stripe (IBAN europeo de Stripe).
-        payments: { card: stripeDisponible(), bankTransfer: transferenciaStripeDisponible() },
+        // Cómo se puede pagar (la web lo dice junto al botón). `bankTransfer`
+        // era la transferencia por Stripe (IBAN extranjero): ya no se ofrece y
+        // queda siempre en false por compatibilidad. `transfer`: la
+        // transferencia a nuestra cuenta, y si su cobro se registra solo.
+        payments: {
+          card: stripeDisponible(),
+          bankTransfer: transferenciaStripeDisponible(),
+          transfer: { available: metodos.transferencia.disponible, automatic: metodos.transferencia.conciliacionAutomatica },
+        },
       },
     };
   });
@@ -673,6 +702,8 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
             unitCents: s.unit_cents ?? p?.price_cents ?? 0,
             interval: s.interval,
             status: s.status,
+            // Cuota con la primera aplazada: cuándo se factura por primera vez (null si ya se cobra).
+            firstChargeAt: s.started_at > ahora ? s.started_at : null,
           };
         });
       // Solo los avisos escritos para el cliente (`esAvisoParaCliente`): los de
@@ -714,6 +745,8 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
         plan: portalPlan(ws),
         mail: { enabled: !!mailClient },
         pendingJobs: countPendingProvisionJobs(ws.id),
+        // Contrato de encargo y condiciones de dominios: lo aceptado y lo que falta.
+        legal: estadoLegalDe(ws.id),
         ai: portalAiSummary(ws.id),
         requests: portalRequestSummaries(ws.id).slice(0, 20),
         alerts,
@@ -722,6 +755,35 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
           mail: settings.ssoEnabled && !!mailClient,
         },
       };
+    });
+
+    // Contrato de encargo y condiciones de dominios (`legal.ts`). Una cuenta que
+    // dio de alta el administrador, o una versión nueva, se acepta aquí.
+    cuenta.get('/api/portal/accounts/:ws/legal', async (req) => ({ documentos: estadoLegalDe(req.portalWorkspace!.id) }));
+
+    cuenta.post('/api/portal/accounts/:ws/legal/accept', async (req, reply) => {
+      const body = parseBody(legalAcceptSchema, req.body, reply);
+      if (!body) return reply;
+      const ws = req.portalWorkspace!;
+      let docs;
+      try {
+        docs = comprobarVersionesVistas(body.versions);
+      } catch (err) {
+        if (err instanceof LegalError) return portalError(reply, err.status, err.code, err.message);
+        throw err;
+      }
+      const { ip, ua } = portalClient(req);
+      const versiones = registrarAceptacionesLegales(ws.id, docs, { via: 'client_portal', ip, ua, nombre: body.name, userId: req.portalUser!.id, quoteId: null });
+      portalAudit(req, 'portal_legal_accepted', {
+        type: 'workspace',
+        id: ws.id,
+        detail: Object.entries(versiones)
+          .map(([d, v]) => `${d} ${v}`)
+          .join(' · '),
+      });
+      // Lo que esperaba al contrato se pone en marcha ya, sin esperar a la tarea periódica.
+      void runProvisionJobs({ workspaceId: ws.id, force: true }).catch(() => undefined);
+      return { documentos: estadoLegalDe(ws.id) };
     });
 
     cuenta.get('/api/portal/accounts/:ws/mail', async (req, reply) => {
@@ -735,10 +797,37 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
       }
     });
 
+    // WhatsApp: código de cliente, número de contacto y números vinculados (quitar uno).
+    cuenta.get('/api/portal/accounts/:ws/whatsapp', async (req) => {
+      const ws = req.portalWorkspace!;
+      const ajustes = leerAjustesWhatsapp();
+      const anunciable = ajustes.activo && !!ajustes.numeroPublico;
+      return {
+        activo: anunciable,
+        codigo: ws.client_code ?? '',
+        numeroPublico: anunciable ? telefonoLegible(ajustes.numeroPublico) : null,
+        enlace: anunciable ? `https://wa.me/${ajustes.numeroPublico}` : null,
+        linea: lineaWhatsapp(ws.client_code),
+        numeros: numerosDeCuenta(ws.id).map(vistaNumero),
+      };
+    });
+
+    cuenta.delete('/api/portal/accounts/:ws/whatsapp/numeros/:id', async (req, reply) => {
+      const { id } = req.params as { id: string };
+      const ws = req.portalWorkspace!;
+      const n = quitarNumero(ws.id, id);
+      if (!n) return portalError(reply, 404, 'whatsapp_number_not_found', 'El número no está vinculado a esta cuenta.');
+      portalAudit(req, 'portal_whatsapp_number_removed', { type: 'workspace', id: ws.id, detail: vistaNumero(n).numero });
+      return { ok: true };
+    });
+
     cuenta.patch('/api/portal/accounts/:ws/profile', async (req, reply) => {
       const body = parseBody(profileSchema, req.body, reply);
       if (!body) return reply;
       const ws = req.portalWorkspace!;
+      // El NIF se comprueba con el país que quedará guardado (el nuevo o el de siempre).
+      const errorNif = errorNifCliente(body.taxId ?? ws.billing_tax_id, body.country ?? ws.billing_country);
+      if (body.taxId !== undefined && errorNif) return portalError(reply, 400, 'invalid_tax_id', errorNif);
       const fields: Record<string, unknown> = {};
       if (body.billingEmail !== undefined) fields.billing_email = body.billingEmail || null;
       if (body.taxId !== undefined) fields.billing_tax_id = body.taxId || null;
@@ -773,15 +862,21 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
       const mark = markInvoiceTransferNotified(inv.id);
       if (mark.first) {
         const numero = inv.number ?? inv.id;
-        const importe = `${(inv.total_cents / 100).toFixed(2)} ${inv.currency}`;
+        const importe = fmtEur(inv.total_cents, inv.currency);
+        const panel = skywayPublicUrl();
         portalAudit(req, 'portal_invoice_transfer_notice', { type: 'invoice', id: inv.id, detail: numero });
         void notifyAdmin({
           subject: `Transferencia notificada · factura ${numero}`,
           heading: 'El cliente indica que ha realizado la transferencia',
-          paragraphs: [
-            `${req.portalUser!.email} (cuenta «${ws.name}») indica desde el Área de clientes que ha pagado por transferencia la factura ${numero} de ${importe}.`,
-            'Comprueba el ingreso en el banco y marca la factura como cobrada.',
+          preheader: `${ws.name} indica que ha pagado la factura ${numero} por transferencia.`,
+          paragraphs: ['El cliente indica desde el Área de clientes que ha pagado la factura por transferencia. Comprueba el ingreso en el banco y marca la factura como cobrada.'],
+          details: [
+            { label: 'Cuenta', value: ws.name },
+            { label: 'Notificado por', value: req.portalUser!.email },
+            { label: 'Factura', value: numero },
+            { label: 'Importe', value: importe },
           ],
+          action: panel ? { label: 'Abrir la facturación de la cuenta', url: `${panel}/workspaces/${ws.id}?tab=facturacion` } : undefined,
           alertTitle: `Transferencia notificada: factura ${numero}`,
           alertMessage: `${ws.name} indica que ha pagado ${importe} por transferencia.`,
           workspaceId: ws.id,

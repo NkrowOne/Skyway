@@ -7,7 +7,10 @@ modelo de seguridad y **toda la API REST**), consulta
 (devengo, IVA/IRPF, series, morosidad, Stripe),
 **[docs/AUDITORIA-FACTURACION.md](docs/AUDITORIA-FACTURACION.md)**; para el de
 rendimiento y calidad del código (hallazgos, cambios aplicados y pendientes),
-**[docs/AUDITORIA-RENDIMIENTO.md](docs/AUDITORIA-RENDIMIENTO.md)**. Para control
+**[docs/AUDITORIA-RENDIMIENTO.md](docs/AUDITORIA-RENDIMIENTO.md)**. Las copias
+externas en S3 (orquestador `scripts/copias/copias.sh`, `skyway copias`,
+restauración en un servidor nuevo y kit) están en
+**[docs/COPIAS.md](docs/COPIAS.md)**. Para control
 remoto por API/agentes, **[docs/CONTROL-REMOTO.md](docs/CONTROL-REMOTO.md)**. El
 manifiesto `skyway.json` de las webs (plan de integraciones con bases y correo)
 está en **[docs/MANIFIESTO.md](docs/MANIFIESTO.md)**. Los presupuestos, las
@@ -26,6 +29,13 @@ El modo de consumo de las cuentas (la cuota como tope real, el reparto de
 límites, el exceso facturable y la medida «núcleo·h»), con su contrato de API
 para el panel de Nubimio, está en
 **[docs/CONSUMO-CUENTAS.md](docs/CONSUMO-CUENTAS.md)**.
+
+Skyway es el registro único del negocio de Nubimio. Qué pieza es dueña de cada
+dato, las uniones con la web de Nubimio y con Mailway y las reglas para
+cambiarlas (compatibles hacia atrás, lista cerrada, los dos lados en el mismo
+cambio) están en `docs/PLATAFORMA.md` del repositorio `NkrowOne/Nubimio`. Léelo
+antes de cambiar una ruta de `/api/portal/*`, de `RUTAS_GESTION` o del cliente
+de Mailway (`mailway.ts`).
 
 ## Qué es
 
@@ -53,6 +63,7 @@ npm run typecheck   # SIEMPRE antes de dar por terminado un cambio
 npm run lint        # reglas de hooks de React en la web (orden de hooks, dependencias)
 npm test            # pruebas del servidor (vitest, base SQLite temporal por fichero)
 npm start           # producción, todo en :4000
+sudo bash scripts/copias/prueba-real.sh   # copias externas con Docker, restic y un S3 local (unos minutos)
 ```
 
 **`npm run typecheck` y `npm test` son la verificación mínima obligatoria** tras
@@ -91,6 +102,27 @@ Si arreglas un fallo con una prueba que lo reproduce, mejor.
   del correo vive solo en Mailway. Los routers de los servicios llevan la
   huella de sus hosts en el nombre (`traefikRouter`): no lo cambies a un
   nombre fijo.
+- **Copias externas** (`docs/COPIAS.md`): todo estado nuevo tiene que quedar
+  en las copias. Un volumen de un servicio, en `serviceVolumeNames`
+  (`docker/containers.ts`), que es lo que lee el inventario; uno nuevo del
+  `docker-compose.yml`, en `scripts/copias/copias.sh` (la prueba
+  `server/test/copias-cobertura.test.ts` lo exige); un fichero del host fuera
+  de los volúmenes (como `.env`), en `elemento_config`. Si cambias el
+  manifiesto o algo que una copia antigua necesite para restaurarse, sube
+  `FORMATO` en `copias.sh`: cada copia se restaura con el `copias.sh` que
+  viaja dentro de ella, y `restaurar.sh` debe seguir sabiendo arrancar
+  cualquiera. Si tocas `scripts/copias/`, pasa `shellcheck -S warning` y
+  `sudo bash scripts/copias/prueba-real.sh` (la CI la ejecuta en
+  `.github/workflows/copias.yml`). Las claves del destino se ponen en el
+  panel (Ajustes → Copias externas) y solo viajan cifradas con la clave
+  pública del host (`copias/clave-publica.pem`): nunca las guardes en claro
+  en el panel ni las pidas por chat. Un fichero de claves nuevo en `/data`
+  se llama `*.key`: así la restauración de prueba comprueba que va en la copia.
+- **Órdenes del servidor** (`ordenes.ts`, `scripts/ordenes/ordenes.sh`,
+  [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §9.2): el panel nunca ejecuta
+  nada en el host, deja una petición. La lista de órdenes está en los dos
+  ficheros y coincide; ninguna lleva parámetros. Una actualización nunca las
+  activa, y la ruta nunca entra en `RUTAS_GESTION`.
 - **Docker/BBDD/archivos**: nunca interpoles entrada del usuario en un shell;
   pásala como variable de entorno del `exec` (patrón en `dbconsole.ts` y
   `files.ts`).
@@ -143,6 +175,26 @@ Si arreglas un fallo con una prueba que lo reproduce, mejor.
   cuenta como sesión (`requireSession` la rechaza) ni abre `/api/portal/*` o
   `/gw/*`; crearla y revocarla exige la sesión del navegador. Si tocas la
   lista, actualiza `server/test/gestion.test.ts`.
+- **Captación** (`captacionauth.ts`, `routes/captacion.ts`,
+  [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.9.2): la clave `skc_` de
+  la herramienta de prospección solo abre `RUTAS_CAPTACION`, no es una persona
+  y caduca siempre. Una baja no se borra ni se lista por ninguna ruta. Si tocas
+  la lista, actualiza `server/test/captacion.test.ts`.
+- **WhatsApp** (`whatsappauth.ts`, `whatsapp.ts`, `routes/whatsapp.ts`,
+  [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.13): la clave `skw_` del
+  bot solo abre `RUTAS_WHATSAPP`. Ningún cuerpo del bot lleva el id de la
+  cuenta: sale del `waId` verificado. Toda acción con dinero o buzón se guarda
+  en el servidor con un id de un solo uso (10 min) y comprueba la pertenencia
+  antes de llamar a Mailway. Si tocas la lista, actualiza
+  `server/test/whatsapp.test.ts`.
+- **Contrato de encargo** (`legal.ts`, `routes/legal.ts`,
+  [docs/AREA-CLIENTES.md](docs/AREA-CLIENTES.md), «Contrato de encargo»):
+  ningún alta sin el contrato de encargo y las condiciones de dominios
+  aceptados por el cliente (casilla al aceptar el presupuesto o en el Área de
+  clientes). Falla cerrado: sin versión configurada no se acepta un
+  presupuesto, y los trabajos `mail`, `web` y `domain` esperan a que la cuenta
+  los acepte. La aceptación del administrador nunca cuenta como la del
+  cliente. `aceptaciones_legales` es la prueba: no se edita ni se borra.
 - **Recuperación de la cuenta** (`recoverycodes.ts`, `routes/auth.ts`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §4): códigos de recuperación
   para cualquier cuenta (se generan con la sesión del navegador y la

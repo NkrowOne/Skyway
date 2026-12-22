@@ -1,0 +1,150 @@
+/**
+ * Plazos de conservación (RGPD art. 5.1.e; encargo RGPD 3 de Nubimio).
+ *
+ * Una sola tabla con lo que Skyway guarda con fecha y cuánto tiempo. La purga
+ * la hace el planificador una vez al día (`plazosTick`). Los plazos los fija
+ * Legal (`docs/legal/tratamientos.md` del repositorio de Nubimio):
+ *
+ * - Registro de actividad (`audit_log`): 12 meses, interés legítimo en la
+ *   seguridad. Con una alerta crítica abierta (una incidencia en curso) se
+ *   conserva desde 30 días antes de que empezara.
+ * - Registro de correo enviado (`mail_log`): 12 meses. El asunto es contenido:
+ *   se vacía a los 30 días y la fila sigue (criterio de Legal).
+ * - Captación sin respuesta (`captacion_oportunidades` que no acabaron en
+ *   «aceptada»): 12 meses desde el último cambio. Las bajas
+ *   (`captacion_bajas`) nunca se borran: son la lista de no contactar.
+ * - Aceptaciones del contrato (`aceptaciones_legales`): mientras dure el
+ *   contrato. Al terminar (la cuenta se elimina) se anota el fin en
+ *   `contratos_fin` y se borran 5 años después. Si no hay fin anotado y la
+ *   cuenta ya no existe, cuentan desde la última aceptación. Criterio de
+ *   Legal: el fin es el día en que termina el último servicio (baja o corte
+ *   definitivo por impago), no el borrado de la cuenta; RGPD 2 lo anotará ahí.
+ * - Facturas (`workspace_invoices`): nunca se borran solas. Pasados 6 años
+ *   desde su emisión se abre un aviso para revisarlas con el asesor.
+ *
+ * Las alertas resueltas tienen su propio plazo, más corto (`db.ts`, 90 días).
+ * Las conversaciones de WhatsApp entrarán aquí cuando exista el bot.
+ */
+import { insertAlert, negocioGet, negocioRun, getSetting, setSetting } from './db';
+import { auditSystem } from './audit';
+
+export interface Plazo {
+  id: string;
+  /** Qué se guarda y dónde, para la tabla de la documentación y la prueba. */
+  tabla: string;
+  columna: string;
+  /** Meses de conservación, contados por el calendario. */
+  meses: number;
+  motivo: string;
+}
+
+export const PLAZOS: readonly Plazo[] = [
+  { id: 'actividad', tabla: 'audit_log', columna: 'ts', meses: 12, motivo: 'Registro de actividad y de seguridad (RGPD art. 6.1.f)' },
+  { id: 'correo_enviado', tabla: 'mail_log', columna: 'ts', meses: 12, motivo: 'Registro de los correos que envía Skyway' },
+  { id: 'captacion', tabla: 'captacion_oportunidades', columna: 'updated_at', meses: 12, motivo: 'Negocios contactados que no han respondido' },
+  { id: 'aceptaciones', tabla: 'aceptaciones_legales', columna: 'at', meses: 60, motivo: 'Prueba de la aceptación del contrato: 5 años desde su fin (art. 1964 CC)' },
+  { id: 'facturas', tabla: 'workspace_invoices', columna: 'issued_at', meses: 72, motivo: 'Facturas: 6 años (art. 30 Código de Comercio). Solo avisa, no borra' },
+];
+
+/** El asunto de un correo enviado se vacía a los 30 días. */
+export const DIAS_ASUNTO = 30;
+const DIA_MS = 86_400_000;
+const MARGEN_INCIDENCIA_MS = 30 * DIA_MS;
+
+function meses(id: string): number {
+  const p = PLAZOS.find((x) => x.id === id);
+  if (!p) throw new Error(`Plazo desconocido: ${id}`);
+  return p.meses;
+}
+
+/** El mismo instante `n` meses antes, por el calendario (UTC). El 31 pasa al último día del mes. */
+export function haceMeses(ahora: number, n: number): number {
+  const d = new Date(ahora);
+  const dia = d.getUTCDate();
+  d.setUTCDate(1);
+  d.setUTCMonth(d.getUTCMonth() - n);
+  const ultimo = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
+  d.setUTCDate(Math.min(dia, ultimo));
+  return d.getTime();
+}
+
+function corteDeActividad(corte: number): number {
+  const abierta = negocioGet<{ desde: number | null }>("SELECT MIN(ts) AS desde FROM alerts WHERE severity = 'critical' AND resolved_at IS NULL");
+  return abierta?.desde == null ? corte : Math.min(corte, abierta.desde - MARGEN_INCIDENCIA_MS);
+}
+
+export interface ResultadoPurga {
+  actividad: number;
+  correo_enviado: number;
+  asunto_correo: number;
+  captacion: number;
+  aceptaciones: number;
+  /** Facturas con más de 6 años: no se borran, se avisa. */
+  facturas_antiguas: number;
+}
+
+/** Borra lo que ha pasado su plazo. Las facturas nunca: solo se cuentan y se avisa. */
+export function purgarPlazos(ahora = Date.now()): ResultadoPurga {
+  const actividad = negocioRun('DELETE FROM audit_log WHERE ts < ?', corteDeActividad(haceMeses(ahora, meses('actividad'))));
+  const correo_enviado = negocioRun('DELETE FROM mail_log WHERE ts < ?', haceMeses(ahora, meses('correo_enviado')));
+  const asunto_correo = negocioRun("UPDATE mail_log SET subject = '' WHERE ts < ? AND subject <> ''", ahora - DIAS_ASUNTO * DIA_MS);
+  const captacion = negocioRun(
+    "DELETE FROM captacion_oportunidades WHERE estado <> 'aceptada' AND updated_at < ?",
+    haceMeses(ahora, meses('captacion')),
+  );
+  const corteAceptaciones = haceMeses(ahora, meses('aceptaciones'));
+  // Con el fin anotado, 5 años desde el fin. Sin él y sin cuenta (un borrado
+  // anterior a este cambio), 5 años desde la última aceptación de esa cuenta.
+  // Con la cuenta viva el contrato sigue: no se toca.
+  const aceptaciones =
+    negocioRun(
+      `DELETE FROM aceptaciones_legales WHERE workspace_id IN (SELECT workspace_id FROM contratos_fin WHERE fin_at < ?)`,
+      corteAceptaciones,
+    ) +
+    negocioRun(
+      `DELETE FROM aceptaciones_legales WHERE workspace_id IN (
+         SELECT a.workspace_id FROM aceptaciones_legales a
+          WHERE a.workspace_id NOT IN (SELECT id FROM workspaces)
+            AND a.workspace_id NOT IN (SELECT workspace_id FROM contratos_fin)
+          GROUP BY a.workspace_id HAVING MAX(a.at) < ?)`,
+      corteAceptaciones,
+    );
+  negocioRun('DELETE FROM contratos_fin WHERE fin_at < ? AND workspace_id NOT IN (SELECT workspace_id FROM aceptaciones_legales)', corteAceptaciones);
+  const facturas_antiguas =
+    negocioGet<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM workspace_invoices WHERE issued_at IS NOT NULL AND issued_at < ?",
+      haceMeses(ahora, meses('facturas')),
+    )?.n ?? 0;
+  if (facturas_antiguas > 0) {
+    insertAlert({
+      severity: 'info',
+      type: 'plazos_facturas',
+      title: 'Facturas con más de 6 años',
+      message: `Hay ${facturas_antiguas} facturas emitidas hace más de 6 años. No se borran solas: revísalas con el asesor fiscal antes de eliminarlas.`,
+      dedupe_key: 'plazos:facturas_antiguas',
+    });
+  }
+  return { actividad, correo_enviado, asunto_correo, captacion, aceptaciones, facturas_antiguas };
+}
+
+const CLAVE_ULTIMA = 'plazos:ultima_purga';
+
+/** Tarea del planificador: una vez al día como mucho. Nunca lanza. */
+export function plazosTick(ahora = Date.now()): ResultadoPurga | null {
+  try {
+    const ultima = Number(getSetting(CLAVE_ULTIMA) ?? 0);
+    if (Number.isFinite(ultima) && ahora - ultima < DIA_MS) return null;
+    setSetting(CLAVE_ULTIMA, String(ahora));
+    const r = purgarPlazos(ahora);
+    const borradas = r.actividad + r.correo_enviado + r.captacion + r.aceptaciones;
+    if (borradas > 0) {
+      auditSystem(
+        'plazos_purgados',
+        `actividad ${r.actividad}, correo ${r.correo_enviado}, captación ${r.captacion}, aceptaciones ${r.aceptaciones}`,
+      );
+    }
+    return r;
+  } catch {
+    return null;
+  }
+}

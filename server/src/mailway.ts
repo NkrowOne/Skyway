@@ -170,6 +170,12 @@ export interface MailwayInfo {
     /** Cuenta Nubimio (`/api/integrations/cuenta-nubimio*`, Mailway 1.11+): ver `cuentanubimio.ts`. */
     cuentaNubimio?: boolean;
     /**
+     * `POST /v1/send` admite imágenes en línea (`attachments[].contentId`,
+     * Mailway 1.13+). Sin ella, Skyway manda sus correos de marca con la marca
+     * en texto en lugar del logotipo (`correo.ts`).
+     */
+    inlineImages?: boolean;
+    /**
      * Quien administra un cliente enlazado a Skyway accede a Mailway solo con
      * su cuenta Nubimio: los enlaces de bienvenida ya no hacen falta y Mailway
      * los rechaza con `nubimio_account_required`.
@@ -1020,6 +1026,27 @@ export async function renameClient(clientId: string, name: string): Promise<void
   const res = await mailwayFetch<{ client?: { id?: unknown } }>(`/api/clients/${enc(clientId)}`, { method: 'PATCH', body: { name } });
   if (!res.client || res.client.id !== clientId) {
     throw new MailwayError('http', 'La respuesta de Mailway no corresponde al cliente que se ha renombrado.', 502);
+  }
+}
+
+/**
+ * Suspende o reactiva un cliente de Mailway (`PATCH /api/clients/:id` con
+ * `suspended`). Mailway lo lleva a sus buzones en el motor: un buzón suspendido
+ * no inicia sesión ni envía, pero el correo le sigue llegando. Repetir la
+ * petición reintenta los buzones que fallaron; si alguno sigue fallando, lanza
+ * para que quien llama lo vuelva a intentar más tarde.
+ */
+export async function setClientSuspended(clientId: string, suspended: boolean): Promise<void> {
+  const res = await mailwayFetch<{ client?: { id?: unknown; suspended?: unknown }; suspension?: { failed?: { email?: string }[] } }>(
+    `/api/clients/${enc(clientId)}`,
+    { method: 'PATCH', body: { suspended } },
+  );
+  if (!res.client || res.client.id !== clientId) {
+    throw new MailwayError('http', 'La respuesta de Mailway no corresponde al cliente que se ha suspendido o reactivado.', 502);
+  }
+  const fallidos = Array.isArray(res.suspension?.failed) ? res.suspension!.failed : [];
+  if (fallidos.length > 0) {
+    throw new MailwayError('http', `Mailway no ha podido aplicar el cambio a ${fallidos.length === 1 ? '1 buzón' : `${fallidos.length} buzones`} en el motor.`, 502);
   }
 }
 

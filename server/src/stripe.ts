@@ -6,10 +6,51 @@
  * Todo es opcional: si no hay clave configurada, la ruta lo indica y sigue
  * ofreciéndose la transferencia bancaria. Nunca se registran las claves.
  */
-import { getSetting, setSetting } from './db';
-import { hmacSha256, safeEqual } from './util';
+import { getSetting } from './db';
+import { hmacSha256, randomToken, safeEqual } from './util';
 
 const STRIPE_API = 'https://api.stripe.com/v1';
+
+/**
+ * Versión de la API de Stripe fijada en cada petición (cabecera
+ * `Stripe-Version`). Sin ella manda la versión por defecto de la cuenta, que
+ * en una cuenta nueva es la última: Endive (2026-09-30) quitó
+ * `payment_method_types` de Checkout y la sesión «solo tarjeta» respondía 400.
+ * Los webhooks llegan con la versión que tenga el endpoint en el panel de
+ * Stripe: créalo con esta misma.
+ */
+export const STRIPE_API_VERSION = '2026-12-16.endive';
+
+/** Cabeceras comunes: la clave y la versión fijada. */
+function cabeceras(secretKey: string, extra: Record<string, string> = {}): Record<string, string> {
+  return { Authorization: `Bearer ${secretKey}`, 'Stripe-Version': STRIPE_API_VERSION, ...extra };
+}
+
+/**
+ * POST a Stripe con clave de idempotencia. Si la red falla (no hay respuesta),
+ * se reintenta una vez con la MISMA clave y los mismos parámetros: Stripe
+ * devuelve el objeto de la primera petición si llegó a crearlo, en vez de un
+ * segundo cliente o una segunda sesión de cobro.
+ */
+async function postIdempotente(secretKey: string, ruta: string, params: URLSearchParams): Promise<Response> {
+  const clave = `skyway-${randomToken(16)}`;
+  const enviar = () =>
+    fetch(`${STRIPE_API}${ruta}`, {
+      method: 'POST',
+      headers: cabeceras(secretKey, { 'Content-Type': 'application/x-www-form-urlencoded', 'Idempotency-Key': clave }),
+      body: params.toString(),
+      signal: AbortSignal.timeout(15_000),
+    });
+  try {
+    return await enviar();
+  } catch {
+    try {
+      return await enviar();
+    } catch (err: any) {
+      throw new StripeError(`No se pudo conectar con Stripe: ${err?.message || 'error de red'}`);
+    }
+  }
+}
 
 export class StripeError extends Error {
   constructor(message: string) {
@@ -27,7 +68,7 @@ export interface StripeCheckoutOpts {
   cancelUrl: string;
   customerEmail?: string | null;
   /**
-   * Solo tarjeta (`payment_method_types[]=card`). Lo pide el Área de clientes,
+   * Solo tarjeta (`allowed_payment_method_types[]=card`). Lo pide el Área de clientes,
    * cuyo botón es «Pagar con tarjeta»: sin esto Stripe ofrece también métodos
    * diferidos (adeudo SEPA) cuya sesión queda «complete» días antes de cobrarse.
    */
@@ -52,19 +93,20 @@ export interface StripeBankTransferSettings {
   country: TransferCountry;
 }
 
-/** Ajustes de la transferencia por Stripe (en `settings`, como las claves). Por defecto, apagada y NL. */
+/**
+ * Transferencia por Stripe: RETIRADA. Stripe solo da IBAN virtuales de otros
+ * países, y a un negocio de aquí le da más confianza pagar a un IBAN español:
+ * la transferencia va a la cuenta propia (Qonto) y la concilia
+ * `transferencias.ts`. Queda siempre apagada aunque el ajuste antiguo siga
+ * guardado; el código que la usaba se mantiene para leer un cobro que ya
+ * estuviera en curso.
+ */
 export function getStripeBankTransfer(): StripeBankTransferSettings {
   const country = (getSetting('stripeBankTransferCountry') ?? '').toUpperCase();
   return {
-    enabled: getSetting('stripeBankTransfer') === '1',
+    enabled: false,
     country: (TRANSFER_COUNTRIES as readonly string[]).includes(country) ? (country as TransferCountry) : 'NL',
   };
-}
-
-export function setStripeBankTransfer(patch: Partial<StripeBankTransferSettings>): StripeBankTransferSettings {
-  if (patch.enabled !== undefined) setSetting('stripeBankTransfer', patch.enabled ? '1' : null);
-  if (patch.country !== undefined) setSetting('stripeBankTransferCountry', patch.country);
-  return getStripeBankTransfer();
 }
 
 /**
@@ -96,6 +138,9 @@ export async function createStripeCheckout(secretKey: string, opts: StripeChecko
   params.set('cancel_url', opts.cancelUrl);
   params.set('client_reference_id', opts.invoiceId);
   params.set('metadata[invoiceId]', opts.invoiceId);
+  // También en el PaymentIntent: las devoluciones, las reclamaciones y las
+  // transferencias incompletas llegan sobre él (o su cargo), no sobre la sesión.
+  params.set('payment_intent_data[metadata][invoiceId]', opts.invoiceId);
   params.set('line_items[0][quantity]', '1');
   params.set('line_items[0][price_data][currency]', opts.currency.toLowerCase());
   params.set('line_items[0][price_data][unit_amount]', String(stripeAmount(opts.amountCents, opts.currency)));
@@ -107,31 +152,19 @@ export async function createStripeCheckout(secretKey: string, opts: StripeChecko
     params.set('payment_method_options[customer_balance][funding_type]', 'bank_transfer');
     params.set('payment_method_options[customer_balance][bank_transfer][type]', 'eu_bank_transfer');
     params.set('payment_method_options[customer_balance][bank_transfer][eu_bank_transfer][country]', opts.transferencia.country);
-    // Con métodos dinámicos (sin `payment_method_types`) Stripe enseña lo que
-    // esté activo en el Dashboard. Solo tarjeta + transferencia cuando se pide
-    // `soloTarjeta`: así nunca entra un adeudo SEPA.
+    // Con métodos dinámicos Stripe enseña lo que esté activo en el Dashboard.
+    // Solo tarjeta + transferencia cuando se pide `soloTarjeta`: así nunca
+    // entra un adeudo SEPA. `allowed_payment_method_types` filtra los métodos
+    // activos (Endive ya no admite `payment_method_types` en Checkout).
     if (opts.soloTarjeta) {
-      params.set('payment_method_types[0]', 'card');
-      params.set('payment_method_types[1]', 'customer_balance');
+      params.set('allowed_payment_method_types[0]', 'card');
+      params.set('allowed_payment_method_types[1]', 'customer_balance');
     }
   } else if (opts.soloTarjeta) {
-    params.set('payment_method_types[0]', 'card');
+    params.set('allowed_payment_method_types[0]', 'card');
   }
 
-  let res: Response;
-  try {
-    res = await fetch(`${STRIPE_API}/checkout/sessions`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${secretKey}`,
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
-      body: params.toString(),
-      signal: AbortSignal.timeout(15_000),
-    });
-  } catch (err: any) {
-    throw new StripeError(`No se pudo conectar con Stripe: ${err?.message || 'error de red'}`);
-  }
+  const res = await postIdempotente(secretKey, '/checkout/sessions', params);
   const body: any = await res.json().catch(() => ({}));
   if (res.status === 401) throw new StripeError('Stripe rechazó la clave secreta (401).');
   if (!res.ok) throw new StripeError(body?.error?.message || `Stripe respondió HTTP ${res.status}`);
@@ -175,7 +208,7 @@ export async function retrieveStripeCheckout(secretKey: string, sessionId: strin
   let res: Response;
   try {
     res = await fetch(`${STRIPE_API}/checkout/sessions/${encodeURIComponent(sessionId)}?${query.toString()}`, {
-      headers: { Authorization: `Bearer ${secretKey}` },
+      headers: cabeceras(secretKey),
       signal: AbortSignal.timeout(15_000),
     });
   } catch (err: any) {
@@ -248,7 +281,7 @@ export async function ensureStripeCustomer(
   input: { existingId: string | null | undefined; name: string; email: string | null; workspaceId: string },
 ): Promise<{ id: string; created: boolean }> {
   if (!secretKey) throw new StripeError('No hay ninguna clave secreta de Stripe configurada.');
-  const auth = { Authorization: `Bearer ${secretKey}` };
+  const auth = cabeceras(secretKey);
   if (input.existingId && /^cus_[A-Za-z0-9]+$/.test(input.existingId)) {
     let res: Response;
     try {
@@ -269,17 +302,7 @@ export async function ensureStripeCustomer(
   params.set('name', input.name.slice(0, 250));
   if (input.email) params.set('email', input.email);
   params.set('metadata[workspaceId]', input.workspaceId);
-  let res: Response;
-  try {
-    res = await fetch(`${STRIPE_API}/customers`, {
-      method: 'POST',
-      headers: { ...auth, 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: params.toString(),
-      signal: AbortSignal.timeout(15_000),
-    });
-  } catch (err: any) {
-    throw new StripeError(`No se pudo conectar con Stripe: ${err?.message || 'error de red'}`);
-  }
+  const res = await postIdempotente(secretKey, '/customers', params);
   const body: any = await res.json().catch(() => ({}));
   if (res.status === 401) throw new StripeError('Stripe rechazó la clave secreta (401).');
   if (!res.ok || typeof body?.id !== 'string') throw new StripeError(body?.error?.message || `Stripe respondió HTTP ${res.status}`);

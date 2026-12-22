@@ -14,6 +14,9 @@
 #   skyway update   [-y] [--forzar]   Actualiza Skyway y, si algo falla, vuelve a la versión anterior
 #   skyway update   --auto            Lo mismo sin preguntas: lo que ejecuta el temporizador nocturno
 #   skyway auto-update on [--hora HH:MM] [--sistema] | off [--sistema] | status
+#   skyway copias   [orden]           Copias externas en S3: copiar, restaurar, kit (docs/COPIAS.md)
+#   skyway reiniciar panel | traefik  Reinicia el panel o Traefik y comprueba que responden
+#   skyway ordenes  on | off | estado Órdenes desde el panel: actualizar y reiniciar (docs/CONTROL-REMOTO.md)
 #
 # «servicio» puede ser un id (svc_…), un slug, o parte del nombre. Sin él, se
 # elige de una lista. Todo pasa por la API REST con un token `sky_…`.
@@ -486,9 +489,10 @@ esperar_salud() {
 # extra: si no se puede enviar (el contenedor no está en marcha, no hay
 # canales…), el resultado de la actualización no cambia. El texto va como
 # argumento de `docker exec`, sin pasar por un shell.
+TITULO_AVISO='Actualización automática'
 avisar() {
   [[ "$AUTO" == 1 ]] || return 0
-  local -a orden=(docker exec skyway node server/dist/tools/aviso.js --nivel "$1" --titulo 'Actualización automática' --mensaje "$2")
+  local -a orden=(docker exec skyway node server/dist/tools/aviso.js --nivel "$1" --titulo "$TITULO_AVISO" --mensaje "$2")
   if command -v timeout >/dev/null 2>&1; then orden=(timeout 60 "${orden[@]}"); fi
   local salida codigo=0
   salida="$("${orden[@]}" 2>&1)" || codigo=$?
@@ -501,6 +505,84 @@ avisar() {
     info "Notificación enviada."
   fi
   return 0
+}
+
+# Copia externa del panel (su base de datos, la configuración y el código) justo
+# antes de actualizar: si la versión nueva estropeara algo, se vuelve a este
+# momento con «skyway copias restaurar skyway». Solo con las copias externas
+# configuradas. En la actualización nocturna un fallo de la copia no la
+# bloquea (la copia de esa noche sigue disponible); a mano, se pregunta.
+copia_previa() {
+  local copias="$1/scripts/copias/copias.sh"
+  [[ -f "$copias" ]] || return 0
+  if ! bash "$copias" configuradas >/dev/null 2>&1; then
+    info "Copias externas sin configurar: se actualiza sin copia previa («sudo skyway copias configurar» las activa)."
+    return 0
+  fi
+  info "Copia previa del panel en las copias externas…"
+  local -a opciones=(copia --alcance skyway --motivo antes-de-actualizar)
+  if [[ "$AUTO" == 1 ]]; then opciones+=(--auto); fi
+  # Sin el cerrojo de la actualización (descriptor 9): la copia lleva el suyo.
+  if bash "$copias" "${opciones[@]}" 9>&-; then
+    ok "Copia previa hecha"
+    return 0
+  fi
+  if [[ "$AUTO" == 1 ]]; then
+    warn "La copia previa ha fallado: se actualiza igualmente (la copia de esta noche sigue disponible)."
+    return 0
+  fi
+  confirm "La copia previa ha fallado. ¿Actualizar igualmente?" || no_aplicada "Actualización cancelada: la copia previa ha fallado."
+}
+
+# Deja que el panel pueda enviar la configuración de las copias externas
+# (Ajustes → Copias externas): clave para recibirla y unidad que la atiende.
+# Idempotente y en silencio; nunca hace fallar la actualización.
+preparar_copias() {
+  local copias="$1/scripts/copias/copias.sh"
+  [[ -f "$copias" ]] || return 0
+  if [[ "$(id -u)" != 0 ]]; then
+    info "Para configurar las copias externas desde el panel: «sudo skyway copias preparar» (una vez)."
+    return 0
+  fi
+  bash "$copias" preparar --auto >/dev/null 2>&1 || warn "No se ha podido preparar la recepción de la configuración de las copias externas («sudo skyway copias preparar» lo explica)."
+}
+
+# Copia de la base del panel (skyway.db) justo antes de recrear el contenedor,
+# que es cuando la versión nueva aplica sus migraciones. Va a la carpeta de las
+# copias del panel (backups/skyway, la que enseña Ajustes → Copias de
+# seguridad y descarga quien administra) con el mismo nombre que las diarias.
+# Se hace con better-sqlite3 dentro del contenedor (VACUUM INTO: consistente
+# aunque el panel siga escribiendo) y no con una herramienta compilada, porque
+# la versión que corre puede no tenerla. Si el panel está parado, con la imagen
+# recién construida y el mismo volumen. Sin base todavía (instalación nueva) no
+# hay nada que copiar. Escribe en stdout el nombre de la copia.
+COPIA_PANEL_JS='
+const D = require("better-sqlite3"), fs = require("fs"), path = require("path");
+const raiz = process.env.DATA_DIR || "/data", db = path.join(raiz, "skyway.db");
+if (!fs.existsSync(db)) { console.log("sin-base"); process.exit(0); }
+const dir = path.join(raiz, "backups", "skyway");
+fs.mkdirSync(dir, { recursive: true });
+const nombre = "skyway-" + new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19) + ".db";
+const fin = path.join(dir, nombre), tmp = fin + ".tmp";
+fs.rmSync(tmp, { force: true });
+const b = new D(db, { fileMustExist: true });
+b.prepare("VACUUM INTO ?").run(tmp);
+b.close();
+if (fs.statSync(tmp).size < 4096) { fs.rmSync(tmp, { force: true }); throw new Error("copia demasiado pequeña"); }
+fs.renameSync(tmp, fin);
+console.log(nombre);
+'
+copia_antes_de_actualizar() {
+  local dc="$1" salida
+  local en_marcha; en_marcha="$(docker inspect -f '{{.State.Running}}' skyway 2>/dev/null || true)"
+  if [[ "${en_marcha%% *}" == true ]]; then
+    salida="$(docker exec skyway node -e "$COPIA_PANEL_JS" 2>&1)" || { printf '%s\n' "$salida" | tail -n 3 >&2; return 1; }
+  else
+    salida="$(cd "$repo" && $dc run --rm --no-deps -T --entrypoint node skyway -e "$COPIA_PANEL_JS" 2>&1)" || { printf '%s\n' "$salida" | tail -n 3 >&2; return 1; }
+  fi
+  salida="$(printf '%s\n' "$salida" | tail -n 1)"
+  [[ "$salida" =~ ^(sin-base|skyway-[0-9T-]+\.db)$ ]] || return 1
+  if [[ "$salida" == sin-base ]]; then info "Todavía no hay base del panel: no hace falta copia previa."; else ok "Copia de la base del panel antes de actualizar: $salida (Ajustes → Copias de seguridad)."; fi
 }
 
 # Termina sin haber aplicado nada: el servidor sigue con la versión que tenía (código 1).
@@ -601,6 +683,55 @@ ofrecer_limpieza() {
   fi
 }
 
+# Cerrojo de la actualización (descriptor 9, hasta que termina el proceso): lo
+# comparten «update» y «reiniciar». Devuelve 1 si lo tiene otra ejecución.
+tomar_cerrojo() {
+  command -v flock >/dev/null 2>&1 || return 0
+  { exec 9>>"$1/skyway-update.lock"; } 2>/dev/null \
+    || no_aplicada "No se ha podido crear el cerrojo $1/skyway-update.lock. Comprueba los permisos o ejecuta la orden con sudo."
+  flock -n 9
+}
+
+# Reinicia el contenedor del panel o el de Traefik, sin recrearlo ni cambiar de
+# versión, y comprueba que responde como después de actualizar. El del panel
+# espera antes a los despliegues en curso, que el reinicio cortaría.
+cmd_reiniciar() {
+  local pieza="$1" contenedor nombre h repo gitdir
+  case "$pieza" in
+    panel) contenedor=skyway; nombre='el panel de Skyway';;
+    traefik) contenedor=skyway-traefik; nombre='Traefik';;
+    *) die "Uso: skyway reiniciar panel | traefik";;
+  esac
+  for h in git docker curl; do need "$h"; done
+  repo="$(cd "$(dirname "$SELF")/.." && pwd)"
+  gitdir="$(git -C "$repo" rev-parse --absolute-git-dir 2>/dev/null)" || die "git no puede leer el repositorio $repo."
+  docker inspect "$contenedor" >/dev/null 2>&1 || die "No existe el contenedor «$contenedor» en este servidor."
+  confirm "¿Reiniciar $nombre? Dejará de responder unos segundos." || { info "Cancelado."; return 0; }
+  TITULO_AVISO='Reinicio del servidor'
+  tomar_cerrojo "$gitdir" || die "Hay una actualización de Skyway en curso: no se reinicia nada. Vuelve a intentarlo cuando termine."
+
+  URL_SALUD="${SKYWAY_HEALTH_URL:-http://localhost:4000}"
+  DOMINIO="$(dominio_panel "$repo")"
+  info "Estado antes de reiniciar:"
+  comprobar_antes
+  # Lo que se reinicia tiene que quedar en marcha aunque antes no lo estuviera.
+  if [[ "$pieza" == traefik ]]; then BASE_TRAEFIK=en_marcha; fi
+  if [[ "$pieza" == panel ]] && ! wait_for_deploys; then info "Cancelado: no se ha reiniciado nada."; return 0; fi
+  info "Reiniciando $nombre…"
+  if docker restart -t 30 "$contenedor" >/dev/null; then
+    reconectar_traefik
+    if esperar_salud ''; then
+      ok "Reiniciado y comprobado: $nombre."
+      avisar info "Se ha reiniciado $nombre y responde."
+      return 0
+    fi
+  else
+    FALLO="Docker no ha podido reiniciar el contenedor «$contenedor»"
+  fi
+  avisar error "Se ha reiniciado $nombre y no supera la comprobación: $FALLO. Es necesario revisar el servidor."
+  die "No se supera la comprobación tras reiniciar $nombre: $FALLO."
+}
+
 # Actualiza el PROPIO Skyway en el servidor. Se ejecuta desde una copia para
 # que actualizar el código no reescriba este mismo fichero a mitad de ejecución.
 cmd_update() {
@@ -630,16 +761,12 @@ cmd_update() {
 
   # Una sola actualización a la vez: el temporizador y una ejecución a mano no
   # deben coincidir (una podría deshacer lo que la otra está comprobando).
-  if command -v flock >/dev/null 2>&1; then
-    exec 9>>"$gitdir/skyway-update.lock" \
-      || no_aplicada "No se ha podido crear el cerrojo $gitdir/skyway-update.lock. Comprueba los permisos o ejecuta «sudo skyway update»."
-    if ! flock -n 9; then
-      if [[ "$AUTO" == 1 ]]; then
-        info "Ya hay otra actualización de Skyway en curso: esta ejecución no hace nada."
-        exit 0
-      fi
-      die "Ya hay otra actualización de Skyway en curso (puede ser la automática). Espera a que termine y vuelve a intentarlo."
+  if ! tomar_cerrojo "$gitdir"; then
+    if [[ "$AUTO" == 1 ]]; then
+      info "Ya hay otra actualización de Skyway en curso: esta ejecución no hace nada."
+      exit 0
     fi
+    die "Ya hay otra actualización de Skyway en curso (puede ser la automática). Espera a que termine y vuelve a intentarlo."
   fi
 
   URL_SALUD="${SKYWAY_HEALTH_URL:-http://localhost:4000}"
@@ -661,6 +788,10 @@ cmd_update() {
   local actual nuevo previo reanudar=0
   actual="$(git -C "$repo" rev-parse HEAD)"
   nuevo="$(git -C "$repo" rev-parse '@{u}')"
+  # «skyway ordenes» solo ha comprobado la CI de ese commit.
+  if [[ -n "${ACTUALIZAR_SOLO:-}" && "$nuevo" != "$ACTUALIZAR_SOLO" ]]; then
+    no_aplicada "$rama ha cambiado mientras se comprobaba: se había comprobado $(corto "$ACTUALIZAR_SOLO") y ahora está en $(corto "$nuevo"). Repite la orden."
+  fi
   previo="$actual"
   if [[ -f "$en_curso" ]]; then
     # Una actualización anterior se cortó (se apagó el servidor, Ctrl-C…) o su
@@ -710,6 +841,7 @@ cmd_update() {
     fi
   fi
 
+  if [[ "$reanudar" == 0 ]]; then copia_previa "$repo"; fi
   printf '%s\n' "$previo" > "$en_curso"
   if [[ "$actual" != "$nuevo" ]]; then
     info "Actualizando el código ($(corto "$actual") → $(corto "$nuevo"))…"
@@ -738,6 +870,11 @@ cmd_update() {
       fallo "Actualización detenida antes de reiniciar el panel. Vuelve a ejecutar «skyway update» cuando terminen los despliegues: reconstruirá y comprobará de nuevo."
     fi
     exit 1
+  elif ! copia_antes_de_actualizar "$dc"; then
+    # Sin copia no se migra: la versión que corre sigue intacta y el código
+    # vuelve a ella.
+    if [[ "$reanudar" == 0 ]] && git -C "$repo" reset --keep --quiet "$actual" 2>/dev/null; then rm -f "$en_curso"; fi
+    no_aplicada "No se ha podido hacer la copia de la base del panel antes de actualizar, y sin ella no se aplican las migraciones. Comprueba el espacio libre y vuelve a ejecutar «skyway update»."
   else
     info "Recreando los contenedores…"
     if ! ( cd "$repo" && $dc up -d --build ); then
@@ -752,6 +889,7 @@ cmd_update() {
   if [[ -z "$motivo" ]]; then
     rm -f "$en_curso" "$fallida"
     comprobar_nixpacks
+    preparar_copias "$repo"
     if [[ "$AUTO" != 1 ]]; then ofrecer_limpieza; fi
     if [[ "$previo" == "$nuevo" ]]; then
       # --forzar sin nada nuevo: se ha reconstruido lo mismo que ya había.
@@ -1048,11 +1186,17 @@ ${C_BOLD}skyway${C_RESET} — control de Skyway desde la terminal
   ${C_ACC}skyway ls${C_RESET}                        Lista los servicios accesibles
 
 En el servidor donde corre Skyway:
+  ${C_ACC}skyway reiniciar${C_RESET} panel | traefik  Reinicia el panel o Traefik y comprueba que responden
+  ${C_ACC}skyway ordenes${C_RESET} on | off | estado Órdenes desde el panel para actualizar y reiniciar Skyway y
+                                   Mailway (con sudo)
   ${C_ACC}skyway update${C_RESET}  [-y] [--forzar]   Actualiza el propio Skyway y, si algo falla, vuelve a la versión anterior.
                                    Espera a los despliegues en curso antes de reiniciar el panel
   ${C_ACC}skyway update --auto${C_RESET}             Lo mismo sin preguntas, con aviso por los canales de alertas
   ${C_ACC}skyway auto-update${C_RESET} on [--hora HH:MM] [--sistema] | off [--sistema] | status
                                    Actualización automática cada noche (systemd; con sudo)
+  ${C_ACC}skyway copias${C_RESET} [orden]           Copias externas cifradas en S3 (Backblaze B2…) de Skyway, sus
+                                   proyectos y Mailway: copiar, restaurar todo o por partes,
+                                   kit para guardar en local (con sudo; «skyway copias ayuda»)
 
 Opciones:
   -f, --follow   Sigue el despliegue hasta que termina (deploy, rewind)
@@ -1074,6 +1218,18 @@ EOF
 
 # ---------- arranque ----------
 main() {
+  # «skyway copias …» es otra herramienta (scripts/copias/copias.sh), con sus
+  # propias órdenes y opciones: se le pasa todo tal cual. No usa la API ni el
+  # token: trabaja con Docker en el propio servidor, aunque el panel no responda.
+  if [[ "${1:-}" == copias ]]; then
+    shift
+    exec bash "$(dirname "$SELF")/copias/copias.sh" "$@"
+  fi
+  # Igual con las órdenes que llegan desde el panel (scripts/ordenes/ordenes.sh).
+  if [[ "${1:-}" == ordenes ]]; then
+    shift
+    exec bash "$(dirname "$SELF")/ordenes/ordenes.sh" "$@"
+  fi
   load_config
   local cmd="" positional=""
   FOLLOW=0; ASSUME_YES=0; REBUILD=0; AUTO=0; FORZAR=0; SISTEMA=0; HORA=''
@@ -1105,6 +1261,11 @@ main() {
   fi
   if [[ "$cmd" == "auto-update" ]]; then
     cmd_auto_update "$positional"
+    return
+  fi
+
+  if [[ "$cmd" == "reiniciar" ]]; then
+    cmd_reiniciar "$positional"
     return
   fi
 

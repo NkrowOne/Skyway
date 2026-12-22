@@ -1680,12 +1680,57 @@ async function accionSobreCopias(
   action: 'start' | 'stop' | 'restart',
 ) {
   const id = service.id;
-  const registro = (l: string) => req.log.info(`«${service.name}»: ${l}`);
+  const { tocadas, fallo, forced, initOnRedeploy } = await actuarSobreCopias(project, service, action, {
+    info: (l) => req.log.info(l),
+    warn: (err, l) => req.log.warn({ err }, l),
+  });
+  if (fallo) return reply.code(500).send({ error: fallo?.message || 'Operación fallida' });
+  if (tocadas === 0 && action !== 'stop') {
+    return reply.code(409).send({ error: 'El contenedor aún no existe: es necesario desplegar el servicio primero' });
+  }
+  audit(req, `service_${action}`, { type: 'service', id, detail: service.name });
+  // Una parada pedida desde aquí no es una caída: el panel la pinta en gris.
+  setServiceStopped(id, action === 'stop');
+  // La acción acaba de cambiar los contenedores: la foto compartida ya no vale
+  // y aquí se lee la verdad, no la caché.
+  invalidateDockerSnapshot();
+  return {
+    ok: true,
+    runtime: await getRuntime(containerName(project, service)),
+    ...(action !== 'start' ? { forced, initOnRedeploy } : {}),
+  };
+}
+
+/** Resultado de Iniciar, Detener o Reiniciar sobre las copias de un servicio. */
+export interface ResultadoCopias {
+  /** Copias que existían y se han tocado. */
+  tocadas: number;
+  /** Último error que no es «no existe» (null si todo fue bien). */
+  fallo: any;
+  forced: string[];
+  initOnRedeploy: boolean;
+}
+
+/**
+ * El trabajo de Iniciar, Detener y Reiniciar, sin la petición: lo usan la ruta
+ * y el corte por impago (`corteimpago.ts`), que para y vuelve a arrancar la web
+ * de una cuenta desde el ciclo. Una sola implementación: la parada limpia, las
+ * réplicas y los restos de un intercambio se tratan igual venga de donde venga.
+ * Ni audita ni marca el servicio: eso lo decide quien llama.
+ */
+export async function actuarSobreCopias(
+  project: ProjectRow,
+  service: ServiceRow,
+  action: 'start' | 'stop' | 'restart',
+  log: { info: (linea: string) => void; warn: (err: unknown, linea: string) => void },
+): Promise<ResultadoCopias> {
+  const id = service.id;
+  const registro = (l: string) => log.info(`«${service.name}»: ${l}`);
   if (!despliegueEnCurso(id)) {
     try {
       await limpiarRestosEnCola(service, registro, { sinArrancar: action === 'stop' });
     } catch (err) {
-      req.log.warn({ err }, `No se pudieron retirar los restos de un intercambio de «${service.name}»`);
+      log.warn(err, `No se pudieron retirar los restos de un intercambio de «${service.name}»`);
     }
   }
   let env: Record<string, string> = {};
@@ -1773,21 +1818,27 @@ async function accionSobreCopias(
       if (action === 'stop') await archiveContainerLogs(nombres[k], lastDep?.id);
     }
   }
-  if (fallo) return reply.code(500).send({ error: fallo?.message || 'Operación fallida' });
-  if (tocadas === 0 && action !== 'stop') {
-    return reply.code(409).send({ error: 'El contenedor aún no existe: es necesario desplegar el servicio primero' });
+  return { tocadas, fallo, forced, initOnRedeploy };
+}
+
+/**
+ * Detiene o vuelve a arrancar un servicio sin petición de por medio (el corte
+ * por impago). Como la ruta: el monitor no lo toma por una caída mientras dura
+ * la parada, el panel lo pinta en gris al pararlo y la foto de Docker se
+ * renueva. Lanza si alguna copia ha fallado; «no existe» no es un fallo.
+ */
+export async function pararOArrancarServicio(project: ProjectRow, service: ServiceRow, action: 'start' | 'stop', log: { info: (l: string) => void; warn: (err: unknown, l: string) => void }): Promise<void> {
+  markManualAction(service.id);
+  const latido = setInterval(() => markManualAction(service.id), 60_000);
+  try {
+    const r = await actuarSobreCopias(project, service, action, log);
+    if (r.fallo) throw r.fallo instanceof Error ? r.fallo : new Error(String(r.fallo?.message ?? r.fallo));
+    setServiceStopped(service.id, action === 'stop');
+    invalidateDockerSnapshot();
+  } finally {
+    clearInterval(latido);
+    markManualAction(service.id);
   }
-  audit(req, `service_${action}`, { type: 'service', id, detail: service.name });
-  // Una parada pedida desde aquí no es una caída: el panel la pinta en gris.
-  setServiceStopped(id, action === 'stop');
-  // La acción acaba de cambiar los contenedores: la foto compartida ya no vale
-  // y aquí se lee la verdad, no la caché.
-  invalidateDockerSnapshot();
-  return {
-    ok: true,
-    runtime: await getRuntime(containerName(project, service)),
-    ...(action !== 'start' ? { forced, initOnRedeploy } : {}),
-  };
 }
 
 /**

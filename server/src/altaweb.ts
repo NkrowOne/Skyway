@@ -28,7 +28,7 @@
  *   mandarlo en los recordatorios.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { canSendMail, notifyAdmin, portalPublicUrl, sendBrandMail } from './brandmail';
+import { canSendMail, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
 import { aplicarDnsDominios } from './cloudflaredns';
 import { tokenCloudflareGuardado } from './cloudflareconfig';
 import {
@@ -201,7 +201,25 @@ function hashToken(token: string): string {
 
 export function getAltaPorToken(token: string): AltaRow | null {
   if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
-  return negocioGet<AltaRow>('SELECT * FROM altas_web WHERE token_hash = ?', hashToken(token)) ?? null;
+  const a = negocioGet<AltaRow>('SELECT * FROM altas_web WHERE token_hash = ?', hashToken(token)) ?? null;
+  return a && !enlaceCaducado(a, Date.now()) ? a : null;
+}
+
+/** Días que sigue abierto el enlace de un alta terminada o cancelada (para ver el resultado). */
+export const ENLACE_TRAS_CERRAR_MS = 7 * 86_400_000;
+/** Vida máxima del enlace, pase lo que pase: los recordatorios acaban a los 14 días. */
+export const ENLACE_MAXIMO_MS = 90 * 86_400_000;
+
+/**
+ * El enlace del cliente caduca: a los 7 días de cerrar el alta (hecha o
+ * cancelada) y, en cualquier caso, a los 90 días de crearla. Cada acción
+ * (elegir, dominio propio, pedir uno nuevo) además solo vale una vez: después el
+ * alta cambia de estado y la siguiente responde `ya_elegido` o `alta_cerrada`.
+ */
+export function enlaceCaducado(a: AltaRow, ahora: number): boolean {
+  if (ahora - a.created_at > ENLACE_MAXIMO_MS) return true;
+  if (a.estado === 'hecho' || a.estado === 'cancelada') return ahora - (a.hecha_at ?? a.updated_at) > ENLACE_TRAS_CERRAR_MS;
+  return false;
 }
 
 export function listAltas(filtro: { estado?: string; q?: string; workspaceId?: string } = {}): AltaRow[] {
@@ -262,6 +280,12 @@ function correoCliente(a: Pick<AltaRow, 'workspace_id' | 'quote_id'>): string | 
   if (q?.email && EMAIL_RE.test(q.email)) return q.email.toLowerCase();
   const ws = getWorkspace(a.workspace_id);
   return ws?.billing_email && EMAIL_RE.test(ws.billing_email) ? ws.billing_email.toLowerCase() : null;
+}
+
+/** Saludo de los correos al cliente: la persona de contacto del presupuesto o de la cuenta y, sin ella, el nombre de la cuenta. */
+function saludoCliente(a: Pick<AltaRow, 'workspace_id' | 'quote_id'>): string {
+  const ws = getWorkspace(a.workspace_id);
+  return saludoCorreo(getQuote(a.quote_id)?.contact_name?.trim() || ws?.contact_name?.trim() || ws?.name);
 }
 
 /** Enlace del cliente a su página del alta, o null si no hay URL pública o no se puede descifrar. */
@@ -396,14 +420,35 @@ function fallo(a: AltaRow, err: unknown): void {
   pasarAAtencion(a, mensaje);
 }
 
+/** Estado del alta dicho para la administración (el código no se enseña). */
+const ESTADO_LEGIBLE: Record<EstadoAlta, string> = {
+  esperando_dominio: 'Esperando la elección del dominio',
+  esperando_pago_extra: 'Esperando el pago del dominio',
+  registrando: 'Registrando el dominio',
+  esperando_dns: 'Esperando la configuración del DNS',
+  publicando: 'Publicando la web',
+  hecho: 'Terminada',
+  atencion: 'Necesita revisión',
+  cancelada: 'Cancelada',
+};
+
 function pasarAAtencion(a: AltaRow, motivo: string): void {
   if (a.estado === 'atencion') return;
   actualizar(a.id, { estado: 'atencion', ultimo_error: motivo.slice(0, 1000), siguiente_at: null });
   evento(a.id, 'atencion', `Necesita a una persona: ${motivo}`);
   void notifyAdmin({
     subject: `Alta de ${a.negocio}: necesita revisión`,
-    heading: 'Un alta automática necesita a una persona',
-    paragraphs: [`El alta de la web de ${a.negocio} se ha parado (estado anterior: ${a.estado}).`, `Motivo: ${motivo}`, 'Revísala en el panel, en «Altas web», y pulsa «Reintentar» cuando esté resuelta.'],
+    label: 'Alta web',
+    preheader: 'Un alta automática de web se ha detenido y necesita revisión.',
+    heading: 'Un alta web necesita revisión',
+    paragraphs: ['El alta automática de la web se ha detenido y no continuará sola. Revisa el motivo, corrígelo y pulsa «Reintentar» en «Altas web» del panel.'],
+    details: [
+      { label: 'Negocio', value: a.negocio },
+      { label: 'Cuenta', value: getWorkspace(a.workspace_id)?.name ?? '' },
+      { label: 'Dominio', value: a.dominio ?? '' },
+      { label: 'Estado anterior', value: ESTADO_LEGIBLE[a.estado] ?? a.estado },
+      { label: 'Motivo', value: motivo.slice(0, 500) },
+    ],
     workspaceId: a.workspace_id,
     type: 'alta_web',
     dedupeKey: `alta_web:${a.id}`,
@@ -760,7 +805,7 @@ async function presupuestoExtra(a: AltaRow, linea: { label: string; unitCents: n
 }
 
 /** El cliente elige un nombre (de la lista o uno que ha comprobado). */
-export async function elegirDominio(a: AltaRow, texto: string, via: 'web' | 'correo'): Promise<{ alta: AltaRow; presupuestoUrl: string | null }> {
+export async function elegirDominio(a: AltaRow, texto: string, via: 'web' | 'correo' | 'whatsapp'): Promise<{ alta: AltaRow; presupuestoUrl: string | null }> {
   asegurarAbierta(a);
   if (a.dominio && a.estado !== 'esperando_dominio') throw new AltaError(409, 'ya_elegido', 'Ya ha elegido un dominio.');
   if (a.modo !== 'nuevo' || a.estado !== 'esperando_dominio') throw new AltaError(409, 'ya_elegido', 'En este momento no se puede elegir un dominio.');
@@ -771,7 +816,7 @@ export async function elegirDominio(a: AltaRow, texto: string, via: 'web' | 'cor
   const opciones = opcionesDe(a).filter((o) => o.dominio !== dominio);
   const ext = extensionDe(dominio) ?? 'es';
   opciones.push({ dominio, precioCents: comprobado.precioCents, sobrecosteCents: comprobado.sobrecosteCents, extension: ext });
-  evento(a.id, 'elegido', `El cliente ha elegido ${dominio} (${via === 'correo' ? 'respondiendo al correo' : 'en la web'}).`);
+  evento(a.id, 'elegido', `El cliente ha elegido ${dominio} (${via === 'correo' ? 'respondiendo al correo' : via === 'whatsapp' ? 'por WhatsApp' : 'en la web'}).`);
   if (comprobado.sobrecosteCents > 0) {
     const reservada = negocioRun(
       "UPDATE altas_web SET dominio = ?, opciones = ?, estado = 'esperando_pago_extra', siguiente_at = NULL, updated_at = ? WHERE id = ? AND estado = 'esperando_dominio' AND modo = 'nuevo' AND dominio IS NULL",
@@ -872,11 +917,15 @@ export async function enviarCodigoTraslado(altaId: string): Promise<{ enviado: b
         to,
         formal: true,
         subject: `Traslado del dominio ${a.dominio}`,
-        heading: `Cómo trasladar ${a.dominio}`,
+        label: 'Dominio',
+        preheader: 'Instrucciones para trasladar su dominio .es a otro proveedor.',
+        heading: 'Cómo trasladar su dominio',
         paragraphs: [
-          `Los dominios .es no utilizan código de traslado. Para llevar ${a.dominio} a otro proveedor, solicite el traslado en el proveedor nuevo.`,
+          saludoCliente(a),
+          'Los dominios .es no utilizan código de traslado. Para llevar su dominio a otro proveedor, solicite el traslado en el proveedor nuevo.',
           'Recibirá un correo en esta dirección, que es la del titular del dominio, para confirmarlo. El traslado se completa en unos días.',
         ],
+        details: [{ label: 'Dominio', value: a.dominio }],
         kind: 'alta_web',
         workspaceId: a.workspace_id,
       });
@@ -894,9 +943,18 @@ export async function enviarCodigoTraslado(altaId: string): Promise<{ enviado: b
     to,
     formal: true,
     subject: `Código de traslado de ${a.dominio}`,
-    heading: `Código de traslado de ${a.dominio}`,
-    paragraphs: [`Este es el código para trasladar ${a.dominio} a otro proveedor. Introdúzcalo en el proveedor nuevo cuando se lo pida.`, 'No lo comparta con nadie más: con él se puede trasladar el dominio.'],
-    details: [{ label: 'Código', value: r.codigo }],
+    label: 'Dominio',
+    preheader: 'El código para trasladar su dominio a otro proveedor.',
+    heading: 'Código de traslado de su dominio',
+    paragraphs: [
+      saludoCliente(a),
+      'Este es el código para trasladar su dominio a otro proveedor. Introdúzcalo en el proveedor nuevo cuando se lo solicite.',
+      '**No lo comparta con nadie más**: con él se puede trasladar el dominio.',
+    ],
+    details: [
+      { label: 'Dominio', value: a.dominio },
+      { label: 'Código', value: r.codigo },
+    ],
     kind: 'alta_web',
     workspaceId: a.workspace_id,
   });
@@ -961,7 +1019,20 @@ function fmtEur(cents: number): string {
   return `${new Intl.NumberFormat('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(cents / 100)}\u00a0€`;
 }
 
-async function enviar(a: AltaRow, correo: { subject: string; heading: string; paragraphs: string[]; action?: { label: string; url: string }; choices?: { label: string; url: string }[]; details?: { label: string; value: string }[]; footnote?: string }, clave: string): Promise<boolean> {
+interface CorreoAlta {
+  subject: string;
+  label: string;
+  preheader: string;
+  heading: string;
+  paragraphs: string[];
+  action?: { label: string; url: string };
+  choices?: { label: string; url: string }[];
+  details?: { label: string; value: string }[];
+  footnote?: string;
+  showUrl?: boolean;
+}
+
+async function enviar(a: AltaRow, correo: CorreoAlta, clave: string): Promise<boolean> {
   const to = correoCliente(a);
   if (!to || !canSendMail()) {
     evento(a.id, 'correo_no_enviado', `No se ha enviado «${correo.subject}»: no hay correo configurado o falta la dirección del cliente.`);
@@ -971,6 +1042,7 @@ async function enviar(a: AltaRow, correo: { subject: string; heading: string; pa
     to,
     formal: true,
     ...correo,
+    paragraphs: [saludoCliente(a), ...correo.paragraphs],
     subject: `${correo.subject} [${referenciaAlta(a)}]`,
     replyTo: buzonRespuestas() ?? undefined,
     kind: 'alta_web',
@@ -995,16 +1067,21 @@ async function correoEleccion(a: AltaRow, recordatorio: boolean): Promise<void> 
       a,
       {
         subject: `${pre}Elija el nombre de su web`,
+        label: 'Dominio',
+        preheader: 'Elija la dirección de su web entre los nombres disponibles.',
         heading: 'Elija el nombre de su web',
         paragraphs: [
-          `Hemos recibido su pago. Para publicar la web de ${a.negocio} y crear su correo profesional, elija el nombre que prefiera entre estos, que hemos comprobado que están libres.`,
-          respuestas ? 'Puede pulsar el botón del nombre que prefiera o responder a este correo con su número.' : 'Pulse el botón del nombre que prefiera.',
-          'Si prefiere otro nombre, puede comprobarlo en la página de su alta.',
+          'Hemos recibido su pago. Para publicar su web y crear su correo profesional, elija la dirección que prefiera entre estos nombres, que hemos comprobado que están libres.',
+          respuestas ? 'Pulse el botón del nombre que prefiera o responda a este correo con su número.' : 'Pulse el botón del nombre que prefiera.',
+          'Si prefiere otro nombre, puede comprobar su disponibilidad en la página de su alta.',
         ],
-        details: opciones.map((o, i) => ({ label: `${i + 1}`, value: o.sobrecosteCents > 0 ? `${o.dominio} (${fmtEur(o.sobrecosteCents)} + IVA más)` : o.dominio })),
+        details: [
+          { label: 'Negocio', value: a.negocio },
+          ...opciones.map((o, i) => ({ label: `Opción ${i + 1}`, value: o.sobrecosteCents > 0 ? `${o.dominio} (+${fmtEur(o.sobrecosteCents)} + IVA)` : o.dominio })),
+        ],
         choices: opciones.map((o, i) => ({ label: `${i + 1}. ${o.dominio}`, url: enlaceAlta(a, o.dominio) ?? '' })).filter((c) => c.url),
         action: enlace ? { label: 'Ver todas las opciones', url: enlace } : undefined,
-        footnote: 'El dominio se registra a su nombre. Lo compramos en cuanto lo elija.',
+        footnote: 'El dominio se registra a su nombre en cuanto lo elija.',
       },
       `eleccion:${a.recordatorios}`,
     );
@@ -1014,11 +1091,14 @@ async function correoEleccion(a: AltaRow, recordatorio: boolean): Promise<void> 
     a,
     {
       subject: `${pre}¿Tiene ya un dominio para su web?`,
+      label: 'Dominio',
+      preheader: 'Indique en qué dirección se publicará su web.',
       heading: '¿Tiene ya un dominio?',
       paragraphs: [
-        `Hemos recibido su pago. Para publicar la web de ${a.negocio} necesitamos saber en qué dirección irá.`,
-        'Si ya tiene un dominio (por ejemplo, sunegocio.es), indíquelo y le diremos qué registros debe añadir. Si no lo tiene, podemos registrar uno a su nombre.',
+        'Hemos recibido su pago. Para publicar su web y activar su correo profesional, necesitamos saber en qué dirección se publicarán.',
+        'Si ya tiene un dominio (por ejemplo, sunegocio.es), indíquelo y le enviaremos los registros que debe añadir. Si no lo tiene, podemos registrar uno a su nombre.',
       ],
+      details: [{ label: 'Negocio', value: a.negocio }],
       action: enlace ? { label: 'Indicar el dominio', url: enlace } : undefined,
     },
     `pregunta:${a.recordatorios}`,
@@ -1032,15 +1112,20 @@ async function correoRegistros(a: AltaRow, dns: EstadoDns, recordatorio: boolean
     a,
     {
       subject: `${recordatorio ? 'Recordatorio: ' : ''}Configure el dominio ${a.dominio}`,
-      heading: `Configure el dominio ${a.dominio}`,
+      label: 'Dominio',
+      preheader: 'Los registros que debe añadir para publicar su web y activar su correo.',
+      heading: 'Configure su dominio',
       paragraphs: [
-        `Para publicar la web y activar el correo en ${a.dominio}, añada estos registros en el panel de su proveedor de dominio (donde lo compró). Si no sabe hacerlo, reenvíe este correo a quien le gestiona el dominio.`,
+        'Para publicar su web y activar su correo profesional, añada estos registros en el panel de su proveedor de dominio (donde lo compró). Si no sabe hacerlo, reenvíe este correo a la persona que le gestiona el dominio.',
         'Comprobamos el dominio cada 15 minutos. Cuando esté correcto, publicaremos la web y le enviaremos los datos de su correo.',
       ],
-      details: (pendientes.length > 0 ? pendientes : dns.registros).map((r) => ({
-        label: `${r.tipo} ${r.nombre}`,
-        value: `${r.prioridad != null ? `${r.prioridad} ` : ''}${r.valor}`,
-      })),
+      details: [
+        { label: 'Dominio', value: a.dominio ?? '' },
+        ...(pendientes.length > 0 ? pendientes : dns.registros).map((r) => ({
+          label: `${r.tipo} ${r.nombre}`,
+          value: `${r.prioridad != null ? `${r.prioridad} ` : ''}${r.valor}`,
+        })),
+      ],
       action: enlace ? { label: 'Ver los registros y su estado', url: enlace } : undefined,
     },
     `registros:${a.recordatorios}`,
@@ -1060,13 +1145,23 @@ async function correoTerminada(a: AltaRow): Promise<void> {
     a,
     {
       subject: 'Su web y su correo ya funcionan',
+      label: 'Bienvenida',
+      preheader: 'Su web está publicada y su correo profesional está activo.',
       heading: 'Su web y su correo ya funcionan',
       paragraphs: [
-        `La web de ${a.negocio} ya está publicada en https://${a.dominio}.`,
-        a.buzon ? `Su buzón es ${a.buzon}. Pulse el botón para configurarlo en su móvil o en su ordenador; el enlace caduca, así que úselo pronto.` : '',
+        'Su web ya está publicada y su correo profesional está activo.',
+        enlaceCorreo
+          ? 'Pulse el botón para configurar su buzón en el móvil o en el ordenador. **El enlace caduca**: le recomendamos utilizarlo cuanto antes.'
+          : '',
         'Si necesita cambiar algo de la web, responda a este correo.',
       ],
-      action: enlaceCorreo ? { label: 'Configurar su correo', url: enlaceCorreo } : { label: 'Ver su web', url: `https://${a.dominio}` },
+      details: [
+        { label: 'Negocio', value: a.negocio },
+        { label: 'Web', value: `https://${a.dominio}` },
+        { label: 'Buzón', value: a.buzon ?? '' },
+      ],
+      action: enlaceCorreo ? { label: 'Configurar el correo', url: enlaceCorreo } : { label: 'Ver la web', url: `https://${a.dominio}` },
+      showUrl: !!enlaceCorreo,
     },
     'terminada',
   );
@@ -1178,8 +1273,18 @@ async function procesarRespuestas(): Promise<void> {
 async function avisarRespuesta(a: AltaRow, texto: string): Promise<void> {
   await notifyAdmin({
     subject: `Alta de ${a.negocio}: respuesta del cliente`,
+    label: 'Alta web',
+    preheader: 'La respuesta del cliente sobre su dominio necesita revisión.',
     heading: 'El cliente ha respondido sobre su dominio',
-    paragraphs: [`No se ha podido entender automáticamente la respuesta del cliente de ${a.negocio}.`, `Texto: ${texto.slice(0, 1500)}`, 'Contéstale y, si hace falta, elige el dominio desde su página.'],
+    paragraphs: [
+      'No se ha podido interpretar automáticamente la respuesta del cliente. Contéstale y, si es necesario, elige el dominio desde la página de su alta.',
+      `**Respuesta del cliente:**\n${texto.slice(0, 1500)}`,
+    ],
+    details: [
+      { label: 'Negocio', value: a.negocio },
+      { label: 'Cuenta', value: getWorkspace(a.workspace_id)?.name ?? '' },
+      { label: 'Dominio', value: a.dominio ?? '' },
+    ],
     workspaceId: a.workspace_id,
     type: 'alta_web',
   });

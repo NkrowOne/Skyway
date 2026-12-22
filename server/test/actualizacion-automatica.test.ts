@@ -32,6 +32,8 @@ const DOBLES: Record<string, string[]> = {
     'ups=$(cat "$e/ups" 2>/dev/null || echo 0)',
     'case "$1 ${2:-}" in',
     '  "compose version") echo "Docker Compose version v2.29.7"; exit 0;;',
+    // Con el panel parado, la copia de la base va con la imagen nueva (compose run).
+    '  "compose run") if [ -n "${FALSO_COPIA_PANEL_FALLA:-}" ]; then exit 1; fi; echo "skyway-2026-10-09T02-00-00.db"; exit 0;;',
     '  "compose build") if [ -n "${FALSO_BUILD_FALLA:-}" ]; then echo "fallo simulado del build" >&2; exit 1; fi; exit 0;;',
     '  "compose up")',
     '    ups=$((ups + 1)); echo "$ups" > "$e/ups"',
@@ -64,6 +66,11 @@ const DOBLES: Record<string, string[]> = {
     '      n=$(cat "$e/despliegues" 2>/dev/null || echo "${FALSO_DESPLIEGUES:-0}")',
     '      if [ "$n" -gt 0 ]; then echo "web (building)"; echo $((n - 1)) > "$e/despliegues"; else echo 0 > "$e/despliegues"; fi',
     '      exit 0',
+    '    fi',
+    // Copia de la base del panel antes de recrear el contenedor (falla con FALSO_COPIA_PANEL_FALLA).
+    '    if [ "${3:-}" = "node" ] && [ "${4:-}" = "-e" ]; then',
+    '      if [ -n "${FALSO_COPIA_PANEL_FALLA:-}" ]; then echo "SqliteError: disk I/O error" >&2; exit 1; fi',
+    '      echo "skyway-2026-10-09T02-00-00.db"; exit 0',
     '    fi',
     '    if [ "${3:-}" = "nixpacks" ]; then',
     '      if [ -n "${FALSO_SIN_NIXPACKS:-}" ]; then exit 127; fi',
@@ -268,6 +275,18 @@ describe('skyway update --auto', () => {
     expect(r.code, r.salida).toBe(0);
     expect(ups()).toBe(1);
     expect(avisos()).toHaveLength(1);
+  });
+
+  it('pedida desde el panel, solo aplica el commit comprobado', () => {
+    const comprobado = publicar('0.2.0');
+    const despues = publicar('0.3.0');
+    const antes = cabeza();
+    const r = skyway(['update', '--auto'], { ACTUALIZAR_SOLO: comprobado });
+    expect(r.code, r.salida).toBe(1);
+    expect(r.salida).toContain('ha cambiado mientras se comprobaba');
+    expect([cabeza(), ups()]).toEqual([antes, 0]);
+    expect(skyway(['update', '--auto'], { ACTUALIZAR_SOLO: despues }).code).toBe(0);
+    expect(cabeza()).toBe(despues);
   });
 
   it('si la versión nueva no responde, vuelve a la anterior (código 1) y no la reintenta cada noche', () => {
@@ -487,6 +506,106 @@ describe('skyway update --auto', () => {
   });
 });
 
+/**
+ * Copias externas falsas (scripts/copias/copias.sh) en la copia del servidor:
+ * anotan cada llamada; «configuradas» responde según FALSO_COPIAS
+ * (configuradas si vale «si») y «copia» falla con FALSO_COPIA_FALLA.
+ */
+function conCopiasFalsas(): void {
+  const dir = path.join(servidor, 'scripts/copias');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, 'copias.sh'),
+    [
+      '#!/usr/bin/env bash',
+      'printf \'copias %s\\n\' "$*" >> "$FALSO_DIR/llamadas"',
+      'case "$1" in',
+      '  configuradas) [ "${FALSO_COPIAS:-}" = si ];;',
+      '  copia) if [ -n "${FALSO_COPIA_FALLA:-}" ]; then echo "fallo simulado de la copia" >&2; exit 1; fi;;',
+      '  *) echo "orden de copias: $*";;',
+      'esac',
+      '',
+    ].join('\n'),
+    { mode: 0o755 },
+  );
+}
+
+describe('skyway update y las copias externas', () => {
+  it('copia la base del panel justo antes de recrear el contenedor', () => {
+    publicar('0.2.0');
+    const r = skyway(['update', '--auto']);
+    expect(r.code, r.salida).toBe(0);
+    const orden = llamadas()
+      .filter((l) => l.startsWith('docker exec skyway node -e') || l === 'docker compose up -d --build')
+      .map((l) => l.trim());
+    expect(orden).toEqual(['docker exec skyway node -e', 'docker compose up -d --build']);
+    expect(llamadas()).toContain('b.prepare("VACUUM INTO ?").run(tmp);');
+    expect(r.salida).toMatch(/Copia de la base del panel antes de actualizar: skyway-2026-10-09T02-00-00\.db/);
+  });
+
+  it('sin la copia de la base del panel no se migra: no recrea nada y avisa (código 1)', () => {
+    publicar('0.2.0');
+    const r = skyway(['update', '--auto'], { FALSO_COPIA_PANEL_FALLA: '1' });
+    expect(r.code, r.salida).toBe(1);
+    expect(ups()).toBe(0);
+    expect(desplegada()).not.toBe('0.2.0');
+    expect(r.salida).toMatch(/No se ha podido hacer la copia de la base del panel/);
+    expect(avisos().some((a) => a.nivel === 'error' && a.mensaje.includes('copia de la base del panel'))).toBe(true);
+  });
+
+  it('con las copias configuradas, hace una copia del panel antes de tocar nada', () => {
+    conCopiasFalsas();
+    publicar('0.2.0');
+    const r = skyway(['update', '--auto'], { FALSO_COPIAS: 'si' });
+    expect(r.code, r.salida).toBe(0);
+    expect(desplegada()).toBe('0.2.0');
+    const orden = llamadas().filter((l) => l.startsWith('copias copia') || l.startsWith('docker compose build'));
+    expect(orden).toEqual(['copias copia --alcance skyway --motivo antes-de-actualizar --auto', 'docker compose build']);
+    expect(r.salida).toMatch(/Copia previa hecha/);
+  });
+
+  it('sin una versión nueva no hace ninguna copia', () => {
+    conCopiasFalsas();
+    const r = skyway(['update', '--auto'], { FALSO_COPIAS: 'si' });
+    expect(r.code, r.salida).toBe(0);
+    expect(llamadas().some((l) => l.startsWith('copias'))).toBe(false);
+  });
+
+  it('si la copia previa falla, la actualización nocturna sigue y lo dice', () => {
+    conCopiasFalsas();
+    publicar('0.2.0');
+    const r = skyway(['update', '--auto'], { FALSO_COPIAS: 'si', FALSO_COPIA_FALLA: '1' });
+    expect(r.code, r.salida).toBe(0);
+    expect(desplegada()).toBe('0.2.0');
+    expect(r.salida).toMatch(/La copia previa ha fallado: se actualiza igualmente/);
+  });
+
+  it('a mano con -y, si la copia previa falla, también sigue', () => {
+    conCopiasFalsas();
+    publicar('0.2.0');
+    const r = skyway(['update', '-y'], { FALSO_COPIAS: 'si', FALSO_COPIA_FALLA: '1' });
+    expect(r.code, r.salida).toBe(0);
+    expect(desplegada()).toBe('0.2.0');
+  });
+
+  it('sin las copias configuradas, actualiza sin copia previa y lo dice', () => {
+    conCopiasFalsas();
+    publicar('0.2.0');
+    const r = skyway(['update', '--auto']);
+    expect(r.code, r.salida).toBe(0);
+    expect(llamadas()).toContain('copias configuradas');
+    expect(llamadas().some((l) => l.startsWith('copias copia'))).toBe(false);
+    expect(r.salida).toMatch(/Copias externas sin configurar: se actualiza sin copia previa/);
+  });
+
+  it('«skyway copias» pasa todo a scripts/copias/copias.sh, sin token ni API', () => {
+    conCopiasFalsas();
+    const r = skyway(['copias', 'lista', '--json']);
+    expect(r.code, r.salida).toBe(0);
+    expect(llamadas()).toEqual(['copias lista --json']);
+  });
+});
+
 describe('skyway auto-update', () => {
   const unidad = (ext: string) => path.join(systemdDir, `skyway-auto-update.${ext}`);
 
@@ -615,5 +734,38 @@ describe('skyway auto-update', () => {
     expect(r.salida).toMatch(/solo está disponible en Debian y Ubuntu/);
     expect(fs.existsSync(unidad('timer'))).toBe(false);
     expect(llamadas()).toEqual([]);
+  });
+});
+
+describe('skyway reiniciar', () => {
+  const reinicios = () => llamadas().filter((l) => l.startsWith('docker restart'));
+
+  it('reinicia el panel sin recrearlo, después de los despliegues en curso, y comprueba y avisa', () => {
+    const r = skyway(['reiniciar', 'panel', '--auto'], { FALSO_DESPLIEGUES: '2', SKYWAY_UPDATE_PAUSA_DESPLIEGUES: '0' });
+    expect(r.code, r.salida).toBe(0);
+    expect(r.salida).toMatch(/No quedan despliegues en curso/);
+    expect(reinicios()).toEqual(['docker restart -t 30 skyway']);
+    expect(ups()).toBe(0);
+    expect(avisos()).toEqual([{ nivel: 'info', mensaje: 'Se ha reiniciado el panel de Skyway y responde.' }]);
+  });
+
+  it('exige que Traefik quede en marcha aunque antes no lo estuviera', () => {
+    const r = skyway(['reiniciar', 'traefik', '--auto'], { FALSO_TRAEFIK: 'parado' });
+    expect(r.code, r.salida).toBe(1);
+    expect(reinicios()).toEqual(['docker restart -t 30 skyway-traefik']);
+    expect(avisos()[0]).toMatchObject({ nivel: 'error', mensaje: expect.stringContaining('no está en marcha') });
+    expect(skyway(['reiniciar', 'traefik', '--auto']).code).toBe(0);
+  });
+
+  it('no reinicia nada con una actualización en curso ni una pieza desconocida', () => {
+    const cerrojo = marcador('skyway-update.lock');
+    const r = spawnSync('flock', [cerrojo, 'bash', path.join(servidor, 'scripts/skyway'), 'reiniciar', 'panel', '--auto'], {
+      env: { PATH: `${path.join(raiz, 'bin')}:${process.env.PATH}`, HOME: raiz, FALSO_DIR: estado, GIT_CONFIG_NOSYSTEM: '1' },
+      encoding: 'utf8',
+    });
+    expect(r.status, r.stderr).toBe(1);
+    expect(r.stderr).toMatch(/actualización de Skyway en curso/);
+    expect(skyway(['reiniciar', 'otra', '--auto']).code).toBe(1);
+    expect(reinicios()).toEqual([]);
   });
 });

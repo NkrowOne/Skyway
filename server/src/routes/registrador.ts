@@ -8,6 +8,7 @@ import { requireAdmin, requireAuth, requireSession } from '../auth';
 import { rateLimit } from '../ratelimit';
 import { comprobarDominios, guardarAjustesRegistrador, vistaAjustesRegistrador } from '../registrador';
 import { guardarAjustesRespuestas, vistaAjustesRespuestas } from '../respuestascorreo';
+import { ConexionRespuestasError, conectarRespuestasConMailway } from '../respuestasmailway';
 
 /**
  * Ajustes → Registradores: claves de Cloudflare Registrar y Dondominio, tope
@@ -57,6 +58,8 @@ const ajustesSchema = z
       .optional(),
   })
   .strict();
+
+const conectarSchema = z.object({ buzon: z.string().trim().toLowerCase().email('El buzón no es una dirección válida.').max(200) }).strict();
 
 const comprobarSchema = z
   .object({ dominios: z.array(z.string().trim().toLowerCase().min(3).max(253)).min(1).max(20) })
@@ -133,6 +136,30 @@ export async function registerRegistradorRoutes(app: FastifyInstance): Promise<v
       audit(req, 'registrador_ajustes', { type: 'settings', id: 'registrador', detail: cambios.join(', ') || 'sin cambios' });
       return { ok: true, ajustes: vista() };
     });
+
+    // Buzón de respuestas en un paso: Skyway crea la contraseña de aplicación en
+    // Mailway y la guarda cifrada; nadie la ve. Crea una credencial que lee
+    // correo de clientes: solo con la sesión del navegador (Ciberseguridad,
+    // 21-12-2026), nunca con un token `sky_` ni con la clave `skg_`.
+    secured.post(
+      '/api/registrador/respuestas/conectar',
+      { preHandler: [requireAdmin, requireSession, rateLimit({ max: 5, windowMs: 60_000 })] },
+      async (req, reply) => {
+        const { buzon } = conectarSchema.parse(req.body ?? {});
+        try {
+          const r = await conectarRespuestasConMailway(buzon);
+          audit(req, 'respuestas_conectadas', {
+            type: 'settings',
+            id: 'respuestas',
+            detail: `${r.respuestas.buzon ?? buzon}${r.anteriorRevocada ? ' (contraseña anterior revocada)' : ''}`,
+          });
+          return { ok: true, ajustes: vista() };
+        } catch (err) {
+          if (err instanceof ConexionRespuestasError) return reply.code(err.status).send({ error: err.message, code: err.code });
+          throw err;
+        }
+      },
+    );
 
     // Límites de compra (sin secretos): también desde el panel de Nubimio con la clave de gestión.
     secured.put('/api/registrador/limites', { preHandler: requireAdmin }, async (req) => {

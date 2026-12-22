@@ -690,6 +690,8 @@ export interface WorkspaceRow {
   // Presupuestos y solicitudes: persona de contacto de la cuenta (null = sin dato).
   contact_name?: string | null;
   contact_phone?: string | null;
+  /** Código de cliente (`NB-XXXX`, único): en facturas, correos y WhatsApp. La columna se añade con `ensureColumn`. */
+  client_code?: string | null;
   /** Etiquetas del operador para clasificar la cuenta (lista JSON; internas). */
   tags?: string;
   /** Servidor que aloja la cuenta (`servers.ts`); null = este servidor. La columna se añade con `ensureColumn`. */
@@ -882,6 +884,8 @@ export interface InvoiceSeriesRow {
 
 /** Datos fiscales del emisor congelados en la factura al emitir. */
 export interface IssuerSnapshot {
+  /** Nombre comercial al emitir. Las facturas emitidas antes del campo no lo llevan. */
+  tradeName?: string;
   companyName: string;
   taxId: string;
   address: string;
@@ -894,6 +898,13 @@ export interface IssuerSnapshot {
  * JSON en `settings`. Las claves de Stripe se almacenan aparte y enmascaradas.
  */
 export interface BillingProfile {
+  /**
+   * Nombre comercial (la marca, p. ej. «Nubimio»). Encabeza presupuestos y
+   * facturas; debajo, en pequeño, van el titular, el NIF y la dirección, que
+   * la ley exige. Vacío = el documento lo encabeza `companyName`, como antes.
+   */
+  tradeName: string;
+  /** Nombre y apellidos o razón social del titular (el que exige la factura). */
   companyName: string;
   taxId: string;
   address: string;
@@ -981,6 +992,12 @@ export interface ProductRow {
   provision?: string;
   /** 1 = se ofrece en el Área de clientes para ampliar servicios. */
   portal_offer?: number;
+  /**
+   * Meses desde la contratación hasta la primera cuota (solo productos de
+   * cuota; 0 = desde el primer ciclo). La suscripción nace con `started_at` en
+   * esa fecha, así que el ciclo no la cobra antes.
+   */
+  first_charge_months?: number;
 }
 
 /** Tramo de precio para productos con billing_model='tiered'. */

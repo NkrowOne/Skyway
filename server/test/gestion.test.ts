@@ -350,7 +350,7 @@ describe('lista cerrada', () => {
     expect(lista.status).toBe(200);
     expect(lista.json.workspaces.some((w: Json) => w.id === ws.id)).toBe(true);
 
-    const r = await call('PUT', '/api/billing/profile', gestion(), { companyName: 'Nubimio SL', taxId: 'B12345678', currency: 'EUR', paymentTermsDays: 30 });
+    const r = await call('PUT', '/api/billing/profile', gestion(), { companyName: 'Nubimio SL', taxId: 'B12345674', currency: 'EUR', paymentTermsDays: 30 });
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     const audit = listAudit({ action: 'billing_profile_updated' });
     expect(audit[0].actor).toBe('admin@test.local · gestión:Panel de Nubimio');
@@ -438,6 +438,8 @@ describe('lista cerrada', () => {
       '/api/db', '/api/monitor', '/api/metrics', '/api/system', '/api/servers', '/api/security', '/api/tokens', '/api/passkeys', '/api/auth',
       '/api/cuenta', '/api/portal/', '/api/portal-admin/keys', '/api/gestion-admin', '/api/mailway/config', '/api/mail/mailway', '/api/audit',
       '/api/import', '/api/migrate', '/api/ops', '/api/cloudflare', '/api/connectors', '/gw/', '/dav',
+      // WhatsApp: los ajustes (secretos de Meta), el PIN, la clave del bot y su API.
+      '/api/whatsapp/ajustes', '/api/whatsapp/pin', '/api/whatsapp/clave', '/api/whatsapp/bot',
     ];
     for (const ruta of RUTAS_GESTION) {
       const [metodo, patron] = ruta.split(' ');
@@ -716,7 +718,7 @@ describe('rutas propias del panel', () => {
     expect(r.headers['cache-control']).toBe('no-store');
     expect(r.json).toEqual({
       ok: true,
-      version: '0.46.0',
+      version: '0.49.0',
       brand: 'Nubimio',
       user: { id: admin.id, email: 'admin@test.local', name: 'admin' },
       urls: { skyway: 'https://skyway.nubimio.test', mailway: null },

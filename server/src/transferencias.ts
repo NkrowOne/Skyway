@@ -1,0 +1,396 @@
+/**
+ * Conciliación de las transferencias que llegan a la cuenta de Qonto.
+ *
+ * El cliente paga a nuestro IBAN con el número de la factura (o del
+ * presupuesto) como concepto: es lo que le enseñan el Área de clientes, los
+ * correos y el PDF. Skyway lee los ingresos de Qonto (cada 10 minutos y,
+ * además, en cuanto Qonto avisa por el webhook), busca ese número en el
+ * concepto y, si el importe cuadra, marca la factura como cobrada por la misma
+ * vía que el «Marcar como pagada» del panel (`markIssuedInvoicePaid` /
+ * `markQuotePaid`): así el alta automática y las cuotas «al cobrar» arrancan
+ * igual que con un cobro registrado a mano.
+ *
+ * Nunca se marca nada con dudas: un importe distinto, una factura ya cobrada o
+ * anulada, o un concepto que nombra varias facturas que no suman lo recibido
+ * dejan un aviso crítico para que una persona decida. Cada ingreso se procesa
+ * una sola vez (`qonto_ingresos`, por el id del movimiento en Qonto).
+ *
+ * El cuerpo del webhook no se usa para conciliar: solo dispara una lectura con
+ * nuestra clave. Un aviso falsificado no puede marcar nada como cobrado.
+ */
+import { fireAlert, fireWorkspaceAlert } from './alerts';
+import { auditSystem } from './audit';
+import { getBillingProfile } from './company';
+import { getInvoice, getSetting, negocioAll, negocioGet, negocioRun, setSetting } from './db';
+import { QontoError, QontoMovimiento, credencialesQonto, leerIngresos } from './qonto';
+import { getQuote, markQuotePaid, paymentInstructions, QuoteRow } from './quotes';
+import { markIssuedInvoicePaid } from './routes/billing';
+import { InvoiceRow } from './types';
+import { id, now } from './util';
+
+/** Cada cuánto se leen los ingresos aunque no llegue ningún aviso. */
+const REPASO_MS = 10 * 60_000;
+/** Solape de cada lectura con la anterior: un movimiento que cambia en el límite no se pierde (la tabla evita repetirlo). */
+const SOLAPE_MS = 15 * 60_000;
+
+export type ResultadoIngreso =
+  | 'cobrada'
+  | 'sin_referencia'
+  | 'importe_distinto'
+  | 'ya_cobrada'
+  | 'duplicado'
+  | 'anulada'
+  | 'otra_moneda';
+
+export interface IngresoRow {
+  id: string;
+  qonto_id: string;
+  importe_cents: number;
+  moneda: string;
+  referencia: string;
+  ordenante: string;
+  liquidado_en: number | null;
+  resultado: ResultadoIngreso;
+  detalle: string | null;
+  /** Ids de las facturas imputadas, separados por comas. */
+  facturas: string | null;
+  procesado_en: number;
+}
+
+// ---------- Lectura del concepto ----------
+
+function sinAcentos(s: string): string {
+  return s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
+
+/**
+ * Patrón que reconoce un número de documento («FRA-2027-0001») dentro de un
+ * concepto escrito a mano: sin distinguir mayúsculas, con cualquier separador
+ * (o ninguno) entre las partes y con o sin ceros a la izquierda. Los bordes
+ * impiden que «FRA-2027-1» case con «FRA-2027-10» o con «XFRA-2027-1».
+ */
+export function patronNumero(numero: string): RegExp | null {
+  const partes = sinAcentos(numero).toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
+  if (partes.length === 0) return null;
+  // Un número de una sola parte corta («7») casaría con cualquier cifra del concepto.
+  if (partes.length === 1 && partes[0].length < 4) return null;
+  const cuerpo = partes
+    .map((p) => (/^\d+$/.test(p) ? `0*${String(Number(p))}` : p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+    .join('[^A-Z0-9]*');
+  return new RegExp(`(?<![A-Z0-9])${cuerpo}(?![0-9])`);
+}
+
+/** El concepto en mayúsculas y sin acentos, como lo compara `patronNumero`. */
+function conceptoNormalizado(m: Pick<QontoMovimiento, 'referencia'>): string {
+  return sinAcentos(m.referencia).toUpperCase();
+}
+
+interface Objetivo {
+  tipo: 'factura' | 'presupuesto';
+  numero: string;
+  factura: InvoiceRow | null;
+  presupuesto: QuoteRow | null;
+  workspaceId: string | null;
+}
+
+/**
+ * Documentos que nombra el concepto: facturas emitidas, cobradas o anuladas
+ * (estas dos, para avisar de un pago de más) y presupuestos aceptados sin
+ * cobrar. Un presupuesto cuya factura también aparece cuenta una sola vez.
+ */
+export function documentosDelConcepto(m: Pick<QontoMovimiento, 'referencia'>): Objetivo[] {
+  const texto = conceptoNormalizado(m);
+  if (!/[0-9]/.test(texto)) return [];
+  const out: Objetivo[] = [];
+  const facturasVistas = new Set<string>();
+  const facturas = negocioAll<InvoiceRow>("SELECT * FROM workspace_invoices WHERE number IS NOT NULL AND status IN ('issued','paid','void')");
+  for (const inv of facturas) {
+    const p = patronNumero(inv.number!);
+    if (p && p.test(texto)) {
+      out.push({ tipo: 'factura', numero: inv.number!, factura: inv, presupuesto: null, workspaceId: inv.workspace_id });
+      facturasVistas.add(inv.id);
+    }
+  }
+  const presupuestos = negocioAll<QuoteRow>("SELECT * FROM quotes WHERE status = 'accepted' AND paid_at IS NULL");
+  for (const q of presupuestos) {
+    if (q.deposit_invoice_id && facturasVistas.has(q.deposit_invoice_id)) continue;
+    const p = patronNumero(q.number);
+    if (!p || !p.test(texto)) continue;
+    // Con la factura del pago al aceptar ya emitida, se concilia la factura.
+    const inv = q.deposit_invoice_id ? getInvoice(q.deposit_invoice_id) : undefined;
+    if (inv && inv.number && inv.status !== 'draft') {
+      if (facturasVistas.has(inv.id)) continue;
+      out.push({ tipo: 'factura', numero: inv.number, factura: inv, presupuesto: null, workspaceId: inv.workspace_id });
+      facturasVistas.add(inv.id);
+    } else {
+      out.push({ tipo: 'presupuesto', numero: q.number, factura: null, presupuesto: q, workspaceId: q.workspace_id });
+    }
+  }
+  return out;
+}
+
+/** Lo que falta por cobrar de un documento, o null si no se puede cobrar (ya cobrado, anulado…). */
+function pendienteDe(o: Objetivo): number | null {
+  if (o.factura) return o.factura.status === 'issued' ? o.factura.total_cents : null;
+  const pago = o.presupuesto ? paymentInstructions(o.presupuesto) : null;
+  return pago && !pago.paidAt ? pago.amountCents : null;
+}
+
+/** ¿Este ingreso de Qonto ya se imputó a la factura? (Para distinguir un reenvío de un pago de más.) */
+function facturaCobradaPorOtroIngreso(invoiceId: string, qontoId: string): boolean {
+  return !!negocioGet<{ n: number }>(
+    "SELECT 1 AS n FROM qonto_ingresos WHERE resultado = 'cobrada' AND qonto_id <> ? AND (',' || facturas || ',') LIKE ? LIMIT 1",
+    qontoId,
+    `%,${invoiceId},%`,
+  );
+}
+
+function fmt(cents: number, moneda: string): string {
+  return new Intl.NumberFormat('es-ES', { style: 'currency', currency: moneda || 'EUR' }).format(cents / 100);
+}
+
+function guardar(m: QontoMovimiento, resultado: ResultadoIngreso, detalle: string | null, facturas: string[]): IngresoRow {
+  negocioRun(
+    `INSERT OR IGNORE INTO qonto_ingresos (id, qonto_id, importe_cents, moneda, referencia, ordenante, liquidado_en, resultado, detalle, facturas, procesado_en)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    id('qin'),
+    m.id,
+    m.importeCents,
+    m.moneda,
+    m.referencia.slice(0, 280),
+    m.ordenante.slice(0, 140),
+    m.liquidadoEn,
+    resultado,
+    detalle ? detalle.slice(0, 500) : null,
+    facturas.length ? facturas.join(',') : null,
+    now(),
+  );
+  return negocioGet<IngresoRow>('SELECT * FROM qonto_ingresos WHERE qonto_id = ?', m.id)!;
+}
+
+/**
+ * Concilia un ingreso. Idempotente: un movimiento ya procesado se devuelve tal
+ * cual. Solo cuentan los ingresos completados; uno pendiente se procesará
+ * cuando Qonto lo dé por completado.
+ */
+export function conciliarIngreso(m: QontoMovimiento): IngresoRow | null {
+  if (m.lado !== 'credit' || m.estado !== 'completed' || m.importeCents <= 0) return null;
+  const previo = negocioGet<IngresoRow>('SELECT * FROM qonto_ingresos WHERE qonto_id = ?', m.id);
+  if (previo) return previo;
+  const recibido = fmt(m.importeCents, m.moneda);
+  const quien = m.ordenante || 'un ordenante sin nombre';
+  const objetivos = documentosDelConcepto(m);
+
+  if (objetivos.length === 0) {
+    avisarSinReferencia(m);
+    return guardar(m, 'sin_referencia', null, []);
+  }
+
+  const nombres = objetivos.map((o) => o.numero).join(', ');
+  const ws = objetivos.find((o) => o.workspaceId)?.workspaceId ?? null;
+  const alertar = (tipo: string, titulo: string, mensaje: string, explicacion: string) => {
+    const base = { severity: 'critical' as const, type: tipo, title: titulo, message: mensaje, explanation: explicacion, dedupeKey: `qonto:${tipo}:${m.id}` };
+    if (ws) fireWorkspaceAlert({ ...base, workspaceId: ws });
+    else fireAlert(base);
+  };
+
+  const moneda = (objetivos[0].factura?.currency ?? objetivos[0].presupuesto?.currency ?? 'EUR').toUpperCase();
+  if (m.moneda !== moneda) {
+    alertar(
+      'qonto_otra_moneda',
+      'Transferencia en otra moneda',
+      `${quien} ha transferido ${recibido} con el concepto «${m.referencia}» (${nombres}, en ${moneda}).`,
+      'No se ha marcado nada como cobrado. Comprueba el ingreso en Qonto y regístralo a mano si corresponde.',
+    );
+    return guardar(m, 'otra_moneda', `${m.moneda} frente a ${moneda}`, []);
+  }
+
+  // Algún documento ya no admite cobro: ¿es este mismo pago registrado a mano, o un pago de más?
+  const cerrados = objetivos.filter((o) => pendienteDe(o) === null);
+  if (cerrados.length > 0) {
+    const anulada = cerrados.find((o) => o.factura?.status === 'void');
+    if (anulada) {
+      alertar(
+        'qonto_factura_anulada',
+        'Transferencia a una factura anulada',
+        `${quien} ha transferido ${recibido} con el concepto «${m.referencia}», que nombra la factura anulada ${anulada.numero}.`,
+        'Una factura anulada no se marca como cobrada. Comprueba si el pago corresponde a la factura que la sustituyó o si procede devolverlo.',
+      );
+      return guardar(m, 'anulada', anulada.numero, []);
+    }
+    const otroIngreso = cerrados.find((o) => o.factura && facturaCobradaPorOtroIngreso(o.factura.id, m.id));
+    const porOtraVia = cerrados.find((o) => o.factura && o.factura.payment_method && o.factura.payment_method !== 'bank_transfer');
+    const duplicado = otroIngreso ?? porOtraVia;
+    if (duplicado) {
+      alertar(
+        'qonto_cobro_duplicado',
+        'Posible cobro duplicado por transferencia',
+        `${quien} ha transferido ${recibido} para ${duplicado.numero}, que ya estaba cobrada${porOtraVia === duplicado ? ` por «${duplicado.factura?.payment_method}»` : ' con otra transferencia'}.`,
+        'La factura no se ha tocado. Comprueba en Qonto si procede devolver este importe.',
+      );
+      return guardar(m, 'duplicado', duplicado.numero, []);
+    }
+    // Ya cobrada por transferencia y registrada a mano: es este mismo pago.
+    auditSystem('qonto_ingreso_ya_cobrado', `${nombres} · ${recibido}`);
+    return guardar(m, 'ya_cobrada', nombres, []);
+  }
+
+  const esperado = objetivos.reduce((s, o) => s + (pendienteDe(o) ?? 0), 0);
+  if (esperado !== m.importeCents) {
+    alertar(
+      'qonto_importe_distinto',
+      'Transferencia con un importe distinto del pendiente',
+      `${quien} ha transferido ${recibido} con el concepto «${m.referencia}»; ${nombres} ${objetivos.length > 1 ? 'suman' : 'es de'} ${fmt(esperado, moneda)}.`,
+      'No se ha marcado nada como cobrado. Si el cliente ha pagado de menos, pídele la diferencia; si ha pagado de más, la devolución se decide a mano. Después, registra el cobro en el panel.',
+    );
+    return guardar(m, 'importe_distinto', `recibido ${m.importeCents} · pendiente ${esperado}`, []);
+  }
+
+  const paidAt = m.liquidadoEn ?? Date.now();
+  const imputadas: string[] = [];
+  for (const o of objetivos) {
+    if (o.factura) {
+      const r = markIssuedInvoicePaid(o.factura.id, 'bank_transfer', paidAt);
+      if (r?.status === 'paid') imputadas.push(r.id);
+    } else if (o.presupuesto) {
+      const q = getQuote(o.presupuesto.id);
+      if (q) {
+        const r = markQuotePaid(q, 'qonto', paidAt);
+        if (r.deposit_invoice_id) imputadas.push(r.deposit_invoice_id);
+      }
+    }
+  }
+  auditSystem('qonto_transferencia_cobrada', `${nombres} · ${recibido} · ${m.id}`);
+  return guardar(m, 'cobrada', null, imputadas);
+}
+
+/**
+ * Un ingreso que no nombra ningún documento puede ser un cobro sin concepto, o
+ * cualquier otra entrada (un ingreso de Stripe, una devolución). Solo se avisa
+ * si su importe coincide con alguna factura pendiente, para que una persona lo
+ * revise; el resto queda apuntado sin ruido.
+ */
+function avisarSinReferencia(m: QontoMovimiento): void {
+  const candidatas = negocioAll<InvoiceRow>("SELECT * FROM workspace_invoices WHERE status = 'issued' AND total_cents = ? AND upper(currency) = ? LIMIT 5", m.importeCents, m.moneda);
+  if (candidatas.length === 0) return;
+  fireAlert({
+    severity: 'warning',
+    type: 'qonto_sin_referencia',
+    title: 'Transferencia sin número de factura',
+    message: `${m.ordenante || 'Un ordenante sin nombre'} ha transferido ${fmt(m.importeCents, m.moneda)} con el concepto «${m.referencia || 'sin concepto'}». Coincide con ${candidatas.map((c) => c.number).join(', ')}.`,
+    explanation: 'No se ha marcado nada como cobrado: el concepto no nombra ninguna factura. Si el pago es de una de ellas, regístralo a mano en el panel.',
+    dedupeKey: `qonto:sin_referencia:${m.id}`,
+  });
+}
+
+// ---------- Lectura periódica ----------
+
+let enCurso: Promise<ResumenLectura> | null = null;
+let otraVez = false;
+
+export interface ResumenLectura {
+  leidos: number;
+  cobradas: number;
+  error: string | null;
+}
+
+/**
+ * Lee de Qonto los ingresos cambiados desde la última lectura y los concilia.
+ * Una sola lectura a la vez: si llega un aviso durante una, se repite al acabar.
+ */
+export function sincronizarQonto(): Promise<ResumenLectura> {
+  if (enCurso) {
+    otraVez = true;
+    return enCurso;
+  }
+  enCurso = (async () => {
+    let resumen: ResumenLectura;
+    do {
+      otraVez = false;
+      resumen = await leerUnaVez();
+    } while (otraVez);
+    return resumen;
+  })().finally(() => {
+    enCurso = null;
+  });
+  return enCurso;
+}
+
+async function leerUnaVez(): Promise<ResumenLectura> {
+  const cred = credencialesQonto();
+  const cuenta = getSetting('qontoBankAccountId');
+  if (!cred || !cuenta) return { leidos: 0, cobradas: 0, error: null };
+  const cursor = Number(getSetting('qontoCursor') ?? '') || Date.now();
+  const inicio = Date.now();
+  try {
+    const movimientos = await leerIngresos(cred, cuenta, cursor - SOLAPE_MS);
+    let cobradas = 0;
+    let ultimo = cursor;
+    // Tras un ingreso que falla, la posición de lectura ya no avanza: la próxima
+    // lectura vuelve a pasar por él (los ya procesados no se repiten).
+    let atascado = false;
+    for (const m of movimientos) {
+      try {
+        const r = conciliarIngreso(m);
+        if (r?.resultado === 'cobrada' && r.procesado_en >= inicio) cobradas++;
+      } catch (err) {
+        auditSystem('qonto_ingreso_error', `${m.id} · ${err instanceof Error ? err.message.slice(0, 200) : 'error'}`);
+        atascado = true;
+        continue;
+      }
+      if (!atascado && m.actualizadoEn && m.actualizadoEn > ultimo) ultimo = m.actualizadoEn;
+    }
+    setSetting('qontoCursor', String(ultimo));
+    setSetting('qontoUltimaLectura', String(Date.now()));
+    setSetting('qontoUltimoError', null);
+    return { leidos: movimientos.length, cobradas, error: null };
+  } catch (err) {
+    const msg = err instanceof QontoError ? err.message : 'No se han podido leer los movimientos de Qonto.';
+    const anterior = getSetting('qontoUltimoError');
+    setSetting('qontoUltimoError', msg);
+    if (!anterior) {
+      fireAlert({
+        severity: 'warning',
+        type: 'qonto_lectura_fallida',
+        title: 'No se pueden leer los ingresos de Qonto',
+        message: msg,
+        explanation: 'Las transferencias no se están conciliando solas. Revisa la conexión en Contabilidad → Ajustes → Transferencias con Qonto.',
+        dedupeKey: 'qonto:lectura',
+      });
+    }
+    return { leidos: 0, cobradas: 0, error: msg };
+  }
+}
+
+/** El webhook de Qonto avisa de un movimiento: se lee en segundo plano (Qonto espera la respuesta solo 1 s). */
+export function programarLecturaQonto(): void {
+  setImmediate(() => void sincronizarQonto().catch(() => undefined));
+}
+
+export function iniciarRepasoQonto(): void {
+  setInterval(() => void sincronizarQonto().catch(() => undefined), REPASO_MS).unref();
+}
+
+/** Los últimos ingresos procesados, para la pantalla de ajustes. */
+export function ultimosIngresos(limite = 20): (IngresoRow & { numeros: string | null })[] {
+  const filas = negocioAll<IngresoRow>('SELECT * FROM qonto_ingresos ORDER BY procesado_en DESC, rowid DESC LIMIT ?', limite);
+  return filas.map((f) => ({
+    ...f,
+    numeros: f.facturas
+      ? f.facturas
+          .split(',')
+          .map((x) => getInvoice(x)?.number ?? null)
+          .filter(Boolean)
+          .join(', ') || null
+      : null,
+  }));
+}
+
+/** Lo que el panel avisa: el IBAN de las facturas no es el de la cuenta de Qonto que se lee. */
+export function ibanDistintoDeQonto(): boolean {
+  const qonto = (getSetting('qontoIban') ?? '').replace(/\s+/g, '').toUpperCase();
+  const facturas = getBillingProfile().iban.replace(/\s+/g, '').toUpperCase();
+  // Un IBAN enmascarado («ES76 **** …») no se puede comparar.
+  if (!qonto || qonto.includes('*') || !facturas) return false;
+  return qonto !== facturas;
+}

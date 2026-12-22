@@ -62,6 +62,22 @@ export function now(): number {
   return Date.now();
 }
 
+/**
+ * La misma fecha `meses` meses después (hora local). Si el mes de destino es más
+ * corto, su último día: el 31 de enero más un mes es el 28 o el 29 de febrero,
+ * no el 3 de marzo.
+ */
+export function sumarMeses(ms: number, meses: number): number {
+  if (!meses) return ms;
+  const d = new Date(ms);
+  const dia = d.getDate();
+  d.setDate(1);
+  d.setMonth(d.getMonth() + meses);
+  const ultimo = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+  d.setDate(Math.min(dia, ultimo));
+  return d.getTime();
+}
+
 /** Formatea bytes de forma legible para mensajes de alerta. */
 export function fmtBytesEs(bytes: number): string {
   if (!bytes || bytes <= 0) return '0 B';
@@ -150,6 +166,21 @@ export function safeEqual(a: string, b: string): boolean {
  * por defecto (lista frente a objeto): un dato del tipo equivocado es igual de
  * inservible que uno ilegible. No sustituye a zod para la entrada del usuario.
  */
+/**
+ * Concepto de una transferencia: el número del documento solo con letras y
+ * cifras («FAC-2026-0012» → «FAC20260012»). Algunos bancos rechazan o cortan
+ * los guiones; la conciliación (`patronNumero` de `transferencias.ts`) lo
+ * reconoce con o sin separadores.
+ */
+export function conceptoTransferencia(numero: string): string {
+  return numero.normalize('NFD').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+}
+
+/** Titular de la cuenta bancaria que se enseña junto al IBAN: el de los ajustes o, si no hay, la razón social. */
+export function titularCuenta(profile: { accountHolder?: string; companyName: string }): string {
+  return profile.accountHolder?.trim() || profile.companyName.trim();
+}
+
 export function safeParse<T>(json: string | null | undefined, fallback: T): T {
   if (json == null || json === '') return fallback;
   let value: unknown;

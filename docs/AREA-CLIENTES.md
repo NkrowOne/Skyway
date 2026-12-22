@@ -100,7 +100,7 @@ mensaje>` en `400 validation`). Importes en céntimos; fechas en milisegundos.
 | `POST /api/portal/access/verify` | `{ token }` → `{ user: { id, email, role }, workspace: { id, name } }` o `401 invalid_token` |
 | `GET /api/portal/quotes/by-token/:token` | `{ quote }` (marca «visto») |
 | `GET /api/portal/quotes/by-token/:token/pdf` | PDF |
-| `POST /api/portal/quotes/by-token/:token/accept` | `QuoteAcceptInput` → `{ quote, account: { created, accessEmailSent } }` |
+| `POST /api/portal/quotes/by-token/:token/accept` | `QuoteAcceptInput` (con `acceptLegal: true` y `legalVersions: { encargo, dominios }`, las versiones de `quote.legalDocuments` que ha visto el cliente) → `{ quote, account: { created, accessEmailSent } }`; `409 legal_not_configured` sin versiones en el panel, `409 legal_changed` si se publicó otra (ver «Contrato de encargo») |
 | `POST /api/portal/quotes/by-token/:token/reject` | `{ reason? }` → `{ quote }` |
 | `POST /api/portal/quotes/by-token/:token/comment` | `{ message }` (10-2000) → `{ quote }` |
 | `POST /api/portal/quotes/by-token/:token/transfer-notice` | `{ ok: true, transferNotifiedAt }` |
@@ -119,8 +119,13 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 | `GET /api/portal/accounts/:ws/quotes/:id` | `{ quote }` |
 | `GET /api/portal/accounts/:ws/quotes/:id/pdf` | PDF |
 | `POST /api/portal/accounts/:ws/quotes/:id/accept` · `reject` · `comment` · `transfer-notice` · `stripe-link` | Igual que por enlace |
+| `GET /api/portal/accounts/:ws/legal` | `{ documentos: [{ documento, titulo, version, url, aceptada: { version, at } \| null, pendiente }] }` (también en `overview.legal`) |
+| `POST /api/portal/accounts/:ws/legal/accept` | `{ name, accept: true, versions: { encargo, dominios } }` → `{ documentos }`; pone en marcha lo que esperaba al contrato |
 | `POST /api/portal/accounts/:ws/sso` | `{ target: 'skyway' \| 'mailway' }` → `{ url, expiresAt }` |
 | `GET /api/portal/accounts/:ws/activity?limit=&before=` | Actividad de la cuenta → `{ items, nextBefore }` (ver «Actividad») |
+| `GET /api/portal/accounts/:ws/exportaciones` | Exportaciones de los datos de la cuenta (RGPD 1) → `{ exportaciones: [{ id, estado, motivo, bytes, sha256, pedidaEn, listaEn, caduca, descargadaEn }] }`. `estado`: `preparando`, `lista`, `error` o `caducada` |
+| `POST /api/portal/accounts/:ws/exportaciones` | Pide una → `202 { exportacion }` (se prepara en segundo plano). Una cada 24 h (`429 export_too_soon`); una a la vez (`409 export_in_progress`); `413 export_too_large`, `507 export_no_space` |
+| `GET /api/portal/accounts/:ws/exportaciones/:exp/descarga` | El ZIP en flujo (`application/zip`, `no-store`, hasta 2 GB); `410 export_gone` si caducó. La web lo pasa en flujo, nunca entero en memoria. Anota la entrega (`descargadaEn`) |
 | `GET /api/portal/accounts/:ws/catalog` | Servicios que se pueden pedir → `{ currency, autoQuote, items }` |
 | `POST /api/portal/accounts/:ws/upgrades` | `{ externalId, items: [{ productId, qty }], message? }` → `{ requestId, created, quote }` |
 | `GET /api/portal/accounts/:ws/ai` | Estado de la IA, claves y consumo del ciclo |
@@ -488,8 +493,11 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
 
 ### Formas de pago y alta de la web
 
-- `GET /api/portal/ping` devuelve `features.payments` con `card` y
-  `bankTransfer` (la transferencia por Stripe, solo si la tarjeta también está).
+- `GET /api/portal/ping` devuelve `features.payments` con `card`,
+  `bankTransfer` (la transferencia por Stripe: retirada, siempre `false`; se
+  mantiene para las versiones anteriores de la web) y `transfer`
+  (`{ available, automatic }`: la transferencia al IBAN de las facturas y si
+  Qonto la cuadra sola).
 - Elección del dominio tras el cobro (`/dominio/<token>` en la web; token de 43
   caracteres, solo su hash en la base de datos):
   - `GET /api/portal/altas/:token`: estado, opciones, registros DNS y, si hay,
@@ -500,14 +508,42 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
   - Códigos: `not_found`, `alta_cerrada`, `dominio_invalido`, `dominio_ocupado`,
     `ya_elegido`, `registrador_no_configurado` y `demasiadas_peticiones`.
 
+### Contrato de encargo
+
+El cliente acepta el contrato de encargo del tratamiento (RGPD art. 28.9) y las
+condiciones de dominios al aceptar un presupuesto, con una casilla y las
+versiones que ha visto (`legal.ts`). Se guarda en `aceptaciones_legales` la
+versión, la URL, la fecha, la IP y el navegador (`X-Portal-Client-Ip` y
+`X-Portal-Client-Ua`), por dónde llegó y el presupuesto. Falla cerrado: sin
+versión y URL configuradas en el panel (Área de clientes → «Contrato de encargo
+y condiciones de dominios») no se acepta ningún presupuesto.
+
+La aceptación manual del administrador no los da por aceptados. Mientras la
+cuenta no haya aceptado alguna versión de cada documento, los trabajos que
+tratan datos del cliente o registran a su nombre (`mail`, `web` y `domain`)
+esperan sin gastar intentos, con el motivo en el presupuesto; el cliente los
+acepta en el Área de clientes. Una versión nueva no para lo que ya funciona:
+queda `pendiente` y el panel avisa por correo, una vez por versión y con 30 días
+de preaviso (cláusula 8 del contrato).
+
+Conservación (RGPD 3, `plazos.ts`): las aceptaciones se guardan mientras dure el
+contrato. Al eliminar la cuenta se anota el fin en `contratos_fin` y se borran 5
+años después. Si no hay fin anotado y la cuenta ya no existe, los 5 años cuentan
+desde su última aceptación.
+
 ## 3. Administración (sesión o token `sky_` de administrador)
 
 | Método y ruta | Qué hace |
 |---|---|
-| `GET /api/portal-admin/settings` · `PUT` | `PortalSettings` (incluye `selfService: { ai, mail, team }`, que el `PUT` acepta parcial) y además `skywayUrl` y `skywayUrlFromEnv` |
+| `GET /api/portal-admin/settings` · `PUT` | `PortalSettings` (incluye `selfService: { ai, mail, team }`, que el `PUT` acepta parcial, y desde la 0.48 `activity` y `whatsapp` del pie de los correos) y además `skywayUrl`, `skywayUrlFromEnv` y `customLogo` (solo lectura) |
+| `GET /api/portal-admin/logo` · `PUT` · `DELETE` | Logotipo de los correos de marca (0.48+): el `GET` devuelve el PNG que llevan (el subido o el de Nubimio); el `PUT` (`{ png: base64 }`, PNG claro de 200 KB como mucho, comprobado por su contenido) y el `DELETE` exigen la sesión del navegador y no están en `RUTAS_GESTION` |
 | `GET /api/portal-admin/keys` | `{ keys: { id, name, prefix, status, createdAt, lastUsedAt }[] }` |
 | `POST /api/portal-admin/keys` | `{ name }` → `{ key, info }` (exige sesión de navegador; el secreto, una sola vez) |
 | `DELETE /api/portal-admin/keys/:id` | Revoca (exige sesión de navegador) |
+| `GET /api/legal/documentos` | `{ documentos: [{ id, titulo, version, url, desde, avisada }], configurado }` |
+| `PUT /api/legal/documentos/:id` | `{ version, url }` (https) → `{ documento, versionNueva, configurado }` (exige sesión de navegador) |
+| `POST /api/legal/documentos/:id/avisar` | `{ cambios, desde: 'AAAA-MM-DD' }` (30 días o más) → `{ enviados, fallidos }`; una vez por versión (`409 already_notified`; exige sesión de navegador) |
+| `GET /api/workspaces/:id/legal` | `{ documentos, aceptaciones: [{ documento, version, url, at, ip, ua, via, nombre, quoteId }] }` |
 | `POST /api/portal-admin/test-email` | `{ to? }` → correo de prueba con la plantilla de marca |
 
 `skywayUrl` es la URL pública del panel para los saltos. Si el servidor tiene
@@ -585,3 +621,54 @@ precios, correo y alojamiento). No usa la clave del portal: tiene la suya, una
    `SKYWAY_URL`. Desde ese momento el menú de Skyway ofrece «Panel de Nubimio»
    a la administración.
 4. **Rotación**: crea otra clave, cámbiala en la web y revoca la anterior.
+
+## Exportación de los datos de la cuenta (RGPD 1)
+
+Derecho de acceso y portabilidad (RGPD art. 15 y 20) y entrega de los datos al
+terminar el servicio (cláusula 13 del contrato de encargo). La lógica está en
+`exportaciones.ts`; las rutas, en `routes/exportaciones.ts`.
+
+- **Quién**: el propietario de la cuenta desde el Área de clientes, o el
+  administrador con la sesión del navegador
+  (`POST /api/workspaces/:id/exportaciones`, `GET …/exportaciones` y
+  `GET …/exportaciones/:exp/descarga`). Ni un token `sky_` ni la clave `skg_`
+  (no está en `RUTAS_GESTION`). No hay enlace público: descargar con la sesión
+  del cliente es lo que prueba que es él. La descarga del administrador no
+  cuenta como entrega.
+- **Qué lleva el ZIP**: `LEEME.txt` (contenido, qué no va y por qué, y el enlace
+  a `/privacidad`, art. 15.1), `cuenta.json` (cuenta, facturación y equipo),
+  `presupuestos.json` y sus PDF, `facturas.json` y sus PDF (sin borradores),
+  `aceptaciones.json`, `solicitudes.json` (sin notas internas), `actividad.json`
+  (la lista blanca del cliente), `whatsapp.json`, `servicios.json` (sin
+  configuración), `web/…` (los ficheros de cada web subida, o el repositorio del
+  que sale) y `bases/…` (una copia nueva de cada base de datos, hecha al
+  exportar; si pasa de 500 MB se entrega aparte). El contenido de los buzones no
+  pasa por Skyway: `correo/LEEME.txt` dice que se entrega aparte si se pide (la
+  entrega desde el panel de Mailway será la fase 2).
+- **Qué no lleva nunca**: contraseñas, hashes, tokens, claves, valores de
+  variables, notas internas, costes, avisos de operación ni `audit_log`.
+  De una web subida se omiten `.env*`, claves (`*.pem`, `*.key`, `*.p12`,
+  `*.pfx`, `id_rsa` y similares) y `.git`, y de WhatsApp, los mensajes que son
+  solo un código o un PIN (`[código omitido]`). La copia temporal de cada base
+  se borra siempre, antes de escribirla en el ZIP.
+- **Dónde y cuánto**: `DATA_DIR/exportaciones/<id>.zip`, con permisos 0600 y
+  fuera de las copias externas (`scripts/copias/copias.sh`: un dato suprimido no
+  debe seguir en una copia). Caduca a los 7 días: el tick borra el ZIP y la fila
+  (fecha, tamaño y huella sha256) queda como prueba de la entrega. Antes de
+  preparar se comprueba el espacio libre; el tope es 2 GB.
+- **Aviso**: cuando está lista, un correo de usted a los propietarios
+  (`access_export`) con el tamaño y la fecha en que caduca, y el enlace a
+  `/clientes/datos` del Área de clientes.
+
+## Correos de marca
+
+Todos los correos salen por `renderBrandMail` (`server/src/brandmail.ts`), con la plantilla de Diseño:
+cabecera en tinta con el logotipo incrustado (`cid:`, nunca una imagen remota) y el tipo de correo
+(`label`), preencabezado (`preheader`), resumen en caja (`details`), botón hecho con tabla, estilos
+para el móvil y el modo oscuro, y `**negrita**` en los párrafos. El pie de un correo a un cliente sale
+de los ajustes y del perfil fiscal (marca, actividad, dirección de la oficina, web, soporte, WhatsApp,
+aviso legal y privacidad) y nunca lleva la razón social ni el NIF; `brandName()` ya no cae en la razón
+social. Los avisos a la administración (`internal`) llevan su pie propio. El SMTP propio manda el
+logotipo en un `multipart/related`; Mailway, solo si anuncia `features.inlineImages` (1.13+); si no,
+el correo sale con la marca en texto. `npm run capturas-correos -w server -- <carpeta> --capturas`
+pinta todos los tipos con las muestras de `server/scripts/correos/`.

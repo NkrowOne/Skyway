@@ -200,6 +200,26 @@ const conCorreo = (title: string, extra: (f: FilaAuditoria, c: Contexto) => stri
 export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
   workspace_created: { cat: 'account', admin: 'Cuenta creada', cliente: fijo('Tu cuenta se ha creado') },
   client_onboarded: { cat: 'account', admin: 'Cliente dado de alta' },
+  portal_legal_accepted: {
+    cat: 'account',
+    admin: 'Contrato de encargo y condiciones de dominios aceptados',
+    cliente: fijo('Contrato de encargo y condiciones de dominios aceptados'),
+  },
+  // Exportación de los datos de la cuenta (RGPD 1, `exportaciones.ts`).
+  exportacion_pedida: { cat: 'account', admin: 'Exportación de datos pedida', cliente: fijo('Se ha pedido una copia de tus datos') },
+  portal_exportacion_pedida: {
+    cat: 'account',
+    admin: 'Exportación de datos pedida desde el Área de clientes',
+    cliente: fijo('Has pedido una copia de tus datos'),
+  },
+  exportacion_lista: { cat: 'account', admin: 'Exportación de datos lista', cliente: fijo('Tu copia de datos está lista para descargar') },
+  exportacion_fallida: { cat: 'account', admin: 'Exportación de datos fallida' },
+  exportacion_descargada: { cat: 'account', admin: 'Exportación de datos descargada por la administración' },
+  portal_exportacion_descargada: {
+    cat: 'account',
+    admin: 'Exportación de datos descargada por el cliente',
+    cliente: fijo('Has descargado la copia de tus datos'),
+  },
   client_onboarded_mail: { cat: 'mail', admin: 'Correo activado en el alta' },
   workspace_updated: { cat: 'account', admin: 'Cuenta modificada' },
   workspace_suspended: {
@@ -265,6 +285,13 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
     admin: 'Datos de la cuenta modificados desde el Área de clientes',
     cliente: fijo('Datos de la cuenta actualizados'),
   },
+  portal_whatsapp_number_removed: {
+    cat: 'account',
+    admin: 'Número de WhatsApp quitado desde el Área de clientes',
+    cliente: fijo('Número de WhatsApp quitado'),
+  },
+  whatsapp_numero_vinculado: { cat: 'account', admin: 'Número de WhatsApp vinculado', cliente: fijo('Número de WhatsApp vinculado') },
+  whatsapp_numero_quitado: { cat: 'account', admin: 'Número de WhatsApp quitado', cliente: fijo('Número de WhatsApp quitado') },
   portal_welcome_sent: { cat: 'email', admin: 'Correo de bienvenida enviado' },
   portal_welcome_failed: { cat: 'email', admin: 'Correo de bienvenida fallido' },
   ws_api_key_created: { cat: 'account', admin: 'Clave de API creada', cliente: fijo('Clave de API creada') },
@@ -322,7 +349,7 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
   dunning_suspended: {
     cat: 'billing',
     admin: 'Servicios suspendidos por impago',
-    cliente: fijo('Servicio de IA suspendido por impago', 'Se reactiva en cuanto se regularice el pago.'),
+    cliente: fijo('Servicio suspendido por impago', 'La web, el correo y la IA se reactivan en cuanto se regularice el pago.'),
   },
   dunning_reactivated: {
     cat: 'billing',
@@ -335,6 +362,16 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
     cliente: fijo('Servicios cancelados por impago', 'Ponte en contacto con nosotros para recuperarlos.'),
   },
   dunning_cancelled_paid: { cat: 'billing', admin: 'Pago recibido tras la cancelación por impago' },
+  dunning_mail_suspended: { cat: 'billing', admin: 'Correo suspendido por impago', cliente: fijo('Correo suspendido por impago', 'El correo que llega se sigue recibiendo.') },
+  dunning_mail_resumed: { cat: 'billing', admin: 'Correo reactivado tras el pago', cliente: fijo('Correo reactivado') },
+  dunning_cut_failed: { cat: 'billing', admin: 'Suspensión o reactivación por impago pendiente de reintento' },
+  renewal_reminder_sent: { cat: 'email', admin: 'Recordatorio de renovación enviado al cliente', cliente: fijo('Recordatorio de renovación enviado por correo') },
+  renewal_reminder_failed: { cat: 'email', admin: 'Recordatorio de renovación al cliente fallido' },
+  domain_renewed: { cat: 'billing', admin: 'Dominio renovado tras el cobro', cliente: fijo('Dominio renovado') },
+  domain_renewal_failed: { cat: 'billing', admin: 'Renovación del dominio fallida' },
+  domain_renewal_unpaid: { cat: 'billing', admin: 'Dominio sin renovar: renovación no cobrada' },
+  domain_autorenew_off: { cat: 'billing', admin: 'Renovación automática del dominio desactivada en el registrador' },
+  domain_nameservers_fixed: { cat: 'billing', admin: 'Servidores de nombres del dominio corregidos en el registrador' },
   invoice_draft_replaced: { cat: 'billing', admin: 'Borrador de factura sustituido' },
   billing_cycle_error: { cat: 'billing', admin: 'Error en el ciclo de facturación' },
   // Lo que el cliente hace por su cuenta en el Área de clientes y lo mismo hecho desde el panel.
@@ -458,7 +495,22 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
  * (lo vigila `timeline.test.ts` recorriendo las llamadas a `audit()`).
  */
 export const TITULOS_ADMIN: Record<string, string> = {
+  whatsapp_ajustes: 'Ajustes de WhatsApp modificados',
+  whatsapp_pin: 'PIN de WhatsApp de la administración cambiado',
+  whatsapp_key_created: 'Clave del bot de WhatsApp emitida',
+  whatsapp_key_revoked: 'Clave del bot de WhatsApp revocada',
+  whatsapp_responder: 'Respuesta enviada por WhatsApp',
+  whatsapp_cerrar: 'Conversación de WhatsApp cerrada',
+  whatsapp_numero_bloqueado: 'Número de WhatsApp bloqueado por intentos de verificación',
+  whatsapp_tope_numeros: 'Número de WhatsApp no vinculado: la cuenta ya tiene el máximo',
+  whatsapp_codigo_tope: 'Código de verificación de WhatsApp no enviado: tope alcanzado',
+  whatsapp_enlace_pago: 'Enlace de pago enviado por WhatsApp',
+  whatsapp_enlace_pago_caducado: 'Enlace de pago por WhatsApp caducado',
+  whatsapp_pin_bloqueado: 'PIN de WhatsApp bloqueado por intentos fallidos',
+  whatsapp_vinculado: 'Correo de número de WhatsApp vinculado',
+  whatsapp_codigo: 'Correo con el código de verificación de WhatsApp',
   accounting_exported: 'Contabilidad exportada',
+  invoice_archive_created: 'Paquete anual de facturas creado',
   ai_gateway_config_updated: 'Configuración de la IA modificada',
   ai_model_price_deleted: 'Precio de un modelo de IA eliminado',
   ai_model_price_set: 'Precio de un modelo de IA fijado',
@@ -488,6 +540,12 @@ export const TITULOS_ADMIN: Record<string, string> = {
   cloudflare_token_saved: 'Token de Cloudflare guardado',
   connector_created: 'Conector creado',
   connector_deleted: 'Conector eliminado',
+  copias_externas_ajustes: 'Ajustes de las copias externas cambiados',
+  copias_externas_configuracion: 'Destino de las copias externas configurado',
+  copias_externas_kit_descargado: 'Kit de copias externas descargado',
+  copias_externas_kit_eliminado: 'Kit de copias externas eliminado',
+  copias_externas_peticion: 'Petición de copias externas enviada al servidor',
+  orden_servidor: 'Orden de actualizar o reiniciar enviada al servidor',
   cuenta_panel: 'Panel de Nubimio abierto con la cuenta',
   data_migration_canceled: 'Migración de datos cancelada',
   data_migration_started: 'Migración de datos iniciada',
@@ -505,12 +563,24 @@ export const TITULOS_ADMIN: Record<string, string> = {
   domain_migration_switched: 'Paso al dominio nuevo',
   domain_redirects_removed: 'Redirecciones del dominio anterior retiradas',
   dunning_error: 'Error en la gestión de impagos',
+  dunning_service_started: 'Servicio arrancado tras el pago',
+  dunning_service_stopped: 'Servicio parado por impago',
   file_deleted: 'Archivo eliminado',
   file_downloaded: 'Archivo descargado',
   file_mkdir: 'Carpeta creada',
   file_uploaded: 'Archivo subido',
   gestion_key_created: 'Clave de gestión del panel de Nubimio creada',
   gestion_key_revoked: 'Clave de gestión del panel de Nubimio revocada',
+  captacion_key_created: 'Clave de captación creada',
+  stripe_ingreso_banco: 'Ingreso de Stripe en el banco cuadrado',
+  captacion_key_revoked: 'Clave de captación revocada',
+  captacion_oportunidad_creada: 'Oportunidad de captación guardada',
+  captacion_oportunidad_estado: 'Oportunidad de captación cambiada de estado',
+  captacion_baja: 'Baja de captación registrada',
+  legal_documento_guardado: 'Versión de un documento legal guardada',
+  legal_cambio_avisado: 'Cambio de un documento legal avisado a los clientes',
+  plazos_purgados: 'Datos borrados al pasar su plazo de conservación',
+  respuestas_conectadas: 'Buzón de respuestas conectado con Mailway',
   github_app_created: 'Aplicación de GitHub creada',
   github_app_disconnected: 'Aplicación de GitHub desconectada',
   github_app_webhook_updated: 'Webhook de la aplicación de GitHub modificado',
@@ -524,6 +594,16 @@ export const TITULOS_ADMIN: Record<string, string> = {
   invoice_paid_descuadre: 'Pago recibido con un importe distinto',
   invoice_paid_duplicado: 'Pago duplicado recibido',
   invoice_paid_huerfano: 'Pago recibido sin factura',
+  stripe_refund: 'Devolución en Stripe',
+  stripe_dispute: 'Reclamación de un cobro en Stripe',
+  stripe_partially_funded: 'Transferencia por menos importe del facturado',
+  stripe_cash_balance: 'Dinero sin aplicar en Stripe',
+  billing_qonto_set: 'Conexión con Qonto guardada',
+  billing_qonto_removed: 'Conexión con Qonto quitada',
+  billing_qonto_webhook: 'Aviso de Qonto activado',
+  qonto_transferencia_cobrada: 'Transferencia recibida en Qonto y factura cobrada',
+  qonto_ingreso_ya_cobrado: 'Transferencia recibida en Qonto para una factura ya cobrada',
+  qonto_ingreso_error: 'No se ha podido procesar un ingreso de Qonto',
   invoice_paid_stripe: 'Factura pagada con Stripe',
   invoice_stripe_link: 'Enlace de pago de Stripe creado',
   invoice_stripe_link_expired: 'Enlace de pago de Stripe caducado',
@@ -575,6 +655,8 @@ export const TITULOS_ADMIN: Record<string, string> = {
   portal_key_created: 'Clave del Área de clientes creada',
   portal_key_revoked: 'Clave del Área de clientes revocada',
   portal_settings_updated: 'Ajustes del Área de clientes modificados',
+  brand_logo_updated: 'Logotipo de los correos cambiado',
+  brand_logo_removed: 'Logotipo de los correos quitado (vuelve el de Nubimio)',
   portal_test_email: 'Correo de prueba del Área de clientes enviado',
   product_archived: 'Producto archivado',
   product_created: 'Producto creado',
@@ -592,6 +674,7 @@ export const TITULOS_ADMIN: Record<string, string> = {
   server_created: 'Servidor añadido',
   server_deleted: 'Servidor eliminado',
   server_down: 'Servidor caído',
+  server_ip_repointed: 'IP del servidor y DNS cambiados tras restaurar',
   server_recovered: 'Servidor recuperado',
   server_started: 'Skyway iniciado',
   server_updated: 'Servidor modificado',
@@ -632,6 +715,7 @@ export const TITULOS_ADMIN: Record<string, string> = {
   system_backup_deleted: 'Copia del sistema eliminada',
   system_backup_downloaded: 'Copia del sistema descargada',
   system_prune: 'Limpieza del sistema',
+  cache_compilacion_podada: 'Caché de compilación podada',
   token_created: 'Token de API creado',
   token_deleted: 'Token de API eliminado',
   usage_ingested: 'Consumo registrado',
@@ -876,7 +960,7 @@ function mapSolicitud(f: Fila): Mapeado {
  * Tipos de correo que se le cuentan al cliente (los de `kind` de `mail_log`).
  * Los avisos a la administración (`admin_notice`, `admin_*`) nunca.
  */
-const RE_CORREO_CLIENTE = /^(quote|invoice|welcome|access|portal_access|request|password|invite|team|ai_key|mail|services_active)(_[a-z_]*)?$/;
+const RE_CORREO_CLIENTE = /^(quote|invoice|welcome|access|portal_access|request|password|invite|team|ai_key|mail|services_active|legal)(_[a-z_]*)?$/;
 
 /**
  * Qué es cada tipo de correo de `mail_log` (el `kind` que pasa cada envío a
@@ -886,10 +970,13 @@ const RE_CORREO_CLIENTE = /^(quote|invoice|welcome|access|portal_access|request|
 export const TIPO_CORREO: Record<string, string> = {
   quote: 'presupuesto',
   quote_accepted: 'presupuesto aceptado',
+  legal_change: 'aviso de cambio en el contrato de encargo o las condiciones',
   quote_reminder: 'recordatorio de presupuesto',
   quote_payment_reminder: 'recordatorio de pago',
   invoice: 'factura',
   invoice_overdue: 'aviso de pago pendiente',
+  access_export: 'copia de tus datos lista',
+  renewal_reminder: 'recordatorio de renovación',
   welcome: 'bienvenida',
   services_active: 'servicios activos',
   ai_key: 'clave de IA',
@@ -899,6 +986,8 @@ export const TIPO_CORREO: Record<string, string> = {
   admin_notice: 'aviso a la administración',
   test: 'correo de prueba',
   alta_web: 'alta de la web',
+  whatsapp_codigo: 'código de verificación de WhatsApp',
+  whatsapp_vinculado: 'número de WhatsApp vinculado',
 };
 
 export function tituloCorreo(kind: string, enviado: boolean): string {
@@ -984,7 +1073,7 @@ function fuentes(workspaceId: string, c: Contexto): Fuente[] {
   const cliente = c.audience === 'client';
   const lista: Fuente[] = [];
 
-  const excluidas = [...ACCIONES_CUBIERTAS, ...(c.hayMailLog ? ['invoice_emailed', 'invoice_email_failed', 'overdue_notice_sent', 'overdue_notice_failed'] : [])];
+  const excluidas = [...ACCIONES_CUBIERTAS, ...(c.hayMailLog ? ['invoice_emailed', 'invoice_email_failed', 'overdue_notice_sent', 'overdue_notice_failed', 'renewal_reminder_sent', 'renewal_reminder_failed'] : [])];
   lista.push({
     prefix: '',
     select: 'a.id, a.ts, a.actor, a.action, a.target_type, a.target_id, a.detail',

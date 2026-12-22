@@ -16,6 +16,7 @@ import { generateCycleDraft } from '../src/routes/billing';
 import { getWorkspace } from '../src/db';
 import { QuoteActor, QuoteError, acceptQuote, commentQuote, getQuote, getQuoteByPublicToken, quotesTick, updateQuote } from '../src/quotes';
 import { hashPassword, randomToken } from '../src/util';
+import { ACEPTA_LEGAL, configurarLegal } from './legal-helper';
 
 // El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
 type Json = any;
@@ -43,11 +44,11 @@ const cliente: QuoteActor = { via: 'client_link', ip: '203.0.113.5', ua: 'prueba
 const datosAceptacion = (version: number) => ({
   version,
   name: 'Ana García',
-  taxId: 'B12345678',
+  taxId: 'B12345674',
   companyName: 'Cliente SL',
   address: 'Calle Mayor 1, 28001 Madrid',
   country: 'ES',
-  acceptTerms: true as const,
+  acceptTerms: true as const, ...ACEPTA_LEGAL,
 });
 
 async function crearYEnviar(body: Record<string, unknown>): Promise<Json> {
@@ -64,6 +65,7 @@ const nuevoEmail = () => `cliente${++emailN}@cliente.test`;
 
 beforeAll(async () => {
   initDb();
+  configurarLegal();
   const admin = createUser('admin@test.local', hashPassword('secreto123'), 'admin');
   const secret = `${API_TOKEN_PREFIX}${randomToken(24)}`;
   insertApiToken({ user_id: admin.id, name: 'pruebas', token_hash: hashApiToken(secret), prefix: secret.slice(0, 12), expires_at: null });

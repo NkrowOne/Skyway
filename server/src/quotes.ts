@@ -15,11 +15,12 @@
  * - Aceptar es una única transacción local; correos y avisos van después, sin
  *   esperar y sin deshacer nada si fallan.
  */
+import { nifEspanolValido } from './nif';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { auditSystem } from './audit';
-import { brandName, canSendMail, notifyAdmin, portalPublicUrl, sendBrandMail, supportEmail } from './brandmail';
+import { brandName, canSendMail, fechaCorreo, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail, supportEmail } from './brandmail';
 import { ClientAccountError, ensureClientAccount, sendPortalWelcome } from './clientaccounts';
 import { getBillingProfile, getStripeSecretKey } from './company';
 import { config } from './config';
@@ -46,10 +47,12 @@ import { renderInvoicePdf } from './invoicepdf';
 import { LineDraft, applyAccountDiscount, computeTotals, cuota, issueInvoice, legalMention, markIssuedInvoicePaid, roundCents, sendInvoiceEmail } from './routes/billing';
 import { getBillingAutomation } from './billingsettings';
 import { alCobrarFactura } from './pagos';
+import { skywayPublicUrl } from './sso';
 import { planNoCabe, suscribirExcesoDelPlan } from './tope';
 import { Provision, condicionDelPlan, describeProvision, enqueueProvisionJobsTx, parseProvision, provisionAfterCommit, provisioningLines, runProvisionJobs } from './provision';
 import { InvoiceLine, InvoiceRow, WorkspaceRow } from './types';
-import { id as newId, safeParse } from './util';
+import { DocumentoLegal, DocumentoLegalId, LegalError, comprobarVersionesVistas, documentosParaAceptar, registrarAceptacionesLegales } from './legal';
+import { conceptoTransferencia, id as newId, safeParse, sumarMeses, titularCuenta } from './util';
 
 const DAY_MS = 86_400_000;
 
@@ -94,8 +97,17 @@ export interface QuoteLine {
    * Condición de consumo de una línea de plan de alojamiento, resuelta al
    * guardar: cerrado («no consume más de lo contratado») o ampliable («el uso
    * por encima se factura», con el precio). El cliente la ve junto a la línea.
+   * Una cuota con la primera aplazada (`firstChargeMonths`) lo dice aquí también.
    */
   condition?: string;
+  /**
+   * Meses desde el inicio del servicio hasta la primera cuota de una línea
+   * `monthly` o `yearly`: instantánea de `first_charge_months` del producto,
+   * resuelta al guardar (como `provision`) y congelada en la versión enviada.
+   * Ausente = se cobra desde el primer ciclo. Es lo que permite vender una
+   * renovación anual con el primer año incluido en el alta.
+   */
+  firstChargeMonths?: number;
 }
 
 /** Línea tal como llega de la API (sin `id` o con él; `taxRate` y `period` opcionales). */
@@ -240,6 +252,8 @@ export interface QuoteAcceptance {
   hash: string;
   at: number;
   note?: string;
+  /** Versiones aceptadas del contrato de encargo y las condiciones de dominios. */
+  legal?: Partial<Record<DocumentoLegalId, string>>;
 }
 
 export interface QuoteSettings {
@@ -281,6 +295,12 @@ export interface QuoteAcceptInput {
   address: string;
   country?: string;
   acceptTerms: true;
+  /**
+   * Contrato de encargo y condiciones de dominios (`legal.ts`): obligatorios
+   * cuando acepta el cliente, con las versiones que ha visto.
+   */
+  acceptLegal?: boolean;
+  legalVersions?: Partial<Record<DocumentoLegalId, string>>;
 }
 
 export interface PaymentInstructions {
@@ -313,7 +333,8 @@ export interface PortalQuote {
   intro: string;
   terms: string;
   customer: { name: string; contactName: string; email: string; taxId: string; address: string; country: string };
-  issuer: { companyName: string; taxId: string; address: string; email: string; phone: string };
+  /** `tradeName`: nombre comercial que encabeza el presupuesto ('' = la razón social). */
+  issuer: { tradeName: string; companyName: string; taxId: string; address: string; email: string; phone: string };
   lines: (Omit<QuoteLine, 'productId' | 'provision' | 'condition'> & { amountCents: number })[];
   discountPct: number;
   depositPct: number;
@@ -324,6 +345,8 @@ export interface PortalQuote {
   sentAt: number | null;
   expired: boolean;
   canAccept: boolean;
+  /** Lo que se acepta junto al presupuesto (vacío si aún no se puede aceptar). */
+  legalDocuments: { id: DocumentoLegalId; titulo: string; version: string; url: string }[];
   acceptance: null | { name: string; at: number; version: number };
   payment: PaymentInstructions | null;
   /** Aceptado y a la espera del cobro para iniciar las cuotas y los servicios. */
@@ -496,6 +519,16 @@ export function quotePublicUrl(q: QuoteRow): string | null {
 // Líneas y totales
 // ---------------------------------------------------------------------------
 
+/**
+ * Lo que lee el cliente junto a una cuota con la primera aplazada. Impersonal:
+ * vale igual para la web que tutea y para la que habla de usted.
+ */
+export function condicionPrimeraCuota(meses: number): string {
+  return meses === 1
+    ? 'La primera cuota se factura al mes del inicio del servicio.'
+    : `La primera cuota se factura a los ${meses} meses del inicio del servicio.`;
+}
+
 /** Descripción de la línea para el cliente: la suya y, debajo, la condición de consumo del plan. */
 function conCondicion(l: Pick<QuoteLine, 'description' | 'condition'>): string | undefined {
   return [l.description, l.condition].filter(Boolean).join('\n') || undefined;
@@ -540,6 +573,15 @@ export function normalizeLines(input: QuoteLineInput[]): QuoteLine[] {
     if (provision?.kind === 'hosting_plan') {
       const plan = getPlan(provision.planId);
       if (plan) line.condition = condicionDelPlan(plan);
+    }
+    // Cuota con la primera aplazada (una renovación anual con el primer año
+    // incluido en el alta): sale del catálogo, como `provision`, y el cliente
+    // la lee junto a la línea. Sin ella, la primera anualidad se facturaría en
+    // el primer ciclo, a las pocas semanas de pagar el alta.
+    const aplazada = product && line.period !== 'once' ? Math.trunc(product.first_charge_months ?? 0) : 0;
+    if (aplazada > 0) {
+      line.firstChargeMonths = aplazada;
+      line.condition = [line.condition, condicionPrimeraCuota(aplazada)].filter(Boolean).join('\n');
     }
     return line;
   });
@@ -925,7 +967,7 @@ function isExpired(q: QuoteRow, now = Date.now()): boolean {
 
 function issuerOf() {
   const p = getBillingProfile();
-  return { companyName: p.companyName || brandName(), taxId: p.taxId, address: p.address, email: supportEmail() || p.email, phone: p.phone };
+  return { tradeName: p.tradeName, companyName: p.companyName || brandName(), taxId: p.taxId, address: p.address, email: supportEmail() || p.email, phone: p.phone };
 }
 
 /** Contenido aceptado (la versión que firmó el cliente); si no, la última enviada. */
@@ -980,8 +1022,8 @@ export function paymentInstructions(q: QuoteRow): PaymentInstructions | null {
     iban: profile.iban,
     bic: profile.bic,
     bankName: profile.bankName,
-    holder: profile.accountHolder?.trim() || profile.companyName,
-    concept: emitida?.number ?? q.number,
+    holder: titularCuenta(profile),
+    concept: conceptoTransferencia(emitida?.number ?? q.number),
     invoiceNumber: emitida?.number ?? null,
     stripeUrl: viva?.stripe_url ?? null,
     // Solo con la factura ya emitida (el cliente no emite borradores) y sin un
@@ -1021,6 +1063,7 @@ export function portalQuoteView(q: QuoteRow): PortalQuote {
     sentAt: q.sent_at,
     expired,
     canAccept: (q.status === 'sent' || q.status === 'changes_requested') && !expired,
+    legalDocuments: (q.status === 'sent' || q.status === 'changes_requested') && !expired ? documentosParaAceptar() : [],
     acceptance: acc ? { name: acc.name, at: acc.at, version: acc.version } : null,
     payment: paymentInstructions(q),
     awaitingPayment: awaitsPayment(q),
@@ -1028,10 +1071,11 @@ export function portalQuoteView(q: QuoteRow): PortalQuote {
   };
 }
 
-export function portalQuoteSummaries(workspaceId: string): PortalQuoteSummary[] {
+export function portalQuoteSummaries(workspaceId: string, limite = 50): PortalQuoteSummary[] {
   const rows = negocioAll<QuoteRow>(
-    "SELECT * FROM quotes WHERE workspace_id = ? AND status NOT IN ('draft','cancelled') AND version > 0 ORDER BY COALESCE(sent_at, created_at) DESC LIMIT 50",
+    "SELECT * FROM quotes WHERE workspace_id = ? AND status NOT IN ('draft','cancelled') AND version > 0 ORDER BY COALESCE(sent_at, created_at) DESC LIMIT ?",
     workspaceId,
+    limite,
   );
   return rows.map((q) => {
     const c = q.status === 'accepted' ? acceptedContent(q) : sentContent(q);
@@ -1244,7 +1288,8 @@ function assertSendable(q: QuoteRow, c: QuoteContent): void {
   }
 }
 
-function fmtEur(cents: number, currency: string): string {
+/** Importe con formato español («1.234,50 €»). Lo usan también los avisos del Área de clientes. */
+export function fmtEur(cents: number, currency: string): string {
   const abs = Math.abs(cents);
   const entero = String(Math.floor(abs / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
   return `${cents < 0 ? '-' : ''}${entero},${String(abs % 100).padStart(2, '0')} ${currency === 'EUR' ? '€' : currency}`;
@@ -1259,10 +1304,52 @@ function fmtFecha(ms: number | null): string {
 function totalsDetails(t: QuoteTotals, currency: string, depositPct: number): { label: string; value: string }[] {
   const d: { label: string; value: string }[] = [];
   if (t.once.subtotalCents !== 0) d.push({ label: 'Pago único', value: `${fmtEur(t.once.totalCents, currency)} (impuestos incluidos)` });
-  if (t.monthly.subtotalCents !== 0) d.push({ label: 'Cuota mensual', value: `${fmtEur(t.monthly.totalCents, currency)} al mes` });
-  if (t.yearly.subtotalCents !== 0) d.push({ label: 'Cuota anual', value: `${fmtEur(t.yearly.totalCents, currency)} al año` });
+  if (t.monthly.subtotalCents !== 0) d.push({ label: 'Cuota mensual', value: `${fmtEur(t.monthly.totalCents, currency)} al mes (impuestos incluidos)` });
+  if (t.yearly.subtotalCents !== 0) d.push({ label: 'Cuota anual', value: `${fmtEur(t.yearly.totalCents, currency)} al año (impuestos incluidos)` });
   if (depositPct < 100 && t.once.subtotalCents !== 0) d.push({ label: 'Al aceptar', value: `${fmtEur(t.dueOnAccept.totalCents, currency)} (${fmtPct(depositPct)} % del pago único)` });
   return d;
+}
+
+/** Saludo de los correos al cliente: de usted, con su nombre si lo hay. */
+function saludo(nombre: string | null | undefined): string {
+  return saludoCorreo(nombre);
+}
+
+/** Enlace al panel de Skyway para los avisos a la administración, o undefined si no se conoce su URL. */
+function enlacePanel(label: string, ruta: string): { label: string; url: string } | undefined {
+  const base = skywayPublicUrl();
+  return base ? { label, url: `${base}${ruta}` } : undefined;
+}
+
+/** Cliente y cuenta del resumen de un aviso a la administración. */
+function quienDetails(customerName: string, workspaceId: string | null): { label: string; value: string }[] {
+  const cuenta = workspaceId ? getWorkspace(workspaceId)?.name : undefined;
+  return [
+    { label: 'Cliente', value: customerName },
+    ...(cuenta && cuenta !== customerName ? [{ label: 'Cuenta', value: cuenta }] : []),
+  ];
+}
+
+/** Cómo se paga, en las palabras de siempre: con tarjeta solo si hay enlace de pago. */
+function frasePago(conTarjeta: boolean): string {
+  return conTarjeta
+    ? 'Puede pagar con tarjeta desde un enlace de pago, en la página del presupuesto, o por transferencia bancaria con los datos del resumen.'
+    : 'Puede pagar por transferencia bancaria con los datos del resumen.';
+}
+
+/**
+ * Datos de la transferencia para el resumen, con el titular de la cuenta: el
+ * banco del cliente comprueba que coincide con el IBAN (decisión del
+ * presidente, 21-12-2026; es la única vez que el nombre sale en un correo).
+ */
+function datosTransferencia(pago: PaymentInstructions): { label: string; value: string }[] {
+  return [
+    { label: 'Importe', value: fmtEur(pago.amountCents, pago.currency) },
+    { label: 'IBAN', value: pago.iban },
+    ...(pago.holder ? [{ label: 'Titular de la cuenta', value: pago.holder }] : []),
+    ...(pago.bic ? [{ label: 'BIC', value: pago.bic }] : []),
+    { label: 'Concepto de la transferencia', value: pago.concept },
+  ];
 }
 
 function pdfFilename(q: QuoteRow): string {
@@ -1344,21 +1431,26 @@ async function emailQuoteToClient(q: QuoteRow, url: string | null, message?: str
   } catch {
     pdf = null;
   }
+  const alAceptar = t.dueOnAccept.totalCents > 0;
   const parrafos = [
-    c.contactName ? `Hola, ${c.contactName}:` : 'Hola:',
-    `Te enviamos el presupuesto «${c.title}». Puedes consultarlo, aceptarlo o pedir cambios desde el enlace.`,
+    saludo(c.contactName),
+    `Le enviamos su presupuesto. Puede revisarlo y aceptarlo en línea, o solicitar cambios desde la misma página.${pdf ? ' También se lo adjuntamos en PDF.' : ''}`,
   ];
+  if (alAceptar) parrafos.push(getStripeSecretKey() ? 'El pago se hace con tarjeta desde un enlace de pago o por transferencia bancaria.' : 'El pago se hace por transferencia bancaria.');
   if (message?.trim()) parrafos.push(message.trim().slice(0, 2000));
   return sendBrandMail({
     to: q.email,
     kind: 'quote',
     workspaceId: q.workspace_id,
-    subject: `Presupuesto ${q.number} · ${marca}`,
-    heading: `Presupuesto ${q.number}`,
+    formal: true,
+    label: 'Presupuesto',
+    preheader: `Su presupuesto «${c.title}». Puede revisarlo y aceptarlo en línea.`,
+    subject: `Su presupuesto ${q.number} · ${marca}`,
+    heading: `Su presupuesto ${q.number}`,
     paragraphs: parrafos,
-    details: [{ label: 'Título', value: c.title }, ...totalsDetails(t, c.currency, c.depositPct), ...(q.valid_until ? [{ label: 'Válido hasta', value: fmtFecha(q.valid_until) }] : [])],
-    action: { label: 'Ver presupuesto', url },
-    footnote: 'Este presupuesto no es una factura. La factura se emite cuando se acepta.',
+    details: [{ label: 'Concepto', value: c.title }, ...totalsDetails(t, c.currency, c.depositPct), ...(q.valid_until ? [{ label: 'Válido hasta', value: fechaCorreo(q.valid_until) }] : [])],
+    action: { label: 'Revisar y aceptar el presupuesto', url },
+    footnote: 'Este presupuesto no es una factura: la factura se emite cuando se acepta. Si tiene cualquier duda, responda a este correo y le atenderemos personalmente.',
     attachments: pdf ? [{ filename: pdfFilename(q), content: pdf, contentType: 'application/pdf' }] : undefined,
   });
 }
@@ -1541,8 +1633,12 @@ function validateAcceptInput(input: QuoteAcceptInput, via: QuoteActor['via']): {
   if (name.length < 2 || name.length > 120) errors.name = 'Indica el nombre de quien acepta (entre 2 y 120 caracteres).';
   if (via !== 'admin') {
     if (!taxId || taxId.length > 40) errors.taxId = 'Indica el NIF o CIF.';
+    // En España se comprueba el carácter de control: con un NIF mal escrito la
+    // factura que se emite al cobrar no sería completa.
+    else if ((country === '' || country === 'ES') && !nifEspanolValido(taxId)) errors.taxId = 'El NIF o CIF no es válido. Revisa los números y la letra.';
     if (!address || address.length > 400) errors.address = 'Indica el domicilio fiscal.';
     if (raw.acceptTerms !== true) errors.acceptTerms = 'Es necesario aceptar las condiciones.';
+    if (raw.acceptLegal !== true) errors.acceptLegal = 'Es necesario aceptar el contrato de encargo del tratamiento y las condiciones de dominios.';
   }
   if (companyName.length > 160) errors.companyName = 'La razón social es demasiado larga.';
   if (country && !/^[A-Z]{2}$/.test(country)) errors.country = 'El país no es válido.';
@@ -1639,7 +1735,9 @@ function activateRecurringTx(q: QuoteRow, c: QuoteContent, workspaceId: string, 
       interval: period,
       status: 'active',
       anchor_day: ws.billing_day,
-      started_at: ahora,
+      // Con la primera cuota aplazada, la suscripción empieza en esa fecha: el
+      // ciclo no la cobra antes y la anualidad vence cada año ese día.
+      started_at: sumarMeses(ahora, l.firstChargeMonths ?? 0),
       cancelled_at: null,
     });
   }
@@ -1676,6 +1774,19 @@ function activateRecurringTx(q: QuoteRow, c: QuoteContent, workspaceId: string, 
  */
 export function acceptQuote(q: QuoteRow, input: QuoteAcceptInput, actor: QuoteActor): { quote: QuoteRow; account: { created: boolean; accessEmailSent: boolean } } {
   const datos = validateAcceptInput(input, actor.via);
+  // El cliente acepta también el contrato de encargo y las condiciones de
+  // dominios vigentes (`legal.ts`). La aceptación manual del administrador no
+  // los da por aceptados: el cliente lo hará en el Área de clientes, y hasta
+  // entonces no se activa el correo, la web ni el dominio.
+  let legal: Record<DocumentoLegalId, DocumentoLegal> | null = null;
+  if (actor.via !== 'admin') {
+    try {
+      legal = comprobarVersionesVistas(input.legalVersions);
+    } catch (err) {
+      if (err instanceof LegalError) throw new QuoteError(err.status, err.code, err.message);
+      throw err;
+    }
+  }
   const settings = getQuoteSettings();
   const who = actorLabel(actor);
   let ownerCreatedId: string | null = null;
@@ -1741,6 +1852,14 @@ export function acceptQuote(q: QuoteRow, input: QuoteAcceptInput, actor: QuoteAc
       hash: v.hash,
       at: now,
     };
+    if (legal && (actor.via === 'client_link' || actor.via === 'client_portal')) {
+      acceptance.legal = registrarAceptacionesLegales(
+        workspaceId,
+        legal,
+        { via: actor.via, ip: acceptance.ip, ua: acceptance.ua, nombre: datos.name, userId: actor.userId ?? null, quoteId: actual.id },
+        now,
+      );
+    }
 
     // 4. Cobro del pago único.
     const onceLines = onceInvoiceLines(c.lines, c.discountPct);
@@ -1815,22 +1934,17 @@ async function afterAccept(q: QuoteRow, warnings: string[], emissionWarning: str
   // Al cliente: resumen e instrucciones de pago.
   if (canSendMail() && EMAIL_RE.test(c.email)) {
     const detalles = [{ label: 'Presupuesto', value: `${q.number} · ${c.title}` }, ...totalsDetails(t, c.currency, c.depositPct)];
-    const parrafos = [c.contactName ? `Hola, ${c.contactName}:` : 'Hola:', `Se ha registrado la aceptación del presupuesto ${q.number}. Gracias por tu confianza.`];
-    if (pago && pago.amountCents > 0) {
+    const parrafos = [saludo(c.contactName), 'Hemos registrado la aceptación de su presupuesto. Gracias por su confianza.'];
+    const conPago = !!pago && pago.amountCents > 0;
+    if (pago && conPago) {
       if (pago.iban) {
-        parrafos.push(`Para empezar, realiza una transferencia de ${fmtEur(pago.amountCents, pago.currency)} con estos datos:`);
-        detalles.push(
-          { label: 'Importe', value: fmtEur(pago.amountCents, pago.currency) },
-          { label: 'IBAN', value: pago.iban },
-          ...(pago.bic ? [{ label: 'BIC', value: pago.bic }] : []),
-          { label: 'Titular', value: pago.holder },
-          { label: 'Concepto', value: pago.concept },
-        );
+        parrafos.push(frasePago(pago.cardPayment));
+        detalles.push(...datosTransferencia(pago));
       } else {
-        parrafos.push(`${marca} te enviará los datos de pago.`);
+        parrafos.push('En breve le enviaremos los datos para realizar el pago.');
       }
       // «Al cobrar»: el cliente sabe qué falta para que empiece su servicio.
-      if (awaitsPayment(q)) parrafos.push('Activaremos tus servicios en cuanto recibamos el pago.');
+      if (awaitsPayment(q)) parrafos.push('Activaremos sus servicios en cuanto recibamos el pago.');
     }
     let pdf: Buffer | null = null;
     try {
@@ -1843,11 +1957,15 @@ async function afterAccept(q: QuoteRow, warnings: string[], emissionWarning: str
       to: c.email,
       kind: 'quote_accepted',
       workspaceId: q.workspace_id,
+      formal: true,
+      label: 'Presupuesto',
+      preheader: conPago ? 'Gracias por su confianza. Le indicamos cómo realizar el pago.' : 'Gracias por su confianza. Hemos registrado la aceptación.',
       subject: `Presupuesto ${q.number} aceptado · ${marca}`,
-      heading: 'Presupuesto aceptado',
+      heading: `Presupuesto ${q.number} aceptado`,
       paragraphs: parrafos,
       details: detalles,
-      action: url ? { label: 'Ver presupuesto', url } : undefined,
+      action: url ? { label: 'Ver el presupuesto aceptado', url } : undefined,
+      footnote: 'Si tiene cualquier duda, responda a este correo y le atenderemos personalmente.',
       attachments: pdf ? [{ filename: pdfFilename(q), content: pdf, contentType: 'application/pdf' }] : undefined,
     });
     if (!res.ok) auditSystem('quote_email_failed', `${q.number} (aceptado): ${res.error}`, { type: 'quote', id: q.id });
@@ -1858,15 +1976,32 @@ async function afterAccept(q: QuoteRow, warnings: string[], emissionWarning: str
   if (pago && !pago.iban && pago.amountCents > 0) avisos.push('El perfil fiscal no tiene IBAN: envía al cliente los datos de pago.');
   if (awaitsPayment(q)) avisos.push('Los servicios y las cuotas empezarán cuando registres el cobro.');
   const acc = acceptanceOf(q);
+  const factura = q.deposit_invoice_id ? getInvoice(q.deposit_invoice_id) : undefined;
+  const borrador = factura?.status === 'draft';
+  const fichaFacturas = q.workspace_id ? `/workspaces/${q.workspace_id}?tab=facturacion` : null;
   await notifyAdmin({
     subject: `Presupuesto ${q.number} aceptado`,
     heading: `Presupuesto ${q.number} aceptado`,
+    preheader: `${acc?.name ?? c.customerName} ha aceptado ${q.number}.${borrador ? ' Factura en borrador creada.' : ''}`,
     paragraphs: [
-      `${acc?.name ?? 'El cliente'} ha aceptado el presupuesto «${c.title}» (${c.customerName}).`,
-      ...totalsDetails(t, c.currency, c.depositPct).map((d) => `${d.label}: ${d.value}`),
-      q.deposit_invoice_id ? 'Se ha creado el borrador de la factura. Revísalo en la ficha de la cuenta.' : '',
+      factura
+        ? borrador
+          ? '**Se ha creado el borrador de la factura.** Revisa el borrador antes de emitir la factura.'
+          : 'Se ha emitido la factura del pago al aceptar. Comprueba el cobro cuando llegue.'
+        : 'El cliente ha aceptado el presupuesto.',
       ...avisos,
     ].filter(Boolean),
+    details: [
+      ...quienDetails(c.customerName, q.workspace_id),
+      ...(acc?.name && acc.name !== c.customerName ? [{ label: 'Aceptado por', value: acc.name }] : []),
+      { label: 'Presupuesto', value: c.title },
+      ...(factura?.number ? [{ label: 'Factura', value: factura.number }] : []),
+      ...totalsDetails(t, c.currency, c.depositPct),
+    ],
+    action:
+      factura && fichaFacturas
+        ? enlacePanel(borrador ? 'Ver la factura en borrador' : 'Ver la factura', fichaFacturas)
+        : enlacePanel('Abrir el presupuesto', `/quotes/${q.id}`),
     alertTitle: `Presupuesto ${q.number} aceptado`,
     alertMessage: `${c.customerName} · ${c.title}${avisos.length ? ` · ${avisos.join(' ')}` : ''}`,
     workspaceId: q.workspace_id,
@@ -1892,7 +2027,10 @@ export function rejectQuote(q: QuoteRow, reason: string | undefined, actor: Quot
   void notifyAdmin({
     subject: `Presupuesto ${r.number} rechazado`,
     heading: `Presupuesto ${r.number} rechazado`,
-    paragraphs: [`${c.customerName} ha rechazado el presupuesto «${c.title}».`, motivo ? `Motivo: ${motivo}` : 'No ha indicado el motivo.'],
+    preheader: `${c.customerName} ha rechazado el presupuesto.`,
+    paragraphs: motivo ? ['El cliente ha rechazado el presupuesto e indica este motivo:', motivo] : ['El cliente ha rechazado el presupuesto sin indicar el motivo.'],
+    details: [...quienDetails(c.customerName, r.workspace_id), { label: 'Presupuesto', value: c.title }],
+    action: enlacePanel('Abrir el presupuesto', `/quotes/${r.id}`),
     alertTitle: `Presupuesto ${r.number} rechazado`,
     alertMessage: `${c.customerName}${motivo ? `: ${motivo.slice(0, 300)}` : ''}`,
     workspaceId: r.workspace_id,
@@ -1929,7 +2067,10 @@ export function commentQuote(q: QuoteRow, message: string, actor: QuoteActor): Q
   void notifyAdmin({
     subject: `Cambios solicitados en el presupuesto ${r.number}`,
     heading: `Cambios solicitados en el presupuesto ${r.number}`,
-    paragraphs: [`${c.customerName} ha solicitado cambios en el presupuesto «${c.title}»:`, texto],
+    preheader: `${c.customerName} pide cambios en el presupuesto.`,
+    paragraphs: ['El cliente ha solicitado estos cambios:', texto, 'Revisa el presupuesto y envíale una versión nueva.'],
+    details: [...quienDetails(c.customerName, r.workspace_id), { label: 'Presupuesto', value: c.title }],
+    action: enlacePanel('Revisar el presupuesto', `/quotes/${r.id}`),
     alertTitle: `Cambios solicitados en el presupuesto ${r.number}`,
     alertMessage: `${c.customerName}: ${texto.slice(0, 300)}`,
     workspaceId: r.workspace_id,
@@ -1954,10 +2095,14 @@ export function notifyQuoteTransfer(q: QuoteRow, actor: QuoteActor): { transferN
   void notifyAdmin({
     subject: `Transferencia notificada · presupuesto ${actual.number}`,
     heading: 'El cliente indica que ha realizado la transferencia',
-    paragraphs: [
-      `${actual.customer_name} indica que ha realizado la transferencia del presupuesto ${actual.number}${pago ? ` (${fmtEur(pago.amountCents, pago.currency)}, concepto ${pago.concept})` : ''}.`,
-      'Comprueba el cobro y regístralo en el presupuesto.',
+    preheader: `${actual.customer_name} indica que ha pagado por transferencia.`,
+    paragraphs: ['El cliente indica que ha realizado la transferencia del presupuesto. Comprueba el ingreso en el banco y registra el cobro en el presupuesto.'],
+    details: [
+      ...quienDetails(actual.customer_name, actual.workspace_id),
+      { label: 'Presupuesto', value: actual.number },
+      ...(pago ? [{ label: 'Importe', value: fmtEur(pago.amountCents, pago.currency) }, { label: 'Concepto', value: pago.concept }] : []),
     ],
+    action: enlacePanel('Abrir el presupuesto', `/quotes/${actual.id}`),
     alertTitle: `Transferencia notificada: ${actual.number}`,
     alertMessage: `${actual.customer_name}${pago ? ` · ${fmtEur(pago.amountCents, pago.currency)}` : ''}`,
     workspaceId: actual.workspace_id,
@@ -2074,7 +2219,10 @@ function startOnPayment(quoteId: string, actor: string): boolean {
       void notifyAdmin({
         subject: `Presupuesto ${q.number}: cobrado, pero los servicios no se han iniciado`,
         heading: `Presupuesto ${q.number}: servicios sin iniciar`,
-        paragraphs: [`El cobro está registrado, pero no se han podido iniciar las cuotas y los servicios: ${motivo}`, 'Revisa la cuenta e inícialos desde la ficha del presupuesto.'],
+        preheader: 'El cobro está registrado, pero el inicio de los servicios ha fallado.',
+        paragraphs: ['El cobro está registrado, pero **no se han podido iniciar las cuotas y los servicios**.', 'Revisa la cuenta e inícialos desde la ficha del presupuesto.'],
+        details: [...quienDetails(q.customer_name, q.workspace_id), { label: 'Presupuesto', value: q.number }, { label: 'Motivo', value: motivo }],
+        action: enlacePanel('Abrir el presupuesto', `/quotes/${q.id}`),
         alertTitle: `Presupuesto ${q.number}: servicios sin iniciar`,
         alertMessage: `Cobro registrado, pero el inicio ha fallado: ${motivo}`.slice(0, 500),
         workspaceId: q.workspace_id,
@@ -2168,22 +2316,20 @@ async function paymentRemindersTick(now: number): Promise<void> {
         to: c.email,
         kind: 'quote_payment_reminder',
         workspaceId: q.workspace_id,
+        formal: true,
+        label: 'Pago',
+        preheader: `Queda pendiente el pago de ${fmtEur(pago.amountCents, pago.currency)}.`,
         subject: `Pago pendiente del presupuesto ${q.number} · ${brandName()}`,
-        heading: 'Pago pendiente',
+        heading: `Pago pendiente del presupuesto ${q.number}`,
         paragraphs: [
-          c.contactName ? `Hola, ${c.contactName}:` : 'Hola:',
-          `El presupuesto ${q.number} («${c.title}») está aceptado y falta el pago de ${fmtEur(pago.amountCents, pago.currency)}.`,
-          ...(awaitsPayment(q) ? ['Activaremos tus servicios en cuanto lo recibamos.'] : []),
-          `Si ya has realizado la transferencia, no es necesario que hagas nada más${url ? '; también puedes notificárnoslo desde el enlace' : ''}.`,
+          saludo(c.contactName),
+          'Su presupuesto está aceptado y **queda pendiente el pago**.',
+          frasePago(pago.cardPayment),
+          ...(awaitsPayment(q) ? ['Activaremos sus servicios en cuanto recibamos el pago.'] : []),
+          `Si ya ha realizado la transferencia, no es necesario que haga nada más${url ? '; también puede notificárnoslo desde la página del presupuesto' : ''}.`,
         ],
-        details: [
-          { label: 'Importe', value: fmtEur(pago.amountCents, pago.currency) },
-          { label: 'IBAN', value: pago.iban },
-          ...(pago.bic ? [{ label: 'BIC', value: pago.bic }] : []),
-          { label: 'Titular', value: pago.holder },
-          { label: 'Concepto', value: pago.concept },
-        ],
-        action: url ? { label: 'Ver presupuesto', url } : undefined,
+        details: [{ label: 'Presupuesto', value: `${q.number} · ${c.title}` }, ...datosTransferencia(pago)],
+        action: url ? { label: 'Ver el presupuesto', url } : undefined,
       });
       addEvent(q.id, 'payment_reminder', 'sistema', res.ok ? null : `No se ha podido enviar: ${res.error}`, null);
     }
@@ -2261,13 +2407,21 @@ export async function quotesTick(now = Date.now()): Promise<void> {
         to: q.email,
         kind: 'quote_reminder',
         workspaceId: q.workspace_id,
+        formal: true,
+        label: 'Presupuesto',
+        preheader: `Su presupuesto es válido hasta el ${q.valid_until != null ? fechaCorreo(q.valid_until) : ''}.`,
         subject: `El presupuesto ${q.number} caduca pronto · ${brandName()}`,
         heading: `El presupuesto ${q.number} caduca pronto`,
         paragraphs: [
-          c.contactName ? `Hola, ${c.contactName}:` : 'Hola:',
-          `El presupuesto «${c.title}» es válido hasta el ${fmtFecha(q.valid_until)}. Si quieres seguir adelante, puedes aceptarlo o pedir cambios desde el enlace.`,
+          saludo(c.contactName),
+          'Le recordamos que su presupuesto caduca pronto. Si desea seguir adelante, puede aceptarlo o solicitar cambios en línea antes de esa fecha.',
         ],
-        action: { label: 'Ver presupuesto', url },
+        details: [
+          { label: 'Concepto', value: c.title },
+          { label: 'Válido hasta', value: q.valid_until != null ? fechaCorreo(q.valid_until) : '' },
+        ],
+        action: { label: 'Revisar y aceptar el presupuesto', url },
+        footnote: 'Si tiene cualquier duda, responda a este correo y le atenderemos personalmente.',
       });
       addEvent(q.id, 'reminder', 'sistema', res.ok ? null : `No se ha podido enviar: ${res.error}`, q.version);
     }

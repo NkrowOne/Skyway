@@ -24,7 +24,7 @@ import { getSmtpSettings } from './company';
 import { config } from './config';
 import { getSetting, getWorkspace, negocioAll, negocioGet, negocioRun, setSetting } from './db';
 import { MailAttachment, MailError, MailMessage, sendMail } from './mailer';
-import { internalPanelUrl, mailwayConfigured, publicBaseConflict, readMailwayConfig } from './mailway';
+import { cachedInfo, getInfo, internalPanelUrl, mailwayConfigured, publicBaseConflict, readMailwayConfig } from './mailway';
 
 // ---------------------------------------------------------------------------
 // Ajustes
@@ -195,8 +195,6 @@ export function mailReady(): boolean {
 // Registro (mail_log)
 // ---------------------------------------------------------------------------
 
-const RETENCION_MS = 365 * 24 * 3600 * 1000;
-
 /** Quita de cualquier texto lo que parezca una clave de envío: el registro y las respuestas nunca la llevan. */
 function sinSecretos(texto: string): string {
   return texto.replace(/\bmw[a-z]?_[A-Za-z0-9_-]{6,}/g, 'mw_***');
@@ -290,22 +288,8 @@ export function listMailLog(filter: { workspaceId?: string; status?: 'sent' | 'f
   }));
 }
 
-/** Borra lo anterior a 365 días. Devuelve cuántas filas se han ido. */
-export function purgeMailLog(now = Date.now()): number {
-  return negocioRun('DELETE FROM mail_log WHERE ts < ?', now - RETENCION_MS);
-}
-
-let ultimaPurga = 0;
-/** Tarea periódica: purga como mucho una vez cada seis horas. Nunca lanza. */
-export function mailLogTick(now = Date.now()): void {
-  if (now - ultimaPurga < 6 * 3600 * 1000) return;
-  ultimaPurga = now;
-  try {
-    purgeMailLog(now);
-  } catch {
-    /* aislado */
-  }
-}
+// El plazo del registro (12 meses, y el asunto vaciado a los 30 días) vive en
+// la tabla común de conservación: `plazos.ts`.
 
 // ---------------------------------------------------------------------------
 // Envío por Mailway
@@ -447,6 +431,12 @@ async function unIntentoMailway(
   return { ok: false, reintentable: false, error: 'La respuesta de Mailway no es válida: comprueba la dirección configurada.' };
 }
 
+/** ¿El Mailway conectado admite imágenes en línea? Ante la duda, no. */
+async function admiteEnLinea(): Promise<boolean> {
+  const info = cachedInfo() ?? (mailwayConfigured() ? await getInfo().catch(() => null) : null);
+  return info?.features?.inlineImages === true;
+}
+
 async function enviarPorMailway(msg: MailMessage, meta: MailMeta, marca: { fromName: string; replyTo: string }): Promise<ResultadoMailway> {
   const clave = claveDeEnvio();
   if (!clave) return { ok: false, reintentable: true, error: 'Mailway no está conectado para enviar: falta la clave de envío.' };
@@ -457,7 +447,13 @@ async function enviarPorMailway(msg: MailMessage, meta: MailMeta, marca: { fromN
   if (para.length === 0 || para.length > 50 || !para.every((d) => EMAIL_SIMPLE.test(d))) {
     return { ok: false, reintentable: false, error: 'La dirección de destino no es válida.' };
   }
-  const html = msg.html && msg.html.trim() ? msg.html : undefined;
+  // Un Mailway anterior a la 1.13 no sabe de imágenes en línea: el logotipo
+  // llegaría como adjunto suelto y el HTML con una imagen rota. Entonces se
+  // manda la versión sin imágenes (la marca en texto) y sin esos adjuntos.
+  const conEnLinea = (msg.attachments ?? []).some((a) => a.contentId) && (await admiteEnLinea());
+  const adjuntos = (msg.attachments ?? []).filter((a) => conEnLinea || !a.contentId);
+  const htmlElegido = conEnLinea || !msg.htmlSinImagenes ? msg.html : msg.htmlSinImagenes;
+  const html = htmlElegido && htmlElegido.trim() ? htmlElegido : undefined;
   const text = msg.text && msg.text.trim() ? msg.text : undefined;
   if (!html && !text) return { ok: false, reintentable: false, error: 'El mensaje no tiene contenido.' };
   const respuestas = direcciones(msg.replyTo ?? marca.replyTo).filter((d) => EMAIL_SIMPLE.test(d));
@@ -469,12 +465,13 @@ async function enviarPorMailway(msg: MailMessage, meta: MailMeta, marca: { fromN
     ...(text ? { text } : {}),
     ...(marca.fromName ? { fromName: marca.fromName.slice(0, 80) } : {}),
     ...(respuestas[0] ? { replyTo: respuestas[0] } : {}),
-    ...(msg.attachments && msg.attachments.length > 0
+    ...(adjuntos.length > 0
       ? {
-          attachments: msg.attachments.map((a) => ({
+          attachments: adjuntos.map((a) => ({
             filename: a.filename,
             contentType: a.contentType,
             content: a.content.toString('base64'),
+            ...(a.contentId ? { contentId: a.contentId } : {}),
           })),
         }
       : {}),

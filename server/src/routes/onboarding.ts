@@ -4,6 +4,7 @@
  * cliente de correo en Mailway y una clave del gateway de IA. Un paso opcional
  * que falla no deshace la cuenta: se informa en `warnings`.
  */
+import { errorNifCliente } from '../nif';
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { currentUser, hashApiToken, requireAdmin, requireAuth } from '../auth';
@@ -69,6 +70,8 @@ export async function onboardingRoutes(app: FastifyInstance): Promise<void> {
         throw new QuoteError(400, 'validation', 'El plan no existe o está archivado.', { 'account.planId': 'El plan no existe o está archivado.' });
       }
     }
+    const errorNif = errorNifCliente(body.account.taxId, body.account.country);
+    if (errorNif) throw new QuoteError(400, 'validation', errorNif, { 'account.taxId': errorNif });
     const warnings: string[] = [];
     const account = transaction(() =>
       ensureClientAccount({

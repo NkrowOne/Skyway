@@ -71,6 +71,7 @@ export const SECCIONES_AJUSTES = [
   { id: 'empresa', label: 'Datos de la empresa' },
   { id: 'impuestos', label: 'Numeración e impuestos' },
   { id: 'banco', label: 'Cobro por transferencia' },
+  { id: 'qonto', label: 'Transferencias con Qonto' },
   { id: 'stripe', label: 'Cobro con tarjeta' },
   { id: 'automatizacion', label: 'Facturación automática' },
   { id: 'impago', label: 'Vencimiento e impago' },
@@ -439,13 +440,13 @@ export function hitosImpago(plazo: number, suspender: number, cancelar: number, 
     {
       dia: plazo + suspender,
       titulo: 'Se suspende el servicio',
-      detalle: `Se suspenden las claves de IA y se pausan las suscripciones. Se reactiva al cobrar.${correo}`,
+      detalle: `Se paran la web y el acceso al correo (el correo que llega se sigue recibiendo), se suspenden las claves de IA y se pausan las suscripciones. Se reactiva al cobrar.${correo}`,
       tone: 'warn',
     },
     {
       dia: plazo + cancelar,
       titulo: 'Se cancela la cuenta',
-      detalle: `Se revocan las claves y se cancelan las suscripciones. La reactivación requiere un alta manual.${correo}`,
+      detalle: `Se revocan las claves y se cancelan las suscripciones; la web y el correo siguen suspendidos. Al cobrar vuelven la web y el correo; el resto requiere un alta manual.${correo}`,
       tone: 'err',
     },
   ];
