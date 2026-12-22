@@ -325,6 +325,7 @@ const TIPO_ALERTA: Record<string, string> = {
   invoice_archive_failed: 'Paquete de facturas fallido',
   plazos_facturas: 'Facturas con el plazo cumplido',
   plazos_gastos: 'Gastos con el plazo cumplido',
+  quote_confirmation_failed: 'Confirmación de presupuesto sin enviar',
   quote_start_failed: 'Servicios sin iniciar',
   quote_unpaid_held: 'Pedidos sin pagar',
   quote_paid_after_cancel: 'Pago de un pedido cancelado',
