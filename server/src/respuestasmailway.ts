@@ -5,13 +5,16 @@
  * Así los ajustes se pueden rellenar con un token `sky_` de administrador sin
  * que la contraseña pase por una persona ni por un chat.
  */
+import { supportEmail } from './brandmail';
+import { getSmtpSettings } from './company';
+import { getMailwaySender } from './correo';
 import { createAppPassword, getInfo, getSummary, listClients, mailwayConfigured, revokeAppPassword, type MailwayMailbox } from './mailway';
 import { contrasenaMailwayDeRespuestas, guardarRespuestasDeMailway, vistaAjustesRespuestas, type VistaAjustesRespuestas } from './respuestascorreo';
 
 export class ConexionRespuestasError extends Error {
   constructor(
     message: string,
-    readonly code: 'mailway_not_configured' | 'mailbox_not_found' | 'mailbox_suspended',
+    readonly code: 'mailway_not_configured' | 'mailbox_not_found' | 'mailbox_not_ours' | 'mailbox_suspended',
     readonly status: number,
   ) {
     super(message);
@@ -20,6 +23,26 @@ export class ConexionRespuestasError extends Error {
 
 /** Nombre con el que se ve la contraseña en Mailway («Contraseñas de aplicación» del buzón). */
 export const NOMBRE_CONTRASENA = 'Skyway: lectura de respuestas';
+
+/**
+ * Dominios de la propia empresa: los de su correo de contacto y de los
+ * remitentes con los que escribe. Salen de los ajustes, nunca del código.
+ */
+function dominiosPropios(): string[] {
+  const direcciones = [supportEmail(), getSmtpSettings()?.from, getMailwaySender().senderEmail];
+  // El remitente puede llevar nombre: «Facturación <facturas@…>».
+  return [...new Set(direcciones.map((d) => /@([a-z0-9.-]+)>?\s*$/i.exec(d ?? '')?.[1].toLowerCase() ?? '').filter((d) => d.includes('.')))];
+}
+
+/**
+ * El token de Mailway alcanza a los buzones de todos los clientes: Skyway solo
+ * puede leer los de la empresa (su dominio o un subdominio), nunca los de un
+ * cliente. Vale para todo lo que conecta un buzón.
+ */
+function esBuzonPropio(direccion: string): boolean {
+  const dominio = direccion.trim().toLowerCase().split('@').pop() ?? '';
+  return dominiosPropios().some((p) => dominio === p || dominio.endsWith(`.${p}`));
+}
 
 async function buscarBuzon(direccion: string): Promise<{ buzon: MailwayMailbox; clientId: string } | null> {
   const buscada = direccion.trim().toLowerCase();
@@ -56,6 +79,13 @@ export async function conectarBuzonDeMailway(
 ): Promise<{ anteriorRevocada: boolean }> {
   if (!mailwayConfigured()) {
     throw new ConexionRespuestasError('Mailway no está conectado: conéctalo en Ajustes → Correo.', 'mailway_not_configured', 409);
+  }
+  if (!esBuzonPropio(direccion)) {
+    throw new ConexionRespuestasError(
+      'Solo se pueden conectar buzones de los dominios de la empresa: el del correo de contacto o el del remitente de los correos.',
+      'mailbox_not_ours',
+      403,
+    );
   }
   const encontrado = await buscarBuzon(direccion);
   if (!encontrado) throw new ConexionRespuestasError('Ese buzón no existe en Mailway.', 'mailbox_not_found', 404);

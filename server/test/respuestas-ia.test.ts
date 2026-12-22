@@ -5,6 +5,7 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app';
+import { savePortalSettings } from '../src/brandmail';
 import { hashCaptacion } from '../src/captacionauth';
 import { filaRespuesta, respuestasCaptacionTick, vistaSegura } from '../src/captacionrespuestas';
 import {
@@ -140,6 +141,7 @@ beforeAll(async () => {
   tokenApi = (await call('POST', '/api/tokens', persona(), { name: 'Agente' })).json.token;
   expect(tokenApi).toMatch(/^sky_/);
   expect((await call('PUT', '/api/mailway/config', persona(), { baseUrl: MW_BASE, token: MW_TOKEN })).status).toBe(200);
+  savePortalSettings({ supportEmail: 'hola@nubimio.test' });
   mw.clients.push({ id: 'cli_n', name: 'Nubimio', slug: 'nubimio', externalRef: null, suspended: false, planId: 'pln_1' });
   mw.domains.push({ id: 'dom_n', clientId: 'cli_n', domain: 'nubimio.test', status: 'active', ownershipVerifiedAt: 1 });
   mw.mailboxes.push({ id: 'mbx_r', domainId: 'dom_n', domain: 'nubimio.test', localPart: 'respuestas', email: 'respuestas@nubimio.test', displayName: '', quotaMb: 1024, status: 'active', usedBytes: 0 });

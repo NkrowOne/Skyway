@@ -21,6 +21,7 @@ vi.mock('../src/purge', async (original) => ({
 }));
 
 import { buildApp } from '../src/app';
+import { savePortalSettings } from '../src/brandmail';
 import { hashCaptacion } from '../src/captacionauth';
 import { huellaBaja } from '../src/captacionbajas';
 import { cierreCaptacionTick } from '../src/captacioncircuito';
@@ -158,6 +159,7 @@ beforeAll(async () => {
   const setup = await app.inject({ method: 'POST', url: '/api/auth/setup', payload: { email: 'admin@example.com', password: 'contraseña1' }, headers: SAME_ORIGIN });
   adminCookie = String(setup.headers['set-cookie']).split(';')[0];
   expect((await call('PUT', '/api/mailway/config', admin(), { baseUrl: MW_BASE, token: MW_TOKEN })).status).toBe(200);
+  savePortalSettings({ supportEmail: 'hola@nubimio.test' });
   mw.clients.push({ id: 'cli_n', name: 'Nubimio', slug: 'nubimio', externalRef: null, suspended: false, planId: 'pln_1' });
   mw.domains.push({ id: 'dom_n', clientId: 'cli_n', domain: 'nubimio.test', status: 'active', ownershipVerifiedAt: 1 });
   for (const localPart of ['respuestas', 'soporte']) {
