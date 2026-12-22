@@ -234,19 +234,28 @@ export function useParametro(nombre: string): [string, (valor: string) => void] 
 /**
  * El texto de la búsqueda, que pasa a la dirección (`?q=`) con una pausa:
  * reescribirla en cada tecla hace trabajar al enrutador sin que nadie llegue a
- * copiar esa dirección.
+ * copiar esa dirección. Si la dirección cambia por otro lado (un enlace,
+ * «Restablecer filtros»), manda ella.
  */
 export function useBusqueda(): [string, (texto: string) => void] {
   const [params, setParams] = useSearchParams();
-  const [texto, setTexto] = useState(params.get('q') ?? '');
+  const enDireccion = params.get('q') ?? '';
+  const [texto, setTexto] = useState(enDireccion);
+  const ultima = useRef(enDireccion);
   useEffect(() => {
+    if (enDireccion === ultima.current) return;
+    ultima.current = enDireccion;
+    setTexto(enDireccion);
+  }, [enDireccion]);
+  useEffect(() => {
+    const q = texto.trim();
+    if (q === ultima.current) return;
     const t = window.setTimeout(() => {
-      const q = texto.trim();
-      if ((params.get('q') ?? '') === q) return;
-      const p = new URLSearchParams(params);
-      if (q) p.set('q', q);
-      else p.delete('q');
-      setParams(p, { replace: true });
+      ultima.current = q;
+      const next = new URLSearchParams(params);
+      if (q) next.set('q', q);
+      else next.delete('q');
+      setParams(next, { replace: true });
     }, 300);
     return () => window.clearTimeout(t);
   }, [texto, params, setParams]);
