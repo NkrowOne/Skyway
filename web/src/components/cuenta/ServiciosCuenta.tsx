@@ -139,7 +139,7 @@ export function ServiciosCuenta({
                   {d.subscriptions.map((s) => (
                     <li key={s.id} className="flex items-baseline justify-between gap-3 text-xs">
                       <span className="min-w-0">
-                        <span className="break-words text-txt">{s.qty !== 1 ? `${s.qty} × ${s.name}` : s.name}</span>
+                        <span className="break-words text-txt">{s.qty !== 1 ? `${s.qty} × ${s.serviceGroup || s.name}` : s.serviceGroup || s.name}</span>
                         {s.status !== 'active' && <StatusBadge className="ml-1.5" tone={SUB_ESTADO[s.status].tone} label={SUB_ESTADO[s.status].label} />}
                       </span>
                       <span className="shrink-0 tnum text-sub">

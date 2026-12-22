@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3';
+import { crearEsquemaConfirmaciones } from './confirmacionesesquema';
 import { crearEsquemaDocumentos } from './documentosesquema';
 import { crearEsquemaAsistente } from './asistenteesquema';
 import { crearEsquemaContenidos } from './contenidosesquema';
@@ -29,6 +30,7 @@ import {
   MailwayRenovacionStatus,
   PendingChargeRow,
   PriceTierRow,
+  ProductCategory,
   ProductRow,
   SubscriptionRow,
   PasskeyRow,
@@ -49,6 +51,7 @@ import {
 import { DEFAULT_COUNTRY } from './countries';
 import { ALL_MODULE_KEYS } from './modules';
 import { crearTablasDeVisitas } from './visitasesquema';
+import { ordenarCatalogoPorServicios } from './catalogoesquema';
 import { crearIndicesDeClaves } from './indicesclaves';
 import { crearEsquemaEncargosWeb } from './encargoswebesquema';
 import { crearEsquemaMinutos } from './minutostrabajo';
@@ -447,7 +450,7 @@ export function initDb(): void {
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
       slug TEXT NOT NULL UNIQUE,
-      category TEXT NOT NULL DEFAULT 'custom' CHECK (category IN ('web','ia','app','hosting','bbdd','dominio','soporte','custom')),
+      category TEXT NOT NULL DEFAULT 'custom' CHECK (category IN ('web','correo','ia','app','hosting','bbdd','dominio','soporte','custom')),
       billing_model TEXT NOT NULL DEFAULT 'flat_one_off' CHECK (billing_model IN ('flat_one_off','subscription','metered','tiered')),
       price_cents INTEGER NOT NULL DEFAULT 0,
       currency TEXT NOT NULL DEFAULT 'EUR',
@@ -1173,6 +1176,9 @@ export function initDb(): void {
   ensureRecoveryCodesSchema();
   // Aprovisionamiento de lo que se vende en el catálogo (bloque propio al final).
   ensureProvisionSchema();
+  // Catálogo por servicios: tipo «Correo» y servicio de cada producto (`catalogoesquema.ts`).
+  ensureColumn('catalog_products', 'service_group', 'TEXT');
+  ordenarCatalogoPorServicios(db);
   ensureQuoteStartSchema();
   // Vigilancia de los dominios de los servicios (bloque propio al final).
   ensureVigilanciaDominiosSchema();
@@ -1196,6 +1202,8 @@ export function initDb(): void {
 
   // Documentos aceptados al contratar: contrato de encargo y condiciones de dominios (bloque propio al final).
   ensureAceptacionesLegalesSchema();
+  // Lo que falta tras aceptar un presupuesto: factura, confirmación y aviso (esquema en `confirmacionesesquema.ts`).
+  crearEsquemaConfirmaciones(db);
   // Documentos y contratos de los clientes, con sus firmas (esquema en `documentosesquema.ts`).
   crearEsquemaDocumentos(db);
   ensureColumn('documentos', 'fin_uso_at', 'INTEGER');
@@ -4709,6 +4717,8 @@ const PRODUCT_COLUMNS = new Set([
   'provision', 'portal_offer',
   // Cuota con la primera aplazada: meses desde la contratación hasta el primer cobro.
   'first_charge_months',
+  // Servicio al que pertenece: une el pago único y las cuotas de una misma venta.
+  'service_group',
 ]);
 
 export function updateProduct(productId: string, fields: Record<string, unknown>): void {
@@ -4754,6 +4764,30 @@ export function replaceTiers(productId: string, tiers: { upTo: number | null; un
 export function listSubscriptions(workspaceId: string): SubscriptionRow[] {
   return stmt("SELECT * FROM workspace_subscriptions WHERE workspace_id = ? ORDER BY status ASC, created_at DESC")
     .all(workspaceId) as SubscriptionRow[];
+}
+
+export type ServicioContratado = { service: string; category: ProductCategory };
+
+/**
+ * Los servicios contratados de cada cuenta (o solo de una): sus cuotas sin
+ * cancelar, cada servicio una vez aunque lleve varias. Una sola consulta para
+ * toda la lista de cuentas.
+ */
+export function serviciosContratados(workspaceId?: string): Map<string, ServicioContratado[]> {
+  const filas = stmt(
+    `SELECT s.workspace_id AS ws, COALESCE(p.service_group, p.name) AS service, MIN(p.category) AS category
+     FROM workspace_subscriptions s JOIN catalog_products p ON p.id = s.product_id
+     WHERE s.status <> 'cancelled' AND (? IS NULL OR s.workspace_id = ?)
+     GROUP BY s.workspace_id, COALESCE(p.service_group, p.name)
+     ORDER BY s.workspace_id, service`,
+  ).all(workspaceId ?? null, workspaceId ?? null) as ({ ws: string } & ServicioContratado)[];
+  const porCuenta = new Map<string, ServicioContratado[]>();
+  for (const { ws, service, category } of filas) {
+    const lista = porCuenta.get(ws);
+    if (lista) lista.push({ service, category });
+    else porCuenta.set(ws, [{ service, category }]);
+  }
+  return porCuenta;
 }
 
 export function listActiveSubscriptions(workspaceId: string): SubscriptionRow[] {
@@ -6029,6 +6063,11 @@ function ensureVigilanciaDominiosSchema(): void {
     );
     CREATE INDEX IF NOT EXISTS idx_domain_watch_checked ON domain_watch(checked_at);
   `);
+  // La portada de cada dominio (`vigilaweb.ts`), con las mismas reglas que el DNS y el certificado.
+  ensureColumn('domain_watch', 'web', "TEXT NOT NULL DEFAULT 'desconocido'");
+  ensureColumn('domain_watch', 'web_detail', 'TEXT');
+  ensureColumn('domain_watch', 'web_ok_at', 'INTEGER');
+  ensureColumn('domain_watch', 'web_fails', 'INTEGER NOT NULL DEFAULT 0');
 }
 
 /**

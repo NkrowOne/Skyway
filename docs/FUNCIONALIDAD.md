@@ -8,7 +8,7 @@
 > repos de GitHub y bases de datos sobre Docker, en un único servidor, con panel
 > web, métricas en vivo, dominios con TLS, backups y alertas.
 >
-> Versión de este documento: 0.71.0. Si el código y este documento discrepan,
+> Versión de este documento: 0.72.0. Si el código y este documento discrepan,
 > gana el código (`server/src/`).
 
 ---
@@ -101,6 +101,8 @@ server/src/
                         Mailway en la suspensión, y deshace solo eso al pagar (en segundo plano y con reintentos)
   cuotadominio.ts       cuota anual del dominio: su factura, 30 días antes y aparte, y qué cuota paga qué dominio
   cuotaanual.ts         cuándo toca cobrar cada anualidad de una cuota de catálogo (también tras una pausa, y nunca dos veces)
+  catalogoesquema.ts    catálogo por servicios: añade el tipo «Correo» a una base anterior (rehace la tabla una sola vez)
+                        y da a cada producto el servicio que dice su nombre (§7.2.2)
   avisosbuzon.ts        aviso al cliente con un buzón al 80 % y al 95 % (opt-in `emailOnMailboxFull`)
   renovaciones.ts       renovaciones anuales: recordatorio al cliente 30 y 7 días antes (opt-in `emailOnRenewal`)
                         y renovación del dominio comprado solo tras cobrarla (§6.11.1)
@@ -225,6 +227,7 @@ server/src/
   railway/client.ts     cliente GraphQL de Railway (solo en memoria)
   railway/importer.ts   análisis y ejecución de la importación desde Railway
   quotes.ts             presupuestos: numeración, versiones, totales, enlace público, aceptación, facturas y PDF (§6.2)
+  confirmaciones.ts     lo que falta tras aceptar un presupuesto (factura, confirmación y aviso): se repite hasta terminar (§6.2)
   correoaceptacion.ts   confirmación de un presupuesto aceptado en un solo correo: PDF, versiones legales, pago, factura y acceso (§6.2)
   requests.ts           solicitudes de presupuesto que llegan de la web pública (§6.2)
   brandmail.ts          correos de marca al cliente y avisos internos del negocio (`esAvisoInterno`)
@@ -269,6 +272,7 @@ server/src/
                         de negocio ya atendidos; lo llama `scheduler.ts` cada 10 minutos (§6.10)
   vigiladominios.ts     vigilancia de los dominios de los servicios en marcha: DNS y certificado de cada nombre,
                         por lotes, con el último estado en `domain_watch`; lo que se estropea sale en «Pendiente» (§6.10)
+  vigilaweb.ts          pide la portada de cada dominio vigilado a Traefik cada 10 minutos (§6.10)
   routes/               una ruta por área (ver §7 API). Nuevas: `launch.ts` (lanzar cliente, «qué tiene» la cuenta y
                         trabajos de aprovisionamiento), `portalservicios.ts` (catálogo y ampliaciones del Área de
                         clientes), `correo.ts` (`/api/mail/*`), `cuentacorreo.ts` (pestaña «Correo» de la cuenta),
@@ -1124,7 +1128,7 @@ nunca aplica cambios, y se guarda en el despliegue para no pagarla dos veces.
 | `workspace_invoices` | `id`, `workspace_id`, `series_id` (FK `invoice_series`), `number` (nº correlativo por serie/ejercicio, p. ej. `FRA-2026-0001`), `invoice_type` (`normal`/`simplificada`/`rectificativa`), `rectifies_invoice_id`+`rectify_reason`+`rectify_cause` (si rectificativa; la causa del libro registro: `R1`, `R3` o `R4`), `period_start/end`, `operation_date` (fecha de operación si difiere de la expedición), `status` (`draft`/`issued`/`paid`/`void`), `currency`, `subtotal_cents` (base imponible), `tax_cents`, `tax_rate` (tipo por defecto), `tax_breakdown` (JSON: bases y cuotas **por tipo de IVA**), `vat_regime` (general/exento/inversión SP…), `legal_mentions`, `irpf_rate`+`irpf_cents` (retención), `total_cents`, `lines` (JSON, con `taxRate` por línea), `plan_name`, `issuer_snapshot` (datos fiscales del emisor congelados al emitir), `client_name`+`client_tax_id`+`client_address` (destinatario congelado al emitir), `payment_method` (`bank_transfer`/`stripe`/`card`/`cash`/`other`), `stripe_session_id`, `stripe_url`, `issued_at`, `paid_at`, `locked` (1 = emitida, inmutable), `notes` |
 | `qonto_ingresos` | un apunte por ingreso de Qonto ya procesado (§6.13): `qonto_id` (único: idempotencia), `importe_cents`, `moneda`, `referencia`, `ordenante`, `liquidado_en`, `resultado` (`cobrada`/`sin_referencia`/`importe_distinto`/`duplicado`/`ya_cobrada`/`anulada`/`otra_moneda`), `detalle`, `facturas` (ids separados por comas) y `procesado_en` |
 | `invoice_series` | `id`, `code`, `year` (ejercicio; reinicio anual), `prefix`, `padding`, `next_seq` (incremento atómico al emitir), `kind` (`ordinaria`/`rectificativa`/`simplificada`), `UNIQUE(code, year)`. Sustituye al contador global; las rectificativas usan serie propia |
-| `catalog_products` | catálogo multimodular: `id`, `name`, `slug`, `category` (`web`/`ia`/`app`/`hosting`/`bbdd`/`dominio`/`soporte`/`custom`), `billing_model` (`flat_one_off`/`subscription`/`metered`/`tiered`), `price_cents`, `currency`, `interval`, `unit`, `unit_size` (nº de unidades del medidor por unidad de precio; p. ej. 1000000 → precio por 1M tokens con céntimos enteros), `meter` (medidor de uso), `tier_mode` (`graduated`/`volume`), `tax_rate`, `irpf_rate`, `tax_exempt`, `modules` (JSON), `description`, `active`, `archived`, `provision` (JSON: qué activa al contratarse, `{"kind":"none"}` por defecto; §6.4), `portal_offer` (1 = se ofrece en el Área de clientes para ampliar) y `first_charge_months` (meses desde la contratación hasta la primera cuota, 0–60; 0 = desde el primer ciclo; solo productos de cuota) |
+| `catalog_products` | catálogo multimodular: `id`, `name`, `slug`, `category` (`web`/`correo`/`ia`/`app`/`hosting`/`bbdd`/`dominio`/`soporte`/`custom`), `service_group` (servicio al que pertenece, o null; §7.2.2), `billing_model` (`flat_one_off`/`subscription`/`metered`/`tiered`), `price_cents`, `currency`, `interval`, `unit`, `unit_size` (nº de unidades del medidor por unidad de precio; p. ej. 1000000 → precio por 1M tokens con céntimos enteros), `meter` (medidor de uso), `tier_mode` (`graduated`/`volume`), `tax_rate`, `irpf_rate`, `tax_exempt`, `modules` (JSON), `description`, `active`, `archived`, `provision` (JSON: qué activa al contratarse, `{"kind":"none"}` por defecto; §6.4), `portal_offer` (1 = se ofrece en el Área de clientes para ampliar) y `first_charge_months` (meses desde la contratación hasta la primera cuota, 0–60; 0 = desde el primer ciclo; solo productos de cuota) |
 | `catalog_price_tiers` | tramos de precio de un producto `tiered`: `id`, `product_id`, `up_to` (null = último), `unit_cents`, `flat_cents`, `sort` |
 | `workspace_subscriptions` | suscripciones/add-ons por cuenta: `id`, `workspace_id`, `product_id`, `service_id` (opcional), `qty`, `unit_cents` (congelado al contratar; null = sigue catálogo), `currency`, `interval`, `status` (`active`/`paused`/`cancelled`), `anchor_day`, `started_at`, `cancelled_at` |
 | `pending_charges` | cargos puntuales pendientes del próximo ciclo: `id`, `workspace_id`, `product_id`, `label`, `kind`, `qty`, `unit_cents`, `tax_rate`, `irpf_rate`, `status` (`pending`/`invoiced`/`cancelled`), `invoice_id` |
@@ -1166,7 +1170,7 @@ nunca aplica cambios, y se guarda en el despliegue para no pagarla dos veces.
 | `domain_prepublished` | nombres nuevos servidos antes de pasar: `host` (PK), `project_id`, `service_id` (cascada), `migration_id`, `dns_ok_at` (solo se publican con él), `created_at` |
 | `visitas_dia` | visitas de una web por día (hora de Madrid): `service_id` (cascada) y `dia` (PK), `visitas`, `paginas`, `movil`. Se conservan 25 meses ([VISITAS.md](VISITAS.md)) |
 | `visitas_detalle` | páginas y procedencias de cada día: `service_id` (cascada), `dia`, `tipo` (`pagina`/`origen`), `clave` (`''` = «otras»), `n`. Se conservan 13 meses |
-| `domain_watch` | último estado de cada dominio de un servicio en marcha (`vigiladominios.ts`): `host` (PK), `service_id` (cascada), `checked_at`, `dns` (`ok`/`mal`/`desconocido`), `dns_detail`, `dns_ok_at` (última vez que apuntó aquí), `dns_fails` (comprobaciones malas seguidas), `cert` (`ok`/`por_caducar`/`mal`/`desconocido`), `cert_detail`, `cert_expires_at`, `cert_ok_at`, `cert_fails` |
+| `domain_watch` | último estado de cada dominio de un servicio en marcha (`vigiladominios.ts`): `host` (PK), `service_id` (cascada), `checked_at`, `dns` (`ok`/`mal`/`desconocido`), `dns_detail`, `dns_ok_at` (última vez que apuntó aquí), `dns_fails` (comprobaciones malas seguidas), `cert` (`ok`/`por_caducar`/`mal`/`desconocido`), `cert_detail`, `cert_expires_at`, `cert_ok_at`, `cert_fails`; y la portada (`vigilaweb.ts`): `web` (`ok`/`mal`/`desconocido`), `web_detail`, `web_ok_at`, `web_fails` |
 | `provision_jobs` | trabajos de aprovisionamiento (§6.4): `id`, `workspace_id`, `quote_id`, `line_id` (único con `quote_id`: encolar dos veces no duplica), `kind` (`hosting_plan`/`resources`/`ai`/`mail`), `payload` (JSON: `provision`, `qty`, `label`), `status` (`pending`/`done`/`failed`/`cancelled`), `attempts`, `last_error`, `result` (JSON de lo aplicado), `created_at`, `updated_at`, `done_at`, `next_attempt_at` |
 | `quotes` (inicio «al cobrar») | `recurring_start` admite `on_payment` (además de `on_accept` y `manual`); `payment_reminders` y `payment_reminder_at`: cuántos recordatorios de pago se han enviado y cuándo el último. Una base creada con la restricción anterior se rehace al arrancar (`ensureQuoteStartSchema`), sin perder filas |
 | `quotes` (aprovisionamiento) | `provision_notified_at`: el correo «Tus servicios están activos» ya se ha enviado o descartado (se marca antes de enviarlo). Las líneas del presupuesto llevan además `provision`, la instantánea de lo que activa el producto, congelada en la versión enviada |
@@ -3483,6 +3487,12 @@ la prueba de Ajustes) pasa por `deliverMail`. Nunca lanza y deja una fila en
   `quote_reminder`, `quote_payment_reminder`, `welcome`, `portal_access`, `invoice`, `admin_notice`,
   `services_active`, `ai_key`, `invite`, `password`, `preparado` y `test`; `brand` si quien envía
   no indica tipo. Los que afectan a una cuenta llevan su `workspace_id`.
+- **Aviso de un correo sin enviar** (`sendBrandMail`): si un correo a un cliente
+  falla, se abre la alerta interna `portal_mail_failed`, una por cuenta y tipo de
+  correo, y la cierra el siguiente envío correcto del mismo tipo. Un tipo nuevo
+  avisa sin apuntarlo; `FALLO_CON_AVISO_PROPIO` lista los que no la necesitan
+  (los internos, los que envía una persona que ve el error y los que ya tienen su
+  propia alerta). La alerta no copia direcciones de correo.
 - **Correos preparados** (`correospreparados.ts`): un correo suelto a una persona,
   con la plantilla de marca y un PDF como máximo (7 MB), que la administración
   revisa en Ajustes → «Correo a clientes» (`/settings?correo=<id>#correo`) antes de enviarlo.
@@ -3674,6 +3684,9 @@ no tenga que guardar un token `sky_` de administrador, que lo puede todo
   contraseña, quitarle el rol o eliminarla corta su sesión del panel de
   Nubimio en la siguiente petición (`401 gestion_session_expired`). Si la web
   envía también `X-Gestion-User`, tiene que ser la persona de la sesión.
+  `X-Gestion-Client-Ip` y `X-Gestion-Client-Ua` dicen desde dónde actúa esa
+  persona: solo son evidencia (la firma de un documento, `evidencia.ts`) y nunca
+  deciden un acceso.
   Salir del panel la cierra aquí (`POST /api/gestion/salir`), y revocar la
   clave borra todas las suyas. «Rotar sesiones» (§7.9) y cerrar sesión en
   Skyway no cambian el `session_epoch`: para cortar el panel de inmediato
@@ -3775,8 +3788,12 @@ dónde va el dinero.
 **Puesta en marcha**: en «Área de clientes» → «Panel de Nubimio» se crea la
 clave (con la sesión iniciada) y se copia a la web como `SKYWAY_GESTION_KEY`,
 junto a `SKYWAY_URL`. El menú solo ofrece «Panel de Nubimio» cuando hay
-dirección de la web y al menos una clave activa. Para relevar la clave: crea
-otra, cámbiala en la web y revoca la anterior.
+dirección de la web y al menos una clave activa. En ese caso, las secciones que
+también están allí (lanzar cliente, solicitudes, presupuestos, WhatsApp,
+catálogo, planes, contabilidad y consumo de IA) pasan a un grupo plegado,
+«También en el panel de Nubimio»; sin panel conectado, el menú las muestra en
+«Negocio», como siempre. Para relevar la clave: crea otra, cámbiala en la web y
+revoca la anterior.
 
 ### 6.9.2 Captación: oportunidades, bajas y clave `skc_` (`captacionauth.ts`, `routes/captacion.ts`)
 
@@ -3833,10 +3850,17 @@ tenga la contraseña de un buzón (decisión de Dirección, 22-12-2026).
   atendido.
 - Cada respuesta se une a su oportunidad por el correo del negocio o, si
   contesta otra persona, por su dominio propio. Si encajan varias o ninguna,
-  queda `sin_identificar`. Un aviso automático no cuenta como respuesta.
-- Una baja inequívoca (el asunto «baja» o una primera frase que lo pide) se
-  registra sola, aunque no se pueda comprobar el remitente: ante la duda no se
-  le vuelve a escribir. En el buzón de soporte, nunca.
+  queda `sin_identificar` y una persona indica en el panel de qué negocio es.
+  Un aviso automático no cuenta como respuesta: se reconoce por
+  `Auto-Submitted`, `Precedence: auto_reply`, `X-Autoreply`, `X-Autorespond` o
+  por un asunto de ausencia.
+- Una baja inequívoca (el asunto «baja» o una de las tres primeras frases que lo
+  pide o lo rechaza sin matices: «no me interesa») se registra sola, aunque no se
+  pueda comprobar el remitente: ante la duda no se le vuelve a escribir. Si no se
+  sabe de qué negocio es, queda pendiente hasta que una persona lo indique: solo
+  así queda de baja el negocio al que se escribió. En el buzón de soporte se
+  registra cuando quien escribe es de un negocio con propuesta, y el mensaje
+  sigue pendiente.
 - Ver la lista exige el permiso `lee_respuestas` de la clave, que se marca al
   crearla; las demás reciben `403 captacion_sin_permiso`.
 
@@ -3871,6 +3895,7 @@ sesiones de agente no pueden ver datos personales de los clientes:
 | `GET /api/captacion-admin/respuestas`, `GET …/:id` | Una persona: la lista con el negocio y el estado de la IA, y una respuesta con su mensaje, su borrador, los importes que no están en el catálogo y si se puede enviar. |
 | `POST /api/captacion-admin/respuestas/:id/enviar` | Una persona: `{ texto, remitenteComprobado? }`. La contesta en su hilo y la da por atendida. |
 | `POST /api/captacion-admin/respuestas/:id/atendida`, `…/baja` | Una persona: la cierra sin contestar o registra la baja de quien escribió. |
+| `POST /api/captacion-admin/respuestas/:id/negocio` | Una persona: `{ slug }` dice de quién es una sin identificar. Si era una baja, queda de baja el negocio; si no, cuenta como que respondió. |
 | `POST /api/captacion/respuestas/:id/atendida` | La da por atendida. Con `{ slug }` dice de quién era una sin identificar. |
 | `POST /api/captacion/oportunidades/:slug/respondio` | Apunta a mano que respondió (por teléfono o WhatsApp). |
 | `GET /api/captacion/rebotes?desde=ms` | Lee el buzón de envío y devuelve `{ buzon: { leidoAt, error }, rebotes, retrasos }`, cada uno con `slug` y `recibidaAt`, sin direcciones ni textos. No exige `lee_respuestas`: la orden de envío la usa y no necesita leer respuestas. |
@@ -3899,9 +3924,10 @@ panel de Nubimio.
 - «Pack»: `Web de una página`, `Renovación de la web de una página` (con la
   primera cuota aplazada; valen también los nombres anteriores, `Pack Arranque` y
   `Renovación Pack Arranque`) y, si hace falta, el dominio nuevo, también con
-  «Solo correo». «Solo correo»: `Solo correo:
-  alta` y `Solo correo: buzón al año` (sin aplazar y con la activación
-  `mailboxes`), con `mailOnlyTerms` o, si lleva dominio nuevo, `mailDomainTerms`.
+  «Solo correo». «Solo correo»: `Solo correo Básico: alta` y
+  `Solo correo Básico: buzón al año` (sin aplazar y con la activación
+  `mailboxes`; valen también los nombres anteriores, sin «Básico»), con
+  `mailOnlyTerms` o, si lleva dominio nuevo, `mailDomainTerms`.
 - Cierre (`cierreCaptacionTick`, cada 10 minutos): con el presupuesto aceptado,
   `aceptada`; con el alta de la web terminada se retira la maqueta, que ya está
   copiada en la cuenta del cliente. A los 30 días de presentarla sin respuesta ni
@@ -4057,6 +4083,12 @@ cubre y lo que queda fuera, está en [PANEL-PENDIENTES.md](PANEL-PENDIENTES.md).
   una cuenta suspendida. «No se ha podido saber» (el DNS no responde, Traefik
   no está al alcance, el proxy de Cloudflare en una zona ajena) no cuenta como
   fallo ni como arreglo.
+- **Webs** (`vigilaweb.ts`, misma tabla): cada 10 minutos se pide la portada de
+  cada dominio a Traefik, con sus redirecciones dentro del dominio. Avisa
+  (urgente) de una web que **respondía y ha dejado de hacerlo**: dos veces
+  seguidas un 404, un error 5xx o más de 10 segundos sin respuesta. La petición
+  va siempre al contenedor de Traefik, nunca a donde diga el DNS del cliente. Que
+  el servidor entero no responda lo ve el vigía externo de Nubimio.
 - **Reglas**: solo lectura, sin red, una consulta por recolector con su límite
   (`hayMas` si no cabe todo; `incompleta` si una revisión ha fallado). Los
   importes son siempre lo que se cobra al cliente, nunca costes, y de las claves
@@ -4518,7 +4550,7 @@ Niveles: **manage** = admin o propietario del workspace del recurso; **admin** =
 | Método | Ruta | Nivel | Descripción |
 | --- | --- | --- | --- |
 | GET | `/modules` | auth | catálogo de módulos (capacidades) para las etiquetas de la UI |
-| GET | `/workspaces` | auth | admin: todas; propietario: la suya; miembro: ninguna. Incluye cuota, asignación (lo **reservado**: suma de límites), `consumption` (modo de consumo, techos y `cap`, el tope real) y módulos. Para el administrador, además, lo interno: notas, `tags` (etiquetas con las que clasifica a sus clientes), `ai_enabled`, exención de morosidad y servidor |
+| GET | `/workspaces` | auth | admin: todas; propietario: la suya; miembro: ninguna. Incluye cuota, asignación (lo **reservado**: suma de límites), `consumption` (modo de consumo, techos y `cap`, el tope real), `contracted` (servicios con una cuota sin cancelar: `[{service, category}]`, cada uno una vez) y módulos. Para el administrador, además, lo interno: notas, `tags` (etiquetas con las que clasifica a sus clientes), `ai_enabled`, exención de morosidad y servidor |
 | POST | `/workspaces` | admin | crea una cuenta (`{name, planId?, billingEmail?, billingDay?}`); un plan archivado no se contrata (400), aquí ni en el PATCH |
 | GET | `/workspaces/:id` | manage | cuenta + proyectos + sub-usuarios + `planHistory` (tramos de plan con su tarifa y sus fechas) |
 | PATCH | `/workspaces/:id` | admin | **live resize**: cuota, plan, concesión de módulos, estado (suspender), facturación. **Modo de consumo**: `consumptionMode` (`cerrado`/`ampliable`/`sin_tope`/`null` = hereda), `cpuCeiling`, `memoryCeilingMb` y `forzar`; si el cambio pone o mueve el tope, reparte límites entre los servicios sin él y los aplica en caliente, o responde 409 `cap_conflict`/`cap_ram_risk` con el `reparto` y sin cambiar nada, o 409 `overage_product_required` ([CONSUMO-CUENTAS.md](CONSUMO-CUENTAS.md)). Cambiar de plan cierra el tramo vigente del historial y abre otro en la misma transacción. Cambiar el nombre renombra también, en segundo plano, el cliente de correo de la cuenta en Mailway (`PATCH /api/clients/:id`), si lo tiene; un fallo no deshace nada y se audita (`mailway_client_rename_failed`) `tags` (hasta 10 etiquetas de 30 caracteres; la lista entera sustituye a la anterior y `[]` las quita) se guarda sin repetidas aunque cambien las mayúsculas o las tildes; el propietario nunca las ve |
@@ -4565,9 +4597,9 @@ con el contrato `{error, code}` de §6.6.
 | GET | `/workspaces/:id/invoices` | manage | facturas de la cuenta (con `due_at`, el vencimiento congelado; `emailed_at`, el último envío por correo al cliente que salió bien, o `null`; y `quote`, `{id, number}` del presupuesto del que nace, o `null`) + datos del emisor (perfil fiscal), del cliente y si Stripe está activo |
 | POST | `/workspaces/:id/invoices/generate` | admin | genera la factura del ciclo (plan + uso) con el IVA del perfil |
 | POST | `/workspaces/:id/invoices` | admin | crea un borrador a medida (`{lines[], periodStart?, periodEnd?, taxRate?, irpfRate?, vatRegime?, operationDate?, notes?}`); cada línea admite su propio `taxRate`. Sin periodo es una factura **puntual** (fecha de hoy; no mueve el ancla ni cuenta como la factura del ciclo); con periodo, 400 si `periodEnd ≤ periodStart` |
-| PATCH | `/invoices/:id` | admin | edita el borrador o transiciona el estado. **El contenido fiscal solo es editable en borrador**; una factura emitida es inmutable (409). Al emitir (`issued`/`paid`) congela emisor y destinatario, asigna nº de serie del ejercicio y bloquea (`locked`). Transiciones válidas: `draft→issued→paid`, `→void`; nunca vuelve a borrador. Anular una factura con rectificativa viva → 409 (sería un doble abono) Al pasar a `paid` admite `paidAt` (ms): la fecha real del cobro, para registrar hoy una transferencia que llegó otro día; ni futura ni anterior a la emisión (400), y 409 si no es un paso a cobrada. Sin ella, hoy. |
+| PATCH | `/invoices/:id` | admin | edita el borrador o transiciona el estado. **El contenido fiscal solo es editable en borrador**; una factura emitida es inmutable (409). Al emitir (`issued`/`paid`) congela emisor y destinatario, asigna nº de serie del ejercicio y bloquea (`locked`). Transiciones válidas: `draft→issued→paid`, `→void`; nunca vuelve a borrador. Anular una factura con rectificativa viva → 409 (sería un doble abono). Anular una de un trimestre ya terminado → 409 `closed_quarter`: puede estar declarada, y se corrige con una rectificativa. Al pasar a `paid` admite `paidAt` (ms): la fecha real del cobro, para registrar hoy una transferencia que llegó otro día; ni futura ni anterior a la emisión (400), y 409 si no es un paso a cobrada. Sin ella, hoy. |
 | DELETE | `/invoices/:id` | admin | **solo borradores**; una factura emitida se conserva (409): debe anularse o rectificarse, nunca borrarse |
-| POST | `/invoices/:id/rectify` | admin | crea una **factura rectificativa** (borrador, serie REC) que corrige una emitida (`{reason, cause?, lines?, operationDate?}`; `cause` es la del libro registro: `R1` devolución, baja o descuento, por defecto; `R3` impagada; `R4` error en los datos); sin `lines` es anulación total, con `lines` correctas factura la diferencia; enlaza por `rectifies_invoice_id` |
+| POST | `/invoices/:id/rectify` | admin | crea una **factura rectificativa** (borrador, serie REC) que corrige una emitida (`{reason, cause?, lines?, operationDate?}`; `cause` es la del libro registro: `R1` devolución, baja o descuento, por defecto; `R3` impagada; `R4` error en los datos); sin `lines` es anulación total, con `lines` correctas factura la diferencia; enlaza por `rectifies_invoice_id`. Una factura admite varias: cada una revierte lo que dejó la anterior, que tiene que estar emitida (409 si sigue en borrador), y 409 si ya está abonada por completo |
 | POST | `/invoices/:id/stripe-link` | admin | emite la factura (alta antes del cobro) y crea/reutiliza el enlace de pago Stripe; 400 si el total es ≤ 0 (antes de emitir), 409 si ya se está generando; el enlace guardado se renueva solo si Stripe lo da por caducado (`reused: true` solo si sigue abierto); si Stripe la da por cerrada y cobrada, concilia el cobro como el webhook y responde 400 «ya está pagada»; cerrada con el cobro en curso, 409 sin crear otra. Con URL pública del Área de clientes, la vuelta es su `/clientes/facturas` (nunca el panel). La misma lógica (`enlaceStripeFactura`) la usa el Área de clientes (§6.3), que no emite borradores y crea sesiones solo con tarjeta |
 
 **Motor de factura conforme (RD 1619/2012).** El total se recomputa siempre en
@@ -4654,7 +4686,10 @@ siguen en la ficha de su cuenta (Facturación).
 importarlo en los modelos 303 y 130. Siempre va desde el 1 de enero: la Agencia no
 admite un trimestre suelto. Los días son los de Madrid; el trimestre de una factura
 emitida sale de la operación (o de la expedición) y el de una recibida, del día en
-que se apunta. Una fila por tipo de IVA; la retención, solo en la primera. No
+que se apunta. Si el cobro llega un día antes que la factura, la operación es la del
+cobro (`cobroAnterior`, art. 75.Dos de la Ley del IVA). Una rectificativa va al trimestre en que se emite, nunca al de la
+factura que corrige (art. 89.cinco de la Ley del IVA); la columna «Fecha Operación»
+conserva la de la original. Una fila por tipo de IVA; la retención, solo en la primera. No
 entran borradores, anuladas ni facturas en otra moneda. Un gasto y su anulación en
 el mismo trimestre se quitan los dos. En la inversión del sujeto pasivo, el 21 % se
 calcula al escribir el libro. La cuota de autónomos va como justificante contable
@@ -4674,18 +4709,27 @@ cambiadas a mano; las de un año nuevo se añaden ahí. En diciembre se avisa si
 año siguiente faltan o son provisionales.
 
 ### 7.2.2 Catálogo multimodular, suscripciones y uso
-Facturación de servicios (web, IA, hosting, BBDD, dominios, soporte, a medida)
-con distintos modelos de precio. El catálogo lo gestiona el admin; las
-suscripciones y cargos se contratan por cuenta y se ensamblan en el borrador del
-ciclo (`/invoices/generate`).
+Facturación de servicios (web, correo, dominios, IA, aplicaciones, alojamiento,
+bases de datos, soporte, a medida) con distintos modelos de precio. El catálogo lo
+gestiona el admin; las suscripciones y cargos se contratan por cuenta y se
+ensamblan en el borrador del ciclo (`/invoices/generate`).
+
+**Un servicio, varios productos.** Un producto tiene una sola forma de cobro: un
+servicio con pago único y cuota son dos productos. `service_group` guarda el nombre
+del servicio que comparten («Solo correo Negocio») y con él se enseñan juntos en el
+catálogo, en los desplegables de los presupuestos y de la cuenta y en el Área de
+clientes. Null = el producto es un servicio por sí mismo. Solo sirve para mostrar y
+ordenar: no cambia lo que se cobra ni lo que se activa. Una cuota aceptada en otras
+condiciones (otro IVA, otra moneda) nace de un producto a medida que conserva el tipo
+y el servicio del original.
 
 | Método | Ruta | Nivel | Descripción |
 | --- | --- | --- | --- |
 | GET | `/products` | auth | catálogo de productos (con sus tramos y si están en uso) |
-| POST | `/products` | admin | crea un producto (`{name, category, billingModel, priceCents, meter?, tierMode?, tiers?, taxRate?, …}`); `metered`/`tiered` exigen `meter` (400), también al editar |
+| POST | `/products` | admin | crea un producto (`{name, category, serviceGroup?, billingModel, priceCents, meter?, tierMode?, tiers?, taxRate?, …}`; `serviceGroup`, hasta 80 caracteres, vacío o null = ninguno; `service_group` en la respuesta); `metered`/`tiered` exigen `meter` (400), también al editar |
 | PATCH | `/products/:id` | admin | edita un producto y sus tramos; `POST` y `PATCH` aceptan además `provision` (qué activa al contratarse, §6.4: `{kind: 'none'}`, `{kind: 'hosting_plan', planId}`, `{kind: 'resources', cpuCores?, memoryMb?, diskMb?, projects?, services?, members?}`, `{kind: 'mail', mailPlanId?}` o `{kind: 'ai', budgetCentsMonth?}`) y `portalOffer` (se ofrece en el Área de clientes); un producto `metered` o `tiered` no admite ninguno de los dos (400 `validation`). La respuesta añade `provision` y `portal_offer`. `firstChargeMonths` (0–60, `first_charge_months` en la respuesta) aplaza la primera cuota de un producto `subscription` (ver PRESUPUESTOS, «Cuota con la primera aplazada»); en otro modelo, 400 `validation`, y un producto que deja de ser de cuota lo pierde. `{archived: false}` **recupera** un producto archivado y lo vuelve a poner a la venta (`archived: true` se rechaza: archivar lo decide `DELETE`). |
 | DELETE | `/products/:id` | admin | borra el producto; si está contratado se **archiva** (conserva el histórico) |
-| GET | `/workspaces/:id/subscriptions` | manage | suscripciones y cargos pendientes de la cuenta |
+| GET | `/workspaces/:id/subscriptions` | manage | suscripciones y cargos pendientes de la cuenta, con el tipo (`category`) y el servicio (`service_group`) de su producto |
 | POST | `/workspaces/:id/subscriptions` | admin | suscribe la cuenta a un producto recurrente/por uso (`{productId, qty?, unitCents?, firstChargeMonths?}`; sin `firstChargeMonths` se aplican los meses del producto, y la suscripción nace con `started_at` en la fecha de la primera cuota); **rechaza los de pago único** (`flat_one_off`), que se añaden como cargo |
 | PATCH | `/subscriptions/:subId` | admin | cambia cantidad/precio/estado (pausar, cancelar). La que cobra el exceso de una cuenta `ampliable` con el techo sobre la cuota no se pausa, cancela ni elimina (409 `overage_product_required`) |
 | DELETE | `/subscriptions/:subId` | admin | elimina la suscripción |

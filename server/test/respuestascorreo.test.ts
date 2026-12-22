@@ -150,6 +150,19 @@ describe('JMAP', () => {
     expect(buzonRespuestas()).toBe('respuestas@nubimio.com');
   });
 
+  it('un correo que solo es HTML se lee sin etiquetas, aunque venga también en textBody', () => {
+    const r = respuestaDeJmap(
+      {
+        id: 'h1',
+        textBody: [{ partId: '1', type: 'text/html' }],
+        htmlBody: [{ partId: '1', type: 'text/html' }],
+        bodyValues: { 1: { value: '<html><body><div>No me envíen más correos.</div><hr><div><b>De:</b> Nubimio</div></body></html>' } },
+      },
+      'https://correo.example.com/.well-known/jmap',
+    );
+    expect(r.texto).toBe('No me envíen más correos.');
+  });
+
   it('lee los no leídos del buzón de entrada, sin la cita, y los marca', async () => {
     const r = await leerRespuestas();
     expect(r).toEqual([

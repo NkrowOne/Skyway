@@ -26,7 +26,6 @@ import {
   providerOf,
 } from './aigateway';
 import { getBillingAutomation } from './billingsettings';
-import { PRODUCTO_CORREO_ALTA, PRODUCTO_CORREO_BUZON } from './captacioncircuito';
 import { preciosFueraDeCondiciones } from './condicionescorreo';
 import { adminNotifyEmail, getPortalSettings } from './brandmail';
 import { getBillingProfile } from './company';
@@ -1104,6 +1103,10 @@ interface FilaDominio {
   cert_detail: string | null;
   cert_expires_at: number | null;
   cert_ok_at: number | null;
+  web: string;
+  web_detail: string | null;
+  web_ok_at: number | null;
+  web_fails: number;
   servicio: string;
   project_id: string;
   proyecto: string;
@@ -1120,6 +1123,7 @@ interface FilaDominio {
 function recogerDominios(ahora: number): { items: Borrador[]; lleno: boolean } {
   const filas = negocioAll<FilaDominio>(
     `SELECT d.host, d.service_id, d.dns, d.dns_detail, d.dns_ok_at, d.cert, d.cert_detail, d.cert_expires_at, d.cert_ok_at,
+            d.web, d.web_detail, d.web_ok_at, d.web_fails,
             s.name AS servicio, s.project_id, p.name AS proyecto, w.id AS ws_id, w.name AS ws_nombre
        FROM domain_watch d
        JOIN services s ON s.id = d.service_id
@@ -1131,9 +1135,11 @@ function recogerDominios(ahora: number): { items: Borrador[]; lleno: boolean } {
               (d.dns = 'mal' AND d.dns_fails >= ? AND d.dns_ok_at IS NOT NULL)
            OR (d.dns <> 'mal' AND d.cert = 'por_caducar')
            OR (d.dns <> 'mal' AND d.cert = 'mal' AND d.cert_fails >= ? AND (d.dns = 'ok' OR d.cert_ok_at IS NOT NULL))
+           OR (d.dns <> 'mal' AND d.web = 'mal' AND d.web_fails >= ? AND d.web_ok_at IS NOT NULL)
             )
       ORDER BY d.host ASC
       LIMIT ?`,
+    FALLOS_PARA_AVISAR,
     FALLOS_PARA_AVISAR,
     FALLOS_PARA_AVISAR,
     LIMITE + 1,
@@ -1158,6 +1164,18 @@ function recogerDominios(ahora: number): { items: Borrador[]; lleno: boolean } {
         desde: f.dns_ok_at,
       });
       continue;
+    }
+    // Aparte del certificado: pueden fallar los dos a la vez.
+    if (f.web === 'mal' && f.web_fails >= FALLOS_PARA_AVISAR && f.web_ok_at !== null) {
+      items.push({
+        ...comun,
+        id: `dominio:${f.host}:web`,
+        tipo: 'web_caida',
+        gravedad: 'urgente',
+        titulo: `La web ${f.host} no responde`,
+        detalle: `${recorta(f.web_detail, 200)} Funcionaba ${hace(f.web_ok_at, ahora)}. ${donde}`,
+        desde: f.web_ok_at,
+      });
     }
     if (f.cert === 'por_caducar' && f.cert_expires_at !== null) {
       const dias = Math.floor((f.cert_expires_at - ahora) / DIA);
@@ -1265,7 +1283,7 @@ function recogerPuestaEnMarcha(): Borrador[] {
       productos.map((p) => {
         const activa = parseProvision(p.provision);
         // Solo los dominios con terminación: los demás no tienen su precio en estas condiciones.
-        return { name: p.name, price_cents: p.price_cents, dominio: activa.kind === 'domain' && !!activa.extension, soloCorreo: p.name === PRODUCTO_CORREO_ALTA || p.name === PRODUCTO_CORREO_BUZON };
+        return { name: p.name, price_cents: p.price_cents, dominio: activa.kind === 'domain' && !!activa.extension };
       }),
       getQuoteSettings(),
     );

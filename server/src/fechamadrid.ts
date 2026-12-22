@@ -21,6 +21,12 @@ export function inicioDiaMadrid(anio: number, mes: number, dia: number): number 
   return diaMadrid(verano) === diaMadrid(utc) ? verano : utc - HORA_MS;
 }
 
+/** El instante en que empieza en Madrid el mes de ese momento. */
+export function inicioMesMadrid(ms: number): number {
+  const [anio, mes] = diaMadrid(ms).split('-').map(Number);
+  return inicioDiaMadrid(anio, mes, 1);
+}
+
 export type Trimestre = 1 | 2 | 3 | 4;
 /** Trimestre natural de un día AAAA-MM-DD. */
 export const trimestreDe = (dia: string): Trimestre => (Math.floor((Number(dia.slice(5, 7)) - 1) / 3) + 1) as Trimestre;

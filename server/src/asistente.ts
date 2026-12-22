@@ -485,10 +485,10 @@ export function textoBajadaDeTope(a: Pick<AsistenteRow, 'nombre' | 'incluidas' |
   return {
     subject: `Asistente con IA: nuevo máximo de conversaciones · ${marca}`,
     preheader: `El máximo de tu asistente es ahora de ${num(a.tope)} conversaciones al mes.`,
-    heading: 'Tu asistente tiene un máximo nuevo',
+    heading: 'Hemos cambiado el máximo de tu asistente',
     paragraphs: [
-      `El asistente atenderá como máximo ${num(a.tope)} conversaciones al mes. El cambio ya se ha aplicado y no afecta a las conversaciones ya atendidas.`,
-      ...(contadas >= a.tope ? [`Este mes ya ha llegado a ese máximo: no atenderá conversaciones nuevas hasta el ${primerDiaSiguiente(mes)}.`] : []),
+      `Desde ahora, el asistente de tu web atenderá como máximo ${num(a.tope)} conversaciones al mes. El cambio no afecta a las conversaciones ya atendidas.`,
+      ...(contadas >= a.tope ? [`Este mes ya se ha alcanzado ese máximo, así que el asistente no atenderá conversaciones nuevas hasta el ${primerDiaSiguiente(mes)}.`] : []),
     ],
     details: [
       { label: 'Página web', value: a.nombre },

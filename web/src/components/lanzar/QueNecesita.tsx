@@ -5,6 +5,7 @@ import { Button, EmptyState, Field } from '../ui';
 import { PERIOD_LABEL, QuotePeriod, decimalTexto, eurosTexto, idLinea } from '../../negocio';
 import {
   CANTIDAD_MAX,
+  CATEGORIA_LABEL,
   ContextoTextos,
   Eleccion,
   Errores,
@@ -12,8 +13,9 @@ import {
   WorkspaceServices,
   agruparPorCategoria,
   avisoYaTiene,
+  ServicioDeCatalogo,
+  enSuServicio,
   hayProductosConActivacion,
-  precioProducto,
   provisionDe,
   textoActiva,
 } from '../../lanzamiento';
@@ -54,6 +56,7 @@ function Cantidad({ nombre, qty, onChange }: { nombre: string; qty: number; onCh
 
 function FilaProducto({
   p,
+  servicio,
   eleccion,
   ctx,
   servicios,
@@ -62,6 +65,7 @@ function FilaProducto({
   onPrecio,
 }: {
   p: Product;
+  servicio: ServicioDeCatalogo;
   eleccion: Eleccion | undefined;
   ctx: ContextoTextos;
   servicios: WorkspaceServices | null;
@@ -74,12 +78,13 @@ function FilaProducto({
   const activa = textoActiva(prov, Math.max(1, qty), ctx);
   const aviso = avisoYaTiene(prov, servicios);
   const elegido = qty > 0;
+  const { nombre, precio } = enSuServicio(p, servicio);
   return (
     <li className={cx('rounded-xl border p-3 transition-colors', elegido ? 'border-line2 bg-surface2' : 'border-line')}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-medium text-txt">{p.name}</p>
-          <p className="mt-0.5 text-xs text-sub tnum">{precioProducto(p)}</p>
+          <p className="text-sm font-medium text-txt">{nombre}</p>
+          <p className="mt-0.5 text-xs text-sub tnum">{precio}</p>
           {p.description && <p className="mt-1 line-clamp-2 text-xs leading-5 text-subtle">{p.description}</p>}
         </div>
         <div className="shrink-0">
@@ -207,7 +212,7 @@ export function QueNecesita({
   const filtrados = useMemo(() => {
     const t = busca.trim().toLowerCase();
     if (!t) return productos;
-    return productos.filter((p) => `${p.name} ${p.description ?? ''}`.toLowerCase().includes(t) || !!elecciones[p.id]);
+    return productos.filter((p) => `${p.name} ${p.service_group ?? ''} ${CATEGORIA_LABEL[p.category]} ${p.description ?? ''}`.toLowerCase().includes(t) || !!elecciones[p.id]);
   }, [busca, productos, elecciones]);
   const grupos = useMemo(() => agruparPorCategoria(filtrados), [filtrados]);
   const conActivacion = hayProductosConActivacion(productos);
@@ -269,10 +274,11 @@ export function QueNecesita({
               <div key={g.cat}>
                 <h3 className="mb-2 eyebrow text-subtle">{g.label}</h3>
                 <ul className="flex flex-col gap-2">
-                  {g.items.map((p) => (
+                  {g.servicios.flatMap((s) => s.items.map((p) => (
                     <FilaProducto
                       key={p.id}
                       p={p}
+                      servicio={s}
                       eleccion={elecciones[p.id]}
                       ctx={ctx}
                       servicios={servicios}
@@ -280,7 +286,7 @@ export function QueNecesita({
                       onCantidad={(n) => onCantidad(p.id, n)}
                       onPrecio={(v) => onPrecio(p.id, v)}
                     />
-                  ))}
+                  )))}
                 </ul>
               </div>
             ))}

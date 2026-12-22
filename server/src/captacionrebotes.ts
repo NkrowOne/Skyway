@@ -92,7 +92,8 @@ function tratar(c: Correo, buzon: string): void {
     c.recibidaAt,
     Date.now(),
   );
-  if (tipo === 'rebote' || tipo === 'persona') avisar(tipo, slug);
+  // Una baja de quien no se sabe qué negocio es: el negocio al que se escribió sigue sin estar de baja.
+  if (tipo === 'rebote' || tipo === 'persona' || (tipo === 'baja' && !slug)) avisar(tipo === 'rebote' ? 'rebote' : 'persona', slug);
 }
 
 async function leerEnvio(now: number): Promise<void> {

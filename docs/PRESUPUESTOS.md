@@ -130,6 +130,13 @@ creó el propietario). La factura sale en un correo aparte solo si la cuenta la 
 otra dirección. Si el correo único no se puede enviar, la factura y el acceso se
 intentan por separado y cada fallo queda avisado.
 
+Lo que queda por hacer se apunta en la misma transacción que la aceptación
+(`aceptaciones_por_confirmar`, `confirmaciones.ts`) y se borra al terminar: un reinicio o un
+servidor de correo caído no dejan al cliente sin su confirmación (LSSI art. 28, 24 horas).
+La tarea periódica la repite a los 10 minutos y después cada vez más espaciada, hasta cada 2
+horas. A las 6 horas sin conseguirlo avisa a la administración, y a los 3 días deja de
+intentarlo.
+
 Pasos posteriores, todos idempotentes:
 
 - `balance-invoice`: borrador del resto (pago único menos lo facturado en el
@@ -296,7 +303,7 @@ aplazada, fallida o cancelada, con el sistema como autor).
 |---|---|---|
 | `validDays` | 30 | Validez al enviar. |
 | `defaultIntro`, `defaultTerms` | vacío | Textos de un presupuesto nuevo. |
-| `mailOnlyTerms` | el texto de Legal (`condicionescorreo.ts`) | Condiciones de «Solo correo»: sustituyen enteras a `defaultTerms` en el presupuesto que nace de una oportunidad con esa oferta. Vacío vuelve al texto de Legal. |
+| `mailOnlyTerms` | el texto de Legal (`condicionescorreo.ts`) | Condiciones de «Solo correo», con los planes Básico y Negocio: sustituyen enteras a `defaultTerms` en el presupuesto que nace de una oportunidad con esa oferta. Vacío vuelve al texto de Legal. |
 | `mailDomainTerms` | el texto de Legal | Las mismas, cuando «Solo correo» lleva un dominio nuevo. |
 | `domainTerms` | el texto de Legal | Condiciones de un dominio nuevo, o de su sobrecoste, para quien ya es cliente. |
 | `onAccept` | `draft` | Factura al aceptar: `draft` (borrador), `issue` (emitida) o `none`. |

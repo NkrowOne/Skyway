@@ -24,7 +24,7 @@ import { skywayPublicUrl } from './sso';
 import { AiModelPriceRow, AuditRow, InvoiceRow, PlanRow, PriceTierRow, ProductRow, SubscriptionRow, WorkspaceRow } from './types';
 
 export const ACCION_REBAJA = 'price_lowered';
-const ASUNTO = 'Cambios que reducen un cobro desde el panel de Nubimio';
+export const ASUNTO = 'Cambios que reducen un cobro desde el panel de Nubimio';
 const CLAVE_HASTA = 'avisoPrecios.hasta';
 const ESPERA_MS = 60_000;
 const ESPERA_MAXIMA_MS = 10 * 60_000;

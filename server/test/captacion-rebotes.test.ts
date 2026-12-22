@@ -217,6 +217,15 @@ describe('quien escribe a ese buzón', () => {
     expect(negocioAll<{ tipo: string }>('SELECT tipo FROM captacion_envio ORDER BY jmap_id').map((f) => f.tipo).sort()).toEqual(['automatica', 'baja', 'persona']);
   });
 
+  it('una baja de quien no se sabe qué negocio es se registra y, además, avisa', async () => {
+    const sinNombre = () => listAlerts({ limit: 50 }).some((a) => a.title === 'Mensaje en el buzón de envío de propuestas');
+    expect(sinNombre()).toBe(false);
+    llega({ de: 'encargada@otro-dominio.es', asunto: 'BAJA', texto: '', auto: null });
+    await rebotes();
+    expect(existeCaptacionBaja('correo', huellaBaja('correo', 'encargada@otro-dominio.es'))).toBe(true);
+    expect(sinNombre()).toBe(true);
+  });
+
   it('el panel de Nubimio sigue viendo solo sus dos buzones, y al desconectar se deja de leer', async () => {
     const r = await call('GET', '/api/captacion/respuestas', { authorization: `Bearer ${clave}` });
     expect(r.json.buzones.map((b: Json) => b.uso)).toEqual(['captacion', 'soporte']);

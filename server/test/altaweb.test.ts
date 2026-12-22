@@ -91,7 +91,7 @@ vi.mock('../src/respuestascorreo', async (importOriginal) => {
   };
 });
 
-import { alCobrarDominio, altasTick, conCanonica, getAlta, listAltas, sinPropuesta, urlDePagina } from '../src/altaweb';
+import { alCobrarDominio, altasTick, conCanonica, getAlta, listAltas, recortarNombre, sinPropuesta, urlDePagina } from '../src/altaweb';
 import { buildApp } from '../src/app';
 import { registrarFinContrato } from '../src/legal';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
@@ -369,6 +369,21 @@ describe('página del dominio (portal)', () => {
     const largo = 'Panadería y Pastelería Artesanal Hermanos Fernández de Villavicencio y Sucesores de Jerez SL';
     const { workspaceId } = await contratarYCobrar({ conDominio: true, negocio: largo });
     expect(getWorkspace(workspaceId)!.name).toBe(largo);
+  });
+
+  it('el nombre visible del buzón se recorta por palabras enteras', () => {
+    const largo = 'Panadería y Pastelería Artesanal Hermanos Fernández de Villavicencio y Sucesores de Jerez SL';
+    expect(recortarNombre(largo, 80)).toBe('Panadería y Pastelería Artesanal Hermanos Fernández de Villavicencio y Sucesores');
+    expect(recortarNombre('  Horno   San Blas ', 80)).toBe('Horno San Blas');
+    expect(recortarNombre('Talleres García, Pérez y Asociados', 24)).toBe('Talleres García, Pérez');
+    expect(recortarNombre('Taller Pérez', 12)).toBe('Taller Pérez');
+    expect(recortarNombre('x'.repeat(90), 80)).toHaveLength(80);
+    // Muchos signos seguidos no bloquean el proceso.
+    const inicio = Date.now();
+    recortarNombre('-'.repeat(60) + 'x '.repeat(20), 80);
+    recortarNombre(`Taller ${'- '.repeat(70)}`, 80);
+    recortarNombre(`Taller ${'-'.repeat(60)} ${'x'.repeat(40)}`, 80);
+    expect(Date.now() - inicio).toBeLessThan(200);
   });
 
   it('elegir por debajo del tope: compra una sola vez, publica la maqueta limpia, crea el buzón y termina', async () => {
