@@ -8,7 +8,7 @@
 > repos de GitHub y bases de datos sobre Docker, en un único servidor, con panel
 > web, métricas en vivo, dominios con TLS, backups y alertas.
 >
-> Versión de este documento: 0.58.0. Si el código y este documento discrepan,
+> Versión de este documento: 0.59.0. Si el código y este documento discrepan,
 > gana el código (`server/src/`).
 
 ---
@@ -5653,6 +5653,7 @@ sudo skyway auto-update on --sistema
 
 # Copias externas en S3 (en el servidor, con sudo; guía completa en docs/COPIAS.md):
 sudo skyway copias preparar        # una vez (lo hace también skyway update); el destino y las claves, en Ajustes → Copias externas
+sudo skyway copias horaria         # copia de Skyway ahora, sin pausas (automática cada hora; «on» y «off» la activan o desactivan)
 sudo skyway copias huella          # huella de la clave del panel, para compararla con la de Ajustes → Copias externas
 sudo skyway copias facturas-anuales  # sube los paquetes anuales de facturas con bloqueo COMPLIANCE (lo hace cada copia)
 sudo skyway copias lista

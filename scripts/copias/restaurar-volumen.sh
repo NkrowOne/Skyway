@@ -25,11 +25,14 @@ aplicar_raiz_volumen() {
   docker run --rm --network none -v "$1:/v" "$IMAGEN_AUX" sh -c 'chown "$1" /v && chmod "$2" /v' _ "${raiz% *}" "${raiz#* }" >/dev/null
 }
 
-# restaurar_volumen <nombre> <instantánea> [etiquetas JSON]: deja el volumen
-# exactamente como estaba en la copia (lo que sobra se borra). Quien llama ya
+# restaurar_volumen <nombre> <instantánea> [etiquetas JSON] [carpeta a conservar…]:
+# deja el volumen exactamente como estaba en la copia (lo que sobra se borra,
+# salvo las carpetas que esa copia no lleva a propósito). Quien llama ya
 # ha parado los contenedores que lo usan.
 restaurar_volumen() {
-  local vol="$1" snap="$2" etiquetas_json="${3:-null}"
+  local vol="$1" snap="$2" etiquetas_json="${3:-null}" c
+  local -a excl=()
+  for c in "${@:4}"; do excl+=(--exclude "/$c"); done
   if ! docker volume inspect "$vol" >/dev/null 2>&1; then
     local -a labels=()
     local k v
@@ -38,7 +41,7 @@ restaurar_volumen() {
     done < <(jq -r 'to_entries[]? | "\(.key)\t\(.value)"' <<< "$etiquetas_json" 2>/dev/null || true)
     docker volume create ${labels[@]+"${labels[@]}"} "$vol" >/dev/null || die "No se ha podido crear el volumen $vol."
   fi
-  restic_ -v "$vol:/destino" -- restore "$snap:/volumenes/$vol" --target /destino --delete >/dev/null \
+  restic_ -v "$vol:/destino" -- restore "$snap:/volumenes/$vol" --target /destino --delete ${excl[@]+"${excl[@]}"} >/dev/null \
     || die "No se ha podido restaurar el volumen $vol."
   # Los datos ya están: por esto no se dejan sin restaurar los demás volúmenes.
   aplicar_raiz_volumen "$vol" "$snap" "$vol" \
