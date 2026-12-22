@@ -4,6 +4,7 @@ import Fastify, { FastifyError, FastifyInstance, FastifyRequest } from 'fastify'
 import cookie from '@fastify/cookie';
 import fastifyStatic from '@fastify/static';
 import { correoRoutes } from './routes/correo';
+import { correosPreparadosRoutes } from './routes/correospreparados';
 import { ZodError } from 'zod';
 import { COOKIE_NAME } from './auth';
 import { claveGestionDe, resolverGestion, responderRechazoGestion } from './gestionauth';
@@ -402,6 +403,7 @@ export function buildApp(): FastifyInstance {
   app.register(requestRoutes);
   app.register(onboardingRoutes);
   app.register(correoRoutes);
+  app.register(correosPreparadosRoutes);
   app.register(timelineRoutes);
   app.register(serverRoutes);
   app.register(portalActividadRoutes);
