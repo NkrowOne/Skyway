@@ -213,6 +213,8 @@ export interface BrandMail {
    */
   paragraphs: string[];
   action?: { label: string; url: string };
+  /** Enlace de apoyo bajo el botón, en texto: no compite con la acción principal. */
+  enlace?: { label: string; url: string };
   /**
    * Botones de elección (uno por opción, p. ej. cada dominio propuesto), debajo
    * de los detalles. Cada enlace abre una página que pide confirmar: un enlace de
@@ -445,7 +447,7 @@ const PIE_INTERNO = 'Aviso interno de Skyway para la administración. No se env�
  * texto, para un transporte que no admite imágenes en línea.
  */
 export function renderBrandMail(
-  msg: Pick<BrandMail, 'heading' | 'paragraphs' | 'action' | 'details' | 'footnote' | 'choices' | 'label' | 'preheader' | 'internal' | 'showUrl' | 'noReply' | 'sinFirma'>,
+  msg: Pick<BrandMail, 'heading' | 'paragraphs' | 'action' | 'enlace' | 'details' | 'footnote' | 'choices' | 'label' | 'preheader' | 'internal' | 'showUrl' | 'noReply' | 'sinFirma'>,
   contexto: ContextoMarca | string = contextoMarca(),
   ajustes: { logoEnPie?: boolean } = {},
 ): { html: string; htmlSinLogo: string; text: string; imagenes: ImagenCorreo[] } {
@@ -459,6 +461,8 @@ export function renderBrandMail(
   const preheader = unaLinea(msg.preheader ?? '', 200);
   const enlace = msg.action ? safeLink(msg.action.url) : null;
   const etiqueta = msg.action ? unaLinea(msg.action.label, 80) : '';
+  const apoyo = msg.enlace ? safeLink(msg.enlace.url) : null;
+  const etiquetaApoyo = msg.enlace ? unaLinea(msg.enlace.label, 80) : '';
   const detalles = (msg.details ?? [])
     .slice(0, 30)
     .map((d) => ({ label: unaLinea(d.label, 80), value: String(d.value ?? '').slice(0, 500) }))
@@ -530,6 +534,9 @@ export function renderBrandMail(
     enlace && msg.showUrl
       ? `<p class="sub" style="margin:14px 0 0;font-size:13px;line-height:1.5;color:${GRIS};">${copiaEsto}<br><span style="word-break:break-all;">${escapeHtml(enlace)}</span></p>`
       : '',
+    apoyo
+      ? `<p class="txt" style="margin:18px 0 0;font-size:16px;line-height:1.6;color:${TINTA};"><a href="${escapeHtml(apoyo)}" class="val" style="color:${TINTA};">${escapeHtml(etiquetaApoyo)}</a></p>`
+      : '',
     nota ? `<p class="sub" style="margin:18px 0 0;font-size:14px;line-height:1.55;color:${GRIS};">${parrafoHtml(nota)}</p>` : '',
     firma.length > 0 ? `<p class="txt" style="margin:24px 0 0;font-size:16px;line-height:1.6;color:${TINTA};">${firma.map(escapeHtml).join('<br>')}</p>` : '',
     msg.noReply ? `<p class="sub" style="margin:18px 0 0;font-size:14px;line-height:1.55;color:${GRIS};">${AVISO_SIN_RESPUESTA}</p>` : '',
@@ -562,6 +569,7 @@ export function renderBrandMail(
   for (const c of opciones) lineas.push(`${c.label}: ${c.url}`);
   if (opciones.length > 0) lineas.push('');
   if (enlace) lineas.push(`${etiqueta}: ${enlace}`, '');
+  if (apoyo) lineas.push(`${etiquetaApoyo}: ${apoyo}`, '');
   if (nota) lineas.push(sinMarcas(nota), '');
   if (firma.length > 0) lineas.push(...firma, '');
   if (msg.noReply) lineas.push(AVISO_SIN_RESPUESTA, '');
