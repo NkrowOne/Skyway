@@ -8,11 +8,17 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../src/ratelimit', async (o) => ({ ...(await o<object>()), rateLimit: () => async () => undefined }));
 
+import { guardarSecreto } from '../src/ajustessecretos';
 import { AGENTES_DIAS, RUTAS_AGENTES } from '../src/agentesauth';
 import { vistaAlerta, vistaDespliegue, vistaFactura } from '../src/agentesvistas';
 import { buildApp } from '../src/app';
+import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { closeDb, createProject, createService, createUser, createWorkspaceRow, getService, initDb, insertApiToken, negocioAll, negocioRun } from '../src/db';
+import { saveQuoteSettings } from '../src/quotes';
+import { guardarAjustesRegistrador } from '../src/registrador';
+import { guardarRemitente } from '../src/remitente';
+import { guardarAjustesRespuestas } from '../src/respuestascorreo';
 import type { AlertRow, DeploymentRow, InvoiceRow, ProjectRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
 import { configDeWebSubida } from '../src/webestatica';
@@ -161,6 +167,49 @@ describe('la lista', () => {
     expect(r.status).toBe(400);
     expect(r.texto).not.toContain('secreto-del-cuerpo');
     expect(r.json.code).toBe('agentes_error');
+  });
+});
+
+describe('ajustes del negocio', () => {
+  /** Todos los datos del titular, las cuentas y las claves llevan «oculto». */
+  const PERFIL = {
+    ...DEFAULT_PROFILE, tradeName: 'Marca', email: 'hola@marca.test', paymentTermsDays: 7,
+    companyName: 'Titular oculto', taxId: 'NIF-oculto', address: 'Calle oculta-oculto', phone: 'tel-oculto',
+    iban: 'IBAN-oculto', bic: 'BIC-oculto', bankName: 'banco-oculto', accountHolder: 'cuenta-oculto', footer: 'pie-oculto',
+  };
+  const leer = async () => pedir('GET', '/api/agentes/configuracion', agente);
+
+  it('dice si los datos del titular están y coinciden, nunca cuáles son', async () => {
+    setBillingProfile(PERFIL);
+    expect((await leer()).json.titular).toEqual({
+      nombre: { puesto: true, igualEnElRemitente: true },
+      nif: { puesto: true, igualEnElRemitente: true },
+      direccion: { puesto: true, igualEnElRemitente: true },
+    });
+    guardarRemitente({ titular: 'Titular oculto', nif: 'otro-oculto', direccion: '', correo: 'hola@marca.test', whatsapp: '' });
+    setBillingProfile({ ...PERFIL, address: '' });
+    const { titular } = (await leer()).json;
+    expect(titular.nif.igualEnElRemitente).toBe(false);
+    expect(titular.direccion.puesto).toBe(false);
+  });
+
+  it('no enseña cuentas, claves ni datos del titular', async () => {
+    setBillingProfile(PERFIL);
+    guardarSecreto('stripeSecretKey', 'sk_live_oculto');
+    guardarAjustesRegistrador({ dondominio: { usuario: 'usuario-oculto', clave: 'clave-oculto' }, cloudflare: { accountId: 'cuenta-oculto', token: 'token-oculto' } });
+    guardarAjustesRespuestas({ sessionUrl: 'https://oculto.test/jmap', usuario: 'usuario-oculto', buzon: 'oculto@marca.test', clave: 'clave-oculto' });
+    saveQuoteSettings({ notifyEmail: 'avisos-oculto@marca.test' });
+    const r = await leer();
+    expect(r.status).toBe(200);
+    expect(r.texto).not.toContain('oculto');
+    expect(r.json.marca).toEqual({ nombre: 'Marca', correo: 'hola@marca.test', whatsapp: '' });
+    expect(r.json.conexiones).toMatchObject({ respuestas: true, cloudflare: true, dondominio: true, stripe: { claveSecreta: true, webhook: false } });
+  });
+
+  it('sin conexión con Mailway, los planes de correo salen vacíos y no como error', async () => {
+    const r = await pedir('GET', '/api/agentes/planes', agente);
+    expect(r.status).toBe(200);
+    expect(r.json.planesDeCorreo).toBeNull();
   });
 });
 

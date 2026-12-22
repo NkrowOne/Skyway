@@ -12,6 +12,7 @@ import {
   revocarClaveAgentes,
   RUTAS_AGENTES,
 } from '../agentesauth';
+import { ajustesParaAgentes, planesDeCorreo } from '../agentesajustes';
 import { CONVIVENCIA_DIAS, caducarTokenAnterior, tokensVigentes, usoDeTokensAdministrador } from '../agentesrelevo';
 import {
   vistaAlerta,
@@ -27,7 +28,6 @@ import {
 import { listAltas } from '../altaweb';
 import { audit } from '../audit';
 import { currentUser, requireAdmin, requireSession } from '../auth';
-import { getBillingAutomation } from '../billingsettings';
 import { estadoClave } from '../clavecerrada';
 import { getBillingProfile } from '../company';
 import { config } from '../config';
@@ -67,7 +67,7 @@ import { bucketHostMetrics } from '../metrics';
 import { situacionOrdenes } from '../ordenes';
 import { listProvisionJobs } from '../provision';
 import { confirmsDeletion } from '../purge';
-import { getQuoteSettings, listQuotes, quoteSummary } from '../quotes';
+import { listQuotes, quoteSummary } from '../quotes';
 import { rateLimit } from '../ratelimit';
 import { listRequests } from '../requests';
 import { saldosDeFacturas } from '../saldofacturas';
@@ -225,26 +225,10 @@ export async function agentesRoutes(app: FastifyInstance): Promise<void> {
       };
     });
 
-    /** Los ajustes del negocio que comparan las herramientas de sincronía. Sin textos, claves ni destinos. */
-    scope.get('/api/agentes/configuracion', async () => {
-      const q = getQuoteSettings();
-      const perfil = getBillingProfile();
-      return {
-        facturacion: getBillingAutomation(),
-        presupuestos: {
-          diasDeValidez: q.validDays,
-          alAceptar: q.onAccept,
-          recordatorioDias: q.reminderDays,
-          inicioDeCuotas: q.defaultStart,
-          recordatorioDePagoDias: q.paymentReminderDays,
-          cancelarSinPagoDias: q.cancelUnpaidDays,
-          presupuestoDeAmpliacion: q.autoQuoteUpgrades,
-        },
-        plazoDePagoDias: perfil.paymentTermsDays,
-      };
-    });
+    /** Los ajustes del negocio que comparan las herramientas. Sin claves, destinos del dinero ni datos del titular. */
+    scope.get('/api/agentes/configuracion', async () => ajustesParaAgentes());
 
-    scope.get('/api/agentes/planes', async () => ({ planes: listPlans().map(publicPlan) }));
+    scope.get('/api/agentes/planes', async () => ({ planes: listPlans().map(publicPlan), planesDeCorreo: await planesDeCorreo() }));
 
     // El catálogo es de Nubimio y público en su mayor parte: mismas funciones que el panel.
     scope.get('/api/agentes/catalogo', async () => ({ productos: listProducts(true).map((p) => publicProduct(p, listTiers(p.id))) }));

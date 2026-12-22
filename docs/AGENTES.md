@@ -46,10 +46,19 @@ repositorio; para encontrar un servicio, `GET /api/agentes/servicios?repo=propie
 Un despliegue toma siempre la rama configurada: no admite elegir un commit, que
 podría ser de una rama sin revisar.
 
-**Textos libres.** Solo hay tres, y cada uno con su motivo: el catálogo (es de
-Nubimio), la salida de una orden del servidor y el registro de construcción y
-arranque de un despliegue, sin el que no se puede corregir uno fallido. El registro
-de la aplicación en marcha no se abre: lleva nombres, correos e IP.
+**Ajustes del negocio** (`agentesajustes.ts`). Los comparan las herramientas de
+Nubimio que comprueban que la web, Skyway y Mailway dicen lo mismo
+(`npm run sincronia`). Sale lo que la web ya publica o recibe todo cliente: marca,
+contacto, plazos, versión de los textos legales y condiciones del presupuesto. Del
+titular (nombre, NIF y dirección) sale si está puesto y si coincide en los dos sitios
+donde se guarda, nunca el dato. De Stripe, Cloudflare, Dondominio y el correo, si
+están configurados.
+
+**Textos libres.** Solo hay cuatro, y cada uno con su motivo: el catálogo y las
+condiciones del presupuesto (son de Nubimio y los mismos para todos), la salida de
+una orden del servidor y el registro de construcción y arranque de un despliegue, sin
+el que no se puede corregir uno fallido. El registro de la aplicación en marcha no se
+abre: lleva nombres, correos e IP.
 
 ## Lo que no abre y quién lo hace
 
