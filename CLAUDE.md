@@ -65,6 +65,7 @@ npm test            # pruebas del servidor (vitest, base SQLite temporal por fic
 npm start           # producción, todo en :4000
 sudo bash scripts/copias/prueba-real.sh   # copias externas con Docker, restic y un S3 local (unos minutos)
 sudo bash scripts/copias/prueba-ensayo.sh # ensayo de restauración con PostgreSQL y Stalwart (un minuto)
+sudo bash scripts/copias/prueba-servidor-nuevo.sh [--mailway <carpeta>] # restauración completa con Skyway y Mailway de verdad
 ```
 
 **`npm run typecheck` y `npm test` son la verificación mínima obligatoria** tras
