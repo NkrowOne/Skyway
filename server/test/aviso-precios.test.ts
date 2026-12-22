@@ -14,8 +14,8 @@ vi.mock('../src/mailer', async (importOriginal) => {
     ...real,
     sendMail: async (_cfg: unknown, msg: { to: string; subject: string; text: string }) => {
       if (correo.falla) throw new real.MailError('servidor caído');
-      // Los demás correos (presupuesto aceptado, factura) salen en segundo plano y pueden llegar en otra prueba.
-      if (msg.subject === ASUNTO) correos.push(msg);
+      // Los presupuestos de otras pruebas envían sus correos en segundo plano y pueden llegar aquí tarde.
+      if (msg.subject.includes(ASUNTO)) correos.push(msg);
     },
   };
 });
