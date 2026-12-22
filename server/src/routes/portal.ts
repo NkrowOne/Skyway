@@ -46,12 +46,14 @@ import { productInterval, quotableProduct } from './launch';
 import { PORTAL_NEXT, portalLoginAvailable, requestPortalAccess, verifyPortalAccess } from '../portalaccess';
 import { anyProviderConfigured } from '../aigateway';
 import { CuentaCorreoError, clienteLocalComprobado, olvidarCorreoCuenta, vistaCorreoCuenta } from '../cuentacorreo';
+import { asistentesDeCuenta } from '../asistente';
 import { portalAiSummary } from '../portalai';
 import { countPendingProvisionJobs, runProvisionJobs } from '../provision';
 import { consumoDeCuenta, effectiveQuota, workspaceAllocation, workspacePlan } from '../quota';
 import { portalDocumentosRoutes } from './documentos';
 import { ID_DOCUMENTOS, LegalError, comprobarVersionesVistas, contratoPorFirmar, estadoLegalDe, registrarAceptacionesLegales } from '../legal';
 import { comprobarHuellasVistas, confirmarLegalConLaWeb } from '../legalweb';
+import { contratosAutomaticosTick } from '../firmaautomatica';
 import { portalAudit, portalAuth, portalClient, portalError, portalOwner, requirePortalOwner } from '../portalauth';
 import { portalRequestSummaries, createRequest } from '../requests';
 import {
@@ -371,6 +373,8 @@ const acceptSchema = z.object({
   acceptLegal: z.literal(true, { errorMap: () => ({ message: 'Es necesario aceptar el contrato de encargo del tratamiento y las condiciones de dominios.' }) }),
   legalVersions: z.record(z.enum(ID_DOCUMENTOS), z.string().max(40)),
   legalHashes: huellasVistasSchema,
+  // El texto de la casilla. Sin él, el contrato no se genera con la aceptación (`firmaautomatica.ts`).
+  legalText: z.string().trim().max(1000).optional(),
   // Versión de la nota sobre recomendaciones que muestra la página (`ofertas.ts`).
   offersNotice: z.string().trim().regex(/^[\w.-]{1,40}$/).optional(),
 });
@@ -537,6 +541,8 @@ function quoteActionRoutes(
     }
     // Se ha esperado a la web: el presupuesto puede haber cambiado, y `acceptQuote` lo relee.
     const result = acceptQuote(q, body, actorFor(req, via));
+    // Su contrato en PDF, sin esperarlo: si algo falla, lo repite la tarea periódica.
+    void contratosAutomaticosTick();
     const view = portalQuoteView(result.quote);
     portalAudit(req, 'portal_quote_accepted', { type: 'quote', id: view.id, detail: `${view.number} v${body.version} · ${body.name}` });
     return { quote: view, account: result.account };
@@ -799,6 +805,8 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
         // Contrato de encargo y condiciones de dominios: lo aceptado y lo que falta.
         legal: estadoLegalDe(ws.id),
         ai: portalAiSummary(ws.id),
+        // Webs con asistente con IA: el detalle, en `/asistentes`.
+        assistants: asistentesDeCuenta(ws.id).length,
         requests: portalRequestSummaries(ws.id).slice(0, 20),
         alerts,
         links: {

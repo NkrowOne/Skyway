@@ -2,12 +2,16 @@ import { guardarSecreto, leerSecreto } from '../ajustessecretos';
 import crypto from 'crypto';
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { requireAdmin, requireAuth } from '../auth';
+import { currentUser, requireAdmin, requireAuth, requireSession } from '../auth';
 import { audit } from '../audit';
 import { anotarRebaja, rebajaDeAutomatizacion } from '../avisoprecios';
 import { exigirSesionDeSkyway } from '../gestionauth';
 import { getInvoice, getSetting, listAllInvoices, listStripeCobros, quoteRefsByInvoice, setSetting } from '../db';
 import { avisarCambioDeEmisor } from '../legal';
+import { finDeTrimestre, Trimestre } from '../fechamadrid';
+import { getActividad, librosRegistro, libroXlsx, nombreDelLibro, setActividad, sumasDelLibro } from '../librosregistro';
+import { fechaValida } from '../gastos';
+import { cambiarPlazo, getRegimenIva, listarPlazos, marcarPresentado, setRegimenIva } from '../plazosfiscales';
 import { facturasDelLibro, libroRegistroCsv } from '../libroregistro';
 import { getBillingAutomation, setBillingAutomation } from '../billingsettings';
 import {
@@ -67,6 +71,33 @@ const profileSchema = z.object({
   smtpFrom: z.union([z.string().trim().email(), z.literal('')]).optional(),
   smtpFromName: z.string().trim().max(120).optional(),
 });
+
+/** Actividad de cada asiento (val. 16 del diseño oficial). Vacía, se quita. */
+const actividadSchema = z
+  .object({
+    codigo: z.enum(['', 'A', 'B', 'C', 'D'], { errorMap: () => ({ message: 'El código de actividad es A, B, C o D.' }) }),
+    tipo: z.string().trim().regex(/^(0[1-6])?$/, 'El tipo de actividad va de 01 a 06.').default(''),
+    epigrafe: z.string().trim().regex(/^[0-9A-Z]{0,4}$/, 'El epígrafe tiene cuatro cifras como mucho, sin puntos.').default(''),
+  })
+  .strict()
+  .refine((a) => !['A', 'B'].includes(a.codigo) || a.tipo !== '', { message: 'Con el código A o B, indica también el tipo.' })
+  .refine((a) => a.codigo !== 'A' || a.tipo !== '06', { message: 'Con el código A, el tipo va de 01 a 05.' })
+  .refine((a) => a.codigo !== '' || (!a.tipo && !a.epigrafe), { message: 'Indica el código de actividad.' });
+
+const diaSchema = z.string().refine(fechaValida, 'La fecha no es válida.');
+const plazoSchema = z
+  .object({
+    desde: diaSchema.optional(),
+    hasta: diaSchema.optional(),
+    domiciliarHasta: diaSchema.nullable().optional(),
+    estadoFecha: z.enum(['oficial', 'provisional']).optional(),
+    nota: z.string().trim().max(500, 'La nota tiene 500 caracteres como mucho.').optional(),
+  })
+  .strict();
+
+/** Descarga con el nombre exacto, también con eñes y tildes. */
+const disposicion = (nombre: string): string =>
+  `attachment; filename="${nombre.normalize('NFD').replace(/[^A-Za-z0-9._ -]/g, '')}"; filename*=UTF-8''${encodeURIComponent(nombre).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`;
 
 /** Compara dos secretos sin que el tiempo de la respuesta diga cuánto coinciden. */
 function mismoSecreto(a: string, b: string): boolean {
@@ -514,6 +545,95 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
       }),
       totales: [...totales.values()],
     };
+  });
+
+  // Libros registro en el Excel oficial de la Agencia Tributaria: sumas y lo que
+  // conviene revisar, y la descarga. Solo lectura.
+  const periodoSchema = z.object({ year: z.coerce.number().int().min(2020).max(2100), q: z.coerce.number().int().min(1).max(4) });
+  const periodoDe = (query: unknown): { anio: number; trimestre: Trimestre } | null => {
+    const r = periodoSchema.safeParse(query ?? {});
+    return r.success ? { anio: r.data.year, trimestre: r.data.q as Trimestre } : null;
+  };
+  const SIN_PERIODO = { error: 'Indica el año y el trimestre.', code: 'validation' };
+
+  app.get('/api/accounting/libros', async (req, reply) => {
+    const p = periodoDe(req.query);
+    if (!p) return reply.code(400).send(SIN_PERIODO);
+    const l = librosRegistro(p.anio, p.trimestre);
+    return {
+      year: p.anio,
+      q: p.trimestre,
+      hasta: finDeTrimestre(p.anio, p.trimestre),
+      actividad: getActividad(),
+      emitidas: sumasDelLibro(l.emitidas, p.trimestre),
+      recibidas: sumasDelLibro(l.recibidas, p.trimestre),
+      comprobaciones: l.comprobaciones,
+    };
+  });
+
+  app.get('/api/accounting/libros.xlsx', async (req, reply) => {
+    const p = periodoDe(req.query);
+    if (!p) return reply.code(400).send(SIN_PERIODO);
+    const l = librosRegistro(p.anio, p.trimestre);
+    const fichero = await libroXlsx(l);
+    // El nombre lleva el NIF y el nombre del titular: solo va en la descarga, no en la auditoría.
+    audit(req, 'accounting_books_exported', {
+      type: 'system',
+      id: 'accounting',
+      detail: `${p.anio}, hasta el ${p.trimestre}T: ${l.emitidas.length} filas de emitidas y ${l.recibidas.length} de recibidas`,
+    });
+    reply.header('Content-Disposition', disposicion(nombreDelLibro(p.anio)));
+    reply.header('Cache-Control', 'no-store');
+    reply.type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    return fichero;
+  });
+
+  // Actividad del libro (código, tipo y epígrafe). Fuera de `RUTAS_GESTION`: se
+  // cambia con la sesión de Skyway.
+  app.get('/api/accounting/actividad', async () => ({ actividad: getActividad() }));
+  app.put('/api/accounting/actividad', { preHandler: requireSession }, async (req, reply) => {
+    const r = actividadSchema.safeParse(req.body ?? {});
+    if (!r.success) return reply.code(400).send({ error: r.error.issues[0]?.message ?? 'Revisa la actividad.', code: 'validation' });
+    setActividad(r.data);
+    audit(req, 'accounting_activity_updated', { type: 'system', id: 'accounting', detail: r.data.codigo ? `${r.data.codigo}${r.data.tipo} ${r.data.epigrafe}`.trim() : 'sin actividad' });
+    return { actividad: getActividad() };
+  });
+
+  // Calendario fiscal (`plazosfiscales.ts`): Skyway avisa, no presenta ni paga nada.
+  app.get('/api/accounting/plazos', async (req, reply) => {
+    const r = z.object({ year: z.coerce.number().int().min(2020).max(2100) }).safeParse(req.query ?? {});
+    if (!r.success) return reply.code(400).send({ error: 'Indica el año.', code: 'validation' });
+    return { year: r.data.year, regimenIva: getRegimenIva(), plazos: listarPlazos(r.data.year) };
+  });
+
+  app.post('/api/accounting/plazos/:id/presentado', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const r = z.object({ presentado: z.boolean() }).strict().safeParse(req.body ?? {});
+    if (!r.success) return reply.code(400).send({ error: 'Indica si está presentado.', code: 'validation' });
+    const plazo = marcarPresentado(id, r.data.presentado, currentUser(req)!.email);
+    if (!plazo) return reply.code(404).send({ error: 'El plazo no existe.', code: 'not_found' });
+    audit(req, r.data.presentado ? 'tax_deadline_filed' : 'tax_deadline_unfiled', { type: 'system', id: 'accounting', detail: id });
+    return { plazo };
+  });
+
+  // Las fechas y el régimen, fuera de `RUTAS_GESTION`: solo con la sesión de Skyway.
+  app.put('/api/accounting/plazos/:id', { preHandler: requireSession }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const r = plazoSchema.safeParse(req.body ?? {});
+    if (!r.success) return reply.code(400).send({ error: r.error.issues[0]?.message ?? 'Revisa las fechas.', code: 'validation' });
+    const cambio = cambiarPlazo(id, r.data);
+    if (cambio === null) return reply.code(404).send({ error: 'El plazo no existe.', code: 'not_found' });
+    if (typeof cambio === 'string') return reply.code(400).send({ error: cambio, code: 'validation' });
+    audit(req, 'tax_deadline_updated', { type: 'system', id: 'accounting', detail: `${id}: ${cambio.desde} a ${cambio.hasta}` });
+    return { plazo: cambio };
+  });
+
+  app.put('/api/accounting/regimen-iva', { preHandler: requireSession }, async (req, reply) => {
+    const r = z.object({ regimen: z.enum(['trimestral', 'anual']) }).strict().safeParse(req.body ?? {});
+    if (!r.success) return reply.code(400).send({ error: 'El régimen de IVA es trimestral o anual.', code: 'validation' });
+    setRegimenIva(r.data.regimen);
+    audit(req, 'tax_vat_period_updated', { type: 'system', id: 'accounting', detail: r.data.regimen });
+    return { regimenIva: getRegimenIva() };
   });
 
   // Exportación CSV para la contabilidad de la empresa.

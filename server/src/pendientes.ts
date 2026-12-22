@@ -42,6 +42,7 @@ import { skywayPublicUrl } from './sso';
 import { DIAS_CONTACTO_SIN_CERTIFICADO, certificadosEnEspera, envioCertificados, peticionesFueraDePlazo } from './supresion';
 import { tlsBlocked } from './tls';
 import { MILLARES_SIEMPRE, safeParse } from './util';
+import { plazosFiscalesPendientes } from './plazosfiscales';
 import { DIAS_AVISO_CERTIFICADO, DIAS_URGENTE_CERTIFICADO, FALLOS_PARA_AVISAR } from './vigiladominios';
 
 export type Gravedad = 'urgente' | 'atencion' | 'info';
@@ -739,6 +740,11 @@ function recogerFacturacion(ahora: number, facturasYaVistas: Set<string>): { ite
       accion: 'Abrir la cuenta',
       desde: e.ts,
     });
+  }
+
+  // Las próximas fechas de Hacienda: a 15, 7 y 2 días, y si se ha pasado alguna.
+  for (const p of plazosFiscalesPendientes(ahora)) {
+    items.push({ ...p, grupo: 'facturacion', cuenta: null, enlace: '/accounting?tab=ajustes#calendario', accion: 'Abrir el calendario fiscal' });
   }
   return { items, lleno };
 }

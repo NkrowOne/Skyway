@@ -85,6 +85,12 @@ export interface Plantilla {
   cuerpo: string;
   /** Datos que hay que dar al generar, además de los de las partes. Todos obligatorios, salvo las casillas. */
   campos: readonly CampoPlantilla[];
+  /**
+   * Desde qué versión hace falta que el titular vuelva a autorizar la firma
+   * automática: la que aumente la responsabilidad de Nubimio, cambie precios o
+   * añada un servicio (Legal, 22-12-2026). Sin valor, vale la que ya dio.
+   */
+  autorizarDesde?: string;
   /** Lo que tiene que saber quien lo genera. */
   aviso?: string;
 }
@@ -402,4 +408,15 @@ export function rellenar(texto: string, valores: Record<string, string>): string
       if (!v) throw new Error(`Falta el campo «${campo}» de la plantilla.`);
       return v;
     });
+}
+
+/** El texto completo para leerlo sin un cliente delante: cada dato que falta y el principio y el fin de cada parte opcional, entre corchetes. */
+export function textoParaLeer(p: Plantilla): string {
+  const rotulo = (id: string): string => p.campos.find((c) => c.id === id)?.rotulo ?? id.replace(/_/g, ' ');
+  const abrir = (t: string): string =>
+    t.replace(/\{\{([#^])([a-z_]+)\}\}([\s\S]*?)\{\{\/\2\}\}/g, (_, modo: string, id: string, dentro: string) => {
+      const [, antes, resto] = /^(\s*(?:(?:## |- ))?)([\s\S]*)$/.exec(abrir(dentro))!;
+      return `${antes}[${modo === '#' ? 'Solo si' : 'Salvo si'}: ${rotulo(id)}] ${resto.trimEnd()} [Fin]${/\s*$/.exec(resto)![0]}`;
+    });
+  return abrir(`${p.entrada}\n\n${p.cuerpo}`).replace(/\{\{([a-z_]+)\}\}/g, (_, id: string) => `[${rotulo(id)}]`);
 }

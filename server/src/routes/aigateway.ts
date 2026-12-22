@@ -165,7 +165,7 @@ function gwError(req: FastifyRequest, reply: FastifyReply, status: number, messa
  * contra `workspace_api_keys` en cada petición (sin caché → suspender surte efecto
  * al instante). Una clave que no empiece por `skai_` se rechaza (jamás toca el panel).
  */
-function resolveProxyKey(req: FastifyRequest, reply: FastifyReply): { key: WorkspaceApiKeyRow; workspace: WorkspaceRow } | null {
+export function resolveProxyKey(req: FastifyRequest, reply: FastifyReply): { key: WorkspaceApiKeyRow; workspace: WorkspaceRow } | null {
   const raw = readProxyKey(req);
   if (!raw || !raw.startsWith(PROXY_KEY_PREFIX)) {
     gwError(req, reply, 401, 'Clave de API no válida.');
