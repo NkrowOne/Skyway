@@ -53,9 +53,13 @@ export function normalizarDominio(texto: string): string | null {
   return `${etiqueta}.${m[2]}`;
 }
 
+/** A partir de aquí, un nombre es incómodo de escribir: se proponen además versiones con menos palabras. */
+const LARGO_COMODO = 30;
+
 /**
  * Candidatos en orden de preferencia: el nombre corto primero, luego con
- * guiones y con el municipio. Cada uno en .es y en .com.
+ * guiones y con el municipio; si es muy largo, también con sus primeras
+ * palabras. Cada uno en .es y en .com.
  */
 export function candidatosDominio(negocio: string, municipio?: string | null): string[] {
   const todas = palabras(negocio);
@@ -78,6 +82,14 @@ export function candidatosDominio(negocio: string, municipio?: string | null): s
     anadir([nucleo.join(''), lugar.join('')], '-');
   }
   if (nucleo !== llenas && llenas.length > 1) anadir(llenas, '-');
+
+  if (nucleo.join('').length > LARGO_COMODO) {
+    // De más a menos palabras, y nunca una sola: «panaderia» no identifica al negocio.
+    for (let k = nucleo.length - 1; k >= 2; k--) {
+      const partes = nucleo.slice(0, k);
+      if (partes.join('').length <= LARGO_COMODO) anadir(partes, '');
+    }
+  }
 
   const out: string[] = [];
   for (const b of bases) for (const ext of ['es', 'com'] as const) out.push(`${b}.${ext}`);
