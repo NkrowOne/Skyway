@@ -27,7 +27,7 @@ import { coincide } from '../busqueda';
 import { Columna, ordenarPor } from '../orden';
 import { Button, Chip, ConfirmModal, EmptyState, ErrorState, PageHeader, Segmented, Skeleton, StatusBadge, useToast } from '../components/ui';
 import { DiskBreakdown, HostMetricHistory, LogSearchResult, Me, MonitorOverview, MonitorService } from '../types';
-import { avisoReinicio, cx, EMPTY_LIST, fmtBytes, fmtDateTime, RespuestaParada, serviceStatus, timeAgo } from '../utils';
+import { avisoReinicio, cx, EMPTY_LIST, fmtBytes, fmtDateTime, fmtMb, fmtNum, fmtPct, RespuestaParada, serviceStatus, timeAgo } from '../utils';
 
 // El histórico del host solo se ve en la vista «host» (la vista por defecto es
 // «services»), así que su gráfico se carga bajo demanda al abrirla.
@@ -55,7 +55,7 @@ const COLUMNAS_SERVICIOS: readonly Columna<MonitorService>[] = [
 
 // Formateadores fijos: pasados como funciones nuevas en cada render anulaban el
 // memo de las gráficas del histórico del servidor.
-const fmtLoadAxis = (v: number) => v.toFixed(v < 10 ? 2 : 1);
+const fmtLoadAxis = (v: number) => fmtNum(v, v < 10 ? 2 : 1, true);
 const fmtBytesAxis = (v: number) => fmtBytes(v);
 
 /** Tarjeta de indicador del host con barra de progreso opcional. */
@@ -272,7 +272,7 @@ const ServiceRow = memo(function ServiceRow({
       ) : (
         s.uptime24h !== null && (
           <p className={cx('tnum mt-1 text-micro', s.uptime24h < 99 ? 'text-warn' : 'text-subtle')} title="Disponibilidad en las últimas 24 h">
-            {s.uptime24h.toFixed(s.uptime24h >= 99.995 ? 0 : 1)}% · 24 h
+            {fmtPct(s.uptime24h, 1)} · 24 h
           </p>
         )
       )}
@@ -281,8 +281,8 @@ const ServiceRow = memo(function ServiceRow({
 
   const cpu = (
     <div className="text-xs text-sub tnum">
-      {s.stats ? `${s.stats.cpuPercent.toFixed(1)}%` : '—'}
-      {s.cpus ? <span className="text-micro text-subtle"> / {s.cpus} CPU</span> : null}
+      {s.stats ? fmtPct(s.stats.cpuPercent, 1) : '—'}
+      {s.cpus ? <span className="text-micro text-subtle"> / {fmtNum(s.cpus)} CPU</span> : null}
     </div>
   );
 
@@ -291,7 +291,7 @@ const ServiceRow = memo(function ServiceRow({
       {s.stats ? (
         <>
           <span className="tnum">{fmtBytes(s.stats.memUsage)}</span>
-          {s.memoryMb ? <span className="text-micro text-subtle"> / {s.memoryMb} MB</span> : null}
+          {s.memoryMb ? <span className="text-micro text-subtle"> / {fmtMb(s.memoryMb)}</span> : null}
           {memPct !== null && s.memoryMb ? <UsageBar pct={memPct} tone={memPct > 90 ? 'err' : memPct > 75 ? 'warn' : 'ok'} /> : null}
         </>
       ) : (
@@ -533,7 +533,7 @@ function DiskPanel({ isAdmin }: { isAdmin: boolean }) {
                     {fmtBytes(s.totalBytes)}
                     {s.quotaMb && (
                       <span className={cx('block text-micro', pctOfQuota! > 100 ? 'text-err' : 'text-subtle')}>
-                        de {s.quotaMb} MB ({Math.round(pctOfQuota!)}%)
+                        de {fmtMb(s.quotaMb)} ({fmtPct(pctOfQuota!)})
                       </span>
                     )}
                   </span>
@@ -808,7 +808,7 @@ export default function MonitorPage() {
             <StatTile
               icon={<Cpu size={12} />}
               label="Carga CPU"
-              value={host ? `${host.load}` : '—'}
+              value={host ? fmtNum(host.load) : '—'}
               detail={host ? `de ${host.cpus} núcleos` : undefined}
               pct={cpuPct}
               tone={cpuPct !== null && cpuPct > 90 ? 'err' : cpuPct !== null && cpuPct > 70 ? 'warn' : 'ok'}

@@ -4,7 +4,7 @@ import { Building2 } from 'lucide-react';
 import { coincide } from '../../busqueda';
 import { Columna, ordenarPor } from '../../orden';
 import { cx, fmtMoney } from '../../utils';
-import { BarraLista, Buscador, ColumnaOrden, SelectorOrden, useBusqueda, useOrden } from '../listas';
+import { BarraLista, Buscador, CabeceraLista, ColumnaOrden, SelectorOrden, useBusqueda, useOrden } from '../listas';
 import { Button, Chip, EmptyState, ErrorState, Skeleton } from '../ui';
 import { ClienteContable, rutaContabilidad } from './contabilidad';
 import { useResumen } from './datos';
@@ -19,20 +19,18 @@ const COLUMNAS: readonly Columna<ClienteContable>[] = [
   { clave: 'pendiente', texto: 'Pendiente', tipo: 'numero', valor: pendienteDe },
 ];
 
-const REJILLA = 'lg:grid-cols-[minmax(0,1fr)_128px_128px_128px_112px] lg:gap-x-4';
+const REJILLA = 'lg:grid-cols-[minmax(0,1fr)_132px_132px_148px] lg:gap-x-4';
 
 function FilaCliente({ c, principal }: { c: ClienteContable; principal: string }) {
   const dinero = (cents: number) => fmtMoney(cents, c.currency);
   const pendiente = pendienteDe(c);
   const vencido = c.overdue ?? 0;
-  const pct = c.invoiced > 0 ? Math.max(0, Math.min(100, Math.round((c.paid / c.invoiced) * 100))) : 0;
   const cuantas = c.count === 1 ? '1 factura' : `${c.count ?? 0} facturas`;
-  const verFacturas = rutaContabilidad('facturas', { params: { q: c.name } });
   return (
-    <div className={cx('grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1.5 px-4 py-3 lg:items-center', REJILLA)}>
-      <div className="min-w-0">
+    <div className={cx('grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1 px-4 py-3 lg:min-h-[60px] lg:items-center lg:py-2', REJILLA)}>
+      <div className="min-w-0 max-lg:contents">
         <p className="flex min-w-0 items-center gap-2">
-          <Link to={`/workspaces/${c.workspaceId}`} className="truncate text-sm font-medium text-txt underline-offset-2 hover:underline">
+          <Link to={`/workspaces/${c.workspaceId}`} className="truncate text-base font-medium text-txt underline-offset-2 hover:underline">
             {c.name}
           </Link>
           {c.currency !== principal && (
@@ -41,44 +39,33 @@ function FilaCliente({ c, principal }: { c: ClienteContable; principal: string }
             </Chip>
           )}
         </p>
-        <div className="mt-1.5 flex items-center gap-2">
-          {/* Cuánto de lo facturado está ya cobrado: la barra entera es lo facturado. */}
-          <div className="h-1 w-24 shrink-0 overflow-hidden rounded-full bg-surface3" role="img" aria-label={`Cobrado el ${pct} % del importe facturado`}>
-            <div className="h-full rounded-full bg-ok" style={{ width: `${pct}%` }} />
-          </div>
-          <span className="truncate text-xs text-subtle tnum">
-            {pct} % cobrado<span className="max-lg:hidden"> · {cuantas}</span>
-          </span>
-        </div>
+        <Link
+          to={rutaContabilidad('facturas', { params: { q: c.name } })}
+          className="tap block w-fit text-xs max-lg:order-1 text-subtle underline-offset-2 transition-colors hover:text-txt hover:underline max-lg:underline max-lg:decoration-line2"
+          aria-label={`Ver ${cuantas} de ${c.name}`}
+        >
+          {cuantas}
+        </Link>
       </div>
 
       <p className="whitespace-nowrap text-right text-sm font-semibold text-txt tnum">
         <span className="sr-only">Facturado: </span>
         {dinero(c.invoiced)}
-        <Link to={verFacturas} className="tap mt-1 block text-xs font-medium text-sub underline underline-offset-2 lg:hidden" aria-label={`Ver ${cuantas} de ${c.name}`}>
-          {cuantas}
-        </Link>
       </p>
 
-      <p className="text-xs text-sub tnum max-lg:col-span-2 lg:text-right lg:text-sm">
-        <span className="text-subtle lg:sr-only">Cobrado </span>
+      {/* En el móvil, una sola cosa: lo que falta por cobrar, sin repetir el importe si es el de arriba. */}
+      <p className={cx('text-right text-xs tnum max-lg:order-2 lg:hidden', vencido > 0 ? 'text-err' : 'text-subtle')}>
+        {pendiente === 0 ? 'Cobrado' : [pendiente !== c.invoiced && dinero(pendiente), vencido > 0 ? 'Vencido' : 'Pendiente'].filter(Boolean).join(' · ')}
+      </p>
+
+      <p className={cx('text-right text-sm tnum max-lg:hidden', c.paid > 0 ? 'text-sub' : 'text-subtle')}>
+        <span className="sr-only">Cobrado: </span>
         {dinero(c.paid)}
-        <span className="lg:hidden">
-          <span className="text-subtle"> · Pendiente </span>
-          {dinero(pendiente)}
-          {vencido > 0 && <span className="text-err"> · Vencido {dinero(vencido)}</span>}
-        </span>
       </p>
 
-      <div className="hidden text-right lg:block">
-        <p className={cx('text-sm tnum', pendiente > 0 ? 'text-txt' : 'text-subtle')}>{dinero(pendiente)}</p>
-        {vencido > 0 && <p className="text-xs text-err tnum">{dinero(vencido)} vencido</p>}
-      </div>
-
-      <div className="hidden text-right lg:block">
-        <Link to={verFacturas} className={ENLACE_BOTON}>
-          Ver facturas
-        </Link>
+      <div className="hidden text-right tnum lg:block">
+        <p className={cx('text-sm', pendiente > 0 ? 'text-txt' : 'text-subtle')}>{dinero(pendiente)}</p>
+        {vencido > 0 && <p className="text-xs text-err">{vencido === pendiente ? 'Vencido' : `${dinero(vencido)} vencido`}</p>}
       </div>
     </div>
   );
@@ -135,12 +122,11 @@ export function ClientesTab() {
         />
       ) : (
         <>
-          <div className={cx('hidden border-b border-line px-4 py-2 eyebrow text-subtle lg:grid', REJILLA)}>
+          <CabeceraLista rejilla={REJILLA}>
             {COLUMNAS.map((c, i) => (
               <ColumnaOrden key={c.clave} orden={orden} clave={c.clave} onChange={setOrden} className={i === 0 ? 'justify-self-start' : 'justify-self-end'} />
             ))}
-            <span />
-          </div>
+          </CabeceraLista>
           <div className="divide-y divide-line">
             {clientes.map((c) => (
               <FilaCliente key={`${c.workspaceId}-${c.currency}`} c={c} principal={principal} />

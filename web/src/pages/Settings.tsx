@@ -17,7 +17,7 @@ import { useGithubReturnNotice } from '../components/useGithubReturn';
 import { ModuleLogo } from '../components/ModuleIcon';
 import { Button, Chip, ConfirmModal, ErrorState, Field, Skeleton, useFlash, useToast } from '../components/ui';
 import { DockerUsage, GithubConnector, SystemInfo } from '../types';
-import { cx, fmtBytes, fmtDateTime, timeAgo } from '../utils';
+import { cx, fmtBytes, fmtDateTime, fmtNum, timeAgo } from '../utils';
 
 interface SystemBackup {
   file: string;
@@ -893,7 +893,7 @@ export default function SettingsPage() {
           }
         >
           <div className="grid grid-cols-[repeat(auto-fit,minmax(160px,1fr))] gap-2.5">
-            <StatTile label="CPU" value={`${sys.host.cpus} núcleos`} sub={`carga ${sys.host.load[0]}`} />
+            <StatTile label="CPU" value={`${sys.host.cpus} núcleos`} sub={`carga ${fmtNum(sys.host.load[0])}`} />
             <StatTile label="Memoria" value={`${fmtBytes(sys.host.freeMem)} libres`} sub={`de ${fmtBytes(sys.host.totalMem)}`} />
             <StatTile
               label="Disco"

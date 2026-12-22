@@ -70,7 +70,7 @@ import {
 } from '../types';
 import { SIN_INFORMAR } from '../datosCliente';
 import { cobroDe } from '../lanzamiento';
-import { cx, fmtAxisTime, fmtDate, fmtMb, fmtMoney, timeAgo } from '../utils';
+import { cx, fmtAxisTime, fmtDate, fmtMb, fmtMoney, fmtNum, fmtPct, timeAgo } from '../utils';
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -106,7 +106,7 @@ const DIMS: {
   step: number;
   min: number;
 }[] = [
-  { key: 'cpuCores', alloc: 'cpuCores', label: 'CPU', icon: <Cpu size={14} />, fmt: (n) => `${round2(n)} núcl.`, step: 0.5, min: 0.1 },
+  { key: 'cpuCores', alloc: 'cpuCores', label: 'CPU', icon: <Cpu size={14} />, fmt: (n) => `${fmtNum(n)} ${n === 1 ? 'núcleo' : 'núcleos'}`, step: 0.5, min: 0.1 },
   { key: 'memoryMb', alloc: 'memoryMb', label: 'Memoria', icon: <MemoryStick size={14} />, fmt: fmtMb, step: 512, min: 128 },
   { key: 'diskMb', alloc: 'diskMb', label: 'Disco', icon: <HardDrive size={14} />, fmt: fmtMb, step: 1024, min: 256 },
   { key: 'maxProjects', alloc: 'projects', label: 'Proyectos', icon: <Boxes size={14} />, fmt: (n) => String(n), step: 1, min: 1 },
@@ -221,7 +221,7 @@ function ResumenTab({ detail, isAdmin, plans, onSaved }: { detail: Detail; isAdm
   const cap = consumo.cap;
   const usoAhora = (key: QuotaKey): string | null => {
     if (!ahora.data?.available) return null;
-    if (key === 'cpuCores') return `${round2(ahora.data.cpuCores)} núcl.`;
+    if (key === 'cpuCores') return `${fmtNum(ahora.data.cpuCores)} núcleos`;
     if (key === 'memoryMb') return fmtMb(ahora.data.memoryMb);
     return null;
   };
@@ -439,7 +439,7 @@ function ResumenTab({ detail, isAdmin, plans, onSaved }: { detail: Detail; isAdm
                       {l.aviso && <p className="mt-0.5 text-err">{l.aviso}</p>}
                     </td>
                     <td className="tnum px-3 py-2 text-right">
-                      {l.cpus > 0 ? `${round2(l.cpus)} núcl.` : '—'}
+                      {l.cpus > 0 ? `${fmtNum(l.cpus)} ${l.cpus === 1 ? 'núcleo' : 'núcleos'}` : '—'}
                       {l.cpuAsignada && <span className="text-subtle"> nuevo</span>}
                     </td>
                     <td className="tnum px-3 py-2 text-right">
@@ -843,7 +843,7 @@ function Insight({ label, value, unit, trend, hint }: { label: string; value: st
         {trend != null && trend !== 0 && (
           <span className={cx('ml-auto flex items-center gap-0.5 text-xs font-medium', trend > 0 ? 'text-warn' : 'text-ok')}>
             {trend > 0 ? <TrendingUp size={12} /> : <TrendingDown size={12} />}
-            {Math.abs(trend)}%
+            {fmtPct(Math.abs(trend))}
           </span>
         )}
       </div>
@@ -864,14 +864,13 @@ function UsoTab({ detail }: { detail: Detail }) {
   const usage = useQuery({ queryKey: ['ws-usage-series', ws.id, days], queryFn: () => api.get<UsageSeries>(`/workspaces/${ws.id}/usage/series?days=${days}`) });
   const data = usage.data;
   const series = data?.series ?? [];
-  const round1 = (n: number) => Math.round(n * 10) / 10;
   const cpuTotal = series.reduce((a, p) => a + p.cpuCoreHours, 0);
   const ramTotal = series.reduce((a, p) => a + p.ramGbHours, 0);
   const reservedCpuH = ws.quota.cpuCores * days * 24;
   const util = reservedCpuH > 0 ? Math.round((cpuTotal / reservedCpuH) * 100) : 0;
   const cpuTrend = trendPct(series.map((p) => p.cpuCoreHours));
   const ramTrend = trendPct(series.map((p) => p.ramGbHours));
-  const monthlyCpu = days > 0 ? round1((cpuTotal / days) * 30) : 0;
+  const monthlyCpu = days > 0 ? (cpuTotal / days) * 30 : 0;
   const labelFor = (t: number) => fmtAxisTime(t, days * 24);
   // De mayor a menor consumo: la lista es un ranking, no un listado. Copia
   // ordenada para no mutar la caché de react-query.
@@ -902,16 +901,16 @@ function UsoTab({ detail }: { detail: Detail }) {
         <>
           <p className="text-xs text-subtle">{AYUDA_NUCLEO_H} GB·h es la medida equivalente para la memoria: 1 GB ocupado durante 1 hora.</p>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <Insight label="CPU acumulada" value={String(round1(cpuTotal))} unit="núcleo·h" trend={cpuTrend} />
-            <Insight label="Memoria acumulada" value={String(round1(ramTotal))} unit="GB·h" trend={ramTrend} />
-            <Insight label="Utilización de CPU" value={`${util}%`} hint={`de la cuota (${ws.quota.cpuCores} núcleos)`} />
-            <Insight label="Estimación mensual" value={String(monthlyCpu)} unit="núcleo·h/mes" hint="Al ritmo de consumo actual" />
+            <Insight label="CPU acumulada" value={fmtNum(cpuTotal, 1)} unit="núcleo·h" trend={cpuTrend} />
+            <Insight label="Memoria acumulada" value={fmtNum(ramTotal, 1)} unit="GB·h" trend={ramTrend} />
+            <Insight label="Utilización de CPU" value={fmtPct(util)} hint={`de la cuota (${fmtNum(ws.quota.cpuCores)} núcleos)`} />
+            <Insight label="Estimación mensual" value={fmtNum(monthlyCpu, 1)} unit="núcleo·h/mes" hint="Al ritmo de consumo actual" />
           </div>
 
           <div className="grid gap-4 lg:grid-cols-2">
             <Suspense fallback={<><Skeleton className="h-56 w-full" /><Skeleton className="h-56 w-full" /></>}>
-              <UsageBars title="CPU consumida (núcleo·h)" points={series.map((p) => ({ t: p.t, value: p.cpuCoreHours }))} color="var(--color-chart-1)" format={(v) => String(round1(v))} labelFor={labelFor} />
-              <UsageBars title="Memoria consumida (GB·h)" points={series.map((p) => ({ t: p.t, value: p.ramGbHours }))} color="var(--color-chart-2)" format={(v) => String(round1(v))} labelFor={labelFor} />
+              <UsageBars title="CPU consumida (núcleo·h)" points={series.map((p) => ({ t: p.t, value: p.cpuCoreHours }))} color="var(--color-chart-1)" format={(v) => fmtNum(v, 1)} labelFor={labelFor} />
+              <UsageBars title="Memoria consumida (GB·h)" points={series.map((p) => ({ t: p.t, value: p.ramGbHours }))} color="var(--color-chart-2)" format={(v) => fmtNum(v, 1)} labelFor={labelFor} />
             </Suspense>
           </div>
 
@@ -929,7 +928,7 @@ function UsoTab({ detail }: { detail: Detail }) {
                     <div className="h-2 flex-1 overflow-hidden rounded-full bg-surface2">
                       <div className="h-full w-full origin-left rounded-full bg-acc transition-transform duration-500" style={{ transform: `scaleX(${Math.min(1, Math.max(0, p.cpuCoreHours / maxProj))})` }} />
                     </div>
-                    <span className="w-24 shrink-0 text-right text-xs tnum text-sub">{round1(p.cpuCoreHours)} núcleo·h</span>
+                    <span className="w-24 shrink-0 text-right text-xs tnum text-sub">{fmtNum(p.cpuCoreHours, 1)} núcleo·h</span>
                   </div>
                 ))}
               </div>
@@ -943,13 +942,15 @@ function UsoTab({ detail }: { detail: Detail }) {
 
 // ---------------- Facturación ----------------
 
-const INV_TONE: Record<string, 'neutral' | 'info' | 'ok' | 'warn'> = {
+const INV_TONE: Record<string, 'neutral' | 'info' | 'ok'> = {
   draft: 'neutral',
   issued: 'info',
   paid: 'ok',
-  void: 'warn',
+  void: 'neutral',
 };
-const INV_LABEL: Record<string, string> = { draft: 'borrador', issued: 'emitida', paid: 'pagada', void: 'anulada' };
+/** El estado de una factura para quien lo lee: quien la cobra la ve «Cobrada»; el cliente, «Pagada». */
+const estadoDeFactura = (status: string, isAdmin: boolean): string =>
+  ({ draft: 'Borrador', issued: 'Emitida', paid: isAdmin ? 'Cobrada' : 'Pagada', void: 'Anulada' })[status] ?? status;
 
 /**
  * Historial de plan por tramos. Explica por qué una factura reparte el mes entre
@@ -993,7 +994,7 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
   const [editing, setEditing] = useState<Invoice | null>(null);
   const [viewing, setViewing] = useState<Invoice | null>(null);
   const [rectifying, setRectifying] = useState<Invoice | null>(null);
-  // Emitir y marcar pagada son irreversibles: se confirman en un modal propio en
+  // Emitir y marcar como cobrada son irreversibles: se confirman en un modal propio en
   // vez de con `window.confirm`, que en móvil sale como diálogo del sistema.
   const [confirming, setConfirming] = useState<{ inv: Invoice; status: 'issued' | 'paid' } | null>(null);
   const [cobrado, setCobrado] = useState(0);
@@ -1080,10 +1081,10 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
           <Skeleton className="h-16 w-full" />
         ) : (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <Stat label="CPU" value={u ? `${u.cpuCoreHours}` : '—'} unit="núcleo·h" />
-            <Stat label="Memoria" value={u ? `${u.ramGbHours}` : '—'} unit="GB·h" />
-            <Stat label="Pico CPU" value={u ? `${u.cpuMaxCores}` : '—'} unit="núcleos" />
-            <Stat label="Pico disco" value={u ? `${u.diskMaxGb}` : '—'} unit="GB" />
+            <Stat label="CPU" value={u ? fmtNum(u.cpuCoreHours) : '—'} unit="núcleo·h" />
+            <Stat label="Memoria" value={u ? fmtNum(u.ramGbHours) : '—'} unit="GB·h" />
+            <Stat label="Pico CPU" value={u ? fmtNum(u.cpuMaxCores) : '—'} unit="núcleos" />
+            <Stat label="Pico disco" value={u ? fmtNum(u.diskMaxGb) : '—'} unit="GB" />
           </div>
         )}
         <p className="mt-3 text-xs text-subtle">
@@ -1133,7 +1134,7 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
                 <div className="flex flex-wrap items-center gap-2">
                   {inv.number && <span className="font-mono text-xs text-subtle">{inv.number}</span>}
                   <span className="text-sm font-semibold tnum">{fmtMoney(inv.total_cents, inv.currency)}</span>
-                  <StatusBadge tone={INV_TONE[inv.status]} label={INV_LABEL[inv.status]} dot={false} className="text-micro" />
+                  <StatusBadge tone={INV_TONE[inv.status]} label={estadoDeFactura(inv.status, isAdmin)} />
                 </div>
                 <p className="mt-0.5 text-xs text-subtle">
                   {inv.invoice_type === 'rectificativa' ? 'Rectificativa: ' : ''}
@@ -1142,7 +1143,7 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
                       con «> 0» desaparecían de la línea. */}
                   {inv.tax_cents !== 0 ? ` · IVA ${fmtMoney(inv.tax_cents, inv.currency)}` : ''}
                   {inv.irpf_cents !== 0 ? ` · IRPF ${inv.irpf_cents > 0 ? '−' : '+'}${fmtMoney(Math.abs(inv.irpf_cents), inv.currency)}` : ''}
-                  {inv.paid_at ? ` · pagada ${timeAgo(inv.paid_at)}` : inv.issued_at ? ` · emitida ${timeAgo(inv.issued_at)}` : ''}
+                  {inv.paid_at ? ` · ${isAdmin ? 'cobrada' : 'pagada'} ${timeAgo(inv.paid_at)}` : inv.issued_at ? ` · emitida ${timeAgo(inv.issued_at)}` : ''}
                 </p>
               </button>
               <div className="flex shrink-0 flex-wrap items-center gap-1">
@@ -1194,9 +1195,9 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
                     </>
                   )}
                   {inv.status === 'issued' && (
-                    // «Pagada» es un estado terminal: no admite vuelta atrás.
+                    // «Cobrada» es un estado terminal: no admite vuelta atrás.
                     <Button size="sm" variant="ghost" onClick={() => { setCobrado(importesDeCobro(inv)[0]); setConfirming({ inv, status: 'paid' }); }}>
-                      Marcar como pagada
+                      Marcar como cobrada
                     </Button>
                   )}
                   {/* Una factura emitida no se edita: se corrige con una rectificativa. */}
@@ -1229,15 +1230,15 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
           if (!confirming) return;
           setStatus.mutate({ id: confirming.inv.id, status: confirming.status }, { onSettled: () => setConfirming(null) });
         }}
-        title={confirming?.status === 'paid' ? 'Marcar como pagada' : 'Emitir la factura'}
+        title={confirming?.status === 'paid' ? 'Marcar como cobrada' : 'Emitir la factura'}
         message={
           confirming?.status === 'paid'
-            ? `La factura ${confirming.inv.number ?? ''} por ${fmtMoney(cobrado, confirming.inv.currency)} pasará a pagada. Es un estado definitivo que no se puede deshacer.`
+            ? `La factura ${confirming.inv.number ?? ''} por ${fmtMoney(cobrado, confirming.inv.currency)} pasará a cobrada. Es un estado definitivo que no se puede deshacer.`
             : confirming
               ? `Se emitirá esta factura por ${fmtMoney(confirming.inv.total_cents, confirming.inv.currency)}. Al emitirla recibe número de serie y queda bloqueada: ya no podrá editarse ni eliminarse, solo corregirse mediante una factura rectificativa.`
               : ''
         }
-        confirmLabel={confirming?.status === 'paid' ? 'Marcar como pagada' : 'Emitir'}
+        confirmLabel={confirming?.status === 'paid' ? 'Marcar como cobrada' : 'Emitir'}
         confirmVariant="primary"
         loading={setStatus.isPending}
       >
@@ -1402,7 +1403,7 @@ function InvoiceView({ invoice, issuer, client, onClose }: { invoice: Invoice; i
               {invoice.operation_date ? ` · operación ${fmtDate(invoice.operation_date)}` : ''}
             </p>
             <p className="text-xs text-subtle">{invoice.period_end > invoice.period_start ? `Periodo ${periodoDe(invoice)}` : `Factura puntual ${periodoDe(invoice)}`}</p>
-            <StatusBadge tone={INV_TONE[invoice.status]} label={INV_LABEL[invoice.status]} dot={false} className="mt-1 text-micro" />
+            <StatusBadge tone={INV_TONE[invoice.status]} label={estadoDeFactura(invoice.status, false)} className="mt-1" />
           </div>
         </div>
 
@@ -1585,9 +1586,9 @@ function InvoiceEditor({ invoice, workspaceId, onClose, onSaved }: { invoice: In
 }
 
 const SUB_STATUS: Record<Subscription['status'], { tone: 'ok' | 'warn' | 'neutral'; label: string }> = {
-  active: { tone: 'ok', label: 'activa' },
-  paused: { tone: 'warn', label: 'pausada' },
-  cancelled: { tone: 'neutral', label: 'cancelada' },
+  active: { tone: 'ok', label: 'Activa' },
+  paused: { tone: 'warn', label: 'Pausada' },
+  cancelled: { tone: 'neutral', label: 'Cancelada' },
 };
 
 /** Suscripciones y cargos puntuales que el cliente tiene contratados del catálogo. */
@@ -1652,7 +1653,7 @@ function SubscriptionsSection({ workspaceId, currency, onChanged }: { workspaceI
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-sm font-medium">{s.service_group || s.product_name}</span>
-                  <StatusBadge tone={SUB_STATUS[s.status].tone} label={SUB_STATUS[s.status].label} dot={false} className="text-micro" />
+                  <StatusBadge tone={SUB_STATUS[s.status].tone} label={SUB_STATUS[s.status].label} />
                 </div>
                 <p className="mt-0.5 text-xs text-subtle tnum">
                   {s.service_group && s.billing_model === 'subscription' ? `${cobroDe(s)} · ` : ''}
@@ -1679,7 +1680,7 @@ function SubscriptionsSection({ workspaceId, currency, onChanged }: { workspaceI
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-sm font-medium">{c.label}</span>
-                  <StatusBadge tone="info" label="pago único pendiente" dot={false} className="text-micro" />
+                  <StatusBadge tone="info" label="Pago único pendiente" />
                 </div>
                 <p className="mt-0.5 text-xs text-subtle tnum">{fmtMoney(c.unit_cents, currency)} × {c.qty} · IVA {c.tax_rate}%</p>
               </div>
@@ -1813,10 +1814,10 @@ function AddChargeModal({ workspaceId, products, onClose, onSaved }: { workspace
   );
 }
 
-const KEY_STATUS: Record<WorkspaceApiKey['status'], { tone: 'ok' | 'warn' | 'neutral'; label: string }> = {
-  active: { tone: 'ok', label: 'activa' },
-  suspended: { tone: 'warn', label: 'suspendida' },
-  revoked: { tone: 'neutral', label: 'revocada' },
+const KEY_STATUS: Record<WorkspaceApiKey['status'], { tone: 'ok' | 'err' | 'neutral'; label: string }> = {
+  active: { tone: 'ok', label: 'Activa' },
+  suspended: { tone: 'err', label: 'Suspendida' },
+  revoked: { tone: 'neutral', label: 'Revocada' },
 };
 
 /** Claves de API de IA del cliente: acceso al gateway de los proveedores, con corte reversible. */
@@ -2046,7 +2047,7 @@ function AiPricingSection({ workspaceId, currency }: { workspaceId: string; curr
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                   <span className="text-sm font-medium">{s.product_name}</span>
-                  <StatusBadge tone={s.frozen ? 'info' : 'neutral'} label={s.frozen ? 'precio propio' : 'precio global'} dot={false} className="text-micro" />
+                  <StatusBadge tone={s.frozen ? 'info' : 'neutral'} label={s.frozen ? 'Precio propio' : 'Precio global'} />
                 </div>
                 <p className="mt-0.5 text-xs text-subtle tnum">Global {fmtMoney(globalCents, currency)} · por {prod?.unit || 'ud'}</p>
               </div>
@@ -2309,7 +2310,7 @@ export default function WorkspacePage() {
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="min-w-0 text-2xl font-semibold">{ws.name}</h1>
-            <StatusBadge tone={suspended ? 'warn' : 'ok'} label={suspended ? 'suspendida' : 'activa'} dot={!suspended} />
+            <StatusBadge tone={suspended ? 'err' : 'ok'} label={suspended ? 'Suspendida' : 'Activa'} />
           </div>
           <p className="mt-1 text-sm text-sub">
             {ws.plan ? `Plan ${ws.plan.name}` : 'Sin plan'} · {ws.allocation.projects} proyectos · {ws.allocation.members} usuarios
@@ -2342,7 +2343,7 @@ export default function WorkspacePage() {
         </div>
       )}
 
-      <Tabs tabs={tabs} active={tab} onChange={setTab} className="mb-5" />
+      <Tabs enPagina tabs={tabs} active={tab} onChange={setTab} className="mb-5" />
       {/* La clave incluye el id: al cambiar de cuenta se remonta el contenido y
           se reinicia el estado derivado (cuota editable, módulos, borradores). */}
       <div key={`${ws.id}:${tab}`} className="tab-in">

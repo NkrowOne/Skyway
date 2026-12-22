@@ -5,7 +5,7 @@ import { api } from '../../api';
 import { MetricPoint } from '../../pages/Project';
 import { useLiveSnapshot } from '../../livemetrics';
 import { Service, ServiceMetricHistory } from '../../types';
-import { cx, EMPTY_LIST, fmtBytes, fmtCores, fmtRate } from '../../utils';
+import { cx, EMPTY_LIST, fmtBytes, fmtCores, fmtMb, fmtNum, fmtPct, fmtRate } from '../../utils';
 import MetricChart from '../MetricChart';
 import { BandPoint, HistoryChart, NetBars, NetPoint } from '../HistoryChart';
 import { Segmented } from '../ui';
@@ -13,7 +13,7 @@ import { Segmented } from '../ui';
 type Mode = 'live' | 24 | 168 | 720;
 
 // Formateadores fijos: pasados como funciones nuevas en cada render anulaban el memo de las gráficas.
-const fmtCoresAxis = (v: number) => `${v.toFixed(v < 1 ? 2 : 1)}`;
+const fmtCoresAxis = (v: number) => fmtNum(v, v < 1 ? 2 : 1, true);
 const fmtBytesAxis = (v: number) => fmtBytes(v);
 const fmtRateAxis = (v: number) => fmtRate(v);
 
@@ -117,9 +117,9 @@ function LiveView({ serviceId, history, service }: { serviceId: string; history:
           value={stats ? fmtCores(stats.cpuPercent) : '—'}
           sub={
             cpuPctOfLimit !== null
-              ? `${cpuPctOfLimit.toFixed(0)}% ${cpus ? `de ${cpus} núcl.` : 'del host'}`
+              ? `${fmtPct(cpuPctOfLimit)} ${cpus ? `de ${fmtNum(cpus)} ${cpus === 1 ? 'núcleo' : 'núcleos'}` : 'del host'}`
               : cpus
-                ? `límite ${cpus} núcl.`
+                ? `límite ${fmtNum(cpus)} ${cpus === 1 ? 'núcleo' : 'núcleos'}`
                 : 'sin límite'
           }
           tone={cpuPctOfLimit !== null && cpuPctOfLimit > 90 ? 'err' : cpuPctOfLimit !== null && cpuPctOfLimit > 75 ? 'warn' : 'txt'}
@@ -131,10 +131,10 @@ function LiveView({ serviceId, history, service }: { serviceId: string; history:
           sub={
             memoryMb
               ? memPct !== null
-                ? `${memPct.toFixed(0)}% de ${memoryMb} MB`
-                : `límite ${memoryMb} MB`
+                ? `${fmtPct(memPct)} de ${fmtMb(memoryMb)}`
+                : `límite ${fmtMb(memoryMb)}`
               : memLimit
-                ? `${memPct !== null ? `${memPct.toFixed(0)}% del host` : 'sin límite'}`
+                ? `${memPct !== null ? `${fmtPct(memPct)} del host` : 'sin límite'}`
                 : 'sin límite'
           }
           tone={memoryMb && memPct !== null && memPct > 90 ? 'err' : memoryMb && memPct !== null && memPct > 75 ? 'warn' : 'txt'}
@@ -236,9 +236,9 @@ function HistoryView({ serviceId, service, hours }: { serviceId: string; service
   const quotaBytes = diskMb ? diskMb * 1024 * 1024 : null;
   // Objetos estables para el memo de las gráficas. También ANTES de los returns
   // tempranos: un hook tras un return condicional rompe el orden de hooks.
-  const cpuThreshold = useMemo(() => (cpus ? { value: cpus, label: `límite ${cpus}` } : null), [cpus]);
-  const memThreshold = useMemo(() => (memLimitBytes ? { value: memLimitBytes, label: `límite ${memoryMb} MB` } : null), [memLimitBytes, memoryMb]);
-  const diskThreshold = useMemo(() => (quotaBytes ? { value: quotaBytes, label: `cuota ${diskMb} MB` } : null), [quotaBytes, diskMb]);
+  const cpuThreshold = useMemo(() => (cpus ? { value: cpus, label: `límite ${fmtNum(cpus)}` } : null), [cpus]);
+  const memThreshold = useMemo(() => (memLimitBytes ? { value: memLimitBytes, label: `límite ${fmtBytes(memLimitBytes)}` } : null), [memLimitBytes]);
+  const diskThreshold = useMemo(() => (quotaBytes ? { value: quotaBytes, label: `cuota ${fmtBytes(quotaBytes)}` } : null), [quotaBytes]);
 
   if (q.isLoading) {
     return (
@@ -261,13 +261,13 @@ function HistoryView({ serviceId, service, hours }: { serviceId: string; service
           icon={<Cpu size={12} />}
           label="CPU media"
           value={cpuAvg !== null ? fmtCores(cpuAvg) : '—'}
-          sub={cpuMax > 0 ? `pico ${fmtCores(cpuMax)}` : cpus ? `límite ${cpus} núcl.` : undefined}
+          sub={cpuMax > 0 ? `pico ${fmtCores(cpuMax)}` : cpus ? `límite ${fmtNum(cpus)} ${cpus === 1 ? 'núcleo' : 'núcleos'}` : undefined}
         />
         <Tile
           icon={<MemoryStick size={12} />}
           label="RAM media"
           value={memAvg !== null ? fmtBytes(memAvg) : '—'}
-          sub={memMax > 0 ? `pico ${fmtBytes(memMax)}` : memoryMb ? `límite ${memoryMb} MB` : undefined}
+          sub={memMax > 0 ? `pico ${fmtBytes(memMax)}` : memoryMb ? `límite ${fmtMb(memoryMb)}` : undefined}
         />
         <Tile icon={<Network size={12} />} label="Red total" value={fmtBytes(rxTotal + txTotal)} sub={`↓ ${fmtBytes(rxTotal)} · ↑ ${fmtBytes(txTotal)}`} />
         <Tile
@@ -278,7 +278,7 @@ function HistoryView({ serviceId, service, hours }: { serviceId: string; service
             diskDelta !== null && Math.abs(diskDelta) > 1024
               ? `${diskDelta >= 0 ? '+' : '−'}${fmtBytes(Math.abs(diskDelta))} en el periodo`
               : quotaBytes
-                ? `cuota ${diskMb} MB`
+                ? `cuota ${fmtBytes(quotaBytes)}`
                 : undefined
           }
         />

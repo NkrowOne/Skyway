@@ -3,7 +3,7 @@ import { fmtMoney } from '../../utils';
 import { Segmented } from '../ui';
 import { importesDeCobro } from './contabilidad';
 
-/** Al marcar como pagada una factura rectificada: qué importe pagó el cliente. Con un solo importe posible no hay nada que elegir. */
+/** Al marcar como cobrada una factura rectificada: qué importe pagó el cliente. Con un solo importe posible no hay nada que elegir. */
 export function ImporteCobrado({
   inv,
   value,

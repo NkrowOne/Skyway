@@ -316,9 +316,21 @@ export const QUOTE_STATUS_TONE: Record<QuoteStatus, Tone> = {
   sent: 'info',
   changes_requested: 'warn',
   accepted: 'ok',
-  rejected: 'err',
-  expired: 'warn',
+  // Cerrados: no hay nada que atender, así que no llaman la atención en la lista.
+  rejected: 'neutral',
+  expired: 'neutral',
   cancelled: 'neutral',
+};
+
+/** Los mismos estados como filtro de la lista. */
+export const QUOTE_STATUS_PLURAL: Record<QuoteStatus, string> = {
+  draft: 'Borradores',
+  sent: 'Enviados',
+  changes_requested: 'Cambios pedidos',
+  accepted: 'Aceptados',
+  rejected: 'Rechazados',
+  expired: 'Caducados',
+  cancelled: 'Cancelados',
 };
 
 /** Orden de los filtros de la lista: el del recorrido de un presupuesto. */
@@ -339,6 +351,9 @@ export const REQUEST_STATUS_LABEL: Record<RequestStatus, string> = {
   done: 'Resuelta',
   archived: 'Archivada',
 };
+
+/** Los mismos estados como filtro de la lista. */
+export const REQUEST_STATUS_PLURAL: Record<RequestStatus, string> = { new: 'Nuevas', in_progress: 'En curso', done: 'Resueltas', archived: 'Archivadas' };
 
 export const REQUEST_STATUS_TONE: Record<RequestStatus, Tone> = {
   new: 'info',

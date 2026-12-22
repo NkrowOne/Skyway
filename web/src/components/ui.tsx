@@ -361,7 +361,7 @@ export function PageHeader({
   className?: string;
 }) {
   return (
-    <header className={cx('flex flex-wrap items-end justify-between gap-x-4 gap-y-3 max-sm:items-center', className)}>
+    <header className={cx('flex min-h-9 flex-wrap items-end justify-between gap-x-4 gap-y-3 max-sm:items-center', className)}>
       <div className="min-w-0">
         {eyebrow && (
           // En el móvil sobra: la barra de arriba ya dice dónde estás.
@@ -517,6 +517,7 @@ export function MenuItem({
   children,
   danger,
   active,
+  disabled,
   className,
 }: {
   onClick?: () => void;
@@ -524,6 +525,7 @@ export function MenuItem({
   children: React.ReactNode;
   danger?: boolean;
   active?: boolean;
+  disabled?: boolean;
   className?: string;
 }) {
   return (
@@ -531,8 +533,9 @@ export function MenuItem({
       type="button"
       role="menuitem"
       onClick={onClick}
+      disabled={disabled}
       className={cx(
-        'flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors duration-[--dur-1]',
+        'flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors duration-[--dur-1] disabled:opacity-45',
         danger ? 'text-err hover:bg-err/10' : active ? 'bg-surface2 text-txt' : 'text-sub hover:bg-surface2 hover:text-txt',
         className,
       )}
@@ -1043,11 +1046,14 @@ export function Tabs({
   tabs,
   active,
   onChange,
+  enPagina,
   className,
 }: {
   tabs: { key: string; label: string }[];
   active: string;
   onChange: (key: string) => void;
+  /** Bajo el título de una página: la primera pestaña empieza en su misma vertical. */
+  enPagina?: boolean;
   className?: string;
 }) {
   const listRef = useRef<HTMLDivElement>(null);
@@ -1062,7 +1068,9 @@ export function Tabs({
     if (!c || !el) return;
     // La marca de la pestaña activa es el guion del logo: corto y bajo el
     // principio de la etiqueta, no una raya de lado a lado.
-    setBar({ left: el.offsetLeft + 14, width: Math.min(18, el.offsetWidth - 28) });
+    const { paddingLeft, paddingRight } = getComputedStyle(el);
+    const izquierda = parseFloat(paddingLeft);
+    setBar({ left: el.offsetLeft + izquierda, width: Math.min(18, el.offsetWidth - izquierda - parseFloat(paddingRight)) });
     // Mantiene visible la pestaña activa cuando la fila desborda (drawer estrecho
     // con muchas pestañas), sin arrastrar el scroll de la página.
     const left = el.offsetLeft;
@@ -1076,9 +1084,9 @@ export function Tabs({
       ref={listRef}
       role="tablist"
       style={mascara}
-      className={cx('relative flex gap-0.5 overflow-x-auto border-b border-line px-2 [scrollbar-width:none]', className)}
+      className={cx('relative flex gap-0.5 overflow-x-auto border-b border-line [scrollbar-width:none]', !enPagina && 'px-2', className)}
     >
-      {tabs.map((t) => (
+      {tabs.map((t, i) => (
         <button
           key={t.key}
           data-tab-key={t.key}
@@ -1089,6 +1097,7 @@ export function Tabs({
             // La fila desplaza en horizontal y recorta lo que sobresale: el
             // anillo de foco va por dentro para que se vea entero.
             'shrink-0 whitespace-nowrap rounded-lg px-3.5 py-2.5 text-sm transition-colors duration-150 focus-visible:outline-offset-[-2px]',
+            enPagina && i === 0 && 'pl-0',
             active === t.key ? 'font-semibold text-txt' : 'text-sub hover:text-txt',
           )}
         >
