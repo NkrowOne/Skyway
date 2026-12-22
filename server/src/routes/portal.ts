@@ -371,6 +371,8 @@ const acceptSchema = z.object({
   acceptLegal: z.literal(true, { errorMap: () => ({ message: 'Es necesario aceptar el contrato de encargo del tratamiento y las condiciones de dominios.' }) }),
   legalVersions: z.record(z.enum(ID_DOCUMENTOS), z.string().max(40)),
   legalHashes: huellasVistasSchema,
+  // Versión de la nota sobre recomendaciones que muestra la página (`ofertas.ts`).
+  offersNotice: z.string().trim().regex(/^[\w.-]{1,40}$/).optional(),
 });
 
 const legalAcceptSchema = z.object({

@@ -536,7 +536,7 @@ function pasoDatos(s: SupresionRow): boolean {
     if (conFacturas || conDeuda) {
       // Con deuda se conservan, bloqueados, los datos para cobrar (Legal, art. 17.3.e).
       negocioRun(
-        "UPDATE workspaces SET notes = NULL, contact_name = NULL, contact_phone = NULL, tags = '[]', status = 'suspended' WHERE id = ?",
+        "UPDATE workspaces SET notes = NULL, contact_name = NULL, contact_phone = NULL, tags = '[]', offers_rejected_at = NULL, offers_informed_at = NULL, status = 'suspended' WHERE id = ?",
         s.workspace_id,
       );
       if (!conDeuda) anonimizarCuenta(s);

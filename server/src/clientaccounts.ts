@@ -16,6 +16,7 @@ import { suscribirExcesoDelPlan } from './tope';
 import { UserRow, WorkspaceRow } from './types';
 import { hashPassword, randomToken } from './util';
 import { normalizeTags } from './workspacetags';
+import { anotarSinOfertas, llevaEtiquetaDeOfertas, sinEtiquetaDeOfertas } from './ofertas';
 
 export interface EnsureClientAccountInput {
   workspaceId?: string | null;
@@ -152,9 +153,10 @@ export function ensureClientAccount(input: EnsureClientAccountInput): EnsureClie
   const contactPhone = limpio(input.contactPhone, 40);
   if (contactName) fields.contact_name = contactName;
   if (contactPhone) fields.contact_phone = contactPhone;
-  const tags = normalizeTags(input.tags);
+  const tags = normalizeTags(sinEtiquetaDeOfertas(input.tags ?? []));
   if (tags.length > 0) fields.tags = JSON.stringify(tags);
   updateWorkspace(ws.id, fields);
+  if (llevaEtiquetaDeOfertas(input.tags ?? [])) anotarSinOfertas(ws.id);
 
   let owner: UserRow | null = null;
   let ownerCreated = false;

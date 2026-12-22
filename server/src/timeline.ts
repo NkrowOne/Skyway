@@ -234,6 +234,8 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
   },
   client_onboarded_mail: { cat: 'mail', admin: 'Correo activado en el alta' },
   workspace_updated: { cat: 'account', admin: 'Cuenta modificada' },
+  // Solo para la administración: el detalle dice cuándo y cómo lo pidió el cliente.
+  workspace_offers_changed: { cat: 'account', admin: 'Preferencia sobre ofertas cambiada' },
   workspace_suspended: {
     cat: 'account',
     admin: 'Cuenta suspendida',

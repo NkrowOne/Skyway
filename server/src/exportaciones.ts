@@ -24,6 +24,7 @@ import { backupSupported, createBackup, deleteBackup, resolveBackupFile } from '
 import { brandName, portalPublicUrl, sendBrandMail } from './brandmail';
 import { config } from './config';
 import { exigirCuentaViva } from './cuentasuprimida';
+import { estadoOfertas } from './ofertas';
 import { mailReady } from './correo';
 import { DocumentoError, documentosDeCliente, ficherosDe, leerFichero, nombreFichero } from './documentos';
 import {
@@ -327,7 +328,8 @@ async function* piezas(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): A
     .filter((u) => u.role === 'owner' || u.role === 'member')
     .map((u) => ({ email: u.email, rol: u.role === 'owner' ? 'propietario' : 'miembro', alta: u.created_at }));
   const codigo = (ws as WorkspaceRow & { client_code?: string | null }).client_code ?? null;
-  yield json('cuenta.json', { ...portalAccount(ws), codigoCliente: codigo, equipo });
+  const ofertas = estadoOfertas(ws);
+  yield json('cuenta.json', { ...portalAccount(ws), codigoCliente: codigo, ofertas: { estado: ofertas.state, fecha: ofertas.at }, equipo });
 
   // Presupuestos que el cliente ve (sin borradores ni notas internas), con su PDF.
   const presupuestos = portalQuoteSummaries(ws.id, 1000);

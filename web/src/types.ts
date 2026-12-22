@@ -321,6 +321,12 @@ export interface WorkspacePlanRef {
   interval: BillingInterval;
 }
 
+/** Recomendación de otros servicios: si el cliente está informado, se ha opuesto o no consta. */
+export interface EstadoOfertas {
+  state: 'informado' | 'sin_ofertas' | 'sin_informar';
+  at: number | null;
+}
+
 export interface Workspace {
   id: string;
   name: string;
@@ -335,6 +341,8 @@ export interface Workspace {
   /** Persona de contacto y teléfono de la cuenta (alta de cliente y presupuestos). */
   contact_name?: string | null;
   contact_phone?: string | null;
+  /** Si se le pueden recomendar otros servicios (solo para la administración). */
+  offers?: EstadoOfertas;
   billing_day: number;
   /** Descuento comercial (%) de la cuenta; null = hereda el del plan. */
   discount_pct: number | null;

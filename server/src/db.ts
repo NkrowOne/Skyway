@@ -1028,6 +1028,12 @@ export function initDb(): void {
   ensureColumn('workspaces', 'contact_phone', 'TEXT');
   // Etiquetas con las que el operador clasifica a sus clientes (lista JSON; internas).
   ensureColumn('workspaces', 'tags', "TEXT NOT NULL DEFAULT '[]'");
+  // Desde cuándo pide el cliente no recibir ofertas (`ofertas.ts`); NULL = no lo ha pedido.
+  ensureColumn('workspaces', 'offers_rejected_at', 'INTEGER');
+  // Cuándo leyó, al aceptar un presupuesto, que puede oponerse; NULL = no consta.
+  ensureColumn('workspaces', 'offers_informed_at', 'INTEGER');
+  // La etiqueta «sin ofertas» que ya estuviera puesta a mano pasa a la columna.
+  stmt(`UPDATE workspaces SET offers_rejected_at = ? WHERE offers_rejected_at IS NULL AND lower(tags) LIKE '%"sin ofertas"%'`).run(now());
   // Presupuestos (no son documentos fiscales: serie propia PRE-<año>-<nnnn>). El
   // cliente ve siempre la última versión ENVIADA (`quote_versions`), nunca el
   // borrador en curso. Del enlace público se guarda el hash para buscarlo y el

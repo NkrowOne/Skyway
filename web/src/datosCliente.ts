@@ -1,4 +1,5 @@
 /** Fin del contrato, copia y supresión de los datos de una cuenta: lo que decide la pestaña «Datos» (`supresion.ts` del servidor). */
+import type { EstadoOfertas } from './types';
 import { fmtDate } from './utils';
 
 export interface Exportacion {
@@ -27,6 +28,21 @@ export interface EstadoDatos {
   descargaHasta: number | null;
   deuda: boolean;
   supresion: Supresion | null;
+}
+
+export const SIN_INFORMAR: EstadoOfertas = { state: 'sin_informar', at: null };
+
+export const ESTADO_OFERTAS = {
+  informado: { tone: 'ok', label: 'Informado' },
+  sin_ofertas: { tone: 'warn', label: 'Sin ofertas' },
+  sin_informar: { tone: 'neutral', label: 'Sin informar' },
+} as const;
+
+/** Si se le pueden recomendar otros servicios, en una frase. */
+export function textoOfertas({ state, at }: EstadoOfertas): string {
+  if (state === 'sin_ofertas' && at !== null) return `El cliente pidió el ${fmtDate(at)} no recibir recomendaciones de otros servicios.`;
+  if (state === 'informado' && at !== null) return `Informamos al cliente el ${fmtDate(at)}, así que podemos recomendarle otros servicios.`;
+  return 'Todavía no hemos informado al cliente. Solo podemos recomendarle otros servicios si pregunta.';
 }
 
 export type Via = 'correo_cuenta' | 'sesion_cliente' | 'fin_contrato';
