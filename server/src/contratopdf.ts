@@ -334,7 +334,7 @@ export async function renderDocumentoPdf(d: DocumentoPdf): Promise<Buffer> {
       raya(x + 12, x + col - 12, inicio - 64, TINTA_2, 0.5);
       if (f.nuestra) recuadro = { pagina: paginas.length - 1, caja: [x + 12, inicio - 76, col - 24, 62].map(n).join(' ') };
       let cy = inicio - 90;
-      texto(x, cy, 'Firma y fecha. En línea, constan en el justificante.', 8, false, TINTA_2);
+      texto(x, cy, f.nuestra ? 'Firmado en la fecha que figura en la cabecera.' : 'Firma y fecha. En línea, constan en el justificante.', 8, false, TINTA_2);
       cy -= 16;
       for (const l of lineasDe(f.nombre, col, CUERPO, true)) {
         pinta(l, x, cy, CUERPO);

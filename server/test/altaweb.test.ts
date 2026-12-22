@@ -321,6 +321,27 @@ describe('página del dominio (portal)', () => {
     expect((await call('GET', `/api/portal/altas/${'x'.repeat(43)}`, {})).status).toBe(401);
   });
 
+  it('sin ningún nombre libre que proponer: el alta sigue y el cliente escribe el suyo', async () => {
+    for (const b of ['tallerlopez', 'taller-lopez', 'tallerlopezmadrid', 'tallerlopez-madrid']) for (const e of ['es', 'com']) reg.ocupados.add(`${b}.${e}`);
+    const { quoteId, email } = await contratarYCobrar({ conDominio: true, negocio: 'Taller López' });
+    const token = tokenDe(email);
+    const r = await call('GET', `/api/portal/altas/${token}`, portal);
+    expect(r.json.alta).toMatchObject({ estado: 'esperando_dominio', puedeElegir: true, opciones: [] });
+    const correos = correosA(email).filter((c) => c.subject.includes('Elige el nombre de tu web'));
+    expect(correos).toHaveLength(1);
+    expect(correos[0].html).toContain('Escribe el que prefieras');
+    expect(correos[0].html).not.toContain('entre estos nombres');
+    const e = await call('POST', `/api/portal/altas/${token}/elegir`, portal, { dominio: 'motoreslopez.es' });
+    expect(e.status, JSON.stringify(e.json)).toBe(200);
+    expect(altaDe(quoteId)).toMatchObject({ dominio: 'motoreslopez.es', registrador: 'dondominio' });
+  });
+
+  it('una razón social larga llega entera a la cuenta', async () => {
+    const largo = 'Panadería y Pastelería Artesanal Hermanos Fernández de Villavicencio y Sucesores de Jerez SL';
+    const { workspaceId } = await contratarYCobrar({ conDominio: true, negocio: largo });
+    expect(getWorkspace(workspaceId)!.name).toBe(largo);
+  });
+
   it('elegir por debajo del tope: compra una sola vez, publica la maqueta limpia, crea el buzón y termina', async () => {
     const { quoteId, email, workspaceId } = await contratarYCobrar({ conDominio: true, negocio: 'Horno Sevilla' });
     const token = tokenDe(email);
@@ -375,6 +396,8 @@ describe('página del dominio (portal)', () => {
     const final = correosA(email).find((c) => c.subject.startsWith('Tu web y tu correo ya están activos'))!;
     expect(final.html).toContain('/conectar/');
     expect(final.html).toContain('copia esta dirección');
+    expect(final.html).toContain('href="https://www.nubimio.test/clientes/primeros-pasos"');
+    expect(final.text).toContain('Guía de primeros pasos: https://www.nubimio.test/clientes/primeros-pasos');
 
     // Caduca: 7 días después de cerrar el alta el enlace ya no abre nada.
     const { enlaceCaducado } = await import('../src/altaweb');
