@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EstadoDatos, Supresion, avisoArchivados, pasosDe, pideRenuncia, queQueda, textoFin, textoStripe, viasPosibles } from '../src/datosCliente';
+import { EstadoDatos, Supresion, avisoArchivados, pasosDe, pideRenuncia, queQueda, textoFin, textoOfertas, textoStripe, viasPosibles } from '../src/datosCliente';
 
 const DIA = 86_400_000;
 const AHORA = Date.UTC(2027, 0, 20, 12);
@@ -40,6 +40,12 @@ describe('pestaña «Datos» de la cuenta', () => {
 
   it('los pasos que faltan salen pendientes', () => {
     expect(pasosDe(supresion({ pasos: { correo: { hecho: true } } })).map((p) => p.hecho)).toEqual([true, false, false]);
+  });
+
+  it('dice si se le pueden recomendar otros servicios', () => {
+    expect(textoOfertas({ state: 'sin_informar', at: null })).toBe('Todavía no hemos informado al cliente. Solo podemos recomendarle otros servicios si pregunta.');
+    expect(textoOfertas({ state: 'informado', at: AHORA })).toMatch(/^Informamos al cliente el .+, así que podemos recomendarle otros servicios\.$/);
+    expect(textoOfertas({ state: 'sin_ofertas', at: AHORA })).toMatch(/^El cliente pidió el .+ no recibir recomendaciones de otros servicios\.$/);
   });
 
   it('el texto del contrato dice si sigue activo o hasta cuándo se descarga', () => {

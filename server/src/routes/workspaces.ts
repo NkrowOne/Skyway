@@ -41,6 +41,7 @@ import {
 } from '../db';
 import { MAX_NOMBRE_CUENTA } from '../clientaccounts';
 import { registrarFinContrato } from '../legal';
+import { exigirCuentaViva } from '../cuentasuprimida';
 import { dockerAvailable } from '../docker/client';
 import { dockerSnapshot } from '../docker/sampler';
 import { mailwayConfigured, releaseWorkspaceClient } from '../mailway';
@@ -53,7 +54,8 @@ import { PasswordLinkError, sendPasswordLink } from '../passwordlinks';
 import { dentroDelLimite, limiteAltasEquipoDia, limiteAltasEquipoHora, rateLimit } from '../ratelimit';
 import { UserRow, WorkspaceRow } from '../types';
 import { hashPasswordAsync } from '../util';
-import { MAX_TAGS, MAX_TAG_LENGTH, normalizeTags, parseTags } from '../workspacetags';
+import { MAX_TAGS, MAX_TAG_LENGTH, normalizeTags } from '../workspacetags';
+import { ETIQUETA_SIN_OFERTAS, anotarSinOfertas, estadoOfertas, etiquetasDeCuenta, llevaEtiquetaDeOfertas, retirarSinOfertas, sinEtiquetaDeOfertas, sinOfertasDesde } from '../ofertas';
 
 const HOUR_MS = 3_600_000;
 
@@ -104,9 +106,19 @@ const patchWorkspaceSchema = z.object({
   // Clasificación del operador: la lista entera sustituye a la anterior ([] las quita).
   tags: z
     .array(z.string().trim().min(1).max(MAX_TAG_LENGTH, `Cada etiqueta admite ${MAX_TAG_LENGTH} caracteres como máximo.`))
-    .max(MAX_TAGS, `Una cuenta admite ${MAX_TAGS} etiquetas como máximo.`)
+    // «sin ofertas» viaja en la lista que lee el panel, pero no cuenta (`ofertas.ts`).
+    .max(MAX_TAGS + 1)
+    .refine((t) => sinEtiquetaDeOfertas(t).length <= MAX_TAGS, `Una cuenta admite ${MAX_TAGS} etiquetas como máximo.`)
     .optional(),
 });
+
+/** Cambio de ofertas a petición del cliente: `request` dice cuándo y cómo lo pidió. */
+const ofertasSchema = z
+  .object({
+    rejected: z.boolean(),
+    request: z.string().trim().min(5, 'Indica la fecha y la vía de la petición.').max(200, 'La petición admite 200 caracteres como máximo.'),
+  })
+  .strict();
 
 /** Lo que cambia el consumo de la cuenta (para la vista previa del reparto). */
 const consumoSchema = patchWorkspaceSchema.pick({
@@ -152,7 +164,7 @@ function publicWorkspace(ws: WorkspaceRow, esAdmin: boolean) {
   // El servidor que la aloja también es del operador: el propietario no lo necesita.
   // Las etiquetas y si tiene la IA activada sirven al operador para clasificar su lista.
   const interno = esAdmin
-    ? { notes: ws.notes, tags: parseTags(ws.tags), ai_enabled: ws.ai_enabled ?? 0, dunning_exempt: ws.dunning_exempt ?? 0, server_id: ws.server_id ?? null }
+    ? { notes: ws.notes, tags: etiquetasDeCuenta(ws), offers: estadoOfertas(ws), ai_enabled: ws.ai_enabled ?? 0, dunning_exempt: ws.dunning_exempt ?? 0, server_id: ws.server_id ?? null }
     : {};
   return {
     id: ws.id,
@@ -306,6 +318,10 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
       if (errorNif) return reply.code(400).send({ error: errorNif, code: 'invalid_tax_id' });
     }
 
+    // Añadir «sin ofertas» a mano anota el rechazo del cliente (Atención lo hace el
+    // día que lo pide). Quitarla de la lista no lo retira.
+    const rechazaOfertas = !!body.tags && llevaEtiquetaDeOfertas(body.tags) && sinOfertasDesde(ws) === null;
+
     const fields: Record<string, unknown> = {};
     // Instante único para el cambio de plan: el `plan_since` de la cuenta y el
     // corte del historial por tramos tienen que caer en el MISMO milisegundo, o el
@@ -338,7 +354,7 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     // Presupuestos y solicitudes
     if (body.contactName !== undefined) fields.contact_name = body.contactName || null;
     if (body.contactPhone !== undefined) fields.contact_phone = body.contactPhone || null;
-    if (body.tags !== undefined) fields.tags = JSON.stringify(normalizeTags(body.tags));
+    if (body.tags !== undefined) fields.tags = JSON.stringify(normalizeTags(sinEtiquetaDeOfertas(body.tags)));
 
     if (body.consumptionMode !== undefined) fields.consumption_mode = body.consumptionMode;
     if (body.cpuCeiling !== undefined) fields.cpu_ceiling = body.cpuCeiling;
@@ -377,6 +393,7 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     let conLimiteNuevo: string[] = [];
     transaction(() => {
       updateWorkspace(id, fields);
+      if (rechazaOfertas) anotarSinOfertas(id, ahora);
       if (cambiaPlan) recordPlanChange(id, (body.planId || null) as string | null, ahora);
       if (consumo.suscribir) suscribirExcesoDelPlan(getWorkspace(id)!, consumo.plan, ahora);
       if (reparto) conLimiteNuevo = escribirReparto(reparto);
@@ -395,6 +412,9 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
       const antes = ws.plan_id ? getPlan(ws.plan_id)?.name ?? ws.plan_id : 'sin plan';
       const despues = body.planId ? getPlan(body.planId)?.name ?? body.planId : 'sin plan';
       audit(req, 'workspace_plan_changed', { type: 'workspace', id, detail: `${antes} → ${despues}` });
+    }
+    if (rechazaOfertas) {
+      audit(req, 'workspace_offers_changed', { type: 'workspace', id, detail: `Sin ofertas · etiqueta «${ETIQUETA_SIN_OFERTAS}»` });
     }
     if (body.status === 'suspended') {
       audit(req, 'workspace_suspended', { type: 'workspace', id, detail: ws.name });
@@ -429,6 +449,21 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
       // Solo si el cambio ha puesto o movido el tope: lo que se ha repartido.
       ...(reparto ? { reparto, aplicados: aplicacion.aplicados, pendientes: aplicacion.pendientes } : {}),
     };
+  });
+
+  // Ofertas de otros servicios: la administración anota lo que el cliente ha
+  // pedido por otra vía. Con sesión del navegador: es la única forma de retirar
+  // un rechazo, y un agente o una clave no pueden decidirlo.
+  app.put('/api/workspaces/:id/offers', { preHandler: [requireSession, requireAdmin] }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const ws = getWorkspace(id);
+    if (!ws) return reply.code(404).send({ error: 'Workspace no encontrado' });
+    const body = ofertasSchema.parse(req.body);
+    exigirCuentaViva(id);
+    if (body.rejected) anotarSinOfertas(id);
+    else retirarSinOfertas(id);
+    audit(req, 'workspace_offers_changed', { type: 'workspace', id, detail: `${body.rejected ? 'Sin ofertas' : 'Ofertas permitidas'} · ${body.request}` });
+    return { offers: estadoOfertas(getWorkspace(id)!) };
   });
 
   // Vista previa del reparto: qué límite recibiría cada servicio si la cuenta
