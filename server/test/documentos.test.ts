@@ -31,7 +31,7 @@ import { savePortalSettings } from '../src/brandmail';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
 import { config } from '../src/config';
 import { closeDb, createUser, createWorkspaceRow, initDb, insertApiToken, insertPortalKey, listAudit, listWorkspaceUsers, negocioAll, negocioGet, negocioRun, updateWorkspace } from '../src/db';
-import { CODIGO_INTENTOS, CODIGO_TTL_MS, MAX_PDF_BYTES, documentosTick, errorPdf, firmasDe, getDocumento, leerFichero, registroIntegro, suprimirDocumentos } from '../src/documentos';
+import { CODIGO_INTENTOS, CODIGO_TTL_MS, MAX_PDF_BYTES, conexionDe, documentosTick, errorPdf, firmasDe, getDocumento, leerFichero, registroIntegro, suprimirDocumentos } from '../src/documentos';
 import { cuentaConContrato, estadoLegalDe, registrarFinContrato } from '../src/legal';
 import { activarLegalWeb, sincronizarLegalWeb } from '../src/legalweb';
 import { plantillaDe, rellenar, mismosSubencargados } from '../src/plantillasdocumentos';
@@ -176,6 +176,12 @@ describe('plantillas', () => {
 });
 
 describe('firma en línea', () => {
+  it('el justificante dice desde dónde firmó el cliente, nunca quien firma por Nubimio', () => {
+    const desde = { ip: '203.0.113.9', ua: 'Navegador' };
+    expect(conexionDe({ parte: 'cliente', ...desde })).toEqual(['- **Dirección IP:** 203.0.113.9', '- **Navegador:** Navegador']);
+    expect(conexionDe({ parte: 'nubimio', ...desde })).toEqual([]);
+  });
+
   it('de principio a fin: código, firma, justificante, copia por correo y contrato aceptado', async () => {
     const g = await generar();
     const id = g.json.documento.id;

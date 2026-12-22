@@ -1397,6 +1397,16 @@ const HECHOS: Record<string, string> = {
 const FUERA_DEL_JUSTIFICANTE = new Set(['descargado', 'subencargados_distintos', 'subencargados_motivo']);
 export const nombreHecho = (tipo: string): string => HECHOS[tipo] ?? tipo;
 
+/**
+ * Desde dónde se firmó, para el justificante: solo la firma del cliente. La IP de
+ * quien firma por Nubimio es un dato personal suyo que el cliente no necesita
+ * (Legal, 22-12-2026); sigue en el registro de la firma.
+ */
+export function conexionDe(f: Pick<FirmaRow, 'parte' | 'ip' | 'ua'>): string[] {
+  if (f.parte !== 'cliente') return [];
+  return [f.ip && `- **Dirección IP:** ${f.ip}`, f.ua && `- **Navegador:** ${f.ua}`].filter((l): l is string => !!l);
+}
+
 async function crearJustificante(d: DocumentoRow): Promise<void> {
   if (ficherosDe(d.id).some((f) => f.clase === 'justificante')) return;
   const ficheros = ficherosDe(d.id);
@@ -1413,8 +1423,7 @@ async function crearJustificante(d: DocumentoRow): Promise<void> {
         `- **${f.metodo === 'papel' || f.metodo === 'certificado' ? 'Recibida el' : 'Fecha'}:** ${fechaPrueba(f.at)}`,
         f.correo && f.parte === 'cliente' && `- **Correo:** ${f.correo}`,
         f.codigo_enviado_at && f.codigo_validado_at && `- **Código:** enviado el ${fechaPrueba(f.codigo_enviado_at)} y validado el ${fechaPrueba(f.codigo_validado_at)}`,
-        f.ip && `- **Dirección IP:** ${f.ip}`,
-        f.ua && `- **Navegador:** ${f.ua}`,
+        ...conexionDe(f),
         f.declaracion && `- **Declaración:** ${f.declaracion}`,
       ]
         .filter(Boolean)
