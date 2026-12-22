@@ -6,7 +6,7 @@ import { Button, Chip, ErrorState, Field, Modal, Segmented, Skeleton, useToast }
 import {
   AI_PROVIDERS, AiBillingMode, AiModelPriceFull, AiModelPricesFull, AiProvidersConfig, CACHE_WRITE_FALLBACK, CACHE_WRITE_LABEL, PROVIDER_LABEL, PROVIDER_VENDOR,
 } from '../../aitypes';
-import { cx, fmtDate } from '../../utils';
+import { cx, fmtDate, fmtMoney } from '../../utils';
 
 /** Céntimos por millón de tokens → unidades de moneda por millón, como texto editable. */
 const perM = (cents: number | null | undefined) => (cents == null ? '' : String(Math.round(cents * 1e4) / 1e6));
@@ -58,6 +58,7 @@ function ProvidersCard() {
   const [accRpm, setAccRpm] = useState('');
   const [keyBudget, setKeyBudget] = useState('');
   const [keyRpm, setKeyRpm] = useState('');
+  const [total, setTotal] = useState('');
   useEffect(() => {
     const d = q.data;
     if (!d) return;
@@ -68,8 +69,10 @@ function ProvidersCard() {
     setAccRpm(d.accountDefaults.accountRateRpm != null ? String(d.accountDefaults.accountRateRpm) : '');
     setKeyBudget(d.accountDefaults.keyBudgetCents != null ? String(d.accountDefaults.keyBudgetCents / 100) : '');
     setKeyRpm(d.accountDefaults.keyRateRpm != null ? String(d.accountDefaults.keyRateRpm) : '');
+    setTotal(String(d.topeTotal.topeCents / 100));
   }, [q.data]);
 
+  const totalCents = centsOrNull(total);
   const save = useMutation({
     mutationFn: () => {
       const payload: Record<string, unknown> = {
@@ -82,6 +85,7 @@ function ProvidersCard() {
           keyBudgetCents: centsOrNull(keyBudget),
           keyRateRpm: intOrNull(keyRpm),
         },
+        ...(totalCents != null ? { topeTotalCents: totalCents } : {}),
       };
       return api.put('/ai/gateway/config', payload);
     },
@@ -130,12 +134,19 @@ function ProvidersCard() {
             <input className="input tnum" inputMode="numeric" value={keyRpm} onChange={(e) => setKeyRpm(e.target.value)} placeholder="Sin límite" />
           </Field>
         </div>
+        <Field
+          label="Tope total de IA al mes"
+          hint={`Coste máximo del mes natural, sumando todas las cuentas. Gastado este mes: ${fmtMoney(q.data.topeTotal.gastoCents)}. Al alcanzarlo, las peticiones de todas las cuentas se rechazan.`}
+          error={totalCents == null ? 'Indica un importe. El tope total no se puede quitar.' : undefined}
+        >
+          <input className="input tnum sm:max-w-xs" inputMode="decimal" value={total} onChange={(e) => setTotal(e.target.value)} />
+        </Field>
         <Field label="Betas de Anthropic permitidas" hint="Separadas por comas. Cualquier otra beta se rechaza, porque puede cambiar el precio sin que el uso lo refleje.">
           <input className="input font-mono text-xs" value={betas} onChange={(e) => setBetas(e.target.value)} spellCheck={false} autoCapitalize="none" />
         </Field>
       </div>
       <div className="mt-3 flex justify-end">
-        <Button size="sm" onClick={() => save.mutate()} loading={save.isPending}>Guardar</Button>
+        <Button size="sm" onClick={() => save.mutate()} loading={save.isPending} disabled={totalCents == null}>Guardar</Button>
       </div>
     </section>
   );

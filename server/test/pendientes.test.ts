@@ -22,6 +22,7 @@ vi.mock('../src/mailer', async (importOriginal) => {
 });
 
 import { setGeminiApiKey, setGlobalBillingMode } from '../src/aigateway';
+import { guardarTopeTotal } from '../src/topeia';
 import { buildApp } from '../src/app';
 import { auditSystem } from '../src/audit';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
@@ -590,6 +591,15 @@ describe('elementos de la bandeja', () => {
     expect(el(b, `ia:tope:${ws.id}`).titulo).toContain('90 %');
     expect(el(b, `ia:tope:${ws.id}`).detalle).toContain('90,00');
     expect(JSON.stringify(b)).not.toContain('12,34');
+    expect(deTipo(b, 'ia_tope_total')).toEqual([]);
+
+    // Tope total del operador: primero el aviso y, al alcanzarlo, urgente. Nunca el importe.
+    guardarTopeTotal(1_500);
+    expect(el(await bandeja(), 'ia:tope_total')).toMatchObject({ gravedad: 'atencion', titulo: 'IA al 82 % del tope total' });
+    guardarTopeTotal(1_234);
+    expect(el(await bandeja(), 'ia:tope_total')).toMatchObject({ gravedad: 'urgente' });
+    expect(JSON.stringify(await bandeja())).not.toContain('12,34');
+    guardarTopeTotal(5_000);
 
     // 100 €: el servicio del cliente está parado.
     uso(10_000 * 1e6, 1_234 * 1e6);
