@@ -135,8 +135,8 @@ borrarla en «Application Keys» si ya no se usa.
 6,95 USD por TB al mes, con los primeros 10 GB gratis. Las descargas son
 gratuitas hasta 3 veces el promedio mensual de datos almacenados. Lo que
 descargan las copias (la comprobación mensual del 5 % de los datos, la
-restauración de prueba mensual de la base del panel, los kits y las
-restauraciones) queda lejos de ese límite, de modo que en la práctica las
+restauración de prueba mensual de la base del panel, con la lectura de los
+volcados de los proyectos, los kits y las restauraciones) queda lejos de ese límite, de modo que en la práctica las
 descargas no tienen coste. Por ejemplo, 200 GB de copias suponen unos 1,40 USD
 al mes.
 
@@ -568,7 +568,11 @@ Skyway y Mailway cambian; las copias se pensaron para eso:
   hizo: los `*.key` de la carpeta de datos de Skyway (`servers.key`,
   `ai-keys.key`, `mail-secrets.key`…) y el `.secret` del panel de Mailway. Sin
   ellas, lo cifrado en las bases (credenciales, la lista de bajas) no se
-  podría leer tras restaurar. Si algo falla, avisa. El panel muestra la última.
+  podría leer tras restaurar. Además lee enteros, desde el destino, los
+  **volcados de las bases de los proyectos** y comprueba que están completos
+  (`prueba-volcados.sh`): no los carga en una base, para no gastar la memoria
+  del servidor en producción. Una base que no tenga volcado en esa copia se
+  menciona en el resultado. Si algo falla, avisa. El panel muestra la última.
 - `sudo skyway copias comprobar` hace las dos cosas a demanda.
 - Con el bloqueo de objetos, lo que se retira no se borra al momento: queda
   como versión antigua hasta que la regla de ciclo de vida la borra (31 días).
@@ -577,6 +581,33 @@ Skyway y Mailway cambian; las copias se pensaron para eso:
   conservaría, y se facturaría, para siempre.
 - Orientación: la primera copia ocupa algo menos que los datos (restic
   comprime); cada noche se suma solo lo nuevo.
+
+### 8.1 Dejar un proyecto fuera de las copias externas
+
+Cuando el dueño de los datos no autoriza el destino:
+
+```bash
+sudo skyway copias proyectos-excluidos excluir prj_…   # desde la próxima copia
+sudo skyway copias proyectos-excluidos retirar prj_…   # borra lo ya copiado (pide escribir RETIRAR)
+sudo skyway copias proyectos-excluidos incluir prj_…   # vuelve a entrar
+```
+
+Quedan fuera sus volúmenes, los volcados de sus bases, las imágenes de sus webs
+y las copias locales de sus bases, que viven en la carpeta de datos del panel.
+Con el bloqueo del bucket, lo retirado desaparece del todo unos 31 días después.
+La exclusión se conserva al restaurar en otro servidor, y también si el
+proyecto se borra de Skyway y queda algún volumen suyo: sus servicios y
+volúmenes se anotan al excluirlo y se ponen al día en cada copia. Un volumen
+que comparta con otro proyecto se sigue copiando y no se retira. Desde entonces, ese
+proyecto depende solo de las copias locales, en el mismo disco.
+
+**Lo que no alcanza:**
+
+- La base del panel (nombre del proyecto, variables, datos de contacto y de
+  facturación) sigue en las copias.
+- Las copias locales de sus bases que ya iban dentro de los datos del panel en
+  copias anteriores: caducan con ellas, en 7 meses como máximo.
+- El correo: los buzones de todos los clientes comparten almacén.
 
 ## 9. Seguridad y bloqueo de objetos
 
@@ -727,6 +758,7 @@ comillas). La escriben el panel (§1.0) o `configurar`; se puede editar a mano.
 | `AVISO_URL` | — | Vigilante externo (§1.4) |
 | `IMAGENES` | `si` | `no` para no copiar las imágenes de las webs |
 | `EXCLUIR` | — | Volúmenes que no se copian, separados por espacios |
+| `EXCLUIR_PROYECTOS` | — | Proyectos que no salen del servidor, con sus servicios y volúmenes. Lo escribe `proyectos-excluidos` (§8.1): no lo edites a mano |
 | `PAUSA_MAXIMA` | `900` | Segundos máximos de pausa en la segunda pasada |
 | `FACTURAS_BORRADO` | `no` | `si` borra los paquetes de facturas que han cumplido los seis años (§9.1) |
 | `SKYWAY_DIR` / `MAILWAY_DIR` | detectados | Carpetas de los repositorios (`MAILWAY_DIR=no`: sin Mailway) |

@@ -30,12 +30,14 @@ interface Settings {
   serverIpv6: string | null;
   hasGithubToken: boolean;
   hasTelegramToken: boolean;
+  hasGithubIssuesToken: boolean;
   alertCpuPercent: string | null;
   alertMemPercent: string | null;
   alertSustainMinutes: string | null;
   alertWebhookUrl: string | null;
   alertDiscordUrl: string | null;
   alertTelegramChat: string | null;
+  alertGithubRepo: string | null;
   keepImages: string | null;
 }
 
@@ -212,6 +214,8 @@ export default function SettingsPage() {
   const [discordUrl, setDiscordUrl] = useState('');
   const [telegramToken, setTelegramToken] = useState('');
   const [telegramChat, setTelegramChat] = useState('');
+  const [githubRepo, setGithubRepo] = useState('');
+  const [githubIssuesToken, setGithubIssuesToken] = useState('');
   const [testing, setTesting] = useState(false);
   const [githubTesting, setGithubTesting] = useState(false);
   const [githubTest, setGithubTest] = useState<
@@ -301,7 +305,7 @@ export default function SettingsPage() {
     if (!settings.data) return;
     const s = settings.data.settings;
     const prev = prevServerRef.current;
-    const sync = (key: Exclude<keyof Settings, 'hasGithubToken' | 'hasTelegramToken'>, set: (v: string) => void) => {
+    const sync = (key: Exclude<keyof Settings, 'hasGithubToken' | 'hasTelegramToken' | 'hasGithubIssuesToken'>, set: (v: string) => void) => {
       if (!prev || prev[key] !== s[key]) set(s[key] || '');
     };
     sync('rootDomain', setRootDomain);
@@ -314,6 +318,7 @@ export default function SettingsPage() {
     sync('alertWebhookUrl', setWebhookUrl);
     sync('alertDiscordUrl', setDiscordUrl);
     sync('alertTelegramChat', setTelegramChat);
+    sync('alertGithubRepo', setGithubRepo);
     sync('keepImages', setKeepImages);
     prevServerRef.current = s;
   }, [settings.data]);
@@ -332,6 +337,8 @@ export default function SettingsPage() {
         alertWebhookUrl: webhookUrl,
         alertDiscordUrl: discordUrl,
         alertTelegramChat: telegramChat,
+        alertGithubRepo: githubRepo,
+        ...(githubIssuesToken ? { alertGithubIssuesToken: githubIssuesToken } : {}),
         ...(githubToken ? { githubToken } : {}),
         ...(telegramToken ? { alertTelegramToken: telegramToken } : {}),
       }),
@@ -339,6 +346,7 @@ export default function SettingsPage() {
       queryClient.invalidateQueries({ queryKey: ['settings'] });
       setGithubToken('');
       setTelegramToken('');
+      setGithubIssuesToken('');
       flashSaved();
       toast('Ajustes guardados', 'ok');
     },
@@ -360,6 +368,8 @@ export default function SettingsPage() {
       github: !!githubToken,
       alerts:
         !!telegramToken ||
+        !!githubIssuesToken ||
+        githubRepo !== (s.alertGithubRepo || '') ||
         cpuPct !== (s.alertCpuPercent || '') ||
         memPct !== (s.alertMemPercent || '') ||
         sustainMin !== (s.alertSustainMinutes || '') ||
@@ -367,7 +377,7 @@ export default function SettingsPage() {
         discordUrl !== (s.alertDiscordUrl || '') ||
         telegramChat !== (s.alertTelegramChat || ''),
     };
-  }, [settings.data, githubToken, telegramToken, rootDomain, letsencryptEmail, serverIp, serverIpv6, cpuPct, memPct, sustainMin, webhookUrl, discordUrl, telegramChat]);
+  }, [settings.data, githubToken, telegramToken, githubIssuesToken, githubRepo, rootDomain, letsencryptEmail, serverIp, serverIpv6, cpuPct, memPct, sustainMin, webhookUrl, discordUrl, telegramChat]);
   const dirty = pending.domains || pending.github || pending.alerts;
 
   const discardSettings = () => {
@@ -383,8 +393,10 @@ export default function SettingsPage() {
     setWebhookUrl(s.alertWebhookUrl || '');
     setDiscordUrl(s.alertDiscordUrl || '');
     setTelegramChat(s.alertTelegramChat || '');
+    setGithubRepo(s.alertGithubRepo || '');
     setGithubToken('');
     setTelegramToken('');
+    setGithubIssuesToken('');
   };
 
   const removeGithub = useMutation({
@@ -792,6 +804,31 @@ export default function SettingsPage() {
                   />
                 </Field>
               </div>
+              {/* Encargos a Programación: cada aviso crítico o de atención abre una
+                  incidencia con su arreglo propuesto. Plegado si no está configurado. */}
+              <details className="group animate-details" open={!!githubRepo}>
+                <summary className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-sub hover:text-txt">
+                  <ChevronDown size={12} className="shrink-0 transition-transform duration-200 ease-out group-open:rotate-180" />
+                  Incidencias de GitHub
+                </summary>
+                <div className="details-body mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <Field label="Repositorio" hint="Propietario/nombre. Cada aviso abre una incidencia con su arreglo propuesto">
+                    <input className="input font-mono text-xs" placeholder="propietario/repositorio" value={githubRepo} onChange={(e) => setGithubRepo(e.target.value)} />
+                  </Field>
+                  <Field
+                    label={<>Clave de GitHub {settings.data?.settings.hasGithubIssuesToken && <OkPill label="configurada" />}</>}
+                    hint={settings.data?.settings.hasGithubIssuesToken ? undefined : 'De grano fino, solo para ese repositorio, con Issues de lectura y escritura y con caducidad'}
+                  >
+                    <input
+                      className="input font-mono text-xs"
+                      type="password"
+                      placeholder={settings.data?.settings.hasGithubIssuesToken ? '••••••••  (escribe para reemplazar)' : 'github_pat_…'}
+                      value={githubIssuesToken}
+                      onChange={(e) => setGithubIssuesToken(e.target.value)}
+                    />
+                  </Field>
+                </div>
+              </details>
               {/* Abierto si ya hay uno configurado: plegar un campo con valor lo escondería. */}
               <details className="group animate-details" open={!!webhookUrl}>
                 <summary className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-sub hover:text-txt">

@@ -3,19 +3,21 @@
  * sin el pago, el pedido se cancela sin coste para el cliente: a los
  * `cancelUnpaidDays` días de aceptar se cancela y se avisa a la administración.
  *
- * Solo toca los pedidos que esperan al cobro y no han empezado. Nunca borra ni
+ * Si no se están leyendo los ingresos del banco, espera: no consta un pago
+ * porque nadie lo ha mirado. Solo toca los pedidos que esperan al cobro y no han empezado. Nunca borra ni
  * anula una factura (eso se decide a mano) y nunca escribe al cliente.
  */
 import { fireAlert, fireWorkspaceAlert } from './alerts';
 import { auditSystem } from './audit';
-import { getInvoice, getWorkspace, negocioAll, negocioGet, negocioRun, transaction } from './db';
+import { getInvoice, getWorkspace, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, transaction } from './db';
 import { alCobrarFactura } from './pagos';
 import { QuoteRow, acceptedContent, getQuoteSettings, paymentInstructions } from './quotes';
-import { patronNumero } from './transferencias';
+import { patronNumero, transferenciasAlDia } from './transferencias';
 import { InvoiceRow } from './types';
 import { id } from './util';
 
 const DAY = 86_400_000;
+const CLAVE_RETENIDOS = 'quotes:unpaid_held';
 
 /** Alerta interna (`quote_…`: el cliente no la ve), en la cuenta si la hay. */
 function alertar(q: QuoteRow, a: { severity: 'warning' | 'critical'; type: string; title: string; message: string; explanation: string; dedupeKey: string }): void {
@@ -53,6 +55,12 @@ export function pedidosImpagadosTick(now = Date.now()): void {
        ORDER BY accepted_at ASC LIMIT 200`,
       now - dias * DAY,
     );
+    const alDia = transferenciasAlDia(now);
+    if (alDia) resolveAlertsByDedupe(CLAVE_RETENIDOS);
+    else {
+      retener(candidatos.filter(sePuedeCancelar).length);
+      return;
+    }
     for (const q of candidatos) {
       try {
         if (sePuedeCancelar(q)) cancelar(q, dias, now);
@@ -63,6 +71,19 @@ export function pedidosImpagadosTick(now = Date.now()): void {
   } catch {
     /* aislado: no debe tumbar el resto del ciclo */
   }
+}
+
+/** Sin leer el banco no se cancela nada: el cliente puede haber pagado ya. */
+function retener(pedidos: number): void {
+  if (!pedidos) return;
+  fireAlert({
+    severity: 'warning',
+    type: 'quote_unpaid_held',
+    title: 'Pedidos sin pagar pendientes de cancelar',
+    message: `Hay ${pedidos} ${pedidos === 1 ? 'pedido' : 'pedidos'} con el plazo de pago cumplido y no se ${pedidos === 1 ? 'cancela' : 'cancelan'}: hace más de un día que no se leen bien los ingresos de Qonto.`,
+    explanation: 'Un cliente puede haber pagado sin que conste. Revisa la conexión en Contabilidad → Ajustes → Transferencias con Qonto: la cancelación sigue sola cuando vuelva a leerse.',
+    dedupeKey: CLAVE_RETENIDOS,
+  });
 }
 
 function cancelar(q: QuoteRow, dias: number, now: number): void {

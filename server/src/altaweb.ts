@@ -551,9 +551,9 @@ function pasarAAtencion(a: AltaRow, motivo: string): void {
   void notifyAdmin({
     subject: `Alta de ${a.negocio}: necesita revisión`,
     label: 'Alta web',
-    preheader: 'Un alta automática se ha detenido y necesita revisión.',
-    heading: 'Un alta necesita revisión',
-    paragraphs: ['El alta automática se ha detenido y no continuará sola. Revisa el motivo, corrígelo y pulsa «Reintentar» en «Altas web» del panel.'],
+      preheader: 'Un alta automática se ha detenido y necesita revisión.',
+      heading: 'Un alta necesita revisión',
+      paragraphs: ['El alta automática se ha detenido y no continuará automáticamente. Revisa el motivo, corrígelo y pulsa «Reintentar» en «Altas web» del panel.'],
     details: [
       { label: 'Negocio', value: a.negocio },
       { label: 'Alta', value: a.tipo === 'correo' ? 'Solo correo' : 'Web y correo' },
@@ -1187,7 +1187,7 @@ export async function enviarCodigoTraslado(altaId: string): Promise<{ enviado: b
     paragraphs: [
       saludoCliente(a),
       'Este es el código para trasladar su dominio a otro proveedor. Introdúzcalo en el proveedor nuevo cuando se lo solicite.',
-      '**No lo comparta con nadie más**: con él se puede trasladar el dominio.',
+      '**No lo comparta con nadie más**: permite trasladar el dominio.',
     ],
     details: [
       { label: 'Dominio', value: a.dominio },
@@ -1323,7 +1323,7 @@ async function correoEleccion(a: AltaRow, recordatorio: boolean): Promise<void> 
         preheader: 'Elija la dirección de su web entre los nombres disponibles.',
         heading: 'Elija el nombre de su web',
         paragraphs: [
-          'Hemos recibido su pago. Para publicar su web y crear su correo profesional, elija la dirección que prefiera entre estos nombres, todos disponibles.',
+          'Hemos recibido su pago. Para publicar su web y crear su correo profesional, elija la dirección que prefiera entre estos nombres, cuya disponibilidad hemos comprobado.',
           respuestas ? 'Pulse el botón del nombre que prefiera o responda a este correo con su número.' : 'Pulse el botón del nombre que prefiera.',
           'Si prefiere otro nombre, puede comprobar su disponibilidad en la página de su alta.',
         ],

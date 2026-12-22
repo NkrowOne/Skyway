@@ -95,6 +95,7 @@ mensaje>` en `400 validation`). Importes en céntimos; fechas en milisegundos.
 | Método y ruta | Qué hace |
 |---|---|
 | `GET /api/portal/ping` | `{ ok, brand, features: { login, sso, mail, ai, selfService: { ai, mail, team } } }` |
+| `GET /api/portal/emisor` | `{ titular, nif, domicilio }` del perfil de facturación, para el aviso legal, la privacidad y los contratos de la web. Lista cerrada; vacíos si faltan. Si cambian con los documentos legales ya configurados, aviso `legal_emisor` |
 | `POST /api/portal/requests` | Solicitud (idempotente por `externalId`) → `{ id, created }` |
 | `POST /api/portal/access/request` | `{ email }` → `202 { ok: true }` |
 | `POST /api/portal/access/verify` | `{ token }` → `{ user: { id, email, role }, workspace: { id, name } }` o `401 invalid_token` |
@@ -508,10 +509,10 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
     terminación tiene su precio, la vista trae `preciosDominio` y hay que elegirla
     (`400 falta_extension`); después solo valen nombres con ella (`otra_extension`).
   - `POST …/buzones` (`{ buzones: ['info', 'ana@sunegocio.es'], faltan? }`,
-    10/min, desde la 0.50): las direcciones que utiliza en su dominio, hasta
+    10/min, desde la 0.51): las direcciones que utiliza en su dominio, hasta
     `buzonesMax`. `faltan: true` si utiliza más de las contratadas: el alta se
     para y avisa a la administración.
-  - La vista lleva, desde la 0.50, `tipo` (`web` o `correo`), `fase` (`preparar`
+  - La vista lleva, desde la 0.51, `tipo` (`web` o `correo`), `fase` (`preparar`
     o `cambiar`), `puedeIndicarBuzones`, `puedePedirNuevo`, `buzones` y
     `buzonesMax`. Los registros MX y los demás del correo solo aparecen en
     `cambiar`, con los buzones ya creados. `registros[].sustituye` marca el que
@@ -538,6 +539,18 @@ acepta en el Área de clientes. Una versión nueva no para lo que ya funciona:
 queda `pendiente` y el panel avisa por correo, una vez por versión y con 30 días
 de preaviso (cláusula 8 del contrato).
 
+La versión vigente se lee de la web (`legalweb.ts`, desde la 0.50): al arrancar,
+cada 15 minutos y antes de cada aceptación (como mucho una vez por minuto).
+Skyway pide `/publicado.json` y la página de cada documento en la dirección que
+guardó un administrador, sin seguir redirecciones (salvo la diferencia con y sin
+«www», el dominio tiene que ser el de `publicUrl`). Solo adopta una versión mayor
+con formato N o N.N, sin saltar más de una versión mayor, y si la página enseña
+esa misma versión. Guarda el texto y su SHA-256 en `textos_legales`, y cada
+aceptación apunta a esa huella. Si algo no cuadra, avisa a la administración y no
+adopta nada. Tras la primera lectura buena, si la web no contesta la aceptación
+responde `503 legal_unavailable`; antes de ella, o con la lectura apagada, vale la
+versión puesta a mano. Ningún token la escribe.
+
 Conservación (RGPD 3, `plazos.ts`): las aceptaciones se guardan mientras dure el
 contrato. Al eliminar la cuenta se anota el fin en `contratos_fin` y se borran 5
 años después. Si no hay fin anotado y la cuenta ya no existe, los 5 años cuentan
@@ -552,10 +565,12 @@ desde su última aceptación.
 | `GET /api/portal-admin/keys` | `{ keys: { id, name, prefix, status, createdAt, lastUsedAt }[] }` |
 | `POST /api/portal-admin/keys` | `{ name }` → `{ key, info }` (exige sesión de navegador; el secreto, una sola vez) |
 | `DELETE /api/portal-admin/keys/:id` | Revoca (exige sesión de navegador) |
-| `GET /api/legal/documentos` | `{ documentos: [{ id, titulo, version, url, desde, avisada }], configurado }` |
+| `GET /api/legal/documentos` | `{ documentos: [{ id, titulo, version, url, desde, avisada }], configurado, web: { activo, enlazada, leidaAt, error } }` |
 | `PUT /api/legal/documentos/:id` | `{ version, url }` (https) → `{ documento, versionNueva, configurado }` (exige sesión de navegador) |
+| `PUT /api/legal/web` | `{ activo }`: leer la versión de la web o ponerla a mano (exige sesión de navegador) |
+| `GET /api/legal/textos/:huella` | El texto aceptado, como `text/plain` |
 | `POST /api/legal/documentos/:id/avisar` | `{ cambios, desde: 'AAAA-MM-DD' }` (30 días o más) → `{ enviados, fallidos }`; una vez por versión (`409 already_notified`; exige sesión de navegador) |
-| `GET /api/workspaces/:id/legal` | `{ documentos, aceptaciones: [{ documento, version, url, at, ip, ua, via, nombre, quoteId }] }` |
+| `GET /api/workspaces/:id/legal` | `{ documentos, aceptaciones: [{ documento, version, url, huella, at, ip, ua, via, nombre, quoteId }] }` |
 | `POST /api/portal-admin/test-email` | `{ to? }` → correo de prueba con la plantilla de marca |
 
 `skywayUrl` es la URL pública del panel para los saltos. Si el servidor tiene
@@ -683,4 +698,6 @@ aviso legal y privacidad) y nunca lleva la razón social ni el NIF; `brandName()
 social. Los avisos a la administración (`internal`) llevan su pie propio. El SMTP propio manda el
 logotipo en un `multipart/related`; Mailway, solo si anuncia `features.inlineImages` (1.13+); si no,
 el correo sale con la marca en texto. `npm run capturas-correos -w server -- <carpeta> --capturas`
-pinta todos los tipos con las muestras de `server/scripts/correos/`.
+pinta todos los tipos con las muestras de `server/scripts/correos/`. Un correo que sale de una
+dirección que no admite respuestas lleva `noReply`: va sin Reply-To, con el aviso al pie, y su texto
+no puede invitar a responder.

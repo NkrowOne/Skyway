@@ -48,6 +48,7 @@ import { portalAiSummary } from '../portalai';
 import { countPendingProvisionJobs, runProvisionJobs } from '../provision';
 import { consumoDeCuenta, effectiveQuota, workspaceAllocation, workspacePlan } from '../quota';
 import { ID_DOCUMENTOS, LegalError, comprobarVersionesVistas, estadoLegalDe, registrarAceptacionesLegales } from '../legal';
+import { confirmarLegalConLaWeb } from '../legalweb';
 import { portalAudit, portalAuth, portalClient, portalError, portalOwner, requirePortalOwner } from '../portalauth';
 import { portalRequestSummaries, createRequest } from '../requests';
 import {
@@ -510,6 +511,13 @@ function quoteActionRoutes(
     if (!q) return quoteNotFound(reply);
     const body = parseBody(acceptSchema, req.body, reply);
     if (!body) return reply;
+    try {
+      await confirmarLegalConLaWeb();
+    } catch (err) {
+      if (err instanceof LegalError) return portalError(reply, err.status, err.code, err.message);
+      throw err;
+    }
+    // Se ha esperado a la web: el presupuesto puede haber cambiado, y `acceptQuote` lo relee.
     const result = acceptQuote(q, body, actorFor(req, via));
     const view = portalQuoteView(result.quote);
     portalAudit(req, 'portal_quote_accepted', { type: 'quote', id: view.id, detail: `${view.number} v${body.version} · ${body.name}` });
@@ -606,6 +614,14 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
         },
       },
     };
+  });
+
+  // 3.1 bis Quién es Nubimio en los textos legales de la web (LSSI, art. 10). Lista
+  // cerrada: datos que la ley obliga a publicar y nada más del perfil de
+  // facturación (ni el IBAN, ni su titular, ni el correo de las facturas).
+  app.get('/api/portal/emisor', async () => {
+    const { companyName, taxId, address } = getBillingProfile();
+    return { titular: companyName.trim(), nif: taxId.trim(), domicilio: address.trim() };
   });
 
   // 3.2 Solicitudes (formulario de la web y Área de clientes)
@@ -767,6 +783,7 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
       const ws = req.portalWorkspace!;
       let docs;
       try {
+        await confirmarLegalConLaWeb();
         docs = comprobarVersionesVistas(body.versions);
       } catch (err) {
         if (err instanceof LegalError) return portalError(reply, err.status, err.code, err.message);

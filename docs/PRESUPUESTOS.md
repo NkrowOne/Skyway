@@ -107,9 +107,15 @@ En una sola transacción (si algo falla, no queda nada a medias):
    que activan algo (ver «Aprovisionamiento»).
 
 Después, sin esperar y sin deshacer nada si falla: emitir la factura si
-`onAccept: 'issue'`, el correo de acceso al Área de clientes (si se creó el
-propietario), la confirmación al cliente, el aviso a la administración y la
+`onAccept: 'issue'`, la confirmación al cliente, el aviso a la administración y la
 solicitud de origen como hecha.
+
+La confirmación es **un solo correo** (`correoaceptacion.ts`): el presupuesto aceptado
+en PDF, la versión de cada documento legal aceptado, cómo pagar, la factura en PDF (si
+se ha emitido y «Enviar al emitir» está activo) y el acceso al Área de clientes (si se
+creó el propietario). La factura sale en un correo aparte solo si la cuenta la recibe en
+otra dirección. Si el correo único no se puede enviar, la factura y el acceso se
+intentan por separado y cada fallo queda avisado.
 
 Pasos posteriores, todos idempotentes:
 
@@ -162,7 +168,9 @@ Con «al cobrar» (`pagos.ts`, `quotes.ts`):
   de la aceptación (30 por defecto; 0 = nunca) un pedido que espera al cobro y no
   ha empezado se cancela y se avisa a la administración. No se cancela si el
   cliente avisó de la transferencia, si hay un pago con tarjeta en curso o si ha
-  entrado una transferencia que nombra el pedido y no cuadra. Una factura ya
+  entrado una transferencia que nombra el pedido y no cuadra. Con Qonto
+  configurado y sin una lectura completa en las últimas 24 horas no se cancela
+  nada (alerta `quote_unpaid_held`): el pago puede haber llegado. Una factura ya
   emitida no se toca: la alerta pide rectificarla. Si el dinero llega después,
   salta la alerta `quote_paid_after_cancel` y no se activa nada.
 - **Si el inicio falla tras el cobro** (por ejemplo, la cuenta factura ya en otra
@@ -194,7 +202,7 @@ Sirve para vender un alta que incluye el primer periodo: por ejemplo, un pago
   cuando llega la siguiente. Va entera aunque el pago único lleve anticipo, y
   `dueOnAccept.firstYearCents` dice cuánto es (impuestos incluidos). Una cuota
   mensual sin aplazar se cobra desde el primer ciclo.
-- Los presupuestos guardados antes de la 0.50 no llevan `firstYearOnAccept`: su
+- Los presupuestos guardados antes de la 0.51 no llevan `firstYearOnAccept`: su
   anualidad sigue venciendo en el ciclo en que se contrata, como se aceptaron.
   Igual una suscripción anual dada de alta a mano en la cuenta.
 - En la ficha de la cuenta, la suscripción indica «primera cuota el…» y no suma

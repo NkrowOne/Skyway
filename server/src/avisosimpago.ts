@@ -139,7 +139,7 @@ export function textoAvisoImpago(
     { label: 'Vencimiento', value: fecha(a.vencioMs) },
     { label: 'Importe pendiente', value: total },
   ];
-  const yaPagada = 'Si ya ha realizado el pago, no es necesario que haga nada: lo registraremos en cuanto lo recibamos.';
+  const yaPagada = 'Si ya ha realizado el pago, no es necesaria ninguna gestión: lo registraremos en cuanto lo recibamos.';
   const pendiente = varias ? 'Las facturas indicadas en el resumen han vencido y siguen pendientes de pago.' : 'La factura indicada en el resumen ha vencido y sigue pendiente de pago.';
   if (a.etapa === 1) {
     return {

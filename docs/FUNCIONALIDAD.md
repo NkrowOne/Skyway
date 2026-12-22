@@ -8,7 +8,7 @@
 > repos de GitHub y bases de datos sobre Docker, en un único servidor, con panel
 > web, métricas en vivo, dominios con TLS, backups y alertas.
 >
-> Versión de este documento: 0.50.0. Si el código y este documento discrepan,
+> Versión de este documento: 0.51.0. Si el código y este documento discrepan,
 > gana el código (`server/src/`).
 
 ---
@@ -97,6 +97,7 @@ server/src/
   pedidosimpagados.ts   cancela los pedidos aceptados sin pagar a los `cancelUnpaidDays` días y avisa a la administración
   corteimpago.ts        vencimiento por impago de la web y el correo: para los servicios y suspende el cliente de
                         Mailway en la suspensión, y deshace solo eso al pagar (en segundo plano y con reintentos)
+  cuotaanual.ts         cuándo toca cobrar cada anualidad de una cuota de catálogo (también tras una pausa, y nunca dos veces)
   renovaciones.ts       renovaciones anuales: recordatorio al cliente 30 y 7 días antes (opt-in `emailOnRenewal`)
                         y renovación del dominio comprado solo tras cobrarla (§6.11.1)
   billingsettings.ts    ajustes de automatización (auto-generar/auto-emitir el ciclo, umbrales de morosidad)
@@ -153,7 +154,7 @@ server/src/
   cloudflaredns.ts      DNS automático de los dominios nuevos de servicios, SOLO en peticiones de un
                         administrador: registro A hacia la IP del servidor sin pisar nada, reserva de
                         los nombres creados y su limpieza (§7.13)
-  notify.ts             envío a Discord/Telegram/webhook
+  notify.ts             envío a Discord/Telegram/webhook y encargos en incidencias de GitHub
   alerts.ts             creación/resolución de alertas (con dedupe) + notificación
   metrics.ts            deltas de red por réplica + agrupado del histórico de consumo
   monitor.ts            bucle 30 s: caídas, bucles de reinicio, CPU/RAM, uptime, disco, histórico
@@ -201,6 +202,7 @@ server/src/
   railway/client.ts     cliente GraphQL de Railway (solo en memoria)
   railway/importer.ts   análisis y ejecución de la importación desde Railway
   quotes.ts             presupuestos: numeración, versiones, totales, enlace público, aceptación, facturas y PDF (§6.2)
+  correoaceptacion.ts   confirmación de un presupuesto aceptado en un solo correo: PDF, versiones legales, pago, factura y acceso (§6.2)
   requests.ts           solicitudes de presupuesto que llegan de la web pública (§6.2)
   brandmail.ts          correos de marca al cliente y avisos internos del negocio (`esAvisoInterno`)
   clientaccounts.ts     cuenta de cliente con su propietario y su bienvenida (alta en un paso y aceptación)
@@ -2483,7 +2485,9 @@ publicar hasta pulsar «Publicar».
   cuota de disco, deploy y backup fallidos, copias externas atrasadas
   (`copias_externas_atrasadas`: la última correcta tiene más de 26 h con la
   copia diaria activa) o fallidas (`copias_externas_fallidas`, una vez por
-  copia); por Discord/Telegram/webhook y campana.
+  copia); por Discord/Telegram/webhook, incidencias de GitHub y campana. La
+  clave de las incidencias se guarda cifrada con `registrador-secrets.key` y
+  nunca se devuelve.
 - **Backups**: volcado comprimido de postgres/mysql/mongo en un clic o programado
   con retención; descarga, restauración y borrado. Además, **snapshot diario del
   propio `skyway.db`** (usuarios, proyectos, variables) con retención de 7,
@@ -3797,7 +3801,10 @@ de gestión), `GET|PATCH /api/registrador/ajustes`, `POST
 
 El Pack Arranque deja una cuota anual (suscripción `interval = 'yearly'` creada
 al iniciar las cuotas del presupuesto). El ciclo la factura entera en el periodo
-que contiene cada aniversario de su alta (`annualDueInCycle`). A partir de ahí,
+que contiene cada aniversario de su alta (`anualidadDelCiclo`); si vence durante
+una pausa, al reanudarla. Cada línea lleva `annualFee` (suscripción y
+vencimiento), que es la constancia de lo cobrado. Con la primera cuota aplazada,
+la primera renovación es ese primer cargo. A partir de ahí,
 la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
 
 - **Recordatorio al cliente** (Contabilidad → Ajustes → «Vencimiento e impago»
@@ -4396,7 +4403,9 @@ de la anterior enviado para la factura vencida más antigua (tabla
 antes de 7 días desde el envío. Si el plazo se cumple sin aviso, también con
 `emailOnOverdue` desactivado, no se suspende y queda la alerta interna
 `overdue_held`. La factura de un pedido que espera al cobro para empezar no
-entra en la morosidad: sigue su propio recorrido (`docs/PRESUPUESTOS.md`). Las
+entra en la morosidad: sigue su propio recorrido (`docs/PRESUPUESTOS.md`). Su
+abono tampoco, para que no tape otra deuda vencida, salvo que la factura se
+hubiera cobrado. Las
 cuentas exentas (`dunning_exempt`) no entran en ninguna etapa ni reciben avisos. Al **cobrarse** (webhook de Stripe o marca manual)
 se **reactiva** automáticamente si ya no queda ninguna factura vencida (tras
 una cancelación vuelven la web y el correo; las claves y las suscripciones
