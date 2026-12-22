@@ -216,7 +216,8 @@ export function AjustesImpago({ perfil, q, correo }: { perfil: UseQueryResult<Bi
             <div className="divide-y divide-line border-t border-line">
               <Opcion titulo="Avisar al cliente por correo" activa={d.avisar} onChange={(v) => set({ avisar: v })} desactivada={sinCorreo && !d.avisar}>
                 Envía un correo a la dirección de facturación de la cuenta cuando la factura vence, cuando se suspende el servicio y cuando se cancela. Incluye el importe, el
-                vencimiento y los datos para la transferencia. Si está desactivado, solo se crea el aviso en el panel.
+                vencimiento y los datos para la transferencia. Si está desactivado, solo se crea el aviso en el panel
+                y el servicio no se suspende ni se cancela de forma automática.
               </Opcion>
               <Opcion
                 titulo="Recordar las renovaciones anuales"

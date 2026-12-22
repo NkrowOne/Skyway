@@ -101,6 +101,7 @@ const settingsSchema = z.object({
   reminderDays: z.coerce.number().int().min(0).max(60).optional(),
   defaultStart: z.enum(['on_payment', 'on_accept', 'manual']).optional(),
   paymentReminderDays: z.coerce.number().int().min(0).max(60).optional(),
+  cancelUnpaidDays: z.coerce.number().int().min(0).max(365).optional(),
   notifyEmail: emailOVacio.optional(),
   autoQuoteUpgrades: z.boolean().optional(),
 });

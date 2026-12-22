@@ -24,9 +24,12 @@ import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { savePortalSettings } from '../src/brandmail';
 import { DEFAULT_PROFILE, getBillingProfile, setBillingProfile, setSmtpSettings } from '../src/company';
-import { closeDb, createPlan, createUser, getInvoice, getWorkspace, initDb, insertApiToken, insertPortalKey, listSubscriptions, listWorkspaceAlerts, negocioAll, negocioRun } from '../src/db';
+import { closeDb, updateInvoice, createPlan, createUser, getInvoice, getWorkspace, initDb, insertApiToken, insertPortalKey, listSubscriptions, listWorkspaceAlerts, negocioAll, negocioRun } from '../src/db';
 import { generatePortalKey } from '../src/portalauth';
 import { listProvisionJobs } from '../src/provision';
+import { pedidosImpagadosTick } from '../src/pedidosimpagados';
+import { dunningTick } from '../src/billingauto';
+import { issueInvoice } from '../src/routes/billing';
 import { getQuote, quotePublicUrl, quotesTick } from '../src/quotes';
 import type { PlanRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
@@ -518,6 +521,89 @@ describe('recordatorio de pago al cliente', () => {
     await quotesTick(Date.now() + 5 * DIA);
     expect(recordatorios(q.id)).toBe(0);
     expect(getQuote(q.id)!.payment_reminders).toBe(2);
+  });
+});
+
+describe('pedidos aceptados sin pagar', () => {
+  const alertas = (id: string, tipo: string) => listWorkspaceAlerts(getQuote(id)!.workspace_id!, false).filter((a) => a.type === tipo);
+
+  it('a los 30 días se cancela, sin activar nada, sin tocar la factura y con aviso a la administración', async () => {
+    const q = await presupuesto();
+    await aceptarPorEnlace(q);
+    const inv = issueInvoice(getQuote(q.id)!.deposit_invoice_id!)!;
+    const correos = smtp.enviados.length;
+    const t0 = getQuote(q.id)!.accepted_at!;
+    pedidosImpagadosTick(t0 + 30 * DIA - 1);
+    expect(getQuote(q.id)!.status).toBe('accepted');
+    pedidosImpagadosTick(t0 + 30 * DIA);
+    pedidosImpagadosTick(t0 + 31 * DIA);
+    expect(getQuote(q.id)!.status).toBe('cancelled');
+    expect(eventos(q.id, 'cancelled')).toHaveLength(1);
+    expect(iniciado(q.id)).toMatchObject({ subs: 0, jobs: 0 });
+    expect(getInvoice(inv.id)!.status).toBe('issued');
+    const [a] = alertas(q.id, 'quote_unpaid_cancelled');
+    expect(a.explanation).toContain(inv.number!);
+    expect(smtp.enviados.length).toBe(correos);
+
+    // La factura del pedido cancelado no abre un impago, y si se cobra se avisa.
+    updateInvoice(inv.id, { due_at: t0 });
+    dunningTick(t0 + 60 * DIA);
+    expect(getWorkspace(getQuote(q.id)!.workspace_id!)!.dunning_stage).toBe(0);
+    const r = await call('PATCH', `/api/invoices/${inv.id}`, admin, { status: 'paid' });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(iniciado(q.id).subs).toBe(0);
+    expect(alertas(q.id, 'quote_paid_after_cancel')).toHaveLength(1);
+  });
+
+  it('un pedido sin empezar no entra en impago: no hay servicios que suspender', async () => {
+    const q = await presupuesto();
+    await aceptarPorEnlace(q);
+    const inv = issueInvoice(getQuote(q.id)!.deposit_invoice_id!)!;
+    const wsId = getQuote(q.id)!.workspace_id!;
+    updateInvoice(inv.id, { due_at: Date.now() - 20 * DIA });
+    dunningTick(Date.now());
+    expect(getWorkspace(wsId)!.dunning_stage).toBe(0);
+    // Con los servicios en marcha, la misma factura sí cuenta.
+    negocioRun('UPDATE quotes SET recurring_activated_at = ? WHERE id = ?', Date.now(), q.id);
+    dunningTick(Date.now());
+    expect(getWorkspace(wsId)!.dunning_stage).toBe(1);
+  });
+
+  it('no se cancela lo cobrado, lo avisado, lo que empieza sin esperar al cobro ni lo que tiene dinero en camino', async () => {
+    const nuevo = async (body = {}) => {
+      const q = await presupuesto(body);
+      await aceptarPorEnlace(q);
+      return q.id as string;
+    };
+    const cobrado = await nuevo();
+    await call('POST', `/api/quotes/${cobrado}/paid`, admin);
+    const avisado = await nuevo();
+    negocioRun('UPDATE quotes SET transfer_notified_at = ? WHERE id = ?', Date.now(), avisado);
+    const avisadaFactura = await nuevo();
+    issueInvoice(getQuote(avisadaFactura)!.deposit_invoice_id!);
+    negocioRun('UPDATE workspace_invoices SET transfer_notified_at = ? WHERE id = ?', Date.now(), getQuote(avisadaFactura)!.deposit_invoice_id);
+    const manual = await nuevo({ recurringStart: 'manual' });
+    const alAceptar = await nuevo({ recurringStart: 'on_accept' });
+    const descuadrado = await nuevo();
+    negocioRun(
+      `INSERT INTO qonto_ingresos (id, qonto_id, importe_cents, moneda, referencia, ordenante, resultado, procesado_en)
+       VALUES ('qin_1', 'tx-1', 100, 'EUR', ?, 'Ana', 'importe_distinto', ?)`,
+      `pago ${getQuote(descuadrado)!.number.toLowerCase().replace(/-/g, ' ')}`,
+      Date.now() + 1000,
+    );
+    pedidosImpagadosTick(Date.now() + 40 * DIA);
+    for (const id of [cobrado, avisado, avisadaFactura, manual, alAceptar, descuadrado]) expect(getQuote(id)!.status, id).toBe('accepted');
+  });
+
+  it('con 0 días no se cancela', async () => {
+    const antes = (await call('GET', '/api/quotes/settings', admin)).json;
+    expect(antes.cancelUnpaidDays).toBe(30);
+    const q = await presupuesto();
+    await aceptarPorEnlace(q);
+    await call('PUT', '/api/quotes/settings', admin, { ...antes, cancelUnpaidDays: 0 });
+    pedidosImpagadosTick(Date.now() + 90 * DIA);
+    expect(getQuote(q.id)!.status).toBe('accepted');
+    await call('PUT', '/api/quotes/settings', admin, antes);
   });
 });
 

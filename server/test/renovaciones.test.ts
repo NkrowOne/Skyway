@@ -68,7 +68,8 @@ import {
 } from '../src/db';
 import { MAILWAY_SETTING } from '../src/mailway';
 import { guardarAjustesRegistrador } from '../src/registrador';
-import { aniversario, facturaDeRenovacion, recordatoriosRenovacionTick, renovacionesDominioTick, textoRecordatorioRenovacion } from '../src/renovaciones';
+import { aniversario } from '../src/cuotaanual';
+import { facturaDeRenovacion, proximasRenovaciones, recordatoriosRenovacionTick, renovacionesDominioTick, textoRecordatorioRenovacion } from '../src/renovaciones';
 import type { WorkspaceRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
 import { MW_BASE, MW_TOKEN, fakeFetch, mw } from './mailwayfake';
@@ -276,6 +277,34 @@ describe('recordatorio de la renovación anual', () => {
   });
 });
 
+describe('primera cuota aplazada (Pack Arranque: a los 12 meses)', () => {
+  it('la primera renovación también se recuerda, y su factura cobrada renueva el dominio', () => {
+    const ahora = Date.now();
+    const { ws, producto } = cuentaConCuota('Aplazada', ahora + 25 * DAY);
+    const vence = aniversario(ahora + 25 * DAY, 0);
+    // Contratada hace casi un año, con el primer cargo a los 12 meses.
+    negocioRun('UPDATE workspace_subscriptions SET created_at = ?, started_at = ? WHERE workspace_id = ?', ahora - 340 * DAY, vence, ws.id);
+    expect(proximasRenovaciones(ahora, ws.id).map((r) => r.venceMs)).toEqual([vence]);
+    const f = createInvoice({
+      workspace_id: ws.id,
+      period_start: vence - 10 * DAY,
+      period_end: vence + 20 * DAY,
+      status: 'paid',
+      currency: 'EUR',
+      subtotal_cents: 3000,
+      tax_cents: 630,
+      tax_rate: 21,
+      total_cents: 3630,
+      lines: JSON.stringify([{ label: `${producto} (anual)`, kind: 'subscription', qty: 1, unitCents: 3000, amountCents: 3000 }]),
+      issued_at: vence + 20 * DAY,
+    });
+    expect(facturaDeRenovacion(ws.id, 'aplazada.es', vence + 3 * DAY)).toBe(f.id);
+    // La primera anualidad de una cuota que empieza al contratar no es una renovación.
+    negocioRun('UPDATE workspace_subscriptions SET created_at = started_at WHERE workspace_id = ?', ws.id);
+    expect(facturaDeRenovacion(ws.id, 'aplazada.es', vence + 3 * DAY)).toBeNull();
+  });
+});
+
 describe('vencimiento por impago: web y correo', () => {
   function cuentaConWeb(nombre: string) {
     const ws = createWorkspaceRow(nombre, { billing_email: `${nombre.toLowerCase().replace(/\W/g, '')}@cliente.test` });
@@ -301,6 +330,16 @@ describe('vencimiento por impago: web y correo', () => {
       issued_at: Date.now() - 40 * DAY,
       due_at: Date.now() - 20 * DAY,
     });
+    // El aviso previo ya se envió y su plazo ha pasado: es lo que permite suspender.
+    negocioRun('UPDATE workspaces SET dunning_stage = 1 WHERE id = ?', ws.id);
+    negocioRun(
+      'INSERT INTO avisos_impago (workspace_id, etapa, invoice_id, intento_en, enviado_en, limite_en) VALUES (?, 1, ?, ?, ?, ?)',
+      ws.id,
+      factura.id,
+      Date.now() - 19 * DAY,
+      Date.now() - 19 * DAY,
+      Date.now() - 6 * DAY,
+    );
     return { ws, web, api, base, aMano, cliente, factura };
   }
 
