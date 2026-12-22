@@ -3747,7 +3747,8 @@ sesiones de agente no pueden ver datos personales de los clientes:
   (`pideDerechosDeDatos`: acceso, rectificación, supresión, oposición,
   portabilidad, limitación, de dónde salieron sus datos o cualquier correo dirigido a `privacidad@`): se
   reconocen al llegar, aunque no haya clave de IA, y llevan el motivo `datos`,
-  visible también sin datos personales. Una baja que además lo pide se registra
+  visible también sin datos personales. Si es la IA quien clasifica un mensaje
+  como `datos`, queda igual: a mano y sin guardar nada de lo que haya escrito. Una baja que además lo pide se registra
   igual, pero queda pendiente para una persona. A «¿de dónde han sacado mi
   correo?» se le propone el texto fijo de Legal. También sin clave, con el tope alcanzado o tras tres fallos.
 - Enviar lo hace siempre una persona, mensaje a mensaje (`respuestasenvio.ts`),
