@@ -1436,7 +1436,7 @@ async function emailQuoteToClient(q: QuoteRow, url: string | null, message?: str
     saludo(c.contactName),
     `Le enviamos su presupuesto. Puede revisarlo y aceptarlo en línea, o solicitar cambios desde la misma página.${pdf ? ' También se lo adjuntamos en PDF.' : ''}`,
   ];
-  if (alAceptar) parrafos.push(getStripeSecretKey() ? 'El pago se hace con tarjeta desde un enlace de pago o por transferencia bancaria.' : 'El pago se hace por transferencia bancaria.');
+  if (alAceptar) parrafos.push(getStripeSecretKey() ? 'El pago se realiza con tarjeta desde un enlace de pago o por transferencia bancaria.' : 'El pago se realiza por transferencia bancaria.');
   if (message?.trim()) parrafos.push(message.trim().slice(0, 2000));
   return sendBrandMail({
     to: q.email,
@@ -2326,7 +2326,7 @@ async function paymentRemindersTick(now: number): Promise<void> {
           'Su presupuesto está aceptado y **queda pendiente el pago**.',
           frasePago(pago.cardPayment),
           ...(awaitsPayment(q) ? ['Activaremos sus servicios en cuanto recibamos el pago.'] : []),
-          `Si ya ha realizado la transferencia, no es necesario que haga nada más${url ? '; también puede notificárnoslo desde la página del presupuesto' : ''}.`,
+          `Si ya ha realizado la transferencia, no es necesaria ninguna otra gestión${url ? '; también puede notificárnoslo desde la página del presupuesto' : ''}.`,
         ],
         details: [{ label: 'Presupuesto', value: `${q.number} · ${c.title}` }, ...datosTransferencia(pago)],
         action: url ? { label: 'Ver el presupuesto', url } : undefined,
