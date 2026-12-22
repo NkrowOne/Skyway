@@ -471,7 +471,7 @@ export const QUOTE_EVENT_LABEL: Record<string, string> = {
   updated: 'Presupuesto modificado',
   sent: 'Enviado al cliente',
   resent: 'Reenviado al cliente',
-  viewed: 'El cliente lo ha visto',
+  viewed: 'Visto por el cliente',
   comment: 'El cliente ha solicitado cambios',
   changes_requested: 'El cliente ha solicitado cambios',
   accepted: 'Aceptado',

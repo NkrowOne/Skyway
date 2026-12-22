@@ -136,6 +136,10 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   'POST /api/documentos/:id/firmado',
   'POST /api/documentos/:id/revisar',
   'GET /api/workspaces/:id/documentos',
+  // Registros de brechas y de solicitudes de derechos (RGPD): sin ruta de borrado.
+  'GET /api/registros-proteccion',
+  'POST /api/registros-proteccion',
+  'PATCH /api/registros-proteccion/:id',
   'PUT /api/workspaces/:id/casos',
   'GET /api/modules',
 

@@ -21,6 +21,7 @@
 import { Readable } from 'stream';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import './relojrapido';
 import { buildApp } from '../src/app';
 import {
   closeDb,

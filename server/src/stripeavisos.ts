@@ -123,7 +123,7 @@ export function avisoDeStripe(event: { id?: unknown; type: string; data?: { obje
           title: 'Transferencia por menos importe del facturado',
           message: `Ha llegado una transferencia para ${ref}, pero faltan ${importe(falta, obj.currency)} de ${importe(obj.amount, obj.currency)}.`,
           explanation:
-            'La factura sigue pendiente. Pide al cliente que transfiera lo que falta a la misma cuenta, o ajusta el cobro en el panel de Stripe.',
+            'La factura sigue pendiente. Pide al cliente que transfiera el importe pendiente a la misma cuenta, o ajusta el cobro en el panel de Stripe.',
           dedupeKey: `stripe:incompleta:${eventId}`,
           workspaceId: factura?.workspaceId ?? cuentaDeCliente(obj.customer),
         },

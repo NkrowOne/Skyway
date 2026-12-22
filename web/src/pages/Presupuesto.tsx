@@ -224,7 +224,7 @@ export default function PresupuestoPage() {
       texto: (
         <>
           Esperando respuesta del cliente.{' '}
-          {quote.viewedAt ? `Lo vio ${timeAgo(quote.viewedAt)}.` : 'Todavía no lo ha abierto.'}
+          {quote.viewedAt ? `Visto ${timeAgo(quote.viewedAt)}.` : 'Todavía sin abrir.'}
           {dias != null && dias >= 0 && ` Caduca ${dias === 0 ? 'hoy' : dias === 1 ? 'mañana' : `en ${dias} días`}.`}
         </>
       ),
@@ -261,7 +261,7 @@ export default function PresupuestoPage() {
           }
         : { tono: 'ok', texto: 'Aceptado. No hay pago único que cobrar al aceptar.' };
   } else if (s === 'rejected') {
-    paso = { tono: 'neutral', texto: 'El cliente lo ha rechazado. Puedes editarlo y reenviarlo con una validez nueva.' };
+    paso = { tono: 'neutral', texto: 'El cliente ha rechazado el presupuesto. Puedes editarlo y enviarlo de nuevo con otra validez.' };
   } else if (s === 'expired') {
     paso = { tono: 'warn', texto: 'Ha caducado sin respuesta. Puedes reenviarlo con una validez nueva.' };
   } else if (s === 'cancelled') {
@@ -985,10 +985,10 @@ function AceptarModal({ open, quote, onClose, onDone }: { open: boolean; quote: 
     <Modal open={open} onClose={onClose} title="Registrar aceptación" dirty={!!(nombre.trim() || nota.trim())}>
       <div className="flex flex-col gap-4">
         <p className="text-sm text-sub">
-          Para cuando el cliente acepta por otra vía (correo, teléfono, firma en papel). Se aplica lo mismo que si aceptara desde su enlace: cuenta, factura y
+          Para cuando el cliente acepta por otra vía (correo, teléfono, firma en papel). El efecto es el mismo que al aceptar desde su enlace: cuenta, factura y
           cuotas. Después el presupuesto ya no se puede modificar.
         </p>
-        <Field label="Quién acepta" hint="Opcional. Por ejemplo, la persona que lo confirmó.">
+        <Field label="Persona que acepta" hint="Opcional. Por ejemplo, la persona que confirmó la aceptación.">
           <input className="input" value={nombre} onChange={(e) => setNombre(e.target.value)} placeholder={quote.contactName || quote.customerName} />
         </Field>
         <Field label="Nota" hint="Opcional. Cómo y cuándo se aceptó.">

@@ -79,6 +79,7 @@ import { gestionRoutes } from './routes/gestion';
 import { captacionRoutes } from './routes/captacion';
 import { whatsappRoutes } from './routes/whatsapp';
 import { documentosRoutes } from './routes/documentos';
+import { registrosProteccionRoutes } from './routes/registrosproteccion';
 import { gastosRoutes } from './routes/gastos';
 import { legalRoutes } from './routes/legal';
 // Páginas de error de las webs alojadas: las pide Traefik cuando una web no carga.
@@ -423,6 +424,7 @@ export function buildApp(): FastifyInstance {
   app.register(legalRoutes);
   // Documentos y contratos: archivo, envío a la firma y revisión.
   app.register(documentosRoutes);
+  app.register(registrosProteccionRoutes);
   // Páginas de error de las webs alojadas
   app.register(paginaErrorRoutes);
   app.register(copiasExternasRoutes);

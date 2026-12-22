@@ -5,6 +5,7 @@ import { currentUser, requireAdmin, requireAuth, requireSession } from '../auth'
 import { audit } from '../audit';
 import {
   RE_EJECUCION,
+  RE_BUZON,
   RE_PROYECTO,
   abrirZipKit,
   cifrarParaHost,
@@ -22,6 +23,7 @@ import {
 import { getProject, listProjects } from '../db';
 
 const MENSAJE_PROYECTO = 'El identificador del proyecto no es válido.';
+const MENSAJE_BUZON = 'Indica la dirección completa del buzón, en minúsculas.';
 const MENSAJE_EJECUCION = 'La ejecución debe tener el formato AAAAMMDD-HHMMSS.';
 
 /**
@@ -34,6 +36,23 @@ const peticionSchema = z.discriminatedUnion(
   [
     z.object({ accion: z.literal('copia') }).strict('Una copia no admite más datos que la acción.'),
     z.object({ accion: z.literal('comprobar') }).strict('Una comprobación no admite más datos que la acción.'),
+    z
+      .object({
+        accion: z.literal('ensayo'),
+        proyecto: z
+          .string({ invalid_type_error: MENSAJE_PROYECTO })
+          .regex(RE_PROYECTO, MENSAJE_PROYECTO)
+          .optional(),
+        buzon: z
+          .string({ invalid_type_error: MENSAJE_BUZON })
+          .regex(RE_BUZON, MENSAJE_BUZON)
+          .optional(),
+        ejecucion: z
+          .string({ invalid_type_error: MENSAJE_EJECUCION })
+          .regex(RE_EJECUCION, MENSAJE_EJECUCION)
+          .optional(),
+      })
+      .strict('El ensayo solo admite el proyecto, el buzón y la ejecución.'),
     z
       .object({
         accion: z.literal('kit'),
@@ -51,7 +70,7 @@ const peticionSchema = z.discriminatedUnion(
       })
       .strict('El kit solo admite el alcance, el proyecto y la ejecución.'),
   ],
-  { errorMap: () => ({ message: 'Indica la acción: «copia», «comprobar» o «kit».' }) },
+  { errorMap: () => ({ message: 'Indica la acción: «copia», «comprobar», «ensayo» o «kit».' }) },
 );
 
 // ---------- configuración del destino y ajustes ----------
@@ -232,6 +251,7 @@ function mensajeOcupada(situacion: SituacionCopias): string {
 const ACCION_EN_CURSO: Record<string, string> = {
   copia: 'una copia',
   comprobar: 'una comprobación',
+  ensayo: 'un ensayo de restauración',
   kit: 'la preparación de un kit',
   restaurar: 'una restauración',
   mantenimiento: 'un mantenimiento',
@@ -265,7 +285,7 @@ export async function copiasExternasRoutes(app: FastifyInstance): Promise<void> 
     });
 
     /**
-     * Deja una petición al host (copia, comprobación o kit). Una a la vez: con
+     * Deja una petición al host (copia, comprobación, ensayo o kit). Una a la vez: con
      * otra pendiente o una operación en marcha se rechaza, en vez de acumular
      * trabajo que el host haría después en cadena.
      */
@@ -290,6 +310,16 @@ export async function copiasExternasRoutes(app: FastifyInstance): Promise<void> 
           return reply.code(404).send({ error: 'El proyecto no existe en el panel.', code: 'proyecto_no_encontrado' });
         }
         peticion = { accion: 'kit', alcance: body.alcance, proyecto: body.proyecto, ejecucion: body.ejecucion };
+      } else if (body.accion === 'ensayo') {
+        if (!body.proyecto && !body.buzon) {
+          return reply
+            .code(400)
+            .send({ error: 'Indica el proyecto, el buzón o los dos para el ensayo.', code: 'peticion_no_valida' });
+        }
+        if (body.proyecto && !getProject(body.proyecto)) {
+          return reply.code(404).send({ error: 'El proyecto no existe en el panel.', code: 'proyecto_no_encontrado' });
+        }
+        peticion = { accion: 'ensayo', proyecto: body.proyecto, buzon: body.buzon, ejecucion: body.ejecucion };
       } else {
         peticion = { accion: body.accion };
       }
@@ -332,6 +362,7 @@ export async function copiasExternasRoutes(app: FastifyInstance): Promise<void> 
         peticion.accion === 'kit' ? peticion.alcance : null,
         peticion.accion === 'kit' && peticion.proyecto ? peticion.proyecto : null,
         peticion.accion === 'kit' && peticion.ejecucion ? `ejecución ${peticion.ejecucion}` : null,
+        ...(peticion.accion === 'ensayo' ? [peticion.proyecto, peticion.buzon, peticion.ejecucion] : []),
       ]
         .filter(Boolean)
         .join(' · ');

@@ -43,6 +43,8 @@ interface EstadoCopias {
   enCurso: { accion: string | null; inicio: string | null; paso: string | null } | null;
   ultimaComprobacion: { fecha: string | null; resultado: string | null; detalle: string | null } | null;
   ultimaPruebaRestauracion: { fecha: string | null; ejecucion: string | null; resultado: string | null; detalle: string | null } | null;
+  /** Ausente con un servidor anterior al ensayo. */
+  ultimoEnsayo?: { fecha: string | null; ejecucion: string | null; resultado: string | null; detalle: string | null } | null;
   facturasAnuales?: { subidos: number[]; pendientes: number[]; fallidos: number[]; detalle: string | null; fecha: string | null } | null;
   ultimaPeticion: { id: string | null; accion: string | null; resultado: string | null; detalle: string | null; fecha: string | null } | null;
   actualizado: string | null;
@@ -154,6 +156,7 @@ const ACCION: Record<string, string> = {
   mantenimiento: 'Mantenimiento',
   configurar: 'Configuración del destino',
   ajustes: 'Cambio de ajustes',
+  ensayo: 'Ensayo de restauración',
 };
 
 const PROVEEDOR: Record<Proveedor, string> = {
@@ -458,7 +461,7 @@ function FormDestino({ datos, onCerrar }: { datos: SituacionCopias; onCerrar?: (
   return (
     <form className="flex flex-col gap-3.5 rounded-lg border border-line bg-bg px-3.5 py-3.5" onSubmit={enviarFormulario} autoComplete="off">
       <fieldset className="min-w-0">
-        <legend className="mb-1.5 text-xs font-medium text-sub">Dónde se guardan las copias</legend>
+        <legend className="mb-1.5 text-xs font-medium text-sub">Destino de las copias</legend>
         <div className="grid gap-2 sm:grid-cols-3">
           {OPCIONES_DESTINO.map((o) => (
             <label
@@ -1297,6 +1300,7 @@ export default function CopiasExternas() {
   const detalleUltima = ultima && ultima.resultado !== 'correcta' && ultima.resultado !== 'con-avisos' ? ultima.detalle : null;
   const comprobacion = estado.ultimaComprobacion;
   const prueba = estado.ultimaPruebaRestauracion;
+  const ensayo = estado.ultimoEnsayo;
   const facturas = estado.facturasAnuales;
 
   return (
@@ -1380,6 +1384,14 @@ export default function CopiasExternas() {
           {prueba.resultado && prueba.resultado !== 'correcta' && prueba.detalle && (
             <span className="basis-full break-words text-sub">{prueba.detalle}</span>
           )}
+        </div>
+      )}
+
+      {ensayo?.fecha && (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-subtle">
+          <span>Último ensayo de restauración: {fmtFecha(ensayo.fecha)}</span>
+          {ensayo.resultado && <ChipResultado resultado={ensayo.resultado} />}
+          {ensayo.detalle && <span className="basis-full break-words text-sub">{ensayo.detalle}</span>}
         </div>
       )}
 

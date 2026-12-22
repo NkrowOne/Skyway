@@ -45,6 +45,8 @@ export const RE_EJECUCION = /^[0-9]{8}-[0-9]{6}$/;
  */
 export const RE_FICHERO_KIT = /^kit-[0-9]{8}-[0-9]{6}-[a-z0-9_-]{1,80}\.zip$/;
 export const RE_PROYECTO = /^prj_[0-9a-f]{16}$/;
+/** Dirección de un buzón propio, en minúsculas (la misma regla que `scripts/copias/ensayo.sh`). */
+export const RE_BUZON = /^[a-z0-9][a-z0-9._+-]{0,63}@[a-z0-9][a-z0-9.-]{1,189}$/;
 /** Slug de proyecto: va dentro de las órdenes de restaurar que el panel ofrece copiar. */
 const RE_SLUG = /^[a-z0-9-]{1,32}$/;
 
@@ -145,6 +147,15 @@ const estadoSchema = z.object({
   ),
   // La restauración de prueba mensual de la copia programada (y la de «comprobar»).
   ultimaPruebaRestauracion: campo(
+    z.object({
+      fecha: campo(fecha),
+      ejecucion: campo(z.string().regex(RE_EJECUCION)),
+      resultado: campo(texto(40)),
+      detalle: campo(texto(2000)),
+    }),
+  ),
+  // El último ensayo pedido: cargar las bases de un proyecto y abrir un buzón desde la copia, aislados.
+  ultimoEnsayo: campo(
     z.object({
       fecha: campo(fecha),
       ejecucion: campo(z.string().regex(RE_EJECUCION)),
@@ -514,6 +525,7 @@ export type CifradoCopias = Partial<
 export type PeticionCopias =
   | { accion: 'copia' }
   | { accion: 'comprobar' }
+  | { accion: 'ensayo'; proyecto?: string; buzon?: string; ejecucion?: string }
   | { accion: 'kit'; alcance: AlcanceKit; proyecto?: string; ejecucion?: string }
   | {
       accion: 'configurar';

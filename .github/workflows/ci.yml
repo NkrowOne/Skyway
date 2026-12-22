@@ -8,6 +8,12 @@ on:
 permissions:
   contents: read
 
+# Una subida nueva al PR cancela la prueba de la anterior. En `main` no: la
+# orden de actualizar el servidor mira la CI de cada commit.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   verificar:
     name: typecheck, lint, tests y build

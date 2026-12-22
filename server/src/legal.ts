@@ -159,13 +159,13 @@ export function marcarAvisoEnviado(id: DocumentoLegalId, version: string): void 
  */
 export function comprobarVersionesVistas(vistas: unknown): Record<DocumentoLegalId, DocumentoLegal> {
   if (!legalConfigurado()) {
-    throw new LegalError(409, 'legal_not_configured', 'Todavía no se puede contratar: faltan por publicar las condiciones. Inténtelo más tarde o póngase en contacto con nosotros.');
+    throw new LegalError(409, 'legal_not_configured', 'Todavía no se puede contratar: faltan por publicar las condiciones. Inténtalo más tarde o ponte en contacto con nosotros.');
   }
   const v = vistas && typeof vistas === 'object' ? (vistas as Record<string, unknown>) : {};
   const out = {} as Record<DocumentoLegalId, DocumentoLegal>;
   for (const d of getDocumentosLegales()) {
     if (v[d.id] !== d.version) {
-      throw new LegalError(409, 'legal_changed', `Se ha publicado una versión nueva de «${d.titulo}». Vuelva a cargar la página y revísela antes de aceptar.`);
+      throw new LegalError(409, 'legal_changed', `Se ha publicado una versión nueva de «${d.titulo}». Vuelve a cargar la página y revísala antes de aceptar.`);
     }
     out[d.id] = d;
   }
@@ -325,7 +325,7 @@ export function avisarCambioDeEmisor(antes: BillingProfile, ahora: BillingProfil
     type: 'legal_emisor',
     title: 'Han cambiado los datos del titular en los documentos legales',
     message: 'El contrato de encargo y las condiciones de dominios muestran el nombre, el NIF y la dirección del perfil de facturación, que acaban de cambiar.',
-    explanation: 'Revisa si hace falta publicar una versión nueva de los dos documentos (Área de clientes → Contrato de encargo y condiciones de dominios) y avisar a los clientes que ya los aceptaron.',
+    explanation: 'Revisa si es necesario publicar una versión nueva de los dos documentos (Área de clientes → Contrato de encargo y condiciones de dominios) y avisar a los clientes que ya los aceptaron.',
     dedupeKey: 'legal:emisor',
   });
 }

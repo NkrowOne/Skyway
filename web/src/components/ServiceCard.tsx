@@ -205,8 +205,8 @@ const ServiceCard = memo(function ServiceCard({
                 : 'Detenido · no consume recursos'
               : status.kind === 'down'
                 ? status.detail
-                  ? `Caído · ${status.detail}`
-                  : 'Caído'
+                  ? `Interrumpido · ${status.detail}`
+                  : 'Interrumpido'
                 : state === 'not_created'
                   ? 'Sin desplegar'
                   : 'Sin métricas'}
