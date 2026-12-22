@@ -112,6 +112,9 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   'GET /api/workspaces/:id/alerts',
   'GET /api/workspaces/:id/timeline',
   'GET /api/workspaces/:id/services',
+  // Visitas de las webs: solo totales por día, sin datos de quien visita.
+  'GET /api/visits',
+  'GET /api/visits/:id',
   // Contrato de encargo y condiciones de dominios aceptados (solo lectura:
   // cambiar las versiones o avisar a los clientes exige la sesión de Skyway).
   'GET /api/workspaces/:id/legal',

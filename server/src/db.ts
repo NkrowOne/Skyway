@@ -48,6 +48,7 @@ import {
 } from './types';
 import { DEFAULT_COUNTRY } from './countries';
 import { ALL_MODULE_KEYS } from './modules';
+import { crearTablasDeVisitas } from './visitasesquema';
 import { crearIndicesDeClaves } from './indicesclaves';
 import { crearEsquemaEncargosWeb } from './encargoswebesquema';
 import { crearEsquemaMinutos } from './minutostrabajo';
@@ -1221,6 +1222,8 @@ export function initDb(): void {
 
   // Transferencias recibidas en Qonto y su conciliación (bloque propio al final).
   ensureQontoSchema();
+  // Visitas de las webs alojadas: totales por día (visitas.ts).
+  crearTablasDeVisitas(db);
   // Siempre lo último: recorre tablas de todos los bloques de arriba.
   crearIndicesDeClaves(db);
 }
@@ -2006,6 +2009,8 @@ export function createService(
   cfg: ServiceConfig,
 ): ServiceRow {
   guardaServicios?.alCrear(projectId, type, cfg);
+  // Toda web nueva mide sus visitas sin que nadie lo active (visitas.ts).
+  if (type !== 'database' && (cfg as { visitas?: unknown }).visitas === undefined) cfg = { ...cfg, visitas: 'auto' } as ServiceConfig;
   const row = { id: id('svc'), project_id: projectId, name, slug, type, config: cfg, created_at: now() };
   stmt(
     'INSERT INTO services (id, project_id, name, slug, type, config, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',

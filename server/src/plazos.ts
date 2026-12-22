@@ -32,6 +32,9 @@
  *   para mostrar la web, 5 años desde que se retira o deja de usarse.
  * - Facturas (`workspace_invoices`): nunca se borran solas. Pasados 6 años
  *   desde su emisión se abre un aviso para revisarlas con el asesor.
+ * - Visitas de las webs (`visitas.ts`): 25 meses los totales de cada día, para
+ *   comparar con el año anterior, y 13 el detalle de páginas y procedencias. No
+ *   son datos personales; se borran antes si se elimina la web.
  * - Gastos (`gastos`, con sus justificantes): igual que las facturas.
  * - Conversaciones del asistente con IA (`asistente_dias` y lo que las acompaña):
  *   6 años desde la factura que justifican, que sale el mes siguiente. Sin datos de visitantes.
@@ -69,6 +72,8 @@ export const PLAZOS: readonly Plazo[] = [
   { id: 'documentos', tabla: 'documentos', columna: 'updated_at', meses: 60, motivo: 'Contratos y documentos del cliente: 5 años desde el fin del contrato (art. 1964 CC)' },
   { id: 'justificantes', tabla: 'documentos', columna: 'created_at', meses: 72, motivo: 'Facturas y justificantes de pago archivados en Documentos: 6 años (art. 30 Código de Comercio)' },
   { id: 'facturas', tabla: 'workspace_invoices', columna: 'issued_at', meses: 72, motivo: 'Facturas: 6 años (art. 30 Código de Comercio). Solo avisa, no borra' },
+  { id: 'visitas', tabla: 'visitas_dia', columna: 'dia', meses: 25, motivo: 'Totales diarios de visitas de las webs, sin datos personales' },
+  { id: 'visitas_detalle', tabla: 'visitas_detalle', columna: 'dia', meses: 13, motivo: 'Páginas y procedencias de cada día, sin datos personales' },
   { id: 'gastos', tabla: 'gastos', columna: 'fecha', meses: 72, motivo: 'Facturas recibidas: 6 años (art. 30 Código de Comercio). Solo avisa, no borra' },
   { id: 'asistente', tabla: 'asistente_dias', columna: 'dia', meses: 73, motivo: 'Recuento del asistente con IA: 6 años desde su factura, que es del mes siguiente' },
 ];
@@ -169,6 +174,10 @@ export function purgarPlazos(ahora = Date.now()): ResultadoPurga {
         AND at < (SELECT MAX(t.at) FROM textos_legales t WHERE t.documento = textos_legales.documento)`,
     corteAceptaciones,
   );
+  // Aquí `dia` es texto (AAAA-MM-DD): se compara con la fecha del corte.
+  for (const id of ['visitas', 'visitas_detalle'] as const) {
+    negocioRun(`DELETE FROM ${id === 'visitas' ? 'visitas_dia' : 'visitas_detalle'} WHERE dia < ?`, new Date(haceMeses(ahora, meses(id))).toISOString().slice(0, 10));
+  }
   const asistente = purgarRecuento(diaDe(haceMeses(ahora, meses('asistente'))));
   const facturas_antiguas =
     negocioGet<{ n: number }>(

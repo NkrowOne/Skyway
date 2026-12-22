@@ -36,6 +36,7 @@
  * temporal: queda la pausa de siempre (`RELEVO_TRAEFIK_MS`).
  */
 import { dockerQuery } from './docker/client';
+import { SUFIJO_MEDIDA } from './docker/containers';
 import { EDGE_NETWORK } from './docker/networks';
 import { stableStringify } from './mailwaytraefik';
 
@@ -153,7 +154,7 @@ const TERMINO_RE = /^Host\(`([^`]*)`\)$/;
 const HOST_RE = /^(?=.{4,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 const IPV4_RE = /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)$/;
 /** Lo que Skyway escribe en un router (`traefikLabels`): con cualquier otra cosa no se sabe copiarlo. */
-const CLAVES_ROUTER = new Set(['rule', 'entrypoints', 'service', 'middlewares', 'tls.certresolver']);
+const CLAVES_ROUTER = new Set(['rule', 'entrypoints', 'service', 'middlewares', 'tls.certresolver', 'observability.accesslogs']);
 
 /**
  * Hosts de una regla de las etiquetas (`Host(…) || Host(…)`), o null si lleva
@@ -186,6 +187,10 @@ function routersDeEtiquetas(etiquetas: Record<string, string>): Map<string, Rout
     if (!clave.startsWith('traefik.http.routers.')) continue;
     const m = ROUTER_RE.exec(clave);
     if (!m || !CLAVES_ROUTER.has(m[2])) return null;
+    // El de las rutas que se miden (visitas.ts) repite los nombres del
+    // principal: con el gemelo del principal basta. Ningún gemelo registra
+    // accesos, así que las visitas de esos segundos no se cuentan.
+    if (m[1].endsWith(SUFIJO_MEDIDA)) continue;
     crudos.set(m[1], { ...(crudos.get(m[1]) ?? {}), [m[2]]: valor });
   }
   const lista = (texto: string | undefined) =>

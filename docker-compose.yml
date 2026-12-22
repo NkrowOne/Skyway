@@ -42,6 +42,8 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - skyway-data:/data
+      # Lo que Traefik anota de cada visita, para contarlas (docs/VISITAS.md).
+      - registro-visitas:/registro-visitas
     networks:
       - skyway-edge
     ports:
@@ -101,6 +103,29 @@ services:
       # CLOUDFLARE_IPV4 y CLOUDFLARE_IPV6 en server/src/domains.ts; una prueba
       # comprueba que coinciden).
       - --entrypoints.websecure.forwardedHeaders.trustedIPs=173.245.48.0/20,103.21.244.0/22,103.22.200.0/22,103.31.4.0/22,141.101.64.0/18,108.162.192.0/18,190.93.240.0/20,188.114.96.0/20,197.234.240.0/22,198.41.128.0/17,162.158.0.0/15,104.16.0.0/13,104.24.0.0/14,172.64.0.0/13,131.0.72.0/22,2400:cb00::/32,2606:4700::/32,2803:f800::/32,2405:b500::/32,2405:8100::/32,2a06:98c0::/29,2c0f:f248::/32
+      # Visitas de las webs (docs/VISITAS.md). El registro de accesos está
+      # apagado en los puntos de entrada y Skyway lo enciende solo en el router
+      # de cada web que mide: el panel y Mailway nunca se registran. Lista
+      # cerrada de campos: sin IP, cookies, Authorization ni parámetros de la
+      # dirección. Antes de añadir uno, lee el documento.
+      - --accesslog=true
+      - --accesslog.filepath=/registro-visitas/accesos.log
+      - --accesslog.format=json
+      - --accesslog.fields.defaultmode=drop
+      - --accesslog.fields.names.StartUTC=keep
+      - --accesslog.fields.names.RequestHost=keep
+      - --accesslog.fields.names.RequestPath=keep
+      - --accesslog.fields.names.RequestMethod=keep
+      - --accesslog.fields.names.DownstreamStatus=keep
+      - --accesslog.fields.queryparameters.defaultmode=drop
+      - --accesslog.fields.headers.defaultmode=drop
+      - --accesslog.fields.headers.names.Sec-Fetch-Dest=keep
+      - --accesslog.fields.headers.names.Sec-Fetch-Site=keep
+      - --accesslog.fields.headers.names.Sec-Purpose=keep
+      - --accesslog.fields.headers.names.Referer=keep
+      - --accesslog.fields.headers.names.User-Agent=keep
+      - --entrypoints.web.observability.accesslogs=false
+      - --entrypoints.websecure.observability.accesslogs=false
       # Correo con el que Traefik se registra en Let's Encrypt. Vacío o sin
       # definir, el de seguridad de Nubimio; uno de ejemplo no vale (Let's
       # Encrypt rechaza los de example.com): Skyway lo comprueba y, en ese caso,
@@ -131,6 +156,7 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - traefik-letsencrypt:/letsencrypt
+      - registro-visitas:/registro-visitas
     # Traefik está en la red de borde de cada proyecto a la vez. Es un proxy:
     # abre sus propias conexiones y no necesita reenviar paquetes entre sus
     # interfaces. Con el reenvío apagado, ningún contenedor puede usarlo de
@@ -151,3 +177,10 @@ networks:
 volumes:
   skyway-data:
   traefik-letsencrypt:
+  # En memoria: el registro de accesos nunca toca el disco. Skyway lo cuenta y lo
+  # borra cada minuto. Si se llenara, se dejan de anotar visitas; las webs siguen.
+  registro-visitas:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=32m,mode=0700
