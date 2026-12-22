@@ -46,7 +46,7 @@ export function maskSecrets(text: string): string {
       .replace(/(\w{1,20}:\/\/)([^\s/:@]{1,200}):([^\s@]{1,500})@/g, '$1$2:•••@')
       // clave=valor / clave: valor / "clave": "valor" con nombres sensibles
       .replace(
-        /((?:password|passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|authorization|auth|credential|contrase[ñn]a|clave)[\w-]*["']?\s*[:=]\s*["']?(?:Bearer\s+)?)([^\s"',;&]+)/gi,
+        /((?:password|passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|authorization|auth|credential|contrase[ñn]a|clave)[\w-]{0,60}["']?\s{0,20}[:=]\s{0,20}["']?(?:Bearer\s{1,20})?)([^\s"',;&]+)/gi,
         '$1•••',
       )
       // cabeceras/tokens Bearer sueltos
@@ -54,6 +54,9 @@ export function maskSecrets(text: string): string {
       // prefijos de claves conocidas; las de Skyway y Mailway, en la segunda línea
       .replace(/\b(sk|rk|whsec|ghp|gho|ghu|ghs|github_pat|xox[abp]|AKIA)[-_][A-Za-z0-9_-]{8,}/g, '$1_•••')
       .replace(/\b(skai|sky|ska|skg|sgs|skp|skc|ske|skw|mwt|mw)[-_][A-Za-z0-9_-]{8,}/g, '$1_•••')
+      // claves de Google y testigos de sesión (JWT)
+      .replace(/(?<![\w-])AIza[\w-]{20,}/g, 'AIza•••')
+      .replace(/(?<![\w-])eyJ[\w-]{10,}\.[\w-]{10,}(?:\.[\w-]+)?/g, 'eyJ•••')
   );
 }
 

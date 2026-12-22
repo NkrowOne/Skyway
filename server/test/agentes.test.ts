@@ -320,7 +320,7 @@ describe('el registro de un despliegue', () => {
   });
 
   it('una línea de cientos de miles de caracteres no bloquea el panel', async () => {
-    for (const linea of ['a'.repeat(400_000), '1.'.repeat(200_000), 'ab:'.repeat(130_000), '6 '.repeat(200_000)]) {
+    for (const linea of ['a'.repeat(400_000), '1.'.repeat(200_000), 'ab:'.repeat(130_000), '6 '.repeat(200_000), 'clave'.repeat(80_000), 'token-'.repeat(66_000), 'eyJabcdefghij.'.repeat(28_000)]) {
       const inicio = performance.now();
       await registroDe(linea);
       expect(performance.now() - inicio, linea.slice(0, 6)).toBeLessThan(2000);

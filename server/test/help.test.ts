@@ -189,6 +189,10 @@ describe('detectRuntimeIssues', () => {
     }
   });
 
+  it('maskSecrets tapa las claves de Google y los testigos de sesión', () => {
+    expect(maskSecrets(`usando AIza${'x'.repeat(35)} y eyJhbGciOiJIUzI1.eyJzdWIiOiIxMjM0.firma-del-testigo`)).toBe('usando AIza••• y eyJ•••');
+  });
+
   it('no devuelve más de cinco hallazgos', () => {
     const logs = [
       'X is not defined',
