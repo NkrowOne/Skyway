@@ -1591,8 +1591,12 @@ export async function elegirDominio(a: AltaRow, texto: string, via: 'web' | 'cor
   if (!dominio) throw new AltaError(400, 'dominio_invalido', 'Escribe un nombre terminado en .es o .com.');
   // Con el dominio reservado los buzones se crean enseguida: unas direcciones mal escritas se corrigen antes.
   const nombres = direcciones ? nombresDeBuzones(a, direcciones, dominio) : null;
+  const vueltas = vueltasDeEleccion(a);
   const comprobado = await comprobarNombre(a, dominio);
-  if (!comprobado.libre || comprobado.precioCents == null) {
+  // Dos pulsaciones a la vez: si la otra acaba de perder este nombre en el registrador, no se
+  // intenta de nuevo, o el cliente recibiría dos veces el correo para elegir otro.
+  const recienPerdido = vueltasDeEleccion(a) !== vueltas && nombrePerdido(getAlta(a.id)!)?.nombre === dominio;
+  if (!comprobado.libre || comprobado.precioCents == null || recienPerdido) {
     // Fuera de la lista: no se le vuelve a ofrecer.
     actualizar(a.id, { opciones: JSON.stringify(opcionesDe(a).filter((o) => o.dominio !== dominio)) });
     throw new AltaError(409, 'dominio_ocupado', `${dominio} ya no está disponible. Elige otro nombre.`);

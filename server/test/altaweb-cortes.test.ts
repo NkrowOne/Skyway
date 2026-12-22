@@ -41,15 +41,17 @@ vi.mock('../src/mailer', async (importOriginal) => ({
     }),
 }));
 
-const reg = vi.hoisted(() => ({ ocupados: new Set<string>(), precios: new Map<string, number>(), maximos: [] as number[], compras: [] as string[], error: null as null | { mensaje: string; code: string; reintentable: boolean }, caido: false, alComprar: null as null | (() => void) }));
+const reg = vi.hoisted(() => ({ ocupados: new Set<string>(), precios: new Map<string, number>(), maximos: [] as number[], compras: [] as string[], error: null as null | { mensaje: string; code: string; reintentable: boolean }, caido: false, alComprar: null as null | (() => void), alComprobar: null as null | (() => Promise<unknown>) }));
 vi.mock('../src/registrador', async (importOriginal) => {
   const real = await importOriginal<typeof import('../src/registrador')>();
   return {
     ...real,
     registradorConfigurado: () => true,
     topeDominioCents: () => 1500,
-    comprobarDominios: async (dominios: string[]) =>
-      dominios.map((dominio) => reg.caido ? { dominio, libre: false, precioCents: null, registrador: null, premium: false, motivo: 'error' } : ({ dominio, libre: !reg.ocupados.has(dominio), precioCents: reg.precios.get(dominio) ?? 900, registrador: dominio.endsWith('.com') ? 'cloudflare' : 'dondominio', premium: false })),
+    comprobarDominios: async (dominios: string[]) => {
+      await reg.alComprobar?.();
+      return dominios.map((dominio) => reg.caido ? { dominio, libre: false, precioCents: null, registrador: null, premium: false, motivo: 'error' } : ({ dominio, libre: !reg.ocupados.has(dominio), precioCents: reg.precios.get(dominio) ?? 900, registrador: dominio.endsWith('.com') ? 'cloudflare' : 'dondominio', premium: false }));
+    },
     registrarDominio: (i: { dominio: string; maxCents: number }) =>
       corte.op('compra', () => {
         reg.alComprar?.();
@@ -358,6 +360,33 @@ describe('el dominio elegido se pierde antes de comprarlo', () => {
     await pasadas(c.altaId);
     expect(await defectos({ ...c, dominio: `otro-${c.dominio}` })).toEqual([]);
     expect(reg.compras).not.toContain(c.dominio);
+  });
+
+  it('ocupado y pulsado dos veces a la vez: un solo intento de compra y un solo correo', async () => {
+    const c = await cliente(true);
+    let intentos = 0;
+    reg.alComprar = () => intentos++;
+    reg.error = { mensaje: 'El dominio ya no está disponible.', code: 'no_disponible', reintentable: false };
+    // Las dos comprueban el nombre a la vez, y la segunda termina cuando la primera ya lo ha perdido.
+    let primera: Promise<unknown> = Promise.resolve();
+    let comprobaciones = 0;
+    reg.alComprobar = async () => {
+      const mia = ++comprobaciones;
+      if (mia === 1) await vi.waitFor(() => expect(comprobaciones).toBe(2));
+      if (mia === 2) await primera;
+    };
+    primera = elegir(c, c.dominio);
+    const segunda = await elegir(c, c.dominio);
+    reg.alComprobar = null;
+    reg.alComprar = null;
+    reg.error = null;
+    expect(segunda).toMatchObject({ status: 409, json: { code: 'dominio_ocupado' } });
+    expect(intentos).toBe(1);
+    expect(correosA(c.email, 'Elige otro dominio')).toHaveLength(1);
+    // Más tarde sí puede volver a intentarlo: quizá ya esté libre.
+    expect((await elegir(c, c.dominio)).status).toBe(200);
+    await pasadas(c.altaId);
+    expect(await defectos(c)).toEqual([]);
   });
 
   it('con el sobrecoste ya pagado: se descuenta del nombre nuevo y la administración lo sabe', async () => {
