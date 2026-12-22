@@ -98,7 +98,7 @@ export function AjustesRecomendaciones() {
             <span className="min-w-0">
               <span className="block text-sm">Programa activo</span>
               <span className="block text-xs text-subtle">
-                Publica las condiciones en la web y enseña el enlace a los clientes que pueden participar. Al desactivarlo, los descuentos concedidos se conservan.
+                Publica las condiciones en la web y muestra el enlace a los clientes que pueden participar. Al desactivarlo, los descuentos concedidos se conservan.
               </span>
             </span>
             <Toggle checked={form.activo} onChange={(activo) => setForm({ ...form, activo })} label="Programa de recomendaciones activo" />

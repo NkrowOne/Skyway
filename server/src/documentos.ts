@@ -37,6 +37,7 @@ import { AceptacionLegalRow, DOCUMENTO_CONFORMIDAD, DOCUMENTOS_LEGALES, document
 import { estadoLegalWeb, sincronizarLegalWeb, subencargadosPublicados, textoVigente } from './legalweb';
 import { CASOS, CasoId, Plantilla, TipoDocumento, coincideConPublicado, mismosSubencargados, plantillaDe, rellenar, TIPOS_DOCUMENTO, tipoDocumento, tiposDePrueba } from './plantillasdocumentos';
 import { normalizarNif } from './nif';
+import { Sentido, ordenSql } from './ordenlista';
 import { UserRow, WorkspaceRow } from './types';
 
 export type EstadoDocumento = 'borrador' | 'pendiente' | 'por_revisar' | 'firmado' | 'rechazado' | 'anulado' | 'archivado';
@@ -349,9 +350,22 @@ export interface FiltroDocumentos {
   vencen?: boolean;
   desde?: number;
   hasta?: number;
+  orden?: OrdenDocumentos;
+  sentido?: Sentido;
   pagina?: number;
   porPagina?: number;
 }
+
+/** Las columnas por las que se ordena la lista. */
+export const ORDENES_DOCUMENTOS = ['fecha', 'documento', 'cliente', 'proveedor', 'vence'] as const;
+export type OrdenDocumentos = (typeof ORDENES_DOCUMENTOS)[number];
+const COLUMNA_ORDEN: Record<OrdenDocumentos, string> = {
+  fecha: 'fecha',
+  documento: 'sin_acentos(titulo)',
+  cliente: 'sin_acentos(cliente)',
+  proveedor: 'sin_acentos(tercero)',
+  vence: 'vence',
+};
 
 export interface FilaDocumento {
   /** `documento`: guardado aquí. `aceptacion`: casilla aceptada en línea (`legal.ts`). */
@@ -389,7 +403,16 @@ const FILAS = `
          a.version, 'firmado', a.nombre, a.at, a.url, COALESCE(w.billing_tax_id, '')
     FROM aceptaciones_legales a LEFT JOIN workspaces w ON w.id = a.workspace_id`;
 
-export function buscarDocumentos(f: FiltroDocumentos): { filas: FilaDocumento[]; total: number; estados: Record<string, number>; pagina: number; paginas: number } {
+export function buscarDocumentos(f: FiltroDocumentos): {
+  filas: FilaDocumento[];
+  total: number;
+  estados: Record<string, number>;
+  /** El orden aplicado: la web solo ofrece ordenar si lo recibe. */
+  orden: OrdenDocumentos;
+  sentido: Sentido;
+  pagina: number;
+  paginas: number;
+} {
   const donde: string[] = [];
   const valores: unknown[] = [];
   for (const palabra of sinAcentos(f.q ?? '').split(/\s+/).filter(Boolean).slice(0, 8)) {
@@ -425,14 +448,16 @@ export function buscarDocumentos(f: FiltroDocumentos): { filas: FilaDocumento[];
   const porPagina = Math.min(100, Math.max(1, f.porPagina ?? 25));
   const paginas = Math.max(1, Math.ceil(total / porPagina));
   const pagina = Math.min(paginas, Math.max(1, f.pagina ?? 1));
+  const orden = f.orden ?? 'fecha';
+  const sentido = f.sentido ?? (orden === 'fecha' ? 'desc' : 'asc');
   const filas = negocioAll<FilaDocumento>(
     `SELECT clase, id, referencia, workspace_id, cliente, tercero, vence, tipo, titulo, version, estado, firmante, fecha, url FROM (${FILAS})${donde.length ? ` WHERE ${donde.join(' AND ')}` : ''}
-      ORDER BY fecha DESC, id LIMIT ? OFFSET ?`,
+      ORDER BY ${ordenSql(COLUMNA_ORDEN[orden], sentido)}, fecha DESC, id LIMIT ? OFFSET ?`,
     ...valores,
     porPagina,
     (pagina - 1) * porPagina,
   );
-  return { filas, total, estados, pagina, paginas };
+  return { filas, total, estados, orden, sentido, pagina, paginas };
 }
 
 // ---------------------------------------------------------------------------

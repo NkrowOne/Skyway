@@ -33,7 +33,7 @@ export function AjustesEmpresa({ q }: { q: Consulta }) {
             <Cuerpo>
               <Field
                 label="Nombre comercial"
-                hint="Opcional. Encabeza facturas y presupuestos; debajo, en pequeño, salen el titular, el NIF y la dirección. Si se deja vacío, los encabeza el nombre o razón social."
+                hint="Opcional. Encabeza facturas y presupuestos; debajo, en pequeño, figuran el titular, el NIF y la dirección. Si se deja vacío, los encabeza el nombre o razón social."
               >
                 <input className="input sm:max-w-sm" maxLength={120} value={d.tradeName} onChange={(e) => set({ tradeName: e.target.value })} placeholder="Marca Ejemplo" autoComplete="off" />
               </Field>

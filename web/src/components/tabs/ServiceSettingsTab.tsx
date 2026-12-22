@@ -771,8 +771,8 @@ export default function ServiceSettingsTab({
           {!isDb && (
             <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-subtle">
               <span>Desde otro servicio, como referencia:</span>
-              <span className="inline-flex items-center gap-1 rounded-md border border-dashed border-acc/40 px-1.5 py-0.5 font-mono text-acc-soft">
-                {internalReference}
+              <span className="inline-flex max-w-full items-center gap-1 rounded-md border border-dashed border-acc/40 px-1.5 py-0.5 font-mono text-acc-soft">
+                <span className="min-w-0 break-all">{internalReference}</span>
                 <CopyButton value={internalReference} />
               </span>
             </div>
@@ -938,8 +938,8 @@ export default function ServiceSettingsTab({
           title="Despliegue y parada"
           description={
             isDb
-              ? 'Cómo se detiene la base de datos al desplegar, detener o reiniciar'
-              : 'Cómo se sustituye la versión en marcha y cómo se detiene cada copia'
+              ? 'Detención de la base de datos al desplegar, detener o reiniciar'
+              : 'Sustitución de la versión en marcha y detención de cada copia'
           }
         >
           <div className="flex flex-col gap-3">
