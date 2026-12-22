@@ -31,7 +31,7 @@ import { cuotaDelDominio, cuotasDeDominio, dominiosPorCuota, estaIncluida, factu
 import { mailReady } from './correo';
 import { skywayPublicUrl } from './sso';
 import { getInvoice, getWorkspace, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, updateSubscription } from './db';
-import { RegistradorError, asegurarNameservers, caducidadEnRegistrador, desactivarRenovacionAutomatica, renovarEnRegistrador } from './registrador';
+import { RegistradorError, asegurarNameservers, caducidadEnRegistrador, desactivarRenovacionAutomatica, renovarEnRegistrador, vigenciaEnRegistrador } from './registrador';
 import { id as newId, safeParse } from './util';
 
 const DAY = 86_400_000;
@@ -692,7 +692,21 @@ async function renovarDominio(d: FilaDominio, nowMs: number): Promise<void> {
     return;
   }
 
-  // 6. Dondominio: reserva del periodo ANTES de pedir la renovación. La clave
+  // 6. Dondominio: la caducidad guardada puede ser calculada (la compra no la
+  //    devuelve) y la orden se rechaza si no coincide con la real, así que se
+  //    pregunta. Fuera de plazo o sin respuesta se espera al ciclo siguiente;
+  //    cerca de caducar se pide igualmente, para que un rechazo avise.
+  const hayMargen = nowMs < expira - AVISO_SIN_COBRO_DIAS * DAY;
+  let vigente = expira;
+  try {
+    const v = await vigenciaEnRegistrador(d.dominio);
+    if (v.expiraMs) vigente = v.expiraMs;
+    if (!v.renovable && vigente <= expira + 30 * DAY && hayMargen) return;
+  } catch {
+    if (hayMargen) return;
+  }
+
+  // 7. Reserva del periodo ANTES de pedir la renovación. La clave
   //    única (dominio, caducidad) y el UPDATE condicionado hacen que solo una
   //    pasada la pague.
   const ahora = Date.now();
@@ -708,9 +722,14 @@ async function renovarDominio(d: FilaDominio, nowMs: number): Promise<void> {
     );
     if (n !== 1) return;
   }
+  if (vigente > expira + 30 * DAY) {
+    // Ya renovado, por ejemplo a mano en el panel del registrador: no se paga otro año.
+    renovado(d, filaId, vigente, factura, 'ya constaba renovado en el registrador');
+    return;
+  }
   try {
-    const r = await renovarEnRegistrador(d.dominio, expira);
-    renovado(d, filaId, r.expiraMs && r.expiraMs > expira ? r.expiraMs : unAnoDespues(expira), factura, 'renovado un año tras cobrar la renovación');
+    const r = await renovarEnRegistrador(d.dominio, vigente);
+    renovado(d, filaId, r.expiraMs && r.expiraMs > vigente ? r.expiraMs : unAnoDespues(vigente), factura, 'renovado un año tras cobrar la renovación');
   } catch (err) {
     const e = err instanceof RegistradorError ? err : null;
     if (!e || e.code === 'red') {

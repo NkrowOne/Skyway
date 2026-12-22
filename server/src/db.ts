@@ -1,5 +1,6 @@
 import Database from 'better-sqlite3';
 import { crearEsquemaDocumentos } from './documentosesquema';
+import { crearEsquemaContenidos } from './contenidosesquema';
 import { crearEsquemaCorreosPreparados } from './correospreparadosesquema';
 import { crearEsquemaGastos } from './gastosesquema';
 import { crearEsquemaRegistrosDespliegue } from './registrosdespliegueesquema';
@@ -1185,6 +1186,8 @@ export function initDb(): void {
   ensureColumn('documentos', 'fin_uso_at', 'INTEGER');
   // Gastos y facturas recibidas (esquema en `gastosesquema.ts`).
   crearEsquemaGastos(db);
+  // Fotografías y textos que sube el cliente para su web (esquema en `contenidosesquema.ts`).
+  crearEsquemaContenidos(db);
   // Registros de los despliegues, en su tabla (esquema en `registrosdespliegueesquema.ts`).
   crearEsquemaRegistrosDespliegue(db);
   // Correos sueltos que se revisan antes de enviarlos (esquema en `correospreparadosesquema.ts`).

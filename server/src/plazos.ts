@@ -39,6 +39,7 @@
  */
 import { insertAlert, negocioGet, negocioRun, getSetting, setSetting } from './db';
 import { auditSystem } from './audit';
+import { purgarContenidos } from './contenidos';
 import { purgarCorreosPreparados } from './correospreparados';
 import { purgarDocumentos } from './documentos';
 import { reanudarContratos } from './legal';
@@ -61,6 +62,7 @@ export const PLAZOS: readonly Plazo[] = [
   { id: 'minutos', tabla: 'minutos_trabajo', columna: 'created_at', meses: 24, motivo: 'Tiempo dedicado, para comparar costes y precios de dos años' },
   { id: 'respuestas', tabla: 'captacion_respuestas', columna: 'recibida_at', meses: 12, motivo: 'Qué respuestas se han atendido (sin su contenido)' },
   { id: 'aceptaciones', tabla: 'aceptaciones_legales', columna: 'at', meses: 60, motivo: 'Prueba de la aceptación del contrato y de la conformidad con cada web a medida: 5 años desde su fin (art. 1964 CC)' },
+  { id: 'declaraciones', tabla: 'declaraciones_contenidos', columna: 'at', meses: 60, motivo: 'Permisos de las fotografías del cliente: 5 años desde el fin del contrato (art. 1964 CC)' },
   { id: 'documentos', tabla: 'documentos', columna: 'updated_at', meses: 60, motivo: 'Contratos y documentos del cliente: 5 años desde el fin del contrato (art. 1964 CC)' },
   { id: 'justificantes', tabla: 'documentos', columna: 'created_at', meses: 72, motivo: 'Facturas y justificantes de pago archivados en Documentos: 6 años (art. 30 Código de Comercio)' },
   { id: 'facturas', tabla: 'workspace_invoices', columna: 'issued_at', meses: 72, motivo: 'Facturas: 6 años (art. 30 Código de Comercio). Solo avisa, no borra' },
@@ -104,6 +106,9 @@ export interface ResultadoPurga {
   minutos: number;
   respuestas: number;
   aceptaciones: number;
+  declaraciones: number;
+  /** Fotografías y textos del cliente: 90 días desde que se publica su web. */
+  contenidos: number;
   documentos: number;
   /** Facturas con más de 6 años: no se borran, se avisa. */
   facturas_antiguas: number;
@@ -133,19 +138,19 @@ export function purgarPlazos(ahora = Date.now()): ResultadoPurga {
   // Con el fin anotado, 5 años desde el fin. Sin él y sin cuenta (un borrado
   // anterior a este cambio), 5 años desde la última aceptación de esa cuenta.
   // Con la cuenta viva el contrato sigue: no se toca.
-  const aceptaciones =
+  const purgarPruebas = (tabla: 'aceptaciones_legales' | 'declaraciones_contenidos'): number =>
+    negocioRun(`DELETE FROM ${tabla} WHERE workspace_id IN (SELECT workspace_id FROM contratos_fin WHERE fin_at < ?)`, corteAceptaciones) +
     negocioRun(
-      `DELETE FROM aceptaciones_legales WHERE workspace_id IN (SELECT workspace_id FROM contratos_fin WHERE fin_at < ?)`,
-      corteAceptaciones,
-    ) +
-    negocioRun(
-      `DELETE FROM aceptaciones_legales WHERE workspace_id IN (
-         SELECT a.workspace_id FROM aceptaciones_legales a
+      `DELETE FROM ${tabla} WHERE workspace_id IN (
+         SELECT a.workspace_id FROM ${tabla} a
           WHERE a.workspace_id NOT IN (SELECT id FROM workspaces)
             AND a.workspace_id NOT IN (SELECT workspace_id FROM contratos_fin)
           GROUP BY a.workspace_id HAVING MAX(a.at) < ?)`,
       corteAceptaciones,
     );
+  const aceptaciones = purgarPruebas('aceptaciones_legales');
+  const declaraciones = purgarPruebas('declaraciones_contenidos');
+  const contenidos = purgarContenidos(ahora);
   const documentos = purgarDocumentos(haceMeses(ahora, meses('documentos')), haceMeses(ahora, meses('justificantes')));
   negocioRun(
     `DELETE FROM contratos_fin WHERE fin_at < ? AND workspace_id NOT IN (SELECT workspace_id FROM aceptaciones_legales)
@@ -183,7 +188,7 @@ export function purgarPlazos(ahora = Date.now()): ResultadoPurga {
       dedupe_key: 'plazos:gastos_antiguos',
     });
   }
-  return { actividad, correo_enviado, asunto_correo, correos_preparados, captacion, encargos, minutos, respuestas, aceptaciones, documentos, facturas_antiguas, gastos_antiguos };
+  return { actividad, correo_enviado, asunto_correo, correos_preparados, captacion, encargos, minutos, respuestas, aceptaciones, declaraciones, contenidos, documentos, facturas_antiguas, gastos_antiguos };
 }
 
 const CLAVE_ULTIMA = 'plazos:ultima_purga';
@@ -195,11 +200,11 @@ export function plazosTick(ahora = Date.now()): ResultadoPurga | null {
     if (Number.isFinite(ultima) && ahora - ultima < DIA_MS) return null;
     setSetting(CLAVE_ULTIMA, String(ahora));
     const r = purgarPlazos(ahora);
-    const borradas = r.actividad + r.correo_enviado + r.captacion + r.encargos + r.minutos + r.respuestas + r.aceptaciones + r.documentos;
+    const borradas = r.actividad + r.correo_enviado + r.captacion + r.encargos + r.minutos + r.respuestas + r.aceptaciones + r.declaraciones + r.contenidos + r.documentos;
     if (borradas > 0) {
       auditSystem(
         'plazos_purgados',
-        `actividad ${r.actividad}, correo ${r.correo_enviado}, captación ${r.captacion}, encargos ${r.encargos}, minutos ${r.minutos}, respuestas ${r.respuestas}, aceptaciones ${r.aceptaciones}, documentos ${r.documentos}`,
+        `actividad ${r.actividad}, correo ${r.correo_enviado}, captación ${r.captacion}, encargos ${r.encargos}, minutos ${r.minutos}, respuestas ${r.respuestas}, aceptaciones ${r.aceptaciones}, declaraciones ${r.declaraciones}, contenidos ${r.contenidos}, documentos ${r.documentos}`,
       );
     }
     return r;

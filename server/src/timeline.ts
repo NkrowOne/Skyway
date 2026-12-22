@@ -816,6 +816,8 @@ export const TITULOS_ADMIN: Record<string, string> = {
   alta_web_reintentar: 'Alta de la web reintentada',
   alta_web_cancelar: 'Alta de la web cancelada',
   alta_web_codigo_traslado: 'Código de traslado del dominio enviado al titular',
+  alta_web_contenido_descargado: 'Archivo del cliente descargado para su web',
+  portal_contenido_eliminado: 'El cliente ha eliminado un archivo de su web',
   stripe_cliente_fallido: 'No se ha podido crear el cliente de Stripe para la transferencia',
   registrador_ajustes: 'Ajustes de la compra de dominios cambiados',
   remitente_ajustes: 'Datos del remitente cambiados',

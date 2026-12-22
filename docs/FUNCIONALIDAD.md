@@ -1298,6 +1298,8 @@ en la actividad `plazos_purgados` si borró algo.
 | `minutos` | `minutos_trabajo` | 24 meses. Sin datos del cliente |
 | `respuestas` | `captacion_respuestas` | 12 meses desde que se recibió el correo. Sin su texto ni su remitente, que no se guardan. El borrador, cifrado, se borra al atenderla |
 | `aceptaciones` | `aceptaciones_legales` | 5 años desde el fin del contrato (`contratos_fin`, al eliminar la cuenta) |
+| `declaraciones` | `declaraciones_contenidos` | Los permisos de las fotografías del cliente: 5 años desde el fin del contrato, como las aceptaciones |
+| (90 días) | `alta_contenidos` y sus ficheros | Fotografías y textos del cliente: 90 días desde que se publica la web o se cancela el alta (`contenidos.ts`) |
 | `documentos` | `documentos` y sus PDF | 5 años desde el fin del contrato, como las aceptaciones. Con una reclamación abierta (`conservar`) no se borran; los propios de Nubimio, tampoco |
 | `facturas` | `workspace_invoices` | Nunca se borran solas: a los 6 años de su emisión se abre un aviso |
 | `gastos` | `gastos` y sus justificantes | Igual que las facturas, desde la fecha del gasto |
@@ -4058,6 +4060,16 @@ seguir: repetir no duplica nada.
   aviso de propuesta o el `noindex`, no se publica. Después, despliegue y buzón
   del plan básico de Mailway (`info@` si el dominio es nuevo) con su enlace de
   configuración.
+- **Fotografías y textos del cliente** (`contenidos.ts`, condiciones de Legal):
+  los sube desde la página del alta mientras su web no esté publicada, si ha
+  aceptado el contrato de encargo 1.2 o posterior, que los incluye. La casilla de
+  derechos de cada envío queda en `declaraciones_contenidos` (texto, versión,
+  fecha, IP y navegador). Cada fotografía se comprueba por su contenido y se guarda
+  sin datos ocultos (lugar, fecha, aparato, miniaturas; `imagenlimpia.ts`), cifrada
+  en `DATA_DIR/contenidos` con `contenidos.key`. Sin dirección pública: la
+  administración los descarga desde el alta (`GET
+  /api/altas-web/:id/contenidos/:contenido`, auditado) y el cliente puede
+  eliminarlos en el enlace o en su cuenta. Un aviso interno dice que han llegado.
 - **Aviso legal** (`avisoweb.ts`, texto según el modelo de Legal): ninguna web se
   publica sin su página `aviso-legal.html`, enlazada en el pie de todas las
   demás. Titular, NIF, correo y teléfono salen del presupuesto aceptado, nunca
@@ -4149,7 +4161,11 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
 - **Dominio comprado solo tras cobrar** (`registros_dominio.expira_at`,
   `renovacion_auto`, `renovaciones_dominio`):
   - La caducidad sale del registrador (`tsExpir` de Dondominio) o, si no la da,
-    del alta más un año.
+    del alta más un año. La compra en Dondominio no la devuelve, y su
+    `domain/renew` rechaza una caducidad que no sea la vigente: antes de renovar se
+    pregunta la real (`domain/getinfo`). Si el dominio ya consta renovado, no se
+    paga otro año; si está fuera de plazo (`renewable`) o no hay respuesta, se
+    espera, y a 15 días de caducar se pide igualmente para que un rechazo avise.
   - Dondominio: la renovación automática se apaga (`domain/update`,
     `renewalMode=manual`) en el primer ciclo tras la compra; un fallo se
     reintenta. Cloudflare: su API no permite renovar a demanda, así que sus

@@ -63,6 +63,7 @@ describe('tabla de plazos', () => {
       minutos: 24,
       respuestas: 12,
       aceptaciones: 60,
+      declaraciones: 60,
       documentos: 60,
       facturas: 72,
       justificantes: 72,

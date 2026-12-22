@@ -90,6 +90,7 @@ import { separarMinutosDeCuenta } from './minutostrabajo';
 import { exportacionEnCurso, suprimirExportaciones } from './exportaciones';
 import { haceMeses } from './plazos';
 import { PurgeBlockedError, purgeProject } from './purge';
+import { hayDeclaraciones, suprimirContenidos } from './contenidos';
 import { archivadosSinPrueba, documentosConservados, suprimirDocumentos } from './documentos';
 import { DOCUMENTO_CONFORMIDAD, finDeContrato, reanudarContratos, registrarFinContrato } from './legal';
 import { getStripeSecretKey } from './company';
@@ -557,7 +558,9 @@ function pasoDatos(s: SupresionRow): boolean {
   const ws = getWorkspace(s.workspace_id);
   const conFacturas = workspaceHasInvoices(s.workspace_id, true);
   const conDeuda = tieneDeuda(s.workspace_id);
-  suprimirDocumentos(s.workspace_id); // fuera de la transacción: también borra ficheros
+  // Fuera de la transacción: también borran ficheros.
+  suprimirDocumentos(s.workspace_id);
+  suprimirContenidos(s.workspace_id);
   transaction(() => {
     // Antes de borrar la cuenta: hace falta para eliminar su ficha en Stripe.
     negocioRun('UPDATE supresiones SET stripe_cliente = COALESCE(?, stripe_cliente) WHERE id = ?', ws?.stripe_customer_id ?? null, s.id);
@@ -667,6 +670,7 @@ async function enviarCertificado(s: SupresionRow): Promise<void> {
       : `Tu correo: ${pasos.correo?.dominios ?? 0} dominio(s) con sus buzones y su contenido.`,
     `Tus webs y aplicaciones: ${pasos.proyectos?.proyectos ?? 0} proyecto(s), con sus ficheros, bases de datos y copias.`,
     'Tus conversaciones de WhatsApp, solicitudes y el detalle de los correos enviados.',
+    ...(hayDeclaraciones(s.workspace_id) ? ['Las fotografías y los textos que enviaste para tu web.'] : []),
   ];
   const documentos = documentosConservados(s.workspace_id);
   const fichaPendiente = fichaStripe(s) !== null;
@@ -675,6 +679,7 @@ async function enviarCertificado(s: SupresionRow): Promise<void> {
       ? 'Las facturas y sus justificantes, bloqueados durante 6 años (Código de Comercio, art. 30).'
       : 'Las facturas, bloqueadas durante 6 años (Código de Comercio, art. 30).',
     'La aceptación del contrato de encargo y de las condiciones de dominios, bloqueada durante 5 años (Código Civil, art. 1964.2).',
+    ...(hayDeclaraciones(s.workspace_id) ? ['Tu declaración sobre los derechos de las fotografías y los textos de tu web, bloqueada durante 5 años por el mismo motivo.'] : []),
     ...(negocioGet('SELECT 1 FROM aceptaciones_legales WHERE workspace_id = ? AND documento = ? LIMIT 1', s.workspace_id, DOCUMENTO_CONFORMIDAD)
       ? ['La conformidad con la web entregada y el presupuesto aceptado al que se refiere, bloqueados durante 5 años desde el fin del contrato para atender posibles reclamaciones.']
       : []),

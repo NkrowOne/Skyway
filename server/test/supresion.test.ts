@@ -32,6 +32,8 @@ vi.mock('../src/correo', async (importOriginal) => {
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { config } from '../src/config';
+import { getAlta } from '../src/altaweb';
+import { DECLARACION, subirContenidos } from '../src/contenidos';
 import {
   closeDb,
   createInvoice,
@@ -480,6 +482,31 @@ describe('suprimir', () => {
     expect(texto).toContain('Las facturas y sus justificantes');
     expect(texto).toContain('reclamación abierta, bloqueados hasta que se resuelva');
     expect(texto).not.toContain('Stripe');
+  });
+
+  it('fotografías y textos de su web: se borran las filas y los ficheros, y queda la declaración como prueba', async () => {
+    const ws = cuenta('Con fotografias');
+    const otra = cuenta('Otra con fotografias');
+    const foto = Buffer.from('ffd8ffdb0004aaaaffda0004bbbb0102ffd9', 'hex');
+    for (const w of [ws, otra]) {
+      negocioRun("INSERT INTO aceptaciones_legales (id, workspace_id, documento, version, url, at, via) VALUES (?, ?, 'encargo', '1.2', 'https://nubimio.test/c', ?, 'client_link')", `ac_${w.id}`, w.id, Date.now());
+      negocioRun(
+        "INSERT INTO altas_web (id, workspace_id, quote_id, negocio, modo, estado, token_hash, tipo, created_at, updated_at) VALUES (?, ?, ?, 'Horno', 'nuevo', 'esperando_dominio', ?, 'web', 1, 1)",
+        `alt_${w.id}`, w.id, `quo_${w.id}`, `h_${w.id}`,
+      );
+      await subirContenidos(getAlta(`alt_${w.id}`)!, { fotos: [{ nombre: 'a.jpg', datos: foto }], texto: 'Abrimos a las 9.', declaracion: DECLARACION.version, ip: '203.0.113.9', ua: 'x' });
+    }
+    const carpeta = path.join(config.dataDir, 'contenidos');
+    expect(fs.readdirSync(carpeta)).toHaveLength(4);
+
+    expect((await terminarYSuprimir(ws)).json.supresion).toMatchObject({ estado: 'hecha' });
+
+    expect(negocioAll<{ workspace_id: string }>('SELECT DISTINCT workspace_id FROM alta_contenidos')).toEqual([{ workspace_id: otra.id }]);
+    expect(fs.readdirSync(carpeta)).toHaveLength(2);
+    expect(negocioGet('SELECT version FROM declaraciones_contenidos WHERE workspace_id = ?', ws.id)).toEqual({ version: DECLARACION.version });
+    const texto = correo.enviados.find((m) => m.kind === 'legal_supresion')!.paragraphs.join(' ');
+    expect(texto).toContain('Las fotografías y los textos que enviaste');
+    expect(texto).toContain('Tu declaración sobre los derechos');
   });
 
   it('con deuda: conserva bloqueados los datos para cobrar', async () => {
