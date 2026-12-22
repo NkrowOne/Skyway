@@ -276,6 +276,16 @@ describe('qué ve cada uno', () => {
     expect(ia.peticiones).toHaveLength(hechas);
   });
 
+  it('si es la IA quien lo detecta, queda para una persona y no se guarda nada de lo que ha escrito', async () => {
+    ia.salida = { categoria: 'datos', resumen: 'Pregunta por sus datos.', borrador: 'Buenos días:\n\nEliminamos sus datos.' };
+    const id = await llega({ texto: 'Me gustaría que olvidaseis que existo.' });
+    expect(await segura(id)).toMatchObject({ lectura: 'a_mano', motivo: 'datos', categoria: null, resumen: null });
+    expect(negocioAll<Json>('SELECT borrador FROM captacion_respuestas WHERE id = ?', id)[0].borrador).toBeNull();
+    const hechas = ia.peticiones.length;
+    await respuestasIaTick();
+    expect(ia.peticiones).toHaveLength(hechas);
+  });
+
   it('reconoce cada derecho y no aparta las preguntas normales', () => {
     const c = (texto: string) => motivoAMano({ asunto: '', texto, de: 'a@b.es', para: [] }, []);
     for (const t of [
@@ -304,6 +314,13 @@ describe('qué ve cada uno', () => {
       '¿De dónde han sacado mi correo?',
       '¿De dónde nos habéis sacado?',
       'Please delete my data',
+      'Quiero ejercer mis derechos',
+      'Eliminen mi email',
+      'Quiero que eliminéis mi correo',
+      '¿Por qué tenéis mi correo?',
+      'No autorizo el uso de mi correo',
+      'Quiero saber qué sabéis de mí',
+      'I want my data deleted',
     ]) expect(c(t), t).toBe('datos');
     for (const t of [
       '¿Qué datos necesitáis para la web?',
@@ -319,6 +336,9 @@ describe('qué ve cada uno', () => {
       '¿Dónde puedo ver mi correo?',
       '¿Cómo configuro mi correo en el móvil?',
       '¿Quién tiene que cambiar el dominio?',
+      '¿Por qué no sale mi correo en la web?',
+      '¿Qué sabéis hacer además de webs?',
+      'No autorizo ningún cambio de precio.',
     ]) expect(c(t), t).toBeNull();
     expect(c('Les denunciaré ante la Agencia Española de Protección de Datos.')).toBe('legal');
   });

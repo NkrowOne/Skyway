@@ -294,11 +294,14 @@ export function pideBaja(asunto: string, texto: string): boolean {
 /** Lo que se hace con unos datos cuando se ejerce un derecho sobre ellos. */
 const GESTION_DATOS = '(?:borr|elimin|suprim|supresion|destru|rectific|cancel|limit|acced|acces|consult|copia|portab|transfer)[a-z]*';
 const DATOS = '(?:datos|informacion (?:personal|que (?:ten|guard|conserv)))';
+const MI_CONTACTO = '(?:mi|mis|nuestr[oa]s?) (?:datos|correos?|e-?mails?|mail|direccion de (?:correo|e-?mail))';
 /** De dónde salieron sus datos: también es un derecho. No «¿dónde veo mi correo?». */
 const ORIGEN = [
   '(?:quien|donde|como)\\b[^.;:!?]{0,40}\\b(?:sac[a-z]*|obt[a-z]*|consegu[a-z]*|encontra(?:do|ron|steis)|dado|dio|dieron|facilit[a-z]*|sal(?:e|en|io|ido)|tiene[ns]?|teneis)\\b[^.;:!?]{0,20}\\b(?:mi|mis|nuestr[oa]s?|este|esta) (?:datos|correo|e-?mail|mail|direccion|telefono|numero|contacto)',
   'de donde (?:me|nos|lo|los|la|las) (?:han |habeis |ha )?(?:sac|obt|consegu)[a-z]*',
   '(?:donde|como)\\b[^.;:!?]{0,40}\\b(?:mis|nuestros) datos',
+  // «¿Por qué tenéis mi correo?»; no «¿por qué no sale mi correo?».
+  `por que (?:me |nos )?(?:tiene[ns]?|teneis|usa[ns]?|usais|utiliza[ns]?|utilizais|guarda[ns]?|guardais)\\b[^.;:!?]{0,20}\\b${MI_CONTACTO}`,
   'where did you (?:get|find) (?:my|our)',
 ].join('|');
 const DERECHOS = new RegExp(
@@ -308,6 +311,11 @@ const DERECHOS = new RegExp(
     'derechos? (?:de |del |al |a la )(?:acceso|rectificacion|supresion|cancelacion|oposicion|olvido|portabilidad|limitacion|interesado)',
     'supresion|portabilidad|(?:me|nos) (?:opongo|oponemos)|oponer(?:me|nos)|oposicion al|limitacion (?:del|de) (?:el )?tratamiento',
     'tratamiento de (?:mis|sus|nuestros|los) datos|datos (?:personales|de caracter personal)',
+    '(?:ejerc|ejerz)[a-z]*\\b[^.;:!?]{0,30}\\bderechos?',
+    `(?:borr|elimin|suprim)[a-z]* ${MI_CONTACTO}`,
+    `no (?:autoriz|consient|(?:doy|di|he dado) (?:mi |el )?(?:permiso|consentimiento|autorizacion))[a-z]*\\b[^.;:!?]{0,40}\\b${MI_CONTACTO}`,
+    'que (?:sabeis|saben?) (?:de|sobre) (?:mi|nosotr[oa]s|nuestr[oa]s?)',
+    '(?:my|our) (?:data|information|details|e-?mail)\\b[^.;:!?]{0,30}\\b(?:deleted|removed|erased)',
     // Pedirlo sin nombrarlo: «borrad todos los datos que tengáis», «¿qué datos tienen de mí?».
     `${GESTION_DATOS}\\b[^.;:!?]{0,60}\\b${DATOS}`,
     `(?:corr(?:eg|ig|ij)|modific|actualic|actualiz|cambi|quit|retir|ten|teng|tien|guard|conserv|us|utiliz|trat|ced|compart)[a-z]*\\b[^.;:!?]{0,20}\\b(?:mis|nuestros) datos`,
