@@ -307,7 +307,7 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   service_stop_command: 'Comando al parar modificado',
   swap_leftovers_cleaned: 'Restos de despliegues interrumpidos retirados',
   service_env_updated: 'Variables actualizadas',
-  price_lowered: 'Precio reducido desde el panel de Nubimio',
+  price_lowered: 'Cobro reducido desde el panel de Nubimio',
   settings_updated: 'Ajustes globales cambiados',
   webhook_push: 'Push recibido (webhook)',
   autodeploy: 'Despliegue automático (commit nuevo)',

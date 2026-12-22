@@ -4,7 +4,7 @@ import { esAvisoInterno, getPortalSettings } from '../brandmail';
 import { z } from 'zod';
 import { assertWorkspaceAccess, currentUser, requireAdmin, requireAuth, requireManager, requireSession } from '../auth';
 import { audit, auditSystem } from '../audit';
-import { anotarRebaja, rebajaDePlan } from '../avisoprecios';
+import { anotarRebaja, rebajaDeCambioDePlan, rebajaDeCuenta } from '../avisoprecios';
 import { resolverGestion } from '../gestionauth';
 import {
   countWorkspaceMembers,
@@ -400,18 +400,16 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
     } else {
       audit(req, 'workspace_updated', { type: 'workspace', id, detail: ws.name });
     }
-    // El descuento y el plan de la cuenta también deciden lo que paga.
+    // El descuento, la cuota y el plan de la cuenta también deciden lo que paga.
     const planDe = (planId: string | null) => (planId ? getPlan(planId) : undefined);
     const cuenta = getWorkspace(id)!;
     const [planAntes, planDespues] = [planDe(ws.plan_id), planDe(cuenta.plan_id)];
-    // El propio de la cuenta o, si no tiene, el de su plan. Se comparan con el mismo plan: el cambio de plan va aparte.
-    const descuento = (w: WorkspaceRow) => w.discount_pct ?? planDespues?.discount_pct ?? 0;
     anotarRebaja(
       req,
       `Cuenta «${ws.name}»`,
       [
-        ...(descuento(cuenta) > descuento(ws) ? [`descuento ${descuento(ws)} % → ${descuento(cuenta)} %`] : []),
-        ...(cambiaPlan && planAntes ? (planDespues ? rebajaDePlan(planAntes, { ...planDespues, archived: 0 }) : [`plan «${planAntes.name}» → sin plan`]) : []),
+        ...rebajaDeCuenta(ws, cuenta, planDespues),
+        ...(cambiaPlan && planAntes ? (planDespues ? rebajaDeCambioDePlan(planAntes, { ...planDespues, archived: 0 }) : [`plan «${planAntes.name}» → sin plan`]) : []),
       ],
       { type: 'workspace', id },
     );

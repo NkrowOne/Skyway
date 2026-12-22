@@ -22,7 +22,7 @@ vi.mock('../src/mailer', async (importOriginal) => {
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { ACCION_REBAJA, avisoPreciosTick } from '../src/avisoprecios';
-import { setSmtpSettings } from '../src/company';
+import { DEFAULT_PROFILE, setBillingProfile, setSmtpSettings } from '../src/company';
 import { closeDb, createUser, createWorkspaceRow, getActiveGestionKeyByHash, initDb, insertApiToken, insertGestionKey, listAudit, negocioAll, negocioRun, setSetting, updateWorkspace } from '../src/db';
 import { crearSesionGestion, generateGestionKey, hashGestion, reiniciarLimiteGestion, RUTAS_GESTION } from '../src/gestionauth';
 import type { UserRow } from '../src/types';
@@ -45,6 +45,7 @@ beforeAll(async () => {
   insertApiToken({ user_id: admin.id, name: 'pruebas', token_hash: hashApiToken(sky), prefix: sky.slice(0, 12), expires_at: null });
   token = { authorization: `Bearer ${sky}` };
   setSmtpSettings({ host: 'smtp.ejemplo.com', from: 'avisos@ejemplo.com', user: 'u', pass: 'p' });
+  setBillingProfile({ ...DEFAULT_PROFILE, companyName: 'Empresa de prueba', taxId: 'B00000000', address: 'Calle de Prueba 1', currency: 'EUR', vatRate: 21 });
   app = buildApp();
   await app.ready();
 });
@@ -76,6 +77,12 @@ const cuenta = (planId: string | null = null) => {
   const ws = createWorkspaceRow('Cliente');
   updateWorkspace(ws.id, { plan_id: planId });
   return ws.id;
+};
+/** Con los datos fiscales que exige emitir. */
+const cuentaFiscal = () => {
+  const id = cuenta();
+  updateWorkspace(id, { billing_tax_id: 'B12345674', billing_address: 'Calle Mayor 1, 28001 Madrid', billing_country: 'ES', billing_email: 'cliente@negocio.test' });
+  return id;
 };
 
 describe('qué se anota', () => {
@@ -166,6 +173,96 @@ describe('qué se anota', () => {
     expect(eliminada).toBe('Tarifa de IA de «gemini-prueba»: tarifa → eliminada');
     expect(predeterminado).toBe('Tarifas de IA: margen predeterminado 40 % → 10 %');
     expect(mas).toEqual([]);
+  });
+
+  it('productos: cambiar el medidor', async () => {
+    const id = await producto({ billingModel: 'metered', meter: 'cpu_core_hour', interval: 'metered' });
+    await llamar('PATCH', `/api/products/${id}`, { meter: 'mem_gb_hour' });
+    expect(anotado()).toEqual(['Producto «Mantenimiento»: medidor cpu_core_hour → mem_gb_hour']);
+  });
+
+  it('planes: más cuota u otro modo de consumo; pasar a un plan mayor y más caro no avisa', async () => {
+    const { plan } = await llamar('POST', '/api/plans', { name: 'Base', price_cents: 1000, cpu_cores: 1, memory_mb: 1024, disk_mb: 10240 });
+    const { plan: mayor } = await llamar('POST', '/api/plans', { name: 'Mayor', price_cents: 5000, cpu_cores: 4, memory_mb: 8192, disk_mb: 40960 });
+    await llamar('PATCH', `/api/workspaces/${cuenta(plan.id)}`, { planId: mayor.id });
+    expect(anotado()).toEqual([]);
+    await llamar('PATCH', `/api/plans/${plan.id}`, { cpu_cores: 2, disk_mb: 20480 });
+    await llamar('PATCH', `/api/plans/${plan.id}`, { cpu_cores: 1 });
+    await llamar('PATCH', `/api/plans/${plan.id}`, { consumption_mode: 'ampliable' });
+    expect(anotado()).toEqual([
+      'Plan «Base»: cuota 1 → 2 núcleos · cuota 10240 → 20480 MB de disco',
+      'Plan «Base»: modo de consumo cerrado → ampliable',
+    ]);
+  });
+
+  it('cuentas: más cuota, otro modo de consumo y exención de impago; menos cuota no avisa', async () => {
+    const { plan } = await llamar('POST', '/api/plans', { name: 'Cuota', price_cents: 1000, cpu_cores: 1, memory_mb: 1024, disk_mb: 10240 });
+    const ws = cuenta(plan.id);
+    await llamar('PATCH', `/api/workspaces/${ws}`, { cpuCores: 2, memoryMb: 2048 });
+    await llamar('PATCH', `/api/workspaces/${ws}`, { cpuCores: 1 });
+    await llamar('PATCH', `/api/workspaces/${ws}`, { consumptionMode: 'sin_tope' });
+    await llamar('PATCH', `/api/workspaces/${ws}`, { dunningExempt: true });
+    await llamar('PATCH', `/api/workspaces/${ws}`, { dunningExempt: true });
+    expect(anotado()).toEqual([
+      'Cuenta «Cliente»: cuota 1 → 2 núcleos · cuota 1024 → 2048 MB de RAM',
+      'Cuenta «Cliente»: modo de consumo cerrado → sin_tope',
+      'Cuenta «Cliente»: exenta de la suspensión por impago',
+    ]);
+  });
+
+  it('facturas: reducir o eliminar un borrador, anular, cobrar a mano y rectificar', async () => {
+    const ws = cuentaFiscal();
+    const linea = (unitCents: number) => [{ label: 'Web', qty: 1, unitCents }];
+    const nueva = async (cents: number) => (await llamar('POST', `/api/workspaces/${ws}/invoices`, { lines: linea(cents), taxRate: 21 })).invoice.id as string;
+    const url = (id: string) => `/api/invoices/${id}`;
+
+    const borrador = await nueva(10_000);
+    await llamar('PATCH', url(borrador), { lines: linea(20_000) });
+    expect(anotado()).toEqual([]);
+    await llamar('PATCH', url(borrador), { lines: linea(5_000) });
+    await llamar('DELETE', url(borrador));
+
+    const cobrada = await nueva(10_000);
+    const { invoice } = await llamar('PATCH', url(cobrada), { status: 'issued' });
+    await llamar('PATCH', url(cobrada), { status: 'paid' });
+    // Una rectificativa sin líneas anula el importe completo; con las mismas líneas, no resta nada.
+    await llamar('POST', `${url(cobrada)}/rectify`, { reason: 'Prueba de anulación' });
+    const anulada = await nueva(10_000);
+    const { invoice: emitida } = await llamar('PATCH', url(anulada), { status: 'issued' });
+    await llamar('POST', `${url(anulada)}/rectify`, { reason: 'Corrige el concepto', lines: linea(10_000) });
+    const { invoice: tercera } = await llamar('PATCH', url(await nueva(10_000)), { status: 'issued' });
+    await llamar('PATCH', url(tercera.id), { status: 'void' });
+
+    expect(emitida.number).toBeTruthy();
+    expect(anotado()).toEqual([
+      'Factura sin emitir de «Cliente»: total 242,00 EUR → 60,50 EUR',
+      'Factura sin emitir de «Cliente»: borrador de 60,50 EUR → eliminado',
+      `Factura ${invoice.number} de «Cliente»: 121,00 EUR → marcada como cobrada a mano`,
+      `Factura ${invoice.number} de «Cliente»: rectificativa de -121,00 EUR`,
+      `Factura ${tercera.number} de «Cliente»: 121,00 EUR → anulada`,
+    ]);
+  });
+
+  it('presupuestos: marcarlo como pagado a mano, una sola vez', async () => {
+    const { quote } = await llamar('POST', '/api/quotes', { customerName: 'Cliente', title: 'Web', email: 'cliente@negocio.test', lines: [{ label: 'Web', qty: 1, unitCents: 10_000, period: 'once' }] });
+    await llamar('POST', `/api/quotes/${quote.id}/send`, { sendEmail: false });
+    await llamar('POST', `/api/quotes/${quote.id}/accept`, { name: 'Ana García', taxId: 'B12345674', address: 'Calle Mayor 1, 28001 Madrid', country: 'ES' });
+    await llamar('POST', `/api/quotes/${quote.id}/paid`, {});
+    await llamar('POST', `/api/quotes/${quote.id}/paid`, {});
+    expect(anotado()).toEqual([`Presupuesto ${quote.number}: 121,00 EUR → marcado como pagado a mano`]);
+  });
+
+  it('facturación automática: apagarla o alargar los plazos de impago', async () => {
+    const url = '/api/billing/automation';
+    await llamar('PUT', url, { autoGenerate: true, autoIssue: true, dunningGraceDays: 14, dunningCancelDays: 45 });
+    negocioRun('DELETE FROM audit_log');
+    await llamar('PUT', url, { autoIssue: false, dunningCancelDays: 90 });
+    await llamar('PUT', url, { autoGenerate: false });
+    await llamar('PUT', url, { autoGenerate: true, autoIssue: true, dunningCancelDays: 45 });
+    expect(anotado()).toEqual([
+      'Facturación automática: emisión de facturas activada → apagada · cancelación por impago 45 → 90 días',
+      'Facturación automática: creación de facturas activada → apagada',
+    ]);
   });
 });
 
