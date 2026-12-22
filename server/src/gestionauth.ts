@@ -161,6 +161,16 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   'GET /api/accounting/export.csv',
   // Cuadre de los cobros de Stripe: comisión, neto e ingreso al banco (solo lectura).
   'GET /api/accounting/stripe',
+  // Gastos: apuntar, adjuntar el justificante y anular con otra fila. Ninguna
+  // paga nada ni cambia una cuenta; el PDF baja siempre como adjunto.
+  'GET /api/accounting/gastos',
+  'POST /api/accounting/gastos',
+  'GET /api/accounting/gastos.csv',
+  'POST /api/accounting/gastos/importar',
+  'GET /api/accounting/gastos/:id',
+  'POST /api/accounting/gastos/:id/anular',
+  'GET /api/accounting/gastos/:id/pdf',
+  'POST /api/accounting/gastos/:id/pdf',
 
   // Presupuestos: todo su ciclo, de borrador a cobrado.
   'GET /api/quotes',
@@ -194,6 +204,17 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   'GET /api/remitente',
   'PUT /api/remitente',
 
+  // Captación: el embudo (solo lectura) y el borrador de presupuesto de una
+  // oportunidad. Lo que contestan negocios y clientes: leerlo y contestarlo es de
+  // una persona, mensaje a mensaje. Sin las claves, los buzones ni la IA interna.
+  'GET /api/captacion-admin/embudo',
+  'POST /api/captacion-admin/oportunidades/:slug/presupuesto',
+  'GET /api/captacion-admin/respuestas',
+  'GET /api/captacion-admin/respuestas/:id',
+  'POST /api/captacion-admin/respuestas/:id/enviar',
+  'POST /api/captacion-admin/respuestas/:id/atendida',
+  'POST /api/captacion-admin/respuestas/:id/baja',
+
   // Solicitudes que llegan por la web.
   'GET /api/requests',
   'GET /api/requests/:id',
@@ -211,6 +232,8 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   'POST /api/provision/jobs/:id/cancel',
 
   // Catálogo y precios: productos, planes, suscripciones y cargos puntuales.
+  // Lo que reduce un cobro se anota y se avisa a la administración (`avisoprecios.ts`):
+  // una ruta nueva que cambie un precio llama también a `anotarRebaja`.
   'GET /api/products',
   'POST /api/products',
   'PATCH /api/products/:id',

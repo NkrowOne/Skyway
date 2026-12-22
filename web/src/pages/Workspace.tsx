@@ -35,6 +35,7 @@ import { PresupuestosCuenta } from '../components/negocio/PresupuestosCuenta';
 import { WorkspaceAiSection } from '../components/ai/WorkspaceAiSection';
 import { ActividadTab } from '../components/cuenta/ActividadTab';
 import { CorreoTab } from '../components/cuenta/CorreoTab';
+import { DatosTab } from '../components/cuenta/DatosTab';
 import { EnlaceContrasenaBoton } from '../components/cuenta/EnlaceContrasena';
 import { ServiciosCuenta } from '../components/cuenta/ServiciosCuenta';
 import { ServidorCuenta } from '../components/cuenta/ServidorCuenta';
@@ -2275,6 +2276,7 @@ export default function WorkspacePage() {
     { key: 'usuarios', label: 'Usuarios' },
     { key: 'actividad', label: 'Actividad' },
     { key: 'modulos', label: 'Módulos' },
+    ...(isAdmin ? [{ key: 'datos', label: 'Datos' }] : []),
   ];
 
   return (
@@ -2338,6 +2340,7 @@ export default function WorkspacePage() {
         {tab === 'usuarios' && <UsuariosTab detail={d} isAdmin={!!isAdmin} onSaved={refresh} />}
         {tab === 'facturacion' && <FacturacionTab detail={d} isAdmin={!!isAdmin} onSaved={refresh} />}
         {tab === 'presupuestos' && isAdmin && <PresupuestosCuenta workspaceId={ws.id} />}
+        {tab === 'datos' && isAdmin && <DatosTab workspaceId={ws.id} nombre={ws.name} onChanged={refresh} />}
       </div>
 
       <ConfirmModal

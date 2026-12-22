@@ -791,7 +791,7 @@ describe('desgloses de consumo de IA', () => {
         keyId: key,
         provider: 'gemini',
         model: n % 2 ? 'gemini-a' : 'gemini-b',
-        billing: 'cost_plus',
+        billing: 'cost_plus',  incluida: false,
         currency: 'EUR',
         tokensIn: 10,
         tokensCacheRead: 0,

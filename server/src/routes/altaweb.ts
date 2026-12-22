@@ -11,15 +11,19 @@
  */
 import { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
+import { EXTENSIONES_DOMINIO } from '../provision';
 import {
   AltaError,
   AltaRow,
   cancelarAlta,
+  completarTitular,
   comprobarNombre,
+  confirmarAviso,
   elegirDominio,
   enviarCodigoTraslado,
   getAlta,
   getAltaPorToken,
+  indicarBuzones,
   indicarDominioPropio,
   listAltas,
   pedirDominioNuevo,
@@ -34,6 +38,22 @@ import { rateLimit } from '../ratelimit';
 import { RegistradorError } from '../registrador';
 
 const nombreSchema = z.object({ nombre: z.string().trim().min(1).max(253) }).strict();
+const buzonesSchema = z.object({ buzones: z.array(z.string().trim().min(1).max(320)).min(1).max(50), faltan: z.boolean().optional() }).strict();
+const linea = (max: number) => z.string().trim().max(max);
+const avisoSchema = z
+  .object({
+    domicilio: linea(300).min(5),
+    registrales: linea(300).optional(),
+    autorizacion: linea(300).optional(),
+    // Se pregunta siempre: quien no contesta no ha revisado si le hace falta.
+    regulada: z.boolean(),
+    profesion: z.object({ titulo: linea(160).min(2), colegio: linea(160).min(2), numero: linea(60).min(1), normas: z.string().trim().max(300).url().regex(/^https?:/i) }).strict().optional(),
+  })
+  .strict()
+  .refine((b) => b.regulada === !!b.profesion);
+const titularSchema = z
+  .object({ telefono: linea(40).optional(), direccion: linea(250).optional(), codigoPostal: linea(10).optional(), ciudad: linea(100).optional() })
+  .strict();
 const dominioSchema = z.object({ dominio: z.string().trim().min(1).max(253) }).strict();
 
 function enviarError(reply: FastifyReply, err: unknown): FastifyReply {
@@ -112,6 +132,18 @@ export async function altaPortalRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
+  app.post(`${base}/titular`, { preHandler: limiteAcciones() }, async (req, reply) => {
+    const a = cargar((req.params as { token: string }).token, reply);
+    if (!a) return reply;
+    const body = titularSchema.safeParse(req.body ?? {});
+    if (!body.success) return portalError(reply, 400, 'titular_invalido', 'Revise los datos del titular.');
+    try {
+      return { alta: vistaPortal(await completarTitular(a, body.data)) };
+    } catch (err) {
+      return enviarError(reply, err);
+    }
+  });
+
   app.post(`${base}/propio`, { preHandler: limiteAcciones() }, async (req, reply) => {
     const a = cargar((req.params as { token: string }).token, reply);
     if (!a) return reply;
@@ -124,11 +156,38 @@ export async function altaPortalRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
+  app.post(`${base}/buzones`, { preHandler: limiteAcciones() }, async (req, reply) => {
+    const a = cargar((req.params as { token: string }).token, reply);
+    if (!a) return reply;
+    const body = buzonesSchema.safeParse(req.body ?? {});
+    if (!body.success) return portalError(reply, 400, 'buzones_invalidos', 'Escriba al menos una dirección, por ejemplo «info».');
+    try {
+      return { alta: vistaPortal(await indicarBuzones(a, body.data.buzones, !!body.data.faltan)) };
+    } catch (err) {
+      return enviarError(reply, err);
+    }
+  });
+
+  app.post(`${base}/aviso`, { preHandler: limiteAcciones() }, async (req, reply) => {
+    const a = cargar((req.params as { token: string }).token, reply);
+    if (!a) return reply;
+    const body = avisoSchema.safeParse(req.body ?? {});
+    if (!body.success) return portalError(reply, 400, 'aviso_invalido', 'Revise el domicilio y, si su profesión está regulada, todos sus datos profesionales.');
+    const { regulada: _regulada, ...datos } = body.data;
+    try {
+      return { alta: vistaPortal(await confirmarAviso(a, datos)) };
+    } catch (err) {
+      return enviarError(reply, err);
+    }
+  });
+
   app.post(`${base}/nuevo`, { preHandler: limiteAcciones() }, async (req, reply) => {
     const a = cargar((req.params as { token: string }).token, reply);
     if (!a) return reply;
+    const body = z.object({ extension: z.enum(EXTENSIONES_DOMINIO).optional() }).safeParse(req.body ?? {});
+    if (!body.success) return portalError(reply, 400, 'falta_extension', 'Elija si el dominio termina en .es o en .com.');
     try {
-      const r = await pedirDominioNuevo(a);
+      const r = await pedirDominioNuevo(a, body.data.extension ?? null);
       return { alta: vistaPortal(r.alta), presupuestoUrl: r.presupuestoUrl };
     } catch (err) {
       return enviarError(reply, err);

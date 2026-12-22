@@ -10,7 +10,8 @@ import { savePortalSettings } from '../src/brandmail';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
 import { closeDb, createUser, initDb, insertApiToken, insertPortalKey, negocioAll, negocioRun, setSetting } from '../src/db';
 import { aceptacionesDe, documentoLegal, guardarDocumentoLegal } from '../src/legal';
-import { activarLegalWeb, compararVersiones, estadoLegalWeb, sincronizarLegalWeb, textoDePagina, textoLegal } from '../src/legalweb';
+import { huellasDePagina, sha256, textoDePagina } from '../src/legaltexto';
+import { activarLegalWeb, compararVersiones, estadoLegalWeb, sincronizarLegalWeb, textoLegal } from '../src/legalweb';
 import { purgarPlazos } from '../src/plazos';
 import { generatePortalKey } from '../src/portalauth';
 import { createQuote, getQuote, quotePublicUrl, sendQuote } from '../src/quotes';
@@ -24,13 +25,27 @@ const web = {
   versiones: { encargo: '1.0', dominios: '1.0' } as Record<Id, string>,
   enPagina: {} as Partial<Record<Id, string>>,
   clausulas: 'Cláusulas &amp; anexos',
+  /** Como la web desde Nubimio #119: marca el texto y publica sus huellas. */
+  marcada: false,
+  titular: 'Titular Uno',
+  huellaFalsa: false,
   caida: false,
   redirige: false,
   rutas: { ...RUTAS } as Record<Id, string>,
   pedidas: [] as string[],
 };
+const cuerpoHtml = (id: Id) =>
+  web.marcada
+    ? `<div data-astro-cid-x data-legal="texto"><p>Lo presta <span data-legal="partes">${web.titular}</span></p><!-- a > b --><p>${id}: ${web.clausulas}</p></div>`
+    : `<p>${id}: ${web.clausulas}</p>`;
 const paginaHtml = (id: Id) =>
-  `<html><nav>Menú</nav><main id="contenido"><nav>Índice</nav><dl><dt>Versión</dt><dd>${web.enPagina[id] ?? web.versiones[id]}, de hoy</dd></dl><p>${id}: ${web.clausulas}</p></main><footer>Pie</footer></html>`;
+  `<html><nav>Menú</nav><main id="contenido"><nav>Índice</nav><dl><dt>Versión</dt><dd>${web.enPagina[id] ?? web.versiones[id]}, de hoy</dd></dl>${cuerpoHtml(id)}</main><footer>Pie</footer></html>`;
+/** Lo que manda el formulario de la web. */
+const huellasVistas = () => ({ encargo: huellasDePagina(paginaHtml('encargo'))!, dominios: huellasDePagina(paginaHtml('dominios'))! });
+const publicado = (id: Id) => {
+  const h = huellasDePagina(paginaHtml(id));
+  return { id, version: web.versiones[id], ruta: web.rutas[id], ...(h ? { huella: web.huellaFalsa ? '0'.repeat(64) : h.texto, huellaPartes: h.partes } : {}) };
+};
 
 async function fetchFalso(entrada: string | URL | Request): Promise<Response> {
   const url = new URL(entrada instanceof Request ? entrada.url : String(entrada));
@@ -38,7 +53,7 @@ async function fetchFalso(entrada: string | URL | Request): Promise<Response> {
   if (web.caida || url.origin !== 'https://www.nubimio.test') throw new TypeError('fetch failed');
   if (web.redirige) return new Response(null, { status: 302, headers: { location: 'https://otra.test/' } });
   if (url.pathname === '/publicado.json') {
-    return Response.json({ documentos: (Object.keys(RUTAS) as Id[]).map((id) => ({ id, version: web.versiones[id], ruta: web.rutas[id] })) });
+    return Response.json({ documentos: (Object.keys(RUTAS) as Id[]).map(publicado) });
   }
   const id = (Object.keys(RUTAS) as Id[]).find((i) => RUTAS[i] === url.pathname);
   return id ? new Response(paginaHtml(id)) : new Response('', { status: 404 });
@@ -74,7 +89,7 @@ afterAll(async () => {
 });
 
 beforeEach(() => {
-  Object.assign(web, { versiones: { encargo: '1.0', dominios: '1.0' }, enPagina: {}, clausulas: 'Cláusulas &amp; anexos', caida: false, redirige: false, rutas: { ...RUTAS }, pedidas: [] });
+  Object.assign(web, { versiones: { encargo: '1.0', dominios: '1.0' }, enPagina: {}, clausulas: 'Cláusulas &amp; anexos', marcada: false, titular: 'Titular Uno', huellaFalsa: false, caida: false, redirige: false, rutas: { ...RUTAS }, pedidas: [] });
   setSetting('legal_web', '');
   activarLegalWeb(true);
   negocioRun('DELETE FROM textos_legales');
@@ -161,18 +176,77 @@ describe('leer la versión de la web', () => {
   });
 });
 
+describe('la huella de las cláusulas', () => {
+  it('sale igual que en la web', () => {
+    // El mismo caso que tests/legal-huella.test.ts de Nubimio.
+    const html =
+      '<main><dl><dt>Versión</dt></dl><div data-astro-cid-x data-legal="texto"> <p>Lo presta <span translate="no" data-legal="partes">Ana</span>\n al cliente.</p><dl data-legal="partes"><dt>NIF</dt><dd>Ana</dd></dl><p>Plazo:&nbsp;30 d&#237;as &amp; &#x201C;más&#x201D;, con <a class="x" href="https://a.test/?a=1&amp;b=2" rel="noopener">estas condiciones</a></p> </div><p>Otra cosa</p></main>';
+    expect(huellasDePagina(html)).toEqual({
+      texto: sha256('Lo presta al cliente. Plazo: 30 días & “más”, con https://a.test/?a=1&b=2 estas condiciones'),
+      partes: sha256('Ana\nNIF Ana'),
+    });
+    // La copia guardada también dice a dónde lleva cada enlace; la de una web sin marcas no cambia.
+    expect(textoDePagina(html)).toBe('Versión Lo presta Ana al cliente. NIF Ana Plazo: 30 días & “más”, con estas condiciones Otra cosa\n\nEnlaces: https://a.test/?a=1&b=2');
+    expect(textoDePagina('<main><a href="/x">Uno</a></main>')).toBe('Uno');
+    expect(huellasDePagina('<main>sin marca</main>')).toBeNull();
+  });
+
+  it('si cambian las cláusulas con la misma versión, no se adopta ni se guarda; con otra versión, sí', async () => {
+    web.marcada = true;
+    expect(await sincronizarLegalWeb()).toBe(true);
+    web.clausulas = 'Otras cláusulas';
+    expect(await sincronizarLegalWeb()).toBe(false);
+    expect(estadoLegalWeb().error).toContain('sin subir la versión 1.0');
+    expect(avisos()).toHaveLength(1);
+    expect(negocioAll('SELECT 1 FROM textos_legales')).toHaveLength(2);
+    web.versiones = { encargo: '1.1', dominios: '1.1' };
+    expect(await sincronizarLegalWeb()).toBe(true);
+    expect(vigentes()).toEqual(['1.1', '1.1']);
+  });
+
+  it('una copia guardada antes de que la web marcara el texto también queda protegida', async () => {
+    web.marcada = true;
+    await sincronizarLegalWeb();
+    negocioRun("UPDATE textos_legales SET huella_texto = ''");
+    await sincronizarLegalWeb();
+    web.clausulas = 'Otras cláusulas';
+    expect(await sincronizarLegalWeb()).toBe(false);
+  });
+
+  it('si solo cambian los datos de Nubimio, guarda otra copia y la versión sigue', async () => {
+    web.marcada = true;
+    await sincronizarLegalWeb();
+    web.titular = 'Titular Dos';
+    expect(await sincronizarLegalWeb()).toBe(true);
+    expect(negocioAll("SELECT 1 FROM textos_legales WHERE documento = 'encargo'")).toHaveLength(2);
+    expect(vigentes()).toEqual(['1.0', '1.0']);
+  });
+
+  it('no adopta si la página no enseña el texto que dice /publicado.json, y avisa si dura más de una hora', async () => {
+    web.marcada = true;
+    await sincronizarLegalWeb();
+    web.huellaFalsa = true;
+    expect(await sincronizarLegalWeb()).toBe(false);
+    expect(avisos()).toEqual([]);
+    setSetting('legal_web', JSON.stringify({ enlazada: true, leidaAt: Date.now() - 2 * 3_600_000 }));
+    expect(await sincronizarLegalWeb()).toBe(false);
+    expect(await sincronizarLegalWeb()).toBe(false);
+    expect(avisos()).toEqual(['No se pueden leer los documentos legales de la web']);
+  });
+});
+
 describe('aceptar un presupuesto', () => {
   async function presupuesto(email: string): Promise<{ id: string; ruta: string }> {
     const q = createQuote({ customerName: 'Cliente SL', email, title: 'Web', lines: [{ label: 'Web', qty: 1, unitCents: 12000, taxRate: 21, period: 'once' }] }, 'admin@test.local');
     await sendQuote(q, { sendEmail: false }, 'admin@test.local');
     return { id: q.id, ruta: `/api/portal/quotes/by-token/${quotePublicUrl(getQuote(q.id)!)!.split('/presupuesto/')[1]}` };
   }
-  const aceptar = (ruta: string, version: string) =>
+  const aceptar = (ruta: string, version: string, legalHashes?: unknown) =>
     app.inject({
       method: 'POST',
       url: `${ruta}/accept`,
       headers: { authorization: `Bearer ${portalKey}`, 'x-portal-client-ip': '203.0.113.7' },
-      payload: { version: 1, name: 'Ana García', taxId: 'B12345674', address: 'Calle Mayor 1, 28001 Madrid', country: 'ES', acceptTerms: true, acceptLegal: true, legalVersions: { encargo: version, dominios: version } },
+      payload: { version: 1, name: 'Ana García', taxId: 'B12345674', address: 'Calle Mayor 1, 28001 Madrid', country: 'ES', acceptTerms: true, acceptLegal: true, legalVersions: { encargo: version, dominios: version }, legalHashes },
     });
 
   it('publicada otra versión con la página abierta: rechaza, y al recargar acepta la nueva con su texto', async () => {
@@ -197,6 +271,33 @@ describe('aceptar un presupuesto', () => {
     negocioRun('UPDATE aceptaciones_legales SET huella = ?', '');
     purgarPlazos();
     expect(textoLegal(pruebas[0].huella)).toBeUndefined();
+  });
+
+  it('con las huellas publicadas, solo se acepta el texto que enseña la web', async () => {
+    web.marcada = true;
+    await sincronizarLegalWeb();
+    const q = await presupuesto('huella@cliente.test');
+    const antes = huellasVistas();
+    web.titular = 'Titular Dos';
+    activarLegalWeb(true);
+    for (const vistas of [undefined, antes, { encargo: huellasVistas().encargo }]) {
+      const r = await aceptar(q.ruta, '1.0', vistas);
+      expect([r.statusCode, r.json().code]).toEqual([409, 'legal_changed']);
+    }
+    expect((await aceptar(q.ruta, '1.0', { encargo: { texto: 'x', partes: 'y' } })).statusCode).toBe(400);
+    expect(getQuote(q.id)!.status).toBe('sent');
+    expect((await aceptar(q.ruta, '1.0', huellasVistas())).statusCode).toBe(200);
+    const encargo = aceptacionesDe(getQuote(q.id)!.workspace_id!).find((a) => a.documento === 'encargo')!;
+    expect(textoLegal(encargo.huella)!.texto).toContain('Titular Dos');
+  });
+
+  it('si la web vuelve a una versión anterior a las huellas, se acepta como antes', async () => {
+    web.marcada = true;
+    await sincronizarLegalWeb();
+    const q = await presupuesto('atras@cliente.test');
+    web.marcada = false;
+    activarLegalWeb(true);
+    expect((await aceptar(q.ruta, '1.0')).statusCode).toBe(200);
   });
 
   it('con la web caída no se acepta, salvo que la lectura esté apagada', async () => {

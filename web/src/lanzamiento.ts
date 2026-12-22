@@ -24,7 +24,8 @@ export type Provision =
   | { kind: 'mail'; mailPlanId?: string | null }
   | { kind: 'ai'; budgetCentsMonth?: number | null }
   | { kind: 'web' }
-  | { kind: 'domain' };
+  | { kind: 'domain'; extension?: 'es' | 'com' }
+  | { kind: 'mailboxes' };
 
 export type ProvisionKind = Provision['kind'];
 export type ProvisionRecursos = Extract<Provision, { kind: 'resources' }>;
@@ -265,7 +266,9 @@ export function textoActiva(p: Provision, qty: number, ctx: ContextoTextos = {})
     case 'web':
       return 'Publica la web propuesta con su dominio y un buzón';
     case 'domain':
-      return 'Registra un dominio nuevo a nombre del cliente';
+      return `Registra un dominio nuevo${p.extension ? ` .${p.extension}` : ''} a nombre del cliente`;
+    case 'mailboxes':
+      return qty === 1 ? 'Crea un buzón en el dominio del cliente' : `Crea ${numero(qty)} buzones en el dominio del cliente`;
   }
 }
 
@@ -659,6 +662,8 @@ export interface BorradorProvision {
   mailPlanId: string;
   /** Tope mensual de IA en euros; '' = sin tope. */
   aiBudget: string;
+  /** Terminación del dominio nuevo; vacía = la que elija el cliente. */
+  extension: '' | 'es' | 'com';
 }
 
 export const PROVISION_KIND_LABEL: Record<ProvisionKind, string> = {
@@ -669,12 +674,13 @@ export const PROVISION_KIND_LABEL: Record<ProvisionKind, string> = {
   ai: 'Activa la IA',
   web: 'Web con dominio y buzón',
   domain: 'Dominio nuevo',
+  mailboxes: 'Buzones de correo',
 };
 
 const sinCeros = (n: number) => decimalTexto(Math.round(n * 1000) / 1000);
 
 export function borradorProvision(p: Provision | undefined): BorradorProvision {
-  const b: BorradorProvision = { kind: p?.kind ?? 'none', planId: '', cpuCores: '', memoryGb: '', diskGb: '', projects: '', services: '', members: '', mailPlanId: '', aiBudget: '' };
+  const b: BorradorProvision = { kind: p?.kind ?? 'none', planId: '', cpuCores: '', memoryGb: '', diskGb: '', projects: '', services: '', members: '', mailPlanId: '', aiBudget: '', extension: '' };
   if (!p) return b;
   if (p.kind === 'hosting_plan') b.planId = p.planId;
   if (p.kind === 'resources') {
@@ -686,6 +692,7 @@ export function borradorProvision(p: Provision | undefined): BorradorProvision {
     if (p.members) b.members = String(p.members);
   }
   if (p.kind === 'mail') b.mailPlanId = p.mailPlanId ?? '';
+  if (p.kind === 'domain') b.extension = p.extension ?? '';
   if (p.kind === 'ai' && p.budgetCentsMonth != null) b.aiBudget = eurosTexto(p.budgetCentsMonth);
   return b;
 }
@@ -751,6 +758,8 @@ export function provisionDeBorrador(b: BorradorProvision): { provision: Provisio
     case 'web':
       return { provision: { kind: 'web' }, errores };
     case 'domain':
-      return { provision: { kind: 'domain' }, errores };
+      return { provision: { kind: 'domain', ...(b.extension ? { extension: b.extension } : {}) }, errores };
+    case 'mailboxes':
+      return { provision: { kind: 'mailboxes' }, errores };
   }
 }

@@ -20,6 +20,11 @@ updates:
       day: monday
       time: "04:00"
       timezone: Europe/Madrid
+    # Una versión recién publicada espera 7 días (por defecto son 3): los parches
+    # se fusionan solos y un paquete manipulado suele retirarse en ese plazo.
+    # Las correcciones de seguridad no esperan.
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     commit-message:
       prefix: dependencias

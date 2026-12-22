@@ -474,12 +474,16 @@ describe('la versión del contrato es la que publica la web', () => {
     });
   });
 
+  const alDia = async () =>
+    (await call('GET', '/api/documentos/tipos', conSesion())).json.tipos.find((t: { id: string }) => t.id === 'encargo').plantilla.alDia;
+
   it('una versión que solo cambia los subencargados sale sin tocar la plantilla', async () => {
     expect(await sincronizarLegalWeb()).toBe(true);
     web.version = '1.2';
     const r = await generar({ workspaceId: ws.id });
     expect(r.status, JSON.stringify(r.json)).toBe(201);
     expect(r.json.documento.version).toBe('1.2');
+    expect(await alDia()).toBe(true);
   });
 
   it('un borrador de una versión anterior no se envía', async () => {
@@ -494,6 +498,7 @@ describe('la versión del contrato es la que publica la web', () => {
     web.version = '1.4';
     web.clausulas = publicadas.replace('cuarenta y ocho (48) horas', 'veinticuatro (24) horas');
     expect((await generar({ workspaceId: ws.id })).json.code).toBe('template_outdated');
+    expect(await alDia()).toBe(false);
     web.caida = true;
     const r = await generar({ workspaceId: ws.id });
     expect([r.status, r.json.code]).toEqual([503, 'legal_unavailable']);

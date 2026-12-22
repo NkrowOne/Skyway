@@ -5,6 +5,7 @@ import { iniciarVisitas } from './visitas';
 import { FastifyInstance } from 'fastify';
 import { buildApp } from './app';
 import { prepararSecretos } from './ajustessecretos';
+import { avisarSecretosIlegibles } from './avisosecretos';
 import { fireAlert } from './alerts';
 import { auditSystem } from './audit';
 import { config, ensureDataDirs } from './config';
@@ -27,10 +28,14 @@ import { startAutoDeploy, stopAutoDeploy } from './autodeploy';
 import { startServerWatch, stopServerWatch } from './servers';
 import { migrarVinculosACuentas } from './mailwaycuentas';
 import { limpiarTemporales } from './sitios';
+import { importarSupresionesTrasRestaurar, revisarSupresiones } from './supresion';
 
 async function main(): Promise<void> {
   ensureDataDirs();
   initDb();
+  // RGPD 2: tras restaurar una copia, las supresiones posteriores se vuelven a aplicar (Legal).
+  importarSupresionesTrasRestaurar(config.dataDir);
+  revisarSupresiones();
   // Subidas de webs estáticas que cortó el apagado anterior.
   limpiarTemporales();
 
@@ -40,8 +45,10 @@ async function main(): Promise<void> {
   if (stale > 0) app.log.warn(`${stale} despliegues interrumpidos marcados como fallidos`);
   const avisoDominio = panelDomainWarning();
   if (avisoDominio) app.log.warn(avisoDominio);
-  for (const ajuste of prepararSecretos()) {
-    app.log.warn(`El ajuste ${ajuste} no se puede descifrar: falta su clave en la carpeta de datos. Vuelve a guardarlo en Ajustes.`);
+  const ilegibles = prepararSecretos();
+  if (ilegibles.length > 0) {
+    app.log.warn(`Ajustes que no se pueden descifrar: ${ilegibles.join(', ')}. Falta su clave en la carpeta de datos.`);
+    avisarSecretosIlegibles(ilegibles);
   }
 
   // Integridad de la BD del panel: detectar corrupción (disco, apagón) al

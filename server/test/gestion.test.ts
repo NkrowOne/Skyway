@@ -6,6 +6,7 @@
  */
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { config } from '../src/config';
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken, requireSession } from '../src/auth';
 import {
@@ -718,7 +719,7 @@ describe('rutas propias del panel', () => {
     expect(r.headers['cache-control']).toBe('no-store');
     expect(r.json).toEqual({
       ok: true,
-      version: '0.52.0',
+      version: config.version,
       brand: 'Nubimio',
       user: { id: admin.id, email: 'admin@test.local', name: 'admin' },
       urls: { skyway: 'https://skyway.nubimio.test', mailway: null },

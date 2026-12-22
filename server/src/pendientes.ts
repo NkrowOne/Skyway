@@ -26,6 +26,8 @@ import {
   providerOf,
 } from './aigateway';
 import { getBillingAutomation } from './billingsettings';
+import { PRODUCTO_CORREO_ALTA, PRODUCTO_CORREO_BUZON } from './captacioncircuito';
+import { preciosFueraDeCondiciones } from './condicionescorreo';
 import { adminNotifyEmail, getPortalSettings } from './brandmail';
 import { getBillingProfile } from './company';
 import { getFallbackSmtp, getMailTransport, mailReady, smtpConfigured } from './correo';
@@ -776,7 +778,7 @@ function recogerIa(): { items: Borrador[]; lleno: boolean } {
     const filas = negocioAll<{ workspace_id: string; total: number }>(
       `SELECT u.workspace_id, SUM(u.sale_micros) AS total
          FROM ai_usage_hourly u JOIN workspaces w ON w.id = u.workspace_id
-        WHERE u.hour >= ? AND w.ai_enabled = 1 AND w.billing_day = ?
+        WHERE u.hour >= ? AND u.billing <> 'included' AND w.ai_enabled = 1 AND w.billing_day = ?
         GROUP BY u.workspace_id`,
       desdeHora,
       dia,
@@ -890,6 +892,7 @@ function alertaYaCubierta(type: string): boolean {
 const FAMILIAS: { casa: (type: string) => boolean; clave: string; uno: string; varios: string }[] = [
   { casa: (t) => t === 'backup_failed' || t === 'system_backup_failed', clave: 'copias', uno: 'copia de seguridad fallida', varios: 'copias de seguridad fallidas' },
   { casa: (t) => t === 'db_integrity', clave: 'base', uno: 'aviso de integridad de la base de datos', varios: 'avisos de integridad de la base de datos' },
+  { casa: (t) => t === 'secret_unreadable', clave: 'claves', uno: 'aviso de claves de Ajustes que no se pueden leer', varios: 'avisos de claves de Ajustes que no se pueden leer' },
   { casa: (t) => t === 'service_down' || t === 'crash_loop', clave: 'servicios', uno: 'servicio caído', varios: 'servicios caídos' },
   { casa: (t) => t === 'disk_quota' || t === 'disk_quota_soon', clave: 'cuota', uno: 'servicio sin espacio en disco', varios: 'servicios sin espacio en disco' },
   { casa: (t) => /^deploy_|^autodeploy_/.test(t), clave: 'despliegues', uno: 'despliegue con fallos', varios: 'despliegues con fallos' },
@@ -1164,12 +1167,31 @@ function recogerPuestaEnMarcha(): Borrador[] {
   }
 
   // El catálogo, de una vez: si hay productos, cuáles deberían activar algo y si se vende IA.
-  const productos = negocioAll<{ name: string; category: string; billing_model: string; provision: string }>(
-    'SELECT name, category, billing_model, provision FROM catalog_products WHERE active = 1 AND archived = 0 ORDER BY name ASC LIMIT 500',
+  const productos = negocioAll<{ name: string; category: string; billing_model: string; provision: string; price_cents: number }>(
+    'SELECT name, category, billing_model, provision, price_cents FROM catalog_products WHERE active = 1 AND archived = 0 ORDER BY name ASC LIMIT 500',
   );
   if (productos.length === 0) {
     paso('catalogo', 'configuracion', 'Crear los productos del catálogo', 'Con el catálogo, los presupuestos se elaboran a partir de productos y cada uno activa sus servicios al contratarse.', '/catalog', 'Abrir el catálogo');
   } else {
+    const sinCondicion = preciosFueraDeCondiciones(
+      productos.map((p) => {
+        const activa = parseProvision(p.provision);
+        // Solo los dominios con terminación: los demás no tienen su precio en estas condiciones.
+        return { name: p.name, price_cents: p.price_cents, dominio: activa.kind === 'domain' && !!activa.extension, soloCorreo: p.name === PRODUCTO_CORREO_ALTA || p.name === PRODUCTO_CORREO_BUZON };
+      }),
+      getQuoteSettings(),
+    );
+    if (sinCondicion.length > 0) {
+      paso(
+        'precios_condiciones',
+        'configuracion',
+        'Un precio del catálogo no coincide con las condiciones',
+        `Las condiciones del presupuesto no indican el precio actual de ${sinCondicion.map((n) => `«${n}»`).join(', ')}. Corrige el texto o el precio antes de enviar otro presupuesto.`,
+        '/client-area#presupuestos',
+        'Abrir las condiciones',
+        false,
+      );
+    }
     const sinActivar = productos.filter(
       (p) => p.billing_model === 'subscription' && (p.category === 'hosting' || p.category === 'ia') && parseProvision(safeParse<unknown>(p.provision, null)).kind === 'none',
     );

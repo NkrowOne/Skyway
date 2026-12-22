@@ -1,0 +1,304 @@
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useNavigate } from 'react-router-dom';
+import { Check, Circle, Download } from 'lucide-react';
+import { api } from '../../api';
+import { EstadoDatos, Exportacion, Supresion, Via, pasosDe, pideRenuncia, queQueda, textoFin, viasPosibles } from '../../datosCliente';
+import { fmtBytes, fmtDate, fmtDateTime } from '../../utils';
+import { Button, ErrorState, Field, Modal, Section, Skeleton, StatusBadge, useToast } from '../ui';
+
+/*
+  Copia, fin del contrato y supresión de los datos (RGPD), en el orden en que
+  se hacen. Solo administración con la sesión del navegador. Terminar y
+  suprimir piden escribir el nombre de la cuenta: suprimir no se puede deshacer.
+*/
+
+const ESTADO_COPIA = {
+  preparando: { tone: 'info', label: 'Preparándose' },
+  lista: { tone: 'ok', label: 'Lista' },
+  error: { tone: 'err', label: 'Con errores' },
+  caducada: { tone: 'neutral', label: 'Caducada' },
+} as const;
+
+export function DatosTab({ workspaceId, nombre, onChanged }: { workspaceId: string; nombre: string; onChanged: () => void }) {
+  const estado = useQuery({
+    queryKey: ['supresion', workspaceId],
+    queryFn: () => api.get<EstadoDatos>(`/workspaces/${workspaceId}/supresion`),
+  });
+  if (estado.isLoading) return <Skeleton className="h-64 w-full" />;
+  if (estado.isError || !estado.data) {
+    return (
+      <div className="card">
+        <ErrorState title="No se ha podido cargar el estado de los datos" error={estado.error} onRetry={() => estado.refetch()} retrying={estado.isFetching} />
+      </div>
+    );
+  }
+  const e = estado.data;
+  return (
+    <div className="flex flex-col gap-5">
+      {!e.supresion && <Copias workspaceId={workspaceId} />}
+      {!e.supresion && <FinContrato workspaceId={workspaceId} nombre={nombre} estado={e} onChanged={onChanged} />}
+      <SupresionDatos workspaceId={workspaceId} nombre={nombre} estado={e} onChanged={onChanged} />
+    </div>
+  );
+}
+
+function Copias({ workspaceId }: { workspaceId: string }) {
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const clave = ['exportaciones', workspaceId];
+  const q = useQuery({
+    queryKey: clave,
+    queryFn: () => api.get<{ exportaciones: Exportacion[] }>(`/workspaces/${workspaceId}/exportaciones`),
+    refetchInterval: (consulta) => (consulta.state.data?.exportaciones.some((x) => x.estado === 'preparando') ? 5_000 : false),
+  });
+  const pedir = useMutation({
+    mutationFn: () => api.post(`/workspaces/${workspaceId}/exportaciones`, {}),
+    onSuccess: () => {
+      toast('Se está preparando la copia', 'ok');
+      queryClient.invalidateQueries({ queryKey: clave });
+    },
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
+  const lista = q.data?.exportaciones ?? [];
+  return (
+    <Section
+      title="Copia de los datos"
+      description="Un ZIP con los datos de la cuenta. El cliente también puede pedirlo en su Área de clientes."
+      actions={
+        <Button size="sm" variant="secondary" onClick={() => pedir.mutate()} loading={pedir.isPending} disabled={lista.some((x) => x.estado === 'preparando')}>
+          Preparar copia
+        </Button>
+      }
+    >
+      {q.isLoading ? (
+        <Skeleton className="m-4 h-10" />
+      ) : q.isError ? (
+        <ErrorState compact title="No se han podido cargar las copias" error={q.error} onRetry={() => q.refetch()} retrying={q.isFetching} />
+      ) : lista.length === 0 ? (
+        <p className="px-4 py-3 text-sm text-sub">Aún no hay copias.</p>
+      ) : (
+        <ul className="divide-y divide-line">
+          {lista.map((x) => (
+            <li key={x.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-sm">
+              <span className="text-txt">{fmtDateTime(x.pedidaEn)}</span>
+              <StatusBadge tone={ESTADO_COPIA[x.estado].tone} label={ESTADO_COPIA[x.estado].label} pulse={x.estado === 'preparando'} />
+              {x.estado === 'error' && x.motivo && <span className="text-xs text-subtle">{x.motivo}</span>}
+              {x.estado === 'lista' && (
+                <span className="ml-auto flex items-center gap-3 text-xs text-subtle">
+                  {x.caduca !== null && `Hasta el ${fmtDate(x.caduca)}`}
+                  <a
+                    href={`/api/workspaces/${workspaceId}/exportaciones/${x.id}/descarga`}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface2 px-3 py-1.5 font-semibold text-txt hover:border-line2 hover:bg-surface3"
+                  >
+                    <Download size={13} aria-hidden /> Descargar{x.bytes ? ` (${fmtBytes(x.bytes)})` : ''}
+                  </a>
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
+  );
+}
+
+function FinContrato({ workspaceId, nombre, estado, onChanged }: { workspaceId: string; nombre: string; estado: EstadoDatos; onChanged: () => void }) {
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const [abierto, setAbierto] = useState(false);
+  const terminar = useMutation({
+    mutationFn: (confirm: string) => api.post<{ finAt: number; avisado: boolean }>(`/workspaces/${workspaceId}/fin-contrato`, { confirm }),
+    onSuccess: (r) => {
+      setAbierto(false);
+      toast(r.avisado ? 'Contrato terminado y cliente avisado por correo' : 'Contrato terminado. No se ha enviado ningún aviso nuevo.', 'ok');
+      queryClient.invalidateQueries({ queryKey: ['supresion', workspaceId] });
+      onChanged();
+    },
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
+  const terminado = estado.finContrato !== null;
+  return (
+    <Section title="Fin del contrato">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+        <p className="min-w-0 text-sm text-sub">{textoFin(estado)}</p>
+        {/* Terminado, repetirlo solo vuelve a enviar el aviso si no salió. */}
+        <Button size="sm" variant={terminado ? 'secondary' : 'danger'} onClick={() => setAbierto(true)}>
+          {terminado ? 'Repetir el aviso' : 'Terminar el contrato'}
+        </Button>
+      </div>
+      <Confirmar
+        open={abierto}
+        onClose={() => setAbierto(false)}
+        title={terminado ? 'Repetir el aviso' : 'Terminar el contrato'}
+        nombre={nombre}
+        boton={terminado ? 'Repetir el aviso' : 'Terminar el contrato'}
+        loading={terminar.isPending}
+        onConfirm={(confirm) => terminar.mutate(confirm)}
+      >
+        {terminado ? (
+          <p>El correo solo se envía si el cliente aún no lo ha recibido.</p>
+        ) : (
+          <>
+            <p>Se cancelan todas sus suscripciones y el cliente recibe un correo: tiene 30 días para descargar sus datos.</p>
+            <p>Si queda consumo por cobrar, emite antes la última factura.</p>
+          </>
+        )}
+      </Confirmar>
+    </Section>
+  );
+}
+
+function SupresionDatos({ workspaceId, nombre, estado, onChanged }: { workspaceId: string; nombre: string; estado: EstadoDatos; onChanged: () => void }) {
+  const toast = useToast();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const [abierto, setAbierto] = useState(false);
+  const vias = viasPosibles(estado);
+  const [elegida, setElegida] = useState<Via | null>(null);
+  const via = elegida ?? vias[0].key;
+  const [renuncia, setRenuncia] = useState('');
+  const conRenuncia = pideRenuncia(estado);
+
+  const suprimir = useMutation({
+    mutationFn: (confirm: string) =>
+      api.post<{ supresion: Supresion }>(`/workspaces/${workspaceId}/supresion`, { confirm, via, ...(conRenuncia && renuncia.trim() ? { renuncia: renuncia.trim() } : {}) }),
+    onSuccess: ({ supresion }) => {
+      setAbierto(false);
+      queryClient.invalidateQueries({ queryKey: ['workspaces'] });
+      if (supresion.estado === 'hecha' && !supresion.anonimizada) {
+        // Sin facturas la cuenta ya no existe: no queda página que enseñar.
+        toast('Datos suprimidos. La cuenta se ha eliminado.', 'ok');
+        navigate('/workspaces');
+        return;
+      }
+      toast(supresion.estado === 'hecha' ? 'Datos suprimidos' : 'Supresión en marcha. Consulta el motivo en esta página.', supresion.estado === 'hecha' ? 'ok' : 'info');
+      queryClient.invalidateQueries({ queryKey: ['supresion', workspaceId] });
+      onChanged();
+    },
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
+
+  const s = estado.supresion;
+  if (s) {
+    return (
+      <Section title="Supresión de los datos">
+        <div className="flex flex-col gap-3 px-4 py-3 text-sm text-sub">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <StatusBadge tone={s.estado === 'hecha' ? 'ok' : 'warn'} label={s.estado === 'hecha' ? 'Terminada' : 'Pendiente'} />
+            <span>{s.hechaEn ? `Suprimidos el ${fmtDate(s.hechaEn)}` : `Pedida el ${fmtDate(s.pedidaEn)}`}</span>
+            {s.certificadoEn && <span>Certificado enviado el {fmtDate(s.certificadoEn)}</span>}
+          </div>
+          <ul className="flex flex-wrap gap-x-4 gap-y-1">
+            {pasosDe(s).map((p) => (
+              <li key={p.label} className="inline-flex items-center gap-1.5">
+                {p.hecho ? <Check size={14} className="text-ok" aria-hidden /> : <Circle size={12} className="text-subtle" aria-hidden />}
+                {p.label}
+                <span className="sr-only">{p.hecho ? ': hecho' : ': pendiente'}</span>
+              </li>
+            ))}
+          </ul>
+          {s.estado === 'pendiente' ? (
+            <p>{s.motivo ?? 'En marcha.'} Skyway lo vuelve a intentar cada 15 minutos.</p>
+          ) : (
+            <p>{queQueda(s)}</p>
+          )}
+        </div>
+      </Section>
+    );
+  }
+
+  const terminado = estado.finContrato !== null;
+  return (
+    <Section title="Suprimir los datos" description="Borra el correo, los proyectos y los datos personales de la cuenta. No se puede deshacer.">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+        <p className="min-w-0 text-sm text-sub">
+          {!terminado
+            ? 'Primero hay que terminar el contrato.'
+            : estado.deuda
+              ? 'La cuenta tiene un importe pendiente: se conserva lo necesario para cobrarlo.'
+              : 'Las facturas se conservan durante el plazo legal.'}
+        </p>
+        <Button size="sm" variant="danger" onClick={() => setAbierto(true)} disabled={!terminado}>
+          Suprimir los datos
+        </Button>
+      </div>
+      <Confirmar
+        open={abierto}
+        onClose={() => setAbierto(false)}
+        title="Suprimir los datos"
+        nombre={nombre}
+        boton="Suprimir definitivamente"
+        loading={suprimir.isPending}
+        onConfirm={(confirm) => suprimir.mutate(confirm)}
+      >
+        <p>Se borran los buzones con su correo, los proyectos con sus bases de datos y los datos personales. No se puede deshacer. Las copias externas caducan en 7 meses como máximo.</p>
+        <Field label="Quién lo pide">
+          <select className="input" value={via} onChange={(ev) => setElegida(ev.target.value as Via)}>
+            {vias.map((v) => (
+              <option key={v.key} value={v.key}>
+                {v.label}
+              </option>
+            ))}
+          </select>
+        </Field>
+        {conRenuncia && (
+          <Field label="Renuncia del cliente a la copia" hint="Solo si no la ha descargado. Indica la fecha y el medio, por ejemplo: «Correo del 3 de enero: no necesita copia».">
+            <textarea className="input min-h-20" maxLength={500} value={renuncia} onChange={(ev) => setRenuncia(ev.target.value)} />
+          </Field>
+        )}
+      </Confirmar>
+    </Section>
+  );
+}
+
+/** Diálogo que no se puede aceptar sin escribir el nombre exacto de la cuenta. */
+function Confirmar({
+  open,
+  onClose,
+  title,
+  nombre,
+  boton,
+  loading,
+  onConfirm,
+  children,
+}: {
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  nombre: string;
+  boton: string;
+  loading: boolean;
+  onConfirm: (confirm: string) => void;
+  children: React.ReactNode;
+}) {
+  const [escrito, setEscrito] = useState('');
+  const cerrar = () => {
+    setEscrito('');
+    onClose();
+  };
+  return (
+    <Modal open={open} onClose={cerrar} title={title}>
+      <form
+        className="flex flex-col gap-4 text-sm text-sub"
+        onSubmit={(ev) => {
+          ev.preventDefault();
+          if (escrito.trim() === nombre) onConfirm(escrito.trim());
+        }}
+      >
+        {children}
+        <Field label={`Escribe «${nombre}» para confirmar`}>
+          <input className="input" value={escrito} onChange={(ev) => setEscrito(ev.target.value)} autoComplete="off" spellCheck={false} />
+        </Field>
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button variant="ghost" onClick={cerrar}>
+            Cancelar
+          </Button>
+          <Button type="submit" variant="danger" loading={loading} disabled={escrito.trim() !== nombre}>
+            {boton}
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}

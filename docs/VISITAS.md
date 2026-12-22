@@ -35,7 +35,7 @@ siguen igual.
 |---|---|
 | `'auto'` | Como nace todo servicio nuevo. Mide si el proyecto no tiene cuenta o si su cuenta ha aceptado el contrato de encargo y las condiciones de dominios. Las maquetas (`maqueta-<slug>`) no miden: diría si un negocio ha abierto su propuesta. |
 | `true` | Mide. Lo activa una persona en Ajustes del servicio → Visitas. |
-| `false` o ausente | No mide. Así siguen los servicios anteriores a la 0.52.0. |
+| `false` o ausente | No mide. Así siguen los servicios anteriores a la 0.57.0. |
 
 El cambio se aplica al volver a desplegar.
 
@@ -58,9 +58,8 @@ lo que no está en la lista nunca llega al registro. Lo hace un segundo router,
 - Conservación (`plazos.ts`): totales, 25 meses; páginas y procedencias, 13 meses.
 - Sin cookies ni identificadores no hace falta aviso de consentimiento, pero la
   política de privacidad de la web debe informar del recuento. El alta automática
-  (`altaweb.ts`) crea la web con `visitas: false`: la maqueta no lleva la página
-  «Aviso legal y privacidad», que se escribe con los datos del cliente. Al
-  publicarla, el recuento se activa con `'auto'`.
+  (`altaweb.ts`) publica cada web con su «Aviso legal y privacidad», que lo dice, y
+  con `'auto'`: `CUENTA_VISITAS` cambia las dos cosas a la vez.
 
 ## API
 
@@ -98,7 +97,7 @@ proyecto y el cliente de cada web. La lista no lleva el detalle por día.
 
 `client` es la cuenta del proyecto y es `null` si no tiene.
 
-## Al actualizar a la 0.52.0
+## Al actualizar a la 0.57.0
 
 `docker compose up -d` recrea Traefik, porque cambian sus opciones y su volumen:
 **todas las webs se cortan unos segundos**. Hasta entonces, `recording` es `false`.

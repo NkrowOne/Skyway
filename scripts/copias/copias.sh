@@ -578,7 +578,7 @@ b2_borrar_clave() {
   if r="$(b2_llamar b2_delete_key "$(jq -nc --arg k "$1" '{applicationKeyId: $k}')")"; then
     ok "Clave temporal de Backblaze borrada."
   else
-    warn "No se ha podido borrar la clave temporal $1 ($r): caduca sola en una hora, o bórrala en «Application Keys»."
+    warn "No se ha podido borrar la clave temporal $1 ($r): caduca automáticamente en una hora, o elimínala en «Application Keys»."
   fi
 }
 
@@ -3291,7 +3291,7 @@ comprobar_bucket() {
           && ok "Versiones antiguas: se borran a los 31 días." || warn "No se ha podido crear la regla: créala en la consola (Lifecycle → NoncurrentVersionExpiration, 31 días)."
       fi
     else
-      ok "Las versiones antiguas se borran solas (regla de ciclo de vida)."
+      ok "Eliminación automática de las versiones antiguas (regla de ciclo de vida)."
     fi
     rm -f "$err"
   else
@@ -3964,7 +3964,7 @@ ${C_BOLD}skyway copias${C_RESET} — copias externas cifradas (S3) de Skyway, su
   ${C_ACC}extraer${C_RESET} <carpeta>             Saca ficheros de una copia sin tocar nada en marcha
   ${C_ACC}kit${C_RESET} [todo|skyway|correo|proyecto <x>]   ZIP para guardar en local (se descodifica con la contraseña)
   ${C_ACC}comprobar${C_RESET} [--a-fondo]         Revisa el repositorio y prueba a restaurar la base del panel
-  ${C_ACC}mantenimiento${C_RESET}                 Retención y limpieza ahora (lo hace sola la copia diaria)
+  ${C_ACC}mantenimiento${C_RESET}                 Retención y limpieza ahora (la copia diaria lo hace automáticamente)
   ${C_ACC}proyectos-excluidos${C_RESET}           Proyectos fuera de las copias externas: excluir, incluir o retirar <prj_…>
   ${C_ACC}datos-recuperacion${C_RESET}            Lo que hay que guardar fuera para restaurar en otro servidor
   ${C_ACC}recuperar-bucket${C_RESET} --desde F    Deshace borrados del bucket (con la clave de administración)

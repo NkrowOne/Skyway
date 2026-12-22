@@ -2075,7 +2075,7 @@ function recordNeeds(service: ServiceRow, cfg: GitConfig, workDir: string, log: 
   if (sinCubrir.length > 0) {
     log(
       `⚠ Faltan variables para esas dependencias: ${sinCubrir.join(', ')}. En la pestaña Variables hay propuestas para ` +
-        'conectarlas en un clic (o crear la base que falte); se aplican al redesplegar.',
+        'conectarlas (o crear la base que falte); se aplican al redesplegar.',
     );
   }
   if (advice.missing.length > 0) {

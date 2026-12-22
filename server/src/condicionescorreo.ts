@@ -1,0 +1,84 @@
+/**
+ * Condiciones por defecto de los presupuestos sin web, redactadas por Legal
+ * (22-12-2026). Sustituyen enteras a las generales, que hablan de la web. Se
+ * cambian en «Área de clientes» → «Presupuestos» sin tocar el código.
+ */
+export const CONDICIONES_SOLO_CORREO = `1. Precios. Los importes no incluyen el IVA, que se añade al tipo vigente. El presupuesto es válido durante el plazo indicado en él.
+
+2. Correo profesional. Incluye el alta del servicio, por 49 € + IVA en un único pago, y los buzones indicados en este presupuesto, por 15 € + IVA cada uno al año, también el primer año. Cada buzón tiene 2 GB. El plan admite un dominio y hasta 5 buzones. No incluye una página web ni el registro o la renovación del dominio. El traslado de los mensajes de su correo actual solo se incluye si figura en este presupuesto.
+
+3. Pago. Puede pagar con tarjeta o por transferencia bancaria, con el enlace de pago que recibirá al aceptar el presupuesto. El plazo es de 7 días desde la aceptación. El servicio se pone en marcha una vez recibido el pago. Si no se recibe en 30 días, el pedido se cancela sin ningún coste para usted.
+
+4. Su dominio. El servicio utiliza un dominio que ya es suyo y que seguirá siéndolo. Usted se encarga de mantenerlo registrado y al corriente de pago. Para activar el correo hay que cambiar la configuración del dominio (DNS). Le enviaremos los datos exactos, y usted, o quien gestione su dominio, hace el cambio. Mientras no se haga, el correo de su dominio no llegará a los buzones nuevos.
+
+5. Renovación. Los buzones se renuevan cada año en la misma fecha, por 15 € + IVA cada uno. Le avisaremos por correo antes de cada renovación. Puede darse de baja en cualquier momento antes de esa fecha, sin permanencia ni penalización. Si una renovación no se paga en la fecha de vencimiento de su factura, le avisaremos por correo. A los 14 días del vencimiento podremos suspender el acceso al correo, y a los 45 días terminará el contrato. Al terminar el contrato, por baja o por falta de pago, tiene al menos 30 días para descargar sus correos y sus datos, sin coste.
+
+6. Protección de datos. Al alojar su correo, Nubimio trata datos por cuenta de usted. Ese tratamiento se rige por el contrato de encargo del tratamiento publicado en nubimio.com/contrato-encargo, que acepta junto con este presupuesto. Sus propios datos se tratan como se explica en nubimio.com/privacidad.
+
+7. Destinatarios. Esta propuesta se dirige a empresas y profesionales. Al aceptarla, usted declara que contrata para su actividad empresarial o profesional.
+
+8. Contacto. Para cualquier consulta sobre este presupuesto, puede escribirnos a hola@nubimio.com.
+
+9. Facturas. Usted acepta recibir las facturas en formato electrónico, por correo y en su Área de clientes.
+
+10. Información sobre el servicio de correo. Nubimio es una microempresa que presta un servicio de correo electrónico independiente de la numeración. Por ello se acoge a la excepción del artículo 64.2 de la Ley 11/2022, General de Telecomunicaciones, y no está obligada a respetar los derechos que esa ley reconoce a los usuarios finales en su título III, capítulo IV. Esto no afecta a sus derechos en protección de datos ni a los que le dan estas condiciones.
+
+11. Trabajos adicionales. Corregir un fallo nuestro y responder por correo a una duda sencilla no tiene coste. Se cobran a 22,50 € + IVA por cada 30 minutos la ayuda para configurar sus dispositivos o para aprender a usar el servicio, la recuperación de contenidos que haya borrado usted y el traslado de los mensajes de su correo anterior. Antes de empezar le diremos el importe total y solo haremos el trabajo si usted lo acepta.`;
+
+/** Los puntos que cambian cuando «Solo correo» lleva un dominio nuevo; los demás son los mismos. */
+const CON_DOMINIO: Readonly<Record<string, string>> = {
+  '2': `2. Correo profesional. Incluye el alta del servicio, por 49 € + IVA en un único pago, y los buzones indicados en este presupuesto, por 15 € + IVA cada uno al año, también el primer año. Cada buzón tiene 2 GB. El plan admite un dominio y hasta 5 buzones. El dominio nuevo cuesta 12 € + IVA al año si es .es o 20 € + IVA al año si es .com, también el primer año. Ese precio se aplica a los dominios que cuestan a Nubimio hasta 15 € + IVA al año. Si el que elige cuesta más, la diferencia se suma cada año, y verá el importe exacto antes de pagar. No incluye una página web. El traslado de los mensajes de su correo actual solo se incluye si figura en este presupuesto.`,
+  '4': `4. Su dominio. Nubimio registra el dominio que usted elija una vez recibido el pago. Si en ese momento ya no está disponible, podrá elegir otro o pedir la devolución de su importe. Se registra a su nombre, como titular, y puede solicitar en cualquier momento su código de transferencia. Nubimio lo configura para el correo. Un dominio ya registrado no se puede cambiar por otro ni devolver. Se aplican las condiciones de dominios publicadas en nubimio.com/condiciones-dominios.`,
+  '5': `5. Renovación. Los servicios se renuevan cada año: los buzones, por 15 € + IVA cada uno, y el dominio, por 12 € + IVA si es .es o por 20 € + IVA si es .com. Le avisaremos por correo antes de cada renovación. Puede darse de baja en cualquier momento antes de esa fecha, sin permanencia ni penalización. Si una renovación no se paga en la fecha de vencimiento de su factura, le avisaremos por correo. A los 14 días del vencimiento podremos suspender el acceso al correo, y a los 45 días terminará el contrato. Un dominio cuya renovación no se paga puede caducar. Al terminar el contrato, por baja o por falta de pago, tiene al menos 30 días para descargar sus correos y sus datos, sin coste.`,
+};
+
+export const CONDICIONES_CORREO_CON_DOMINIO = CONDICIONES_SOLO_CORREO.split('\n\n')
+  .map((punto) => CON_DOMINIO[punto.split('.', 1)[0]] ?? punto)
+  .join('\n\n');
+
+/** Un dominio nuevo, o su sobrecoste, para quien ya es cliente. */
+export const CONDICIONES_DOMINIO = `1. Precio. El dominio cuesta 12 € + IVA al año si es .es o 20 € + IVA al año si es .com. El precio es el mismo el primer año y en cada renovación. Ese precio se aplica a los dominios que cuestan a Nubimio hasta 15 € + IVA al año. Si el que elige cuesta más, la diferencia se suma cada año, y verá el importe exacto antes de pagar. El presupuesto es válido durante el plazo indicado en él.
+
+2. Pago. Puede pagar con tarjeta o por transferencia bancaria, con el enlace de pago que recibirá al aceptar el presupuesto. El plazo es de 7 días desde la aceptación. Si no se recibe en 30 días, el pedido se cancela sin ningún coste para usted.
+
+3. Registro. Usted elige el nombre y Nubimio lo registra una vez recibido el pago. Si en ese momento ya no está disponible, podrá elegir otro o pedir la devolución del importe. Un dominio ya registrado no se puede cambiar por otro ni devolver: revise que está bien escrito antes de aceptar.
+
+4. Titular. El dominio se registra a su nombre, como titular. Puede solicitar en cualquier momento su código de transferencia, sin coste.
+
+5. Renovación y baja. El dominio se renueva cada año. Le avisaremos por correo antes de cada renovación. Puede darse de baja en cualquier momento antes de esa fecha, sin permanencia ni penalización. El dominio sigue siendo suyo hasta que caduque.
+
+6. Falta de pago. Si la renovación no se paga, le avisaremos por correo y el dominio no se renovará. Al caducar dejarán de funcionar la web y el correo que lo utilicen, y otra persona podrá registrarlo. Sus demás servicios con Nubimio no cambian.
+
+7. Condiciones aplicables. Se aplican las condiciones de dominios publicadas en nubimio.com/condiciones-dominios. Sus datos se tratan como se explica en nubimio.com/privacidad.
+
+8. Destinatarios. Esta propuesta se dirige a empresas y profesionales. Al aceptarla, usted declara que contrata para su actividad empresarial o profesional.
+
+9. Contacto y facturas. Para cualquier consulta puede escribirnos a hola@nubimio.com. Usted acepta recibir las facturas en formato electrónico, por correo y en su Área de clientes.`;
+
+/** Un importe como lo escriben las condiciones: «12 €» o «12,50 €». */
+function comoEnElTexto(cents: number): string {
+  return `${Math.floor(cents / 100)}${cents % 100 ? `,${String(cents % 100).padStart(2, '0')}` : ''} €`;
+}
+
+/**
+ * Productos cuyo precio del catálogo no aparece en las condiciones que acepta el
+ * cliente. Las condiciones llevan los precios escritos: si se cambia uno y no el
+ * otro, el presupuesto cobraría un importe y prometería otro.
+ */
+export function preciosFueraDeCondiciones(
+  productos: { name: string; price_cents: number; dominio: boolean; soloCorreo: boolean }[],
+  textos: { mailOnlyTerms: string; mailDomainTerms: string; domainTerms: string },
+): string[] {
+  const dice = (texto: string, cents: number): boolean => {
+    const t = texto.replace(/\u00a0/g, ' ');
+    const importe = comoEnElTexto(cents);
+    for (let i = t.indexOf(importe); i >= 0; i = t.indexOf(importe, i + 1)) if (!/[\d.,]/.test(t[i - 1] ?? '')) return true;
+    return false;
+  };
+  return productos
+    .filter((p) => {
+      const suyos = p.dominio ? [textos.domainTerms, textos.mailDomainTerms] : p.soloCorreo ? [textos.mailOnlyTerms, textos.mailDomainTerms] : [];
+      return suyos.some((t) => !dice(t, p.price_cents));
+    })
+    .map((p) => p.name);
+}

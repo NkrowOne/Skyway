@@ -789,8 +789,8 @@ export interface InvoiceLine {
    * contiene, y no volvía a facturarse nunca.
    */
   chargeId?: string;
-  /** Anualidad que cobra la línea (suscripción y vencimiento): constancia de que ya está facturada. */
-  annualFee?: { subscriptionId: string; dueAt: number };
+  /** Anualidad que cobra la línea (suscripción y vencimiento): constancia de que ya está facturada. `domain`: es de un dominio, y su impago no suspende la cuenta. */
+  annualFee?: { subscriptionId: string; dueAt: number; domain?: boolean };
 }
 
 /** Desglose de bases y cuotas por tipo impositivo (obligatorio si concurren varios tipos). */
@@ -1110,6 +1110,8 @@ export interface WorkspaceApiKeyRow {
   project_id?: string | null;
   /** Secreto cifrado de una clave de «IA del proyecto» (se entrega en cada despliegue). Nunca sale por la API. */
   secret_enc?: string | null;
+  /** 1 = su consumo está incluido en el servicio contratado: se mide y gasta presupuesto, pero no se factura. */
+  incluida?: number;
 }
 
 /** Coste del operador por modelo (micro-céntimos por millón de tokens). Para el margen. */
