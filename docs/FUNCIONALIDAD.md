@@ -3485,6 +3485,12 @@ la prueba de Ajustes) pasa por `deliverMail`. Nunca lanza y deja una fila en
   `quote_reminder`, `quote_payment_reminder`, `welcome`, `portal_access`, `invoice`, `admin_notice`,
   `services_active`, `ai_key`, `invite`, `password`, `preparado` y `test`; `brand` si quien envía
   no indica tipo. Los que afectan a una cuenta llevan su `workspace_id`.
+- **Aviso de un correo sin enviar** (`sendBrandMail`): si un correo a un cliente
+  falla, se abre la alerta interna `portal_mail_failed`, una por cuenta y tipo de
+  correo, y la cierra el siguiente envío correcto del mismo tipo. Un tipo nuevo
+  avisa sin apuntarlo; `FALLO_CON_AVISO_PROPIO` lista los que no la necesitan
+  (los internos, los que envía una persona que ve el error y los que ya tienen su
+  propia alerta). La alerta no copia direcciones de correo.
 - **Correos preparados** (`correospreparados.ts`): un correo suelto a una persona,
   con la plantilla de marca y un PDF como máximo (7 MB), que la administración
   revisa en Ajustes → «Correo a clientes» (`/settings?correo=<id>#correo`) antes de enviarlo.
