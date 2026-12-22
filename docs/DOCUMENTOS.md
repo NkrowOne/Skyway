@@ -25,7 +25,8 @@ Corregir un documento es anularlo y crear otro. Uno firmado no se anula: se firm
   que puede firmar. Es una **firma electrónica simple** (Reglamento eIDAS, art. 25.1), suficiente para el
   contrato del art. 28.9 del RGPD. El código vale 10 minutos y 5 intentos, para ese documento, esa huella
   y esa persona. Se guarda su HMAC, nunca el código.
-- **Con certificado o en papel.** El cliente sube el PDF firmado y una persona lo revisa. Skyway solo
+- **Con certificado o en papel.** El cliente dice cómo lo ha firmado, acepta la declaración de esa vía, sube el
+  PDF y una persona lo revisa. Skyway solo
   comprueba que el PDF lleva una firma: su validez se mira en VALIDe (valide.redsara.es).
 - **Nubimio** firma al enviarlo, con la sesión de una persona administradora y una casilla expresa.
 
@@ -74,4 +75,14 @@ Nubimio no se borran solos.
 ## Cambiar un texto o añadir un tipo
 
 Los textos los escribe Legal. Se cambian en `plantillasdocumentos.ts` subiendo `version`; lo ya generado no
-cambia. Un tipo nuevo es una línea en `TIPOS_DOCUMENTO`; sin plantilla, solo admite subir el PDF.
+cambia.
+
+El contrato de protección de datos se publica también en la web, y manda ella. Al crearlo y al enviarlo se lee
+la versión vigente (`legalweb.ts`) y se comprueba que las cláusulas de la plantilla son las publicadas, palabra
+por palabra:
+
+- Si la versión nueva solo cambia los subencargados, el contrato sale con ella sin tocar nada.
+- Si cambia alguna cláusula, no se crea ni se envía ninguno hasta actualizar la plantilla (`template_outdated`).
+- Un borrador de una versión anterior no se envía: se elimina y se crea otro (`version_outdated`).
+
+Un tipo nuevo es una línea en `TIPOS_DOCUMENTO`; sin plantilla, solo admite subir el PDF.

@@ -32,8 +32,9 @@ import { config } from './config';
 import { ParteDocumento, renderDocumentoPdf } from './contratopdf';
 import { getWorkspace, listWorkspaceUsers, negocioAll, negocioGet, negocioRun, transaction } from './db';
 import { sinAcentos } from './documentosesquema';
-import { DOCUMENTOS_LEGALES } from './legal';
-import { CASOS, CasoId, plantillaDe, rellenar, tipoDocumento } from './plantillasdocumentos';
+import { DOCUMENTOS_LEGALES, documentoLegal } from './legal';
+import { estadoLegalWeb, sincronizarLegalWeb, textoVigente } from './legalweb';
+import { CASOS, CasoId, Plantilla, coincideConPublicado, plantillaDe, rellenar, tipoDocumento } from './plantillasdocumentos';
 import { UserRow, WorkspaceRow } from './types';
 
 export type EstadoDocumento = 'borrador' | 'pendiente' | 'por_revisar' | 'firmado' | 'rechazado' | 'anulado' | 'archivado';
@@ -527,6 +528,28 @@ function pieDocumento(referencia: string): string {
   return [m.brand, referencia, m.supportEmail].filter(Boolean).join('  ·  ');
 }
 
+/**
+ * La versión con la que sale un documento de plantilla. Si la web publica ese
+ * texto, manda la web: se le pregunta en el momento y las cláusulas de la
+ * plantilla tienen que ser las publicadas, palabra por palabra. Así una versión
+ * que solo cambia el anexo de subencargados vale sin tocar la plantilla, y con
+ * una que cambia las cláusulas no sale ningún contrato con el texto antiguo.
+ * Hasta la primera lectura buena de la web vale la versión de la plantilla.
+ */
+async function versionVigente(plantilla: Plantilla): Promise<string> {
+  const doc = DOCUMENTOS_LEGALES.find((d) => d.id === plantilla.tipo);
+  const { activo, enlazada } = estadoLegalWeb();
+  if (!doc || !activo || !enlazada) return plantilla.version;
+  if (!(await sincronizarLegalWeb())) {
+    throw new DocumentoError(503, 'legal_unavailable', 'No se ha podido leer en la web la versión vigente del contrato. Inténtalo de nuevo en unos minutos.');
+  }
+  const { version } = documentoLegal(doc.id);
+  if (!coincideConPublicado(plantilla, textoVigente(doc.id, version))) {
+    throw new DocumentoError(409, 'template_outdated', `La web publica la versión ${version} de «${doc.titulo}» con otras cláusulas. Hay que actualizar la plantilla antes de crear o enviar este documento.`);
+  }
+  return version;
+}
+
 export async function generarDocumento(
   datos: { workspaceId: string; tipo: string; firmante: Firmante; campos: Record<string, string>; notas?: string },
   actor: Actor,
@@ -539,6 +562,7 @@ export async function generarDocumento(
   exigirFirmante(datos.firmante);
   const cliente = parteCliente(ws, datos.firmante);
   const nosotros = parteNubimio();
+  const version = await versionVigente(plantilla);
 
   const valores: Record<string, string> = { cliente: ws.name };
   for (const c of plantilla.campos) {
@@ -559,13 +583,13 @@ export async function generarDocumento(
   }
   if (valores.proveedores) valores.proveedores = valores.proveedores.split(/\r?\n/).map((l) => l.trim().replace(/[.;]$/, '')).filter(Boolean).join('; ');
 
-  return crear({ workspace: ws, tipo: tipo.id, titulo: tipo.titulo, version: plantilla.version, notas: datos.notas ?? '' }, 'plantilla', actor, (referencia, at) =>
+  return crear({ workspace: ws, tipo: tipo.id, titulo: tipo.titulo, version, notas: datos.notas ?? '' }, 'plantilla', actor, (referencia, at) =>
     renderDocumentoPdf({
       referencia,
       autor: brandName(),
       titulo: tipo.titulo,
       subtitulo: plantilla.subtitulo,
-      datos: [`Versión ${plantilla.version}`, fechaCorreo(at)],
+      datos: [`Versión ${version}`, fechaCorreo(at)],
       entrada: rellenar(plantilla.entrada, valores),
       partes: [cliente, nosotros.parte],
       cuerpo: rellenar(plantilla.cuerpo, valores),
@@ -634,6 +658,13 @@ export async function enviarAFirmar(docId: string, o: { avisar: boolean }, actor
   const d = getDocumento(docId);
   if (!d.workspace_id || !tipoDocumento(d.tipo)?.seFirma) throw new DocumentoError(409, 'not_signable', 'Este documento no se firma: archívalo.');
   const { firmante } = parteNubimio();
+  const plantilla = d.origen === 'plantilla' ? plantillaDe(d.tipo) : undefined;
+  if (plantilla) {
+    const version = await versionVigente(plantilla);
+    if (version !== d.version) {
+      throw new DocumentoError(409, 'version_outdated', `Este borrador es de la versión ${d.version} y la vigente es la ${version}. Elimínalo y crea otro.`);
+    }
+  }
   const f = fichero(docId, 'original');
   // Se comprueba que el PDF está entero antes de poner nuestra firma en él.
   await leerFichero(docId, 'original');
@@ -759,6 +790,12 @@ export function registrarDescarga(docId: string, clase: ClaseFichero, actor: Act
 /** Lo que el cliente declara al firmar. Se guarda tal cual con la firma. */
 export const declaracionCliente = (cliente: string): string =>
   `He leído el documento y lo acepto. Declaro que puedo firmar en nombre de ${cliente} y consiento en firmarlo por medios electrónicos.`;
+
+/** Lo que declara al subir el PDF firmado fuera, según cómo lo haya firmado (textos de Legal). */
+export const declaracionSubida = (cliente: string, metodo: 'certificado' | 'papel'): string =>
+  `He leído el documento y lo acepto. Declaro que puedo firmar en nombre de ${cliente} y que el PDF que envío es ${
+    metodo === 'papel' ? 'una copia completa del documento que he firmado' : 'el documento que he firmado con mi certificado electrónico'
+  }.`;
 
 const hashCodigo = (docId: string, huella: string, userId: string, codigo: string): string =>
   crypto.createHmac('sha256', clave(false)).update([docId, huella, userId, codigo].join(':')).digest('hex');
@@ -929,7 +966,7 @@ export async function subirFirmado(
         correo: datos.correo ?? '',
         ip: o.revisado ? '' : actor.ip,
         ua: o.revisado ? '' : actor.ua,
-        declaracion: o.revisado ? `Documento firmado por el cliente y archivado por ${actor.nombre}.` : 'Documento firmado fuera y subido desde el Área de clientes.',
+        declaracion: o.revisado ? `Documento firmado por el cliente y archivado por ${actor.nombre}.` : declaracionSubida(d.cliente, datos.metodo),
         sha256: f.sha256,
         codigo_enviado_at: null,
         codigo_validado_at: null,

@@ -293,6 +293,20 @@ Para cualquier consulta sobre este presupuesto, puede escribirnos a hola@nubimio
   },
 ];
 
+/**
+ * Las cláusulas de la plantilla, hasta el primer dato que se rellena y sin lo
+ * que añade una casilla, son las que publica la web. Se comparan sin espacios:
+ * las etiquetas de la página dejan los suyos.
+ */
+export function coincideConPublicado(p: Plantilla, publicado: string): boolean {
+  const seguido = (t: string): string => t.replace(/\s+/g, '');
+  const clausulas = p.cuerpo
+    .replace(/\{\{#([a-z_]+)\}\}[\s\S]*?\{\{\/\1\}\}/g, '')
+    .split('{{')[0]
+    .replace(/^(?:## |- )/gm, '');
+  return seguido(publicado).includes(seguido(clausulas));
+}
+
 export const plantillaDe = (tipo: string): Plantilla | undefined => PLANTILLAS.find((p) => p.tipo === tipo);
 
 /**

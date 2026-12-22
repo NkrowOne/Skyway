@@ -30,6 +30,7 @@ import {
   buscarDocumentos,
   casosDe,
   declaracionCliente,
+  declaracionSubida,
   documentoDeCliente,
   documentosDeCliente,
   documentosNecesarios,
@@ -346,7 +347,8 @@ export async function documentosRoutes(app: FastifyInstance): Promise<void> {
 const fichaCliente = (d: DocumentoRow) => ({
   ...vistaDocumento(d),
   aconsejaCertificado: tipoDocumento(d.tipo)?.aconsejaCertificado ?? false,
-  declaracion: declaracionCliente(getWorkspace(d.workspace_id ?? '')?.name ?? d.cliente),
+  declaracion: declaracionCliente(d.cliente),
+  declaracionesSubida: { papel: declaracionSubida(d.cliente, 'papel'), certificado: declaracionSubida(d.cliente, 'certificado') },
   ficheros: vistaFicheros(d),
   firmas: firmasDe(d.id).map((f) => ({ parte: f.parte, metodo: f.metodo, nombre: f.nombre, calidad: f.cargo, at: f.at })),
 });
@@ -408,16 +410,22 @@ export async function portalDocumentosRoutes(cuenta: FastifyInstance): Promise<v
       return { documento: fichaCliente(d) };
     });
 
-    // Firmado fuera. Con certificado o en papel lo dice el propio PDF, no el cliente.
+    // Firmado fuera. El cliente dice si con certificado o en papel, porque declara una cosa u otra;
+    // un PDF sin firma digital no pasa como certificado. Sin decirlo (una web anterior), sale del PDF.
     app.post(`${BASE}/:doc/firmado`, { bodyLimit: BODY_PDF, preHandler: porCuenta(10, 3_600_000) }, async (req) => {
       const b = valida(
-        z.object({ ...firmanteSchema, acepto: z.literal(true, { errorMap: () => ({ message: 'Marque la casilla para enviarlo.' }) }), pdf: pdfSchema }),
+        z.object({
+          ...firmanteSchema,
+          metodo: z.enum(['certificado', 'papel'], { errorMap: () => ({ message: 'Indique cómo lo ha firmado.' }) }).optional(),
+          acepto: z.literal(true, { errorMap: () => ({ message: 'Acepte la declaración para enviarlo.' }) }),
+          pdf: pdfSchema,
+        }),
         req.body,
       );
       const u = req.portalUser!;
       const d = await subirFirmado(
         suyo(req).id,
-        { ...b, metodo: llevaFirmaDigital(b.pdf) ? 'certificado' : 'papel', correo: u.email, userId: u.id },
+        { ...b, metodo: b.metodo ?? (llevaFirmaDigital(b.pdf) ? 'certificado' : 'papel'), correo: u.email, userId: u.id },
         { revisado: false },
         actor(req),
       );

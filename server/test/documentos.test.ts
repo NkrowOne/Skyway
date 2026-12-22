@@ -32,7 +32,8 @@ import { config } from '../src/config';
 import { closeDb, createUser, createWorkspaceRow, initDb, insertApiToken, insertPortalKey, listAudit, negocioAll, negocioGet, negocioRun, updateWorkspace } from '../src/db';
 import { CODIGO_INTENTOS, CODIGO_TTL_MS, MAX_PDF_BYTES, documentosTick, errorPdf, firmasDe, getDocumento, leerFichero, registroIntegro } from '../src/documentos';
 import { cuentaConContrato, estadoLegalDe, registrarFinContrato } from '../src/legal';
-import { rellenar } from '../src/plantillasdocumentos';
+import { activarLegalWeb, sincronizarLegalWeb } from '../src/legalweb';
+import { plantillaDe, rellenar } from '../src/plantillasdocumentos';
 import { purgarPlazos } from '../src/plazos';
 import { generatePortalKey } from '../src/portalauth';
 import type { UserRow, WorkspaceRow } from '../src/types';
@@ -347,6 +348,19 @@ describe('firma con certificado o en papel', () => {
     expect(ultimo().attachments!.map((a) => a.filename).join()).toContain('-firmado.pdf');
   });
 
+  it('el cliente declara una cosa si lo firma en papel y otra con certificado', async () => {
+    const d = await pendiente();
+    const { declaracionesSubida } = (await call('GET', `${base()}/${d.id}`, portal())).json.documento;
+    expect(declaracionesSubida.papel).toMatch(/copia completa del documento que he firmado\.$/);
+    expect(declaracionesSubida.papel).not.toMatch(/electrónic/);
+    const cuerpo = { ...FIRMANTE, acepto: true, pdf: PDF.toString('base64') };
+    const sinFirma = await call('POST', `${base()}/${d.id}/firmado`, portal(), { ...cuerpo, metodo: 'certificado' });
+    expect(sinFirma.json.code).toBe('signature_not_found');
+    const r = await call('POST', `${base()}/${d.id}/firmado`, portal(), { ...cuerpo, metodo: 'papel' });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(firmasDe(d.id)[1]).toMatchObject({ metodo: 'papel', declaracion: declaracionesSubida.papel });
+  });
+
   it('descartarlo exige el motivo, lo anula y conserva lo recibido', async () => {
     const d = await pendiente();
     await call('POST', `${base()}/${d.id}/firmado`, portal(), { ...FIRMANTE, acepto: true, pdf: PDF.toString('base64') });
@@ -438,5 +452,52 @@ describe('plazo de conservación', () => {
     const nuevo = (await generar({ workspaceId: vuelve.id })).json.documento.id;
     purgarPlazos(Date.now());
     expect(getDocumento(nuevo).id).toBe(nuevo);
+  });
+});
+
+describe('la versión del contrato es la que publica la web', () => {
+  const web = { version: '1.1', clausulas: '', caida: false };
+  const RUTAS = { encargo: '/legal/contrato-encargo', dominios: '/legal/condiciones-dominios' };
+  const publicadas = rellenar(plantillaDe('encargo')!.cuerpo, { subencargados: 'Servidor de otro país' }).replace(/^(## |- )/gm, '');
+  // Sin esto, el resto de pruebas saldría a internet y la versión sería la de la web.
+  afterAll(() => {
+    activarLegalWeb(false);
+    vi.unstubAllGlobals();
+  });
+  beforeAll(() => {
+    web.clausulas = publicadas;
+    vi.stubGlobal('fetch', async (entrada: string | URL) => {
+      if (web.caida) throw new TypeError('fetch failed');
+      const { pathname } = new URL(String(entrada));
+      if (pathname === '/publicado.json') return Response.json({ documentos: Object.entries(RUTAS).map(([id, ruta]) => ({ id, version: web.version, ruta })) });
+      return new Response(`<main><p>Versión ${web.version}</p><p>${web.clausulas.replace(/\n\n/g, '</p><p>')}</p></main>`);
+    });
+  });
+
+  it('una versión que solo cambia los subencargados sale sin tocar la plantilla', async () => {
+    expect(await sincronizarLegalWeb()).toBe(true);
+    web.version = '1.2';
+    const r = await generar({ workspaceId: ws.id });
+    expect(r.status, JSON.stringify(r.json)).toBe(201);
+    expect(r.json.documento.version).toBe('1.2');
+  });
+
+  it('un borrador de una versión anterior no se envía', async () => {
+    const id = (await generar({ workspaceId: ws.id })).json.documento.id;
+    web.version = '1.3';
+    const r = await call('POST', `/api/documentos/${id}/enviar`, conSesion(), { firmo: true });
+    expect([r.status, r.json.code]).toEqual([409, 'version_outdated']);
+    expect(getDocumento(id).estado).toBe('borrador');
+  });
+
+  it('con otras cláusulas publicadas, o sin poder leerlas, no se genera nada', async () => {
+    web.version = '1.4';
+    web.clausulas = publicadas.replace('cuarenta y ocho (48) horas', 'veinticuatro (24) horas');
+    expect((await generar({ workspaceId: ws.id })).json.code).toBe('template_outdated');
+    web.caida = true;
+    const r = await generar({ workspaceId: ws.id });
+    expect([r.status, r.json.code]).toEqual([503, 'legal_unavailable']);
+    // Los demás documentos no se publican en la web y no dependen de ella.
+    expect((await call('POST', '/api/documentos/subir', conSesion(), { workspaceId: ws.id, tipo: 'otro', titulo: 'Otro', pdf: PDF.toString('base64') })).status).toBe(201);
   });
 });
