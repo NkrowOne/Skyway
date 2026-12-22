@@ -5,9 +5,10 @@
  * código recorre `AI_PROVIDERS` o pregunta por un proveedor concreto: añadir
  * otro es añadir una fila, no repasar cada condición.
  *
- * La clave del operador se guarda en `settings` y nunca se devuelve ni se
- * registra: hacia fuera solo sale si existe.
+ * La clave del operador se guarda cifrada (`ajustessecretos.ts`) y nunca se
+ * devuelve ni se registra: hacia fuera solo sale si existe.
  */
+import { AjusteSecreto, guardarSecreto, leerSecreto } from './ajustessecretos';
 import { getSetting, setSetting } from './db';
 
 export type AiProvider = 'gemini' | 'anthropic' | 'openai';
@@ -19,7 +20,7 @@ interface ProviderDef {
   vendor: string;
   /** Host de su API. Configurable para un proxy propio del operador o las pruebas. */
   defaultBaseUrl: string;
-  keySetting: string;
+  keySetting: AjusteSecreto;
   baseUrlSetting: string;
   /** ¿Es suyo un modelo con este nombre? Gemini no lo define: se queda con el resto. */
   owns?: (model: string) => boolean;
@@ -84,10 +85,10 @@ export const providerVendor = (p: AiProvider): string => DEFS[p].vendor;
 export const cacheWriteFallback = (p: AiProvider): readonly [number, number] => DEFS[p].cacheWrite;
 
 export function getProviderApiKey(p: AiProvider): string | null {
-  return getSetting(DEFS[p].keySetting);
+  return leerSecreto(DEFS[p].keySetting);
 }
 export function setProviderApiKey(p: AiProvider, v: string | null): void {
-  setSetting(DEFS[p].keySetting, v);
+  guardarSecreto(DEFS[p].keySetting, v);
 }
 export function getProviderBaseUrl(p: AiProvider): string {
   return (getSetting(DEFS[p].baseUrlSetting) || DEFS[p].defaultBaseUrl).replace(/\/+$/, '');

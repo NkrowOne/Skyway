@@ -1,7 +1,11 @@
-import { getGeminiApiKey, getGeminiBaseUrl } from '../aigateway';
-import { getEnv, getSetting, setSetting } from '../db';
+import { getGeminiApiKey, getGeminiBaseUrl, tokensFromUsageMetadata } from '../aigateway';
+import { getListUsd, getPricesConfig } from '../aiprices';
+import { CUENTA_USO_INTERNO } from '../aiusage';
+import { getEnv, getSetting, recordAiUsageEvent, setSetting } from '../db';
 import { maskSecrets } from '../help/runtime';
+import { topeTotalAlcanzado } from '../topeia';
 import { DeploymentRow, Diagnosis, GitConfig, ImageConfig, ServiceRow } from '../types';
+import { randomToken } from '../util';
 
 /**
  * Explicación de un despliegue fallido redactada por la IA (Gemini).
@@ -203,11 +207,48 @@ async function llamarGemini(clave: string, modelo: string, entrada: string, conE
   });
 }
 
+/**
+ * Apunta el gasto como uso interno: no se factura a nadie, pero cuenta en el
+ * tope total. Un modelo sin tarifa conocida se cuenta con la más cara de Gemini:
+ * si falla, que sea por exceso.
+ */
+function apuntarGasto(modelo: string, respuesta: any): void {
+  if (!respuesta?.usageMetadata) return;
+  const t = tokensFromUsageMetadata(respuesta.usageMetadata);
+  const tarifas = getListUsd();
+  const usd =
+    tarifas[modelo] ??
+    Object.entries(tarifas).filter(([m]) => m.startsWith('gemini-')).map(([, p]) => p).reduce((a, p) => (p.out > a.out ? p : a));
+  const cfg = getPricesConfig();
+  recordAiUsageEvent({
+    idempotencyKey: `explicacion:${typeof respuesta.responseId === 'string' ? respuesta.responseId : randomToken(12)}`,
+    workspaceId: CUENTA_USO_INTERNO,
+    keyId: null,
+    provider: 'gemini',
+    model: modelo,
+    billing: 'cost_plus',
+    currency: cfg.currency,
+    tokensIn: t.in,
+    tokensCacheRead: t.cacheIn,
+    tokensCacheWrite5m: 0,
+    tokensCacheWrite1h: 0,
+    tokensOut: t.out,
+    costMicros: Math.round(((t.in * usd.in + t.cacheIn * usd.cache + t.out * usd.out) / 1e6) * (cfg.fxRate ?? 1) * 100 * 1e6),
+    saleMicros: 0,
+    incluida: false,
+    estimated: false,
+    ts: Date.now(),
+  });
+}
+
 /** Pide a Gemini la explicación de un despliegue fallido. */
 export async function explicarDespliegue(deployment: DeploymentRow, service: ServiceRow, diag: Diagnosis | null): Promise<ExplicacionIA> {
   const clave = getGeminiApiKey();
   if (!clave || !explicacionActivada()) {
     throw new ErrorExplicacion('La explicación con IA no está disponible: requiere la clave de Gemini en Contabilidad → Gateway de IA.', 409);
+  }
+  if (topeTotalAlcanzado()) {
+    throw new ErrorExplicacion('La explicación con IA no está disponible: se ha alcanzado el tope total de IA de este mes.', 409);
   }
   const modelo = getModeloExplicacion();
   const entrada = entradaParaIA(deployment, service, diag);
@@ -228,5 +269,6 @@ export async function explicarDespliegue(deployment: DeploymentRow, service: Ser
     throw new ErrorExplicacion(mensajeDeEstado(res.status, modelo), 502);
   }
   const json = await res.json().catch(() => null);
+  apuntarGasto(modelo, json);
   return interpretarRespuesta(textoDeLaRespuesta(json), modelo);
 }
