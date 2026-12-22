@@ -39,6 +39,7 @@ import {
   workspaceUsageRange,
   workspaceUsageSeries,
 } from '../db';
+import { MAX_NOMBRE_CUENTA } from '../clientaccounts';
 import { registrarFinContrato } from '../legal';
 import { dockerAvailable } from '../docker/client';
 import { dockerSnapshot } from '../docker/sampler';
@@ -60,7 +61,7 @@ const HOUR_MS = 3_600_000;
 const nullableInt = (min: number, max: number) => z.coerce.number().int().min(min).max(max).nullable();
 
 const createWorkspaceSchema = z.object({
-  name: z.string().trim().min(1, 'Nombre requerido').max(80),
+  name: z.string().trim().min(1, 'Nombre requerido').max(MAX_NOMBRE_CUENTA),
   planId: z.string().trim().nullable().optional(),
   billingEmail: z.string().email().nullable().optional(),
   billingDay: z.coerce.number().int().min(1).max(28).optional(),
@@ -68,7 +69,7 @@ const createWorkspaceSchema = z.object({
 });
 
 const patchWorkspaceSchema = z.object({
-  name: z.string().trim().min(1).max(80).optional(),
+  name: z.string().trim().min(1).max(MAX_NOMBRE_CUENTA).optional(),
   planId: z.string().trim().nullable().optional(),
   cpuCores: z.coerce.number().min(0.1).max(256).nullable().optional(),
   memoryMb: nullableInt(128, 1024 * 1024).optional(),

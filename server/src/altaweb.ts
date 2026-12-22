@@ -663,13 +663,18 @@ async function pasoEsperandoDominio(a: AltaRow): Promise<void> {
     const candidatos = candidatosDominio(a.negocio, a.municipio ?? partirDomicilio(ws?.billing_address ?? '')?.ciudad ?? null)
       .filter((d) => !a.extension || extensionDe(d) === a.extension)
       .slice(0, 40);
-    if (candidatos.length === 0) throw new FalloPaso(`No se han podido proponer nombres a partir de «${a.negocio}».`, false);
-    if (!registradorConfigurado('es') && !registradorConfigurado('com')) throw new FalloPaso('No hay ningún registrador de dominios configurado (Ajustes → Dominios).', true);
+    if (a.extension ? !registradorConfigurado(a.extension) : !registradorConfigurado('es') && !registradorConfigurado('com')) throw new FalloPaso('No hay ningún registrador de dominios configurado (Ajustes → Dominios).', true);
     const disp = await comprobarDominios(candidatos);
     const opciones = elegirOpciones(disp, topeDominioCents());
-    if (opciones.length === 0) throw new FalloPaso('Ninguno de los nombres propuestos está libre por debajo del tope.', false);
-    a = actualizar(a.id, { opciones: JSON.stringify(opciones) });
-    evento(a.id, 'opciones', `Nombres propuestos: ${opciones.map((o) => o.dominio).join(', ')}.`);
+    if (opciones.length > 0) {
+      a = actualizar(a.id, { opciones: JSON.stringify(opciones) });
+      evento(a.id, 'opciones', `Nombres propuestos: ${opciones.map((o) => o.dominio).join(', ')}.`);
+    } else if (disp.some((d) => d.motivo === 'error' || d.motivo === 'no_configurado')) {
+      throw new FalloPaso('No se ha podido comprobar la disponibilidad de los nombres.', true);
+    } else if (a.recordatorio_at == null) {
+      // Ya ha pagado: sin nombres que proponerle, escribe el suyo en la página. El alta no se detiene.
+      evento(a.id, 'opciones', 'Ningún nombre propuesto está libre por debajo del tope: el cliente escribe el suyo en su página.');
+    }
   }
   if (a.recordatorio_at == null) {
     await correoEleccion(a, false);
@@ -1576,22 +1581,29 @@ async function correoEleccion(a: AltaRow, recordatorio: boolean): Promise<void> 
       {
         subject: `${pre}Elige el nombre de tu ${conWeb ? 'web' : 'dominio'}`,
         label: 'Dominio',
-        preheader: `Elige la dirección de tu ${conWeb ? 'web' : 'correo'} entre los nombres disponibles.`,
+        preheader: opciones.length > 0 ? `Elige la dirección de tu ${conWeb ? 'web' : 'correo'} entre los nombres disponibles.` : `Escribe la dirección que quieres para tu ${conWeb ? 'web' : 'correo'}.`,
         heading: `Elige el nombre de tu ${conWeb ? 'web' : 'dominio'}`,
         paragraphs: [
-          `Hemos recibido tu pago. Para ${conWeb ? 'publicar tu web y ' : ''}crear tu correo profesional, elige la dirección que prefieras entre estos nombres, cuya disponibilidad hemos comprobado.`,
-          respuestas ? 'Pulsa el botón del nombre que prefieras o responde a este correo con su número.' : 'Pulsa el botón del nombre que prefieras.',
+          ...(opciones.length === 0
+            ? [
+                `Hemos recibido tu pago. Para ${conWeb ? 'publicar tu web y ' : ''}crear tu correo profesional, necesitamos que elijas un nombre de dominio.`,
+                'Los nombres más parecidos al de tu negocio no están disponibles. Escribe el que prefieras en la página de tu alta y comprueba si está libre.',
+              ]
+            : [
+                `Hemos recibido tu pago. Para ${conWeb ? 'publicar tu web y ' : ''}crear tu correo profesional, elige la dirección que prefieras entre estos nombres, cuya disponibilidad hemos comprobado.`,
+                respuestas ? 'Pulsa el botón del nombre que prefieras o responde a este correo con su número.' : 'Pulsa el botón del nombre que prefieras.',
+              ]),
           ...(faltan.length > 0
             ? [`Antes de elegir, la página te solicitará ${faltan.map((f) => (f === 'telefono' ? 'un teléfono' : 'tu domicilio completo')).join(' y ')}: es obligatorio para registrar el dominio a tu nombre.`]
             : []),
-          'Si prefieres otro nombre, puedes comprobar su disponibilidad en la página de tu alta.',
+          ...(opciones.length > 0 ? ['Si prefieres otro nombre, puedes comprobar su disponibilidad en la página de tu alta.'] : []),
         ],
         details: [
           { label: 'Negocio', value: a.negocio },
           ...opciones.map((o, i) => ({ label: `Opción ${i + 1}`, value: o.sobrecosteCents > 0 ? `${o.dominio} (+${fmtEur(o.sobrecosteCents)} + IVA)` : o.dominio })),
         ],
         choices: opciones.map((o, i) => ({ label: `${i + 1}. ${o.dominio}`, url: enlaceAlta(a, o.dominio) ?? '' })).filter((c) => c.url),
-        action: enlace ? { label: 'Ver todas las opciones', url: enlace } : undefined,
+        action: enlace ? { label: opciones.length > 0 ? 'Ver todas las opciones' : 'Escribir el nombre', url: enlace } : undefined,
         footnote: a.tipo === 'web' && faltaAviso(a) ? `El dominio se registra a tu nombre en cuanto lo elijas. ${FRASE_AVISO}` : 'El dominio se registra a tu nombre en cuanto lo elijas.',
       },
       `eleccion:${a.recordatorios}`,
