@@ -93,6 +93,7 @@ server/src/
                         del operador y refresca `ai_model_prices` conservando el margen de cada modelo; también
                         la refresca antes de emitir una clave (§7.2.3)
   billingauto.ts        automatización: corte por impago (dunning), reactivación y factura automática del ciclo
+  cobroporconfirmar.ts  pagos que quizá ya se han hecho y no constan: con uno no se suspende ni se cancela
   avisosimpago.ts       aviso de impago al cliente por correo en cada etapa (opt-in `emailOnOverdue`); sin él no hay corte
   correobienvenida.ts   texto del correo único de primeros pasos, 7 días después de publicar; todavía no lo envía
                         nadie: lo hará el alta automática (`altaweb.ts`)
@@ -4352,7 +4353,9 @@ Si esa cuenta es de Qonto y está conectada, los ingresos se cuadran solos.
   como dato.
 - **Cuadre** (`conciliarIngreso`): el concepto debe nombrar el número de la
   factura (o del presupuesto mientras su factura es un borrador), con
-  cualquier separador y sin ceros a la izquierda. Si el importe es igual a lo
+  cualquier separador y sin ceros a la izquierda. Lo pendiente es el total
+  menos sus rectificativas (`pendienteDeFactura`): al cobrar justo la
+  diferencia, factura y rectificativas quedan pagadas el mismo día. Si el importe es igual a lo
   pendiente (o a la suma de varias facturas nombradas), se cobra con
   `markIssuedInvoicePaid(…, 'bank_transfer', fecha de Qonto)` o
   `markQuotePaid`, lo que arranca el alta «al cobrar». Nunca se marca nada con
@@ -4361,6 +4364,17 @@ Si esa cuenta es de Qonto y está conectada, los ingresos se cuadran solos.
   `qonto_cobro_duplicado`…) y se resuelven a mano. Un ingreso sin número solo
   avisa si su importe coincide con una factura pendiente
   (`qonto_sin_referencia`).
+- **Pagos en partes y repetidos**: un ingreso que no cuadra queda apuntado con
+  sus documentos; cuando otro para los mismos completa justo lo pendiente, se
+  cobra. Si se devuelve, se marca su alerta como resuelta y deja de contar. Un pago único para varias facturas con alguna ya registrada a mano
+  cobra las demás. Una segunda transferencia para algo que ya tiene la suya
+  avisa siempre (`qonto_cobro_duplicado`), también si se registró a mano o si
+  nombra el presupuesto; la que llega a una factura rectificada por completo,
+  con `qonto_factura_saldada`.
+- **Pago antes que la factura**: si el presupuesto consta cobrado cuando se
+  emite la factura del pago al aceptar, la factura nace cobrada con la fecha
+  del pago. Si su importe ya no es el cobrado, queda pendiente y avisa
+  (`quote_paid_invoice_mismatch`).
 - **Idempotencia**: cada movimiento se apunta una vez en `qonto_ingresos`
   (`qonto_id` único) con su resultado. Si un ingreso falla, la posición de
   lectura no avanza y se reintenta en la siguiente vuelta.
@@ -4931,7 +4945,13 @@ pendiente, vencimiento, datos de la transferencia, la fecha del paso siguiente
 y el enlace a sus facturas en el Área de clientes. Un aviso que no sale (sin
 correo de facturación o con el correo caído) deja la alerta interna
 `overdue_notice_failed`, que el cliente no ve, y se reintenta cada 6 horas.
-**Sin aviso no hay corte**: las etapas avanzan de una en una y solo con el aviso
+**Con un pago por confirmar no hay corte** (`cobroporconfirmar.ts`): antes de
+suspender o cancelar se comprueba si hace más de un día que no se leen los
+ingresos de Qonto, si Stripe tiene un pago de esas facturas en curso, si ha
+llegado una transferencia que no cuadra pero cubre lo pendiente, o si el
+cliente ha notificado la suya hace menos de siete días. En esos casos espera y
+lanza la alerta interna `overdue_unconfirmed`. Un pago de menos no detiene el
+corte. **Sin aviso no hay corte**: las etapas avanzan de una en una y solo con el aviso
 de la anterior enviado para la factura vencida más antigua (tabla
 `avisos_impago`) y con la fecha que ese aviso comunica ya cumplida, que nunca es
 antes de 7 días desde el envío. Si el plazo se cumple sin aviso, también con
