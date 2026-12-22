@@ -46,7 +46,7 @@ import {
   reiniciarLimiteGestion,
 } from '../src/gestionauth';
 import { MAILWAY_SETTING, resetMailwayCaches, workspaceExternalRef } from '../src/mailway';
-import { getBillingProfile } from '../src/company';
+import { getBillingProfile, setBillingProfile } from '../src/company';
 import type { ServiceRow, UserRow, WorkspaceRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
 
@@ -894,5 +894,35 @@ describe('límites por clave', () => {
     expect((await call('GET', '/api/projects', headers)).status).toBe(429);
     // El límite es de cada clave.
     expect((await call('GET', '/api/modules', gestion())).status).toBe(200);
+  });
+});
+
+describe('desde dónde actúa quien usa el panel', () => {
+  beforeAll(() => setBillingProfile({ ...getBillingProfile(), companyName: 'Titular de Ejemplo', taxId: '12345678Z', address: 'Calle de Ejemplo 1, 28001 Madrid' }));
+
+  const borrador = async (cabeceras: Record<string, string>) => {
+    const cuenta = createWorkspaceRow('Cuenta con documento');
+    updateWorkspace(cuenta.id, { billing_tax_id: '12345678Z', billing_address: 'Calle Mayor 1, 28001 Madrid' });
+    const r = await call('POST', '/api/documentos/generar', cabeceras, {
+      workspaceId: cuenta.id,
+      tipo: 'permiso_web',
+      nombre: 'Ana García Núñez',
+      nif: '12345678Z',
+      calidad: 'Titular, en su propio nombre',
+      campos: { del_negocio: 'del negocio', imagenes: 'imágenes de su web' },
+    });
+    expect(r.status, JSON.stringify(r.json)).toBe(201);
+    return r.json.documento.eventos[0].ip;
+  };
+  const dicha = { 'x-gestion-client-ip': '203.0.113.9', 'x-gestion-client-ua': 'Navegador' };
+
+  it('con la clave de gestión, el documento guarda la IP de la persona; sin ella o mal escrita, la de la petición', async () => {
+    expect(await borrador({ ...gestion(), ...dicha })).toBe('203.0.113.9');
+    expect(await borrador(gestion())).toBe('127.0.0.1');
+    expect(await borrador({ ...gestion(), 'x-gestion-client-ip': 'no-es-una-ip' })).toBe('127.0.0.1');
+  });
+
+  it('nadie más puede decir otra IP', async () => {
+    expect(await borrador({ ...conSesion(adminCookie), ...dicha })).toBe('127.0.0.1');
   });
 });

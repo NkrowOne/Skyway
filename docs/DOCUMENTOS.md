@@ -160,5 +160,8 @@ por palabra:
   justificante, que lo dice y ofrece el historial completo.
 - Al enviar se puede añadir un mensaje para el cliente (`mensaje`): va en el correo de aviso y queda en el
   historial (`mensaje_cliente`).
+- El motivo y el mensaje se pueden dejar escritos en el borrador (`envio: { motivo, mensaje }`), al generarlo o
+  con `PATCH /api/documentos/:id`. Son una propuesta: solo vale lo que manda la persona al enviarlo, y entonces se
+  borran del borrador.
 
 Un tipo nuevo es una línea en `TIPOS_DOCUMENTO`; sin plantilla, solo admite subir el PDF.

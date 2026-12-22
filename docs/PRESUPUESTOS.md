@@ -130,6 +130,13 @@ creó el propietario). La factura sale en un correo aparte solo si la cuenta la 
 otra dirección. Si el correo único no se puede enviar, la factura y el acceso se
 intentan por separado y cada fallo queda avisado.
 
+Lo que queda por hacer se apunta en la misma transacción que la aceptación
+(`aceptaciones_por_confirmar`, `confirmaciones.ts`) y se borra al terminar: un reinicio o un
+servidor de correo caído no dejan al cliente sin su confirmación (LSSI art. 28, 24 horas).
+La tarea periódica la repite a los 10 minutos y después cada vez más espaciada, hasta cada 2
+horas. A las 6 horas sin conseguirlo avisa a la administración, y a los 3 días deja de
+intentarlo.
+
 Pasos posteriores, todos idempotentes:
 
 - `balance-invoice`: borrador del resto (pago único menos lo facturado en el

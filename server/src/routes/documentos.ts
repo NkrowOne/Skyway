@@ -39,6 +39,7 @@ import {
   documentosNecesarios,
   enviarAFirmar,
   MAX_DETALLE,
+  MAX_MOTIVO,
   eventosDe,
   ficherosDe,
   firmaTitular,
@@ -47,6 +48,7 @@ import {
   generarDocumento,
   getDocumento,
   guardarCasos,
+  guardarEnvio,
   guardarFirmaTitular,
   guardarNotas,
   leerFichero,
@@ -65,6 +67,7 @@ import {
   subirFirmado,
 } from '../documentos';
 import { destinatarioDe } from '../clientaccounts';
+import { evidenciaDelPanel } from '../evidencia';
 import { autorizarFirma, estadoFirmaAutomatica, retirarFirma } from '../firmaautomatica';
 import { CASOS, ID_CASOS, PLANTILLAS, TIPOS_DOCUMENTO, tipoDocumento } from '../plantillasdocumentos';
 import { portalAudit, portalClient } from '../portalauth';
@@ -154,7 +157,7 @@ function exigirPersonaSalvoInterno(req: FastifyRequest, tipo: string, workspaceI
 function actorAdmin(req: FastifyRequest): Actor {
   const u = currentUser(req)!;
   // El historial distingue lo que prepara un token de lo que hace una persona.
-  return { nombre: sinPersona(req) ? `${u.email} (token de API)` : u.email, userId: u.id, ip: req.ip, ua: String(req.headers['user-agent'] ?? '').slice(0, 300) };
+  return { nombre: sinPersona(req) ? `${u.email} (token de API)` : u.email, userId: u.id, ...evidenciaDelPanel(req) };
 }
 
 const idDe = (req: FastifyRequest): string => (req.params as { id: string }).id;
@@ -177,6 +180,7 @@ const fichaAdmin = (d: DocumentoRow) => ({
   interno: tipoDocumento(d.tipo)?.interno ?? false,
   destinatario: destinatario(d),
   notas: d.notas,
+  envio: { motivo: d.envio_motivo, mensaje: d.envio_mensaje },
   creadoPor: d.creado_por,
   copiaPendiente: d.copia_pendiente === 1,
   seFirma: tipoDocumento(d.tipo)?.seFirma ?? false,
@@ -200,6 +204,9 @@ const fichaAdmin = (d: DocumentoRow) => ({
   eventos: eventosDe(d.id).map((e) => ({ tipo: e.tipo, titulo: nombreHecho(e.tipo), actor: e.actor, detalle: e.detalle, ip: e.ip, at: e.at })),
   registroIntegro: registroIntegro(d.id),
 });
+
+/** El motivo de los subencargados distintos y el mensaje para el cliente: se guardan en el borrador y se envían con él. */
+const envioSchema = z.object({ motivo: z.string().trim().max(MAX_MOTIVO).default(''), mensaje: z.string().trim().max(MAX_DETALLE).default('') });
 
 const listaSchema = z.object({
   q: z.string().max(200).optional(),
@@ -316,11 +323,12 @@ export async function documentosRoutes(app: FastifyInstance): Promise<void> {
           ...firmanteSchema,
           campos: z.record(z.string().max(40), z.string().max(4000)).default({}),
           notas: z.string().max(2000).default(''),
+          envio: envioSchema.optional(),
         }),
         req.body,
       );
       const d = await generarDocumento(
-        { workspaceId: b.workspaceId, tipo: b.tipo, firmante: { nombre: b.nombre, nif: b.nif, calidad: b.calidad }, campos: b.campos, notas: b.notas },
+        { workspaceId: b.workspaceId, tipo: b.tipo, firmante: { nombre: b.nombre, nif: b.nif, calidad: b.calidad }, campos: b.campos, notas: b.notas, envio: b.envio },
         actorAdmin(req),
       );
       const distintos = eventosDe(d.id).some((e) => e.tipo === 'subencargados_distintos');
@@ -381,9 +389,10 @@ export async function documentosRoutes(app: FastifyInstance): Promise<void> {
       });
 
       persona.patch('/api/documentos/:id', async (req) => {
-        const b = valida(z.object({ notas: z.string().max(2000).optional(), conservar: z.boolean().optional(), finUso: z.literal(true).optional(), interno: z.object({ tercero: z.string().trim().max(120), version: z.string().trim().max(40), fecha: diaSchema.nullable(), vence: diaSchema.nullable() }).strict().optional() }).strict(), req.body);
+        const b = valida(z.object({ notas: z.string().max(2000).optional(), envio: envioSchema.optional(), conservar: z.boolean().optional(), finUso: z.literal(true).optional(), interno: z.object({ tercero: z.string().trim().max(120), version: z.string().trim().max(40), fecha: diaSchema.nullable(), vence: diaSchema.nullable() }).strict().optional() }).strict(), req.body);
         let d = getDocumento(idDe(req));
         if (b.notas !== undefined) d = guardarNotas(d.id, b.notas);
+        if (b.envio) d = guardarEnvio(d.id, b.envio);
         if (b.conservar !== undefined && b.conservar !== (d.conservar === 1)) d = marcarConservar(d.id, b.conservar, actorAdmin(req));
         if (b.finUso) d = marcarFinDeUso(d.id, actorAdmin(req));
         if (b.interno) d = cambiarDatosInternos(d.id, b.interno, actorAdmin(req));
@@ -393,7 +402,7 @@ export async function documentosRoutes(app: FastifyInstance): Promise<void> {
 
       // Firma por Nubimio. `firmo` es la casilla de quien lo envía: sin ella no se firma nada.
       persona.post('/api/documentos/:id/enviar', async (req) => {
-        const b = valida(z.object({ firmo: z.literal(true, { errorMap: () => ({ message: 'Marca la casilla para firmar por Nubimio.' }) }), avisar: z.boolean().default(false), correo: correoSchema, motivo: z.string().trim().max(500).default(''), mensaje: z.string().trim().max(MAX_DETALLE).default('') }), req.body);
+        const b = valida(z.object({ firmo: z.literal(true, { errorMap: () => ({ message: 'Marca la casilla para firmar por Nubimio.' }) }), avisar: z.boolean().default(false), correo: correoSchema, ...envioSchema.shape }), req.body);
         const r = await enviarAFirmar(idDe(req), { avisar: b.avisar, correo: b.correo, motivo: b.motivo, mensaje: b.mensaje }, actorAdmin(req));
         apunta(req, 'documento_enviado', r.documento, r.avisado ? 'con aviso por correo' : 'sin aviso por correo');
         return { documento: fichaAdmin(r.documento), avisado: r.avisado, motivo: r.motivo };

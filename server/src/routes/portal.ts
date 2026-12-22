@@ -387,7 +387,7 @@ const legalAcceptSchema = z.object({
   hashes: huellasVistasSchema,
 });
 
-const rejectSchema = z.object({ reason: z.string().trim().max(2000).optional() });
+const rejectSchema = z.object({ reason: z.string().trim().max(2000).optional(), version: z.number().int().positive().optional() });
 const commentSchema = z.object({
   message: z.string().trim().min(10, 'El mensaje debe tener al menos 10 caracteres.').max(2000, 'El mensaje no puede superar los 2000 caracteres.'),
 });
@@ -554,7 +554,7 @@ function quoteActionRoutes(
     if (!q) return quoteNotFound(reply);
     const body = parseBody(rejectSchema, req.body, reply);
     if (!body) return reply;
-    const view = portalQuoteView(rejectQuote(q, body.reason || undefined, actorFor(req, via)));
+    const view = portalQuoteView(rejectQuote(q, body.reason || undefined, actorFor(req, via), body.version));
     portalAudit(req, 'portal_quote_rejected', { type: 'quote', id: view.id, detail: view.number });
     return { quote: view };
   });

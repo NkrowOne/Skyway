@@ -197,4 +197,7 @@ export function crearEsquemaDocumentos(db: Database.Database): void {
   if (!columnas.has('fecha_documento')) db.exec('ALTER TABLE documentos ADD COLUMN fecha_documento TEXT');
   if (!columnas.has('vence')) db.exec('ALTER TABLE documentos ADD COLUMN vence TEXT');
   if (!columnas.has('vence_avisado')) db.exec('ALTER TABLE documentos ADD COLUMN vence_avisado TEXT');
+  // Lo que se escribirá al enviar un borrador: el motivo de los subencargados y el mensaje para el cliente.
+  if (!columnas.has('envio_motivo')) db.exec("ALTER TABLE documentos ADD COLUMN envio_motivo TEXT NOT NULL DEFAULT ''");
+  if (!columnas.has('envio_mensaje')) db.exec("ALTER TABLE documentos ADD COLUMN envio_mensaje TEXT NOT NULL DEFAULT ''");
 }
