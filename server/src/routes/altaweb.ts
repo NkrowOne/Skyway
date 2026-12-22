@@ -16,6 +16,7 @@ import {
   AltaError,
   AltaRow,
   cancelarAlta,
+  completarTitular,
   comprobarNombre,
   confirmarAviso,
   elegirDominio,
@@ -50,6 +51,9 @@ const avisoSchema = z
   })
   .strict()
   .refine((b) => b.regulada === !!b.profesion);
+const titularSchema = z
+  .object({ telefono: linea(40).optional(), direccion: linea(250).optional(), codigoPostal: linea(10).optional(), ciudad: linea(100).optional() })
+  .strict();
 const dominioSchema = z.object({ dominio: z.string().trim().min(1).max(253) }).strict();
 
 function enviarError(reply: FastifyReply, err: unknown): FastifyReply {
@@ -123,6 +127,18 @@ export async function altaPortalRoutes(app: FastifyInstance): Promise<void> {
     try {
       const r = await elegirDominio(a, body.data.dominio, 'web');
       return { alta: vistaPortal(r.alta), ...(r.presupuestoUrl ? { presupuestoUrl: r.presupuestoUrl } : {}) };
+    } catch (err) {
+      return enviarError(reply, err);
+    }
+  });
+
+  app.post(`${base}/titular`, { preHandler: limiteAcciones() }, async (req, reply) => {
+    const a = cargar((req.params as { token: string }).token, reply);
+    if (!a) return reply;
+    const body = titularSchema.safeParse(req.body ?? {});
+    if (!body.success) return portalError(reply, 400, 'titular_invalido', 'Revise los datos del titular.');
+    try {
+      return { alta: vistaPortal(await completarTitular(a, body.data)) };
     } catch (err) {
       return enviarError(reply, err);
     }

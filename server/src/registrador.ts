@@ -384,6 +384,25 @@ export function telefonoRegistrador(texto: string, pais = 'ES'): string | null {
   return null;
 }
 
+export const MOTIVO_SIN_TELEFONO = 'Falta un teléfono válido del cliente para registrar el dominio.';
+export const MOTIVO_SIN_DOMICILIO = 'No se ha podido leer el domicilio fiscal (dirección, código postal y ciudad) para registrar el dominio.';
+
+export type DatoTitular = 'telefono' | 'domicilio';
+
+const paisDe = (ws: WorkspaceRow): string => (ws.billing_country || 'ES').toUpperCase();
+
+/**
+ * Lo que exige el registrador y el presupuesto no garantiza: el teléfono es
+ * opcional y el domicilio, texto libre. Se le pide al cliente antes de que elija
+ * nombre; sin esto, el alta se detendría después de cobrarla.
+ */
+export function datosQueFaltan(ws: WorkspaceRow): DatoTitular[] {
+  const faltan: DatoTitular[] = [];
+  if (!telefonoRegistrador(ws.contact_phone ?? '', paisDe(ws))) faltan.push('telefono');
+  if (!partirDomicilio(ws.billing_address ?? '')) faltan.push('domicilio');
+  return faltan;
+}
+
 /**
  * El titular del dominio es SIEMPRE el cliente (sus datos fiscales y su correo):
  * el dominio es suyo y, para trasladarlo, el .es se confirma desde ese correo.
@@ -392,16 +411,10 @@ export function titularDeCuenta(ws: WorkspaceRow, email: string, telefono?: stri
   const nif = (ws.billing_tax_id ?? '').replace(/[\s.-]/g, '').toUpperCase();
   if (!nif) throw new RegistradorError('La cuenta no tiene NIF: es necesario para registrar el dominio a nombre del cliente.', 'titular', false);
   const dom = partirDomicilio(ws.billing_address ?? '');
-  if (!dom) {
-    throw new RegistradorError(
-      'No se ha podido leer el domicilio fiscal (dirección, código postal y ciudad) para registrar el dominio.',
-      'titular',
-      false,
-    );
-  }
-  const pais = (ws.billing_country || 'ES').toUpperCase();
+  if (!dom) throw new RegistradorError(MOTIVO_SIN_DOMICILIO, 'titular', false);
+  const pais = paisDe(ws);
   const tel = telefonoRegistrador(telefono || ws.contact_phone || '', pais);
-  if (!tel) throw new RegistradorError('Falta un teléfono válido del cliente para registrar el dominio.', 'titular', false);
+  if (!tel) throw new RegistradorError(MOTIVO_SIN_TELEFONO, 'titular', false);
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
     throw new RegistradorError('Falta el correo del cliente para registrar el dominio.', 'titular', false);
   }

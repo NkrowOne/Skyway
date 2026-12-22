@@ -1484,7 +1484,7 @@ async function emailQuoteToClient(q: QuoteRow, url: string | null, message?: str
   }
   const alAceptar = t.dueOnAccept.totalCents > 0;
   const parrafos = [
-    saludo(c.contactName),
+    saludo(c.contactName || c.customerName),
     `Le enviamos su presupuesto. Puede revisarlo y aceptarlo en línea, o solicitar cambios desde la misma página.${pdf ? ' También se lo adjuntamos en PDF.' : ''}`,
   ];
   if (alAceptar) parrafos.push(getStripeSecretKey() ? 'El pago se realiza con tarjeta desde un enlace de pago o por transferencia bancaria.' : 'El pago se realiza por transferencia bancaria.');
@@ -2343,7 +2343,7 @@ async function paymentRemindersTick(now: number): Promise<void> {
         subject: `Pago pendiente del presupuesto ${q.number} · ${brandName()}`,
         heading: `Pago pendiente del presupuesto ${q.number}`,
         paragraphs: [
-          saludo(c.contactName),
+          saludo(c.contactName || c.customerName),
           'Su presupuesto está aceptado y **queda pendiente el pago**.',
           frasePago(pago.cardPayment),
           ...(awaitsPayment(q) ? ['Activaremos sus servicios en cuanto recibamos el pago.'] : []),
@@ -2434,7 +2434,7 @@ export async function quotesTick(now = Date.now()): Promise<void> {
         subject: `El presupuesto ${q.number} caduca pronto · ${brandName()}`,
         heading: `El presupuesto ${q.number} caduca pronto`,
         paragraphs: [
-          saludo(c.contactName),
+          saludo(c.contactName || c.customerName),
           'Le recordamos que su presupuesto caduca pronto. Si desea seguir adelante, puede aceptarlo o solicitar cambios en línea antes de esa fecha.',
         ],
         details: [
