@@ -326,6 +326,9 @@ function evento(altaId: string, tipo: string, mensaje: string): void {
   negocioRun('INSERT INTO altas_web_eventos (id, alta_id, tipo, mensaje, created_at) VALUES (?, ?, ?, ?, ?)', newId('ave'), altaId, tipo, mensaje.slice(0, 1000), Date.now());
 }
 
+/** Para los módulos que trabajan sobre un alta (`contenidos.ts`). */
+export const registrarEventoAlta = evento;
+
 export function eventosDeAlta(altaId: string): { tipo: string; mensaje: string; at: number }[] {
   return negocioAll<{ tipo: string; mensaje: string; created_at: number }>(
     'SELECT tipo, mensaje, created_at FROM altas_web_eventos WHERE alta_id = ? ORDER BY created_at DESC LIMIT 200',
@@ -663,13 +666,18 @@ async function pasoEsperandoDominio(a: AltaRow): Promise<void> {
     const candidatos = candidatosDominio(a.negocio, a.municipio ?? partirDomicilio(ws?.billing_address ?? '')?.ciudad ?? null)
       .filter((d) => !a.extension || extensionDe(d) === a.extension)
       .slice(0, 40);
-    if (candidatos.length === 0) throw new FalloPaso(`No se han podido proponer nombres a partir de «${a.negocio}».`, false);
-    if (!registradorConfigurado('es') && !registradorConfigurado('com')) throw new FalloPaso('No hay ningún registrador de dominios configurado (Ajustes → Dominios).', true);
+    if (a.extension ? !registradorConfigurado(a.extension) : !registradorConfigurado('es') && !registradorConfigurado('com')) throw new FalloPaso('No hay ningún registrador de dominios configurado (Ajustes → Dominios).', true);
     const disp = await comprobarDominios(candidatos);
     const opciones = elegirOpciones(disp, topeDominioCents());
-    if (opciones.length === 0) throw new FalloPaso('Ninguno de los nombres propuestos está libre por debajo del tope.', false);
-    a = actualizar(a.id, { opciones: JSON.stringify(opciones) });
-    evento(a.id, 'opciones', `Nombres propuestos: ${opciones.map((o) => o.dominio).join(', ')}.`);
+    if (opciones.length > 0) {
+      a = actualizar(a.id, { opciones: JSON.stringify(opciones) });
+      evento(a.id, 'opciones', `Nombres propuestos: ${opciones.map((o) => o.dominio).join(', ')}.`);
+    } else if (disp.some((d) => d.motivo === 'error' || d.motivo === 'no_configurado')) {
+      throw new FalloPaso('No se ha podido comprobar la disponibilidad de los nombres.', true);
+    } else if (a.recordatorio_at == null) {
+      // Ya ha pagado: sin nombres que proponerle, escribe el suyo en la página. El alta no se detiene.
+      evento(a.id, 'opciones', 'Ningún nombre propuesto está libre por debajo del tope: el cliente escribe el suyo en su página.');
+    }
   }
   if (a.recordatorio_at == null) {
     await correoEleccion(a, false);
@@ -882,6 +890,29 @@ function esSoloPropuesta(html: string): boolean {
   return /<meta\s+name=["']nubimio-solo-propuesta["']/i.test(html);
 }
 
+/** Lo que delata que una página sigue siendo la propuesta después de limpiarla (una maqueta sin las marcas del generador). */
+function sigueSiendoPropuesta(ruta: string, html: string): boolean {
+  return /No es la web oficial/i.test(html) || (ruta === 'index.html' && NOINDEX.test(html));
+}
+
+const NOINDEX = /<meta\s[^>]*name=["']robots["'][^>]*noindex/i;
+
+/** La dirección pública de un fichero de la web: `index.html` es su carpeta. */
+export function urlDePagina(dominio: string, ruta: string): string {
+  // Todo codificado: la dirección va tal cual en el XML y en un atributo.
+  return `https://${dominio}/${ruta.replace(/(^|\/)index\.html?$/i, '$1').split('/').map(encodeURIComponent).join('/')}`;
+}
+
+/** La dirección canónica de la página, en el dominio del cliente y no en el de la propuesta. */
+export function conCanonica(html: string, url: string): string {
+  const limpio = html.replace(/<link\s[^>]*rel=["']canonical["'][^>]*>\s*/gi, '');
+  return limpio.replace(/<\/head>/i, () => `<link rel="canonical" href="${url}">\n</head>`);
+}
+
+export function mapaDelSitio(urls: string[]): string {
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map((u) => `  <url><loc>${u}</loc></url>\n`).join('')}</urlset>\n`;
+}
+
 function maquetaDe(a: AltaRow): ServiceRow {
   if (!a.propuesta_slug) throw new FalloPaso('El presupuesto no indica la maqueta (campo «Maqueta»).', false);
   const maqueta = servicioMaqueta(a.propuesta_slug);
@@ -910,6 +941,9 @@ async function asegurarWeb(a: AltaRow): Promise<AltaRow> {
     const texto = sinPropuesta((await leerArchivo(maqueta.id, f.path, MAX_BYTES_SITIO)).toString('utf8'));
     if (esSoloPropuesta(texto)) continue;
     if (f.path === 'index.html') portada = texto;
+    if (/\.html?$/i.test(f.path) && sigueSiendoPropuesta(f.path, texto)) {
+      throw new FalloPaso(`La maqueta conserva el aviso de propuesta o el «noindex» (${f.path}). Vuelve a generarla, publícala y pulsa «Reintentar».`, false);
+    }
     const extra = fueraDelModelo(texto);
     if (extra) throw new FalloPaso(`La web lleva ${extra} (${f.path}) y el aviso legal estándar no lo cubre: pide su texto a Legal antes de publicarla.`, false);
   }
@@ -947,20 +981,30 @@ async function asegurarWeb(a: AltaRow): Promise<AltaRow> {
   a = actualizar(a.id, { servicio_id: servicio.id });
 
   let copiados = 0;
+  const paginas: string[] = [];
   for (const f of files) {
+    // Los de la maqueta hablan de la dirección de la propuesta: se escriben al final, con el dominio.
+    if (f.path === 'robots.txt' || f.path === 'sitemap.xml') continue;
     let contenido = await leerArchivo(maqueta.id, f.path, MAX_BYTES_SITIO);
     if (/\.html?$/i.test(f.path)) {
       const html = contenido.toString('utf8');
       if (esSoloPropuesta(html) || f.path === RUTA_AVISO) continue;
-      contenido = Buffer.from(conEnlaceAlAviso(sinPropuesta(html)), 'utf8');
-    } else if (f.path === 'robots.txt' && contenido.toString('utf8').startsWith('# nubimio:solo-propuesta')) {
-      contenido = Buffer.from(`User-agent: *\nAllow: /\n\nSitemap: https://${dominio}/sitemap.xml\n`, 'utf8');
+      let pagina = conEnlaceAlAviso(sinPropuesta(html));
+      // La página de error no tiene dirección propia, y la que pide no salir en buscadores no se anuncia.
+      if (f.path !== '404.html' && !NOINDEX.test(pagina)) {
+        const url = urlDePagina(dominio, f.path);
+        pagina = conCanonica(pagina, url);
+        paginas.push(url);
+      }
+      contenido = Buffer.from(pagina, 'utf8');
     }
     await escribirArchivo(servicio.id, f.path, contenido, { bytesSitio: MAX_BYTES_SITIO });
     copiados++;
   }
   if (copiados === 0) throw new FalloPaso('La maqueta no tiene archivos que publicar.', false);
   await escribirArchivo(servicio.id, RUTA_AVISO, Buffer.from(paginaAviso(seccionesAviso(aviso, { visitas: CUENTA_VISITAS }), a.negocio, portada), 'utf8'), { bytesSitio: MAX_BYTES_SITIO });
+  await escribirArchivo(servicio.id, 'sitemap.xml', Buffer.from(mapaDelSitio(paginas), 'utf8'), { bytesSitio: MAX_BYTES_SITIO });
+  await escribirArchivo(servicio.id, 'robots.txt', Buffer.from(`User-agent: *\nAllow: /\n\nSitemap: https://${dominio}/sitemap.xml\n`, 'utf8'), { bytesSitio: MAX_BYTES_SITIO });
   triggerDeploy(servicio.id, 'initial');
   evento(a.id, 'web', `Web creada en el proyecto «Web de ${a.negocio}» con ${copiados} archivos de la maqueta y publicada para ${domains.join(' y ')}.`);
 
@@ -1389,7 +1433,7 @@ export async function enviarCodigoTraslado(altaId: string): Promise<{ enviado: b
     paragraphs: [
       saludoCliente(a),
       'Este es el código para trasladar tu dominio a otro proveedor. Introdúcelo en el proveedor nuevo cuando te lo solicite.',
-      '**No lo comparta con nadie más**: permite trasladar el dominio.',
+      '**No lo compartas con nadie más**: permite trasladar el dominio.',
     ],
     details: [
       { label: 'Dominio', value: a.dominio },
@@ -1577,22 +1621,29 @@ async function correoEleccion(a: AltaRow, recordatorio: boolean): Promise<void> 
       {
         subject: `${pre}Elige el nombre de tu ${conWeb ? 'web' : 'dominio'}`,
         label: 'Dominio',
-        preheader: `Elige la dirección de tu ${conWeb ? 'web' : 'correo'} entre los nombres disponibles.`,
+        preheader: opciones.length > 0 ? `Elige la dirección de tu ${conWeb ? 'web' : 'correo'} entre los nombres disponibles.` : `Escribe la dirección que quieres para tu ${conWeb ? 'web' : 'correo'}.`,
         heading: `Elige el nombre de tu ${conWeb ? 'web' : 'dominio'}`,
         paragraphs: [
-          `Hemos recibido tu pago. Para ${conWeb ? 'publicar tu web y ' : ''}crear tu correo profesional, elige la dirección que prefieras entre estos nombres, cuya disponibilidad hemos comprobado.`,
-          respuestas ? 'Pulsa el botón del nombre que prefieras o responde a este correo con su número.' : 'Pulsa el botón del nombre que prefieras.',
+          ...(opciones.length === 0
+            ? [
+                `Hemos recibido tu pago. Para ${conWeb ? 'publicar tu web y ' : ''}crear tu correo profesional, necesitamos que elijas un nombre de dominio.`,
+                'Los nombres más parecidos al de tu negocio no están disponibles. Escribe el que prefieras en la página de tu alta y comprueba si está disponible.',
+              ]
+            : [
+                `Hemos recibido tu pago. Para ${conWeb ? 'publicar tu web y ' : ''}crear tu correo profesional, elige la dirección que prefieras entre estos nombres, cuya disponibilidad hemos comprobado.`,
+                respuestas ? 'Pulsa el botón del nombre que prefieras o responde a este correo con su número.' : 'Pulsa el botón del nombre que prefieras.',
+              ]),
           ...(faltan.length > 0
             ? [`Antes de elegir, la página te solicitará ${faltan.map((f) => (f === 'telefono' ? 'un teléfono' : 'tu domicilio completo')).join(' y ')}: es obligatorio para registrar el dominio a tu nombre.`]
             : []),
-          'Si prefieres otro nombre, puedes comprobar su disponibilidad en la página de tu alta.',
+          ...(opciones.length > 0 ? ['Si prefieres otro nombre, puedes comprobar su disponibilidad en la página de tu alta.'] : []),
         ],
         details: [
           { label: 'Negocio', value: a.negocio },
           ...opciones.map((o, i) => ({ label: `Opción ${i + 1}`, value: o.sobrecosteCents > 0 ? `${o.dominio} (+${fmtEur(o.sobrecosteCents)} + IVA)` : o.dominio })),
         ],
         choices: opciones.map((o, i) => ({ label: `${i + 1}. ${o.dominio}`, url: enlaceAlta(a, o.dominio) ?? '' })).filter((c) => c.url),
-        action: enlace ? { label: 'Ver todas las opciones', url: enlace } : undefined,
+        action: enlace ? { label: opciones.length > 0 ? 'Ver todas las opciones' : 'Escribir el nombre', url: enlace } : undefined,
         footnote: a.tipo === 'web' && faltaAviso(a) ? `El dominio se registra a tu nombre en cuanto lo elijas. ${FRASE_AVISO}` : 'El dominio se registra a tu nombre en cuanto lo elijas.',
       },
       `eleccion:${a.recordatorios}`,

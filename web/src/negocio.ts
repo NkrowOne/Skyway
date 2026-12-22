@@ -114,7 +114,7 @@ export interface QuoteAdmin extends QuoteSummary {
   /** Descuento por recomendación, sin IVA: ya restado en `totals`. */
   descuentoRecomendacionCents?: number;
   totals: QuoteTotals;
-  acceptance: null | { name: string; taxId: string; ip: string; ua?: string; via: string; version: number; hash: string; at: number };
+  acceptance: null | { name: string; taxId: string; ip: string; ua?: string; via: string; version: number; hash: string; at: number; offersNotice?: string | null };
   rejectReason: string | null;
   depositInvoiceId: string | null;
   balanceInvoiceId: string | null;

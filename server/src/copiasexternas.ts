@@ -47,6 +47,8 @@ export const RE_FICHERO_KIT = /^kit-[0-9]{8}-[0-9]{6}-[a-z0-9_-]{1,80}\.zip$/;
 export const RE_PROYECTO = /^prj_[0-9a-f]{16}$/;
 /** Dirección de un buzón propio, en minúsculas (la misma regla que `scripts/copias/ensayo.sh`). */
 export const RE_BUZON = /^[a-z0-9][a-z0-9._+-]{0,63}@[a-z0-9][a-z0-9.-]{1,189}$/;
+/** Referencia de un documento guardado (la misma regla que `scripts/copias/ensayo.sh`). */
+export const RE_DOCUMENTO = /^DOC[0-9]{8,12}$/;
 /** Slug de proyecto: va dentro de las órdenes de restaurar que el panel ofrece copiar. */
 const RE_SLUG = /^[a-z0-9-]{1,32}$/;
 
@@ -54,6 +56,8 @@ const RE_SLUG = /^[a-z0-9-]{1,32}$/;
 export const OPERACION_INTERRUMPIDA_MS = 12 * 3600_000;
 /** Margen sobre el día: la copia diaria puede retrasarse un poco sin que haga falta avisar. */
 export const COPIA_ATRASADA_MS = 26 * 3600_000;
+/** La de cada hora se omite si hay otra operación en marcha: una o dos sin hacer no son un problema. */
+const HORARIA_ATRASADA_MS = 3 * 3600_000;
 
 /** Topes de tamaño: un fichero desmesurado no es del host y no se carga en memoria. */
 const MAX_ESTADO = 1024 * 1024;
@@ -119,6 +123,7 @@ const estadoSchema = z.object({
   programacion: campo(
     z.object({
       activa: campo(z.boolean()),
+      horaria: campo(z.boolean()),
       hora: campo(z.string().regex(/^[0-9]{2}:[0-9]{2}$/)),
       proxima: campo(fecha),
     }),
@@ -128,6 +133,15 @@ const estadoSchema = z.object({
     z.object({
       id: campo(z.string().regex(RE_EJECUCION)),
       fin: campo(fecha),
+    }),
+  ),
+  // La copia de Skyway de cada hora va aparte: no puede ocultar un fallo de la diaria.
+  ultimaHoraria: campo(
+    z.object({
+      id: campo(z.string().regex(RE_EJECUCION)),
+      fin: campo(fecha),
+      resultado: campo(texto(40)),
+      detalle: campo(texto(2000)),
     }),
   ),
   // Sin `pid`: es un detalle del host que el panel no necesita.
@@ -427,7 +441,8 @@ export function situacionCopias(ahora = Date.now()): SituacionCopias {
     peticiones: peticionesPendientes(),
     enCurso,
     enCursoInterrumpido: !!estado?.enCurso && !enCurso,
-    ocupada: pendientes > 0 || enCurso || kitPreparando,
+    // La de cada hora dura segundos y el host la espera: no impide pedir nada.
+    ocupada: pendientes > 0 || (enCurso && estado?.enCurso?.accion !== 'horaria') || kitPreparando,
     receptor: clave !== null,
     huellaClave: clave ? huellaClavePublica(clave) : null,
   };
@@ -525,7 +540,7 @@ export type CifradoCopias = Partial<
 export type PeticionCopias =
   | { accion: 'copia' }
   | { accion: 'comprobar' }
-  | { accion: 'ensayo'; proyecto?: string; buzon?: string; ejecucion?: string }
+  | { accion: 'ensayo'; proyecto?: string; buzon?: string; documento?: string; ejecucion?: string }
   | { accion: 'kit'; alcance: AlcanceKit; proyecto?: string; ejecucion?: string }
   | {
       accion: 'configurar';
@@ -597,6 +612,7 @@ const MOTIVO_TEXTO: Record<string, string> = {
   manual: 'manual',
   panel: 'desde el panel',
   'antes-de-actualizar': 'antes de actualizar',
+  horaria: 'de cada hora',
 };
 
 function fechaUtc(ms: number): string {
@@ -636,47 +652,101 @@ function avisarFallo(estado: EstadoCopias): void {
   setSetting(MARCA_FALLO, ultima.id);
 }
 
-/** Aviso de copias atrasadas: uno por cada última copia correcta que se queda vieja. */
-function avisarAtraso(lectura: Lectura<EstadoCopias>, ahora: number): void {
-  const estado = lectura.valor;
-  if (!copiasInstaladas(estado) || estado.programacion?.activa !== true) {
-    // Sin copia diaria no hay atraso posible; al volver a activarla se empieza a contar de nuevo.
-    setSetting(MARCA_ACTIVA_DESDE, null);
-    setSetting(MARCA_ATRASO, null);
-    resolveAlertsByDedupe(DEDUPE_ATRASO);
+interface Atraso {
+  /** Está programada: sin programar no hay atraso posible. */
+  programada: boolean;
+  /** Fin de la última que cuenta, y lo que la identifica. */
+  fin: number | null;
+  id: string | null;
+  limiteMs: number;
+  marca: string;
+  marcaDesde: string;
+  tipo: string;
+  dedupe: string;
+  titulo: string;
+  mensaje: (fin: number | null) => string;
+  explicacion: string;
+}
+
+/** Un aviso por cada última copia que se queda vieja; se retira con una nueva o al desactivarla. */
+function avisarAtraso(a: Atraso, lectura: Lectura<EstadoCopias>, ahora: number): void {
+  if (!a.programada) {
+    // Al volver a activarla se empieza a contar de nuevo.
+    setSetting(a.marcaDesde, null);
+    setSetting(a.marca, null);
+    resolveAlertsByDedupe(a.dedupe);
     return;
   }
-  let activaDesde = Number(getSetting(MARCA_ACTIVA_DESDE));
+  let activaDesde = Number(getSetting(a.marcaDesde));
   if (!Number.isFinite(activaDesde) || activaDesde <= 0) {
     activaDesde = ahora;
-    setSetting(MARCA_ACTIVA_DESDE, String(ahora));
+    setSetting(a.marcaDesde, String(ahora));
   }
-  const finCorrecta = instante(estado.ultimaCorrecta?.fin);
-  const referencia = finCorrecta ?? activaDesde;
-  if (ahora - referencia <= COPIA_ATRASADA_MS) {
-    setSetting(MARCA_ATRASO, null);
-    resolveAlertsByDedupe(DEDUPE_ATRASO);
+  if (ahora - (a.fin ?? activaDesde) <= a.limiteMs) {
+    setSetting(a.marca, null);
+    resolveAlertsByDedupe(a.dedupe);
     return;
   }
   // Una primera copia grande puede tardar horas: se avisa cuando termine (o falle) si sigue haciendo falta.
   if (operacionEnCurso(lectura, ahora)) return;
-  const episodio = estado.ultimaCorrecta?.id ?? (finCorrecta === null ? 'ninguna' : String(finCorrecta));
-  if (getSetting(MARCA_ATRASO) === episodio) return;
+  const episodio = a.id ?? (a.fin === null ? 'ninguna' : String(a.fin));
+  if (getSetting(a.marca) === episodio) return;
   fireAlert({
     severity: 'warning',
-    type: ALERTA_COPIAS_ATRASADAS,
-    title: 'Copias externas atrasadas',
-    message:
-      finCorrecta !== null
-        ? `La última copia externa correcta terminó el ${fechaUtc(finCorrecta)}, hace más de 26 horas.`
+    type: a.tipo,
+    title: a.titulo,
+    message: a.mensaje(a.fin),
+    explanation: a.explicacion,
+    dedupeKey: a.dedupe,
+  });
+  setSetting(a.marca, episodio);
+}
+
+function atrasoDiaria(estado: EstadoCopias | null): Atraso {
+  return {
+    programada: copiasInstaladas(estado) && estado.programacion?.activa === true,
+    fin: instante(estado?.ultimaCorrecta?.fin),
+    id: estado?.ultimaCorrecta?.id ?? null,
+    limiteMs: COPIA_ATRASADA_MS,
+    marca: MARCA_ATRASO,
+    marcaDesde: MARCA_ACTIVA_DESDE,
+    tipo: ALERTA_COPIAS_ATRASADAS,
+    dedupe: DEDUPE_ATRASO,
+    titulo: 'Copias externas atrasadas',
+    mensaje: (fin) =>
+      fin !== null
+        ? `La última copia externa correcta terminó el ${fechaUtc(fin)}, hace más de 26 horas.`
         : 'No consta ninguna copia externa correcta desde que se activó la copia diaria, hace más de 26 horas.',
-    explanation:
+    explicacion:
       'Comprueba el estado en el servidor con «sudo skyway copias estado». Causas habituales: el servidor estaba apagado ' +
       'a la hora programada, el almacenamiento S3 no responde o sus credenciales ya no son válidas. Puedes lanzar una copia ' +
       'desde Ajustes → Copias externas.',
-    dedupeKey: DEDUPE_ATRASO,
-  });
-  setSetting(MARCA_ATRASO, episodio);
+  };
+}
+
+/**
+ * La de cada hora, cuando deja de ejecutarse. Cuenta también una fallida: de
+ * los fallos avisa el servidor (`horaria.sh`) y serían dos avisos de lo mismo.
+ */
+function atrasoHoraria(estado: EstadoCopias | null): Atraso {
+  return {
+    programada: copiasInstaladas(estado) && estado.programacion?.horaria === true,
+    fin: instante(estado?.ultimaHoraria?.fin),
+    id: estado?.ultimaHoraria?.id ?? null,
+    limiteMs: HORARIA_ATRASADA_MS,
+    marca: 'copiasExternas.avisoAtrasoHoraria',
+    marcaDesde: 'copiasExternas.horariaDesde',
+    tipo: ALERTA_COPIAS_ATRASADAS,
+    dedupe: 'system:copias-externas:horaria-atrasada',
+    titulo: 'Copia de Skyway de cada hora detenida',
+    mensaje: (fin) =>
+      fin !== null
+        ? `La copia de Skyway de cada hora no se ejecuta desde el ${fechaUtc(fin)}, hace más de 3 horas.`
+        : 'La copia de Skyway de cada hora está activada, pero no se ha ejecutado en más de 3 horas.',
+    explicacion:
+      'La copia diaria no depende de ella. Comprueba el temporizador en el servidor con ' +
+      '«systemctl status skyway-copias-horaria.timer» y haz una copia con «sudo skyway copias horaria».',
+  };
 }
 
 /**
@@ -692,5 +762,5 @@ export function comprobarCopiasExternas(ahora: Date = new Date()): void {
   // Ajustes ya muestra que el estado no se puede leer.
   if (lectura.ilegible) return;
   if (copiasInstaladas(lectura.valor)) avisarFallo(lectura.valor);
-  avisarAtraso(lectura, ahora.getTime());
+  for (const atraso of [atrasoDiaria(lectura.valor), atrasoHoraria(lectura.valor)]) avisarAtraso(atraso, lectura, ahora.getTime());
 }

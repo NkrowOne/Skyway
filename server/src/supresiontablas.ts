@@ -20,6 +20,7 @@ export const DESTINO_DE_TABLAS: Readonly<Record<string, readonly [Destino, strin
   recomendaciones_codigos: ['se_borra', 'Código para recomendar'],
   alerts: ['se_borra', 'Avisos con el nombre de la cuenta'],
   projects: ['se_borra', 'Con sus servicios, volúmenes, bases y copias'],
+  alta_contenidos: ['se_borra', 'Fotografías y textos de su web, con sus ficheros'],
   // Filas que se quedan sin los datos personales.
   requests: ['se_vacia', 'Quién y qué pidió'],
   quotes: ['se_vacia', 'Con deuda, los aceptados se conservan hasta cobrar'],
@@ -27,10 +28,12 @@ export const DESTINO_DE_TABLAS: Readonly<Record<string, readonly [Destino, strin
   altas_web: ['se_vacia', 'Negocio, municipio, buzones y enlaces; su historial se borra'],
   provision_jobs: ['se_vacia', 'Detalle de los servicios activados'],
   exportaciones: ['se_vacia', 'Se borra el ZIP; queda la fecha de la entrega'],
-  documentos: ['se_vacia', 'Se borran los que no prueban un contrato; los firmados, 5 años'],
+  minutos_trabajo: ['se_vacia', 'Se separan de la cuenta, del encargo y de la solicitud; queda la cantidad, 24 meses'],
+  documentos: ['se_vacia', 'Se borran los que no prueban un contrato ni un pago; el contrato, 5 años; los pagos, 6'],
   // Prueba, contabilidad y medidas sin datos personales.
   supresiones: ['se_conserva', 'El propio registro de la supresión (art. 5.2 del RGPD)'],
-  aceptaciones_legales: ['se_conserva', '5 años desde el fin del contrato (art. 1964.2 CC)'],
+  aceptaciones_legales: ['se_conserva', '5 años desde el fin del contrato (art. 1964.2 CC). La conformidad con una web lleva su presupuesto'],
+  declaraciones_contenidos: ['se_conserva', '5 años desde el fin del contrato: prueba de los permisos de sus fotografías'],
   contratos_fin: ['se_conserva', 'Desde cuándo cuentan esos 5 años'],
   audit_log: ['se_conserva', '12 meses, por seguridad'],
   workspace_invoices: ['se_conserva', '6 años (art. 30 del Código de Comercio)'],

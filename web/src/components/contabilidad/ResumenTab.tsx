@@ -121,6 +121,9 @@ function Extracto({ resumen, dinero, className }: { resumen?: ResumenContable; d
               importe={dinero(t.overdue ?? 0)}
               tone={(t.overdueCount ?? 0) > 0 ? 'err' : undefined}
             />
+            {(t.refundCount ?? 0) > 0 && (
+              <LineaExtracto to={rutaContabilidad('facturas', { params: { estado: 'issued' } })} rotulo="Pendiente de devolución" facturas={t.refundCount ?? 0} importe={dinero(t.refund ?? 0)} />
+            )}
             <LineaExtracto
               to={rutaContabilidad('facturas', { params: { estado: 'draft' } })}
               rotulo="Borradores por emitir"

@@ -15,6 +15,7 @@
  * se copia el detalle interno. Quien actúa se pinta «Tú» o con el nombre de la
  * marca; nunca el correo de un administrador. No hay IP ni costes.
  */
+import { KINDS_DEL_ALTA } from './provision';
 import { brandName } from './brandmail';
 import { emailDelActor, getProject, getService, getUser, listWorkspaceUsers, negocioAll, negocioGet } from './db';
 import type { UserRow } from './types';
@@ -226,6 +227,8 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
   supresion_pendiente: { cat: 'account', admin: 'Supresión de datos pendiente' },
   supresion_reabierta: { cat: 'account', admin: 'Supresión de datos reabierta tras restaurar una copia' },
   supresion_cobro_cerrado: { cat: 'account', admin: 'Borrados los datos que se guardaban para cobrar' },
+  supresion_stripe: { cat: 'account', admin: 'Ficha de cliente eliminada en Stripe' },
+  supresion_envio_certificados: { cat: 'account', admin: 'Envío de certificados de supresión cambiado' },
   exportacion_descargada: { cat: 'account', admin: 'Exportación de datos descargada por la administración' },
   portal_exportacion_descargada: {
     cat: 'account',
@@ -234,6 +237,8 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
   },
   client_onboarded_mail: { cat: 'mail', admin: 'Correo activado en el alta' },
   workspace_updated: { cat: 'account', admin: 'Cuenta modificada' },
+  // Solo para la administración: el detalle dice cuándo y cómo lo pidió el cliente.
+  workspace_offers_changed: { cat: 'account', admin: 'Preferencia sobre ofertas cambiada' },
   workspace_suspended: {
     cat: 'account',
     admin: 'Cuenta suspendida',
@@ -596,6 +601,14 @@ export const TITULOS_ADMIN: Record<string, string> = {
   captacion_oportunidad_creada: 'Oportunidad de captación guardada',
   captacion_oportunidad_estado: 'Oportunidad de captación cambiada de estado',
   captacion_baja: 'Baja de captación registrada',
+  encargo_web_creado: 'Encargo web creado',
+  encargo_web_etapa: 'Encargo web cambiado de etapa',
+  encargo_web_control: 'Control de un encargo web anotado',
+  encargo_web_conformidad: 'Conformidad del cliente con una web anotada',
+  encargo_web_aprobado: 'Publicación de una web aprobada',
+  encargo_web_ajustes: 'Ajustes de los encargos web cambiados',
+  encargos_key_created: 'Clave de encargos creada',
+  encargos_key_revoked: 'Clave de encargos revocada',
   captacion_respondio: 'Un negocio ha respondido a la propuesta',
   captacion_respuesta_atendida: 'Respuesta de captación o soporte atendida',
   captacion_respuesta_enviada: 'Respuesta enviada a un negocio o un cliente',
@@ -676,6 +689,9 @@ export const TITULOS_ADMIN: Record<string, string> = {
   mail_mailway_disconnected: 'Mailway desconectado',
   mail_settings_updated: 'Ajustes del correo saliente modificados',
   mail_test: 'Correo de prueba enviado',
+  mail_draft_created: 'Correo preparado para revisar',
+  mail_draft_sent: 'Correo preparado enviado',
+  mail_draft_discarded: 'Correo preparado descartado',
   mailway_api_key_revoked: 'Clave de API de correo revocada',
   mailway_app_password_renewed: 'Contraseña de aplicación del correo renovada',
   mailway_app_password_revoked: 'Contraseña de aplicación del correo revocada',
@@ -809,6 +825,8 @@ export const TITULOS_ADMIN: Record<string, string> = {
   alta_web_reintentar: 'Alta de la web reintentada',
   alta_web_cancelar: 'Alta de la web cancelada',
   alta_web_codigo_traslado: 'Código de traslado del dominio enviado al titular',
+  alta_web_contenido_descargado: 'Archivo del cliente descargado para su web',
+  portal_contenido_eliminado: 'El cliente ha eliminado un archivo de su web',
   stripe_cliente_fallido: 'No se ha podido crear el cliente de Stripe para la transferencia',
   registrador_ajustes: 'Ajustes de la compra de dominios cambiados',
   remitente_ajustes: 'Datos del remitente cambiados',
@@ -940,7 +958,8 @@ const CLIENTE_EVENTO_PRESUPUESTO: Record<string, (n: string) => string> = {
   rejected: (n) => `Presupuesto ${n} rechazado`,
   comment: (n) => `Comentario en el presupuesto ${n}`,
   transfer_notified: (n) => `Transferencia del presupuesto ${n} comunicada`,
-  recurring_activated: (n) => `Servicios del presupuesto ${n} iniciados`,
+  // Se registra al cobrar: la web o el correo aún pueden tardar en estar activos.
+  recurring_activated: (n) => `Hemos empezado a preparar los servicios del presupuesto ${n}`,
   paid: (n) => `Presupuesto ${n} pagado`,
   expired: (n) => `Presupuesto ${n} caducado`,
 };
@@ -1086,11 +1105,16 @@ function etiquetaTrabajo(payload: unknown): string {
 
 function mapTrabajoHecho(f: Fila): Mapeado {
   const label = etiquetaTrabajo(f.payload);
+  // Una web, un dominio o unos buzones terminan su trabajo al abrir el alta, no al
+  // estar activos; y el correo que los acompaña no sirve hasta que esta acaba.
+  const kind = texto(f.kind);
+  const enCurso = KINDS_DEL_ALTA.has(kind) || (kind === 'mail' && !!f.con_alta);
+  const title = enCurso ? 'Servicio en preparación' : 'Servicio activado';
   return {
     category: 'service',
     ...(f.quote_id ? { link: { type: 'quote' as const, id: texto(f.quote_id) } } : {}),
-    admin: { title: 'Servicio activado', detail: label, actor: 'sistema' },
-    cliente: { title: 'Servicio activado', ...(label ? { detail: label } : {}) },
+    admin: { title, detail: label, actor: 'sistema' },
+    cliente: { title, ...(label ? { detail: label } : {}) },
   };
 }
 
@@ -1210,7 +1234,7 @@ function fuentes(workspaceId: string, c: Contexto): Fuente[] {
   if (existeTabla('provision_jobs')) {
     lista.push({
       prefix: 'job-ok:',
-      select: 'j.id, j.quote_id, j.payload',
+      select: `j.id, j.quote_id, j.payload, j.kind, EXISTS (SELECT 1 FROM provision_jobs a WHERE a.workspace_id = j.workspace_id AND a.quote_id = j.quote_id AND a.kind IN (${[...KINDS_DEL_ALTA].map((k) => `'${k}'`).join(', ')})) AS con_alta`,
       from: 'provision_jobs j',
       where: "j.workspace_id = ? AND j.status = 'done' AND j.done_at IS NOT NULL",
       params: [workspaceId],

@@ -22,12 +22,12 @@
  * con `autorenew`, `manual` o `letexpire`; `domain/renew` pide `curExpDate`
  * (AAAAMMDD o AAAA-MM-DD) y admite `period`; `tsExpir` es el campo de la
  * caducidad de cada dominio (lo usan sus ejemplos).
- * SIN CONFIRMAR en la documentación: los campos de la respuesta de
- * `domain/create` (se lee `responseData.domains[0].domainID` si viene) y si
- * `domain/check` admite varios dominios a la vez (se pregunta de uno en uno);
- * el formato de la caducidad `tsExpir` (se acepta «AAAA-MM-DD» con o sin hora,
- * en `responseData` o en `responseData.domains[0]`; si no se entiende, quien
- * llama la calcula).
+ * Comprobado (22-12-2026) en dondominio.dev: `tsExpir` va como «AAAA-MM-DD» en
+ * `domain/getinfo`, con `renewable` (si está en plazo de renovación); en la
+ * respuesta de `domain/create` llega vacía, así que la caducidad guardada tras
+ * la compra es calculada y hay que preguntar la real antes de renovar.
+ * SIN CONFIRMAR en la documentación: si `domain/check` admite varios dominios a
+ * la vez (se pregunta de uno en uno).
  *
  * La contraseña solo viaja en el cuerpo de la petición: nunca en un mensaje.
  */
@@ -224,8 +224,21 @@ export async function ponerNameserversDd(cred: DdCredenciales, dominio: string, 
 
 /** Caducidad actual del dominio en Dondominio (null si no la da). */
 export async function caducidadDd(cred: DdCredenciales, dominio: string): Promise<number | null> {
+  return (await vigenciaDd(cred, dominio)).expiraMs;
+}
+
+export interface DdVigencia {
+  /** Caducidad actual, o null si no la da. */
+  expiraMs: number | null;
+  /** `false` solo si Dondominio dice que aún no está en plazo de renovación. */
+  renovable: boolean;
+}
+
+/** Lo que hay que saber justo antes de renovar (`renewable`: «el dominio está en plazo de renovación»). */
+export async function vigenciaDd(cred: DdCredenciales, dominio: string): Promise<DdVigencia> {
   const data = await llamar(cred, 'domain/getinfo', { domain: dominio, infoType: 'status' });
-  return caducidadDe(data) ?? caducidadDe(Array.isArray(data.domains) ? data.domains[0] : undefined);
+  const fila = Array.isArray(data.domains) ? data.domains[0] : undefined;
+  return { expiraMs: caducidadDe(data) ?? caducidadDe(fila), renovable: (data.renewable ?? fila?.renewable) !== false };
 }
 
 /**

@@ -65,6 +65,7 @@ import {
   WorkspaceProject,
   WorkspaceUsage,
 } from '../types';
+import { SIN_INFORMAR } from '../datosCliente';
 import { cx, fmtAxisTime, fmtDate, fmtMb, fmtMoney, timeAgo } from '../utils';
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -2343,7 +2344,7 @@ export default function WorkspacePage() {
           {tab === 'usuarios' && <UsuariosTab detail={d} isAdmin={!!isAdmin} onSaved={refresh} />}
           {tab === 'facturacion' && <FacturacionTab detail={d} isAdmin={!!isAdmin} onSaved={refresh} />}
           {tab === 'presupuestos' && isAdmin && <PresupuestosCuenta workspaceId={ws.id} />}
-          {tab === 'datos' && isAdmin && <DatosTab workspaceId={ws.id} nombre={ws.name} onChanged={refresh} />}
+          {tab === 'datos' && isAdmin && <DatosTab workspaceId={ws.id} nombre={ws.name} ofertas={ws.offers ?? SIN_INFORMAR} onChanged={refresh} />}
         </Suspense>
       </div>
 

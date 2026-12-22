@@ -23,7 +23,9 @@ import { auditSystem } from './audit';
 import { backupSupported, createBackup, deleteBackup, resolveBackupFile } from './backups';
 import { brandName, portalPublicUrl, sendBrandMail } from './brandmail';
 import { config } from './config';
+import { ContenidoError, contenidosDeCuenta, leerContenido } from './contenidos';
 import { exigirCuentaViva } from './cuentasuprimida';
+import { estadoOfertas } from './ofertas';
 import { mailReady } from './correo';
 import { DocumentoError, documentosDeCliente, ficherosDe, leerFichero, nombreFichero } from './documentos';
 import {
@@ -36,6 +38,7 @@ import {
   negocioGet,
   negocioRun,
 } from './db';
+import { encargosParaExportar } from './encargosweb';
 import { QuoteRow, getQuote, portalQuoteSummaries, quotePdf } from './quotes';
 import { invoiceFilename, invoicePdf } from './routes/billing';
 import { vistaCliente } from './recomendaciones';
@@ -328,7 +331,8 @@ async function* piezas(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): A
     .filter((u) => u.role === 'owner' || u.role === 'member')
     .map((u) => ({ email: u.email, rol: u.role === 'owner' ? 'propietario' : 'miembro', alta: u.created_at }));
   const codigo = (ws as WorkspaceRow & { client_code?: string | null }).client_code ?? null;
-  yield json('cuenta.json', { ...portalAccount(ws), codigoCliente: codigo, equipo });
+  const ofertas = estadoOfertas(ws);
+  yield json('cuenta.json', { ...portalAccount(ws), codigoCliente: codigo, ofertas: { estado: ofertas.state, fecha: ofertas.at }, equipo });
 
   // Presupuestos que el cliente ve (sin borradores ni notas internas), con su PDF.
   const presupuestos = portalQuoteSummaries(ws.id, 1000);
@@ -347,14 +351,17 @@ async function* piezas(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): A
   );
   for (const inv of facturas) yield { nombre: `facturas/${invoiceFilename(inv)}`, contenido: await invoicePdf(inv) };
 
-  // Contrato de encargo y condiciones de dominios aceptados.
+  // Contrato de encargo y condiciones de dominios aceptados, y conformidad con cada web a medida.
   yield json(
     'aceptaciones.json',
     negocioAll(
-      'SELECT documento, version, url, at AS fecha, ip, ua AS navegador, via, nombre FROM aceptaciones_legales WHERE workspace_id = ? ORDER BY at',
+      `SELECT documento, version, url, at AS fecha, ip, ua AS navegador, via, nombre, json_extract(presupuesto, '$.numero') AS presupuesto FROM aceptaciones_legales WHERE workspace_id = ? ORDER BY at`,
       ws.id,
     ),
   );
+
+  // Webs a medida: todas, también las canceladas, y cuándo dio su conformidad.
+  yield json('encargos.json', encargosParaExportar(ws.id));
 
   // Altas de web y correo: lo que indicó y confirmó el cliente. Ni el enlace, ni
   // los de configuración de los buzones, ni los motivos internos de una parada.
@@ -362,6 +369,15 @@ async function* piezas(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): A
 
   // Recomendaciones: su código y sus descuentos, sin nada del negocio recomendado.
   yield json('recomendaciones.json', vistaCliente(ws.id));
+  // Fotografías y textos que subió para su web, mientras se guardan.
+  for (const c of contenidosDeCuenta(ws.id)) {
+    try {
+      yield { nombre: `contenidos/${c.id}-${c.nombre}`, contenido: await leerContenido(c) };
+    } catch (err) {
+      if (!(err instanceof ContenidoError)) throw err;
+      notas.push(`No se ha podido incluir «${c.nombre}», de los archivos de tu web. Se entrega aparte.`);
+    }
+  }
 
   // Contratos y documentos que ve el cliente, con sus PDF.
   const documentos = documentosDeCliente(ws.id);
@@ -518,7 +534,9 @@ function leeme(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): string[] 
     '- presupuestos.json y presupuestos/: los presupuestos enviados, con su PDF.',
     '- facturas.json y facturas/: las facturas expedidas, con su PDF.',
     '- aceptaciones.json: el contrato de encargo y las condiciones de dominios aceptados (fecha, IP y navegador).',
+    '- encargos.json: las webs y aplicaciones a medida, con su estado y la fecha de la conformidad.',
     '- altas.json: las altas de web y correo, con las direcciones y los datos del aviso legal que se indicaron.',
+    '- contenidos/: las fotografías y los textos subidos para la web que todavía se guardan.',
     '- documentos.json y documentos/: los contratos y documentos de la cuenta, con su PDF.',
     '- recomendaciones.json: el código para recomendar y los descuentos obtenidos.',
     '- solicitudes.json: las solicitudes enviadas.',

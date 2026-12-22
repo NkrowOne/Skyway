@@ -91,7 +91,7 @@ vi.mock('../src/respuestascorreo', async (importOriginal) => {
   };
 });
 
-import { alCobrarDominio, altasTick, getAlta, listAltas, sinPropuesta } from '../src/altaweb';
+import { alCobrarDominio, altasTick, conCanonica, getAlta, listAltas, sinPropuesta, urlDePagina } from '../src/altaweb';
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { savePortalSettings } from '../src/brandmail';
@@ -248,6 +248,7 @@ beforeAll(async () => {
   );
   await subir('propuesta.html', '<!DOCTYPE html><html><head><meta name="nubimio-solo-propuesta"></head><body>Propuesta</body></html>');
   await subir('robots.txt', '# nubimio:solo-propuesta\nUser-agent: *\nDisallow: /\n');
+  await subir('404.html', '<!DOCTYPE html><html><head><title>No existe</title></head><body>Esta página no existe</body></html>');
   await subir('css/estilo.css', 'body{color:#131928}');
 });
 
@@ -321,6 +322,53 @@ describe('página del dominio (portal)', () => {
     expect((await call('GET', `/api/portal/altas/${'x'.repeat(43)}`, {})).status).toBe(401);
   });
 
+  it('una maqueta que conserva el aviso de propuesta no se publica', async () => {
+    const ruta = 'index.html';
+    const original = await leerArchivo(maquetaId, ruta, MAX_BYTES_SITIO);
+    await escribirArchivo(maquetaId, ruta, Buffer.from('<!DOCTYPE html><html><head><meta name="robots" content="noindex, nofollow"></head><body>No es la web oficial.</body></html>'), { bytesSitio: MAX_BYTES_SITIO });
+    try {
+      const { quoteId, email } = await contratarYCobrar({ conDominio: true, negocio: 'Sin Marcas' });
+      const token = tokenDe(email);
+      dns.ok.add('sinmarcas.es');
+      await call('POST', `/api/portal/altas/${token}/elegir`, portal, { dominio: 'sinmarcas.es' });
+      await confirmarAviso(token);
+      await altasTick(Date.now() + DIA);
+      const a = altaDe(quoteId);
+      expect(a).toMatchObject({ estado: 'atencion', servicio_id: null });
+      expect(a.ultimo_error).toContain('conserva el aviso de propuesta');
+    } finally {
+      await escribirArchivo(maquetaId, ruta, original, { bytesSitio: MAX_BYTES_SITIO });
+    }
+  });
+
+  it('dirección de cada página y su canónica, en el dominio del cliente', () => {
+    expect(urlDePagina('a.es', 'index.html')).toBe('https://a.es/');
+    expect(urlDePagina('a.es', 'carta/index.html')).toBe('https://a.es/carta/');
+    expect(urlDePagina('a.es', 'menú & vinos.html')).toBe('https://a.es/men%C3%BA%20%26%20vinos.html');
+    expect(conCanonica('<head><link rel="canonical" href="https://x.propuestas.test/"></head>', 'https://a.es/')).toBe('<head><link rel="canonical" href="https://a.es/">\n</head>');
+  });
+
+  it('sin ningún nombre libre que proponer: el alta sigue y el cliente escribe el suyo', async () => {
+    for (const b of ['tallerlopez', 'taller-lopez', 'tallerlopezmadrid', 'tallerlopez-madrid']) for (const e of ['es', 'com']) reg.ocupados.add(`${b}.${e}`);
+    const { quoteId, email } = await contratarYCobrar({ conDominio: true, negocio: 'Taller López' });
+    const token = tokenDe(email);
+    const r = await call('GET', `/api/portal/altas/${token}`, portal);
+    expect(r.json.alta).toMatchObject({ estado: 'esperando_dominio', puedeElegir: true, opciones: [] });
+    const correos = correosA(email).filter((c) => c.subject.includes('Elige el nombre de tu web'));
+    expect(correos).toHaveLength(1);
+    expect(correos[0].html).toContain('Escribe el que prefieras');
+    expect(correos[0].html).not.toContain('entre estos nombres');
+    const e = await call('POST', `/api/portal/altas/${token}/elegir`, portal, { dominio: 'motoreslopez.es' });
+    expect(e.status, JSON.stringify(e.json)).toBe(200);
+    expect(altaDe(quoteId)).toMatchObject({ dominio: 'motoreslopez.es', registrador: 'dondominio' });
+  });
+
+  it('una razón social larga llega entera a la cuenta', async () => {
+    const largo = 'Panadería y Pastelería Artesanal Hermanos Fernández de Villavicencio y Sucesores de Jerez SL';
+    const { workspaceId } = await contratarYCobrar({ conDominio: true, negocio: largo });
+    expect(getWorkspace(workspaceId)!.name).toBe(largo);
+  });
+
   it('elegir por debajo del tope: compra una sola vez, publica la maqueta limpia, crea el buzón y termina', async () => {
     const { quoteId, email, workspaceId } = await contratarYCobrar({ conDominio: true, negocio: 'Horno Sevilla' });
     const token = tokenDe(email);
@@ -359,7 +407,7 @@ describe('página del dominio (portal)', () => {
     expect((servicio.config as ImageConfig).domains).toContain('hornosevilla.es');
     expect(despliegues.servicios).toContain(servicio.id);
     const archivos = (await listarSitio(servicio.id)).files.map((f) => f.path).sort();
-    expect(archivos).toEqual(['aviso-legal.html', 'css/estilo.css', 'index.html', 'robots.txt']);
+    expect(archivos).toEqual(['404.html', 'aviso-legal.html', 'css/estilo.css', 'index.html', 'robots.txt', 'sitemap.xml']);
     const index = (await leerArchivo(servicio.id, 'index.html', MAX_BYTES_SITIO)).toString('utf8');
     expect(index).not.toContain('nubimio:propuesta');
     expect(index).not.toContain('noindex');
@@ -368,9 +416,16 @@ describe('página del dominio (portal)', () => {
     expect(index).toContain('<a href="/aviso-legal.html">Aviso legal y privacidad</a>');
     const aviso = (await leerArchivo(servicio.id, 'aviso-legal.html', MAX_BYTES_SITIO)).toString('utf8');
     for (const dato of ['Horno Sevilla', 'B12345674', AVISO.domicilio, 'info@hornosevilla.es']) expect(aviso).toContain(dato);
-    expect((await leerArchivo(servicio.id, 'robots.txt', MAX_BYTES_SITIO)).toString('utf8')).toContain('Allow: /');
+    const robots = (await leerArchivo(servicio.id, 'robots.txt', MAX_BYTES_SITIO)).toString('utf8');
+    expect(robots).toContain('Allow: /');
+    expect(robots).not.toContain('Disallow');
+    // El mapa que anuncia robots.txt existe, con el dominio del cliente y sin la página de error.
+    expect(robots).toContain('Sitemap: https://hornosevilla.es/sitemap.xml');
+    const mapa = (await leerArchivo(servicio.id, 'sitemap.xml', MAX_BYTES_SITIO)).toString('utf8');
+    expect([...mapa.matchAll(/<loc>(.*?)<\/loc>/g)].map((m) => m[1])).toEqual(['https://hornosevilla.es/']);
+    expect(index).toContain('<link rel="canonical" href="https://hornosevilla.es/">');
     // La maqueta original no se toca.
-    expect((await listarSitio(maquetaId)).files).toHaveLength(4);
+    expect((await listarSitio(maquetaId)).files).toHaveLength(5);
     // Correo final con el enlace de configuración del buzón.
     const final = correosA(email).find((c) => c.subject.startsWith('Tu web y tu correo ya están activos'))!;
     expect(final.html).toContain('/conectar/');

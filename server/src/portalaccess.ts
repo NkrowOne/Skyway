@@ -66,7 +66,14 @@ function propietario(user: UserRow | undefined): { user: UserRow; workspace: Wor
   return workspace ? { user, workspace } : null;
 }
 
-export function requestPortalAccess(emailRaw: string, keyId: string): AccessRequestResult {
+/**
+ * `next` es la sección de la web a la que se quería entrar («primeros-pasos»):
+ * viaja en el enlace para que sirva también al abrirlo en otro dispositivo. La
+ * web decide si la conoce; aquí solo se admite un nombre, nunca una dirección.
+ */
+export const PORTAL_NEXT = /^[a-z][a-z-]{0,39}$/;
+
+export function requestPortalAccess(emailRaw: string, keyId: string, next?: string): AccessRequestResult {
   if (!portalLoginAvailable()) {
     return { ok: false, status: 503, code: 'login_unavailable', error: 'El acceso por correo no está disponible en este momento.' };
   }
@@ -88,7 +95,7 @@ export function requestPortalAccess(emailRaw: string, keyId: string): AccessRequ
     key_id: keyId,
     expires_at: ahora + LOGIN_TOKEN_TTL_MS,
   });
-  const url = `${portalPublicUrl()}/clientes/acceso?t=${encodeURIComponent(token)}`;
+  const url = `${portalPublicUrl()}/clientes/acceso?t=${encodeURIComponent(token)}${next && PORTAL_NEXT.test(next) ? `&ir=${next}` : ''}`;
   const marca = brandName();
   // Sin esperar: sendBrandMail nunca lanza y su resultado no cambia la respuesta.
   void sendBrandMail({

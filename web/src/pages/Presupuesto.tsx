@@ -674,6 +674,7 @@ function Aceptado({
             <Dato label="Vía">{ACCEPT_VIA_LABEL[a.via] ?? a.via}</Dato>
             <Dato label="Versión aceptada">{`Versión ${a.version}`}</Dato>
             <Dato label="Dirección IP">{a.ip ? <span className="font-mono text-xs">{a.ip}</span> : ''}</Dato>
+            <Dato label="Nota sobre recomendaciones">{a.offersNotice ? `Mostrada (versión ${a.offersNotice})` : 'No mostrada'}</Dato>
             {a.ua && (
               <div className="sm:col-span-2">
                 <Dato label="Navegador">

@@ -2,7 +2,7 @@
 
 Un cliente comparte un enlace con su código. Si un negocio nuevo contrata con él,
 el cliente obtiene un descuento de 20 €, sin IVA, en su próxima renovación anual o
-contratación (Eduardo, 22-12-2026). Desde la 0.59, **apagado por defecto**.
+contratación (Eduardo, 22-12-2026). Desde la 0.60, **apagado por defecto**.
 
 Las condiciones y los textos públicos son de Legal y se publican en la web de
 Nubimio. Aquí está cómo se aplican.

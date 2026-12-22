@@ -27,8 +27,37 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci --no-audit --no-fund
+      - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test
       - run: npm run build
+
+  # La imagen del panel tal como la construye el servidor (`skyway update`). Las
+  # pruebas de arriba usan el Node del runner: sin esto, un parche de la imagen
+  # base o de una dependencia nativa se fusionaría sin construirse ni arrancar.
+  imagen:
+    name: Imagen del panel (docker build y /api/health)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Construir la imagen del Dockerfile
+        run: docker build --pull -t skyway-panel:ci .
+      - name: Arrancar el panel y esperar a /api/health
+        # Sin el socket de Docker: aquí se prueba que la imagen arranca y abre su base.
+        run: |
+          docker run -d --name skyway-panel-ci skyway-panel:ci
+          for _ in $(seq 1 30); do
+            if docker exec skyway-panel-ci curl -fsS http://127.0.0.1:4000/api/health; then
+              # Sin él no se construyen los repositorios sin Dockerfile.
+              docker exec skyway-panel-ci nixpacks --version
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs skyway-panel-ci
+          echo "El panel no responde en /api/health." >&2
+          exit 1

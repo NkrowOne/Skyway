@@ -58,11 +58,11 @@ function isDue(schedule: 'daily' | 'weekly', newestTs: number, now: Date): boole
  * Backup diario del propio skyway.db (usuarios, servicios, variables…).
  * No depende de Docker: aunque el daemon esté caído, el panel se protege.
  */
-function systemBackupTick(now: Date): void {
+async function systemBackupTick(now: Date): Promise<void> {
   const newestTs = listSystemBackups()[0]?.createdAt ?? 0;
   if (!isDue('daily', newestTs, now)) return;
   try {
-    const entry = createSystemBackup();
+    const entry = await createSystemBackup();
     pruneSystemBackups();
     auditSystem('system_backup_created', `${entry.file} (programado diario)`);
     resolveAlertsByDedupe(SYSTEM_BACKUP_DEDUPE);
@@ -82,7 +82,7 @@ function systemBackupTick(now: Date): void {
 async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   const nowDate = new Date();
   try {
-    systemBackupTick(nowDate);
+    await systemBackupTick(nowDate);
   } catch {
     /* nunca debe tumbar el tick de los backups de servicios */
   }
