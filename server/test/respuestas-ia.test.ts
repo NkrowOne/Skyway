@@ -118,7 +118,7 @@ async function llega(c: { slug?: string; de?: string; asunto?: string; texto: st
 }
 /** Sin pasar por la ruta, que pone en marcha otra lectura con la IA en segundo plano. */
 const segura = async (id: string) => vistaSegura(filaRespuesta(id)!);
-const TEXTO = 'Hola:\n\nGracias por tu respuesta.\n\nUn cordial saludo,\nNubimio';
+const TEXTO = 'Hola:\n\nGracias por tu respuesta.\n\nUn saludo,\nEl equipo de Nubimio';
 
 beforeAll(async () => {
   initDb();
@@ -232,7 +232,7 @@ describe('qué ve cada uno', () => {
     expect((await call('GET', `${PENDIENTES}?todas=1`, con(tokenApi))).body).not.toContain('Me interesa');
     const r = await call('GET', `${ADMIN}/${id}`, persona());
     expect(r.json).toMatchObject({ correo: { texto: 'Me interesa', autenticado: true }, puedeEnviar: true, importesPorRevisar: [] });
-    expect(r.json.borrador).toMatch(/^Hola:\n\nGracias por tu respuesta\.\n\nUn cordial saludo,\nNubimio\n/);
+    expect(r.json.borrador).toMatch(/^Hola:\n\nGracias por tu respuesta\.\n\nUn saludo,\nEl equipo de Nubimio\n/);
   });
 
   it('salud, despachos y reclamaciones no pasan por la IA', async () => {

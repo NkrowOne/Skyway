@@ -190,7 +190,7 @@ ${limpio(c.texto)}
 /** Despedida y datos del aviso legal. La dirección, solo la publicada: nunca la del perfil fiscal. */
 function firma(): string {
   const direccion = safeParse<{ direccion?: unknown }>(getSetting('remitente'), {}).direccion;
-  return ['Un cordial saludo,', 'Nubimio', ...(typeof direccion === 'string' && direccion ? [direccion] : []), 'nubimio.com/aviso-legal · nubimio.com/privacidad'].join('\n');
+  return ['Un saludo,', 'El equipo de Nubimio', ...(typeof direccion === 'string' && direccion ? [direccion] : []), 'nubimio.com/aviso-legal · nubimio.com/privacidad'].join('\n');
 }
 
 const CONFIRMAR_BAJA =

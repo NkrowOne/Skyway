@@ -298,6 +298,7 @@ export async function verificarNumero(waId: string, codigoCliente: string, ahora
     heading: 'Código de verificación de WhatsApp',
     paragraphs: [saludoCorreo(ws.contact_name || ws.name), `Tu código de verificación de WhatsApp es ${seis}. Caduca en 10 minutos y solo puede usarse una vez.`, 'Si no lo has pedido tú, ignora este correo.'],
     kind: 'whatsapp_codigo',
+    sinFirma: true,
     workspaceId: ws.id,
   });
   return 'pendiente';

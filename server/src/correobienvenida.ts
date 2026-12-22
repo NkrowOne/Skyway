@@ -47,7 +47,7 @@ export function correoPrimerosPasos(d: DatosPrimerosPasos) {
       d.areaUrl ? 'La guía de primeros pasos está en el Área de clientes, con más detalle sobre tu correo, los cambios y las facturas.' : '',
     ],
     details: [
-      d.conWeb ? { label: 'Web', value: `https://${d.dominio}` } : { label: 'Dominio', value: d.dominio },
+      d.conWeb ? { label: 'Web', value: d.dominio } : { label: 'Dominio', value: d.dominio },
       ...(pendientes > 0 ? [{ label: varios ? 'Buzones sin configurar' : 'Buzón sin configurar', value: d.buzonesPendientes.join(', ') }] : []),
     ],
     action: d.areaUrl ? { label: 'Ver la guía', url: `${d.areaUrl}/clientes/primeros-pasos` } : undefined,

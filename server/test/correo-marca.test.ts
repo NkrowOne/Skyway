@@ -85,6 +85,16 @@ describe('renderBrandMail', () => {
     expect(renderBrandMail(msg, contextoMarca()).text).not.toContain('no admite respuestas');
   });
 
+  it('despedida del equipo, una sola vez y al final del cuerpo; ni en avisos internos ni en códigos', () => {
+    const { html, htmlSinLogo, text } = renderBrandMail({ ...msg, footnote: 'Nota propia.', noReply: true }, contextoMarca());
+    for (const h of [html, htmlSinLogo]) expect(h.split('Un saludo,<br>El equipo de Nubimio')).toHaveLength(2);
+    expect(text).toContain('Nota propia.\n\nUn saludo,\nEl equipo de Nubimio\n\nEste mensaje se ha enviado desde una dirección que no admite respuestas.');
+    for (const extra of [{ internal: true }, { sinFirma: true }]) {
+      const c = renderBrandMail({ ...msg, ...extra }, contextoMarca());
+      expect(c.html + c.text).not.toContain('El equipo de');
+    }
+  });
+
   it('logotipo por cid, etiqueta, preencabezado, negrita, móvil y modo oscuro', () => {
     savePortalSettings({ publicUrl: 'https://www.marca.test', supportEmail: 'hola@marca.test', activity: 'Webs y correo' });
     const { html, htmlSinLogo, text } = renderBrandMail(msg, contextoMarca());
