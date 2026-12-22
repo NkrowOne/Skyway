@@ -1,26 +1,14 @@
 /**
- * Generador del PDF de una factura escrito a mano: emite un PDF 1.4 completo
- * (objetos, tabla xref con los offsets reales y trailer) sin ninguna librería,
- * con el mismo espíritu que `stripe.ts`, que habla con Stripe a pelo con `fetch`.
- *
- * Solo se usan las fuentes base14 Helvetica y Helvetica-Bold, que ningún visor
- * necesita que se incrusten, con /WinAnsiEncoding: es la única forma barata de
- * que salgan los acentos, la «ñ» y el símbolo del euro sin adjuntar una fuente.
+ * PDF de una factura o de un presupuesto, con la marca de Nubimio: el logotipo,
+ * Figtree y los colores de los contratos (`pdfbase.ts`). Escrito a mano, sin
+ * ninguna librería.
  *
  * `renderInvoicePdf` es pura y reentrante: todo el estado de maquetación vive
  * dentro de la llamada, no toca disco ni lee configuración global, y el
  * documento resultante depende únicamente de los datos recibidos (por eso las
- * fechas se imprimen en UTC y no hay marca de tiempo de generación). Es async
- * solo por la compresión: `deflateSync` por página bloqueaba el event loop del
- * servidor entero durante cada descarga o adjunto de correo.
+ * fechas se imprimen en UTC y no hay marca de tiempo de generación).
  */
-import { promisify } from 'node:util';
-import { deflate } from 'node:zlib';
-
-const deflateAsync = promisify(deflate);
-// Nivel 6 (el de zlib por defecto): el 9 comprimía apenas unos bytes más a
-// cambio de bastante más CPU en un contenido que ya es texto corto.
-const DEFLATE_LEVEL = 6;
+import { ALTO_PAGINA, ANCHO_PAGINA, POZO, RAYA, TINTA, TINTA_2, altoLogo, ancho, cadena, fuenteDe, legible, n, opsLogo, serializarPdf } from './pdfbase';
 
 export interface InvoicePdfData {
   number: string;
@@ -58,118 +46,24 @@ export interface InvoicePdfData {
   bank: { iban: string; bic: string; bankName: string; holder?: string; concept?: string };
   footer: string;
   // --- Presupuestos: el mismo documento con otros rótulos (todo opcional) ---
-  /** Título del documento en lugar de «FACTURA…» (p. ej. «PRESUPUESTO»). */
+  /** Título del documento en lugar de «Factura…» (p. ej. «Presupuesto»). */
   title?: string;
   /** Líneas bajo el número, en lugar de las fechas de expedición, operación y vencimiento. */
   headerLines?: string[];
-  /** Rótulo del destinatario en lugar de «FACTURAR A». */
+  /** Rótulo del destinatario en lugar de «Facturar a». */
   clientHeading?: string;
   /** Rótulo y texto de la esquina derecha en lugar del periodo facturado (texto vacío = no se pinta). */
   periodHeading?: string;
   periodText?: string;
-  /** Rótulo del recuadro del total en lugar de «TOTAL». */
+  /** Rótulo del recuadro del total en lugar de «Total». */
   totalLabel?: string;
   /** Bloques de texto que van antes de las menciones legales. */
   extraBlocks?: { rotulo: string; texto: string }[];
 }
 
-// ---------------------------------------------------------------------------
-// Codificación WinAnsi (cp1252)
-// ---------------------------------------------------------------------------
-
-/**
- * cp1252 NO es Latin-1 en el tramo 0x80–0x9F: ahí es donde Windows metió los
- * signos «de imprenta» (€, comillas tipográficas, rayas…). Este mapa traduce
- * esos puntos Unicode al byte que espera /WinAnsiEncoding; el resto del rango
- * alto coincide con Latin-1 y se copia tal cual.
- */
-const WINANSI_ALTOS: Record<number, number> = {
-  0x20ac: 0x80, 0x201a: 0x82, 0x0192: 0x83, 0x201e: 0x84, 0x2026: 0x85, 0x2020: 0x86,
-  0x2021: 0x87, 0x02c6: 0x88, 0x2030: 0x89, 0x0160: 0x8a, 0x2039: 0x8b, 0x0152: 0x8c,
-  0x017d: 0x8e, 0x2018: 0x91, 0x2019: 0x92, 0x201c: 0x93, 0x201d: 0x94, 0x2022: 0x95,
-  0x2013: 0x96, 0x2014: 0x97, 0x02dc: 0x98, 0x2122: 0x99, 0x0161: 0x9a, 0x203a: 0x9b,
-  0x0153: 0x9c, 0x017e: 0x9e, 0x0178: 0x9f,
-};
-
-/** Anchos de Helvetica (unidades/1000) indexados por byte WinAnsi. */
-const ANCHOS_HELVETICA: readonly number[] = [
-  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-  278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278,
-  556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556,
-  1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778,
-  667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556,
-  333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556,
-  556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584, 0,
-  556, 0, 222, 556, 333, 1000, 556, 556, 333, 1000, 667, 333, 1000, 0, 611, 0,
-  0, 222, 222, 333, 333, 350, 556, 1000, 333, 1000, 500, 333, 944, 0, 500, 667,
-  278, 333, 556, 556, 556, 556, 260, 556, 333, 737, 370, 556, 584, 333, 737, 333,
-  400, 584, 333, 333, 333, 556, 537, 278, 333, 333, 365, 556, 834, 834, 834, 611,
-  667, 667, 667, 667, 667, 667, 1000, 722, 667, 667, 667, 667, 278, 278, 278, 278,
-  722, 722, 778, 778, 778, 778, 778, 584, 778, 722, 722, 722, 722, 667, 667, 611,
-  556, 556, 556, 556, 556, 556, 889, 500, 556, 556, 556, 556, 278, 278, 278, 278,
-  556, 556, 556, 556, 556, 556, 556, 584, 611, 556, 556, 556, 556, 500, 556, 500,
-];
-
-/** Anchos de Helvetica-Bold (unidades/1000) indexados por byte WinAnsi. */
-const ANCHOS_HELVETICA_BOLD: readonly number[] = [
-  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-  278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333, 278, 278,
-  556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 333, 333, 584, 584, 584, 611,
-  975, 722, 722, 722, 722, 667, 611, 778, 722, 278, 556, 722, 611, 833, 722, 778,
-  667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 333, 278, 333, 584, 556,
-  333, 556, 611, 556, 611, 556, 333, 611, 611, 278, 278, 556, 278, 889, 611, 611,
-  611, 611, 389, 556, 333, 611, 556, 778, 556, 556, 500, 389, 280, 389, 584, 0,
-  556, 0, 278, 556, 500, 1000, 556, 556, 333, 1000, 667, 333, 1000, 0, 611, 0,
-  0, 278, 278, 500, 500, 350, 556, 1000, 333, 1000, 556, 333, 944, 0, 500, 667,
-  278, 333, 556, 556, 556, 556, 280, 556, 333, 737, 370, 556, 584, 333, 737, 333,
-  400, 584, 333, 333, 333, 611, 556, 278, 333, 333, 365, 556, 834, 834, 834, 611,
-  722, 722, 722, 722, 722, 722, 1000, 722, 667, 667, 667, 667, 278, 278, 278, 278,
-  722, 722, 778, 778, 778, 778, 778, 584, 778, 722, 722, 722, 722, 667, 667, 611,
-  556, 556, 556, 556, 556, 556, 889, 556, 556, 556, 556, 556, 278, 278, 278, 278,
-  611, 611, 611, 611, 611, 611, 611, 584, 611, 611, 611, 611, 611, 556, 611, 556,
-];
-
-/**
- * Pasa el texto de UTF-16 (lo que maneja JS) a bytes cp1252. Se normaliza a NFC
- * antes porque una «ó» descompuesta (o + tilde combinante) no tiene byte propio
- * y acabaría como «o?». Lo que sigue sin equivalente se sustituye por '?': es
- * preferible una interrogación a un PDF con bytes que el visor no sabe pintar.
- */
-export function aWinAnsi(texto: string): number[] {
-  const bytes: number[] = [];
-  for (const ch of texto.normalize('NFC')) {
-    const cp = ch.codePointAt(0) ?? 0x3f;
-    if (cp === 0x09 || cp === 0x0a || cp === 0x0d) bytes.push(0x20);
-    else if (cp >= 0x20 && cp <= 0x7e) bytes.push(cp);
-    else if (cp >= 0xa0 && cp <= 0xff) bytes.push(cp);
-    else bytes.push(WINANSI_ALTOS[cp] ?? 0x3f);
-  }
-  return bytes;
-}
-
-/**
- * Serializa el texto como cadena literal PDF. Los bytes no ASCII se escriben en
- * octal en lugar de en crudo para que el flujo de contenido siga siendo texto
- * plano y ningún byte suelto (un 0x0D, por ejemplo) se cuele como salto de línea.
- */
-export function cadena(texto: string): string {
-  let salida = '(';
-  for (const b of aWinAnsi(texto)) {
-    if (b === 0x28 || b === 0x29 || b === 0x5c) salida += `\\${String.fromCharCode(b)}`;
-    else if (b < 0x20 || b > 0x7e) salida += `\\${b.toString(8).padStart(3, '0')}`;
-    else salida += String.fromCharCode(b);
-  }
-  return `${salida})`;
-}
-
-/** Ancho del texto en puntos para un cuerpo dado, según las métricas de la base14. */
+/** Ancho en puntos de lo que se va a pintar: con las letras que Figtree no trae ya sustituidas. */
 function anchoTexto(texto: string, tam: number, negrita: boolean): number {
-  const tabla = negrita ? ANCHOS_HELVETICA_BOLD : ANCHOS_HELVETICA;
-  let suma = 0;
-  for (const b of aWinAnsi(texto)) suma += tabla[b] ?? 0;
-  return (suma * tam) / 1000;
+  return ancho(legible(texto), tam, fuenteDe(negrita));
 }
 
 /** Recorta el texto al ancho disponible añadiendo «…» (nunca desborda la columna). */
@@ -214,10 +108,6 @@ function envolver(texto: string, max: number, tam: number, negrita: boolean): st
   }
   return lineas;
 }
-
-// ---------------------------------------------------------------------------
-// Formato español
-// ---------------------------------------------------------------------------
 
 /** Separador de millares con punto: 1234567 → «1.234.567». */
 function conMillares(entero: string): string {
@@ -265,60 +155,41 @@ function fmtFecha(ms: number | null | undefined): string {
   return `${dia}/${mes}/${d.getUTCFullYear()}`;
 }
 
-/** Fecha en el formato de metadatos PDF: D:AAAAMMDDHHmmSSZ. */
-export function fmtFechaPdf(ms: number): string {
-  const d = new Date(ms);
-  const p = (v: number): string => String(v).padStart(2, '0');
-  return `D:${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}Z`;
-}
-
-/** Números para el flujo de contenido: dos decimales, sin notación exponencial ni «-0». */
-export function n(valor: number): string {
-  const v = Math.round((Number.isFinite(valor) ? valor : 0) * 100) / 100;
-  return Object.is(v, -0) ? '0' : String(v);
-}
-
-// ---------------------------------------------------------------------------
-// Geometría de la página
-// ---------------------------------------------------------------------------
-
-const PAGINA_ANCHO = 595.28;
-const PAGINA_ALTO = 841.89;
-const MARGEN = 48;
-const ANCHO_UTIL = PAGINA_ANCHO - MARGEN * 2;
-const X_DERECHA = MARGEN + ANCHO_UTIL;
-const Y_INICIO = PAGINA_ALTO - MARGEN;
-const Y_MINIMO = 80; // por debajo empieza la zona reservada al pie
+const MARGEN = 56;
+const X_DERECHA = ANCHO_PAGINA - MARGEN;
+const ANCHO_UTIL = X_DERECHA - MARGEN;
+const Y_INICIO = ALTO_PAGINA - 60;
+const Y_MINIMO = 82; // por debajo empieza la zona reservada al pie
+const ANCHO_LOGO = 118;
+const BLANCO = '1 1 1';
 
 // Bordes derechos de cada columna de la tabla (el concepto ocupa lo que sobra).
-const COL_CONCEPTO_FIN = 286;
-const COL_CANT_FIN = 330;
-const COL_PRECIO_FIN = 404;
-const COL_IVA_FIN = 452;
+const COL_CONCEPTO_FIN = 300;
+const COL_CANT_FIN = 336;
+const COL_PRECIO_FIN = 412;
+const COL_IVA_FIN = 462;
 const COL_IMPORTE_FIN = X_DERECHA;
 
-// El bloque de totales se alinea con la tabla, dejando el mismo aire a la derecha.
 const X_TOTALES = 300;
-const X_IMPORTE_TOTALES = COL_IMPORTE_FIN - 5;
+/** Aire lateral del recuadro del total: sus importes y los de encima quedan alineados. */
+const AIRE_TOTAL = 12;
+const ALTO_TOTAL = 34;
+const FILA_TOTALES = 16;
+/** Aire interior del recuadro de los datos bancarios. */
+const AIRE_CAJA = 14;
 
-const ALTO_FILA = 15;
 // La cabecera (emisor y destinatario) es el único bloque que no pagina, así que
 // una dirección con decenas de saltos de línea imprimiría texto fuera del papel:
 // se recorta a las líneas que caben de sobra en cualquier dirección postal real.
 const MAX_LINEAS_DIRECCION = 6;
-const GRIS_TEXTO = 0.35;
-const GRIS_LINEA = 0.78;
-const GRIS_SOMBRA = 0.93;
+/** Líneas como máximo de un concepto: se parte en lugar de cortarse con «…». */
+const MAX_LINEAS_CONCEPTO = 3;
 
 const TITULOS: Record<InvoicePdfData['invoiceType'], string> = {
-  normal: 'FACTURA',
-  simplificada: 'FACTURA SIMPLIFICADA',
-  rectificativa: 'FACTURA RECTIFICATIVA',
+  normal: 'Factura',
+  simplificada: 'Factura simplificada',
+  rectificativa: 'Factura rectificativa',
 };
-
-interface Pagina {
-  ops: string[];
-}
 
 /** Documento PDF de la factura, listo para descargar o adjuntar a un correo. */
 export async function renderInvoicePdf(data: InvoicePdfData): Promise<Buffer> {
@@ -327,30 +198,29 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Buffer> {
   // era indistinguible de una viva (mismo número, misma fecha, mismo total) y el
   // cliente no tenía forma de saber que ya no vale. Texto y no banda diagonal: el
   // generador es manual y así la marca se extrae también al copiar el PDF.
-  const titulo = data.title ?? `${TITULOS[data.invoiceType] ?? TITULOS.normal}${data.status === 'void' ? ' ANULADA' : ''}`;
+  const titulo = data.title ?? `${TITULOS[data.invoiceType] ?? TITULOS.normal}${data.status === 'void' ? ' anulada' : ''}`;
 
   // --- estado de maquetación (local: la función es reentrante) ---
-  const paginas: Pagina[] = [];
-  let pagina: Pagina = { ops: [] };
+  const paginas: string[][] = [];
+  let ops: string[] = [];
   let y = Y_INICIO; // línea base del siguiente texto
 
-  const dibujaTexto = (x: number, base: number, texto: string, tam: number, negrita = false, gris = 0): void => {
-    if (!texto) return;
-    pagina.ops.push(`BT /${negrita ? 'F2' : 'F1'} ${n(tam)} Tf ${n(gris)} g ${n(x)} ${n(base)} Td ${cadena(texto)} Tj ET`);
+  const texto = (x: number, base: number, t: string, tam: number, negrita = false, color = TINTA): void => {
+    if (t) ops.push(`BT /${negrita ? 'F2' : 'F1'} ${n(tam)} Tf ${color} rg ${n(x)} ${n(base)} Td ${cadena(legible(t))} Tj ET`);
   };
-  const dibujaTextoDer = (derecha: number, base: number, texto: string, tam: number, negrita = false, gris = 0): void => {
-    dibujaTexto(derecha - anchoTexto(texto, tam, negrita), base, texto, tam, negrita, gris);
+  const textoDer = (derecha: number, base: number, t: string, tam: number, negrita = false, color = TINTA): void => {
+    texto(derecha - anchoTexto(t, tam, negrita), base, t, tam, negrita, color);
   };
-  const dibujaLinea = (x1: number, y1: number, x2: number, y2: number, grosor = 0.5, gris = GRIS_LINEA): void => {
-    pagina.ops.push(`q ${n(gris)} G ${n(grosor)} w ${n(x1)} ${n(y1)} m ${n(x2)} ${n(y2)} l S Q`);
+  const raya = (x1: number, x2: number, base: number, color = RAYA, grosor = 0.75): void => {
+    ops.push(`q ${color} RG ${n(grosor)} w ${n(x1)} ${n(base)} m ${n(x2)} ${n(base)} l S Q`);
   };
-  const dibujaCaja = (x: number, base: number, ancho: number, alto: number, gris: number): void => {
-    pagina.ops.push(`q ${n(gris)} g ${n(x)} ${n(base)} ${n(ancho)} ${n(alto)} re f Q`);
+  const caja = (x: number, base: number, anchoCaja: number, alto: number, color: string): void => {
+    ops.push(`q ${color} rg ${n(x)} ${n(base)} ${n(anchoCaja)} ${n(alto)} re f Q`);
   };
 
   const nuevaPagina = (): void => {
-    pagina = { ops: [] };
-    paginas.push(pagina);
+    ops = [];
+    paginas.push(ops);
     y = Y_INICIO;
   };
 
@@ -358,23 +228,26 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Buffer> {
   const marca = (data.issuer.tradeName ?? '').trim();
   const conMarca = marca !== '' && marca !== data.issuer.companyName.trim();
   const cabeceraEmisor = conMarca ? marca : data.issuer.companyName;
+  // El logotipo es de Nubimio: con cualquier otro nombre, el nombre escrito.
+  const conLogo = cabeceraEmisor.trim().toLowerCase() === 'nubimio';
 
   /** Cabecera reducida de las páginas de continuación. */
   const cabeceraContinuacion = (): void => {
-    dibujaTexto(MARGEN, y - 10, truncar(`${titulo} ${data.number}`, 260, 10, true), 10, true);
-    dibujaTextoDer(X_DERECHA, y - 10, truncar(`${cabeceraEmisor} · ${fmtFecha(data.issuedAt)}`, 220, 8, false), 8, false, GRIS_TEXTO);
-    dibujaLinea(MARGEN, y - 18, X_DERECHA, y - 18);
-    y -= 34;
+    if (conLogo) ops.push(opsLogo(MARGEN, y, 56));
+    else texto(MARGEN, y, truncar(cabeceraEmisor, 220, 9, true), 9, true);
+    textoDer(X_DERECHA, y + 2, truncar([titulo, data.number, fmtFecha(data.issuedAt)].filter(Boolean).join('  ·  '), 250, 8, false), 8, false, TINTA_2);
+    raya(MARGEN, X_DERECHA, y - 12);
+    y -= 38;
   };
 
   const cabeceraTabla = (): void => {
-    dibujaCaja(MARGEN, y - 5.5, ANCHO_UTIL, 17, GRIS_SOMBRA);
-    dibujaTexto(MARGEN + 5, y, 'Concepto', 8.5, true);
-    dibujaTextoDer(COL_CANT_FIN - 5, y, 'Cant.', 8.5, true);
-    dibujaTextoDer(COL_PRECIO_FIN - 5, y, 'Precio', 8.5, true);
-    dibujaTextoDer(COL_IVA_FIN - 5, y, 'IVA %', 8.5, true);
-    dibujaTextoDer(COL_IMPORTE_FIN - 5, y, 'Importe', 8.5, true);
-    y -= 22;
+    texto(MARGEN, y, 'Concepto', 8.5, false, TINTA_2);
+    textoDer(COL_CANT_FIN, y, 'Cant.', 8.5, false, TINTA_2);
+    textoDer(COL_PRECIO_FIN, y, 'Precio', 8.5, false, TINTA_2);
+    textoDer(COL_IVA_FIN, y, 'IVA', 8.5, false, TINTA_2);
+    textoDer(COL_IMPORTE_FIN, y, 'Importe', 8.5, false, TINTA_2);
+    raya(MARGEN, X_DERECHA, y - 8, TINTA, 1);
+    y -= 25;
   };
 
   /**
@@ -391,9 +264,15 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Buffer> {
 
   // --- primera página: emisor, título y datos de la factura ---
   nuevaPagina();
-
-  dibujaTexto(MARGEN, y, truncar(cabeceraEmisor || '', 245, 14, true), 14, true);
-  let yIzq = y - 18;
+  if (conLogo) ops.push(opsLogo(MARGEN, y - 2, ANCHO_LOGO));
+  let yIzq = y - (conLogo ? altoLogo(ANCHO_LOGO) : 0);
+  if (!conLogo) {
+    // La razón social identifica a quien factura: se parte, no se recorta.
+    for (const l of envolver(cabeceraEmisor, 230, 14, true).slice(0, 3)) {
+      texto(MARGEN, yIzq, l, 14, true);
+      yIzq -= 18;
+    }
+  }
   const datosEmisor: string[] = [];
   if (conMarca) {
     // Bajo la marca, el titular en una línea pequeña (partida si no cabe): en la
@@ -404,27 +283,26 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Buffer> {
       data.issuer.taxId.trim() && `NIF ${data.issuer.taxId.trim()}`,
       data.issuer.address.trim().replace(/\s*\r?\n\s*/g, ', '),
     ].filter(Boolean).join(' · ');
-    for (const l of envolver(titular, 250, 7.5, false).slice(0, MAX_LINEAS_DIRECCION)) {
-      dibujaTexto(MARGEN, yIzq, l, 7.5, false, GRIS_TEXTO);
-      yIzq -= 10;
+    for (const l of envolver(titular, 262, 7.75, false).slice(0, MAX_LINEAS_DIRECCION)) {
+      texto(MARGEN, yIzq, l, 7.75, false, TINTA_2);
+      yIzq -= 11;
     }
-    if (titular) yIzq -= 2;
   } else {
     if (data.issuer.taxId) datosEmisor.push(`NIF: ${data.issuer.taxId}`);
     const dirEmisor = data.issuer.address ? envolver(data.issuer.address, 250, 8.5, false) : [];
-    for (const l of dirEmisor.slice(0, MAX_LINEAS_DIRECCION)) datosEmisor.push(l);
+    datosEmisor.push(...dirEmisor.slice(0, MAX_LINEAS_DIRECCION));
   }
   if (data.issuer.email) datosEmisor.push(data.issuer.email);
   if (data.issuer.phone) datosEmisor.push(`Tel.: ${data.issuer.phone}`);
   for (const l of datosEmisor) {
-    dibujaTexto(MARGEN, yIzq, truncar(l, 250, 8.5, false), 8.5, false, GRIS_TEXTO);
-    yIzq -= 11;
+    texto(MARGEN, yIzq, truncar(l, 250, 8.5, false), 8.5, false, TINTA_2);
+    yIzq -= 12;
   }
 
-  dibujaTextoDer(X_DERECHA, y, titulo, anchoTexto(titulo, 19, true) > 300 ? 15 : 19, true);
-  let yDer = y - 24;
-  dibujaTextoDer(X_DERECHA, yDer, truncar(`Nº ${data.number}`, 240, 11, true), 11, true);
-  yDer -= 15;
+  textoDer(X_DERECHA, y, titulo, anchoTexto(titulo, 24, true) > 270 ? 16 : 24, true);
+  let yDer = y - 22;
+  textoDer(X_DERECHA, yDer, truncar(`Nº ${data.number}`, 220, 11, true), 11, true);
+  yDer -= 16;
   const fechas: string[] = data.headerLines ? [...data.headerLines] : [];
   const expedicion = fmtFecha(data.issuedAt);
   if (!data.headerLines) {
@@ -435,70 +313,76 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Buffer> {
     if (vencimiento) fechas.push(`Vencimiento: ${vencimiento}`);
   }
   for (const l of fechas) {
-    dibujaTextoDer(X_DERECHA, yDer, truncar(l, 240, 8.5, false), 8.5, false, GRIS_TEXTO);
-    yDer -= 11;
+    textoDer(X_DERECHA, yDer, truncar(l, 220, 8.5, false), 8.5, false, TINTA_2);
+    yDer -= 12;
   }
 
-  y = Math.min(yIzq, yDer) - 8;
-  dibujaLinea(MARGEN, y, X_DERECHA, y, 0.8, 0.6);
-  y -= 20;
+  y = Math.min(yIzq, yDer) - 10;
+  raya(MARGEN, X_DERECHA, y);
+  y -= 24;
 
   // --- destinatario y periodo facturado ---
-  dibujaTexto(MARGEN, y, data.clientHeading ?? 'FACTURAR A', 8, true, GRIS_TEXTO);
+  texto(MARGEN, y, data.clientHeading ?? 'Facturar a', 8.5, false, TINTA_2);
   // Una factura puntual (un trabajo, un pago único) no tiene periodo: se imprime
   // su fecha, no «01/12/2026 – 01/12/2026».
   const puntual = data.periodEnd <= data.periodStart;
-  dibujaTextoDer(X_DERECHA, y, data.periodHeading ?? (puntual ? 'FECHA' : 'PERIODO FACTURADO'), 8, true, GRIS_TEXTO);
-  yIzq = y - 15;
-  yDer = y - 15;
+  const periodo = data.periodText ?? (puntual ? fmtFecha(data.periodStart) : `${fmtFecha(data.periodStart)} – ${fmtFecha(data.periodEnd)}`);
+  // La fecha de expedición ya está en la cabecera: no se repite aquí.
+  const conPeriodo = data.periodText !== undefined || !puntual || periodo !== expedicion;
+  if (conPeriodo) textoDer(X_DERECHA, y, data.periodHeading ?? (puntual ? 'Fecha' : 'Periodo facturado'), 8.5, false, TINTA_2);
+  yIzq = y - 17;
+  yDer = y - 17;
 
-  dibujaTexto(MARGEN, yIzq, truncar(data.client.name || '—', 250, 11, true), 11, true);
-  yIzq -= 13;
-  if (data.client.taxId) {
-    dibujaTexto(MARGEN, yIzq, truncar(`NIF: ${data.client.taxId}`, 250, 9, false), 9, false, GRIS_TEXTO);
-    yIzq -= 11;
+  for (const l of envolver(data.client.name || '—', 300, 13, true).slice(0, 4)) {
+    texto(MARGEN, yIzq, l, 13, true);
+    yIzq -= 16;
   }
-  if (data.client.address) {
-    for (const l of envolver(data.client.address, 270, 9, false).slice(0, MAX_LINEAS_DIRECCION)) {
-      dibujaTexto(MARGEN, yIzq, l, 9, false, GRIS_TEXTO);
-      yIzq -= 11;
-    }
-  }
-  // El país cierra el domicilio del destinatario, como en cualquier factura.
-  if (data.client.country) {
-    dibujaTexto(MARGEN, yIzq, truncar(data.client.country, 270, 9, false), 9, false, GRIS_TEXTO);
-    yIzq -= 11;
+  const datosCliente = [
+    ...(data.client.taxId ? [`NIF: ${data.client.taxId}`] : []),
+    ...(data.client.address ? envolver(data.client.address, 300, 9.5, false).slice(0, MAX_LINEAS_DIRECCION) : []),
+    // El país cierra el domicilio del destinatario, como en cualquier factura.
+    ...(data.client.country ? [data.client.country] : []),
+  ];
+  for (const l of datosCliente) {
+    texto(MARGEN, yIzq, truncar(l, 300, 9.5, false), 9.5, false, TINTA_2);
+    yIzq -= 13;
   }
 
-  dibujaTextoDer(X_DERECHA, yDer, data.periodText ?? (puntual ? fmtFecha(data.periodStart) : `${fmtFecha(data.periodStart)} – ${fmtFecha(data.periodEnd)}`), 9.5, false);
+  if (conPeriodo) textoDer(X_DERECHA, yDer, truncar(periodo, 165, 9.5, false), 9.5);
   yDer -= 13;
 
-  y = Math.min(yIzq, yDer) - 12;
+  y = Math.min(yIzq, yDer) - 24;
 
   // --- tabla de líneas ---
-  asegura(60);
+  asegura(70);
   cabeceraTabla();
-  const anchoConcepto = COL_CONCEPTO_FIN - MARGEN - 10;
+  const anchoConcepto = COL_CONCEPTO_FIN - MARGEN;
   // Un importe absurdo (o una cantidad con muchos dígitos) no puede invadir la
   // columna vecina: se recorta al ancho de su celda menos el aire lateral.
-  const celda = (texto: string, anchoColumna: number): string => truncar(texto, anchoColumna - 10, 9, false);
+  const celda = (t: string, anchoColumna: number, negrita = false): string => truncar(t, anchoColumna - 8, 9.5, negrita);
   for (const linea of data.lines) {
-    asegura(ALTO_FILA, true);
-    dibujaTexto(MARGEN + 5, y, truncar(linea.label || '', anchoConcepto, 9, false), 9);
-    dibujaTextoDer(COL_CANT_FIN - 5, y, celda(fmtCantidad(linea.qty), COL_CANT_FIN - COL_CONCEPTO_FIN), 9);
-    dibujaTextoDer(COL_PRECIO_FIN - 5, y, celda(fmtImporte(linea.unitCents, moneda), COL_PRECIO_FIN - COL_CANT_FIN), 9);
-    dibujaTextoDer(COL_IVA_FIN - 5, y, celda(linea.taxRate == null ? '—' : `${fmtTipo(linea.taxRate)} %`, COL_IVA_FIN - COL_PRECIO_FIN), 9);
-    dibujaTextoDer(COL_IMPORTE_FIN - 5, y, celda(fmtImporte(linea.amountCents, moneda), COL_IMPORTE_FIN - COL_IVA_FIN), 9);
+    const partido = envolver(linea.label || '', anchoConcepto, 9.5, true);
+    const concepto = partido.slice(0, MAX_LINEAS_CONCEPTO);
+    if (partido.length > concepto.length) concepto[concepto.length - 1] = truncar(partido.slice(concepto.length - 1).join(' '), anchoConcepto, 9.5, true);
+    asegura(concepto.length * 13 + 6, true);
+    textoDer(COL_CANT_FIN, y, celda(fmtCantidad(linea.qty), COL_CANT_FIN - COL_CONCEPTO_FIN), 9.5);
+    textoDer(COL_PRECIO_FIN, y, celda(fmtImporte(linea.unitCents, moneda), COL_PRECIO_FIN - COL_CANT_FIN), 9.5);
+    textoDer(COL_IVA_FIN, y, celda(linea.taxRate == null ? '—' : `${fmtTipo(linea.taxRate)} %`, COL_IVA_FIN - COL_PRECIO_FIN), 9.5);
+    textoDer(COL_IMPORTE_FIN, y, celda(fmtImporte(linea.amountCents, moneda), COL_IMPORTE_FIN - COL_IVA_FIN, true), 9.5, true);
+    concepto.forEach((l, i) => {
+      if (i > 0) y -= 13;
+      texto(MARGEN, y, l, 9.5, true);
+    });
     if (linea.description) {
       // La descripción va en gris bajo el concepto, sin ocupar las columnas de importes.
-      for (const l of envolver(linea.description, anchoConcepto, 7.5, false).slice(0, 3)) {
-        y -= 10;
-        asegura(10, true);
-        dibujaTexto(MARGEN + 5, y, truncar(l, anchoConcepto, 7.5, false), 7.5, false, GRIS_TEXTO);
+      for (const l of envolver(linea.description, anchoConcepto, 8.5, false).slice(0, 3)) {
+        y -= 12;
+        asegura(8, true);
+        texto(MARGEN, y, l, 8.5, false, TINTA_2);
       }
     }
-    dibujaLinea(MARGEN, y - 5, X_DERECHA, y - 5, 0.4, 0.9);
-    y -= ALTO_FILA;
+    raya(MARGEN, X_DERECHA, y - 9, RAYA, 0.5);
+    y -= 25;
   }
 
   // --- totales (siempre juntos y en la última página) ---
@@ -508,7 +392,7 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Buffer> {
   if (data.taxBreakdown.length > 0) {
     for (const t of data.taxBreakdown) {
       filasTotales.push({
-        etiqueta: `IVA ${fmtTipo(t.rate)}% s/ ${fmtImporte(t.base_cents, moneda)}`,
+        etiqueta: `IVA ${fmtTipo(t.rate)} % sobre ${fmtImporte(t.base_cents, moneda)}`,
         importe: t.quota_cents,
       });
     }
@@ -521,7 +405,7 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Buffer> {
     // solo el efectivo redondeado y no reproduce el importe: mejor no imprimirlo
     // que imprimir un porcentaje que no cuadra al recalcularlo.
     filasTotales.push({
-      etiqueta: data.irpfMixed ? 'Retención IRPF' : `Retención IRPF ${fmtTipo(data.irpfRate)}%`,
+      etiqueta: data.irpfMixed ? 'Retención IRPF' : `Retención IRPF ${fmtTipo(data.irpfRate)} %`,
       importe: -data.irpfCents,
     });
   }
@@ -531,7 +415,7 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Buffer> {
   // Los datos bancarios se envuelven igual que el resto de bloques: un nombre de
   // banco largo, o un IBAN tecleado sin espacios, se salía del papel por la derecha.
   const anadeBanco = (texto: string): void => {
-    for (const l of envolver(texto, ANCHO_UTIL, 8.5, false)) banco.push(l);
+    for (const l of envolver(texto, ANCHO_UTIL - AIRE_CAJA * 2, 9.5, true)) banco.push(l);
   };
   if (data.bank.holder) anadeBanco(`Titular de la cuenta: ${data.bank.holder}`);
   if (data.bank.bankName) anadeBanco(`Banco: ${data.bank.bankName}`);
@@ -539,145 +423,79 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Buffer> {
   if (data.bank.bic) anadeBanco(`BIC/SWIFT: ${data.bank.bic}`);
   if (data.bank.concept) anadeBanco(`Concepto de la transferencia: ${data.bank.concept}`);
   const bloques: { rotulo: string; lineas: string[] }[] = [
-    ...(data.extraBlocks ?? []).map((b) => ({ rotulo: b.rotulo, lineas: envolver(b.texto, ANCHO_UTIL, 8.5, false) })),
-    { rotulo: 'MENCIONES LEGALES', lineas: data.legalMentions ? envolver(data.legalMentions, ANCHO_UTIL, 8.5, false) : [] },
-    { rotulo: 'OBSERVACIONES', lineas: data.notes ? envolver(data.notes, ANCHO_UTIL, 8.5, false) : [] },
-    { rotulo: 'FORMA DE PAGO', lineas: data.paymentMethod ? envolver(data.paymentMethod, ANCHO_UTIL, 8.5, false) : [] },
-    { rotulo: 'DATOS BANCARIOS', lineas: banco },
+    ...(data.extraBlocks ?? []).map((b) => ({ rotulo: b.rotulo, lineas: envolver(b.texto, ANCHO_UTIL, 9, false) })),
+    { rotulo: 'Menciones legales', lineas: data.legalMentions ? envolver(data.legalMentions, ANCHO_UTIL, 9, false) : [] },
+    { rotulo: 'Observaciones', lineas: data.notes ? envolver(data.notes, ANCHO_UTIL, 9, false) : [] },
+    { rotulo: 'Forma de pago', lineas: data.paymentMethod ? envolver(data.paymentMethod, ANCHO_UTIL, 9, false) : [] },
   ].filter((b) => b.lineas.length > 0);
 
-  // Tiene que coincidir EXACTAMENTE con lo que el bloque baja el cursor
-  // (10 + 14 por fila + 6 de aire + 38 del recuadro TOTAL): si se queda corto, la reserva no
-  // alcanza y las menciones legales se van solas a una página siguiente dejando
-  // los totales huérfanos en la anterior.
-  const altoTotales = 10 + filasTotales.length * 14 + 6 + 38;
-  const altoBloques = bloques.reduce((suma, b) => suma + 21 + b.lineas.length * 11, 0);
+  // Tienen que coincidir EXACTAMENTE con lo que cada bloque baja el cursor: si
+  // se quedan cortos, la reserva no alcanza y las menciones legales se van solas
+  // a una página siguiente dejando los totales huérfanos en la anterior.
+  const altoTotales = 8 + filasTotales.length * FILA_TOTALES + ALTO_TOTAL + 28;
+  const altoBanco = banco.length > 0 ? AIRE_CAJA * 2 + 16 + banco.length * 14 + 22 : 0;
+  const altoBloques = altoBanco + bloques.reduce((suma, b) => suma + 24 + b.lineas.length * 13, 0);
   // Los totales tienen que quedar en la última página, así que el cierre entero
   // (totales + menciones) salta de página junto si no cabe donde acabó el detalle.
   // Sólo si ni en una hoja completa cabe se deja fluir bloque a bloque.
-  const cabeEnUnaHoja = altoTotales + altoBloques <= Y_INICIO - 34 - Y_MINIMO;
+  const cabeEnUnaHoja = altoTotales + altoBloques <= Y_INICIO - 38 - Y_MINIMO;
   asegura(cabeEnUnaHoja ? altoTotales + altoBloques : altoTotales);
 
-  y -= 10;
-  dibujaLinea(X_TOTALES, y + 8, X_DERECHA, y + 8, 0.6, 0.6);
+  y -= 8;
   for (const fila of filasTotales) {
     // El importe manda: se recorta la etiqueta (el desglose lleva la base dentro)
     // con lo que sobre, nunca la cifra.
-    const importe = truncar(fmtImporte(fila.importe, moneda), X_IMPORTE_TOTALES - X_TOTALES, 9, false);
-    const hueco = X_IMPORTE_TOTALES - X_TOTALES - anchoTexto(importe, 9, false) - 10;
-    dibujaTexto(X_TOTALES, y, truncar(fila.etiqueta, hueco, 9, false), 9, false, GRIS_TEXTO);
-    dibujaTextoDer(X_IMPORTE_TOTALES, y, importe, 9);
-    y -= 14;
+    const izquierda = X_TOTALES + AIRE_TOTAL;
+    const derecha = X_DERECHA - AIRE_TOTAL;
+    const importe = truncar(fmtImporte(fila.importe, moneda), derecha - izquierda, 9.5, false);
+    const hueco = derecha - izquierda - anchoTexto(importe, 9.5, false) - 10;
+    texto(izquierda, y, truncar(fila.etiqueta, hueco, 9.5, false), 9.5, false, TINTA_2);
+    textoDer(derecha, y, importe, 9.5);
+    y -= FILA_TOTALES;
   }
-  // El recuadro sobresale 16 puntos por encima de la línea base del total: sin
-  // este aire tapaba la última fila (la cuota del IVA).
-  y -= 6;
-  dibujaCaja(X_TOTALES - 8, y - 8, X_DERECHA - X_TOTALES + 8, 24, GRIS_SOMBRA);
-  dibujaTexto(X_TOTALES, y, truncar(data.totalLabel ?? 'TOTAL', 110, 12, true), 12, true);
-  dibujaTextoDer(X_IMPORTE_TOTALES, y, truncar(fmtImporte(data.totalCents, moneda), 190, 12, true), 12, true);
-  y -= 38;
+  // El recuadro empieza por debajo de la última fila: nunca tapa la cuota del IVA.
+  y -= ALTO_TOTAL - 8;
+  caja(X_TOTALES, y, X_DERECHA - X_TOTALES, ALTO_TOTAL, TINTA);
+  texto(X_TOTALES + AIRE_TOTAL, y + 12, truncar(data.totalLabel ?? 'Total', 100, 12, true), 12, true, BLANCO);
+  textoDer(X_DERECHA - AIRE_TOTAL, y + 11.5, truncar(fmtImporte(data.totalCents, moneda), 130, 15, true), 15, true, BLANCO);
+  y -= 36;
 
   for (const b of bloques) {
-    asegura(21 + Math.min(b.lineas.length, 3) * 11);
-    dibujaTexto(MARGEN, y, b.rotulo, 8, true, GRIS_TEXTO);
-    y -= 13;
+    asegura(24 + Math.min(b.lineas.length, 3) * 13);
+    texto(MARGEN, y, b.rotulo, 9.5, true);
+    y -= 14;
     for (const l of b.lineas) {
-      asegura(11);
-      dibujaTexto(MARGEN, y, l, 8.5, false, 0.15);
-      y -= 11;
+      asegura(13);
+      texto(MARGEN, y, l, 9, false, TINTA_2);
+      y -= 13;
     }
-    y -= 8;
+    y -= 10;
+  }
+
+  // Los datos para pagar cierran la factura en su propio recuadro.
+  if (banco.length > 0) {
+    const alto = altoBanco - 22;
+    asegura(alto);
+    y += 8;
+    caja(MARGEN, y - alto, ANCHO_UTIL, alto, POZO);
+    let cy = y - AIRE_CAJA - 8;
+    texto(MARGEN + AIRE_CAJA, cy, 'Datos bancarios', 8.5, false, TINTA_2);
+    cy -= 16;
+    for (const l of banco) {
+      texto(MARGEN + AIRE_CAJA, cy, l, 9.5, l.startsWith('IBAN: '));
+      cy -= 14;
+    }
+    y -= alto + 14;
   }
 
   // --- pie de página (al final: hasta ahora no se sabía el total de páginas) ---
-  const totalPaginas = paginas.length;
   paginas.forEach((p, i) => {
-    pagina = p;
-    const paginado = `Página ${i + 1} de ${totalPaginas}`;
-    const anchoPaginado = anchoTexto(paginado, 7.5, false);
-    dibujaLinea(MARGEN, 58, X_DERECHA, 58, 0.4, 0.85);
-    dibujaTexto(MARGEN, 46, truncar(data.footer || '', ANCHO_UTIL - anchoPaginado - 20, 7.5, false), 7.5, false, 0.45);
-    dibujaTextoDer(X_DERECHA, 46, paginado, 7.5, false, 0.45);
+    ops = p;
+    const paginado = `Página ${i + 1} de ${paginas.length}`;
+    raya(MARGEN, X_DERECHA, 58);
+    texto(MARGEN, 44, truncar(data.footer || '', ANCHO_UTIL - anchoTexto(paginado, 7.5, false) - 20, 7.5, false), 7.5, false, TINTA_2);
+    textoDer(X_DERECHA, 44, paginado, 7.5, false, TINTA_2);
   });
 
-  return serializaPdf(paginas, data.issuedAt);
-}
-
-// ---------------------------------------------------------------------------
-// Serialización del fichero PDF
-// ---------------------------------------------------------------------------
-
-/**
- * Monta el fichero: objetos, tabla xref y trailer. Los offsets de la xref se
- * calculan sobre los buffers ya serializados y acumulando su longitud real —es
- * el punto donde más fallan estos generadores— y no sobre longitudes estimadas.
- */
-async function serializaPdf(paginas: Pagina[], creado: number | null): Promise<Buffer> {
-  const objetos: Buffer[] = [];
-  const anade = (cuerpo: Buffer | string): void => {
-    objetos.push(typeof cuerpo === 'string' ? Buffer.from(cuerpo, 'latin1') : cuerpo);
-  };
-
-  // Numeración fija: 1 catálogo, 2 páginas, 3-4 fuentes, 5 info y, a partir de
-  // ahí, pares (contenido, página) para cada hoja.
-  const numPagina = (i: number): number => 7 + i * 2;
-  const kids = paginas.map((_, i) => `${numPagina(i)} 0 R`).join(' ');
-
-  anade('<< /Type /Catalog /Pages 2 0 R >>');
-  anade(`<< /Type /Pages /Kids [${kids}] /Count ${paginas.length} >>`);
-  anade('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
-  anade('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
-  const creacion = creado != null && Number.isFinite(creado) ? ` /CreationDate ${cadena(fmtFechaPdf(creado))}` : '';
-  anade(`<< /Producer (Skyway) /Creator (Skyway)${creacion} >>`);
-
-  // Las páginas son independientes: se comprimen a la vez en el pool de hilos de zlib.
-  const comprimidas = await Promise.all(
-    paginas.map((p) => deflateAsync(Buffer.from(p.ops.join('\n'), 'latin1'), { level: DEFLATE_LEVEL })),
-  );
-  paginas.forEach((_, i) => {
-    const comprimido = comprimidas[i];
-    anade(Buffer.concat([
-      Buffer.from(`<< /Length ${comprimido.length} /Filter /FlateDecode >>\nstream\n`, 'latin1'),
-      comprimido,
-      Buffer.from('\nendstream', 'latin1'),
-    ]));
-    anade(
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${n(PAGINA_ANCHO)} ${n(PAGINA_ALTO)}]` +
-      ` /Resources << /ProcSet [/PDF /Text] /Font << /F1 3 0 R /F2 4 0 R >> >>` +
-      ` /Contents ${numPagina(i) - 1} 0 R >>`,
-    );
-  });
-
-  const partes: Buffer[] = [];
-  let pos = 0;
-  const escribe = (b: Buffer): void => {
-    partes.push(b);
-    pos += b.length;
-  };
-
-  escribe(Buffer.from('%PDF-1.4\n', 'latin1'));
-  // Comentario con bytes altos: marca el fichero como binario para las
-  // herramientas que transfieren PDFs (evita que alguien lo trate como texto).
-  escribe(Buffer.from([0x25, 0xe2, 0xe3, 0xcf, 0xd3, 0x0a]));
-
-  const offsets: number[] = [];
-  objetos.forEach((cuerpo, i) => {
-    offsets.push(pos);
-    escribe(Buffer.from(`${i + 1} 0 obj\n`, 'latin1'));
-    escribe(cuerpo);
-    escribe(Buffer.from('\nendobj\n', 'latin1'));
-  });
-
-  const inicioXref = pos;
-  // Cada entrada ocupa exactamente 20 bytes: 10 de offset, 5 de generación,
-  // el tipo y un fin de línea de dos caracteres.
-  let xref = `xref\n0 ${objetos.length + 1}\n0000000000 65535 f \n`;
-  for (const off of offsets) xref += `${String(off).padStart(10, '0')} 00000 n \n`;
-  escribe(Buffer.from(xref, 'latin1'));
-  escribe(Buffer.from(
-    `trailer\n<< /Size ${objetos.length + 1} /Root 1 0 R /Info 5 0 R >>\nstartxref\n${inicioXref}\n%%EOF\n`,
-    'latin1',
-  ));
-
-  return Buffer.concat(partes);
+  return serializarPdf(paginas, { titulo: `${titulo} ${data.number}`, autor: cabeceraEmisor, creado: data.issuedAt });
 }
