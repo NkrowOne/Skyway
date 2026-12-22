@@ -19,6 +19,8 @@ export interface Supresion {
   pedidaEn: number;
   hechaEn: number | null;
   certificadoEn: number | null;
+  /** Hecha y con el certificado sin enviar. */
+  certificadoEnEspera: boolean;
   cobroCerradoEn: number | null;
   /** Ficha del cliente en Stripe; null si no tenía. */
   stripe: { eliminada: boolean; motivo: string | null } | null;

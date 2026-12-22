@@ -1331,7 +1331,7 @@ confirmando con el nombre de la cuenta. Pantalla: ficha de la cuenta, pestaña
 supresión, en ese orden:
 
 - `POST /api/workspaces/:id/fin-contrato` `{ confirm }` → `{ finAt, avisado }`:
-  anota `contratos_fin` (idempotente), cancela sus suscripciones y avisa al cliente, de usted
+  anota `contratos_fin` (idempotente), cancela sus suscripciones y avisa al cliente
   (`legal_fin_contrato`): puede descargar sus datos y pedir el código de
   traslado de sus dominios durante 30 días, y después se suprime en 30 días
   como máximo, o antes si lo pide por escrito. Si el aviso no salió, repetir
@@ -1387,10 +1387,16 @@ Pasos, en este orden e idempotentes (`pasos` en la fila):
    abierta: la supresión termina, el certificado lo dice y `supresionesTick` lo
    repite cada hora. Si Stripe falla, el certificado espera un día. En
    `supresion.stripe`: `null` (sin ficha) o `{ eliminada, motivo }`.
-5. **Certificado**: correo de usted (`legal_supresion`) al contacto guardado
+5. **Certificado**: correo (`legal_supresion`) al contacto guardado
    antes de borrar, con lo suprimido, lo conservado y por qué, la caducidad de
    las copias (210 días, `DIAS_COPIAS`) y el código de traslado de los dominios.
-   Al enviarlo (o a los 30 días si no puede salir) se vacían el contacto, el
+   El envío está apagado de fábrica (Legal, 22-12-2026): el certificado queda en
+   espera (`certificadoEnEspera`), con el contacto guardado, y sale en «Pendiente» y en
+   Área de clientes → «Certificados de supresión», donde se activa.
+   `GET · PUT /api/supresiones/certificados` `{ envio }` (administrador con la sesión
+   del navegador) → `{ envio, enEspera: [{ id, codigo, hechaEn }] }`; al activarlo,
+   `supresionesTick` envía los que esperan.
+   Al enviarlo (o a los 30 días de la supresión o de activar el envío si no puede salir) se vacían el contacto, el
    nombre y el texto de la renuncia (queda su fecha), también en el registro de
    correo: queda el código de cliente. La
    auditoría lleva siempre el código, nunca el nombre.
@@ -4286,7 +4292,7 @@ Niveles: **manage** = admin o propietario del workspace del recurso; **admin** =
 | GET | `/documentos` | admin | archivo de documentos y aceptaciones en línea: `q`, `tipo`, `estado`, `workspaceId`, `internos`, `desde`, `hasta`, `pagina`, `porPagina` ([docs/DOCUMENTOS.md](DOCUMENTOS.md)) |
 | GET | `/documentos/tipos` | admin | tipos, plantillas con sus campos (`alDia`: sus cláusulas son las de la última lectura de la web), casos y calidades del firmante |
 | POST | `/documentos/generar` · `/documentos/subir` | admin + sesión | crear un borrador de una plantilla o subir un PDF |
-| GET · PATCH · DELETE | `/documentos/:id` | admin (+ sesión para cambiar) | ficha con firmas y hechos; notas y `conservar`; eliminar (solo un borrador) |
+| GET · PATCH · DELETE | `/documentos/:id` | admin (+ sesión para cambiar) | ficha con firmas y hechos; notas, `conservar` y `finUso` (autorización retirada o sin uso); eliminar (solo un borrador) |
 | GET | `/documentos/:id/ficheros/:clase` | admin | descargar el PDF; queda registrado |
 | POST | `/documentos/:id/enviar` · `/avisar` · `/anular` · `/archivar` · `/firmado` · `/revisar` | admin + sesión | firmar por Nubimio y enviar, avisar por correo, anular, archivar, guardar uno firmado fuera, revisar lo que sube el cliente |
 | GET · PUT | `/workspaces/:id/documentos` · `/workspaces/:id/casos` | admin (+ sesión para cambiar) | documentos necesarios de la cuenta y los casos que los deciden |

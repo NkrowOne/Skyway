@@ -18,7 +18,7 @@ vi.mock('../src/correo', async (importOriginal) => ({ ...(await importOriginal<t
 
 import { closeDb, createInvoice, createWorkspaceRow, getWorkspace, initDb, negocioGet, negocioRun, setSetting, updateWorkspace } from '../src/db';
 import { eliminarFichaStripe } from '../src/stripeficha';
-import { SupresionRow, aplicarSupresion, importarSupresionesTrasRestaurar, pedirSupresion, supresionesTick, terminarContrato, vistaSupresion } from '../src/supresion';
+import { SupresionRow, activarEnvioCertificados, aplicarSupresion, importarSupresionesTrasRestaurar, pedirSupresion, supresionesTick, terminarContrato, vistaSupresion } from '../src/supresion';
 import { config } from '../src/config';
 import fs from 'fs';
 import path from 'path';
@@ -98,6 +98,7 @@ beforeAll(() => {
 });
 beforeEach(() => {
   setSetting('stripeSecretKey', CLAVE);
+  activarEnvioCertificados(true);
   st.caido = false;
   st.otroModo = false;
   st.llamadas.length = 0;

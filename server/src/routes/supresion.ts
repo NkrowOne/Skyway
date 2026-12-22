@@ -13,8 +13,11 @@ import { finDeContrato } from '../legal';
 import { rateLimit } from '../ratelimit';
 import {
   ErrorSupresion,
+  activarEnvioCertificados,
   aplicarSupresion,
   archivadosQueSeBorran,
+  certificadosEnEspera,
+  envioCertificados,
   finDeDescarga,
   getSupresion,
   pedirSupresion,
@@ -43,6 +46,17 @@ export async function supresionRoutes(app: FastifyInstance): Promise<void> {
   app.register(async (admin) => {
     admin.addHook('preHandler', requireAuth);
     const guardas = [requireAdmin, requireSession];
+    const certificados = () => ({ envio: envioCertificados() !== null, enEspera: certificadosEnEspera() });
+
+    admin.get('/api/supresiones/certificados', { preHandler: guardas }, async () => certificados());
+
+    admin.put('/api/supresiones/certificados', { preHandler: guardas }, async (req, reply) => {
+      const body = z.object({ envio: z.boolean() }).strict().safeParse(req.body);
+      if (!body.success) return reply.code(400).send({ error: 'Indica si se envían los certificados.', code: 'validation' });
+      activarEnvioCertificados(body.data.envio);
+      audit(req, 'supresion_envio_certificados', { type: 'settings', id: 'supresion', detail: body.data.envio ? 'activado' : 'detenido' });
+      return certificados();
+    });
 
     admin.get('/api/workspaces/:id/supresion', { preHandler: guardas }, async (req, reply) => {
       const { id } = req.params as { id: string };

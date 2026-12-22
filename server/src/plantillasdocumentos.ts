@@ -27,6 +27,8 @@ export interface TipoDocumento {
    * borra (Legal, 22-12-2026). Lo firmado se conserva siempre.
    */
   prueba?: 'contrato' | 'pago';
+  /** Sus 5 años cuentan desde que se retira o deja de usarse, no desde el fin del contrato (Legal, 22-12-2026). */
+  plazoDesdeUso?: boolean;
   /** Es de Nubimio y no de un cliente (contratos con proveedores). */
   interno?: boolean;
 }
@@ -35,7 +37,7 @@ export const TIPOS_DOCUMENTO: readonly TipoDocumento[] = [
   { id: 'encargo', titulo: 'Contrato de protección de datos', ayuda: 'Todos los clientes con web o correo alojados.', seFirma: true, prueba: 'contrato' },
   { id: 'medida', titulo: 'Condiciones del servicio a medida', ayuda: 'Webs y aplicaciones a medida.', seFirma: true, prueba: 'contrato' },
   { id: 'anexo_medida', titulo: 'Anexo de servicios a medida', ayuda: 'Datos de salud o asistente con IA.', seFirma: true, aconsejaCertificado: true, prueba: 'contrato' },
-  { id: 'permiso_web', titulo: 'Autorización para mostrar su web', ayuda: 'El cliente permite que nubimio.com enseñe su web como ejemplo. Es voluntaria.', seFirma: true, prueba: 'contrato' },
+  { id: 'permiso_web', titulo: 'Autorización para mostrar su web', ayuda: 'El cliente permite que nubimio.com enseñe su web como ejemplo. Es voluntaria.', seFirma: true, prueba: 'contrato', plazoDesdeUso: true },
   { id: 'evaluacion', titulo: 'Evaluación de impacto', ayuda: 'La hace el cliente con nuestra ayuda. No se firma: se archiva.', seFirma: false },
   { id: 'renuncia_copia', titulo: 'Renuncia a la copia de los datos', ayuda: 'El cliente se va y no quiere la copia de sus datos.', seFirma: true, prueba: 'contrato' },
   { id: 'supresion', titulo: 'Certificado de supresión', ayuda: 'Se entrega al borrar los datos de un cliente.', seFirma: false },

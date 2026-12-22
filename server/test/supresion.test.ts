@@ -10,7 +10,7 @@ import path from 'path';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const correo = vi.hoisted(() => ({ falla: false, enviados: [] as { to: string; subject: string; kind?: string; paragraphs: string[]; formal?: boolean }[] }));
+const correo = vi.hoisted(() => ({ falla: false, enviados: [] as { to: string; subject: string; kind?: string; paragraphs: string[] }[] }));
 vi.mock('../src/brandmail', async (importOriginal) => {
   const real = await importOriginal<typeof import('../src/brandmail')>();
   return {
@@ -50,11 +50,13 @@ import {
   negocioAll,
   negocioGet,
   negocioRun,
+  setSetting,
   updateWorkspace,
 } from '../src/db';
 import { RUTAS_GESTION } from '../src/gestionauth';
 import { archivarDocumento, getDocumento, leerFichero, subirDocumento } from '../src/documentos';
 import { carpetaExportaciones, esperarExportaciones, pedirExportacion, rutaExportacion } from '../src/exportaciones';
+import { listarPendientes } from '../src/pendientes';
 import { importarSupresionesTrasRestaurar, revisarSupresiones, supresionesTick } from '../src/supresion';
 import type { WorkspaceRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
@@ -165,6 +167,7 @@ beforeEach(() => {
   correo.enviados.length = 0;
   correo.falla = false;
   mw.down = false;
+  setSetting('supresionEnvioCertificados', '1'); // activado hace tiempo
 });
 
 afterAll(async () => {
@@ -195,13 +198,12 @@ describe('quién y cuándo', () => {
     expect(r.json.code).toBe('contract_active');
   });
 
-  it('terminar el contrato avisa de usted una vez, con la descarga y el código de traslado', async () => {
+  it('terminar el contrato avisa una vez, con la descarga y el código de traslado', async () => {
     const ws = cuenta('Aviso');
     expect((await post(`/api/workspaces/${ws.id}/fin-contrato`, admin(), { confirm: ws.name })).json.avisado).toBe(true);
     expect((await post(`/api/workspaces/${ws.id}/fin-contrato`, admin(), { confirm: ws.name })).json.avisado).toBe(false);
     const avisos = correo.enviados.filter((m) => m.kind === 'legal_fin_contrato');
     expect(avisos).toHaveLength(1);
-    expect(avisos[0].formal).toBe(true);
     expect(avisos[0].paragraphs.join(' ')).toContain('código de traslado');
   });
 
@@ -320,6 +322,36 @@ describe('condiciones de Ciberseguridad', () => {
     expect([otra.status, otra.json.supresion.estado]).toEqual([200, 'hecha']);
   });
 
+  it('de fábrica el certificado espera, visible en el panel y con el contacto; al activar el envío, sale', async () => {
+    const leer = () => app.inject({ method: 'GET', url: '/api/supresiones/certificados', headers: admin() });
+    const poner = (headers: Record<string, string>, envio: unknown) =>
+      app.inject({ method: 'PUT', url: '/api/supresiones/certificados', headers: { ...headers, 'content-type': 'application/json' }, payload: JSON.stringify({ envio }) });
+    setSetting('supresionEnvioCertificados', null);
+    const ws = cuenta('En espera');
+    expect((await terminarYSuprimir(ws)).json.supresion).toMatchObject({ estado: 'hecha', certificadoEn: null, certificadoEnEspera: true });
+    // Ni a los 30 días se envía ni se pierde a quién enviarlo.
+    negocioRun('UPDATE supresiones SET hecha_at = hecha_at - ? WHERE workspace_id = ?', 40 * 86_400_000, ws.id);
+    await supresionesTick();
+    expect(certificados(ws)).toBe(0);
+    expect(negocioGet<{ contacto: string }>('SELECT contacto FROM supresiones WHERE workspace_id = ?', ws.id)!.contacto).toBe(`facturas@${ws.slug}.test`);
+    const r = await leer();
+    expect(r.json()).toMatchObject({ envio: false, enEspera: [{ codigo: ws.client_code }] });
+    expect(r.body).not.toContain('@');
+    expect((await listarPendientes()).pendientes.find((p) => p.tipo === 'certificado_supresion')?.titulo).toBe('1 certificado de supresión en espera');
+
+    expect((await poner({ authorization: `Bearer ${skyToken}` }, true)).statusCode).toBe(403);
+    expect((await poner(admin(), 'si')).statusCode).toBe(400);
+    correo.falla = true;
+    expect((await poner(admin(), true)).json().envio).toBe(true);
+    await supresionesTick();
+    // Un primer fallo no lo da por vencido, aunque llevara 40 días esperando.
+    expect((await leer()).json().enEspera).toHaveLength(1);
+    correo.falla = false;
+    await supresionesTick();
+    expect(certificados(ws)).toBe(1);
+    expect((await leer()).json()).toEqual({ envio: true, enEspera: [] });
+  });
+
   it('si el certificado no sale, el contacto espera al reintento y como mucho 30 días', async () => {
     const [a, b] = [cuenta('Reintento'), cuenta('Nunca sale')];
     const contacto = (ws: WorkspaceRow) => negocioGet<{ contacto: string | null }>('SELECT contacto FROM supresiones WHERE workspace_id = ?', ws.id)!.contacto;
@@ -383,10 +415,13 @@ describe('suprimir', () => {
     // Se conservan la factura (con su copia de los datos) y la aceptación del contrato.
     expect(negocioGet('SELECT id FROM workspace_invoices WHERE workspace_id = ?', ws.id)).toBeDefined();
     expect(negocioGet('SELECT id FROM aceptaciones_legales WHERE workspace_id = ?', ws.id)).toBeDefined();
-    // Certificado de usted al contacto guardado antes de borrar, con el plazo de las copias.
+    // Certificado al contacto guardado antes de borrar, con el plazo de las copias.
     const cert = correo.enviados.find((m) => m.kind === 'legal_supresion')!;
     expect(cert.to).toBe(`facturas@${ws.slug}.test`);
-    expect(cert.formal).toBe(true);
+    // Todo de tú y con el texto de Legal (22-12-2026).
+    expect(cert.paragraphs.join(' ')).not.toMatch(/\b(usted|le confirmamos|su cuenta|su correo:|sus webs|sus conversaciones|no tenía|a su nombre)\b/i);
+    expect(cert.paragraphs.join(' ')).toContain('Se conserva solo lo siguiente, bloqueado cuando la ley lo exige:');
+    expect(cert.paragraphs.join(' ')).toContain('no quedará en ellas ninguno de los datos suprimidos. Si antes se restaura una copia, la supresión se vuelve a aplicar.');
     expect(cert.paragraphs.join(' ')).toContain('copias de seguridad');
     expect(cert.paragraphs.join(' ')).toContain('Ley 25/2007');
   });

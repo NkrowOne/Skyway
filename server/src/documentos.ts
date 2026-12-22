@@ -32,7 +32,7 @@ import { getWorkspace, listWorkspaceUsers, negocioAll, negocioGet, negocioRun, t
 import { sinAcentos } from './documentosesquema';
 import { DOCUMENTOS_LEGALES, documentoLegal } from './legal';
 import { estadoLegalWeb, sincronizarLegalWeb, textoVigente } from './legalweb';
-import { CASOS, CasoId, Plantilla, coincideConPublicado, mismosSubencargados, plantillaDe, rellenar, tipoDocumento, tiposDePrueba } from './plantillasdocumentos';
+import { CASOS, CasoId, Plantilla, coincideConPublicado, mismosSubencargados, plantillaDe, rellenar, TIPOS_DOCUMENTO, tipoDocumento, tiposDePrueba } from './plantillasdocumentos';
 import { UserRow, WorkspaceRow } from './types';
 
 export type EstadoDocumento = 'borrador' | 'pendiente' | 'por_revisar' | 'firmado' | 'rechazado' | 'anulado' | 'archivado';
@@ -60,6 +60,8 @@ export interface DocumentoRow {
   updated_at: number;
   enviado_at: number | null;
   firmado_at: number | null;
+  /** Una autorización que el cliente ha retirado o que ha dejado de usarse: desde aquí cuentan sus 5 años. */
+  fin_uso_at: number | null;
   copia_pendiente: number;
 }
 export interface FicheroRow {
@@ -766,6 +768,24 @@ export function marcarConservar(docId: string, conservar: boolean, actor: Actor)
   return getDocumento(docId);
 }
 
+/** Los tipos cuyo plazo cuenta desde que se retiran o dejan de usarse, no desde el fin del contrato (Legal, 22-12-2026). */
+const TIPOS_CON_USO = TIPOS_DOCUMENTO.filter((t) => t.plazoDesdeUso).map((t) => t.id);
+
+/** El cliente retira su autorización, o ya no se usa. Se anota una vez: la primera fecha es la que cuenta. */
+export function marcarFinDeUso(docId: string, actor: Actor): DocumentoRow {
+  const d = getDocumento(docId);
+  if (!TIPOS_CON_USO.includes(d.tipo) || !['firmado', 'archivado'].includes(d.estado)) {
+    throw new DocumentoError(409, 'document_state', 'Solo se puede retirar una autorización firmada.');
+  }
+  if (d.fin_uso_at) return d;
+  const at = Date.now();
+  transaction(() => {
+    negocioRun('UPDATE documentos SET fin_uso_at = ?, updated_at = ? WHERE id = ?', at, at, docId);
+    evento(docId, 'fin_uso', actor, '', at);
+  });
+  return getDocumento(docId);
+}
+
 export function registrarDescarga(docId: string, clase: ClaseFichero, actor: Actor): void {
   evento(docId, 'descargado', actor, NOMBRE_FICHERO[clase]);
 }
@@ -1039,6 +1059,7 @@ const HECHOS: Record<string, string> = {
   archivado: 'Archivado',
   reclamacion_abierta: 'Reclamación abierta: no se borra',
   reclamacion_cerrada: 'Reclamación cerrada',
+  fin_uso: 'Autorización retirada o sin uso',
   justificante: 'Justificante emitido',
 };
 /** Hechos que no salen en el justificante: están en el historial, y el cliente puede pedirlo. */
@@ -1202,6 +1223,9 @@ function borrarDocumentos(ids: readonly { id: string }[]): number {
  * (cinco años; `plazos.ts`). Sin fin anotado y sin cuenta, cuentan desde su
  * último cambio. Si el cliente vuelve, `reanudarContratos` (`legal.ts`) quita
  * antes el fin anterior; lo firmado después de `corte` se queda en todo caso.
+ * Una autorización (`plazoDesdeUso`) cuenta desde que se retira o deja de
+ * usarse (`fin_uso_at`), aunque el contrato terminara antes: mientras la cuenta
+ * exista y nadie lo anote, se queda.
  * Las facturas y justificantes de pago archivados cuentan desde que se
  * guardaron, con su propio plazo (`cortePagos`, seis años).
  * Los de una cuenta viva, los propios de Nubimio y los que tienen una
@@ -1210,19 +1234,26 @@ function borrarDocumentos(ids: readonly { id: string }[]): number {
 export function purgarDocumentos(corte: number, cortePagos: number): number {
   const pagos = tiposDePrueba('pago');
   const esPago = `(estado = 'archivado' AND tipo IN (${lista(pagos)}))`;
+  // Con el fin de uso anotado manda esa fecha; sin él, solo espera si la cuenta sigue existiendo.
+  const porUso = `(tipo IN (${lista(TIPOS_CON_USO)}) AND estado IN ('firmado', 'archivado') AND (fin_uso_at IS NOT NULL OR workspace_id IN (SELECT id FROM workspaces)))`;
   return borrarDocumentos(
     negocioAll<{ id: string }>(
       `SELECT id FROM documentos
-        WHERE workspace_id IS NOT NULL AND conservar = 0 AND NOT ${esPago}
+        WHERE workspace_id IS NOT NULL AND conservar = 0 AND NOT ${esPago} AND NOT ${porUso}
           AND ((COALESCE(firmado_at, created_at) < ? AND workspace_id IN (SELECT workspace_id FROM contratos_fin WHERE fin_at < ?))
             OR (updated_at < ? AND workspace_id NOT IN (SELECT id FROM workspaces) AND workspace_id NOT IN (SELECT workspace_id FROM contratos_fin)))
+       UNION ALL
+       SELECT id FROM documentos WHERE workspace_id IS NOT NULL AND conservar = 0 AND ${porUso} AND fin_uso_at < ?
        UNION ALL
        SELECT id FROM documentos
         WHERE workspace_id IS NOT NULL AND conservar = 0 AND ${esPago} AND created_at < ?
           AND (workspace_id IN (SELECT workspace_id FROM contratos_fin) OR workspace_id NOT IN (SELECT id FROM workspaces))`,
       ...pagos,
+      ...TIPOS_CON_USO,
       corte,
       corte,
+      corte,
+      ...TIPOS_CON_USO,
       corte,
       ...pagos,
       cortePagos,
@@ -1264,6 +1295,8 @@ export function suprimirDocumentos(workspaceId: string): number {
   );
   negocioRun('DELETE FROM documento_codigos WHERE documento_id IN (SELECT id FROM documentos WHERE workspace_id = ?)', workspaceId);
   negocioRun("UPDATE documentos SET notas = '', visible = 0 WHERE workspace_id = ?", workspaceId);
+  // Sin web que enseñar, sus autorizaciones dejan de usarse hoy.
+  negocioRun(`UPDATE documentos SET fin_uso_at = COALESCE(fin_uso_at, ?) WHERE workspace_id = ? AND tipo IN (${lista(TIPOS_CON_USO)})`, Date.now(), workspaceId, ...TIPOS_CON_USO);
   return n;
 }
 

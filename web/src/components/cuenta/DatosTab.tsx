@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Check, Circle, Download } from 'lucide-react';
 import { api } from '../../api';
 import { EstadoDatos, Exportacion, Supresion, Via, avisoArchivados, pasosDe, pideRenuncia, queQueda, textoFin, textoStripe, viasPosibles } from '../../datosCliente';
@@ -189,6 +189,11 @@ function SupresionDatos({ workspaceId, nombre, estado, onChanged }: { workspaceI
             <StatusBadge tone={s.estado === 'hecha' ? 'ok' : 'warn'} label={s.estado === 'hecha' ? 'Terminada' : 'Pendiente'} />
             <span>{s.hechaEn ? `Suprimidos el ${fmtDate(s.hechaEn)}` : `Pedida el ${fmtDate(s.pedidaEn)}`}</span>
             {s.certificadoEn && <span>Certificado enviado el {fmtDate(s.certificadoEn)}</span>}
+            {s.certificadoEnEspera && (
+              <Link to="/client-area#certificados" className="font-medium text-acc-soft hover:underline">
+                Certificado en espera
+              </Link>
+            )}
           </div>
           <ul className="flex flex-wrap gap-x-4 gap-y-1">
             {pasosDe(s).map((p) => (

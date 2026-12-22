@@ -5,7 +5,7 @@ const DIA = 86_400_000;
 const AHORA = Date.UTC(2027, 0, 20, 12);
 const estado = (e: Partial<EstadoDatos> = {}): EstadoDatos => ({ finContrato: AHORA - DIA, descargaHasta: AHORA + 29 * DIA, deuda: false, archivadosQueSeBorran: 0, supresion: null, ...e });
 const supresion = (s: Partial<Supresion> = {}): Supresion => ({
-  estado: 'hecha', motivo: null, pasos: {}, deuda: false, anonimizada: true, pedidaEn: 1, hechaEn: 2, certificadoEn: 3, cobroCerradoEn: null, stripe: null, ...s,
+  estado: 'hecha', motivo: null, pasos: {}, deuda: false, anonimizada: true, pedidaEn: 1, hechaEn: 2, certificadoEn: 3, certificadoEnEspera: false, cobroCerradoEn: null, stripe: null, ...s,
 });
 
 describe('pestaña «Datos» de la cuenta', () => {

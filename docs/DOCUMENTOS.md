@@ -73,6 +73,10 @@ borran la ficha, las firmas y los PDF. Las facturas y justificantes archivados (
 que se guardaron. «Reclamación abierta» (`conservar`) lo impide, también en un borrador. Los documentos propios de
 Nubimio no se borran solos.
 
+La autorización para mostrar la web (`plazoDesdeUso`), cinco años desde que el cliente la retira o deja de
+usarse, no desde el fin del contrato (Legal, 22-12-2026). Se anota con `PATCH /api/documentos/:id`
+`{ finUso: true }`, y la supresión lo anota sin intervención manual. Sin firmar no se conserva.
+
 Al suprimir los datos de un cliente se queda lo firmado, lo que tiene una reclamación abierta y, de los
 archivados, solo los tipos con `prueba` (`contrato` o `pago`) en `TIPOS_DOCUMENTO`. Un tipo nuevo que pruebe algo
 tiene que llevarla; sin ella, el documento archivado se borra (Legal, 22-12-2026).

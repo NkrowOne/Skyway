@@ -26,7 +26,8 @@
  * - Documentos y contratos (`documentos`, con sus PDF): igual que las
  *   aceptaciones, 5 años desde el fin. Con una reclamación abierta no se borran,
  *   y los propios de Nubimio (contratos con proveedores), tampoco. Las facturas
- *   y justificantes archivados, 6 años desde que se guardaron.
+ *   y justificantes archivados, 6 años desde que se guardaron. La autorización
+ *   para mostrar la web, 5 años desde que se retira o deja de usarse.
  * - Facturas (`workspace_invoices`): nunca se borran solas. Pasados 6 años
  *   desde su emisión se abre un aviso para revisarlas con el asesor.
  * - Gastos (`gastos`, con sus justificantes): igual que las facturas.

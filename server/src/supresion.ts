@@ -7,7 +7,7 @@
  * Dos pasos, los dos del administrador con la sesión del navegador:
  * 1. **Terminar el contrato** (`terminarContrato`): anota el fin en
  *    `contratos_fin` (desde ahí cuentan los 5 años de las aceptaciones) y
- *    avisa al cliente, de usted, de que puede descargar sus datos y pedir el
+ *    avisa al cliente de que puede descargar sus datos y pedir el
  *    código de traslado de sus dominios antes de la supresión.
  * 2. **Suprimir** (`pedirSupresion`): exige el contrato terminado, la entrega
  *    de los datos (una exportación descargada por el cliente) o su renuncia por
@@ -33,8 +33,9 @@
  *    d. Stripe: se elimina su ficha de cliente (`stripeficha.ts`) y se queda el
  *       historial de cobros, 6 años. Con deuda o algo abierto en Stripe espera
  *       sin detener lo demás, y el certificado lo dice.
- *    e. Certificado: fila en `supresiones` y correo de usted al contacto que
- *       se guardó antes de borrar nada. Una vez enviado, la fila se queda sin
+ *    e. Certificado: fila en `supresiones` y correo al contacto que se guardó
+ *       antes de borrar nada. Espera hasta que la administración active el
+ *       envío (`envioCertificados`, apagado de fábrica). Una vez enviado, la fila se queda sin
  *       el contacto ni el nombre: solo el código de cliente (Ciberseguridad).
  * Se conservan `aceptaciones_legales` y los documentos firmados (5 años), `audit_log` (12 meses, solo
  * administración), las facturas (6 años) y `captacion_bajas` (huella).
@@ -67,6 +68,8 @@ import {
   transaction,
   workspaceHasInvoices,
   deleteWorkspace,
+  getSetting,
+  setSetting,
 } from './db';
 import { dockerAvailable } from './docker/client';
 import {
@@ -101,6 +104,8 @@ export const DIAS_DESCARGA = 30;
 export const DIAS_PARA_SUPRIMIR = 30;
 /** Si el certificado no se puede enviar, el contacto y el nombre no esperan más que esto. */
 export const DIAS_ESPERA_CERTIFICADO = 30;
+/** Ajuste con la fecha en que la administración activó el envío de los certificados; sin él, esperan. */
+const AJUSTE_ENVIO = 'supresionEnvioCertificados';
 /** Con deuda, lo máximo que se guardan los datos para cobrar (art. 1964.2 CC). */
 export const MESES_PARA_COBRAR = 60;
 /** Lo que queda en `nombre` cuando la supresión se cierra. */
@@ -175,6 +180,8 @@ export function vistaSupresion(s: SupresionRow) {
     pedidaEn: s.created_at,
     hechaEn: s.hecha_at,
     certificadoEn: s.certificado_at,
+    // Hecha, con a quién enviarlo y sin salir todavía.
+    certificadoEnEspera: s.estado === 'hecha' && !s.certificado_at && !!s.contacto,
     cobroCerradoEn: s.cobro_cerrado_at,
     // null: no tenía ficha en Stripe.
     stripe: fichaStripe(s) ? { eliminada: false, motivo: s.stripe_motivo } : s.stripe_estado === 'eliminada' ? { eliminada: true, motivo: null } : null,
@@ -247,13 +254,12 @@ export async function terminarContrato(workspaceId: string, at = Date.now()): Pr
       to: contacto,
       kind: 'legal_fin_contrato',
       workspaceId,
-      formal: true,
-      subject: 'Fin de los servicios y sus datos',
+      subject: 'Fin de los servicios y tus datos',
       heading: 'Fin de los servicios',
       paragraphs: [
-        `Los servicios de su cuenta han terminado el ${fechaEs(finAt)}.`,
-        `Hasta el ${fechaEs(Date.now() + DIAS_DESCARGA * DAY_MS)} puede descargar una copia de sus datos desde el Área de clientes, sin coste y tantas veces como necesite. Después los suprimiremos en un plazo máximo de ${DIAS_PARA_SUPRIMIR} días, o antes si nos lo pide por escrito.`,
-        'Si tiene dominios registrados a través de nosotros, usted es su titular: puede pedirnos el código de traslado para llevarlos a otro proveedor. Basta con responder a este correo.',
+        `Los servicios de tu cuenta han terminado el ${fechaEs(finAt)}.`,
+        `Hasta el ${fechaEs(Date.now() + DIAS_DESCARGA * DAY_MS)} puedes descargar una copia de tus datos desde el Área de clientes, sin coste y tantas veces como necesites. Después los suprimiremos en un plazo máximo de ${DIAS_PARA_SUPRIMIR} días, o antes si nos lo pides por escrito.`,
+        'Si tienes dominios registrados a través de nosotros, tú eres su titular: puedes pedirnos el código de traslado para llevarlos a otro proveedor. Basta con responder a este correo.',
       ],
       action: base ? { label: 'Descargar mis datos', url: `${base}/clientes/datos` } : undefined,
       footnote: 'Conservaremos bloqueados las facturas y los datos que exige la ley durante los plazos legales.',
@@ -601,19 +607,43 @@ async function pasoStripe(supresionId: string, ahora: number): Promise<void> {
   if (eliminada) auditSystem('supresion_stripe', 'ficha de cliente eliminada', { type: 'workspace', id: s.workspace_id });
 }
 
+/** Desde cuándo se envían los certificados (ms), o null si esperan. Falla cerrado: sin un valor válido, esperan. */
+export function envioCertificados(): number | null {
+  const desde = Number(getSetting(AJUSTE_ENVIO));
+  return Number.isFinite(desde) && desde > 0 ? desde : null;
+}
+
+/** Activa o detiene el envío de los certificados (Legal, 22-12-2026). Al activarlo, `supresionesTick` envía los que esperan. */
+export function activarEnvioCertificados(activo: boolean, ahora = Date.now()): void {
+  if (activo === (envioCertificados() !== null)) return;
+  setSetting(AJUSTE_ENVIO, activo ? String(ahora) : null);
+}
+
+/** Supresiones hechas cuyo certificado no ha salido. Solo el código: el contacto no se enseña. */
+export function certificadosEnEspera(): { id: string; codigo: string | null; hechaEn: number }[] {
+  return negocioAll(
+    "SELECT id, codigo, hecha_at AS hechaEn FROM supresiones WHERE estado = 'hecha' AND certificado_at IS NULL AND contacto IS NOT NULL ORDER BY hecha_at",
+  );
+}
+
 /**
  * Envía el certificado si falta y, en cuanto ya no hace falta, vacía el
  * contacto, el nombre y el texto de la renuncia (también en el registro de correo): la fila queda como
  * prueba solo con el código de cliente. Si el certificado no puede salir, se
- * vacían igualmente a los `DIAS_ESPERA_CERTIFICADO` días.
+ * vacían igualmente a los `DIAS_ESPERA_CERTIFICADO` días. Con el envío sin
+ * activar, el certificado queda en espera y el contacto se conserva: sin él no
+ * habría a quién enviarlo.
  */
 async function cerrarSupresion(s: SupresionRow, ahora = Date.now()): Promise<void> {
   // Un fallo pasajero de Stripe no es un pago pendiente: se espera un día antes de decirlo.
   const esperaStripe = !s.certificado_at && s.stripe_estado === 'fallo' && ahora - (s.hecha_at ?? ahora) < MARGEN_CERTIFICADO_STRIPE_MS;
   if (esperaStripe) return;
+  const envio = envioCertificados();
+  if (!s.certificado_at && s.contacto && envio === null) return;
   if (!s.certificado_at) await enviarCertificado(s);
   const f = negocioGet<SupresionRow>('SELECT * FROM supresiones WHERE id = ?', s.id)!;
-  const caducado = ahora - (f.hecha_at ?? ahora) >= DIAS_ESPERA_CERTIFICADO * DAY_MS;
+  // Al activar el envío, los que esperaban tienen su plazo entero para salir.
+  const caducado = ahora - Math.max(f.hecha_at ?? ahora, envio ?? 0) >= DIAS_ESPERA_CERTIFICADO * DAY_MS;
   if (f.contacto && !f.certificado_at && !caducado) return;
   if (f.contacto) negocioRun("UPDATE mail_log SET to_addr = '' WHERE kind = 'legal_supresion' AND to_addr = ?", f.contacto);
   // La renuncia es texto libre y puede nombrar a alguien: queda que la hubo y su fecha.
@@ -621,18 +651,18 @@ async function cerrarSupresion(s: SupresionRow, ahora = Date.now()): Promise<voi
   negocioRun('UPDATE supresiones SET contacto = NULL, nombre = ?, entrega = ? WHERE id = ?', NOMBRE_SUPRIMIDO, entrega, f.id);
 }
 
-/** Certificado de supresión: correo de usted al contacto guardado antes de borrar. */
+/** Certificado de supresión: correo al contacto guardado antes de borrar. */
 async function enviarCertificado(s: SupresionRow): Promise<void> {
   if (!s.contacto || !mailReady()) return;
   const pasos: Pasos = JSON.parse(s.pasos);
   const hecha = s.hecha_at ?? Date.now();
   const borrado = [
-    'Los datos de su cuenta y de las personas con acceso, sus accesos y sus claves.',
+    'Los datos de tu cuenta y de las personas con acceso, sus accesos y sus claves.',
     pasos.correo?.sinCorreo
-      ? 'No tenía correo con nosotros.'
-      : `Su correo: ${pasos.correo?.dominios ?? 0} dominio(s) con sus buzones y su contenido.`,
-    `Sus webs y aplicaciones: ${pasos.proyectos?.proyectos ?? 0} proyecto(s), con sus ficheros, bases de datos y copias.`,
-    'Sus conversaciones de WhatsApp, solicitudes y el detalle de los correos enviados.',
+      ? 'No tenías correo con nosotros.'
+      : `Tu correo: ${pasos.correo?.dominios ?? 0} dominio(s) con sus buzones y su contenido.`,
+    `Tus webs y aplicaciones: ${pasos.proyectos?.proyectos ?? 0} proyecto(s), con sus ficheros, bases de datos y copias.`,
+    'Tus conversaciones de WhatsApp, solicitudes y el detalle de los correos enviados.',
   ];
   const documentos = documentosConservados(s.workspace_id);
   const fichaPendiente = fichaStripe(s) !== null;
@@ -654,13 +684,12 @@ async function enviarCertificado(s: SupresionRow): Promise<void> {
     to: s.contacto,
     kind: 'legal_supresion',
     workspaceId: null,
-    formal: true,
-    subject: 'Certificado de supresión de sus datos',
+    subject: 'Certificado de supresión de tus datos',
     heading: 'Certificado de supresión',
     paragraphs: [
-      `Le confirmamos que el ${fechaEs(hecha)} se suprimieron los datos de la cuenta «${s.nombre}» en ${brandName()}.`,
+      `Te confirmamos que el ${fechaEs(hecha)} se suprimieron los datos de la cuenta «${s.nombre}» en ${brandName()}.`,
       `Se ha suprimido: ${borrado.join(' ')}`,
-      `Se conserva, bloqueado y solo para cumplir la ley: ${conservado.join(' ')}`,
+      `Se conserva solo lo siguiente, bloqueado cuando la ley lo exige: ${conservado.join(' ')}`,
       ...(fichaPendiente
         ? ['Tu ficha de cliente en Stripe se eliminará cuando se resuelvan los pagos pendientes.']
         : s.stripe_estado === 'eliminada'
@@ -668,8 +697,8 @@ async function enviarCertificado(s: SupresionRow): Promise<void> {
               'Hemos eliminado tu ficha de cliente en Stripe, el servicio de pago. El historial de tus pagos se conserva durante 6 años como justificante de las facturas. Stripe conserva además, como responsable, los datos que le exige la ley.',
             ]
           : []),
-      `Las copias de seguridad caducan automáticamente: como tarde el ${fechaEs(hecha + DIAS_COPIAS * DAY_MS)} no quedará ningún dato en ellas. Si antes hubiera que restaurar una copia, la supresión se vuelve a aplicar.`,
-      'Los dominios registrados a su nombre siguen siendo suyos: si no los ha trasladado, puede pedirnos el código de traslado respondiendo a este correo.',
+      `Las copias de seguridad caducan automáticamente: como tarde el ${fechaEs(hecha + DIAS_COPIAS * DAY_MS)} no quedará en ellas ninguno de los datos suprimidos. Si antes se restaura una copia, la supresión se vuelve a aplicar.`,
+      'Los dominios registrados a tu nombre siguen siendo tuyos: si no los has trasladado, puedes pedirnos el código de traslado respondiendo a este correo.',
     ],
     details: [
       { label: 'Referencia', value: s.id },
