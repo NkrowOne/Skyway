@@ -31,6 +31,15 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test
+      # Las visitas de las webs, con el Traefik del compose: que ni la IP ni un
+      # secreto lleguen al registro de accesos (docs/VISITAS.md).
+      - name: visitas con Traefik
+        run: |
+          imagen="$(sed -n 's/^ *image: *\(traefik:.*\)$/\1/p' docker-compose.yml)"
+          id="$(docker create "$imagen")"
+          docker cp "$id:/usr/local/bin/traefik" "$RUNNER_TEMP/traefik"
+          docker rm "$id"
+          TRAEFIK_BIN="$RUNNER_TEMP/traefik" npm run test -w server -- test/visitas-traefik.test.ts
       - run: npm run build
 
   # La imagen del panel tal como la construye el servidor (`skyway update`). Las

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, ChevronRight, Cpu, FileText, Globe, HardDrive, Network, Plus, Power, Share2, X } from 'lucide-react';
+import { AlertTriangle, BarChart3, ChevronRight, Cpu, FileText, Globe, HardDrive, Network, Plus, Power, Share2, X } from 'lucide-react';
 import { api } from '../../api';
 import {
   AutoDeployStatus,
@@ -106,6 +106,7 @@ interface FormState {
   alertsMuted: boolean;
   autoDeploy: boolean;
   autoImportEnv: boolean;
+  visitas: boolean;
   healthcheckPath: string;
   replicas: string;
   volumePaths: string[];
@@ -142,6 +143,7 @@ function formFromService(service: Service): FormState {
     // Opt-out: ausente = activado (solo `false` lo desactiva).
     autoDeploy: (cfg as any).autoDeploy !== false,
     autoImportEnv: cfg.autoImportEnv !== false,
+    visitas: !!cfg.visitas,
     healthcheckPath: cfg.healthcheckPath ?? '',
     replicas: String((cfg as any).replicas ?? 1),
     volumePaths: ((cfg as any).volumes ?? []).map((v: { containerPath: string }) => v.containerPath),
@@ -299,6 +301,7 @@ export default function ServiceSettingsTab({
               replicas: Math.max(1, Number(form.replicas) || 1),
               deployStrategy: form.deployStrategy,
               stopCommand: form.stopCommand.trim() || null,
+              visitas: form.visitas,
             }
           : {}),
       };
@@ -608,6 +611,26 @@ export default function ServiceSettingsTab({
                 onNeedsRedeploy?.();
               }}
             />
+          </SectionCard>
+        )}
+
+        {!isDb && form.domains.length > 0 && (
+          <SectionCard icon={<BarChart3 size={14} aria-hidden />} iconClass="text-txt" title="Visitas">
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-line bg-surface px-3 py-2.5">
+              <input
+                type="checkbox"
+                checked={form.visitas}
+                onChange={(e) => set('visitas', e.target.checked)}
+                className="mt-0.5 h-[15px] w-[15px] shrink-0 accent-acc max-sm:h-4 max-sm:w-4"
+              />
+              <span className="text-sm">
+                <span className="font-medium">Contar las visitas de esta web</span>
+                <span className="mt-1 block text-xs leading-relaxed text-subtle">
+                  Se cuentan en el servidor, sin cookies y sin guardar la IP. El cliente las consulta en su Área de clientes cuando ha
+                  aceptado el contrato de encargo.
+                </span>
+              </span>
+            </label>
           </SectionCard>
         )}
 

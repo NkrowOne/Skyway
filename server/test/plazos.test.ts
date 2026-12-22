@@ -66,6 +66,8 @@ describe('tabla de plazos', () => {
       declaraciones: 60,
       documentos: 60,
       facturas: 72,
+      visitas: 25,
+      visitas_detalle: 13,
       justificantes: 72,
       gastos: 72,
       asistente: 73,

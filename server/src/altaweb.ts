@@ -257,8 +257,8 @@ const ENLACE_BUZON_HORAS = ATENCION_DIAS * 24;
 /** El formato que admite Mailway para un buzón; `configuration@` se lo reserva. */
 const BUZON_RE = /^(?!.*\.\.)[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$/;
 const BUZON_RESERVADO = 'configuration';
-/** Las webs del alta cuentan visitas: el aviso legal lo dice solo si es así. */
-const CUENTA_VISITAS = false;
+/** Las webs del alta cuentan visitas, y su aviso legal lo dice: las dos cosas van siempre juntas. */
+const CUENTA_VISITAS = true;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 /** Un dominio propio cualquiera (no solo .es/.com: el cliente puede tener un .net o un .cat). */
 const DOMINIO_PROPIO_RE = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$/;
@@ -977,6 +977,7 @@ async function asegurarWeb(a: AltaRow): Promise<AltaRow> {
     image: imagenServidorWeb(),
     port: 80,
     staticSite: redirecciones.length > 0 ? { redirecciones } : {},
+      visitas: CUENTA_VISITAS ? 'auto' : false,
     healthcheckPath: '/.skyway/health',
     domains,
     dominiosSinPareja: sinPareja.length > 0 ? sinPareja : undefined,

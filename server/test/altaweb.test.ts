@@ -407,6 +407,8 @@ describe('página del dominio (portal)', () => {
     const servicio = getService(a.servicio_id!)!;
     expect(getProject(servicio.project_id)!.workspace_id).toBe(workspaceId);
     expect((servicio.config as ImageConfig).domains).toContain('hornosevilla.es');
+    // Cuenta visitas, y su aviso legal lo dice.
+    expect(servicio.config).toMatchObject({ visitas: 'auto' });
     // Las direcciones de su web anterior siguen con la web definitiva.
     expect((servicio.config as ImageConfig).staticSite).toEqual({ redirecciones: [{ desde: '/productos/*', hacia: '/' }] });
     expect(despliegues.servicios).toContain(servicio.id);
@@ -662,8 +664,7 @@ describe('aviso legal de la web', () => {
     expect(pagina).toContain('Registro Mercantil de Madrid');
     expect(pagina).toContain('Colegio profesional: Colegio de Ópticos y número de colegiado: 123.');
     expect(pagina).toContain('Centro sanitario n.º CS 123. Órgano supervisor: Consejería de Sanidad.');
-    // Mientras las webs del alta no cuenten visitas, no lo dice.
-    expect(pagina).not.toContain('Estadísticas de visitas');
+    expect(pagina).toContain('Estadísticas de visitas');
     expect((await confirmarAviso(token)).status).toBe(409);
   });
 

@@ -1,6 +1,7 @@
 import { iniciarRepasoCuadreStripe } from './stripecuadre';
 import { iniciarRepasoQonto } from './transferencias';
 import { iniciarLegalWeb } from './legalweb';
+import { iniciarVisitas } from './visitas';
 import { FastifyInstance } from 'fastify';
 import { buildApp } from './app';
 import { prepararSecretos } from './ajustessecretos';
@@ -139,6 +140,8 @@ async function main(): Promise<void> {
   iniciarRepasoQonto();
   // Versión de los documentos legales: se lee de la web al arrancar y cada 15 minutos.
   iniciarLegalWeb();
+  // Visitas de las webs: el registro de Traefik se lee y se cuenta cada minuto.
+  if (conDocker) iniciarVisitas((msg) => app.log.warn(msg));
   auditSystem('server_started', `v${config.version}`);
 
   installProcessHandlers(app);

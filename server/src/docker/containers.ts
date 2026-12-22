@@ -11,6 +11,7 @@ import { RedCompartida, redesCompartidas } from '../shares';
 import { tlsEnabled } from '../tls';
 import { ContainerState, ProjectRow, ServiceRow, ServiceRuntime, ServiceStats } from '../types';
 import { lineSplitter } from '../util';
+import { mideVisitas, rutasMedidas } from '../visitasregla';
 
 export function containerName(project: ProjectRow, service: ServiceRow): string {
   return `skyway-${project.slug}-${service.slug}`;
@@ -599,6 +600,9 @@ export function traefikServiceName(project: ProjectRow, service: ServiceRow): st
   return `skyway-${project.slug}-${service.slug}`;
 }
 
+/** Final del nombre del router de las rutas que se miden, cuando no es toda la web (visitas.ts). */
+export const SUFIJO_MEDIDA = '-medida';
+
 /**
  * Hosts normalizados del router (minúsculas, sin repetidos y ordenados) y su
  * nombre: el base más una huella de los hosts.
@@ -619,15 +623,18 @@ export function traefikServiceName(project: ProjectRow, service: ServiceRow): st
  * contenedor anterior a esas páginas (o con otra definición de ellas) y el
  * nuevo publican los mismos hosts con routers de distinto nombre, que conviven
  * hacia el mismo servicio. Con las páginas desactivadas, la huella es solo la
- * de los hosts, como antes.
+ * de los hosts, como antes. También entra cómo mide sus visitas
+ * (`visitasregla.ts`), que cambia las etiquetas del router que sirve; sin
+ * medirlas, nada cambia en la huella.
  */
 export function traefikRouter(project: ProjectRow, service: ServiceRow, domains: string[]): { router: string; hosts: string[] } {
   const hosts = [...new Set(domains.map((d) => d.trim().toLowerCase()).filter(Boolean))].sort();
   const base = traefikServiceName(project, service);
   const errores = erroresDeServicio(base);
+  const medida = mideVisitas(service) ? `|visitas:${rutasMedidas(service).join(',')}` : '';
   const huella = crypto
     .createHash('sha256')
-    .update(hosts.join(',') + (errores ? `|${errores.middleware}` : ''))
+    .update(hosts.join(',') + (errores ? `|${errores.middleware}` : '') + medida)
     .digest('hex')
     .slice(0, 8);
   return { router: `${base}-${huella}`, hosts };
@@ -697,6 +704,25 @@ export function traefikLabels(
     .filter(Boolean)
     .join(',');
   labels[`traefik.http.services.${base}.loadbalancer.server.port`] = String(port);
+  // Visitas: el registro de accesos está apagado en los puntos de entrada
+  // (docker-compose.yml) y se enciende solo en el router que sirve esta web.
+  if (mideVisitas(service)) {
+    const sirve = `traefik.http.routers.${router}${tls ? '-secure' : ''}`;
+    const solo = rutasMedidas(service);
+    if (solo.length === 0) {
+      labels[`${sirve}.observability.accesslogs`] = 'true';
+    } else {
+      // Solo unas rutas: un gemelo con registro para ellas, y el principal sin
+      // él. La regla del gemelo es más larga, así que Traefik lo elige antes. Lo
+      // que no esté en la lista (un enlace secreto) nunca llega al registro.
+      const medida = `traefik.http.routers.${router}${SUFIJO_MEDIDA}`;
+      for (const [clave, valor] of Object.entries(labels)) {
+        if (clave.startsWith(`${sirve}.`)) labels[`${medida}${clave.slice(sirve.length)}`] = valor;
+      }
+      labels[`${medida}.rule`] = `(${rule}) && (${solo.map((r) => (r === '/' ? 'Path(`/`)' : `PathPrefix(\`${r}\`)`)).join(' || ')})`;
+      labels[`${medida}.observability.accesslogs`] = 'true';
+    }
+  }
   return labels;
 }
 

@@ -73,6 +73,7 @@ import { EnvFileSource, envImportContextFor, fetchRepoEnvFiles, finalizeEnvImpor
 import { GithubError, parseGithubSlug } from '../github/client';
 import { resolveGitToken } from '../github/resolve';
 import { rateLimit } from '../ratelimit';
+import { RUTA_MEDIDA_RE } from '../visitasregla';
 import { dockerAvailable } from '../docker/client';
 import { checkDomain } from '../domains';
 import {
@@ -394,6 +395,13 @@ const patchSchema = z.object({
             .nullable(),
         )
         .optional(),
+      // Visitas (visitas.ts). La ruta acaba dentro de una regla de Traefik: solo
+      // caracteres que no puedan salirse de ella.
+      visitas: z.boolean().optional(),
+      visitasSolo: z
+        .array(z.string().trim().regex(RUTA_MEDIDA_RE, 'Cada ruta empieza por «/» y solo lleva letras, números, guiones, puntos y barras.'))
+        .max(20, 'Se pueden indicar 20 rutas como máximo.')
+        .optional(),
       stopCommand: z.string().trim().max(1000, 'El comando al parar admite hasta 1000 caracteres.').nullable().optional(),
     })
     .optional(),
@@ -435,6 +443,7 @@ const INSTALACION_DEL_ADMINISTRADOR =
 const REDEPLOY_FIELDS = [
   'repoUrl', 'connectorId', 'githubInstallationId', 'branch', 'rootDir', 'dockerfilePath', 'builder', 'startCmd', 'buildCmd', 'port',
   'domains', 'hostPort', 'version', 'image', 'buildArgs', 'healthcheckPath', 'volumes', 'replicas', 'staticSite',
+  'visitas', 'visitasSolo',
 ] as const;
 
 /**
@@ -910,7 +919,7 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
         // Campos que no aplican a bases de datos: se ignoran sin efecto.
         // Ni la estrategia ni el comando al parar: una base de datos se despliega
         // siempre con una sola copia y su parada la gobierna el motor.
-        if (found.service.type === 'database' && ['replicas', 'healthcheckPath', 'deployStrategy', 'stopCommand'].includes(key)) continue;
+        if (found.service.type === 'database' && ['replicas', 'healthcheckPath', 'deployStrategy', 'stopCommand', 'visitas', 'visitasSolo'].includes(key)) continue;
         if (found.service.type !== 'database' && ['backupSchedule', 'backupRetention'].includes(key)) continue;
         // Un servicio git siempre escucha en un puerto: null no lo borra.
         if (key === 'port' && value === null && found.service.type === 'git') continue;
@@ -920,6 +929,14 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
         if (key === 'builder' && value === 'auto') normalized = undefined;
         if (key === 'deployStrategy' && value === 'auto') normalized = undefined;
         if (key === 'stopCommand' && value === '') normalized = undefined;
+        // Activado ya está bien como estuviera (Ajustes reenvía el campo). Sin el
+        // contrato de encargo aceptado, contar solo lo decide un administrador:
+        // para los demás, activarlo es dejarlo en automático (visitasregla.ts).
+        if (key === 'visitas' && value === true) normalized = oldCfg.visitas || (isAdmin ? true : 'auto');
+        if (key === 'visitasSolo') {
+          const rutas = [...new Set(value as string[])].sort();
+          normalized = rutas.length > 0 ? rutas : undefined;
+        }
         // Una base de datos nunca se para con menos de 10 s (`graciaParada` lo
         // aplica igualmente): se dice aquí en vez de guardar lo que no se usará.
         if (
