@@ -8,7 +8,7 @@
 > repos de GitHub y bases de datos sobre Docker, en un único servidor, con panel
 > web, métricas en vivo, dominios con TLS, backups y alertas.
 >
-> Versión de este documento: 0.59.0. Si el código y este documento discrepan,
+> Versión de este documento: 0.60.0. Si el código y este documento discrepan,
 > gana el código (`server/src/`).
 
 ---
@@ -1401,16 +1401,26 @@ Pasos, en este orden e idempotentes (`pasos` en la fila):
    abierta: la supresión termina, el certificado lo dice y `supresionesTick` lo
    repite cada hora. Si Stripe falla, el certificado espera un día. En
    `supresion.stripe`: `null` (sin ficha) o `{ eliminada, motivo }`.
-5. **Certificado**: correo de tú (`legal_supresion`) al contacto guardado
+5. **Borrado completo** (`borradoreal.ts`): el certificado no se envía hasta que lo
+   borrado deja de estar también en los ficheros. En la base del panel, SQLite
+   sobrescribe lo borrado (`secure_delete`), se vacía el registro de escritura y la base
+   se compacta una sola vez, en el primer arranque. En Mailway se lee `borradoReal` de
+   `GET /api/integrations/info`: motor, correo web, sus bases y ningún motor
+   anterior; el del motor lo pide la copia externa ([COPIAS.md](COPIAS.md) §9.2). Se
+   comprueba cada 15 minutos (`borrado_real_at`, y el motivo de la espera en
+   `borrado_real_falta`). A los 20 días sin terminar, aviso a la administración.
+6. **Certificado**: correo de tú (`legal_supresion`) al contacto guardado
    antes de borrar, con lo suprimido, lo conservado y por qué, la caducidad de
-   las copias (210 días, `DIAS_COPIAS`) y el código de traslado de los dominios.
+   las copias (210 días desde el borrado completo, `DIAS_COPIAS`) y el código de traslado de los dominios.
    El envío está apagado de fábrica (Legal, 22-12-2026): el certificado queda en
    espera (`certificadoEnEspera`), con el contacto guardado, y sale en «Pendiente» y en
    Área de clientes → «Certificados de supresión», donde se activa.
    `GET · PUT /api/supresiones/certificados` `{ envio }` (administrador con la sesión
-   del navegador) → `{ envio, enEspera: [{ id, codigo, hechaEn }] }`; al activarlo,
+   del navegador) → `{ envio, enEspera: [{ id, codigo, hechaEn }], fueraDePlazo }`; al activarlo,
    `supresionesTick` envía los que esperan.
-   Al enviarlo (o a los 30 días de la supresión o de activar el envío si no puede salir) se vacían el contacto, el
+   El contacto se guarda hasta 30 días después de enviarlo, o 90 desde la supresión si
+   no puede salir (Legal). `fueraDePlazo` lista las peticiones que pasan del plazo, con
+   su contacto, para escribir al cliente. Después se vacían el contacto, el
    nombre y el texto de la renuncia (queda su fecha), también en el registro de
    correo: queda el código de cliente. La
    auditoría lleva siempre el código, nunca el nombre.
@@ -5142,7 +5152,7 @@ distroless), el explorador lo indica y no está disponible.
 | POST | `/system/copias-externas/peticiones` | admin | `{accion: 'copia'\|'comprobar'}`, `{accion: 'ensayo', proyecto?, buzon?, ejecucion?}` (al menos uno de los dos primeros; docs/COPIAS.md §8.2) o `{accion: 'kit', alcance: 'todo'\|'skyway'\|'correo'\|'proyecto', proyecto?, ejecucion?}` → 202 `{ok, peticion}`: escribe la petición (temporal en `copias/` y renombrado a `copias/peticiones/`), que atiende la unidad `skyway-copias-peticiones` del host; el panel nunca ejecuta nada en el host. 400 `peticion_no_valida`; 404 `proyecto_no_encontrado`; 409 `copias_no_instaladas`, `copias_desactivadas` (sin la copia diaria activa no hay quien atienda) o `copias_ocupadas` (una petición pendiente o una operación en curso); 500 `peticion_no_registrada`. Audita `copias_externas_peticion` |
 | GET | `/system/copias-externas/kit` | admin + session | descarga el kit (ZIP con los datos cifrados de la copia: exige sesión de navegador, como `/system/backups/:file/download`). Solo el nombre de `kit.json` con su patrón, sin enlaces simbólicos. 404 `kit_no_disponible`. Audita `copias_externas_kit_descargado` |
 | POST | `/system/copias-externas/configuracion` | admin + session | destino de las copias desde el panel (docs/COPIAS.md §1.0): `{proveedor: 'drive'\|'backblaze'\|'otro', endpoint?, region?, bucket?, prefijo?, hora?, retencion?, claveId?, claveSecreta?, driveToken?, driveClienteId?, driveClienteSecreto?, contrasena?, avisoUrl?}` → 202. Cada secreto se cifra al momento con `copias/clave-publica.pem` (RSA-OAEP SHA-256, en bloques) y solo viaja cifrado en la petición; nunca se guarda en claro ni se devuelve. Con `drive`, `driveToken`, `driveClienteId` y `driveClienteSecreto` son obligatorios (cliente de Google propio, docs/COPIAS.md §1.6). La contraseña es obligatoria si el host no tiene una y se rechaza si ya la tiene (400 `contrasena_obligatoria`, `contrasena_guardada`). 400 `peticion_no_valida`; 409 `copias_no_preparadas` (sin clave pública del host: `sudo skyway copias preparar`) o `copias_ocupadas`. Audita `copias_externas_configuracion` (proveedor, bucket y carpeta) |
-| POST | `/system/copias-externas/ajustes` | admin + session | `{hora?, retencion?, avisoUrl? \| quitarAviso?}` → 202; el vigilante externo va cifrado igual. 409 `copias_no_instaladas`, `copias_no_preparadas`, `copias_ocupadas`. Audita `copias_externas_ajustes` |
+| POST | `/system/copias-externas/ajustes` | admin + session | `{hora?, retencion?, avisoUrl? \| quitarAviso?, borradoCorreo?}` → 202; el vigilante externo va cifrado igual. 409 `copias_no_instaladas`, `copias_no_preparadas`, `copias_ocupadas`. Audita `copias_externas_ajustes` |
 | DELETE | `/system/copias-externas/kit` | admin | borra el kit y `kit.json` (si el nombre de `kit.json` no es válido, solo `kit.json`). 404 `kit_no_disponible`, 409 `kit_en_preparacion`, 500 `kit_no_eliminado`. Audita `copias_externas_kit_eliminado` |
 | GET | `/settings` | admin | ajustes (secretos como booleanos) + `traefikAcme: {status: ok/missing/invalid/unknown, email}` (correo real de Traefik) + `defaults.keepImages` |
 | PUT | `/settings` | admin | guarda ajustes (dominio, TLS, token GitHub, alertas, `keepImages` 1–50 o vacío → 400 `invalid_keep_images`); `rootDomain` debe ser un nombre de host válido o vacío; `serverIpv6`, una IPv6 sin identificador de zona (`fe80::1%eth0` da 400: ningún DNS la publica) o vacía |

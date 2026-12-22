@@ -30,11 +30,14 @@ import { startAutoDeploy, stopAutoDeploy } from './autodeploy';
 import { startServerWatch, stopServerWatch } from './servers';
 import { migrarVinculosACuentas } from './mailwaycuentas';
 import { limpiarTemporales } from './sitios';
+import { compactarBaseUnaVez } from './borradoreal';
 import { importarSupresionesTrasRestaurar, revisarSupresiones } from './supresion';
 
 async function main(): Promise<void> {
   ensureDataDirs();
   initDb();
+  // Antes de escuchar: bloquea la base mientras dura. Una sola vez.
+  if (compactarBaseUnaVez() === 'fallo') console.warn('No se ha podido compactar la base de datos: se repite en el próximo arranque.');
   // RGPD 2: tras restaurar una copia, las supresiones posteriores se vuelven a aplicar (Legal).
   importarSupresionesTrasRestaurar(config.dataDir);
   revisarSupresiones();

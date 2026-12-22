@@ -224,6 +224,8 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
   contrato_reanudado: { cat: 'account', admin: 'El cliente ha vuelto: el fin de contrato anterior deja de contar' },
   supresion_pedida: { cat: 'account', admin: 'Supresión de datos pedida' },
   supresion_hecha: { cat: 'account', admin: 'Datos suprimidos' },
+  supresion_borrado_real: { cat: 'account', admin: 'Borrado completo de los datos suprimidos comprobado' },
+  supresion_sin_certificado: { cat: 'account', admin: 'Plazo del certificado de supresión vencido sin enviarlo' },
   supresion_pendiente: { cat: 'account', admin: 'Supresión de datos pendiente' },
   supresion_reabierta: { cat: 'account', admin: 'Supresión de datos reabierta tras restaurar una copia' },
   supresion_cobro_cerrado: { cat: 'account', admin: 'Borrados los datos que se guardaban para cobrar' },

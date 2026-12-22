@@ -227,11 +227,12 @@ const ajustesSchema = z
     retencion: retencionSchema.optional(),
     avisoUrl: avisoUrlSchema.optional(),
     quitarAviso: z.literal(true, { errorMap: () => ({ message: '«quitarAviso» solo admite el valor true.' }) }).optional(),
+    borradoCorreo: z.boolean({ invalid_type_error: '«borradoCorreo» solo admite true o false.' }).optional(),
   })
-  .strict('Los ajustes solo admiten la hora, la retención y el vigilante externo.')
+  .strict('Los ajustes solo admiten la hora, la retención, el vigilante externo y el borrado del correo eliminado.')
   .refine((d) => !(d.avisoUrl !== undefined && d.quitarAviso), 'Indica una URL del vigilante externo o retíralo, no las dos cosas.')
   .refine(
-    (d) => d.hora !== undefined || d.retencion !== undefined || d.avisoUrl !== undefined || d.quitarAviso,
+    (d) => d.hora !== undefined || d.retencion !== undefined || d.avisoUrl !== undefined || d.quitarAviso || d.borradoCorreo !== undefined,
     'Indica al menos un ajuste que cambiar.',
   );
 
@@ -514,6 +515,7 @@ export async function copiasExternasRoutes(app: FastifyInstance): Promise<void> 
         hora: body.hora,
         retencion: body.retencion,
         quitarAviso: body.quitarAviso,
+        borradoCorreo: body.borradoCorreo,
         cifrado: body.avisoUrl !== undefined ? { avisoUrl: cifrarParaHost(clave, body.avisoUrl) } : {},
       };
       const user = currentUser(req);
@@ -533,6 +535,7 @@ export async function copiasExternasRoutes(app: FastifyInstance): Promise<void> 
         body.retencion ? `retención ${body.retencion.diarias}/${body.retencion.semanales}/${body.retencion.mensuales}` : null,
         body.avisoUrl !== undefined ? 'vigilante externo configurado' : null,
         body.quitarAviso ? 'vigilante externo retirado' : null,
+        body.borradoCorreo === undefined ? null : `borrado completo del correo eliminado ${body.borradoCorreo ? 'activado' : 'desactivado'}`,
       ]
         .filter(Boolean)
         .join(' · ');

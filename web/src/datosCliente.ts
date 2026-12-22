@@ -22,6 +22,9 @@ export interface Supresion {
   certificadoEn: number | null;
   /** Hecha y con el certificado sin enviar. */
   certificadoEnEspera: boolean;
+  /** Cuándo se comprobó que los datos ya no están en ningún fichero, y qué falta si no. */
+  borradoRealEn: number | null;
+  borradoRealFalta: string | null;
   cobroCerradoEn: number | null;
   /** Ficha del cliente en Stripe; null si no tenía. */
   stripe: { eliminada: boolean; motivo: string | null } | null;
@@ -80,6 +83,13 @@ export function pasosDe(s: Supresion): { label: string; hecho: boolean }[] {
 export function queQueda(s: Supresion): string {
   if (s.deuda && !s.cobroCerradoEn) return 'Se conservan las facturas y, bloqueados, los datos necesarios para cobrar el importe pendiente.';
   return s.anonimizada ? 'Se conservan las facturas y la prueba del contrato durante los plazos legales.' : 'La cuenta se ha eliminado.';
+}
+
+/** Lo borrado sigue un tiempo en los ficheros del servicio: el certificado espera a que ya no esté. */
+export function textoBorradoReal(s: Supresion): string | null {
+  if (s.estado !== 'hecha' || !s.certificadoEnEspera) return null;
+  if (s.borradoRealEn) return `Desde el ${fmtDate(s.borradoRealEn)}, los datos ya no están en ningún fichero del servicio.`;
+  return s.borradoRealFalta ? `El certificado espera al borrado completo. ${s.borradoRealFalta}` : null;
 }
 
 /** Ficha de Stripe: se elimina aparte, cuando no queda ningún pago pendiente. */

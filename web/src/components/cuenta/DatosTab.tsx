@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import { Check, Circle, Download } from 'lucide-react';
 import { api } from '../../api';
-import { ESTADO_OFERTAS, EstadoDatos, Exportacion, Supresion, Via, avisoArchivados, pasosDe, pideRenuncia, queQueda, textoFin, textoOfertas, textoStripe, viasPosibles } from '../../datosCliente';
+import { ESTADO_OFERTAS, EstadoDatos, Exportacion, Supresion, Via, avisoArchivados, pasosDe, pideRenuncia, queQueda, textoBorradoReal, textoFin, textoOfertas, textoStripe, viasPosibles } from '../../datosCliente';
 import { fmtBytes, fmtDate, fmtDateTime } from '../../utils';
 import { Button, ErrorState, Field, Modal, Section, Skeleton, StatusBadge, useToast } from '../ui';
 
@@ -269,6 +269,7 @@ function SupresionDatos({ workspaceId, nombre, estado, onChanged }: { workspaceI
             <p>{queQueda(s)}</p>
           )}
           {textoStripe(s) && <p>{textoStripe(s)}</p>}
+          {textoBorradoReal(s) && <p>{textoBorradoReal(s)}</p>}
         </div>
       </Section>
     );
