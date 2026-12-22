@@ -133,7 +133,7 @@ Categorías:
 - cambio: pide cambiar textos, fotos, horario u otra cosa de su web.
 - incidencia: algo no funciona, o necesita ayuda con su web o su correo.
 - baja: no le interesa, o no quiere recibir más mensajes.
-- datos: pregunta de dónde salió su correo, o pide acceder a sus datos o eliminarlos.
+- datos: pregunta de dónde salió su correo o qué se sabe de quien escribe, o pide acceder a sus datos, corregirlos, eliminarlos o que no se usen. En la duda entre esta y otra, esta.
 - queja: expresa malestar con Nubimio.
 - automatico: respuesta automática, aviso de vacaciones o acuse de recibo.
 - otro: nada de lo anterior.
@@ -150,9 +150,8 @@ Borrador:
 - cambio: confirma los cambios anotados. Antes del pago, los de textos, fotos u horario van incluidos. Con la web ya publicada tienen un coste, y no se hace nada sin su aceptación por escrito.
 - incidencia: confirma que se ha recibido la consulta, que se está revisando y que se le escribirá el [fecha].
 - baja: confirma que no se le volverá a escribir y que se retira la propuesta preparada. Se guarda solo lo imprescindible para recordarlo. Pide disculpas por las molestias.
-- datos: la dirección es la que el negocio publica como contacto en [fuente y fecha]. Se usó para enviar la propuesta, por interés legítimo, y se eliminan sus datos si lo pide. Más información en nubimio.com/privacidad.
 - queja: lamenta lo ocurrido, sin discutir ni admitir responsabilidad, y dice que se está revisando y que se responderá el [fecha].
-- automatico: borrador vacío.
+- datos y automatico: borrador vacío.
 
 Datos del servicio:
 - La web y correo profesional incluye una web de una página, el alojamiento y un buzón. Se puede usar el dominio que ya tiene el negocio.
@@ -231,6 +230,8 @@ async function leerConIa(f: FilaRespuesta, c: Correo): Promise<void> {
   const r = respuestaIa.safeParse(await preguntarJson({ sistema: SISTEMA, mensaje: mensajePara(f, c), esquema: ESQUEMA }));
   if (!r.success) throw new IaInternaError('no_valida', 'La IA no ha dado una respuesta que se pueda usar.');
   const { categoria, resumen, borrador } = r.data;
+  // La red que no depende de adivinar cada frase: tampoco se guarda lo que haya escrito la IA (Ciberseguridad, 22-12-2026).
+  if (categoria === 'datos') return apuntar(f.id, { estado: 'a_mano', motivo: 'datos' });
   apuntar(f.id, { estado: 'hecha', categoria, resumen: resumenSeguro(resumen, categoria), borrador: borrador.trim() });
 }
 

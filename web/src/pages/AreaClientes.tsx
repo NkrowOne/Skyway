@@ -1363,7 +1363,7 @@ function DocumentoLegalForm({ doc }: { doc: DocumentoLegal }) {
           <p className="text-sm text-subtle">
             Se envía un correo a cada cliente que aceptó una versión anterior, con la dirección del texto nuevo. El cambio se aplica dentro de 30 días como mínimo, y el cliente puede oponerse hasta esa fecha. Solo se avisa una vez por versión.
           </p>
-          <Field label="Qué cambia">
+          <Field label="Cambios">
             <textarea className="input min-h-24" value={cambios} onChange={(e) => setCambios(e.target.value)} />
           </Field>
           <Field label="Se aplica desde">

@@ -640,6 +640,18 @@ Copias externas.
   mensajes no vale: no demostraría nada.
 - Conviene repetirlo tras cambiar de versión el motor de correo o PostgreSQL.
 
+El primer ensayo real (22-12-2026) encontró un fallo de la restauración: la
+carpeta raíz de un volumen nuevo se quedaba de root y el motor de correo no
+arrancaba. Lo corrige `restaurar-volumen.sh`. **Las copias hechas antes de esa
+corrección llevan dentro el `copias.sh` antiguo**, que es el que usa
+`restaurar.sh` en un servidor nuevo. Si al restaurar una de ellas el motor no
+arranca:
+
+```bash
+docker run --rm -v <volumen del motor>:/v alpine chown 2000:2000 /v   # los dos: datos y configuración
+docker start mailway-mail
+```
+
 ## 9. Seguridad y bloqueo de objetos
 
 - **Cifrado:** restic cifra todo (AES-256) con la contraseña de las copias
