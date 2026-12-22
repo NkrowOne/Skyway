@@ -47,6 +47,7 @@ import {
   updateWorkspace,
 } from './db';
 import { renderInvoicePdf } from './invoicepdf';
+import { diaMadrid } from './fechamadrid';
 import { LineDraft, applyAccountDiscount, computeTotals, cuota, issueInvoice, legalMention, markIssuedInvoicePaid, roundCents } from './routes/billing';
 import { getBillingAutomation } from './billingsettings';
 import { alCobrarFactura } from './pagos';
@@ -1391,9 +1392,7 @@ export function fmtEur(cents: number, currency: string): string {
 }
 
 function fmtFecha(ms: number | null): string {
-  if (ms == null) return '';
-  const d = new Date(ms);
-  return `${String(d.getUTCDate()).padStart(2, '0')}/${String(d.getUTCMonth() + 1).padStart(2, '0')}/${d.getUTCFullYear()}`;
+  return ms == null ? '' : diaMadrid(ms).split('-').reverse().join('/');
 }
 
 export function totalsDetails(t: QuoteTotals, currency: string, depositPct: number): { label: string; value: string }[] {
@@ -1760,8 +1759,12 @@ function validateAcceptInput(input: QuoteAcceptInput, via: QuoteActor['via']): {
   return { name, taxId: taxId.slice(0, 40), companyName, address: address.slice(0, 400), country };
 }
 
-/** Crea el borrador de una factura ligada al presupuesto (pago único, anticipo o resto). */
-function createQuoteInvoice(q: QuoteRow, ws: WorkspaceRow, raw: LineDraft[], notes: string): InvoiceRow {
+/**
+ * Crea el borrador de una factura ligada al presupuesto (pago único, anticipo o resto).
+ * `operacion`: día en que se hizo el trabajo. Al aceptar aún no se ha hecho nada (null):
+ * cuenta el día en que se emite, no el del borrador, que puede ser de otro año.
+ */
+function createQuoteInvoice(q: QuoteRow, ws: WorkspaceRow, raw: LineDraft[], notes: string, operacion: number | null): InvoiceRow {
   const profile = getBillingProfile();
   const t = computeTotals(raw, totalsOpts());
   const at = Date.now();
@@ -1772,7 +1775,7 @@ function createQuoteInvoice(q: QuoteRow, ws: WorkspaceRow, raw: LineDraft[], not
     workspace_id: ws.id,
     period_start: inicio,
     period_end: inicio,
-    operation_date: at,
+    operation_date: operacion,
     status: 'draft',
     currency: q.currency,
     subtotal_cents: t.subtotal,
@@ -1995,6 +1998,7 @@ export function acceptQuote(q: QuoteRow, input: QuoteAcceptInput, actor: QuoteAc
           getWorkspace(workspaceId)!,
           raw,
           c.depositPct >= 100 ? `Presupuesto ${actual.number} (versión ${actual.version}).` : `Anticipo del ${fmtPct(c.depositPct)} % del presupuesto ${actual.number} (versión ${actual.version}).`,
+          null,
         );
         invoiceId = inv.id;
         addEvent(actual.id, 'deposit_invoice', 'sistema', c.depositPct >= 100 ? 'Borrador de la factura del pago único' : 'Borrador de la factura de anticipo', actual.version);
@@ -2265,7 +2269,7 @@ export function createBalanceInvoice(q: QuoteRow, actor: string): { quote: Quote
         }))
       : [];
     const ws = getWorkspace(actual.workspace_id!)!;
-    const inv = createQuoteInvoice(actual, ws, [...onceLines, ...firstYearInvoiceLines(c.lines, c.discountPct), ...restar], `Resto del presupuesto ${actual.number} (versión ${acceptanceOf(actual)?.version ?? actual.version}).`);
+    const inv = createQuoteInvoice(actual, ws, [...onceLines, ...firstYearInvoiceLines(c.lines, c.discountPct), ...restar], `Resto del presupuesto ${actual.number} (versión ${acceptanceOf(actual)?.version ?? actual.version}).`, Date.now());
     negocioRun('UPDATE quotes SET balance_invoice_id = ?, updated_at = ? WHERE id = ?', inv.id, Date.now(), actual.id);
     addEvent(actual.id, 'balance_invoice', actor, 'Borrador de la factura del resto', null);
     invoiceId = inv.id;
