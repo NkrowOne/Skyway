@@ -14,7 +14,7 @@
  */
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { claveAgentes } from '../agentesauth';
+import { claveAgentes, PERMISOS_DE_AGENTES } from '../agentesauth';
 import { audit } from '../audit';
 import { currentUser, requireAdmin, requireSession } from '../auth';
 import { estadoClave } from '../clavecerrada';
@@ -81,7 +81,7 @@ const esquemas = {
     })
     .strict(),
   etapa: z.object({ a: z.enum(ETAPAS_ENCARGO), motivo: texto(300).optional() }).strict(),
-  control: z.object({ control: z.enum(CONTROLES_ENCARGO), commit, superado: z.boolean(), nota: texto(500).optional() }).strict(),
+  control: z.object({ control: z.enum(CONTROLES_ENCARGO), commit, superado: z.boolean(), nota: texto(500).optional(), equipo: texto(80).optional() }).strict(),
   minutos: z.object({ referencia: texto(80), quien: z.enum(['agente', 'persona']), minutos: z.number().int().min(1).max(1440) }).strict(),
   motivo: z.object({ motivo: texto(300) }).strict(),
   version: z.object({ commit }).strict(),
@@ -123,9 +123,9 @@ async function agenteOAdmin(req: FastifyRequest, reply: FastifyReply) {
   return requireAdmin(req, reply);
 }
 
-/** Los permisos son de la clave de encargos: la de los agentes los tiene todos. Aprobar para publicar no es ninguno de ellos. */
 function exigirPermiso(req: FastifyRequest, permiso: PermisoEncargos): void {
-  if (req.encargos && !permisosDe(req.encargos).includes(permiso)) {
+  const permisos = req.encargos ? permisosDe(req.encargos) : req.agente ? PERMISOS_DE_AGENTES : null;
+  if (permisos && !permisos.includes(permiso)) {
     throw new EncargoError(403, 'sin_permiso', `La clave no tiene el permiso «${permiso}».`);
   }
 }
@@ -189,6 +189,8 @@ export async function encargosWebRoutes(raiz: FastifyInstance): Promise<void> {
       api.post('/api/encargos-web/:id/controles', async (req) => {
         const c = leer(esquemas.control, req.body);
         exigirPermiso(req, c.control);
+        // Todos los agentes comparten la clave: sin decir quién revisa no se sabría si es quien construye.
+        if (req.agente && !c.equipo) throw new EncargoError(400, 'falta_equipo', 'Indica en «equipo» quién hace la revisión.');
         const e = anotarControl(idDe(req), { ...c, nota: c.nota ?? null }, actorDe(req));
         auditar(req, 'encargo_web_control', e.id, `${c.control}: ${c.superado ? 'superado' : 'no superado'}`);
         return { encargo: vistaEncargo(e) };

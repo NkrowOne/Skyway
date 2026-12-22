@@ -14,7 +14,7 @@ import {
   TODAS_LAS_RUTAS,
 } from '../agentesauth';
 import { ajustesParaAgentes, planesDeCorreo } from '../agentesajustes';
-import { ARCHIVO_REDES, dejarEnLote, LOTE_REDES, MAX_ORDEN_BYTES, resultadoDeLote, webDeNubimio } from '../agentesredes';
+import { ARCHIVO_REDES, dejarEnLote, LOTE_REDES, RedesError, resultadoDeLote, webDeNubimio } from '../agentesredes';
 import { CONVIVENCIA_DIAS, caducarTokenAnterior, tokensVigentes, usoDeTokensAdministrador } from '../agentesrelevo';
 import {
   vistaAlerta,
@@ -274,35 +274,35 @@ export async function agentesRoutes(app: FastifyInstance): Promise<void> {
 
     // Los vídeos del panel de Nubimio: el servicio y la carpeta los pone Skyway (`agentesredes.ts`).
     const LOTE = z.object({ lote: z.string().regex(LOTE_REDES, 'El lote no es válido.') });
-    const enLaWeb = async <T>(req: FastifyRequest, reply: FastifyReply, hacer: (web: { project: ProjectRow; service: ServiceRow }) => Promise<T>) => {
-      const web = webDeNubimio();
-      if (!web) return reply.code(404).send({ error: 'Ningún servicio propio sirve la dirección pública de la web.', code: 'web_no_encontrada' });
-      try {
-        return await hacer(web);
-      } catch (err) {
-        req.log.warn({ err }, 'La entrada de redes no responde');
-        return reply.code(503).send({ error: 'La web no admite archivos en este momento. Si se está publicando una versión, repite la orden cuando termine.', code: 'web_no_disponible' });
-      }
+    const errorDeRedes = (req: FastifyRequest, reply: FastifyReply, err: unknown) => {
+      if (err instanceof RedesError) return reply.code(err.status).send({ error: err.message, code: err.code });
+      req.log.warn({ err }, 'La entrada de redes no responde');
+      return reply.code(503).send({ error: 'La web no admite archivos en este momento. Si se está publicando una versión, repite la orden cuando termine.', code: 'web_no_disponible' });
     };
     scope.register(async (subidas) => {
       subidas.removeAllContentTypeParsers();
       subidas.addContentTypeParser('*', { parseAs: 'buffer', bodyLimit: MAX_UPLOAD_BYTES }, (_req, cuerpo, done) => done(null, cuerpo));
       subidas.put('/api/agentes/redes/:lote/:archivo', { bodyLimit: MAX_UPLOAD_BYTES }, async (req, reply) => {
         const { lote, archivo } = LOTE.extend({ archivo: z.string().regex(ARCHIVO_REDES, 'Solo se admiten vídeos mp4, imágenes jpg o png y orden.json.') }).parse(req.params);
-        const contenido = req.body;
-        if (!Buffer.isBuffer(contenido) || contenido.length === 0) return reply.code(400).send({ error: 'El archivo está vacío.', code: 'validation' });
-        if (archivo === 'orden.json' && contenido.length > MAX_ORDEN_BYTES) return reply.code(413).send({ error: 'La orden es demasiado grande.', code: 'too_large' });
-        return enLaWeb(req, reply, async (web) => {
+        const contenido = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+        try {
+          const web = webDeNubimio();
           await dejarEnLote(web, lote, archivo, contenido);
           audit(req, 'redes_archivo', { type: 'service', id: web.service.id, detail: `${lote}/${archivo} (${fmtBytesEs(contenido.length)})` });
           return reply.code(201).send({ ok: true, bytes: contenido.length });
-        });
+        } catch (err) {
+          return errorDeRedes(req, reply, err);
+        }
       });
     });
     // Sin contestar todavía, null: la herramienta vuelve a preguntar.
     scope.get('/api/agentes/redes/:lote', async (req, reply) => {
       const { lote } = LOTE.parse(req.params);
-      return enLaWeb(req, reply, async (web) => ({ resultado: await resultadoDeLote(web, lote) }));
+      try {
+        return { resultado: await resultadoDeLote(webDeNubimio(), lote) };
+      } catch (err) {
+        return errorDeRedes(req, reply, err);
+      }
     });
 
     // ===== Solo las webs del proyecto de la clave =====

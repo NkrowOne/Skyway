@@ -33,7 +33,7 @@ vi.mock('../src/brandmail', async (o) => ({
   notifyAdmin: async () => undefined,
 }));
 
-import { type ClaseRuta, RUTAS_AGENTES, RUTAS_PRESTADAS, TODAS_LAS_RUTAS } from '../src/agentesauth';
+import { type ClaseRuta, RUTAS_AGENTES, TODAS_LAS_RUTAS } from '../src/agentesauth';
 import { buildApp } from '../src/app';
 import { hashApiToken } from '../src/auth';
 import { generateCaptacionKey, hashCaptacion } from '../src/captacionauth';
@@ -506,7 +506,7 @@ it('la clave de los agentes no ve un nombre, un correo, un teléfono, un NIF, un
   const correctas = new Set<string>();
   for (const r of deLaApi()) {
     const clase = claseDe(r);
-    if (!clase || clase === 'prestadas') continue;
+    if (!clase || clase === 'captacion' || clase === 'encargos') continue;
     const ruta = `${r.m} ${r.url}`;
     const lleva = r.m !== 'GET' && r.m !== 'DELETE';
     const direcciones = [direccion(r.url, AJENO, AJENO)];
@@ -560,9 +560,7 @@ it('en las rutas de captación y de encargos, la clave de los agentes ve y cambi
     return { estado: x.estado, campos: [...camposDe(JSON.parse(x.texto))].sort(), texto: r.m === 'GET' ? x.texto : '', cambiadas: despues.filter((f) => !antes.includes(f)).map((f) => f.split(' ')[0]) };
   };
   let correctas = 0;
-  const prestadas = deLaApi().filter((r) => RUTAS_PRESTADAS.has(`${r.m} ${r.url}`));
-  expect(prestadas.length).toBe(RUTAS_PRESTADAS.size);
-  for (const r of prestadas) {
+  for (const r of deLaApi().filter((x) => ['captacion', 'encargos'].includes(claseDe(x) ?? ''))) {
     const url = direccion(r.url, AJENO, AJENO);
     const cuerpo = r.m === 'GET' || r.m === 'DELETE' ? null : cuerpoDe(AJENO);
     const suya = await probar(r, url, r.url.startsWith('/api/captacion/') ? deCaptacion : deEncargos, cuerpo);

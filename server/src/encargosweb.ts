@@ -378,6 +378,21 @@ export function cancelarEncargo(id: string, motivo: string, actor: Actor): Encar
   });
 }
 
+const REVISIONES: readonly ControlEncargo[] = ['diseno', 'calidad'];
+const llano = (t: string) => t.trim().replace(/\s+/g, ' ').toLowerCase();
+
+/**
+ * Quien construye no revisa su propio trabajo: ni con el secreto de la reserva ni
+ * con el nombre de un equipo que haya reservado el encargo, aunque ya lo soltara.
+ */
+function esRevisionPropia(e: EncargoRow, equipo: string | undefined, actor: Actor): boolean {
+  if (actor.reserva && hash(actor.reserva) === e.reserva_hash) return true;
+  if (!equipo) return false;
+  return negocioAll<{ detalle: string | null }>("SELECT detalle FROM encargos_web_eventos WHERE encargo_id = ? AND tipo = 'reservado'", e.id).some(
+    (r) => llano(r.detalle ?? '') === llano(equipo),
+  );
+}
+
 /**
  * Anota un control. Quien revisa no reserva el encargo: solo dice qué commit ha
  * mirado, y si ya no es el vigente se rechaza. Un control no superado en
@@ -385,13 +400,18 @@ export function cancelarEncargo(id: string, motivo: string, actor: Actor): Encar
  */
 export function anotarControl(
   id: string,
-  c: { control: ControlEncargo; commit: string; superado: boolean; nota: string | null },
+  c: { control: ControlEncargo; commit: string; superado: boolean; nota: string | null; equipo?: string },
   actor: Actor,
 ): EncargoRow {
   const { encargo, bloqueado } = transaction(() => {
     let e = getEncargo(id);
     exigirAbierto(e);
     if (c.commit !== e.commit_sha) throw new EncargoError(409, 'otra_version', 'Ese commit ya no es la versión en revisión.');
+    if (!actor.admin && REVISIONES.includes(c.control) && esRevisionPropia(e, c.equipo, actor)) {
+      throw new EncargoError(409, 'revision_propia', 'Quien construye la web no anota su propia revisión: la hace otro equipo.');
+    }
+    // En el historial queda quién ha revisado, no solo con qué clave.
+    const quien = c.equipo ? `${actor.nombre} · ${c.equipo}` : actor.nombre;
     if (c.control === 'publicada' ? e.etapa !== 'publicacion' : e.etapa === 'ficha') {
       throw new EncargoError(409, 'paso_no_valido', `El control «${c.control}» no corresponde a la etapa «${e.etapa}».`);
     }
@@ -402,16 +422,16 @@ export function anotarControl(
       c.commit,
       c.superado ? 1 : 0,
       c.nota,
-      actor.nombre,
+      quien,
       Date.now(),
     );
-    anotar(e, c.superado ? 'control_superado' : 'control_fallido', actor.nombre, c.nota ? `${c.control}: ${c.nota}` : c.control);
+    anotar(e, c.superado ? 'control_superado' : 'control_fallido', quien, c.nota ? `${c.control}: ${c.nota}` : c.control);
     if (c.superado) return { encargo: e, bloqueado: false };
     // Mientras se construye, una prueba que falla es parte del trabajo: queda
     // anotada, pero no cuenta para bloquear.
     if (e.etapa === 'construccion') return { encargo: e, bloqueado: false };
     // «publicada» fallida es de la publicación: la versión sigue siendo buena.
-    if (c.control !== 'publicada') e = pasarA(e, 'construccion', actor.nombre, `Control no superado: ${c.control}`);
+    if (c.control !== 'publicada') e = pasarA(e, 'construccion', quien, `Control no superado: ${c.control}`);
     const fallos = e.fallos + 1;
     const parar = fallos >= FALLOS_PARA_BLOQUEAR && !e.bloqueo;
     negocioRun(

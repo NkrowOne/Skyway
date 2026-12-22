@@ -6,8 +6,8 @@
  *
  * - No es una persona ni tiene rol: `currentUser` devuelve null, así que ningún
  *   `role === 'admin'` del código le abre nada.
- * - Solo abre `RUTAS_AGENTES`, que viven todas en `routes/agentes.ts`, y las dos
- *   listas de `RUTAS_PRESTADAS`. Las rutas del panel no saben que existe.
+ * - Solo abre `RUTAS_AGENTES`, que viven todas en `routes/agentes.ts`, y las listas
+ *   de la captación y de los encargos web. Las rutas del panel no saben que existe.
  * - Cada ruta es de una sola clase (`ClaseRuta`), y la clase dice qué puede
  *   contestar. `test/aislamiento-rutas.test.ts` lo comprueba con datos marcados.
  * - Lleva el único proyecto cuyas webs puede publicar y el dominio del que
@@ -19,7 +19,7 @@
 import { RUTAS_CAPTACION } from './captacionauth';
 import { claveCerrada, ClaveGuardada, nuevoSecreto } from './clavecerrada';
 import { negocioAll, negocioGet, negocioRun } from './db';
-import { RUTAS_ENCARGOS } from './encargoswebauth';
+import { type PermisoEncargos, RUTAS_ENCARGOS } from './encargoswebauth';
 import { id as newId } from './util';
 
 const PREFIJO = 'ska_';
@@ -32,9 +32,10 @@ export const AGENTES_DIAS = 90;
  * - `propias`: solo las webs subidas del proyecto que lleva la clave.
  * - `clientes`: puede hablar de un cliente, con los campos de `agentesvistas.ts`
  *   (códigos, estados, fechas e importes) y nada más.
- * - `prestadas`: las de otra clave de agentes, con lo mismo que ve esa clave.
+ * - `captacion` y `encargos`: las de otra clave de agentes (`skc_` y `ske_`), con
+ *   lo mismo que ve esa clave.
  */
-export type ClaseRuta = 'nadie' | 'propias' | 'clientes' | 'prestadas';
+export type ClaseRuta = 'nadie' | 'propias' | 'clientes' | 'captacion' | 'encargos';
 
 /**
  * Lo único que abre una clave `ska_`. Fuera, siempre: consola de bases, `exec`,
@@ -85,20 +86,26 @@ export const RUTAS_AGENTES = {
   'GET /api/agentes/trabajos': 'clientes',
 } as const satisfies Record<string, ClaseRuta>;
 
-/**
- * Las listas de la captación (`skc_`) y de los encargos de webs a medida
- * (`ske_`). En una sesión de agentes la credencial la pone la red, y solo hay
- * una por dirección: sin esto, esas herramientas necesitarían volver al token de
- * administrador. Sus rutas responden a la `ska_` lo mismo que a su propia clave,
- * con todos sus permisos; `test/aislamiento-rutas.test.ts` compara las dos.
- */
-export const RUTAS_PRESTADAS: ReadonlySet<string> = new Set([...RUTAS_CAPTACION, ...RUTAS_ENCARGOS]);
+const conClase = (rutas: ReadonlySet<string>, clase: ClaseRuta) => Object.fromEntries([...rutas].map((r) => [r, clase]));
 
-/** Todo lo que abre la clave, con su clase. */
+/**
+ * Todo lo que abre la clave, con su clase. En una sesión de agentes la credencial
+ * la pone la red, y solo hay una por dirección: sin la captación y los encargos
+ * aquí, esas herramientas tendrían que volver al token de administrador.
+ * `test/aislamiento-rutas.test.ts` compara lo que ve en ellas con lo que ve la
+ * clave de cada una.
+ */
 export const TODAS_LAS_RUTAS: Readonly<Record<string, ClaseRuta>> = {
   ...RUTAS_AGENTES,
-  ...Object.fromEntries([...RUTAS_PRESTADAS].map((r) => [r, 'prestadas' as const])),
+  ...conClase(RUTAS_CAPTACION, 'captacion'),
+  ...conClase(RUTAS_ENCARGOS, 'encargos'),
 };
+
+/**
+ * Lo que puede en un encargo. Faltan los controles `ciberseguridad` y `legal`: con
+ * una sola clave para todos, quien construye podría anotar su propia revisión.
+ */
+export const PERMISOS_DE_AGENTES: readonly PermisoEncargos[] = ['construir', 'pruebas', 'diseno', 'calidad', 'publicada'];
 
 /**
  * Las órdenes del servidor que puede pedir la clave, aparte de `ORDENES`

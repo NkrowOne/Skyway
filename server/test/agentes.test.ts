@@ -131,6 +131,12 @@ describe('crear y revocar', () => {
     await revocar(r.json.key.id);
     expect((await pedir('GET', '/api/agentes', clave)).json.code).toBe('agentes_key_invalid');
     expect((await pedir('GET', '/api/projects', clave)).json.code).toBe('agentes_key_invalid');
+    // En ninguna de sus rutas, tampoco en las de la captación, los encargos y los vídeos.
+    for (const r of Object.keys(TODAS_LAS_RUTAS)) {
+      const [m, url] = r.split(' ') as [Metodo, string];
+      const x = await pedir(m, url.replace(/:\w+/g, 'x'), clave);
+      expect([x.status, x.json.code], r).toEqual([401, 'agentes_key_invalid']);
+    }
   });
 });
 

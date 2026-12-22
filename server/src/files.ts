@@ -52,7 +52,8 @@ export function normalizePath(input: string | undefined): string {
   return normalized === '.' ? '/' : normalized;
 }
 
-async function requireRunning(project: ProjectRow, service: ServiceRow): Promise<string> {
+/** El nombre del contenedor del servicio, si está en marcha. */
+export async function contenedorEnMarcha(project: ProjectRow, service: ServiceRow): Promise<string> {
   const name = containerName(project, service);
   const runtime = await getRuntime(name);
   if (runtime.state === 'not_created') {
@@ -121,7 +122,7 @@ export function parseLsOutput(output: string): FileEntry[] {
 
 export async function listDir(project: ProjectRow, service: ServiceRow, dir: string): Promise<DirListing> {
   const norm = normalizePath(dir);
-  const name = await requireRunning(project, service);
+  const name = await contenedorEnMarcha(project, service);
   const res = await execInContainer(name, 'ls -la -- "$SKYWAY_DIR" 2>&1', {
     env: [`SKYWAY_DIR=${norm}`],
     timeoutMs: LIST_TIMEOUT_MS,
@@ -206,7 +207,7 @@ export async function downloadFile(
 ): Promise<{ name: string; content: Buffer }> {
   const norm = normalizePath(filePath);
   if (norm === '/') throw new Error('Selecciona un archivo, no la raíz.');
-  const name = await requireRunning(project, service);
+  const name = await contenedorEnMarcha(project, service);
   const container = docker.getContainer(name);
 
   let stream: NodeJS.ReadableStream;
@@ -311,7 +312,7 @@ export async function uploadFile(
   if (content.length > MAX_UPLOAD_BYTES) {
     throw new Error(`El archivo supera el límite de subida (${Math.round(MAX_UPLOAD_BYTES / 1024 / 1024)} MB).`);
   }
-  const name = await requireRunning(project, service);
+  const name = await contenedorEnMarcha(project, service);
   const container = docker.getContainer(name);
   const tar = buildTar(base, content);
   try {
@@ -326,7 +327,7 @@ export async function uploadFile(
 export async function makeDir(project: ProjectRow, service: ServiceRow, dir: string): Promise<void> {
   const norm = normalizePath(dir);
   if (norm === '/') throw new Error('Ruta inválida.');
-  const name = await requireRunning(project, service);
+  const name = await contenedorEnMarcha(project, service);
   const res = await execInContainer(name, 'mkdir -p -- "$SKYWAY_DIR" 2>&1', {
     env: [`SKYWAY_DIR=${norm}`],
     timeoutMs: LIST_TIMEOUT_MS,
@@ -343,7 +344,7 @@ export async function deletePath(
 ): Promise<void> {
   const norm = normalizePath(target);
   if (norm === '/') throw new Error('No se puede eliminar la raíz del contenedor.');
-  const name = await requireRunning(project, service);
+  const name = await contenedorEnMarcha(project, service);
   const flag = recursive ? '-rf' : '-f';
   const res = await execInContainer(name, `rm ${flag} -- "$SKYWAY_DIR" 2>&1`, {
     env: [`SKYWAY_DIR=${norm}`],
