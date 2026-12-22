@@ -200,8 +200,8 @@ describe('recuperar con un código', () => {
 
     // Aviso por correo a la persona, sin enlaces.
     const aviso = correo.enviados.find((m) => m.to === u.email);
-    expect(aviso?.subject).toMatch(/^Se ha recuperado el acceso a su cuenta · /);
-    expect(aviso?.paragraphs.join(' ')).toContain('Le quedan 7 códigos');
+    expect(aviso?.subject).toMatch(/^Se ha recuperado el acceso a tu cuenta · /);
+    expect(aviso?.paragraphs.join(' ')).toContain('Te quedan 7 códigos');
     expect(aviso?.action).toBeUndefined();
 
     const textoAuditoria = JSON.stringify(listAudit({ limit: 200 }));

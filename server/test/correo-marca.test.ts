@@ -7,7 +7,6 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
 import {
-  CID_LOGO,
   brandLogo,
   brandName,
   contextoMarca,
@@ -22,6 +21,7 @@ import {
 } from '../src/brandmail';
 import { getBillingProfile } from '../src/company';
 import { closeDb, initDb, setSetting } from '../src/db';
+import { CID_LOGO } from '../src/bandacorreo';
 import { LOGO_POR_DEFECTO_PNG } from '../src/logomarca';
 import { construirMime } from '../src/mailer';
 
@@ -58,13 +58,12 @@ afterAll(async () => {
 });
 
 const msg = {
-  heading: 'Su presupuesto PRE-2026-0001',
+  heading: 'Tu presupuesto PRE-2026-0001',
   paragraphs: ['Le enviamos el presupuesto de **web y correo profesional**.'],
   details: [{ label: 'Total', value: '145,20 €' }],
   action: { label: 'Revisar y aceptar el presupuesto', url: 'https://marca.test/presupuesto/abc' },
   label: 'Presupuesto',
-  preheader: 'Su presupuesto de web y correo profesional',
-  formal: true,
+  preheader: 'Tu presupuesto de web y correo profesional',
 };
 
 describe('marca', () => {
@@ -78,12 +77,11 @@ describe('marca', () => {
 });
 
 describe('renderBrandMail', () => {
-  it('un correo que no admite respuestas lo avisa al pie, según el trato, sin perder su nota', () => {
-    const usted = renderBrandMail({ ...msg, footnote: 'Nota propia.', noReply: true }, contextoMarca());
-    expect(usted.text).toContain('Nota propia.');
-    expect(usted.text).toContain('no admite respuestas. Por favor, no responda a este correo.');
-    expect(usted.html).toContain('no admite respuestas');
-    expect(renderBrandMail({ ...msg, formal: false, noReply: true }, contextoMarca()).text).toContain('no respondas a este correo');
+  it('un correo que no admite respuestas lo avisa al pie, sin perder su nota', () => {
+    const correo = renderBrandMail({ ...msg, footnote: 'Nota propia.', noReply: true }, contextoMarca());
+    expect(correo.text).toContain('Nota propia.');
+    expect(correo.text).toContain('no admite respuestas. Por favor, no respondas a este correo.');
+    expect(correo.html).toContain('no admite respuestas');
     expect(renderBrandMail(msg, contextoMarca()).text).not.toContain('no admite respuestas');
   });
 
@@ -91,13 +89,14 @@ describe('renderBrandMail', () => {
     savePortalSettings({ publicUrl: 'https://www.marca.test', supportEmail: 'hola@marca.test', activity: 'Webs y correo' });
     const { html, htmlSinLogo, text } = renderBrandMail(msg, contextoMarca());
     expect(html).toContain(`src="cid:${CID_LOGO}"`);
-    expect(html).toContain('width="132" height="28"');
+    expect(html).toContain('width="132" height="80" alt="Nubimio"');
     expect(html).not.toMatch(/<img[^>]+src="https?:/i);
     expect(htmlSinLogo).not.toMatch(/<img\b/i);
     expect(htmlSinLogo).toContain('Nubimio</span>');
-    expect(html).toContain('>Presupuesto</td>');
+    expect(html).toContain('alt="Presupuesto"');
+    expect(htmlSinLogo).toContain('>Presupuesto</td>');
     expect(html).toContain('display:none');
-    expect(html).toContain('Su presupuesto de web y correo profesional');
+    expect(html).toContain('Tu presupuesto de web y correo profesional');
     expect(html).toContain('<strong>web y correo profesional</strong>');
     expect(html).toContain('<span style="white-space:nowrap;">PRE-2026-0001</span>');
     expect(html).toContain('145,20&nbsp;€');
@@ -138,22 +137,23 @@ describe('renderBrandMail', () => {
     expect(renderBrandMail(msg, 'Nubimio').html).toContain('#0bb5d8;">_');
   });
 
-  it('el IBAN del resumen no se parte', () => {
+  it('el IBAN del resumen se puede partir entre grupos: sin cortes, el correo sería más ancho que un móvil', () => {
     const { html } = renderBrandMail({ ...msg, details: [{ label: 'IBAN', value: 'ES00 0000 0000 0000 0000 0000' }] }, 'Marca');
-    expect(html).toContain('<span style="white-space:nowrap;">ES00 0000 0000 0000 0000 0000</span>');
+    expect(html).toContain('word-break:break-word;">ES00 0000 0000 0000 0000 0000</td>');
   });
 
   it('aviso interno: su pie y su etiqueta', () => {
     const { html, text } = renderBrandMail({ heading: 'Presupuesto aceptado', paragraphs: ['Revisa el borrador.'], internal: true }, contextoMarca());
     expect(html).toContain('Aviso interno de Skyway para la administración. No se envía a clientes.');
-    expect(html).toContain('>Aviso interno</td>');
+    expect(html).toContain('alt="Aviso interno"');
+    expect(html).not.toContain('logo-pie');
     expect(html).not.toContain('Calle Oficina 1');
     expect(text).toContain('No se envía a clientes');
   });
 
   it('la dirección del botón en texto solo con showUrl', () => {
     expect(renderBrandMail(msg, 'Marca').html).not.toContain('Si el botón no funciona');
-    expect(renderBrandMail({ ...msg, showUrl: true }, 'Marca').html).toContain('Si el botón no funciona, copie esta dirección');
+    expect(renderBrandMail({ ...msg, showUrl: true }, 'Marca').html).toContain('Si el botón no funciona, copia esta dirección');
   });
 
   it('un dato vacío del resumen no sale', () => {
@@ -167,8 +167,8 @@ describe('fecha y saludo', () => {
     expect(fechaCorreo(Date.UTC(2026, 11, 31, 12))).toBe('31 de diciembre de 2026');
     expect(fechaCorreo('2026-12-31T23:30:00Z')).toBe('1 de enero de 2027');
     expect(fechaCorreo('no')).toBe('');
-    expect(saludoCorreo('Laura')).toBe('Buenos días, Laura:');
-    expect(saludoCorreo('  ')).toBe('Buenos días:');
+    expect(saludoCorreo('Laura')).toBe('Hola, Laura:');
+    expect(saludoCorreo('  ')).toBe('Hola:');
   });
 });
 
@@ -184,7 +184,7 @@ describe('logotipo', () => {
     expect(validarLogo(png(264, 56))).toBeNull();
   });
 
-  it('un logotipo alto se pinta con 40 px de alto como mucho', () => {
+  it('un PNG que no se puede leer va suelto, con 40 px de alto como mucho', () => {
     saveBrandLogo(png(100, 100));
     const { html } = renderBrandMail(msg, contextoMarca());
     expect(html).toContain('width="40" height="40"');

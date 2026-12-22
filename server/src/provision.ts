@@ -820,7 +820,7 @@ function customerLine(pl: JobPayload): { label: string; value: string } {
  *
  * El trabajo de una web, un dominio o unos buzones termina al ponerse en marcha
  * su alta, no al acabarla: esos servicios aún no están activos y el alta escribe
- * sus propios correos (el dominio y «Su web y su correo ya están activos»). Aquí
+ * sus propios correos (el dominio y «Tu web y tu correo ya están activos»). Aquí
  * solo se anuncia lo demás y, si no hay nada más, no se envía este correo.
  */
 async function notifyIfAllDone(quoteId: string): Promise<void> {
@@ -853,17 +853,16 @@ async function notifyIfAllDone(quoteId: string): Promise<void> {
     const marca = brandName();
     const res = await sendBrandMail({
       to,
-      formal: true,
-      subject: `Sus servicios están activos · ${marca}`,
+      subject: `Tus servicios están activos · ${marca}`,
       label: 'Servicios',
-      preheader: conAlta ? 'Ya puede utilizar estos servicios. El resto sigue en curso.' : 'Los servicios que contrató ya están activos.',
-      heading: 'Sus servicios están activos',
+      preheader: conAlta ? 'Ya puedes utilizar estos servicios. El resto sigue en curso.' : 'Los servicios que contrataste ya están activos.',
+      heading: 'Tus servicios están activos',
       paragraphs: [
         saludoCorreo(q.contact_name?.trim() || ws?.contact_name?.trim() || ws?.name),
         conAlta
-          ? 'Ya puede utilizar los servicios del resumen. El resto de su contratación sigue en curso: recibirá un correo cuando esté disponible.'
-          : 'Los servicios que contrató ya están activos. En el resumen figura el estado de cada uno.',
-        ...(base ? ['Puede consultarlos en cualquier momento desde el Área de clientes.'] : []),
+          ? 'Ya puedes utilizar los servicios del resumen. El resto de tu contratación sigue en curso: recibirás un correo cuando esté disponible.'
+          : 'Los servicios que contrataste ya están activos. En el resumen figura el estado de cada uno.',
+        ...(base ? ['Puedes consultarlos en cualquier momento desde el Área de clientes.'] : []),
       ],
       details: [
         { label: 'Presupuesto', value: q.number },

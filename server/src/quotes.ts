@@ -1384,8 +1384,8 @@ function quienDetails(customerName: string, workspaceId: string | null): { label
 /** Cómo se paga, en las palabras de siempre: con tarjeta solo si hay enlace de pago. */
 export function frasePago(conTarjeta: boolean): string {
   return conTarjeta
-    ? 'Puede pagar con tarjeta desde un enlace de pago, en la página del presupuesto, o por transferencia bancaria con los datos del resumen.'
-    : 'Puede pagar por transferencia bancaria con los datos del resumen.';
+    ? 'Puedes pagar con tarjeta desde un enlace de pago, en la página del presupuesto, o por transferencia bancaria con los datos del resumen.'
+    : 'Puedes pagar por transferencia bancaria con los datos del resumen.';
 }
 
 /**
@@ -1399,7 +1399,7 @@ export function datosTransferencia(pago: PaymentInstructions): { label: string; 
     { label: 'IBAN', value: pago.iban },
     ...(pago.holder ? [{ label: 'Titular de la cuenta', value: pago.holder }] : []),
     ...(pago.bic ? [{ label: 'BIC', value: pago.bic }] : []),
-    { label: 'Concepto de la transferencia', value: pago.concept },
+    { label: 'Concepto', value: pago.concept },
   ];
 }
 
@@ -1485,23 +1485,22 @@ async function emailQuoteToClient(q: QuoteRow, url: string | null, message?: str
   const alAceptar = t.dueOnAccept.totalCents > 0;
   const parrafos = [
     saludo(c.contactName || c.customerName),
-    `Le enviamos su presupuesto. Puede revisarlo y aceptarlo en línea, o solicitar cambios desde la misma página.${pdf ? ' También se lo adjuntamos en PDF.' : ''}`,
+    `Te enviamos tu presupuesto. Puedes revisarlo y aceptarlo en línea, o solicitar cambios desde la misma página.${pdf ? ' También te lo adjuntamos en PDF.' : ''}`,
   ];
-  if (alAceptar) parrafos.push(getStripeSecretKey() ? 'El pago se realiza con tarjeta desde un enlace de pago o por transferencia bancaria.' : 'El pago se realiza por transferencia bancaria.');
+  if (alAceptar) parrafos.push(getStripeSecretKey() ? 'Puedes pagar con tarjeta, desde un enlace de pago, o por transferencia bancaria.' : 'Puedes pagar por transferencia bancaria.');
   if (message?.trim()) parrafos.push(message.trim().slice(0, 2000));
   return sendBrandMail({
     to: q.email,
     kind: 'quote',
     workspaceId: q.workspace_id,
-    formal: true,
     label: 'Presupuesto',
-    preheader: `Su presupuesto «${c.title}». Puede revisarlo y aceptarlo en línea.`,
-    subject: `Su presupuesto ${q.number} · ${marca}`,
-    heading: `Su presupuesto ${q.number}`,
+    preheader: `Tu presupuesto «${c.title}». Puedes revisarlo y aceptarlo en línea.`,
+    subject: `Tu presupuesto ${q.number} · ${marca}`,
+    heading: `Tu presupuesto ${q.number}`,
     paragraphs: parrafos,
     details: [{ label: 'Concepto', value: c.title }, ...totalsDetails(t, c.currency, c.depositPct), ...(q.valid_until ? [{ label: 'Válido hasta', value: fechaCorreo(q.valid_until) }] : [])],
     action: { label: 'Revisar y aceptar el presupuesto', url },
-    footnote: 'Este presupuesto no es una factura: la factura se emite cuando se acepta. Si tiene cualquier duda, responda a este correo y le atenderemos personalmente.',
+    footnote: 'Este presupuesto no es una factura: la factura se emite cuando se acepta. Si tienes cualquier duda, responde a este correo y te atenderemos personalmente.',
     attachments: pdf ? [{ filename: pdfFilename(q), content: pdf, contentType: 'application/pdf' }] : undefined,
   });
 }
@@ -2337,17 +2336,16 @@ async function paymentRemindersTick(now: number): Promise<void> {
         to: c.email,
         kind: 'quote_payment_reminder',
         workspaceId: q.workspace_id,
-        formal: true,
         label: 'Pago',
         preheader: `Queda pendiente el pago de ${fmtEur(pago.amountCents, pago.currency)}.`,
         subject: `Pago pendiente del presupuesto ${q.number} · ${brandName()}`,
         heading: `Pago pendiente del presupuesto ${q.number}`,
         paragraphs: [
           saludo(c.contactName || c.customerName),
-          'Su presupuesto está aceptado y **queda pendiente el pago**.',
+          'Tu presupuesto está aceptado y **queda pendiente el pago**.',
           frasePago(pago.cardPayment),
-          ...(awaitsPayment(q) ? ['Activaremos sus servicios en cuanto recibamos el pago.'] : []),
-          `Si ya ha realizado la transferencia, no es necesaria ninguna otra gestión${url ? '; también puede notificárnoslo desde la página del presupuesto' : ''}.`,
+          ...(awaitsPayment(q) ? ['Activaremos tus servicios en cuanto recibamos el pago.'] : []),
+          `Si ya has realizado la transferencia, no es necesaria ninguna otra gestión${url ? '; también puedes notificárnoslo desde la página del presupuesto' : ''}.`,
         ],
         details: [{ label: 'Presupuesto', value: `${q.number} · ${c.title}` }, ...datosTransferencia(pago)],
         action: url ? { label: 'Ver el presupuesto', url } : undefined,
@@ -2428,21 +2426,20 @@ export async function quotesTick(now = Date.now()): Promise<void> {
         to: q.email,
         kind: 'quote_reminder',
         workspaceId: q.workspace_id,
-        formal: true,
         label: 'Presupuesto',
-        preheader: `Su presupuesto es válido hasta el ${q.valid_until != null ? fechaCorreo(q.valid_until) : ''}.`,
+        preheader: `Tu presupuesto es válido hasta el ${q.valid_until != null ? fechaCorreo(q.valid_until) : ''}.`,
         subject: `El presupuesto ${q.number} caduca pronto · ${brandName()}`,
         heading: `El presupuesto ${q.number} caduca pronto`,
         paragraphs: [
           saludo(c.contactName || c.customerName),
-          'Le recordamos que su presupuesto caduca pronto. Si desea seguir adelante, puede aceptarlo o solicitar cambios en línea antes de esa fecha.',
+          'Te recordamos que tu presupuesto caduca pronto. Si quieres seguir adelante, puedes aceptarlo o solicitar cambios en línea antes de esa fecha.',
         ],
         details: [
           { label: 'Concepto', value: c.title },
           { label: 'Válido hasta', value: q.valid_until != null ? fechaCorreo(q.valid_until) : '' },
         ],
         action: { label: 'Revisar y aceptar el presupuesto', url },
-        footnote: 'Si tiene cualquier duda, responda a este correo y le atenderemos personalmente.',
+        footnote: 'Si tienes cualquier duda, responde a este correo y te atenderemos personalmente.',
       });
       addEvent(q.id, 'reminder', 'sistema', res.ok ? null : `No se ha podido enviar: ${res.error}`, q.version);
     }

@@ -1331,7 +1331,7 @@ confirmando con el nombre de la cuenta. Pantalla: ficha de la cuenta, pestaña
 supresión, en ese orden:
 
 - `POST /api/workspaces/:id/fin-contrato` `{ confirm }` → `{ finAt, avisado }`:
-  anota `contratos_fin` (idempotente), cancela sus suscripciones y avisa al cliente, de usted
+  anota `contratos_fin` (idempotente), cancela sus suscripciones y avisa al cliente, de tú
   (`legal_fin_contrato`): puede descargar sus datos y pedir el código de
   traslado de sus dominios durante 30 días, y después se suprime en 30 días
   como máximo, o antes si lo pide por escrito. Si el aviso no salió, repetir
@@ -1378,7 +1378,7 @@ Pasos, en este orden e idempotentes (`pasos` en la fila):
    art. 1964.2): `supresionesTick` los borra entonces, sin repetir el
    certificado (`cobro_cerrado_at`). Qué ocurre con cada tabla, en
    `supresiontablas.ts`: la prueba exige que estén todas. Sin facturas ni deuda, la cuenta se elimina.
-4. **Certificado**: correo de usted (`legal_supresion`) al contacto guardado
+4. **Certificado**: correo de tú (`legal_supresion`) al contacto guardado
    antes de borrar, con lo suprimido, lo conservado y por qué, la caducidad de
    las copias (210 días, `DIAS_COPIAS`) y el código de traslado de los dominios.
    Al enviarlo (o a los 30 días si no puede salir) se vacían el contacto, el
@@ -3970,7 +3970,7 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
 - **Recordatorio al cliente** (Contabilidad → Ajustes → «Vencimiento e impago»
   → «Recordar las renovaciones anuales», `billing.emailOnRenewal`, apagado por
   defecto: es un correo a un tercero). 30 días antes del aniversario y en la
-  última semana, al correo de facturación, de usted (`formal`), con lo que se
+  última semana, al correo de facturación, de tú, con lo que se
   renueva (las cuotas que caen ese día, en un solo correo), el importe previsto
   (precio pactado, o el de tarifa con el descuento de la cuenta, más IVA), el
   dominio y su caducidad si Nubimio lo compró, y el enlace al Área de clientes.

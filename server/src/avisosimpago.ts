@@ -118,7 +118,7 @@ function fecha(ms: number): string {
 
 /**
  * Texto del aviso de cada etapa. Pura, para probarla sin correo. De usted
- * (decisión del 21-12-2026: con los clientes, trato formal en los correos) y
+ * (decisión del 22-12-2026: a los clientes, de tú) y
  * solo con lo que de verdad ocurre: se paran la web y el acceso al correo (el
  * correo que llega se sigue recibiendo) y se suspenden las claves de IA y las
  * suscripciones (`billingauto.ts` y `corteimpago.ts`). Los datos (facturas,
@@ -139,14 +139,14 @@ export function textoAvisoImpago(
     { label: 'Vencimiento', value: fecha(a.vencioMs) },
     { label: 'Importe pendiente', value: total },
   ];
-  const yaPagada = 'Si ya ha realizado el pago, no es necesaria ninguna gestión: lo registraremos en cuanto lo recibamos.';
+  const yaPagada = 'Si ya has realizado el pago, no es necesaria ninguna gestión: lo registraremos en cuanto lo recibamos.';
   const pendiente = varias ? 'Las facturas indicadas en el resumen han vencido y siguen pendientes de pago.' : 'La factura indicada en el resumen ha vencido y sigue pendiente de pago.';
   if (a.etapa === 1) {
     return {
       subject: `${varias ? 'Facturas pendientes' : 'Factura pendiente'} de pago · ${marca}`,
       label: 'Pago',
-      preheader: varias ? 'Tiene facturas vencidas pendientes de pago.' : 'Tiene una factura vencida pendiente de pago.',
-      heading: varias ? 'Tiene facturas pendientes de pago' : 'Tiene una factura pendiente de pago',
+      preheader: varias ? 'Tienes facturas vencidas pendientes de pago.' : 'Tienes una factura vencida pendiente de pago.',
+      heading: varias ? 'Tienes facturas pendientes de pago' : 'Tienes una factura pendiente de pago',
       paragraphs: [
         pendiente,
         ...(a.limiteMs !== null
@@ -163,7 +163,7 @@ export function textoAvisoImpago(
     return {
       subject: `Servicio suspendido por falta de pago · ${marca}`,
       label: 'Pago',
-      preheader: 'Se han suspendido los servicios de su cuenta hasta recibir el pago.',
+      preheader: 'Se han suspendido los servicios de tu cuenta hasta recibir el pago.',
       heading: 'Servicio suspendido por falta de pago',
       paragraphs: [
         `${pendiente} Se han suspendido la web, el acceso al correo, las claves de IA y las suscripciones de la cuenta. El correo que llegue a los buzones se sigue recibiendo.`,
@@ -177,11 +177,11 @@ export function textoAvisoImpago(
   return {
     subject: `Servicios cancelados por falta de pago · ${marca}`,
     label: 'Pago',
-    preheader: 'Se han cancelado las suscripciones y las claves de IA de su cuenta.',
+    preheader: 'Se han cancelado las suscripciones y las claves de IA de tu cuenta.',
     heading: 'Servicios cancelados por falta de pago',
     paragraphs: [
       `${pendiente} Se han cancelado las suscripciones y las claves de IA de la cuenta, y la web y el acceso al correo siguen suspendidos.`,
-      'Las facturas emitidas siguen pendientes. Al recibir el pago se reactivan la web y el correo; para recuperar el resto del servicio, responda a este correo.',
+      'Las facturas emitidas siguen pendientes. Al recibir el pago se reactivan la web y el correo; para recuperar el resto del servicio, responde a este correo.',
     ],
     details,
     footnote: yaPagada,
@@ -225,7 +225,6 @@ export async function enviarAvisoDeImpago(a: AvisoImpago): Promise<boolean> {
       kind: 'invoice_overdue',
       workspaceId: ws.id,
       replyTo: profile.email || undefined,
-      formal: true,
       subject: texto.subject,
       label: texto.label,
       preheader: texto.preheader,
@@ -233,7 +232,7 @@ export async function enviarAvisoDeImpago(a: AvisoImpago): Promise<boolean> {
       paragraphs: [
         saludoCorreo(ws.contact_name || ws.name),
         ...texto.paragraphs,
-        ...(profile.iban ? ['Puede pagar por transferencia bancaria con los datos del resumen.'] : []),
+        ...(profile.iban ? ['Puedes pagar por transferencia bancaria con los datos del resumen.'] : []),
       ],
       // Con el titular de la cuenta junto al IBAN: el banco del cliente lo comprueba
       // (decisión del presidente, 21-12-2026).
