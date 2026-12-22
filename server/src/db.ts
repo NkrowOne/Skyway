@@ -2368,7 +2368,12 @@ export function createDeployment(
   serviceId: string,
   trigger: string,
   imageTag?: string | null,
-  opts: { forceBuild?: boolean; targetCommit?: string | null } = {},
+  opts: {
+    forceBuild?: boolean;
+    targetCommit?: string | null;
+    /** El despliegue no va a arrancar nada (retenido por impago): el servicio parado sigue parado. */
+    conservarParada?: boolean;
+  } = {},
 ): DeploymentRow {
   const row: DeploymentRow = {
     id: id('dep'),
@@ -2397,7 +2402,7 @@ export function createDeployment(
     ).run(row.id, row.service_id, row.status, row.trigger, row.commit_sha, row.commit_msg, row.image_tag, row.logs, row.error, row.force_build, row.target_commit, row.created_at, row.finished_at);
     stmt('INSERT INTO deployment_logs (deployment_id, logs) VALUES (?, ?)').run(row.id, row.logs);
     // Desplegar arranca el contenedor: la parada manual anterior deja de contar.
-    setServiceStopped(serviceId, false);
+    if (!opts.conservarParada) setServiceStopped(serviceId, false);
   })();
   return row;
 }

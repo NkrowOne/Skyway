@@ -2,6 +2,7 @@ import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { assertProjectAccess, requireAuth } from '../auth';
 import { audit } from '../audit';
+import { rechazarSiCortado } from '../cortado';
 import { esWebSubida } from '../webestatica';
 import {
   deploymentSummary,
@@ -255,6 +256,7 @@ export async function deploymentRoutes(app: FastifyInstance): Promise<void> {
     if (service.type !== 'git' && !esWebSubida(service)) {
       return reply.code(400).send({ error: 'Solo los servicios de repositorio y las webs estáticas admiten volver a una versión anterior (los de imagen fija se vuelven a desplegar directamente)' });
     }
+    if (rechazarSiCortado(reply, service)) return reply;
     // Sin la imagen el despliegue fallaría (y lanzaría una alerta de despliegue
     // fallido en pleno incidente): se rechaza antes de crear nada. Si Docker no
     // responde no se puede saber y se deja seguir, como antes.

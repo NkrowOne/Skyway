@@ -2,6 +2,7 @@ import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { accessibleProjectRows, assertProjectAccess, assertProjectManage, currentUser, requireAuth } from '../auth';
 import { audit } from '../audit';
+import { rechazarProyectoCortado } from '../cortado';
 import {
   activeDeploymentsByProject,
   bumpProjectConfigRev,
@@ -378,6 +379,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
     const project = getProject(id);
     if (!project) return reply.code(404).send({ error: 'Proyecto no encontrado' });
     if (!assertProjectAccess(req, reply, id)) return reply;
+    if (rechazarProyectoCortado(reply, id)) return reply;
     const targets = listServices(id).filter((s) => s.type !== 'database');
     for (const service of targets) {
       markManualAction(service.id);

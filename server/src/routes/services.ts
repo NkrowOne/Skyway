@@ -13,6 +13,7 @@ import {
 } from '../auth';
 import { audit } from '../audit';
 import { cloudflareConfigurado } from '../cloudflareconfig';
+import { rechazarSiCortado } from '../cortado';
 import { cambiarProxyCloudflare, dnsAutomaticoAdmin, dnsSinBase, planReemplazo, reemplazarRegistros, verificarEnCloudflare } from '../cloudflaredns';
 import { dbConsoleEngine } from '../dbconsole';
 import { domainClaimError, dominiosConPareja } from '../domainguard';
@@ -1516,6 +1517,7 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
     if (body.commit && found.service.type !== 'git') {
       return reply.code(400).send({ error: 'Solo los servicios de repositorio pueden reconstruir un commit concreto.', code: 'not_git' });
     }
+    if (rechazarSiCortado(reply, found.service)) return reply;
     markManualAction(id);
     audit(req, 'service_deploy', {
       type: 'service',
@@ -1533,6 +1535,8 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
       const found = loadService(id);
       if (!found) return reply.code(404).send({ error: 'Servicio no encontrado' });
       if (!assertProjectAccess(req, reply, found.project.id)) return reply;
+      // Cortado por impago: solo la administración puede volver a ponerlo en marcha antes del pago.
+      if (action !== 'stop' && currentUser(req)!.role !== 'admin' && rechazarSiCortado(reply, found.service)) return reply;
       if (!(await dockerAvailable())) return reply.code(503).send({ error: 'Docker no está disponible' });
       // El monitor solo perdona una caída durante 3 min tras una acción
       // manual, y una parada con una gracia larga (hasta 600 s, más el comando
