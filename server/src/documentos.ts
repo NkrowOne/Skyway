@@ -61,6 +61,12 @@ export interface DocumentoRow {
   enviado_at: number | null;
   firmado_at: number | null;
   copia_pendiente: number;
+  /** Documentación interna: la otra parte, y su fecha y su vencimiento («2026-12-22»). */
+  tercero: string;
+  fecha_documento: string | null;
+  vence: string | null;
+  /** El vencimiento del que ya se ha avisado: cambiarlo vuelve a avisar. */
+  vence_avisado: string | null;
 }
 export interface FicheroRow {
   id: string;
@@ -249,13 +255,19 @@ export function documentoDeCliente(id: string, workspaceId: string): DocumentoRo
 export const documentosDeCliente = (workspaceId: string): DocumentoRow[] =>
   negocioAll<DocumentoRow>("SELECT * FROM documentos WHERE workspace_id = ? AND visible = 1 AND estado <> 'borrador' ORDER BY updated_at DESC LIMIT 200", workspaceId);
 
+export const DIAS_AVISO_VENCE = 30;
+/** El último día («2026-12-22») que ya entra en el aviso de vencimiento. */
+const limiteVence = (ahora: number): string => new Date(ahora + DIAS_AVISO_VENCE * 86_400_000).toISOString().slice(0, 10);
+
 export interface FiltroDocumentos {
   q?: string;
   tipo?: string;
   estado?: EstadoDocumento;
   workspaceId?: string;
-  /** Solo los propios de Nubimio. */
+  /** `true`: solo la documentación interna. `false`: todo menos ella. */
   internos?: boolean;
+  /** Solo los vigentes que vencen en `DIAS_AVISO_VENCE` días o ya han vencido. */
+  vencen?: boolean;
   desde?: number;
   hasta?: number;
   pagina?: number;
@@ -269,6 +281,9 @@ export interface FilaDocumento {
   referencia: string;
   workspace_id: string | null;
   cliente: string;
+  /** Documentación interna: la otra parte del contrato. */
+  tercero: string;
+  vence: string | null;
   tipo: string;
   titulo: string;
   version: string;
@@ -280,16 +295,17 @@ export interface FilaDocumento {
 
 /**
  * Documentos y aceptaciones en línea, en una sola lista filtrada y paginada en
- * la consulta. La fecha es la de la firma o, sin ella, la del último cambio.
+ * la consulta. La fecha es la del propio documento (documentación interna), la de
+ * la firma o, sin ellas, la del último cambio.
  */
 const FILAS = `
-  SELECT 'documento' AS clase, d.id, d.referencia, d.workspace_id, COALESCE(w.name, d.cliente) AS cliente, d.tipo, d.titulo, d.version, d.estado,
+  SELECT 'documento' AS clase, d.id, d.referencia, d.workspace_id, COALESCE(w.name, d.cliente) AS cliente, d.tercero, d.vence, d.tipo, d.titulo, d.version, d.estado,
          COALESCE((SELECT f.nombre FROM documento_firmas f WHERE f.documento_id = d.id AND f.parte = 'cliente'), '') AS firmante,
-         COALESCE(d.firmado_at, d.updated_at) AS fecha, NULL AS url,
+         COALESCE(CAST(strftime('%s', d.fecha_documento) AS INTEGER) * 1000, d.firmado_at, d.updated_at) AS fecha, NULL AS url,
          d.notas || ' ' || COALESCE((SELECT f.nif FROM documento_firmas f WHERE f.documento_id = d.id AND f.parte = 'cliente'), '') || ' ' || COALESCE(w.billing_tax_id, '') AS mas
     FROM documentos d LEFT JOIN workspaces w ON w.id = d.workspace_id
   UNION ALL
-  SELECT 'aceptacion', a.id, '', a.workspace_id, COALESCE(w.name, a.workspace_id), a.documento,
+  SELECT 'aceptacion', a.id, '', a.workspace_id, COALESCE(w.name, a.workspace_id), '', NULL, a.documento,
          CASE a.documento ${DOCUMENTOS_LEGALES.map((d) => `WHEN '${d.id}' THEN '${d.titulo}'`).join(' ')} ELSE a.documento END,
          a.version, 'firmado', a.nombre, a.at, a.url, COALESCE(w.billing_tax_id, '')
     FROM aceptaciones_legales a LEFT JOIN workspaces w ON w.id = a.workspace_id`;
@@ -298,7 +314,7 @@ export function buscarDocumentos(f: FiltroDocumentos): { filas: FilaDocumento[];
   const donde: string[] = [];
   const valores: unknown[] = [];
   for (const palabra of sinAcentos(f.q ?? '').split(/\s+/).filter(Boolean).slice(0, 8)) {
-    donde.push("instr(sin_acentos(titulo || ' ' || referencia || ' ' || cliente || ' ' || firmante || ' ' || mas), ?) > 0");
+    donde.push("instr(sin_acentos(titulo || ' ' || referencia || ' ' || cliente || ' ' || tercero || ' ' || firmante || ' ' || mas), ?) > 0");
     valores.push(palabra);
   }
   const igual = (columna: string, valor: unknown) => {
@@ -307,7 +323,11 @@ export function buscarDocumentos(f: FiltroDocumentos): { filas: FilaDocumento[];
   };
   if (f.tipo) igual('tipo', f.tipo);
   if (f.workspaceId) igual('workspace_id', f.workspaceId);
-  if (f.internos) donde.push('workspace_id IS NULL');
+  if (f.internos !== undefined) donde.push(`workspace_id IS ${f.internos ? '' : 'NOT '}NULL`);
+  if (f.vencen) {
+    donde.push("estado = 'archivado' AND vence <= ?");
+    valores.push(limiteVence(Date.now()));
+  }
   if (f.desde !== undefined) {
     donde.push('fecha >= ?');
     valores.push(f.desde);
@@ -327,7 +347,7 @@ export function buscarDocumentos(f: FiltroDocumentos): { filas: FilaDocumento[];
   const paginas = Math.max(1, Math.ceil(total / porPagina));
   const pagina = Math.min(paginas, Math.max(1, f.pagina ?? 1));
   const filas = negocioAll<FilaDocumento>(
-    `SELECT clase, id, referencia, workspace_id, cliente, tipo, titulo, version, estado, firmante, fecha, url FROM (${FILAS})${donde.length ? ` WHERE ${donde.join(' AND ')}` : ''}
+    `SELECT clase, id, referencia, workspace_id, cliente, tercero, vence, tipo, titulo, version, estado, firmante, fecha, url FROM (${FILAS})${donde.length ? ` WHERE ${donde.join(' AND ')}` : ''}
       ORDER BY fecha DESC, id LIMIT ? OFFSET ?`,
     ...valores,
     porPagina,
@@ -400,6 +420,9 @@ interface Alta {
   titulo: string;
   version: string;
   notas: string;
+  tercero?: string;
+  fecha?: string | null;
+  vence?: string | null;
 }
 
 async function crear(a: Alta, origen: DocumentoRow['origen'], actor: Actor, pdfDe: (referencia: string, at: number) => Promise<Buffer>): Promise<DocumentoRow> {
@@ -409,9 +432,9 @@ async function crear(a: Alta, origen: DocumentoRow['origen'], actor: Actor, pdfD
   const referencia = transaction(() => {
     const ref = siguienteReferencia(at);
     negocioRun(
-      `INSERT INTO documentos (id, referencia, workspace_id, cliente, tipo, titulo, version, origen, estado, notas, creado_por, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'borrador', ?, ?, ?, ?)`,
-      id, ref, a.workspace?.id ?? null, a.workspace?.name ?? '', a.tipo, limpio(a.titulo, 160), limpio(a.version, 40), origen, a.notas.trim().slice(0, 2000), limpio(actor.nombre, 200), at, at,
+      `INSERT INTO documentos (id, referencia, workspace_id, cliente, tipo, titulo, version, origen, estado, notas, tercero, fecha_documento, vence, creado_por, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'borrador', ?, ?, ?, ?, ?, ?, ?)`,
+      id, ref, a.workspace?.id ?? null, a.workspace?.name ?? '', a.tipo, limpio(a.titulo, 160), limpio(a.version, 40), origen, a.notas.trim().slice(0, 2000), limpio(a.tercero ?? '', 120), a.fecha ?? null, a.vence ?? null, limpio(actor.nombre, 200), at, at,
     );
     return ref;
   });
@@ -580,7 +603,7 @@ export async function generarDocumento(
 }
 
 export async function subirDocumento(
-  datos: { workspaceId: string | null; tipo: string; titulo?: string; version?: string; notas?: string; pdf: Buffer },
+  datos: { workspaceId: string | null; tipo: string; titulo?: string; version?: string; notas?: string; tercero?: string; fecha?: string | null; vence?: string | null; pdf: Buffer },
   actor: Actor,
 ): Promise<DocumentoRow> {
   const tipo = tipoDocumento(datos.tipo);
@@ -588,10 +611,10 @@ export async function subirDocumento(
   const ws = datos.workspaceId ? getWorkspace(datos.workspaceId) : null;
   if (datos.workspaceId && !ws) throw new DocumentoError(404, 'not_found', 'La cuenta no existe.');
   if (!ws && !tipo.interno) throw new DocumentoError(400, 'validation', 'Elige el cliente del documento.');
-  if (ws && tipo.interno) throw new DocumentoError(400, 'validation', 'Un contrato con un proveedor no va en la ficha de un cliente.');
+  if (ws && tipo.interno) throw new DocumentoError(400, 'validation', 'La documentación interna no va en la ficha de un cliente.');
   exigirPdf(datos.pdf);
   return crear(
-    { workspace: ws ?? null, tipo: tipo.id, titulo: datos.titulo?.trim() || tipo.titulo, version: datos.version ?? '', notas: datos.notas ?? '' },
+    { workspace: ws ?? null, tipo: tipo.id, titulo: datos.titulo?.trim() || tipo.titulo, version: datos.version ?? '', notas: datos.notas ?? '', ...(tipo.interno ? { tercero: datos.tercero, fecha: datos.fecha, vence: datos.vence } : {}) },
     'subido',
     actor,
     async () => datos.pdf,
@@ -753,6 +776,20 @@ export function borrarBorrador(docId: string): DocumentoRow {
 export function guardarNotas(docId: string, notas: string): DocumentoRow {
   getDocumento(docId);
   negocioRun('UPDATE documentos SET notas = ? WHERE id = ?', notas.trim().slice(0, 2000), docId);
+  return getDocumento(docId);
+}
+
+/** Corrige la ficha de un documento interno (una renovación cambia su vencimiento). El PDF no se toca. */
+export function cambiarDatosInternos(docId: string, datos: { tercero: string; version: string; fecha: string | null; vence: string | null }, actor: Actor): DocumentoRow {
+  const d = getDocumento(docId);
+  if (d.workspace_id || !tipoDocumento(d.tipo)?.interno) throw new DocumentoError(409, 'document_state', 'Solo se cambian los datos de la documentación interna.');
+  const antes = [d.tercero, d.version, d.fecha_documento, d.vence];
+  const nuevos = [limpio(datos.tercero, 120), limpio(datos.version, 40), datos.fecha, datos.vence];
+  if (antes.every((v, i) => v === nuevos[i])) return d;
+  transaction(() => {
+    negocioRun('UPDATE documentos SET tercero = ?, version = ?, fecha_documento = ?, vence = ? WHERE id = ?', ...nuevos, docId);
+    evento(docId, 'datos_internos', actor, ['Proveedor', 'Versión', 'Fecha', 'Vencimiento'].flatMap((n, i) => (antes[i] === nuevos[i] ? [] : [`${n}: ${antes[i] || 'sin dato'} → ${nuevos[i] || 'sin dato'}`])).join(' · '));
+  });
   return getDocumento(docId);
 }
 
@@ -1036,6 +1073,7 @@ const HECHOS: Record<string, string> = {
   anulado: 'Anulado',
   rechazado: 'Rechazado por el cliente',
   archivado: 'Archivado',
+  datos_internos: 'Datos del documento cambiados',
   reclamacion_abierta: 'Reclamación abierta: no se borra',
   reclamacion_cerrada: 'Reclamación cerrada',
   justificante: 'Justificante emitido',
@@ -1174,6 +1212,18 @@ export async function documentosTick(ahora = Date.now()): Promise<void> {
           dedupeKey: `documento:${d.id}:copia`,
         });
       }
+    }
+    for (const d of negocioAll<DocumentoRow>("SELECT * FROM documentos WHERE estado = 'archivado' AND vence <= ? AND vence_avisado IS NOT vence LIMIT 20", limiteVence(ahora))) {
+      await notifyAdmin({
+        subject: `Vencimiento próximo: ${d.titulo}`,
+        heading: 'Un documento de la empresa vence pronto',
+        paragraphs: ['Revisa si hay que renovarlo. Después, guarda el documento nuevo o cambia su fecha de vencimiento.'],
+        details: [{ label: 'Documento', value: d.titulo }, ...(d.tercero ? [{ label: 'Proveedor', value: d.tercero }] : []), { label: 'Vencimiento', value: d.vence!.split('-').reverse().join('-') }],
+        workspaceId: null,
+        type: 'internal_document_expiring',
+        dedupeKey: `documento:${d.id}:vence:${d.vence}`,
+      });
+      negocioRun('UPDATE documentos SET vence_avisado = vence WHERE id = ?', d.id);
     }
   } catch {
     /* se repite en la siguiente pasada */

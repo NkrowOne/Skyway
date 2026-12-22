@@ -51,6 +51,24 @@ pueden leer**: si falta y hay documentos, Skyway no crea otra.
 Solo se admite un PDF de hasta 10 MB, comprobado por su contenido, sin contraseña, programas ni ficheros
 incrustados. No se guardan copias del DNI: basta el NIF (criterio de Legal).
 
+## Documentación interna
+
+Los documentos de Nubimio que no son de ningún cliente: contratos con proveedores (`proveedor`), sus acuerdos
+de protección de datos (`proveedor_datos`), trámites (`tramite`) y otros documentos propios (`empresa`). No tienen
+cuenta (`workspace_id` nulo), así que ninguna ruta del Área de clientes los devuelve, y no se borran a los cinco
+años. Llevan además `tercero` (la otra parte), `fecha_documento` (la del propio documento, no la del día en que se
+guarda) y `vence`. Esos datos se corrigen con `PATCH /api/documentos/:id` (`interno`), y el cambio queda en el historial.
+
+- `GET /api/documentos?internos=1` los lista; `internos=0`, todo menos ellos; `vencen=1`, los que vencen en 30 días
+  o ya han vencido. La administración recibe un aviso 30 días antes de cada vencimiento (`documentosTick`).
+- Qué documentos tiene que haber lo decide Legal y lo enseña el panel de Nubimio. La lista no está aquí.
+- Un token de API de administración puede guardarlos, archivarlos y eliminar un borrador. Con los de un
+  cliente no puede hacer nada: `403 session_required`.
+- El fichero puede llevar datos personales de quien firma: nunca va a un repositorio.
+
+`/api/registros-proteccion` lleva los registros de brechas de datos (RGPD, art. 33.5) y de solicitudes de derechos.
+Una entrada se completa, pero ninguna ruta la borra. No lleva nombres: basta la referencia.
+
 ## Qué necesita cada cuenta
 
 Los casos de la cuenta (`cuenta_casos`) deciden qué documentos hacen falta:

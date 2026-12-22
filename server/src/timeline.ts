@@ -609,6 +609,8 @@ export const TITULOS_ADMIN: Record<string, string> = {
   documento_archivado: 'Documento archivado',
   documento_firmado_archivado: 'Documento firmado en papel o con certificado archivado',
   documento_revisado: 'Firma de un documento revisada',
+  registro_proteccion_creado: 'Entrada en un registro de protección de datos',
+  registro_proteccion_cambiado: 'Registro de protección de datos actualizado',
   documento_modificado: 'Notas o conservación de un documento cambiadas',
   documento_borrado: 'Borrador de un documento eliminado',
   documento_descargado: 'Documento descargado',

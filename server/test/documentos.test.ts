@@ -426,6 +426,84 @@ describe('archivo', () => {
     expect((await call('GET', '/api/documentos?internos=1', conSesion())).json.total).toBe(1);
   });
 
+  it('la documentación interna va aparte, con su proveedor, su fecha y su vencimiento', async () => {
+    const pdf = PDF.toString('base64');
+    const datos = { tipo: 'proveedor_datos', tercero: 'Ejemplo Copias, Inc.', titulo: 'Acuerdo de ejemplo', version: '7', pdf };
+    expect((await call('POST', '/api/documentos/subir', conSesion(), { ...datos, fecha: '2026-02-30' })).status).toBe(400);
+    const d = (await call('POST', '/api/documentos/subir', conSesion(), { ...datos, fecha: '2025-03-04', vence: '2090-01-01' })).json.documento;
+    expect(d).toMatchObject({ estado: 'borrador', interno: true, tercero: datos.tercero, fechaDocumento: '2025-03-04', vence: '2090-01-01', workspaceId: null });
+    await call('POST', `/api/documentos/${d.id}/archivar`, conSesion(), {});
+
+    // La fecha y la búsqueda son las del documento, no las del día en que se guarda.
+    const [fila] = (await call('GET', '/api/documentos?internos=1&q=copias', conSesion())).json.filas;
+    expect(fila).toMatchObject({ id: d.id, tercero: datos.tercero, vence: '2090-01-01', fecha: Date.UTC(2025, 2, 4) });
+    const clientes = (await call('GET', '/api/documentos?internos=0&porPagina=100', conSesion())).json;
+    expect(clientes.filas.length).toBeGreaterThan(0);
+    expect(clientes.filas.every((f: Json) => f.workspace_id)).toBe(true);
+    // Un cliente no llega a ella por su Área.
+    expect((await call('GET', `${base()}/${d.id}`, portal())).status).toBe(404);
+  });
+
+  it('avisa una vez de cada vencimiento, 30 días antes, y otra si cambia', async () => {
+    const pdf = PDF.toString('base64');
+    const d = (await call('POST', '/api/documentos/subir', conSesion(), { tipo: 'proveedor', tercero: 'Ejemplo', titulo: 'Contrato que vence', vence: '2080-06-30', pdf })).json.documento;
+    await call('POST', `/api/documentos/${d.id}/archivar`, conSesion(), {});
+    const avisos = () => correo.avisos.filter((a) => a.subject.includes('Contrato que vence')).length;
+    await documentosTick(Date.UTC(2080, 4, 30, 12));
+    expect(avisos()).toBe(0);
+    await documentosTick(Date.UTC(2080, 4, 31, 12));
+    await documentosTick(Date.UTC(2080, 5, 2, 12));
+    expect(avisos()).toBe(1);
+
+    const interno = { tercero: 'Ejemplo', version: '2', fecha: null, vence: new Date().toISOString().slice(0, 10) };
+    const r = await call('PATCH', `/api/documentos/${d.id}`, conSesion(), { interno });
+    expect(r.json.documento.eventos.at(-1)).toMatchObject({ tipo: 'datos_internos' });
+    expect(r.json.documento.registroIntegro).toBe(true);
+    expect((await call('GET', '/api/documentos?internos=1&vencen=1', conSesion())).json.filas.map((f: Json) => f.id)).toEqual([d.id]);
+    await documentosTick();
+    expect(avisos()).toBe(2);
+  });
+
+  it('los datos internos no se cambian en el documento de un cliente', async () => {
+    const d = (await generar()).json.documento;
+    const r = await call('PATCH', `/api/documentos/${d.id}`, conSesion(), { interno: { tercero: 'X', version: '', fecha: null, vence: null } });
+    expect(r.status).toBe(409);
+    expect(getDocumento(d.id).version).toBe(d.version);
+  });
+
+  it('las brechas y las solicitudes de derechos se apuntan, se completan y no se borran', async () => {
+    const url = '/api/registros-proteccion';
+    expect((await call('GET', `${url}?clase=brecha`, conSesion())).json.registros).toEqual([]);
+    expect((await call('GET', `${url}?clase=brecha`, portal())).status).not.toBe(200);
+    expect((await call('POST', url, conSesion(), { clase: 'derecho', fecha: 'ayer', hechos: 'Acceso' })).status).toBe(400);
+    const r = await call('POST', url, conSesion(), { clase: 'derecho', fecha: '2026-12-01', hechos: 'Acceso a sus datos' });
+    expect(r.status).toBe(201);
+    const id = r.json.registro.id;
+    const c = await call('PATCH', `${url}/${id}`, conSesion(), { fecha: '2026-12-01', hechos: 'Acceso a sus datos', medidas: 'Copia enviada', cerrado: '2026-12-10' });
+    expect(c.json.registro).toMatchObject({ medidas: 'Copia enviada', cerrado: '2026-12-10' });
+    expect((await call('DELETE', `${url}/${id}`, conSesion())).status).toBe(404);
+    expect((await call('GET', `${url}?clase=derecho`, conSesion())).json.registros).toHaveLength(1);
+  });
+
+  it('un token de API solo guarda documentación interna', async () => {
+    const token = { authorization: `Bearer ${skyToken}` };
+    const pdf = PDF.toString('base64');
+    const subir = (cuerpo: Json) => call('POST', '/api/documentos/subir', token, { pdf, ...cuerpo });
+    expect((await subir({ tipo: 'otro', workspaceId: ws.id })).json.code).toBe('session_required');
+    expect((await subir({ tipo: 'empresa', workspaceId: ws.id })).json.code).toBe('session_required');
+    const deCliente = (await call('POST', '/api/documentos/subir', conSesion(), { tipo: 'evaluacion', workspaceId: ws.id, pdf })).json.documento;
+    expect((await call('POST', `/api/documentos/${deCliente.id}/archivar`, token, {})).status).toBe(403);
+    expect((await call('DELETE', `/api/documentos/${deCliente.id}`, token)).status).toBe(403);
+    expect((await call('DELETE', `/api/documentos/${deCliente.id}`, conSesion())).status).toBe(200);
+
+    const uno = await subir({ tipo: 'empresa', titulo: 'Alta de ejemplo' });
+    expect(uno.status).toBe(201);
+    expect((await call('DELETE', `/api/documentos/${uno.json.documento.id}`, token)).status).toBe(200);
+    const dos = (await subir({ tipo: 'empresa', titulo: 'Alta de ejemplo' })).json.documento;
+    expect((await call('POST', `/api/documentos/${dos.id}/archivar`, token, {})).json.documento.estado).toBe('archivado');
+    expect((await call('POST', `/api/documentos/${dos.id}/anular`, token, { motivo: 'Prueba' })).status).toBe(403);
+  });
+
   it('los documentos necesarios salen del caso de la cuenta', async () => {
     const antes = await call('GET', `/api/workspaces/${otra.id}/documentos`, conSesion());
     expect(antes.json.necesarios).toMatchObject([{ tipo: 'encargo', estado: 'hecho' }]);
