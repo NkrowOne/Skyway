@@ -30,8 +30,10 @@ import {
   listWorkspaces,
   negocioAll,
 } from './db';
+import { comoEnElTexto } from './condicionescorreo';
 import { dockerAvailable } from './docker/client';
 import {
+  LINEA_TRASLADO,
   NOMBRES_CORREO_ALTA,
   NOMBRES_CORREO_BUZON,
   NOMBRES_RENOVACION,
@@ -216,8 +218,28 @@ function lineaDominio(activos: ProductRow[], dominioNuevo: boolean, extension: E
   return [linea(dominio, periodoDominio(dominio))];
 }
 
+/**
+ * El dominio que el cliente traslada a Nubimio paga la misma cuota anual que uno
+ * nuevo, con el precio del catálogo pero sin su producto, que compraría otro. Un
+ * .com se paga al trasladarlo, porque suma un año; un .es, desde que caduque.
+ */
+function lineaTraslado(activos: ProductRow[], extension: ExtensionDominio | null): QuoteLineInput {
+  if (!extension) throw new QuoteError(400, 'falta_extension', 'Elige si el dominio que se traslada termina en .es o en .com: cada uno tiene su precio.');
+  const dominio = productoDominio(activos, extension);
+  if (!dominio || dominio.interval !== 'yearly') throw catalogoIncompleto(`Falta en el catálogo la cuota anual de los dominios .${extension}.`);
+  const anual = `${comoEnElTexto(dominio.price_cents)} + IVA al año`;
+  return extension === 'com'
+    ? { label: `${LINEA_TRASLADO} .com, con un año de renovación`, description: `Después, ${anual}.`, qty: 1, unitCents: dominio.price_cents, taxRate: dominio.tax_rate, period: 'once' }
+    : { label: `${LINEA_TRASLADO} .es`, description: `${anual} desde la fecha de caducidad que ya tiene el dominio.`, qty: 1, unitCents: 0, taxRate: dominio.tax_rate, period: 'once' };
+}
+
+const NOTA_TRASLADO: Record<ExtensionDominio, string> = {
+  es: 'Traslado de un .es: comprueba su caducidad antes de enviar el presupuesto. Si faltan 30 días o menos, el traslado incluye la renovación y se paga ahora: pon en su línea el precio del año.',
+  com: 'Traslado de un .com: comprueba antes de enviar el presupuesto que hayan pasado 60 días desde su registro o su último traslado.',
+};
+
 /** Alta del correo y sus buzones, que se pagan también el primer año. */
-function lineasSoloCorreo(activos: ProductRow[], buzones: number, dominioNuevo: boolean, extension: ExtensionDominio | null): QuoteLineInput[] {
+function lineasSoloCorreo(activos: ProductRow[], { buzones, dominioNuevo, dominioTrasladado, extension = null }: Omit<OpcionesPresupuesto, 'extension'> & { extension?: ExtensionDominio | null }): QuoteLineInput[] {
   const alta = activos.find((p) => NOMBRES_CORREO_ALTA.includes(p.name) && p.interval === 'one_off');
   const buzon = activos.find((p) => NOMBRES_CORREO_BUZON.includes(p.name) && p.interval === 'yearly');
   if (!alta || !buzon) throw catalogoIncompleto(`Faltan productos en el catálogo: son necesarios «${PRODUCTO_CORREO_ALTA}» y «${PRODUCTO_CORREO_BUZON}» (anual).`);
@@ -228,14 +250,16 @@ function lineasSoloCorreo(activos: ProductRow[], buzones: number, dominioNuevo: 
   if (parseProvision(buzon.provision).kind !== 'mailboxes') {
     throw catalogoIncompleto(`«${PRODUCTO_CORREO_BUZON}» no crea los buzones al cobrarse: elige «Buzones de correo» en «Activación en la cuenta» del catálogo.`);
   }
-  return [linea(alta, 'once'), linea(buzon, 'yearly', buzones), ...lineaDominio(activos, dominioNuevo, extension)];
+  return [linea(alta, 'once'), linea(buzon, 'yearly', buzones), ...(dominioTrasladado ? [lineaTraslado(activos, extension)] : lineaDominio(activos, dominioNuevo, extension))];
 }
 
 export interface OpcionesPresupuesto {
   oferta: Oferta;
   /** Nubimio compra el dominio. */
   dominioNuevo: boolean;
-  /** Terminación del dominio nuevo, si cada una tiene su precio. */
+  /** El cliente traslada a Nubimio el que ya tiene. Solo en «Solo correo»: con la web, el traslado va en su propio presupuesto. */
+  dominioTrasladado?: boolean;
+  /** Terminación del dominio, si cada una tiene su precio. */
   extension?: ExtensionDominio;
   /** Solo en «Solo correo». */
   buzones: number;
@@ -258,6 +282,9 @@ export function crearPresupuestoDeOportunidad(
   if (o.no_contactar) throw new QuoteError(409, 'baja', 'Ese negocio ha pedido la baja: no se le prepara ningún presupuesto.');
   const activos = listProducts(false).filter((p) => p.active);
   const soloCorreo = opciones.oferta === 'correo';
+  const traslado = opciones.dominioTrasladado === true;
+  if (traslado && opciones.dominioNuevo) throw new QuoteError(400, 'dominio_dudoso', 'Elige una sola opción: registrar un dominio nuevo o trasladar el que ya tiene.');
+  if (traslado && !soloCorreo) throw new QuoteError(400, 'traslado_con_web', 'Con la web, prepara el traslado del dominio en otro presupuesto: tiene sus propias condiciones.');
   const c = contactoDe(o);
   const quote = createQuote(
     {
@@ -266,9 +293,10 @@ export function crearPresupuestoDeOportunidad(
       phone: c.telefono,
       address: c.direccion,
       title: soloCorreo ? 'Correo profesional' : 'Web y correo profesional',
-      lines: soloCorreo ? lineasSoloCorreo(activos, opciones.buzones, opciones.dominioNuevo, opciones.extension ?? null) : lineasDelPack(activos, opciones.dominioNuevo, opciones.extension ?? null),
+      lines: soloCorreo ? lineasSoloCorreo(activos, opciones) : lineasDelPack(activos, opciones.dominioNuevo, opciones.extension ?? null),
       // Las condiciones por defecto hablan de la web: aquí se sustituyen enteras.
-      ...(soloCorreo ? { terms: getQuoteSettings()[opciones.dominioNuevo ? 'mailDomainTerms' : 'mailOnlyTerms'] } : {}),
+      ...(soloCorreo ? { terms: getQuoteSettings()[traslado ? 'mailTransferTerms' : opciones.dominioNuevo ? 'mailDomainTerms' : 'mailOnlyTerms'] } : {}),
+      ...(traslado && opciones.extension ? { notesInternal: NOTA_TRASLADO[opciones.extension] } : {}),
       recurringStart: 'on_payment',
       propuestaSlug: o.slug,
     },

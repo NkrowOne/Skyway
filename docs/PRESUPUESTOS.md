@@ -305,7 +305,9 @@ aplazada, fallida o cancelada, con el sistema como autor).
 | `defaultIntro`, `defaultTerms` | vacío | Textos de un presupuesto nuevo. |
 | `mailOnlyTerms` | el texto de Legal (`condicionescorreo.ts`) | Condiciones de «Solo correo», con los planes Básico y Negocio: sustituyen enteras a `defaultTerms` en el presupuesto que nace de una oportunidad con esa oferta. Vacío vuelve al texto de Legal. |
 | `mailDomainTerms` | el texto de Legal | Las mismas, cuando «Solo correo» lleva un dominio nuevo. |
+| `mailTransferTerms` | el texto de Legal | Las mismas, cuando el cliente traslada a Nubimio el dominio que ya tiene. |
 | `domainTerms` | el texto de Legal | Condiciones de un dominio nuevo, o de su sobrecoste, para quien ya es cliente. |
+| `transferTerms` | el texto de Legal | Condiciones de un presupuesto que solo lleva el traslado de un dominio. |
 | `onAccept` | `draft` | Factura al aceptar: `draft` (borrador), `issue` (emitida) o `none`. |
 | `reminderDays` | 3 | Días antes de caducar en que se manda un único recordatorio (0 = nunca). |
 | `defaultStart` | `on_payment` | Inicio de las cuotas y los servicios de un presupuesto nuevo: `on_payment` (al cobrar), `on_accept` (al aceptar) o `manual`. |

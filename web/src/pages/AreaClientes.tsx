@@ -1032,7 +1032,9 @@ interface PresDraft {
   defaultTerms: string;
   mailOnlyTerms: string;
   mailDomainTerms: string;
+  mailTransferTerms: string;
   domainTerms: string;
+  transferTerms: string;
   onAccept: QuoteSettings['onAccept'];
   reminderDays: string;
   defaultStart: RecurringStart;
@@ -1087,7 +1089,9 @@ function AjustesPresupuestos() {
         defaultTerms: d!.defaultTerms,
         mailOnlyTerms: d!.mailOnlyTerms,
         mailDomainTerms: d!.mailDomainTerms,
+        mailTransferTerms: d!.mailTransferTerms,
         domainTerms: d!.domainTerms,
+        transferTerms: d!.transferTerms,
         onAccept: d!.onAccept,
         defaultStart: d!.defaultStart,
         paymentReminderDays,
@@ -1205,8 +1209,14 @@ function AjustesPresupuestos() {
           <Field label="Condiciones de «Solo correo» con dominio nuevo" hint="Vacías, vuelve el texto de Legal.">
             <textarea className="input min-h-28" value={d.mailDomainTerms} onChange={(e) => set({ mailDomainTerms: e.target.value })} />
           </Field>
+          <Field label="Condiciones de «Solo correo» con traslado de dominio" hint="Para el cliente que traslada a Nubimio el dominio que ya tiene. Vacías, vuelve el texto de Legal.">
+            <textarea className="input min-h-28" value={d.mailTransferTerms} onChange={(e) => set({ mailTransferTerms: e.target.value })} />
+          </Field>
           <Field label="Condiciones de un dominio nuevo" hint="Para clientes que ya tienen la web o el correo y piden otro dominio. Vacías, vuelve el texto de Legal.">
             <textarea className="input min-h-28" value={d.domainTerms} onChange={(e) => set({ domainTerms: e.target.value })} />
+          </Field>
+          <Field label="Condiciones del traslado de un dominio" hint="Cuando el presupuesto solo lleva el traslado. Vacías, vuelve el texto de Legal.">
+            <textarea className="input min-h-28" value={d.transferTerms} onChange={(e) => set({ transferTerms: e.target.value })} />
           </Field>
           <div className="flex justify-end gap-2">
             {dirty && (

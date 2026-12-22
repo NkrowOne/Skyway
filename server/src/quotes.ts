@@ -16,7 +16,7 @@
  *   esperar y sin deshacer nada si fallan.
  */
 import { fireAlert } from './alerts';
-import { CONDICIONES_CORREO_CON_DOMINIO, CONDICIONES_DOMINIO, CONDICIONES_SOLO_CORREO } from './condicionescorreo';
+import { CONDICIONES_CORREO_CON_DOMINIO, CONDICIONES_CORREO_CON_TRASLADO, CONDICIONES_DOMINIO, CONDICIONES_SOLO_CORREO, CONDICIONES_TRASLADO } from './condicionescorreo';
 import { nifEspanolValido } from './nif';
 import crypto from 'crypto';
 import fs from 'fs';
@@ -296,8 +296,12 @@ export interface QuoteSettings {
   mailOnlyTerms: string;
   /** Las de «Solo correo» con un dominio nuevo. */
   mailDomainTerms: string;
+  /** Las de «Solo correo» cuando el cliente traslada a Nubimio un dominio que ya tiene. */
+  mailTransferTerms: string;
   /** Las de un dominio (o su sobrecoste) para quien ya es cliente. */
   domainTerms: string;
+  /** Las del traslado de un dominio, sin nada más. */
+  transferTerms: string;
   onAccept: 'draft' | 'issue' | 'none';
   reminderDays: number;
   /**
@@ -460,7 +464,9 @@ export const DEFAULT_QUOTE_SETTINGS: QuoteSettings = {
   defaultTerms: '',
   mailOnlyTerms: CONDICIONES_SOLO_CORREO,
   mailDomainTerms: CONDICIONES_CORREO_CON_DOMINIO,
+  mailTransferTerms: CONDICIONES_CORREO_CON_TRASLADO,
   domainTerms: CONDICIONES_DOMINIO,
+  transferTerms: CONDICIONES_TRASLADO,
   onAccept: 'draft',
   reminderDays: 3,
   defaultStart: 'on_payment',
@@ -486,7 +492,9 @@ export function getQuoteSettings(): QuoteSettings {
     defaultTerms: typeof raw.defaultTerms === 'string' ? raw.defaultTerms.slice(0, 8000) : '',
     mailOnlyTerms: condiciones(raw.mailOnlyTerms, DEFAULT_QUOTE_SETTINGS.mailOnlyTerms),
     mailDomainTerms: condiciones(raw.mailDomainTerms, DEFAULT_QUOTE_SETTINGS.mailDomainTerms),
+    mailTransferTerms: condiciones(raw.mailTransferTerms, DEFAULT_QUOTE_SETTINGS.mailTransferTerms),
     domainTerms: condiciones(raw.domainTerms, DEFAULT_QUOTE_SETTINGS.domainTerms),
+    transferTerms: condiciones(raw.transferTerms, DEFAULT_QUOTE_SETTINGS.transferTerms),
     onAccept: raw.onAccept === 'issue' || raw.onAccept === 'none' ? raw.onAccept : 'draft',
     reminderDays: int(raw.reminderDays, 0, 60, DEFAULT_QUOTE_SETTINGS.reminderDays),
     defaultStart: RECURRING_STARTS.includes(raw.defaultStart as RecurringStart) ? (raw.defaultStart as RecurringStart) : DEFAULT_QUOTE_SETTINGS.defaultStart,

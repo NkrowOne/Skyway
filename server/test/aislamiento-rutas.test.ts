@@ -491,7 +491,7 @@ it('la clave de los agentes no ve un nombre, un correo, un teléfono, un NIF, un
   const publico = `${AJENO}-publico`;
   setSetting('billingProfile', JSON.stringify({ tradeName: publico, email: publico, companyName: m, taxId: m, address: m, phone: m, iban: m, bic: m, bankName: m, accountHolder: m, footer: m, invoicePrefix: m }));
   setSetting('remitente', JSON.stringify({ titular: m, nif: m, direccion: m, correo: publico, whatsapp: publico }));
-  setSetting('quotes', JSON.stringify({ defaultIntro: m, notifyEmail: m, defaultTerms: publico, mailOnlyTerms: publico, mailDomainTerms: publico, domainTerms: publico }));
+  setSetting('quotes', JSON.stringify({ defaultIntro: m, notifyEmail: m, defaultTerms: publico, mailOnlyTerms: publico, mailDomainTerms: publico, mailTransferTerms: publico, domainTerms: publico, transferTerms: publico }));
   setSetting('portal', JSON.stringify({ brandName: publico, supportEmail: `${publico}@prueba.test`, activity: m }));
   setSetting('legal_web', JSON.stringify({ activo: true, error: m }));
   const estado = { formato: 1, configuradas: true, destino: { proveedor: 'otro', endpoint: m, bucket: m, prefijo: m }, ultima: { resultado: 'fallida', detalle: m, alcance: m, avisos: [m] }, ultimaHoraria: { resultado: 'correcta', detalle: m }, ultimoEnsayo: { resultado: 'correcta', detalle: m }, enCurso: { accion: 'copia', paso: m } };
