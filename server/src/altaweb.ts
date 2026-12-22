@@ -42,6 +42,7 @@
  *   bytes; aquí solo se guarda su hash y una copia cifrada para volver a
  *   mandarlo en los recordatorios.
  */
+import { urlMaqueta } from './captacioncircuito';
 import { createHash, randomBytes } from 'node:crypto';
 import { avisarExtraTardio, extraPendiente, liberarPagosExtra } from './altaextra';
 import { canSendMail, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
@@ -96,6 +97,7 @@ import {
   comprobarDominios,
   datosQueFaltan,
   descifrarSecreto,
+  exigeRegistro,
   esPersonaJuridica,
   extensionDe,
   obtenerCodigoTraslado,
@@ -349,7 +351,9 @@ function buzonesCreados(a: AltaRow): BuzonCreado[] {
 }
 
 function avisoConfirmado(a: AltaRow): ConfirmacionAviso | null {
-  return a.aviso_legal ? safeParse<ConfirmacionAviso | null>(a.aviso_legal, null) : null;
+  const c = a.aviso_legal ? safeParse<ConfirmacionAviso | null>(a.aviso_legal, null) : null;
+  // Antes no se preguntaba por la autorización administrativa y era un texto: se pide otra vez.
+  return c && typeof c.autorizacion === 'object' ? c : null;
 }
 
 /** La web espera a que el cliente revise su aviso legal. */
@@ -374,8 +378,10 @@ function datosAviso(a: AltaRow): DatosAviso {
     correo: buzonesCreados(a)[0]?.email ?? (a.dominio && nombre ? `${nombre}@${a.dominio}` : ''),
     telefono: (ws?.contact_phone ?? '').trim(),
     registrales: c?.registrales ?? '',
-    autorizacion: c?.autorizacion ?? '',
+    sinRegistro: c?.sinRegistro ?? false,
+    autorizacion: c?.autorizacion ?? null,
     profesion: c?.profesion ?? null,
+    registro: exigeRegistro(ws?.billing_tax_id ?? ''),
   };
 }
 
@@ -862,6 +868,11 @@ function servicioMaqueta(slug: string): ServiceRow | null {
   return s && s.type === 'image' && (s.config as ImageConfig).staticSite ? s : null;
 }
 
+/** Dirección en la que el cliente ve su web antes de publicarla. */
+function maquetaPublica(a: AltaRow): string | null {
+  return a.propuesta_slug ? urlMaqueta(servicioMaqueta(a.propuesta_slug)) : null;
+}
+
 /** Quita lo que solo vale para la propuesta (banda, `noindex`): lo marca el generador de maquetas. */
 export function sinPropuesta(html: string): string {
   return html.replace(/<!--nubimio:propuesta-->[\s\S]*?<!--\/nubimio:propuesta-->/g, '');
@@ -1225,22 +1236,30 @@ export async function indicarBuzones(a: AltaRow, textos: string[], faltan: boole
 export interface EntradaAviso {
   domicilio: string;
   registrales?: string;
-  autorizacion?: string;
-  profesion?: ConfirmacionAviso['profesion'];
+  sinRegistro?: boolean;
+  autorizacion: ConfirmacionAviso['autorizacion'];
+  profesion: ConfirmacionAviso['profesion'];
 }
 
 /** El cliente ha revisado su «Aviso legal y privacidad»: con eso se puede publicar su web. */
 export async function confirmarAviso(a: AltaRow, e: EntradaAviso): Promise<AltaRow> {
   asegurarAbierta(a);
   if (!puedeConfirmarAviso(a)) throw new AltaError(409, 'aviso_cerrado', 'La web ya está publicada: escríbenos para cambiar tu aviso legal.');
+  const registro = exigeRegistro(getWorkspace(a.workspace_id)?.billing_tax_id ?? '');
   const c: ConfirmacionAviso = {
     domicilio: e.domicilio.trim(),
     registrales: e.registrales?.trim() ?? '',
-    autorizacion: e.autorizacion?.trim() ?? '',
-    profesion: e.profesion ?? null,
+    // Solo puede decirlo quien puede no estarlo.
+    sinRegistro: registro === 'declarado' && !!e.sinRegistro,
+    autorizacion: e.autorizacion,
+    profesion: e.profesion,
     confirmadoAt: Date.now(),
   };
   if (!c.domicilio) throw new AltaError(400, 'aviso_invalido', 'Escribe el domicilio de tu actividad.');
+  // Un «no lo sé» no vale: todo registro da al menos un número.
+  if (registro !== 'opcional' && !c.sinRegistro && !/\d/.test(c.registrales)) {
+    throw new AltaError(400, 'faltan_registrales', 'Indica los datos registrales de tu sociedad o entidad. La ley exige que aparezcan en la web.');
+  }
   const antes = webLista(a);
   a = actualizar(a.id, { aviso_legal: JSON.stringify(c) });
   // Los datos no van en el evento: están en la fila.
@@ -1420,12 +1439,16 @@ export function vistaPortal(a: AltaRow) {
 function vistaAviso(a: AltaRow) {
   const d = datosAviso(a);
   return {
+    /** La web como se publicará: se revisa, y se piden sus ajustes, antes de confirmar. */
+    maquetaUrl: maquetaPublica(a),
     confirmado: !!avisoConfirmado(a),
     titular: d.titular,
     nif: d.nif,
     domicilio: d.domicilio,
     sociedad: esPersonaJuridica(d.nif),
+    registro: d.registro,
     registrales: d.registrales,
+    sinRegistro: d.sinRegistro,
     autorizacion: d.autorizacion,
     profesion: d.profesion,
     secciones: seccionesAviso(d, { visitas: CUENTA_VISITAS }),
@@ -1512,24 +1535,28 @@ async function enviar(a: AltaRow, correo: CorreoAlta, clave: string): Promise<bo
   return true;
 }
 
-const FRASE_AVISO = 'En la misma página, revisa el «Aviso legal y privacidad»: contiene tus datos como titular de la web y se publica en tu nombre.';
+const FRASE_AVISO = 'En la misma página, revisa la web y su «Aviso legal y privacidad»: contiene tus datos como titular y se publica en tu nombre.';
+/** Condiciones del presupuesto, punto 2. Confirmar el aviso publica la web: los ajustes se piden antes. */
+const RONDA_AJUSTES = 'El precio incluye una ronda de ajustes de textos, fotografías y horario antes de publicar. Para pedir cambios, responde a este correo con una sola lista. Confirma el aviso legal cuando los cambios estén hechos.';
 
 /** La web solo espera a que el cliente revise su aviso legal. */
 async function correoAviso(a: AltaRow, recordatorio: boolean): Promise<void> {
+  const maqueta = maquetaPublica(a);
   const enlace = enlaceAlta(a);
   await enviar(
     a,
     {
-      subject: `${recordatorio ? 'Recordatorio: ' : ''}Revisa el aviso legal de tu web`,
+      subject: `${recordatorio ? 'Recordatorio: ' : ''}Revisa tu web antes de la publicación`,
       label: 'Web',
       preheader: 'El último paso antes de publicar tu web.',
-      heading: 'Revisa el aviso legal de tu web',
+      heading: 'Revisa tu web antes de la publicación',
       paragraphs: [
-        'Tu web está preparada. Revisa la página «Aviso legal y privacidad»: contiene tus datos como titular de la web y se publica en tu nombre.',
-        'La ley exige que estos datos aparezcan en la web. Cuando los confirmes, la publicaremos.',
+        maqueta ? `Tu web está preparada. Puedes verla en ${maqueta}` : 'Tu web está preparada. Revisa sus textos, sus fotografías y el horario.',
+        RONDA_AJUSTES,
+        'Revisa también la página «Aviso legal y privacidad»: contiene tus datos como titular de la web y se publica en tu nombre. La ley exige estos datos. Cuando confirmes el aviso legal, publicaremos la web.',
       ],
       details: [{ label: 'Negocio', value: a.negocio }, ...(a.dominio ? [{ label: 'Web', value: a.dominio }] : [])],
-      action: enlace ? { label: 'Revisar el aviso legal', url: `${enlace}#aviso` } : undefined,
+      action: enlace ? { label: 'Revisar y confirmar', url: `${enlace}#aviso` } : undefined,
     },
     `aviso:${a.recordatorios}`,
   );

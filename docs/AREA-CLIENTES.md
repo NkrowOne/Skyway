@@ -539,10 +539,17 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
     un dato que ya sirve no cambia (`409 titular_completo`). Si el alta se había
     detenido por eso, continúa. `400 telefono_invalido` o `domicilio_invalido`.
   - `POST …/aviso` (10/min): el cliente confirma el aviso legal de su web.
-    `{ domicilio, registrales?, autorizacion?, regulada, profesion? }`;
-    `profesion` (`{ titulo, colegio, numero, normas }`, `normas` una URL) solo y
-    siempre con `regulada: true`. `400 aviso_invalido`; `409 aviso_cerrado` si la
-    web ya está publicada. La vista lleva `aviso` (datos, `confirmado` y el
+    `{ domicilio, registrales?, sinRegistro?, autorizada, autorizacion?, regulada, profesion? }`.
+    Las dos preguntas (`autorizada` y `regulada`) se contestan siempre.
+    `autorizacion` (`{ datos, organo }`) va solo y siempre con `autorizada: true`;
+    `profesion` (`{ titulo, normas, colegiado, homologacion? }`, `normas` una URL y
+    `colegiado` `{ colegio, numero }` o `null` si no se exige colegiación), con
+    `regulada: true`. `registro`, en la vista, dice qué se exige por la letra
+    del NIF: `obligatorio` (sociedades y cooperativas), `declarado` (asociaciones y
+    fundaciones: `registrales` o `sinRegistro: true`, no los dos) u `opcional`. Si
+    falta: `400 faltan_registrales`. `400 aviso_invalido`; `409 aviso_cerrado` si la
+    web ya está publicada. La vista lleva `aviso` (datos, `maquetaUrl` para
+    revisar la web antes, `confirmado` y el
     texto por `secciones`), o `null` si no se puede confirmar.
   - Códigos: `not_found`, `alta_cerrada`, `dominio_invalido`, `dominio_ocupado`,
     `ya_elegido`, `buzones_invalidos`, `demasiados_buzones`,

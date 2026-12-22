@@ -88,7 +88,7 @@ function maquetas(): Map<string, ServiceRow> {
   return out;
 }
 
-function urlMaqueta(s: ServiceRow | undefined): string | null {
+export function urlMaqueta(s: ServiceRow | null | undefined): string | null {
   const dominio = s ? (s.config as ImageConfig).domains?.[0] : undefined;
   return dominio ? `https://${dominio}` : null;
 }

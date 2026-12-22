@@ -147,7 +147,7 @@ Borrador:
 - No promete descuentos, devoluciones, plazos ni resultados. Si se piden, dice que se consultará y se le responderá.
 - No pide contraseñas ni datos bancarios.
 - interesado: agradece la respuesta y dice que se le prepara el presupuesto; los datos de facturación los escribe al aceptarlo, y los cambios de la propuesta se indican antes del pago.
-- cambio: confirma los cambios anotados. Antes del pago, los de textos, fotos u horario van incluidos. Con la web ya publicada tienen un coste, y no se hace nada sin su aceptación por escrito.
+- cambio: confirma los cambios anotados. El precio incluye una sola ronda de ajustes de textos, fotografías y horario antes de publicar la web. Los cambios posteriores tienen un coste, y no se hace nada sin su aceptación por escrito.
 - incidencia: confirma que se ha recibido la consulta, que se está revisando y que se le escribirá el [fecha].
 - baja: confirma que no se le volverá a escribir y que se retira la propuesta preparada. Se guarda solo lo imprescindible para recordarlo. Pide disculpas por las molestias.
 - queja: lamenta lo ocurrido, sin discutir ni admitir responsabilidad, y dice que se está revisando y que se responderá el [fecha].
