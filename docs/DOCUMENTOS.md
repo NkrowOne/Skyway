@@ -61,7 +61,8 @@ justificante, y no tiene que firmar nada más: su aceptación ya vale como contr
   con el texto de la casilla (`legalText`, `aceptaciones_legales.casilla`). Se repite cada 10 minutos hasta generar el
   contrato, y a las 6 horas avisa.
 - **Pasa a una persona**, con un aviso (`contratos_a_mano`): casos marcados en la ficha, actividades jurídicas o
-  sanitarias por el nombre, NIF, domicilio o correo distintos de los de la ficha, una empresa cuya casilla no declara la
+  sanitarias por el nombre, un asistente con IA o un trabajo a medida en el título o las líneas del presupuesto (llevan
+  otro documento), una persona física con una razón social que no es su nombre, NIF, domicilio o correo distintos de los de la ficha, una empresa cuya casilla no declara la
   representación, otra versión u otros subencargados, o una cuenta que ya tiene contrato.
 - **Tope**: 10 contratos en 24 horas. Después espera y avisa. Autorización, tope y datos se comprueban en la misma
   transacción que firma.

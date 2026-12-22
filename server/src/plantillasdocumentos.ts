@@ -409,3 +409,14 @@ export function rellenar(texto: string, valores: Record<string, string>): string
       return v;
     });
 }
+
+/** El texto completo para leerlo sin un cliente delante: cada dato que falta y el principio y el fin de cada parte opcional, entre corchetes. */
+export function textoParaLeer(p: Plantilla): string {
+  const rotulo = (id: string): string => p.campos.find((c) => c.id === id)?.rotulo ?? id.replace(/_/g, ' ');
+  const abrir = (t: string): string =>
+    t.replace(/\{\{([#^])([a-z_]+)\}\}([\s\S]*?)\{\{\/\2\}\}/g, (_, modo: string, id: string, dentro: string) => {
+      const [, antes, resto] = /^(\s*(?:(?:## |- ))?)([\s\S]*)$/.exec(abrir(dentro))!;
+      return `${antes}[${modo === '#' ? 'Solo si' : 'Salvo si'}: ${rotulo(id)}] ${resto.trimEnd()} [Fin]${/\s*$/.exec(resto)![0]}`;
+    });
+  return abrir(`${p.entrada}\n\n${p.cuerpo}`).replace(/\{\{([a-z_]+)\}\}/g, (_, id: string) => `[${rotulo(id)}]`);
+}

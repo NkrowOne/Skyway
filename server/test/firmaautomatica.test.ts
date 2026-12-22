@@ -85,8 +85,8 @@ async function autorizar(quien = 'titular', clave = 'secreto123') {
 
 let n = 0;
 /** Un presupuesto enviado y aceptado por el cliente en la web. Devuelve su cuenta. */
-async function aceptar(extra: Record<string, unknown> = {}, nombre = `Peluquería ${++n}`): Promise<{ ws: string; numero: string }> {
-  const q = createQuote({ customerName: nombre, email: `cliente${n}@negocio.test`, title: 'Página web', lines: [{ label: 'Web', qty: 1, unitCents: 10000, taxRate: 21, period: 'once' }] }, 'admin');
+async function aceptar(extra: Record<string, unknown> = {}, nombre = `Peluquería ${++n}`, linea = 'Web'): Promise<{ ws: string; numero: string }> {
+  const q = createQuote({ customerName: nombre, email: `cliente${n}@negocio.test`, title: 'Página web', lines: [{ label: linea, qty: 1, unitCents: 10000, taxRate: 21, period: 'once' }] }, 'admin');
   const { quote } = await sendQuote(q, { sendEmail: false }, 'admin');
   const token = quotePublicUrl(getQuote(quote.id)!)!.split('/presupuesto/')[1];
   const r = await call('POST', `/api/portal/quotes/by-token/${token}/accept`, { authorization: `Bearer ${portalKey}`, 'x-portal-client-ip': '203.0.113.7', 'x-portal-client-ua': 'Navegador de prueba' }, {
@@ -163,6 +163,13 @@ describe('autorización', () => {
     expect((await autorizar('otra')).json.code).toBe('not_signature_owner');
     expect((await autorizar('titular', 'mala')).json.code).toBe('invalid_password');
     expect((await call('POST', RUTA, sesion(), { ...cuerpo, huella: 'a'.repeat(64) })).json.code).toBe('text_changed');
+    // Cada texto que autoriza se puede leer entero, sin marcas de la plantilla.
+    const { plantillas } = (await call('GET', RUTA, sesion())).json;
+    expect(plantillas.map((p: Json) => p.tipo)).toEqual(['encargo', 'anexo_asistente', 'anexo_medida']);
+    for (const p of plantillas) {
+      expect(p.texto.length).toBeGreaterThan(1000);
+      expect(p.texto).not.toMatch(/[{}]/);
+    }
     // Un token tampoco cambia la imagen de la firma.
     expect((await call('POST', '/api/documentos/firma-titular', { authorization: `Bearer ${skyToken}` }, { png: png().toString('base64') })).json.code).toBe('session_required');
     const r = await autorizar();
@@ -231,6 +238,24 @@ describe('al aceptar el presupuesto', () => {
     expect(correo.avisos.filter((a) => a.heading === 'Contrato por preparar')).toHaveLength(3);
     await pasada();
     expect(correo.avisos.filter((a) => a.heading === 'Contrato por preparar')).toHaveLength(3);
+  });
+
+  it('un presupuesto con asistente o a medida pasa a una persona; «Asia» o «Medidas» no', async () => {
+    for (const linea of ['Asistente para la web', 'Chatbot', 'Respuestas con IA', 'Inteligencia Artificial', 'Reservas a medida']) {
+      const { ws } = await aceptar({}, undefined, linea);
+      await vi.waitFor(() => expect(motivo(ws) ?? '', linea).toContain('otro documento'));
+      expect(contratos(ws), linea).toHaveLength(0);
+    }
+    const { ws } = await aceptar({}, undefined, 'Página de viajes por Asia. Medidas estándar');
+    await esperarContrato(ws);
+  });
+
+  it('una persona física con una razón social que no es su nombre pasa a una persona', async () => {
+    const { ws } = await aceptar({ companyName: 'Comercial Ejemplo' });
+    await vi.waitFor(() => expect(motivo(ws) ?? '').toContain('razón social'));
+    expect(contratos(ws)).toHaveLength(0);
+    const { ws: propia } = await aceptar({ companyName: 'Ana García Núñez' });
+    await esperarContrato(propia);
   });
 });
 

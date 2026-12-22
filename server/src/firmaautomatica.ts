@@ -23,7 +23,7 @@ import { Actor, DocumentoError, Firmante, casosDe, esSociedad, firmaTitular, gua
 import { AceptacionLegalRow, documentoLegal } from './legal';
 import { compararVersiones, huellaVigente } from './legalweb';
 import { normalizarNif } from './nif';
-import { Plantilla, plantillaDe, tipoDocumento } from './plantillasdocumentos';
+import { Plantilla, plantillaDe, textoParaLeer, tipoDocumento } from './plantillasdocumentos';
 import { acceptanceOf, acceptedContent, getQuote } from './quotes';
 import { skywayPublicUrl } from './sso';
 import { safeParse } from './util';
@@ -48,6 +48,8 @@ const DECLARA_REPRESENTACION = /declaro que puedo representarla/i;
 /** Despachos, asesorías y salud: secreto profesional o datos especiales. Ante la duda, lo mira una persona. */
 const ACTIVIDAD_SENSIBLE =
   /abogad|legal|jur[ií]dic|procurador|notar[ií]|gestor[ií]a|asesor|graduad[oa] social|cl[ií]nic|\bdent|odont|m[eé]dic|doctor|salud|sanitari|psic|psiqui|fisio|podolog|podólog|farmacia|[oó]ptic|logoped|nutri|osteop|veterinar|residencia|terap/i;
+/** Un asistente con IA o un trabajo a medida llevan otro documento, y la ficha aún no lo dice al aceptar (Legal, 22-12-2026). */
+const NECESITA_ANEXO = /asistente|chatbot|inteligencia artificial|(?<![\p{L}\p{N}])ia(?![\p{L}\p{N}])|a medida/iu;
 
 export interface Autorizacion {
   id: string;
@@ -104,7 +106,7 @@ export function estadoFirmaAutomatica(userId: string) {
   return {
     texto: TEXTO_AUTORIZACION,
     huella: sha256(TEXTO_AUTORIZACION),
-    plantillas: resumenPlantillas(),
+    plantillas: resumenPlantillas().map((p) => ({ ...p, texto: textoParaLeer(plantilla(p.tipo)) })),
     /** Solo autoriza el titular de la firma guardada. */
     puedeAutorizar: firma?.user_id === userId,
     autorizacion: a ? { id: a.id, persona: a.persona, at: a.at, problema: motivoInvalida(a) } : null,
@@ -153,6 +155,8 @@ function revisar(a: AceptacionLegalRow): Caso | string {
   const c = acceptedContent(q);
   if (casosDe(ws.id).length > 0) return 'La ficha de la cuenta indica un caso que necesita otros documentos.';
   if (ACTIVIDAD_SENSIBLE.test([ws.name, acc.companyName, c.customerName, c.title].join(' '))) return 'Puede ser una actividad jurídica o sanitaria.';
+  if (NECESITA_ANEXO.test([c.title, c.intro, ...c.lines.flatMap((l) => [l.label, l.description ?? ''])].join(' '))) return 'El presupuesto puede incluir un asistente con IA o un trabajo a medida, que necesitan otro documento.';
+  if (!esSociedad(acc.taxId) && acc.companyName.trim() && !igual(acc.companyName, acc.name)) return 'El NIF es de una persona y la razón social no es su nombre.';
   if (esSociedad(acc.taxId) && !DECLARA_REPRESENTACION.test(a.casilla)) return 'La casilla aceptada no declara la representación de la empresa.';
   if (normalizarNif(ws.billing_tax_id ?? '') !== normalizarNif(acc.taxId)) return 'El NIF de la aceptación no es el de la ficha.';
   if (!igual(ws.billing_address, acc.address)) return 'El domicilio de la aceptación no es el de la ficha.';

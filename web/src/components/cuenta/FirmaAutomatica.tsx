@@ -8,12 +8,31 @@ import { Button, ConfirmModal, ErrorState, Field, Modal, Skeleton, useToast } fr
 interface Estado {
   texto: string;
   huella: string;
-  plantillas: { tipo: string; titulo: string; version: string }[];
+  plantillas: { tipo: string; titulo: string; version: string; texto: string }[];
   puedeAutorizar: boolean;
   autorizacion: { id: string; persona: string; at: number; problema: string | null } | null;
 }
 
 const CLAVE = ['firma-automatica'];
+
+/** El texto de una plantilla: «## » abre un apartado y «- », un elemento de una lista, y «**» marca la negrita. */
+function TextoPlantilla({ texto }: { texto: string }) {
+  return (
+    <div className="max-h-96 overflow-y-auto border-t border-line px-3 py-3 leading-6" tabIndex={0} role="region" aria-label="Texto del contrato">
+      {texto.split('\n').map((l, i) =>
+        l.startsWith('## ') ? (
+          <h4 key={i} className="mt-4 font-semibold">
+            {l.slice(3)}
+          </h4>
+        ) : l.trim() ? (
+          <p key={i} className={l.startsWith('- ') ? 'mt-1 pl-3' : 'mt-2'}>
+            {l.replace(/^- /, '– ').split('**').map((t, j) => (j % 2 ? <strong key={j}>{t}</strong> : t))}
+          </p>
+        ) : null,
+      )}
+    </div>
+  );
+}
 
 /**
  * El titular autoriza una vez que su firma se añada a los contratos que los
@@ -109,8 +128,16 @@ export function FirmaAutomatica() {
           <div className="flex flex-col gap-3 text-sm leading-6">
             {q.data?.texto.split('\n\n').map((p) => <p key={p}>{p}</p>)}
           </div>
-          <div className="text-xs leading-5 text-subtle">
-            Plantillas vigentes: {q.data?.plantillas.map((p) => `${p.titulo}, versión ${p.version}`).join('; ')}.
+          <div className="flex flex-col gap-2 text-sm">
+            <h3 className="font-semibold">Textos que autorizas</h3>
+            {q.data?.plantillas.map((p) => (
+              <details key={p.tipo} className="rounded-md border border-line">
+                <summary className="cursor-pointer px-3 py-2.5 text-acc-soft underline underline-offset-2">
+                  Leer: {p.titulo}, versión {p.version}
+                </summary>
+                <TextoPlantilla texto={p.texto} />
+              </details>
+            ))}
           </div>
           <Field label="Tu contraseña de Skyway">
             <input className="input" type="password" autoComplete="current-password" required value={clave} onChange={(e) => setClave(e.target.value)} />

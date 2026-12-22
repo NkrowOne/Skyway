@@ -530,7 +530,8 @@ async function crear(a: Alta, origen: DocumentoRow['origen'], actor: Actor, pdfD
 export interface Firmante {
   nombre: string;
   nif: string;
-  calidad: Calidad;
+  /** «Representante»: quien acepta en línea por una empresa, que solo declara que puede representarla (Legal, 22-12-2026). */
+  calidad: Calidad | 'Representante';
 }
 
 /** El NIF de una persona jurídica empieza por una de estas letras. */
@@ -1236,7 +1237,7 @@ export async function guardarContratoAceptado(c: ContratoAceptado): Promise<Docu
     throw new DocumentoError(409, 'version_outdated', 'La versión o los subencargados publicados no son los que aceptó el cliente.');
   }
   const sociedad = esSociedad(c.nif);
-  const firmante: Firmante = { nombre: a.nombre, nif: c.nif, calidad: sociedad ? 'Representante legal' : 'Titular, en su propio nombre' };
+  const firmante: Firmante = { nombre: a.nombre, nif: c.nif, calidad: sociedad ? 'Representante' : 'Titular, en su propio nombre' };
   const nosotros = parteNubimio();
   const sistema = { nombre: 'Firma automática', userId: null, ip: '', ua: '' };
   const d = await crear({ workspace: ws, tipo: tipo.id, titulo: tipo.titulo, version, notas: '' }, 'plantilla', sistema, (referencia, at) =>
