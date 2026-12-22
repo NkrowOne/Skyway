@@ -134,6 +134,12 @@ identificador nuevo se apunta en `SEGMENTOS`.
   nada en el host, deja una petición. La lista de órdenes está en los dos
   ficheros y coincide; ninguna lleva parámetros. Una actualización nunca las
   activa, y la ruta nunca entra en `RUTAS_GESTION`.
+- **Listas del panel** (`web/src/components/listas.tsx`, `orden.ts`,
+  `busqueda.ts`): toda lista usa `BarraLista` con `FilaFiltros`, `Buscador` y
+  `SelectorOrden`, y `ColumnaOrden` donde hay columnas. El filtro, la búsqueda
+  y el orden van en la dirección (`?orden=-fecha`, como en el panel de
+  Nubimio). En el móvil, una fila son dos líneas y sus acciones van en el menú
+  «…». Sin párrafos que expliquen la pantalla.
 - **Docker/BBDD/archivos**: nunca interpoles entrada del usuario en un shell;
   pásala como variable de entorno del `exec` (patrón en `dbconsole.ts` y
   `files.ts`).
@@ -266,6 +272,14 @@ identificador nuevo se apunta en `SEGMENTOS`.
   un punto de entrada. Una web con enlaces secretos en la ruta solo mide con
   `visitasSolo`. Solo se guardan totales por día, y el texto nunca dice
   «visitantes» ni «usuarios».
+- **Analítica completa** (`medidor.ts`, `medicion/`,
+  [docs/ANALITICA.md](docs/ANALITICA.md)): visitantes únicos y recorridos, solo
+  de quien acepta las cookies y solo en webs propias (`config.analitica`). Sin
+  permiso no se guarda nada; la web sale del `Host`, nunca del envío. El medidor
+  es un proceso aparte sin docker.sock, `/data` ni secretos: no le des ninguno
+  ni importes en él algo que los necesite. `recorridos.db` nunca entra en las
+  copias. Nunca muestres la hora de una visita ni el número del visitante.
+  `medir.js` se cambia en `skyway-tools`, no aquí.
 - **Secretos**: nunca los registres ni los devuelvas en claro (los tokens se
   guardan hasheados; el token de GitHub se enmascara en los logs de build).
 - **Versión**: **un PR no la cambia** (la CI lo rechaza): si cada uno la sube,

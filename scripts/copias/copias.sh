@@ -828,6 +828,7 @@ SKYWAY_DIR=''
 PROYECTO_COMPOSE=''
 VOL_DATOS=''
 VOL_CERTS=''
+VOL_MEDICION=''
 IMAGEN_SKYWAY=''
 SKYWAY_EN_MARCHA=0
 
@@ -843,6 +844,7 @@ localizar_skyway() {
     PROYECTO_COMPOSE="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' skyway 2>/dev/null || true)"
     etiqueta_dir="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' skyway 2>/dev/null || true)"
     VOL_DATOS="$(montaje_de skyway /data)"
+    VOL_MEDICION="$(montaje_de skyway /medicion)"
     IMAGEN_SKYWAY="$(docker inspect -f '{{.Config.Image}}' skyway 2>/dev/null || true)"
     [[ "$(docker inspect -f '{{.State.Running}}' skyway 2>/dev/null)" == true ]] && SKYWAY_EN_MARCHA=1
   fi
@@ -858,6 +860,7 @@ localizar_skyway() {
   fi
   if [[ -z "$VOL_DATOS" ]] && docker volume inspect "${PROYECTO_COMPOSE}_skyway-data" >/dev/null 2>&1; then VOL_DATOS="${PROYECTO_COMPOSE}_skyway-data"; fi
   if [[ -z "$VOL_CERTS" ]] && docker volume inspect "${PROYECTO_COMPOSE}_traefik-letsencrypt" >/dev/null 2>&1; then VOL_CERTS="${PROYECTO_COMPOSE}_traefik-letsencrypt"; fi
+  if [[ -z "$VOL_MEDICION" ]] && docker volume inspect "${PROYECTO_COMPOSE}_medicion" >/dev/null 2>&1; then VOL_MEDICION="${PROYECTO_COMPOSE}_medicion"; fi
   if [[ -z "$IMAGEN_SKYWAY" ]] && docker image inspect "${PROYECTO_COMPOSE}-skyway" >/dev/null 2>&1; then IMAGEN_SKYWAY="${PROYECTO_COMPOSE}-skyway"; fi
   localizar_dir_panel
 }
@@ -978,7 +981,7 @@ plan_copia() {
   excluidos="$(volumenes_excluidos | sort -u)"
   jq -nc \
     --arg alcance "$alcance" \
-    --arg datos "$VOL_DATOS" --arg certs "$VOL_CERTS" --arg visitas "${PROYECTO_COMPOSE}_registro-visitas" \
+    --arg datos "$VOL_DATOS" --arg certs "$VOL_CERTS" --arg visitas "${PROYECTO_COMPOSE}_registro-visitas" --arg medicion "$VOL_MEDICION" \
     --argjson sky "${INV_SKYWAY:-null}" --argjson mw "${INV_MAILWAY:-null}" \
     --arg todos "$todos" --arg excluidos "$excluidos" --argjson carpetas "$(jq -c '.carpetas' <<< "$EXCLUSION")" \
     --arg imagenes "$CFG_IMAGENES" '
@@ -997,6 +1000,11 @@ plan_copia() {
       (if incluye_sistema and $datos != "" then {tipo: "volumen", nombre: $datos, origen: "sistema", rol: "datos-skyway", consistencia: "pausar",
          excluir: (["builds", "copias", "exportaciones"] + $carpetas)} else empty end),
       (if incluye_sistema and $certs != "" then {tipo: "volumen", nombre: $certs, origen: "sistema", rol: "certificados", consistencia: "pausar"} else empty end),
+      # Analítica de las webs: los permisos y los totales. Los recorridos se
+      # quedan fuera a propósito: restaurarlos devolvería los de quien ya ha
+      # retirado su permiso. Lo demás se vuelve a crear.
+      (if incluye_sistema and $medicion != "" then {tipo: "volumen", nombre: $medicion, origen: "sistema", rol: "medicion", consistencia: "pausar",
+         excluir: ["recorridos.db*", "zonas.bin*", "estado.json*"]} else empty end),
       ( $proyectos[] | . as $p | select(incluye_proyecto($p.id)) | .servicios[] | . as $s
         | ( ($s.volumenes // [])[] | . as $v | select((incluye_correo and ($vol_panel | index($v))) | not)
             | {tipo: "volumen", nombre: ., origen: "skyway", proyecto: $p.id, servicio: $s.id, consistencia: "pausar"} ),
@@ -1014,7 +1022,7 @@ plan_copia() {
     | ($plan | map(select(.tipo == "volumen") | .nombre)) as $reclamados
     # registro-visitas nunca se copia: es el registro de accesos de las webs, en
     # memoria, y Skyway lo borra cada minuto. Los totales van en skyway.db.
-    | ([ $proyectos[] | .servicios[] | .volumenes[]? ] + [ ($mw.volumenes // [])[] | .nombre ] + [ ($mw.ignorados // [])[] | .nombre ] + [$datos, $certs, $visitas]) as $conocidos
+    | ([ $proyectos[] | .servicios[] | .volumenes[]? ] + [ ($mw.volumenes // [])[] | .nombre ] + [ ($mw.ignorados // [])[] | .nombre ] + [$datos, $certs, $visitas, $medicion]) as $conocidos
     | $plan + (
         if $alcance == "todo" then
           [ $existen[] | . as $n | select((($conocidos + $fuera) | index($n)) | not)

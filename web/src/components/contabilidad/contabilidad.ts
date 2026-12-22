@@ -1,5 +1,7 @@
+import { coincide } from '../../busqueda';
+import { Columna } from '../../orden';
 import { CorreoAjustes } from '../../plataforma';
-import { AccountingInvoice, AccountingSummary, AccountingTotals, BillingProfileResponse, InvoiceStatus } from '../../types';
+import { AccountingInvoice, AccountingSummary, AccountingTotals, BillingProfileResponse, InvoiceStatus, InvoiceType } from '../../types';
 import { Tone } from '../../utils';
 
 /*
@@ -23,6 +25,17 @@ export interface FacturaContable extends AccountingInvoice {
   /** Lo que queda por cobrar tras sus rectificativas. */
   pending_cents?: number;
   created_at?: number;
+}
+
+/**
+ * Lo que puede haber pagado el cliente de una factura emitida. Rectificada, hay dos
+ * importes: lo pendiente, que es lo que se le pide y se propone, y el total, si pagó
+ * antes de la corrección. Sin nada pendiente, solo cabe el total.
+ */
+export function importesDeCobro(inv: { invoice_type: InvoiceType; total_cents: number; pending_cents?: number }): number[] {
+  const { total_cents: total, pending_cents: pendiente } = inv;
+  if (pendiente === undefined || pendiente === total || inv.invoice_type === 'rectificativa') return [total];
+  return pendiente > 0 ? [pendiente, total] : [total];
 }
 
 export interface TotalesContables extends AccountingTotals {
@@ -213,15 +226,6 @@ export function filtroDe(valor: string | null): FiltroEstado {
   return valor && ES_FILTRO.has(valor) ? (valor as FiltroEstado) : '';
 }
 
-/** Minúsculas y sin tildes: «garcia» encuentra «García». */
-export function normalizar(texto: string): string {
-  return texto
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .trim();
-}
-
 function coincideEstado(inv: FacturaContable, estado: FiltroEstado): boolean {
   if (!estado) return true;
   // «Emitidas» son todas las pendientes de cobro, vencidas incluidas: una
@@ -231,15 +235,23 @@ function coincideEstado(inv: FacturaContable, estado: FiltroEstado): boolean {
 }
 
 function coincideTexto(inv: FacturaContable, texto: string): boolean {
-  const q = normalizar(texto);
-  if (!q) return true;
-  return [inv.number ?? '', clienteDe(inv), inv.client_tax_id ?? ''].some((campo) => normalizar(campo).includes(q));
+  return coincide([inv.number, clienteDe(inv), inv.client_tax_id], texto);
 }
 
 /** Facturas que pasan el filtro de estado y la búsqueda por número, cliente o NIF. */
 export function filtrarFacturas<T extends FacturaContable>(facturas: T[], filtro: { estado?: FiltroEstado; texto?: string }): T[] {
   return facturas.filter((inv) => coincideEstado(inv, filtro.estado ?? '') && coincideTexto(inv, filtro.texto ?? ''));
 }
+
+/** Fecha con la que se lista una factura: la de emisión o, en un borrador, la de creación. */
+export const fechaDe = (inv: FacturaContable): number => inv.issued_at ?? inv.created_at ?? inv.period_start;
+
+/** Columnas por las que se ordena la lista de facturas; la primera, la más reciente arriba, es la inicial. */
+export const COLUMNAS_FACTURAS: readonly Columna<FacturaContable>[] = [
+  { clave: 'fecha', texto: 'Fecha', tipo: 'fecha', valor: fechaDe },
+  { clave: 'cliente', texto: 'Cliente', tipo: 'texto', valor: clienteDe },
+  { clave: 'importe', texto: 'Importe', tipo: 'numero', valor: (inv) => inv.total_cents },
+];
 
 /** Cuántas facturas hay en cada filtro de estado, para los contadores de los chips. */
 export function contarPorEstado(facturas: FacturaContable[]): Record<FiltroEstado, number> {

@@ -65,6 +65,8 @@ export interface MailMessage {
   htmlSinImagenes?: string;
   attachments?: MailAttachment[];
   replyTo?: string;
+  /** Cabeceras propias. Las pone Skyway: nunca salen de datos de un cliente. */
+  headers?: Record<string, string>;
 }
 
 const CRLF = '\r\n';
@@ -221,7 +223,7 @@ function dominioDe(email: string): string {
 }
 
 /** Extrae el buzón de una dirección que puede venir como `Nombre <buzon@dominio>`. */
-function buzonDe(direccion: string): string {
+export function buzonDe(direccion: string): string {
   return partirDireccion(direccion).buzon;
 }
 
@@ -355,6 +357,7 @@ export function construirMime(cfg: SmtpConfig, msg: MailMessage, ahora = new Dat
     'MIME-Version: 1.0',
   ];
   if (msg.replyTo) cabeceras.push(`Reply-To: ${listaDirecciones(msg.replyTo)}`);
+  for (const [nombre, valor] of Object.entries(msg.headers ?? {})) cabeceras.push(`${nombre}: ${limpiarCabecera(valor)}`);
 
   return `${cabeceras.join(CRLF)}${CRLF}${contenido}${CRLF}`;
 }

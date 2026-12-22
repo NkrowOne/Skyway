@@ -2,6 +2,7 @@ import { iniciarRepasoCuadreStripe } from './stripecuadre';
 import { iniciarRepasoPagosStripe } from './routes/billing';
 import { iniciarRepasoQonto } from './transferencias';
 import { iniciarLegalWeb } from './legalweb';
+import { iniciarMedicion } from './medicion/webs';
 import { iniciarVisitas } from './visitas';
 import { FastifyInstance } from 'fastify';
 import { buildApp } from './app';
@@ -145,6 +146,8 @@ async function main(): Promise<void> {
   iniciarLegalWeb();
   // Visitas de las webs: el registro de Traefik se lee y se cuenta cada minuto.
   if (conDocker) iniciarVisitas((msg) => app.log.warn(msg));
+  // Analítica completa: qué webs miden. Lo que envían lo recibe el medidor, en otro proceso.
+  iniciarMedicion((msg) => app.log.warn(msg));
   auditSystem('server_started', `v${config.version}`);
 
   installProcessHandlers(app);

@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertCircle, Check, CheckCircle2, Copy, Info, Loader2, X } from 'lucide-react';
-import { usePresence } from '../hooks';
+import { useDesborde, usePresence } from '../hooks';
 import { copyToClipboard, cx, Tone } from '../utils';
 
 // ---------- Button ----------
@@ -361,12 +361,13 @@ export function PageHeader({
   className?: string;
 }) {
   return (
-    <header className={cx('flex flex-wrap items-end justify-between gap-x-4 gap-y-3', className)}>
+    <header className={cx('flex flex-wrap items-end justify-between gap-x-4 gap-y-3 max-sm:items-center', className)}>
       <div className="min-w-0">
         {eyebrow && (
-          <p className="mb-1 eyebrow text-subtle">{eyebrow}</p>
+          // En el móvil sobra: la barra de arriba ya dice dónde estás.
+          <p className="mb-1 eyebrow text-subtle max-sm:hidden">{eyebrow}</p>
         )}
-        <h1 className="truncate text-2xl font-semibold text-txt">{title}</h1>
+        <h1 className="truncate text-2xl font-semibold text-txt max-sm:text-xl">{title}</h1>
         {description && <p className="mt-1 max-w-2xl text-xs leading-5 text-sub">{description}</p>}
       </div>
       {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
@@ -417,7 +418,9 @@ export function Section({
 /**
  * Menú anclado. Había tres implementaciones a mano (Layout, LogViewer,
  * LogsTab), cada una con su forma de cerrarse —y ninguna cerraba con Esc.
- * Esta cierra al pulsar fuera, con Esc, y devuelve el foco al disparador.
+ * Esta cierra al pulsar fuera, con Esc, y devuelve el foco al disparador. Las
+ * flechas recorren las entradas y, si debajo no cabe, el menú se abre hacia
+ * arriba: en las últimas filas de una lista quedaba fuera de la pantalla.
  */
 export function Menu({
   open,
@@ -436,15 +439,34 @@ export function Menu({
   const ref = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const [arriba, setArriba] = useState(false);
+
+  useLayoutEffect(() => {
+    const ancla = ref.current?.parentElement?.getBoundingClientRect();
+    if (!open || !mounted || !ancla) return;
+    // La altura sin transformar: al medir, la animación de entrada ya lo encoge.
+    const alto = ref.current!.offsetHeight + 12;
+    setArriba(window.innerHeight - ancla.bottom < alto && ancla.top > alto);
+  }, [open, mounted]);
 
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
+      const ancla = ref.current?.parentElement;
+      if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key) && ancla?.contains(document.activeElement)) {
+        const entradas = [...ref.current!.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)')];
+        if (entradas.length === 0) return;
+        e.preventDefault();
+        const i = entradas.indexOf(document.activeElement as HTMLElement);
+        const paso = e.key === 'ArrowDown' ? i + 1 : e.key === 'ArrowUp' ? (i < 0 ? -1 : i - 1) : e.key === 'Home' ? 0 : -1;
+        entradas.at(paso % entradas.length)?.focus();
+      }
       if (e.key === 'Escape') {
         e.preventDefault();
         // Esc cierra el menú y nada más: sin esto, un menú abierto dentro de
         // un diálogo cerraba también el diálogo (ambos escuchan en window).
         e.stopPropagation();
+        if (ref.current?.contains(document.activeElement)) ancla?.querySelector<HTMLElement>('button')?.focus();
         onCloseRef.current();
       }
     };
@@ -476,7 +498,8 @@ export function Menu({
       ref={ref}
       role="menu"
       className={cx(
-        'lit lit-alto absolute top-full z-50 mt-1.5 min-w-[190px] rounded-xl border border-line bg-surface p-1 shadow-lvl3',
+        'lit lit-alto absolute z-50 min-w-[190px] rounded-xl border border-line bg-surface p-1 shadow-lvl3',
+        arriba ? 'bottom-full mb-1.5' : 'top-full mt-1.5',
         align === 'right' ? 'right-0' : 'left-0',
         closing ? 'menu-out' : 'menu-in',
         className,
@@ -1028,6 +1051,7 @@ export function Tabs({
   className?: string;
 }) {
   const listRef = useRef<HTMLDivElement>(null);
+  const mascara = useDesborde(listRef);
   const [bar, setBar] = useState<{ left: number; width: number } | null>(null);
   // Firma estable del conjunto de pestañas: la barra se recoloca si cambian.
   const tabKeys = tabs.map((t) => t.key).join('|');
@@ -1051,6 +1075,7 @@ export function Tabs({
     <div
       ref={listRef}
       role="tablist"
+      style={mascara}
       className={cx('relative flex gap-0.5 overflow-x-auto border-b border-line px-2 [scrollbar-width:none]', className)}
     >
       {tabs.map((t) => (

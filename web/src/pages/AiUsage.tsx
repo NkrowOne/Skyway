@@ -26,7 +26,6 @@ export default function AiUsagePage() {
       <PageHeader
         eyebrow="Negocio"
         title="Consumo de IA"
-        description="Peticiones, coste del proveedor, venta y margen del gateway de IA, por modelo y por cuenta."
         actions={<DateRangeFields range={range} />}
         className="mb-6"
       />

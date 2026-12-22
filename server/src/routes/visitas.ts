@@ -9,7 +9,7 @@ import { accessibleProjectRows, assertProjectAccess, currentUser, requireAuth } 
 import { getService, listProjects, listWorkspaceProjects } from '../db';
 import { portalAuth, portalError, requirePortalOwner } from '../portalauth';
 import { MAX_DIAS_CONSULTA, detalleDeWeb, duenoDeWeb, registroDeVisitasActivo, resumenDeWeb, websQueMiden } from '../visitas';
-import { mideVisitas } from '../visitasregla';
+import { mideRecorridos, mideVisitas } from '../visitasregla';
 
 const querySchema = z.object({ days: z.coerce.number().int().min(1).max(MAX_DIAS_CONSULTA).default(30) });
 /** Webs con detalle en una respuesta del Área de clientes; una cuenta normal tiene una o dos. */
@@ -47,6 +47,6 @@ export async function visitasRoutes(app: FastifyInstance): Promise<void> {
     const service = getService((req.params as { id: string }).id);
     if (!service || !mideVisitas(service)) return reply.code(404).send({ error: 'Esta web no mide sus visitas.' });
     if (!assertProjectAccess(req, reply, service.project_id)) return reply;
-    return { period: q.data.days, recording: registroDeVisitasActivo(), site: { ...detalleDeWeb(service, q.data.days), ...duenoDeWeb(service) } };
+    return { period: q.data.days, recording: registroDeVisitasActivo(), site: { ...detalleDeWeb(service, q.data.days), ...duenoDeWeb(service), analytics: mideRecorridos(service) } };
   });
 }

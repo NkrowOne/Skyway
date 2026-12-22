@@ -1147,6 +1147,10 @@ export function initDb(): void {
     CREATE INDEX IF NOT EXISTS idx_requests_ws ON requests(workspace_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_requests_status ON requests(status, created_at);
   `);
+  // Cuándo salió el correo que avisa a la administración; vacío, falta por
+  // avisar. Las anteriores ya se avisaron: sin esto saldrían todas otra vez.
+  if (ensureColumn('requests', 'aviso_at', 'INTEGER')) db.exec('UPDATE requests SET aviso_at = created_at');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_requests_aviso ON requests(created_at) WHERE aviso_at IS NULL');
   // --- fin de Presupuestos y solicitudes ---
 
   seedDefaultPlans();
@@ -5723,6 +5727,15 @@ function ensureMailSchema(): void {
     );
     CREATE INDEX IF NOT EXISTS idx_mail_log_ts ON mail_log(ts);
     CREATE INDEX IF NOT EXISTS idx_mail_log_ws_ts ON mail_log(workspace_id, ts);
+    -- Avisos internos enviados, para reconocerlos si llegan a un buzón que lee Skyway (avisospropios.ts).
+    CREATE TABLE IF NOT EXISTS avisos_propios (
+      id TEXT PRIMARY KEY,
+      clave TEXT UNIQUE,
+      huella TEXT NOT NULL,
+      huella_sin_imagenes TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      usado_at INTEGER
+    );
   `);
 }
 
@@ -6184,6 +6197,25 @@ function ensureAltaWebSchema(): void {
   // corresponde) o `no_enviar` (el cliente no lo quiere), y el último intento.
   ensureColumn('altas_web', 'primeros_pasos', 'TEXT');
   ensureColumn('altas_web', 'primeros_pasos_at', 'INTEGER');
+  // Cuándo quedó entera y desplegada la web, y cuándo se puso su DNS en Cloudflare:
+  // sin la fecha, el paso se repite (un corte a mitad dejaba la web sin archivos).
+  ensureColumn('altas_web', 'web_at', 'INTEGER');
+  ensureColumn('altas_web', 'dns_web_at', 'INTEGER');
+  // Desde cuándo se está publicando y cuándo se avisó a la administración del retraso.
+  ensureColumn('altas_web', 'publicando_at', 'INTEGER');
+  ensureColumn('altas_web', 'retraso_avisado_at', 'INTEGER');
+  // Cuándo se le ha dicho al cliente que su alta tarda más de lo previsto (una sola vez).
+  ensureColumn('altas_web', 'retraso_cliente_at', 'INTEGER');
+  // Sobrecostes ya cobrados: si el nombre se pierde antes de comprarlo, valen para el siguiente.
+  ensureColumn('altas_web', 'sobrecoste_pagado_cents', 'INTEGER NOT NULL DEFAULT 0');
+  // Las altas anteriores a estas columnas: su historial dice hasta dónde llegaron.
+  db.exec(`
+    UPDATE altas_web SET web_at = (SELECT MAX(created_at) FROM altas_web_eventos e WHERE e.alta_id = altas_web.id AND e.tipo = 'web')
+     WHERE web_at IS NULL AND servicio_id IS NOT NULL;
+    UPDATE altas_web SET dns_web_at = (SELECT MAX(created_at) FROM altas_web_eventos e WHERE e.alta_id = altas_web.id AND e.tipo = 'dns_web' AND e.mensaje LIKE 'DNS de la web creado%')
+     WHERE dns_web_at IS NULL AND web_at IS NOT NULL;
+    UPDATE altas_web SET publicando_at = updated_at WHERE publicando_at IS NULL AND estado = 'publicando';
+  `);
 }
 
 
@@ -6284,6 +6316,9 @@ function ensureCaptacionSchema(): void {
   ensureColumn('captacion_respuestas', 'ia_motivo', 'TEXT');
   ensureColumn('captacion_respuestas', 'ia_intentos', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('captacion_respuestas', 'enviada_at', 'INTEGER');
+  // Cuándo salió el correo que avisa a la administración; vacío, falta por avisar.
+  if (ensureColumn('captacion_respuestas', 'aviso_at', 'INTEGER')) db.exec('UPDATE captacion_respuestas SET aviso_at = created_at');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_captacion_resp_aviso ON captacion_respuestas(recibida_at) WHERE aviso_at IS NULL');
   // Leer los buzones es un permiso aparte: ninguna clave anterior lo gana sola.
   ensureColumn('captacion_keys', 'lee_respuestas', 'INTEGER NOT NULL DEFAULT 0');
 }

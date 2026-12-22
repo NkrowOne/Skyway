@@ -2,9 +2,12 @@ import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useLatched } from '../hooks';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Boxes, Fingerprint, KeyRound, Mail, Pencil, Plus, Shield, Trash2 } from 'lucide-react';
+import { Boxes, Fingerprint, KeyRound, Mail, MoreHorizontal, Pencil, Plus, Shield, Trash2 } from 'lucide-react';
 import { api, listarProyectos } from '../api';
-import { Button, Chip, ConfirmModal, EmptyState, ErrorState, Field, Modal, Skeleton, useToast } from '../components/ui';
+import { coincide } from '../busqueda';
+import { BarraLista, Buscador, FilaFiltros, SelectorOrden, useBusqueda, useOrden, useParametro } from '../components/listas';
+import { Button, Chip, ConfirmModal, EmptyState, ErrorState, Field, Menu, MenuItem, Modal, PageHeader, Skeleton, useToast } from '../components/ui';
+import { Columna, ordenarPor } from '../orden';
 import { Me, UserRole, UserSummary, Workspace } from '../types';
 import { cx, timeAgo } from '../utils';
 
@@ -29,6 +32,65 @@ function RoleChip({ role }: { role: UserRole }) {
     );
   if (role === 'owner') return <Chip size="sm" tone="info">propietario</Chip>;
   return <Chip size="sm">miembro</Chip>;
+}
+
+const ROL: Record<UserRole, string> = { admin: 'Administrador', owner: 'Propietario', member: 'Miembro' };
+
+const FILTROS_ROL: { key: '' | UserRole; label: string }[] = [
+  { key: '', label: 'Todos' },
+  { key: 'admin', label: 'Administradores' },
+  { key: 'owner', label: 'Propietarios' },
+  { key: 'member', label: 'Miembros' },
+];
+
+const COLUMNAS: readonly Columna<UserSummary>[] = [
+  { clave: 'correo', texto: 'Correo', tipo: 'texto', valor: (u) => u.email },
+  { clave: 'cuenta', texto: 'Cuenta', tipo: 'texto', valor: (u) => u.workspaceName },
+  { clave: 'alta', texto: 'Alta', tipo: 'fecha', valor: (u) => u.created_at },
+];
+
+/** A qué da acceso un usuario: todo, su cuenta o los proyectos que tiene asignados. */
+function accesoDe(u: UserSummary, nombreDe: (id: string) => string): string {
+  if (u.role === 'admin') return 'Todas las cuentas';
+  if (u.role === 'owner') return u.workspaceName ?? 'Su cuenta';
+  if (u.projectIds.length === 0) return u.workspaceName ? `${u.workspaceName}: sin proyectos` : 'Sin proyectos';
+  const proyectos = u.projectIds.map(nombreDe).join(', ');
+  return u.workspaceName ? `${u.workspaceName}: ${proyectos}` : proyectos;
+}
+
+/** Las acciones de un usuario en el móvil, en un menú: tres iconos sueltos se llevaban una línea entera. */
+function MenuUsuario({ u, acciones }: { u: UserSummary; acciones: { texto: string; icono: React.ReactNode; onClick: () => void; peligro?: boolean }[] }) {
+  const [abierto, setAbierto] = useState(false);
+  return (
+    <div className="relative sm:hidden">
+      <button
+        type="button"
+        onClick={() => setAbierto((v) => !v)}
+        className="press rounded-md p-2.5 text-subtle transition-colors hover:bg-surface2 hover:text-txt"
+        aria-label={`Acciones de ${u.email}`}
+        aria-haspopup="menu"
+        aria-expanded={abierto}
+      >
+        <MoreHorizontal size={16} />
+      </button>
+      <Menu open={abierto} onClose={() => setAbierto(false)} className="w-[220px]">
+        {acciones.map((a) => (
+          <MenuItem
+            key={a.texto}
+            icon={a.icono}
+            danger={a.peligro}
+            className="py-2.5"
+            onClick={() => {
+              setAbierto(false);
+              a.onClick();
+            }}
+          >
+            {a.texto}
+          </MenuItem>
+        ))}
+      </Menu>
+    </div>
+  );
 }
 
 export default function UsersPage() {
@@ -123,30 +185,30 @@ export default function UsersPage() {
     [workspaces.data?.workspaces],
   );
 
-  // Alfabético por email (copia: la caché de react-query no se muta).
+  const [pedido, setRol] = useParametro('rol');
+  const rol = FILTROS_ROL.find((f) => f.key === pedido)?.key ?? '';
+  const [texto, setTexto] = useBusqueda();
+  const [orden, setOrden] = useOrden(COLUMNAS, 'correo');
+  const todos = users.data?.users;
+  const buscados = useMemo(() => (todos ?? []).filter((u) => coincide([u.email, u.workspaceName], texto)), [todos, texto]);
+  // Primero por correo: así quien empata en otra columna queda en orden alfabético.
   const list = useMemo(
-    () => [...(users.data?.users ?? [])].sort((a, b) => a.email.localeCompare(b.email, 'es')),
-    [users.data?.users],
+    () => ordenarPor(buscados.filter((u) => !rol || u.role === rol).sort((a, b) => a.email.localeCompare(b.email, 'es')), orden),
+    [buscados, rol, orden],
   );
 
   return (
     <div className="mx-auto flex max-w-[880px] flex-col gap-5 px-4 py-7 sm:px-6 sm:py-10">
-      <div className="mb-2 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="flex items-center gap-2.5 text-2xl font-semibold">
-            Usuarios
-            {list.length > 0 && <Chip>{list.length}</Chip>}
-          </h1>
-          <p className="mt-1.5 text-sm text-sub">
-            Administradores con control total del servidor y miembros limitados a su cuenta de cliente
-          </p>
-        </div>
-        <Button onClick={() => setDraft({ ...EMPTY })}>
-          <Plus size={14} /> Nuevo usuario
-        </Button>
-      </div>
+      <PageHeader
+        title="Usuarios"
+        actions={
+          <Button onClick={() => setDraft({ ...EMPTY })}>
+            <Plus size={14} /> Nuevo usuario
+          </Button>
+        }
+      />
 
-      <div className="card overflow-hidden">
+      <div className="card">
         {/* Excluyentes: error, carga, vacío o lista. Antes el error y el «vacío»
             podían pintarse a la vez. */}
         {users.isError ? (
@@ -163,85 +225,122 @@ export default function UsersPage() {
             <Skeleton className="h-10 w-full" />
             <Skeleton className="h-10 w-full" />
           </div>
-        ) : list.length === 0 ? (
+        ) : !todos?.length ? (
           <EmptyState
             compact
             title="Todavía no hay usuarios"
-            description="Crea el primero para dar acceso al panel."
             action={<Button size="sm" onClick={() => setDraft({ ...EMPTY })}><Plus size={13} /> Nuevo usuario</Button>}
           />
         ) : (
-        list.map((u, i) => (
-          <div
-            key={u.id}
-            className={cx('flex flex-wrap items-center gap-3 px-4 py-3.5 sm:flex-nowrap', i > 0 && 'border-t border-line')}
-          >
-            <div className="flex min-w-0 flex-1 flex-col gap-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="truncate text-sm font-medium">{u.email}</span>
-                <RoleChip role={u.role} />
-                {u.id === me.data?.user?.id && (
-                  <Chip size="sm">tú</Chip>
-                )}
-              </div>
-              <div className="flex flex-wrap items-center gap-3 text-xs text-subtle">
-                <span className="flex min-w-0 items-center gap-1">
-                  <Boxes size={11} className="shrink-0" />
-                  <span className="min-w-0">
-                  {u.role === 'admin'
-                    ? 'todas las cuentas'
-                    : u.role === 'owner'
-                      ? `propietario de ${u.workspaceName ?? 'su cuenta'}`
-                      : u.projectIds.length === 0
-                        ? u.workspaceName
-                          ? `${u.workspaceName}: sin proyectos`
-                          : 'sin proyectos asignados'
-                        : u.projectIds.map(projectName).join(', ')}
-                  </span>
-                </span>
-                <span className="flex items-center gap-1">
-                  <Fingerprint size={11} /> {u.passkeys} passkey{u.passkeys === 1 ? '' : 's'}
-                </span>
-                <span className="flex items-center gap-1">
-                  <KeyRound size={11} /> {u.tokens} token{u.tokens === 1 ? '' : 's'}
-                </span>
-                <span>alta {timeAgo(u.created_at)}</span>
-              </div>
-            </div>
-            <div className="flex shrink-0 items-center gap-1">
-              {u.role !== 'admin' && u.id !== me.data?.user?.id && (
-                <button
-                  onClick={() => sendLink.mutate(u)}
-                  disabled={enviandoA === u.id}
-                  className="rounded-md p-1.5 text-subtle transition-colors hover:bg-surface2 hover:text-txt disabled:opacity-50 max-sm:p-2.5"
-                  title="Enviar enlace para crear contraseña"
-                  aria-label={`Enviar enlace para crear contraseña a ${u.email}`}
-                >
-                  <Mail size={14} />
-                </button>
-              )}
-              <button
-                onClick={() =>
-                  setDraft({ id: u.id, email: u.email, password: '', role: u.role, workspaceId: u.workspaceId ?? null, projectIds: u.projectIds })
+          <>
+            <BarraLista
+              className="border-b border-line px-4 py-3"
+              filtros={
+                <FilaFiltros etiqueta="Filtrar por rol">
+                  {FILTROS_ROL.map((f) => (
+                    <Chip key={f.key || 'todos'} active={rol === f.key} onClick={() => setRol(f.key)}>
+                      {f.label} <span className="tnum text-subtle">{f.key ? buscados.filter((u) => u.role === f.key).length : buscados.length}</span>
+                    </Chip>
+                  ))}
+                </FilaFiltros>
+              }
+            >
+              <Buscador valor={texto} onChange={setTexto} etiqueta="Buscar usuarios" marcador="Correo o cuenta" />
+              <SelectorOrden orden={orden} onChange={setOrden} />
+            </BarraLista>
+            {list.length === 0 && (
+              <EmptyState
+                compact
+                title="Ningún usuario coincide"
+                action={
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      setTexto('');
+                      setRol('');
+                    }}
+                  >
+                    Restablecer filtros
+                  </Button>
                 }
-                className="rounded-md p-1.5 text-subtle transition-colors hover:bg-surface2 hover:text-txt max-sm:p-2.5"
-                title="Editar usuario"
-                aria-label="Editar usuario"
-              >
-                <Pencil size={14} />
-              </button>
-              <button
-                onClick={() => setToDelete(u)}
-                disabled={u.id === me.data?.user?.id}
-                className="rounded-md p-1.5 text-subtle transition-colors hover:bg-err/[.12] hover:text-err disabled:opacity-30 max-sm:p-2.5"
-                title={u.id === me.data?.user?.id ? 'No es posible eliminar tu propio usuario' : 'Eliminar usuario'}
-                aria-label="Eliminar usuario"
-              >
-                <Trash2 size={14} />
-              </button>
-            </div>
-          </div>
-        ))
+              />
+            )}
+            <ul className="divide-y divide-line">
+              {list.map((u) => {
+                const yo = u.id === me.data?.user?.id;
+                const conEnlace = u.role !== 'admin' && !yo;
+                const editar = () => setDraft({ id: u.id, email: u.email, password: '', role: u.role, workspaceId: u.workspaceId ?? null, projectIds: u.projectIds });
+                return (
+                  <li key={u.id} className="flex items-center gap-2 px-4 py-2.5 sm:gap-3 sm:py-3.5">
+                    <div className="flex min-w-0 flex-1 flex-col gap-1">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span className="min-w-0 break-words text-sm font-medium [overflow-wrap:anywhere]">{u.email}</span>
+                        <span className="inline-flex max-sm:hidden">
+                          <RoleChip role={u.role} />
+                        </span>
+                        {yo && <Chip size="sm">tú</Chip>}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-subtle">
+                        <span className="flex min-w-0 items-center gap-1">
+                          <Boxes size={11} className="shrink-0 max-sm:hidden" aria-hidden />
+                          <span className="min-w-0">
+                            <span className="sm:hidden">{ROL[u.role]} · </span>
+                            {accesoDe(u, projectName)}
+                          </span>
+                        </span>
+                        <span className="flex items-center gap-1 max-sm:hidden">
+                          <Fingerprint size={11} aria-hidden /> {u.passkeys} passkey{u.passkeys === 1 ? '' : 's'}
+                        </span>
+                        <span className="flex items-center gap-1 max-sm:hidden">
+                          <KeyRound size={11} aria-hidden /> {u.tokens} token{u.tokens === 1 ? '' : 's'}
+                        </span>
+                        <span className="max-sm:hidden">alta {timeAgo(u.created_at)}</span>
+                      </div>
+                    </div>
+                    <MenuUsuario
+                      u={u}
+                      acciones={[
+                        { texto: 'Editar', icono: <Pencil size={14} />, onClick: editar },
+                        ...(conEnlace ? [{ texto: 'Enviar enlace de contraseña', icono: <Mail size={14} />, onClick: () => sendLink.mutate(u) }] : []),
+                        ...(yo ? [] : [{ texto: 'Eliminar', icono: <Trash2 size={14} />, onClick: () => setToDelete(u), peligro: true }]),
+                      ]}
+                    />
+                    <div className="flex shrink-0 items-center gap-1 max-sm:hidden">
+                      {conEnlace && (
+                        <button
+                          onClick={() => sendLink.mutate(u)}
+                          disabled={enviandoA === u.id}
+                          className="rounded-md p-1.5 text-subtle transition-colors hover:bg-surface2 hover:text-txt disabled:opacity-50"
+                          title="Enviar enlace para crear contraseña"
+                          aria-label={`Enviar enlace para crear contraseña a ${u.email}`}
+                        >
+                          <Mail size={14} />
+                        </button>
+                      )}
+                      <button
+                        onClick={editar}
+                        className="rounded-md p-1.5 text-subtle transition-colors hover:bg-surface2 hover:text-txt"
+                        title="Editar usuario"
+                        aria-label={`Editar ${u.email}`}
+                      >
+                        <Pencil size={14} />
+                      </button>
+                      <button
+                        onClick={() => setToDelete(u)}
+                        disabled={yo}
+                        className="rounded-md p-1.5 text-subtle transition-colors hover:bg-err/[.12] hover:text-err disabled:opacity-30"
+                        title={yo ? 'No es posible eliminar tu propio usuario' : 'Eliminar usuario'}
+                        aria-label={`Eliminar ${u.email}`}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </>
         )}
       </div>
 
@@ -297,7 +396,7 @@ export default function UsersPage() {
               <Field
                 label="Cuenta de cliente"
                 hint={
-                  isEdit && draft.workspaceId !== (list.find((u) => u.id === draft.id)?.workspaceId ?? null)
+                  isEdit && draft.workspaceId !== (todos?.find((u) => u.id === draft.id)?.workspaceId ?? null)
                     ? 'Al cambiar de cuenta se retiran los proyectos asignados; selecciona los de la cuenta nueva.'
                     : 'Los proyectos disponibles son los de la cuenta seleccionada.'
                 }

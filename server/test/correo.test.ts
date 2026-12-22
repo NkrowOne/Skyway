@@ -26,6 +26,7 @@ import { savePortalSettings, sendBrandMail } from '../src/brandmail';
 import { setSmtpSettings } from '../src/company';
 import { config } from '../src/config';
 import { MAIL_SETTING, ajustarEsperaReintentoMailway, deliverMail, listMailLog } from '../src/correo';
+import { construirMime } from '../src/mailer';
 import { closeDb, createProduct, createWorkspaceRow, getSetting, guardarCaptacionOportunidad, initDb, negocioRun, setSetting, updateProduct } from '../src/db';
 import { MAILWAY_SETTING, resetMailwayCaches } from '../src/mailway';
 import { canSendMail } from '../src/brandmail';
@@ -207,6 +208,14 @@ describe('envío por Mailway', () => {
     expect(envio.llamadas[antes].body).not.toHaveProperty('replyTo');
     expect((await sendBrandMail({ to: 'ana@cliente.test', subject: 'Aviso', heading: 'Aviso', paragraphs: ['Texto'] })).ok).toBe(true);
     expect(envio.llamadas[antes + 1].body).toHaveProperty('replyTo', 'ayuda@nubimio.test');
+  });
+
+  it('las cabeceras propias viajan por los dos transportes', async () => {
+    const msg = { to: 'ana@cliente.test', subject: 'Hola', text: 'Texto', headers: { 'X-Skyway-Aviso': 'abc' } };
+    const antes = envio.llamadas.length;
+    await deliverMail(msg, { kind: 'test' });
+    expect(envio.llamadas[antes].body).toHaveProperty('headers', { 'X-Skyway-Aviso': 'abc' });
+    expect(construirMime({ host: 'smtp.test', port: 587, from: 'hola@nubimio.test' } as never, msg)).toContain('\r\nX-Skyway-Aviso: abc\r\n');
   });
 
   it('sin clave propia, la Idempotency-Key es aleatoria y distinta en cada envío', async () => {

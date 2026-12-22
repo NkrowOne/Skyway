@@ -36,14 +36,20 @@ function Validez({ q }: { q: QuoteSummary }) {
   );
 }
 
+/**
+ * Un presupuesto en una lista. En el móvil, el título y el importe van primero;
+ * la validez y si lo ha abierto solo salen mientras espera respuesta.
+ */
 export function QuoteRow({ q, showCustomer = true }: { q: QuoteSummary; showCustomer?: boolean }) {
+  const abierto = q.status === 'sent' || q.status === 'changes_requested';
+  const visto = q.viewedAt ? `Visto ${timeAgo(q.viewedAt)}` : q.sentAt ? 'Sin abrir' : null;
   return (
     <Link
       to={`/quotes/${q.id}`}
-      className="flex flex-col gap-2 px-4 py-3 transition-colors hover:bg-surface2/60 focus-visible:bg-surface2/60 sm:flex-row sm:items-center sm:gap-4"
+      className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 px-4 py-3 transition-colors hover:bg-surface2/60 focus-visible:bg-surface2/60 focus-visible:outline-offset-[-2px] sm:flex sm:items-center sm:gap-4"
     >
-      <div className="min-w-0 flex-1">
-        <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      <div className="min-w-0 flex-1 max-sm:contents">
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 max-sm:order-3 max-sm:col-span-2">
           <span className="font-mono text-xs text-subtle">{q.number}</span>
           <StatusBadge tone={QUOTE_STATUS_TONE[q.status]} label={QUOTE_STATUS_LABEL[q.status]} />
           {q.dirty && (
@@ -57,28 +63,28 @@ export function QuoteRow({ q, showCustomer = true }: { q: QuoteSummary; showCust
             </Chip>
           )}
         </p>
-        <p className="mt-1 truncate text-sm font-medium text-txt">{q.title}</p>
-        {showCustomer && (
-          <p className="truncate text-xs text-sub">
-            {q.customerName}
-            {q.workspaceName && q.workspaceName !== q.customerName ? ` · ${q.workspaceName}` : ''}
-          </p>
+        <div className="min-w-0 max-sm:order-1 sm:mt-1">
+          <p className="truncate text-sm font-medium text-txt">{q.title}</p>
+          {showCustomer && (
+            <p className="truncate text-xs text-sub">
+              {q.customerName}
+              {q.workspaceName && q.workspaceName !== q.customerName ? ` · ${q.workspaceName}` : ''}
+            </p>
+          )}
+        </div>
+      </div>
+      <div className={cx('text-xs max-sm:order-4 max-sm:col-span-2 sm:flex sm:w-44 sm:flex-col sm:gap-0.5', !abierto && 'max-sm:hidden')}>
+        <span className="text-subtle">Válido hasta </span>
+        <Validez q={q} />
+        {visto && (
+          <span className="text-subtle sm:flex sm:items-center sm:gap-1">
+            <span className="sm:hidden"> · </span>
+            {q.viewedAt && <Eye size={11} aria-hidden className="max-sm:hidden" />}
+            {visto}
+          </span>
         )}
       </div>
-      <div className="flex items-end justify-between gap-4 text-xs sm:contents">
-        <div className="flex flex-col gap-0.5 sm:w-44">
-          <span className="text-subtle">Válido hasta</span>
-          <Validez q={q} />
-          {q.viewedAt ? (
-            <span className="flex items-center gap-1 text-subtle" title={`Visto ${timeAgo(q.viewedAt)}`}>
-              <Eye size={11} aria-hidden /> Visto {timeAgo(q.viewedAt)}
-            </span>
-          ) : q.sentAt ? (
-            <span className="text-subtle">Sin abrir</span>
-          ) : null}
-        </div>
-        <Importes q={q} className="sm:w-36" />
-      </div>
+      <Importes q={q} className="max-sm:order-2 sm:w-36" />
     </Link>
   );
 }

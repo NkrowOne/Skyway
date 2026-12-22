@@ -514,6 +514,8 @@ export interface Invoice {
   irpf_rate: number;
   irpf_cents: number;
   total_cents: number;
+  /** Lo que queda por cobrar tras sus rectificativas. */
+  pending_cents?: number;
   lines: InvoiceLine[];
   plan_name: string | null;
   issuer_snapshot: IssuerSnapshot | null;
@@ -958,6 +960,8 @@ export interface GitConfig {
   visitas?: boolean | 'auto';
   /** Medir solo las rutas que empiezan así («/» es la portada); ausente = toda la web. */
   visitasSolo?: string[];
+  /** Analítica completa, con aviso de cookies: solo webs propias y solo la cambia un administrador. */
+  analitica?: 'propia' | null;
   /** Importar el .env del repositorio al desplegar; ausente = activado. */
   autoImportEnv?: boolean;
   /** Última importación del .env del repositorio (sin valores). */

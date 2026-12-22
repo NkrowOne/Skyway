@@ -500,6 +500,26 @@ function recogerVentas(ahora: number): { items: Borrador[]; lleno: boolean } {
   return { items, lleno };
 }
 
+/** Lo que han escrito negocios y clientes a los buzones que lee Skyway. Un solo asunto: se atienden en la misma lista. */
+function recogerRespuestas(ahora: number): Borrador[] {
+  const r = negocioGet<{ n: number; desde: number | null }>('SELECT COUNT(*) AS n, MIN(recibida_at) AS desde FROM captacion_respuestas WHERE atendida_at IS NULL')!;
+  if (r.n === 0 || r.desde === null) return [];
+  return [
+    {
+      id: 'respuestas:sin_atender',
+      tipo: 'respuestas_sin_atender',
+      grupo: 'ventas',
+      gravedad: (ahora - r.desde) / HORA >= HORAS_SOLICITUD_URGENTE ? 'urgente' : 'atencion',
+      titulo: r.n === 1 ? '1 mensaje de correo sin atender' : `${r.n} mensajes de correo sin atender`,
+      detalle: `De negocios o clientes. ${r.n === 1 ? 'Recibido' : 'El más antiguo, recibido'} ${hace(r.desde, ahora)}. Se responde en el panel de Nubimio, en Captación → Respuestas.`,
+      cuenta: null,
+      enlace: '/client-area#buzones',
+      accion: 'Ver los mensajes',
+      desde: r.desde,
+    },
+  ];
+}
+
 /** Webs a medida con la conformidad del cliente, a la espera de que la administración apruebe publicarlas. */
 function recogerEncargos(): { items: Borrador[]; lleno: boolean } {
   const filas = encargosPorAprobar(LIMITE + 1);
@@ -1436,6 +1456,7 @@ export async function listarPendientes(opts: { incluirOmitidos?: boolean; ahora?
   const aceptados = seguro('presupuestos aceptados', { ...vacio, facturasYaVistas: new Set<string>() }, () => recogerAceptados(ahora));
   const activaciones = seguro('activaciones', vacio, () => recogerActivaciones(ahora));
   const ventas = seguro('ventas', vacio, () => recogerVentas(ahora));
+  const respuestas = seguro('respuestas por correo', [] as Borrador[], () => recogerRespuestas(ahora));
   const encargos = seguro('webs a medida', vacio, () => recogerEncargos());
   const facturacion = seguro('facturación', vacio, () => recogerFacturacion(ahora, aceptados.facturasYaVistas));
   const correo = seguro('correo', [] as Borrador[], () => recogerCorreo(ahora));
@@ -1453,7 +1474,7 @@ export async function listarPendientes(opts: { incluirOmitidos?: boolean; ahora?
   // La puesta en marcha conserva su orden (lo imprescindible primero); lo demás,
   // por gravedad, por área y por antigüedad.
   const ordenPuesta = new Map(puesta.map((p, i) => [p.id, i]));
-  const todos = [...aceptados.items, ...activaciones.items, ...ventas.items, ...encargos.items, ...facturacion.items, ...correo, ...certificados, ...contratos, ...ia.items, ...plataforma.items, ...dominios.items, ...puesta]
+  const todos = [...aceptados.items, ...activaciones.items, ...ventas.items, ...respuestas, ...encargos.items, ...facturacion.items, ...correo, ...certificados, ...contratos, ...ia.items, ...plataforma.items, ...dominios.items, ...puesta]
     .map((b): Pendiente => {
       const omitible = b.omitible === true;
       return { ...b, omitible, omitido: omitible && omitidos.has(b.id) };

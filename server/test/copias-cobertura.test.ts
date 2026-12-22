@@ -28,7 +28,9 @@ const RESTAURAR = path.join(RAIZ, 'scripts/copias/restaurar.sh');
 const CUBIERTOS: Record<string, string[]> = {
   'skyway-data': ['montaje_de skyway /data', '_skyway-data'],
   // En memoria y borrado cada minuto: el plan lo conoce para no copiarlo.
-  'registro-visitas': ['--arg visitas "${PROYECTO_COMPOSE}_registro-visitas"', '[$datos, $certs, $visitas]'],
+  'registro-visitas': ['--arg visitas "${PROYECTO_COMPOSE}_registro-visitas"', '[$datos, $certs, $visitas, $medicion]'],
+  // Permisos y totales, sí; los recorridos, nunca (restaurarlos devolvería los retirados).
+  medicion: ['montaje_de skyway /medicion', '_medicion', 'excluir: ["recorridos.db*"'],
   'traefik-letsencrypt': ['montaje_de skyway-traefik /letsencrypt', '_traefik-letsencrypt'],
 };
 

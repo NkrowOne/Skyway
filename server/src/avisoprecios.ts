@@ -133,13 +133,14 @@ export function nombreFactura(f: InvoiceRow): string {
 type Factura = Pick<InvoiceRow, 'status' | 'total_cents' | 'currency'>;
 
 /** Factura editada, cobrada a mano, anulada o eliminada (`despues` sin valor). */
-export function rebajaDeFactura(antes: Factura, despues: Factura | null): string[] {
+/** `cobrado`: lo que se ha dado por cobrado, que en una factura rectificada no es su total. */
+export function rebajaDeFactura(antes: Factura, despues: Factura | null, cobrado?: number): string[] {
   const total = importe(antes.total_cents, antes.currency);
   if (!despues) return [`borrador de ${total} → eliminado`];
   const partes: string[] = [];
   if (despues.total_cents < antes.total_cents || despues.currency !== antes.currency) partes.push(`total ${total} → ${importe(despues.total_cents, despues.currency)}`);
   if (despues.status !== antes.status && despues.status === 'void') partes.push(`${importe(despues.total_cents, despues.currency)} → anulada`);
-  if (despues.status !== antes.status && despues.status === 'paid') partes.push(`${importe(despues.total_cents, despues.currency)} → marcada como cobrada manualmente`);
+  if (despues.status !== antes.status && despues.status === 'paid') partes.push(`${importe(cobrado ?? despues.total_cents, despues.currency)} → marcada como cobrada manualmente`);
   return partes;
 }
 

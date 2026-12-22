@@ -207,6 +207,7 @@ async function avisarVersionHeredada(a: AceptacionLegalRow, autorizacion: Autori
   const base = skywayPublicUrl();
   await notifyAdmin({
     subject: `Firma automática: versión ${a.version} del contrato`,
+    soloSkyway: true,
     heading: 'Tu firma se añade a una versión nueva del contrato',
     paragraphs: [`Legal ha publicado la versión ${a.version} del contrato de protección de datos, y tu autorización la incluye. Si no estás de acuerdo, puedes retirarla.`],
     action: base ? { label: 'Ver la autorización', url: `${base}/client-area#firma-automatica` } : undefined,

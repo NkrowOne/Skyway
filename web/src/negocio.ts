@@ -7,6 +7,7 @@
  * para que las pantallas de negocio no toquen el fichero de tipos de todo el
  * panel.
  */
+import type { Columna } from './orden';
 import { MILLARES_SIEMPRE, type Tone } from './utils';
 
 // ---------- Presupuestos ----------
@@ -95,6 +96,13 @@ export interface QuoteSummary {
   createdAt: number;
   updatedAt: number;
 }
+
+/** Columnas por las que se ordena la lista de presupuestos, con las claves del panel de Nubimio. */
+export const COLUMNAS_PRESUPUESTOS: readonly Columna<QuoteSummary>[] = [
+  { clave: 'fecha', texto: 'Fecha', tipo: 'fecha', valor: (q) => q.createdAt },
+  { clave: 'total', texto: 'Importe', tipo: 'numero', valor: (q) => q.onceTotalCents || q.monthlyTotalCents || q.yearlyTotalCents },
+  { clave: 'cliente', texto: 'Cliente', tipo: 'texto', valor: (q) => q.customerName },
+];
 
 export interface QuoteAdmin extends QuoteSummary {
   contactName: string;

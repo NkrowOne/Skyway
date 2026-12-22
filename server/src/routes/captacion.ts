@@ -16,8 +16,10 @@
  *   navegador.
  *
  * Una baja es definitiva: no hay ruta para quitarla ni para listarlas, y una
- * oportunidad de baja solo puede quedar «descartada».
+ * oportunidad de baja solo puede quedar «descartada». Y un negocio que ya ha
+ * recibido su propuesta no vuelve a una fase anterior: recibiría otra.
  */
+import { createHash } from 'node:crypto';
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { audit } from '../audit';
@@ -94,6 +96,21 @@ const dominio = z.string().trim().min(1).max(300);
 const listaCorreos = z.array(correo).max(20).optional();
 const listaDominios = z.array(dominio).max(20).optional();
 
+/**
+ * Identifica el contenido de la ficha. Quien la guarda dice cuál había leído: si otra persona la ha cambiado
+ * entretanto, se le rechaza en lugar de borrar ese cambio (una nota, o que ya se le ha escrito). No sirve
+ * `updated_at`: también cambia al apuntar que respondió, que no toca la ficha.
+ */
+function versionFicha(o: CaptacionOportunidadRow): string {
+  return createHash('sha256').update(JSON.stringify([o.id_fuente, o.nombre, o.estado, o.no_contactar, o.datos])).digest('hex').slice(0, 16);
+}
+
+/** Un negocio recibe un solo correo: la ficha de uno al que ya se ha escrito no vuelve a una fase anterior. */
+function retrocede(o: CaptacionOportunidadRow, estado: string): boolean {
+  if (o.estado === 'aceptada' && estado === 'presentada') return true;
+  return o.presentada_at !== null && (estado === 'nueva' || estado === 'maqueta');
+}
+
 function vista(o: CaptacionOportunidadRow) {
   return {
     slug: o.slug,
@@ -106,6 +123,7 @@ function vista(o: CaptacionOportunidadRow) {
     actualizada: new Date(o.updated_at).toISOString(),
     presentada: o.presentada_at ? new Date(o.presentada_at).toISOString() : null,
     respondio: o.respondio_at ? new Date(o.respondio_at).toISOString() : null,
+    version: versionFicha(o),
   };
 }
 
@@ -182,6 +200,8 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
           // ya está de baja, la oportunidad nace o queda como «no contactar».
           correos: listaCorreos,
           dominios: listaDominios,
+          // La `version` que se leyó, o `null` si se crea. Sin ella (una herramienta anterior) no se compara.
+          version: z.string().max(64).nullable().optional(),
         })
         .safeParse(req.body ?? {});
       if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues[0].message, code: 'validation' });
@@ -201,7 +221,14 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
       if (actual?.no_contactar && parsed.data.estado !== 'descartada') {
         return reply.code(409).send({ error: 'Ese negocio ha pedido la baja: solo puede quedar descartado.', code: 'baja' });
       }
+      const { version } = parsed.data;
+      if (version !== undefined && version !== (actual ? versionFicha(actual) : null)) {
+        return reply.code(409).send({ error: 'La ficha de este negocio ha cambiado desde que se abrió. Ábrela de nuevo y repite el cambio.', code: 'ficha_cambiada' });
+      }
       const yaDeBaja = motivosDeBaja(parsed.data.correos ?? [], parsed.data.dominios ?? []).size > 0;
+      if (actual && !yaDeBaja && retrocede(actual, parsed.data.estado)) {
+        return reply.code(409).send({ error: `Este negocio ya ha recibido su propuesta: no puede volver a «${parsed.data.estado}».`, code: 'ya_presentada' });
+      }
       const { row, creada } = guardarCaptacionOportunidad({
         slug,
         id_fuente: idFuente,

@@ -68,6 +68,7 @@ const PAGE_LABEL: Record<string, string> = {
   '/custom-webs': 'Webs a medida',
   '/client-area': 'Área de clientes',
   '/launch': 'Lanzar cliente',
+  '/ai-usage': 'Consumo de IA',
   '/network': 'Red de servidores',
 };
 
@@ -957,6 +958,7 @@ export default function Layout() {
   const pageLabel =
     PAGE_LABEL[location.pathname] ??
     (location.pathname.startsWith('/quotes/') ? PAGE_LABEL['/quotes'] : null) ??
+    (location.pathname.startsWith('/workspaces/') ? PAGE_LABEL['/workspaces'] : null) ??
     (projectId ? projectData.data?.project.name ?? '…' : null);
   const clientPill = projectId ? projectData.data?.project.client : null;
   const isHome = location.pathname === '/';

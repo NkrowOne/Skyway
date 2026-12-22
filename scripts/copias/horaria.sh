@@ -19,8 +19,10 @@ UNIDAD_HORARIA='skyway-copias-horaria'
 # shellcheck disable=SC2034 # la usa mantenimiento_retencion (copias.sh)
 HORARIAS_CONSERVADAS=24
 
+# La analítica de las webs solo va en la diaria: su base se copia con el
+# contenedor en pausa, y en caliente podría quedar a medias.
 plan_horaria() {
-  plan_copia skyway | jq -c 'select(.tipo == "config" or .tipo == "volumen")
+  plan_copia skyway | jq -c 'select((.tipo == "config" or .tipo == "volumen") and .rol != "medicion")
     | if .rol == "datos-skyway" then .excluir += ["backups"] | .conservar = ["backups", "copias"] | .consistencia = "base"
       elif .tipo == "volumen" then .consistencia = "en-caliente" else . end'
 }

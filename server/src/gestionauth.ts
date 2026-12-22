@@ -115,6 +115,10 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   // Visitas de las webs: solo totales por día, sin datos de quien visita.
   'GET /api/visits',
   'GET /api/visits/:id',
+  'GET /api/analytics',
+  'GET /api/analytics/:id',
+  'GET /api/analytics/:id/visits',
+  'GET /api/analytics/:id/visits.csv',
   // Contrato de encargo y condiciones de dominios aceptados (solo lectura:
   // cambiar las versiones o avisar a los clientes exige la sesión de Skyway).
   'GET /api/workspaces/:id/legal',
@@ -258,6 +262,8 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   'DELETE /api/plans/:id',
   'GET /api/workspaces/:id/subscriptions',
   'POST /api/workspaces/:id/subscriptions',
+  // Cuota de un dominio ya trasladado: lee el registrador y crea la cuota. No traslada, renueva ni paga nada.
+  'POST /api/workspaces/:id/dominios-trasladados',
   'PATCH /api/subscriptions/:subId',
   'DELETE /api/subscriptions/:subId',
   'POST /api/workspaces/:id/charges',
