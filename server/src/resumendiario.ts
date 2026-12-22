@@ -161,6 +161,7 @@ const TIPOS_CON_ALERTA = new Set([
   'activacion_pendiente',
   'dominio_dns',
   'dominio_certificado',
+  'web_caida',
 ]);
 /** Correos inmediatos por pasada: si se disparan veinte cosas a la vez, el resto va en el resumen. */
 const MAX_CORREOS_POR_PASADA = 3;
