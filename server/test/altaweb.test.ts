@@ -392,6 +392,7 @@ describe('página del dominio (portal)', () => {
     expect(reg.compras.length).toBe(compras);
     let a = altaDe(quoteId);
     const extra = getQuote(a.extra_quote_id!)!;
+    expect(extra.terms).toContain('Si el que elige cuesta más, la diferencia se suma cada año');
     expect(JSON.parse(extra.lines)[0]).toMatchObject({ unitCents: 1500, provision: { kind: 'domain' } });
     // La página enseña el presupuesto pendiente.
     expect((await call('GET', `/api/portal/altas/${token}`, portal)).json.alta.presupuestoUrl).toMatch(/\/presupuesto\//);
@@ -476,6 +477,7 @@ describe('página del dominio (portal)', () => {
     expect(r.json.alta).toMatchObject({ estado: 'esperando_pago_extra', modo: 'nuevo' });
     expect(r.json.presupuestoUrl).toMatch(/\/presupuesto\//);
     const extra = getQuote(altaDe(quoteId).extra_quote_id!)!;
+    expect(extra.terms).toContain('Condiciones aplicables. Se aplican las condiciones de dominios');
     expect(JSON.parse(extra.lines)[0]).toMatchObject({ unitCents: 2000, provision: { kind: 'domain' } });
     await pagar(extra.id);
     const a = altaDe(quoteId);

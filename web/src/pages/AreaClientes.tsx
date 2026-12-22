@@ -1022,6 +1022,8 @@ interface PresDraft {
   defaultIntro: string;
   defaultTerms: string;
   mailOnlyTerms: string;
+  mailDomainTerms: string;
+  domainTerms: string;
   onAccept: QuoteSettings['onAccept'];
   reminderDays: string;
   defaultStart: RecurringStart;
@@ -1073,6 +1075,8 @@ function AjustesPresupuestos() {
         defaultIntro: d!.defaultIntro,
         defaultTerms: d!.defaultTerms,
         mailOnlyTerms: d!.mailOnlyTerms,
+        mailDomainTerms: d!.mailDomainTerms,
+        domainTerms: d!.domainTerms,
         onAccept: d!.onAccept,
         defaultStart: d!.defaultStart,
         paymentReminderDays,
@@ -1178,6 +1182,12 @@ function AjustesPresupuestos() {
           </Field>
           <Field label="Condiciones de «Solo correo»" hint="Sustituyen a las anteriores en los presupuestos de correo sin web. Vacías, vuelve el texto de Legal.">
             <textarea className="input min-h-28" value={d.mailOnlyTerms} onChange={(e) => set({ mailOnlyTerms: e.target.value })} />
+          </Field>
+          <Field label="Condiciones de «Solo correo» con dominio nuevo" hint="Vacías, vuelve el texto de Legal.">
+            <textarea className="input min-h-28" value={d.mailDomainTerms} onChange={(e) => set({ mailDomainTerms: e.target.value })} />
+          </Field>
+          <Field label="Condiciones de un dominio nuevo" hint="Para clientes que ya tienen la web o el correo y piden otro dominio. Vacías, vuelve el texto de Legal.">
+            <textarea className="input min-h-28" value={d.domainTerms} onChange={(e) => set({ domainTerms: e.target.value })} />
           </Field>
           <div className="flex justify-end gap-2">
             {dirty && (

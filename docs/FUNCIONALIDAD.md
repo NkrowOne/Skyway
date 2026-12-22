@@ -3683,7 +3683,7 @@ panel de Nubimio.
   `Renovación Pack Arranque`) y, si hace falta, el dominio nuevo, también con
   «Solo correo». «Solo correo»: `Solo correo:
   alta` y `Solo correo: buzón al año` (sin aplazar y con la activación
-  `mailboxes`), con `mailOnlyTerms`.
+  `mailboxes`), con `mailOnlyTerms` o, si lleva dominio nuevo, `mailDomainTerms`.
 - Cierre (`cierreCaptacionTick`, cada 10 minutos): con el presupuesto aceptado,
   `aceptada`; con el alta de la web terminada se retira la maqueta, que ya está
   copiada en la cuenta del cliente. A los 30 días de presentarla sin respuesta ni

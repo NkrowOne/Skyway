@@ -263,7 +263,7 @@ export function crearPresupuestoDeOportunidad(
       title: soloCorreo ? 'Correo profesional' : 'Web y correo profesional',
       lines: soloCorreo ? lineasSoloCorreo(activos, opciones.buzones, opciones.dominioNuevo, opciones.extension ?? null) : lineasDelPack(activos, opciones.dominioNuevo, opciones.extension ?? null),
       // Las condiciones por defecto hablan de la web: aquí se sustituyen enteras.
-      ...(soloCorreo ? { terms: getQuoteSettings().mailOnlyTerms } : {}),
+      ...(soloCorreo ? { terms: getQuoteSettings()[opciones.dominioNuevo ? 'mailDomainTerms' : 'mailOnlyTerms'] } : {}),
       recurringStart: 'on_payment',
       propuestaSlug: o.slug,
     },

@@ -86,7 +86,7 @@ import {
 import { workspaceClientName } from './mailwaycuentas';
 import { Opcion, candidatosDominio, elegirOpciones, normalizarDominio } from './nombresdominio';
 import { ExtensionDominio, parseProvision, periodoDominio, preciosDominio, productoDominio } from './provision';
-import { QuoteRow, createQuote, getQuote, quotePublicUrl, sendQuote } from './quotes';
+import { QuoteRow, createQuote, getQuote, getQuoteSettings, quotePublicUrl, sendQuote } from './quotes';
 import {
   RegistradorError,
   cifrarSecreto,
@@ -1092,6 +1092,7 @@ async function presupuestoExtra(a: AltaRow, linea: { label: string; unitCents: n
       email: correoCliente(a) ?? undefined,
       title: linea.label,
       lines: [{ productId: producto.id, label: linea.label, qty: 1, unitCents: linea.unitCents, period: periodoDominio(producto) }],
+      terms: getQuoteSettings().domainTerms,
       recurringStart: 'on_payment',
     },
     'sistema',

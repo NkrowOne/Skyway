@@ -255,6 +255,12 @@ describe('presupuesto de una oportunidad', () => {
     oportunidad('correo-es', 'presentada');
     const c = await crear('correo-es', { oferta: 'correo', buzones: 1, dominioNuevo: true, extension: 'es' });
     expect(c.status, c.body).toBe(201);
+    // Las condiciones de Legal con dominio: cambian los puntos 2, 4 y 5 y siguen los once.
+    const terms = getQuote(c.json.quote.id)!.terms!;
+    expect(terms).toContain('Nubimio registra el dominio que usted elija');
+    expect(terms).not.toMatch(/un dominio que ya es suyo|ni el registro o la renovación/);
+    expect(terms.split('\n\n').map((x) => x.split('.')[0])).toEqual(Array.from({ length: 11 }, (_, i) => String(i + 1)));
+    expect(terms.length).toBeLessThan(8000);
     expect(lineas(c.json.quote.id)).toEqual([[4900, 'once', false], [1500, 'yearly', true], [1200, 'yearly', true]]);
     updateProduct(general.id, { active: 1 });
   });
