@@ -4,31 +4,30 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { ArchiveRestore, ArrowLeft, Pencil, Plus, Store, Trash2, Zap } from 'lucide-react';
 import { api } from '../api';
-import { Button, Chip, ConfirmModal, EmptyState, ErrorState, Field, Modal, Skeleton, StatusBadge, Toggle, useToast } from '../components/ui';
+import { Button, Chip, ConfirmModal, EmptyState, ErrorState, Field, Modal, Skeleton, Toggle, useToast } from '../components/ui';
 import { BillingModel, Plan, Product, ProductCategory, UsageMeter } from '../types';
 import {
   BorradorProvision,
   Errores,
   LaunchOptions,
   PROVISION_KIND_LABEL,
+  CATEGORIA_LABEL,
+  CATEGORIA_ORDEN,
   ProvisionKind,
+  agruparPorCategoria,
   borradorProvision,
+  cobroDe,
   provisionDe,
   provisionDeBorrador,
   textoActiva,
 } from '../lanzamiento';
 import { cx, EMPTY_LIST, fmtMoney } from '../utils';
 
-const CATS: Record<ProductCategory, string> = {
-  web: 'Web', ia: 'IA', app: 'App', hosting: 'Hosting', bbdd: 'BBDD', dominio: 'Dominio', soporte: 'Soporte', custom: 'A medida',
-};
-/** Orden de partida (y de desempate): en la página las categorías se reordenan por número de productos. */
-const CAT_ORDER: ProductCategory[] = ['web', 'ia', 'app', 'hosting', 'bbdd', 'dominio', 'soporte', 'custom'];
-const MODELS: Record<BillingModel, string> = { flat_one_off: 'Pago único', subscription: 'Suscripción', metered: 'Por uso', tiered: 'Por tramos' };
+const MODELS: Record<BillingModel, string> = { flat_one_off: 'Pago único', subscription: 'Cuota', metered: 'Por uso', tiered: 'Por tramos' };
 /** Explicación de cada modelo de precio (se muestra bajo el selector, para que quede claro cómo se cobra). */
 const MODEL_HELP: Record<BillingModel, string> = {
   flat_one_off: 'Pago único: se cobra una sola vez. En una cuenta se añade con «Pago único» y aparece una vez en la próxima factura (no se repite).',
-  subscription: 'Suscripción: cuota fija recurrente que se cobra cada mes o cada año mientras esté activa.',
+  subscription: 'Cuota: importe fijo que se cobra cada mes o cada año mientras esté activa.',
   metered: 'Por uso: se cobra según el consumo medido en el ciclo (tokens de IA, CPU·h, unidades, etc.), con un precio por unidad.',
   tiered: 'Por tramos: el precio por unidad cambia según el volumen consumido (progresivo o por volumen).',
 };
@@ -48,15 +47,17 @@ const METERS: Record<UsageMeter, string> = {
   ai_tokens_out: 'IA tokens salida', ai_requests: 'IA peticiones', ai_bytes: 'IA bytes', unit: 'Unidad',
 };
 
-function priceSummary(p: Product): string {
-  if (p.billing_model === 'subscription') {
-    const cuota = `${fmtMoney(p.price_cents, p.currency)}/${p.interval === 'yearly' ? 'año' : 'mes'}`;
-    const meses = p.first_charge_months ?? 0;
-    return meses > 0 ? `${cuota} · primera cuota ${meses === 1 ? 'al mes' : `a los ${meses} meses`}` : cuota;
-  }
-  if (p.billing_model === 'metered') return `${fmtMoney(p.price_cents, p.currency)}/${p.unit || 'ud'}`;
-  if (p.billing_model === 'tiered') return `por tramos · ${p.unit || 'ud'}`;
-  return `${fmtMoney(p.price_cents, p.currency)} · pago único`;
+/** El importe de un producto; cómo se cobra ya lo dice su rótulo (`cobroDe`). */
+function importe(p: Product): string {
+  if (p.billing_model === 'metered') return `${fmtMoney(p.price_cents, p.currency)} por ${p.unit || 'unidad'}`;
+  if (p.billing_model === 'tiered') return `según el volumen${p.unit ? ` de ${p.unit}` : ''}`;
+  return fmtMoney(p.price_cents, p.currency);
+}
+
+/** «Primera cuota a los 12 meses», si se aplaza. */
+function aplazamiento(p: Product): string | null {
+  const meses = p.billing_model === 'subscription' ? p.first_charge_months ?? 0 : 0;
+  return meses > 0 ? `Primera cuota ${meses === 1 ? 'al mes' : `a los ${meses} meses`}` : null;
 }
 
 let tierSeq = 0;
@@ -73,6 +74,8 @@ interface Draft {
   id?: string;
   name: string;
   category: ProductCategory;
+  /** Servicio al que pertenece; vacío = el producto es el servicio. */
+  serviceGroup: string;
   billingModel: BillingModel;
   priceUnits: string;
   currency: string;
@@ -95,7 +98,7 @@ interface Draft {
 }
 
 const EMPTY: Draft = {
-  name: '', category: 'web', billingModel: 'subscription', priceUnits: '0', currency: 'EUR', interval: 'monthly', firstChargeMonths: '0',
+  name: '', category: 'web', serviceGroup: '', billingModel: 'subscription', priceUnits: '0', currency: 'EUR', interval: 'monthly', firstChargeMonths: '0',
   unit: 'mes', unitSize: '1', meter: 'ai_tokens_out', tierMode: 'graduated', taxRate: '21', irpfRate: '0', taxExempt: false,
   description: '', active: true, tiers: [{ id: tierId(), upTo: '', unitUnits: '0' }],
   prov: borradorProvision(undefined), portalOffer: false,
@@ -103,7 +106,7 @@ const EMPTY: Draft = {
 
 function fromProduct(p: Product): Draft {
   return {
-    id: p.id, name: p.name, category: p.category, billingModel: p.billing_model,
+    id: p.id, name: p.name, category: p.category, serviceGroup: p.service_group ?? '', billingModel: p.billing_model,
     priceUnits: String(p.price_cents / 100), currency: p.currency,
     interval: p.interval === 'yearly' ? 'yearly' : 'monthly', firstChargeMonths: String(p.first_charge_months ?? 0),
     unit: p.unit, unitSize: String(p.unit_size || 1),
@@ -139,6 +142,7 @@ export default function CatalogPage() {
       const payload: Record<string, unknown> = {
         name: d.name.trim(),
         category: d.category,
+        serviceGroup: d.serviceGroup.trim() || null,
         billingModel: d.billingModel,
         priceCents: Math.round(Number(d.priceUnits) * 100) || 0,
         currency: d.currency.trim().toUpperCase() || 'EUR',
@@ -202,21 +206,10 @@ export default function CatalogPage() {
   const setTier = (i: number, patch: Partial<TierDraft>) => setDraft((d) => (d ? { ...d, tiers: d.tiers.map((t, idx) => (idx === i ? { ...t, ...patch } : t)) } : d));
 
   const list = q.data?.products ?? EMPTY_LIST;
-  // Las categorías con más productos van primero: son las que el operador
-  // busca; «A medida» es el cajón de lo que no encaja y cierra siempre la
-  // lista. Con empate se respeta CAT_ORDER (sort es estable). Dentro de cada
-  // categoría, alfabético por nombre. `filter` ya devuelve una copia, así que
-  // ordenar no toca la caché de react-query.
-  const byCat = useMemo(
-    () =>
-      CAT_ORDER.map((c) => ({ cat: c, items: list.filter((p) => p.category === c).sort((a, b) => a.name.localeCompare(b.name, 'es')) }))
-        .filter((g) => g.items.length)
-        .sort((a, b) => {
-          if (a.cat === 'custom' || b.cat === 'custom') return a.cat === 'custom' ? 1 : -1;
-          return b.items.length - a.items.length;
-        }),
-    [list],
-  );
+  // Por tipo, en el mismo orden que el panel de Nubimio, y dentro por servicio:
+  // el pago único y las cuotas de una misma venta, en una sola tarjeta.
+  const byCat = useMemo(() => agruparPorCategoria(list), [list]);
+  const servicios = useMemo(() => [...new Set(list.map((p) => p.service_group).filter((s): s is string => !!s))].sort((a, b) => a.localeCompare(b, 'es')), [list]);
   const metered = draft && (draft.billingModel === 'metered' || draft.billingModel === 'tiered');
 
   return (
@@ -227,7 +220,7 @@ export default function CatalogPage() {
       <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold">Catálogo</h1>
-          <p className="mt-1.5 text-sm text-sub">Servicios facturables (web, IA, hosting, bases de datos, dominios, soporte, etc.) con su modelo de precio. Se contratan por cuenta.</p>
+          <p className="mt-1.5 text-sm text-sub">Servicios que se facturan, por tipo, con su pago único y sus cuotas. Se contratan en cada cuenta.</p>
         </div>
         <Button onClick={() => abrir({ ...EMPTY })}>
           <Plus size={15} /> Nuevo producto
@@ -257,49 +250,25 @@ export default function CatalogPage() {
         <div className="flex flex-col gap-6">
           {byCat.map((g) => (
             <section key={g.cat}>
-              <h2 className="mb-2.5 eyebrow text-subtle">{CATS[g.cat]}</h2>
-              <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-3">
-                {g.items.map((p) => (
-                  <div key={p.id} className={cx('card p-4', !!p.archived && 'opacity-60')}>
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <h3 className="truncate text-sm font-semibold">{p.name}</h3>
-                        <p className="mt-0.5 text-sm text-sub tnum">{priceSummary(p)}</p>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1">
-                        <button onClick={() => abrir(fromProduct(p))} className="rounded-md p-1.5 text-subtle hover:bg-surface2 hover:text-txt max-sm:p-2.5" title="Editar" aria-label="Editar"><Pencil size={14} /></button>
-                        {p.archived ? (
-                          <button onClick={() => restore.mutate(p.id)} disabled={restore.isPending} className="rounded-md p-1.5 text-subtle hover:bg-surface2 hover:text-txt max-sm:p-2.5" title="Recuperar: vuelve a estar a la venta" aria-label="Recuperar"><ArchiveRestore size={14} /></button>
-                        ) : (
-                          <button onClick={() => setToDelete(p)} className="rounded-md p-1.5 text-subtle hover:bg-err/[.12] hover:text-err max-sm:p-2.5" title={p.in_use ? 'En uso: se archivará en lugar de eliminarse' : 'Eliminar'} aria-label={p.in_use ? 'Archivar' : 'Eliminar'}><Trash2 size={14} /></button>
-                        )}
-                      </div>
-                    </div>
-                    <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs">
-                      <StatusBadge tone="info" label={MODELS[p.billing_model]} dot={false} className="text-micro" />
-                      {p.meter && <span className="rounded border border-line bg-bg px-1.5 py-0.5 text-subtle">{METERS[p.meter]}</span>}
-                      {p.tax_exempt ? <span className="text-subtle">exento IVA</span> : <span className="text-subtle">IVA {p.tax_rate}%</span>}
-                      {!!p.archived && <span className="text-warn">archivado</span>}
-                      {p.in_use && !p.archived && <span className="text-subtle">· contratado</span>}
-                    </div>
-                    {(() => {
-                      const activa = textoActiva(provisionDe(p), 1, { ...ctxActiva, currency: p.currency });
-                      if (!activa && !p.portal_offer) return null;
-                      return (
-                        <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                          {activa && (
-                            <Chip size="sm" icon={<Zap size={10} />} className="max-w-full" title={activa}>
-                              <span className="min-w-0 truncate">{activa}</span>
-                            </Chip>
-                          )}
-                          {!!p.portal_offer && (
-                            <Chip size="sm" icon={<Store size={10} />}>
-                              En el Área de clientes
-                            </Chip>
-                          )}
-                        </div>
-                      );
-                    })()}
+              <h2 className="mb-2.5 eyebrow text-subtle">{g.label}</h2>
+              <div className="card divide-y divide-line">
+                {g.servicios.map((servicio) => (
+                  <div key={servicio.nombre} className="grid gap-x-6 gap-y-2 px-4 py-3.5 sm:grid-cols-[minmax(0,15rem)_minmax(0,1fr)]">
+                    <h3 className="text-sm font-semibold sm:pt-1">{servicio.nombre}</h3>
+                    <ul className="flex flex-col gap-2.5">
+                      {servicio.items.map((p) => (
+                        <PrecioDeServicio
+                          key={p.id}
+                          p={p}
+                          servicio={servicio.nombre}
+                          activa={textoActiva(provisionDe(p), 1, { ...ctxActiva, currency: p.currency })}
+                          recuperando={restore.isPending}
+                          onEditar={() => abrir(fromProduct(p))}
+                          onRecuperar={() => restore.mutate(p.id)}
+                          onEliminar={() => setToDelete(p)}
+                        />
+                      ))}
+                    </ul>
                   </div>
                 ))}
               </div>
@@ -315,15 +284,20 @@ export default function CatalogPage() {
               <div className="col-span-2"><Field label="Nombre"><input className="input" value={draft.name} onChange={(e) => set({ name: e.target.value })} autoFocus placeholder="Hosting Pro, IA GPT-4o" /></Field></div>
               <Field label="Categoría">
                 <select className="input" value={draft.category} onChange={(e) => set({ category: e.target.value as ProductCategory })}>
-                  {CAT_ORDER.map((c) => <option key={c} value={c}>{CATS[c]}</option>)}
+                  {CATEGORIA_ORDEN.map((c) => <option key={c} value={c}>{CATEGORIA_LABEL[c]}</option>)}
                 </select>
               </Field>
-              <Field label="Modelo">
+              <Field label="Forma de cobro">
                 <select className="input" value={draft.billingModel} onChange={(e) => set({ billingModel: e.target.value as BillingModel })}>
                   {(Object.keys(MODELS) as BillingModel[]).map((m) => <option key={m} value={m}>{MODELS[m]}</option>)}
                 </select>
               </Field>
             </div>
+
+            <Field label="Servicio" hint="Nombre común del pago único y las cuotas de una misma venta. Vacío: el producto es un servicio por sí mismo">
+              <input className="input" maxLength={80} list="servicios-del-catalogo" value={draft.serviceGroup} onChange={(e) => set({ serviceGroup: e.target.value })} placeholder="Solo correo Negocio" />
+              <datalist id="servicios-del-catalogo">{servicios.map((n) => <option key={n} value={n} />)}</datalist>
+            </Field>
 
             <p className="rounded-md border border-line bg-bg px-3 py-2 text-xs text-sub">{MODEL_HELP[draft.billingModel]}</p>
 
@@ -433,6 +407,69 @@ export default function CatalogPage() {
         loading={remove.isPending}
       />
     </div>
+  );
+}
+
+// ---------- un precio dentro de la tarjeta de su servicio ----------
+
+function PrecioDeServicio({
+  p,
+  servicio,
+  activa,
+  recuperando,
+  onEditar,
+  onRecuperar,
+  onEliminar,
+}: {
+  p: Product;
+  servicio: string;
+  activa: string | null;
+  recuperando: boolean;
+  onEditar: () => void;
+  onRecuperar: () => void;
+  onEliminar: () => void;
+}) {
+  const detalles = [
+    p.name !== servicio && p.name,
+    p.meter && METERS[p.meter],
+    p.tax_exempt ? 'Exento de IVA' : `IVA ${p.tax_rate} %`,
+    aplazamiento(p),
+    p.in_use && !p.archived && 'Contratado',
+    !p.active && !p.archived && 'Inactivo',
+    !!p.archived && 'Archivado',
+  ].filter(Boolean);
+  return (
+    <li className={cx('flex items-start justify-between gap-3', !!p.archived && 'opacity-60')}>
+      <div className="min-w-0 flex-1">
+        <p className="flex flex-wrap items-baseline gap-x-3 text-sm">
+          <span className="text-sub sm:w-44">{cobroDe(p)}</span>
+          <span className="font-medium text-txt tnum">{importe(p)}</span>
+        </p>
+        <p className="mt-0.5 text-xs text-subtle">{detalles.join(' · ')}</p>
+        {(activa || !!p.portal_offer) && (
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            {activa && (
+              <Chip size="sm" icon={<Zap size={10} />} className="max-w-full" title={activa}>
+                <span className="min-w-0 truncate">{activa}</span>
+              </Chip>
+            )}
+            {!!p.portal_offer && (
+              <Chip size="sm" icon={<Store size={10} />}>
+                En el Área de clientes
+              </Chip>
+            )}
+          </div>
+        )}
+      </div>
+      <div className="flex shrink-0 items-center gap-1">
+        <button onClick={onEditar} className="rounded-md p-1.5 text-subtle hover:bg-surface2 hover:text-txt max-sm:p-2.5" title="Editar" aria-label={`Editar ${p.name}`}><Pencil size={14} /></button>
+        {p.archived ? (
+          <button onClick={onRecuperar} disabled={recuperando} className="rounded-md p-1.5 text-subtle hover:bg-surface2 hover:text-txt max-sm:p-2.5" title="Recuperar: vuelve a estar a la venta" aria-label={`Recuperar ${p.name}`}><ArchiveRestore size={14} /></button>
+        ) : (
+          <button onClick={onEliminar} className="rounded-md p-1.5 text-subtle hover:bg-err/[.12] hover:text-err max-sm:p-2.5" title={p.in_use ? 'En uso: se archivará en lugar de eliminarse' : 'Eliminar'} aria-label={`${p.in_use ? 'Archivar' : 'Eliminar'} ${p.name}`}><Trash2 size={14} /></button>
+        )}
+      </div>
+    </li>
   );
 }
 

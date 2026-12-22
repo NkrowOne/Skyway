@@ -63,7 +63,8 @@ export interface WorkspaceServices {
   account: { id: string; name: string; status: string; planId: string | null; planName: string | null };
   quota: { cpuCores: number; memoryMb: number; diskMb: number; maxProjects: number; maxServices: number; maxMembers: number };
   usage: { projects: number; services: number; members: number; cpuCores: number; memoryMb: number; diskMb: number };
-  subscriptions: { id: string; name: string; qty: number; unitCents: number; interval: string; status: string }[];
+  /** `serviceGroup`: el servicio al que pertenece la cuota (null = el propio producto). */
+  subscriptions: { id: string; name: string; serviceGroup?: string | null; qty: number; unitCents: number; interval: string; status: string }[];
   mrrCents: number;
   currency: string;
   mail: { configured: boolean; clientId: string | null; plan: string | null; mailboxes: number; maxMailboxes: number; domains: number; error?: string };
@@ -139,18 +140,20 @@ export interface LaunchResponse {
 // Catálogo
 // ---------------------------------------------------------------------------
 
+/** Los tipos de producto, con los mismos nombres y en el mismo orden que el panel de Nubimio. */
 export const CATEGORIA_LABEL: Record<ProductCategory, string> = {
   web: 'Web',
-  ia: 'IA',
-  app: 'App',
-  hosting: 'Hosting',
-  bbdd: 'BBDD',
+  correo: 'Correo',
   dominio: 'Dominio',
+  ia: 'IA',
+  app: 'Aplicación',
+  hosting: 'Alojamiento',
+  bbdd: 'Base de datos',
   soporte: 'Soporte',
   custom: 'A medida',
 };
 
-export const CATEGORIA_ORDEN: ProductCategory[] = ['web', 'hosting', 'ia', 'app', 'bbdd', 'dominio', 'soporte', 'custom'];
+export const CATEGORIA_ORDEN: ProductCategory[] = ['web', 'correo', 'dominio', 'ia', 'app', 'hosting', 'bbdd', 'soporte', 'custom'];
 
 /** Productos que caben en un lanzamiento: activos, de precio fijo (pago único o cuota). */
 export function productosLanzables(products: Product[]): Product[] {
@@ -174,13 +177,66 @@ export function provisionDe(p: Pick<Product, 'provision'>): Provision {
   return p.provision ?? { kind: 'none' };
 }
 
-/** Por categoría, en el orden de `CATEGORIA_ORDEN`; dentro, alfabético. */
-export function agruparPorCategoria(products: Product[]): { cat: ProductCategory; label: string; items: Product[] }[] {
-  return CATEGORIA_ORDEN.map((cat) => ({
-    cat,
-    label: CATEGORIA_LABEL[cat],
-    items: products.filter((p) => p.category === cat).sort((a, b) => a.name.localeCompare(b.name, 'es')),
-  })).filter((g) => g.items.length > 0);
+/** Lo que cuenta la cuota cuando no es una por cliente: «buzón». Un «mes» o un «año» son la periodicidad, no una unidad. */
+function unidadDeCuota(p: Pick<Product, 'unit'>): string {
+  const u = p.unit.trim();
+  return /^(mes|año|ud|unidad)?$/i.test(u) ? '' : u;
+}
+
+/** Cómo se cobra un producto, en dos o tres palabras: «Pago único», «Cuota anual por buzón», «Por uso». */
+export function cobroDe(p: Pick<Product, 'billing_model' | 'interval' | 'unit'>): string {
+  if (p.billing_model === 'flat_one_off') return 'Pago único';
+  if (p.billing_model === 'metered') return 'Por uso';
+  if (p.billing_model === 'tiered') return 'Por tramos';
+  const unidad = unidadDeCuota(p);
+  return `Cuota ${p.interval === 'yearly' ? 'anual' : 'mensual'}${unidad ? ` por ${unidad}` : ''}`;
+}
+
+/** Un servicio del catálogo con todos sus productos: su pago único y sus cuotas. */
+export interface ServicioDeCatalogo {
+  nombre: string;
+  items: Product[];
+}
+
+const ORDEN_DE_COBRO = (p: Product) => (p.billing_model === 'flat_one_off' ? 0 : p.billing_model !== 'subscription' ? 3 : p.interval === 'yearly' ? 2 : 1);
+
+/**
+ * Los productos por servicio: los que comparten nombre de servicio, juntos, y el
+ * resto, cada uno como su propio servicio. Alfabético; dentro, primero el pago
+ * único y después las cuotas.
+ */
+export function agruparPorServicio(products: Product[]): ServicioDeCatalogo[] {
+  const porNombre = new Map<string, Product[]>();
+  for (const p of products) {
+    const nombre = p.service_group || p.name;
+    const lista = porNombre.get(nombre);
+    if (lista) lista.push(p);
+    else porNombre.set(nombre, [p]);
+  }
+  return [...porNombre]
+    .map(([nombre, items]) => ({ nombre, items: items.sort((a, b) => ORDEN_DE_COBRO(a) - ORDEN_DE_COBRO(b) || a.name.localeCompare(b.name, 'es')) }))
+    .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+}
+
+/**
+ * El nombre y el precio de un producto junto a los de su servicio: «Solo correo
+ * Negocio», «Pago único · 79,00 €». Si dos productos del servicio se cobran
+ * igual («Buzón adicional» de 2 y de 5 GB), cada uno lleva su propio nombre.
+ */
+export function enSuServicio(p: Product, servicio: ServicioDeCatalogo): { nombre: string; precio: string } {
+  if (p.billing_model === 'metered') return { nombre: servicio.nombre, precio: `${dinero(p.price_cents, p.currency)} por ${p.unit || 'unidad'}` };
+  if (p.billing_model === 'tiered') return { nombre: servicio.nombre, precio: 'Por tramos' };
+  const repetido = servicio.items.filter((x) => cobroDe(x) === cobroDe(p)).length > 1;
+  if (!p.service_group || repetido) return { nombre: p.name, precio: precioProducto(p) };
+  return { nombre: servicio.nombre, precio: `${cobroDe(p)} · ${dinero(p.price_cents, p.currency)}` };
+}
+
+/** Por categoría, en el orden de `CATEGORIA_ORDEN`; dentro, por servicio. */
+export function agruparPorCategoria(products: Product[]): { cat: ProductCategory; label: string; items: Product[]; servicios: ServicioDeCatalogo[] }[] {
+  return CATEGORIA_ORDEN.map((cat) => {
+    const items = products.filter((p) => p.category === cat);
+    return { cat, label: CATEGORIA_LABEL[cat], items, servicios: agruparPorServicio(items) };
+  }).filter((g) => g.items.length > 0);
 }
 
 export function hayProductosConActivacion(products: Product[]): boolean {
@@ -481,7 +537,7 @@ export function validarLanzamiento(e: EstadoLanzamiento, productos: Product[], h
   });
   if (catalogo.length + e.libres.length === 0) err.items = 'Elige al menos un producto o añade una línea libre.';
   const c = e.condiciones;
-  if (c.title.trim().length > 160) err.title = 'Como mucho 160 caracteres.';
+  if (c.title.trim().length > 160) err.title = 'Máximo 160 caracteres.';
   const disc = parseDecimal(c.discountPct || '0');
   if (disc == null || disc > 100) err.discountPct = 'Entre 0 y 100.';
   const dep = parseDecimal(c.depositPct || '100');

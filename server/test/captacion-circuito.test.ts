@@ -223,7 +223,7 @@ describe('presupuesto de una oportunidad', () => {
 
   it('«Solo correo»: alta y buzones desde el primer año, con sus condiciones y no las de la web', async () => {
     oportunidad('gmail', 'nueva', { correo: 'negocio@gmail.com', web: 'https://gmail-negocio.es', segmento: 'A' });
-    producto({ name: 'Solo correo: alta', price_cents: 4900, interval: 'one_off' });
+    producto({ name: 'Solo correo Básico: alta', price_cents: 4900, interval: 'one_off' });
     const buzon = producto({ name: 'Solo correo: buzón al año', price_cents: 1500, interval: 'yearly', first_charge_months: 12, provision: '{"kind":"mailboxes"}' });
     const mal = await crear('gmail', { oferta: 'correo', buzones: 3 });
     expect(mal.json.code).toBe('catalogo_incompleto');
@@ -236,7 +236,7 @@ describe('presupuesto de una oportunidad', () => {
       [1, 4900, 'once'],
       [3, 1500, 'yearly'],
     ]);
-    expect(q.terms).toContain('15 € + IVA cada uno al año, también el primer año');
+    expect(q.terms).toContain('buzones de 2 GB, por 15 € + IVA cada uno al año');
     expect(q.terms).not.toContain('120 €');
     expect((await crear('gmail', { oferta: 'correo', buzones: 6 })).status).toBe(400);
   });
@@ -257,8 +257,8 @@ describe('presupuesto de una oportunidad', () => {
     expect(c.status, c.body).toBe(201);
     // Las condiciones de Legal con dominio: cambian los puntos 2, 4 y 5 y siguen los once.
     const terms = getQuote(c.json.quote.id)!.terms!;
-    expect(terms).toContain('Nubimio registra el dominio que usted elija');
-    expect(terms).not.toMatch(/un dominio que ya es suyo|ni el registro o la renovación/);
+    expect(terms).toContain('Nubimio registra cada dominio que usted elija');
+    expect(terms).not.toMatch(/que ya son suyos|ni el registro o la renovación/);
     expect(terms.split('\n\n').map((x) => x.split('.')[0])).toEqual(Array.from({ length: 11 }, (_, i) => String(i + 1)));
     expect(terms.length).toBeLessThan(8000);
     expect(lineas(c.json.quote.id)).toEqual([[4900, 'once', false], [1500, 'yearly', true], [1200, 'yearly', true]]);
@@ -355,7 +355,7 @@ describe('buzones de captación y soporte', () => {
     expect(getCaptacionOportunidad('vacaciones')!.respondio_at).toBeNull();
   });
 
-  it('soporte se ve aparte y nunca registra una baja ni una respuesta', async () => {
+  it('soporte se ve aparte: pedir la baja de un buzón no es pedir que no se le escriba', async () => {
     llega({ de: 'hola@vacaciones.es', buzon: SOPORTE, asunto: 'baja', texto: 'Quiero la baja de un buzón' });
     const r = await pendientes();
     expect(r).toHaveLength(1);
@@ -387,6 +387,62 @@ describe('buzones de captación y soporte', () => {
     }
     expect(pideBaja('baja', '')).toBe(true);
     expect(pideBaja('Re: baja temporada', 'Hola')).toBe(false);
+    for (const t of [
+      'Baja por favor\n\nEnviado desde mi iPhone', 'Hola\nQuiero darme de baja, gracias.', 'Buenos días:\n\nNo me escriban más.', 'Rogamos no nos envíen más publicidad.',
+      'No volváis a escribirme.', 'Quitadme de vuestra lista, por favor.', 'Bórrenme de su lista.', 'Dejen de enviarme correos.', 'STOP', 'No me interesa, gracias.',
+      'Soy del Bar López. No me escribáis más.', 'No estamos interesados. Un saludo.', 'No, gracias.', 'Les ruego que no me contacten.', 'Borren mis datos.',
+    ]) expect(pideBaja('Re: Su web', t), t).toBe(true);
+    for (const t of [
+      'No me escriban a este correo, escriban a ventas.', 'No me interesa el blog, pero sí la web.', 'No me interesa el alojamiento. ¿Cuánto cuesta solo el diseño?',
+      'No me interesa de momento, quizá más adelante.', 'No, gracias, pero quiero preguntar el precio.', '¿Qué pasa si no me interesa?', 'Quiero la baja de un buzón.',
+      'Quiero una web para mi bar. No quiero recibir pedidos por ella.',
+      'Me interesa.\n\nUn saludo\n\nAviso legal: si no es el destinatario, elimine este mensaje. Puede solicitar la baja de sus datos.',
+    ]) expect(pideBaja('Re: Su web', t), t).toBe(false);
+  });
+});
+
+describe('respuestas que no encajan solas', () => {
+  it('una baja de una dirección desconocida no se cierra: queda hasta que se indica el negocio', async () => {
+    oportunidad('lopez', 'presentada', { correo: 'bar.lopez@gmail.com' }, DIA);
+    llega({ de: 'pepe.lopez@gmail.com', texto: 'Soy del Bar López. No me escribáis más.' });
+    const r = (await pendientes()).find((x) => x.tipo === 'baja')!;
+    expect(r).toMatchObject({ slug: null });
+    expect(getCaptacionOportunidad('lopez')!.no_contactar).toBe(0);
+    const detalle = await call('GET', `/api/captacion-admin/respuestas/${r.id}`, admin());
+    expect(detalle.json.negocios).toContainEqual({ slug: 'lopez', nombre: 'Negocio lopez' });
+    expect((await call('POST', `/api/captacion-admin/respuestas/${r.id}/negocio`, admin(), { slug: 'lopez' })).status).toBe(200);
+    expect(getCaptacionOportunidad('lopez')).toMatchObject({ no_contactar: 1, estado: 'descartada' });
+    expect(existeCaptacionBaja('correo', huellaBaja('correo', 'bar.lopez@gmail.com'))).toBe(true);
+    expect((await pendientes()).some((x) => x.id === r.id)).toBe(false);
+    // Ya asignada: no se cambia de negocio.
+    expect((await call('POST', `/api/captacion-admin/respuestas/${r.id}/negocio`, admin(), { slug: 'lopez' })).status).toBe(409);
+  });
+
+  it('indicar el negocio de quien contesta desde otra dirección cuenta como respuesta y sigue pendiente', async () => {
+    oportunidad('fonda', 'presentada', { correo: 'fonda.perez@gmail.com' }, DIA);
+    llega({ de: 'juan.perez@gmail.com', texto: 'Soy de la Fonda Pérez, me interesa.' });
+    const r = (await pendientes()).filter((x) => x.slug === null).at(-1)!;
+    expect((await call('POST', `/api/captacion-admin/respuestas/${r.id}/negocio`, admin(), { slug: 'fonda' })).status).toBe(200);
+    expect(getCaptacionOportunidad('fonda')!.respondio_at).not.toBeNull();
+    expect((await pendientes()).find((x) => x.id === r.id)).toMatchObject({ tipo: 'respuesta', slug: 'fonda' });
+    await call('POST', `/api/captacion/respuestas/${r.id}/atendida`, con(claveLee), {});
+  });
+
+  it('la baja escrita al buzón de soporte por un negocio con propuesta se registra y sigue pendiente', async () => {
+    oportunidad('pie', 'presentada', {}, DIA);
+    llega({ de: 'hola@pie.es', buzon: SOPORTE, texto: 'Buenos días:\n\nNo me escriban más.' });
+    const r = (await pendientes()).find((x) => x.slug === 'pie')!;
+    expect(r).toMatchObject({ uso: 'soporte', tipo: 'soporte' });
+    expect(getCaptacionOportunidad('pie')!.no_contactar).toBe(1);
+    await call('POST', `/api/captacion/respuestas/${r.id}/atendida`, con(claveLee), {});
+  });
+
+  it('una ausencia sin Auto-Submitted no cuenta como respuesta', async () => {
+    oportunidad('ausente', 'presentada', {}, DIA);
+    llega({ de: 'hola@ausente.es', asunto: 'Respuesta automática: Su web', texto: 'Estaré fuera hasta el lunes.' });
+    llega({ de: 'hola@ausente.es', asunto: 'Automatic reply: Su web', texto: 'Out of office.' });
+    expect((await pendientes()).some((x) => x.slug === 'ausente')).toBe(false);
+    expect(getCaptacionOportunidad('ausente')!.respondio_at).toBeNull();
   });
 });
 
@@ -458,7 +514,7 @@ describe('cierre', () => {
     const pasos = Object.fromEntries(r.json.embudo.pasos.map((p: Json) => [p.id, p.total]));
     expect(pasos.captadas).toBe(r.json.oportunidades.length);
     expect(pasos).toMatchObject({ presupuesto: 5, aceptadas: 1, publicadas: 1 });
-    expect(r.json.embudo.bajas).toBe(2);
+    expect(r.json.embudo.bajas).toBe(4);
     const o = Object.fromEntries(r.json.oportunidades.map((x: Json) => [x.slug, x]));
     expect(o.reciente).toMatchObject({ maquetaUrl: 'https://reciente.propuestas.nubimio.test', ofertaSugerida: 'pack', quote: null });
     expect(o.gmail).toMatchObject({ ofertaSugerida: 'correo', quote: { status: 'draft' } });

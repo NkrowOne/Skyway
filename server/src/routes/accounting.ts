@@ -8,7 +8,7 @@ import { anotarRebaja, rebajaDeAutomatizacion } from '../avisoprecios';
 import { exigirSesionDeSkyway } from '../gestionauth';
 import { getInvoice, getSetting, getWorkspace, listAllInvoices, listStripeCobros, quoteRefsByInvoice, setSetting } from '../db';
 import { avisarCambioDeEmisor } from '../legal';
-import { finDeTrimestre, Trimestre } from '../fechamadrid';
+import { finDeTrimestre, inicioDiaMadrid, inicioMesMadrid, Trimestre } from '../fechamadrid';
 import { getActividad, librosRegistro, libroXlsx, nombreDelLibro, setActividad, sumasDelLibro } from '../librosregistro';
 import { fechaValida } from '../gastos';
 import { cambiarPlazo, getRegimenIva, listarPlazos, marcarPresentado, setRegimenIva } from '../plazosfiscales';
@@ -372,7 +372,7 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     const termsDays = Number.isFinite(profile.paymentTermsDays) ? profile.paymentTermsDays : 30;
     const now = new Date();
     const nowMs = now.getTime();
-    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+    const monthStart = inicioMesMadrid(nowMs);
     const emptyTotals = () => ({
       invoiced: 0,
       paid: 0,
@@ -518,9 +518,9 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
       .safeParse(req.query ?? {});
     if (!q.success) return reply.code(400).send({ error: 'Indica el año y, si quieres, el mes.', code: 'validation' });
     const { year, month } = q.data;
-    // Mes natural en la hora del servidor, como el resto de la contabilidad.
-    const desde = new Date(year, (month ?? 1) - 1, 1).getTime();
-    const hasta = month ? new Date(year, month, 1).getTime() : new Date(year + 1, 0, 1).getTime();
+    // Mes natural en Madrid, como el libro registro.
+    const desde = inicioDiaMadrid(year, month ?? 1, 1);
+    const hasta = month && month < 12 ? inicioDiaMadrid(year, month + 1, 1) : inicioDiaMadrid(year + 1, 1, 1);
     const cobros = listStripeCobros(desde, hasta);
     const facturas = new Map(cobros.map((c) => [c.invoice_id, getInvoice(c.invoice_id)]));
     const totales = new Map<string, { currency: string; bruto: number; comision: number; neto: number; ingresado: number; sinCuadrar: number }>();

@@ -576,7 +576,7 @@ export default function SettingsPage() {
         icon={<Globe size={15} />}
         iconClass="text-acc-soft"
         title="Dominios"
-        description="Compra automática del dominio del cliente cuando ha pagado: los .com en Cloudflare y los .es en Dondominio, siempre a nombre del cliente y con el tope que pongas. Cada bloque se guarda con su propio botón."
+        description="Compra automática del dominio del cliente cuando ha pagado: los .com en Cloudflare y los .es en Dondominio, siempre a nombre del cliente y con el tope configurado. Cada bloque se guarda con su propio botón."
       >
         <DominiosSettings />
       </SettingsSection>
@@ -814,7 +814,7 @@ export default function SettingsPage() {
                   Incidencias de GitHub
                 </summary>
                 <div className="details-body mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <Field label="Repositorio" hint="Propietario/nombre. Cada aviso abre una incidencia con su arreglo propuesto">
+                  <Field label="Repositorio" hint="Propietario/nombre. Cada aviso abre una incidencia con una propuesta de solución">
                     <input className="input font-mono text-xs" placeholder="propietario/repositorio" value={githubRepo} onChange={(e) => setGithubRepo(e.target.value)} />
                   </Field>
                   <Field
@@ -983,7 +983,7 @@ export default function SettingsPage() {
         description={
           <>
             Los registros de las webs y del panel llevan la IP de las visitas, y la política de privacidad fija su plazo.
-            Los de Mailway no se tocan: contienen el tráfico del correo, que la ley obliga a guardar 12 meses.
+            Los de Mailway no se modifican: contienen el tráfico del correo, que la ley obliga a guardar 12 meses.
           </>
         }
       >

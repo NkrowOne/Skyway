@@ -37,6 +37,7 @@ import { AceptacionLegalRow, DOCUMENTO_CONFORMIDAD, DOCUMENTOS_LEGALES, document
 import { estadoLegalWeb, sincronizarLegalWeb, subencargadosPublicados, textoVigente } from './legalweb';
 import { CASOS, CasoId, Plantilla, TipoDocumento, coincideConPublicado, mismosSubencargados, plantillaDe, rellenar, TIPOS_DOCUMENTO, tipoDocumento, tiposDePrueba } from './plantillasdocumentos';
 import { normalizarNif } from './nif';
+import { Sentido, ordenSql } from './ordenlista';
 import { UserRow, WorkspaceRow } from './types';
 
 export type EstadoDocumento = 'borrador' | 'pendiente' | 'por_revisar' | 'firmado' | 'rechazado' | 'anulado' | 'archivado';
@@ -73,6 +74,9 @@ export interface DocumentoRow {
   vence: string | null;
   /** El vencimiento del que ya se ha avisado: cambiarlo vuelve a avisar. */
   vence_avisado: string | null;
+  /** Solo en un borrador: lo que se propone para el envío. Al enviarlo, lo que vale queda en el historial. */
+  envio_motivo: string;
+  envio_mensaje: string;
 }
 export interface FicheroRow {
   id: string;
@@ -274,6 +278,7 @@ export const llevaFirmaDigital = (b: Buffer): boolean => b.includes('/ByteRange'
 
 /** Cabe entero el mensaje al cliente: es la prueba de lo que se le dijo. */
 export const MAX_DETALLE = 2000;
+export const MAX_MOTIVO = 500;
 
 const huellaEvento = (anterior: string, e: Omit<EventoRow, 'id' | 'huella'>): string =>
   sha256(JSON.stringify([anterior, e.documento_id, e.tipo, e.actor, e.detalle, e.ip, e.at]));
@@ -345,9 +350,22 @@ export interface FiltroDocumentos {
   vencen?: boolean;
   desde?: number;
   hasta?: number;
+  orden?: OrdenDocumentos;
+  sentido?: Sentido;
   pagina?: number;
   porPagina?: number;
 }
+
+/** Las columnas por las que se ordena la lista. */
+export const ORDENES_DOCUMENTOS = ['fecha', 'documento', 'cliente', 'proveedor', 'vence'] as const;
+export type OrdenDocumentos = (typeof ORDENES_DOCUMENTOS)[number];
+const COLUMNA_ORDEN: Record<OrdenDocumentos, string> = {
+  fecha: 'fecha',
+  documento: 'sin_acentos(titulo)',
+  cliente: 'sin_acentos(cliente)',
+  proveedor: 'sin_acentos(tercero)',
+  vence: 'vence',
+};
 
 export interface FilaDocumento {
   /** `documento`: guardado aquí. `aceptacion`: casilla aceptada en línea (`legal.ts`). */
@@ -385,7 +403,16 @@ const FILAS = `
          a.version, 'firmado', a.nombre, a.at, a.url, COALESCE(w.billing_tax_id, '')
     FROM aceptaciones_legales a LEFT JOIN workspaces w ON w.id = a.workspace_id`;
 
-export function buscarDocumentos(f: FiltroDocumentos): { filas: FilaDocumento[]; total: number; estados: Record<string, number>; pagina: number; paginas: number } {
+export function buscarDocumentos(f: FiltroDocumentos): {
+  filas: FilaDocumento[];
+  total: number;
+  estados: Record<string, number>;
+  /** El orden aplicado: la web solo ofrece ordenar si lo recibe. */
+  orden: OrdenDocumentos;
+  sentido: Sentido;
+  pagina: number;
+  paginas: number;
+} {
   const donde: string[] = [];
   const valores: unknown[] = [];
   for (const palabra of sinAcentos(f.q ?? '').split(/\s+/).filter(Boolean).slice(0, 8)) {
@@ -421,14 +448,16 @@ export function buscarDocumentos(f: FiltroDocumentos): { filas: FilaDocumento[];
   const porPagina = Math.min(100, Math.max(1, f.porPagina ?? 25));
   const paginas = Math.max(1, Math.ceil(total / porPagina));
   const pagina = Math.min(paginas, Math.max(1, f.pagina ?? 1));
+  const orden = f.orden ?? 'fecha';
+  const sentido = f.sentido ?? (orden === 'fecha' ? 'desc' : 'asc');
   const filas = negocioAll<FilaDocumento>(
     `SELECT clase, id, referencia, workspace_id, cliente, tercero, vence, tipo, titulo, version, estado, firmante, fecha, url FROM (${FILAS})${donde.length ? ` WHERE ${donde.join(' AND ')}` : ''}
-      ORDER BY fecha DESC, id LIMIT ? OFFSET ?`,
+      ORDER BY ${ordenSql(COLUMNA_ORDEN[orden], sentido)}, fecha DESC, id LIMIT ? OFFSET ?`,
     ...valores,
     porPagina,
     (pagina - 1) * porPagina,
   );
-  return { filas, total, estados, pagina, paginas };
+  return { filas, total, estados, orden, sentido, pagina, paginas };
 }
 
 // ---------------------------------------------------------------------------
@@ -489,12 +518,19 @@ function siguienteReferencia(at: number): string {
   return `${prefijo}${String(ultima + 1).padStart(4, '0')}`;
 }
 
+/** Lo que se escribe al enviar un documento a firmar. */
+export interface TextosEnvio {
+  motivo: string;
+  mensaje: string;
+}
+
 interface Alta {
   workspace: WorkspaceRow | null;
   tipo: string;
   titulo: string;
   version: string;
   notas: string;
+  envio?: TextosEnvio;
   tercero?: string;
   fecha?: string | null;
   vence?: string | null;
@@ -507,9 +543,9 @@ async function crear(a: Alta, origen: DocumentoRow['origen'], actor: Actor, pdfD
   const referencia = transaction(() => {
     const ref = siguienteReferencia(at);
     negocioRun(
-      `INSERT INTO documentos (id, referencia, workspace_id, cliente, tipo, titulo, version, origen, estado, notas, tercero, fecha_documento, vence, creado_por, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'borrador', ?, ?, ?, ?, ?, ?, ?)`,
-      id, ref, a.workspace?.id ?? null, a.workspace?.name ?? '', a.tipo, limpio(a.titulo, 160), limpio(a.version, 40), origen, a.notas.trim().slice(0, 2000), limpio(a.tercero ?? '', 120), a.fecha ?? null, a.vence ?? null, limpio(actor.nombre, 200), at, at,
+      `INSERT INTO documentos (id, referencia, workspace_id, cliente, tipo, titulo, version, origen, estado, notas, envio_motivo, envio_mensaje, tercero, fecha_documento, vence, creado_por, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'borrador', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      id, ref, a.workspace?.id ?? null, a.workspace?.name ?? '', a.tipo, limpio(a.titulo, 160), limpio(a.version, 40), origen, a.notas.trim().slice(0, 2000), a.envio?.motivo ?? '', a.envio?.mensaje ?? '', limpio(a.tercero ?? '', 120), a.fecha ?? null, a.vence ?? null, limpio(actor.nombre, 200), at, at,
     );
     return ref;
   });
@@ -670,7 +706,7 @@ function pdfDePlantilla(
 }
 
 export async function generarDocumento(
-  datos: { workspaceId: string; tipo: string; firmante: Firmante; campos: Record<string, string>; notas?: string },
+  datos: { workspaceId: string; tipo: string; firmante: Firmante; campos: Record<string, string>; notas?: string; envio?: TextosEnvio },
   actor: Actor,
 ): Promise<DocumentoRow> {
   const tipo = tipoDocumento(datos.tipo);
@@ -684,7 +720,7 @@ export async function generarDocumento(
   const { version, publicado } = await versionVigente(plantilla);
 
   const valores = valoresDe(plantilla, ws, datos.firmante, datos.campos);
-  const d = await crear({ workspace: ws, tipo: tipo.id, titulo: tipo.titulo, version, notas: datos.notas ?? '' }, 'plantilla', actor, (referencia, at) =>
+  const d = await crear({ workspace: ws, tipo: tipo.id, titulo: tipo.titulo, version, notas: datos.notas ?? '', envio: datos.envio }, 'plantilla', actor, (referencia, at) =>
     pdfDePlantilla({ tipo, plantilla, version, valores, partes: [cliente, nosotros.parte], firmante: datos.firmante, nosotros: nosotros.firmante }, referencia, at),
   );
   // Se puede cambiar a propósito, pero quitar uno que se usa deja sin autorización del cliente: queda anotado y el panel avisa.
@@ -735,6 +771,8 @@ function exigirFirmante(f: Firmante): void {
 function pasarA(docId: string, desde: readonly EstadoDocumento[], hasta: EstadoDocumento, at: number): void {
   const n = negocioRun(`UPDATE documentos SET estado = ?, updated_at = ? WHERE id = ? AND estado IN (${desde.map(() => '?').join(', ')})`, hasta, at, docId, ...desde);
   if (n !== 1) throw new DocumentoError(409, 'document_state', 'El documento ha cambiado de estado. Vuelve a cargar la página.');
+  // Fuera del borrador, lo que se dijo de verdad está en el historial.
+  negocioRun("UPDATE documentos SET envio_motivo = '', envio_mensaje = '' WHERE id = ?", docId);
 }
 
 const ownerDe = (workspaceId: string): UserRow | undefined => listWorkspaceUsers(workspaceId).find((u) => u.role === 'owner');
@@ -923,6 +961,15 @@ export function borrarBorrador(docId: string): DocumentoRow {
 export function guardarNotas(docId: string, notas: string): DocumentoRow {
   getDocumento(docId);
   negocioRun('UPDATE documentos SET notas = ? WHERE id = ?', notas.trim().slice(0, 2000), docId);
+  return getDocumento(docId);
+}
+
+/** Guarda lo escrito para el envío sin enviar nada: al volver al borrador sigue ahí. */
+export function guardarEnvio(docId: string, envio: TextosEnvio): DocumentoRow {
+  getDocumento(docId);
+  if (negocioRun("UPDATE documentos SET envio_motivo = ?, envio_mensaje = ? WHERE id = ? AND estado = 'borrador'", envio.motivo, envio.mensaje, docId) !== 1) {
+    throw new DocumentoError(409, 'document_state', 'Solo se guardan los textos del envío en un borrador.');
+  }
   return getDocumento(docId);
 }
 
@@ -1375,6 +1422,16 @@ const HECHOS: Record<string, string> = {
 const FUERA_DEL_JUSTIFICANTE = new Set(['descargado', 'subencargados_distintos', 'subencargados_motivo']);
 export const nombreHecho = (tipo: string): string => HECHOS[tipo] ?? tipo;
 
+/**
+ * Desde dónde se firmó, para el justificante: solo la firma del cliente. La IP de
+ * quien firma por Nubimio es un dato personal suyo que el cliente no necesita
+ * (Legal, 22-12-2026); sigue en el registro de la firma.
+ */
+export function conexionDe(f: Pick<FirmaRow, 'parte' | 'ip' | 'ua'>): string[] {
+  if (f.parte !== 'cliente') return [];
+  return [f.ip && `- **Dirección IP:** ${f.ip}`, f.ua && `- **Navegador:** ${f.ua}`].filter((l): l is string => !!l);
+}
+
 async function crearJustificante(d: DocumentoRow): Promise<void> {
   if (ficherosDe(d.id).some((f) => f.clase === 'justificante')) return;
   const ficheros = ficherosDe(d.id);
@@ -1391,8 +1448,7 @@ async function crearJustificante(d: DocumentoRow): Promise<void> {
         `- **${f.metodo === 'papel' || f.metodo === 'certificado' ? 'Recibida el' : 'Fecha'}:** ${fechaPrueba(f.at)}`,
         f.correo && f.parte === 'cliente' && `- **Correo:** ${f.correo}`,
         f.codigo_enviado_at && f.codigo_validado_at && `- **Código:** enviado el ${fechaPrueba(f.codigo_enviado_at)} y validado el ${fechaPrueba(f.codigo_validado_at)}`,
-        f.ip && `- **Dirección IP:** ${f.ip}`,
-        f.ua && `- **Navegador:** ${f.ua}`,
+        ...conexionDe(f),
         f.declaracion && `- **Declaración:** ${f.declaracion}`,
       ]
         .filter(Boolean)
@@ -1619,7 +1675,7 @@ export function suprimirDocumentos(workspaceId: string): number {
     ),
   );
   negocioRun('DELETE FROM documento_codigos WHERE documento_id IN (SELECT id FROM documentos WHERE workspace_id = ?)', workspaceId);
-  negocioRun("UPDATE documentos SET notas = '', visible = 0 WHERE workspace_id = ?", workspaceId);
+  negocioRun("UPDATE documentos SET notas = '', envio_motivo = '', envio_mensaje = '', visible = 0 WHERE workspace_id = ?", workspaceId);
   // Sin web que enseñar, sus autorizaciones dejan de usarse hoy.
   negocioRun(`UPDATE documentos SET fin_uso_at = COALESCE(fin_uso_at, ?) WHERE workspace_id = ? AND tipo IN (${lista(TIPOS_CON_USO)})`, Date.now(), workspaceId, ...TIPOS_CON_USO);
   return n;

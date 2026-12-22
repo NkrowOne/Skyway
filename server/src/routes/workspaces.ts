@@ -28,6 +28,8 @@ import {
   listWorkspaceUsers,
   listWorkspaces,
   recordPlanChange,
+  serviciosContratados,
+  ServicioContratado,
   setProjectWorkspace,
   setUserProjects,
   transaction,
@@ -160,7 +162,7 @@ function planBlocker(planId: string): string | null {
  * las etiquetas, la exención de morosidad y el servidor asignado son del
  * operador y el propietario no debe verlos.
  */
-function publicWorkspace(ws: WorkspaceRow, esAdmin: boolean) {
+function publicWorkspace(ws: WorkspaceRow, esAdmin: boolean, contratado: ServicioContratado[] = serviciosContratados(ws.id).get(ws.id) ?? []) {
   const summary = workspaceQuotaSummary(ws);
   // El servidor que la aloja también es del operador: el propietario no lo necesita.
   // Las etiquetas y si tiene la IA activada sirven al operador para clasificar su lista.
@@ -191,6 +193,8 @@ function publicWorkspace(ws: WorkspaceRow, esAdmin: boolean) {
     dunning_stage: ws.dunning_stage ?? 0,
     ...interno,
     created_at: ws.created_at,
+    /** Servicios con una cuota sin cancelar: lo que tiene contratado, tenga o no plan de alojamiento. */
+    contracted: contratado,
     ...summary,
   };
 }
@@ -240,7 +244,10 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
   // Lista: admin ve todos; propietario ve el suyo; miembro no gestiona workspaces.
   app.get('/api/workspaces', async (req) => {
     const user = currentUser(req)!;
-    if (user.role === 'admin') return { workspaces: listWorkspaces().map((w) => publicWorkspace(w, true)) };
+    if (user.role === 'admin') {
+      const contratados = serviciosContratados();
+      return { workspaces: listWorkspaces().map((w) => publicWorkspace(w, true, contratados.get(w.id) ?? [])) };
+    }
     if (user.role === 'owner' && user.workspace_id) {
       const ws = getWorkspace(user.workspace_id);
       return { workspaces: ws ? [publicWorkspace(ws, false)] : [] };

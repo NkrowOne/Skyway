@@ -77,8 +77,12 @@ Las pruebas viven en `server/test/*.test.ts`. Cada fichero arranca con una
 carpeta de datos temporal propia (`test/setup.ts`), llama a `initDb()` en
 `beforeAll` y prueba las rutas con `buildApp()` + `app.inject()` sin Docker.
 Si arreglas un fallo con una prueba que lo reproduce, mejor.
-`circuito.test.ts` recorre el camino entero de un cliente, de la oportunidad a
+`circuito-contable.test.ts` recorre el dinero (presupuesto, factura, PDF, cobro, abono
+y libro) y `circuito.test.ts` recorre el camino entero de un cliente, de la oportunidad a
 la renovación: si cambias cómo se une un paso con el siguiente, amplíala.
+`aislamiento-rutas.test.ts` pide cada ruta con la sesión de un cliente y los
+identificadores de otro: una ruta nueva se prueba sin añadirla, pero un tipo de
+identificador nuevo se apunta en `SEGMENTOS`.
 
 ## Convenciones
 
@@ -263,8 +267,12 @@ la renovación: si cambias cómo se une un paso con el siguiente, amplíala.
   «visitantes» ni «usuarios».
 - **Secretos**: nunca los registres ni los devuelvas en claro (los tokens se
   guardan hasheados; el token de GitHub se enmascara en los logs de build).
-- **Versión**: `config.version`, `package.json` (raíz/server/web) y el
-  encabezado de `docs/FUNCIONALIDAD.md` van sincronizados.
+- **Versión**: **un PR no la cambia** (la CI lo rechaza): si cada uno la sube,
+  los PR abiertos chocan siempre en las mismas líneas. Se pone al publicar, con
+  todo lo del lote ya en `main`, en un PR que no lleva nada más: `npm run
+  version:poner -- siguiente`, que la cambia en todos los sitios
+  (`scripts/version.mjs`). Para decir desde cuándo existe algo, el número del
+  PR («desde #293»), nunca la versión que se espera.
 - **Dependencias congeladas**: ninguna versión mayor de npm se sube salvo
   por algo crítico (un fallo de seguridad grave que solo arregla la versión
   nueva); Dependabot no las propone. Las que más pesan, con su motivo en

@@ -102,7 +102,7 @@ export function textoStripe(s: Supresion): string | null {
 /** Aviso antes de confirmar: qué documentos archivados se van a borrar. */
 export function avisoArchivados(n: number): string | null {
   if (n <= 0) return null;
-  const cuantos = n === 1 ? 'Se borra también 1 documento archivado que no prueba' : `Se borran también ${n} documentos archivados que no prueban`;
+  const cuantos = n === 1 ? 'Se elimina también 1 documento archivado que no prueba' : `Se eliminan también ${n} documentos archivados que no prueban`;
   return `${cuantos} un contrato ni un pago. Si hay que conservar alguno, súbelo antes con el tipo que le corresponde (por ejemplo, «Factura o justificante de pago»).`;
 }
 

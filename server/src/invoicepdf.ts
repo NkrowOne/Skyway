@@ -6,8 +6,9 @@
  * `renderInvoicePdf` es pura y reentrante: todo el estado de maquetación vive
  * dentro de la llamada, no toca disco ni lee configuración global, y el
  * documento resultante depende únicamente de los datos recibidos (por eso las
- * fechas se imprimen en UTC y no hay marca de tiempo de generación).
+ * fechas son siempre las de Madrid y no hay marca de tiempo de generación).
  */
+import { diaMadrid } from './fechamadrid';
 import { ALTO_PAGINA, ANCHO_PAGINA, POZO, RAYA, TINTA, TINTA_2, altoLogo, ancho, cadena, fuenteDe, legible, n, opsLogo, serializarPdf } from './pdfbase';
 
 export interface InvoicePdfData {
@@ -141,18 +142,13 @@ function fmtTipo(rate: number): string {
 }
 
 /**
- * Fecha dd/mm/aaaa en UTC. Se usa UTC a propósito: una factura es un documento
- * fiscal inmutable y debe imprimir siempre el mismo día independientemente de la
- * zona horaria del proceso que la genere, igual que hacen las exportaciones
- * contables (`routes/accounting.ts`).
+ * Fecha dd/mm/aaaa en Madrid, sea cual sea la zona del servidor: el mismo día que
+ * decide el número, el libro registro y los correos. Emitida el 1 de enero a las
+ * 00:30, en UTC saldría con fecha del 31 de diciembre y el número del año nuevo.
  */
 function fmtFecha(ms: number | null | undefined): string {
-  if (ms == null || !Number.isFinite(ms)) return '';
-  const d = new Date(ms);
-  if (Number.isNaN(d.getTime())) return '';
-  const dia = String(d.getUTCDate()).padStart(2, '0');
-  const mes = String(d.getUTCMonth() + 1).padStart(2, '0');
-  return `${dia}/${mes}/${d.getUTCFullYear()}`;
+  if (ms == null || !Number.isFinite(ms) || Number.isNaN(new Date(ms).getTime())) return '';
+  return diaMadrid(ms).split('-').reverse().join('/');
 }
 
 const MARGEN = 56;

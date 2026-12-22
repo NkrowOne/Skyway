@@ -29,6 +29,8 @@ const FUENTE_PROVISIONAL = 'Plazos generales. El calendario oficial de 2028 aún
 
 const IVA = 'Declaración del IVA';
 const PAGO_IRPF = 'Pago a cuenta del IRPF';
+/** El texto de la siembra; `crearEsquemaPlazos` corrige el que se sembró antes. */
+const CONCEPTO_036 = 'Elegir la declaración anual del IVA para 2028 o renunciar a ella';
 const RET_PROFESIONALES = 'Retenciones a profesionales';
 const RET_ALQUILER = 'Retenciones del alquiler de un local';
 const INTRACOMUNITARIAS = 'Operaciones con otros países de la Unión Europea';
@@ -61,7 +63,7 @@ export const PLAZOS_SEMBRADOS: readonly PlazoSembrado[] = [
   ...trimestral('111', RET_PROFESIONALES, 'retencion_profesional'),
   ...trimestral('115', RET_ALQUILER, 'retencion_alquiler'),
   ...trimestral('349', INTRACOMUNITARIAS, 'intracomunitario', false),
-  { modelo: '036', periodo: '2028', concepto: 'Elegir o dejar la declaración anual del IVA para 2028', desde: '2027-12-01', hasta: '2027-12-31', domiciliarHasta: null, condicion: 'siempre' },
+  { modelo: '036', periodo: '2028', concepto: CONCEPTO_036, desde: '2027-12-01', hasta: '2027-12-31', domiciliarHasta: null, condicion: 'siempre' },
   enEnero('111', '2027-4T', RET_PROFESIONALES, 'retencion_profesional', '20', '15'),
   enEnero('115', '2027-4T', RET_ALQUILER, 'retencion_alquiler', '20', '15'),
   enEnero('303', '2027-4T', IVA, 'iva_trimestral', '31', '25'),
@@ -108,4 +110,6 @@ export function crearEsquemaPlazos(db: Database.Database): void {
     CREATE INDEX IF NOT EXISTS idx_plazos_hasta ON plazos_fiscales(hasta);
   `);
   sembrarPlazos(db);
+  // La siembra no toca una fila que ya existe: el texto anterior se corrige aquí.
+  db.prepare("UPDATE plazos_fiscales SET concepto = ? WHERE id = '036-2028' AND concepto = 'Elegir o dejar la declaración anual del IVA para 2028'").run(CONCEPTO_036);
 }

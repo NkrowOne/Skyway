@@ -12,6 +12,7 @@
  * - Cada bloque va aislado: si uno falla vale null (el panel dice que falta el
  *   dato) y los demás se enseñan. Un 0 solo sale si de verdad es 0.
  */
+import { anioMadrid, inicioDiaMadrid, inicioMesMadrid } from './fechamadrid';
 import { embudoCaptacion } from './captacioncircuito';
 import { COPIA_ATRASADA_MS, copiasInstaladas, leerEstadoCopias } from './copiasexternas';
 import { getWorkspace, negocioGet } from './db';
@@ -58,9 +59,8 @@ export function cobradoDesde(desde: number, moneda: string): number {
 }
 
 function dinero(ahora: number, moneda: string): NonNullable<Cuadro['dinero']> {
-  const d = new Date(ahora);
-  const mes = new Date(d.getFullYear(), d.getMonth(), 1).getTime();
-  const anio = new Date(d.getFullYear(), 0, 1).getTime();
+  const mes = inicioMesMadrid(ahora);
+  const anio = inicioDiaMadrid(anioMadrid(ahora), 1, 1);
   const gastado = (desde: number): number => {
     const t = buscarGastos({ desde: diaDe(desde), hasta: diaDe(ahora), porPagina: 1 }).totales;
     return t.baseCents + t.cuotaIvaCents;

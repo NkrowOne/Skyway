@@ -351,9 +351,9 @@ const META_LABEL: Record<string, string> = {
   plan: 'Plan',
   extras: 'Extras',
   web: 'Web actual',
-  respuesta: 'Cómo prefiere la respuesta',
+  respuesta: 'Respuesta preferida',
   sector: 'Sector',
-  origen: 'Cómo nos conoció',
+  origen: 'Origen del contacto',
   empleados: 'Tamaño de la empresa',
 };
 
@@ -485,6 +485,7 @@ export const QUOTE_EVENT_LABEL: Record<string, string> = {
   reminder_sent: 'Recordatorio enviado al cliente',
   payment_reminder: 'Recordatorio de pago enviado al cliente',
   start_failed: 'Cobro registrado, servicios sin iniciar',
+  confirmation_failed: 'Confirmación al cliente sin enviar',
   paid: 'Cobro registrado',
   transfer_notice: 'El cliente notifica que ha realizado la transferencia',
   transfer_notified: 'El cliente notifica que ha realizado la transferencia',

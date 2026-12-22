@@ -19,6 +19,7 @@ import {
   getPlan,
   getProduct,
   getWorkspace,
+  negocioGet,
   invoiceExistsForCycle,
   listBillableSubscriptions,
   listInvoices,
@@ -43,9 +44,10 @@ import { brandName, fechaCorreo, portalPublicUrl, saludoCorreo, sendBrandMail } 
 import { mailReady } from '../correo';
 import { aiCostPlusLines } from '../aiusage';
 import { DEFAULT_COUNTRY, countryName } from '../countries';
-import { anioMadrid } from '../fechamadrid';
+import { anioMadrid, diaMadrid, trimestreDe } from '../fechamadrid';
 import { fireAlert, fireWorkspaceAlert } from '../alerts';
 import { InvoicePdfData, renderInvoicePdf } from '../invoicepdf';
+import { diaDeImputacion } from '../librosregistro';
 import { lineaWhatsapp } from '../whatsappavisos';
 import { MailError } from '../mailer';
 import { getBillingAutomation } from '../billingsettings';
@@ -192,6 +194,50 @@ export function applyAccountDiscount(rawLines: LineDraft[], pct: number, default
       irpfRate,
     });
   }
+}
+
+/**
+ * Lo que sigue facturado de una factura tras sus rectificativas. Cada una revierte
+ * las líneas vigentes y añade las correctas, así que basta con quitar las parejas
+ * de igual importe y tipos con el signo contrario.
+ */
+function lineasVigentes(facturas: InvoiceRow[]): InvoiceLine[] {
+  const vigentes: InvoiceLine[] = [];
+  const iva = (l: InvoiceLine): number => l.taxRate ?? facturas[0].tax_rate;
+  for (const l of facturas.flatMap((f) => parseLines(f.lines))) {
+    const i = vigentes.findIndex((v) => importeDeLinea(v) === -importeDeLinea(l) && iva(v) === iva(l) && (v.irpfRate ?? 0) === (l.irpfRate ?? 0));
+    if (i >= 0) vigentes.splice(i, 1);
+    else if (importeDeLinea(l) !== 0) vigentes.push(l);
+  }
+  return vigentes;
+}
+
+const importeDeLinea = (l: InvoiceLine): number => l.amountCents ?? roundCents(l.qty * l.unitCents);
+
+/**
+ * Totales que dejan a cero la suma de esas facturas. Se niegan los ya calculados: tras
+ * una corrección parcial, volver a redondear la cuota puede dejar un céntimo suelto.
+ */
+function totalesQueAnulan(facturas: InvoiceRow[], t: Totals): Totals {
+  const porTipo = new Map<number, TaxBreakdownEntry>();
+  for (const b of facturas.flatMap((f) => parseBreakdown(f.tax_breakdown))) {
+    const g = porTipo.get(b.rate) ?? { rate: b.rate, base_cents: 0, quota_cents: 0 };
+    porTipo.set(b.rate, { rate: b.rate, base_cents: g.base_cents - b.base_cents, quota_cents: g.quota_cents - b.quota_cents });
+  }
+  const taxBreakdown = [...porTipo.values()].filter((g) => g.base_cents !== 0 || g.quota_cents !== 0).sort((a, b) => b.rate - a.rate);
+  const suma = (campo: 'tax_cents' | 'irpf_cents' | 'total_cents'): number => -facturas.reduce((s, f) => s + f[campo], 0) || 0;
+  return { ...t, taxBreakdown, tax: suma('tax_cents'), irpf: suma('irpf_cents'), total: suma('total_cents') };
+}
+
+/** Año y trimestre de un día AAAA-MM-DD, comparables como texto. */
+const trimestreFiscal = (dia: string): string => `${dia.slice(0, 4)}-${trimestreDe(dia)}`;
+
+/**
+ * Una factura de un trimestre terminado puede estar ya declarada: anularla la
+ * quitaría del libro de ese trimestre sin dejar rastro en el actual. Se rectifica.
+ */
+function esDeTrimestreTerminado(inv: InvoiceRow): boolean {
+  return inv.issued_at != null && trimestreFiscal(diaDeImputacion(inv)) < trimestreFiscal(diaMadrid(Date.now()));
 }
 
 /** Transiciones de estado permitidas: una factura emitida no vuelve a borrador. */
@@ -890,6 +936,24 @@ function prorationLabel(factor: number, nominalMs: number): string {
 }
 
 /**
+ * Fecha de operación que le corresponde a una factura que se emite otro día que
+ * su cobro, o null si no cambia. Un pago recibido antes de la factura es un
+ * anticipo: el IVA nace ese día (art. 75.Dos LIVA) y la factura lo dice (art.
+ * 6.1.i RD 1619/2012). Sin ella, un cobro de diciembre facturado en enero iría
+ * al libro del año siguiente. Una fecha de operación anterior al cobro se respeta.
+ */
+function cobroAnterior(inv: InvoiceRow, issuedAt: number, extra: Record<string, unknown>): number | null {
+  if (inv.invoice_type === 'rectificativa') return null;
+  const cobro =
+    (extra.paid_at as number | undefined) ??
+    inv.paid_at ??
+    negocioGet<{ paid_at: number }>('SELECT paid_at FROM quotes WHERE deposit_invoice_id = ? AND paid_at IS NOT NULL LIMIT 1', inv.id)?.paid_at;
+  if (!cobro || diaMadrid(cobro) >= diaMadrid(issuedAt)) return null;
+  const operacion = (extra.operation_date as number | null | undefined) ?? inv.operation_date;
+  return operacion && operacion <= cobro ? null : cobro;
+}
+
+/**
  * Emite una factura de forma atómica: congela los datos fiscales del emisor y del
  * destinatario, asigna el número de la serie que corresponda (por ejercicio) y la
  * bloquea (inmutable). Idempotente sobre lo ya congelado/numerado; sirve para los
@@ -911,6 +975,8 @@ function performEmission(inv: InvoiceRow, target: 'issued' | 'paid', extra: Reco
       // El vencimiento se resuelve AQUÍ y se congela: es lo que se imprime en la
       // factura y lo que la morosidad usa para contar los días de impago.
       fields.due_at = issuedAt + profile.paymentTermsDays * 86_400_000;
+      const cobro = cobroAnterior(inv, issuedAt, extra);
+      if (cobro !== null) fields.operation_date = cobro;
       fields.issuer_snapshot = JSON.stringify(issuerSnapshot(profile));
       if (ws) {
         fields.client_name = ws.name;
@@ -1881,6 +1947,12 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
       if (rect.length > 0) {
         return reply.code(409).send({ error: `La factura ya está rectificada por ${rect[0].number ?? rect[0].id}; para anular esta, anula antes esa rectificativa.` });
       }
+      if (esDeTrimestreTerminado(inv)) {
+        return reply.code(409).send({
+          error: `La factura ${inv.number ?? ''} es de un trimestre terminado y puede estar declarada. No se anula: corrígela con una factura rectificativa${inv.invoice_type === 'rectificativa' ? ' de la original' : ''}.`,
+          code: 'closed_quarter',
+        });
+      }
     }
 
     if (body.paidAt !== undefined) {
@@ -2026,16 +2098,17 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
     if (original.invoice_type === 'rectificativa') {
       return reply.code(409).send({ error: 'Una rectificativa no se rectifica; corrige la factura original.' });
     }
-    // Esta rectificativa revierte ÍNTEGRAMENTE la original. Emitir una segunda
-    // sobre la misma factura abonaría dos veces la misma operación (base e IVA en
-    // negativo por duplicado). Si de verdad hay que volver a corregir, primero se
-    // anula la rectificativa anterior.
+    // Cada rectificativa revierte lo que sigue facturado y añade lo correcto. Una
+    // segunda parte de lo que dejó la primera, así que esta tiene que estar emitida:
+    // con un borrador sin cerrar se abonaría dos veces la misma operación.
     const previas = listRectificationsOf(original.id);
-    if (previas.length > 0) {
-      const ref = previas[0].number ?? previas[0].id;
-      return reply.code(409).send({
-        error: `Esta factura ya está rectificada por ${ref}, que revierte su importe completo. Anula esa rectificativa antes de emitir otra, o corrígela por diferencias sobre ella.`,
-      });
+    if (previas.some((p) => p.status === 'draft')) {
+      return reply.code(409).send({ error: 'Esta factura ya tiene una rectificativa en borrador. Edítala, o elimínala antes de crear otra.' });
+    }
+    const cadena = [original, ...previas];
+    const vigentes = previas.length > 0 ? lineasVigentes(cadena) : parseLines(original.lines);
+    if (previas.length > 0 && vigentes.length === 0) {
+      return reply.code(409).send({ error: `Esta factura ya está abonada por completo (${previas[previas.length - 1].number ?? 'rectificativa'}). Si hay que volver a cobrar, crea una factura nueva.` });
     }
     const body = z
       .object({
@@ -2048,21 +2121,22 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
       })
       .parse(req.body);
 
-    if (!premiosValidos(original.workspace_id, body.lines, [original.id])) return reply.code(400).send({ error: ERROR_PREMIO });
-    // Reversa de la original: se niega el IMPORTE ya calculado de cada línea, no
+    if (!premiosValidos(original.workspace_id, body.lines, cadena.map((f) => f.id))) return reply.code(400).send({ error: ERROR_PREMIO });
+    // Reversa de lo vigente: se niega el IMPORTE ya calculado de cada línea, no
     // el precio unitario. Negar `unitCents` y volver a multiplicar por `qty`
     // reintroduce el redondeo con signo contrario y deja céntimos residuales que
     // impiden que una anulación total neteé exactamente cero.
-    const reversal: z.infer<typeof lineSchema>[] = parseLines(original.lines).map((l) => ({
+    const reversal: z.infer<typeof lineSchema>[] = vigentes.map((l) => ({
       label: `Anula: ${l.label}`.slice(0, 120),
       kind: l.kind,
       qty: 1,
-      unitCents: -(l.amountCents ?? Math.round(l.qty * l.unitCents)),
+      unitCents: -importeDeLinea(l),
       taxRate: l.taxRate,
       irpfRate: l.irpfRate,
     }));
     const regime = original.vat_regime as VatRegime;
-    const totals = computeTotals([...reversal, ...body.lines], { defaultTaxRate: original.tax_rate, irpfRate: original.irpf_rate, regime });
+    const calculados = computeTotals([...reversal, ...body.lines], { defaultTaxRate: original.tax_rate, irpfRate: original.irpf_rate, regime });
+    const totals = body.lines.length === 0 && previas.length > 0 ? totalesQueAnulan(cadena, calculados) : calculados;
 
     const refNote = `Rectifica la factura ${original.number ?? original.id}. Motivo: ${body.reason}`;
     const mention = legalMention(regime);
@@ -2070,7 +2144,8 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
       workspace_id: original.workspace_id,
       period_start: original.period_start,
       period_end: original.period_end,
-      operation_date: body.operationDate ?? original.operation_date ?? null,
+      // La operación es la de la factura que se corrige; el periodo del libro, el de esta (`diaDeImputacion`).
+      operation_date: body.operationDate ?? original.operation_date ?? original.issued_at,
       status: 'draft',
       invoice_type: 'rectificativa',
       rectifies_invoice_id: original.id,

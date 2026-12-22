@@ -14,7 +14,7 @@ import { fireAlert, fireWorkspaceAlert } from './alerts';
 import { auditSystem } from './audit';
 import { CID_LOGO, CID_LOGO_PIE, type ImagenCorreo, piezasCorreo } from './bandacorreo';
 import { getBillingProfile } from './company';
-import { getSetting, getWorkspace, setSetting } from './db';
+import { getSetting, getWorkspace, resolveAlertsByDedupe, setSetting } from './db';
 import { leerAjustesWhatsapp, lineaWhatsapp, telefonoLegible } from './whatsappavisos';
 import { deliverMail, mailReady } from './correo';
 import { LOGO_POR_DEFECTO_PNG } from './logomarca';
@@ -625,10 +625,71 @@ export function montarBrandMail(msg: BrandMail): MensajeDeMarca {
   };
 }
 
+type ResultadoBrandMail = { ok: true; transport?: 'smtp' | 'mailway'; messageId?: string } | { ok: false; error: string };
+
+/**
+ * Tipos de correo sin alerta general al fallar: los que no van a un cliente,
+ * los que envía una persona que ve el error en ese momento y los que ya abren
+ * su propia alerta o asunto pendiente. Es una lista de excepciones para que un
+ * tipo nuevo avise sin tener que apuntarlo aquí.
+ */
+const FALLO_CON_AVISO_PROPIO: ReadonlySet<string> = new Set([
+  'admin_notice',
+  'test',
+  'preparado',
+  'quote',
+  'quote_accepted',
+  'invoice',
+  'invoice_overdue',
+  'mailbox_full',
+  'renewal_reminder',
+  'assistant_usage',
+  'legal_supresion',
+]);
+
+/**
+ * Un correo a un cliente que no sale abre una alerta para la administración, y
+ * el siguiente envío correcto del mismo tipo a la misma cuenta la cierra. Los
+ * envíos automáticos (bienvenida, enlace de acceso) descartan el resultado: sin
+ * esto, el fallo solo constaba en el registro de correos.
+ */
+function anotarResultado(msg: BrandMail, res: ResultadoBrandMail): void {
+  const kind = msg.kind ?? 'brand';
+  if (msg.internal || FALLO_CON_AVISO_PROPIO.has(kind)) return;
+  try {
+    const ws = msg.workspaceId ? getWorkspace(msg.workspaceId) : undefined;
+    const dedupeKey = `correo:${ws?.id ?? 'sin_cuenta'}:${kind}:sin_enviar`;
+    if (res.ok) {
+      resolveAlertsByDedupe(dedupeKey);
+      return;
+    }
+    // El motivo del servidor de correo suele repetir la dirección del destinatario: no se copia en la alerta.
+    const motivo = unaLinea(res.error, 300).replace(/[^\s<>"'(),;:]+@[^\s<>"'(),;:]+/g, '(dirección)');
+    const alerta = {
+      severity: 'warning' as const,
+      // El prefijo `portal_` lo marca como aviso interno (`esAvisoInterno`): el cliente no lo ve.
+      type: 'portal_mail_failed',
+      title: ws ? `No se ha podido enviar un correo a ${ws.name}` : 'No se ha podido enviar un correo a un usuario',
+      // Sin cuenta no hay asunto: la alerta no se borraría con los datos de la persona.
+      message: ws ? `«${unaLinea(msg.subject, 150)}»: ${motivo}` : motivo,
+      explanation: 'El correo no ha llegado a su destinatario. Revisa el motivo en el registro de correos y vuelve a enviarlo. La alerta se cierra con el siguiente envío correcto del mismo tipo.',
+      dedupeKey,
+    };
+    if (ws) fireWorkspaceAlert({ ...alerta, workspaceId: ws.id });
+    else fireAlert(alerta);
+  } catch (err) {
+    console.warn(`[correo] no se ha podido anotar el resultado de un envío: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 /** Envía un correo de marca por el transporte elegido. Nunca lanza: devuelve el motivo si no se ha podido. */
-export async function sendBrandMail(
-  msg: BrandMail,
-): Promise<{ ok: true; transport?: 'smtp' | 'mailway'; messageId?: string } | { ok: false; error: string }> {
+export async function sendBrandMail(msg: BrandMail): Promise<ResultadoBrandMail> {
+  const res = await enviarBrandMail(msg);
+  anotarResultado(msg, res);
+  return res;
+}
+
+async function enviarBrandMail(msg: BrandMail): Promise<ResultadoBrandMail> {
   try {
     const to = (msg.to ?? '').trim();
     if (!EMAIL_RE.test(to) || to.length > 200) return { ok: false, error: 'La dirección de destino no es válida.' };
