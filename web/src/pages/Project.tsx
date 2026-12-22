@@ -551,8 +551,8 @@ export default function ProjectPage() {
             <h1 className="min-w-0 text-xl font-semibold">{proj.name}</h1>
             <p className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-sub">
               Red privada{' '}
-              <span className="inline-flex items-center gap-1 rounded border border-line bg-surface px-1.5 py-px font-mono text-xs text-txt">
-                skyway-{proj.slug}
+              <span className="inline-flex max-w-full items-center gap-1 rounded border border-line bg-surface px-1.5 py-px font-mono text-xs text-txt">
+                <span className="min-w-0 break-all">skyway-{proj.slug}</span>
               </span>
               <CopyButton value={`skyway-${proj.slug}`} className="-ml-0.5 sm:p-0.5" title="Copiar nombre de la red" />
               <span className="hidden sm:inline">Los servicios se resuelven entre sí por su nombre</span>

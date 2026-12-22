@@ -41,6 +41,14 @@ describe('textos largos en pantallas estrechas', () => {
       .filter(({ texto }) => [...texto.matchAll(/["'`]([^"'`]*)["'`]/g)].some(([, clases]) => malas(clases.split(/\s+/))))
       .map(({ donde }) => donde);
 
+  it('una etiqueta con una referencia o un nombre técnico no pasa del ancho de su caja', () => {
+    const malos = lineas
+      .filter(({ texto }) => /<span className="[^"]*\binline-flex\b[^"]*\bfont-mono\b/.test(texto))
+      .filter(({ texto }) => !/\bmax-w-full\b/.test(texto))
+      .map(({ donde }) => donde);
+    expect(malos).toEqual([]);
+  });
+
   it('nada pide a la vez encoger y no encoger: gana lo segundo y el texto se sale', () => {
     expect(
       conClases((c) => c.includes('shrink-0') && (c.includes('min-w-0') || c.includes('break-words')) && !c.includes('max-w-full')),
