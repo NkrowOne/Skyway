@@ -327,7 +327,7 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
       paragraphs: [
         'Hola:',
         'La factura FAC-2026-0012 venció el 01/12/2026 y sigue pendiente de pago (145,20 €). Se han suspendido la web, el acceso al correo, las claves de IA y las suscripciones de la cuenta. El correo que llegue a los buzones se sigue recibiendo.',
-        'Todo se reactiva automáticamente en cuanto se reciba el pago.',
+        'La reactivación es automática al recibir el pago.',
         'Si no se recibe el pago antes del 14/01/2027, se cancelarán las claves de IA y las suscripciones.',
       ],
       details: [
@@ -350,7 +350,7 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
       paragraphs: [
         'Buenos días, Laura Martín:',
         'La factura indicada en el resumen ha vencido y sigue pendiente de pago. Se han suspendido la web, el acceso al correo, las claves de IA y las suscripciones de la cuenta. El correo que llegue a los buzones se sigue recibiendo.',
-        'Todo se reactiva automáticamente en cuanto se reciba el pago.',
+        'La reactivación es automática al recibir el pago.',
         'Si no se recibe el pago antes del **14 de enero de 2027**, se cancelarán las claves de IA y las suscripciones.',
         'Puede pagar por transferencia bancaria con los datos del resumen.',
       ],

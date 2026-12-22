@@ -499,7 +499,7 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
         ahora + WHATSAPP_DIAS * DIA_MS,
       );
       const variables = aplicarVariablesBot(secreto);
-      audit(req, 'whatsapp_key_created', { type: 'whatsapp_key', id, detail: variables.manuales.includes('SKYWAY_WHATSAPP_KEY') ? 'sin escribir: variable puesta a mano' : 'escrita en el servicio' });
+      audit(req, 'whatsapp_key_created', { type: 'whatsapp_key', id, detail: variables.manuales.includes('SKYWAY_WHATSAPP_KEY') ? 'sin escribir: variable configurada manualmente' : 'escrita en el servicio' });
       // El secreto nunca sale de Skyway: va a las variables del servicio del bot.
       return { clave: vistaAjustes().clave, variables };
     });

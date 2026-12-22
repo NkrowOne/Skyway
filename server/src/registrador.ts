@@ -390,7 +390,7 @@ export function telefonoRegistrador(texto: string, pais = 'ES'): string | null {
  */
 export function titularDeCuenta(ws: WorkspaceRow, email: string, telefono?: string | null): Titular {
   const nif = (ws.billing_tax_id ?? '').replace(/[\s.-]/g, '').toUpperCase();
-  if (!nif) throw new RegistradorError('La cuenta no tiene NIF: hace falta para registrar el dominio a nombre del cliente.', 'titular', false);
+  if (!nif) throw new RegistradorError('La cuenta no tiene NIF: es necesario para registrar el dominio a nombre del cliente.', 'titular', false);
   const dom = partirDomicilio(ws.billing_address ?? '');
   if (!dom) {
     throw new RegistradorError(
@@ -661,7 +661,7 @@ export async function registrarDominio(i: {
       avisarAdminWhatsapp({
         clave: `dondominio:compra:${dominio}`,
         urgente: true,
-        texto: `No se ha podido comprar ${dominio}: el saldo de Dondominio (${euros(saldo)}) no llega al precio (${euros(precio)}). Recargue el saldo; la compra se reintentará sola.`,
+        texto: `No se ha podido comprar ${dominio}: el saldo de Dondominio (${euros(saldo)}) no llega al precio (${euros(precio)}). Recargue el saldo; la compra se reintentará automáticamente.`,
       });
       fallar(`Saldo insuficiente en Dondominio para comprar ${dominio}.`, 'proveedor', true);
     }

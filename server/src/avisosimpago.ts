@@ -167,7 +167,7 @@ export function textoAvisoImpago(
       heading: 'Servicio suspendido por falta de pago',
       paragraphs: [
         `${pendiente} Se han suspendido la web, el acceso al correo, las claves de IA y las suscripciones de la cuenta. El correo que llegue a los buzones se sigue recibiendo.`,
-        'Todo se reactiva automáticamente en cuanto se reciba el pago.',
+        'La reactivación es automática al recibir el pago.',
         ...(a.limiteMs !== null ? [`Si no se recibe el pago antes del **${fecha(a.limiteMs)}**, se cancelarán las claves de IA y las suscripciones.`] : []),
       ],
       details: [...details, ...(a.limiteMs !== null ? [{ label: 'Cancelación prevista', value: fecha(a.limiteMs) }] : [])],
