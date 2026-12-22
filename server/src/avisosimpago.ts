@@ -5,15 +5,17 @@
  * operador lo ha activado (`billing.emailOnOverdue`, apagado por defecto: es
  * un correo a un tercero y lo decide quien factura).
  *
- * Nunca lanza ni detiene el ciclo: un correo que no sale se audita y deja una
- * alerta en la cuenta, igual que el envío de una factura.
+ * El aviso es además la condición del corte: no se suspende ni se cancela una
+ * cuenta sin haberle enviado antes el aviso de la etapa anterior, y nunca antes
+ * de la fecha que ese aviso le da. Mientras no salga, se reintenta y se alerta a
+ * la administración. Nunca lanza ni detiene el ciclo.
  */
 import { auditSystem } from './audit';
 import { fireWorkspaceAlert } from './alerts';
 import { brandName, fechaCorreo, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
 import { getBillingProfile } from './company';
 import { mailReady } from './correo';
-import { getWorkspace } from './db';
+import { getWorkspace, negocioGet, negocioRun, resolveAlertsByDedupe } from './db';
 import { InvoiceRow } from './types';
 import { conceptoTransferencia, titularCuenta } from './util';
 
@@ -31,9 +33,77 @@ export interface AvisoImpago {
   saldoCents: number;
   /** Vencimiento de la factura más antigua. */
   vencioMs: number;
-  /** Días de impago, desde el vencimiento, a los que se suspende y se cancela. */
-  graceDays: number;
-  cancelDays: number;
+  /** Fecha del paso siguiente (suspender o cancelar) que se comunica; null en la última etapa. */
+  limiteMs: number | null;
+  /** Distingue un reintento del envío original: Mailway no manda dos veces la misma clave. */
+  intentoMs: number;
+}
+
+/** Margen mínimo entre el aviso enviado y el corte, aunque el plazo ya hubiera pasado. */
+export const MARGEN_AVISO_MS = 7 * DAY;
+/** Espera entre dos intentos de un aviso que no sale. */
+const REINTENTO_MS = 6 * 3_600_000;
+
+interface FilaAviso {
+  intento_en: number;
+  enviado_en: number | null;
+  limite_en: number | null;
+}
+
+function filaAviso(workspaceId: string, etapa: EtapaImpago, invoiceId: string): FilaAviso | undefined {
+  return negocioGet<FilaAviso>('SELECT * FROM avisos_impago WHERE workspace_id = ? AND etapa = ? AND invoice_id = ?', workspaceId, etapa, invoiceId);
+}
+
+/**
+ * En qué punto está el aviso que autoriza el paso siguiente. Va por factura: el
+ * aviso de una factura ya pagada no vale para cortar por otra.
+ */
+export function estadoAviso(workspaceId: string, etapa: EtapaImpago, invoiceId: string, nowMs: number): 'sin_enviar' | 'en_plazo' | 'cumplido' {
+  const f = filaAviso(workspaceId, etapa, invoiceId);
+  if (!f?.enviado_en || f.limite_en === null) return 'sin_enviar';
+  return nowMs >= f.limite_en ? 'cumplido' : 'en_plazo';
+}
+
+/** Olvida los avisos de una cuenta que se ha puesto al corriente: otro impago exige otro aviso. */
+export function olvidarAvisos(workspaceId: string): void {
+  negocioRun('DELETE FROM avisos_impago WHERE workspace_id = ?', workspaceId);
+}
+
+/**
+ * Envía el aviso de la etapa si aún no ha salido para la factura más antigua, y
+ * anota la fecha comunicada. El intento se guarda ANTES de enviar: un ciclo que
+ * se solape o un reinicio no lo repiten hasta pasadas unas horas.
+ */
+export function pedirAviso(a: Omit<AvisoImpago, 'limiteMs' | 'intentoMs'>, pasoSiguienteMs: number | null, nowMs: number): void {
+  const factura = a.vencidas[0]?.id;
+  if (!factura) return;
+  const f = filaAviso(a.workspaceId, a.etapa, factura);
+  if (f && (f.enviado_en || nowMs - f.intento_en < REINTENTO_MS)) return;
+  negocioRun(
+    `INSERT INTO avisos_impago (workspace_id, etapa, invoice_id, intento_en) VALUES (?, ?, ?, ?)
+     ON CONFLICT (workspace_id, etapa, invoice_id) DO UPDATE SET intento_en = excluded.intento_en`,
+    a.workspaceId,
+    a.etapa,
+    factura,
+    nowMs,
+  );
+  const limiteMs = pasoSiguienteMs === null ? null : Math.max(pasoSiguienteMs, nowMs + MARGEN_AVISO_MS);
+  void enviarAvisoDeImpago({ ...a, limiteMs, intentoMs: nowMs })
+    .then((enviado) => {
+      if (!enviado) return;
+      // Si entretanto ha pagado, la fila ya no está y no hay nada que anotar.
+      negocioRun(
+        'UPDATE avisos_impago SET enviado_en = ?, limite_en = ? WHERE workspace_id = ? AND etapa = ? AND invoice_id = ? AND intento_en = ?',
+        nowMs,
+        limiteMs,
+        a.workspaceId,
+        a.etapa,
+        factura,
+        nowMs,
+      );
+      resolveAlertsByDedupe(`ws:${a.workspaceId}:overdue_notice_failed`);
+    })
+    .catch(() => undefined);
 }
 
 function importe(cents: number, currency: string): string {
@@ -72,7 +142,6 @@ export function textoAvisoImpago(
   const yaPagada = 'Si ya ha realizado el pago, no es necesaria ninguna gestión: lo registraremos en cuanto lo recibamos.';
   const pendiente = varias ? 'Las facturas indicadas en el resumen han vencido y siguen pendientes de pago.' : 'La factura indicada en el resumen ha vencido y sigue pendiente de pago.';
   if (a.etapa === 1) {
-    const corte = a.vencioMs + a.graceDays * DAY;
     return {
       subject: `${varias ? 'Facturas pendientes' : 'Factura pendiente'} de pago · ${marca}`,
       label: 'Pago',
@@ -80,18 +149,17 @@ export function textoAvisoImpago(
       heading: varias ? 'Tiene facturas pendientes de pago' : 'Tiene una factura pendiente de pago',
       paragraphs: [
         pendiente,
-        ...(a.graceDays > 0
+        ...(a.limiteMs !== null
           ? [
-              `Si no se recibe el pago antes del **${fecha(corte)}**, se suspenderán la web, el acceso al correo, las claves de IA y las suscripciones de la cuenta hasta regularizarlo. El correo que llegue a los buzones se seguirá recibiendo.`,
+              `Si no se recibe el pago antes del **${fecha(a.limiteMs)}**, se suspenderán la web, el acceso al correo, las claves de IA y las suscripciones de la cuenta hasta regularizarlo. El correo que llegue a los buzones se seguirá recibiendo.`,
             ]
           : []),
       ],
-      details: [...details, ...(a.graceDays > 0 ? [{ label: 'Suspensión prevista', value: fecha(corte) }] : [])],
+      details: [...details, ...(a.limiteMs !== null ? [{ label: 'Suspensión prevista', value: fecha(a.limiteMs) }] : [])],
       footnote: yaPagada,
     };
   }
   if (a.etapa === 2) {
-    const corte = a.vencioMs + a.cancelDays * DAY;
     return {
       subject: `Servicio suspendido por falta de pago · ${marca}`,
       label: 'Pago',
@@ -100,9 +168,9 @@ export function textoAvisoImpago(
       paragraphs: [
         `${pendiente} Se han suspendido la web, el acceso al correo, las claves de IA y las suscripciones de la cuenta. El correo que llegue a los buzones se sigue recibiendo.`,
         'Todo se reactiva automáticamente en cuanto se reciba el pago.',
-        ...(a.cancelDays > a.graceDays ? [`Si no se recibe el pago antes del **${fecha(corte)}**, se cancelarán las claves de IA y las suscripciones.`] : []),
+        ...(a.limiteMs !== null ? [`Si no se recibe el pago antes del **${fecha(a.limiteMs)}**, se cancelarán las claves de IA y las suscripciones.`] : []),
       ],
-      details: [...details, ...(a.cancelDays > a.graceDays ? [{ label: 'Cancelación prevista', value: fecha(corte) }] : [])],
+      details: [...details, ...(a.limiteMs !== null ? [{ label: 'Cancelación prevista', value: fecha(a.limiteMs) }] : [])],
       footnote: yaPagada,
     };
   }
@@ -121,9 +189,8 @@ export function textoAvisoImpago(
 }
 
 /**
- * Escribe al cliente el aviso de la etapa. Devuelve si ha salido. La clave de
- * idempotencia lleva la cuenta, la etapa y la factura más antigua: un reinicio
- * a mitad del ciclo no manda dos veces el mismo aviso por Mailway.
+ * Escribe al cliente el aviso de la etapa. Devuelve si ha salido (si el servidor
+ * de correo lo ha admitido; un rebote posterior no se conoce aquí).
  */
 export async function enviarAvisoDeImpago(a: AvisoImpago): Promise<boolean> {
   const ws = getWorkspace(a.workspaceId);
@@ -137,7 +204,7 @@ export async function enviarAvisoDeImpago(a: AvisoImpago): Promise<boolean> {
       type: 'overdue_notice_failed',
       title: `No se pudo avisar del impago a ${ws.name}`,
       message: detalle.slice(0, 300),
-      explanation: 'No se ha podido enviar el aviso al cliente. Las etapas de impago siguen su curso: ponte en contacto con él o revisa el correo saliente.',
+      explanation: 'No se ha podido enviar el aviso al cliente. Mientras no salga, la cuenta no pasa a la etapa siguiente de impago. Se reintenta cada 6 horas: revisa el correo de facturación de la cuenta y el correo saliente.',
       dedupeKey: `ws:${ws.id}:overdue_notice_failed`,
       quiet: true,
     });
@@ -179,7 +246,7 @@ export async function enviarAvisoDeImpago(a: AvisoImpago): Promise<boolean> {
       ],
       action: base ? { label: 'Ver las facturas', url: `${base}/clientes/facturas` } : undefined,
       footnote: texto.footnote,
-      idempotencyKey: `impago:${ws.id}:${a.etapa}:${a.vencidas[0].id}`,
+      idempotencyKey: `impago:${ws.id}:${a.etapa}:${a.vencidas[0].id}:${a.intentoMs}`,
     });
     if (!res.ok) return fallo(res.error);
     auditSystem('overdue_notice_sent', `${ws.name} (etapa ${a.etapa}) → ${destino}`, { type: 'workspace', id: ws.id });

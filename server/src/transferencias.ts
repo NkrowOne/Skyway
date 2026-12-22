@@ -182,7 +182,7 @@ export function conciliarIngreso(m: QontoMovimiento): IngresoRow | null {
   const objetivos = documentosDelConcepto(m);
 
   if (objetivos.length === 0) {
-    avisarSinReferencia(m);
+    if (!avisarPedidoCancelado(m)) avisarSinReferencia(m);
     return guardar(m, 'sin_referencia', null, []);
   }
 
@@ -265,6 +265,26 @@ export function conciliarIngreso(m: QontoMovimiento): IngresoRow | null {
 }
 
 /**
+ * El pago de un pedido que ya se canceló (por ejemplo, a los 30 días sin cobro):
+ * ha entrado dinero y no hay nada que lo recoja, así que siempre se avisa.
+ */
+function avisarPedidoCancelado(m: QontoMovimiento): boolean {
+  const texto = conceptoNormalizado(m);
+  const cancelados = negocioAll<QuoteRow>("SELECT * FROM quotes WHERE status = 'cancelled' AND version > 0");
+  const q = cancelados.find((c) => patronNumero(c.number)?.test(texto));
+  if (!q) return false;
+  fireAlert({
+    severity: 'critical',
+    type: 'quote_paid_after_cancel',
+    title: `Transferencia de un pedido cancelado: ${q.number}`,
+    message: `${m.ordenante || 'Un ordenante sin nombre'} ha transferido ${fmt(m.importeCents, m.moneda)} con el concepto «${m.referencia}», pero el pedido ${q.number} está cancelado.`,
+    explanation: 'No se ha marcado nada como cobrado ni se ha activado ningún servicio. Acuerda con el cliente un presupuesto nuevo o la devolución del importe.',
+    dedupeKey: `qonto:pedido_cancelado:${m.id}`,
+  });
+  return true;
+}
+
+/**
  * Un ingreso que no nombra ningún documento puede ser un cobro sin concepto, o
  * cualquier otra entrada (un ingreso de Stripe, una devolución). Solo se avisa
  * si su importe coincide con alguna factura pendiente, para que una persona lo
@@ -330,10 +350,10 @@ async function leerUnaVez(): Promise<ResumenLectura> {
     let atascado = false;
     for (const m of movimientos) {
       try {
-        // Por el registro y no por la hora: dos lecturas pueden caer en el mismo milisegundo.
-        const yaProcesado = !!negocioGet<{ n: number }>('SELECT 1 AS n FROM qonto_ingresos WHERE qonto_id = ?', m.id);
+        // Un movimiento releído devuelve su fila de antes: solo cuenta la primera vez.
+        const nuevo = !negocioGet('SELECT 1 FROM qonto_ingresos WHERE qonto_id = ?', m.id);
         const r = conciliarIngreso(m);
-        if (!yaProcesado && r?.resultado === 'cobrada') cobradas++;
+        if (nuevo && r?.resultado === 'cobrada') cobradas++;
       } catch (err) {
         auditSystem('qonto_ingreso_error', `${m.id} · ${err instanceof Error ? err.message.slice(0, 200) : 'error'}`);
         atascado = true;

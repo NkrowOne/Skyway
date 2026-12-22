@@ -301,6 +301,16 @@ describe('vencimiento por impago: web y correo', () => {
       issued_at: Date.now() - 40 * DAY,
       due_at: Date.now() - 20 * DAY,
     });
+    // El aviso previo ya se envió y su plazo ha pasado: es lo que permite suspender.
+    negocioRun('UPDATE workspaces SET dunning_stage = 1 WHERE id = ?', ws.id);
+    negocioRun(
+      'INSERT INTO avisos_impago (workspace_id, etapa, invoice_id, intento_en, enviado_en, limite_en) VALUES (?, 1, ?, ?, ?, ?)',
+      ws.id,
+      factura.id,
+      Date.now() - 19 * DAY,
+      Date.now() - 19 * DAY,
+      Date.now() - 6 * DAY,
+    );
     return { ws, web, api, base, aMano, cliente, factura };
   }
 

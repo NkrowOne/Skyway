@@ -93,7 +93,8 @@ server/src/
                         del operador y refresca `ai_model_prices` conservando el margen de cada modelo; también
                         la refresca antes de emitir una clave (§7.2.3)
   billingauto.ts        automatización: corte por impago (dunning), reactivación y factura automática del ciclo
-  avisosimpago.ts       aviso de impago al cliente por correo en cada etapa (opt-in `emailOnOverdue`)
+  avisosimpago.ts       aviso de impago al cliente por correo en cada etapa (opt-in `emailOnOverdue`); sin él no hay corte
+  pedidosimpagados.ts   cancela los pedidos aceptados sin pagar a los `cancelUnpaidDays` días y avisa a la administración
   corteimpago.ts        vencimiento por impago de la web y el correo: para los servicios y suspende el cliente de
                         Mailway en la suspensión, y deshace solo eso al pagar (en segundo plano y con reintentos)
   renovaciones.ts       renovaciones anuales: recordatorio al cliente 30 y 7 días antes (opt-in `emailOnRenewal`)
@@ -4282,7 +4283,14 @@ cuenta (`avisosimpago.ts`, tipo `invoice_overdue` en `mail_log`): importe
 pendiente, vencimiento, datos de la transferencia, la fecha del paso siguiente
 y el enlace a sus facturas en el Área de clientes. Un aviso que no sale (sin
 correo de facturación o con el correo caído) deja la alerta interna
-`overdue_notice_failed`, que el cliente no ve, y nunca detiene el corte. Las
+`overdue_notice_failed`, que el cliente no ve, y se reintenta cada 6 horas.
+**Sin aviso no hay corte**: las etapas avanzan de una en una y solo con el aviso
+de la anterior enviado para la factura vencida más antigua (tabla
+`avisos_impago`) y con la fecha que ese aviso comunica ya cumplida, que nunca es
+antes de 7 días desde el envío. Si el plazo se cumple sin aviso, también con
+`emailOnOverdue` desactivado, no se suspende y queda la alerta interna
+`overdue_held`. La factura de un pedido que espera al cobro para empezar no
+entra en la morosidad: sigue su propio recorrido (`docs/PRESUPUESTOS.md`). Las
 cuentas exentas (`dunning_exempt`) no entran en ninguna etapa ni reciben avisos. Al **cobrarse** (webhook de Stripe o marca manual)
 se **reactiva** automáticamente si ya no queda ninguna factura vencida (tras
 una cancelación vuelven la web y el correo; las claves y las suscripciones

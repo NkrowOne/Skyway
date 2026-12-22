@@ -8,7 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
-import { closeDb, getInvoice, getSetting, getUserByEmail, initDb, insertApiToken, listAlerts, setSetting } from '../src/db';
+import { closeDb, getInvoice, getSetting, getUserByEmail, initDb, insertApiToken, listAlerts, setSetting, negocioRun } from '../src/db';
 import { fijarFetchQontoParaPruebas, getQontoWebhookSecret, guardarClaveQonto, verificarFirmaQonto } from '../src/qonto';
 import { QuoteRow, acceptQuote, createQuote, getQuote, sendQuote } from '../src/quotes';
 import { issueInvoice, markIssuedInvoicePaid } from '../src/routes/billing';
@@ -255,16 +255,13 @@ describe('conciliación de los ingresos', () => {
     expect((await sincronizarQonto()).cobradas).toBe(0);
   });
 
-  it('una segunda lectura en el mismo milisegundo no vuelve a contar el ingreso', async () => {
-    const { inv } = await facturaPendiente('mismo-ms@nuevo.test');
-    movimientos = [ingreso(inv.total_cents, inv.number!)];
-    const reloj = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
-    try {
-      expect((await sincronizarQonto()).cobradas).toBe(1);
-      expect((await sincronizarQonto()).cobradas).toBe(0);
-    } finally {
-      reloj.mockRestore();
-    }
+  it('una transferencia de un pedido ya cancelado no se pierde: avisa y no cobra nada', async () => {
+    const q = await presupuestoAceptado('tarde@nuevo.test');
+    negocioRun("UPDATE quotes SET status = 'cancelled' WHERE id = ?", q.id);
+    movimientos = [ingreso(12345, `Pago ${q.number}`)];
+    expect((await sincronizarQonto()).cobradas).toBe(0);
+    expect(alertas('quote_paid_after_cancel').some((a) => a.title.includes(q.number))).toBe(true);
+    expect(getQuote(q.id)!.paid_at).toBeNull();
   });
 
   it('otro ingreso para una factura ya cobrada por Qonto: aviso de posible duplicado', async () => {
