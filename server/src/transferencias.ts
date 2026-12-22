@@ -376,7 +376,7 @@ async function leerUnaVez(): Promise<ResumenLectura> {
         type: 'qonto_lectura_fallida',
         title: 'No se pueden leer los ingresos de Qonto',
         message: msg,
-        explanation: 'Las transferencias no se están conciliando solas. Revisa la conexión en Contabilidad → Ajustes → Transferencias con Qonto.',
+        explanation: 'Las transferencias no se están conciliando automáticamente. Revisa la conexión en Contabilidad → Ajustes → Transferencias con Qonto.',
         dedupeKey: 'qonto:lectura',
       });
     }

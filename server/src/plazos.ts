@@ -138,7 +138,7 @@ export function purgarPlazos(ahora = Date.now()): ResultadoPurga {
       severity: 'info',
       type: 'plazos_facturas',
       title: 'Facturas con más de 6 años',
-      message: `Hay ${facturas_antiguas} facturas emitidas hace más de 6 años. No se borran solas: revísalas con el asesor fiscal antes de eliminarlas.`,
+      message: `Hay ${facturas_antiguas} facturas emitidas hace más de 6 años. No se eliminan automáticamente: revísalas con el asesor fiscal antes de eliminarlas.`,
       dedupe_key: 'plazos:facturas_antiguas',
     });
   }
