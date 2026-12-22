@@ -323,6 +323,7 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
   assistant_limit_changed: { cat: 'ai', admin: 'Máximo de conversaciones cambiado', cliente: fijo('Máximo de conversaciones del asistente cambiado') },
   portal_assistant_limit: { cat: 'ai', admin: 'Máximo de conversaciones cambiado por el cliente', cliente: fijo('Máximo de conversaciones del asistente cambiado') },
   assistant_notice_sent: { cat: 'ai', admin: 'Aviso de uso del asistente enviado', cliente: fijo('Aviso de uso del asistente enviado') },
+  assistant_notice_failed: { cat: 'ai', admin: 'Confirmación del máximo del asistente fallida' },
   assistant_service_on: { cat: 'ai', admin: 'Servicio de asistente con IA activado' },
   assistant_service_off: { cat: 'ai', admin: 'Servicio de asistente con IA desactivado' },
   assistant_error: { cat: 'ai', admin: 'Fallo en el repaso del asistente con IA' },

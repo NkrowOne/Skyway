@@ -175,7 +175,7 @@ function topeAlAcabar(a: AsistenteRow, mes: string): number {
 
 function anotarTope(a: AsistenteRow, anterior: number | null, origen: 'cliente' | 'administracion', userId: string | null, ahora: number): void {
   negocioRun(
-    'INSERT INTO asistente_topes (project_id, workspace_id, anterior, nuevo, origen, user_id, at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO asistente_topes (project_id, workspace_id, anterior, nuevo, origen, user_id, at, contadas, max_cents) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
     a.project_id,
     a.workspace_id,
     anterior,
@@ -183,6 +183,8 @@ function anotarTope(a: AsistenteRow, anterior: number | null, origen: 'cliente' 
     origen,
     userId,
     ahora,
+    contadasEn(a, mesDe(ahora)),
+    (a.tope - a.incluidas) * a.precio_cents,
   );
 }
 
@@ -238,6 +240,8 @@ export function cambiarTope(projectId: string, workspaceId: string, tope: number
     negocioRun('UPDATE asistentes SET tope = ? WHERE project_id = ? AND workspace_id = ?', tope, projectId, workspaceId);
     anotarTope({ ...a, tope }, a.tope, origen, userId, ahora);
   });
+  // Bajar el máximo se confirma por correo (Legal, 22-12-2026). Que no salga no impide el cobro.
+  if (tope < a.tope && asistenteEncendido()) void confirmarBajada({ ...a, tope }, a.tope, ahora);
   return a.tope;
 }
 
@@ -269,7 +273,8 @@ export type Permiso =
 /**
  * La persona ha escrito: ¿contesta el asistente? Sin conversación, o con una ya
  * terminada o de otra web, empieza otra. Al llegar al máximo no empiezan
- * conversaciones nuevas; las que ya cuentan siguen mientras no valgan por otra más.
+ * conversaciones nuevas; las que ya han recibido una respuesta terminan sin coste
+ * añadido (condición de uso del asistente).
  */
 export function registrarMensaje(p: { projectId: string; workspaceId: string; conversacion?: string | null; prueba?: boolean }, ahora = Date.now()): Permiso {
   return transaction((): Permiso => {
@@ -286,8 +291,8 @@ export function registrarMensaje(p: { projectId: string; workspaceId: string; co
       : undefined;
     if (previa?.motivo === 'abuso') return { responder: false, motivo: 'abuso' };
     const prueba = previa ? !!previa.prueba : !!p.prueba;
-    const sumaria = !previa || previa.unidades === 0 || (previa.unidades === 1 && previa.respuestas >= MENSAJES_POR_CONVERSACION);
-    if (!prueba && sumaria && contadasEn(a, mesDe(ahora)) >= a.tope) return { responder: false, motivo: 'tope' };
+    const empezada = !!previa && previa.respuestas > 0;
+    if (!prueba && !empezada && contadasEn(a, mesDe(ahora)) >= a.tope) return { responder: false, motivo: 'tope' };
     const mensaje = crypto.randomUUID();
     if (previa) {
       negocioRun('UPDATE asistente_conversaciones SET pendiente = ?, ultimo_at = ? WHERE id = ?', mensaje, ahora, previa.id);
@@ -330,8 +335,9 @@ export function registrarRespuesta(p: { projectId: string; workspaceId: string; 
     else if (p.resultado === 'error') c.motivo ??= 'error';
     else {
       c.respuestas += 1;
-      const larga = c.unidades === 1 && c.respuestas > MENSAJES_POR_CONVERSACION;
-      if (!c.prueba && (c.unidades === 0 || larga)) {
+      // Solo en el mensaje 21: si entonces no se contó por estar en el máximo, ya no se cuenta después.
+      const larga = c.unidades === 1 && c.respuestas === MENSAJES_POR_CONVERSACION + 1;
+      if (!c.prueba && ((c.unidades === 0 && c.motivo !== 'tope') || larga)) {
         // Varias visitas a la vez pueden pasar el control de entrada con una sola
         // plaza libre: aquí se decide, y lo que pasa del máximo no se cuenta.
         if (contadasEn(a, mesDe(ahora)) >= a.tope) {
@@ -404,21 +410,21 @@ export function textoAvisoAsistente(a: Pick<AsistenteRow, 'nombre' | 'incluidas'
       preheader: 'Tu asistente ha usado el 80 % de las conversaciones incluidas este mes.',
       heading: 'Tu asistente ha usado el 80 % de las conversaciones incluidas',
       paragraphs: conAdicionales
-        ? [`A partir de las ${num(a.incluidas)} incluidas, cada conversación adicional cuesta ${precio}, hasta tu máximo de ${num(a.tope)} al mes.`]
-        : [alLlegar, 'No se cobrará ninguna conversación adicional. Si quieres que siga contestando, puedes elegir un máximo mayor en tu Área de clientes.'],
+        ? [`Tu cuota incluye ${num(a.incluidas)} conversaciones al mes. A partir de ahí, cada conversación adicional cuesta ${precio}, hasta tu máximo de ${num(a.tope)} al mes.`]
+        : [alLlegar, 'No se cobrará ninguna conversación adicional. Si quieres que siga contestando, elige un máximo mayor en tu Área de clientes.'],
       details,
     };
   }
   if (clase === 'incluidas100') {
     return {
-      subject: `Asistente con IA: conversaciones incluidas agotadas · ${marca}`,
+      subject: `Asistente con IA: has usado las conversaciones incluidas · ${marca}`,
       preheader: 'Tu asistente ha usado todas las conversaciones incluidas este mes.',
       heading: 'Tu asistente ha usado todas las conversaciones incluidas',
       paragraphs: conAdicionales
         ? [`Desde ahora, cada conversación adicional cuesta ${precio} y se cobra en la factura del mes siguiente. ${alLlegar}`]
         : [
             `El asistente deja de atender conversaciones nuevas hasta el ${reinicio} y muestra el contacto de tu negocio. No se cobra ninguna conversación adicional.`,
-            `Si quieres que vuelva a contestar antes, puedes elegir un máximo mayor en tu Área de clientes. Cada conversación adicional cuesta ${precio}.`,
+            `Si quieres que vuelva a contestar antes, elige un máximo mayor en tu Área de clientes. Cada conversación adicional cuesta ${precio}.`,
           ],
       details,
     };
@@ -428,7 +434,7 @@ export function textoAvisoAsistente(a: Pick<AsistenteRow, 'nombre' | 'incluidas'
     preheader: 'Tu asistente ha llegado al 80 % del máximo de conversaciones que elegiste.',
     heading: 'Tu asistente ha llegado al 80 % de tu máximo',
     paragraphs: [`${alLlegar} Puedes cambiar el máximo cuando quieras en tu Área de clientes.`],
-    details: [...details, { label: 'Coste máximo adicional', value: `${euros((a.tope - a.incluidas) * a.precio_cents)} + IVA` }],
+    details: [...details, { label: 'Coste adicional máximo', value: `${euros((a.tope - a.incluidas) * a.precio_cents)} + IVA` }],
   };
 }
 
@@ -471,6 +477,52 @@ async function enviarAviso(a: AsistenteRow, clase: Clase, umbral: number, contad
     return true;
   } catch (err) {
     return fallo(err instanceof Error ? err.message : 'error desconocido');
+  }
+}
+
+/** Texto de la confirmación al bajar el máximo. Pura, para probarla sin correo. */
+export function textoBajadaDeTope(a: Pick<AsistenteRow, 'nombre' | 'incluidas' | 'tope' | 'precio_cents'>, anterior: number, contadas: number, mes: string, marca: string) {
+  const adicionales = Math.max(0, contadas - a.incluidas);
+  return {
+    subject: `Asistente con IA: nuevo máximo de conversaciones · ${marca}`,
+    preheader: `El máximo de tu asistente es ahora de ${num(a.tope)} conversaciones al mes.`,
+    heading: 'Tu asistente tiene un máximo nuevo',
+    paragraphs: [
+      `El asistente atenderá como máximo ${num(a.tope)} conversaciones al mes. El cambio ya se ha aplicado y no afecta a las conversaciones ya atendidas.`,
+      ...(contadas >= a.tope ? [`Este mes ya ha llegado a ese máximo: no atenderá conversaciones nuevas hasta el ${primerDiaSiguiente(mes)}.`] : []),
+    ],
+    details: [
+      { label: 'Página web', value: a.nombre },
+      { label: 'Máximo anterior', value: num(anterior) },
+      { label: 'Máximo nuevo', value: num(a.tope) },
+      { label: `Conversaciones de ${nombreMes(mes)}`, value: num(contadas) },
+      ...(adicionales > 0 ? [{ label: 'Coste adicional de este mes', value: `${euros(adicionales * a.precio_cents)} + IVA` }] : []),
+      { label: 'Coste adicional máximo al mes', value: `${euros((a.tope - a.incluidas) * a.precio_cents)} + IVA` },
+    ],
+  };
+}
+
+async function confirmarBajada(a: AsistenteRow, anterior: number, ahora: number): Promise<void> {
+  const ws = getWorkspace(a.workspace_id);
+  const destino = ws?.billing_email?.trim();
+  if (!ws || !destino || !mailReady()) return;
+  const mes = mesDe(ahora);
+  try {
+    const base = portalPublicUrl();
+    const { paragraphs, ...texto } = textoBajadaDeTope(a, anterior, contadasEn(a, mes), mes, brandName());
+    // Si no sale, queda en el registro de correos de la cuenta, con su motivo.
+    await sendBrandMail({
+      ...texto,
+      to: destino,
+      kind: 'assistant_usage',
+      workspaceId: ws.id,
+      label: 'Asistente con IA',
+      paragraphs: [saludoCorreo(ws.contact_name || ws.name), ...paragraphs],
+      action: base ? { label: 'Ver el uso del asistente', url: `${base}/clientes/asistente` } : undefined,
+      idempotencyKey: `asistente:${a.project_id}:${a.workspace_id}:maximo:${ahora}`,
+    });
+  } catch (err) {
+    auditSystem('assistant_notice_failed', `${a.nombre}: ${(err instanceof Error ? err.message : 'error desconocido').slice(0, 200)}`, { type: 'workspace', id: ws.id });
   }
 }
 
@@ -537,7 +589,7 @@ export function cerrarMeses(ahora = Date.now()): number {
       if (adicionales > 0) {
         if (!cuenta) motivo = 'sin_cuenta';
         else if (!asistenteEncendido()) motivo = 'apagado';
-        else if (faltaAvisoDelTope(m, m.mes, tope, m.contadas)) motivo = 'sin_aviso';
+        else if (faltaAvisoDelTope(m, m.mes, m.contadas)) motivo = 'sin_aviso';
       }
       const cobradas = motivo ? 0 : adicionales;
       const cargo =
@@ -580,17 +632,37 @@ export function cerrarMeses(ahora = Date.now()): number {
   return abiertos.length;
 }
 
-/** Con más de lo incluido y el 80 % del máximo alcanzado, hace falta que ese aviso conste como enviado. */
-function faltaAvisoDelTope(a: AsistenteRow, mes: string, tope: number, contadas: number): boolean {
-  const aviso = umbrales(a.incluidas, tope).find((u) => u.clase === 'tope80');
-  if (!aviso || contadas < aviso.umbral) return false;
-  return !negocioGet(
-    "SELECT 1 FROM asistente_avisos WHERE project_id = ? AND workspace_id = ? AND mes = ? AND clase = 'tope80' AND umbral = ? AND enviado_en IS NOT NULL",
+/**
+ * ¿Falta algún aviso del 80 % del máximo? Se mira cada máximo que rigió en el
+ * mes: su aviso tocaba si el recuento llegó a ese 80 % mientras regía. Si el
+ * cliente eligió el máximo con ese 80 % ya superado, no hace falta otro aviso,
+ * porque lo eligió viendo su recuento; el del máximo anterior sigue haciendo
+ * falta. Si lo cambió la administración, el aviso se exige siempre.
+ */
+function faltaAvisoDelTope(a: AsistenteRow, mes: string, contadas: number): boolean {
+  const cambios = negocioAll<{ nuevo: number; at: number; origen: 'cliente' | 'administracion'; contadas: number }>(
+    'SELECT nuevo, at, origen, contadas FROM asistente_topes WHERE project_id = ? AND workspace_id = ? ORDER BY at, id',
     a.project_id,
     a.workspace_id,
-    mes,
-    aviso.umbral,
   );
+  const delMes = cambios.filter((c) => mesDe(c.at) === mes);
+  const previo = cambios.filter((c) => mesDe(c.at) < mes).pop();
+  const tramos = [
+    ...(previo ? [{ tope: previo.nuevo, desde: 0 }] : []),
+    ...delMes.map((c) => ({ tope: c.nuevo, desde: c.origen === 'cliente' ? c.contadas : 0 })),
+  ];
+  const finales = [...delMes.map((c) => c.contadas).slice(previo ? 0 : 1), contadas];
+  return tramos.some(({ tope, desde }, i) => {
+    const aviso = umbrales(a.incluidas, tope).find((u) => u.clase === 'tope80');
+    if (!aviso || desde >= aviso.umbral || finales[i] < aviso.umbral) return false;
+    return !negocioGet(
+      "SELECT 1 FROM asistente_avisos WHERE project_id = ? AND workspace_id = ? AND mes = ? AND clase = 'tope80' AND umbral = ? AND enviado_en IS NOT NULL",
+      a.project_id,
+      a.workspace_id,
+      mes,
+      aviso.umbral,
+    );
+  });
 }
 
 /**

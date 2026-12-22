@@ -25,10 +25,11 @@ allí, se cambian aquí, y al revés.
 ## El máximo
 
 1.000 de partida: no se cobra ninguna adicional si el cliente no elige 2.000 o
-3.000. Al alcanzarlo no empiezan conversaciones nuevas hasta el día 1; la que ya
-está contada puede terminar, mientras no pase a valer por dos. El recuento nunca
+3.000. Al alcanzarlo no empiezan conversaciones nuevas hasta el día 1; las empezadas
+terminan sin coste añadido, aunque pasen de 20 mensajes. El recuento nunca
 pasa del máximo, aunque lleguen varias visitas a la vez. Cada cambio guarda quién
-lo hizo, cuándo, el valor anterior y el nuevo (`asistente_topes`).
+lo hizo, cuándo, el valor anterior y el nuevo, el recuento de ese momento y el coste
+que se enseñaba (`asistente_topes`). Bajarlo se confirma por correo.
 
 ## Avisos y cobro
 
@@ -38,7 +39,9 @@ lo hizo, cuándo, el valor anterior y el nuevo (`asistente_topes`).
 - El primer repaso de cada mes cierra el anterior (`asistente_meses`) y crea un
   cargo pendiente con las adicionales, antes de generar las facturas del ciclo.
 - Si el aviso del 80 % de su máximo tocaba y no salió, no se cobra ninguna
-  adicional de ese mes.
+  adicional de ese mes. Se mira cada máximo que rigió en el mes. Si el cliente lo
+  baja con el 80 % del nuevo ya superado, el nuevo no exige aviso, porque lo elige
+  viendo su recuento; si lo cambia la administración, sí.
 - Para no cobrar dos veces, activar el asistente exige que la IA del proyecto esté
   marcada como incluida, y mientras esté activo no se puede facturar aparte. El
   presupuesto mensual de esa clave limita además el coste del operador.
@@ -57,6 +60,10 @@ proyecto (`SKYWAY_AI_API_KEY`) y la dirección pública del panel.
      del negocio.
 2. Después: `POST /gw/asistente/respuestas` con
    `{ "conversacion": "…", "mensaje": "…", "resultado": "ok" | "error" | "abuso" }`.
+
+Si Skyway no responde (error, `5xx` o más de 5 segundos), la web no llama al modelo:
+muestra lo mismo que con `responder: false`. Sin recuento no hay máximo que respetar.
+Si falla la segunda llamada, la respuesta ya dada se enseña y no se cuenta.
 
 Lo que no se confirma no se cuenta, y repetir un aviso no cuenta dos veces. Nunca se
 envían el texto, la IP ni datos del visitante: un cuerpo con otros campos responde

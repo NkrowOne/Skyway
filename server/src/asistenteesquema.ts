@@ -34,7 +34,11 @@ export function crearEsquemaAsistente(db: Database.Database): void {
       nuevo INTEGER NOT NULL,
       origen TEXT NOT NULL CHECK (origen IN ('cliente', 'administracion')),
       user_id TEXT,
-      at INTEGER NOT NULL
+      at INTEGER NOT NULL,
+      -- Conversaciones del mes en ese momento: decide qué aviso tocaba antes de cobrar.
+      contadas INTEGER NOT NULL DEFAULT 0,
+      -- Lo máximo que podía costar al mes el máximo elegido, sin IVA: lo que se enseña junto a la opción.
+      max_cents INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS idx_asistente_topes ON asistente_topes(project_id, workspace_id, at);
 

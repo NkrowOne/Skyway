@@ -202,8 +202,12 @@ describe('máximo del mes', () => {
     const ultima = turno(c, null, T0);
     expect(registrarMensaje(c.ids, T0 + MIN)).toEqual({ responder: false, motivo: 'tope' });
     for (let i = 1; i < 20; i++) turno(c, ultima, T0 + i * MIN);
-    // El mensaje 21 valdría por otra conversación.
-    expect(registrarMensaje({ ...c.ids, conversacion: ultima }, T0 + 21 * MIN)).toEqual({ responder: false, motivo: 'tope' });
+    // La empezada termina sin coste añadido: el mensaje 21 no la cuenta dos veces, ni aunque después suba el máximo.
+    turno(c, ultima, T0 + 21 * MIN);
+    cambiarTope(c.ids.projectId, c.ids.workspaceId, 2000, 'cliente', c.dueno.id, T0 + 22 * MIN);
+    turno(c, ultima, T0 + 23 * MIN);
+    expect(dia(c, '2027-01-15')).toMatchObject({ contadas: 1, dobles: 0 });
+    cambiarTope(c.ids.projectId, c.ids.workspaceId, 1000, 'cliente', c.dueno.id, T0 + 24 * MIN);
     expect(registrarMensaje({ ...c.ids, prueba: true }, T0).responder).toBe(true);
     expect(registrarMensaje(c.ids, FEBRERO).responder).toBe(true);
   });
@@ -239,7 +243,7 @@ describe('avisos al cliente', () => {
     }
     expect(correos(c).map((m) => m.subject.split(' · ')[0])).toEqual([
       'Asistente con IA: 80 % de las conversaciones incluidas',
-      'Asistente con IA: conversaciones incluidas agotadas',
+      'Asistente con IA: has usado las conversaciones incluidas',
       'Asistente con IA: 80 % de tu máximo del mes',
     ]);
     expect(correos(c)[2].text).toContain('50,00 € + IVA');
@@ -305,6 +309,41 @@ describe('cierre del mes', () => {
     cerrarMeses(FEBRERO);
     expect(mesCerrado(c)).toMatchObject({ adicionales: 700, cobradas: 0, motivo_sin_cobro: 'sin_aviso' });
     expect(listPendingCharges(c.ws.id)).toHaveLength(0);
+  });
+
+  it('si el cliente baja su máximo con el 80 % del nuevo ya superado, se cobra con los avisos que tocaban', async () => {
+    const c = await caso();
+    const [p, w] = [c.ids.projectId, c.ids.workspaceId];
+    cambiarTope(p, w, 3000, 'cliente', c.dueno.id, T0);
+    poner(c, '2027-01-10', 2500);
+    await avisosAsistente(T0);
+    // El 31 a las 23:58: ya no hay repaso que envíe otro aviso antes del cierre.
+    cambiarTope(p, w, 2000, 'cliente', c.dueno.id, FEBRERO - 7 * 60 * MIN - 2 * MIN);
+    await vi.waitFor(() => expect(correos(c).at(-1)!.subject).toContain('nuevo máximo de conversaciones'));
+    expect(correos(c).at(-1)!.text).toContain('75,00 € + IVA');
+    expect(negocioGet('SELECT anterior, nuevo, contadas, max_cents FROM asistente_topes ORDER BY id DESC LIMIT 1')).toEqual({ anterior: 3000, nuevo: 2000, contadas: 2500, max_cents: 5000 });
+    cerrarMeses(FEBRERO);
+    expect(mesCerrado(c)).toMatchObject({ tope: 2000, adicionales: 1500, cobradas: 1500, motivo_sin_cobro: null });
+  });
+
+  it('bajar el máximo no salva un aviso que tocaba y no salió, tampoco hasta lo incluido', async () => {
+    for (const nuevo of [2000, 1000]) {
+      const c = await caso();
+      cambiarTope(c.ids.projectId, c.ids.workspaceId, 3000, 'cliente', c.dueno.id, T0);
+      poner(c, '2027-01-10', 2500);
+      cambiarTope(c.ids.projectId, c.ids.workspaceId, nuevo, 'cliente', c.dueno.id, T0 + MIN);
+      cerrarMeses(FEBRERO);
+      expect(mesCerrado(c)).toMatchObject({ adicionales: 1500, cobradas: 0, motivo_sin_cobro: 'sin_aviso' });
+    }
+  });
+
+  it('si lo baja la administración, el aviso del máximo nuevo hace falta', async () => {
+    const c = await caso();
+    cambiarTope(c.ids.projectId, c.ids.workspaceId, 3000, 'cliente', c.dueno.id, T0);
+    poner(c, '2027-01-10', 1700);
+    cambiarTope(c.ids.projectId, c.ids.workspaceId, 2000, 'administracion', admin.id, T0 + MIN);
+    cerrarMeses(FEBRERO);
+    expect(mesCerrado(c)).toMatchObject({ cobradas: 0, motivo_sin_cobro: 'sin_aviso' });
   });
 
   it('por debajo de ese 80 %, las adicionales se cobran sin ese aviso; dentro de lo incluido, nada', async () => {
