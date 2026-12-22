@@ -2608,7 +2608,7 @@ export function lastBuiltCommitSha(serviceId: string): string | null {
   const row = stmt(
     `SELECT commit_sha FROM deployments
       WHERE service_id = ? AND commit_sha IS NOT NULL AND status IN ('success', 'queued', 'building', 'deploying')
-      ORDER BY created_at DESC LIMIT 1`,
+      ORDER BY created_at DESC, rowid DESC LIMIT 1`,
   ).get(serviceId) as { commit_sha: string } | undefined;
   return row?.commit_sha ?? null;
 }
@@ -2624,7 +2624,7 @@ export function lastAttemptedCommitSha(serviceId: string): string | null {
   const row = stmt(
     `SELECT commit_sha FROM deployments
       WHERE service_id = ? AND commit_sha IS NOT NULL
-      ORDER BY created_at DESC LIMIT 1`,
+      ORDER BY created_at DESC, rowid DESC LIMIT 1`,
   ).get(serviceId) as { commit_sha: string } | undefined;
   return row?.commit_sha ?? null;
 }
