@@ -3726,7 +3726,7 @@ no tenga que guardar un token `sky_` de administrador, que lo puede todo
   cliente con clave de IA (`POST /api/clients/onboard` con `ai`) sigue
   exigiendo sesión del navegador.
 - **Aviso de cambios que reducen un cobro** (`avisoprecios.ts`): lo que reduce un cobro y
-  llega con la clave de gestión (bajar un precio, ponerlo a 0, archivar o
+  llega con la clave de gestión o la de los agentes (bajar un precio, ponerlo a 0, archivar o
   eliminar en productos, planes, suscripciones, cargos y tarifas de IA; cambiar
   el medidor de un producto; el descuento o el plan de una cuenta; más cuota,
   otro modo de consumo o la exención de impago; rectificar a la baja, reducir,
@@ -4080,6 +4080,20 @@ Pruebas: `server/test/encargosweb.test.ts`.
 **Minutos de trabajo** (`minutostrabajo.ts`, tabla `minutos_trabajo`): una sola
 tabla para construcción, cambios y soporte, con la cuenta y el encargo o la
 solicitud. Hoy solo escriben en ella los encargos.
+
+#### 6.9.5 Clave de los agentes (`agentesauth.ts`, `agentesvistas.ts`, `routes/agentes.ts`)
+
+La clave `ska_` de las sesiones de IA que operan la plataforma, en Ajustes → Clave de
+los agentes. Lista cerrada bajo `/api/agentes/*`, 90 días y sin rol. Las rutas, sus
+tres clases, los datos que pueden dar y el cambio del token anterior están en
+**[AGENTES.md](AGENTES.md)**.
+
+| Ruta | Acceso |
+|---|---|
+| `/api/agentes/*` | Solo la clave `ska_` (`401 agentes_key_required` a cualquier otro) |
+| `GET /api/agentes-admin/keys` | Administrador: claves, proyectos admitidos, rutas y uso del token anterior |
+| `POST /api/agentes-admin/keys` | Sesión del navegador de un administrador: `{ name, projectId?, dominio?, sustituye? }`; la clave sale una vez. `sustituye` es un token `sky_` suyo, que caduca a los 7 días |
+| `DELETE /api/agentes-admin/keys/:id` | Sesión del navegador de un administrador |
 
 ### 6.10 «Pendiente»: la bandeja del propietario (`pendientes.ts`, `resumendiario.ts`)
 

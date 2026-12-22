@@ -20,6 +20,7 @@ vi.mock('../src/mailer', async (importOriginal) => {
   };
 });
 
+import { crearClaveAgentes } from '../src/agentesauth';
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { ACCION_REBAJA, ASUNTO, avisoPreciosTick } from '../src/avisoprecios';
@@ -287,6 +288,17 @@ describe('el aviso', () => {
     expect(negocioAll("SELECT id FROM alerts WHERE type = 'negocio'")).toHaveLength(1);
     expect(await avisoPreciosTick(Date.now() + 5 * MINUTO)).toBe(false);
     expect(correos).toHaveLength(1);
+  });
+
+  it('también avisa si el precio lo baja la clave de los agentes, y dice de dónde viene', async () => {
+    const id = await producto();
+    const { secret } = crearClaveAgentes({ name: 'PRUEBA', projectId: null, dominio: null, createdBy: admin.id });
+    await llamar('PATCH', `/api/agentes/catalogo/${id}`, { priceCents: 1 }, { authorization: `Bearer ${secret}` });
+    expect(anotado()).toEqual(['Producto «Mantenimiento»: precio 59,00 EUR al mes → 0,01 EUR al mes']);
+    await avisoPreciosTick(Date.now() + 2 * MINUTO);
+    expect(correos).toHaveLength(1);
+    expect(correos[0].text).toContain('Origen: clave de los agentes');
+    expect(correos[0].text).toContain('agentes:PRUEBA');
   });
 
   it('va al administrador aunque la clave cambie la dirección de avisos del negocio', async () => {

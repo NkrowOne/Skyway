@@ -53,6 +53,7 @@ import { ALL_MODULE_KEYS } from './modules';
 import { crearTablasDeVisitas } from './visitasesquema';
 import { ordenarCatalogoPorServicios } from './catalogoesquema';
 import { crearIndicesDeClaves } from './indicesclaves';
+import { crearEsquemaAgentes } from './agentesesquema';
 import { crearEsquemaEncargosWeb } from './encargoswebesquema';
 import { crearEsquemaMinutos } from './minutostrabajo';
 import { id, now, PROJECT_SLUGS_RESERVADOS, slugify } from './util';
@@ -1200,6 +1201,8 @@ export function initDb(): void {
   // Encargos web: etapas, controles, minutos y claves `ske_` (`encargoswebesquema.ts`).
   crearEsquemaEncargosWeb(db);
   crearEsquemaMinutos(db);
+  // Claves `ska_` de los agentes (`agentesesquema.ts`).
+  crearEsquemaAgentes(db);
   // Cuadre de los cobros de Stripe: comisión, neto e ingreso en el banco (bloque propio al final).
   ensureStripeCuadreSchema();
 

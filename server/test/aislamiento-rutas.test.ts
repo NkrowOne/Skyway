@@ -9,6 +9,8 @@
  * `SIN_DUENO` si no es de ningún cliente). Las dos cuentas llevan una fila en cada
  * tabla, así que un 404 significa «no es tuyo» y no «no existe».
  */
+import fs from 'fs';
+import path from 'path';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 
@@ -31,9 +33,11 @@ vi.mock('../src/brandmail', async (o) => ({
   notifyAdmin: async () => undefined,
 }));
 
+import { type ClaseRuta, RUTAS_AGENTES } from '../src/agentesauth';
 import { buildApp } from '../src/app';
 import { hashApiToken } from '../src/auth';
-import { closeDb, createUser, createWorkspaceRow, initDb, insertApiToken, setSetting } from '../src/db';
+import { config } from '../src/config';
+import { closeDb, createProject, createUser, createWorkspaceRow, initDb, insertApiToken, setSetting } from '../src/db';
 import { MAILWAY_SETTING, resetMailwayCaches, workspaceExternalRef } from '../src/mailway';
 import { ALL_MODULE_KEYS } from '../src/modules';
 import { hashPassword } from '../src/util';
@@ -53,6 +57,8 @@ const rutas: Ruta[] = [];
 const ids: Record<string, Record<string, string>> = { [PROPIO]: {}, [AJENO]: {} };
 const cuentas: Record<string, any> = {};
 let clavePortal = '';
+let sesionAdmin: Cabeceras;
+let claveAgentes = '';
 
 // ---------- una fila de cada tabla para cada cuenta ----------
 
@@ -65,7 +71,7 @@ const APUNTA: Record<string, string> = {
   conversation_id: 'whatsapp_conversations', deployment_id: 'deployments', migration_id: 'domain_migrations', product_id: 'catalog_products',
 };
 /** Tablas sin dueño, o que ya rellena la preparación. */
-const NO = new Set(['settings', 'users', 'workspaces', 'api_tokens', 'invoice_ledger', 'invoice_events_log', 'invoice_series', 'quote_counters', 'plans', 'ai_model_prices', 'host_metrics_hourly', 'firma_titular', 'firma_autorizaciones', 'plazos_fiscales', 'captacion_bajas', 'gestion_keys', 'portal_keys', 'captacion_keys', 'whatsapp_keys', 'encargos_web_keys', 'supresiones', 'contratos_fin', 'cortes_impago', 'passkeys', 'recovery_codes', 'gestion_sessions', 'gestion_tickets', 'textos_legales']);
+const NO = new Set(['settings', 'users', 'workspaces', 'api_tokens', 'invoice_ledger', 'invoice_events_log', 'invoice_series', 'quote_counters', 'plans', 'ai_model_prices', 'host_metrics_hourly', 'firma_titular', 'firma_autorizaciones', 'plazos_fiscales', 'captacion_bajas', 'gestion_keys', 'portal_keys', 'captacion_keys', 'whatsapp_keys', 'encargos_web_keys', 'agentes_keys', 'supresiones', 'contratos_fin', 'cortes_impago', 'passkeys', 'recovery_codes', 'gestion_sessions', 'gestion_tickets', 'textos_legales']);
 /** Lo que una fila necesita para que sus rutas lleguen al control de acceso (y no a «no está en ese estado»). */
 const FIJOS: Record<string, Record<string, any>> = {
   services: { type: 'git', config: (p: string) => JSON.stringify({ repoUrl: `https://github.com/${p}/web`, branch: 'main', port: 3000, domains: [`${p}.test`] }) },
@@ -142,7 +148,7 @@ const SEGMENTOS: Record<string, string> = {
   alerts: 'alerts', jobs: 'provision_jobs', conversaciones: 'whatsapp_conversations', exportaciones: 'exportaciones',
   'domain-migrations': 'domain_migrations', products: 'catalog_products', oportunidades: 'captacion_oportunidades',
   preparados: 'correos_preparados', acciones: 'whatsapp_acciones', salida: 'whatsapp_salida', asistentes: 'projects', visits: 'services',
-  github: 'services', analytics: 'services',
+  github: 'services', analytics: 'services', webs: 'services', servicios: 'services', despliegues: 'deployments', catalogo: 'catalog_products',
   mailboxes: '@m', aliases: '@a', domains: '@d', invites: '@i', 'api-keys': '@k', 'app-passwords': '@w',
 };
 /** No nombran nada de un cliente, o su enlace secreto no se conoce (los prueba cada módulo). */
@@ -331,8 +337,11 @@ beforeAll(async () => {
     return { cookie: String([r.headers['set-cookie']].flat()[0]).split(';')[0], ...MISMO_SITIO };
   };
   for (const p of [PROPIO, AJENO]) Object.assign(cuentas[p], { propietario: await entrar(`owner@${p}.test`), miembro: await entrar(`member@${p}.test`) });
-  const admin = await entrar('admin@test.local');
-  clavePortal = (await app.inject({ method: 'POST', url: '/api/portal-admin/keys', headers: admin, payload: { name: 'web' } })).json().key;
+  sesionAdmin = await entrar('admin@test.local');
+  clavePortal = (await app.inject({ method: 'POST', url: '/api/portal-admin/keys', headers: sesionAdmin, payload: { name: 'web' } })).json().key;
+  const propio = createProject('Webs de muestra', 'webs-de-muestra');
+  const clave = { name: 'agentes', projectId: propio.id, dominio: 'muestras.test' };
+  claveAgentes = (await app.inject({ method: 'POST', url: '/api/agentes-admin/keys', headers: sesionAdmin, payload: clave })).json().secret;
 }, 60_000);
 
 afterAll(async () => {
@@ -419,3 +428,118 @@ it('los mismos identificadores sí funcionan con su dueño', async () => {
   }
   expect(abiertas).toBeGreaterThan(60);
 }, 60_000);
+
+// ---------- la clave de los agentes ----------
+
+const comoAgente = (): Cabeceras => ({ authorization: `Bearer ${claveAgentes}` });
+const claseDe = (r: Ruta): ClaseRuta | undefined => (RUTAS_AGENTES as Record<string, ClaseRuta>)[`${r.m} ${r.url}`];
+
+/** Los códigos (`beta7_quotes`) sí salen; cualquier otro texto de una cuenta, no. */
+const conDatos = (texto: string): boolean => /(alfa7|beta7)(?!_[a-z_]+)/.test(texto);
+
+/** Los únicos textos libres: el catálogo y las condiciones, que son los mismos para todos, el registro de construcción y arranque y la salida de una orden. */
+const TEXTOS_DE_AGENTES: Record<string, RegExp> = {
+  // La marca, su contacto y las condiciones del presupuesto. Los datos del titular van marcados de otra forma.
+  'GET /api/agentes/configuracion': /beta7-publico/g,
+  'GET /api/agentes/catalogo': /(alfa7|beta7)-(catalog_products|price_tiers)-[a-z_]+/g,
+  'PATCH /api/agentes/catalogo/:id': /(alfa7|beta7)-(catalog_products|price_tiers)-[a-z_]+/g,
+  // Las últimas líneas de la orden `skyway` o `mailway` en el host.
+  'GET /api/agentes/ordenes': /beta7-salida/g,
+  'GET /api/agentes/despliegues/:id/registro': /(alfa7|beta7)-deployment(s|_logs)-logs/g,
+};
+
+/**
+ * Todos los campos que puede llevar una respuesta sobre un cliente. Uno nuevo
+ * hace fallar la prueba: antes de añadirlo aquí hay que comprobar que es un
+ * código, un estado, una fecha o un importe.
+ */
+const CAMPOS_DE_CLIENTES = new Set([
+  'servicios', 'servicio', 'despliegues', 'despliegue', 'alertas', 'cuentas', 'presupuestos', 'facturas', 'solicitudes', 'altas', 'trabajos', 'registro',
+  'id', 'cuenta', 'proyecto', 'proyectos', 'presupuesto', 'numero', 'plan', 'commit', 'moneda', 'error', 'code',
+  'tipo', 'estado', 'fase', 'gravedad', 'disparador', 'reinicios', 'intentos', 'cambiosPendientes', 'ultimoDespliegue', 'conImagen', 'conError', 'vencida', 'pendienteDePago',
+  'alta', 'fecha', 'resuelta', 'creado', 'creada', 'terminado', 'terminada', 'actualizada', 'recibida', 'enviado', 'valido', 'aceptado', 'pagado', 'emitida', 'vence', 'pagada', 'siguienteIntento',
+  'pagoUnicoCents', 'mensualCents', 'anualCents', 'totalCents', 'pendienteCents',
+]);
+
+function camposDe(x: unknown, campos = new Set<string>()): Set<string> {
+  if (Array.isArray(x)) x.forEach((y) => camposDe(y, campos));
+  else if (x && typeof x === 'object') {
+    for (const [k, v] of Object.entries(x)) {
+      campos.add(k);
+      camposDe(v, campos);
+    }
+  }
+  return campos;
+}
+
+it('la clave de los agentes no abre nada fuera de su lista, tampoco con la sesión de un administrador al lado', async () => {
+  const abiertas = new Set<string>();
+  for (const r of deLaApi().filter((x) => !claseDe(x))) {
+    const cuerpo = r.m === 'GET' || r.m === 'DELETE' ? null : cuerpoDe(AJENO);
+    const x = await pedir(r.m, direccion(r.url, AJENO, AJENO), { ...sesionAdmin, ...comoAgente() }, cuerpo);
+    if (x.estado !== 403 || !x.texto.includes('agentes_route_forbidden')) abiertas.add(`${r.m} ${r.url}: ${x.estado}`);
+  }
+  expect([...abiertas]).toEqual([]);
+}, 120_000);
+
+it('la clave de los agentes no ve un nombre, un correo, un teléfono, un NIF, una dirección, una IP ni un secreto', async () => {
+  // Los ajustes y los ficheros del host también llevan datos: el emisor, los textos y los detalles de las copias.
+  const m = `${AJENO}-ajuste`;
+  // Lo que ya enseña la web o recibe todo cliente con su presupuesto.
+  const publico = `${AJENO}-publico`;
+  setSetting('billingProfile', JSON.stringify({ tradeName: publico, email: publico, companyName: m, taxId: m, address: m, phone: m, iban: m, bic: m, bankName: m, accountHolder: m, footer: m, invoicePrefix: m }));
+  setSetting('remitente', JSON.stringify({ titular: m, nif: m, direccion: m, correo: publico, whatsapp: publico }));
+  setSetting('quotes', JSON.stringify({ defaultIntro: m, notifyEmail: m, defaultTerms: publico, mailOnlyTerms: publico, mailDomainTerms: publico, domainTerms: publico }));
+  setSetting('portal', JSON.stringify({ brandName: publico, supportEmail: `${publico}@prueba.test`, activity: m }));
+  setSetting('legal_web', JSON.stringify({ activo: true, error: m }));
+  const estado = { formato: 1, configuradas: true, destino: { proveedor: 'otro', endpoint: m, bucket: m, prefijo: m }, ultima: { resultado: 'fallida', detalle: m, alcance: m, avisos: [m] }, ultimaHoraria: { resultado: 'correcta', detalle: m }, ultimoEnsayo: { resultado: 'correcta', detalle: m }, enCurso: { accion: 'copia', paso: m } };
+  const orden = { id: '1', accion: 'reiniciar', pieza: 'skyway', motivo: m, solicitadoPor: m, detalle: `${AJENO}-salida`, resultado: 'correcta' };
+  for (const [carpeta, contenido] of [['copias', estado], ['ordenes', { formato: 1, activas: true, enCurso: orden, historial: [orden] }]] as const) {
+    fs.mkdirSync(path.join(config.dataDir, carpeta), { recursive: true });
+    fs.writeFileSync(path.join(config.dataDir, carpeta, 'estado.json'), JSON.stringify(contenido));
+  }
+
+  const antes = filasAjenas();
+  const fallos = new Set<string>();
+  const correctas = new Set<string>();
+  for (const r of deLaApi()) {
+    const clase = claseDe(r);
+    if (!clase) continue;
+    const ruta = `${r.m} ${r.url}`;
+    const lleva = r.m !== 'GET' && r.m !== 'DELETE';
+    const direcciones = [direccion(r.url, AJENO, AJENO)];
+    if (r.m === 'GET' && !r.url.includes('/:')) {
+      direcciones.push(`${r.url}?cuenta=${ids[AJENO].workspaces}`, `${r.url}?repo=${AJENO}/web`, `${r.url}?todas=1&horas=48`, `${r.url}?cuenta=${AJENO}`);
+    }
+    for (const url of direcciones) {
+      for (const cuerpo of lleva ? [cuerpoDe(AJENO), {}] : [null]) {
+        db.exec('BEGIN');
+        const x = await pedir(r.m, url, comoAgente(), cuerpo);
+        if (lleva) await new Promise((s) => setTimeout(s, 2));
+        const despues = r.m === 'GET' ? antes : filasAjenas();
+        if (db.inTransaction) db.exec('ROLLBACK');
+        const falla = (que: string) => fallos.add(`${ruta} (${x.estado}): ${que}`);
+        const quitado = despues.find((f) => !antes.includes(f)) ?? antes.find((f) => !despues.includes(f));
+
+        if (x.estado < 300) correctas.add(ruta);
+        if (x.estado === 0 || (x.estado >= 500 && x.estado !== 503)) falla(`no contesta bien: ${x.texto.slice(0, 200)}`);
+        const texto = sinEco(x.texto.replace(TEXTOS_DE_AGENTES[ruta] ?? /$^/, ''), url, cuerpo);
+        if (conDatos(texto)) falla(`enseña datos: ${texto.slice(0, 300)}`);
+        if (clase === 'propias' && r.url.includes('/:') && x.estado !== 404) falla('abre una web que no es del proyecto de la clave');
+        if (clase === 'propias' && quitado) falla(`cambia una fila de un cliente: ${quitado.slice(0, 200)}`);
+        if (clase === 'clientes') {
+          for (const c of camposDe(JSON.parse(x.texto))) if (!CAMPOS_DE_CLIENTES.has(c)) falla(`lleva el campo «${c}», sin clasificar`);
+          // Solo despliega, vuelve atrás y reinicia: cambia el despliegue (y la alerta si falla), nunca la configuración.
+          const cambiadas = [...despues.filter((f) => !antes.includes(f)), ...antes.filter((f) => !despues.includes(f))];
+          const configuracion = cambiadas.find((f) => !/^(deployments|deployment_logs|alerts) /.test(f));
+          if (configuracion) falla(`cambia algo más que un despliegue: ${configuracion.slice(0, 200)}`);
+        }
+      }
+    }
+  }
+  expect([...fallos]).toEqual([]);
+  // Sin respuestas correctas, lo anterior no probaría nada.
+  const deClientes = Object.entries(RUTAS_AGENTES).filter(([, c]) => c === 'clientes').map(([k]) => k);
+  const sinDocker = ['POST /api/agentes/servicios/:id/reiniciar'];
+  expect(deClientes.filter((k) => !correctas.has(k) && !sinDocker.includes(k))).toEqual([]);
+}, 120_000);

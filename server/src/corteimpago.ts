@@ -48,6 +48,11 @@ const enCurso = new Set<string>();
 
 const silencioso = { info: () => undefined, warn: () => undefined };
 
+/** Si el impago mantiene parada la web de la cuenta. La cuenta sigue `active` durante el corte: su estado no basta. */
+export function cortadaPorImpago(workspaceId: string): boolean {
+  return negocioGet<FilaCorte>('SELECT * FROM cortes_impago WHERE workspace_id = ?', workspaceId)?.objetivo === 'suspendido';
+}
+
 /**
  * Anota lo que el impago quiere para la cuenta. Síncrona e idempotente: la
  * llama el ciclo de facturación al suspender (y al cancelar, por si la cuenta
