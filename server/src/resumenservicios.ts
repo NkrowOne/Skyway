@@ -13,7 +13,8 @@ import { getSetting, listServicesForProjects, listWorkspaceProjects } from './db
 import { dominioPrincipal } from './dominioprincipal';
 import { cuentaConContrato } from './legal';
 import type { ProjectRow } from './types';
-import { diaDe, resumenDeWeb, websQueMiden } from './visitas';
+import { resumenDeWeb, websQueMiden } from './visitas';
+import { diaDe } from './visitasdatos';
 
 export interface LineaResumen {
   label: string;

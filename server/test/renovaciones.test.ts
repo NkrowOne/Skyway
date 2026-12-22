@@ -77,7 +77,7 @@ import { fechaCorreo } from '../src/brandmail';
 import * as cuentacorreo from '../src/cuentacorreo';
 import { ID_DOCUMENTOS } from '../src/legal';
 import { resumenDeServicios } from '../src/resumenservicios';
-import { diaDe } from '../src/visitas';
+import { diaDe } from '../src/visitasdatos';
 import type { WorkspaceRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
 import { MW_BASE, MW_TOKEN, fakeFetch, mw } from './mailwayfake';
