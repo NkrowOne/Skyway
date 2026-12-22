@@ -716,6 +716,33 @@ describe('mensaje para el cliente', () => {
   });
 });
 
+describe('textos del envío en el borrador', () => {
+  const textos = { motivo: 'Usa la cuenta de otro proveedor.', mensaje: 'Hay un proveedor nuevo.' };
+  const guardar = (id: string, envio: Json, quien = conSesion()) => call('PATCH', `/api/documentos/${id}`, quien, { envio });
+
+  it('quien prepara el borrador los deja escritos, y se corrigen sin enviarlo', async () => {
+    correo.enviados.length = 0;
+    const d = (await generar({ envio: textos })).json.documento;
+    expect(d.envio).toEqual(textos);
+    const nuevo = { motivo: textos.motivo, mensaje: 'Otro texto.' };
+    expect((await guardar(d.id, nuevo)).json.documento.envio).toEqual(nuevo);
+    expect(getDocumento(d.id).estado).toBe('borrador');
+    expect(correo.enviados).toHaveLength(0);
+    expect((await guardar(d.id, { mensaje: 'x'.repeat(2001) })).status).toBe(400);
+    expect((await guardar(d.id, textos, { authorization: `Bearer ${skyToken}` } as never)).json.code).toBe('session_required');
+  });
+
+  it('solo sale lo que envía la persona, y al enviarlo dejan de estar en el borrador', async () => {
+    const id = (await generar({ envio: textos })).json.documento.id;
+    const r = await call('POST', `/api/documentos/${id}/enviar`, conSesion(), { firmo: true, avisar: true });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(r.json.documento.envio).toEqual({ motivo: '', mensaje: '' });
+    expect(r.json.documento.eventos.some((e: Json) => e.tipo === 'mensaje_cliente')).toBe(false);
+    expect((await guardar(id, textos)).json.code).toBe('document_state');
+    expect(JSON.stringify((await call('GET', `${base()}/${id}`, portal())).json)).not.toContain('envio');
+  });
+});
+
 describe('autorización para mostrar la web', () => {
   it('nombra a quien firma según su papel', async () => {
     const texto = (papel: string) =>

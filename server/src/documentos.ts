@@ -73,6 +73,9 @@ export interface DocumentoRow {
   vence: string | null;
   /** El vencimiento del que ya se ha avisado: cambiarlo vuelve a avisar. */
   vence_avisado: string | null;
+  /** Solo en un borrador: lo que se propone para el envío. Al enviarlo, lo que vale queda en el historial. */
+  envio_motivo: string;
+  envio_mensaje: string;
 }
 export interface FicheroRow {
   id: string;
@@ -274,6 +277,7 @@ export const llevaFirmaDigital = (b: Buffer): boolean => b.includes('/ByteRange'
 
 /** Cabe entero el mensaje al cliente: es la prueba de lo que se le dijo. */
 export const MAX_DETALLE = 2000;
+export const MAX_MOTIVO = 500;
 
 const huellaEvento = (anterior: string, e: Omit<EventoRow, 'id' | 'huella'>): string =>
   sha256(JSON.stringify([anterior, e.documento_id, e.tipo, e.actor, e.detalle, e.ip, e.at]));
@@ -489,12 +493,19 @@ function siguienteReferencia(at: number): string {
   return `${prefijo}${String(ultima + 1).padStart(4, '0')}`;
 }
 
+/** Lo que se escribe al enviar un documento a firmar. */
+export interface TextosEnvio {
+  motivo: string;
+  mensaje: string;
+}
+
 interface Alta {
   workspace: WorkspaceRow | null;
   tipo: string;
   titulo: string;
   version: string;
   notas: string;
+  envio?: TextosEnvio;
   tercero?: string;
   fecha?: string | null;
   vence?: string | null;
@@ -507,9 +518,9 @@ async function crear(a: Alta, origen: DocumentoRow['origen'], actor: Actor, pdfD
   const referencia = transaction(() => {
     const ref = siguienteReferencia(at);
     negocioRun(
-      `INSERT INTO documentos (id, referencia, workspace_id, cliente, tipo, titulo, version, origen, estado, notas, tercero, fecha_documento, vence, creado_por, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'borrador', ?, ?, ?, ?, ?, ?, ?)`,
-      id, ref, a.workspace?.id ?? null, a.workspace?.name ?? '', a.tipo, limpio(a.titulo, 160), limpio(a.version, 40), origen, a.notas.trim().slice(0, 2000), limpio(a.tercero ?? '', 120), a.fecha ?? null, a.vence ?? null, limpio(actor.nombre, 200), at, at,
+      `INSERT INTO documentos (id, referencia, workspace_id, cliente, tipo, titulo, version, origen, estado, notas, envio_motivo, envio_mensaje, tercero, fecha_documento, vence, creado_por, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'borrador', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      id, ref, a.workspace?.id ?? null, a.workspace?.name ?? '', a.tipo, limpio(a.titulo, 160), limpio(a.version, 40), origen, a.notas.trim().slice(0, 2000), a.envio?.motivo ?? '', a.envio?.mensaje ?? '', limpio(a.tercero ?? '', 120), a.fecha ?? null, a.vence ?? null, limpio(actor.nombre, 200), at, at,
     );
     return ref;
   });
@@ -670,7 +681,7 @@ function pdfDePlantilla(
 }
 
 export async function generarDocumento(
-  datos: { workspaceId: string; tipo: string; firmante: Firmante; campos: Record<string, string>; notas?: string },
+  datos: { workspaceId: string; tipo: string; firmante: Firmante; campos: Record<string, string>; notas?: string; envio?: TextosEnvio },
   actor: Actor,
 ): Promise<DocumentoRow> {
   const tipo = tipoDocumento(datos.tipo);
@@ -684,7 +695,7 @@ export async function generarDocumento(
   const { version, publicado } = await versionVigente(plantilla);
 
   const valores = valoresDe(plantilla, ws, datos.firmante, datos.campos);
-  const d = await crear({ workspace: ws, tipo: tipo.id, titulo: tipo.titulo, version, notas: datos.notas ?? '' }, 'plantilla', actor, (referencia, at) =>
+  const d = await crear({ workspace: ws, tipo: tipo.id, titulo: tipo.titulo, version, notas: datos.notas ?? '', envio: datos.envio }, 'plantilla', actor, (referencia, at) =>
     pdfDePlantilla({ tipo, plantilla, version, valores, partes: [cliente, nosotros.parte], firmante: datos.firmante, nosotros: nosotros.firmante }, referencia, at),
   );
   // Se puede cambiar a propósito, pero quitar uno que se usa deja sin autorización del cliente: queda anotado y el panel avisa.
@@ -735,6 +746,8 @@ function exigirFirmante(f: Firmante): void {
 function pasarA(docId: string, desde: readonly EstadoDocumento[], hasta: EstadoDocumento, at: number): void {
   const n = negocioRun(`UPDATE documentos SET estado = ?, updated_at = ? WHERE id = ? AND estado IN (${desde.map(() => '?').join(', ')})`, hasta, at, docId, ...desde);
   if (n !== 1) throw new DocumentoError(409, 'document_state', 'El documento ha cambiado de estado. Vuelve a cargar la página.');
+  // Fuera del borrador, lo que se dijo de verdad está en el historial.
+  negocioRun("UPDATE documentos SET envio_motivo = '', envio_mensaje = '' WHERE id = ?", docId);
 }
 
 const ownerDe = (workspaceId: string): UserRow | undefined => listWorkspaceUsers(workspaceId).find((u) => u.role === 'owner');
@@ -923,6 +936,15 @@ export function borrarBorrador(docId: string): DocumentoRow {
 export function guardarNotas(docId: string, notas: string): DocumentoRow {
   getDocumento(docId);
   negocioRun('UPDATE documentos SET notas = ? WHERE id = ?', notas.trim().slice(0, 2000), docId);
+  return getDocumento(docId);
+}
+
+/** Guarda lo escrito para el envío sin enviar nada: al volver al borrador sigue ahí. */
+export function guardarEnvio(docId: string, envio: TextosEnvio): DocumentoRow {
+  getDocumento(docId);
+  if (negocioRun("UPDATE documentos SET envio_motivo = ?, envio_mensaje = ? WHERE id = ? AND estado = 'borrador'", envio.motivo, envio.mensaje, docId) !== 1) {
+    throw new DocumentoError(409, 'document_state', 'Solo se guardan los textos del envío en un borrador.');
+  }
   return getDocumento(docId);
 }
 
@@ -1619,7 +1641,7 @@ export function suprimirDocumentos(workspaceId: string): number {
     ),
   );
   negocioRun('DELETE FROM documento_codigos WHERE documento_id IN (SELECT id FROM documentos WHERE workspace_id = ?)', workspaceId);
-  negocioRun("UPDATE documentos SET notas = '', visible = 0 WHERE workspace_id = ?", workspaceId);
+  negocioRun("UPDATE documentos SET notas = '', envio_motivo = '', envio_mensaje = '', visible = 0 WHERE workspace_id = ?", workspaceId);
   // Sin web que enseñar, sus autorizaciones dejan de usarse hoy.
   negocioRun(`UPDATE documentos SET fin_uso_at = COALESCE(fin_uso_at, ?) WHERE workspace_id = ? AND tipo IN (${lista(TIPOS_CON_USO)})`, Date.now(), workspaceId, ...TIPOS_CON_USO);
   return n;
