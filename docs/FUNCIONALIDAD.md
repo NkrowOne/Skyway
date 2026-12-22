@@ -154,7 +154,7 @@ server/src/
   cloudflaredns.ts      DNS automático de los dominios nuevos de servicios, SOLO en peticiones de un
                         administrador: registro A hacia la IP del servidor sin pisar nada, reserva de
                         los nombres creados y su limpieza (§7.13)
-  notify.ts             envío a Discord/Telegram/webhook
+  notify.ts             envío a Discord/Telegram/webhook y encargos en incidencias de GitHub
   alerts.ts             creación/resolución de alertas (con dedupe) + notificación
   metrics.ts            deltas de red por réplica + agrupado del histórico de consumo
   monitor.ts            bucle 30 s: caídas, bucles de reinicio, CPU/RAM, uptime, disco, histórico
@@ -2489,7 +2489,9 @@ publicar hasta pulsar «Publicar».
   cuota de disco, deploy y backup fallidos, copias externas atrasadas
   (`copias_externas_atrasadas`: la última correcta tiene más de 26 h con la
   copia diaria activa) o fallidas (`copias_externas_fallidas`, una vez por
-  copia); por Discord/Telegram/webhook y campana.
+  copia); por Discord/Telegram/webhook, incidencias de GitHub y campana. La
+  clave de las incidencias se guarda cifrada con `registrador-secrets.key` y
+  nunca se devuelve.
 - **Backups**: volcado comprimido de postgres/mysql/mongo en un clic o programado
   con retención; descarga, restauración y borrado. Además, **snapshot diario del
   propio `skyway.db`** (usuarios, proyectos, variables) con retención de 7,

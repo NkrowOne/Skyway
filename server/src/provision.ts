@@ -759,7 +759,7 @@ function customerLine(pl: JobPayload): { label: string; value: string } {
   }
   if (p.kind === 'mail') return { label: pl.label, value: 'Correo profesional activo' };
   if (p.kind === 'ai') return { label: pl.label, value: 'Inteligencia artificial activa' };
-  if (p.kind === 'web') return { label: pl.label, value: 'En marcha: le escribimos para el dominio' };
+  if (p.kind === 'web') return { label: pl.label, value: 'En curso: le escribiremos para elegir el dominio' };
   if (p.kind === 'domain') return { label: pl.label, value: 'Le enviamos los nombres disponibles para elegir' };
   return { label: pl.label, value: 'Activo' };
 }

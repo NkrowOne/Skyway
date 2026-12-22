@@ -40,6 +40,8 @@ set -euo pipefail
 
 SELF="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")"
 DIR_COPIAS="$(cd "$(dirname "$SELF")" && pwd)"
+# shellcheck source=scripts/copias/proyectos-excluidos.sh
+source "$DIR_COPIAS/proyectos-excluidos.sh"
 
 # Formato de los manifiestos y de los ficheros que lee el panel. Un cambio
 # incompatible lo sube; quien restaura usa el copias.sh que viaja en la propia
@@ -181,13 +183,13 @@ CFG_S3_ENDPOINT=''; CFG_S3_REGION=''; CFG_S3_BUCKET=''; CFG_S3_PREFIJO=''; CFG_S
 # drive, S3_PREFIJO es la carpeta de Drive y las credenciales van en rclone/rclone.conf.
 CFG_DESTINO='s3'
 CFG_RETENCION_DIARIAS=7; CFG_RETENCION_SEMANALES=4; CFG_RETENCION_MENSUALES=6
-CFG_HORA='03:30'; CFG_AVISO_URL=''; CFG_IMAGENES='si'; CFG_EXCLUIR=''
+CFG_HORA='03:30'; CFG_AVISO_URL=''; CFG_IMAGENES='si'; CFG_EXCLUIR=''; CFG_EXCLUIR_PROYECTOS=''
 CFG_SKYWAY_DIR=''; CFG_MAILWAY_DIR='auto'; CFG_PAUSA_MAXIMA=900
 # «si» solo tras «facturas-anuales autorizar-borrado». No viaja a un servidor
 # restaurado (fusionar_config_copias): allí hay que autorizarlo otra vez.
 CFG_FACTURAS_BORRADO='no'
 
-CLAVES_CONFIG=(DESTINO S3_ENDPOINT S3_REGION S3_BUCKET S3_PREFIJO S3_ESTILO S3_PROVEEDOR RETENCION_DIARIAS RETENCION_SEMANALES RETENCION_MENSUALES HORA AVISO_URL IMAGENES EXCLUIR SKYWAY_DIR MAILWAY_DIR PAUSA_MAXIMA FACTURAS_BORRADO)
+CLAVES_CONFIG=(DESTINO S3_ENDPOINT S3_REGION S3_BUCKET S3_PREFIJO S3_ESTILO S3_PROVEEDOR RETENCION_DIARIAS RETENCION_SEMANALES RETENCION_MENSUALES HORA AVISO_URL IMAGENES EXCLUIR EXCLUIR_PROYECTOS SKYWAY_DIR MAILWAY_DIR PAUSA_MAXIMA FACTURAS_BORRADO)
 
 leer_config() {
   local f="$CONFIG_DIR/config" linea clave valor k
@@ -266,6 +268,8 @@ validar_ajustes() {
   # ninguna copia pasa de unos 6 meses (docs/COPIAS.md §8).
   (( CFG_RETENCION_DIARIAS <= 180 && CFG_RETENCION_SEMANALES <= 26 && CFG_RETENCION_MENSUALES <= 6 )) \
     || die "La retención máxima es de 180 diarias, 26 semanales y 6 mensuales (plazo de conservación de 7 meses, docs/COPIAS.md §8)."
+  local uno='prj_[0-9a-f]{16}:[A-Za-z0-9_,-]*:[A-Za-z0-9_.,-]*'
+  [[ "$CFG_EXCLUIR_PROYECTOS" =~ ^($uno( $uno)*)?$ ]] || die "EXCLUIR_PROYECTOS no es válido: se cambia con «skyway copias proyectos-excluidos»."
   [[ -z "$CFG_AVISO_URL" || "$CFG_AVISO_URL" =~ ^https://[^[:space:]]+$ ]] || die "AVISO_URL debe empezar por https://."
 }
 
@@ -933,6 +937,8 @@ info_git() {
 # inventario reclama se copia como «sin regla» y se avisa.
 
 INV_SKYWAY=''
+# Lo que se queda fuera por EXCLUIR_PROYECTOS (separar_excluidos).
+EXCLUSION='{"volumenes":[],"carpetas":[]}'
 INV_MAILWAY=''
 
 volumenes_excluidos() {
@@ -941,6 +947,7 @@ volumenes_excluidos() {
   docker volume ls -q 2>/dev/null | grep -E '^buildx_buildkit_.*_state$' || true
   local v
   for v in $CFG_EXCLUIR; do printf '%s\n' "$v"; done
+  jq -r '.volumenes[]' <<< "$EXCLUSION"
 }
 
 plan_copia() {
@@ -952,7 +959,7 @@ plan_copia() {
     --arg alcance "$alcance" \
     --arg datos "$VOL_DATOS" --arg certs "$VOL_CERTS" \
     --argjson sky "${INV_SKYWAY:-null}" --argjson mw "${INV_MAILWAY:-null}" \
-    --arg todos "$todos" --arg excluidos "$excluidos" \
+    --arg todos "$todos" --arg excluidos "$excluidos" --argjson carpetas "$(jq -c '.carpetas' <<< "$EXCLUSION")" \
     --arg imagenes "$CFG_IMAGENES" '
     ($todos | split("\n") | map(select(. != ""))) as $existen
     | ($excluidos | split("\n") | map(select(. != ""))) as $fuera
@@ -967,7 +974,7 @@ plan_copia() {
       {tipo: "config"},
       {tipo: "codigo"},
       (if incluye_sistema and $datos != "" then {tipo: "volumen", nombre: $datos, origen: "sistema", rol: "datos-skyway", consistencia: "pausar",
-         excluir: ["builds", "copias", "exportaciones"]} else empty end),
+         excluir: (["builds", "copias", "exportaciones"] + $carpetas)} else empty end),
       (if incluye_sistema and $certs != "" then {tipo: "volumen", nombre: $certs, origen: "sistema", rol: "certificados", consistencia: "pausar"} else empty end),
       ( $proyectos[] | . as $p | select(incluye_proyecto($p.id)) | .servicios[] | . as $s
         | ( ($s.volumenes // [])[] | . as $v | select((incluye_correo and ($vol_panel | index($v))) | not)
@@ -1324,6 +1331,11 @@ cmd_copia() {
   if [[ "$alcance" == proyecto:* ]] && ! jq -e --arg id "${alcance#proyecto:}" '.proyectos | any(.id == $id)' >/dev/null <<< "$INV_SKYWAY"; then
     die "No existe el proyecto ${alcance#proyecto:} en Skyway."
   fi
+  if [[ -n "$CFG_EXCLUIR_PROYECTOS" ]]; then
+    if [[ "$alcance" == proyecto:* ]] && proyecto_excluido "${alcance#proyecto:}"; then die "El proyecto ${alcance#proyecto:} está excluido de las copias externas."; fi
+    aplicar_exclusion
+    info "Proyectos fuera de las copias externas: $(tr ' ' '\n' <<< "$CFG_EXCLUIR_PROYECTOS" | cut -d: -f1 | paste -sd ' ' -)."
+  fi
 
   local plan
   plan="$(plan_copia "$alcance")"
@@ -1598,7 +1610,7 @@ elegir_ejecucion() {
 cargar_manifiesto() {
   local id="$1" snap
   MANIFIESTO="$ESTADO_DIR/ejecuciones/$id.json"
-  if [[ -f "$MANIFIESTO" ]] && jq -e --arg id "$id" '.ejecucion == $id' "$MANIFIESTO" >/dev/null 2>&1; then return 0; fi
+  if [[ -f "$MANIFIESTO" ]] && jq -e --arg id "$id" '.ejecucion == $id' "$MANIFIESTO" >/dev/null 2>&1; then ajustar_manifiesto_retirados; return 0; fi
   snap="$(jq -r --arg id "$id" '[ .[] | select((.tags // []) | (index("tipo:manifiesto") and index("ejecucion:" + $id))) ] | sort_by(.time) | last | .id // empty' <<< "$INSTANTANEAS")"
   [[ -n "$snap" ]] || die "No se encuentra el manifiesto de la copia $id."
   mkdir_estado
@@ -1609,6 +1621,7 @@ cargar_manifiesto() {
   if (( f > FORMATO )); then
     die "La copia $id es de una versión más nueva de las herramientas de copias (formato $f; esta entiende hasta el $FORMATO). Restaura con el restaurar.sh de esa copia o actualiza Skyway."
   fi
+  ajustar_manifiesto_retirados
 }
 
 cmd_ver() {
@@ -2435,7 +2448,7 @@ fusionar_config_copias() {
   while IFS= read -r linea || [[ -n "$linea" ]]; do
     clave="${linea%%=*}"; valor="${linea#*=}"
     case "$clave" in
-      RETENCION_DIARIAS|RETENCION_SEMANALES|RETENCION_MENSUALES|HORA|AVISO_URL|IMAGENES|EXCLUIR|PAUSA_MAXIMA|SKYWAY_DIR|MAILWAY_DIR)
+      RETENCION_DIARIAS|RETENCION_SEMANALES|RETENCION_MENSUALES|HORA|AVISO_URL|IMAGENES|EXCLUIR|EXCLUIR_PROYECTOS|PAUSA_MAXIMA|SKYWAY_DIR|MAILWAY_DIR)
         printf -v "CFG_$clave" '%s' "$valor";;
     esac
   done < "$f"
@@ -3950,6 +3963,7 @@ ${C_BOLD}skyway copias${C_RESET} — copias externas cifradas (S3) de Skyway, su
   ${C_ACC}kit${C_RESET} [todo|skyway|correo|proyecto <x>]   ZIP para guardar en local (se descodifica con la contraseña)
   ${C_ACC}comprobar${C_RESET} [--a-fondo]         Revisa el repositorio y prueba a restaurar la base del panel
   ${C_ACC}mantenimiento${C_RESET}                 Retención y limpieza ahora (lo hace sola la copia diaria)
+  ${C_ACC}proyectos-excluidos${C_RESET}           Proyectos fuera de las copias externas: excluir, incluir o retirar <prj_…>
   ${C_ACC}datos-recuperacion${C_RESET}            Lo que hay que guardar fuera para restaurar en otro servidor
   ${C_ACC}recuperar-bucket${C_RESET} --desde F    Deshace borrados del bucket (con la clave de administración)
 
@@ -3993,6 +4007,7 @@ main() {
     kit) cmd_kit "$@";;
     comprobar) cmd_comprobar "$@";;
     mantenimiento) cmd_mantenimiento;;
+    proyectos-excluidos) cmd_proyectos_excluidos "$@";;
     datos-recuperacion) cmd_datos_recuperacion;;
     recuperar-bucket) cmd_recuperar_bucket "$@";;
     atender) cmd_atender;;

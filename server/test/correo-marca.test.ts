@@ -78,6 +78,15 @@ describe('marca', () => {
 });
 
 describe('renderBrandMail', () => {
+  it('un correo que no admite respuestas lo avisa al pie, según el trato, sin perder su nota', () => {
+    const usted = renderBrandMail({ ...msg, footnote: 'Nota propia.', noReply: true }, contextoMarca());
+    expect(usted.text).toContain('Nota propia.');
+    expect(usted.text).toContain('no admite respuestas. Por favor, no responda a este correo.');
+    expect(usted.html).toContain('no admite respuestas');
+    expect(renderBrandMail({ ...msg, formal: false, noReply: true }, contextoMarca()).text).toContain('no respondas a este correo');
+    expect(renderBrandMail(msg, contextoMarca()).text).not.toContain('no admite respuestas');
+  });
+
   it('logotipo por cid, etiqueta, preencabezado, negrita, móvil y modo oscuro', () => {
     savePortalSettings({ publicUrl: 'https://www.marca.test', supportEmail: 'hola@marca.test', activity: 'Webs y correo' });
     const { html, htmlSinLogo, text } = renderBrandMail(msg, contextoMarca());
