@@ -37,6 +37,28 @@ export interface PruebaCorreo {
   error?: string;
 }
 
+/** Correo suelto que se revisa en el panel antes de enviarlo. */
+export interface CorreoPreparado {
+  id: string;
+  estado: 'borrador' | 'enviando' | 'enviado' | 'fallido' | 'descartado';
+  para: string;
+  huella: string;
+  adjunto: { nombre: string; bytes: number; sha256: string } | null;
+  creadoAt: number;
+  enviadoAt: number | null;
+  error: string | null;
+  messageId: string | null;
+  /** Falso cuando el texto y el adjunto ya se han eliminado. */
+  disponible: boolean;
+}
+
+export interface CorreoPreparadoCompleto extends CorreoPreparado {
+  de: string;
+  asunto: string;
+  html: string;
+  texto: string;
+}
+
 export interface EnvioCorreo {
   id: string;
   ts: number;

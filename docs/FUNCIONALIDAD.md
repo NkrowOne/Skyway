@@ -244,6 +244,8 @@ server/src/
                         correo y aviso «Tus servicios están activos»
   mailwayplanes.ts      planes de correo de Mailway con plazo propio (`listMailPlansWithin`) y cambio de plan de un
                         cliente (`setClientPlan`), para el aprovisionamiento y «Lanzar cliente»
+  correospreparados.ts  correos sueltos que se revisan en el panel y se envían una sola vez (§6.5; esquema en
+                        `correospreparadosesquema.ts`)
   correo.ts             punto único de envío de correo (§6.5): `deliverMail` elige SMTP o Mailway (`/v1/send`), guarda
                         la clave de envío cifrada con `mail-secrets.key`, reintenta por SMTP si Mailway falla y
                         escribe `mail_log`
@@ -1295,6 +1297,7 @@ en la actividad `plazos_purgados` si borró algo.
 |---|---|---|
 | `actividad` | `audit_log` | 12 meses. Con una alerta crítica abierta, desde 30 días antes de que empezara |
 | `correo_enviado` | `mail_log` | 12 meses; el asunto se vacía a los 30 días |
+| (sin fila propia) | `correos_preparados` | el texto y el PDF, 30 días; la fila, 12 meses, como `mail_log` |
 | `captacion` | `captacion_oportunidades` | 12 meses desde el último cambio, salvo las `aceptada`. `captacion_bajas` nunca se borra |
 | `respuestas` | `captacion_respuestas` | 12 meses desde que se recibió el correo. Sin su texto ni su remitente, que no se guardan. El borrador, cifrado, se borra al atenderla |
 | `aceptaciones` | `aceptaciones_legales` | 5 años desde el fin del contrato (`contratos_fin`, al eliminar la cuenta) |
@@ -3399,8 +3402,20 @@ la prueba de Ajustes) pasa por `deliverMail`. Nunca lanza y deja una fila en
   Mailway no se usa y se pasa al SMTP si procede.
 - **Tipos de correo** (`mail_log.kind`): `quote`, `quote_accepted`,
   `quote_reminder`, `quote_payment_reminder`, `welcome`, `portal_access`, `invoice`, `admin_notice`,
-  `services_active`, `ai_key`, `invite`, `password` y `test`; `brand` si quien envía
+  `services_active`, `ai_key`, `invite`, `password`, `preparado` y `test`; `brand` si quien envía
   no indica tipo. Los que afectan a una cuenta llevan su `workspace_id`.
+- **Correos preparados** (`correospreparados.ts`): un correo suelto a una persona,
+  con la plantilla de marca y un PDF como máximo (7 MB), que la administración
+  revisa en Ajustes → «Correo a clientes» (`/settings?correo=<id>#correo`) antes de enviarlo.
+  - Preparar no envía nada. Enviar exige la sesión del navegador y la huella del
+    borrador (SHA-256 de remitente, destinatario, contenido y PDF).
+  - Un solo uso: el estado pasa a `enviando` antes de llamar a Mailway. Un envío
+    fallido o sin confirmar no se repite; antes de preparar otro, hay que comprobar
+    en Mailway que no salió.
+  - Remitente: el buzón conectado. Sin respaldo por SMTP (`sinRespaldo`), que lo
+    cambiaría. Tope: 5 envíos cada 24 horas.
+  - El texto y el PDF van cifrados en `DATA_DIR/correos` (`correos.key`), se borran
+    al descartar o a los 30 días, y la auditoría solo guarda el id y el principio de la huella.
 - **Registro**: `GET /api/mail/log` (filtros `workspaceId`, `status`, `limit` hasta
   500). Sin cuerpos ni claves; el error de un envío fallido se guarda con lo que
   parezca una clave tachado. Los plazos de conservación (`plazos.ts`) borran lo
@@ -5385,6 +5400,14 @@ Rutas de `routes/correo.ts`. Todas **admin**; conectar y desconectar exigen adem
 | POST | `/mail/mailway/disconnect` | admin + session | revoca la clave en Mailway, borra la conexión y vuelve a `smtp` → ajustes y `revoked` |
 | POST | `/mail/test` | admin | `{to?}` (por defecto, el correo de quien lo pide): correo de prueba → `{ok: true, to, transport}`; si falla, también `200` con `{ok: false, to, error}` |
 | GET | `/mail/log?workspaceId=&status=&limit=` | admin | `{items: [{id, ts, workspaceId, workspaceName, kind, to, subject, transport, status, error}]}`, los más recientes primero; `status`: `sent` o `failed`; `limit` 1 a 500 (100 por defecto) |
+| GET | `/mail/preparados` | admin | `{items: [{id, estado, para, huella, adjunto, creadoAt, enviadoAt, error, messageId, disponible}]}`, los 20 últimos; `estado`: `borrador`, `enviando`, `enviado`, `fallido` o `descartado` |
+| POST | `/mail/preparados` | admin | `{para, asunto, titulo, parrafos[], etiqueta?, resumen?, sinFirma?, pieBreve?, adjunto?: {nombre, contenido (base64)}}` → `201` con el borrador; no envía nada. `409 mailway_not_connected`, `409 duplicate`, `400 invalid_pdf` |
+| GET | `/mail/preparados/:id` | admin | el borrador con `de`, `asunto`, `html` (imágenes incluidas) y `texto`, tal como sale; `410 expired` si ya se ha borrado |
+| GET | `/mail/preparados/:id/pdf` | admin | el adjunto, como descarga |
+| POST | `/mail/preparados/:id/enviar` | admin + session | `{huella}` → el correo con su estado final (`enviado` o `fallido`); `409 changed`, `409 already_used`, `429 daily_limit` |
+| DELETE | `/mail/preparados/:id` | admin | descarta un borrador y borra su contenido |
+
+Ninguna ruta de `/mail/preparados` está en `RUTAS_GESTION`.
 
 ### 7.18 Portal: gestión, actividad y ampliaciones (§6.4, §6.6, §6.7)
 Rutas de `routes/portalgestion.ts`, `portalactividad.ts` y `portalservicios.ts`. Mismas
@@ -5586,6 +5609,7 @@ sudo skyway auto-update on --sistema
 
 # Copias externas en S3 (en el servidor, con sudo; guía completa en docs/COPIAS.md):
 sudo skyway copias preparar        # una vez (lo hace también skyway update); el destino y las claves, en Ajustes → Copias externas
+sudo skyway copias horaria         # copia de Skyway ahora, sin pausas (automática cada hora; «on» y «off» la activan o desactivan)
 sudo skyway copias huella          # huella de la clave del panel, para compararla con la de Ajustes → Copias externas
 sudo skyway copias facturas-anuales  # sube los paquetes anuales de facturas con bloqueo COMPLIANCE (lo hace cada copia)
 sudo skyway copias lista

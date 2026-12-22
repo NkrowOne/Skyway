@@ -1,6 +1,7 @@
 import Database from 'better-sqlite3';
 import { crearEsquemaDocumentos } from './documentosesquema';
 import { crearEsquemaAsistente } from './asistenteesquema';
+import { crearEsquemaCorreosPreparados } from './correospreparadosesquema';
 import { crearEsquemaGastos } from './gastosesquema';
 import { crearEsquemaPlazos } from './plazosfiscalesesquema';
 import { exigirCambioPermitido, exigirCuentaViva } from './cuentasuprimida';
@@ -1183,6 +1184,8 @@ export function initDb(): void {
   crearEsquemaPlazos(db);
   // Conversaciones del asistente con IA (esquema en `asistenteesquema.ts`).
   crearEsquemaAsistente(db);
+  // Correos sueltos que se revisan antes de enviarlos (esquema en `correospreparadosesquema.ts`).
+  crearEsquemaCorreosPreparados(db);
 
   // Exportaciones de los datos de una cuenta (RGPD 1, bloque propio al final).
   ensureExportacionesSchema();

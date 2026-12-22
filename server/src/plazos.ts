@@ -10,6 +10,8 @@
  *   conserva desde 30 días antes de que empezara.
  * - Registro de correo enviado (`mail_log`): 12 meses. El asunto es contenido:
  *   se vacía a los 30 días y la fila sigue (criterio de Legal).
+ * - Correos preparados (`correos_preparados`): el texto y el PDF, 30 días; la
+ *   fila, 12 meses, como el registro de correo.
  * - Captación sin respuesta (`captacion_oportunidades` que no acabaron en
  *   «aceptada»): 12 meses desde el último cambio. Las bajas
  *   (`captacion_bajas`) nunca se borran: son la lista de no contactar.
@@ -38,6 +40,7 @@
 import { insertAlert, negocioGet, negocioRun, getSetting, setSetting } from './db';
 import { diaDe, purgarRecuento } from './asistente';
 import { auditSystem } from './audit';
+import { purgarCorreosPreparados } from './correospreparados';
 import { purgarDocumentos } from './documentos';
 import { reanudarContratos } from './legal';
 
@@ -94,6 +97,7 @@ export interface ResultadoPurga {
   actividad: number;
   correo_enviado: number;
   asunto_correo: number;
+  correos_preparados: number;
   captacion: number;
   respuestas: number;
   aceptaciones: number;
@@ -110,6 +114,7 @@ export function purgarPlazos(ahora = Date.now()): ResultadoPurga {
   const actividad = negocioRun('DELETE FROM audit_log WHERE ts < ?', corteDeActividad(haceMeses(ahora, meses('actividad'))));
   const correo_enviado = negocioRun('DELETE FROM mail_log WHERE ts < ?', haceMeses(ahora, meses('correo_enviado')));
   const asunto_correo = negocioRun("UPDATE mail_log SET subject = '' WHERE ts < ? AND subject <> ''", ahora - DIAS_ASUNTO * DIA_MS);
+  const correos_preparados = purgarCorreosPreparados(haceMeses(ahora, meses('correo_enviado')), ahora);
   const captacion = negocioRun(
     "DELETE FROM captacion_oportunidades WHERE estado <> 'aceptada' AND updated_at < ?",
     haceMeses(ahora, meses('captacion')),
@@ -172,7 +177,7 @@ export function purgarPlazos(ahora = Date.now()): ResultadoPurga {
       dedupe_key: 'plazos:gastos_antiguos',
     });
   }
-  return { actividad, correo_enviado, asunto_correo, captacion, respuestas, aceptaciones, documentos, asistente, facturas_antiguas, gastos_antiguos };
+  return { actividad, correo_enviado, asunto_correo, correos_preparados, captacion, respuestas, aceptaciones, documentos, asistente, facturas_antiguas, gastos_antiguos };
 }
 
 const CLAVE_ULTIMA = 'plazos:ultima_purga';
