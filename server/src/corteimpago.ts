@@ -22,7 +22,7 @@
  */
 import { auditSystem } from './audit';
 import { fireWorkspaceAlert } from './alerts';
-import { getProject, getService, getWorkspace, listServices, listWorkspaceProjects, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, trasGuardar } from './db';
+import { getProject, getService, getWorkspace, listServices, listWorkspaceProjects, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, setServiceStopped, trasGuardar } from './db';
 import { desplegarRetenidos, retenerDespliegueEnMarcha } from './deploy/deployer';
 import { dockerAvailable } from './docker/client';
 import { getClientByRef, mailwayConfigured, mailwayProject, projectExternalRef, setClientSuspended, workspaceExternalRef } from './mailway';
@@ -167,6 +167,7 @@ async function pararWeb(workspaceId: string): Promise<void> {
 
 async function arrancarWeb(workspaceId: string): Promise<void> {
   let fallo: unknown = null;
+  const sinContenedor: string[] = [];
   for (const fila of negocioAll<FilaServicioCortado>('SELECT * FROM cortes_impago_servicios WHERE workspace_id = ?', workspaceId)) {
     const service = getService(fila.service_id);
     const project = service ? getProject(service.project_id) : undefined;
@@ -176,7 +177,10 @@ async function arrancarWeb(workspaceId: string): Promise<void> {
     const arrancar = !!service && !!project && (fila.parado ? !!service.stopped_at : !service.stopped_at);
     if (arrancar) {
       try {
-        await pararOArrancarServicio(project!, service!, 'start', silencioso);
+        if ((await pararOArrancarServicio(project!, service!, 'start', silencioso)) === 0) {
+          sinContenedor.push(service!.id); // su fila se quita cuando se haya pedido recrearlo
+          continue;
+        }
         auditSystem('dunning_service_started', `${service!.name} (${project!.name})`, { type: 'service', id: service!.id });
       } catch (err) {
         fallo = err;
@@ -187,7 +191,12 @@ async function arrancarWeb(workspaceId: string): Promise<void> {
   }
   // Primero vuelve la versión que había y después se despliega lo que llegó
   // durante el corte: si falla, la web sigue en marcha con la anterior.
-  desplegarRetenidos(workspaceId);
+  await desplegarRetenidos(workspaceId, sinContenedor);
+  for (const id of sinContenedor) {
+    setServiceStopped(id, false);
+    negocioRun('DELETE FROM cortes_impago_servicios WHERE service_id = ?', id);
+    auditSystem('dunning_service_recreated', getService(id)?.name ?? id, { type: 'service', id });
+  }
   if (fallo) throw fallo;
 }
 

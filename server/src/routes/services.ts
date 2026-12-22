@@ -1904,16 +1904,20 @@ export async function actuarSobreCopias(
  * Detiene o vuelve a arrancar un servicio sin petición de por medio (el corte
  * por impago). Como la ruta: el monitor no lo toma por una caída mientras dura
  * la parada, el panel lo pinta en gris al pararlo y la foto de Docker se
- * renueva. Lanza si alguna copia ha fallado; «no existe» no es un fallo.
+ * renueva. Lanza si alguna copia ha fallado; «no existe» no es un fallo, pero
+ * se dice: devuelve cuántas ha tocado y, al iniciar, 0 es que no queda ninguna
+ * que arrancar (`docker start` responde lo mismo si falta su red).
  */
-export async function pararOArrancarServicio(project: ProjectRow, service: ServiceRow, action: 'start' | 'stop', log: { info: (l: string) => void; warn: (err: unknown, l: string) => void }): Promise<void> {
+export async function pararOArrancarServicio(project: ProjectRow, service: ServiceRow, action: 'start' | 'stop', log: { info: (l: string) => void; warn: (err: unknown, l: string) => void }): Promise<number> {
   markManualAction(service.id);
   const latido = setInterval(() => markManualAction(service.id), 60_000);
   try {
     const r = await actuarSobreCopias(project, service, action, log);
     if (r.fallo) throw r.fallo instanceof Error ? r.fallo : new Error(String(r.fallo?.message ?? r.fallo));
-    setServiceStopped(service.id, action === 'stop');
+    // Iniciar sin ningún contenedor que arrancar no lo pone en marcha: sigue constando como parado.
+    if (action === 'stop' || r.tocadas > 0) setServiceStopped(service.id, action === 'stop');
     invalidateDockerSnapshot();
+    return r.tocadas;
   } finally {
     clearInterval(latido);
     markManualAction(service.id);

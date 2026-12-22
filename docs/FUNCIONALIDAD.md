@@ -112,6 +112,7 @@ server/src/
   avisosbuzon.ts        aviso al cliente con un buzón al 80 % y al 95 % (opt-in `emailOnMailboxFull`)
   renovaciones.ts       renovaciones anuales: recordatorio al cliente 30 y 7 días antes (opt-in `emailOnRenewal`)
                         y renovación del dominio comprado solo tras cobrarla (§6.11.1)
+  avisosdecuenta.ts     avisos de la administración que nombran a una cuenta sin llevar su identificador: se borran al suprimirla (§3.3)
   titulardominio.ts     dominios de cuentas suprimidas: a quién avisar antes de caducar y cuándo se borra (§3.3)
   billingsettings.ts    ajustes de automatización (auto-generar/auto-emitir el ciclo, umbrales de morosidad)
   security.ts           escáner de seguridad (hallazgos + nota)
@@ -1427,7 +1428,8 @@ Pasos, en este orden e idempotentes (`pasos` en la fila):
    que no queda ningún cliente de la cuenta.
 2. **Proyectos**: `purgeProject` de cada uno (sin Docker, pendiente).
 3. **Datos**: se borran las personas (y con ellas sesiones, llaves, códigos y
-   enlaces), WhatsApp, las claves de IA, los avisos y los ZIP de sus
+   enlaces), WhatsApp, las claves de IA, los avisos, los de la administración que
+   la nombran (`avisosdecuenta.ts`) y los ZIP de sus
    exportaciones (con una en preparación, `409 export_in_progress` al pedirla); se vacían los datos
    personales de solicitudes, presupuestos (salvo los aceptados si hay deuda,
    con sus versiones y eventos), `mail_log` (también los correos anteriores a la
@@ -4594,7 +4596,7 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
 
 Auditoría: `renewal_reminder_sent|failed`, `domain_autorenew_off|on`, `domain_transferred_in`, `domain_transferred_out`, `domain_transfer_undone`,
 `domain_renewed`, `domain_fee_ended`, `domain_renewal_unpaid`, `domain_renewal_failed`,
-`dunning_mail_suspended|resumed`, `dunning_service_stopped|started`,
+`dunning_mail_suspended|resumed`, `dunning_service_stopped|started|recreated`,
 `dunning_cut_failed`.
 
 **Buzones casi llenos** (`avisosbuzon.ts`, `billing.emailOnMailboxFull`, apagado
@@ -5232,7 +5234,10 @@ reintenta mientras Docker o Mailway no respondan (alerta `dunning_cut_failed`).
 Solo se deshace lo que hizo el impago: los servicios parados quedan en
 `cortes_impago_servicios` y al pagar se arrancan esos (uno parado a mano antes,
 o arrancado a mano durante la suspensión, no se toca), y solo se reactiva un
-cliente de Mailway que suspendió el impago. **Mientras dura el corte nada vuelve
+cliente de Mailway que suspendió el impago. Si el contenedor ya no existe (alguien
+ha limpiado Docker mientras tanto), se vuelve a crear con la versión que había
+(despliegue `sin-contenedor`, desde su imagen o, si también falta, desde su
+commit) antes de lanzar los retenidos, y consta como `dunning_service_recreated`. **Mientras dura el corte nada vuelve
 a poner en marcha la web** (`cortado.ts`, una sola comprobación): Iniciar y
 Reiniciar responden 409 `suspended_for_nonpayment` al propietario y a sus claves
 (la administración sí puede iniciar un servicio), y ningún despliegue se ejecuta,

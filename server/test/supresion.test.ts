@@ -32,6 +32,7 @@ vi.mock('../src/correo', async (importOriginal) => {
 import { buildApp } from '../src/app';
 import { compactarBaseUnaVez, faltaEnMailway } from '../src/borradoreal';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
+import { apuntarAviso } from '../src/avisosporenviar';
 import { config } from '../src/config';
 import { getAlta } from '../src/altaweb';
 import { DECLARACION, subirContenidos } from '../src/contenidos';
@@ -49,6 +50,7 @@ import {
   getWorkspace,
   initDb,
   insertApiToken,
+  insertAlert,
   insertGestionKey,
   insertMailwayLink,
   listWorkspaceUsers,
@@ -763,6 +765,32 @@ describe('la deuda y las exportaciones', () => {
     expect(prueba()).toBeDefined();
     purgarPlazos(haceMeses(Date.now(), -61));
     expect(prueba()).toBeUndefined();
+  });
+
+  it('no queda ningún aviso con su nombre, aunque no lleve la cuenta, y los de otros siguen', async () => {
+    const ws = cuenta('Bar Olvido', { factura: 'paid' });
+    presupuesto(ws);
+    negocioRun("UPDATE quotes SET propuesta_slug = 'bar-olvido' WHERE workspace_id = ?", ws.id);
+    negocioRun("UPDATE workspaces SET contact_name = 'Marta' WHERE id = ?", ws.id);
+    const aviso = (title: string, dedupe_key: string, message = '.') => insertAlert({ severity: 'info', type: 'prueba', title, message, dedupe_key })!.id;
+    const suyos = [
+      aviso('Un cliente ha subido contenidos para su web', 'alta:contenidos:alt_x', 'BAR OLVIDO: los archivos están en su alta.'),
+      aviso('Correo de propuesta devuelto (Otro nombre)', 'captacion:envio:rebote:bar-olvido'),
+      aviso('Correo devuelto: Bar Olvido', 'pendiente:correo'),
+      aviso('Pedido sin pagar', 'pedidos', `Presupuesto P-${ws.slug}, de Ana Ruiz.`),
+    ];
+    const ajenos = [aviso('Bar Olvidos ha respondido a la propuesta', 'captacion:respuesta:captacion:bar-olvidos'), aviso('Marta Gil ha pedido una llamada', 'solicitud:otra'), aviso('Disco del servidor al 90 %', 'system:disco-prueba')];
+    // Los correos de esos avisos que aún no han salido.
+    const correoDe = (heading: string, paragraphs: string[], url = 'https://panel.test/pendiente') => apuntarAviso({ subject: 'Aviso', heading, paragraphs, action: { label: 'Abrir', url } });
+    const correosSuyos = [correoDe('Respuesta a una propuesta', ['Ha escrito esto:\nBar Olvido quiere la web.']), correoDe('Contenidos recibidos', ['Están en su alta.'], 'https://panel.test/captacion?slug=bar-olvido')];
+    const correosAjenos = [correoDe('Respuesta a una propuesta', ['Bar Olvidos quiere la web.'], 'https://panel.test/captacion?slug=bar-olvidos')];
+    await terminarYSuprimir(ws);
+    const cola = new Set(negocioAll<{ id: string }>('SELECT id FROM avisos_por_enviar').map((a) => a.id));
+    expect(correosSuyos.filter((id) => cola.has(id))).toEqual([]);
+    expect(correosAjenos.filter((id) => cola.has(id))).toEqual(correosAjenos);
+    const quedan = new Set(negocioAll<{ id: string }>('SELECT id FROM alerts').map((a) => a.id));
+    expect(suyos.filter((id) => quedan.has(id))).toEqual([]);
+    expect(ajenos.filter((id) => quedan.has(id))).toEqual(ajenos);
   });
 
   it('al cobrarse se borran los datos que se guardaban para cobrar, sin repetir el certificado', async () => {
