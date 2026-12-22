@@ -1,7 +1,7 @@
 import { once } from 'node:events';
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { assertWorkspaceAccess, currentUser, hashApiToken, requireAdmin, requireAuth, requireSession } from '../auth';
+import { assertWorkspaceAccess, currentUser, hashApiToken, requireAdmin, requireAdminSinGestion, requireAuth, requireSession } from '../auth';
 import { audit } from '../audit';
 import { exigirSesionDeSkyway } from '../gestionauth';
 import {
@@ -72,6 +72,7 @@ import {
 } from '../aigateway';
 import { ANTHROPIC_LIST_DATE, ANTHROPIC_LIST_USD } from '../anthropicprices';
 import { disableProjectAi } from '../projectai';
+import { rateLimit } from '../ratelimit';
 import { aiUsageBreakdown, aiUsageSummary } from '../aiusage';
 import { getPortalSettings } from '../brandmail';
 import { getBillingProfile } from '../company';
@@ -1231,9 +1232,9 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       return result;
     });
 
-    // Refresco de la tarifa bajo demanda («Actualizar ahora»). Sale a internet, así
-    // que exige sesión de navegador además de admin (no se dispara con un token).
-    mgmt.post('/api/ai/gateway/prices/sync', { preHandler: [requireAdmin, requireSession] }, async (req) => {
+    // Refresco de la tarifa bajo demanda («Actualizar ahora»). Sale a internet: con límite.
+    const limiteTarifas = rateLimit({ max: 6, windowMs: 10 * 60_000, code: 'rate_limited' });
+    mgmt.post('/api/ai/gateway/prices/sync', { preHandler: [requireAdminSinGestion, limiteTarifas] }, async (req) => {
       const result = await syncAiModelPrices('manual');
       audit(req, 'ai_prices_sync', { type: 'system', id: 'ai-gateway', detail: result.ok ? `fuente ${result.source}` : result.error ?? 'error' });
       return result;
