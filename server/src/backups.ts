@@ -259,7 +259,9 @@ export async function createBackup(project: ProjectRow, service: ServiceRow): Pr
   stream.on('close', closeOutputs);
 
   const gzip = zlib.createGzip({ level: 6 });
-  const sink = fs.createWriteStream(partial);
+  // Se abre aquí, no al primer dato: si el volcado se corta nada más empezar, el borrado del temporal
+  // llegaba antes de que existiera y lo dejaba en la carpeta.
+  const sink = fs.createWriteStream(partial, { fd: fs.openSync(partial, 'w') });
 
   await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => {
