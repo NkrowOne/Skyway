@@ -709,7 +709,7 @@ async function asegurarDominioCorreo(a: AltaRow, autoDns: boolean): Promise<Alta
   try {
     const creado = await createDomain(clientId, a.dominio, { autoDns });
     domainId = creado.domain.id;
-    if (creado.cloudflare?.errors?.length) evento(a.id, 'correo_dns', `Mailway no ha podido poner todos los registros del correo en Cloudflare (${creado.cloudflare.errors.length}).`);
+    if (creado.cloudflare?.errors?.length) evento(a.id, 'correo_dns', `Mailway no ha podido crear todos los registros del correo en Cloudflare (${creado.cloudflare.errors.length}).`);
   } catch (err) {
     // Repetido tras un corte: el dominio ya está en Mailway y se recupera su id.
     if (!(err instanceof MailwayError && err.status === 409)) throw err;
@@ -873,7 +873,7 @@ async function asegurarWeb(a: AltaRow): Promise<AltaRow> {
       const malos = r.filter((x) => x.action === 'error');
       evento(a.id, 'dns_web', malos.length ? `DNS de la web con errores: ${malos.map((m) => m.message).join(' ')}` : 'DNS de la web creado en Cloudflare.');
     } else {
-      evento(a.id, 'dns_web', 'No hay token de Cloudflare en Skyway (Ajustes → Cloudflare): el registro de la web hay que ponerlo a mano.');
+      evento(a.id, 'dns_web', 'No hay token de Cloudflare en Skyway (Ajustes → Cloudflare): es necesario crear manualmente el registro de la web.');
     }
   }
   return a;

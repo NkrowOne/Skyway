@@ -200,7 +200,7 @@ export function conciliarIngreso(m: QontoMovimiento): IngresoRow | null {
       'qonto_otra_moneda',
       'Transferencia en otra moneda',
       `${quien} ha transferido ${recibido} con el concepto «${m.referencia}» (${nombres}, en ${moneda}).`,
-      'No se ha marcado nada como cobrado. Comprueba el ingreso en Qonto y regístralo a mano si corresponde.',
+      'No se ha marcado nada como cobrado. Comprueba el ingreso en Qonto y regístralo manualmente si corresponde.',
     );
     return guardar(m, 'otra_moneda', `${m.moneda} frente a ${moneda}`, []);
   }
@@ -241,7 +241,7 @@ export function conciliarIngreso(m: QontoMovimiento): IngresoRow | null {
       'qonto_importe_distinto',
       'Transferencia con un importe distinto del pendiente',
       `${quien} ha transferido ${recibido} con el concepto «${m.referencia}»; ${nombres} ${objetivos.length > 1 ? 'suman' : 'es de'} ${fmt(esperado, moneda)}.`,
-      'No se ha marcado nada como cobrado. Si el cliente ha pagado de menos, pídele la diferencia; si ha pagado de más, la devolución se decide a mano. Después, registra el cobro en el panel.',
+      'No se ha marcado nada como cobrado. Si el cliente ha pagado de menos, pídele la diferencia; si ha pagado de más, la devolución requiere una decisión manual. Después, registra el cobro en el panel.',
     );
     return guardar(m, 'importe_distinto', `recibido ${m.importeCents} · pendiente ${esperado}`, []);
   }
@@ -298,7 +298,7 @@ function avisarSinReferencia(m: QontoMovimiento): void {
     type: 'qonto_sin_referencia',
     title: 'Transferencia sin número de factura',
     message: `${m.ordenante || 'Un ordenante sin nombre'} ha transferido ${fmt(m.importeCents, m.moneda)} con el concepto «${m.referencia || 'sin concepto'}». Coincide con ${candidatas.map((c) => c.number).join(', ')}.`,
-    explanation: 'No se ha marcado nada como cobrado: el concepto no nombra ninguna factura. Si el pago es de una de ellas, regístralo a mano en el panel.',
+    explanation: 'No se ha marcado nada como cobrado: el concepto no nombra ninguna factura. Si el pago es de una de ellas, regístralo manualmente en el panel.',
     dedupeKey: `qonto:sin_referencia:${m.id}`,
   });
 }

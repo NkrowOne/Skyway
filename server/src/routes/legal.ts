@@ -65,7 +65,7 @@ export async function legalRoutes(app: FastifyInstance): Promise<void> {
       const body = z.object({ activo: z.boolean() }).strict().safeParse(req.body ?? {});
       if (!body.success) return reply.code(400).send({ error: body.error.issues[0].message, code: 'validation' });
       activarLegalWeb(body.data.activo);
-      audit(req, 'legal_web_ajuste', { type: 'legal', id: 'web', detail: body.data.activo ? 'la versión se lee de la web' : 'la versión se pone a mano' });
+      audit(req, 'legal_web_ajuste', { type: 'legal', id: 'web', detail: body.data.activo ? 'la versión se lee de la web' : 'la versión se indica manualmente' });
       if (body.data.activo) await sincronizarLegalWeb();
       return { documentos: getDocumentosLegales(), configurado: legalConfigurado(), web: estadoLegalWeb() };
     });

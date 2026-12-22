@@ -390,7 +390,7 @@ export function telefonoRegistrador(texto: string, pais = 'ES'): string | null {
  */
 export function titularDeCuenta(ws: WorkspaceRow, email: string, telefono?: string | null): Titular {
   const nif = (ws.billing_tax_id ?? '').replace(/[\s.-]/g, '').toUpperCase();
-  if (!nif) throw new RegistradorError('La cuenta no tiene NIF: hace falta para registrar el dominio a nombre del cliente.', 'titular', false);
+  if (!nif) throw new RegistradorError('La cuenta no tiene NIF: es necesario para registrar el dominio a nombre del cliente.', 'titular', false);
   const dom = partirDomicilio(ws.billing_address ?? '');
   if (!dom) {
     throw new RegistradorError(

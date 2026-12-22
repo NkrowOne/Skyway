@@ -74,7 +74,7 @@ function fecha(ms: number | null): string {
 
 function avisoVariables(v: Variables): string {
   if (!v.servicio) return 'Se ha guardado. Elige el servicio del bot para que reciba las variables.';
-  if (v.manuales.length) return `Se ha guardado. No se han cambiado las variables puestas a mano: ${v.manuales.join(', ')}.`;
+  if (v.manuales.length) return `Se ha guardado. Las variables configuradas manualmente no han cambiado: ${v.manuales.join(', ')}.`;
   if (v.desplegado) return 'Se ha guardado y se ha vuelto a desplegar el bot.';
   return 'Se ha guardado.';
 }
@@ -429,7 +429,7 @@ function FormAjustes({ ajustes, proyectos }: { ajustes: Ajustes; proyectos: Proj
   const emitir = useMutation({
     mutationFn: () => api.post<{ variables: Variables }>('/whatsapp/clave'),
     onSuccess: (r) => {
-      toast(r.variables.manuales.includes('SKYWAY_WHATSAPP_KEY') ? 'Clave emitida. La variable SKYWAY_WHATSAPP_KEY está puesta a mano: cámbiala en el servicio.' : 'Clave emitida y guardada en el servicio del bot', 'ok');
+      toast(r.variables.manuales.includes('SKYWAY_WHATSAPP_KEY') ? 'Clave emitida. La variable SKYWAY_WHATSAPP_KEY tiene un valor manual: cámbialo en el servicio.' : 'Clave emitida y guardada en el servicio del bot', 'ok');
       refrescar();
     },
     onError: (err: Error) => toast(err.message, 'err'),

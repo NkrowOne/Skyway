@@ -1246,10 +1246,10 @@ function DocumentosLegales() {
               <Toggle checked={web.activo} disabled={automatico.isPending} onChange={(v) => automatico.mutate(v)} label="Leer la versión de la web" />
               <p className="text-xs leading-5 text-subtle">
                 {!web.activo
-                  ? 'La versión se pone a mano, y tiene que ser la misma que enseña la web.'
+                  ? 'Indica manualmente la versión. Debe coincidir con la publicada en la web.'
                   : web.leidaAt
-                    ? `Última lectura: ${fecha(web.leidaAt)}. Una versión nueva se aplica sola a quien acepte desde entonces.`
-                    : 'Todavía no se ha podido leer. Hasta entonces vale la versión puesta a mano.'}
+                    ? `Última lectura: ${fecha(web.leidaAt)}. Las versiones nuevas se aplican automáticamente a las aceptaciones posteriores.`
+                    : 'Lectura pendiente. Mientras tanto, es válida la versión indicada manualmente.'}
               </p>
               {web.activo && web.error && (
                 <p className="flex items-start gap-2 text-xs leading-5">
