@@ -167,7 +167,7 @@ export interface SupresionRow {
 
 interface Pasos {
   /** `at`: cuándo quedó eliminado en Mailway; el borrado real tiene que ser posterior. */
-  correo?: { hecho: boolean; clientes: number; dominios: number; sinCorreo?: boolean; at?: number };
+  correo?: { hecho: boolean; clientes: number; dominios: number; sinCorreo?: boolean; at?: number; ids?: string[] };
   proyectos?: { hecho: boolean; proyectos: number };
   datos?: { hecho: boolean };
 }
@@ -472,6 +472,7 @@ async function pasoCorreo(s: SupresionRow, pasos: Pasos): Promise<NonNullable<Pa
   }
   let dominios = 0;
   let clientes: string[];
+  let ids: string[] = previo?.ids ?? [];
   try {
     await getInfo({ fresh: true }); // que quien contesta es Mailway, y ahora
     clientes = await clientesDeCorreo(workspaceId);
@@ -481,7 +482,9 @@ async function pasoCorreo(s: SupresionRow, pasos: Pasos): Promise<NonNullable<Pa
   const total = Math.max(clientes.length, previo?.clientes ?? 0);
   if (total > 0) {
     dominios = previo?.dominios ?? 0;
-    guardarPasos(s, { ...pasos, correo: { hecho: false, clientes: total, dominios } });
+    // Sus proyectos se borran después, y con ellos el vínculo: sin los ids no se sabría si reaparecen.
+    ids = [...new Set([...ids, ...clientes])];
+    guardarPasos(s, { ...pasos, correo: { hecho: false, clientes: total, dominios, ids } });
   }
   for (const clientId of clientes) {
     try {
@@ -490,7 +493,7 @@ async function pasoCorreo(s: SupresionRow, pasos: Pasos): Promise<NonNullable<Pa
         try {
           await deleteMailwayDomain(d.id, d.domain);
           dominios += 1;
-          guardarPasos(s, { ...pasos, correo: { hecho: false, clientes: total, dominios } });
+          guardarPasos(s, { ...pasos, correo: { hecho: false, clientes: total, dominios, ids } });
         } catch (err) {
           if (!noExisteEnMailway(err)) throw err;
         }
@@ -509,7 +512,7 @@ async function pasoCorreo(s: SupresionRow, pasos: Pasos): Promise<NonNullable<Pa
     if (err instanceof Pendiente) throw err;
     fallaCorreo(err);
   }
-  return { hecho: true, clientes: total, dominios, sinCorreo: total === 0, at: Date.now() };
+  return { hecho: true, clientes: total, dominios, sinCorreo: total === 0, at: Date.now(), ids };
 }
 
 async function pasoProyectos(workspaceId: string): Promise<NonNullable<Pasos['proyectos']>> {
@@ -695,12 +698,36 @@ function vencerContacto(s: SupresionRow, ahora: number): boolean {
   return true;
 }
 
+/**
+ * ¿Ha vuelto su correo? Restaurar solo Mailway desde una copia antigua lo
+ * recupera, y Mailway no sabe que se había eliminado.
+ */
+async function correoReaparecido(s: SupresionRow, ids: readonly string[]): Promise<string | null> {
+  try {
+    let vuelve = (await clientesDeCorreo(s.workspace_id)).length > 0;
+    for (const clientId of ids) {
+      if (vuelve) break;
+      try {
+        await getSummary(clientId);
+        vuelve = true;
+      } catch (err) {
+        if (!noExisteEnMailway(err)) throw err;
+      }
+    }
+    return vuelve ? 'El correo de esta cuenta ha vuelto a Mailway, probablemente al restaurar una copia. Hay que eliminarlo otra vez.' : null;
+  } catch {
+    return 'Mailway no responde: no se puede comprobar el borrado del correo.';
+  }
+}
+
 /** ¿Ya no está lo suprimido en ningún fichero? Se anota la primera vez que se comprueba. */
 async function comprobarBorradoReal(s: SupresionRow, ahora: number): Promise<boolean> {
   if (s.borrado_real_at) return true;
   if (s.borrado_real_intento_at && ahora - s.borrado_real_intento_at < ESPERA_BORRADO_REAL_MS) return false;
   const correo = (JSON.parse(s.pasos) as Pasos).correo;
-  const falta = await faltaPorBorrar(correo?.sinCorreo ? null : (correo?.at ?? s.hecha_at ?? ahora));
+  const falta =
+    (await faltaPorBorrar(correo?.sinCorreo ? null : (correo?.at ?? s.hecha_at ?? ahora))) ??
+    (correo?.sinCorreo ? null : await correoReaparecido(s, correo?.ids ?? []));
   negocioRun('UPDATE supresiones SET borrado_real_at = ?, borrado_real_intento_at = ?, borrado_real_falta = ? WHERE id = ?', falta ? null : ahora, ahora, falta, s.id);
   if (!falta) auditSystem('supresion_borrado_real', 'comprobado', { type: 'workspace', id: s.workspace_id });
   return !falta;

@@ -885,6 +885,28 @@ describe('borrado real', () => {
     expect([certificados(ws), filaDe(ws).borrado_real_falta]).toEqual([0, 'Mailway no responde: no se puede comprobar el borrado del correo.']);
   });
 
+  it('si el correo vuelve al restaurar Mailway, no hay certificado', async () => {
+    // Por la referencia de la cuenta y, con otra (la de un proyecto ya borrado), por el id que tenía.
+    for (const [nombre, otraReferencia] of [['Vuelve una', null], ['Vuelve dos', 'skyway:project:prj_borrado']] as const) {
+      const ws = cuenta(nombre, { correo: true });
+      const cliente = { ...mw.clients.find((c) => c.id === `cli_${ws.slug}`)! };
+      mailwayLimpio(Date.now() - 1000);
+      await terminarYSuprimir(ws);
+      mw.clients.push({ ...cliente, externalRef: otraReferencia ?? cliente.externalRef });
+      mailwayLimpio(Date.now() + DIA);
+      vi.setSystemTime(Date.now() + 16 * 60_000);
+      await supresionesTick();
+      expect([certificados(ws), filaDe(ws).borrado_real_at], nombre).toEqual([0, null]);
+      expect(filaDe(ws).borrado_real_falta, nombre).toContain('ha vuelto a Mailway');
+
+      mw.clients = mw.clients.filter((c) => c.id !== cliente.id);
+      vi.setSystemTime(Date.now() + 16 * 60_000);
+      await supresionesTick();
+      expect(certificados(ws), nombre).toBe(1);
+      correo.enviados.length = 0;
+    }
+  });
+
   it('sin la base de Skyway compactada tampoco sale', async () => {
     const compactada = negocioGet<{ value: string }>("SELECT value FROM settings WHERE key = 'baseCompactadaAt'")!.value;
     setSetting('baseCompactadaAt', null);

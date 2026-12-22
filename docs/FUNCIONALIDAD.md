@@ -8,7 +8,7 @@
 > repos de GitHub y bases de datos sobre Docker, en un único servidor, con panel
 > web, métricas en vivo, dominios con TLS, backups y alertas.
 >
-> Versión de este documento: 0.60.0. Si el código y este documento discrepan,
+> Versión de este documento: 0.63.0. Si el código y este documento discrepan,
 > gana el código (`server/src/`).
 
 ---
@@ -1415,7 +1415,8 @@ Pasos, en este orden e idempotentes (`pasos` en la fila):
    se compacta una sola vez, en el primer arranque. En Mailway se lee `borradoReal` de
    `GET /api/integrations/info`: motor, correo web, sus bases y ningún motor
    anterior; el del motor lo pide la copia externa ([COPIAS.md](COPIAS.md) §9.2). Se
-   comprueba cada 15 minutos (`borrado_real_at`, y el motivo de la espera en
+   comprueba también que la cuenta no ha vuelto a tener correo en Mailway, por ejemplo al
+   restaurar una copia suya. Se repite cada 15 minutos (`borrado_real_at`, y el motivo de la espera en
    `borrado_real_falta`). A los 20 días sin terminar, aviso a la administración.
 6. **Certificado**: correo de tú (`legal_supresion`) al contacto guardado
    antes de borrar, con lo suprimido, lo conservado y por qué, la caducidad de
