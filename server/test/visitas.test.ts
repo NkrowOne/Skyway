@@ -22,7 +22,8 @@ import { setTraefikAcmeStateForTests } from '../src/tls';
 import { setSetting } from '../src/db';
 import type { ProjectRow, ServiceRow, UserRow, WorkspaceRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
-import { MAX_ORIGENES_DIA, MAX_PAGINAS_DIA, detalleDeWeb, diaDe, leerVisitas, origenDe, paginaVista, rutaPublica } from '../src/visitas';
+import { MAX_ORIGENES_DIA, MAX_PAGINAS_DIA, detalleDeWeb, leerVisitas, paginaVista } from '../src/visitas';
+import { diaDe, origenDe, rutaPublica } from '../src/visitasdatos';
 import { mideVisitas } from '../src/visitasregla';
 
 const CHROME = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';

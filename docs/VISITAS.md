@@ -16,6 +16,9 @@ tiene coste externo: se cuentan en el propio servidor.
 No se identifica a nadie, así que no hay «visitantes únicos»: quien vuelve por la
 tarde cuenta otra vez. Los textos dicen siempre «visitas».
 
+Para visitantes únicos y recorridos, con aviso de cookies, está la analítica
+completa: [ANALITICA.md](ANALITICA.md).
+
 ## Cómo funciona
 
 1. Traefik tiene el registro de accesos apagado en sus puntos de entrada. Cada
@@ -95,7 +98,8 @@ proyecto y el cliente de cada web. La lista no lleva el detalle por día.
 { "project": { "id": "prj_1", "name": "Web de Ejemplo" }, "client": { "id": "wsp_1", "name": "Ejemplo" } }
 ```
 
-`client` es la cuenta del proyecto y es `null` si no tiene.
+`client` es la cuenta del proyecto y es `null` si no tiene. `GET /api/visits/:id` añade
+`analytics`: si la web tiene también la analítica completa.
 
 ## Al actualizar a la 0.57.0
 

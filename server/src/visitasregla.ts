@@ -33,3 +33,12 @@ export function rutasMedidas(service: Pick<ServiceRow, 'config'>): string[] {
   const { visitasSolo } = service.config as { visitasSolo?: string[] };
   return [...new Set(visitasSolo ?? [])].filter((r) => RUTA_MEDIDA_RE.test(r)).sort();
 }
+
+/**
+ * ¿Tiene esta web la analítica completa, con aviso de cookies
+ * (docs/ANALITICA.md)? Solo las que un administrador marca como propias. Las de
+ * clientes necesitan que lo elija el cliente y el contrato 1.2.
+ */
+export function mideRecorridos(service: Pick<ServiceRow, 'type' | 'slug' | 'config' | 'project_id'>): boolean {
+  return (service.config as { analitica?: 'propia' }).analitica === 'propia' && mideVisitas(service);
+}

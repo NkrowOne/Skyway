@@ -107,6 +107,7 @@ interface FormState {
   autoDeploy: boolean;
   autoImportEnv: boolean;
   visitas: boolean;
+  analitica: boolean;
   healthcheckPath: string;
   replicas: string;
   volumePaths: string[];
@@ -144,6 +145,7 @@ function formFromService(service: Service): FormState {
     autoDeploy: (cfg as any).autoDeploy !== false,
     autoImportEnv: cfg.autoImportEnv !== false,
     visitas: !!cfg.visitas,
+    analitica: cfg.analitica === 'propia',
     healthcheckPath: cfg.healthcheckPath ?? '',
     replicas: String((cfg as any).replicas ?? 1),
     volumePaths: ((cfg as any).volumes ?? []).map((v: { containerPath: string }) => v.containerPath),
@@ -302,6 +304,7 @@ export default function ServiceSettingsTab({
               deployStrategy: form.deployStrategy,
               stopCommand: form.stopCommand.trim() || null,
               visitas: form.visitas,
+              ...(isAdmin ? { analitica: form.analitica ? 'propia' : null } : {}),
             }
           : {}),
       };
@@ -624,13 +627,30 @@ export default function ServiceSettingsTab({
                 className="mt-0.5 h-[15px] w-[15px] shrink-0 accent-acc max-sm:h-4 max-sm:w-4"
               />
               <span className="text-sm">
-                <span className="font-medium">Contar las visitas de esta web</span>
+                <span className="font-medium">Recuento de visitas</span>
                 <span className="mt-1 block text-xs leading-relaxed text-subtle">
                   Se cuentan en el servidor, sin cookies y sin guardar la IP. El cliente las consulta en su Área de clientes cuando ha
                   aceptado el contrato de encargo.
                 </span>
               </span>
             </label>
+            {isAdmin && form.visitas && (
+              <label className="mt-2 flex cursor-pointer items-start gap-2.5 rounded-lg border border-line bg-surface px-3 py-2.5">
+                <input
+                  type="checkbox"
+                  checked={form.analitica}
+                  onChange={(e) => set('analitica', e.target.checked)}
+                  className="mt-0.5 h-[15px] w-[15px] shrink-0 accent-acc max-sm:h-4 max-sm:w-4"
+                />
+                <span className="text-sm">
+                  <span className="font-medium">Analítica completa, con aviso de cookies</span>
+                  <span className="mt-1 block text-xs leading-relaxed text-subtle">
+                    Visitantes únicos y recorridos, con cookies aceptadas. Solo para webs propias: la web tiene que cargar el
+                    programa de medición y publicar su política de cookies. Se aplica sin desplegar.
+                  </span>
+                </span>
+              </label>
+            )}
           </SectionCard>
         )}
 

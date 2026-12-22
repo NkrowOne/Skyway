@@ -152,6 +152,8 @@ export interface GitConfig {
    * no llega al registro de accesos. Ausente = toda la web.
    */
   visitasSolo?: string[];
+  /** Analítica completa, con aviso de cookies, de una web propia (`visitasregla.ts`). Solo un administrador. */
+  analitica?: 'propia';
   hostPort?: number | null;
   cpus?: number | null;
   memoryMb?: number | null;
@@ -283,6 +285,8 @@ export interface ImageConfig {
    * no llega al registro de accesos. Ausente = toda la web.
    */
   visitasSolo?: string[];
+  /** Analítica completa, con aviso de cookies, de una web propia (`visitasregla.ts`). Solo un administrador. */
+  analitica?: 'propia';
   hostPort?: number | null;
   cpus?: number | null;
   memoryMb?: number | null;
