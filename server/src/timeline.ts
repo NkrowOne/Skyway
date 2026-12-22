@@ -400,6 +400,7 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
   renewal_reminder_sent: { cat: 'email', admin: 'Recordatorio de renovación enviado al cliente', cliente: fijo('Recordatorio de renovación enviado por correo') },
   mailbox_full_notice_sent: { cat: 'email', admin: 'Aviso de buzón casi lleno enviado al cliente', cliente: fijo('Aviso de buzón casi lleno enviado por correo') },
   renewal_reminder_failed: { cat: 'email', admin: 'Recordatorio de renovación al cliente fallido' },
+  domain_transferred_in: { cat: 'billing', admin: 'Dominio trasladado a Nubimio añadido a la cuenta', cliente: fijo('Dominio trasladado a Nubimio') },
   domain_renewed: { cat: 'billing', admin: 'Dominio renovado tras el cobro', cliente: fijo('Dominio renovado') },
   domain_renewal_failed: { cat: 'billing', admin: 'Renovación del dominio fallida' },
   domain_fee_ended: { cat: 'billing', admin: 'Cuota del dominio cancelada: ha caducado sin pagar' },

@@ -45,23 +45,6 @@ export const MUESTRAS: { id: string; titulo: string; antes?: Antes; msg: Omit<Br
     },
   },
   {
-    id: 'alta-web-traslado-es',
-    titulo: 'Instrucciones de traslado de un .es (cliente)',
-    msg: {
-      kind: 'alta_web',
-      subject: 'Traslado del dominio clinica-ejemplo.es',
-      label: 'Dominio',
-      preheader: 'Instrucciones para trasladar tu dominio .es a otro proveedor.',
-      heading: 'Traslado de tu dominio',
-      paragraphs: [
-        'Hola, Laura Martín:',
-        'Los dominios .es no utilizan código de traslado. Para llevar tu dominio a otro proveedor, solicita el traslado en el proveedor nuevo.',
-        'Recibirás un correo en esta dirección, que es la del titular del dominio, para confirmarlo. El traslado se completa en unos días.',
-      ],
-      details: [{ label: 'Dominio', value: 'clinica-ejemplo.es' }],
-    },
-  },
-  {
     id: 'alta-web-codigo-traslado',
     titulo: 'Código de traslado del dominio (cliente)',
     msg: {

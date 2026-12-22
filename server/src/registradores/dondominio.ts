@@ -264,6 +264,18 @@ export async function estaEnCuentaDd(cred: DdCredenciales, dominio: string): Pro
   }
 }
 
+/** Estado, caducidad y referencia de un dominio de la cuenta; null si no está en ella. */
+export async function dominioEnCuentaDd(cred: DdCredenciales, dominio: string): Promise<{ estado: string; expiraMs: number | null; referencia: string | null } | null> {
+  try {
+    const data = await llamar(cred, 'domain/getinfo', { domain: dominio, infoType: 'status' });
+    if (String(data.name ?? '').toLowerCase() !== dominio) return null;
+    return { estado: String(data.status ?? ''), expiraMs: caducidadDe(data), referencia: data.domainID == null ? null : String(data.domainID) };
+  } catch (e) {
+    if (e instanceof DdError && e.tipo === 'proveedor') return null;
+    throw e;
+  }
+}
+
 export async function codigoTrasladoDd(cred: DdCredenciales, dominio: string): Promise<string | null> {
   const data = await llamar(cred, 'domain/getauthcode', { domain: dominio });
   return typeof data.authcode === 'string' && data.authcode ? data.authcode : null;

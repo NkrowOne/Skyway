@@ -4146,6 +4146,28 @@ seguir: repetir no duplica nada.
   aparte del dominio se cancela, se rechaza o caduca sin pagar, el alta vuelve a
   `esperando_dominio` y el cliente recibe otra vez el correo para elegir
   (`altaextra.ts`).
+- **Cortes y reanudación**: cualquier paso se puede cortar y repetir. La web
+  cuenta como hecha solo con `web_at` (archivos enteros y despliegue pedido) y su
+  DNS con `dns_web_at`; un despliegue fallido se repite. La intención de crear un
+  buzón se anota antes de pedirlo: si Mailway responde que ya existe, se recupera
+  el de esta alta, y uno que el cliente ya utilizaba conserva su contraseña. Con
+  Mailway detenido, la web se publica igual. `altaweb-cortes.test.ts` corta cada
+  operación externa antes y después de hacerla: una operación nueva se añade ahí.
+- **`hecho` es lo comprobado**: la web contesta en su dominio (`sondaweb.ts`), el
+  DNS del correo está completo y el cliente ha recibido el correo final. Un correo
+  imprescindible que no sale se reintenta; el alta no avanza sin él.
+- **Avisos de retraso** (`alta_web_retraso:<alta>`): uno por paso, al cuarto
+  intento fallido o a las 6 horas publicando, con lo que falta. No cuenta la
+  espera al cliente. Se cierra al resolverse. El cliente lo ve en su página
+  desde ese momento (`retrasada`) y, si pasa de un día, recibe un único correo
+  por alta (`retraso_cliente_at`); no, si lo pendiente es suyo.
+- **El nombre se pierde antes de comprarlo** (ocupado o más caro que el tope): el
+  alta vuelve a la elección y el cliente recibe otros nombres. Un sobrecoste ya
+  cobrado (`sobrecoste_pagado_cents`) se descuenta del siguiente y la
+  administración recibe un aviso para revisar la diferencia.
+- **Sin saldo en Dondominio**: la compra se repite cada media hora sin límite de
+  intentos, con una alerta crítica hasta la recarga.
+- **Dominio cobrado que ningún alta espera**: avisa siempre (`avisarExtraTardio`).
 - **Modo**: `nuevo` (con la línea «Dominio nuevo», tipo `domain`), `propio` (el
   cliente ya tiene dominio) o `pendiente` (aún no lo ha dicho). El cliente
   elige en `/dominio/<token>` de la web o respondiendo al correo.
@@ -4167,11 +4189,19 @@ seguir: repetir no duplica nada.
 - **Registradores**: `.com` y similares por Cloudflare Registrar (API beta) y
   `.es` por Dondominio, con el cliente como titular y en la cuenta de Nubimio. El
   DNS va siempre en Cloudflare. Código de traslado: Dondominio por la API;
-  Cloudflare, a mano en su panel (la API no lo da); `.es` no usa código.
+  Cloudflare, a mano en su panel (la API no lo da). Un `.es` también lo necesita
+  desde el 19-11-2024 y caduca a los 10 días: si la API de Dondominio no lo da
+  (`es_sin_codigo`), se pide en su panel y no se escribe al cliente.
 - **Dominio propio**: solo el dominio registrable (nunca un subdominio). La web
   no se publica hasta que el DNS apunta aquí **y** Mailway ha comprobado la
   propiedad del dominio. El dominio se reclama con la regla de un cliente
   (`isAdmin: false`). Skyway nunca escribe en su DNS: le manda los datos.
+  Un servicio de correo público (gmail.com) o un nombre de la plataforma se
+  rechaza al escribirlo. El dominio no se crea en Mailway hasta que el cliente
+  demuestra que es suyo (`GET /api/integrations/propiedad`, Mailway con
+  `propiedadPrevia`): uno creado es local para el motor y dejaría de salir el
+  correo dirigido a él. Hasta entonces el cliente lo puede corregir
+  (`puedeCorregirDominio`, la misma ruta `/propio`).
 - **El correo del dominio propio va en dos fases**, porque cambiar el MX trae
   aquí todo el correo del dominio y una dirección sin buzón devolvería los
   mensajes. `preparar`: el cliente recibe los registros de la web y el TXT de
@@ -4356,7 +4386,18 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
   - El año entero se prueba día a día, con la fecha simulada, en
     `server/test/ciclo-anual.test.ts`.
 
-Auditoría: `renewal_reminder_sent|failed`, `domain_autorenew_off|on`, `domain_transferred_out`, `domain_transfer_undone`,
+- **Dominio trasladado a Nubimio** (`dominiotrasladado.ts`): el que ya tenía el
+  cliente paga la misma cuota anual. El traslado se hace a mano en el registrador
+  y después `POST /workspaces/:id/dominios-trasladados` lo añade: lee la caducidad
+  real (Dondominio, `domain/getinfo`; Cloudflare, `GET …/registrations/:dominio`),
+  lo guarda en `registros_dominio` y crea la cuota del producto `.es` o `.com` con
+  inicio en esa fecha. No compra, traslada ni renueva. Exige el contrato y las
+  condiciones de dominios aceptados, el traslado terminado y más de 31 días hasta
+  la caducidad. Sus servidores de nombres no se tocan. El año que paga Nubimio al
+  trasladar un `.com` se cobra antes, con un presupuesto de pago único y sin el
+  producto de dominio, que compraría uno nuevo.
+
+Auditoría: `renewal_reminder_sent|failed`, `domain_autorenew_off|on`, `domain_transferred_in`, `domain_transferred_out`, `domain_transfer_undone`,
 `domain_renewed`, `domain_fee_ended`, `domain_renewal_unpaid`, `domain_renewal_failed`,
 `dunning_mail_suspended|resumed`, `dunning_service_stopped|started`,
 `dunning_cut_failed`.
@@ -4785,6 +4826,7 @@ y el servicio del original.
 | DELETE | `/products/:id` | admin | borra el producto; si está contratado se **archiva** (conserva el histórico) |
 | GET | `/workspaces/:id/subscriptions` | manage | suscripciones y cargos pendientes de la cuenta, con el tipo (`category`) y el servicio (`service_group`) de su producto |
 | POST | `/workspaces/:id/subscriptions` | admin | suscribe la cuenta a un producto recurrente/por uso (`{productId, qty?, unitCents?, firstChargeMonths?}`; sin `firstChargeMonths` se aplican los meses del producto, y la suscripción nace con `started_at` en la fecha de la primera cuota); **rechaza los de pago único** (`flat_one_off`), que se añaden como cargo |
+| POST | `/workspaces/:id/dominios-trasladados` | admin | añade un dominio ya trasladado a Nubimio y su cuota anual (`{dominio, unitCents?}`; 0 = incluido en un plan). Solo lee el registrador. 409 con `sin_contrato`, `sin_producto`, `moneda`, `dominio_existente`, `no_trasladado`, `traslado_en_curso`, `caducidad_proxima` o `cuotas_sin_cuadrar`; 502 `registrador_*` si no contesta |
 | PATCH | `/subscriptions/:subId` | admin | cambia cantidad/precio/estado (pausar, cancelar). La que cobra el exceso de una cuenta `ampliable` con el techo sobre la cuota no se pausa, cancela ni elimina (409 `overage_product_required`) |
 | DELETE | `/subscriptions/:subId` | admin | elimina la suscripción |
 | POST | `/workspaces/:id/charges` | admin | añade un pago único al próximo ciclo (`{label?, qty?, unitCents?, taxRate?, productId?}`); con `productId` de catálogo autocompleta concepto, precio e IVA (una sola vez, no recurrente) |

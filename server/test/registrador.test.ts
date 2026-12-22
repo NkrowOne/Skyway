@@ -463,11 +463,14 @@ describe('registrarDominio', () => {
 });
 
 describe('código de traslado y panel', () => {
-  it('.es sin código, .com de Cloudflare a mano, .com de Dondominio por la API', async () => {
+  it('.es por la API o a mano, .com de Cloudflare a mano, .com de Dondominio por la API', async () => {
     expect(await obtenerCodigoTraslado('nada.com')).toEqual({ codigo: null, motivo: 'no_registrado' });
     dd.check.set('tienda.es', { available: true, price: 6.95 });
     await registrarDominio({ dominio: 'tienda.es', titular, maxCents: 1500, altaId: 'a1', workspaceId: 'w' });
     expect(await obtenerCodigoTraslado('tienda.es')).toEqual({ codigo: null, motivo: 'es_sin_codigo' });
+    // Desde el 19-11-2024 los .es también lo necesitan: si Dondominio lo da, se utiliza.
+    dd.authcodes.set('tienda.es', 'ES12345678');
+    expect(await obtenerCodigoTraslado('tienda.es')).toEqual({ codigo: 'ES12345678', motivo: 'ok' });
     cf.precios.set('tienda.com', { registrable: true, cost: '8.57' });
     await registrarDominio({ dominio: 'tienda.com', titular, maxCents: 1500, altaId: 'a2', workspaceId: 'w' });
     expect(await obtenerCodigoTraslado('tienda.com')).toEqual({ codigo: null, motivo: 'manual_cloudflare' });
