@@ -40,6 +40,8 @@ export type EstadoDocumento = 'borrador' | 'pendiente' | 'por_revisar' | 'firmad
 export const ESTADOS_DOCUMENTO = ['borrador', 'pendiente', 'por_revisar', 'firmado', 'rechazado', 'anulado', 'archivado'] as const satisfies readonly EstadoDocumento[];
 export type ClaseFichero = 'original' | 'firmado' | 'justificante';
 export const CLASES_FICHERO = ['original', 'firmado', 'justificante'] as const satisfies readonly ClaseFichero[];
+/** Cómo se nombra cada fichero en el historial. */
+const NOMBRE_FICHERO: Record<ClaseFichero, string> = { original: 'Documento original', firmado: 'Documento firmado', justificante: 'Justificante de firma' };
 
 export interface DocumentoRow {
   id: string;
@@ -747,7 +749,7 @@ export function marcarConservar(docId: string, conservar: boolean, actor: Actor)
 }
 
 export function registrarDescarga(docId: string, clase: ClaseFichero, actor: Actor): void {
-  evento(docId, 'descargado', actor, clase);
+  evento(docId, 'descargado', actor, NOMBRE_FICHERO[clase]);
 }
 
 // ---------------------------------------------------------------------------
