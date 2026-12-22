@@ -83,7 +83,7 @@ export const CLAUSULA_JURIDICA =
 export const PLANTILLAS: readonly Plantilla[] = [
   {
     tipo: 'encargo',
-    version: '1.1',
+    version: '1.2',
     clase: 'este contrato',
     subtitulo: 'Encargo del tratamiento, artículo 28 del RGPD',
     entrada: `Este contrato regula el tratamiento de datos personales que Nubimio realiza por cuenta del Cliente al prestarle el alojamiento de su sitio web y de su correo profesional, conforme al artículo 28 del Reglamento (UE) 2016/679 (en adelante, «RGPD») y a la Ley Orgánica 3/2018 (en adelante, «LOPDGDD»). Cualquier cambio se comunica por correo electrónico con treinta (30) días de antelación.{{#retroactivo}} Se aplica también a los datos tratados desde el inicio de los servicios, aunque sea anterior a la firma.{{/retroactivo}}
@@ -96,7 +96,7 @@ De una parte, como responsable del tratamiento, el «Cliente». De otra parte, N
     ],
     cuerpo: `## 1. Objeto
 
-Nubimio presta al Cliente el alojamiento de su sitio web y de su correo profesional. Para ello trata, por cuenta del Cliente, los datos personales contenidos en sus buzones y en los formularios y bases de datos de su sitio web.
+Nubimio presta al Cliente el alojamiento de su sitio web y de su correo profesional. Para ello trata, por cuenta del Cliente, los datos personales contenidos en sus buzones, en los formularios y bases de datos de su sitio web y en los textos e imágenes que entregue para publicarlos en él.
 
 ## 2. Duración
 
@@ -106,9 +106,13 @@ La de los servicios contratados.
 
 Almacenamiento, transmisión, copia de seguridad y, cuando el Cliente lo solicite, exportación y supresión de los datos, con la única finalidad de prestar los servicios contratados.
 
+Estadísticas de visitas. Por encargo del Cliente, Nubimio elabora totales diarios de las visitas a su sitio web y se los muestra en su Área de clientes. No utiliza cookies ni identificadores y no guarda la dirección IP para ese fin.
+
+Estadísticas detalladas. Solo si el Cliente las activa, y solo de los visitantes que lo acepten en el aviso de cookies, Nubimio trata por cuenta del Cliente un identificador al azar, las páginas recorridas y los datos técnicos de la visita, y conserva la prueba de ese consentimiento. No utiliza estos datos para fines propios ni los combina con los de otros sitios web.
+
 ## 4. Datos y personas afectadas
 
-Datos identificativos y de contacto, contenido de los correos electrónicos y de sus adjuntos y mensajes enviados a través de los formularios del sitio web. Personas afectadas: empleados, clientes, proveedores y contactos del Cliente. El Cliente no alojará categorías especiales de datos (artículo 9 del RGPD) sin comunicarlo antes a Nubimio.{{#juridico}}
+Datos identificativos y de contacto, contenido de los correos electrónicos y de sus adjuntos, mensajes enviados a través de los formularios del sitio web, textos e imágenes entregados para publicarlos y datos técnicos de conexión de quienes lo visitan. Personas afectadas: empleados, clientes, proveedores y contactos del Cliente y visitantes de su sitio web. El Cliente no alojará categorías especiales de datos (artículo 9 del RGPD) sin comunicarlo antes a Nubimio.{{#juridico}}
 
 ${CLAUSULA_JURIDICA}{{/juridico}}
 
@@ -166,7 +170,7 @@ Si Nubimio trata los datos para fines propios o infringe este contrato, será co
 - Acceso de administración con autenticación fuerte (llaves de acceso).
 - Contraseñas guardadas únicamente con una función de resumen (hash).
 - Aislamiento de cada servicio.
-- Copias de seguridad externas, cifradas antes de salir del servidor con una clave que el proveedor de almacenamiento no tiene, y pruebas periódicas de restauración.
+- Copias de seguridad externas, cifradas antes de salir del servidor con una clave que el proveedor de almacenamiento no tiene, y comprobación mensual de que las copias pueden leerse enteras.
 - Registro de los accesos de administración.
 - Actualizaciones de seguridad aplicadas de forma periódica.
 - Procedimiento de gestión y notificación de violaciones de la seguridad.

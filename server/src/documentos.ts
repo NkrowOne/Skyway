@@ -812,6 +812,7 @@ export async function avisarCliente(docId: string, actor: Actor): Promise<{ avis
       { label: 'Referencia', value: d.referencia },
     ],
     action: { label: 'Leer y firmar', url },
+    footnote: `El equipo de ${brandName()}`,
   });
   if (!r.ok) return { avisado: false, motivo: `No se ha podido enviar el correo: ${r.error}` };
   evento(docId, 'avisado', actor, `Correo a ${owner.email}`);
