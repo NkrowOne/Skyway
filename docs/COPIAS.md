@@ -569,6 +569,9 @@ Skyway y Mailway cambian; las copias se pensaron para eso:
   estable: saca de la copia elegida su `copias.sh` y es ese el que restaura.
   Una copia de hace dos años se restaura con las herramientas de hace dos
   años, y el código de Skyway y Mailway de esa fecha.
+- **Puertos 80 y 443 libres.** Si en el servidor nuevo los usa otro programa
+  (Apache, nginx), la restauración no empieza y dice cuál es: se detiene ese
+  programa y se repite la orden.
 - **Restaurar y después actualizar.** En un servidor nuevo todo vuelve en su
   versión; luego `skyway update` y `mailway update` lo llevan a la actual con
   sus migraciones, que solo avanzan. Una copia con el motor de correo 0.15

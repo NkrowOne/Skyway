@@ -249,7 +249,18 @@ services:
     dns: ["127.0.0.1"]
 YAML
 COMMIT_SKYWAY="$(git -C "$SRV/Skyway" rev-parse HEAD)"
-( cd "$SRV/Skyway" && docker compose up -d --build ) > "$TMP/skyway.log" 2>&1 || { tail -n 30 "$TMP/skyway.log" >&2; abortar "Skyway no se ha instalado."; }
+instalar_skyway() { ( cd "$SRV/Skyway" && docker compose up -d --build ) > "$TMP/skyway.log" 2>&1; }
+puertos_ocupados() { ss -Htanp '( sport = :80 or sport = :443 )'; }
+puertos_libres() { [[ -z "$(puertos_ocupados)" ]]; }
+if ! instalar_skyway; then
+  tail -n 30 "$TMP/skyway.log" >&2
+  grep -q 'address already in use' "$TMP/skyway.log" || abortar "Skyway no se ha instalado."
+  # Las máquinas de la CI son compartidas: otro programa puede tener un momento
+  # el 80 o el 443. Se deja dicho cuál es y se reintenta una vez.
+  printf 'Puerto ocupado por un programa ajeno a la prueba:\n%s\n' "$(puertos_ocupados)" >&2
+  esperar 60 puertos_libres || abortar "Los puertos 80 y 443 siguen ocupados: la prueba no puede empezar."
+  instalar_skyway || { tail -n 30 "$TMP/skyway.log" >&2; abortar "Skyway no se ha instalado."; }
+fi
 esperar 120 panel_en_marcha || abortar "El panel de Skyway no responde."
 GIT_LOCAL="git://$(docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' skyway-edge):$PUERTO_GIT"
 api POST /auth/setup "{\"email\":\"admin@$DOMINIO\",\"password\":\"prueba-Larga-123\"}" | jq -e '.user.id' >/dev/null || abortar "No se ha creado la cuenta de administración."

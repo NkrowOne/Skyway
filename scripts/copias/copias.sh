@@ -2344,11 +2344,25 @@ aplicar_parche_local() {
   fi
 }
 
+# Con otro servidor web (Apache, nginx) en el 80 o el 443, Traefik no arranca.
+# Se comprueba antes de bajar la copia, y no con todo ya restaurado.
+exigir_puertos_web() {
+  command -v ss >/dev/null 2>&1 || return 0
+  # Un Traefik de una restauración que se cortó: es el que va a sustituirse.
+  if docker inspect skyway-traefik >/dev/null 2>&1; then return 0; fi
+  local ocupados programas
+  ocupados="$(ss -Hltnp '( sport = :80 or sport = :443 )' 2>/dev/null || true)"
+  [[ -n "$ocupados" ]] || return 0
+  programas="$(grep -oE '\(\("[^"]+"' <<< "$ocupados" | tr -d '("' | sort -u | paste -sd ' ' || true)"
+  die "Skyway necesita los puertos 80 y 443, y ya los usa otro programa${programas:+ ($programas)}. Detenlo y repite la restauración: no se ha cambiado nada."
+}
+
 restaurar_todo() {
   local sin_dns="$1" sin_redesplegar="$2" ip_nueva="$3"
   need git; need curl
   local nuevo=1
   docker inspect skyway >/dev/null 2>&1 && nuevo=0
+  if [[ "$nuevo" == 1 ]]; then exigir_puertos_web; fi
   titulo "Restaurar TODO"
   info "$(resumen_copia)"
   jq -r '"Proyectos: \([(.skyway.inventario.proyectos // [])[] | .nombre] | join(", "))", "Correo: \(if .mailway then "sí" else "no" end)"' "$MANIFIESTO" >&2

@@ -588,6 +588,13 @@ limpiar_servidor() {
 cp "$SRV/Skyway/scripts/copias/restaurar.sh" "$TMP/restaurar.sh"
 limpiar_servidor
 rm -f /tmp/copias-prueba-mailway.log
+mkdir -p "$TMP/vacia"
+python3 -m http.server 443 --bind 127.0.0.1 --directory "$TMP/vacia" > /dev/null 2>&1 & PID_443=$!
+for _ in $(seq 1 20); do [[ -n "$(ss -Hltn 'sport = :443')" ]] && break; sleep 0.5; done
+comprobar "Con el puerto 443 ocupado, no empieza y dice por quién" bash -c "! bash '$TMP/restaurar.sh' --datos '$TMP/datos.txt' --ip 198.51.100.7 -y > '$TMP/ocupado.log' 2>&1 && grep -q '80 y 443.*python3' '$TMP/ocupado.log'"
+comprobar "y no ha tocado nada" test ! -e "$SRV/Skyway"
+kill "$PID_443"; wait "$PID_443" 2>/dev/null || true
+rm -rf "$COPIAS_CONFIG_DIR" "$COPIAS_ESTADO_DIR"
 bash "$TMP/restaurar.sh" --datos "$TMP/datos.txt" --ip 198.51.100.7 -y > "$TMP/nuevo.log" 2>&1 || { cat "$TMP/nuevo.log"; mal "restaurar.sh ha fallado"; }
 comprobar "El código de Skyway vuelve en su commit" test "$(git -C "$SRV/Skyway" rev-parse HEAD 2>/dev/null)" = "$COMMIT_SKYWAY"
 comprobar "La rama de Skyway vuelve a seguir a GitHub" test "$(git -C "$SRV/Skyway" rev-parse --abbrev-ref '@{u}' 2>/dev/null)" = origin/main
