@@ -1075,10 +1075,11 @@ export function portalQuoteView(q: QuoteRow): PortalQuote {
   };
 }
 
-export function portalQuoteSummaries(workspaceId: string): PortalQuoteSummary[] {
+export function portalQuoteSummaries(workspaceId: string, limite = 50): PortalQuoteSummary[] {
   const rows = negocioAll<QuoteRow>(
-    "SELECT * FROM quotes WHERE workspace_id = ? AND status NOT IN ('draft','cancelled') AND version > 0 ORDER BY COALESCE(sent_at, created_at) DESC LIMIT 50",
+    "SELECT * FROM quotes WHERE workspace_id = ? AND status NOT IN ('draft','cancelled') AND version > 0 ORDER BY COALESCE(sent_at, created_at) DESC LIMIT ?",
     workspaceId,
+    limite,
   );
   return rows.map((q) => {
     const c = q.status === 'accepted' ? acceptedContent(q) : sentContent(q);

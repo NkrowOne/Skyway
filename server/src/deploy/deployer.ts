@@ -26,6 +26,7 @@ import {
   getSetting,
   takeInterruptedDeployments,
 } from '../db';
+import { limpiarCacheCompilacion } from '../cachecompilacion';
 import {
   AUTODEPLOY_ALERT_TYPE,
   ESTRATEGIA_ALERT_TYPE,
@@ -617,6 +618,10 @@ async function runDeployment(deploymentId: string): Promise<void> {
     updateDeployment(deploymentId, { finished_at: now() });
     emitDeploy(deploymentId, { type: 'done', status: 'success' });
     publishFeed(deploymentId);
+
+    // Lo que esta compilación ha reutilizado acaba de renovar su fecha: es el
+    // momento de quitar la caché que ya no usa nadie. Sin esperarla.
+    if ((service.type === 'git' || esWebSubida(service)) && !deployment.image_tag) void limpiarCacheCompilacion();
 
     // Un despliegue correcto resuelve todas las alertas abiertas previas del servicio (caídas, fallos de deploy, memoria, etc.).
     // Menos la del sondeo del auto-deploy: un despliegue correcto (una vuelta

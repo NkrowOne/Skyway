@@ -192,6 +192,36 @@ export async function renovacionManualDd(cred: DdCredenciales, dominio: string):
   await llamar(cred, 'domain/update', { domain: dominio, updateType: 'renewalMode', renewalMode: 'manual' });
 }
 
+/**
+ * Servidores de nombres que tiene el dominio en Dondominio (`domain/getinfo`
+ * con `infoType: nameservers`), en minúsculas. Se aceptan las dos formas en que
+ * puede venir la lista: textos o filas con `name`.
+ */
+export async function nameserversDd(cred: DdCredenciales, dominio: string): Promise<string[]> {
+  const data = await llamar(cred, 'domain/getinfo', { domain: dominio, infoType: 'nameservers' });
+  const lista = Array.isArray(data.nameservers) ? data.nameservers : Array.isArray(data.domains?.[0]?.nameservers) ? data.domains[0].nameservers : [];
+  return lista
+    .map((n: unknown) => (typeof n === 'string' ? n : typeof (n as { name?: unknown })?.name === 'string' ? (n as { name: string }).name : ''))
+    .map((n: string) => n.trim().toLowerCase().replace(/\.$/, ''))
+    .filter(Boolean);
+}
+
+const HOST_NS_RE = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])$/;
+
+/** ¿Es un nombre de host completo? Sin comas ni espacios: la lista viaja separada por comas. */
+export function nameserverValido(ns: string): boolean {
+  return HOST_NS_RE.test(ns);
+}
+
+/** Pone los servidores de nombres (`domain/update`, `updateType: nameservers`, de 2 a 7 separados por comas). */
+export async function ponerNameserversDd(cred: DdCredenciales, dominio: string, nameServers: string[]): Promise<void> {
+  // Cada uno se valida antes de unirlos: una coma colada añadiría un servidor ajeno.
+  if (nameServers.length < 2 || nameServers.length > 7 || !nameServers.every(nameserverValido)) {
+    throw new DdError('Los servidores de nombres no son válidos.', 'proveedor');
+  }
+  await llamar(cred, 'domain/update', { domain: dominio, updateType: 'nameservers', nameservers: nameServers.join(',') });
+}
+
 /** Caducidad actual del dominio en Dondominio (null si no la da). */
 export async function caducidadDd(cred: DdCredenciales, dominio: string): Promise<number | null> {
   const data = await llamar(cred, 'domain/getinfo', { domain: dominio, infoType: 'status' });

@@ -1170,6 +1170,9 @@ export function initDb(): void {
   // Documentos aceptados al contratar: contrato de encargo y condiciones de dominios (bloque propio al final).
   ensureAceptacionesLegalesSchema();
 
+  // Exportaciones de los datos de una cuenta (RGPD 1, bloque propio al final).
+  ensureExportacionesSchema();
+
   // Transferencias recibidas en Qonto y su conciliación (bloque propio al final).
   ensureQontoSchema();
 }
@@ -2608,7 +2611,7 @@ export function lastBuiltCommitSha(serviceId: string): string | null {
   const row = stmt(
     `SELECT commit_sha FROM deployments
       WHERE service_id = ? AND commit_sha IS NOT NULL AND status IN ('success', 'queued', 'building', 'deploying')
-      ORDER BY created_at DESC LIMIT 1`,
+      ORDER BY created_at DESC, rowid DESC LIMIT 1`,
   ).get(serviceId) as { commit_sha: string } | undefined;
   return row?.commit_sha ?? null;
 }
@@ -2624,7 +2627,7 @@ export function lastAttemptedCommitSha(serviceId: string): string | null {
   const row = stmt(
     `SELECT commit_sha FROM deployments
       WHERE service_id = ? AND commit_sha IS NOT NULL
-      ORDER BY created_at DESC LIMIT 1`,
+      ORDER BY created_at DESC, rowid DESC LIMIT 1`,
   ).get(serviceId) as { commit_sha: string } | undefined;
   return row?.commit_sha ?? null;
 }
@@ -6203,6 +6206,9 @@ export function revokeCaptacionKey(keyId: string): boolean {
 function ensureRenovacionesSchema(): void {
   ensureColumn('registros_dominio', 'expira_at', 'INTEGER');
   ensureColumn('registros_dominio', 'renovacion_auto', 'TEXT');
+  // Servidores de nombres comprobados en Dondominio (null: falta comprobarlo) y correcciones hechas.
+  ensureColumn('registros_dominio', 'ns_comprobado_at', 'INTEGER');
+  ensureColumn('registros_dominio', 'ns_correcciones', 'INTEGER NOT NULL DEFAULT 0');
   db.exec(`
     CREATE TABLE IF NOT EXISTS recordatorios_renovacion (
       id TEXT PRIMARY KEY,
@@ -6607,6 +6613,33 @@ function ensureAceptacionesLegalesSchema(): void {
   `);
 }
 // ---------- fin de Documentos legales ----------
+// ---------- Exportaciones de los datos de una cuenta ----------
+// RGPD 1. La lógica, en `exportaciones.ts`. Función propia para que, al partir
+// `db.ts` por áreas, se mueva entera.
+function ensureExportacionesSchema(): void {
+  db.exec(`
+    -- Exportaciones de los datos de una cuenta (RGPD 1, exportaciones.ts). Sin
+    -- clave foránea: la fila (fecha, tamaño y huella) es la prueba de la entrega
+    -- y se conserva aunque la cuenta se suprima. El ZIP se borra al caducar.
+    CREATE TABLE IF NOT EXISTS exportaciones (
+      id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL,
+      estado TEXT NOT NULL CHECK (estado IN ('preparando', 'lista', 'error', 'caducada')),
+      motivo TEXT,
+      bytes INTEGER,
+      sha256 TEXT,
+      pedida_por TEXT NOT NULL,
+      via TEXT NOT NULL CHECK (via IN ('admin', 'portal')),
+      created_at INTEGER NOT NULL,
+      lista_at INTEGER,
+      expires_at INTEGER,
+      descargada_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_exportaciones_ws ON exportaciones(workspace_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_exportaciones_estado ON exportaciones(estado, expires_at);
+  `);
+}
+// ---------- fin de Exportaciones ----------
 // ---------- Transferencias recibidas en Qonto ----------
 // Un ingreso por movimiento de Qonto (`qonto_id` único): es lo que impide
 // imputar dos veces la misma transferencia. La lógica, en `transferencias.ts`.
