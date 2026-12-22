@@ -13,6 +13,7 @@
  * el cambio de IP tras restaurar las copias externas en otro servidor
  * (`tools/copias.ts repuntar`), que solo se ejecuta desde la terminal.
  */
+import { guardarSecreto, leerSecreto } from './ajustessecretos';
 import { z } from 'zod';
 import { CloudflareClient, CloudflareError, URL_CREAR_TOKEN, pistaToken } from './cloudflare';
 import { getSetting, setSetting } from './db';
@@ -70,7 +71,7 @@ export function validarFormatoToken(token: string): string {
 
 /** Token guardado. Solo para el DNS automático y el cambio de IP tras restaurar: nunca sale del servidor. */
 export function tokenCloudflareGuardado(): string | null {
-  return getSetting(CLOUDFLARE_SETTING.token) || null;
+  return leerSecreto('cloudflare.token') || null;
 }
 
 export function cloudflareConfigurado(): boolean {
@@ -136,7 +137,7 @@ export async function guardarTokenCloudflare(
   const token = validarFormatoToken(tokenCrudo);
   const zones = await verificar(token);
   const antes = tokenCloudflareGuardado();
-  setSetting(CLOUDFLARE_SETTING.token, token);
+  guardarSecreto('cloudflare.token', token);
   setSetting(CLOUDFLARE_SETTING.zones, JSON.stringify(zones));
   anotarErrorCloudflare(null);
   const cambiado = antes !== token;
@@ -152,7 +153,8 @@ export async function guardarTokenCloudflare(
 
 /** Borra el token y lo que se sabía de él. Devuelve si había alguno. */
 export function borrarTokenCloudflare(auditar: AuditarCloudflare): boolean {
-  const habia = !!tokenCloudflareGuardado();
+  // También el que ya no se puede descifrar: borrarlo deja rastro igual.
+  const habia = !!getSetting(CLOUDFLARE_SETTING.token);
   for (const key of Object.values(CLOUDFLARE_SETTING)) setSetting(key, null);
   if (habia) auditar('cloudflare_token_removed', { type: 'system', id: 'cloudflare', detail: 'token eliminado' });
   return habia;
