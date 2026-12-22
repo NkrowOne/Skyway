@@ -37,7 +37,7 @@ export interface DocumentoPdf {
   partes?: ParteDocumento[];
   cuerpo: string;
   /** Recuadros para firmar en papel, uno por parte, con el nombre de quien firma. */
-  firmas?: { rotulo: string; nombre: string; detalle: string }[];
+  firmas?: { rotulo: string; nombre: string; detalle: string; /** Aquí va la firma del titular (`firmapdf.ts`). */ nuestra?: boolean }[];
   /** Frase antes de los recuadros. */
   cierre?: string;
   /** Izquierda del pie de cada página. */
@@ -147,6 +147,8 @@ function lineasDe(texto: string, max: number, tam: number, negrita = false): Tro
 
 export async function renderDocumentoPdf(d: DocumentoPdf): Promise<Buffer> {
   const paginas: string[][] = [];
+  /** Página y recuadro donde se estampará la firma del titular. */
+  let recuadro: { pagina: number; caja: string } | null = null;
   let ops: string[] = [];
   let y = 0;
 
@@ -330,6 +332,7 @@ export async function renderDocumentoPdf(d: DocumentoPdf): Promise<Buffer> {
       texto(x, inicio, f.rotulo, 11, true);
       ops.push(`q ${POZO} rg ${n(x)} ${n(inicio - 78)} ${n(col)} 66 re f Q`);
       raya(x + 12, x + col - 12, inicio - 64, TINTA_2, 0.5);
+      if (f.nuestra) recuadro = { pagina: paginas.length - 1, caja: [x + 12, inicio - 76, col - 24, 62].map(n).join(' ') };
       let cy = inicio - 90;
       texto(x, cy, 'Firma y fecha. En línea, constan en el justificante.', 8, false, TINTA_2);
       cy -= 16;
@@ -356,7 +359,7 @@ export async function renderDocumentoPdf(d: DocumentoPdf): Promise<Buffer> {
     textoDer(numero, 44, 7.5, false, TINTA_2);
   });
 
-  return serializar(paginas, d);
+  return serializar(paginas, d, recuadro);
 }
 
 async function flujo(contenido: Buffer, extra = ''): Promise<Buffer> {
@@ -375,7 +378,7 @@ function fuentePdf(f: FuentePdf, descriptor: number, fichero: number): [string, 
 }
 
 /** Monta el fichero: objetos, tabla xref con los offsets reales y trailer. */
-async function serializar(paginas: string[][], d: DocumentoPdf): Promise<Buffer> {
+async function serializar(paginas: string[][], d: DocumentoPdf, recuadro: { pagina: number; caja: string } | null): Promise<Buffer> {
   const objetos: (string | Buffer)[] = [];
   // 1 catálogo, 2 páginas, 3-5 fuente normal, 6-8 negrita, 9 información y,
   // desde el 10, pares (contenido, página).
@@ -390,7 +393,7 @@ async function serializar(paginas: string[][], d: DocumentoPdf): Promise<Buffer>
   contenidos.forEach((c, i) => {
     objetos.push(c);
     objetos.push(
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${n(ANCHO)} ${n(ALTO)}] /Resources << /Font << /F1 3 0 R /F2 6 0 R >> >> /Contents ${numPagina(i) - 1} 0 R >>`,
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${n(ANCHO)} ${n(ALTO)}] /Resources << /Font << /F1 3 0 R /F2 6 0 R >> >>${recuadro?.pagina === i ? ` /NubimioFirma [${recuadro.caja}]` : ''} /Contents ${numPagina(i) - 1} 0 R >>`,
     );
   });
 

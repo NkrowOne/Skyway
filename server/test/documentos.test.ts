@@ -6,6 +6,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -47,6 +48,20 @@ type Metodo = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 const SAME_ORIGIN = { 'sec-fetch-site': 'same-origin' };
 const DIA = 86_400_000;
 const PDF = Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< >>\n%%EOF\n', 'latin1');
+/** Un PNG RGBA con un filtro distinto en cada fila, como los que escribe un editor de imágenes. */
+function pngDePrueba(ancho: number, alto: number): Buffer {
+  const trozo = (tipo: string, d: Buffer) => {
+    const largo = Buffer.alloc(4);
+    largo.writeUInt32BE(d.length);
+    return Buffer.concat([largo, Buffer.from(tipo, 'latin1'), d, Buffer.alloc(4)]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(ancho, 0);
+  ihdr.writeUInt32BE(alto, 4);
+  ihdr.set([8, 6, 0, 0, 0], 8);
+  const filas = Array.from({ length: alto }, (_, i) => Buffer.concat([Buffer.from([i % 5]), Buffer.alloc(ancho * 4, i)]));
+  return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), trozo('IHDR', ihdr), trozo('IDAT', zlib.deflateSync(Buffer.concat(filas))), trozo('IEND', Buffer.alloc(0))]);
+}
 const PDF_CERTIFICADO = Buffer.from('%PDF-1.4\n<< /Type /Sig /SubFilter /ETSI.CAdES.detached /ByteRange [0 1 2 3] >>\n%%EOF\n', 'latin1');
 
 let app: FastifyInstance;
@@ -424,6 +439,121 @@ describe('archivo', () => {
     const a = await call('POST', `/api/documentos/${r.json.documento.id}/archivar`, conSesion(), { visible: true });
     expect(a.json.documento).toMatchObject({ estado: 'archivado', visible: false });
     expect((await call('GET', '/api/documentos?internos=1', conSesion())).json.total).toBe(1);
+  });
+
+  it('la documentación interna va aparte, con su proveedor, su fecha y su vencimiento', async () => {
+    const pdf = PDF.toString('base64');
+    const datos = { tipo: 'proveedor_datos', tercero: 'Ejemplo Copias, Inc.', titulo: 'Acuerdo de ejemplo', version: '7', pdf };
+    expect((await call('POST', '/api/documentos/subir', conSesion(), { ...datos, fecha: '2026-02-30' })).status).toBe(400);
+    const d = (await call('POST', '/api/documentos/subir', conSesion(), { ...datos, fecha: '2025-03-04', vence: '2090-01-01' })).json.documento;
+    expect(d).toMatchObject({ estado: 'borrador', interno: true, tercero: datos.tercero, fechaDocumento: '2025-03-04', vence: '2090-01-01', workspaceId: null });
+    await call('POST', `/api/documentos/${d.id}/archivar`, conSesion(), {});
+
+    // La fecha y la búsqueda son las del documento, no las del día en que se guarda.
+    const [fila] = (await call('GET', '/api/documentos?internos=1&q=copias', conSesion())).json.filas;
+    expect(fila).toMatchObject({ id: d.id, tercero: datos.tercero, vence: '2090-01-01', fecha: Date.UTC(2025, 2, 4) });
+    const clientes = (await call('GET', '/api/documentos?internos=0&porPagina=100', conSesion())).json;
+    expect(clientes.filas.length).toBeGreaterThan(0);
+    expect(clientes.filas.every((f: Json) => f.workspace_id)).toBe(true);
+    // Un cliente no llega a ella por su Área.
+    expect((await call('GET', `${base()}/${d.id}`, portal())).status).toBe(404);
+  });
+
+  it('avisa una vez de cada vencimiento, 30 días antes, y otra si cambia', async () => {
+    const pdf = PDF.toString('base64');
+    const d = (await call('POST', '/api/documentos/subir', conSesion(), { tipo: 'proveedor', tercero: 'Ejemplo', titulo: 'Contrato que vence', vence: '2080-06-30', pdf })).json.documento;
+    await call('POST', `/api/documentos/${d.id}/archivar`, conSesion(), {});
+    const avisos = () => correo.avisos.filter((a) => a.subject.includes('Contrato que vence')).length;
+    await documentosTick(Date.UTC(2080, 4, 30, 12));
+    expect(avisos()).toBe(0);
+    await documentosTick(Date.UTC(2080, 4, 31, 12));
+    await documentosTick(Date.UTC(2080, 5, 2, 12));
+    expect(avisos()).toBe(1);
+
+    const interno = { tercero: 'Ejemplo', version: '2', fecha: null, vence: new Date().toISOString().slice(0, 10) };
+    const r = await call('PATCH', `/api/documentos/${d.id}`, conSesion(), { interno });
+    expect(r.json.documento.eventos.at(-1)).toMatchObject({ tipo: 'datos_internos' });
+    expect(r.json.documento.registroIntegro).toBe(true);
+    expect((await call('GET', '/api/documentos?internos=1&vencen=1', conSesion())).json.filas.map((f: Json) => f.id)).toEqual([d.id]);
+    await documentosTick();
+    expect(avisos()).toBe(2);
+  });
+
+  it('los datos internos no se cambian en el documento de un cliente', async () => {
+    const d = (await generar()).json.documento;
+    const r = await call('PATCH', `/api/documentos/${d.id}`, conSesion(), { interno: { tercero: 'X', version: '', fecha: null, vence: null } });
+    expect(r.status).toBe(409);
+    expect(getDocumento(d.id).version).toBe(d.version);
+  });
+
+  it('las brechas y las solicitudes de derechos se apuntan, se completan y no se borran', async () => {
+    const url = '/api/registros-proteccion';
+    expect((await call('GET', `${url}?clase=brecha`, conSesion())).json.registros).toEqual([]);
+    expect((await call('GET', `${url}?clase=brecha`, portal())).status).not.toBe(200);
+    expect((await call('POST', url, conSesion(), { clase: 'derecho', fecha: 'ayer', hechos: 'Acceso' })).status).toBe(400);
+    const r = await call('POST', url, conSesion(), { clase: 'derecho', fecha: '2026-12-01', hechos: 'Acceso a sus datos' });
+    expect(r.status).toBe(201);
+    const id = r.json.registro.id;
+    const c = await call('PATCH', `${url}/${id}`, conSesion(), { fecha: '2026-12-01', hechos: 'Acceso a sus datos', medidas: 'Copia enviada', cerrado: '2026-12-10' });
+    expect(c.json.registro).toMatchObject({ medidas: 'Copia enviada', cerrado: '2026-12-10' });
+    expect((await call('DELETE', `${url}/${id}`, conSesion())).status).toBe(404);
+    expect((await call('GET', `${url}?clase=derecho`, conSesion())).json.registros).toHaveLength(1);
+  });
+
+  it('la firma del titular va en lo que firma con su sesión, nunca en el borrador ni con otra persona', async () => {
+    const url = '/api/documentos/firma-titular';
+    const png = pngDePrueba(40, 50).toString('base64');
+    expect((await call('POST', url, conSesion(), { lugar: 'Madrid', png: PDF.toString('base64') })).json.code).toBe('invalid_image');
+    const guardada = await call('POST', url, conSesion(), { lugar: 'Madrid', png });
+    expect(guardada.status).toBe(201);
+    expect((await call('POST', url, conSesion(), { lugar: 'Madrid', png })).json.code).toBe('signature_exists');
+    // Ninguna respuesta lleva la imagen, y en el disco está cifrada.
+    expect(Object.keys((await call('GET', url, conSesion())).json.firma).sort()).toEqual(['creado_por', 'created_at', 'lugar', 'sha256', 'user_id']);
+    expect(fs.readFileSync(path.join(config.dataDir, 'documentos', 'firma-titular.enc')).includes('IHDR')).toBe(false);
+
+    const g = (await generar()).json.documento;
+    const borrador = await leerFichero(g.id, 'original');
+    expect(borrador.includes('/Firma ')).toBe(false);
+    // Dos envíos a la vez: uno firma y el otro se rechaza sin tocar el fichero.
+    const [a, b] = await Promise.all([1, 2].map(() => call('POST', `/api/documentos/${g.id}/enviar`, conSesion(), { firmo: true })));
+    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    const enviado = await leerFichero(g.id, 'original');
+    expect(enviado.subarray(0, borrador.length).equals(borrador)).toBe(true);
+    expect(enviado.includes('/XObject << /Firma ')).toBe(true);
+    expect(errorPdf(enviado)).toBeNull();
+    expect(registroIntegro(g.id)).toBe(true);
+    const nuestra = firmasDe(g.id).find((f) => f.parte === 'nubimio')!;
+    expect(nuestra.sha256).toBe(huella((await call('GET', `/api/documentos/${g.id}`, conSesion())).json.documento));
+    expect(nuestra.declaracion).toContain('imagen de su firma manuscrita');
+
+    // La firma es de otra persona: el contrato sale sin ella y no dice que la lleve.
+    negocioRun("UPDATE firma_titular SET user_id = 'otra'");
+    const sin = await pendiente();
+    expect((await leerFichero(sin.id, 'original')).includes('/XObject << /Firma ')).toBe(false);
+    expect(firmasDe(sin.id)[0].declaracion).not.toContain('manuscrita');
+
+    expect((await call('DELETE', url, { authorization: `Bearer ${skyToken}` })).status).toBe(403);
+    expect((await call('DELETE', url, conSesion())).status).toBe(200);
+    expect((await call('GET', url, conSesion())).json.firma).toBeNull();
+  });
+
+  it('un token de API solo guarda documentación interna', async () => {
+    const token = { authorization: `Bearer ${skyToken}` };
+    const pdf = PDF.toString('base64');
+    const subir = (cuerpo: Json) => call('POST', '/api/documentos/subir', token, { pdf, ...cuerpo });
+    expect((await subir({ tipo: 'otro', workspaceId: ws.id })).json.code).toBe('session_required');
+    expect((await subir({ tipo: 'empresa', workspaceId: ws.id })).json.code).toBe('session_required');
+    const deCliente = (await call('POST', '/api/documentos/subir', conSesion(), { tipo: 'evaluacion', workspaceId: ws.id, pdf })).json.documento;
+    expect((await call('POST', `/api/documentos/${deCliente.id}/archivar`, token, {})).status).toBe(403);
+    expect((await call('DELETE', `/api/documentos/${deCliente.id}`, token)).status).toBe(403);
+    expect((await call('DELETE', `/api/documentos/${deCliente.id}`, conSesion())).status).toBe(200);
+
+    const uno = await subir({ tipo: 'empresa', titulo: 'Alta de ejemplo' });
+    expect(uno.status).toBe(201);
+    expect((await call('DELETE', `/api/documentos/${uno.json.documento.id}`, token)).status).toBe(200);
+    const dos = (await subir({ tipo: 'empresa', titulo: 'Alta de ejemplo' })).json.documento;
+    expect((await call('POST', `/api/documentos/${dos.id}/archivar`, token, {})).json.documento.estado).toBe('archivado');
+    expect((await call('POST', `/api/documentos/${dos.id}/anular`, token, { motivo: 'Prueba' })).status).toBe(403);
   });
 
   it('los documentos necesarios salen del caso de la cuenta', async () => {

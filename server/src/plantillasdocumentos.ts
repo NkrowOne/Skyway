@@ -21,7 +21,7 @@ export interface TipoDocumento {
   seFirma: boolean;
   /** Legal aconseja certificado electrónico (nunca es obligatorio). */
   aconsejaCertificado?: boolean;
-  /** Es de Nubimio y no de un cliente (contratos con proveedores). */
+  /** Documentación interna: es de Nubimio y no de un cliente. Nunca sale en un Área de clientes. */
   interno?: boolean;
 }
 
@@ -34,6 +34,9 @@ export const TIPOS_DOCUMENTO: readonly TipoDocumento[] = [
   { id: 'renuncia_copia', titulo: 'Renuncia a la copia de los datos', ayuda: 'El cliente se va y no quiere la copia de sus datos.', seFirma: true },
   { id: 'supresion', titulo: 'Certificado de supresión', ayuda: 'Se entrega al borrar los datos de un cliente.', seFirma: false },
   { id: 'proveedor', titulo: 'Contrato con un proveedor', ayuda: 'Contratos de Nubimio con quien nos presta un servicio.', seFirma: false, interno: true },
+  { id: 'proveedor_datos', titulo: 'Acuerdo de protección de datos con un proveedor', ayuda: 'El que exige el artículo 28 del RGPD a quien trata datos por encargo de Nubimio.', seFirma: false, interno: true },
+  { id: 'tramite', titulo: 'Trámite con un organismo', ayuda: 'Altas, comunicaciones y sus justificantes de registro.', seFirma: false, interno: true },
+  { id: 'empresa', titulo: 'Documento de la empresa', ayuda: 'Seguros, contrato de la oficina, análisis y otros documentos propios.', seFirma: false, interno: true },
   { id: 'otro', titulo: 'Otro documento', ayuda: 'Cualquier otro documento de la relación.', seFirma: true },
 ];
 
