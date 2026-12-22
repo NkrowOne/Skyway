@@ -173,7 +173,7 @@ export default function FaseTransicion({
         )}
         {correo && (
           <p>
-            Desde ahora el correo se envía como @{m.toDomain}. Lo que llegue a @{m.fromDomain} sigue entrando en los mismos buzones.
+            Desde ahora el correo se envía como @{m.toDomain}. El correo que llegue a @{m.fromDomain} sigue entrando en los mismos buzones.
           </p>
         )}
       </div>

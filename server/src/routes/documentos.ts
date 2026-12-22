@@ -35,6 +35,7 @@ import {
   documentosDeCliente,
   documentosNecesarios,
   enviarAFirmar,
+  MAX_DETALLE,
   eventosDe,
   ficherosDe,
   firmarEnLinea,
@@ -247,7 +248,8 @@ export async function documentosRoutes(app: FastifyInstance): Promise<void> {
           { workspaceId: b.workspaceId, tipo: b.tipo, firmante: { nombre: b.nombre, nif: b.nif, calidad: b.calidad }, campos: b.campos, notas: b.notas },
           actorAdmin(req),
         );
-        apunta(req, 'documento_creado', d);
+        const distintos = eventosDe(d.id).some((e) => e.tipo === 'subencargados_distintos');
+        apunta(req, 'documento_creado', d, distintos ? 'subencargados distintos de los publicados' : '');
         return reply.code(201).send({ documento: fichaAdmin(d) });
       });
 
@@ -284,8 +286,8 @@ export async function documentosRoutes(app: FastifyInstance): Promise<void> {
 
       // Firma por Nubimio. `firmo` es la casilla de quien lo envía: sin ella no se firma nada.
       persona.post('/api/documentos/:id/enviar', async (req) => {
-        const b = valida(z.object({ firmo: z.literal(true, { errorMap: () => ({ message: 'Marca la casilla para firmar por Nubimio.' }) }), avisar: z.boolean().default(false) }), req.body);
-        const r = await enviarAFirmar(idDe(req), { avisar: b.avisar }, actorAdmin(req));
+        const b = valida(z.object({ firmo: z.literal(true, { errorMap: () => ({ message: 'Marca la casilla para firmar por Nubimio.' }) }), avisar: z.boolean().default(false), motivo: z.string().trim().max(500).default(''), mensaje: z.string().trim().max(MAX_DETALLE).default('') }), req.body);
+        const r = await enviarAFirmar(idDe(req), { avisar: b.avisar, motivo: b.motivo, mensaje: b.mensaje }, actorAdmin(req));
         apunta(req, 'documento_enviado', r.documento, r.avisado ? 'con aviso por correo' : 'sin aviso por correo');
         return { documento: fichaAdmin(r.documento), avisado: r.avisado, motivo: r.motivo };
       });
@@ -355,7 +357,7 @@ const fichaCliente = (d: DocumentoRow) => ({
 });
 
 const porCuenta = (max: number, windowMs: number) =>
-  rateLimit({ max, windowMs, key: (req) => `doc:${(req.params as { ws?: string }).ws ?? ''}`, code: 'rate_limited', message: 'Ha hecho demasiados intentos. Espere unos minutos.' });
+  rateLimit({ max, windowMs, key: (req) => `doc:${(req.params as { ws?: string }).ws ?? ''}`, code: 'rate_limited', message: 'Has hecho demasiados intentos. Espera unos minutos.' });
 
 /** Se llama dentro del plugin del portal, tras `requirePortalOwner`. */
 export async function portalDocumentosRoutes(cuenta: FastifyInstance): Promise<void> {
@@ -392,8 +394,8 @@ export async function portalDocumentosRoutes(cuenta: FastifyInstance): Promise<v
         z.object({
           ...firmanteSchema,
           codigo: z.string().transform((v) => v.replace(/\s+/g, '')).pipe(z.string().regex(/^\d{6}$/, 'El código tiene 6 cifras.')),
-          sha256: z.string().regex(/^[0-9a-f]{64}$/, 'Vuelva a cargar la página.'),
-          acepto: z.literal(true, { errorMap: () => ({ message: 'Marque la casilla para firmar.' }) }),
+          sha256: z.string().regex(/^[0-9a-f]{64}$/, 'Vuelve a cargar la página.'),
+          acepto: z.literal(true, { errorMap: () => ({ message: 'Marca la casilla para firmar.' }) }),
         }),
         req.body,
       );
@@ -417,8 +419,8 @@ export async function portalDocumentosRoutes(cuenta: FastifyInstance): Promise<v
       const b = valida(
         z.object({
           ...firmanteSchema,
-          metodo: z.enum(['certificado', 'papel'], { errorMap: () => ({ message: 'Indique cómo lo ha firmado.' }) }).optional(),
-          acepto: z.literal(true, { errorMap: () => ({ message: 'Acepte la declaración para enviarlo.' }) }),
+          metodo: z.enum(['certificado', 'papel'], { errorMap: () => ({ message: 'Indica cómo lo has firmado.' }) }).optional(),
+          acepto: z.literal(true, { errorMap: () => ({ message: 'Acepta la declaración para enviarlo.' }) }),
           pdf: pdfSchema,
         }),
         req.body,

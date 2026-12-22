@@ -2554,9 +2554,6 @@ export function latestDeploymentsByService(serviceIds: string[]): Map<string, De
   return out;
 }
 
-/** Estados no terminales: el despliegue sigue vivo y hay versión nueva en camino. */
-export const ACTIVE_DEPLOY_STATES = ['queued', 'building', 'deploying'] as const;
-
 /** Ids de los despliegues en cola o en marcha de estos servicios (todos, no solo el último). */
 export function activeDeploymentIdsForServices(serviceIds: string[]): string[] {
   const out: string[] = [];
@@ -3029,9 +3026,6 @@ export type EstadoMigracionDominio =
   | 'dando_de_baja'
   | 'terminada'
   | 'cancelada';
-
-/** Estados finales: solo en ellos el proyecto puede abrir otro cambio. */
-export const ESTADOS_MIGRACION_CERRADA: readonly EstadoMigracionDominio[] = ['terminada', 'cancelada'];
 
 export type ModoHostMigracion = 'redirigir' | 'servir' | 'no_cambiar';
 export type AmbitoVariableMigracion = 'service' | 'project' | 'build';
@@ -4485,10 +4479,6 @@ export function assignSeriesNumber(opts: {
     const number = `${p}${p ? '-' : ''}${opts.year}-${String(seq).padStart(s.padding, '0')}`;
     return { seriesId: s.id, number, seq };
   })();
-}
-
-export function listInvoiceSeries(): InvoiceSeriesRow[] {
-  return stmt('SELECT * FROM invoice_series ORDER BY year DESC, code ASC').all() as InvoiceSeriesRow[];
 }
 
 /** Todas las facturas de todos los workspaces, con el nombre del cliente, para la contabilidad. */
@@ -6484,10 +6474,6 @@ export function apuntarStripeCobro(c: { invoice_id: string; workspace_id: string
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
   ).run(id('scb'), c.invoice_id, c.workspace_id, c.session_id, c.paid_at, ts, ts);
   return stmt('SELECT * FROM stripe_cobros WHERE session_id = ?').get(c.session_id) as StripeCobroRow;
-}
-
-export function getStripeCobro(cobroId: string): StripeCobroRow | undefined {
-  return stmt('SELECT * FROM stripe_cobros WHERE id = ?').get(cobroId) as StripeCobroRow | undefined;
 }
 
 /** Cobros sin comisión todavía, los más antiguos primero, con menos de `maxIntentos`. */

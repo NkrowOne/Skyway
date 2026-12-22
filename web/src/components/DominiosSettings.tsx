@@ -245,7 +245,7 @@ function Dondominio({ ajustes }: { ajustes: RegistradorAjustesView }) {
         <span>Dondominio solo acepta peticiones desde las IP autorizadas: da de alta la IP de este servidor en su panel de la API.</span>
       </p>
       <p className="text-xs leading-5 text-sub">
-        Para el .es también hace falta Cloudflare: allí se crea su zona DNS antes de comprarlo. La cuenta necesita saldo.
+        Para el .es también es necesario Cloudflare: allí se crea su zona DNS antes de comprarlo. La cuenta necesita saldo.
       </p>
       <Field label="Usuario de la API">
         <input className="input font-mono text-xs" autoComplete="off" spellCheck={false} value={usuario} onChange={(e) => setUsuario(e.target.value)} />

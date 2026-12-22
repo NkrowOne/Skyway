@@ -258,26 +258,6 @@ export async function getInstallation(installationId: number): Promise<GithubIns
   return info;
 }
 
-const INSTALLATIONS_MAX_PAGES = 10; // hasta 1000 instalaciones: de sobra para un servidor
-
-/** Todas las instalaciones vivas de la App (para reconciliar con la BD). */
-export async function listAppInstallations(): Promise<GithubInstallationInfo[]> {
-  const cfg = githubAppConfig();
-  if (!cfg) return [];
-  const out: GithubInstallationInfo[] = [];
-  for (let page = 1; page <= INSTALLATIONS_MAX_PAGES; page++) {
-    const res = await appFetch(cfg, `/app/installations?per_page=100&page=${page}`);
-    const body: any[] = (await res.json().catch(() => [])) as any[];
-    if (!Array.isArray(body) || body.length === 0) break;
-    for (const raw of body) {
-      const info = toInstallationInfo(raw);
-      if (Number.isInteger(info.installationId)) out.push(info);
-    }
-    if (body.length < 100) break;
-  }
-  return out;
-}
-
 const REPOS_MAX_PAGES = 5; // hasta 500 repos accesibles por instalación
 
 /** Repos que la instalación deja ver, los más recientes primero. */

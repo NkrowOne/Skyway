@@ -385,8 +385,8 @@ function Autoservicio({ q }: { q: UseQueryResult<PortalSettings> }) {
   return (
     <section id="autoservicio" className="card scroll-mt-20">
       <div className="border-b border-line px-4 py-3">
-        <h2 className="text-base font-semibold">Lo que el cliente puede hacer por su cuenta</h2>
-        <p className="mt-0.5 text-xs text-subtle">Cada cambio se guarda al momento y se aplica en el Área de clientes y en el panel. Si lo desactivas, el cliente lo sigue viendo, pero solo lo gestionas tú.</p>
+        <h2 className="text-base font-semibold">Gestiones disponibles para el cliente</h2>
+        <p className="mt-0.5 text-xs text-subtle">Cada cambio se guarda al momento y se aplica en el Área de clientes y en el panel. Con una gestión desactivada, el cliente solo puede consultar y tú haces los cambios.</p>
       </div>
       {q.isError ? (
         <ErrorState compact title="No se han podido cargar los ajustes" error={q.error} onRetry={() => q.refetch()} retrying={q.isFetching} />
@@ -1012,7 +1012,7 @@ function FilaBuzon({ b }: { b: BuzonCaptacion }) {
 // ---------- Ajustes de presupuestos ----------
 
 const AL_ACEPTAR: { key: QuoteSettings['onAccept']; label: string; texto: string }[] = [
-  { key: 'draft', label: 'Crear borrador', texto: 'Se crea el borrador de la factura del pago al aceptar y se te notifica para que lo revises y lo emitas.' },
+  { key: 'draft', label: 'Crear borrador', texto: 'El sistema crea el borrador de la factura del pago al aceptar y te avisa. Tú revisas y emites la factura.' },
   { key: 'issue', label: 'Emitir factura', texto: 'Se crea y se emite la factura (y se envía si el envío automático está activo). Si faltan datos fiscales, queda como borrador.' },
   { key: 'none', label: 'No facturar', texto: 'No se crea factura en Skyway: el cliente solo ve las instrucciones de pago.' },
 ];
@@ -1169,7 +1169,7 @@ function AjustesPresupuestos() {
             <span className="min-w-0">
               <span className="block text-sm">Preparar el presupuesto automáticamente cuando el cliente pide una ampliación</span>
               <span className="block text-xs text-subtle">
-                Con este ajuste, el cliente recibe al momento un presupuesto con los precios del catálogo y no se activa nada hasta que lo acepta. Sin él, la petición llega a «Solicitudes» para que la gestiones.
+                Con este ajuste, el cliente recibe al momento un presupuesto con los precios del catálogo y los servicios se activan cuando acepta. Sin él, la petición llega a «Solicitudes» y la gestionas tú.
               </span>
             </span>
             <Toggle checked={d.autoQuoteUpgrades} onChange={(v) => set({ autoQuoteUpgrades: v })} label="Preparar el presupuesto automáticamente cuando el cliente pide una ampliación" />

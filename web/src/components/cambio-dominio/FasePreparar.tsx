@@ -280,7 +280,7 @@ export default function FasePreparar({
           <p>
             {nuevos.length > 0
               ? `Al pasar, la web se sirve en ${m.toDomain}${redirige ? ` y ${m.fromDomain} redirige a ella conservando la ruta` : ''}${conCorreo ? `; el correo se envía como @${m.toDomain}` : ''}.`
-              : `Al pasar, el correo se envía como @${m.toDomain}. Lo que llegue a @${m.fromDomain} sigue entrando en los mismos buzones.`}
+              : `Al pasar, el correo se envía como @${m.toDomain}. El correo que llegue a @${m.fromDomain} sigue entrando en los mismos buzones.`}
           </p>
           {(m.alPasar?.length ?? 0) > 0 && (
             <p>

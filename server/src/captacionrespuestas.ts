@@ -186,11 +186,15 @@ export interface Correo {
   adjuntos: boolean;
   messageId: string | null;
   references: string[];
+  /** A quién va dirigido («Para» y «Cc»). */
+  para: string[];
 }
 
 const PROPIEDADES = [
   'id',
   'from',
+  'to',
+  'cc',
   'subject',
   'receivedAt',
   'messageId',
@@ -216,6 +220,7 @@ function correoDeJmap(e: any, sessionUrl: string): Correo {
     adjuntos: e.hasAttachment === true,
     messageId: ids(e.messageId)[0] ?? null,
     references: ids(e.references).slice(-20),
+    para: [e.to, e.cc].flatMap((l) => (Array.isArray(l) ? l : [])).flatMap((d) => (typeof d?.email === 'string' ? [d.email.trim().toLowerCase()] : [])),
   };
 }
 
@@ -284,6 +289,56 @@ export function pideBaja(asunto: string, texto: string): boolean {
   return /^(por favor,?\s*)?(baja\s*[.!]*$|(quiero|quisiera|solicito|deseo|ruego)\s+(que\s+)?(la\s+|me\s+den?\s+de\s+|darme\s+de\s+)?baja\b|(dar|d[eé]n?|den)(me|nos)\s+de\s+baja\b|no\s+(me|nos)\s+(escrib|envi|env[ií]|mand|contact|vuelv)\w*|no\s+(quiero|queremos|deseo|deseamos)\s+(recibir|que\s+(me|nos)\s+(escrib|env|contact))|(borr|elimin)\w*\s+(mis|nuestros)\s+datos\b)/i.test(
     primera,
   );
+}
+
+/** Lo que se hace con unos datos cuando se ejerce un derecho sobre ellos. */
+const GESTION_DATOS = '(?:borr|elimin|suprim|supresion|destru|rectific|cancel|limit|acced|acces|consult|copia|portab|transfer)[a-z]*';
+const DATOS = '(?:datos|informacion (?:personal|que (?:ten|guard|conserv)))';
+/** De dónde salieron sus datos: también es un derecho. No «¿dónde veo mi correo?». */
+const ORIGEN = [
+  '(?:quien|donde|como)\\b[^.;:!?]{0,40}\\b(?:sac[a-z]*|obt[a-z]*|consegu[a-z]*|encontra(?:do|ron|steis)|dado|dio|dieron|facilit[a-z]*|sal(?:e|en|io|ido)|tiene[ns]?|teneis)\\b[^.;:!?]{0,20}\\b(?:mi|mis|nuestr[oa]s?|este|esta) (?:datos|correo|e-?mail|mail|direccion|telefono|numero|contacto)',
+  'de donde (?:me|nos|lo|los|la|las) (?:han |habeis |ha )?(?:sac|obt|consegu)[a-z]*',
+  '(?:donde|como)\\b[^.;:!?]{0,40}\\b(?:mis|nuestros) datos',
+  'where did you (?:get|find) (?:my|our)',
+].join('|');
+const DERECHOS = new RegExp(
+  [
+    // La ley, o el derecho por su nombre.
+    'rgpd|gdpr|lopd(?:gdd)?|proteccion de datos|delegado de proteccion|derechos? arco',
+    'derechos? (?:de |del |al |a la )(?:acceso|rectificacion|supresion|cancelacion|oposicion|olvido|portabilidad|limitacion|interesado)',
+    'supresion|portabilidad|(?:me|nos) (?:opongo|oponemos)|oponer(?:me|nos)|oposicion al|limitacion (?:del|de) (?:el )?tratamiento',
+    'tratamiento de (?:mis|sus|nuestros|los) datos|datos (?:personales|de caracter personal)',
+    // Pedirlo sin nombrarlo: «borrad todos los datos que tengáis», «¿qué datos tienen de mí?».
+    `${GESTION_DATOS}\\b[^.;:!?]{0,60}\\b${DATOS}`,
+    `(?:corr(?:eg|ig|ij)|modific|actualic|actualiz|cambi|quit|retir|ten|teng|tien|guard|conserv|us|utiliz|trat|ced|compart)[a-z]*\\b[^.;:!?]{0,20}\\b(?:mis|nuestros) datos`,
+    // «Que me borren», «bórrenme de su lista»; no «bórrame la foto».
+    `(?:(?:me|nos) (?:borr|elimin|suprim)[a-z]*|(?:borr|elimin|suprim)[a-z]*(?:me|nos))\\b(?! (?:el|la|los|las|un|una|unos|unas|es[aeo]s?|est[aeo]s?) )`,
+    `(?:mis|nuestros) datos\\b[^.;:!?]{0,40}\\b(?:borr|elimin|suprim|rectific)[a-z]*`,
+    '(?:que|cuales|cuantos) (?:son los )?(?:datos|informacion)\\b[^.;:!?]{0,30}\\b(?:tiene[ns]?|teneis|tengan|tengais|guarda[ns]?|guardais|conserva[ns]?|conservais|almacena[ns]?)',
+    ORIGEN,
+    '(?:delete|remove|erase|access|correct|copy of)\\b[^.;:!?]{0,30}\\b(?:my|our) (?:data|information|details)|(?:my|our) personal data|data protection|remove me|(?:meves|nostres) dades|proteccio de dades',
+  ]
+    .map((x) => `\\b(?:${x})\\b`)
+    .join('|'),
+);
+
+const enLlano = (c: Pick<Correo, 'asunto' | 'texto'>) =>
+  `${c.asunto}. ${c.texto}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ');
+
+const PREGUNTA_ORIGEN = new RegExp(`\\b(?:${ORIGEN})\\b`);
+/** Pregunta de dónde salió su correo: tiene un texto fijo de Legal (`textoInicial`). */
+export const preguntaOrigen = (c: Pick<Correo, 'asunto' | 'texto'>): boolean => PREGUNTA_ORIGEN.test(enLlano(c));
+
+/**
+ * ¿Puede ser una solicitud sobre datos personales (acceso, rectificación,
+ * supresión, oposición, portabilidad, limitación u origen)? Tiene plazo legal: la lleva
+ * una persona y nunca pasa por la IA (Ciberseguridad, 22-12-2026). En la duda, sí.
+ */
+export function pideDerechosDeDatos(c: Pick<Correo, 'asunto' | 'texto' | 'para'>): boolean {
+  if (c.para.some((d) => d.startsWith('privacidad@'))) return true;
+  const texto = enLlano(c);
+  // Nombrar a la Agencia es una amenaza de denuncia, no una solicitud (`motivoAMano`).
+  return DERECHOS.test(texto.replace(/agencia (espanola )?de proteccion de datos/g, 'aepd'));
 }
 
 // ---------- tratamiento ----------
@@ -355,10 +410,13 @@ function tratar(uso: UsoBuzon, c: Correo): void {
       }
     } else tipo = 'sin_identificar';
   }
-  // Una baja o un aviso automático no esperan respuesta: nacen atendidos.
-  const cerrada = tipo === 'baja' || tipo === 'automatica';
+  // Se decide al llegar, sin esperar a la IA ni a que tenga clave: el plazo ya corre.
+  const deDatos = tipo !== 'automatica' && pideDerechosDeDatos(c);
+  // Una baja o un aviso automático no esperan respuesta: nacen atendidos. Una
+  // baja que además pide algo sobre sus datos, no: queda para una persona.
+  const cerrada = tipo === 'automatica' || (tipo === 'baja' && !deDatos);
   negocioRun(
-    'INSERT OR IGNORE INTO captacion_respuestas (id, uso, jmap_id, slug, tipo, recibida_at, atendida_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT OR IGNORE INTO captacion_respuestas (id, uso, jmap_id, slug, tipo, recibida_at, atendida_at, created_at, ia_estado, ia_motivo) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     newId('crp'),
     uso,
     c.id,
@@ -367,6 +425,8 @@ function tratar(uso: UsoBuzon, c: Correo): void {
     c.recibidaAt,
     cerrada ? Date.now() : null,
     Date.now(),
+    deDatos ? 'a_mano' : null,
+    deDatos ? 'datos' : null,
   );
   if (!cerrada) avisar({ uso, slug, tipo });
 }
@@ -421,7 +481,7 @@ export interface VistaSegura {
   enviadaAt: number | null;
   /** `pendiente`: la IA aún no la ha leído. `a_mano`: la lee una persona, no pasa por la IA. */
   lectura: 'hecha' | 'a_mano' | 'pendiente';
-  /** Por qué se lee a mano: delicada, legal o la IA no pudo. */
+  /** Por qué se lee a mano: solicitud sobre sus datos, delicada, legal o la IA no pudo. */
   motivo: string | null;
   categoria: string | null;
   resumen: string | null;

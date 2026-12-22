@@ -273,7 +273,7 @@ export async function avisoPreciosTick(ahora = Date.now()): Promise<boolean> {
           label: 'Cobros',
           subject: ASUNTO,
           heading: 'Cambios que reducen un cobro',
-          paragraphs: [`${cuantos} lo que se cobra. Se han hecho desde el panel de Nubimio.`, sobran].filter(Boolean),
+          paragraphs: [`${cuantos} los importes que pagan los clientes. Origen: panel de Nubimio.`, sobran].filter(Boolean),
           details: lineas.map((l) => ({ label: l.quien, value: l.que })),
           action: panel ? { label: 'Abrir Skyway', url: panel } : undefined,
           footnote: 'Si no reconoces algún cambio, revoca la clave de gestión en Skyway, cambia tu contraseña y deshaz el cambio.',

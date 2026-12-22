@@ -350,8 +350,7 @@ Cada punto lleva por qué no se ha hecho aquí y una estimación de esfuerzo.
   bajo; conviene probarlo con una pila real.
 - Tipos: `ServiceRow.config` como unión discriminada por `type` quitaría 31
   casts; `parseRepoConfig` debería fusionar con `EMPTY`. Código muerto:
-  `filesSupported`, `listAppInstallations`, `forgetHeadCache`, un mensaje de
-  `diagnose.ts` que nadie produce.
+  un mensaje de `diagnose.ts` que nadie produce.
 - Pruebas: sin ninguna en `deployer`, `builder`, `railwayconfig`, `diagnose`,
   `queue`, `stackdeploy`, `stacks`, `templates`, `needs`, `datamigrate`,
   `mailer`, `invoicepdf`, `aiprices`, `aigateway`. Candidatos puros y baratos:

@@ -124,7 +124,7 @@ function volumenes(ctx: Contexto): Arreglo[] {
     propuesta: {
       id: `volumen:${ruta}`,
       titulo: `Añadir el volumen persistente ${ruta}`,
-      cambios: [`Montar un volumen en ${ruta}: lo que guarde la aplicación ahí se conserva entre despliegues.`],
+      cambios: [`Montar un volumen en ${ruta}: los datos que la aplicación guarde ahí se conservan entre despliegues.`],
     },
     aplicar: () =>
       actualizarConfig(service.id, (cfg) => {

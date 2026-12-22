@@ -29,6 +29,7 @@ export const TIPOS_DOCUMENTO: readonly TipoDocumento[] = [
   { id: 'encargo', titulo: 'Contrato de protección de datos', ayuda: 'Todos los clientes con web o correo alojados.', seFirma: true },
   { id: 'medida', titulo: 'Condiciones del servicio a medida', ayuda: 'Webs y aplicaciones a medida.', seFirma: true },
   { id: 'anexo_medida', titulo: 'Anexo de servicios a medida', ayuda: 'Datos de salud o asistente con IA.', seFirma: true, aconsejaCertificado: true },
+  { id: 'permiso_web', titulo: 'Autorización para mostrar su web', ayuda: 'El cliente permite que nubimio.com enseñe su web como ejemplo. Es voluntaria.', seFirma: true },
   { id: 'evaluacion', titulo: 'Evaluación de impacto', ayuda: 'La hace el cliente con nuestra ayuda. No se firma: se archiva.', seFirma: false },
   { id: 'renuncia_copia', titulo: 'Renuncia a la copia de los datos', ayuda: 'El cliente se va y no quiere la copia de sus datos.', seFirma: true },
   { id: 'supresion', titulo: 'Certificado de supresión', ayuda: 'Se entrega al borrar los datos de un cliente.', seFirma: false },
@@ -243,7 +244,7 @@ Para cualquier consulta sobre este presupuesto, puede escribirnos a hola@nubimio
   },
   {
     tipo: 'anexo_medida',
-    version: '1.0',
+    version: '1.1',
     clase: 'este anexo',
     subtitulo: 'Anexo al contrato de protección de datos',
     entrada: '',
@@ -255,7 +256,8 @@ Para cualquier consulta sobre este presupuesto, puede escribirnos a hola@nubimio
       { id: 'personas', rotulo: 'Personas afectadas', tipo: 'texto', valor: 'clientes', ayuda: 'Pacientes, clientes o usuarios.' },
       { id: 'datos', rotulo: 'Datos que se tratan', tipo: 'parrafo', valor: 'nombre, teléfono, correo electrónico, servicio solicitado, fecha y hora' },
       { id: 'proveedores', rotulo: 'Proveedores que intervienen', tipo: 'parrafo', ayuda: 'De cada uno: nombre, país, función y garantía de la transferencia.' },
-      { id: 'salud', rotulo: 'Trata datos de salud', tipo: 'casilla' },
+      { id: 'salud', rotulo: 'Trata datos de salud u otros datos especialmente protegidos', tipo: 'casilla', ayuda: 'Las citas se cambian con un código de un solo uso, no con un enlace.' },
+      { id: 'categorias', rotulo: 'Categorías especiales', tipo: 'texto', valor: 'datos de salud, incluido el hecho de pedir una cita en un centro sanitario', ayuda: 'Solo salen en el anexo si se marca que los trata.' },
       { id: 'citas', rotulo: 'Incluye reserva de citas', tipo: 'casilla' },
       { id: 'asistente', rotulo: 'Incluye asistente con inteligencia artificial', tipo: 'casilla' },
     ],
@@ -265,7 +267,7 @@ Para cualquier consulta sobre este presupuesto, puede escribirnos a hola@nubimio
 
 **2. Papeles.** El Cliente es el responsable del tratamiento y decide para qué se usan los datos. Nubimio los trata como encargado, solo para prestar el servicio y según las instrucciones del Cliente.
 
-**3. Personas y datos.** Personas afectadas: {{personas}} del Cliente. Datos: {{datos}}. Categorías especiales: {{#salud}}datos de salud, incluido el hecho de pedir una cita en un centro sanitario{{/salud}}{{^salud}}ninguna{{/salud}}. No se piden ni se guardan el número ni la copia del DNI.
+**3. Personas y datos.** Personas afectadas: {{personas}} del Cliente. Datos: {{datos}}. Categorías especiales: {{#salud}}{{categorias}}{{/salud}}{{^salud}}ninguna{{/salud}}. No se piden ni se guardan el número ni la copia del DNI.
 
 **4. Obligaciones del Cliente.** El Cliente informa a las personas afectadas, dispone de una base jurídica para tratar sus datos y, si son de categorías especiales, de una de las excepciones del artículo 9.2 del RGPD. Realiza la evaluación de impacto cuando sea obligatoria; Nubimio le ayuda y le facilita la información del servicio.
 
@@ -279,7 +281,7 @@ Para cualquier consulta sobre este presupuesto, puede escribirnos a hola@nubimio
 
 **8.** Las citas se conservan doce (12) meses desde su fecha y después se suprimen. El sistema de citas no es una historia clínica: el Cliente conserva la suya en sus propios sistemas durante el plazo que le exija la ley.
 
-**9.** Para consultar, cambiar o anular una cita se envía un código de un solo uso al teléfono o al correo con el que se reservó.{{/citas}}
+**9.** Para consultar, cambiar o anular una cita se envía {{#salud}}un código de un solo uso al teléfono o al correo con el que se reservó.{{/salud}}{{^salud}}un enlace privado al correo con el que se reservó. El enlace abre solo esa cita y deja de funcionar cuando pasa su fecha.{{/salud}}{{/citas}}
 
 {{#asistente}}## C. Asistente con inteligencia artificial
 
@@ -291,7 +293,31 @@ Para cualquier consulta sobre este presupuesto, puede escribirnos a hola@nubimio
 
 **13.** El Cliente revisa y aprueba la información que usa el asistente antes de publicarlo, y comunica a Nubimio cualquier error. El asistente puede equivocarse, por lo que sus respuestas no sustituyen la atención del Cliente.{{/asistente}}`,
   },
+  {
+    tipo: 'permiso_web',
+    version: '1.0',
+    clase: 'esta autorización',
+    entrada: '',
+    campos: [
+      { id: 'del_negocio', rotulo: 'Forma de nombrar el negocio', tipo: 'texto', valor: 'del negocio', ayuda: 'Por ejemplo: del despacho, de la clínica o del taller.' },
+      { id: 'imagenes', rotulo: 'Imágenes que se muestran', tipo: 'texto', valor: 'imágenes de su web', ayuda: 'Siempre con datos de ejemplo.' },
+    ],
+    cuerpo: `{{firmante}}, {{papel}} de {{cliente}}, autoriza a Nubimio a mostrar en nubimio.com el nombre y el logotipo {{del_negocio}}, {{imagenes}} con datos de ejemplo, un enlace a su web y una descripción del trabajo realizado, como ejemplo de cliente real.
+
+La autorización es gratuita y voluntaria, y no afecta a los servicios contratados ni a su precio. No incluye fotografías de personas, datos de clientes {{del_negocio}}, opiniones ni recomendaciones. Cualquier otro uso requiere un permiso nuevo.
+
+Puede retirarla en cualquier momento escribiendo a hola@nubimio.com. Nubimio dejará de mostrar estos contenidos en un plazo máximo de 5 días laborables.`,
+  },
 ];
+
+const seguido = (t: string): string => t.replace(/\s+/g, '');
+
+/** El anexo II de la web, el último del contrato, dice los mismos subencargados que la lista (uno por línea). */
+export function mismosSubencargados(lista: string, publicado: string): boolean {
+  // La copia guardada termina con las direcciones de los enlaces (`textoDePagina`).
+  const texto = publicado.split('\n\nEnlaces: ')[0];
+  return seguido(texto).endsWith(seguido(`Anexo II. Subencargados ${lista.replace(/^- /gm, '')}`));
+}
 
 /**
  * Las cláusulas de la plantilla, hasta el primer dato que se rellena y sin lo
@@ -299,7 +325,6 @@ Para cualquier consulta sobre este presupuesto, puede escribirnos a hola@nubimio
  * las etiquetas de la página dejan los suyos.
  */
 export function coincideConPublicado(p: Plantilla, publicado: string): boolean {
-  const seguido = (t: string): string => t.replace(/\s+/g, '');
   const clausulas = p.cuerpo
     .replace(/\{\{#([a-z_]+)\}\}[\s\S]*?\{\{\/\1\}\}/g, '')
     .split('{{')[0]
@@ -315,10 +340,12 @@ export const plantillaDe = (tipo: string): Plantilla | undefined => PLANTILLAS.f
  * valor es un error: un contrato no sale con huecos.
  */
 export function rellenar(texto: string, valores: Record<string, string>): string {
-  return texto
-    .replace(/\{\{([#^])([a-z_]+)\}\}([\s\S]*?)\{\{\/\2\}\}/g, (_, modo: string, casilla: string, dentro: string) =>
-      (modo === '#') === (valores[casilla] === 'si') ? dentro : '',
-    )
+  // Una casilla puede llevar otra dentro.
+  const casillas = (t: string): string =>
+    t.replace(/\{\{([#^])([a-z_]+)\}\}([\s\S]*?)\{\{\/\2\}\}/g, (_, modo: string, casilla: string, dentro: string) =>
+      (modo === '#') === (valores[casilla] === 'si') ? casillas(dentro) : '',
+    );
+  return casillas(texto)
     .replace(/\{\{([a-z_]+)\}\}/g, (_, campo: string) => {
       const v = valores[campo]?.trim();
       if (!v) throw new Error(`Falta el campo «${campo}» de la plantilla.`);

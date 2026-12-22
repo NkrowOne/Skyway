@@ -243,7 +243,7 @@ export function QueNecesita({
             compact
             icon={<PackageOpen />}
             title="El catálogo no tiene productos de precio fijo"
-            description="Crea en el catálogo lo que vendes (webs, hosting, correo, IA) y qué activa cada uno al contratarse. Mientras tanto puedes usar líneas libres."
+            description="Crea en el catálogo tus servicios (webs, hosting, correo, IA) y qué activa cada uno al contratarse. Mientras tanto puedes usar líneas libres."
             action={
               <Link to="/catalog" className="text-xs font-medium text-acc-soft hover:underline">
                 Ir al catálogo

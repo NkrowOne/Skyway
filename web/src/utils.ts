@@ -438,9 +438,6 @@ export const isMac =
     ),
   );
 
-/** Tecla modificadora principal: ⌘ en Mac, Ctrl en Windows/Linux */
-export const MOD_KEY = isMac ? '⌘' : 'Ctrl';
-
 /** Etiqueta de la paleta de comandos: ⌘K en Mac, Ctrl+K en Windows/Linux */
 export const CMD_K_LABEL = isMac ? '⌘K' : 'Ctrl+K';
 

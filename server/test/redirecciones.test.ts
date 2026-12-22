@@ -433,7 +433,7 @@ describe('reservas de los nombres en uso', () => {
     redireccion('antes.viejo.es', projA.id, 'www.nuevo.es', Date.now());
     prepublicado('www.nuevo.es', projA.id, webA.id, null);
     const mensaje = (d: string) =>
-      `El dominio ${d} lo utiliza otro proyecto (redirección o cambio de dominio en curso) y no se puede asignar a este servicio.`;
+      `Otro proyecto utiliza el dominio ${d} (redirección o cambio de dominio en curso) y no se puede asignar a este servicio.`;
     expect(domainClaimError(['ANTES.viejo.es'], { projectId: projB.id, serviceId: null, isAdmin: false })).toBe(mensaje('antes.viejo.es'));
     expect(domainClaimError(['www.nuevo.es'], { projectId: projB.id, serviceId: null, isAdmin: false })).toBe(mensaje('www.nuevo.es'));
     // A la administración se le dice de qué proyecto es: una redirección

@@ -33,9 +33,20 @@ const MULETILLAS: { patron: RegExp; alternativa: string }[] = [
   { patron: /(?<![\p{L}])en\s+un\s+(?:clic|plis|pispás|periquete)(?![\p{L}])/giu, alternativa: 'la acción concreta' },
   { patron: /(?<![\p{L}])sin\s+(?:mover|levantar)\s+un\s+dedo(?![\p{L}])/giu, alternativa: '«sin intervención manual»' },
   { patron: /(?<![\p{L}])a\s+mano(?![\p{L}])/giu, alternativa: '«manualmente», «manual»' },
+  { patron: /(?<![\p{L}])hac(?:e|en|ía)\s+falta(?![\p{L}])/giu, alternativa: '«es necesario», «son necesarios»' },
+  {
+    // Solo al empezar un texto o una frase: «Lo que pidió» como título. Dentro de una frase puede ser
+    // correcto y lo revisa una persona.
+    patron: /(?<=["'`>«]\s*|[.:]\s+)Lo\s+que(?![\p{L}])/gu,
+    alternativa: 'el sustantivo: «Petición del cliente», «Servicios incluidos», «Asuntos pendientes»',
+  },
+  { patron: /(?<![\p{L}])todo\s+lo\s+(?:que|necesario|pendiente|demás)(?![\p{L}])/giu, alternativa: 'el nombre concreto: «todas las funciones», «el resto»' },
   { patron: /(?<![\p{L}])qué\s+pasa(?![\p{L}])/giu, alternativa: '«qué ocurre»; en un título, «El problema»' },
   { patron: /(?<![\p{L}])cómo\s+se\s+(?:arregla|soluciona|hace|configura|instala)(?![\p{L}])/giu, alternativa: '«Cómo arreglarlo», «Cómo configurarlo»' },
 ];
+
+/** Frases de las plantillas de Legal, que solo cambia Legal. */
+const DE_LEGAL = ['Lo que no figure en él se presupuesta aparte'];
 
 /** El texto sin comentarios, con las mismas líneas para que el número siga siendo el del fichero. */
 function sinComentarios(codigo: string): string {
@@ -50,7 +61,7 @@ function sinComentarios(codigo: string): string {
 function buscarMuletillas(codigo: string): { linea: number; texto: string; alternativa: string }[] {
   const limpio = sinComentarios(codigo);
   return MULETILLAS.flatMap(({ patron, alternativa }) =>
-    [...limpio.matchAll(patron)].map((m) => ({
+    [...limpio.matchAll(patron)].filter((m) => !DE_LEGAL.some((t) => limpio.startsWith(t, m.index))).map((m) => ({
       linea: limpio.slice(0, m.index).split('\n').length,
       texto: m[0].replace(/\s+/g, ' '),
       alternativa,
@@ -71,8 +82,8 @@ it('los textos no llevan muletillas', () => {
 
 it('la búsqueda distingue la muletilla del uso normal de «solo»', () => {
   const encuentra = (texto: string) => buscarMuletillas(texto).length > 0;
-  for (const si of ['Se configura sola.', "titulo: 'y se configura solo'", 'Skyway los prepara solo y avisa', 'dejarán de registrarse solas', 'el alta avanza sola.', 'no se están conciliando solas', 'Lo hacemos por ti', 'Un toque y listo.', 'ponerlo a mano', 'Cómo se arregla'])
+  for (const si of ['Se configura sola.', "titulo: 'y se configura solo'", 'Skyway los prepara solo y avisa', 'dejarán de registrarse solas', 'el alta avanza sola.', 'no se están conciliando solas', 'Lo hacemos por ti', 'Un toque y listo.', 'ponerlo a mano', 'Cómo se arregla', "titulo: 'Lo que pidió'", '<h2>Lo que incluye</h2>', 'Hace falta un dominio', 'Ver todo lo pendiente'])
     expect(encuentra(si), si).toBe(true);
-  for (const no of ['Se cobra una sola vez', 'Se cobra solo en enero', 'solo se puede usar una vez', 'Una mano tamiza harina', '// se configura sola', 'Configuración automática'])
+  for (const no of ['Se cobra una sola vez', 'Se cobra solo en enero', 'solo se puede usar una vez', 'Una mano tamiza harina', '// se configura sola', 'Configuración automática', 'No se ha guardado lo que había', 'por lo que no se publica'])
     expect(encuentra(no), no).toBe(false);
 });

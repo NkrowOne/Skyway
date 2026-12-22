@@ -18,7 +18,7 @@ const MARGEN_CREACION_MS = 10 * 60_000;
 
 const MOTIVO: Partial<Record<QuoteRow['status'], string>> = {
   cancelled: 'se ha cancelado',
-  rejected: 'el cliente lo ha rechazado',
+  rejected: 'rechazado por el cliente',
   expired: 'ha caducado',
 };
 
