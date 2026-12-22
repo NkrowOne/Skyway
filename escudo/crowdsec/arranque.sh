@@ -4,6 +4,12 @@
 # virtuales de fallos nuevos sirven si llegan en horas, no en el siguiente
 # reinicio. Si la descarga falla, se queda con las que tiene.
 set -u
+
+# La clave la genera Traefik en su primer arranque (escudo/arranque-traefik.sh).
+until [ -s /escudo/clave/clave ]; do sleep 1; done
+BOUNCER_KEY_traefik="$(cat /escudo/clave/clave)"
+export BOUNCER_KEY_traefik
+
 (
   # La primera, al minuto de arrancar: las reglas que trae la imagen son las del
   # día en que se instaló.

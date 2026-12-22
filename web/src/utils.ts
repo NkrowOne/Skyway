@@ -281,6 +281,7 @@ export const ALERT_TYPE_LABEL: Record<string, string> = {
   deploy_interrupted: 'Despliegue interrumpido',
   autodeploy_failing: 'Despliegue automático sin funcionar',
   mail_login_deploy_failed: 'Servicio sin poder enviar correo',
+  escudo_sin_proteccion: 'Escudo de las webs sin funcionar',
 };
 
 export const AUDIT_ACTION_LABEL: Record<string, string> = {

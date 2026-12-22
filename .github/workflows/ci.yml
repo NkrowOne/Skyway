@@ -30,5 +30,6 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - run: shellcheck -S warning scripts/escudo/prueba-real.sh escudo/crowdsec/arranque.sh
+      - run: shellcheck -S warning scripts/escudo/*.sh escudo/crowdsec/arranque.sh escudo/*.sh
+      - run: bash scripts/escudo/verificar-complemento.sh
       - run: bash scripts/escudo/prueba-real.sh

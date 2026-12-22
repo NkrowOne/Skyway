@@ -26,12 +26,20 @@ también lo que se dé de alta después. No hay que configurar nada por web.
 
 ## Decisiones
 
-- **Falla abierto.** Si CrowdSec no responde, las webs siguen, sin esa capa. Si
+- **Falla abierto, con alerta.** El panel lanza cada minuto un ataque de prueba
+  desde dentro de Traefik (`escudo/sonda.sh`, `server/src/vigiaescudo.ts`). Con dos
+  fallos seguidos abre una alerta crítica por todos los canales de alertas; se
+  cierra sola al volver. También avisa si está apagado en `.env`. Si CrowdSec no responde, las webs siguen, sin esa capa. Si
   se queda colgado, cada petición tarda 0,5 s más. Traefik no depende de él para
   arrancar.
 - **El complemento de Traefik va en el repositorio** (`escudo/bouncer/<versión>`).
   Si Traefik lo descargara al arrancar y la descarga fallara, se quedaría sin el
-  middleware y sin servir ninguna web.
+  middleware y sin servir ninguna web. Al arrancar, Traefik comprueba sus sumas
+  (`SHA256SUMS`) y **no arranca si no coinciden**; la CI comprueba además que es el
+  original publicado (`scripts/escudo/verificar-complemento.sh`).
+- **La clave entre Traefik y CrowdSec** la genera el servidor en el primer arranque
+  (`escudo/arranque-traefik.sh`), en el volumen `escudo-clave`, que solo montan los
+  dos. Para renovarla: borrar el fichero y recrear los dos contenedores.
 - **Los middlewares van en un fichero** (`escudo/traefik/escudo.yml`), no en
   etiquetas de un contenedor: al pararse este, desaparecerían.
 - **El tope cuenta por la IP de la conexión.** No uses `excludedIPs` ni `depth` en
@@ -48,6 +56,7 @@ también lo que se dé de alta después. No hay que configurar nada por web.
 - **Reglas al día.** Se descargan al minuto de arrancar y después cada 24 horas
   (`escudo/crowdsec/arranque.sh`).
 - Las redes privadas (el propio servidor y sus contenedores) no pasan por CrowdSec.
+  Nadie de fuera puede hacerse pasar por una con una cabecera: lo comprueba la prueba.
 
 ## Uso
 
@@ -75,7 +84,9 @@ Cloudflare». Mientras esté activado, a esa web le afectan los bloqueos de LaLi
   comprueba su firma; `go mod vendor` dentro de una copia añade sus dependencias.
   Déjalo en `escudo/bouncer/<versión>/github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin`
   sin las pruebas (`*_test.go`), cambia la ruta en `docker-compose.yml` (así
-  Traefik se recrea) y borra la versión anterior. Licencias: Apache 2.0; su
+  Traefik se recrea), borra la versión anterior y rehaz la lista dentro de la carpeta:
+  `find . -type f ! -name SHA256SUMS | LC_ALL=C sort | xargs sha256sum > SHA256SUMS`.
+  `bash scripts/escudo/verificar-complemento.sh` dice si es el original. Licencias: Apache 2.0; su
   dependencia `golang-ttl-map`, GPL 3 (se usa en el servidor, no se distribuye).
 
 Tras cualquier cambio: `bash scripts/escudo/prueba-real.sh` (menos de un minuto).

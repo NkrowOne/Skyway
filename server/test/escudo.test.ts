@@ -4,6 +4,7 @@
  * `escudo/` deja sin servicio todas las webs. Aquí se comprueba que las piezas
  * encajan; que funcionan, con Docker, lo hace scripts/escudo/prueba-real.sh.
  */
+import { execFileSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { describe, expect, it } from 'vitest';
@@ -40,12 +41,26 @@ describe('escudo de las webs', () => {
     expect(leer(`${carpeta}/${modulo}/version.go`)).toContain(`"${version}"`);
   });
 
-  it('Traefik y CrowdSec usan la misma clave y el mismo nombre', () => {
-    const clave = /crowdsecLapiKey: (\S+)/.exec(escudo)![1];
-    expect(compose).toContain(`BOUNCER_KEY_traefik: ${clave}\n`);
+  it('la clave la genera el servidor: no hay ninguna en el repositorio', () => {
+    const ruta = /crowdsecLapiKeyFile: (\S+)/.exec(escudo)![1];
+    expect(escudo).not.toMatch(/crowdsec(Lapi|Appsec)Key:/);
+    expect(compose).not.toContain('BOUNCER_KEY');
+    expect(leer('escudo/arranque-traefik.sh')).toContain(`clave=${ruta}\n`);
+    expect(leer('escudo/crowdsec/arranque.sh')).toContain(`BOUNCER_KEY_traefik="$(cat ${ruta})"`);
+    expect(compose.match(/escudo-clave:\/escudo\/clave/g)).toHaveLength(2);
+  });
+
+  it('Traefik y CrowdSec usan el mismo nombre', () => {
     const nombre = /crowdsecLapiHost: ([\w-]+):8080/.exec(escudo)![1];
     expect(escudo).toContain(`crowdsecAppsecHost: ${nombre}:7422`);
     expect(compose).toContain(`container_name: ${nombre}\n`);
+  });
+
+  it('el complemento coincide con su lista de sumas, que Traefik comprueba al arrancar', () => {
+    const carpeta = path.join(RAIZ, /- \.\/(escudo\/bouncer\/v[\d.]+):/.exec(compose)![1]);
+    const sumas = execFileSync('sh', ['-c', 'find . -type f ! -name SHA256SUMS | LC_ALL=C sort | xargs sha256sum'], { cwd: carpeta, encoding: 'utf8' });
+    expect(sumas).toBe(fs.readFileSync(path.join(carpeta, 'SHA256SUMS'), 'utf8'));
+    expect(compose).toContain('entrypoint: ["/bin/sh", "/escudo/arranque-traefik.sh"]');
   });
 
   it('falla abierto: sin CrowdSec, las webs siguen', () => {

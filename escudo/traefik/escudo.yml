@@ -49,11 +49,8 @@ http:
           metricsUpdateIntervalSeconds: 0
           crowdsecLapiScheme: http
           crowdsecLapiHost: skyway-crowdsec:8080
-          # No es un secreto: solo sirve dentro de la red «skyway-escudo», en la
-          # que no hay más contenedores que Traefik y CrowdSec, y solo permite
-          # leer los bloqueos y consultar el WAF. Es la misma que
-          # BOUNCER_KEY_traefik en docker-compose.yml.
-          crowdsecLapiKey: solo-red-interna-skyway-escudo
+          # La genera el servidor en el primer arranque (arranque-traefik.sh).
+          crowdsecLapiKeyFile: /escudo/clave/clave
           crowdsecAppsecEnabled: true
           crowdsecAppsecHost: skyway-crowdsec:7422
           crowdsecAppsecTimeoutMilliseconds: 500

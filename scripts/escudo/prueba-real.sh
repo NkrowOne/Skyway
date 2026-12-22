@@ -34,6 +34,8 @@ codigo_de() { local ip="$1"; shift; codigo -H "X-Forwarded-For: $ip" "$@"; }
 espera_codigo() { # <qué> <esperado> <obtenido>
   if [[ "$3" == "$2" ]]; then echo "  ✓ $1 ($3)"; else echo "  ✗ $1: se esperaba $2 y ha dado $3" >&2; fallos=$((fallos + 1)); fi
 }
+# Lo que ejecuta el panel cada minuto (server/src/vigiaescudo.ts).
+sonda() { local c=0; dc exec -T traefik sh /escudo/sonda.sh >/dev/null 2>&1 || c=$?; echo "$c"; }
 hasta() { # <segundos> <código> <argumentos de codigo_de>: reintenta hasta obtenerlo
   local fin=$((SECONDS + $1)) quiero="$2"; shift 2
   until [[ "$(codigo_de "$@")" == "$quiero" ]]; do (( SECONDS < fin )) || return 1; sleep 1; done
@@ -50,6 +52,8 @@ espera_codigo 'la web carga' 200 "$(codigo_de 203.0.113.1 "$POR_CLOUDFLARE/")"
 echo 'Con CrowdSec'
 dc up -d --no-deps crowdsec >/dev/null
 hasta 90 403 203.0.113.2 "$POR_CLOUDFLARE/.env" || { echo '✗ CrowdSec no ha llegado a proteger' >&2; exit 1; }
+
+espera_codigo 'la sonda del panel dice que protege' 0 "$(sonda)"
 
 echo 'Uso normal'
 json=(-H 'content-type: application/json')
@@ -69,6 +73,16 @@ if command -v node >/dev/null; then
     w.onerror = () => process.exit(1);' || true)"
   espera_codigo 'WebSocket' hola "$eco"
 fi
+
+# El escudo no mira las redes privadas (el servidor y sus contenedores). Nadie de
+# fuera puede hacerse pasar por una: ni conectando directo, donde Traefik no cree
+# ninguna cabecera, ni a través de Cloudflare, que añade la IP real al final.
+echo 'Una IP pública no puede saltarse el escudo'
+for falsa in 127.0.0.1 10.0.0.1 172.17.0.1 192.168.1.1 ::1 104.16.0.1; do
+  espera_codigo "directo, diciendo ser $falsa" 403 "$(codigo -H "X-Forwarded-For: $falsa" -H "X-Real-Ip: $falsa" \
+    -H "CF-Connecting-IP: $falsa" -H "True-Client-IP: $falsa" -H "Forwarded: for=$falsa" "$DIRECTO/.env")"
+  espera_codigo "por Cloudflare, diciendo ser $falsa" 403 "$(codigo -H "X-Forwarded-For: $falsa, 203.0.113.80" -H "X-Real-Ip: $falsa" "$POR_CLOUDFLARE/.env")"
+done
 
 echo 'Ataque'
 espera_codigo '/.env' 403 "$(codigo_de 203.0.113.66 "$POR_CLOUDFLARE/.env")"
@@ -91,12 +105,22 @@ espera_codigo 'y a otro visitante no le afecta' 200 "${otro:-error}"
 echo 'CrowdSec se para'
 dc stop -t 2 crowdsec >/dev/null
 espera_codigo 'las webs siguen' 200 "$(codigo_de 203.0.113.20 "$POR_CLOUDFLARE/")"
+espera_codigo 'la sonda del panel lo detecta' 4 "$(sonda)"
 
 echo 'Los otros modos'
 for modo in escudo-tope escudo-apagado; do
   SKYWAY_ESCUDO="$modo" dc up -d --no-deps traefik >/dev/null 2>&1
   if hasta 30 200 203.0.113.21 "$POR_CLOUDFLARE/"; then echo "  ✓ $modo"; else echo "  ✗ con SKYWAY_ESCUDO=$modo la web no carga" >&2; fallos=$((fallos + 1)); fi
+  espera_codigo 'la sonda del panel lo detecta' 3 "$(sonda)"
 done
+
+echo 'Un complemento manipulado'
+cp -r escudo/bouncer "$tmp/bouncer"
+version="$(ls "$tmp/bouncer")"
+echo '// cambiado' >> "$(find "$tmp/bouncer" -name bouncer.go)"
+salida="$(docker run --rm -v "$PWD/escudo/arranque-traefik.sh:/escudo/arranque-traefik.sh:ro" -v "$tmp/bouncer/$version:/plugins-local/src:ro" \
+  --entrypoint /bin/sh "$(dc config --images traefik)" /escudo/arranque-traefik.sh version 2>&1)" && arranca=sí || arranca=no
+if [[ "$arranca" == no && "$salida" == *'no coinciden con SHA256SUMS'* ]]; then echo '  ✓ Traefik no arranca con él'; else echo "  ✗ Traefik ha arrancado: $salida" >&2; fallos=$((fallos + 1)); fi
 
 if (( fallos > 0 )); then echo "✗ $fallos comprobaciones han fallado" >&2; exit 1; fi
 echo '✓ El escudo funciona'

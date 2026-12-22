@@ -60,6 +60,8 @@ services:
     image: traefik:v3.7.22
     container_name: skyway-traefik
     restart: unless-stopped
+    # Comprueba el complemento del escudo y genera su clave antes de arrancar.
+    entrypoint: ["/bin/sh", "/escudo/arranque-traefik.sh"]
     command:
       - --providers.docker=true
       - --providers.docker.exposedbydefault=false
@@ -130,7 +132,10 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - traefik-letsencrypt:/letsencrypt
+      - ./escudo/arranque-traefik.sh:/escudo/arranque-traefik.sh:ro
+      - ./escudo/sonda.sh:/escudo/sonda.sh:ro
       - ./escudo/traefik:/escudo/traefik:ro
+      - escudo-clave:/escudo/clave
       - ./escudo/bloqueado.html:/escudo/bloqueado.html:ro
       # La versión va en la ruta: al cambiarla, Traefik se recrea y la carga.
       - ./escudo/bouncer/v1.8.5:/plugins-local/src:ro
@@ -158,10 +163,8 @@ services:
       # no se usan las listas de CrowdSec, que su plan gratuito no autoriza para
       # proteger webs de clientes.
       DISABLE_ONLINE_API: "true"
-      # La misma que crowdsecLapiKey en escudo/traefik/escudo.yml. No es un
-      # secreto: solo vale dentro de la red «skyway-escudo».
-      BOUNCER_KEY_traefik: solo-red-interna-skyway-escudo
     volumes:
+      - escudo-clave:/escudo/clave:ro
       - ./escudo/crowdsec/arranque.sh:/escudo/arranque.sh:ro
       - ./escudo/crowdsec/appsec.yaml:/etc/crowdsec/acquis.d/appsec.yaml:ro
     # Los bloqueos (IP, unas horas) viven en memoria: no hay datos personales en
@@ -189,3 +192,5 @@ networks:
 volumes:
   skyway-data:
   traefik-letsencrypt:
+  # La clave entre Traefik y CrowdSec. No se copia: sin ella, se genera otra.
+  escudo-clave:

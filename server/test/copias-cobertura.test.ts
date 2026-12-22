@@ -30,6 +30,11 @@ const CUBIERTOS: Record<string, string[]> = {
   'traefik-letsencrypt': ['montaje_de skyway-traefik /letsencrypt', '_traefik-letsencrypt'],
 };
 
+/** Volúmenes que no se copian, con su motivo. */
+const NO_SE_COPIAN: Record<string, string> = {
+  'escudo-clave': 'la clave entre Traefik y CrowdSec: si falta, escudo/arranque-traefik.sh genera otra',
+};
+
 /** Claves de primer nivel de «volumes:» en el compose (sin dependencias de YAML). */
 function volumenesDelCompose(texto: string): string[] {
   const lineas = texto.split('\n');
@@ -51,6 +56,7 @@ describe('copias externas: cobertura del docker-compose.yml', () => {
     const volumenes = volumenesDelCompose(compose);
     expect(volumenes.length).toBeGreaterThan(0);
     for (const v of volumenes) {
+      if (NO_SE_COPIAN[v]) continue;
       const reglas = CUBIERTOS[v];
       expect(
         reglas,
