@@ -1,5 +1,6 @@
 import Database from 'better-sqlite3';
 import { crearEsquemaDocumentos } from './documentosesquema';
+import { crearEsquemaGastos } from './gastosesquema';
 import crypto from 'crypto';
 import path from 'path';
 import { config } from './config';
@@ -1173,6 +1174,8 @@ export function initDb(): void {
   ensureAceptacionesLegalesSchema();
   // Documentos y contratos de los clientes, con sus firmas (esquema en `documentosesquema.ts`).
   crearEsquemaDocumentos(db);
+  // Gastos y facturas recibidas (esquema en `gastosesquema.ts`).
+  crearEsquemaGastos(db);
 
   // Exportaciones de los datos de una cuenta (RGPD 1, bloque propio al final).
   ensureExportacionesSchema();

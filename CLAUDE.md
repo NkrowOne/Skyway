@@ -202,6 +202,13 @@ Si arreglas un fallo con una prueba que lo reproduce, mejor.
   con `documentos.key` y toda lectura pasa por `leerFichero`, que comprueba la
   huella. Nunca llames «avanzada» ni «cualificada» a la firma con código. Los
   textos de `plantillasdocumentos.ts` son de Legal: no se redactan aquí.
+- **Gastos** (`gastos.ts`, `routes/gastos.ts`,
+  [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §7.2.1): un gasto apuntado no se
+  edita ni se borra (lo impiden dos disparadores): se anula con otra fila en
+  negativo. Los importes van en céntimos de euro. Un PDF guardado se cifra
+  siempre con `archivocifrado.ts`, nunca con código propio, y su clave es un
+  `*.key`. El año se cierra el 1 de febrero (`cierreDelAnio`), el mismo día en
+  que sale su paquete de seis años: no muevas una fecha sin la otra.
 - **Recuperación de la cuenta** (`recoverycodes.ts`, `routes/auth.ts`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §4): códigos de recuperación
   para cualquier cuenta (se generan con la sesión del navegador y la

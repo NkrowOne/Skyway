@@ -158,6 +158,16 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   'GET /api/accounting/export.csv',
   // Cuadre de los cobros de Stripe: comisión, neto e ingreso al banco (solo lectura).
   'GET /api/accounting/stripe',
+  // Gastos: apuntar, adjuntar el justificante y anular con otra fila. Ninguna
+  // paga nada ni cambia una cuenta; el PDF baja siempre como adjunto.
+  'GET /api/accounting/gastos',
+  'POST /api/accounting/gastos',
+  'GET /api/accounting/gastos.csv',
+  'POST /api/accounting/gastos/importar',
+  'GET /api/accounting/gastos/:id',
+  'POST /api/accounting/gastos/:id/anular',
+  'GET /api/accounting/gastos/:id/pdf',
+  'POST /api/accounting/gastos/:id/pdf',
 
   // Presupuestos: todo su ciclo, de borrador a cobrado.
   'GET /api/quotes',
