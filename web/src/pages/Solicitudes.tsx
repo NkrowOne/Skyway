@@ -390,7 +390,6 @@ function Detalle({ id, fila, onVolver, mostrarVolver }: { id: string; fila: Requ
             value={r.status}
             onChange={(s) => s !== r.status && patch.mutate({ status: s })}
             options={ESTADOS.map((s) => ({ key: s, label: REQUEST_STATUS_LABEL[s] }))}
-            className="max-w-full overflow-x-auto"
           />
         </Field>
 

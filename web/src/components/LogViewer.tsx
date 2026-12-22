@@ -2353,14 +2353,14 @@ function LogViewerImpl({
           {query.error && <p className="px-1 text-xs text-warn">{query.error}</p>}
 
           {/* Fila 2: nivel (móvil) o estado (escritorio), y las acciones. */}
-          <div className="flex min-w-0 items-center justify-between gap-1.5">
+          <div className="flex min-w-0 items-center justify-between gap-1.5 max-sm:flex-wrap">
             <div className="flex min-w-0 items-center gap-2.5">
               <div className="sm:hidden">{levelChips}</div>
               {maximized && title && <span className="hidden truncate font-mono text-xs text-sub sm:inline">{title}</span>}
               {liveControl && <div className="max-sm:hidden">{liveControl}</div>}
               {lineCount}
             </div>
-            <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
+            <div className="ml-auto flex shrink-0 items-center gap-0.5 sm:gap-1">
               <button
                 type="button"
                 onClick={copyAll}

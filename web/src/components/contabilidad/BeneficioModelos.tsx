@@ -210,7 +210,7 @@ export function BeneficioModelos({ allowedModels }: { allowedModels: string[] })
           <p className="text-xs text-warn">Falta la clave de {PROVIDER_LABEL[provider]} en «Gateway de IA»: estos modelos no se sirven.</p>
         )}
       </div>
-      <div className="grid gap-3 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
         {rows.map((model) => {
           const d = draftFor(model);
           const existing = byModel.get(model);
@@ -266,7 +266,7 @@ export function BeneficioModelos({ allowedModels }: { allowedModels: string[] })
               {/* Margen: deslizador (simple) + valor exacto. */}
               <div className="mt-4 flex items-center gap-3">
                 <span className="w-16 shrink-0 text-xs text-subtle">Margen</span>
-                <input type="range" min={0} max={90} step={1} value={Math.min(90, Math.round(margin))} onChange={(e) => setDraft(model, { margin: e.target.value })} className="h-1.5 flex-1 accent-acc" />
+                <input type="range" min={0} max={90} step={1} value={Math.min(90, Math.round(margin))} onChange={(e) => setDraft(model, { margin: e.target.value })} className="h-1.5 min-w-0 flex-1 accent-acc" />
                 <div className="relative">
                   <input className="input h-8 w-16 tnum pr-6 text-right" inputMode="decimal" value={d.margin} onChange={(e) => setDraft(model, { margin: e.target.value })} placeholder="0" />
                   <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-xs text-subtle">%</span>
@@ -274,7 +274,7 @@ export function BeneficioModelos({ allowedModels }: { allowedModels: string[] })
               </div>
 
               {/* Coste → precio de venta, por tipo de token. */}
-              <div className="mt-3 grid grid-cols-[64px_1fr_1fr] items-center gap-x-2 gap-y-1.5">
+              <div className="mt-3 grid grid-cols-[64px_minmax(0,1fr)_minmax(0,1fr)] items-center gap-x-2 gap-y-1.5">
                 <span />
                 <span className="eyebrow text-subtle">Coste {cur(currency)}/M</span>
                 <span className="text-right eyebrow text-subtle">Precio de venta</span>

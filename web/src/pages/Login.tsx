@@ -115,14 +115,14 @@ export default function Login() {
             <div className="block min-w-0">
               <div className="mb-1.5 flex items-center justify-between gap-1.5 text-xs font-medium text-sub">
                 <label htmlFor="acceso-contrasena">Contraseña</label>
-                {/* py-2 -my-2: altura táctil sin mover el rótulo de sitio. */}
+                {/* Altura táctil sin mover el rótulo de sitio ni pisar el campo de debajo. */}
                 <button
                   type="button"
                   onClick={() => {
                     setRecoveryKey((n) => n + 1);
                     setRecoveryOpen(true);
                   }}
-                  className="-my-2 py-2 font-normal text-subtle transition-colors hover:text-acc-soft"
+                  className="-mb-1.5 -mt-2.5 pb-1.5 pt-2.5 font-normal text-subtle transition-colors hover:text-acc-soft"
                 >
                   Recuperar el acceso
                 </button>
