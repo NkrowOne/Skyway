@@ -77,13 +77,13 @@ export const api = {
     request<T>(path, body === undefined ? { method: 'DELETE' } : { method: 'DELETE', body: JSON.stringify(body) }),
 };
 
-/** Abre un EventSource contra la API (cookies incluidas por same-origin). */
 /**
  * Lista de proyectos del panel, sin la configuración completa de cada servicio.
  * Todas las pantallas comparten la clave `['projects']`, así que la piden igual.
  */
 export const listarProyectos = () => api.get<{ projects: Project[] }>('/projects?resumen=1');
 
+/** Abre un EventSource contra la API (cookies incluidas por same-origin). */
 export function openStream(path: string): EventSource {
   return new EventSource(`/api${path}`);
 }
