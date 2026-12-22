@@ -15,7 +15,7 @@
  * - Sin clave, con el tope alcanzado o si la IA falla, todo sigue a mano.
  */
 import { z } from 'zod';
-import { FilaRespuesta, USOS_BUZON, correosDe, pideDerechosDeDatos, type Correo } from './captacionrespuestas';
+import { FilaRespuesta, USOS_BUZON, correosDe, pideDerechosDeDatos, preguntaOrigen, type Correo } from './captacionrespuestas';
 import { contactoDe, dominioDe } from './captacionficha';
 import { getCaptacionOportunidad, getSetting, insertAlert, listProducts, listWorkspaces, negocioAll, negocioRun, resolveAlertsByDedupe } from './db';
 import { IaInternaError, estadoIaInterna, preguntarJson } from './iainterna';
@@ -156,7 +156,7 @@ Borrador:
 
 Datos del servicio:
 - La web y correo profesional incluye una web de una página, el alojamiento y un buzón. Se puede usar el dominio que ya tiene el negocio.
-- La renovación anual incluye la del dominio solo si lo registró Nubimio.
+- La renovación anual incluye el alojamiento y el correo. El dominio que registra Nubimio se paga aparte cada año, al precio de «Precios vigentes».
 - Se paga con tarjeta o por transferencia.
 - Darse de baja del servicio no tiene coste, y el cliente conserva su dominio y sus datos.`;
 
@@ -196,9 +196,14 @@ function firma(): string {
 const CONFIRMAR_BAJA =
   'Buenos días:\n\nNo volveremos a escribirle y retiraremos la propuesta de web que preparamos. Guardamos solo lo imprescindible para recordar que no debemos contactarle. Disculpe las molestias.';
 
-/** El texto con el que se abre la respuesta: el borrador, si lo hay, con la firma. */
-export function textoInicial(f: Pick<FilaRespuesta, 'borrador' | 'tipo'>): string {
-  const borrador = descifrarSecreto(f.borrador) ?? (f.tipo === 'baja' ? CONFIRMAR_BAJA : 'Buenos días:\n');
+/** Respuesta fija de Legal (22-12-2026). Lo que va entre corchetes lo completa una persona: sin eso no se envía. */
+const ORIGEN_DEL_CORREO =
+  'Hola:\n\nLa dirección es la que tu negocio publica como contacto en [su web o su ficha: dirección y fecha]. La hemos usado solo para enviarte esta propuesta, con base en nuestro interés legítimo en presentar nuestros servicios a negocios. Si lo deseas, eliminamos tus datos y no volvemos a escribirte; guardaremos solo lo imprescindible para recordar esa petición. Más información y tus derechos: nubimio.com/privacidad.';
+
+/** El texto con el que se abre la respuesta: el borrador, si lo hay, o el texto fijo que le toque, con la firma. */
+export function textoInicial(f: Pick<FilaRespuesta, 'borrador' | 'tipo' | 'uso'>, c?: Pick<Correo, 'asunto' | 'texto'>): string {
+  const fijo = f.tipo === 'baja' ? CONFIRMAR_BAJA : f.uso === 'captacion' && c && preguntaOrigen(c) ? ORIGEN_DEL_CORREO : 'Buenos días:\n';
+  const borrador = descifrarSecreto(f.borrador) ?? fijo;
   return `${borrador}\n\n${firma()}`;
 }
 

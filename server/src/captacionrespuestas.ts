@@ -294,6 +294,13 @@ export function pideBaja(asunto: string, texto: string): boolean {
 /** Lo que se hace con unos datos cuando se ejerce un derecho sobre ellos. */
 const GESTION_DATOS = '(?:borr|elimin|suprim|supresion|destru|rectific|cancel|limit|acced|acces|consult|copia|portab|transfer)[a-z]*';
 const DATOS = '(?:datos|informacion (?:personal|que (?:ten|guard|conserv)))';
+/** De dónde salieron sus datos: también es un derecho. No «¿dónde veo mi correo?». */
+const ORIGEN = [
+  '(?:quien|donde|como)\\b[^.;:!?]{0,40}\\b(?:sac[a-z]*|obt[a-z]*|consegu[a-z]*|encontra(?:do|ron|steis)|dado|dio|dieron|facilit[a-z]*|sal(?:e|en|io|ido)|tiene[ns]?|teneis)\\b[^.;:!?]{0,20}\\b(?:mi|mis|nuestr[oa]s?|este|esta) (?:datos|correo|e-?mail|mail|direccion|telefono|numero|contacto)',
+  'de donde (?:me|nos|lo|los|la|las) (?:han |habeis |ha )?(?:sac|obt|consegu)[a-z]*',
+  '(?:donde|como)\\b[^.;:!?]{0,40}\\b(?:mis|nuestros) datos',
+  'where did you (?:get|find) (?:my|our)',
+].join('|');
 const DERECHOS = new RegExp(
   [
     // La ley, o el derecho por su nombre.
@@ -303,23 +310,33 @@ const DERECHOS = new RegExp(
     'tratamiento de (?:mis|sus|nuestros|los) datos|datos (?:personales|de caracter personal)',
     // Pedirlo sin nombrarlo: «borrad todos los datos que tengáis», «¿qué datos tienen de mí?».
     `${GESTION_DATOS}\\b[^.;:!?]{0,60}\\b${DATOS}`,
-    `(?:corr(?:eg|ig|ij)|modific|actualic|actualiz|cambi|quit)[a-z]*\\b[^.;:!?]{0,20}\\b(?:mis|nuestros) datos`,
+    `(?:corr(?:eg|ig|ij)|modific|actualic|actualiz|cambi|quit|retir|ten|teng|tien|guard|conserv|us|utiliz|trat|ced|compart)[a-z]*\\b[^.;:!?]{0,20}\\b(?:mis|nuestros) datos`,
+    // «Que me borren», «bórrenme de su lista»; no «bórrame la foto».
+    `(?:(?:me|nos) (?:borr|elimin|suprim)[a-z]*|(?:borr|elimin|suprim)[a-z]*(?:me|nos))\\b(?! (?:el|la|los|las|un|una|unos|unas|es[aeo]s?|est[aeo]s?) )`,
     `(?:mis|nuestros) datos\\b[^.;:!?]{0,40}\\b(?:borr|elimin|suprim|rectific)[a-z]*`,
     '(?:que|cuales|cuantos) (?:son los )?(?:datos|informacion)\\b[^.;:!?]{0,30}\\b(?:tiene[ns]?|teneis|tengan|tengais|guarda[ns]?|guardais|conserva[ns]?|conservais|almacena[ns]?)',
-    '(?:de )?donde\\b[^.;:!?]{0,40}\\b(?:mis|nuestros) datos',
+    ORIGEN,
+    '(?:delete|remove|erase|access|correct|copy of)\\b[^.;:!?]{0,30}\\b(?:my|our) (?:data|information|details)|(?:my|our) personal data|data protection|remove me|(?:meves|nostres) dades|proteccio de dades',
   ]
     .map((x) => `\\b(?:${x})\\b`)
     .join('|'),
 );
 
+const enLlano = (c: Pick<Correo, 'asunto' | 'texto'>) =>
+  `${c.asunto}. ${c.texto}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ');
+
+const PREGUNTA_ORIGEN = new RegExp(`\\b(?:${ORIGEN})\\b`);
+/** Pregunta de dónde salió su correo: tiene un texto fijo de Legal (`textoInicial`). */
+export const preguntaOrigen = (c: Pick<Correo, 'asunto' | 'texto'>): boolean => PREGUNTA_ORIGEN.test(enLlano(c));
+
 /**
  * ¿Puede ser una solicitud sobre datos personales (acceso, rectificación,
- * supresión, oposición, portabilidad o limitación)? Tiene plazo legal: la lleva
+ * supresión, oposición, portabilidad, limitación u origen)? Tiene plazo legal: la lleva
  * una persona y nunca pasa por la IA (Ciberseguridad, 22-12-2026). En la duda, sí.
  */
 export function pideDerechosDeDatos(c: Pick<Correo, 'asunto' | 'texto' | 'para'>): boolean {
   if (c.para.some((d) => d.startsWith('privacidad@'))) return true;
-  const texto = `${c.asunto}. ${c.texto}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ');
+  const texto = enLlano(c);
   // Nombrar a la Agencia es una amenaza de denuncia, no una solicitud (`motivoAMano`).
   return DERECHOS.test(texto.replace(/agencia (espanola )?de proteccion de datos/g, 'aepd'));
 }

@@ -149,6 +149,9 @@ beforeAll(async () => {
   mw.mailboxes.push({ id: 'mbx_r', domainId: 'dom_n', domain: 'nubimio.test', localPart: 'respuestas', email: 'respuestas@nubimio.test', displayName: '', quotaMb: 1024, status: 'active', usedBytes: 0 });
   claveLee = `skc_${randomToken(24)}`;
   insertCaptacionKey({ name: 'Atención', key_hash: hashCaptacion(claveLee), prefix: claveLee.slice(0, 12), created_by: null, expires_at: Date.now() + 86_400_000, lee_respuestas: 1 });
+  for (const [name, price_cents] of [['Dominio nuevo .es', 1200], ['Dominio nuevo .com', 2000]] as const) {
+    createProduct({ name, category: 'dominio', billing_model: 'subscription', price_cents, interval: 'yearly', tax_rate: 21 } as never);
+  }
   createProduct({ name: 'Pack Arranque', category: 'web', billing_model: 'flat_one_off', price_cents: 12000, interval: 'one_off', tax_rate: 21 } as never);
   expect((await call('POST', '/api/captacion-admin/buzones/captacion/conectar', persona(), { buzon: 'respuestas@nubimio.test' })).status).toBe(200);
 });
@@ -209,6 +212,10 @@ describe('qué ve cada uno', () => {
     expect(cuerpo).toContain('Me interesa.');
     expect(cuerpo).not.toContain('ana.lopez@');
     expect(cuerpo).toContain('Pack Arranque: 120,00 € + IVA (145,20 € con IVA)');
+    // El dominio se paga aparte cada año, y sus precios salen del catálogo.
+    expect(cuerpo).toContain('El dominio que registra Nubimio se paga aparte cada año, al precio de «Precios vigentes».');
+    expect(cuerpo).toContain('Dominio nuevo .es: 12,00 € + IVA (14,52 € con IVA), al año');
+    expect(cuerpo).toContain('Dominio nuevo .com: 20,00 € + IVA (24,20 € con IVA), al año');
     const r = await call('GET', PENDIENTES, con(claveLee));
     expect(r.json.respuestas.find((x: Json) => x.id === id)).toMatchObject({ slug: 'taller-sur', categoria: 'interesado', resumen: 'Quiere seguir adelante.', lectura: 'hecha' });
     expect(r.body).not.toMatch(/Ana|600 123|ana\.lopez|Gracias por su respuesta|Negocio /);
@@ -253,6 +260,11 @@ describe('qué ve cada uno', () => {
     expect(r.body).not.toContain('qué datos tienen');
     setSetting('ai.interna.clave', antes);
     expect(await segura(await llega({ para: 'Privacidad@nubimio.test', texto: 'Buenos días, tengo una consulta.' }))).toMatchObject({ motivo: 'datos' });
+    // El origen de su correo tiene texto fijo, y no sale sin completar la fuente.
+    const origen = await llega({ texto: '¿De dónde han sacado mi correo?' });
+    const { borrador } = (await call('GET', `${ADMIN}/${origen}`, persona())).json;
+    expect(borrador).toContain('La dirección es la que tu negocio publica como contacto en [');
+    expect((await call('POST', `${ADMIN}/${origen}/enviar`, persona(), { texto: borrador })).json.code).toBe('falta_dato');
     // La baja se registra, pero la supresión la contesta una persona.
     const baja = await llega({ slug: 'borra-datos', texto: 'Borren mis datos.' });
     expect(await segura(baja)).toMatchObject({ tipo: 'baja', motivo: 'datos', atendidaAt: null });
@@ -284,6 +296,14 @@ describe('qué ve cada uno', () => {
       'Es una consulta de protección de datos.',
       '¿De dónde han sacado mis datos?',
       'Borren mis datos o les denuncio ante la AEPD.',
+      'No quiero que tengáis mis datos',
+      'Quiero que me borren',
+      'Bórrenme de su lista',
+      'Retiren mis datos',
+      '¿Quién os ha dado mi email?',
+      '¿De dónde han sacado mi correo?',
+      '¿De dónde nos habéis sacado?',
+      'Please delete my data',
     ]) expect(c(t), t).toBe('datos');
     for (const t of [
       '¿Qué datos necesitáis para la web?',
@@ -293,6 +313,12 @@ describe('qué ve cada uno', () => {
       'Eliminad la sección de precios, por favor.',
       '¿Cuánto cuesta el dominio?',
       '¿Hay límite de buzones?',
+      'Borrad la foto de la portada',
+      '¿Me borráis la foto de la portada?',
+      '¿Quién me va a llamar?',
+      '¿Dónde puedo ver mi correo?',
+      '¿Cómo configuro mi correo en el móvil?',
+      '¿Quién tiene que cambiar el dominio?',
     ]) expect(c(t), t).toBeNull();
     expect(c('Les denunciaré ante la Agencia Española de Protección de Datos.')).toBe('legal');
   });

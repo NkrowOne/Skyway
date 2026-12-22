@@ -358,7 +358,7 @@ export async function captacionRoutes(app: FastifyInstance): Promise<void> {
         if (!(err instanceof RespuestasError)) throw err;
         return reply.code(502).send({ error: err.message, code: 'buzon' });
       }
-      const texto = textoInicial(f);
+      const texto = textoInicial(f, c);
       return {
         respuesta: { ...vistaSegura(f), negocio: f.slug ? (getCaptacionOportunidad(f.slug)?.nombre ?? null) : null },
         // Null si alguien lo ha borrado del buzón.

@@ -3745,10 +3745,11 @@ sesiones de agente no pueden ver datos personales de los clientes:
   despacho y las reclamaciones no pasan por ella (`motivoAMano`): quedan
   `a_mano`. Tampoco las solicitudes sobre datos personales
   (`pideDerechosDeDatos`: acceso, rectificación, supresión, oposición,
-  portabilidad, limitación o cualquier correo dirigido a `privacidad@`): se
+  portabilidad, limitación, de dónde salieron sus datos o cualquier correo dirigido a `privacidad@`): se
   reconocen al llegar, aunque no haya clave de IA, y llevan el motivo `datos`,
   visible también sin datos personales. Una baja que además lo pide se registra
-  igual, pero queda pendiente para una persona. También sin clave, con el tope alcanzado o tras tres fallos.
+  igual, pero queda pendiente para una persona. A «¿de dónde han sacado mi
+  correo?» se le propone el texto fijo de Legal. También sin clave, con el tope alcanzado o tras tres fallos.
 - Enviar lo hace siempre una persona, mensaje a mensaje (`respuestasenvio.ts`),
   con una clave de Mailway que solo envía desde ese buzón. No sale con un dato
   entre corchetes sin completar, sin la firma, dos veces, a quien está de baja ni,
