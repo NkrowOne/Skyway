@@ -12,6 +12,7 @@
  */
 import { fireAlert, fireWorkspaceAlert } from './alerts';
 import { auditSystem } from './audit';
+import { bandaCorreo } from './bandacorreo';
 import { getBillingProfile } from './company';
 import { getSetting, getWorkspace, setSetting } from './db';
 import { leerAjustesWhatsapp, lineaWhatsapp, telefonoLegible } from './whatsappavisos';
@@ -223,7 +224,7 @@ export interface BrandMail {
   /** Resumen: etiqueta a la izquierda y valor a la derecha, en una caja. */
   details?: { label: string; value: string }[];
   footnote?: string;
-  /** Tipo de correo en la cabecera, en versalitas («Presupuesto», «Factura»…). */
+  /** Tipo de correo sobre el título, en versalitas («Presupuesto», «Factura»…). */
   label?: string;
   /** Frase que se ve en la bandeja de entrada junto al asunto. */
   preheader?: string;
@@ -303,6 +304,8 @@ export const CID_LOGO = 'logo-marca@correo';
 /** Ancho al que se pinta el logotipo; el alto sale de su proporción (máximo 40). */
 const ANCHO_LOGO = 132;
 const ALTO_MAX_LOGO = 40;
+/** Ancho máximo del correo, el de la cabecera. */
+const ANCHO_CAJA = 600;
 
 function escapeHtml(texto: string): string {
   return texto
@@ -349,6 +352,14 @@ function tituloHtml(titulo: string): string {
   return escapeHtml(titulo).replace(/\b([A-Z]{2,6}-[0-9A-Z-]{3,})\b/g, '<span style="white-space:nowrap;">$1</span>');
 }
 
+/**
+ * La imagen que se adjunta con `CID_LOGO`: la cabecera compuesta o, si el PNG
+ * no se puede leer, el logotipo tal cual.
+ */
+export function imagenCabecera(logo: Buffer): Buffer {
+  return bandaCorreo(logo) ?? logo;
+}
+
 /** Alto del logotipo pintado a 132 px de ancho, sin pasar de 40. */
 function medidasLogo(logo: Buffer): { width: number; height: number } {
   const m = medidasPng(logo) ?? { width: 264, height: 56 };
@@ -368,8 +379,9 @@ const LINEA = '#e3e6ec';
 
 /**
  * Estilos que no caben en línea: el móvil (menos de 620 px) y el modo oscuro
- * de Apple Mail y otros. Gmail y Outlook los ignoran y se quedan con los de en
- * línea; la cabecera en tinta aguanta su modo oscuro sin perder el logotipo.
+ * de Apple Mail y otros. Gmail y Outlook los ignoran, se quedan con los de en
+ * línea y en modo oscuro invierten los colores, pero no las imágenes: por eso
+ * la cabecera es una imagen con su fondo dentro (`bandacorreo.ts`).
  */
 const ESTILOS = [
   '@media (max-width:620px){',
@@ -481,6 +493,14 @@ export function renderBrandMail(
     '</td></tr></table>';
 
   const cabecera = (conLogo: boolean) => {
+    if (conLogo && ctx.logo && bandaCorreo(ctx.logo)) {
+      // El color y la letra de la imagen son para su texto alternativo, si el programa no la muestra.
+      return (
+        `<tr><td style="background:${TINTA};padding:0;">` +
+        `<img src="cid:${CID_LOGO}" width="${ANCHO_CAJA}" alt="${escapeHtml(marca)}" style="display:block;width:100%;height:auto;border:0;outline:none;text-decoration:none;font-size:20px;font-weight:700;color:#ffffff;">` +
+        '</td></tr>'
+      );
+    }
     const logo = conLogo && ctx.logo ? medidasLogo(ctx.logo) : null;
     const marcaHtml = logo
       ? `<img src="cid:${CID_LOGO}" width="${logo.width}" height="${logo.height}" alt="${escapeHtml(marca)}" style="display:block;border:0;outline:none;text-decoration:none;">`
@@ -488,19 +508,15 @@ export function renderBrandMail(
         // El cursor cian es de Nubimio: con otra marca no se pone.
         `<span style="font-size:20px;font-weight:700;letter-spacing:-.01em;color:#ffffff;">${escapeHtml(marca)}</span>` +
         (marca.toLowerCase() === 'nubimio' ? '<span style="font-size:20px;font-weight:700;color:#0bb5d8;">_</span>' : '');
-    return (
-      `<tr><td class="pad cab" style="background:${TINTA};padding:26px 36px;">` +
-      '<table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr>' +
-      `<td style="vertical-align:middle;">${marcaHtml}</td>` +
-      (etiquetaTipo
-        ? `<td align="right" style="vertical-align:middle;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:#a3aab8;">${escapeHtml(etiquetaTipo)}</td>`
-        : '') +
-      '</tr></table></td></tr>'
-    );
+    return `<tr><td class="pad cab" style="background:${TINTA};padding:26px 36px;">${marcaHtml}</td></tr>`;
   };
 
   const cuerpo = [
     `<tr><td class="pad" style="padding:36px 36px 8px;">`,
+    // Fuera de la cabecera: su texto cambia de color con el fondo; la imagen, no.
+    etiquetaTipo
+      ? `<p class="sub" style="margin:0 0 10px;font-size:12px;line-height:1.4;letter-spacing:.06em;text-transform:uppercase;color:${GRIS};">${escapeHtml(etiquetaTipo)}</p>`
+      : '',
     `<h1 style="margin:0 0 18px;font-size:26px;line-height:1.25;font-weight:700;letter-spacing:-.01em;color:${TINTA};">${tituloHtml(heading)}</h1>`,
     ...parrafos.map(P),
     detalles.length > 0
@@ -537,7 +553,7 @@ export function renderBrandMail(
         ? `<div style="display:none;max-height:0;max-width:0;overflow:hidden;opacity:0;mso-hide:all;">${escapeHtml(preheader)}</div>`
         : '',
       '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" class="exterior" style="background:#eef1f5;"><tr><td align="center" class="exterior-td" style="padding:32px 12px;">',
-      `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" class="caja" style="max-width:600px;background:#ffffff;border-radius:20px;overflow:hidden;border:1px solid ${LINEA};font-family:${FUENTE};">`,
+      `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" class="caja" style="max-width:${ANCHO_CAJA}px;background:#ffffff;border-radius:20px;overflow:hidden;border:1px solid ${LINEA};font-family:${FUENTE};">`,
       cabecera(conLogo),
       cuerpo,
       '</table></td></tr></table></body></html>',
@@ -577,7 +593,7 @@ export async function sendBrandMail(msg: BrandMail): Promise<{ ok: true; transpo
     // Si la nota ya invita a escribir por WhatsApp (con su código), el número no se repite en el pie.
     const ctx = conLinea === msg ? contextoMarca() : { ...contextoMarca(), whatsapp: '' };
     const { html, htmlSinLogo, text } = renderBrandMail(conLinea, ctx);
-    const logo = ctx.logo ? [{ filename: 'logo.png', content: ctx.logo, contentType: 'image/png', contentId: CID_LOGO }] : [];
+    const logo = ctx.logo ? [{ filename: 'logo.png', content: imagenCabecera(ctx.logo), contentType: 'image/png', contentId: CID_LOGO }] : [];
     const r = await deliverMail(
       {
         to,

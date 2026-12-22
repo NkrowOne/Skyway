@@ -726,8 +726,8 @@ terminar el servicio (cláusula 13 del contrato de encargo). La lógica está en
 ## Correos de marca
 
 Todos los correos salen por `renderBrandMail` (`server/src/brandmail.ts`), con la plantilla de Diseño:
-cabecera en tinta con el logotipo incrustado (`cid:`, nunca una imagen remota) y el tipo de correo
-(`label`), preencabezado (`preheader`), resumen en caja (`details`), botón hecho con tabla, estilos
+cabecera en tinta con el logotipo incrustado (`cid:`, nunca una imagen remota), el tipo de correo
+(`label`) sobre el título, preencabezado (`preheader`), resumen en caja (`details`), botón hecho con tabla, estilos
 para el móvil y el modo oscuro, y `**negrita**` en los párrafos. El pie de un correo a un cliente sale
 de los ajustes y del perfil fiscal (marca, actividad, dirección de la oficina, web, soporte, WhatsApp,
 aviso legal y privacidad) y nunca lleva la razón social ni el NIF; `brandName()` ya no cae en la razón
@@ -737,3 +737,9 @@ el correo sale con la marca en texto. `npm run capturas-correos -w server -- <ca
 pinta todos los tipos con las muestras de `server/scripts/correos/`. Un correo que sale de una
 dirección que no admite respuestas lleva `noReply`: va sin Reply-To, con el aviso al pie, y su texto
 no puede invitar a responder.
+
+La cabecera es una sola imagen opaca, con el logotipo ya pintado sobre la tinta (`bandacorreo.ts`,
+el mismo fichero que en Mailway). Gmail en el móvil, en modo oscuro, invierte los fondos pero no las
+imágenes: un logotipo blanco transparente quedaba sobre lavanda y no se leía. Ningún texto va encima
+de una imagen, ni una imagen transparente sobre un fondo de color. `capturas-correos` simula ese modo
+en las capturas `-gmail`.

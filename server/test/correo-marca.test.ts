@@ -91,11 +91,11 @@ describe('renderBrandMail', () => {
     savePortalSettings({ publicUrl: 'https://www.marca.test', supportEmail: 'hola@marca.test', activity: 'Webs y correo' });
     const { html, htmlSinLogo, text } = renderBrandMail(msg, contextoMarca());
     expect(html).toContain(`src="cid:${CID_LOGO}"`);
-    expect(html).toContain('width="132" height="28"');
+    expect(html).toContain('width="600" alt="Nubimio"');
     expect(html).not.toMatch(/<img[^>]+src="https?:/i);
     expect(htmlSinLogo).not.toMatch(/<img\b/i);
     expect(htmlSinLogo).toContain('Nubimio</span>');
-    expect(html).toContain('>Presupuesto</td>');
+    expect(html).toContain('>Presupuesto</p>');
     expect(html).toContain('display:none');
     expect(html).toContain('Su presupuesto de web y correo profesional');
     expect(html).toContain('<strong>web y correo profesional</strong>');
@@ -146,7 +146,7 @@ describe('renderBrandMail', () => {
   it('aviso interno: su pie y su etiqueta', () => {
     const { html, text } = renderBrandMail({ heading: 'Presupuesto aceptado', paragraphs: ['Revisa el borrador.'], internal: true }, contextoMarca());
     expect(html).toContain('Aviso interno de Skyway para la administración. No se envía a clientes.');
-    expect(html).toContain('>Aviso interno</td>');
+    expect(html).toContain('>Aviso interno</p>');
     expect(html).not.toContain('Calle Oficina 1');
     expect(text).toContain('No se envía a clientes');
   });
@@ -184,7 +184,7 @@ describe('logotipo', () => {
     expect(validarLogo(png(264, 56))).toBeNull();
   });
 
-  it('un logotipo alto se pinta con 40 px de alto como mucho', () => {
+  it('un PNG que no se puede leer va suelto, con 40 px de alto como mucho', () => {
     saveBrandLogo(png(100, 100));
     const { html } = renderBrandMail(msg, contextoMarca());
     expect(html).toContain('width="40" height="40"');

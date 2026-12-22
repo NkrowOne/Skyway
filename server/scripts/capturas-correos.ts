@@ -11,15 +11,17 @@
  * Por cada correo escribe `<id>.html` (el logotipo como `data:`, solo aquí:
  * el correo real lo lleva incrustado por `cid:`) y `<id>.txt` con el asunto y
  * el texto plano. Con `--capturas` y Playwright instalado, además
- * `<id>-600-claro.png`, `-600-oscuro`, `-390-claro` y `-390-oscuro`.
+ * `<id>-600-claro.png`, `-600-oscuro`, `-600-gmail` (su modo oscuro, que
+ * invierte los colores pero no las imágenes) y lo mismo a 390.
  */
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { CID_LOGO, ContextoMarca, renderBrandMail } from '../src/brandmail';
+import { CID_LOGO, ContextoMarca, imagenCabecera, renderBrandMail } from '../src/brandmail';
 import { LOGO_POR_DEFECTO_PNG } from '../src/logomarca';
 import { MUESTRAS as A } from './correos/muestras-a';
 import { MUESTRAS as B } from './correos/muestras-b';
+import { GMAIL_OSCURO } from './gmail-oscuro';
 
 /** Datos de ejemplo del pie: en un envío real salen de los ajustes y del perfil fiscal. */
 const CONTEXTO: ContextoMarca = {
@@ -40,7 +42,7 @@ async function main(): Promise<void> {
     process.exit(1);
   }
   fs.mkdirSync(carpeta, { recursive: true });
-  const logo = `data:image/png;base64,${LOGO_POR_DEFECTO_PNG.toString('base64')}`;
+  const logo = `data:image/png;base64,${imagenCabecera(LOGO_POR_DEFECTO_PNG).toString('base64')}`;
   const ficheros: { id: string; html: string }[] = [];
   for (const m of [...A, ...B]) {
     const { subject, ...msg } = m.msg;
@@ -66,11 +68,12 @@ async function main(): Promise<void> {
   const navegador = await chromium.launch();
   try {
     for (const ancho of [600, 390]) {
-      for (const esquema of ['light', 'dark'] as const) {
-        const pagina = await navegador.newPage({ viewport: { width: ancho, height: 800 }, colorScheme: esquema, deviceScaleFactor: 1 });
+      for (const modo of ['claro', 'oscuro', 'gmail'] as const) {
+        const pagina = await navegador.newPage({ viewport: { width: ancho, height: 800 }, colorScheme: modo === 'oscuro' ? 'dark' : 'light', deviceScaleFactor: 1 });
         for (const f of ficheros) {
           await pagina.goto(`file://${f.html}`);
-          await pagina.screenshot({ path: path.join(carpeta, `${f.id}-${ancho}-${esquema === 'light' ? 'claro' : 'oscuro'}.png`), fullPage: true });
+          if (modo === 'gmail') await pagina.evaluate(GMAIL_OSCURO);
+          await pagina.screenshot({ path: path.join(carpeta, `${f.id}-${ancho}-${modo}.png`), fullPage: true });
         }
         await pagina.close();
       }
