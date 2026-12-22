@@ -25,6 +25,24 @@ vi.mock('../src/correo', async (importOriginal) => {
   return { ...real, mailReady: () => true };
 });
 
+/** Copias de bases simuladas: escriben un fichero de verdad en la carpeta de copias del servicio. */
+const copias = vi.hoisted(() => ({ hechas: [] as string[], bytes: null as number | null }));
+vi.mock('../src/backups', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../src/backups')>();
+  const { config } = await import('../src/config');
+  return {
+    ...real,
+    createBackup: async (_p: unknown, s: { id: string }) => {
+      const file = 'postgres-prueba-copia.sql.gz';
+      const ruta = path.join(config.dataDir, 'backups', s.id, file);
+      fs.mkdirSync(path.dirname(ruta), { recursive: true });
+      fs.writeFileSync(ruta, 'VOLCADO');
+      copias.hechas.push(ruta);
+      return { file, size: copias.bytes ?? 7, createdAt: 1 };
+    },
+  };
+});
+
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import {
@@ -44,9 +62,12 @@ import {
 import {
   DIAS_EXPORTACION,
   ExportacionRow,
+  MAX_BYTES_COPIA_BASE,
   carpetaExportaciones,
+  esFicheroSensible,
   esperarExportaciones,
   exportacionesTick,
+  mensajeSinCodigos,
   rutaExportacion,
 } from '../src/exportaciones';
 import { carpetaContenido } from '../src/sitios';
@@ -143,6 +164,17 @@ beforeAll(async () => {
   fs.mkdirSync(path.join(carpetaContenido(web.id), 'css'), { recursive: true });
   fs.writeFileSync(path.join(carpetaContenido(web.id), 'index.html'), '<h1>Pan</h1>');
   fs.writeFileSync(path.join(carpetaContenido(web.id), 'css', 'estilo.css'), 'h1{color:red}');
+  for (const [ruta, texto] of [
+    ['.env', 'SECRETO-ENV'],
+    ['config/.env.production', 'SECRETO-ENV-PROD'],
+    ['claves/servidor.pem', 'SECRETO-PEM'],
+    ['claves/tls.KEY', 'SECRETO-KEY'],
+    ['.git/config', 'SECRETO-GIT'],
+  ]) {
+    fs.mkdirSync(path.dirname(path.join(carpetaContenido(web.id), ruta)), { recursive: true });
+    fs.writeFileSync(path.join(carpetaContenido(web.id), ruta), texto);
+  }
+  createService(proyecto.id, 'Datos', 'datos', 'database', { template: 'postgres' } as never);
   createService(proyecto.id, 'Tienda', 'tienda', 'git', {
     repoUrl: 'https://github.com/ejemplo/tienda',
     branch: 'main',
@@ -162,6 +194,14 @@ beforeAll(async () => {
   negocioRun(
     "INSERT INTO whatsapp_messages (id, conversation_id, wa_id, direccion, autor, tipo, texto, created_at) VALUES ('wam_1', 'wac_1', '34600000000', 'in', 'cliente', 'text', 'Hola, ¿abrís mañana?', 2)",
   );
+  // El código de verificación y un PIN que el cliente escribió en el chat.
+  for (const [id, texto] of [['wam_2', '482 913'], ['wam_3', 'PIN: 77341']]) {
+    negocioRun(
+      "INSERT INTO whatsapp_messages (id, conversation_id, wa_id, direccion, autor, tipo, texto, created_at) VALUES (?, 'wac_1', '34600000000', 'in', 'cliente', 'text', ?, 3)",
+      id,
+      texto,
+    );
+  }
   negocioRun(
     "INSERT INTO aceptaciones_legales (id, workspace_id, documento, version, url, at, ip, ua, via, nombre) VALUES ('acl_1', ?, 'encargo', '1', 'https://nubimio.test/contrato-encargo', 3, '203.0.113.7', 'Firefox', 'portal', 'Ana')",
     wsA.id,
@@ -254,6 +294,39 @@ describe('exportación pedida por el propietario', () => {
     }
   });
 
+  it('whatsapp.json no lleva códigos de verificación ni PIN', () => {
+    const wa = zip.get('whatsapp.json')!.toString();
+    expect(wa).not.toMatch(/482\s*913/);
+    expect(wa).not.toContain('77341');
+    expect(wa.match(/\[código omitido\]/g)).toHaveLength(2);
+    // Un mensaje normal con cifras se conserva: es un dato del cliente.
+    expect(mensajeSinCodigos('Mi teléfono es 600000000')).toBe('Mi teléfono es 600000000');
+    expect(mensajeSinCodigos('28901')).toBe('28901');
+  });
+
+  it('servicios.json solo lleva nombre, clase, estado y dominios: ni variables ni configuración', () => {
+    const servicios = JSON.parse(zip.get('servicios.json')!.toString()).flatMap((p: Json) => p.services);
+    expect(servicios).toHaveLength(3);
+    for (const s of servicios) expect(Object.keys(s).sort()).toEqual(['domains', 'id', 'kind', 'name', 'status']);
+    const crudo = zip.get('servicios.json')!.toString();
+    expect(crudo).not.toContain('CLAVE_SECRETA');
+    expect(crudo).not.toContain('VALOR-DE-VARIABLE-SECRETO');
+  });
+
+  it('de una web subida no salen .env, claves ni .git, y el LEEME lo dice', () => {
+    const nombres = [...zip.keys()];
+    expect(nombres.filter((n) => n.startsWith('web/') && esFicheroSensible(n))).toEqual([]);
+    const todo = [...zip.values()].map((b) => b.toString('latin1')).join('\n');
+    expect(todo).not.toMatch(/SECRETO-(ENV|PEM|KEY|GIT)/);
+    expect(zip.get('LEEME.txt')!.toString()).toContain('no van 5 ficheros de claves');
+  });
+
+  it('la copia temporal de cada base va en el ZIP y se borra del servidor', () => {
+    expect(zip.get('bases/Web-de-la-panaderia/Datos/postgres-prueba-copia.sql.gz')!.toString()).toBe('VOLCADO');
+    expect(copias.hechas).toHaveLength(1);
+    expect(fs.existsSync(copias.hechas[0])).toBe(false);
+  });
+
   it('avisa al propietario, de usted, con la fecha en que caduca', () => {
     const aviso = correo.enviados.find((m) => m.kind === 'access_export');
     expect(aviso?.to).toBe('duena@a.test');
@@ -302,6 +375,29 @@ describe('exportación pedida por la administración', () => {
     expect(d.status).toBe(200);
     // La descarga de la administración no cuenta como entrega al cliente.
     expect(fila(r.json.exportacion.id).descargada_at).toBeNull();
+  });
+
+  it('la copia temporal se borra también si la base es demasiado grande o no se puede leer', async () => {
+    const pedir = async () => {
+      copias.hechas.length = 0;
+      const r = await call('POST', `/api/workspaces/${wsA.id}/exportaciones`, adminSession());
+      expect(r.status, JSON.stringify(r.json)).toBe(202);
+      await esperarExportaciones();
+      expect(copias.hechas).toHaveLength(1);
+      expect(fs.existsSync(copias.hechas[0])).toBe(false);
+      return (await abrirZip(rutaExportacion(r.json.exportacion.id)!)).get('LEEME.txt')!.toString();
+    };
+    copias.bytes = MAX_BYTES_COPIA_BASE + 1;
+    expect(await pedir()).toContain('más de 500 MB');
+    copias.bytes = null;
+    const real = fs.promises.readFile;
+    const leer = vi.spyOn(fs.promises, 'readFile').mockImplementation(((ruta: never, ...resto: never[]) =>
+      String(ruta).includes(`${path.sep}backups${path.sep}`) ? Promise.reject(new Error('disco')) : real(ruta, ...resto)) as never);
+    try {
+      expect(await pedir()).toContain('No se ha podido copiar la base de datos');
+    } finally {
+      leer.mockRestore();
+    }
   });
 
   it('una preparación interrumpida por un reinicio queda en error al pasar el tick', async () => {

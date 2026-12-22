@@ -39,7 +39,7 @@ import { invoiceFilename, invoicePdf } from './routes/billing';
 import { portalAccount, portalInvoiceView, serviciosDeProyectos, visibleInvoice } from './routes/portal';
 import { MAX_BYTES_ARCHIVO, leerArchivo, listarSitio } from './sitios';
 import { itemParaPortal, workspaceTimeline, TIMELINE_MAX_LIMIT } from './timeline';
-import { GitConfig, WorkspaceRow } from './types';
+import { GitConfig, ProjectRow, ServiceRow, WorkspaceRow } from './types';
 import { esWebDeRepositorio, esWebSubida } from './webestatica';
 import { ArchivoParaZip, escribirZip } from './zip';
 import { id as newId } from './util';
@@ -243,6 +243,58 @@ function fechaEs(ms: number): string {
 }
 
 /**
+ * Un fichero de una web subida que es una credencial o el historial de git: no
+ * va en el ZIP aunque el cliente lo subiera (condición de Ciberseguridad).
+ */
+export function esFicheroSensible(ruta: string): boolean {
+  const tramos = ruta.toLowerCase().split('/');
+  const nombre = tramos[tramos.length - 1];
+  return (
+    tramos.includes('.git') ||
+    nombre === '.env' ||
+    nombre.startsWith('.env.') ||
+    /\.(pem|key|p12|pfx)$/.test(nombre) ||
+    /^id_(rsa|dsa|ecdsa|ed25519)$/.test(nombre)
+  );
+}
+
+/** Lo que se pone en lugar de un PIN o de un código de verificación escrito en el chat. */
+export const CODIGO_OMITIDO = '[código omitido]';
+
+/**
+ * Un mensaje de WhatsApp sin credenciales: los que son solo un código de
+ * verificación (6 cifras, con o sin espacios) o un PIN no se entregan.
+ */
+export function mensajeSinCodigos(texto: string): string {
+  return /^\s*(?:\d\s*){6}$/.test(texto) || /^\s*pin\b[\s:]*[\d\s]{4,}$/i.test(texto) ? CODIGO_OMITIDO : texto;
+}
+
+/**
+ * Una copia nueva de una base, leída a memoria. El fichero temporal se borra
+ * siempre, también si es demasiado grande o falla la lectura, y antes de
+ * escribir nada en el ZIP. Sin copia, `null` y el motivo en `notas`.
+ */
+async function copiaDeBase(proyecto: ProjectRow, s: ServiceRow, notas: string[]): Promise<{ file: string; contenido: Buffer } | null> {
+  try {
+    const copia = await createBackup(proyecto, s);
+    try {
+      if (copia.size > MAX_BYTES_COPIA_BASE) {
+        notas.push(`La base de datos «${s.name}» ocupa más de 500 MB: si la pides, se te entrega aparte.`);
+        return null;
+      }
+      const ruta = resolveBackupFile(s.id, copia.file);
+      if (!ruta) throw new Error('copia no encontrada');
+      return { file: copia.file, contenido: await fs.promises.readFile(ruta) };
+    } finally {
+      deleteBackup(s.id, copia.file);
+    }
+  } catch {
+    notas.push(`No se ha podido copiar la base de datos «${s.name}» (¿está parada?). Se entrega aparte.`);
+    return null;
+  }
+}
+
+/**
  * Las piezas del ZIP, una a una: los JSON primero (pequeños) y después lo que
  * pesa (ficheros de la web y copias de bases), para no tenerlo todo en memoria.
  */
@@ -312,10 +364,10 @@ async function* piezas(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): A
     numero: c.wa_id,
     nombrePerfil: c.nombre_perfil,
     inicio: c.created_at,
-    mensajes: negocioAll(
+    mensajes: negocioAll<{ direccion: string; autor: string; tipo: string; texto: string; fecha: number }>(
       'SELECT direccion, autor, tipo, texto, created_at AS fecha FROM whatsapp_messages WHERE conversation_id = ? ORDER BY created_at',
       c.id,
-    ),
+    ).map((m) => ({ ...m, texto: mensajeSinCodigos(m.texto) })),
   }));
   yield json('whatsapp.json', {
     numeros: numeros.map((n) => ({ numero: n.wa_id, verificadoPor: n.method, verificado: n.verified_at })),
@@ -335,7 +387,11 @@ async function* piezas(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): A
       } catch {
         files = [];
       }
-      for (const f of files) {
+      const entregables = files.filter((f) => !esFicheroSensible(f.path));
+      if (entregables.length < files.length) {
+        notas.push(`En la web «${s.name}» no van ${files.length - entregables.length} ficheros de claves o configuración privada (.env, claves o .git).`);
+      }
+      for (const f of entregables) {
         let contenido: Buffer;
         try {
           contenido = await leerArchivo(s.id, f.path, MAX_BYTES_ARCHIVO);
@@ -356,22 +412,8 @@ async function* piezas(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): A
       ]);
     } else if (s.type === 'database' && backupSupported(s)) {
       // Legal: los datos de ese momento, no la última copia que hubiera.
-      try {
-        const copia = await createBackup(s.proyecto, s);
-        try {
-          const ruta = resolveBackupFile(s.id, copia.file);
-          if (!ruta) throw new Error('copia no encontrada');
-          if (copia.size > MAX_BYTES_COPIA_BASE) {
-            notas.push(`La base de datos «${s.name}» ocupa más de 500 MB: se entrega aparte. Pídela respondiendo a este correo.`);
-          } else {
-            yield { nombre: `bases/${base}/${copia.file}`, contenido: await fs.promises.readFile(ruta) };
-          }
-        } finally {
-          deleteBackup(s.id, copia.file);
-        }
-      } catch {
-        notas.push(`No se ha podido copiar la base de datos «${s.name}» (¿está parada?). Se entrega aparte.`);
-      }
+      const copia = await copiaDeBase(s.proyecto, s, notas);
+      if (copia) yield { nombre: `bases/${base}/${copia.file}`, contenido: copia.contenido };
     }
   }
 
@@ -407,7 +449,7 @@ function leeme(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): string[] 
     '- correo/LEEME.txt: cómo se entregan los buzones.',
     '',
     'Qué no contiene, y por qué',
-    '- Contraseñas, claves y valores de variables: son credenciales y no se entregan.',
+    '- Contraseñas, claves, códigos y valores de variables: son credenciales y no se entregan.',
     '- Notas internas, costes y registros de seguridad: son de uso interno.',
     '',
     'Para qué se usan tus datos, a quién se comunican y cuánto tiempo se guardan',

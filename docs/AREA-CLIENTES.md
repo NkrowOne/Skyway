@@ -647,6 +647,10 @@ terminar el servicio (cláusula 13 del contrato de encargo). La lógica está en
   entrega desde el panel de Mailway será la fase 2).
 - **Qué no lleva nunca**: contraseñas, hashes, tokens, claves, valores de
   variables, notas internas, costes, avisos de operación ni `audit_log`.
+  De una web subida se omiten `.env*`, claves (`*.pem`, `*.key`, `*.p12`,
+  `*.pfx`, `id_rsa` y similares) y `.git`, y de WhatsApp, los mensajes que son
+  solo un código o un PIN (`[código omitido]`). La copia temporal de cada base
+  se borra siempre, antes de escribirla en el ZIP.
 - **Dónde y cuánto**: `DATA_DIR/exportaciones/<id>.zip`, con permisos 0600 y
   fuera de las copias externas (`scripts/copias/copias.sh`: un dato suprimido no
   debe seguir en una copia). Caduca a los 7 días: el tick borra el ZIP y la fila
