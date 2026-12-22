@@ -397,6 +397,7 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
   dunning_mail_resumed: { cat: 'billing', admin: 'Correo reactivado tras el pago', cliente: fijo('Correo reactivado') },
   dunning_cut_failed: { cat: 'billing', admin: 'Suspensión o reactivación por impago pendiente de reintento' },
   renewal_reminder_sent: { cat: 'email', admin: 'Recordatorio de renovación enviado al cliente', cliente: fijo('Recordatorio de renovación enviado por correo') },
+  mailbox_full_notice_sent: { cat: 'email', admin: 'Aviso de buzón casi lleno enviado al cliente', cliente: fijo('Aviso de buzón casi lleno enviado por correo') },
   renewal_reminder_failed: { cat: 'email', admin: 'Recordatorio de renovación al cliente fallido' },
   domain_renewed: { cat: 'billing', admin: 'Dominio renovado tras el cobro', cliente: fijo('Dominio renovado') },
   domain_renewal_failed: { cat: 'billing', admin: 'Renovación del dominio fallida' },
@@ -1083,6 +1084,7 @@ export const TIPO_CORREO: Record<string, string> = {
   legal_fin_contrato: 'aviso de fin de los servicios',
   legal_supresion: 'certificado de supresión',
   renewal_reminder: 'recordatorio de renovación',
+  mailbox_full: 'aviso de buzón casi lleno',
   welcome: 'bienvenida',
   services_active: 'servicios activos',
   ai_key: 'clave de IA',
@@ -1185,7 +1187,7 @@ function fuentes(workspaceId: string, c: Contexto): Fuente[] {
   const cliente = c.audience === 'client';
   const lista: Fuente[] = [];
 
-  const excluidas = [...ACCIONES_CUBIERTAS, ...(c.hayMailLog ? ['invoice_emailed', 'invoice_email_failed', 'overdue_notice_sent', 'overdue_notice_failed', 'renewal_reminder_sent', 'renewal_reminder_failed'] : [])];
+  const excluidas = [...ACCIONES_CUBIERTAS, ...(c.hayMailLog ? ['invoice_emailed', 'invoice_email_failed', 'overdue_notice_sent', 'overdue_notice_failed', 'renewal_reminder_sent', 'renewal_reminder_failed', 'mailbox_full_notice_sent'] : [])];
   lista.push({
     prefix: '',
     select: 'a.id, a.ts, a.actor, a.action, a.target_type, a.target_id, a.detail',

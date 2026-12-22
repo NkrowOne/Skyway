@@ -155,7 +155,7 @@ export function AjustesImpago({ perfil, q, correo }: { perfil: UseQueryResult<Bi
   const p = perfil.data?.profile;
   const a = q.data?.automation;
   const { d, set, sucio, descartar } = useBorrador(
-    p && a ? { plazo: p.paymentTermsDays, suspender: a.dunningGraceDays, cancelar: a.dunningCancelDays, avisar: a.emailOnOverdue, renovacion: a.emailOnRenewal } : undefined,
+    p && a ? { plazo: p.paymentTermsDays, suspender: a.dunningGraceDays, cancelar: a.dunningCancelDays, avisar: a.emailOnOverdue, renovacion: a.emailOnRenewal, buzones: a.emailOnMailboxFull } : undefined,
   );
   const sinCorreo = !!correo && !correo.ready;
   const dondeCorreo = correo?.transport === 'mailway' ? '/settings#correo' : rutaContabilidad('ajustes', { ancla: 'correo' });
@@ -178,6 +178,7 @@ export function AjustesImpago({ perfil, q, correo }: { perfil: UseQueryResult<Bi
       }
       if (d.avisar !== a.emailOnOverdue) cambios.emailOnOverdue = d.avisar;
       if (d.renovacion !== a.emailOnRenewal) cambios.emailOnRenewal = d.renovacion;
+      if (d.buzones !== a.emailOnMailboxFull) cambios.emailOnMailboxFull = d.buzones;
       if (Object.keys(cambios).length > 0) await api.put('/billing/automation', cambios);
       // El plazo mueve el vencimiento de las facturas antiguas sin fecha propia.
       await Promise.all([CLAVES.perfil, CLAVES.automatizacion, CLAVES.resumen, CLAVES.facturas].map((queryKey) => queryClient.invalidateQueries({ queryKey })));
@@ -227,6 +228,15 @@ export function AjustesImpago({ perfil, q, correo }: { perfil: UseQueryResult<Bi
               >
                 Envía un correo a la dirección de facturación 30 y 7 días antes de cada cuota anual (web, dominio y correo), con los servicios que se renuevan, el importe previsto
                 y el enlace al Área de clientes. El dominio comprado por Nubimio solo se renueva en el registrador cuando la renovación está cobrada.
+              </Opcion>
+              <Opcion
+                titulo="Avisar de los buzones casi llenos"
+                activa={d.buzones}
+                onChange={(v) => set({ buzones: v })}
+                desactivada={sinCorreo && !d.buzones}
+              >
+                Envía un correo a la dirección de facturación cuando un buzón alcanza el 80 % y el 95 % de su espacio, con los pasos para liberarlo y el precio publicado de un
+                buzón adicional.
               </Opcion>
             </div>
             {sinCorreo && (

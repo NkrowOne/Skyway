@@ -176,6 +176,7 @@ function Automatico({ className }: { className?: string }) {
             <LineaAutomatica activa={a.emailOnIssue}>Envía cada factura al cliente al emitirla</LineaAutomatica>
             <LineaAutomatica activa={a.emailOnOverdue}>Avisa al cliente por correo si no paga</LineaAutomatica>
             <LineaAutomatica activa={a.emailOnRenewal}>Recuerda al cliente cada renovación anual</LineaAutomatica>
+            <LineaAutomatica activa={a.emailOnMailboxFull}>Avisa al cliente cuando un buzón está casi lleno</LineaAutomatica>
           </ul>
           <p className="mt-3 text-xs leading-5 text-subtle">
             Impago: suspensión a los <span className="text-sub tnum">{a.dunningGraceDays}</span> días del vencimiento y cancelación a los{' '}
