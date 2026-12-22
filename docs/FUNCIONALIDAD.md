@@ -4296,7 +4296,7 @@ Niveles: **manage** = admin o propietario del workspace del recurso; **admin** =
 | PUT | `/workspaces/:id/server` | admin | `{serverId}` (id de un servidor o `null`; `null` y `srv_local` dejan la cuenta en «Este servidor») → `{ok, serverId}`; `404 workspace_not_found`, `404 server_not_found`, `400 validation` |
 | GET | `/workspaces/:id/mail` | manage | correo de la cuenta (§6.6): `{ enabled: false }` o `{ enabled: true, panelUrl, webmailUrl, plan, canManage, domains, mailboxes, aliases, limits, usage }`; `502 mail_unavailable` |
 | POST | `/workspaces/:id/mail/enable` | admin | `{planId?}`: crea (o reutiliza) el cliente de correo de la cuenta → `{ok, clientId, created, mail}`; `409 mail_not_configured` |
-| GET | `/workspaces/:id/mail/activity?limit=` | admin | últimas anotaciones del cliente en Mailway (1 a 200, 50 por defecto) → `{entries: [{id, ts, action, actor, detail}]}`; `404 mail_not_enabled` |
+| GET | `/workspaces/:id/mail/activity?limit=` | admin | últimas anotaciones del cliente en Mailway (1 a 200, 50 por defecto) → `{entries: [{id, ts, action, label, actor, detail}]}` (`label`: el nombre de la acción que envía Mailway, o `null`); `404 mail_not_enabled` |
 | POST | `/workspaces/:id/mail/mailboxes` | manage (session) | `{domainId, localPart, displayName?, quotaMb?}` → `201 {mailbox, password}` (la contraseña, una sola vez); `404 domain_not_found`, `409 mail_limit`/`mail_exists`/`mail_reserved`/`mail_domain_not_ready` |
 | POST | `/workspaces/:id/mail/mailboxes/:mailboxId/password` | manage (session) | genera una contraseña nueva → `{password}` (una sola vez); `404 mailbox_not_found` |
 | POST | `/workspaces/:id/mail/mailboxes/:mailboxId/suspend` · `…/activate` | manage | → `{mailbox}` |
