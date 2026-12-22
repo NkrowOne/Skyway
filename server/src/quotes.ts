@@ -54,7 +54,7 @@ import { skywayPublicUrl } from './sso';
 import { planNoCabe, suscribirExcesoDelPlan } from './tope';
 import { Provision, condicionDelPlan, describeProvision, enqueueProvisionJobsTx, parseProvision, provisionAfterCommit, provisioningLines, runProvisionJobs } from './provision';
 import { InvoiceLine, InvoiceRow, WorkspaceRow } from './types';
-import { DocumentoLegal, DocumentoLegalId, LegalError, comprobarVersionesVistas, documentosParaAceptar, registrarAceptacionesLegales } from './legal';
+import { DocumentoLegalId, LegalError, comprobarVersionesVistas, documentosParaAceptar, registrarAceptacionesLegales } from './legal';
 import { conceptoTransferencia, id as newId, safeParse, sumarMeses, titularCuenta } from './util';
 
 const DAY_MS = 86_400_000;
@@ -1830,7 +1830,7 @@ export function acceptQuote(q: QuoteRow, input: QuoteAcceptInput, actor: QuoteAc
   // dominios vigentes (`legal.ts`). La aceptación manual del administrador no
   // los da por aceptados: el cliente lo hará en el Área de clientes, y hasta
   // entonces no se activa el correo, la web ni el dominio.
-  let legal: Record<DocumentoLegalId, DocumentoLegal> | null = null;
+  let legal: ReturnType<typeof comprobarVersionesVistas> | null = null;
   if (actor.via !== 'admin') {
     try {
       legal = comprobarVersionesVistas(input.legalVersions);

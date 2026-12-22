@@ -605,6 +605,26 @@ describe('anexo del asistente con inteligencia artificial', () => {
   });
 });
 
+describe('aceptación en línea con el contrato por firmar', () => {
+  it('no se puede aceptar el general, y las condiciones de dominios van aparte', async () => {
+    const d = await pendiente();
+    const [encargo, dominios] = estadoLegalDe(ws.id).map((x) => x.version);
+    const aceptar = (versions: Record<string, string>) => call('POST', `/api/portal/accounts/${ws.id}/legal/accept`, portal(), { name: 'Ana García', accept: true, versions });
+    expect((await aceptar({})).status).toBe(400);
+    const r = await aceptar({ encargo, dominios });
+    expect([r.status, r.json.code]).toEqual([409, 'contract_pending_signature']);
+    expect((await aceptar({ dominios: '0' })).json.code).toBe('legal_changed');
+    const solo = await aceptar({ dominios });
+    expect(solo.status, JSON.stringify(solo.json)).toBe(200);
+    expect(negocioAll("SELECT documento FROM aceptaciones_legales WHERE workspace_id = ?", ws.id)).toEqual([{ documento: 'dominios' }]);
+    // Sin contrato por firmar, vuelve a poder aceptarse.
+    negocioRun("UPDATE documentos SET estado = 'rechazado' WHERE workspace_id = ? AND estado IN ('pendiente', 'por_revisar')", ws.id);
+    expect((await aceptar({ encargo })).status).toBe(200);
+    expect(getDocumento(d.id).estado).toBe('rechazado');
+    negocioRun('DELETE FROM aceptaciones_legales WHERE workspace_id = ?', ws.id);
+  });
+});
+
 describe('mensaje para el cliente', () => {
   it('va en el correo de aviso, queda guardado y se repite con él', async () => {
     const id = (await generar()).json.documento.id;

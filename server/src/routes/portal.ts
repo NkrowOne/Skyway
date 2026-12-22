@@ -50,7 +50,7 @@ import { portalAiSummary } from '../portalai';
 import { countPendingProvisionJobs, runProvisionJobs } from '../provision';
 import { consumoDeCuenta, effectiveQuota, workspaceAllocation, workspacePlan } from '../quota';
 import { portalDocumentosRoutes } from './documentos';
-import { ID_DOCUMENTOS, LegalError, comprobarVersionesVistas, estadoLegalDe, registrarAceptacionesLegales } from '../legal';
+import { ID_DOCUMENTOS, LegalError, comprobarVersionesVistas, contratoPorFirmar, estadoLegalDe, registrarAceptacionesLegales } from '../legal';
 import { comprobarHuellasVistas, confirmarLegalConLaWeb } from '../legalweb';
 import { portalAudit, portalAuth, portalClient, portalError, portalOwner, requirePortalOwner } from '../portalauth';
 import { portalRequestSummaries, createRequest } from '../requests';
@@ -376,7 +376,8 @@ const acceptSchema = z.object({
 const legalAcceptSchema = z.object({
   name: z.string().trim().min(2, 'Indica el nombre de quien acepta.').max(120),
   accept: z.literal(true, { errorMap: () => ({ message: 'Es necesario aceptar el contrato de encargo del tratamiento y las condiciones de dominios.' }) }),
-  versions: z.record(z.enum(ID_DOCUMENTOS), z.string().max(40)),
+  // Solo los documentos que acepta: los que faltan en la cuenta.
+  versions: z.record(z.enum(ID_DOCUMENTOS), z.string().max(40)).refine((v) => Object.keys(v).length > 0, 'Indica qué documentos se aceptan.'),
   hashes: huellasVistasSchema,
 });
 
@@ -809,11 +810,15 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
       const body = parseBody(legalAcceptSchema, req.body, reply);
       if (!body) return reply;
       const ws = req.portalWorkspace!;
+      const ids = ID_DOCUMENTOS.filter((d) => d in body.versions);
+      if (ids.includes('encargo') && contratoPorFirmar(ws.id)) {
+        return portalError(reply, 409, 'contract_pending_signature', 'El contrato de esta cuenta está enviado a firmar. Fírmalo en «Documentos».');
+      }
       let docs;
       try {
         await confirmarLegalConLaWeb();
-        comprobarHuellasVistas(body.hashes);
-        docs = comprobarVersionesVistas(body.versions);
+        comprobarHuellasVistas(body.hashes, ids);
+        docs = comprobarVersionesVistas(body.versions, ids);
       } catch (err) {
         if (err instanceof LegalError) return portalError(reply, err.status, err.code, err.message);
         throw err;
