@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # Ensayo de restauración («skyway copias ensayo»): carga de verdad las bases de
-# un proyecto, abre de verdad un buzón y lee un documento guardado, a partir de
-# una copia del destino. La
+# un proyecto, abre de verdad un buzón, arranca una web y lee un documento
+# guardado, a partir de una copia del destino. La
 # restauración de prueba mensual (copias.sh) solo comprueba que se leen.
 #
 # Nada de lo que está en marcha se toca: todo corre en contenedores propios y
@@ -18,6 +18,7 @@
 ETIQUETA_ENSAYO='skyway.ensayo=1'
 ENSAYO_DIR=''
 ENSAYO_DETALLE=()
+IMAGEN_WEB_ENSAYO='skyway-ensayo-web:copia'
 
 # Contenedores y ficheros de un ensayo, de este o de uno que se cortó con el
 # servidor: ahí hay correo y bases en claro. Se llama siempre con el cerrojo.
@@ -26,6 +27,7 @@ limpiar_ensayo() {
   for c in $(docker ps -aq --filter "label=$ETIQUETA_ENSAYO" 2>/dev/null || true); do
     docker rm -fv "$c" >/dev/null 2>&1 || warn "No se ha podido eliminar el contenedor de ensayo $c."
   done
+  docker image rm "$IMAGEN_WEB_ENSAYO" >/dev/null 2>&1 || true
   rm -rf "$ESTADO_DIR"/trabajo/ensayo.*
   ENSAYO_DIR=''
 }
@@ -220,23 +222,88 @@ ensayar_documento() {
   ENSAYO_DETALLE+=("Documento $referencia leído entero y con la huella correcta ($ficheros).")
 }
 
+# ---------- webs ----------
+
+# La imagen guardada lleva el nombre de la que está en marcha: cargarla tal cual
+# movería ese nombre. Se le pone el del ensayo antes de cargarla, en los dos
+# índices que puede traer «docker save» (el de Docker y el de OCI).
+cargar_imagen_ensayo() {
+  local snap="$1" ruta="$2" dir="$ENSAYO_DIR/imagen" f
+  local -a st=()
+  mkdir -p "$dir"
+  { restic_ -- dump "$snap" "$ruta" 2>/dev/null | tar -xf - -C "$dir" 2>/dev/null; st=("${PIPESTATUS[@]}"); } || true
+  [[ "${st[*]}" == "0 0" && -s "$dir/manifest.json" ]] || return 1
+  jq --arg i "$IMAGEN_WEB_ENSAYO" 'map(.RepoTags = [$i])' "$dir/manifest.json" > "$dir/nuevo" && mv "$dir/nuevo" "$dir/manifest.json" || return 1
+  f="$dir/index.json"
+  if [[ -f "$f" ]]; then
+    jq --arg i "docker.io/library/$IMAGEN_WEB_ENSAYO" '.manifests |= map(.annotations = {"io.containerd.image.name": $i, "org.opencontainers.image.ref.name": "copia"})' \
+      "$f" > "$dir/nuevo" && mv "$dir/nuevo" "$f" || return 1
+  fi
+  rm -f "$dir/repositories"
+  tar -cf - -C "$dir" . | docker load >/dev/null 2>&1 || return 1
+  rm -rf "$dir"
+  docker image inspect "$IMAGEN_WEB_ENSAYO" >/dev/null 2>&1
+}
+
+# ensayar_web <servicio>: arranca su imagen sin red, sin sus variables y sin sus
+# datos, y le pide una página. Que además lea su base y sus ficheros lo
+# comprueba la restauración completa (prueba-servidor-nuevo.sh).
+ensayar_web() {
+  local svc="$1" ctr='skyway-ensayo-web' fila bytes libres puerto salud respuesta='' codigo='' inicio=$SECONDS i
+  fila="$(jq -c --arg s "$svc" '[.elementos[] | select(.tipo == "imagen" and .servicio == $s and .estado == "ok")] | first // empty' "$MANIFIESTO")"
+  if [[ -z "$fila" ]]; then ENSAYO_DETALLE+=("La copia no tiene la imagen de la web $svc."); return 1; fi
+  bytes="$(jq -r '.bytes // 0' <<< "$fila")"
+  libres="$(df -B1 --output=avail "$ESTADO_DIR" | tail -n 1 | tr -d ' ')"
+  if (( libres < bytes * 3 + 5368709120 )); then
+    ENSAYO_DETALLE+=("No hay espacio libre suficiente para cargar la web ($(bytes_legibles "$bytes"))."); return 1
+  fi
+  # Una copia anterior a estos dos datos: el puerto que Skyway da por defecto y la portada.
+  IFS=$'\t' read -r puerto salud < <(jq -r --arg s "$svc" '[(.skyway.inventario.proyectos // [])[].servicios[] | select(.id == $s)] | first
+    | [(.puerto // 3000), (.salud // "/")] | @tsv' "$MANIFIESTO") || true
+  [[ "$puerto" =~ ^[0-9]{1,5}$ ]] || puerto=3000
+  [[ "$salud" == /* ]] || salud="/$salud"
+  paso "Ensayo: arrancar una web"
+  if ! cargar_imagen_ensayo "$(jq -r '.snapshot' <<< "$fila")" "$(jq -r '.ruta' <<< "$fila")"; then
+    ENSAYO_DETALLE+=("Web $svc: no se ha podido cargar su imagen."); return 1
+  fi
+  if ! contenedor_ensayo "$ctr" 1g -e "PORT=$puerto" "$IMAGEN_WEB_ENSAYO"; then
+    ENSAYO_DETALLE+=("Web $svc: su imagen se carga, pero no arranca."); return 1
+  fi
+  for ((i = 0; i < 60; i++)); do
+    # Desde dentro de su propia red (sin salida): la imagen puede no traer con qué preguntar.
+    respuesta="$(docker run --rm --label "$ETIQUETA_ENSAYO" --network "container:$ctr" --log-driver none "$IMAGEN_AUX" \
+      wget -S -q -T 5 -O /dev/null "http://127.0.0.1:$puerto$salud" 2>&1 || true)"
+    codigo="$(sed -n 's/^ *HTTP\/[0-9.]* \([0-9][0-9][0-9]\).*/\1/p' <<< "$respuesta" | tail -n 1)"
+    if [[ "$codigo" =~ ^[23] ]]; then break; fi
+    [[ "$(docker inspect -f '{{.State.Running}}' "$ctr" 2>/dev/null)" == true ]] || break
+    sleep 1
+  done
+  if [[ ! "$codigo" =~ ^[23] ]]; then
+    ENSAYO_DETALLE+=("Web $svc: su imagen se carga, pero no responde (estado: $(docker inspect -f '{{.State.Status}}, código {{.State.ExitCode}}' "$ctr" 2>/dev/null || echo 'sin contenedor')${codigo:+; HTTP $codigo}). Puede necesitar sus variables o su base, que el ensayo no le da."); return 1
+  fi
+  ENSAYO_DETALLE+=("Web $svc arrancada desde la copia: $salud responde con HTTP $codigo ($(bytes_legibles "$bytes"), $((SECONDS - inicio)) s).")
+  docker rm -fv "$ctr" >/dev/null 2>&1 || true
+}
+
 # ---------- orden ----------
 
 cmd_ensayo() {
-  local proyecto='' buzon='' documento='' ejecucion='' alcances='["todo"]' resultado=correcta
+  local proyecto='' buzon='' web='' documento='' ejecucion='' alcances='["todo"]' resultado=correcta
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --proyecto) proyecto="${2:-}"; shift;;
       --buzon) buzon="${2:-}"; shift;;
+      --web) web="${2:-}"; shift;;
       --documento) documento="${2:-}"; shift;;
       --ejecucion) ejecucion="${2:-}"; shift;;
       *) die "Opción desconocida para «ensayo»: $1";;
     esac
     shift || true
   done
-  [[ -n "$proyecto$buzon$documento" ]] || die "Indica qué ensayar: --proyecto prj_… (carga sus bases), --buzon dirección@dominio (lo abre) o --documento DOC… (lo lee)."
+  [[ -n "$proyecto$buzon$web$documento" ]] || die "Indica qué ensayar: --proyecto prj_… (carga sus bases), --buzon dirección@dominio (lo abre), --web svc_… (la arranca) o --documento DOC… (lo lee)."
   [[ -z "$proyecto" || "$proyecto" =~ ^prj_[a-z0-9]{1,64}$ ]] || die "El proyecto no es válido: indica su identificador (prj_…)."
   [[ -z "$buzon" || "$buzon" =~ ^[a-z0-9][a-z0-9._+-]{0,63}@[a-z0-9][a-z0-9.-]{1,189}$ ]] || die "La dirección del buzón no es válida (en minúsculas)."
+  [[ -z "$web" || "$web" =~ ^svc_[a-z0-9]{1,64}$ ]] || die "La web no es válida: indica el identificador de su servicio (svc_…)."
   [[ -z "$documento" || "$documento" =~ ^DOC[0-9]{8,12}$ ]] || die "La referencia del documento no es válida (DOC…)."
   [[ -z "$ejecucion" || "$ejecucion" =~ ^[0-9]{8}-[0-9]{6}$ ]] || die "La copia no es válida (AAAAMMDD-HHMMSS)."
   exigir_root; need jq; docker_disponible
@@ -247,7 +314,7 @@ cmd_ensayo() {
   limpiar_ensayo
   leer_instantaneas
   # Los documentos van con los datos del panel: también en la copia que se hace antes de actualizar.
-  if [[ -z "$proyecto$buzon" ]]; then alcances='["todo", "skyway"]'; fi
+  if [[ -z "$proyecto$buzon$web" ]]; then alcances='["todo", "skyway"]'; fi
   [[ -n "$ejecucion" ]] || ejecucion="$(jq -r --argjson a "$alcances" "$JQ_EJECUCIONES | [.[] | select((.alcance | IN(\$a[])) and .resultado != \"incompleta\")] | first | .id // empty" <<< "$INSTANTANEAS")"
   [[ -n "$ejecucion" ]] || die "Todavía no hay ninguna copia con la que ensayar."
   cargar_manifiesto "$ejecucion"
@@ -257,6 +324,7 @@ cmd_ensayo() {
   SECONDS=0
   if [[ -n "$proyecto" ]]; then ensayar_proyecto "$proyecto" || resultado=fallida; fi
   if [[ -n "$buzon" ]]; then ensayar_buzon "$buzon" || resultado=fallida; fi
+  if [[ -n "$web" ]]; then ensayar_web "$web" || resultado=fallida; fi
   if [[ -n "$documento" ]]; then ensayar_documento "$documento" || resultado=fallida; fi
   local detalle="Copia $ejecucion. ${ENSAYO_DETALLE[*]} Duración: $SECONDS s."
   limpiar_ensayo

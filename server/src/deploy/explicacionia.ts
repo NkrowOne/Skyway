@@ -1,11 +1,12 @@
 import { getGeminiApiKey, getGeminiBaseUrl, tokensFromUsageMetadata } from '../aigateway';
 import { getListUsd, getPricesConfig } from '../aiprices';
 import { CUENTA_USO_INTERNO } from '../aiusage';
-import { getEnv, getSetting, recordAiUsageEvent, setSetting } from '../db';
-import { maskSecrets } from '../help/runtime';
+import { getEnv, getSetting, listServices, recordAiUsageEvent, setSetting } from '../db';
+import { maskSecrets, tacharDatosPersonales } from '../help/runtime';
 import { topeTotalAlcanzado } from '../topeia';
 import { DeploymentRow, Diagnosis, GitConfig, ImageConfig, ServiceRow } from '../types';
 import { randomToken } from '../util';
+import { resolveServiceEnv } from '../variables';
 
 /**
  * Explicación de un despliegue fallido redactada por la IA (Gemini).
@@ -17,7 +18,8 @@ import { randomToken } from '../util';
  *
  * Lo que sale hacia Google va limpio: los valores de las variables del
  * servicio se tachan del registro antes de enviarlo, igual que cualquier cosa
- * con forma de secreto, y de las variables solo viajan los nombres.
+ * con forma de secreto o de dato personal, y de las variables solo viajan los
+ * nombres. La clave de los agentes lee el registro con la misma limpieza.
  */
 
 /** Modelo por defecto: Gemini 4 Hydrogen, el rápido y barato de la familia 4. */
@@ -89,14 +91,26 @@ const ESQUEMA = {
   required: ['resumen', 'causa', 'pasos'],
 };
 
-/** Tacha los valores dados y todo lo que tenga forma de secreto. */
+/**
+ * Los valores que no pueden salir en el registro de un servicio: sus variables,
+ * tal como se guardan y ya resueltas (`${{Postgres.DATABASE_URL}}` lleva la
+ * contraseña de la base), y los argumentos de construcción.
+ */
+export function secretosDelServicio(service: ServiceRow): string[] {
+  const cfg = service.config as Partial<GitConfig>;
+  // El valor de una referencia puede salir a trozos (solo la contraseña de la URL): cuentan las variables de sus hermanos.
+  const hermanos = listServices(service.project_id).flatMap((s) => Object.values(getEnv(s.id)));
+  return [...hermanos, ...Object.values(resolveServiceEnv(service)), ...Object.values(cfg.buildArgs ?? {})];
+}
+
+/** Tacha los valores dados y todo lo que tenga forma de secreto o de dato personal. */
 export function limpiarParaIA(texto: string, secretos: readonly string[]): string {
   let limpio = texto;
   // Los más largos primero: si uno contiene a otro, se tacha entero.
   for (const s of [...new Set(secretos)].filter((v) => v.length >= MIN_LARGO_SECRETO).sort((a, b) => b.length - a.length)) {
     limpio = limpio.split(s).join('•••');
   }
-  return maskSecrets(limpio);
+  return tacharDatosPersonales(maskSecrets(limpio));
 }
 
 /** Principio y final del registro, sin sellos de tiempo (no aportan y gastan tokens). */
@@ -129,8 +143,6 @@ function fichaDelServicio(service: ServiceRow, env: Record<string, string>): str
 
 function entradaParaIA(deployment: DeploymentRow, service: ServiceRow, diag: Diagnosis | null): string {
   const env = getEnv(service.id);
-  const cfg = service.config as Partial<GitConfig>;
-  const secretos = [...Object.values(env), ...Object.values(cfg.buildArgs ?? {})];
   const bloques = [
     `## Servicio\n${fichaDelServicio(service, env)}`,
     `## Error que registró Skyway\n${deployment.error ?? '(sin mensaje)'}`,
@@ -142,7 +154,7 @@ function entradaParaIA(deployment: DeploymentRow, service: ServiceRow, diag: Dia
     );
   }
   bloques.push(`## Registro del despliegue\n${extractoDelRegistro(deployment.logs || '')}`);
-  return limpiarParaIA(bloques.join('\n\n'), secretos);
+  return limpiarParaIA(bloques.join('\n\n'), secretosDelServicio(service));
 }
 
 /** Error con un mensaje listo para enseñar en el panel. */

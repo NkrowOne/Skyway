@@ -102,7 +102,7 @@ import { medicionTick } from '../medicion/webs';
 import { randomAlnum, randomToken, slugify, VISIBLE_NAME_ERROR, VISIBLE_NAME_RE } from '../util';
 import { cryptSha512 } from '../cryptsha512';
 import { MAX_REDIRECCIONES, RedireccionError, normalizarRedirecciones } from '../redireccionesweb';
-import { esWebSubida, imagenServidorWeb, USUARIO_WEB_RE } from '../webestatica';
+import { configDeWebSubida, esWebSubida, USUARIO_WEB_RE } from '../webestatica';
 import { confirmsDeletion, purgeService, PurgeBlockedError, purgeSummary, warningsForAudit } from '../purge';
 
 /** Antigüedad tolerada de la foto de Docker en las lecturas del panel. */
@@ -570,20 +570,7 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
       if (body.spa) web.spa = true;
       if (body.cleanUrls === false) web.cleanUrls = false;
       if (body.redirecciones?.length) web.redirecciones = body.redirecciones;
-      // Un servicio de imagen: todo lo que sabe hacer Skyway con uno (dominios,
-      // TLS, réplicas, recursos) vale tal cual. La imagen que figura es la del
-      // servidor web; la que se despliega la construye cada publicación.
-      const cfg: ImageConfig = {
-        image: imagenServidorWeb(),
-        port: 80,
-        staticSite: web,
-        // La sonda propia de la web: responde aunque esté vacía o protegida, y
-        // con ella el relevo es sin corte aunque aún no tenga dominio.
-        healthcheckPath: '/.skyway/health',
-        domains: dominiosPedidos,
-        dominiosSinPareja: sinPareja.length > 0 ? sinPareja : undefined,
-      };
-      service = createService(projectId, body.name, slug, 'image', cfg);
+      service = createService(projectId, body.name, slug, 'image', configDeWebSubida(web, dominiosPedidos, sinPareja));
       desplegar = body.deploy;
     } else if (base.type === 'image') {
       const body = createImageSchema.parse(req.body);
@@ -1461,37 +1448,7 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
             : `Para eliminar el servicio, confirma con su nombre («${found.service.name}») en el parámetro confirm. Se eliminarán sus datos (volúmenes y copias de seguridad) sin posibilidad de recuperarlos.`,
       });
     }
-    if (deletingServices.has(id)) return reply.code(409).send({ error: 'El servicio ya se está eliminando.' });
-    if (!(await dockerAvailable(true))) {
-      return reply.code(503).send({
-        error: 'Docker no está disponible: no es posible eliminar el servicio sin eliminar sus datos. Vuelve a intentarlo cuando Docker responda. No se ha eliminado nada.',
-      });
-    }
-
-    deletingServices.add(id);
-    try {
-      const report = await purgeService(found.project, found.service);
-      audit(req, 'service_deleted', {
-        type: 'service',
-        id,
-        detail:
-          `${found.service.name} (${found.project.slug}/${found.service.slug}) · ${purgeSummary(report)}` +
-          warningsForAudit(report.warnings),
-      });
-      return {
-        ok: true,
-        warnings: report.warnings,
-        removed: { volumes: report.volumes, images: report.images, backups: report.backups },
-      };
-    } catch (err) {
-      if (!(err instanceof PurgeBlockedError)) throw err;
-      return reply.code(409).send({
-        error: `No se han podido detener todos los contenedores en marcha: no se han eliminado los datos ni el servicio. Vuelve a intentarlo. ${err.message}`,
-        warnings: err.warnings,
-      });
-    } finally {
-      deletingServices.delete(id);
-    }
+    return eliminarServicio(req, reply, found.project, found.service);
   });
 
   /**
@@ -1533,19 +1490,7 @@ export async function serviceRoutes(app: FastifyInstance): Promise<void> {
       const found = loadService(id);
       if (!found) return reply.code(404).send({ error: 'Servicio no encontrado' });
       if (!assertProjectAccess(req, reply, found.project.id)) return reply;
-      if (!(await dockerAvailable())) return reply.code(503).send({ error: 'Docker no está disponible' });
-      // El monitor solo perdona una caída durante 3 min tras una acción
-      // manual, y una parada con una gracia larga (hasta 600 s, más el comando
-      // al parar) puede terminar fuera de esa ventana: se renueva mientras dura
-      // la acción y una vez más al acabar.
-      markManualAction(id);
-      const latido = setInterval(() => markManualAction(id), 60_000);
-      try {
-        return await accionSobreCopias(req, reply, found.project, found.service, action);
-      } finally {
-        clearInterval(latido);
-        markManualAction(id);
-      }
+      return accionSobreCopias(req, reply, found.project, found.service, action);
     });
   }
 
@@ -1704,6 +1649,45 @@ function auditPlan(req: FastifyRequest, service: ServiceRow, result: ApplyResult
 }
 
 /**
+ * Elimina un servicio con sus datos, ya confirmado y con el acceso comprobado
+ * por quien llama (el panel aquí, la clave de los agentes en `routes/agentes.ts`).
+ */
+export async function eliminarServicio(req: FastifyRequest, reply: FastifyReply, project: ProjectRow, service: ServiceRow) {
+  const { id } = service;
+  if (deletingServices.has(id)) return reply.code(409).send({ error: 'El servicio ya se está eliminando.' });
+  if (!(await dockerAvailable(true))) {
+    return reply.code(503).send({
+      error: 'Docker no está disponible: no es posible eliminar el servicio sin eliminar sus datos. Vuelve a intentarlo cuando Docker responda. No se ha eliminado nada.',
+    });
+  }
+
+  deletingServices.add(id);
+  try {
+    const report = await purgeService(project, service);
+    audit(req, 'service_deleted', {
+      type: 'service',
+      id,
+      detail:
+        `${service.name} (${project.slug}/${service.slug}) · ${purgeSummary(report)}` +
+        warningsForAudit(report.warnings),
+    });
+    return {
+      ok: true,
+      warnings: report.warnings,
+      removed: { volumes: report.volumes, images: report.images, backups: report.backups },
+    };
+  } catch (err) {
+    if (!(err instanceof PurgeBlockedError)) throw err;
+    return reply.code(409).send({
+      error: `No se han podido detener todos los contenedores en marcha: no se han eliminado los datos ni el servicio. Vuelve a intentarlo. ${err.message}`,
+      warnings: err.warnings,
+    });
+  } finally {
+    deletingServices.delete(id);
+  }
+}
+
+/**
  * Iniciar, Detener o Reiniciar todas las copias del servicio.
  *
  * Antes, si el servicio no tiene un despliegue en cola o en marcha, se tratan
@@ -1732,26 +1716,64 @@ async function accionSobreCopias(
   service: ServiceRow,
   action: 'start' | 'stop' | 'restart',
 ) {
-  const id = service.id;
-  const { tocadas, fallo, forced, initOnRedeploy } = await actuarSobreCopias(project, service, action, {
-    info: (l) => req.log.info(l),
-    warn: (err, l) => req.log.warn({ err }, l),
-  });
-  if (fallo) return reply.code(500).send({ error: fallo?.message || 'Operación fallida' });
-  if (tocadas === 0 && action !== 'stop') {
+  const r = await accionManual(req, project, service, action);
+  if (r.estado === 'sin_docker') return reply.code(503).send({ error: 'Docker no está disponible' });
+  if (r.estado === 'fallo') return reply.code(500).send({ error: r.error });
+  if (r.estado === 'sin_contenedor') {
     return reply.code(409).send({ error: 'El contenedor aún no existe: es necesario desplegar el servicio primero' });
   }
-  audit(req, `service_${action}`, { type: 'service', id, detail: service.name });
-  // Una parada pedida desde aquí no es una caída: el panel la pinta en gris.
-  setServiceStopped(id, action === 'stop');
-  // La acción acaba de cambiar los contenedores: la foto compartida ya no vale
-  // y aquí se lee la verdad, no la caché.
-  invalidateDockerSnapshot();
   return {
     ok: true,
     runtime: await getRuntime(containerName(project, service)),
-    ...(action !== 'start' ? { forced, initOnRedeploy } : {}),
+    ...(action !== 'start' ? { forced: r.forced, initOnRedeploy: r.initOnRedeploy } : {}),
   };
+}
+
+export type ResultadoAccion =
+  | { estado: 'hecha'; forced: string[]; initOnRedeploy: boolean }
+  | { estado: 'sin_docker' }
+  | { estado: 'sin_contenedor' }
+  /** `error` lleva el nombre del contenedor: solo para quien puede ver el servicio. */
+  | { estado: 'fallo'; error: string };
+
+/**
+ * Iniciar, Detener o Reiniciar pedido por alguien, con todo lo que acompaña a la
+ * acción (margen del monitor, auditoría, marca de parado) y sin la respuesta: la
+ * redacta quien llama (el panel arriba, la clave de los agentes en
+ * `routes/agentes.ts`, que no nombra al cliente).
+ */
+export async function accionManual(
+  req: FastifyRequest,
+  project: ProjectRow,
+  service: ServiceRow,
+  action: 'start' | 'stop' | 'restart',
+): Promise<ResultadoAccion> {
+  const { id } = service;
+  if (!(await dockerAvailable())) return { estado: 'sin_docker' };
+  // El monitor solo perdona una caída durante 3 min tras una acción
+  // manual, y una parada con una gracia larga (hasta 600 s, más el comando
+  // al parar) puede terminar fuera de esa ventana: se renueva mientras dura
+  // la acción y una vez más al acabar.
+  markManualAction(id);
+  const latido = setInterval(() => markManualAction(id), 60_000);
+  try {
+    const { tocadas, fallo, forced, initOnRedeploy } = await actuarSobreCopias(project, service, action, {
+      info: (l) => req.log.info(l),
+      warn: (err, l) => req.log.warn({ err }, l),
+    });
+    if (fallo) return { estado: 'fallo', error: fallo?.message || 'Operación fallida' };
+    if (tocadas === 0 && action !== 'stop') return { estado: 'sin_contenedor' };
+    audit(req, `service_${action}`, { type: 'service', id, detail: service.name });
+    // Una parada pedida desde aquí no es una caída: el panel la pinta en gris.
+    setServiceStopped(id, action === 'stop');
+    // La acción acaba de cambiar los contenedores: la foto compartida ya no vale
+    // y aquí se lee la verdad, no la caché.
+    invalidateDockerSnapshot();
+    return { estado: 'hecha', forced, initOnRedeploy };
+  } finally {
+    clearInterval(latido);
+    markManualAction(id);
+  }
 }
 
 /** Resultado de Iniciar, Detener o Reiniciar sobre las copias de un servicio. */

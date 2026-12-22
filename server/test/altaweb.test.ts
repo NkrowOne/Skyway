@@ -128,7 +128,7 @@ import { getQuote, quotePublicUrl } from '../src/quotes';
 import { escribirArchivo, leerArchivo, listarSitio, MAX_BYTES_SITIO } from '../src/sitios';
 import type { ImageConfig, UserRow } from '../src/types';
 import { hashPassword, randomToken, sumarMeses } from '../src/util';
-import { MW_BASE, MW_TOKEN, fakeFetch, mw } from './mailwayfake';
+import { MW_BASE, MW_TOKEN, fakeFetch, mw, registroPropiedad } from './mailwayfake';
 import { ACEPTA_LEGAL, configurarLegal } from './legal-helper';
 
 // El cuerpo de una respuesta HTTP es frontera: se inspecciona sin tipar.
@@ -555,6 +555,30 @@ describe('página del dominio (portal)', () => {
     expect(mw.mailboxes.filter((m) => m.domain === d).map((m) => m.email)).toEqual([`pedidos@${d}`]);
   });
 
+  it('dominio propio: el TXT y el MX que dejó publicados otro cliente no demuestran que sea de este', async () => {
+    const d = 'cambiodemanos.net';
+    // Quien lo tuvo antes en Nubimio se fue sin tocar su DNS.
+    mw.dnsDelDominio.set(d, { txt: registroPropiedad(d, 'cli_anterior').content, mx: true });
+    const { quoteId, email, workspaceId } = await contratarYCobrar({ conDominio: false, negocio: 'Relevo' });
+    const token = tokenDe(email);
+    let r = await call('POST', `/api/portal/altas/${token}/propio`, portal, { dominio: d });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    const suyo = mw.clients.find((c) => c.externalRef === workspaceExternalRef(workspaceId))!;
+    const registro = registroPropiedad(d, suyo.id);
+    expect(r.json.alta.registros).toEqual([expect.objectContaining({ tipo: 'TXT', nombre: registro.name, valor: registro.content, listo: false })]);
+    await altasTick(Date.now() + 20 * 60_000);
+    expect(mw.domains.some((x) => x.domain === d)).toBe(false);
+    expect(altaDe(quoteId)).toMatchObject({ fase: 'preparar', mail_domain_id: null });
+
+    mw.dnsDelDominio.set(d, { txt: registro.content, mx: true });
+    await altasTick(Date.now() + 40 * 60_000);
+    const creado = mw.domains.find((x) => x.domain === d)!;
+    // El dominio nace con el mismo TXT que ha publicado el cliente: no se le pide otro.
+    expect(creado).toMatchObject({ clientId: suyo.id, propiedadRef: suyo.id });
+    r = await call('GET', `/api/portal/altas/${token}`, portal);
+    expect(r.json.alta.registros[0]).toMatchObject({ valor: registro.content, listo: true });
+  });
+
   it('dominio propio: nunca un subdominio, y sin la propiedad comprobada no publica', async () => {
     const { email } = await contratarYCobrar({ conDominio: false, negocio: 'Sub Dominio' });
     const token = tokenDe(email);
@@ -896,6 +920,75 @@ describe('«Solo correo»', () => {
     // Nunca se pide a Mailway que escriba en el DNS del cliente.
     expect(mw.calls.filter((c) => c.path === '/api/domains' && (c.body as Json)?.domain === d).every((c) => (c.body as Json).autoDns === false)).toBe(true);
     expect(mw.calls.some((c) => c.path.includes('/cloudflare/apply'))).toBe(false);
+  });
+
+  it('añade los registros nuevos y deja los anteriores: se le dice cuál sobra, una vez, y no se da por activo', async () => {
+    const { quoteId, email } = await contratarCorreo(1);
+    const token = tokenDe(email);
+    const d = 'conresto.es';
+    await conDominio(token, d);
+    await call('POST', `/api/portal/altas/${token}/buzones`, portal, { buzones: ['info'] });
+    const ver = async () => (await call('GET', `/api/portal/altas/${token}`, portal)).json.alta;
+    const mx = (await ver()).registros.find((r: Json) => r.tipo === 'MX');
+    const dominio = mw.domains.find((x) => x.domain === d)!;
+    const medir = (min: number) => altasTick(Date.now() + min * 60_000);
+    const avisos = () => correosA(email).filter((c) => c.subject.startsWith('Falta un cambio'));
+    const check = (found: string) => ({ id: 'mx', label: 'MX', type: 'MX', name: d, expected: `${mx.prioridad} ${mx.valor}`, found, status: 'mismatch', required: true });
+
+    // Solo el de antes: todavía no ha hecho nada y «Pendiente» lo dice todo.
+    dominio.checks = [check('5 mx.anterior.test')];
+    await medir(20);
+    expect((await ver()).registros.some((r: Json) => r.aviso)).toBe(false);
+
+    dominio.checks = [check(`5 mx.anterior.test., ${mx.prioridad} ${mx.valor}`)];
+    await medir(40);
+    expect((await ver()).registros.find((r: Json) => r.tipo === 'MX').aviso).toContain('(mx.anterior.test)');
+    // Puede estar a mitad del cambio: se espera una hora antes de escribirle.
+    expect(avisos()).toHaveLength(0);
+    const hace = (h: number) => {
+      const dns = { ...JSON.parse(altaDe(quoteId).estado_dns!), corregirDesde: Date.now() - h * 3_600_000 };
+      negocioRun('UPDATE altas_web SET estado_dns = ? WHERE quote_id = ?', JSON.stringify(dns), quoteId);
+    };
+    hace(2);
+    await medir(60);
+    await medir(80);
+    expect(avisos()).toHaveLength(1);
+    expect(avisos()[0].html).toContain('mx.anterior.test');
+    expect(altaDe(quoteId)).toMatchObject({ estado: 'esperando_dns', fase: 'cambiar' });
+
+    dominio.checks = [];
+    mw.dnsDelDominio.set(d, { txt: true, mx: true });
+    await medir(100);
+    expect(altaDe(quoteId).estado, altaDe(quoteId).ultimo_error ?? '').toBe('hecho');
+    expect((await ver()).registros.some((r: Json) => r.aviso)).toBe(false);
+  });
+
+  it.each([
+    ['SPF', 'v=spf1 mx -all', 'v=spf1 include:otro.test -all | v=spf1 mx -all'],
+    ['DMARC', 'v=DMARC1; p=none', 'v=DMARC1; p=reject | v=DMARC1; p=none'],
+  ])('dos registros %s: su página dice que solo puede haber uno', async (nombre, valor, found) => {
+    const { email } = await contratarCorreo(1);
+    const token = tokenDe(email);
+    const d = `dos-${nombre.toLowerCase()}.es`;
+    await conDominio(token, d);
+    await call('POST', `/api/portal/altas/${token}/buzones`, portal, { buzones: ['info'] });
+    const host = nombre === 'DMARC' ? `_dmarc.${d}` : d;
+    const real = globalThis.fetch;
+    // El Mailway de mentira no da este TXT: se añade a su lista de registros.
+    globalThis.fetch = (async (u: string | URL, init?: RequestInit) => {
+      const r = await real(u, init);
+      if (!/^\/api\/domains\/[^/]+\/dns$/.test(new URL(String(u)).pathname)) return r;
+      const cuerpo = (await r.json()) as { records: Json[] };
+      return new Response(JSON.stringify({ ...cuerpo, records: [...cuerpo.records, { type: 'TXT', name: host, content: valor }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch;
+    try {
+      mw.domains.find((x) => x.domain === d)!.checks = [{ id: nombre, label: nombre, type: 'TXT', name: host, expected: valor, found, status: 'mismatch', required: true }];
+      await altasTick(Date.now() + 20 * 60_000);
+    } finally {
+      globalThis.fetch = real;
+    }
+    const vista = (await call('GET', `/api/portal/altas/${token}`, portal)).json.alta;
+    expect(vista.registros.find((r: Json) => r.valor === valor).aviso).toContain(`más de un registro ${nombre}`);
   });
 
   it('sin dominio propio pide uno nuevo: se compra tras el cobro y el correo queda activo, sin web', async () => {

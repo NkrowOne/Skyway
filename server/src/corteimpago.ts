@@ -19,7 +19,7 @@
  */
 import { auditSystem } from './audit';
 import { fireWorkspaceAlert } from './alerts';
-import { getProject, getService, getWorkspace, listServices, listWorkspaceProjects, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe } from './db';
+import { getProject, getService, getWorkspace, listServices, listWorkspaceProjects, negocioAll, negocioGet, negocioRun, resolveAlertsByDedupe, trasGuardar } from './db';
 import { dockerAvailable } from './docker/client';
 import { getClientByRef, mailwayConfigured, mailwayProject, projectExternalRef, setClientSuspended, workspaceExternalRef } from './mailway';
 import { pararOArrancarServicio } from './routes/services';
@@ -47,6 +47,11 @@ interface FilaServicioCortado {
 const enCurso = new Set<string>();
 
 const silencioso = { info: () => undefined, warn: () => undefined };
+
+/** Si el impago mantiene parada la web de la cuenta. La cuenta sigue `active` durante el corte: su estado no basta. */
+export function cortadaPorImpago(workspaceId: string): boolean {
+  return negocioGet<FilaCorte>('SELECT * FROM cortes_impago WHERE workspace_id = ?', workspaceId)?.objetivo === 'suspendido';
+}
 
 /**
  * Anota lo que el impago quiere para la cuenta. Síncrona e idempotente: la
@@ -84,7 +89,8 @@ export function programarCorte(workspaceId: string, objetivo: ObjetivoCorte): vo
       ahora,
     );
   }
-  void aplicarCorte(workspaceId).catch(() => undefined);
+  // La reactivación se anota en la misma transacción que el cobro: el trabajo empieza al quedar guardada.
+  trasGuardar(() => void aplicarCorte(workspaceId).catch(() => undefined));
 }
 
 function errorTexto(err: unknown): string {

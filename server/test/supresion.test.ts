@@ -496,10 +496,14 @@ describe('suprimir', () => {
       "INSERT INTO captacion_respuestas (id, uso, jmap_id, slug, tipo, recibida_at, created_at, resumen, borrador) VALUES ('cre_doc', 'captacion', 'j1', 'con-contratos', 'respuesta', 1, 1, 'Quiere la web', 'cifrado')",
     );
     negocioRun(
-      `INSERT INTO altas_web (id, workspace_id, quote_id, propuesta_slug, negocio, token_hash, buzones, buzones_creados, aviso_legal, created_at, updated_at)
-       VALUES ('alt_doc', ?, 'quo_doc', 'con-contratos', 'Con contratos', 'h_doc', '["ana"]', '[{"email":"ana@x.test"}]', '{"nif":"1"}', 1, 1)`,
+      `INSERT INTO altas_web (id, workspace_id, quote_id, propuesta_slug, negocio, token_hash, buzones, buzones_creados, aviso_legal, dominio, estado_dns, created_at, updated_at)
+       VALUES ('alt_doc', ?, 'quo_doc', 'con-contratos', 'Con contratos', 'h_doc', '["ana"]', '[{"email":"ana@x.test"}]', '{"nif":"1"}', 'suyo-de-antes.es', '{"registros":[{"nombre":"suyo-de-antes.es"}]}', 1, 1)`,
       ws.id,
     );
+    // Su primer presupuesto salió antes de tener cuenta; el de otro negocio no se toca.
+    const anterior = "INSERT INTO mail_log (id, ts, workspace_id, kind, to_addr, subject, transport, status) VALUES (?, 1, NULL, 'quote', ?, 'Tu presupuesto', 'smtp', 'sent')";
+    negocioRun(anterior, 'ml_previo', ws.billing_email!.toUpperCase());
+    negocioRun(anterior, 'ml_ajeno', 'otro-negocio@x.test');
 
     const estado = await app.inject({ method: 'GET', url: `/api/workspaces/${ws.id}/supresion`, headers: admin() });
     expect(estado.json().archivadosQueSeBorran).toBe(1);
@@ -515,7 +519,12 @@ describe('suprimir', () => {
     await expect(leerFichero(borrador.id, 'original')).rejects.toThrow();
     expect(negocioGet("SELECT nombre, datos FROM captacion_oportunidades WHERE id = 'cop_doc'")).toEqual({ nombre: 'Suprimida', datos: '{}' });
     expect(negocioGet("SELECT resumen, borrador FROM captacion_respuestas WHERE id = 'cre_doc'")).toEqual({ resumen: null, borrador: null });
-    expect(negocioGet("SELECT negocio, buzones, buzones_creados, aviso_legal FROM altas_web WHERE id = 'alt_doc'")).toEqual({ negocio: '', buzones: null, buzones_creados: '[]', aviso_legal: null });
+    expect(negocioGet("SELECT negocio, buzones, buzones_creados, aviso_legal, dominio, estado_dns FROM altas_web WHERE id = 'alt_doc'")).toEqual({
+      negocio: '', buzones: null, buzones_creados: '[]', aviso_legal: null, dominio: null, estado_dns: null,
+    });
+    const destinatario = (id: string) => negocioGet<{ to_addr: string; subject: string }>('SELECT to_addr, subject FROM mail_log WHERE id = ?', id);
+    expect(destinatario('ml_previo')).toEqual({ to_addr: '', subject: '' });
+    expect(destinatario('ml_ajeno')?.to_addr).toBe('otro-negocio@x.test');
     const cert = correo.enviados.find((m) => m.kind === 'legal_supresion')!;
     const texto = cert.paragraphs.join(' ');
     expect(texto).toContain('Los contratos y documentos firmados, y los archivados que los justifican');

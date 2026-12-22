@@ -1,4 +1,5 @@
 import { avisosBuzonTick } from './avisosbuzon';
+import { acusesTick } from './acusesolicitud';
 import { aiPricesTick } from './aiprices';
 import { asistenteTick, cerrarMeses } from './asistente';
 import { auditSystem } from './audit';
@@ -132,6 +133,7 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   }
   // Solicitudes cuyo aviso no salió: correo caído o un reinicio a mitad. Sin esperarla y nunca lanza.
   void solicitudesTick(nowDate.getTime());
+  void acusesTick(nowDate.getTime());
   // Paquete anual de facturas (una comprobación al día): el del año anterior,
   // para que el host lo suba a las copias externas con bloqueo de 6 años. Sin
   // esperarlo (pinta un PDF por factura) y nunca lanza ni se solapa.

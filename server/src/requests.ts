@@ -6,6 +6,7 @@
  * alerta del panel sale siempre, una por solicitud. El correo que no sale se
  * repite (`avisoseguro.ts`): lo que falta por avisar está en `aviso_at`.
  */
+import { pedirAcuse } from './acusesolicitud';
 import { avisarSeguro, avisoResuelto, tocaAvisar } from './avisoseguro';
 import { notifyAdmin } from './brandmail';
 import { skywayPublicUrl } from './sso';
@@ -275,6 +276,7 @@ export function createRequest(input: {
     throw err;
   }
   avisarSolicitudNueva(id);
+  if (input.source === 'web_form') pedirAcuse(id);
   return { id, created: true };
 }
 

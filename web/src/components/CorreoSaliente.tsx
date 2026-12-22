@@ -31,6 +31,7 @@ const TIPO_CORREO: Record<string, string> = {
   password: 'Restablecer contraseña',
   brand: 'Aviso',
   admin_notice: 'Aviso interno',
+  request_ack: 'Acuse de una solicitud',
   test: 'Prueba',
   preparado: 'Correo preparado',
   renewal_reminder: 'Recordatorio de renovación',

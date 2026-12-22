@@ -200,6 +200,8 @@ export interface QuoteSettings {
   notifyEmail: string;
   /** Prepara al momento el presupuesto de las ampliaciones que pide el cliente. */
   autoQuoteUpgrades?: boolean;
+  /** Confirma por correo a quien rellena el formulario de la web que su solicitud ha llegado. */
+  acuseSolicitudes?: boolean;
 }
 
 // ---------- Solicitudes ----------

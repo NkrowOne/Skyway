@@ -642,19 +642,20 @@ proyecto depende solo de las copias locales, en el mismo disco.
 ### 8.2 Ensayo de restauración
 
 La prueba mensual lee los volcados y el correo no lo abre. El ensayo va más
-allá: **carga de verdad** las bases de un proyecto, **abre de verdad** un buzón y
-**lee** un documento guardado en Skyway (Contratos y documentos), a partir de la
-última copia completa o de la que diga `--ejecucion`. Las tres opciones se
+allá: **carga de verdad** las bases de un proyecto, **abre de verdad** un buzón,
+**arranca** una web y **lee** un documento guardado en Skyway (Contratos y
+documentos), a partir de la última copia completa o de la que diga
+`--ejecucion`. Las cuatro opciones se
 pueden pedir juntas o por separado. Solo con el documento vale también la copia
 que se hace antes de actualizar, que lleva los datos del panel.
 
 ```bash
-sudo skyway copias ensayo --proyecto prj_… --buzon soporte@midominio.es --documento DOC20260004
+sudo skyway copias ensayo --proyecto prj_… --buzon soporte@midominio.es --web svc_… --documento DOC20260004
 ```
 
 También se pide al panel, con un administrador: `POST
 /api/system/copias-externas/peticiones` con `{"accion": "ensayo", "proyecto":
-"prj_…", "buzon": "soporte@midominio.es", "documento": "DOC20260004"}`. El resultado queda en Ajustes →
+"prj_…", "buzon": "soporte@midominio.es", "web": "svc_…", "documento": "DOC20260004"}`. El resultado queda en Ajustes →
 Copias externas.
 
 - No toca nada de lo que está en marcha: usa contenedores temporales con
@@ -667,7 +668,12 @@ Copias externas.
 - El documento se descifra con la clave que viaja en la copia
   (`documentos.key`) y se compara con la huella guardada al archivarlo. El
   resultado da el tamaño y la huella, nunca el título ni el contenido.
-- Usa siempre un proyecto, un buzón y un documento **propios**, nunca los de un
+- De la web (un servicio de repositorio) se carga la imagen guardada, con otro
+  nombre para no mover el de la que está en marcha, y se le pide su ruta de
+  comprobación. Arranca sin sus variables, sin su base y sin sus ficheros: una
+  web que no responde sin ellos da el ensayo por fallido. Que la web lea sus
+  datos lo comprueba la restauración completa (§8.3).
+- Usa siempre un proyecto, un buzón, una web y un documento **propios**, nunca los de un
   cliente.
 - El resultado incluye la duración y lo que ha tardado en bajar el correo: sirve
   para calcular una restauración entera.
@@ -684,9 +690,9 @@ Medido en el servidor el 22-12-2026, con Backblaze:
 | Un documento, con los datos del panel que lo acompañan | 6 s |
 
 A ese ritmo, bajar una copia completa (8,4 GB) lleva unos 3 minutos. Es un
-cálculo, y no incluye preparar el servidor, el DNS ni los certificados: **la
-restauración completa en un servidor nuevo con los datos reales no se ha
-medido**; en la CI se prueba con datos de ejemplo.
+cálculo, y no incluye preparar el servidor, el DNS ni los certificados. La
+restauración completa se prueba con datos de ejemplo (§8.3); **con los datos
+reales y en otro servidor no se ha hecho**.
 
 El primer ensayo real (22-12-2026) encontró un fallo de la restauración: la
 carpeta raíz de un volumen nuevo se quedaba de root y el motor de correo no
@@ -699,6 +705,51 @@ arranca:
 docker run --rm -v <volumen del motor>:/v alpine chown 2000:2000 /v   # los dos: datos y configuración
 docker start mailway-mail
 ```
+
+### 8.3 Restauración completa en un servidor nuevo
+
+`scripts/copias/prueba-servidor-nuevo.sh` instala Skyway y Traefik de verdad, un
+proyecto con PostgreSQL y una web que lo lee, y, con `--mailway <carpeta>`,
+Mailway con su instalador y un buzón con tres mensajes. Hace una copia en un S3
+local, borra el servidor entero y lo vuelve a montar con `restaurar.sh`.
+
+```bash
+sudo bash scripts/copias/prueba-servidor-nuevo.sh --mailway /root/Mailway   # en una máquina de pruebas, nunca en el servidor
+```
+
+- **Se compara todo:** la base fila a fila, los ficheros de la web con su dueño
+  y sus permisos, y los mensajes, byte a byte. Se entra en los dos paneles y en
+  el buzón con las mismas contraseñas.
+- **Datos extremos:** nombres con espacios, tildes y saltos de línea, una tabla
+  binaria, un fichero de 64 MB y un adjunto de 15 MB.
+- **Cortes:** mientras se recupera el código, en mitad de los volúmenes (con el
+  almacén de las copias caído 15 segundos) y mientras se despliegan los
+  servicios. **Tras un corte se repite la misma orden**: empieza de nuevo y
+  sustituye lo que quedó a medias.
+
+Medido el 22-12-2026 en una máquina de pruebas de 4 núcleos, con unos 0,4 GB
+de datos y el almacén en la misma máquina:
+
+| Paso | Segundo en que empieza |
+|---|---|
+| Código y configuración | 6 |
+| Volúmenes (panel, base, ficheros y correo) | 8 |
+| Imágenes de las webs | 33 |
+| Arrancar Skyway | 42 |
+| Servicios y correo | 51 |
+| Fin | 290 |
+
+De los últimos cuatro minutos, tres son la espera de Mailway al certificado de
+Let's Encrypt, que en la prueba no existe. En un servidor de verdad hay que
+sumar lo que la prueba no mide: contratar e instalar la máquina, descargar las
+imágenes de Docker, compilar el panel sin caché (alrededor de un minuto), bajar
+los datos reales (unos 3 minutos con 8,4 GB, §8.2) y el cambio de DNS.
+
+El primer pase (22-12-2026) encontró un fallo: si el servidor se cortaba
+mientras se recuperaba el código, la restauración siguiente se detenía con «git
+no ha podido volver…». Las copias anteriores a esa corrección llevan dentro el
+`copias.sh` antiguo; si ocurre con una de ellas, elimina la carpeta de Skyway o
+de Mailway que quedó sin terminar y repite la orden.
 
 ## 9. Seguridad y bloqueo de objetos
 
@@ -937,6 +988,9 @@ a los 20 minutos de cada hora.
   ejecuta como root, igual que las copias (`sudo bash
   scripts/copias/prueba-real.sh`), y la ejecuta la CI
   (`.github/workflows/copias.yml`).
+- `scripts/copias/prueba-servidor-nuevo.sh`: la restauración completa con
+  Skyway, Traefik y Mailway de verdad (§8.3). La CI la ejecuta sin Mailway en
+  cada PR que toca las copias, y con Mailway cada semana.
 
 **Regla:** todo estado nuevo debe quedar cubierto. Un volumen de un servicio
 va en `serviceVolumeNames`; uno del `docker-compose.yml` de Skyway, en

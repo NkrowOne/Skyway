@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Prueba del ensayo de restauración (ensayo.sh) con contenedores de verdad: un
-# PostgreSQL y un Stalwart 1.x con un buzón y un mensaje. De mentira solo es
+# PostgreSQL, un Stalwart 1.x con un buzón y un mensaje, y una web. De mentira solo es
 # restic: entrega ficheros locales. El circuito con restic y con las peticiones
 # del panel está en prueba-real.sh. La CI la ejecuta en copias.yml.
 #
@@ -128,6 +128,37 @@ empezar; comprobar "Un buzón vacío no vale como ensayo" falla_con "ningún men
 empezar; comprobar "Un buzón que no existe se dice" falla_con "no está en la copia" ensayar_buzon nadie@prueba-copias.es
 manifiesto "$(volcado base postgres)" 0.15; empezar
 comprobar "La serie 0.15 se rechaza" falla_con "0.16 o 1.x" ensayar_buzon soporte@prueba-copias.es
+
+echo "== Web =="
+# La imagen «en marcha» tiene el mismo nombre que la guardada en la copia, pero
+# otro contenido: el ensayo no puede mover ese nombre.
+web_de_prueba() { # web_de_prueba <etiqueta> <orden>
+  printf 'FROM %s\nRUN mkdir /w && echo hola > /w/salud\nCMD %s\n' "busybox:stable" "$2" | docker build -q -t "$1" - >/dev/null
+}
+web_de_prueba ensayo-web-prueba:1 '["sh", "-c", "exec httpd -f -p $PORT -h /w"]'
+docker save ensayo-web-prueba:1 > "$TMP/imagen-web.tar"
+web_de_prueba ensayo-web-prueba:1 '["false"]'
+docker save ensayo-web-prueba:1 > "$TMP/imagen-que-no-arranca.tar"
+head -c 20000 "$TMP/imagen-web.tar" > "$TMP/imagen-cortada.tar"
+en_uso="$(docker image inspect -f '{{.Id}}' ensayo-web-prueba:1)"
+manifiesto_web() { # manifiesto_web <fichero> <ruta de comprobación>
+  jq -n --arg s "$1" --arg r "$2" '{elementos: [{tipo: "imagen", estado: "ok", servicio: "svc_w", imagen: "ensayo-web-prueba:1", snapshot: $s, ruta: "/imagen.tar", bytes: 1000}],
+    skyway: {inventario: {proyectos: [{servicios: [{id: "svc_w", puerto: 8123, salud: $r}]}]}}}' > "$MANIFIESTO"
+}
+manifiesto_web imagen-web.tar /salud; empezar
+comprobar "La web arranca y responde" ensayar_web svc_w
+comprobar "con su ruta y su código" bash -c '[[ "$1" == "Web svc_w arrancada desde la copia: /salud responde con HTTP 200 "* ]]' _ "$(ultimo)"
+comprobar "La imagen en uso sigue siendo la misma" test "$(docker image inspect -f '{{.Id}}' ensayo-web-prueba:1)" = "$en_uso"
+manifiesto_web imagen-web.tar /no-existe; empezar
+comprobar "Una web que no encuentra su página falla" falla_con "HTTP 404" ensayar_web svc_w
+manifiesto_web imagen-que-no-arranca.tar /salud; empezar
+comprobar "Una web que se cierra al arrancar falla" falla_con "código 1" ensayar_web svc_w
+manifiesto_web imagen-cortada.tar /salud; empezar
+comprobar "Una imagen cortada falla" falla_con "no se ha podido cargar" ensayar_web svc_w
+empezar; comprobar "Una web que no está en la copia se dice" falla_con "no tiene la imagen" ensayar_web svc_x
+limpiar_ensayo
+comprobar "No queda la imagen del ensayo" bash -c '! docker image inspect "$1" >/dev/null 2>&1' _ "$IMAGEN_WEB_ENSAYO"
+docker image rm ensayo-web-prueba:1 >/dev/null
 
 echo "== Documentos =="
 # Hace de Skyway: comprueba con qué ficheros se le llama. Leer un documento de

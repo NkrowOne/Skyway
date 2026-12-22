@@ -175,6 +175,11 @@ export interface MailwayInfo {
     invites?: boolean;
     /** Da la prueba de propiedad de un dominio antes de crearlo (`propiedadPrevia`). */
     propiedadPrevia?: boolean;
+    /**
+     * Esa prueba, con el cliente, da un TXT que solo vale para él. Skyway lo pide
+     * siempre: un Mailway anterior ignora los dos campos y da el del dominio.
+     */
+    propiedadPorCliente?: boolean;
     appPasswordInvalidation?: boolean;
     /** Cambio de dominio de un cliente (`/api/domain-migrations`) y usuario del motor en los buzones. */
     domainMigrations?: boolean;
@@ -1141,13 +1146,16 @@ export interface MailwayCreatedDomain {
  * operador, ni aunque Mailway decidiera aplicar el DNS por su cuenta.
  */
 /**
- * El TXT que demuestra la propiedad de un dominio que no está dado de alta, y si
- * ya está publicado. No crea nada: un dominio creado es local para el motor de
- * correo aunque nadie haya demostrado que es suyo, y el correo dirigido a él
- * dejaría de salir.
+ * El TXT con el que ese cliente demuestra que un dominio sin dar de alta es suyo,
+ * y si ya está publicado. No crea nada: un dominio creado es local para el motor
+ * de correo aunque nadie haya demostrado que es suyo, y el correo dirigido a él
+ * dejaría de salir. El TXT es propio del cliente: el que dejó publicado quien se
+ * fue no sirve a otro.
  */
-export async function propiedadPrevia(domain: string): Promise<{ record: { type: string; name: string; content: string }; verified: boolean }> {
-  const r = await mailwayFetch<{ record?: { type: string; name: string; content: string }; verified?: boolean | null }>(`/api/integrations/propiedad?domain=${encodeURIComponent(domain)}`);
+export async function propiedadPrevia(domain: string, clientId: string): Promise<{ record: { type: string; name: string; content: string }; verified: boolean }> {
+  const r = await mailwayFetch<{ record?: { type: string; name: string; content: string }; verified?: boolean | null }>(
+    `/api/integrations/propiedad?domain=${enc(domain)}&clientId=${enc(clientId)}`,
+  );
   if (!r?.record?.name || !r.record.content) throw new MailwayError('http', 'La respuesta de Mailway no es válida: falta la prueba de propiedad del dominio.', 502);
   return { record: r.record, verified: r.verified === true };
 }
@@ -1159,7 +1167,8 @@ export async function createDomain(
 ): Promise<MailwayCreatedDomain> {
   const res = await mailwayFetch<{ domain: MailwayDomain; cloudflare?: Partial<MailwayAutoDnsResult> | null; cloudflareReason?: unknown }>(
     `/api/domains${cloudflareQuery(opts.soloCliente)}`,
-    { method: 'POST', body: { domain, clientId, autoDns: !!opts.autoDns } },
+    // `propiedadPorCliente`: el dominio se queda con el TXT que ya ha dado `propiedadPrevia`.
+    { method: 'POST', body: { domain, clientId, autoDns: !!opts.autoDns, propiedadPorCliente: true } },
   );
   const cf = res.cloudflare && typeof res.cloudflare === 'object' ? res.cloudflare : null;
   return {

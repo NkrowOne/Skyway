@@ -17,7 +17,7 @@ import { getBillingProfile } from './company';
 import { pagoPorConfirmar } from './cobroporconfirmar';
 import { programarCorte } from './corteimpago';
 import { borradorRenovacionDominio, cuentasConDominio, esFacturaSoloDeDominio } from './cuotadominio';
-import { BillingError, generateCycleDraft, issueInvoice, pendingPeriods, sendInvoiceEmail } from './routes/billing';
+import { BillingError, enviarFacturasPendientes, generateCycleDraft, issueInvoice, pendingPeriods, programarEnvioFactura } from './routes/billing';
 import {
   deleteInvoice,
   getInvoice,
@@ -33,6 +33,7 @@ import {
   reviveDunningSubscriptions,
   setWorkspaceKeysStatus,
   setWorkspaceSubscriptionsStatus,
+  transaction,
   updateWorkspace,
 } from './db';
 import { InvoiceRow, WorkspaceRow } from './types';
@@ -127,15 +128,19 @@ export function reactivateWorkspaceIfCurrent(workspaceId: string): void {
   // La cancelación (etapa 3) es TERMINAL: las claves revocadas y las suscripciones
   // canceladas no reviven solas; pagar no restaura el servicio, requiere alta manual.
   const wasCancelled = stage >= 3;
-  // Solo revive lo que cortó la MOROSIDAD: si el operador había suspendido una
-  // clave o pausado una suscripción a mano, pagar no debe deshacer su decisión.
-  reviveDunningKeys(workspaceId, 'suspended');
-  reviveDunningSubscriptions(workspaceId, 'paused');
-  updateWorkspace(workspaceId, { dunning_stage: 0, dunning_since: null, ai_suspended: 0, last_dunning_action_at: nowMs });
-  olvidarAvisos(workspaceId);
-  // La web y el correo sí vuelven también tras una cancelación: no se borró
-  // nada, solo se pararon. Solo se arranca lo que paró el impago.
-  programarCorte(workspaceId, 'activo');
+  // Todo a la vez: con la etapa ya a cero y la web sin anotar, un reinicio
+  // dejaría parada para siempre la web de quien ha pagado.
+  transaction(() => {
+    // Solo revive lo que cortó la MOROSIDAD: si el operador había suspendido una
+    // clave o pausado una suscripción a mano, pagar no debe deshacer su decisión.
+    reviveDunningKeys(workspaceId, 'suspended');
+    reviveDunningSubscriptions(workspaceId, 'paused');
+    updateWorkspace(workspaceId, { dunning_stage: 0, dunning_since: null, ai_suspended: 0, last_dunning_action_at: nowMs });
+    olvidarAvisos(workspaceId);
+    // La web y el correo sí vuelven también tras una cancelación: no se borró
+    // nada, solo se pararon. Solo se arranca lo que paró el impago.
+    programarCorte(workspaceId, 'activo');
+  });
   resolveAlertsByDedupe(`ws:${workspaceId}:overdue`);
   resolveAlertsByDedupe(`ws:${workspaceId}:overdue_unconfirmed`);
   resolveAlertsByDedupe(`ws:${workspaceId}:overdue_held`);
@@ -341,7 +346,13 @@ export function dunningTick(nowMs: number): void {
   const termsDays = paymentTermsDays();
   const { dunningGraceDays: graceDays, dunningCancelDays: cancelDays } = getBillingAutomation();
   const pendientes = facturasDeMora();
-  const workspaceIds = new Set(pendientes.map((i) => i.workspace_id));
+  // Una cuenta suspendida o con avisos también se mira aunque ya no tenga facturas
+  // pendientes: si pagó y no se pudo reactivar entonces, se reactiva ahora. Las que
+  // se están suprimiendo, no.
+  const conAvisos = negocioAll<{ id: string }>(
+    'SELECT id FROM workspaces w WHERE dunning_stage > 0 AND NOT EXISTS (SELECT 1 FROM supresiones s WHERE s.workspace_id = w.id)',
+  ).map((w) => w.id);
+  const workspaceIds = new Set([...pendientes.map((i) => i.workspace_id), ...conAvisos]);
   for (const workspaceId of workspaceIds) {
     try {
       // Solo entra en mora quien tiene saldo vencido NETO: las rectificativas y
@@ -385,17 +396,7 @@ function emitirSiProcede(ws: WorkspaceRow, inv: InvoiceRow, auto: ReturnType<typ
   if (auto.autoIssue) {
     const issued = issueInvoice(inv.id) ?? inv;
     auditSystem('invoice_auto_issued', `${ws.name} · ${issued.number ?? issued.id} · ${money} (emitida automáticamente)`, { type: 'workspace', id: ws.id });
-    // Envío al cliente, si está activado. Best-effort: el fallo se audita y
-    // alerta dentro de sendInvoiceEmail, y nunca deshace la emisión. El
-    // `.catch` cubre un rechazo inesperado (fuera de su try): sin él sería
-    // una promesa rechazada sin capturar, y aquí no hay nadie mirando.
-    if (auto.emailOnIssue) {
-      void sendInvoiceEmail(issued).catch((err: unknown) => {
-        const motivo = (err instanceof Error ? err.message : String(err)).slice(0, 200);
-        console.warn(`[facturación] fallo inesperado enviando la factura ${issued.number ?? issued.id}: ${motivo}`);
-        auditSystem('invoice_email_failed', `${issued.number ?? issued.id}: ${motivo}`, { type: 'workspace', id: ws.id });
-      });
-    }
+    if (auto.emailOnIssue) programarEnvioFactura(issued.id);
     fireWorkspaceAlert({
       severity: 'info',
       workspaceId: ws.id,
@@ -411,6 +412,28 @@ function emitirSiProcede(ws: WorkspaceRow, inv: InvoiceRow, auto: ReturnType<typ
 }
 
 /**
+ * Genera un borrador y, si toca, lo emite y lo envía. De una vez: un borrador del
+ * ciclo ya cerrado cuenta como hecho, y si Skyway se reiniciara antes de emitirlo
+ * nadie lo emitiría. Si no se puede emitir (faltan datos fiscales), queda el
+ * borrador y el motivo llega a quien llama. Devuelve si había algo que facturar.
+ */
+function facturar(ws: WorkspaceRow, auto: ReturnType<typeof getBillingAutomation>, borrador: string, generar: () => InvoiceRow | null): boolean {
+  let fallo: unknown = null;
+  const inv = transaction(() => {
+    const nueva = generar();
+    if (!nueva) return null;
+    try {
+      transaction(() => emitirSiProcede(ws, nueva, auto, borrador));
+    } catch (err) {
+      fallo = err;
+    }
+    return nueva;
+  });
+  if (fallo) throw fallo;
+  return !!inv;
+}
+
+/**
  * Factura de la renovación de cada dominio, 30 días antes y aparte del ciclo:
  * tiene que vencer antes de que el dominio caduque (`cuotadominio.ts`).
  */
@@ -419,8 +442,7 @@ export function renovacionDominioTick(nowMs: number): void {
   if (!auto.autoGenerate) return;
   for (const { ws, cuotas } of cuentasConDominio()) {
     try {
-      const inv = borradorRenovacionDominio(ws, cuotas, nowMs);
-      if (inv) emitirSiProcede(ws, inv, auto, 'borrador de la renovación del dominio');
+      facturar(ws, auto, 'borrador de la renovación del dominio', () => borradorRenovacionDominio(ws, cuotas, nowMs));
     } catch (err) {
       const prefijo = err instanceof BillingError ? 'revisar' : 'error';
       auditSystem('billing_cycle_error', `${ws.name}: [${prefijo}] ${(err instanceof Error ? err.message : String(err)).slice(0, 200)}`, { type: 'workspace', id: ws.id });
@@ -463,19 +485,17 @@ export function billingCycleTick(now: Date): void {
         const previo = openDraftForCycle(ws.id, cycle.start);
         // `deleteInvoice` devuelve sus cargos puntuales a 'pending', así que el
         // borrador nuevo vuelve a incluirlos: no se pierde nada por el camino.
-        if (previo) {
-          deleteInvoice(previo.id);
-          auditSystem('invoice_draft_replaced', `${ws.name} · borrador parcial sustituido por la factura del ciclo cerrado`, { type: 'workspace', id: ws.id });
-        }
-        const inv = generateCycleDraft(ws, cycle);
-        if (!inv) {
-          // Nada que facturar (sin plan, sin consumo, sin cargos): el periodo queda
-          // cerrado igualmente. Si el ancla no avanzara, el hueco crecería mes a mes
-          // y la previsión del ciclo en curso arrastraría periodos ya vistos.
-          cerrarAncla(ws.id, cycle);
-          continue;
-        }
-        emitirSiProcede(ws, inv, auto, 'borrador del ciclo');
+        const facturado = facturar(ws, auto, 'borrador del ciclo', () => {
+          if (previo) {
+            deleteInvoice(previo.id);
+            auditSystem('invoice_draft_replaced', `${ws.name} · borrador parcial sustituido por la factura del ciclo cerrado`, { type: 'workspace', id: ws.id });
+          }
+          return generateCycleDraft(ws, cycle);
+        });
+        // Nada que facturar (sin plan, sin consumo, sin cargos): el periodo queda
+        // cerrado igualmente. Si el ancla no avanzara, el hueco crecería mes a mes
+        // y la previsión del ciclo en curso arrastraría periodos ya vistos.
+        if (!facturado) cerrarAncla(ws.id, cycle);
       }
     } catch (err: any) {
       // Un error de negocio (moneda mezclada, dato fiscal ausente) es accionable
@@ -492,4 +512,5 @@ export function billingAutomationTick(now: Date): void {
   billingCycleTick(now);
   renovacionDominioTick(now.getTime());
   dunningTick(now.getTime());
+  void enviarFacturasPendientes().catch(() => undefined);
 }

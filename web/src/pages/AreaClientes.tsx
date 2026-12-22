@@ -1042,6 +1042,7 @@ interface PresDraft {
   cancelUnpaidDays: string;
   notifyEmail: string;
   autoQuoteUpgrades: boolean;
+  acuseSolicitudes: boolean;
 }
 
 const aDraft = (s: QuoteSettings): PresDraft => ({
@@ -1052,6 +1053,7 @@ const aDraft = (s: QuoteSettings): PresDraft => ({
   paymentReminderDays: String(s.paymentReminderDays ?? 3),
   cancelUnpaidDays: String(s.cancelUnpaidDays ?? 30),
   autoQuoteUpgrades: s.autoQuoteUpgrades === true,
+  acuseSolicitudes: s.acuseSolicitudes === true,
 });
 
 function AjustesPresupuestos() {
@@ -1094,6 +1096,7 @@ function AjustesPresupuestos() {
         cancelUnpaidDays,
         notifyEmail: d!.notifyEmail.trim(),
         autoQuoteUpgrades: d!.autoQuoteUpgrades,
+        acuseSolicitudes: d!.acuseSolicitudes,
       }),
     onSuccess: (r) => {
       if (r && typeof r === 'object' && 'validDays' in r) queryClient.setQueryData(['quote-settings'], r);
@@ -1184,6 +1187,15 @@ function AjustesPresupuestos() {
               </span>
             </span>
             <Toggle checked={d.autoQuoteUpgrades} onChange={(v) => set({ autoQuoteUpgrades: v })} label="Preparar el presupuesto automáticamente cuando el cliente pide una ampliación" />
+          </label>
+          <label className="flex items-start justify-between gap-3 rounded-lg border border-line px-3 py-2.5">
+            <span className="min-w-0">
+              <span className="block text-sm">Confirmar por correo las solicitudes del formulario de la web</span>
+              <span className="block text-xs text-subtle">
+                Quien rellena el formulario recibe un correo que confirma que su solicitud ha llegado. Uno al día por dirección y 20 por hora como máximo.
+              </span>
+            </span>
+            <Toggle checked={d.acuseSolicitudes} onChange={(v) => set({ acuseSolicitudes: v })} label="Confirmar por correo las solicitudes del formulario de la web" />
           </label>
           <Field label="Introducción por defecto">
             <textarea className="input min-h-20" value={d.defaultIntro} onChange={(e) => set({ defaultIntro: e.target.value })} />

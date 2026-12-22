@@ -351,7 +351,8 @@ completo: [MANIFIESTO.md](MANIFIESTO.md).
 ## 9. Desplegar por API
 
 Token: «Mi perfil → Tokens de API» (`sky_…`, se muestra una vez). Hereda los permisos de su usuario
-y no puede crear otros tokens. Más ejemplos en [CONTROL-REMOTO.md](CONTROL-REMOTO.md).
+y no puede crear otros tokens. Más ejemplos en [CONTROL-REMOTO.md](CONTROL-REMOTO.md). Los agentes que
+operan la plataforma de Nubimio usan la clave `ska_` y sus propias rutas: [AGENTES.md](AGENTES.md).
 
 ```bash
 BASE="https://panel.example.com"; TOKEN="sky_..."

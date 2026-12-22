@@ -1,4 +1,4 @@
-import { FastifyInstance } from 'fastify';
+import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { requireAdmin, requireAuth, requireManager } from '../auth';
 import { audit } from '../audit';
@@ -187,6 +187,96 @@ function toRowFields(body: Partial<z.infer<typeof productSchema>>): Record<strin
   return f;
 }
 
+/**
+ * Crear y cambiar un producto, sin decir quién puede: lo comprueba quien
+ * registra la ruta. Las usan el panel (aquí) y la clave de los agentes
+ * (`routes/agentes.ts`).
+ */
+export async function crearProducto(req: FastifyRequest, reply: FastifyReply) {
+  const body = productSchema.parse(req.body);
+  const tiersBad = body.tiers ? tiersError(body.tiers) : null;
+  if (tiersBad) return reply.code(400).send({ error: tiersBad });
+  const meterBad = meterError(body);
+  if (meterBad) return reply.code(400).send({ error: meterBad });
+  const provBad = provisionError({ billingModel: body.billingModel, provision: (body.provision as Provision | undefined) ?? { kind: 'none' }, portalOffer: !!body.portalOffer });
+  if (provBad) return reply.code(400).send({ error: provBad, code: 'validation' });
+  const cuotaBad = primeraCuotaError({ billingModel: body.billingModel, firstChargeMonths: body.firstChargeMonths ?? 0 });
+  if (cuotaBad) return reply.code(400).send({ error: cuotaBad, code: 'validation' });
+  const p = createProduct({
+    name: body.name,
+    category: body.category,
+    billing_model: body.billingModel,
+    price_cents: body.priceCents,
+    currency: body.currency,
+    interval: body.interval,
+    unit: body.unit,
+    unit_size: body.unitSize,
+    meter: body.meter,
+    tier_mode: body.tierMode,
+    tax_rate: body.taxRate,
+    irpf_rate: body.irpfRate,
+    tax_exempt: body.taxExempt ? 1 : 0,
+    modules: JSON.stringify(sanitizeModules(body.modules)),
+    description: body.description,
+    active: body.active ? 1 : 0,
+  });
+  if (body.tiers) replaceTiers(p.id, body.tiers);
+  // `createProduct` solo conoce las columnas de siempre: el aprovisionamiento, la primera cuota y el servicio van después.
+  updateProduct(p.id, toRowFields({ provision: body.provision, portalOffer: body.portalOffer, firstChargeMonths: body.firstChargeMonths, serviceGroup: body.serviceGroup }));
+  audit(req, 'product_created', { type: 'product', id: p.id, detail: p.name });
+  reply.code(201);
+  return { product: publicProduct(getProduct(p.id)!, listTiers(p.id)) };
+}
+
+export async function cambiarProducto(req: FastifyRequest, reply: FastifyReply) {
+  const { id } = req.params as { id: string };
+  const p = getProduct(id);
+  if (!p) return reply.code(404).send({ error: 'Producto no encontrado' });
+  // `archived: false` recupera un producto archivado (se archiva con DELETE cuando está contratado).
+  const body = productSchema.partial().extend({ archived: z.literal(false).optional() }).parse(req.body);
+  const tiersBad = body.tiers ? tiersError(body.tiers) : null;
+  if (tiersBad) return reply.code(400).send({ error: tiersBad });
+  const meterBad = meterError({ billingModel: body.billingModel ?? p.billing_model, meter: body.meter === undefined ? p.meter : body.meter });
+  if (meterBad) return reply.code(400).send({ error: meterBad });
+  const provBad = provisionError({
+    billingModel: body.billingModel ?? p.billing_model,
+    provision: body.provision !== undefined ? (body.provision as Provision) : parseProvision(p.provision),
+    portalOffer: body.portalOffer !== undefined ? body.portalOffer : !!p.portal_offer,
+  });
+  if (provBad) return reply.code(400).send({ error: provBad, code: 'validation' });
+  // Solo se rechaza lo que pide la petición: un producto que deja de ser de
+  // cuota pierde su aplazamiento sin más (más abajo), no bloquea el cambio.
+  const modelo = body.billingModel ?? p.billing_model;
+  const cuotaBad = primeraCuotaError({ billingModel: modelo, firstChargeMonths: body.firstChargeMonths ?? 0 });
+  if (cuotaBad) return reply.code(400).send({ error: cuotaBad, code: 'validation' });
+  // La moneda de un producto ya contratado no puede cambiar: las suscripciones
+  // vivas la tienen congelada y la factura acabaría mezclando divisas.
+  if (body.currency && body.currency.toUpperCase() !== p.currency.toUpperCase() && productInUse(id)) {
+    return reply.code(409).send({ error: 'El producto está contratado: no es posible cambiar su moneda. Archívalo y crea uno nuevo.' });
+  }
+  const fields = toRowFields(body);
+  if (modelo !== 'subscription' && (p.first_charge_months ?? 0) > 0) fields.first_charge_months = 0;
+  // Al recuperarlo vuelve a estar a la venta, salvo que la misma petición diga otra cosa:
+  // archivarlo lo dejó inactivo, y un producto recuperado e inactivo no se podría contratar.
+  const restored = body.archived === false && !!p.archived;
+  if (restored) {
+    fields.archived = 0;
+    if (body.active === undefined) fields.active = 1;
+  }
+  const tramosAntes = listTiers(id);
+  updateProduct(id, fields);
+  if (body.tiers !== undefined) replaceTiers(id, body.tiers);
+  const updated = getProduct(id)!;
+  const cambios = cambiosDeCobro(p, updated, body.tiers !== undefined);
+  audit(req, restored ? 'product_restored' : 'product_updated', {
+    type: 'product',
+    id,
+    ...(restored || cambios ? { detail: [p.name, cambios].filter(Boolean).join(' · ').slice(0, 300) } : {}),
+  });
+  anotarRebaja(req, `Producto «${p.name}»`, rebajaDeProducto(p, updated, tramosAntes, listTiers(id)), { type: 'product', id });
+  return { product: publicProduct(updated, listTiers(id)) };
+}
+
 export async function productRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('preHandler', requireAuth);
 
@@ -197,90 +287,9 @@ export async function productRoutes(app: FastifyInstance): Promise<void> {
     products: listProducts(true).map((p) => publicProduct(p, listTiers(p.id))),
   }));
 
-  app.post('/api/products', { preHandler: requireAdmin }, async (req, reply) => {
-    const body = productSchema.parse(req.body);
-    const tiersBad = body.tiers ? tiersError(body.tiers) : null;
-    if (tiersBad) return reply.code(400).send({ error: tiersBad });
-    const meterBad = meterError(body);
-    if (meterBad) return reply.code(400).send({ error: meterBad });
-    const provBad = provisionError({ billingModel: body.billingModel, provision: (body.provision as Provision | undefined) ?? { kind: 'none' }, portalOffer: !!body.portalOffer });
-    if (provBad) return reply.code(400).send({ error: provBad, code: 'validation' });
-    const cuotaBad = primeraCuotaError({ billingModel: body.billingModel, firstChargeMonths: body.firstChargeMonths ?? 0 });
-    if (cuotaBad) return reply.code(400).send({ error: cuotaBad, code: 'validation' });
-    const p = createProduct({
-      name: body.name,
-      category: body.category,
-      billing_model: body.billingModel,
-      price_cents: body.priceCents,
-      currency: body.currency,
-      interval: body.interval,
-      unit: body.unit,
-      unit_size: body.unitSize,
-      meter: body.meter,
-      tier_mode: body.tierMode,
-      tax_rate: body.taxRate,
-      irpf_rate: body.irpfRate,
-      tax_exempt: body.taxExempt ? 1 : 0,
-      modules: JSON.stringify(sanitizeModules(body.modules)),
-      description: body.description,
-      active: body.active ? 1 : 0,
-    });
-    if (body.tiers) replaceTiers(p.id, body.tiers);
-    // `createProduct` solo conoce las columnas de siempre: el aprovisionamiento, la primera cuota y el servicio van después.
-    updateProduct(p.id, toRowFields({ provision: body.provision, portalOffer: body.portalOffer, firstChargeMonths: body.firstChargeMonths, serviceGroup: body.serviceGroup }));
-    audit(req, 'product_created', { type: 'product', id: p.id, detail: p.name });
-    reply.code(201);
-    return { product: publicProduct(getProduct(p.id)!, listTiers(p.id)) };
-  });
+  app.post('/api/products', { preHandler: requireAdmin }, crearProducto);
 
-  app.patch('/api/products/:id', { preHandler: requireAdmin }, async (req, reply) => {
-    const { id } = req.params as { id: string };
-    const p = getProduct(id);
-    if (!p) return reply.code(404).send({ error: 'Producto no encontrado' });
-    // `archived: false` recupera un producto archivado (se archiva con DELETE cuando está contratado).
-    const body = productSchema.partial().extend({ archived: z.literal(false).optional() }).parse(req.body);
-    const tiersBad = body.tiers ? tiersError(body.tiers) : null;
-    if (tiersBad) return reply.code(400).send({ error: tiersBad });
-    const meterBad = meterError({ billingModel: body.billingModel ?? p.billing_model, meter: body.meter === undefined ? p.meter : body.meter });
-    if (meterBad) return reply.code(400).send({ error: meterBad });
-    const provBad = provisionError({
-      billingModel: body.billingModel ?? p.billing_model,
-      provision: body.provision !== undefined ? (body.provision as Provision) : parseProvision(p.provision),
-      portalOffer: body.portalOffer !== undefined ? body.portalOffer : !!p.portal_offer,
-    });
-    if (provBad) return reply.code(400).send({ error: provBad, code: 'validation' });
-    // Solo se rechaza lo que pide la petición: un producto que deja de ser de
-    // cuota pierde su aplazamiento sin más (más abajo), no bloquea el cambio.
-    const modelo = body.billingModel ?? p.billing_model;
-    const cuotaBad = primeraCuotaError({ billingModel: modelo, firstChargeMonths: body.firstChargeMonths ?? 0 });
-    if (cuotaBad) return reply.code(400).send({ error: cuotaBad, code: 'validation' });
-    // La moneda de un producto ya contratado no puede cambiar: las suscripciones
-    // vivas la tienen congelada y la factura acabaría mezclando divisas.
-    if (body.currency && body.currency.toUpperCase() !== p.currency.toUpperCase() && productInUse(id)) {
-      return reply.code(409).send({ error: 'El producto está contratado: no es posible cambiar su moneda. Archívalo y crea uno nuevo.' });
-    }
-    const fields = toRowFields(body);
-    if (modelo !== 'subscription' && (p.first_charge_months ?? 0) > 0) fields.first_charge_months = 0;
-    // Al recuperarlo vuelve a estar a la venta, salvo que la misma petición diga otra cosa:
-    // archivarlo lo dejó inactivo, y un producto recuperado e inactivo no se podría contratar.
-    const restored = body.archived === false && !!p.archived;
-    if (restored) {
-      fields.archived = 0;
-      if (body.active === undefined) fields.active = 1;
-    }
-    const tramosAntes = listTiers(id);
-    updateProduct(id, fields);
-    if (body.tiers !== undefined) replaceTiers(id, body.tiers);
-    const updated = getProduct(id)!;
-    const cambios = cambiosDeCobro(p, updated, body.tiers !== undefined);
-    audit(req, restored ? 'product_restored' : 'product_updated', {
-      type: 'product',
-      id,
-      ...(restored || cambios ? { detail: [p.name, cambios].filter(Boolean).join(' · ').slice(0, 300) } : {}),
-    });
-    anotarRebaja(req, `Producto «${p.name}»`, rebajaDeProducto(p, updated, tramosAntes, listTiers(id)), { type: 'product', id });
-    return { product: publicProduct(updated, listTiers(id)) };
-  });
+  app.patch('/api/products/:id', { preHandler: requireAdmin }, cambiarProducto);
 
   app.delete('/api/products/:id', { preHandler: requireAdmin }, async (req, reply) => {
     const { id } = req.params as { id: string };

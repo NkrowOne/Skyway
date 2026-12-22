@@ -8,6 +8,7 @@ import {
   RE_BUZON,
   RE_DOCUMENTO,
   RE_PROYECTO,
+  RE_WEB,
   abrirZipKit,
   cifrarParaHost,
   CifradoCopias,
@@ -21,10 +22,11 @@ import {
   SituacionCopias,
   situacionCopias,
 } from '../copiasexternas';
-import { getProject, listProjects } from '../db';
+import { getProject, getService, listProjects } from '../db';
 
 const MENSAJE_PROYECTO = 'El identificador del proyecto no es válido.';
 const MENSAJE_BUZON = 'Indica la dirección completa del buzón, en minúsculas.';
+const MENSAJE_WEB = 'Indica el identificador del servicio de la web (svc_…).';
 const MENSAJE_DOCUMENTO = 'Indica la referencia del documento (DOC…).';
 const MENSAJE_EJECUCION = 'La ejecución debe tener el formato AAAAMMDD-HHMMSS.';
 
@@ -49,6 +51,10 @@ const peticionSchema = z.discriminatedUnion(
           .string({ invalid_type_error: MENSAJE_BUZON })
           .regex(RE_BUZON, MENSAJE_BUZON)
           .optional(),
+        web: z
+          .string({ invalid_type_error: MENSAJE_WEB })
+          .regex(RE_WEB, MENSAJE_WEB)
+          .optional(),
         documento: z
           .string({ invalid_type_error: MENSAJE_DOCUMENTO })
           .regex(RE_DOCUMENTO, MENSAJE_DOCUMENTO)
@@ -58,7 +64,7 @@ const peticionSchema = z.discriminatedUnion(
           .regex(RE_EJECUCION, MENSAJE_EJECUCION)
           .optional(),
       })
-      .strict('El ensayo solo admite el proyecto, el buzón, el documento y la ejecución.'),
+      .strict('El ensayo solo admite el proyecto, el buzón, la web, el documento y la ejecución.'),
     z
       .object({
         accion: z.literal('kit'),
@@ -318,15 +324,18 @@ export async function copiasExternasRoutes(app: FastifyInstance): Promise<void> 
         }
         peticion = { accion: 'kit', alcance: body.alcance, proyecto: body.proyecto, ejecucion: body.ejecucion };
       } else if (body.accion === 'ensayo') {
-        if (!body.proyecto && !body.buzon && !body.documento) {
+        if (!body.proyecto && !body.buzon && !body.web && !body.documento) {
           return reply
             .code(400)
-            .send({ error: 'Indica el proyecto, el buzón o el documento del ensayo.', code: 'peticion_no_valida' });
+            .send({ error: 'Indica el proyecto, el buzón, la web o el documento del ensayo.', code: 'peticion_no_valida' });
         }
         if (body.proyecto && !getProject(body.proyecto)) {
           return reply.code(404).send({ error: 'El proyecto no existe en el panel.', code: 'proyecto_no_encontrado' });
         }
-        peticion = { accion: 'ensayo', proyecto: body.proyecto, buzon: body.buzon, documento: body.documento, ejecucion: body.ejecucion };
+        if (body.web && getService(body.web)?.type !== 'git') {
+          return reply.code(404).send({ error: 'No hay ninguna web de repositorio con ese identificador en el panel.', code: 'web_no_encontrada' });
+        }
+        peticion = { accion: 'ensayo', proyecto: body.proyecto, buzon: body.buzon, web: body.web, documento: body.documento, ejecucion: body.ejecucion };
       } else {
         peticion = { accion: body.accion };
       }
@@ -369,7 +378,7 @@ export async function copiasExternasRoutes(app: FastifyInstance): Promise<void> 
         peticion.accion === 'kit' ? peticion.alcance : null,
         peticion.accion === 'kit' && peticion.proyecto ? peticion.proyecto : null,
         peticion.accion === 'kit' && peticion.ejecucion ? `ejecución ${peticion.ejecucion}` : null,
-        ...(peticion.accion === 'ensayo' ? [peticion.proyecto, peticion.buzon, peticion.documento, peticion.ejecucion] : []),
+        ...(peticion.accion === 'ensayo' ? [peticion.proyecto, peticion.buzon, peticion.web, peticion.documento, peticion.ejecucion] : []),
       ]
         .filter(Boolean)
         .join(' · ');

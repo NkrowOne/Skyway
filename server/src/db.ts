@@ -53,6 +53,7 @@ import { ALL_MODULE_KEYS } from './modules';
 import { crearTablasDeVisitas } from './visitasesquema';
 import { ordenarCatalogoPorServicios } from './catalogoesquema';
 import { crearIndicesDeClaves } from './indicesclaves';
+import { crearEsquemaAgentes } from './agentesesquema';
 import { crearEsquemaEncargosWeb } from './encargoswebesquema';
 import { crearEsquemaMinutos } from './minutostrabajo';
 import { id, now, PROJECT_SLUGS_RESERVADOS, slugify } from './util';
@@ -1150,6 +1151,10 @@ export function initDb(): void {
   // Cuándo salió el correo que avisa a la administración; vacío, falta por
   // avisar. Las anteriores ya se avisaron: sin esto saldrían todas otra vez.
   if (ensureColumn('requests', 'aviso_at', 'INTEGER')) db.exec('UPDATE requests SET aviso_at = created_at');
+  // Acuse de recibo a quien rellena el formulario: 'pendiente', 'enviado' u 'omitido'; vacío, no se pidió.
+  ensureColumn('requests', 'acuse', 'TEXT');
+  ensureColumn('requests', 'acuse_at', 'INTEGER');
+  db.exec("CREATE INDEX IF NOT EXISTS idx_requests_acuse ON requests(acuse, acuse_at) WHERE acuse IS NOT NULL");
   db.exec('CREATE INDEX IF NOT EXISTS idx_requests_aviso ON requests(created_at) WHERE aviso_at IS NULL');
   // --- fin de Presupuestos y solicitudes ---
 
@@ -1196,6 +1201,8 @@ export function initDb(): void {
   // Encargos web: etapas, controles, minutos y claves `ske_` (`encargoswebesquema.ts`).
   crearEsquemaEncargosWeb(db);
   crearEsquemaMinutos(db);
+  // Claves `ska_` de los agentes (`agentesesquema.ts`).
+  crearEsquemaAgentes(db);
   // Cuadre de los cobros de Stripe: comisión, neto e ingreso en el banco (bloque propio al final).
   ensureStripeCuadreSchema();
 
@@ -1473,9 +1480,42 @@ export function vaciarRegistroDeEscritura(): boolean {
   return r?.busy === 0;
 }
 
-/** Ejecuta varias escrituras de forma atómica (todo o nada). */
+/** Lo que espera a que lo escrito quede guardado de verdad (`trasGuardar`). */
+const trasElGuardado: (() => void)[] = [];
+
+/**
+ * Ejecuta varias escrituras de forma atómica (todo o nada). Al terminar están en
+ * el disco: con `NORMAL`, un corte de luz se lleva lo último que se guardó, y
+ * aquí van los cobros y los números de factura, de los que ya se ha respondido a
+ * Stripe o al cliente. Las escrituras sueltas (métricas, contadores) no esperan.
+ */
 export function transaction<T>(fn: () => T): T {
-  return db.transaction(fn)();
+  const antes = trasElGuardado.length;
+  const primera = !db.inTransaction;
+  let r: T;
+  if (primera) db.pragma('synchronous = FULL');
+  try {
+    r = db.transaction(fn)();
+  } catch (err) {
+    // Se ha deshecho: lo que iba a seguirla tampoco ocurre.
+    trasElGuardado.length = antes;
+    throw err;
+  } finally {
+    if (primera) db.pragma('synchronous = NORMAL');
+  }
+  if (!db.inTransaction) for (const tarea of trasElGuardado.splice(0)) tarea();
+  return r;
+}
+
+/**
+ * Ejecuta `tarea` cuando lo escrito ya está guardado: al terminar la transacción
+ * en curso o, si no hay ninguna, ahora mismo. Para lo que sale de la base (Docker,
+ * Mailway, Stripe): empezarlo antes haría fuera algo que aún puede deshacerse
+ * aquí. `tarea` no debe lanzar.
+ */
+export function trasGuardar(tarea: () => void): void {
+  if (db.inTransaction) trasElGuardado.push(tarea);
+  else tarea();
 }
 
 /** Servicios cuya `config` corrupta ya se ha avisado: una línea de log por fila, no una por lectura. */
@@ -6094,6 +6134,8 @@ function ensureVigilanciaDominiosSchema(): void {
  */
 function ensureCobroEnCursoSchema(): void {
   ensureColumn('workspace_invoices', 'stripe_pending_session', 'TEXT');
+  // Factura emitida que aún hay que enviar al cliente (`programarEnvioFactura`).
+  ensureColumn('workspace_invoices', 'envio_pendiente', 'INTEGER NOT NULL DEFAULT 0');
 }
 
 // ---------- Alta automática de la web: dominio, web y buzón ----------
