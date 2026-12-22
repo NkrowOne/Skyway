@@ -652,7 +652,7 @@ export async function generarDocumento(
       firmas: tipo.seFirma
         ? [
             { rotulo: 'El Cliente', nombre: datos.firmante.nombre, detalle: datos.firmante.calidad },
-            { rotulo: brandName(), nombre: nosotros.firmante.nombre, detalle: nosotros.firmante.calidad, nuestra: true },
+            { rotulo: brandName(), nombre: nosotros.firmante.nombre, detalle: nosotros.firmante.calidad, fecha: fechaCorreo(at) },
           ]
         : undefined,
       cierre: tipo.seFirma ? `Las partes firman ${plantilla.clase}, en dos ejemplares o con firma electrónica.` : undefined,
