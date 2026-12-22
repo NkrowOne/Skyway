@@ -394,9 +394,15 @@ describe('suprimir', () => {
   it('contratos: se queda bloqueado lo que prueba el contrato y se borra el resto, con sus PDF; el alta y las respuestas se vacían', async () => {
     const ws = cuenta('Con contratos');
     const actor = { nombre: 'admin', userId: null, ip: '', ua: '' };
-    const subir = (titulo: string) => subirDocumento({ workspaceId: ws.id, tipo: 'otro', titulo, notas: 'NOTA INTERNA', pdf: Buffer.from('%PDF-1.4\n%%EOF\n') }, actor);
-    const archivado = await subir('Contrato en papel');
-    archivarDocumento(archivado.id, true, actor);
+    const subir = (titulo: string, tipo = 'otro') => subirDocumento({ workspaceId: ws.id, tipo, titulo, notas: 'NOTA INTERNA', pdf: Buffer.from('%PDF-1.4\n%%EOF\n') }, actor);
+    const archivar = async (titulo: string, tipo: string) => {
+      const d = await subir(titulo, tipo);
+      archivarDocumento(d.id, true, actor);
+      return d;
+    };
+    const archivado = await archivar('Contrato en papel', 'encargo');
+    const recibo = await archivar('Justificante', 'pago');
+    const suelto = await archivar('Folleto', 'otro');
     const borrador = await subir('Sin enviar');
     const reclamado = await subir('Con reclamación');
     negocioRun("UPDATE documentos SET estado = 'anulado', conservar = 1 WHERE id = ?", reclamado.id);
@@ -410,8 +416,13 @@ describe('suprimir', () => {
       ws.id,
     );
 
-    expect((await terminarYSuprimir(ws)).json.supresion).toMatchObject({ estado: 'hecha' });
+    const estado = await app.inject({ method: 'GET', url: `/api/workspaces/${ws.id}/supresion`, headers: admin() });
+    expect(estado.json().archivadosQueSeBorran).toBe(1);
 
+    expect((await terminarYSuprimir(ws)).json.supresion).toMatchObject({ estado: 'hecha', stripe: null });
+
+    expect(getDocumento(recibo.id).estado).toBe('archivado');
+    expect(() => getDocumento(suelto.id)).toThrow();
     expect(getDocumento(archivado.id)).toMatchObject({ estado: 'archivado', notas: '', visible: 0 });
     expect((await leerFichero(archivado.id, 'original')).subarray(0, 5).toString()).toBe('%PDF-');
     expect(getDocumento(reclamado.id).conservar).toBe(1);
@@ -421,7 +432,11 @@ describe('suprimir', () => {
     expect(negocioGet("SELECT resumen, borrador FROM captacion_respuestas WHERE id = 'cre_doc'")).toEqual({ resumen: null, borrador: null });
     expect(negocioGet("SELECT negocio, buzones, buzones_creados, aviso_legal FROM altas_web WHERE id = 'alt_doc'")).toEqual({ negocio: '', buzones: null, buzones_creados: '[]', aviso_legal: null });
     const cert = correo.enviados.find((m) => m.kind === 'legal_supresion')!;
-    expect(cert.paragraphs.join(' ')).toContain('contratos y documentos firmados');
+    const texto = cert.paragraphs.join(' ');
+    expect(texto).toContain('Los contratos y documentos firmados, y los archivados que los justifican');
+    expect(texto).toContain('Las facturas y sus justificantes');
+    expect(texto).toContain('reclamación abierta, bloqueados hasta que se resuelva');
+    expect(texto).not.toContain('Stripe');
   });
 
   it('con deuda: conserva bloqueados los datos para cobrar', async () => {

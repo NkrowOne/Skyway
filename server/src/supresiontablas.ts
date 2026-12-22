@@ -25,7 +25,7 @@ export const DESTINO_DE_TABLAS: Readonly<Record<string, readonly [Destino, strin
   altas_web: ['se_vacia', 'Negocio, municipio, buzones y enlaces; su historial se borra'],
   provision_jobs: ['se_vacia', 'Detalle de lo que se activó'],
   exportaciones: ['se_vacia', 'Se borra el ZIP; queda la fecha de la entrega'],
-  documentos: ['se_vacia', 'Se borran los que no prueban un contrato; los firmados, 5 años'],
+  documentos: ['se_vacia', 'Se borran los que no prueban un contrato ni un pago; el contrato, 5 años; los pagos, 6'],
   // Prueba, contabilidad y medidas sin datos personales.
   supresiones: ['se_conserva', 'El propio registro de la supresión (art. 5.2 del RGPD)'],
   aceptaciones_legales: ['se_conserva', '5 años desde el fin del contrato (art. 1964.2 CC)'],

@@ -69,8 +69,13 @@ correo que estuviera esperando. La web y el dominio piden además las condicione
 ## Conservación
 
 Cinco años desde el fin del contrato (`contratos_fin`, [FUNCIONALIDAD.md](FUNCIONALIDAD.md) §3.1); después se
-borran la ficha, las firmas y los PDF. «Reclamación abierta» (`conservar`) lo impide. Los documentos propios de
+borran la ficha, las firmas y los PDF. Las facturas y justificantes archivados (tipo `pago`), seis años desde
+que se guardaron. «Reclamación abierta» (`conservar`) lo impide, también en un borrador. Los documentos propios de
 Nubimio no se borran solos.
+
+Al suprimir los datos de un cliente se queda lo firmado, lo que tiene una reclamación abierta y, de los
+archivados, solo los tipos con `prueba` (`contrato` o `pago`) en `TIPOS_DOCUMENTO`. Un tipo nuevo que pruebe algo
+tiene que llevarla; sin ella, el documento archivado se borra (Legal, 22-12-2026).
 
 ## Cambiar un texto o añadir un tipo
 

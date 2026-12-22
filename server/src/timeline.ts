@@ -226,6 +226,7 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
   supresion_pendiente: { cat: 'account', admin: 'Supresión de datos pendiente' },
   supresion_reabierta: { cat: 'account', admin: 'Supresión de datos reabierta tras restaurar una copia' },
   supresion_cobro_cerrado: { cat: 'account', admin: 'Borrados los datos que se guardaban para cobrar' },
+  supresion_stripe: { cat: 'account', admin: 'Ficha de cliente eliminada en Stripe' },
   exportacion_descargada: { cat: 'account', admin: 'Exportación de datos descargada por la administración' },
   portal_exportacion_descargada: {
     cat: 'account',

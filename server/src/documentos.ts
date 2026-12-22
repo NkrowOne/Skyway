@@ -32,7 +32,7 @@ import { getWorkspace, listWorkspaceUsers, negocioAll, negocioGet, negocioRun, t
 import { sinAcentos } from './documentosesquema';
 import { DOCUMENTOS_LEGALES, documentoLegal } from './legal';
 import { estadoLegalWeb, sincronizarLegalWeb, textoVigente } from './legalweb';
-import { CASOS, CasoId, Plantilla, coincideConPublicado, plantillaDe, rellenar, tipoDocumento } from './plantillasdocumentos';
+import { CASOS, CasoId, Plantilla, coincideConPublicado, plantillaDe, rellenar, tipoDocumento, tiposDePrueba } from './plantillasdocumentos';
 import { UserRow, WorkspaceRow } from './types';
 
 export type EstadoDocumento = 'borrador' | 'pendiente' | 'por_revisar' | 'firmado' | 'rechazado' | 'anulado' | 'archivado';
@@ -717,6 +717,7 @@ export function archivarDocumento(docId: string, visible: boolean, actor: Actor)
 /** Solo un borrador, que nadie ha visto ni firmado, se borra. */
 export function borrarBorrador(docId: string): DocumentoRow {
   const d = getDocumento(docId);
+  if (d.conservar) throw new DocumentoError(409, 'document_claim_open', 'El documento tiene una reclamación abierta: no se puede eliminar.');
   if (negocioRun("DELETE FROM documentos WHERE id = ? AND estado = 'borrador'", docId) !== 1) {
     throw new DocumentoError(409, 'document_state', 'Solo se puede eliminar un borrador. Un documento enviado se anula y se conserva.');
   }
@@ -1155,24 +1156,9 @@ export async function documentosTick(ahora = Date.now()): Promise<void> {
 // Plazo de conservación
 // ---------------------------------------------------------------------------
 
-/**
- * Borra, con sus ficheros, los documentos cuyo contrato terminó antes de `corte`
- * (cinco años; `plazos.ts`). Sin fin anotado y sin cuenta, cuentan desde su
- * último cambio. Si el cliente vuelve, `reanudarContratos` (`legal.ts`) quita
- * antes el fin anterior; lo firmado después de `corte` se queda en todo caso.
- * Los de una cuenta viva, los propios de Nubimio y los que tienen una
- * reclamación abierta no se tocan.
- */
-export function purgarDocumentos(corte: number): number {
-  const ids = negocioAll<{ id: string }>(
-    `SELECT id FROM documentos
-      WHERE workspace_id IS NOT NULL AND conservar = 0
-        AND ((COALESCE(firmado_at, created_at) < ? AND workspace_id IN (SELECT workspace_id FROM contratos_fin WHERE fin_at < ?))
-          OR (updated_at < ? AND workspace_id NOT IN (SELECT id FROM workspaces) AND workspace_id NOT IN (SELECT workspace_id FROM contratos_fin)))`,
-    corte,
-    corte,
-    corte,
-  );
+const lista = (valores: readonly string[]): string => valores.map(() => '?').join(', ');
+
+function borrarDocumentos(ids: readonly { id: string }[]): number {
   for (const { id } of ids) {
     borrarFicheros(id);
     negocioRun('DELETE FROM documentos WHERE id = ?', id);
@@ -1181,23 +1167,83 @@ export function purgarDocumentos(corte: number): number {
 }
 
 /**
- * Al suprimir los datos de un cliente (`supresion.ts`) solo se queda lo que
- * prueba un contrato: lo que firmó él, lo archivado y lo que tiene una
- * reclamación abierta, hasta su plazo y sin notas ni acceso. Lo demás
- * (borradores, sin firmar, rechazados y anulados) se borra con sus ficheros.
+ * Borra, con sus ficheros, los documentos cuyo contrato terminó antes de `corte`
+ * (cinco años; `plazos.ts`). Sin fin anotado y sin cuenta, cuentan desde su
+ * último cambio. Si el cliente vuelve, `reanudarContratos` (`legal.ts`) quita
+ * antes el fin anterior; lo firmado después de `corte` se queda en todo caso.
+ * Las facturas y justificantes de pago archivados cuentan desde que se
+ * guardaron, con su propio plazo (`cortePagos`, seis años).
+ * Los de una cuenta viva, los propios de Nubimio y los que tienen una
+ * reclamación abierta no se tocan.
+ */
+export function purgarDocumentos(corte: number, cortePagos: number): number {
+  const pagos = tiposDePrueba('pago');
+  const esPago = `(estado = 'archivado' AND tipo IN (${lista(pagos)}))`;
+  return borrarDocumentos(
+    negocioAll<{ id: string }>(
+      `SELECT id FROM documentos
+        WHERE workspace_id IS NOT NULL AND conservar = 0 AND NOT ${esPago}
+          AND ((COALESCE(firmado_at, created_at) < ? AND workspace_id IN (SELECT workspace_id FROM contratos_fin WHERE fin_at < ?))
+            OR (updated_at < ? AND workspace_id NOT IN (SELECT id FROM workspaces) AND workspace_id NOT IN (SELECT workspace_id FROM contratos_fin)))
+       UNION ALL
+       SELECT id FROM documentos
+        WHERE workspace_id IS NOT NULL AND conservar = 0 AND ${esPago} AND created_at < ?
+          AND (workspace_id IN (SELECT workspace_id FROM contratos_fin) OR workspace_id NOT IN (SELECT id FROM workspaces))`,
+      ...pagos,
+      corte,
+      corte,
+      corte,
+      ...pagos,
+      cortePagos,
+    ),
+  );
+}
+
+/** Lo firmó el cliente, o las dos partes. */
+const FIRMADO = "(d.estado = 'firmado' OR EXISTS (SELECT 1 FROM documento_firmas f WHERE f.documento_id = d.id AND f.parte = 'cliente'))";
+
+/** Los archivados que no prueban nada y se borrarían al suprimir: el panel lo avisa antes. */
+export function archivadosSinPrueba(workspaceId: string): number {
+  const prueba = [...tiposDePrueba('contrato'), ...tiposDePrueba('pago')];
+  return negocioGet<{ n: number }>(
+    `SELECT COUNT(*) AS n FROM documentos d WHERE workspace_id = ? AND conservar = 0 AND estado = 'archivado' AND tipo NOT IN (${lista(prueba)}) AND NOT ${FIRMADO}`,
+    workspaceId,
+    ...prueba,
+  )!.n;
+}
+
+/**
+ * Al suprimir los datos de un cliente (`supresion.ts`) solo se queda, hasta su
+ * plazo y sin notas ni acceso (Legal, 22-12-2026): lo que firmó él, los
+ * archivados que prueban un contrato, un encargo o un pago (`prueba` en
+ * `TIPOS_DOCUMENTO`) y lo que tiene una reclamación abierta, esté como esté. Lo
+ * demás (borradores, sin firmar, rechazados, anulados y otros archivados) se
+ * borra con sus ficheros.
  */
 export function suprimirDocumentos(workspaceId: string): number {
-  const ids = negocioAll<{ id: string }>(
-    `SELECT id FROM documentos d
-      WHERE workspace_id = ? AND conservar = 0 AND estado NOT IN ('firmado', 'archivado')
-        AND NOT EXISTS (SELECT 1 FROM documento_firmas f WHERE f.documento_id = d.id AND f.parte = 'cliente')`,
-    workspaceId,
+  const prueba = [...tiposDePrueba('contrato'), ...tiposDePrueba('pago')];
+  const n = borrarDocumentos(
+    negocioAll<{ id: string }>(
+      `SELECT id FROM documentos d
+        WHERE workspace_id = ? AND conservar = 0 AND NOT ${FIRMADO}
+          AND NOT (estado = 'archivado' AND tipo IN (${lista(prueba)}))`,
+      workspaceId,
+      ...prueba,
+    ),
   );
-  for (const { id } of ids) {
-    borrarFicheros(id);
-    negocioRun('DELETE FROM documentos WHERE id = ?', id);
-  }
   negocioRun('DELETE FROM documento_codigos WHERE documento_id IN (SELECT id FROM documentos WHERE workspace_id = ?)', workspaceId);
   negocioRun("UPDATE documentos SET notas = '', visible = 0 WHERE workspace_id = ?", workspaceId);
-  return ids.length;
+  return n;
+}
+
+/** Qué documentos se quedan tras la supresión, para decirlo en el certificado. */
+export function documentosConservados(workspaceId: string): { contratos: boolean; pagos: boolean; reclamaciones: boolean } {
+  const pagos = tiposDePrueba('pago');
+  const r = negocioGet<{ contratos: number | null; pagos: number | null; reclamaciones: number | null }>(
+    `SELECT MAX(conservar = 0 AND NOT pago) AS contratos, MAX(conservar = 0 AND pago) AS pagos, MAX(conservar = 1) AS reclamaciones
+       FROM (SELECT conservar, (estado = 'archivado' AND tipo IN (${lista(pagos)})) AS pago FROM documentos WHERE workspace_id = ?)`,
+    ...pagos,
+    workspaceId,
+  );
+  return { contratos: !!r?.contratos, pagos: !!r?.pagos, reclamaciones: !!r?.reclamaciones };
 }

@@ -14,6 +14,7 @@ import { rateLimit } from '../ratelimit';
 import {
   ErrorSupresion,
   aplicarSupresion,
+  archivadosQueSeBorran,
   finDeDescarga,
   getSupresion,
   pedirSupresion,
@@ -47,7 +48,7 @@ export async function supresionRoutes(app: FastifyInstance): Promise<void> {
       const { id } = req.params as { id: string };
       const s = getSupresion(id);
       if (!s && !getWorkspace(id)) return reply.code(404).send({ error: 'La cuenta no existe.', code: 'workspace_not_found' });
-      return { finContrato: finDeContrato(id), descargaHasta: finDeDescarga(id), deuda: tieneDeuda(id), supresion: s ? vistaSupresion(s) : null };
+      return { finContrato: finDeContrato(id), descargaHasta: finDeDescarga(id), deuda: tieneDeuda(id), archivadosQueSeBorran: archivadosQueSeBorran(id), supresion: s ? vistaSupresion(s) : null };
     });
 
     admin.post('/api/workspaces/:id/fin-contrato', { preHandler: [...guardas, rateLimit({ max: 5, windowMs: 60_000 })] }, async (req, reply) => {

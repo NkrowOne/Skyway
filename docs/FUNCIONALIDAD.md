@@ -1352,7 +1352,7 @@ supresión, en ese orden:
   escrito en `renuncia` (`409 delivery_missing`). `fin_contrato` exige además
   que el aviso haya salido (`409 notice_missing`). Idempotente: una supresión
   por cuenta. Las dos rutas POST admiten 5 peticiones por minuto.
-- `GET /api/workspaces/:id/supresion` → `{ finContrato, descargaHasta, deuda, supresion }`.
+- `GET /api/workspaces/:id/supresion` → `{ finContrato, descargaHasta, deuda, archivadosQueSeBorran, supresion }`.
 
 Pasos, en este orden e idempotentes (`pasos` en la fila):
 1. **Correo**: en Mailway, los clientes con la referencia de la cuenta o de
@@ -1371,14 +1371,23 @@ Pasos, en este orden e idempotentes (`pasos` en la fila):
    con sus versiones y eventos), `mail_log`, `altas_web` (también las
    direcciones y los enlaces de sus buzones) y la oportunidad de captación de la
    que nació, con sus respuestas. De los documentos (`suprimirDocumentos`) solo
-   se quedan los que firmó el cliente, los archivados y los que tienen una
-   reclamación abierta, sin notas ni acceso; el resto se borra con sus PDF. Con facturas emitidas, la cuenta se anonimiza
+   se quedan los que firmó el cliente, los archivados que prueban un contrato o
+   un pago (`prueba` en `TIPOS_DOCUMENTO`) y los que tienen una
+   reclamación abierta, sin notas ni acceso; el resto se borra con sus PDF
+   (`archivadosQueSeBorran` lo avisa antes en el panel). Con facturas emitidas, la cuenta se anonimiza
    («Cliente suprimido ‹código›») y queda suspendida; con deuda conserva,
    bloqueados, nombre, NIF, dirección y correo hasta el cobro o 5 años (CC
    art. 1964.2): `supresionesTick` los borra entonces, sin repetir el
    certificado (`cobro_cerrado_at`). Qué ocurre con cada tabla, en
    `supresiontablas.ts`: la prueba exige que estén todas. Sin facturas ni deuda, la cuenta se elimina.
-4. **Certificado**: correo de usted (`legal_supresion`) al contacto guardado
+4. **Stripe** (`stripeficha.ts`): si la cuenta tiene ficha de cliente, se
+   elimina (`DELETE /v1/customers/:id`, sin vuelta atrás). Los cobros ya hechos
+   se quedan en Stripe 6 años y nunca se ocultan. No se elimina con deuda, saldo
+   sin aplicar, un cobro en curso, una devolución pendiente o una disputa
+   abierta: la supresión termina, el certificado lo dice y `supresionesTick` lo
+   repite cada hora. Si Stripe falla, el certificado espera un día. En
+   `supresion.stripe`: `null` (sin ficha) o `{ eliminada, motivo }`.
+5. **Certificado**: correo de usted (`legal_supresion`) al contacto guardado
    antes de borrar, con lo suprimido, lo conservado y por qué, la caducidad de
    las copias (210 días, `DIAS_COPIAS`) y el código de traslado de los dominios.
    Al enviarlo (o a los 30 días si no puede salir) se vacían el contacto, el
@@ -1386,7 +1395,7 @@ Pasos, en este orden e idempotentes (`pasos` en la fila):
    correo: queda el código de cliente. La
    auditoría lleva siempre el código, nunca el nombre.
 
-Se conservan `aceptaciones_legales`, los documentos firmados, `audit_log`, las facturas y
+Se conservan `aceptaciones_legales`, los documentos que prueban el contrato o un pago, `audit_log`, las facturas y
 `captacion_bajas`. La tabla `supresiones` (sin clave foránea) es el registro de
 lo hecho (art. 5.2).
 
