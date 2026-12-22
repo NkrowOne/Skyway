@@ -17,7 +17,9 @@
  *   clientes la enseña para aceptarla y el panel envía el aviso por correo.
  */
 import crypto from 'crypto';
+import { fireAlert } from './alerts';
 import { getSetting, negocioAll, negocioGet, negocioRun, setSetting } from './db';
+import type { BillingProfile } from './types';
 import { safeParse } from './util';
 
 export type DocumentoLegalId = 'encargo' | 'dominios';
@@ -206,6 +208,30 @@ export function aceptacionesDe(workspaceId: string): AceptacionLegalRow[] {
 }
 
 /**
+ * Versión aceptada de cada documento para la confirmación por correo de la
+ * contratación (LSSI art. 28): la registrada con ese presupuesto y, si se
+ * aceptó antes (en el Área de clientes o con otro presupuesto), la última de
+ * la cuenta. Un documento que la cuenta no ha aceptado no aparece.
+ */
+export function versionesAceptadas(
+  workspaceId: string,
+  quoteId: string | null,
+): { documento: DocumentoLegalId; titulo: string; version: string; url: string; at: number }[] {
+  const filas = negocioAll<Pick<AceptacionLegalRow, 'documento' | 'version' | 'url' | 'at' | 'quote_id'>>(
+    `SELECT documento, version, url, at, quote_id FROM aceptaciones_legales
+      WHERE workspace_id = ? ORDER BY (quote_id IS NOT NULL AND quote_id = ?) DESC, at DESC LIMIT 50`,
+    workspaceId,
+    quoteId ?? '',
+  );
+  const out: { documento: DocumentoLegalId; titulo: string; version: string; url: string; at: number }[] = [];
+  for (const d of DOCUMENTOS_LEGALES) {
+    const f = filas.find((r) => r.documento === d.id);
+    if (f) out.push({ documento: d.id, titulo: d.titulo, version: f.version, url: f.url, at: f.at });
+  }
+  return out;
+}
+
+/**
  * La cuenta ha aceptado alguna versión de cada documento: puede darse de alta
  * (correo, web y dominio). Una versión posterior sin aceptar no lo impide.
  */
@@ -223,6 +249,25 @@ export function cuentaConContrato(workspaceId: string): boolean {
  */
 export function registrarFinContrato(workspaceId: string, at = Date.now()): void {
   negocioRun('INSERT INTO contratos_fin (workspace_id, fin_at) VALUES (?, ?) ON CONFLICT (workspace_id) DO NOTHING', workspaceId, at);
+}
+
+/**
+ * El contrato de encargo y las condiciones de dominios llevan los datos del
+ * emisor (la web los lee de `/api/portal/emisor`): cambiarlos cambia un texto ya
+ * aceptado sin que cambie su versión. Se avisa para que Legal decida si hay que
+ * publicar una nueva.
+ */
+export function avisarCambioDeEmisor(antes: BillingProfile, ahora: BillingProfile): void {
+  const cambia = (['companyName', 'taxId', 'address'] as const).some((k) => antes[k].trim() !== '' && antes[k].trim() !== ahora[k].trim());
+  if (!cambia || !legalConfigurado()) return;
+  fireAlert({
+    severity: 'warning',
+    type: 'legal_emisor',
+    title: 'Han cambiado los datos del titular en los documentos legales',
+    message: 'El contrato de encargo y las condiciones de dominios muestran el nombre, el NIF y la dirección del perfil de facturación, que acaban de cambiar.',
+    explanation: 'Revisa si hace falta publicar una versión nueva de los dos documentos (Área de clientes → Contrato de encargo y condiciones de dominios) y avisar a los clientes que ya los aceptaron.',
+    dedupeKey: 'legal:emisor',
+  });
 }
 
 export interface EstadoLegalCuenta {

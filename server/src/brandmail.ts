@@ -70,7 +70,7 @@ function leerAutoservicio(raw: unknown): PortalSelfService {
   };
 }
 
-const EMAIL_RE = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:"]+$/;
+export const EMAIL_RE = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:"]+$/;
 
 /** Sin caracteres de control ni saltos de línea (van a asuntos y cabeceras). */
 // eslint-disable-next-line no-control-regex
