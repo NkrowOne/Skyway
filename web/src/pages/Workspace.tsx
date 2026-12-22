@@ -1652,7 +1652,7 @@ function SubscriptionsSection({ workspaceId, currency, onChanged }: { workspaceI
             <div key={s.id} className={cx('flex flex-wrap items-center gap-3 px-4 py-3', i > 0 && 'border-t border-line')}>
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm font-medium">{s.service_group || s.product_name}</span>
+                  <span className="text-sm font-medium [overflow-wrap:anywhere]">{s.service_group || s.product_name}</span>
                   <StatusBadge tone={SUB_STATUS[s.status].tone} label={SUB_STATUS[s.status].label} />
                 </div>
                 <p className="mt-0.5 text-xs text-subtle tnum">
@@ -1679,7 +1679,7 @@ function SubscriptionsSection({ workspaceId, currency, onChanged }: { workspaceI
             <div key={c.id} className="flex flex-wrap items-center gap-3 border-t border-line px-4 py-3">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm font-medium">{c.label}</span>
+                  <span className="text-sm font-medium [overflow-wrap:anywhere]">{c.label}</span>
                   <StatusBadge tone="info" label="Pago único pendiente" />
                 </div>
                 <p className="mt-0.5 text-xs text-subtle tnum">{fmtMoney(c.unit_cents, currency)} × {c.qty} · IVA {c.tax_rate}%</p>
@@ -2313,7 +2313,8 @@ export default function WorkspacePage() {
             <StatusBadge tone={suspended ? 'err' : 'ok'} label={suspended ? 'Suspendida' : 'Activa'} />
           </div>
           <p className="mt-1 text-sm text-sub">
-            {ws.plan ? `Plan ${ws.plan.name}` : 'Sin plan'} · {ws.allocation.projects} proyectos · {ws.allocation.members} usuarios
+            {ws.plan ? `Plan ${ws.plan.name}` : 'Sin plan'} · {ws.allocation.projects} {ws.allocation.projects === 1 ? 'proyecto' : 'proyectos'} ·{' '}
+            {ws.allocation.members} {ws.allocation.members === 1 ? 'usuario' : 'usuarios'}
           </p>
         </div>
         {isAdmin && (

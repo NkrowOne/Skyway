@@ -31,6 +31,7 @@ import {
   createProduct,
   createProject,
   createService,
+  createWorkspaceRow,
   existeCaptacionBaja,
   getCaptacionOportunidad,
   getSetting,
@@ -40,8 +41,10 @@ import {
   insertCaptacionKey,
   listAlerts,
   listAudit,
+  negocioAll,
   negocioRun,
   updateProduct,
+  updateWorkspace,
 } from '../src/db';
 import { RUTAS_GESTION } from '../src/gestionauth';
 import { getQuote } from '../src/quotes';
@@ -518,6 +521,23 @@ describe('cierre', () => {
     await cierreCaptacionTick();
     expect(docker.borrados).toEqual(['maqueta-con-presupuesto']);
     expect(getSetting('captacion.buzon.captacion')).not.toBeNull();
+  });
+
+  it('un negocio de baja: se cancela su presupuesto abierto y se retira su maqueta; la de un cliente, no', async () => {
+    docker.borrados.length = 0;
+    oportunidad('dijo-no', 'presentada', {}, DIA);
+    maqueta('dijo-no');
+    await call('POST', '/api/captacion-admin/oportunidades/dijo-no/presupuesto', admin(), {});
+    negocioRun("UPDATE quotes SET status = 'sent', version = 1 WHERE propuesta_slug = 'dijo-no'");
+    oportunidad('ya-cliente', 'presentada', {}, DIA);
+    maqueta('ya-cliente');
+    updateWorkspace(createWorkspaceRow('Ya cliente').id, { billing_email: 'Hola@ya-cliente.es' });
+    for (const slug of ['dijo-no', 'ya-cliente']) await call('POST', '/api/captacion/bajas', con(claveLee), { slug });
+    await cierreCaptacionTick();
+    expect(docker.borrados).toEqual(['maqueta-dijo-no']);
+    expect(negocioAll<Json>("SELECT status FROM quotes WHERE propuesta_slug = 'dijo-no'")).toEqual([{ status: 'cancelled' }]);
+    negocioRun("DELETE FROM quotes WHERE propuesta_slug = 'dijo-no'");
+    negocioRun("DELETE FROM captacion_oportunidades WHERE slug IN ('dijo-no', 'ya-cliente')");
   });
 
   it('embudo: cuenta por dónde ha pasado cada una y no enseña la ficha entera', async () => {

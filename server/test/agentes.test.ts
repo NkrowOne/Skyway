@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 vi.mock('../src/ratelimit', async (o) => ({ ...(await o<object>()), rateLimit: () => async () => undefined }));
 
 import { guardarSecreto } from '../src/ajustessecretos';
-import { AGENTES_DIAS, RUTAS_AGENTES } from '../src/agentesauth';
+import { AGENTES_DIAS, RUTAS_AGENTES, TODAS_LAS_RUTAS } from '../src/agentesauth';
 import { vistaAlerta, vistaDespliegue, vistaFactura } from '../src/agentesvistas';
 import { buildApp } from '../src/app';
 import { DEFAULT_PROFILE, setBillingProfile } from '../src/company';
@@ -131,12 +131,18 @@ describe('crear y revocar', () => {
     await revocar(r.json.key.id);
     expect((await pedir('GET', '/api/agentes', clave)).json.code).toBe('agentes_key_invalid');
     expect((await pedir('GET', '/api/projects', clave)).json.code).toBe('agentes_key_invalid');
+    // En ninguna de sus rutas, tampoco en las de la captación, los encargos y los vídeos.
+    for (const r of Object.keys(TODAS_LAS_RUTAS)) {
+      const [m, url] = r.split(' ') as [Metodo, string];
+      const x = await pedir(m, url.replace(/:\w+/g, 'x'), clave);
+      expect([x.status, x.json.code], r).toEqual([401, 'agentes_key_invalid']);
+    }
   });
 });
 
 describe('la lista', () => {
   it('cada ruta de la lista existe, y cada ruta de los agentes está en la lista', () => {
-    for (const r of Object.keys(RUTAS_AGENTES)) expect(registradas, r).toContain(r);
+    for (const r of Object.keys(TODAS_LAS_RUTAS)) expect(registradas, r).toContain(r);
     const delFichero = [...registradas].filter((r) => /\/api\/agentes(\/|$)/.test(r));
     expect(delFichero.filter((r) => !(r in RUTAS_AGENTES))).toEqual([]);
   });

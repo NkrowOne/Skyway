@@ -4,6 +4,7 @@
  */
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { crearClaveAgentes } from '../src/agentesauth';
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { closeDb, createUser, createWorkspaceRow, initDb, insertApiToken, insertPortalKey, negocioAll, negocioGet, negocioRun } from '../src/db';
@@ -338,6 +339,52 @@ describe('fallos, reserva y límite', () => {
     expect(negocioGet("SELECT 1 FROM alerts WHERE type = 'encargo_web_bloqueado'")).toBeTruthy();
     await ok('DELETE', url(id, '/bloqueo'), sesion);
     await ok('POST', url(id, '/etapa'), con, { a: 'revision' });
+    await cancelar(id);
+  });
+
+  it('quien construye no anota su revisión: ni con su reserva, ni con el nombre de un equipo que la haya tenido', async () => {
+    const id = await encargo();
+    const con = await hastaRevision(id);
+    const revisar = (c: string, cabeceras: Record<string, string>, equipo?: string) =>
+      call('POST', url(id, '/controles'), cabeceras, { control: c, commit: A, superado: true, ...(equipo ? { equipo } : {}) });
+    for (const c of ['diseno', 'calidad']) {
+      expect((await revisar(c, con)).json.code, c).toBe('revision_propia');
+      expect((await revisar(c, agente, ' equipo  1')).json.code, c).toBe('revision_propia');
+    }
+    // Sus pruebas sí las anota.
+    expect((await revisar('pruebas', con)).status).toBe(200);
+    // Soltarlo no lo convierte en otro equipo, tampoco si después lo ha llevado alguien más.
+    await ok('DELETE', url(id, '/reserva'), con);
+    await call('POST', url(id, '/reserva'), agente, { equipo: 'Equipo 2' });
+    expect((await revisar('diseno', agente, 'Equipo 1')).json.code).toBe('revision_propia');
+    expect((await revisar('diseno', agente, 'Diseño')).status).toBe(200);
+    // En el historial consta quién la ha hecho.
+    expect(negocioGet<{ actor: string }>("SELECT actor FROM encargos_web_controles WHERE encargo_id = ? AND control = 'diseno'", id)!.actor).toBe('encargos:Agentes · Diseño');
+    await cancelar(id);
+  });
+
+  it('con la clave de los agentes hay que decir quién revisa, y Ciberseguridad y Legal no se anotan con ella', async () => {
+    const id = await encargo(['datos_personales']);
+    await hastaRevision(id);
+    const ska = { authorization: `Bearer ${crearClaveAgentes({ name: 'PRUEBA', projectId: null, dominio: null, createdBy: null }).secret}` };
+    const revisar = (c: string, extra: object = {}) => call('POST', url(id, '/controles'), ska, { control: c, commit: A, superado: true, ...extra });
+    for (const c of ['ciberseguridad', 'legal']) {
+      const r = await revisar(c, { equipo: 'Ciberseguridad' });
+      expect([r.status, r.json.code], c).toEqual([403, 'sin_permiso']);
+    }
+    expect((await revisar('diseno')).json.code).toBe('falta_equipo');
+    expect((await revisar('diseno', { equipo: 'Equipo 1' })).json.code).toBe('revision_propia');
+    for (const c of ['pruebas', 'diseno', 'calidad']) expect((await revisar(c, { equipo: 'Calidad' })).status, c).toBe(200);
+    // Aprobar, cancelar, desbloquear y dar la conformidad siguen cerrados.
+    for (const [m, u] of [
+      ['POST', url(id, '/aprobacion')],
+      ['POST', url(id, '/cancelar')],
+      ['DELETE', url(id, '/bloqueo')],
+      ['POST', `/api/portal/accounts/${ws.id}/encargos/${id}/conformidad`],
+    ] as const) {
+      const r = await call(m, u, { ...sesion, ...ska }, {});
+      expect([r.status, r.json.code], u).toEqual([403, 'agentes_route_forbidden']);
+    }
     await cancelar(id);
   });
 

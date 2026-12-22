@@ -198,7 +198,8 @@ export function Segmented<T extends string | number>({
       role="group"
       aria-label={label}
       className={cx(
-        'inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-line bg-surface2/60 p-0.5',
+        // Si no cabe en una línea, las opciones pasan a la siguiente: deslizadas no se verían.
+        'inline-flex max-w-full shrink-0 flex-wrap items-center gap-0.5 rounded-lg border border-line bg-surface2/60 p-0.5',
         full && 'flex w-full',
         className,
       )}
@@ -370,7 +371,7 @@ export function PageHeader({
         <h1 className="truncate text-2xl font-semibold text-txt max-sm:text-xl">{title}</h1>
         {description && <p className="mt-1 max-w-2xl text-xs leading-5 text-sub">{description}</p>}
       </div>
-      {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
+      {actions && <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">{actions}</div>}
     </header>
   );
 }

@@ -23,7 +23,7 @@ interface ClaveAgentes {
   lastUsedAt: number | null;
 }
 
-type Clase = 'nadie' | 'propias' | 'clientes';
+type Clase = 'nadie' | 'propias' | 'clientes' | 'captacion' | 'encargos';
 
 interface DatosAgentes {
   keys: ClaveAgentes[];
@@ -42,9 +42,11 @@ const ESTADO: Record<ClaveAgentes['status'], { tone: 'ok' | 'neutral' | 'warn'; 
 };
 
 const CLASE: Record<Clase, { titulo: string; detalle: string }> = {
-  nadie: { titulo: 'Sin datos de clientes', detalle: 'Estado del servidor, métricas, copias, ajustes, planes, catálogo y órdenes del servidor.' },
+  nadie: { titulo: 'Sin datos de clientes', detalle: 'Estado del servidor, métricas, copias, ajustes, planes, catálogo, órdenes del servidor y vídeos para redes sociales.' },
   propias: { titulo: 'Webs propias', detalle: 'Crear, publicar, detener y eliminar webs del proyecto elegido, en su dominio.' },
   clientes: { titulo: 'Servicios y documentos de clientes', detalle: 'Códigos, estados, fechas e importes. Desplegar la rama configurada, volver a una versión anterior y reiniciar.' },
+  captacion: { titulo: 'Captación', detalle: 'Los negocios a los que se escribe, las bajas (solo añadirlas y consultarlas) y un resumen sin datos personales de lo que contestan.' },
+  encargos: { titulo: 'Encargos web', detalle: 'Avanzar las etapas y anotar los controles, sin ver al cliente. No aprueba publicaciones ni anota los controles de Ciberseguridad y Legal.' },
 };
 
 export default function ClavesAgentes() {
