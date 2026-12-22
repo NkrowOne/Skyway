@@ -53,7 +53,7 @@ import { reactivateWorkspaceIfCurrent } from '../billingauto';
 import { anualidadDelCiclo } from '../cuotaanual';
 import { parseProvision } from '../provision';
 import { facturaCobrada } from '../pagos';
-import { esRenovacionConPremio, etiquetaPremio, llevaPremio, premioPendiente } from '../recomendaciones';
+import { esRenovacionConPremio, etiquetaPremio, llevaPremio, premioPendiente, premiosValidos } from '../recomendaciones';
 import {
   StripeCheckoutSession,
   StripeError,
@@ -86,6 +86,8 @@ const VAT_REGIMES: [VatRegime, ...VatRegime[]] = [
   'exento_otros',
   'no_sujeto',
 ];
+
+const ERROR_PREMIO = 'El descuento por recomendación no existe, no es de esta cuenta o ya está en otra factura.';
 
 const lineSchema = z.object({
   label: z.string().trim().min(1).max(120),
@@ -1749,6 +1751,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
         notes: z.string().trim().max(2000).nullable().optional(),
       })
       .parse(req.body);
+    if (!premiosValidos(id, body.lines)) return reply.code(400).send({ error: ERROR_PREMIO });
     const defaultTaxRate = body.taxRate ?? profile.vatRate;
     const irpfRate = body.irpfRate ?? profile.defaultIrpfRate;
     const regime = body.vatRegime ?? 'general';
@@ -1826,6 +1829,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
     if (inv.status !== 'draft' && editsContent) {
       return reply.code(409).send({ error: 'Una factura emitida es inmutable; corrígela emitiendo una factura rectificativa.' });
     }
+    if (body.lines && !premiosValidos(inv.workspace_id, body.lines, [inv.id])) return reply.code(400).send({ error: ERROR_PREMIO });
     const target = body.status ?? inv.status;
     if (target !== inv.status && !ALLOWED_TRANSITIONS[inv.status].includes(target)) {
       return reply.code(409).send({ error: `Transición de estado no permitida (${inv.status} → ${target}).` });
@@ -2002,6 +2006,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
       })
       .parse(req.body);
 
+    if (!premiosValidos(original.workspace_id, body.lines, [original.id])) return reply.code(400).send({ error: ERROR_PREMIO });
     // Reversa de la original: se niega el IMPORTE ya calculado de cada línea, no
     // el precio unitario. Negar `unitCents` y volver a multiplicar por `qty`
     // reintroduce el redondeo con signo contrario y deja céntimos residuales que

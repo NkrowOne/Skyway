@@ -303,6 +303,30 @@ describe('uso en la factura', () => {
     expect(premioPendiente(r.ws.id)).toBeNull();
   });
 
+  it('una factura hecha en el panel solo admite un premio de verdad, de esa cuenta y sin utilizar', async () => {
+    const r = recomendador();
+    const otro = recomendador();
+    const q = await contratar({ codigo: codigoDeCuenta(r.ws.id) });
+    const premio = rec(q)!.id;
+    const lines = (...ids: string[]) => ({
+      lines: [{ label: 'Alojamiento', qty: 1, unitCents: 3900 }, ...ids.map((recomendacionId) => ({ label: 'Descuento', kind: 'discount', qty: 1, unitCents: -3900 / ids.length, recomendacionId }))],
+    });
+    const crear = (ws: string, ...ids: string[]) => call('POST', `/api/workspaces/${ws}/invoices`, token, lines(...ids));
+    expect((await crear(r.ws.id, 'rec_inventado')).status).toBe(400);
+    expect((await crear(otro.ws.id, premio)).status).toBe(400);
+    expect((await crear(r.ws.id, premio, premio)).status).toBe(400);
+    const buena = await crear(r.ws.id, premio);
+    expect(buena.status).toBe(201);
+    // Ya está en ese borrador: otra factura no lo admite, y él se puede seguir editando.
+    expect((await crear(r.ws.id, premio)).status).toBe(400);
+    const editar = async (id: string, body: unknown) =>
+      (await app.inject({ method: 'PATCH', url: `/api/invoices/${id}`, headers: { ...token, 'content-type': 'application/json' }, payload: JSON.stringify(body) })).statusCode;
+    expect(await editar(buena.json.invoice.id, lines(premio))).toBe(200);
+    expect(await editar(buena.json.invoice.id, lines('rec_inventado'))).toBe(400);
+    const vacia = await call('POST', `/api/workspaces/${r.ws.id}/invoices`, token, lines());
+    expect(await editar(vacia.json.invoice.id, lines(premio))).toBe(400);
+  });
+
   it('el alta del propio cliente no es una renovación', async () => {
     const r = recomendador();
     negocioRun('UPDATE workspace_subscriptions SET created_at = started_at WHERE id = ?', r.subId);

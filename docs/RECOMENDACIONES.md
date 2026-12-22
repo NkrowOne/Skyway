@@ -2,7 +2,7 @@
 
 Un cliente comparte un enlace con su código. Si un negocio nuevo contrata con él,
 el cliente obtiene un descuento del 100 % en su próxima renovación anual del
-alojamiento y del correo. Desde la 0.58, **apagado por defecto**.
+alojamiento y del correo. Desde la 0.59, **apagado por defecto**.
 
 Las condiciones y los textos públicos son de Legal y se publican en la web de
 Nubimio. Aquí está cómo se aplican.
@@ -36,6 +36,8 @@ indicadas siguen su curso y los descuentos concedidos se aplican.
 - **Utilizado no se guarda**: es una factura no anulada (también un borrador) con
   una línea que lleva `recomendacionId`. Si el borrador se borra o la línea se
   quita, el descuento vuelve a estar pendiente.
+- Al crear, editar o rectificar una factura, `recomendacionId` solo se admite si es un
+  premio concedido a esa cuenta y no está en otra factura viva (`premiosValidos`); si no, 400.
 - Una recomendación cuyo presupuesto se rechaza, se cancela o caduca se borra a
   los 90 días.
 - Al suprimir los datos de quien recomienda se borra todo. Al suprimir los del

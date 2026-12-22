@@ -199,16 +199,32 @@ export function desvincularRecomendacion(quoteId: string): boolean {
 // Premio pendiente y utilizado
 // ---------------------------------------------------------------------------
 
-/** Factura no anulada (también un borrador) que lleva ya este premio. */
-export function facturaDelPremio(r: Pick<RecomendacionRow, 'id' | 'workspace_id'>): { id: string; status: string } | null {
-  return (
-    negocioGet<{ id: string; status: string }>(
-      `SELECT i.id, i.status FROM workspace_invoices i, json_each(i.lines) l
-        WHERE i.workspace_id = ? AND i.status <> 'void' AND json_extract(l.value, '$.recomendacionId') = ? LIMIT 1`,
-      r.workspace_id,
-      r.id,
-    ) ?? null
+/** Facturas no anuladas (también borradores) que llevan ya este premio. */
+function facturasDelPremio(r: Pick<RecomendacionRow, 'id' | 'workspace_id'>): { id: string; status: string }[] {
+  return negocioAll<{ id: string; status: string }>(
+    `SELECT DISTINCT i.id, i.status FROM workspace_invoices i, json_each(i.lines) l
+      WHERE i.workspace_id = ? AND i.status <> 'void' AND json_extract(l.value, '$.recomendacionId') = ?`,
+    r.workspace_id,
+    r.id,
   );
+}
+
+export const facturaDelPremio = (r: Pick<RecomendacionRow, 'id' | 'workspace_id'>): { id: string; status: string } | null => facturasDelPremio(r)[0] ?? null;
+
+/**
+ * ¿Los premios que llevan estas líneas son de verdad? Una factura de 0 € con uno
+ * se da por pagada y vale para renovar un dominio: lo que llega de fuera solo
+ * puede citar un premio concedido a esa cuenta, una vez y que no esté en otra
+ * factura viva. `propias` son las facturas que ya pueden llevarlo (el borrador
+ * que se edita, la original que se rectifica).
+ */
+export function premiosValidos(workspaceId: string, lines: readonly { recomendacionId?: string }[], propias: readonly string[] = []): boolean {
+  const ids = lines.flatMap((l) => (l.recomendacionId ? [l.recomendacionId] : []));
+  if (new Set(ids).size !== ids.length) return false;
+  return ids.every((id) => {
+    if (!negocioGet("SELECT 1 FROM recomendaciones WHERE id = ? AND workspace_id = ? AND estado = 'concedida'", id, workspaceId)) return false;
+    return facturasDelPremio({ id, workspace_id: workspaceId }).every((f) => propias.includes(f.id));
+  });
 }
 
 /** El descuento concedido y sin utilizar de la cuenta, o null. */

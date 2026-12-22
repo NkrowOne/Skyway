@@ -593,7 +593,7 @@ desde su última aceptación.
 
 ### Recomendaciones
 
-Desde la 0.58. `features.recomendaciones` de `GET /api/portal/ping` es `null` si el
+Desde la 0.59. `features.recomendaciones` de `GET /api/portal/ping` es `null` si el
 programa no se ha activado nunca. Desde la primera activación es
 `{ activo, condiciones, desde, renovacionCents }`: con `activo: false` la web deja de
 admitir códigos, pero mantiene las condiciones y las frases de privacidad.
