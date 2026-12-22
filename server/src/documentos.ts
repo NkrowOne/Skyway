@@ -29,6 +29,7 @@ import { brandName, canSendMail, contextoMarca, fechaCorreo, notifyAdmin, portal
 import { getBillingProfile } from './company';
 import { ParteDocumento, renderDocumentoPdf } from './contratopdf';
 import { getWorkspace, listWorkspaceUsers, negocioAll, negocioGet, negocioRun, transaction } from './db';
+import { DOCUMENTO_CONFORMIDAD } from './conformidadweb';
 import { sinAcentos } from './documentosesquema';
 import { DOCUMENTOS_LEGALES, documentoLegal } from './legal';
 import { estadoLegalWeb, sincronizarLegalWeb, textoVigente } from './legalweb';
@@ -290,7 +291,7 @@ const FILAS = `
     FROM documentos d LEFT JOIN workspaces w ON w.id = d.workspace_id
   UNION ALL
   SELECT 'aceptacion', a.id, '', a.workspace_id, COALESCE(w.name, a.workspace_id), a.documento,
-         CASE a.documento ${DOCUMENTOS_LEGALES.map((d) => `WHEN '${d.id}' THEN '${d.titulo}'`).join(' ')} ELSE a.documento END,
+         CASE a.documento ${DOCUMENTOS_LEGALES.map((d) => `WHEN '${d.id}' THEN '${d.titulo}'`).join(' ')} WHEN '${DOCUMENTO_CONFORMIDAD}' THEN 'Conformidad con la web' ELSE a.documento END,
          a.version, 'firmado', a.nombre, a.at, a.url, COALESCE(w.billing_tax_id, '')
     FROM aceptaciones_legales a LEFT JOIN workspaces w ON w.id = a.workspace_id`;
 

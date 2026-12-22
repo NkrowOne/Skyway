@@ -5,7 +5,7 @@
  *
  * - `referencia` identifica el trabajo dentro de su encargo o solicitud:
  *   repetir una petición con la misma no suma dos veces.
- * - No guarda datos del cliente. Si se borra la cuenta, la fila queda sin ella.
+ * - No guarda datos del cliente. Al suprimir la cuenta, la fila se separa de ella.
  * - Se conservan 24 meses (`plazos.ts`).
  */
 import type Database from 'better-sqlite3';
@@ -65,6 +65,11 @@ export function registrarMinutos(m: NuevosMinutos): boolean {
       Date.now(),
     ) === 1
   );
+}
+
+/** Supresión de la cuenta: queda cuánto se trabajó, sin forma de saber para quién. */
+export function separarMinutosDeCuenta(workspaceId: string): void {
+  negocioRun('UPDATE minutos_trabajo SET workspace_id = NULL, encargo_id = NULL, request_id = NULL, referencia = id WHERE workspace_id = ?', workspaceId);
 }
 
 export function minutosDeEncargo(encargoId: string): Record<QuienMinutos, number> {

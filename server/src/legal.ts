@@ -20,6 +20,7 @@
  */
 import crypto from 'crypto';
 import { fireAlert } from './alerts';
+import type { DOCUMENTO_CONFORMIDAD } from './conformidadweb';
 import { auditSystem } from './audit';
 import { getSetting, negocioAll, negocioGet, negocioRun, setSetting } from './db';
 import type { BillingProfile } from './types';
@@ -51,7 +52,8 @@ export interface DocumentoLegal {
 export interface AceptacionLegalRow {
   id: string;
   workspace_id: string;
-  documento: DocumentoLegalId;
+  /** Un documento de la contratación o la conformidad con una web a medida. */
+  documento: DocumentoLegalId | typeof DOCUMENTO_CONFORMIDAD;
   version: string;
   url: string;
   at: number;
@@ -63,6 +65,8 @@ export interface AceptacionLegalRow {
   quote_id: string | null;
   /** SHA-256 del texto aceptado (`textos_legales`). Vacía en las anteriores a guardarlo. */
   huella: string;
+  /** JSON del presupuesto aceptado, solo en la conformidad con una web (`conformidadweb.ts`). */
+  presupuesto: string | null;
 }
 
 export class LegalError extends Error {

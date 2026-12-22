@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
 import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
 import { closeDb, createUser, createWorkspaceRow, initDb, insertApiToken, insertPortalKey, negocioAll, negocioGet, negocioRun } from '../src/db';
+import { HUELLA_CONFORMIDAD, TEXTO_CONFORMIDAD } from '../src/conformidadweb';
 import { RESERVA_MS, encargosParaExportar } from '../src/encargosweb';
 import { RUTAS_ENCARGOS } from '../src/encargoswebauth';
 import { registrarMinutos } from '../src/minutostrabajo';
@@ -106,6 +107,7 @@ async function hastaCliente(id: string): Promise<Record<string, string>> {
   return con;
 }
 
+const conforme = (commit: string) => ({ commit, texto: HUELLA_CONFORMIDAD, nombre: 'Ana Dueña' });
 const cancelar = (id: string) => ok('POST', url(id, '/cancelar'), sesion, { motivo: 'Fin de la prueba' });
 
 beforeAll(async () => {
@@ -203,7 +205,7 @@ describe('clave de encargos', () => {
   it('no ve al cliente, ni el presupuesto, ni quién dio cada «sí»', async () => {
     const id = await encargo();
     await hastaCliente(id);
-    await ok('POST', `/api/portal/accounts/${ws.id}/encargos/${id}/conformidad`, comoCliente(dueno), { commit: A });
+    await ok('POST', `/api/portal/accounts/${ws.id}/encargos/${id}/conformidad`, comoCliente(dueno), conforme(A));
     await ok('POST', url(id, '/aprobacion'), sesion, { commit: A });
     const visto = JSON.stringify([(await call('GET', url(id), agente)).json, (await call('GET', '/api/encargos-web', agente)).json]);
     for (const dato of ['Clínica Secreta', 'P-', dueno.email, 'admin@test.local', ws.id]) expect(visto).not.toContain(dato);
@@ -256,7 +258,7 @@ describe('recorrido', () => {
     await ok('POST', url(id, '/aprobacion'), sesion, { commit: A });
     await falla('sin_conformidad', 'POST', url(id, '/etapa'), con, { a: 'publicacion' });
     expect((await ok('GET', url(id), agente)).publicable).toBe(false);
-    await ok('POST', `/api/portal/accounts/${ws.id}/encargos/${id}/conformidad`, comoCliente(dueno), { commit: A });
+    await ok('POST', `/api/portal/accounts/${ws.id}/encargos/${id}/conformidad`, comoCliente(dueno), conforme(A));
     expect((await ok('GET', url(id), agente)).publicable).toBe(true);
     await ok('POST', url(id, '/etapa'), con, { a: 'publicacion' });
 
@@ -293,7 +295,7 @@ describe('recorrido', () => {
   it('una versión nueva vuelve a pasar todos los controles y los dos «sí»', async () => {
     const id = await encargo();
     const con = await hastaCliente(id);
-    await ok('POST', `/api/portal/accounts/${ws.id}/encargos/${id}/conformidad`, comoCliente(dueno), { commit: A });
+    await ok('POST', `/api/portal/accounts/${ws.id}/encargos/${id}/conformidad`, comoCliente(dueno), conforme(A));
     await ok('POST', url(id, '/aprobacion'), sesion, { commit: A });
     await ok('POST', url(id, '/etapa'), con, { a: 'construccion', motivo: 'Cambio pedido' });
     await ok('PATCH', url(id), con, { commit: B });
@@ -369,20 +371,37 @@ describe('área de clientes', () => {
     const id = await encargo();
     const lista = async (u: UserRow, w: WorkspaceRow) => (await call('GET', `/api/portal/accounts/${w.id}/encargos`, comoCliente(u))).json.encargos as Json[];
     expect((await lista(dueno, ws)).find((e) => e.id === id)).toMatchObject({ estado: 'preparacion', urlPrueba: null, version: null });
-    await falla('paso_no_valido', 'POST', `/api/portal/accounts/${ws.id}/encargos/${id}/conformidad`, comoCliente(dueno), { commit: A });
+    await falla('paso_no_valido', 'POST', `/api/portal/accounts/${ws.id}/encargos/${id}/conformidad`, comoCliente(dueno), conforme(A));
     await hastaCliente(id);
     const visto = (await lista(dueno, ws)).find((e) => e.id === id);
     expect(visto).toMatchObject({ estado: 'para_ti', urlPrueba: 'https://prueba.nubimio.test', version: A, conformidad: null });
-    expect(Object.keys(visto).sort()).toEqual(['conformidad', 'entregado', 'estado', 'id', 'tipo', 'titulo', 'urlPrueba', 'version']);
+    expect(Object.keys(visto).sort()).toEqual(['conformidad', 'entregado', 'estado', 'id', 'texto', 'tipo', 'titulo', 'urlPrueba', 'version']);
 
     // Otra cuenta: ni lo ve ni puede aceptarlo.
     expect(await lista(otroDueno, otraWs)).toEqual([]);
-    await falla('not_found', 'POST', `/api/portal/accounts/${otraWs.id}/encargos/${id}/conformidad`, comoCliente(otroDueno), { commit: A });
-    expect((await call('POST', `/api/portal/accounts/${ws.id}/encargos/${id}/conformidad`, comoCliente(otroDueno), { commit: A })).status).toBe(403);
+    await falla('not_found', 'POST', `/api/portal/accounts/${otraWs.id}/encargos/${id}/conformidad`, comoCliente(otroDueno), conforme(A));
+    expect((await call('POST', `/api/portal/accounts/${ws.id}/encargos/${id}/conformidad`, comoCliente(otroDueno), conforme(A))).status).toBe(403);
 
-    await falla('otra_version', 'POST', `/api/portal/accounts/${ws.id}/encargos/${id}/conformidad`, comoCliente(dueno), { commit: B });
-    await ok('POST', `/api/portal/accounts/${ws.id}/encargos/${id}/conformidad`, comoCliente(dueno), { commit: A });
+    expect(visto.texto).toEqual({ contenido: TEXTO_CONFORMIDAD, huella: HUELLA_CONFORMIDAD });
+    await falla('otro_texto', 'POST', `/api/portal/accounts/${ws.id}/encargos/${id}/conformidad`, comoCliente(dueno), { ...conforme(A), texto: 'f'.repeat(64) });
+    await falla('otra_version', 'POST', `/api/portal/accounts/${ws.id}/encargos/${id}/conformidad`, comoCliente(dueno), conforme(B));
+    await ok('POST', `/api/portal/accounts/${ws.id}/encargos/${id}/conformidad`, comoCliente(dueno), conforme(A));
     expect((await lista(dueno, ws)).find((e) => e.id === id).conformidad).toBeGreaterThan(0);
+
+    // La prueba: quién, qué versión, qué texto y qué presupuesto. Repetirla no la cambia.
+    const q = negocioGet<{ id: string; number: string }>('SELECT q.id, q.number FROM quotes q JOIN encargos_web e ON e.quote_id = q.id WHERE e.id = ?', id)!;
+    await ok('POST', `/api/portal/accounts/${ws.id}/encargos/${id}/conformidad`, comoCliente(dueno), { ...conforme(A), nombre: 'Otra persona' });
+    const pruebas = (await call('GET', `/api/workspaces/${ws.id}/legal`, sesion)).json.aceptaciones.filter((x: Json) => x.quoteId === q.id);
+    expect(pruebas).toHaveLength(1);
+    expect(pruebas[0]).toMatchObject({
+      documento: 'conformidad_web',
+      version: `${q.number} · ${A}`,
+      url: 'https://prueba.nubimio.test',
+      nombre: `Ana Dueña <${dueno.email}>`,
+      huella: HUELLA_CONFORMIDAD,
+      presupuesto: { numero: q.number, cliente: 'Clínica Secreta SL', titulo: 'Web' },
+    });
+    expect(negocioGet<{ texto: string }>('SELECT texto FROM textos_legales WHERE huella = ?', HUELLA_CONFORMIDAD)!.texto).toBe(TEXTO_CONFORMIDAD);
     await cancelar(id);
     expect((await lista(dueno, ws)).find((e) => e.id === id)).toBeUndefined();
   });

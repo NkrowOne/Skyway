@@ -53,6 +53,11 @@ import {
   updateWorkspace,
 } from '../src/db';
 import { RUTAS_GESTION } from '../src/gestionauth';
+import { HUELLA_CONFORMIDAD } from '../src/conformidadweb';
+import { bloquearEncargo, conformidadDelCliente } from '../src/encargosweb';
+import { aceptacionesDe } from '../src/legal';
+import { registrarMinutos } from '../src/minutostrabajo';
+import { haceMeses, purgarPlazos } from '../src/plazos';
 import { archivarDocumento, getDocumento, leerFichero, subirDocumento } from '../src/documentos';
 import { carpetaExportaciones, esperarExportaciones, pedirExportacion, rutaExportacion } from '../src/exportaciones';
 import { importarSupresionesTrasRestaurar, revisarSupresiones, supresionesTick } from '../src/supresion';
@@ -578,6 +583,41 @@ describe('la deuda y las exportaciones', () => {
       `P-${ws.slug}`,
       ws.id,
     );
+
+  it('la conformidad con una web a medida se conserva con su presupuesto; los minutos y el aviso no dicen de quién eran', async () => {
+    const ws = cuenta('Con web a medida', { factura: 'paid' });
+    presupuesto(ws);
+    const [enc, quo, commit] = [`enc_${ws.slug}`, `quo_${ws.slug}`, 'a'.repeat(40)];
+    negocioRun(
+      "INSERT INTO encargos_web (id, quote_id, titulo, tipo, etapa, commit_sha, url_prueba, created_at, updated_at) VALUES (?, ?, 'Web de Ana', 'web', 'cliente', ?, 'https://prueba.test', 1, 1)",
+      enc,
+      quo,
+      commit,
+    );
+    const duena = listWorkspaceUsers(ws.id)[0];
+    conformidadDelCliente(enc, ws.id, { commit, texto: HUELLA_CONFORMIDAD, nombre: 'Ana Ruiz' }, duena);
+    registrarMinutos({ workspaceId: ws.id, encargoId: enc, concepto: 'construccion', quien: 'agente', minutos: 45, referencia: `panel-${ws.slug}`, actor: 'x' });
+    bloquearEncargo(enc, 'Ana no contesta', { nombre: 'administración', admin: true });
+    const avisos = () => negocioAll('SELECT id FROM alerts WHERE dedupe_key GLOB ?', `encargo_web:${enc}:*`);
+    expect(avisos()).toHaveLength(1);
+
+    await terminarYSuprimir(ws);
+
+    expect(avisos()).toHaveLength(0);
+    expect(negocioGet<{ customer_name: string }>('SELECT customer_name FROM quotes WHERE id = ?', quo)!.customer_name).toBe('Cliente suprimido');
+    const prueba = () => aceptacionesDe(ws.id).find((a) => a.documento === 'conformidad_web');
+    expect(prueba()).toMatchObject({ nombre: `Ana Ruiz <${duena.email}>`, huella: HUELLA_CONFORMIDAD });
+    expect(JSON.parse(prueba()!.presupuesto!)).toMatchObject({ numero: `P-${ws.slug}`, cliente: 'Ana Ruiz', titulo: 'Web' });
+    expect(correo.enviados.find((m) => m.kind === 'legal_supresion')!.paragraphs.join(' ')).toContain('La conformidad con la web entregada');
+    expect(negocioAll('SELECT minutos FROM minutos_trabajo WHERE workspace_id = ? OR encargo_id = ? OR referencia = ?', ws.id, enc, `panel-${ws.slug}`)).toHaveLength(0);
+    expect(negocioAll('SELECT minutos FROM minutos_trabajo WHERE minutos = 45')).toHaveLength(1);
+
+    // A los 5 años del fin del contrato se borra.
+    purgarPlazos(haceMeses(Date.now(), -59));
+    expect(prueba()).toBeDefined();
+    purgarPlazos(haceMeses(Date.now(), -61));
+    expect(prueba()).toBeUndefined();
+  });
 
   it('al cobrarse se borran los datos que se guardaban para cobrar, sin repetir el certificado', async () => {
     const ws = cuenta('Paga después', { factura: 'issued' });

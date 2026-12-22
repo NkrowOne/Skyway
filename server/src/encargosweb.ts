@@ -23,6 +23,7 @@
  */
 import { createHash, randomBytes } from 'node:crypto';
 import { fireAlert } from './alerts';
+import { HUELLA_CONFORMIDAD, TEXTO_CONFORMIDAD, guardarPruebaDeConformidad } from './conformidadweb';
 import { getSetting, negocioAll, negocioGet, negocioRun, setSetting, transaction } from './db';
 import { QuienMinutos, minutosDeEncargo, registrarMinutos } from './minutostrabajo';
 import { getQuote } from './quotes';
@@ -603,6 +604,8 @@ export function encargosDeCuenta(workspaceId: string) {
       // La dirección y la versión, solo cuando puede dar su conformidad.
       urlPrueba: paraVer ? e.url_prueba : null,
       version: paraVer ? e.commit_sha : null,
+      // Lo que acepta: se enseña tal cual, y al aceptar se devuelve su huella.
+      texto: paraVer ? { contenido: TEXTO_CONFORMIDAD, huella: HUELLA_CONFORMIDAD } : null,
       conformidad: e.conformidad_commit && e.conformidad_commit === e.commit_sha ? e.conformidad_at : null,
       entregado: e.entregado_at,
     };
@@ -623,17 +626,41 @@ export function encargosParaExportar(workspaceId: string) {
 }
 
 /** El cliente da su conformidad con la versión que ha visto, siempre de un encargo de su cuenta. */
-export function conformidadDelCliente(id: string, workspaceId: string, commit: string, email: string): EncargoRow {
-  const e = getEncargo(id);
-  // La misma respuesta exista o no: no se dice nada de otras cuentas.
-  if (getQuote(e.quote_id)?.workspace_id !== workspaceId) throw new EncargoError(404, 'not_found', 'El encargo no existe.');
-  exigirSinBloqueo(e);
-  return aceptarVersion(id, 'conformidad', commit, { nombre: 'cliente', persona: email, admin: false });
+export function conformidadDelCliente(
+  id: string,
+  workspaceId: string,
+  c: { commit: string; texto: string; nombre: string },
+  persona: { id: string; email: string },
+): EncargoRow {
+  return transaction(() => {
+    const e = getEncargo(id);
+    const presupuesto = getQuote(e.quote_id);
+    // La misma respuesta exista o no: no se dice nada de otras cuentas.
+    if (presupuesto?.workspace_id !== workspaceId) throw new EncargoError(404, 'not_found', 'El encargo no existe.');
+    exigirSinBloqueo(e);
+    if (c.texto !== HUELLA_CONFORMIDAD) throw new EncargoError(409, 'otro_texto', 'El texto de la conformidad ha cambiado. Vuelve a cargar la página y léelo antes de aceptar.');
+    const despues = aceptarVersion(id, 'conformidad', c.commit, { nombre: 'cliente', persona: persona.email, admin: false });
+    // Repetirla no la cambia: vale la primera.
+    if (e.conformidad_commit !== c.commit) {
+      guardarPruebaDeConformidad({
+        workspaceId,
+        presupuesto,
+        commit: c.commit,
+        urlPrueba: e.url_prueba ?? '',
+        nombre: c.nombre,
+        email: persona.email,
+        userId: persona.id,
+        at: despues.conformidad_at!,
+      });
+    }
+    return despues;
+  });
 }
 
 /**
  * Supresión de la cuenta: vacía el encargo de un presupuesto que también se
  * vacía. Quedan el tipo, las fechas y los controles, que no dicen de quién era.
+ * La conformidad sigue, bloqueada, en `aceptaciones_legales` (`conformidadweb.ts`).
  */
 export function vaciarEncargo(quoteId: string): void {
   const e = negocioGet<EncargoRow>('SELECT * FROM encargos_web WHERE quote_id = ?', quoteId);
@@ -647,4 +674,6 @@ export function vaciarEncargo(quoteId: string): void {
   // Notas y motivos son texto libre.
   negocioRun('UPDATE encargos_web_controles SET nota = NULL WHERE encargo_id = ?', e.id);
   negocioRun('DELETE FROM encargos_web_eventos WHERE encargo_id = ?', e.id);
+  // El aviso de bloqueo lleva el título y el motivo, y no la cuenta.
+  negocioRun('DELETE FROM alerts WHERE dedupe_key GLOB ?', `encargo_web:${e.id}:*`);
 }

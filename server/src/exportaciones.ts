@@ -347,11 +347,11 @@ async function* piezas(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): A
   );
   for (const inv of facturas) yield { nombre: `facturas/${invoiceFilename(inv)}`, contenido: await invoicePdf(inv) };
 
-  // Contrato de encargo y condiciones de dominios aceptados.
+  // Contrato de encargo y condiciones de dominios aceptados, y conformidad con cada web a medida.
   yield json(
     'aceptaciones.json',
     negocioAll(
-      'SELECT documento, version, url, at AS fecha, ip, ua AS navegador, via, nombre FROM aceptaciones_legales WHERE workspace_id = ? ORDER BY at',
+      `SELECT documento, version, url, at AS fecha, ip, ua AS navegador, via, nombre, json_extract(presupuesto, '$.numero') AS presupuesto FROM aceptaciones_legales WHERE workspace_id = ? ORDER BY at`,
       ws.id,
     ),
   );

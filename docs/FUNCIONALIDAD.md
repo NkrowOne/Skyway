@@ -3878,7 +3878,14 @@ de claves está en `clavecerrada.ts`: una clave nueva se hace con él.
 | `GET`, `POST`, `DELETE /api/encargos-web-admin/keys` | Claves `ske_`; crear y revocar, solo con la sesión del navegador |
 
 Al suprimir una cuenta (`supresion.ts`), el encargo se vacía cuando se vacía su
-presupuesto: con deuda, los dos esperan al cobro. Los minutos se conservan.
+presupuesto: con deuda, los dos esperan al cobro. Los minutos se separan de la
+cuenta y del encargo.
+
+**Prueba de la conformidad** (`conformidadweb.ts`): cada conformidad del cliente
+es también una fila de `aceptaciones_legales`, con quién, cuándo, la versión, la
+huella del texto aceptado y el presupuesto tal como se aceptó. Se conserva como
+un contrato firmado: queda tras suprimir la cuenta, 5 años desde el fin del
+contrato, y se consulta en `GET /api/workspaces/:id/legal`.
 
 Las del Área de clientes, en [AREA-CLIENTES.md](AREA-CLIENTES.md). Nada entra en
 `RUTAS_GESTION`. Las notas y los motivos los leen los agentes: sin datos

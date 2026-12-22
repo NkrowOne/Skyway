@@ -84,6 +84,8 @@ const esquemas = {
   minutos: z.object({ referencia: texto(80), quien: z.enum(['agente', 'persona']), minutos: z.number().int().min(1).max(1440) }).strict(),
   motivo: z.object({ motivo: texto(300) }).strict(),
   version: z.object({ commit }).strict(),
+  // `texto` es la huella del que ha leído (`conformidadweb.ts`).
+  conformidad: z.object({ commit, texto: z.string().regex(/^[0-9a-f]{64}$/, 'Falta la huella del texto aceptado.'), nombre: texto(100) }).strict(),
   ajustes: z.object({ maxConstruccion: z.number().int().min(1).max(50) }).strict(),
   clave: z
     .object({
@@ -203,9 +205,9 @@ export async function encargosWebRoutes(raiz: FastifyInstance): Promise<void> {
       portal.get('/api/portal/accounts/:ws/encargos', async (req) => ({ encargos: encargosDeCuenta(req.portalWorkspace!.id) }));
 
       portal.post('/api/portal/accounts/:ws/encargos/:id/conformidad', async (req) => {
-        const { commit } = leer(esquemas.version, req.body);
-        const e = conformidadDelCliente(idDe(req), req.portalWorkspace!.id, commit, req.portalUser!.email);
-        portalAudit(req, 'encargo_web_conformidad', { type: 'encargo_web', id: e.id, detail: commit });
+        const c = leer(esquemas.conformidad, req.body);
+        const e = conformidadDelCliente(idDe(req), req.portalWorkspace!.id, c, req.portalUser!);
+        portalAudit(req, 'encargo_web_conformidad', { type: 'encargo_web', id: e.id, detail: c.commit });
         return { ok: true, fecha: e.conformidad_at };
       });
     });
