@@ -236,6 +236,11 @@ interface EstadoDns {
   correo: boolean;
   registros: RegistroDns[];
   comprobadoAt: number;
+  /**
+   * Mailway no ha contestado y lo del correo es lo último que se supo. Sirve para
+   * la página del cliente, no para avanzar: puede ser de antes de crear el dominio.
+   */
+  sinRespuesta?: boolean;
 }
 
 /** Error con código estable para las rutas (`{ error, code }`). */
@@ -942,7 +947,8 @@ async function pasoEsperandoDns(a: AltaRow): Promise<void> {
     a = await asegurarDominioCorreo(a, false);
     dns = await comprobarDns(a);
   }
-  if (a.fase === 'preparar' && dns.propiedad && buzonesPedidos(a)) {
+  // Sin respuesta, `propiedad` puede ser la previa: Mailway todavía no admite buzones en ese dominio.
+  if (a.fase === 'preparar' && dns.propiedad && !dns.sinRespuesta && buzonesPedidos(a)) {
     a = await asegurarBuzones(a);
     a = actualizar(a.id, { fase: 'cambiar', fase_at: Date.now(), recordatorios: 0, recordatorio_at: null });
     dns = await comprobarDns(a);
@@ -950,7 +956,8 @@ async function pasoEsperandoDns(a: AltaRow): Promise<void> {
   // Que apunte aquí no prueba que sea suyo: hace falta además la comprobación de
   // propiedad de Mailway, que solo puede superar quien controla el dominio.
   if (a.tipo === 'web' && dns.web && dns.propiedad && webLista(a)) a = await asegurarWeb(a);
-  if (a.recordatorio_at == null) {
+  // Sin respuesta, los registros guardados son los de la fase anterior: el correo saldría sin el MX.
+  if (a.recordatorio_at == null && !dns.sinRespuesta) {
     await correoRegistros(a, dns, false);
     a = actualizar(a.id, { recordatorio_at: Date.now() });
   }
@@ -959,6 +966,9 @@ async function pasoEsperandoDns(a: AltaRow): Promise<void> {
     evento(a.id, 'dns', `El DNS de ${a.dominio} está correcto.`);
     return;
   }
+  // Lo que falta es la respuesta de Mailway: no depende del cliente. Cuenta como intento fallido para
+  // que se repita antes y, si dura, lo sepa la administración.
+  if (dns.sinRespuesta) throw new FalloPaso('Mailway no ha contestado al comprobar el dominio.', true);
   actualizar(a.id, { siguiente_at: Date.now() + ESPERA_DNS_MS });
 }
 
@@ -1112,6 +1122,7 @@ async function comprobarDns(a: AltaRow): Promise<EstadoDns> {
   }
   let correo = false;
   let propiedad = false;
+  let sinRespuesta = false;
   if (!a.mail_domain_id && a.modo === 'propio') {
     // Si Mailway no contesta, el paso se repite y la página conserva lo último que se supo.
     const previa = await propiedadPrevia(dominio).catch((err: unknown) => {
@@ -1135,6 +1146,7 @@ async function comprobarDns(a: AltaRow): Promise<EstadoDns> {
     } catch (err) {
       if (!(err instanceof MailwayError)) throw err;
       // Mailway no contesta: vale lo último que se supo. Al cliente no se le borran los registros de su página.
+      sinRespuesta = true;
       const previo = estadoDnsDe(a);
       if (previo) {
         correo = previo.correo;
@@ -1143,7 +1155,7 @@ async function comprobarDns(a: AltaRow): Promise<EstadoDns> {
       }
     }
   }
-  const estado: EstadoDns = { web, propiedad, correo, registros, comprobadoAt: Date.now() };
+  const estado: EstadoDns = { web, propiedad, correo, registros, comprobadoAt: Date.now(), ...(sinRespuesta ? { sinRespuesta } : {}) };
   actualizar(a.id, { estado_dns: JSON.stringify(estado) });
   return estado;
 }

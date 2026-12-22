@@ -16,7 +16,10 @@ const corte = vi.hoisted(() => {
     /** `sin mailway`: no llega y contesta Traefik (solo en sus peticiones; en las demás, como `antes`). */
     modo: 'antes' as 'antes' | 'después' | 'sin mailway',
     hechas: [] as string[],
+    /** Las operaciones con este nombre fallan todas las veces, no solo una. */
+    siempre: null as RegExp | null,
     async op<T>(nombre: string, hacer: () => T | Promise<T>): Promise<T> {
+      if (c.siempre?.test(nombre)) throw new TypeError(`sin respuesta en ${nombre}`);
       const toca = ++c.n === c.en;
       c.hechas.push(nombre);
       if (toca && c.modo !== 'después') throw new TypeError(`corte antes de ${nombre}`);
@@ -263,6 +266,7 @@ afterAll(async () => {
 beforeEach(() => {
   corte.en = 0;
   corte.modo = 'antes';
+  corte.siempre = null;
   sinMailway = false;
   mw.exigirPlan = false;
   smtp.caido = false;
@@ -460,6 +464,35 @@ describe('lo que tarda o falla durante días', () => {
     mw.down = true;
     await altasTick(Date.now() + 60 * MINUTO);
     expect((await vista(c)).registros).toEqual(antes);
+  });
+
+  // El dominio se crea, se comprueba y recibe sus buzones en el mismo paso: si Mailway deja de
+  // contestar en medio, lo guardado es de antes de crearlo y no sirve para seguir.
+  it.each([
+    ['al comprobar el dominio recién creado', /\/verify$/],
+    ['al dar los registros del correo', /\/dns$/],
+  ])('Mailway deja de contestar %s: el alta espera y el cliente recibe el MX', async (_caso, ruta) => {
+    const c = await cliente(false);
+    mw.requireOwnership = true;
+    mw.dnsDelDominio.set(c.dominio, {});
+    await post(`/api/portal/altas/${c.token}/propio`, portal, { dominio: c.dominio });
+    mw.dnsDelDominio.set(c.dominio, { txt: true });
+    corte.siempre = ruta;
+    await post(`/api/portal/altas/${c.token}/buzones`, portal, { buzones: ['hola'] });
+    expect(getAlta(c.altaId)).toMatchObject({ estado: 'esperando_dns', ultimo_error: 'Mailway no ha contestado al comprobar el dominio.' });
+    for (let h = 1; h <= 3; h++) await altasTick(Date.now() + h * 60 * MINUTO);
+    expect(avisosA('se está retrasando', negocio(c.altaId))).toHaveLength(1);
+    expect(correosA(c.email, 'Activa el correo')).toEqual([]);
+    corte.siempre = null;
+    await altasTick(Date.now() + 4 * 60 * MINUTO);
+    expect(alertas(c.ws)).toHaveLength(0);
+    const [correo, ...mas] = correosA(c.email, 'Activa el correo');
+    expect(mas).toEqual([]);
+    expect(correo.text).toContain(`MX ${c.dominio}: 10 mail.example.com`);
+    mw.dnsDelDominio.set(c.dominio, { txt: true, mx: true });
+    dns.ok.add(c.dominio);
+    await pasadas(c.altaId);
+    expect(await defectos(c)).toEqual([]);
   });
 
   it('el correo al cliente no sale: el alta no termina sin él', async () => {
