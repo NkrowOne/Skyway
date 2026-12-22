@@ -34,7 +34,7 @@ const TIPO_CORREO: Record<string, string> = {
   test: 'Prueba',
   preparado: 'Correo preparado',
   renewal_reminder: 'Recordatorio de renovación',
-  mailbox_full: 'Buzón casi lleno',
+  mailbox_full: 'Buzón próximo a su límite',
   assistant_usage: 'Uso del asistente',
   alta_web: 'Aviso del alta web',
   legal_sign: 'Documento para firmar',
