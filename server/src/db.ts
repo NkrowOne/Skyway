@@ -1,5 +1,6 @@
 import Database from 'better-sqlite3';
 import { crearEsquemaDocumentos } from './documentosesquema';
+import { crearEsquemaCorreosPreparados } from './correospreparadosesquema';
 import { crearEsquemaGastos } from './gastosesquema';
 import { crearEsquemaRegistrosDespliegue } from './registrosdespliegueesquema';
 import { exigirCambioPermitido, exigirCuentaViva } from './cuentasuprimida';
@@ -537,7 +538,7 @@ export function initDb(): void {
     -- encadenado por huella SHA-256. Esquema RESERVADO ("puertas abiertas"): se
     -- crea vacío para que activar Verifactu no exija reconstruir tablas pobladas.
     -- La lógica de huella/QR/remisión a la AEAT se implementa en una fase posterior
-    -- (no obligatorio hasta 2027, RDL 15/2025).
+    -- (obligatorio desde el 6-10-2028, RDL 43/2026).
     CREATE TABLE IF NOT EXISTS invoice_ledger (
       id TEXT PRIMARY KEY,
       seq INTEGER NOT NULL,
@@ -1180,6 +1181,8 @@ export function initDb(): void {
   crearEsquemaGastos(db);
   // Registros de los despliegues, en su tabla (esquema en `registrosdespliegueesquema.ts`).
   crearEsquemaRegistrosDespliegue(db);
+  // Correos sueltos que se revisan antes de enviarlos (esquema en `correospreparadosesquema.ts`).
+  crearEsquemaCorreosPreparados(db);
 
   // Exportaciones de los datos de una cuenta (RGPD 1, bloque propio al final).
   ensureExportacionesSchema();
