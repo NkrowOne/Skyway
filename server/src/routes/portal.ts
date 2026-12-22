@@ -83,6 +83,7 @@ import {
 } from './billing';
 import { rateLimit } from '../ratelimit';
 import { altaPortalRoutes } from './altaweb';
+import { altasDeCuenta } from '../altaportal';
 import { InvoiceLine, InvoiceRow, ProjectRow, ServiceRow, WorkspaceRow } from '../types';
 import { safeParse } from '../util';
 
@@ -786,6 +787,8 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
         plan: portalPlan(ws),
         mail: { enabled: !!mailClient },
         pendingJobs: countPendingProvisionJobs(ws.id),
+        // La puesta en marcha de su web o de su correo: el paso actual y lo que se espera del cliente.
+        altas: altasDeCuenta(ws.id),
         // Contrato de encargo y condiciones de dominios: lo aceptado y lo que falta.
         legal: estadoLegalDe(ws.id),
         ai: portalAiSummary(ws.id),
