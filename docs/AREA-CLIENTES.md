@@ -513,9 +513,21 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
     el presupuesto pendiente. Nunca ids internos.
   - `POST …/comprobar` (`{ nombre }`, 20/min): si está libre, precio y sobrecoste.
   - `POST …/elegir` (`{ dominio }`), `POST …/propio` (`{ dominio }`) y
-    `POST …/nuevo` (pide «Dominio nuevo»), 10/min.
+    `POST …/nuevo` (`{ extension? }`; pide «Dominio nuevo»), 10/min. Si cada
+    terminación tiene su precio, la vista trae `preciosDominio` y hay que elegirla
+    (`400 falta_extension`); después solo valen nombres con ella (`otra_extension`).
+  - `POST …/buzones` (`{ buzones: ['info', 'ana@sunegocio.es'], faltan? }`,
+    10/min, desde la 0.51): las direcciones que utiliza en su dominio, hasta
+    `buzonesMax`. `faltan: true` si utiliza más de las contratadas: el alta se
+    para y avisa a la administración.
+  - La vista lleva, desde la 0.51, `tipo` (`web` o `correo`), `fase` (`preparar`
+    o `cambiar`), `puedeIndicarBuzones`, `puedePedirNuevo`, `buzones` y
+    `buzonesMax`. Los registros MX y los demás del correo solo aparecen en
+    `cambiar`, con los buzones ya creados. `registros[].sustituye` marca el que
+    reemplaza al que ya existe (el SPF).
   - Códigos: `not_found`, `alta_cerrada`, `dominio_invalido`, `dominio_ocupado`,
-    `ya_elegido`, `registrador_no_configurado` y `demasiadas_peticiones`.
+    `ya_elegido`, `buzones_invalidos`, `demasiados_buzones`,
+    `buzones_cerrados`, `registrador_no_configurado` y `demasiadas_peticiones`.
 
 ### Contrato de encargo
 
@@ -529,7 +541,7 @@ y condiciones de dominios») no se acepta ningún presupuesto.
 
 La aceptación manual del administrador no los da por aceptados. Mientras la
 cuenta no haya aceptado alguna versión de cada documento, los trabajos que
-tratan datos del cliente o registran a su nombre (`mail`, `web` y `domain`)
+tratan datos del cliente o registran a su nombre (`mail`, `web`, `domain` y `mailboxes`)
 esperan sin gastar intentos, con el motivo en el presupuesto; el cliente los
 acepta en el Área de clientes. Una versión nueva no para lo que ya funciona:
 queda `pendiente` y el panel avisa por correo, una vez por versión y con 30 días

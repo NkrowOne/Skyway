@@ -1277,6 +1277,7 @@ en la actividad `plazos_purgados` si borró algo.
 | `actividad` | `audit_log` | 12 meses. Con una alerta crítica abierta, desde 30 días antes de que empezara |
 | `correo_enviado` | `mail_log` | 12 meses; el asunto se vacía a los 30 días |
 | `captacion` | `captacion_oportunidades` | 12 meses desde el último cambio, salvo las `aceptada`. `captacion_bajas` nunca se borra |
+| `respuestas` | `captacion_respuestas` | 12 meses desde que se recibió el correo. Sin su texto ni su remitente, que no se guardan. El borrador, cifrado, se borra al atenderla |
 | `aceptaciones` | `aceptaciones_legales` | 5 años desde el fin del contrato (`contratos_fin`, al eliminar la cuenta) |
 | `documentos` | `documentos` y sus PDF | 5 años desde el fin del contrato, como las aceptaciones. Con una reclamación abierta (`conservar`) no se borran; los propios de Nubimio, tampoco |
 | `facturas` | `workspace_invoices` | Nunca se borran solas: a los 6 años de su emisión se abre un aviso |
@@ -3583,6 +3584,96 @@ auditoría: `captacion_oportunidad_creada`, `captacion_oportunidad_estado` y
 `captación:<nombre de la clave>`, y `captacion_key_created` /
 `captacion_key_revoked`. Pruebas: `server/test/captacion.test.ts`.
 
+**Respuestas a las propuestas** (`captacionrespuestas.ts`). Skyway lee por JMAP
+dos buzones, el de captación y el de soporte, para que ninguna sesión de agente
+tenga la contraseña de un buzón (decisión de Dirección, 22-12-2026).
+
+- Se conectan en «Área de clientes» → «Buzones de respuestas», con la sesión del
+  navegador: basta la dirección, y Skyway crea la contraseña de aplicación en
+  Mailway y la guarda cifrada (`captacion.buzon.<uso>`). Desconectar la revoca.
+- Solo lectura: las peticiones pasan por la lista cerrada `METODOS_LECTURA`
+  (`Mailbox/query`, `Email/query`, `Email/get`). No se borra, mueve ni marca
+  nada; los adjuntos no se descargan y los enlaces no se abren.
+- El texto y el remitente no se guardan: se leen del buzón en cada consulta.
+  `captacion_respuestas` solo dice qué correo es, de qué oportunidad y si está
+  atendido.
+- Cada respuesta se une a su oportunidad por el correo del negocio o, si
+  contesta otra persona, por su dominio propio. Si encajan varias o ninguna,
+  queda `sin_identificar`. Un aviso automático no cuenta como respuesta.
+- Una baja inequívoca (el asunto «baja» o una primera frase que lo pide) se
+  registra sola, aunque no se pueda comprobar el remitente: ante la duda no se
+  le vuelve a escribir. En el buzón de soporte, nunca.
+- Ver la lista exige el permiso `lee_respuestas` de la clave, que se marca al
+  crearla; las demás reciben `403 captacion_sin_permiso`.
+
+**Qué ve cada uno** (`respuestasia.ts`; Dirección y Legal, 22-12-2026). Las
+sesiones de agente no pueden ver datos personales de los clientes:
+
+- Una sesión con la clave `skc_` (o con un token `sky_`) solo recibe el `slug`,
+  el tipo, la categoría y un resumen. `resumenSeguro` comprueba en el servidor
+  que el resumen no lleve nombres, correos ni teléfonos; si hay duda, lo cambia
+  entero por una frase fija.
+- El mensaje y el borrador solo los ve una persona, en el panel de Nubimio
+  (`requirePersona`: sesión del navegador o clave de gestión con su sesión).
+- La IA de uso interno (§6.9.3) clasifica y prepara el borrador. Recibe el asunto
+  y el texto, nunca la dirección. Lo que habla de salud, lo que llega de un
+  despacho y las reclamaciones no pasan por ella (`motivoAMano`): quedan
+  `a_mano`. También sin clave, con el tope alcanzado o tras tres fallos.
+- Enviar lo hace siempre una persona, mensaje a mensaje (`respuestasenvio.ts`),
+  con una clave de Mailway que solo envía desde ese buzón. No sale con un dato
+  entre corchetes sin completar, sin la firma, dos veces, a quien está de baja ni,
+  sin confirmarlo, a un remitente que no se ha podido comprobar.
+
+| Ruta | Qué hace |
+|---|---|
+| `GET /api/captacion/respuestas?todas=1&slug=` | Las pendientes o, con `todas=1`, las de los últimos 30 días: `{ respuestas, buzones }`, sin datos personales. |
+| `GET /api/captacion-admin/respuestas`, `GET …/:id` | Una persona: la lista con el negocio y el estado de la IA, y una respuesta con su mensaje, su borrador, los importes que no están en el catálogo y si se puede enviar. |
+| `POST /api/captacion-admin/respuestas/:id/enviar` | Una persona: `{ texto, remitenteComprobado? }`. La contesta en su hilo y la da por atendida. |
+| `POST /api/captacion-admin/respuestas/:id/atendida`, `…/baja` | Una persona: la cierra sin contestar o registra la baja de quien escribió. |
+| `POST /api/captacion/respuestas/:id/atendida` | La da por atendida. Con `{ slug }` dice de quién era una sin identificar. |
+| `POST /api/captacion/oportunidades/:slug/respondio` | Apunta a mano que respondió (por teléfono o WhatsApp). |
+| `GET /api/captacion-admin/buzones` | Administrador: estado de los dos buzones. |
+| `POST /api/captacion-admin/buzones/:uso/conectar`, `DELETE …/:uso` | Administrador y sesión del navegador. Solo buzones de la empresa: el dominio del correo de contacto o del remitente, o un subdominio suyo; con el de un cliente, `403 mailbox_not_ours`. |
+
+**De la oportunidad al cliente** (`captacioncircuito.ts`). Las dos rutas son de
+administrador y están en `RUTAS_GESTION`: las usa la sección «Captación» del
+panel de Nubimio.
+
+| Ruta | Qué hace |
+|---|---|
+| `GET /api/captacion-admin/embudo` | `{ embudo: { pasos, estados, bajas }, oportunidades, preciosDominio }`. Los pasos cuentan cuántas llegaron a cada uno, aunque después se cerraran. Sin la ficha completa. |
+| `POST /api/captacion-admin/oportunidades/:slug/presupuesto` | `{ oferta: 'pack' \| 'correo', dominioNuevo?, extension?, buzones? }`: borrador con los datos del negocio. No envía nada. Repetirlo devuelve el que ya tiene (`creado: false`). `409 catalogo_incompleto` si falta un producto o su primera cuota no es la que toca; `409 baja`. |
+
+- El presupuesto de una oportunidad es el que lleva su `slug` en
+  `quotes.propuesta_slug`: un solo dato, sin copia.
+- «Pack»: `Pack Arranque`, `Renovación Pack Arranque` (con la primera cuota
+  aplazada) y, si hace falta, el dominio nuevo. «Solo correo»: `Solo correo:
+  alta` y `Solo correo: buzón al año` (sin aplazar y con la activación
+  `mailboxes`), con `mailOnlyTerms`.
+- Cierre (`cierreCaptacionTick`, cada 10 minutos): con el presupuesto aceptado,
+  `aceptada`; con el alta de la web terminada se retira la maqueta, que ya está
+  copiada en la cuenta del cliente. A los 30 días de presentarla sin respuesta ni
+  presupuesto abierto, `rechazada` y maqueta retirada. Falla cerrado: si el buzón
+  de captación no se ha leído bien en las últimas 24 horas o hay un correo
+  posterior sin identificar, no se cierra ninguna. Retirar solo borra el servicio
+  `maqueta-<slug>` del proyecto «Maquetas».
+- Pruebas: `server/test/captacion-circuito.test.ts`.
+
+#### 6.9.3 IA de uso interno (`iainterna.ts`)
+
+La que usa la propia empresa (hoy, para leer respuestas), aparte del gateway que
+se revende. En Contabilidad → IA → «IA de uso interno».
+
+- **Clave propia**, «Clave de Anthropic para uso interno». Si falta, no se usa la
+  del gateway: no hay IA y se abre un aviso. Cifrada, solo se cambia con la sesión
+  del navegador (`PUT /api/ai/interna`, se comprueba antes de guardarla) y nunca
+  se devuelve (`GET` solo dice si está).
+- **Tope al mes** (15 € si no se cambia). Al alcanzarlo no se hace ninguna
+  petición más hasta el mes siguiente.
+- **Gasto** medido con las tarifas de §7.2.3 y apuntado en el registro de consumo
+  con la cuenta `interno`, que nunca se factura.
+- Los errores de la API no se registran con su mensaje: podría repetir el texto.
+
 ### 6.10 «Pendiente»: la bandeja del propietario (`pendientes.ts`, `resumendiario.ts`)
 
 Lo primero que ve un administrador en la página de inicio: una sola lista con lo
@@ -3633,10 +3724,10 @@ cubre y lo que queda fuera, está en [PANEL-PENDIENTES.md](PANEL-PENDIENTES.md).
   asuntos más urgentes. El día se marca antes de enviar: nunca sale dos veces.
   Se apaga y se cambia de hora en Alertas.
 
-### 6.11 Alta automática de la web (`altaweb.ts`, `registrador.ts`, `routes/altaweb.ts`)
+### 6.11 Alta automática de la web y del correo (`altaweb.ts`, `registrador.ts`, `routes/altaweb.ts`)
 
-Tras cobrar un presupuesto con una línea de tipo `web` (el Pack Arranque), el
-cliente queda con su web publicada, su dominio y un buzón sin que nadie
+Tras cobrar un presupuesto con una línea de tipo `web` (el Pack Arranque) o `mailboxes` («Solo correo»), el
+cliente queda con su web publicada, su dominio y sus buzones sin que nadie
 intervenga. Cada paso es una tarea (`altas_web`, una por presupuesto) que
 avanza sola desde la tarea programada (`altasTick`) y guarda su estado antes de
 seguir: repetir no duplica nada.
@@ -3663,20 +3754,35 @@ seguir: repetir no duplica nada.
   `.es` por Dondominio, con el cliente como titular y en la cuenta de Nubimio. El
   DNS va siempre en Cloudflare. Código de traslado: Dondominio por la API;
   Cloudflare, a mano en su panel (la API no lo da); `.es` no usa código.
-- **Dominio propio**: solo el dominio registrable (nunca un subdominio). Se le
-  mandan los registros A, CNAME `www` y los del correo, y no se publica hasta
-  que el DNS apunta aquí **y** Mailway ha comprobado la propiedad del dominio.
-  El dominio se reclama con la regla de un cliente (`isAdmin: false`).
+- **Dominio propio**: solo el dominio registrable (nunca un subdominio). La web
+  no se publica hasta que el DNS apunta aquí **y** Mailway ha comprobado la
+  propiedad del dominio. El dominio se reclama con la regla de un cliente
+  (`isAdmin: false`). Skyway nunca escribe en su DNS: le manda los datos.
+- **El correo del dominio propio va en dos fases**, porque cambiar el MX trae
+  aquí todo el correo del dominio y una dirección sin buzón devolvería los
+  mensajes. `preparar`: el cliente recibe los registros de la web y el TXT de
+  propiedad (nunca el MX), con el aviso, e indica las direcciones que utiliza.
+  Con las dos cosas se crean esos buzones y empieza `cambiar`: recibe el MX, el
+  SPF (si ya tiene uno, el que lo sustituye), los demás registros y el enlace de
+  configuración de cada buzón. Si utiliza más direcciones de las contratadas, el
+  alta pasa a `atencion` y sigue sola al cobrar las que faltan.
+- **«Solo correo»** (`tipo = 'correo'`): lo inicia la línea `mailboxes`. Igual,
+  sin web, sin registros A ni CNAME y sin la opción de un dominio nuevo.
+- **Enlaces de configuración**: llevan la contraseña, valen 14 días, se guardan
+  cifrados solo hasta terminar o cancelar el alta y solo salen en el correo al
+  cliente, nunca por la API.
 - **Publicar**: proyecto «Web de X» en la cuenta del cliente, servicio de web
   estática con los ficheros de la maqueta (`maqueta-<propuestaSlug>`) sin las
   partes de la propuesta (`<!--nubimio:propuesta-->`, páginas con
   `nubimio-solo-propuesta` y el `robots.txt` de la maqueta), despliegue y buzón
-  `info@` del plan básico de Mailway con su enlace de configuración.
+  del plan básico de Mailway (`info@` si el dominio es nuevo) con su enlace de
+  configuración.
 - **Respuestas por correo** (`respuestascorreo.ts`, JMAP): solo cuentan las del
   correo del cliente, con DMARC (o DKIM y SPF) aprobado en
   `Authentication-Results`, y solo si eligen una de las opciones propuestas.
   Lo demás pasa a una persona.
-- **Recordatorios**: a los 3 y 7 días; a los 14, `atencion`.
+- **Recordatorios**: a los 3 y 7 días; a los 14, `atencion`. Cada fase
+  del dominio propio empieza su propia cuenta.
 - **Enlace del cliente**: cada acción vale una vez (después el alta cambia de estado) y el enlace caduca a los 7 días de cerrar el alta y, en cualquier caso, a los 90 días de crearla (`enlaceCaducado`).
 - **Ajustes** (Ajustes → Dominios): token y cuenta de Cloudflare, usuario y clave
   de Dondominio, buzón de respuestas, tope y cambio USD/EUR. Los secretos se

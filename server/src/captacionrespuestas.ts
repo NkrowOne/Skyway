@@ -1,0 +1,479 @@
+/**
+ * Respuestas a las propuestas: Skyway lee el buzón de captación y el de soporte
+ * y apunta qué ha llegado (decisión de Dirección, 22-12-2026: ninguna sesión de
+ * agente tiene la contraseña de un buzón).
+ *
+ * - Dos vistas. `/api/captacion/respuestas` (la herramienta y cualquier token) da
+ *   el negocio, el tipo y un resumen sin datos personales. El mensaje, el
+ *   remitente y el borrador solo salen por `/api/captacion-admin/respuestas`,
+ *   que exige a una persona con su sesión (Legal, 22-12-2026).
+ *
+ * - Solo lectura. Las peticiones JMAP pasan por `leer`, que solo admite
+ *   `METODOS_LECTURA`: nada se envía, borra, mueve ni marca como leído. Los
+ *   adjuntos no se descargan (solo se dice si hay) y los enlaces no se abren.
+ * - El texto y el remitente no se guardan: cada consulta los lee del buzón. En
+ *   la base queda qué correo es, de qué oportunidad y si está atendido.
+ * - El texto de un correo es un dato, nunca una orden. Sin IA: por el remitente
+ *   se sabe de qué negocio es, y una petición de baja clara se registra sola.
+ *   El resumen y el borrador los hace `respuestasia.ts`; contesta una persona.
+ * - La contraseña de aplicación la crea Skyway en Mailway y se guarda cifrada
+ *   (`conectarBuzonDeMailway`): no la ve nadie. Para contestar se crea aparte una
+ *   clave que solo envía, desde ese buzón (`respuestasenvio.ts`).
+ */
+import { auditSystem } from './audit';
+import { normalizarCorreo, registrarBaja } from './captacionbajas';
+import { contactoDe, dominioDe, dominioPropio } from './captacionficha';
+import {
+  getCaptacionOportunidad,
+  getSetting,
+  insertAlert,
+  listCaptacionOportunidades,
+  marcarCaptacionRespondio,
+  negocioAll,
+  negocioGet,
+  negocioRun,
+  resolveAlertsByDedupe,
+  setSetting,
+} from './db';
+import { createApiKey, revokeApiKey, revokeAppPassword } from './mailway';
+import { cifrarSecreto, descifrarSecreto } from './registrador';
+import { CredencialesJmap, llamarJmap, respuestaDeJmap } from './respuestascorreo';
+import { conectarBuzonDeMailway } from './respuestasmailway';
+import { id as newId, safeParse } from './util';
+
+export type UsoBuzon = 'captacion' | 'soporte';
+export const USOS_BUZON: readonly UsoBuzon[] = ['captacion', 'soporte'];
+export type TipoRespuesta = 'respuesta' | 'baja' | 'automatica' | 'sin_identificar' | 'soporte';
+
+const DIA_MS = 86_400_000;
+/** La primera lectura mira tan atrás como dura una propuesta sin respuesta, y un poco más. */
+const PRIMERA_LECTURA_MS = 60 * DIA_MS;
+/** Lo que se vuelve a mirar por si un correo entró mientras se leía. */
+const SOLAPE_MS = 10 * 60_000;
+/** Sin una lectura buena en este tiempo no se cierra ninguna oportunidad. */
+const LECTURA_FRESCA_MS = DIA_MS;
+const POR_PAGINA = 100;
+const MAX_PAGINAS = 20;
+/** Lo que enseña la API: los últimos días o lo que siga sin atender. */
+const DIAS_VISIBLES = 30;
+const MAX_TEXTO = 20_000;
+const NOMBRE_CONTRASENA = 'Skyway: lectura de captación y soporte';
+const NOMBRE_CLAVE_ENVIO = 'Skyway: contestar respuestas';
+
+// ---------- ajustes de cada buzón ----------
+
+interface AjusteBuzon {
+  sessionUrl: string;
+  usuario: string;
+  buzon: string;
+  clave: string;
+  mailboxId: string;
+  appPasswordId: string;
+  /** Clave de Mailway que solo envía desde este buzón, cifrada. */
+  envio?: { clave: string; id: string } | null;
+  /** Recepción del último correo tratado. */
+  hasta?: number;
+  leidoAt?: number;
+  error?: string | null;
+}
+
+const claveAjuste = (uso: UsoBuzon) => `captacion.buzon.${uso}`;
+
+function ajuste(uso: UsoBuzon): AjusteBuzon | null {
+  const a = safeParse<AjusteBuzon | null>(getSetting(claveAjuste(uso)), null);
+  return a && typeof a.buzon === 'string' && typeof a.clave === 'string' ? a : null;
+}
+
+/** Cambia solo la marca de lectura; si mientras tanto se cambió o quitó el buzón, no escribe. */
+function anotarLectura(uso: UsoBuzon, appPasswordId: string, cambios: Pick<AjusteBuzon, 'hasta' | 'leidoAt' | 'error'>): void {
+  const a = ajuste(uso);
+  if (a?.appPasswordId === appPasswordId) setSetting(claveAjuste(uso), JSON.stringify({ ...a, ...cambios }));
+}
+
+export interface VistaBuzon {
+  uso: UsoBuzon;
+  buzon: string | null;
+  leidoAt: number | null;
+  error: string | null;
+  /** Se puede contestar desde Skyway. */
+  puedeEnviar: boolean;
+}
+
+/** Sin la contraseña ni rastro de ella. */
+export function vistaBuzones(): VistaBuzon[] {
+  return USOS_BUZON.map((uso) => {
+    const a = ajuste(uso);
+    return { uso, buzon: a?.buzon ?? null, leidoAt: a?.leidoAt ?? null, error: a?.error ?? null, puedeEnviar: !!a?.envio };
+  });
+}
+
+export async function conectarBuzon(uso: UsoBuzon, direccion: string): Promise<{ anteriorRevocada: boolean }> {
+  const antes = ajuste(uso);
+  let destino = null as { clientId: string; mailboxId: string; appPasswordId: string } | null;
+  const r = await conectarBuzonDeMailway(direccion, NOMBRE_CONTRASENA, antes, (b) => {
+    // El mismo buzón con otra contraseña sigue por donde iba.
+    const marca = antes?.buzon === b.buzon ? { hasta: antes.hasta, leidoAt: antes.leidoAt } : {};
+    const { clientId, ...buzon } = b;
+    destino = { clientId, mailboxId: b.mailboxId, appPasswordId: b.appPasswordId };
+    setSetting(claveAjuste(uso), JSON.stringify({ ...buzon, clave: cifrarSecreto(b.clave), envio: null, ...marca } satisfies AjusteBuzon));
+  });
+  if (antes?.envio) await revokeApiKey(antes.envio.id).catch(() => undefined);
+  if (destino) await crearClaveDeEnvio(uso, destino);
+  return r;
+}
+
+/** Sin ella el buzón se lee igual, pero no se puede contestar: se ve en `puedeEnviar`. */
+async function crearClaveDeEnvio(uso: UsoBuzon, d: { clientId: string; mailboxId: string; appPasswordId: string }): Promise<void> {
+  try {
+    const { key, info } = await createApiKey({ clientId: d.clientId, name: NOMBRE_CLAVE_ENVIO, senderMailboxId: d.mailboxId });
+    const a = ajuste(uso);
+    if (a?.appPasswordId === d.appPasswordId) setSetting(claveAjuste(uso), JSON.stringify({ ...a, envio: { clave: cifrarSecreto(key), id: info.id } }));
+    else await revokeApiKey(info.id);
+  } catch {
+    /* se reintenta al volver a conectar el buzón */
+  }
+}
+
+/** La clave que envía desde ese buzón y su dirección; null si no se puede contestar. */
+export function envioDeBuzon(uso: UsoBuzon): { clave: string; buzon: string } | null {
+  const a = ajuste(uso);
+  const clave = descifrarSecreto(a?.envio?.clave ?? null);
+  return a && clave ? { clave, buzon: a.buzon } : null;
+}
+
+/** Deja de leer el buzón y revoca su contraseña y su clave en Mailway; false si no se ha podido revocar. */
+export async function quitarBuzon(uso: UsoBuzon): Promise<boolean> {
+  const a = ajuste(uso);
+  setSetting(claveAjuste(uso), null);
+  if (!a) return true;
+  try {
+    await revokeAppPassword(a.mailboxId, a.appPasswordId);
+    if (a.envio) await revokeApiKey(a.envio.id);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// ---------- lectura (JMAP) ----------
+
+/** Lista cerrada: los únicos métodos JMAP que usa este módulo. Ninguno cambia nada. */
+export const METODOS_LECTURA: ReadonlySet<string> = new Set(['Mailbox/query', 'Email/query', 'Email/get']);
+
+function leer(c: CredencialesJmap, metodos: [string, Record<string, unknown>, string][]): Promise<any[]> {
+  for (const [nombre] of metodos) if (!METODOS_LECTURA.has(nombre)) throw new Error(`Método JMAP no permitido: ${nombre}.`);
+  return llamarJmap(c, metodos);
+}
+
+export interface Correo {
+  id: string;
+  de: string;
+  asunto: string;
+  texto: string;
+  recibidaAt: number;
+  autenticado: boolean;
+  automatico: boolean;
+  adjuntos: boolean;
+  messageId: string | null;
+  references: string[];
+}
+
+const PROPIEDADES = [
+  'id',
+  'from',
+  'subject',
+  'receivedAt',
+  'messageId',
+  'references',
+  'hasAttachment',
+  'textBody',
+  'htmlBody',
+  'bodyValues',
+  'header:Authentication-Results:asText:all',
+  'header:Auto-Submitted:asText',
+];
+
+function correoDeJmap(e: any): Correo {
+  const base = respuestaDeJmap(e);
+  const ids = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && /^[^\s<>]{1,300}$/.test(x)) : []);
+  const auto = e['header:Auto-Submitted:asText'];
+  return {
+    ...base,
+    asunto: base.asunto.slice(0, 300),
+    texto: base.texto.slice(0, MAX_TEXTO),
+    // «Fuera de la oficina» y devoluciones: no es el negocio contestando.
+    automatico: (typeof auto === 'string' && auto.trim() !== '' && !/^no\b/i.test(auto.trim())) || /^(mailer-daemon|postmaster|no-?reply)@/i.test(base.de),
+    adjuntos: e.hasAttachment === true,
+    messageId: ids(e.messageId)[0] ?? null,
+    references: ids(e.references).slice(-20),
+  };
+}
+
+const pedirCorreos = (ids: unknown) =>
+  ['Email/get', { ...(ids as object), properties: PROPIEDADES, fetchTextBodyValues: true, fetchHTMLBodyValues: true, maxBodyValueBytes: 100_000 }, 'g'] as [
+    string,
+    Record<string, unknown>,
+    string,
+  ];
+
+function credencialesDe(a: AjusteBuzon): CredencialesJmap {
+  const clave = descifrarSecreto(a.clave);
+  if (!clave) throw new Error('No se puede descifrar la contraseña del buzón: vuelve a conectarlo.');
+  return { sessionUrl: a.sessionUrl, usuario: a.usuario, clave };
+}
+
+/** Correos de la bandeja de entrada recibidos desde `desde`, del más antiguo al más reciente. */
+async function correosDesde(a: AjusteBuzon, desde: number): Promise<Correo[]> {
+  const c = credencialesDe(a);
+  const inbox = (await leer(c, [['Mailbox/query', { filter: { role: 'inbox' } }, 'b']])).find((m) => m[0] === 'Mailbox/query')?.[1]?.ids?.[0];
+  if (typeof inbox !== 'string') throw new Error('No se encuentra la bandeja de entrada del buzón.');
+  const out: Correo[] = [];
+  for (let pagina = 0; pagina < MAX_PAGINAS; pagina++) {
+    const r = await leer(c, [
+      [
+        'Email/query',
+        {
+          filter: { inMailbox: inbox, after: new Date(desde).toISOString().replace(/\.\d+Z$/, 'Z') },
+          sort: [{ property: 'receivedAt', isAscending: true }],
+          position: pagina * POR_PAGINA,
+          limit: POR_PAGINA,
+        },
+        'q',
+      ],
+      pedirCorreos({ '#ids': { resultOf: 'q', name: 'Email/query', path: '/ids' } }),
+    ]);
+    const lista = r.find((m) => m[0] === 'Email/get')?.[1]?.list;
+    if (!Array.isArray(lista) || lista.length === 0) break;
+    out.push(...lista.map(correoDeJmap));
+    if (lista.length < POR_PAGINA) break;
+  }
+  return out.sort((x, y) => x.recibidaAt - y.recibidaAt);
+}
+
+// ---------- de quién es y qué pide ----------
+
+/**
+ * La oportunidad de un remitente: su correo exacto o, si contesta otra persona
+ * del negocio, su mismo dominio propio. Si encajan varias, ninguna.
+ */
+function oportunidadDe(remitente: string): string | null {
+  const todas = listCaptacionOportunidades().map((o) => ({ slug: o.slug, ...contactoDe(o) }));
+  const exactas = todas.filter((o) => o.correos.includes(remitente));
+  const encajan = exactas.length > 0 ? exactas : todas.filter((o) => dominioPropio(o) === dominioDe(remitente));
+  return encajan.length === 1 ? encajan[0].slug : null;
+}
+
+/**
+ * ¿Pide que no se le escriba? Solo lo inequívoco: el asunto «baja» (lo pone el
+ * enlace de baja del propio correo) o una primera frase que lo pide. En la duda
+ * es una respuesta y la lee una persona.
+ */
+export function pideBaja(asunto: string, texto: string): boolean {
+  if (/^\s*(re:\s*|rv:\s*|fwd?:\s*)*(baja|unsubscribe)\s*[.!]*\s*$/i.test(asunto)) return true;
+  const primera = (texto.split('\n').map((l) => l.trim()).find(Boolean) ?? '').replace(/^(hola|buenas|buenos d[ií]as|buenas tardes|estimad\w+ \w+)\s*[,.:!]*\s*/i, '');
+  return /^(por favor,?\s*)?(baja\s*[.!]*$|(quiero|quisiera|solicito|deseo|ruego)\s+(que\s+)?(la\s+|me\s+den?\s+de\s+|darme\s+de\s+)?baja\b|(dar|d[eé]n?|den)(me|nos)\s+de\s+baja\b|no\s+(me|nos)\s+(escrib|envi|env[ií]|mand|contact|vuelv)\w*|no\s+(quiero|queremos|deseo|deseamos)\s+(recibir|que\s+(me|nos)\s+(escrib|env|contact))|(borr|elimin)\w*\s+(mis|nuestros)\s+datos\b)/i.test(
+    primera,
+  );
+}
+
+// ---------- tratamiento ----------
+
+export interface FilaRespuesta {
+  id: string;
+  uso: UsoBuzon;
+  jmap_id: string;
+  slug: string | null;
+  tipo: TipoRespuesta;
+  recibida_at: number;
+  atendida_at: number | null;
+  created_at: number;
+  /** Lo que ha dicho la IA (`respuestasia.ts`). */
+  categoria: string | null;
+  resumen: string | null;
+  /** Cifrado; se borra al atenderla. */
+  borrador: string | null;
+  ia_estado: 'hecha' | 'a_mano' | 'error' | null;
+  ia_motivo: string | null;
+  ia_intentos: number;
+  enviada_at: number | null;
+}
+
+const claveAviso = (f: Pick<FilaRespuesta, 'uso' | 'slug'>) => `captacion:respuesta:${f.uso}:${f.slug ?? '-'}`;
+
+function avisar(f: Pick<FilaRespuesta, 'uso' | 'slug' | 'tipo'>): void {
+  const nombre = f.slug ? getCaptacionOportunidad(f.slug)?.nombre : null;
+  // Sin el texto ni la dirección: el aviso sale por canales de fuera.
+  insertAlert({
+    severity: 'info',
+    type: 'captacion_respuesta',
+    title: f.uso === 'soporte' ? 'Correo nuevo en el buzón de soporte' : nombre ? `${nombre} ha respondido a la propuesta` : 'Respuesta sin identificar en el buzón de captación',
+    message:
+      f.uso === 'captacion' && !nombre
+        ? 'No se sabe de qué negocio es. Mientras siga sin atender no se cierra ninguna propuesta por falta de respuesta.'
+        : 'Está pendiente de respuesta. El mensaje y el borrador están en el panel de Nubimio, en Captación → Respuestas.',
+    dedupe_key: claveAviso(f),
+  });
+}
+
+/** La baja de un negocio y de quien escribe: sus correos y su dominio propio. */
+export function registrarBajaDe(slug: string | null, de: string | null): void {
+  const o = slug ? getCaptacionOportunidad(slug) : undefined;
+  const suyos = o ? contactoDe(o) : null;
+  const dominio = suyos ? dominioPropio(suyos) : null;
+  registrarBaja({ slug, correos: [...new Set([...(de ? [de] : []), ...(suyos?.correos ?? [])])], dominios: dominio ? [dominio] : [] });
+}
+
+/** Clasifica un correo y lo apunta una sola vez. */
+function tratar(uso: UsoBuzon, c: Correo): void {
+  if (negocioGet('SELECT 1 AS n FROM captacion_respuestas WHERE uso = ? AND jmap_id = ?', uso, c.id)) return;
+  let tipo: TipoRespuesta = 'soporte';
+  let slug: string | null = null;
+  if (uso === 'captacion') {
+    const de = normalizarCorreo(c.de);
+    slug = de && !c.automatico ? oportunidadDe(de) : null;
+    if (c.automatico) tipo = 'automatica';
+    else if (de && pideBaja(c.asunto, c.texto)) {
+      tipo = 'baja';
+      // Se registra aunque no se pueda comprobar el remitente (DMARC): ante la
+      // duda, no se le vuelve a escribir.
+      registrarBajaDe(slug, de);
+      auditSystem('captacion_baja', `pedida por correo${c.autenticado ? '' : ' (remitente sin comprobar)'}`, { type: 'captacion_baja', id: slug ?? '-' });
+    } else if (slug) {
+      tipo = 'respuesta';
+      if (marcarCaptacionRespondio(slug, c.recibidaAt)) {
+        auditSystem('captacion_respondio', 'respuesta por correo', { type: 'captacion_oportunidad', id: slug });
+      }
+    } else tipo = 'sin_identificar';
+  }
+  // Una baja o un aviso automático no esperan respuesta: nacen atendidos.
+  const cerrada = tipo === 'baja' || tipo === 'automatica';
+  negocioRun(
+    'INSERT OR IGNORE INTO captacion_respuestas (id, uso, jmap_id, slug, tipo, recibida_at, atendida_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    newId('crp'),
+    uso,
+    c.id,
+    slug,
+    tipo,
+    c.recibidaAt,
+    cerrada ? Date.now() : null,
+    Date.now(),
+  );
+  if (!cerrada) avisar({ uso, slug, tipo });
+}
+
+let lecturaEnCurso = false;
+
+/** Lee lo nuevo de los dos buzones. Nunca lanza ni se solapa. */
+export async function respuestasCaptacionTick(now = Date.now()): Promise<void> {
+  if (lecturaEnCurso) return;
+  lecturaEnCurso = true;
+  try {
+    for (const uso of USOS_BUZON) {
+      const a = ajuste(uso);
+      if (!a) continue;
+      try {
+        const correos = await correosDesde(a, a.hasta ? a.hasta - SOLAPE_MS : now - PRIMERA_LECTURA_MS);
+        for (const c of correos) tratar(uso, c);
+        anotarLectura(uso, a.appPasswordId, { hasta: correos.at(-1)?.recibidaAt ?? a.hasta, leidoAt: now, error: null });
+      } catch (err) {
+        anotarLectura(uso, a.appPasswordId, { error: ((err as Error)?.message || 'Error desconocido.').slice(0, 300) });
+      }
+    }
+  } finally {
+    lecturaEnCurso = false;
+  }
+}
+
+/**
+ * ¿Hay que esperar antes de dar por no respondida una propuesta presentada en
+ * `desde`? Sí si el buzón no se lee o si hay un correo posterior sin
+ * identificar: podría ser suyo.
+ */
+export function esperaCierre(desde: number, now: number): boolean {
+  const a = ajuste('captacion');
+  if (!a?.leidoAt || a.error || now - a.leidoAt > LECTURA_FRESCA_MS) return true;
+  return !!negocioGet(
+    "SELECT 1 AS n FROM captacion_respuestas WHERE uso = 'captacion' AND tipo = 'sin_identificar' AND atendida_at IS NULL AND recibida_at >= ?",
+    desde,
+  );
+}
+
+// ---------- lo que se ve ----------
+
+/** Sin datos personales: lo que ve la herramienta y, con ella, un hilo. */
+export interface VistaSegura {
+  id: string;
+  uso: UsoBuzon;
+  slug: string | null;
+  tipo: TipoRespuesta;
+  recibidaAt: number;
+  atendidaAt: number | null;
+  enviadaAt: number | null;
+  /** `pendiente`: la IA aún no la ha leído. `a_mano`: la lee una persona, no pasa por la IA. */
+  lectura: 'hecha' | 'a_mano' | 'pendiente';
+  /** Por qué se lee a mano: delicada, legal o la IA no pudo. */
+  motivo: string | null;
+  categoria: string | null;
+  resumen: string | null;
+}
+
+export function vistaSegura(f: FilaRespuesta): VistaSegura {
+  return {
+    id: f.id,
+    uso: f.uso,
+    slug: f.slug,
+    tipo: f.tipo,
+    recibidaAt: f.recibida_at,
+    atendidaAt: f.atendida_at,
+    enviadaAt: f.enviada_at,
+    lectura: f.ia_estado === 'hecha' || f.ia_estado === 'a_mano' ? f.ia_estado : 'pendiente',
+    motivo: f.ia_estado === 'a_mano' ? f.ia_motivo : null,
+    categoria: f.categoria,
+    resumen: f.resumen,
+  };
+}
+
+/** Las pendientes o, si no, las de los últimos 30 días, de la más antigua a la más reciente. No lee el buzón. */
+export function filasRespuestas(filtro: { pendientes: boolean; slug?: string }): FilaRespuesta[] {
+  return negocioAll<FilaRespuesta>(
+    `SELECT * FROM captacion_respuestas WHERE ${filtro.pendientes ? 'atendida_at IS NULL' : 'recibida_at >= ?'} ORDER BY recibida_at ASC LIMIT 200`,
+    ...(filtro.pendientes ? [] : [Date.now() - DIAS_VISIBLES * DIA_MS]),
+  ).filter((f) => !filtro.slug || f.slug === filtro.slug);
+}
+
+export const filaRespuesta = (id: string): FilaRespuesta | undefined => negocioGet<FilaRespuesta>('SELECT * FROM captacion_respuestas WHERE id = ?', id);
+
+/** Los correos de esas filas, leídos ahora del buzón. El que falta ya no está en él. */
+export async function correosDe(uso: UsoBuzon, filas: readonly FilaRespuesta[]): Promise<Map<string, Correo>> {
+  const a = ajuste(uso);
+  const suyas = filas.filter((f) => f.uso === uso);
+  if (!a || suyas.length === 0) return new Map();
+  const r = await leer(credencialesDe(a), [pedirCorreos({ ids: suyas.map((f) => f.jmap_id) })]);
+  const lista = r.find((m) => m[0] === 'Email/get')?.[1]?.list;
+  const porJmap = new Map((Array.isArray(lista) ? lista.map(correoDeJmap) : []).map((c) => [c.id, c]));
+  return new Map(suyas.flatMap((f) => (porJmap.has(f.jmap_id) ? [[f.id, porJmap.get(f.jmap_id)!] as const] : [])));
+}
+
+/**
+ * Marca una respuesta como atendida y cierra su aviso si no queda otra. Con
+ * `slug`, además dice de qué negocio era una sin identificar. El borrador, que
+ * puede llevar datos personales, se borra.
+ */
+export function atenderRespuesta(respuestaId: string, slug?: string): FilaRespuesta | null {
+  const f = negocioGet<FilaRespuesta>('SELECT * FROM captacion_respuestas WHERE id = ?', respuestaId);
+  if (!f) return null;
+  negocioRun('UPDATE captacion_respuestas SET atendida_at = COALESCE(atendida_at, ?), borrador = NULL WHERE id = ?', Date.now(), f.id);
+  if (slug && f.uso === 'captacion' && !f.slug) {
+    negocioRun("UPDATE captacion_respuestas SET slug = ?, tipo = 'respuesta' WHERE id = ?", slug, f.id);
+    marcarCaptacionRespondio(slug, f.recibida_at);
+  }
+  const otra = negocioGet('SELECT 1 AS n FROM captacion_respuestas WHERE uso = ? AND slug IS ? AND atendida_at IS NULL', f.uso, f.slug);
+  if (!otra) resolveAlertsByDedupe(claveAviso(f));
+  return negocioGet<FilaRespuesta>('SELECT * FROM captacion_respuestas WHERE id = ?', f.id)!;
+}
+
+/** Una persona ha visto que pedía la baja: queda como tal y se le puede confirmar una vez. */
+export function marcarRespuestaBaja(respuestaId: string): void {
+  negocioRun("UPDATE captacion_respuestas SET tipo = 'baja' WHERE id = ? AND uso = 'captacion'", respuestaId);
+  atenderRespuesta(respuestaId);
+}
