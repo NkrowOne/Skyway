@@ -138,12 +138,12 @@ async function post(url: string, headers: Record<string, string>, body: unknown 
 
 let serie = 0;
 /** Un cliente que ha pagado, con el aviso legal de su web confirmado. */
-async function cliente(conDominio: boolean): Promise<{ altaId: string; token: string; email: string; dominio: string; ws: string }> {
+async function cliente(conDominio: boolean, nombre?: string): Promise<{ altaId: string; token: string; email: string; dominio: string; ws: string }> {
   const n = ++serie;
   const email = `corte${n}@negocio.test`;
   const lines = [{ label: 'Web', qty: 1, unitCents: 12000, period: 'once', productId: prod.web }];
   if (conDominio) lines.push({ label: 'Dominio', qty: 1, unitCents: 1200, period: 'once', productId: prod.dominio });
-  const q = await post('/api/quotes', admin, { customerName: `Negocio ${n}`, title: 'Web', email, phone: '600 123 456', lines, propuestaSlug: 'panaderia' });
+  const q = await post('/api/quotes', admin, { customerName: nombre ?? `Negocio ${n}`, title: 'Web', email, phone: '600 123 456', lines, propuestaSlug: 'panaderia' });
   expect(q.status, JSON.stringify(q.json)).toBe(201);
   const id = q.json.quote.id as string;
   await post(`/api/quotes/${id}/send`, admin, { sendEmail: false });
@@ -345,9 +345,9 @@ describe('el dominio elegido se pierde antes de comprarlo', () => {
     expect(a).toMatchObject({ estado: 'esperando_dominio', dominio: null, intentos: 0 });
     expect(alertas(c.ws)).toHaveLength(0);
     expect(await vista(c)).toMatchObject({ puedeElegir: true, nombrePerdido: c.dominio });
-    const correo = correosA(c.email, 'Elige otro nombre para tu web');
+    const correo = correosA(c.email, 'Elige otro dominio para tu web');
     expect(correo).toHaveLength(1);
-    expect(correo[0].text).toContain(`${c.dominio}, el nombre que elegiste, ya no está disponible. No se ha comprado, y lo que ya has pagado se aplica al nombre nuevo.`);
+    expect(correo[0].text).toMatch(new RegExp(`El dominio que elegiste, ${c.dominio}, ya no está disponible\\. No se ha comprado\\. Puedes elegir otro, .* para que te devolvamos el importe del dominio\\.`));
 
     reg.error = null;
     expect((await elegir(c, `otro-${c.dominio}`)).status).toBe(200);
@@ -371,7 +371,7 @@ describe('el dominio elegido se pierde antes de comprarlo', () => {
     reg.error = null;
     expect(getAlta(c.altaId)).toMatchObject({ estado: 'esperando_dominio', sobrecoste_pagado_cents: 2500 });
     expect(avisosA('sobrecoste', negocio(c.altaId))).toHaveLength(1);
-    expect(correosA(c.email, 'Elige otro nombre')[0].text).toContain('lo que ya has pagado se aplica al nombre nuevo');
+    expect(correosA(c.email, 'Elige otro dominio')[0].text).toContain('el importe que ya has pagado se aplicará a él');
 
     // Otro nombre caro, dentro de lo ya pagado: no se le cobra otra vez.
     const otro = `bien-${c.dominio}`;
@@ -488,6 +488,16 @@ describe('lo que tarda o falla durante días', () => {
     sonda.responde = true;
     await pasadas(c.altaId);
     expect(await defectos(c)).toEqual([]);
+  });
+});
+
+describe('un nombre de negocio extremo', () => {
+  it('un emoji en el límite de 80 caracteres no se parte: el buzón se crea', async () => {
+    const c = await cliente(true, `${'P'.repeat(79)}💇‍♀️`);
+    await elegir(c, c.dominio);
+    await pasadas(c.altaId);
+    expect(getAlta(c.altaId)!.estado).toBe('hecho');
+    expect(mw.mailboxes.find((b) => b.domain === c.dominio)!.displayName).toBe('P'.repeat(79));
   });
 });
 

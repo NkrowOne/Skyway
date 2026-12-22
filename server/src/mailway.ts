@@ -16,6 +16,7 @@ import { guardarSecreto, leerSecreto } from './ajustessecretos';
 import { findServiceIdByDomain, getProject, getService, getSetting, setSetting } from './db';
 import { containerName } from './docker/containers';
 import { ProjectRow, ServiceRow } from './types';
+import { recortarTexto } from './util';
 
 /** Claves de Ajustes. El token y el de Traefik son secretos: solo se leen aquí. */
 export const MAILWAY_SETTING = {
@@ -84,7 +85,7 @@ export function acceptedClientRefs(project: Pick<ProjectRow, 'id' | 'workspace_i
  */
 export function mailwayClientName(name: string, prefijo: 'Cuenta' | 'Proyecto'): string {
   const n = name.trim();
-  return (n.length >= 2 ? n : `${prefijo} ${n}`.trim()).slice(0, 80).trim();
+  return recortarTexto(n.length >= 2 ? n : `${prefijo} ${n}`.trim(), 80).trim();
 }
 
 /**

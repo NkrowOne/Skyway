@@ -381,6 +381,9 @@ describe('página del dominio (portal)', () => {
     expect(recortarNombre('Talleres García, Pérez y Asociados', 24)).toBe('Talleres García, Pérez');
     expect(recortarNombre('Taller Pérez', 12)).toBe('Taller Pérez');
     expect(recortarNombre('x'.repeat(90), 80)).toHaveLength(80);
+    // Un emoji de varios códigos entra entero o no entra.
+    expect(recortarNombre(`${'x'.repeat(78)}💇‍♀️`, 80)).toBe('x'.repeat(78));
+    expect(recortarNombre(`${'x'.repeat(75)}💇‍♀️zz`, 80)).toBe(`${'x'.repeat(75)}💇‍♀️`);
     // Muchos signos seguidos no bloquean el proceso.
     const inicio = Date.now();
     recortarNombre('-'.repeat(60) + 'x '.repeat(20), 80);

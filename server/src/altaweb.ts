@@ -48,7 +48,7 @@
 import { urlMaqueta } from './captacioncircuito';
 import { createHash, randomBytes } from 'node:crypto';
 import { avisarExtraTardio, extraPendiente, liberarPagosExtra } from './altaextra';
-import { canSendMail, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
+import { canSendMail, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail, supportEmail } from './brandmail';
 import { ConfirmacionAviso, DatosAviso, RUTA_AVISO, conEnlaceAlAviso, faltanEnAviso, fueraDelModelo, paginaAviso, seccionesAviso } from './avisoweb';
 import { correoPrimerosPasos, DIAS_PRIMEROS_PASOS } from './correobienvenida';
 import { aplicarDnsDominios } from './cloudflaredns';
@@ -127,7 +127,7 @@ import { escribirArchivo, leerArchivo, listarSitio, MAX_BYTES_SITIO } from './si
 import { webResponde } from './sondaweb';
 import { esProveedorDeCorreo } from './proveedorescorreo';
 import { ImageConfig, ServiceRow } from './types';
-import { id as newId, safeParse, slugify } from './util';
+import { id as newId, recortarTexto, safeParse, slugify } from './util';
 import { imagenServidorWeb } from './webestatica';
 
 // ---------------------------------------------------------------------------
@@ -308,7 +308,7 @@ export function recortarNombre(nombre: string, max: number): string {
   const limpio = nombre.trim().replace(/\s+/g, ' ');
   if (limpio.length <= max) return limpio;
   const corte = limpio.lastIndexOf(' ', max);
-  if (corte <= 0) return limpio.slice(0, max);
+  if (corte <= 0) return recortarTexto(limpio, max);
   // Sin «+» dentro del grupo: con muchos signos seguidos, la expresión tardaría horas.
   const entero = limpio.slice(0, corte).replace(/(?:[\s,;:·&-]|\s(?:y|e|o|u|de|del|la|las|el|los|en|para|con))+$/i, '');
   return entero || limpio.slice(0, corte);
@@ -530,7 +530,7 @@ export async function iniciarAltaDesdePresupuesto(quoteId: string, workspaceId: 
       workspaceId,
       quoteId,
       q.propuesta_slug ?? null,
-      (q.customer_name || ws.name).trim().slice(0, 160),
+      recortarTexto((q.customer_name || ws.name).trim(), 160),
       conDominio ? 'nuevo' : 'pendiente',
       hashToken(token),
       cifrarSecreto(token),
@@ -1548,13 +1548,17 @@ export async function completarTitular(a: AltaRow, e: EntradaTitular): Promise<A
   return getAlta(a.id)!;
 }
 
-/** Por qué no puede ser el dominio de un cliente, o null si puede serlo. */
+/**
+ * Por qué no puede ser el dominio de un cliente, o null si puede serlo. El
+ * texto no dice que ya está en Nubimio: confirmaría a cualquiera que ese
+ * negocio es cliente.
+ */
 function dominioPropioRechazado(a: AltaRow, dominio: string): AltaError | null {
   if (esProveedorDeCorreo(dominio)) return new AltaError(400, 'dominio_publico', `${dominio} es un servicio de correo, no un dominio propio. Escribe el dominio de tu negocio, por ejemplo «tunegocio.es». Si todavía no tienes uno, pide un dominio nuevo.`);
   // Los nombres de la plataforma y, si va a llevar la web, los que ya sirven otra. Con «Solo
   // correo», su web puede estar aquí: que el dominio es suyo lo comprueba la prueba de propiedad.
   if (dominioDeLaPlataforma(dominio) || (a.tipo === 'web' && domainClaimError([dominio], { projectId: '', serviceId: null, isAdmin: false }))) {
-    return new AltaError(409, 'dominio_en_uso', `${dominio} ya se utiliza en Nubimio. Comprueba que lo has escrito correctamente; si es tuyo, responde al correo que te hemos enviado.`);
+    return new AltaError(409, 'dominio_en_uso', `No podemos utilizar ${dominio}. Comprueba que esté bien escrito. Si es tuyo, responde al correo que te hemos enviado.`);
   }
   return null;
 }
@@ -1995,16 +1999,18 @@ async function correoEleccion(a: AltaRow, recordatorio: boolean): Promise<void> 
     const respuestas = faltan.length === 0 && buzonRespuestas();
     const perdido = nombrePerdido(a);
     const pago = perdido
-      ? `${perdido.nombre}, el nombre que elegiste, ${perdido.motivo}. No se ha comprado, y lo que ya has pagado se aplica al nombre nuevo.`
+      // Las condiciones le dejan elegir otro o pedir la devolución: se ofrecen siempre las dos (Legal, 22-12-2026).
+      ? `El dominio que elegiste, ${perdido.nombre}, ${perdido.motivo}. No se ha comprado. Puedes elegir otro, y el importe que ya has pagado se aplicará a él, o ${supportEmail() ? `escribirnos a ${supportEmail()}` : 'responder a este correo'} para que te devolvamos el importe del dominio.`
       : 'Hemos recibido tu pago.';
     const vuelta = vueltasDeEleccion(a);
+    const titulo = perdido ? `Elige otro dominio para tu ${conWeb ? 'web' : 'correo'}` : `Elige el nombre de tu ${conWeb ? 'web' : 'dominio'}`;
     await enviarImprescindible(
       a,
       {
-        subject: `${pre}Elige ${perdido ? 'otro' : 'el'} nombre ${perdido ? 'para' : 'de'} tu ${conWeb ? 'web' : 'dominio'}`,
+        subject: `${pre}${titulo}`,
         label: 'Dominio',
         preheader: opciones.length > 0 ? `Elige la dirección de tu ${conWeb ? 'web' : 'correo'} entre los nombres disponibles.` : `Escribe la dirección que quieres para tu ${conWeb ? 'web' : 'correo'}.`,
-        heading: `Elige ${perdido ? 'otro' : 'el'} nombre ${perdido ? 'para' : 'de'} tu ${conWeb ? 'web' : 'dominio'}`,
+        heading: titulo,
         paragraphs: [
           ...(opciones.length === 0
             ? [

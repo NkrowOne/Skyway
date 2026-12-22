@@ -25,6 +25,7 @@ import { config } from './config';
 import { getSetting, getWorkspace, negocioAll, negocioRun, setSetting } from './db';
 import { MailAttachment, MailError, MailMessage, sendMail } from './mailer';
 import { cachedInfo, getInfo, internalPanelUrl, mailwayConfigured, publicBaseConflict, readMailwayConfig } from './mailway';
+import { recortarTexto } from './util';
 
 // ---------------------------------------------------------------------------
 // Ajustes
@@ -463,7 +464,7 @@ async function enviarPorMailway(msg: MailMessage, meta: MailMeta, marca: { fromN
     subject: msg.subject,
     ...(html ? { html } : {}),
     ...(text ? { text } : {}),
-    ...(marca.fromName ? { fromName: marca.fromName.slice(0, 80) } : {}),
+    ...(marca.fromName ? { fromName: recortarTexto(marca.fromName, 80) } : {}),
     ...(respuestas[0] ? { replyTo: respuestas[0] } : {}),
     ...(adjuntos.length > 0
       ? {

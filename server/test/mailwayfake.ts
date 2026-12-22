@@ -999,6 +999,10 @@ export async function fakeFetch(input: string | URL | Request, init: RequestInit
     if (typeof b.displayName === 'string' && b.displayName.length > 80) {
       return badRequest('El nombre visible no puede superar los 80 caracteres.');
     }
+    // Medio emoji: el motor (Stalwart 1.3.1) rechaza la petición entera.
+    if (typeof b.displayName === 'string' && !(b.displayName as string & { isWellFormed(): boolean }).isWellFormed()) {
+      return json(502, { error: 'El motor de correo ha rechazado la operación: unexpected end of hex escape.', code: 'engine_error' });
+    }
     if (superaPlan(d.clientId, 'maxMailboxes')) return json(400, { error: 'Se ha alcanzado el máximo de buzones del plan.', code: 'plan_limit_reached' });
     if (mw.mailboxes.some((x) => x.domainId === d.id && x.localPart === localPart)) {
       return json(409, { error: `El buzón ${localPart}@${d.domain} ya existe.`, code: 'mailbox_exists' });
