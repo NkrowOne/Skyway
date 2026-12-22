@@ -65,6 +65,9 @@ vi.mock('../src/domains', async (importOriginal) => {
   };
 });
 
+// El DNS simulado ya apunta aquí: la web contesta.
+vi.mock('../src/sondaweb', () => ({ webResponde: async () => true }));
+
 const despliegues = vi.hoisted(() => ({ servicios: [] as string[] }));
 vi.mock('../src/deploy/deployer', async (importOriginal) => {
   const real = await importOriginal<typeof import('../src/deploy/deployer')>();
@@ -506,10 +509,9 @@ describe('página del dominio (portal)', () => {
     const tipos = () => r.json.alta.registros.map((x: Json) => `${x.tipo}:${x.para}`);
     // Sin su aviso legal, la web no se puede publicar: no se le dice que quite la que tiene.
     expect(tipos()).toEqual(['TXT:correo']);
-    const primero = correosA(email).find((c) => c.subject.includes(`Prepare el dominio ${d}`))!;
+    const primero = correosA(email).find((c) => c.subject.includes(`Prepara el dominio ${d}`))!;
     expect(primero.text).toContain(`No cambies todavía el registro MX de ${d}`);
     expect(primero.text).not.toContain('mail.example.com');
-    expect((await call('POST', `/api/portal/altas/${token}/propio`, portal, { dominio: 'otro.net' })).json.code).toBe('ya_elegido');
 
     // Aunque apunte aquí y sea suyo: sin las direcciones del cliente no hay buzones ni MX, ni correo que poner en el aviso.
     expect((await confirmarAviso(token)).status).toBe(200);
@@ -519,6 +521,8 @@ describe('página del dominio (portal)', () => {
     let a = altaDe(quoteId);
     expect(a.servicio_id).toBeNull();
     expect(a).toMatchObject({ estado: 'esperando_dns', fase: 'preparar', buzon_id: null });
+    // Comprobado que es suyo, ya no se cambia por otro.
+    expect((await call('POST', `/api/portal/altas/${token}/propio`, portal, { dominio: 'otro.net' })).json.code).toBe('ya_elegido');
 
     for (const [buzones, code] of [[['hola@otro.net'], 'buzones_invalidos'], [['con espacios'], 'buzones_invalidos'], [['configuration'], 'buzones_invalidos'], [['a', 'b'], 'demasiados_buzones'], [[], 'buzones_invalidos']] as const) {
       expect((await call('POST', `/api/portal/altas/${token}/buzones`, portal, { buzones })).json.code, String(buzones)).toBe(code);
@@ -533,7 +537,7 @@ describe('página del dominio (portal)', () => {
     expect(r.json.alta.registros[2]).toMatchObject({ prioridad: 10, valor: 'mail.example.com', listo: false });
     // Ningún enlace con la contraseña sale por la API: solo en el correo al cliente.
     expect(r.raw).not.toContain('/conectar/');
-    const segundo = correosA(email).find((c) => c.subject.includes(`Active el correo de ${d}`))!;
+    const segundo = correosA(email).find((c) => c.subject.includes(`Activa el correo de ${d}`))!;
     expect(segundo.text).toContain(`todo el correo de ${d} se recibirá en Nubimio`);
     expect(segundo.text).toContain('10 mail.example.com');
     expect(segundo.html).toContain('/conectar/');
@@ -872,7 +876,7 @@ describe('«Solo correo»', () => {
     const token = tokenDe(email);
 
 
-    const d = 'gestoriasol.es';
+    const d = 'gestoriasol-propio.es';
     const vista = await conDominio(token, d);
     expect(vista).toMatchObject({ tipo: 'correo', puedePedirNuevo: true, puedeIndicarBuzones: true, buzonesMax: 2 });
     expect(vista.registros.map((x: Json) => x.tipo)).toEqual(['TXT']);

@@ -87,7 +87,7 @@ export interface Titular {
   pais: string;
 }
 
-export type CodigoRegistrador = 'no_configurado' | 'no_disponible' | 'precio' | 'en_curso' | 'titular' | 'red' | 'proveedor';
+export type CodigoRegistrador = 'no_configurado' | 'no_disponible' | 'precio' | 'en_curso' | 'titular' | 'red' | 'proveedor' | 'saldo';
 
 export class RegistradorError extends Error {
   constructor(
@@ -265,6 +265,9 @@ export function registradorConfigurado(ext: 'es' | 'com'): boolean {
   // zona sigue en Cloudflare: en los dos casos hace falta Cloudflare.
   return !!credCloudflare();
 }
+
+/** Lo que puede tardar una compra en saber a qué registrador va. */
+const RESERVA_SIN_COMPRA_MS = 2 * 60_000;
 
 const DOMINIO_RE = /^(?!-)[a-z0-9-]{1,63}(?<!-)\.(es|com)$/;
 
@@ -493,7 +496,8 @@ function aContactoCf(t: Titular): CfContacto {
 interface FilaRegistro {
   id: string;
   dominio: string;
-  registrador: NombreRegistrador;
+  /** `pendiente`: reservado, sin saber todavía a quién se compra. */
+  registrador: NombreRegistrador | 'pendiente';
   estado: 'en_curso' | 'hecho' | 'fallido';
   precio_cents: number | null;
   referencia: string | null;
@@ -515,7 +519,7 @@ function fila(dominio: string): FilaRegistro | undefined {
 }
 
 function hecha(f: FilaRegistro): CompraHecha {
-  return { registrador: f.registrador, referencia: f.referencia, precioCents: f.precio_cents ?? 0, zonaId: f.zona_id };
+  return { registrador: f.registrador as NombreRegistrador, referencia: f.referencia, precioCents: f.precio_cents ?? 0, zonaId: f.zona_id };
 }
 
 function marcar(
@@ -626,7 +630,12 @@ export async function registrarDominio(i: {
     throw new RegistradorError(`${dominio} ya se ha comprado para otro cliente.`, 'no_disponible', false);
   }
   if (previa?.estado === 'hecho') return hecha(previa);
-  if (previa?.estado === 'en_curso') return reconciliar(previa);
+  if (previa?.estado === 'en_curso') {
+    if (previa.registrador !== 'pendiente') return reconciliar(previa);
+    // Se cortó antes de saber a quién comprar: no se ha pagado nada y no hay a quién preguntar.
+    if (Date.now() - previa.updated_at < RESERVA_SIN_COMPRA_MS) throw new RegistradorError('Otra pasada está comprando este dominio.', 'en_curso', true);
+    marcar(previa.id, { estado: 'fallido', ultimo_error: 'La compra no llegó a empezar.' });
+  }
 
   // 1. La reserva, antes de nada. La clave única del dominio y el UPDATE
   //    condicionado (`fallido` → `en_curso`) hacen que solo una pasada compre.
@@ -660,7 +669,25 @@ export async function registrarDominio(i: {
     throw new RegistradorError(msg, code, reintentable);
   };
   if (!disp || disp.motivo === 'error') fallar('No se ha podido comprobar el dominio justo antes de comprarlo.', 'red', true);
-  if (!disp.libre || !disp.registrador) fallar('El dominio ya no está disponible.', 'no_disponible', false);
+  if (!disp.libre || !disp.registrador) {
+    // Puede no estar libre porque una compra anterior de esta misma alta sí se hizo y tardó en constar.
+    if (previa && previa.alta_id === i.altaId) {
+      let nuestro: DominioEnCuenta | null = null;
+      try {
+        nuestro = await buscarEnRegistradores(dominio);
+      } catch (e) {
+        fallar(`No se ha podido comprobar si ${dominio} ya está comprado: ${(e as Error).message}`, 'red', true);
+      }
+      if (nuestro) {
+        const cfPropio = credCloudflare();
+        const zona = cfPropio ? await buscarZonaCf(cfPropio, dominio).catch(() => null) : null;
+        negocioRun('UPDATE registros_dominio SET registrador = ? WHERE id = ?', nuestro.registrador, filaId);
+        marcar(filaId, { estado: 'hecho', referencia: nuestro.referencia, zona_id: zona?.id ?? null, ultimo_error: null, ...(nuestro.expiraMs ? { expira_at: nuestro.expiraMs } : {}) });
+        return hecha(fila(dominio)!);
+      }
+    }
+    fallar('El dominio ya no está disponible.', 'no_disponible', false);
+  }
   if (disp.precioCents === null || disp.precioCents > i.maxCents) {
     fallar(`El dominio cuesta más del máximo autorizado (${disp.precioCents ?? '¿?'} > ${i.maxCents} céntimos).`, 'precio', false);
   }
@@ -692,14 +719,23 @@ export async function registrarDominio(i: {
     const dd = credDondominio()!;
     // Antes de pagar, el saldo: sin él, Dondominio rechaza la compra y el alta se queda esperando.
     const saldo = await saldoDondominio({ antesDeComprarCents: precio });
+    const avisoCompra = `dondominio_compra:${dominio}`;
     if (saldo !== null && saldo < precio) {
+      fireAlert({
+        severity: 'critical',
+        type: 'dondominio_saldo',
+        title: `Compra de ${dominio} detenida por falta de saldo`,
+        message: `El saldo de Dondominio es de ${euros(saldo)} y el dominio cuesta ${euros(precio)}. El cliente ya ha pagado. Recarga el saldo en el panel de Dondominio: la compra se vuelve a intentar cada media hora.`,
+        dedupeKey: avisoCompra,
+      });
       avisarAdminWhatsapp({
         clave: `dondominio:compra:${dominio}`,
         urgente: true,
         texto: `No se ha podido comprar ${dominio}: el saldo de Dondominio (${euros(saldo)}) no llega al precio (${euros(precio)}). Recargue el saldo; la compra se reintentará automáticamente.`,
       });
-      fallar(`Saldo insuficiente en Dondominio para comprar ${dominio}.`, 'proveedor', true);
+      fallar(`Saldo insuficiente en Dondominio para comprar ${dominio}.`, 'saldo', true);
     }
+    resolveAlertsByDedupe(avisoCompra);
     const zona = await asegurarZonaCf(cf, dominio);
     marcar(filaId, { zona_id: zona.id });
     const r = await registrarDd(dd, { dominio, titular: aTitularDd(i.titular), nameServers: zona.nameServers, premium: disp.premium });

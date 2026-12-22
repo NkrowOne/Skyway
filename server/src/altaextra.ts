@@ -26,6 +26,8 @@ const MOTIVO: Partial<Record<QuoteRow['status'], string>> = {
 function motivoDeCierre(a: AltaRow, now: number): string | null {
   const q = a.extra_quote_id ? getQuote(a.extra_quote_id) : null;
   if (!q) return now - a.updated_at > MARGEN_CREACION_MS ? 'no se ha llegado a crear' : null;
+  // Un corte entre crearlo y enviarlo lo deja en borrador: el cliente nunca lo ha recibido.
+  if (q.status === 'draft' && now - a.updated_at > MARGEN_CREACION_MS) return 'no se ha llegado a enviar';
   return q.paid_at ? null : (MOTIVO[q.status] ?? null);
 }
 
@@ -74,27 +76,26 @@ export function liberarPagosExtra(now = Date.now()): number {
 }
 
 /**
- * Se ha cobrado un presupuesto que un alta ya había dejado atrás (se pagó tarde
- * o la administración lo volvió a enviar). No se compra nada solo: se avisa.
+ * Se ha cobrado un dominio que ningún alta espera: se pagó tarde, el alta se
+ * canceló o el presupuesto se hizo a mano. No se compra nada: se avisa siempre,
+ * porque el cliente ya ha pagado. El dominio que va en el presupuesto del alta
+ * no cuenta: de ese se ocupa ella. Devuelve si ha avisado.
  */
 export function avisarExtraTardio(quoteId: string): boolean {
   const q = getQuote(quoteId);
-  if (!q) return false;
-  const e = negocioGet<{ alta_id: string; negocio: string; workspace_id: string }>(
-    `SELECT e.alta_id, a.negocio, a.workspace_id FROM altas_web_eventos e JOIN altas_web a ON a.id = e.alta_id
-      WHERE e.tipo = 'extra_cerrado' AND a.workspace_id = ? AND instr(e.mensaje, ?) > 0 LIMIT 1`,
-    q.workspace_id,
-    `(${q.number})`,
-  );
-  if (!e) return false;
+  if (!q?.workspace_id) return false;
+  if (negocioGet("SELECT 1 FROM altas_web WHERE quote_id = ? AND estado <> 'cancelada'", quoteId)) return false;
+  // Va en el presupuesto de un alta que todavía no ha empezado.
+  if (negocioGet("SELECT 1 FROM provision_jobs WHERE quote_id = ? AND kind IN ('web', 'mailboxes') AND status = 'pending'", quoteId)) return false;
+  const a = negocioGet<{ id: string }>('SELECT id FROM altas_web WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 1', q.workspace_id);
   fireWorkspaceAlert({
     severity: 'critical',
-    workspaceId: e.workspace_id,
+    workspaceId: q.workspace_id,
     type: 'quote_alta_extra_tardio',
-    title: `Cobro de un dominio que el alta ya no espera: ${q.number}`,
-    message: `${e.negocio} ha pagado un presupuesto de dominio que se había cerrado. No se ha comprado ningún dominio.`,
+    title: `Cobro de un dominio que ningún alta espera: ${q.number}`,
+    message: `${q.customer_name} ha pagado un presupuesto de dominio que no corresponde a ningún alta en curso. No se ha comprado ningún dominio.`,
     explanation: 'Revisa el alta en «Altas web» y acuerda con el cliente el nombre o la devolución del importe.',
-    dedupeKey: `alta_web:${e.alta_id}:extra_tardio:${q.id}`,
+    dedupeKey: `${a ? `alta_web:${a.id}` : 'dominio'}:extra_tardio:${q.id}`,
   });
   return true;
 }

@@ -545,7 +545,9 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
     `buzonesMax`. `faltan: true` si utiliza más de las contratadas: el alta se
     para y avisa a la administración.
   - La vista lleva, desde la 0.51, `tipo` (`web` o `correo`), `fase` (`preparar`
-    o `cambiar`), `puedeIndicarBuzones`, `puedePedirNuevo`, `buzones` y
+    o `cambiar`), `puedeIndicarBuzones`, `puedePedirNuevo`,
+    `puedeCorregirDominio` (escribió mal su dominio y puede repetir `…/propio`),
+    `nombrePerdido` (el nombre que eligió y ya no se puede comprar), `buzones` y
     `buzonesMax`. Los registros MX y los demás del correo solo aparecen en
     `cambiar`, con los buzones ya creados. `registros[].sustituye` marca el que
     reemplaza al que ya existe (el SPF).

@@ -6184,6 +6184,23 @@ function ensureAltaWebSchema(): void {
   // corresponde) o `no_enviar` (el cliente no lo quiere), y el último intento.
   ensureColumn('altas_web', 'primeros_pasos', 'TEXT');
   ensureColumn('altas_web', 'primeros_pasos_at', 'INTEGER');
+  // Cuándo quedó entera y desplegada la web, y cuándo se puso su DNS en Cloudflare:
+  // sin la fecha, el paso se repite (un corte a mitad dejaba la web sin archivos).
+  ensureColumn('altas_web', 'web_at', 'INTEGER');
+  ensureColumn('altas_web', 'dns_web_at', 'INTEGER');
+  // Desde cuándo se está publicando y cuándo se avisó a la administración del retraso.
+  ensureColumn('altas_web', 'publicando_at', 'INTEGER');
+  ensureColumn('altas_web', 'retraso_avisado_at', 'INTEGER');
+  // Sobrecostes ya cobrados: si el nombre se pierde antes de comprarlo, valen para el siguiente.
+  ensureColumn('altas_web', 'sobrecoste_pagado_cents', 'INTEGER NOT NULL DEFAULT 0');
+  // Las altas anteriores a estas columnas: su historial dice hasta dónde llegaron.
+  db.exec(`
+    UPDATE altas_web SET web_at = (SELECT MAX(created_at) FROM altas_web_eventos e WHERE e.alta_id = altas_web.id AND e.tipo = 'web')
+     WHERE web_at IS NULL AND servicio_id IS NOT NULL;
+    UPDATE altas_web SET dns_web_at = (SELECT MAX(created_at) FROM altas_web_eventos e WHERE e.alta_id = altas_web.id AND e.tipo = 'dns_web' AND e.mensaje LIKE 'DNS de la web creado%')
+     WHERE dns_web_at IS NULL AND web_at IS NOT NULL;
+    UPDATE altas_web SET publicando_at = updated_at WHERE publicando_at IS NULL AND estado = 'publicando';
+  `);
 }
 
 

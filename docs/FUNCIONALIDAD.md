@@ -4111,6 +4111,26 @@ seguir: repetir no duplica nada.
   aparte del dominio se cancela, se rechaza o caduca sin pagar, el alta vuelve a
   `esperando_dominio` y el cliente recibe otra vez el correo para elegir
   (`altaextra.ts`).
+- **Cortes y reanudación**: cualquier paso se puede cortar y repetir. La web
+  cuenta como hecha solo con `web_at` (archivos enteros y despliegue pedido) y su
+  DNS con `dns_web_at`; un despliegue fallido se repite. La intención de crear un
+  buzón se anota antes de pedirlo: si Mailway responde que ya existe, se recupera
+  el de esta alta, y uno que el cliente ya utilizaba conserva su contraseña. Con
+  Mailway detenido, la web se publica igual. `altaweb-cortes.test.ts` corta cada
+  operación externa antes y después de hacerla: una operación nueva se añade ahí.
+- **`hecho` es lo comprobado**: la web contesta en su dominio (`sondaweb.ts`), el
+  DNS del correo está completo y el cliente ha recibido el correo final. Un correo
+  imprescindible que no sale se reintenta; el alta no avanza sin él.
+- **Avisos de retraso** (`alta_web_retraso:<alta>`): uno por paso, al cuarto
+  intento fallido o a las 6 horas publicando, con lo que falta. No cuenta la
+  espera al cliente. Se cierra al resolverse.
+- **El nombre se pierde antes de comprarlo** (ocupado o más caro que el tope): el
+  alta vuelve a la elección y el cliente recibe otros nombres. Un sobrecoste ya
+  cobrado (`sobrecoste_pagado_cents`) se descuenta del siguiente y la
+  administración recibe un aviso para revisar la diferencia.
+- **Sin saldo en Dondominio**: la compra se repite cada media hora sin límite de
+  intentos, con una alerta crítica hasta la recarga.
+- **Dominio cobrado que ningún alta espera**: avisa siempre (`avisarExtraTardio`).
 - **Modo**: `nuevo` (con la línea «Dominio nuevo», tipo `domain`), `propio` (el
   cliente ya tiene dominio) o `pendiente` (aún no lo ha dicho). El cliente
   elige en `/dominio/<token>` de la web o respondiendo al correo.
@@ -4139,6 +4159,12 @@ seguir: repetir no duplica nada.
   no se publica hasta que el DNS apunta aquí **y** Mailway ha comprobado la
   propiedad del dominio. El dominio se reclama con la regla de un cliente
   (`isAdmin: false`). Skyway nunca escribe en su DNS: le manda los datos.
+  Un servicio de correo público (gmail.com) o un nombre de la plataforma se
+  rechaza al escribirlo. El dominio no se crea en Mailway hasta que el cliente
+  demuestra que es suyo (`GET /api/integrations/propiedad`, Mailway con
+  `propiedadPrevia`): uno creado es local para el motor y dejaría de salir el
+  correo dirigido a él. Hasta entonces el cliente lo puede corregir
+  (`puedeCorregirDominio`, la misma ruta `/propio`).
 - **El correo del dominio propio va en dos fases**, porque cambiar el MX trae
   aquí todo el correo del dominio y una dirección sin buzón devolvería los
   mensajes. `preparar`: el cliente recibe los registros de la web y el TXT de
