@@ -4295,7 +4295,9 @@ de la anterior enviado para la factura vencida más antigua (tabla
 antes de 7 días desde el envío. Si el plazo se cumple sin aviso, también con
 `emailOnOverdue` desactivado, no se suspende y queda la alerta interna
 `overdue_held`. La factura de un pedido que espera al cobro para empezar no
-entra en la morosidad: sigue su propio recorrido (`docs/PRESUPUESTOS.md`). Las
+entra en la morosidad: sigue su propio recorrido (`docs/PRESUPUESTOS.md`). Su
+abono tampoco, para que no tape otra deuda vencida, salvo que la factura se
+hubiera cobrado. Las
 cuentas exentas (`dunning_exempt`) no entran en ninguna etapa ni reciben avisos. Al **cobrarse** (webhook de Stripe o marca manual)
 se **reactiva** automáticamente si ya no queda ninguna factura vencida (tras
 una cancelación vuelven la web y el correo; las claves y las suscripciones
