@@ -53,6 +53,7 @@ import {
   updateWorkspace,
 } from '../src/db';
 import { RUTAS_GESTION } from '../src/gestionauth';
+import { archivarDocumento, getDocumento, leerFichero, subirDocumento } from '../src/documentos';
 import { importarSupresionesTrasRestaurar, revisarSupresiones, supresionesTick } from '../src/supresion';
 import type { WorkspaceRow } from '../src/types';
 import { hashPassword, randomToken } from '../src/util';
@@ -387,6 +388,39 @@ describe('suprimir', () => {
     expect(cert.formal).toBe(true);
     expect(cert.paragraphs.join(' ')).toContain('copias de seguridad');
     expect(cert.paragraphs.join(' ')).toContain('Ley 25/2007');
+  });
+
+  it('contratos: se queda bloqueado lo que prueba el contrato y se borra el resto, con sus PDF; el alta y las respuestas se vacían', async () => {
+    const ws = cuenta('Con contratos');
+    const actor = { nombre: 'admin', userId: null, ip: '', ua: '' };
+    const subir = (titulo: string) => subirDocumento({ workspaceId: ws.id, tipo: 'otro', titulo, notas: 'NOTA INTERNA', pdf: Buffer.from('%PDF-1.4\n%%EOF\n') }, actor);
+    const archivado = await subir('Contrato en papel');
+    archivarDocumento(archivado.id, true, actor);
+    const borrador = await subir('Sin enviar');
+    const reclamado = await subir('Con reclamación');
+    negocioRun("UPDATE documentos SET estado = 'anulado', conservar = 1 WHERE id = ?", reclamado.id);
+    negocioRun("INSERT INTO captacion_oportunidades (id, slug, nombre, estado, datos, created_at, updated_at) VALUES ('cop_doc', 'con-contratos', 'Con contratos', 'aceptada', '{\"tel\":\"600\"}', 1, 1)");
+    negocioRun(
+      "INSERT INTO captacion_respuestas (id, uso, jmap_id, slug, tipo, recibida_at, created_at, resumen, borrador) VALUES ('cre_doc', 'captacion', 'j1', 'con-contratos', 'respuesta', 1, 1, 'Quiere la web', 'cifrado')",
+    );
+    negocioRun(
+      `INSERT INTO altas_web (id, workspace_id, quote_id, propuesta_slug, negocio, token_hash, buzones, buzones_creados, created_at, updated_at)
+       VALUES ('alt_doc', ?, 'quo_doc', 'con-contratos', 'Con contratos', 'h_doc', '["ana"]', '[{"email":"ana@x.test"}]', 1, 1)`,
+      ws.id,
+    );
+
+    expect((await terminarYSuprimir(ws)).json.supresion).toMatchObject({ estado: 'hecha' });
+
+    expect(getDocumento(archivado.id)).toMatchObject({ estado: 'archivado', notas: '', visible: 0 });
+    expect((await leerFichero(archivado.id, 'original')).subarray(0, 5).toString()).toBe('%PDF-');
+    expect(getDocumento(reclamado.id).conservar).toBe(1);
+    expect(() => getDocumento(borrador.id)).toThrow();
+    await expect(leerFichero(borrador.id, 'original')).rejects.toThrow();
+    expect(negocioGet("SELECT nombre, datos FROM captacion_oportunidades WHERE id = 'cop_doc'")).toEqual({ nombre: 'Suprimida', datos: '{}' });
+    expect(negocioGet("SELECT resumen, borrador FROM captacion_respuestas WHERE id = 'cre_doc'")).toEqual({ resumen: null, borrador: null });
+    expect(negocioGet("SELECT negocio, buzones, buzones_creados FROM altas_web WHERE id = 'alt_doc'")).toEqual({ negocio: '', buzones: null, buzones_creados: '[]' });
+    const cert = correo.enviados.find((m) => m.kind === 'legal_supresion')!;
+    expect(cert.paragraphs.join(' ')).toContain('contratos y documentos firmados');
   });
 
   it('con deuda: conserva bloqueados los datos para cobrar', async () => {

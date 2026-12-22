@@ -33,7 +33,7 @@
  *    d. Certificado: fila en `supresiones` y correo de usted al contacto que
  *       se guardó antes de borrar nada. Una vez enviado, la fila se queda sin
  *       el contacto ni el nombre: solo el código de cliente (Ciberseguridad).
- * Se conservan `aceptaciones_legales` (5 años), `audit_log` (12 meses, solo
+ * Se conservan `aceptaciones_legales` y los documentos firmados (5 años), `audit_log` (12 meses, solo
  * administración), las facturas (6 años) y `captacion_bajas` (huella).
  *
  * Tras restaurar una copia, `revisarSupresiones` vuelve a abrir las supresiones
@@ -71,6 +71,7 @@ import {
 } from './mailway';
 import { countPendingProvisionJobs } from './provision';
 import { PurgeBlockedError, purgeProject } from './purge';
+import { suprimirDocumentos } from './documentos';
 import { finDeContrato, reanudarContratos, registrarFinContrato } from './legal';
 import { WorkspaceRow } from './types';
 import { id as newId } from './util';
@@ -437,6 +438,10 @@ async function pasoProyectos(workspaceId: string): Promise<NonNullable<Pasos['pr
   return { hecho: true, proyectos: proyectos.length };
 }
 
+/** Las propuestas de captación de las que nació la cuenta: por su alta o por un presupuesto. */
+const SLUGS_DE_LA_CUENTA = `SELECT propuesta_slug FROM altas_web WHERE workspace_id = ? AND propuesta_slug IS NOT NULL
+  UNION SELECT propuesta_slug FROM quotes WHERE workspace_id = ? AND propuesta_slug IS NOT NULL`;
+
 /** Lo que se borra o se vacía siempre, haya facturas o no. */
 function vaciarDatosPersonales(s: SupresionRow, conservarCobro: boolean): void {
   const ws = s.workspace_id;
@@ -464,10 +469,12 @@ function vaciarDatosPersonales(s: SupresionRow, conservarCobro: boolean): void {
   negocioRun("UPDATE mail_log SET to_addr = '', subject = '' WHERE workspace_id = ?", ws);
   // La oportunidad de captación de la que nació (Arquitecto, punto 4). Las bajas no se tocan.
   negocioRun(
-    "UPDATE captacion_oportunidades SET nombre = 'Suprimida', datos = '{}' WHERE slug IN (SELECT propuesta_slug FROM altas_web WHERE workspace_id = ? AND propuesta_slug IS NOT NULL)",
+    `UPDATE captacion_oportunidades SET nombre = 'Suprimida', datos = '{}' WHERE slug IN (${SLUGS_DE_LA_CUENTA})`,
+    ws,
     ws,
   );
-  negocioRun("UPDATE altas_web SET negocio = '', municipio = NULL, buzon = NULL, token_enc = NULL WHERE workspace_id = ?", ws);
+  negocioRun(`UPDATE captacion_respuestas SET resumen = NULL, borrador = NULL WHERE slug IN (${SLUGS_DE_LA_CUENTA})`, ws, ws);
+  negocioRun("UPDATE altas_web SET negocio = '', municipio = NULL, buzon = NULL, buzones = NULL, buzones_creados = '[]', token_enc = NULL WHERE workspace_id = ?", ws);
 }
 
 /** Devuelve true si la cuenta queda anonimizada (con facturas o deuda) y false si se elimina. */
@@ -475,6 +482,7 @@ function pasoDatos(s: SupresionRow): boolean {
   const ws = getWorkspace(s.workspace_id);
   const conFacturas = workspaceHasInvoices(s.workspace_id, true);
   const conDeuda = tieneDeuda(s.workspace_id);
+  suprimirDocumentos(s.workspace_id); // fuera de la transacción: también borra ficheros
   transaction(() => {
     vaciarDatosPersonales(s, conDeuda);
     if (!ws) return;
@@ -519,6 +527,9 @@ async function cerrarSupresion(s: SupresionRow, ahora = Date.now()): Promise<voi
   negocioRun('UPDATE supresiones SET contacto = NULL, nombre = ?, entrega = ? WHERE id = ?', NOMBRE_SUPRIMIDO, entrega, f.id);
 }
 
+const tieneDocumentos = (workspaceId: string): boolean =>
+  !!negocioGet('SELECT 1 AS n FROM documentos WHERE workspace_id = ? LIMIT 1', workspaceId);
+
 /** Certificado de supresión: correo de usted al contacto guardado antes de borrar. */
 async function enviarCertificado(s: SupresionRow): Promise<void> {
   if (!s.contacto || !mailReady()) return;
@@ -535,6 +546,7 @@ async function enviarCertificado(s: SupresionRow): Promise<void> {
   const conservado = [
     'Las facturas, bloqueadas durante 6 años (Código de Comercio, art. 30).',
     'La aceptación del contrato de encargo y de las condiciones de dominios, bloqueada durante 5 años (Código Civil, art. 1964.2).',
+    ...(tieneDocumentos(s.workspace_id) ? ['Los contratos y documentos firmados, bloqueados durante 5 años por el mismo motivo.'] : []),
     ...(s.deuda
       ? ['Mientras haya importes pendientes, los datos necesarios para reclamarlos (nombre, NIF, dirección, correo y presupuestos aceptados), bloqueados hasta el cobro o como máximo 5 años.']
       : []),
@@ -552,7 +564,7 @@ async function enviarCertificado(s: SupresionRow): Promise<void> {
       `Le confirmamos que el ${fechaEs(hecha)} se suprimieron los datos de la cuenta «${s.nombre}» en ${brandName()}.`,
       `Se ha suprimido: ${borrado.join(' ')}`,
       `Se conserva, bloqueado y solo para cumplir la ley: ${conservado.join(' ')}`,
-      `Las copias de seguridad caducan solas: como tarde el ${fechaEs(hecha + DIAS_COPIAS * DAY_MS)} no quedará ningún dato en ellas. Si antes hubiera que restaurar una copia, la supresión se vuelve a aplicar.`,
+      `Las copias de seguridad caducan automáticamente: como tarde el ${fechaEs(hecha + DIAS_COPIAS * DAY_MS)} no quedará ningún dato en ellas. Si antes hubiera que restaurar una copia, la supresión se vuelve a aplicar.`,
       'Los dominios registrados a su nombre siguen siendo suyos: si no los ha trasladado, puede pedirnos el código de traslado respondiendo a este correo.',
     ],
     details: [

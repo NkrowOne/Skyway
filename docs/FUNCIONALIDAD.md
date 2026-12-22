@@ -8,7 +8,7 @@
 > repos de GitHub y bases de datos sobre Docker, en un único servidor, con panel
 > web, métricas en vivo, dominios con TLS, backups y alertas.
 >
-> Versión de este documento: 0.51.0. Si el código y este documento discrepan,
+> Versión de este documento: 0.55.0. Si el código y este documento discrepan,
 > gana el código (`server/src/`).
 
 ---
@@ -1356,8 +1356,11 @@ Pasos, en este orden e idempotentes (`pasos` en la fila):
 3. **Datos**: se borran las personas (y con ellas sesiones, llaves, códigos y
    enlaces), WhatsApp, las claves de IA y los avisos; se vacían los datos
    personales de solicitudes, presupuestos (salvo los aceptados si hay deuda,
-   con sus versiones y eventos), `mail_log`, `altas_web` y la oportunidad de
-   captación de la que nació. Con facturas emitidas, la cuenta se anonimiza
+   con sus versiones y eventos), `mail_log`, `altas_web` (también las
+   direcciones y los enlaces de sus buzones) y la oportunidad de captación de la
+   que nació, con sus respuestas. De los documentos (`suprimirDocumentos`) solo
+   se quedan los que firmó el cliente, los archivados y los que tienen una
+   reclamación abierta, sin notas ni acceso; el resto se borra con sus PDF. Con facturas emitidas, la cuenta se anonimiza
    («Cliente suprimido ‹código›») y queda suspendida; con deuda conserva,
    bloqueados, nombre, NIF, dirección y correo hasta el cobro o 5 años (CC
    art. 1964.2). Sin facturas ni deuda, la cuenta se elimina.
@@ -1369,7 +1372,7 @@ Pasos, en este orden e idempotentes (`pasos` en la fila):
    correo: queda el código de cliente. La
    auditoría lleva siempre el código, nunca el nombre.
 
-Se conservan `aceptaciones_legales`, `audit_log`, las facturas y
+Se conservan `aceptaciones_legales`, los documentos firmados, `audit_log`, las facturas y
 `captacion_bajas`. La tabla `supresiones` (sin clave foránea) es el registro de
 lo hecho (art. 5.2).
 
