@@ -1,0 +1,447 @@
+/**
+ * De la oportunidad al cliente: presupuesto, respuestas de los buzones (solo
+ * lectura), embudo y cierre. El servidor JMAP es un doble que apunta qué
+ * métodos se le piden; Docker está sustituido y lo que se borra se comprueba.
+ */
+import type { FastifyInstance } from 'fastify';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const docker = vi.hoisted(() => ({ disponible: true, borrados: [] as string[] }));
+vi.mock('../src/docker/client', async (original) => ({
+  ...(await original<typeof import('../src/docker/client')>()),
+  dockerAvailable: vi.fn(async () => docker.disponible),
+}));
+vi.mock('../src/purge', async (original) => ({
+  ...(await original<typeof import('../src/purge')>()),
+  purgeService: vi.fn(async (_p: unknown, s: { id: string; slug: string }) => {
+    docker.borrados.push(s.slug);
+    (await import('../src/db')).deleteService(s.id);
+    return { volumes: [], images: 0, backups: 0, warnings: [] };
+  }),
+}));
+
+import { buildApp } from '../src/app';
+import { hashCaptacion } from '../src/captacionauth';
+import { huellaBaja } from '../src/captacionbajas';
+import { cierreCaptacionTick } from '../src/captacioncircuito';
+import { METODOS_LECTURA, pideBaja, respuestasCaptacionTick } from '../src/captacionrespuestas';
+import {
+  closeDb,
+  createProduct,
+  createProject,
+  createService,
+  existeCaptacionBaja,
+  getCaptacionOportunidad,
+  getSetting,
+  guardarCaptacionOportunidad,
+  initDb,
+  insertCaptacionKey,
+  listAlerts,
+  listAudit,
+  negocioRun,
+  updateProduct,
+} from '../src/db';
+import { RUTAS_GESTION } from '../src/gestionauth';
+import { getQuote } from '../src/quotes';
+import { randomToken } from '../src/util';
+import { MW_BASE, MW_TOKEN, fakeFetch, mw } from './mailwayfake';
+
+type Json = any;
+const DIA = 86_400_000;
+const SAME_ORIGIN = { 'sec-fetch-site': 'same-origin' };
+let app: FastifyInstance;
+let adminCookie = '';
+let claveLee = '';
+let claveSinPermiso = '';
+let maquetas = '';
+const admin = () => ({ cookie: adminCookie, ...SAME_ORIGIN });
+const con = (clave: string) => ({ authorization: `Bearer ${clave}` });
+
+async function call(method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, headers: Record<string, string>, body?: unknown) {
+  const r = await app.inject({
+    method,
+    url,
+    headers: body === undefined ? headers : { ...headers, 'content-type': 'application/json' },
+    payload: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return { status: r.statusCode, body: r.body, json: r.json() as Json };
+}
+
+// ---------- el buzón ----------
+
+interface CorreoFalso {
+  id: string;
+  buzon: string;
+  de: string;
+  asunto: string;
+  texto: string;
+  at: number;
+  auto?: string;
+  dmarc?: boolean;
+}
+const jmap = { correos: [] as CorreoFalso[], metodos: [] as string[], caido: false };
+
+async function jmapFalso(url: string, init?: RequestInit): Promise<Response> {
+  if (jmap.caido) return new Response('{}', { status: 503 });
+  const usuario = Buffer.from(String((init?.headers as Record<string, string>).Authorization).slice(6), 'base64').toString().split(':')[0];
+  if (url.endsWith('/.well-known/jmap')) {
+    return Response.json({ apiUrl: 'https://mail.example.com/jmap/', primaryAccounts: { 'urn:ietf:params:jmap:mail': usuario } });
+  }
+  let ids: string[] = [];
+  const out = (JSON.parse(String(init?.body)).methodCalls as [string, Json, string][]).map(([metodo, args, tag]) => {
+    jmap.metodos.push(metodo);
+    if (metodo === 'Mailbox/query') return [metodo, { ids: ['inbox'] }, tag];
+    if (metodo === 'Email/query') {
+      ids = jmap.correos
+        .filter((c) => c.buzon === usuario && c.at >= Date.parse(args.filter.after))
+        .sort((a, b) => a.at - b.at)
+        .slice(args.position, args.position + args.limit)
+        .map((c) => c.id);
+      return [metodo, { ids }, tag];
+    }
+    const pedidos: string[] = args.ids ?? ids;
+    const list = jmap.correos
+      .filter((c) => c.buzon === usuario && pedidos.includes(c.id))
+      .map((c) => ({
+        id: c.id,
+        from: [{ email: c.de }],
+        subject: c.asunto,
+        receivedAt: new Date(c.at).toISOString(),
+        messageId: [`${c.id}@cliente.es`],
+        references: ['propuesta@web.nubimio.test'],
+        hasAttachment: false,
+        textBody: [{ partId: '1' }],
+        htmlBody: [],
+        bodyValues: { 1: { value: c.texto } },
+        'header:Authentication-Results:asText:all': [c.dmarc === false ? 'dmarc=fail' : 'dmarc=pass'],
+        'header:Auto-Submitted:asText': c.auto ?? null,
+      }));
+    return [metodo, { list }, tag];
+  });
+  return Response.json({ methodResponses: out });
+}
+
+const RESPUESTAS = 'respuestas@nubimio.test';
+const SOPORTE = 'soporte@nubimio.test';
+let n = 0;
+const llega = (c: Partial<CorreoFalso> & { de: string }): string => {
+  const id = `m${++n}`;
+  jmap.correos.push({ id, buzon: RESPUESTAS, asunto: 'Re: Su web', texto: 'Me interesa, ¿hablamos?', at: Date.now() - 1000, ...c });
+  return id;
+};
+
+function oportunidad(slug: string, estado: string, datos: Record<string, unknown> = {}, presentadaHace?: number) {
+  guardarCaptacionOportunidad({ slug, id_fuente: `osm:${slug}`, nombre: `Negocio ${slug}`, estado, datos: JSON.stringify({ correo: `hola@${slug}.es`, ...datos }) });
+  if (presentadaHace !== undefined) negocioRun('UPDATE captacion_oportunidades SET presentada_at = ? WHERE slug = ?', Date.now() - presentadaHace, slug);
+}
+const maqueta = (slug: string) =>
+  createService(maquetas, `maqueta-${slug}`, `maqueta-${slug}`, 'image', { image: 'nginx', port: 80, staticSite: {}, domains: [`${slug}.propuestas.nubimio.test`] }).id;
+/** `createProduct` no guarda lo que activa ni la cuota aplazada: van aparte, como en la ruta. */
+function producto(p: Parameters<typeof createProduct>[0]) {
+  const { provision, first_charge_months } = p;
+  const row = createProduct(p);
+  updateProduct(row.id, { ...(provision ? { provision } : {}), first_charge_months: first_charge_months ?? 0 });
+  return row;
+}
+const estado = (slug: string) => getCaptacionOportunidad(slug)!.estado;
+const pendientes = async (extra = '') => (await call('GET', `/api/captacion/respuestas${extra}`, con(claveLee))).json.respuestas as Json[];
+
+beforeAll(async () => {
+  initDb();
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((url: string | URL, init?: RequestInit) => (String(url).startsWith('https://mail.example.com/') ? jmapFalso(String(url), init) : fakeFetch(url as string, init as never))),
+  );
+  app = buildApp();
+  await app.ready();
+  const setup = await app.inject({ method: 'POST', url: '/api/auth/setup', payload: { email: 'admin@example.com', password: 'contraseña1' }, headers: SAME_ORIGIN });
+  adminCookie = String(setup.headers['set-cookie']).split(';')[0];
+  expect((await call('PUT', '/api/mailway/config', admin(), { baseUrl: MW_BASE, token: MW_TOKEN })).status).toBe(200);
+  mw.clients.push({ id: 'cli_n', name: 'Nubimio', slug: 'nubimio', externalRef: null, suspended: false, planId: 'pln_1' });
+  mw.domains.push({ id: 'dom_n', clientId: 'cli_n', domain: 'nubimio.test', status: 'active', ownershipVerifiedAt: 1 });
+  for (const localPart of ['respuestas', 'soporte']) {
+    mw.mailboxes.push({ id: `mbx_${localPart}`, domainId: 'dom_n', domain: 'nubimio.test', localPart, email: `${localPart}@nubimio.test`, displayName: '', quotaMb: 1024, status: 'active', usedBytes: 0 });
+  }
+  const clave = (name: string, lee: number) => {
+    const secreto = `skc_${randomToken(24)}`;
+    insertCaptacionKey({ name, key_hash: hashCaptacion(secreto), prefix: secreto.slice(0, 12), created_by: null, expires_at: Date.now() + DIA, lee_respuestas: lee });
+    return secreto;
+  };
+  claveLee = clave('Atención', 1);
+  claveSinPermiso = clave('Prospección', 0);
+  maquetas = createProject('Maquetas', 'maquetas').id;
+});
+
+afterAll(async () => {
+  await app.close();
+  closeDb();
+});
+
+beforeEach(() => {
+  docker.disponible = true;
+  docker.borrados.length = 0;
+  jmap.caido = false;
+});
+
+describe('presupuesto de una oportunidad', () => {
+  const crear = (slug: string, body: Json = {}) => call('POST', `/api/captacion-admin/oportunidades/${slug}/presupuesto`, admin(), body);
+
+  it('sin los productos en el catálogo lo dice y no crea nada', async () => {
+    oportunidad('pack', 'maqueta', { telefono: '600 000 000', direccion: 'Calle Mayor, 1' });
+    const r = await crear('pack');
+    expect(r.status).toBe(409);
+    expect(r.json.code).toBe('catalogo_incompleto');
+  });
+
+  it('Pack: alta y renovación aplazada, con los datos del negocio y su maqueta', async () => {
+    producto({ name: 'Pack Arranque', price_cents: 12000, interval: 'one_off', provision: '{"kind":"web"}' });
+    producto({ name: 'Dominio nuevo', price_cents: 2000, interval: 'one_off', provision: '{"kind":"domain"}' });
+    producto({ name: 'Renovación Pack Arranque', price_cents: 3000, interval: 'yearly', first_charge_months: 12 });
+    const r = await crear('pack', { dominioNuevo: true });
+    expect(r.status, r.body).toBe(201);
+    const q = getQuote(r.json.quote.id)!;
+    expect(q).toMatchObject({ status: 'draft', customer_name: 'Negocio pack', email: 'hola@pack.es', phone: '600 000 000', address: 'Calle Mayor, 1', propuesta_slug: 'pack' });
+    expect(JSON.parse(q.lines).map((l: Json) => [l.unitCents, l.period, l.firstChargeMonths ?? 0])).toEqual([
+      [12000, 'once', 0],
+      [2000, 'once', 0],
+      [3000, 'yearly', 12],
+    ]);
+  });
+
+  it('pulsar dos veces devuelve el mismo; con el anterior cancelado, uno nuevo', async () => {
+    const uno = await crear('pack');
+    expect(uno.status).toBe(200);
+    expect(uno.json.creado).toBe(false);
+    negocioRun("UPDATE quotes SET status = 'cancelled' WHERE id = ?", uno.json.quote.id);
+    const otro = await crear('pack');
+    expect(otro.status).toBe(201);
+    expect(otro.json.quote.id).not.toBe(uno.json.quote.id);
+  });
+
+  it('«Solo correo»: alta y buzones desde el primer año, con sus condiciones y no las de la web', async () => {
+    oportunidad('gmail', 'nueva', { correo: 'negocio@gmail.com', web: 'https://gmail-negocio.es', segmento: 'A' });
+    producto({ name: 'Solo correo: alta', price_cents: 4900, interval: 'one_off' });
+    const buzon = producto({ name: 'Solo correo: buzón al año', price_cents: 1500, interval: 'yearly', first_charge_months: 12, provision: '{"kind":"mailboxes"}' });
+    const mal = await crear('gmail', { oferta: 'correo', buzones: 3 });
+    expect(mal.json.code).toBe('catalogo_incompleto');
+    updateProduct(buzon.id, { first_charge_months: 0 });
+    await call('PUT', '/api/quotes/settings', admin(), { defaultTerms: 'La web de 120 €.' });
+    const r = await crear('gmail', { oferta: 'correo', buzones: 3 });
+    expect(r.status, r.body).toBe(201);
+    const q = getQuote(r.json.quote.id)!;
+    expect(JSON.parse(q.lines).map((l: Json) => [l.qty, l.unitCents, l.period])).toEqual([
+      [1, 4900, 'once'],
+      [3, 1500, 'yearly'],
+    ]);
+    expect(q.terms).toContain('15 € + IVA cada uno al año, también el primer año');
+    expect(q.terms).not.toContain('120 €');
+    expect((await crear('gmail', { oferta: 'correo', buzones: 6 })).status).toBe(400);
+  });
+
+  it('un negocio de baja o que no existe no tiene presupuesto', async () => {
+    oportunidad('no-escribir', 'presentada');
+    await call('POST', '/api/captacion/bajas', admin(), { slug: 'no-escribir' });
+    expect((await crear('no-escribir')).json.code).toBe('baja');
+    expect((await crear('no-existe')).status).toBe(404);
+  });
+
+  it('la clave de captación no crea presupuestos ni ve el embudo; la de gestión, sí', async () => {
+    expect((await call('POST', '/api/captacion-admin/oportunidades/pack/presupuesto', con(claveLee), {})).status).toBe(403);
+    expect((await call('GET', '/api/captacion-admin/embudo', con(claveLee))).status).toBe(403);
+    expect(RUTAS_GESTION.has('GET /api/captacion-admin/embudo')).toBe(true);
+    expect(RUTAS_GESTION.has('GET /api/captacion/respuestas')).toBe(false);
+    expect([...RUTAS_GESTION].some((r) => r.includes('captacion-admin/buzones') || r.includes('captacion-admin/keys'))).toBe(false);
+  });
+});
+
+describe('buzones de captación y soporte', () => {
+  it('solo se conectan con la sesión del navegador y la contraseña no sale ni se guarda en claro', async () => {
+    expect((await call('POST', '/api/captacion-admin/buzones/captacion/conectar', con(claveLee), { buzon: RESPUESTAS })).status).toBe(403);
+    for (const [uso, buzon] of [['captacion', RESPUESTAS], ['soporte', SOPORTE]]) {
+      const r = await call('POST', `/api/captacion-admin/buzones/${uso}/conectar`, admin(), { buzon });
+      expect(r.status, r.body).toBe(200);
+      const clave = mw.appPasswords.find((a) => a.mailboxId === `mbx_${uso === 'captacion' ? 'respuestas' : 'soporte'}` && !a.revokedAt)!;
+      const secreto = `ContraseñaDeAplicacion-Secreta-${clave.id}`;
+      expect(r.body).not.toContain(secreto);
+      expect(getSetting(`captacion.buzon.${uso}`)).not.toContain(secreto);
+      expect(r.json.buzones.find((b: Json) => b.uso === uso)).toMatchObject({ buzon, error: null });
+    }
+  });
+
+  it('una clave sin el permiso no lee ni marca', async () => {
+    for (const [m, url] of [['GET', '/api/captacion/respuestas'], ['POST', '/api/captacion/respuestas/x/atendida'], ['POST', '/api/captacion/oportunidades/pack/respondio']] as const) {
+      const r = await call(m, url, con(claveSinPermiso), m === 'POST' ? {} : undefined);
+      expect(r.status, url).toBe(403);
+      expect(r.json.code).toBe('captacion_sin_permiso');
+    }
+    expect((await call('GET', '/api/captacion/oportunidades', con(claveSinPermiso))).status).toBe(200);
+  });
+
+  it('une la respuesta a su oportunidad, avisa una vez y la da por atendida', async () => {
+    oportunidad('ruiz', 'presentada', {}, DIA);
+    llega({ de: 'Hola@Ruiz.es', texto: 'Me interesa.\n\nEl lun, 21 dic 2026, Nubimio escribió:\n> Su web' });
+    const [r] = await pendientes();
+    expect(r).toMatchObject({ slug: 'ruiz', negocio: 'Negocio ruiz', tipo: 'respuesta', de: 'hola@ruiz.es', texto: 'Me interesa.', autenticado: true, buzon: RESPUESTAS });
+    expect(r.messageId).toMatch(/@cliente\.es$/);
+    expect(r.references).toEqual(['propuesta@web.nubimio.test']);
+    expect(getCaptacionOportunidad('ruiz')!.respondio_at).not.toBeNull();
+    await respuestasCaptacionTick();
+    const avisos = () => listAlerts({ openOnly: true }).filter((a) => a.type === 'captacion_respuesta');
+    expect(avisos()).toHaveLength(1);
+    expect(JSON.stringify(avisos())).not.toContain('Me interesa');
+    expect((await call('POST', `/api/captacion/respuestas/${r.id}/atendida`, con(claveLee), {})).status).toBe(200);
+    expect(await pendientes()).toHaveLength(0);
+    expect(avisos()).toHaveLength(0);
+  });
+
+  it('otra persona del mismo dominio también cuenta; un correo gratuito igual en dos negocios, no', async () => {
+    oportunidad('taller', 'presentada', { correo: 'info@taller.es', web: 'https://www.taller.es' }, DIA);
+    oportunidad('gemelo-a', 'presentada', { correo: 'gemelos@gmail.com' }, DIA);
+    oportunidad('gemelo-b', 'presentada', { correo: 'gemelos@gmail.com' }, DIA);
+    llega({ de: 'juan@taller.es' });
+    llega({ de: 'gemelos@gmail.com' });
+    const r = await pendientes();
+    expect(r.map((x) => [x.de, x.slug, x.tipo])).toEqual([
+      ['juan@taller.es', 'taller', 'respuesta'],
+      ['gemelos@gmail.com', null, 'sin_identificar'],
+    ]);
+    await call('POST', `/api/captacion/respuestas/${r[0].id}/atendida`, con(claveLee), {});
+    await call('POST', `/api/captacion/respuestas/${r[1].id}/atendida`, con(claveLee), { slug: 'gemelo-b' });
+    expect(getCaptacionOportunidad('gemelo-b')!.respondio_at).not.toBeNull();
+    expect(getCaptacionOportunidad('gemelo-a')!.respondio_at).toBeNull();
+  });
+
+  it('una baja por correo se registra sola: la oportunidad, sus correos y su dominio', async () => {
+    oportunidad('bar', 'presentada', { correo: 'info@bar.es', web: 'https://bar.es' }, DIA);
+    llega({ de: 'info@bar.es', asunto: 'baja', texto: '', dmarc: false });
+    expect(await pendientes()).toHaveLength(0);
+    expect(getCaptacionOportunidad('bar')).toMatchObject({ estado: 'descartada', no_contactar: 1 });
+    expect(existeCaptacionBaja('correo', huellaBaja('correo', 'info@bar.es'))).toBe(true);
+    expect(existeCaptacionBaja('dominio', huellaBaja('dominio', 'bar.es'))).toBe(true);
+    expect(JSON.stringify(listAudit({ limit: 50 }))).not.toContain('info@bar.es');
+  });
+
+  it('un aviso automático no cuenta como respuesta', async () => {
+    oportunidad('vacaciones', 'presentada', {}, DIA);
+    llega({ de: 'hola@vacaciones.es', auto: 'auto-replied', texto: 'Estamos de vacaciones.' });
+    expect(await pendientes()).toHaveLength(0);
+    expect(getCaptacionOportunidad('vacaciones')!.respondio_at).toBeNull();
+  });
+
+  it('soporte se ve aparte y nunca registra una baja ni una respuesta', async () => {
+    llega({ de: 'hola@vacaciones.es', buzon: SOPORTE, asunto: 'baja', texto: 'Quiero la baja de un buzón' });
+    const r = await pendientes();
+    expect(r).toHaveLength(1);
+    expect(r[0]).toMatchObject({ uso: 'soporte', tipo: 'soporte', slug: null });
+    expect(getCaptacionOportunidad('vacaciones')).toMatchObject({ no_contactar: 0, respondio_at: null });
+    await call('POST', `/api/captacion/respuestas/${r[0].id}/atendida`, con(claveLee), {});
+  });
+
+  it('solo se piden métodos de lectura', () => {
+    expect(jmap.metodos.length).toBeGreaterThan(5);
+    expect([...new Set(jmap.metodos)].sort()).toEqual([...METODOS_LECTURA].sort());
+    expect([...METODOS_LECTURA].some((m) => /set|import|copy|submission/i.test(m))).toBe(false);
+  });
+
+  it('con el buzón caído responde 502 y guarda el motivo', async () => {
+    llega({ de: 'nadie@desconocido.es' });
+    await respuestasCaptacionTick();
+    jmap.caido = true;
+    const r = await call('GET', '/api/captacion/respuestas', con(claveLee));
+    expect(r.status).toBe(502);
+    expect(r.json.code).toBe('buzon');
+    expect((await call('GET', '/api/captacion-admin/buzones', admin())).json.buzones[0].error).toMatch(/503/);
+  });
+
+  it('distingue una baja de lo que no lo es', () => {
+    for (const t of ['Baja', 'baja.', 'Por favor, quiero darme de baja', 'Hola, no me escriban más', 'No quiero recibir más correos', 'Dennos de baja, gracias']) expect(pideBaja('Re: Su web', t), t).toBe(true);
+    for (const t of ['Me interesa', 'No quiero darme de baja', '¿Puedo darme de baja cuando quiera?', 'No me queda claro el precio', 'La baja de precio me interesa', 'No nos viene bien hoy, llámenos mañana']) {
+      expect(pideBaja('Re: Su web', t), t).toBe(false);
+    }
+    expect(pideBaja('baja', '')).toBe(true);
+    expect(pideBaja('Re: baja temporada', 'Hola')).toBe(false);
+  });
+});
+
+describe('cierre', () => {
+  const atenderTodo = async () => {
+    for (const r of await pendientes()) await call('POST', `/api/captacion/respuestas/${r.id}/atendida`, con(claveLee), {});
+  };
+
+  it('con el buzón sin leer o un correo sin identificar no se cierra ninguna', async () => {
+    oportunidad('callado', 'presentada', {}, 31 * DIA);
+    maqueta('callado');
+    jmap.caido = true;
+    await respuestasCaptacionTick();
+    await cierreCaptacionTick();
+    expect(estado('callado')).toBe('presentada');
+    jmap.caido = false;
+    await respuestasCaptacionTick();
+    await cierreCaptacionTick();
+    expect(estado('callado')).toBe('presentada');
+    expect(docker.borrados).toEqual([]);
+  });
+
+  it('a los 30 días sin respuesta pasa a rechazada y se retira la maqueta; las demás siguen', async () => {
+    await atenderTodo();
+    oportunidad('reciente', 'presentada', {}, 29 * DIA);
+    oportunidad('contesto', 'presentada', {}, 40 * DIA);
+    await call('POST', '/api/captacion/oportunidades/contesto/respondio', con(claveLee), {});
+    oportunidad('con-presupuesto', 'presentada', {}, 40 * DIA);
+    await call('POST', '/api/captacion-admin/oportunidades/con-presupuesto/presupuesto', admin(), {});
+    for (const s of ['reciente', 'contesto', 'con-presupuesto']) maqueta(s);
+    docker.disponible = false;
+    await cierreCaptacionTick();
+    expect(estado('callado')).toBe('rechazada');
+    expect(docker.borrados).toEqual([]);
+    docker.disponible = true;
+    await cierreCaptacionTick();
+    expect(docker.borrados).toEqual(['maqueta-callado']);
+    expect(['reciente', 'contesto', 'con-presupuesto'].map(estado)).toEqual(['presentada', 'presentada', 'presentada']);
+  });
+
+  it('rechazada a mano: su maqueta no se toca', async () => {
+    oportunidad('a-mano', 'rechazada');
+    maqueta('a-mano');
+    await cierreCaptacionTick();
+    expect(docker.borrados).toEqual([]);
+  });
+
+  it('con el presupuesto aceptado pasa a aceptada; la maqueta se retira solo con la web ya publicada', async () => {
+    negocioRun("UPDATE quotes SET status = 'accepted' WHERE propuesta_slug = 'con-presupuesto'");
+    await cierreCaptacionTick();
+    expect(estado('con-presupuesto')).toBe('aceptada');
+    expect(docker.borrados).toEqual([]);
+    const web = createService(createProject('Web', 'web-cliente').id, 'Web', 'web', 'image', { image: 'nginx', port: 80, staticSite: {}, domains: [] }).id;
+    negocioRun(
+      `INSERT INTO altas_web (id, workspace_id, quote_id, propuesta_slug, negocio, modo, estado, servicio_id, token_hash, created_at, updated_at)
+       VALUES ('alw_1', 'w', 'q', 'con-presupuesto', 'N', 'propio', 'publicando', ?, 'h', 1, 1)`,
+      web,
+    );
+    await cierreCaptacionTick();
+    expect(docker.borrados).toEqual([]);
+    negocioRun("UPDATE altas_web SET estado = 'hecho' WHERE id = 'alw_1'");
+    await cierreCaptacionTick();
+    expect(docker.borrados).toEqual(['maqueta-con-presupuesto']);
+    expect(getSetting('captacion.buzon.captacion')).not.toBeNull();
+  });
+
+  it('embudo: cuenta por dónde ha pasado cada una y no enseña la ficha entera', async () => {
+    const r = await call('GET', '/api/captacion-admin/embudo', admin());
+    const pasos = Object.fromEntries(r.json.embudo.pasos.map((p: Json) => [p.id, p.total]));
+    expect(pasos.captadas).toBe(r.json.oportunidades.length);
+    expect(pasos).toMatchObject({ presupuesto: 3, aceptadas: 1, publicadas: 1 });
+    expect(r.json.embudo.bajas).toBe(2);
+    const o = Object.fromEntries(r.json.oportunidades.map((x: Json) => [x.slug, x]));
+    expect(o.reciente).toMatchObject({ maquetaUrl: 'https://reciente.propuestas.nubimio.test', ofertaSugerida: 'pack', quote: null });
+    expect(o.gmail).toMatchObject({ ofertaSugerida: 'correo', quote: { status: 'draft' } });
+    expect(o['con-presupuesto'].alta).toEqual({ id: 'alw_1', estado: 'hecho' });
+    expect(o.reciente.datos).toBeUndefined();
+  });
+
+  it('quitar un buzón revoca su contraseña', async () => {
+    const r = await call('DELETE', '/api/captacion-admin/buzones/soporte', admin());
+    expect(r.json.revocada).toBe(true);
+    expect(mw.appPasswords.filter((a) => a.mailboxId === 'mbx_soporte' && !a.revokedAt)).toHaveLength(0);
+  });
+});

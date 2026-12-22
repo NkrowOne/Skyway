@@ -876,7 +876,7 @@ async function ejecutar(ws: WorkspaceRow, tipo: TipoAccion, p: Record<string, un
       const a = altaDeCuenta(ws, String(p.altaId));
       const alta = await indicarDominioPropio(a, String(p.dominio));
       const url = enlaceAlta(alta);
-      return { resultado: 'hecho', texto: `Hemos anotado su dominio ${alta.dominio ?? String(p.dominio)}. En esta página tiene los registros DNS que debe configurar:`, ...(url ? { url } : {}) };
+      return { resultado: 'hecho', texto: `Hemos anotado su dominio ${alta.dominio ?? String(p.dominio)}. No cambie todavía el correo del dominio: en esta página tiene los pasos, en orden:`, ...(url ? { url } : {}) };
     }
     case 'crear_buzon': {
       const v = await correoDeLaCuenta(ws);

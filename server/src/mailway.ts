@@ -1499,7 +1499,8 @@ export async function deleteMailbox(mailboxId: string): Promise<void> {
 
 export async function createSetupLink(
   mailboxId: string,
-  opts: { includePassword?: boolean; password?: string },
+  // Con `includePassword`, Mailway exige la contraseña que se acaba de generar.
+  opts: { includePassword?: boolean; password?: string; ttlHours?: number },
 ): Promise<MailwaySetupLink> {
   const res = await mailwayFetch<{ link: MailwaySetupLink }>(`/api/mailboxes/${enc(mailboxId)}/setup-links`, {
     method: 'POST',

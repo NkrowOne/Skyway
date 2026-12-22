@@ -97,6 +97,7 @@ const settingsSchema = z.object({
   validDays: z.coerce.number().int().min(1).max(365).optional(),
   defaultIntro: textoLibre(4000).optional(),
   defaultTerms: textoLibre(8000).optional(),
+  mailOnlyTerms: textoLibre(8000).optional(),
   onAccept: z.enum(['draft', 'issue', 'none']).optional(),
   reminderDays: z.coerce.number().int().min(0).max(60).optional(),
   defaultStart: z.enum(['on_payment', 'on_accept', 'manual']).optional(),

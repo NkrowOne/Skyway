@@ -14,6 +14,8 @@
  * - Solo se guarda el hash SHA-256; se busca en cada petición, sin caché:
  *   revocarla corta al instante. Caduca siempre (`expires_at`).
  * - Crearla y revocarla exige la sesión del navegador de un administrador.
+ * - Leer los buzones de captación y soporte es un permiso aparte que se da al
+ *   crear la clave; las anteriores no lo tienen.
  * - Una baja no se borra ni se exporta con ella: solo se registra y se
  *   pregunta si existe. Cada uso que cambia algo queda en la auditoría.
  *
@@ -44,6 +46,11 @@ export const RUTAS_CAPTACION: ReadonlySet<string> = new Set([
   'PUT /api/captacion/oportunidades/:slug',
   'POST /api/captacion/bajas',
   'POST /api/captacion/bajas/consulta',
+  // Lo que contestan negocios y clientes: además de estar aquí, exigen el
+  // permiso `lee_respuestas` de la clave (`routes/captacion.ts`).
+  'GET /api/captacion/respuestas',
+  'POST /api/captacion/respuestas/:id/atendida',
+  'POST /api/captacion/oportunidades/:slug/respondio',
 ]);
 
 export interface RechazoCaptacion {

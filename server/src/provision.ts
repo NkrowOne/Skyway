@@ -56,7 +56,10 @@ export type Provision =
   // Alta automática de la web (`altaweb.ts`): la maqueta pasa a ser la web del cliente,
   // con su dominio y un buzón. `domain`: el dominio lo compra Nubimio (o un sobrecoste).
   | { kind: 'web' }
-  | { kind: 'domain' };
+  | { kind: 'domain' }
+  // Buzones contratados (la cantidad de la línea): sin web en el presupuesto, el
+  // alta es de «Solo correo» en el dominio que ya tiene el cliente.
+  | { kind: 'mailboxes' };
 
 export type ProvisionKind = Provision['kind'];
 
@@ -93,6 +96,7 @@ export const provisionSchema = z
     z.object({ kind: z.literal('ai'), budgetCentsMonth: z.number().int().min(0).max(10_000_000).nullable().optional() }).strict(),
     z.object({ kind: z.literal('web') }).strict(),
     z.object({ kind: z.literal('domain') }).strict(),
+    z.object({ kind: z.literal('mailboxes') }).strict(),
   ])
   .superRefine((p, ctx) => {
     if (p.kind === 'resources' && !RESOURCE_KEYS.some((k) => typeof p[k] === 'number' && p[k]! > 0)) {
@@ -190,6 +194,7 @@ const KIND_LABEL: Record<ProvisionKind, string> = {
   ai: 'Inteligencia artificial',
   web: 'Web con dominio y buzón',
   domain: 'Dominio nuevo',
+  mailboxes: 'Buzones de correo',
 };
 
 /** Qué hará una línea, en texto listo para el panel. */
@@ -216,6 +221,8 @@ export function describeProvision(p: Provision, qty: number): { label: string; d
       return { label, detail: 'Publica la maqueta del presupuesto como web del cliente en su dominio y crea su buzón (alta automática).' };
     case 'domain':
       return { label, detail: 'Nubimio compra el dominio que elija el cliente entre los propuestos, a su nombre.' };
+    case 'mailboxes':
+      return { label, detail: `Pide al cliente su dominio y sus direcciones y crea ${qty === 1 ? 'el buzón' : `los ${fmtNum(qty)} buzones`} (alta automática).` };
   }
 }
 
@@ -261,9 +268,11 @@ export const MAIL_MAX_ATTEMPTS = 8;
 /** Espera tras cada intento fallido (1 min, 5, 15, 60 y después 6 h). */
 const MAIL_BACKOFF_MS = [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000, 6 * 3_600_000, 6 * 3_600_000, 6 * 3_600_000];
 /** Orden de ejecución: el plan antes que los recursos (que se suman a la cuota del plan). */
-const KIND_ORDER: Record<string, number> = { hosting_plan: 0, resources: 1, ai: 2, mail: 3, web: 4, domain: 5 };
+const KIND_ORDER: Record<string, number> = { hosting_plan: 0, resources: 1, ai: 2, mail: 3, web: 4, domain: 5, mailboxes: 6 };
 
 const LOCAL_KINDS = new Set(['hosting_plan', 'resources', 'ai']);
+/** Los que pone en marcha el alta automática (`altaweb.ts`). */
+const KINDS_DEL_ALTA = new Set(['web', 'domain', 'mailboxes']);
 
 function payloadOf(job: ProvisionJobRow): JobPayload {
   const raw = safeParse<Partial<JobPayload>>(job.payload, {});
@@ -571,7 +580,7 @@ async function runMailJob(jobId: string, now: number): Promise<void> {
 }
 
 /**
- * Trabajos del alta automática (`web` y `domain`). Solo dejan en marcha el alta
+ * Trabajos del alta automática (`web`, `domain` y `mailboxes`). Solo dejan en marcha el alta
  * (`altaweb.ts`), que sigue sola durante días (dominio, DNS, web y buzón) con su
  * propio estado y su tarea periódica: el trabajo no espera a que acabe. Se
  * importa en diferido porque `altaweb.ts` usa `quotes.ts`, que importa este
@@ -589,7 +598,9 @@ async function runAltaJob(jobId: string, now: number): Promise<void> {
     const r =
       pl.provision.kind === 'web'
         ? await alta.iniciarAltaDesdePresupuesto(job.quote_id, job.workspace_id)
-        : await alta.alCobrarDominio(job.quote_id, job.workspace_id);
+        : pl.provision.kind === 'mailboxes'
+          ? await alta.alCobrarBuzones(job.quote_id, job.workspace_id, Math.max(1, Math.trunc(pl.qty)))
+          : await alta.alCobrarDominio(job.quote_id, job.workspace_id);
     if (getProvisionJob(job.id)?.status !== 'pending') return;
     markDone(job, pl, { result: r.result, summary: r.summary });
   } catch (err) {
@@ -613,7 +624,7 @@ async function runAltaJob(jobId: string, now: number): Promise<void> {
  * de encargo y las condiciones de dominios (`legal.ts`). Pasa en las cuentas
  * que da de alta el administrador: el cliente lo acepta en el Área de clientes.
  */
-const CON_DATOS_DEL_CLIENTE = new Set(['mail', 'web', 'domain']);
+const CON_DATOS_DEL_CLIENTE = new Set(['mail', 'web', 'domain', 'mailboxes']);
 const ESPERA_CONTRATO_MS = 15 * 60_000;
 export const MOTIVO_SIN_CONTRATO = 'Falta que el cliente acepte el contrato de encargo y las condiciones de dominios en el Área de clientes.';
 
@@ -677,7 +688,7 @@ async function runNow(opts: { now?: number; quoteId?: string; jobId?: string; wo
       }
       if (LOCAL_KINDS.has(j.kind)) runLocalJob(j.id);
       else if (j.kind === 'mail') await runMailJob(j.id, now);
-      else if (j.kind === 'web' || j.kind === 'domain') await runAltaJob(j.id, now);
+      else if (KINDS_DEL_ALTA.has(j.kind)) await runAltaJob(j.id, now);
       else markFailed(j, payloadOf(j), 'Tipo de trabajo desconocido.');
     } catch {
       /* aislado: un trabajo nunca para a los demás */
@@ -761,6 +772,7 @@ function customerLine(pl: JobPayload): { label: string; value: string } {
   if (p.kind === 'ai') return { label: pl.label, value: 'Inteligencia artificial activa' };
   if (p.kind === 'web') return { label: pl.label, value: 'En marcha: le escribimos para el dominio' };
   if (p.kind === 'domain') return { label: pl.label, value: 'Le enviamos los nombres disponibles para elegir' };
+  if (p.kind === 'mailboxes') return { label: pl.label, value: 'En marcha: le escribimos para el dominio y las direcciones' };
   return { label: pl.label, value: 'Activo' };
 }
 

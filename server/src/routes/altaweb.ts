@@ -20,6 +20,7 @@ import {
   enviarCodigoTraslado,
   getAlta,
   getAltaPorToken,
+  indicarBuzones,
   indicarDominioPropio,
   listAltas,
   pedirDominioNuevo,
@@ -34,6 +35,7 @@ import { rateLimit } from '../ratelimit';
 import { RegistradorError } from '../registrador';
 
 const nombreSchema = z.object({ nombre: z.string().trim().min(1).max(253) }).strict();
+const buzonesSchema = z.object({ buzones: z.array(z.string().trim().min(1).max(320)).min(1).max(50), faltan: z.boolean().optional() }).strict();
 const dominioSchema = z.object({ dominio: z.string().trim().min(1).max(253) }).strict();
 
 function enviarError(reply: FastifyReply, err: unknown): FastifyReply {
@@ -119,6 +121,18 @@ export async function altaPortalRoutes(app: FastifyInstance): Promise<void> {
     if (!body.success) return portalError(reply, 400, 'dominio_invalido', 'Escriba su dominio, por ejemplo «sunegocio.es».');
     try {
       return { alta: vistaPortal(await indicarDominioPropio(a, body.data.dominio)) };
+    } catch (err) {
+      return enviarError(reply, err);
+    }
+  });
+
+  app.post(`${base}/buzones`, { preHandler: limiteAcciones() }, async (req, reply) => {
+    const a = cargar((req.params as { token: string }).token, reply);
+    if (!a) return reply;
+    const body = buzonesSchema.safeParse(req.body ?? {});
+    if (!body.success) return portalError(reply, 400, 'buzones_invalidos', 'Escriba al menos una dirección, por ejemplo «info».');
+    try {
+      return { alta: vistaPortal(await indicarBuzones(a, body.data.buzones, !!body.data.faltan)) };
     } catch (err) {
       return enviarError(reply, err);
     }

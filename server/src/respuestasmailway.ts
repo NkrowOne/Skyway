@@ -6,7 +6,7 @@
  * que la contraseña pase por una persona ni por un chat.
  */
 import { createAppPassword, getInfo, getSummary, listClients, mailwayConfigured, revokeAppPassword, type MailwayMailbox } from './mailway';
-import { contrasenaMailwayDeRespuestas, guardarRespuestasDeMailway, type VistaAjustesRespuestas } from './respuestascorreo';
+import { contrasenaMailwayDeRespuestas, guardarRespuestasDeMailway, vistaAjustesRespuestas, type VistaAjustesRespuestas } from './respuestascorreo';
 
 export class ConexionRespuestasError extends Error {
   constructor(
@@ -31,13 +31,27 @@ async function buscarBuzon(direccion: string): Promise<MailwayMailbox | null> {
   return null;
 }
 
-export interface ResultadoConexion {
-  respuestas: VistaAjustesRespuestas;
-  /** Se revocó la contraseña que Skyway había creado antes. */
-  anteriorRevocada: boolean;
+/** Lo que hace falta para leer un buzón: de dónde salió la contraseña y la contraseña misma. */
+export interface BuzonConectado {
+  sessionUrl: string;
+  usuario: string;
+  buzon: string;
+  clave: string;
+  mailboxId: string;
+  appPasswordId: string;
 }
 
-export async function conectarRespuestasConMailway(direccion: string): Promise<ResultadoConexion> {
+/**
+ * Crea la contraseña de aplicación del buzón, la entrega a `guardar` y revoca
+ * la anterior. Lo comparten el buzón de los dominios y los de captación
+ * (`captacionrespuestas.ts`); cada uno guarda la suya cifrada en su ajuste.
+ */
+export async function conectarBuzonDeMailway(
+  direccion: string,
+  nombre: string,
+  anterior: { mailboxId: string; appPasswordId: string } | null,
+  guardar: (b: BuzonConectado) => void,
+): Promise<{ anteriorRevocada: boolean }> {
   if (!mailwayConfigured()) {
     throw new ConexionRespuestasError('Mailway no está conectado: conéctalo en Ajustes → Correo.', 'mailway_not_configured', 409);
   }
@@ -45,9 +59,8 @@ export async function conectarRespuestasConMailway(direccion: string): Promise<R
   if (!buzon) throw new ConexionRespuestasError('Ese buzón no existe en Mailway.', 'mailbox_not_found', 404);
   if (buzon.status !== 'active') throw new ConexionRespuestasError('Ese buzón está suspendido en Mailway.', 'mailbox_suspended', 409);
   const info = await getInfo({ fresh: true });
-  const anterior = contrasenaMailwayDeRespuestas();
-  const { appPassword, password } = await createAppPassword(buzon.id, NOMBRE_CONTRASENA);
-  const respuestas = guardarRespuestasDeMailway({
+  const { appPassword, password } = await createAppPassword(buzon.id, nombre);
+  guardar({
     sessionUrl: `https://${info.mailHostname}/.well-known/jmap`,
     usuario: buzon.login || buzon.email,
     buzon: buzon.email,
@@ -57,14 +70,22 @@ export async function conectarRespuestasConMailway(direccion: string): Promise<R
   });
   // La nueva ya está guardada: la anterior se revoca después, y un fallo aquí
   // solo deja una contraseña de más en Mailway (se ve y se revoca allí).
-  let anteriorRevocada = false;
-  if (anterior && anterior.appPasswordId !== appPassword.id) {
-    try {
-      await revokeAppPassword(anterior.mailboxId, anterior.appPasswordId);
-      anteriorRevocada = true;
-    } catch {
-      /* se queda en Mailway */
-    }
+  if (!anterior || anterior.appPasswordId === appPassword.id) return { anteriorRevocada: false };
+  try {
+    await revokeAppPassword(anterior.mailboxId, anterior.appPasswordId);
+    return { anteriorRevocada: true };
+  } catch {
+    return { anteriorRevocada: false };
   }
-  return { respuestas, anteriorRevocada };
+}
+
+export interface ResultadoConexion {
+  respuestas: VistaAjustesRespuestas;
+  /** Se revocó la contraseña que Skyway había creado antes. */
+  anteriorRevocada: boolean;
+}
+
+export async function conectarRespuestasConMailway(direccion: string): Promise<ResultadoConexion> {
+  const { anteriorRevocada } = await conectarBuzonDeMailway(direccion, NOMBRE_CONTRASENA, contrasenaMailwayDeRespuestas(), guardarRespuestasDeMailway);
+  return { respuestas: vistaAjustesRespuestas(), anteriorRevocada };
 }

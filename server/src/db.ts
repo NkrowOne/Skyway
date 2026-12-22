@@ -5931,7 +5931,8 @@ function ensureCobroEnCursoSchema(): void {
 /**
  * Esquema del alta automática tras el pago (`altaweb.ts`, `registrador.ts`).
  *
- * - `altas_web`: una por presupuesto con la línea `web` (Pack Arranque). Lleva
+ * - `altas_web`: una por presupuesto con la línea `web` (Pack Arranque) o, sin
+ *   ella, con la línea `mailboxes` («Solo correo»). Lleva
  *   el estado del circuito (dominio, registro, DNS, publicación y buzón), el
  *   token del enlace del cliente (solo su hash, y cifrado para volver a mandarlo)
  *   y lo que se ha ido creando, para que cada paso sea idempotente.
@@ -6005,6 +6006,17 @@ function ensureAltaWebSchema(): void {
   `);
   // Último resultado de la comprobación del DNS (web y correo) que ve el cliente.
   ensureColumn('altas_web', 'estado_dns', 'TEXT');
+  // Qué se da de alta: la web con su correo (`web`) o solo el correo (`correo`).
+  ensureColumn('altas_web', 'tipo', "TEXT NOT NULL DEFAULT 'web'");
+  // Con dominio propio: `preparar` (propiedad y direcciones) y `cambiar` (buzones
+  // creados: ya se puede cambiar el correo del dominio), y desde cuándo.
+  ensureColumn('altas_web', 'fase', "TEXT NOT NULL DEFAULT 'preparar'");
+  ensureColumn('altas_web', 'fase_at', 'INTEGER');
+  // Buzones contratados, las direcciones que ha indicado el cliente (JSON; null
+  // = todavía no) y los creados, con su enlace de configuración cifrado.
+  ensureColumn('altas_web', 'buzones_max', 'INTEGER NOT NULL DEFAULT 1');
+  ensureColumn('altas_web', 'buzones', 'TEXT');
+  ensureColumn('altas_web', 'buzones_creados', "TEXT NOT NULL DEFAULT '[]'");
 }
 
 
@@ -6023,6 +6035,9 @@ function ensureAltaWebSchema(): void {
  *   bloquear envíos y no para saber a quién (condición de Ciberseguridad).
  *   Nunca se borra ni se exporta por la clave de la herramienta.
  * - `captacion_keys`: claves `skc_`, solo su hash, con caducidad obligatoria.
+ * - `captacion_respuestas`: qué correos de los buzones de captación y soporte
+ *   se han visto y si están atendidos. Nunca su texto ni su remitente: eso se
+ *   lee del buzón cada vez (`captacionrespuestas.ts`).
  */
 function ensureCaptacionSchema(): void {
   db.exec(`
@@ -6056,7 +6071,34 @@ function ensureCaptacionSchema(): void {
       last_used_at INTEGER,
       revoked_at INTEGER
     );
+    CREATE TABLE IF NOT EXISTS captacion_respuestas (
+      id TEXT PRIMARY KEY,
+      uso TEXT NOT NULL CHECK (uso IN ('captacion', 'soporte')),
+      jmap_id TEXT NOT NULL,
+      slug TEXT,
+      tipo TEXT NOT NULL CHECK (tipo IN ('respuesta', 'baja', 'automatica', 'sin_identificar', 'soporte')),
+      recibida_at INTEGER NOT NULL,
+      atendida_at INTEGER,
+      created_at INTEGER NOT NULL,
+      UNIQUE (uso, jmap_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_captacion_resp_recibida ON captacion_respuestas(recibida_at);
+    CREATE INDEX IF NOT EXISTS idx_quotes_propuesta ON quotes(propuesta_slug) WHERE propuesta_slug IS NOT NULL;
   `);
+  // El recorrido de cada oportunidad: el estado dice dónde está y estas fechas,
+  // por dónde ha pasado (una «rechazada» también llegó a presentarse).
+  ensureColumn('captacion_oportunidades', 'maqueta_at', 'INTEGER');
+  if (ensureColumn('captacion_oportunidades', 'presentada_at', 'INTEGER')) {
+    // Lo anterior no tenía fecha: vale la del último cambio.
+    db.exec(`
+      UPDATE captacion_oportunidades SET maqueta_at = updated_at WHERE estado IN ('maqueta', 'presentada', 'aceptada');
+      UPDATE captacion_oportunidades SET presentada_at = updated_at WHERE estado IN ('presentada', 'aceptada');
+    `);
+  }
+  ensureColumn('captacion_oportunidades', 'respondio_at', 'INTEGER');
+  ensureColumn('captacion_oportunidades', 'cierre_auto_at', 'INTEGER');
+  // Leer los buzones es un permiso aparte: ninguna clave anterior lo gana sola.
+  ensureColumn('captacion_keys', 'lee_respuestas', 'INTEGER NOT NULL DEFAULT 0');
 }
 
 export interface CaptacionOportunidadRow {
@@ -6069,6 +6111,14 @@ export interface CaptacionOportunidadRow {
   datos: string;
   created_at: number;
   updated_at: number;
+  /** Primera vez que tuvo maqueta. */
+  maqueta_at: number | null;
+  /** Última vez que pasó a «presentada»: desde aquí cuentan los 30 días. */
+  presentada_at: number | null;
+  /** Primera respuesta del negocio. */
+  respondio_at: number | null;
+  /** Cuándo la cerró Skyway por falta de respuesta. */
+  cierre_auto_at: number | null;
 }
 
 export interface CaptacionKeyRow {
@@ -6081,6 +6131,8 @@ export interface CaptacionKeyRow {
   expires_at: number;
   last_used_at: number | null;
   revoked_at: number | null;
+  /** 1 = puede leer las respuestas de los buzones de captación y soporte. */
+  lee_respuestas: number;
 }
 
 export function listCaptacionOportunidades(estado?: string): CaptacionOportunidadRow[] {
@@ -6122,7 +6174,38 @@ export function guardarCaptacionOportunidad(o: {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(id('cop'), o.slug, o.id_fuente, o.nombre, o.estado, o.no_contactar ? 1 : 0, o.datos, ts, ts);
   }
+  if (actual?.estado !== o.estado) sellarCaptacion(o.slug, o.estado, ts);
   return { row: getCaptacionOportunidad(o.slug)!, creada: !actual };
+}
+
+/** Anota por dónde pasa una oportunidad al cambiar de estado. */
+function sellarCaptacion(slug: string, estado: string, ts: number): void {
+  if (['maqueta', 'presentada', 'aceptada'].includes(estado)) {
+    stmt('UPDATE captacion_oportunidades SET maqueta_at = COALESCE(maqueta_at, ?) WHERE slug = ?').run(ts, slug);
+  }
+  // Presentarla otra vez vuelve a empezar la cuenta de los 30 días.
+  if (estado === 'presentada') stmt('UPDATE captacion_oportunidades SET presentada_at = ? WHERE slug = ?').run(ts, slug);
+  if (estado === 'aceptada') stmt('UPDATE captacion_oportunidades SET presentada_at = COALESCE(presentada_at, ?) WHERE slug = ?').run(ts, slug);
+}
+
+/** Cambia solo el estado (la ficha no se toca) si sigue en `desde` y no pidió la baja. */
+export function cambiarEstadoCaptacion(slug: string, desde: string, estado: string, cierreAuto = false): boolean {
+  const ts = now();
+  const hecho =
+    stmt(
+      `UPDATE captacion_oportunidades SET estado = ?, updated_at = ?, cierre_auto_at = CASE WHEN ? = 1 THEN ? ELSE cierre_auto_at END
+        WHERE slug = ? AND estado = ? AND no_contactar = 0`,
+    ).run(estado, ts, cierreAuto ? 1 : 0, ts, slug, desde).changes > 0;
+  if (hecho) sellarCaptacion(slug, estado, ts);
+  return hecho;
+}
+
+/** Anota la primera respuesta del negocio; true si no constaba ninguna. */
+export function marcarCaptacionRespondio(slug: string, at: number): boolean {
+  return (
+    stmt('UPDATE captacion_oportunidades SET respondio_at = ?, updated_at = ? WHERE slug = ? AND respondio_at IS NULL').run(at, now(), slug)
+      .changes > 0
+  );
 }
 
 /** Baja de una oportunidad: no se le contacta más y queda descartada. Definitiva. */
@@ -6149,11 +6232,18 @@ export function countCaptacionBajas(): number {
   return (stmt('SELECT COUNT(*) AS n FROM captacion_bajas').get() as { n: number }).n;
 }
 
-export function insertCaptacionKey(k: { name: string; key_hash: string; prefix: string; created_by: string | null; expires_at: number }): CaptacionKeyRow {
-  const row: CaptacionKeyRow = { id: id('ckey'), created_at: now(), last_used_at: null, revoked_at: null, ...k };
+export function insertCaptacionKey(k: {
+  name: string;
+  key_hash: string;
+  prefix: string;
+  created_by: string | null;
+  expires_at: number;
+  lee_respuestas?: number;
+}): CaptacionKeyRow {
+  const row: CaptacionKeyRow = { id: id('ckey'), created_at: now(), last_used_at: null, revoked_at: null, lee_respuestas: 0, ...k };
   stmt(
-    `INSERT INTO captacion_keys (id, name, key_hash, prefix, created_at, created_by, expires_at, last_used_at, revoked_at)
-     VALUES (@id, @name, @key_hash, @prefix, @created_at, @created_by, @expires_at, NULL, NULL)`,
+    `INSERT INTO captacion_keys (id, name, key_hash, prefix, created_at, created_by, expires_at, last_used_at, revoked_at, lee_respuestas)
+     VALUES (@id, @name, @key_hash, @prefix, @created_at, @created_by, @expires_at, NULL, NULL, @lee_respuestas)`,
   ).run(row);
   return row;
 }
