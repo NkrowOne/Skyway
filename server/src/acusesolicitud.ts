@@ -61,7 +61,7 @@ async function pasada(ahora: number): Promise<void> {
   for (const f of filas) {
     // Por el momento del envío, no el de la solicitud: el tope protege a quien recibe.
     if (negocioGet<{ n: number }>("SELECT COUNT(*) AS n FROM requests WHERE acuse = 'enviado' AND acuse_at > ?", ahora - HORA_MS)!.n >= ACUSES_POR_HORA) return;
-    if (negocioGet("SELECT 1 AS n FROM requests WHERE acuse = 'enviado' AND email = ? AND acuse_at > ? LIMIT 1", f.email, ahora - 24 * HORA_MS)) {
+    if (negocioGet("SELECT 1 AS n FROM requests WHERE acuse = 'enviado' AND lower(email) = lower(?) AND acuse_at > ? LIMIT 1", f.email, ahora - 24 * HORA_MS)) {
       negocioRun("UPDATE requests SET acuse = 'omitido' WHERE id = ?", f.id);
       continue;
     }
