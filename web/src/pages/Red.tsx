@@ -31,7 +31,7 @@ function origen(url: string): string {
 
 const ESTADO: Record<EstadoServidor, { tone: 'ok' | 'err' | 'neutral'; label: string }> = {
   ok: { tone: 'ok', label: 'Correcto' },
-  down: { tone: 'err', label: 'Caído' },
+  down: { tone: 'err', label: 'Sin respuesta' },
   unknown: { tone: 'neutral', label: 'Sin comprobar' },
 };
 

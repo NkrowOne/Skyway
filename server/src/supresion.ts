@@ -229,13 +229,12 @@ export async function terminarContrato(workspaceId: string, at = Date.now()): Pr
       to: contacto,
       kind: 'legal_fin_contrato',
       workspaceId,
-      formal: true,
-      subject: 'Fin de los servicios y sus datos',
+      subject: 'Fin de los servicios y tus datos',
       heading: 'Fin de los servicios',
       paragraphs: [
-        `Los servicios de su cuenta han terminado el ${fechaEs(finAt)}.`,
-        `Hasta el ${fechaEs(Date.now() + DIAS_DESCARGA * DAY_MS)} puede descargar una copia de sus datos desde el Área de clientes, sin coste y tantas veces como necesite. Después los suprimiremos en un plazo máximo de ${DIAS_PARA_SUPRIMIR} días, o antes si nos lo pide por escrito.`,
-        'Si tiene dominios registrados a través de nosotros, usted es su titular: puede pedirnos el código de traslado para llevarlos a otro proveedor. Basta con responder a este correo.',
+        `Los servicios de tu cuenta han terminado el ${fechaEs(finAt)}.`,
+        `Hasta el ${fechaEs(Date.now() + DIAS_DESCARGA * DAY_MS)} puedes descargar una copia de tus datos desde el Área de clientes, sin coste y tantas veces como necesites. Después los suprimiremos en un plazo máximo de ${DIAS_PARA_SUPRIMIR} días, o antes si nos lo pides por escrito.`,
+        'Si tienes dominios registrados a través de nosotros, tú eres su titular: puedes pedirnos el código de traslado para llevarlos a otro proveedor. Basta con responder a este correo.',
       ],
       action: base ? { label: 'Descargar mis datos', url: `${base}/clientes/datos` } : undefined,
       footnote: 'Conservaremos bloqueados las facturas y los datos que exige la ley durante los plazos legales.',
@@ -575,12 +574,12 @@ async function enviarCertificado(s: SupresionRow): Promise<void> {
   const pasos: Pasos = JSON.parse(s.pasos);
   const hecha = s.hecha_at ?? Date.now();
   const borrado = [
-    'Los datos de su cuenta y de las personas con acceso, sus accesos y sus claves.',
+    'Los datos de tu cuenta y de las personas con acceso, sus accesos y sus claves.',
     pasos.correo?.sinCorreo
       ? 'No tenía correo con nosotros.'
-      : `Su correo: ${pasos.correo?.dominios ?? 0} dominio(s) con sus buzones y su contenido.`,
-    `Sus webs y aplicaciones: ${pasos.proyectos?.proyectos ?? 0} proyecto(s), con sus ficheros, bases de datos y copias.`,
-    'Sus conversaciones de WhatsApp, solicitudes y el detalle de los correos enviados.',
+      : `Tu correo: ${pasos.correo?.dominios ?? 0} dominio(s) con sus buzones y su contenido.`,
+    `Tus webs y aplicaciones: ${pasos.proyectos?.proyectos ?? 0} proyecto(s), con sus ficheros, bases de datos y copias.`,
+    'Tus conversaciones de WhatsApp, solicitudes y el detalle de los correos enviados.',
   ];
   const conservado = [
     'Las facturas, bloqueadas durante 6 años (Código de Comercio, art. 30).',
@@ -596,15 +595,14 @@ async function enviarCertificado(s: SupresionRow): Promise<void> {
     to: s.contacto,
     kind: 'legal_supresion',
     workspaceId: null,
-    formal: true,
-    subject: 'Certificado de supresión de sus datos',
+    subject: 'Certificado de supresión de tus datos',
     heading: 'Certificado de supresión',
     paragraphs: [
-      `Le confirmamos que el ${fechaEs(hecha)} se suprimieron los datos de la cuenta «${s.nombre}» en ${brandName()}.`,
+      `Te confirmamos que el ${fechaEs(hecha)} se suprimieron los datos de la cuenta «${s.nombre}» en ${brandName()}.`,
       `Se ha suprimido: ${borrado.join(' ')}`,
       `Se conserva, bloqueado y solo para cumplir la ley: ${conservado.join(' ')}`,
       `Las copias de seguridad caducan automáticamente: como tarde el ${fechaEs(hecha + DIAS_COPIAS * DAY_MS)} no quedará ningún dato en ellas. Si antes hubiera que restaurar una copia, la supresión se vuelve a aplicar.`,
-      'Los dominios registrados a su nombre siguen siendo suyos: si no los ha trasladado, puede pedirnos el código de traslado respondiendo a este correo.',
+      'Los dominios registrados a tu nombre siguen siendo tuyos: si no los has trasladado, puedes pedirnos el código de traslado respondiendo a este correo.',
     ],
     details: [
       { label: 'Referencia', value: s.id },

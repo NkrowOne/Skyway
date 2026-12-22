@@ -26,7 +26,7 @@ import { savePortalSettings, sendBrandMail } from '../src/brandmail';
 import { setSmtpSettings } from '../src/company';
 import { config } from '../src/config';
 import { MAIL_SETTING, ajustarEsperaReintentoMailway, deliverMail, listMailLog } from '../src/correo';
-import { closeDb, createWorkspaceRow, getSetting, initDb, negocioRun, setSetting } from '../src/db';
+import { closeDb, createProduct, createWorkspaceRow, getSetting, guardarCaptacionOportunidad, initDb, negocioRun, setSetting, updateProduct } from '../src/db';
 import { MAILWAY_SETTING, resetMailwayCaches } from '../src/mailway';
 import { canSendMail } from '../src/brandmail';
 import { createQuote, sendQuote } from '../src/quotes';
@@ -335,6 +335,20 @@ describe('una ruta existente que envía correo', () => {
     const enviado = envio.llamadas.at(-1)!.body;
     expect(enviado.html).toContain('#0bb5d8');
     expect(enviado.html).not.toMatch(/<img\b/i);
+  });
+
+  it('de la oportunidad al correo: el borrador no envía nada; al enviarlo, sale uno solo, al negocio', async () => {
+    updateProduct(createProduct({ name: 'Pack Arranque', price_cents: 12000, interval: 'one_off' }).id, { provision: '{"kind":"web"}' });
+    updateProduct(createProduct({ name: 'Renovación Pack Arranque', price_cents: 3900, interval: 'yearly' }).id, { first_charge_months: 12 });
+    guardarCaptacionOportunidad({ slug: 'asador', id_fuente: 'osm:asador', nombre: 'Asador', estado: 'presentada', datos: JSON.stringify({ correo: 'hola@asador.test' }) });
+    const borrador = await call('POST', '/api/captacion-admin/oportunidades/asador/presupuesto', admin(), { oferta: 'pack' });
+    expect(borrador.status, JSON.stringify(borrador.json)).toBe(201);
+    expect(envio.llamadas).toHaveLength(0);
+    const r = await call('POST', `/api/quotes/${borrador.json.quote.id}/send`, admin(), { sendEmail: true });
+    expect(r.json, JSON.stringify(r.json)).toMatchObject({ emailed: true, quote: { status: 'sent', email: 'hola@asador.test' } });
+    expect(envio.llamadas).toHaveLength(1);
+    expect(JSON.stringify(envio.llamadas[0].body.to)).toContain('hola@asador.test');
+    expect(envio.llamadas[0].body.html).toContain(r.json.url);
   });
 });
 

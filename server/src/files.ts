@@ -39,11 +39,6 @@ export interface DirListing {
   entries: FileEntry[];
 }
 
-/** El explorador está disponible para cualquier servicio con contenedor. */
-export function filesSupported(_service: ServiceRow): boolean {
-  return true;
-}
-
 /** Normaliza una ruta a absoluta y sin `..` (se resuelven contra la raíz). */
 export function normalizePath(input: string | undefined): string {
   const raw = (input ?? '/').trim() || '/';

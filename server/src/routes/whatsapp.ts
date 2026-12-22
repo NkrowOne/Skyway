@@ -377,7 +377,7 @@ export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
       if (!esNumeroAdmin(numero)) throw new WhatsappError(404, 'no_encontrado', 'No se ha encontrado.');
     };
     const conPin = () => {
-      if (!pinVigente()) throw new WhatsappError(403, 'pin_requerido', 'Escriba su PIN para continuar.');
+      if (!pinVigente()) throw new WhatsappError(403, 'pin_requerido', 'Escribe tu PIN para continuar.');
     };
 
     bot.post('/api/whatsapp/bot/admin/pin', async (req) => {

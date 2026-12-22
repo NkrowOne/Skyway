@@ -16,8 +16,8 @@ import { brandName, fechaCorreo, portalPublicUrl, saludoCorreo, sendBrandMail } 
 import { getBillingProfile } from './company';
 import { mailReady } from './correo';
 import { getWorkspace, negocioGet, negocioRun, resolveAlertsByDedupe } from './db';
-import { InvoiceRow } from './types';
-import { conceptoTransferencia, titularCuenta } from './util';
+import { InvoiceLine, InvoiceRow } from './types';
+import { conceptoTransferencia, safeParse, titularCuenta } from './util';
 
 const DAY = 86_400_000;
 
@@ -41,6 +41,8 @@ export interface AvisoImpago {
 
 /** Margen mínimo entre el aviso enviado y el corte, aunque el plazo ya hubiera pasado. */
 export const MARGEN_AVISO_MS = 7 * DAY;
+/** Plazo mínimo para pedir los datos desde el aviso de fin de contrato (`empresa/finanzas/regla-impago.md`). */
+const PLAZO_DATOS_MS = 30 * DAY;
 /** Espera entre dos intentos de un aviso que no sale. */
 const REINTENTO_MS = 6 * 3_600_000;
 
@@ -117,19 +119,47 @@ function fecha(ms: number): string {
 }
 
 /**
- * Texto del aviso de cada etapa. Pura, para probarla sin correo. De usted
- * (decisión del 21-12-2026: con los clientes, trato formal en los correos) y
- * solo con lo que de verdad ocurre: se paran la web y el acceso al correo (el
- * correo que llega se sigue recibiendo) y se suspenden las claves de IA y las
- * suscripciones (`billingauto.ts` y `corteimpago.ts`). Los datos (facturas,
- * vencimiento, importe) van en el resumen, no en las frases.
+ * Lo que se sigue debiendo al terminar el contrato: las cuotas mensuales y los
+ * trabajos entregados. Una anualidad no se reclama, porque el cliente no ha
+ * tenido ese año de servicio (`empresa/finanzas/regla-impago.md`). Los abonos se
+ * descuentan enteros de aquí: ante la duda, se pide de menos.
+ */
+export function exigibleAlTerminar(vencidas: InvoiceRow[], saldoCents: number): number {
+  let total = 0;
+  let exigible = 0;
+  for (const f of vencidas) {
+    total += f.total_cents;
+    const crudas = safeParse<InvoiceLine[]>(f.lines, []);
+    const lineas = Array.isArray(crudas) ? crudas : [];
+    // Las facturas anteriores a `annualFee` se reconocen por su línea, como en `cuotaanual.ts`.
+    const esAnual = (l: InvoiceLine): boolean => !!l.annualFee || (l.kind === 'subscription' && / \(anual\)/.test(l.label));
+    const cobros = lineas.filter((l) => l.kind !== 'discount');
+    if (cobros.length > 0 && cobros.every(esAnual)) continue;
+    const anual = lineas.filter(esAnual).reduce((suma, l) => {
+      const iva = f.tax_cents === 0 ? 0 : (l.taxRate ?? f.tax_rate);
+      return suma + l.amountCents * (1 + (iva - (l.irpfRate ?? f.irpf_rate ?? 0)) / 100);
+    }, 0);
+    exigible += Math.max(0, f.total_cents - Math.round(anual));
+  }
+  return Math.max(0, exigible - Math.max(0, total - saldoCents));
+}
+
+/**
+ * Texto del aviso de cada etapa. Pura, para probarla sin correo. De tú y solo
+ * con lo que de verdad ocurre: se paran la web y el acceso al correo (el correo
+ * que llega se sigue recibiendo) y los demás servicios de la cuenta
+ * (`billingauto.ts` y `corteimpago.ts`), y en la última etapa termina el
+ * contrato. El texto de las etapas 2 y 3 es de Legal (22-12-2026): no se cambia
+ * su sentido sin consultarlo. Los datos (facturas, vencimiento, importe) van en
+ * el resumen, no en las frases. `pago`: si se dan los datos para pagar.
  */
 export function textoAvisoImpago(
   a: AvisoImpago,
   marca: string,
-): { subject: string; label: string; preheader: string; heading: string; paragraphs: string[]; details: { label: string; value: string }[]; footnote: string } {
+): { subject: string; label: string; preheader: string; heading: string; paragraphs: string[]; details: { label: string; value: string }[]; footnote: string; pago: boolean } {
   const moneda = a.vencidas[0]?.currency ?? 'EUR';
-  const total = importe(a.saldoCents, moneda);
+  // Al terminar el contrato solo se pide lo que se sigue debiendo.
+  const deudaCents = a.etapa === 3 ? exigibleAlTerminar(a.vencidas, a.saldoCents) : a.saldoCents;
   const numeros = a.vencidas.map((i) => i.number ?? '').filter(Boolean);
   const varias = numeros.length > 1;
   const details = [
@@ -137,54 +167,66 @@ export function textoAvisoImpago(
       ? [{ label: varias ? 'Facturas' : 'Factura', value: `${numeros.slice(0, 6).join(', ')}${numeros.length > 6 ? '…' : ''}` }]
       : []),
     { label: 'Vencimiento', value: fecha(a.vencioMs) },
-    { label: 'Importe pendiente', value: total },
+    ...(deudaCents > 0 ? [{ label: 'Importe pendiente', value: importe(deudaCents, moneda) }] : []),
   ];
-  const yaPagada = 'Si ya ha realizado el pago, no es necesaria ninguna gestión: lo registraremos en cuanto lo recibamos.';
+  const yaPagada = 'Si ya has realizado el pago, no necesitas hacer nada más: el sistema registrará el pago al recibirlo.';
   const pendiente = varias ? 'Las facturas indicadas en el resumen han vencido y siguen pendientes de pago.' : 'La factura indicada en el resumen ha vencido y sigue pendiente de pago.';
   if (a.etapa === 1) {
     return {
       subject: `${varias ? 'Facturas pendientes' : 'Factura pendiente'} de pago · ${marca}`,
       label: 'Pago',
-      preheader: varias ? 'Tiene facturas vencidas pendientes de pago.' : 'Tiene una factura vencida pendiente de pago.',
-      heading: varias ? 'Tiene facturas pendientes de pago' : 'Tiene una factura pendiente de pago',
+      preheader: varias ? 'Tienes facturas vencidas pendientes de pago.' : 'Tienes una factura vencida pendiente de pago.',
+      heading: varias ? 'Tienes facturas pendientes de pago' : 'Tienes una factura pendiente de pago',
       paragraphs: [
         pendiente,
         ...(a.limiteMs !== null
           ? [
-              `Si no se recibe el pago antes del **${fecha(a.limiteMs)}**, se suspenderán la web, el acceso al correo, las claves de IA y las suscripciones de la cuenta hasta regularizarlo. El correo que llegue a los buzones se seguirá recibiendo.`,
+              `Si no recibimos el pago antes del **${fecha(a.limiteMs)}**, suspenderemos la web, el acceso al correo y los demás servicios de la cuenta hasta recibirlo. Los buzones seguirán recibiendo correo.`,
             ]
           : []),
       ],
       details: [...details, ...(a.limiteMs !== null ? [{ label: 'Suspensión prevista', value: fecha(a.limiteMs) }] : [])],
       footnote: yaPagada,
+      pago: true,
     };
   }
   if (a.etapa === 2) {
     return {
       subject: `Servicio suspendido por falta de pago · ${marca}`,
       label: 'Pago',
-      preheader: 'Se han suspendido los servicios de su cuenta hasta recibir el pago.',
+      preheader: 'Se han suspendido los servicios de tu cuenta hasta recibir el pago.',
       heading: 'Servicio suspendido por falta de pago',
       paragraphs: [
-        `${pendiente} Se han suspendido la web, el acceso al correo, las claves de IA y las suscripciones de la cuenta. El correo que llegue a los buzones se sigue recibiendo.`,
+        `${pendiente} Hemos suspendido la web, el acceso al correo y los demás servicios de la cuenta. Los buzones siguen recibiendo correo.`,
         'La reactivación es automática al recibir el pago.',
-        ...(a.limiteMs !== null ? [`Si no se recibe el pago antes del **${fecha(a.limiteMs)}**, se cancelarán las claves de IA y las suscripciones.`] : []),
+        ...(a.limiteMs !== null
+          ? [
+              `Si no recibimos el pago antes del **${fecha(a.limiteMs)}**, el contrato terminará. Después tendrás al menos 30 días para pedir y descargar una copia de tu web, tus correos y tus datos, sin coste.`,
+            ]
+          : []),
       ],
-      details: [...details, ...(a.limiteMs !== null ? [{ label: 'Cancelación prevista', value: fecha(a.limiteMs) }] : [])],
+      details: [...details, ...(a.limiteMs !== null ? [{ label: 'Fin del contrato previsto', value: fecha(a.limiteMs) }] : [])],
       footnote: yaPagada,
+      pago: true,
     };
   }
   return {
-    subject: `Servicios cancelados por falta de pago · ${marca}`,
+    subject: `Contrato terminado por falta de pago · ${marca}`,
     label: 'Pago',
-    preheader: 'Se han cancelado las suscripciones y las claves de IA de su cuenta.',
-    heading: 'Servicios cancelados por falta de pago',
+    preheader: 'Puedes pedir una copia de tu web, tus correos y tus datos, sin coste.',
+    heading: 'Contrato terminado por falta de pago',
     paragraphs: [
-      `${pendiente} Se han cancelado las suscripciones y las claves de IA de la cuenta, y la web y el acceso al correo siguen suspendidos.`,
-      'Las facturas emitidas siguen pendientes. Al recibir el pago se reactivan la web y el correo; para recuperar el resto del servicio, responda a este correo.',
+      `El contrato ha terminado porque ${varias ? 'las facturas indicadas siguen pendientes' : 'la factura indicada sigue pendiente'} de pago. La web y el acceso al correo continúan suspendidos.`,
+      `Puedes pedir y descargar una copia de tu web, tus correos y tus datos, sin coste, al menos hasta el **${fecha(a.intentoMs + PLAZO_DATOS_MS)}**, respondiendo a este correo. Después eliminaremos esos datos y te enviaremos un certificado.`,
+      'Si quieres seguir con el servicio, responde antes de esa fecha.',
+      ...(deudaCents > 0
+        ? [`Las cuotas anteriores a la suspensión y los trabajos entregados siguen pendientes de pago: **${importe(deudaCents, moneda)}**.`]
+        : []),
     ],
     details,
-    footnote: yaPagada,
+    // Sin deuda no se pide ningún pago, pero una transferencia puede haberse cruzado con el aviso (Legal).
+    footnote: deudaCents > 0 ? yaPagada : 'Si pagaste la renovación antes de recibir este correo, responde a este mensaje y revisaremos tu caso.',
+    pago: deudaCents > 0,
   };
 }
 
@@ -218,6 +260,7 @@ export async function enviarAvisoDeImpago(a: AvisoImpago): Promise<boolean> {
     const marca = brandName();
     const texto = textoAvisoImpago(a, marca);
     const concepto = a.vencidas.map((i) => conceptoTransferencia(i.number ?? '')).filter(Boolean).slice(0, 3).join(' ');
+    const iban = texto.pago ? profile.iban : '';
     const base = portalPublicUrl();
     const res = await sendBrandMail({
       to: destino,
@@ -225,7 +268,6 @@ export async function enviarAvisoDeImpago(a: AvisoImpago): Promise<boolean> {
       kind: 'invoice_overdue',
       workspaceId: ws.id,
       replyTo: profile.email || undefined,
-      formal: true,
       subject: texto.subject,
       label: texto.label,
       preheader: texto.preheader,
@@ -233,16 +275,16 @@ export async function enviarAvisoDeImpago(a: AvisoImpago): Promise<boolean> {
       paragraphs: [
         saludoCorreo(ws.contact_name || ws.name),
         ...texto.paragraphs,
-        ...(profile.iban ? ['Puede pagar por transferencia bancaria con los datos del resumen.'] : []),
+        ...(iban ? ['Puedes pagar por transferencia bancaria con los datos del resumen.'] : []),
       ],
       // Con el titular de la cuenta junto al IBAN: el banco del cliente lo comprueba
       // (decisión del presidente, 21-12-2026).
       details: [
         ...texto.details,
-        ...(profile.iban ? [{ label: 'IBAN', value: profile.iban }] : []),
-        ...(profile.iban && titularCuenta(profile) ? [{ label: 'Titular de la cuenta', value: titularCuenta(profile) }] : []),
-        ...(profile.iban && profile.bic ? [{ label: 'BIC', value: profile.bic }] : []),
-        ...(profile.iban && concepto ? [{ label: 'Concepto', value: concepto }] : []),
+        ...(iban ? [{ label: 'IBAN', value: iban }] : []),
+        ...(iban && titularCuenta(profile) ? [{ label: 'Titular de la cuenta', value: titularCuenta(profile) }] : []),
+        ...(iban && profile.bic ? [{ label: 'BIC', value: profile.bic }] : []),
+        ...(iban && concepto ? [{ label: 'Concepto', value: concepto }] : []),
       ],
       action: base ? { label: 'Ver las facturas', url: `${base}/clientes/facturas` } : undefined,
       footnote: texto.footnote,

@@ -163,6 +163,13 @@ Notas del resumen (`overview`):
   Stripe configurado): el enlace se pide
   entonces con `…/invoices/:id/stripe-link`.
 - `balance.dueCents`: emitidas sin cobrar; `overdueCents`: las vencidas.
+- `altas`: la puesta en marcha de la web o del correo tras el pago
+  (`altaportal.ts`, máx. 10, sin las canceladas): `{ id, negocio, tipo, estado,
+  modo, fase, dominio, pendiente, url, createdAt, hechaAt }`. `pendiente` es lo
+  que se espera del cliente, por orden, de una lista cerrada: `titular`,
+  `elegir_dominio`, `indicar_dominio`, `pagar_dominio`, `indicar_buzones`,
+  `registros` y `aviso`. `url` es su página `/dominio/<token>`, o null si el
+  enlace ha caducado.
 - `services`: estado guardado, sin consultar Docker (`stopped` si se detuvo a
   propósito; si no, el del último despliegue; `unknown` si no lo hay).
   `kind` es `database` para bases de datos, `web` para webs estáticas o
@@ -532,10 +539,17 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
     un dato que ya sirve no cambia (`409 titular_completo`). Si el alta se había
     detenido por eso, continúa. `400 telefono_invalido` o `domicilio_invalido`.
   - `POST …/aviso` (10/min): el cliente confirma el aviso legal de su web.
-    `{ domicilio, registrales?, autorizacion?, regulada, profesion? }`;
-    `profesion` (`{ titulo, colegio, numero, normas }`, `normas` una URL) solo y
-    siempre con `regulada: true`. `400 aviso_invalido`; `409 aviso_cerrado` si la
-    web ya está publicada. La vista lleva `aviso` (datos, `confirmado` y el
+    `{ domicilio, registrales?, sinRegistro?, autorizada, autorizacion?, regulada, profesion? }`.
+    Las dos preguntas (`autorizada` y `regulada`) se contestan siempre.
+    `autorizacion` (`{ datos, organo }`) va solo y siempre con `autorizada: true`;
+    `profesion` (`{ titulo, normas, colegiado, homologacion? }`, `normas` una URL y
+    `colegiado` `{ colegio, numero }` o `null` si no se exige colegiación), con
+    `regulada: true`. `registro`, en la vista, dice qué se exige por la letra
+    del NIF: `obligatorio` (sociedades y cooperativas), `declarado` (asociaciones y
+    fundaciones: `registrales` o `sinRegistro: true`, no los dos) u `opcional`. Si
+    falta: `400 faltan_registrales`. `400 aviso_invalido`; `409 aviso_cerrado` si la
+    web ya está publicada. La vista lleva `aviso` (datos, `maquetaUrl` para
+    revisar la web antes, `confirmado` y el
     texto por `secciones`), o `null` si no se puede confirmar.
   - Códigos: `not_found`, `alta_cerrada`, `dominio_invalido`, `dominio_ocupado`,
     `ya_elegido`, `buzones_invalidos`, `demasiados_buzones`,
@@ -733,15 +747,15 @@ terminar el servicio (cláusula 13 del contrato de encargo). La lógica está en
   debe seguir en una copia). Caduca a los 7 días: el tick borra el ZIP y la fila
   (fecha, tamaño y huella sha256) queda como prueba de la entrega. Antes de
   preparar se comprueba el espacio libre; el tope es 2 GB.
-- **Aviso**: cuando está lista, un correo de usted a los propietarios
+- **Aviso**: cuando está lista, un correo de tú a los propietarios
   (`access_export`) con el tamaño y la fecha en que caduca, y el enlace a
   `/clientes/datos` del Área de clientes.
 
 ## Correos de marca
 
 Todos los correos salen por `renderBrandMail` (`server/src/brandmail.ts`), con la plantilla de Diseño:
-cabecera en tinta con el logotipo incrustado (`cid:`, nunca una imagen remota) y el tipo de correo
-(`label`), preencabezado (`preheader`), resumen en caja (`details`), botón hecho con tabla, estilos
+cabecera en tinta con el logotipo incrustado (`cid:`, nunca una imagen remota), el tipo de correo
+(`label`) a la derecha, preencabezado (`preheader`), resumen en caja (`details`), botón hecho con tabla, estilos
 para el móvil y el modo oscuro, y `**negrita**` en los párrafos. El pie de un correo a un cliente sale
 de los ajustes y del perfil fiscal (marca, actividad, dirección de la oficina, web, soporte, WhatsApp,
 aviso legal y privacidad) y nunca lleva la razón social ni el NIF; `brandName()` ya no cae en la razón
@@ -751,3 +765,14 @@ el correo sale con la marca en texto. `npm run capturas-correos -w server -- <ca
 pinta todos los tipos con las muestras de `server/scripts/correos/`. Un correo que sale de una
 dirección que no admite respuestas lleva `noReply`: va sin Reply-To, con el aviso al pie, y su texto
 no puede invitar a responder.
+
+La cabecera mide 80 px de alto en cualquier pantalla y está hecha solo con imágenes opacas, con la
+tinta dentro (`bandacorreo.ts`, el mismo fichero que en Mailway): el logotipo, el tipo de correo y un
+relleno liso que se estira entre los dos. Gmail en el móvil, en modo oscuro, invierte los fondos y los
+textos pero no las imágenes: un logotipo blanco transparente quedaba sobre lavanda y no se leía. El
+tipo de correo se pinta con las letras de `letrascorreo.ts` (las genera `scripts/letras-correo.ts`) y va
+también como texto alternativo; si no cabe en un móvil de 320 px o tiene un carácter sin letra, sale en
+texto sobre el título. En el pie, el nombre es el logotipo, transparente y en un tono medio que se lee
+en claro y en oscuro. Son cuatro imágenes y Mailway admite cinco adjuntos por mensaje: con dos o más
+adjuntos propios, el pie lleva el nombre en texto. `capturas-correos` simula el modo oscuro de Gmail en
+las capturas `-gmail`.

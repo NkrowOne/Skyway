@@ -5,7 +5,7 @@ import { cx } from '../../utils';
 import { Button } from '../ui';
 
 /** Las cuatro fases del asistente, en el orden en que se recorren. */
-const PASOS = ['Qué cambia', 'Preparar', 'En transición', 'Terminado'] as const;
+const PASOS = ['Cambios', 'Preparar', 'En transición', 'Terminado'] as const;
 
 /**
  * Dónde está el cambio. Sin barras de progreso ni porcentajes: cuatro rótulos,
