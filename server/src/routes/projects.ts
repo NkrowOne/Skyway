@@ -40,7 +40,7 @@ import { disableProjectAi, enableProjectAi, ProjectAiError } from '../projectai'
 import { confirmsDeletion, purgeProject, PurgeBlockedError, purgeSummary, warningsForAudit } from '../purge';
 import { consumoDeCuenta, effectiveQuota, isWorkspaceActive, workspacePlan } from '../quota';
 import { Reparto, aplicarEnCaliente, escribirReparto, repartoDeCuenta, usoDeCuenta } from '../tope';
-import { ServiceRow, ServiceRuntime, WorkspaceRow } from '../types';
+import { ServiceConfig, ServiceRow, ServiceRuntime, WorkspaceRow } from '../types';
 import { slugify, VISIBLE_NAME_ERROR, VISIBLE_NAME_RE } from '../util';
 
 const projectSchema = z.object({
@@ -82,11 +82,20 @@ async function desconectarComparticiones(quitadas: { serviceId: string; projectI
   }
 }
 
+/** De dónde sale un servicio: con esto el panel lo busca en su paleta y le pone su icono. */
+function origenDelServicio(cfg: ServiceConfig) {
+  const { repoUrl, image, template, icon, staticSite } = cfg as { repoUrl?: string; image?: string; template?: string; icon?: string; staticSite?: object };
+  return { repoUrl, image, template, icon, staticSite: staticSite ? true : undefined };
+}
+
 export async function projectRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('preHandler', requireAuth);
 
   app.get('/api/projects', async (req) => {
     const user = currentUser(req)!;
+    // El panel sondea la lista cada 8 s y de cada servicio solo usa su origen:
+    // con `?resumen=1` no viaja el resto de la configuración, que es casi todo el peso.
+    const resumen = (req.query as { resumen?: string }).resumen === '1';
     const projects = accessibleProjectRows(user, listProjects());
     const meta = projectDashboardMeta();
     // Una consulta para los servicios de todos los proyectos: el panel sondea
@@ -102,7 +111,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
             id: s.id,
             name: s.name,
             type: s.type,
-            config: publicServiceConfig(s.config),
+            config: resumen ? origenDelServicio(s.config) : publicServiceConfig(s.config),
           })),
           lastDeployAt: meta[p.id]?.lastDeployAt ?? null,
           openAlerts: meta[p.id]?.openAlerts ?? 0,

@@ -72,6 +72,7 @@ import { onboardingRoutes } from './routes/onboarding';
 import { timelineRoutes } from './routes/timeline';
 import { serverRoutes } from './routes/servers';
 import { portalActividadRoutes } from './routes/portalactividad';
+import { portalVisitasRoutes, visitasRoutes } from './routes/visitas';
 import { exportacionesRoutes } from './routes/exportaciones';
 import { supresionRoutes } from './routes/supresion';
 import { launchRoutes } from './routes/launch';
@@ -422,6 +423,8 @@ export function buildApp(): FastifyInstance {
   app.register(timelineRoutes);
   app.register(serverRoutes);
   app.register(portalActividadRoutes);
+  app.register(portalVisitasRoutes);
+  app.register(visitasRoutes);
   app.register(exportacionesRoutes);
   app.register(supresionRoutes);
   // Aprovisionamiento, lanzamiento de clientes y ampliaciones desde el Área de clientes

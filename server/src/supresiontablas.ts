@@ -73,4 +73,5 @@ export const ALTAS_WEB_SE_CONSERVA: readonly string[] = [
   'id', 'workspace_id', 'quote_id', 'propuesta_slug', 'modo', 'estado', 'dominio', 'token_hash', 'extra_quote_id', 'registrador',
   'proyecto_id', 'servicio_id', 'mail_domain_id', 'buzon_id', 'recordatorios', 'recordatorio_at', 'intentos', 'siguiente_at',
   'created_at', 'updated_at', 'hecha_at', 'estado_dns', 'tipo', 'extension', 'fase', 'fase_at', 'buzones_max', 'aviso_pedido_at',
+  'primeros_pasos', 'primeros_pasos_at',
 ];

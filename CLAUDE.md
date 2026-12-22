@@ -254,6 +254,13 @@ la renovación: si cambias cómo se une un paso con el siguiente, amplíala.
   catálogo: no siembres productos con precio. Núcleo·h y GB·h se leen siempre
   con `CPU_PCT_HORAS_SQL` y `MEM_BYTE_HORAS_SQL` (`db.ts`); los cubos antiguos
   no se reescriben.
+- **Visitas de las webs** (`visitas.ts`, `visitasregla.ts`,
+  [docs/VISITAS.md](docs/VISITAS.md)): se cuentan con el registro de accesos de
+  Traefik, en memoria y borrado cada minuto. Nunca añadas al registro la IP, las
+  cookies, `Authorization` ni los parámetros de la dirección, ni lo enciendas en
+  un punto de entrada. Una web con enlaces secretos en la ruta solo mide con
+  `visitasSolo`. Solo se guardan totales por día, y el texto nunca dice
+  «visitantes» ni «usuarios».
 - **Secretos**: nunca los registres ni los devuelvas en claro (los tokens se
   guardan hasheados; el token de GitHub se enmascara en los logs de build).
 - **Versión**: `config.version`, `package.json` (raíz/server/web) y el

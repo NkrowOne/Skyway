@@ -261,6 +261,8 @@ server/src/
   passwordlinks.ts      enlaces de un solo uso para crear o restablecer la contraseña del panel (§4, §6.6)
   recoverycodes.ts      códigos de recuperación de la cuenta: 8 de un solo uso, solo se guarda su hash (§4, §6.9)
   timeline.ts           línea de tiempo de una cuenta (§6.7): fuentes, textos para el cliente y lista blanca
+  visitas.ts            visitas de las webs a partir del registro de accesos de Traefik ([VISITAS.md](VISITAS.md));
+                        `visitasregla.ts`, qué webs y qué rutas se miden; `visitasesquema.ts`, sus dos tablas
   servers.ts            registro de servidores, token cifrado con `servers.key` y comprobación cada 5 minutos (§6.8)
   pendientes.ts         «Pendiente»: la bandeja del propietario, de solo lectura y sin red (§6.10)
   resumendiario.ts      resumen diario por correo, alertas que se abren y se cierran solas y cierre de los avisos
@@ -1163,6 +1165,8 @@ nunca aplica cambios, y se guarda en el despliegue para no pagarla dos veces.
 | `domain_migration_snapshots` | valores anteriores al pasar, **en claro** como `env_vars`, para deshacer clave a clave: `(migration_id, ambito, service_id, key)` → `valor_original`, `valor_escrito` (`ambito`: `service`/`project`/`build`, o `domains` con la lista de dominios del servicio). Se purgan al volver, al terminar, al dar de baja y al cancelar |
 | `domain_redirects` | redirecciones del nombre viejo al nuevo: `host` (PK), `project_id` (cascada; sobreviven al borrado del servicio), `to_host`, `migration_id`, `permanent_from`, `created_at` |
 | `domain_prepublished` | nombres nuevos servidos antes de pasar: `host` (PK), `project_id`, `service_id` (cascada), `migration_id`, `dns_ok_at` (solo se publican con él), `created_at` |
+| `visitas_dia` | visitas de una web por día (hora de Madrid): `service_id` (cascada) y `dia` (PK), `visitas`, `paginas`, `movil`. Se conservan 25 meses ([VISITAS.md](VISITAS.md)) |
+| `visitas_detalle` | páginas y procedencias de cada día: `service_id` (cascada), `dia`, `tipo` (`pagina`/`origen`), `clave` (`''` = «otras»), `n`. Se conservan 13 meses |
 | `domain_watch` | último estado de cada dominio de un servicio en marcha (`vigiladominios.ts`): `host` (PK), `service_id` (cascada), `checked_at`, `dns` (`ok`/`mal`/`desconocido`), `dns_detail`, `dns_ok_at` (última vez que apuntó aquí), `dns_fails` (comprobaciones malas seguidas), `cert` (`ok`/`por_caducar`/`mal`/`desconocido`), `cert_detail`, `cert_expires_at`, `cert_ok_at`, `cert_fails`; y la portada (`vigilaweb.ts`): `web` (`ok`/`mal`/`desconocido`), `web_detail`, `web_ok_at`, `web_fails` |
 | `provision_jobs` | trabajos de aprovisionamiento (§6.4): `id`, `workspace_id`, `quote_id`, `line_id` (único con `quote_id`: encolar dos veces no duplica), `kind` (`hosting_plan`/`resources`/`ai`/`mail`), `payload` (JSON: `provision`, `qty`, `label`), `status` (`pending`/`done`/`failed`/`cancelled`), `attempts`, `last_error`, `result` (JSON de lo aplicado), `created_at`, `updated_at`, `done_at`, `next_attempt_at` |
 | `quotes` (inicio «al cobrar») | `recurring_start` admite `on_payment` (además de `on_accept` y `manual`); `payment_reminders` y `payment_reminder_at`: cuántos recordatorios de pago se han enviado y cuándo el último. Una base creada con la restricción anterior se rehace al arrancar (`ensureQuoteStartSchema`), sin perder filas |
@@ -1315,6 +1319,8 @@ en la actividad `plazos_purgados` si borró algo.
 | (90 días) | `alta_contenidos` y sus ficheros | Fotografías y textos del cliente: 90 días desde que se publica la web o se cancela el alta (`contenidos.ts`) |
 | `documentos` | `documentos` y sus PDF | 5 años desde el fin del contrato, como las aceptaciones. Con una reclamación abierta (`conservar`) no se borran; los propios de Nubimio, tampoco |
 | `facturas` | `workspace_invoices` | Nunca se borran solas: a los 6 años de su emisión se abre un aviso |
+| `visitas` | `visitas_dia` | 25 meses |
+| `visitas_detalle` | `visitas_detalle` | 13 meses |
 | `gastos` | `gastos` y sus justificantes | Igual que las facturas, desde la fecha del gasto |
 | `asistente` | `asistente_dias` y sus avisos, cierres y cambios de máximo | 6 años desde la factura, que es del mes siguiente. Las conversaciones, 30 días |
 
@@ -3751,6 +3757,7 @@ no tenga que guardar un token `sky_` de administrador, que lo puede todo
 | Avisos y «Pendiente» | `GET /api/alerts`, `POST /api/alerts/read-all`, `POST /api/alerts/:id/resolve` y las cinco rutas de `/api/pendientes*`. |
 | Área de clientes | `GET`/`PUT /api/portal-admin/settings` (sin las direcciones). |
 | Correo | `GET /api/mailway/status`, `GET /api/mailway/plans`, el correo de una cuenta (`GET …/mail`, `POST …/mail/enable`, `GET …/mail/activity`, suspender y activar un buzón), `GET /api/mail/settings` y `GET /api/mail/log`. Sin la conexión con Mailway y sin altas de buzones (entregan una contraseña). |
+| Visitas | `GET /api/visits` y `GET /api/visits/:id`: solo totales por día de cada web, sin datos de quien la visita. |
 | Personas | `GET /api/users` y `POST /api/users/:id/password-link` (nunca a un administrador; el enlace viaja solo por correo). Sin altas, cambios ni bajas. |
 | Propias | `POST /api/gestion/acceso`, `GET /api/gestion/ping`, `…/resumen`, `…/correo` y `…/alojamiento` (§7.21). |
 
@@ -4159,6 +4166,14 @@ seguir: repetir no duplica nada.
   Lo demás pasa a una persona.
 - **Recordatorios**: a los 3 y 7 días; a los 14, `atencion`. Cada fase
   del dominio propio empieza su propia cuenta.
+- **Respuestas en otras fases** (ajustes de la web, dudas, o después de terminar):
+  no cambian nada; llegan enteras a la administración, también las que envía otra
+  dirección, con ese aviso.
+- **Correo de primeros pasos** (`correobienvenida.ts`): uno por cuenta, a los 7 días de
+  terminar el alta. Solo nombra los buzones sin configurar (`configuredAt` de Mailway).
+  Con la cuenta suspendida o Mailway sin responder se repite cada 6 horas durante 3
+  días; después, o con el contrato terminado, no se envía. Si el cliente no lo quiere:
+  `POST /api/altas-web/:id/primeros-pasos` `{ enviar: false }` (`primeros_pasos`).
 - **Enlace del cliente**: cada acción vale una vez (después el alta cambia de estado) y el enlace caduca a los 7 días de cerrar el alta y, en cualquier caso, a los 90 días de crearla (`enlaceCaducado`).
 - **Ajustes** (Ajustes → Dominios): token y cuenta de Cloudflare, usuario y clave
   de Dondominio, buzón de respuestas, tope y cambio USD/EUR. Los secretos se
@@ -4178,7 +4193,7 @@ seguir: repetir no duplica nada.
   no se escriben en el registro de peticiones (`ocultarTokensDeRuta`).
 
 Rutas: `GET /api/altas-web`, `GET /api/altas-web/:id`, `POST
-/api/altas-web/:id/reintentar|cancelar|codigo-traslado` (administración y clave
+/api/altas-web/:id/reintentar|cancelar|codigo-traslado|primeros-pasos` (administración y clave
 de gestión), `GET|PATCH /api/registrador/ajustes`, `POST
 /api/registrador/respuestas/conectar`, `POST /api/registrador/comprobar` y las del portal (`docs/AREA-CLIENTES.md`).
 
@@ -5088,7 +5103,7 @@ como línea negativa; una factura emitida es inmutable y conserva su descuento.
 ### 7.3 Proyectos, variables compartidas y GitHub
 | Método | Ruta | Nivel | Descripción |
 | --- | --- | --- | --- |
-| GET | `/projects` | auth | proyectos accesibles (con meta); la `config` de cada servicio sale sin `webhookSecret` y con los valores de `buildArgs` tapados |
+| GET | `/projects` | auth | proyectos accesibles (con meta); la `config` de cada servicio sale sin `webhookSecret` y con los valores de `buildArgs` tapados. Con `?resumen=1` (el panel, que la sondea cada 8 s), solo `repoUrl`, `image`, `template`, `icon` y si es una web estática (`staticSite: true`) |
 | POST | `/projects` | admin/owner | crea proyecto (`{name, client?, workspaceId?, ai?}`); el propietario en su workspace, dentro de la cuota (409 si su cuenta ya no existe). Con `ai: true` activa además la IA del proyecto (§7.2.3) y la respuesta añade `ai`: `{ok: true, key, notices}` con el secreto una sola vez, o `{ok: false, error, code}`; el proyecto se crea igualmente (`code: session_required` con un token, que no puede emitir claves) |
 | GET | `/projects/:id` | +access | proyecto + servicios con runtime y `pendingChanges` (cambios sin desplegar) + `activeDeploys` (despliegues vivos por servicio); `config` sin `webhookSecret` y con `buildArgs` tapados |
 | PATCH | `/projects/:id` | manage | renombra; el admin además reasigna de workspace (la IA del proyecto se desactiva: su clave era de la cuenta anterior) |
@@ -5291,6 +5306,8 @@ distroless), el explorador lo indica y no está disponible.
 | GET | `/monitor/disk` | auth | disco por servicio (+ host/Docker si admin) |
 | GET | `/monitor/host-history` | auth | histórico de carga, RAM y disco del host (`?hours=`) |
 | GET | `/websites` | auth | vista de sitios web (servicios con dominio) |
+| GET | `/visits?days=` | auth | visitas de las webs accesibles (`days` 1 a 366, 30 por defecto) → `{period, recording, count, sites}` ([VISITAS.md](VISITAS.md)). `recording: false`: Traefik no escribe el registro y los ceros no significan nada |
+| GET | `/visits/:id?days=` | auth | visitas de una web, por día, con sus páginas y procedencias → `{period, recording, site}`; 404 si no se mide |
 
 ### 7.10 Dominios, estado público, importación y webhooks
 | Método | Ruta | Nivel | Descripción |
@@ -5647,6 +5664,7 @@ cuenta `:ws` en cada petición; errores `{error, code}` y `errors` por campo en
 | DELETE | `/portal/accounts/:ws/team/:userId` | → `{ok}`; mismas guardas que el PATCH |
 | POST | `/portal/accounts/:ws/team/:userId/password-link` | enlace de restablecimiento por correo → `{ok, sent}`; para uno mismo, siempre; para otro, con `team` activo; 5 por persona y hora |
 | GET | `/portal/accounts/:ws/activity?limit=&before=` | `{items: [{id, ts, category, title, detail}], nextBefore}`, solo la lista blanca |
+| GET | `/portal/accounts/:ws/visits?days=` | visitas de las webs de la cuenta → `{period, recording, sites}` ([VISITAS.md](VISITAS.md)) |
 | GET | `/portal/tarifa` | precios del catálogo que enseña la web pública (sin `X-Portal-User`): `{items: [{slug, name, priceCents, currency, interval}]}`, solo productos activos a precio fijo; `slug` no cambia al renombrar el producto. No devuelve descripción, impuestos ni qué activa cada producto |
 | GET | `/portal/accounts/:ws/catalog` | productos ofrecidos: `{currency, autoQuote, items: [{id, name, description, category, kind, priceCents, interval, unit, taxRate}]}` |
 | POST | `/portal/accounts/:ws/upgrades` | `{externalId, items: [{productId, qty}], message?}` → `{requestId, created, quote}` |

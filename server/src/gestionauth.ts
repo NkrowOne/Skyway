@@ -112,6 +112,9 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   'GET /api/workspaces/:id/alerts',
   'GET /api/workspaces/:id/timeline',
   'GET /api/workspaces/:id/services',
+  // Visitas de las webs: solo totales por día, sin datos de quien visita.
+  'GET /api/visits',
+  'GET /api/visits/:id',
   // Contrato de encargo y condiciones de dominios aceptados (solo lectura:
   // cambiar las versiones o avisar a los clientes exige la sesión de Skyway).
   'GET /api/workspaces/:id/legal',
@@ -204,6 +207,7 @@ export const RUTAS_GESTION: ReadonlySet<string> = new Set([
   'POST /api/altas-web/:id/reintentar',
   'POST /api/altas-web/:id/cancelar',
   'POST /api/altas-web/:id/codigo-traslado',
+  'POST /api/altas-web/:id/primeros-pasos',
   'GET /api/altas-web/:id/contenidos/:contenido',
   // Compra de dominios: ver el estado (nunca los secretos) y el tope. Las claves
   // del registrador solo se cambian en Skyway con sesión de navegador.

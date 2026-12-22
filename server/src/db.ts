@@ -48,6 +48,7 @@ import {
 } from './types';
 import { DEFAULT_COUNTRY } from './countries';
 import { ALL_MODULE_KEYS } from './modules';
+import { crearTablasDeVisitas } from './visitasesquema';
 import { crearIndicesDeClaves } from './indicesclaves';
 import { crearEsquemaEncargosWeb } from './encargoswebesquema';
 import { crearEsquemaMinutos } from './minutostrabajo';
@@ -1221,6 +1222,8 @@ export function initDb(): void {
 
   // Transferencias recibidas en Qonto y su conciliación (bloque propio al final).
   ensureQontoSchema();
+  // Visitas de las webs alojadas: totales por día (visitas.ts).
+  crearTablasDeVisitas(db);
   // Siempre lo último: recorre tablas de todos los bloques de arriba.
   crearIndicesDeClaves(db);
 }
@@ -2006,6 +2009,8 @@ export function createService(
   cfg: ServiceConfig,
 ): ServiceRow {
   guardaServicios?.alCrear(projectId, type, cfg);
+  // Toda web nueva mide sus visitas sin que nadie lo active (visitas.ts).
+  if (type !== 'database' && (cfg as { visitas?: unknown }).visitas === undefined) cfg = { ...cfg, visitas: 'auto' } as ServiceConfig;
   const row = { id: id('svc'), project_id: projectId, name, slug, type, config: cfg, created_at: now() };
   stmt(
     'INSERT INTO services (id, project_id, name, slug, type, config, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
@@ -4545,6 +4550,24 @@ export function assignSeriesNumber(opts: {
   })();
 }
 
+/** Lo que hace falta de una factura para sumar lo pendiente, sin sus líneas ni sus datos fiscales. */
+export type FacturaParaSaldo = Pick<InvoiceRow, 'id' | 'status' | 'currency' | 'invoice_type' | 'rectifies_invoice_id' | 'total_cents' | 'issued_at' | 'due_at'>;
+
+/**
+ * Facturas que pueden tener algo pendiente: borradores, emitidas, las
+ * rectificativas y sus originales, estén como estén (`saldosDeFacturas` los
+ * necesita). Las ya cobradas sin rectificar, que con los años son casi todas,
+ * no salen: el menú del panel de Nubimio pide estas cifras en cada página.
+ */
+export function facturasConSaldoPosible(): FacturaParaSaldo[] {
+  return stmt(
+    `SELECT id, status, currency, invoice_type, rectifies_invoice_id, total_cents, issued_at, due_at
+       FROM workspace_invoices
+      WHERE status IN ('draft', 'issued') OR invoice_type = 'rectificativa'
+         OR id IN (SELECT rectifies_invoice_id FROM workspace_invoices WHERE rectifies_invoice_id IS NOT NULL)`,
+  ).all() as FacturaParaSaldo[];
+}
+
 /** Todas las facturas de todos los workspaces, con el nombre del cliente, para la contabilidad. */
 export function listAllInvoices(filter: { status?: string; fromMs?: number; toMs?: number } = {}): (InvoiceRow & { workspace_name: string | null })[] {
   const where: string[] = [];
@@ -6123,6 +6146,10 @@ function ensureAltaWebSchema(): void {
   // todavía no) y cuándo se le pidió por correo.
   ensureColumn('altas_web', 'aviso_legal', 'TEXT');
   ensureColumn('altas_web', 'aviso_pedido_at', 'INTEGER');
+  // Correo de primeros pasos: null = pendiente, `enviado`, `omitido` (no
+  // corresponde) o `no_enviar` (el cliente no lo quiere), y el último intento.
+  ensureColumn('altas_web', 'primeros_pasos', 'TEXT');
+  ensureColumn('altas_web', 'primeros_pasos_at', 'INTEGER');
 }
 
 

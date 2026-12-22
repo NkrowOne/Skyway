@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowLeft, CheckCircle2, FileArchive, FolderOpen, TriangleAlert } from 'lucide-react';
-import { api } from '../api';
+import { api, listarProyectos } from '../api';
 import { useRootDomain } from '../hooks';
 import { Me, Project, Service } from '../types';
 import { fmtBytes } from '../utils';
@@ -41,7 +41,7 @@ export default function NuevaWeb() {
   const me = useQuery({ queryKey: ['me'], queryFn: () => api.get<Me>('/auth/me'), staleTime: 60_000 });
   const proyectos = useQuery({
     queryKey: ['projects'],
-    queryFn: () => api.get<{ projects: Project[] }>('/projects'),
+    queryFn: listarProyectos,
     staleTime: 30_000,
   });
   const lista = proyectos.data?.projects ?? [];

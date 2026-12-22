@@ -167,7 +167,7 @@ const DAY = 86_400_000;
  * la misma regla que aplica el corte por impago (`billingauto.ts`). Un borrador
  * no vence: todavía no se ha expedido.
  */
-function effectiveDueAt(inv: InvoiceRow, termsDays: number): number | null {
+function effectiveDueAt(inv: Pick<InvoiceRow, 'status' | 'issued_at' | 'due_at'>, termsDays: number): number | null {
   if (inv.status === 'draft' || inv.issued_at == null) return null;
   return inv.due_at ?? inv.issued_at + termsDays * DAY;
 }
@@ -176,7 +176,7 @@ function effectiveDueAt(inv: InvoiceRow, termsDays: number): number | null {
  * Vencida: emitida, sin cobrar, con importe a cobrar y fuera de plazo. Un abono
  * (rectificativa con total negativo o cero) nunca vence: no es una deuda.
  */
-export function isOverdue(inv: InvoiceRow, termsDays: number, nowMs: number): boolean {
+export function isOverdue(inv: Pick<InvoiceRow, 'status' | 'total_cents' | 'issued_at' | 'due_at'>, termsDays: number, nowMs: number): boolean {
   if (inv.status !== 'issued' || inv.total_cents <= 0) return false;
   const due = effectiveDueAt(inv, termsDays);
   return due != null && due < nowMs;

@@ -67,6 +67,7 @@ beforeAll(async () => {
   initDb();
   p = createProject('Tienda', 'tienda');
   s = createService(p.id, 'Web', 'web', 'git', {
+    visitas: false, // un servicio anterior: medirlas cambia sus etiquetas (visitas.test.ts)
     repoUrl: 'https://github.com/acme/web',
     branch: 'main',
     port: 3000,

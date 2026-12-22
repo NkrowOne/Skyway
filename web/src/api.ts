@@ -1,3 +1,5 @@
+import { Project } from './types';
+
 export class ApiError extends Error {
   status: number;
   /** Código estable del error, si el servidor lo envía (p. ej. `image_purged`). */
@@ -74,6 +76,12 @@ export const api = {
   del: <T>(path: string, body?: unknown) =>
     request<T>(path, body === undefined ? { method: 'DELETE' } : { method: 'DELETE', body: JSON.stringify(body) }),
 };
+
+/**
+ * Lista de proyectos del panel, sin la configuración completa de cada servicio.
+ * Todas las pantallas comparten la clave `['projects']`, así que la piden igual.
+ */
+export const listarProyectos = () => api.get<{ projects: Project[] }>('/projects?resumen=1');
 
 /** Abre un EventSource contra la API (cookies incluidas por same-origin). */
 export function openStream(path: string): EventSource {

@@ -20,7 +20,7 @@ import { brandName, canSendMail } from '../brandmail';
 import { getBillingProfile } from '../company';
 import { config } from '../config';
 import { cobradoDesde, cuadroDeMando } from '../cuadro';
-import { getGestionKey, insertGestionKey, listAllInvoices, listGestionKeys, listProjects, listWorkspaces, revokeGestionKey } from '../db';
+import { facturasConSaldoPosible, getGestionKey, insertGestionKey, listGestionKeys, listProjects, listWorkspaces, revokeGestionKey } from '../db';
 import { actorGestion, canjearTicketGestion, cerrarSesionGestion, crearSesionGestion, generateGestionKey, gestionAuth, hashGestion } from '../gestionauth';
 import { MailwayPlan, mailwayConfigured, publicPanelUrl, workspaceExternalRef } from '../mailway';
 import { MailwayClientConUso, listClientsConUsoWithin, listMailPlansWithin } from '../mailwayplanes';
@@ -230,7 +230,7 @@ export async function gestionRoutes(app: FastifyInstance): Promise<void> {
       // Los importes son de la moneda del perfil fiscal; una factura en otra
       // divisa cuenta en su número, no en la suma.
       const invoices = { draft: 0, issuedUnpaid: { count: 0, cents: 0 }, overdue: { count: 0, cents: 0 }, toRefund: { count: 0, cents: 0 }, paidThisMonthCents: cobradoDesde(inicioMes, currency) };
-      const facturas = listAllInvoices();
+      const facturas = facturasConSaldoPosible();
       const saldos = saldosDeFacturas(facturas);
       for (const inv of facturas) {
         const propia = inv.currency.toUpperCase() === currency;
