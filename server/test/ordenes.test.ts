@@ -106,6 +106,10 @@ describe('API de las órdenes', () => {
     for (const mala of [
       { accion: 'actualizar', pieza: 'traefik', motivo: MOTIVO },
       { accion: 'parar', pieza: 'skyway', motivo: MOTIVO },
+      { accion: 'desactivar', pieza: 'parches', motivo: MOTIVO },
+      { accion: 'activar', pieza: 'mailway', motivo: MOTIVO },
+      { accion: 'reiniciar', pieza: 'parches', motivo: MOTIVO },
+      { accion: 'activar', pieza: 'parches', motivo: MOTIVO, hora: '03:30' },
       { accion: 'actualizar', pieza: 'skyway; reboot', motivo: MOTIVO },
       { accion: 'actualizar', pieza: 'skyway', motivo: MOTIVO, rama: 'otra' },
       { accion: 'actualizar', pieza: 'skyway', motivo: '   corto   ' },
@@ -244,6 +248,7 @@ describe('ordenes.sh en el host', () => {
       'reiniciar:skyway': 'skyway reiniciar panel --auto',
       'reiniciar:traefik': 'skyway reiniciar traefik --auto',
       'reiniciar:mailway': 'mailway reiniciar --auto',
+      'activar:parches': 'skyway parches on',
     };
     expect(Object.keys(esperadas).sort()).toEqual([...PARES].sort());
     // La lista del script, leída de su «case»: una de más allí también falla.
@@ -290,6 +295,7 @@ describe('ordenes.sh en el host', () => {
 
   it('descarta lo que no es una orden de la lista, aunque el panel lo haya dejado pasar', () => {
     dejar({ accion: 'actualizar', pieza: 'traefik' });
+    dejar({ accion: 'desactivar', pieza: 'parches' });
     dejar({ accion: 'reiniciar', pieza: 'skyway --forzar' });
     dejar({ accion: 'reiniciar', pieza: '$(touch /tmp/no)' });
     dejar({ accion: 'reiniciar', pieza: 'skyway', formato: 2 });
@@ -305,7 +311,7 @@ describe('ordenes.sh en el host', () => {
     expect(quedan()).toEqual([]);
     expect(fs.existsSync(en('fuera.json'))).toBe(true);
     // Un solo aviso con el total, no uno por fichero.
-    expect(leer(en('avisos')).trim().split('\n')).toEqual([expect.stringMatching(/--nivel error .*ha descartado 8 peticiones/)]);
+    expect(leer(en('avisos')).trim().split('\n')).toEqual([expect.stringMatching(/--nivel error .*ha descartado 9 peticiones/)]);
   });
 
   it('rechaza una orden caducada, la que pasa del tope y la que se cruza con una copia o una tarea programada', async () => {
