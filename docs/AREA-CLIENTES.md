@@ -169,6 +169,10 @@ Notas del resumen (`overview`):
   Stripe configurado): el enlace se pide
   entonces con `…/invoices/:id/stripe-link`.
 - `balance.dueCents`: emitidas sin cobrar; `overdueCents`: las vencidas.
+- `subscriptions`: las cuotas sin cancelar: `{ id, name, serviceGroup, category,
+  unit, qty, unitCents, interval, status, firstChargeAt }`. `serviceGroup` es el
+  servicio al que pertenece (null = el propio producto) y `unit`, qué se cuenta
+  («buzón»; vacío si es una por cliente).
 - `altas`: la puesta en marcha de la web o del correo tras el pago
   (`altaportal.ts`, máx. 10, sin las canceladas): `{ id, negocio, tipo, estado,
   modo, fase, dominio, pendiente, url, createdAt, hechaAt }`. `pendiente` es lo
@@ -382,14 +386,16 @@ el nombre de la marca); la respuesta no lleva `actor`, `internal` ni enlaces.
   "currency": "EUR",
   "autoQuote": true,
   "items": [
-    { "id": "prd_1", "name": "Buzón de correo adicional", "description": "", "category": "soporte", "kind": "mail",
-      "priceCents": 300, "interval": "monthly", "unit": null, "taxRate": 21 }
+    { "id": "prd_1", "name": "Buzón de correo adicional", "description": "", "category": "correo", "serviceGroup": null, "kind": "mail",
+      "priceCents": 300, "interval": "monthly", "unit": "", "taxRate": 21 }
   ]
 }
 ```
 
 `interval` es `one_off`, `monthly` o `yearly`; `kind` es el tipo de activación
 (`none`, `hosting_plan`, `resources`, `mail` o `ai`), nunca sus detalles ni costes.
+`serviceGroup` es el servicio al que pertenece (une su pago único y sus cuotas), o
+null si el producto es un servicio por sí mismo.
 `autoQuote` dice si la petición genera sola un presupuesto
 (`autoQuoteUpgrades`). `POST …/upgrades` guarda una solicitud de cambio
 (idempotente por `externalId`, 8 a 80 caracteres) con los productos pedidos y, si

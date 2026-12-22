@@ -101,6 +101,8 @@ server/src/
                         Mailway en la suspensión, y deshace solo eso al pagar (en segundo plano y con reintentos)
   cuotadominio.ts       cuota anual del dominio: su factura, 30 días antes y aparte, y qué cuota paga qué dominio
   cuotaanual.ts         cuándo toca cobrar cada anualidad de una cuota de catálogo (también tras una pausa, y nunca dos veces)
+  catalogoesquema.ts    catálogo por servicios: añade el tipo «Correo» a una base anterior (rehace la tabla una sola vez)
+                        y da a cada producto el servicio que dice su nombre (§7.2.2)
   avisosbuzon.ts        aviso al cliente con un buzón al 80 % y al 95 % (opt-in `emailOnMailboxFull`)
   renovaciones.ts       renovaciones anuales: recordatorio al cliente 30 y 7 días antes (opt-in `emailOnRenewal`)
                         y renovación del dominio comprado solo tras cobrarla (§6.11.1)
@@ -1126,7 +1128,7 @@ nunca aplica cambios, y se guarda en el despliegue para no pagarla dos veces.
 | `workspace_invoices` | `id`, `workspace_id`, `series_id` (FK `invoice_series`), `number` (nº correlativo por serie/ejercicio, p. ej. `FRA-2026-0001`), `invoice_type` (`normal`/`simplificada`/`rectificativa`), `rectifies_invoice_id`+`rectify_reason`+`rectify_cause` (si rectificativa; la causa del libro registro: `R1`, `R3` o `R4`), `period_start/end`, `operation_date` (fecha de operación si difiere de la expedición), `status` (`draft`/`issued`/`paid`/`void`), `currency`, `subtotal_cents` (base imponible), `tax_cents`, `tax_rate` (tipo por defecto), `tax_breakdown` (JSON: bases y cuotas **por tipo de IVA**), `vat_regime` (general/exento/inversión SP…), `legal_mentions`, `irpf_rate`+`irpf_cents` (retención), `total_cents`, `lines` (JSON, con `taxRate` por línea), `plan_name`, `issuer_snapshot` (datos fiscales del emisor congelados al emitir), `client_name`+`client_tax_id`+`client_address` (destinatario congelado al emitir), `payment_method` (`bank_transfer`/`stripe`/`card`/`cash`/`other`), `stripe_session_id`, `stripe_url`, `issued_at`, `paid_at`, `locked` (1 = emitida, inmutable), `notes` |
 | `qonto_ingresos` | un apunte por ingreso de Qonto ya procesado (§6.13): `qonto_id` (único: idempotencia), `importe_cents`, `moneda`, `referencia`, `ordenante`, `liquidado_en`, `resultado` (`cobrada`/`sin_referencia`/`importe_distinto`/`duplicado`/`ya_cobrada`/`anulada`/`otra_moneda`), `detalle`, `facturas` (ids separados por comas) y `procesado_en` |
 | `invoice_series` | `id`, `code`, `year` (ejercicio; reinicio anual), `prefix`, `padding`, `next_seq` (incremento atómico al emitir), `kind` (`ordinaria`/`rectificativa`/`simplificada`), `UNIQUE(code, year)`. Sustituye al contador global; las rectificativas usan serie propia |
-| `catalog_products` | catálogo multimodular: `id`, `name`, `slug`, `category` (`web`/`ia`/`app`/`hosting`/`bbdd`/`dominio`/`soporte`/`custom`), `billing_model` (`flat_one_off`/`subscription`/`metered`/`tiered`), `price_cents`, `currency`, `interval`, `unit`, `unit_size` (nº de unidades del medidor por unidad de precio; p. ej. 1000000 → precio por 1M tokens con céntimos enteros), `meter` (medidor de uso), `tier_mode` (`graduated`/`volume`), `tax_rate`, `irpf_rate`, `tax_exempt`, `modules` (JSON), `description`, `active`, `archived`, `provision` (JSON: qué activa al contratarse, `{"kind":"none"}` por defecto; §6.4), `portal_offer` (1 = se ofrece en el Área de clientes para ampliar) y `first_charge_months` (meses desde la contratación hasta la primera cuota, 0–60; 0 = desde el primer ciclo; solo productos de cuota) |
+| `catalog_products` | catálogo multimodular: `id`, `name`, `slug`, `category` (`web`/`correo`/`ia`/`app`/`hosting`/`bbdd`/`dominio`/`soporte`/`custom`), `service_group` (servicio al que pertenece, o null; §7.2.2), `billing_model` (`flat_one_off`/`subscription`/`metered`/`tiered`), `price_cents`, `currency`, `interval`, `unit`, `unit_size` (nº de unidades del medidor por unidad de precio; p. ej. 1000000 → precio por 1M tokens con céntimos enteros), `meter` (medidor de uso), `tier_mode` (`graduated`/`volume`), `tax_rate`, `irpf_rate`, `tax_exempt`, `modules` (JSON), `description`, `active`, `archived`, `provision` (JSON: qué activa al contratarse, `{"kind":"none"}` por defecto; §6.4), `portal_offer` (1 = se ofrece en el Área de clientes para ampliar) y `first_charge_months` (meses desde la contratación hasta la primera cuota, 0–60; 0 = desde el primer ciclo; solo productos de cuota) |
 | `catalog_price_tiers` | tramos de precio de un producto `tiered`: `id`, `product_id`, `up_to` (null = último), `unit_cents`, `flat_cents`, `sort` |
 | `workspace_subscriptions` | suscripciones/add-ons por cuenta: `id`, `workspace_id`, `product_id`, `service_id` (opcional), `qty`, `unit_cents` (congelado al contratar; null = sigue catálogo), `currency`, `interval`, `status` (`active`/`paused`/`cancelled`), `anchor_day`, `started_at`, `cancelled_at` |
 | `pending_charges` | cargos puntuales pendientes del próximo ciclo: `id`, `workspace_id`, `product_id`, `label`, `kind`, `qty`, `unit_cents`, `tax_rate`, `irpf_rate`, `status` (`pending`/`invoiced`/`cancelled`), `invoice_id` |
@@ -3786,8 +3788,12 @@ dónde va el dinero.
 **Puesta en marcha**: en «Área de clientes» → «Panel de Nubimio» se crea la
 clave (con la sesión iniciada) y se copia a la web como `SKYWAY_GESTION_KEY`,
 junto a `SKYWAY_URL`. El menú solo ofrece «Panel de Nubimio» cuando hay
-dirección de la web y al menos una clave activa. Para relevar la clave: crea
-otra, cámbiala en la web y revoca la anterior.
+dirección de la web y al menos una clave activa. En ese caso, las secciones que
+también están allí (lanzar cliente, solicitudes, presupuestos, WhatsApp,
+catálogo, planes, contabilidad y consumo de IA) pasan a un grupo plegado,
+«También en el panel de Nubimio»; sin panel conectado, el menú las muestra en
+«Negocio», como siempre. Para relevar la clave: crea otra, cámbiala en la web y
+revoca la anterior.
 
 ### 6.9.2 Captación: oportunidades, bajas y clave `skc_` (`captacionauth.ts`, `routes/captacion.ts`)
 
@@ -4526,7 +4532,7 @@ Niveles: **manage** = admin o propietario del workspace del recurso; **admin** =
 | Método | Ruta | Nivel | Descripción |
 | --- | --- | --- | --- |
 | GET | `/modules` | auth | catálogo de módulos (capacidades) para las etiquetas de la UI |
-| GET | `/workspaces` | auth | admin: todas; propietario: la suya; miembro: ninguna. Incluye cuota, asignación (lo **reservado**: suma de límites), `consumption` (modo de consumo, techos y `cap`, el tope real) y módulos. Para el administrador, además, lo interno: notas, `tags` (etiquetas con las que clasifica a sus clientes), `ai_enabled`, exención de morosidad y servidor |
+| GET | `/workspaces` | auth | admin: todas; propietario: la suya; miembro: ninguna. Incluye cuota, asignación (lo **reservado**: suma de límites), `consumption` (modo de consumo, techos y `cap`, el tope real), `contracted` (servicios con una cuota sin cancelar: `[{service, category}]`, cada uno una vez) y módulos. Para el administrador, además, lo interno: notas, `tags` (etiquetas con las que clasifica a sus clientes), `ai_enabled`, exención de morosidad y servidor |
 | POST | `/workspaces` | admin | crea una cuenta (`{name, planId?, billingEmail?, billingDay?}`); un plan archivado no se contrata (400), aquí ni en el PATCH |
 | GET | `/workspaces/:id` | manage | cuenta + proyectos + sub-usuarios + `planHistory` (tramos de plan con su tarifa y sus fechas) |
 | PATCH | `/workspaces/:id` | admin | **live resize**: cuota, plan, concesión de módulos, estado (suspender), facturación. **Modo de consumo**: `consumptionMode` (`cerrado`/`ampliable`/`sin_tope`/`null` = hereda), `cpuCeiling`, `memoryCeilingMb` y `forzar`; si el cambio pone o mueve el tope, reparte límites entre los servicios sin él y los aplica en caliente, o responde 409 `cap_conflict`/`cap_ram_risk` con el `reparto` y sin cambiar nada, o 409 `overage_product_required` ([CONSUMO-CUENTAS.md](CONSUMO-CUENTAS.md)). Cambiar de plan cierra el tramo vigente del historial y abre otro en la misma transacción. Cambiar el nombre renombra también, en segundo plano, el cliente de correo de la cuenta en Mailway (`PATCH /api/clients/:id`), si lo tiene; un fallo no deshace nada y se audita (`mailway_client_rename_failed`) `tags` (hasta 10 etiquetas de 30 caracteres; la lista entera sustituye a la anterior y `[]` las quita) se guarda sin repetidas aunque cambien las mayúsculas o las tildes; el propietario nunca las ve |
@@ -4685,18 +4691,27 @@ cambiadas a mano; las de un año nuevo se añaden ahí. En diciembre se avisa si
 año siguiente faltan o son provisionales.
 
 ### 7.2.2 Catálogo multimodular, suscripciones y uso
-Facturación de servicios (web, IA, hosting, BBDD, dominios, soporte, a medida)
-con distintos modelos de precio. El catálogo lo gestiona el admin; las
-suscripciones y cargos se contratan por cuenta y se ensamblan en el borrador del
-ciclo (`/invoices/generate`).
+Facturación de servicios (web, correo, dominios, IA, aplicaciones, alojamiento,
+bases de datos, soporte, a medida) con distintos modelos de precio. El catálogo lo
+gestiona el admin; las suscripciones y cargos se contratan por cuenta y se
+ensamblan en el borrador del ciclo (`/invoices/generate`).
+
+**Un servicio, varios productos.** Un producto tiene una sola forma de cobro: un
+servicio con pago único y cuota son dos productos. `service_group` guarda el nombre
+del servicio que comparten («Solo correo Negocio») y con él se enseñan juntos en el
+catálogo, en los desplegables de los presupuestos y de la cuenta y en el Área de
+clientes. Null = el producto es un servicio por sí mismo. Solo sirve para mostrar y
+ordenar: no cambia lo que se cobra ni lo que se activa. Una cuota aceptada en otras
+condiciones (otro IVA, otra moneda) nace de un producto a medida que conserva el tipo
+y el servicio del original.
 
 | Método | Ruta | Nivel | Descripción |
 | --- | --- | --- | --- |
 | GET | `/products` | auth | catálogo de productos (con sus tramos y si están en uso) |
-| POST | `/products` | admin | crea un producto (`{name, category, billingModel, priceCents, meter?, tierMode?, tiers?, taxRate?, …}`); `metered`/`tiered` exigen `meter` (400), también al editar |
+| POST | `/products` | admin | crea un producto (`{name, category, serviceGroup?, billingModel, priceCents, meter?, tierMode?, tiers?, taxRate?, …}`; `serviceGroup`, hasta 80 caracteres, vacío o null = ninguno; `service_group` en la respuesta); `metered`/`tiered` exigen `meter` (400), también al editar |
 | PATCH | `/products/:id` | admin | edita un producto y sus tramos; `POST` y `PATCH` aceptan además `provision` (qué activa al contratarse, §6.4: `{kind: 'none'}`, `{kind: 'hosting_plan', planId}`, `{kind: 'resources', cpuCores?, memoryMb?, diskMb?, projects?, services?, members?}`, `{kind: 'mail', mailPlanId?}` o `{kind: 'ai', budgetCentsMonth?}`) y `portalOffer` (se ofrece en el Área de clientes); un producto `metered` o `tiered` no admite ninguno de los dos (400 `validation`). La respuesta añade `provision` y `portal_offer`. `firstChargeMonths` (0–60, `first_charge_months` en la respuesta) aplaza la primera cuota de un producto `subscription` (ver PRESUPUESTOS, «Cuota con la primera aplazada»); en otro modelo, 400 `validation`, y un producto que deja de ser de cuota lo pierde. `{archived: false}` **recupera** un producto archivado y lo vuelve a poner a la venta (`archived: true` se rechaza: archivar lo decide `DELETE`). |
 | DELETE | `/products/:id` | admin | borra el producto; si está contratado se **archiva** (conserva el histórico) |
-| GET | `/workspaces/:id/subscriptions` | manage | suscripciones y cargos pendientes de la cuenta |
+| GET | `/workspaces/:id/subscriptions` | manage | suscripciones y cargos pendientes de la cuenta, con el tipo (`category`) y el servicio (`service_group`) de su producto |
 | POST | `/workspaces/:id/subscriptions` | admin | suscribe la cuenta a un producto recurrente/por uso (`{productId, qty?, unitCents?, firstChargeMonths?}`; sin `firstChargeMonths` se aplican los meses del producto, y la suscripción nace con `started_at` en la fecha de la primera cuota); **rechaza los de pago único** (`flat_one_off`), que se añaden como cargo |
 | PATCH | `/subscriptions/:subId` | admin | cambia cantidad/precio/estado (pausar, cancelar). La que cobra el exceso de una cuenta `ampliable` con el techo sobre la cuota no se pausa, cancela ni elimina (409 `overage_product_required`) |
 | DELETE | `/subscriptions/:subId` | admin | elimina la suscripción |

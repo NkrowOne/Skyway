@@ -5,6 +5,7 @@ import { AlertTriangle, ArrowDown, ArrowLeft, ArrowUp, History, Lock, Plus, Tras
 import { api, ApiError } from '../api';
 import { COUNTRY_OPTIONS, DEFAULT_COUNTRY } from '../countries';
 import { Button, EditorBar, ErrorState, Field, PageHeader, Segmented, Skeleton, useToast } from '../components/ui';
+import { OpcionesDeCatalogo } from '../components/OpcionesDeCatalogo';
 import { TotalesPresupuesto } from '../components/negocio/TotalesPresupuesto';
 import {
   INICIO_SERVICIOS,
@@ -833,12 +834,7 @@ function Editor({
                   <option value="">
                     {products.isLoading ? 'Cargando catálogo…' : catalogo.length === 0 ? 'El catálogo no tiene productos de precio fijo' : 'Añadir del catálogo…'}
                   </option>
-                  {catalogo.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} · {dinero(p.price_cents, p.currency)}
-                      {p.interval === 'monthly' ? ' al mes' : p.interval === 'yearly' ? ' al año' : ''}
-                    </option>
-                  ))}
+                  <OpcionesDeCatalogo productos={catalogo} />
                 </select>
               </label>
             </div>

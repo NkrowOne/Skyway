@@ -976,7 +976,7 @@ export interface BillingProfile {
 // ---------- facturación multimodular: catálogo, suscripciones y uso ----------
 
 /** Categoría de un producto/servicio facturable. */
-export type ProductCategory = 'web' | 'ia' | 'app' | 'hosting' | 'bbdd' | 'dominio' | 'soporte' | 'custom';
+export type ProductCategory = 'web' | 'correo' | 'ia' | 'app' | 'hosting' | 'bbdd' | 'dominio' | 'soporte' | 'custom';
 
 /** Modelo de precio de un producto del catálogo. */
 export type BillingModel = 'flat_one_off' | 'subscription' | 'metered' | 'tiered';
@@ -1039,6 +1039,13 @@ export interface ProductRow {
    * esa fecha, así que el ciclo no la cobra antes.
    */
   first_charge_months?: number;
+  /**
+   * Servicio al que pertenece («Solo correo Negocio»). Un producto tiene una sola
+   * forma de cobro, así que un servicio con pago único y cuota son varios
+   * productos: este nombre los une en el catálogo, los presupuestos y la ficha
+   * del cliente. Null = el producto es un servicio por sí mismo.
+   */
+  service_group?: string | null;
 }
 
 /** Tramo de precio para productos con billing_model='tiered'. */

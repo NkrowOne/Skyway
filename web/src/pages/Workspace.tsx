@@ -30,6 +30,7 @@ import {
 import { api } from '../api';
 import { COUNTRY_OPTIONS, DEFAULT_COUNTRY, countryName } from '../countries';
 import { Button, Chip, ConfirmModal, CopyButton, EditorBar, EmptyState, ErrorState, Field, Modal, NumberInput, Segmented, Skeleton, StatusBadge, Tabs, useToast } from '../components/ui';
+import { OpcionesDeCatalogo } from '../components/OpcionesDeCatalogo';
 import { QuotaMeter } from '../components/QuotaMeter';
 import { WorkspaceAiSection } from '../components/ai/WorkspaceAiSection';
 import { EnlaceContrasenaBoton } from '../components/cuenta/EnlaceContrasena';
@@ -66,6 +67,7 @@ import {
   WorkspaceUsage,
 } from '../types';
 import { SIN_INFORMAR } from '../datosCliente';
+import { cobroDe } from '../lanzamiento';
 import { cx, fmtAxisTime, fmtDate, fmtMb, fmtMoney, timeAgo } from '../utils';
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -1598,17 +1600,17 @@ function SubscriptionsSection({ workspaceId, currency, onChanged }: { workspaceI
   const invalidate = () => { queryClient.invalidateQueries({ queryKey: ['ws-subs', workspaceId] }); onChanged(); };
   const setStatus = useMutation({
     mutationFn: ({ id, status }: { id: string; status: string }) => api.patch(`/subscriptions/${id}`, { status }),
-    onSuccess: () => { toast('Suscripción actualizada', 'ok'); invalidate(); },
+    onSuccess: () => { toast('Cuota actualizada', 'ok'); invalidate(); },
     onError: (err: Error) => toast(err.message, 'err'),
   });
   const delSub = useMutation({
     mutationFn: (id: string) => api.del(`/subscriptions/${id}`),
-    onSuccess: () => { toast('Suscripción eliminada', 'ok'); setToDelete(null); invalidate(); },
+    onSuccess: () => { toast('Cuota eliminada', 'ok'); setToDelete(null); invalidate(); },
     onError: (err: Error) => toast(err.message, 'err'),
   });
   const delCharge = useMutation({
     mutationFn: (id: string) => api.del(`/charges/${id}`),
-    onSuccess: () => { toast('Cargo eliminado', 'ok'); setToDelete(null); invalidate(); },
+    onSuccess: () => { toast('Pago único eliminado', 'ok'); setToDelete(null); invalidate(); },
     onError: (err: Error) => toast(err.message, 'err'),
   });
 
@@ -1626,7 +1628,7 @@ function SubscriptionsSection({ workspaceId, currency, onChanged }: { workspaceI
         <h2 className="flex min-w-0 items-center gap-2 text-base font-semibold"><Boxes size={15} className="shrink-0 text-acc-soft" /> Servicios contratados</h2>
         <div className="flex flex-wrap gap-2">
           <Button size="sm" variant="ghost" onClick={() => setCharge(true)}><Plus size={13} /> Pago único</Button>
-          <Button size="sm" onClick={() => setAdding(true)} disabled={subscribable.length === 0}><Plus size={13} /> Suscribir</Button>
+          <Button size="sm" onClick={() => setAdding(true)} disabled={subscribable.length === 0}><Plus size={13} /> Cuota</Button>
         </div>
       </div>
 
@@ -1636,7 +1638,7 @@ function SubscriptionsSection({ workspaceId, currency, onChanged }: { workspaceI
         <ErrorState compact title="No se han podido cargar los servicios contratados" error={subsQ.error} onRetry={() => subsQ.refetch()} retrying={subsQ.isFetching} />
       ) : subs.length === 0 && charges.length === 0 ? (
         <p className="px-4 py-8 text-center text-xs text-subtle">
-          No hay servicios contratados. {activeProducts.length === 0 ? 'Crea primero productos en el catálogo.' : 'Suscribe la cuenta a un producto recurrente o añade un pago único del catálogo.'}
+          No hay servicios contratados. {activeProducts.length === 0 ? 'Crea primero productos en el catálogo.' : 'Añade una cuota o un pago único del catálogo.'}
         </p>
       ) : (
         <>
@@ -1644,10 +1646,11 @@ function SubscriptionsSection({ workspaceId, currency, onChanged }: { workspaceI
             <div key={s.id} className={cx('flex flex-wrap items-center gap-3 px-4 py-3', i > 0 && 'border-t border-line')}>
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm font-medium">{s.product_name}</span>
+                  <span className="text-sm font-medium">{s.service_group || s.product_name}</span>
                   <StatusBadge tone={SUB_STATUS[s.status].tone} label={SUB_STATUS[s.status].label} dot={false} className="text-micro" />
                 </div>
                 <p className="mt-0.5 text-xs text-subtle tnum">
+                  {s.service_group && s.billing_model === 'subscription' ? `${cobroDe(s)} · ` : ''}
                   {s.billing_model === 'metered' || s.billing_model === 'tiered'
                     ? `${fmtMoney(s.unit_cents, s.currency)}/${s.unit || 'ud'} · por uso`
                     : `${fmtMoney(s.unit_cents, s.currency)} × ${s.qty}/${s.interval === 'yearly' ? 'año' : 'mes'}`}
@@ -1671,16 +1674,16 @@ function SubscriptionsSection({ workspaceId, currency, onChanged }: { workspaceI
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-sm font-medium">{c.label}</span>
-                  <StatusBadge tone="info" label="cargo pendiente" dot={false} className="text-micro" />
+                  <StatusBadge tone="info" label="pago único pendiente" dot={false} className="text-micro" />
                 </div>
                 <p className="mt-0.5 text-xs text-subtle tnum">{fmtMoney(c.unit_cents, currency)} × {c.qty} · IVA {c.tax_rate}%</p>
               </div>
-              <button onClick={() => setToDelete({ kind: 'charge', id: c.id, name: c.label })} className="rounded-md p-1.5 text-subtle hover:bg-err/[.12] hover:text-err max-sm:p-2.5" title="Eliminar cargo" aria-label="Eliminar cargo"><Trash2 size={14} /></button>
+              <button onClick={() => setToDelete({ kind: 'charge', id: c.id, name: c.label })} className="rounded-md p-1.5 text-subtle hover:bg-err/[.12] hover:text-err max-sm:p-2.5" title="Eliminar pago único" aria-label="Eliminar pago único"><Trash2 size={14} /></button>
             </div>
           ))}
         </>
       )}
-      <p className="border-t border-line px-4 py-2.5 text-xs text-subtle">La factura del ciclo incluye estas suscripciones, su uso medido y los pagos únicos pendientes.</p>
+      <p className="border-t border-line px-4 py-2.5 text-xs text-subtle">La factura del ciclo incluye estas cuotas, su uso medido y los pagos únicos pendientes.</p>
 
       <ConfirmModal
         open={!!toDelete}
@@ -1690,13 +1693,13 @@ function SubscriptionsSection({ workspaceId, currency, onChanged }: { workspaceI
           if (toDelete.kind === 'sub') delSub.mutate(toDelete.id);
           else delCharge.mutate(toDelete.id);
         }}
-        title={toDelete?.kind === 'charge' ? 'Eliminar cargo' : 'Eliminar suscripción'}
+        title={toDelete?.kind === 'charge' ? 'Eliminar pago único' : 'Eliminar cuota'}
         message={
           toDelete?.kind === 'charge'
-            ? `El cargo «${toDelete.name}» no se incluirá en la próxima factura.`
+            ? `El pago único «${toDelete.name}» no se incluirá en la próxima factura.`
             : `«${toDelete?.name ?? ''}» dejará de facturarse a esta cuenta. Si tenía un precio pactado, se perderá.`
         }
-        confirmLabel={toDelete?.kind === 'charge' ? 'Eliminar' : 'Eliminar'}
+        confirmLabel="Eliminar"
         loading={delSub.isPending || delCharge.isPending}
       />
 
@@ -1725,11 +1728,11 @@ function AddSubscriptionModal({ workspaceId, products, onClose, onSaved }: { wor
   });
 
   return (
-    <Modal open onClose={onClose} title="Suscribir a un producto">
+    <Modal open onClose={onClose} title="Añadir una cuota">
       <div className="flex flex-col gap-3.5">
         <Field label="Producto del catálogo">
           <select className="input" value={productId} onChange={(e) => setProductId(e.target.value)}>
-            {products.map((p) => <option key={p.id} value={p.id}>{p.name} · {fmtMoney(p.price_cents, p.currency)}{p.billing_model === 'subscription' ? `/${p.interval === 'yearly' ? 'año' : 'mes'}` : p.unit ? `/${p.unit}` : ''}</option>)}
+            <OpcionesDeCatalogo productos={products} />
           </select>
         </Field>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1782,10 +1785,10 @@ function AddChargeModal({ workspaceId, products, onClose, onSaved }: { workspace
     <Modal open onClose={onClose} title="Añadir pago único">
       <div className="flex flex-col gap-3.5">
         {products.length > 0 && (
-          <Field label="Producto de pago único (catálogo)" hint="Completa automáticamente el concepto y el precio; también puede dejarse en «cargo libre»">
+          <Field label="Producto de pago único (catálogo)" hint="Completa automáticamente el concepto y el precio; también puede dejarse sin producto">
             <select className="input" value={productId} onChange={(e) => pickProduct(e.target.value)}>
-              <option value="">— Cargo libre (a medida) —</option>
-              {products.map((p) => <option key={p.id} value={p.id}>{p.name} · {fmtMoney(p.price_cents, p.currency)}</option>)}
+              <option value="">Sin producto (concepto libre)</option>
+              <OpcionesDeCatalogo productos={products} />
             </select>
           </Field>
         )}

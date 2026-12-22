@@ -1840,7 +1840,8 @@ function activateRecurringTx(q: QuoteRow, c: QuoteContent, workspaceId: string, 
       ? prod
       : createProduct({
           name: l.label.slice(0, 120),
-          category: 'custom',
+          // Se cobra distinto, pero sigue siendo el mismo servicio del catálogo.
+          category: prod?.category ?? 'custom',
           billing_model: 'subscription',
           price_cents: l.unitCents,
           currency: moneda,
@@ -1855,6 +1856,7 @@ function activateRecurringTx(q: QuoteRow, c: QuoteContent, workspaceId: string, 
         });
     // Un dominio conserva sus reglas de renovación e impago aunque su línea sea a medida (`cuotadominio.ts`).
     if (product !== prod && l.provision?.kind === 'domain') updateProduct(product.id, { provision: JSON.stringify(l.provision) });
+    if (product !== prod && prod?.service_group) updateProduct(product.id, { service_group: prod.service_group });
     createSubscription({
       workspace_id: ws.id,
       product_id: product.id,

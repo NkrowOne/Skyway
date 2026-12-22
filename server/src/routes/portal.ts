@@ -756,6 +756,10 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
           return {
             id: s.id,
             name: p?.name ?? 'Suscripción',
+            // El servicio al que pertenece (null = el producto es el servicio) y qué se cuenta («buzón»).
+            serviceGroup: p?.service_group ?? null,
+            category: p?.category ?? 'custom',
+            unit: p?.unit ?? '',
             qty: s.qty,
             unitCents: s.unit_cents ?? p?.price_cents ?? 0,
             interval: s.interval,
