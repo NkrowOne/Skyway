@@ -203,8 +203,8 @@ const PROPIEDADES = [
   'header:Auto-Submitted:asText',
 ];
 
-function correoDeJmap(e: any): Correo {
-  const base = respuestaDeJmap(e);
+function correoDeJmap(e: any, sessionUrl: string): Correo {
+  const base = respuestaDeJmap(e, sessionUrl);
   const ids = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && /^[^\s<>]{1,300}$/.test(x)) : []);
   const auto = e['header:Auto-Submitted:asText'];
   return {
@@ -254,7 +254,7 @@ async function correosDesde(a: AjusteBuzon, desde: number): Promise<Correo[]> {
     ]);
     const lista = r.find((m) => m[0] === 'Email/get')?.[1]?.list;
     if (!Array.isArray(lista) || lista.length === 0) break;
-    out.push(...lista.map(correoDeJmap));
+    out.push(...lista.map((e) => correoDeJmap(e, c.sessionUrl)));
     if (lista.length < POR_PAGINA) break;
   }
   return out.sort((x, y) => x.recibidaAt - y.recibidaAt);
@@ -458,9 +458,10 @@ export async function correosDe(uso: UsoBuzon, filas: readonly FilaRespuesta[]):
   const a = ajuste(uso);
   const suyas = filas.filter((f) => f.uso === uso);
   if (!a || suyas.length === 0) return new Map();
-  const r = await leer(credencialesDe(a), [pedirCorreos({ ids: suyas.map((f) => f.jmap_id) })]);
+  const c = credencialesDe(a);
+  const r = await leer(c, [pedirCorreos({ ids: suyas.map((f) => f.jmap_id) })]);
   const lista = r.find((m) => m[0] === 'Email/get')?.[1]?.list;
-  const porJmap = new Map((Array.isArray(lista) ? lista.map(correoDeJmap) : []).map((c) => [c.id, c]));
+  const porJmap = new Map((Array.isArray(lista) ? lista.map((e) => correoDeJmap(e, c.sessionUrl)) : []).map((x) => [x.id, x]));
   return new Map(suyas.flatMap((f) => (porJmap.has(f.jmap_id) ? [[f.id, porJmap.get(f.jmap_id)!] as const] : [])));
 }
 

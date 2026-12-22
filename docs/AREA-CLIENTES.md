@@ -679,7 +679,8 @@ terminar el servicio (cláusula 13 del contrato de encargo). La lógica está en
 - **Qué lleva el ZIP**: `LEEME.txt` (contenido, qué no va y por qué, y el enlace
   a `/privacidad`, art. 15.1), `cuenta.json` (cuenta, facturación y equipo),
   `presupuestos.json` y sus PDF, `facturas.json` y sus PDF (sin borradores),
-  `aceptaciones.json`, `documentos.json` con sus PDF, `solicitudes.json` (sin notas internas), `actividad.json`
+  `aceptaciones.json`, `altas.json` (altas de web y correo, con lo que el cliente
+  confirmó para el aviso legal), `documentos.json` con sus PDF, `solicitudes.json` (sin notas internas), `actividad.json`
   (la lista blanca del cliente), `whatsapp.json`, `servicios.json` (sin
   configuración), `web/…` (los ficheros de cada web subida, o el repositorio del
   que sale) y `bases/…` (una copia nueva de cada base de datos, hecha al

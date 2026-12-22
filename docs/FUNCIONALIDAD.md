@@ -3792,12 +3792,14 @@ seguir: repetir no duplica nada.
   la profesión regulada los confirma el cliente en `/dominio/<token>#aviso`
   (`altas_web.aviso_legal`; `aviso_pedido_at`, cuándo se le ha pedido). Hasta
   entonces tampoco recibe los registros A y CNAME. Una maqueta con formularios,
-  marcos, scripts de terceros o cookies no encaja en el modelo: el alta pasa a
-  `atencion`. `CUENTA_VISITAS` añade el párrafo de estadísticas y va siempre a la
+  marcos, cookies o cualquier recurso de otra web (programas, imágenes, letras o
+  estilos, también desde una hoja CSS) no encaja en el modelo: el alta pasa a
+  `atencion`. Confirmar el aviso reanuda el alta solo si se detuvo por ese motivo. `CUENTA_VISITAS` añade el párrafo de estadísticas y va siempre a la
   par de `visitas` en `asegurarWeb`.
 - **Respuestas por correo** (`respuestascorreo.ts`, JMAP): solo cuentan las del
   correo del cliente, con DMARC (o DKIM y SPF) aprobado en
-  `Authentication-Results`, y solo si eligen una de las opciones propuestas.
+  la `Authentication-Results` de nuestro servidor (la primera y con el nombre del
+  host de la sesión JMAP), y solo si eligen una de las opciones propuestas.
   Lo demás pasa a una persona.
 - **Recordatorios**: a los 3 y 7 días; a los 14, `atencion`. Cada fase
   del dominio propio empieza su propia cuenta.

@@ -499,7 +499,7 @@ export async function alCobrarBuzones(quoteId: string, workspaceId: string, cant
         actualizar(abierta.id, { buzones_max: max, buzones: null, recordatorio_at: null, recordatorios: 0, fase_at: Date.now() });
       });
     }
-    if (getAlta(abierta.id)?.estado === 'atencion') await reintentarAlta(abierta.id);
+    if (getAlta(abierta.id)?.estado === 'atencion') await reintentarAlta(abierta.id, 'El alta continúa: se han contratado más buzones.');
     else await avanzarAlta(abierta.id);
     return { result: { altaId: abierta.id }, summary: 'buzones añadidos al alta en curso' };
   }
@@ -615,6 +615,9 @@ const ESTADO_LEGIBLE: Record<EstadoAlta, string> = {
   atencion: 'Necesita revisión',
   cancelada: 'Cancelada',
 };
+
+/** Lo único que hace que confirmar el aviso reanude un alta detenida: se compara con `ultimo_error`. */
+const MOTIVO_SIN_AVISO = 'El cliente no ha revisado el aviso legal de su web en 14 días: la web no está publicada.';
 
 function pasarAAtencion(a: AltaRow, motivo: string): void {
   if (a.estado === 'atencion') return;
@@ -908,7 +911,7 @@ async function asegurarWeb(a: AltaRow): Promise<AltaRow> {
   const { files } = await listarSitio(maqueta.id);
   let portada = '';
   for (const f of files) {
-    if (!/\.(html?|m?js)$/i.test(f.path)) continue;
+    if (!/\.(html?|m?js|css)$/i.test(f.path)) continue;
     const texto = sinPropuesta((await leerArchivo(maqueta.id, f.path, MAX_BYTES_SITIO)).toString('utf8'));
     if (esSoloPropuesta(texto)) continue;
     if (f.path === 'index.html') portada = texto;
@@ -1211,7 +1214,7 @@ export async function confirmarAviso(a: AltaRow, e: EntradaAviso): Promise<AltaR
   evento(a.id, 'aviso', 'El cliente ha revisado el aviso legal de su web.');
   if (a.estado === 'atencion') {
     // Si se paró por otra cosa, la decide una persona.
-    return a.aviso_pedido_at ? reintentarAlta(a.id) : a;
+    return a.ultimo_error === MOTIVO_SIN_AVISO ? reintentarAlta(a.id, 'El alta continúa: el cliente ha revisado el aviso legal.') : a;
   }
   // Con dominio propio, la web todavía necesita sus registros: se le escribe con ellos.
   if (a.modo === 'propio' && a.estado === 'publicando') a = actualizar(a.id, { estado: 'esperando_dns' });
@@ -1263,7 +1266,7 @@ export async function pedirDominioNuevo(a: AltaRow, extension: ExtensionDominio 
 // Administración
 // ---------------------------------------------------------------------------
 
-export async function reintentarAlta(altaId: string): Promise<AltaRow> {
+export async function reintentarAlta(altaId: string, motivo = 'Reintento pedido desde el panel.'): Promise<AltaRow> {
   const a = getAlta(altaId);
   if (!a) throw new AltaError(404, 'not_found', 'El alta no existe.');
   if (a.estado === 'hecho' || a.estado === 'cancelada') throw new AltaError(409, 'alta_cerrada', 'Esta alta ya está cerrada.');
@@ -1274,7 +1277,7 @@ export async function reintentarAlta(altaId: string): Promise<AltaRow> {
   } else {
     actualizar(a.id, { intentos: 0, siguiente_at: Date.now() });
   }
-  evento(a.id, 'reintento_manual', 'Reintento pedido desde el panel.');
+  evento(a.id, 'reintento_manual', motivo);
   await avanzarAlta(a.id);
   return getAlta(a.id)!;
 }
@@ -1605,7 +1608,7 @@ async function correoRegistros(a: AltaRow, dns: EstadoDns, recordatorio: boolean
             : conWeb
             ? '**2. Añada los registros que aparecen abajo** en el panel de la empresa en la que contrató el dominio. El TXT demuestra que el dominio es suyo; los demás publican la web nueva en lugar de la que tenga ahora. Ninguno afecta a su correo.'
             : '**2. Añada el registro que aparece abajo** en el panel de la empresa en la que contrató el dominio. Demuestra que el dominio es suyo y no afecta a su web ni a su correo.',
-          'Si lo prefiere, reenvíe este correo a la persona que gestiona su dominio. Cuando sus buzones estén creados, le enviaremos los datos para cambiar el correo.',
+          'Si otra persona gestiona su dominio, envíele únicamente los registros, sin reenviar este correo: el botón es personal y da acceso a los datos de su alta. Cuando sus buzones estén creados, le enviaremos los datos para cambiar el correo.',
         ],
         details: [{ label: 'Dominio', value: a.dominio ?? '' }, ...filasDeRegistros(dns)],
         action: enlace ? { label: faltanDirecciones ? 'Indicar mis direcciones' : 'Ver los pasos y su estado', url: enlace } : undefined,
@@ -1732,7 +1735,7 @@ async function recordatorios(now: number): Promise<void> {
     // Cada fase cuenta sus propios plazos: no se reclama hoy lo que se ha pedido hoy.
     const primero = a.fase_at ?? a.created_at;
     if (now - primero >= ATENCION_DIAS * DIA && a.recordatorios >= RECORDATORIOS_DIAS.length) {
-      pasarAAtencion(a, a.estado === 'publicando' ? 'El cliente no ha revisado el aviso legal de su web en 14 días: la web no está publicada.' : a.estado === 'esperando_dns' ? (a.fase === 'cambiar' ? 'El cliente no ha añadido los registros del correo o de la web en 14 días.' : 'El cliente no ha indicado sus direcciones o no ha añadido los registros en 14 días.') : 'El cliente no ha elegido dominio en 14 días.');
+      pasarAAtencion(a, a.estado === 'publicando' ? MOTIVO_SIN_AVISO : a.estado === 'esperando_dns' ? (a.fase === 'cambiar' ? 'El cliente no ha añadido los registros del correo o de la web en 14 días.' : 'El cliente no ha indicado sus direcciones o no ha añadido los registros en 14 días.') : 'El cliente no ha elegido dominio en 14 días.');
       continue;
     }
     const toca = RECORDATORIOS_DIAS[a.recordatorios];

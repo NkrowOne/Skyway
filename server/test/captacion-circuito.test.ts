@@ -115,7 +115,7 @@ async function jmapFalso(url: string, init?: RequestInit): Promise<Response> {
         textBody: [{ partId: '1' }],
         htmlBody: [],
         bodyValues: { 1: { value: c.texto } },
-        'header:Authentication-Results:asText:all': [c.dmarc === false ? 'dmarc=fail' : 'dmarc=pass'],
+        'header:Authentication-Results:asText:all': [c.dmarc === false ? 'mail.example.com; dmarc=fail' : 'mail.example.com; dmarc=pass'],
         'header:Auto-Submitted:asText': c.auto ?? null,
       }));
     return [metodo, { list }, tag];

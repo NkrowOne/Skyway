@@ -510,10 +510,19 @@ describe('aviso legal de la web', () => {
     for (const mal of [{ domicilio: 'Calle Uno 1' }, { ...AVISO, domicilio: ' ' }, { ...AVISO, regulada: true }, { ...AVISO, regulada: true, profesion: { titulo: 'Óptica', colegio: 'Colegio', numero: '1', normas: 'javascript:alert(1)' } }]) {
       expect((await confirmarAviso(token, mal)).json.code, JSON.stringify(mal)).toBe('aviso_invalido');
     }
+    // Detenida por otra causa: confirmar guarda los datos, pero la reanuda una persona.
+    const motivo = a.ultimo_error;
+    negocioRun("UPDATE altas_web SET ultimo_error = 'El servidor de correo no responde.' WHERE id = ?", a.id);
+    expect((await confirmarAviso(token)).json.alta.estado).toBe('atencion');
+    negocioRun('UPDATE altas_web SET ultimo_error = ?, aviso_legal = NULL WHERE id = ?', motivo, a.id);
+
     const profesion = { titulo: 'Grado en Óptica <b>España</b>', colegio: 'Colegio de Ópticos', numero: '123', normas: 'https://colegio.test/normas' };
     expect((await confirmarAviso(token, { ...AVISO, regulada: true, profesion, registrales: 'Registro Mercantil de Madrid, tomo 1' })).status).toBe(200);
     a = altaDe(quoteId);
     expect(a.estado, a.ultimo_error ?? '').toBe('hecho');
+    const eventos = negocioAll<{ mensaje: string }>('SELECT mensaje FROM altas_web_eventos WHERE alta_id = ?', a.id).map((e) => e.mensaje);
+    expect(eventos).toContain('El alta continúa: el cliente ha revisado el aviso legal.');
+    expect(eventos).not.toContain('Reintento pedido desde el panel.');
     const pagina = (await leerArchivo(a.servicio_id!, 'aviso-legal.html', MAX_BYTES_SITIO)).toString('utf8');
     expect(pagina).toContain('Grado en Óptica &lt;b&gt;España&lt;/b&gt;');
     expect(pagina).toContain('Registro Mercantil de Madrid');
@@ -548,6 +557,32 @@ describe('aviso legal de la web', () => {
     expect(fueraDelModelo('<script src="https://otra.test/a.js"></script>')).toContain('otra web');
     expect(fueraDelModelo('document.cookie = "a=1"')).toContain('cookies');
     expect(fueraDelModelo('<script src="sitio.js" defer></script><a href="https://otra.test">x</a>')).toBeNull();
+    // Lo que se descarga de otra web le da la IP del visitante, venga de donde venga.
+    for (const externo of [
+      '<img alt="a > b" src="https://fotos.test/a.jpg">',
+      "<img src='a.jpg' srcset='a.jpg 1x, //fotos.test/b.jpg 2x'>",
+      '<img src=https://fotos.test/a.jpg>',
+      '<link rel="stylesheet" href="https://fonts.test/css2?family=X">',
+      '<link href="https://fonts.test" rel="preconnect">',
+      '<video poster="https://fotos.test/a.jpg"></video>',
+      '<div style="background:url(https://fotos.test/a.jpg)">',
+      '@font-face{src:url("//letras.test/a.woff2")}',
+      '@import "https://letras.test/a.css";',
+      'fetch("https://api.test/x")',
+      'foto.src = "https://fotos.test/a.jpg"',
+    ]) {
+      expect(fueraDelModelo(externo), externo).toContain('otra web');
+    }
+    for (const propio of [
+      '<img src="fotos/a.jpg" srcset="fotos/a.jpg 1x, fotos/b.jpg 2x" alt="https://no.es">',
+      '<link rel="canonical" href="https://horno.test/"><meta property="og:image" content="https://horno.test/a.jpg">',
+      '<link rel="stylesheet" href="css/estilo.css">',
+      "a{background:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E\")}",
+      '<svg xmlns="http://www.w3.org/2000/svg"><use href="#icono"/></svg>',
+      'window.open("https://mapa.test")',
+    ]) {
+      expect(fueraDelModelo(propio), propio).toBeNull();
+    }
 
     const { quoteId, email, workspaceId } = await contratarYCobrar({ conDominio: true, negocio: 'Sin Datos' });
     const token = tokenDe(email);

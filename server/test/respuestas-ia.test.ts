@@ -76,7 +76,7 @@ function jmap(url: string, init?: RequestInit): Response {
         references: ['propuesta@web.nubimio.test'],
         textBody: [{ partId: '1' }],
         bodyValues: { 1: { value: c.texto } },
-        'header:Authentication-Results:asText:all': [c.dmarc ? 'dmarc=pass' : 'dmarc=fail'],
+        'header:Authentication-Results:asText:all': [c.dmarc ? 'mail.example.com; dmarc=pass' : 'mail.example.com; dmarc=fail'],
       }));
     return [m, { list }, tag];
   });

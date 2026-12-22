@@ -122,15 +122,41 @@ export function seccionesAviso(d: DatosAviso, o: { visitas: boolean }): SeccionA
   ];
 }
 
+/** `https://…` o `//…`: otra web. Dentro de una lista (`srcset`), en cualquier posición. */
+const OTRA_WEB = /(?:^|[\s,])(?:https?:)?\/\/[^\s/]/i;
+const ETIQUETA_CON_RECURSO = /<(link|img|source|video|audio|track|input|image|use|body|table|td)\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
+const ATRIBUTO = /([a-z:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi;
+/** Atributos que descargan algo al abrir la página. El `href` de un `<link>` solo si su `rel` lo descarga. */
+const DESCARGA = /^(?:(?:data-)?(?:src|srcset|poster|background)|(?:xlink:)?href|imagesrcset)$/i;
+const REL_QUE_CONECTA = /\b(stylesheet|icon|apple-touch-icon|mask-icon|preload|modulepreload|prefetch|prerender|preconnect|dns-prefetch|manifest)\b/i;
+
 /**
- * Lo que tiene una página que el modelo no cubre (regla 6 de Legal), o null. El
- * texto dice que no hay cookies ni formularios: si los hay, hace falta otro.
+ * Si al abrir la página se pide algo a otra web: esa web recibe la IP del
+ * visitante, y el aviso no la nombra. Un enlace normal (`<a href>`), la dirección
+ * canónica o los datos estructurados no descargan nada.
+ */
+function pideAOtraWeb(contenido: string): boolean {
+  if (/url\(\s*["']?\s*(?:https?:)?\/\/|@import\s+["']\s*(?:https?:)?\/\//.test(contenido)) return true;
+  if (/\b(?:fetch|import|importScripts|sendBeacon|EventSource|WebSocket)\s*\(\s*["'`]\s*(?:(?:https?|wss?):)?\/\/|\.open\(\s*["'`]\w+["'`]\s*,\s*["'`](?:https?:)?\/\/|\bfrom\s*["']https?:\/\/|\.(?:src|srcset|poster)\s*=\s*["'`]\s*(?:https?:)?\/\//.test(contenido)) return true;
+  for (const [, etiqueta, resto] of contenido.matchAll(ETIQUETA_CON_RECURSO)) {
+    const atributos = [...resto.matchAll(ATRIBUTO)].map((m) => ({ nombre: m[1].toLowerCase(), valor: m[2] ?? m[3] ?? m[4] ?? '' }));
+    if (etiqueta.toLowerCase() === 'link' && !REL_QUE_CONECTA.test(atributos.find((x) => x.nombre === 'rel')?.valor ?? '')) continue;
+    if (atributos.some((x) => DESCARGA.test(x.nombre) && OTRA_WEB.test(x.valor))) return true;
+  }
+  return false;
+}
+
+/**
+ * Lo que tiene un fichero de la web (página, programa u hoja de estilos) que el
+ * modelo no cubre (regla 6 de Legal), o null. El texto dice que no hay cookies ni
+ * formularios, y no nombra a terceros: si los hay, hace falta otro.
  */
 export function fueraDelModelo(contenido: string): string | null {
   if (/<form\b/i.test(contenido)) return 'un formulario';
   if (/<(iframe|embed|object)\b/i.test(contenido)) return 'contenido incrustado de otra web';
   if (/<script\b[^>]*\bsrc\s*=\s*["']?\s*(https?:)?\/\//i.test(contenido)) return 'un programa de otra web';
   if (/document\s*\.\s*cookie|cookieStore|localStorage|sessionStorage|indexedDB/.test(contenido)) return 'cookies o datos guardados en el navegador';
+  if (pideAOtraWeb(contenido)) return 'imágenes, estilos, letras u otros recursos de otra web';
   return null;
 }
 

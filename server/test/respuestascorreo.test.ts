@@ -11,6 +11,7 @@ import {
   leerRespuestas,
   marcarProcesada,
   quitarCita,
+  respuestaDeJmap,
   respuestasConfiguradas,
   textoDeHtml,
   vistaAjustesRespuestas,
@@ -76,7 +77,7 @@ describe('JMAP', () => {
       textBody: [{ partId: '1' }],
       htmlBody: [{ partId: '2' }],
       bodyValues: { '1': { value: 'La 2\n\nEl lun, Nubimio escribió:\n> 1. a.es' }, '2': { value: '<p>ignorado</p>' } },
-      'header:Authentication-Results:asText:all': ['mail.nubimio.com; spf=pass smtp.mailfrom=example.com; dkim=pass header.d=example.com; dmarc=pass header.from=example.com'],
+      'header:Authentication-Results:asText:all': ['correo.example.com; spf=pass smtp.mailfrom=example.com; dkim=pass header.d=example.com; dmarc=pass header.from=example.com'],
     },
     {
       id: 'm2',
@@ -87,9 +88,9 @@ describe('JMAP', () => {
       htmlBody: [{ partId: '9' }],
       bodyValues: { '9': { value: '<div>panaderia.es</div>' } },
       'header:Authentication-Results:asText:all': [
-        'mail.nubimio.com; spf=softfail; dkim=none; dmarc=fail header.from=example.com',
+        'correo.example.com; spf=softfail; dkim=none; dmarc=fail header.from=example.com',
         // La puso quien envió el correo: no cuenta.
-        'mail.nubimio.com; spf=pass; dkim=pass; dmarc=pass header.from=example.com',
+        'correo.example.com; spf=pass; dkim=pass; dmarc=pass header.from=example.com',
       ],
     },
   ];
@@ -165,6 +166,13 @@ describe('JMAP', () => {
     apiUrl = 'https://otro.example.net/jmap/';
     await expect(leerRespuestas()).rejects.toThrow(/mismo servidor/);
     apiUrl = 'https://correo.example.com/jmap/';
+  });
+
+  it('sin la cabecera de nuestro servidor, el remitente no está comprobado', () => {
+    const con = (c: string) => respuestaDeJmap({ id: 'x', 'header:Authentication-Results:asText:all': [c] }, SESION).autenticado;
+    expect(con('correo.example.com; dmarc=pass')).toBe(true);
+    expect(con('Correo.Example.com 1; dkim=pass; spf=pass')).toBe(true);
+    for (const ajena of ['otro.example.net; dmarc=pass', 'correo.example.com.otro.net; dmarc=pass', 'dmarc=pass', '; dmarc=pass', '']) expect(con(ajena), ajena).toBe(false);
   });
 
   it('se borra con null', () => {

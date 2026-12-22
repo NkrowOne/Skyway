@@ -210,8 +210,12 @@ export function quitarCita(texto: string): string {
   return out.join('\n').trim();
 }
 
-/** Un `Email` de JMAP como respuesta: texto sin la cita y si el servidor validó al remitente. */
-export function respuestaDeJmap(e: any): Respuesta {
+/**
+ * Un `Email` de JMAP como respuesta: texto sin la cita y si el servidor validó al
+ * remitente. `sessionUrl` es la del buzón: su host es el nombre con el que nuestro
+ * servidor firma lo que comprueba.
+ */
+export function respuestaDeJmap(e: any, sessionUrl: string): Respuesta {
   const valores = e.bodyValues && typeof e.bodyValues === 'object' ? e.bodyValues : {};
   const partes = (ps: any) => (Array.isArray(ps) ? ps.map((p: any) => valores[p?.partId]?.value).filter((v: any) => typeof v === 'string') : []);
   const plano = partes(e.textBody).join('\n');
@@ -222,10 +226,13 @@ export function respuestaDeJmap(e: any): Respuesta {
   // La cabecera `From` se puede falsificar: solo cuenta si el servidor que lo
   // recibió comprobó DMARC (o DKIM y SPF) del remitente. Ese servidor pone la
   // suya encima de todas; las de debajo venían en el correo y las puede haber
-  // escrito quien lo envió.
+  // escrito quien lo envió. Además tiene que llevar el nombre de nuestro servidor
+  // (RFC 8601): si un día dejara de poner la suya, la primera sería ajena.
   const cabeceras = e['header:Authentication-Results:asText:all'];
   const resultados = Array.isArray(cabeceras) && typeof cabeceras[0] === 'string' ? cabeceras[0] : '';
-  const autenticado = /\bdmarc=pass\b/i.test(resultados) || (/\bdkim=pass\b/i.test(resultados) && /\bspf=pass\b/i.test(resultados));
+  const servidor = resultados.split(';', 1)[0].trim().split(/\s+/, 1)[0].toLowerCase().replace(/\.$/, '');
+  const nuestro = servidor !== '' && servidor === new URL(sessionUrl).hostname;
+  const autenticado = nuestro && (/\bdmarc=pass\b/i.test(resultados) || (/\bdkim=pass\b/i.test(resultados) && /\bspf=pass\b/i.test(resultados)));
   return { id: String(e.id), de, asunto: typeof e.subject === 'string' ? e.subject : '', texto, recibidaAt: Number.isFinite(t) ? t : Date.now(), autenticado };
 }
 
@@ -252,7 +259,7 @@ export async function leerRespuestas(): Promise<Respuesta[]> {
   ]);
   const lista = r2.find((m) => m[0] === 'Email/get')?.[1]?.list;
   if (!Array.isArray(lista)) return [];
-  return lista.map(respuestaDeJmap);
+  return lista.map((e) => respuestaDeJmap(e, c.sessionUrl));
 }
 
 /** Marca el correo como leído (`$seen`): no se vuelve a procesar. */
