@@ -432,6 +432,9 @@ export function buildApp(): FastifyInstance {
     app.register(fastifyStatic, {
       root: config.webDist,
       index: ['index.html'],
+      // Copias en brotli y gzip que deja la compilación (`web/scripts/comprimir.mjs`).
+      // Sin ellas, o si el navegador no las admite, sale el fichero normal.
+      preCompressed: true,
       // Desde @fastify/static 10 recibe el `reply` de Fastify (antes, el flujo
       // de `send`) y se llama después de copiar las cabeceras de `send`: la
       // Cache-Control de aquí sustituye a la suya, como antes.
