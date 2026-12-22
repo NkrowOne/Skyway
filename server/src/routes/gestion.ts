@@ -19,7 +19,7 @@ import { currentUser, requireAdmin, requireSession } from '../auth';
 import { brandName, canSendMail } from '../brandmail';
 import { getBillingProfile } from '../company';
 import { config } from '../config';
-import { cuadroDeMando } from '../cuadro';
+import { cobradoDesde, cuadroDeMando } from '../cuadro';
 import { getGestionKey, insertGestionKey, listAllInvoices, listGestionKeys, listProjects, listWorkspaces, revokeGestionKey } from '../db';
 import { actorGestion, canjearTicketGestion, cerrarSesionGestion, crearSesionGestion, generateGestionKey, gestionAuth, hashGestion } from '../gestionauth';
 import { MailwayPlan, mailwayConfigured, publicPanelUrl, workspaceExternalRef } from '../mailway';
@@ -31,6 +31,7 @@ import { countNewRequests } from '../requests';
 import { skywayPublicUrl } from '../sso';
 import { UserRow } from '../types';
 import { withTimeout } from '../util';
+import { saldosDeFacturas } from '../saldofacturas';
 import { isOverdue } from './accounting';
 import { serviciosDeProyectos } from './portal';
 
@@ -228,19 +229,26 @@ export async function gestionRoutes(app: FastifyInstance): Promise<void> {
 
       // Los importes son de la moneda del perfil fiscal; una factura en otra
       // divisa cuenta en su número, no en la suma.
-      const invoices = { draft: 0, issuedUnpaid: { count: 0, cents: 0 }, overdue: { count: 0, cents: 0 }, paidThisMonthCents: 0 };
-      for (const inv of listAllInvoices()) {
+      const invoices = { draft: 0, issuedUnpaid: { count: 0, cents: 0 }, overdue: { count: 0, cents: 0 }, toRefund: { count: 0, cents: 0 }, paidThisMonthCents: cobradoDesde(inicioMes, currency) };
+      const facturas = listAllInvoices();
+      const saldos = saldosDeFacturas(facturas);
+      for (const inv of facturas) {
         const propia = inv.currency.toUpperCase() === currency;
         if (inv.status === 'draft') invoices.draft += 1;
-        if (inv.status === 'issued') {
+        const saldo = saldos.porCobrar.get(inv.id) ?? 0;
+        if (saldo > 0) {
           invoices.issuedUnpaid.count += 1;
-          if (propia) invoices.issuedUnpaid.cents += inv.total_cents;
+          if (propia) invoices.issuedUnpaid.cents += saldo;
+          if (isOverdue(inv, termsDays, ahora.getTime())) {
+            invoices.overdue.count += 1;
+            if (propia) invoices.overdue.cents += saldo;
+          }
         }
-        if (isOverdue(inv, termsDays, ahora.getTime())) {
-          invoices.overdue.count += 1;
-          if (propia) invoices.overdue.cents += inv.total_cents;
+        const devolver = saldos.porDevolver.get(inv.id) ?? 0;
+        if (devolver > 0) {
+          invoices.toRefund.count += 1;
+          if (propia) invoices.toRefund.cents += devolver;
         }
-        if (inv.status === 'paid' && propia && (inv.paid_at ?? 0) >= inicioMes) invoices.paidThisMonthCents += inv.total_cents;
       }
 
       return {

@@ -744,7 +744,7 @@ describe('rutas propias del panel', () => {
     expect(r.json).toEqual({
       accounts: { total: listWorkspaces().length, suspended: 1 },
       quotes: { draft: 1, sent: 0, accepted: 0, awaitingPaymentCents: 0 },
-      invoices: { draft: 1, issuedUnpaid: { count: 3, cents: 30_000 }, overdue: { count: 1, cents: 20_000 }, paidThisMonthCents: 30_000 },
+      invoices: { draft: 1, issuedUnpaid: { count: 3, cents: 30_000 }, overdue: { count: 1, cents: 20_000 }, toRefund: { count: 0, cents: 0 }, paidThisMonthCents: 30_000 },
       requests: { new: 0 },
       currency: 'EUR',
     });
@@ -757,6 +757,7 @@ describe('rutas propias del panel', () => {
     expect(conta.status).toBe(200);
     expect(r.json.invoices.issuedUnpaid.cents).toBe(conta.json.totals.pending);
     expect(r.json.invoices.overdue.cents).toBe(conta.json.totals.overdue);
+    expect(r.json.invoices.toRefund.cents).toBe(conta.json.totals.refund);
     expect(r.json.invoices.paidThisMonthCents).toBe(conta.json.totals.monthPaid);
     expect(r.json.invoices.draft).toBe(conta.json.totals.draftCount);
     updateWorkspace(ws.id, { status: 'active' });

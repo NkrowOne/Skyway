@@ -47,7 +47,8 @@ describe('cuadro de mando', () => {
     createInvoice({ ...base, status: 'issued', number: 'F-3', total_cents: 50_000, issued_at: AHORA, due_at: AHORA + DIA });
     createInvoice({ ...base, currency: 'USD', status: 'paid', number: 'F-4', total_cents: 900, issued_at: AHORA, paid_at: AHORA });
     await crearGasto(gasto('2027-06-02', 1000), null, 'prueba', AHORA);
-    await crearGasto(gasto('2027-03-02', 2000), null, 'prueba', AHORA);
+    // Con retención: lo retenido se ingresa en Hacienda, así que también es gasto.
+    await crearGasto({ ...gasto('2027-03-02', 2000), retencionPct: 15, retencionCents: 300, retencionClase: 'profesional' }, null, 'prueba', AHORA);
     expect(cuadroDeMando('EUR', AHORA).dinero).toEqual({ cobradoAnioCents: 10_000, gastadoMesCents: 1210, gastadoAnioCents: 3630 });
   });
 

@@ -25,7 +25,11 @@ const DIA = 86_400_000;
 export type EstadoCopiasCuadro = 'al_dia' | 'atrasada' | 'fallida' | 'sin_configurar' | 'sin_datos';
 
 export interface Cuadro {
-  /** Con IVA: lo que entra y sale, hasta hoy. Lo cobrado este mes ya va en `invoices.paidThisMonthCents`. */
+  /**
+   * Con IVA, hasta hoy. Lo gastado es base más IVA de los gastos apuntados, por
+   * fecha de factura: la retención de IRPF no se resta, porque también se paga
+   * (a Hacienda). Lo cobrado este mes ya va en `invoices.paidThisMonthCents`.
+   */
   dinero: { cobradoAnioCents: number; gastadoMesCents: number; gastadoAnioCents: number } | null;
   /** Negocios que han llegado a cada paso y respuestas que esperan contestación. */
   captacion: { presentadas: number; respondieron: number; aceptadas: number; sinAtender: number } | null;
@@ -44,7 +48,8 @@ function aislado<T>(nombre: string, leer: () => T): T | null {
   }
 }
 
-function cobradoDesde(desde: number, moneda: string): number {
+/** Facturas pagadas desde un momento, por su fecha de cobro. */
+export function cobradoDesde(desde: number, moneda: string): number {
   return negocioGet<{ n: number }>(
     "SELECT COALESCE(SUM(total_cents), 0) AS n FROM workspace_invoices WHERE status = 'paid' AND paid_at >= ? AND UPPER(currency) = ?",
     desde,
@@ -56,7 +61,10 @@ function dinero(ahora: number, moneda: string): NonNullable<Cuadro['dinero']> {
   const d = new Date(ahora);
   const mes = new Date(d.getFullYear(), d.getMonth(), 1).getTime();
   const anio = new Date(d.getFullYear(), 0, 1).getTime();
-  const gastado = (desde: number): number => buscarGastos({ desde: diaDe(desde), hasta: diaDe(ahora), porPagina: 1 }).totales.totalCents;
+  const gastado = (desde: number): number => {
+    const t = buscarGastos({ desde: diaDe(desde), hasta: diaDe(ahora), porPagina: 1 }).totales;
+    return t.baseCents + t.cuotaIvaCents;
+  };
   return {
     cobradoAnioCents: cobradoDesde(anio, moneda),
     gastadoMesCents: gastado(mes),
