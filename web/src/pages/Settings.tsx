@@ -1012,9 +1012,9 @@ export default function SettingsPage() {
         title="Copias de seguridad del panel"
         description={
           <>
-            Copia diaria (~04:00) de la base de datos del panel: usuarios, proyectos, servicios y variables. Se conservan{' '}
-            {sysBackups.data?.retention ?? 7}. Las copias de las bases de datos de cada proyecto se gestionan por separado, en la
-            pestaña «Backups» del servicio.
+            Copia diaria (~04:00) de la base de datos del panel: usuarios, proyectos, servicios y variables. Se conservan
+            las {sysBackups.data?.retention ?? 7} últimas y la última de cada uno de los 7 días anteriores. Las copias de
+            las bases de datos de cada proyecto se gestionan por separado, en la pestaña «Backups» del servicio.
           </>
         }
         aside={

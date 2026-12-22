@@ -2610,9 +2610,10 @@ publicar hasta pulsar «Publicar».
   nunca se devuelve.
 - **Backups**: volcado comprimido de postgres/mysql/mongo en un clic o programado
   con retención; descarga, restauración y borrado. Además, **snapshot diario del
-  propio `skyway.db`** (usuarios, proyectos, variables) con retención de 7,
-  creación manual y descarga desde Ajustes, y **verificación de integridad** de
-  la BD del panel al arrancar (alerta crítica si falla).
+  propio `skyway.db`** (usuarios, proyectos, variables), que conserva las 7
+  últimas y la última de cada uno de los 7 días anteriores, creación
+  manual y descarga desde Ajustes, y **verificación de integridad** de la BD del
+  panel al arrancar (alerta crítica si falla).
 - **Copias externas** (docs/COPIAS.md): copia cifrada de todo el servidor
   (panel, proyectos con sus volúmenes, volcados e imágenes, Mailway, código y
   configuración) en un S3 externo (Backblaze B2…) cada noche con restic, con
