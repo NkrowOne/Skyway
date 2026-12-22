@@ -28,6 +28,7 @@ import {
   archivarDocumento,
   avisarCliente,
   borrarBorrador,
+  borrarFirmaTitular,
   buscarDocumentos,
   cambiarDatosInternos,
   casosDe,
@@ -40,11 +41,13 @@ import {
   MAX_DETALLE,
   eventosDe,
   ficherosDe,
+  firmaTitular,
   firmarEnLinea,
   firmasDe,
   generarDocumento,
   getDocumento,
   guardarCasos,
+  guardarFirmaTitular,
   guardarNotas,
   leerFichero,
   llevaFirmaDigital,
@@ -67,7 +70,10 @@ import { rateLimit } from '../ratelimit';
 
 /** Un PDF en base64 ocupa un tercio más, y el resto del formulario cabe de sobra en 64 KB. */
 const MAX_BASE64 = Math.ceil((MAX_PDF_BYTES * 4) / 3) + 4;
+const BODY_DOS_PDF = MAX_BASE64 * 2 + 64 * 1024;
 const BODY_PDF = MAX_BASE64 + 64 * 1024;
+
+const MAX_FIRMA_BASE64 = Math.ceil((1024 * 1024 * 4) / 3) + 4;
 
 const pdfSchema = z
   .string()
@@ -218,6 +224,22 @@ export async function documentosRoutes(app: FastifyInstance): Promise<void> {
       maxBytes: MAX_PDF_BYTES,
     }));
 
+    // La firma manuscrita del titular: se guarda y se elimina, pero ninguna ruta devuelve la imagen.
+    admin.get('/api/documentos/firma-titular', async () => ({ firma: firmaTitular() ?? null }));
+
+    admin.post('/api/documentos/firma-titular', { bodyLimit: MAX_FIRMA_BASE64 + 4096 }, async (req, reply) => {
+      const b = valida(
+        z.object({
+          lugar: z.string().trim().min(2, 'Indica el lugar.').max(80),
+          png: z.string().max(MAX_FIRMA_BASE64, 'La imagen no puede pasar de 1 MB.').regex(/^[A-Za-z0-9+/]+={0,2}$/, 'Elige una imagen PNG.').transform((v) => Buffer.from(v, 'base64')),
+        }).strict(),
+        req.body,
+      );
+      const firma = await guardarFirmaTitular(b.png, b.lugar, actorAdmin(req));
+      audit(req, 'firma_titular_guardada', { type: 'documento', id: 'firma-titular', detail: `huella ${firma.sha256}` });
+      return reply.code(201).send({ firma });
+    });
+
     admin.get('/api/documentos/:id', async (req) => ({ documento: fichaAdmin(getDocumento(idDe(req))) }));
 
     admin.get('/api/documentos/:id/ficheros/:clase', async (req, reply) => {
@@ -236,7 +258,7 @@ export async function documentosRoutes(app: FastifyInstance): Promise<void> {
     });
 
     // Las tres que un token de API puede usar, y solo con documentación interna.
-    admin.post('/api/documentos/subir', { bodyLimit: BODY_PDF }, async (req, reply) => {
+    admin.post('/api/documentos/subir', { bodyLimit: BODY_DOS_PDF }, async (req, reply) => {
       const b = valida(
         z.object({
           workspaceId: z.string().max(80).nullish(),
@@ -248,6 +270,8 @@ export async function documentosRoutes(app: FastifyInstance): Promise<void> {
           vence: diaSchema.nullish(),
           notas: z.string().max(2000).default(''),
           pdf: pdfSchema,
+          // Un contrato aceptado en línea cuya copia se completa con la firma: el original no se toca.
+          pdfFirmado: pdfSchema.nullish(),
         }),
         req.body,
       );
@@ -303,6 +327,11 @@ export async function documentosRoutes(app: FastifyInstance): Promise<void> {
         const distintos = eventosDe(d.id).some((e) => e.tipo === 'subencargados_distintos');
         apunta(req, 'documento_creado', d, distintos ? 'subencargados distintos de los publicados' : '');
         return reply.code(201).send({ documento: fichaAdmin(d) });
+      });
+
+      persona.delete('/api/documentos/firma-titular', async (req) => {
+        if (borrarFirmaTitular()) audit(req, 'firma_titular_eliminada', { type: 'documento', id: 'firma-titular' });
+        return { ok: true };
       });
 
       persona.patch('/api/documentos/:id', async (req) => {

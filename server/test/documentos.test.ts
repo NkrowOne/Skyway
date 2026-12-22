@@ -6,6 +6,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -47,6 +48,20 @@ type Metodo = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 const SAME_ORIGIN = { 'sec-fetch-site': 'same-origin' };
 const DIA = 86_400_000;
 const PDF = Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< >>\n%%EOF\n', 'latin1');
+/** Un PNG RGBA con un filtro distinto en cada fila, como los que escribe un editor de imágenes. */
+function pngDePrueba(ancho: number, alto: number): Buffer {
+  const trozo = (tipo: string, d: Buffer) => {
+    const largo = Buffer.alloc(4);
+    largo.writeUInt32BE(d.length);
+    return Buffer.concat([largo, Buffer.from(tipo, 'latin1'), d, Buffer.alloc(4)]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(ancho, 0);
+  ihdr.writeUInt32BE(alto, 4);
+  ihdr.set([8, 6, 0, 0, 0], 8);
+  const filas = Array.from({ length: alto }, (_, i) => Buffer.concat([Buffer.from([i % 5]), Buffer.alloc(ancho * 4, i)]));
+  return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), trozo('IHDR', ihdr), trozo('IDAT', zlib.deflateSync(Buffer.concat(filas))), trozo('IEND', Buffer.alloc(0))]);
+}
 const PDF_CERTIFICADO = Buffer.from('%PDF-1.4\n<< /Type /Sig /SubFilter /ETSI.CAdES.detached /ByteRange [0 1 2 3] >>\n%%EOF\n', 'latin1');
 
 let app: FastifyInstance;
@@ -483,6 +498,43 @@ describe('archivo', () => {
     expect(c.json.registro).toMatchObject({ medidas: 'Copia enviada', cerrado: '2026-12-10' });
     expect((await call('DELETE', `${url}/${id}`, conSesion())).status).toBe(404);
     expect((await call('GET', `${url}?clase=derecho`, conSesion())).json.registros).toHaveLength(1);
+  });
+
+  it('la firma del titular va en lo que firma con su sesión, nunca en el borrador ni con otra persona', async () => {
+    const url = '/api/documentos/firma-titular';
+    const png = pngDePrueba(40, 50).toString('base64');
+    expect((await call('POST', url, conSesion(), { lugar: 'Madrid', png: PDF.toString('base64') })).json.code).toBe('invalid_image');
+    const guardada = await call('POST', url, conSesion(), { lugar: 'Madrid', png });
+    expect(guardada.status).toBe(201);
+    expect((await call('POST', url, conSesion(), { lugar: 'Madrid', png })).json.code).toBe('signature_exists');
+    // Ninguna respuesta lleva la imagen, y en el disco está cifrada.
+    expect(Object.keys((await call('GET', url, conSesion())).json.firma).sort()).toEqual(['creado_por', 'created_at', 'lugar', 'sha256', 'user_id']);
+    expect(fs.readFileSync(path.join(config.dataDir, 'documentos', 'firma-titular.enc')).includes('IHDR')).toBe(false);
+
+    const g = (await generar()).json.documento;
+    const borrador = await leerFichero(g.id, 'original');
+    expect(borrador.includes('/Firma ')).toBe(false);
+    // Dos envíos a la vez: uno firma y el otro se rechaza sin tocar el fichero.
+    const [a, b] = await Promise.all([1, 2].map(() => call('POST', `/api/documentos/${g.id}/enviar`, conSesion(), { firmo: true })));
+    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    const enviado = await leerFichero(g.id, 'original');
+    expect(enviado.subarray(0, borrador.length).equals(borrador)).toBe(true);
+    expect(enviado.includes('/XObject << /Firma ')).toBe(true);
+    expect(errorPdf(enviado)).toBeNull();
+    expect(registroIntegro(g.id)).toBe(true);
+    const nuestra = firmasDe(g.id).find((f) => f.parte === 'nubimio')!;
+    expect(nuestra.sha256).toBe(huella((await call('GET', `/api/documentos/${g.id}`, conSesion())).json.documento));
+    expect(nuestra.declaracion).toContain('imagen de su firma manuscrita');
+
+    // La firma es de otra persona: el contrato sale sin ella y no dice que la lleve.
+    negocioRun("UPDATE firma_titular SET user_id = 'otra'");
+    const sin = await pendiente();
+    expect((await leerFichero(sin.id, 'original')).includes('/XObject << /Firma ')).toBe(false);
+    expect(firmasDe(sin.id)[0].declaracion).not.toContain('manuscrita');
+
+    expect((await call('DELETE', url, { authorization: `Bearer ${skyToken}` })).status).toBe(403);
+    expect((await call('DELETE', url, conSesion())).status).toBe(200);
+    expect((await call('GET', url, conSesion())).json.firma).toBeNull();
   });
 
   it('un token de API solo guarda documentación interna', async () => {

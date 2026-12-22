@@ -30,6 +30,12 @@ Corregir un documento es anularlo y crear otro. Uno firmado no se anula: se firm
   comprueba que el PDF lleva una firma: su validez se mira en VALIDe (valide.redsara.es).
 - **Nubimio** firma al enviarlo, con la sesión de una persona administradora y una casilla expresa.
 
+**Firma manuscrita del titular.** `POST /api/documentos/firma-titular` guarda su imagen (PNG transparente), cifrada
+como los contratos y a nombre de la cuenta que la sube. Ninguna ruta la devuelve. Se añade al PDF, con el lugar y la
+fecha, en un solo caso: cuando esa misma persona firma por Nubimio con su sesión (`firmapdf.ts`). Un borrador nunca la
+lleva, y si envía otra persona administradora, tampoco. El cliente firma la huella del PDF ya completo; la del borrador
+queda en el historial (`firma_estampada`). La imagen no aporta validez: la dan los hechos del justificante.
+
 La administración nunca firma por el cliente. Puede archivar un papel que él firmó, y así consta.
 
 ## Prueba
@@ -64,6 +70,7 @@ guarda) y `vence`. Esos datos se corrigen con `PATCH /api/documentos/:id` (`inte
 - Qué documentos tiene que haber lo decide Legal y lo enseña el panel de Nubimio. La lista no está aquí.
 - Un token de API de administración puede guardarlos, archivarlos y eliminar un borrador. Con los de un
   cliente no puede hacer nada: `403 session_required`.
+- `pdfFirmado` guarda, junto al original sin cambios, una copia completada con la firma.
 - El fichero puede llevar datos personales de quien firma: nunca va a un repositorio.
 
 `/api/registros-proteccion` lleva los registros de brechas de datos (RGPD, art. 33.5) y de solicitudes de derechos.

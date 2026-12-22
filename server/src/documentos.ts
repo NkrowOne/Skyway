@@ -28,6 +28,7 @@ import { MAX_PDF_BYTES, archivoCifrado, errorPdf, sha256 } from './archivocifrad
 import { brandName, canSendMail, contextoMarca, fechaCorreo, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
 import { getBillingProfile } from './company';
 import { ParteDocumento, renderDocumentoPdf } from './contratopdf';
+import { admiteFirma, estamparFirma, leerFirmaPng } from './firmapdf';
 import { getWorkspace, listWorkspaceUsers, negocioAll, negocioGet, negocioRun, transaction } from './db';
 import { sinAcentos } from './documentosesquema';
 import { DOCUMENTOS_LEGALES, documentoLegal } from './legal';
@@ -144,7 +145,7 @@ const limpio = (t: string, max: number): string => t.replace(/[\u0000-\u001f\u00
 const archivo = archivoCifrado({
   carpeta: 'documentos',
   clave: 'documentos.key',
-  hayFicheros: () => !!negocioGet('SELECT 1 FROM documento_ficheros LIMIT 1'),
+  hayFicheros: () => !!negocioGet('SELECT 1 FROM documento_ficheros UNION ALL SELECT 1 FROM firma_titular LIMIT 1'),
   errorClave: (motivo) =>
     new DocumentoError(
       500,
@@ -183,6 +184,49 @@ export async function leerFichero(docId: string, clase: ClaseFichero): Promise<B
 
 function borrarFicheros(docId: string): void {
   for (const clase of CLASES_FICHERO) archivo.borrar(nombreEnDisco(docId, clase));
+}
+
+// ---------------------------------------------------------------------------
+// Firma manuscrita del titular
+// ---------------------------------------------------------------------------
+
+/**
+ * Se guarda cifrada y ninguna ruta la devuelve: solo sale dentro de un contrato,
+ * cuando el propio titular lo firma por Nubimio con su sesión. Nunca en un
+ * borrador, ni con la sesión de otra persona administradora (Legal, 22-12-2026).
+ */
+export interface FirmaTitular {
+  sha256: string;
+  user_id: string;
+  lugar: string;
+  creado_por: string;
+  created_at: number;
+}
+const FIRMA_TITULAR = 'firma-titular';
+export const firmaTitular = (): FirmaTitular | undefined => negocioGet<FirmaTitular>('SELECT sha256, user_id, lugar, creado_por, created_at FROM firma_titular WHERE id = 1');
+
+export async function guardarFirmaTitular(png: Buffer, lugar: string, actor: Actor): Promise<FirmaTitular> {
+  if (firmaTitular()) throw new DocumentoError(409, 'signature_exists', 'Ya hay una firma guardada. Elimínala antes de guardar otra.');
+  if (!(await leerFirmaPng(png))) throw new DocumentoError(400, 'invalid_image', 'La firma tiene que ser un PNG con fondo transparente, de 2000 píxeles por lado como máximo.');
+  const f = await archivo.guardar(FIRMA_TITULAR, FIRMA_TITULAR, png);
+  negocioRun('INSERT INTO firma_titular (id, sha256, user_id, lugar, creado_por, created_at) VALUES (1, ?, ?, ?, ?, ?)', f.sha256, actor.userId, limpio(lugar, 80), limpio(actor.nombre, 200), Date.now());
+  return firmaTitular()!;
+}
+
+export function borrarFirmaTitular(): boolean {
+  const habia = negocioRun('DELETE FROM firma_titular WHERE id = 1') === 1;
+  archivo.borrar(FIRMA_TITULAR);
+  return habia;
+}
+
+/** El PDF con la firma, el lugar y la fecha. Null si no la hay, si es de otra persona o si el PDF no tiene su recuadro. */
+async function conFirmaTitular(pdf: Buffer, actor: Actor, at: number): Promise<Buffer | null> {
+  const f = firmaTitular();
+  if (!f || f.user_id !== actor.userId || !admiteFirma(pdf)) return null;
+  const png = await archivo.leer(FIRMA_TITULAR, FIRMA_TITULAR, f.sha256);
+  const imagen = png && (await leerFirmaPng(png));
+  if (!imagen) throw new DocumentoError(500, 'file_damaged', 'La firma guardada no se puede leer. Elimínala y guárdala de nuevo.');
+  return estamparFirma(pdf, imagen, [`${f.lugar},`, fechaCorreo(at)]);
 }
 
 function exigirPdf(b: Buffer): void {
@@ -587,7 +631,7 @@ export async function generarDocumento(
       firmas: tipo.seFirma
         ? [
             { rotulo: 'El Cliente', nombre: datos.firmante.nombre, detalle: datos.firmante.calidad },
-            { rotulo: brandName(), nombre: nosotros.firmante.nombre, detalle: nosotros.firmante.calidad },
+            { rotulo: brandName(), nombre: nosotros.firmante.nombre, detalle: nosotros.firmante.calidad, nuestra: true },
           ]
         : undefined,
       cierre: tipo.seFirma ? `Las partes firman ${plantilla.clase}, en dos ejemplares o con firma electrónica.` : undefined,
@@ -603,7 +647,7 @@ export async function generarDocumento(
 }
 
 export async function subirDocumento(
-  datos: { workspaceId: string | null; tipo: string; titulo?: string; version?: string; notas?: string; tercero?: string; fecha?: string | null; vence?: string | null; pdf: Buffer },
+  datos: { workspaceId: string | null; tipo: string; titulo?: string; version?: string; notas?: string; tercero?: string; fecha?: string | null; vence?: string | null; pdf: Buffer; pdfFirmado?: Buffer | null },
   actor: Actor,
 ): Promise<DocumentoRow> {
   const tipo = tipoDocumento(datos.tipo);
@@ -613,12 +657,18 @@ export async function subirDocumento(
   if (!ws && !tipo.interno) throw new DocumentoError(400, 'validation', 'Elige el cliente del documento.');
   if (ws && tipo.interno) throw new DocumentoError(400, 'validation', 'La documentación interna no va en la ficha de un cliente.');
   exigirPdf(datos.pdf);
-  return crear(
+  if (datos.pdfFirmado) {
+    if (!tipo.interno) throw new DocumentoError(400, 'validation', 'La copia firmada solo se guarda aquí en la documentación interna.');
+    exigirPdf(datos.pdfFirmado);
+  }
+  const d = await crear(
     { workspace: ws ?? null, tipo: tipo.id, titulo: datos.titulo?.trim() || tipo.titulo, version: datos.version ?? '', notas: datos.notas ?? '', ...(tipo.interno ? { tercero: datos.tercero, fecha: datos.fecha, vence: datos.vence } : {}) },
     'subido',
     actor,
     async () => datos.pdf,
   );
+  if (datos.pdfFirmado) apuntarFichero(d.id, 'firmado', await guardarFichero(d.id, 'firmado', datos.pdfFirmado), Date.now());
+  return d;
 }
 
 function exigirFirmante(f: Firmante): void {
@@ -650,7 +700,22 @@ export function urlDocumentoCliente(docId: string): string {
  * Firma por Nubimio y lo deja listo para que firme el cliente. Avisarle por
  * correo es aparte (`avisar`): sin marcarlo, no sale ningún correo.
  */
+/** Mientras se estampa la firma, un segundo envío del mismo documento espera su turno fuera: escribirían los dos el mismo fichero. */
+const enviando = new Set<string>();
+
 export async function enviarAFirmar(docId: string, o: { avisar: boolean; motivo?: string; mensaje?: string }, actor: Actor): Promise<{ documento: DocumentoRow; avisado: boolean; motivo: string | null }> {
+  if (enviando.has(docId)) throw new DocumentoError(409, 'document_state', 'El documento ya se está enviando.');
+  enviando.add(docId);
+  try {
+    await firmarPorNubimio(docId, o, actor);
+  } finally {
+    enviando.delete(docId);
+  }
+  const r = o.avisar ? await avisarCliente(docId, actor) : { avisado: false, motivo: null };
+  return { documento: getDocumento(docId), ...r };
+}
+
+async function firmarPorNubimio(docId: string, o: { avisar: boolean; motivo?: string; mensaje?: string }, actor: Actor): Promise<void> {
   const d = getDocumento(docId);
   if (!d.workspace_id || !tipoDocumento(d.tipo)?.seFirma) throw new DocumentoError(409, 'not_signable', 'Este documento no se firma: archívalo.');
   const { firmante } = parteNubimio();
@@ -669,12 +734,19 @@ export async function enviarAFirmar(docId: string, o: { avisar: boolean; motivo?
   }
   const mensaje = o.mensaje?.trim() ?? '';
   if (mensaje && !o.avisar) throw new DocumentoError(400, 'validation', 'El mensaje va en el correo de aviso: marca «Avisar al cliente por correo».');
-  const f = fichero(docId, 'original');
+  if (d.estado !== 'borrador') throw new DocumentoError(409, 'document_state', 'El documento ha cambiado de estado. Vuelve a cargar la página.');
   // Se comprueba que el PDF está entero antes de poner nuestra firma en él.
-  await leerFichero(docId, 'original');
+  const borrador = await leerFichero(docId, 'original');
   const at = Date.now();
-  transaction(() => {
+  // Lo que firma el cliente es el PDF ya firmado por Nubimio: su huella es la de los dos.
+  const firmado = await conFirmaTitular(borrador, actor, at);
+  const f = firmado ? await guardarFichero(docId, 'original', firmado) : fichero(docId, 'original');
+  const apuntar = () => transaction(() => {
     pasarA(docId, ['borrador'], 'pendiente', at);
+    if (firmado) {
+      negocioRun("UPDATE documento_ficheros SET sha256 = ?, bytes = ? WHERE documento_id = ? AND clase = 'original'", f.sha256, f.bytes, docId);
+      evento(docId, 'firma_estampada', actor, `Huella del borrador ${sha256(borrador)}`, at);
+    }
     negocioRun('UPDATE documentos SET visible = 1, enviado_at = ? WHERE id = ?', at, docId);
     insertarFirma({
       documento_id: docId,
@@ -686,7 +758,9 @@ export async function enviarAFirmar(docId: string, o: { avisar: boolean; motivo?
       correo: actor.nombre,
       ip: actor.ip,
       ua: actor.ua,
-      declaracion: `Firma por ${brandName()} con la sesión iniciada de una persona administradora.`,
+      declaracion: firmado
+        ? `Firma por ${brandName()}: ${firmante.nombre}, ${firmante.calidad.toLowerCase()}, con su sesión iniciada. El documento incluye una imagen de su firma manuscrita, añadida en ese momento. La validez de la firma se basa en los hechos recogidos en este justificante.`
+        : `Firma por ${brandName()} con la sesión iniciada de una persona administradora.`,
       sha256: f.sha256,
       codigo_enviado_at: null,
       codigo_validado_at: null,
@@ -697,8 +771,13 @@ export async function enviarAFirmar(docId: string, o: { avisar: boolean; motivo?
     if (mensaje) evento(docId, 'mensaje_cliente', actor, mensaje, at);
     evento(docId, 'firmado_nubimio', actor, `Huella ${f.sha256}`, at);
   });
-  const r = o.avisar ? await avisarCliente(docId, actor) : { avisado: false, motivo: null };
-  return { documento: getDocumento(docId), ...r };
+  try {
+    apuntar();
+  } catch (err) {
+    // El borrador vuelve a su sitio: su huella guardada sigue siendo la suya.
+    if (firmado) await guardarFichero(docId, 'original', borrador);
+    throw err;
+  }
 }
 
 /** Correo al cliente con el enlace para leer y firmar. El PDF no va adjunto: se lee con la sesión iniciada. */
@@ -1059,6 +1138,7 @@ const HECHOS: Record<string, string> = {
   creado: 'Documento creado',
   subencargados_distintos: 'Subencargados distintos de los publicados',
   subencargados_motivo: 'Motivo de los subencargados distintos',
+  firma_estampada: 'Firma manuscrita del titular añadida al documento',
   firmado_nubimio: 'Firmado por Nubimio',
   mensaje_cliente: 'Mensaje para el cliente en el aviso',
   avisado: 'Aviso enviado al cliente',

@@ -105,6 +105,17 @@ export function crearEsquemaDocumentos(db: Database.Database): void {
       caso TEXT NOT NULL,
       PRIMARY KEY (workspace_id, caso)
     );
+    -- La firma manuscrita del titular (una sola). La imagen va cifrada con los documentos.
+    CREATE TABLE IF NOT EXISTS firma_titular (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      sha256 TEXT NOT NULL,
+      -- De quién es: solo su sesión la pone en un documento.
+      user_id TEXT NOT NULL,
+      -- Donde se firma: «Madrid».
+      lugar TEXT NOT NULL,
+      creado_por TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
     -- Registros que exige el RGPD (registrosproteccion.ts). No se borran.
     CREATE TABLE IF NOT EXISTS registros_proteccion (
       id TEXT PRIMARY KEY,
