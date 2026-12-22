@@ -339,6 +339,21 @@ export interface EstadoLegalCuenta {
   aceptada: { version: string; at: number } | null;
   /** Hay una versión vigente que la cuenta no ha aceptado. */
   pendiente: boolean;
+  /** Las condiciones de dominios solo se piden si Nubimio registra o renueva un dominio de la cuenta (Legal, 22-12-2026). */
+  aplica: boolean;
+}
+
+/** Un dominio registrado por Nubimio, su cuota sin cancelar o un alta que espera estas condiciones (`CONTRATO_DE`). */
+function conDominioGestionado(workspaceId: string): boolean {
+  return !!negocioGet(
+    `SELECT 1 WHERE EXISTS (SELECT 1 FROM registros_dominio WHERE workspace_id = ? AND estado <> 'fallido')
+        OR EXISTS (SELECT 1 FROM workspace_subscriptions s JOIN catalog_products p ON p.id = s.product_id
+                    WHERE s.workspace_id = ? AND s.status <> 'cancelled' AND json_extract(p.provision, '$.kind') = 'domain')
+        OR EXISTS (SELECT 1 FROM provision_jobs WHERE workspace_id = ? AND kind IN ('web', 'domain') AND status IN ('pending', 'failed'))`,
+    workspaceId,
+    workspaceId,
+    workspaceId,
+  );
 }
 
 export function estadoLegalDe(workspaceId: string): EstadoLegalCuenta[] {
@@ -358,6 +373,7 @@ export function estadoLegalDe(workspaceId: string): EstadoLegalCuenta[] {
       url: d.url,
       aceptada: ultima ? { version: ultima.version, at: ultima.at } : null,
       pendiente: d.version !== '' && !actual,
+      aplica: d.id !== 'dominios' || conDominioGestionado(workspaceId),
     };
   });
 }

@@ -230,6 +230,13 @@ describe('firma en línea', () => {
     expect(cuentaConContrato(ws.id)).toBe(false);
     expect(estadoLegalDe(ws.id).find((d) => d.documento === 'encargo')?.aceptada?.version).toBe(plantillaDe('encargo')!.version);
 
+    // Las condiciones de dominios solo se piden a quien tiene un dominio gestionado por Nubimio.
+    const dominios = () => estadoLegalDe(ws.id).find((d) => d.documento === 'dominios');
+    expect(dominios()).toMatchObject({ aplica: false });
+    negocioRun("INSERT INTO registros_dominio (id, dominio, workspace_id, registrador, estado, created_at, updated_at) VALUES ('dom_doc', 'cliente-doc.es', ?, 'dondominio', 'hecho', 1, 1)", ws.id);
+    expect(dominios()).toMatchObject({ aplica: true });
+    negocioRun("DELETE FROM registros_dominio WHERE id = 'dom_doc'");
+
     // Un firmado ni se anula ni se borra ni se vuelve a firmar.
     expect((await call('POST', `/api/documentos/${id}/anular`, conSesion(), { motivo: 'prueba' })).status).toBe(409);
     expect((await call('DELETE', `/api/documentos/${id}`, conSesion())).status).toBe(409);
