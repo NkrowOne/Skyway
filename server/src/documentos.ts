@@ -1197,9 +1197,10 @@ export async function documentosTick(ahora = Date.now()): Promise<void> {
 /**
  * Borra, con sus ficheros, los documentos cuyo contrato terminó antes de `corte`
  * (cinco años; `plazos.ts`). Sin fin anotado y sin cuenta, cuentan desde su
- * último cambio. Lo firmado después de `corte` se queda: es de un cliente que se
- * fue y ha vuelto, y `contratos_fin` guarda su primer fin. Los de una cuenta viva, los propios de Nubimio y los que tienen
- * una reclamación abierta no se tocan.
+ * último cambio. Si el cliente vuelve, `reanudarContratos` (`legal.ts`) quita
+ * antes el fin anterior; lo firmado después de `corte` se queda en todo caso.
+ * Los de una cuenta viva, los propios de Nubimio y los que tienen una
+ * reclamación abierta no se tocan.
  */
 export function purgarDocumentos(corte: number): number {
   const ids = negocioAll<{ id: string }>(
@@ -1215,5 +1216,27 @@ export function purgarDocumentos(corte: number): number {
     borrarFicheros(id);
     negocioRun('DELETE FROM documentos WHERE id = ?', id);
   }
+  return ids.length;
+}
+
+/**
+ * Al suprimir los datos de un cliente (`supresion.ts`) solo se queda lo que
+ * prueba un contrato: lo que firmó él, lo archivado y lo que tiene una
+ * reclamación abierta, hasta su plazo y sin notas ni acceso. Lo demás
+ * (borradores, sin firmar, rechazados y anulados) se borra con sus ficheros.
+ */
+export function suprimirDocumentos(workspaceId: string): number {
+  const ids = negocioAll<{ id: string }>(
+    `SELECT id FROM documentos d
+      WHERE workspace_id = ? AND conservar = 0 AND estado NOT IN ('firmado', 'archivado')
+        AND NOT EXISTS (SELECT 1 FROM documento_firmas f WHERE f.documento_id = d.id AND f.parte = 'cliente')`,
+    workspaceId,
+  );
+  for (const { id } of ids) {
+    borrarFicheros(id);
+    negocioRun('DELETE FROM documentos WHERE id = ?', id);
+  }
+  negocioRun('DELETE FROM documento_codigos WHERE documento_id IN (SELECT id FROM documentos WHERE workspace_id = ?)', workspaceId);
+  negocioRun("UPDATE documentos SET notas = '', visible = 0 WHERE workspace_id = ?", workspaceId);
   return ids.length;
 }

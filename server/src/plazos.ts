@@ -20,7 +20,9 @@
  *   `contratos_fin` y se borran 5 años después. Si no hay fin anotado y la
  *   cuenta ya no existe, cuentan desde la última aceptación. Criterio de
  *   Legal: el fin es el día en que termina el último servicio (baja o corte
- *   definitivo por impago), no el borrado de la cuenta; RGPD 2 lo anotará ahí.
+ *   definitivo por impago), no el borrado de la cuenta; lo anota RGPD 2
+ *   (`supresion.ts`). Si el cliente vuelve, ese fin deja de contar
+ *   (`reanudarContratos`): los 5 años son desde el fin del último servicio.
  * - Documentos y contratos (`documentos`, con sus PDF): igual que las
  *   aceptaciones, 5 años desde el fin. Con una reclamación abierta no se borran,
  *   y los propios de Nubimio (contratos con proveedores), tampoco.
@@ -33,6 +35,7 @@
 import { insertAlert, negocioGet, negocioRun, getSetting, setSetting } from './db';
 import { auditSystem } from './audit';
 import { purgarDocumentos } from './documentos';
+import { reanudarContratos } from './legal';
 
 export interface Plazo {
   id: string;
@@ -104,6 +107,8 @@ export function purgarPlazos(ahora = Date.now()): ResultadoPurga {
   );
   const respuestas = negocioRun('DELETE FROM captacion_respuestas WHERE recibida_at < ?', haceMeses(ahora, meses('respuestas')));
   const corteAceptaciones = haceMeses(ahora, meses('aceptaciones'));
+  // Antes de borrar: el fin de quien ha vuelto, o tiene un servicio en marcha, no cuenta.
+  reanudarContratos(null, corteAceptaciones);
   // Con el fin anotado, 5 años desde el fin. Sin él y sin cuenta (un borrado
   // anterior a este cambio), 5 años desde la última aceptación de esa cuenta.
   // Con la cuenta viva el contrato sigue: no se toca.

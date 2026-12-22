@@ -1,5 +1,6 @@
 import Database from 'better-sqlite3';
 import { crearEsquemaDocumentos } from './documentosesquema';
+import { exigirCambioPermitido, exigirCuentaViva } from './cuentasuprimida';
 import crypto from 'crypto';
 import path from 'path';
 import { config } from './config';
@@ -1177,6 +1178,9 @@ export function initDb(): void {
   // Exportaciones de los datos de una cuenta (RGPD 1, bloque propio al final).
   ensureExportacionesSchema();
 
+  // Supresiones de los datos de una cuenta (RGPD 2, bloque propio al final).
+  ensureSupresionesSchema();
+
   // Transferencias recibidas en Qonto y su conciliación (bloque propio al final).
   ensureQontoSchema();
   // Siempre lo último: recorre tablas de todos los bloques de arriba.
@@ -1465,6 +1469,7 @@ export function createUser(
   role: UserRole = 'admin',
   workspaceId: string | null = null,
 ): UserRow {
+  exigirCuentaViva(workspaceId);
   const row: UserRow = {
     id: id('usr'), email, password_hash: passwordHash, role, session_epoch: 0,
     created_at: now(), workspace_id: workspaceId,
@@ -1477,6 +1482,7 @@ export function createUser(
 
 /** Cambia el workspace al que pertenece un usuario (owner/member). null en admins. */
 export function updateUserWorkspace(userId: string, workspaceId: string | null): void {
+  exigirCuentaViva(workspaceId);
   stmt('UPDATE users SET workspace_id = ? WHERE id = ?').run(workspaceId, userId);
 }
 
@@ -1667,6 +1673,7 @@ export function createProject(
   client: string | null = null,
   workspaceId: string | null = null,
 ): ProjectRow {
+  exigirCuentaViva(workspaceId);
   const row: ProjectRow = {
     id: id('prj'), name, slug, client, workspace_id: workspaceId, created_at: now(),
     status_token: null, status_enabled: 0, status_notice: null,
@@ -1692,6 +1699,7 @@ export function countWorkspaceProjects(workspaceId: string): number {
  * denormalizado `client` que usa la agrupación por empresa de la UI.
  */
 export function setProjectWorkspace(projectId: string, workspaceId: string | null, clientName: string | null): void {
+  exigirCuentaViva(workspaceId);
   db.transaction(() => {
     stmt('UPDATE projects SET workspace_id = ?, client = ? WHERE id = ?').run(workspaceId, clientName, projectId);
     if (!workspaceId) return;
@@ -4120,6 +4128,7 @@ const WORKSPACE_COLUMNS = new Set([
 export function updateWorkspace(workspaceId: string, fields: Record<string, unknown>): void {
   const keys = Object.keys(fields).filter((k) => WORKSPACE_COLUMNS.has(k));
   if (keys.length === 0) return;
+  exigirCambioPermitido(workspaceId, fields);
   const sets = keys.map((k) => `${k} = ?`).join(', ');
   stmt(`UPDATE workspaces SET ${sets} WHERE id = ?`).run(...keys.map((k) => fields[k]), workspaceId);
   // Al renombrar, refresca el reflejo denormalizado en sus proyectos (agrupación de la UI).
@@ -4688,6 +4697,7 @@ export function getSubscription(subId: string): SubscriptionRow | undefined {
 }
 
 export function createSubscription(row: Omit<SubscriptionRow, 'id' | 'created_at' | 'status_changed_at' | 'paused_by'>): SubscriptionRow {
+  exigirCuentaViva(row.workspace_id);
   const full: SubscriptionRow = { ...row, id: id('sub'), status_changed_at: row.started_at, paused_by: null, created_at: now() };
   stmt(
     `INSERT INTO workspace_subscriptions (id, workspace_id, product_id, service_id, qty, unit_cents, currency, interval, status, anchor_day, started_at, cancelled_at, status_changed_at, paused_by, created_at)
@@ -6761,6 +6771,42 @@ function ensureExportacionesSchema(): void {
   `);
 }
 // ---------- fin de Exportaciones ----------
+// ---------- Supresiones de los datos de una cuenta ----------
+// RGPD 2. La lógica, en `supresion.ts`. Función propia para que, al partir
+// `db.ts` por áreas, se mueva entera.
+function ensureSupresionesSchema(): void {
+  db.exec(`
+    -- Supresiones de los datos de una cuenta (RGPD 2, supresion.ts). Sin clave
+    -- foránea: es el registro de lo hecho (art. 5.2) y sobrevive a la cuenta.
+    -- El contacto (al que va el certificado) y el nombre se vacían al enviarlo.
+    CREATE TABLE IF NOT EXISTS supresiones (
+      id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL,
+      estado TEXT NOT NULL CHECK (estado IN ('pendiente', 'hecha')),
+      motivo TEXT,
+      pasos TEXT NOT NULL DEFAULT '{}',
+      deuda INTEGER NOT NULL DEFAULT 0,
+      anonimizada INTEGER NOT NULL DEFAULT 0,
+      contacto TEXT,
+      nombre TEXT NOT NULL,
+      codigo TEXT,
+      via TEXT NOT NULL CHECK (via IN ('correo_cuenta', 'sesion_cliente', 'fin_contrato')),
+      entrega TEXT NOT NULL,
+      pedida_por TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      intento_at INTEGER,
+      hecha_at INTEGER,
+      certificado_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_supresiones_ws ON supresiones(workspace_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_supresiones_estado ON supresiones(estado, intento_at);
+  `);
+  // Cuándo se avisó al cliente: desde ahí cuentan sus 30 días para descargar.
+  ensureColumn('contratos_fin', 'aviso_at', 'INTEGER');
+  // Con deuda: cuándo se borraron los datos que se guardaban para cobrar.
+  ensureColumn('supresiones', 'cobro_cerrado_at', 'INTEGER');
+}
+// ---------- fin de Supresiones ----------
 // ---------- Transferencias recibidas en Qonto ----------
 // Un ingreso por movimiento de Qonto (`qonto_id` único): es lo que impide
 // imputar dos veces la misma transferencia. La lógica, en `transferencias.ts`.
