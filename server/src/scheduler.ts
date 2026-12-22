@@ -3,6 +3,7 @@ import { auditSystem } from './audit';
 import { fireAlert, resolveServiceAlerts } from './alerts';
 import { billingAutomationTick } from './billingauto';
 import { comprobarCopiasExternas } from './copiasexternas';
+import { cacheCompilacionTick } from './cachecompilacion';
 import { backupSupported, createBackup, deleteBackup, listBackups } from './backups';
 import { listProjects, listServicesForProjects, resolveAlertsByDedupe } from './db';
 import { dockerAvailable } from './docker/client';
@@ -107,6 +108,8 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   // para que el host lo suba a las copias externas con bloqueo de 6 años. Sin
   // esperarlo (pinta un PDF por factura) y nunca lanza ni se solapa.
   void paqueteFacturasTick(nowDate);
+  // Caché de compilación de Docker: repaso diario. Sin esperarlo y nunca lanza.
+  void cacheCompilacionTick(nowDate.getTime(), (msg) => log.warn(msg));
   // Alta automática de la web: dominio, DNS, publicación, buzón, recordatorios y
   // respuestas por correo. Sin esperarla (habla con registradores y Mailway) y
   // nunca lanza ni se solapa.
