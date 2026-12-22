@@ -242,8 +242,8 @@ export function esIpDeCloudflare(ip: string): boolean {
 /*
  * Una frase por estado: el panel ya muestra la etiqueta y el registro que hay
  * que crear, y los detalles del modo SSL/TLS los explica aparte (y la FAQ).
- * El proxy de Cloudflare es la forma recomendada de servir una web: con él,
- * lo único que no se puede hacer desde fuera es ver a dónde lleva.
+ * Un dominio con el proxy de Cloudflare está bien configurado: lo único que
+ * no se puede hacer desde fuera es ver a dónde lleva.
  */
 const MENSAJE_PROXY_CLOUDFLARE =
   'El registro pasa por el proxy de Cloudflare: desde aquí no se puede comprobar el destino del tráfico. Si la web se carga, está bien configurado.';

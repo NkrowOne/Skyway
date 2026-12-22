@@ -21,3 +21,14 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+
+  escudo:
+    # Todas las webs pasan por el escudo: una versión nueva de Traefik o de
+    # CrowdSec no se fusiona sin probarlo con contenedores reales.
+    name: escudo de las webs con Traefik y CrowdSec
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: shellcheck -S warning scripts/escudo/prueba-real.sh escudo/crowdsec/arranque.sh
+      - run: bash scripts/escudo/prueba-real.sh

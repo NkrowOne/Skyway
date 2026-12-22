@@ -1645,7 +1645,7 @@ export interface PlanReemplazoDns {
   actuales: { id: string; type: string; content: string; proxied: boolean; ttl: number }[];
   /** Ya hay un A hacia este servidor: solo se retiran los demás. */
   conservaA: boolean;
-  /** El A nuevo lleva el proxy de Cloudflare (misma regla que el DNS automático). */
+  /** El A nuevo lleva el proxy de Cloudflare (hoy nunca: ver `PROXY_AL_CREAR` en el servidor). */
   proxied: boolean;
   avisos: string[];
   /** Por qué no se puede reemplazar desde aquí; null si se puede. */

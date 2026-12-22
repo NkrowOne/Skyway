@@ -118,6 +118,11 @@ Si arreglas un fallo con una prueba que lo reproduce, mejor.
   pública del host (`copias/clave-publica.pem`): nunca las guardes en claro
   en el panel ni las pidas por chat. Un fichero de claves nuevo en `/data`
   se llama `*.key`: así la restauración de prueba comprueba que va en la copia.
+- **Escudo de las webs** ([docs/ESCUDO.md](docs/ESCUDO.md)): las webs van sin
+  el proxy de Cloudflare (los bloqueos de LaLiga lo tumban) y las protegen un
+  tope de visitas por IP y CrowdSec, en `escudo/` y `docker-compose.yml`. Se
+  aplica a todo el 443 y falla abierto: un nombre mal puesto deja sin servicio
+  todas las webs. Si lo tocas, pasa `bash scripts/escudo/prueba-real.sh`.
 - **Docker/BBDD/archivos**: nunca interpoles entrada del usuario en un shell;
   pásala como variable de entorno del `exec` (patrón en `dbconsole.ts` y
   `files.ts`).
