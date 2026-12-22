@@ -116,7 +116,7 @@ type ModoSel = 'heredar' | ConsumptionMode;
 const MODO_TXT: Record<ConsumptionMode, string> = { cerrado: 'Cerrado', ampliable: 'Ampliable', sin_tope: 'Sin tope' };
 const MODO_AYUDA: Record<ConsumptionMode, string> = {
   cerrado: 'La cuenta no consume más de su cuota: la suma de los límites de sus servicios no la supera. No se factura uso.',
-  ampliable: 'Los servicios pueden pasar de la cuota hasta el techo. El consumo por encima de la cuota se factura.',
+  ampliable: 'Los servicios pueden pasar de la cuota hasta el tope. El consumo por encima de la cuota se factura.',
   sin_tope: 'La cuota no limita el consumo: un servicio sin límite puede usar todos los recursos del servidor.',
 };
 /** Qué mide «núcleo·h», allí donde aparece. */
@@ -266,7 +266,7 @@ function ResumenTab({ detail, isAdmin, plans, onSaved }: { detail: Detail; isAdm
             const notas = esComputo
               ? [
                   uso != null ? `Uso ahora: ${uso}` : null,
-                  techo != null && techo > ceiling + 1e-9 ? `Cuota: ${d.fmt(ceiling)} · techo ampliable: ${d.fmt(techo)}` : null,
+                  techo != null && techo > ceiling + 1e-9 ? `Cuota: ${d.fmt(ceiling)} · tope ampliable: ${d.fmt(techo)}` : null,
                 ].filter(Boolean).join(' · ')
               : '';
             // En «ampliable» la barra se mide contra el techo: reservar por
@@ -356,10 +356,10 @@ function ResumenTab({ detail, isAdmin, plans, onSaved }: { detail: Detail; isAdm
           </p>
           {isAdmin && modo === 'ampliable' && (
             <div className="mt-3 grid max-w-md grid-cols-2 gap-3">
-              <Field label="Techo de CPU (núcleos)" hint="Vacío: el del plan o la cuota">
+              <Field label="Tope de CPU (núcleos)" hint="Vacío: el del plan o la cuota">
                 <input className="input tnum" type="number" inputMode="decimal" min={0.1} step="0.5" value={techoCpu} onChange={(e) => setTechoCpu(e.target.value)} />
               </Field>
-              <Field label="Techo de RAM (MB)" hint="Vacío: el del plan o la cuota">
+              <Field label="Tope de RAM (MB)" hint="Vacío: el del plan o la cuota">
                 <input className="input tnum" type="number" inputMode="numeric" min={128} step={256} value={techoMem} onChange={(e) => setTechoMem(e.target.value)} />
               </Field>
             </div>
@@ -1084,7 +1084,7 @@ function FacturacionTab({ detail, isAdmin, onSaved }: { detail: Detail; isAdmin:
           </div>
         )}
         <p className="mt-3 text-xs text-subtle">
-          Plan {ws.plan ? `${ws.plan.name} · ${ws.plan.price_cents === 0 ? 'gratis' : `${fmtMoney(ws.plan.price_cents, ws.plan.currency)}/${ws.plan.interval === 'yearly' ? 'año' : 'mes'}`}` : 'sin asignar'}. El consumo que exceda el uso incluido se tarifica en la factura.
+          Plan {ws.plan ? `${ws.plan.name} · ${ws.plan.price_cents === 0 ? 'sin coste' : `${fmtMoney(ws.plan.price_cents, ws.plan.currency)}/${ws.plan.interval === 'yearly' ? 'año' : 'mes'}`}` : 'sin asignar'}. El consumo que exceda el uso incluido se tarifica en la factura.
         </p>
       </section>
 
@@ -2199,7 +2199,7 @@ function WhatsappCuenta({ workspaceId }: { workspaceId: string }) {
                 </span>
               </span>
               <Button size="sm" variant="secondary" onClick={() => setQuitar({ id: n.id, numero: n.numero })}>
-                Quitar
+                Desvincular
               </Button>
             </li>
           ))}
@@ -2207,9 +2207,9 @@ function WhatsappCuenta({ workspaceId }: { workspaceId: string }) {
       )}
       <ConfirmModal
         open={!!quitar}
-        title="Quitar el número"
+        title="Desvincular el número"
         message={`${quitar?.numero ?? ''} dejará de poder consultar esta cuenta por WhatsApp hasta que se vuelva a verificar.`}
-        confirmLabel="Quitar"
+        confirmLabel="Desvincular"
         onConfirm={() => quitar && quitarNumero.mutate(quitar.id)}
         onClose={() => setQuitar(null)}
         loading={quitarNumero.isPending}
@@ -2303,7 +2303,7 @@ export default function WorkspacePage() {
       <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-2xl font-semibold">{ws.name}</h1>
+            <h1 className="min-w-0 text-2xl font-semibold">{ws.name}</h1>
             <StatusBadge tone={suspended ? 'warn' : 'ok'} label={suspended ? 'suspendida' : 'activa'} dot={!suspended} />
           </div>
           <p className="mt-1 text-sm text-sub">

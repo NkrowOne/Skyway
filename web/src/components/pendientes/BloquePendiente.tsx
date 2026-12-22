@@ -127,7 +127,7 @@ export function BloquePendiente() {
     mutationFn: (p: Pendiente) => api.post('/pendientes/omitir', { id: p.id, omitido: !p.omitido }),
     onSuccess: (_r, p) => {
       queryClient.invalidateQueries({ queryKey: CLAVE_PENDIENTES });
-      toast(p.omitido ? 'Vuelve a estar en la lista' : 'Retirado de la lista', 'ok');
+      toast(p.omitido ? 'Se ha devuelto a la lista' : 'Se ha retirado de la lista', 'ok');
     },
     onError: (err: Error) => toast(err.message, 'err'),
   });

@@ -122,7 +122,7 @@ export function Resumen({
         </Button>
         {!canSendMail && (
           <p className="text-micro leading-4 text-subtle">
-            No hay correo saliente configurado: el presupuesto queda enviado y copias tú el enlace.{' '}
+            No hay correo saliente configurado: el presupuesto se marca como enviado y tienes que copiar el enlace y enviarlo.{' '}
             <Link to="/settings#correo" className="text-acc-soft hover:underline">
               Configurarlo en Ajustes
             </Link>
