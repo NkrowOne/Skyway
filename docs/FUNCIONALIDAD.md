@@ -3833,10 +3833,17 @@ tenga la contraseña de un buzón (decisión de Dirección, 22-12-2026).
   atendido.
 - Cada respuesta se une a su oportunidad por el correo del negocio o, si
   contesta otra persona, por su dominio propio. Si encajan varias o ninguna,
-  queda `sin_identificar`. Un aviso automático no cuenta como respuesta.
-- Una baja inequívoca (el asunto «baja» o una primera frase que lo pide) se
-  registra sola, aunque no se pueda comprobar el remitente: ante la duda no se
-  le vuelve a escribir. En el buzón de soporte, nunca.
+  queda `sin_identificar` y una persona indica en el panel de qué negocio es.
+  Un aviso automático no cuenta como respuesta: se reconoce por
+  `Auto-Submitted`, `Precedence: auto_reply`, `X-Autoreply`, `X-Autorespond` o
+  por un asunto de ausencia.
+- Una baja inequívoca (el asunto «baja» o una de las tres primeras frases que lo
+  pide o lo rechaza sin matices: «no me interesa») se registra sola, aunque no se
+  pueda comprobar el remitente: ante la duda no se le vuelve a escribir. Si no se
+  sabe de qué negocio es, queda pendiente hasta que una persona lo indique: solo
+  así queda de baja el negocio al que se escribió. En el buzón de soporte se
+  registra cuando quien escribe es de un negocio con propuesta, y el mensaje
+  sigue pendiente.
 - Ver la lista exige el permiso `lee_respuestas` de la clave, que se marca al
   crearla; las demás reciben `403 captacion_sin_permiso`.
 
@@ -3871,6 +3878,7 @@ sesiones de agente no pueden ver datos personales de los clientes:
 | `GET /api/captacion-admin/respuestas`, `GET …/:id` | Una persona: la lista con el negocio y el estado de la IA, y una respuesta con su mensaje, su borrador, los importes que no están en el catálogo y si se puede enviar. |
 | `POST /api/captacion-admin/respuestas/:id/enviar` | Una persona: `{ texto, remitenteComprobado? }`. La contesta en su hilo y la da por atendida. |
 | `POST /api/captacion-admin/respuestas/:id/atendida`, `…/baja` | Una persona: la cierra sin contestar o registra la baja de quien escribió. |
+| `POST /api/captacion-admin/respuestas/:id/negocio` | Una persona: `{ slug }` dice de quién es una sin identificar. Si era una baja, queda de baja el negocio; si no, cuenta como que respondió. |
 | `POST /api/captacion/respuestas/:id/atendida` | La da por atendida. Con `{ slug }` dice de quién era una sin identificar. |
 | `POST /api/captacion/oportunidades/:slug/respondio` | Apunta a mano que respondió (por teléfono o WhatsApp). |
 | `GET /api/captacion-admin/buzones` | Administrador: estado de los dos buzones. |
