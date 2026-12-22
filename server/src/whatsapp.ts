@@ -29,7 +29,6 @@ import { CuentaCorreoError, crearAlias, crearBuzon, enviarConfiguracionBuzon, vi
 import {
   CODIGO_CLIENTE_RE,
   getInvoice,
-  getService,
   getSetting,
   getWorkspace,
   getWorkspaceByClientCode,
@@ -1263,9 +1262,3 @@ export function escucharPagosWhatsapp(): void {
     });
   });
 }
-
-/** Nombre del servicio del bot, para el panel (sin nada de su configuración). */
-export function nombreServicioBot(serviceId: string): string | null {
-  return serviceId ? (getService(serviceId)?.name ?? null) : null;
-}
-

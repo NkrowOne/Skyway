@@ -1866,5 +1866,3 @@ async function avisarRespuesta(a: AltaRow, texto: string): Promise<void> {
     type: 'alta_web',
   });
 }
-
-export const _pruebas = { ESTADOS_ABIERTOS, hashToken, dominioPropioValido };
