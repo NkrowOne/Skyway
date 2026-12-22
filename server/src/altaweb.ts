@@ -273,6 +273,16 @@ export function getAlta(altaId: string): AltaRow | null {
   return negocioGet<AltaRow>('SELECT * FROM altas_web WHERE id = ?', altaId) ?? null;
 }
 
+/** Un nombre recortado por palabras enteras, sin acabar en una coma ni en «y», «de»… Lo ve quien recibe sus correos. */
+export function recortarNombre(nombre: string, max: number): string {
+  const limpio = nombre.trim().replace(/\s+/g, ' ');
+  if (limpio.length <= max) return limpio;
+  const corte = limpio.lastIndexOf(' ', max);
+  if (corte <= 0) return limpio.slice(0, max);
+  const entero = limpio.slice(0, corte).replace(/(?:[\s,;:·&-]+|\s(?:y|e|o|u|de|del|la|las|el|los|en|para|con))+$/i, '');
+  return entero || limpio.slice(0, corte);
+}
+
 function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
 }
@@ -961,7 +971,7 @@ async function asegurarWeb(a: AltaRow): Promise<AltaRow> {
     const base = slugify(`web-${a.negocio}`).slice(0, 40) || 'web';
     let slug = base;
     for (let i = 2; projectSlugExists(slug); i++) slug = `${base}-${i}`;
-    proyectoId = createProject(`Web de ${a.negocio}`.slice(0, 80), slug, ws.name, ws.id).id;
+    proyectoId = createProject(recortarNombre(`Web de ${a.negocio}`, 80), slug, ws.name, ws.id).id;
     a = actualizar(a.id, { proyecto_id: proyectoId });
   }
 
@@ -1049,7 +1059,7 @@ async function asegurarBuzones(a: AltaRow): Promise<AltaRow> {
     if (creados.some((b) => b.email === email)) continue;
     let id: string;
     try {
-      id = (await createMailbox({ domainId, localPart: nombre, displayName: a.negocio.slice(0, 80) })).mailbox.id;
+      id = (await createMailbox({ domainId, localPart: nombre, displayName: recortarNombre(a.negocio, 80) })).mailbox.id;
     } catch (err) {
       if (!(err instanceof MailwayError && err.status === 409)) throw err;
       // Mailway responde 409 si ya existe y si el plan no admite más: el motivo es suyo.
