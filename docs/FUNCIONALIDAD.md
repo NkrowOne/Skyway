@@ -2610,9 +2610,10 @@ publicar hasta pulsar «Publicar».
   nunca se devuelve.
 - **Backups**: volcado comprimido de postgres/mysql/mongo en un clic o programado
   con retención; descarga, restauración y borrado. Además, **snapshot diario del
-  propio `skyway.db`** (usuarios, proyectos, variables) con retención de 7,
-  creación manual y descarga desde Ajustes, y **verificación de integridad** de
-  la BD del panel al arrancar (alerta crítica si falla).
+  propio `skyway.db`** (usuarios, proyectos, variables), que conserva las 7
+  últimas y la última de cada uno de los 7 días anteriores, creación
+  manual y descarga desde Ajustes, y **verificación de integridad** de la BD del
+  panel al arrancar (alerta crítica si falla).
 - **Copias externas** (docs/COPIAS.md): copia cifrada de todo el servidor
   (panel, proyectos con sus volúmenes, volcados e imágenes, Mailway, código y
   configuración) en un S3 externo (Backblaze B2…) cada noche con restic, con
@@ -3743,7 +3744,13 @@ sesiones de agente no pueden ver datos personales de los clientes:
 - La IA de uso interno (§6.9.3) clasifica y prepara el borrador. Recibe el asunto
   y el texto, nunca la dirección. Lo que habla de salud, lo que llega de un
   despacho y las reclamaciones no pasan por ella (`motivoAMano`): quedan
-  `a_mano`. También sin clave, con el tope alcanzado o tras tres fallos.
+  `a_mano`. Tampoco las solicitudes sobre datos personales
+  (`pideDerechosDeDatos`: acceso, rectificación, supresión, oposición,
+  portabilidad, limitación, de dónde salieron sus datos o cualquier correo dirigido a `privacidad@`): se
+  reconocen al llegar, aunque no haya clave de IA, y llevan el motivo `datos`,
+  visible también sin datos personales. Una baja que además lo pide se registra
+  igual, pero queda pendiente para una persona. A «¿de dónde han sacado mi
+  correo?» se le propone el texto fijo de Legal. También sin clave, con el tope alcanzado o tras tres fallos.
 - Enviar lo hace siempre una persona, mensaje a mensaje (`respuestasenvio.ts`),
   con una clave de Mailway que solo envía desde ese buzón. No sale con un dato
   entre corchetes sin completar, sin la firma, dos veces, a quien está de baja ni,
@@ -4964,7 +4971,7 @@ distroless), el explorador lo indica y no está disponible.
 | GET | `/system/ordenes` | admin | órdenes del servidor (§9.2): `{activas, instaladas, enCurso, pendientes, historial, versiones, actualizado}`. Lee lo que deja el host en `DATA_DIR/ordenes/estado.json` con tolerancia: un fichero roto no rompe la respuesta y una orden en curso con más de 3 h no cuenta |
 | POST | `/system/ordenes` | admin | `{accion: 'actualizar', pieza: 'skyway'\|'mailway', motivo}` o `{accion: 'reiniciar', pieza: 'skyway'\|'traefik'\|'mailway', motivo}` → 202 `{ok, orden}`. Sin más campos: ni rama, ni commit, ni opciones. 400 `orden_no_valida`; 409 `ordenes_no_instaladas`, `ordenes_desactivadas` u `ordenes_ocupadas`; 429 `ordenes_demasiadas` (6 por hora) u `ordenes_en_pausa` (2 minutos, con `Retry-After`); 500 `orden_no_registrada`. Audita `orden_servidor` con el motivo. Fuera de `RUTAS_GESTION` |
 | GET | `/system/copias-externas` | admin | copias externas (docs/COPIAS.md): `{instalada, estado, estadoIlegible, ejecuciones, kit, kitDisponible, kitPreparando, kitInterrumpido, peticiones, peticionesPendientes, enCurso, enCursoInterrumpido, ocupada, receptor, huellaClave}` (`huellaClave`: SHA-256 de la clave pública del host, la misma que da `sudo skyway copias huella`). Lee lo que deja el host en `DATA_DIR/copias` (estado.json, ejecuciones.json, kit.json) con tolerancia: un fichero roto o ausente no rompe la respuesta; una operación en curso con más de 12 h cuenta como interrumpida. Cada proyecto de una copia lleva `enPanel` |
-| POST | `/system/copias-externas/peticiones` | admin | `{accion: 'copia'\|'comprobar'}` o `{accion: 'kit', alcance: 'todo'\|'skyway'\|'correo'\|'proyecto', proyecto?, ejecucion?}` → 202 `{ok, peticion}`: escribe la petición (temporal en `copias/` y renombrado a `copias/peticiones/`), que atiende la unidad `skyway-copias-peticiones` del host; el panel nunca ejecuta nada en el host. 400 `peticion_no_valida`; 404 `proyecto_no_encontrado`; 409 `copias_no_instaladas`, `copias_desactivadas` (sin la copia diaria activa no hay quien atienda) o `copias_ocupadas` (una petición pendiente o una operación en curso); 500 `peticion_no_registrada`. Audita `copias_externas_peticion` |
+| POST | `/system/copias-externas/peticiones` | admin | `{accion: 'copia'\|'comprobar'}`, `{accion: 'ensayo', proyecto?, buzon?, ejecucion?}` (al menos uno de los dos primeros; docs/COPIAS.md §8.2) o `{accion: 'kit', alcance: 'todo'\|'skyway'\|'correo'\|'proyecto', proyecto?, ejecucion?}` → 202 `{ok, peticion}`: escribe la petición (temporal en `copias/` y renombrado a `copias/peticiones/`), que atiende la unidad `skyway-copias-peticiones` del host; el panel nunca ejecuta nada en el host. 400 `peticion_no_valida`; 404 `proyecto_no_encontrado`; 409 `copias_no_instaladas`, `copias_desactivadas` (sin la copia diaria activa no hay quien atienda) o `copias_ocupadas` (una petición pendiente o una operación en curso); 500 `peticion_no_registrada`. Audita `copias_externas_peticion` |
 | GET | `/system/copias-externas/kit` | admin + session | descarga el kit (ZIP con los datos cifrados de la copia: exige sesión de navegador, como `/system/backups/:file/download`). Solo el nombre de `kit.json` con su patrón, sin enlaces simbólicos. 404 `kit_no_disponible`. Audita `copias_externas_kit_descargado` |
 | POST | `/system/copias-externas/configuracion` | admin + session | destino de las copias desde el panel (docs/COPIAS.md §1.0): `{proveedor: 'drive'\|'backblaze'\|'otro', endpoint?, region?, bucket?, prefijo?, hora?, retencion?, claveId?, claveSecreta?, driveToken?, driveClienteId?, driveClienteSecreto?, contrasena?, avisoUrl?}` → 202. Cada secreto se cifra al momento con `copias/clave-publica.pem` (RSA-OAEP SHA-256, en bloques) y solo viaja cifrado en la petición; nunca se guarda en claro ni se devuelve. Con `drive`, `driveToken`, `driveClienteId` y `driveClienteSecreto` son obligatorios (cliente de Google propio, docs/COPIAS.md §1.6). La contraseña es obligatoria si el host no tiene una y se rechaza si ya la tiene (400 `contrasena_obligatoria`, `contrasena_guardada`). 400 `peticion_no_valida`; 409 `copias_no_preparadas` (sin clave pública del host: `sudo skyway copias preparar`) o `copias_ocupadas`. Audita `copias_externas_configuracion` (proveedor, bucket y carpeta) |
 | POST | `/system/copias-externas/ajustes` | admin + session | `{hora?, retencion?, avisoUrl? \| quitarAviso?}` → 202; el vigilante externo va cifrado igual. 409 `copias_no_instaladas`, `copias_no_preparadas`, `copias_ocupadas`. Audita `copias_externas_ajustes` |

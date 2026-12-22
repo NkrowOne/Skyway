@@ -554,7 +554,7 @@ export function quotePublicUrl(q: QuoteRow): string | null {
 
 /**
  * Lo que lee el cliente junto a una cuota con la primera aplazada. Impersonal:
- * vale igual para la web que tutea y para la que habla de usted.
+ * vale igual en la web y en los correos.
  */
 export function condicionPrimeraCuota(meses: number): string {
   return meses === 1

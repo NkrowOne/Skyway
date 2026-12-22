@@ -45,7 +45,7 @@ export function AliasCorreo({ workspaceId, correo, onChanged }: { workspaceId: s
           compact
           icon={<Forward />}
           title="No hay alias"
-          description={puede ? 'Un alias reenvía lo que recibe una dirección (por ejemplo, info@) a uno o varios buzones.' : 'Todavía no se ha creado ningún alias en esta cuenta.'}
+          description={puede ? 'Un alias reenvía el correo de una dirección (por ejemplo, info@) a uno o varios buzones.' : 'Todavía no se ha creado ningún alias en esta cuenta.'}
         />
       ) : (
         alias.map((a, i) => (

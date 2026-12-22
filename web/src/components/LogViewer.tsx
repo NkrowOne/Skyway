@@ -2200,7 +2200,7 @@ function LogViewerImpl({
       type="button"
       onClick={follow ? pause : startFollowing}
       aria-pressed={!follow}
-      title={follow ? 'Pausar la vista (las líneas nuevas se siguen recibiendo)' : 'Reanudar y mostrar lo último'}
+      title={follow ? 'Pausar la vista (las líneas nuevas se siguen recibiendo)' : 'Reanudar y mostrar las últimas líneas'}
       className={cx(
         'press flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-colors sm:h-8',
         follow ? 'text-ok hover:bg-ok/10' : 'bg-warn/[.14] text-warn hover:bg-warn/20',
@@ -2340,7 +2340,7 @@ function LogViewerImpl({
                     ))}
                     <p className="mt-1.5 border-t border-line px-1 pt-2 text-xs leading-5 text-sub">
                       Toca una línea para ver su fecha completa, copiarla o verla en contexto. Al subir a leer, la vista se
-                      pausa; «Reanudar» vuelve a lo último.
+                      pausa; «Reanudar» vuelve a las últimas líneas.
                     </p>
                     <p className="mt-1 px-1 pb-1 text-xs text-subtle max-sm:hidden">
                       Atajos: «/» o Ctrl+F para buscar; Esc para cerrar.

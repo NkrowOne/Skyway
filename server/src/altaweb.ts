@@ -1047,11 +1047,11 @@ export async function comprobarNombre(a: AltaRow, nombre: string): Promise<{ dom
   asegurarAbierta(a);
   // Un nombre suelto («panaderiaruiz») se completa con la terminación contratada.
   const dominio = normalizarDominio(nombre) ?? (/[./]/.test(nombre) ? null : normalizarDominio(`${nombre}.${a.extension ?? 'es'}`));
-  if (!dominio) throw new AltaError(400, 'dominio_invalido', `Escriba un nombre terminado en ${a.extension ? `.${a.extension}` : '.es o .com'}.`);
+  if (!dominio) throw new AltaError(400, 'dominio_invalido', `Escribe un nombre terminado en ${a.extension ? `.${a.extension}` : '.es o .com'}.`);
   const ext = extensionDe(dominio);
   // Se pagó el precio de esa terminación: otra costaría distinto (Legal, 22-12-2026).
-  if (a.extension && ext !== a.extension) throw new AltaError(400, 'otra_extension', `Ha contratado un dominio .${a.extension}. Escriba un nombre terminado en .${a.extension}.`);
-  if (!ext || !registradorConfigurado(ext)) throw new AltaError(503, 'registrador_no_configurado', 'Ahora mismo no se pueden comprobar dominios. Inténtelo más tarde.');
+  if (a.extension && ext !== a.extension) throw new AltaError(400, 'otra_extension', `Has contratado un dominio .${a.extension}. Escribe un nombre terminado en .${a.extension}.`);
+  if (!ext || !registradorConfigurado(ext)) throw new AltaError(503, 'registrador_no_configurado', 'Ahora mismo no se pueden comprobar dominios. Inténtalo más tarde.');
   const [d] = await comprobarDominios([dominio]);
   const tope = topeDominioCents();
   const precio = d?.precioCents ?? null;
@@ -1067,7 +1067,7 @@ export async function comprobarNombre(a: AltaRow, nombre: string): Promise<{ dom
 /** Presupuesto aparte (sobrecoste o «Dominio nuevo»), enviado al cliente. Los dos se pagan cada año si el producto es anual: renovar un dominio caro también cuesta más. Devuelve su enlace. */
 async function presupuestoExtra(a: AltaRow, linea: { label: string; unitCents: number }): Promise<{ id: string; url: string | null }> {
   const producto = productoDominio(listProducts(false), a.extension);
-  if (!producto) throw new AltaError(503, 'registrador_no_configurado', 'Ahora mismo no se puede ofrecer este dominio. Le escribiremos en breve.');
+  if (!producto) throw new AltaError(503, 'registrador_no_configurado', 'Ahora mismo no se puede ofrecer este dominio. Te escribiremos en breve.');
   const ws = getWorkspace(a.workspace_id)!;
   const q = createQuote(
     {
@@ -1089,14 +1089,14 @@ async function presupuestoExtra(a: AltaRow, linea: { label: string; unitCents: n
 /** El cliente elige un nombre (de la lista o uno que ha comprobado). */
 export async function elegirDominio(a: AltaRow, texto: string, via: 'web' | 'correo' | 'whatsapp'): Promise<{ alta: AltaRow; presupuestoUrl: string | null }> {
   asegurarAbierta(a);
-  if (a.dominio && a.estado !== 'esperando_dominio') throw new AltaError(409, 'ya_elegido', 'Ya ha elegido un dominio.');
+  if (a.dominio && a.estado !== 'esperando_dominio') throw new AltaError(409, 'ya_elegido', 'Ya has elegido un dominio.');
   if (a.modo !== 'nuevo' || a.estado !== 'esperando_dominio') throw new AltaError(409, 'ya_elegido', 'En este momento no se puede elegir un dominio.');
   // Antes de reservar nada: con la compra en marcha, el alta se detendría.
-  if (faltaTitular(a).length > 0) throw new AltaError(409, 'faltan_datos_titular', 'Antes de elegir el nombre, complete los datos del titular del dominio.');
+  if (faltaTitular(a).length > 0) throw new AltaError(409, 'faltan_datos_titular', 'Antes de elegir el nombre, completa los datos del titular del dominio.');
   const dominio = normalizarDominio(texto);
-  if (!dominio) throw new AltaError(400, 'dominio_invalido', 'Escriba un nombre terminado en .es o .com.');
+  if (!dominio) throw new AltaError(400, 'dominio_invalido', 'Escribe un nombre terminado en .es o .com.');
   const comprobado = await comprobarNombre(a, dominio);
-  if (!comprobado.libre || comprobado.precioCents == null) throw new AltaError(409, 'dominio_ocupado', `${dominio} ya no está libre. Elija otro nombre.`);
+  if (!comprobado.libre || comprobado.precioCents == null) throw new AltaError(409, 'dominio_ocupado', `${dominio} ya no está libre. Elige otro nombre.`);
   const opciones = opcionesDe(a).filter((o) => o.dominio !== dominio);
   const ext = extensionDe(dominio) ?? 'es';
   opciones.push({ dominio, precioCents: comprobado.precioCents, sobrecosteCents: comprobado.sobrecosteCents, extension: ext });
@@ -1109,7 +1109,7 @@ export async function elegirDominio(a: AltaRow, texto: string, via: 'web' | 'cor
       Date.now(),
       a.id,
     );
-    if (reservada !== 1) throw new AltaError(409, 'ya_elegido', 'Ya ha elegido un dominio.');
+    if (reservada !== 1) throw new AltaError(409, 'ya_elegido', 'Ya has elegido un dominio.');
     const extra = await presupuestoExtra(a, { label: `Sobrecoste del dominio ${dominio}`, unitCents: comprobado.sobrecosteCents });
     const alta = actualizar(a.id, { extra_quote_id: extra.id });
     evento(a.id, 'pago_extra', `Enviado el presupuesto del sobrecoste de ${dominio}.`);
@@ -1125,7 +1125,7 @@ export async function elegirDominio(a: AltaRow, texto: string, via: 'web' | 'cor
     Date.now(),
     a.id,
   );
-  if (reservada !== 1) throw new AltaError(409, 'ya_elegido', 'Ya ha elegido un dominio.');
+  if (reservada !== 1) throw new AltaError(409, 'ya_elegido', 'Ya has elegido un dominio.');
   await avanzarAlta(a.id);
   return { alta: getAlta(a.id)!, presupuestoUrl: null };
 }
@@ -1156,13 +1156,13 @@ export async function completarTitular(a: AltaRow, e: EntradaTitular): Promise<A
   const campos: { contact_phone?: string; billing_address?: string } = {};
   if (faltan.includes('telefono')) {
     const telefono = e.telefono?.trim() ?? '';
-    if (!telefonoRegistrador(telefono, (ws.billing_country || 'ES').toUpperCase())) throw new AltaError(400, 'telefono_invalido', 'Escriba un teléfono válido, por ejemplo 600 123 456. Si no es español, con su prefijo.');
+    if (!telefonoRegistrador(telefono, (ws.billing_country || 'ES').toUpperCase())) throw new AltaError(400, 'telefono_invalido', 'Escribe un teléfono válido, por ejemplo 600 123 456. Si no es español, con su prefijo.');
     campos.contact_phone = telefono;
   }
   if (faltan.includes('domicilio')) {
     const domicilio = `${e.direccion?.trim() ?? ''}, ${e.codigoPostal?.trim() ?? ''} ${e.ciudad?.trim() ?? ''}`;
     const leido = partirDomicilio(domicilio);
-    if (!leido || leido.codigoPostal !== e.codigoPostal?.trim() || leido.ciudad !== e.ciudad?.trim()) throw new AltaError(400, 'domicilio_invalido', 'Revise la dirección, el código postal y la ciudad.');
+    if (!leido || leido.codigoPostal !== e.codigoPostal?.trim() || leido.ciudad !== e.ciudad?.trim()) throw new AltaError(400, 'domicilio_invalido', 'Revisa la dirección, el código postal y la ciudad.');
     campos.billing_address = domicilio;
   }
   updateWorkspace(ws.id, campos);
@@ -1180,7 +1180,7 @@ export async function indicarDominioPropio(a: AltaRow, texto: string): Promise<A
   asegurarAbierta(a);
   if (a.estado !== 'esperando_dominio' || a.modo === 'nuevo') throw new AltaError(409, 'ya_elegido', 'En este momento no se puede cambiar el dominio.');
   const dominio = dominioPropioValido(texto);
-  if (!dominio) throw new AltaError(400, 'dominio_invalido', 'Escriba su dominio, por ejemplo «sunegocio.es».');
+  if (!dominio) throw new AltaError(400, 'dominio_invalido', 'Escribe tu dominio, por ejemplo «tunegocio.es».');
   actualizar(a.id, { modo: 'propio', dominio, estado: 'esperando_dns', recordatorio_at: null, recordatorios: 0, siguiente_at: Date.now() });
   evento(a.id, 'propio', `El cliente indica que ya tiene el dominio ${dominio}.`);
   await avanzarAlta(a.id);
@@ -1208,8 +1208,8 @@ export async function indicarBuzones(a: AltaRow, textos: string[], faltan: boole
     if (!nombre) throw new AltaError(400, 'buzones_invalidos', `«${t.slice(0, 80)}» no es una dirección válida de ${a.dominio}.`);
     if (!nombres.includes(nombre)) nombres.push(nombre);
   }
-  if (nombres.length === 0) throw new AltaError(400, 'buzones_invalidos', 'Escriba al menos una dirección, por ejemplo «info».');
-  if (nombres.length > a.buzones_max) throw new AltaError(400, 'demasiados_buzones', `Ha contratado ${a.buzones_max} ${a.buzones_max === 1 ? 'buzón' : 'buzones'}.`);
+  if (nombres.length === 0) throw new AltaError(400, 'buzones_invalidos', 'Escribe al menos una dirección, por ejemplo «info».');
+  if (nombres.length > a.buzones_max) throw new AltaError(400, 'demasiados_buzones', `Has contratado ${a.buzones_max} ${a.buzones_max === 1 ? 'buzón' : 'buzones'}.`);
   const antes = webLista(a);
   a = actualizar(a.id, { buzones: JSON.stringify(nombres), siguiente_at: Date.now() });
   if (!antes) a = pedirRegistrosWeb(a);
@@ -1232,7 +1232,7 @@ export interface EntradaAviso {
 /** El cliente ha revisado su «Aviso legal y privacidad»: con eso se puede publicar su web. */
 export async function confirmarAviso(a: AltaRow, e: EntradaAviso): Promise<AltaRow> {
   asegurarAbierta(a);
-  if (!puedeConfirmarAviso(a)) throw new AltaError(409, 'aviso_cerrado', 'La web ya está publicada: escríbanos para cambiar su aviso legal.');
+  if (!puedeConfirmarAviso(a)) throw new AltaError(409, 'aviso_cerrado', 'La web ya está publicada: escríbenos para cambiar tu aviso legal.');
   const c: ConfirmacionAviso = {
     domicilio: e.domicilio.trim(),
     registrales: e.registrales?.trim() ?? '',
@@ -1240,7 +1240,7 @@ export async function confirmarAviso(a: AltaRow, e: EntradaAviso): Promise<AltaR
     profesion: e.profesion ?? null,
     confirmadoAt: Date.now(),
   };
-  if (!c.domicilio) throw new AltaError(400, 'aviso_invalido', 'Escriba el domicilio de su actividad.');
+  if (!c.domicilio) throw new AltaError(400, 'aviso_invalido', 'Escribe el domicilio de tu actividad.');
   const antes = webLista(a);
   a = actualizar(a.id, { aviso_legal: JSON.stringify(c) });
   // Los datos no van en el evento: están en la fila.
@@ -1282,10 +1282,10 @@ export async function pedirDominioNuevo(a: AltaRow, extension: ExtensionDominio 
   if (!puedePedirNuevo(a)) throw new AltaError(409, 'ya_elegido', 'En este momento no se puede cambiar el dominio.');
   const productos = listProducts(false);
   if (!extension && !productoDominio(productos, null) && preciosDominio(productos).length > 0) {
-    throw new AltaError(400, 'falta_extension', 'Elija si el dominio termina en .es o en .com.');
+    throw new AltaError(400, 'falta_extension', 'Elige si el dominio termina en .es o en .com.');
   }
   const producto = productoDominio(productos, extension);
-  if (!producto) throw new AltaError(503, 'registrador_no_configurado', 'Ahora mismo no se puede ofrecer un dominio nuevo. Le escribiremos en breve.');
+  if (!producto) throw new AltaError(503, 'registrador_no_configurado', 'Ahora mismo no se puede ofrecer un dominio nuevo. Te escribiremos en breve.');
   const pagada = (parseProvision(producto.provision) as { extension?: ExtensionDominio }).extension ?? null;
   a = actualizar(a.id, { extension: pagada });
   const extra = await presupuestoExtra(a, { label: producto.name, unitCents: producto.price_cents });
@@ -1863,5 +1863,3 @@ async function avisarRespuesta(a: AltaRow, texto: string): Promise<void> {
     type: 'alta_web',
   });
 }
-
-export const _pruebas = { ESTADOS_ABIERTOS, hashToken, dominioPropioValido };

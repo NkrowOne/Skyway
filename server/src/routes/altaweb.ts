@@ -59,8 +59,8 @@ const dominioSchema = z.object({ dominio: z.string().trim().min(1).max(253) }).s
 function enviarError(reply: FastifyReply, err: unknown): FastifyReply {
   if (err instanceof AltaError) return portalError(reply, err.status, err.code, err.message);
   if (err instanceof RegistradorError) {
-    if (err.code === 'no_configurado') return portalError(reply, 503, 'registrador_no_configurado', 'Ahora mismo no se pueden comprobar dominios. Inténtelo más tarde.');
-    return portalError(reply, 502, 'registrador', 'No se ha podido consultar el registro de dominios. Inténtelo más tarde.');
+    if (err.code === 'no_configurado') return portalError(reply, 503, 'registrador_no_configurado', 'Ahora mismo no se pueden comprobar dominios. Inténtalo más tarde.');
+    return portalError(reply, 502, 'registrador', 'No se ha podido consultar el registro de dominios. Inténtalo más tarde.');
   }
   throw err;
 }
@@ -74,7 +74,7 @@ function limiteComprobar() {
     windowMs: 60_000,
     key: (req) => `alta:${req.portalKey?.id ?? ''}:${(req.params as { token?: string }).token ?? ''}`,
     code: 'demasiadas_peticiones',
-    message: 'Ha hecho demasiadas comprobaciones seguidas. Espere un minuto.',
+    message: 'Has hecho demasiadas comprobaciones seguidas. Espera un minuto.',
   });
 }
 
@@ -84,7 +84,7 @@ function limiteAcciones() {
     windowMs: 60_000,
     key: (req) => `alta-accion:${req.portalKey?.id ?? ''}:${(req.params as { token?: string }).token ?? ''}`,
     code: 'demasiadas_peticiones',
-    message: 'Ha hecho demasiadas peticiones seguidas. Espere un minuto.',
+    message: 'Has hecho demasiadas peticiones seguidas. Espera un minuto.',
   });
 }
 
@@ -111,7 +111,7 @@ export async function altaPortalRoutes(app: FastifyInstance): Promise<void> {
     const a = cargar((req.params as { token: string }).token, reply);
     if (!a) return reply;
     const body = nombreSchema.safeParse(req.body ?? {});
-    if (!body.success) return portalError(reply, 400, 'dominio_invalido', 'Escriba un nombre terminado en .es o .com.');
+    if (!body.success) return portalError(reply, 400, 'dominio_invalido', 'Escribe un nombre terminado en .es o .com.');
     try {
       return await comprobarNombre(a, body.data.nombre);
     } catch (err) {
@@ -123,7 +123,7 @@ export async function altaPortalRoutes(app: FastifyInstance): Promise<void> {
     const a = cargar((req.params as { token: string }).token, reply);
     if (!a) return reply;
     const body = dominioSchema.safeParse(req.body ?? {});
-    if (!body.success) return portalError(reply, 400, 'dominio_invalido', 'Escriba un nombre terminado en .es o .com.');
+    if (!body.success) return portalError(reply, 400, 'dominio_invalido', 'Escribe un nombre terminado en .es o .com.');
     try {
       const r = await elegirDominio(a, body.data.dominio, 'web');
       return { alta: vistaPortal(r.alta), ...(r.presupuestoUrl ? { presupuestoUrl: r.presupuestoUrl } : {}) };
@@ -136,7 +136,7 @@ export async function altaPortalRoutes(app: FastifyInstance): Promise<void> {
     const a = cargar((req.params as { token: string }).token, reply);
     if (!a) return reply;
     const body = titularSchema.safeParse(req.body ?? {});
-    if (!body.success) return portalError(reply, 400, 'titular_invalido', 'Revise los datos del titular.');
+    if (!body.success) return portalError(reply, 400, 'titular_invalido', 'Revisa los datos del titular.');
     try {
       return { alta: vistaPortal(await completarTitular(a, body.data)) };
     } catch (err) {
@@ -148,7 +148,7 @@ export async function altaPortalRoutes(app: FastifyInstance): Promise<void> {
     const a = cargar((req.params as { token: string }).token, reply);
     if (!a) return reply;
     const body = dominioSchema.safeParse(req.body ?? {});
-    if (!body.success) return portalError(reply, 400, 'dominio_invalido', 'Escriba su dominio, por ejemplo «sunegocio.es».');
+    if (!body.success) return portalError(reply, 400, 'dominio_invalido', 'Escribe tu dominio, por ejemplo «tunegocio.es».');
     try {
       return { alta: vistaPortal(await indicarDominioPropio(a, body.data.dominio)) };
     } catch (err) {
@@ -160,7 +160,7 @@ export async function altaPortalRoutes(app: FastifyInstance): Promise<void> {
     const a = cargar((req.params as { token: string }).token, reply);
     if (!a) return reply;
     const body = buzonesSchema.safeParse(req.body ?? {});
-    if (!body.success) return portalError(reply, 400, 'buzones_invalidos', 'Escriba al menos una dirección, por ejemplo «info».');
+    if (!body.success) return portalError(reply, 400, 'buzones_invalidos', 'Escribe al menos una dirección, por ejemplo «info».');
     try {
       return { alta: vistaPortal(await indicarBuzones(a, body.data.buzones, !!body.data.faltan)) };
     } catch (err) {
@@ -172,7 +172,7 @@ export async function altaPortalRoutes(app: FastifyInstance): Promise<void> {
     const a = cargar((req.params as { token: string }).token, reply);
     if (!a) return reply;
     const body = avisoSchema.safeParse(req.body ?? {});
-    if (!body.success) return portalError(reply, 400, 'aviso_invalido', 'Revise el domicilio y, si su profesión está regulada, todos sus datos profesionales.');
+    if (!body.success) return portalError(reply, 400, 'aviso_invalido', 'Revisa el domicilio y, si tu profesión está regulada, todos tus datos profesionales.');
     const { regulada: _regulada, ...datos } = body.data;
     try {
       return { alta: vistaPortal(await confirmarAviso(a, datos)) };
@@ -185,7 +185,7 @@ export async function altaPortalRoutes(app: FastifyInstance): Promise<void> {
     const a = cargar((req.params as { token: string }).token, reply);
     if (!a) return reply;
     const body = z.object({ extension: z.enum(EXTENSIONES_DOMINIO).optional() }).safeParse(req.body ?? {});
-    if (!body.success) return portalError(reply, 400, 'falta_extension', 'Elija si el dominio termina en .es o en .com.');
+    if (!body.success) return portalError(reply, 400, 'falta_extension', 'Elige si el dominio termina en .es o en .com.');
     try {
       const r = await pedirDominioNuevo(a, body.data.extension ?? null);
       return { alta: vistaPortal(r.alta), presupuestoUrl: r.presupuestoUrl };

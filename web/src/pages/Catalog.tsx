@@ -475,7 +475,7 @@ function AlContratarlo({
           Un producto por uso o por tramos no tiene un precio fijo que presupuestar: no activa servicios ni se ofrece en el Área de clientes.
         </p>
       ) : (
-        <p className="mb-3 text-xs leading-5 text-subtle">Lo que se activa automáticamente en la cuenta del cliente cuando acepta el presupuesto que lo incluye.</p>
+        <p className="mb-3 text-xs leading-5 text-subtle">Activación automática en la cuenta del cliente al aceptar un presupuesto con este producto.</p>
       )}
       <div className="flex flex-col gap-3">
         <Field label="Qué activa">

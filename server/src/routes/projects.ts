@@ -355,7 +355,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
     } catch (err) {
       if (!(err instanceof PurgeBlockedError)) throw err;
       return reply.code(409).send({
-        error: `No se ha podido detener todo lo que está en marcha, por lo que no se han eliminado los datos ni el proyecto. Vuelve a intentarlo. ${err.message}`,
+        error: `No se han podido detener todos los servicios en marcha: no se han eliminado los datos ni el proyecto. Vuelve a intentarlo. ${err.message}`,
         warnings: err.warnings,
       });
     } finally {

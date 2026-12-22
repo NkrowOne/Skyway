@@ -48,7 +48,7 @@ export function IaInterna() {
     <Seccion
       id="ia-interna"
       titulo="IA de uso interno"
-      descripcion="Lee lo que contestan los negocios y los clientes por correo: lo clasifica y prepara un borrador, que siempre revisa y envía una persona. Usa su propia clave, nunca la del gateway."
+      descripcion="Lee y clasifica las respuestas de los negocios y los clientes por correo y prepara un borrador, que siempre revisa y envía una persona. Usa su propia clave, nunca la del gateway."
       estado={
         e
           ? !e.configurada

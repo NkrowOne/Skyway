@@ -14,7 +14,7 @@ export function avisarSecretosIlegibles(ilegibles: AjusteSecreto[]): void {
       severity: 'critical',
       type: 'secret_unreadable',
       title: 'Hay claves de Ajustes que no se pueden leer',
-      message: `No se puede descifrar ${ajustes.map((a) => NOMBRE_SECRETO[a]).join(', ')}. Lo que depende de ellas está detenido.`,
+      message: `No se puede descifrar ${ajustes.map((a) => NOMBRE_SECRETO[a]).join(', ')}. Las funciones que dependen de ellas están detenidas.`,
       explanation:
         'Falta el fichero registrador-secrets.key en la carpeta de datos, o no es el que las cifró. Recupéralo de la copia de seguridad y reinicia Skyway, o vuelve a guardar cada clave.',
       dedupeKey: 'system:secret-unreadable',

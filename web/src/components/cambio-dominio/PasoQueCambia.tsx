@@ -227,7 +227,7 @@ export default function PasoQueCambia({
             }
             detalle={
               plan.correo
-                ? 'Se conservan el correo, las contraseñas, las contraseñas de aplicación y las claves de API. Hasta dar de baja el dominio actual, lo que llegue a él sigue entrando en los mismos buzones.'
+                ? 'Se conservan el correo, las contraseñas, las contraseñas de aplicación y las claves de API. Hasta dar de baja el dominio actual, el correo que llegue a él sigue entrando en los mismos buzones.'
                 : plan.correoDisponible === 'mailway_antiguo' && !plan.soloWeb
                   ? 'Actualiza Mailway a la 1.3 para cambiar el dominio del correo, o marca «Solo la web».'
                   : `El correo de ${plan.fromDomain} no cambia.`

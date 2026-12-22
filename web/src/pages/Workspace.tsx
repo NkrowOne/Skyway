@@ -31,15 +31,16 @@ import { api } from '../api';
 import { COUNTRY_OPTIONS, DEFAULT_COUNTRY, countryName } from '../countries';
 import { Button, Chip, ConfirmModal, CopyButton, EditorBar, EmptyState, ErrorState, Field, Modal, NumberInput, Segmented, Skeleton, StatusBadge, Tabs, useToast } from '../components/ui';
 import { QuotaMeter } from '../components/QuotaMeter';
-import { PresupuestosCuenta } from '../components/negocio/PresupuestosCuenta';
 import { WorkspaceAiSection } from '../components/ai/WorkspaceAiSection';
-import { ActividadTab } from '../components/cuenta/ActividadTab';
-import { CorreoTab } from '../components/cuenta/CorreoTab';
-import { DatosTab } from '../components/cuenta/DatosTab';
 import { EnlaceContrasenaBoton } from '../components/cuenta/EnlaceContrasena';
 import { ServiciosCuenta } from '../components/cuenta/ServiciosCuenta';
 import { ServidorCuenta } from '../components/cuenta/ServidorCuenta';
-// Gráficos de la pestaña «Uso» (no es la pestaña por defecto): carga diferida.
+// La ficha abre en «Resumen»: las demás pestañas se descargan al abrirlas.
+const PresupuestosCuenta = lazy(() => import('../components/negocio/PresupuestosCuenta').then((m) => ({ default: m.PresupuestosCuenta })));
+const ActividadTab = lazy(() => import('../components/cuenta/ActividadTab').then((m) => ({ default: m.ActividadTab })));
+const CorreoTab = lazy(() => import('../components/cuenta/CorreoTab').then((m) => ({ default: m.CorreoTab })));
+const DatosTab = lazy(() => import('../components/cuenta/DatosTab').then((m) => ({ default: m.DatosTab })));
+// Gráficos de la pestaña «Uso».
 const UsageBars = lazy(() => import('../components/BillingCharts').then((m) => ({ default: m.UsageBars })));
 import {
   BillingProfile,
@@ -112,7 +113,7 @@ type ModoSel = 'heredar' | ConsumptionMode;
 const MODO_TXT: Record<ConsumptionMode, string> = { cerrado: 'Cerrado', ampliable: 'Ampliable', sin_tope: 'Sin tope' };
 const MODO_AYUDA: Record<ConsumptionMode, string> = {
   cerrado: 'La cuenta no consume más de su cuota: la suma de los límites de sus servicios no la supera. No se factura uso.',
-  ampliable: 'Los servicios pueden pasar de la cuota hasta el techo. Lo consumido por encima de la cuota se factura.',
+  ampliable: 'Los servicios pueden pasar de la cuota hasta el techo. El consumo por encima de la cuota se factura.',
   sin_tope: 'La cuota no limita el consumo: un servicio sin límite puede usar todos los recursos del servidor.',
 };
 /** Qué mide «núcleo·h», allí donde aparece. */
@@ -243,7 +244,7 @@ function ResumenTab({ detail, isAdmin, plans, onSaved }: { detail: Detail; isAdm
         </div>
         <p className="mb-4 text-xs text-subtle">
           {isAdmin ? 'Suma de todos los proyectos de la cuenta; los servicios en ejecución aplican el cambio al volver a desplegar.' : 'Suma de todos los proyectos de la cuenta; la define tu proveedor.'}{' '}
-          En CPU y memoria, «reservado» es la suma de los límites de los servicios; «uso ahora» es lo que consumen en este momento.
+          En CPU y memoria, «reservado» es la suma de los límites de los servicios; «uso ahora» es su consumo en este momento.
         </p>
 
         <div className="grid gap-x-8 gap-y-5 sm:grid-cols-2">
@@ -894,7 +895,7 @@ function UsoTab({ detail }: { detail: Detail }) {
         </div>
       ) : (
         <>
-          <p className="text-xs text-subtle">{AYUDA_NUCLEO_H} GB·h es lo mismo para la memoria: 1 GB ocupado durante 1 hora.</p>
+          <p className="text-xs text-subtle">{AYUDA_NUCLEO_H} GB·h es la medida equivalente para la memoria: 1 GB ocupado durante 1 hora.</p>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Insight label="CPU acumulada" value={String(round1(cpuTotal))} unit="núcleo·h" trend={cpuTrend} />
             <Insight label="Memoria acumulada" value={String(round1(ramTotal))} unit="GB·h" trend={ramTrend} />
@@ -2325,22 +2326,24 @@ export default function WorkspacePage() {
       {/* La clave incluye el id: al cambiar de cuenta se remonta el contenido y
           se reinicia el estado derivado (cuota editable, módulos, borradores). */}
       <div key={`${ws.id}:${tab}`} className="tab-in">
-        {tab === 'resumen' && (
-          <div className="flex flex-col gap-5">
-            <ServiciosCuenta workspaceId={ws.id} isAdmin={!!isAdmin} sinRecursos onOpenTab={setTab} />
-            <ResumenTab detail={d} isAdmin={!!isAdmin} plans={plans.data?.plans ?? []} onSaved={refresh} />
-            {isAdmin && <WhatsappCuenta workspaceId={ws.id} />}
-            {isAdmin && <ServidorCuenta workspaceId={ws.id} serverId={ws.server_id} />}
-          </div>
-        )}
-        {tab === 'correo' && <CorreoTab workspaceId={ws.id} isAdmin={!!isAdmin} />}
-        {tab === 'actividad' && <ActividadTab workspaceId={ws.id} isAdmin={!!isAdmin} onOpenTab={setTab} />}
-        {tab === 'uso' && <UsoTab detail={d} />}
-        {tab === 'modulos' && <ModulosTab detail={d} isAdmin={!!isAdmin} modules={modules.data?.modules ?? []} onSaved={refresh} />}
-        {tab === 'usuarios' && <UsuariosTab detail={d} isAdmin={!!isAdmin} onSaved={refresh} />}
-        {tab === 'facturacion' && <FacturacionTab detail={d} isAdmin={!!isAdmin} onSaved={refresh} />}
-        {tab === 'presupuestos' && isAdmin && <PresupuestosCuenta workspaceId={ws.id} />}
-        {tab === 'datos' && isAdmin && <DatosTab workspaceId={ws.id} nombre={ws.name} onChanged={refresh} />}
+        <Suspense fallback={<Skeleton className="h-64 w-full" />}>
+          {tab === 'resumen' && (
+            <div className="flex flex-col gap-5">
+              <ServiciosCuenta workspaceId={ws.id} isAdmin={!!isAdmin} sinRecursos onOpenTab={setTab} />
+              <ResumenTab detail={d} isAdmin={!!isAdmin} plans={plans.data?.plans ?? []} onSaved={refresh} />
+              {isAdmin && <WhatsappCuenta workspaceId={ws.id} />}
+              {isAdmin && <ServidorCuenta workspaceId={ws.id} serverId={ws.server_id} />}
+            </div>
+          )}
+          {tab === 'correo' && <CorreoTab workspaceId={ws.id} isAdmin={!!isAdmin} />}
+          {tab === 'actividad' && <ActividadTab workspaceId={ws.id} isAdmin={!!isAdmin} onOpenTab={setTab} />}
+          {tab === 'uso' && <UsoTab detail={d} />}
+          {tab === 'modulos' && <ModulosTab detail={d} isAdmin={!!isAdmin} modules={modules.data?.modules ?? []} onSaved={refresh} />}
+          {tab === 'usuarios' && <UsuariosTab detail={d} isAdmin={!!isAdmin} onSaved={refresh} />}
+          {tab === 'facturacion' && <FacturacionTab detail={d} isAdmin={!!isAdmin} onSaved={refresh} />}
+          {tab === 'presupuestos' && isAdmin && <PresupuestosCuenta workspaceId={ws.id} />}
+          {tab === 'datos' && isAdmin && <DatosTab workspaceId={ws.id} nombre={ws.name} onChanged={refresh} />}
+        </Suspense>
       </div>
 
       <ConfirmModal

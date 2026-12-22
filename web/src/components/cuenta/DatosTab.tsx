@@ -216,7 +216,7 @@ function SupresionDatos({ workspaceId, nombre, estado, onChanged }: { workspaceI
           {!terminado
             ? 'Primero hay que terminar el contrato.'
             : estado.deuda
-              ? 'La cuenta tiene un importe pendiente: se conserva lo necesario para cobrarlo.'
+              ? 'La cuenta tiene un importe pendiente: se conservan los datos necesarios para el cobro.'
               : 'Las facturas se conservan durante el plazo legal.'}
         </p>
         <Button size="sm" variant="danger" onClick={() => setAbierto(true)} disabled={!terminado}>

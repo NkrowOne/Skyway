@@ -363,7 +363,7 @@ describe('elementos de la bandeja', () => {
     expect(el(b, `presupuesto:${cambios.id}:cambios`)).toMatchObject({ tipo: 'presupuesto_cambios', gravedad: 'atencion', enlace: `/quotes/${cambios.id}` });
     expect(el(b, `presupuesto:${caduca.id}:caduca`)).toMatchObject({ tipo: 'presupuesto_caduca', gravedad: 'atencion' });
     expect(el(b, `presupuesto:${caduca.id}:caduca`).titulo).toContain('Caduca en 2 días');
-    expect(el(b, `presupuesto:${caduca.id}:caduca`).detalle).toContain('todavía no lo ha abierto');
+    expect(el(b, `presupuesto:${caduca.id}:caduca`).detalle).toContain('todavía no ha abierto el presupuesto');
     expect(el(b, `presupuesto:${borrador.id}:borrador`)).toMatchObject({ tipo: 'presupuesto_borrador', gravedad: 'info' });
     // Ni el enviado con margen ni el borrador de hoy son algo pendiente.
     expect(ids(b).filter((i) => i.includes(lejos.id) || i.includes(reciente.id))).toEqual([]);
@@ -519,7 +519,7 @@ describe('elementos de la bandeja', () => {
     negocioRun('UPDATE workspaces SET dunning_stage = 3 WHERE id = ?', ws.id);
     b = await bandeja();
     expect(el(b, `cortada:${ws.id}`)).toMatchObject({ gravedad: 'atencion' });
-    expect(el(b, `cortada:${ws.id}`).detalle).toContain('no se reactiva automáticamente');
+    expect(el(b, `cortada:${ws.id}`).detalle).toContain('no se reactivan automáticamente');
     expect(ids(b)).not.toContain(`factura:${avisada}:avisada`);
   });
 

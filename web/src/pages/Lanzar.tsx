@@ -252,7 +252,7 @@ function Lanzador({ opciones, currencyPerfil, iva, workspaceParam }: { opciones:
       <PageHeader
         eyebrow="Cuentas y clientes"
         title="Lanzar cliente"
-        description="Elige para quién y qué contrata. Se crea el presupuesto con esas líneas y, cuando se acepta, se activa lo contratado."
+        description="Elige para quién y qué contrata. Skyway crea el presupuesto con esas líneas y activa los servicios contratados cuando el cliente acepta."
         className="mb-6"
       />
 
@@ -324,7 +324,7 @@ function Lanzador({ opciones, currencyPerfil, iva, workspaceParam }: { opciones:
             </button>
             {condVisibles && (
               <div className="flex flex-col gap-3 border-t border-line p-4">
-                <Field label="Título" error={err('title')} hint="Lo primero que lee el cliente.">
+                <Field label="Título" error={err('title')} hint="El título que lee el cliente.">
                   <input
                     className="input"
                     maxLength={160}
@@ -411,7 +411,7 @@ function Lanzador({ opciones, currencyPerfil, iva, workspaceParam }: { opciones:
         onClose={() => !lanzar.isPending && setConfirmando(false)}
         onConfirm={activarYa}
         title="Activar ya"
-        message={`Se crea el presupuesto y se da por aceptado en nombre del cliente${e.modo === 'nuevo' ? '; se crea su cuenta con el correo indicado' : ''}. Se emite la factura de lo que se cobra al aceptar${
+        message={`Se crea el presupuesto y se da por aceptado en nombre del cliente${e.modo === 'nuevo' ? '; se crea su cuenta con el correo indicado' : ''}. Se emite la factura del pago al aceptar${
           e.condiciones.recurringStart === 'manual'
             ? '; las cuotas y los servicios esperan a que los inicies desde la ficha'
             : e.condiciones.recurringStart === 'on_payment'
@@ -430,10 +430,10 @@ function Lanzador({ opciones, currencyPerfil, iva, workspaceParam }: { opciones:
           </ul>
         )}
         <div className="mt-4 flex flex-col gap-3">
-          <Field label="Aceptado por" hint="Quién lo ha confirmado. Consta en el registro de la aceptación.">
+          <Field label="Aceptado por" hint="Persona que ha confirmado la aceptación. Consta en el registro de la aceptación.">
             <input className="input" maxLength={120} value={aceptadoPor} onChange={(ev) => setAceptadoPor(ev.target.value)} placeholder={e.modo === 'nuevo' ? e.cliente.contactName || e.cliente.name : cuenta?.contact_name || cuenta?.name || ''} />
           </Field>
-          <Field label="Nota" hint="Opcional. Cómo y cuándo lo aceptó.">
+          <Field label="Nota" hint="Opcional. Fecha y medio de la aceptación.">
             <textarea className="input min-h-14" maxLength={2000} value={nota} onChange={(ev) => setNota(ev.target.value)} />
           </Field>
         </div>

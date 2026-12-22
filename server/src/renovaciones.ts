@@ -36,8 +36,6 @@ import { id as newId, safeParse } from './util';
 
 const DAY = 86_400_000;
 
-/** Días antes del aniversario en los que se recuerda la renovación (de mayor a menor). */
-export const AVISOS_RENOVACION = [30, 7] as const;
 /** Desde cuántos días antes de caducar se puede renovar el dominio si ya está cobrado. */
 export const VENTANA_RENOVAR_DIAS = 90;
 /** Días antes de caducar en los que se avisa a la administración si la renovación no está cobrada. */
