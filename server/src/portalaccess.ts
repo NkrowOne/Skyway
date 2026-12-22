@@ -93,20 +93,19 @@ export function requestPortalAccess(emailRaw: string, keyId: string): AccessRequ
   // Sin esperar: sendBrandMail nunca lanza y su resultado no cambia la respuesta.
   void sendBrandMail({
     to: user.email,
-    subject: `Su enlace de acceso al Área de clientes de ${marca}`,
-    heading: 'Acceda al Área de clientes',
-    formal: true,
+    subject: `Tu enlace de acceso al Área de clientes de ${marca}`,
+    heading: 'Accede al Área de clientes',
     label: 'Acceso',
     preheader: 'Enlace de acceso de un solo uso, válido durante 15 minutos.',
     showUrl: true,
     paragraphs: [
       saludoCorreo(workspace.name),
-      'Hemos recibido una solicitud de acceso al Área de clientes con su cuenta. Pulse el botón para acceder.',
+      'Hemos recibido una solicitud de acceso al Área de clientes con tu cuenta. Pulsa el botón para acceder.',
       'El enlace es de un solo uso y **caduca en 15 minutos**.',
     ],
     details: [{ label: 'Cuenta', value: workspace.name }],
     action: { label: 'Acceder al Área de clientes', url },
-    footnote: 'Si no ha solicitado este acceso, ignore este correo: nadie podrá acceder sin el enlace.',
+    footnote: 'Si no has solicitado este acceso, ignora este correo: nadie podrá acceder sin el enlace.',
     kind: 'portal_access',
     workspaceId: workspace.id,
   }).catch(() => undefined);
