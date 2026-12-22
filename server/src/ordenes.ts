@@ -17,6 +17,8 @@ import { campo, dejarPeticion, fecha, leerJson, listarPeticiones, listaValida, P
 export const ORDENES = {
   actualizar: ['skyway', 'mailway'],
   reiniciar: ['skyway', 'traefik', 'mailway'],
+  // Parches de seguridad del sistema. No hay «desactivar»: eso solo se hace en el servidor.
+  activar: ['parches'],
 } as const;
 
 export type AccionOrden = keyof typeof ORDENES;
@@ -36,8 +38,8 @@ export function carpetaOrdenes(): string {
 
 export const ordenSchema = z
   .object({
-    accion: z.enum(['actualizar', 'reiniciar'], { errorMap: () => ({ message: 'Indica la acción: «actualizar» o «reiniciar».' }) }),
-    pieza: z.enum(['skyway', 'traefik', 'mailway'], { errorMap: () => ({ message: 'Indica la pieza: «skyway», «traefik» o «mailway».' }) }),
+    accion: z.enum(['actualizar', 'reiniciar', 'activar'], { errorMap: () => ({ message: 'Indica la acción: «actualizar», «reiniciar» o «activar».' }) }),
+    pieza: z.enum(['skyway', 'traefik', 'mailway', 'parches'], { errorMap: () => ({ message: 'Indica la pieza: «skyway», «traefik», «mailway» o «parches».' }) }),
     // Queda en la auditoría y en el historial: quien lo lea después tiene que saber por qué se reinició.
     motivo: z
       .string({ required_error: 'Indica el motivo.', invalid_type_error: 'El motivo debe ser un texto.' })
@@ -45,8 +47,13 @@ export const ordenSchema = z
       .pipe(z.string().min(10, 'El motivo debe tener al menos 10 caracteres.').max(300, 'El motivo admite como mucho 300 caracteres.')),
   })
   .strict('La orden solo admite la acción, la pieza y el motivo.')
-  .refine((o) => (ORDENES[o.accion] as readonly string[]).includes(o.pieza), {
-    message: 'Traefik se actualiza con Skyway: solo se puede reiniciar.',
+  .superRefine((o, ctx) => {
+    if ((ORDENES[o.accion] as readonly string[]).includes(o.pieza)) return;
+    const message =
+      o.pieza === 'traefik' && o.accion === 'actualizar'
+        ? 'Traefik se actualiza con Skyway: solo se puede reiniciar.'
+        : `«${o.accion}» solo admite: ${ORDENES[o.accion].map((p) => `«${p}»`).join(', ')}.`;
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message });
   });
 
 export type Orden = z.output<typeof ordenSchema>;

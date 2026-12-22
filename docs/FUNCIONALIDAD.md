@@ -5440,12 +5440,16 @@ temporizador (una actualización en marcha termina) y borra las unidades.
 `unattended-upgrades` si falta y escribe
 `/etc/apt/apt.conf.d/52skyway-actualizaciones`: vacía las listas de orígenes de
 `50unattended-upgrades` (`#clear`) y deja solo los archivos de seguridad de
-Debian y Ubuntu (también los de Ubuntu Pro/ESM, si están activos), y reinicia a
-las 05:30 solo cuando un parche lo exige (núcleo, libc): una hora después de
-la actualización de Skyway (04:30, más el margen aleatorio y la compilación),
-así que un reinicio nunca corta una actualización ni su vuelta atrás. Con otra
-`--hora`, el reinicio también va una hora después, y cambiar la hora sin
-repetir `--sistema` lo mueve igualmente.
+Debian y Ubuntu (también los de Ubuntu Pro/ESM, si están activos). Si un parche
+exige reiniciar (núcleo, libc), lo hace `skyway-reinicio-parches.timer` con
+`scripts/parches/reiniciar.sh`, a las 05:30 o una hora después de `--hora`, y no
+`unattended-upgrades`, que reiniciaría a hora fija aunque hubiera una copia en
+curso. El script espera a que no haya copias, órdenes ni actualizaciones en
+marcha, ni una copia externa a menos de 45 minutos, y conserva sus cerrojos
+hasta el apagado. Si en hora y media no es posible, avisa y lo intenta la noche
+siguiente. `sudo skyway parches on` activa solo esto, sin tocar la actualización
+de Skyway; repetirlo conserva la hora, y es lo que ejecuta la orden «activar
+parches» del panel. `sudo skyway parches off` lo retira.
 Crea `20auto-upgrades` (listas y parches cada día) solo si no existe. Ni las
 versiones nuevas de la distribución ni los repositorios de terceros (Docker
 incluido) se actualizan solos. `off --sistema` retira el fichero de Skyway (y
