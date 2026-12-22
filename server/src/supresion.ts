@@ -82,6 +82,7 @@ import { countPendingProvisionJobs } from './provision';
 import { exportacionEnCurso, suprimirExportaciones } from './exportaciones';
 import { haceMeses } from './plazos';
 import { PurgeBlockedError, purgeProject } from './purge';
+import { suprimirContenidos } from './contenidos';
 import { suprimirDocumentos } from './documentos';
 import { finDeContrato, reanudarContratos, registrarFinContrato } from './legal';
 import { WorkspaceRow } from './types';
@@ -526,7 +527,9 @@ function pasoDatos(s: SupresionRow): boolean {
   const ws = getWorkspace(s.workspace_id);
   const conFacturas = workspaceHasInvoices(s.workspace_id, true);
   const conDeuda = tieneDeuda(s.workspace_id);
-  suprimirDocumentos(s.workspace_id); // fuera de la transacción: también borra ficheros
+  // Fuera de la transacción: también borran ficheros.
+  suprimirDocumentos(s.workspace_id);
+  suprimirContenidos(s.workspace_id);
   transaction(() => {
     vaciarDatosPersonales(s, conDeuda);
     // La que se ha aplicado, no la que había al pedirla: de ella salen el certificado y el cierre del cobro.

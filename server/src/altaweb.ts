@@ -326,6 +326,9 @@ function evento(altaId: string, tipo: string, mensaje: string): void {
   negocioRun('INSERT INTO altas_web_eventos (id, alta_id, tipo, mensaje, created_at) VALUES (?, ?, ?, ?, ?)', newId('ave'), altaId, tipo, mensaje.slice(0, 1000), Date.now());
 }
 
+/** Para los módulos que trabajan sobre un alta (`contenidos.ts`). */
+export const registrarEventoAlta = evento;
+
 export function eventosDeAlta(altaId: string): { tipo: string; mensaje: string; at: number }[] {
   return negocioAll<{ tipo: string; mensaje: string; created_at: number }>(
     'SELECT tipo, mensaje, created_at FROM altas_web_eventos WHERE alta_id = ? ORDER BY created_at DESC LIMIT 200',

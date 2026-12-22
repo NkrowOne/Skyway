@@ -18,6 +18,7 @@ export const DESTINO_DE_TABLAS: Readonly<Record<string, readonly [Destino, strin
   workspace_api_keys: ['se_borra', 'Claves de IA'],
   alerts: ['se_borra', 'Avisos con el nombre de la cuenta'],
   projects: ['se_borra', 'Con sus servicios, volúmenes, bases y copias'],
+  alta_contenidos: ['se_borra', 'Fotografías y textos de su web, con sus ficheros'],
   // Filas que se quedan sin los datos personales.
   requests: ['se_vacia', 'Quién y qué pidió'],
   quotes: ['se_vacia', 'Con deuda, los aceptados se conservan hasta cobrar'],
@@ -29,6 +30,7 @@ export const DESTINO_DE_TABLAS: Readonly<Record<string, readonly [Destino, strin
   // Prueba, contabilidad y medidas sin datos personales.
   supresiones: ['se_conserva', 'El propio registro de la supresión (art. 5.2 del RGPD)'],
   aceptaciones_legales: ['se_conserva', '5 años desde el fin del contrato (art. 1964.2 CC)'],
+  declaraciones_contenidos: ['se_conserva', '5 años desde el fin del contrato: prueba de los permisos de sus fotografías'],
   contratos_fin: ['se_conserva', 'Desde cuándo cuentan esos 5 años'],
   audit_log: ['se_conserva', '12 meses, por seguridad'],
   workspace_invoices: ['se_conserva', '6 años (art. 30 del Código de Comercio)'],

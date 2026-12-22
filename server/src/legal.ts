@@ -259,6 +259,18 @@ export function cuentaConContrato(workspaceId: string, documentos: readonly Docu
   return documentos.every((d) => !!negocioGet(`SELECT 1 FROM ${ACEPTADO} WHERE workspace_id = ? AND documento = ? LIMIT 1`, workspaceId, d));
 }
 
+/** La cuenta ha aceptado o firmado el contrato de encargo en esa versión o en una posterior («1.2» < «1.10»). */
+export function contratoDesde(workspaceId: string, minima: string): boolean {
+  const partes = (v: string): number[] | null => (/^\d+(\.\d+)*$/.test(v) ? v.split('.').map(Number) : null);
+  const min = partes(minima)!;
+  return negocioAll<{ version: string }>(`SELECT version FROM ${ACEPTADO} WHERE workspace_id = ? AND documento = 'encargo'`, workspaceId).some(({ version }) => {
+    const v = partes(version);
+    if (!v) return false;
+    const i = Array.from({ length: Math.max(v.length, min.length) }, (_, n) => (v[n] ?? 0) - (min[n] ?? 0)).find((d) => d !== 0);
+    return (i ?? 0) >= 0;
+  });
+}
+
 /** La cuenta tiene un servicio en marcha: una suscripción sin cancelar o un proyecto alojado. */
 const CON_SERVICIO = `(EXISTS (SELECT 1 FROM workspace_subscriptions s WHERE s.workspace_id = f.workspace_id AND s.status <> 'cancelled')
   OR EXISTS (SELECT 1 FROM projects p WHERE p.workspace_id = f.workspace_id))`;

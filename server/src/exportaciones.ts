@@ -23,6 +23,7 @@ import { auditSystem } from './audit';
 import { backupSupported, createBackup, deleteBackup, resolveBackupFile } from './backups';
 import { brandName, portalPublicUrl, sendBrandMail } from './brandmail';
 import { config } from './config';
+import { ContenidoError, contenidosDeCuenta, leerContenido } from './contenidos';
 import { exigirCuentaViva } from './cuentasuprimida';
 import { mailReady } from './correo';
 import { DocumentoError, documentosDeCliente, ficherosDe, leerFichero, nombreFichero } from './documentos';
@@ -359,6 +360,16 @@ async function* piezas(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): A
   // los de configuración de los buzones, ni los motivos internos de una parada.
   yield json('altas.json', altasDeLaCuenta(ws.id));
 
+  // Fotografías y textos que subió para su web, mientras se guardan.
+  for (const c of contenidosDeCuenta(ws.id)) {
+    try {
+      yield { nombre: `contenidos/${c.id}-${c.nombre}`, contenido: await leerContenido(c) };
+    } catch (err) {
+      if (!(err instanceof ContenidoError)) throw err;
+      notas.push(`No se ha podido incluir «${c.nombre}», de los archivos de tu web. Se entrega aparte.`);
+    }
+  }
+
   // Contratos y documentos que ve el cliente, con sus PDF.
   const documentos = documentosDeCliente(ws.id);
   yield json(
@@ -515,6 +526,7 @@ function leeme(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): string[] 
     '- facturas.json y facturas/: las facturas expedidas, con su PDF.',
     '- aceptaciones.json: el contrato de encargo y las condiciones de dominios aceptados (fecha, IP y navegador).',
     '- altas.json: las altas de web y correo, con las direcciones y los datos del aviso legal que se indicaron.',
+    '- contenidos/: las fotografías y los textos subidos para la web que todavía se guardan.',
     '- documentos.json y documentos/: los contratos y documentos de la cuenta, con su PDF.',
     '- solicitudes.json: las solicitudes enviadas.',
     '- actividad.json: la actividad de la cuenta, como en el Área de clientes.',
