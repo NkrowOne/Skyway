@@ -161,6 +161,20 @@ describe('secretos en la configuración', () => {
     expect(git!.config).not.toHaveProperty('webhookSecret');
     expect(git!.config.buildArgs).toEqual({ TOKEN: TAPADO });
   });
+
+  it('con ?resumen=1 de cada servicio solo viaja su origen, y lo demás no cambia', async () => {
+    const leer = async (url: string) => JSON.parse((await app.inject({ method: 'GET', url, headers: { cookie } })).body).projects as { services: { config: Record<string, unknown> }[] }[];
+    const completo = await leer('/api/projects');
+    const resumen = await leer('/api/projects?resumen=1');
+    const soloOrigen = completo.map((p) => ({
+      ...p,
+      services: p.services.map((s) => ({ ...s, config: Object.fromEntries(
+          Object.entries(s.config).filter(([k]) => ['repoUrl', 'image', 'template', 'icon', 'staticSite'].includes(k)).map(([k, v]) => [k, k === 'staticSite' ? true : v]),
+        ) })),
+    }));
+    expect(resumen).toEqual(soloOrigen);
+    expect(resumen.flatMap((p) => p.services).some((s) => s.config.repoUrl)).toBe(true);
+  });
 });
 
 describe('servicios de imagen', () => {

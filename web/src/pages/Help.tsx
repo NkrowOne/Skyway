@@ -13,10 +13,10 @@ import {
   Stethoscope,
   X,
 } from 'lucide-react';
-import { api } from '../api';
+import { api, listarProyectos } from '../api';
 import { Chip, ErrorState, PageHeader, Skeleton, Spinner } from '../components/ui';
 import { matchesSearch, parseRichText, RichSpan } from '../helpText';
-import { AskResponse, FaqCategory, FaqEntry, HelpIssue, HelpLink, IssueSeverity, Project } from '../types';
+import { AskResponse, FaqCategory, FaqEntry, HelpIssue, HelpLink, IssueSeverity } from '../types';
 import { cx, EMPTY_LIST, SEVERITY_LABEL } from '../utils';
 
 // ---------- piezas de texto ----------
@@ -240,7 +240,7 @@ export default function HelpPage() {
   // Servicios a los que llega quien pregunta: los mismos proyectos del panel.
   const projects = useQuery({
     queryKey: ['projects'],
-    queryFn: () => api.get<{ projects: Project[] }>('/projects'),
+    queryFn: listarProyectos,
     staleTime: 30_000,
   });
   const services = useMemo<ServiceOption[]>(() => {

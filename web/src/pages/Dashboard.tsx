@@ -2,7 +2,7 @@ import { lazy, memo, Suspense, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import { BellRing, Boxes, Building2, ChevronRight, FolderKanban, MoreHorizontal, Plus, Search, TrainFront, X } from 'lucide-react';
-import { api } from '../api';
+import { api, listarProyectos } from '../api';
 import { useLatch } from '../hooks';
 import { Button, Chip, CopyButton, ErrorState, Field, Menu, MenuItem, Modal, PageHeader, Skeleton, Toggle, useToast } from '../components/ui';
 import { DeploySweep } from '../components/DeployBadge';
@@ -167,7 +167,7 @@ export default function Dashboard() {
 
   const projects = useQuery({
     queryKey: ['projects'],
-    queryFn: () => api.get<{ projects: Project[] }>('/projects'),
+    queryFn: listarProyectos,
     // El panel general anuncia los despliegues en marcha: sin refresco, un
     // push que sale mientras estás aquí no se vería hasta cambiar de página.
     refetchInterval: 8000,

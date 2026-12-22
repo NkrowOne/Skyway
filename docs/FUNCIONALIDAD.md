@@ -5081,7 +5081,7 @@ como línea negativa; una factura emitida es inmutable y conserva su descuento.
 ### 7.3 Proyectos, variables compartidas y GitHub
 | Método | Ruta | Nivel | Descripción |
 | --- | --- | --- | --- |
-| GET | `/projects` | auth | proyectos accesibles (con meta); la `config` de cada servicio sale sin `webhookSecret` y con los valores de `buildArgs` tapados |
+| GET | `/projects` | auth | proyectos accesibles (con meta); la `config` de cada servicio sale sin `webhookSecret` y con los valores de `buildArgs` tapados. Con `?resumen=1` (el panel, que la sondea cada 8 s), solo `repoUrl`, `image`, `template`, `icon` y si es una web estática (`staticSite: true`) |
 | POST | `/projects` | admin/owner | crea proyecto (`{name, client?, workspaceId?, ai?}`); el propietario en su workspace, dentro de la cuota (409 si su cuenta ya no existe). Con `ai: true` activa además la IA del proyecto (§7.2.3) y la respuesta añade `ai`: `{ok: true, key, notices}` con el secreto una sola vez, o `{ok: false, error, code}`; el proyecto se crea igualmente (`code: session_required` con un token, que no puede emitir claves) |
 | GET | `/projects/:id` | +access | proyecto + servicios con runtime y `pendingChanges` (cambios sin desplegar) + `activeDeploys` (despliegues vivos por servicio); `config` sin `webhookSecret` y con `buildArgs` tapados |
 | PATCH | `/projects/:id` | manage | renombra; el admin además reasigna de workspace (la IA del proyecto se desactiva: su clave era de la cuenta anterior) |

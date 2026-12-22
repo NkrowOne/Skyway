@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, KeyRound, MessageCircle, Send, X } from 'lucide-react';
-import { api } from '../api';
+import { api, listarProyectos } from '../api';
 import { Button, Chip, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, PageHeader, Segmented, Skeleton, StatusBadge, Toggle, useToast } from '../components/ui';
 import { useMediaQuery } from '../hooks';
 import type { Project } from '../types';
@@ -341,7 +341,7 @@ function DetalleConversacion({ id, onVolver, mostrarVolver }: { id: string; onVo
 
 function AjustesWhatsApp() {
   const datos = useQuery({ queryKey: ['whatsapp', 'ajustes'], queryFn: () => api.get<{ ajustes: Ajustes }>('/whatsapp/ajustes') });
-  const proyectos = useQuery({ queryKey: ['projects'], queryFn: () => api.get<{ projects: Project[] }>('/projects') });
+  const proyectos = useQuery({ queryKey: ['projects'], queryFn: listarProyectos });
 
   if (datos.isLoading)
     return (
