@@ -887,6 +887,29 @@ function esSoloPropuesta(html: string): boolean {
   return /<meta\s+name=["']nubimio-solo-propuesta["']/i.test(html);
 }
 
+/** Lo que delata que una página sigue siendo la propuesta después de limpiarla (una maqueta sin las marcas del generador). */
+function sigueSiendoPropuesta(ruta: string, html: string): boolean {
+  return /No es la web oficial/i.test(html) || (ruta === 'index.html' && NOINDEX.test(html));
+}
+
+const NOINDEX = /<meta\s[^>]*name=["']robots["'][^>]*noindex/i;
+
+/** La dirección pública de un fichero de la web: `index.html` es su carpeta. */
+export function urlDePagina(dominio: string, ruta: string): string {
+  // Todo codificado: la dirección va tal cual en el XML y en un atributo.
+  return `https://${dominio}/${ruta.replace(/(^|\/)index\.html?$/i, '$1').split('/').map(encodeURIComponent).join('/')}`;
+}
+
+/** La dirección canónica de la página, en el dominio del cliente y no en el de la propuesta. */
+export function conCanonica(html: string, url: string): string {
+  const limpio = html.replace(/<link\s[^>]*rel=["']canonical["'][^>]*>\s*/gi, '');
+  return limpio.replace(/<\/head>/i, () => `<link rel="canonical" href="${url}">\n</head>`);
+}
+
+export function mapaDelSitio(urls: string[]): string {
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map((u) => `  <url><loc>${u}</loc></url>\n`).join('')}</urlset>\n`;
+}
+
 function maquetaDe(a: AltaRow): ServiceRow {
   if (!a.propuesta_slug) throw new FalloPaso('El presupuesto no indica la maqueta (campo «Maqueta»).', false);
   const maqueta = servicioMaqueta(a.propuesta_slug);
@@ -915,6 +938,9 @@ async function asegurarWeb(a: AltaRow): Promise<AltaRow> {
     const texto = sinPropuesta((await leerArchivo(maqueta.id, f.path, MAX_BYTES_SITIO)).toString('utf8'));
     if (esSoloPropuesta(texto)) continue;
     if (f.path === 'index.html') portada = texto;
+    if (/\.html?$/i.test(f.path) && sigueSiendoPropuesta(f.path, texto)) {
+      throw new FalloPaso(`La maqueta conserva el aviso de propuesta o el «noindex» (${f.path}). Vuelve a generarla, publícala y pulsa «Reintentar».`, false);
+    }
     const extra = fueraDelModelo(texto);
     if (extra) throw new FalloPaso(`La web lleva ${extra} (${f.path}) y el aviso legal estándar no lo cubre: pide su texto a Legal antes de publicarla.`, false);
   }
@@ -952,20 +978,30 @@ async function asegurarWeb(a: AltaRow): Promise<AltaRow> {
   a = actualizar(a.id, { servicio_id: servicio.id });
 
   let copiados = 0;
+  const paginas: string[] = [];
   for (const f of files) {
+    // Los de la maqueta hablan de la dirección de la propuesta: se escriben al final, con el dominio.
+    if (f.path === 'robots.txt' || f.path === 'sitemap.xml') continue;
     let contenido = await leerArchivo(maqueta.id, f.path, MAX_BYTES_SITIO);
     if (/\.html?$/i.test(f.path)) {
       const html = contenido.toString('utf8');
       if (esSoloPropuesta(html) || f.path === RUTA_AVISO) continue;
-      contenido = Buffer.from(conEnlaceAlAviso(sinPropuesta(html)), 'utf8');
-    } else if (f.path === 'robots.txt' && contenido.toString('utf8').startsWith('# nubimio:solo-propuesta')) {
-      contenido = Buffer.from(`User-agent: *\nAllow: /\n\nSitemap: https://${dominio}/sitemap.xml\n`, 'utf8');
+      let pagina = conEnlaceAlAviso(sinPropuesta(html));
+      // La página de error no tiene dirección propia, y la que pide no salir en buscadores no se anuncia.
+      if (f.path !== '404.html' && !NOINDEX.test(pagina)) {
+        const url = urlDePagina(dominio, f.path);
+        pagina = conCanonica(pagina, url);
+        paginas.push(url);
+      }
+      contenido = Buffer.from(pagina, 'utf8');
     }
     await escribirArchivo(servicio.id, f.path, contenido, { bytesSitio: MAX_BYTES_SITIO });
     copiados++;
   }
   if (copiados === 0) throw new FalloPaso('La maqueta no tiene archivos que publicar.', false);
   await escribirArchivo(servicio.id, RUTA_AVISO, Buffer.from(paginaAviso(seccionesAviso(aviso, { visitas: CUENTA_VISITAS }), a.negocio, portada), 'utf8'), { bytesSitio: MAX_BYTES_SITIO });
+  await escribirArchivo(servicio.id, 'sitemap.xml', Buffer.from(mapaDelSitio(paginas), 'utf8'), { bytesSitio: MAX_BYTES_SITIO });
+  await escribirArchivo(servicio.id, 'robots.txt', Buffer.from(`User-agent: *\nAllow: /\n\nSitemap: https://${dominio}/sitemap.xml\n`, 'utf8'), { bytesSitio: MAX_BYTES_SITIO });
   triggerDeploy(servicio.id, 'initial');
   evento(a.id, 'web', `Web creada en el proyecto «Web de ${a.negocio}» con ${copiados} archivos de la maqueta y publicada para ${domains.join(' y ')}.`);
 
