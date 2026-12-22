@@ -95,6 +95,8 @@ const dd = {
 };
 /** Servidores de nombres de cada zona en el doble de Cloudflare. */
 const zonasCf = new Map<string, string[]>();
+/** Doble del registrador de Cloudflare: las órdenes de encender o apagar la renovación automática. */
+const cfRegistro = { ordenes: [] as boolean[], rechaza: false };
 
 async function fetchDoble(input: string | URL | Request, init: RequestInit = {}): Promise<Response> {
   const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
@@ -125,6 +127,13 @@ async function fetchDoble(input: string | URL | Request, init: RequestInit = {})
       return ok({ domains: [{ name: params.domain, tsExpir: nueva }] });
     }
     return new Response(JSON.stringify({ success: false, errorCode: 9999, errorCodeMsg: 'orden' }), { status: 200 });
+  }
+  if (url.host === 'api.cloudflare.com' && url.pathname.includes('/registrar/registrations/')) {
+    if (init.method === 'PATCH') {
+      if (cfRegistro.rechaza) return new Response(JSON.stringify({ success: false, errors: [{ code: 1, message: 'Método de pago rechazado' }] }), { status: 400 });
+      cfRegistro.ordenes.push((JSON.parse(String(init.body)) as { auto_renew: boolean }).auto_renew);
+    }
+    return new Response(JSON.stringify({ success: true, errors: [], result: { state: 'succeeded' } }), { status: 200 });
   }
   if (url.host === 'api.cloudflare.com' && url.pathname.endsWith('/zones')) {
     const nombre = url.searchParams.get('name') ?? '';
@@ -637,14 +646,26 @@ describe('renovación del dominio solo tras cobrar', () => {
     negocioRun("DELETE FROM registros_dominio WHERE dominio = 'raro-ns.es'");
   });
 
-  it('Cloudflare: no se apaga ni se renueva por la API; cobrado, el año queda cubierto', async () => {
+  it('Cloudflare: la renovación automática solo se enciende al cobrar, y si no la acepta se avisa', async () => {
     const ahora = Date.now();
     const expira = ahora + 30 * DAY;
-    const { factura } = dominioConCuota('nube.com', 'cloudflare', expira);
+    const { ws, factura } = dominioConCuota('nube.com', 'cloudflare', expira);
+    const estado = () => negocioGet<{ estado: string }>("SELECT estado FROM renovaciones_dominio WHERE dominio = 'nube.com'")?.estado;
+    await renovacionesDominioTick(ahora);
+    expect(cfRegistro.ordenes).toEqual([false]);
     updateInvoice(factura.id, { status: 'paid', paid_at: ahora });
     await renovacionesDominioTick(ahora);
+    await renovacionesDominioTick(ahora + 1);
+    expect(cfRegistro.ordenes).toEqual([false, true]);
+    expect(estado()).toBe('automatica');
     expect(dd.ordenes).toEqual([]);
-    expect(negocioGet<{ renovacion_auto: string }>("SELECT renovacion_auto FROM registros_dominio WHERE dominio = 'nube.com'")?.renovacion_auto).toBe('activa');
-    expect(negocioGet<{ estado: string }>("SELECT estado FROM renovaciones_dominio WHERE dominio = 'nube.com'")?.estado).toBe('automatica');
+    // La caducidad no avanza hasta que Cloudflare la confirma.
+    expect(negocioGet<{ expira_at: number }>("SELECT expira_at FROM registros_dominio WHERE dominio = 'nube.com'")?.expira_at).toBe(expira);
+
+    negocioRun("DELETE FROM renovaciones_dominio WHERE dominio = 'nube.com'");
+    cfRegistro.rechaza = true;
+    await renovacionesDominioTick(ahora + 2);
+    expect(estado()).toBe('fallida');
+    expect(listWorkspaceAlerts(ws.id).some((a) => a.title.includes('No se ha podido renovar el dominio: nube.com'))).toBe(true);
   });
 });

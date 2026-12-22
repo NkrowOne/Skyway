@@ -106,6 +106,7 @@ server/src/
   avisosbuzon.ts        aviso al cliente con un buzón al 80 % y al 95 % (opt-in `emailOnMailboxFull`)
   renovaciones.ts       renovaciones anuales: recordatorio al cliente 30 y 7 días antes (opt-in `emailOnRenewal`)
                         y renovación del dominio comprado solo tras cobrarla (§6.11.1)
+  titulardominio.ts     dominios de cuentas suprimidas: a quién avisar antes de caducar y cuándo se borra (§3.3)
   billingsettings.ts    ajustes de automatización (auto-generar/auto-emitir el ciclo, umbrales de morosidad)
   security.ts           escáner de seguridad (hallazgos + nota)
   variables.ts          resolución de ${{Servicio.VAR}} y ${{shared.VAR}}; variables de sistema (INTERNAL_URL, PUBLIC_URL…)
@@ -1371,7 +1372,7 @@ supresión, en ese orden:
   anota `contratos_fin` (idempotente), cancela sus suscripciones y avisa al cliente, de tú
   (`legal_fin_contrato`): puede descargar sus datos y pedir el código de
   traslado de sus dominios durante 30 días, y después se suprime en 30 días
-  como máximo, o antes si lo pide por escrito. Si el aviso no salió, repetir
+  como máximo, o antes si lo pide por escrito. Lleva la caducidad de cada dominio. Si el aviso no salió, repetir
   la llamada lo reintenta (`contratos_fin.aviso_at`).
   Si el cliente vuelve (otra aceptación, presupuesto aceptado o suscripción
   posterior), ese fin deja de contar y queda en la actividad
@@ -1417,6 +1418,10 @@ Pasos, en este orden e idempotentes (`pasos` en la fila):
    art. 1964.2): `supresionesTick` los borra entonces, sin repetir el
    certificado (`cobro_cerrado_at`). Qué ocurre con cada tabla, en
    `supresiontablas.ts`: la prueba exige que estén todas. Sin facturas ni deuda, la cuenta se elimina.
+   De cada dominio comprado para la cuenta se guardan el nombre, la caducidad y el
+   nombre y el correo de su titular, solo para avisarle antes de que caduque
+   (`titulardominio.ts`); `supresionesTick` borra todo 30 días después de caducar o al
+   trasladarse, y el certificado lo dice.
 4. **Stripe** (`stripeficha.ts`): si la cuenta tiene ficha de cliente, se
    elimina (`DELETE /v1/customers/:id`, sin vuelta atrás). Los cobros ya hechos
    se quedan en Stripe 6 años y nunca se ocultan. No se elimina con deuda, saldo
@@ -4051,7 +4056,8 @@ cubre y lo que queda fuera, está en [PANEL-PENDIENTES.md](PANEL-PENDIENTES.md).
   cobrar, transferencia avisada por el cliente), servicios por activar
   (activaciones fallidas o atascadas, cuotas sin iniciar), solicitudes y
   presupuestos, facturación (borradores por emitir, facturas vencidas, cuentas
-  cortadas por impago, ciclos que no se pueden facturar), correo que no sale, IA
+  cortadas por impago, ciclos que no se pueden facturar, contratos terminados sin
+  su fecha anotada o con los datos sin suprimir en plazo), correo que no sale, IA
   (topes, modelos sin precio) y plataforma (servidores caídos, disco, Let's
   Encrypt bloqueado, dominios que dejan de apuntar aquí, certificados que no se
   renuevan y alertas abiertas por familias).
@@ -4262,9 +4268,9 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
     primer año de un plan anual no cubre el segundo. El vínculo entre cuota y dominio se deduce por la terminación y el
     orden de contratación (`dominiosPorCuota`); si no cuadra, no se supone.
   - Sin pagar a 15 días de caducar: correo al cliente (con `emailOnOverdue`) y aviso
-    a la administración, que dice si el cliente lo ha recibido. Pasados 30 días de la
-    caducidad, la cuota se cancela (en Cloudflare no: lo decide una persona) y se
-    avisa de la factura que sigue sin cobrar.
+    a la administración, que dice si el cliente lo ha recibido. El que no sale se
+    repite cada 6 horas. Pasados 30 días de la caducidad, la cuota se cancela y se avisa de la factura que
+    sigue sin cobrar; si se cobra después, se avisa para recuperarlo o devolverlo.
 - **Dominio comprado solo tras cobrar** (`registros_dominio.expira_at`,
   `renovacion_auto`, `renovaciones_dominio`):
   - La caducidad sale del registrador (`tsExpir` de Dondominio) o, si no la da,
@@ -4275,8 +4281,8 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
     espera, y a 15 días de caducar se pide igualmente para que un rechazo avise.
   - Dondominio: la renovación automática se apaga (`domain/update`,
     `renewalMode=manual`) en el primer ciclo tras la compra; un fallo se
-    reintenta. Cloudflare: su API no permite renovar a demanda, así que sus
-    dominios conservan la renovación automática (`renovacion_auto = 'activa'`).
+    reintenta. Cloudflare: también apagada (`auto_renew: false`, que es como nace
+    cada registro). Su API no renueva a demanda.
   - Servidores de nombres: un dominio de Dondominio se compra ya con los de su
     zona de Cloudflare, y el mismo ciclo lo comprueba (`domain/getinfo` con
     `infoType: nameservers`). Si no coinciden, los pone (`domain/update` con
@@ -4297,16 +4303,30 @@ la tarea programada (`renovacionesTick`, cada 10 minutos, sin solaparse):
     la fila en curso y el ciclo siguiente pregunta la caducidad al registrador
     antes de nada; si no consta a los 15 minutos, o el registrador la rechaza,
     queda `fallida` y se avisa a la administración (no se repite sola). En
-    Cloudflare, cobrada, el año queda anotado (`automatica`) y lo renueva él.
+    Cloudflare, al cobrar se enciende su renovación automática (`automatica`), que
+    renueva en los 30 días anteriores a caducar. La caducidad guardada avanza
+    cuando Cloudflare la confirma, y entonces se vuelve a apagar.
   - Sin cobro, nada se renueva. A 15 días de caducar se avisa una vez a la
-    administración (`notifyAdmin`: alerta y correo); en Cloudflare el aviso dice
-    que se renovará sola a cargo de Nubimio salvo que se apague en su panel. Si
+    administración (`notifyAdmin`: alerta y correo). Si
     el pago llega antes de caducar o en los 30 días siguientes, se renueva;
     después, el periodo queda `caducado`.
-  - Una renovación `fallida` se resuelve a mano en el panel del registrador; la
-    caducidad guardada no se actualiza sola en ese caso.
+  - Con los servicios terminados (baja o impago), dos avisos al titular, a 45 y a
+    15 días de caducar (Legal: con 15 no da tiempo a trasladarlo), sin precios ni
+    otros servicios; con facturas sin cobrar, dicen que puede trasladarlo igual.
+    Salen también con la cuenta ya suprimida: `titulardominio.ts` guarda el
+    nombre y el correo del titular hasta 30 días después de caducar (§3.3). Cada
+    día se pregunta al registrador: tras 3 días seguidos sin estar en la cuenta, el
+    dominio consta como trasladado (`trasladado_at`), no hay más avisos y la
+    administración lo sabe, por si no fuera un traslado.
+  - Una renovación `fallida` se resuelve a mano en el panel del registrador. Con el
+    periodo abierto se pregunta la caducidad cada 6 horas, hasta 60 días después
+    de caducar: si ya ha avanzado, se guarda y el año siguiente sigue vigilado.
+  - A 7 días de caducar, otro aviso a la administración de lo que sigue sin
+    resolver: cobrado y sin renovar, o sin cobrar y sin que el cliente lo sepa.
+  - El año entero se prueba día a día, con la fecha simulada, en
+    `server/test/ciclo-anual.test.ts`.
 
-Auditoría: `renewal_reminder_sent|failed`, `domain_autorenew_off`,
+Auditoría: `renewal_reminder_sent|failed`, `domain_autorenew_off|on`, `domain_transferred_out`,
 `domain_renewed`, `domain_fee_ended`, `domain_renewal_unpaid`, `domain_renewal_failed`,
 `dunning_mail_suspended|resumed`, `dunning_service_stopped|started`,
 `dunning_cut_failed`.
