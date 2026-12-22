@@ -8,6 +8,7 @@ import { correosPreparadosRoutes } from './routes/correospreparados';
 import { ZodError } from 'zod';
 import { COOKIE_NAME } from './auth';
 import { claveGestionDe, resolverGestion, responderRechazoGestion } from './gestionauth';
+import { admitirEnvio, anotarEnvio } from './enviosgestion';
 import { claveCaptacionDe, resolverCaptacion, responderRechazoCaptacion } from './captacionauth';
 import { claveAgentes } from './agentesauth';
 import { anotarTokenAdministrador } from './agentesrelevo';
@@ -355,6 +356,11 @@ export function buildApp(): FastifyInstance {
       return reply.code(400).send({ error: 'La petición incluye demasiados elementos.', code: 'demasiados_elementos' });
     }
   });
+
+  // Un formulario del panel de Nubimio vale una sola vez (`enviosgestion.ts`):
+  // repetirlo da la misma respuesta, no otro cargo ni otro correo al cliente.
+  app.addHook('preValidation', admitirEnvio);
+  app.addHook('onSend', anotarEnvio);
 
   // Fastify 5 tipa el error como `unknown`; lo que llega aquí es lo que lanzan
   // las rutas y el propio Fastify, y se trata igual que antes.

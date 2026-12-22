@@ -1219,6 +1219,8 @@ export interface AuditEntry {
   ts: number;
   actor: string;
   action: string;
+  /** La acción en palabras. */
+  title: string;
   target_type: string | null;
   target_id: string | null;
   detail: string | null;

@@ -63,6 +63,7 @@ npm run build       # compila web y server
 npm run typecheck   # SIEMPRE antes de dar por terminado un cambio
 npm run lint        # reglas de hooks de React en la web (orden de hooks, dependencias)
 npm test            # pruebas del servidor (vitest, base SQLite temporal por fichero)
+npm run pantallas   # cada pantalla en el móvil y la tableta, con datos largos (antes, build -w web; Chromium o CHROMIUM_PATH)
 npm start           # producción, todo en :4000
 sudo bash scripts/copias/prueba-real.sh   # copias externas con Docker, restic y un S3 local (unos minutos)
 sudo bash scripts/copias/prueba-ensayo.sh # ensayo de restauración con PostgreSQL y Stalwart (un minuto)
@@ -197,11 +198,15 @@ identificador nuevo se apunta en `SEGMENTOS`.
   se comprueban la persona y su `session_epoch`. Una clave `skg_` nunca
   cuenta como sesión (`requireSession` la rechaza) ni abre `/api/portal/*` o
   `/gw/*`; crearla y revocarla exige la sesión del navegador. Si tocas la
-  lista, actualiza `server/test/gestion.test.ts`.
+  lista, actualiza `server/test/gestion.test.ts`. Un `POST` repetido con el mismo
+  `Idempotency-Key` no se ejecuta otra vez (`enviosgestion.ts`): si una ruta
+  nueva solo calcula, apúntala en `SOLO_CALCULAN`.
 - **Captación** (`captacionauth.ts`, `routes/captacion.ts`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.9.2): la clave `skc_` de
   la herramienta de prospección solo abre `RUTAS_CAPTACION`, no es una persona
-  y caduca siempre. Una baja no se borra ni se lista por ninguna ruta. Si tocas
+  y caduca siempre. Una baja no se borra ni se lista por ninguna ruta. Un «no»
+  a una propuesta lo corta todo automáticamente (baja, presupuesto y maqueta) y
+  no se le escribe ni para confirmarlo; solo se sigue con un interés claro. Si tocas
   la lista, actualiza `server/test/captacion.test.ts`.
 - **Encargos web** (`encargosweb.ts`, `encargoswebauth.ts`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.9.4): el registro de cada web
@@ -212,7 +217,9 @@ identificador nuevo se apunta en `SEGMENTOS`.
 - **Clave de los agentes** (`agentesauth.ts`, `routes/agentes.ts`,
   [docs/AGENTES.md](docs/AGENTES.md)): la clave `ska_` de las sesiones de IA que
   operan la plataforma solo abre `RUTAS_AGENTES`, todas en ese fichero y cada una
-  con su clase. Lo que se dice de un cliente se monta campo a campo en
+  con su clase, y las listas de captación y de encargos (`TODAS_LAS_RUTAS`), donde ve
+  lo mismo que la clave de cada una; no anota los controles de Ciberseguridad ni de
+  Legal, y quien construye no revisa lo suyo. Lo que se dice de un cliente se monta campo a campo en
   `agentesvistas.ts` (códigos, estados, fechas e importes): nunca una fila, un
   nombre ni el texto de un error. En los proyectos de clientes solo despliega la
   rama configurada, vuelve atrás y reinicia. Una ruta o un campo nuevo pasa por

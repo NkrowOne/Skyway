@@ -23,7 +23,9 @@ import { getRemitente } from './remitente';
 import { vistaAjustesRespuestas } from './respuestascorreo';
 import { leerAjustesWhatsapp } from './whatsappavisos';
 
-const mismo = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+/** Sin tildes, signos ni saltos de línea: «C/ Mayor, 1» en dos líneas es la misma dirección. Igual que la web (`titular.ts` de Nubimio). */
+const llano = (t: string) => t.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const mismo = (a: string, b: string) => llano(a) === llano(b);
 
 export function ajustesParaAgentes() {
   const perfil = getBillingProfile();

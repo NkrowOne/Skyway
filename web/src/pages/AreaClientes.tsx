@@ -1136,7 +1136,6 @@ function AjustesPresupuestos() {
                 value={d.defaultStart}
                 onChange={(k) => set({ defaultStart: k })}
                 options={INICIO_SERVICIOS.map((o) => ({ key: o.key, label: o.label }))}
-                className="max-w-full overflow-x-auto"
               />
             </Field>
             <Field label="Recordar el pago (días)" error={errs.paymentReminderDays} hint="Días tras aceptar. El recordatorio se repite a la semana. 0 = sin recordatorio">
@@ -1169,7 +1168,6 @@ function AjustesPresupuestos() {
               value={d.onAccept}
               onChange={(k) => set({ onAccept: k })}
               options={AL_ACEPTAR.map((o) => ({ key: o.key, label: o.label }))}
-              className="max-w-full overflow-x-auto"
             />
           </Field>
           <label className="flex items-start justify-between gap-3 rounded-lg border border-line px-3 py-2.5">

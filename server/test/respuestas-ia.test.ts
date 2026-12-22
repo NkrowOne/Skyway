@@ -8,10 +8,11 @@ import { setAnthropicApiKey } from '../src/aigateway';
 import { buildApp } from '../src/app';
 import { savePortalSettings } from '../src/brandmail';
 import { hashCaptacion } from '../src/captacionauth';
-import { filaRespuesta, respuestasCaptacionTick, vistaSegura } from '../src/captacionrespuestas';
+import { bajaLeidaPorIa, filaRespuesta, respuestasCaptacionTick, vistaSegura } from '../src/captacionrespuestas';
 import {
   closeDb,
   createProduct,
+  createWorkspaceRow,
   getCaptacionOportunidad,
   getSetting,
   guardarCaptacionOportunidad,
@@ -22,6 +23,7 @@ import {
   negocioAll,
   negocioRun,
   setSetting,
+  updateWorkspace,
 } from '../src/db';
 import { estadoIaInterna, gastoInternoCents } from '../src/iainterna';
 import { importesDesconocidos, motivoAMano, respuestasIaTick, resumenSeguro } from '../src/respuestasia';
@@ -353,6 +355,7 @@ describe('qué ve cada uno', () => {
     // La baja se registra, pero la supresión la contesta una persona.
     const baja = await llega({ slug: 'borra-datos', texto: 'Borren mis datos.' });
     expect(await segura(baja)).toMatchObject({ tipo: 'baja', motivo: 'datos', atendidaAt: null });
+    expect((await call('GET', `${ADMIN}/${baja}`, persona())).json.borrador).toContain('No volveremos a escribirte');
     expect(getCaptacionOportunidad('borra-datos')).toMatchObject({ no_contactar: 1 });
     // Una fila anterior a esta regla tampoco llega a la IA.
     negocioRun('UPDATE captacion_respuestas SET ia_estado = NULL, ia_motivo = NULL WHERE id = ?', id);
@@ -469,6 +472,106 @@ describe('qué ve cada uno', () => {
   });
 });
 
+describe('un «no» lo corta todo y solo se sigue con interés', () => {
+  const borradorDe = (id: string) => negocioAll<Json>('SELECT borrador FROM captacion_respuestas WHERE id = ?', id)[0].borrador;
+  const leida = (categoria: string) => {
+    ia.salida = { categoria, resumen: 'Dice algo.', borrador: 'Hola:\n\nGracias por tu respuesta.' };
+  };
+
+  it('el rechazo que las reglas no reconocen lo lee la IA: baja registrada, cerrada y sin borrador', async () => {
+    leida('baja');
+    const id = await llega({ slug: 'ya-tiene', texto: 'Os lo agradezco, pero ya trabajamos con un informático.' });
+    expect(await segura(id)).toMatchObject({ tipo: 'baja', categoria: 'baja', atendidaAt: expect.any(Number) });
+    expect(getCaptacionOportunidad('ya-tiene')).toMatchObject({ no_contactar: 1, estado: 'descartada' });
+    expect(borradorDe(id)).toBeNull();
+    expect(listAlerts({ openOnly: true }).some((a) => a.dedupe_key === 'captacion:respuesta:captacion:ya-tiene')).toBe(false);
+    expect(JSON.stringify(listAudit({ limit: 10 }))).toContain('rechazo leído por la IA');
+  });
+
+  it('sin saber de qué negocio es, la dirección queda de baja y el mensaje sigue pendiente', async () => {
+    leida('baja');
+    const id = await llega({ de: 'otra.persona@correo-suelto.es', texto: 'Os lo agradezco, pero estamos bien así.' });
+    expect(await segura(id)).toMatchObject({ tipo: 'baja', slug: null, atendidaAt: null });
+    expect((await call('POST', '/api/captacion/bajas/consulta', con(claveLee), { correos: ['otra.persona@correo-suelto.es'] })).json.deBaja).toBe(true);
+  });
+
+  it('no corta a quien pregunta, a un cliente ni a mitad de una conversación', async () => {
+    leida('baja');
+    for (const [slug, texto] of [
+      ['pregunta-algo', 'Ya tenemos web. ¿Se puede contratar solo el correo?'],
+      ['le-interesa-otra', 'La web no, pero nos interesa el correo.'],
+      ['luego-quiza', 'Este mes imposible, más adelante os digo.'],
+    ]) {
+      expect(await segura(await llega({ slug, texto })), texto).toMatchObject({ tipo: 'respuesta', atendidaAt: null });
+      expect(getCaptacionOportunidad(slug), texto).toMatchObject({ no_contactar: 0 });
+    }
+    const w = createWorkspaceRow('Cliente');
+    updateWorkspace(w.id, { billing_email: 'ana.lopez@es-cliente.es' });
+    expect(await segura(await llega({ slug: 'es-cliente', texto: 'Al final lo dejamos como está.' }))).toMatchObject({ tipo: 'respuesta', atendidaAt: null });
+    expect(getCaptacionOportunidad('es-cliente')).toMatchObject({ no_contactar: 0 });
+
+    leida('interesado');
+    const primera = await llega({ slug: 'conversa', texto: 'Me interesa' });
+    expect((await call('POST', `${ADMIN}/${primera}/enviar`, persona(), { texto: TEXTO })).status).toBe(200);
+    // Responde a una pregunta nuestra, no a la propuesta.
+    leida('baja');
+    expect(await segura(await llega({ de: 'ana.lopez@conversa.es', texto: 'No.' }))).toMatchObject({ tipo: 'respuesta', atendidaAt: null });
+    expect(getCaptacionOportunidad('conversa')).toMatchObject({ no_contactar: 0 });
+    // Pedir que no se le escriba vale siempre.
+    expect(await segura(await llega({ de: 'ana.lopez@conversa.es', texto: 'No me escribáis más.' }))).toMatchObject({ tipo: 'baja', atendidaAt: expect.any(Number) });
+    expect(getCaptacionOportunidad('conversa')).toMatchObject({ no_contactar: 1 });
+  });
+
+  it('un «no» que además pide confirmación, pregunta o reclama se registra y queda para una persona', async () => {
+    leida('baja');
+    for (const [slug, texto, motivo] of [
+      ['confirma', 'No me escribáis más y confirmadme la baja, por favor.', null],
+      ['pregunta-no', 'No me escribáis más. ¿Quién sois?', null],
+      ['reclama', 'Dejad de escribirme.\n\nSi seguís, os denuncio.', 'legal'],
+      ['confirma-ia', 'Estamos bien así, confirmad que lo habéis anotado.', null],
+    ] as const) {
+      const id = await llega({ slug, texto });
+      expect(await segura(id), texto).toMatchObject({ tipo: 'baja', motivo, atendidaAt: null });
+      expect(getCaptacionOportunidad(slug), texto).toMatchObject({ no_contactar: 1 });
+      const { borrador } = (await call('GET', `${ADMIN}/${id}`, persona())).json;
+      if (slug.startsWith('confirma')) expect(borrador, texto).toContain('No volveremos a escribirte');
+      else expect(borrador, texto).not.toContain('No volveremos a escribirte');
+    }
+  });
+
+  it('en soporte solo corta a un negocio con propuesta', async () => {
+    leida('baja');
+    guardarCaptacionOportunidad({ slug: 'escribe-a-hola', id_fuente: 'osm:escribe-a-hola', nombre: 'N', estado: 'presentada', datos: JSON.stringify({ correo: 'info@escribe-a-hola.es' }) });
+    const fila = (de: string) => {
+      const id = `s${++n}`;
+      correos.push({ id, de, asunto: 'Re: Su web', texto: 'Estamos bien así, un saludo.', at: Date.now(), dmarc: true });
+      negocioRun("INSERT INTO captacion_respuestas (id, uso, jmap_id, slug, tipo, recibida_at, created_at) VALUES (?, 'soporte', ?, NULL, 'soporte', 1, 1)", id, id);
+      const f = filaRespuesta(id)!;
+      return { f, c: { de, asunto: 'Re: Su web', texto: 'Estamos bien así, un saludo.', autenticado: true } as never };
+    };
+    const suya = fila('info@escribe-a-hola.es');
+    expect(bajaLeidaPorIa(suya.f, suya.c)).toBe(true);
+    expect(filaRespuesta(suya.f.id)).toMatchObject({ tipo: 'soporte', slug: 'escribe-a-hola', atendida_at: expect.any(Number) });
+    const ajena = fila('alguien@otro-sitio.es');
+    expect(bajaLeidaPorIa(ajena.f, ajena.c)).toBe(false);
+    expect(filaRespuesta(ajena.f.id)).toMatchObject({ slug: null, atendida_at: null });
+    negocioRun("DELETE FROM captacion_respuestas WHERE uso = 'soporte'");
+  });
+
+  it('sin un interés claro no se prepara ningún texto', async () => {
+    for (const categoria of ['otro', 'queja', 'automatico']) {
+      leida(categoria);
+      const id = await llega({ texto: 'Vale, recibido.' });
+      expect(borradorDe(id), categoria).toBeNull();
+      expect(await segura(id), categoria).toMatchObject({ tipo: 'respuesta', categoria, atendidaAt: null });
+    }
+    for (const categoria of ['interesado', 'pregunta', 'cambio', 'incidencia']) {
+      leida(categoria);
+      expect(borradorDe(await llega({ texto: 'Vale, recibido.' })), categoria).toMatch(/^v1\./);
+    }
+  });
+});
+
 describe('contestar', () => {
   it('sale en su hilo, desde el buzón, una sola vez, y borra el borrador', async () => {
     const id = await llega({ slug: 'taller-uno', asunto: 'Su web\r\nBcc: x@y.es', texto: 'Me interesa' });
@@ -504,11 +607,11 @@ describe('contestar', () => {
     expect((await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto: TEXTO, remitenteComprobado: true })).status).toBe(200);
   });
 
-  it('una baja que ve una persona se registra y se confirma una vez; después no se le escribe', async () => {
+  it('una baja que ve una persona se registra sin proponer ningún texto; después no se le escribe', async () => {
     const id = await llega({ slug: 'no-quiere', texto: 'No nos encaja, dejen de escribir' });
     expect((await call('POST', `${ADMIN}/${id}/baja`, persona(), {})).status).toBe(200);
     expect(getCaptacionOportunidad('no-quiere')).toMatchObject({ no_contactar: 1 });
-    expect((await call('GET', `${ADMIN}/${id}`, persona())).json.borrador).toContain('No volveremos a escribirte');
+    expect((await call('GET', `${ADMIN}/${id}`, persona())).json.borrador).toMatch(/^Hola:\n\n\nUn saludo,/);
     expect((await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto: TEXTO })).status).toBe(200);
     expect((await call('POST', `${ADMIN}/${id}/enviar`, persona(), { texto: TEXTO })).json.code).toBe('atendida');
     const otro = await llega({ de: 'ana.lopez@no-quiere.es', texto: 'Una pregunta más' });

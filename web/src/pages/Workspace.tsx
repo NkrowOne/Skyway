@@ -1651,7 +1651,7 @@ function SubscriptionsSection({ workspaceId, currency, onChanged }: { workspaceI
             <div key={s.id} className={cx('flex flex-wrap items-center gap-3 px-4 py-3', i > 0 && 'border-t border-line')}>
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm font-medium">{s.service_group || s.product_name}</span>
+                  <span className="text-sm font-medium [overflow-wrap:anywhere]">{s.service_group || s.product_name}</span>
                   <StatusBadge tone={SUB_STATUS[s.status].tone} label={SUB_STATUS[s.status].label} dot={false} className="text-micro" />
                 </div>
                 <p className="mt-0.5 text-xs text-subtle tnum">
@@ -1678,7 +1678,7 @@ function SubscriptionsSection({ workspaceId, currency, onChanged }: { workspaceI
             <div key={c.id} className="flex flex-wrap items-center gap-3 border-t border-line px-4 py-3">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm font-medium">{c.label}</span>
+                  <span className="text-sm font-medium [overflow-wrap:anywhere]">{c.label}</span>
                   <StatusBadge tone="info" label="pago único pendiente" dot={false} className="text-micro" />
                 </div>
                 <p className="mt-0.5 text-xs text-subtle tnum">{fmtMoney(c.unit_cents, currency)} × {c.qty} · IVA {c.tax_rate}%</p>

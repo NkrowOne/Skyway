@@ -431,10 +431,10 @@ export default function Dashboard() {
           {grouped.map(([clientName, list]) => (
             <section key={clientName || '_none'}>
               <div className="mb-3.5 flex items-center gap-3">
-                <h2 className="eyebrow text-sub">
+                <h2 className="eyebrow min-w-0 text-sub [overflow-wrap:anywhere]">
                   {clientName || 'Sin cuenta'}
                 </h2>
-                <span className="text-xs text-subtle tnum">
+                <span className="shrink-0 whitespace-nowrap text-xs text-subtle tnum">
                   {list.length === 1 ? '1 proyecto' : `${list.length} proyectos`}
                 </span>
                 <div className="h-px flex-1 bg-line" />
