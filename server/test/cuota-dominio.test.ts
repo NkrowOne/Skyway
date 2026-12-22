@@ -236,6 +236,10 @@ describe('qué factura renueva el dominio', () => {
     expect(facturaDeRenovacion(c.ws.id, c.dominio, c.expira)).toBeNull();
     const f = createInvoice({ workspace_id: c.ws.id, period_start: 1, period_end: 2, status: 'paid', currency: 'EUR', subtotal_cents: 2900, tax_cents: 609, tax_rate: 21, total_cents: 3509, lines: '[]', issued_at: Date.now() });
     expect(facturaDeRenovacion(c.ws.id, c.dominio, c.expira)).toBe(f.id);
+    // La factura del primer año de un plan anual no cubre el segundo.
+    negocioRun('UPDATE workspace_invoices SET issued_at = ? WHERE id = ?', c.expira - 365 * DAY, f.id);
+    expect(facturaDeRenovacion(c.ws.id, c.dominio, c.expira)).toBeNull();
+    negocioRun('UPDATE workspace_invoices SET issued_at = ? WHERE id = ?', Date.now(), f.id);
     updateWorkspace(c.ws.id, { dunning_stage: 1 });
     expect(facturaDeRenovacion(c.ws.id, c.dominio, c.expira)).toBeNull();
   });
