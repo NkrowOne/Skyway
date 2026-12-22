@@ -14,6 +14,7 @@ import {
   ErrorSupresion,
   aplicarSupresion,
   finDeContrato,
+  finDeDescarga,
   getSupresion,
   pedirSupresion,
   terminarContrato,
@@ -46,10 +47,10 @@ export async function supresionRoutes(app: FastifyInstance): Promise<void> {
       const { id } = req.params as { id: string };
       const s = getSupresion(id);
       if (!s && !getWorkspace(id)) return reply.code(404).send({ error: 'La cuenta no existe.', code: 'workspace_not_found' });
-      return { finContrato: finDeContrato(id), deuda: tieneDeuda(id), supresion: s ? vistaSupresion(s) : null };
+      return { finContrato: finDeContrato(id), descargaHasta: finDeDescarga(id), deuda: tieneDeuda(id), supresion: s ? vistaSupresion(s) : null };
     });
 
-    admin.post('/api/workspaces/:id/fin-contrato', { preHandler: [...guardas, rateLimit({ max: 30, windowMs: 60_000 })] }, async (req, reply) => {
+    admin.post('/api/workspaces/:id/fin-contrato', { preHandler: [...guardas, rateLimit({ max: 5, windowMs: 60_000 })] }, async (req, reply) => {
       const { id } = req.params as { id: string };
       const body = confirmar.safeParse(req.body);
       const ws = getWorkspace(id);
@@ -59,27 +60,29 @@ export async function supresionRoutes(app: FastifyInstance): Promise<void> {
       }
       try {
         const r = await terminarContrato(id);
-        audit(req, 'contrato_terminado_admin', { type: 'workspace', id, detail: ws.name });
+        audit(req, 'contrato_terminado_admin', { type: 'workspace', id, detail: ws.client_code ?? undefined });
         return r;
       } catch (err) {
         return fallo(reply, err);
       }
     });
 
-    admin.post('/api/workspaces/:id/supresion', { preHandler: [...guardas, rateLimit({ max: 30, windowMs: 60_000 })] }, async (req, reply) => {
+    admin.post('/api/workspaces/:id/supresion', { preHandler: [...guardas, rateLimit({ max: 5, windowMs: 60_000 })] }, async (req, reply) => {
       const { id } = req.params as { id: string };
       const body = supresionSchema.safeParse(req.body);
       if (!body.success) return reply.code(400).send({ error: 'Revisa los datos de la supresión.', code: 'validation' });
       const ws = getWorkspace(id);
       const previa = getSupresion(id);
       if (!ws && !previa) return reply.code(404).send({ error: 'La cuenta no existe.', code: 'workspace_not_found' });
+      // Ya hecha: no queda nombre que confirmar ni nada que hacer.
+      if (previa?.estado === 'hecha') return { supresion: vistaSupresion(previa) };
       const nombre = ws?.name ?? previa!.nombre;
       if (body.data.confirm !== nombre) {
         return reply.code(400).send({ error: `Confirma con el nombre de la cuenta («${nombre}»).`, code: 'confirm_mismatch' });
       }
       try {
         const s = pedirSupresion(id, { via: body.data.via, renuncia: body.data.renuncia, pedidaPor: quien(req) });
-        if (!previa) audit(req, 'supresion_pedida', { type: 'workspace', id, detail: nombre });
+        if (!previa) audit(req, 'supresion_pedida', { type: 'workspace', id, detail: s.codigo ?? undefined });
         // Se aplica ya; lo que no se pueda (Mailway, Docker) queda pendiente y lo reintenta el tick.
         const r = s.estado === 'pendiente' ? await aplicarSupresion(s) : s;
         return reply.code(r.estado === 'hecha' ? 200 : 202).send({ supresion: vistaSupresion(r) });

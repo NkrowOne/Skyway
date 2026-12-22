@@ -6771,7 +6771,7 @@ function ensureSupresionesSchema(): void {
   db.exec(`
     -- Supresiones de los datos de una cuenta (RGPD 2, supresion.ts). Sin clave
     -- foránea: es el registro de lo hecho (art. 5.2) y sobrevive a la cuenta.
-    -- Guarda el contacto al que va el certificado, capturado antes de borrar.
+    -- El contacto (al que va el certificado) y el nombre se vacían al enviarlo.
     CREATE TABLE IF NOT EXISTS supresiones (
       id TEXT PRIMARY KEY,
       workspace_id TEXT NOT NULL,
@@ -6794,6 +6794,8 @@ function ensureSupresionesSchema(): void {
     CREATE INDEX IF NOT EXISTS idx_supresiones_ws ON supresiones(workspace_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_supresiones_estado ON supresiones(estado, intento_at);
   `);
+  // Cuándo se avisó al cliente: desde ahí cuentan sus 30 días para descargar.
+  ensureColumn('contratos_fin', 'aviso_at', 'INTEGER');
 }
 // ---------- fin de Supresiones ----------
 // ---------- Transferencias recibidas en Qonto ----------

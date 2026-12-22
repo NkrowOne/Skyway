@@ -252,8 +252,7 @@ export function esFicheroSensible(ruta: string): boolean {
   const nombre = tramos[tramos.length - 1];
   return (
     tramos.includes('.git') ||
-    nombre === '.env' ||
-    nombre.startsWith('.env.') ||
+    nombre.startsWith('.env') || // también .envrc y .env-prod
     /\.(pem|key|p12|pfx)$/.test(nombre) ||
     /^id_(rsa|dsa|ecdsa|ed25519)$/.test(nombre)
   );

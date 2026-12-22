@@ -1323,15 +1323,21 @@ confirmando con el nombre de la cuenta:
 - `POST /api/workspaces/:id/fin-contrato` `{ confirm }` → `{ finAt, avisado }`:
   anota `contratos_fin` (idempotente) y avisa al cliente, de usted
   (`legal_fin_contrato`): puede descargar sus datos y pedir el código de
-  traslado de sus dominios; la supresión llega a los 30 días o antes si lo pide.
+  traslado de sus dominios durante 30 días, y después se suprime en 30 días
+  como máximo, o antes si lo pide por escrito. Si el aviso no salió, repetir
+  la llamada lo reintenta (`contratos_fin.aviso_at`).
 - `POST /api/workspaces/:id/supresion` `{ confirm, via, renuncia? }` →
   `200 { supresion }` (hecha) o `202` (pendiente). `via`: `correo_cuenta`,
   `sesion_cliente` o `fin_contrato` (cómo se comprobó que es el cliente).
   Exige el contrato terminado (`409 contract_active`), ningún alta en marcha
-  (`409 provision_running`) y la entrega de los datos: una exportación
-  descargada por el cliente o su renuncia por escrito en `renuncia`
-  (`409 delivery_missing`). Idempotente: una supresión por cuenta.
-- `GET /api/workspaces/:id/supresion` → `{ finContrato, deuda, supresion }`.
+  (`409 provision_running`). El cliente tiene 30 días para descargar desde el
+  aviso (`descargaHasta`; Reglamento (UE) 2023/2854, art. 25.2.g): dentro de
+  ese plazo, `fin_contrato` se rechaza (`409 download_period`) y, si lo pide el
+  cliente, hace falta una exportación descargada por él o su renuncia por
+  escrito en `renuncia` (`409 delivery_missing`). `fin_contrato` exige además
+  que el aviso haya salido (`409 notice_missing`). Idempotente: una supresión
+  por cuenta. Las dos rutas POST admiten 5 peticiones por minuto.
+- `GET /api/workspaces/:id/supresion` → `{ finContrato, descargaHasta, deuda, supresion }`.
 
 Pasos, en este orden e idempotentes (`pasos` en la fila):
 1. **Correo**: en Mailway, los clientes con la referencia de la cuenta o de
@@ -1353,6 +1359,9 @@ Pasos, en este orden e idempotentes (`pasos` en la fila):
 4. **Certificado**: correo de usted (`legal_supresion`) al contacto guardado
    antes de borrar, con lo suprimido, lo conservado y por qué, la caducidad de
    las copias (210 días, `DIAS_COPIAS`) y el código de traslado de los dominios.
+   Al enviarlo (o a los 30 días si no puede salir) se vacían el contacto y el
+   nombre de la fila y del registro de correo: queda el código de cliente. La
+   auditoría lleva siempre el código, nunca el nombre.
 
 Se conservan `aceptaciones_legales`, `audit_log`, las facturas y
 `captacion_bajas`. La tabla `supresiones` (sin clave foránea) es el registro de

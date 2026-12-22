@@ -12,6 +12,9 @@
  * 2. **Suprimir** (`pedirSupresion`): exige el contrato terminado, la entrega
  *    de los datos (una exportación descargada por el cliente) o su renuncia por
  *    escrito, la vía por la que lo pidió el cliente y ningún alta en marcha.
+ *    El cliente tiene 30 días para descargar desde el fin del contrato
+ *    (Reglamento (UE) 2023/2854, art. 25.2.g): antes de que pasen solo se
+ *    suprime si lo pide él por escrito; después, la descarga ya no se exige.
  *    Los pasos son idempotentes y van en este orden, porque cada uno necesita
  *    lo que borra el siguiente:
  *    a. Correo: en Mailway, los dominios de sus clientes (con sus buzones) y
@@ -28,7 +31,8 @@
  *       (salvo los aceptados con deuda), registros de correo, altas web y la
  *       oportunidad de captación de la que nació.
  *    d. Certificado: fila en `supresiones` y correo de usted al contacto que
- *       se guardó antes de borrar nada.
+ *       se guardó antes de borrar nada. Una vez enviado, la fila se queda sin
+ *       el contacto ni el nombre: solo el código de cliente (Ciberseguridad).
  * Se conservan `aceptaciones_legales` (5 años), `audit_log` (12 meses, solo
  * administración), las facturas (6 años) y `captacion_bajas` (huella).
  *
@@ -74,8 +78,14 @@ import { id as newId } from './util';
 const DAY_MS = 86_400_000;
 /** Plazo máximo de las copias externas (Legal y Copias, 21-12-2026; Skyway #192). */
 export const DIAS_COPIAS = 210;
-/** Plazo para suprimir tras el fin del servicio (cláusula 13): se dice en el aviso. */
+/** Días que tiene el cliente para descargar sus datos tras el fin del contrato (cláusula 13). */
+export const DIAS_DESCARGA = 30;
+/** Pasada la descarga, días que tiene Nubimio para suprimir (cláusula 13): se dice en el aviso. */
 export const DIAS_PARA_SUPRIMIR = 30;
+/** Si el certificado no se puede enviar, el contacto y el nombre no esperan más que esto. */
+export const DIAS_ESPERA_CERTIFICADO = 30;
+/** Lo que queda en `nombre` cuando la supresión se cierra. */
+export const NOMBRE_SUPRIMIDO = 'Cuenta suprimida';
 /** Entre dos reintentos de una supresión pendiente. */
 const ESPERA_REINTENTO_MS = 15 * 60_000;
 
@@ -142,6 +152,19 @@ export function finDeContrato(workspaceId: string): number | null {
   return negocioGet<{ fin_at: number }>('SELECT fin_at FROM contratos_fin WHERE workspace_id = ?', workspaceId)?.fin_at ?? null;
 }
 
+/**
+ * Hasta cuándo puede descargar sus datos el cliente: 30 días desde el fin del
+ * contrato o desde el aviso, lo último, para que sean 30 días de verdad.
+ */
+export function finDeDescarga(workspaceId: string): number | null {
+  const c = negocioGet<{ fin_at: number; aviso_at: number | null }>('SELECT fin_at, aviso_at FROM contratos_fin WHERE workspace_id = ?', workspaceId);
+  return c ? Math.max(c.fin_at, c.aviso_at ?? 0) + DIAS_DESCARGA * DAY_MS : null;
+}
+
+function avisoDeFin(workspaceId: string): number | null {
+  return negocioGet<{ aviso_at: number | null }>('SELECT aviso_at FROM contratos_fin WHERE workspace_id = ?', workspaceId)?.aviso_at ?? null;
+}
+
 /** Deuda viva: facturas emitidas sin cobrar con importe. */
 export function tieneDeuda(workspaceId: string): boolean {
   return (
@@ -167,14 +190,15 @@ function fechaEs(ms: number): string {
 
 /**
  * Anota el fin del contrato y avisa al cliente (una vez): puede descargar sus
- * datos y pedir el código de traslado de sus dominios, que son suyos.
+ * datos y pedir el código de traslado de sus dominios, que son suyos. Si el
+ * aviso no salió, repetir la acción lo vuelve a intentar.
  */
 export async function terminarContrato(workspaceId: string, at = Date.now()): Promise<{ finAt: number; avisado: boolean }> {
   const ws = getWorkspace(workspaceId);
   if (!ws) throw new ErrorSupresion('La cuenta no existe.', 404, 'workspace_not_found');
-  const previo = finDeContrato(workspaceId);
-  if (previo) return { finAt: previo, avisado: false };
-  registrarFinContrato(workspaceId, at);
+  registrarFinContrato(workspaceId, at); // si ya estaba, se queda la primera fecha
+  const finAt = finDeContrato(workspaceId) ?? at;
+  if (avisoDeFin(workspaceId)) return { finAt, avisado: false };
   const contacto = contactoDe(ws);
   let avisado = false;
   if (contacto && mailReady()) {
@@ -187,8 +211,8 @@ export async function terminarContrato(workspaceId: string, at = Date.now()): Pr
       subject: 'Fin de los servicios y sus datos',
       heading: 'Fin de los servicios',
       paragraphs: [
-        `Los servicios de su cuenta han terminado el ${fechaEs(at)}.`,
-        `Antes de suprimir sus datos, puede descargar una copia desde el Área de clientes. Pasados ${DIAS_PARA_SUPRIMIR} días, o antes si nos lo indica por escrito, se suprimirán.`,
+        `Los servicios de su cuenta han terminado el ${fechaEs(finAt)}.`,
+        `Hasta el ${fechaEs(Date.now() + DIAS_DESCARGA * DAY_MS)} puede descargar una copia de sus datos desde el Área de clientes, sin coste y tantas veces como necesite. Después los suprimiremos en un plazo máximo de ${DIAS_PARA_SUPRIMIR} días, o antes si nos lo pide por escrito.`,
         'Si tiene dominios registrados a través de nosotros, usted es su titular: puede pedirnos el código de traslado para llevarlos a otro proveedor. Basta con responder a este correo.',
       ],
       action: base ? { label: 'Descargar mis datos', url: `${base}/clientes/datos` } : undefined,
@@ -196,9 +220,10 @@ export async function terminarContrato(workspaceId: string, at = Date.now()): Pr
       idempotencyKey: `fin-contrato:${workspaceId}`,
     });
     avisado = r.ok;
+    if (r.ok) negocioRun('UPDATE contratos_fin SET aviso_at = ? WHERE workspace_id = ?', Date.now(), workspaceId);
   }
   auditSystem('contrato_terminado', avisado ? 'aviso enviado' : 'sin aviso', { type: 'workspace', id: workspaceId });
-  return { finAt: at, avisado };
+  return { finAt, avisado };
 }
 
 // ---------------------------------------------------------------------------
@@ -208,7 +233,7 @@ export async function terminarContrato(workspaceId: string, at = Date.now()): Pr
 export interface PeticionSupresion {
   /** Cómo pidió el cliente la supresión (Legal: comprobar que es él). */
   via: ViaPeticion;
-  /** Entrega de los datos: exportación descargada o renuncia por escrito (texto o referencia). */
+  /** Entrega de los datos antes de que acabe la descarga: exportación descargada o renuncia por escrito (texto o referencia). */
   renuncia?: string | null;
   pedidaPor: string;
 }
@@ -219,8 +244,22 @@ export function pedirSupresion(workspaceId: string, p: PeticionSupresion, ahora 
   const previa = getSupresion(workspaceId);
   if (previa) return previa; // idempotente: una por cuenta
   if (!ws) throw new ErrorSupresion('La cuenta no existe.', 404, 'workspace_not_found');
-  if (!finDeContrato(workspaceId)) {
+  const finDescarga = finDeDescarga(workspaceId);
+  if (!finDescarga) {
     throw new ErrorSupresion('Antes de suprimir, termina el contrato de la cuenta.', 409, 'contract_active');
+  }
+  const enPlazo = ahora < finDescarga;
+  if (p.via === 'fin_contrato') {
+    if (!avisoDeFin(workspaceId) && contactoDe(ws)) {
+      throw new ErrorSupresion('El cliente no ha recibido el aviso del fin del contrato. Repite «Terminar el contrato» para enviarlo.', 409, 'notice_missing');
+    }
+    if (enPlazo) {
+      throw new ErrorSupresion(
+        `El cliente puede descargar sus datos hasta el ${fechaEs(finDescarga)}. Antes solo se pueden suprimir si lo pide por escrito.`,
+        409,
+        'download_period',
+      );
+    }
   }
   if (countPendingProvisionJobs(workspaceId) > 0) {
     throw new ErrorSupresion('La cuenta tiene un alta en marcha. Espera a que termine o cancélala.', 409, 'provision_running');
@@ -230,7 +269,7 @@ export function pedirSupresion(workspaceId: string, p: PeticionSupresion, ahora 
     workspaceId,
   )?.n;
   const renuncia = (p.renuncia ?? '').trim();
-  if (!descargada && renuncia.length < 10) {
+  if (enPlazo && !descargada && renuncia.length < 10) {
     throw new ErrorSupresion(
       'Antes de suprimir, el cliente tiene que haber descargado sus datos o renunciado por escrito a la copia (cláusula 13). Anota su renuncia.',
       409,
@@ -248,7 +287,7 @@ export function pedirSupresion(workspaceId: string, p: PeticionSupresion, ahora 
     ws.name,
     (ws as WorkspaceRow & { client_code?: string | null }).client_code ?? null,
     p.via,
-    descargada ? 'exportacion_descargada' : `renuncia: ${renuncia.slice(0, 500)}`,
+    descargada ? 'exportacion_descargada' : renuncia ? `renuncia: ${renuncia.slice(0, 500)}` : 'plazo_de_descarga_terminado',
     p.pedidaPor.slice(0, 200),
     ahora,
   );
@@ -294,11 +333,14 @@ export async function aplicarSupresion(s: SupresionRow, ahora = Date.now()): Pro
       id: s.workspace_id,
     });
     const hecha = negocioGet<SupresionRow>('SELECT * FROM supresiones WHERE id = ?', s.id)!;
-    if (!hecha.certificado_at) await enviarCertificado(hecha);
+    await cerrarSupresion(hecha);
   } catch (err) {
     const motivo = err instanceof Pendiente ? err.message : 'Error inesperado al suprimir. Se volverá a intentar.';
     negocioRun("UPDATE supresiones SET estado = 'pendiente', motivo = ? WHERE id = ?", motivo.slice(0, 500), s.id);
-    auditSystem('supresion_pendiente', motivo.slice(0, 300), { type: 'workspace', id: s.workspace_id });
+    // El motivo (con el dominio o el proyecto) se ve en la supresión y se vacía al terminar;
+    // el registro de actividad dura 12 meses y solo lleva el paso que falta.
+    const paso = !pasos.correo?.hecho ? 'correo' : !pasos.proyectos?.hecho ? 'proyectos' : 'datos';
+    auditSystem('supresion_pendiente', `falta el paso: ${paso}`, { type: 'workspace', id: s.workspace_id });
   } finally {
     enCurso.delete(s.workspace_id);
   }
@@ -453,6 +495,21 @@ function pasoDatos(s: SupresionRow): boolean {
   return conFacturas || conDeuda;
 }
 
+/**
+ * Envía el certificado si falta y, en cuanto ya no hace falta, vacía el
+ * contacto y el nombre (también en el registro de correo): la fila queda como
+ * prueba solo con el código de cliente. Si el certificado no puede salir, se
+ * vacían igualmente a los `DIAS_ESPERA_CERTIFICADO` días.
+ */
+async function cerrarSupresion(s: SupresionRow, ahora = Date.now()): Promise<void> {
+  if (!s.certificado_at) await enviarCertificado(s);
+  const f = negocioGet<SupresionRow>('SELECT * FROM supresiones WHERE id = ?', s.id)!;
+  const caducado = ahora - (f.hecha_at ?? ahora) >= DIAS_ESPERA_CERTIFICADO * DAY_MS;
+  if (f.contacto && !f.certificado_at && !caducado) return;
+  if (f.contacto) negocioRun("UPDATE mail_log SET to_addr = '' WHERE kind = 'legal_supresion' AND to_addr = ?", f.contacto);
+  negocioRun('UPDATE supresiones SET contacto = NULL, nombre = ? WHERE id = ?', NOMBRE_SUPRIMIDO, f.id);
+}
+
 /** Certificado de supresión: correo de usted al contacto guardado antes de borrar. */
 async function enviarCertificado(s: SupresionRow): Promise<void> {
   if (!s.contacto || !mailReady()) return;
@@ -510,8 +567,8 @@ export async function supresionesTick(ahora = Date.now()): Promise<void> {
   );
   for (const s of pendientes) await aplicarSupresion(s, ahora);
   // Certificados que no salieron (sin correo configurado o un fallo de envío).
-  for (const s of negocioAll<SupresionRow>("SELECT * FROM supresiones WHERE estado = 'hecha' AND certificado_at IS NULL")) {
-    await enviarCertificado(s);
+  for (const s of negocioAll<SupresionRow>("SELECT * FROM supresiones WHERE estado = 'hecha' AND contacto IS NOT NULL")) {
+    await cerrarSupresion(s, ahora);
   }
 }
 
@@ -581,7 +638,7 @@ export function importarSupresionesTrasRestaurar(dataDir: string): number {
       r.workspace_id.slice(0, 80),
       r.deuda ? 1 : 0,
       typeof r.contacto === 'string' ? r.contacto.slice(0, 200) : null,
-      typeof r.nombre === 'string' ? r.nombre.slice(0, 200) : 'Cuenta',
+      typeof r.nombre === 'string' ? r.nombre.slice(0, 200) : NOMBRE_SUPRIMIDO,
       typeof r.codigo === 'string' ? r.codigo.slice(0, 40) : null,
       via,
       typeof r.entrega === 'string' ? r.entrega.slice(0, 600) : 'restaurada',
