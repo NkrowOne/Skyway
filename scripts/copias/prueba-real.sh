@@ -703,18 +703,59 @@ printf 'no tocar' > "$TMP/victima"
 rm -f "$DATOS/copias/estado.json" && ln -s "$TMP/victima" "$DATOS/copias/estado.json"
 con_panel bash "$COPIAS" facturas-anuales > "$TMP/facturas.log" 2>&1 && mal "facturas-anuales debía fallar por el paquete manipulado"
 comprobar "Facturas: el paquete se sube con COMPLIANCE hasta el 31-1 del séptimo año" \
-  bash -c "aws_out=\"\$(docker run --rm --network host -e AWS_ACCESS_KEY_ID=clave-prueba -e AWS_SECRET_ACCESS_KEY=secreto-prueba-123 -e AWS_DEFAULT_REGION=us-east-1 '$IMG_AWS' --endpoint-url 'http://127.0.0.1:$PUERTO_S3' s3api head-object --bucket copias-panel --key facturas-anuales/servidor-panel/facturas-2025.zip)\" && jq -e '.ObjectLockMode == \"COMPLIANCE\" and (.ObjectLockRetainUntilDate | startswith(\"2032-01-31\"))' <<< \"\$aws_out\"" \
+  bash -c "aws_out=\"\$(docker run --rm --network host -e AWS_ACCESS_KEY_ID=clave-prueba -e AWS_SECRET_ACCESS_KEY=secreto-prueba-123 -e AWS_DEFAULT_REGION=us-east-1 '$IMG_AWS' --endpoint-url 'http://127.0.0.1:$PUERTO_S3' s3api head-object --bucket copias-panel --key facturas-anuales/servidor-panel/facturas-2025.zip.enc)\" && jq -e '.ObjectLockMode == \"COMPLIANCE\" and (.ObjectLockRetainUntilDate | startswith(\"2032-01-31\"))' <<< \"\$aws_out\"" \
   || cat "$TMP/facturas.log" >&2
-comprobar "Facturas: el manipulado no se sube" bash -c "! docker run --rm --network host -e AWS_ACCESS_KEY_ID=clave-prueba -e AWS_SECRET_ACCESS_KEY=secreto-prueba-123 -e AWS_DEFAULT_REGION=us-east-1 '$IMG_AWS' --endpoint-url 'http://127.0.0.1:$PUERTO_S3' s3api head-object --bucket copias-panel --key facturas-anuales/servidor-panel/facturas-2024.zip >/dev/null 2>&1"
-version="$(aws_panel s3api list-object-versions --bucket copias-panel --prefix facturas-anuales/servidor-panel/facturas-2025.zip | jq -r '.Versions[0].VersionId')"
+comprobar "Facturas: el manipulado no se sube" bash -c "! docker run --rm --network host -e AWS_ACCESS_KEY_ID=clave-prueba -e AWS_SECRET_ACCESS_KEY=secreto-prueba-123 -e AWS_DEFAULT_REGION=us-east-1 '$IMG_AWS' --endpoint-url 'http://127.0.0.1:$PUERTO_S3' s3api head-object --bucket copias-panel --key facturas-anuales/servidor-panel/facturas-2024.zip.enc >/dev/null 2>&1"
+version="$(aws_panel s3api list-object-versions --bucket copias-panel --prefix facturas-anuales/servidor-panel/facturas-2025.zip.enc | jq -r '.Versions[0].VersionId')"
 comprobar "Facturas: nadie puede borrarlo, ni saltándose el modo GOVERNANCE" \
-  bash -c "! docker run --rm --network host -e AWS_ACCESS_KEY_ID=clave-prueba -e AWS_SECRET_ACCESS_KEY=secreto-prueba-123 -e AWS_DEFAULT_REGION=us-east-1 '$IMG_AWS' --endpoint-url 'http://127.0.0.1:$PUERTO_S3' s3api delete-object --bucket copias-panel --key facturas-anuales/servidor-panel/facturas-2025.zip --version-id '$version' --bypass-governance-retention >/dev/null 2>&1"
+  bash -c "! docker run --rm --network host -e AWS_ACCESS_KEY_ID=clave-prueba -e AWS_SECRET_ACCESS_KEY=secreto-prueba-123 -e AWS_DEFAULT_REGION=us-east-1 '$IMG_AWS' --endpoint-url 'http://127.0.0.1:$PUERTO_S3' s3api delete-object --bucket copias-panel --key facturas-anuales/servidor-panel/facturas-2025.zip.enc --version-id '$version' --bypass-governance-retention >/dev/null 2>&1"
 comprobar "Enlaces: el host no escribe a través de un enlace en la carpeta del panel" test "$(cat "$TMP/victima")" = 'no tocar'
 comprobar "Enlaces: estado.json vuelve a ser un fichero normal" test -f "$DATOS/copias/estado.json" -a ! -L "$DATOS/copias/estado.json"
 comprobar "Facturas: el estado dice lo subido y lo fallido" jq -e '.facturasAnuales.subidos == [2025] and .facturasAnuales.fallidos == [2024]' "$DATOS/copias/estado.json"
 rm -f "$DATOS/copias/facturas/facturas-2024."*
 con_panel bash "$COPIAS" facturas-anuales > "$TMP/facturas2.log" 2>&1 || { cat "$TMP/facturas2.log"; mal "facturas-anuales (segunda vez) ha fallado"; }
 comprobar "Facturas: un año ya subido no se vuelve a subir" bash -c "! grep -q 'subido con bloqueo' '$TMP/facturas2.log'"
+aws_panel s3 cp s3://copias-panel/facturas-anuales/servidor-panel/facturas-2025.zip.enc - > "$TMP/facturas-2025.zip.enc" 2>/dev/null || true
+comprobar "Facturas: el paquete sube cifrado" bash -c "! cmp -s '$TMP/facturas-2025.zip.enc' '$DATOS/copias/facturas/facturas-2025.zip'"
+con_panel bash "$COPIAS" facturas-anuales recuperar 2025 "$TMP/recuperado-2025.zip" > "$TMP/facturas-rec.log" 2>&1 || cat "$TMP/facturas-rec.log" >&2
+comprobar "Facturas: y se recupera igual que el original" cmp -s "$TMP/recuperado-2025.zip" "$DATOS/copias/facturas/facturas-2025.zip"
+# Sin el registro (un servidor restaurado), el que ya está en el bucket se comprueba y no se repite.
+mv "$PAN/var/facturas-anuales.json" "$TMP/registro-guardado.json"
+con_panel bash "$COPIAS" facturas-anuales > "$TMP/facturas-reg.log" 2>&1 || { cat "$TMP/facturas-reg.log"; mal "facturas-anuales sin el registro ha fallado"; }
+comprobar "Facturas: sin el registro, reconoce el que ya está en el bucket" grep -q '2025 ya está en el bucket' "$TMP/facturas-reg.log"
+# Alguien que escribe en el bucket cambia un byte: la recuperación falla.
+python3 - "$TMP/facturas-2025.zip.enc" "$TMP/facturas-alterado.enc" <<'PY'
+import sys
+b = bytearray(open(sys.argv[1], 'rb').read()); b[5000] ^= 1; open(sys.argv[2], 'wb').write(b)
+PY
+docker run --rm --network host -v "$TMP:/t:ro" -e AWS_ACCESS_KEY_ID=clave-prueba -e AWS_SECRET_ACCESS_KEY=secreto-prueba-123 -e AWS_DEFAULT_REGION=us-east-1 \
+  "$IMG_AWS" --endpoint-url "http://127.0.0.1:$PUERTO_S3" s3api put-object --bucket copias-panel --key facturas-anuales/servidor-panel/facturas-2025.zip.enc \
+  --body /t/facturas-alterado.enc >/dev/null || mal "No se ha podido subir el paquete alterado de prueba"
+con_panel bash "$COPIAS" facturas-anuales recuperar 2025 "$TMP/alterado-2025.zip" > "$TMP/facturas-alt.log" 2>&1 && mal "Un paquete alterado no debía recuperarse"
+comprobar "Facturas: con un byte cambiado no se recupera nada" bash -c "grep -q 'alterado' '$TMP/facturas-alt.log' && [[ ! -e '$TMP/alterado-2025.zip' ]]"
+# Un paquete que ya ha cumplido los seis años: solo se borra si está autorizado.
+printf 'paquete antiguo' > "$TMP/facturas-2018.zip.enc"
+docker run --rm --network host -v "$TMP:/t:ro" -e AWS_ACCESS_KEY_ID=clave-prueba -e AWS_SECRET_ACCESS_KEY=secreto-prueba-123 -e AWS_DEFAULT_REGION=us-east-1 \
+  "$IMG_AWS" --endpoint-url "http://127.0.0.1:$PUERTO_S3" s3api put-object --bucket copias-panel --key facturas-anuales/servidor-panel/facturas-2018.zip.enc \
+  --body /t/facturas-2018.zip.enc --object-lock-mode COMPLIANCE --object-lock-retain-until-date "$(date -u -d '+3 seconds' +%Y-%m-%dT%H:%M:%SZ)" >/dev/null \
+  || mal "No se ha podido subir el paquete antiguo de prueba"
+jq --arg h "$(date -u -d '+3 seconds' +%Y-%m-%dT%H:%M:%SZ)" '.["2018"] = {sha256: ("0" * 64), clave: "facturas-anuales/servidor-panel/facturas-2018.zip.enc", bloqueadoHasta: $h, subido: "2019-01-02T00:00:00Z"}' \
+  "$PAN/var/facturas-anuales.json" > "$TMP/registro-facturas.json" && cat "$TMP/registro-facturas.json" > "$PAN/var/facturas-anuales.json"
+sleep 5
+con_panel bash "$COPIAS" facturas-anuales > "$TMP/facturas-sin.log" 2>&1 || { cat "$TMP/facturas-sin.log"; mal "facturas-anuales (sin autorizar) ha fallado"; }
+comprobar "Facturas: sin autorización, el caducado no se borra" \
+  test "$(aws_panel s3api list-object-versions --bucket copias-panel --prefix facturas-anuales/servidor-panel/facturas-2018 | jq '(.Versions // []) | length')" = 1
+comprobar "Facturas: y avisa de cómo autorizarlo" grep -q 'autorizar-borrado' "$TMP/facturas-sin.log"
+printf 'no\n' | con_panel bash "$COPIAS" facturas-anuales autorizar-borrado > /dev/null 2>&1 || true
+comprobar "Facturas: sin escribir BORRAR no se autoriza" grep -qx 'FACTURAS_BORRADO=no' "$PAN/etc/config"
+printf 'BORRAR\n' | con_panel bash "$COPIAS" facturas-anuales autorizar-borrado > "$TMP/autorizar.log" 2>&1 || cat "$TMP/autorizar.log" >&2
+comprobar "Facturas: con BORRAR, sí" grep -qx 'FACTURAS_BORRADO=si' "$PAN/etc/config"
+con_panel bash "$COPIAS" facturas-anuales > "$TMP/facturas3.log" 2>&1 || { cat "$TMP/facturas3.log"; mal "facturas-anuales (paquete caducado) ha fallado"; }
+comprobar "Facturas: el paquete caducado se borra del bucket" \
+  bash -c "[[ \"\$(docker run --rm --network host -e AWS_ACCESS_KEY_ID=clave-prueba -e AWS_SECRET_ACCESS_KEY=secreto-prueba-123 -e AWS_DEFAULT_REGION=us-east-1 '$IMG_AWS' --endpoint-url 'http://127.0.0.1:$PUERTO_S3' s3api list-object-versions --bucket copias-panel --prefix facturas-anuales/servidor-panel/facturas-2018 | jq '[(.Versions // [])[], (.DeleteMarkers // [])[]] | length')\" == 0 ]]" \
+  || cat "$TMP/facturas3.log" >&2
+comprobar "Facturas: y queda apuntado con la fecha, sin tocar el que sigue bloqueado" \
+  jq -e '(.["2018"].borrado | type == "string") and .["2025"].borrado == null' "$PAN/var/facturas-anuales.json"
 # peticiones/ cambiada por un enlace a otra carpeta: no se atiende nada.
 mv "$DATOS/copias/peticiones" "$TMP/peticiones-reales"
 mkdir -p "$TMP/otra-carpeta" && ln -s "$TMP/otra-carpeta" "$DATOS/copias/peticiones"

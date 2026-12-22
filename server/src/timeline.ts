@@ -715,6 +715,7 @@ export const TITULOS_ADMIN: Record<string, string> = {
   system_backup_deleted: 'Copia del sistema eliminada',
   system_backup_downloaded: 'Copia del sistema descargada',
   system_prune: 'Limpieza del sistema',
+  cache_compilacion_podada: 'Caché de compilación podada',
   token_created: 'Token de API creado',
   token_deleted: 'Token de API eliminado',
   usage_ingested: 'Consumo registrado',

@@ -433,7 +433,16 @@ function invoicePdfData(inv: InvoiceRow): InvoicePdfData {
     legalMentions: inv.legal_mentions,
     notes: inv.notes,
     paymentMethod: inv.payment_method,
-    bank: { iban: profile.iban, bic: profile.bic, bankName: profile.bankName },
+    bank: {
+      iban: profile.iban,
+      bic: profile.bic,
+      bankName: profile.bankName,
+      // Solo donde se puede pagar por transferencia: ni borradores (sin número)
+      // ni rectificativas ni importes a devolver.
+      ...(profile.iban && inv.number && inv.invoice_type !== 'rectificativa' && inv.total_cents > 0
+        ? { holder: titularCuenta(profile), concept: conceptoTransferencia(inv.number) }
+        : {}),
+    },
     footer: profile.footer,
     // «Hable con nosotros por WhatsApp…» con el código del cliente, solo con WhatsApp activo y número público.
     ...(lineaWa ? { extraBlocks: [{ rotulo: 'ATENCIÓN AL CLIENTE', texto: lineaWa }] } : {}),
