@@ -139,14 +139,14 @@ export function rebajaDeFactura(antes: Factura, despues: Factura | null): string
   const partes: string[] = [];
   if (despues.total_cents < antes.total_cents || despues.currency !== antes.currency) partes.push(`total ${total} → ${importe(despues.total_cents, despues.currency)}`);
   if (despues.status !== antes.status && despues.status === 'void') partes.push(`${importe(despues.total_cents, despues.currency)} → anulada`);
-  if (despues.status !== antes.status && despues.status === 'paid') partes.push(`${importe(despues.total_cents, despues.currency)} → marcada como cobrada a mano`);
+  if (despues.status !== antes.status && despues.status === 'paid') partes.push(`${importe(despues.total_cents, despues.currency)} → marcada como cobrada manualmente`);
   return partes;
 }
 
 /** Una rectificativa que resta: devuelve o deja de cobrar parte de la original. */
 export const rebajaDeRectificativa = (f: Factura): string[] => (f.total_cents < 0 ? [`rectificativa de ${importe(f.total_cents, f.currency)}`] : []);
 
-export const cobroAMano = (cents: number, moneda: string): string[] => [`${importe(cents, moneda)} → marcado como pagado a mano`];
+export const cobroAMano = (cents: number, moneda: string): string[] => [`${importe(cents, moneda)} → marcado como pagado manualmente`];
 
 export function rebajaDeAutomatizacion(antes: BillingAutomation, despues: BillingAutomation): string[] {
   const partes: string[] = [];

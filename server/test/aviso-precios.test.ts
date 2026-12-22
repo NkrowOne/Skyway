@@ -237,7 +237,7 @@ describe('qué se anota', () => {
     expect(anotado()).toEqual([
       'Factura sin emitir de «Cliente»: total 242,00 EUR → 60,50 EUR',
       'Factura sin emitir de «Cliente»: borrador de 60,50 EUR → eliminado',
-      `Factura ${invoice.number} de «Cliente»: 121,00 EUR → marcada como cobrada a mano`,
+      `Factura ${invoice.number} de «Cliente»: 121,00 EUR → marcada como cobrada manualmente`,
       `Factura ${invoice.number} de «Cliente»: rectificativa de -121,00 EUR`,
       `Factura ${tercera.number} de «Cliente»: 121,00 EUR → anulada`,
     ]);
@@ -249,7 +249,7 @@ describe('qué se anota', () => {
     await llamar('POST', `/api/quotes/${quote.id}/accept`, { name: 'Ana García', taxId: 'B12345674', address: 'Calle Mayor 1, 28001 Madrid', country: 'ES' });
     await llamar('POST', `/api/quotes/${quote.id}/paid`, {});
     await llamar('POST', `/api/quotes/${quote.id}/paid`, {});
-    expect(anotado()).toEqual([`Presupuesto ${quote.number}: 121,00 EUR → marcado como pagado a mano`]);
+    expect(anotado()).toEqual([`Presupuesto ${quote.number}: 121,00 EUR → marcado como pagado manualmente`]);
   });
 
   it('facturación automática: apagarla o alargar los plazos de impago', async () => {
