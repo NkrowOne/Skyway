@@ -44,7 +44,7 @@ import { itemParaPortal, workspaceTimeline, TIMELINE_MAX_LIMIT } from './timelin
 import { GitConfig, ProjectRow, ServiceRow, WorkspaceRow } from './types';
 import { esWebDeRepositorio, esWebSubida } from './webestatica';
 import { ArchivoParaZip, escribirZip } from './zip';
-import { id as newId } from './util';
+import { id as newId, safeParse } from './util';
 
 const DAY_MS = 86_400_000;
 /** Días que el ZIP está disponible (Legal, 21-12-2026: valen porque se puede volver a pedir). */
@@ -355,6 +355,10 @@ async function* piezas(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): A
     ),
   );
 
+  // Altas de web y correo: lo que indicó y confirmó el cliente. Ni el enlace, ni
+  // los de configuración de los buzones, ni los motivos internos de una parada.
+  yield json('altas.json', altasDeLaCuenta(ws.id));
+
   // Contratos y documentos que ve el cliente, con sus PDF.
   const documentos = documentosDeCliente(ws.id);
   yield json(
@@ -469,6 +473,35 @@ async function* piezas(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): A
   yield texto('LEEME.txt', leeme(ws, ex, notas));
 }
 
+function altasDeLaCuenta(workspaceId: string) {
+  return negocioAll<{
+    tipo: string;
+    estado: string;
+    negocio: string;
+    municipio: string | null;
+    dominio: string | null;
+    buzones: string | null;
+    creados: string;
+    aviso_legal: string | null;
+    created_at: number;
+    hecha_at: number | null;
+  }>(
+    'SELECT tipo, estado, negocio, municipio, dominio, buzones, buzones_creados AS creados, aviso_legal, created_at, hecha_at FROM altas_web WHERE workspace_id = ? ORDER BY created_at',
+    workspaceId,
+  ).map((a) => ({
+    tipo: a.tipo,
+    estado: a.estado,
+    negocio: a.negocio,
+    municipio: a.municipio,
+    dominio: a.dominio,
+    direccionesIndicadas: safeParse(a.buzones, null),
+    buzonesCreados: safeParse<{ email: string }[]>(a.creados, []).map((b) => b.email),
+    avisoLegal: safeParse(a.aviso_legal, null),
+    fecha: a.created_at,
+    terminada: a.hecha_at,
+  }));
+}
+
 function leeme(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): string[] {
   const marca = brandName();
   const privacidad = portalPublicUrl() ? `${new URL(portalPublicUrl()).origin}/privacidad` : '';
@@ -481,6 +514,7 @@ function leeme(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): string[] 
     '- presupuestos.json y presupuestos/: los presupuestos enviados, con su PDF.',
     '- facturas.json y facturas/: las facturas expedidas, con su PDF.',
     '- aceptaciones.json: el contrato de encargo y las condiciones de dominios aceptados (fecha, IP y navegador).',
+    '- altas.json: las altas de web y correo, con las direcciones y los datos del aviso legal que se indicaron.',
     '- documentos.json y documentos/: los contratos y documentos de la cuenta, con su PDF.',
     '- solicitudes.json: las solicitudes enviadas.',
     '- actividad.json: la actividad de la cuenta, como en el Área de clientes.',

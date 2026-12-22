@@ -210,6 +210,12 @@ beforeAll(async () => {
     wsA.id,
   );
 
+  negocioRun(
+    `INSERT INTO altas_web (id, workspace_id, quote_id, negocio, dominio, token_hash, token_enc, estado, ultimo_error, buzones, buzones_creados, aviso_legal, created_at, updated_at)
+     VALUES ('alt_1', ?, 'quo_alta', 'Horno Ana', 'horno.test', 'HASH-SECRETO', 'ENLACE-SECRETO', 'atencion', 'MOTIVO-INTERNO', '["info"]', '[{"id":"mbx_1","email":"info@horno.test","enlace":"CONFIG-SECRETA"}]', '{"domicilio":"Calle Mayor 1"}', 3, 3)`,
+    wsA.id,
+  );
+
   // Un documento que el cliente ve y otro que no.
   const actor = { nombre: 'admin@test.local', userId: null, ip: '', ua: '' };
   const pdf = Buffer.from('%PDF-1.4\n%%EOF\n');
@@ -286,6 +292,9 @@ describe('exportación pedida por el propietario', () => {
     expect(JSON.parse(zip.get('solicitudes.json')!.toString())[0]).toMatchObject({ asunto: 'Cambiar horario', mensaje: 'Abrimos a las 8' });
     expect(JSON.parse(zip.get('whatsapp.json')!.toString()).conversaciones[0].mensajes[0].texto).toBe('Hola, ¿abrís mañana?');
     expect(JSON.parse(zip.get('aceptaciones.json')!.toString())[0]).toMatchObject({ documento: 'encargo', ip: '203.0.113.7' });
+    const altas = zip.get('altas.json')!.toString();
+    expect(JSON.parse(altas)).toMatchObject([{ negocio: 'Horno Ana', dominio: 'horno.test', direccionesIndicadas: ['info'], buzonesCreados: ['info@horno.test'], avisoLegal: { domicilio: 'Calle Mayor 1' } }]);
+    expect(altas).not.toMatch(/SECRET|INTERNO/);
     const documentos = JSON.parse(zip.get('documentos.json')!.toString());
     expect(documentos.map((d: { titulo: string }) => d.titulo)).toEqual(['Acuerdo firmado']);
     expect(zip.get(`documentos/${documentos[0].referencia}-acuerdo-firmado.pdf`)!.subarray(0, 5).toString()).toBe('%PDF-');

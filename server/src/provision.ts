@@ -238,18 +238,24 @@ export function productoDominio(productos: readonly ProductRow[], extension: Ext
   let general: ProductRow | null = null;
   for (const producto of productos) {
     const p = parseProvision(producto.provision);
-    if (p.kind !== 'domain' || !producto.active) continue;
+    // Con la primera cuota aplazada, el dominio se compraría sin haberlo cobrado.
+    if (p.kind !== 'domain' || !producto.active || (producto.first_charge_months ?? 0) > 0) continue;
     if (extension && p.extension === extension) return producto;
     if (!p.extension) general ??= producto;
   }
   return general;
 }
 
-/** Lo que cuesta registrar un dominio nuevo con cada terminación que se vende por separado. */
-export function preciosDominio(productos: readonly ProductRow[]): { extension: ExtensionDominio; priceCents: number }[] {
+/** Cada cuánto se cobra un dominio: con el producto anual, su renovación va en la misma línea. */
+export function periodoDominio(p: Pick<ProductRow, 'interval'>): 'once' | 'yearly' {
+  return p.interval === 'yearly' ? 'yearly' : 'once';
+}
+
+/** Lo que cuesta registrar un dominio nuevo con cada terminación que se vende por separado, y si es cada año. */
+export function preciosDominio(productos: readonly ProductRow[]): { extension: ExtensionDominio; priceCents: number; anual: boolean }[] {
   return EXTENSIONES_DOMINIO.flatMap((extension) => {
     const p = productoDominio(productos, extension);
-    return p && (parseProvision(p.provision) as { extension?: string }).extension === extension ? [{ extension, priceCents: p.price_cents }] : [];
+    return p && (parseProvision(p.provision) as { extension?: string }).extension === extension ? [{ extension, priceCents: p.price_cents, anual: periodoDominio(p) === 'yearly' }] : [];
   });
 }
 

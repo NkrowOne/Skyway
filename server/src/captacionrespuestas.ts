@@ -59,6 +59,8 @@ const DIAS_VISIBLES = 30;
 const MAX_TEXTO = 20_000;
 const NOMBRE_CONTRASENA = 'Skyway: lectura de captación y soporte';
 const NOMBRE_CLAVE_ENVIO = 'Skyway: contestar respuestas';
+/** Cada respuesta la envía una persona: de sobra para un día y un freno si la clave se filtrara. */
+const ENVIOS_AL_DIA = 100;
 
 // ---------- ajustes de cada buzón ----------
 
@@ -107,7 +109,22 @@ export function vistaBuzones(): VistaBuzon[] {
   });
 }
 
-export async function conectarBuzon(uso: UsoBuzon, direccion: string): Promise<{ anteriorRevocada: boolean }> {
+/** Credencial que ya no usa Skyway y sigue activa en Mailway: hay que revocarla allí. */
+export type SinRevocar = 'contrasena' | 'clave';
+
+async function revocar(a: AjusteBuzon | null, cuales: SinRevocar[]): Promise<SinRevocar[]> {
+  if (!a) return [];
+  // Cada una por su lado: que falle una no deja la otra activa.
+  const hechas = await Promise.allSettled(
+    cuales.map(async (c) => {
+      if (c === 'contrasena') await revokeAppPassword(a.mailboxId, a.appPasswordId);
+      else if (a.envio) await revokeApiKey(a.envio.id);
+    }),
+  );
+  return cuales.filter((_, i) => hechas[i].status === 'rejected');
+}
+
+export async function conectarBuzon(uso: UsoBuzon, direccion: string): Promise<{ anteriorRevocada: boolean; sinRevocar: SinRevocar[] }> {
   const antes = ajuste(uso);
   let destino = null as { clientId: string; mailboxId: string; appPasswordId: string } | null;
   const r = await conectarBuzonDeMailway(direccion, NOMBRE_CONTRASENA, antes, (b) => {
@@ -117,15 +134,15 @@ export async function conectarBuzon(uso: UsoBuzon, direccion: string): Promise<{
     destino = { clientId, mailboxId: b.mailboxId, appPasswordId: b.appPasswordId };
     setSetting(claveAjuste(uso), JSON.stringify({ ...buzon, clave: cifrarSecreto(b.clave), envio: null, ...marca } satisfies AjusteBuzon));
   });
-  if (antes?.envio) await revokeApiKey(antes.envio.id).catch(() => undefined);
+  const sinRevocar: SinRevocar[] = [...(antes && !r.anteriorRevocada ? (['contrasena'] as const) : []), ...(await revocar(antes, ['clave']))];
   if (destino) await crearClaveDeEnvio(uso, destino);
-  return r;
+  return { ...r, sinRevocar };
 }
 
 /** Sin ella el buzón se lee igual, pero no se puede contestar: se ve en `puedeEnviar`. */
 async function crearClaveDeEnvio(uso: UsoBuzon, d: { clientId: string; mailboxId: string; appPasswordId: string }): Promise<void> {
   try {
-    const { key, info } = await createApiKey({ clientId: d.clientId, name: NOMBRE_CLAVE_ENVIO, senderMailboxId: d.mailboxId });
+    const { key, info } = await createApiKey({ clientId: d.clientId, name: NOMBRE_CLAVE_ENVIO, senderMailboxId: d.mailboxId, dailyLimit: ENVIOS_AL_DIA });
     const a = ajuste(uso);
     if (a?.appPasswordId === d.appPasswordId) setSetting(claveAjuste(uso), JSON.stringify({ ...a, envio: { clave: cifrarSecreto(key), id: info.id } }));
     else await revokeApiKey(info.id);
@@ -141,18 +158,11 @@ export function envioDeBuzon(uso: UsoBuzon): { clave: string; buzon: string } | 
   return a && clave ? { clave, buzon: a.buzon } : null;
 }
 
-/** Deja de leer el buzón y revoca su contraseña y su clave en Mailway; false si no se ha podido revocar. */
-export async function quitarBuzon(uso: UsoBuzon): Promise<boolean> {
+/** Deja de leer el buzón y revoca su contraseña y su clave en Mailway. Devuelve las que no se han podido revocar. */
+export async function quitarBuzon(uso: UsoBuzon): Promise<SinRevocar[]> {
   const a = ajuste(uso);
   setSetting(claveAjuste(uso), null);
-  if (!a) return true;
-  try {
-    await revokeAppPassword(a.mailboxId, a.appPasswordId);
-    if (a.envio) await revokeApiKey(a.envio.id);
-    return true;
-  } catch {
-    return false;
-  }
+  return revocar(a, ['contrasena', 'clave']);
 }
 
 // ---------- lectura (JMAP) ----------
@@ -193,8 +203,8 @@ const PROPIEDADES = [
   'header:Auto-Submitted:asText',
 ];
 
-function correoDeJmap(e: any): Correo {
-  const base = respuestaDeJmap(e);
+function correoDeJmap(e: any, sessionUrl: string): Correo {
+  const base = respuestaDeJmap(e, sessionUrl);
   const ids = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && /^[^\s<>]{1,300}$/.test(x)) : []);
   const auto = e['header:Auto-Submitted:asText'];
   return {
@@ -244,7 +254,7 @@ async function correosDesde(a: AjusteBuzon, desde: number): Promise<Correo[]> {
     ]);
     const lista = r.find((m) => m[0] === 'Email/get')?.[1]?.list;
     if (!Array.isArray(lista) || lista.length === 0) break;
-    out.push(...lista.map(correoDeJmap));
+    out.push(...lista.map((e) => correoDeJmap(e, c.sessionUrl)));
     if (lista.length < POR_PAGINA) break;
   }
   return out.sort((x, y) => x.recibidaAt - y.recibidaAt);
@@ -448,9 +458,10 @@ export async function correosDe(uso: UsoBuzon, filas: readonly FilaRespuesta[]):
   const a = ajuste(uso);
   const suyas = filas.filter((f) => f.uso === uso);
   if (!a || suyas.length === 0) return new Map();
-  const r = await leer(credencialesDe(a), [pedirCorreos({ ids: suyas.map((f) => f.jmap_id) })]);
+  const c = credencialesDe(a);
+  const r = await leer(c, [pedirCorreos({ ids: suyas.map((f) => f.jmap_id) })]);
   const lista = r.find((m) => m[0] === 'Email/get')?.[1]?.list;
-  const porJmap = new Map((Array.isArray(lista) ? lista.map(correoDeJmap) : []).map((c) => [c.id, c]));
+  const porJmap = new Map((Array.isArray(lista) ? lista.map((e) => correoDeJmap(e, c.sessionUrl)) : []).map((x) => [x.id, x]));
   return new Map(suyas.flatMap((f) => (porJmap.has(f.jmap_id) ? [[f.id, porJmap.get(f.jmap_id)!] as const] : [])));
 }
 

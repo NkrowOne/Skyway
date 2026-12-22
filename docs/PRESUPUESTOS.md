@@ -284,6 +284,8 @@ aplazada, fallida o cancelada, con el sistema como autor).
 | `validDays` | 30 | Validez al enviar. |
 | `defaultIntro`, `defaultTerms` | vacío | Textos de un presupuesto nuevo. |
 | `mailOnlyTerms` | el texto de Legal (`condicionescorreo.ts`) | Condiciones de «Solo correo»: sustituyen enteras a `defaultTerms` en el presupuesto que nace de una oportunidad con esa oferta. Vacío vuelve al texto de Legal. |
+| `mailDomainTerms` | el texto de Legal | Las mismas, cuando «Solo correo» lleva un dominio nuevo. |
+| `domainTerms` | el texto de Legal | Condiciones de un dominio nuevo, o de su sobrecoste, para quien ya es cliente. |
 | `onAccept` | `draft` | Factura al aceptar: `draft` (borrador), `issue` (emitida) o `none`. |
 | `reminderDays` | 3 | Días antes de caducar en que se manda un único recordatorio (0 = nunca). |
 | `defaultStart` | `on_payment` | Inicio de las cuotas y los servicios de un presupuesto nuevo: `on_payment` (al cobrar), `on_accept` (al aceptar) o `manual`. |
@@ -349,7 +351,7 @@ Qué activa cada tipo de producto lo fija el catálogo (`provision` del producto
 | `ai` | Activa la IA de la cuenta y suma `cantidad × presupuesto` a su tope mensual. |
 | `mail` | Crea el cliente de correo de la cuenta en Mailway y le pone el plan indicado (o el predeterminado). |
 | `web` | Empieza el alta automática de la web (FUNCIONALIDAD §6.11): dominio, publicación de la maqueta del presupuesto (`propuestaSlug`) y buzón. |
-| `domain` | Añade la compra de un dominio nuevo al alta de la cuenta (la línea «Dominio nuevo», 20 €) o la compra con el sobrecoste cobrado. |
+| `domain` | Añade la compra de un dominio nuevo al alta de la cuenta (un producto anual por terminación; a 0 € si va incluido en un plan) o la compra con el sobrecoste cobrado. |
 | `mailboxes` | Buzones contratados: la cantidad de la línea. Con una línea `web`, se suman al buzón que ya incluye. Sin ella, empieza el alta de «Solo correo» (FUNCIONALIDAD §6.11) en el dominio que ya tiene el cliente. Si la cuenta tiene un alta abierta, se añaden a ella; si ya tiene correo, falla con el motivo y los buzones se crean en su ficha. |
 
 El presupuesto lleva `propuestaSlug` (minúsculas, cifras y guiones, hasta 63):

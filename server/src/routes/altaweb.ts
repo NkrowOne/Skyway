@@ -17,6 +17,7 @@ import {
   AltaRow,
   cancelarAlta,
   comprobarNombre,
+  confirmarAviso,
   elegirDominio,
   enviarCodigoTraslado,
   getAlta,
@@ -37,6 +38,18 @@ import { RegistradorError } from '../registrador';
 
 const nombreSchema = z.object({ nombre: z.string().trim().min(1).max(253) }).strict();
 const buzonesSchema = z.object({ buzones: z.array(z.string().trim().min(1).max(320)).min(1).max(50), faltan: z.boolean().optional() }).strict();
+const linea = (max: number) => z.string().trim().max(max);
+const avisoSchema = z
+  .object({
+    domicilio: linea(300).min(5),
+    registrales: linea(300).optional(),
+    autorizacion: linea(300).optional(),
+    // Se pregunta siempre: quien no contesta no ha revisado si le hace falta.
+    regulada: z.boolean(),
+    profesion: z.object({ titulo: linea(160).min(2), colegio: linea(160).min(2), numero: linea(60).min(1), normas: z.string().trim().max(300).url().regex(/^https?:/i) }).strict().optional(),
+  })
+  .strict()
+  .refine((b) => b.regulada === !!b.profesion);
 const dominioSchema = z.object({ dominio: z.string().trim().min(1).max(253) }).strict();
 
 function enviarError(reply: FastifyReply, err: unknown): FastifyReply {
@@ -134,6 +147,19 @@ export async function altaPortalRoutes(app: FastifyInstance): Promise<void> {
     if (!body.success) return portalError(reply, 400, 'buzones_invalidos', 'Escriba al menos una dirección, por ejemplo «info».');
     try {
       return { alta: vistaPortal(await indicarBuzones(a, body.data.buzones, !!body.data.faltan)) };
+    } catch (err) {
+      return enviarError(reply, err);
+    }
+  });
+
+  app.post(`${base}/aviso`, { preHandler: limiteAcciones() }, async (req, reply) => {
+    const a = cargar((req.params as { token: string }).token, reply);
+    if (!a) return reply;
+    const body = avisoSchema.safeParse(req.body ?? {});
+    if (!body.success) return portalError(reply, 400, 'aviso_invalido', 'Revise el domicilio y, si su profesión está regulada, todos sus datos profesionales.');
+    const { regulada: _regulada, ...datos } = body.data;
+    try {
+      return { alta: vistaPortal(await confirmarAviso(a, datos)) };
     } catch (err) {
       return enviarError(reply, err);
     }

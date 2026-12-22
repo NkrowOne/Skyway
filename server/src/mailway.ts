@@ -1549,6 +1549,8 @@ export function createApiKey(input: {
   clientId: string;
   name: string;
   senderMailboxId: string;
+  /** Envíos al día de esta clave; sin él, solo cuenta el límite del plan. */
+  dailyLimit?: number;
 }): Promise<{ key: string; info: MailwayApiKeyInfo }> {
   return mailwayFetch('/api/apikeys', { method: 'POST', body: input });
 }
