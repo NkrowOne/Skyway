@@ -39,6 +39,8 @@ export function crearEsquemaDocumentos(db: Database.Database): void {
       updated_at INTEGER NOT NULL,
       enviado_at INTEGER,
       firmado_at INTEGER,
+      -- Autorización retirada o que ha dejado de usarse: desde aquí cuenta su plazo.
+      fin_uso_at INTEGER,
       -- Copia del documento firmado y su justificante enviada al cliente (LSSI art. 28).
       copia_pendiente INTEGER NOT NULL DEFAULT 0
     );

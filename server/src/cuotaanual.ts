@@ -19,6 +19,16 @@ export function aniversario(desdeMs: number, k: number): number {
 }
 
 /**
+ * ¿Son la misma anualidad? Se compara el día: el alta guarda su hora y los
+ * aniversarios van a medianoche, así que la primera anualidad llega con una
+ * forma desde el ciclo y con otra desde la factura del dominio. Comparar los
+ * milisegundos la cobraba dos veces.
+ */
+export function mismoVencimiento(a: number, b: number): boolean {
+  return aniversario(a, 0) === aniversario(b, 0);
+}
+
+/**
  * Primer aniversario que es una RENOVACIÓN. Con la primera cuota aplazada
  * («a los 12 meses»), `started_at` es ya la fecha de ese primer cargo y el
  * cliente lleva un año de servicio: la renovación es el propio alta. Si la cuota
@@ -58,7 +68,7 @@ function yaFacturada(sub: SubscriptionRow, producto: string, dueAt: number, cycl
     if (!Array.isArray(lineas)) return false;
     return lineas.some((l) =>
       l.annualFee
-        ? l.annualFee.subscriptionId === sub.id && l.annualFee.dueAt === dueAt
+        ? l.annualFee.subscriptionId === sub.id && mismoVencimiento(l.annualFee.dueAt, dueAt)
         : l.kind === 'subscription' && l.label.startsWith(`${producto} (anual)`) && f.period_start <= dueAt && dueAt < f.period_end,
     );
   });

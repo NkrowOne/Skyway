@@ -47,6 +47,7 @@ import {
   leerFichero,
   llevaFirmaDigital,
   marcarConservar,
+  marcarFinDeUso,
   nombreFichero,
   nombreHecho,
   pedirCodigo,
@@ -139,6 +140,7 @@ const fichaAdmin = (d: DocumentoRow) => ({
   origen: d.origen,
   visible: d.visible === 1,
   conservar: d.conservar === 1,
+  finUso: d.fin_uso_at,
   notas: d.notas,
   creadoPor: d.creado_por,
   copiaPendiente: d.copia_pendiente === 1,
@@ -271,10 +273,11 @@ export async function documentosRoutes(app: FastifyInstance): Promise<void> {
       });
 
       persona.patch('/api/documentos/:id', async (req) => {
-        const b = valida(z.object({ notas: z.string().max(2000).optional(), conservar: z.boolean().optional() }).strict(), req.body);
+        const b = valida(z.object({ notas: z.string().max(2000).optional(), conservar: z.boolean().optional(), finUso: z.literal(true).optional() }).strict(), req.body);
         let d = getDocumento(idDe(req));
         if (b.notas !== undefined) d = guardarNotas(d.id, b.notas);
         if (b.conservar !== undefined && b.conservar !== (d.conservar === 1)) d = marcarConservar(d.id, b.conservar, actorAdmin(req));
+        if (b.finUso) d = marcarFinDeUso(d.id, actorAdmin(req));
         apunta(req, 'documento_modificado', d, Object.keys(b).join(', '));
         return { documento: fichaAdmin(d) };
       });

@@ -614,7 +614,7 @@ desde su última aceptación.
 | `PUT /api/legal/web` | `{ activo }`: leer la versión de la web o ponerla a mano (exige sesión de navegador) |
 | `GET /api/legal/textos/:huella` | El texto aceptado, como `text/plain` |
 | `POST /api/legal/documentos/:id/avisar` | `{ cambios, desde: 'AAAA-MM-DD' }` (30 días o más) → `{ enviados, fallidos }`; una vez por versión (`409 already_notified`; exige sesión de navegador) |
-| `GET /api/workspaces/:id/legal` | `{ documentos, aceptaciones: [{ documento, version, url, huella, at, ip, ua, via, nombre, quoteId }] }` |
+| `GET /api/workspaces/:id/legal` | `{ documentos, aceptaciones: [{ documento, version, url, huella, at, ip, ua, via, nombre, quoteId, presupuesto }] }`. De una cuenta suprimida, solo con la sesión del navegador (`404` con `skg_` o `sky_`) |
 | `POST /api/portal-admin/test-email` | `{ to? }` → correo de prueba con la plantilla de marca |
 
 `skywayUrl` es la URL pública del panel para los saltos. Si el servidor tiene

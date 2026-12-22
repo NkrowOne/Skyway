@@ -1180,6 +1180,7 @@ export function initDb(): void {
   ensureAceptacionesLegalesSchema();
   // Documentos y contratos de los clientes, con sus firmas (esquema en `documentosesquema.ts`).
   crearEsquemaDocumentos(db);
+  ensureColumn('documentos', 'fin_uso_at', 'INTEGER');
   // Gastos y facturas recibidas (esquema en `gastosesquema.ts`).
   crearEsquemaGastos(db);
 
@@ -6822,6 +6823,12 @@ function ensureSupresionesSchema(): void {
   ensureColumn('contratos_fin', 'aviso_at', 'INTEGER');
   // Con deuda: cuándo se borraron los datos que se guardaban para cobrar.
   ensureColumn('supresiones', 'cobro_cerrado_at', 'INTEGER');
+  // Ficha del cliente en Stripe (`stripeficha.ts`): su id mientras no se elimina,
+  // en qué quedó el último intento, por qué y cuándo.
+  ensureColumn('supresiones', 'stripe_cliente', 'TEXT');
+  ensureColumn('supresiones', 'stripe_estado', 'TEXT');
+  ensureColumn('supresiones', 'stripe_motivo', 'TEXT');
+  ensureColumn('supresiones', 'stripe_at', 'INTEGER');
 }
 // ---------- fin de Supresiones ----------
 // ---------- Transferencias recibidas en Qonto ----------

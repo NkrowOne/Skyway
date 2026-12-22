@@ -9,7 +9,7 @@
 import { getSetting } from './db';
 import { hmacSha256, randomToken, safeEqual } from './util';
 
-const STRIPE_API = 'https://api.stripe.com/v1';
+export const STRIPE_API = 'https://api.stripe.com/v1';
 
 /**
  * Versión de la API de Stripe fijada en cada petición (cabecera
@@ -22,7 +22,7 @@ const STRIPE_API = 'https://api.stripe.com/v1';
 export const STRIPE_API_VERSION = '2026-12-16.endive';
 
 /** Cabeceras comunes: la clave y la versión fijada. */
-function cabeceras(secretKey: string, extra: Record<string, string> = {}): Record<string, string> {
+export function cabeceras(secretKey: string, extra: Record<string, string> = {}): Record<string, string> {
   return { Authorization: `Bearer ${secretKey}`, 'Stripe-Version': STRIPE_API_VERSION, ...extra };
 }
 

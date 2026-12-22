@@ -29,6 +29,7 @@ import {
   marcarAvisoEnviado,
 } from '../legal';
 import { activarLegalWeb, estadoLegalWeb, sincronizarLegalWeb, textoLegal } from '../legalweb';
+import { getSupresion } from '../supresion';
 import { safeParse } from '../util';
 
 const DIA_MS = 86_400_000;
@@ -162,8 +163,13 @@ export async function legalRoutes(app: FastifyInstance): Promise<void> {
     admin.get('/api/workspaces/:id/legal', async (req, reply) => {
       const { id } = req.params as { id: string };
       const aceptaciones = aceptacionesDe(id);
-      // Una cuenta suprimida ya no existe, pero su prueba se consulta si hay una reclamación.
-      if (!getWorkspace(id) && !aceptaciones.length) return reply.code(404).send({ error: 'La cuenta no existe.', code: 'not_found' });
+      // Los datos de una cuenta suprimida están bloqueados: solo se consultan por una
+      // reclamación y con la sesión del navegador, nunca con una clave ni un token. Con
+      // facturas la cuenta sigue existiendo sin datos personales: manda su supresión.
+      const activa = getWorkspace(id) && !getSupresion(id);
+      if (!activa && (req.authMethod !== 'cookie' || !aceptaciones.length)) {
+        return reply.code(404).send({ error: 'La cuenta no existe.', code: 'not_found' });
+      }
       return {
         documentos: estadoLegalDe(id),
         aceptaciones: aceptaciones.map((a) => ({
