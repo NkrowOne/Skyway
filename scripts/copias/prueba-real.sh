@@ -31,6 +31,9 @@ IMG_PANEL=copias-prueba-skyway:1
 PUERTO_S3=7071
 PUERTO_API=7072
 PUERTO_B2=7073
+# Los contenedores que solo hacen «sleep» van con --init: sin él, sleep es el
+# proceso 1 y no atiende al SIGTERM, así que cada «docker stop -t 120» de las
+# copias agotaba sus dos minutos (18 de los 26 que tardaba esta prueba).
 ETIQUETA='copias-prueba-real=1'
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/copias-prueba.XXXXXX")"
@@ -141,6 +144,7 @@ services:
   skyway:
     image: $IMG_PANEL
     container_name: skyway
+    init: true
     command: ["sleep", "infinity"]
     labels: ["$ETIQUETA"]
     networks: [skyway-edge]
@@ -149,6 +153,7 @@ services:
   traefik:
     image: $IMG_ALPINE
     container_name: skyway-traefik
+    init: true
     command: ["sleep", "infinity"]
     labels: ["$ETIQUETA"]
     volumes:
@@ -213,7 +218,7 @@ case "${1:-}" in
   arrancar) docker start mailway-mail >/dev/null; echo arrancar >> /tmp/copias-prueba-mailway.log;;
   reaplicar)
     shift
-    docker start mailway-mail >/dev/null 2>&1 || docker run -d --name mailway-mail --label copias-prueba-real=1 -v mailway-stalwart-data:/datos -v mailway-mail-certs:/certs alpine:3.22.2 sleep infinity >/dev/null
+    docker start mailway-mail >/dev/null 2>&1 || docker run -d --init --name mailway-mail --label copias-prueba-real=1 -v mailway-stalwart-data:/datos -v mailway-mail-certs:/certs alpine:3.22.2 sleep infinity >/dev/null
     echo "reaplicar $*" >> /tmp/copias-prueba-mailway.log;;
 esac
 EOF
@@ -259,7 +264,7 @@ crear_bd() {
     -v skyway-demo-db-data:/var/lib/postgresql/data "$IMG_PG" >/dev/null
 }
 crear_web() {
-  docker run -d --name skyway-demo-web --label "$ETIQUETA" --label skyway.managed=true --label skyway.project=prj_0000000000000001 \
+  docker run -d --init --name skyway-demo-web --label "$ETIQUETA" --label skyway.managed=true --label skyway.project=prj_0000000000000001 \
     --label skyway.service=svc_00000000000000eb -v skyway-demo-web-data:/datos skyway/demo-web:prueba01 sleep infinity >/dev/null
 }
 sql() { docker exec skyway-demo-db psql -U skyway -d skyway -tAq -c "$1"; }
@@ -276,8 +281,8 @@ crear_bd; crear_web
 esperar_pg
 sql "create table clientes (id serial primary key, nombre text); insert into clientes (nombre) select 'cliente ' || g from generate_series(1, 250) g;"
 docker exec skyway-demo-web sh -c 'mkdir -p /datos/subidas && echo "factura original" > /datos/subidas/factura.pdf && echo "logo" > /datos/logo.png'
-docker run -d --name mailway-mail --label "$ETIQUETA" -v mailway-stalwart-data:/datos -v mailway-mail-certs:/certs "$IMG_ALPINE" sleep infinity >/dev/null
-docker run -d --name skyway-mailway-panel --label "$ETIQUETA" --label skyway.managed=true --label skyway.project=prj_0000000000000002 \
+docker run -d --init --name mailway-mail --label "$ETIQUETA" -v mailway-stalwart-data:/datos -v mailway-mail-certs:/certs "$IMG_ALPINE" sleep infinity >/dev/null
+docker run -d --init --name skyway-mailway-panel --label "$ETIQUETA" --label skyway.managed=true --label skyway.project=prj_0000000000000002 \
   --label skyway.service=svc_0000000000000a11 -v skyway-mailway-panel-data:/data "$IMG_ALPINE" sleep infinity >/dev/null
 docker exec skyway-mailway-panel sh -c 'echo "base del panel de mailway" > /data/mailway.db; echo clave > /data/.secret'
 docker exec mailway-mail sh -c 'mkdir -p /datos/buzones && echo "correo de ana" > /datos/buzones/ana.eml; echo cert > /certs/mail.pem'
@@ -293,11 +298,11 @@ SERVICIOS = {
     '--label', 'skyway.project=prj_0000000000000001', '--label', 'skyway.service=svc_00000000000000db', '--network', 'skyway-edge',
     '-e', 'POSTGRES_USER=skyway', '-e', 'POSTGRES_PASSWORD=clave-bd', '-e', 'POSTGRES_DB=skyway',
     '-v', 'skyway-demo-db-data:/var/lib/postgresql/data', 'postgres:16.10-alpine3.22'],
-  'svc_0000000000000a11': ['docker', 'run', '-d', '--name', 'skyway-mailway-panel', '--label', 'copias-prueba-real=1', '--label', 'skyway.managed=true',
+  'svc_0000000000000a11': ['docker', 'run', '-d', '--init', '--name', 'skyway-mailway-panel', '--label', 'copias-prueba-real=1', '--label', 'skyway.managed=true',
     '--label', 'skyway.project=prj_0000000000000002', '--label', 'skyway.service=svc_0000000000000a11',
     '-v', 'skyway-mailway-panel-data:/data', 'alpine:3.22.2', 'sleep', 'infinity'],
 }
-WEB = ['docker', 'run', '-d', '--name', 'skyway-demo-web', '--label', 'copias-prueba-real=1', '--label', 'skyway.managed=true',
+WEB = ['docker', 'run', '-d', '--init', '--name', 'skyway-demo-web', '--label', 'copias-prueba-real=1', '--label', 'skyway.managed=true',
   '--label', 'skyway.project=prj_0000000000000001', '--label', 'skyway.service=svc_00000000000000eb',
   '-v', 'skyway-demo-web-data:/datos', 'skyway/demo-web:prueba01', 'sleep', 'infinity']
 ESTADOS = {}
