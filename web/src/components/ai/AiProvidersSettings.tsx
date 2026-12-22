@@ -137,7 +137,7 @@ function ProvidersCard() {
         <Field
           label="Tope total de IA al mes"
           hint={`Coste máximo del mes natural, sumando todas las cuentas. Gastado este mes: ${fmtMoney(q.data.topeTotal.gastoCents)}. Al alcanzarlo, las peticiones de todas las cuentas se rechazan.`}
-          error={totalCents == null ? 'Indica un importe. El tope total no se puede quitar.' : undefined}
+          error={totalCents == null ? 'Indica un importe. El tope total es obligatorio.' : undefined}
         >
           <input className="input tnum sm:max-w-xs" inputMode="decimal" value={total} onChange={(e) => setTotal(e.target.value)} />
         </Field>
@@ -185,7 +185,7 @@ function ModelPricesTable() {
           Coste del proveedor por millón de tokens en la moneda de facturación ({d.billing_currency}). Con coste + margen, el precio de venta es coste / (1 − margen), el mismo margen sobre la venta que en «Beneficio por modelo». Un modelo sin precio no se sirve.
         </p>
         <p className="mt-2 max-w-2xl text-xs text-subtle">
-          El coste de cada modelo sale de la tarifa oficial de su proveedor y se actualiza cada día (ver «Beneficio por modelo»). Para ofrecer un modelo nuevo, permítelo en «Modelos disponibles».
+          El coste de cada modelo procede de la tarifa oficial de su proveedor y se actualiza cada día (ver «Beneficio por modelo»). Para ofrecer un modelo nuevo, permítelo en «Modelos disponibles».
         </p>
       </div>
 

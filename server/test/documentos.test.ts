@@ -443,6 +443,28 @@ describe('archivo', () => {
     expect((await lista('estado=inventado')).status).toBe(400);
   });
 
+  it('ordena la lista entera, no solo la página, y lo vacío va al final', async () => {
+    cuentaAceptaLegal(otra.id);
+    const lista = async (q: string) => (await call('GET', `/api/documentos?${q}`, conSesion())).json;
+    // Sin pedir nada, lo más reciente primero, y la respuesta dice con qué orden sale.
+    const deSiempre = await lista('');
+    expect([deSiempre.orden, deSiempre.sentido]).toEqual(['fecha', 'desc']);
+    const clientes = (l: Json) => l.filas.map((f: Json) => f.cliente);
+    const total = deSiempre.total;
+    const alReves = clientes(await lista('internos=0&orden=cliente&sentido=desc&porPagina=100'));
+    const alDerecho = clientes(await lista('internos=0&orden=cliente&porPagina=100'));
+    expect(new Set(alDerecho).size).toBeGreaterThan(1);
+    expect(alDerecho).toEqual([...alDerecho].sort((a, b) => a.localeCompare(b, 'es')));
+    expect(alReves).toEqual([...alDerecho].reverse());
+    // De dos en dos sale el mismo orden que de una vez.
+    const partes = [];
+    for (let p = 1; p <= Math.ceil(alDerecho.length / 2); p += 1) partes.push(...clientes(await lista(`internos=0&orden=cliente&porPagina=2&pagina=${p}`)));
+    expect(partes).toEqual(alDerecho);
+    expect(total).toBeGreaterThanOrEqual(alDerecho.length);
+    expect((await call('GET', '/api/documentos?orden=titulo;DROP', conSesion())).status).toBe(400);
+    expect((await call('GET', '/api/documentos?orden=fecha&sentido=arriba', conSesion())).status).toBe(400);
+  });
+
   it('un contrato de proveedor es de Nubimio, no de un cliente', async () => {
     const pdf = PDF.toString('base64');
     expect((await call('POST', '/api/documentos/subir', conSesion(), { tipo: 'encargo', pdf })).status).toBe(400);

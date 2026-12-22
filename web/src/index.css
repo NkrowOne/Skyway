@@ -99,6 +99,13 @@ body,
 
 body {
   @apply bg-bg font-sans text-txt antialiased;
+  /*
+   * Un nombre de empresa, un correo o un dominio pueden no tener espacios. Sin
+   * esto no se parten, se salen de la tarjeta y la página se desplaza de lado.
+   * `break-word` y no `anywhere`: este último también encoge las columnas y
+   * partiría palabras normales en las filas con flex.
+   */
+  overflow-wrap: break-word;
 }
 
 /*

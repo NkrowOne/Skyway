@@ -304,3 +304,26 @@ it('la lista filtra por fechas, categoría, cliente y lo que espera su PDF', asy
   expect((await uno(`workspaceId=${wsId}`)).gastos.every((x: Json) => x.workspaceId === wsId)).toBe(true);
   expect(g.nif).toBe('12345678Z');
 });
+
+describe('orden de la lista', () => {
+  it('ordena por proveedor, importe o fecha antes de paginar', async () => {
+    const marca = 'orden-prueba';
+    for (const [proveedor, baseCents] of [['Zeta', 100], ['Ágata', 300], ['beta', 200]] as const) await apuntar({ proveedor, baseCents, concepto: marca });
+    const lista = async (q: string) => (await call('GET', `${RUTA}?q=${marca}&${q}`)).json;
+    const quien = (l: Json) => l.gastos.map((g: Json) => g.proveedor);
+    // Sin tildes ni mayúsculas, y cada columna empieza por el sentido que más se pide.
+    expect(quien(await lista('orden=proveedor'))).toEqual(['Ágata', 'beta', 'Zeta']);
+    expect(quien(await lista('orden=total'))).toEqual(['Ágata', 'beta', 'Zeta']);
+    expect(quien(await lista('orden=base&sentido=asc'))).toEqual(['Zeta', 'beta', 'Ágata']);
+    expect(quien(await lista('orden=base&sentido=asc&porPagina=1&pagina=2'))).toEqual(['beta']);
+    // La categoría, por el nombre que se ve y no por su clave.
+    for (const [proveedor, categoria] of [['uno', 'autonomos'], ['dos', 'captacion'], ['tres', 'dominio']] as const) await apuntar({ proveedor, categoria, concepto: 'orden-categoria' });
+    expect((await call('GET', `${RUTA}?q=orden-categoria&orden=categoria`)).json.gastos.map((g: Json) => g.categoria)).toEqual(['captacion', 'autonomos', 'dominio']);
+    // Los totales son los del filtro entero, se ordene como se ordene.
+    const r = await lista('orden=proveedor&porPagina=1');
+    expect(r.totales.baseCents).toBe(600);
+    expect([r.orden, r.sentido]).toEqual(['proveedor', 'asc']);
+    expect((await lista('')).orden).toBe('fecha');
+    expect((await call('GET', `${RUTA}?orden=nif`)).status).toBe(400);
+  });
+});
