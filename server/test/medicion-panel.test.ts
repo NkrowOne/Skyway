@@ -257,6 +257,8 @@ describe('las consultas van en otro hilo', () => {
 
   it('pasado el plazo responde que elijas un periodo más corto, y la siguiente funciona; con demasiadas en espera, 503', async () => {
     const plazo = TOPES.consultaMs;
+    // Sin hilo en marcha: uno ya listo puede responder antes que un plazo de 0 ms.
+    await consultor.cerrar();
     TOPES.consultaMs = 0;
     const r = await llamar('GET', `/api/analytics/${web.id}`, admin);
     TOPES.consultaMs = plazo;
