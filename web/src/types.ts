@@ -708,6 +708,8 @@ export interface Product {
   mailboxes?: number;
   /** Producto con el que se contrata un buzón más. */
   extra_mailbox_product_id?: string | null;
+  /** Minutos de cambios: incluidos al mes en una cuota; los que cubre un pago único (60 = la hora de cambios). */
+  change_minutes?: number;
 }
 
 export interface Subscription {

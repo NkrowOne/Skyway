@@ -42,7 +42,7 @@ function deQuien(sub: SubscriptionRow, product: ProductRow | undefined): string 
  * del plan por defecto para abortar después con «divisas mezcladas». Una factura
  * tiene una sola moneda: contratar en otra sumaría céntimos sin conversión.
  */
-function workspaceCurrency(ws: WorkspaceRow): string {
+export function workspaceCurrency(ws: WorkspaceRow): string {
   const plan = ws.plan_id ? getPlan(ws.plan_id) : undefined;
   return (plan?.currency ?? getBillingProfile().currency).toUpperCase();
 }

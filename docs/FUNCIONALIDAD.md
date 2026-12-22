@@ -112,6 +112,7 @@ server/src/
   cuotaanual.ts         cuándo toca cobrar cada anualidad de una cuota de catálogo (también tras una pausa, y nunca dos veces)
   catalogoesquema.ts    catálogo por servicios: añade el tipo «Correo» a una base anterior (rehace la tabla una sola vez)
                         y da a cada producto el servicio que dice su nombre (§7.2.2)
+  minutoscuenta.ts      minutos de cambios y soporte incluidos, gastados y por cobrar de cada cuenta
   avisosbuzon.ts        aviso al cliente con un buzón al 80 % y al 95 % (opt-in `emailOnMailboxFull`)
   renovaciones.ts       renovaciones anuales: recordatorio al cliente 30 y 7 días antes (opt-in `emailOnRenewal`)
                         y renovación del dominio comprado solo tras cobrarla (§6.11.1)
@@ -4410,7 +4411,23 @@ Pruebas: `server/test/encargosweb.test.ts`.
 
 **Minutos de trabajo** (`minutostrabajo.ts`, tabla `minutos_trabajo`): una sola
 tabla para construcción, cambios y soporte, con la cuenta y el encargo o la
-solicitud. Hoy solo escriben en ella los encargos.
+solicitud. Escriben en ella los encargos y la ficha de la cuenta.
+
+**Minutos en la ficha** (`minutoscuenta.ts`, `routes/minutos.ts`, «Resumen y
+cuota» de la cuenta, solo administración): minutos de cambios y soporte
+incluidos, gastados y por cobrar de los últimos 12 meses (mes natural de
+Madrid, sin acumular).
+
+- Los incluidos salen de `change_minutes` de cada cuota contratada, desde su
+  alta. Un pago único con 60 minutos es la tarifa de la hora de cambios; el
+  catálogo solo admite uno a la venta.
+- Un fallo nuestro (`fallo`) y una duda por correo (`duda`) se anotan, pero no
+  gastan minutos ni se cobran. La construcción va en su presupuesto y no sale.
+- El exceso se cobra por tramos de 30 minutos. El cargo (`minutos_cargos`) lo
+  crea una persona, que confirma que el cliente conocía el precio
+  (`precioAvisado`); repetirlo solo cobra los tramos que falten, y un cargo
+  eliminado vuelve a quedar por cobrar. Sin tarifa no hay importe ni cargo.
+- Un bono de horas no se descuenta de forma automática.
 
 #### 6.9.5 Clave de los agentes (`agentesauth.ts`, `agentesvistas.ts`, `routes/agentes.ts`)
 
@@ -5310,6 +5327,10 @@ y el servicio del original.
 | POST | `/workspaces/:id/dominios-trasladados` | admin | añade un dominio ya trasladado a Nubimio y su cuota anual (`{dominio, unitCents?}`; 0 = incluido en un plan). Solo lee el registrador. 409 con `sin_contrato`, `sin_producto`, `moneda`, `dominio_existente`, `no_trasladado`, `traslado_en_curso`, `caducidad_proxima` o `cuotas_sin_cuadrar`; 502 `registrador_*` si no contesta |
 | PATCH | `/subscriptions/:subId` | admin | cambia cantidad/precio/estado (pausar, cancelar). La que cobra el exceso de una cuenta `ampliable` con el techo sobre la cuota no se pausa, cancela ni elimina (409 `overage_product_required`) |
 | DELETE | `/subscriptions/:subId` | admin | elimina la suscripción |
+| GET | `/workspaces/:id/minutos` | admin | minutos de cambios y soporte por mes (`incluidos`, `gastados`, `sinCobro`, `deMas`, `tramosPorCobrar`), precio del tramo y anotaciones |
+| POST | `/workspaces/:id/minutos` | admin | anota minutos (`{concepto: cambio\|soporte, minutos, referencia, quien?, motivo?: fallo\|duda, detalle?, dia?}`); repetir la `referencia` no suma dos veces |
+| DELETE | `/workspaces/:id/minutos/:apunte` | admin | elimina una anotación; `409 minutes_charged` si su mes tiene un cargo |
+| POST | `/workspaces/:id/minutos/cargo` | admin | pasa a un cargo pendiente los tramos por cobrar de un mes (`{mes, precioAvisado: true}`) |
 | POST | `/workspaces/:id/charges` | admin | añade un pago único al próximo ciclo (`{label?, qty?, unitCents?, taxRate?, productId?}`); con `productId` de catálogo autocompleta concepto, precio e IVA (una sola vez, no recurrente) |
 | DELETE | `/charges/:chargeId` | admin | cancela un cargo puntual pendiente |
 | POST | `/usage` | +access | ingesta idempotente de consumo IA/lógico (`{idempotencyKey, subjectType, subjectId, meter, quantity, ts?}`); exige acceso al workspace del sujeto |

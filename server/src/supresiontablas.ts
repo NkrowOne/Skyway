@@ -31,7 +31,7 @@ export const DESTINO_DE_TABLAS: Readonly<Record<string, readonly [Destino, strin
   altas_web: ['se_vacia', 'Negocio, municipio, buzones y enlaces; su historial se borra'],
   provision_jobs: ['se_vacia', 'Detalle de los servicios activados'],
   exportaciones: ['se_vacia', 'Se borra el ZIP; queda la fecha de la entrega'],
-  minutos_trabajo: ['se_vacia', 'Se separan de la cuenta, del encargo y de la solicitud; queda la cantidad, 24 meses'],
+  minutos_trabajo: ['se_vacia', 'Se separan de la cuenta, del encargo y de la solicitud; se vacía el detalle y queda la cantidad, 24 meses'],
   documentos: ['se_vacia', 'Se borran los que no prueban un contrato ni un pago; el contrato, 5 años; los pagos, 6'],
   // Prueba, contabilidad y medidas sin datos personales.
   supresiones: ['se_conserva', 'El propio registro de la supresión (art. 5.2 del RGPD)'],
@@ -46,6 +46,7 @@ export const DESTINO_DE_TABLAS: Readonly<Record<string, readonly [Destino, strin
   gastos: ['se_conserva', '6 años (art. 30 del Código de Comercio); la cuenta, solo por su código'],
   stripe_cobros: ['se_conserva', 'Contabilidad del cobro, sin datos personales'],
   cobros_retirados: ['se_conserva', 'Contabilidad del cobro, sin datos personales'],
+  minutos_cargos: ['se_conserva', 'Meses y tramos de los cargos por cambios, sin datos personales'],
   pending_charges: ['se_conserva', 'Conceptos por facturar, sin datos personales'],
   workspace_subscriptions: ['se_conserva', 'Qué se contrató y cuándo, sin datos personales'],
   workspace_plan_periods: ['se_conserva', 'Historial del plan, sin datos personales'],

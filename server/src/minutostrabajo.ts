@@ -5,7 +5,11 @@
  *
  * - `referencia` identifica el trabajo dentro de su encargo o solicitud:
  *   repetir una petición con la misma no suma dos veces.
- * - No guarda datos del cliente. Al suprimir la cuenta, la fila se separa de ella.
+ * - `motivo`: `fallo` (nuestro) y `duda` se anotan para conocer el coste, pero no
+ *   gastan lo incluido ni se cobran. Sin motivo, cuentan.
+ * - No guarda datos del cliente; `detalle` dice qué se hizo, sin nombres. Al
+ *   suprimir la cuenta, la fila se separa de ella y el detalle se vacía.
+ * - `minutos_cargos`: qué tramos de qué mes cobra cada cargo (`minutoscuenta.ts`).
  * - Se conservan 24 meses (`plazos.ts`).
  */
 import type Database from 'better-sqlite3';
@@ -14,6 +18,7 @@ import { id as newId } from './util';
 
 export type ConceptoMinutos = 'construccion' | 'cambio' | 'soporte';
 export type QuienMinutos = 'agente' | 'persona';
+export type MotivoSinCobro = 'fallo' | 'duda';
 
 export function crearEsquemaMinutos(db: Database.Database): void {
   db.exec(`
@@ -33,7 +38,20 @@ export function crearEsquemaMinutos(db: Database.Database): void {
     CREATE UNIQUE INDEX IF NOT EXISTS idx_minutos_solicitud ON minutos_trabajo(request_id, referencia);
     CREATE INDEX IF NOT EXISTS idx_minutos_cuenta ON minutos_trabajo(workspace_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_minutos_fecha ON minutos_trabajo(created_at);
+    -- Lo anotado en la ficha, sin encargo ni solicitud: repetir el envío no lo suma dos veces.
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_minutos_cuenta_ref ON minutos_trabajo(workspace_id, referencia)
+      WHERE encargo_id IS NULL AND request_id IS NULL;
+    CREATE TABLE IF NOT EXISTS minutos_cargos (
+      charge_id TEXT PRIMARY KEY REFERENCES pending_charges(id) ON DELETE CASCADE,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      mes TEXT NOT NULL,
+      tramos INTEGER NOT NULL CHECK (tramos > 0)
+    );
+    CREATE INDEX IF NOT EXISTS idx_minutos_cargos_mes ON minutos_cargos(workspace_id, mes);
   `);
+  const columnas = new Set((db.pragma('table_info(minutos_trabajo)') as { name: string }[]).map((c) => c.name));
+  if (!columnas.has('motivo')) db.exec("ALTER TABLE minutos_trabajo ADD COLUMN motivo TEXT CHECK (motivo IN ('fallo', 'duda'))");
+  if (!columnas.has('detalle')) db.exec("ALTER TABLE minutos_trabajo ADD COLUMN detalle TEXT NOT NULL DEFAULT ''");
 }
 
 export interface NuevosMinutos {
@@ -45,14 +63,18 @@ export interface NuevosMinutos {
   minutos: number;
   referencia: string;
   actor: string;
+  motivo?: MotivoSinCobro | null;
+  detalle?: string;
+  /** Cuándo se hizo el trabajo. Sin valor, ahora. */
+  cuando?: number;
 }
 
 /** Anota los minutos. Devuelve false si esa referencia ya estaba anotada. */
 export function registrarMinutos(m: NuevosMinutos): boolean {
   return (
     negocioRun(
-      `INSERT INTO minutos_trabajo (id, workspace_id, encargo_id, request_id, concepto, quien, minutos, referencia, actor, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+      `INSERT INTO minutos_trabajo (id, workspace_id, encargo_id, request_id, concepto, quien, minutos, referencia, actor, motivo, detalle, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
       newId('min'),
       m.workspaceId,
       m.encargoId ?? null,
@@ -62,14 +84,16 @@ export function registrarMinutos(m: NuevosMinutos): boolean {
       m.minutos,
       m.referencia,
       m.actor,
-      Date.now(),
+      m.motivo ?? null,
+      m.detalle ?? '',
+      m.cuando ?? Date.now(),
     ) === 1
   );
 }
 
 /** Supresión de la cuenta: queda cuánto se trabajó, sin forma de saber para quién. */
 export function separarMinutosDeCuenta(workspaceId: string): void {
-  negocioRun('UPDATE minutos_trabajo SET workspace_id = NULL, encargo_id = NULL, request_id = NULL, referencia = id WHERE workspace_id = ?', workspaceId);
+  negocioRun("UPDATE minutos_trabajo SET workspace_id = NULL, encargo_id = NULL, request_id = NULL, referencia = id, detalle = '' WHERE workspace_id = ?", workspaceId);
 }
 
 export function minutosDeEncargo(encargoId: string): Record<QuienMinutos, number> {
