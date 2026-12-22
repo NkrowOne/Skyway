@@ -4,8 +4,8 @@
  * 22-12-2026).
  *
  * - Lo que no pasa por la IA se decide antes de llamarla y con reglas fijas:
- *   datos de salud, despachos de abogados y todo lo que suene a reclamación. En
- *   la duda, lo lee una persona.
+ *   solicitudes sobre datos personales, datos de salud, despachos de abogados y
+ *   todo lo que suene a reclamación. En la duda, lo lee una persona.
  * - A la IA van el asunto y el texto. Nunca la dirección de quien escribe.
  * - El texto recibido es un dato: la respuesta solo puede ser una categoría, un
  *   resumen y un borrador, y nada de ello hace nada solo. Enviar es de una persona.
@@ -15,7 +15,7 @@
  * - Sin clave, con el tope alcanzado o si la IA falla, todo sigue a mano.
  */
 import { z } from 'zod';
-import { FilaRespuesta, USOS_BUZON, correosDe, type Correo } from './captacionrespuestas';
+import { FilaRespuesta, USOS_BUZON, correosDe, pideDerechosDeDatos, preguntaOrigen, type Correo } from './captacionrespuestas';
 import { contactoDe, dominioDe } from './captacionficha';
 import { getCaptacionOportunidad, getSetting, insertAlert, listProducts, listWorkspaces, negocioAll, negocioRun, resolveAlertsByDedupe } from './db';
 import { IaInternaError, estadoIaInterna, preguntarJson } from './iainterna';
@@ -25,7 +25,7 @@ import { safeParse } from './util';
 
 export const CATEGORIAS = ['interesado', 'pregunta', 'cambio', 'incidencia', 'baja', 'datos', 'queja', 'automatico', 'otro'] as const;
 export type Categoria = (typeof CATEGORIAS)[number];
-export type MotivoAMano = 'delicada' | 'legal' | 'ia';
+export type MotivoAMano = 'datos' | 'delicada' | 'legal' | 'ia';
 
 const POR_PASADA = 10;
 const MAX_INTENTOS = 3;
@@ -43,7 +43,9 @@ const RECLAMACION =
 const DESPACHO = /(abogad|bufete|letrad|procurador|jurid|legal|lawyer|attorney|notari)/;
 
 /** Por qué ese correo lo lee una persona y no la IA; null si puede pasar. */
-export function motivoAMano(c: Pick<Correo, 'asunto' | 'texto' | 'de'>, contexto: readonly string[]): MotivoAMano | null {
+export function motivoAMano(c: Pick<Correo, 'asunto' | 'texto' | 'de' | 'para'>, contexto: readonly string[]): MotivoAMano | null {
+  // Lo primero: tiene plazo legal, también si además reclama.
+  if (pideDerechosDeDatos(c)) return 'datos';
   const texto = sinTildes(`${c.asunto}\n${c.texto}`);
   if (RECLAMACION.test(texto)) return 'legal';
   if (SALUD.test(texto) || DESPACHO.test(sinTildes([dominioDe(c.de), ...contexto].join('\n')))) return 'delicada';
@@ -154,7 +156,7 @@ Borrador:
 
 Datos del servicio:
 - La web y correo profesional incluye una web de una página, el alojamiento y un buzón. Se puede usar el dominio que ya tiene el negocio.
-- La renovación anual incluye la del dominio solo si lo registró Nubimio.
+- La renovación anual incluye el alojamiento y el correo. El dominio que registra Nubimio se paga aparte cada año, al precio de «Precios vigentes».
 - Se paga con tarjeta o por transferencia.
 - Darse de baja del servicio no tiene coste, y el cliente conserva su dominio y sus datos.`;
 
@@ -194,9 +196,14 @@ function firma(): string {
 const CONFIRMAR_BAJA =
   'Buenos días:\n\nNo volveremos a escribirle y retiraremos la propuesta de web que preparamos. Guardamos solo lo imprescindible para recordar que no debemos contactarle. Disculpe las molestias.';
 
-/** El texto con el que se abre la respuesta: el borrador, si lo hay, con la firma. */
-export function textoInicial(f: Pick<FilaRespuesta, 'borrador' | 'tipo'>): string {
-  const borrador = descifrarSecreto(f.borrador) ?? (f.tipo === 'baja' ? CONFIRMAR_BAJA : 'Buenos días:\n');
+/** Respuesta fija de Legal (22-12-2026). Lo que va entre corchetes lo completa una persona: sin eso no se envía. */
+const ORIGEN_DEL_CORREO =
+  'Hola:\n\nLa dirección es la que tu negocio publica como contacto en [su web o su ficha: dirección y fecha]. La hemos usado solo para enviarte esta propuesta, con base en nuestro interés legítimo en presentar nuestros servicios a negocios. Si lo deseas, eliminamos tus datos y no volvemos a escribirte; guardaremos solo lo imprescindible para recordar esa petición. Más información y tus derechos: nubimio.com/privacidad.';
+
+/** El texto con el que se abre la respuesta: el borrador, si lo hay, o el texto fijo que le toque, con la firma. */
+export function textoInicial(f: Pick<FilaRespuesta, 'borrador' | 'tipo' | 'uso'>, c?: Pick<Correo, 'asunto' | 'texto'>): string {
+  const fijo = f.tipo === 'baja' ? CONFIRMAR_BAJA : f.uso === 'captacion' && c && preguntaOrigen(c) ? ORIGEN_DEL_CORREO : 'Buenos días:\n';
+  const borrador = descifrarSecreto(f.borrador) ?? fijo;
   return `${borrador}\n\n${firma()}`;
 }
 
