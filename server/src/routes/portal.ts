@@ -48,6 +48,7 @@ import { portalAiSummary } from '../portalai';
 import { countPendingProvisionJobs, runProvisionJobs } from '../provision';
 import { consumoDeCuenta, effectiveQuota, workspaceAllocation, workspacePlan } from '../quota';
 import { ID_DOCUMENTOS, LegalError, comprobarVersionesVistas, estadoLegalDe, registrarAceptacionesLegales } from '../legal';
+import { confirmarLegalConLaWeb } from '../legalweb';
 import { portalAudit, portalAuth, portalClient, portalError, portalOwner, requirePortalOwner } from '../portalauth';
 import { portalRequestSummaries, createRequest } from '../requests';
 import {
@@ -510,6 +511,13 @@ function quoteActionRoutes(
     if (!q) return quoteNotFound(reply);
     const body = parseBody(acceptSchema, req.body, reply);
     if (!body) return reply;
+    try {
+      await confirmarLegalConLaWeb();
+    } catch (err) {
+      if (err instanceof LegalError) return portalError(reply, err.status, err.code, err.message);
+      throw err;
+    }
+    // Se ha esperado a la web: el presupuesto puede haber cambiado, y `acceptQuote` lo relee.
     const result = acceptQuote(q, body, actorFor(req, via));
     const view = portalQuoteView(result.quote);
     portalAudit(req, 'portal_quote_accepted', { type: 'quote', id: view.id, detail: `${view.number} v${body.version} · ${body.name}` });
@@ -767,6 +775,7 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
       const ws = req.portalWorkspace!;
       let docs;
       try {
+        await confirmarLegalConLaWeb();
         docs = comprobarVersionesVistas(body.versions);
       } catch (err) {
         if (err instanceof LegalError) return portalError(reply, err.status, err.code, err.message);

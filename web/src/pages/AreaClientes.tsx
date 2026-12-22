@@ -1054,13 +1054,27 @@ interface DocumentoLegal {
   avisada: { version: string; at: number } | null;
 }
 
+interface DocumentosLegalesDatos {
+  documentos: DocumentoLegal[];
+  configurado: boolean;
+  web: { activo: boolean; enlazada: boolean; leidaAt: number | null; error: string | null };
+}
+
 /**
  * Lo que el cliente acepta al contratar, con la casilla del presupuesto o en el
  * Área de clientes. Sin versión y dirección no se puede aceptar ningún
- * presupuesto. El texto lo publica la web de Nubimio.
+ * presupuesto. El texto lo publica la web de Nubimio, y la versión se lee de ella.
  */
 function DocumentosLegales() {
-  const q = useQuery({ queryKey: ['legal-documentos'], queryFn: () => api.get<{ documentos: DocumentoLegal[]; configurado: boolean }>('/legal/documentos') });
+  const q = useQuery({ queryKey: ['legal-documentos'], queryFn: () => api.get<DocumentosLegalesDatos>('/legal/documentos') });
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const automatico = useMutation({
+    mutationFn: (activo: boolean) => api.put<DocumentosLegalesDatos>('/legal/web', { activo }),
+    onSuccess: (r) => queryClient.setQueryData(['legal-documentos'], r),
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
+  const web = q.data?.web;
   const docs = q.data?.documentos ?? [];
   return (
     <section id="documentos-legales" className="card scroll-mt-20">
@@ -1085,6 +1099,24 @@ function DocumentosLegales() {
               <AlertTriangle size={15} className="mt-0.5 shrink-0 text-warn" aria-hidden />
               Mientras falte la versión o la dirección de alguno, los clientes no pueden aceptar presupuestos.
             </p>
+          )}
+          {web && (
+            <div className="flex flex-col gap-1.5">
+              <Toggle checked={web.activo} disabled={automatico.isPending} onChange={(v) => automatico.mutate(v)} label="Leer la versión de la web" />
+              <p className="text-xs leading-5 text-subtle">
+                {!web.activo
+                  ? 'La versión se pone a mano, y tiene que ser la misma que enseña la web.'
+                  : web.leidaAt
+                    ? `Última lectura: ${fecha(web.leidaAt)}. Una versión nueva se aplica sola a quien acepte desde entonces.`
+                    : 'Todavía no se ha podido leer. Hasta entonces vale la versión puesta a mano.'}
+              </p>
+              {web.activo && web.error && (
+                <p className="flex items-start gap-2 text-xs leading-5">
+                  <AlertTriangle size={14} className="mt-0.5 shrink-0 text-warn" aria-hidden />
+                  {web.error}.{web.enlazada ? ' Hasta que se lea bien, los clientes no pueden aceptar presupuestos.' : ''}
+                </p>
+              )}
+            </div>
           )}
           {docs.map((d) => (
             <DocumentoLegalForm key={d.id} doc={d} />

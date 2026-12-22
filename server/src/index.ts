@@ -1,5 +1,6 @@
 import { iniciarRepasoCuadreStripe } from './stripecuadre';
 import { iniciarRepasoQonto } from './transferencias';
+import { iniciarLegalWeb } from './legalweb';
 import { FastifyInstance } from 'fastify';
 import { buildApp } from './app';
 import { fireAlert } from './alerts';
@@ -138,6 +139,8 @@ async function main(): Promise<void> {
   iniciarRepasoCuadreStripe();
   // Transferencias recibidas en Qonto: se leen cada 10 minutos (y al llegar su aviso).
   iniciarRepasoQonto();
+  // Versión de los documentos legales: se lee de la web al arrancar y cada 15 minutos.
+  iniciarLegalWeb();
   auditSystem('server_started', `v${config.version}`);
 
   installProcessHandlers(app);

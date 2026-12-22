@@ -1,0 +1,334 @@
+/**
+ * La versión vigente de los documentos legales se lee de la web de Nubimio,
+ * que es quien publica el texto: nadie la copia a mano.
+ *
+ * - Se lee `/publicado.json` (versión de cada documento) y la página del texto,
+ *   en la dirección que un administrador guardó con su sesión. La respuesta no
+ *   puede cambiar a dónde se pregunta, y no se siguen redirecciones.
+ * - Solo se adopta una versión mayor, con formato N o N.N, sin saltar más de
+ *   una versión mayor (un 999.0 por error dejaría fuera todas las siguientes) y
+ *   si la página del texto enseña esa misma versión.
+ * - De cada versión se guarda el texto y su SHA-256 en `textos_legales`: es lo
+ *   que el cliente aceptó, aunque la web cambie después.
+ * - Antes de cada aceptación se vuelve a preguntar. Si la web no contesta, no se
+ *   acepta: nadie firma una versión que no se ha podido confirmar. Hasta la
+ *   primera lectura buena (una web que aún no publica `/publicado.json`) manda
+ *   la versión puesta a mano, como antes.
+ * - Una versión nueva vale para quien la acepta. Los demás clientes siguen con
+ *   la suya hasta el aviso de 30 días, que se envía desde el panel.
+ */
+import crypto from 'crypto';
+import { z } from 'zod';
+import { auditSystem } from './audit';
+import { getPortalSettings, notifyAdmin } from './brandmail';
+import { getSetting, negocioAll, negocioGet, negocioRun, setSetting, transaction } from './db';
+import { DocumentoLegal, DocumentoLegalId, LegalError, getDocumentosLegales, guardarDocumentoLegal } from './legal';
+import { safeParse } from './util';
+
+const AJUSTE = 'legal_web';
+const PLAZO_MS = 5_000;
+const REPASO_MS = 15 * 60_000;
+/** Una aceptación la puede provocar cualquiera con un enlace: no se pregunta a la web más de una vez por minuto. */
+const VIGENCIA_MS = 60_000;
+const MAX_JSON = 100_000;
+const MAX_PAGINA = 1_000_000;
+
+interface Guardado {
+  /** Apagado: la versión se pone a mano. Encendido si no se dice otra cosa. */
+  activo?: boolean;
+  /** Primera lectura buena: desde entonces una aceptación exige confirmar la versión. */
+  enlazada?: boolean;
+  /** Última lectura buena. */
+  leidaAt?: number;
+  error?: string;
+}
+
+export interface EstadoLegalWeb {
+  activo: boolean;
+  enlazada: boolean;
+  leidaAt: number | null;
+  error: string | null;
+}
+
+function leerAjuste(): Guardado {
+  const raw = safeParse<unknown>(getSetting(AJUSTE), {});
+  return raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Guardado) : {};
+}
+
+function guardarAjuste(cambios: Guardado): void {
+  setSetting(AJUSTE, JSON.stringify({ ...leerAjuste(), ...cambios }));
+}
+
+export function estadoLegalWeb(): EstadoLegalWeb {
+  const g = leerAjuste();
+  return { activo: g.activo !== false, enlazada: g.enlazada === true, leidaAt: g.leidaAt ?? null, error: g.error || null };
+}
+
+export function activarLegalWeb(activo: boolean): EstadoLegalWeb {
+  guardarAjuste({ activo });
+  ultima = null;
+  return estadoLegalWeb();
+}
+
+// ---------- leer la web ----------
+
+const publicadoSchema = z.object({
+  documentos: z.array(z.object({ id: z.string().max(40), version: z.string().max(40), ruta: z.string().max(200) })).max(20),
+});
+
+/** Un fallo que no es de red: algo no cuadra y lo tiene que mirar una persona. */
+class Incoherencia extends Error {}
+
+const sinWww = (host: string): string => host.replace(/^www\./, '');
+
+/**
+ * La página de un documento en la dirección pública de la web. La guardada
+ * puede ir sin «www», que solo redirige: se pregunta a la definitiva, siempre
+ * que sea el mismo dominio.
+ */
+function paginaDe(doc: DocumentoLegal, origen: URL): URL {
+  const guardada = new URL(doc.url);
+  if (sinWww(guardada.host) !== sinWww(origen.host)) {
+    throw new Incoherencia(`La dirección de «${doc.titulo}» no es del dominio de la web (${origen.host}).`);
+  }
+  return new URL(guardada.pathname, origen.origin);
+}
+
+async function descargar(url: URL, tope: number): Promise<string> {
+  const res = await fetch(url, {
+    redirect: 'manual',
+    signal: AbortSignal.timeout(PLAZO_MS),
+    headers: { 'user-agent': 'Skyway (documentos legales)' },
+  });
+  if (res.status !== 200 || !res.body) {
+    await res.body?.cancel().catch(() => undefined);
+    throw new Error(`${url.pathname} responde ${res.status}`);
+  }
+  const trozos: Uint8Array[] = [];
+  let total = 0;
+  const lector = res.body.getReader();
+  for (;;) {
+    const { done, value } = await lector.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > tope) {
+      await lector.cancel().catch(() => undefined);
+      throw new Error(`${url.pathname} ocupa demasiado`);
+    }
+    trozos.push(value);
+  }
+  return Buffer.concat(trozos).toString('utf8');
+}
+
+const ENTIDADES: Record<string, string> = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+
+/** El texto del contenido principal de la página, sin etiquetas y con los espacios normalizados. */
+export function textoDePagina(html: string): string {
+  const desde = html.search(/<main[\s>]/i);
+  const hasta = html.lastIndexOf('</main>');
+  if (desde < 0 || hasta < desde) return '';
+  return html
+    .slice(desde, hasta)
+    .replace(/<(script|style|nav)\b[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&(?:#(\d{1,7})|#x([0-9a-f]{1,6})|([a-z]+));/gi, (todo, dec, hex, nombre) => {
+      if (nombre) return ENTIDADES[String(nombre).toLowerCase()] ?? todo;
+      const punto = dec ? Number(dec) : parseInt(hex, 16);
+      return punto <= 0x10ffff ? String.fromCodePoint(punto) : ' ';
+    })
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const partes = (version: string): [number, number] | null => {
+  const m = /^(\d{1,3})(?:\.(\d{1,3}))?$/.exec(version);
+  return m ? [Number(m[1]), Number(m[2] ?? 0)] : null;
+};
+
+/** <0 si `a` es anterior a `b`; null si alguna no tiene el formato N o N.N. */
+export function compararVersiones(a: string, b: string): number | null {
+  const x = partes(a);
+  const y = partes(b);
+  return x && y ? x[0] - y[0] || x[1] - y[1] : null;
+}
+
+interface Leido {
+  doc: DocumentoLegal;
+  version: string;
+  texto: string;
+  huella: string;
+  nueva: boolean;
+}
+
+async function leerDocumento(doc: DocumentoLegal, origen: URL, publicados: z.infer<typeof publicadoSchema>['documentos']): Promise<Leido> {
+  const pagina = paginaDe(doc, origen);
+  const publicado = publicados.find((p) => p.id === doc.id);
+  if (!publicado) throw new Incoherencia(`La web no publica «${doc.titulo}».`);
+  if (publicado.ruta !== pagina.pathname) throw new Incoherencia(`La web publica «${doc.titulo}» en otra dirección (${publicado.ruta}).`);
+  const { version } = publicado;
+  const orden = compararVersiones(version, doc.version);
+  if (orden === null) throw new Incoherencia(`La versión de «${doc.titulo}» no se puede comparar: la web dice ${version} y Skyway, ${doc.version}.`);
+  if (orden < 0) throw new Incoherencia(`La web publica la versión ${version} de «${doc.titulo}», anterior a la vigente (${doc.version}).`);
+  if (partes(version)![0] - partes(doc.version)![0] > 1) {
+    throw new Incoherencia(`La web publica la versión ${version} de «${doc.titulo}» y la vigente es la ${doc.version}: es un salto demasiado grande.`);
+  }
+  const texto = textoDePagina(await descargar(pagina, MAX_PAGINA));
+  // La página y /publicado.json pueden ser de dos despliegues distintos durante unos segundos.
+  if (!new RegExp(`versión:? ${version.replace('.', '\\.')}(?![0-9.]*[0-9])`, 'i').test(texto)) {
+    throw new Error(`${pagina.pathname} no enseña la versión ${version}`);
+  }
+  return { doc, version, texto, huella: crypto.createHash('sha256').update(texto).digest('hex'), nueva: orden > 0 };
+}
+
+// ---------- guardar lo leído ----------
+
+/** La huella del último texto leído de esa versión; vacía si no se ha leído ninguno. */
+export function huellaVigente(documento: DocumentoLegalId, version: string): string {
+  return (
+    negocioGet<{ huella: string }>(
+      'SELECT huella FROM textos_legales WHERE documento = ? AND version = ? ORDER BY at DESC, rowid DESC LIMIT 1',
+      documento,
+      version,
+    )?.huella ?? ''
+  );
+}
+
+export function textoLegal(huella: string): { documento: DocumentoLegalId; version: string; texto: string; at: number } | undefined {
+  return negocioGet('SELECT documento, version, texto, at FROM textos_legales WHERE huella = ? ORDER BY at DESC LIMIT 1', huella);
+}
+
+/** Cuentas cuya última aceptación del documento es de otra versión: siguen con ella hasta el aviso de 30 días. */
+function cuentasConOtraVersion(documento: DocumentoLegalId, version: string): number {
+  return negocioAll(
+    `SELECT workspace_id FROM aceptaciones_legales WHERE documento = ?
+      GROUP BY workspace_id HAVING SUM(version = ?) = 0`,
+    documento,
+    version,
+  ).length;
+}
+
+function guardarLeido(leidos: Leido[]): { nuevas: Leido[]; cambiadas: Leido[] } {
+  const nuevas: Leido[] = [];
+  const cambiadas: Leido[] = [];
+  transaction(() => {
+    for (const l of leidos) {
+      const antes = huellaVigente(l.doc.id, l.version);
+      if (antes !== l.huella) {
+        // Vuelve un texto que ya se guardó: pasa a ser el último, sin otra copia.
+        negocioRun(
+          `INSERT INTO textos_legales (documento, version, huella, texto, url, at) VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT (documento, version, huella) DO UPDATE SET at = excluded.at`,
+          l.doc.id,
+          l.version,
+          l.huella,
+          l.texto,
+          l.doc.url,
+          Date.now(),
+        );
+        if (antes && !l.nueva) cambiadas.push(l);
+      }
+      if (l.nueva) {
+        guardarDocumentoLegal(l.doc.id, { version: l.version, url: l.doc.url });
+        nuevas.push(l);
+      }
+    }
+  });
+  return { nuevas, cambiadas };
+}
+
+function avisar({ nuevas, cambiadas }: { nuevas: Leido[]; cambiadas: Leido[] }): void {
+  for (const l of nuevas) {
+    auditSystem('legal_version_adoptada', `${l.doc.titulo} · versión ${l.doc.version} → ${l.version} · leída de la web`, { type: 'legal', id: l.doc.id });
+    const pendientes = cuentasConOtraVersion(l.doc.id, l.version);
+    void notifyAdmin({
+      type: 'legal_version',
+      dedupeKey: `legal:${l.doc.id}:${l.version}`,
+      subject: `«${l.doc.titulo}»: vigente la versión ${l.version}`,
+      heading: `Vigente la versión ${l.version} de «${l.doc.titulo}»`,
+      paragraphs: [
+        'Skyway la ha leído de la web y es la que aceptan los clientes desde ahora.',
+        ...(pendientes
+          ? ['Los clientes que aceptaron otra versión siguen con la suya hasta 30 días después del aviso, que se envía desde el Área de clientes de Skyway.']
+          : []),
+      ],
+      details: [{ label: 'Clientes con otra versión', value: String(pendientes) }],
+    });
+  }
+  for (const l of cambiadas) {
+    auditSystem('legal_texto_cambiado', `${l.doc.titulo} · versión ${l.version} · ${l.huella.slice(0, 12)}`, { type: 'legal', id: l.doc.id });
+    void notifyAdmin({
+      type: 'legal_version',
+      dedupeKey: `legal:${l.doc.id}:${l.version}:${l.huella}`,
+      subject: `«${l.doc.titulo}» ha cambiado sin subir la versión`,
+      heading: `«${l.doc.titulo}» ha cambiado sin subir la versión`,
+      paragraphs: [`La página ya no dice lo mismo que cuando se publicó la versión ${l.version}. Se ha guardado la copia nueva. Si han cambiado las cláusulas o los subencargados, hay que publicar una versión nueva.`],
+    });
+  }
+}
+
+// ---------- sincronizar ----------
+
+let ultima: { at: number; ok: boolean } | null = null;
+let enCurso: Promise<boolean> | null = null;
+
+async function leerYGuardar(): Promise<boolean> {
+  try {
+    const base = getPortalSettings().publicUrl;
+    const docs = getDocumentosLegales();
+    if (!base || docs.some((d) => !d.version || !d.url)) throw new Error('Faltan la dirección de la web o la de algún documento');
+    const origen = new URL(base);
+    if (origen.protocol !== 'https:') throw new Error('La dirección de la web no es https');
+    const { documentos } = publicadoSchema.parse(JSON.parse(await descargar(new URL('/publicado.json', origen.origin), MAX_JSON)));
+    // Los dos o ninguno: el cliente los acepta juntos.
+    const leidos = await Promise.all(docs.map((d) => leerDocumento(d, origen, documentos)));
+    avisar(guardarLeido(leidos));
+    guardarAjuste({ enlazada: true, leidaAt: Date.now(), error: '' });
+    return true;
+  } catch (err) {
+    const error = err instanceof z.ZodError || err instanceof SyntaxError ? '/publicado.json no tiene el formato esperado' : err instanceof Error ? err.message : String(err);
+    guardarAjuste({ error: error.replace(/\.$/, '').slice(0, 300) });
+    if (err instanceof Incoherencia) {
+      void notifyAdmin({
+        type: 'legal_version',
+        dedupeKey: `legal:incoherencia:${crypto.createHash('sha256').update(error).digest('hex').slice(0, 16)}`,
+        subject: 'Los documentos legales de la web no cuadran con Skyway',
+        heading: 'Los documentos legales de la web no cuadran con Skyway',
+        paragraphs: [error, 'Mientras no se corrija, los clientes no pueden aceptar presupuestos.'],
+      });
+    }
+    return false;
+  }
+}
+
+/** Lee la web y adopta lo que toque. Una lectura a la vez; quien llega mientras tanto espera a la misma. */
+export function sincronizarLegalWeb(vigenciaMs = 0): Promise<boolean> {
+  if (!estadoLegalWeb().activo) return Promise.resolve(false);
+  if (enCurso) return enCurso;
+  if (ultima && Date.now() - ultima.at < vigenciaMs) return Promise.resolve(ultima.ok);
+  enCurso = leerYGuardar()
+    .then((ok) => {
+      ultima = { at: Date.now(), ok };
+      return ok;
+    })
+    .finally(() => {
+      enCurso = null;
+    });
+  return enCurso;
+}
+
+/**
+ * Antes de una aceptación: la versión vigente es la que publica la web en este
+ * momento. Va delante de `comprobarVersionesVistas`, que compara con ella lo
+ * que ha visto el cliente.
+ */
+export async function confirmarLegalConLaWeb(): Promise<void> {
+  const { activo, enlazada } = estadoLegalWeb();
+  if (!activo || !enlazada) return;
+  if (await sincronizarLegalWeb(VIGENCIA_MS)) return;
+  throw new LegalError(503, 'legal_unavailable', 'No se han podido comprobar las condiciones vigentes. Inténtelo de nuevo en unos minutos.');
+}
+
+export function iniciarLegalWeb(): void {
+  void sincronizarLegalWeb();
+  setInterval(() => void sincronizarLegalWeb(), REPASO_MS).unref();
+}
