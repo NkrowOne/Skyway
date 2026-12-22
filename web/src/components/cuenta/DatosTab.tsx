@@ -1,9 +1,10 @@
 import { useState } from 'react';
+import type { EstadoOfertas } from '../../types';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Check, Circle, Download } from 'lucide-react';
 import { api } from '../../api';
-import { EstadoDatos, Exportacion, Supresion, Via, pasosDe, pideRenuncia, queQueda, textoFin, viasPosibles } from '../../datosCliente';
+import { ESTADO_OFERTAS, EstadoDatos, Exportacion, Supresion, Via, avisoArchivados, pasosDe, pideRenuncia, queQueda, textoFin, textoOfertas, textoStripe, viasPosibles } from '../../datosCliente';
 import { fmtBytes, fmtDate, fmtDateTime } from '../../utils';
 import { Button, ErrorState, Field, Modal, Section, Skeleton, StatusBadge, useToast } from '../ui';
 
@@ -20,7 +21,7 @@ const ESTADO_COPIA = {
   caducada: { tone: 'neutral', label: 'Caducada' },
 } as const;
 
-export function DatosTab({ workspaceId, nombre, onChanged }: { workspaceId: string; nombre: string; onChanged: () => void }) {
+export function DatosTab({ workspaceId, nombre, ofertas, onChanged }: { workspaceId: string; nombre: string; ofertas: EstadoOfertas; onChanged: () => void }) {
   const estado = useQuery({
     queryKey: ['supresion', workspaceId],
     queryFn: () => api.get<EstadoDatos>(`/workspaces/${workspaceId}/supresion`),
@@ -36,10 +37,68 @@ export function DatosTab({ workspaceId, nombre, onChanged }: { workspaceId: stri
   const e = estado.data;
   return (
     <div className="flex flex-col gap-5">
+      {!e.supresion && <Ofertas workspaceId={workspaceId} ofertas={ofertas} onChanged={onChanged} />}
       {!e.supresion && <Copias workspaceId={workspaceId} />}
       {!e.supresion && <FinContrato workspaceId={workspaceId} nombre={nombre} estado={e} onChanged={onChanged} />}
       <SupresionDatos workspaceId={workspaceId} nombre={nombre} estado={e} onChanged={onChanged} />
     </div>
+  );
+}
+
+/** «Sin ofertas»: solo cambia a petición del cliente, y queda anotado cómo lo pidió. */
+function Ofertas({ workspaceId, ofertas, onChanged }: { workspaceId: string; ofertas: EstadoOfertas; onChanged: () => void }) {
+  const toast = useToast();
+  const [abierto, setAbierto] = useState(false);
+  const [peticion, setPeticion] = useState('');
+  const bloquear = ofertas.state !== 'sin_ofertas';
+  const cerrar = () => {
+    setAbierto(false);
+    setPeticion('');
+  };
+  const cambiar = useMutation({
+    mutationFn: () => api.put(`/workspaces/${workspaceId}/offers`, { rejected: bloquear, request: peticion.trim() }),
+    onSuccess: () => {
+      cerrar();
+      toast('Petición del cliente guardada', 'ok');
+      onChanged();
+    },
+    onError: (err: Error) => toast(err.message, 'err'),
+  });
+  const titulo = bloquear ? 'Bloquear ofertas' : 'Permitir ofertas';
+  return (
+    <Section title="Ofertas de otros servicios" description="No afecta a los correos del servicio: facturas, avisos y renovaciones.">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm text-sub">
+          <StatusBadge tone={ESTADO_OFERTAS[ofertas.state].tone} label={ESTADO_OFERTAS[ofertas.state].label} />
+          <span>{textoOfertas(ofertas)}</span>
+        </div>
+        <Button size="sm" variant="secondary" onClick={() => setAbierto(true)}>
+          {titulo}
+        </Button>
+      </div>
+      <Modal open={abierto} onClose={cerrar} title={titulo}>
+        <form
+          className="flex flex-col gap-4"
+          onSubmit={(ev) => {
+            ev.preventDefault();
+            cambiar.mutate();
+          }}
+        >
+          <p className="text-sm text-sub">Este cambio requiere una petición del cliente.</p>
+          <Field label="Petición del cliente" hint="Fecha y vía, por ejemplo: correo del 5 de enero. Sin datos personales.">
+            <input className="input" value={peticion} onChange={(ev) => setPeticion(ev.target.value)} maxLength={200} required minLength={5} />
+          </Field>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="secondary" onClick={cerrar}>
+              Cancelar
+            </Button>
+            <Button type="submit" loading={cambiar.isPending} disabled={peticion.trim().length < 5}>
+              Guardar
+            </Button>
+          </div>
+        </form>
+      </Modal>
+    </Section>
   );
 }
 
@@ -159,6 +218,7 @@ function SupresionDatos({ workspaceId, nombre, estado, onChanged }: { workspaceI
   const via = elegida ?? vias[0].key;
   const [renuncia, setRenuncia] = useState('');
   const conRenuncia = pideRenuncia(estado);
+  const archivados = avisoArchivados(estado.archivadosQueSeBorran);
 
   const suprimir = useMutation({
     mutationFn: (confirm: string) =>
@@ -188,6 +248,11 @@ function SupresionDatos({ workspaceId, nombre, estado, onChanged }: { workspaceI
             <StatusBadge tone={s.estado === 'hecha' ? 'ok' : 'warn'} label={s.estado === 'hecha' ? 'Terminada' : 'Pendiente'} />
             <span>{s.hechaEn ? `Suprimidos el ${fmtDate(s.hechaEn)}` : `Pedida el ${fmtDate(s.pedidaEn)}`}</span>
             {s.certificadoEn && <span>Certificado enviado el {fmtDate(s.certificadoEn)}</span>}
+            {s.certificadoEnEspera && (
+              <Link to="/client-area#certificados" className="font-medium text-acc-soft hover:underline">
+                Certificado en espera
+              </Link>
+            )}
           </div>
           <ul className="flex flex-wrap gap-x-4 gap-y-1">
             {pasosDe(s).map((p) => (
@@ -203,6 +268,7 @@ function SupresionDatos({ workspaceId, nombre, estado, onChanged }: { workspaceI
           ) : (
             <p>{queQueda(s)}</p>
           )}
+          {textoStripe(s) && <p>{textoStripe(s)}</p>}
         </div>
       </Section>
     );
@@ -233,6 +299,7 @@ function SupresionDatos({ workspaceId, nombre, estado, onChanged }: { workspaceI
         onConfirm={(confirm) => suprimir.mutate(confirm)}
       >
         <p>Se borran los buzones con su correo, los proyectos con sus bases de datos y los datos personales. No se puede deshacer. Las copias externas caducan en 7 meses como máximo.</p>
+        {archivados && <p>{archivados}</p>}
         <Field label="Solicitante">
           <select className="input" value={via} onChange={(ev) => setElegida(ev.target.value as Via)}>
             {vias.map((v) => (

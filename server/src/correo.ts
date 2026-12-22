@@ -548,9 +548,11 @@ export interface MailMeta {
    * se genera una aleatoria por envío.
    */
   idempotencyKey?: string;
+  /** Sale por Mailway o no sale: el SMTP de respaldo cambiaría el remitente. */
+  sinRespaldo?: boolean;
 }
 
-export type DeliverResult = { ok: true; transport: MailTransport } | { ok: false; error: string };
+export type DeliverResult = { ok: true; transport: MailTransport; messageId?: string } | { ok: false; error: string };
 
 /** Nombre y respuesta de la marca. Importado de forma diferida: `brandmail.ts` importa este módulo. */
 async function marcaDelCorreo(): Promise<{ fromName: string; replyTo: string }> {
@@ -601,7 +603,7 @@ export async function deliverMail(msg: MailMessage, meta: MailMeta): Promise<Del
 
   try {
     const transporte = getMailTransport();
-    const permiteRespaldo = getFallbackSmtp() && smtpConfigured();
+    const permiteRespaldo = !meta.sinRespaldo && getFallbackSmtp() && smtpConfigured();
     const marca = await marcaDelCorreo();
 
     if (transporte === 'mailway') {
@@ -611,7 +613,7 @@ export async function deliverMail(msg: MailMessage, meta: MailMeta): Promise<Del
       } else {
         intento = await enviarPorMailway(msg, meta, marca);
       }
-      if (intento.ok) return final({ ok: true, transport: 'mailway' }, 'mailway', intento.messageId);
+      if (intento.ok) return final({ ok: true, transport: 'mailway', ...(intento.messageId ? { messageId: intento.messageId } : {}) }, 'mailway', intento.messageId);
       if ((intento.reintentable || intento.respaldo) && permiteRespaldo) {
         const smtp = await enviarPorSmtp(msg, marca.fromName);
         if (smtp.ok) return final({ ok: true, transport: 'smtp' }, 'smtp', null, `Mailway falló (${intento.error.slice(0, 200)}); enviado por SMTP.`);
@@ -620,6 +622,7 @@ export async function deliverMail(msg: MailMessage, meta: MailMeta): Promise<Del
       return final({ ok: false, error: intento.error }, 'mailway');
     }
 
+    if (meta.sinRespaldo) return final({ ok: false, error: 'El envío por Mailway no está activo.' }, 'smtp');
     if (!smtpConfigured()) return final({ ok: false, error: 'No hay servidor de correo configurado en Contabilidad.' }, 'smtp');
     const smtp = await enviarPorSmtp(msg, marca.fromName);
     return smtp.ok ? final({ ok: true, transport: 'smtp' }, 'smtp') : final({ ok: false, error: smtp.error }, 'smtp');

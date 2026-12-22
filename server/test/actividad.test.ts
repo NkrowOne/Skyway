@@ -322,6 +322,22 @@ describe('actividad en el portal', () => {
     for (const c of categorias) expect(['quote', 'billing', 'mail', 'ai', 'service', 'team', 'account', 'request', 'email']).toContain(c);
   });
 
+  it('una web o un dominio en preparación no salen como servicio activado, ni el correo que los acompaña', async () => {
+    const alta = (id: string, kind: string, quote: string) =>
+      negocioRun("INSERT INTO provision_jobs (id, workspace_id, quote_id, kind, payload, status, created_at, updated_at, done_at) VALUES (?, ?, ?, ?, ?, 'done', 1, 1, 1)", id, wsT.id, quote, kind, JSON.stringify({ label: id }));
+    alta('alta-web', 'web', 'qa');
+    alta('alta-mail', 'mail', 'qa');
+    alta('mail-solo', 'mail', 'qb');
+    try {
+      for (const r of [await call('GET', `${url()}?limit=100`, portal(ownerT)), await call('GET', `/api/workspaces/${wsT.id}/timeline?limit=100`, adminToken)]) {
+        const titulo = (id: string) => r.json.items.find((i: Json) => i.id === `job-ok:${id}`).title;
+        expect(['alta-web', 'alta-mail', 'mail-solo', 'pj1'].map(titulo)).toEqual(['Servicio en preparación', 'Servicio en preparación', 'Servicio activado', 'Servicio activado']);
+      }
+    } finally {
+      negocioRun("DELETE FROM provision_jobs WHERE quote_id IN ('qa', 'qb')");
+    }
+  });
+
   it('quien actúa es «Tú» o la marca, nunca un administrador', async () => {
     const r = await call('GET', `${url()}?limit=100`, portal(ownerT));
     const por = (id: string) => r.json.items.find((i: Json) => i.id === id);

@@ -213,6 +213,8 @@ export interface BrandMail {
    */
   paragraphs: string[];
   action?: { label: string; url: string };
+  /** Enlace de apoyo bajo el botón, en texto: no compite con la acción principal. */
+  enlace?: { label: string; url: string };
   /**
    * Botones de elección (uno por opción, p. ej. cada dominio propuesto), debajo
    * de los detalles. Cada enlace abre una página que pide confirmar: un enlace de
@@ -238,6 +240,10 @@ export interface BrandMail {
   noReply?: boolean;
   /** Sin la despedida «Un saludo, El equipo de…»: los códigos de un solo uso, que son una línea. */
   sinFirma?: boolean;
+  /** Pie sin la actividad ni la dirección de la empresa. */
+  pieBreve?: boolean;
+  /** Solo por Mailway, con su remitente: sin el SMTP de respaldo. */
+  sinRespaldo?: boolean;
   attachments?: { filename: string; content: Buffer; contentType: string }[];
   /** Para qué es el correo (`quote`, `welcome`, `portal_access`, `admin_notice`…): queda en `mail_log`. */
   kind?: string;
@@ -445,7 +451,7 @@ const PIE_INTERNO = 'Aviso interno de Skyway para la administración. No se env�
  * texto, para un transporte que no admite imágenes en línea.
  */
 export function renderBrandMail(
-  msg: Pick<BrandMail, 'heading' | 'paragraphs' | 'action' | 'details' | 'footnote' | 'choices' | 'label' | 'preheader' | 'internal' | 'showUrl' | 'noReply' | 'sinFirma'>,
+  msg: Pick<BrandMail, 'heading' | 'paragraphs' | 'action' | 'enlace' | 'details' | 'footnote' | 'choices' | 'label' | 'preheader' | 'internal' | 'showUrl' | 'noReply' | 'sinFirma'>,
   contexto: ContextoMarca | string = contextoMarca(),
   ajustes: { logoEnPie?: boolean } = {},
 ): { html: string; htmlSinLogo: string; text: string; imagenes: ImagenCorreo[] } {
@@ -459,6 +465,8 @@ export function renderBrandMail(
   const preheader = unaLinea(msg.preheader ?? '', 200);
   const enlace = msg.action ? safeLink(msg.action.url) : null;
   const etiqueta = msg.action ? unaLinea(msg.action.label, 80) : '';
+  const apoyo = msg.enlace ? safeLink(msg.enlace.url) : null;
+  const etiquetaApoyo = msg.enlace ? unaLinea(msg.enlace.label, 80) : '';
   const detalles = (msg.details ?? [])
     .slice(0, 30)
     .map((d) => ({ label: unaLinea(d.label, 80), value: String(d.value ?? '').slice(0, 500) }))
@@ -530,6 +538,9 @@ export function renderBrandMail(
     enlace && msg.showUrl
       ? `<p class="sub" style="margin:14px 0 0;font-size:13px;line-height:1.5;color:${GRIS};">${copiaEsto}<br><span style="word-break:break-all;">${escapeHtml(enlace)}</span></p>`
       : '',
+    apoyo
+      ? `<p class="txt" style="margin:18px 0 0;font-size:16px;line-height:1.6;color:${TINTA};"><a href="${escapeHtml(apoyo)}" class="val" style="color:${TINTA};">${escapeHtml(etiquetaApoyo)}</a></p>`
+      : '',
     nota ? `<p class="sub" style="margin:18px 0 0;font-size:14px;line-height:1.55;color:${GRIS};">${parrafoHtml(nota)}</p>` : '',
     firma.length > 0 ? `<p class="txt" style="margin:24px 0 0;font-size:16px;line-height:1.6;color:${TINTA};">${firma.map(escapeHtml).join('<br>')}</p>` : '',
     msg.noReply ? `<p class="sub" style="margin:18px 0 0;font-size:14px;line-height:1.55;color:${GRIS};">${AVISO_SIN_RESPUESTA}</p>` : '',
@@ -562,6 +573,7 @@ export function renderBrandMail(
   for (const c of opciones) lineas.push(`${c.label}: ${c.url}`);
   if (opciones.length > 0) lineas.push('');
   if (enlace) lineas.push(`${etiqueta}: ${enlace}`, '');
+  if (apoyo) lineas.push(`${etiquetaApoyo}: ${apoyo}`, '');
   if (nota) lineas.push(sinMarcas(nota), '');
   if (firma.length > 0) lineas.push(...firma, '');
   if (msg.noReply) lineas.push(AVISO_SIN_RESPUESTA, '');
@@ -584,32 +596,61 @@ function conLineaWhatsapp(msg: BrandMail): BrandMail {
 /** Adjuntos que admite Mailway por mensaje (`MAX_ADJUNTOS`), contando las imágenes en línea. */
 const MAX_ADJUNTOS_MAILWAY = 5;
 
+export interface MensajeDeMarca {
+  asunto: string;
+  html: string;
+  htmlSinImagenes: string;
+  text: string;
+  imagenes: ImagenCorreo[];
+}
+
+/** Lo que recibirá el destinatario: lo mismo para enviarlo que para la vista previa. */
+export function montarBrandMail(msg: BrandMail): MensajeDeMarca {
+  const conLinea = conLineaWhatsapp(msg);
+  const base = contextoMarca();
+  const ctx: ContextoMarca = {
+    ...base,
+    // Si la nota ya invita a escribir por WhatsApp (con su código), el número no se repite en el pie.
+    ...(conLinea === msg ? {} : { whatsapp: '' }),
+    ...(msg.pieBreve ? { activity: '', address: '' } : {}),
+  };
+  // Con las cuatro imágenes de la marca solo cabe un adjunto propio: con más, el pie lleva el nombre en texto.
+  const { html, htmlSinLogo, text, imagenes } = renderBrandMail(conLinea, ctx, { logoEnPie: (msg.attachments ?? []).length + 4 <= MAX_ADJUNTOS_MAILWAY });
+  return {
+    asunto: unaLinea(msg.subject, 200) || unaLinea(msg.heading, 200),
+    html: ctx.logo ? html : htmlSinLogo,
+    htmlSinImagenes: htmlSinLogo,
+    text,
+    imagenes,
+  };
+}
+
 /** Envía un correo de marca por el transporte elegido. Nunca lanza: devuelve el motivo si no se ha podido. */
-export async function sendBrandMail(msg: BrandMail): Promise<{ ok: true; transport?: 'smtp' | 'mailway' } | { ok: false; error: string }> {
+export async function sendBrandMail(
+  msg: BrandMail,
+): Promise<{ ok: true; transport?: 'smtp' | 'mailway'; messageId?: string } | { ok: false; error: string }> {
   try {
     const to = (msg.to ?? '').trim();
     if (!EMAIL_RE.test(to) || to.length > 200) return { ok: false, error: 'La dirección de destino no es válida.' };
     const replyTo = msg.noReply ? '' : (msg.replyTo ?? supportEmail()).trim();
-    const conLinea = conLineaWhatsapp(msg);
-    // Si la nota ya invita a escribir por WhatsApp (con su código), el número no se repite en el pie.
-    const ctx = conLinea === msg ? contextoMarca() : { ...contextoMarca(), whatsapp: '' };
-    // Con las cuatro imágenes de la marca solo cabe un adjunto propio: con más, el pie lleva el nombre en texto.
-    const propios = msg.attachments ?? [];
-    const { html, htmlSinLogo, text, imagenes } = renderBrandMail(conLinea, ctx, { logoEnPie: propios.length + 4 <= MAX_ADJUNTOS_MAILWAY });
+    const m = montarBrandMail(msg);
     const r = await deliverMail(
       {
         to,
-        subject: unaLinea(msg.subject, 200) || unaLinea(msg.heading, 200),
-        text,
-        html: ctx.logo ? html : htmlSinLogo,
-        htmlSinImagenes: htmlSinLogo,
+        subject: m.asunto,
+        text: m.text,
+        html: m.html,
+        htmlSinImagenes: m.htmlSinImagenes,
         // Vacío (y no `undefined`): con `undefined`, el transporte pondría el de soporte.
         replyTo: msg.noReply ? '' : EMAIL_RE.test(replyTo) ? replyTo : undefined,
-        attachments: [...imagenes.map((i) => ({ filename: i.filename, content: i.content, contentType: 'image/png', contentId: i.cid })), ...propios],
+        attachments: [
+          ...m.imagenes.map((i) => ({ filename: i.filename, content: i.content, contentType: 'image/png', contentId: i.cid })),
+          ...(msg.attachments ?? []),
+        ],
       },
-      { kind: msg.kind ?? 'brand', workspaceId: msg.workspaceId ?? null, idempotencyKey: msg.idempotencyKey },
+      { kind: msg.kind ?? 'brand', workspaceId: msg.workspaceId ?? null, idempotencyKey: msg.idempotencyKey, sinRespaldo: msg.sinRespaldo },
     );
-    return r.ok ? { ok: true, transport: r.transport } : { ok: false, error: r.error };
+    return r;
   } catch (err) {
     return { ok: false, error: (err instanceof Error ? err.message : 'error desconocido').slice(0, 300) };
   }

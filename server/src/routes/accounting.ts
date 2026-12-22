@@ -24,6 +24,7 @@ import {
 import { mailReady } from '../correo';
 import { MailError, verifySmtp } from '../mailer';
 import { BillingProfile, InvoiceRow } from '../types';
+import { saldosDeFacturas } from '../saldofacturas';
 
 const profileSchema = z.object({
   // Nombre comercial: encabeza presupuestos y facturas; vacío = la razón social.
@@ -338,6 +339,9 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
       pendingCount: 0,
       overdue: 0,
       overdueCount: 0,
+      // Abonos emitidos de facturas ya pagadas: dinero de los clientes.
+      refund: 0,
+      refundCount: 0,
       monthInvoiced: 0,
       monthPaid: 0,
     });
@@ -346,10 +350,13 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
       string,
       { workspaceId: string; name: string; currency: string; invoiced: number; paid: number; pending: number; overdue: number; count: number }
     >();
+    const saldos = saldosDeFacturas(all);
     for (const inv of all) {
       const cur = inv.currency.toUpperCase();
       const t = porMoneda.get(cur) ?? emptyTotals();
-      const overdue = isOverdue(inv, termsDays, nowMs);
+      const saldo = saldos.porCobrar.get(inv.id) ?? 0;
+      const devolver = saldos.porDevolver.get(inv.id) ?? 0;
+      const overdue = saldo > 0 && isOverdue(inv, termsDays, nowMs);
       t.count += 1;
       if (inv.status === 'issued' || inv.status === 'paid') {
         t.invoiced += inv.total_cents;
@@ -360,12 +367,16 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
         t.paid += inv.total_cents;
         if ((inv.paid_at ?? 0) >= monthStart) t.monthPaid += inv.total_cents;
       }
-      if (inv.status === 'issued') {
-        t.pending += inv.total_cents;
+      if (saldo > 0) {
+        t.pending += saldo;
         t.pendingCount += 1;
       }
+      if (devolver > 0) {
+        t.refund += devolver;
+        t.refundCount += 1;
+      }
       if (overdue) {
-        t.overdue += inv.total_cents;
+        t.overdue += saldo;
         t.overdueCount += 1;
       }
       if (inv.status === 'draft') {
@@ -382,8 +393,8 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
         e.invoiced += inv.total_cents;
         e.count += 1;
         if (inv.status === 'paid') e.paid += inv.total_cents;
-        else e.pending += inv.total_cents;
-        if (overdue) e.overdue += inv.total_cents;
+        e.pending += saldo;
+        if (overdue) e.overdue += saldo;
         byClient.set(key, e);
       }
     }
@@ -409,8 +420,12 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
     const termsDays = Number.isFinite(profile.paymentTermsDays) ? profile.paymentTermsDays : 30;
     const nowMs = Date.now();
     const refs = quoteRefsByInvoice();
+    // El saldo de una factura depende de sus rectificativas, que pueden tener
+    // otro estado: se calcula con todas y se filtra después.
+    const todas = listAllInvoices();
+    const { porCobrar } = saldosDeFacturas(todas);
     return {
-      invoices: listAllInvoices({ status }).map((i) => ({
+      invoices: todas.filter((i) => !status || i.status === status).map((i) => ({
         id: i.id,
         number: i.number,
         invoice_type: i.invoice_type,
@@ -433,7 +448,9 @@ export async function accountingRoutes(app: FastifyInstance): Promise<void> {
         // Vencimiento que de verdad cuenta (también en facturas anteriores a
         // `due_at`) y si ya ha pasado: el panel no vuelve a calcularlo.
         effective_due_at: effectiveDueAt(i, termsDays),
-        overdue: isOverdue(i, termsDays, nowMs),
+        overdue: porCobrar.has(i.id) && isOverdue(i, termsDays, nowMs),
+        // Lo que queda por cobrar tras sus rectificativas (0 = nada).
+        pending_cents: porCobrar.get(i.id) ?? 0,
         paid_at: i.paid_at,
         // Último envío por correo al cliente (null = sin enviar) y el presupuesto
         // del que nace la factura, para enlazarlo desde la lista.

@@ -1,6 +1,9 @@
 import Database from 'better-sqlite3';
 import { crearEsquemaDocumentos } from './documentosesquema';
+import { crearEsquemaContenidos } from './contenidosesquema';
+import { crearEsquemaCorreosPreparados } from './correospreparadosesquema';
 import { crearEsquemaGastos } from './gastosesquema';
+import { crearEsquemaRegistrosDespliegue } from './registrosdespliegueesquema';
 import { exigirCambioPermitido, exigirCuentaViva } from './cuentasuprimida';
 import crypto from 'crypto';
 import path from 'path';
@@ -42,6 +45,8 @@ import {
 import { DEFAULT_COUNTRY } from './countries';
 import { ALL_MODULE_KEYS } from './modules';
 import { crearIndicesDeClaves } from './indicesclaves';
+import { crearEsquemaEncargosWeb } from './encargoswebesquema';
+import { crearEsquemaMinutos } from './minutostrabajo';
 import { id, now, PROJECT_SLUGS_RESERVADOS, slugify } from './util';
 
 /**
@@ -536,7 +541,7 @@ export function initDb(): void {
     -- encadenado por huella SHA-256. Esquema RESERVADO ("puertas abiertas"): se
     -- crea vacío para que activar Verifactu no exija reconstruir tablas pobladas.
     -- La lógica de huella/QR/remisión a la AEAT se implementa en una fase posterior
-    -- (no obligatorio hasta 2027, RDL 15/2025).
+    -- (obligatorio desde el 6-10-2028, RDL 43/2026).
     CREATE TABLE IF NOT EXISTS invoice_ledger (
       id TEXT PRIMARY KEY,
       seq INTEGER NOT NULL,
@@ -1028,6 +1033,12 @@ export function initDb(): void {
   ensureColumn('workspaces', 'contact_phone', 'TEXT');
   // Etiquetas con las que el operador clasifica a sus clientes (lista JSON; internas).
   ensureColumn('workspaces', 'tags', "TEXT NOT NULL DEFAULT '[]'");
+  // Desde cuándo pide el cliente no recibir ofertas (`ofertas.ts`); NULL = no lo ha pedido.
+  ensureColumn('workspaces', 'offers_rejected_at', 'INTEGER');
+  // Cuándo leyó, al aceptar un presupuesto, que puede oponerse; NULL = no consta.
+  ensureColumn('workspaces', 'offers_informed_at', 'INTEGER');
+  // La etiqueta «sin ofertas» que ya estuviera puesta a mano pasa a la columna.
+  stmt(`UPDATE workspaces SET offers_rejected_at = ? WHERE offers_rejected_at IS NULL AND lower(tags) LIKE '%"sin ofertas"%'`).run(now());
   // Presupuestos (no son documentos fiscales: serie propia PRE-<año>-<nnnn>). El
   // cliente ve siempre la última versión ENVIADA (`quote_versions`), nunca el
   // borrador en curso. Del enlace público se guarda el hash para buscarlo y el
@@ -1163,6 +1174,9 @@ export function initDb(): void {
   ensureAltaWebSchema();
   // Captación: oportunidades, bajas y claves `skc_` (bloque propio al final).
   ensureCaptacionSchema();
+  // Encargos web: etapas, controles, minutos y claves `ske_` (`encargoswebesquema.ts`).
+  crearEsquemaEncargosWeb(db);
+  crearEsquemaMinutos(db);
   // Cuadre de los cobros de Stripe: comisión, neto e ingreso en el banco (bloque propio al final).
   ensureStripeCuadreSchema();
 
@@ -1175,8 +1189,15 @@ export function initDb(): void {
   ensureAceptacionesLegalesSchema();
   // Documentos y contratos de los clientes, con sus firmas (esquema en `documentosesquema.ts`).
   crearEsquemaDocumentos(db);
+  ensureColumn('documentos', 'fin_uso_at', 'INTEGER');
   // Gastos y facturas recibidas (esquema en `gastosesquema.ts`).
   crearEsquemaGastos(db);
+  // Fotografías y textos que sube el cliente para su web (esquema en `contenidosesquema.ts`).
+  crearEsquemaContenidos(db);
+  // Registros de los despliegues, en su tabla (esquema en `registrosdespliegueesquema.ts`).
+  crearEsquemaRegistrosDespliegue(db);
+  // Correos sueltos que se revisan antes de enviarlos (esquema en `correospreparadosesquema.ts`).
+  crearEsquemaCorreosPreparados(db);
 
   // Exportaciones de los datos de una cuenta (RGPD 1, bloque propio al final).
   ensureExportacionesSchema();
@@ -1382,30 +1403,6 @@ function ensureColumn(table: string, column: string, ddl: string): boolean {
   if (cols.some((c) => c.name === column)) return false;
   db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
   return true;
-}
-
-/**
- * Copia consistente y compactada de la base de datos del panel en `dest`
- * (VACUUM INTO): sirve como snapshot de backup incluso con la BD en uso.
- */
-export function vacuumInto(dest: string): void {
-  stmt('VACUUM INTO ?').run(dest);
-}
-
-/**
- * Comprobación de integridad de la BD del panel. Devuelve null si está sana,
- * o el detalle del problema. Se ejecuta al arrancar: detectar corrupción
- * temprano (disco, apagón…) vale más que descubrirla con un fallo raro.
- */
-export function checkIntegrity(): string | null {
-  try {
-    const rows = db.pragma('integrity_check') as { integrity_check: string }[];
-    const results = rows.map((r) => r.integrity_check);
-    if (results.length === 1 && results[0] === 'ok') return null;
-    return results.join('; ').slice(0, 1000) || 'resultado vacío';
-  } catch (err: any) {
-    return `no se pudo comprobar: ${err?.message || err}`;
-  }
 }
 
 /**
@@ -2339,6 +2336,7 @@ export function createDeployment(
       `INSERT INTO deployments (id, service_id, status, trigger, commit_sha, commit_msg, image_tag, logs, error, force_build, target_commit, created_at, finished_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(row.id, row.service_id, row.status, row.trigger, row.commit_sha, row.commit_msg, row.image_tag, row.logs, row.error, row.force_build, row.target_commit, row.created_at, row.finished_at);
+    stmt('INSERT INTO deployment_logs (deployment_id, logs) VALUES (?, ?)').run(row.id, row.logs);
     // Desplegar arranca el contenedor: la parada manual anterior deja de contar.
     setServiceStopped(serviceId, false);
   })();
@@ -2350,6 +2348,9 @@ const DEPLOYMENT_COLUMNS = new Set([
   'status', 'commit_sha', 'commit_msg', 'image_tag', 'logs', 'runtime_logs', 'error', 'finished_at',
   'build_key', 'repo_config', 'build_vars', 'interrupted', 'config_rev',
 ]);
+
+/** Las que se guardan en `deployment_logs` y no en la fila del despliegue. */
+const LOG_COLUMNS = new Set(['logs', 'runtime_logs']);
 
 export function updateDeployment(
   deploymentId: string,
@@ -2376,17 +2377,44 @@ export function updateDeployment(
   // pero el SQL se monta con los nombres en tiempo de ejecución.
   const keys = Object.keys(fields).filter((k) => DEPLOYMENT_COLUMNS.has(k));
   if (keys.length === 0) return;
-  const sets = keys.map((k) => `${k} = ?`).join(', ');
-  stmt(`UPDATE deployments SET ${sets} WHERE id = ?`).run(...keys.map((k) => (fields as any)[k]), deploymentId);
+  const enSuTabla = keys.filter((k) => LOG_COLUMNS.has(k));
+  const enLaFila = keys.filter((k) => !LOG_COLUMNS.has(k));
+  const escribir = (tabla: string, clave: string, cols: string[]) =>
+    stmt(`UPDATE ${tabla} SET ${cols.map((k) => `${k} = ?`).join(', ')} WHERE ${clave} = ?`).run(...cols.map((k) => (fields as any)[k]), deploymentId);
+  db.transaction(() => {
+    if (enSuTabla.length > 0) {
+      asegurarFilaDeRegistros(deploymentId);
+      escribir('deployment_logs', 'deployment_id', enSuTabla);
+    }
+    if (enLaFila.length > 0) escribir('deployments', 'id', enLaFila);
+  })();
+}
+
+/**
+ * Un despliegue anterior a `deployment_logs` puede no tener fila todavía: antes
+ * de escribir una de sus dos columnas se trasladan ambas, para no perder la otra.
+ */
+function asegurarFilaDeRegistros(deploymentId: string): void {
+  stmt(
+    `INSERT INTO deployment_logs (deployment_id, logs, runtime_logs)
+     SELECT d.id, d.logs, d.runtime_logs FROM deployments d
+      WHERE d.id = ? AND NOT EXISTS (SELECT 1 FROM deployment_logs l WHERE l.deployment_id = d.id)`,
+  ).run(deploymentId);
 }
 
 /** Guarda o archiva los logs de ejecución de un contenedor para un despliegue. */
 export function saveDeploymentRuntimeLogs(deploymentId: string, runtimeLogs: string): void {
-  stmt('UPDATE deployments SET runtime_logs = ? WHERE id = ?').run(runtimeLogs, deploymentId);
+  updateDeployment(deploymentId, { runtime_logs: runtimeLogs });
 }
 
 export function getDeployment(deploymentId: string): DeploymentRow | undefined {
-  return stmt('SELECT * FROM deployments WHERE id = ?').get(deploymentId) as DeploymentRow | undefined;
+  const row = stmt('SELECT * FROM deployments WHERE id = ?').get(deploymentId) as DeploymentRow | undefined;
+  if (!row) return undefined;
+  // Sin fila en su tabla, el registro aún no se ha trasladado: vale el de la columna antigua.
+  const registros = stmt('SELECT logs, runtime_logs FROM deployment_logs WHERE deployment_id = ?').get(deploymentId) as
+    | Pick<DeploymentRow, 'logs' | 'runtime_logs'>
+    | undefined;
+  return registros ? { ...row, ...registros } : row;
 }
 
 /**
@@ -6750,6 +6778,8 @@ function ensureAceptacionesLegalesSchema(): void {
     );
   `);
   ensureColumn('aceptaciones_legales', 'huella', "huella TEXT NOT NULL DEFAULT ''");
+  // Solo en la conformidad con una web a medida (`conformidadweb.ts`): el presupuesto aceptado, en JSON.
+  ensureColumn('aceptaciones_legales', 'presupuesto', 'presupuesto TEXT');
   // Solo las cláusulas, sin los datos de Nubimio: no cambia dentro de una versión.
   ensureColumn('textos_legales', 'huella_texto', "huella_texto TEXT NOT NULL DEFAULT ''");
 }
@@ -6815,6 +6845,12 @@ function ensureSupresionesSchema(): void {
   ensureColumn('contratos_fin', 'aviso_at', 'INTEGER');
   // Con deuda: cuándo se borraron los datos que se guardaban para cobrar.
   ensureColumn('supresiones', 'cobro_cerrado_at', 'INTEGER');
+  // Ficha del cliente en Stripe (`stripeficha.ts`): su id mientras no se elimina,
+  // en qué quedó el último intento, por qué y cuándo.
+  ensureColumn('supresiones', 'stripe_cliente', 'TEXT');
+  ensureColumn('supresiones', 'stripe_estado', 'TEXT');
+  ensureColumn('supresiones', 'stripe_motivo', 'TEXT');
+  ensureColumn('supresiones', 'stripe_at', 'INTEGER');
 }
 // ---------- fin de Supresiones ----------
 // ---------- Transferencias recibidas en Qonto ----------

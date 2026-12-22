@@ -12,6 +12,10 @@
  *     → stdout: {"ok":true,"aplicado":false,"serverIp":{…},"cloudflare":{…}}
  *   docker run … node server/dist/tools/copias.js supresiones <ruta de un skyway.db>
  *     → stdout: [{…fila de la tabla supresiones…}, …]
+ *   docker run … -e DATA_DIR=/data … node server/dist/tools/copias.js base <fichero de salida>
+ *     → stdout: {"bytes":…}
+ *   docker run … -e DATA_DIR=<carpeta restaurada> … node server/dist/tools/copias.js documento <DOC…>
+ *     → stdout: {"referencia":"DOC…","ficheros":[{"clase":"original","bytes":…,"sha256":"…"}]}
  *
  * `inventario` solo lee la base: cada servicio con sus contenedores (réplicas
  * incluidas), sus volúmenes (`serviceVolumeNames`, la misma lista que mide el
@@ -38,6 +42,14 @@
  * aplicar al arrancar las supresiones hechas después de la copia restaurada
  * (RGPD 2, criterio de Legal). Una base sin la tabla da `[]`.
  *
+ * `base` deja en otro fichero una copia coherente de la base del panel, sin
+ * pararlo: es la que sube la copia de cada hora (`scripts/copias/horaria.sh`).
+ *
+ * `documento` lee un documento guardado (`documentos.ts`) de una carpeta de datos
+ * restaurada en un sitio temporal: lo descifra con la clave de la copia y
+ * comprueba su huella. Solo da tamaños y huellas, nunca el título ni el
+ * contenido. Lo usa el ensayo de restauración (`scripts/copias/ensayo.sh`).
+ *
  * La salida nunca lleva secretos: ni variables, ni tokens, ni la configuración
  * de los servicios (secretos de webhook, argumentos de compilación). Código 1 y
  * el motivo en stderr si algo falla; los avisos van a stderr con el prefijo
@@ -45,6 +57,7 @@
  */
 import Database from 'better-sqlite3';
 import fs from 'fs';
+import path from 'path';
 import { z } from 'zod';
 import { auditSystem } from '../audit';
 import { plantillaCopia } from '../backups';
@@ -61,6 +74,7 @@ import {
   setSetting,
 } from '../db';
 import { configuredReplicas, replicaName, serviceVolumeNames } from '../docker/containers';
+import { comprobarDocumento } from '../documentos';
 import { DatabaseConfig, ImageConfig, ProjectRow, ServiceRow, ServiceType } from '../types';
 import { ENTRADA_SALIDA_PROCESO, EntradaSalida, ErrorHerramienta, leerOpciones, mensajeDeError } from './argumentos';
 
@@ -69,6 +83,8 @@ const USO = [
   '  copias inventario',
   '  copias repuntar --ip-anterior <IPv4> --ip-nueva <IPv4> [--aplicar si]',
   '  copias supresiones <ruta de skyway.db>',
+  '  copias documento <referencia>',
+  '  copias base <fichero de salida>',
 ].join('\n');
 
 /* ------------------------------- Inventario ------------------------------- */
@@ -346,6 +362,49 @@ function supresiones(argv: readonly string[], io: EntradaSalida): number {
   return 0;
 }
 
+/* ---------------------------------- Base ---------------------------------- */
+
+/**
+ * Con la API de copia de SQLite y no con `VACUUM INTO`: conserva el sitio de
+ * cada página, así que la copia de la hora siguiente comparte con esta casi
+ * todos los bloques y sube mucho menos.
+ */
+async function base(argv: readonly string[], io: EntradaSalida): Promise<number> {
+  const [salida] = argv;
+  if (argv.length !== 1 || !salida || salida.startsWith('--')) throw new ErrorHerramienta(USO);
+  if (fs.existsSync(salida)) throw new ErrorHerramienta('El fichero de salida ya existe.');
+  const origen = new Database(path.join(config.dataDir, 'skyway.db'), { fileMustExist: true });
+  try {
+    origen.pragma('busy_timeout = 30000');
+    // El resto de una sola vez: por partes, un cambio del panel la haría empezar de nuevo.
+    await origen.backup(salida, { progress: () => 0x7fffffff });
+  } finally {
+    origen.close();
+  }
+  const copia = new Database(salida);
+  try {
+    // Un solo fichero, sin -wal al lado.
+    copia.pragma('journal_mode = DELETE');
+    if (copia.pragma('quick_check', { simple: true }) !== 'ok') throw new ErrorHerramienta('La copia de la base no pasa la comprobación.');
+  } finally {
+    copia.close();
+  }
+  io.out(JSON.stringify({ bytes: fs.statSync(salida).size }));
+  return 0;
+}
+
+/* -------------------------------- Documento ------------------------------- */
+
+/** La misma regla que `scripts/copias/ensayo.sh`. */
+const RE_REFERENCIA = /^DOC[0-9]{8,12}$/;
+
+async function documento(argv: readonly string[], io: EntradaSalida): Promise<number> {
+  const [referencia] = argv;
+  if (argv.length !== 1 || !RE_REFERENCIA.test(referencia)) throw new ErrorHerramienta(USO);
+  io.out(JSON.stringify({ referencia, ficheros: await comprobarDocumento(referencia) }));
+  return 0;
+}
+
 /* --------------------------------- Entrada -------------------------------- */
 
 /** Ejecuta la herramienta y devuelve el código de salida. La base de datos ya debe estar abierta. */
@@ -355,6 +414,8 @@ export async function ejecutarCopias(argv: readonly string[], io: EntradaSalida)
     if (orden === 'inventario') return inventario(resto, io);
     if (orden === 'repuntar') return await repuntar(resto, io);
     if (orden === 'supresiones') return supresiones(resto, io);
+    if (orden === 'documento') return await documento(resto, io);
+    if (orden === 'base') return await base(resto, io);
     throw new ErrorHerramienta(USO);
   } catch (err) {
     io.err(mensajeDeError(err));
@@ -363,7 +424,7 @@ export async function ejecutarCopias(argv: readonly string[], io: EntradaSalida)
 }
 
 if (require.main === module) {
-  // `supresiones` lee otra base: la del panel (DATA_DIR) ni se abre.
-  if (process.argv[2] !== 'supresiones') initDb();
+  // `supresiones` lee otra base y `base` copia la del panel tal como está: sin migraciones.
+  if (!['supresiones', 'base'].includes(process.argv[2])) initDb();
   void ejecutarCopias(process.argv.slice(2), ENTRADA_SALIDA_PROCESO).then((code) => process.exit(code));
 }

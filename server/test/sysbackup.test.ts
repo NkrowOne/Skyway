@@ -1,11 +1,16 @@
 /**
  * Retención de las copias locales del panel: cada actualización deja la suya,
- * así que un día con muchas no puede llevarse las de los días anteriores.
+ * así que un día con muchas no puede llevarse las de los días anteriores. Y la
+ * copia en sí, que se hace en otro hilo para no parar el panel.
  */
 import fs from 'fs';
 import path from 'path';
-import { beforeEach, expect, it } from 'vitest';
-import { listSystemBackups, pruneSystemBackups, systemBackupDir } from '../src/sysbackup';
+import Database from 'better-sqlite3';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { config } from '../src/config';
+import { closeDb, initDb } from '../src/db';
+import { comprobarIntegridad, ejecutarEnHilo, PlazoAgotado } from '../src/hilobase';
+import { createSystemBackup, limpiarCopiasAMedias, listSystemBackups, pruneSystemBackups, systemBackupDir } from '../src/sysbackup';
 
 const AHORA = new Date(2026, 11, 22, 18, 0);
 
@@ -47,4 +52,81 @@ it('si hace días que no hay copias, las 7 últimas se conservan aunque sean ant
   for (let d = 1; d <= 9; d++) copia(d, 4);
   pruneSystemBackups(7, 7, AHORA);
   expect(quedan()).toEqual([9, 8, 7, 6, 5, 4, 3].map((d) => `skyway-${d}-4.db`));
+});
+
+const conTmp = (): string[] => fs.readdirSync(systemBackupDir()).filter((f) => f.endsWith('.tmp'));
+const sinTmp = () => vi.waitFor(() => expect(conTmp()).toEqual([]), { timeout: 5000 });
+
+describe('la copia, en otro hilo', () => {
+  beforeAll(() => initDb());
+  afterAll(() => closeDb());
+
+  it('se abre, está íntegra y no deja restos', async () => {
+    const entrada = await createSystemBackup();
+    const full = path.join(systemBackupDir(), entrada.file);
+    expect(await comprobarIntegridad(full)).toBeNull();
+    const abierta = new Database(full, { readonly: true });
+    expect(abierta.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name = 'users'").get()).toEqual({ n: 1 });
+    abierta.close();
+    await sinTmp();
+    expect(quedan()).toEqual([entrada.file]);
+  });
+
+  it('dos peticiones a la vez hacen una sola copia', async () => {
+    const [a, b] = await Promise.all([createSystemBackup(), createSystemBackup()]);
+    expect(b).toEqual(a);
+    await sinTmp();
+    expect(quedan()).toHaveLength(1);
+  });
+
+  it('si falla no deja restos y la siguiente funciona', async () => {
+    const base = path.join(config.dataDir, 'skyway.db');
+    fs.renameSync(base, `${base}.fuera`);
+    try {
+      await expect(createSystemBackup()).rejects.toThrow();
+    } finally {
+      fs.renameSync(`${base}.fuera`, base);
+    }
+    await sinTmp();
+    expect(quedan()).toEqual([]);
+    await vi.waitFor(async () => expect((await createSystemBackup()).size).toBeGreaterThan(4096));
+  });
+
+  it('una base dañada se detecta', async () => {
+    const rota = path.join(systemBackupDir(), 'rota.db');
+    fs.writeFileSync(rota, 'esto no es una base de datos'.repeat(500));
+    expect(await comprobarIntegridad(rota)).toMatch(/no se pudo comprobar/);
+  });
+
+  it('al arrancar se borran las copias a medias y nada más', () => {
+    copia(20, 4);
+    fs.writeFileSync(path.join(systemBackupDir(), 'skyway-2026-12-20T04-00-00.db.tmp'), 'x');
+    expect(limpiarCopiasAMedias()).toBe(1);
+    expect(fs.readdirSync(systemBackupDir())).toEqual(['skyway-20-4.db']);
+  });
+});
+
+describe('el hilo de trabajo', () => {
+  const ESPERA = 'Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, datos.ms); return 1;';
+
+  it('el proceso principal sigue respondiendo mientras trabaja', async () => {
+    let latidos = 0;
+    const reloj = setInterval(() => latidos++, 10);
+    await ejecutarEnHilo(`const fin = Date.now() + 500; while (Date.now() < fin); return 1;`, {}).resultado;
+    clearInterval(reloj);
+    expect(latidos).toBeGreaterThan(10);
+  });
+
+  it('pasado el plazo se corta', async () => {
+    const t = ejecutarEnHilo(ESPERA, { ms: 60_000 }, 100, 20);
+    await expect(t.resultado).rejects.toBeInstanceOf(PlazoAgotado);
+    await t.terminado;
+  });
+
+  it('una pausa larga del proceso cuenta como un solo paso', async () => {
+    const t = ejecutarEnHilo(ESPERA, { ms: 700 }, 400, 20);
+    // El panel pausado: el hilo principal no avanza durante más que el plazo.
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 600);
+    await expect(t.resultado).resolves.toBe(1);
+  });
 });

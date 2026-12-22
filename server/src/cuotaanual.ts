@@ -19,6 +19,15 @@ export function aniversario(desdeMs: number, k: number): number {
 }
 
 /**
+ * ¿Son la misma anualidad? El vencimiento no siempre se guarda igual: la primera
+ * cuota lleva la hora a la que se contrató y los aniversarios, la medianoche.
+ * Dos anualidades de una suscripción distan un año, así que un margen de días basta.
+ */
+export function mismaAnualidad(a: number, b: number): boolean {
+  return Math.abs(a - b) < 2 * DAY;
+}
+
+/**
  * Primer aniversario que es una RENOVACIÓN. Con la primera cuota aplazada
  * («a los 12 meses»), `started_at` es ya la fecha de ese primer cargo y el
  * cliente lleva un año de servicio: la renovación es el propio alta. Si la cuota
@@ -58,7 +67,7 @@ function yaFacturada(sub: SubscriptionRow, producto: string, dueAt: number, cycl
     if (!Array.isArray(lineas)) return false;
     return lineas.some((l) =>
       l.annualFee
-        ? l.annualFee.subscriptionId === sub.id && l.annualFee.dueAt === dueAt
+        ? l.annualFee.subscriptionId === sub.id && mismaAnualidad(l.annualFee.dueAt, dueAt)
         : l.kind === 'subscription' && l.label.startsWith(`${producto} (anual)`) && f.period_start <= dueAt && dueAt < f.period_end,
     );
   });

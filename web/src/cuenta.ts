@@ -55,6 +55,8 @@ export interface CorreoActividadEntrada {
   id: string;
   ts: number;
   action: string;
+  /** Nombre legible que envía Mailway; null si no lo envía. */
+  label: string | null;
   actor: string | null;
   detail: string;
 }
@@ -191,6 +193,7 @@ export function enElLimite(usado: number, maximo: number): boolean {
   return maximo > 0 && usado >= maximo;
 }
 
+/** Reserva para un Mailway que aún no envía `label`. No se amplía: los nombres nuevos se añaden en Mailway (`core/acciones.ts`). */
 const ACCION_MAILWAY: Record<string, string> = {
   'mailbox.created': 'Buzón creado',
   'mailbox.bulk_created': 'Buzones creados en bloque',
@@ -265,9 +268,9 @@ export function detalleMailway(detail: string): string {
     .join(' · ');
 }
 
-/** Rótulo de una acción de la actividad de Mailway; las desconocidas, tal cual. */
-export function etiquetaAccionMailway(action: string): string {
-  return ACCION_MAILWAY[action] ?? action;
+/** Rótulo de una acción de la actividad de Mailway: el que envía Mailway o, si no lo envía, el de la tabla. */
+export function etiquetaAccionMailway(entrada: Pick<CorreoActividadEntrada, 'action' | 'label'>): string {
+  return entrada.label ?? ACCION_MAILWAY[entrada.action] ?? entrada.action;
 }
 
 // ---------------------------------------------------------------------------

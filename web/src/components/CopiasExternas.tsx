@@ -40,6 +40,8 @@ interface EstadoCopias {
   programacion: { activa: boolean | null; hora: string | null; proxima: string | null } | null;
   ultima: UltimaCopia | null;
   ultimaCorrecta: { id: string | null; fin: string | null } | null;
+  /** Ausente con un servidor sin la copia de cada hora. */
+  ultimaHoraria?: { id: string | null; fin: string | null; resultado: string | null; detalle: string | null } | null;
   enCurso: { accion: string | null; inicio: string | null; paso: string | null } | null;
   ultimaComprobacion: { fecha: string | null; resultado: string | null; detalle: string | null } | null;
   ultimaPruebaRestauracion: { fecha: string | null; ejecucion: string | null; resultado: string | null; detalle: string | null } | null;
@@ -146,10 +148,12 @@ const MOTIVO: Record<string, string> = {
   manual: 'Manual',
   panel: 'Desde el panel',
   'antes-de-actualizar': 'Antes de actualizar',
+  horaria: 'Cada hora',
 };
 
 const ACCION: Record<string, string> = {
   copia: 'Copia',
+  horaria: 'Copia de Skyway de cada hora',
   comprobar: 'Comprobación',
   kit: 'Preparación del kit',
   restaurar: 'Restauración',
@@ -242,6 +246,7 @@ function resultadoDe(resultado: string | null): { texto: string; tono: Tone } {
   return RESULTADO[resultado] ?? { texto: resultado, tono: 'neutral' };
 }
 
+const esHoraria = (e: Ejecucion) => e.motivo === 'horaria';
 const motivoDe = (motivo: string | null) => (motivo ? (MOTIVO[motivo] ?? motivo) : null);
 const accionDe = (accion: string | null) => (accion ? (ACCION[accion] ?? accion) : 'Operación');
 
@@ -999,7 +1004,8 @@ function FilaEjecucion({
 }) {
   const e = ejecucion;
   const completa = !e.alcance || e.alcance === 'todo';
-  const conSkyway = completa || e.alcance === 'skyway';
+  // La de cada hora no lleva el código ni las imágenes que necesita un kit.
+  const conSkyway = completa || (e.alcance === 'skyway' && !esHoraria(e));
   const kit = (alcance: AlcanceKit, proyecto?: string): NuevaPeticion => ({ accion: 'kit', alcance, proyecto, ejecucion: e.id });
   const resumen = [
     motivoDe(e.motivo),
@@ -1157,6 +1163,7 @@ function ListaEjecuciones({
 }) {
   const [abierta, setAbierta] = useState<string | null>(null);
   const [todas, setTodas] = useState(false);
+  const [verHorarias, setVerHorarias] = useState(false);
 
   if (ejecuciones === null) {
     return (
@@ -1174,27 +1181,40 @@ function ListaEjecuciones({
       </p>
     );
   }
-  const visibles = todas ? ejecuciones : ejecuciones.slice(0, EJECUCIONES_VISIBLES);
+  // Las de cada hora van aparte: son tantas que esconderían las diarias.
+  const horarias = ejecuciones.filter(esHoraria);
+  const principales = ejecuciones.filter((e) => !esHoraria(e));
+  const filas = (lista: Ejecucion[]) => (
+    <div className="overflow-hidden rounded-lg border border-line">
+      {lista.map((e) => (
+        <FilaEjecucion
+          key={e.id}
+          ejecucion={e}
+          abierta={abierta === e.id}
+          onAlternar={() => setAbierta((actual) => (actual === e.id ? null : e.id))}
+          pedir={pedir}
+          cargando={cargando}
+          bloqueo={bloqueo}
+        />
+      ))}
+    </div>
+  );
   return (
     <div>
-      <div className="overflow-hidden rounded-lg border border-line">
-        {visibles.map((e) => (
-          <FilaEjecucion
-            key={e.id}
-            ejecucion={e}
-            abierta={abierta === e.id}
-            onAlternar={() => setAbierta((actual) => (actual === e.id ? null : e.id))}
-            pedir={pedir}
-            cargando={cargando}
-            bloqueo={bloqueo}
-          />
-        ))}
+      {principales.length > 0 && filas(todas ? principales : principales.slice(0, EJECUCIONES_VISIBLES))}
+      <div className="mt-1.5 flex flex-wrap gap-1.5">
+        {principales.length > EJECUCIONES_VISIBLES && (
+          <Button variant="ghost" size="sm" onClick={() => setTodas((t) => !t)}>
+            {todas ? 'Mostrar solo las recientes' : `Mostrar todas (${principales.length})`}
+          </Button>
+        )}
+        {horarias.length > 0 && (
+          <Button variant="ghost" size="sm" aria-expanded={verHorarias} onClick={() => setVerHorarias((v) => !v)}>
+            {verHorarias ? 'Ocultar las de cada hora' : `Mostrar las de cada hora (${horarias.length})`}
+          </Button>
+        )}
       </div>
-      {ejecuciones.length > EJECUCIONES_VISIBLES && (
-        <Button variant="ghost" size="sm" className="mt-1.5" onClick={() => setTodas((t) => !t)}>
-          {todas ? 'Mostrar solo las recientes' : `Mostrar todas (${ejecuciones.length})`}
-        </Button>
-      )}
+      {verHorarias && horarias.length > 0 && <div className="mt-1.5">{filas(horarias)}</div>}
     </div>
   );
 }
@@ -1301,6 +1321,7 @@ export default function CopiasExternas() {
   const comprobacion = estado.ultimaComprobacion;
   const prueba = estado.ultimaPruebaRestauracion;
   const ensayo = estado.ultimoEnsayo;
+  const horaria = estado.ultimaHoraria;
   const facturas = estado.facturasAnuales;
 
   return (
@@ -1373,6 +1394,17 @@ export default function CopiasExternas() {
           detalle={comprobacion?.resultado ? <ChipResultado resultado={comprobacion.resultado} /> : 'Todavía no se han comprobado.'}
         />
       </div>
+
+      {horaria?.fin && (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-subtle">
+          <span>
+            Copia de Skyway de cada hora: {fmtFecha(horaria.fin)}
+            {horaria.detalle && horaria.resultado === 'correcta' ? `, ${horaria.detalle}` : ''}
+          </span>
+          {horaria.resultado && <ChipResultado resultado={horaria.resultado} />}
+          {horaria.detalle && horaria.resultado !== 'correcta' && <span className="basis-full break-words text-sub">{horaria.detalle}</span>}
+        </div>
+      )}
 
       {prueba?.fecha && (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-subtle">

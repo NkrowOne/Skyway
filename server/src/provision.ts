@@ -305,7 +305,7 @@ const KIND_ORDER: Record<string, number> = { hosting_plan: 0, resources: 1, ai: 
 
 const LOCAL_KINDS = new Set(['hosting_plan', 'resources', 'ai']);
 /** Los que pone en marcha el alta automática (`altaweb.ts`). */
-const KINDS_DEL_ALTA = new Set(['web', 'domain', 'mailboxes']);
+export const KINDS_DEL_ALTA = new Set(['web', 'domain', 'mailboxes']);
 
 function payloadOf(job: ProvisionJobRow): JobPayload {
   const raw = safeParse<Partial<JobPayload>>(job.payload, {});

@@ -7,8 +7,7 @@
  */
 import { promisify } from 'node:util';
 import { deflate, inflate } from 'node:zlib';
-import { aWinAnsi, cadena, n } from './pdfbase';
-import { FIGTREE_NORMAL } from './marcapdf';
+import { n } from './pdfbase';
 
 const deflateAsync = promisify(deflate);
 const inflateAsync = promisify(inflate) as (b: Buffer, o: { maxOutputLength: number }) => Promise<Buffer>;
@@ -88,8 +87,8 @@ async function flujo(contenido: Buffer, diccionario: string): Promise<Buffer> {
   return Buffer.concat([Buffer.from(`<< ${diccionario}/Length ${c.length} /Filter /FlateDecode >>\nstream\n`, 'latin1'), c, Buffer.from('\nendstream', 'latin1')]);
 }
 
-/** Pone la firma, y a su derecha el lugar y la fecha, en el recuadro de Nubimio. */
-export async function estamparFirma(pdf: Buffer, firma: ImagenFirma, lineas: readonly string[]): Promise<Buffer> {
+/** Pone la firma en el recuadro de Nubimio. La fecha no va aquí: la escribe el documento al generarse (`contratopdf.ts`). */
+export async function estamparFirma(pdf: Buffer, firma: ImagenFirma): Promise<Buffer> {
   const t = pdf.toString('latin1');
   const pagina = PAGINA.exec(t);
   const previo = /startxref\n(\d+)\n%%EOF\n$/.exec(t);
@@ -98,16 +97,9 @@ export async function estamparFirma(pdf: Buffer, firma: ImagenFirma, lineas: rea
   const [x, y, w, h] = pagina[3].split(' ').map(Number);
   const primero = Number(cola[1]);
 
-  const alto = Math.min(h, ((w * 0.45) / firma.ancho) * firma.alto);
+  const alto = Math.min(h, ((w * 0.7) / firma.ancho) * firma.alto);
   const ancho = (alto / firma.alto) * firma.ancho;
-  const xTexto = x + ancho + 12;
-  const hueco = x + w - xTexto;
-  const ops = [`q ${n(ancho)} 0 0 ${n(alto)} ${n(x)} ${n(y + (h - alto) / 2)} cm /Firma Do Q`];
-  lineas.forEach((l, i) => {
-    const bytes = aWinAnsi(l).reduce((s, b) => s + (FIGTREE_NORMAL.anchos[b] ?? 0), 0) / 1000;
-    const tam = Math.min(8.5, hueco / Math.max(bytes, 0.001));
-    ops.push(`BT /F1 ${n(tam)} Tf 0.075 0.098 0.157 rg ${n(xTexto)} ${n(y + h / 2 + 2 - i * 11)} Td ${cadena(l)} Tj ET`);
-  });
+  const ops = `q ${n(ancho)} 0 0 ${n(alto)} ${n(x + (w - ancho) / 2)} ${n(y + (h - alto) / 2)} cm /Firma Do Q`;
 
   const medidas = `/Type /XObject /Subtype /Image /Width ${firma.ancho} /Height ${firma.alto} /BitsPerComponent 8 `;
   const nuevos: [number, Buffer][] = [
@@ -120,7 +112,7 @@ export async function estamparFirma(pdf: Buffer, firma: ImagenFirma, lineas: rea
     )],
     [primero, await flujo(firma.rgb, `${medidas}/ColorSpace /DeviceRGB /SMask ${primero + 1} 0 R `)],
     [primero + 1, await flujo(firma.alfa, `${medidas}/ColorSpace /DeviceGray `)],
-    [primero + 2, await flujo(Buffer.from(ops.join('\n'), 'latin1'), '')],
+    [primero + 2, await flujo(Buffer.from(ops, 'latin1'), '')],
   ];
   const partes: Buffer[] = [pdf];
   let pos = pdf.length;
