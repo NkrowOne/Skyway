@@ -21,9 +21,13 @@ describe('debePodarCache', () => {
 
 describe('argumentosPoda', () => {
   it('solo poda la caché de compilación, con colchón y sin forzar nada más', () => {
-    expect(argumentosPoda()).toEqual(['builder', 'prune', '-f', '--keep-storage', CACHE_CONSERVADA]);
+    expect(argumentosPoda()).toEqual(['builder', 'prune', '-f', '--filter', 'until=168h', '--keep-storage', CACHE_CONSERVADA]);
     expect(argumentosPoda()).not.toContain('--all');
     expect(argumentosPoda()).not.toContain('--volumes');
+  });
+
+  it('borra la caché sin uso en 7 días además del tope de tamaño', () => {
+    expect(argumentosPoda()).toContain('until=168h');
   });
 
   it('nunca toca imágenes ni volúmenes', () => {

@@ -14,6 +14,11 @@ import { hostDisk } from './disk';
 export const UMBRAL_PODA_PCT = 80;
 /** Espacio de caché que se conserva tras la poda, para no romper la caché de builds. */
 export const CACHE_CONSERVADA = '20GB';
+/**
+ * Caché que no se ha usado en esta ventana se borra siempre, tenga o no el disco
+ * presión: Docker guarda la fecha de último uso de cada capa.
+ */
+export const ANTIGUEDAD_PODA = '168h';
 const TIMEOUT_MS = 5 * 60_000;
 
 /** Decide si toca podar, dado el uso del disco en porcentaje. Función pura. */
@@ -22,8 +27,8 @@ export function debePodarCache(usadoPct: number, umbralPct = UMBRAL_PODA_PCT): b
 }
 
 /** Argumentos del comando de poda. Fijos: nada de la petición ni del entorno entra aquí. */
-export function argumentosPoda(keepStorage = CACHE_CONSERVADA): string[] {
-  return ['builder', 'prune', '-f', '--keep-storage', keepStorage];
+export function argumentosPoda(keepStorage = CACHE_CONSERVADA, antiguedad = ANTIGUEDAD_PODA): string[] {
+  return ['builder', 'prune', '-f', '--filter', `until=${antiguedad}`, '--keep-storage', keepStorage];
 }
 
 /** Poda la caché de compilación. Devuelve el texto de Docker con lo liberado. */
@@ -34,6 +39,14 @@ export function podarCacheCompilacion(): Promise<string> {
       resolve(String(stdout).match(/Total:\s*(.+)/i)?.[1]?.trim() ?? '');
     });
   });
+}
+
+/**
+ * Poda por antigüedad: sin mirar el disco, quita la caché sin uso en 7 días.
+ * Se llama tras cada despliegue correcto y en cada ciclo, es barato.
+ */
+export function podarCacheAntigua(): Promise<string> {
+  return podarCacheCompilacion();
 }
 
 /**
