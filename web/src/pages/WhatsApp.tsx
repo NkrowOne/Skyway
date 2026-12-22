@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, KeyRound, MessageCircle, Send, X } from 'lucide-react';
 import { api, listarProyectos } from '../api';
+import { FilaFiltros } from '../components/listas';
 import { Button, Chip, ConfirmModal, CopyButton, EmptyState, ErrorState, Field, PageHeader, Segmented, Skeleton, StatusBadge, Toggle, useToast } from '../components/ui';
 import { useMediaQuery } from '../hooks';
 import type { Project } from '../types';
@@ -87,7 +88,6 @@ export default function WhatsAppPage() {
       <PageHeader
         eyebrow="Negocio"
         title="WhatsApp"
-        description="Conversaciones de los clientes con Nubimio por WhatsApp. Las que piden una persona aparecen primero."
         className="mb-6"
       />
       <Segmented
@@ -134,7 +134,8 @@ function Bandeja() {
     <div className={cx('grid grid-cols-[minmax(0,1fr)] gap-5', seleccion && ancho && 'lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]')}>
       {listaVisible && (
         <section className="card min-w-0 self-start overflow-hidden">
-          <div className="-mx-1 flex min-w-0 gap-1 overflow-x-auto border-b border-line px-5 py-3 [scrollbar-width:none]" role="group" aria-label="Filtrar por estado">
+          <div className="border-b border-line px-5 py-3">
+            <FilaFiltros etiqueta="Filtrar por estado">
             <Chip active={estado === ''} onClick={() => setEstado('')}>
               Todas
             </Chip>
@@ -144,6 +145,7 @@ function Bandeja() {
                 {s === 'persona' && (lista.data?.pendientes ?? 0) > 0 && <span className="tnum text-acc-soft">{lista.data?.pendientes}</span>}
               </Chip>
             ))}
+          </FilaFiltros>
           </div>
           {lista.isLoading ? (
             <div className="flex flex-col gap-2 p-4">
