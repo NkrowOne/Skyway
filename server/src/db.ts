@@ -4890,12 +4890,12 @@ export function createWorkspaceApiKey(
   const full: WorkspaceApiKeyRow = {
     provider: 'gemini', allowed_models: '[]', status: 'active', budget_cents_month: null, spend_cents_cycle: 0,
     cycle_anchor: null, rate_limit_rpm: null, last_used_at: null, expires_at: null, created_by: null, revoked_at: null,
-    project_id: null, secret_enc: null,
+    project_id: null, secret_enc: null, incluida: 0,
     ...row, id: id('wak'), created_at: now(),
   };
   stmt(
-    `INSERT INTO workspace_api_keys (id, workspace_id, name, key_hash, prefix, provider, allowed_models, status, budget_cents_month, spend_cents_cycle, cycle_anchor, rate_limit_rpm, last_used_at, expires_at, created_by, created_at, revoked_at, project_id, secret_enc)
-     VALUES (@id, @workspace_id, @name, @key_hash, @prefix, @provider, @allowed_models, @status, @budget_cents_month, @spend_cents_cycle, @cycle_anchor, @rate_limit_rpm, @last_used_at, @expires_at, @created_by, @created_at, @revoked_at, @project_id, @secret_enc)`,
+    `INSERT INTO workspace_api_keys (id, workspace_id, name, key_hash, prefix, provider, allowed_models, status, budget_cents_month, spend_cents_cycle, cycle_anchor, rate_limit_rpm, last_used_at, expires_at, created_by, created_at, revoked_at, project_id, secret_enc, incluida)
+     VALUES (@id, @workspace_id, @name, @key_hash, @prefix, @provider, @allowed_models, @status, @budget_cents_month, @spend_cents_cycle, @cycle_anchor, @rate_limit_rpm, @last_used_at, @expires_at, @created_by, @created_at, @revoked_at, @project_id, @secret_enc, @incluida)`,
   ).run(full);
   return full;
 }
@@ -4904,6 +4904,12 @@ export function createWorkspaceApiKey(
 export function getProjectAiKey(projectId: string): WorkspaceApiKeyRow | undefined {
   return stmt("SELECT * FROM workspace_api_keys WHERE project_id = ? AND status <> 'revoked' ORDER BY created_at DESC LIMIT 1")
     .get(projectId) as WorkspaceApiKeyRow | undefined;
+}
+
+/** La última clave que ha tenido el proyecto en una cuenta, viva o revocada: al volver a activar la IA se conserva si estaba incluida. */
+export function getLastProjectAiKey(projectId: string, workspaceId: string): WorkspaceApiKeyRow | undefined {
+  return stmt('SELECT * FROM workspace_api_keys WHERE project_id = ? AND workspace_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1')
+    .get(projectId, workspaceId) as WorkspaceApiKeyRow | undefined;
 }
 
 /**
@@ -4939,7 +4945,7 @@ export function getWorkspaceApiKeyByHash(hash: string): WorkspaceApiKeyRow | und
 // `suspended_by` entra en la lista blanca: sin él, desbloquear una clave a mano
 // dejaba la marca 'dunning' pegada, y al pagar una factura la clave revivía sola
 // deshaciendo la decisión del operador.
-const WS_API_KEY_COLUMNS = new Set(['name', 'allowed_models', 'status', 'suspended_by', 'budget_cents_month', 'spend_cents_cycle', 'cycle_anchor', 'rate_limit_rpm', 'expires_at', 'revoked_at']);
+const WS_API_KEY_COLUMNS = new Set(['name', 'allowed_models', 'status', 'suspended_by', 'budget_cents_month', 'spend_cents_cycle', 'cycle_anchor', 'rate_limit_rpm', 'expires_at', 'revoked_at', 'incluida']);
 
 export function updateWorkspaceApiKey(keyId: string, fields: Record<string, unknown>): void {
   const keys = Object.keys(fields).filter((k) => WS_API_KEY_COLUMNS.has(k));
@@ -5364,6 +5370,7 @@ function ensureAiGatewaySchema(): void {
   // en cada despliegue. Las claves que crea una persona no llevan ninguno de los dos.
   ensureColumn('workspace_api_keys', 'project_id', 'TEXT');
   ensureColumn('workspace_api_keys', 'secret_enc', 'TEXT');
+  ensureColumn('workspace_api_keys', 'incluida', 'INTEGER NOT NULL DEFAULT 0');
   db.exec('CREATE INDEX IF NOT EXISTS idx_ws_api_keys_project ON workspace_api_keys(project_id)');
   // La IA pasa a activarse por cuenta. Para no cortar a nadie al actualizar, se
   // activa (una sola vez) en las cuentas que ya tenían claves emitidas; las demás
@@ -5387,6 +5394,8 @@ export interface AiUsageEventInput {
   provider: string;
   model: string;
   billing: 'catalog' | 'cost_plus';
+  /** Incluida en el servicio: va a su propio cubo horario (`included`), que ninguna factura lee. */
+  incluida: boolean;
   currency: string;
   tokensIn: number;
   tokensCacheRead: number;
@@ -5430,7 +5439,7 @@ export function recordAiUsageEvent(e: AiUsageEventInput): boolean {
          cost_micros = cost_micros + excluded.cost_micros,
          sale_micros = sale_micros + excluded.sale_micros`,
     ).run(
-      e.workspaceId, Math.floor(e.ts / 3_600_000), e.provider, e.model, e.keyId ?? '', e.billing, e.currency, e.estimated ? 1 : 0,
+      e.workspaceId, Math.floor(e.ts / 3_600_000), e.provider, e.model, e.keyId ?? '', e.incluida ? 'included' : e.billing, e.currency, e.estimated ? 1 : 0,
       ints(e.tokensIn), ints(e.tokensCacheRead), ints(e.tokensCacheWrite5m) + ints(e.tokensCacheWrite1h), ints(e.tokensOut),
       ints(e.costMicros), ints(e.saleMicros),
     );
@@ -5438,12 +5447,20 @@ export function recordAiUsageEvent(e: AiUsageEventInput): boolean {
   });
 }
 
+/** Cómo se cobra un cubo de `ai_usage_hourly`: por una de las dos vías, o nada si va incluido en el servicio. */
+export type CobroIa = 'catalog' | 'cost_plus' | 'included';
+/**
+ * Lo que se cobra de un cubo. Uno incluido guarda su precio de venta porque gasta
+ * presupuesto, pero en un informe o en el Área de clientes no es una venta.
+ */
+const VENTA_COBRADA_SQL = "SUM(CASE WHEN billing = 'included' THEN 0 ELSE sale_micros END)";
+
 /** Fila agregada de consumo de IA (por modelo, vía y moneda). */
 export interface AiUsageAggRow {
   workspace_id: string;
   provider: string;
   model: string;
-  billing: 'catalog' | 'cost_plus';
+  billing: CobroIa;
   currency: string;
   requests: number;
   estimated_requests: number;
@@ -5467,7 +5484,7 @@ export function aiUsageAggregate(workspaceId: string | null, fromHour: number, t
             SUM(requests) AS requests, SUM(estimated_requests) AS estimated_requests,
             SUM(tokens_in) AS tokens_in, SUM(tokens_cache_read) AS tokens_cache_read,
             SUM(tokens_cache_write) AS tokens_cache_write, SUM(tokens_out) AS tokens_out,
-            SUM(cost_micros) AS cost_micros, SUM(sale_micros) AS sale_micros
+            SUM(cost_micros) AS cost_micros, ${VENTA_COBRADA_SQL} AS sale_micros
      FROM ai_usage_hourly
      WHERE hour >= ? AND hour < ? ${where}
      GROUP BY workspace_id, provider, model, billing, currency
@@ -5475,7 +5492,7 @@ export function aiUsageAggregate(workspaceId: string | null, fromHour: number, t
   ).all(...args) as AiUsageAggRow[];
 }
 
-/** Venta de IA acumulada por la cuenta desde una hora (micro-céntimos, todas las vías). Presupuesto de cuenta. */
+/** Venta de IA acumulada por la cuenta desde una hora (micro-céntimos, todas las vías y lo incluido en el servicio). Presupuesto de cuenta. */
 export function workspaceAiSaleMicrosSince(workspaceId: string, fromHour: number): number {
   const row = stmt('SELECT COALESCE(SUM(sale_micros), 0) AS total FROM ai_usage_hourly WHERE workspace_id = ? AND hour >= ?')
     .get(workspaceId, fromHour) as { total: number };
@@ -5502,7 +5519,7 @@ export function aiUsageByKeysAndModel(
   if (keyIds.length === 0) return [];
   return stmt(
     `SELECT provider, model, currency, SUM(requests) AS requests, SUM(tokens_in) AS tokens_in, SUM(tokens_cache_read) AS tokens_cache_read,
-            SUM(tokens_cache_write) AS tokens_cache_write, SUM(tokens_out) AS tokens_out, SUM(cost_micros) AS cost_micros, SUM(sale_micros) AS sale_micros
+            SUM(tokens_cache_write) AS tokens_cache_write, SUM(tokens_out) AS tokens_out, SUM(cost_micros) AS cost_micros, ${VENTA_COBRADA_SQL} AS sale_micros
      FROM ai_usage_hourly
      WHERE workspace_id = ? AND hour >= ? AND hour < ? AND key_id IN (${keyIds.map(() => '?').join(',')})
      GROUP BY provider, model, currency
@@ -5519,7 +5536,7 @@ export function aiUsageByKeysAndHour(
 ): { hour: number; requests: number; cost_micros: number; sale_micros: number }[] {
   if (keyIds.length === 0) return [];
   return stmt(
-    `SELECT hour, SUM(requests) AS requests, SUM(cost_micros) AS cost_micros, SUM(sale_micros) AS sale_micros
+    `SELECT hour, SUM(requests) AS requests, SUM(cost_micros) AS cost_micros, ${VENTA_COBRADA_SQL} AS sale_micros
      FROM ai_usage_hourly
      WHERE workspace_id = ? AND hour >= ? AND hour < ? AND key_id IN (${keyIds.map(() => '?').join(',')})
      GROUP BY hour
@@ -5797,7 +5814,7 @@ export function aiUsageByHourAndKey(
   toHour: number,
 ): { hour: number; key_id: string; requests: number; cost_micros: number; sale_micros: number }[] {
   return stmt(
-    `SELECT hour, key_id, SUM(requests) AS requests, SUM(cost_micros) AS cost_micros, SUM(sale_micros) AS sale_micros
+    `SELECT hour, key_id, SUM(requests) AS requests, SUM(cost_micros) AS cost_micros, ${VENTA_COBRADA_SQL} AS sale_micros
      FROM ai_usage_hourly
      WHERE workspace_id = ? AND hour >= ? AND hour < ?
      GROUP BY hour, key_id

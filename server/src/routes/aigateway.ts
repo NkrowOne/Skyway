@@ -71,7 +71,7 @@ import {
   workspaceBillingMode,
 } from '../aigateway';
 import { ANTHROPIC_LIST_DATE, ANTHROPIC_LIST_USD } from '../anthropicprices';
-import { disableProjectAi } from '../projectai';
+import { SIN_PRESUPUESTO, disableProjectAi } from '../projectai';
 import { aiUsageBreakdown, aiUsageSummary } from '../aiusage';
 import { getPortalSettings } from '../brandmail';
 import { getBillingProfile } from '../company';
@@ -100,6 +100,8 @@ function publicKey(k: WorkspaceApiKeyRow) {
     created_at: k.created_at,
     // Clave de «IA del proyecto»: la emite Skyway y la reciben sus servicios al desplegar.
     project_id: k.project_id ?? null,
+    // Su consumo va incluido en el servicio: se mide y gasta presupuesto, pero no se factura.
+    included: !!k.incluida,
   };
 }
 
@@ -194,6 +196,12 @@ function resolveProxyKey(req: FastifyRequest, reply: FastifyReply): { key: Works
 
 type ProxyCtx = { key: WorkspaceApiKeyRow; workspace: WorkspaceRow };
 
+/** Cómo se cobra una petición: se decide antes de reenviarla y no cambia hasta que se mide. */
+interface Cobro {
+  via: AiBillingMode;
+  incluida: boolean;
+}
+
 /** Límite propio de `count_tokens` por clave: no se cobra, pero gasta el cupo del operador con el proveedor. */
 const COUNT_TOKENS_RPM = 60;
 
@@ -211,7 +219,7 @@ function preflight(
   provider: AiProvider,
   reply: FastifyReply,
   opts: { billable: boolean } = { billable: true },
-): { apiKey: string; via: AiBillingMode } | null {
+): ({ apiKey: string } & Cobro) | null {
   // Una allowlist ilegible se trata como vacía (= hereda la del operador), nunca como 500.
   const keyAllowed = safeParse<string[]>(ctx.key.allowed_models, []);
   if (!isModelAllowed(model, keyAllowed)) {
@@ -226,7 +234,9 @@ function preflight(
     gwError(req, reply, 403, 'La IA no está activada para esta cuenta. Solicita su activación a la administración.');
     return null;
   }
-  const via = billingViaFor(ctx.workspace, provider);
+  // Una clave incluida nunca va por el catálogo: sus medidores generan líneas en la factura.
+  const incluida = !!ctx.key.incluida;
+  const via = incluida ? 'cost_plus' : billingViaFor(ctx.workspace, provider);
   if (via === 'cost_plus' && !costPlusPrice(model)) {
     gwError(req, reply, 402, `El modelo ${model} no tiene precio configurado: la petición no se puede cobrar y no se ha enviado.`);
     return null;
@@ -260,7 +270,7 @@ function preflight(
     gwError(req, reply, 502, `El gateway de IA no está configurado (falta la clave de ${providerLabel(provider)} del operador).`);
     return null;
   }
-  return { apiKey, via };
+  return { apiKey, via, incluida };
 }
 
 /**
@@ -269,7 +279,7 @@ function preflight(
  * catálogo alimenta además los medidores de tokens; el registro por modelo
  * (`recordAiRequest`) acumula el gasto en la clave.
  */
-function billUsage(ctx: ProxyCtx, model: string, usageMetadata: any, responseId: string | null, via: AiBillingMode, estimated = false): void {
+function billUsage(ctx: ProxyCtx, model: string, usageMetadata: any, responseId: string | null, { via, incluida }: Cobro, estimated = false): void {
   if (!usageMetadata) return;
   const requestId = responseId || randomToken(12);
   const t = tokensFromUsageMetadata(usageMetadata);
@@ -285,6 +295,7 @@ function billUsage(ctx: ProxyCtx, model: string, usageMetadata: any, responseId:
     requestId,
     estimated,
     via,
+    incluida,
   });
 }
 
@@ -572,7 +583,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
               if (obj.usageMetadata) lastUsage = obj.usageMetadata;
               if (obj.responseId) id = obj.responseId;
             },
-            () => billUsage(ctx, model, lastUsage, id, pre.via),
+            () => billUsage(ctx, model, lastUsage, id, pre),
           );
           return reply;
         } finally {
@@ -595,7 +606,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       } catch (err: any) {
         return reply.code(502).send({ error: { code: 502, message: `No se pudo contactar con Gemini: ${err?.message || 'error de red'}` } });
       }
-      billUsage(ctx, model, data?.usageMetadata, (data?.responseId as string) || null, pre.via);
+      billUsage(ctx, model, data?.usageMetadata, (data?.responseId as string) || null, pre);
       // No se reenvía ninguna cabecera de Google (evita filtrar credenciales/estado).
       return reply.code(res.status).send(data);
     });
@@ -641,7 +652,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
         if (!stream) {
           // Cuerpo del proveedor sin tipar: `Response.json()` de Node devuelve `unknown`.
           const data: any = await upstream.json().catch(() => ({}));
-          billUsage(ctx, model, usageMetadataFromOpenAI(data?.usage), (data?.id as string) || null, pre.via);
+          billUsage(ctx, model, usageMetadataFromOpenAI(data?.usage), (data?.id as string) || null, pre);
           return reply.code(upstream.status).send(data);
         }
         if (!upstream.ok || !upstream.body) {
@@ -665,10 +676,10 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
             if (Array.isArray(obj.choices)) for (const c of obj.choices) outChars += textChars(c?.delta);
           },
           () => {
-            if (lastUsage) return billUsage(ctx, model, usageMetadataFromOpenAI(lastUsage), id, pre.via);
+            if (lastUsage) return billUsage(ctx, model, usageMetadataFromOpenAI(lastUsage), id, pre);
             const promptChars = textChars(body.messages ?? '');
             const estimate = { promptTokenCount: estimateTokensFromChars(promptChars), candidatesTokenCount: estimateTokensFromChars(outChars) };
-            billUsage(ctx, model, estimate, id ? `${id}:est` : null, pre.via, true);
+            billUsage(ctx, model, estimate, id ? `${id}:est` : null, pre, true);
           },
         );
         return reply;
@@ -712,7 +723,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       const headers = anthropicHeaders(req, pre.apiKey);
       const bill = (segments: AiUsage[], id: string | null, estimated: boolean) => {
         if (segments.length === 0) return;
-        recordAiRequest({ workspace: ctx.workspace, keyId: ctx.key.id, provider: 'anthropic', model, segments, requestId: id || randomToken(12), estimated, via: pre.via });
+        recordAiRequest({ workspace: ctx.workspace, keyId: ctx.key.id, provider: 'anthropic', model, segments, requestId: id || randomToken(12), estimated, via: pre.via, incluida: pre.incluida });
       };
 
       if (body.stream === true) {
@@ -844,7 +855,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
       const bill = (usage: any, id: string | null, estimated: boolean) => {
         const segments = openaiSegments(usage, api);
         if (segments.length === 0) return;
-        recordAiRequest({ workspace: ctx.workspace, keyId: ctx.key.id, provider: 'openai', model, segments, requestId: id || randomToken(12), estimated, via: pre.via });
+        recordAiRequest({ workspace: ctx.workspace, keyId: ctx.key.id, provider: 'openai', model, segments, requestId: id || randomToken(12), estimated, via: pre.via, incluida: pre.incluida });
       };
 
       if (!stream) {
@@ -1056,6 +1067,7 @@ export async function aiGatewayRoutes(app: FastifyInstance): Promise<void> {
           expiresDays: z.coerce.number().int().min(1).max(3650).nullable().optional(),
         })
         .parse(req.body);
+      if (key.incluida && body.budgetCentsMonth === null) return reply.code(409).send({ error: SIN_PRESUPUESTO, code: 'included_needs_budget' });
       const fields: Record<string, unknown> = {};
       if (body.name !== undefined) fields.name = body.name;
       if (body.allowedModels !== undefined) fields.allowed_models = JSON.stringify(body.allowedModels);

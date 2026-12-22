@@ -4483,6 +4483,16 @@ de la cuenta, que es quien lo paga.
   presupuesto, ritmo y gasto del ciclo (renovar no reinicia el presupuesto).
   **Desactivar** la revoca; las variables desaparecen de cada servicio en su siguiente
   despliegue. Cambiar el proyecto de cuenta o eliminarlo también la revoca.
+- **Incluida en el servicio** (`workspace_api_keys.incluida`): la administración marca
+  que el consumo del proyecto va en la cuota de un servicio contratado, para no
+  cobrarlo dos veces. Cada petición se mide igual, con su coste, y gasta el
+  presupuesto de la clave y el de la cuenta, pero va a su propio cubo de
+  `ai_usage_hourly` (`billing = 'included'`): ni `aiCostPlusLines` ni los medidores
+  del catálogo lo leen, así que no genera líneas de factura, y en los informes cuenta
+  como coste sin venta. Se decide al empezar la petición; cambiar la marca no
+  altera lo ya medido. Exige un presupuesto mensual, porque ese consumo lo paga el operador.
+  Se conserva al renovar la clave y al desactivar y volver a activar la IA. El
+  cliente ve que está incluida, sin presupuesto ni tarifas.
 - **Despliegue**: activar, renovar o desactivar deja los servicios con cambios sin
   desplegar. Con `redeploy: true` se vuelven a desplegar los que ya estaban en marcha
   (origen `ia`), reutilizando la imagen en uso si no tenían otros cambios pendientes.
@@ -4492,6 +4502,7 @@ de la cuenta, que es quien lo paga.
 | Método | Ruta | Nivel | Descripción |
 | --- | --- | --- | --- |
 | GET | `/ai/availability?workspaceId=` | auth | si se puede ofrecer la IA al crear un proyecto → `{available, canActivate, reason, reasonText}` |
+| PATCH | `/projects/:id/ai` | admin (session) | `{ included, budgetCentsMonth? }`: marca el consumo del proyecto como incluido en el servicio o como facturado. 409 `included_needs_budget` si queda sin presupuesto mensual. No está abierta a la clave de gestión |
 | GET | `/projects/:id/ai` | +access | estado de la IA del proyecto: `enabled`, `canManage`, `canActivate`, `reason`, `account`, `key` (prefijo, estado, presupuesto, gasto; nunca el secreto), `variables` (la clave sale con `value: null`), `endpoints`, `providers`, `prices` (venta por modelo), `services` (`deployed`, `pending`) y `usage` del ciclo (`byModel`, `byDay`; `costCents` solo para la administración) |
 | POST | `/projects/:id/ai` | manage (session) | activa la IA: `{budgetCentsMonth?, rateLimitRpm?, redeploy?}` (los límites, solo la administración: `403 ai_key_limits_admin_only`) → 201 `{key, notices, redeployed, ai}`; `key` es el secreto, **una sola vez**. 409 `already_enabled` si ya tiene clave |
 | POST | `/projects/:id/ai/rotate` | manage (session) | renueva la clave: `{redeploy?}` → `{key, redeployed, ai}` |

@@ -307,6 +307,8 @@ export const ACCIONES_AUDITORIA: Record<string, EntradaAuditoria> = {
     cliente: fijo('Ajustes de IA actualizados'),
   },
   project_ai_enabled: { cat: 'ai', admin: 'IA del proyecto activada', cliente: fijo('IA activada en un proyecto') },
+  project_ai_included: { cat: 'ai', admin: 'IA del proyecto incluida en el servicio', cliente: fijo('IA de un proyecto incluida en el servicio') },
+  project_ai_charged: { cat: 'ai', admin: 'IA del proyecto facturada por consumo', cliente: fijo('IA de un proyecto facturada por consumo') },
   project_ai_rotated: { cat: 'ai', admin: 'Clave de IA del proyecto renovada', cliente: fijo('Clave de IA de un proyecto renovada') },
   project_ai_disabled: { cat: 'ai', admin: 'IA del proyecto desactivada', cliente: fijo('IA desactivada en un proyecto') },
   subscription_created: {

@@ -1088,6 +1088,8 @@ export interface WorkspaceApiKeyRow {
   project_id?: string | null;
   /** Secreto cifrado de una clave de «IA del proyecto» (se entrega en cada despliegue). Nunca sale por la API. */
   secret_enc?: string | null;
+  /** 1 = su consumo está incluido en el servicio contratado: se mide y gasta presupuesto, pero no se factura. */
+  incluida?: number;
 }
 
 /** Coste del operador por modelo (micro-céntimos por millón de tokens). Para el margen. */
