@@ -221,7 +221,7 @@ function lineasSoloCorreo(activos: ProductRow[], buzones: number, dominioNuevo: 
   }
   // Sin esa activación, tras el cobro nadie pediría el dominio ni crearía los buzones.
   if (parseProvision(buzon.provision).kind !== 'mailboxes') {
-    throw catalogoIncompleto(`«${PRODUCTO_CORREO_BUZON}» no crea los buzones al cobrarse: elige «Buzones de correo» en «Qué activa» del catálogo.`);
+    throw catalogoIncompleto(`«${PRODUCTO_CORREO_BUZON}» no crea los buzones al cobrarse: elige «Buzones de correo» en «Activación en la cuenta» del catálogo.`);
   }
   return [linea(alta, 'once'), linea(buzon, 'yearly', buzones), ...lineaDominio(activos, dominioNuevo, extension)];
 }

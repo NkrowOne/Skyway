@@ -207,10 +207,10 @@ export function serviceStatus(
           detail: runtime?.stoppedAt ? 'desde el panel' : explainExit(runtime?.exitCode),
         };
       }
-      return { kind: 'down', tone: 'err', label: 'Caído', detail: explainExit(runtime?.exitCode) };
+      return { kind: 'down', tone: 'err', label: 'Interrumpido', detail: explainExit(runtime?.exitCode) };
     }
     case 'dead':
-      return { kind: 'down', tone: 'err', label: 'Caído', detail: explainExit(runtime?.exitCode) };
+      return { kind: 'down', tone: 'err', label: 'Interrumpido', detail: explainExit(runtime?.exitCode) };
     case 'not_created':
       return { kind: 'none', tone: 'neutral', label: 'Sin desplegar' };
     default:
@@ -264,7 +264,7 @@ export const SEVERITY_TONE: Record<Severity, Tone> = {
 };
 
 export const ALERT_TYPE_LABEL: Record<string, string> = {
-  service_down: 'Servicio caído',
+  service_down: 'Servicio interrumpido',
   crash_loop: 'Bucle de reinicios',
   cpu_high: 'CPU alta',
   mem_high: 'Memoria alta',

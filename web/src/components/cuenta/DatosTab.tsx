@@ -233,7 +233,7 @@ function SupresionDatos({ workspaceId, nombre, estado, onChanged }: { workspaceI
         onConfirm={(confirm) => suprimir.mutate(confirm)}
       >
         <p>Se borran los buzones con su correo, los proyectos con sus bases de datos y los datos personales. No se puede deshacer. Las copias externas caducan en 7 meses como máximo.</p>
-        <Field label="Quién lo pide">
+        <Field label="Solicitante">
           <select className="input" value={via} onChange={(ev) => setElegida(ev.target.value as Via)}>
             {vias.map((v) => (
               <option key={v.key} value={v.key}>

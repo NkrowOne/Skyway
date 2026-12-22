@@ -391,7 +391,7 @@ describe('resumen, facturas y datos de la cuenta', () => {
     insertAlert({ ...comun, severity: 'warning', type: 'ws_invoice_overdue', workspace_id: wsA.id, title: 'Factura vencida: Cliente A', message: '1 factura vencida por 121,00 €.' });
     // De operación (del proyecto) y de la administración (de la cuenta).
     insertAlert({ ...comun, severity: 'critical', type: 'deploy_failed', project_id: proyecto.id, title: 'Despliegue fallido', message: 'Docker no está disponible: /var/run/docker.sock' });
-    insertAlert({ ...comun, severity: 'warning', type: 'service_down', project_id: proyecto.id, title: 'Servicio caído', message: 'El contenedor skyway-web-1 no responde.' });
+    insertAlert({ ...comun, severity: 'warning', type: 'service_down', project_id: proyecto.id, title: 'Servicio interrumpido', message: 'El contenedor skyway-web-1 no responde.' });
     insertAlert({ ...comun, severity: 'warning', type: 'stripe_pago_factura_anulada', workspace_id: wsA.id, title: 'Cobro sobre una factura anulada', message: 'Stripe ha cobrado la sesión cs_test_1.' });
     insertAlert({ ...comun, severity: 'info', type: 'invoice_auto_issued', workspace_id: wsA.id, title: 'Factura emitida automáticamente', message: 'Revísala antes de enviarla.' });
     insertAlert({ ...comun, severity: 'warning', type: 'ws_cancelled_paid', workspace_id: wsA.id, title: 'Cuenta cancelada regularizada', message: 'Requiere alta manual.' });

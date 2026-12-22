@@ -509,7 +509,7 @@ function leeme(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): string[] 
     `Datos de la cuenta «${ws.name}» en ${marca}`,
     `Preparados el ${fechaEs(Date.now())}.`,
     '',
-    'Qué contiene',
+    'Contenido',
     '- cuenta.json: datos de la cuenta, de facturación y del equipo.',
     '- presupuestos.json y presupuestos/: los presupuestos enviados, con su PDF.',
     '- facturas.json y facturas/: las facturas expedidas, con su PDF.',
@@ -524,11 +524,11 @@ function leeme(ws: WorkspaceRow, ex: ExportacionRow, notas: string[]): string[] 
     '- bases/: una copia de cada base de datos, hecha al preparar este archivo.',
     '- correo/LEEME.txt: cómo se entregan los buzones.',
     '',
-    'Qué no contiene, y por qué',
+    'Datos excluidos y motivo',
     '- Contraseñas, claves, códigos y valores de variables: son credenciales y no se entregan.',
     '- Notas internas, costes y registros de seguridad: son de uso interno.',
     '',
-    'Para qué se usan tus datos, a quién se comunican y cuánto tiempo se guardan',
+    'Finalidad, destinatarios y plazo de conservación de tus datos',
     privacidad
       ? `Está explicado en la política de privacidad: ${privacidad}`
       : 'Está explicado en la política de privacidad de la web.',
