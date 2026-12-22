@@ -29,8 +29,9 @@ RUN npm ci -w server --omit=dev --no-audit --no-fund
 FROM node:22.24.0-alpine
 # docker-cli para builds/pulls contra el socket del host (buildx: el CLI
 # moderno construye con BuildKit y sin ese plugin `docker build` falla en
-# seco); git para clonar repos.
-RUN apk add --no-cache docker-cli docker-cli-buildx git curl bash ca-certificates
+# seco); git para clonar repos; util-linux-misc por `fallocate --collapse-range`
+# (el de busybox no lo tiene), con el que se recortan los registros a 90 días.
+RUN apk add --no-cache docker-cli docker-cli-buildx git curl bash ca-certificates util-linux-misc
 
 # Nixpacks (builds sin Dockerfile, como Railway). Best-effort: si falla,
 # Skyway sigue funcionando y lo indica en Ajustes → Sistema. Se descarga el

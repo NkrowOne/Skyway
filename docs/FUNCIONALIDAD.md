@@ -1284,15 +1284,23 @@ Las alertas resueltas tienen su propio plazo, más corto (90 días, `db.ts`).
 Los meses se cuentan por el calendario (UTC).
 
 **Registros de los contenedores: 90 días** (`registroscontenedores.ts`). Llevan
-las IP de las visitas y la política de privacidad da ese plazo. Docker solo
-acota el tamaño (`max-size` 10 MB × 3, en `docker/containers.ts` y en
-`docker-compose.yml`), así que una vez al día Skyway lanza su propia imagen
-(`tools/recortar-registros.ts`; sin red, sin permisos adicionales y con
-`<raíz de Docker>/containers` como único montaje) y quita las líneas más
-antiguas de los registros json-file de todos los contenedores del servidor,
-también los de Mailway y Traefik. Se recortan en el sitio: Docker sigue
-escribiendo en el mismo fichero. Si falla, aviso en Alertas y otro intento en
-una hora. Un contenedor con otro driver de registros no se recorta.
+las IP de las visitas. Docker solo acota el tamaño (`max-size` 10 MB × 3, en
+`docker/containers.ts` y en `docker-compose.yml`; vale para los contenedores que
+se crean después de ponerlo). Con el recorte activado, una vez al día Skyway
+lanza su propia imagen (`tools/recortar-registros.ts`; sin red, sin permisos
+adicionales y con `<raíz de Docker>/containers` como único montaje) y quita lo
+anterior a 90 días de los registros json-file de cada contenedor, por su id.
+- Se quita el principio con `fallocate --collapse-range`, sin reescribir el
+  fichero: Docker añade al final a la vez y no se pierde ninguna línea. Solo
+  ext4 y xfs lo admiten; en otro disco no se toca nada.
+- Los contenedores de Mailway (`mailway-*`) quedan fuera: el registro de su motor
+  es hoy la única copia del tráfico del correo (Ley 25/2007, 12 meses).
+- Una línea ilegible se conserva, y todo lo posterior. Eso, un fallo o un
+  fichero sin revisar abren un aviso en Alertas y se reintenta cada hora.
+- Apagado por defecto. Rutas, solo con la sesión del administrador:
+  `GET /api/system/registros` → `{ activo, dias, ultimo }`,
+  `PUT /api/system/registros` `{ activo }` y
+  `POST /api/system/registros/contar` → `{ cuenta }` (no cambia nada, 5/min).
 
 ### 3.2 Exportación de los datos de una cuenta (`exportaciones.ts`, RGPD 1)
 

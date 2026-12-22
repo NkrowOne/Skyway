@@ -3,6 +3,8 @@
  * lo dice) y con tope de tamaño en todos los servicios. El recorte se prueba
  * sobre ficheros como los de Docker; el lanzamiento, con Docker simulado.
  */
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,7 +12,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 
 const d = vi.hoisted(() => ({
   creado: null as null | { Cmd: string[]; HostConfig: Record<string, unknown> },
-  salida: '{"revisados":2,"recortados":1,"bytes":2048,"errores":0}\n',
+  salida: '{"revisados":2,"recortados":1,"bytes":2048,"ilegibles":0,"errores":0}\n',
   codigo: 0,
   borrados: 0,
 }));
@@ -25,14 +27,24 @@ vi.mock('../src/docker/client', async (importOriginal) => {
   };
   const falso = {
     getContainer: () => contenedor,
+    listContainers: async () => [
+      { Id: 'web1', Names: ['/skyway-panaderia'], Labels: {} },
+      { Id: 'motor', Names: ['/mailway-mail'], Labels: {} },
+      { Id: 'otro', Names: ['/x'], Labels: { 'com.docker.compose.project': 'mailway-mail' } },
+      { Id: 'web2', Names: ['/skyway-traefik'], Labels: {} },
+    ],
     info: async () => ({ DockerRootDir: '/srv/docker' }),
     createContainer: async (o: typeof d.creado) => ((d.creado = o), contenedor),
   };
   return { ...(await importOriginal<object>()), docker: falso, dockerQuery: falso, dockerAvailable: async () => true };
 });
 
-import { closeDb, initDb, negocioAll } from '../src/db';
-import { registrosContenedoresTick } from '../src/registroscontenedores';
+import { buildApp } from '../src/app';
+import { API_TOKEN_PREFIX, hashApiToken } from '../src/auth';
+import { closeDb, getUserByEmail, initDb, insertApiToken, negocioAll } from '../src/db';
+import { RUTAS_GESTION } from '../src/gestionauth';
+import { randomToken } from '../src/util';
+import { contarRegistros, fijarRecorte, registrosContenedoresTick } from '../src/registroscontenedores';
 import { recortarFichero, recortarRegistros } from '../src/tools/recortar-registros';
 
 const DIA = 86_400_000;
@@ -57,50 +69,106 @@ function fichero(nombre: string, contenido: string): string {
   return ruta;
 }
 
+/** El contenido sin el relleno de espacios del principio (Docker también lo ignora). */
+const leido = (ruta: string) => fs.readFileSync(ruta, 'utf8').trimStart();
+
 describe('recortar un fichero', () => {
   it('quita solo lo anterior a 90 días y quien lo tiene abierto sigue escribiendo en él', () => {
     const ruta = fichero('uno.log', linea(200, 'vieja 203.0.113.7') + linea(91, 'caducada') + linea(89, 'vigente') + linea(0, 'hoy ñ'));
     const daemon = fs.openSync(ruta, 'a'); // como Docker: O_APPEND
     const inodo = fs.statSync(ruta).ino;
-    expect(recortarFichero(ruta, CORTE)).toBeGreaterThan(0);
+    expect(recortarFichero(ruta, CORTE).bytes).toBeGreaterThan(0);
     fs.writeSync(daemon, linea(0, 'después'));
     fs.closeSync(daemon);
-    expect(fs.readFileSync(ruta, 'utf8')).toBe(linea(89, 'vigente') + linea(0, 'hoy ñ') + linea(0, 'después'));
+    expect(leido(ruta)).toBe(linea(89, 'vigente') + linea(0, 'hoy ñ') + linea(0, 'después'));
     expect(fs.statSync(ruta).ino).toBe(inodo);
   });
 
-  it('con todo vigente no lo toca; con todo caducado lo deja vacío; sin fechas no es de Docker y no se toca', () => {
-    const vigente = fichero('vigente.log', linea(10, 'a') + linea(1, 'b'));
-    expect(recortarFichero(vigente, CORTE)).toBe(0);
-    const caducado = fichero('caducado.log', linea(300, 'a') + linea(200, 'b'));
-    recortarFichero(caducado, CORTE);
-    expect(fs.readFileSync(caducado, 'utf8')).toBe('');
-    const ajeno = fichero('ajeno.log', 'no es json\notra línea\n');
-    expect(recortarFichero(ajeno, CORTE)).toBe(0);
-    expect(fs.readFileSync(ajeno, 'utf8')).toBe('no es json\notra línea\n');
+  it('no se pierde ni se desordena ninguna línea escrita mientras se recorta', async () => {
+    const viejas = Array.from({ length: 20_000 }, (_, i) => linea(120, `vieja ${i} ${'x'.repeat(300)}`)).join('');
+    const ruta = fichero('concurrente.log', viejas);
+    // Otro proceso añade líneas sin parar, como el daemon.
+    const escritor = spawn(process.execPath, [
+      '-e',
+      `const fs=require('fs');const fd=fs.openSync(process.argv[1],'a');console.log('ya');const fin=Date.now()+1200;let i=0;
+       while(Date.now()<fin){fs.writeSync(fd,JSON.stringify({log:'n'+i+++'\\n',stream:'stdout',time:'2027-03-31T00:00:00Z'})+'\\n')}
+       console.log(i)`,
+      ruta,
+    ]);
+    let salida = '';
+    escritor.stdout.on('data', (x) => (salida += x));
+    await once(escritor.stdout, 'data');
+    let bytes = 0;
+    for (let n = 0; n < 5; n++) bytes += recortarFichero(ruta, CORTE).bytes;
+    expect(escritor.exitCode).toBeNull(); // seguía escribiendo
+    await once(escritor, 'close');
+    expect(bytes).toBe(Buffer.byteLength(viejas));
+    const lineas = leido(ruta).trimEnd().split('\n');
+    const escritas = Number(salida.trim().split('\n').pop());
+    expect(lineas.length).toBe(escritas);
+    expect(lineas.every((l, i) => JSON.parse(l).log === `n${i}\n`)).toBe(true);
   });
 
-  it('ficheros de varios MB, con las líneas partidas entre lecturas y una dañada en medio', () => {
+  it('con todo vigente no lo toca; con todo caducado lo deja en blanco (el rotado se borra)', () => {
+    const vigente = fichero('vigente.log', linea(10, 'a') + linea(1, 'b'));
+    expect(recortarFichero(vigente, CORTE).bytes).toBe(0);
+    const caducado = fichero('caducado.log', linea(300, 'a') + linea(200, 'b'));
+    recortarFichero(caducado, CORTE);
+    expect(leido(caducado)).toBe('');
+    fs.appendFileSync(caducado, linea(0, 'nueva'));
+    expect(recortarFichero(caducado, CORTE)).toEqual({ bytes: 0, ilegible: false });
+    const rotado = fichero('caducado.log.1', linea(300, 'a') + linea(200, 'b'));
+    recortarFichero(rotado, CORTE, 'recortar', true);
+    expect(fs.existsSync(rotado)).toBe(false);
+  });
+
+  it('ficheros de varios MB, con las líneas partidas entre lecturas: el relleno no llega a un bloque', () => {
     const relleno = 'x'.repeat(700);
     const viejas = Array.from({ length: 4000 }, (_, i) => linea(120, `${i} ${relleno}`)).join('');
     const nuevas = Array.from({ length: 4000 }, (_, i) => linea(5, `${i} ${relleno}`)).join('');
-    const ruta = fichero('grande.log', `${viejas}{"log":"cortada\n${nuevas}`);
+    const ruta = fichero('grande.log', viejas + nuevas);
     recortarFichero(ruta, CORTE);
-    expect(fs.readFileSync(ruta, 'utf8') === nuevas).toBe(true);
+    expect(leido(ruta) === nuevas).toBe(true);
+    expect(fs.statSync(ruta).size - Buffer.byteLength(nuevas)).toBeLessThanOrEqual(fs.statfsSync(ruta).bsize);
+    expect(recortarFichero(ruta, CORTE).bytes).toBe(0);
+  });
+
+  it('una línea ilegible se conserva, con todo lo posterior, y se avisa', () => {
+    const cola = `{"log":"cortada\n${linea(120, 'tras la ilegible')}${linea(1, 'hoy')}`;
+    const ruta = fichero('ilegible.log', linea(200, 'vieja') + cola);
+    expect(recortarFichero(ruta, CORTE).ilegible).toBe(true);
+    expect(leido(ruta)).toBe(cola);
+  });
+
+  it('contar no cambia nada', () => {
+    const texto = linea(200, 'vieja') + linea(1, 'hoy');
+    const ruta = fichero('contar.log', texto);
+    expect(recortarFichero(ruta, CORTE, 'contar').bytes).toBe(Buffer.byteLength(linea(200, 'vieja')));
+    expect(fs.readFileSync(ruta, 'utf8')).toBe(texto);
   });
 });
 
-it('recorre todos los contenedores, con los rotados y los comprimidos, y nada más', () => {
+it('solo abre los registros de los contenedores pedidos: ni la configuración, ni enlaces, ni otros', () => {
   const raiz = path.join(dir, 'containers');
-  fichero('containers/aaa/aaa-json.log', linea(1, 'hoy'));
-  fichero('containers/aaa/aaa-json.log.1', linea(100, 'vieja') + linea(80, 'vale'));
-  const gz = fichero('containers/bbb/bbb-json.log.2.gz', 'comprimido');
+  const [a, b, otro, enlazado] = ['a', 'b', 'c', 'd'].map((x) => x.repeat(64));
+  const vieja = linea(500, 'x');
+  fichero(`containers/${a}/${a}-json.log`, linea(1, 'hoy'));
+  fichero(`containers/${a}/${a}-json.log.1`, linea(100, 'vieja') + linea(80, 'vale'));
+  const gz = fichero(`containers/${b}/${b}-json.log.2.gz`, 'comprimido');
   fs.utimesSync(gz, new Date(CORTE - DIA), new Date(CORTE - DIA));
-  fichero('containers/bbb/config.v2.json', linea(500, 'no es un registro'));
-  expect(recortarRegistros(raiz, CORTE)).toMatchObject({ revisados: 3, recortados: 2, errores: 0 });
-  expect(fs.readFileSync(path.join(raiz, 'aaa/aaa-json.log.1'), 'utf8')).toBe(linea(80, 'vale'));
+  const intactos = [
+    fichero(`containers/${b}/config.v2.json`, vieja),
+    fichero(`containers/${b}/${a}-json.log`, vieja),
+    fichero(`containers/${otro}/${otro}-json.log`, vieja),
+    fichero('fuera.log', vieja),
+  ];
+  fs.symlinkSync(intactos[3], path.join(raiz, b, `${b}-json.log`));
+  fs.symlinkSync(path.join(raiz, otro), path.join(raiz, enlazado));
+  expect(() => recortarFichero(path.join(raiz, b, `${b}-json.log`), CORTE)).toThrow(/ELOOP/);
+  expect(recortarRegistros(raiz, CORTE, [a, b, enlazado, '../fuera', 'e'.repeat(64)])).toMatchObject({ revisados: 3, recortados: 2, errores: 2 });
+  expect(leido(path.join(raiz, a, `${a}-json.log.1`))).toBe(linea(80, 'vale'));
   expect(fs.existsSync(gz)).toBe(false);
-  expect(fs.readFileSync(path.join(raiz, 'bbb/config.v2.json'), 'utf8')).toBe(linea(500, 'no es un registro'));
+  for (const f of intactos) expect(fs.readFileSync(f, 'utf8')).toBe(vieja);
 });
 
 describe('la tarea diaria', () => {
@@ -109,11 +177,23 @@ describe('la tarea diaria', () => {
     d.borrados = 0;
   });
 
-  it('lanza la propia imagen sin red ni permisos, con una sola carpeta, y una vez al día', async () => {
+  it('apagada por defecto', async () => {
+    expect(await registrosContenedoresTick(AHORA)).toBeNull();
+    expect(d.creado).toBeNull();
+  });
+
+  it('contar no necesita activarla y monta la carpeta de solo lectura', async () => {
+    expect(await contarRegistros(AHORA)).toMatchObject({ recortados: 1, excluidos: 2 });
+    expect(d.creado!.Cmd[2]).toBe('contar');
+    expect(d.creado!.HostConfig.Binds).toEqual(['/srv/docker/containers:/registros:ro']);
+    fijarRecorte(true);
+  });
+
+  it('activada, lanza la propia imagen sin red ni permisos, con una sola carpeta y sin los contenedores de Mailway, una vez al día', async () => {
     expect(await registrosContenedoresTick(AHORA)).toMatchObject({ recortados: 1 });
     expect(d.creado).toMatchObject({
       Image: 'sha256:propia',
-      Cmd: ['node', 'server/dist/tools/recortar-registros.js', '/registros', String(CORTE)],
+      Cmd: ['node', 'server/dist/tools/recortar-registros.js', 'recortar', '/registros', String(CORTE), 'web1', 'web2'],
       HostConfig: { NetworkMode: 'none', Binds: ['/srv/docker/containers:/registros'], ReadonlyRootfs: true, CapDrop: ['ALL'] },
     });
     expect(d.borrados).toBe(2); // el resto de antes y el de ahora
@@ -130,10 +210,29 @@ describe('la tarea diaria', () => {
     expect(abiertas()).toBe(1);
     expect(d.borrados).toBe(2);
     d.codigo = 0;
-    d.salida = '{"revisados":2,"recortados":0,"bytes":0,"errores":0}\n';
+    d.salida = '{"revisados":2,"recortados":0,"bytes":0,"ilegibles":0,"errores":0}\n';
     expect(await registrosContenedoresTick(AHORA + 2 * DIA + 60 * 60_000)).toMatchObject({ recortados: 0 });
     expect(abiertas()).toBe(0);
   });
+});
+
+it('solo la sesión del navegador del administrador lo ve, lo cuenta o lo activa', async () => {
+  const app = buildApp();
+  await app.ready();
+  const mismo = { 'sec-fetch-site': 'same-origin' };
+  const alta = await app.inject({ method: 'POST', url: '/api/auth/setup', payload: { email: 'admin@example.com', password: 'contraseña1' }, headers: mismo });
+  const cookie = String(alta.headers['set-cookie']).split(';')[0];
+  const token = `${API_TOKEN_PREFIX}${randomToken(24)}`;
+  insertApiToken({ user_id: getUserByEmail('admin@example.com')!.id, name: 'x', token_hash: hashApiToken(token), prefix: token.slice(0, 12), expires_at: null });
+  const url = '/api/system/registros';
+  for (const headers of [{}, { authorization: `Bearer ${token}` }]) {
+    expect((await app.inject({ method: 'PUT', url, payload: { activo: false }, headers })).statusCode).toBeGreaterThanOrEqual(401);
+    expect((await app.inject({ method: 'POST', url: `${url}/contar`, headers })).statusCode).toBeGreaterThanOrEqual(401);
+  }
+  expect((await app.inject({ method: 'GET', url, headers: { cookie } })).json()).toMatchObject({ activo: true, dias: 90 });
+  expect((await app.inject({ method: 'PUT', url, payload: { activo: false }, headers: { cookie, ...mismo } })).json().activo).toBe(false);
+  expect([...RUTAS_GESTION].some((r) => r.includes('/system/registros'))).toBe(false);
+  await app.close();
 });
 
 it('todos los servicios del compose llevan el tope de tamaño', () => {

@@ -29,6 +29,7 @@ import { stackRoutes } from './routes/stacks';
 import { deploymentRoutes } from './routes/deployments';
 import { streamRoutes } from './routes/streams';
 import { systemRoutes } from './routes/system';
+import { registrosRoutes } from './routes/registros';
 import { webhookRoutes } from './routes/webhooks';
 import { securityRoutes } from './routes/security';
 import { alertRoutes } from './routes/alerts';
@@ -355,6 +356,7 @@ export function buildApp(): FastifyInstance {
   app.register(deploymentRoutes);
   app.register(streamRoutes);
   app.register(systemRoutes);
+  app.register(registrosRoutes);
   app.register(webhookRoutes);
   app.register(securityRoutes);
   app.register(alertRoutes);
