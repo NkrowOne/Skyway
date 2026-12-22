@@ -91,18 +91,18 @@ function PieResumen() {
   const q = useResumenDiario(true);
   const r = q.data?.resumen;
   if (!r) return null;
-  const texto = !r.activado
-    ? 'Resumen diario desactivado.'
+  const [texto, enlace, accion] = !r.activado
+    ? ['Resumen diario desactivado.', '/alerts', 'Activar']
     : !r.correoListo
-      ? 'Resumen diario sin enviar: falta el correo saliente.'
+      ? ['Resumen diario sin enviar: falta el correo saliente.', '/settings#correo', 'Configurar']
       : !r.destino
-        ? 'Resumen diario sin enviar: falta el correo de avisos.'
-        : `Resumen diario a las ${r.hora}:00 en ${r.destino}.`;
+        ? ['Resumen diario sin enviar: falta tu correo para los avisos.', '/accounting?tab=ajustes#empresa', 'Añadir']
+        : [`Resumen diario a las ${r.hora}:00 en ${r.destino}.`, '/alerts', 'Cambiar'];
   return (
     <p className="border-t border-line px-4 py-2.5 text-xs leading-relaxed text-subtle">
       <span className="break-words">{texto}</span>{' '}
-      <Link to="/alerts" className="tap font-medium text-acc-soft hover:underline">
-        {r.activado ? 'Cambiar' : 'Activar'}
+      <Link to={enlace} className="tap font-medium text-acc-soft hover:underline">
+        {accion}
       </Link>
     </p>
   );
