@@ -6032,6 +6032,11 @@ function ensureVigilanciaDominiosSchema(): void {
     );
     CREATE INDEX IF NOT EXISTS idx_domain_watch_checked ON domain_watch(checked_at);
   `);
+  // La portada de cada dominio (`vigilaweb.ts`), con las mismas reglas que el DNS y el certificado.
+  ensureColumn('domain_watch', 'web', "TEXT NOT NULL DEFAULT 'desconocido'");
+  ensureColumn('domain_watch', 'web_detail', 'TEXT');
+  ensureColumn('domain_watch', 'web_ok_at', 'INTEGER');
+  ensureColumn('domain_watch', 'web_fails', 'INTEGER NOT NULL DEFAULT 0');
 }
 
 /**

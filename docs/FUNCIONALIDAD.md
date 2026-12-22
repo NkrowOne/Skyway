@@ -8,7 +8,7 @@
 > repos de GitHub y bases de datos sobre Docker, en un único servidor, con panel
 > web, métricas en vivo, dominios con TLS, backups y alertas.
 >
-> Versión de este documento: 0.71.0. Si el código y este documento discrepan,
+> Versión de este documento: 0.72.0. Si el código y este documento discrepan,
 > gana el código (`server/src/`).
 
 ---
@@ -270,6 +270,7 @@ server/src/
                         de negocio ya atendidos; lo llama `scheduler.ts` cada 10 minutos (§6.10)
   vigiladominios.ts     vigilancia de los dominios de los servicios en marcha: DNS y certificado de cada nombre,
                         por lotes, con el último estado en `domain_watch`; lo que se estropea sale en «Pendiente» (§6.10)
+  vigilaweb.ts          pide la portada de cada dominio vigilado a Traefik cada 10 minutos (§6.10)
   routes/               una ruta por área (ver §7 API). Nuevas: `launch.ts` (lanzar cliente, «qué tiene» la cuenta y
                         trabajos de aprovisionamiento), `portalservicios.ts` (catálogo y ampliaciones del Área de
                         clientes), `correo.ts` (`/api/mail/*`), `cuentacorreo.ts` (pestaña «Correo» de la cuenta),
@@ -1167,7 +1168,7 @@ nunca aplica cambios, y se guarda en el despliegue para no pagarla dos veces.
 | `domain_prepublished` | nombres nuevos servidos antes de pasar: `host` (PK), `project_id`, `service_id` (cascada), `migration_id`, `dns_ok_at` (solo se publican con él), `created_at` |
 | `visitas_dia` | visitas de una web por día (hora de Madrid): `service_id` (cascada) y `dia` (PK), `visitas`, `paginas`, `movil`. Se conservan 25 meses ([VISITAS.md](VISITAS.md)) |
 | `visitas_detalle` | páginas y procedencias de cada día: `service_id` (cascada), `dia`, `tipo` (`pagina`/`origen`), `clave` (`''` = «otras»), `n`. Se conservan 13 meses |
-| `domain_watch` | último estado de cada dominio de un servicio en marcha (`vigiladominios.ts`): `host` (PK), `service_id` (cascada), `checked_at`, `dns` (`ok`/`mal`/`desconocido`), `dns_detail`, `dns_ok_at` (última vez que apuntó aquí), `dns_fails` (comprobaciones malas seguidas), `cert` (`ok`/`por_caducar`/`mal`/`desconocido`), `cert_detail`, `cert_expires_at`, `cert_ok_at`, `cert_fails` |
+| `domain_watch` | último estado de cada dominio de un servicio en marcha (`vigiladominios.ts`): `host` (PK), `service_id` (cascada), `checked_at`, `dns` (`ok`/`mal`/`desconocido`), `dns_detail`, `dns_ok_at` (última vez que apuntó aquí), `dns_fails` (comprobaciones malas seguidas), `cert` (`ok`/`por_caducar`/`mal`/`desconocido`), `cert_detail`, `cert_expires_at`, `cert_ok_at`, `cert_fails`; y la portada (`vigilaweb.ts`): `web` (`ok`/`mal`/`desconocido`), `web_detail`, `web_ok_at`, `web_fails` |
 | `provision_jobs` | trabajos de aprovisionamiento (§6.4): `id`, `workspace_id`, `quote_id`, `line_id` (único con `quote_id`: encolar dos veces no duplica), `kind` (`hosting_plan`/`resources`/`ai`/`mail`), `payload` (JSON: `provision`, `qty`, `label`), `status` (`pending`/`done`/`failed`/`cancelled`), `attempts`, `last_error`, `result` (JSON de lo aplicado), `created_at`, `updated_at`, `done_at`, `next_attempt_at` |
 | `quotes` (inicio «al cobrar») | `recurring_start` admite `on_payment` (además de `on_accept` y `manual`); `payment_reminders` y `payment_reminder_at`: cuántos recordatorios de pago se han enviado y cuándo el último. Una base creada con la restricción anterior se rehace al arrancar (`ensureQuoteStartSchema`), sin perder filas |
 | `quotes` (aprovisionamiento) | `provision_notified_at`: el correo «Tus servicios están activos» ya se ha enviado o descartado (se marca antes de enviarlo). Las líneas del presupuesto llevan además `provision`, la instantánea de lo que activa el producto, congelada en la versión enviada |
@@ -4052,6 +4053,12 @@ cubre y lo que queda fuera, está en [PANEL-PENDIENTES.md](PANEL-PENDIENTES.md).
   una cuenta suspendida. «No se ha podido saber» (el DNS no responde, Traefik
   no está al alcance, el proxy de Cloudflare en una zona ajena) no cuenta como
   fallo ni como arreglo.
+- **Webs** (`vigilaweb.ts`, misma tabla): cada 10 minutos se pide la portada de
+  cada dominio a Traefik, con sus redirecciones dentro del dominio. Avisa
+  (urgente) de una web que **respondía y ha dejado de hacerlo**: dos veces
+  seguidas un 404, un error 5xx o más de 10 segundos sin respuesta. La petición
+  va siempre al contenedor de Traefik, nunca a donde diga el DNS del cliente. Que
+  el servidor entero no responda lo ve el vigía externo de Nubimio.
 - **Reglas**: solo lectura, sin red, una consulta por recolector con su límite
   (`hayMas` si no cabe todo; `incompleta` si una revisión ha fallado). Los
   importes son siempre lo que se cobra al cliente, nunca costes, y de las claves
