@@ -3652,10 +3652,10 @@ export function listAudit(opts: { limit?: number; action?: string; projectId?: s
     // Es un filtro por PREFIJO literal: `%` y `_` escritos por el usuario se
     // escapan para que no actúen como comodines y devuelvan todo el registro.
     const prefijo = opts.action.replace(/[\\%_]/g, (c) => `\\${c}`);
-    return stmt("SELECT * FROM audit_log WHERE action LIKE ? ESCAPE '\\' ORDER BY ts DESC LIMIT ?")
+    return stmt("SELECT * FROM audit_log WHERE action LIKE ? ESCAPE '\\' ORDER BY ts DESC, rowid DESC LIMIT ?")
       .all(`${prefijo}%`, limit) as AuditRow[];
   }
-  return stmt('SELECT * FROM audit_log ORDER BY ts DESC LIMIT ?').all(limit) as AuditRow[];
+  return stmt('SELECT * FROM audit_log ORDER BY ts DESC, rowid DESC LIMIT ?').all(limit) as AuditRow[];
 }
 
 export function countFailedLogins(sinceMs: number): { count: number; ips: string[] } {
@@ -6215,6 +6215,17 @@ function ensureRenovacionesSchema(): void {
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL,
       UNIQUE (workspace_id, vence_at, dias)
+    );
+    -- Avisos de impago enviados al cliente, uno por etapa y factura más antigua.
+    -- Sin uno con "enviado_en" y con "limite_en" cumplido no se corta nada.
+    CREATE TABLE IF NOT EXISTS avisos_impago (
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      etapa INTEGER NOT NULL,
+      invoice_id TEXT NOT NULL,
+      intento_en INTEGER NOT NULL,
+      enviado_en INTEGER,
+      limite_en INTEGER,
+      PRIMARY KEY (workspace_id, etapa, invoice_id)
     );
     CREATE TABLE IF NOT EXISTS cortes_impago (
       workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
