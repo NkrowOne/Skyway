@@ -320,7 +320,6 @@ const TIPO_ALERTA: Record<string, string> = {
   captacion_respuesta: 'Respuestas de los negocios',
   captacion_buzon_sin_leer: 'Buzón sin leer',
   aviso_sin_correo: 'Aviso sin enviar por correo',
-  quote_confirmation_failed: 'Confirmación de presupuesto sin enviar',
   dondominio_saldo: 'Saldo de Dondominio',
   overdue_held: 'Impago sin aviso enviado',
   overdue_notice_failed: 'Aviso de impago sin enviar',
