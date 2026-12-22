@@ -1569,6 +1569,7 @@ export async function documentosTick(ahora = Date.now()): Promise<void> {
     for (const d of negocioAll<DocumentoRow>("SELECT * FROM documentos WHERE estado = 'archivado' AND vence <= ? AND vence_avisado IS NOT vence LIMIT 20", limiteVence(ahora))) {
       await notifyAdmin({
         subject: `Vencimiento próximo: ${d.titulo}`,
+        soloSkyway: true,
         heading: 'Un documento de la empresa vence pronto',
         paragraphs: ['Revisa si hay que renovarlo. Después, guarda el documento nuevo o cambia su fecha de vencimiento.'],
         details: [{ label: 'Documento', value: d.titulo }, ...(d.tercero ? [{ label: 'Proveedor', value: d.tercero }] : []), { label: 'Vencimiento', value: d.vence!.split('-').reverse().join('-') }],

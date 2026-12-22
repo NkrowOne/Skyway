@@ -465,6 +465,7 @@ async function enviarPorMailway(msg: MailMessage, meta: MailMeta, marca: { fromN
     ...(text ? { text } : {}),
     ...(marca.fromName ? { fromName: marca.fromName.slice(0, 80) } : {}),
     ...(respuestas[0] ? { replyTo: respuestas[0] } : {}),
+    ...(msg.headers ? { headers: msg.headers } : {}),
     ...(adjuntos.length > 0
       ? {
           attachments: adjuntos.map((a) => ({

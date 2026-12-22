@@ -330,7 +330,11 @@ presupuesto (`POST /api/requests/:id/quote`) esas líneas ya vienen rellenas con
 el precio del catálogo. Lo que ya no se puede presupuestar (archivado, sin precio
 fijo o en otra moneda) se omite y queda anotado en las notas internas. Cada solicitud nueva
 crea una alerta en el panel; el correo a la administración sale como mucho uno
-cada 2 minutos y agrupa las que lleguen mientras tanto. Un cliente puede dejar
+cada 2 minutos y agrupa las que lleguen mientras tanto. `requests.aviso_at` dice
+cuándo salió: mientras esté vacío, falta por avisar, y ni un reinicio ni un correo
+caído lo pierden (`avisoseguro.ts`). Si no sale, se avisa por los demás canales sin
+datos del cliente, la alerta queda abierta y el planificador lo repite, cada vez con
+más espera, hasta una hora. Un cliente puede dejar
 10 comentarios por presupuesto y hora (`429 rate_limited`).
 
 `meta.recomendacion` lleva el código de quien recomienda, si el visitante lo ha

@@ -22,6 +22,7 @@ import { cuentaTick } from './cuentanubimio';
 import { pedidosImpagadosTick } from './pedidosimpagados';
 import { recomendacionesTick } from './premiosrecomendacion';
 import { quotesTick } from './quotes';
+import { solicitudesTick } from './requests';
 import { altasTick } from './altaweb';
 import { cierreCaptacionTick } from './captacioncircuito';
 import { rebotesTick } from './captacionrebotes';
@@ -128,6 +129,8 @@ async function tick(log: { warn: (msg: string) => void }): Promise<void> {
   } catch {
     /* aislado: un fallo con los presupuestos no debe tumbar el resto del tick */
   }
+  // Solicitudes cuyo aviso no salió: correo caído o un reinicio a mitad. Sin esperarla y nunca lanza.
+  void solicitudesTick(nowDate.getTime());
   // Paquete anual de facturas (una comprobación al día): el del año anterior,
   // para que el host lo suba a las copias externas con bloqueo de 6 años. Sin
   // esperarlo (pinta un PDF por factura) y nunca lanza ni se solapa.
