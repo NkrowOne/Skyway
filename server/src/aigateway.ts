@@ -55,10 +55,8 @@ export const getGeminiApiKey = (): string | null => getProviderApiKey('gemini');
 export const setGeminiApiKey = (v: string | null): void => setProviderApiKey('gemini', v);
 export const getGeminiBaseUrl = (): string => getProviderBaseUrl('gemini');
 export const setGeminiBaseUrl = (v: string | null): void => setProviderBaseUrl('gemini', v);
-export const getAnthropicApiKey = (): string | null => getProviderApiKey('anthropic');
 export const setAnthropicApiKey = (v: string | null): void => setProviderApiKey('anthropic', v);
 export const getAnthropicBaseUrl = (): string => getProviderBaseUrl('anthropic');
-export const getOpenAIApiKey = (): string | null => getProviderApiKey('openai');
 export const setOpenAIApiKey = (v: string | null): void => setProviderApiKey('openai', v);
 export const getOpenAIBaseUrl = (): string => getProviderBaseUrl('openai');
 

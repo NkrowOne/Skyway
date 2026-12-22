@@ -162,7 +162,7 @@ function exigirFecha(fecha: string, ahora: number): void {
   if (fecha > diaDe(ahora)) throw new GastoError(400, 'future_date', 'La fecha de la factura no puede ser posterior a hoy.');
   const anio = Number(fecha.slice(0, 4));
   if (ahora >= cierreDelAnio(anio)) {
-    throw new GastoError(409, 'year_closed', `El año ${anio} está cerrado. Apunta el gasto con fecha de este año e indica en el concepto que corresponde a ${anio}.`);
+    throw new GastoError(409, 'year_closed', `El año ${anio} está cerrado. Registra el gasto con fecha de este año e indica en el concepto que corresponde a ${anio}.`);
   }
 }
 
@@ -263,7 +263,7 @@ function preparar(d: DatosGasto, quien: string, ahora: number): GastoRow {
   exigirCoherente(d);
   const ws = clienteDe(d.workspaceId);
   const repetido = duplicado(d);
-  if (repetido) throw new GastoError(409, 'duplicate', `La factura ${d.numeroFactura} de ${d.proveedor} ya está apuntada con esa fecha y ese importe.`);
+  if (repetido) throw new GastoError(409, 'duplicate', `La factura ${d.numeroFactura} de ${d.proveedor} ya está registrada con esa fecha y ese importe.`);
   return {
     id: nuevoId(),
     fecha: d.fecha,
@@ -304,7 +304,7 @@ export async function crearGasto(d: DatosGasto, pdf: PdfGasto | null, quien: str
   try {
     transaction(() => {
       // Mientras se guardaba el PDF ha podido entrar la misma factura (dos envíos del formulario).
-      if (duplicado(d)) throw new GastoError(409, 'duplicate', `La factura ${d.numeroFactura} de ${d.proveedor} ya está apuntada con esa fecha y ese importe.`);
+      if (duplicado(d)) throw new GastoError(409, 'duplicate', `La factura ${d.numeroFactura} de ${d.proveedor} ya está registrada con esa fecha y ese importe.`);
       insertar(g);
     });
   } catch (err) {

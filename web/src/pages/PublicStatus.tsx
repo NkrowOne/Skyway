@@ -12,7 +12,7 @@ import { cx } from '../utils';
 const STATE_META: Record<PublicServiceState, { label: string; cls: string; dot: string }> = {
   operational: { label: 'Operativo', cls: 'text-ok', dot: 'bg-ok' },
   degraded: { label: 'Rendimiento degradado', cls: 'text-warn', dot: 'bg-warn' },
-  down: { label: 'Caído', cls: 'text-err', dot: 'bg-err' },
+  down: { label: 'Interrumpido', cls: 'text-err', dot: 'bg-err' },
   unknown: { label: 'Desconocido', cls: 'text-subtle', dot: 'bg-line' },
 };
 

@@ -27,7 +27,7 @@ import { z } from 'zod';
 import { auditSystem } from './audit';
 import { getPortalSettings, notifyAdmin } from './brandmail';
 import { getSetting, negocioAll, negocioGet, negocioRun, setSetting, transaction } from './db';
-import { DocumentoLegal, DocumentoLegalId, LegalError, getDocumentosLegales, guardarDocumentoLegal } from './legal';
+import { DocumentoLegal, DocumentoLegalId, ID_DOCUMENTOS, LegalError, getDocumentosLegales, guardarDocumentoLegal } from './legal';
 import { HuellasLegales, huellasDePagina, sha256, textoDePagina } from './legaltexto';
 import { safeParse } from './util';
 
@@ -396,10 +396,10 @@ export async function confirmarLegalConLaWeb(): Promise<void> {
  * Después de `confirmarLegalConLaWeb`: el texto que ha visto el cliente es el
  * que enseña la web, no solo su versión. Solo cuando la web publica las huellas.
  */
-export function comprobarHuellasVistas(vistas: Partial<Record<DocumentoLegalId, HuellasLegales>> | undefined): void {
+export function comprobarHuellasVistas(vistas: Partial<Record<DocumentoLegalId, HuellasLegales>> | undefined, ids: readonly DocumentoLegalId[] = ID_DOCUMENTOS): void {
   const { activo, enlazada, huellas } = { ...estadoLegalWeb(), huellas: leerAjuste().huellas ?? {} };
   if (!activo || !enlazada) return;
-  for (const d of getDocumentosLegales()) {
+  for (const d of getDocumentosLegales().filter((x) => ids.includes(x.id))) {
     const vigente = huellas[d.id];
     if (!vigente) continue;
     const vista = vistas?.[d.id];

@@ -423,7 +423,7 @@ function currentPill(kind: ServiceStatusKind | undefined): { label: string; cls:
     case 'stopped':
       return { label: 'Detenido', cls: 'border-line bg-surface2 text-sub', dot: 'bg-subtle' };
     case 'down':
-      return { label: 'Caído', cls: 'border-err/25 bg-err/10 text-err', dot: 'bg-err' };
+      return { label: 'Interrumpido', cls: 'border-err/25 bg-err/10 text-err', dot: 'bg-err' };
     case 'none':
       return { label: 'Sin contenedor', cls: 'border-line bg-surface2 text-sub', dot: 'bg-subtle' };
     default:

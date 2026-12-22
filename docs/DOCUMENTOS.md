@@ -30,6 +30,14 @@ Corregir un documento es anularlo y crear otro. Uno firmado no se anula: se firm
   comprueba que el PDF lleva una firma: su validez se mira en VALIDe (valide.redsara.es).
 - **Nubimio** firma al enviarlo, con la sesión de una persona administradora y una casilla expresa.
 
+**Firma manuscrita del titular.** `POST /api/documentos/firma-titular` guarda su imagen (PNG transparente), cifrada
+como los contratos y a nombre de la cuenta que la sube. Ninguna ruta la devuelve. Se añade al PDF, sin
+lugar ni fecha, en un solo caso: cuando esa misma persona firma por Nubimio con su sesión (`firmapdf.ts`). Un borrador nunca la
+lleva, y si envía otra persona administradora, tampoco. El cliente firma la huella del PDF ya completo; la del borrador
+queda en el historial (`firma_estampada`). La imagen no aporta validez: la dan los hechos del justificante.
+La fecha de la firma de Nubimio es la de la cabecera del documento, así que un borrador solo se firma el día en que
+se crea: al día siguiente responde `409 date_outdated` y hay que crear otro. La hora exacta está en el justificante.
+
 La administración nunca firma por el cliente. Puede archivar un papel que él firmó, y así consta.
 
 ## Prueba
@@ -51,6 +59,30 @@ pueden leer**: si falta y hay documentos, Skyway no crea otra.
 Solo se admite un PDF de hasta 10 MB, comprobado por su contenido, sin contraseña, programas ni ficheros
 incrustados. No se guardan copias del DNI: basta el NIF (criterio de Legal).
 
+## Documentación interna
+
+Los documentos de Nubimio que no son de ningún cliente: contratos con proveedores (`proveedor`), sus acuerdos
+de protección de datos (`proveedor_datos`), trámites (`tramite`) y otros documentos propios (`empresa`). No tienen
+cuenta (`workspace_id` nulo), así que ninguna ruta del Área de clientes los devuelve, y no se borran a los cinco
+años. Llevan además `tercero` (la otra parte), `fecha_documento` (la del propio documento, no la del día en que se
+guarda) y `vence`. Esos datos se corrigen con `PATCH /api/documentos/:id` (`interno`), y el cambio queda en el historial.
+
+- `GET /api/documentos?internos=1` los lista; `internos=0`, todo menos ellos; `vencen=1`, los que vencen en 30 días
+  o ya han vencido. La administración recibe un aviso 30 días antes de cada vencimiento (`documentosTick`).
+- Qué documentos tiene que haber lo decide Legal y lo enseña el panel de Nubimio. La lista no está aquí.
+- Un token de API de administración puede guardarlos, archivarlos y eliminar un borrador. Con los de un
+  cliente solo puede preparar el borrador de una plantilla, retirarlo y marcar los casos de la cuenta: el
+  historial lo apunta como «(token de API)». Subir un PDF, firmar, enviar, avisar, anular o dar por buena una
+  firma exige la sesión de una persona: `403 session_required`.
+- Al avisar a una cuenta sin nadie con acceso, se le da con el correo de su ficha (`acceso_creado` en el historial).
+  La ficha del documento lo dice en `destinatario`, quien envía lo devuelve en `correo` y, si ya no es el mismo,
+  no se firma ni se envía: `409 recipient_changed`. Sin `correo` no se da acceso.
+- `pdfFirmado` guarda, junto al original sin cambios, una copia completada con la firma.
+- El fichero puede llevar datos personales de quien firma: nunca va a un repositorio.
+
+`/api/registros-proteccion` lleva los registros de brechas de datos (RGPD, art. 33.5) y de solicitudes de derechos.
+Una entrada se completa, pero ninguna ruta la borra. No lleva nombres: basta la referencia.
+
 ## Qué necesita cada cuenta
 
 Los casos de la cuenta (`cuenta_casos`) deciden qué documentos hacen falta:
@@ -61,7 +93,7 @@ Los casos de la cuenta (`cuenta_casos`) deciden qué documentos hacen falta:
 | Actividad jurídica | El mismo, firmado y con la cláusula 4 ampliada |
 | Web o aplicación a medida | Condiciones del servicio a medida |
 | Datos de salud | Anexo a medida y evaluación de impacto |
-| Asistente con IA | Anexo a medida |
+| Asistente con IA | Anexo a medida. Si usa la cuenta de Google de Nubimio y guarda las conversaciones más de 30 días, el anexo del asistente (`anexo_asistente`), que se elige a mano |
 
 Un contrato de protección de datos firmado cuenta como aceptado en `cuentaConContrato`: pone en marcha el
 correo que estuviera esperando. La web y el dominio piden además las condiciones de dominios.

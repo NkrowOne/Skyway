@@ -597,10 +597,6 @@ export function resumenCondiciones(c: Condiciones, modo: EstadoLanzamiento['modo
   return partes.join(' · ');
 }
 
-export function numeroDeLineas(e: EstadoLanzamiento): number {
-  return Object.keys(e.elecciones).length + e.libres.length;
-}
-
 // ---------------------------------------------------------------------------
 // Solicitudes de ampliación
 // ---------------------------------------------------------------------------

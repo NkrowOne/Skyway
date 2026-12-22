@@ -536,7 +536,7 @@ export function initDb(): void {
     -- encadenado por huella SHA-256. Esquema RESERVADO ("puertas abiertas"): se
     -- crea vacío para que activar Verifactu no exija reconstruir tablas pobladas.
     -- La lógica de huella/QR/remisión a la AEAT se implementa en una fase posterior
-    -- (no obligatorio hasta 2027, RDL 15/2025).
+    -- (obligatorio desde el 6-10-2028, RDL 43/2026).
     CREATE TABLE IF NOT EXISTS invoice_ledger (
       id TEXT PRIMARY KEY,
       seq INTEGER NOT NULL,
@@ -1383,30 +1383,6 @@ function ensureColumn(table: string, column: string, ddl: string): boolean {
   if (cols.some((c) => c.name === column)) return false;
   db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
   return true;
-}
-
-/**
- * Copia consistente y compactada de la base de datos del panel en `dest`
- * (VACUUM INTO): sirve como snapshot de backup incluso con la BD en uso.
- */
-export function vacuumInto(dest: string): void {
-  stmt('VACUUM INTO ?').run(dest);
-}
-
-/**
- * Comprobación de integridad de la BD del panel. Devuelve null si está sana,
- * o el detalle del problema. Se ejecuta al arrancar: detectar corrupción
- * temprano (disco, apagón…) vale más que descubrirla con un fallo raro.
- */
-export function checkIntegrity(): string | null {
-  try {
-    const rows = db.pragma('integrity_check') as { integrity_check: string }[];
-    const results = rows.map((r) => r.integrity_check);
-    if (results.length === 1 && results[0] === 'ok') return null;
-    return results.join('; ').slice(0, 1000) || 'resultado vacío';
-  } catch (err: any) {
-    return `no se pudo comprobar: ${err?.message || err}`;
-  }
 }
 
 /**
@@ -2550,9 +2526,6 @@ export function latestDeploymentsByService(serviceIds: string[]): Map<string, De
   return out;
 }
 
-/** Estados no terminales: el despliegue sigue vivo y hay versión nueva en camino. */
-export const ACTIVE_DEPLOY_STATES = ['queued', 'building', 'deploying'] as const;
-
 /** Ids de los despliegues en cola o en marcha de estos servicios (todos, no solo el último). */
 export function activeDeploymentIdsForServices(serviceIds: string[]): string[] {
   const out: string[] = [];
@@ -3025,9 +2998,6 @@ export type EstadoMigracionDominio =
   | 'dando_de_baja'
   | 'terminada'
   | 'cancelada';
-
-/** Estados finales: solo en ellos el proyecto puede abrir otro cambio. */
-export const ESTADOS_MIGRACION_CERRADA: readonly EstadoMigracionDominio[] = ['terminada', 'cancelada'];
 
 export type ModoHostMigracion = 'redirigir' | 'servir' | 'no_cambiar';
 export type AmbitoVariableMigracion = 'service' | 'project' | 'build';
@@ -4481,10 +4451,6 @@ export function assignSeriesNumber(opts: {
     const number = `${p}${p ? '-' : ''}${opts.year}-${String(seq).padStart(s.padding, '0')}`;
     return { seriesId: s.id, number, seq };
   })();
-}
-
-export function listInvoiceSeries(): InvoiceSeriesRow[] {
-  return stmt('SELECT * FROM invoice_series ORDER BY year DESC, code ASC').all() as InvoiceSeriesRow[];
 }
 
 /** Todas las facturas de todos los workspaces, con el nombre del cliente, para la contabilidad. */
@@ -6480,10 +6446,6 @@ export function apuntarStripeCobro(c: { invoice_id: string; workspace_id: string
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
   ).run(id('scb'), c.invoice_id, c.workspace_id, c.session_id, c.paid_at, ts, ts);
   return stmt('SELECT * FROM stripe_cobros WHERE session_id = ?').get(c.session_id) as StripeCobroRow;
-}
-
-export function getStripeCobro(cobroId: string): StripeCobroRow | undefined {
-  return stmt('SELECT * FROM stripe_cobros WHERE id = ?').get(cobroId) as StripeCobroRow | undefined;
 }
 
 /** Cobros sin comisión todavía, los más antiguos primero, con menos de `maxIntentos`. */

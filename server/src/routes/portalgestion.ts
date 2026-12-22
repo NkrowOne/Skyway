@@ -233,15 +233,14 @@ export async function portalGestionRoutes(app: FastifyInstance): Promise<void> {
           to: o.email,
           kind: 'ai_key',
           workspaceId: ws.id,
-          formal: true,
           label: 'Seguridad',
-          preheader: 'Aviso de seguridad: se ha creado una clave de IA en su cuenta.',
+          preheader: 'Aviso de seguridad: se ha creado una clave de IA en tu cuenta.',
           subject: `Se ha creado una clave de IA · ${brandName()}`,
           heading: 'Se ha creado una clave de IA',
           paragraphs: [
             saludoCorreo(ws.name),
-            'Se ha creado una clave de IA en su cuenta desde el Área de clientes. Le avisamos por seguridad: el correo no incluye la clave.',
-            'Si no la ha creado usted ni nadie de su equipo, **revóquela desde el Área de clientes** y responda a este correo.',
+            'Se ha creado una clave de IA en tu cuenta desde el Área de clientes. Te avisamos por seguridad: el correo no incluye la clave.',
+            'Si no la has creado tú ni nadie de tu equipo, **revócala desde el Área de clientes** y responde a este correo.',
           ],
           details: [
             { label: 'Cuenta', value: ws.name },

@@ -47,7 +47,7 @@ function alta(campos: Record<string, unknown> = {}): { id: string; token: string
 
 const dns = (listo: boolean) =>
   JSON.stringify({ web: listo, propiedad: listo, correo: listo, comprobadoAt: 1, registros: [{ tipo: 'TXT', nombre: '@', valor: 'x', para: 'correo', listo }] });
-const AVISO = JSON.stringify({ domicilio: 'Calle Mayor 1', registrales: '', autorizacion: '', profesion: null, confirmadoAt: 1 });
+const AVISO = JSON.stringify({ domicilio: 'Calle Mayor 1', registrales: '', autorizacion: null, profesion: null, confirmadoAt: 1 });
 const opciones = JSON.stringify([{ dominio: 'ruiz.es', precioCents: 900, sobrecosteCents: 0, extension: 'es' }]);
 
 const resumen = (cuenta: string, usuario: UserRow) =>

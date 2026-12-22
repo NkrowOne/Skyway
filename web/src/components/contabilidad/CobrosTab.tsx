@@ -42,7 +42,7 @@ export function CobrosTab() {
   // Las cifras de cabecera son de la moneda de la empresa: no se suman divisas.
   const moneda = (perfil.data?.profile.currency ?? pendientes[0]?.currency ?? 'EUR').toUpperCase();
   const deLaMoneda = (fs: FacturaContable[]) => fs.filter((f) => f.currency.toUpperCase() === moneda);
-  const suma = (fs: FacturaContable[]) => fs.reduce((n, f) => n + f.total_cents, 0);
+  const suma = (fs: FacturaContable[]) => fs.reduce((n, f) => n + (f.pending_cents ?? f.total_cents), 0);
   const pend = deLaMoneda(pendientes);
   const venc = deLaMoneda(vencidas);
   const hayOtrasMonedas = pend.length !== pendientes.length;
@@ -112,7 +112,7 @@ export function CobrosTab() {
           </div>
           <Segmented<Vista>
             size="sm"
-            label="Qué facturas ver"
+            label="Filtro de facturas"
             value={vista}
             onChange={setVista}
             options={[

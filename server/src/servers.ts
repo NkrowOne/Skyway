@@ -414,7 +414,7 @@ export async function checkServer(serverId: string): Promise<ServerRow | undefin
     fireAlert({
       severity: 'critical',
       type: 'server_down',
-      title: `Servidor caído: ${row.name}`,
+      title: `Servidor sin respuesta: ${row.name}`,
       message: `${row.kind === 'skyway' ? 'El Skyway' : 'El Mailway'} «${row.name}» no responde: ${resultado.error}`,
       explanation: 'Se vuelve a comprobar cada 5 minutos y la alerta se resolverá automáticamente cuando responda.',
       dedupeKey: alertKey(serverId),

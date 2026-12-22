@@ -26,7 +26,6 @@ import {
   listActiveSubscriptions,
   listWorkspaceServices,
   setGuardaServicios,
-  transaction,
   updateService,
 } from './db';
 import { dockerAvailable } from './docker/client';
@@ -635,6 +634,3 @@ export function bajaDeExcesoBloqueada(sub: SubscriptionRow): string | null {
     ? 'Esta suscripción cobra el exceso de una cuenta ampliable con el techo por encima de la cuota. Pasa antes la cuenta a consumo cerrado, o iguala el techo a la cuota.'
     : null;
 }
-
-/** Ejecuta `fn` en una transacción (re-exportado para las rutas que escriben cuenta y reparto juntos). */
-export const enTransaccion = transaction;

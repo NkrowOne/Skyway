@@ -98,7 +98,7 @@ mensaje>` en `400 validation`). Importes en céntimos; fechas en milisegundos.
 | `GET /api/portal/tarifa` | Precios del catálogo que enseña la web → `{ items: [{ slug, name, priceCents, currency, interval }] }`: productos activos a precio fijo, sin IVA. `slug` no cambia al renombrar el producto; `interval`, `one_off`, `monthly` o `yearly`. El catálogo es el único sitio donde se cambia un precio |
 | `GET /api/portal/emisor` | `{ titular, nif, domicilio }` del perfil de facturación, para el aviso legal, la privacidad y los contratos de la web. Lista cerrada; vacíos si faltan. Si cambian con los documentos legales ya configurados, aviso `legal_emisor` |
 | `POST /api/portal/requests` | Solicitud (idempotente por `externalId`) → `{ id, created }` |
-| `POST /api/portal/access/request` | `{ email }` → `202 { ok: true }` |
+| `POST /api/portal/access/request` | `{ email, next? }` → `202 { ok: true }`. `next`, el nombre de la sección a la que se quería entrar (`primeros-pasos`), viaja en el enlace como `&ir=`; si no es un nombre, se ignora |
 | `POST /api/portal/access/verify` | `{ token }` → `{ user: { id, email, role }, workspace: { id, name } }` o `401 invalid_token` |
 | `GET /api/portal/quotes/by-token/:token` | `{ quote }` (marca «visto») |
 | `GET /api/portal/quotes/by-token/:token/pdf` | PDF |
@@ -121,8 +121,8 @@ Rutas de una cuenta (todas con `X-Portal-User`):
 | `GET /api/portal/accounts/:ws/quotes/:id` | `{ quote }` |
 | `GET /api/portal/accounts/:ws/quotes/:id/pdf` | PDF |
 | `POST /api/portal/accounts/:ws/quotes/:id/accept` · `reject` · `comment` · `transfer-notice` · `stripe-link` | Igual que por enlace |
-| `GET /api/portal/accounts/:ws/legal` | `{ documentos: [{ documento, titulo, version, url, aceptada: { version, at } \| null, pendiente }] }` (también en `overview.legal`) |
-| `POST /api/portal/accounts/:ws/legal/accept` | `{ name, accept: true, versions: { encargo, dominios }, hashes }` (`hashes`, como `legalHashes`) → `{ documentos }`; pone en marcha lo que esperaba al contrato |
+| `GET /api/portal/accounts/:ws/legal` | `{ documentos: [{ documento, titulo, version, url, aceptada: { version, at } \| null, pendiente, aplica }] }`; `aplica` es falso en las condiciones de dominios si Nubimio no registra ni renueva ninguno de la cuenta (también en `overview.legal`) |
+| `POST /api/portal/accounts/:ws/legal/accept` | `{ name, accept: true, versions, hashes }` (`versions`, solo de los documentos que acepta: `encargo`, `dominios` o los dos; `hashes`, como `legalHashes`). Con el contrato enviado a firmar, `encargo` da 409 `contract_pending_signature` → `{ documentos }`; pone en marcha lo que esperaba al contrato |
 | `GET /api/portal/accounts/:ws/documentos` | `{ documentos: [{ id, referencia, tipo, tipoTitulo, titulo, version, estado, creado, enviado, firmado }] }`; nunca los borradores |
 | `GET /api/portal/accounts/:ws/documentos/:doc` | `{ documento: { …, aconsejaCertificado, declaracion, ficheros: [{ clase, sha256, bytes, creado }], firmas: [{ parte, metodo, nombre, calidad, at }] }, calidades, maxBytes }` |
 | `GET /api/portal/accounts/:ws/documentos/:doc/ficheros/:clase` | el PDF (`original`, `firmado` o `justificante`), como adjunto; cada descarga queda registrada |
@@ -539,10 +539,17 @@ recibe; nunca guarda el enlace, porque una sesión de Checkout caduca a las 24 h
     un dato que ya sirve no cambia (`409 titular_completo`). Si el alta se había
     detenido por eso, continúa. `400 telefono_invalido` o `domicilio_invalido`.
   - `POST …/aviso` (10/min): el cliente confirma el aviso legal de su web.
-    `{ domicilio, registrales?, autorizacion?, regulada, profesion? }`;
-    `profesion` (`{ titulo, colegio, numero, normas }`, `normas` una URL) solo y
-    siempre con `regulada: true`. `400 aviso_invalido`; `409 aviso_cerrado` si la
-    web ya está publicada. La vista lleva `aviso` (datos, `confirmado` y el
+    `{ domicilio, registrales?, sinRegistro?, autorizada, autorizacion?, regulada, profesion? }`.
+    Las dos preguntas (`autorizada` y `regulada`) se contestan siempre.
+    `autorizacion` (`{ datos, organo }`) va solo y siempre con `autorizada: true`;
+    `profesion` (`{ titulo, normas, colegiado, homologacion? }`, `normas` una URL y
+    `colegiado` `{ colegio, numero }` o `null` si no se exige colegiación), con
+    `regulada: true`. `registro`, en la vista, dice qué se exige por la letra
+    del NIF: `obligatorio` (sociedades y cooperativas), `declarado` (asociaciones y
+    fundaciones: `registrales` o `sinRegistro: true`, no los dos) u `opcional`. Si
+    falta: `400 faltan_registrales`. `400 aviso_invalido`; `409 aviso_cerrado` si la
+    web ya está publicada. La vista lleva `aviso` (datos, `maquetaUrl` para
+    revisar la web antes, `confirmado` y el
     texto por `secciones`), o `null` si no se puede confirmar.
   - Códigos: `not_found`, `alta_cerrada`, `dominio_invalido`, `dominio_ocupado`,
     `ya_elegido`, `buzones_invalidos`, `demasiados_buzones`,
@@ -726,15 +733,15 @@ terminar el servicio (cláusula 13 del contrato de encargo). La lógica está en
   debe seguir en una copia). Caduca a los 7 días: el tick borra el ZIP y la fila
   (fecha, tamaño y huella sha256) queda como prueba de la entrega. Antes de
   preparar se comprueba el espacio libre; el tope es 2 GB.
-- **Aviso**: cuando está lista, un correo de usted a los propietarios
+- **Aviso**: cuando está lista, un correo de tú a los propietarios
   (`access_export`) con el tamaño y la fecha en que caduca, y el enlace a
   `/clientes/datos` del Área de clientes.
 
 ## Correos de marca
 
 Todos los correos salen por `renderBrandMail` (`server/src/brandmail.ts`), con la plantilla de Diseño:
-cabecera en tinta con el logotipo incrustado (`cid:`, nunca una imagen remota) y el tipo de correo
-(`label`), preencabezado (`preheader`), resumen en caja (`details`), botón hecho con tabla, estilos
+cabecera en tinta con el logotipo incrustado (`cid:`, nunca una imagen remota), el tipo de correo
+(`label`) a la derecha, preencabezado (`preheader`), resumen en caja (`details`), botón hecho con tabla, estilos
 para el móvil y el modo oscuro, y `**negrita**` en los párrafos. El pie de un correo a un cliente sale
 de los ajustes y del perfil fiscal (marca, actividad, dirección de la oficina, web, soporte, WhatsApp,
 aviso legal y privacidad) y nunca lleva la razón social ni el NIF; `brandName()` ya no cae en la razón
@@ -744,3 +751,14 @@ el correo sale con la marca en texto. `npm run capturas-correos -w server -- <ca
 pinta todos los tipos con las muestras de `server/scripts/correos/`. Un correo que sale de una
 dirección que no admite respuestas lleva `noReply`: va sin Reply-To, con el aviso al pie, y su texto
 no puede invitar a responder.
+
+La cabecera mide 80 px de alto en cualquier pantalla y está hecha solo con imágenes opacas, con la
+tinta dentro (`bandacorreo.ts`, el mismo fichero que en Mailway): el logotipo, el tipo de correo y un
+relleno liso que se estira entre los dos. Gmail en el móvil, en modo oscuro, invierte los fondos y los
+textos pero no las imágenes: un logotipo blanco transparente quedaba sobre lavanda y no se leía. El
+tipo de correo se pinta con las letras de `letrascorreo.ts` (las genera `scripts/letras-correo.ts`) y va
+también como texto alternativo; si no cabe en un móvil de 320 px o tiene un carácter sin letra, sale en
+texto sobre el título. En el pie, el nombre es el logotipo, transparente y en un tono medio que se lee
+en claro y en oscuro. Son cuatro imágenes y Mailway admite cinco adjuntos por mensaje: con dos o más
+adjuntos propios, el pie lleva el nombre en texto. `capturas-correos` simula el modo oscuro de Gmail en
+las capturas `-gmail`.

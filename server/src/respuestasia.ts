@@ -133,7 +133,7 @@ Categorías:
 - cambio: pide cambiar textos, fotos, horario u otra cosa de su web.
 - incidencia: algo no funciona, o necesita ayuda con su web o su correo.
 - baja: no le interesa, o no quiere recibir más mensajes.
-- datos: pregunta de dónde salió su correo, o pide acceder a sus datos o eliminarlos.
+- datos: pregunta de dónde salió su correo o qué se sabe de quien escribe, o pide acceder a sus datos, corregirlos, eliminarlos o que no se usen. En la duda entre esta y otra, esta.
 - queja: expresa malestar con Nubimio.
 - automatico: respuesta automática, aviso de vacaciones o acuse de recibo.
 - otro: nada de lo anterior.
@@ -141,18 +141,17 @@ Categorías:
 Resumen: una o dos frases en tercera persona, de 200 caracteres como máximo, que digan qué quiere. No identifica a nadie: sin nombres de personas, negocios, calles ni ciudades, y sin correos, teléfonos, webs ni números de documento. Cada frase empieza por un verbo o por un artículo («Pregunta si…», «Quiere…»).
 
 Borrador:
-- En español de España, de usted, profesional y cercano, sin coloquialismos ni frases hechas. Entre dos y seis frases.
-- Empieza por «Buenos días:» y no lleva despedida ni firma: se añaden después.
+- En español de España, de tú, profesional y cercano, sin coloquialismos ni frases hechas. Entre dos y seis frases.
+- Empieza por «Hola:» y no lleva despedida ni firma: se añaden después.
 - Contesta solo a lo que se ha preguntado. Usa únicamente los datos y los precios que se dan aquí. Si falta un dato, escribe entre corchetes lo que hay que completar, por ejemplo [fecha].
 - No promete descuentos, devoluciones, plazos ni resultados. Si se piden, dice que se consultará y se le responderá.
 - No pide contraseñas ni datos bancarios.
 - interesado: agradece la respuesta y dice que se le prepara el presupuesto; los datos de facturación los escribe al aceptarlo, y los cambios de la propuesta se indican antes del pago.
-- cambio: confirma los cambios anotados. Antes del pago, los de textos, fotos u horario van incluidos. Con la web ya publicada tienen un coste, y no se hace nada sin su aceptación por escrito.
+- cambio: confirma los cambios anotados. El precio incluye una sola ronda de ajustes de textos, fotografías y horario antes de publicar la web. Los cambios posteriores tienen un coste, y no se hace nada sin su aceptación por escrito.
 - incidencia: confirma que se ha recibido la consulta, que se está revisando y que se le escribirá el [fecha].
 - baja: confirma que no se le volverá a escribir y que se retira la propuesta preparada. Se guarda solo lo imprescindible para recordarlo. Pide disculpas por las molestias.
-- datos: la dirección es la que el negocio publica como contacto en [fuente y fecha]. Se usó para enviar la propuesta, por interés legítimo, y se eliminan sus datos si lo pide. Más información en nubimio.com/privacidad.
 - queja: lamenta lo ocurrido, sin discutir ni admitir responsabilidad, y dice que se está revisando y que se responderá el [fecha].
-- automatico: borrador vacío.
+- datos y automatico: borrador vacío.
 
 Datos del servicio:
 - La web y correo profesional incluye una web de una página, el alojamiento y un buzón. Se puede usar el dominio que ya tiene el negocio.
@@ -190,11 +189,11 @@ ${limpio(c.texto)}
 /** Despedida y datos del aviso legal. La dirección, solo la publicada: nunca la del perfil fiscal. */
 function firma(): string {
   const direccion = safeParse<{ direccion?: unknown }>(getSetting('remitente'), {}).direccion;
-  return ['Un cordial saludo,', 'Nubimio', ...(typeof direccion === 'string' && direccion ? [direccion] : []), 'nubimio.com/aviso-legal · nubimio.com/privacidad'].join('\n');
+  return ['Un saludo,', 'El equipo de Nubimio', ...(typeof direccion === 'string' && direccion ? [direccion] : []), 'nubimio.com/aviso-legal · nubimio.com/privacidad'].join('\n');
 }
 
 const CONFIRMAR_BAJA =
-  'Buenos días:\n\nNo volveremos a escribirle y retiraremos la propuesta de web que preparamos. Guardamos solo lo imprescindible para recordar que no debemos contactarle. Disculpe las molestias.';
+  'Hola:\n\nNo volveremos a escribirte y retiraremos la propuesta de web que preparamos. Guardamos solo lo imprescindible para recordar que no debemos contactarte. Disculpa las molestias.';
 
 /** Respuesta fija de Legal (22-12-2026). Lo que va entre corchetes lo completa una persona: sin eso no se envía. */
 const ORIGEN_DEL_CORREO =
@@ -202,7 +201,7 @@ const ORIGEN_DEL_CORREO =
 
 /** El texto con el que se abre la respuesta: el borrador, si lo hay, o el texto fijo que le toque, con la firma. */
 export function textoInicial(f: Pick<FilaRespuesta, 'borrador' | 'tipo' | 'uso'>, c?: Pick<Correo, 'asunto' | 'texto'>): string {
-  const fijo = f.tipo === 'baja' ? CONFIRMAR_BAJA : f.uso === 'captacion' && c && preguntaOrigen(c) ? ORIGEN_DEL_CORREO : 'Buenos días:\n';
+  const fijo = f.tipo === 'baja' ? CONFIRMAR_BAJA : f.uso === 'captacion' && c && preguntaOrigen(c) ? ORIGEN_DEL_CORREO : 'Hola:\n';
   const borrador = descifrarSecreto(f.borrador) ?? fijo;
   return `${borrador}\n\n${firma()}`;
 }
@@ -231,6 +230,8 @@ async function leerConIa(f: FilaRespuesta, c: Correo): Promise<void> {
   const r = respuestaIa.safeParse(await preguntarJson({ sistema: SISTEMA, mensaje: mensajePara(f, c), esquema: ESQUEMA }));
   if (!r.success) throw new IaInternaError('no_valida', 'La IA no ha dado una respuesta que se pueda usar.');
   const { categoria, resumen, borrador } = r.data;
+  // La red que no depende de adivinar cada frase: tampoco se guarda lo que haya escrito la IA (Ciberseguridad, 22-12-2026).
+  if (categoria === 'datos') return apuntar(f.id, { estado: 'a_mano', motivo: 'datos' });
   apuntar(f.id, { estado: 'hecha', categoria, resumen: resumenSeguro(resumen, categoria), borrador: borrador.trim() });
 }
 

@@ -915,7 +915,7 @@ const FAMILIAS: { casa: (type: string) => boolean; clave: string; uno: string; v
   { casa: (t) => t === 'backup_failed' || t === 'system_backup_failed', clave: 'copias', uno: 'copia de seguridad fallida', varios: 'copias de seguridad fallidas' },
   { casa: (t) => t === 'db_integrity', clave: 'base', uno: 'aviso de integridad de la base de datos', varios: 'avisos de integridad de la base de datos' },
   { casa: (t) => t === 'secret_unreadable', clave: 'claves', uno: 'aviso de claves de Ajustes que no se pueden leer', varios: 'avisos de claves de Ajustes que no se pueden leer' },
-  { casa: (t) => t === 'service_down' || t === 'crash_loop', clave: 'servicios', uno: 'servicio caído', varios: 'servicios caídos' },
+  { casa: (t) => t === 'service_down' || t === 'crash_loop', clave: 'servicios', uno: 'servicio interrumpido', varios: 'servicios interrumpidos' },
   { casa: (t) => t === 'disk_quota' || t === 'disk_quota_soon', clave: 'cuota', uno: 'servicio sin espacio en disco', varios: 'servicios sin espacio en disco' },
   { casa: (t) => /^deploy_|^autodeploy_/.test(t), clave: 'despliegues', uno: 'despliegue con fallos', varios: 'despliegues con fallos' },
   { casa: (t) => t.startsWith('stripe_'), clave: 'stripe', uno: 'cobro de Stripe por revisar', varios: 'cobros de Stripe por revisar' },
