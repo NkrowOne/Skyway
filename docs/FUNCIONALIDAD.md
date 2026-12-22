@@ -245,6 +245,7 @@ server/src/
                         conocer a Mailway (§6.9)
   gestionauth.ts        claves de gestión `skg_` del panel de Nubimio (el panel de la web pública): lista cerrada de
                         rutas, sesión del panel de una persona administradora en cada petición y acceso de un solo uso (§6.9.1)
+  enviosgestion.ts      un formulario del panel de Nubimio vale una sola vez (§6.9.1; esquema en `enviosgestionesquema.ts`)
   proxyconfianza.ts     de qué proxies se acepta la IP del cliente (loopback y `skyway-traefik`)
   aiusage.ts            consumo de IA por modelo y líneas de cobro por coste más margen (§7.2.3)
   anthropicprices.ts    tarifa de Anthropic: lectura de su página de precios, catálogo interno de reserva y
@@ -1153,6 +1154,7 @@ nunca aplica cambios, y se guarda en el despliegue para no pagarla dos veces.
 | `api_tokens` | `token_hash` (sha256 hex), `prefix`, `expires_at` — tokens `sky_…` |
 | `gestion_keys` | claves de gestión `skg_…` del panel de Nubimio (§6.9.1): `id`, `name`, `key_hash` (sha256 hex, único; el secreto no se guarda), `prefix` (los 12 primeros caracteres, para reconocerla), `created_at`, `created_by`, `last_used_at` (se refresca como mucho una vez por minuto) y `revoked_at` |
 | `gestion_tickets` | accesos de un solo uso al panel de Nubimio: `id`, `ticket_hash` (sha256 hex, único), `user_id` (cae en cascada con la persona), `created_at`, `expires_at` (60 s) y `used_at`. Los caducados se purgan con los del Área de clientes |
+| `gestion_envios` | formularios del panel de Nubimio ya enviados (§6.9.1): `clave` y `cuerpo` (hashes de quién, qué formulario y qué ruta, y de los datos), `estado` (`en_curso`, `hecho` o `dudoso`) y `at`. Se borran a la semana |
 | `settings` | pares clave/valor: `jwtSecret`, `githubToken`, `rootDomain`, `letsencryptEmail`, `serverIp`, `serverIpv6` (opcional: sin ella, cualquier AAAA de un dominio cuenta como ajeno), canales de alerta, `importReport:<projectId>`, `billingProfile` (perfil fiscal del emisor, JSON: razón social, NIF, domicilio, IVA por defecto, `defaultIrpfRate`, `sifMode` veri/no-veri, IBAN…), claves de Stripe (`stripeSecretKey`, `stripeWebhookSecret`, `stripePublishableKey` — las secretas nunca se devuelven), gateway de IA (`ai.geminiApiKey` — clave del operador, nunca devuelta; `ai.allowedModels`, `ai.geminiBaseUrl`), autoactualización de la tarifa de IA (`ai.prices.auto` por defecto activada, `ai.prices.url` fuente propia, `ai.prices.currency` por defecto EUR, `ai.prices.fx`/`ai.prices.fxAt` cambio USD→moneda, `ai.prices.defaultMarginPct`, `ai.prices.autoAllow`, `ai.prices.lastAt`/`ai.prices.last` resultado del último pase, `ai.prices.geminiList` lo que publicaba la fuente de Gemini en ese pase, para ofrecer los modelos nuevos con su precio), dunning (`billing.dunningGraceDays` por defecto 14, `billing.dunningCancelDays` por defecto 44, `billing.emailOnOverdue` aviso de impago al cliente por correo, apagado por defecto; `billing.emailOnRenewal` recordatorio de las renovaciones anuales, apagado por defecto), Mailway (`mailway.baseUrl`, `mailway.serviceId`, `mailway.token` — token de gestión, nunca devuelto —, `mailway.traefikToken` y `mailway.traefikCache`, última configuración de Traefik saneada; `mailway.defaultPlanId`, plan con el que se crea el cliente si no lo elige un administrador; `mailway.hosts`, hosts públicos que anuncia la instancia; `mailway.containerHosts`, hosts de las reglas `Host(…)` de las etiquetas de Traefik de los contenedores `mailway-mail`, `mailway-webmail` y `mailway-panel`; `mailway.previousHosts`, nombres que fueron de la instancia (`[{host, lastSeen}]`) y siguen reservados hasta que el administrador los libera; `mailway.whitelabelHosts`, última lista buena de nombres de marca blanca de todos los clientes en cualquier estado, reservados para los servicios; `mailway.previousClient:<projectId>`, cliente que tenía el proyecto antes de desactivar el correo)… |
 | `projects` | `id`, `name`, `slug` (único), `workspace_id` (cuenta de cliente), `client` (reflejo denormalizado del nombre del workspace para la UI), página de estado (`status_token`, `status_enabled`, `status_notice`) |
 | `services` | `id`, `project_id`, `name`, `slug`, `type` (`git`/`database`/`image`), `config` (JSON), `config_rev` (revisión de la configuración: sube con cada cambio guardado que exige redesplegar) |
@@ -3716,6 +3718,19 @@ no tenga que guardar un token `sky_` de administrador, que lo puede todo
   acceso, claves del portal ni otras claves de gestión, ni pide los saltos de
   §6.9. Tampoco abre `/api/portal/*` (exige `skp_`) ni `/gw/*` (exige una clave
   de IA).
+- **Un formulario vale una sola vez** (`enviosgestion.ts`). La web envía en cada
+  `POST` la cabecera `Idempotency-Key`: el identificador del formulario, de 16 a
+  100 letras, cifras, puntos o guiones, distinto para cada llamada de un mismo
+  envío. Repetir la petición con el mismo identificador (la respuesta se perdió,
+  un doble clic) devuelve la respuesta de la primera, con `Idempotent-Replayed:
+  true`, sin otro cargo, factura ni correo; si la primera sigue en marcha, la
+  espera. Las respuestas se guardan 15 minutos en memoria. Sin ella, o con otros
+  datos, responde `409 envio_ya_hecho`; si Skyway se apagó a mitad o hubo un error
+  no previsto, `409 envio_dudoso`; si tras 25 s sigue en marcha, `409
+  envio_en_curso`. Un rechazo (4xx) o un servicio que no responde (502, 503) no
+  cuentan: se corrige y se envía otra vez. En la base solo hay hashes, durante una
+  semana. Los cálculos (`/quotes/preview` y `/consumption/preview`) no guardan nada
+  y no lo miran. Sin la cabecera, o con otra credencial, todo funciona como antes.
 - **Lo que no cambia aunque la ruta esté en la lista** (`403
   gestion_session_required`, «se cambia en Skyway, con la sesión iniciada»):
   la cuenta bancaria, Stripe y el correo saliente del perfil fiscal

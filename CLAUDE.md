@@ -197,7 +197,9 @@ identificador nuevo se apunta en `SEGMENTOS`.
   se comprueban la persona y su `session_epoch`. Una clave `skg_` nunca
   cuenta como sesión (`requireSession` la rechaza) ni abre `/api/portal/*` o
   `/gw/*`; crearla y revocarla exige la sesión del navegador. Si tocas la
-  lista, actualiza `server/test/gestion.test.ts`.
+  lista, actualiza `server/test/gestion.test.ts`. Un `POST` repetido con el mismo
+  `Idempotency-Key` no se ejecuta otra vez (`enviosgestion.ts`): si una ruta
+  nueva solo calcula, apúntala en `SOLO_CALCULAN`.
 - **Captación** (`captacionauth.ts`, `routes/captacion.ts`,
   [docs/FUNCIONALIDAD.md](docs/FUNCIONALIDAD.md) §6.9.2): la clave `skc_` de
   la herramienta de prospección solo abre `RUTAS_CAPTACION`, no es una persona
