@@ -24,6 +24,7 @@ import {
   getProduct,
   latestDeploymentsByService,
   listInvoices,
+  listProducts,
   listServicesForProjects,
   listSubscriptions,
   listWorkspaceAlerts,
@@ -41,6 +42,7 @@ import {
   mailwayConfigured,
   workspaceExternalRef,
 } from '../mailway';
+import { productInterval, quotableProduct } from './launch';
 import { portalLoginAvailable, requestPortalAccess, verifyPortalAccess } from '../portalaccess';
 import { anyProviderConfigured } from '../aigateway';
 import { CuentaCorreoError, clienteLocalComprobado, olvidarCorreoCuenta, vistaCorreoCuenta } from '../cuentacorreo';
@@ -607,6 +609,21 @@ export async function portalRoutes(app: FastifyInstance): Promise<void> {
       },
     };
   });
+
+  // 3.1.1 Tarifa: el catálogo es el único sitio donde se cambia un precio, y la web lo lee de aquí.
+  // Solo lo que se puede contratar a precio fijo, sin nada interno: ni descripciones ni lo que activa.
+  app.get('/api/portal/tarifa', async () => ({
+    items: listProducts(false)
+      .filter(quotableProduct)
+      .map((p) => ({
+        // El identificador no cambia aunque se cambie el nombre del producto.
+        slug: p.slug,
+        name: p.name,
+        priceCents: p.price_cents,
+        currency: p.currency.toUpperCase(),
+        interval: productInterval(p),
+      })),
+  }));
 
   // 3.2 Solicitudes (formulario de la web y Área de clientes)
   app.post('/api/portal/requests', async (req, reply) => {

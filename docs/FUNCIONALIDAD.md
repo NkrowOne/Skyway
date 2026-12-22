@@ -5027,6 +5027,7 @@ cuenta `:ws` en cada petición; errores `{error, code}` y `errors` por campo en
 | DELETE | `/portal/accounts/:ws/team/:userId` | → `{ok}`; mismas guardas que el PATCH |
 | POST | `/portal/accounts/:ws/team/:userId/password-link` | enlace de restablecimiento por correo → `{ok, sent}`; para uno mismo, siempre; para otro, con `team` activo; 5 por persona y hora |
 | GET | `/portal/accounts/:ws/activity?limit=&before=` | `{items: [{id, ts, category, title, detail}], nextBefore}`, solo la lista blanca |
+| GET | `/portal/tarifa` | precios del catálogo que enseña la web pública (sin `X-Portal-User`): `{items: [{slug, name, priceCents, currency, interval}]}`, solo productos activos a precio fijo; `slug` no cambia al renombrar el producto. No devuelve descripción, impuestos ni qué activa cada producto |
 | GET | `/portal/accounts/:ws/catalog` | productos ofrecidos: `{currency, autoQuote, items: [{id, name, description, category, kind, priceCents, interval, unit, taxRate}]}` |
 | POST | `/portal/accounts/:ws/upgrades` | `{externalId, items: [{productId, qty}], message?}` → `{requestId, created, quote}` |
 
