@@ -25,7 +25,7 @@ import { AUTO_UPGRADE_ACTOR, QuoteError, countAutoUpgradeQuotes, createQuote, ge
 import { dentroDelLimite, limiteAmpliaciones } from '../ratelimit';
 import { WorkspaceRow } from '../types';
 import { createRequest, encodeRequestItems, getRequest, linkRequestQuote } from '../requests';
-import { accountCurrency, catalogQuoteLines, customerFromWorkspace, productPeriod, quotableProduct } from './launch';
+import { accountCurrency, catalogQuoteLines, customerFromWorkspace, productInterval, quotableProduct } from './launch';
 
 /**
  * Cantidad máxima de una línea en una petición del Área de clientes: más que
@@ -121,7 +121,6 @@ export async function portalServiciosRoutes(app: FastifyInstance): Promise<void>
     const items = listProducts(false)
       .filter((p) => quotableProduct(p) && p.portal_offer === 1 && p.currency.toUpperCase() === currency)
       .map((p) => {
-        const period = productPeriod(p);
         return {
           id: p.id,
           name: p.name,
@@ -129,7 +128,7 @@ export async function portalServiciosRoutes(app: FastifyInstance): Promise<void>
           category: p.category,
           kind: parseProvision(p.provision).kind,
           priceCents: p.price_cents,
-          interval: period === 'once' ? ('one_off' as const) : period,
+          interval: productInterval(p),
           unit: p.unit,
           taxRate: p.tax_exempt ? 0 : p.tax_rate,
         };

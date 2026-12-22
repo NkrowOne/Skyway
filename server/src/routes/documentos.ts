@@ -1,0 +1,436 @@
+/**
+ * Documentos y contratos (`documentos.ts`):
+ *
+ * - `/api/documentos/*`: el archivo de la administración, desde el panel de
+ *   Nubimio. Lo que cambia algo exige una persona con su sesión (la de Skyway o
+ *   la del panel de Nubimio): un token de API no firma ni envía contratos.
+ * - `/api/portal/accounts/:ws/documentos/*`: los del propio cliente. Se registran
+ *   dentro del plugin del portal, que ya ha comprobado que es el propietario de
+ *   la cuenta, y cada una vuelve a comprobar que el documento es suyo.
+ *
+ * Los PDF viajan en base64 dentro del JSON y se descargan siempre como adjunto.
+ */
+import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { z } from 'zod';
+import { audit } from '../audit';
+import { currentUser, requireAdmin } from '../auth';
+import { getWorkspace } from '../db';
+import {
+  Actor,
+  CALIDADES,
+  CLASES_FICHERO,
+  DocumentoError,
+  DocumentoRow,
+  ESTADOS_DOCUMENTO,
+  MAX_PDF_BYTES,
+  anularDocumento,
+  archivarDocumento,
+  avisarCliente,
+  borrarBorrador,
+  buscarDocumentos,
+  casosDe,
+  declaracionCliente,
+  declaracionSubida,
+  documentoDeCliente,
+  documentosDeCliente,
+  documentosNecesarios,
+  enviarAFirmar,
+  eventosDe,
+  ficherosDe,
+  firmarEnLinea,
+  firmasDe,
+  generarDocumento,
+  getDocumento,
+  guardarCasos,
+  guardarNotas,
+  leerFichero,
+  llevaFirmaDigital,
+  marcarConservar,
+  nombreFichero,
+  nombreHecho,
+  pedirCodigo,
+  rechazarDocumento,
+  registrarDescarga,
+  registroIntegro,
+  revisarFirmado,
+  subirDocumento,
+  subirFirmado,
+} from '../documentos';
+import { CASOS, ID_CASOS, PLANTILLAS, TIPOS_DOCUMENTO, tipoDocumento } from '../plantillasdocumentos';
+import { portalAudit, portalClient } from '../portalauth';
+import { runProvisionJobs } from '../provision';
+import { rateLimit } from '../ratelimit';
+
+/** Un PDF en base64 ocupa un tercio más, y el resto del formulario cabe de sobra en 64 KB. */
+const MAX_BASE64 = Math.ceil((MAX_PDF_BYTES * 4) / 3) + 4;
+const BODY_PDF = MAX_BASE64 + 64 * 1024;
+
+const pdfSchema = z
+  .string()
+  .max(MAX_BASE64, `El PDF no puede pasar de ${MAX_PDF_BYTES / 1024 / 1024} MB.`)
+  .regex(/^[A-Za-z0-9+/]+={0,2}$/, 'Elige un fichero PDF.')
+  .transform((v) => Buffer.from(v, 'base64'));
+const firmanteSchema = {
+  nombre: z.string().trim().min(3, 'Indica el nombre y los apellidos de quien firma.').max(120),
+  nif: z.string().trim().min(5, 'Indica el NIF de quien firma.').max(40),
+  calidad: z.enum(CALIDADES),
+};
+
+function valida<T extends z.ZodTypeAny>(schema: T, dato: unknown): z.output<T> {
+  const r = schema.safeParse(dato ?? {});
+  if (!r.success) throw new DocumentoError(400, 'validation', r.error.issues[0]?.message ?? 'Revisa los datos del formulario.');
+  return r.data;
+}
+
+/** Los errores de `documentos.ts`, como `{ error, code }`. Lo demás sigue al manejador general. */
+function conErrores(app: FastifyInstance): void {
+  const general = app.errorHandler;
+  app.setErrorHandler((err, req, reply) => {
+    if (err instanceof DocumentoError) return reply.code(err.status).send({ error: err.message, code: err.code });
+    return general.call(app, err, req, reply);
+  });
+}
+
+function enviarPdf(reply: FastifyReply, nombre: string, pdf: Buffer): FastifyReply {
+  return reply
+    .header('Content-Disposition', `attachment; filename="${nombre.replace(/[^A-Za-z0-9._-]/g, '-')}"`)
+    .header('Cache-Control', 'no-store')
+    .type('application/pdf')
+    .send(pdf);
+}
+
+const vistaDocumento = (d: DocumentoRow) => ({
+  id: d.id,
+  referencia: d.referencia,
+  tipo: d.tipo,
+  tipoTitulo: tipoDocumento(d.tipo)?.titulo ?? d.tipo,
+  titulo: d.titulo,
+  version: d.version,
+  estado: d.estado,
+  creado: d.created_at,
+  enviado: d.enviado_at,
+  firmado: d.firmado_at,
+});
+const vistaFicheros = (d: DocumentoRow) => ficherosDe(d.id).map((f) => ({ clase: f.clase, sha256: f.sha256, bytes: f.bytes, creado: f.created_at }));
+
+// ---------------------------------------------------------------------------
+// Administración
+// ---------------------------------------------------------------------------
+
+/** Solo una persona con su sesión: la del navegador en Skyway o la del panel de Nubimio. */
+async function requirePersona(req: FastifyRequest, reply: FastifyReply): Promise<void> {
+  if (currentUser(req) && req.authMethod === 'token') {
+    reply.code(403).send({ error: 'Los documentos se gestionan con la sesión iniciada, no con un token de API.', code: 'session_required' });
+  }
+}
+
+function actorAdmin(req: FastifyRequest): Actor {
+  const u = currentUser(req)!;
+  return { nombre: u.email, userId: u.id, ip: req.ip, ua: String(req.headers['user-agent'] ?? '').slice(0, 300) };
+}
+
+const idDe = (req: FastifyRequest): string => (req.params as { id: string }).id;
+const fichaAdmin = (d: DocumentoRow) => ({
+  ...vistaDocumento(d),
+  workspaceId: d.workspace_id && getWorkspace(d.workspace_id) ? d.workspace_id : null,
+  cliente: (d.workspace_id && getWorkspace(d.workspace_id)?.name) || d.cliente,
+  origen: d.origen,
+  visible: d.visible === 1,
+  conservar: d.conservar === 1,
+  notas: d.notas,
+  creadoPor: d.creado_por,
+  copiaPendiente: d.copia_pendiente === 1,
+  seFirma: tipoDocumento(d.tipo)?.seFirma ?? false,
+  aconsejaCertificado: tipoDocumento(d.tipo)?.aconsejaCertificado ?? false,
+  ficheros: vistaFicheros(d),
+  firmas: firmasDe(d.id).map((f) => ({
+    parte: f.parte,
+    metodo: f.metodo,
+    nombre: f.nombre,
+    nif: f.nif,
+    calidad: f.cargo,
+    correo: f.correo,
+    ip: f.ip,
+    ua: f.ua,
+    declaracion: f.declaracion,
+    sha256: f.sha256,
+    codigoEnviado: f.codigo_enviado_at,
+    codigoValidado: f.codigo_validado_at,
+    at: f.at,
+  })),
+  eventos: eventosDe(d.id).map((e) => ({ tipo: e.tipo, titulo: nombreHecho(e.tipo), actor: e.actor, detalle: e.detalle, ip: e.ip, at: e.at })),
+  registroIntegro: registroIntegro(d.id),
+});
+
+const listaSchema = z.object({
+  q: z.string().max(200).optional(),
+  tipo: z.string().max(40).optional(),
+  estado: z.enum(ESTADOS_DOCUMENTO).optional(),
+  workspaceId: z.string().max(80).optional(),
+  internos: z.enum(['1']).optional(),
+  desde: z.coerce.number().int().nonnegative().optional(),
+  hasta: z.coerce.number().int().nonnegative().optional(),
+  pagina: z.coerce.number().int().min(1).optional(),
+  porPagina: z.coerce.number().int().min(1).max(100).optional(),
+});
+
+export async function documentosRoutes(app: FastifyInstance): Promise<void> {
+  app.register(async (admin) => {
+    admin.addHook('preHandler', requireAdmin);
+    conErrores(admin);
+
+    const apunta = (req: FastifyRequest, accion: string, d: DocumentoRow, detalle = ''): void =>
+      audit(req, accion, {
+        // La cuenta como destino, para que salga en su historial.
+        type: d.workspace_id ? 'workspace' : 'documento',
+        id: d.workspace_id ?? d.id,
+        detail: [d.referencia, d.titulo, detalle].filter(Boolean).join(' · '),
+      });
+
+    admin.get('/api/documentos', async (req) => {
+      const f = valida(listaSchema, req.query);
+      return buscarDocumentos({ ...f, internos: f.internos === '1' });
+    });
+
+    admin.get('/api/documentos/tipos', async () => ({
+      tipos: TIPOS_DOCUMENTO.map((t) => {
+        const p = PLANTILLAS.find((x) => x.tipo === t.id);
+        return { ...t, plantilla: p ? { version: p.version, campos: p.campos, aviso: p.aviso ?? '' } : null };
+      }),
+      casos: CASOS.map((c) => ({ id: c.id, titulo: c.titulo })),
+      calidades: CALIDADES,
+      maxBytes: MAX_PDF_BYTES,
+    }));
+
+    admin.get('/api/documentos/:id', async (req) => ({ documento: fichaAdmin(getDocumento(idDe(req))) }));
+
+    admin.get('/api/documentos/:id/ficheros/:clase', async (req, reply) => {
+      const clase = valida(z.enum(CLASES_FICHERO), (req.params as { clase: string }).clase);
+      const d = getDocumento(idDe(req));
+      const pdf = await leerFichero(d.id, clase);
+      registrarDescarga(d.id, clase, actorAdmin(req));
+      apunta(req, 'documento_descargado', d, clase);
+      return enviarPdf(reply, nombreFichero(d, clase), pdf);
+    });
+
+    admin.get('/api/workspaces/:id/documentos', async (req) => {
+      const id = idDe(req);
+      if (!getWorkspace(id)) throw new DocumentoError(404, 'not_found', 'La cuenta no existe.');
+      return { casos: casosDe(id), necesarios: documentosNecesarios(id) };
+    });
+
+    admin.register(async (persona) => {
+      persona.addHook('preHandler', requirePersona);
+
+      persona.put('/api/workspaces/:id/casos', async (req) => {
+        const id = idDe(req);
+        if (!getWorkspace(id)) throw new DocumentoError(404, 'not_found', 'La cuenta no existe.');
+        const { casos } = valida(z.object({ casos: z.array(z.enum(ID_CASOS)).max(ID_CASOS.length) }).strict(), req.body);
+        guardarCasos(id, casos);
+        audit(req, 'cuenta_casos', { type: 'workspace', id, detail: casos.join(', ') || 'ninguno' });
+        return { casos: casosDe(id), necesarios: documentosNecesarios(id) };
+      });
+
+      persona.post('/api/documentos/generar', async (req, reply) => {
+        const b = valida(
+          z.object({
+            workspaceId: z.string().min(1, 'Elige el cliente del documento.').max(80),
+            tipo: z.string().max(40),
+            ...firmanteSchema,
+            campos: z.record(z.string().max(40), z.string().max(4000)).default({}),
+            notas: z.string().max(2000).default(''),
+          }),
+          req.body,
+        );
+        const d = await generarDocumento(
+          { workspaceId: b.workspaceId, tipo: b.tipo, firmante: { nombre: b.nombre, nif: b.nif, calidad: b.calidad }, campos: b.campos, notas: b.notas },
+          actorAdmin(req),
+        );
+        apunta(req, 'documento_creado', d);
+        return reply.code(201).send({ documento: fichaAdmin(d) });
+      });
+
+      persona.post('/api/documentos/subir', { bodyLimit: BODY_PDF }, async (req, reply) => {
+        const b = valida(
+          z.object({
+            workspaceId: z.string().max(80).nullish(),
+            tipo: z.string().max(40),
+            titulo: z.string().max(160).default(''),
+            version: z.string().max(40).default(''),
+            notas: z.string().max(2000).default(''),
+            pdf: pdfSchema,
+          }),
+          req.body,
+        );
+        const d = await subirDocumento({ ...b, workspaceId: b.workspaceId || null }, actorAdmin(req));
+        apunta(req, 'documento_creado', d, 'subido');
+        return reply.code(201).send({ documento: fichaAdmin(d) });
+      });
+
+      persona.patch('/api/documentos/:id', async (req) => {
+        const b = valida(z.object({ notas: z.string().max(2000).optional(), conservar: z.boolean().optional() }).strict(), req.body);
+        let d = getDocumento(idDe(req));
+        if (b.notas !== undefined) d = guardarNotas(d.id, b.notas);
+        if (b.conservar !== undefined && b.conservar !== (d.conservar === 1)) d = marcarConservar(d.id, b.conservar, actorAdmin(req));
+        apunta(req, 'documento_modificado', d, Object.keys(b).join(', '));
+        return { documento: fichaAdmin(d) };
+      });
+
+      persona.delete('/api/documentos/:id', async (req) => {
+        apunta(req, 'documento_borrado', borrarBorrador(idDe(req)));
+        return { ok: true };
+      });
+
+      // Firma por Nubimio. `firmo` es la casilla de quien lo envía: sin ella no se firma nada.
+      persona.post('/api/documentos/:id/enviar', async (req) => {
+        const b = valida(z.object({ firmo: z.literal(true, { errorMap: () => ({ message: 'Marca la casilla para firmar por Nubimio.' }) }), avisar: z.boolean().default(false) }), req.body);
+        const r = await enviarAFirmar(idDe(req), { avisar: b.avisar }, actorAdmin(req));
+        apunta(req, 'documento_enviado', r.documento, r.avisado ? 'con aviso por correo' : 'sin aviso por correo');
+        return { documento: fichaAdmin(r.documento), avisado: r.avisado, motivo: r.motivo };
+      });
+
+      persona.post('/api/documentos/:id/avisar', async (req) => {
+        const d = getDocumento(idDe(req));
+        const r = await avisarCliente(d.id, actorAdmin(req));
+        if (r.avisado) apunta(req, 'documento_avisado', d);
+        return r;
+      });
+
+      persona.post('/api/documentos/:id/anular', async (req) => {
+        const b = valida(z.object({ motivo: z.string().trim().min(3, 'Indica el motivo.').max(500) }), req.body);
+        const d = anularDocumento(idDe(req), b.motivo, actorAdmin(req));
+        apunta(req, 'documento_anulado', d, b.motivo);
+        return { documento: fichaAdmin(d) };
+      });
+
+      persona.post('/api/documentos/:id/archivar', async (req) => {
+        const b = valida(z.object({ visible: z.boolean().default(false) }), req.body);
+        const d = archivarDocumento(idDe(req), b.visible, actorAdmin(req));
+        apunta(req, 'documento_archivado', d);
+        return { documento: fichaAdmin(d) };
+      });
+
+      // El cliente ya lo firmó en papel o con certificado y nos lo ha hecho llegar.
+      persona.post('/api/documentos/:id/firmado', { bodyLimit: BODY_PDF }, async (req) => {
+        const b = valida(
+          z.object({
+            ...firmanteSchema,
+            metodo: z.enum(['certificado', 'papel']),
+            comprobado: z.literal(true, { errorMap: () => ({ message: 'Confirma que has comprobado la firma.' }) }),
+            pdf: pdfSchema,
+          }),
+          req.body,
+        );
+        const d = await subirFirmado(idDe(req), b, { revisado: true }, actorAdmin(req));
+        apunta(req, 'documento_firmado_archivado', d, b.metodo);
+        if (d.workspace_id) void runProvisionJobs({ workspaceId: d.workspace_id, force: true }).catch(() => undefined);
+        return { documento: fichaAdmin(d) };
+      });
+
+      persona.post('/api/documentos/:id/revisar', async (req) => {
+        const b = valida(z.object({ valido: z.boolean(), motivo: z.string().trim().max(500).default('') }), req.body);
+        if (!b.valido && b.motivo.length < 3) throw new DocumentoError(400, 'validation', 'Indica por qué no es válido.');
+        const d = await revisarFirmado(idDe(req), b, actorAdmin(req));
+        apunta(req, 'documento_revisado', d, b.valido ? 'válido' : `no válido: ${b.motivo}`);
+        if (b.valido && d.workspace_id) void runProvisionJobs({ workspaceId: d.workspace_id, force: true }).catch(() => undefined);
+        return { documento: fichaAdmin(d) };
+      });
+    });
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Área de clientes
+// ---------------------------------------------------------------------------
+
+/** Lo que ve el cliente: sin notas, sin quién lo gestiona y sin borradores. */
+const fichaCliente = (d: DocumentoRow) => ({
+  ...vistaDocumento(d),
+  aconsejaCertificado: tipoDocumento(d.tipo)?.aconsejaCertificado ?? false,
+  declaracion: declaracionCliente(d.cliente),
+  declaracionesSubida: { papel: declaracionSubida(d.cliente, 'papel'), certificado: declaracionSubida(d.cliente, 'certificado') },
+  ficheros: vistaFicheros(d),
+  firmas: firmasDe(d.id).map((f) => ({ parte: f.parte, metodo: f.metodo, nombre: f.nombre, calidad: f.cargo, at: f.at })),
+});
+
+const porCuenta = (max: number, windowMs: number) =>
+  rateLimit({ max, windowMs, key: (req) => `doc:${(req.params as { ws?: string }).ws ?? ''}`, code: 'rate_limited', message: 'Ha hecho demasiados intentos. Espere unos minutos.' });
+
+/** Se llama dentro del plugin del portal, tras `requirePortalOwner`. */
+export async function portalDocumentosRoutes(cuenta: FastifyInstance): Promise<void> {
+  await cuenta.register(async (app) => {
+    conErrores(app);
+    const BASE = '/api/portal/accounts/:ws/documentos';
+    const suyo = (req: FastifyRequest): DocumentoRow => documentoDeCliente((req.params as { doc: string }).doc, req.portalWorkspace!.id);
+    const actor = (req: FastifyRequest): Actor => ({ nombre: req.portalUser!.email, userId: req.portalUser!.id, ...portalClient(req) });
+    const apunta = (req: FastifyRequest, accion: string, d: DocumentoRow, detalle = ''): void =>
+      portalAudit(req, accion, { type: 'workspace', id: req.portalWorkspace!.id, detail: [d.referencia, d.titulo, detalle].filter(Boolean).join(' · ') });
+
+    app.get(BASE, async (req) => ({ documentos: documentosDeCliente(req.portalWorkspace!.id).map(vistaDocumento) }));
+
+    app.get(`${BASE}/:doc`, async (req) => ({ documento: fichaCliente(suyo(req)), calidades: CALIDADES, maxBytes: MAX_PDF_BYTES }));
+
+    app.get(`${BASE}/:doc/ficheros/:clase`, async (req, reply) => {
+      const clase = valida(z.enum(CLASES_FICHERO), (req.params as { clase: string }).clase);
+      const d = suyo(req);
+      const pdf = await leerFichero(d.id, clase);
+      registrarDescarga(d.id, clase, actor(req));
+      apunta(req, 'portal_document_downloaded', d, clase);
+      return enviarPdf(reply, nombreFichero(d, clase), pdf);
+    });
+
+    app.post(`${BASE}/:doc/codigo`, { preHandler: porCuenta(10, 3_600_000) }, async (req) => {
+      const d = suyo(req);
+      const r = await pedirCodigo(d.id, req.portalUser!, actor(req));
+      apunta(req, 'portal_document_code', d);
+      return r;
+    });
+
+    app.post(`${BASE}/:doc/firmar`, { preHandler: porCuenta(30, 3_600_000) }, async (req) => {
+      const b = valida(
+        z.object({
+          ...firmanteSchema,
+          codigo: z.string().transform((v) => v.replace(/\s+/g, '')).pipe(z.string().regex(/^\d{6}$/, 'El código tiene 6 cifras.')),
+          sha256: z.string().regex(/^[0-9a-f]{64}$/, 'Vuelva a cargar la página.'),
+          acepto: z.literal(true, { errorMap: () => ({ message: 'Marque la casilla para firmar.' }) }),
+        }),
+        req.body,
+      );
+      const d = await firmarEnLinea(suyo(req).id, req.portalUser!, b, actor(req));
+      apunta(req, 'portal_document_signed', d);
+      // Lo que esperaba al contrato se pone en marcha ya, sin esperar a la tarea periódica.
+      void runProvisionJobs({ workspaceId: req.portalWorkspace!.id, force: true }).catch(() => undefined);
+      return { documento: fichaCliente(d) };
+    });
+
+    app.post(`${BASE}/:doc/rechazar`, async (req) => {
+      const b = valida(z.object({ motivo: z.string().trim().max(500).default('') }), req.body);
+      const d = rechazarDocumento(suyo(req).id, b.motivo, actor(req));
+      apunta(req, 'portal_document_rejected', d);
+      return { documento: fichaCliente(d) };
+    });
+
+    // Firmado fuera. El cliente dice si con certificado o en papel, porque declara una cosa u otra;
+    // un PDF sin firma digital no pasa como certificado. Sin decirlo (una web anterior), sale del PDF.
+    app.post(`${BASE}/:doc/firmado`, { bodyLimit: BODY_PDF, preHandler: porCuenta(10, 3_600_000) }, async (req) => {
+      const b = valida(
+        z.object({
+          ...firmanteSchema,
+          metodo: z.enum(['certificado', 'papel'], { errorMap: () => ({ message: 'Indique cómo lo ha firmado.' }) }).optional(),
+          acepto: z.literal(true, { errorMap: () => ({ message: 'Acepte la declaración para enviarlo.' }) }),
+          pdf: pdfSchema,
+        }),
+        req.body,
+      );
+      const u = req.portalUser!;
+      const d = await subirFirmado(
+        suyo(req).id,
+        { ...b, metodo: b.metodo ?? (llevaFirmaDigital(b.pdf) ? 'certificado' : 'papel'), correo: u.email, userId: u.id },
+        { revisado: false },
+        actor(req),
+      );
+      apunta(req, 'portal_document_uploaded', d);
+      return { documento: fichaCliente(d) };
+    });
+  });
+}

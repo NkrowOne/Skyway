@@ -1,5 +1,6 @@
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { leerSecreto } from '../ajustessecretos';
 import { assertProjectAccess, currentUser, requireAdmin, requireAuth } from '../auth';
 import { audit } from '../audit';
 import { moduleAllowedForProject } from '../quota';
@@ -8,7 +9,6 @@ import {
   deleteGithubConnector,
   getGithubConnector,
   getProject,
-  getSetting,
   insertGithubConnector,
   listAllGithubConnectors,
   listGithubConnectors,
@@ -64,7 +64,7 @@ export async function connectorRoutes(app: FastifyInstance): Promise<void> {
       // Para el aviso de la UI: sin conector, el clonado usa el token global del
       // admin (si existe). En un proyecto de cliente, solo si lo configura un
       // administrador (`credencialesGlobalesPermitidas`).
-      hasGlobalToken: !!getSetting('githubToken') && (currentUser(req)!.role === 'admin' || !project.workspace_id),
+      hasGlobalToken: !!leerSecreto('githubToken') && (currentUser(req)!.role === 'admin' || !project.workspace_id),
     };
   });
 

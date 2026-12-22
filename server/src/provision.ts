@@ -20,7 +20,7 @@ import { z } from 'zod';
 import { auditSystem } from './audit';
 import { brandName, canSendMail, notifyAdmin, portalPublicUrl, saludoCorreo, sendBrandMail } from './brandmail';
 import { getBillingProfile } from './company';
-import { cuentaConContrato } from './legal';
+import { DocumentoLegalId, cuentaConContrato } from './legal';
 import { skywayPublicUrl } from './sso';
 import {
   getPlan,
@@ -651,7 +651,13 @@ async function runAltaJob(jobId: string, now: number): Promise<void> {
  * de encargo y las condiciones de dominios (`legal.ts`). Pasa en las cuentas
  * que da de alta el administrador: el cliente lo acepta en el Área de clientes.
  */
-const CON_DATOS_DEL_CLIENTE = new Set(['mail', 'web', 'domain', 'mailboxes']);
+const CONTRATO_DE: Partial<Record<string, readonly DocumentoLegalId[]>> = {
+  // El correo no registra ningún dominio: le basta el contrato de protección de datos.
+  mail: ['encargo'],
+  mailboxes: ['encargo'],
+  web: ['encargo', 'dominios'],
+  domain: ['encargo', 'dominios'],
+};
 const ESPERA_CONTRATO_MS = 15 * 60_000;
 export const MOTIVO_SIN_CONTRATO = 'Falta que el cliente acepte el contrato de encargo y las condiciones de dominios en el Área de clientes.';
 
@@ -709,7 +715,8 @@ async function runNow(opts: { now?: number; quoteId?: string; jobId?: string; wo
   const quotes = new Set<string>();
   for (const j of jobs) {
     try {
-      if (CON_DATOS_DEL_CLIENTE.has(j.kind) && !cuentaConContrato(j.workspace_id)) {
+      const contrato = CONTRATO_DE[j.kind];
+      if (contrato && !cuentaConContrato(j.workspace_id, contrato)) {
         esperarContrato(j, now);
         continue;
       }
