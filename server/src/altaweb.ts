@@ -1727,7 +1727,7 @@ async function correoTerminada(a: AltaRow): Promise<void> {
       ],
       details: [
         { label: 'Negocio', value: a.negocio },
-        ...(conWeb ? [{ label: 'Web', value: `https://${a.dominio}` }] : []),
+        ...(conWeb ? [{ label: 'Web', value: a.dominio ?? '' }] : []),
         { label: creados.length === 1 ? 'Buzón' : 'Buzones', value: creados.join(', ') },
       ],
       choices: soloUno ? undefined : botones,
