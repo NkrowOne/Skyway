@@ -702,11 +702,11 @@ describe('resumen diario', () => {
     expect(msg.subject).toBe('Resumen diario: 2 asuntos pendientes, 1 urgente');
     const texto = String(msg.text);
     expect(texto).toContain('Hay 2 asuntos pendientes en el panel: 1 urgente y 1 que requiere atención.');
-    expect(texto).toContain('Urgente: Activación fallida: Correo profesional · Cuenta A');
-    expect(texto).toContain('Atención: Solicitud sin contestar: Ruiz Asesores');
+    expect(texto).toContain('Servicios: 1 urgente');
+    expect(texto).toContain('Clientes y ventas: 1 que requiere atención');
     expect(texto).toContain('Abrir el panel: https://panel.nubimio.test');
-    // Lo urgente va antes que lo que solo requiere atención.
-    expect(texto.indexOf('Activación fallida')).toBeLessThan(texto.indexOf('Solicitud sin contestar'));
+    // Ni un nombre ni un asunto escrito por un cliente: solo cifras.
+    for (const ajeno of ['Ruiz Asesores', 'Cuenta A']) expect(texto).not.toContain(ajeno);
     expect(texto).not.toContain(IBAN);
     expect(solicitud.id).toBeTruthy();
 
@@ -777,12 +777,12 @@ describe('resumen diario', () => {
     expect(await enviarResumenDiario(a('2026-03-17', 9))).toMatchObject({ enviado: true });
   });
 
-  it('lleva como mucho 10 asuntos y dice que hay más', async () => {
+  it('con muchos asuntos da la cifra, sin enumerarlos', async () => {
     for (let i = 0; i < 13; i++) createRequest({ kind: 'quote', source: 'web_form', name: `Cliente ${i}`, email: `c${i}@cliente.test`, message: 'Hola' });
     expect(await enviarResumenDiario(a('2026-03-18', 9))).toEqual({ enviado: true, asuntos: 13 });
     const texto = String(resumenes()[0].msg.text);
-    expect(texto.match(/Atención: Solicitud sin contestar/g)).toHaveLength(10);
-    expect(texto).toContain('Estos son los 10 más urgentes. El resto está en el panel.');
+    expect(texto).toContain('Clientes y ventas: 13 que requieren atención');
+    expect(texto).not.toContain('Cliente 1');
   });
 
   it('«Enviar ahora» lo manda sin gastar el envío del día', async () => {

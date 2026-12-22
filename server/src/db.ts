@@ -5693,6 +5693,15 @@ function ensureMailSchema(): void {
     );
     CREATE INDEX IF NOT EXISTS idx_mail_log_ts ON mail_log(ts);
     CREATE INDEX IF NOT EXISTS idx_mail_log_ws_ts ON mail_log(workspace_id, ts);
+    -- Avisos internos enviados, para reconocerlos si llegan a un buzón que lee Skyway (avisospropios.ts).
+    CREATE TABLE IF NOT EXISTS avisos_propios (
+      id TEXT PRIMARY KEY,
+      clave TEXT UNIQUE,
+      huella TEXT NOT NULL,
+      huella_sin_imagenes TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      usado_at INTEGER
+    );
   `);
 }
 

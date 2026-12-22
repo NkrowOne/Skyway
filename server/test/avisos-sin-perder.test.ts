@@ -6,13 +6,14 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 type Json = any;
+type Correo = { to: string; subject: string; text: string; html: string; headers?: Record<string, string> };
 
-const correo = vi.hoisted(() => ({ enviados: [] as { subject: string; text: string }[], fallar: false, espera: null as Promise<void> | null }));
+const correo = vi.hoisted(() => ({ enviados: [] as Correo[], fallar: false, espera: null as Promise<void> | null }));
 vi.mock('../src/mailer', async (importOriginal) => {
   const real = await importOriginal<typeof import('../src/mailer')>();
   return {
     ...real,
-    sendMail: async (_cfg: unknown, msg: { subject: string; text: string }) => {
+    sendMail: async (_cfg: unknown, msg: Correo) => {
       if (correo.espera) await correo.espera;
       if (correo.fallar) throw new real.MailError('servidor caído');
       correo.enviados.push(msg);
@@ -21,11 +22,13 @@ vi.mock('../src/mailer', async (importOriginal) => {
 });
 
 import { _reiniciarAvisos } from '../src/avisoseguro';
-import { atenderRespuesta, respuestasCaptacionTick } from '../src/captacionrespuestas';
+import { notifyAdmin, sendBrandMail } from '../src/brandmail';
+import { FilaRespuesta, atenderRespuesta, pideDerechosDeDatos, respuestasCaptacionTick } from '../src/captacionrespuestas';
 import { DEFAULT_PROFILE, setBillingProfile, setSmtpSettings } from '../src/company';
 import { closeDb, guardarCaptacionOportunidad, initDb, listAlerts, negocioAll, negocioGet, negocioRun, setSetting } from '../src/db';
 import { listarPendientes } from '../src/pendientes';
 import { cifrarSecreto } from '../src/registrador';
+import { enviarResumenDiario } from '../src/resumendiario';
 import { REQUEST_MAIL_INTERVAL_MS, _resetRequestMailThrottle, createRequest, deleteRequest, solicitudesTick, updateRequest } from '../src/requests';
 
 const HORA = 3_600_000;
@@ -33,7 +36,7 @@ const base = { kind: 'change' as const, source: 'web_form' as const, name: 'Ana'
 
 /** Lo que llega a Telegram y lo que hay en el buzón. */
 const telegram: string[] = [];
-const buzon: { id: string; de: string; at: number }[] = [];
+const buzon: { id: string; de: string; at: number; jmap?: Json }[] = [];
 let buzonFalla = false;
 
 const respira = (ms = 20) => new Promise((r) => setTimeout(r, ms));
@@ -67,6 +70,7 @@ beforeAll(() => {
           textBody: [{ partId: '1' }],
           bodyValues: { 1: { value: 'TEXTO PRIVADO' } },
           'header:Authentication-Results:asText:all': ['mail.example.com; dmarc=pass'],
+          ...c.jmap,
         }));
         return [m, { list }, tag];
       });
@@ -86,6 +90,7 @@ beforeEach(() => {
   telegram.length = 0;
   buzon.length = 0;
   buzonFalla = false;
+  setBillingProfile({ ...DEFAULT_PROFILE, email: 'admin@nubimio.test' });
   correoSmtp(true);
   _resetRequestMailThrottle();
   _reiniciarAvisos();
@@ -222,13 +227,13 @@ describe('una petición nueva', () => {
   });
 });
 
-describe('las respuestas por correo', () => {
-  const conectar = (uso: 'captacion' | 'soporte') =>
-    setSetting(
-      `captacion.buzon.${uso}`,
-      JSON.stringify({ sessionUrl: 'https://mail.example.com/.well-known/jmap', usuario: 'u', buzon: `${uso}@nubimio.test`, clave: cifrarSecreto('c'), mailboxId: 'm', appPasswordId: 'a' }),
-    );
+const conectar = (uso: 'captacion' | 'soporte', direccion = `${uso}@nubimio.test`) =>
+  setSetting(
+    `captacion.buzon.${uso}`,
+    JSON.stringify({ sessionUrl: 'https://mail.example.com/.well-known/jmap', usuario: 'u', buzon: direccion, clave: cifrarSecreto('c'), mailboxId: 'm', appPasswordId: 'a' }),
+  );
 
+describe('las respuestas por correo', () => {
   it('un correo a soporte avisa por correo una vez, sin el texto ni la dirección', async () => {
     conectar('soporte');
     buzon.push({ id: 's1', de: 'ana@cliente.test', at: Date.now() - 1000 });
@@ -302,5 +307,192 @@ describe('las respuestas por correo', () => {
     buzonFalla = false;
     await respuestasCaptacionTick(Date.now() + 4 * HORA);
     expect(abiertas('captacion_buzon_sin_leer')).toHaveLength(0);
+  });
+});
+
+describe('los avisos de Skyway que llegan a un buzón que él mismo lee', () => {
+  const PROPIA = 'hola@nubimio.test';
+  let n = 0;
+  /** Entrega en el buzón un correo que ha enviado Skyway, como hace el servidor de correo: con los saltos cambiados y sin comprobar al remitente. */
+  const entregar = (c: Correo, cambios: Json = {}, de = PROPIA): string => {
+    const id = `p${++n}`;
+    buzon.push({
+      id,
+      de,
+      at: Date.now() - 10_000 + n,
+      jmap: {
+        to: [{ email: c.to }],
+        subject: c.subject,
+        messageId: [`${id}@nubimio.test`],
+        textBody: [{ partId: '1', type: 'text/plain' }],
+        htmlBody: [{ partId: '2', type: 'text/html' }],
+        attachments: [{ type: 'image/png', cid: 'marca' }],
+        bodyValues: { 1: { value: `${c.text.replace(/\n/g, '\r\n')}\r\n` }, 2: { value: c.html } },
+        'header:Authentication-Results:asText:all': [],
+        'header:X-Skyway-Aviso:asText': c.headers?.['X-Skyway-Aviso'] ?? null,
+        ...cambios,
+      },
+    });
+    return id;
+  };
+  const fila = (jmapId: string) => negocioGet<FilaRespuesta>('SELECT * FROM captacion_respuestas WHERE jmap_id = ?', jmapId)!;
+  const LEGAL = { subject: '«Contrato de protección de datos»: vigente la versión 1.2', heading: 'Vigente la versión 1.2 de «Contrato de protección de datos»', paragraphs: ['Es la que aceptan los clientes desde ahora.'] };
+  const avisoPropio = async (): Promise<Correo> => {
+    await notifyAdmin({ ...LEGAL, soloSkyway: true });
+    return correo.enviados.pop()!;
+  };
+
+  beforeEach(() => {
+    // El caso real: la administración recibe sus avisos en el buzón de soporte.
+    setBillingProfile({ ...DEFAULT_PROFILE, email: PROPIA });
+    conectar('soporte', PROPIA);
+    setSetting('captacion.avisos_anteriores.soporte', '1');
+    negocioRun('DELETE FROM avisos_propios');
+    negocioRun('DELETE FROM mail_log');
+  });
+
+  it('un cliente escribe: un aviso, que al llegar al buzón no genera otro', async () => {
+    buzon.push({ id: 'cliente', de: 'ana@cliente.test', at: Date.now() - 60_000 });
+    for (let i = 0; i < 5; i++) {
+      const antes = correo.enviados.length;
+      await respuestasCaptacionTick(Date.now() + i * HORA);
+      for (const c of correo.enviados.slice(antes)) entregar(c);
+    }
+    expect(correo.enviados).toHaveLength(1);
+    expect(fila('cliente').atendida_at).toBeNull();
+    expect(negocioAll('SELECT id FROM captacion_respuestas WHERE atendida_at IS NULL')).toHaveLength(1);
+  });
+
+  it('tampoco si la marca se pierde por el camino: queda pendiente, sin otro correo', async () => {
+    buzon.push({ id: 'cliente', de: 'ana@cliente.test', at: Date.now() - 60_000 });
+    for (let i = 0; i < 5; i++) {
+      const antes = correo.enviados.length;
+      await respuestasCaptacionTick(Date.now() + i * HORA);
+      for (const c of correo.enviados.slice(antes)) entregar(c, { 'header:X-Skyway-Aviso:asText': null });
+    }
+    expect(correo.enviados).toHaveLength(1);
+    expect(negocioAll('SELECT id FROM captacion_respuestas WHERE atendida_at IS NULL')).toHaveLength(2);
+  });
+
+  it('el aviso propio nace atendido, sin alerta y sin contar como petición de datos', async () => {
+    const c = await avisoPropio();
+    expect(pideDerechosDeDatos({ asunto: 'Borrad mis datos', texto: c.text, para: [] })).toBe(true);
+    const local = entregar(c);
+    await respuestasCaptacionTick();
+    expect(fila(local)).toMatchObject({ tipo: 'automatica', ia_estado: null, ia_motivo: null });
+    expect(fila(local).atendida_at).not.toBeNull();
+    const fuera = entregar(await avisoPropio(), { 'header:Authentication-Results:asText:all': ['mail.example.com; dmarc=pass'] });
+    await respuestasCaptacionTick();
+    expect(fila(fuera).atendida_at).not.toBeNull();
+    expect(abiertas('captacion_respuesta')).toHaveLength(0);
+    expect(correo.enviados).toHaveLength(0);
+  });
+
+  it('el mismo texto queda pendiente si algo no cuadra', async () => {
+    const PETICION = 'Quiero que borréis mis datos personales.';
+    const casos: Record<string, (c: Correo) => string> = {
+      'sin la marca': (c) => entregar(c, { 'header:X-Skyway-Aviso:asText': null }),
+      'marca inventada': (c) => entregar(c, { 'header:X-Skyway-Aviso:asText': 'a'.repeat(32) }),
+      'remitente que no pasa la comprobación': (c) => entregar(c, { 'header:Authentication-Results:asText:all': ['mail.example.com; dmarc=fail'] }),
+      'resultado puesto por otro servidor': (c) => entregar(c, { 'header:Authentication-Results:asText:all': ['otro.example.com; dmarc=pass'] }),
+      'otra dirección': (c) => entregar(c, {}, 'ana@cliente.test'),
+      'otro asunto': (c) => entregar({ ...c, subject: PETICION }),
+      'texto cambiado': (c) => entregar({ ...c, text: `${PETICION}\n${c.text}` }),
+      'HTML cambiado': (c) => entregar({ ...c, html: c.html.replace('</body>', `${PETICION}</body>`) }),
+      'cuerpo a medias': (c) => entregar(c, { bodyValues: { 1: { value: c.text }, 2: { value: c.html, isTruncated: true } } }),
+      'con un documento adjunto': (c) => entregar(c, { attachments: [{ type: 'application/pdf', name: 'peticion.pdf' }] }),
+      'recibido semanas después': (c) => entregar(c, { receivedAt: new Date(Date.now() + 20 * 24 * HORA).toISOString() }),
+    };
+    for (const [caso, llega] of Object.entries(casos)) {
+      const id = llega(await avisoPropio());
+      await respuestasCaptacionTick();
+      expect(fila(id).atendida_at, caso).toBeNull();
+    }
+    expect(abiertas('captacion_respuesta')).toHaveLength(1);
+  });
+
+  it('cada marca vale una vez: una copia reenviada queda pendiente', async () => {
+    const c = await avisoPropio();
+    const [a, b] = [entregar(c), entregar(c)];
+    await respuestasCaptacionTick();
+    expect(fila(a).atendida_at).not.toBeNull();
+    expect(fila(b).atendida_at).toBeNull();
+  });
+
+  it('una «Solicitud nueva» que pide borrar datos queda pendiente, con su plazo', async () => {
+    createRequest({ ...base, message: 'Quiero que borréis mis datos personales.' });
+    await respira();
+    const c = correo.enviados[0];
+    expect(c.text).toContain('borréis mis datos');
+    expect(c.headers).toBeUndefined();
+    const id = entregar(c);
+    await respuestasCaptacionTick();
+    expect(fila(id)).toMatchObject({ atendida_at: null, ia_motivo: 'datos' });
+  });
+
+  it('un correo que reenvía el propietario con esa petición queda pendiente, con su plazo', async () => {
+    const id = entregar({ to: PROPIA, subject: 'RV: consulta', text: '---------- Mensaje reenviado\nSolicito la supresión de mis datos personales.', html: '' }, { htmlBody: [] });
+    await respuestasCaptacionTick();
+    expect(fila(id)).toMatchObject({ atendida_at: null, ia_motivo: 'datos' });
+    expect(abiertas('captacion_respuesta')).toHaveLength(1);
+  });
+
+  it('una dirección nuestra falsificada desde fuera avisa por correo como cualquier otro mensaje', async () => {
+    entregar({ to: PROPIA, subject: 'Hola', text: 'Una pregunta', html: '' }, { 'header:Authentication-Results:asText:all': ['mail.example.com; dmarc=fail'] });
+    await respuestasCaptacionTick();
+    expect(correo.enviados).toHaveLength(1);
+  });
+
+  it('repetir un envío con su clave lleva la misma cabecera, o Mailway lo rechazaría', async () => {
+    const m = { ...LEGAL, to: PROPIA, internal: true, soloSkyway: true };
+    for (const idempotencyKey of ['k1', 'k1', 'k2']) await sendBrandMail({ ...m, idempotencyKey });
+    const [a, b, c] = correo.enviados.map((x) => x.headers!['X-Skyway-Aviso']);
+    expect(a).toMatch(/^[0-9a-f]{32}$/);
+    expect(b).toBe(a);
+    expect(c).not.toBe(a);
+  });
+
+  it('el resumen diario da cifras y el plazo de los datos, sin nada escrito por un cliente, y no queda pendiente', async () => {
+    createRequest({ ...base, subject: 'Baja y borrado', message: 'Quiero que borréis mis datos personales.' });
+    await respira();
+    correo.enviados.length = 0;
+    expect(await enviarResumenDiario(new Date(), { forzar: true })).toMatchObject({ enviado: true });
+    const c = correo.enviados[0];
+    for (const ajeno of ['Ana', 'PRUEBA Taller', 'Baja y borrado', 'borréis']) expect(`${c.subject}${c.text}${c.html}`).not.toContain(ajeno);
+    expect(c.text).toMatch(/1 solicitud de privacidad sin responder.* Fecha límite/);
+    // Aunque perdiera la marca, no se contaría a sí mismo al día siguiente.
+    expect(pideDerechosDeDatos({ asunto: c.subject, texto: c.text, para: [] })).toBe(false);
+    const id = entregar(c);
+    await respuestasCaptacionTick();
+    expect(fila(id).atendida_at).not.toBeNull();
+    // La solicitud original sigue pendiente.
+    expect((await listarPendientes({ ahora: Date.now() })).pendientes.some((p) => p.tipo === 'solicitud_sin_contestar' || p.id.startsWith('solicitud:'))).toBe(true);
+  });
+
+  it('una sola vez, cierra los avisos anteriores a la marca y deja constancia; lo demás no se toca', async () => {
+    await notifyAdmin(LEGAL);
+    const viejo = { ...correo.enviados.pop()!, headers: undefined };
+    const antiguo = (c: Correo, enRegistro: boolean, cambios: Json = {}): string => {
+      const id = entregar(c, cambios);
+      negocioRun("INSERT INTO captacion_respuestas (id, uso, jmap_id, tipo, recibida_at, created_at, ia_estado, ia_motivo, aviso_at) VALUES (?, 'soporte', ?, 'soporte', ?, 1, 'a_mano', 'datos', 1)", `crp_${id}`, id, Date.now() - 5000);
+      if (enRegistro) negocioRun("INSERT INTO mail_log (id, ts, kind, to_addr, subject, transport, status, message_id) VALUES (?, 1, 'admin_notice', ?, ?, 'mailway', 'sent', ?)", `ml_${id}`, PROPIA, c.subject, `<${id}@nubimio.test>`);
+      return id;
+    };
+    const propio = antiguo(viejo, true);
+    const quedan = [
+      antiguo(viejo, false),
+      antiguo(viejo, true, { 'header:Authentication-Results:asText:all': ['mail.example.com; dmarc=fail'] }),
+      antiguo({ ...viejo, subject: 'Solicitud nueva: Ana' }, true),
+      antiguo({ ...viejo, subject: 'Resumen diario: 2 asuntos pendientes' }, true),
+      antiguo({ ...viejo, text: 'Otro texto' }, true),
+    ];
+    setSetting('captacion.avisos_anteriores.soporte', null);
+    await respuestasCaptacionTick();
+    expect(fila(propio).atendida_at).not.toBeNull();
+    for (const id of quedan) expect(fila(id).atendida_at).toBeNull();
+    expect(negocioAll("SELECT id FROM audit_log WHERE action = 'captacion_aviso_propio'")).toHaveLength(1);
+    const otro = antiguo(viejo, true);
+    await respuestasCaptacionTick();
+    expect(fila(otro).atendida_at).toBeNull();
   });
 });

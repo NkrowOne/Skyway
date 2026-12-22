@@ -55,6 +55,8 @@ export async function avisarSeguro(a: {
   correo: Omit<BrandMail, 'to' | 'kind' | 'internal' | 'idempotencyKey'>;
   sinCorreo: { titulo: string; mensaje: string };
   accionFallo: string;
+  /** El correo no lleva nada escrito por otra persona (`BrandMail.soloSkyway`). */
+  soloSkyway?: boolean;
   ahora?: number;
 }): Promise<boolean> {
   const ahora = a.ahora ?? Date.now();
@@ -64,7 +66,7 @@ export async function avisarSeguro(a: {
     // Si el proceso se corta entre el envío y la marca, repetirlo con la misma
     // clave no lo duplica. Lleva el contenido: con otro texto es otro correo.
     const huella = createHash('sha256').update(JSON.stringify([to, a.ids, a.correo])).digest('hex');
-    const res = await sendBrandMail({ ...a.correo, to, kind: 'admin_notice', internal: true, idempotencyKey: `${a.familia}:${huella}` });
+    const res = await sendBrandMail({ ...a.correo, to, kind: 'admin_notice', internal: true, soloSkyway: a.soloSkyway, idempotencyKey: `${a.familia}:${huella}` });
     if (res.ok) {
       avisoResuelto(a.familia);
       return true;

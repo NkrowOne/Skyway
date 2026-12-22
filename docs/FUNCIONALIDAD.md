@@ -227,6 +227,7 @@ server/src/
   quotes.ts             presupuestos: numeración, versiones, totales, enlace público, aceptación, facturas y PDF (§6.2)
   correoaceptacion.ts   confirmación de un presupuesto aceptado en un solo correo: PDF, versiones legales, pago, factura y acceso (§6.2)
   requests.ts           solicitudes de presupuesto que llegan de la web pública (§6.2)
+  avisospropios.ts      reconoce los avisos internos de Skyway que llegan a un buzón que él mismo lee
   avisoseguro.ts        avisos a la administración que se repiten hasta que salen: solicitudes y respuestas por correo
   brandmail.ts          correos de marca al cliente y avisos internos del negocio (`esAvisoInterno`)
   clientaccounts.ts     cuenta de cliente con su propietario y su bienvenida (alta en un paso y aceptación)
@@ -3836,6 +3837,16 @@ tenga la contraseña de un buzón (decisión de Dirección, 22-12-2026).
   texto ni la dirección; los de una misma pasada van juntos. `aviso_at` dice
   cuándo salió, y el que falla se repite (`avisoseguro.ts`). Además, los que
   siguen sin atender figuran en «Pendiente»; a las 48 horas, como urgentes.
+- Los avisos internos de Skyway que llegan a uno de esos buzones no son la
+  petición de nadie (`avisospropios.ts`; regla de Legal, 22-12-2026): nacen
+  atendidos. Para eso, todo a la vez: vienen de la dirección con la que envía
+  Skyway, sin una comprobación fallida del remitente; la cabecera
+  `X-Skyway-Aviso` lleva un identificador guardado al enviar y sin usar; y el
+  asunto, el texto y el HTML son los mismos. Si algo falla, quedan pendientes.
+  Solo se marcan los que envían `soloSkyway: true`, que **nunca** se pone en un
+  aviso con texto o nombre de otra persona («Solicitud nueva», un motivo de rechazo…).
+- Lo demás que venga de una dirección nuestra queda pendiente y con su alerta,
+  pero sin correo: si el aviso llega al mismo buzón, no acabaría nunca.
 - Si un buzón lleva más de una hora sin poder leerse, se abre la alerta
   `captacion_buzon_sin_leer`, que se cierra con la primera lectura correcta.
 - Cada respuesta se une a su oportunidad por el correo del negocio o, si
@@ -4067,8 +4078,9 @@ cubre y lo que queda fuera, está en [PANEL-PENDIENTES.md](PANEL-PENDIENTES.md).
   propietario. Cierra los avisos de negocio ya atendidos (solicitud contestada,
   cobro registrado, activación reintentada). Y envía el **resumen diario**: una
   vez al día a partir de la hora elegida (8:00 por defecto, hora del servidor),
-  solo si hay algo urgente o que requiera atención, con el recuento y los diez
-  asuntos más urgentes. El día se marca antes de enviar: nunca sale dos veces.
+  solo si hay algo urgente o que requiera atención, con el recuento por áreas,
+  cuántas solicitudes de privacidad hay y la fecha límite de la más antigua. No
+  lleva títulos ni nombres: los hay que copian lo que escribió un cliente. El día se marca antes de enviar: nunca sale dos veces.
   Se apaga y se cambia de hora en Alertas.
 
 ### 6.11 Alta automática de la web y del correo (`altaweb.ts`, `registrador.ts`, `routes/altaweb.ts`)

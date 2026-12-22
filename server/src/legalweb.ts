@@ -293,6 +293,7 @@ function avisar({ nuevas, cambiadas }: { nuevas: Leido[]; cambiadas: Leido[] }):
       type: 'legal_version',
       dedupeKey: `legal:${l.doc.id}:${l.version}`,
       subject: `«${l.doc.titulo}»: vigente la versión ${l.version}`,
+      soloSkyway: true,
       heading: `Vigente la versión ${l.version} de «${l.doc.titulo}»`,
       paragraphs: [
         'Skyway la ha leído de la web y es la que aceptan los clientes desde ahora.',
@@ -309,6 +310,7 @@ function avisar({ nuevas, cambiadas }: { nuevas: Leido[]; cambiadas: Leido[] }):
       type: 'legal_version',
       dedupeKey: `legal:${l.doc.id}:${l.version}:${l.huella}`,
       subject: `«${l.doc.titulo}» ha cambiado sin subir la versión`,
+      soloSkyway: true,
       heading: `«${l.doc.titulo}» ha cambiado sin subir la versión`,
       paragraphs: [
         `La página ya no dice lo mismo que cuando se publicó la versión ${l.version}. Se ha guardado la copia nueva.`,
@@ -333,6 +335,7 @@ function avisarSiLlevaRato(error: string): void {
     type: 'legal_version',
     dedupeKey: `legal:sin-leer:${new Date().toISOString().slice(0, 10)}`,
     subject: 'No se pueden leer los documentos legales de la web',
+    soloSkyway: true,
     heading: 'No se pueden leer los documentos legales de la web',
     paragraphs: [`${error.replace(/\.$/, '')}.`, 'La última lectura correcta fue hace más de una hora. Hasta la próxima, los clientes no pueden aceptar presupuestos.'],
   });
@@ -361,6 +364,7 @@ async function leerYGuardar(): Promise<boolean> {
         type: 'legal_version',
         dedupeKey: `legal:incoherencia:${crypto.createHash('sha256').update(error).digest('hex').slice(0, 16)}`,
         subject: 'Los documentos legales de la web no cuadran con Skyway',
+        soloSkyway: true,
         heading: 'Los documentos legales de la web no cuadran con Skyway',
         paragraphs: [`${error.replace(/\.$/, '')}.`, 'Mientras no se corrija, los clientes no pueden aceptar presupuestos.'],
       });

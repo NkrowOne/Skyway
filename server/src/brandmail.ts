@@ -16,6 +16,7 @@ import { CID_LOGO, CID_LOGO_PIE, type ImagenCorreo, piezasCorreo } from './banda
 import { getBillingProfile } from './company';
 import { getSetting, getWorkspace, setSetting } from './db';
 import { leerAjustesWhatsapp, lineaWhatsapp, telefonoLegible } from './whatsappavisos';
+import { PIE_INTERNO, cabeceraDeAviso } from './avisospropios';
 import { deliverMail, mailReady } from './correo';
 import { LOGO_POR_DEFECTO_PNG } from './logomarca';
 import { safeParse } from './util';
@@ -230,6 +231,11 @@ export interface BrandMail {
   preheader?: string;
   /** Aviso para la administración: pie propio, de tú, nunca a un cliente. */
   internal?: boolean;
+  /**
+   * Aviso interno sin una sola palabra escrita por otra persona (ni su nombre): si
+   * llega a un buzón que lee Skyway, no cuenta como mensaje (`avisospropios.ts`).
+   */
+  soloSkyway?: boolean;
   /** Repite la dirección del botón en texto (solo en los correos de acceso). */
   showUrl?: boolean;
   replyTo?: string;
@@ -442,8 +448,6 @@ function pieCliente(ctx: ContextoMarca, logoPie: string | null): { html: string;
 /** Aviso fijo de los correos que no admiten respuesta. */
 const AVISO_SIN_RESPUESTA = 'Este mensaje se ha enviado desde una dirección que no admite respuestas. Por favor, no respondas a este correo.';
 
-const PIE_INTERNO = 'Aviso interno de Skyway para la administración. No se envía a clientes.';
-
 /**
  * Monta las versiones HTML y de texto de un correo de marca. Pura: la usan las
  * pruebas y el script de capturas. `html` lleva la cabecera y el logotipo por
@@ -634,6 +638,10 @@ export async function sendBrandMail(
     if (!EMAIL_RE.test(to) || to.length > 200) return { ok: false, error: 'La dirección de destino no es válida.' };
     const replyTo = msg.noReply ? '' : (msg.replyTo ?? supportEmail()).trim();
     const m = montarBrandMail(msg);
+    const headers =
+      msg.internal && msg.soloSkyway
+        ? cabeceraDeAviso({ asunto: m.asunto, texto: m.text, html: m.html, htmlSinImagenes: m.htmlSinImagenes, idempotencyKey: msg.idempotencyKey })
+        : undefined;
     const r = await deliverMail(
       {
         to,
@@ -641,6 +649,7 @@ export async function sendBrandMail(
         text: m.text,
         html: m.html,
         htmlSinImagenes: m.htmlSinImagenes,
+        headers,
         // Vacío (y no `undefined`): con `undefined`, el transporte pondría el de soporte.
         replyTo: msg.noReply ? '' : EMAIL_RE.test(replyTo) ? replyTo : undefined,
         attachments: [
@@ -709,6 +718,8 @@ export async function notifyAdmin(n: {
   type?: string;
   /** Clave de deduplicación de la alerta (por defecto, ninguna: una alerta por aviso). */
   dedupeKey?: string;
+  /** Sin nada escrito por otra persona: ver `BrandMail.soloSkyway`. */
+  soloSkyway?: boolean;
   /** Solo la alerta, sin correo (p. ej. cuando el correo ya se ha agrupado aparte). */
   skipEmail?: boolean;
 }): Promise<void> {
@@ -754,6 +765,7 @@ export async function notifyAdmin(n: {
     preheader: n.preheader,
     label: n.label,
     internal: true,
+    soloSkyway: n.soloSkyway,
     action: n.action,
     kind: 'admin_notice',
     workspaceId: n.workspaceId ?? null,

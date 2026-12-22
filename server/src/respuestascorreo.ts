@@ -173,6 +173,8 @@ export interface Respuesta {
   recibidaAt: number;
   /** El servidor que lo recibió validó al remitente (DMARC, o DKIM y SPF). */
   autenticado: boolean;
+  /** `sin_resultado`: no lleva ninguna comprobación, como lo que nace en el propio servidor. */
+  remitente: 'comprobado' | 'sin_resultado' | 'fallido';
 }
 
 /** Quita las etiquetas de un HTML y deja el texto con sus saltos de línea. */
@@ -233,7 +235,8 @@ export function respuestaDeJmap(e: any, sessionUrl: string): Respuesta {
   const servidor = resultados.split(';', 1)[0].trim().split(/\s+/, 1)[0].toLowerCase().replace(/\.$/, '');
   const nuestro = servidor !== '' && servidor === new URL(sessionUrl).hostname;
   const autenticado = nuestro && (/\bdmarc=pass\b/i.test(resultados) || (/\bdkim=pass\b/i.test(resultados) && /\bspf=pass\b/i.test(resultados)));
-  return { id: String(e.id), de, asunto: typeof e.subject === 'string' ? e.subject : '', texto, recibidaAt: Number.isFinite(t) ? t : Date.now(), autenticado };
+  const remitente = autenticado ? 'comprobado' : Array.isArray(cabeceras) && cabeceras.length > 0 ? 'fallido' : 'sin_resultado';
+  return { id: String(e.id), de, asunto: typeof e.subject === 'string' ? e.subject : '', texto, recibidaAt: Number.isFinite(t) ? t : Date.now(), autenticado, remitente };
 }
 
 /** Correos sin leer del buzón de entrada, del más antiguo al más reciente. */

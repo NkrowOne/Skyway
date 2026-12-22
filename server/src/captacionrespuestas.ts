@@ -23,6 +23,7 @@
 import { fireAlert } from './alerts';
 import { auditSystem } from './audit';
 import { avisarSeguro, avisoResuelto, tocaAvisar } from './avisoseguro';
+import { CABECERA_AVISO, CorreoCrudo, consumirAvisoPropio, esAvisoAnterior, esRemitentePropio } from './avisospropios';
 import { portalPublicUrl } from './brandmail';
 import { normalizarCorreo, registrarBaja } from './captacionbajas';
 import { contactoDe, dominioDe, dominioPropio } from './captacionficha';
@@ -37,12 +38,13 @@ import {
   negocioRun,
   resolveAlertsByDedupe,
   setSetting,
+  transaction,
 } from './db';
 import { createApiKey, revokeApiKey, revokeAppPassword } from './mailway';
 import { cifrarSecreto, descifrarSecreto } from './registrador';
-import { CredencialesJmap, llamarJmap, respuestaDeJmap } from './respuestascorreo';
+import { CredencialesJmap, Respuesta, llamarJmap, respuestaDeJmap } from './respuestascorreo';
 import { conectarBuzonDeMailway } from './respuestasmailway';
-import { id as newId, safeParse } from './util';
+import { id as newId, safeParse, sumarMeses } from './util';
 
 export type UsoBuzon = 'captacion' | 'soporte';
 export const USOS_BUZON: readonly UsoBuzon[] = ['captacion', 'soporte'];
@@ -192,12 +194,15 @@ export interface Correo {
   texto: string;
   recibidaAt: number;
   autenticado: boolean;
+  remitente: Respuesta['remitente'];
   automatico: boolean;
   adjuntos: boolean;
   messageId: string | null;
   references: string[];
   /** A quién va dirigido («Para» y «Cc»). */
   para: string[];
+  /** Sin recortar, para reconocer los avisos de Skyway. */
+  crudo: CorreoCrudo;
 }
 
 const PROPIEDADES = [
@@ -210,12 +215,32 @@ const PROPIEDADES = [
   'messageId',
   'references',
   'hasAttachment',
+  'attachments',
   'textBody',
   'htmlBody',
   'bodyValues',
   'header:Authentication-Results:asText:all',
   'header:Auto-Submitted:asText',
+  `header:${CABECERA_AVISO}:asText`,
 ];
+
+function crudoDeJmap(e: any): CorreoCrudo {
+  const partes = (ps: unknown): any[] => (Array.isArray(ps) ? ps : []);
+  const valor = (p: any) => e.bodyValues?.[p?.partId];
+  const cuerpo = [...partes(e.textBody), ...partes(e.htmlBody)].filter((p) => valor(p) || !/^image\//.test(p?.type ?? ''));
+  const texto = (ps: unknown, tipo: string) => partes(ps).filter((p) => p?.type === tipo).map((p) => valor(p)?.value ?? '').join('');
+  const aviso = e[`header:${CABECERA_AVISO}:asText`];
+  return {
+    aviso: typeof aviso === 'string' ? aviso.trim() : '',
+    asunto: typeof e.subject === 'string' ? e.subject : '',
+    texto: texto(e.textBody, 'text/plain'),
+    html: texto(e.htmlBody, 'text/html'),
+    integro:
+      cuerpo.every((p) => typeof valor(p)?.value === 'string' && !valor(p).isTruncated && !valor(p).isEncodingProblem) &&
+      Array.isArray(e.attachments) &&
+      e.attachments.every((p: any) => p?.type === 'image/png' && typeof p.cid === 'string'),
+  };
+}
 
 function correoDeJmap(e: any, sessionUrl: string): Correo {
   const base = respuestaDeJmap(e, sessionUrl);
@@ -230,6 +255,7 @@ function correoDeJmap(e: any, sessionUrl: string): Correo {
     adjuntos: e.hasAttachment === true,
     messageId: ids(e.messageId)[0] ?? null,
     references: ids(e.references).slice(-20),
+    crudo: crudoDeJmap(e),
     para: [e.to, e.cc].flatMap((l) => (Array.isArray(l) ? l : [])).flatMap((d) => (typeof d?.email === 'string' ? [d.email.trim().toLowerCase()] : [])),
   };
 }
@@ -427,6 +453,7 @@ async function avisarNuevas(ahora: number): Promise<void> {
       mensaje: `${una ? 'Está pendiente' : 'Están pendientes'} de respuesta en el panel de Nubimio, en Captación → Respuestas.`,
     },
     accionFallo: 'captacion_aviso_fallido',
+    soloSkyway: true,
     ahora,
   });
   if (ok) negocioRun(`UPDATE captacion_respuestas SET aviso_at = ? WHERE id IN (${filas.map(() => '?').join(',')})`, Date.now(), ...filas.map((f) => f.id));
@@ -455,9 +482,17 @@ export function registrarBajaDe(slug: string | null, de: string | null): void {
   registrarBaja({ slug, correos: [...new Set([...(de ? [de] : []), ...(suyos?.correos ?? [])])], dominios: dominio ? [dominio] : [] });
 }
 
+/** ¿Lo ha enviado una dirección nuestra, sin que el servidor la haya dado por falsa? */
+function deCasa(c: Correo): boolean {
+  if (c.remitente === 'fallido') return false;
+  return esRemitentePropio(c.de) || USOS_BUZON.some((u) => ajuste(u)?.buzon.toLowerCase() === c.de);
+}
+
 /** Clasifica un correo y lo apunta una sola vez. */
 function tratar(uso: UsoBuzon, c: Correo): void {
   if (negocioGet('SELECT 1 AS n FROM captacion_respuestas WHERE uso = ? AND jmap_id = ?', uso, c.id)) return;
+  const nuestra = deCasa(c);
+  if (nuestra && esRemitentePropio(c.de) && apuntarAvisoPropio(uso, c)) return;
   let tipo: TipoRespuesta = 'soporte';
   let slug: string | null = null;
   if (uso === 'captacion') {
@@ -483,7 +518,7 @@ function tratar(uso: UsoBuzon, c: Correo): void {
   // baja que además pide algo sobre sus datos, no: queda para una persona.
   const cerrada = tipo === 'automatica' || (tipo === 'baja' && !deDatos);
   negocioRun(
-    'INSERT OR IGNORE INTO captacion_respuestas (id, uso, jmap_id, slug, tipo, recibida_at, atendida_at, created_at, ia_estado, ia_motivo) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT OR IGNORE INTO captacion_respuestas (id, uso, jmap_id, slug, tipo, recibida_at, atendida_at, created_at, ia_estado, ia_motivo, aviso_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     newId('crp'),
     uso,
     c.id,
@@ -494,8 +529,45 @@ function tratar(uso: UsoBuzon, c: Correo): void {
     Date.now(),
     deDatos ? 'a_mano' : null,
     deDatos ? 'datos' : null,
+    // De una dirección nuestra: queda pendiente y en la campana, pero sin correo.
+    // Si el aviso llega a este mismo buzón, avisar de él no acabaría nunca.
+    nuestra ? Date.now() : null,
   );
   if (!cerrada) avisar({ uso, slug });
+}
+
+/** Un aviso interno de Skyway nace atendido: sin alerta, sin mirar si pide datos y sin IA. */
+function apuntarAvisoPropio(uso: UsoBuzon, c: Correo): boolean {
+  return transaction(() => {
+    if (!consumirAvisoPropio({ ...c.crudo, recibidaAt: c.recibidaAt })) return false;
+    const ahora = Date.now();
+    negocioRun(
+      "INSERT INTO captacion_respuestas (id, uso, jmap_id, slug, tipo, recibida_at, atendida_at, created_at, aviso_at) VALUES (?, ?, ?, NULL, 'automatica', ?, ?, ?, ?)",
+      newId('crp'),
+      uso,
+      c.id,
+      c.recibidaAt,
+      ahora,
+      ahora,
+      ahora,
+    );
+    return true;
+  });
+}
+
+const claveAnteriores = (uso: UsoBuzon) => `captacion.avisos_anteriores.${uso}`;
+
+/** Una sola vez por buzón: cierra los avisos internos que quedaron pendientes antes de reconocerlos, y apunta cuáles. */
+async function cerrarAvisosAnteriores(uso: UsoBuzon): Promise<void> {
+  if (getSetting(claveAnteriores(uso))) return;
+  const filas = negocioAll<FilaRespuesta>('SELECT * FROM captacion_respuestas WHERE uso = ? AND atendida_at IS NULL ORDER BY recibida_at ASC LIMIT 400', uso);
+  for (const [id, c] of await correosDe(uso, filas)) {
+    if (c.remitente === 'fallido' || !esRemitentePropio(c.de)) continue;
+    if (!esAvisoAnterior({ asunto: c.asunto, texto: c.crudo.texto, messageId: c.messageId })) continue;
+    atenderRespuesta(id);
+    auditSystem('captacion_aviso_propio', c.asunto.slice(0, 200), { type: 'captacion_respuesta', id });
+  }
+  setSetting(claveAnteriores(uso), String(Date.now()));
 }
 
 let lecturaEnCurso = false;
@@ -509,6 +581,7 @@ export async function respuestasCaptacionTick(now = Date.now()): Promise<void> {
       const a = ajuste(uso);
       if (!a) continue;
       try {
+        await cerrarAvisosAnteriores(uso);
         const correos = await correosDesde(a, a.hasta ? a.hasta - SOLAPE_MS : now - PRIMERA_LECTURA_MS);
         for (const c of correos) tratar(uso, c);
         anotarLectura(uso, a.appPasswordId, { hasta: correos.at(-1)?.recibidaAt ?? a.hasta, leidoAt: now, error: null, errorDesde: null });
@@ -585,6 +658,18 @@ export function filasRespuestas(filtro: { pendientes: boolean; slug?: string }):
 }
 
 export const filaRespuesta = (id: string): FilaRespuesta | undefined => negocioGet<FilaRespuesta>('SELECT * FROM captacion_respuestas WHERE id = ?', id);
+
+/** Las solicitudes sobre datos personales sin atender, por correo o por formulario, y la fecha en la que hay que haber contestado a la más antigua. */
+export function solicitudesDeDatos(): { n: number; limite: number | null } {
+  const llegadas = [
+    ...negocioAll<{ at: number }>("SELECT recibida_at AS at FROM captacion_respuestas WHERE atendida_at IS NULL AND ia_motivo = 'datos'").map((f) => f.at),
+    ...negocioAll<{ at: number; subject: string | null; message: string | null }>("SELECT created_at AS at, subject, message FROM requests WHERE status IN ('new', 'in_progress')")
+      .filter((s) => pideDerechosDeDatos({ asunto: s.subject ?? '', texto: s.message ?? '', para: [] }))
+      .map((s) => s.at),
+  ];
+  // Un mes desde que llega (art. 12.3 RGPD).
+  return { n: llegadas.length, limite: llegadas.length > 0 ? sumarMeses(Math.min(...llegadas), 1) : null };
+}
 
 /** Los correos de esas filas, leídos ahora del buzón. El que falta ya no está en él. */
 export async function correosDe(uso: UsoBuzon, filas: readonly FilaRespuesta[]): Promise<Map<string, Correo>> {

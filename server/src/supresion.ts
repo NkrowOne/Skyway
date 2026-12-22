@@ -762,6 +762,7 @@ function avisarPlazos(ahora: number): void {
     if (!negocioRun('UPDATE supresiones SET aviso_plazo_at = ? WHERE id = ? AND aviso_plazo_at IS NULL', ahora, p.id)) continue;
     void notifyAdmin({
       subject: `Supresión sin certificado: hay que contestar al cliente ${p.codigo ?? ''}`.trim(),
+      soloSkyway: true,
       heading: 'Una supresión lleva 20 días sin certificado',
       paragraphs: [
         `El cliente pidió la supresión el ${fechaEs(p.pedidaEn)} y su certificado no ha salido. Hay que contestarle antes de que se cumpla un mes: Legal prepara la respuesta y Atención la envía.`,
@@ -904,6 +905,7 @@ function hayDatosPosteriores(workspaceId: string, hechaAt: number): boolean {
 function avisarDatosPosteriores(s: SupresionRow): void {
   void notifyAdmin({
     subject: 'Una cuenta suprimida tiene datos nuevos',
+    soloSkyway: true,
     heading: 'Una cuenta suprimida tiene datos nuevos',
     paragraphs: [
       `La cuenta ${s.codigo ?? s.workspace_id} se suprimió el ${fechaEs(s.hecha_at ?? s.created_at)} y tiene personas o proyectos creados después.`,
@@ -978,6 +980,7 @@ export function importarSupresionesTrasRestaurar(dataDir: string): number {
     auditSystem('supresion_reabierta', 'no se ha podido leer supresiones-tras-restaurar.json');
     void notifyAdmin({
       subject: 'Supresiones sin volver a aplicar tras restaurar',
+      soloSkyway: true,
       heading: 'No se han podido importar las supresiones tras restaurar una copia',
       paragraphs: [
         'El fichero con las supresiones posteriores a la copia no se ha podido leer y se ha borrado.',
