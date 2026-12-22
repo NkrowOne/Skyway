@@ -774,10 +774,10 @@ export function correoTapado(correo: string): string {
 export async function pedirCodigo(docId: string, user: UserRow, actor: Actor): Promise<{ correo: string; expiraEn: number }> {
   const d = getDocumento(docId);
   if (d.estado !== 'pendiente') throw new DocumentoError(409, 'document_state', 'Este documento ya no está pendiente de firma.');
-  if (!canSendMail()) throw new DocumentoError(503, 'mail_not_configured', 'No se puede enviar el código en este momento. Inténtelo más tarde.');
+  if (!canSendMail()) throw new DocumentoError(503, 'mail_not_configured', 'No se puede enviar el código en este momento. Inténtalo más tarde.');
   const at = Date.now();
   const anterior = negocioGet<{ enviado_at: number }>('SELECT enviado_at FROM documento_codigos WHERE documento_id = ?', docId);
-  if (anterior && at - anterior.enviado_at < CODIGO_ESPERA_MS) throw new DocumentoError(429, 'rate_limited', 'Acabamos de enviarle un código. Espere un minuto antes de pedir otro.');
+  if (anterior && at - anterior.enviado_at < CODIGO_ESPERA_MS) throw new DocumentoError(429, 'rate_limited', 'Acabamos de enviarte un código. Espera un minuto antes de pedir otro.');
   const f = fichero(docId, 'original');
   const codigo = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
   negocioRun(
@@ -802,7 +802,7 @@ export async function pedirCodigo(docId: string, user: UserRow, actor: Actor): P
   });
   if (!r.ok) {
     negocioRun('DELETE FROM documento_codigos WHERE documento_id = ?', docId);
-    throw new DocumentoError(502, 'mail_failed', 'No se ha podido enviar el código. Inténtelo de nuevo en unos minutos.');
+    throw new DocumentoError(502, 'mail_failed', 'No se ha podido enviar el código. Inténtalo de nuevo en unos minutos.');
   }
   evento(docId, 'codigo_enviado', actor, `Al correo ${user.email}`, at);
   return { correo: correoTapado(user.email), expiraEn: at + CODIGO_TTL_MS };
@@ -819,7 +819,7 @@ export async function firmarEnLinea(
   if (d.estado !== 'pendiente') throw new DocumentoError(409, 'document_state', 'Este documento ya no está pendiente de firma.');
   const f = fichero(docId, 'original');
   // La huella que enseñó la página: se firma lo que se ha leído.
-  if (datos.sha256 !== f.sha256) throw new DocumentoError(409, 'document_changed', 'El documento no es el que tenía abierto. Vuelva a cargar la página.');
+  if (datos.sha256 !== f.sha256) throw new DocumentoError(409, 'document_changed', 'El documento no es el que tenías abierto. Vuelve a cargar la página.');
   await leerFichero(docId, 'original');
 
   // El intento se gasta antes de comparar: varias peticiones a la vez no suman más de los que hay.
@@ -828,7 +828,7 @@ export async function firmarEnLinea(
     docId, user.id, f.sha256, Date.now(), CODIGO_INTENTOS,
   );
   const fila = negocioGet<{ hash: string; enviado_at: number; correo: string }>('SELECT hash, enviado_at, correo FROM documento_codigos WHERE documento_id = ?', docId);
-  if (gastado !== 1 || !fila) throw new DocumentoError(400, 'code_expired', 'El código ha caducado o se han agotado los intentos. Pida otro.');
+  if (gastado !== 1 || !fila) throw new DocumentoError(400, 'code_expired', 'El código ha caducado o se han agotado los intentos. Pide otro.');
   const dado = Buffer.from(hashCodigo(docId, f.sha256, user.id, datos.codigo));
   if (!crypto.timingSafeEqual(dado, Buffer.from(fila.hash))) {
     evento(docId, 'codigo_erroneo', actor);
@@ -901,7 +901,7 @@ export async function subirFirmado(
   exigirFirmante(datos);
   exigirPdf(datos.pdf);
   if (datos.metodo === 'certificado' && !llevaFirmaDigital(datos.pdf)) {
-    throw new DocumentoError(400, 'signature_not_found', 'Este PDF no lleva ninguna firma con certificado. Fírmelo con AutoFirma y suba el PDF firmado.');
+    throw new DocumentoError(400, 'signature_not_found', 'Este PDF no lleva ninguna firma con certificado. Fírmalo con AutoFirma y sube el PDF firmado.');
   }
   const d = getDocumento(docId);
   const desde: EstadoDocumento[] = o.revisado ? ['borrador', 'pendiente'] : ['pendiente'];

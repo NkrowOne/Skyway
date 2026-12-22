@@ -355,7 +355,7 @@ const fichaCliente = (d: DocumentoRow) => ({
 });
 
 const porCuenta = (max: number, windowMs: number) =>
-  rateLimit({ max, windowMs, key: (req) => `doc:${(req.params as { ws?: string }).ws ?? ''}`, code: 'rate_limited', message: 'Ha hecho demasiados intentos. Espere unos minutos.' });
+  rateLimit({ max, windowMs, key: (req) => `doc:${(req.params as { ws?: string }).ws ?? ''}`, code: 'rate_limited', message: 'Has hecho demasiados intentos. Espera unos minutos.' });
 
 /** Se llama dentro del plugin del portal, tras `requirePortalOwner`. */
 export async function portalDocumentosRoutes(cuenta: FastifyInstance): Promise<void> {
@@ -392,8 +392,8 @@ export async function portalDocumentosRoutes(cuenta: FastifyInstance): Promise<v
         z.object({
           ...firmanteSchema,
           codigo: z.string().transform((v) => v.replace(/\s+/g, '')).pipe(z.string().regex(/^\d{6}$/, 'El código tiene 6 cifras.')),
-          sha256: z.string().regex(/^[0-9a-f]{64}$/, 'Vuelva a cargar la página.'),
-          acepto: z.literal(true, { errorMap: () => ({ message: 'Marque la casilla para firmar.' }) }),
+          sha256: z.string().regex(/^[0-9a-f]{64}$/, 'Vuelve a cargar la página.'),
+          acepto: z.literal(true, { errorMap: () => ({ message: 'Marca la casilla para firmar.' }) }),
         }),
         req.body,
       );
@@ -417,8 +417,8 @@ export async function portalDocumentosRoutes(cuenta: FastifyInstance): Promise<v
       const b = valida(
         z.object({
           ...firmanteSchema,
-          metodo: z.enum(['certificado', 'papel'], { errorMap: () => ({ message: 'Indique cómo lo ha firmado.' }) }).optional(),
-          acepto: z.literal(true, { errorMap: () => ({ message: 'Acepte la declaración para enviarlo.' }) }),
+          metodo: z.enum(['certificado', 'papel'], { errorMap: () => ({ message: 'Indica cómo lo has firmado.' }) }).optional(),
+          acepto: z.literal(true, { errorMap: () => ({ message: 'Acepta la declaración para enviarlo.' }) }),
           pdf: pdfSchema,
         }),
         req.body,

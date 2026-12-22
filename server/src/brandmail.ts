@@ -556,7 +556,7 @@ export function renderBrandMail(
 }
 
 /**
- * Los correos a un cliente llevan al pie «Hable con nosotros por WhatsApp…»
+ * Los correos a un cliente llevan al pie «Habla con nosotros por WhatsApp…»
  * con su código, solo con WhatsApp activo y número público. Los avisos al
  * administrador, no.
  */

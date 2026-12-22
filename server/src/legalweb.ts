@@ -389,7 +389,7 @@ export async function confirmarLegalConLaWeb(): Promise<void> {
   const { activo, enlazada } = estadoLegalWeb();
   if (!activo || !enlazada) return;
   if (await sincronizarLegalWeb(VIGENCIA_MS)) return;
-  throw new LegalError(503, 'legal_unavailable', 'No se han podido comprobar las condiciones vigentes. Inténtelo de nuevo en unos minutos.');
+  throw new LegalError(503, 'legal_unavailable', 'No se han podido comprobar las condiciones vigentes. Inténtalo de nuevo en unos minutos.');
 }
 
 /**
@@ -404,7 +404,7 @@ export function comprobarHuellasVistas(vistas: Partial<Record<DocumentoLegalId, 
     if (!vigente) continue;
     const vista = vistas?.[d.id];
     if (vista?.texto !== vigente.texto || vista.partes !== vigente.partes) {
-      throw new LegalError(409, 'legal_changed', `Ha cambiado el texto de «${d.titulo}». Vuelva a cargar la página y revíselo antes de aceptar.`);
+      throw new LegalError(409, 'legal_changed', `Ha cambiado el texto de «${d.titulo}». Vuelve a cargar la página y revísalo antes de aceptar.`);
     }
   }
 }
